@@ -76,6 +76,8 @@ class TheEmbeddedMtpArmsLoadNoDrafter(unittest.TestCase):
         for n in (1, 2, 3, 4):
             a = m.ARMS[f"spec-mtpe-n{n}"]
             self.assertNotIn("-md", a)
+            for flag in ("--spec-type", "--spec-draft-n-max", "--spec-draft-n-min"):
+                self.assertIn(flag, a)
             self.assertEqual(a[a.index("--spec-type") + 1], "draft-mtp")
             self.assertEqual(a[a.index("--spec-draft-n-max") + 1], str(n))
             self.assertEqual(a[a.index("--spec-draft-n-min") + 1], "1")
