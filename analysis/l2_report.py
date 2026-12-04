@@ -116,6 +116,12 @@ def main(run: Path) -> int:
     rho = 1 - 6 * sum((p - q) ** 2 for p, q in zip(rx, ry)) / (n * (n * n - 1))
     print(f"- P4 (exploratory), Spearman rho of tg128 against process major faults within "
           f"mmap_lzmoff: {rho:.2f} (n {n}; ties ranked by first occurrence)")
+    print("\n## Ratios of means (descriptive; this section was added after the run)")
+    for num, den in (("read_lzmoff", "mmap_lzmoff"), ("read_lzmoff", "mmap_lzmon"),
+                     ("mmap_lzmon", "mmap_lzmoff")):
+        for test in ("tg128", "pp512"):
+            r = st.mean(x[test] for x in S[num]["g"]) / st.mean(x[test] for x in S[den]["g"])
+            print(f"- {num} / {den}, {test}: {r:.3f}")
     return 1 if bad else 0
 
 

@@ -227,3 +227,51 @@ If 1 and 2 both fail, page-cache eviction does not explain L1's spread under
 these conditions, and that is what will be reported. Major faults are counted
 over the whole process, load included; they cannot separate the timed tests
 from the load.
+
+### L2 results, 2026-12-05
+
+Run `results/l2_20261205_012903`, 01:29 to 01:41: 18 invocations, all exited 0.
+Report: `analysis/l2_report_l2_20261205_012903.md`. Its ratio section was added
+after the run and is descriptive.
+
+| condition | tg128 mean | tg128 range | pp512 mean | pp512 spread | process major faults, mean |
+|---|---|---|---|---|---|
+| mmap_lzmoff | 113.49 | 109.66 to 114.91 (4.8 %) | 1733.60 | 29.7 % | 19,199 |
+| mmap_lzmon | 118.19 | 115.97 to 119.82 (3.3 %) | 2025.73 | 26.5 % | 536 |
+| read_lzmoff | 134.13 | 133.82 to 134.42 (0.4 %) | 4774.75 | 3.0 % | 860 |
+
+| prediction | measured | verdict |
+|---|---|---|
+| 1. tg128 spread of mmap_lzmoff more than twice each other's | 4.8 % against 3.3 % and 0.4 % | fails |
+| 2. mmap_lzmoff has the most process major faults | 19,199 against 536 and 860 | holds |
+| 3. read_lzmoff tg128 at least mmap_lzmoff's | 134.13 against 113.49 | holds |
+| 4. (exploratory) rank correlation, tg128 against major faults, within mmap_lzmoff | -0.77, n 6 | |
+
+What this shows and what it does not:
+
+- **Reading the table from anonymous memory was faster and steady.**
+  `read_lzmoff` ran tg128 at 1.135 times and pp512 at 2.357 times the
+  `mmap_lzmon` rate, which is llama.cpp's default path for this table, and
+  1.182 and 2.754 times `mmap_lzmoff`. Its six tg128 values lie within 0.4 %.
+- **The spread belongs to the mapped table, not to `--lazy-mode off` alone.**
+  Prediction 1 fails because `mmap_lzmon` also varied (3.3 % in tg128, 26.5 %
+  in pp512). Both mapped conditions read the table through the page cache;
+  `mmap_lzmon` prefetches with `MADV_WILLNEED`, which starts reads that the
+  major-fault count does not include, so prediction 2's counts understate its
+  disk reads.
+- **The page cache did not hold the table between invocations.** Before an
+  invocation `fincore` found 1.74 to 10.18 GB of the 11.52 GB table cached,
+  and each condition left a different amount for the next. The orders balance
+  that across conditions; they do not remove it.
+- **On this host only.** A KVM guest with 31 GiB RAM, no swap, and 4.9 GB of
+  RAM-backed `/tmp` used by other work. `read_lzmoff` held the table in
+  process memory: GNU time's maximum resident set was 12,469,668 to
+  12,568,280 KiB (11.89 to 11.99 GiB). A host with more free RAM may cache
+  the mapped table fully, and the gap would then shrink; that was not
+  measured.
+- **Random tokens.** llama-bench draws token ids at random, so the table is read
+  uniformly. Real text reuses n-grams, which favours any cache. Phase L4 is to
+  replay real text.
+- For comparison only: the one other single-3090 llama-bench figure,
+  cpuchip/qwen4-3090 at b12973, is tg128 133.82 ± 0.07 and pp512 4,045. Its
+  table placement is not stated.
