@@ -54,9 +54,9 @@ tg128 and 66.0 % in pp512. All six read the table with `--lazy-mode off`. The
 four invocations that read it with `--lazy-mode on` ran at 115.56 to 116.73
 tok/s in tg128 and 1,500.75 to 1,513.97 in pp512. llama.cpp's default,
 `--lazy-mode auto`, chooses `on` for a table this size. The likely cause of
-the spread, page-cache eviction on a host with less RAM than the two files, is
-a hypothesis the next phase tests: the two files exceed the host's RAM while
-they load, and whether the table's pages are evicted afterwards is not known.
+the spread, page-cache eviction, is a hypothesis the next phase tests: the
+two files (29.84 GiB) are larger than the memory that was available
+(23.59 GiB), though not than the host's 31.28 GiB.
 
 pp512 depends on CPU threads (648 tok/s at one, 1,914 at eight); tg128 does not.
 At 131,072 tokens of context, tg128 kept 0.571 of its depth-0 rate with a q8_0
