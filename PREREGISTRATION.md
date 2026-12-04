@@ -162,3 +162,55 @@ the run and was not predicted.
   lines 2152, 2154 and 2190 at a274a3948), so the table is read uniformly at
   random. Real text repeats n-grams. How the table is read when the model
   generates real text was not measured here.
+
+## Phase L2: how the n-gram table is read, and what the page cache does to it
+
+Registered 2026-12-05, after L1's results and before L2 runs. L1 found that
+llama-bench invocations with identical arguments differed by 8.2 % in tg128 and
+66.0 % in pp512 when the table was read with `--lazy-mode off`, while the four
+with `--lazy-mode on` agreed to within about 1 %. The source at a274a3948 says
+both read the table through the file mapping, and the two files (32.0 GB)
+exceed the host's RAM (31 GiB). L2 tests whether page-cache eviction is the
+cause, against a condition that holds the table in anonymous memory.
+
+What was seen before this was written, besides L1: one invocation of the
+`mmap_lzmoff` condition, run while testing the driver's interrupt handling
+(set aside, not part of L2): pp512 1948.56, tg128 117.01, 15,077 major faults
+in the process, 3.94 GB of the table in the page cache before it and 10.27 GB
+after, 5,753,090 file refaults and 4.8 s of full memory stall on the host
+during it.
+
+Conditions, all with `-ot per_layer_token_embd=CPU`:
+
+| name | flags | the table |
+|---|---|---|
+| mmap_lzmoff | `-lm mmap -lzm off` | file mapping, prefetched once at load, evictable |
+| mmap_lzmon | `-lm mmap -lzm on` | file mapping, rows prefetched per ubatch, evictable |
+| read_lzmoff | `-lm none -lzm off` | read into anonymous memory at load; this host has no swap |
+
+Every invocation: `llama-bench -ngl 999 -fa on -ctk q8_0 -ctv q8_0 -d 0 -p 512
+-n 128 -r 5 -t 8`, pinned with `taskset -c 0-7`. The GPU telemetry sampler runs
+on vCPU 11 at idle priority. Nothing else is run on the host during the phase.
+Six rounds; each round is one of the six orders of the three conditions, so
+each condition runs six times, twice in each position, and within a round
+follows each other condition twice. No page cache is dropped: the phase measures the cache
+as running the conditions leaves it. Driver: `bench/run_l2.sh`.
+
+Recorded per invocation, before and after: `/proc/vmstat` (pgmajfault,
+workingset_refault_file), `/proc/pressure/memory`, `/proc/meminfo`, `fincore` of
+both files, GPU state; and GNU time's count of the process's major faults.
+Reading: `analysis/l2_report.py`. Point estimates decide.
+
+Predictions:
+
+1. The tg128 spread (max / min - 1 over a condition's six invocations) of
+   `mmap_lzmoff` is more than twice that of each other condition.
+2. The mean count of process major faults is highest for `mmap_lzmoff`.
+3. Mean tg128 of `read_lzmoff` is at least that of `mmap_lzmoff`.
+4. Exploratory, no direction registered: the rank correlation of tg128 with the
+   process's major faults within `mmap_lzmoff`.
+
+If 1 and 2 both fail, page-cache eviction does not explain L1's spread under
+these conditions, and that is what will be reported. Major faults are counted
+over the whole process, load included; they cannot separate the timed tests
+from the load.
