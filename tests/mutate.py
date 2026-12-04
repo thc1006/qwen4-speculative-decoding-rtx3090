@@ -1,0 +1,140 @@
+"""Each mutation puts a defect back and requires the named test to fail.
+
+    python3 tests/mutate.py
+
+A test that still passes with its defect restored is decorative, and this exits
+non-zero. Runs in a mirror of the tracked files, never in the working tree.
+Before any mutation, every named test is run once on the unmutated mirror and
+must pass: a test that fails clean would make its mutation read as caught.
+Bytecode is not written, so a cached .pyc cannot outlive a restore.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# (description, file, correct text, defect, test that must fail)
+MUTATIONS = [
+    ("the pinned run no longer turns the fitter off",
+     "bench/retest_runner.py",
+     '    COMMON_ARGS = COMMON_ARGS + ["--fit", "off"]',
+     '    COMMON_ARGS = COMMON_ARGS + []',
+     "tests.test_qwen4_runner.TheFitterIsOffUnlessAsked"),
+    ("ram placement reads the table lazily",
+     "bench/retest_runner.py",
+     '    "ram": ["-ot", "per_layer_token_embd=CPU", "--lazy-mode", "off"],',
+     '    "ram": ["-ot", "per_layer_token_embd=CPU", "--lazy-mode", "on"],',
+     "tests.test_qwen4_runner.TheEngramPlacementIsAChoiceThatFailsClosed"),
+    ("an unknown engram placement is accepted",
+     "bench/retest_runner.py",
+     'ENGRAM = _env_choice("BENCH_ENGRAM", "none", ("none", "ram", "lazy"))',
+     'ENGRAM = os.environ.get("BENCH_ENGRAM", "none") if os.environ.get("BENCH_ENGRAM") in ("none", "ram", "lazy", None) else "none"',
+     "tests.test_qwen4_runner.TheEngramPlacementIsAChoiceThatFailsClosed"),
+    ("the placement flags never reach the server",
+     "bench/retest_runner.py",
+     "COMMON_ARGS = COMMON_ARGS + ENGRAM_ARGS\n",
+     "COMMON_ARGS = COMMON_ARGS\n",
+     "tests.test_qwen4_runner.TheEngramPlacementIsAChoiceThatFailsClosed"),
+    ("an embedded-MTP arm loads a separate drafter",
+     "bench/retest_runner.py",
+     '    return ["--spec-draft-n-max", str(nmax), "--spec-draft-n-min", str(nmin),\n'
+     '            "--spec-type", "draft-mtp"]',
+     '    return ["-md", "{MTP}", "--spec-draft-n-max", str(nmax), "--spec-draft-n-min", str(nmin),\n'
+     '            "--spec-type", "draft-mtp"]',
+     "tests.test_qwen4_runner.TheEmbeddedMtpArmsLoadNoDrafter"),
+    ("the embedded-MTP arms follow the legacy spelling",
+     "bench/retest_runner.py",
+     '    return ["--spec-draft-n-max", str(nmax), "--spec-draft-n-min", str(nmin),\n',
+     '    return [_NMAX, str(nmax), _NMIN, str(nmin),\n',
+     "tests.test_qwen4_runner.TheEmbeddedMtpArmsLoadNoDrafter"),
+    ("a missing split is hashed as if absent",
+     "bench/retest_runner.py",
+     "    missing = [f for f in files if not os.path.isfile(f)]\n    if missing:\n",
+     "    missing = [f for f in files if not os.path.isfile(f)]\n    if False:\n",
+     "tests.test_qwen4_runner.EverySplitOfTheTargetIsHashed"),
+    ("only the first split is listed",
+     "bench/retest_runner.py",
+     '    files = [f"{stem}-{i:05d}-of-{n:05d}.gguf" for i in range(1, n + 1)]',
+     '    files = [f"{stem}-{i:05d}-of-{n:05d}.gguf" for i in range(1, 2)]',
+     "tests.test_qwen4_runner.EverySplitOfTheTargetIsHashed"),
+    ("the manifest records only the first split",
+     "bench/retest_runner.py",
+     '        "target_files": TARGET_FILES_AT_START,\n',
+     '',
+     "tests.test_qwen4_runner.EverySplitOfTheTargetIsHashed"),
+    ("the end-of-run check compares only the first split",
+     "bench/retest_runner.py",
+     '             "target_files": files_after,\n',
+     '',
+     "tests.test_qwen4_runner.EverySplitOfTheTargetIsHashed"),
+    ("a comment stands in for the code that lists the splits",
+     "bench/retest_runner.py",
+     '    TARGET_FILES_AT_START = [{"path": f, "sha256": sha256(f)} for f in target_files(TARGET)]\n',
+     '    # TARGET_FILES_AT_START = [{"path": f, "sha256": sha256(f)} for f in target_files(TARGET)]\n'
+     '    TARGET_FILES_AT_START = [{"path": TARGET, "sha256": sha256(TARGET)}]\n',
+     "tests.test_qwen4_runner.EverySplitOfTheTargetIsHashed"),
+]
+
+
+def tracked() -> list[str]:
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
+                         text=True, check=True).stdout
+    return [p for p in out.split("\0") if p]
+
+
+def mirror(dst: Path) -> None:
+    for rel in tracked():
+        src = ROOT / rel
+        if not src.is_file():
+            continue
+        (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst / rel)
+
+
+def run(test: str, cwd: Path) -> int:
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    return subprocess.run([sys.executable, "-m", "unittest", "-q", test], cwd=cwd,
+                          env=env, capture_output=True, text=True, timeout=600).returncode
+
+
+def main() -> int:
+    bad = 0
+    with tempfile.TemporaryDirectory(prefix="mutate-") as d:
+        m = Path(d)
+        mirror(m)
+        for test in sorted({t for *_, t in MUTATIONS}):
+            if run(test, m) != 0:
+                print(f"CONTROL FAILED {test}: it fails on the unmutated tree")
+                bad += 1
+        if bad:
+            return 1
+        for desc, rel, good, defect, test in MUTATIONS:
+            p = m / rel
+            src = p.read_text(encoding="utf-8")
+            n = src.count(good)
+            if n != 1:
+                print(f"ANCHOR {desc}: correct text found {n} times in {rel}")
+                bad += 1
+                continue
+            p.write_text(src.replace(good, defect), encoding="utf-8")
+            try:
+                rc = run(test, m)
+            finally:
+                p.write_text(src, encoding="utf-8")
+            if rc == 0:
+                print(f"SURVIVED {desc}")
+                bad += 1
+            else:
+                print(f"caught   {desc}")
+    print(f"{len(MUTATIONS)} mutations, {bad} problems")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
