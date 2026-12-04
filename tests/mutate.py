@@ -91,6 +91,11 @@ MUTATIONS = [
      '"target_sha256": TARGET_FILES_AT_START[0]["sha256"],',
      '"target_sha256": TARGET_FILES_AT_START[-1]["sha256"],',
      "tests.test_qwen4_runner.EverySplitOfTheTargetIsHashed"),
+    ("a split missing at the end exits instead of being recorded",
+     "bench/retest_runner.py",
+     "    except SystemExit as e:\n        return [{\"error\": str(e)}]\n",
+     "    except ValueError as e:\n        return [{\"error\": str(e)}]\n",
+     "tests.test_qwen4_runner.EverySplitOfTheTargetIsHashed"),
 ]
 
 

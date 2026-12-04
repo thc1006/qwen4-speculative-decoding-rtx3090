@@ -129,9 +129,30 @@ class EverySplitOfTheTargetIsHashed(unittest.TestCase):
     def test_every_file_is_hashed_again_at_the_end(self):
         code = self._code()
         self.assertIn('"target_files" : files_after', code)
-        self.assertIn('files_after = [ { "path" : f , "sha256" : sha256 ( f ) } '
-                      'for f in target_files ( TARGET ) ]', code)
+        self.assertIn('files_after = hash_target_files ( TARGET )', code)
         self.assertIn('model_moved = moved_models ( manifest , after )', code)
+
+    def test_a_split_missing_at_the_end_is_an_entry_not_an_exit(self):
+        m = load()
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "q-00001-of-00002.gguf").write_bytes(b"x")
+            try:
+                got = m.hash_target_files(str(Path(d, "q-00001-of-00002.gguf")))
+            except (SystemExit, Exception) as e:   # noqa: BLE001 - any raise is the defect
+                self.fail(f"a missing split raised {type(e).__name__} instead of being recorded")
+            self.assertEqual(len(got), 1, got)
+            self.assertIn("error", got[0], got)
+            self.assertIn("q-00002-of-00002.gguf", got[0]["error"])
+
+    def test_every_split_present_is_hashed(self):
+        m = load()
+        with tempfile.TemporaryDirectory() as d:
+            for i in (1, 2):
+                Path(d, f"q-0000{i}-of-00002.gguf").write_bytes(bytes([i]))
+            got = m.hash_target_files(str(Path(d, "q-00001-of-00002.gguf")))
+            self.assertEqual([Path(x["path"]).name for x in got],
+                             ["q-00001-of-00002.gguf", "q-00002-of-00002.gguf"])
+            self.assertNotEqual(got[0]["sha256"], got[1]["sha256"])
 
     def test_the_first_files_hash_is_the_first_split(self):
         self.assertIn('"target_sha256" : TARGET_FILES_AT_START [ 0 ] [ "sha256" ]', self._code())

@@ -288,10 +288,10 @@ COMMON_ARGS_PINNED = [
 COMMON_ARGS = ([a for i, a in enumerate(COMMON_ARGS_PINNED)
                 if not (a == "-ngl" or (i > 0 and COMMON_ARGS_PINNED[i - 1] == "-ngl"))]
                if FIT else COMMON_ARGS_PINNED)
-# The memory fitter (`--fit`) is on by default, and the comment above records
-# that at 3737e4137 it aborted, changing nothing, when -ngl was pinned. Whether
-# it still does at a274a3948 was not checked; passing `--fit off` makes a pinned
-# run independent of that.
+# The memory fitter (`--fit`) is on by default. At a274a3948 it still gives up
+# when -ngl is pinned (`common/fit.cpp:551`, "n_gpu_layers already set by user
+# ... abort"), as the comment above describes, so with -ngl 999 it changes
+# nothing. `--fit off` puts that in argv instead of relying on it.
 if not FIT:
     COMMON_ARGS = COMMON_ARGS + ["--fit", "off"]
 # Qwen4-35B-A3B's per-layer n-gram table (`per_layer_token_embd`, 11.52 GB at
@@ -969,6 +969,17 @@ def moved_models(manifest: dict, after: dict) -> list[str]:
         else:
             out.append(f"{k} {str(before)[:12]} -> {str(v)[:12]}")
     return out
+
+
+def hash_target_files(path: str) -> list[dict]:
+    """Path and sha256 of every split, or one `error` entry if a split is gone.
+
+    For the end-of-run check, which must write its record whatever it finds.
+    """
+    try:
+        return [{"path": f, "sha256": sha256(f)} for f in target_files(path)]
+    except SystemExit as e:
+        return [{"error": str(e)}]
 
 
 def target_files(path: str) -> list[str]:
@@ -2335,10 +2346,7 @@ def main() -> None:
     # Every split, not only the first: the table is the second file of a Qwen4
     # quant, and a check of the first alone could not see it replaced. A split
     # that has gone is a problem in the record, not an exit before it is written.
-    try:
-        files_after = [{"path": f, "sha256": sha256(f)} for f in target_files(TARGET)]
-    except SystemExit as e:
-        files_after = [{"error": str(e)}]
+    files_after = hash_target_files(TARGET)
     after = {"target_sha256": files_after[0].get("sha256"),
              "target_files": files_after,
              "draft_sha256": sha256(DRAFT) if DRAFT else None,
