@@ -262,21 +262,29 @@ What this shows and what it does not:
   `read_lzmoff` ran tg128 at 1.135 times and pp512 at 2.357 times the
   `mmap_lzmon` rate, which is llama.cpp's default path for this table, and
   1.182 and 2.754 times `mmap_lzmoff`. Its six tg128 values lie within 0.4 %.
-- **Other work ran on the host during invocations 8 to 10**, against the
-  registration's "nothing else is run": a `git worktree add` at 01:32:09, one
-  run of `analysis/l1_report.py` over L1's files, file edits, and two commits at
-  01:33:14 (invocations 8 and 10 are `mmap_lzmoff`, 9 is `mmap_lzmon`).
-  Invocation 8 is that condition's slowest. Without the three, `mmap_lzmoff`'s
-  tg128 spread is 0.9 % instead of 4.8 %, and the condition means move by at
-  most 0.8 % in tg128 and 3.2 % in pp512 (report, sensitivity section,
-  added after the run).
+- **Other work ran on the host during the phase**, against the registration's
+  "nothing else is run". A code-review process started before the run was
+  still working through its first invocations and until about invocation 9
+  (gh, git and curl reading this repository and GitHub). Files were edited
+  during invocation 6. During invocation 8 a git worktree was created (01:32:09)
+  and `analysis/l1_report.py` was run over L1's files; during invocation 10 two
+  commits were made (01:33:14). Which invocations were affected, and by how
+  much, cannot be told from what was recorded.
+- **The report's sensitivity section** leaves out invocations 8 to 10, the ones
+  with timestamped activity. Without them `mmap_lzmoff`'s tg128 spread is 0.9 %
+  instead of 4.8 %, and the condition means move by at most 0.8 % in tg128 and
+  3.2 % in pp512. That does not isolate the other work: the two slow
+  `mmap_lzmoff` invocations, 6 and 8, are also the only two of that condition
+  that ran straight after `read_lzmoff`, which takes about 12 GiB of anonymous
+  memory, and both started with the first model file partly evicted (8.08 and
+  4.47 GB of its 20.52 GB cached). What ran beside invocation 6 was file edits
+  and, possibly, the review process.
 - **In pp512 both mapped conditions varied and the copy did not**: 29.7 % and
   26.5 % against 3.0 % (19.4 % and 26.5 % without invocations 8 to 10). In
-  tg128 `mmap_lzmon` varied by 3.3 %, and `mmap_lzmoff` by 0.9 % once those
-  three are left out, so its tg128 spread in this run cannot be put on the
-  table. Prediction 1 fails with or without them. `mmap_lzmon` prefetches with
-  `MADV_WILLNEED`, which starts reads that the major-fault count does not
-  include, so prediction 2's counts understate its disk reads.
+  tg128 `mmap_lzmon` varied by 3.3 %. Prediction 1 fails with or without
+  invocations 8 to 10. `mmap_lzmon` prefetches with `MADV_WILLNEED`, which
+  starts reads that the major-fault count does not include, so prediction 2's
+  counts understate its disk reads.
 - **The page cache did not hold the table between invocations.** Before an
   invocation `fincore` found 1.74 to 10.18 GB of the 11.52 GB table cached,
   and each condition left a different amount for the next. The orders balance
@@ -298,7 +306,7 @@ What this shows and what it does not:
 
 ### Erratum to the L2 registration, 2026-12-05
 
-The registration says "the two model files (32.0 GB) exceed the host's RAM
+The registration says "the two files (32.0 GB) exceed the host's RAM
 (31 GiB)". That compares decimal GB with binary GiB: the files are 29.84 GiB and
 the host has 31.28 GiB. They exceed the memory available (23.73 GiB before
 L2's first invocation, `MemAvailable` in its `.pre` file), not the total. The

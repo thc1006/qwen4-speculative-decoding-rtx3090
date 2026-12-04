@@ -40,7 +40,7 @@ the CPU. The runs pass `-ot per_layer_token_embd=CPU`, which restates that.
 invocation. Driver: [`bench/run_l1.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/bench/run_l1.sh).
 
 - K/V type (q8_0, f16) crossed with context depth (0 to 131,072 tokens)
-- the n-gram table resident in RAM, or read from the file on demand (`--lazy-mode`)
+- the n-gram table prefetched whole at load or row by row (`--lazy-mode off` or `on`), read through the file mapping either way
 - power limit 420, 350, 280 and 220 W
 - CPU threads 12, 8, 4, 2 and 1
 
@@ -76,10 +76,11 @@ memory (`--load-mode none`) ran tg128 at 134.13 tok/s and pp512 at 4,774.75,
 with the six tg128 values within 0.4 % of each other. Through the file mapping
 with llama.cpp's default lazy reads it ran 118.19 and 2,025.73, and with the
 whole table prefetched at load 113.49 and 1,733.60. In pp512 both mapped
-conditions varied from run to run by more than 25 %, the copy by 3.0 %. Other
-work ran on the host during three of the eighteen invocations; without them the
-conclusions hold, and the prefetched condition's tg128 spread falls from 4.8 %
-to 0.9 %. The copy's process peaked at about 12 GiB of resident memory, and
+conditions varied from run to run, by 29.7 % and 26.5 %, and the copy by
+3.0 %. Other work ran on the host during part of the phase, against its
+registration; the report shows how the figures change without the three
+invocations that have timestamped activity (the copy stays fastest and
+steadiest). The copy's process peaked at about 12 GiB of resident memory, and
 these runs used random tokens; whether the gap holds on a host with more RAM,
 or on real text, was not measured.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l2-results-2026-12-05),
@@ -88,7 +89,10 @@ or on real text, was not measured.
 ## Figures from elsewhere this work starts from
 
 - `llama-bench` tg128 133.82 ± 0.07 tok/s on one RTX 3090 at llama.cpp b12973,
-  CUDA 12.6 ([cpuchip/qwen4-3090](https://github.com/cpuchip/qwen4-3090)).
+  CUDA 12.6 ([cpuchip/qwen4-3090](https://github.com/cpuchip/qwen4-3090)). Not
+  comparable with the figures here: Q4_K_M rather than UD-IQ4_XS, the table
+  read lazily through the mapping, llama-bench's default f16 cache, another
+  build and host.
 - On an RTX 5090 Laptop GPU at llama.cpp master, tg128 with a q8_0 cache fell
   from 145.65 tok/s at depth 0 to 70.25 at depth 131,072, and with an f16
   cache from 153.53 to 125.38 ([llama.cpp #33682](https://github.com/ggml-org/llama.cpp/pull/33682)).

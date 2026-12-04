@@ -42,7 +42,11 @@ def rows(run: Path):
     out, bad = [], []
     for r in allrows:
         if r.get("seq") == "interrupted":
-            bad.append((r.get("round", "?"), "interrupted", 0))
+            # index.tsv's interrupted line is: interrupted, tag, time
+            tag = r.get("round", "?")
+            jl = run / f"{tag}.jsonl"
+            n = sum(1 for x in jl.read_text().splitlines() if x.strip()) if jl.exists() else 0
+            bad.append((tag, "interrupted", n))
     for r in idx:
         tag = f"{int(r['seq']):03d}_r{r['round']}_p{r['pos']}_{r['name']}"
         jl = run / f"{tag}.jsonl"
