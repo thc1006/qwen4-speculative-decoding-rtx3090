@@ -35,8 +35,11 @@ DRY=${L3_DRY:-0}
 FIXED=(-m "$M" -ngl 999 -fa on -ot per_layer_token_embd=CPU -ctk q8_0 -ctv q8_0
        -d 0 -p 512 -n 128 -r 5 -t 8 -lm none -lzm off -o jsonl)
 CONDS=(N N2 C M R P W T0)
-# Minimum busy fraction of vCPUs 8-10 over an invocation for its load to count.
+# Busy fraction of vCPUs 8-10 over an invocation (steal and iowait count as
+# not busy): at least MIN_BUSY for a load to count, at most MAX_BUSY where those
+# vCPUs are meant to be idle.
 declare -A MIN_BUSY=([C]=0.90 [M]=0.90 [R]=0.20)
+declare -A MAX_BUSY=([N]=0.10 [N2]=0.10 [P]=0.10 [W]=0.10 [T0]=0.10)
 WORKTMP=$HOME/.cache/qwen4-l3-worktmp
 MEMMAX=6442450944   # 6 GiB, the R scope's MemoryMax
 
@@ -65,10 +68,11 @@ declare -A WAITPID=()
 spawn() {
   local name=$1; shift
   rm -f "$PIDS/$name"
-  setsid -w bash -c 'echo $$ > "$0"; exec "$@"' "$PIDS/$name" "$@" &
+  setsid -w bash -c 'echo $$ > "$0" && exec "$@"' "$PIDS/$name" "$@" &
   WAITPID[$name]=$!
   local i
   for i in $(seq 1 50); do [ -s "$PIDS/$name" ] && return 0; sleep 0.1; done
+  pkill -KILL -P "${WAITPID[$name]}" 2>/dev/null
   kill "${WAITPID[$name]}" 2>/dev/null
   return 1
 }
@@ -88,6 +92,7 @@ stop() {
 }
 INVOCATION=""
 cleanup() {
+  trap '' INT TERM   # a second signal must not cut the cleanup short
   [ -s "$PIDS/child" ] && printf 'interrupted\t%s\t%s\n' "$INVOCATION" "$(date -Iseconds)" >> "$OUT/index.tsv"
   local f
   for f in "$PIDS"/*; do [ -e "$f" ] && stop "$(basename "$f")"; done
@@ -173,7 +178,7 @@ def cpus(p):
         f = line.split()
         if f and f[0] in ("cpu8", "cpu9", "cpu10"):
             v = list(map(int, f[1:9]))
-            d[f[0]] = (sum(v), v[3] + v[4])   # total, idle + iowait
+            d[f[0]] = (sum(v), v[3] + v[4] + v[7])   # total; idle + iowait + steal
     return d
 a, b = cpus(sys.argv[1]), cpus(sys.argv[2])
 tot = sum(b[k][0] - a[k][0] for k in a); idle = sum(b[k][1] - a[k][1] for k in a)
@@ -211,9 +216,14 @@ run_one() {  # round pos name attempt -> sets VALID
   [ "$rc" = 0 ] || VALID=no
   [ "$la" = no ] && VALID=no
   [ "$name" != T0 ] && [ "$ta" = no ] && VALID=no
-  if [ -n "${MIN_BUSY[$name]:-}" ] && [ "$DRY" != 1 ]; then
+  if [ -n "${MIN_BUSY[$name]:-}" ]; then
     awk -v b="$b" -v m="${MIN_BUSY[$name]}" 'BEGIN{exit !(b >= m)}' || VALID=no
   fi
+  if [ -n "${MAX_BUSY[$name]:-}" ]; then
+    awk -v b="$b" -v m="${MAX_BUSY[$name]}" 'BEGIN{exit !(b <= m)}' || VALID=no
+  fi
+  # llama-bench writes one row per test, pp512 and tg128
+  if [ "$DRY" != 1 ] && [ "$(grep -c . "$OUT/$INVOCATION.jsonl" 2>/dev/null)" != 2 ]; then VALID=no; fi
   if [ "$name" != T0 ] && [ "$ta" = no ]; then stop tele; start_tele; fi
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$SEQ" "$r" "$pos" "$name" "$attempt" "$rc" \
     "$la" "$ta" "$b" "$VALID" "$t0" "$t1" "${argv[*]}" >> "$OUT/index.tsv"

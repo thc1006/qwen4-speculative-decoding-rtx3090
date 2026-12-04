@@ -377,7 +377,9 @@ of the design and the code could come first; it is set aside in
 `results/set_aside/l3_20261205_022717` and is not part of L3. What was seen of
 it: the console lines of its first three invocations (C: pp512 4822.34, tg128
 134.17; N2: 4666.25, 134.35; T0: 4801.63, 134.01). The reviewers read its files
-for their format, and one quoted the R load's log (23 tests in 0.16 s). This
+for their format: one quoted the R load's log (23 tests in 0.16 s), and one
+noted from its index.tsv that the P invocation took 35 s and the M invocation
+24 s against 19 to 20 s for the others. This
 revision replaces the design, analysis, predictions and decision above; the
 text above is left as it was pushed.
 
@@ -411,20 +413,25 @@ none -lzm off`, pinned with `taskset -c 0-7`. The 1 s sampler runs on vCPU 11
 at idle priority, alone. A condition's load starts 30 s before llama-bench and
 stops after it; 15 s separate invocations.
 
-| condition | during the invocation | vCPUs 8-10 busy at least |
+| condition | during the invocation | vCPUs 8-10 busy |
 |---|---|---|
-| N, N2 | nothing else | |
-| C | `stress-ng --cpu 3` on vCPUs 8-10 | 0.90 |
-| M | `stress-ng --stream 3` on vCPUs 8-10 (memory bandwidth) | 0.90 |
-| R | `python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner` then `python3 tests/mutate.py`, in a loop, on vCPUs 8-10, in a user scope with `MemoryMax=6G` (checked to be applied), temporary files on disk | 0.20 |
-| P | `stress-ng --cpu 8` on vCPUs 0-7, the benchmark's own: a sanity check | |
-| W | `stress-ng --cpu 1 --cpu-load 20` on vCPU 7: a weak control | |
-| T0 | the 1 s sampler stopped | |
+| N, N2 | nothing else | at most 0.10 |
+| C | `stress-ng --cpu 3` on vCPUs 8-10 | at least 0.90 |
+| M | `stress-ng --stream 3` on vCPUs 8-10 (memory bandwidth) | at least 0.90 |
+| R | `python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner` then `python3 tests/mutate.py`, in a loop, on vCPUs 8-10, in a user scope with `MemoryMax=6G` (checked to be applied), temporary files on disk | at least 0.20 |
+| P | `stress-ng --cpu 8` on vCPUs 0-7, the benchmark's own: a sanity check | at most 0.10 |
+| W | `stress-ng --cpu 1 --cpu-load 20` on vCPU 7: a weak control | at most 0.10 |
+| T0 | the 1 s sampler stopped | at most 0.10 |
+
+Busy is the share of time vCPUs 8-10 were neither idle, in iowait, nor stolen
+by the hypervisor, between `/proc/stat` snapshots taken just before and just
+after llama-bench.
 
 Ten rounds, each a random order of the eight, seed 20261205, written to
 `schedule.tsv` first. An invocation counts when it exits 0, its load (if any)
-is still running at its end, the sampler is running (except under T0), and
-vCPUs 8-10 were at least as busy as the table requires. One that does not count
+is still running at its end, the sampler is running (except under T0),
+llama-bench wrote its two rows, and vCPUs 8-10 were as busy as the table
+says. One that does not count
 is run again once at the end of its round; the last counted attempt is used,
 and a condition with none in a round is missing from that round. Steal time and
 pressure stall information are recorded and described, not used to exclude.
@@ -434,10 +441,14 @@ whichever counted; a round with neither is void. For each condition, the mean
 log ratio to the reference and its 90 % t-interval over the rounds (the two
 one-sided tests at 5 %). N2 is compared with N directly. Equivalent: the
 interval within 0.99 to 1.01 for tg128 and 0.98 to 1.02 for pp512. Slower: the
-interval's upper end below the lower bound. The bounds are half of the
-smallest differences later phases set out to resolve, 2 % in tg128 and 4 % in
-pp512; pp512 is the noisier test (3.0 % spread in L2's copied-table condition
-against 0.4 % for tg128). Reading: `analysis/l3_report.py`.
+interval's upper end below the lower bound. The bounds are a choice made
+here, not derived: interference smaller than 1 % in tg128 or 2 % in pp512 is
+treated as negligible for this repository's later comparisons, and anything
+larger is to be avoided by keeping other work off the host. pp512 gets the
+wider bound because it is the noisier test (3.0 % spread in L2's copied-table
+condition against 0.4 % for tg128). No verdict is computed from a run that is
+incomplete: fewer than the ten scheduled rounds, an interrupted invocation, or
+a dry run. Reading: `analysis/l3_report.py`.
 
 **Predictions.**
 
@@ -448,14 +459,18 @@ against 0.4 % for tg128). Reading: `analysis/l3_report.py`.
    reported beside N2's as a description of burstiness, not judged: N2's ratio
    is to N alone and R's to the mean of N and N2, so the two are not on the same
    scale.
-5. P is slower in both. If it is not, nothing in this phase is evidence.
-6. Exploratory: whether W's interval excludes 1, in each test.
+5. P is slower in both. If it is not, nothing in this phase is evidence. P
+   shows only that a large effect is seen; that a small one would be is
+   shown, or not, by how narrow the intervals are.
+6. Exploratory: whether W's interval excludes 1, in each test. W is there to
+   show how small an effect this design resolves; it decides nothing.
 7. T0 is equivalent in both.
 
 **Decision.** If prediction 5 or 1 fails, no other work runs during later
-measurements. Otherwise, other work may run during measurements on vCPUs 8-10
-if prediction 4 holds, started with `taskset -c 8-10`; memory-bandwidth-heavy
-work (builds) only if M is equivalent in both tests; no agents run during
-measurements in any case, since their tools are not confined to vCPUs 8-10.
+measurements. Otherwise, other work may run during measurements on vCPUs 8-10,
+started with `taskset -c 8-10`, if predictions 2 and 4 both hold (R alone kept
+the vCPUs about a third busy; C fills them); builds only if, in addition, M is
+equivalent in both tests. No agents run during measurements in any case, since
+their tools are not confined to vCPUs 8-10.
 If prediction 7 fails, later phases keep the sampler, as every phase so far
 has, and say so.

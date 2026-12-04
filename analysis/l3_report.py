@@ -38,6 +38,33 @@ def steal(path: Path) -> int:
     return total
 
 
+def psi_total(path: Path, kind: str) -> int:
+    """`some` stall total for CPU (full is not defined for cpu at the system level),
+    `full` for memory, in microseconds."""
+    want = "some" if kind == "cpu" else "full"
+    for line in path.read_text().splitlines():
+        p = line.split()
+        if p[:2] == [f"psi_{kind}", want]:
+            return int(p[-1].split("=")[1])
+    return 0
+
+
+def complete(run: Path, rows) -> list[str]:
+    """Reasons the run cannot be judged; empty when it can."""
+    why = []
+    planned = [l for l in (run / "schedule.tsv").read_text().splitlines() if l.strip()]
+    if len(planned) != 10:
+        why.append(f"schedule has {len(planned)} rounds, the registration 10")
+    done = {r["round"] for r in rows}
+    if len(done) != len(planned):
+        why.append(f"{len(done)} of {len(planned)} rounds have invocations")
+    if any(not l.split("\t")[0].isdigit() for l in (run / "index.tsv").read_text().splitlines()[1:] if l.strip()):
+        why.append("index.tsv records an interrupted invocation")
+    if "dry: 1" in (run / "env.txt").read_text():
+        why.append("a dry run")
+    return why
+
+
 def load(run: Path):
     rows, notes = [], []
     for r in csv.DictReader((run / "index.tsv").open(), delimiter="\t"):
@@ -54,7 +81,9 @@ def load(run: Path):
                          f"sampler {r['tele_alive']}, busy 8-10 {r['busy_8_10']}, rows {len(recs)})")
         rows.append({"seq": int(r["seq"]), "round": int(r["round"]), "cond": r["name"],
                      "attempt": int(r["attempt"]), "valid": valid, "busy": r["busy_8_10"],
-                     "steal": steal(run / f"{tag}.post") - steal(run / f"{tag}.pre"), **t})
+                     "steal": steal(run / f"{tag}.post") - steal(run / f"{tag}.pre"),
+                     "psi_cpu_some_ms": (psi_total(run / f"{tag}.post", "cpu") - psi_total(run / f"{tag}.pre", "cpu")) / 1000,
+                     **t})
     return rows, notes
 
 
@@ -68,13 +97,15 @@ def interval(logs):
 def main(run: Path) -> int:
     rows, notes = load(run)
     print(f"# Phase L3, {run.name}: {len(rows)} invocations, {sum(r['valid'] for r in rows)} counted")
+    incomplete = complete(run, rows)
     for n in notes:
         print(f"- {n}")
-    print("\n| seq | round | condition | attempt | counted | busy 8-10 | steal, vCPUs 0-7 | pp512 | tg128 |")
-    print("|---|---|---|---|---|---|---|---|---|")
+    print("\n| seq | round | condition | attempt | counted | busy 8-10 | steal, vCPUs 0-7 | CPU pressure ms | pp512 | tg128 |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
     for r in rows:
         print(f"| {r['seq']} | {r['round']} | {r['cond']} | {r['attempt']} | {'yes' if r['valid'] else 'no'} | "
-              f"{r['busy']} | {r['steal']} | {r.get('pp512', float('nan')):.2f} | {r.get('tg128', float('nan')):.2f} |")
+              f"{r['busy']} | {r['steal']} | {r['psi_cpu_some_ms']:.0f} | {r.get('pp512', float('nan')):.2f} | "
+              f"{r.get('tg128', float('nan')):.2f} |")
     use = {}
     for r in sorted((r for r in rows if r["valid"]), key=lambda r: r["seq"]):
         use[(r["round"], r["cond"])] = r          # last valid attempt wins
@@ -110,9 +141,12 @@ def main(run: Path) -> int:
                            "sd": st.stdev(logs), "n": len(logs)}
             print(f"| {c} | {t} | {len(logs)} | {math.exp(m):.4f} | {math.exp(lo):.4f} to {math.exp(hi):.4f} | "
                   f"+/-{b:.0%} | {'yes' if eq else 'no'} | {'yes' if slower else 'no'} | {st.stdev(logs):.4f} |")
-    need = [(c, t) for c in ("N2", "C", "M", "R", "P", "W", "T0") for t in TESTS]
+    if incomplete:
+        print("\nNo verdicts: " + "; ".join(incomplete) + ".")
+        return 1
+    need = [(c, t) for c in ("N2", "C", "R", "P", "T0") for t in TESTS] + [("M", "tg128")]
     if any(k not in res for k in need):
-        print("\nVerdicts not computed: some condition has fewer than two rounds.")
+        print("\nNo verdicts: a condition the decision needs has fewer than two rounds.")
         return 1
     print("\n## Verdicts")
     sanity = res[("P", "tg128")]["slower"] and res[("P", "pp512")]["slower"]
@@ -128,26 +162,28 @@ def main(run: Path) -> int:
     ]
     for name, ok in lines:
         print(f"- {name} -> {'holds' if ok else 'fails'}")
-    w = res[("W", "tg128")], res[("W", "pp512")]
-    print(f"- P6 (exploratory), W's interval excludes 1: tg128 {w[0]['hi'] < 1 or w[0]['lo'] > 1}, "
-          f"pp512 {w[1]['hi'] < 1 or w[1]['lo'] > 1}")
+    for t in TESTS:
+        w = res.get(("W", t))
+        print(f"- P6 (exploratory), W's interval excludes 1 in {t}: "
+              + ("too few rounds" if w is None else str(w["hi"] < 1 or w["lo"] > 1)))
     print("- Described, not judged: SD of log ratios, R against N2 (whose ratio is to N alone, so its "
           "variance is about 4/3 of R's under no effect): "
           + ", ".join(f"{t} {res[('R', t)]['sd']:.4f} vs {res[('N2', t)]['sd']:.4f}" for t in TESTS))
-    m_pp = res[("M", "pp512")]
-    print(f"- M in pp512 (exploratory): {m_pp['lo']:.4f} to {m_pp['hi']:.4f}, equivalent within +/-2 %: "
-          f"{'yes' if m_pp['eq'] else 'no'}")
+    m_pp = res.get(("M", "pp512"))
+    print("- M in pp512 (exploratory): " + ("too few rounds" if m_pp is None else
+          f"{m_pp['lo']:.4f} to {m_pp['hi']:.4f}, equivalent within +/-2 %: {'yes' if m_pp['eq'] else 'no'}"))
     print("\n## Decision fixed in the registration")
-    if not sanity:
-        print("- P5 failed: the design did not detect even direct contention; no verdict above is evidence, and other work is not run during measurements.")
-    elif not eq("N2"):
-        print("- P1 failed: the noise floor is wider than the bounds; no equivalence above is evidence, and other work is not run during measurements.")
+    if not sanity or not eq("N2"):
+        print("- " + ("P5 failed: the design did not detect even direct contention" if not sanity else
+                      "P1 failed: the noise floor is wider than the bounds")
+              + "; no equivalence above is evidence. No other work runs during later measurements.")
     else:
-        share = eq("R")
-        print(f"- Other work on vCPUs 8-10 during measurements: {'allowed' if share else 'not allowed'}.")
-        print(f"- Memory-bandwidth-heavy work (builds) during measurements: "
-              f"{'allowed' if res[('M', 'pp512')]['eq'] and res[('M', 'tg128')]['eq'] else 'not allowed'}.")
-        print(f"- The 1 s sampler: {'no measurable effect' if eq('T0') else 'its effect is not within the bounds; later phases keep it and say so'}.")
+        light = eq("C") and eq("R")
+        heavy = light and m_pp is not None and m_pp["eq"] and res[("M", "tg128")]["eq"]
+        print(f"- Other work on vCPUs 8-10 during measurements (needs P2 and P4): {'allowed' if light else 'not allowed'}.")
+        print(f"- Builds during measurements (need P2, P4, and M equivalent in both tests): {'allowed' if heavy else 'not allowed'}.")
+    print(f"- The 1 s sampler: {'no effect outside the bounds' if eq('T0') else 'not shown equivalent; later phases keep it and say so'}.")
+    print("- Agents: never during measurements, whatever the above.")
     return 0
 
 
