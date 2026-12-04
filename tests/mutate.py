@@ -3,7 +3,9 @@
     python3 tests/mutate.py
 
 A test that still passes with its defect restored is decorative, and this exits
-non-zero. Runs in a mirror of the tracked files, never in the working tree.
+non-zero. A mutation is caught only when its test fails an assertion: a test
+that errors (an exception, an import failure) has not shown that it checks the
+defect, and that is reported as a problem too. Runs in a mirror of the tracked files, never in the working tree.
 Before any mutation, every named test is run once on the unmutated mirror and
 must pass: a test that fails clean would make its mutation read as caught.
 Bytecode is not written, so a cached .pyc cannot outlive a restore.
@@ -79,6 +81,16 @@ MUTATIONS = [
      '    # TARGET_FILES_AT_START = [{"path": f, "sha256": sha256(f)} for f in target_files(TARGET)]\n'
      '    TARGET_FILES_AT_START = [{"path": TARGET, "sha256": sha256(TARGET)}]\n',
      "tests.test_qwen4_runner.EverySplitOfTheTargetIsHashed"),
+    ("the end-of-run comparison skips the split list",
+     "bench/retest_runner.py",
+     "        if before == v:\n            continue\n",
+     "        if before == v or k == \"target_files\":\n            continue\n",
+     "tests.test_qwen4_runner.AChangedSplitIsNamed"),
+    ("target_sha256 records the last split",
+     "bench/retest_runner.py",
+     '"target_sha256": TARGET_FILES_AT_START[0]["sha256"],',
+     '"target_sha256": TARGET_FILES_AT_START[-1]["sha256"],',
+     "tests.test_qwen4_runner.EverySplitOfTheTargetIsHashed"),
 ]
 
 
@@ -97,10 +109,17 @@ def mirror(dst: Path) -> None:
         shutil.copy2(src, dst / rel)
 
 
-def run(test: str, cwd: Path) -> int:
+def run(test: str, cwd: Path) -> str:
+    """'ok', 'failed' (an assertion failed, nothing errored) or 'errored'."""
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-    return subprocess.run([sys.executable, "-m", "unittest", "-q", test], cwd=cwd,
-                          env=env, capture_output=True, text=True, timeout=600).returncode
+    p = subprocess.run([sys.executable, "-m", "unittest", "-q", test], cwd=cwd,
+                       env=env, capture_output=True, text=True, timeout=600)
+    tail = p.stderr.strip().splitlines()[-1] if p.stderr.strip() else ""
+    if p.returncode == 0 and tail.startswith("OK"):
+        return "ok"
+    if "errors=" in tail or p.returncode != 1 or not tail.startswith("FAILED"):
+        return "errored"
+    return "failed"
 
 
 def main() -> int:
@@ -109,8 +128,8 @@ def main() -> int:
         m = Path(d)
         mirror(m)
         for test in sorted({t for *_, t in MUTATIONS}):
-            if run(test, m) != 0:
-                print(f"CONTROL FAILED {test}: it fails on the unmutated tree")
+            if run(test, m) != "ok":
+                print(f"CONTROL FAILED {test}: it does not pass on the unmutated tree")
                 bad += 1
         if bad:
             return 1
@@ -124,11 +143,14 @@ def main() -> int:
                 continue
             p.write_text(src.replace(good, defect), encoding="utf-8")
             try:
-                rc = run(test, m)
+                got = run(test, m)
             finally:
                 p.write_text(src, encoding="utf-8")
-            if rc == 0:
+            if got == "ok":
                 print(f"SURVIVED {desc}")
+                bad += 1
+            elif got == "errored":
+                print(f"ERRORED  {desc}: the test raised instead of failing an assertion")
                 bad += 1
             else:
                 print(f"caught   {desc}")

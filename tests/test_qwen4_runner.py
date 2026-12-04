@@ -33,6 +33,7 @@ class TheFitterIsOffUnlessAsked(unittest.TestCase):
 
     def test_a_pinned_run_says_fit_off(self):
         m = load()
+        self.assertIn("--fit", m.COMMON_ARGS)
         i = m.COMMON_ARGS.index("--fit")
         self.assertEqual(m.COMMON_ARGS[i + 1], "off")
 
@@ -45,7 +46,7 @@ class TheFitterIsOffUnlessAsked(unittest.TestCase):
 
 class TheEngramPlacementIsAChoiceThatFailsClosed(unittest.TestCase):
 
-    def test_ram_keeps_the_table_resident_on_the_cpu(self):
+    def test_ram_prefetches_the_mapped_table_at_load(self):
         m = load(BENCH_ENGRAM="ram")
         self.assertEqual(m.ENGRAM_ARGS,
                          ["-ot", "per_layer_token_embd=CPU", "--lazy-mode", "off"])
@@ -128,6 +129,40 @@ class EverySplitOfTheTargetIsHashed(unittest.TestCase):
         self.assertIn('"target_files" : files_after', code)
         self.assertIn('files_after = [ { "path" : f , "sha256" : sha256 ( f ) } '
                       'for f in target_files ( TARGET ) ]', code)
+        self.assertIn('model_moved = moved_models ( manifest , after )', code)
+
+    def test_the_first_files_hash_is_the_first_split(self):
+        self.assertIn('"target_sha256" : TARGET_FILES_AT_START [ 0 ] [ "sha256" ]', self._code())
+
+
+class AChangedSplitIsNamed(unittest.TestCase):
+    """The end-of-run comparison, run on manifests rather than read as text."""
+
+    START = {"target_sha256": "a" * 64,
+             "target_files": [{"path": "/m/q-00001-of-00002.gguf", "sha256": "a" * 64},
+                              {"path": "/m/q-00002-of-00002.gguf", "sha256": "b" * 64}]}
+
+    def test_an_unchanged_run_moves_nothing(self):
+        m = load()
+        after = {k: v for k, v in self.START.items()}
+        self.assertEqual(m.moved_models(self.START, after), [])
+
+    def test_a_replaced_second_split_is_reported_by_name(self):
+        m = load()
+        after = {"target_sha256": "a" * 64,
+                 "target_files": [{"path": "/m/q-00001-of-00002.gguf", "sha256": "a" * 64},
+                                  {"path": "/m/q-00002-of-00002.gguf", "sha256": "c" * 64}]}
+        got = m.moved_models(self.START, after)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("q-00002-of-00002.gguf", got[0])
+
+    def test_a_split_gone_by_the_end_is_reported(self):
+        m = load()
+        after = {"target_sha256": None,
+                 "target_files": [{"error": "MODEL_TARGET is split into 2 files and these are missing"}]}
+        got = m.moved_models(self.START, after)
+        self.assertTrue(any("q-00002-of-00002.gguf" in g for g in got), got)
+        self.assertTrue(any("target_sha256" in g for g in got), got)
 
 
 if __name__ == "__main__":

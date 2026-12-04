@@ -288,10 +288,10 @@ COMMON_ARGS_PINNED = [
 COMMON_ARGS = ([a for i, a in enumerate(COMMON_ARGS_PINNED)
                 if not (a == "-ngl" or (i > 0 and COMMON_ARGS_PINNED[i - 1] == "-ngl"))]
                if FIT else COMMON_ARGS_PINNED)
-# llama.cpp's memory fitter is on by default in the builds this repository uses
-# (`--fit`, default 'on', at a274a3948); 3737e4137, which the qwen3.6 runs used,
-# predates that default. The fitter adjusts whatever the command line leaves
-# unset, so a run that pins its placement says so.
+# The memory fitter (`--fit`) is on by default, and the comment above records
+# that at 3737e4137 it aborted, changing nothing, when -ngl was pinned. Whether
+# it still does at a274a3948 was not checked; passing `--fit off` makes a pinned
+# run independent of that.
 if not FIT:
     COMMON_ARGS = COMMON_ARGS + ["--fit", "off"]
 # Qwen4-35B-A3B's per-layer n-gram table (`per_layer_token_embd`, 11.52 GB at
@@ -946,6 +946,28 @@ def _mapped_objects(pid: int) -> dict:
     if not out:
         return {"error": f"no shared object mapped by pid {pid}, which cannot be "
                          f"true of a dynamically linked process"}
+    return out
+
+
+def moved_models(manifest: dict, after: dict) -> list[str]:
+    """Each model hash that differs between the start of a run and its end.
+
+    `target_files` is compared file by file, so the message names the split
+    that changed; the scalar fields are compared as values.
+    """
+    out = []
+    for k, v in after.items():
+        before = manifest.get(k)
+        if before == v:
+            continue
+        if k == "target_files":
+            b = {x.get("path"): x.get("sha256") for x in before or []}
+            a = {x.get("path", "error"): x.get("sha256", x.get("error")) for x in v}
+            for path in sorted(set(b) | set(a)):
+                if b.get(path) != a.get(path):
+                    out.append(f"{path}: {str(b.get(path))[:12]} -> {str(a.get(path))[:12]}")
+        else:
+            out.append(f"{k} {str(before)[:12]} -> {str(v)[:12]}")
     return out
 
 
@@ -2186,9 +2208,8 @@ def main() -> None:
     SCHEDULE = build_schedule(arms, REPEATS, ORDER_MODE)
 
     OUT.mkdir(parents=True, exist_ok=True)
-    # Each split hashed once. The first is also `target_sha256`, which every
-    # earlier manifest carried; hashing it twice read 20 GB again before the
-    # first arm and pushed the other split out of the page cache.
+    # Each split hashed once. The first is also `target_sha256`, the field every
+    # earlier manifest carried.
     TARGET_FILES_AT_START = [{"path": f, "sha256": sha256(f)} for f in target_files(TARGET)]
     manifest = {
         "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -2312,20 +2333,21 @@ def main() -> None:
     # something else while the manifest still named the original. Hash again at
     # the end and require the same answer.
     # Every split, not only the first: the table is the second file of a Qwen4
-    # quant, and a check of the first alone could not see it replaced.
-    files_after = [{"path": f, "sha256": sha256(f)} for f in target_files(TARGET)]
-    after = {"target_sha256": files_after[0]["sha256"],
+    # quant, and a check of the first alone could not see it replaced. A split
+    # that has gone is a problem in the record, not an exit before it is written.
+    try:
+        files_after = [{"path": f, "sha256": sha256(f)} for f in target_files(TARGET)]
+    except SystemExit as e:
+        files_after = [{"error": str(e)}]
+    after = {"target_sha256": files_after[0].get("sha256"),
              "target_files": files_after,
              "draft_sha256": sha256(DRAFT) if DRAFT else None,
              "dflash_sha256": sha256(DFLASH) if DFLASH else None,
              "mtp_sha256": sha256(MTP) if MTP else None}
-    model_moved = [k for k, v in after.items() if manifest.get(k) != v]
+    model_moved = moved_models(manifest, after)
     problems = validate_run(OUT, arms, REPEATS, results)
     if model_moved:
-        problems.append(
-            "a model file changed while the matrix ran: "
-            + "; ".join(f"{k} {str(manifest.get(k))[:12]} -> {str(after[k])[:12]}"
-                        for k in model_moved))
+        problems.append("a model file changed while the matrix ran: " + "; ".join(model_moved))
     stamp = {
         "model_sha256_after": after,
         "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
