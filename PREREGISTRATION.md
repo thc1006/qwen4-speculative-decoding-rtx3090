@@ -142,7 +142,8 @@ the run and was not predicted.
   1930.48. The four `-lzm on` invocations ran at 115.56 to 116.73 and 1500.75
   to 1513.97. Every invocation except those four used `-lzm off`. The
   likeliest cause is the page cache. Under `-lzm off` both files are read in at
-  load (32.0 GB, more than the host's 31 GiB), and the table is then read
+  load (29.84 GiB, more than the 23.59 GiB available when the run started,
+  though less than the host's 31.28 GiB), and the table is then read
   through evictable mapped pages with no per-ubatch prefetch; during decode only
   the 11.5 GB table needs to stay cached, and 25.3 GB was available when the
   run started. Whether its pages are evicted during the timed tests is what L2
@@ -175,3 +176,10 @@ cites. `POSIX_MADV_RANDOM` for the lazy range is at line 745, not within
 1063-1133, which is the per-row `MADV_WILLNEED` prefetch. The addendum is left
 as it was pushed, since its commit time is the record that it preceded the
 depth output.
+
+The addendum's sentence "The two files of this quant are 32.0 GB and the host
+has 31 GiB, so they cannot both stay in the page cache" compares decimal GB
+with binary GiB. The files are 32,036,540,704 bytes, 29.84 GiB; the host has
+31.28 GiB. What they exceeded was the memory available, 23.59 GiB when L1
+started, not the total. The L1 results above were corrected the same way after
+review; their first version made the same comparison.

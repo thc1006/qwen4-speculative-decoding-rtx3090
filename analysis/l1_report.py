@@ -126,7 +126,7 @@ def main(run: Path) -> int:
     six = [r["avg_ts"] for k in (("power", "420W"), ("threads", "t12"), ("depth", "d0_q8_0"))
            for r in by[(k[0], k[1], "tg128")]]
     p1 = st.mean(six)
-    print(f"- P1, tg128 at the default arguments in [120, 145]: mean of {len(six)} = {p1:.2f} "
+    print(f"- P1, tg128 at this phase's default arguments (-lzm off) in [120, 145]: mean of {len(six)} = {p1:.2f} "
           f"-> {'holds' if 120 <= p1 <= 145 else 'fails'}")
     for test in ("tg128", "pp512"):
         xs = [r["avg_ts"] for k in (("power", "420W"), ("threads", "t12"), ("depth", "d0_q8_0"))
