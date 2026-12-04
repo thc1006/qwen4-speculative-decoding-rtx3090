@@ -5,7 +5,7 @@ what changes that speed: MTP speculative decoding, the K/V cache type at long
 context, where the 11.5 GB n-gram ("engram") table lives, the power limit, and
 CPU threads.
 
-**Status, 2026-12-05:** phases L1 and L2 have run. Their results and limits
+**Status, 2026-12-05:** phases L1 to L3 have run. Their results and limits
 are below. Speculative decoding has not been measured yet.
 
 ## How the measurements are made
@@ -85,6 +85,24 @@ these runs used random tokens; whether the gap holds on a host with more RAM,
 or on real text, was not measured.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l2-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l2_report_l2_20261205_012903.md).
+
+### L3 results
+
+L3 asked whether other work can run on three of the host's vCPUs while the
+benchmark runs on eight others, and whether the 1 s GPU sampler every phase
+runs changes the result. Ten rounds of eight conditions, with the table copied
+into memory as in L2. tg128 stayed within 1 % of the idle reference in every
+condition but one: eight CPU-bound workers on the benchmark's own vCPUs, which
+cost 8.9 %. pp512 did not pass. Under memory-bandwidth load, under a loop of
+this repository's tests, and with the sampler stopped, 10 of 30 invocations
+had one or two of their five repetitions 15 to 23 % below the typical one;
+none of the 20 idle invocations, or the 10 with the other three vCPUs fully
+busy, did. The cause was not identified. As registered before the run, later
+phases therefore run nothing else during measurements and keep the sampler.
+Two invocations aborted with a GPU context-switch timeout (Xid 109) and were
+run again.
+[Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l3-results-2026-12-05),
+[the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l3_report_l3_20261205_025955.md).
 
 ## Figures from elsewhere this work starts from
 
