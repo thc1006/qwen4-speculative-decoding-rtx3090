@@ -270,14 +270,16 @@ What this shows and what it does not:
   and `analysis/l1_report.py` was run over L1's files; during invocation 10 two
   commits were made (01:33:14). Which invocations were affected, and by how
   much, cannot be told from what was recorded.
-- **The report's sensitivity section** leaves out invocations 8 to 10, the ones
-  with timestamped activity. Without them `mmap_lzmoff`'s tg128 spread is 0.9 %
+- **The report's sensitivity section** leaves out invocations 8 to 10, which
+  span the timestamped activity (01:32:09 in invocation 8 to 01:33:14 in
+  invocation 10). Without them `mmap_lzmoff`'s tg128 spread is 0.9 %
   instead of 4.8 %, and the condition means move by at most 0.8 % in tg128 and
-  3.2 % in pp512. That does not isolate the other work: the two slow
-  `mmap_lzmoff` invocations, 6 and 8, are also the only two of that condition
-  that ran straight after `read_lzmoff`, which takes about 12 GiB of anonymous
-  memory, and both started with the first model file partly evicted (8.08 and
-  4.47 GB of its 20.52 GB cached). What ran beside invocation 6 was file edits
+  3.2 % in pp512. That does not isolate the other work. The two slowest
+  `mmap_lzmoff` invocations in pp512, 6 and 8 (8 is also its slowest in
+  tg128), are the only two of that condition that ran straight after
+  `read_lzmoff`, which takes about 12 GiB of anonymous memory, and they started
+  with the least of the first model file cached of any `mmap_lzmoff`
+  invocation (8.08 and 4.47 GB of its 20.52 GB). What ran beside invocation 6 was file edits
   and, possibly, the review process.
 - **In pp512 both mapped conditions varied and the copy did not**: 29.7 % and
   26.5 % against 3.0 % (19.4 % and 26.5 % without invocations 8 to 10). In

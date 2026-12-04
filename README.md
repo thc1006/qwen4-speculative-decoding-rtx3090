@@ -79,7 +79,7 @@ whole table prefetched at load 113.49 and 1,733.60. In pp512 both mapped
 conditions varied from run to run, by 29.7 % and 26.5 %, and the copy by
 3.0 %. Other work ran on the host during part of the phase, against its
 registration; the report shows how the figures change without the three
-invocations that have timestamped activity (the copy stays fastest and
+invocations that span the timestamped activity (the copy stays fastest and
 steadiest). The copy's process peaked at about 12 GiB of resident memory, and
 these runs used random tokens; whether the gap holds on a host with more RAM,
 or on real text, was not measured.
