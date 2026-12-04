@@ -1,14 +1,17 @@
-"""Phase L3's reading, as PREREGISTRATION.md fixes it.
+"""Phase L3's reading, as PREREGISTRATION.md fixes it (L3 as revised before its run).
 
     python3 analysis/l3_report.py results/l3_<stamp>
 
-For each round and each condition X, the ratio X / N of llama-bench's avg_ts,
-N being the same round's idle-cores invocation. Over the rounds: the mean log
-ratio and its 90 % t-interval, which is the two one-sided tests at 5 % each.
-A condition is equivalent to N when the whole interval lies within +/-2 %
-(ratios 0.98 to 1.02). Also per invocation: steal time on the benchmark's vCPUs
-0-7 (from /proc/stat) and whether the condition's load was still running when
-the benchmark ended.
+An invocation counts when index.tsv marks it valid (exit 0, its load running at
+the end, the sampler running unless the condition stops it, and vCPUs 8-10 at
+least as busy as the condition requires). For each condition and round the
+last valid attempt is used. The reference in each round is the geometric mean
+of N and N2, or the one of them that is valid; a round with neither is void.
+
+Over the rounds: the mean log ratio to the reference and its 90 % t-interval,
+which is the two one-sided tests at 5 % each. Equivalent: the interval lies
+within the test's bound, 0.99 to 1.01 for tg128 and 0.98 to 1.02 for pp512.
+Slower: the interval's upper end is below the lower bound.
 """
 from __future__ import annotations
 
@@ -19,16 +22,14 @@ import statistics as st
 import sys
 from pathlib import Path
 
-# two-sided 90 % t quantiles, df 1..30
 T90 = [6.314, 2.920, 2.353, 2.132, 2.015, 1.943, 1.895, 1.860, 1.833, 1.812,
        1.796, 1.782, 1.771, 1.761, 1.753, 1.746, 1.740, 1.734, 1.729, 1.725,
        1.721, 1.717, 1.714, 1.711, 1.708, 1.706, 1.703, 1.701, 1.699, 1.697]
-BOUND = 0.02
-LOADED = ("N2", "C", "M", "R", "P", "T0", "TF")
+BOUND = {"tg128": 0.01, "pp512": 0.02}
+TESTS = ("tg128", "pp512")
 
 
 def steal(path: Path) -> int:
-    """Total steal ticks on vCPUs 0-7 (the eighth value of each cpuN line)."""
     total = 0
     for line in path.read_text().splitlines():
         p = line.split()
@@ -38,77 +39,116 @@ def steal(path: Path) -> int:
 
 
 def load(run: Path):
-    rows, bad = [], []
+    rows, notes = [], []
     for r in csv.DictReader((run / "index.tsv").open(), delimiter="\t"):
         if not r.get("seq", "").isdigit():
-            bad.append((r.get("round", "?"), r.get("seq"), 0))
+            notes.append(f"interrupted: {r.get('round')}")
             continue
-        tag = f"{int(r['seq']):03d}_r{r['round']}_p{r['pos']}_{r['name']}"
+        tag = f"{int(r['seq']):03d}_r{r['round']}_p{r['pos']}_{r['name']}_a{r['attempt']}"
         jl = run / f"{tag}.jsonl"
         recs = [json.loads(x) for x in jl.read_text().splitlines() if x.strip()] if jl.exists() else []
-        if r["rc"] != "0" or len(recs) != 2:
-            bad.append((tag, r["rc"], len(recs)))
-            continue
         t = {("pp512" if x["n_prompt"] else "tg128"): x["avg_ts"] for x in recs}
-        rows.append({"seq": int(r["seq"]), "round": int(r["round"]), "pos": int(r["pos"]),
-                     "cond": r["name"], "alive": r["load_alive_at_end"], **t,
-                     "steal": steal(run / f"{tag}.post") - steal(run / f"{tag}.pre")})
-    return rows, bad
+        valid = r["valid"] == "yes" and len(t) == 2
+        if not valid:
+            notes.append(f"not counted: {tag} (rc {r['rc']}, load {r['load_alive']}, "
+                         f"sampler {r['tele_alive']}, busy 8-10 {r['busy_8_10']}, rows {len(recs)})")
+        rows.append({"seq": int(r["seq"]), "round": int(r["round"]), "cond": r["name"],
+                     "attempt": int(r["attempt"]), "valid": valid, "busy": r["busy_8_10"],
+                     "steal": steal(run / f"{tag}.post") - steal(run / f"{tag}.pre"), **t})
+    return rows, notes
 
 
-def interval(logs: list[float]):
+def interval(logs):
     n = len(logs)
     m = st.mean(logs)
-    h = T90[n - 2] * st.stdev(logs) / math.sqrt(n) if n >= 2 else float("inf")
-    return math.exp(m), math.exp(m - h), math.exp(m + h)
+    h = T90[n - 2] * st.stdev(logs) / math.sqrt(n)
+    return m, m - h, m + h
 
 
 def main(run: Path) -> int:
-    rows, bad = load(run)
-    print(f"# Phase L3, {run.name}: {len(rows)} invocations with data")
-    for b in bad:
-        print(f"FAILED or interrupted: {b}")
-    print("\n| seq | round | pos | condition | pp512 | tg128 | load alive at end | steal ticks, vCPUs 0-7 |")
-    print("|---|---|---|---|---|---|---|---|")
+    rows, notes = load(run)
+    print(f"# Phase L3, {run.name}: {len(rows)} invocations, {sum(r['valid'] for r in rows)} counted")
+    for n in notes:
+        print(f"- {n}")
+    print("\n| seq | round | condition | attempt | counted | busy 8-10 | steal, vCPUs 0-7 | pp512 | tg128 |")
+    print("|---|---|---|---|---|---|---|---|---|")
     for r in rows:
-        print(f"| {r['seq']} | {r['round']} | {r['pos']} | {r['cond']} | {r['pp512']:.2f} | "
-              f"{r['tg128']:.2f} | {r['alive']} | {r['steal']} |")
-    by = {(r["round"], r["cond"]): r for r in rows}
+        print(f"| {r['seq']} | {r['round']} | {r['cond']} | {r['attempt']} | {'yes' if r['valid'] else 'no'} | "
+              f"{r['busy']} | {r['steal']} | {r.get('pp512', float('nan')):.2f} | {r.get('tg128', float('nan')):.2f} |")
+    use = {}
+    for r in sorted((r for r in rows if r["valid"]), key=lambda r: r["seq"]):
+        use[(r["round"], r["cond"])] = r          # last valid attempt wins
     rounds = sorted({r["round"] for r in rows})
+    ref, void = {}, []
+    for k in rounds:
+        have = [use[(k, c)] for c in ("N", "N2") if (k, c) in use]
+        if not have:
+            void.append(k)
+            continue
+        ref[k] = {t: math.exp(st.mean(math.log(h[t]) for h in have)) for t in TESTS}
+    if void:
+        print(f"\nVoid rounds (neither N nor N2 counted): {void}")
     res = {}
-    print(f"\n## Ratio to N, by round; mean and 90 % interval (equivalent if within {1-BOUND:.2f} to {1+BOUND:.2f})")
-    print("| condition | test | rounds | ratio | 90 % interval | equivalent | slower |")
-    print("|---|---|---|---|---|---|---|")
-    for c in LOADED:
-        for test in ("tg128", "pp512"):
-            logs = [math.log(by[(k, c)][test] / by[(k, "N")][test]) for k in rounds
-                    if (k, c) in by and (k, "N") in by]
+    print("\n## Ratio to the round's reference; mean and 90 % interval")
+    print("| condition | test | rounds | ratio | 90 % interval | bound | equivalent | slower | SD of log ratio |")
+    print("|---|---|---|---|---|---|---|---|---|")
+    for c in ("N2", "C", "M", "R", "P", "W", "T0"):
+        for t in TESTS:
+            if c == "N2":   # the noise floor: N2 against N directly
+                logs = [math.log(use[(k, "N2")][t] / use[(k, "N")][t]) for k in rounds
+                        if (k, "N2") in use and (k, "N") in use]
+            else:
+                logs = [math.log(use[(k, c)][t] / ref[k][t]) for k in rounds if (k, c) in use and k in ref]
             if len(logs) < 2:
-                print(f"| {c} | {test} | {len(logs)} | too few |")
+                print(f"| {c} | {t} | {len(logs)} | too few |")
                 continue
             m, lo, hi = interval(logs)
-            eq = lo >= 1 - BOUND and hi <= 1 + BOUND
-            slower = hi < 1 - BOUND
-            res[(c, test)] = (m, lo, hi, eq, slower)
-            print(f"| {c} | {test} | {len(logs)} | {m:.4f} | {lo:.4f} to {hi:.4f} | "
-                  f"{'yes' if eq else 'no'} | {'yes' if slower else 'no'} |")
-    need = [(c, t) for c in ("N2", "C", "R", "P", "T0", "M") for t in ("tg128", "pp512")]
+            b = BOUND[t]
+            eq = math.exp(lo) >= 1 - b and math.exp(hi) <= 1 + b
+            slower = math.exp(hi) < 1 - b
+            res[(c, t)] = {"eq": eq, "slower": slower, "lo": math.exp(lo), "hi": math.exp(hi),
+                           "sd": st.stdev(logs), "n": len(logs)}
+            print(f"| {c} | {t} | {len(logs)} | {math.exp(m):.4f} | {math.exp(lo):.4f} to {math.exp(hi):.4f} | "
+                  f"+/-{b:.0%} | {'yes' if eq else 'no'} | {'yes' if slower else 'no'} | {st.stdev(logs):.4f} |")
+    need = [(c, t) for c in ("N2", "C", "M", "R", "P", "W", "T0") for t in TESTS]
     if any(k not in res for k in need):
-        print("\nVerdicts not computed: a condition has fewer than two rounds.")
+        print("\nVerdicts not computed: some condition has fewer than two rounds.")
         return 1
     print("\n## Verdicts")
-    def v(name, ok):
+    sanity = res[("P", "tg128")]["slower"] and res[("P", "pp512")]["slower"]
+    def eq(c):
+        return all(res[(c, t)]["eq"] for t in TESTS)
+    lines = [
+        ("P1, N2 equivalent to N in both tests", eq("N2")),
+        ("P2, C equivalent in both", eq("C")),
+        ("P3, M equivalent in tg128", res[("M", "tg128")]["eq"]),
+        ("P4, R equivalent in both", eq("R")),
+        ("P5, P slower in both (sanity check)", sanity),
+        ("P7, T0 equivalent in both", eq("T0")),
+    ]
+    for name, ok in lines:
         print(f"- {name} -> {'holds' if ok else 'fails'}")
-    v("P1, N2 equivalent to N in tg128 and pp512", res[("N2", "tg128")][3] and res[("N2", "pp512")][3])
-    v("P2, C equivalent to N in tg128 and pp512", res[("C", "tg128")][3] and res[("C", "pp512")][3])
-    v("P3, M equivalent to N in tg128", res[("M", "tg128")][3])
-    v("P4, R equivalent to N in tg128 and pp512", res[("R", "tg128")][3] and res[("R", "pp512")][3])
-    p5 = res[("P", "tg128")][4] and res[("P", "pp512")][4]
-    v("P5, P slower than 0.98 in tg128 and pp512 (the control that must detect)", p5)
-    v("P6, T0 equivalent to N in tg128 and pp512", res[("T0", "tg128")][3] and res[("T0", "pp512")][3])
-    if not p5:
-        print("  P5 failed: the design could not detect interference, so no equivalence above is evidence.")
-    return 1 if bad else 0
+    w = res[("W", "tg128")], res[("W", "pp512")]
+    print(f"- P6 (exploratory), W's interval excludes 1: tg128 {w[0]['hi'] < 1 or w[0]['lo'] > 1}, "
+          f"pp512 {w[1]['hi'] < 1 or w[1]['lo'] > 1}")
+    print("- Described, not judged: SD of log ratios, R against N2 (whose ratio is to N alone, so its "
+          "variance is about 4/3 of R's under no effect): "
+          + ", ".join(f"{t} {res[('R', t)]['sd']:.4f} vs {res[('N2', t)]['sd']:.4f}" for t in TESTS))
+    m_pp = res[("M", "pp512")]
+    print(f"- M in pp512 (exploratory): {m_pp['lo']:.4f} to {m_pp['hi']:.4f}, equivalent within +/-2 %: "
+          f"{'yes' if m_pp['eq'] else 'no'}")
+    print("\n## Decision fixed in the registration")
+    if not sanity:
+        print("- P5 failed: the design did not detect even direct contention; no verdict above is evidence, and other work is not run during measurements.")
+    elif not eq("N2"):
+        print("- P1 failed: the noise floor is wider than the bounds; no equivalence above is evidence, and other work is not run during measurements.")
+    else:
+        share = eq("R")
+        print(f"- Other work on vCPUs 8-10 during measurements: {'allowed' if share else 'not allowed'}.")
+        print(f"- Memory-bandwidth-heavy work (builds) during measurements: "
+              f"{'allowed' if res[('M', 'pp512')]['eq'] and res[('M', 'tg128')]['eq'] else 'not allowed'}.")
+        print(f"- The 1 s sampler: {'no measurable effect' if eq('T0') else 'its effect is not within the bounds; later phases keep it and say so'}.")
+    return 0
 
 
 if __name__ == "__main__":

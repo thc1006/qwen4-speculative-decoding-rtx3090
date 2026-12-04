@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Phase L3: can other work share the host, and does the sampler matter
-# (PREREGISTRATION.md, phase L3).
+# (PREREGISTRATION.md, phase L3 as revised before its run).
 #   bash bench/run_l3.sh            -> results/l3_<stamp>/
+#   L3_DRY=1 bash bench/run_l3.sh   sleep in place of llama-bench, one round
 # Stop it with TERM. Started in the background, bash leaves SIGINT ignored for
 # it (no job control), so an INT is not seen; TERM runs the cleanup below.
 #
-# Eight conditions, eight rounds, each round a seeded random order of the eight.
-# llama-bench runs pinned to vCPUs 0-7 with -t 8 and the table copied into
-# process memory (-lm none -lzm off), L2's steadiest condition. A condition's
-# load starts LEAD_S seconds before llama-bench and is stopped after it.
+# Eight conditions, ten rounds, each round a seeded random order. llama-bench
+# runs pinned to vCPUs 0-7 with -t 8 and the table copied into process memory
+# (-lm none -lzm off). Loads run on vCPUs 8-10; the 1 s sampler has vCPU 11 to
+# itself. A load starts LEAD_S before llama-bench and stops after it; GAP_S
+# separates invocations. An invocation that fails its checks is run again once
+# at the end of its round.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -20,18 +23,22 @@ STAMP=$(date +%Y%m%d_%H%M%S)
 OUT=$ROOT/results/l3_$STAMP
 LOCKS=("$ROOT/.gpu-in-use.lock" "$HOME/dev/qwen3.6-speculative-decoding-rtx3090/.gpu-in-use.lock")
 BENCH_CPUS=0-7
-WORK_CPUS=8-11
+WORK_CPUS=8-10
 TELE_CPU=11
 TIMEOUT_S=900
-LEAD_S=10
-ROUNDS=8
-DRY=${L3_DRY:-0}          # 1: replace llama-bench with `sleep 3` and run one round
-[ "$DRY" = 1 ] && ROUNDS=1
+LEAD_S=30
+GAP_S=15
+ROUNDS=10
 SEED=20261205
+DRY=${L3_DRY:-0}
+[ "$DRY" = 1 ] && ROUNDS=1 && LEAD_S=5 && GAP_S=2
 FIXED=(-m "$M" -ngl 999 -fa on -ot per_layer_token_embd=CPU -ctk q8_0 -ctv q8_0
        -d 0 -p 512 -n 128 -r 5 -t 8 -lm none -lzm off -o jsonl)
-CONDS=(N N2 C M R P T0 TF)
+CONDS=(N N2 C M R P W T0)
+# Minimum busy fraction of vCPUs 8-10 over an invocation for its load to count.
+declare -A MIN_BUSY=([C]=0.90 [M]=0.90 [R]=0.20)
 WORKTMP=$HOME/.cache/qwen4-l3-worktmp
+MEMMAX=6442450944   # 6 GiB, the R scope's MemoryMax
 
 die() { echo "REFUSED: $*" >&2; exit 2; }
 for v in $(compgen -e | grep -E '^(OMP_|GOMP_|KMP_)'); do unset "$v"; done
@@ -48,46 +55,43 @@ for L in "${LOCKS[@]}"; do
     echo "REFUSED: lock $L is held: $(cat "$L" 2>/dev/null)" >&2; exit 2
   fi
 done
-TELE=""; CHILD=""; LOAD=""; FAST=""; CUR=""
+
 PIDS=$OUT/.pids; mkdir -p "$PIDS"
-# spawn NAME CMD...: run CMD as the leader of a new session, waited on by
-# `setsid -w`, and record the leader's pid in $PIDS/NAME. The recorded pid is
-# the process group to signal; $! is only what `wait` needs. setsid forks when
-# its caller already leads a process group, so $! alone cannot name the group.
+declare -A WAITPID=()
+# spawn NAME CMD...: CMD runs as the leader of a new session (setsid -w forks
+# and waits for it); the leader's pid, which is also the session id, goes to
+# $PIDS/NAME. Every process the command starts stays in that session, even one
+# that moves to a process group of its own, as GNU timeout does.
 spawn() {
   local name=$1; shift
   rm -f "$PIDS/$name"
   setsid -w bash -c 'echo $$ > "$0"; exec "$@"' "$PIDS/$name" "$@" &
-  SPAWNED=$!
+  WAITPID[$name]=$!
   local i
   for i in $(seq 1 50); do [ -s "$PIDS/$name" ] && return 0; sleep 0.1; done
+  kill "${WAITPID[$name]}" 2>/dev/null
   return 1
 }
-# stop_group NAME WAITPID: signal the recorded group, then reap.
-stop_group() {
-  [ -n "${2:-}" ] || return 0
-  [ -s "$PIDS/$1" ] && kill -- "-$(cat "$PIDS/$1")" 2>/dev/null
-  wait "$2" 2>/dev/null
-  rm -f "$PIDS/$1"
-}
-alive_group() { [ -s "$PIDS/$1" ] && kill -0 -- "-$(cat "$PIDS/$1")" 2>/dev/null; }
-# Each start writes its own file: the sampler opens its output with `>`, so a
-# restart after a T0 invocation would otherwise erase everything before it.
-TELE_N=0
-start_tele() {
-  TELE_N=$((TELE_N + 1))
-  local f=$OUT/telemetry.csv
-  [ "$TELE_N" -gt 1 ] && f=$(printf '%s/telemetry_%02d.csv' "$OUT" "$TELE_N")
-  BENCH_TELEMETRY_OUT=$f spawn tele taskset -c "$TELE_CPU" chrt -i 0 \
-    bash bench/gpu_telemetry.sh raw 1 l3 >> "$OUT/telemetry.start" 2>&1
-  TELE=$SPAWNED
-}
-cleanup() {
-  if [ -n "$CHILD" ] && kill -0 "$CHILD" 2>/dev/null; then
-    stop_group child "$CHILD"
-    printf 'interrupted\t%s\t%s\n' "$CUR" "$(date -Iseconds)" >> "$OUT/index.tsv"
+alive() { [ -s "$PIDS/$1" ] && pgrep -s "$(cat "$PIDS/$1")" >/dev/null 2>&1; }
+# stop NAME: TERM the session, KILL what is left after 10 s, then reap.
+stop() {
+  local name=$1 sid i
+  if [ -s "$PIDS/$name" ]; then
+    sid=$(cat "$PIDS/$name")
+    pkill -TERM -s "$sid" 2>/dev/null
+    for i in $(seq 1 100); do pgrep -s "$sid" >/dev/null 2>&1 || break; sleep 0.1; done
+    pkill -KILL -s "$sid" 2>/dev/null
   fi
-  stop_group load "$LOAD"; stop_group fast "$FAST"; stop_group tele "$TELE"
+  [ -n "${WAITPID[$name]:-}" ] && wait "${WAITPID[$name]}" 2>/dev/null
+  unset "WAITPID[$name]"
+  rm -f "$PIDS/$name"
+}
+INVOCATION=""
+cleanup() {
+  [ -s "$PIDS/child" ] && printf 'interrupted\t%s\t%s\n' "$INVOCATION" "$(date -Iseconds)" >> "$OUT/index.tsv"
+  local f
+  for f in "$PIDS"/*; do [ -e "$f" ] && stop "$(basename "$f")"; done
+  rm -rf "${WORKTMP:?}"/mutate-* 2>/dev/null
   sudo -n nvidia-smi -i 0 -pl 420 >/dev/null 2>&1
   for T in "${TAKEN[@]}"; do rm -f "$T"; done
 }
@@ -97,9 +101,7 @@ trap 'exit 143' TERM
 
 ver=$("$BIN" --version 2>&1)
 case "$ver" in *"commit $PIN"*) ;; *) die "llama-bench is not commit $PIN: $ver" ;; esac
-for f in "$M" "$M2"; do
-  [ -f "$f.sha256ok" ] || die "$f has no sha256 record from fetch_quant.sh"
-done
+for f in "$M" "$M2"; do [ -f "$f.sha256ok" ] || die "$f has no sha256 record from fetch_quant.sh"; done
 apps=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader) || die "nvidia-smi failed"
 [ -z "$(echo "$apps" | grep -v '^$')" ] || die "the card has compute processes: $apps"
 pl=$(nvidia-smi --query-gpu=power.limit --format=csv,noheader,nounits | head -1) || die "nvidia-smi failed"
@@ -109,14 +111,23 @@ awk -v l="$load" 'BEGIN{exit !(l < 1.0)}' || die "load average is $load"
 pgrep -x llama-server >/dev/null && die "a llama-server is running"
 command -v stress-ng >/dev/null || die "stress-ng is missing"
 [ -x /usr/bin/time ] || die "GNU time is missing"
-systemd-run --user --scope -q -p MemoryMax=64M true || die "cannot start a user scope with MemoryMax"
+got=$(systemd-run --user --scope -q -p MemoryMax=$MEMMAX -- bash -c \
+      'cat "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.max"') || die "cannot start a user scope"
+[ "$got" = "$MEMMAX" ] || die "a scope's memory.max reads $got, not $MEMMAX: MemoryMax is not applied"
+mkdir -p "$WORKTMP"; rm -rf "${WORKTMP:?}"/mutate-*
 
+TELE_N=0
+start_tele() {
+  TELE_N=$((TELE_N + 1))
+  local f=$OUT/telemetry.csv
+  [ "$TELE_N" -gt 1 ] && f=$(printf '%s/telemetry_%02d.csv' "$OUT" "$TELE_N")
+  BENCH_TELEMETRY_OUT=$f spawn tele taskset -c "$TELE_CPU" chrt -i 0 \
+    bash bench/gpu_telemetry.sh raw 1 l3 >> "$OUT/telemetry.start" 2>&1 || die "the sampler did not start"
+  sleep 2
+  [ -s "$f" ] || die "the sampler wrote nothing to $f"
+}
 start_tele
-sleep 3
-[ -s "$OUT/telemetry.csv" ] || die "the telemetry sampler wrote nothing: $(cat "$OUT/telemetry.start")"
-mkdir -p "$WORKTMP"
 
-# The schedule: a seeded shuffle per round, written down before anything runs.
 python3 - "$SEED" "$ROUNDS" "${CONDS[@]}" > "$OUT/schedule.tsv" <<'PY'
 import random, sys
 seed, rounds, conds = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3:]
@@ -131,69 +142,96 @@ PY
   echo "date: $(date -Iseconds)"; echo "host: $(hostname)"; uname -a
   echo "llama-bench: $ver" | tr '\n' ' '; echo
   echo "fixed args: ${FIXED[*]}"
-  echo "bench cpus: $BENCH_CPUS  work cpus: $WORK_CPUS  telemetry cpu: $TELE_CPU  lead: $LEAD_S s  seed: $SEED"
+  echo "bench cpus: $BENCH_CPUS  work cpus: $WORK_CPUS  telemetry cpu: $TELE_CPU  lead: $LEAD_S s  gap: $GAP_S s  seed: $SEED  dry: $DRY"
+  for k in "${!MIN_BUSY[@]}"; do echo "min busy of vCPUs 8-10 for $k: ${MIN_BUSY[$k]}"; done
   cat "$M.sha256ok" "$M2.sha256ok"
   nvidia-smi --query-gpu=name,uuid,driver_version,power.limit --format=csv
   free -b; df -h /tmp | tail -1
 } > "$OUT/env.txt" 2>&1
 
-# Each condition's load: started in its own process group so it can be ended whole.
 start_load() {
-  LOAD=""; FAST=""
   case $1 in
-    N|N2|T0) ;;
-    C) spawn load stress-ng --cpu 4 --taskset "$WORK_CPUS" --timeout 0 > "$OUT/$CUR.load" 2>&1; LOAD=$SPAWNED ;;
-    M) spawn load stress-ng --stream 4 --taskset "$WORK_CPUS" --timeout 0 > "$OUT/$CUR.load" 2>&1; LOAD=$SPAWNED ;;
-    P) spawn load stress-ng --cpu 8 --taskset "$BENCH_CPUS" --timeout 0 > "$OUT/$CUR.load" 2>&1; LOAD=$SPAWNED ;;
-    R) spawn load systemd-run --user --scope -q -p MemoryMax=6G -p MemoryHigh=5G -- \
+    N|N2) ;;
+    C) spawn load stress-ng --cpu 3 --taskset "$WORK_CPUS" --timeout 0 --metrics-brief > "$OUT/$INVOCATION.load" 2>&1 ;;
+    M) spawn load stress-ng --stream 3 --taskset "$WORK_CPUS" --timeout 0 --metrics-brief > "$OUT/$INVOCATION.load" 2>&1 ;;
+    P) spawn load stress-ng --cpu 8 --taskset "$BENCH_CPUS" --timeout 0 --metrics-brief > "$OUT/$INVOCATION.load" 2>&1 ;;
+    W) spawn load stress-ng --cpu 1 --cpu-load 20 --taskset 7 --timeout 0 --metrics-brief > "$OUT/$INVOCATION.load" 2>&1 ;;
+    R) spawn load systemd-run --user --scope -q -p MemoryMax=$MEMMAX -- \
          taskset -c "$WORK_CPUS" env TMPDIR="$WORKTMP" PYTHONDONTWRITEBYTECODE=1 bash -c \
          'while true; do python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner; python3 tests/mutate.py; done' \
-         > "$OUT/$CUR.load" 2>&1; LOAD=$SPAWNED ;;
-    TF) spawn fast taskset -c "$TELE_CPU" nvidia-smi --query-gpu=timestamp,power.draw,clocks.sm,temperature.gpu,utilization.gpu \
-          --format=csv,noheader -lms 10 > "$OUT/$CUR.fast.csv" 2>&1; FAST=$SPAWNED ;;
-  esac
-  [ "$1" = T0 ] && { stop_group tele "$TELE"; TELE=""; }
-  return 0
+         > "$OUT/$INVOCATION.load" 2>&1 ;;
+    T0) stop tele ;;
+  esac || die "the load for $1 did not start"
 }
-# Called directly, never inside $( ): it restarts the sampler and must set TELE
-# in this shell, not in a subshell the next T0 could not see.
-ALIVE=none
-stop_load() {
-  ALIVE=none
-  if [ -n "$LOAD" ]; then alive_group load && ALIVE=yes || ALIVE=no; fi
-  if [ -n "$FAST" ]; then alive_group fast && ALIVE=yes || ALIVE=no; fi
-  stop_group load "$LOAD"; LOAD=""
-  stop_group fast "$FAST"; FAST=""
-  [ -z "$TELE" ] && start_tele
-  return 0
+# The busy fraction of vCPUs 8-10 between two /proc/stat snapshots.
+busy() {
+  python3 - "$1" "$2" <<'PY'
+import sys
+def cpus(p):
+    d = {}
+    for line in open(p):
+        f = line.split()
+        if f and f[0] in ("cpu8", "cpu9", "cpu10"):
+            v = list(map(int, f[1:9]))
+            d[f[0]] = (sum(v), v[3] + v[4])   # total, idle + iowait
+    return d
+a, b = cpus(sys.argv[1]), cpus(sys.argv[2])
+tot = sum(b[k][0] - a[k][0] for k in a); idle = sum(b[k][1] - a[k][1] for k in a)
+print(f"{(tot - idle) / tot:.3f}" if tot else "nan")
+PY
 }
 stat_cpus() { grep -E '^cpu([0-9]|1[01]) ' /proc/stat; sed 's/^/psi_cpu /' /proc/pressure/cpu; sed 's/^/psi_memory /' /proc/pressure/memory; }
 
-printf 'seq\tround\tpos\tname\trc\tload_alive_at_end\tstart\tend\targv\n' > "$OUT/index.tsv"
+printf 'seq\tround\tpos\tname\tattempt\trc\tload_alive\ttele_alive\tbusy_8_10\tvalid\tstart\tend\targv\n' > "$OUT/index.tsv"
 SEQ=0
+run_one() {  # round pos name attempt -> sets VALID
+  local r=$1 pos=$2 name=$3 attempt=$4
+  SEQ=$((SEQ + 1))
+  INVOCATION=$(printf '%03d_r%d_p%d_%s_a%d' "$SEQ" "$r" "$pos" "$name" "$attempt")
+  start_load "$name"
+  sleep "$LEAD_S"
+  local argv=(taskset -c "$BENCH_CPUS" "$BIN" "${FIXED[@]}")
+  [ "$DRY" = 1 ] && argv=(sleep 3)
+  stat_cpus > "$OUT/$INVOCATION.pre"
+  local t0; t0=$(date -Iseconds)
+  spawn child /usr/bin/time -f '%e %F %R %M' -o "$OUT/$INVOCATION.time" timeout "$TIMEOUT_S" "${argv[@]}" \
+    > "$OUT/$INVOCATION.jsonl" 2> "$OUT/$INVOCATION.err" || die "llama-bench did not start"
+  wait "${WAITPID[child]}"; local rc=$?
+  unset "WAITPID[child]"; rm -f "$PIDS/child"
+  stat_cpus > "$OUT/$INVOCATION.post"
+  local t1; t1=$(date -Iseconds)
+  local la=none ta=no
+  case $name in C|M|P|W|R) alive load && la=yes || la=no ;; esac
+  alive tele && ta=yes
+  local b; b=$(busy "$OUT/$INVOCATION.pre" "$OUT/$INVOCATION.post")
+  stop load
+  [ "$name" = R ] && rm -rf "${WORKTMP:?}"/mutate-*
+  [ "$name" = T0 ] && start_tele
+  VALID=yes
+  [ "$rc" = 0 ] || VALID=no
+  [ "$la" = no ] && VALID=no
+  [ "$name" != T0 ] && [ "$ta" = no ] && VALID=no
+  if [ -n "${MIN_BUSY[$name]:-}" ] && [ "$DRY" != 1 ]; then
+    awk -v b="$b" -v m="${MIN_BUSY[$name]}" 'BEGIN{exit !(b >= m)}' || VALID=no
+  fi
+  if [ "$name" != T0 ] && [ "$ta" = no ]; then stop tele; start_tele; fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$SEQ" "$r" "$pos" "$name" "$attempt" "$rc" \
+    "$la" "$ta" "$b" "$VALID" "$t0" "$t1" "${argv[*]}" >> "$OUT/index.tsv"
+  echo "[$(date +%T)] $INVOCATION rc=$rc load=$la tele=$ta busy8-10=$b valid=$VALID $(python3 "$ROOT/bench/l1_summary.py" "$OUT/$INVOCATION.jsonl" 2>/dev/null)"
+  INVOCATION=""
+  sleep "$GAP_S"
+}
+
 while IFS=$'\t' read -r r order; do
-  pos=0
+  pos=0; retry=()
   for name in $order; do
-    SEQ=$((SEQ + 1)); pos=$((pos + 1))
-    CUR=$(printf '%03d_r%d_p%d_%s' "$SEQ" "$r" "$pos" "$name")
-    start_load "$name"
-    sleep "$LEAD_S"
-    argv=(taskset -c "$BENCH_CPUS" "$BIN" "${FIXED[@]}")
-    [ "$DRY" = 1 ] && argv=(sleep 3)
-    stat_cpus > "$OUT/$CUR.pre"
-    t0=$(date -Iseconds)
-    spawn child /usr/bin/time -f '%e %F %R %M' -o "$OUT/$CUR.time" timeout "$TIMEOUT_S" "${argv[@]}" \
-      > "$OUT/$CUR.jsonl" 2> "$OUT/$CUR.err"
-    CHILD=$SPAWNED
-    wait "$CHILD"; rc=$?
-    rm -f "$PIDS/child"
-    CHILD=""
-    stat_cpus > "$OUT/$CUR.post"
-    t1=$(date -Iseconds)
-    stop_load
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$SEQ" "$r" "$pos" "$name" "$rc" "$ALIVE" "$t0" "$t1" "${argv[*]}" >> "$OUT/index.tsv"
-    echo "[$(date +%T)] $CUR rc=$rc load_alive=$ALIVE $(python3 "$ROOT/bench/l1_summary.py" "$OUT/$CUR.jsonl" 2>/dev/null)"
-    sleep 5
+    pos=$((pos + 1))
+    run_one "$r" "$pos" "$name" 1
+    [ "$VALID" = yes ] || retry+=("$name")
+  done
+  for name in "${retry[@]}"; do
+    pos=$((pos + 1))
+    run_one "$r" "$pos" "$name" 2
   done
 done < "$OUT/schedule.tsv"
 echo "done: $OUT"
