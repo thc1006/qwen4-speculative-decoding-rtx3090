@@ -125,7 +125,9 @@ rules the addendum fixed before the depth output was read.
 
 | prediction | measured | verdict |
 |---|---|---|
-| 1. tg128 at the default arguments in 120 to 145 | 109.67 (mean of 6) | fails |
+| 1. tg128 at this phase's default arguments (`-lzm off`) in 120 to 145 | 109.67 (mean of 6) | fails |
+| 2. tg128 falls with depth, q8_0 | below d 0 at every depth | holds |
+| 2. tg128 falls with depth, f16 | 1.088, 1.094, 1.032 of d 0 at d 16384, 32768, 65536 | fails |
 | 2. q8_0 at d 131072 keeps 0.35 to 0.65 of d 0 | 0.571 | holds |
 | 2. f16 at d 131072 keeps 0.70 to 0.95 of d 0 | 0.897 | holds |
 | 3. lazy / ram tg128 at least 0.95 | 1.069 | holds |
@@ -139,17 +141,19 @@ the run and was not predicted.
   1 ran at 104.81 to 113.37 tok/s for tg128 and their pp512 at 1162.82 to
   1930.48. The four `-lzm on` invocations ran at 115.56 to 116.73 and 1500.75
   to 1513.97. Every invocation except those four used `-lzm off`. The
-  likeliest cause is the page cache: the two files are 32.0 GB, the host has
-  31 GiB, and under `-lzm off` the table is read through evictable mapped pages
-  with no per-ubatch prefetch. This run recorded no page-fault or memory
-  pressure counts, so that is a hypothesis for L2 to test, not a finding.
+  likeliest cause is the page cache. Under `-lzm off` both files are read in at
+  load (32.0 GB, more than the host's 31 GiB), and the table is then read
+  through evictable mapped pages with no per-ubatch prefetch; during decode only
+  the 11.5 GB table needs to stay cached, and 25.3 GB was available when the
+  run started. Whether its pages are evicted during the timed tests is what L2
+  tests. This run recorded no page-fault or memory pressure counts.
 - **The depth ratios mix depth with cache state.** f16 ran faster at d 16384
   and d 32768 than at d 0 (ratios 1.088 and 1.094), and pp512 was 1.2 to 2.5
   times faster at every nonzero depth than at d 0, which depth cannot cause.
   llama-bench fills the depth with random tokens before the timed tests, which
   reads table rows into the page cache that the d 0 invocations never had. The
-  q8_0 and f16 ratios at d 131072 match prediction 2, but they are not clean
-  measurements of depth.
+  q8_0 and f16 ratios at d 131072 match prediction 2's ranges, its first
+  sentence fails for f16, and none of these is a clean measurement of depth.
 - **Prediction 4's second half is decided by 0.004**, against invocation-to-
   invocation differences of more than 0.1. It carries no information.
 - **Threads (exploratory).** pp512 depends on the thread count: 648.35 at one
@@ -162,3 +166,12 @@ the run and was not predicted.
   lines 2152, 2154 and 2190 at a274a3948), so the table is read uniformly at
   random. Real text repeats n-grams. How the table is read when the model
   generates real text was not measured here.
+
+### Erratum to the L1 addendum, 2026-12-05
+
+Two source citations in the addendum are off. `src/llama-mmap.cpp:714` is
+`POSIX_FADV_SEQUENTIAL`; `MAP_POPULATE` is at line 719, which the addendum also
+cites. `POSIX_MADV_RANDOM` for the lazy range is at line 745, not within
+1063-1133, which is the per-row `MADV_WILLNEED` prefetch. The addendum is left
+as it was pushed, since its commit time is the record that it preceded the
+depth output.

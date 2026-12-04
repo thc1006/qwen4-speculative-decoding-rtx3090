@@ -133,6 +133,14 @@ def main(run: Path) -> int:
               for r in by[(k[0], k[1], test)]]
         print(f"  the same six, {test}: mean {st.mean(xs):.2f}, min {min(xs):.2f}, max {max(xs):.2f}, "
               f"max / min - 1 = {100 * (max(xs) / min(xs) - 1):.1f} %")
+    # The prediction's first sentence: tg128 falls with depth for both K/V types.
+    for kv in ("q8_0", "f16"):
+        ratios = [(d, m("depth", f"d{d}_{kv}", "tg128") / m("depth", f"d0_{kv}", "tg128"))
+                  for d in (16384, 32768, 65536, 131072)]
+        falls = all(r < 1 for _, r in ratios)
+        print(f"- P2, {kv} tg128 below its d0 value at every depth: "
+              + ", ".join(f"d{d} {r:.3f}" for d, r in ratios)
+              + f" -> {'holds' if falls else 'fails'}")
     for kv, lo, hi in (("q8_0", 0.35, 0.65), ("f16", 0.70, 0.95)):
         r = m("depth", f"d131072_{kv}", "tg128") / m("depth", f"d0_{kv}", "tg128")
         print(f"- P2, {kv} tg128 at d131072 / d0 in [{lo}, {hi}]: {r:.3f} "

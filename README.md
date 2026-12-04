@@ -46,19 +46,23 @@ invocation. Driver: [`bench/run_l1.sh`](https://github.com/thc1006/qwen4-specula
 
 ### L1 results
 
-46 invocations, all completed. On this host, tg128 at the default arguments
-averaged 109.67 tok/s and pp512 1,618.88, but among those six invocations,
+46 invocations, all completed. On this host, tg128 at this phase's default
+arguments (`--lazy-mode off`, chosen before llama.cpp's own default was
+understood) averaged 109.67 tok/s and pp512 1,618.88, but among those six invocations,
 whose arguments were identical, the fastest was 8.2 % above the slowest in
 tg128 and 66.0 % in pp512. All six read the table with `--lazy-mode off`. The
 four invocations that read it with `--lazy-mode on` ran at 115.56 to 116.73
 tok/s in tg128 and 1,500.75 to 1,513.97 in pp512. llama.cpp's default,
 `--lazy-mode auto`, chooses `on` for a table this size. The likely cause of
 the spread, page-cache eviction on a host with less RAM than the two files, is
-a hypothesis the next phase tests.
+a hypothesis the next phase tests: the two files exceed the host's RAM while
+they load, and whether the table's pages are evicted afterwards is not known.
 
 pp512 depends on CPU threads (648 tok/s at one, 1,914 at eight); tg128 does not.
 At 131,072 tokens of context, tg128 kept 0.571 of its depth-0 rate with a q8_0
-cache and 0.897 with f16, but these ratios mix depth with page-cache state.
+cache and 0.897 with f16. With f16, tg128 was higher at 16,384 to 65,536
+tokens than at none, which depth cannot cause: these ratios mix depth with
+page-cache state.
 Verdicts, numbers and caveats:
 [PREREGISTRATION.md](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l1-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l1_report_l1_20261205_004021.md),
