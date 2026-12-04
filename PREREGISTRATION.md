@@ -239,7 +239,7 @@ from the load.
 
 ### L2 results, 2026-12-05
 
-Run `results/l2_20261205_012903`, 01:29 to 01:41: 18 invocations, all exited 0.
+Run `results/l2_20261205_012903`, 01:29:06 to 01:36:33: 18 invocations, all exited 0.
 Report: `analysis/l2_report_l2_20261205_012903.md`. Its ratio section was added
 after the run and is descriptive.
 
@@ -262,12 +262,21 @@ What this shows and what it does not:
   `read_lzmoff` ran tg128 at 1.135 times and pp512 at 2.357 times the
   `mmap_lzmon` rate, which is llama.cpp's default path for this table, and
   1.182 and 2.754 times `mmap_lzmoff`. Its six tg128 values lie within 0.4 %.
-- **The spread belongs to the mapped table, not to `--lazy-mode off` alone.**
-  Prediction 1 fails because `mmap_lzmon` also varied (3.3 % in tg128, 26.5 %
-  in pp512). Both mapped conditions read the table through the page cache;
-  `mmap_lzmon` prefetches with `MADV_WILLNEED`, which starts reads that the
-  major-fault count does not include, so prediction 2's counts understate its
-  disk reads.
+- **Other work ran on the host during invocations 8 to 10**, against the
+  registration's "nothing else is run": a `git worktree add` at 01:32:09, one
+  run of `analysis/l1_report.py` over L1's files, file edits, and two commits at
+  01:33:14 (invocations 8 and 10 are `mmap_lzmoff`, 9 is `mmap_lzmon`).
+  Invocation 8 is that condition's slowest. Without the three, `mmap_lzmoff`'s
+  tg128 spread is 0.9 % instead of 4.8 %, and the condition means move by at
+  most 0.8 % in tg128 and 3.2 % in pp512 (report, sensitivity section,
+  added after the run).
+- **In pp512 both mapped conditions varied and the copy did not**: 29.7 % and
+  26.5 % against 3.0 % (19.4 % and 26.5 % without invocations 8 to 10). In
+  tg128 `mmap_lzmon` varied by 3.3 %, and `mmap_lzmoff` by 0.9 % once those
+  three are left out, so its tg128 spread in this run cannot be put on the
+  table. Prediction 1 fails with or without them. `mmap_lzmon` prefetches with
+  `MADV_WILLNEED`, which starts reads that the major-fault count does not
+  include, so prediction 2's counts understate its disk reads.
 - **The page cache did not hold the table between invocations.** Before an
   invocation `fincore` found 1.74 to 10.18 GB of the 11.52 GB table cached,
   and each condition left a different amount for the next. The orders balance
@@ -281,6 +290,16 @@ What this shows and what it does not:
 - **Random tokens.** llama-bench draws token ids at random, so the table is read
   uniformly. Real text reuses n-grams, which favours any cache. Phase L4 is to
   replay real text.
-- For comparison only: the one other single-3090 llama-bench figure,
-  cpuchip/qwen4-3090 at b12973, is tg128 133.82 ± 0.07 and pp512 4,045. Its
-  table placement is not stated.
+- **Not comparable with cpuchip/qwen4-3090's** tg128 133.82 ± 0.07 and pp512
+  4,045 on another RTX 3090: that is Q4_K_M, not UD-IQ4_XS, with the table read
+  lazily through the mapping (its README), the f16 cache llama-bench defaults
+  to, llama.cpp b12973 and another host. The closest condition here,
+  `mmap_lzmon`, ran at 118.19 and 2,025.73.
+
+### Erratum to the L2 registration, 2026-12-05
+
+The registration says "the two model files (32.0 GB) exceed the host's RAM
+(31 GiB)". That compares decimal GB with binary GiB: the files are 29.84 GiB and
+the host has 31.28 GiB. They exceed the memory available (23.73 GiB before
+L2's first invocation, `MemAvailable` in its `.pre` file), not the total. The
+registration is left as it was pushed.

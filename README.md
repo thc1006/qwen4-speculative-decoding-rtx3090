@@ -75,10 +75,13 @@ orders, with llama-bench pinned to eight vCPUs. Copying the table into process
 memory (`--load-mode none`) ran tg128 at 134.13 tok/s and pp512 at 4,774.75,
 with the six tg128 values within 0.4 % of each other. Through the file mapping
 with llama.cpp's default lazy reads it ran 118.19 and 2,025.73, and with the
-whole table prefetched at load 113.49 and 1,733.60; both mapped conditions
-varied from run to run. The copy needs about 12 GiB of free RAM for the table,
-and these runs used random tokens; whether the gap holds on a host with more
-RAM, or on real text, was not measured.
+whole table prefetched at load 113.49 and 1,733.60. In pp512 both mapped
+conditions varied from run to run by more than 25 %, the copy by 3.0 %. Other
+work ran on the host during three of the eighteen invocations; without them the
+conclusions hold, and the prefetched condition's tg128 spread falls from 4.8 %
+to 0.9 %. The copy's process peaked at about 12 GiB of resident memory, and
+these runs used random tokens; whether the gap holds on a host with more RAM,
+or on real text, was not measured.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l2-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l2_report_l2_20261205_012903.md).
 

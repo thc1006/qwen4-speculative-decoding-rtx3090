@@ -37,9 +37,12 @@ def kv_state(path: Path) -> dict:
 
 
 def rows(run: Path):
-    idx = [r for r in csv.DictReader((run / "index.tsv").open(), delimiter="\t")
-           if r.get("seq", "").isdigit()]
+    allrows = list(csv.DictReader((run / "index.tsv").open(), delimiter="\t"))
+    idx = [r for r in allrows if r.get("seq", "").isdigit()]
     out, bad = [], []
+    for r in allrows:
+        if r.get("seq") == "interrupted":
+            bad.append((r.get("round", "?"), "interrupted", 0))
     for r in idx:
         tag = f"{int(r['seq']):03d}_r{r['round']}_p{r['pos']}_{r['name']}"
         jl = run / f"{tag}.jsonl"
@@ -61,6 +64,27 @@ def rows(run: Path):
             "m2_cached_post_gb": post.get("res_m2", 0) / 1e9,
         })
     return out, bad
+
+
+def spearman(xs, ys):
+    """Spearman's rho: Pearson's correlation of average ranks, so ties share a rank."""
+    def ranks(v):
+        order = sorted(range(len(v)), key=lambda i: v[i])
+        r = [0.0] * len(v)
+        i = 0
+        while i < len(order):
+            j = i
+            while j + 1 < len(order) and v[order[j + 1]] == v[order[i]]:
+                j += 1
+            for k in range(i, j + 1):
+                r[order[k]] = (i + j) / 2 + 1
+            i = j + 1
+        return r
+    rx, ry = ranks(xs), ranks(ys)
+    mx, my = st.mean(rx), st.mean(ry)
+    num = sum((a - mx) * (b - my) for a, b in zip(rx, ry))
+    den = (sum((a - mx) ** 2 for a in rx) * sum((b - my) ** 2 for b in ry)) ** 0.5
+    return num / den
 
 
 def spread(xs):
@@ -110,12 +134,21 @@ def main(run: Path) -> int:
           f"-> {'holds' if v3 else 'fails'}")
     g = a["g"]
     xs = [r["proc_majflt"] for r in g]; ys = [r["tg128"] for r in g]
-    rank = lambda v: [sorted(v).index(x) for x in v]
-    rx, ry = rank(xs), rank(ys)
-    n = len(g)
-    rho = 1 - 6 * sum((p - q) ** 2 for p, q in zip(rx, ry)) / (n * (n * n - 1))
     print(f"- P4 (exploratory), Spearman rho of tg128 against process major faults within "
-          f"mmap_lzmoff: {rho:.2f} (n {n}; ties ranked by first occurrence)")
+          f"mmap_lzmoff: {spearman(xs, ys):.2f} (n {len(g)})")
+    # Other work ran on this host during invocations 8 to 10 (a git worktree, one
+    # run of analysis/l1_report.py, two commits), against the registration's
+    # "nothing else runs". Added after the run, once that was found.
+    print("\n## Sensitivity: without invocations 8 to 10 (added after the run)")
+    keep = [r for r in a["g"] if r["seq"] not in (8, 9, 10)]
+    for name in CONDS:
+        gg = [r for r in S[name]["g"] if r["seq"] not in (8, 9, 10)]
+        tg = [r["tg128"] for r in gg]
+        pp = [r["pp512"] for r in gg]
+        print(f"- {name}: n {len(gg)}, tg128 mean {st.mean(tg):.2f}, spread {spread(tg):.1f} %; "
+              f"pp512 mean {st.mean(pp):.2f}, spread {spread(pp):.1f} %")
+    print(f"- P4 without them: Spearman rho {spearman([r['proc_majflt'] for r in keep], [r['tg128'] for r in keep]):.2f} "
+          f"(n {len(keep)})")
     print("\n## Ratios of means (descriptive; this section was added after the run)")
     for num, den in (("read_lzmoff", "mmap_lzmoff"), ("read_lzmoff", "mmap_lzmon"),
                      ("mmap_lzmon", "mmap_lzmoff")):
