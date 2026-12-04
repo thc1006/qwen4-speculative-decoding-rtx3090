@@ -4,21 +4,29 @@
 
 llama-bench ran pp512 five times per invocation. This counts, per condition,
 the counted invocations with a repetition below 0.9 of the median of all N and
-N2 repetitions, and lists those repetitions. It decides nothing.
+N2 repetitions, and lists those repetitions. Then each condition's pp512 ratio
+recomputed without those repetitions (an invocation's rate is the mean of the
+repetitions left, as llama-bench's avg_ts is the mean of all five), with the
+reference and interval of analysis/l3_report.py, and the memory pressure stall
+totals the registration says are described. It decides nothing.
 """
 from __future__ import annotations
 
 import csv
 import json
+import math
 import statistics as st
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from l3_report import interval, psi_total  # noqa: E402
 
 CONDS = ("N", "N2", "C", "M", "R", "T0", "W", "P")
 
 
 def main(run: Path) -> int:
-    inv = []
+    inv, mem = [], {}
     for r in csv.DictReader((run / "index.tsv").open(), delimiter="\t"):
         if not r.get("seq", "").isdigit() or r["valid"] != "yes":
             continue
@@ -26,6 +34,8 @@ def main(run: Path) -> int:
         recs = [json.loads(x) for x in (run / f"{tag}.jsonl").read_text().splitlines() if x.strip()]
         pp = next(x["samples_ts"] for x in recs if x["n_prompt"])
         inv.append((int(r["seq"]), int(r["round"]), r["name"], pp))
+        mem[int(r["seq"])] = (psi_total(run / f"{tag}.post", "memory")
+                              - psi_total(run / f"{tag}.pre", "memory")) / 1000
     ref = st.median(v for _, _, c, pp in inv if c in ("N", "N2") for v in pp)
     cut = 0.9 * ref
     print(f"# pp512 repetitions below {cut:.0f} t/s (0.9 of {ref:.1f}, the median N and N2 repetition)\n")
@@ -43,6 +53,30 @@ def main(run: Path) -> int:
     for s, k, c, pp in inv:
         if c not in ("W", "P") and min(pp) < cut:
             print(f"| {s} | {k} | {c} | {' '.join(f'{v:.0f}' for v in pp)} |")
+    use = {}
+    for s, k, c, pp in inv:
+        use[(k, c)] = pp                       # last counted attempt, as l3_report.py
+    rounds = sorted({k for k, _ in use})
+    print("\n## pp512 ratio without the repetitions below the cut (written after the run)\n")
+    print("| condition | repetitions left out | ratio | 90 % interval |")
+    print("|---|---|---|---|")
+    for c in ("C", "M", "R", "T0", "W"):
+        logs, out = [], 0
+        for k in rounds:
+            if (k, c) not in use:
+                continue
+            ref = math.exp(st.mean(math.log(st.mean(use[(k, n)])) for n in ("N", "N2") if (k, n) in use))
+            keep = [v for v in use[(k, c)] if v >= cut]
+            out += 5 - len(keep)
+            logs.append(math.log(st.mean(keep) / ref))
+        m, lo, hi = interval(logs)
+        print(f"| {c} | {out} | {math.exp(m):.4f} | {math.exp(lo):.4f} to {math.exp(hi):.4f} |")
+    print("\n## Memory pressure, PSI full, ms over each invocation\n")
+    print("| condition | min | max |")
+    print("|---|---|---|")
+    for c in CONDS:
+        v = [mem[s] for s, _, cc, _ in inv if cc == c]
+        print(f"| {c} | {min(v):.0f} | {max(v):.0f} |")
     return 0
 
 

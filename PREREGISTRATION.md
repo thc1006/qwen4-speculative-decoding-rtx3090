@@ -485,14 +485,18 @@ has, and say so.
 Run `results/l3_20261205_025955`, 02:59:55 to 04:31:59, under the revised
 design: 82 invocations, 80 counted. Report:
 `analysis/l3_report_l3_20261205_025955.md`. The driver wrote `RUN_COMPLETE`
-and every scheduled invocation ran, so the report gives verdicts.
+and every scheduled invocation ran, so the report gives verdicts. The last
+commit of the revision, 21b2d65, was made at 02:59:53 and reached GitHub at
+02:59:55, the second the driver started; the first llama-bench began at
+03:00:27.
 
 Two invocations did not count: 29 (C, round 4) and 34 (N, round 5). Both
 aborted with CUDA's "unspecified launch failure", and the kernel logged Xid 109
 (CTX SWITCH TIMEOUT) against llama-bench's process at 03:32:06 and 03:37:50,
-inside them. Both were run again at the end of their round and counted. Xorg
-holds a context on this GPU; the host logged the same Xid three times on
-2026-11-26 under other programs, and none during L1 or L2.
+inside them. Both were run again at the end of their round and counted. The
+host logged the same Xid three times on 2026-11-26 under other programs, and
+none during L1 or L2. Xorg also holds a context on this GPU; whether it is
+involved was not tested.
 
 Ratio to the round's reference (N2: to N), mean over ten rounds and 90 %
 interval:
@@ -519,47 +523,86 @@ interval:
 
 M in pp512, exploratory: not equivalent.
 
-The decision registered before the run follows from predictions 1, 2, 4 and
-5: other work does not run on vCPUs 8-10 during later measurements, builds do
-not either, and later phases keep the 1 s sampler and say so. No agents run
-during measurements.
+The registered decision: predictions 1 and 5 hold and 4 fails, so other work
+does not run on vCPUs 8-10 during later measurements, and builds do not either
+(they also needed M equivalent in both tests, and it is not in pp512).
+Prediction 7 fails, so later phases keep the 1 s sampler and state that it was
+not shown to leave pp512 unchanged. No agents run during measurements.
 
 What this shows and what it does not:
 
-- **tg128 did not move.** Every condition but P was within the +/-1 % bound;
-  the widest interval, C's, runs from 0.9976 to 1.0018. Eight CPU-bound
-  workers on the benchmark's own vCPUs (P) cost 8.9 %.
-- **pp512 failed through occasional slow repetitions, not a steady shift.**
-  llama-bench ran pp512 five times per invocation. Outside W and P, 13
-  repetitions ran at 3,726 to 4,137 tok/s and all others at 4,580 to 4,913
-  (`analysis/l3_dips.py`, written after the run). The 13 fell in 10 of the
-  30 invocations of M, R and T0 and in none of the 30 of N, N2 and C. C kept
-  vCPUs 8-10 fully busy and had none; T0 ran nothing extra and had three. So
-  they do not follow the load on vCPUs 8-10. Eight of the 13 lie between
-  3,950 and 4,050, as do 18 of P's 32 repetitions below the same cut. Steal
-  time and CPU pressure in those ten invocations were within the range of
-  the others. What caused them, and whether their uneven spread over
-  conditions is chance, this run does not say; the spread was noticed after
-  the run.
-- **T0's pp512 interval lies below 1**: with the sampler stopped, pp512 was
-  not faster. Its three slow repetitions account for that.
-- **W, 20 % of one benchmark vCPU, cost 4.4 % in pp512**, and its tg128
-  interval includes 1.
-- **R is light work.** It kept vCPUs 8-10 0.33 busy in every invocation and
-  fitted in 6 GiB. Heavier work was not tried, apart from C and M's synthetic
-  loads.
-- **Other activity on the host.** No command was run by hand during the
-  phase: this session made no tool call between starting the run (02:59:55)
-  and its end, the git reflog has no entry in that time, and the system
-  journal holds only the driver's own entries (stress-ng, its user scopes,
-  the power-limit reset at the end) and the two Xid lines. Two things ran
-  unasked. This session's Claude Code process wrote a summary for the
-  terminal at 03:03:03, between invocations 3 and 4, and compacted its
-  conversation from about 03:53:55 to 03:55:43, over all of invocation 49
-  (M, round 6) and most of 50 (N2, round 6); both are requests to a
-  remote API and writes to the session's transcript. Invocation 49 is one of
-  the ten with slow repetitions; none of the other nine has a recorded event
-  beside it. An idle Claude Code session in another directory, open since
-  2026-11-26 and present in L1 and L2 as well, appended session metadata to
-  its transcript at 03:56:01 and recorded no messages; sampled afterwards, it
-  used 0.02 s of CPU in 20 s. Neither process was pinned away from vCPUs 0-7.
+- **tg128 stayed within the +/-1 % bound in every condition but P**, eight
+  CPU-bound workers on the benchmark's own vCPUs, which cost 8.9 %. Within
+  the bound it still moved: M's interval (0.9919 to 0.9945) lies wholly
+  below 1, and its ten tg128 values (132.95 to 134.20) are all below N's
+  (134.35 to 135.06). T0's interval (0.9976 to 0.9991) also lies below 1. The
+  widest interval of the others, C's, runs from 0.9976 to 1.0018.
+- **Most of the pp512 shortfall is occasional slow repetitions.** llama-bench
+  ran pp512 five times per invocation. `analysis/l3_dips.py`, written after
+  the run and deciding nothing, takes as slow a repetition below 0.9 of the
+  median N and N2 repetition (4,373 tok/s). Outside W and P, 13 repetitions
+  were slow, at 3,726 to 4,137, and all others ran at 4,580 to 4,913. The 13
+  fell in 10 of the 30 invocations of M, R and T0 and in none of the 30 of N,
+  N2 and C. W had 11 in 7 of its 10 invocations.
+- **Without the slow repetitions** (same script), R's pp512 ratio is 0.9978
+  (0.9949 to 1.0008) and T0's 0.9976 (0.9942 to 1.0010), both equivalent; for
+  those two the failure is the slow repetitions. M's is 0.9909 (0.9868 to
+  0.9951) and W's 0.9920 (0.9872 to 0.9969): within the bound, but below 1, so
+  M and W also shifted pp512 by about 1 %.
+- **The slow repetitions do not follow how busy vCPUs 8-10 were**: C kept them
+  fully busy and had none; T0 left them idle and had three. What caused them,
+  and whether their uneven spread over conditions is chance, this run does
+  not say; the spread was noticed after the run. Steal time on vCPUs 0-7 and
+  CPU pressure in those ten invocations were within the range of the others,
+  but both are totals over a whole invocation of about 20 s (steal in ticks
+  of 10 ms), and a slow repetition costs about 24 ms, so neither could show
+  one.
+- **With the sampler stopped (T0) both tests ran slower, not faster**:
+  pp512 at 0.9869 (0.9757 to 0.9982) and tg128 at 0.9983 (0.9976 to 0.9991).
+- **W, 20 % of one benchmark vCPU, cost 4.4 % in pp512**, most of it in slow
+  repetitions (above), and its tg128 interval includes 1.
+- **R is light work.** It kept vCPUs 8-10 0.332 to 0.339 busy and was not
+  killed under its 6 GiB cap; its peak memory was not recorded. The SD of its
+  pp512 log ratios was 0.0235 against N2's 0.0058 (tg128: 0.0016 against
+  0.0033); the two are not on the same scale (see the revision).
+- **Memory pressure** (PSI full, `analysis/l3_dips.py`) totalled 37 to 237 ms
+  per invocation, highest in N, N2 and T0 (163 to 237) and lowest in P (37 to
+  55).
+- **Activity on vCPUs 8-10 that no condition explains.** In the conditions
+  that leave those vCPUs idle, their busy fraction was 0.000 to 0.008, except
+  0.015 to 0.030 in invocations 32, 34, 36, 37, 38, 40, 43 and 44 (03:35 to
+  03:49, after the first Xid) and 0.022 in 50 (below). Invocation 42, at
+  03:46, read 0.001. All are under the 0.10 ceiling, so all counted. What ran
+  is not known.
+- **Other activity on the host.** No command was started from the Claude Code
+  session that launched the run between the launch (02:59:55) and the end;
+  the git reflog has no entry in that time; and the system journal holds only
+  the driver's own entries (stress-ng, its user scopes, the power-limit reset
+  at the end) and the two Xid lines. Commands typed in another terminal would
+  appear in none of these. Two processes did work unasked. The launching
+  session wrote a summary for its terminal at 03:03:03, between invocations
+  3 and 4, and compacted its conversation, a request to a remote API and a
+  write to its transcript, from about 03:53:55 to 03:55:43: over all of
+  invocation 49 (M, round 6) and most of 50 (N2, round 6). Invocation 49 is
+  one of the ten with slow repetitions; 50 has none, and its vCPUs 8-10 read
+  0.022 busy. None of the other nine has a recorded event beside it. An idle
+  Claude Code session in another directory, open since 2026-11-26, appended
+  session metadata to its transcript at 03:56:01, between invocations 50 and
+  51, and recorded no messages; sampled at 04:34, it used
+  0.02 s of CPU in 20 s. Neither process was pinned away from vCPUs 0-7. How
+  later phases keep the launching session quiet is for their registrations;
+  L3 does not settle it.
+
+### Erratum to the L1 and L2 results, 2026-12-05
+
+Found while writing L3's results. Throughout L1 and L2, as in L3, three
+things not listed in those sections were present on the host: Xorg's context
+on the GPU, the idle Claude Code session in another directory, and the Claude
+Code session that launched the runs. Whether they did any work during those
+runs was not checked; the L2 results list only the activity that was found.
+
+### Erratum to the L3 revision, 2026-12-05
+
+The revision says the first registration "was pushed at 02:26:40". That is
+the time of its commit, 262f47d; the push reached GitHub at 02:26:42. Both are
+before the set-aside run started at 02:27:17.
