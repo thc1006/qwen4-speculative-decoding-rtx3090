@@ -544,10 +544,10 @@ What this shows and what it does not:
   0.9 of the median N and N2 repetition (4,858.6). Outside W and P, 13 repetitions
   were slow, at 3,726 to 4,137, and all others ran at 4,580 to 4,913. The 13
   fell in 10 of the 30 invocations of M, R and T0 and in none of the 30 of N,
-  N2 and C. W had 11 in 7 of its 10 invocations. They became more frequent
-  as the run went on: in rounds 1 to 8, 4 of the 24 M, R and T0 invocations
-  had one; in rounds 9 and 10, all six did, while the six N, N2 and C
-  invocations run between them had none.
+  N2 and C. In rounds 1 to 8, 4 of the 24 M, R and T0 invocations had one;
+  in rounds 9 and 10, all six did, and the six N, N2 and C invocations of
+  those rounds, run among them, had none. W had 11 slow repetitions in 7 of
+  its 10 invocations.
 - **Without the slow repetitions** (same script), R's pp512 ratio is 0.9978
   (0.9949 to 1.0008) and T0's 0.9976 (0.9942 to 1.0010), both equivalent; for
   those two the failure is the slow repetitions. M's is 0.9909 (0.9868 to
@@ -559,9 +559,11 @@ What this shows and what it does not:
   not say; the spread was noticed after the run. A slow repetition lost 18
   to 32 ms. Steal on vCPUs 0-7 is summed over the eight vCPUs in ticks of
   10 ms: had all eight been taken that long, it would have grown by 14 to 26
-  ticks, and the ten invocations with a slow repetition had 0 to 2. Steal on
-  one or two vCPUs, 2 to 6 ticks, could not be told from the 0 to 5 of
-  invocations outside W and P without one. CPU pressure, a total over the
+  ticks, and the ten invocations with a slow repetition had 0 to 2. In 75
+  and 80 it did not grow at all, so no vCPU lost as much as 10 ms to the
+  hypervisor there; in 49 and 82, with two slow repetitions each, it grew by
+  one tick. Elsewhere, steal on one or two vCPUs could not be told from the
+  0 to 5 ticks of invocations outside W and P without a slow repetition. CPU pressure, a total over the
   invocation, was 24 to 81 ms in the ten and 17 to 96 ms in those others, so
   it could not separate one either.
 - **With the sampler stopped (T0) both ratios lie below 1, not above**:

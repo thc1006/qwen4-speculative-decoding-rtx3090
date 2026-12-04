@@ -102,9 +102,9 @@ below the bound (0.956). Counted after the run, most of that loss is single
 slow repetitions. In the first three of those conditions they ran 15 to 23 %
 below the median idle repetition and appeared in 10 of 30 invocations, against
 none of the 20 idle reference invocations and none of the 10 with the other
-vCPUs running a CPU load. They became more frequent over the run: in its last
-two rounds all six invocations of those three conditions had one, and the six
-idle or CPU-load invocations run between them had none. Their cause was not
+vCPUs running a CPU load. They were more frequent at the end: in the last two
+rounds all six invocations of those three conditions had one, and the six idle
+or CPU-load invocations of the same rounds had none. Their cause was not
 identified. Under the decision registered before the run, later phases run no
 other work during measurements, because the test loop was not shown equivalent,
 and keep the sampler, because stopping it was not shown equivalent. The Claude

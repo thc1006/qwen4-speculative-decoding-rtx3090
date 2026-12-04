@@ -9,9 +9,9 @@ recomputed without those repetitions (an invocation's rate is the mean of the
 repetitions left, as llama-bench's avg_ts is the mean of all five), with the
 reference and interval of analysis/l3_report.py, and the memory pressure stall
 totals the registration says are described. It decides nothing.
-Also: the time a slow repetition lost, and the steal and CPU pressure totals
-of invocations without one, which a single slow repetition would have to
-stand out from.
+Also: the time a slow repetition lost, the steal and CPU pressure totals of
+invocations outside W and P with and without one, and the rounds in which
+each condition had one.
 """
 from __future__ import annotations
 
