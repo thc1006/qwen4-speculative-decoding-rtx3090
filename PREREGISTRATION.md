@@ -291,7 +291,7 @@ What this shows and what it does not:
   invocation `fincore` found 1.74 to 10.18 GB of the 11.52 GB table cached,
   and each condition left a different amount for the next. The orders balance
   that across conditions; they do not remove it.
-- **On this host only.** A KVM guest with 31 GiB RAM, no swap, and 4.9 GB of
+- **On this host only.** A KVM guest with 31.28 GiB RAM, no swap, and 4.9 GiB (`df -h`) of
   RAM-backed `/tmp` used by other work. `read_lzmoff` held the table in
   process memory: GNU time's maximum resident set was 12,469,668 to
   12,568,280 KiB (11.89 to 11.99 GiB). A host with more free RAM may cache
