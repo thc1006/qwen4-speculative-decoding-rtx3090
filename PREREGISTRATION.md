@@ -313,3 +313,58 @@ The registration says "the two files (32.0 GB) exceed the host's RAM
 the host has 31.28 GiB. They exceed the memory available (23.73 GiB before
 L2's first invocation, `MemAvailable` in its `.pre` file), not the total. The
 registration is left as it was pushed.
+
+## Phase L3: can other work share the host, and does the sampler matter
+
+Registered 2026-12-05, after L2 and before L3 runs. Later phases are to run the
+benchmark on vCPUs 0-7 and do other work (tests, git, editing) on vCPUs 8-11.
+This is a KVM guest: the hypervisor maps vCPUs to physical cores, the guest
+sees one 16 MiB L3 that is QEMU's default rather than the host's, and it has no
+performance counters, so whether 8-11 interfere with 0-7 can only be measured.
+L3 measures it, and whether the 1 s GPU telemetry sampler every phase runs
+changes the result.
+
+Every invocation: `llama-bench -ngl 999 -fa on -ot per_layer_token_embd=CPU
+-ctk q8_0 -ctv q8_0 -d 0 -p 512 -n 128 -r 5 -t 8 -lm none -lzm off`, pinned with
+`taskset -c 0-7`: L2's steadiest condition. The 1 s sampler runs on vCPU 11 at
+idle priority unless a condition says otherwise. Each condition's load starts
+10 s before llama-bench and stops after it; 5 s separate invocations.
+
+| condition | during the invocation |
+|---|---|
+| N, N2 | vCPUs 8-11 idle (N2 repeats N, for the noise floor) |
+| C | `stress-ng --cpu 4` on vCPUs 8-11 |
+| M | `stress-ng --stream 4` on vCPUs 8-11 (memory bandwidth) |
+| R | the tests and `tests/mutate.py` in a loop on vCPUs 8-11, in a user scope with `MemoryMax=6G`, temporary files on disk |
+| P | `stress-ng --cpu 8` on vCPUs 0-7, the benchmark's own: the positive control |
+| T0 | the 1 s sampler stopped |
+| TF | an extra `nvidia-smi -lms 10` sampler on vCPU 11 |
+
+Eight rounds, each a random order of the eight conditions, seed 20261205,
+written to `schedule.tsv` before the first invocation. Driver:
+`bench/run_l3.sh`; reading: `analysis/l3_report.py`.
+
+Analysis: in each round, the ratio of each condition's llama-bench `avg_ts` to
+N's; over the eight rounds, the mean log ratio and its 90 % t-interval (two
+one-sided tests at 5 %). A condition is equivalent to N when the whole
+interval lies within 0.98 to 1.02. Recorded per invocation: steal time on
+vCPUs 0-7 and whether the load was still running when the benchmark ended. No
+invocation is excluded.
+
+Predictions:
+
+1. N2 is equivalent to N in tg128 and pp512.
+2. C is equivalent to N in both.
+3. M is equivalent to N in tg128. pp512 under M is exploratory: the table's
+   rows are gathered on the CPU during prompt processing, and memory bandwidth
+   may matter there.
+4. R is equivalent to N in both.
+5. P is slower than 0.98 of N (the interval's upper end below 0.98) in both. If
+   it is not, the design cannot see interference and predictions 1 to 4 and 6
+   carry no information.
+6. T0 is equivalent to N in both.
+7. TF is exploratory.
+
+Decision fixed now: later phases do other work on vCPUs 8-11 during
+measurements only if predictions 2, 4 and 5 hold; if prediction 3's pp512
+fails, memory-heavy work (builds) waits for the gaps between phases.
