@@ -37,6 +37,7 @@ def main(run: Path) -> int:
         recs = [json.loads(x) for x in (run / f"{tag}.jsonl").read_text().splitlines() if x.strip()]
         pp = next((x["samples_ts"] for x in recs if x["n_prompt"]), None)
         if pp is None:
+            print(f"- left out: {tag} has no pp512 row")
             continue
         inv.append((int(r["seq"]), int(r["round"]), r["name"], pp))
         cnt[int(r["seq"])] = (steal(run / f"{tag}.post") - steal(run / f"{tag}.pre"),
@@ -63,10 +64,13 @@ def main(run: Path) -> int:
     lost = [512 / v - 512 / ref for _, _, c, pp in inv if c not in ("W", "P") for v in pp if v < cut]
     print(f"\nTime one of those repetitions lost against the median: {1000 * min(lost):.0f} to "
           f"{1000 * max(lost):.0f} ms, median {1000 * st.median(lost):.0f} ms.")
-    quiet = [cnt[s] for s, _, c, pp in inv if c != "P" and min(pp) >= cut]
-    print(f"Invocations outside P without one ({len(quiet)}): steal on vCPUs 0-7 "
+    quiet = [cnt[s] for s, _, c, pp in inv if c not in ("W", "P") and min(pp) >= cut]
+    slow = [cnt[s] for s, _, c, pp in inv if c not in ("W", "P") and min(pp) < cut]
+    print(f"Invocations outside W and P without one ({len(quiet)}): steal on vCPUs 0-7 "
           f"{min(q[0] for q in quiet)} to {max(q[0] for q in quiet)} ticks of 10 ms, "
-          f"CPU pressure (some) {min(q[1] for q in quiet):.0f} to {max(q[1] for q in quiet):.0f} ms.")
+          f"CPU pressure (some) {min(q[1] for q in quiet):.0f} to {max(q[1] for q in quiet):.0f} ms; "
+          f"with one ({len(slow)}): {min(q[0] for q in slow)} to {max(q[0] for q in slow)} ticks, "
+          f"{min(q[1] for q in slow):.0f} to {max(q[1] for q in slow):.0f} ms.")
     print("\n| condition | rounds with a repetition below the cut |")
     print("|---|---|")
     for c in CONDS:

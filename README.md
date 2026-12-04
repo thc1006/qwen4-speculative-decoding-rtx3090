@@ -102,16 +102,17 @@ below the bound (0.956). Counted after the run, most of that loss is single
 slow repetitions. In the first three of those conditions they ran 15 to 23 %
 below the median idle repetition and appeared in 10 of 30 invocations, against
 none of the 20 idle reference invocations and none of the 10 with the other
-vCPUs running a CPU load. Six of the ten were in the last two rounds, so
-condition and time are not separated. Their cause was not identified. Under the
-decision registered before the run, later phases run no other work during
-measurements, because the test loop was not shown equivalent, and keep the
-sampler, because stopping it was not shown equivalent. The Claude Code session
-that launched the run compacted its conversation during one invocation with
-slow repetitions and most of one without; none of the other nine with slow
-repetitions had a recorded event beside it. That and other recorded activity
-are listed in the caveats. Two invocations aborted with a GPU context-switch
-timeout (Xid 109) and were run again.
+vCPUs running a CPU load. They became more frequent over the run: in its last
+two rounds all six invocations of those three conditions had one, and the six
+idle or CPU-load invocations run between them had none. Their cause was not
+identified. Under the decision registered before the run, later phases run no
+other work during measurements, because the test loop was not shown equivalent,
+and keep the sampler, because stopping it was not shown equivalent. The Claude
+Code session that launched the run compacted its conversation during one
+invocation with slow repetitions and most of one without; none of the other
+nine with slow repetitions had a recorded event beside it. That and other
+recorded activity are listed in the caveats. Two invocations aborted with a GPU
+context-switch timeout (Xid 109) and were run again.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l3-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l3_report_l3_20261205_025955.md).
 
