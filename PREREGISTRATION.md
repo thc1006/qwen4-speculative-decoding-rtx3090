@@ -74,3 +74,44 @@ A condition that fails to run (out of memory, crash) is recorded as that outcome
 and is not retried silently. Nothing else on the host runs during the phase: the
 driver holds `.gpu-in-use.lock` and refuses to start if the card has another
 process or the load average is above 1.
+
+### Addendum to L1, 2026-12-05, written while the depth block runs and before any of its output was read
+
+What had been seen when this was written: the console line (pp512 and tg128
+means) of every invocation in the engram, power and threads blocks, and the
+per-repetition samples of four of them. Nothing from the depth block.
+
+**A correction to the engram block's description.** It calls `-lzm off`
+"resident in RAM". It is not. Read at a274a3948: with mmap (the default load
+mode) a CPU-placed tensor is backed directly by the file mapping, which is
+`MAP_SHARED, PROT_READ` (`src/llama-model.cpp:2046-2066`,
+`src/llama-mmap.cpp:711,721`); `-lzm off` only adds `MAP_POPULATE` and
+`POSIX_MADV_WILLNEED` at load (`src/llama-mmap.cpp:714,719,739-742`) and locks
+nothing. The pages are clean and the kernel may evict them. The two files of
+this quant are 32.0 GB and the host has 31 GiB, so they cannot both stay in the
+page cache. `-lzm on` uses the same mapping, marks the table's range
+`POSIX_MADV_RANDOM`, and prefetches the rows each ubatch needs with
+`MADV_WILLNEED` (`src/llama-mmap.cpp:1063-1133`). The block therefore compares
+two ways of reading the table through the page cache, not RAM against disk.
+A table that is actually resident needs `--load-mode none` or `mlock`.
+
+**Decision rules,** which the registration left unstated:
+
+- Prediction 1 is judged on the mean tg128 of the invocations that use the
+  default arguments and did not drop the page cache: power 420 W, threads 12,
+  and depth 0 with q8_0, six invocations. Four of the six had been seen.
+- Predictions 2, 3 and 4 are judged on the point estimate of the ratio. The
+  95 % intervals are reported beside it; with two rounds they have one degree
+  of freedom and are too wide to decide anything, which the registration
+  should have foreseen.
+- In the depth block the ratio is a ratio of means. In the engram and power
+  blocks it is the mean of the per-round ratios. The threads block's ratios are
+  exploratory, as prediction 5 says.
+
+**Two defects found before the depth output was read.** `analysis/l1_report.py`
+split the condition name `d0_q8_0` on every underscore and would have stopped
+before printing any depth ratio; it now splits once. `bench/run_l1.sh` does not
+check that `vm.drop_caches` succeeded; the engram block ran first, while the
+`sudo` credential checked at start was fresh, and its invocations loaded in 47
+to 52 s against 37 to 39 s for the same arguments in the power block, but
+nothing recorded proves the cache was dropped.

@@ -106,7 +106,7 @@ def main(run: Path) -> int:
     dep = defaultdict(list)
     for (block, n, test), rs in by.items():
         if block == "depth":
-            d, kv = n[1:].split("_")
+            d, kv = n[1:].split("_", 1)   # "d0_q8_0": the K/V name has its own underscore
             dep[(kv, int(d), test)] = [r["avg_ts"] for r in rs]
     if dep:
         print("\nDepth, each K/V type against its own d 0 (ratio of means):")
