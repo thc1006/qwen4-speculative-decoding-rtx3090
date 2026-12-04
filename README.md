@@ -5,9 +5,8 @@ what changes that speed: MTP speculative decoding, the K/V cache type at long
 context, where the 11.5 GB n-gram ("engram") table lives, the power limit, and
 CPU threads.
 
-**Status, 2026-12-05:** phase L1 is running. No results are published yet.
-This page will carry them once the phase has finished and its analysis has been
-checked.
+**Status, 2026-12-05:** phase L1 has run. Its results and their limits are
+below. Speculative decoding has not been measured yet.
 
 ## How the measurements are made
 
@@ -31,8 +30,9 @@ condition that crashes or runs out of memory is reported as that outcome.
 | Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision `85a51187`, UD-IQ4_XS, sha256-checked by [`fetch_quant.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/fetch_quant.sh) |
 
 UD-IQ4_XS is two files. The first, 20.5 GB, goes on the card. The second,
-11.5 GB, is the per-layer n-gram table (`per_layer_token_embd`), which does not
-fit beside it and stays in host memory (`-ot per_layer_token_embd=CPU`).
+11.5 GB, is the per-layer n-gram table (`per_layer_token_embd`). llama.cpp keeps
+it in host memory, as it does every input-layer tensor, and gathers its rows on
+the CPU. The runs pass `-ot per_layer_token_embd=CPU`, which restates that.
 
 ## Phase L1
 
@@ -43,6 +43,30 @@ invocation. Driver: [`bench/run_l1.sh`](https://github.com/thc1006/qwen4-specula
 - the n-gram table resident in RAM, or read from the file on demand (`--lazy-mode`)
 - power limit 420, 350, 280 and 220 W
 - CPU threads 12, 8, 4, 2 and 1
+
+### L1 results
+
+46 invocations, all completed. On this host, tg128 at this phase's default
+arguments (`--lazy-mode off`, chosen before llama.cpp's own default was
+understood) averaged 109.67 tok/s and pp512 1,618.88, but among those six invocations,
+whose arguments were identical, the fastest was 8.2 % above the slowest in
+tg128 and 66.0 % in pp512. All six read the table with `--lazy-mode off`. The
+four invocations that read it with `--lazy-mode on` ran at 115.56 to 116.73
+tok/s in tg128 and 1,500.75 to 1,513.97 in pp512. llama.cpp's default,
+`--lazy-mode auto`, chooses `on` for a table this size. The likely cause of
+the spread, page-cache eviction, is a hypothesis the next phase tests: the
+two files (29.84 GiB) are larger than the memory that was available
+(23.59 GiB), though not than the host's 31.28 GiB.
+
+pp512 depends on CPU threads (648 tok/s at one, 1,914 at eight); tg128 does not.
+At 131,072 tokens of context, tg128 kept 0.571 of its depth-0 rate with a q8_0
+cache and 0.897 with f16. With f16, tg128 was higher at 16,384 to 65,536
+tokens than at none, which depth cannot cause: these ratios mix depth with
+page-cache state.
+Verdicts, numbers and caveats:
+[PREREGISTRATION.md](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l1-results-2026-12-05),
+[the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l1_report_l1_20261205_004021.md),
+[raw data](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/results/l1_20261205_004021/index.tsv).
 
 ## Figures from elsewhere this work starts from
 
