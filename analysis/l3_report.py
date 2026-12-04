@@ -3,8 +3,10 @@
     python3 analysis/l3_report.py results/l3_<stamp>
 
 An invocation counts when index.tsv marks it valid (exit 0, its load running at
-the end, the sampler running unless the condition stops it, and vCPUs 8-10 at
-least as busy as the condition requires). For each condition and round the
+the end, the sampler running unless the condition stops it, llama-bench's two
+rows written, and vCPUs 8-10 within the condition's busy limits). No verdict
+is given unless the driver wrote RUN_COMPLETE and every scheduled condition has
+a first attempt in every round. For each condition and round the
 last valid attempt is used. The reference in each round is the geometric mean
 of N and N2, or the one of them that is valid; a round with neither is void.
 
@@ -55,9 +57,13 @@ def complete(run: Path, rows) -> list[str]:
     planned = [l for l in (run / "schedule.tsv").read_text().splitlines() if l.strip()]
     if len(planned) != 10:
         why.append(f"schedule has {len(planned)} rounds, the registration 10")
-    done = {r["round"] for r in rows}
-    if len(done) != len(planned):
-        why.append(f"{len(done)} of {len(planned)} rounds have invocations")
+    if not (run / "RUN_COMPLETE").exists():
+        why.append("the driver did not write RUN_COMPLETE")
+    firsts = {(r["round"], r["cond"]) for r in rows if r["attempt"] == 1}
+    missing = [(int(l.split("\t")[0]), c) for l in planned for c in l.split("\t")[1].split()
+               if (int(l.split("\t")[0]), c) not in firsts]
+    if missing:
+        why.append(f"{len(missing)} scheduled invocations never ran, e.g. {missing[:3]}")
     if any(not l.split("\t")[0].isdigit() for l in (run / "index.tsv").read_text().splitlines()[1:] if l.strip()):
         why.append("index.tsv records an interrupted invocation")
     if "dry: 1" in (run / "env.txt").read_text():
@@ -182,7 +188,7 @@ def main(run: Path) -> int:
         heavy = light and m_pp is not None and m_pp["eq"] and res[("M", "tg128")]["eq"]
         print(f"- Other work on vCPUs 8-10 during measurements (needs P2 and P4): {'allowed' if light else 'not allowed'}.")
         print(f"- Builds during measurements (need P2, P4, and M equivalent in both tests): {'allowed' if heavy else 'not allowed'}.")
-    print(f"- The 1 s sampler: {'no effect outside the bounds' if eq('T0') else 'not shown equivalent; later phases keep it and say so'}.")
+        print(f"- The 1 s sampler: {'no effect outside the bounds' if eq('T0') else 'not shown equivalent; later phases keep it and say so'}.")
     print("- Agents: never during measurements, whatever the above.")
     return 0
 

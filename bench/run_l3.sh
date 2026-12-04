@@ -149,6 +149,7 @@ PY
   echo "fixed args: ${FIXED[*]}"
   echo "bench cpus: $BENCH_CPUS  work cpus: $WORK_CPUS  telemetry cpu: $TELE_CPU  lead: $LEAD_S s  gap: $GAP_S s  seed: $SEED  dry: $DRY"
   for k in "${!MIN_BUSY[@]}"; do echo "min busy of vCPUs 8-10 for $k: ${MIN_BUSY[$k]}"; done
+  for k in "${!MAX_BUSY[@]}"; do echo "max busy of vCPUs 8-10 for $k: ${MAX_BUSY[$k]}"; done
   cat "$M.sha256ok" "$M2.sha256ok"
   nvidia-smi --query-gpu=name,uuid,driver_version,power.limit --format=csv
   free -b; df -h /tmp | tail -1
@@ -244,4 +245,7 @@ while IFS=$'\t' read -r r order; do
     run_one "$r" "$pos" "$name" 2
   done
 done < "$OUT/schedule.tsv"
+# Written only here, after every scheduled invocation and retry: the report
+# gives no verdict without it.
+date -Iseconds > "$OUT/RUN_COMPLETE"
 echo "done: $OUT"

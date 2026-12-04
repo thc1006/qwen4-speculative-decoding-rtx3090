@@ -379,7 +379,9 @@ it: the console lines of its first three invocations (C: pp512 4822.34, tg128
 134.17; N2: 4666.25, 134.35; T0: 4801.63, 134.01). The reviewers read its files
 for their format: one quoted the R load's log (23 tests in 0.16 s), and one
 noted from its index.tsv that the P invocation took 35 s and the M invocation
-24 s against 19 to 20 s for the others. This
+24 s against 19 to 20 s for the others. A third, checking the revised driver,
+read its console and so saw pp512 and tg128 for invocations 4 to 7 (TF, R, M,
+P); that console is kept with the set-aside run. This
 revision replaces the design, analysis, predictions and decision above; the
 text above is left as it was pushed.
 
@@ -425,7 +427,8 @@ stops after it; 15 s separate invocations.
 
 Busy is the share of time vCPUs 8-10 were neither idle, in iowait, nor stolen
 by the hypervisor, between `/proc/stat` snapshots taken just before and just
-after llama-bench.
+after llama-bench. P's and W's loads are checked only for running, since they
+are on the benchmark's own vCPUs.
 
 Ten rounds, each a random order of the eight, seed 20261205, written to
 `schedule.tsv` first. An invocation counts when it exits 0, its load (if any)
@@ -447,8 +450,9 @@ treated as negligible for this repository's later comparisons, and anything
 larger is to be avoided by keeping other work off the host. pp512 gets the
 wider bound because it is the noisier test (3.0 % spread in L2's copied-table
 condition against 0.4 % for tg128). No verdict is computed from a run that is
-incomplete: fewer than the ten scheduled rounds, an interrupted invocation, or
-a dry run. Reading: `analysis/l3_report.py`.
+incomplete: no `RUN_COMPLETE` file from the driver, a scheduled invocation
+that never ran, fewer than ten rounds, an interrupted invocation, or a dry
+run. Reading: `analysis/l3_report.py`.
 
 **Predictions.**
 
@@ -468,8 +472,9 @@ a dry run. Reading: `analysis/l3_report.py`.
 
 **Decision.** If prediction 5 or 1 fails, no other work runs during later
 measurements. Otherwise, other work may run during measurements on vCPUs 8-10,
-started with `taskset -c 8-10`, if predictions 2 and 4 both hold (R alone kept
-the vCPUs about a third busy; C fills them); builds only if, in addition, M is
+started with `taskset -c 8-10`, if predictions 2 and 4 both hold (R kept the
+vCPUs 0.33 busy in the driver's dry runs, where llama-bench was replaced by
+`sleep`; C fills them); builds only if, in addition, M is
 equivalent in both tests. No agents run during measurements in any case, since
 their tools are not confined to vCPUs 8-10.
 If prediction 7 fails, later phases keep the sampler, as every phase so far
