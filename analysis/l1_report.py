@@ -118,6 +118,42 @@ def main(run: Path) -> int:
                 cells = [f"d{d}: {st.mean(dep[(kv, d, test)]) / st.mean(base):.3f}"
                          for d in (16384, 32768, 65536, 131072) if dep.get((kv, d, test))]
                 print(f"- {kv} {test}: " + ", ".join(cells))
+    # Verdicts, by the rules in the addendum to L1 (pushed before the depth output
+    # was read). Point estimates decide; the intervals above are context only.
+    def m(block, name, test):
+        return st.mean(r["avg_ts"] for r in by[(block, name, test)])
+    print("\n## Verdicts, by the addendum's rules")
+    six = [r["avg_ts"] for k in (("power", "420W"), ("threads", "t12"), ("depth", "d0_q8_0"))
+           for r in by[(k[0], k[1], "tg128")]]
+    p1 = st.mean(six)
+    print(f"- P1, tg128 at the default arguments in [120, 145]: mean of {len(six)} = {p1:.2f} "
+          f"-> {'holds' if 120 <= p1 <= 145 else 'fails'}")
+    for test in ("tg128", "pp512"):
+        xs = [r["avg_ts"] for k in (("power", "420W"), ("threads", "t12"), ("depth", "d0_q8_0"))
+              for r in by[(k[0], k[1], test)]]
+        print(f"  the same six, {test}: mean {st.mean(xs):.2f}, min {min(xs):.2f}, max {max(xs):.2f}, "
+              f"max / min - 1 = {100 * (max(xs) / min(xs) - 1):.1f} %")
+    for kv, lo, hi in (("q8_0", 0.35, 0.65), ("f16", 0.70, 0.95)):
+        r = m("depth", f"d131072_{kv}", "tg128") / m("depth", f"d0_{kv}", "tg128")
+        print(f"- P2, {kv} tg128 at d131072 / d0 in [{lo}, {hi}]: {r:.3f} "
+              f"-> {'holds' if lo <= r <= hi else 'fails'}")
+    rq = m("depth", "d131072_q8_0", "tg128") / m("depth", "d0_q8_0", "tg128")
+    rf = m("depth", "d131072_f16", "tg128") / m("depth", "d0_f16", "tg128")
+    print(f"- P2, q8_0 falls faster than f16: {rq:.3f} < {rf:.3f} -> {'holds' if rq < rf else 'fails'}")
+    lazy = [st.mean(v) for v in [[r["avg_ts"] for r in by[("engram", "lazy", "tg128")] if (r["round"] - 1) // 4 == q] for q in (0, 1)]]
+    ram = [st.mean(v) for v in [[r["avg_ts"] for r in by[("engram", "ram", "tg128")] if (r["round"] - 1) // 4 == q] for q in (0, 1)]]
+    p3 = st.mean(a / b for a, b in zip(lazy, ram))
+    print(f"- P3, lazy costs less than 5 % of tg128 (lazy / ram >= 0.95): {p3:.3f} "
+          f"-> {'holds' if p3 >= 0.95 else 'fails'}")
+    def paired(block, name, ref, test):
+        a = {r["round"]: r["avg_ts"] for r in by[(block, name, test)]}
+        b = {r["round"]: r["avg_ts"] for r in by[(block, ref, test)]}
+        return st.mean(a[k] / b[k] for k in sorted(a) if k in b)
+    tg = paired("power", "220W", "420W", "tg128")
+    pp = paired("power", "220W", "420W", "pp512")
+    print(f"- P4, 220 W keeps >= 80 % of tg128: {tg:.3f} -> {'holds' if tg >= 0.80 else 'fails'}")
+    print(f"- P4, pp512 loses a larger fraction than tg128: {pp:.3f} < {tg:.3f} "
+          f"-> {'holds' if pp < tg else 'fails'}")
     return 1 if failed else 0
 
 

@@ -115,3 +115,50 @@ check that `vm.drop_caches` succeeded; the engram block ran first, while the
 `sudo` credential checked at start was fresh, and its invocations loaded in 47
 to 52 s against 37 to 39 s for the same arguments in the power block, but
 nothing recorded proves the cache was dropped.
+
+### L1 results, 2026-12-05
+
+Run `results/l1_20261205_004021`: 46 invocations, all exited 0. Report:
+`analysis/l1_report_l1_20261205_004021.md`, written by `analysis/l1_report.py`.
+The verdict section of that script was added after the run, to compute the
+rules the addendum fixed before the depth output was read.
+
+| prediction | measured | verdict |
+|---|---|---|
+| 1. tg128 at the default arguments in 120 to 145 | 109.67 (mean of 6) | fails |
+| 2. q8_0 at d 131072 keeps 0.35 to 0.65 of d 0 | 0.571 | holds |
+| 2. f16 at d 131072 keeps 0.70 to 0.95 of d 0 | 0.897 | holds |
+| 3. lazy / ram tg128 at least 0.95 | 1.069 | holds |
+| 4. 220 W keeps at least 0.80 of tg128 | 0.853 | holds |
+| 4. pp512 loses more than tg128 at 220 W | 0.849 against 0.853 | holds |
+
+What these verdicts do not establish. Each of the following was seen after
+the run and was not predicted.
+
+- **Invocations with identical arguments disagree.** The six behind prediction
+  1 ran at 104.81 to 113.37 tok/s for tg128 and their pp512 at 1162.82 to
+  1930.48. The four `-lzm on` invocations ran at 115.56 to 116.73 and 1500.75
+  to 1513.97. Every invocation except those four used `-lzm off`. The
+  likeliest cause is the page cache: the two files are 32.0 GB, the host has
+  31 GiB, and under `-lzm off` the table is read through evictable mapped pages
+  with no per-ubatch prefetch. This run recorded no page-fault or memory
+  pressure counts, so that is a hypothesis for L2 to test, not a finding.
+- **The depth ratios mix depth with cache state.** f16 ran faster at d 16384
+  and d 32768 than at d 0 (ratios 1.088 and 1.094), and pp512 was 1.2 to 2.5
+  times faster at every nonzero depth than at d 0, which depth cannot cause.
+  llama-bench fills the depth with random tokens before the timed tests, which
+  reads table rows into the page cache that the d 0 invocations never had. The
+  q8_0 and f16 ratios at d 131072 match prediction 2, but they are not clean
+  measurements of depth.
+- **Prediction 4's second half is decided by 0.004**, against invocation-to-
+  invocation differences of more than 0.1. It carries no information.
+- **Threads (exploratory).** pp512 depends on the thread count: 648.35 at one
+  thread, 1913.85 at eight, 1546.65 at twelve, where one of the two
+  twelve-thread invocations ran at 1162.82. tg128 stayed between 104.81 and
+  117.29 at every count. At a274a3948 the table's `get_rows` runs on the CPU and
+  splits rows across threads only when a batch is large, so a single decoded
+  token uses one thread.
+- **llama-bench feeds random token ids** (`tools/llama-bench/llama-bench.cpp`
+  lines 2152, 2154 and 2190 at a274a3948), so the table is read uniformly at
+  random. Real text repeats n-grams. How the table is read when the model
+  generates real text was not measured here.
