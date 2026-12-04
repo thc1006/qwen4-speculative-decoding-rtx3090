@@ -288,6 +288,29 @@ COMMON_ARGS_PINNED = [
 COMMON_ARGS = ([a for i, a in enumerate(COMMON_ARGS_PINNED)
                 if not (a == "-ngl" or (i > 0 and COMMON_ARGS_PINNED[i - 1] == "-ngl"))]
                if FIT else COMMON_ARGS_PINNED)
+# The memory fitter (`--fit`) is on by default. At a274a3948 it still gives up
+# when -ngl is pinned (`common/fit.cpp:551`, "n_gpu_layers already set by user
+# ... abort"), as the comment above describes, so with -ngl 999 it changes
+# nothing. `--fit off` puts that in argv instead of relying on it.
+if not FIT:
+    COMMON_ARGS = COMMON_ARGS + ["--fit", "off"]
+# Qwen4-35B-A3B's per-layer n-gram table (`per_layer_token_embd`, 11.52 GB at
+# IQ4_NL) does not fit beside the other weights on a 24 GB card. BENCH_ENGRAM
+# says how it is read. It is an input-layer tensor, and llama.cpp keeps those on
+# the CPU whatever `-ngl` says; `-ot per_layer_token_embd=CPU` restates that so
+# that argv shows it. `ram` passes `--lazy-mode off`: the whole table is mapped
+# and prefetched at load, though the pages stay evictable (mmap, no mlock).
+# `lazy` passes `--lazy-mode on`: rows are prefetched per ubatch as they are
+# needed. `none` passes neither, and llama.cpp then uses `--lazy-mode auto`,
+# which is on for tensors over 4 GiB, so it reads this table lazily: checked on
+# 2026-12-05, Qwen4 UD-IQ4_XS loaded with `-ngl 999 --fit off` and neither flag.
+ENGRAM = _env_choice("BENCH_ENGRAM", "none", ("none", "ram", "lazy"))
+ENGRAM_ARGS = {
+    "none": [],
+    "ram": ["-ot", "per_layer_token_embd=CPU", "--lazy-mode", "off"],
+    "lazy": ["-ot", "per_layer_token_embd=CPU", "--lazy-mode", "on"],
+}[ENGRAM]
+COMMON_ARGS = COMMON_ARGS + ENGRAM_ARGS
 
 # The BOS key the draft GGUF never received: Qwen/Qwen3.5-0.8B has no
 # generation_config.json upstream (HTTP 404), so convert_hf_to_gguf wrote no
@@ -484,6 +507,17 @@ def _mtp(nmax: int, nmin: int = 1) -> list[str]:
             "--spec-type", "draft-mtp"]
 
 
+def _mtpe(nmax: int, nmin: int = 1) -> list[str]:
+    """An MTP arm whose head is inside the target GGUF, as in Qwen4-35B-A3B.
+
+    No `-md`: llama.cpp creates the draft context against the target itself.
+    The spelling is master's whatever BENCH_FLAVOR says, because `draft-mtp` on
+    an embedded head exists only on master, where `--draft-max` is removed.
+    """
+    return ["--spec-draft-n-max", str(nmax), "--spec-draft-n-min", str(nmin),
+            "--spec-type", "draft-mtp"]
+
+
 def _dflash(nmax: int, nmin: int = 1) -> list[str]:
     """A DFlash arm at draft length nmax.
 
@@ -533,6 +567,10 @@ ARMS: dict[str, list[str]] = {
     "spec-mtp-n4":  _mtp(4),
     "spec-mtp-n6":  _mtp(6),
     "spec-mtp-n8":  _mtp(8),
+    "spec-mtpe-n1": _mtpe(1),
+    "spec-mtpe-n2": _mtpe(2),
+    "spec-mtpe-n3": _mtpe(3),
+    "spec-mtpe-n4": _mtpe(4),
 
     # Run J found n4 at +18.7 % aggregate and n8 already negative, so the
     # optimum is at or below 4 and the sweep has to reach down to 1 to bracket
@@ -909,6 +947,58 @@ def _mapped_objects(pid: int) -> dict:
         return {"error": f"no shared object mapped by pid {pid}, which cannot be "
                          f"true of a dynamically linked process"}
     return out
+
+
+def moved_models(manifest: dict, after: dict) -> list[str]:
+    """Each model hash that differs between the start of a run and its end.
+
+    `target_files` is compared file by file, so the message names the split
+    that changed; the scalar fields are compared as values.
+    """
+    out = []
+    for k, v in after.items():
+        before = manifest.get(k)
+        if before == v:
+            continue
+        if k == "target_files":
+            b = {x.get("path"): x.get("sha256") for x in before or []}
+            a = {x.get("path", "error"): x.get("sha256", x.get("error")) for x in v}
+            for path in sorted(set(b) | set(a)):
+                if b.get(path) != a.get(path):
+                    out.append(f"{path}: {str(b.get(path))[:12]} -> {str(a.get(path))[:12]}")
+        else:
+            out.append(f"{k} {str(before)[:12]} -> {str(v)[:12]}")
+    return out
+
+
+def hash_target_files(path: str) -> list[dict]:
+    """Path and sha256 of every split, or one `error` entry if a split is gone.
+
+    For the end-of-run check, which must write its record whatever it finds.
+    """
+    try:
+        return [{"path": f, "sha256": sha256(f)} for f in target_files(path)]
+    except SystemExit as e:
+        return [{"error": str(e)}]
+
+
+def target_files(path: str) -> list[str]:
+    """Every file of a split GGUF, in split order, or the path alone if unsplit.
+
+    llama.cpp loads the other splits from the name of the first, so hashing
+    `MODEL_TARGET` alone recorded one of Qwen4's two files: the one without the
+    n-gram table. A missing split is a refusal, not a smaller hash list.
+    """
+    m = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", path)
+    if not m:
+        return [path]
+    n = int(m.group(2))
+    stem = path[:m.start()]
+    files = [f"{stem}-{i:05d}-of-{n:05d}.gguf" for i in range(1, n + 1)]
+    missing = [f for f in files if not os.path.isfile(f)]
+    if missing:
+        sys.exit(f"MODEL_TARGET is split into {n} files and these are missing: {missing}")
+    return files
 
 
 def sha256(path: str) -> str:
@@ -2129,6 +2219,9 @@ def main() -> None:
     SCHEDULE = build_schedule(arms, REPEATS, ORDER_MODE)
 
     OUT.mkdir(parents=True, exist_ok=True)
+    # Each split hashed once. The first is also `target_sha256`, the field every
+    # earlier manifest carried.
+    TARGET_FILES_AT_START = [{"path": f, "sha256": sha256(f)} for f in target_files(TARGET)]
     manifest = {
         "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "host": os.uname().nodename,
@@ -2148,7 +2241,9 @@ def main() -> None:
         "cpu_strict": int(CPU_STRICT) if CPU_STRICT else None,
         # Per-arm server environment, `ARM_ENV`, for the arms in this run.
         "arm_env": {a: ARM_ENV[arm_base(a)] for a in arms if arm_base(a) in ARM_ENV},
-        "target": TARGET, "target_sha256": sha256(TARGET),
+        "target": TARGET, "target_sha256": TARGET_FILES_AT_START[0]["sha256"],
+        "target_files": TARGET_FILES_AT_START,
+        "engram": ENGRAM,
         "draft": DRAFT or None,
         "draft_sha256": sha256(DRAFT) if DRAFT else None,
         "dflash": DFLASH or None,
@@ -2248,17 +2343,19 @@ def main() -> None:
     # start. A file swapped in the middle would leave every later arm measuring
     # something else while the manifest still named the original. Hash again at
     # the end and require the same answer.
-    after = {"target_sha256": sha256(TARGET),
+    # Every split, not only the first: the table is the second file of a Qwen4
+    # quant, and a check of the first alone could not see it replaced. A split
+    # that has gone is a problem in the record, not an exit before it is written.
+    files_after = hash_target_files(TARGET)
+    after = {"target_sha256": files_after[0].get("sha256"),
+             "target_files": files_after,
              "draft_sha256": sha256(DRAFT) if DRAFT else None,
              "dflash_sha256": sha256(DFLASH) if DFLASH else None,
              "mtp_sha256": sha256(MTP) if MTP else None}
-    model_moved = [k for k, v in after.items() if manifest.get(k) != v]
+    model_moved = moved_models(manifest, after)
     problems = validate_run(OUT, arms, REPEATS, results)
     if model_moved:
-        problems.append(
-            "a model file changed while the matrix ran: "
-            + "; ".join(f"{k} {str(manifest.get(k))[:12]} -> {str(after[k])[:12]}"
-                        for k in model_moved))
+        problems.append("a model file changed while the matrix ran: " + "; ".join(model_moved))
     stamp = {
         "model_sha256_after": after,
         "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
