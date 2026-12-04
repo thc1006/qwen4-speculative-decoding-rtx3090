@@ -236,3 +236,80 @@ If 1 and 2 both fail, page-cache eviction does not explain L1's spread under
 these conditions, and that is what will be reported. Major faults are counted
 over the whole process, load included; they cannot separate the timed tests
 from the load.
+
+### L2 results, 2026-12-05
+
+Run `results/l2_20261205_012903`, 01:29:06 to 01:36:33: 18 invocations, all exited 0.
+Report: `analysis/l2_report_l2_20261205_012903.md`. Its ratio section was added
+after the run and is descriptive.
+
+| condition | tg128 mean | tg128 range | pp512 mean | pp512 spread | process major faults, mean |
+|---|---|---|---|---|---|
+| mmap_lzmoff | 113.49 | 109.66 to 114.91 (4.8 %) | 1733.60 | 29.7 % | 19,199 |
+| mmap_lzmon | 118.19 | 115.97 to 119.82 (3.3 %) | 2025.73 | 26.5 % | 536 |
+| read_lzmoff | 134.13 | 133.82 to 134.42 (0.4 %) | 4774.75 | 3.0 % | 860 |
+
+| prediction | measured | verdict |
+|---|---|---|
+| 1. tg128 spread of mmap_lzmoff more than twice each other's | 4.8 % against 3.3 % and 0.4 % | fails |
+| 2. mmap_lzmoff has the most process major faults | 19,199 against 536 and 860 | holds |
+| 3. read_lzmoff tg128 at least mmap_lzmoff's | 134.13 against 113.49 | holds |
+| 4. (exploratory) rank correlation, tg128 against major faults, within mmap_lzmoff | -0.77, n 6 | |
+
+What this shows and what it does not:
+
+- **Reading the table from anonymous memory was faster and steady.**
+  `read_lzmoff` ran tg128 at 1.135 times and pp512 at 2.357 times the
+  `mmap_lzmon` rate, which is llama.cpp's default path for this table, and
+  1.182 and 2.754 times `mmap_lzmoff`. Its six tg128 values lie within 0.4 %.
+- **Other work ran on the host during the phase**, against the registration's
+  "nothing else is run". A code-review process started before the run was
+  still working through its first invocations and until about invocation 9
+  (gh, git and curl reading this repository and GitHub). Files were edited
+  during invocation 6. During invocation 8 a git worktree was created (01:32:09)
+  and `analysis/l1_report.py` was run over L1's files; during invocation 10 two
+  commits were made (01:33:14). Which invocations were affected, and by how
+  much, cannot be told from what was recorded.
+- **The report's sensitivity section** leaves out invocations 8 to 10, which
+  span the timestamped activity (01:32:09 in invocation 8 to 01:33:14 in
+  invocation 10). Without them `mmap_lzmoff`'s tg128 spread is 0.9 %
+  instead of 4.8 %, and the condition means move by at most 0.8 % in tg128 and
+  3.2 % in pp512. That does not isolate the other work. The two slowest
+  `mmap_lzmoff` invocations in pp512, 6 and 8 (8 is also its slowest in
+  tg128), are the only two of that condition that ran straight after
+  `read_lzmoff`, which takes about 12 GiB of anonymous memory, and they started
+  with the least of the first model file cached of any `mmap_lzmoff`
+  invocation (8.08 and 4.47 GB of its 20.52 GB). What ran beside invocation 6 was file edits
+  and, possibly, the review process.
+- **In pp512 both mapped conditions varied and the copy did not**: 29.7 % and
+  26.5 % against 3.0 % (19.4 % and 26.5 % without invocations 8 to 10). In
+  tg128 `mmap_lzmon` varied by 3.3 %. Prediction 1 fails with or without
+  invocations 8 to 10. `mmap_lzmon` prefetches with `MADV_WILLNEED`, which
+  starts reads that the major-fault count does not include, so prediction 2's
+  counts understate its disk reads.
+- **The page cache did not hold the table between invocations.** Before an
+  invocation `fincore` found 1.74 to 10.18 GB of the 11.52 GB table cached,
+  and each condition left a different amount for the next. The orders balance
+  that across conditions; they do not remove it.
+- **On this host only.** A KVM guest with 31.28 GiB RAM, no swap, and 4.9 GiB (`df -h`) of
+  RAM-backed `/tmp` used by other work. `read_lzmoff` held the table in
+  process memory: GNU time's maximum resident set was 12,469,668 to
+  12,568,280 KiB (11.89 to 11.99 GiB). A host with more free RAM may cache
+  the mapped table fully, and the gap would then shrink; that was not
+  measured.
+- **Random tokens.** llama-bench draws token ids at random, so the table is read
+  uniformly. Real text reuses n-grams, which favours any cache. Phase L4 is to
+  replay real text.
+- **Not comparable with cpuchip/qwen4-3090's** tg128 133.82 ± 0.07 and pp512
+  4,045 on another RTX 3090: that is Q4_K_M, not UD-IQ4_XS, with the table read
+  lazily through the mapping (its README), the f16 cache llama-bench defaults
+  to, llama.cpp b12973 and another host. The closest condition here,
+  `mmap_lzmon`, ran at 118.19 and 2,025.73.
+
+### Erratum to the L2 registration, 2026-12-05
+
+The registration says "the two files (32.0 GB) exceed the host's RAM
+(31 GiB)". That compares decimal GB with binary GiB: the files are 29.84 GiB and
+the host has 31.28 GiB. They exceed the memory available (23.73 GiB before
+L2's first invocation, `MemAvailable` in its `.pre` file), not the total. The
+registration is left as it was pushed.
