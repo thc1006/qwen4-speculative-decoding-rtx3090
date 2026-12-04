@@ -9,6 +9,9 @@ recomputed without those repetitions (an invocation's rate is the mean of the
 repetitions left, as llama-bench's avg_ts is the mean of all five), with the
 reference and interval of analysis/l3_report.py, and the memory pressure stall
 totals the registration says are described. It decides nothing.
+Also: the time a slow repetition lost, and the steal and CPU pressure totals
+of invocations without one, which a single slow repetition would have to
+stand out from.
 """
 from __future__ import annotations
 
@@ -20,20 +23,24 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from l3_report import interval, psi_total  # noqa: E402
+from l3_report import interval, psi_total, steal  # noqa: E402
 
 CONDS = ("N", "N2", "C", "M", "R", "T0", "W", "P")
 
 
 def main(run: Path) -> int:
-    inv, mem = [], {}
+    inv, mem, cnt = [], {}, {}
     for r in csv.DictReader((run / "index.tsv").open(), delimiter="\t"):
         if not r.get("seq", "").isdigit() or r["valid"] != "yes":
             continue
         tag = f"{int(r['seq']):03d}_r{r['round']}_p{r['pos']}_{r['name']}_a{r['attempt']}"
         recs = [json.loads(x) for x in (run / f"{tag}.jsonl").read_text().splitlines() if x.strip()]
-        pp = next(x["samples_ts"] for x in recs if x["n_prompt"])
+        pp = next((x["samples_ts"] for x in recs if x["n_prompt"]), None)
+        if pp is None:
+            continue
         inv.append((int(r["seq"]), int(r["round"]), r["name"], pp))
+        cnt[int(r["seq"])] = (steal(run / f"{tag}.post") - steal(run / f"{tag}.pre"),
+                              (psi_total(run / f"{tag}.post", "cpu") - psi_total(run / f"{tag}.pre", "cpu")) / 1000)
         mem[int(r["seq"])] = (psi_total(run / f"{tag}.post", "memory")
                               - psi_total(run / f"{tag}.pre", "memory")) / 1000
     ref = st.median(v for _, _, c, pp in inv if c in ("N", "N2") for v in pp)
@@ -53,9 +60,20 @@ def main(run: Path) -> int:
     for s, k, c, pp in inv:
         if c not in ("W", "P") and min(pp) < cut:
             print(f"| {s} | {k} | {c} | {' '.join(f'{v:.0f}' for v in pp)} |")
+    lost = [512 / v - 512 / ref for _, _, c, pp in inv if c not in ("W", "P") for v in pp if v < cut]
+    print(f"\nTime one of those repetitions lost against the median: {1000 * min(lost):.0f} to "
+          f"{1000 * max(lost):.0f} ms, median {1000 * st.median(lost):.0f} ms.")
+    quiet = [cnt[s] for s, _, c, pp in inv if c != "P" and min(pp) >= cut]
+    print(f"Invocations outside P without one ({len(quiet)}): steal on vCPUs 0-7 "
+          f"{min(q[0] for q in quiet)} to {max(q[0] for q in quiet)} ticks of 10 ms, "
+          f"CPU pressure (some) {min(q[1] for q in quiet):.0f} to {max(q[1] for q in quiet):.0f} ms.")
+    print("\n| condition | rounds with a repetition below the cut |")
+    print("|---|---|")
+    for c in CONDS:
+        print(f"| {c} | {', '.join(str(k) for _, k, cc, pp in inv if cc == c and min(pp) < cut) or 'none'} |")
     use = {}
-    for s, k, c, pp in inv:
-        use[(k, c)] = pp                       # last counted attempt, as l3_report.py
+    for s, k, c, pp in sorted(inv):
+        use[(k, c)] = pp                       # last counted attempt by seq, as l3_report.py
     rounds = sorted({k for k, _ in use})
     print("\n## pp512 ratio without the repetitions below the cut (written after the run)\n")
     print("| condition | repetitions left out | ratio | 90 % interval |")
@@ -63,12 +81,13 @@ def main(run: Path) -> int:
     for c in ("C", "M", "R", "T0", "W"):
         logs, out = [], 0
         for k in rounds:
-            if (k, c) not in use:
+            have = [st.mean(use[(k, n)]) for n in ("N", "N2") if (k, n) in use]
+            if (k, c) not in use or not have:   # a round with neither N nor N2 is void
                 continue
-            ref = math.exp(st.mean(math.log(st.mean(use[(k, n)])) for n in ("N", "N2") if (k, n) in use))
+            base = math.exp(st.mean(math.log(h) for h in have))
             keep = [v for v in use[(k, c)] if v >= cut]
             out += 5 - len(keep)
-            logs.append(math.log(st.mean(keep) / ref))
+            logs.append(math.log(st.mean(keep) / base))
         m, lo, hi = interval(logs)
         print(f"| {c} | {out} | {math.exp(m):.4f} | {math.exp(lo):.4f} to {math.exp(hi):.4f} |")
     print("\n## Memory pressure, PSI full, ms over each invocation\n")

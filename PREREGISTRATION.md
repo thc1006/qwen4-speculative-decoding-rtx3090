@@ -537,13 +537,17 @@ What this shows and what it does not:
   below 1, and its ten tg128 values (132.95 to 134.20) are all below N's
   (134.35 to 135.06). T0's interval (0.9976 to 0.9991) also lies below 1. The
   widest interval of the others, C's, runs from 0.9976 to 1.0018.
-- **Most of the pp512 shortfall is occasional slow repetitions.** llama-bench
+- **Most of the pp512 shortfall in M, R, T0 and W is occasional slow
+  repetitions.** llama-bench
   ran pp512 five times per invocation. `analysis/l3_dips.py`, written after
-  the run and deciding nothing, takes as slow a repetition below 0.9 of the
-  median N and N2 repetition (4,373 tok/s). Outside W and P, 13 repetitions
+  the run and deciding nothing, takes as slow a repetition below 4,373 tok/s,
+  0.9 of the median N and N2 repetition (4,858.6). Outside W and P, 13 repetitions
   were slow, at 3,726 to 4,137, and all others ran at 4,580 to 4,913. The 13
   fell in 10 of the 30 invocations of M, R and T0 and in none of the 30 of N,
-  N2 and C. W had 11 in 7 of its 10 invocations.
+  N2 and C. W had 11 in 7 of its 10 invocations. Six of the ten were in
+  rounds 9 and 10, where all six M, R and T0 invocations had one and none of
+  the six N, N2 and C invocations did; this run cannot separate condition
+  from time.
 - **Without the slow repetitions** (same script), R's pp512 ratio is 0.9978
   (0.9949 to 1.0008) and T0's 0.9976 (0.9942 to 1.0010), both equivalent; for
   those two the failure is the slow repetitions. M's is 0.9909 (0.9868 to
@@ -552,13 +556,15 @@ What this shows and what it does not:
 - **The slow repetitions do not follow how busy vCPUs 8-10 were**: C kept them
   fully busy and had none; T0 left them idle and had three. What caused them,
   and whether their uneven spread over conditions is chance, this run does
-  not say; the spread was noticed after the run. Steal time on vCPUs 0-7 and
-  CPU pressure in those ten invocations were within the range of the others,
-  but both are totals over a whole invocation of about 20 s (steal in ticks
-  of 10 ms), and a slow repetition costs about 24 ms, so neither could show
-  one.
-- **With the sampler stopped (T0) both tests ran slower, not faster**:
-  pp512 at 0.9869 (0.9757 to 0.9982) and tg128 at 0.9983 (0.9976 to 0.9991).
+  not say; the spread was noticed after the run. A slow repetition lost 18
+  to 32 ms. Steal time on vCPUs 0-7 and CPU pressure, totals over a whole
+  invocation of about 20 s, varied more than that between invocations without
+  one (steal 0 to 8 ticks of 10 ms, CPU pressure 17 to 96 ms), so neither
+  could separate one; in the ten invocations with one they were within those
+  ranges.
+- **With the sampler stopped (T0) both ratios lie below 1, not above**:
+  pp512 at 0.9869 (0.9757 to 0.9982; 0.9976 without its three slow
+  repetitions) and tg128 at 0.9983 (0.9976 to 0.9991).
 - **W, 20 % of one benchmark vCPU, cost 4.4 % in pp512**, most of it in slow
   repetitions (above), and its tg128 interval includes 1.
 - **R is light work.** It kept vCPUs 8-10 0.332 to 0.339 busy and was not
@@ -572,8 +578,8 @@ What this shows and what it does not:
   that leave those vCPUs idle, their busy fraction was 0.000 to 0.008, except
   0.015 to 0.030 in invocations 32, 34, 36, 37, 38, 40, 43 and 44 (03:35 to
   03:49, after the first Xid) and 0.022 in 50 (below). Invocation 42, at
-  03:46, read 0.001. All are under the 0.10 ceiling, so all counted. What ran
-  is not known.
+  03:46, read 0.001. All are under the 0.10 ceiling, so none was excluded
+  for it (34 did not count because it aborted). What ran is not known.
 - **Other activity on the host.** No command was started from the Claude Code
   session that launched the run between the launch (02:59:55) and the end;
   the git reflog has no entry in that time; and the system journal holds only
@@ -598,8 +604,9 @@ What this shows and what it does not:
 Found while writing L3's results. Throughout L1 and L2, as in L3, three
 things not listed in those sections were present on the host: Xorg's context
 on the GPU, the idle Claude Code session in another directory, and the Claude
-Code session that launched the runs. Whether they did any work during those
-runs was not checked; the L2 results list only the activity that was found.
+Code session that launched the runs. The L2 results list the edits, the
+worktree and the commits made from that session; whether these processes did
+other work during L1 or L2 was not checked.
 
 ### Erratum to the L3 revision, 2026-12-05
 
