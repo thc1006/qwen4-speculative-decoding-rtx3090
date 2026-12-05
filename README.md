@@ -30,6 +30,8 @@ limits are below. Phase A's replication on another day, A2, has not.
 | [L1](#l1-baseline-no-speculation) | How fast is plain decoding, and what moves it? | tg128 averaged 109.67 tok/s over six identical invocations with the table prefetched at load (`--lazy-mode off`, not llama.cpp's default); the fastest was 8.2 % above the slowest in tg128 and 66.0 % in pp512. CPU threads moved pp512 (648 tok/s at one, 1,914 at eight), not tg128. |
 | [L2](#l2-where-the-n-gram-table-is-read-from) | Does it matter how the 11.5 GB n-gram table is read? | Copied into process memory: means of tg128 134.13 tok/s and pp512 4,774.75, with tg128 within 0.4 % across six runs. Through the file mapping: prefetched at load, means of 113.49 and 1,733.60, with pp512 varying by 29.7 % from run to run; rows read on demand, llama.cpp's default here, 118.19 and 2,025.73, varying by 26.5 %. |
 | [L3](#l3-can-other-work-share-the-host) | Can other work run on vCPUs 8-10 while the benchmark runs on 0-7? | tg128 stayed within 1 % under every load there. pp512 stayed within 2 % under CPU load, but was not shown to under memory-bandwidth load or a loop of this repository's tests. Later phases run no other work during measurements and keep the 1 s GPU sampler. |
+| [A](#a-mtp-speculative-decoding-by-draft-depth) | Does MTP speculative decoding speed decoding up, and at which draft depth? | On MT-Bench's first turns, decode ran 1.31 times as fast as without speculation at depth 1, 1.35 at depth 2, 1.25 at depth 3 and 1.14 at depth 4. Later phases use depth 1, the smallest not shown more than 2 % slower than the fastest, by a narrow margin and until a replication on another day. |
+| [B](#b-decode-by-context-depth-and-kv-cache-type) | How much does decode slow with context in the cache, and with which K/V cache type? | At 131,072 tokens of context, decode kept 0.483 of its rate at depth 0 with a q8_0 cache and 0.803 with f16; there f16 decoded 1.68 times as fast as q8_0, a gap that includes q8_0 decoding about 5 % below its depth-0 clock under the power cap, with this build, which an open llama.cpp pull request changes for q8_0. Later phases without speculation use f16 when their requests reach 16,384 tokens. |
 
 ## Phases
 
@@ -207,6 +209,24 @@ registered. This is one session; the replication, A2, has not run.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-a-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/a_report_a_20261205_144004.md).
 
+<a href="analysis/plot_a_depth.png">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_a_depth_dark.png">
+  <img alt="Two panels by draft depth 1 to 4. Decode rate against no speculation: 1.306, 1.354, 1.252 and 1.137, each above the range predicted before the run, every 98.75 % interval above 1; depth 1 chosen. Acceptance: 0.798, 0.581, 0.427 and 0.319, each below the range assumed before the run. Numbers below." src="analysis/plot_a_depth.png">
+</picture>
+</a>
+
+<details><summary>The numbers in this figure</summary>
+
+| depth | ratio to no speculation | 98.75 % interval | predicted range | acceptance | assumed acceptance |
+|---|---|---|---|---|---|
+| 1 (chosen) | 1.3058 | 1.2780 to 1.3341 | 0.97 to 1.25 | 0.798 | 0.84 to 0.94 |
+| 2 | 1.3536 | 1.2998 to 1.4096 | 0.96 to 1.33 | 0.581 | 0.63 to 0.73 |
+| 3 | 1.2520 | 1.1918 to 1.3152 | 0.84 to 1.23 | 0.427 | 0.45 to 0.55 |
+| 4 | 1.1366 | 1.0770 to 1.1994 | 0.71 to 1.11 | 0.319 | 0.33 to 0.43 |
+
+</details>
+
 <a id="phase-b-results"></a>
 
 ### B: decode by context depth and K/V cache type
@@ -229,6 +249,28 @@ with GPU faults this host had not logged since it booted in October (Xid 13,
 whether the build or the clock offsets cause the faults.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-b-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/b_report_b_20261205_191636.md).
+
+<a href="analysis/plot_b_depth.png">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_b_depth_dark.png">
+  <img alt="Two panels against tokens already in the cache, 0 to 131,072. Decode (tg128) kept: f16 falls to 0.803, q8_0 to 0.483. Prompt processing (pp512) kept: both types alike, 0.82 at 16,384, 0.84 at 32,768, 0.674 and 0.658 at 131,072. Numbers below." src="analysis/plot_b_depth.png">
+</picture>
+</a>
+
+<details><summary>The numbers in this figure</summary>
+
+| depth | test | q8_0 kept | 95 % interval | f16 kept | 95 % interval |
+|---|---|---|---|---|---|
+| 16,384 | tg128 | 0.8730 | 0.8713 to 0.8747 | 0.9409 | 0.9386 to 0.9432 |
+| 32,768 | tg128 | 0.7861 | 0.7837 to 0.7885 | 0.9187 | 0.9170 to 0.9204 |
+| 65,536 | tg128 | 0.6498 | 0.6483 to 0.6514 | 0.8735 | 0.8711 to 0.8760 |
+| 131,072 | tg128 | 0.4832 | 0.4820 to 0.4843 | 0.8032 | 0.8011 to 0.8053 |
+| 16,384 | pp512 | 0.8157 | 0.8057 to 0.8258 | 0.8230 | 0.8200 to 0.8261 |
+| 32,768 | pp512 | 0.8359 | 0.8326 to 0.8392 | 0.8440 | 0.8404 to 0.8477 |
+| 65,536 | pp512 | 0.7735 | 0.7278 to 0.8221 | 0.7534 | 0.7329 to 0.7746 |
+| 131,072 | pp512 | 0.6585 | 0.6537 to 0.6633 | 0.6738 | 0.6629 to 0.6848 |
+
+</details>
 
 ## How the measurements are made
 
@@ -259,9 +301,12 @@ condition that crashes or runs out of memory is reported as that outcome.
   comparable with the figures here: Q4_K_M rather than UD-IQ4_XS, the table
   read lazily through the mapping, llama-bench's default f16 cache, another
   build and host.
-- On an RTX 5090 Laptop GPU at llama.cpp master, tg128 with a q8_0 cache fell
-  from 145.65 tok/s at depth 0 to 70.25 at depth 131,072, and with an f16
-  cache from 153.53 to 125.38 ([llama.cpp #33682](https://github.com/ggml-org/llama.cpp/pull/33682)).
+- On an RTX 5090 Laptop GPU, with IQ4_XS and the build of [llama.cpp
+  #33682](https://github.com/ggml-org/llama.cpp/pull/33682) with its change
+  turned off, tg128 with a q8_0 cache fell from 145.65 tok/s at depth 0 to
+  70.25 at depth 131,072, and with an f16 cache from 153.53 to 125.38. These
+  figures were in the pull request's description on 2026-12-04 and are no
+  longer.
 
 ## Earlier work
 

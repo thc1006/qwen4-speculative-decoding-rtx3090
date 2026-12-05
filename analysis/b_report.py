@@ -158,7 +158,11 @@ def telemetry(run: Path, windows):
     return out
 
 
+RESULT: dict = {}   # what main() computed, for the README's figure
+
+
 def main(run: Path) -> int:
+    RESULT.clear()
     if not (run / "index.tsv").exists():
         print(f"# Phase B, {run.name}: no index.tsv\n\nNo verdicts: the run did not start.")
         return 1
@@ -235,6 +239,7 @@ def main(run: Path) -> int:
                     print(f"| {kv} | {d} | {st.mean(x[0] for x in v):.0f} | {st.mean(x[1] for x in v):.1f} | "
                           f"{st.mean(x[2] for x in v):.0f} | {f'{st.mean(t0):.1f}' if t0 else '-'} |")
 
+    RESULT.update({"res": res})
     why = complete(run) + short
     if why:
         print("\nNo verdicts: " + "; ".join(why) + ".")

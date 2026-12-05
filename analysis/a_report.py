@@ -571,7 +571,11 @@ def main(run: Path) -> int:
     usable = [a for a in sorted(near, key=DEPTH.get) if est[a]["lo"] > WORTH_IT]
     pick = chosen if chosen in usable else (usable[0] if usable else None)
     RESULT.update({"verdicts": True, "pick": DEPTH[pick] if pick else None,
-                   "usable": {DEPTH[a]: math.exp(est[a]["lo"]) for a in eligible if est[a]["lo"] > WORTH_IT}})
+                   "usable": {DEPTH[a]: math.exp(est[a]["lo"]) for a in eligible if est[a]["lo"] > WORTH_IT},
+                   # for the README's figure: ratio and 98.75 % interval, and acceptance, by depth
+                   "est": {DEPTH[a]: tuple(math.exp(est[a][k]) for k in ("m", "lo", "hi")) for a in est},
+                   "blocks": {DEPTH[a]: est[a]["blocks"] for a in est},
+                   "accept": {DEPTH[a]: v for a, v in accept.items()}})
     print("\n## Decision fixed in the registration")
     what = (f"depth {DEPTH[pick]} (Bonferroni lower bound {math.exp(est[pick]['lo']):.4f}, above 1.01)"
             if pick else "no speculation: no usable depth within 2 % of the best is shown more than 1 % faster")
