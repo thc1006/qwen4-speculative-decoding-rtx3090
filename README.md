@@ -159,16 +159,16 @@ registered. This is one session; the replication, A2, has not run.
 
 Phase B measured llama-bench's decode (tg128) and prompt processing (pp512)
 with 16,384 to 131,072 tokens already in the cache, the K/V cache in q8_0 or
-f16, six rounds in random orders. With q8_0, decode kept 0.873 of its
-depth-0 rate at 16,384 tokens and 0.483 at 131,072; with f16, 0.941 and
-0.803. At 131,072 tokens f16 decoded 1.68 times as fast as q8_0 (108.7 and
-64.8 tok/s), and it was not slower at any depth. The rule registered before
-the run gives f16 K/V to later phases without speculation whose requests
-reach 16,384 tokens. Part of the gap at 65,536 and 131,072 is clock: q8_0's
+f16, six rounds in random orders. With q8_0, decode kept 0.873 of its depth-0
+rate at 16,384 tokens and 0.483 at 131,072; with f16, 0.941 and 0.803. At
+131,072 tokens f16 decoded 1.68 times as fast as q8_0 (108.7 and 64.8 tok/s),
+and it was not slower at any depth. The rule registered before the run gives
+f16 K/V to later phases without speculation whose requests reach 16,384
+tokens. The gap at 65,536 and 131,072 includes a clock difference: q8_0's
 decode there ran under the card's power cap, 2 and 5 % below its depth-0
 clock, while f16's did not. The result is for this build: an open llama.cpp
 pull request gives q8_0 the kernel f16 already uses. Three of the 63
-invocations aborted with CUDA errors while loading or filling the cache, two
+invocations aborted with CUDA errors, two of them while filling the cache and
 with GPU faults this host had not logged since it booted in October (Xid 13,
 31 and 43), one with the context-switch timeout of the earlier phases (Xid
 109). The same arguments ran cleanly when repeated, and this run cannot say

@@ -1245,9 +1245,14 @@ above. Report: `analysis/b_report_b_20261205_191636.md`; the numbers below
 that it does not print come from `analysis/b_extra.py`, in
 `analysis/b_extra_b_20261205_191636.md`, written after the run ended. All 60
 scheduled invocations ran, the driver wrote `RUN_COMPLETE`, every condition
-counted in all six rounds, and the report gives verdicts. Nothing else ran on
-the host during the run: this session made no tool calls between its start
-and `RUN_COMPLETE`.
+counted in all six rounds, and the report gives verdicts. This session made no
+tool calls between the run's start and `RUN_COMPLETE`, but the host's journal
+shows one interactive SSH login by its user from another machine, from
+19:40:44 to 19:40:51. It overlaps the end of invocation 24 (q8_0 at 131072,
+round 3, 19:39:45 to 19:40:48), about the last two of its tg128 repetitions:
+64.63 and 64.61 tok/s against 64.82, 64.83 and 64.74 before them
+(`024_r3_p3_d131072_q8_0_a1.jsonl`), while the condition's 30 tg128
+repetitions over all rounds ranged from 64.61 to 64.86.
 
 Three first attempts failed and each counted when run again at the end of its
 round. Each ended in a different CUDA error caught in a different place; two
@@ -1291,36 +1296,39 @@ within 0.003 of the point estimate):
 | 3. at depth 0, within +/-1 % | fails: f16 is 0.96 % faster, but the 90 % interval, 1.0070 to 1.0123, reaches past +1 %. No decision rests on it |
 | 4. q8_0's retention falls at each step | holds |
 
-The decision registered before the run: f16 is shown more than 1 % faster
-than q8_0 at 16384 and every depth above it, so D* is 16384. A later phase
-without speculation whose requests reach a depth of 16384 tokens or more uses
-f16 K/V; below that, q8_0. Phases with speculation decide separately. f16 was
-not slower than q8_0 at any depth, depth 0 included (98.75 % lower bound
-1.0046), so below D* q8_0 is kept for its smaller cache and for continuity
-with the earlier phases, not for speed. f16 at 131072 peaked at 22,887 MiB of
-the card's 24,576, against 21,415 for q8_0, so a phase that adds anything on
-the card at that depth may not fit, and the registered rule then keeps q8_0.
+The decision registered before the run: f16 is shown more than 1 % faster than
+q8_0 at 16384 and every depth above it, so D* is 16384. A later phase without
+speculation whose requests reach a depth of 16384 tokens or more uses f16 K/V;
+below that, q8_0. Phases with speculation decide separately. f16 was not
+slower than q8_0 at any depth, depth 0 included (98.75 % lower bound 1.0046),
+so below D* q8_0 is kept for its smaller cache and for continuity with the
+earlier phases, not for speed. f16 at 131072 peaked at 22,887 MiB of the
+24,123 that CUDA reports (`env.txt`), against 21,415 for q8_0, in samples
+taken once a second, so a phase that adds anything on the card at that depth
+may not fit, and the registered rule then keeps q8_0.
 
 This holds for this build. The gap between the types grows with depth, as a
 q8_0 decode that reads every cached cell and an f16 decode that gathers a
 bounded set would make it; the run is consistent with that account and does
 not test it. An open llama.cpp pull request, #33682, gives a q8_0 cache the
-sparse kernel and reports q8_0 close to f16 with it; after it, this
-comparison would need measuring again. An earlier version of its description,
-on 2026-12-04 (an RTX 5090 Laptop, IQ4_XS, llama.cpp master), gave
-retentions of 0.48 and 0.82 at 131072, close to these; the current version no
-longer has them. L1's confounded 0.571 and 0.897 were both higher.
+sparse kernel and reports q8_0 close to f16 with it; after it, this comparison
+would need measuring again. Earlier versions of its description, on
+2026-12-04, gave decode rates on an RTX 5090 Laptop with IQ4_XS, from the PR's
+own build with its change turned off, whose ratios at 131072 to depth 0 are
+0.48 for q8_0 and 0.82 for f16, close to these; the registration called that
+build llama.cpp master. The current version no longer has them. L1's
+confounded 0.571 and 0.897 were both higher.
 
 The clocks while each condition ran (`b_extra`): over a whole invocation the
-SM clock's median fell from about 2,040 MHz at depth 0 to 1,935 at 131072
-for both types, but at depth most of an invocation is the untimed fill. Over
-tg128 alone, f16 held 2,040 MHz at every depth, at 294 W at 131072 with the
-power cap never active, while q8_0 ran under the power cap in every sample at
-65536 and 131072, at 2,002 and 1,935 MHz. So q8_0's retention at those depths
-includes a clock about 2 and 5 % lower than at depth 0, f16's does not, and
-the type comparison there includes the same difference. At 16384 and 32768
-both types decoded at 2,040 MHz, so D* does not depend on it. How the power
-cap would bind at stock clocks was not measured.
+SM clock's median fell from about 2,040 MHz at depth 0 to 1,935 at 131072 for
+both types, but at depth most of an invocation is the untimed fill. Over tg128
+alone, f16's median SM clock was 2,040 MHz at every depth, at 294 W at 131072
+with the power cap never active, while q8_0 ran under the power cap in every
+sample at 65536 and 131072, at 2,002 and 1,935 MHz. So q8_0's retention at
+those depths includes a clock about 2 and 5 % lower than at depth 0, f16's
+does not, and the type comparison there includes the same difference. At 16384
+and 32768 both types decoded at 2,040 MHz, so D* does not depend on it. How
+the power cap would bind at stock clocks was not measured.
 
 Described, not registered:
 
