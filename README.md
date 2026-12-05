@@ -14,8 +14,8 @@ results within this repository, not with cards at stock clocks. What the
 offsets can and cannot change is in the
 [erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05).
 
-**Status, 2026-12-05:** phases L1 to L3 and Phase A have run. Their results
-and limits are below. Phase A's replication on another day, A2, has not.
+**Status, 2026-12-05:** phases L1 to L3, A and B have run. Their results and
+limits are below. Phase A's replication on another day, A2, has not.
 
 ## How the measurements are made
 
@@ -154,6 +154,27 @@ context-switch timeouts (Xid 109); they were run again or left out as
 registered. This is one session; the replication, A2, has not run.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-a-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/a_report_a_20261205_144004.md).
+
+### Phase B results
+
+Phase B measured llama-bench's decode (tg128) and prompt processing (pp512)
+with 16,384 to 131,072 tokens already in the cache, the K/V cache in q8_0 or
+f16, six rounds in random orders. With q8_0, decode kept 0.873 of its depth-0
+rate at 16,384 tokens and 0.483 at 131,072; with f16, 0.941 and 0.803. At
+131,072 tokens f16 decoded 1.68 times as fast as q8_0 (108.7 and 64.8 tok/s),
+and it was not slower at any depth. The rule registered before the run gives
+f16 K/V to later phases without speculation whose requests reach 16,384
+tokens. The gap at 65,536 and 131,072 includes a clock difference: q8_0's
+decode there ran under the card's power cap, 2 and 5 % below its depth-0
+clock, while f16's did not. The result is for this build: an open llama.cpp
+pull request gives q8_0 the kernel f16 already uses. Three of the 63
+invocations aborted with CUDA errors, two of them while filling the cache and
+with GPU faults this host had not logged since it booted in October (Xid 13,
+31 and 43), one with the context-switch timeout of the earlier phases (Xid
+109). The same arguments ran cleanly when repeated, and this run cannot say
+whether the build or the clock offsets cause the faults.
+[Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-b-results-2026-12-05),
+[the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/b_report_b_20261205_191636.md).
 
 ## Figures from elsewhere this work starts from
 
