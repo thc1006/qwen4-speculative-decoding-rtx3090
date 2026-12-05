@@ -304,11 +304,15 @@ if not FIT:
 # needed. `none` passes neither, and llama.cpp then uses `--lazy-mode auto`,
 # which is on for tensors over 4 GiB, so it reads this table lazily: checked on
 # 2026-12-05, Qwen4 UD-IQ4_XS loaded with `-ngl 999 --fit off` and neither flag.
-ENGRAM = _env_choice("BENCH_ENGRAM", "none", ("none", "ram", "lazy"))
+# `copy` passes `--load-mode none --lazy-mode off`: no mapping, the table read
+# into process memory at load, as phases L2 and L3 ran llama-bench
+# (`-lm none -lzm off`, L2's `read_lzmoff`).
+ENGRAM = _env_choice("BENCH_ENGRAM", "none", ("none", "ram", "lazy", "copy"))
 ENGRAM_ARGS = {
     "none": [],
     "ram": ["-ot", "per_layer_token_embd=CPU", "--lazy-mode", "off"],
     "lazy": ["-ot", "per_layer_token_embd=CPU", "--lazy-mode", "on"],
+    "copy": ["-ot", "per_layer_token_embd=CPU", "--load-mode", "none", "--lazy-mode", "off"],
 }[ENGRAM]
 COMMON_ARGS = COMMON_ARGS + ENGRAM_ARGS
 
@@ -533,6 +537,9 @@ def _dflash(nmax: int, nmin: int = 1) -> list[str]:
 ARMS: dict[str, list[str]] = {
     # --- P0-1: the decisive vocabulary A/B, kept for continuity ---------------
     "baseline":             [],
+    # The same server as `baseline` under a second name, so a run can carry two
+    # references and measure how far apart identical arms land.
+    "baseline-b":           [],
     "draft-max8-translate": list(_DRAFT_ARGS),
     "draft-max8-matched":   list(_DRAFT_ARGS) + BOS_OVERRIDE,
 
