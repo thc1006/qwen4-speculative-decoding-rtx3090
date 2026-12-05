@@ -40,6 +40,7 @@ import math
 import re
 import statistics as st
 import sys
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -59,6 +60,16 @@ COLLAPSE = 0.01
 TOST_BOUND = 0.02
 P1_RANGE = (0.82, 0.91)      # analysis/d_predictions.py
 P4_RANGE = (0.25, 0.60)
+
+
+def round2(x: float) -> Decimal:
+    """A point estimate rounded to two decimals, half up, as predictions 1 and 4
+    are judged: 0.815 is 0.82 (Python's round gives 0.81 for that float)."""
+    return Decimal(str(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def rounds_within(x: float, rng) -> bool:
+    return Decimal(str(rng[0])) <= round2(x) <= Decimal(str(rng[1]))
 DRAFT_NAME = "Qwen3.5-0.8B-Q8_0.gguf"
 DRAFT_SHA256 = "49738991d8d1441056f9048043a518bf61ff8c83bb51eed9b621358f7797da30"
 DRAFT_BYTES = 833590240
@@ -459,7 +470,9 @@ def load(run_dir: Path):
                     continue
                 res = raw[(rep, arm, attempt)]
                 ok, why, kind = armrun(res, man, run, lib0, mapped0)
-                host = bool(kind == "crash" and xids and res and res.get("server_pid")
+                # an Xid 109 against this arm-run's server, whether or not it crashed:
+                # a baseline's excuses the other arms' (the registration's "has one")
+                host = bool(xids and res and res.get("server_pid")
                             and any(p == res["server_pid"] and c == 109 for _, p, c, _ in xids))
                 attempts_of.setdefault((rep, arm), []).append(
                     {"attempt": attempt, "ok": ok, "why": why, "kind": kind, "host": host})
@@ -544,12 +557,13 @@ def crash_rule(data: dict, run: str) -> dict:
     A crash is a server that died or a request that failed. For each arm, the
     blocks with a crash that counts: any crash that is not an Xid 109 against
     the arm's server, and an Xid 109 against it only when no baseline of the run
-    (in D3, at the same level) has one against its own. Returns
+    (in D3, at the same level) has one against its own server, in any attempt,
+    whether or not that attempt crashed. Returns
     {arm: {"blocks": [...], "xid": whether any counted crash was an Xid 109}}
     for every arm with a counted block.
     """
-    had_xid = {a for (rep, a), att in data["attempts"].items()
-               if any(x["kind"] == "crash" and x["host"] for x in att)}
+    # an arm "has one" when any attempt's server had an Xid 109, crashed or not
+    had_xid = {a for (rep, a), att in data["attempts"].items() if any(x["host"] for x in att)}
     out = {}
     for arm in data["arms"]:
         base_xid = any(b in had_xid for b in xid_baselines(run, arm))
@@ -1189,9 +1203,9 @@ def print_verdicts(run, v, fail):
     if run == "d1":
         e7 = est.get("spec-mtpe-n7")
         score(1, ["spec-mtpe-n7"], lambda: est["spec-mtpe-n7"]["hi"] < 0
-              and P1_RANGE[0] <= round(math.exp(est["spec-mtpe-n7"]["m"]), 2) <= P1_RANGE[1],
+              and rounds_within(math.exp(est["spec-mtpe-n7"]["m"]), P1_RANGE),
               f"depth 7 slower, point estimate {fmt(math.exp(e7['m']) if e7 else None, '.4f')} "
-              f"rounds to within {P1_RANGE[0]} to {P1_RANGE[1]}")
+              f"(rounds to {round2(math.exp(e7['m'])) if e7 else '-'}) within {P1_RANGE[0]} to {P1_RANGE[1]}")
         score(2, ["ngram-cache"], lambda: est["ngram-cache"]["hi"] < 0, "ngram-cache slower")
         k = est.get("ngram-map-k4v-m8")
         score(3, ["ngram-map-k4v-m8"],
@@ -1199,9 +1213,9 @@ def print_verdicts(run, v, fail):
               f"ngram-map-k4v within +/-2 %, two one-sided tests at 5 % (90 % interval "
               f"{fmt(math.exp(k['lo90']) if k else None, '.4f')} to {fmt(math.exp(k['hi90']) if k else None, '.4f')})")
         e = est.get("spec-ext-n4")
-        score(4, ["spec-ext-n4"], lambda: e["hi"] < 0 and P4_RANGE[0] <= round(math.exp(e["m"]), 2) <= P4_RANGE[1],
+        score(4, ["spec-ext-n4"], lambda: e["hi"] < 0 and rounds_within(math.exp(e["m"]), P4_RANGE),
               f"external draft model slower, point estimate {fmt(math.exp(e['m']) if e else None, '.4f')} "
-              f"rounds to within {P4_RANGE[0]} to {P4_RANGE[1]}")
+              f"(rounds to {round2(math.exp(e['m'])) if e else '-'}) within {P4_RANGE[0]} to {P4_RANGE[1]}")
     elif run == "d2":
         score(5, ["spec-mtpe-n1-cap", "spec-mtpe-n2-cap"],
               lambda: est["spec-mtpe-n1-cap"]["lo"] > 0 and est["spec-mtpe-n2-cap"]["lo"] > 0,

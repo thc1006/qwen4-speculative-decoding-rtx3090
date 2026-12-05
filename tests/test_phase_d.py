@@ -763,6 +763,11 @@ def mtp_log(rows, n_warm, extra_drafts=0):
     return "".join(out)
 
 
+def pid_of(run, arm, rep, attempt="first"):
+    """The server pid build() gives one arm-run: its own for every (arm, block, attempt)."""
+    return 20000 + 1000 * D.RUNS[run]["arms"].index(arm) + 10 * rep + ("first", "retry", "retry2").index(attempt)
+
+
 def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retried=(),
           reasoning=(), seed=1, logs=False, extra_drafts=0):
     """A synthetic run directory as bench/run_d.sh leaves it.
@@ -827,7 +832,7 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
                          "timings": {"prompt_ms": 30.0}, "draft_n": dn, "draft_n_accepted": dn // 2,
                          "content": f"text {tag}", "reasoning_content":
                          "thinking" if (arm, rep) in reasoning and tag == TAGS[3] else ""})
-        return {"arm": arm, "repeat": rep if attempt == "first" else 0, "server_pid": 1000 + rep,
+        return {"arm": arm, "repeat": rep if attempt == "first" else 0, "server_pid": pid_of(run, arm, rep, attempt),
                 "gpu_before": f"0, NVIDIA GeForce RTX 3090, 17 MiB, {40 + rep}, GPU-x",
                 "crashed": {"tag": "mt85_c0", "error": "RemoteDisconnected"} if (arm, rep, attempt) in crash else None,
                 "server_identity": {"commit": "a274a3948", "model_path": f"/m/{D.A.TARGET_NAME}"},
@@ -1369,14 +1374,24 @@ class EachClauseOfEachPrediction(unittest.TestCase):
 
     def test_point_estimates_print_four_decimals_and_are_judged_rounded(self):
         out = verdicts("d1", {"spec-mtpe-n7": E(0.9104, -0.3, -0.01), "spec-ext-n4": E(0.6049, -1.5, -0.5)})
-        self.assertIn("point estimate 0.9104 rounds to within 0.82 to 0.91: holds", out)
-        self.assertIn("point estimate 0.6049 rounds to within 0.25 to 0.6: holds", out)
+        self.assertIn("point estimate 0.9104 (rounds to 0.91) within 0.82 to 0.91: holds", out)
+        self.assertIn("point estimate 0.6049 (rounds to 0.60) within 0.25 to 0.6: holds", out)
         out = verdicts("d1", {"spec-mtpe-n7": E(0.9151, -0.3, -0.01), "spec-ext-n4": E(0.6051, -1.5, -0.5)})
-        self.assertIn("point estimate 0.9151 rounds to within 0.82 to 0.91: fails", out)
-        self.assertIn("point estimate 0.6051 rounds to within 0.25 to 0.6: fails", out)
-        out = verdicts("d1", {"spec-mtpe-n7": E(0.8150, -0.3, -0.01), "spec-ext-n4": E(0.2449, -1.5, -0.5)})
-        self.assertIn("point estimate 0.8150 rounds to within 0.82 to 0.91: fails", out)
-        self.assertIn("point estimate 0.2449 rounds to within 0.25 to 0.6: fails", out)
+        self.assertIn("point estimate 0.9151 (rounds to 0.92) within 0.82 to 0.91: fails", out)
+        self.assertIn("point estimate 0.6051 (rounds to 0.61) within 0.25 to 0.6: fails", out)
+
+    def test_the_edges_round_half_up(self):
+        # Python's round(0.815, 2) is 0.81; the registration's rounding is half up
+        for x, holds in ((0.8149, False), (0.8150, True), (0.9149, True), (0.9150, False)):
+            out = verdicts("d1", {"spec-mtpe-n7": E(x, -0.3, -0.01)})
+            self.assertIn(f"point estimate {x:.4f} (rounds to {D.round2(x)}) within 0.82 to 0.91: "
+                          f"{'holds' if holds else 'fails'}", out)
+        for x, holds in ((0.2449, False), (0.2450, True), (0.6049, True), (0.6050, False)):
+            out = verdicts("d1", {"spec-ext-n4": E(x, -1.5, -0.5)})
+            self.assertIn(f"point estimate {x:.4f} (rounds to {D.round2(x)}) within 0.25 to 0.6: "
+                          f"{'holds' if holds else 'fails'}", out)
+        self.assertEqual(str(D.round2(0.815)), "0.82")
+        self.assertEqual(str(D.round2(0.245)), "0.25")
 
     def test_p1_needs_slower(self):
         self.assertRegex(verdicts("d1", {"spec-mtpe-n7": E(0.86, -0.3, 0.01)}), r"- 1\. .*: fails")
@@ -1512,7 +1527,7 @@ class Xid109(unittest.TestCase):
         retried = {(arm, r, "retry") for r in blocks}
         with tempfile.TemporaryDirectory() as t:
             d = build(run, Path(t) / f"{run}_x", crash=crash, retried=retried)
-            pids = [1000 + r for r in blocks]
+            pids = [pid_of(run, arm, r) for r in blocks]
             text = self.kernel(pids)
             if code is not None:
                 text = text.replace("): 109,", f"): {code},")
@@ -2499,22 +2514,194 @@ class TheRegisteredFlagsAndParameters(unittest.TestCase):
 
 
 
+class TheCrashRuleAsRegistered(unittest.TestCase):
+    """The final review's crash patterns: the report against a reading of the
+    registration's text written apart from analysis/d_report.py.
+
+    A crash is any attempt of a cell that crashed. An arm's crash in a block
+    counts unless it is an Xid 109 against its own server and a baseline of the
+    run (in D3, at the arm's level; a baseline's own Xids are excused by itself)
+    has an Xid 109 against its own server in any attempt, crashed or not. Two
+    counted blocks make an arm failing, or crashing when any counted crash is an
+    Xid 109. A baseline that fails blocks the arms compared with it.
+    """
+
+    LINE = (FIX / "kernel_xid109.log").read_text()
+    B3 = ("first", "retry", "retry2")
+
+    @staticmethod
+    def compared_with(run, arm):
+        return D.reference(run, arm)
+
+    def oracle(self, run, crash, xid):
+        arms = D.RUNS[run]["arms"]
+        att = {}
+        for arm in arms:
+            for rep in range(8):
+                for a in self.B3:
+                    if (arm, rep, a) in crash or (arm, rep, a) in xid:
+                        att.setdefault((arm, rep), []).append(((arm, rep, a) in crash, (arm, rep, a) in xid))
+
+        def has_xid(b):
+            return any(x for (a, _), L in att.items() if a == b for _, x in L)
+
+        counted = {}
+        for arm in arms:
+            if run == "d3":
+                bases = [arm] if D.is_baseline(arm) else self.compared_with(run, arm)
+            else:
+                bases = [a for a in arms if D.is_baseline(a)]
+            excused = any(has_xid(b) for b in bases)
+            blocks, anyxid = set(), False
+            for rep in range(8):
+                for c, x in att.get((arm, rep), []):
+                    if c and (not x or not excused):
+                        blocks.add(rep)
+                        anyxid |= x
+            counted[arm] = (blocks, anyxid)
+        out = {}
+        for arm in arms:
+            if D.is_baseline(arm):
+                continue
+            b, x = counted[arm]
+            if len(b) >= 2:
+                out[arm] = "crashing" if x else "failing"
+            elif any(len(counted[bb][0]) >= 2 for bb in self.compared_with(run, arm)):
+                out[arm] = "blocked"
+            else:
+                out[arm] = "ok"
+        return out
+
+    @staticmethod
+    def verdicts(out, run):
+        sec = out[out.index("## Verdicts"):]
+        v = {}
+        for arm in D.RUNS[run]["arms"]:
+            if D.is_baseline(arm):
+                continue
+            m = re.search(rf"^- {re.escape(arm)}: (.*)$", sec, re.M)
+            s_ = m.group(1) if m else "MISSING"
+            v[arm] = ("failing" if s_.startswith("failing") else "crashing" if s_.startswith("crashing")
+                      else "blocked" if s_.startswith("not judged: compared with")
+                      else "ok" if re.match(r"(faster|slower|not shown)", s_) else "?" + s_)
+        return v
+
+    def scenario(self, run, crash=(), retried=(), xid=()):
+        crash, xid = set(crash), set(xid)
+        with tempfile.TemporaryDirectory() as t:
+            d = build(run, Path(t) / f"{run}_x", crash=crash, retried=set(retried))
+            pids = [pid_of(run, *k) for k in xid]
+            (d / "kernel.log").write_text("".join(self.LINE.replace("pid=2796053", f"pid={p_}") for p_ in pids)
+                                          or "-- No entries --\n")
+            rc, out = report(d)
+        self.assertEqual(rc, 0, out)
+        got = self.verdicts(out, run)
+        self.assertEqual(got, self.oracle(run, crash, xid))
+        return {a: v for a, v in got.items() if v != "ok"}
+
+    @staticmethod
+    def cells(arm, reps, atts=("first", "retry")):
+        return {(arm, r, a) for r in reps for a in atts}
+
+    def test_d2_3_a_free_baselines_xid_excuses_an_ignore_eos_arms(self):
+        # every baseline of D2 excuses, not only the one the arm is compared with
+        got = self.scenario("d2", crash=self.cells("spec-mtpe-n2-cap", (1, 6), ("first",)) | {("baseline", 3, "first")},
+                            retried=self.cells("spec-mtpe-n2-cap", (1, 6), ("retry",)) | {("baseline", 3, "retry")},
+                            xid={("spec-mtpe-n2-cap", 1, "first"), ("spec-mtpe-n2-cap", 6, "first"),
+                                 ("baseline", 3, "first")})
+        self.assertEqual(got, {})
+
+    def test_d1_2_one_xid_among_ordinary_crashes_makes_crashing(self):
+        got = self.scenario("d1", crash=self.cells("spec-ext-n4", (1, 4)),
+                            retried=self.cells("spec-ext-n4", (1, 4), ("retry",)),
+                            xid={("spec-ext-n4", 1, "first")})
+        self.assertEqual(got, {"spec-ext-n4": "crashing"})
+
+    def test_d3_9_a_baselines_ordinary_crash_excuses_nothing(self):
+        got = self.scenario("d3", crash=self.cells("spec-mtpe-n2-c8", (2, 5), ("first",)) | {("baseline-c8", 3, "first")},
+                            retried=self.cells("spec-mtpe-n2-c8", (2, 5), ("retry",)) | {("baseline-c8", 3, "retry")},
+                            xid={("spec-mtpe-n2-c8", 2, "first"), ("spec-mtpe-n2-c8", 5, "first")})
+        self.assertEqual(got, {"spec-mtpe-n2-c8": "crashing"})
+
+    def test_d1_6_a_baselines_own_xids_never_count_against_it(self):
+        got = self.scenario("d1", crash=self.cells("baseline", (2, 5), ("first",)) | self.cells("spec-mtpe-n8", (1, 6), ("first",)),
+                            retried=self.cells("baseline", (2, 5), ("retry",)) | self.cells("spec-mtpe-n8", (1, 6), ("retry",)),
+                            xid={("baseline", 2, "first"), ("baseline", 5, "first"),
+                                 ("spec-mtpe-n8", 1, "first"), ("spec-mtpe-n8", 6, "first")})
+        self.assertEqual(got, {})
+
+    def test_d3_5_a_baseline_with_two_xid_blocks_and_one_ordinary_does_not_fail(self):
+        got = self.scenario("d3", crash=self.cells("baseline-c8", (1, 2, 3), ("first",)),
+                            retried=self.cells("baseline-c8", (1, 2, 3), ("retry",)),
+                            xid={("baseline-c8", 1, "first"), ("baseline-c8", 2, "first")})
+        self.assertEqual(got, {})
+
+    def test_edge_1_d3_a_baselines_xid_excuses_even_when_it_did_not_crash(self):
+        got = self.scenario("d3", crash=self.cells("spec-mtpe-n2-c8", (2, 5), ("first",)),
+                            retried=self.cells("spec-mtpe-n2-c8", (2, 5), ("retry",)),
+                            xid={("spec-mtpe-n2-c8", 2, "first"), ("spec-mtpe-n2-c8", 5, "first"),
+                                 ("baseline-c8", 3, "first")})
+        self.assertEqual(got, {})
+
+    def test_edge_2_d1_the_same(self):
+        got = self.scenario("d1", crash=self.cells("spec-ext-n4", (1, 6), ("first",)),
+                            retried=self.cells("spec-ext-n4", (1, 6), ("retry",)),
+                            xid={("spec-ext-n4", 1, "first"), ("spec-ext-n4", 6, "first"), ("baseline", 0, "first")})
+        self.assertEqual(got, {})
+
+    def test_the_other_patterns_of_the_review(self):
+        S, c, B3 = self.scenario, self.cells, self.B3
+        self.assertEqual(S("d1", crash=c("spec-mtpe-n7", (0, 4), ("first",)),
+                           retried=c("spec-mtpe-n7", (0, 4), ("retry",))), {"spec-mtpe-n7": "failing"})
+        self.assertEqual(S("d1", crash=c("ngram-cache", (3,)), retried=c("ngram-cache", (3,), ("retry",))), {})
+        S("d1", crash=c("baseline", (2, 5), B3) | c("ngram-mod-n24", (0, 7), ("first",)),
+          retried=c("baseline", (2, 5), ("retry", "retry2")) | c("ngram-mod-n24", (0, 7), ("retry",)))
+        S("d1", crash=c("baseline", (3,), B3) | {("baseline", 5, "first")},
+          retried=c("baseline", (3,), ("retry", "retry2")) | {("baseline", 5, "retry")})
+        S("d2", crash=c("baseline-cap", (2, 5), B3), retried=c("baseline-cap", (2, 5), ("retry", "retry2")))
+        S("d2", crash=c("spec-mtpe-n4-cap", (1, 6), ("first",)), retried=c("spec-mtpe-n4-cap", (1, 6), ("retry",)),
+          xid={("spec-mtpe-n4-cap", 1, "first"), ("spec-mtpe-n4-cap", 6, "first")})
+        S("d3", crash=c("spec-mtpe-n2-c8", (2, 5), ("first",)) | {("baseline-c4", 3, "first")},
+          retried=c("spec-mtpe-n2-c8", (2, 5), ("retry",)) | {("baseline-c4", 3, "retry")},
+          xid={("spec-mtpe-n2-c8", 2, "first"), ("spec-mtpe-n2-c8", 5, "first"), ("baseline-c4", 3, "first")})
+        S("d3", crash=c("baseline-c4", (0, 6), B3), retried=c("baseline-c4", (0, 6), ("retry", "retry2")))
+        S("d3", crash=c("spec-mtpe-n1-c8", (4,)), retried=c("spec-mtpe-n1-c8", (4,), ("retry",)),
+          xid={("spec-mtpe-n1-c8", 4, "first")})
+        S("d3", crash=c("spec-mtpe-n2-c8", (2, 5), ("first",)) | {("baseline-c8", 3, "first"), ("baseline-c8", 3, "retry")},
+          retried=c("spec-mtpe-n2-c8", (2, 5), ("retry",)) | {("baseline-c8", 3, "retry"), ("baseline-c8", 3, "retry2")},
+          xid={("spec-mtpe-n2-c8", 2, "first"), ("spec-mtpe-n2-c8", 5, "first"), ("baseline-c8", 3, "retry")})
+        S("d1", crash=c("spec-mtpe-n7", (1, 6)), retried=c("spec-mtpe-n7", (1, 6), ("retry",)),
+          xid={("spec-mtpe-n7", 1, "first")})
+
+    def test_a_collapse_in_two_blocks_is_not_a_crash(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x", retried={("spec-mtpe-n7", 1, "retry"), ("spec-mtpe-n7", 4, "retry")})
+            for r in (1, 4):
+                edit(d / "sq1" / f"spec-mtpe-n7__rep{r}.json",
+                     lambda x: [row.update(draft_n_accepted=0) for row in x["rows"]])
+            rc, out = report(d)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("acceptance collapsed", out)
+        self.assertEqual(self.verdicts(out, "d1")["spec-mtpe-n7"], "ok")
+
 class OneCrashRuleInEveryRun(unittest.TestCase):
     """K1: the registered crash rule, the same in D1, D2 and D3 (per level)."""
 
     LINE = (FIX / "kernel_xid109.log").read_text()
 
-    def run_d3(self, crash, retried, xid_pids=(), kernel_extra=""):
+    def run_d3(self, crash, retried, xid=(), xid_pids=(), kernel_extra=""):
+        """xid: (arm, rep, attempt) whose server gets an Xid 109; xid_pids: other pids."""
+        pids = [pid_of("d3", *k) for k in xid] + list(xid_pids)
         with tempfile.TemporaryDirectory() as t:
             d = build("d3", Path(t) / "d3_x", crash=crash, retried=retried)
             (d / "kernel.log").write_text("".join(self.LINE.replace("pid=2796053", f"pid={p_}")
-                                                  for p_ in xid_pids) + kernel_extra or "-- No entries --\n")
+                                                  for p_ in pids) + kernel_extra or "-- No entries --\n")
             return report(d)
 
     def test_an_xid_block_and_an_ordinary_crash_block_are_crashing(self):
         # recheck probe5's S4
         crash = {("spec-mtpe-n2-c8", r, a) for r in (1, 6) for a in ("first", "retry")}
-        rc, out = self.run_d3(crash, {("spec-mtpe-n2-c8", r, "retry") for r in (1, 6)}, xid_pids=(1001,))
+        rc, out = self.run_d3(crash, {("spec-mtpe-n2-c8", r, "retry") for r in (1, 6)}, xid={("spec-mtpe-n2-c8", 1, "first")})
         self.assertEqual(rc, 0, out)
         self.assertIn("- spec-mtpe-n2-c8: crashing at its level, cause not separable from the host "
                       "(crashes in blocks [1, 6]", out)
@@ -2532,7 +2719,7 @@ class OneCrashRuleInEveryRun(unittest.TestCase):
 
     def test_an_xid_on_the_first_attempt_with_a_counted_retry_still_counts_its_block(self):
         crash = {("spec-mtpe-n2-c8", r, "first") for r in (1, 6)}
-        rc, out = self.run_d3(crash, {("spec-mtpe-n2-c8", r, "retry") for r in (1, 6)}, xid_pids=(1001, 1006))
+        rc, out = self.run_d3(crash, {("spec-mtpe-n2-c8", r, "retry") for r in (1, 6)}, xid={("spec-mtpe-n2-c8", 1, "first"), ("spec-mtpe-n2-c8", 6, "first")})
         self.assertEqual(rc, 0, out)
         self.assertIn("64 of 64 cells counted", out)
         self.assertIn("- spec-mtpe-n2-c8: crashing at its level", out)
@@ -2541,7 +2728,9 @@ class OneCrashRuleInEveryRun(unittest.TestCase):
         crash = {("spec-mtpe-n2-c8", r, a) for r in (1, 6) for a in ("first", "retry")} | \
             {("baseline-c8", 3, "first")}
         retried = {("spec-mtpe-n2-c8", r, "retry") for r in (1, 6)} | {("baseline-c8", 3, "retry")}
-        rc, out = self.run_d3(crash, retried, xid_pids=(1001, 1006, 1003))
+        # every crash of the arm an Xid 109: the first attempts and their retries
+        rc, out = self.run_d3(crash, retried, xid={("spec-mtpe-n2-c8", r, a) for r in (1, 6) for a in ("first", "retry")}
+                              | {("baseline-c8", 3, "first")})
         self.assertEqual(rc, 0, out)
         self.assertNotIn("spec-mtpe-n2-c8: crashing", out)
         self.assertNotIn("spec-mtpe-n2-c8: failing", out)
@@ -2551,7 +2740,8 @@ class OneCrashRuleInEveryRun(unittest.TestCase):
         # recheck probe5's S7: the one-slot baseline's Xid 109 is at another level
         crash = {("spec-mtpe-n2-c8", r, a) for r in (2, 5) for a in ("first", "retry")} | {("baseline", 3, "first")}
         retried = {("spec-mtpe-n2-c8", r, "retry") for r in (2, 5)} | {("baseline", 3, "retry")}
-        rc, out = self.run_d3(crash, retried, xid_pids=(1002, 1005, 1003))
+        rc, out = self.run_d3(crash, retried, xid={("spec-mtpe-n2-c8", 2, "first"), ("spec-mtpe-n2-c8", 5, "first"),
+                                                       ("baseline", 3, "first")})
         self.assertEqual(rc, 0, out)
         self.assertIn("- spec-mtpe-n2-c8: crashing at its level", out)
 
@@ -2914,6 +3104,58 @@ class TheLoadPilotRunsNoSampler(unittest.TestCase):
         self.assertTrue((out / "on" / "arm__rep0.json").exists())
         times = {os.lstat(x).st_mtime for x in [out, *out.rglob("*")]}
         self.assertEqual(len(times), 1, sorted(times))
+
+
+class TheMutationRunner(unittest.TestCase):
+    """tests/mutate.py itself: its worker count and a test that does not end."""
+
+    @staticmethod
+    def mutate():
+        spec = importlib.util.spec_from_file_location("mutate_under_test", ROOT / "tests" / "mutate.py")
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+
+    def test_mutate_jobs_must_be_a_positive_whole_number(self):
+        m = self.mutate()
+        for bad in ("x", "0", "-1", "2.5", "1e3"):
+            with mock.patch.dict(os.environ, {"MUTATE_JOBS": bad}):
+                with self.assertRaises(SystemExit) as cm:
+                    m.jobs()
+            self.assertIn("positive whole number", str(cm.exception))
+        with mock.patch.dict(os.environ, {"MUTATE_JOBS": "3"}):
+            self.assertEqual(m.jobs(), 3)
+        with mock.patch.dict(os.environ, {"MUTATE_JOBS": ""}):
+            self.assertEqual(m.jobs(), max(1, (os.cpu_count() or 1) - 2))
+
+    def test_a_test_that_does_not_end_is_errored_and_its_children_killed(self):
+        import time
+        m = self.mutate()
+        d = Path(scratch())
+        (d / "t_hang.py").write_text(
+            "import subprocess, time, unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test(self):\n"
+            "        c = subprocess.Popen(['sleep', '120'])\n"
+            "        open('child.pid', 'w').write(str(c.pid))\n"
+            "        time.sleep(120)\n")
+        m.TIMEOUT = 2
+        t0 = time.monotonic()
+        got = m.run("t_hang", d)
+        self.assertEqual(got, "timeout")
+        self.assertLess(time.monotonic() - t0, 30)
+        child = int((d / "child.pid").read_text())
+        for _ in range(50):
+            if not Path(f"/proc/{child}").exists() or "Z" in Path(f"/proc/{child}/stat").read_text().split()[2]:
+                break
+            time.sleep(0.1)
+        alive = Path(f"/proc/{child}").exists() and "Z" not in Path(f"/proc/{child}/stat").read_text().split()[2]
+        self.assertFalse(alive, "the hung test's child outlived it")
+        (d / "x.txt").write_text("good\n")
+        with mock.patch.object(m, "run", lambda test, cwd: "timeout"):
+            line, k = m.one(("x", "x.txt", "good", "bad", "t"), d)
+        self.assertEqual((d / "x.txt").read_text(), "good\n")
+        self.assertEqual((line, k), ("ERRORED  x: the test did not finish within 2 s", 1))
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -526,13 +527,13 @@ MUTATIONS = [
      'tests.test_phase_d.TheLevelsAreTheRegisteredOnes'),
     ("D06 prediction 1 without 'slower'",
      'analysis/d_report.py',
-     'score(1, ["spec-mtpe-n7"], lambda: est["spec-mtpe-n7"]["hi"] < 0\n              and P1_RANGE',
-     'score(1, ["spec-mtpe-n7"], lambda: True\n              and P1_RANGE',
+     'score(1, ["spec-mtpe-n7"], lambda: est["spec-mtpe-n7"]["hi"] < 0\n              and rounds_within',
+     'score(1, ["spec-mtpe-n7"], lambda: True\n              and rounds_within',
      'tests.test_phase_d.EachClauseOfEachPrediction'),
     ("D07 prediction 4 without 'slower'",
      'analysis/d_report.py',
-     'lambda: e["hi"] < 0 and P4_RANGE[0]',
-     'lambda: True and P4_RANGE[0]',
+     'lambda: e["hi"] < 0 and rounds_within(math.exp(e["m"]), P4_RANGE)',
+     'lambda: True and rounds_within(math.exp(e["m"]), P4_RANGE)',
      'tests.test_phase_d.EachClauseOfEachPrediction'),
     ('D08 prediction 5 needs only depth 1',
      'analysis/d_report.py',
@@ -581,8 +582,8 @@ MUTATIONS = [
      'tests.test_phase_d.TheCommonPromptSet'),
     ('D17 Xid 109 is never a host fault',
      'analysis/d_report.py',
-     '                host = bool(kind == "crash" and xids',
-     '                host = False and bool(kind == "crash" and xids',
+     '                host = bool(xids and res and res.get("server_pid")',
+     '                host = False and bool(xids and res and res.get("server_pid")',
      'tests.test_phase_d.Xid109'),
     ('D18 any Xid is a host fault',
      'analysis/d_report.py',
@@ -1135,13 +1136,13 @@ MUTATIONS = [
      'tests.test_phase_d.EachClauseOfEachPrediction'),
     ('K4 prediction 1 judged unrounded',
      'analysis/d_report.py',
-     '              and P1_RANGE[0] <= round(math.exp(est["spec-mtpe-n7"]["m"]), 2) <= P1_RANGE[1],',
+     '              and rounds_within(math.exp(est["spec-mtpe-n7"]["m"]), P1_RANGE),',
      '              and P1_RANGE[0] <= math.exp(est["spec-mtpe-n7"]["m"]) <= P1_RANGE[1],',
      'tests.test_phase_d.EachClauseOfEachPrediction'),
     ('K4 prediction 4 judged unrounded',
      'analysis/d_report.py',
-     'P4_RANGE[0] <= round(math.exp(e["m"]), 2) <= P4_RANGE[1],',
-     'P4_RANGE[0] <= math.exp(e["m"]) <= P4_RANGE[1],',
+     'lambda: e["hi"] < 0 and rounds_within(math.exp(e["m"]), P4_RANGE),',
+     'lambda: e["hi"] < 0 and P4_RANGE[0] <= math.exp(e["m"]) <= P4_RANGE[1],',
      'tests.test_phase_d.EachClauseOfEachPrediction'),
     ('K6 no readable log reads as zero steps',
      'analysis/d_report.py',
@@ -1375,6 +1376,52 @@ MUTATIONS = [
      '    ("MTP depth 8, thinking on", "yes, once", "d1",',
      '    ("MTP depth 8, thinking on", "yes", "d1",',
      'tests.test_phase_d.TheReportsFurtherGuards.test_the_conditions_table_is_the_registrations_verbatim'),
+    # ---- Phase D, the final report review ----
+    ('M02 D1/D2 Xid excused only by the compared baseline',
+     'analysis/d_report.py',
+     '    return [a for a in RUNS[run]["arms"] if is_baseline(a)]\n\n\ndef crash_rule',
+     '    return reference(run, arm)\n\n\ndef crash_rule',
+     'tests.test_phase_d.TheCrashRuleAsRegistered.test_d2_3_a_free_baselines_xid_excuses_an_ignore_eos_arms'),
+    ('M05 crashing only when every counted crash is an Xid',
+     'analysis/d_report.py',
+     '                xid = xid or any(x["host"] for x in counted)',
+     '                xid = xid or all(x["host"] for x in counted)',
+     'tests.test_phase_d.TheCrashRuleAsRegistered.test_d1_2_one_xid_among_ordinary_crashes_makes_crashing'),
+    ('M06 any baseline crash excuses an Xid',
+     'analysis/d_report.py',
+     '    had_xid = {a for (rep, a), att in data["attempts"].items() if any(x["host"] for x in att)}',
+     '    had_xid = {a for (rep, a), att in data["attempts"].items() if any(x["host"] or x["kind"] == "crash" for x in att)}',
+     'tests.test_phase_d.TheCrashRuleAsRegistered.test_d3_9_a_baselines_ordinary_crash_excuses_nothing'),
+    ('M15 a collapse counts as a crash',
+     'analysis/d_report.py',
+     '                       if x["kind"] == "crash" and (not x["host"] or not base_xid)]',
+     '                       if x["kind"] in ("crash", "collapse") and (not x["host"] or not base_xid)]',
+     'tests.test_phase_d.TheCrashRuleAsRegistered.test_a_collapse_in_two_blocks_is_not_a_crash'),
+    ("M18 a baseline's own Xid crashes count against it",
+     'analysis/d_report.py',
+     '        base_xid = any(b in had_xid for b in xid_baselines(run, arm))',
+     '        base_xid = any(b in had_xid for b in xid_baselines(run, arm) if b != arm)',
+     'tests.test_phase_d.TheCrashRuleAsRegistered.test_d1_6_a_baselines_own_xids_never_count_against_it'),
+    ("EDGE a baseline's Xid excuses only when that arm-run crashed",
+     'analysis/d_report.py',
+     '    had_xid = {a for (rep, a), att in data["attempts"].items() if any(x["host"] for x in att)}',
+     '    had_xid = {a for (rep, a), att in data["attempts"].items() if any(x["host"] and x["kind"] == "crash" for x in att)}',
+     'tests.test_phase_d.TheCrashRuleAsRegistered.test_edge_1_d3_a_baselines_xid_excuses_even_when_it_did_not_crash'),
+    ('EDGE an Xid is looked for only on a crashed arm-run',
+     'analysis/d_report.py',
+     '                host = bool(xids and res and res.get("server_pid")',
+     '                host = bool(kind == "crash" and xids and res and res.get("server_pid")',
+     'tests.test_phase_d.TheCrashRuleAsRegistered.test_edge_2_d1_the_same'),
+    ('predictions 1 and 4 round half to even',
+     'analysis/d_report.py',
+     '    return Decimal(str(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)',
+     '    return Decimal(str(x)).quantize(Decimal("0.01"))',
+     'tests.test_phase_d.EachClauseOfEachPrediction.test_the_edges_round_half_up'),
+    ("predictions 1 and 4 round with Python's round",
+     'analysis/d_report.py',
+     '    return Decimal(str(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)',
+     '    return Decimal(str(round(x, 2)))',
+     'tests.test_phase_d.EachClauseOfEachPrediction.test_the_edges_round_half_up'),
 ]
 
 
@@ -1393,12 +1440,29 @@ def mirror(dst: Path) -> None:
         shutil.copy2(src, dst / rel)
 
 
+TIMEOUT = 600   # seconds for one test run
+
+
 def run(test: str, cwd: Path) -> str:
-    """'ok', 'failed' (an assertion failed, nothing errored) or 'errored'."""
+    """'ok', 'failed' (an assertion failed, nothing errored), 'errored' or
+    'timeout' (the run passed TIMEOUT; its whole process group is killed, so a
+    child it started does not outlive it)."""
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-    p = subprocess.run([sys.executable, "-m", "unittest", "-q", test], cwd=cwd,
-                       env=env, capture_output=True, text=True, timeout=600)
-    tail = p.stderr.strip().splitlines()[-1] if p.stderr.strip() else ""
+    p = subprocess.Popen([sys.executable, "-m", "unittest", "-q", test], cwd=cwd, env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         start_new_session=True)
+    try:
+        _, err = p.communicate(timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        err = None
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    if err is None:
+        p.communicate()
+        return "timeout"
+    tail = err.strip().splitlines()[-1] if err.strip() else ""
     if p.returncode == 0 and tail.startswith("OK"):
         return "ok"
     if "errors=" in tail or p.returncode != 1 or not tail.startswith("FAILED"):
@@ -1410,10 +1474,9 @@ def jobs() -> int:
     """Workers: MUTATE_JOBS, else all cores but two. Each has a mirror of its own."""
     raw = os.environ.get("MUTATE_JOBS", "").strip()
     if raw:
-        n = int(raw)
-        if n < 1:
-            raise SystemExit(f"MUTATE_JOBS={raw!r} must be 1 or more")
-        return n
+        if not raw.isdigit() or int(raw) < 1:
+            raise SystemExit(f"MUTATE_JOBS={raw!r}: give a positive whole number of workers, such as 1 or 8")
+        return int(raw)
     return max(1, (os.cpu_count() or 1) - 2)
 
 
@@ -1440,6 +1503,8 @@ def one(mutation, m: Path) -> tuple[str, int]:
         return f"SURVIVED {desc}", 1
     if got == "errored":
         return f"ERRORED  {desc}: the test raised instead of failing an assertion", 1
+    if got == "timeout":
+        return f"ERRORED  {desc}: the test did not finish within {TIMEOUT} s", 1
     return f"caught   {desc}", 0
 
 
@@ -1458,13 +1523,13 @@ def main() -> int:
             # one worker: the order and timing of the serial version, line by line
             for test in controls:
                 if run(test, mirrors[0]) != "ok":
-                    print(f"CONTROL FAILED {test}: it does not pass on the unmutated tree")
+                    print(f"CONTROL FAILED {test}: it does not pass on the unmutated tree", flush=True)
                     bad += 1
             if bad:
                 return 1
             for mutation in MUTATIONS:
                 line, k = one(mutation, mirrors[0])
-                print(line)
+                print(line, flush=True)
                 bad += k
         else:
             # each worker takes a mirror from the pool for one run and gives it
@@ -1486,14 +1551,14 @@ def main() -> int:
                 ok = list(pool.map(lambda t: with_mirror(run, t), controls))
                 for test, got in zip(controls, ok):
                     if got != "ok":
-                        print(f"CONTROL FAILED {test}: it does not pass on the unmutated tree")
+                        print(f"CONTROL FAILED {test}: it does not pass on the unmutated tree", flush=True)
                         bad += 1
                 if bad:
                     return 1
                 for line, k in pool.map(lambda mu: with_mirror(one, mu), MUTATIONS):
                     print(line, flush=True)
                     bad += k
-    print(f"{len(MUTATIONS)} mutations, {bad} problems")
+    print(f"{len(MUTATIONS)} mutations, {bad} problems", flush=True)
     return 1 if bad else 0
 
 
