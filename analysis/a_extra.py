@@ -115,10 +115,11 @@ def main(run: Path) -> int:
             except (KeyError, ValueError):
                 pass
     sm_oc = st.median(sm)
-    core = math.log(sm_oc / (sm_oc - 100))
+    # the +100 offset raised the maximum graphics clock by 90 MHz (2,130 to 2,220)
+    core = math.log(sm_oc / (sm_oc - 90))
     mem = math.log(9901 / 9501)   # memory clock under load with and without the +800 offset
     print(f"- SM clock under load (utilisation >= 50 %), median {sm_oc:.0f} MHz; at stock about "
-          f"{sm_oc - 100:.0f}: log ratio {core:.4f}. Memory under load 9901 against 9501 MHz: {mem:.4f}")
+          f"{sm_oc - 90:.0f}: log ratio {core:.4f}. Memory under load 9901 against 9501 MHz: {mem:.4f}")
     # qwen3.8, RESOURCE_RESPONSE.md (corrected) and phase_r2_elasticity.txt, 1200-1710 MHz SM
     e_base_mem, e_mtp_mem = (0.79, 0.81), (0.13, 0.18)
     e_base_sm, e_mtp_sm = (0.27, 0.30), (0.76, 0.83)
@@ -131,20 +132,26 @@ def main(run: Path) -> int:
     print(f"- core offset: {100 * (math.exp(core_lo) - 1):+.1f} to {100 * (math.exp(core_hi) - 1):+.1f} %")
     print(f"- together: {100 * (math.exp(mem_lo + core_lo) - 1):+.1f} to "
           f"{100 * (math.exp(mem_hi + core_hi) - 1):+.1f} %")
-    # between two speculative arms, as qwen3.8's n3 and n7 differ: both offsets raise
-    # a clock, so the arm that responds more to each gains on both counts
-    d_arm = abs((0.805 - 0.759) * core + (0.175 - 0.14) * mem)
-    print(f"- between two speculative arms, with qwen3.8's mtp-n3 and mtp-n7 elasticities: about "
-          f"{100 * d_arm:.1f} %")
+    # between two speculative arms, as qwen3.8's n3 and n7 differ: the deeper arm
+    # responds more to the SM clock; the memory term uses the two arms' central
+    # values, which do not differ consistently across qwen3.8's intervals, so this
+    # is an upper end
+    d_arm = (0.805 - 0.759) * core + (0.175 - 0.14) * mem
+    print(f"- the deeper of two speculative arms against the shallower, with qwen3.8's mtp-n7 and "
+          f"mtp-n3 elasticities: {100 * (math.exp(d_arm) - 1):+.1f} %")
     acc = {1: 0.798, 2: 0.581, 3: 0.427, 4: 0.319}
     ratio = {1: 1.3058, 2: 1.3536, 3: 1.2520, 4: 1.1366}
-    for s1, s4 in ((0.97, 1.03), (1.03, 0.97)):
-        cost = {n: (1 + n * acc[n]) / (ratio[n] * (s1 if n == 1 else s4 if n == 4 else 1)) for n in acc}
+    costs, slopes = [], []
+    for shifts in __import__("itertools").product((0.97, 1.03), repeat=4):
+        cost = {n: (1 + n * acc[n]) / (ratio[n] * s) for n, s in zip(acc, shifts)}
         xs = list(cost)
         mx, my = st.mean(xs), st.mean(cost.values())
-        slope = sum((x - mx) * (cost[x] - my) for x in xs) / sum((x - mx) ** 2 for x in xs)
-        print(f"- prediction 7 with depth 1's ratio x{s1} and depth 4's x{s4}: depth-1 cost "
-              f"{cost[1]:.2f}, slope {slope:.3f}")
+        slopes.append(sum((x - mx) * (cost[x] - my) for x in xs) / sum((x - mx) ** 2 for x in xs))
+        costs.append(cost[1])
+    print(f"- prediction 7 with each depth's ratio moved 3 % either way, independently: depth-1 cost "
+          f"{min(costs):.2f} to {max(costs):.2f}, slope {min(slopes):.3f} to {max(slopes):.3f}")
+    print(f"- depths 1 and 2 are {100 * (ratio[2] / ratio[1] - 1):.1f} % apart, depths 1 and 3 "
+          f"{100 * (ratio[1] / ratio[3] - 1):.1f} %")
     return 0
 
 

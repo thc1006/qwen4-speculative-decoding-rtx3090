@@ -8,9 +8,10 @@ CPU threads.
 **The card is overclocked.** On this host the RTX 3090 runs with clock offsets
 of +100 MHz graphics and +800 MT/s memory transfer rate (+400 MHz of memory
 clock; 2,220 and 10,151 MHz maximum, against 2,130 and 9,751 at stock),
-applied at every boot by a service, which is not to be changed at present. Every phase ran in that state and every number
-below is for it: compare results within this repository, not with cards at
-stock clocks. What the offsets can and cannot change is in the
+applied at every boot by a service, which is not to be changed at present.
+Every phase ran in that state and every number below is for it: compare
+results within this repository, not with cards at stock clocks. What the
+offsets can and cannot change is in the
 [erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05).
 
 **Status, 2026-12-05:** phases L1 to L3 and Phase A have run. Their results
@@ -33,7 +34,7 @@ condition that crashes or runs out of memory is reported as that outcome.
 
 | | |
 |---|---|
-| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); clock offsets +100 graphics and +800 memory transfer rate, applied at boot by a service on this host, in every phase ([erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)) |
+| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); clock offsets +100 MHz graphics and +800 MT/s memory transfer rate, applied at boot by a service on this host, in every phase ([erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)) |
 | Host | KVM guest, 12 vCPUs of an i9-13900, 31 GiB RAM, Debian 13 |
 | llama.cpp | [`a274a3948`](https://github.com/ggml-org/llama.cpp/commit/a274a3948fa5c917d54a3f28fe8af74bca513688), CUDA 13.3, sm_86, built by [`build_llamacpp.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/build_llamacpp.sh) |
 | Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision `85a51187`, UD-IQ4_XS, sha256-checked by [`fetch_quant.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/fetch_quant.sh) |
