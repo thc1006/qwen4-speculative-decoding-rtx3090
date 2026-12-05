@@ -57,6 +57,13 @@ class TheEngramPlacementIsAChoiceThatFailsClosed(unittest.TestCase):
         self.assertEqual(m.ENGRAM_ARGS,
                          ["-ot", "per_layer_token_embd=CPU", "--lazy-mode", "on"])
 
+    def test_copy_reads_the_table_into_process_memory(self):
+        m = load(BENCH_ENGRAM="copy")
+        self.assertEqual(m.ENGRAM_ARGS,
+                         ["-ot", "per_layer_token_embd=CPU", "--load-mode", "none",
+                          "--lazy-mode", "off"])
+        self.assertEqual(m.COMMON_ARGS[-6:], m.ENGRAM_ARGS)
+
     def test_unset_passes_neither_flag(self):
         m = load()
         self.assertEqual(m.ENGRAM, "none")
@@ -67,6 +74,14 @@ class TheEngramPlacementIsAChoiceThatFailsClosed(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:
             load(BENCH_ENGRAM="ssd")
         self.assertIn("BENCH_ENGRAM", str(cm.exception))
+
+
+class TheSecondBaselineIsTheFirst(unittest.TestCase):
+
+    def test_baseline_b_passes_the_same_flags_as_baseline(self):
+        m = load()
+        self.assertEqual(m.ARMS["baseline-b"], m.ARMS["baseline"])
+        self.assertEqual(m.ARMS["baseline-b"], [])
 
 
 class TheEmbeddedMtpArmsLoadNoDrafter(unittest.TestCase):
