@@ -3,8 +3,10 @@
     ~/.venvs/plot/bin/python analysis/plot.py      (matplotlib 3.11.1, numpy 2.5.2)
 
 Every number goes through the functions the reports print from: `l2_report.rows`,
-`l3_report.load` and `l3_report.ratio_table`, and `l3_dips.repetitions` and
-`l3_dips.slow_cut`. A figure cannot then say something its report does not.
+`l3_report.load` and `l3_report.ratio_table`, `l3_dips.repetitions` and
+`l3_dips.slow_cut`, and what `a_report.main` and `b_report.main` leave in their
+`RESULT`. A figure cannot then say something its report does not. The ranges
+and acceptances assumed before Phase A come from `a_predictions.py`.
 
 Sizes follow where the figures are read. On a repository's front page GitHub
 shows the README in a column 838 CSS px wide at any window of 1280 px or more
@@ -26,6 +28,8 @@ the same libraries writes the same bytes.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
 from pathlib import Path
 
@@ -36,12 +40,17 @@ import matplotlib.transforms as mtrans  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
+import a_predictions  # noqa: E402
+import a_report  # noqa: E402
+import b_report  # noqa: E402
 import l2_report  # noqa: E402
 import l3_dips  # noqa: E402
 import l3_report  # noqa: E402
 
 L2_RUN = ROOT / "results/l2_20261205_012903"
 L3_RUN = ROOT / "results/l3_20261205_025955"
+A_RUN = ROOT / "results/a_20261205_144004"
+B_RUN = ROOT / "results/b_20261205_191636"
 OUT = ROOT / "analysis"
 DPI = 270
 W = 7.6
@@ -295,6 +304,146 @@ def l3_repetitions_figure(mode: str) -> None:
     save(fig, "plot_l3_repetitions", mode)
 
 
+# ---- A: MTP speculative decoding by draft depth -------------------------------
+def a_result() -> dict:
+    with contextlib.redirect_stdout(io.StringIO()):
+        a_report.main(A_RUN)
+    r = dict(a_report.RESULT)
+    assert r["verdicts"] and r["phase"] == "A", r
+    return r
+
+
+def a_figure(mode: str) -> None:
+    c = style(mode)
+    r = a_result()
+    depths = sorted(r["est"])
+    fig, axes = plt.subplots(2, 1, figsize=(W, 5.9), gridspec_kw={"height_ratios": [1, 1]})
+    fig.subplots_adjust(left=0.185, right=0.6, top=0.765, bottom=0.08, hspace=0.62)
+    header(fig, c, "MTP speculative decoding by draft depth (A)",
+           "MT-Bench's first turns, 40 prompts, six blocks, the MTP head in the GGUF.\n"
+           "Grey: what was predicted or assumed before the run. Interval: 98.75 %.")
+    lo_x, hi_x = 0.65, 1.45
+    ax = axes[0]
+    pt_per_unit = (fig.subplotpars.right - fig.subplotpars.left) * W * 72 / (hi_x - lo_x)
+    for n in depths:
+        y = -n
+        plo, phi = a_predictions_range(n)
+        ax.fill_between([plo, phi], y - 0.28, y + 0.28, color=c["band"], lw=0, zorder=0.5)
+        for e in (plo, phi):   # the band alone is about 1.2:1 against the dark background
+            ax.plot([e, e], [y - 0.28, y + 0.28], color=c["mut"], lw=0.9, zorder=0.6)
+        m, lo, hi = r["est"][n]
+        ax.plot([lo, hi], [y, y], color=c["blue"], lw=2.0, solid_capstyle="butt", zorder=2)
+        if (hi - lo) * pt_per_unit < 2 * MARKER_PT:
+            ax.plot([m, m], [y - 0.3, y + 0.3], color=c["blue"], lw=1.2, zorder=3)
+        else:
+            ax.plot(m, y, "o", ms=MARKER_PT, mfc=c["blue"], mec=c["bg"], mew=0.6, zorder=3)
+        ax.text(1.0, y, f"{m:.3f}", transform=right_of_axes(ax, fig, 40), va="center", ha="right")
+        ax.text(1.0, y, f"{lo:.3f} to {hi:.3f}", transform=right_of_axes(ax, fig, 46), va="center",
+                color=c["mut"])
+        ax.text(1.0, y, f"{plo:.2f} to {phi:.2f}", transform=right_of_axes(ax, fig, 132), va="center",
+                color=c["mut"])
+    for pts, txt, ha in ((40, "ratio", "right"), (46, "interval", "left"), (132, "predicted", "left")):
+        ax.text(1.0, -0.45, txt, transform=right_of_axes(ax, fig, pts), color=c["mut"], va="bottom", ha=ha)
+    ax.axvline(1.0, color=c["mut"], lw=0.8, zorder=1)
+    ax.set_xlim(lo_x, hi_x)
+    ax.set_xticks([0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4])
+    ax.set_xlabel("decode rate against no speculation (1 = no speculation)", color=c["mut"])
+    ax.set_title("Decode rate", fontsize=10.5, pad=18)
+    ax2 = axes[1]
+    for n in depths:
+        y = -n
+        assumed = a_predictions.A[n]
+        got = r["accept"][n]
+        ax2.plot([assumed - a_predictions.DA, assumed + a_predictions.DA], [y, y], color=c["band"],
+                 lw=7, solid_capstyle="butt", zorder=0.5)
+        ax2.plot(got, y, "o", ms=MARKER_PT, mfc=c["blue"], mec=c["bg"], mew=0.6, zorder=3)
+        ax2.text(1.0, y, f"{got:.3f}", transform=right_of_axes(ax2, fig, 40), va="center", ha="right")
+        ax2.text(1.0, y, f"{assumed - a_predictions.DA:.2f} to {assumed + a_predictions.DA:.2f}",
+                 transform=right_of_axes(ax2, fig, 132), va="center", color=c["mut"])
+    for pts, txt, ha in ((40, "measured", "right"), (132, "assumed", "left")):
+        ax2.text(1.0, -0.45, txt, transform=right_of_axes(ax2, fig, pts), color=c["mut"], va="bottom", ha=ha)
+    ax2.set_xlim(0, 1)
+    ax2.set_xticks([0, 0.2, 0.4, 0.6, 0.8, 1.0])
+    ax2.set_xlabel("drafted tokens accepted", color=c["mut"])
+    ax2.set_title("Acceptance", fontsize=10.5, pad=18)
+    for a_ in axes:
+        a_.set_yticks([-n for n in depths])
+        a_.set_yticklabels([f"depth {n}" + (" (chosen)" if n == r["pick"] else "") for n in depths])
+        a_.set_ylim(-depths[-1] - 0.6, -depths[0] + 0.6)
+        a_.grid(axis="x", color=c["grid"], lw=0.6)
+        a_.set_axisbelow(True)
+        a_.tick_params(axis="y", length=0)
+        a_.spines["left"].set_visible(False)
+    save(fig, "plot_a_depth", mode)
+
+
+def a_predictions_range(n: int) -> tuple[float, float]:
+    """Phase A's predicted ratio range at depth n, from a_predictions.py's inputs."""
+    k0, k1 = a_predictions.K0, a_predictions.K1
+    return (a_predictions.ratio(n, a_predictions.A[n] - a_predictions.DA, k0[2], k1[2]),
+            a_predictions.ratio(n, a_predictions.A[n] + a_predictions.DA, k0[0], k1[0]))
+
+
+# ---- B: decode and prompt processing by context depth -------------------------
+B_SERIES = [("f16", "blue", "o", -3.0), ("q8_0", "vermillion", "s", 3.0)]
+
+
+def b_result() -> dict:
+    with contextlib.redirect_stdout(io.StringIO()):
+        code = b_report.main(B_RUN)
+    assert code == 0
+    return dict(b_report.RESULT)
+
+
+def b_figure(mode: str) -> None:
+    c = style(mode)
+    res = b_result()["res"]
+    fig, axes = plt.subplots(2, 1, figsize=(W, 6.4), sharex=True)
+    fig.subplots_adjust(left=0.1, right=0.83, top=0.79, bottom=0.085, hspace=0.32)
+    header(fig, c, "Speed kept with context already in the cache (B)",
+           "llama-bench, against depth 0 of the same K/V cache type, mean over six rounds,\n"
+           "95 % interval: a vertical line where it is taller than the marker. The two\n"
+           "types are set 3 pt apart sideways so neither hides the other.")
+    for ax, t, label in ((axes[0], "tg128", "tg128, decode"), (axes[1], "pp512", "pp512, prompt processing")):
+        pt_per_unit = (ax.get_position().height * 6.4 * 72) / 1.05
+        ends = {}
+        for kv, col, mk, dx in B_SERIES:
+            off = mtrans.offset_copy(ax.transData, fig=fig, x=dx, y=0, units="points")
+            xs, ys = [0], [1.0]
+            for d in b_report.DEPTHS[1:]:
+                m, lo, hi = res[("ret", kv, d, t)]
+                xs.append(d)
+                ys.append(m)
+                if (hi - lo) * pt_per_unit > MARKER_PT:
+                    ax.plot([d, d], [lo, hi], color=c[col], lw=1.6, transform=off, zorder=2)
+            ax.plot(xs, ys, "-", color=c[col], lw=1.6, transform=off, zorder=1.5)
+            ax.plot(xs, ys, mk, ms=MARKER_PT, mfc=c[col], mec=c["bg"], mew=0.6, ls="none",
+                    transform=off, zorder=3)
+            ends[kv] = ys[-1]
+        # labels at the line ends, pushed apart to 13 pt where the ends are closer
+        (k_hi, y_hi), (k_lo, y_lo) = sorted(ends.items(), key=lambda kv_: -kv_[1])
+        gap = 13 / pt_per_unit
+        if y_hi - y_lo < gap:
+            mid = (y_hi + y_lo) / 2
+            y_hi, y_lo = mid + gap / 2, mid - gap / 2
+        for k, y in ((k_hi, y_hi), (k_lo, y_lo)):
+            ax.text(1.0, y, f"{k}  {ends[k]:.3f}", transform=right_of_axes(ax, fig, 8), va="center")
+        ax.set_ylim(0, 1.05)
+        ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
+        ax.grid(axis="y", color=c["grid"], lw=0.6)
+        ax.set_axisbelow(True)
+        ax.set_title(label, fontsize=10.5, pad=6)
+        ax.set_ylabel("rate kept")
+    axes[1].set_xlim(-4000, 135000)
+    axes[1].set_xticks(list(b_report.DEPTHS))
+    axes[1].xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    axes[1].set_xlabel("tokens already in the cache")
+    handles = [matplotlib.lines.Line2D([], [], color=c[col], marker=mk, ms=MARKER_PT, mec=c["bg"],
+                                       lw=1.6, label=f"K/V {kv}") for kv, col, mk, _ in B_SERIES]
+    axes[0].legend(handles=handles, loc="lower left", frameon=False, ncol=2)
+    save(fig, "plot_b_depth", mode)
+
+
 def tables() -> str:
     """The numbers each figure draws, as the README's tables under it."""
     out = ["<!-- written by analysis/plot.py -->", "", "plot_l2_placement", "",
@@ -332,6 +481,28 @@ def tables() -> str:
         out.append(f"| {', '.join(conds)} | {sum(len(pp) for pp in g)} | {len(below)} | "
                    f"{sum(min(pp) < cut for pp in g)} of {len(g)} | {min(v for pp in g for v in pp):,.0f} |")
     out.append(f"\nCut: {cut:,.1f} tok/s.")
+    r = a_result()
+    out += ["", "plot_a_depth", "",
+            "| depth | ratio to no speculation | 98.75 % interval | predicted range | acceptance | assumed acceptance |",
+            "|---|---|---|---|---|---|"]
+    for n in sorted(r["est"]):
+        m, lo, hi = r["est"][n]
+        plo, phi = a_predictions_range(n)
+        a0 = a_predictions.A[n]
+        out.append(f"| {n}{' (chosen)' if n == r['pick'] else ''} | {m:.4f} | {lo:.4f} to {hi:.4f} | "
+                   f"{plo:.2f} to {phi:.2f} | {r['accept'][n]:.3f} | "
+                   f"{a0 - a_predictions.DA:.2f} to {a0 + a_predictions.DA:.2f} |")
+    res = b_result()["res"]
+    out += ["", "plot_b_depth", "",
+            "| depth | test | q8_0 kept | 95 % interval | f16 kept | 95 % interval |",
+            "|---|---|---|---|---|---|"]
+    for t in b_report.TESTS:
+        for d in b_report.DEPTHS[1:]:
+            cells = []
+            for kv in ("q8_0", "f16"):
+                m, lo, hi = res[("ret", kv, d, t)]
+                cells += [f"{m:.4f}", f"{lo:.4f} to {hi:.4f}"]
+            out.append(f"| {d:,} | {t} | " + " | ".join(cells) + " |")
     return "\n".join(out) + "\n"
 
 
@@ -341,3 +512,5 @@ if __name__ == "__main__":
         l2_figure(mode)
         l3_figure(mode)
         l3_repetitions_figure(mode)
+        a_figure(mode)
+        b_figure(mode)
