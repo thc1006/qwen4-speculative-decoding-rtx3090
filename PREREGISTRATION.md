@@ -1428,7 +1428,8 @@ What qwen3.6 measured, and where (its `v4_audit_2026_08_25/README.md` and
 
 These runs used 10 prompts and a 300-token cap, with thinking on except in M3
 and D. Here each condition comes out slower than no speculation, faster, or
-not shown either way. Where qwen3.6 showed it slower, slower here is the same
+not shown either way, unless its arm is not judged, failing or crashing under
+the rules below. Where qwen3.6 showed it slower, slower here is the same
 direction and faster the opposite; where it did not, the result is reported
 without a comparison. For requests in flight, only MTP depth 2 at eight in
 flight is compared, the one level where qwen3.6 showed a loss.
@@ -1448,14 +1449,14 @@ The other matrices (Q5_K, Q6_K and Q8_0) leave MMVQ at 3, 4 and 5 columns,
 within Phase A's depths. At four and eight in flight every MTP verification
 batch is already past the expert boundary.
 
-Upstream #33673, an illegal memory access with MTP at depth 2 or more with one
-or more slots, is in this build. One reporter's card was overclocked; another
-reproduced the crash on an RTX 4090 at stock clocks, at depth 1 and with CUDA
-graphs off. This card runs with clock offsets, so a crash of that kind here
-cannot be put on either the build or the offsets alone. #33778, a fix to the
-MTP head merged after this build, is not in it. When a speculative type fails
-to initialise, the server carries on without speculation and says so only in
-its log (`tools/server/server-context.cpp:1528-1549`).
+Upstream #33673, an illegal memory access with MTP reported at depth 2 or more
+with one or more slots, is in this build. One reporter's card was overclocked;
+another reproduced the crash on an RTX 4090 at stock clocks, at depth 1 and
+with CUDA graphs off. This card runs with clock offsets, so a crash of that
+kind here cannot be put on either the build or the offsets alone. #33778, a
+fix to the MTP head merged after this build, is not in it. When a speculative
+type fails to initialise, the server carries on without speculation and says
+so only in its log (`tools/server/server-context.cpp:1528-1549`).
 
 **How every run works.** The server, requests and counting are Phase A's as
 revised after its pilot, unless a run says otherwise: `llama-server` at
@@ -1469,47 +1470,56 @@ starts a run makes no tool call until it ends, and the driver records the
 host's processes at the start and at the end.
 
 What counts. A speculative arm-run counts only if its server log shows
-speculation starting with the type it was given (the line is named in
-`analysis/d_report.py`) and the n-gram or drafter parameters it logs are the
-registered ones. A baseline counts only if it drafted nothing. An arm-run at N
-in flight counts only if its log shows N slots of 16384 tokens and its client
-had N requests in flight. An `ignore_eos` arm-run counts only if every request
-reached 512 tokens. As in Phase A, an MTP arm-run whose acceptance collapses
-below 0.01 does not count and is run again, except in D3.
+speculation starting with the type it was given, that is, a line `adding
+speculative implementation '<type>'`, the line `speculative decoding context
+initialized`, a line `statistics <type>: #calls(b,g,a)`
+(`common/speculative.cpp:3749`) and no `failed to initialize` line, and if the
+n-gram or drafter parameters it logs are the registered ones. A baseline
+counts only if it drafted nothing. An arm-run at N in flight counts only if
+its log shows N slots of 16384 tokens and its client had N requests in flight.
+An `ignore_eos` arm-run counts only if every request reached 512 tokens. As in
+Phase A, an MTP arm-run whose acceptance collapses below 0.01 does not count
+and is run again, except in D3.
 
-Crashes. A crash is a server that dies or a request that fails: an HTTP error,
-or no answer within 900 s. A baseline arm-run that crashed, did not count or
-did not run is run up to twice more after the square; any other arm once. A
-speculative arm with crashes in two or more blocks of a run is reported as
-failing, or, when any of those crashes is an Xid 109, as crashing, cause not
-separable from the host. An Xid 109 against its server counts toward this
-only where no baseline of the same run (in D3, at the same level) has one.
-Either way its predictions are not scored. Any other crash costs only its
-block. A baseline that fails this way leaves every arm compared with it not
-judged: in D1 an arm is compared with both baselines, in D2 with the one of its
-stopping mode, in D3 with the one at its level.
+Crashes. A crash is a server that does not become ready within 300 s, dies
+while serving, or fails a request, the warm-up included: an HTTP error, a
+response that cannot be read, or no answer within 900 s. A speculative type
+that does not start is not a crash: the server runs without it, the arm-run
+does not count, and an arm left with fewer than four counted blocks is not
+judged. A baseline arm-run that crashed, did not count or did not run is run
+up to twice more after the square; any other arm once. A speculative arm with
+crashes in two or more blocks of a run is reported as failing, or, when any of
+those crashes is an Xid 109, as crashing, cause not separable from the host.
+An Xid 109 against its server counts toward this only where no baseline of the
+same run (in D3, at the same level) has one. Either way its predictions are
+not scored. Any other crash costs only its block. A baseline that fails this
+way leaves every arm compared with it not judged: in D1 an arm is compared
+with both baselines, in D2 with the one of its stopping mode, in D3 with the
+one at its level.
 
 Stopped runs. Besides a failed clock check, the driver stops a run when a GPU
-or host sampler dies, when a runner invocation leaves neither end marker, or
-when half or more of the square's first arm-runs do not count for one reason,
-other than a crash or a collapse, that every baseline arm also has; the reason
-is written to the run's directory. A stopped run gets no verdicts. What it
-holds is described, and it is run once more from the start with the same seed
-after its cause is fixed. If that run stops too, its rows in the table say
-so.
+or host sampler dies, when a runner invocation leaves neither end marker, when
+half or more of the square's first arm-runs do not count for one reason, other
+than a crash or a collapse, that every baseline arm also has, or when the
+harness cannot go on (a sampler or runner that does not start, a retry list
+that cannot be computed, or a listed retry that left no directory or end
+marker); the reason is written to the run's directory. A stopped run gets no
+verdicts. What it holds is described, and it is run once more from the start
+with the same seed after its cause is fixed. If that run stops too, its rows
+in the table say so.
 
 No verdict is computed from a run without `RUN_COMPLETE`, with a manifest that
 differs from the registered one, with more than four prompts left out, or with
-a crashed speculative arm-run and an unreadable kernel log.
+a crashed arm-run and an unreadable kernel log.
 
 **Analysis, common.** As Phase A: for each arm against no speculation in the
-same blocks (both baselines where there are two), the mean over prompts of the
-per-prompt log ratio, with Phase A's prompt and block terms and
-Welch-Satterthwaite degrees of freedom; Bonferroni over the run's
-comparisons; faster or slower when the interval excludes 1. An arm with fewer
-than four counted blocks is not judged and its predictions are not scored. A
-prompt is left out if any counted request for it generated fewer than 32
-tokens or ended other than by length or stop.
+same blocks (both baselines where there are two, or the one that counted in a
+block), the mean over prompts of the per-prompt log ratio, with Phase A's
+prompt and block terms and Welch-Satterthwaite degrees of freedom; Bonferroni
+over the run's comparisons; faster or slower when the interval excludes 1. An
+arm with fewer than four counted blocks is not judged and its predictions are
+not scored. A prompt is left out if any counted request for it generated fewer
+than 32 tokens or ended other than by length or stop.
 
 Described for every arm: drafted and accepted tokens; for MTP, verification
 steps and acceptance by position from the server log; for the n-gram and
@@ -1526,8 +1536,9 @@ eight in flight) is started once and sent two requests, to see that it loads
 and to record its peak GPU memory, the speculation-start line, the per-slot
 context, the drafter's compatibility and its time. It keeps nothing from which
 a decode rate could be derived, and the GPU and host samplers do not run
-during it. An arm that cannot load stays in the square and comes under the
-crash rule; the pilot changes nothing else.
+during it. An arm whose server does not start or fails its warm-up stays in
+the square and comes under the crash rule; one whose speculative type does not
+start stays too and is not judged. The pilot changes nothing else.
 
 ### D1: drafting methods, one request at a time
 
@@ -1691,7 +1702,7 @@ locally and never pushed; their text is in `registration_drafts/`.
 | 22:57 | 972c9da | this history begun, the loosening withdrawn, the Xid 109 rule added, corrections | no GPU run after 22:13 |
 | 23:08 | 1219fa9 | wording | |
 | 12-06 00:07 | 304b1dc | four rules stated as the harness applies them | the smoke tests' output deleted, because it held rates |
-| 12-06 00:30 | 68de2bf | the driver's stops, one crash rule for every run, this history completed | |
+| 12-06 00:30 | 68de2bf | the driver's stops, one crash rule for every run, this history completed; predictions 1 and 4 judged on the estimate rounded to two decimals, which widens their ranges by 0.005 at each end | |
 | 12-06 00:53 | 11fc48e | a failing baseline affects only the arms compared with it | |
 | 12-06 01:07, 02:47 | ce502bd, 9b7aa7e | the common-cause stop | |
 | 12-06 | this version | rearranged for reading; no rule changed | |
@@ -1728,9 +1739,9 @@ describes; it no longer does on its own in any run, and crashes in two or more
 blocks report an arm as failing or crashing in D1 and D2 as well as D3. A
 request with reasoning text no longer voids a whole D2 arm-run. The server
 log's acceptance counts are used for MTP only. The pilot could not in fact
-remove an arm; an arm that cannot load is kept and comes under the crash rule.
-The driver's stops are stated. The quotation of #33673, the counts quoted for
-`ngram-map-k4v`, the thinking setting of qwen3.6's runs, the kernel boundary
-for the other matrices, the conditions of the qwen3.8 figure, the drafter's
-quantisation and the spread qwen3.6 saw between repeats were corrected or
-added.
+remove an arm; an arm whose server cannot start is kept and comes under the
+crash rule. The driver's stops are stated. The quotation of #33673, the counts
+quoted for `ngram-map-k4v`, the thinking setting of qwen3.6's runs, the kernel
+boundary for the other matrices, the conditions of the qwen3.8 figure, the
+drafter's quantisation and the spread qwen3.6 saw between repeats were
+corrected or added.
