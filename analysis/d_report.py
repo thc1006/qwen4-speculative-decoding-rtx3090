@@ -40,7 +40,7 @@ import math
 import re
 import statistics as st
 import sys
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -66,6 +66,13 @@ def round2(x: float) -> Decimal:
     """A point estimate rounded to two decimals, half up, as predictions 1 and 4
     are judged: 0.815 is 0.82 (Python's round gives 0.81 for that float)."""
     return Decimal(str(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def estimate_text(x: float) -> str:
+    """The estimate the rounding reads, cut (not rounded) to six places, so it
+    lies on the same side of every 0.xx5 boundary as the estimate: 0.8149996
+    prints 0.814999 and rounds to 0.81, never "0.8150 (rounds to 0.81)"."""
+    return str(Decimal(str(x)).quantize(Decimal("0.000001"), rounding=ROUND_DOWN))
 
 
 def rounds_within(x: float, rng) -> bool:
@@ -1204,7 +1211,7 @@ def print_verdicts(run, v, fail):
         e7 = est.get("spec-mtpe-n7")
         score(1, ["spec-mtpe-n7"], lambda: est["spec-mtpe-n7"]["hi"] < 0
               and rounds_within(math.exp(est["spec-mtpe-n7"]["m"]), P1_RANGE),
-              f"depth 7 slower, point estimate {fmt(math.exp(e7['m']) if e7 else None, '.4f')} "
+              f"depth 7 slower, point estimate {estimate_text(math.exp(e7['m'])) if e7 else '-'} "
               f"(rounds to {round2(math.exp(e7['m'])) if e7 else '-'}) within {P1_RANGE[0]} to {P1_RANGE[1]}")
         score(2, ["ngram-cache"], lambda: est["ngram-cache"]["hi"] < 0, "ngram-cache slower")
         k = est.get("ngram-map-k4v-m8")
@@ -1214,7 +1221,7 @@ def print_verdicts(run, v, fail):
               f"{fmt(math.exp(k['lo90']) if k else None, '.4f')} to {fmt(math.exp(k['hi90']) if k else None, '.4f')})")
         e = est.get("spec-ext-n4")
         score(4, ["spec-ext-n4"], lambda: e["hi"] < 0 and rounds_within(math.exp(e["m"]), P4_RANGE),
-              f"external draft model slower, point estimate {fmt(math.exp(e['m']) if e else None, '.4f')} "
+              f"external draft model slower, point estimate {estimate_text(math.exp(e['m'])) if e else '-'} "
               f"(rounds to {round2(math.exp(e['m'])) if e else '-'}) within {P4_RANGE[0]} to {P4_RANGE[1]}")
     elif run == "d2":
         score(5, ["spec-mtpe-n1-cap", "spec-mtpe-n2-cap"],

@@ -1040,7 +1040,7 @@ MUTATIONS = [
      'tests.test_phase_d.TheRegisteredFlagsAndParameters'),
     ("C12 depth 7's estimate prints three decimals",
      'analysis/d_report.py',
-     'f"depth 7 slower, point estimate {fmt(math.exp(e7[\'m\']) if e7 else None, \'.4f\')} "',
+     'f"depth 7 slower, point estimate {estimate_text(math.exp(e7[\'m\'])) if e7 else \'-\'} "',
      'f"depth 7 slower, point estimate {fmt(math.exp(e7[\'m\']) if e7 else None, \'.3f\')} "',
      'tests.test_phase_d.EachClauseOfEachPrediction'),
     # ---- Phase D, after the recheck ----
@@ -1422,6 +1422,41 @@ MUTATIONS = [
      '    return Decimal(str(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)',
      '    return Decimal(str(round(x, 2)))',
      'tests.test_phase_d.EachClauseOfEachPrediction.test_the_edges_round_half_up'),
+    ('X5 crashing judged from every attempt, not the counted ones',
+     'analysis/d_report.py',
+     '                xid = xid or any(x["host"] for x in counted)',
+     '                xid = xid or any(x["host"] for x in data["attempts"].get((rep, arm), []))',
+     'tests.test_phase_d.TheCrashRuleAsRegistered.test_nc_2_an_xid_on_a_retry_that_did_not_crash_does_not_make_crashing'),
+    ('X6 a non-crashed attempt with an Xid counts as a crash',
+     'analysis/d_report.py',
+     '                       if x["kind"] == "crash" and (not x["host"] or not base_xid)]',
+     '                       if (x["kind"] == "crash" or x["host"]) and (not x["host"] or not base_xid)]',
+     'tests.test_phase_d.TheCrashRuleAsRegistered.test_nc_1_xid_lines_on_attempts_that_did_not_crash_are_no_crash'),
+    ('mutate.py: a timeout reads the pipes to their end',
+     'tests/mutate.py',
+     '            p.wait()\n            p.stdout.close()\n            p.stderr.close()\n',
+     '            p.communicate()\n',
+     'tests.test_phase_d.TheMutationRunner.test_a_grandchild_holding_the_pipes_does_not_stall_a_timeout'),
+    ("mutate.py: every run shares the host's TMPDIR",
+     'tests/mutate.py',
+     '    tmp = tempfile.mkdtemp(prefix="tmp-", dir=cwd.parent)\n    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TMPDIR=tmp)\n',
+     '    tmp = tempfile.mkdtemp(prefix="tmp-", dir=cwd.parent)\n    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")\n',
+     'tests.test_phase_d.TheMutationRunner.test_each_run_has_its_own_tmpdir_and_no_stdin'),
+    ("mutate.py: a run's TMPDIR is left behind",
+     'tests/mutate.py',
+     '    finally:\n        shutil.rmtree(tmp, ignore_errors=True)\n',
+     '    finally:\n        pass\n',
+     'tests.test_phase_d.TheMutationRunner.test_each_run_has_its_own_tmpdir_and_no_stdin'),
+    ('mutate.py: MUTATE_JOBS takes any Unicode digit',
+     'tests/mutate.py',
+     '    if raw:\n        if not (raw.isascii() and raw.isdigit()) or int(raw) < 1:\n',
+     '    if raw:\n        if not raw.isdigit() or int(raw) < 1:\n',
+     'tests.test_phase_d.TheMutationRunner.test_mutate_jobs_must_be_a_positive_whole_number'),
+    ('the printed estimate is rounded, not cut',
+     'analysis/d_report.py',
+     '    return str(Decimal(str(x)).quantize(Decimal("0.000001"), rounding=ROUND_DOWN))',
+     '    return str(Decimal(str(x)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))',
+     'tests.test_phase_d.EachClauseOfEachPrediction.test_the_printed_estimate_is_on_the_same_side_of_the_boundary'),
 ]
 
 
@@ -1447,21 +1482,30 @@ def run(test: str, cwd: Path) -> str:
     """'ok', 'failed' (an assertion failed, nothing errored), 'errored' or
     'timeout' (the run passed TIMEOUT; its whole process group is killed, so a
     child it started does not outlive it)."""
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-    p = subprocess.Popen([sys.executable, "-m", "unittest", "-q", test], cwd=cwd, env=env,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                         start_new_session=True)
+    # a TMPDIR of its own beside the mirror: runs in other mirrors share nothing
+    tmp = tempfile.mkdtemp(prefix="tmp-", dir=cwd.parent)
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TMPDIR=tmp)
     try:
-        _, err = p.communicate(timeout=TIMEOUT)
-    except subprocess.TimeoutExpired:
-        err = None
-    try:
-        os.killpg(p.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    if err is None:
-        p.communicate()
-        return "timeout"
+        p = subprocess.Popen([sys.executable, "-m", "unittest", "-q", test], cwd=cwd, env=env,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, start_new_session=True)
+        try:
+            _, err = p.communicate(timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            err = None
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        if err is None:
+            # not communicate(): a grandchild in a session of its own may still
+            # hold the pipes, and reading them to their end would wait for it
+            p.wait()
+            p.stdout.close()
+            p.stderr.close()
+            return "timeout"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     tail = err.strip().splitlines()[-1] if err.strip() else ""
     if p.returncode == 0 and tail.startswith("OK"):
         return "ok"
@@ -1474,7 +1518,7 @@ def jobs() -> int:
     """Workers: MUTATE_JOBS, else all cores but two. Each has a mirror of its own."""
     raw = os.environ.get("MUTATE_JOBS", "").strip()
     if raw:
-        if not raw.isdigit() or int(raw) < 1:
+        if not (raw.isascii() and raw.isdigit()) or int(raw) < 1:
             raise SystemExit(f"MUTATE_JOBS={raw!r}: give a positive whole number of workers, such as 1 or 8")
         return int(raw)
     return max(1, (os.cpu_count() or 1) - 2)

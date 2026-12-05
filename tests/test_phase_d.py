@@ -1374,24 +1374,32 @@ class EachClauseOfEachPrediction(unittest.TestCase):
 
     def test_point_estimates_print_four_decimals_and_are_judged_rounded(self):
         out = verdicts("d1", {"spec-mtpe-n7": E(0.9104, -0.3, -0.01), "spec-ext-n4": E(0.6049, -1.5, -0.5)})
-        self.assertIn("point estimate 0.9104 (rounds to 0.91) within 0.82 to 0.91: holds", out)
-        self.assertIn("point estimate 0.6049 (rounds to 0.60) within 0.25 to 0.6: holds", out)
+        self.assertIn("point estimate 0.910400 (rounds to 0.91) within 0.82 to 0.91: holds", out)
+        self.assertIn("point estimate 0.604900 (rounds to 0.60) within 0.25 to 0.6: holds", out)
         out = verdicts("d1", {"spec-mtpe-n7": E(0.9151, -0.3, -0.01), "spec-ext-n4": E(0.6051, -1.5, -0.5)})
-        self.assertIn("point estimate 0.9151 (rounds to 0.92) within 0.82 to 0.91: fails", out)
-        self.assertIn("point estimate 0.6051 (rounds to 0.61) within 0.25 to 0.6: fails", out)
+        self.assertIn("point estimate 0.915100 (rounds to 0.92) within 0.82 to 0.91: fails", out)
+        self.assertIn("point estimate 0.605100 (rounds to 0.61) within 0.25 to 0.6: fails", out)
 
     def test_the_edges_round_half_up(self):
         # Python's round(0.815, 2) is 0.81; the registration's rounding is half up
         for x, holds in ((0.8149, False), (0.8150, True), (0.9149, True), (0.9150, False)):
             out = verdicts("d1", {"spec-mtpe-n7": E(x, -0.3, -0.01)})
-            self.assertIn(f"point estimate {x:.4f} (rounds to {D.round2(x)}) within 0.82 to 0.91: "
+            self.assertIn(f"point estimate {x:.6f} (rounds to {D.round2(x)}) within 0.82 to 0.91: "
                           f"{'holds' if holds else 'fails'}", out)
         for x, holds in ((0.2449, False), (0.2450, True), (0.6049, True), (0.6050, False)):
             out = verdicts("d1", {"spec-ext-n4": E(x, -1.5, -0.5)})
-            self.assertIn(f"point estimate {x:.4f} (rounds to {D.round2(x)}) within 0.25 to 0.6: "
+            self.assertIn(f"point estimate {x:.6f} (rounds to {D.round2(x)}) within 0.25 to 0.6: "
                           f"{'holds' if holds else 'fails'}", out)
         self.assertEqual(str(D.round2(0.815)), "0.82")
         self.assertEqual(str(D.round2(0.245)), "0.25")
+
+    def test_the_printed_estimate_is_on_the_same_side_of_the_boundary(self):
+        # a float just below 0.815 must not print as 0.8150 beside "rounds to 0.81"
+        for x, shown, r in ((0.8149996, "0.814999", "0.81"), (0.8150004, "0.815000", "0.82"),
+                            (0.6049999, "0.604999", "0.60")):
+            self.assertEqual((D.estimate_text(x), str(D.round2(x))), (shown, r))
+        out = verdicts("d1", {"spec-mtpe-n7": E(0.8149996, -0.3, -0.01)})
+        self.assertIn("point estimate 0.814999 (rounds to 0.81) within 0.82 to 0.91: fails", out)
 
     def test_p1_needs_slower(self):
         self.assertRegex(verdicts("d1", {"spec-mtpe-n7": E(0.86, -0.3, 0.01)}), r"- 1\. .*: fails")
@@ -2673,6 +2681,22 @@ class TheCrashRuleAsRegistered(unittest.TestCase):
         S("d1", crash=c("spec-mtpe-n7", (1, 6)), retried=c("spec-mtpe-n7", (1, 6), ("retry",)),
           xid={("spec-mtpe-n7", 1, "first")})
 
+    def test_nc_1_xid_lines_on_attempts_that_did_not_crash_are_no_crash(self):
+        got = self.scenario("d1", xid={("spec-mtpe-n8", 1, "first"), ("spec-mtpe-n8", 6, "first")})
+        self.assertEqual(got, {})
+
+    def test_nc_2_an_xid_on_a_retry_that_did_not_crash_does_not_make_crashing(self):
+        got = self.scenario("d1", crash={("spec-mtpe-n8", 1, "first"), ("spec-mtpe-n8", 6, "first")},
+                            retried={("spec-mtpe-n8", 1, "retry"), ("spec-mtpe-n8", 6, "retry")},
+                            xid={("spec-mtpe-n8", 1, "retry")})
+        self.assertEqual(got, {"spec-mtpe-n8": "failing"})
+
+    def test_nc_3_the_same_at_eight_in_d3(self):
+        got = self.scenario("d3", crash={("spec-mtpe-n2-c8", 2, "first"), ("spec-mtpe-n2-c8", 5, "first")},
+                            retried={("spec-mtpe-n2-c8", 2, "retry"), ("spec-mtpe-n2-c8", 5, "retry")},
+                            xid={("spec-mtpe-n2-c8", 2, "retry")})
+        self.assertEqual(got, {"spec-mtpe-n2-c8": "failing"})
+
     def test_a_collapse_in_two_blocks_is_not_a_crash(self):
         with tempfile.TemporaryDirectory() as t:
             d = build("d1", Path(t) / "d1_x", retried={("spec-mtpe-n7", 1, "retry"), ("spec-mtpe-n7", 4, "retry")})
@@ -3118,7 +3142,7 @@ class TheMutationRunner(unittest.TestCase):
 
     def test_mutate_jobs_must_be_a_positive_whole_number(self):
         m = self.mutate()
-        for bad in ("x", "0", "-1", "2.5", "1e3"):
+        for bad in ("x", "0", "-1", "2.5", "1e3", "\u0663", "\u00b2"):
             with mock.patch.dict(os.environ, {"MUTATE_JOBS": bad}):
                 with self.assertRaises(SystemExit) as cm:
                     m.jobs()
@@ -3156,6 +3180,49 @@ class TheMutationRunner(unittest.TestCase):
             line, k = m.one(("x", "x.txt", "good", "bad", "t"), d)
         self.assertEqual((d / "x.txt").read_text(), "good\n")
         self.assertEqual((line, k), ("ERRORED  x: the test did not finish within 2 s", 1))
+
+    def test_each_run_has_its_own_tmpdir_and_no_stdin(self):
+        m = self.mutate()
+        d = Path(scratch())
+        (d / "t_env.py").write_text(
+            "import os, sys, tempfile, unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test(self):\n"
+            "        open('seen.txt', 'w').write(os.environ.get('TMPDIR', '') + '\\n' + tempfile.gettempdir()\n"
+            "                                    + '\\n' + repr(sys.stdin.read()))\n")
+        self.assertEqual(m.run("t_env", d), "ok")
+        tmpdir, gettemp, stdin = (d / "seen.txt").read_text().split("\n")
+        self.assertEqual(Path(tmpdir).parent, d.parent)
+        self.assertEqual(gettemp, tmpdir)
+        self.assertFalse(Path(tmpdir).exists(), "the run's TMPDIR was left behind")
+        self.assertEqual(stdin, "''")
+
+    def test_a_grandchild_holding_the_pipes_does_not_stall_a_timeout(self):
+        import signal as sg
+        import time
+        m = self.mutate()
+        d = Path(scratch())
+        (d / "t_hold.py").write_text(
+            "import subprocess, time, unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test(self):\n"
+            "        c = subprocess.Popen(['sleep', '40'], start_new_session=True)\n"
+            "        open('grandchild.pid', 'w').write(str(c.pid))\n"
+            "        time.sleep(120)\n")
+        m.TIMEOUT = 2
+        t0 = time.monotonic()
+        try:
+            got = m.run("t_hold", d)
+            elapsed = time.monotonic() - t0
+        finally:
+            f = d / "grandchild.pid"
+            if f.exists():
+                try:
+                    os.kill(int(f.read_text()), sg.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        self.assertEqual(got, "timeout")
+        self.assertLess(elapsed, 30)
 
 
 if __name__ == "__main__":
