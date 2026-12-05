@@ -311,9 +311,12 @@ condition that crashes or runs out of memory is reported as that outcome.
 ## Earlier work
 
 - [qwen3.6-speculative-decoding-rtx3090](https://github.com/thc1006/qwen3.6-speculative-decoding-rtx3090):
-  llama.cpp speculative decoding for Qwen3.6-35B-A3B, the same model class, on another RTX 3090.
+  llama.cpp speculative decoding for Qwen3.6-35B-A3B, the same model class, on
+  another RTX 3090.
 - [qwen3.8-speculative-decoding-rtx3090](https://github.com/thc1006/qwen3.8-speculative-decoding-rtx3090):
-  Qwen3.8-27B; its phases A and M ran on the card this repository uses.
+  Qwen3.8-27B on this host and card: 54 of its 68 result files record this
+  host, all but the warp-kernel phases and phase A's second-host run, measured
+  with the clock offsets reset.
 
 Absolute rates are not comparable between those hosts and this one; each host
 has its own build and its own baseline.
