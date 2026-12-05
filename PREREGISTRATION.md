@@ -1399,10 +1399,10 @@ Described, not registered:
 
 ## Phase D: the conditions under which speculation lost on Qwen3.6-35B-A3B
 
-Registered 2026-12-05 and 2026-12-06, before D1, D2 or D3 ran. The text was
-revised several times after the harness's smoke tests had started, one of
-which crashed; that history, and what it could have influenced, is at the end
-of this section.
+Registered 2026-12-05 and 2026-12-06, after Phases A and B and before D1, D2
+or D3 ran. The text was revised several times after the harness's smoke tests
+had started, one of which crashed; that history, and what it could have
+influenced, is at the end of this section.
 
 **Question.** The qwen3.6 repository measured speculative decoding on
 Qwen3.6-35B-A3B on an RTX 3090 at llama.cpp 3737e4137 and found it slower than
@@ -1431,8 +1431,9 @@ and D. Here each condition comes out slower than no speculation, faster, or
 not shown either way, unless its arm is not judged, failing or crashing under
 the rules below. Where qwen3.6 showed it slower, slower here is the same
 direction and faster the opposite; where it did not, the result is reported
-without a comparison. For requests in flight, only MTP depth 2 at eight in
-flight is compared, the one level where qwen3.6 showed a loss.
+without a comparison. For requests in flight, the direction is set beside
+qwen3.6's only for MTP depth 2 at eight in flight, the one level where qwen3.6
+showed a loss.
 
 **What this build does.** At a274a3948, on qwen4exp, the n-gram types and an
 external draft model do not get the recurrent-state replay the MTP arms use
@@ -1521,14 +1522,14 @@ arm with fewer than four counted blocks is not judged and its predictions are
 not scored. A prompt is left out if any counted request for it generated fewer
 than 32 tokens or ended other than by length or stop.
 
-Described for every arm: drafted and accepted tokens; for MTP, verification
+Described for every arm: for MTP, drafted and accepted tokens, verification
 steps and acceptance by position from the server log; for the n-gram and
-draft-model arms, totals from the responses, since their logged counts do not
-match the responses' when the server checkpoints, and no breakdown by
-position; the step cost (tokens per step over the ratio); length against the
-baseline; clocks, power and the power-cap bit inside decode windows
-(`analysis/a_more.py`'s method); the preceding arm's temperature; and every
-Xid line.
+draft-model arms, drafted and accepted totals from the responses, since their
+logged counts do not match the responses' when the server checkpoints, and no
+breakdown by position; the step cost (tokens per step over the ratio); length
+against the baseline; clocks, power and the power-cap bit inside decode
+windows (`analysis/a_more.py`'s method); the preceding arm's temperature; and
+every Xid line.
 
 **Load pilot.** Before the runs, each new server configuration (the external
 drafter, MTP depths 7 and 8, the three n-gram types, thinking off, four and
@@ -1554,10 +1555,11 @@ Eight arms, one Williams square of eight blocks, seed 20261209:
 - an external draft model at depth 4 (`-md`, `--spec-type draft-simple
   --spec-draft-n-max 4 --spec-draft-n-min 1 -ngld 99`).
 
-There is no small Qwen4. Qwen3.5-0.8B has the same vocabulary: llama.cpp's
-check compares token text, which is identical, and does not compare the six
-tokens whose type differs. The drafter is `ggml-org/Qwen3.5-0.8B-GGUF` at
-revision 1c0b5292, file `Qwen3.5-0.8B-Q8_0.gguf`, 833,590,240 bytes, sha256
+The server logs the n-gram and drafter parameters in effect. There is no small
+Qwen4. Qwen3.5-0.8B has the same vocabulary: llama.cpp's check compares token
+text, which is identical, and does not compare the six tokens whose type
+differs. The drafter is `ggml-org/Qwen3.5-0.8B-GGUF` at revision 1c0b5292,
+file `Qwen3.5-0.8B-Q8_0.gguf`, 833,590,240 bytes, sha256
 49738991d8d1441056f9048043a518bf61ff8c83bb51eed9b621358f7797da30. qwen3.6 and
 #32776 used it at Q4_K_M, and qwen3.6 needed a BOS override that this pair
 does not. It is a hybrid model too, and at this build every draft-model step
@@ -1686,23 +1688,25 @@ needs a build with that change and its own baseline. `p_min` truncation, long
 contexts with speculation and the MTP head's precision are later phases. A
 replication of Phase A's depth 1 is A2's.
 
-**Cost.** About 5 h for D1, 2.5 h for D2 and 2 h for D3, run one after another
-with the clock check between them.
+**Cost.** About 5 h for D1, 2.5 h for D2 and 2 h for D3, run one after
+another, each started by the driver's checks.
 
 ### History of this text
 
 All times 2026-12-05 unless marked. The first two versions were amended
-locally and never pushed; their text is in `registration_drafts/`.
+locally and never pushed; their text is in `registration_drafts/`. Every
+revision after the first came from reviews of the text and the harness. No
+GPU run has taken place since 22:13.
 
 | time | commit | what changed | what existed then |
 |---|---|---|---|
 | 21:32 | 6dbacd7 | first draft | no harness run |
 | 21:47 | bfbdfa3 | rewritten from a design review | the first smoke test (ten short prompts, 64 tokens, one block of the new arms) had started at 21:43 and was printing rates; the author had not read them |
 | 22:22 | fc3ca55 | D1's comparisons seven to six, a source line range, the prompt rule off in D3, D3's failing rule loosened | a first load pilot (22:00 to 22:07) and three more smoke tests (22:08 to 22:13); one crashed at eight in flight with MTP depth 2, Xid 109 |
-| 22:57 | 972c9da | this history begun, the loosening withdrawn, the Xid 109 rule added, corrections | no GPU run after 22:13 |
-| 23:08 | 1219fa9 | wording | |
+| 22:57 | 972c9da | this history begun, the loosening withdrawn, the Xid 109 rule added (in D3; in every run from 68de2bf), corrections | |
+| 23:08 | 1219fa9 | qwen3.8's figure measured on this host, not provably this card | |
 | 12-06 00:07 | 304b1dc | four rules stated as the harness applies them | the smoke tests' output deleted, because it held rates |
-| 12-06 00:30 | 68de2bf | the driver's stops, one crash rule for every run, this history completed; predictions 1 and 4 judged on the estimate rounded to two decimals, which widens their ranges by 0.005 at each end | |
+| 12-06 00:30 | 68de2bf | the driver's stops, one crash rule for every run, the counting conditions and the definition of a crash written down, no samplers in the load pilot, #32776's drafter quantisation, this history completed; predictions 1 and 4 judged on the estimate rounded to two decimals, which widens their ranges by 0.005 at each end | |
 | 12-06 00:53 | 11fc48e | a failing baseline affects only the arms compared with it | |
 | 12-06 01:07, 02:47 | ce502bd, 9b7aa7e | the common-cause stop | |
 | 12-06 | this version | rearranged for reading; no rule changed | |
@@ -1710,13 +1714,15 @@ locally and never pushed; their text is in `registration_drafts/`.
 bfbdfa3 and fc3ca55 each opened by saying they were registered before any
 Phase D data, which was false when each was committed; fc3ca55 also carries
 the first draft's author time. The loosening of D3's failing rule came after
-the smoke crash and was withdrawn; the Xid 109 rule added after it makes a
-failure more likely to be reported, not less. The first load pilot kept
-per-thread CPU times from which rates could have been derived; they were not
-used and are deleted, and the pilot is run again. The deleted smoke output
-held the record of the crashed smoke arm-run and the comparison of logged and
-returned acceptance counts behind the sentence on logged counts in "Analysis,
-common"; only the excerpts in `tests/fixtures/phase_d_logs/` remain.
+the smoke crash and was withdrawn; the Xid 109 rule added after it, first in
+D3 and then in every run, makes a failure more likely to be reported, not
+less. The first load pilot kept per-thread CPU times from which rates could
+have been derived; they were not used and are deleted, and the pilot is run
+again with the fixed harness, whose records no longer keep them. The deleted
+smoke output held the record of the crashed smoke arm-run and the comparison
+of logged and returned acceptance counts behind the sentence on logged counts
+in "Analysis, common"; only the excerpts in `tests/fixtures/phase_d_logs/`
+remain.
 
 What the design review of the first draft changed. D2 tested only depths 1 and
 2, which qwen3.6 found faster, and quoted its depth-4 loss without the length
@@ -1733,15 +1739,15 @@ Baselines get two retries and D1 a second baseline, since losing the only
 baseline loses a whole block. The load pilot was added, and the drafter's
 hash.
 
-What the reviews of the harness changed, before D1, D2 or D3 ran. An Xid 109
-counted as a host fault everywhere, which would have hidden the crash #33673
-describes; it no longer does on its own in any run, and crashes in two or more
-blocks report an arm as failing or crashing in D1 and D2 as well as D3. A
-request with reasoning text no longer voids a whole D2 arm-run. The server
-log's acceptance counts are used for MTP only. The pilot could not in fact
-remove an arm; an arm whose server cannot start is kept and comes under the
-crash rule. The driver's stops are stated. The quotation of #33673, the counts
-quoted for `ngram-map-k4v`, the thinking setting of qwen3.6's runs, the kernel
-boundary for the other matrices, the conditions of the qwen3.8 figure, the
-drafter's quantisation and the spread qwen3.6 saw between repeats were
-corrected or added.
+What six reviews of the harness and this text, and the rechecks of their
+fixes, changed before D1, D2 or D3 ran. An Xid 109 counted as a host fault
+everywhere, which would have hidden the crash #33673 describes; it no longer
+does on its own in any run, and crashes in two or more blocks report an arm as
+failing or crashing in D1 and D2 as well as D3. A request with reasoning text
+no longer voids a whole D2 arm-run. The server log's acceptance counts are
+used for MTP only. The pilot could not in fact remove an arm; an arm whose
+server cannot start is kept and comes under the crash rule. The driver's stops
+are stated. The quotation of #33673, the counts quoted for `ngram-map-k4v`,
+the thinking setting of qwen3.6's runs, the kernel boundary for the other
+matrices, the conditions of the qwen3.8 figure, the drafter's quantisation and
+the spread qwen3.6 saw between repeats were corrected or added.
