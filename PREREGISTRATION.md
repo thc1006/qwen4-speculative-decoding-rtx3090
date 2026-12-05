@@ -820,3 +820,44 @@ depth 4 in the pilot changes nothing. Its rates are disclosed with the results.
 **A2.** The same design, build, driver, power limit and code, with seed
 20261207 (`A_SEED=20261207`), run as its own session on another day and
 reported beside Phase A, not pooled with it.
+
+### Phase A revised before its run, after the pilot, 2026-12-05
+
+The registration above was pushed at 14:23:12. The pilot ran from 14:23:32 to
+14:32:06 (`results/pilot/a_20261205_142330`): baseline and depth 4 without
+`logprobs`, then baseline with them, 40 prompts each.
+
+What it showed:
+
+- The identity lines print at `-lv 4`, depth 4 loads (20,299 MiB on the
+  card at most), a server is ready in 12 to 14 s, and an arm-run takes 1.5 to
+  2.5 minutes.
+- The baseline without `logprobs` was killed at its 27th prompt: the kernel
+  logged Xid 109 against its server at 14:25:42. Its 26 answered requests are
+  kept.
+- `logprobs` cost 9.6 % of the decode rate: over the 26 prompts both baseline
+  runs answered, the rate with them was 0.9043 of the rate without (0.8968 to
+  0.9158 per prompt), with identical text.
+- Many responses end before 512 tokens: 10 of 26, 15 of 40 and 14 of 40
+  requests stopped, and 20, 25 and 25 reached their answer within 512 tokens.
+  Under the gate above, a prompt with any such request is left out, and more
+  than four left out means no verdicts. As registered, the run would give
+  none.
+
+What was seen of rates: while reading why the pilot's first run failed, the
+depth-4 console lines, each request's tokens, rate and draft counts and the
+aggregate 135.6 tok/s. The baseline's console lines and any depth-4 ratio to
+it were not read; the `logprobs` ratio above was computed from the two
+baselines only.
+
+What changes, beyond what the pilot clause allowed, and why: the gate. A
+request now counts if it ended by length or by stop and generated at least 32
+tokens; a prompt is left out only if a counted request did not. Each arm's
+rate is over the response it generated, up to 512 tokens. Since speculation
+changes the text, an arm's response to a prompt may be longer or shorter than
+the baseline's; the report describes, per depth, the ratio of generated
+lengths to the baseline's and the number of prompts where they differ by more
+than 5 %, and repeats the estimate over only the prompts where every request
+reached 512 tokens. The estimand is now the decode rate over each response up
+to 512 tokens, reasoning and answer. Nothing else changes: the depths,
+prompts, analysis, predictions and decision stand as registered.

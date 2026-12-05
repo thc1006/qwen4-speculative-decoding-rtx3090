@@ -42,6 +42,7 @@ NEAR_BEST = math.log(0.98)
 WORTH_IT = math.log(1.01)
 MIN_BLOCKS = 4
 MAX_PROMPTS_OUT = 4
+MIN_TOKENS = 32      # revised before the run: a request counts if it ended by length or stop with this many
 ALPHA = 0.05
 EXTRA = ["-cram", "0", "--no-cache-prompt", "-ctkd", "f16", "-ctvd", "f16",
          "--spec-draft-p-min", "0", "--spec-draft-sampling", "greedy"]
@@ -322,14 +323,20 @@ def main(run: Path) -> int:
     def row(rep, arm, tag):
         return next(x for x in cells[(rep, arm)]["rows"] if x["tag"] == tag)
 
+    # revised before the run, after the pilot: a request ending by stop counts,
+    # so a prompt is left out only if some counted request generated fewer than
+    # MIN_TOKENS or ended for another reason
     short = sorted({r["tag"] for res in cells.values() for r in res["rows"]
-                    if r["predicted_n"] != max_tokens or r.get("finish_reason") != "length"})
+                    if r["predicted_n"] < MIN_TOKENS or r.get("finish_reason") not in ("length", "stop")})
+    full = sorted({r["tag"] for r in next(iter(cells.values()))["rows"]}
+                  - {r["tag"] for res in cells.values() for r in res["rows"] if r["predicted_n"] != max_tokens})
     answered = sorted({r["tag"] for res in cells.values() for r in res["rows"] if r.get("content")})
     no_reasoning = sorted({r["tag"] for res in cells.values() for r in res["rows"]
                            if not r.get("reasoning_content")})
     use = [t for t in tags if t not in short]
-    print(f"\nPrompts: {len(tags)}. Left out for not generating {max_tokens} tokens to the length "
-          f"limit in every counted request: {short or 'none'}.")
+    print(f"\nPrompts: {len(tags)}. Left out for a counted request with fewer than {MIN_TOKENS} "
+          f"tokens or an end other than length or stop: {short or 'none'}. Prompts where every "
+          f"counted request reached {max_tokens} tokens: {len(full)}.")
     print(f"Prompts where some request reached its answer within {max_tokens} tokens: "
           f"{len(answered)} {answered or ''}")
     print(f"Prompts where some request had no reasoning channel: {no_reasoning or 'none'}")
@@ -423,6 +430,25 @@ def main(run: Path) -> int:
         print(f"- {len(nb)} blocks, ratio {math.exp(m):.4f}, {math.exp(lo):.4f} to {math.exp(hi):.4f}; "
               f"within +/-1 %: {'yes' if noise['eq'] else 'no'}")
 
+    print("\n## Generated length against no speculation (described): per prompt, mean over blocks")
+    for arm in MTP:
+        vals = []
+        for t in use:
+            per = [math.log(row(rep, arm, t)["predicted_n"]) - st.mean(
+                       math.log(row(rep, b, t)["predicted_n"]) for b in BASES if (rep, b) in cells)
+                   for rep in range(REPEATS) if (rep, arm) in cells and any((rep, b) in cells for b in BASES)]
+            if per:
+                vals.append(st.mean(per))
+        if vals:
+            print(f"- {arm}: length ratio {math.exp(st.mean(vals)):.4f}; prompts where it differs "
+                  f"from no speculation's by more than 5 %: {sum(abs(v) > math.log(1.05) for v in vals)}")
+    rest = [t for t in use if t in full]
+    if len(rest) > 1 and len(rest) < len(use):
+        print(f"\n## Sensitivity (described): only the {len(rest)} prompts where every request reached {max_tokens}")
+        for arm in MTP:
+            pp = diffs(arm, rest)[0]
+            if pp:
+                print(f"- {arm}: {math.exp(st.mean(pp)):.4f}")
     if answered:
         rest = [t for t in use if t not in answered]
         print(f"\n## Sensitivity (described): without the {len(answered)} prompts that reached an answer")
