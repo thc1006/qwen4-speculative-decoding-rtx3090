@@ -15,19 +15,16 @@ T = 2.36 over the cost - 0.05, rounded to two decimals. Depth 8 verifies nine
 tokens, past the width where the expert matmuls leave MMVQ, so its linear
 value is printed for description only.
 
-The input is read from `analysis/a_more_a_20261205_144004.md`, or from the
-commit that added it when this tree does not hold it.
+The input is `analysis/a_more_a_20261205_144004.md`, or the path given.
 """
 from __future__ import annotations
 
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = "analysis/a_more_a_20261205_144004.md"
-SOURCE_COMMIT = "32e355b"          # Phase A, more description, recheck
 T_RANGE = (2.20, 2.36)
 COST_MARGIN = 0.05
 DEPTHS = (7, 8)
@@ -36,16 +33,9 @@ DEPTHS = (7, 8)
 def read_source(arg: str | None) -> tuple[str, str]:
     """(text, where it came from)."""
     p = Path(arg) if arg else ROOT / SOURCE
-    if p.exists():
-        return p.read_text(encoding="utf-8"), str(p)
-    if arg:
-        raise SystemExit(f"{arg} does not exist")
-    got = subprocess.run(["git", "-C", str(ROOT), "show", f"{SOURCE_COMMIT}:{SOURCE}"],
-                         capture_output=True, text=True)
-    if got.returncode != 0:
-        raise SystemExit(f"{SOURCE} is not in this tree and git cannot show it from "
-                         f"{SOURCE_COMMIT}: {got.stderr.strip()}; give its path")
-    return got.stdout, f"git show {SOURCE_COMMIT}:{SOURCE}"
+    if not p.exists():
+        raise SystemExit(f"{p} does not exist")
+    return p.read_text(encoding="utf-8"), str(p)
 
 
 def parse(text: str) -> dict:

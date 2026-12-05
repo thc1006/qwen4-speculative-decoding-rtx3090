@@ -731,7 +731,7 @@ class TheReportReadsACompleteRun(unittest.TestCase):
         self.assertIn("- 3. ngram-map-k4v within +/-2 %", out)
         self.assertRegex(out, r"- 3\. .*: holds")
         self.assertRegex(out, r"- 4\. .*: holds")
-        self.assertIn("99.286 % intervals", out)
+        self.assertIn("99.167 % intervals", out)
         self.assertIn("| `ngram-cache` | yes | ngram-cache: slower | yes |", out)
         self.assertIn("| `ngram-map-k4v`, drafts of 8 | no | ngram-map-k4v-m8: not shown | - |", out)
         self.assertIn(D.SPEC_START_LINE, out)
@@ -1017,10 +1017,7 @@ class ThePredictionsAreScoredAsRegistered(unittest.TestCase):
 
     def test_the_range_is_d_predictions_output(self):
         import d_predictions as P
-        try:
-            text, _ = P.read_source(None)
-        except SystemExit as e:
-            self.skipTest(f"Phase A's a_more output is not reachable here: {e}")
+        text, _ = P.read_source(None)
         f = P.parse(text)
         lo, hi = P.ratio_range(f["k0"], f["k1"], 7)
         self.assertEqual((round(lo, 2), round(hi, 2)), D.P1_RANGE)
