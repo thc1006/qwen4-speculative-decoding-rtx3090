@@ -367,5 +367,42 @@ class OneSlotIsAChoice(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--parallel") + 1], "1")
 
 
+
+class EveryArmRunRecordNamesItsServer(unittest.TestCase):
+    """A host fault is told from a crash by the pid in the kernel's Xid line."""
+
+    def _run(self, fail_at):
+        m = load()
+
+        class P:
+            pid = 4242
+            _cmd = ["srv"]
+
+            def poll(self):
+                return 1
+        out = Path(tempfile.mkdtemp())
+        with mock.patch.object(m, "OUT", out), \
+                mock.patch.object(m, "start_server", lambda *a, **k: P()), \
+                mock.patch.object(m, "nvidia_smi", lambda: ""), \
+                mock.patch.object(m, "vram_temp", lambda: None), \
+                mock.patch.object(m, "gpu_mem_used_mib", lambda: 0), \
+                mock.patch.object(m, "stop_server", lambda *a, **k: None, create=True), \
+                mock.patch.object(m, "wait_health",
+                                  (lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+                                  if fail_at == "startup" else (lambda *a, **k: 1.0)), \
+                mock.patch.object(m, "server_props", lambda port: {}), \
+                mock.patch.object(m, "chat", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x"))):
+            try:
+                return m.run_arm("baseline", 0)
+            except Exception as e:   # teardown paths not stubbed here
+                self.fail(f"run_arm raised {e!r}")
+
+    def test_a_startup_failure_records_the_pid(self):
+        self.assertEqual(self._run("startup").get("server_pid"), 4242)
+
+    def test_a_warmup_failure_records_the_pid(self):
+        self.assertEqual(self._run("warmup").get("server_pid"), 4242)
+
+
 if __name__ == "__main__":
     unittest.main()

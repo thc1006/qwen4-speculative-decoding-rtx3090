@@ -2007,7 +2007,9 @@ def run_arm(arm: str, rep: int) -> dict:
             ready_s = wait_health(PORT, proc=proc)
             props = server_props(PORT)
         except Exception as e:  # noqa: BLE001 - bad flags / OOM / model rejected
-            return {"arm": arm, "repeat": rep, "ready_s": None,
+            # server_pid on every path: a kernel Xid line names the pid, and
+            # that is how a host fault is told from a crash of the arm
+            return {"arm": arm, "repeat": rep, "ready_s": None, "server_pid": proc.pid,
                     "argv": proc._cmd,  # type: ignore[attr-defined]
                     "gpu_before": gpu_before, "gpu_after": nvidia_smi(),
                     "vram_temp_before": vram_before,
@@ -2034,7 +2036,7 @@ def run_arm(arm: str, rep: int) -> dict:
                               for _ in range(CONCURRENCY)]:
                         f.result()
         except Exception as e:  # noqa: BLE001
-            return {"arm": arm, "repeat": rep, "ready_s": ready_s,
+            return {"arm": arm, "repeat": rep, "ready_s": ready_s, "server_pid": proc.pid,
                     "argv": proc._cmd,  # type: ignore[attr-defined]
                     "gpu_before": gpu_before, "gpu_after": nvidia_smi(),
                     "vram_temp_before": vram_before,
