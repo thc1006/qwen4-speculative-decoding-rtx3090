@@ -5,7 +5,7 @@ what changes that speed: MTP speculative decoding, the K/V cache type at long
 context, where the 11.5 GB n-gram ("engram") table lives, the power limit, and
 CPU threads.
 
-**Status, 2026-12-05:** phases L1 and L2 have run. Their results and limits
+**Status, 2026-12-05:** phases L1 to L3 have run. Their results and limits
 are below. Speculative decoding has not been measured yet.
 
 ## How the measurements are made
@@ -16,7 +16,8 @@ numeric prediction for each question. The commit history is the record of what
 was fixed before the data existed. Results that a phase did not predict are
 reported as observations, not as findings.
 
-Within a phase, conditions run in rounds whose order alternates, so that drift
+Within a phase, conditions run in rounds whose order alternates, cycles
+through every order, or is drawn at random, so that drift
 over a session (temperature, page cache, clocks) falls on every condition. A
 condition that crashes or runs out of memory is reported as that outcome.
 
@@ -85,6 +86,35 @@ these runs used random tokens; whether the gap holds on a host with more RAM,
 or on real text, was not measured.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l2-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l2_report_l2_20261205_012903.md).
+
+### L3 results
+
+L3 asked whether other work can run on three of the host's vCPUs while the
+benchmark runs on eight others, and whether the 1 s GPU sampler every phase
+runs changes the result. Ten rounds of eight conditions, with the table copied
+into memory as in L2. tg128 stayed within the 1 % bound in every condition but
+one, eight CPU-bound workers on the benchmark's own vCPUs, which cost 8.9 %;
+memory-bandwidth load on the other vCPUs still cost a measurable 0.7 %. pp512
+was not shown to be within its 2 % bound under memory-bandwidth load (mean
+ratio 0.970 to the idle reference), a loop of this repository's tests (0.985)
+and the sampler stopped (0.987); under 20 % load on one benchmark vCPU it was
+below the bound (0.956). Counted after the run, most of that loss is single
+slow repetitions. In the first three of those conditions they ran 15 to 23 %
+below the median idle repetition and appeared in 10 of 30 invocations, against
+none of the 20 idle reference invocations and none of the 10 with the other
+vCPUs running a CPU load. They were more frequent at the end: in the last two
+rounds all six invocations of those three conditions had one, and the six idle
+or CPU-load invocations of the same rounds had none. Their cause was not
+identified. Under the decision registered before the run, later phases run no
+other work during measurements, because the test loop was not shown equivalent,
+and keep the sampler, because stopping it was not shown equivalent. The Claude
+Code session that launched the run compacted its conversation during one
+invocation with slow repetitions and most of one without; none of the other
+nine with slow repetitions had a recorded event beside it. That and other
+recorded activity are listed in the caveats. Two invocations aborted with a GPU
+context-switch timeout (Xid 109) and were run again.
+[Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l3-results-2026-12-05),
+[the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l3_report_l3_20261205_025955.md).
 
 ## Figures from elsewhere this work starts from
 
