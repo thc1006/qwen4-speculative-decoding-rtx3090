@@ -238,7 +238,7 @@ def main(run: Path) -> int:
             cap.append(sum(bool(x["why"] & POWER_CAP) for x in a) / len(a)
                        - sum(bool(x["why"] & POWER_CAP) for x in b) / len(b))
         print(f"| {arm} | {len(bl)} | {', '.join(med)} | {pct(st.mean(smr))} "
-              f"(blocks {min(smr) * 100:+.2f} to {max(smr) * 100:+.2f} %) | {pct(st.mean(pw))} | "
+              f"(blocks {pct(min(smr))} to {pct(max(smr))}) | {pct(st.mean(pw))} | "
               f"{signed(st.mean(cap), 3)} |")
     print("\nSM medians per block are written MTP/baselines. SM clocks move in 15 MHz steps, so the "
           "ratio uses means.")
