@@ -9,7 +9,7 @@ Every number goes through the functions the reports print from: `l2_report.rows`
 Sizes follow where the figures are read. GitHub shows a README in a column of
 about 1010 px and scales wider images down, so each figure is 9 in at 150 dpi
 (1350 px) and two views of one result are stacked, not set side by side. Type is
-11 pt or larger, which arrives at about 17 px.
+10.5 pt or larger, about 16 px at that width.
 
 Colour is Wong's palette (Nature Methods 8:441, 2011), which stays separable
 under the common colour-vision deficiencies, and every colour distinction is
@@ -86,7 +86,9 @@ L2_ROWS = [  # top to bottom
     ("mmap_lzmon", "Mapped, rows read on demand", "--lazy-mode on, the default here", "green", "s"),
     ("mmap_lzmoff", "Mapped, prefetched at load", "--lazy-mode off", "vermillion", "D"),
 ]
-L2_OTHER_WORK = {8, 9, 10}   # PREREGISTRATION.md, L2 results
+# Invocations 8 to 10 span the timestamped other work (PREREGISTRATION.md, L2
+# results); other work also ran earlier in the phase, which the subtitle says.
+L2_OTHER_WORK = {8, 9, 10}
 
 
 def l2_figure(mode: str) -> None:
@@ -97,8 +99,9 @@ def l2_figure(mode: str) -> None:
     fig.subplots_adjust(left=0.30, right=0.88, top=0.79, bottom=0.09, hspace=0.62)
     fig.text(0.015, 0.97, "Where the 11.5 GB n-gram table is read from (phase L2)",
              fontsize=13, weight="bold", va="top")
-    fig.text(0.015, 0.92, "llama-bench, six invocations per placement; a bar marks the mean. "
-             "Hollow: invocations 8 to 10,\nwhile other work ran on the host.",
+    fig.text(0.015, 0.92, "llama-bench, six invocations per placement; a bar marks the mean. Hollow: "
+             "invocations 8 to 10,\nwhich span the timestamped other work; other work also ran "
+             "earlier in the phase.",
              fontsize=10.5, color=c["mut"], va="top")
     for ax, test, lo, hi, unit_step in ((axes[0], "tg128", 100, 140, 10),
                                         (axes[1], "pp512", 0, 5500, 1000)):
@@ -107,8 +110,11 @@ def l2_figure(mode: str) -> None:
             yy = len(L2_ROWS) - 1 - y
             for i, r in enumerate(pts):
                 hollow = r["seq"] in L2_OTHER_WORK
-                ax.plot(r[test], yy + (i - 2.5) * 0.07, mk, ms=7, mew=1.4,
-                        mec=c[col], mfc=c["bg"] if hollow else c[col], zorder=3)
+                # hollow markers above the filled ones and the mean bar, so
+                # none of the three is hidden behind a neighbour
+                ax.plot(r[test], yy + (i - 2.5) * 0.09, mk, ms=7, mew=1.4,
+                        mec=c[col], mfc=c["bg"] if hollow else c[col],
+                        zorder=6 if hollow else 3)
             mean = sum(r[test] for r in pts) / len(pts)
             ax.plot([mean, mean], [yy - 0.3, yy + 0.3], color=c["fg"], lw=1.6, zorder=4)
             ax.text(1.01, yy, f"{mean:,.0f}" if test == "pp512" else f"{mean:.1f}",
@@ -128,7 +134,7 @@ def l2_figure(mode: str) -> None:
         ax.set_title(f"{test}, tok/s" + ("  (decode)" if test == "tg128" else "  (prompt processing)"),
                      fontsize=11.5, pad=6)
         ax.text(1.01, len(L2_ROWS) - 0.45, "mean", transform=ax.get_yaxis_transform(),
-                fontsize=10, color=c["mut"], va="bottom")
+                fontsize=10.5, color=c["mut"], va="bottom")
     save(fig, "plot_l2_placement", mode)
 
 
@@ -160,6 +166,8 @@ def l3_figure(mode: str) -> None:
     for ax, test in ((axes[0], "tg128"), (axes[1], "pp512")):
         b = 100 * l3_report.BOUND[test]
         ax.axvspan(-b, b, color=c["band"], zorder=0, lw=0)
+        for e in (-b, b):   # the band alone is 1.2:1 against the background
+            ax.axvline(e, color=c["mut"], lw=0.8, ls=(0, (2, 2)), zorder=0.5)
         ax.axvline(0, color=c["mut"], lw=0.8, zorder=1)
         for y, (cond, name, col, mk) in enumerate(L3_ROWS):
             x = table[(cond, test)]
@@ -167,18 +175,21 @@ def l3_figure(mode: str) -> None:
             m, lo, hi = (100 * (x[k] - 1) for k in ("ratio", "lo", "hi"))
             ax.plot([lo, hi], [yy, yy], color=c[col], lw=2.2, solid_capstyle="butt", zorder=2)
             # A marker wider than its interval would draw a width the data do not
-            # have; tg128's intervals are a few pixels, so its markers are smaller
-            # and the printed interval carries the number.
-            ax.plot(m, yy, mk, ms=5 if test == "tg128" else 8, mfc=c[col], mec=c["bg"],
-                    mew=0.6, zorder=3)
+            # have. tg128's intervals are 4 to 13 px here, so its mean is a thin
+            # tick and the printed column carries the interval; the row label,
+            # not the shape, names the condition.
+            if test == "tg128":
+                ax.plot([m, m], [yy - 0.28, yy + 0.28], color=c[col], lw=1.6, zorder=3)
+            else:
+                ax.plot(m, yy, mk, ms=8, mfc=c[col], mec=c["bg"], mew=0.6, zorder=3)
             ax.text(1.115, yy, f"{signed(m)}", transform=ax.get_yaxis_transform(),
                     va="center", ha="right", fontsize=11)
             ax.text(1.14, yy, f"{signed(lo)} to {signed(hi)}", transform=ax.get_yaxis_transform(),
-                    va="center", fontsize=10, color=c["mut"])
+                    va="center", fontsize=10.5, color=c["mut"])
         ax.text(1.115, len(L3_ROWS) - 0.45, "mean", transform=ax.get_yaxis_transform(),
-                ha="right", va="bottom", fontsize=10, color=c["mut"])
+                ha="right", va="bottom", fontsize=10.5, color=c["mut"])
         ax.text(1.14, len(L3_ROWS) - 0.45, "90 % interval", transform=ax.get_yaxis_transform(),
-                va="bottom", fontsize=10, color=c["mut"])
+                va="bottom", fontsize=10.5, color=c["mut"])
         ax.set_yticks(range(len(L3_ROWS)))
         ax.set_yticklabels([f"{n}  {cond}" for cond, n, _, _ in reversed(L3_ROWS)], fontsize=10.5)
         ax.set_ylim(-0.6, len(L3_ROWS) - 0.4)
@@ -195,10 +206,12 @@ def l3_figure(mode: str) -> None:
     save(fig, "plot_l3_interference", mode)
 
 
-GROUPS = [  # condition sets, drawn in this order so the reference sits on top
-    (("W", "P"), "W, P: load on the benchmark's vCPUs", "mut", "^", 4.5),
-    (("M", "R", "T0"), "M, R, T0", "vermillion", "s", 5.5),
-    (("N", "N2", "C"), "N, N2, C", "blue", "o", 5.5),
+# Neutral inks only: the interference figure above gives each colour and shape
+# a meaning per condition, and this figure groups the conditions differently.
+GROUPS = [  # (conditions, label, ink, marker, size, filled), drawn in this order
+    (("W", "P"), "W, P: load on the benchmark's vCPUs", "mut", "^", 4.5, False),
+    (("M", "R", "T0"), "M, R, T0", "fg", "s", 5.0, True),
+    (("N", "N2", "C"), "N, N2, C", "mut", "o", 5.5, False),
 ]
 
 
@@ -216,14 +229,14 @@ def l3_repetitions_figure(mode: str) -> None:
     fig.text(0.015, 0.925, f"Five per counted invocation. Dashed: {cut:,.0f} tok/s, 0.9 of the median "
              "idle repetition;\nbelow it a repetition is counted as slow (defined after the run).",
              fontsize=10.5, color=c["mut"], va="top")
-    for conds, label, col, mk, ms in GROUPS:
+    for conds, label, col, mk, ms, filled in GROUPS:
         xs, ys = [], []
         for seq, _, cond, pp in inv:
             if cond in conds:
                 xs += [pos[seq]] * len(pp)
                 ys += pp
-        ax.plot(xs, ys, mk, ms=ms, mfc="none" if col == "mut" else c[col],
-                mec=c[col], mew=0.9, ls="none", label=label, zorder=3 if col != "mut" else 2)
+        ax.plot(xs, ys, mk, ms=ms, mfc=c[col] if filled else "none",
+                mec=c[col], mew=0.9, ls="none", label=label, zorder=3 if filled else 2)
     ax.axhline(cut, color=c["fg"], lw=1.0, ls=(0, (5, 3)), zorder=1)
     starts = {}
     for seq, rnd, _, _ in inv:

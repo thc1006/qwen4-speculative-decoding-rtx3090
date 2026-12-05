@@ -5,6 +5,12 @@ what changes that speed: MTP speculative decoding, the K/V cache type at long
 context, where the 11.5 GB n-gram ("engram") table lives, the power limit, and
 CPU threads.
 
+The quantisation used here, UD-IQ4_XS, is two files. The first, 20.5 GB, goes on
+the card. The second,
+11.5 GB, is the per-layer n-gram table (`per_layer_token_embd`). llama.cpp keeps
+it in host memory, as it does every input-layer tensor, and gathers its rows on
+the CPU. The runs pass `-ot per_layer_token_embd=CPU`, which restates that.
+
 **Status, 2026-12-05:** phases L1 to L3 have run. Their results and limits
 are below. Speculative decoding has not been measured yet.
 
@@ -12,11 +18,13 @@ are below. Speculative decoding has not been measured yet.
 
 | phase | question | on this host |
 |---|---|---|
-| [L1](#l1-baseline-no-speculation) | How fast is plain decoding, and what moves it? | tg128 109.67 tok/s at the phase's default arguments, but six identical invocations differed by 8.2 % in tg128 and 66.0 % in pp512. |
-| [L2](#l2-where-the-n-gram-table-is-read-from) | Does it matter how the 11.5 GB n-gram table is read? | Copied into process memory: tg128 134.13 tok/s and pp512 4,774.75, steady. Through the file mapping: 113.49 to 118.19 and 1,733.60 to 2,025.73, varying from run to run. |
-| [L3](#l3-can-other-work-share-the-host) | Can other work run beside a measurement? | tg128 stayed within 1 % under every load on the other three vCPUs; pp512 was not shown to stay within 2 %. Later phases run nothing else during measurements. |
+| [L1](#l1-baseline-no-speculation) | How fast is plain decoding, and what moves it? | tg128 109.67 tok/s with the table prefetched at load (`--lazy-mode off`, not llama.cpp's default), but six identical invocations differed by 8.2 % in tg128 and 66.0 % in pp512. CPU threads moved pp512 (648 tok/s at one, 1,914 at eight), not tg128. |
+| [L2](#l2-where-the-n-gram-table-is-read-from) | Does it matter how the 11.5 GB n-gram table is read? | Copied into process memory: means of tg128 134.13 tok/s and pp512 4,774.75, with tg128 within 0.4 % across six runs. Through the file mapping, two placements: means of 113.49 and 118.19, and 1,733.60 and 2,025.73, with pp512 varying by 29.7 and 26.5 % from run to run. |
+| [L3](#l3-can-other-work-share-the-host) | Can other work run on vCPUs 8-10 while the benchmark runs on 0-7? | tg128 stayed within 1 % under every load there. pp512 stayed within 2 % under CPU load, but was not shown to under memory-bandwidth load or a loop of this repository's tests. Later phases run no other work during measurements and keep the 1 s GPU sampler. |
 
 ## Phases
+
+<a id="phase-l1"></a><a id="l1-results"></a>
 
 ### L1: baseline, no speculation
 
@@ -50,11 +58,13 @@ Verdicts, numbers and caveats:
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l1_report_l1_20261205_004021.md),
 [raw data](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/results/l1_20261205_004021/index.tsv).
 
+<a id="l2-results"></a>
+
 ### L2: where the n-gram table is read from
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l2_placement_dark.png">
-  <img alt="Two dot plots, tg128 above pp512, six llama-bench invocations per way of reading the n-gram table. Copied into process memory: means 134.1 and 4,775 tok/s, the six points close together. Mapped with rows read on demand, llama.cpp's default here: 118.2 and 2,026. Mapped and prefetched at load: 113.5 and 1,734. Both mapped placements spread widely in pp512." src="analysis/plot_l2_placement.png">
+  <img alt="Two dot plots, tg128 above pp512, six llama-bench invocations per way of reading the n-gram table, with a bar at each mean. Copied into process memory: means 134.1 and 4,775 tok/s, the six points close together. Mapped with rows read on demand, llama.cpp's default here: 118.2 and 2,026. Mapped and prefetched at load: 113.5 and 1,734. Both mapped placements spread widely in pp512. Hollow markers are invocations 8 to 10, which span the timestamped other work during the phase." src="analysis/plot_l2_placement.png">
 </picture>
 
 L2 compared three ways of reading the table, six times each in balanced
@@ -73,11 +83,13 @@ or on real text, was not measured.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l2-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l2_report_l2_20261205_012903.md).
 
+<a id="l3-results"></a>
+
 ### L3: can other work share the host
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l3_interference_dark.png">
-  <img alt="Dot-and-whisker plot of the change against the idle reference, tg128 above pp512, mean over ten rounds with a 90 % interval. tg128: every condition within the 1 % bound except eight CPU workers on the benchmark's vCPUs, −8.9 %; memory-bandwidth load -0.7 %. pp512: second idle reference +0.1 %, three CPU workers on vCPUs 8-10 -0.2 %, memory bandwidth -3.0 %, this repository's tests -1.5 %, sampler stopped -1.3 %, 20 % of one benchmark vCPU -4.4 %, eight CPU workers -11.7 %; the last two lie wholly outside the 2 % bound and the three before them reach beyond it." src="analysis/plot_l3_interference.png">
+  <img alt="Dot-and-whisker plot of the change against the idle reference, tg128 above pp512, mean over ten rounds with a 90 % interval and the registered bound shaded. tg128: every condition within 1 % except eight CPU workers on the benchmark's own vCPUs, 8.9 % slower; memory-bandwidth load 0.7 % slower. pp512: second idle reference 0.1 % faster, three CPU workers on vCPUs 8 to 10 0.2 % slower, memory bandwidth 3.0 % slower, this repository's tests 1.5 % slower, sampler stopped 1.3 % slower, 20 % of one benchmark vCPU 4.4 % slower, eight CPU workers 11.7 % slower. The last two intervals lie wholly outside the 2 % bound and the three before them reach beyond it." src="analysis/plot_l3_interference.png">
 </picture>
 
 L3 asked whether other work can run on three of the host's vCPUs while the
@@ -109,7 +121,7 @@ context-switch timeout (Xid 109) and were run again.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l3_repetitions_dark.png">
-  <img alt="Scatter of every pp512 repetition of phase L3 in run order, with a dashed line at 4,373 tok/s. Idle and CPU-load invocations, N, N2 and C, never fall below it. Memory-bandwidth, test-loop and sampler-stopped invocations, M, R and T0, fall below it 13 times, at 3,726 to 4,137, six of their invocations doing so in the last two rounds. Load on the benchmark's own vCPUs, W and P, falls below it often throughout." src="analysis/plot_l3_repetitions.png">
+  <img alt="Scatter of every pp512 repetition of phase L3 in run order, with a dashed line at 4,373 tok/s, 0.9 of the median idle repetition, a cut chosen after the run. Idle and CPU-load invocations, N, N2 and C, never fall below it. Memory-bandwidth, test-loop and sampler-stopped invocations, M, R and T0, fall below it 13 times, at 3,726 to 4,137 tok/s, in 10 of their 30 invocations, six of them in the last two rounds. Invocations with load on the benchmark's own vCPUs, W and P, fall below it often throughout." src="analysis/plot_l3_repetitions.png">
 </picture>
 
 ## How the measurements are made
@@ -133,11 +145,6 @@ condition that crashes or runs out of memory is reported as that outcome.
 | Host | KVM guest, 12 vCPUs of an i9-13900, 31 GiB RAM, Debian 13 |
 | llama.cpp | [`a274a3948`](https://github.com/ggml-org/llama.cpp/commit/a274a3948fa5c917d54a3f28fe8af74bca513688), CUDA 13.3, sm_86, built by [`build_llamacpp.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/build_llamacpp.sh) |
 | Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision `85a51187`, UD-IQ4_XS, sha256-checked by [`fetch_quant.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/fetch_quant.sh) |
-
-UD-IQ4_XS is two files. The first, 20.5 GB, goes on the card. The second,
-11.5 GB, is the per-layer n-gram table (`per_layer_token_embd`). llama.cpp keeps
-it in host memory, as it does every input-layer tensor, and gathers its rows on
-the CPU. The runs pass `-ot per_layer_token_embd=CPU`, which restates that.
 
 ## Figures from elsewhere this work starts from
 
