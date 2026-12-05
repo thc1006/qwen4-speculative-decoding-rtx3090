@@ -1411,8 +1411,17 @@ changed D1's count of comparisons from seven to six, fixed a source line
 range, said the prompt rule does not apply in D3, and loosened D3's failing
 rule. The loosening is withdrawn below, and the Xid 109 rule in D3 is new in
 this version, written after that crash; it makes a failure more likely to be
-reported, not less. What the design review found is listed at the end; what
-the reviews of the implementation found is listed after it.
+reported, not less. Both bfbdfa3 and fc3ca55 opened by saying they were
+registered before any Phase D data, which was false when each was committed;
+fc3ca55 also carries the first draft's author time, 21:32. Later revisions:
+972c9da at 22:57, 1219fa9 at 23:08 and 304b1dc on 2026-12-06 at 00:07, each
+from reviews of the text and harness; no GPU run took place after 22:13. At
+00:07 the smoke tests' output was deleted, because it held rates; with it went
+the record of the crashed smoke arm-run and the comparison of logged and
+returned acceptance counts that the next paragraph relies on, of which only
+the excerpts in `tests/fixtures/phase_d_logs/` remain. What the design review
+found is listed at the end; what the reviews of the implementation found is
+listed after it.
 
 **Question.** The qwen3.6 repository measured speculative decoding on
 Qwen3.6-35B-A3B on an RTX 3090 at llama.cpp 3737e4137 and found it slower than
@@ -1441,7 +1450,8 @@ For each condition the result here is one of: slower than no speculation,
 faster, or not shown either way. Where qwen3.6 showed it slower, slower here
 is the same direction and faster the opposite; where it did not, the result
 here is reported without a comparison. For requests in flight the direction is
-compared at eight only, where qwen3.6 showed its loss.
+compared for MTP depth 2 at eight in flight only, where qwen3.6 showed its
+loss.
 
 **What this build does.** At a274a3948, on qwen4exp, the n-gram types and an
 external draft model do not get the recurrent-state replay the MTP arms use
@@ -1473,17 +1483,32 @@ warm-up. The clock offsets are as in every phase, checked with
 `bench/gpu_state.sh --expect` before and after each run and after any crash,
 which stops the run if it fails. A speculative arm-run counts only if its
 server log shows speculation starting with the type it was given (the line is
-named in `analysis/d_report.py`); a baseline only if it drafted nothing. A
-baseline arm-run that crashed, did not count or did not run is run up to twice
-more after the square, any other arm once. An Xid 109 against its server is a
-host fault; any other crash is a failure of its arm. As in Phase A, an MTP
-arm-run whose acceptance collapses below 0.01 does not count and is run again,
-except in D3. No verdict is computed from a run without `RUN_COMPLETE`, with a
-manifest that differs from the registered one, with more than four prompts
-left out, or with a crashed speculative arm-run and an unreadable kernel log.
-Nothing else runs on the host, no agent included, and the session that starts
-a run makes no tool call until it ends; the driver records the host's
-processes at the start and the end.
+named in `analysis/d_report.py`) and the n-gram or drafter parameters it logs
+are the registered ones; a baseline only if it drafted nothing. An arm-run at
+N in flight counts only if its log shows N slots of 16384 tokens and its
+client had N requests in flight; an `ignore_eos` arm-run only if every request
+reached 512 tokens. A crash is a server that dies or a request that fails (an
+HTTP error, or no answer within 900 s). A baseline arm-run that crashed, did
+not count or did not run is run up to twice more after the square, any other
+arm once. A speculative arm with crashes in two or more blocks of a run, an
+Xid 109 against its server counted only where no baseline of the same run (in
+D3, at the same level) has one, is reported as failing, or, when any of those
+is an Xid 109, as crashing, cause not separable from the host; its predictions
+are not scored. Any other crash costs only its block. A baseline that fails
+this way at a level leaves every arm at that level not judged. Besides the
+clock check, the driver stops a run when a GPU or host sampler dies, when a
+runner invocation leaves neither end marker, or when half or more of the
+square's first arm-runs do not count for one reason other than a crash or a
+collapse. A stopped run gets no verdicts; what it holds is described, and it
+is run once more from the start with the same seed after its cause is fixed.
+If that run also stops, the run's rows in the table say so. As in Phase A, an
+MTP arm-run whose acceptance collapses below 0.01 does not count and is run
+again, except in D3. No verdict is computed from a run without `RUN_COMPLETE`,
+with a manifest that differs from the registered one, with more than four
+prompts left out, or with a crashed speculative arm-run and an unreadable
+kernel log. Nothing else runs on the host, no agent included, and the session
+that starts a run makes no tool call until it ends; the driver records the
+host's processes at the start and the end.
 
 **Analysis, common.** As Phase A: for each arm against no speculation (both
 baselines where there are two) in the same blocks, the mean over prompts of
@@ -1506,11 +1531,11 @@ drafter, MTP depths 7 and 8, the three n-gram types, thinking off, four and
 eight in flight) is started once and sent two requests: to see that it loads,
 its peak GPU memory, the speculation-start line, the per-slot context, the
 drafter's compatibility, and its time. It keeps nothing from which a decode
-rate could be derived. An arm that cannot load stays in the square: in D3 it
-is reported as failing, in D1 and D2 as not judged, with the load failure
-stated; the pilot changes nothing else. A first load pilot, at 22:00, kept
-per-thread CPU times from which rates could have been derived; they were not
-used, are deleted, and the pilot is run again with the fixed harness.
+rate could be derived, and the GPU and host samplers do not run during it. An
+arm that cannot load stays in the square and comes under the crash rule above;
+the pilot changes nothing else. A first load pilot, at 22:00, kept per-thread
+CPU times from which rates could have been derived; they were not used, are
+deleted, and the pilot is run again with the fixed harness.
 
 ### D1: drafting methods, one request at a time
 
@@ -1545,17 +1570,18 @@ another build on this host at stock clocks, found the step 26 % below its
 line, so it gets no prediction; its ratio and its difference from depth 7 are
 described.
 
-1. MTP depth 7 is slower than no speculation, with a point estimate between
-0.82 and 0.91. This tests the straight line's extrapolation three depths out;
-it is not a confidence interval, and `analysis/d_predictions.py` prints how it
-moves with the fit. 2. `ngram-cache` is slower than no speculation. 3.
-`ngram-map-k4v` is within +/-2 % of no speculation (two one-sided tests at 5
-%, outside the Bonferroni family). 4. The external draft model is slower than
-no speculation, with a point estimate between 0.25 and 0.60 (qwen3.6 -71 to
--75 %; #32776 reports 0.41 to 0.60 for Qwen3.5 4B and 9B targets with this
-drafter, depth 3, thinking off, 160 tokens). `ngram-mod` gets no prediction:
-on qwen3.6 it proposed 0.19 draft tokens per generated token with thinking on
-and none with thinking off, and nothing here says which this text is like.
+1. MTP depth 7 is slower than no speculation, with a point estimate that
+rounds to between 0.82 and 0.91. This tests the straight line's extrapolation
+three depths out; it is not a confidence interval, and
+`analysis/d_predictions.py` prints how it moves with the fit. 2. `ngram-cache`
+is slower than no speculation. 3. `ngram-map-k4v` is within +/-2 % of no
+speculation (two one-sided tests at 5 %, outside the Bonferroni family). 4.
+The external draft model is slower than no speculation, with a point estimate
+that rounds to between 0.25 and 0.60 (qwen3.6 -71 to -75 %; #32776 reports
+0.41 to 0.60 for Qwen3.5 4B and 9B targets with this drafter model at Q4_K_M,
+depth 3, thinking off, 160 tokens). `ngram-mod` gets no prediction: on qwen3.6
+it proposed 0.19 draft tokens per generated token with thinking on and none
+with thinking off, and nothing here says which this text is like.
 
 ### D2: thinking off, free stop and equal length
 
@@ -1569,9 +1595,9 @@ with thinking off, and qwen3.6 found that this moved its speculative gains by
 2.5 to 16.8 points, so each arm also runs with `ignore_eos` to exactly 512
 tokens. That is not the same work as a client receives: the target may not
 end, the MTP head may still propose an end and have it rejected, and the text
-after the natural stop is text no client would see. The share of each
-`ignore_eos` request generated after the same arm's free-stop length for that
-prompt is described.
+after the natural stop is text no client would see. The share of tokens
+generated after the same arm's free-stop length for each prompt is described,
+pooled over each `ignore_eos` arm's requests.
 
 Eight arms, one Williams square of eight blocks, seed 20261210: no
 speculation and MTP at depths 1, 2 and 4, each stopping freely and each with
@@ -1618,13 +1644,9 @@ interaction is wider than either of its ratios.
 
 In D3 an MTP arm-run whose acceptance collapses counts and is reported, since
 that collapse (#27572, closed without a fix) is one of the things measured; a
-crashed one is run again. An arm at a level with a crash that is not a host
-fault in two or more blocks is reported as failing at that level, and its
-predictions are not scored; otherwise the four-block rule applies. In D3 an
-Xid 109 is not taken as a host fault on its own: an MTP arm with Xid 109
-crashes in two or more blocks at a level where no baseline at that level has
-one is reported as crashing at that level, cause not separable from the host,
-and its predictions are not scored.
+crashed one is run again, and the crash rule above applies per level. An
+interaction is judged only with four blocks common to its two arms and both
+arms judged.
 
 Predictions: 7. With one in flight, MTP depths 1 and 2 are faster than no
 speculation. 8. The gain of depth 2 shrinks with eight in flight: its
@@ -1660,17 +1682,19 @@ meant as a replication, was judged against an interval that leaves out the
 spread between sessions; it is left to A2. A collapse of acceptance would have
 been rerun away in D3; it now counts there. Baselines get two retries and D1 a
 second baseline, since losing the only baseline loses a whole block. A load
-pilot was added. The drafter's hash is in the text.
-**What the reviews of the implementation changed.** Six reviews of the
-harness and of this text, before any run. The load pilot's records kept
+pilot was added. The drafter's hash is in the text. **What the reviews of the
+implementation changed.** Six reviews of the harness and of this text, and
+rechecks of the fixes, before D1, D2 or D3 ran. The load pilot's records kept
 per-thread CPU times from which rates could be derived; they no longer do. An
 Xid 109 counted as a host fault everywhere, which would have hidden the crash
-#33673 describes; in D3 it no longer does on its own. The 22:22 revision had
-loosened D3's failing rule after a crash; that is withdrawn. A request with
-reasoning text no longer voids a whole D2 arm-run. The server log's
-acceptance counts are used for MTP only. The pilot could not in fact remove an
-arm; an arm that cannot load is now kept and reported as failing. The
-quotation of #33673, the counts quoted for `ngram-map-k4v`, the thinking
-setting of qwen3.6's runs, the kernel boundary for the other matrices, the
-qwen3.8 figure's conditions, the drafter's quantisation and the spread
-qwen3.6 saw between repeats are corrected or added.
+#33673 describes; it no longer does on its own in any run, and crashes in two
+or more blocks now report an arm as failing or crashing in D1 and D2 too. The
+22:22 revision had loosened D3's failing rule after a crash; that is
+withdrawn. A request with reasoning text no longer voids a whole D2 arm-run.
+The server log's acceptance counts are used for MTP only. The pilot could not
+in fact remove an arm; an arm that cannot load is now kept and comes under the
+crash rule, which applies in every run. The quotation of #33673, the counts
+quoted for `ngram-map-k4v`, the thinking setting of qwen3.6's runs, the kernel
+boundary for the other matrices, the qwen3.8 figure's conditions, the
+drafter's quantisation and the spread qwen3.6 saw between repeats are
+corrected or added.
