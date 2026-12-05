@@ -1480,21 +1480,23 @@ host's processes at the start and at the end. Driver `bench/run_d.sh`
 **What counts.** A speculative arm-run counts only if its log shows its type
 starting: an `adding speculative implementation '<type>'` line, `speculative
 decoding context initialized`, a `statistics <type>: #calls(b,g,a)` line
-(`common/speculative.cpp:3749`), and no `failed to initialize` line. The
-n-gram or drafter parameters it logs must be the registered ones. A baseline
-counts only if it drafted nothing. An arm-run at N in flight counts only if
-its log shows N slots of 16384 tokens and its client had N requests in flight.
-An `ignore_eos` arm-run counts only if every request reached 512 tokens. As in
-Phase A, an MTP arm-run whose acceptance collapses below 0.01 does not count
-and is run again, except in D3.
+(`common/speculative.cpp:3749`), no such lines for any other type, and no
+`failed to initialize` or `speculative decoding not supported by this context`
+line. The n-gram or drafter parameters it logs must be the registered ones. A
+baseline counts only if it drafted nothing and its log has no speculative
+lines. An arm-run at N in flight counts only if its log shows N slots of 16384
+tokens and its client had N requests in flight. An `ignore_eos` arm-run counts
+only if every request reached 512 tokens. As in Phase A, an MTP arm-run whose
+acceptance collapses below 0.01 does not count and is run again, except in D3.
 
 **Crashes.** A crash is a server that does not become ready within 300 s, dies
 while serving, or fails a request, the warm-up included: an HTTP error, a
-response that cannot be read, or no answer within 900 s. A speculative type
-that does not start is not a crash: the server runs without it, the arm-run
-does not count, and an arm left with fewer than four counted blocks is not
-judged. A baseline arm-run that crashed, did not count or did not run is run
-up to twice more after the square; any other arm once. A speculative arm with
+response that cannot be read, or no answer within 900 s. A server that dies
+after its last answer is not a crash, as in Phase A. A speculative type that
+does not start is not a crash: the server runs without it, the arm-run does
+not count, and an arm left with fewer than four counted blocks is not judged.
+A baseline arm-run that crashed, did not count or did not run is run up to
+twice more after the square; any other arm once. A speculative arm with
 crashes in two or more blocks of a run is reported as failing, or, when any of
 those crashes is an Xid 109, as crashing, cause not separable from the host.
 An Xid 109 against its server counts toward this only where no baseline of the
