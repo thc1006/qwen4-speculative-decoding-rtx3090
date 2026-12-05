@@ -1072,7 +1072,7 @@ def read_d3(data, level, fail, use):
 
 
 def judged(arm, est, fail, crashing_=None) -> bool:
-    return (arm in est and est[arm]["blocks"] >= MIN_BLOCKS and len(fail.get(arm, [])) < 2
+    return (arm in est and est[arm]["blocks"] >= MIN_BLOCKS and arm not in fail
             and arm not in (crashing_ or {}))
 
 
@@ -1082,7 +1082,7 @@ def direction(e) -> str:
 
 def status(arm, est, fail, crashing_) -> str:
     """One arm's result in words: failing, crashing, not judged, or a direction."""
-    if len(fail.get(arm, [])) >= 2:
+    if arm in fail:
         return "failing"
     if arm in crashing_:
         return "crashing at that level, cause not separable from the host"
@@ -1094,12 +1094,13 @@ def status(arm, est, fail, crashing_) -> str:
 
 
 def print_verdicts(run, v, fail):
+    """`fail` holds the arms reported as failing (D3's rule, applied in main)."""
     est = v["est"]
     xid = v.get("crashing") or {}
     arms = v.get("arms") or list(est)
     print("\n## Verdicts")
     for arm in arms:
-        if len(fail.get(arm, [])) >= 2:
+        if arm in fail:
             print(f"- {arm}: failing at its level (a crash that is not a host fault in blocks "
                   f"{fail[arm]}); predictions not scored")
         elif arm in xid:

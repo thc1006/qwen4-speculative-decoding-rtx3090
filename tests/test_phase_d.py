@@ -2276,8 +2276,10 @@ class TheConditionsAreOverTheKeptPrompts(unittest.TestCase):
     def test_a_left_out_prompt_adds_no_samples(self):
         with tempfile.TemporaryDirectory() as t:
             d = build("d1", Path(t) / "d1_x")
+            # a left-out request whose decode window would span most of the telemetry
             edit(d / "sq1" / "spec-mtpe-n8__rep0.json",
-                 lambda r: r["rows"][0].update(predicted_n=20, finish_reason="stop", predicted_ms=3.0e6))
+                 lambda r: r["rows"][0].update(predicted_n=20, finish_reason="stop", t_end=3000.0,
+                                               predicted_ms=2.9e6))
             rc, out = report(d)
         m = re.search(r"\| 0 \| spec-mtpe-n8 \| first \| [^|]+ \| 40 \| (\d+) \|", out)
         self.assertIsNotNone(m, out)
@@ -2323,7 +2325,9 @@ echo "not the drafter" > "$out"
         self.assertNotIn("resumed", p_.stderr)
         self.assertFalse((t / "models" / "drafter" / f"{D.DRAFT_NAME}.part").exists())
         self.assertFalse((t / "models" / "drafter" / f"{D.DRAFT_NAME}.sha256ok").exists())
-        self.assertEqual((t / "models" / "drafter" / D.DRAFT_NAME).read_text(), "an old file of the same name")
+        old = t / "models" / "drafter" / D.DRAFT_NAME
+        self.assertTrue(old.exists())
+        self.assertEqual(old.read_text(), "an old file of the same name")
 
 
 class TheRegisteredFlagsAndParameters(unittest.TestCase):
@@ -2357,7 +2361,7 @@ class TheRegisteredFlagsAndParameters(unittest.TestCase):
                                ("spec-ext-n4", "-ngld", "gpu_layers")):
             with self.subTest(arm=arm, key=key):
                 m = re.search(rf"{re.escape(flag)} (\d+)", text)
-                self.assertEqual(D.PARAMS[arm][key], int(m.group(1)))
+                self.assertEqual(D.PARAMS[arm].get(key), int(m.group(1)))
 
     def test_params_hold_on_real_logs(self):
         m = load(**DRIVER_ENV)
