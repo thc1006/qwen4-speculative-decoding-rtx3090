@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase D: the conditions under which speculation lost on Qwen3.6-35B-A3B
+# Phase D: qwen3.6's speculation conditions, run on Qwen4
 # (PREREGISTRATION.md, Phase D).
 #   D_RUN=d1 bash bench/run_d.sh            -> results/d1_<stamp>/sq1, retry_*, retry2_*
 #   D_RUN=d2 / D_RUN=d3                     -> results/d2_<stamp>/..., results/d3_<stamp>/...
@@ -153,6 +153,12 @@ stop() {
 }
 T_START=$(date '+%Y-%m-%d %H:%M:%S')
 ARMED=0   # set once the preflight passes; before that the cleanup removes only the locks and its records
+# a load pilot's files all carry the run's start as their time: the time each
+# was written would give every arm-run's duration
+pilot_flatten() {
+  [ "$PILOT" = load ] && [ "$ARMED" = 1 ] && find "$OUT" -exec touch -h -d "$T_START" {} +
+  return 0
+}
 cleanup() {
   trap '' INT TERM
   if [ "$ARMED" = 1 ]; then
@@ -173,6 +179,7 @@ cleanup() {
     # process names only: other users' command lines stay out of the record
     timeout "$OBS_TIMEOUT" ps -eo pid,ppid,etimes,pcpu,comm > "$OUT/ps_end.txt" 2>&1
     timeout "$OBS_TIMEOUT" sudo -n nvidia-smi -i 0 -pl 420 >/dev/null 2>&1
+    pilot_flatten
   fi
   rm -rf "$PRE"
   for T in "${TAKEN[@]}"; do rm -f "$T"; done
@@ -322,7 +329,7 @@ retry_round() {
   # a reason that voids half the square, the baselines among it, stops the run
   # here; die writes it to STOPPED.txt in the run's directory
   python3 analysis/d_report.py --retries "$n" "$OUT" > "$OUT/retries_$n.txt" 2> "$OUT/retries_$n.err" \
-    || die "no retries chosen ($n): $(tr '\n' ' ' < "$OUT/retries_$n.err")"
+    || die "no retries chosen ($n): $(cat "$OUT/retries_$n.err" "$OUT/retries_$n.txt" | tr '\n' ' ')"
   while read -r -u 3 arm rep; do
     run_square "${prefix}_${arm}_rep${rep}" BENCH_ARMS="$arm" BENCH_REPEATS=1 BENCH_ORDER=cyclic
   done 3< "$OUT/retries_$n.txt"
@@ -359,4 +366,5 @@ samplers_alive "at the end"
 # the clock state again at the end; a run that ends in another state is not complete
 expect_state "$OUT/gpu_state_after.txt" "at the end"
 date -Iseconds > "$OUT/RUN_COMPLETE"
+pilot_flatten
 echo "done: $OUT"

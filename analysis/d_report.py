@@ -120,11 +120,11 @@ CONDITIONS = [
     ("`ngram-cache`", "yes", "d1", ["ngram-cache"], ["ngram-cache"]),
     ("`ngram-mod`, lookup 24, drafts 48 to 64", "yes", "d1", ["ngram-mod-n24"], ["ngram-mod-n24"]),
     ("`ngram-map-k4v`, drafts of 8", "no", "d1", ["ngram-map-k4v-m8"], []),
-    ("external draft model", "yes", "d1", ["spec-ext-n4"], ["spec-ext-n4"]),
+    ("external draft model (Qwen3.5-0.8B, Q4_K_M, BOS override)", "yes", "d1", ["spec-ext-n4"], ["spec-ext-n4"]),
     ("MTP depth 8, thinking on", "yes, once", "d1", ["spec-mtpe-n8"], ["spec-mtpe-n8"]),
     ("MTP depth 4, thinking off", "not after matching length", "d2",
      ["spec-mtpe-n4", "spec-mtpe-n4-cap"], []),
-    ("MTP depth 2 with requests in flight", "at 8 only, weakly", "d3",
+    ("MTP depth 2 with requests in flight", "at 8 only, in two of three repeats", "d3",
      ["spec-mtpe-n2", "spec-mtpe-n2-c4", "spec-mtpe-n2-c8", "spec-mtpe-n1-c8"],
      ["spec-mtpe-n2-c8"]),
 ]
@@ -1300,8 +1300,9 @@ def entry(argv: list[str]) -> int:
         raise
     except Exception as e:                                   # noqa: BLE001
         # A defect in this file, not in the run: said as such, never as a verdict.
+        # With --retries it goes to stderr: stdout is the list the driver reads.
         print(f"\nNo verdicts: the report itself failed (a defect in analysis/d_report.py): "
-              f"{type(e).__name__}: {e}")
+              f"{type(e).__name__}: {e}", file=sys.stderr if argv[:1] == ["--retries"] else sys.stdout)
         return 3
 
 

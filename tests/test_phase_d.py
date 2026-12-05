@@ -926,7 +926,7 @@ class TheReportReadsACompleteRun(unittest.TestCase):
         self.assertIn("99.375 % intervals", out)
         self.assertRegex(out, r"- 7\. .*: holds")
         self.assertRegex(out, r"- 8\. .*: holds")
-        self.assertIn("| MTP depth 2 with requests in flight | at 8 only, weakly |", out)
+        self.assertIn("| MTP depth 2 with requests in flight | at 8 only, in two of three repeats |", out)
 
 
 class TheReportRefusesWhatItCannotJudge(unittest.TestCase):
@@ -1440,7 +1440,7 @@ class EachClauseOfEachPrediction(unittest.TestCase):
     def test_requests_in_flight_are_set_beside_qwen36_at_eight_only(self):
         out = verdicts("d3", {"spec-mtpe-n2": E(0.8, -0.4, -0.1), "spec-mtpe-n2-c4": E(0.8, -0.4, -0.1),
                               "spec-mtpe-n2-c8": E(0.8, -0.4, -0.1), "spec-mtpe-n1-c8": E(1.2, 0.1, 0.3)})
-        self.assertIn("| MTP depth 2 with requests in flight | at 8 only, weakly | spec-mtpe-n2: slower; "
+        self.assertIn("| MTP depth 2 with requests in flight | at 8 only, in two of three repeats | spec-mtpe-n2: slower; "
                       "spec-mtpe-n2-c4: slower; spec-mtpe-n2-c8: slower; spec-mtpe-n1-c8: faster | yes |", out)
 
 
@@ -1950,6 +1950,7 @@ case "$1" in
   bench/retest_runner.py) exec bash "@STATE@/../fake_runner.sh" ;;
   analysis/d_report.py) echo "d_report $*" >> "@STATE@/dreport.log"
     [ -e "@STATE@/common_reason" ] && { cat "@STATE@/common_reason" >&2; exit 1; }
+    [ -e "@STATE@/reason_on_stdout" ] && { cat "@STATE@/reason_on_stdout"; exit 3; }
     cat "@STATE@/retries_$3" 2>/dev/null; exit 0 ;;
 esac
 exec /usr/bin/python3 "$@"
@@ -2003,6 +2004,8 @@ case $mode in
   hangafter) touch "@STATE@/settings_hang" "@STATE@/journal_hang" "@STATE@/smi_hang"
              echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
   hang) touch "@STATE@/runner_hanging"; exec sleep 1000 ;;
+  stamped) echo '{}' > "$BENCH_OUT/arm__rep0.json"; touch -d "2001-02-03 04:05:06" "$BENCH_OUT/arm__rep0.json"
+           echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
   readstdin) read -r line; echo "stdin: $line" >> "@STATE@/runs.log"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
 esac
 exit 0
@@ -2517,7 +2520,7 @@ class OneCrashRuleInEveryRun(unittest.TestCase):
                       "(crashes in blocks [1, 6]", out)
         self.assertIn("- 8. not scored", out)
         self.assertIn("- interaction spec-mtpe-n2-c8: not judged", out)
-        self.assertRegex(out, r"\| MTP depth 2 with requests in flight \| at 8 only, weakly \| [^|]*"
+        self.assertRegex(out, r"\| MTP depth 2 with requests in flight \| at 8 only, in two of three repeats \| [^|]*"
                               r"spec-mtpe-n2-c8: crashing, cause not separable from the host;[^|]* \| - \|")
 
     def test_an_xid_against_another_pid_does_not_count_as_one(self):
@@ -2602,6 +2605,28 @@ class OneCrashRuleInEveryRun(unittest.TestCase):
 
 class TheReportsFurtherGuards(unittest.TestCase):
     """The recheck's surviving mutants, each with a test that fails under it."""
+
+    def test_a_failing_retry_list_says_why_on_stderr(self):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(D, "retries", side_effect=KeyError("x")), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = D.entry(["--retries", "1", "nowhere"])
+        self.assertEqual(rc, 3)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("KeyError: 'x'", err.getvalue())
+
+    def test_the_conditions_table_is_the_registrations_verbatim(self):
+        text = (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8")
+        part = text.split("\n## Phase D", 1)[1].split("\n### D1", 1)[0]
+        rows = {}
+        for line in part.splitlines():
+            if line.startswith("| ") and not line.startswith("|---"):
+                c = [x.strip() for x in line.strip("|").split("|")]
+                rows[c[0]] = c[-1]
+        for cond, cell, *_ in D.CONDITIONS:
+            self.assertIn(cond, rows, "a condition the registration's table does not name")
+            self.assertEqual(cell, rows[cond], cond)
+        self.assertEqual(len(D.CONDITIONS), len(rows) - 1)
 
     def retries(self, d):
         """D.retries, a refusal turned into a test failure rather than an error."""
@@ -2850,6 +2875,14 @@ class TheDriverStopsAndLeavesItsReason(unittest.TestCase):
         self.assertFalse((out / "RUN_COMPLETE").exists())
         self.assertEqual(list((t / "home").glob(".gpu-in-use.lock")), [])
 
+    def test_a_retry_list_that_failed_on_stdout_still_gives_its_reason(self):
+        t = self.kit()
+        (t / "state" / "reason_on_stdout").write_text("No verdicts: the report itself failed: KeyError: 'x'\n")
+        p_, out, _ = self.drive(t)
+        self.assertNotEqual(p_.returncode, 0)
+        self.assertTrue((out / "STOPPED.txt").exists())
+        self.assertIn("KeyError: 'x'", (out / "STOPPED.txt").read_text())
+
     def test_the_runner_gets_a_whitelisted_environment(self):
         t = self.kit()
         p_, out, _ = self.drive(t, GLIBC_TUNABLES="glibc.malloc.arena_max=2", MALLOC_ARENA_MAX="2",
@@ -2874,6 +2907,13 @@ class TheLoadPilotRunsNoSampler(unittest.TestCase):
         self.assertFalse((out / "telemetry.csv").exists())
         self.assertFalse((out / "host.log").exists())
         self.assertTrue((out / "RUN_COMPLETE").exists())
+
+    def test_every_file_carries_the_runs_start_as_its_time(self):
+        p_, out, log, _ = TheDriverUnderStubs().drive(modes={"on": "stamped"}, D_RUN="", D_PILOT="load")
+        self.assertEqual(p_.returncode, 0, p_.stderr)
+        self.assertTrue((out / "on" / "arm__rep0.json").exists())
+        times = {os.lstat(x).st_mtime for x in [out, *out.rglob("*")]}
+        self.assertEqual(len(times), 1, sorted(times))
 
 
 if __name__ == "__main__":
