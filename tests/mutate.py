@@ -1,12 +1,18 @@
 """Each mutation puts a defect back and requires the named test to fail.
 
-    python3 tests/mutate.py
+    python3 tests/mutate.py                 all cores but two
+    MUTATE_JOBS=1 python3 tests/mutate.py   one at a time
 
 A test that still passes with its defect restored is decorative, and this exits
 non-zero. A mutation is caught only when its test fails an assertion: a test
 that errors (an exception, an import failure) has not shown that it checks the
-defect, and that is reported as a problem too. Runs in a mirror of the tracked files, never in the working tree.
-Before any mutation, every named test is run once on the unmutated mirror and
+defect, and that is reported as a problem too.
+
+Runs in mirrors of the tracked files, never in the working tree: MUTATE_JOBS
+workers, each with a mirror of its own made once, every mutation written into
+a worker's mirror, tested and restored there. The lines are printed in
+MUTATIONS order whatever finished first, so the output is the serial run's.
+Before any mutation, every named test is run once on an unmutated mirror and
 must pass: a test that fails clean would make its mutation read as caught.
 Bytecode is not written, so a cached .pyc cannot outlive a restore.
 """
@@ -1359,44 +1365,93 @@ def run(test: str, cwd: Path) -> str:
     return "failed"
 
 
+def jobs() -> int:
+    """Workers: MUTATE_JOBS, else all cores but two. Each has a mirror of its own."""
+    raw = os.environ.get("MUTATE_JOBS", "").strip()
+    if raw:
+        n = int(raw)
+        if n < 1:
+            raise SystemExit(f"MUTATE_JOBS={raw!r} must be 1 or more")
+        return n
+    return max(1, (os.cpu_count() or 1) - 2)
+
+
+def one(mutation, m: Path) -> tuple[str, int]:
+    """Put one defect into mirror `m`, run its test, restore; (the line to print, problems)."""
+    desc, rel, good, defect, test = mutation
+    p = m / rel
+    src = p.read_text(encoding="utf-8")
+    # a tuple of texts is several places changed together: one defect
+    # whose guard has two layers, each enough alone
+    goods, defects = (good, defect) if isinstance(good, tuple) else ((good,), (defect,))
+    counts = [src.count(g) for g in goods]
+    if counts != [1] * len(goods):
+        return f"ANCHOR {desc}: correct text found {counts} times in {rel}", 1
+    out = src
+    for g, d_ in zip(goods, defects):
+        out = out.replace(g, d_)
+    p.write_text(out, encoding="utf-8")
+    try:
+        got = run(test, m)
+    finally:
+        p.write_text(src, encoding="utf-8")
+    if got == "ok":
+        return f"SURVIVED {desc}", 1
+    if got == "errored":
+        return f"ERRORED  {desc}: the test raised instead of failing an assertion", 1
+    return f"caught   {desc}", 0
+
+
 def main() -> int:
+    n = jobs()
     bad = 0
     with tempfile.TemporaryDirectory(prefix="mutate-") as d:
-        m = Path(d)
-        mirror(m)
-        for test in sorted({t for *_, t in MUTATIONS}):
-            if run(test, m) != "ok":
-                print(f"CONTROL FAILED {test}: it does not pass on the unmutated tree")
-                bad += 1
-        if bad:
-            return 1
-        for desc, rel, good, defect, test in MUTATIONS:
-            p = m / rel
-            src = p.read_text(encoding="utf-8")
-            # a tuple of texts is several places changed together: one defect
-            # whose guard has two layers, each enough alone
-            goods, defects = (good, defect) if isinstance(good, tuple) else ((good,), (defect,))
-            counts = [src.count(g) for g in goods]
-            if counts != [1] * len(goods):
-                print(f"ANCHOR {desc}: correct text found {counts} times in {rel}")
-                bad += 1
-                continue
-            out = src
-            for g, d_ in zip(goods, defects):
-                out = out.replace(g, d_)
-            p.write_text(out, encoding="utf-8")
-            try:
-                got = run(test, m)
-            finally:
-                p.write_text(src, encoding="utf-8")
-            if got == "ok":
-                print(f"SURVIVED {desc}")
-                bad += 1
-            elif got == "errored":
-                print(f"ERRORED  {desc}: the test raised instead of failing an assertion")
-                bad += 1
-            else:
-                print(f"caught   {desc}")
+        mirrors = []
+        for i in range(n):
+            m = Path(d) / f"w{i}"
+            m.mkdir()
+            mirror(m)
+            mirrors.append(m)
+        controls = sorted({t for *_, t in MUTATIONS})
+        if n == 1:
+            # one worker: the order and timing of the serial version, line by line
+            for test in controls:
+                if run(test, mirrors[0]) != "ok":
+                    print(f"CONTROL FAILED {test}: it does not pass on the unmutated tree")
+                    bad += 1
+            if bad:
+                return 1
+            for mutation in MUTATIONS:
+                line, k = one(mutation, mirrors[0])
+                print(line)
+                bad += k
+        else:
+            # each worker takes a mirror from the pool for one run and gives it
+            # back; results are printed in MUTATIONS order, so the output is the
+            # serial one
+            import concurrent.futures as cf
+            import queue
+            free: queue.Queue = queue.Queue()
+            for m in mirrors:
+                free.put(m)
+
+            def with_mirror(fn, *args):
+                m = free.get()
+                try:
+                    return fn(*args, m)
+                finally:
+                    free.put(m)
+            with cf.ThreadPoolExecutor(max_workers=n) as pool:
+                ok = list(pool.map(lambda t: with_mirror(run, t), controls))
+                for test, got in zip(controls, ok):
+                    if got != "ok":
+                        print(f"CONTROL FAILED {test}: it does not pass on the unmutated tree")
+                        bad += 1
+                if bad:
+                    return 1
+                for line, k in pool.map(lambda mu: with_mirror(one, mu), MUTATIONS):
+                    print(line, flush=True)
+                    bad += k
     print(f"{len(MUTATIONS)} mutations, {bad} problems")
     return 1 if bad else 0
 
