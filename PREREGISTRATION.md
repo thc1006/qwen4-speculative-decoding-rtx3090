@@ -1148,15 +1148,15 @@ speculative arms decoded at a 2 to 4 % lower clock than its baseline.
   1.600, 1.825 and 2.006, the values the results derived, within 0.01.
   Measured directly per request, a step took 1.394 times a plain token at
   depth 1, rising 0.226 per depth. Prediction 7 fails either way.
-- **About half of the slope is drafting.** The server's own timer around the
-  draft call, which runs on the host and waits for the draft's tokens, puts
-  drafting at 0.120 of a plain token per step at depth 1 and 0.102 more per
-  depth; the rest of the 0.21 is verification, rollback, the draft head's pass
-  over the verified tokens and the remainder. The timer includes the draft's
-  GPU time, since sampling each draft token synchronises with the device; it
-  can also include the end of the draft head's pass over the verified tokens,
-  which the server submits without waiting and no timer covers. The target's
-  decode is waited for before it.
+- **About half of the slope is inside the drafting timer.** The server's own
+  timer around the draft call, which runs on the host and waits for the
+  draft's tokens, puts drafting at 0.120 of a plain token per step at depth 1
+  and 0.102 more per depth; the rest of the 0.21 is verification, rollback,
+  the draft head's pass over the verified tokens and the remainder. The timer
+  includes the draft's GPU time, since sampling each draft token synchronises
+  with the device; it can also include the end of the draft head's pass over
+  the verified tokens, which the server submits without waiting and no timer
+  of its own covers. The target's decode is waited for before it.
 - **Depth 4 gains nothing per step over depth 3.** Its steps produced 2.2750
   tokens against 2.2800; the fourth draft position was accepted in 0.021 of
   steps. Depth 4's lower ratio comes almost entirely from its higher step
