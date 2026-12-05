@@ -133,7 +133,9 @@ def main(run: Path) -> int:
     print(f"- together: {100 * (math.exp(mem_lo + core_lo) - 1):+.1f} to "
           f"{100 * (math.exp(mem_hi + core_hi) - 1):+.1f} %")
     # between two speculative arms, as qwen3.8's n3 and n7 differ: the deeper arm
-    # responds more to both clocks, and both offsets raise a clock
+    # responds more to the SM clock; the memory term uses the two arms' central
+    # values, which do not differ consistently across qwen3.8's intervals, so this
+    # is an upper end
     d_arm = (0.805 - 0.759) * core + (0.175 - 0.14) * mem
     print(f"- the deeper of two speculative arms against the shallower, with qwen3.8's mtp-n7 and "
           f"mtp-n3 elasticities: {100 * (math.exp(d_arm) - 1):+.1f} %")

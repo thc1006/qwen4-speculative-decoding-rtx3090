@@ -1033,25 +1033,26 @@ card's maximum clocks read 2,220 MHz graphics and 10,151 MHz memory, against
 
 This was known on this host before. The qwen3.8 repository found the same
 offsets on 2026-08-24 (`docs/GPU_AS_FOUND.md`), aborted a run over them, reset
-them and checked for them in every later run; the service stayed enabled, and
-the boots of 2026-09-23 and 2026-10-14 applied them again. This repository's runner compares
-only the power limit with its default as a sign of overclocking, which the
-offsets do not touch. The data showed the offsets from the start and nothing
-read them: L1's `env.txt` recorded the 2,220 and 10,151 MHz maxima; L1's and
-L2's snapshots around each invocation read the memory clock at 10,151 MHz in
-P0 and 9,901 in P2, each 400 above stock; and Phase A's snapshots recorded
-2,220 and 10,151 maxima in every arm-run, and 9,901 MHz in all 42 taken in P2
-at the end of an arm-run, under load. L3 recorded the power limit and the SM clock only; that it ran with
-the offsets follows from L2 before it and Phase A after it. The README's host
-section and every phase above described the card as at its default without
-saying so about the clocks.
+them and checked for them in every later run (the boot of 2026-08-23 had
+applied them); the service stayed enabled, and the boot of 2026-10-14 applied
+them again. This repository's runner compares only the power limit with its
+default as a sign of overclocking, which the offsets do not touch. The data
+showed the offsets from the start and nothing read them: L1's `env.txt`
+recorded the 2,220 and 10,151 MHz maxima; L1's and L2's snapshots around each
+invocation read the memory clock at 10,151 or 9,901 MHz, each 400 above
+stock's value for its performance state (which was recorded only from Phase A
+on); and Phase A's snapshots recorded the 2,220 and 10,151 maxima in every
+arm-run, and 9,901 MHz in all 42 taken in P2 at the end of an arm-run. L3
+recorded the power limit and the SM clock only; that it ran with the offsets
+follows from L2 before it and Phase A after it. The README's host section and
+every phase above described the card as at its default without saying so about
+the clocks.
 
 Every phase here ran overclocked, by about 4 % on both clocks (the +100
-graphics offset raised the maximum by 90 MHz). Nothing was
-varied by it, so what it can change is the size of the numbers, not which
-condition was measured. What it does to each result
-(`analysis/a_extra.py`, output in `analysis/a_extra_a_20261205_144004.md`, for
-the Phase A figures):
+graphics offset raised the maximum by 90 MHz). Nothing was varied by it, so
+what it can change is the size of the numbers, not which condition was
+measured. What it does to each result (`analysis/a_extra.py`, output in
+`analysis/a_extra_a_20261205_144004.md`, for the Phase A figures):
 
 - **Absolute rates** (L1's tg128 109.67, L2's 134.13 and 4,774.75, Phase A's
   127.3 without speculation) are those of this card with the offsets. At stock
@@ -1072,40 +1073,41 @@ the Phase A figures):
   n-gram table is read, other work on the host) under the same offsets. The
   GPU's time per step is the same in every condition, but its share of the
   step is not, so an offset moves a ratio by about its own size times the
-  difference in that share. In L3 the shares differ little; in L2's pp512,
-  where the ratio is 2.75, they differ more, but the margin of its
-  prediction is far larger than a few per cent. Their conclusions do not
-  depend on the offsets.
-- **Phase A** compares arms that may respond to the two clocks differently.
-  On this card, for a dense Qwen3.8-27B, the qwen3.8 repository measured
-  decode without speculation responding to the memory clock with an
-  elasticity of 0.79 to 0.81 and to the SM clock with 0.27 to 0.30, and its
-  MTP arms at depths 3 and 7 with 0.13 to 0.18 and 0.76 to 0.83, the SM figures
-  between 1,200 and 1,710 MHz (`docs/RESOURCE_RESPONSE.md`,
+  difference in that share. In L3 the shares differ little. In L2 they differ
+  more; no L2 prediction rests on pp512, and the one on tg128 holds at 1.182,
+  far beyond a few per cent. Their conclusions do not depend on the
+  offsets.
+- **Phase A** compares arms that may respond to the two clocks differently. On
+  this card, for a dense Qwen3.8-27B, the qwen3.8 repository measured decode
+  without speculation responding to the memory clock with an elasticity of
+  0.79 to 0.81 and to the SM clock with 0.27 to 0.30, and its MTP arms at
+  depths 3 and 7 with 0.13 to 0.18 and 0.76 to 0.83, the SM figures between
+  1,200 and 1,710 MHz (`docs/RESOURCE_RESPONSE.md`,
   `analysis/phase_r2_elasticity.txt`). Under load here the memory clock is
   9,901 MHz with the offset against 9,501 at stock, which is the interval
-  qwen3.8 measured, and the SM clock's median is 2,010 MHz against about 1,920,
-  above the range it measured. Transported, the memory offset would lower the
-  speculative-to-plain ratio by 2.5 to 2.8 % and the core offset raise it by
-  2.1 to 2.6 %: together between -0.7 and 0.0 %. That is an estimate from
-  another model, other depths and a lower clock range; Qwen4-35B-A3B activates
-  far fewer weights per token and gathers its n-gram rows on the CPU, so its
-  elasticities may differ. Taken as a bound of about 3 % on each depth's
-  ratio: every depth stays faster than no speculation (the lowest bound is
-  1.077). The order of the depths stays if they shift together; if each
-  shifted independently by 3 %, depths 1 and 2 (3.7 % apart) or 1 and 3
-  (4.3 %) could swap. The choice between depths 1 and 2 is within 0.31 % of
-  its threshold. In qwen3.8 the deeper arm (depth 7) responded more to both
-  clocks than the shallower (depth 3), and the same transport puts it 0.4 %
-  ahead under the offsets. If that direction holds for depths 2 and 1 here,
-  the offsets favour depth 2, and at stock clocks depth 1 would be further
-  from the threshold, its choice unchanged; only the opposite direction,
-  which has not been measured for these depths, could change it. Prediction
-  2's failure stands at depth 1 (4.5 % above its range) but at depths 2 to 4
-  (1.8 to 2.4 % above) could go either way. Prediction 7's failure stands:
-  with each depth's ratio moved 3 % either way independently, the step cost
-  at depth 1 is 1.34 to 1.42 against a floor of 1.55, and the slope 0.170 to
-  0.251 against 0.30.
+  qwen3.8 measured, and the SM clock's median is 2,010 MHz against about
+  1,920, above the range it measured. Transported, the memory offset would
+  lower the speculative-to-plain ratio by 2.5 to 2.8 % and the core offset
+  raise it by 2.1 to 2.6 %: together between -0.7 and 0.0 %. That is an
+  estimate from another model, other depths and a lower clock range;
+  Qwen4-35B-A3B activates far fewer weights per token and gathers its n-gram
+  rows on the CPU, so its elasticities may differ. Taken as a bound of about 3
+  % on each depth's ratio: every depth stays faster than no speculation (the
+  lowest bound is 1.077). The order of the depths stays if they shift
+  together; if each shifted independently by 3 %, depths 1 and 2 (3.7 % apart)
+  or 1 and 3 (4.3 %) could swap. The choice between depths 1 and 2 is within
+  0.31 % of its threshold. In qwen3.8 the deeper arm (depth 7) responded more
+  to the SM clock than the shallower (depth 3); on the memory clock the two
+  did not differ consistently. The same transport puts the deeper arm up to
+  about 0.4 % ahead under the offsets. If that direction holds for depths 2
+  and 1 here, the offsets favour depth 2, and at stock clocks depth 1 would be
+  further from the threshold, its choice unchanged; only the opposite
+  direction, which has not been measured for these depths, could change it.
+  Prediction 2's failure stands at depth 1 (4.5 % above its range) but at
+  depths 2 to 4 (1.8 to 2.4 % above) could go either way. Prediction 7's
+  failure stands: with each depth's ratio moved 3 % either way independently,
+  the step cost at depth 1 is 1.34 to 1.42 against a floor of 1.55, and the
+  slope 0.170 to 0.251 against 0.30.
 - **The Xid 109 aborts** (two in L3, one in the pilot, nine in Phase A) all
   happened with the offsets applied and the service's Xorg holding a context.
   Either could be involved; nothing here tests which.
@@ -1113,8 +1115,8 @@ the Phase A figures):
 What follows: the offsets stay for now (they are not to be changed on this
 host at present). Every later phase, A2 included, records the clock state
 (`bench/gpu_state.sh`: both offsets, fan control, maximum clocks, power limit)
-before it runs, names it in its results, and refuses to run in any other
-state (fan control automatic was read back on 2026-12-05, not recorded during
-the earlier phases), so that its results are comparable with these. Measuring the effect of
-the offsets would take a run at stock clocks, registered as its own phase when
-the host can be changed.
+before it runs, names it in its results, and refuses to run in any other state
+(fan control automatic was read back on 2026-12-05, not recorded during the
+earlier phases), so that its results are comparable with these. Measuring the
+effect of the offsets would take a run at stock clocks, registered as its own
+phase when the host can be changed.

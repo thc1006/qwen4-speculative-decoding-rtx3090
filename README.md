@@ -9,8 +9,9 @@ CPU threads.
 of +100 MHz graphics and +800 MT/s memory transfer rate (+400 MHz of memory
 clock; 2,220 and 10,151 MHz maximum, against 2,130 and 9,751 at stock),
 applied at every boot by a service, which is not to be changed at present.
-Every phase ran in that state and every number below is for it: compare results within this repository, not with cards at
-stock clocks. What the offsets can and cannot change is in the
+Every phase ran in that state and every number below is for it: compare
+results within this repository, not with cards at stock clocks. What the
+offsets can and cannot change is in the
 [erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05).
 
 **Status, 2026-12-05:** phases L1 to L3 and Phase A have run. Their results
