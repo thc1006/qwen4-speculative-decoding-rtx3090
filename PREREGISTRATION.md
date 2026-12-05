@@ -880,3 +880,99 @@ now sits inside the 512-only one. Prediction 6's acceptance is pooled over the
 kept prompts, which now include the stopped ones; in the pilot that moved
 depth 4 from 0.299 to 0.319. Nothing else changes: the depths, prompts,
 analysis, predictions and decision stand as registered.
+
+### Phase A results, 2026-12-05
+
+Run `results/a_20261205_144004`, 14:40:06 to 16:14:57, under the registration
+as revised after the pilot. Report: `analysis/a_report_a_20261205_144004.md`.
+The square's 36 arm-runs, then six retries; 33 of 36 cells counted. The
+driver wrote `RUN_COMPLETE`, no prompt was left out, and the report gives
+verdicts.
+
+Every arm-run that failed was aborted by the host: the kernel logged nine Xid
+109 lines, each against the server of an arm-run that then ended with a CUDA
+"unspecified launch failure", six in the square and three in the six retries.
+Under the registration these are host faults; no depth failed on its own. The
+three cells lost twice are depth 2 and depth 3 in block 0 and the baseline in
+block 5, so depths 2 and 3 and the noise floor rest on five blocks, the other
+depths on six.
+
+| depth | ratio to no speculation | 98.75 % interval | acceptance | implied step cost |
+|---|---|---|---|---|
+| 1 | 1.3058 | 1.2780 to 1.3341 | 0.798 | 1.38 |
+| 2 | 1.3536 | 1.2998 to 1.4096 | 0.581 | 1.60 |
+| 3 | 1.2520 | 1.1918 to 1.3152 | 0.427 | 1.82 |
+| 4 | 1.1366 | 1.0770 to 1.1994 | 0.319 | 2.00 |
+
+| prediction | result |
+|---|---|
+| 1. the two baselines within +/-1 % | holds: 0.9999, 0.9972 to 1.0025 over five blocks |
+| 2. ratios in the predicted ranges | fails at every depth: each is above its range (1.25, 1.33, 1.23 and 1.11 were the upper ends) |
+| 3. depth 1 or 2 faster than no speculation | holds: all four depths are faster |
+| 4. depth 4 below depth 2 | holds: their ratio's 95 % interval ends at 0.8516 |
+| 5. the chosen depth is 1 or 2 | holds: depth 1 |
+| 6. acceptance above 0.80 at depth 1, below 0.50 at depth 4, falling | fails: 0.798 at depth 1 |
+| 7. step cost 1.55 to 1.90 at depth 1, slope 0.30 to 0.45 | fails: 1.38, slope 0.210 |
+
+The decision registered before the run: depth 2 has the highest mean; depth 1
+runs at 0.9646 of it, with a one-sided upper bound of 0.9830, so it is not
+shown more than 2 % slower and is near; depths 3 and 4 are shown more than 2 %
+slower. The chosen depth is 1, whose lower bound against no speculation,
+1.2780, is above 1.01. Later phases that measure speculative decoding use MTP
+at depth 1, provisional until A2.
+
+What this shows and what it does not:
+
+- **MTP speeds decoding on this host by about a third at depths 1 and 2.**
+  Every depth is faster than no speculation; depth 2 by 35.4 %, depth 1 by
+  30.6 %, falling to 13.7 % at depth 4. Within the session the estimates are
+  precise: each depth's ratio per block varies by under 1 % (0.4 to 0.9 %). The intervals
+  are wider because the gain differs between prompts.
+- **The predictions were too low because verification was cheaper than
+  assumed.** The implied cost of a speculative step, (1 + depth x acceptance)
+  over the ratio, is 1.38 plain decode steps at depth 1 rising by about 0.21
+  per depth, below the 1.55 and 0.30 to 0.45 that the RTX 4090 figures
+  suggested. Acceptance was lower than assumed (0.798 against 0.89 at depth 1,
+  0.319 against 0.38 at depth 4), so the cheaper steps account for all of the
+  difference and more.
+- **The chosen depth is not the fastest one.** The rule prefers the smallest
+  depth not shown more than 2 % slower than the fastest; depth 1 gives up an
+  estimated 3.5 % against depth 2. That was registered for depth 1's smaller
+  state and is a choice, not a finding.
+- **The gain depends on the prompt.** Per category (five prompts each, not
+  judged) it is largest on math and extraction (1.395 and 1.514 at depths 1
+  and 2 for math) and smallest on humanities, roleplay and writing, where depth
+  4 is 1.000 to 1.023. Over only the 24 prompts where every request reached 512
+  tokens, the ratios are lower: 1.2729 (1.2410 to 1.3057) at depth 1 and
+  1.2938 (1.2307 to 1.3602) at depth 2; the order of the depths is the same.
+  The revision after the pilot admitted the prompts that stop early, and they
+  gain more, as the pilot's depth-4 lines had shown.
+- **Requests as a whole are faster by less.** Request wall time, which adds
+  prompt processing and HTTP, is 0.760 of no speculation's at depth 1 and
+  0.738 at depth 2; prompt processing itself takes 1.09 to 1.10 times as long
+  with MTP, which also runs its head over the prompt.
+- **The text changes.** MTP's text equals the baseline's in 10 to 16 of 160
+  to 200 requests per depth; the median first difference is at character 150
+  to 185. Responses are 1.3 to 2.7 % shorter on average, and 7 to 10 of 40
+  prompts differ in length by more than 5 %. At depth 1, prompt mt85_writing
+  repeats a 200-character span in all six blocks; no other depth's text does.
+  Text is not fully reproducible without speculation either: across blocks
+  the baseline gave a different text for 2 of 40 prompts (mt113_math in one
+  block, mt132_extraction in another), and depth 1 for one (mt133_extraction).
+- **Absolute rates are for this server and these prompts.** Without
+  speculation, requests ran at 125.3 to 129.3 tok/s, mean 127.3; this is
+  llama-server's decode over responses of up to 512 tokens, not llama-bench's
+  tg128 (134.13 in L2).
+- **The host faulted often.** Nine Xid 109 aborts in 95 minutes, against two in
+  L3's 92 minutes and one in the pilot's nine. Their cause is not known; Xorg
+  holds a context on the card. A retried arm-run ran after the square, with
+  other neighbours and baselines from earlier, as registered.
+- **Activity on the host.** The session that started the run made no tool call
+  from 14:40:08 until the run ended; it had idle compaction off. The idle
+  Claude Code session in another directory appended session metadata to its
+  transcript at 15:56:01, inside the first attempt of block 5's baseline,
+  which aborted and is not counted. The system journal holds the driver's and
+  the runner's own entries.
+- **One session.** The intervals describe prompts like these in this session.
+  A2, the same design with another seed on another day, is registered and has
+  not run.

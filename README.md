@@ -5,8 +5,8 @@ what changes that speed: MTP speculative decoding, the K/V cache type at long
 context, where the 11.5 GB n-gram ("engram") table lives, the power limit, and
 CPU threads.
 
-**Status, 2026-12-05:** phases L1 to L3 have run. Their results and limits
-are below. Speculative decoding has not been measured yet.
+**Status, 2026-12-05:** phases L1 to L3 and Phase A have run. Their results
+and limits are below. Phase A's replication on another day, A2, has not.
 
 ## How the measurements are made
 
@@ -115,6 +115,29 @@ recorded activity are listed in the caveats. Two invocations aborted with a GPU
 context-switch timeout (Xid 109) and were run again.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l3-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l3_report_l3_20261205_025955.md).
+
+### Phase A results
+
+Phase A measured MTP speculative decoding with the head embedded in the Qwen4
+GGUF, at draft depths 1 to 4, through llama-server on MT-Bench's first turns
+(40 prompts, five per category, responses up to 512 tokens, thinking on).
+Against no speculation, decode ran 1.306 times as fast at depth 1, 1.354 at
+depth 2, 1.252 at depth 3 and 1.137 at depth 4; every depth's 98.75 %
+interval lies above 1. Acceptance fell from 0.798 at depth 1 to 0.319 at
+depth 4. The gain was largest on math and extraction prompts and smallest on
+humanities, roleplay and writing. Over only the prompts whose responses ran to
+512 tokens in every request it was lower, 1.273 at depth 1 and 1.294 at depth
+2. Request wall time, which includes prompt processing, fell to 0.760 and
+0.738 of no speculation's. Speculation changed the text: at each depth fewer
+than one request in ten matched the baseline's. The rule registered before the
+run picks depth 1, the smallest depth not shown more than 2 % slower than the
+fastest, for later phases. All four predicted ranges were too low: a
+speculative step cost less on this card than the RTX 4090 figures suggested.
+The host aborted nine arm-runs with GPU context-switch timeouts (Xid 109);
+they were run again or left out as registered. This is one session; the
+replication, A2, has not run.
+[Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-a-results-2026-12-05),
+[the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/a_report_a_20261205_144004.md).
 
 ## Figures from elsewhere this work starts from
 
