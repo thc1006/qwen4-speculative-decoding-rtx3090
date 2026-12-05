@@ -1040,13 +1040,14 @@ default as a sign of overclocking, which the offsets do not touch. The data
 showed the offsets from the start and nothing read them: L1's `env.txt`
 recorded the 2,220 and 10,151 MHz maxima; L1's and L2's snapshots around each
 invocation read the memory clock at 10,151 or 9,901 MHz, each 400 above
-stock's value for its performance state (which was recorded only from Phase A
-on); and Phase A's snapshots recorded the 2,220 and 10,151 maxima in every
-arm-run, and 9,901 MHz in all 42 taken in P2 at the end of an arm-run. L3
-recorded the power limit and the SM clock only; that it ran with the offsets
-follows from L2 before it and Phase A after it. The README's host section and
-every phase above described the card as at its default without saying so about
-the clocks.
+stock's value for its performance state, apart from the first of each phase,
+taken with the card idle at 405 MHz (the snapshots record the state only from
+Phase A on, the 1 s sampler throughout); and Phase A's snapshots recorded the
+2,220 and 10,151 maxima in every arm-run, and 9,901 MHz in all 42 taken in P2
+at the end of an arm-run. L3 recorded the power limit and the SM clock only;
+that it ran with the offsets follows from L2 before it and Phase A after it.
+The README's host section and every phase above described the card as at its
+default without saying so about the clocks.
 
 Every phase here ran overclocked, by about 4 % on both clocks (the +100
 graphics offset raised the maximum by 90 MHz). Nothing was varied by it, so
@@ -1061,22 +1062,23 @@ measured. What it does to each result (`analysis/a_extra.py`, output in
   They should not be set beside figures from cards at stock clocks.
 - **L1's power-limit block** describes the card with the offsets: an offset
   moves the clock reached under each power cap. **L1's depth and K/V block**
-  compares different GPU kernels, so its conditions may respond to the
-  offsets differently, as Phase A's arms may (below). Its two verdicts on
-  retention at 131072 tokens lie 5.9 % and 13.8 % inside their bounds, more
-  than an effect of a few per cent could move; its verdict that q8_0 is below
-  depth 0 at every depth rests on 16384's 0.977, 2.3 % inside, which such an
-  effect could. In the power-limit block, the second part of P4 rests on
-  0.849 against 0.853, 0.5 % apart, which it could reverse. The other blocks
-  compare conditions within one setting.
-- **L2 and L3** compare conditions that differ on the CPU side (how the
-  n-gram table is read, other work on the host) under the same offsets. The
-  GPU's time per step is the same in every condition, but its share of the
-  step is not, so an offset moves a ratio by about its own size times the
-  difference in that share. In L3 the shares differ little. In L2 they differ
-  more; no L2 prediction rests on pp512, and the one on tg128 holds at 1.182,
-  far beyond a few per cent. Their conclusions do not depend on the
-  offsets.
+  compares different GPU kernels, so its conditions may respond to the offsets
+  differently, as Phase A's arms may (below). Its two verdicts on retention at
+  131072 tokens lie 5.9 % and 13.8 % inside their bounds, more than an effect
+  of a few per cent could move; its verdict that q8_0 is below depth 0 at
+  every depth rests on 16384's 0.977, 2.3 % inside, which such an effect
+  could. In the power-limit block, the second part of P4 rests on 0.849
+  against 0.853, 0.5 % apart, which it could reverse. The other blocks compare
+  conditions within one setting.
+- **L2 and L3** compare conditions that differ on the CPU side (how the n-gram
+  table is read, other work on the host) under the same offsets. The GPU's
+  time per step is the same in every condition, but its share of the step is
+  not, so an offset moves a ratio by about its own size times the difference
+  in that share. In L3 the shares differ little. In L2 they differ more; no L2
+  prediction rests on pp512, prediction 3, which compares conditions in tg128,
+  holds at 1.182, far beyond a few per cent, and prediction 1 compares spreads
+  within a condition, which a fixed offset barely moves. Their conclusions do
+  not depend on the offsets.
 - **Phase A** compares arms that may respond to the two clocks differently. On
   this card, for a dense Qwen3.8-27B, the qwen3.8 repository measured decode
   without speculation responding to the memory clock with an elasticity of
