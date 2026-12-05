@@ -177,9 +177,15 @@ cleanup() {
   rm -rf "$PRE"
   for T in "${TAKEN[@]}"; do rm -f "$T"; done
 }
+# a run stopped by a signal says so in its directory, as every stopped run does
+on_signal() {
+  echo "stopped by signal $1" >&2
+  [ "$ARMED" = 1 ] && printf 'stopped by signal %s\n' "$1" >> "$OUT/STOPPED.txt"
+  exit "$2"
+}
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'on_signal SIGINT 130' INT
+trap 'on_signal SIGTERM 143' TERM
 
 ver=$("$SERVER" --version 2>&1)
 case "$ver" in *"commit $PIN"*) ;; *) die "llama-server is not commit $PIN: $ver" ;; esac

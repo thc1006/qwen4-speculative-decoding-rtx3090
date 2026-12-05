@@ -916,7 +916,7 @@ class TheReportReadsACompleteRun(unittest.TestCase):
         self.assertIn("99.167 % intervals", out)
         self.assertRegex(out, r"- 5\. .*: holds")
         self.assertRegex(out, r"- 6\. .*: holds")
-        self.assertIn("Share of each ignore_eos request", out)
+        self.assertIn("Share of each ignore_eos arm's tokens, pooled", out)
         self.assertIn("- spec-mtpe-n1-cap:", out)
 
     def test_d3(self):
@@ -980,6 +980,15 @@ class TheReportRefusesWhatItCannotJudge(unittest.TestCase):
             rc, out = report(d)
         self.assertEqual(rc, 1)
         self.assertIn("kernel log could not be read", out)
+
+    def test_a_crashed_baseline_arm_run_and_no_kernel_log(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x", crash={("baseline", 2, "first")},
+                      retried={("baseline", 2, "retry")})
+            (d / "kernel.log").write_text("KERNEL LOG UNAVAILABLE\n")
+            rc, out = report(d)
+        self.assertEqual(rc, 1)
+        self.assertIn("an arm-run crashed and the kernel log could not be read", out)
 
     def test_an_unrecorded_end_state(self):
         with tempfile.TemporaryDirectory() as t:
@@ -1968,6 +1977,13 @@ esac
 ''',
     "taskset": '#!/bin/bash\n[ "$1" = -c ] && shift 2\nexec "$@"\n',
     "chrt": '#!/bin/bash\nshift 2\nexec "$@"\n',
+    # the host's own llama-servers and port 18131 are not this test's: another
+    # worktree or a reviewer's kit may hold them, and the driver would refuse
+    # every stub run
+    "ss": ('#!/bin/bash\n[ -e "@STATE@/port_busy" ] && '
+           'echo "LISTEN 0 512 127.0.0.1:18131 0.0.0.0:*"\nexit 0\n'),
+    "pgrep": ('#!/bin/bash\n[ "$*" = "-x llama-server" ] && { [ -e "@STATE@/server_running" ] && echo 1; '
+              '[ -e "@STATE@/server_running" ]; exit; }\nexec /usr/bin/pgrep "$@"\n'),
 }
 FAKE_RUNNER = '''#!/bin/bash
 b=$(basename "$BENCH_OUT")
@@ -1986,6 +2002,7 @@ case $mode in
                 sleep 1; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
   hangafter) touch "@STATE@/settings_hang" "@STATE@/journal_hang" "@STATE@/smi_hang"
              echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
+  hang) touch "@STATE@/runner_hanging"; exec sleep 1000 ;;
   readstdin) read -r line; echo "stdin: $line" >> "@STATE@/runs.log"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
 esac
 exit 0
@@ -2720,14 +2737,6 @@ class TheReportsFurtherGuards(unittest.TestCase):
                 edit(f, lambda r: r.update(cpus_allowed="8-15"))
             self.assertEqual(len(self.retries(d)), 20)
 
-    def test_a_crashed_baseline_and_an_unreadable_kernel_log_still_get_verdicts(self):
-        with tempfile.TemporaryDirectory() as t:
-            d = build("d1", Path(t) / "d1_x", crash={("baseline", 2, "first")},
-                      retried={("baseline", 2, "retry")})
-            (d / "kernel.log").write_text("KERNEL LOG UNAVAILABLE\n")
-            rc, out = report(d)
-        self.assertEqual(rc, 0, out)
-
 
 class TheDriverStopsAndLeavesItsReason(unittest.TestCase):
     """F3, F5, F6 and the bounded cleanup, under the stub kit."""
@@ -2763,6 +2772,20 @@ class TheDriverStopsAndLeavesItsReason(unittest.TestCase):
         self.assertIsNone(out)
         self.assertEqual(list((t / "home").glob(".gpu-in-use.lock")), [])
 
+    def test_a_running_llama_server_is_refused(self):
+        t = self.kit()
+        (t / "state" / "server_running").write_text("")
+        p_, out, _ = self.drive(t)
+        self.assertIn("REFUSED: a llama-server is running", p_.stderr)
+        self.assertIsNone(out)
+
+    def test_a_port_in_use_is_refused(self):
+        t = self.kit()
+        (t / "state" / "port_busy").write_text("")
+        p_, out, _ = self.drive(t)
+        self.assertIn("REFUSED: port 18131 is in use", p_.stderr)
+        self.assertIsNone(out)
+
     def test_a_split_of_another_size_is_refused(self):
         t = self.kit()
         f = next((t / "repo" / "models" / "UD-IQ4_XS").glob("*00002-of-00002.gguf"))
@@ -2791,6 +2814,41 @@ class TheDriverStopsAndLeavesItsReason(unittest.TestCase):
         self.assertFalse((out / "RUN_COMPLETE").exists())
         self.assertEqual(list((t / "home").glob(".gpu-in-use.lock")), [])
         self.assertLess(elapsed, 40)
+
+    def test_a_run_stopped_by_a_signal_says_so(self):
+        import signal as sg
+        import time
+        t = self.kit()
+        (t / "state" / "mode_sq1").write_text("hang")
+        e = {"HOME": str(t / "home"), "PATH": f"{t / 'bin'}:/usr/bin:/bin", "D_RUN": "d1"}
+        p_ = subprocess.Popen(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            t0 = time.monotonic()
+            while not (t / "state" / "runner_hanging").exists():
+                if time.monotonic() - t0 > 60 or p_.poll() is not None:
+                    self.fail("the stub runner never started")
+                time.sleep(0.2)
+            p_.send_signal(sg.SIGTERM)
+            try:
+                _, err = p_.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                self.fail("the driver did not end within 60 s of a TERM")
+        finally:
+            try:
+                os.killpg(p_.pid, sg.SIGKILL)
+            except ProcessLookupError:
+                pass
+        self.assertEqual(p_.returncode, 143)
+        out = next((t / "repo" / "results").glob("d1_*"))
+        # a TERM during spawn's wait for the pid file runs the trap under the
+        # runner's console redirect, so the line is in one or the other
+        console = (out / "sq1.console").read_text() if (out / "sq1.console").exists() else ""
+        self.assertIn("stopped by signal SIGTERM", err + console)
+        self.assertTrue((out / "STOPPED.txt").exists())
+        self.assertIn("stopped by signal SIGTERM", (out / "STOPPED.txt").read_text())
+        self.assertFalse((out / "RUN_COMPLETE").exists())
+        self.assertEqual(list((t / "home").glob(".gpu-in-use.lock")), [])
 
     def test_the_runner_gets_a_whitelisted_environment(self):
         t = self.kit()

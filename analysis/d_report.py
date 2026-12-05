@@ -253,8 +253,10 @@ def mapped_sig(res: dict):
 def armrun(res, man, run: str, lib0, mapped0=None):
     """(counted, why not, failure kind) for one arm-run record.
 
-    The failure kind is 'crash' or 'collapse', the two that count against an
-    arm, or None. In D3 a collapse counts and is reported instead. `mapped0` is
+    The failure kind is 'crash', 'collapse' or None. Only a crash counts
+    against an arm (the crash rule); a collapse is an arm-run that does not
+    count and is run again, and like a crash it is no common cause. In D3 a
+    collapse is no failure: the arm-run counts and is reported. `mapped0` is
     what the run's first arm-run mapped; a server that mapped other shared
     objects (a library swapped, or a different CUDA runtime on its path) does
     not count.
@@ -443,8 +445,10 @@ def load(run_dir: Path):
     xids = kernel_xids(run_dir)
     if xids is None:
         notes.append("kernel.log is missing or unreadable: Xid lines were not checked")
-        if any(r and r.get("crashed") and not is_baseline(str(r.get("arm"))) for r in raw.values()):
-            problems.append("a speculative arm-run crashed and the kernel log could not be read, so "
+        # any crashed arm-run, a baseline's too: a baseline's Xid 109 decides
+        # whether the other arms' Xid 109s count
+        if any(r and r.get("crashed") for r in raw.values()):
+            problems.append("an arm-run crashed and the kernel log could not be read, so "
                             "whether a crash was an Xid 109 against its server cannot be told")
     cells, attempts_of, collapsed, counted_as = {}, {}, [], {}
     for rep in range(REPEATS):
@@ -941,8 +945,9 @@ def read_d12(run, data, use, level, fail):
             if f in est and c in est:
                 print(f"- depth {d}: {math.exp(est[f]['m']):.4f} / {math.exp(est[c]['m']):.4f} = "
                       f"{math.exp(est[f]['m'] - est[c]['m']):.4f}")
-        print("\nShare of each ignore_eos request generated after the same arm's free-stop length for "
-              "that prompt, in the same block (described):")
+        print("\nShare of each ignore_eos arm's tokens, pooled over its kept prompts and counted blocks, "
+              "generated after the same arm's free-stop length for the same prompt in the same block "
+              "(described):")
         for arm in ("baseline-cap", "spec-mtpe-n1-cap", "spec-mtpe-n2-cap", "spec-mtpe-n4-cap"):
             free = arm[:-len("-cap")]
             after = total = 0
