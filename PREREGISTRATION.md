@@ -880,3 +880,245 @@ now sits inside the 512-only one. Prediction 6's acceptance is pooled over the
 kept prompts, which now include the stopped ones; in the pilot that moved
 depth 4 from 0.299 to 0.319. Nothing else changes: the depths, prompts,
 analysis, predictions and decision stand as registered.
+
+### Phase A results, 2026-12-05
+
+Run `results/a_20261205_144004`, 14:40:06 to 16:14:57, under the registration
+as revised after the pilot. Report: `analysis/a_report_a_20261205_144004.md`.
+The square's 36 arm-runs, then six retries; 33 of 36 cells counted. The
+driver wrote `RUN_COMPLETE`, no prompt was left out, and the report gives
+verdicts.
+
+Every arm-run that failed ended with a CUDA "unspecified launch failure" after
+an Xid 109 against its server, nine in all, six in the square and three in the
+six retries: host faults under the registration, so no crash counted against a
+depth. The counted retries are depths 1 and 4 in block 2 and depth 3 in block
+5. The
+three cells lost twice are depth 2 and depth 3 in block 0 and the baseline in
+block 5, so depths 2 and 3 and the noise floor rest on five blocks, the other
+depths on six, and every comparison in block 5 rests on baseline-b alone.
+
+| depth | ratio to no speculation | 98.75 % interval | acceptance | implied step cost |
+|---|---|---|---|---|
+| 1 | 1.3058 | 1.2780 to 1.3341 | 0.798 | 1.38 |
+| 2 | 1.3536 | 1.2998 to 1.4096 | 0.581 | 1.60 |
+| 3 | 1.2520 | 1.1918 to 1.3152 | 0.427 | 1.82 |
+| 4 | 1.1366 | 1.0770 to 1.1994 | 0.319 | 2.00 |
+
+| prediction | result |
+|---|---|
+| 1. the two baselines within +/-1 % | holds: 0.9999, 0.9972 to 1.0025 over five blocks |
+| 2. ratios in the predicted ranges | fails at every depth: each point estimate is above its range's upper end (1.25, 1.33, 1.23, 1.11) by 4.5, 1.8, 1.8 and 2.4 %; only depth 1's interval lies wholly above its range |
+| 3. depth 1 or 2 faster than no speculation | holds: all four depths are faster |
+| 4. depth 4 below depth 2 | holds: their ratio's 95 % interval ends at 0.8516 |
+| 5. the chosen depth is 1 or 2 | holds: depth 1 |
+| 6. acceptance above 0.80 at depth 1, below 0.50 at depth 4, falling | fails: 0.798 at depth 1; the other two parts hold |
+| 7. step cost 1.55 to 1.90 at depth 1, slope 0.30 to 0.45 | fails: 1.38, slope 0.210 |
+
+The decision registered before the run: depth 2 has the highest mean; depth 1
+runs at 0.9646 of it, with a one-sided upper bound of 0.9830, so it is not
+shown more than 2 % slower and is near; depths 3 and 4 are shown more than 2 %
+slower. The chosen depth is 1, whose lower bound against no speculation,
+1.2780, is above 1.01. Later phases that measure speculative decoding use MTP
+at depth 1, provisional until A2.
+
+The margin is narrow: depth 1's bound is 0.9830 against the 0.98 threshold
+(these figures and most of the ones below that `a_report.py` does not print
+come from `analysis/a_extra.py`; the text differences of mt113, mt132 and mt133
+and mt85's repetition in all six blocks were read from the responses with
+`a_report.py`'s loader and are not printed by either script).
+Leaving out one prompt at a time, two of the 40 removals would show depth 1
+more than 2 % slower and choose depth 2: mt81_writing (bound 0.9792) and
+mt85_writing (0.9796), the prompt on which depth 1's text repeats (below). No
+other single prompt changes the choice. Over the 24 prompts that ran to 512
+tokens, depth 1 stays near (0.9837, bound 1.0094). The registered choice
+stands; A2 tests it.
+
+What this shows and what it does not:
+
+- **MTP speeds decoding on these prompts by about a third at depths 1 and
+  2**, each arm on its own, different text. Every depth is faster than no
+  speculation; depth 2 by 35.4 %, depth 1 by 30.6 %, falling to 13.7 % at
+  depth 4. Within the session the estimates are
+  precise: each depth's ratio per block varies by under 1 % (0.4 to 0.9 %). The intervals
+  are wider because the gain differs between prompts.
+- **The ratios were above their predicted ranges while acceptance was below
+  its assumed values** (0.798 against 0.89 at depth 1, 0.319 against 0.38 at
+  depth 4). The step cost implied by the two, (1 + depth x acceptance) over the
+  ratio, is derived, not measured: 1.38 plain decode steps at depth 1, rising
+  about 0.21 per depth, below the registered 1.55 to 1.90 and 0.30 to 0.45,
+  which started from what RTX 4090 rates at an older llama.cpp imply. It
+  combines drafting, verification and state rollback, which this design does
+  not separate, and the difference from the 4090 figures cannot be put on the
+  card rather than the build, the prompts, thinking, or the clock offsets this
+  card ran with (erratum below).
+- **The chosen depth is not the fastest one.** The rule prefers the smallest
+  depth not shown more than 2 % slower than the fastest; depth 1 gives up an
+  estimated 3.5 % against depth 2. That was registered for depth 1's smaller
+  state and is a choice, not a finding.
+- **The gain depends on the prompt.** Per category (five prompts each, not
+  judged) it is largest on math and extraction (1.395 and 1.514 at depths 1
+  and 2 for math) and smallest on humanities, roleplay and writing, where depth
+  4 is 1.000 to 1.023. Over only the 24 prompts where every request reached 512
+  tokens, the ratios are lower: 1.2729 (1.2410 to 1.3057) at depth 1 and
+  1.2938 (1.2307 to 1.3602) at depth 2; the order of the depths is the same.
+  The revision after the pilot admitted the prompts that stop early, and they
+  gain more, as the pilot's depth-4 lines had shown.
+- **Per token, whole requests gain less than decode.** Request wall time per
+  generated token, which adds prompt processing and HTTP, is 0.781 of no
+  speculation's at depth 1 and 0.753 at depth 2 (1.28 and 1.33 times as fast,
+  against 1.31 and 1.35 for decode). Per request it is 0.760 and 0.738,
+  because MTP's responses are also shorter. Prompt processing takes 1.09 to
+  1.10 times as long with MTP; the server runs the MTP head over the prompt's
+  batch too (`common_speculative_process`, `tools/server/server-context.cpp`),
+  which would explain it, but that was not measured separately.
+- **The text changes, and the ratio includes what that does.** MTP's text
+  equals the baseline's in 10 to 16 of 160 to 200 requests per depth; the
+  median first difference is at character 154 to 185. Responses are 1.3 to
+  2.7 % shorter on average, and 7 to 10 of 40 prompts have a length ratio
+  outside 0.952 to 1.050. At depth 1, prompt mt85_writing repeats a
+  200-character span in all six blocks; neither the baseline's text nor any
+  other depth's does. Against no speculation it does not raise depth 1's ratio
+  (1.21, 38th of 40), but against depth 2 it is the second most favourable
+  prompt for depth 1 (1.077), which is why it bears on the choice above.
+  Text is not fully reproducible without speculation either: across blocks
+  the baseline gave a different text for 2 of 40 prompts (mt113_math in one
+  block, mt132_extraction in another), and depth 1 for one (mt133_extraction).
+- **Absolute rates are for this server, these prompts and this card's
+  clocks.** Without speculation, requests ran at 125.3 to 129.3 tok/s, mean
+  127.3; this is llama-server's decode over responses of up to 512 tokens, not
+  llama-bench's tg128 (134.13 in L2). Thinking ran at the template's effort
+  "high"; 13 prompts reached no answer within 512 tokens in any request, so for
+  them the rate is over reasoning alone.
+- **The host faulted often.** Nine Xid 109 aborts in 95 minutes, against two
+  in L3's 92 minutes and one in the pilot's nine. They came at four prompts:
+  four at mt134_extraction under four arms (depths 1, 3 and 4 and the
+  baseline), two at mt124_coding, two at mt105_reasoning and one at
+  mt131_extraction. Each arm-run sends the prompts in the same order, so the
+  prompt and the time into the arm-run are not separated. Their cause is not
+  known; the Xorg that holds a context on the card runs to apply the clock
+  offsets (erratum below). A retried arm-run ran after the square, with other
+  neighbours and baselines from earlier, as registered.
+- **Activity on the host.** The session that started the run made no tool call
+  from 14:40:08 until the run ended; it had idle compaction off. Two other
+  Claude Code processes wrote files during the run: the idle session in
+  another directory appended session metadata to its transcript at 15:56:01,
+  inside block 5's baseline first attempt, and one of the two rewrote
+  `~/.claude/remote-settings.json` at 15:47:26, inside depth 3's first attempt
+  in block 5. Both arm-runs aborted (Xid 109 at 15:56:44 and 15:48:22) and are
+  not counted; that both writes fell in aborted arm-runs is described, not
+  tested. The VS Code server's agent host, resident since October, ran its
+  update check at 16:12:52, inside depth 3's counted retry in block 5, whose
+  ratio is not an outlier (1.2545). The system journal holds only the driver's
+  and the runner's sudo entries and the nine Xid lines.
+- **One session.** The intervals describe prompts like these in this session.
+  A2, the same design with another seed on another day, is registered and has
+  not run.
+
+### Erratum: the card ran with clock offsets in every phase, 2026-12-05
+
+Found while reviewing the Phase A results. A systemd service on this host,
+`gpu-overclock.service`, enabled and running since the boot of 2026-10-14
+18:41, starts a headless Xorg (the process that holds a context on the card),
+sets the power limit to 450 W, and applies
+`GPUGraphicsClockOffsetAllPerformanceLevels` +100 (MHz, graphics) and
+`GPUMemoryTransferRateOffsetAllPerformanceLevels` +800 (MT/s, which
+nvidia-smi shows as +400 MHz of memory clock) through `nvidia-settings`
+(`/usr/local/bin/gpu-apply-offsets.sh`, `/var/log/gpu-oc-apply.log` written at
+18:41:30). Read back on 2026-12-05: both offsets in force, fan control
+automatic. The power limit was set back to 420 W for these phases
+(`HOST_CHANGES.log`); the offsets were not touched and are still applied. The
+card's maximum clocks read 2,220 MHz graphics and 10,151 MHz memory, against
+2,130 and 9,751 at stock.
+
+This was known on this host before. The qwen3.8 repository found the same
+offsets on 2026-08-24 (`docs/GPU_AS_FOUND.md`), aborted a run over them, reset
+them and checked for them in every later run (the boot of 2026-08-23 had
+applied them); the service stayed enabled, and the boot of 2026-10-14 applied
+them again. This repository's runner compares only the power limit with its
+default as a sign of overclocking, which the offsets do not touch. The data
+showed the offsets from the start and nothing read them: L1's `env.txt`
+recorded the 2,220 and 10,151 MHz maxima; L1's and L2's snapshots around each
+invocation read the memory clock at 10,151 or 9,901 MHz, each 400 above
+stock's value for its performance state, apart from the first of each phase,
+taken with the card idle at 405 MHz (the snapshots record the state only from
+Phase A on, the 1 s sampler throughout); and Phase A's snapshots recorded the
+2,220 and 10,151 maxima in every arm-run, and 9,901 MHz in all 42 taken in P2
+at the end of an arm-run. L3 recorded the power limit and the SM clock only;
+that it ran with the offsets follows from L2 before it and Phase A after it.
+The README's host section and every phase above described the card as at its
+default without saying so about the clocks.
+
+Every phase here ran overclocked, by about 4 % on both clocks (the +100
+graphics offset raised the maximum by 90 MHz). Nothing was varied by it, so
+what it can change is the size of the numbers, not which condition was
+measured. What it does to each result (`analysis/a_extra.py`, output in
+`analysis/a_extra_a_20261205_144004.md`, for the Phase A figures):
+
+- **Absolute rates** (L1's tg128 109.67, L2's 134.13 and 4,774.75, Phase A's
+  127.3 without speculation) are those of this card with the offsets. At stock
+  they would be lower by at most about the offset in the clock the workload
+  depends on, a few per cent; this repository has not measured by how much.
+  They should not be set beside figures from cards at stock clocks.
+- **L1's power-limit block** describes the card with the offsets: an offset
+  moves the clock reached under each power cap. **L1's depth and K/V block**
+  compares different GPU kernels, so its conditions may respond to the offsets
+  differently, as Phase A's arms may (below). Its two verdicts on retention at
+  131072 tokens lie 5.9 % and 13.8 % inside their bounds, more than an effect
+  of a few per cent could move; its verdict that q8_0 is below depth 0 at
+  every depth rests on 16384's 0.977, 2.3 % inside, which such an effect
+  could. In the power-limit block, the second part of P4 rests on 0.849
+  against 0.853, 0.5 % apart, which it could reverse. The other blocks compare
+  conditions within one setting.
+- **L2 and L3** compare conditions that differ on the CPU side (how the n-gram
+  table is read, other work on the host) under the same offsets. The GPU's
+  time per step is the same in every condition, but its share of the step is
+  not, so an offset moves a ratio by about its own size times the difference
+  in that share. In L3 the shares differ little. In L2 they differ more; no L2
+  prediction rests on pp512, prediction 3, which compares conditions in tg128,
+  holds at 1.182, far beyond a few per cent, and prediction 1 compares spreads
+  within a condition, which a fixed offset barely moves. Their conclusions do
+  not depend on the offsets.
+- **Phase A** compares arms that may respond to the two clocks differently. On
+  this card, for a dense Qwen3.8-27B, the qwen3.8 repository measured decode
+  without speculation responding to the memory clock with an elasticity of
+  0.79 to 0.81 and to the SM clock with 0.27 to 0.30, and its MTP arms at
+  depths 3 and 7 with 0.13 to 0.18 and 0.76 to 0.83, the SM figures between
+  1,200 and 1,710 MHz (`docs/RESOURCE_RESPONSE.md`,
+  `analysis/phase_r2_elasticity.txt`). Under load here the memory clock is
+  9,901 MHz with the offset against 9,501 at stock, which is the interval
+  qwen3.8 measured, and the SM clock's median is 2,010 MHz against about
+  1,920, above the range it measured. Transported, the memory offset would
+  lower the speculative-to-plain ratio by 2.5 to 2.8 % and the core offset
+  raise it by 2.1 to 2.6 %: together between -0.7 and 0.0 %. That is an
+  estimate from another model, other depths and a lower clock range;
+  Qwen4-35B-A3B activates far fewer weights per token and gathers its n-gram
+  rows on the CPU, so its elasticities may differ. Taken as a bound of about 3
+  % on each depth's ratio: every depth stays faster than no speculation (the
+  lowest bound is 1.077). The order of the depths stays if they shift
+  together; if each shifted independently by 3 %, depths 1 and 2 (3.7 % apart)
+  or 1 and 3 (4.3 %) could swap. The choice between depths 1 and 2 is within
+  0.31 % of its threshold. In qwen3.8 the deeper arm (depth 7) responded more
+  to the SM clock than the shallower (depth 3); on the memory clock the two
+  did not differ consistently. The same transport puts the deeper arm up to
+  about 0.4 % ahead under the offsets. If that direction holds for depths 2
+  and 1 here, the offsets favour depth 2, and at stock clocks depth 1 would be
+  further from the threshold, its choice unchanged; only the opposite
+  direction, which has not been measured for these depths, could change it.
+  Prediction 2's failure stands at depth 1 (4.5 % above its range) but at
+  depths 2 to 4 (1.8 to 2.4 % above) could go either way. Prediction 7's
+  failure stands: with each depth's ratio moved 3 % either way independently,
+  the step cost at depth 1 is 1.34 to 1.42 against a floor of 1.55, and the
+  slope 0.170 to 0.251 against 0.30.
+- **The Xid 109 aborts** (two in L3, one in the pilot, nine in Phase A) all
+  happened with the offsets applied and the service's Xorg holding a context.
+  Either could be involved; nothing here tests which.
+
+What follows: the offsets stay for now (they are not to be changed on this
+host at present). Every later phase, A2 included, records the clock state
+(`bench/gpu_state.sh`: both offsets, fan control, maximum clocks, power limit)
+before it runs, names it in its results, and refuses to run in any other state
+(fan control automatic was read back on 2026-12-05, not recorded during the
+earlier phases), so that its results are comparable with these. Measuring the
+effect of the offsets would take a run at stock clocks, registered as its own
+phase when the host can be changed.

@@ -440,8 +440,8 @@ def main(run: Path) -> int:
             if per:
                 vals.append(st.mean(per))
         if vals:
-            print(f"- {arm}: length ratio {math.exp(st.mean(vals)):.4f}; prompts where it differs "
-                  f"from no speculation's by more than 5 %: {sum(abs(v) > math.log(1.05) for v in vals)}")
+            print(f"- {arm}: length ratio {math.exp(st.mean(vals)):.4f}; prompts with a length ratio "
+                  f"outside 0.952 to 1.050: {sum(abs(v) > math.log(1.05) for v in vals)}")
     rest = [t for t in use if t in full]
     if len(rest) > 1 and len(rest) < len(use):
         print(f"\n## Sensitivity (described): only the {len(rest)} prompts where every request "
@@ -566,7 +566,7 @@ def main(run: Path) -> int:
             if hi >= NEAR_BEST:
                 near.append(a)
         chosen = min(near, key=DEPTH.get)
-        print(f"- Within 2 % of the highest mean: {sorted(near, key=DEPTH.get)}; chosen depth "
+        print(f"- Not shown more than 2 % slower than the highest mean: {sorted(near, key=DEPTH.get)}; chosen depth "
               f"{DEPTH[chosen]}")
     usable = [a for a in sorted(near, key=DEPTH.get) if est[a]["lo"] > WORTH_IT]
     pick = chosen if chosen in usable else (usable[0] if usable else None)
