@@ -574,6 +574,7 @@ def main(run: Path) -> int:
                    "usable": {DEPTH[a]: math.exp(est[a]["lo"]) for a in eligible if est[a]["lo"] > WORTH_IT},
                    # for the README's figure: ratio and 98.75 % interval, and acceptance, by depth
                    "est": {DEPTH[a]: tuple(math.exp(est[a][k]) for k in ("m", "lo", "hi")) for a in est},
+                   "blocks": {DEPTH[a]: est[a]["blocks"] for a in est},
                    "accept": {DEPTH[a]: v for a, v in accept.items()}})
     print("\n## Decision fixed in the registration")
     what = (f"depth {DEPTH[pick]} (Bonferroni lower bound {math.exp(est[pick]['lo']):.4f}, above 1.01)"

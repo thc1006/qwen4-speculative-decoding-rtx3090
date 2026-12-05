@@ -239,9 +239,7 @@ def main(run: Path) -> int:
                     print(f"| {kv} | {d} | {st.mean(x[0] for x in v):.0f} | {st.mean(x[1] for x in v):.1f} | "
                           f"{st.mean(x[2] for x in v):.0f} | {f'{st.mean(t0):.1f}' if t0 else '-'} |")
 
-    RESULT.update({"res": res, "rates": {(kv, d): {t: st.mean(rows[(k, name(d, kv))][t] for k in rounds
-                                                              if (k, name(d, kv)) in rows) for t in TESTS}
-                                         for kv in KVS for d in DEPTHS}})
+    RESULT.update({"res": res})
     why = complete(run) + short
     if why:
         print("\nNo verdicts: " + "; ".join(why) + ".")

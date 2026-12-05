@@ -318,10 +318,15 @@ def a_figure(mode: str) -> None:
     r = a_result()
     depths = sorted(r["est"])
     fig, axes = plt.subplots(2, 1, figsize=(W, 5.9), gridspec_kw={"height_ratios": [1, 1]})
-    fig.subplots_adjust(left=0.185, right=0.6, top=0.765, bottom=0.08, hspace=0.62)
+    fig.subplots_adjust(left=0.185, right=0.6, top=0.735, bottom=0.08, hspace=0.62)
+    six = [n for n in depths if r["blocks"][n] == a_report.REPEATS]
+    fewer = sorted({r["blocks"][n] for n in depths} - {a_report.REPEATS})
+    blocks = (f"six blocks, {', '.join(str(b) for b in fewer)} counted at depths "
+              f"{' and '.join(str(n) for n in depths if n not in six)}" if fewer else "six blocks")
     header(fig, c, "MTP speculative decoding by draft depth (A)",
-           "MT-Bench's first turns, 40 prompts, six blocks, the MTP head in the GGUF.\n"
-           "Grey: what was predicted or assumed before the run. Interval: 98.75 %.")
+           f"MT-Bench's first turns, 40 prompts, {blocks}. Interval: 98.75 %.\n"
+           "Grey, above: the ratio range predicted before the run. Grey, below: the\n"
+           "acceptance assumed in deriving that range, not itself a prediction.")
     lo_x, hi_x = 0.65, 1.45
     ax = axes[0]
     pt_per_unit = (fig.subplotpars.right - fig.subplotpars.left) * W * 72 / (hi_x - lo_x)
@@ -354,9 +359,12 @@ def a_figure(mode: str) -> None:
         y = -n
         assumed = a_predictions.A[n]
         got = r["accept"][n]
-        ax2.plot([assumed - a_predictions.DA, assumed + a_predictions.DA], [y, y], color=c["band"],
-                 lw=7, solid_capstyle="butt", zorder=0.5)
-        ax2.plot(got, y, "o", ms=MARKER_PT, mfc=c["blue"], mec=c["bg"], mew=0.6, zorder=3)
+        ax2.fill_between([assumed - a_predictions.DA, assumed + a_predictions.DA], y - 0.28, y + 0.28,
+                         color=c["band"], lw=0, zorder=0.5)
+        for e in (assumed - a_predictions.DA, assumed + a_predictions.DA):
+            ax2.plot([e, e], [y - 0.28, y + 0.28], color=c["mut"], lw=0.9, zorder=0.6)
+        # a tick, not a dot: at depth 4 the value lies 2.5 pt from the band, less than a dot's radius
+        ax2.plot([got, got], [y - 0.3, y + 0.3], color=c["blue"], lw=1.6, zorder=3)
         ax2.text(1.0, y, f"{got:.3f}", transform=right_of_axes(ax2, fig, 40), va="center", ha="right")
         ax2.text(1.0, y, f"{assumed - a_predictions.DA:.2f} to {assumed + a_predictions.DA:.2f}",
                  transform=right_of_axes(ax2, fig, 132), va="center", color=c["mut"])
@@ -378,10 +386,13 @@ def a_figure(mode: str) -> None:
 
 
 def a_predictions_range(n: int) -> tuple[float, float]:
-    """Phase A's predicted ratio range at depth n, from a_predictions.py's inputs."""
+    """Phase A's predicted ratio range at depth n, as registered (a_report.PREDICTED),
+    checked against a_predictions.py's inputs rounded as the registration printed them."""
     k0, k1 = a_predictions.K0, a_predictions.K1
-    return (a_predictions.ratio(n, a_predictions.A[n] - a_predictions.DA, k0[2], k1[2]),
-            a_predictions.ratio(n, a_predictions.A[n] + a_predictions.DA, k0[0], k1[0]))
+    derived = (a_predictions.ratio(n, a_predictions.A[n] - a_predictions.DA, k0[2], k1[2]),
+               a_predictions.ratio(n, a_predictions.A[n] + a_predictions.DA, k0[0], k1[0]))
+    assert tuple(round(x, 2) for x in derived) == a_report.PREDICTED[n], (n, derived)
+    return a_report.PREDICTED[n]
 
 
 # ---- B: decode and prompt processing by context depth -------------------------
@@ -401,9 +412,9 @@ def b_figure(mode: str) -> None:
     fig, axes = plt.subplots(2, 1, figsize=(W, 6.4), sharex=True)
     fig.subplots_adjust(left=0.1, right=0.83, top=0.79, bottom=0.085, hspace=0.32)
     header(fig, c, "Speed kept with context already in the cache (B)",
-           "llama-bench, against depth 0 of the same K/V cache type, mean over six rounds,\n"
-           "95 % interval: a vertical line where it is taller than the marker. The two\n"
-           "types are set 3 pt apart sideways so neither hides the other.")
+           "llama-bench, against depth 0 of the same K/V cache type (1 by definition, hollow),\n"
+           "mean over six rounds, 95 % interval: a vertical line where taller than the marker.\n"
+           "Dotted lines only join the measured depths. Each type is moved 3 pt to its side.")
     for ax, t, label in ((axes[0], "tg128", "tg128, decode"), (axes[1], "pp512", "pp512, prompt processing")):
         pt_per_unit = (ax.get_position().height * 6.4 * 72) / 1.05
         ends = {}
@@ -416,8 +427,10 @@ def b_figure(mode: str) -> None:
                 ys.append(m)
                 if (hi - lo) * pt_per_unit > MARKER_PT:
                     ax.plot([d, d], [lo, hi], color=c[col], lw=1.6, transform=off, zorder=2)
-            ax.plot(xs, ys, "-", color=c[col], lw=1.6, transform=off, zorder=1.5)
-            ax.plot(xs, ys, mk, ms=MARKER_PT, mfc=c[col], mec=c["bg"], mew=0.6, ls="none",
+            ax.plot(xs, ys, color=c[col], lw=1.0, ls=(0, (1.5, 2.5)), transform=off, zorder=1.5)
+            ax.plot(xs[1:], ys[1:], mk, ms=MARKER_PT, mfc=c[col], mec=c["bg"], mew=0.6, ls="none",
+                    transform=off, zorder=3)
+            ax.plot(xs[:1], ys[:1], mk, ms=MARKER_PT, mfc=c["bg"], mec=c[col], mew=1.2, ls="none",
                     transform=off, zorder=3)
             ends[kv] = ys[-1]
         # labels at the line ends, pushed apart to 13 pt where the ends are closer
@@ -439,7 +452,8 @@ def b_figure(mode: str) -> None:
     axes[1].xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
     axes[1].set_xlabel("tokens already in the cache")
     handles = [matplotlib.lines.Line2D([], [], color=c[col], marker=mk, ms=MARKER_PT, mec=c["bg"],
-                                       lw=1.6, label=f"K/V {kv}") for kv, col, mk, _ in B_SERIES]
+                                       lw=1.0, ls=(0, (1.5, 2.5)), label=f"K/V {kv}")
+               for kv, col, mk, _ in B_SERIES]
     axes[0].legend(handles=handles, loc="lower left", frameon=False, ncol=2)
     save(fig, "plot_b_depth", mode)
 
