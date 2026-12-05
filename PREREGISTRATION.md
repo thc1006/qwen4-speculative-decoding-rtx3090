@@ -1123,6 +1123,43 @@ earlier phases), so that its results are comparable with these. Measuring the
 effect of the offsets would take a run at stock clocks, registered as its own
 phase when the host can be changed.
 
+### Phase A, more description after the results, 2026-12-05
+
+Written after the results, from the same run, without the GPU:
+`analysis/a_more.py`, output in `analysis/a_more_a_20261205_144004.md`. It was
+prompted by the qwen3.8 repository's finding that on this card its
+speculative arms decoded at a 2 to 4 % lower clock than its baseline.
+
+- **No clock difference here.** Inside each request's decode window, every
+  arm's median SM clock was 2,010 MHz; each depth's mean clock against its
+  block's baselines differs by 0.08 % or less. The speculative arms drew
+  0.8 to 9.5 % more power, and at depth 4 the power-cap bit was set in 0.211
+  of the samples against 0.030 and 0.039 for the baselines, without a lower
+  clock. The ratios above therefore carry no clock difference between arms.
+  This says nothing about the elasticities the erratum transports.
+- **The step cost is now counted.** The server logs record each request's
+  verification steps. Tokens generated per step were 1.80, 2.17, 2.29 and
+  2.28 at depths 1 to 4, and tokens per step over the decode-rate ratio gives
+  1.380, 1.600, 1.825 and 2.006: the values the results derived, within
+  0.01. Measured directly per request, a step took 1.394 times a plain token
+  at depth 1, rising 0.226 per depth. Prediction 7 fails either way.
+- **About half of the slope is drafting.** The server's own timer around the
+  draft call, which runs on the host and waits for the draft's tokens, puts
+  drafting at 0.120 of a plain token per step at depth 1 and 0.102 more per
+  depth; the rest of the 0.21 is verification, rollback and the remainder.
+  Only the timer's placement in the source was checked, not that it covers
+  all GPU time.
+- **Depth 4 gains nothing per step over depth 3.** Its steps produced 2.2805
+  tokens against 2.2855; the fourth draft position was accepted in 0.021 of
+  steps. Depth 4's lower ratio is its cost.
+- **Position in the arm-run.** Both baselines slowed by about 0.5 % from the
+  first prompt to the last; with a fixed effect per category the slope is
+  not distinguishable from zero. Position and category cannot be separated
+  in this design, as the results say.
+- **The baselines' text.** baseline-b gave the same text in all six of its
+  blocks for every prompt; baseline gave a different text in one block each
+  for mt113_math (from character 434) and mt132_extraction (from 284).
+
 ## Phase B: decode and prompt processing by context depth and K/V cache type
 
 Registered 2026-12-05, after Phase A and before any Phase B data. A review of
