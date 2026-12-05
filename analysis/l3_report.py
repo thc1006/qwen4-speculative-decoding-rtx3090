@@ -100,6 +100,44 @@ def interval(logs):
     return m, m - h, m + h
 
 
+def ratio_table(rows):
+    """Each condition's ratio to the round's reference, as the registration reads it.
+
+    Returns the void rounds and, per (condition, test) with at least two rounds,
+    the mean ratio, its 90 % interval, the verdicts and the log ratios; a key with
+    fewer rounds maps to the count alone. analysis/plot.py draws from this too.
+    """
+    use = {}
+    for r in sorted((r for r in rows if r["valid"]), key=lambda r: r["seq"]):
+        use[(r["round"], r["cond"])] = r          # last valid attempt wins
+    rounds = sorted({r["round"] for r in rows})
+    ref, void = {}, []
+    for k in rounds:
+        have = [use[(k, c)] for c in ("N", "N2") if (k, c) in use]
+        if not have:
+            void.append(k)
+            continue
+        ref[k] = {t: math.exp(st.mean(math.log(h[t]) for h in have)) for t in TESTS}
+    out = {}
+    for c in ("N2", "C", "M", "R", "P", "W", "T0"):
+        for t in TESTS:
+            if c == "N2":   # the noise floor: N2 against N directly
+                logs = [math.log(use[(k, "N2")][t] / use[(k, "N")][t]) for k in rounds
+                        if (k, "N2") in use and (k, "N") in use]
+            else:
+                logs = [math.log(use[(k, c)][t] / ref[k][t]) for k in rounds if (k, c) in use and k in ref]
+            if len(logs) < 2:
+                out[(c, t)] = {"n": len(logs)}
+                continue
+            m, lo, hi = interval(logs)
+            b = BOUND[t]
+            out[(c, t)] = {"ratio": math.exp(m), "lo": math.exp(lo), "hi": math.exp(hi),
+                           "eq": math.exp(lo) >= 1 - b and math.exp(hi) <= 1 + b,
+                           "slower": math.exp(hi) < 1 - b, "sd": st.stdev(logs),
+                           "n": len(logs), "logs": logs}
+    return void, out
+
+
 def main(run: Path) -> int:
     rows, notes = load(run)
     print(f"# Phase L3, {run.name}: {len(rows)} invocations, {sum(r['valid'] for r in rows)} counted")
@@ -112,17 +150,7 @@ def main(run: Path) -> int:
         print(f"| {r['seq']} | {r['round']} | {r['cond']} | {r['attempt']} | {'yes' if r['valid'] else 'no'} | "
               f"{r['busy']} | {r['steal']} | {r['psi_cpu_some_ms']:.0f} | {r.get('pp512', float('nan')):.2f} | "
               f"{r.get('tg128', float('nan')):.2f} |")
-    use = {}
-    for r in sorted((r for r in rows if r["valid"]), key=lambda r: r["seq"]):
-        use[(r["round"], r["cond"])] = r          # last valid attempt wins
-    rounds = sorted({r["round"] for r in rows})
-    ref, void = {}, []
-    for k in rounds:
-        have = [use[(k, c)] for c in ("N", "N2") if (k, c) in use]
-        if not have:
-            void.append(k)
-            continue
-        ref[k] = {t: math.exp(st.mean(math.log(h[t]) for h in have)) for t in TESTS}
+    void, table = ratio_table(rows)
     if void:
         print(f"\nVoid rounds (neither N nor N2 counted): {void}")
     res = {}
@@ -131,22 +159,13 @@ def main(run: Path) -> int:
     print("|---|---|---|---|---|---|---|---|---|")
     for c in ("N2", "C", "M", "R", "P", "W", "T0"):
         for t in TESTS:
-            if c == "N2":   # the noise floor: N2 against N directly
-                logs = [math.log(use[(k, "N2")][t] / use[(k, "N")][t]) for k in rounds
-                        if (k, "N2") in use and (k, "N") in use]
-            else:
-                logs = [math.log(use[(k, c)][t] / ref[k][t]) for k in rounds if (k, c) in use and k in ref]
-            if len(logs) < 2:
-                print(f"| {c} | {t} | {len(logs)} | too few |")
+            x = table[(c, t)]
+            if "ratio" not in x:
+                print(f"| {c} | {t} | {x['n']} | too few |")
                 continue
-            m, lo, hi = interval(logs)
-            b = BOUND[t]
-            eq = math.exp(lo) >= 1 - b and math.exp(hi) <= 1 + b
-            slower = math.exp(hi) < 1 - b
-            res[(c, t)] = {"eq": eq, "slower": slower, "lo": math.exp(lo), "hi": math.exp(hi),
-                           "sd": st.stdev(logs), "n": len(logs)}
-            print(f"| {c} | {t} | {len(logs)} | {math.exp(m):.4f} | {math.exp(lo):.4f} to {math.exp(hi):.4f} | "
-                  f"+/-{b:.0%} | {'yes' if eq else 'no'} | {'yes' if slower else 'no'} | {st.stdev(logs):.4f} |")
+            res[(c, t)] = x
+            print(f"| {c} | {t} | {x['n']} | {x['ratio']:.4f} | {x['lo']:.4f} to {x['hi']:.4f} | "
+                  f"+/-{BOUND[t]:.0%} | {'yes' if x['eq'] else 'no'} | {'yes' if x['slower'] else 'no'} | {x['sd']:.4f} |")
     if incomplete:
         print("\nNo verdicts: " + "; ".join(incomplete) + ".")
         return 1
