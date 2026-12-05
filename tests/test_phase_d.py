@@ -2491,7 +2491,7 @@ class OneCrashRuleInEveryRun(unittest.TestCase):
         rc, out = self.run_d3(crash, retried)
         self.assertEqual(rc, 0, out)
         for arm in ("spec-mtpe-n2-c8", "spec-mtpe-n1-c8"):
-            self.assertIn(f"- {arm}: not judged: baseline-c8 failing at its level", out)
+            self.assertIn(f"- {arm}: not judged: compared with baseline-c8, failing at its level", out)
         self.assertIn("- interaction spec-mtpe-n2-c8: not judged", out)
         self.assertIn("- 8. not scored", out)
         self.assertRegex(out, r"- spec-mtpe-n2-c4: (faster|slower|not shown)")
@@ -2502,8 +2502,30 @@ class OneCrashRuleInEveryRun(unittest.TestCase):
         retried = {("baseline", r, a) for r in (2, 5) for a in ("retry", "retry2")}
         with tempfile.TemporaryDirectory() as t:
             rc, out = report(build("d1", Path(t) / "d1_x", crash=crash, retried=retried))
-        self.assertIn("- spec-ext-n4: not judged: baseline failing in this run", out)
+        self.assertIn("- spec-ext-n4: not judged: compared with baseline, failing in this run", out)
         self.assertIn("- 4. not scored", out)
+
+    def test_in_d1_either_baseline_failing_blocks_every_arm(self):
+        # an arm's estimate uses both baselines, so either one failing blocks it
+        crash = {("baseline-b", r, a) for r in (2, 5) for a in ("first", "retry", "retry2")}
+        retried = {("baseline-b", r, a) for r in (2, 5) for a in ("retry", "retry2")}
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = report(build("d1", Path(t) / "d1_x", crash=crash, retried=retried))
+        self.assertEqual(rc, 0, out)
+        for arm in D.RUNS["d1"]["arms"]:
+            if not D.is_baseline(arm):
+                self.assertIn(f"- {arm}: not judged: compared with baseline-b, failing in this run", out)
+
+    def test_in_d2_a_failing_baseline_blocks_only_its_stopping_mode(self):
+        crash = {("baseline-cap", r, a) for r in (2, 5) for a in ("first", "retry", "retry2")}
+        retried = {("baseline-cap", r, a) for r in (2, 5) for a in ("retry", "retry2")}
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = report(build("d2", Path(t) / "d2_x", crash=crash, retried=retried))
+        self.assertEqual(rc, 0, out)
+        for d_ in (1, 2, 4):
+            self.assertIn(f"- spec-mtpe-n{d_}-cap: not judged: compared with baseline-cap, failing in this run", out)
+            self.assertRegex(out, rf"- spec-mtpe-n{d_}: (faster|slower|not shown)")
+        self.assertIn("- 5. not scored", out)
 
     def test_an_interaction_is_not_judged_when_an_arm_is_crashing(self):
         out = verdicts("d3", {"spec-mtpe-n2": E(1.3, 0.1, 0.4), "spec-mtpe-n2-c8": E(1.0, -0.1, 0.1)},

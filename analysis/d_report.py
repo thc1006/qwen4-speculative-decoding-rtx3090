@@ -558,8 +558,10 @@ def crash_verdicts(data: dict, run: str):
 
     failing and crashing: {speculative arm: blocks} with two or more counted
     blocks, crashing when any counted crash was an Xid 109. blocked: {arm:
-    failing baselines} for every speculative arm at the level of a baseline that
-    reached two counted blocks (in D1 and D2 the run is one level).
+    failing baselines} for every speculative arm compared with a baseline that
+    reached two counted blocks: in D1 both baselines, so either failing blocks
+    the arm, whose estimate uses both; in D2 the one of its stopping mode; in D3
+    the one at its level (`reference`).
     """
     rule = crash_rule(data, run)
     over = {a: r for a, r in rule.items() if len(r["blocks"]) >= 2}
@@ -570,7 +572,7 @@ def crash_verdicts(data: dict, run: str):
     for arm in data["arms"]:
         if is_baseline(arm):
             continue
-        hit = [b for b in base_fail if b in xid_baselines(run, arm)]
+        hit = [b for b in base_fail if b in reference(run, arm)]
         if hit:
             blocked[arm] = hit
     return fail, crash, blocked, rule
@@ -1144,7 +1146,7 @@ def print_verdicts(run, v, fail):
                   f"{xid[arm]}, an Xid 109 against its server among them and none against a "
                   f"baseline's); predictions not scored")
         elif arm in blocked:
-            print(f"- {arm}: not judged: {', '.join(blocked[arm])} failing {where}")
+            print(f"- {arm}: not judged: compared with {', '.join(blocked[arm])}, failing {where}")
         elif arm not in est:
             print(f"- {arm}: fewer than two counted blocks; not judged")
         elif est[arm]["blocks"] < MIN_BLOCKS:
