@@ -5,11 +5,11 @@ what changes that speed: MTP speculative decoding, the K/V cache type at long
 context, where the 11.5 GB n-gram ("engram") table lives, the power limit, and
 CPU threads.
 
-The quantisation used here, UD-IQ4_XS, is two files. The first, 20.5 GB, goes on
-the card. The second,
-11.5 GB, is the per-layer n-gram table (`per_layer_token_embd`). llama.cpp keeps
-it in host memory, as it does every input-layer tensor, and gathers its rows on
-the CPU. The runs pass `-ot per_layer_token_embd=CPU`, which restates that.
+The quantisation used here, UD-IQ4_XS, is two files. The first, 20.5 GB, goes
+on the card. The second, 11.5 GB, is the per-layer n-gram table
+(`per_layer_token_embd`). llama.cpp keeps it in host memory, as it does every
+input-layer tensor, and gathers its rows on the CPU. The runs pass `-ot
+per_layer_token_embd=CPU`, which restates that.
 
 **Status, 2026-12-05:** phases L1 to L3 have run. Their results and limits
 are below. Speculative decoding has not been measured yet.
