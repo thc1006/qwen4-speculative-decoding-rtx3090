@@ -128,8 +128,8 @@ depth 4. The gain was largest on math and extraction prompts and smallest on
 humanities, roleplay and writing. Over only the prompts whose responses ran to
 512 tokens in every request it was lower, 1.273 at depth 1 and 1.294 at depth
 2. Request wall time, which includes prompt processing, fell to 0.760 and
-0.738 of no speculation's. Speculation changed the text: at each depth fewer
-than one request in ten matched the baseline's. The rule registered before the
+0.738 of no speculation's. Speculation changed the text: at each depth at most
+one request in ten matched the baseline's. The rule registered before the
 run picks depth 1, the smallest depth not shown more than 2 % slower than the
 fastest, for later phases. All four predicted ranges were too low: a
 speculative step cost less on this card than the RTX 4090 figures suggested.
