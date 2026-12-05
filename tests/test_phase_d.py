@@ -1914,7 +1914,7 @@ class TheStartCheckIsExact(unittest.TestCase):
 STUB = {
     "python3": '''#!/bin/bash
 case "$1" in
-  -m) [ -e "@STATE@/tests_fail" ] && exit 1; exit 0 ;;
+  -m) env | sort > "@STATE@/env_preflight"; [ -e "@STATE@/tests_fail" ] && exit 1; exit 0 ;;
   -c) exec /usr/bin/python3 "$@" ;;
   bench/retest_runner.py) exec bash "@STATE@/../fake_runner.sh" ;;
   analysis/d_report.py) echo "d_report $*" >> "@STATE@/dreport.log"
@@ -2119,8 +2119,11 @@ class TheDriverUnderStubs(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         env = (t / "state" / "env_sq1").read_text()
         self.assertIn("BENCH_MAX_TOKENS=512", env)
+        # the driver's own children too: the preflight's tests, the argv check
+        pre = (t / "state" / "env_preflight").read_text()
         for k in ("LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "NVIDIA_TF32_OVERRIDE", "CUBLAS_", "GGML_CUDA_X"):
             self.assertNotIn(k, env)
+            self.assertNotIn(k, pre)
 
     def test_the_load_pilot(self):
         p, out, log, t = self.drive(D_RUN="", D_PILOT="load")
@@ -2159,7 +2162,9 @@ class TheDriverUnderStubs(unittest.TestCase):
         for i in range(0, 30):
             (t / "repo" / "results" / f"d1_{(now + dt_.timedelta(seconds=i)):%Y%m%d_%H%M%S}").mkdir(
                 parents=True, exist_ok=True)
-        self.refused(t, "exists")
+        p_ = self.refused(t, "exists")
+        # the early refusal, before any lock, not mkdir's own complaint later
+        self.assertRegex(p_.stderr, r"REFUSED: \S+/results/d1_\d{8}_\d{6} exists\n")
 
     def test_model_files_reached_through_links_are_measured_at_their_targets(self):
         t = self.kit(Path(scratch()))
