@@ -1539,7 +1539,7 @@ positions should add almost nothing. If the cost stays linear, depth 7 gives a
 ratio of 0.82 to 0.91 over tokens per step of 2.20 to 2.36 and a cost 0.05
 either side of the line (`analysis/d_predictions.py`). Depth 8 crosses the
 kernel boundary, where the qwen3.8 repository, for the dense Qwen3.8-27B at
-another build with this card at stock clocks, found the step 26 % below its
+another build on this host at stock clocks, found the step 26 % below its
 line, so it gets no prediction; its ratio and its difference from depth 7 are
 described.
 
