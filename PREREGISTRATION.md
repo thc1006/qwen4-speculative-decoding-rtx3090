@@ -1493,22 +1493,24 @@ faster or slower when the interval excludes 1. An arm with fewer than four
 counted blocks is not judged and its predictions are not scored. A prompt is
 left out if any counted request for it generated fewer than 32 tokens or ended
 other than by length or stop. Described for every arm: drafted and accepted
-tokens, verification steps and acceptance by position (from the server log for
-MTP; from the responses for the n-gram and draft-model arms, whose logged
-counts do not match the responses' when the server checkpoints), step cost
-(tokens per step over the ratio), length against the baseline, clocks, power
-and the power-cap bit inside decode windows (`analysis/a_more.py`'s method),
-the preceding arm's temperature, and every Xid line.
+tokens, verification steps and acceptance by position from the server log for
+MTP; for the n-gram and draft-model arms, whose logged counts do not match the
+responses' when the server checkpoints, drafted and accepted totals from the
+responses, with no breakdown by position, step cost (tokens per step over the
+ratio), length against the baseline, clocks, power and the power-cap bit
+inside decode windows (`analysis/a_more.py`'s method), the preceding arm's
+temperature, and every Xid line.
 
 **Load pilot.** Before the runs, each new server configuration (the external
-drafter, MTP depths 7 and 8, thinking off, four and eight in flight) is
-started once and sent two requests: to see that it loads, its peak GPU memory,
-the speculation-start line, the per-slot context, the drafter's compatibility,
-and its time. It keeps nothing from which a decode rate could be derived. An
-arm that cannot load stays in the square and is reported as failing; the pilot
-changes nothing else. A first load pilot, at 22:00, kept per-thread CPU times
-from which rates could have been derived; they were not used, are deleted, and
-the pilot is run again with the fixed harness.
+drafter, MTP depths 7 and 8, the three n-gram types, thinking off, four and
+eight in flight) is started once and sent two requests: to see that it loads,
+its peak GPU memory, the speculation-start line, the per-slot context, the
+drafter's compatibility, and its time. It keeps nothing from which a decode
+rate could be derived. An arm that cannot load stays in the square: in D3 it
+is reported as failing, in D1 and D2 as not judged, with the load failure
+stated; the pilot changes nothing else. A first load pilot, at 22:00, kept
+per-thread CPU times from which rates could have been derived; they were not
+used, are deleted, and the pilot is run again with the fixed harness.
 
 ### D1: drafting methods, one request at a time
 
@@ -1608,11 +1610,11 @@ level; the mean over blocks with a t-interval; the interaction, the ratio at N
 in flight over the ratio at one, the same way. Five ratios and three
 interactions: 99.375 % intervals. These intervals are over blocks only, so
 they hold for these 40 prompts, and the rule that leaves prompts out does not
-apply; prompts that would have been left out are listed. With eight blocks and
-a per-block spread of 2 %, the half-width is about 2.7 %; qwen3.6's three
-repeats per level spread more (log SD 3.8 % at four, 8.2 % at eight), which
-would give 5.2 and 11.2 %, and an interaction is wider than either of its
-ratios.
+apply: prompts that would have been left out are listed, and their number does
+not affect the verdicts. With eight blocks and a per-block spread of 2 %, the
+half-width is about 2.7 %; qwen3.6's three repeats per level spread more (log
+SD 3.8 % at four, 8.2 % at eight), which would give 5.2 and 11.2 %, and an
+interaction is wider than either of its ratios.
 
 In D3 an MTP arm-run whose acceptance collapses counts and is reported, since
 that collapse (#27572, closed without a fix) is one of the things measured; a
