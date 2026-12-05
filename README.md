@@ -18,8 +18,8 @@ are below. Speculative decoding has not been measured yet.
 
 | phase | question | on this host |
 |---|---|---|
-| [L1](#l1-baseline-no-speculation) | How fast is plain decoding, and what moves it? | tg128 109.67 tok/s with the table prefetched at load (`--lazy-mode off`, not llama.cpp's default), but six identical invocations differed by 8.2 % in tg128 and 66.0 % in pp512. CPU threads moved pp512 (648 tok/s at one, 1,914 at eight), not tg128. |
-| [L2](#l2-where-the-n-gram-table-is-read-from) | Does it matter how the 11.5 GB n-gram table is read? | Copied into process memory: means of tg128 134.13 tok/s and pp512 4,774.75, with tg128 within 0.4 % across six runs. Through the file mapping, two placements: means of 113.49 and 118.19, and 1,733.60 and 2,025.73, with pp512 varying by 29.7 and 26.5 % from run to run. |
+| [L1](#l1-baseline-no-speculation) | How fast is plain decoding, and what moves it? | tg128 averaged 109.67 tok/s over six identical invocations with the table prefetched at load (`--lazy-mode off`, not llama.cpp's default); the fastest was 8.2 % above the slowest in tg128 and 66.0 % in pp512. CPU threads moved pp512 (648 tok/s at one, 1,914 at eight), not tg128. |
+| [L2](#l2-where-the-n-gram-table-is-read-from) | Does it matter how the 11.5 GB n-gram table is read? | Copied into process memory: means of tg128 134.13 tok/s and pp512 4,774.75, with tg128 within 0.4 % across six runs. Through the file mapping: prefetched at load, means of 113.49 and 1,733.60, with pp512 varying by 29.7 % from run to run; rows read on demand, llama.cpp's default here, 118.19 and 2,025.73, varying by 26.5 %. |
 | [L3](#l3-can-other-work-share-the-host) | Can other work run on vCPUs 8-10 while the benchmark runs on 0-7? | tg128 stayed within 1 % under every load there. pp512 stayed within 2 % under CPU load, but was not shown to under memory-bandwidth load or a loop of this repository's tests. Later phases run no other work during measurements and keep the 1 s GPU sampler. |
 
 ## Phases
@@ -64,7 +64,7 @@ Verdicts, numbers and caveats:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l2_placement_dark.png">
-  <img alt="Two dot plots, tg128 above pp512, six llama-bench invocations per way of reading the n-gram table, with a bar at each mean. Copied into process memory: means 134.1 and 4,775 tok/s, the six points close together. Mapped with rows read on demand, llama.cpp's default here: 118.2 and 2,026. Mapped and prefetched at load: 113.5 and 1,734. Both mapped placements spread widely in pp512. Hollow markers are invocations 8 to 10, which span the timestamped other work during the phase." src="analysis/plot_l2_placement.png">
+  <img alt="Two dot plots, tg128 above pp512, six llama-bench invocations per way of reading the n-gram table, with a bar at each mean. Copied into process memory: means 134.1 and 4,775 tok/s, the six points close together. Mapped with rows read on demand, llama.cpp's default here: 118.2 and 2,026. Mapped and prefetched at load: 113.5 and 1,734. Both mapped placements spread widely in pp512. Hollow markers are invocations 8 to 10, which span the timestamped other work; other work also ran earlier in the phase." src="analysis/plot_l2_placement.png">
 </picture>
 
 L2 compared three ways of reading the table, six times each in balanced
@@ -73,7 +73,7 @@ memory (`--load-mode none`) ran tg128 at 134.13 tok/s and pp512 at 4,774.75,
 with the six tg128 values within 0.4 % of each other. Through the file mapping
 with llama.cpp's default lazy reads it ran 118.19 and 2,025.73, and with the
 whole table prefetched at load 113.49 and 1,733.60. In pp512 both mapped
-conditions varied from run to run, by 29.7 % and 26.5 %, and the copy by
+conditions varied from run to run, by 26.5 % and 29.7 % in that order, and the copy by
 3.0 %. Other work ran on the host during part of the phase, against its
 registration; the report shows how the figures change without the three
 invocations that span the timestamped activity (the copy stays fastest and
