@@ -1080,7 +1080,7 @@ measured. What it does to each result (`analysis/a_extra.py`, output in
   within a condition, which a fixed offset barely moves. Their conclusions do
   not depend on the offsets.
 - **Phase A** compares arms that may respond to the two clocks differently. On
-  this card, for a dense Qwen3.8-27B, the qwen3.8 repository measured decode
+  this host, for a dense Qwen3.8-27B, the qwen3.8 repository measured decode
   without speculation responding to the memory clock with an elasticity of
   0.79 to 0.81 and to the SM clock with 0.27 to 0.30, and its MTP arms at
   depths 3 and 7 with 0.13 to 0.18 and 0.76 to 0.83, the SM figures between
@@ -1127,8 +1127,8 @@ phase when the host can be changed.
 
 Written after the results, from the same run, without the GPU:
 `analysis/a_more.py`, output in `analysis/a_more_a_20261205_144004.md`. It was
-prompted by the qwen3.8 repository's finding that on this card its
-speculative arms decoded at a 2 to 4 % lower clock than its baseline.
+prompted by the qwen3.8 repository's finding that on this host its speculative
+arms decoded at a 2 to 4 % lower clock than its baseline.
 
 - **The SM clock hardly differs between arms.** Inside each request's decode
   window, every arm's median SM clock was 2,010 MHz; each depth's mean clock
