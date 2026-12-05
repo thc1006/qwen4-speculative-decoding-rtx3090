@@ -1896,11 +1896,15 @@ def load_pilot_row(r: dict) -> dict:
 
 # where a server log stops being startup: the first request's sampler
 FIRST_REQUEST = re.compile(r"launch_slot_|init_sampler")
-# lines that time a request or a draft, removed from a pilot's log
-TIMING_LINE = re.compile(r"print_timing|statistics\s+\S+: #calls|eval time|tokens per second"
-                         r"|draft acceptance|acc per pos")
+# lines that time a request, removed from a pilot's log
+TIMING_LINE = re.compile(r"print_timing|eval time|tokens per second|draft acceptance|acc per pos")
 # the elapsed-time stamp the server's log puts before every line
 LINE_STAMP = re.compile(r"^\d+(?:\.\d+)+ ")
+# timing fields inside lines that are kept: the statistics line's draft timer,
+# wherever it appears, and after the first request any figure in milliseconds or
+# microseconds (`init sampler, took 0.01 ms`); before it they time only the load
+STATS_TIMER = re.compile(r", dur\(b,g,a\) = [^\n]*? ms\b")
+TIMING_FIELD = re.compile(r" \d+(?:\.\d+)? ?(?:ms|us)\b")
 
 
 def scrub_pilot_log(path: Path) -> int:
@@ -1908,15 +1912,19 @@ def scrub_pilot_log(path: Path) -> int:
 
     Nothing is cut: the startup part, up to the first request, stays as it is,
     and so does every later line, errors, warnings, a crash's backtrace and the
-    speculation lines, except two things. Lines that time a request or a draft
-    (TIMING_LINE) are removed, and the later lines lose their elapsed-time
-    stamp, which between a request's first and last line would time it. Returns
-    the number of lines removed.
+    speculation lines, the `statistics <type>:` lines among them, except three
+    things. Lines that time a request (TIMING_LINE) are removed; the later
+    lines lose their elapsed-time stamp, which between a request's first and
+    last line would time it; and timing fields inside them are removed: the
+    statistics line's draft timer everywhere (STATS_TIMER), other figures in
+    milliseconds after the first request (TIMING_FIELD). Returns the number of
+    lines removed.
     """
     lines = path.read_text(errors="replace").splitlines(keepends=True)
     first = next((i for i, x in enumerate(lines) if FIRST_REQUEST.search(x)), len(lines))
-    kept = lines[:first]
-    later = [LINE_STAMP.sub("", x) for x in lines[first:] if not TIMING_LINE.search(x)]
+    kept = [STATS_TIMER.sub("", x) for x in lines[:first]]
+    later = [TIMING_FIELD.sub(" (time removed)", STATS_TIMER.sub("", LINE_STAMP.sub("", x)))
+             for x in lines[first:] if not TIMING_LINE.search(x)]
     path.write_text("".join(kept + later)
                     + "[scrubbed by the load pilot: request timings and line stamps removed]\n")
     return len(lines) - len(kept) - len(later)

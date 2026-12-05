@@ -477,22 +477,29 @@ def load(run_dir: Path):
 
 def common_reason(data: dict):
     """(reason, count) when one reason not to count, other than a crash or a
-    collapse, holds for half the square's arm-runs or more, else None.
+    collapse, holds for half the square's first arm-runs or more, baselines
+    among them, else None.
 
-    Such a reason belongs to the run (an argv the driver builds wrongly, a
-    library swapped) rather than to its arm-runs, and a retry would only repeat
-    it; bench/run_d.sh stops instead.
+    Baselines among them means every baseline arm of the run has a first
+    arm-run with that reason. A reason the baselines do not share belongs to
+    the arms that have it (D1's speculative types not starting, D2's ignore_eos
+    arms short of 512 tokens) and is retried cell by cell. One the baselines
+    share (an argv the driver builds wrongly, a library swapped) belongs to the
+    run, and a retry would only repeat it; bench/run_d.sh stops and writes it to
+    the run's directory.
     """
-    why = {}
+    why: dict = {}
     for (rep, arm), att in data["attempts"].items():
         first = next((a for a in att if a["attempt"] == "first"), None)
         if first and not first["ok"] and first["kind"] is None and first["why"] != "no file":
             k = re.sub(r"\d+|'[^']*'|\{[^}]*\}|\[[^\]]*\]", "#", first["why"])
-            why[k] = why.get(k, 0) + 1
-    if not why:
-        return None
-    k, n = max(why.items(), key=lambda kv: kv[1])
-    return (k, n) if n * 2 >= REPEATS * len(data["arms"]) else None
+            why.setdefault(k, []).append(arm)
+    total = REPEATS * len(data["arms"])
+    bases = [a for a in data["arms"] if is_baseline(a)]
+    for k, arms in sorted(why.items(), key=lambda kv: -len(kv[1])):
+        if len(arms) * 2 >= total and all(b in arms for b in bases):
+            return k, len(arms)
+    return None
 
 
 def retries(run_dir: Path, n: int) -> list[tuple[str, int]]:
@@ -502,9 +509,9 @@ def retries(run_dir: Path, n: int) -> list[tuple[str, int]]:
         raise SystemExit(f"cannot read {run_dir}")
     common = common_reason(data)
     if common:
-        raise SystemExit(f"{common[1]} of the square's {REPEATS * len(data['arms'])} arm-runs do not "
-                         f"count for one reason, '{common[0]}': it is the run's, and retries would "
-                         f"repeat it")
+        raise SystemExit(f"{common[1]} of the square's {REPEATS * len(data['arms'])} first arm-runs, "
+                         f"the baselines among them, do not count for one reason, '{common[0]}': it is "
+                         f"the run's, and retries would repeat it")
     out = []
     for rep in range(REPEATS):
         for arm in data["arms"]:

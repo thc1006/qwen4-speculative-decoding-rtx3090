@@ -86,23 +86,38 @@ export LLAMA_SERVER_BIN=$SERVER MODEL_TARGET=$M BENCH_GPU=0 BENCH_PORT=18131 \
        BENCH_LOG_VERBOSITY=4 BENCH_SERVER_EXTRA="$EXTRA" BENCH_PIN_SLOTS=on \
        BENCH_CRASH_GATE="bash bench/gpu_state.sh --expect" PYTHONDONTWRITEBYTECODE=1
 [ ${#RUN_ENV[@]} -gt 0 ] && export "${RUN_ENV[@]}"
+# The runner, and every server it starts, get this environment and nothing
+# else: a list of what may pass rather than of what may not, so a variable
+# nobody thought of (GLIBC_TUNABLES, MALLOC_*, LD_AUDIT) cannot reach a run.
+RUNNER_ENV=(PATH="$PATH" HOME="$HOME")
+for v in LANG LC_ALL TZ USER; do [ -n "${!v+x}" ] && RUNNER_ENV+=("$v=${!v}"); done
+while IFS= read -r kv; do RUNNER_ENV+=("$kv"); done \
+  < <(env | grep -E '^(BENCH_[A-Z_]+|MODEL_[A-Z_]+|LLAMA_SERVER_BIN|PYTHONDONTWRITEBYTECODE)=')
+# how long one observation may take: a clock check, the kernel log, ps
+OBS_TIMEOUT=60
 
-die() { echo "REFUSED: $*" >&2; exit 2; }
+# A refusal before the run is armed leaves nothing behind; a stop after it
+# writes its reason to the run's directory as well.
+die() {
+  echo "REFUSED: $*" >&2
+  [ "${ARMED:-0}" = 1 ] && printf '%s\n' "$*" >> "$OUT/STOPPED.txt"
+  exit 2
+}
 
-# ---- lock first, then check -------------------------------------------------
-mkdir -p "$OUT"
+# ---- lock first, then check; the run's directory is made once every check passed
 TAKEN=()
 for L in "${LOCKS[@]}"; do
   if ( set -C; printf 'pid=%s phase D qwen4 since %s out=%s\n' "$$" "$(date -Iseconds)" "$OUT" > "$L" ) 2>/dev/null; then
     TAKEN+=("$L")
   else
     for T in "${TAKEN[@]}"; do rm -f "$T"; done
-    rmdir "$OUT" 2>/dev/null
     echo "REFUSED: lock $L is held: $(cat "$L" 2>/dev/null)" >&2; exit 2
   fi
 done
 
-PIDS=$OUT/.pids; mkdir -p "$PIDS"
+# the preflight's records, moved into the run's directory once it exists
+PRE=$(mktemp -d)
+PIDS=$PRE/.pids
 declare -A WAITPID=()
 # spawn NAME CMD...: CMD runs as the leader of a new session, with no terminal
 # input; its pid, which is also the session id, goes to $PIDS/NAME. The runner
@@ -121,14 +136,15 @@ spawn() {
   return 1
 }
 alive() { [ -s "$PIDS/$1" ] && pgrep -s "$(cat "$PIDS/$1")" >/dev/null 2>&1; }
-# stop NAME: TERM the session, KILL what is left after 60 s (the runner's TERM
-# handler waits for its server to exit and the card's memory to settle), reap.
+# stop NAME: TERM the session, KILL what is left after 120 s, reap. The runner's
+# TERM handler stops its server, which may take 30 s for a TERM, 15 more for a
+# KILL and 60 for the card's memory to settle.
 stop() {
   local name=$1 sid i
   if [ -s "$PIDS/$name" ]; then
     sid=$(cat "$PIDS/$name")
     pkill -TERM -s "$sid" 2>/dev/null
-    for i in $(seq 1 600); do pgrep -s "$sid" >/dev/null 2>&1 || break; sleep 0.1; done
+    for i in $(seq 1 1200); do pgrep -s "$sid" >/dev/null 2>&1 || break; sleep 0.1; done
     pkill -KILL -s "$sid" 2>/dev/null
   fi
   [ -n "${WAITPID[$name]:-}" ] && wait "${WAITPID[$name]}" 2>/dev/null
@@ -136,7 +152,7 @@ stop() {
   rm -f "$PIDS/$name"
 }
 T_START=$(date '+%Y-%m-%d %H:%M:%S')
-ARMED=0   # set once the preflight passes; before that the cleanup touches nothing but the locks
+ARMED=0   # set once the preflight passes; before that the cleanup removes only the locks and its records
 cleanup() {
   trap '' INT TERM
   if [ "$ARMED" = 1 ]; then
@@ -151,12 +167,14 @@ cleanup() {
     [ -e "$PIDS/host" ] && stop host
     [ -e "$PIDS/tele" ] && stop tele
     # every observation here is bounded: a cleanup that hangs keeps the locks
-    timeout 60 sudo -n journalctl -k --since "$T_START" --no-pager -o short-iso > "$OUT/kernel.log" 2>&1 \
+    timeout "$OBS_TIMEOUT" sudo -n journalctl -k --since "$T_START" --no-pager -o short-iso > "$OUT/kernel.log" 2>&1 \
       || echo "KERNEL LOG UNAVAILABLE" > "$OUT/kernel.log"
-    timeout 60 bash bench/gpu_state.sh > "$OUT/gpu_state_end.txt" 2>&1
-    timeout 30 ps -eo pid,ppid,etimes,pcpu,args > "$OUT/ps_end.txt" 2>&1
-    timeout 30 sudo -n nvidia-smi -i 0 -pl 420 >/dev/null 2>&1
+    timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh > "$OUT/gpu_state_end.txt" 2>&1
+    # process names only: other users' command lines stay out of the record
+    timeout "$OBS_TIMEOUT" ps -eo pid,ppid,etimes,pcpu,comm > "$OUT/ps_end.txt" 2>&1
+    timeout "$OBS_TIMEOUT" sudo -n nvidia-smi -i 0 -pl 420 >/dev/null 2>&1
   fi
+  rm -rf "$PRE"
   for T in "${TAKEN[@]}"; do rm -f "$T"; done
 }
 trap cleanup EXIT
@@ -196,21 +214,32 @@ python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner tests.
 # every arm's argv as the runner would start it, from this environment, against
 # what analysis/d_report.py requires of a counted arm-run; nothing is started
 if [ "$PILOT" = load ]; then
-  env MODEL_DRAFT="$DRAFT" python3 bench/d_argv_check.py "$LOAD_ON" > "$OUT/argv_check.txt" 2>&1 \
-    && env BENCH_THINK=off BENCH_HARDCAP_SUFFIX=-cap python3 bench/d_argv_check.py "$LOAD_OFF" >> "$OUT/argv_check.txt" 2>&1 \
-    || die "an arm's server argv is not the one analysis/d_report.py requires: $(tr '\n' ' ' < "$OUT/argv_check.txt")"
+  env MODEL_DRAFT="$DRAFT" python3 bench/d_argv_check.py "$LOAD_ON" > "$PRE/argv_check.txt" 2>&1 \
+    && env BENCH_THINK=off BENCH_HARDCAP_SUFFIX=-cap python3 bench/d_argv_check.py "$LOAD_OFF" >> "$PRE/argv_check.txt" 2>&1 \
+    || die "an arm's server argv is not the one analysis/d_report.py requires: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
 else
-  python3 bench/d_argv_check.py "$ARMS" > "$OUT/argv_check.txt" 2>&1 \
-    || die "an arm's server argv is not the one analysis/d_report.py requires: $(tr '\n' ' ' < "$OUT/argv_check.txt")"
+  python3 bench/d_argv_check.py "$ARMS" > "$PRE/argv_check.txt" 2>&1 \
+    || die "an arm's server argv is not the one analysis/d_report.py requires: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
 fi
 ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("idleCompaction"))' 2>/dev/null)
 [ "$ic" = False ] || die "the operator's Claude Code settings do not turn idle compaction off ($ic)"
 sudo -n true 2>/dev/null || die "sudo -n fails: the kernel log could not be read at the end"
 # every phase ran with the clock offsets this host applies at boot; a run in
 # another state is not comparable with them (PREREGISTRATION.md, erratum)
-timeout 60 bash bench/gpu_state.sh --expect > "$OUT/gpu_state.txt" 2>&1 \
-  || die "the card's clock state is not the one every phase ran in: $(tr '\n' ' ' < "$OUT/gpu_state.txt")"
-ps -eo pid,ppid,etimes,pcpu,args > "$OUT/ps_start.txt" 2>&1
+# expect_state FILE WHEN: the clock check, bounded, saying which way it failed
+expect_state() {
+  timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh --expect > "$1" 2>&1
+  local rc=$?
+  [ "$rc" = 124 ] && die "bench/gpu_state.sh --expect timed out after $OBS_TIMEOUT s ($2)"
+  [ "$rc" = 0 ] || die "the card's clock state is not the one every phase ran in ($2): $(tr '\n' ' ' < "$1")"
+}
+expect_state "$PRE/gpu_state.txt" "before the run"
+# process names only: other users' command lines stay out of the record
+ps -eo pid,ppid,etimes,pcpu,comm > "$PRE/ps_start.txt" 2>&1
+# every check passed: the run's directory now, and nothing in it before
+mkdir -p "$(dirname "$OUT")" && mkdir "$OUT" || die "could not create $OUT"
+mv "$PRE"/* "$OUT"/
+PIDS=$OUT/.pids; mkdir -p "$PIDS"
 ARMED=1
 
 # The samplers run for the registered runs only. The load pilot keeps nothing
@@ -258,7 +287,7 @@ samplers_alive() {
 run_square() {
   local dir=$1; shift
   echo "[$(date +%T)] $dir: $*"
-  spawn runner env BENCH_OUT="$OUT/$dir" "$@" \
+  spawn runner env -i "${RUNNER_ENV[@]}" BENCH_OUT="$OUT/$dir" "$@" \
     taskset -c "$CLIENT_CPUS" python3 bench/retest_runner.py > "$OUT/$dir.console" 2>&1 \
     || die "the runner did not start"
   wait "${WAITPID[runner]}"; local rc=$?
@@ -284,8 +313,10 @@ run_square() {
 # on its own descriptor, so nothing a runner does with its input can consume it.
 retry_round() {
   local n=$1 prefix=$2 arm rep
-  python3 analysis/d_report.py --retries "$n" "$OUT" > "$OUT/retries_$n.txt" \
-    || die "could not read the run to choose retries ($n)"
+  # a reason that voids half the square, the baselines among it, stops the run
+  # here; die writes it to STOPPED.txt in the run's directory
+  python3 analysis/d_report.py --retries "$n" "$OUT" > "$OUT/retries_$n.txt" 2> "$OUT/retries_$n.err" \
+    || die "no retries chosen ($n): $(tr '\n' ' ' < "$OUT/retries_$n.err")"
   while read -r -u 3 arm rep; do
     run_square "${prefix}_${arm}_rep${rep}" BENCH_ARMS="$arm" BENCH_REPEATS=1 BENCH_ORDER=cyclic
   done 3< "$OUT/retries_$n.txt"
@@ -320,7 +351,6 @@ case $PILOT in
 esac
 samplers_alive "at the end"
 # the clock state again at the end; a run that ends in another state is not complete
-timeout 60 bash bench/gpu_state.sh --expect > "$OUT/gpu_state_after.txt" 2>&1 \
-  || die "the card's clock state at the end is not the one the run started in: $(tr '\n' ' ' < "$OUT/gpu_state_after.txt")"
+expect_state "$OUT/gpu_state_after.txt" "at the end"
 date -Iseconds > "$OUT/RUN_COMPLETE"
 echo "done: $OUT"

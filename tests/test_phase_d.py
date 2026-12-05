@@ -643,7 +643,7 @@ class TheLoadPilotKeepsNoRate(unittest.TestCase):
                      "0.14.200.000 E CUDA error: unspecified launch failure\n"
                      "/x/libggml-base.so.1(ggml_abort+0x11e) [0x7f]\n"
                      "0.14.300.000 I slot release: id 0 | task 0 | stop processing: n_tokens = 150\n")
-        self.assertEqual(m.scrub_pilot_log(p), 2)
+        self.assertEqual(m.scrub_pilot_log(p), 1)
         text = p.read_text()
         self.assertIn("0.00.100.001 I startup line", text)
         self.assertIn("adding speculative implementation 'draft-mtp'", text)
@@ -651,7 +651,7 @@ class TheLoadPilotKeepsNoRate(unittest.TestCase):
         self.assertIn("E CUDA error: unspecified launch failure", text)
         self.assertIn("ggml_abort", text)
         self.assertNotIn("eval time", text)
-        self.assertNotIn("statistics", text)
+        self.assertIn("statistics draft-mtp: #calls(b,g,a) = 1 2 2", text)
         later = text[text.index("launch_slot_"):].splitlines()
         self.assertFalse([x for x in later if re.match(r"\d+\.\d+", x)], later)
 
@@ -663,10 +663,13 @@ class TheLoadPilotKeepsNoRate(unittest.TestCase):
         p.write_text(src)
         m.scrub_pilot_log(p)
         text = p.read_text(errors="replace")
-        for k in ("CUDA error", "ggml_abort", "adding speculative implementation"):
+        for k in ("CUDA error", "ggml_abort", "adding speculative implementation", "statistics "):
             self.assertEqual(text.count(k), src.count(k), k)
-        for k in ("tokens per second", "statistics ", "draft acceptance", "acc per pos"):
-            self.assertNotIn(k, text[text.index("launch_slot_"):])
+        later = text[text.index("launch_slot_"):]
+        for k in ("tokens per second", "draft acceptance", "acc per pos", "dur(b,g,a)"):
+            self.assertNotIn(k, later)
+        self.assertIsNone(re.search(r"\d ?(ms|us)\b", later))
+        self.assertTrue(m.server_log_facts(text, "draft-mtp")["spec_started"])
 
     def test_a_pilot_record_holds_nothing_a_rate_could_come_from(self):
         m = load(**{**DRIVER_ENV, "BENCH_LOAD_PILOT": "on"})
@@ -719,7 +722,7 @@ class TheLoadPilotKeepsNoRate(unittest.TestCase):
         self.assertEqual(rec["load_pilot"], {"peak_mib": 21000, "samples": 40, "arm_run_min": 0})
         self.assertTrue(rec["server_log_facts"]["spec_started"])
         log = (out / rec["server_log"]).read_text()
-        self.assertNotIn("statistics", log[log.find("launch_slot_"):] if "launch_slot_" in log else "")
+        self.assertNotIn("dur(b,g,a)", log)
 
 
 # ---------------------------------------------------------------- report ---------
@@ -1288,9 +1291,8 @@ class TheDriverRunsTheRegisteredRuns(unittest.TestCase):
 
     def test_the_state_check_before_and_after(self):
         d = (ROOT / "bench" / "run_d.sh").read_text()
-        self.assertIn('bash bench/gpu_state.sh --expect > "$OUT/gpu_state.txt"', d)
-        self.assertIn('bash bench/gpu_state.sh --expect > "$OUT/gpu_state_after.txt"', d)
-        self.assertLess(d.index('gpu_state_after.txt" 2>&1 \\\n  || die'),
+        self.assertIn('expect_state "$PRE/gpu_state.txt" "before the run"', d)
+        self.assertLess(d.index('expect_state "$OUT/gpu_state_after.txt" "at the end"'),
                         d.index('date -Iseconds > "$OUT/RUN_COMPLETE"'))
 
 
@@ -1827,7 +1829,9 @@ class TheRunnerByBehaviour(unittest.TestCase):
         self.assertTrue(r["server_log_facts"]["spec_started"])
         for k in ("wall_s", "aggregate", "aggregate_tok_s", "wall_clock"):
             self.assertNotIn(k, r)
-        self.assertNotIn("statistics", (out / r["server_log"]).read_text())
+        log = (out / r["server_log"]).read_text()
+        self.assertIn("statistics", log)
+        self.assertNotIn("dur(b,g,a)", log)
         self.assertTrue((out / "RUN_COMPLETE.json").exists(),
                         (out / "RUN_FAILED.json").read_text() if (out / "RUN_FAILED.json").exists() else "")
 
@@ -1910,10 +1914,12 @@ class TheStartCheckIsExact(unittest.TestCase):
 STUB = {
     "python3": '''#!/bin/bash
 case "$1" in
-  -m) [ -e "$FAKE_STATE/tests_fail" ] && exit 1; exit 0 ;;
+  -m) [ -e "@STATE@/tests_fail" ] && exit 1; exit 0 ;;
   -c) exec /usr/bin/python3 "$@" ;;
-  bench/retest_runner.py) exec bash "$FAKE_STATE/../fake_runner.sh" ;;
-  analysis/d_report.py) echo "d_report $*" >> "$FAKE_STATE/dreport.log"; cat "$FAKE_STATE/retries_$3" 2>/dev/null; exit 0 ;;
+  bench/retest_runner.py) exec bash "@STATE@/../fake_runner.sh" ;;
+  analysis/d_report.py) echo "d_report $*" >> "@STATE@/dreport.log"
+    [ -e "@STATE@/common_reason" ] && { cat "@STATE@/common_reason" >&2; exit 1; }
+    cat "@STATE@/retries_$3" 2>/dev/null; exit 0 ;;
 esac
 exec /usr/bin/python3 "$@"
 ''',
@@ -1921,9 +1927,10 @@ exec /usr/bin/python3 "$@"
 [ "$1" = -n ] && shift
 case "$1" in
   true) exit 0 ;;
-  journalctl) echo "-- No entries --"; exit 0 ;;
-  nvidia-smi) exit 0 ;;
-  env) [ -e "$FAKE_STATE/clock_bad" ] && { echo 0; exit 0; }
+  journalctl) [ -e "@STATE@/journal_hang" ] && sleep 1000; echo "-- No entries --"; exit 0 ;;
+  nvidia-smi) [ -e "@STATE@/smi_hang" ] && sleep 1000; exit 0 ;;
+  env) [ -e "@STATE@/settings_hang" ] && sleep 1000
+       [ -e "@STATE@/clock_bad" ] && { echo 0; exit 0; }
        case "$*" in *GraphicsClockOffset*) echo 100;; *MemoryTransferRate*) echo 800;; *FanControl*) echo 0;; esac; exit 0 ;;
 esac
 exit 1
@@ -1942,9 +1949,9 @@ esac
 }
 FAKE_RUNNER = '''#!/bin/bash
 b=$(basename "$BENCH_OUT")
-mode=$(cat "$FAKE_STATE/mode_$b" 2>/dev/null || echo complete)
-echo "$b $mode" >> "$FAKE_STATE/runs.log"
-env | grep -E '^(BENCH_|MODEL_|LD_|PYTHONPATH|PYTHONHOME|NVIDIA_|CUBLAS_|GGML_|LLAMA_ARG)' | sort > "$FAKE_STATE/env_$b"
+mode=$(cat "@STATE@/mode_$b" 2>/dev/null || echo complete)
+echo "$b $mode" >> "@STATE@/runs.log"
+env | sort > "@STATE@/env_$b"
 mkdir -p "$BENCH_OUT"
 case $mode in
   complete) echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
@@ -1952,10 +1959,12 @@ case $mode in
   gatefail) echo x > "$BENCH_OUT/CRASH_GATE_FAILED"; echo '{}' > "$BENCH_OUT/RUN_FAILED.json"; exit 3 ;;
   rc3) echo '{}' > "$BENCH_OUT/RUN_FAILED.json"; exit 3 ;;
   neither) exit 1 ;;
-  clockbad) touch "$FAKE_STATE/clock_bad"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
+  clockbad) touch "@STATE@/clock_bad"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
   killsamplers) R=$(dirname "$BENCH_OUT"); pkill -KILL -s "$(cat $R/.pids/tele)"; pkill -KILL -s "$(cat $R/.pids/host)";
                 sleep 1; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
-  readstdin) read -r line; echo "stdin: $line" >> "$FAKE_STATE/runs.log"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
+  hangafter) touch "@STATE@/settings_hang" "@STATE@/journal_hang" "@STATE@/smi_hang"
+             echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
+  readstdin) read -r line; echo "stdin: $line" >> "@STATE@/runs.log"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
 esac
 exit 0
 '''
@@ -1963,6 +1972,8 @@ exit 0
 
 class TheDriverUnderStubs(unittest.TestCase):
     """bench/run_d.sh against stub binaries: no GPU, no server, no real lock."""
+
+    limit = 240
 
     def kit(self, t: Path) -> Path:
         repo = t / "repo"
@@ -1976,6 +1987,9 @@ class TheDriverUnderStubs(unittest.TestCase):
             (repo / "analysis" / f).write_text((ROOT / "analysis" / f).read_text())
         src = (repo / "bench" / "run_d.sh").read_text()
         self.assertEqual(src.count("/proc/loadavg"), 2)
+        # observations bounded at 3 s here, so a hang is a short test
+        self.assertEqual(src.count("OBS_TIMEOUT=60\n"), 1)
+        src = src.replace("OBS_TIMEOUT=60\n", "OBS_TIMEOUT=3\n")
         (t / "loadavg").write_text("0.10 0.10 0.10 1/1 1\n")
         (repo / "bench" / "run_d.sh").write_text(src.replace("/proc/loadavg", str(t / "loadavg")))
         (repo / "PREREGISTRATION.md").write_text((ROOT / "PREREGISTRATION.md").read_text())
@@ -1997,9 +2011,9 @@ class TheDriverUnderStubs(unittest.TestCase):
         b = t / "bin"
         b.mkdir()
         for k, v in STUB.items():
-            (b / k).write_text(v)
+            (b / k).write_text(v.replace("@STATE@", str(t / "state")))
             (b / k).chmod(0o755)
-        (t / "fake_runner.sh").write_text(FAKE_RUNNER)
+        (t / "fake_runner.sh").write_text(FAKE_RUNNER.replace("@STATE@", str(t / "state")))
         (t / "state").mkdir()
         (t / "home" / ".claude").mkdir(parents=True)
         (t / "home" / ".claude" / "settings.json").write_text('{"idleCompaction": false}')
@@ -2014,8 +2028,11 @@ class TheDriverUnderStubs(unittest.TestCase):
             (t / "state" / f"retries_{k}").write_text(v)
         e = {"HOME": str(t / "home"), "PATH": f"{t / 'bin'}:/usr/bin:/bin", "FAKE_STATE": str(t / "state"),
              "D_RUN": "d1", **env}
-        p = subprocess.run(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e, capture_output=True,
-                           text=True, timeout=240)
+        try:
+            p = subprocess.run(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e, capture_output=True,
+                               text=True, timeout=self.limit)
+        except subprocess.TimeoutExpired:
+            self.fail(f"the driver did not finish within {self.limit} s")
         runs = sorted((t / "repo" / "results").glob("d1_*")) + sorted((t / "repo" / "results").glob("pilot/*"))
         out = runs[0] if runs else None
         log = (t / "state" / "runs.log").read_text() if (t / "state" / "runs.log").exists() else ""
@@ -2025,6 +2042,13 @@ class TheDriverUnderStubs(unittest.TestCase):
         p, out, log, t = self.drive()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertTrue((out / "RUN_COMPLETE").exists())
+        self.assertFalse((out / "STOPPED.txt").exists())
+        # process names, not command lines: the driver's own argv is not there
+        for f in ("ps_start.txt", "ps_end.txt"):
+            self.assertTrue((out / f).exists(), f)
+            text = (out / f).read_text()
+            self.assertIn("COMMAND", text.splitlines()[0])
+            self.assertNotIn("bench/run_d.sh", text)
         for f in ("ps_start.txt", "ps_end.txt", "gpu_state.txt", "gpu_state_after.txt", "kernel.log"):
             self.assertTrue((out / f).exists(), f)
         self.assertFalse((t / "home" / ".gpu-in-use.lock").exists())
@@ -2060,7 +2084,7 @@ class TheDriverUnderStubs(unittest.TestCase):
 
     def test_a_clock_state_changed_by_the_end_stops_the_run(self):
         p, out, log, t = self.drive(modes={"sq1": "clockbad"})
-        self.no_complete(p, out, "clock state at the end")
+        self.no_complete(p, out, "clock state is not the one every phase ran in (at the end)")
 
     def test_a_target_not_the_registered_one_is_refused(self):
         t = Path(scratch())
@@ -2631,6 +2655,32 @@ class TheReportsFurtherGuards(unittest.TestCase):
                  lambda r: r.update(server_mapped={"/usr/lib/libcuda.so.1": {"size": 1, "sha256": "e" * 64}}))
             self.assertEqual(self.retries(d), [("spec-ext-n4", 7)])
 
+    def test_d2s_ignore_eos_arms_short_of_512_are_not_run_wide(self):
+        # 32 of 64, every ignore_eos arm, baseline-cap among them, but not the free-stop baseline
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d2", Path(t) / "d2_x")
+            for f in (d / "sq1").glob("*-cap__rep*.json"):
+                edit(f, lambda r: r["rows"][3].update(predicted_n=511))
+            self.assertEqual(len(self.retries(d)), 32)
+
+    def test_d1s_speculative_types_not_starting_are_not_run_wide(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x")
+            for f in (d / "sq1").glob("*__rep*.json"):
+                if not D.is_baseline(f.name.split("__")[0]):
+                    edit(f, lambda r: r["server_log_facts"].update(spec_started=False))
+            self.assertEqual(len(self.retries(d)), 48)
+
+    def test_a_reason_the_baselines_share_is_run_wide(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d2", Path(t) / "d2_x")
+            for f in (d / "sq1").glob("*__rep*.json"):
+                if "-cap" in f.name or "baseline__" in f.name:
+                    edit(f, lambda r: r.update(cpus_allowed="8-15"))
+            with self.assertRaises(SystemExit) as cm:
+                D.retries(d, 1)
+        self.assertIn("the baselines among them", str(cm.exception))
+
     def test_a_crash_is_not_a_run_wide_reason(self):
         crash = {(a, r, "first") for r in range(5) for a in D.RUNS["d1"]["arms"]}
         with tempfile.TemporaryDirectory() as t:
@@ -2651,6 +2701,85 @@ class TheReportsFurtherGuards(unittest.TestCase):
             (d / "kernel.log").write_text("KERNEL LOG UNAVAILABLE\n")
             rc, out = report(d)
         self.assertEqual(rc, 0, out)
+
+
+class TheDriverStopsAndLeavesItsReason(unittest.TestCase):
+    """F3, F5, F6 and the bounded cleanup, under the stub kit."""
+
+    def kit(self):
+        return TheDriverUnderStubs().kit(Path(scratch()))
+
+    def drive(self, t, limit=120, **env):
+        e = {"HOME": str(t / "home"), "PATH": f"{t / 'bin'}:/usr/bin:/bin", "D_RUN": "d1", **env}
+        t0 = __import__("time").monotonic()
+        try:
+            p_ = subprocess.run(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e,
+                                capture_output=True, text=True, timeout=limit)
+        except subprocess.TimeoutExpired:
+            self.fail(f"the driver did not finish within {limit} s")
+        runs = sorted((t / "repo" / "results").glob("d1_*")) if (t / "repo" / "results").exists() else []
+        return p_, (runs[0] if runs else None), __import__("time").monotonic() - t0
+
+    def test_a_run_wide_reason_stops_the_run_and_is_written_down(self):
+        t = self.kit()
+        (t / "state" / "common_reason").write_text("64 of the square's 64 first arm-runs do not count\n")
+        p_, out, _ = self.drive(t)
+        self.assertNotEqual(p_.returncode, 0)
+        self.assertIn("64 of the square's 64 first arm-runs do not count", p_.stderr)
+        self.assertTrue((out / "STOPPED.txt").exists())
+        self.assertIn("64 of the square's 64", (out / "STOPPED.txt").read_text())
+        self.assertFalse((out / "RUN_COMPLETE").exists())
+
+    def test_a_refusal_before_the_run_leaves_no_directory(self):
+        t = self.kit()
+        f = next((t / "repo" / "models" / "UD-IQ4_XS").glob("*00002-of-00002.gguf.sha256ok"))
+        f.write_text("0" * 64 + "  x\n")
+        p_, out, _ = self.drive(t)
+        self.assertNotEqual(p_.returncode, 0)
+        self.assertIsNone(out)
+        self.assertEqual(list((t / "home").glob(".gpu-in-use.lock")), [])
+
+    def test_a_split_of_another_size_is_refused(self):
+        t = self.kit()
+        f = next((t / "repo" / "models" / "UD-IQ4_XS").glob("*00002-of-00002.gguf"))
+        with open(f, "r+b") as fh:
+            fh.truncate(f.stat().st_size - 1)
+        p_, out, _ = self.drive(t)
+        self.assertIn("is not the registered 11520258240 bytes", p_.stderr)
+        self.assertIsNone(out)
+
+    def test_a_clock_check_that_hangs_says_so_and_leaves_nothing(self):
+        t = self.kit()
+        (t / "state" / "settings_hang").write_text("")
+        p_, out, elapsed = self.drive(t)
+        self.assertIn("timed out after 3 s (before the run)", p_.stderr)
+        self.assertIsNone(out)
+        self.assertLess(elapsed, 30)
+
+    def test_a_cleanup_whose_observations_hang_is_bounded(self):
+        t = self.kit()
+        (t / "state" / "mode_sq1").write_text("hangafter")
+        p_, out, elapsed = self.drive(t, limit=60)
+        self.assertIn("timed out after 3 s (at the end)", p_.stderr)
+        self.assertTrue((out / "STOPPED.txt").exists())
+        self.assertIn("timed out", (out / "STOPPED.txt").read_text())
+        self.assertEqual((out / "kernel.log").read_text().strip(), "KERNEL LOG UNAVAILABLE")
+        self.assertFalse((out / "RUN_COMPLETE").exists())
+        self.assertEqual(list((t / "home").glob(".gpu-in-use.lock")), [])
+        self.assertLess(elapsed, 40)
+
+    def test_the_runner_gets_a_whitelisted_environment(self):
+        t = self.kit()
+        p_, out, _ = self.drive(t, GLIBC_TUNABLES="glibc.malloc.arena_max=2", MALLOC_ARENA_MAX="2",
+                                LD_AUDIT="", SOMETHING_NOBODY_LISTED="1")
+        self.assertEqual(p_.returncode, 0, p_.stderr)
+        keys = {x.split("=", 1)[0] for x in (t / "state" / "env_sq1").read_text().splitlines() if "=" in x}
+        for k in ("GLIBC_TUNABLES", "MALLOC_ARENA_MAX", "LD_AUDIT", "SOMETHING_NOBODY_LISTED"):
+            self.assertNotIn(k, keys)
+        allowed = {"PATH", "HOME", "LANG", "LC_ALL", "TZ", "USER", "LLAMA_SERVER_BIN", "PYTHONDONTWRITEBYTECODE",
+                   "PWD", "SHLVL", "_", "OLDPWD"}
+        extra = sorted(k for k in keys if k not in allowed and not k.startswith(("BENCH_", "MODEL_")))
+        self.assertEqual(extra, [])
 
 
 class TheLoadPilotRunsNoSampler(unittest.TestCase):
