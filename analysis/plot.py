@@ -15,11 +15,11 @@ for high-density screens. Two views of one result are stacked, never set side
 by side.
 
 Colour is Wong's palette (Nature Methods 8:441, 2011). In the L2 and L3
-interference figures each colour comes with its own marker shape, except
-tg128's means in the interference figure, which are ticks named by their row
-label because the intervals are narrower than any marker. The repetitions
-figure is grey with one highlight colour. Dark-theme values are the ones the
-qwen3.8 repository measured against GitHub's dark background. Each figure is
+interference figures each colour comes with its own marker shape, except where
+a mean in the interference figure is a tick, named by its row label, because
+its interval is narrower than two markers. The repetitions figure is grey with
+the slow repetitions filled. Dark-theme values are the ones the qwen3.8
+repository measured against GitHub's dark background. Each figure is
 written twice, light and dark, for a <picture> element with
 prefers-color-scheme. PNG metadata carries no software version, so a rerun with
 the same libraries writes the same bytes.
@@ -187,12 +187,12 @@ def l3_figure(mode: str) -> None:
     header(fig, c, "Does other work on the host slow the benchmark? (L3)",
            "Change against the idle reference, mean over ten rounds, 90 % interval.\n"
            "Shaded: the bound registered before the run. 8–10 and 0–7 are vCPUs.\n"
-           "A tick marks a mean whose interval is narrower than a marker; exact values right.")
+           "A tick marks a mean whose interval is narrower than two markers; values right.")
     for ax, test in ((axes[0], "tg128"), (axes[1], "pp512")):
         b = 100 * l3_report.BOUND[test]
         ax.axvspan(-b, b, color=c["band"], zorder=0, lw=0)
         for e in (-b, b):   # the band alone is 1.2:1 against the background
-            ax.axvline(e, color=c["mut"], lw=1.2, ls=(0, (4, 3)), zorder=0.5)
+            ax.axvline(e, color=c["mut"], lw=1.2, ls=(0, (4, 3)), zorder=0.6)   # above the grid
         ax.axvline(0, color=c["mut"], lw=0.8, zorder=1)
         # points per percentage point on this axis, so a mark's width can be
         # compared with the interval it sits on
@@ -203,8 +203,10 @@ def l3_figure(mode: str) -> None:
             ax.plot([lo, hi], [yy, yy], color=c[col], lw=2.0, solid_capstyle="butt", zorder=2)
             # A marker wider than half its interval would hide a width the data
             # have, so such a mean is a tick, and the value is printed beside it.
-            if (hi - lo) * pt_per_pc < 2 * MARKER_PT:
-                ax.plot([m, m], [yy - 0.3, yy + 0.3], color=c[col], lw=1.6, zorder=3)
+            # the diamond is drawn sqrt(2) wider than its size; compare the shape's real width
+            width = MARKER_PT * (2 ** 0.5 if mk == "D" else 1)
+            if (hi - lo) * pt_per_pc < 2 * width:
+                ax.plot([m, m], [yy - 0.3, yy + 0.3], color=c[col], lw=1.2, zorder=3)
             else:
                 ax.plot(m, yy, mk, ms=MARKER_PT, mfc=c[col], mec=c["bg"], mew=0.6, zorder=3)
             verdict = ("yes" if x["eq"] else "below" if x["slower"] else "not shown")
