@@ -318,8 +318,8 @@ condition that crashes or runs out of memory is reported as that outcome.
   54 of its 68 result files record this host, all but the warp-kernel phases
   and phase A's second-host run, measured with the clock offsets reset.
 
-Absolute rates are not comparable between those hosts and this one; each host
-has its own build and its own baseline.
+Their absolute rates are not comparable with this repository's: each used its
+own build, model and clock state, and measured its own baseline.
 
 ## Licence
 
