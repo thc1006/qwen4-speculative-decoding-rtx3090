@@ -1499,18 +1499,18 @@ this way leaves every arm compared with it not judged (in D1 an arm is
 compared with both baselines; in D2 with the one of its stopping mode; in D3
 with the one at its level). Besides the clock check, the driver stops a run
 when a GPU or host sampler dies, when a runner invocation leaves neither end
-marker, or when half or more of the square's first arm-runs do not count for
-one reason other than a crash or a collapse. A stopped run gets no verdicts;
-what it holds is described, and it is run once more from the start with the
-same seed after its cause is fixed. If that run also stops, the run's rows in
-the table say so. As in Phase A, an MTP arm-run whose acceptance collapses
-below 0.01 does not count and is run again, except in D3. No verdict is
-computed from a run without `RUN_COMPLETE`, with a manifest that differs from
-the registered one, with more than four prompts left out, or with a crashed
-speculative arm-run and an unreadable kernel log. Nothing else runs on the
-host, no agent included, and the session that starts a run makes no tool call
-until it ends; the driver records the host's processes at the start and the
-end.
+marker, or when half or more of the square's first arm-runs, baselines among
+them, do not count for one reason other than a crash or a collapse, the reason
+being written to the run's directory. A stopped run gets no verdicts; what it
+holds is described, and it is run once more from the start with the same seed
+after its cause is fixed. If that run also stops, the run's rows in the table
+say so. As in Phase A, an MTP arm-run whose acceptance collapses below 0.01
+does not count and is run again, except in D3. No verdict is computed from a
+run without `RUN_COMPLETE`, with a manifest that differs from the registered
+one, with more than four prompts left out, or with a crashed speculative
+arm-run and an unreadable kernel log. Nothing else runs on the host, no agent
+included, and the session that starts a run makes no tool call until it ends;
+the driver records the host's processes at the start and the end.
 
 **Analysis, common.** As Phase A: for each arm against no speculation (both
 baselines where there are two) in the same blocks, the mean over prompts of
