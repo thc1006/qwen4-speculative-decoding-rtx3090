@@ -444,11 +444,14 @@ def main(run: Path) -> int:
                   f"from no speculation's by more than 5 %: {sum(abs(v) > math.log(1.05) for v in vals)}")
     rest = [t for t in use if t in full]
     if len(rest) > 1 and len(rest) < len(use):
-        print(f"\n## Sensitivity (described): only the {len(rest)} prompts where every request reached {max_tokens}")
+        print(f"\n## Sensitivity (described): only the {len(rest)} prompts where every request "
+              f"reached {max_tokens}, with the primary interval (98.75 %)")
         for arm in MTP:
-            pp = diffs(arm, rest)[0]
-            if pp:
-                print(f"- {arm}: {math.exp(st.mean(pp)):.4f}")
+            pp, pb, blocks = diffs(arm, rest)
+            if len(pp) > 1 and len(blocks) > 1:
+                m, se, df = combined(pp, pb)
+                lo, hi = interval(m, se, df, 1 - ALPHA / len(MTP))
+                print(f"- {arm}: {math.exp(m):.4f}, {math.exp(lo):.4f} to {math.exp(hi):.4f}")
     if answered:
         rest = [t for t in use if t not in answered]
         print(f"\n## Sensitivity (described): without the {len(answered)} prompts that reached an answer")
@@ -513,7 +516,7 @@ def main(run: Path) -> int:
     if base_rates:
         print(f"\nNo-speculation request rates: {min(base_rates):.1f} to {max(base_rates):.1f} tok/s, "
               f"mean {st.mean(base_rates):.1f}. predicted_n over predicted_ms counts the first token "
-              f"without its time, about 0.2 % above the server's own rate.")
+              f"without its time, 1/(n - 1) above the server's own rate.")
 
     conditions(run, cells, xids)
 

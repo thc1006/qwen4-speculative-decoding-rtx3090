@@ -830,11 +830,11 @@ The registration above was pushed at 14:23:12. The pilot ran from 14:23:32 to
 What it showed:
 
 - The identity lines print at `-lv 4`, depth 4 loads (20,299 MiB on the
-  card at most), a server is ready in 12 to 14 s, and an arm-run takes 1.5 to
-  2.5 minutes.
-- The baseline without `logprobs` was killed at its 27th prompt: the kernel
-  logged Xid 109 against its server at 14:25:42. Its 26 answered requests are
-  kept.
+  card at most), a server is ready in 12 to 14 s, and a complete arm-run's
+  requests take about 2 to 2.5 minutes (124 s and 150 s).
+- The baseline without `logprobs` aborted at its 27th prompt with a CUDA
+  "unspecified launch failure"; the kernel logged Xid 109 against its server at
+  14:25:42. Its 26 answered requests are kept.
 - `logprobs` cost 9.6 % of the decode rate: over the 26 prompts both baseline
   runs answered, the rate with them was 0.9043 of the rate without (0.8968 to
   0.9158 per prompt), with identical text.
@@ -845,19 +845,38 @@ What it showed:
   none.
 
 What was seen of rates: while reading why the pilot's first run failed, the
-depth-4 console lines, each request's tokens, rate and draft counts and the
-aggregate 135.6 tok/s. The baseline's console lines and any depth-4 ratio to
-it were not read; the `logprobs` ratio above was computed from the two
-baselines only.
+last 30 lines of `sq1.console`, which hold depth 4's requests from the 17th
+prompt on and its aggregate, 135.6 tok/s. They show depth 4 accepting more and
+running faster on the requests that stopped early (math, extraction) than on
+those that ran to 512 tokens; over all 40, by a later count of depth 4's own
+file, geometric means of 159.2 against 136.5 tok/s and acceptance 0.393
+against 0.299 (15 and 25 requests). The baseline's console lines
+and any depth-4 ratio to it were not read; the `logprobs` ratio above was
+computed from the two baselines only. The session made no tool call from
+14:23:35 until the pilot ended at 14:32:06; this revision was written after.
 
 What changes, beyond what the pilot clause allowed, and why: the gate. A
 request now counts if it ended by length or by stop and generated at least 32
-tokens; a prompt is left out only if a counted request did not. Each arm's
+tokens (fewer would give a rate from a handful of steps; the pilot's shortest
+response was 83); a prompt is left out only if a counted request did not.
+The alternative, keeping the first-512-token estimand and analysing only the
+prompts that reach 512 tokens in every request, was rejected as the primary
+analysis: that set is chosen by the response length, which speculation itself
+changes, and in the pilot it would be about 25 prompts. It is kept as a
+sensitivity analysis, with the same interval as the primary one. Since the
+change admits the prompts on which depth 4 drafted best, a reader should
+compare the two. Each arm's
 rate is over the response it generated, up to 512 tokens. Since speculation
 changes the text, an arm's response to a prompt may be longer or shorter than
 the baseline's; the report describes, per depth, the ratio of generated
 lengths to the baseline's and the number of prompts where they differ by more
 than 5 %, and repeats the estimate over only the prompts where every request
 reached 512 tokens. The estimand is now the decode rate over each response up
-to 512 tokens, reasoning and answer. Nothing else changes: the depths,
-prompts, analysis, predictions and decision stand as registered.
+to 512 tokens, reasoning and answer. With responses of different lengths, the
+rate `predicted_n / predicted_ms` is 1/(n - 1) above the server's own rate, not
+a constant 0.2 %: in the pilot 0.008 % on average and at most 0.29 % on one
+prompt. The sensitivity analysis without the prompts that reached their answer
+now sits inside the 512-only one. Prediction 6's acceptance is pooled over the
+kept prompts, which now include the stopped ones; in the pilot that moved
+depth 4 from 0.299 to 0.319. Nothing else changes: the depths, prompts,
+analysis, predictions and decision stand as registered.
