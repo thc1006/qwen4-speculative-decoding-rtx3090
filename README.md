@@ -62,10 +62,22 @@ Verdicts, numbers and caveats:
 
 ### L2: where the n-gram table is read from
 
+<a href="analysis/plot_l2_placement.png">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l2_placement_dark.png">
-  <img alt="Two dot plots, tg128 above pp512, six llama-bench invocations per way of reading the n-gram table, with a bar at each mean. Copied into process memory: means 134.1 and 4,775 tok/s, the six points close together. Mapped with rows read on demand, llama.cpp's default here: 118.2 and 2,026. Mapped and prefetched at load: 113.5 and 1,734. Both mapped placements spread widely in pp512. Hollow markers are invocations 8 to 10, which span the timestamped other work; other work also ran earlier in the phase." src="analysis/plot_l2_placement.png">
+  <img alt="Dot plots of tg128 and pp512 for three ways of reading the n-gram table, six invocations each: copied into process memory is fastest and steadiest. Numbers below." src="analysis/plot_l2_placement.png">
 </picture>
+</a>
+
+<details><summary>The numbers in this figure (tok/s)</summary>
+
+| placement | tg128 mean | tg128 range | pp512 mean | pp512 range |
+|---|---|---|---|---|
+| Copied into process memory (`--load-mode none`) | 134.13 | 133.82 to 134.42 | 4,774.75 | 4,678.74 to 4,820.59 |
+| Mapped, rows read on demand (`--lazy-mode on`) | 118.19 | 115.97 to 119.82 | 2,025.73 | 1,693.10 to 2,142.05 |
+| Mapped, prefetched at load (`--lazy-mode off`) | 113.49 | 109.66 to 114.91 | 1,733.60 | 1,458.17 to 1,891.00 |
+
+</details>
 
 L2 compared three ways of reading the table, six times each in balanced
 orders, with llama-bench pinned to eight vCPUs. Copying the table into process
@@ -87,10 +99,26 @@ or on real text, was not measured.
 
 ### L3: can other work share the host
 
+<a href="analysis/plot_l3_interference.png">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l3_interference_dark.png">
-  <img alt="Dot-and-whisker plot of the change against the idle reference, tg128 above pp512, mean over ten rounds with a 90 % interval and the registered bound shaded. tg128: every condition within 1 % except eight CPU workers on the benchmark's own vCPUs, 8.9 % slower; memory-bandwidth load 0.7 % slower. pp512: second idle reference 0.1 % faster, three CPU workers on vCPUs 8 to 10 0.2 % slower, memory bandwidth 3.0 % slower, this repository's tests 1.5 % slower, sampler stopped 1.3 % slower, 20 % of one benchmark vCPU 4.4 % slower, eight CPU workers 11.7 % slower. The last two intervals lie wholly outside the 2 % bound and the three before them reach beyond it." src="analysis/plot_l3_interference.png">
+  <img alt="Change against the idle reference for seven L3 conditions with 90 % intervals and the registered bounds. tg128 stays within 1 % except under load on the benchmark's own vCPUs. Numbers below." src="analysis/plot_l3_interference.png">
 </picture>
+</a>
+
+<details><summary>The numbers in this figure (change against the reference, %; numbers in condition names are vCPUs)</summary>
+
+| condition | tg128, % | 90 % interval | within 1 %? | pp512, % | 90 % interval | within 2 %? |
+|---|---|---|---|---|---|---|
+| N2, idle, second reference | 0.0 | −0.2 to +0.1 | yes | +0.1 | −0.2 to +0.4 | yes |
+| C, 3 CPU workers, 8–10 | 0.0 | −0.2 to +0.2 | yes | −0.2 | −0.5 to +0.2 | yes |
+| M, memory bandwidth, 8–10 | −0.7 | −0.8 to −0.5 | yes | −3.0 | −4.6 to −1.4 | not shown |
+| R, repo's tests, 8–10 | −0.1 | −0.2 to 0.0 | yes | −1.5 | −2.9 to −0.2 | not shown |
+| T0, GPU sampler stopped | −0.2 | −0.2 to −0.1 | yes | −1.3 | −2.4 to −0.2 | not shown |
+| W, 20 % of vCPU 7 | 0.0 | −0.1 to +0.1 | yes | −4.4 | −6.0 to −2.6 | slower |
+| P, 8 CPU workers, 0–7 | −8.9 | −9.3 to −8.6 | slower | −11.7 | −13.8 to −9.5 | slower |
+
+</details>
 
 L3 asked whether other work can run on three of the host's vCPUs while the
 benchmark runs on eight others, and whether the 1 s GPU sampler every phase
@@ -119,10 +147,24 @@ context-switch timeout (Xid 109) and were run again.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l3-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l3_report_l3_20261205_025955.md).
 
+<a href="analysis/plot_l3_repetitions.png">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l3_repetitions_dark.png">
-  <img alt="Scatter of every pp512 repetition of phase L3 in run order, with a dashed line at 4,373 tok/s, 0.9 of the median idle repetition, a cut chosen after the run. Idle and CPU-load invocations, N, N2 and C, never fall below it. Memory-bandwidth, test-loop and sampler-stopped invocations, M, R and T0, fall below it 13 times, at 3,726 to 4,137 tok/s, in 10 of their 30 invocations, six of them in the last two rounds. Invocations with load on the benchmark's own vCPUs, W and P, fall below it often throughout." src="analysis/plot_l3_repetitions.png">
+  <img alt="Every pp512 repetition of L3 in run order, in three panels by condition group, with the slow ones filled: none for N, N2 and C, 13 for M, R and T0, 43 for W and P. Numbers below." src="analysis/plot_l3_repetitions.png">
 </picture>
+</a>
+
+<details><summary>The numbers in this figure</summary>
+
+| conditions | repetitions | below the cut | invocations with one below | lowest |
+|---|---|---|---|---|
+| N, N2, C | 150 | 0 | 0 of 30 | 4,616 |
+| M, R, T0 | 150 | 13 | 10 of 30 | 3,726 |
+| W, P | 100 | 43 | 17 of 20 | 3,680 |
+
+Cut: 4,372.7 tok/s.
+
+</details>
 
 ## How the measurements are made
 
