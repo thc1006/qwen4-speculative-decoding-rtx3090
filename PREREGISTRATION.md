@@ -1219,3 +1219,80 @@ for tg128; it is +/-1 %. The report now checks each row's fields against its
 condition, does not crash on a truncated row or a run that never started,
 refuses a failed first attempt that was not retried, and describes the
 median pp512 repetition. The dry run records the real command line.
+
+### Phase B results, 2026-12-05
+
+Run `results/b_20261205_191636`, 19:16:38 to 20:23:51, under the registration
+above. Report: `analysis/b_report_b_20261205_191636.md`; the numbers below
+that it does not print come from `analysis/b_extra.py`, in
+`analysis/b_extra_b_20261205_191636.md`. All 60 scheduled invocations ran, the
+driver wrote `RUN_COMPLETE`, every condition counted in all six rounds, and
+the report gives verdicts.
+
+Three first attempts failed and each counted when run again at the end of its
+round. Each ended in a different CUDA error caught in a different place, with
+kernel lines this host had not logged since it booted on 2026-10-14:
+
+| attempt | CUDA error | caught in | Xid |
+|---|---|---|---|
+| round 2, q8_0 at 32768 | unspecified launch failure | `launch_mul_mat_q` | 109 |
+| round 3, q8_0 at 32768 | misaligned address | `ggml_backend_cuda_synchronize` | 13, 31 (MMU fault) |
+| round 4, f16 at 65536 | illegal memory access | `ggml_cuda_compute_forward` | 13 (out-of-range address), 13, 43 |
+
+Before this run the host's kernel log held only Xid 109. This run cannot say
+whether the new faults come from this build at long context or from the
+card's clock offsets: both were present in every invocation, and the same
+arguments ran cleanly when repeated.
+
+tg128, retention against depth 0 of the same type (95 % intervals are all
+within 0.003 of the point estimate):
+
+| depth | q8_0 | f16 | f16 against q8_0 | 98.75 % interval |
+|---|---|---|---|---|
+| 0 | 1 (134.0 tok/s) | 1 (135.3 tok/s) | 1.0096 | 1.0046 to 1.0147 |
+| 16384 | 0.8730 | 0.9409 | 1.0882 | 1.0868 to 1.0895 |
+| 32768 | 0.7861 | 0.9187 | 1.1799 | 1.1777 to 1.1821 |
+| 65536 | 0.6498 | 0.8735 | 1.3573 | 1.3535 to 1.3610 |
+| 131072 | 0.4832 | 0.8032 | 1.6784 | 1.6742 to 1.6826 |
+
+| prediction | result |
+|---|---|
+| 1. retention at 131072: q8_0 0.40 to 0.70, f16 0.75 to 1.00 | holds: 0.4832 and 0.8032 |
+| 2. f16 faster than q8_0 at every depth above 0 | holds: the lowest 98.75 % bound is 1.0868, at 16384 |
+| 3. at depth 0, within +/-1 % | fails: f16 is 0.96 % faster, 90 % interval 1.0070 to 1.0123 |
+| 4. q8_0's retention falls at each step | holds |
+
+The decision registered before the run: f16 is shown more than 1 % faster
+than q8_0 at 16384 and every depth above it, so D* is 16384. A later phase
+without speculation whose requests reach a depth of 16384 tokens or more uses
+f16 K/V; below that, q8_0. Phases with speculation decide separately.
+
+The gap between the types grows with depth, as a q8_0 decode that reads every
+cached cell and an f16 decode that gathers a bounded set would make it; the
+run is consistent with that account and does not test it. The retentions are
+close to those reported on an RTX 5090 Laptop for this quant on llama.cpp
+master (0.48 and 0.82, llama.cpp #33682); L1's confounded 0.571 and 0.897 were
+both higher.
+
+Described, not registered:
+
+- The clocks fall with depth. The SM clock's median while llama-bench ran was
+  about 2,045 MHz at depth 0 and 1,935 at 131072, for both types; at 65536
+  and 131072 with q8_0 the software power cap was active in 149 of 150 and
+  277 of 278 busy samples, against 3 of 30 at depth 0. The retentions include
+  that drop of about 5 % in clock. The offsets apply to both sides of every
+  ratio, but how much of the time the power cap would bind at stock clocks was
+  not measured.
+- pp512 kept 0.82 of its depth-0 rate at 16384 with either type and 0.84 at
+  32768: in every round the shallower depth was slower (`b_extra`, round by
+  round). Nothing here explains it. f16 against q8_0 in pp512 ranged from
+  0.98 to 1.03.
+- The run's first invocation, q8_0 at 65536, started at 42 °C, the others of
+  its condition at 52 °C. Its pp512 was 15.3 % above the other five rounds'
+  mean and its tg128 0.3 %; its SM clock was about 2 to 3 % higher. This
+  widens q8_0's pp512 retention interval at 65536 (0.7278 to 0.8221) and the
+  type comparison there; it does not touch tg128.
+- 10 of 300 pp512 repetitions fell 12 to 16 % below their invocation's median,
+  nine of them at 65536 and 131072, like the slow repetitions L3 found.
+- No wait between invocations reached the 90 s limit (median 26 s); every
+  invocation after the first started at 52 °C or less.
