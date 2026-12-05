@@ -155,7 +155,9 @@ def kernel_xids(run: Path):
     out = []
     for line in txt.splitlines():
         code = re.search(r"Xid \(PCI:[^)]*\): (\d+),", line)
-        if code:
+        if "Xid" in line and not code:
+            out.append((None, None, None, line))   # described, never a host fault
+        elif code:
             m = re.search(r"pid=(\d+)", line)
             try:
                 t = dt.datetime.fromisoformat(line.split()[0]).timestamp()
@@ -181,7 +183,7 @@ def armrun(res, man, n_prompts, lib0):
     if Path(ident.get("model_path") or "").name != Path(man.get("target") or "?").name:
         return False, f"server loaded {ident.get('model_path')!r}", None
     if lib0 is not None and res.get("server_lib_sha256") != lib0:
-        return False, "its shared libraries differ from the first arm-run's", None
+        return False, "its shared libraries differ from those hashed when the run started", None
     if (res.get("argv") or []) != argv_of(man, arm):
         return False, "its argv differs from the registration", None
     if res.get("cpus_allowed") not in ("0-7", "0,1,2,3,4,5,6,7"):
@@ -300,14 +302,19 @@ RESULT: dict = {}   # what the decision needs, set by main() for a combined A an
 
 def main(run: Path) -> int:
     RESULT.clear()
-    RESULT.update({"verdicts": False, "pick": None, "usable": {}})
+    RESULT.update({"verdicts": False, "pick": None, "usable": {}, "phase": None, "libs": None})
     man, phase, cells, failures, notes, problems, xids = load(run)
+    RESULT.update({"phase": phase, "libs": man.get("server_lib_sha256")})
+    no_verdict_decision = ("Decision: later phases run without speculation until a registered "
+                           "rerun gives verdicts." if phase != "A2" else
+                           "A2 gave no verdicts: A's choice stands, unconfirmed (give A's "
+                           "directory as a second argument).")
     print(f"# Phase {phase or '?'}, {run.name}: {len(cells)} of {REPEATS * len(ARMS)} cells counted")
     for n in notes:
         print(f"- {n}")
     if not cells:
         print("\nNo verdicts: no counted arm-runs" + ("; " + "; ".join(problems) if problems else "") + ".")
-        print("Decision: later phases run without speculation until a registered rerun gives verdicts.")
+        print(no_verdict_decision)
         return 1
     max_tokens = man["max_tokens"]
     tags = [r["tag"] for r in next(iter(cells.values()))["rows"]]
@@ -498,7 +505,7 @@ def main(run: Path) -> int:
         why.append("prediction 1 fails: the two baselines are not within +/-1 % of each other")
     if why:
         print("\nNo verdicts: " + "; ".join(why) + ".")
-        print("Decision: later phases run without speculation until a registered rerun gives verdicts.")
+        print(no_verdict_decision)
         return 1
     print("\n## Verdicts")
     print(f"- P1, the two baselines within +/-1 % over blocks: holds. Their text is identical in "
@@ -663,8 +670,10 @@ def after_a2(a2: dict, a: dict) -> str:
                 + (f"depth {a['pick']}" if a["pick"] else "no speculation"))
     if not a["verdicts"]:
         return "A gave no verdicts: no speculation until a registered rerun gives them"
-    if a["pick"] is not None and a["pick"] == a2["pick"]:
-        return f"depth {a['pick']}, chosen by both"
+    if a["libs"] != a2["libs"]:
+        return "no speculation: A and A2 did not run the same build"
+    if a["pick"] == a2["pick"]:
+        return f"depth {a['pick']}, named by both" if a["pick"] else "no speculation, named by both"
     both = sorted(set(a["usable"]) & set(a2["usable"]))
     return (f"depth {both[0]}, the smallest depth shown more than 1 % faster in both, without two "
             f"failures in either" if both else "no speculation: no depth is usable in both")
@@ -676,8 +685,17 @@ if __name__ == "__main__":
         import contextlib
         import io
         a2 = dict(RESULT)
-        with contextlib.redirect_stdout(io.StringIO()):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
             main(Path(sys.argv[2]))
+        a = dict(RESULT)
         print("\n## Decision for phases run after A2")
-        print(f"- {after_a2(a2, dict(RESULT))}")
+        if a2["phase"] != "A2" or a["phase"] != "A":
+            print(f"- not computed: the first directory is phase {a2['phase']}, the second "
+                  f"{a['phase']}; it needs A2 first, then A")
+            sys.exit(2)
+        if not a["verdicts"]:
+            print("- A's reading: " + next((ln for ln in buf.getvalue().splitlines()
+                                            if ln.startswith("No verdicts")), "no verdicts"))
+        print(f"- {after_a2(a2, a)}")
     sys.exit(rc)

@@ -799,7 +799,8 @@ and the README says MTP did not speed up decode on this host under these
 conditions. A depth not judged, or failed twice, is not used. If no verdicts
 are computed, for any reason above, later phases run without speculation
 until a registered rerun gives them. The choice is provisional until A2.
-Phases run after A2 use the depth both chose. If A and A2 differ, they use the
+Phases run after A2 use the depth both decisions name (no speculation if both
+name none), provided A and A2 ran the same build. If A and A2 differ, they use the
 smallest depth that both show more than 1 % faster (lower bound above 1.01)
 without two failures in either, otherwise no speculation; results from phases
 run before A2 that used A's depth say so. If A2 gives no verdicts, A's choice
