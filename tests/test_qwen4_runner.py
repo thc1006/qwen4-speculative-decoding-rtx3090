@@ -205,3 +205,78 @@ class AChangedSplitIsNamed(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Captured:
+    """What chat() would have sent, without a server."""
+
+    def __init__(self, m):
+        self.body = None
+        outer = self
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b'{"choices":[{"message":{"content":"x"},"finish_reason":"length"}],"timings":{}}'
+
+        def urlopen(req, timeout=None):
+            import json as _j
+            outer.body = _j.loads(req.data)
+            return Resp()
+
+        self.patch = mock.patch.object(m.urllib.request, "urlopen", urlopen)
+
+
+def sent(m):
+    c = Captured(m)
+    with c.patch:
+        m.chat("s", "u", hardcap=False)
+    return c.body
+
+
+class TheRequestFieldsAreChoices(unittest.TestCase):
+
+    def test_logprobs_are_asked_for_unless_turned_off(self):
+        self.assertIs(sent(load())["logprobs"], True)
+        self.assertNotIn("logprobs", sent(load(BENCH_LOGPROBS="off")))
+
+    def test_cache_prompt_is_sent_only_when_set(self):
+        self.assertNotIn("cache_prompt", sent(load()))
+        self.assertIs(sent(load(BENCH_CACHE_PROMPT="off"))["cache_prompt"], False)
+        self.assertIs(sent(load(BENCH_CACHE_PROMPT="on"))["cache_prompt"], True)
+
+    def test_an_unknown_cache_prompt_value_is_refused(self):
+        with self.assertRaises(SystemExit):
+            load(BENCH_CACHE_PROMPT="maybe")
+
+
+class MtBench40IsFiveFirstTurnsPerCategory(unittest.TestCase):
+
+    def test_the_selection(self):
+        import json
+        m = load(BENCH_PROMPTS="mtbench40")
+        qs = [json.loads(x) for x in (ROOT / "bench/prompts/mt_bench_question.jsonl")
+              .read_text(encoding="utf-8").splitlines() if x.strip()]
+        self.assertEqual(len(m.PROMPTS), 40)
+        cats = {}
+        for tag, system, user in m.PROMPTS:
+            qid, cat = tag[2:].split("_", 1)
+            q = next(q for q in qs if q["question_id"] == int(qid))
+            self.assertEqual(q["category"], cat)
+            self.assertEqual(user, q["turns"][0])
+            self.assertEqual(system, "You are a helpful assistant.")
+            cats.setdefault(cat, []).append(int(qid))
+        self.assertEqual(len(cats), 8)
+        for cat, ids in cats.items():
+            lowest = sorted(q["question_id"] for q in qs if q["category"] == cat)[:5]
+            self.assertEqual(sorted(ids), lowest)
+
+    def test_the_file_is_the_one_the_source_note_names(self):
+        import hashlib
+        h = hashlib.sha256((ROOT / "bench/prompts/mt_bench_question.jsonl").read_bytes()).hexdigest()
+        self.assertIn(h, (ROOT / "bench/prompts/MT_BENCH_SOURCE.txt").read_text())

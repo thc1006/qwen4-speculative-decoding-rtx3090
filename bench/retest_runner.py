@@ -250,6 +250,10 @@ if HARDCAP_SUFFIX:
 _THINK_RAW = os.environ.get("BENCH_THINK", "on")
 THINK = "on" if _env_bool("BENCH_THINK", True) else "off"
 CONCURRENCY = _env_int("BENCH_CONCURRENCY", 1, 1)
+# Whether requests carry `logprobs` (the token ids) and what they say about the
+# server's prompt cache. `default` sends no cache_prompt field.
+LOGPROBS = _env_bool("BENCH_LOGPROBS", True)
+CACHE_PROMPT = _env_choice("BENCH_CACHE_PROMPT", "default", ("default", "on", "off"))
 ORDER_MODE = _env_choice("BENCH_ORDER", "latin",
                          ("latin", "cyclic", "mirrored", "williams"))
 # `williams` randomises its row order; the seed is recorded so the schedule is
@@ -481,7 +485,27 @@ PROMPTS_EXTENDED: list[tuple[str, str, object]] = [
      "expression, then the number."),
 ]
 
-PROMPT_SETS = {"v1": PROMPTS, "extended": PROMPTS_EXTENDED}
+def _mtbench40() -> list[tuple[str, str, str]]:
+    """MT-Bench's first turns, five per category: the lowest question_ids.
+
+    The file is FastChat's, unchanged (bench/prompts/MT_BENCH_SOURCE.txt). MT-Bench
+    has no system prompt; the runner always sends one, so it is the same neutral
+    sentence for every question.
+    """
+    path = Path(__file__).resolve().parent / "prompts" / "mt_bench_question.jsonl"
+    qs = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    cats: list[str] = []
+    for q in qs:
+        if q["category"] not in cats:
+            cats.append(q["category"])
+    out = []
+    for c in cats:
+        for q in sorted((q for q in qs if q["category"] == c), key=lambda q: q["question_id"])[:5]:
+            out.append((f"mt{q['question_id']}_{c}", "You are a helpful assistant.", q["turns"][0]))
+    return out
+
+
+PROMPT_SETS = {"v1": PROMPTS, "extended": PROMPTS_EXTENDED, "mtbench40": _mtbench40()}
 _PS = os.environ.get("BENCH_PROMPTS", "v1").strip().lower()
 if _PS not in PROMPT_SETS:
     sys.exit(f"BENCH_PROMPTS must be one of {', '.join(PROMPT_SETS)}")
@@ -1558,9 +1582,15 @@ def chat(system: str, user, *, hardcap: bool) -> dict:
         "temperature": 0.0,
         "seed": 42,
         "stream": False,
-        # token ids arrive through logprobs on this endpoint - see module docstring
-        "logprobs": True,
     }
+    # token ids arrive through logprobs on this endpoint - see module docstring.
+    # At a274a3948 a request with logprobs makes the server rank the whole
+    # vocabulary for every generated token, inside predicted_ms, so a timed run
+    # can turn it off and compare the generated text instead.
+    if LOGPROBS:
+        body["logprobs"] = True
+    if CACHE_PROMPT != "default":
+        body["cache_prompt"] = CACHE_PROMPT == "on"
     if THINK == "off":
         body["chat_template_kwargs"] = {"enable_thinking": False}
     if IGNORE_EOS or hardcap:
@@ -2271,6 +2301,7 @@ def main() -> None:
         # arms that read both ways under the suffix; each ran as itself
         "ambiguous_arms": AMBIGUOUS_ARMS,
         "repeats": REPEATS, "max_tokens": MAX_TOKENS,
+        "logprobs": LOGPROBS, "cache_prompt": CACHE_PROMPT,
         "temperature": 0.0, "seed": 42, "think": THINK, "think_env": _THINK_RAW, "ignore_eos": IGNORE_EOS,
         "concurrency": CONCURRENCY, "fit": FIT, "ctx": CTX,
         "runner_sha256": runner_sha256(),
