@@ -152,6 +152,7 @@ def l2_figure(mode: str) -> None:
 
 
 # ---- L3: does other work slow the benchmark ---------------------------------
+MARKER_PT = 6.5
 L3_GROUPS = [  # top to bottom; a gap separates the groups. Numbers are vCPUs.
     [("N2", "idle, second reference", "blue", "o")],
     [("C", "3 CPU workers, 8–10", "green", "s"),
@@ -185,25 +186,28 @@ def l3_figure(mode: str) -> None:
     fig.subplots_adjust(left=0.315, right=0.625, top=0.80, bottom=0.07, hspace=0.36)
     header(fig, c, "Does other work on the host slow the benchmark? (L3)",
            "Change against the idle reference, mean over ten rounds, 90 % interval.\n"
-           "Shaded: the bound registered before the run. Numbers in labels are vCPUs;\n"
-           "the benchmark ran on 0–7. tg128 means are ticks, narrower than a marker.")
+           "Shaded: the bound registered before the run. 8–10 and 0–7 are vCPUs.\n"
+           "A tick marks a mean whose interval is narrower than a marker; exact values right.")
     for ax, test in ((axes[0], "tg128"), (axes[1], "pp512")):
         b = 100 * l3_report.BOUND[test]
         ax.axvspan(-b, b, color=c["band"], zorder=0, lw=0)
         for e in (-b, b):   # the band alone is 1.2:1 against the background
             ax.axvline(e, color=c["mut"], lw=1.2, ls=(0, (4, 3)), zorder=0.5)
         ax.axvline(0, color=c["mut"], lw=0.8, zorder=1)
+        # points per percentage point on this axis, so a mark's width can be
+        # compared with the interval it sits on
+        pt_per_pc = (fig.subplotpars.right - fig.subplotpars.left) * W * 72 / (3 - (-15))
         for yy, cond, name, col, mk in layout:
             x = table[(cond, test)]
             m, lo, hi = (100 * (x[k] - 1) for k in ("ratio", "lo", "hi"))
             ax.plot([lo, hi], [yy, yy], color=c[col], lw=2.0, solid_capstyle="butt", zorder=2)
-            # A marker wider than its interval would draw a width the data do not
-            # have. tg128's intervals are a few pixels, so its mean is a tick.
-            if test == "tg128":
+            # A marker wider than half its interval would hide a width the data
+            # have, so such a mean is a tick, and the value is printed beside it.
+            if (hi - lo) * pt_per_pc < 2 * MARKER_PT:
                 ax.plot([m, m], [yy - 0.3, yy + 0.3], color=c[col], lw=1.6, zorder=3)
             else:
-                ax.plot(m, yy, mk, ms=6.5, mfc=c[col], mec=c["bg"], mew=0.6, zorder=3)
-            verdict = ("yes" if x["eq"] else "slower" if x["slower"] else "not shown")
+                ax.plot(m, yy, mk, ms=MARKER_PT, mfc=c[col], mec=c["bg"], mew=0.6, zorder=3)
+            verdict = ("yes" if x["eq"] else "below" if x["slower"] else "not shown")
             ax.text(1.0, yy, signed(m), transform=right_of_axes(ax, fig, 34), va="center", ha="right")
             ax.text(1.0, yy, f"{signed(lo)} to {signed(hi)}", transform=right_of_axes(ax, fig, 40),
                     va="center", color=c["mut"])
@@ -262,7 +266,7 @@ def l3_repetitions_figure(mode: str) -> None:
                     (lo_x if v < cut else hi_x).append(pos[seq])
                     (lo_y if v < cut else hi_y).append(v)
         ax.plot(hi_x, hi_y, "o", ms=3.2, mfc="none", mec=c["mut"], mew=0.7, ls="none", zorder=2)
-        ax.plot(lo_x, lo_y, "o", ms=4.2, mfc=c["vermillion"], mec=c["vermillion"], mew=0.7,
+        ax.plot(lo_x, lo_y, "o", ms=4.2, mfc=c["fg"], mec=c["fg"], mew=0.7,
                 ls="none", zorder=3)
         ax.axhline(cut, color=c["fg"], lw=1.1, ls=(0, (5, 3)), zorder=1)
         for rnd, x0 in starts.items():
@@ -311,19 +315,19 @@ def tables() -> str:
         cells = []
         for t in ("tg128", "pp512"):
             x = table[(cond, t)]
-            v = "yes" if x["eq"] else "slower" if x["slower"] else "not shown"
+            v = "yes" if x["eq"] else "below" if x["slower"] else "not shown"
             cells += [signed(100 * (x["ratio"] - 1)),
                       f"{signed(100 * (x['lo'] - 1))} to {signed(100 * (x['hi'] - 1))}", v]
         out.append(f"| {cond}, {name} | " + " | ".join(cells) + " |")
     out += ["", "plot_l3_repetitions", "",
-            "| conditions | repetitions | below the cut | invocations with one below | lowest |",
+            "| conditions | repetitions | below the cut | invocations with one or more below | lowest |",
             "|---|---|---|---|---|"]
     inv, _, _, _ = l3_dips.repetitions(L3_RUN)
     _, cut = l3_dips.slow_cut(inv)
     for conds, label in REP_GROUPS:
         g = [pp for _, _, c, pp in inv if c in conds]
         below = [v for pp in g for v in pp if v < cut]
-        out.append(f"| {', '.join(conds)} | {5 * len(g)} | {len(below)} | "
+        out.append(f"| {', '.join(conds)} | {sum(len(pp) for pp in g)} | {len(below)} | "
                    f"{sum(min(pp) < cut for pp in g)} of {len(g)} | {min(v for pp in g for v in pp):,.0f} |")
     out.append(f"\nCut: {cut:,.1f} tok/s.")
     return "\n".join(out) + "\n"

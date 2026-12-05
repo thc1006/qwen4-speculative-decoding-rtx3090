@@ -17,12 +17,12 @@ plot_l3_interference
 | M, memory bandwidth, 8–10 | −0.7 | −0.8 to −0.5 | yes | −3.0 | −4.6 to −1.4 | not shown |
 | R, repo's tests, 8–10 | −0.1 | −0.2 to 0.0 | yes | −1.5 | −2.9 to −0.2 | not shown |
 | T0, GPU sampler stopped | −0.2 | −0.2 to −0.1 | yes | −1.3 | −2.4 to −0.2 | not shown |
-| W, 20 % of vCPU 7 | 0.0 | −0.1 to +0.1 | yes | −4.4 | −6.0 to −2.6 | slower |
-| P, 8 CPU workers, 0–7 | −8.9 | −9.3 to −8.6 | slower | −11.7 | −13.8 to −9.5 | slower |
+| W, 20 % of vCPU 7 | 0.0 | −0.1 to +0.1 | yes | −4.4 | −6.0 to −2.6 | below |
+| P, 8 CPU workers, 0–7 | −8.9 | −9.3 to −8.6 | below | −11.7 | −13.8 to −9.5 | below |
 
 plot_l3_repetitions
 
-| conditions | repetitions | below the cut | invocations with one below | lowest |
+| conditions | repetitions | below the cut | invocations with one or more below | lowest |
 |---|---|---|---|---|
 | N, N2, C | 150 | 0 | 0 of 30 | 4,616 |
 | M, R, T0 | 150 | 13 | 10 of 30 | 3,726 |
