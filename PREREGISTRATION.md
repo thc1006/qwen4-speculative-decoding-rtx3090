@@ -1123,6 +1123,54 @@ earlier phases), so that its results are comparable with these. Measuring the
 effect of the offsets would take a run at stock clocks, registered as its own
 phase when the host can be changed.
 
+### Phase A, more description after the results, 2026-12-05
+
+Written after the results, from the same run, without the GPU:
+`analysis/a_more.py`, output in `analysis/a_more_a_20261205_144004.md`. It was
+prompted by the qwen3.8 repository's finding that on this card its
+speculative arms decoded at a 2 to 4 % lower clock than its baseline.
+
+- **The SM clock hardly differs between arms.** Inside each request's decode
+  window, every arm's median SM clock was 2,010 MHz; each depth's mean clock
+  against its block's baselines differs by 0.08 % or less averaged over
+  blocks, and by -0.49 to +0.91 % in single blocks. The speculative arms drew
+  0.8 to 9.5 % more power, and at depth 4 the power-cap bit was set in 0.211
+  of the samples against 0.030 and 0.039 for the baselines, while depth 4's
+  mean clock was 0.04 % below theirs. A difference in SM clock can therefore
+  move the ratios above by under 0.1 % averaged over blocks and under 1 % in
+  any block. The memory clock was not sampled during decoding, only at the end
+  of each arm-run. This says nothing about the elasticities the erratum
+  transports.
+- **The step cost is now counted.** The server logs record each request's
+  verification steps. Leaving out each response's first token, which comes
+  from the prompt's batch, steps produced 1.80, 2.16, 2.28 and 2.28 tokens at
+  depths 1 to 4; all tokens per step over the decode-rate ratio gives 1.380,
+  1.600, 1.825 and 2.006, the values the results derived, within 0.01.
+  Measured directly per request, a step took 1.394 times a plain token at
+  depth 1, rising 0.226 per depth. Prediction 7 fails either way.
+- **About half of the slope is inside the drafting timer.** The server's own
+  timer around the draft call, which runs on the host and waits for the
+  draft's tokens, puts drafting at 0.120 of a plain token per step at depth 1
+  and 0.102 more per depth; the rest of the 0.21 is verification, rollback,
+  the draft head's pass over the verified tokens and the remainder. The timer
+  includes the draft's GPU time, since sampling each draft token synchronises
+  with the device; it can also include the end of the draft head's pass over
+  the verified tokens, which the server submits without waiting and no timer
+  of its own covers. The target's decode is waited for before it.
+- **Depth 4 gains nothing per step over depth 3.** Its steps produced 2.2750
+  tokens against 2.2800; the fourth draft position was accepted in 0.021 of
+  steps. Depth 4's lower ratio comes almost entirely from its higher step
+  cost.
+- **Position in the arm-run.** The prompts run in one fixed order, so this is
+  a fit across prompts, not a change over time: in both baselines the fitted
+  line falls about 0.5 % from the first position to the last (0.48 and 0.56
+  %). With a fixed effect per category the estimate is too imprecise to say
+  anything (baseline: -0.042 % per position, -0.104 to +0.020 %). Position,
+  category and time within an arm-run cannot be separated in this design.
+- **The baselines' text.** baseline-b gave the same text in all six of its
+  blocks for every prompt; baseline gave a different text in one block each
+  for mt113_math (from character 434) and mt132_extraction (from 284).
+
 ## Phase B: decode and prompt processing by context depth and K/V cache type
 
 Registered 2026-12-05, after Phase A and before any Phase B data. A review of
