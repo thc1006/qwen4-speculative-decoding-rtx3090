@@ -14,37 +14,28 @@ results within this repository, not with cards at stock clocks. What the
 offsets can and cannot change is in the
 [erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05).
 
+The quantisation used here, UD-IQ4_XS, is two files. The first, 20.5 GB, goes
+on the card. The second, 11.5 GB, is the per-layer n-gram table
+(`per_layer_token_embd`). llama.cpp keeps it in host memory, as it does every
+input-layer tensor, and gathers its rows on the CPU. The runs pass `-ot
+per_layer_token_embd=CPU`, which restates that.
+
 **Status, 2026-12-05:** phases L1 to L3, A and B have run. Their results and
 limits are below. Phase A's replication on another day, A2, has not.
 
-## How the measurements are made
+## Results so far
 
-Every phase is written into [PREREGISTRATION.md](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md)
-and committed before it runs: the conditions, their order, the analysis, and a
-numeric prediction for each question. The commit history is the record of what
-was fixed before the data existed. Results that a phase did not predict are
-reported as observations, not as findings.
+| phase | question | on this host |
+|---|---|---|
+| [L1](#l1-baseline-no-speculation) | How fast is plain decoding, and what moves it? | tg128 averaged 109.67 tok/s over six identical invocations with the table prefetched at load (`--lazy-mode off`, not llama.cpp's default); the fastest was 8.2 % above the slowest in tg128 and 66.0 % in pp512. CPU threads moved pp512 (648 tok/s at one, 1,914 at eight), not tg128. |
+| [L2](#l2-where-the-n-gram-table-is-read-from) | Does it matter how the 11.5 GB n-gram table is read? | Copied into process memory: means of tg128 134.13 tok/s and pp512 4,774.75, with tg128 within 0.4 % across six runs. Through the file mapping: prefetched at load, means of 113.49 and 1,733.60, with pp512 varying by 29.7 % from run to run; rows read on demand, llama.cpp's default here, 118.19 and 2,025.73, varying by 26.5 %. |
+| [L3](#l3-can-other-work-share-the-host) | Can other work run on vCPUs 8-10 while the benchmark runs on 0-7? | tg128 stayed within 1 % under every load there. pp512 stayed within 2 % under CPU load, but was not shown to under memory-bandwidth load or a loop of this repository's tests. Later phases run no other work during measurements and keep the 1 s GPU sampler. |
 
-Within a phase, conditions run in rounds whose order alternates, cycles
-through every order, or is drawn at random, so that drift
-over a session (temperature, page cache, clocks) falls on every condition. A
-condition that crashes or runs out of memory is reported as that outcome.
+## Phases
 
-## Host, build and weights
+<a id="phase-l1"></a><a id="l1-results"></a>
 
-| | |
-|---|---|
-| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); clock offsets +100 MHz graphics and +800 MT/s memory transfer rate, applied at boot by a service on this host, in every phase ([erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)) |
-| Host | KVM guest, 12 vCPUs of an i9-13900, 31 GiB RAM, Debian 13 |
-| llama.cpp | [`a274a3948`](https://github.com/ggml-org/llama.cpp/commit/a274a3948fa5c917d54a3f28fe8af74bca513688), CUDA 13.3, sm_86, built by [`build_llamacpp.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/build_llamacpp.sh) |
-| Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision `85a51187`, UD-IQ4_XS, sha256-checked by [`fetch_quant.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/fetch_quant.sh) |
-
-UD-IQ4_XS is two files. The first, 20.5 GB, goes on the card. The second,
-11.5 GB, is the per-layer n-gram table (`per_layer_token_embd`). llama.cpp keeps
-it in host memory, as it does every input-layer tensor, and gathers its rows on
-the CPU. The runs pass `-ot per_layer_token_embd=CPU`, which restates that.
-
-## Phase L1
+### L1: baseline, no speculation
 
 `llama-bench`, no speculative decoding, pp512 and tg128, five repetitions per
 invocation. Driver: [`bench/run_l1.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/bench/run_l1.sh).
@@ -53,8 +44,6 @@ invocation. Driver: [`bench/run_l1.sh`](https://github.com/thc1006/qwen4-specula
 - the n-gram table prefetched whole at load or row by row (`--lazy-mode off` or `on`), read through the file mapping either way
 - power limit 420, 350, 280 and 220 W
 - CPU threads 12, 8, 4, 2 and 1
-
-### L1 results
 
 46 invocations, all completed. On this host, tg128 at this phase's default
 arguments (`--lazy-mode off`, chosen before llama.cpp's own default was
@@ -78,7 +67,26 @@ Verdicts, numbers and caveats:
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l1_report_l1_20261205_004021.md),
 [raw data](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/results/l1_20261205_004021/index.tsv).
 
-### L2 results
+<a id="l2-results"></a>
+
+### L2: where the n-gram table is read from
+
+<a href="analysis/plot_l2_placement.png">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l2_placement_dark.png">
+  <img alt="Dot plots of tg128 and pp512 for three ways of reading the n-gram table, six invocations each: copied into process memory is fastest and steadiest. Numbers below." src="analysis/plot_l2_placement.png">
+</picture>
+</a>
+
+<details><summary>The numbers in this figure (tok/s)</summary>
+
+| placement | tg128 mean | tg128 range | pp512 mean | pp512 range |
+|---|---|---|---|---|
+| Copied into process memory (`--load-mode none`) | 134.13 | 133.82 to 134.42 | 4,774.75 | 4,678.74 to 4,820.59 |
+| Mapped, rows read on demand (`--lazy-mode on`) | 118.19 | 115.97 to 119.82 | 2,025.73 | 1,693.10 to 2,142.05 |
+| Mapped, prefetched at load (`--lazy-mode off`) | 113.49 | 109.66 to 114.91 | 1,733.60 | 1,458.17 to 1,891.00 |
+
+</details>
 
 L2 compared three ways of reading the table, six times each in balanced
 orders, with llama-bench pinned to eight vCPUs. Copying the table into process
@@ -86,7 +94,7 @@ memory (`--load-mode none`) ran tg128 at 134.13 tok/s and pp512 at 4,774.75,
 with the six tg128 values within 0.4 % of each other. Through the file mapping
 with llama.cpp's default lazy reads it ran 118.19 and 2,025.73, and with the
 whole table prefetched at load 113.49 and 1,733.60. In pp512 both mapped
-conditions varied from run to run, by 29.7 % and 26.5 %, and the copy by
+conditions varied from run to run, by 26.5 % and 29.7 % in that order, and the copy by
 3.0 %. Other work ran on the host during part of the phase, against its
 registration; the report shows how the figures change without the three
 invocations that span the timestamped activity (the copy stays fastest and
@@ -96,7 +104,30 @@ or on real text, was not measured.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l2-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l2_report_l2_20261205_012903.md).
 
-### L3 results
+<a id="l3-results"></a>
+
+### L3: can other work share the host
+
+<a href="analysis/plot_l3_interference.png">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l3_interference_dark.png">
+  <img alt="Change against the idle reference for seven L3 conditions, 90 % intervals, registered bounds shaded. tg128 within 1 % except with 8 workers on the benchmark's vCPUs; pp512 within 2 % only idle and under CPU load elsewhere. Numbers below." src="analysis/plot_l3_interference.png">
+</picture>
+</a>
+
+<details><summary>The numbers in this figure (change against the reference, %; 8–10 and 0–7 are vCPUs)</summary>
+
+| condition | tg128, % | 90 % interval | within 1 %? | pp512, % | 90 % interval | within 2 %? |
+|---|---|---|---|---|---|---|
+| N2, idle, second reference | 0.0 | −0.2 to +0.1 | yes | +0.1 | −0.2 to +0.4 | yes |
+| C, 3 CPU workers, 8–10 | 0.0 | −0.2 to +0.2 | yes | −0.2 | −0.5 to +0.2 | yes |
+| M, memory bandwidth, 8–10 | −0.7 | −0.8 to −0.5 | yes | −3.0 | −4.6 to −1.4 | not shown |
+| R, repo's tests, 8–10 | −0.1 | −0.2 to 0.0 | yes | −1.5 | −2.9 to −0.2 | not shown |
+| T0, GPU sampler stopped | −0.2 | −0.2 to −0.1 | yes | −1.3 | −2.4 to −0.2 | not shown |
+| W, 20 % of vCPU 7 | 0.0 | −0.1 to +0.1 | yes | −4.4 | −6.0 to −2.6 | below |
+| P, 8 CPU workers, 0–7 | −8.9 | −9.3 to −8.6 | below | −11.7 | −13.8 to −9.5 | below |
+
+</details>
 
 L3 asked whether other work can run on three of the host's vCPUs while the
 benchmark runs on eight others, and whether the 1 s GPU sampler every phase
@@ -125,7 +156,28 @@ context-switch timeout (Xid 109) and were run again.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l3-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l3_report_l3_20261205_025955.md).
 
-### Phase A results
+<a href="analysis/plot_l3_repetitions.png">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l3_repetitions_dark.png">
+  <img alt="Every pp512 repetition of L3 in run order, in three panels by condition group, with the slow ones filled: none for N, N2 and C, 13 for M, R and T0, 43 for W and P. Numbers below." src="analysis/plot_l3_repetitions.png">
+</picture>
+</a>
+
+<details><summary>The numbers in this figure</summary>
+
+| conditions | repetitions | below the cut | invocations with one or more below | lowest |
+|---|---|---|---|---|
+| N, N2, C | 150 | 0 | 0 of 30 | 4,616 |
+| M, R, T0 | 150 | 13 | 10 of 30 | 3,726 |
+| W, P | 100 | 43 | 17 of 20 | 3,680 |
+
+Cut: 4,372.7 tok/s.
+
+</details>
+
+<a id="phase-a-results"></a>
+
+### A: MTP speculative decoding by draft depth
 
 Phase A measured MTP speculative decoding with the head embedded in the Qwen4
 GGUF, at draft depths 1 to 4, through llama-server on MT-Bench's first turns
@@ -155,7 +207,9 @@ registered. This is one session; the replication, A2, has not run.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-a-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/a_report_a_20261205_144004.md).
 
-### Phase B results
+<a id="phase-b-results"></a>
+
+### B: decode by context depth and K/V cache type
 
 Phase B measured llama-bench's decode (tg128) and prompt processing (pp512)
 with 16,384 to 131,072 tokens already in the cache, the K/V cache in q8_0 or
@@ -175,6 +229,28 @@ with GPU faults this host had not logged since it booted in October (Xid 13,
 whether the build or the clock offsets cause the faults.
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-b-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/b_report_b_20261205_191636.md).
+
+## How the measurements are made
+
+Every phase is written into [PREREGISTRATION.md](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md)
+and committed before it runs: the conditions, their order, the analysis, and a
+numeric prediction for each question. The commit history is the record of what
+was fixed before the data existed. Results that a phase did not predict are
+reported as observations, not as findings.
+
+Within a phase, conditions run in rounds whose order alternates, cycles
+through every order, or is drawn at random, so that drift
+over a session (temperature, page cache, clocks) falls on every condition. A
+condition that crashes or runs out of memory is reported as that outcome.
+
+## Host, build and weights
+
+| | |
+|---|---|
+| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); clock offsets +100 MHz graphics and +800 MT/s memory transfer rate, applied at boot by a service on this host, in every phase ([erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)) |
+| Host | KVM guest, 12 vCPUs of an i9-13900, 31 GiB RAM, Debian 13 |
+| llama.cpp | [`a274a3948`](https://github.com/ggml-org/llama.cpp/commit/a274a3948fa5c917d54a3f28fe8af74bca513688), CUDA 13.3, sm_86, built by [`build_llamacpp.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/build_llamacpp.sh) |
+| Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision `85a51187`, UD-IQ4_XS, sha256-checked by [`fetch_quant.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/fetch_quant.sh) |
 
 ## Figures from elsewhere this work starts from
 

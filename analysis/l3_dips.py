@@ -28,8 +28,11 @@ from l3_report import interval, psi_total, steal  # noqa: E402
 CONDS = ("N", "N2", "C", "M", "R", "T0", "W", "P")
 
 
-def main(run: Path) -> int:
-    inv, mem, cnt = [], {}, {}
+def repetitions(run: Path):
+    """The counted invocations' pp512 repetitions, as (seq, round, condition,
+    samples), with each one's steal and CPU pressure and its memory pressure.
+    analysis/plot.py draws from this too."""
+    inv, mem, cnt, skipped = [], {}, {}, []
     for r in csv.DictReader((run / "index.tsv").open(), delimiter="\t"):
         if not r.get("seq", "").isdigit() or r["valid"] != "yes":
             continue
@@ -37,15 +40,27 @@ def main(run: Path) -> int:
         recs = [json.loads(x) for x in (run / f"{tag}.jsonl").read_text().splitlines() if x.strip()]
         pp = next((x["samples_ts"] for x in recs if x["n_prompt"]), None)
         if pp is None:
-            print(f"- left out: {tag} has no pp512 row")
+            skipped.append(tag)
             continue
         inv.append((int(r["seq"]), int(r["round"]), r["name"], pp))
         cnt[int(r["seq"])] = (steal(run / f"{tag}.post") - steal(run / f"{tag}.pre"),
                               (psi_total(run / f"{tag}.post", "cpu") - psi_total(run / f"{tag}.pre", "cpu")) / 1000)
         mem[int(r["seq"])] = (psi_total(run / f"{tag}.post", "memory")
                               - psi_total(run / f"{tag}.pre", "memory")) / 1000
+    return inv, mem, cnt, skipped
+
+
+def slow_cut(inv) -> tuple[float, float]:
+    """The median N and N2 repetition, and 0.9 of it: below that, a repetition is slow."""
     ref = st.median(v for _, _, c, pp in inv if c in ("N", "N2") for v in pp)
-    cut = 0.9 * ref
+    return ref, 0.9 * ref
+
+
+def main(run: Path) -> int:
+    inv, mem, cnt, skipped = repetitions(run)
+    for tag in skipped:
+        print(f"- left out: {tag} has no pp512 row")
+    ref, cut = slow_cut(inv)
     print(f"# pp512 repetitions below {cut:.0f} t/s (0.9 of {ref:.1f}, the median N and N2 repetition)\n")
     print("| condition | invocations | with one or more | repetitions below |")
     print("|---|---|---|---|")
