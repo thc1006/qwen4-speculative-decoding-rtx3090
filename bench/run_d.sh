@@ -213,15 +213,21 @@ timeout 60 bash bench/gpu_state.sh --expect > "$OUT/gpu_state.txt" 2>&1 \
 ps -eo pid,ppid,etimes,pcpu,args > "$OUT/ps_start.txt" 2>&1
 ARMED=1
 
-spawn tele env BENCH_TELEMETRY_OUT="$OUT/telemetry.csv" taskset -c "$TELE_CPU" chrt -i 0 \
-  bash bench/gpu_telemetry.sh raw 1 d >> "$OUT/telemetry.start" 2>&1 || die "the GPU sampler did not start"
-# every 5 s: the time, CPU and memory pressure totals, and the per-vCPU counters
-spawn host taskset -c "$TELE_CPU" chrt -i 0 bash -c 'while :; do
-  printf "@ %s\n" "$(date +%s.%N)"; cat /proc/pressure/cpu /proc/pressure/memory
-  grep "^cpu[0-9]" /proc/stat; sleep 5; done' > "$OUT/host.log" 2>&1 || die "the host sampler did not start"
-sleep 2
-[ -s "$OUT/telemetry.csv" ] || die "the GPU sampler wrote nothing"
-[ -s "$OUT/host.log" ] || die "the host sampler wrote nothing"
+# The samplers run for the registered runs only. The load pilot keeps nothing
+# a decode rate could be derived from, and a 1 s trace of utilisation and
+# power over two requests is such a thing; its peak memory comes from the
+# runner's own sampler.
+if [ "$PILOT" != load ]; then
+  spawn tele env BENCH_TELEMETRY_OUT="$OUT/telemetry.csv" taskset -c "$TELE_CPU" chrt -i 0 \
+    bash bench/gpu_telemetry.sh raw 1 d >> "$OUT/telemetry.start" 2>&1 || die "the GPU sampler did not start"
+  # every 5 s: the time, CPU and memory pressure totals, and the per-vCPU counters
+  spawn host taskset -c "$TELE_CPU" chrt -i 0 bash -c 'while :; do
+    printf "@ %s\n" "$(date +%s.%N)"; cat /proc/pressure/cpu /proc/pressure/memory
+    grep "^cpu[0-9]" /proc/stat; sleep 5; done' > "$OUT/host.log" 2>&1 || die "the host sampler did not start"
+  sleep 2
+  [ -s "$OUT/telemetry.csv" ] || die "the GPU sampler wrote nothing"
+  [ -s "$OUT/host.log" ] || die "the host sampler wrote nothing"
+fi
 
 {
   echo "date: $(date -Iseconds)"; echo "host: $(hostname)"; uname -a
@@ -243,6 +249,7 @@ sleep 2
 
 # samplers: a run whose 1 s or 5 s sampler died has no record of its conditions
 samplers_alive() {
+  [ "$PILOT" = load ] && return 0
   alive tele || die "the GPU sampler died ($1)"
   alive host || die "the host sampler died ($1)"
 }

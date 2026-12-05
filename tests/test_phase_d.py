@@ -740,8 +740,28 @@ def effect(arm, n):
     return 1 + (e - 1) * (1.0 if n == 1 else 0.5 if n == 4 else 0.2)
 
 
+def mtp_log(rows, n_warm, extra_drafts=0):
+    """A server log as an MTP arm-run writes it at -lv 4: after each request, warm-up
+    first, its `acc per pos` line and the cumulative statistics line. With
+    `extra_drafts`, `#gen drafts` runs ahead of the accept calls by that many a request,
+    as it does when several sequences draft in one call."""
+    reqs = [(11, 10, 20, 5)] * n_warm + [
+        (r["predicted_n"] - 1 - r["draft_n_accepted"], r["predicted_n"] - 1 - r["draft_n_accepted"],
+         r["draft_n"], r["draft_n_accepted"]) for r in rows]
+    out, A, GD, GT, AT = [], 0, 0, 0, 0
+    for i, (steps, calls, drafted, acc) in enumerate(reqs):
+        A, GD, GT, AT = A + calls, GD + calls + extra_drafts, GT + drafted, AT + acc
+        out.append(f"0.01.{i:03d}.000 I slot print_timing: id  0 | task {i} |      acc per pos = "
+                   f"({acc / steps:.3f}, 0.000)\n")
+        out.append(f"0.01.{i:03d}.001 I spec common_specu: statistics        draft-mtp: #calls(b,g,a) = "
+                   f"{i + 1} {A} {A}, #gen drafts = {GD}, #acc drafts = {AT}, #gen tokens = {GT}, "
+                   f"#acc tokens = {AT}, #mean acc len = 1.50, #acc rate/pos = ({AT / A:.3f}, 0.000), "
+                   f"dur(b,g,a) = 0.001, 0.100, 0.010 ms\n")
+    return "".join(out)
+
+
 def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retried=(),
-          reasoning=(), seed=1):
+          reasoning=(), seed=1, logs=False, extra_drafts=0):
     """A synthetic run directory as bench/run_d.sh leaves it.
 
     skip: (arm, rep) with no file; crash: (arm, rep, attempt) that crashed;
@@ -811,8 +831,17 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
                 "server_lib_sha256": {"libllama.so": "l" * 64}, "argv": D.argv_of(man, arm),
                 "server_mapped": {"/usr/lib/libcuda.so.1": {"size": 1, "sha256": "c" * 64}},
                 "cpus_allowed": "0-7", "rows": rows, "server_log_facts": facts,
-                "max_client_requests_in_flight": n, "server_log": "server_logs/none.log",
-                "wall_clock": {"monotonic_offset_before": T0_UNIX}}
+                "max_client_requests_in_flight": n, "server_log": f"server_logs/{arm}__rep{rep}.log",
+                # each arm-run at its own time: a minute per arm, ten per block
+                "wall_clock": {"monotonic_offset_before": T0_UNIX + 600 * rep + 60 * arms.index(arm)},
+                "_log": mtp_log(rows, n, extra_drafts) if (logs and D.is_mtp(arm)) else None}
+
+    def write(dd, name, rec):
+        log = rec.pop("_log")
+        if log is not None:
+            (dd / "server_logs").mkdir(exist_ok=True)
+            (dd / rec["server_log"]).write_text(log)
+        (dd / name).write_text(json.dumps(rec))
 
     sq = d / "sq1"
     sq.mkdir(parents=True)
@@ -821,23 +850,28 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
     for rep in range(8):
         for arm in arms:
             if (arm, rep) not in skip:
-                (sq / f"{arm}__rep{rep}.json").write_text(json.dumps(record(arm, rep, "first")))
+                write(sq, f"{arm}__rep{rep}.json", record(arm, rep, "first"))
     for i, (arm, rep, attempt) in enumerate(sorted(retried, key=lambda x: (x[2], x[1], x[0]))):
         rd = d / f"{dict(D.ATTEMPTS)[attempt]}_{arm}_rep{rep}"
         rd.mkdir()
         (rd / "manifest.json").write_text(json.dumps({**manifest([arm]), "order_mode": "cyclic", "repeats": 1,
                                                       "created": f"2026-12-06T11:{i:02d}:00+0800"}))
-        (rd / f"{arm}__rep0.json").write_text(json.dumps(record(arm, rep, attempt)))
+        write(rd, f"{arm}__rep0.json", record(arm, rep, attempt))
         (rd / ("RUN_FAILED.json" if (arm, rep, attempt) in crash else "RUN_COMPLETE.json")).write_text("{}")
     (d / "env.txt").write_text(f"date: 2026-12-06T10:00:00+08:00\nrun: {run}  seed: {R['seed']}\n"
                                f"pilot: {1 if pilot else 0}  client cpus: 8-10\n")
     (d / "kernel.log").write_text("-- No entries --\n")
-    # one sample a second from the synthetic clock's zero, SM 1800 MHz, the cap bit on every other
+    # one sample a second from the synthetic clock's zero for two hours, SM 1800 MHz,
+    # the cap bit on every other, and memory falling a MiB a second, so a window's
+    # peak is the memory at its start
+    import datetime as dt_
+    zero = dt_.datetime(2026, 12, 6, 10, 0, 0)
     head = ("timestamp, index, memory.used [MiB], utilization.gpu [%], clocks.current.graphics [MHz], "
             "clocks.current.sm [MHz], power.draw [W], temperature.gpu, pstate, clocks_event_reasons.active")
-    lines = [head] + [f"2026/12/06 10:{i // 60:02d}:{i % 60:02d}.000, 0, 20000 MiB, 99 %, 1800 MHz, 1800 MHz, "
-                      f"350.00 W, 60, P2, {'0x0000000000000004' if i % 2 else '0x0000000000000000'}"
-                      for i in range(3600)]
+    lines = [head] + [f"{zero + dt_.timedelta(seconds=i):%Y/%m/%d %H:%M:%S}.000, 0, {30000 - i} MiB, 99 %, "
+                      f"1800 MHz, 1800 MHz, 350.00 W, 60, P2, "
+                      f"{'0x0000000000000004' if i % 2 else '0x0000000000000000'}"
+                      for i in range(7200)]
     (d / "telemetry.csv").write_text("\n".join(lines) + "\n")
     (d / "gpu_state_after.txt").write_text("graphics_clock_offset=100\n")
     if complete:
@@ -996,9 +1030,9 @@ class CountingAndRetries(unittest.TestCase):
             self.assertEqual(D.retries(d, 2), [("baseline", 1)])
 
     def test_an_arm_short_of_blocks_is_not_judged(self):
-        crash = {("ngram-cache", r, "first") for r in range(5)}
+        skip = {("ngram-cache", r) for r in range(5)}
         with tempfile.TemporaryDirectory() as t:
-            rc, out = report(build("d1", Path(t) / "d1_x", crash=crash))
+            rc, out = report(build("d1", Path(t) / "d1_x", skip=skip))
         self.assertEqual(rc, 0, out)
         self.assertIn("- ngram-cache: 3 counted blocks, fewer than 4; not judged", out)
         self.assertIn("- 2. not scored: ngram-cache", out)
@@ -1032,8 +1066,7 @@ class CountingAndRetries(unittest.TestCase):
                       retried={("spec-mtpe-n2-c4", r, "retry") for r in (1, 6)})
             rc, out = report(d)
         self.assertEqual(rc, 0, out)
-        self.assertIn("- spec-mtpe-n2-c4: failing at its level (a crash that is not a host fault in blocks "
-                      "[1, 6])", out)
+        self.assertIn("- spec-mtpe-n2-c4: failing at its level (crashes in blocks [1, 6])", out)
         self.assertIn("spec-mtpe-n2-c4: failing", out)
 
     def test_one_failed_block_in_d3_is_not_failing(self):
@@ -1042,7 +1075,7 @@ class CountingAndRetries(unittest.TestCase):
             rc, out = report(build("d3", Path(t) / "d3_x", crash=crash,
                                    retried={("spec-mtpe-n2-c4", 1, "retry")}))
         self.assertEqual(rc, 0, out)
-        self.assertIn("- spec-mtpe-n2-c4: crashed, not as a host fault, in blocks [1]", out)
+        self.assertIn("- spec-mtpe-n2-c4: a crash that counts in blocks [1]", out)
         self.assertNotIn("failing at its level", out)
 
     def test_a_crash_in_two_blocks_retried_successfully_is_still_failing(self):
@@ -1083,13 +1116,14 @@ class CountingAndRetries(unittest.TestCase):
             f.write_text(json.dumps(r))
             self.assertEqual(D.retries(d1, 1), [("spec-mtpe-n7", 2)])
 
-    def test_the_failing_rule_is_d3s(self):
+    def test_the_crash_rule_applies_in_d1_too(self):
         crash = {("spec-mtpe-n8", r, a) for r in (1, 6) for a in ("first", "retry")}
         with tempfile.TemporaryDirectory() as t:
             rc, out = report(build("d1", Path(t) / "d1_x", crash=crash,
                                    retried={("spec-mtpe-n8", r, "retry") for r in (1, 6)}))
-        self.assertNotIn("failing at its level", out)
-        self.assertIn("- spec-mtpe-n8: slower than no speculation", out)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("- spec-mtpe-n8: failing in this run (crashes in blocks [1, 6])", out)
+        self.assertIn("| MTP depth 8, thinking on | yes, once | spec-mtpe-n8: failing | - |", out)
 
     def test_an_ignore_eos_request_short_of_512_loses_its_arm_run(self):
         with tempfile.TemporaryDirectory() as t:
@@ -1322,10 +1356,16 @@ class EachClauseOfEachPrediction(unittest.TestCase):
         self.assertRegex(verdicts("d1", {"ngram-map-k4v-m8": E(1.0, -0.03, 0.03, -0.01, 0.01)}),
                          r"- 3\. .*: holds")
 
-    def test_point_estimates_print_four_decimals_and_say_unrounded(self):
-        out = verdicts("d1", {"spec-mtpe-n7": E(0.9104, -0.3, -0.01), "spec-ext-n4": E(0.40, -1.5, -0.5)})
-        self.assertIn("point estimate 0.9104 within 0.82 to 0.91, compared unrounded: fails", out)
-        self.assertIn("point estimate 0.4000 within 0.25 to 0.6, compared unrounded: holds", out)
+    def test_point_estimates_print_four_decimals_and_are_judged_rounded(self):
+        out = verdicts("d1", {"spec-mtpe-n7": E(0.9104, -0.3, -0.01), "spec-ext-n4": E(0.6049, -1.5, -0.5)})
+        self.assertIn("point estimate 0.9104 rounds to within 0.82 to 0.91: holds", out)
+        self.assertIn("point estimate 0.6049 rounds to within 0.25 to 0.6: holds", out)
+        out = verdicts("d1", {"spec-mtpe-n7": E(0.9151, -0.3, -0.01), "spec-ext-n4": E(0.6051, -1.5, -0.5)})
+        self.assertIn("point estimate 0.9151 rounds to within 0.82 to 0.91: fails", out)
+        self.assertIn("point estimate 0.6051 rounds to within 0.25 to 0.6: fails", out)
+        out = verdicts("d1", {"spec-mtpe-n7": E(0.8150, -0.3, -0.01), "spec-ext-n4": E(0.2449, -1.5, -0.5)})
+        self.assertIn("point estimate 0.8150 rounds to within 0.82 to 0.91: fails", out)
+        self.assertIn("point estimate 0.2449 rounds to within 0.25 to 0.6: fails", out)
 
     def test_p1_needs_slower(self):
         self.assertRegex(verdicts("d1", {"spec-mtpe-n7": E(0.86, -0.3, 0.01)}), r"- 1\. .*: fails")
@@ -1362,11 +1402,14 @@ class EachClauseOfEachPrediction(unittest.TestCase):
                        ia={"spec-mtpe-n2-c8": E(0.8, -0.4, -0.1)}, crashing={"spec-mtpe-n2-c8": [2, 3]})
         self.assertRegex(out, r"- 7\. .*: holds")
         self.assertIn("- 8. not scored", out)
-        self.assertIn("- spec-mtpe-n2-c8: crashing at that level, cause not separable from the host", out)
+        self.assertIn("- spec-mtpe-n2-c8: crashing at its level, cause not separable from the host", out)
 
     def test_four_blocks_are_judged(self):
-        self.assertRegex(verdicts("d1", {"ngram-cache": E(0.8, -0.4, -0.1, blocks=4)}),
-                         r"- 2\. ngram-cache slower: holds")
+        out = verdicts("d1", {"ngram-cache": E(0.8, -0.4, -0.1, blocks=4)})
+        self.assertRegex(out, r"- 2\. ngram-cache slower: holds")
+        self.assertIn("| `ngram-cache` | yes | ngram-cache: slower | yes |", out)
+        out = verdicts("d1", {"ngram-cache": E(0.8, -0.4, -0.1, blocks=3)})
+        self.assertIn("| `ngram-cache` | yes | ngram-cache: not judged | - |", out)
 
     def test_faster_where_qwen36_was_slower_is_the_opposite(self):
         self.assertIn("| `ngram-cache` | yes | ngram-cache: faster | no, the opposite |",
@@ -1387,8 +1430,7 @@ class EachClauseOfEachPrediction(unittest.TestCase):
         out = verdicts("d3", {"spec-mtpe-n2": E(0.8, -0.4, -0.1), "spec-mtpe-n2-c4": E(0.8, -0.4, -0.1),
                               "spec-mtpe-n2-c8": E(0.8, -0.4, -0.1), "spec-mtpe-n1-c8": E(1.2, 0.1, 0.3)})
         self.assertIn("| MTP depth 2 with requests in flight | at 8 only, weakly | spec-mtpe-n2: slower; "
-                      "spec-mtpe-n2-c4: slower; spec-mtpe-n2-c8: slower; spec-mtpe-n1-c8: faster | "
-                      "yes; no, the opposite |", out)
+                      "spec-mtpe-n2-c4: slower; spec-mtpe-n2-c8: slower; spec-mtpe-n1-c8: faster | yes |", out)
 
 
 class WhatIsComparedWithWhat(unittest.TestCase):
@@ -1473,21 +1515,24 @@ class Xid109(unittest.TestCase):
     def test_the_fixture_is_the_registered_code(self):
         self.assertRegex(self.LINE, r"Xid \(PCI:[^)]*\): 109, pid=\d+")
 
-    def test_a_host_fault_in_d1(self):
+    def test_d1_depth_8_with_xid_109_in_two_blocks_is_crashing(self):
         rc, out = self.run_with("d1", "spec-mtpe-n8", (1, 6))
         self.assertEqual(rc, 0, out)
-        self.assertIn("a host fault]", out)
-        self.assertIn("- spec-mtpe-n8: slower than no speculation", out)
+        self.assertIn("[Xid 109 against its server]", out)
+        self.assertNotIn("host fault", out)
+        self.assertIn("- spec-mtpe-n8: crashing in this run, cause not separable from the host", out)
+        self.assertIn("spec-mtpe-n8: crashing, cause not separable from the host | - |", out)
 
-    def test_a_host_fault_in_d2(self):
+    def test_d2_too(self):
         rc, out = self.run_with("d2", "spec-mtpe-n2-cap", (1, 6))
         self.assertEqual(rc, 0, out)
-        self.assertNotIn("crashing at that level", out)
+        self.assertIn("- spec-mtpe-n2-cap: crashing in this run", out)
+        self.assertIn("- 5. not scored", out)
 
     def test_d3_xid_109_in_two_blocks_is_crashing_at_that_level(self):
         rc, out = self.run_with("d3", "spec-mtpe-n2-c4", (1, 6))
         self.assertEqual(rc, 0, out)
-        self.assertIn("- spec-mtpe-n2-c4: crashing at that level, cause not separable from the host", out)
+        self.assertIn("- spec-mtpe-n2-c4: crashing at its level, cause not separable from the host", out)
         self.assertNotIn("failing at its level", out)
 
     def test_d3_not_when_the_baseline_at_that_level_has_one(self):
@@ -1633,7 +1678,8 @@ class TheReportDescribes(unittest.TestCase):
             rc, out = report(build("d1", Path(t) / "d1_x"))
         self.assertRegex(out, r"\| ngram-cache \| [^\n]* \| responses, n - 1 - accepted \| - \|\n")
         self.assertRegex(out, r"\| spec-ext-n4 \| [^\n]* \| responses, n - 1 - accepted \| - \|\n")
-        self.assertRegex(out, r"\| spec-mtpe-n7 \| [^\n]* \| log, per request \(0 of 8 logs\) \| - \|\n")
+        self.assertRegex(out, r"\| spec-mtpe-n7 \| \d+ \| \d+ \| [\d.]+ \| - \| - \| [^\n]* \| log, per request "
+                              r"\(0 of 8 logs\) \| - \|\n")
 
     def test_d3_describes_the_window_memory_and_length(self):
         with tempfile.TemporaryDirectory() as t:
@@ -1646,7 +1692,8 @@ class TheReportDescribes(unittest.TestCase):
         self.assertEqual(len(shares), 8)
         self.assertTrue(all(0 < x < 0.5 for x in shares), shares)
         self.assertIn("- baseline: 0.000 (1.00)", out)
-        self.assertRegex(out, r"Peak GPU memory[^\n]*\n- baseline: 20000")
+        # baseline is the first arm: its arm-runs start ten minutes apart, block by block
+        self.assertRegex(out, r"Peak GPU memory[^\n]*\n- baseline: 30000, 29400, 28800,")
         self.assertIn("## Generated length against no speculation", out)
         self.assertIn("99.375 % intervals", out)
 
@@ -2379,6 +2426,221 @@ class TheRegisteredFlagsAndParameters(unittest.TestCase):
             self.assertEqual(m.parse_arm("x-cap")["base"], "x-cap")
             self.assertEqual(m.parse_arm("x-cap-c4"),
                              {"base": "x-cap", "hardcap": False, "concurrency": 4, "alt_pin": False})
+
+
+
+class OneCrashRuleInEveryRun(unittest.TestCase):
+    """K1: the registered crash rule, the same in D1, D2 and D3 (per level)."""
+
+    LINE = (FIX / "kernel_xid109.log").read_text()
+
+    def run_d3(self, crash, retried, xid_pids=(), kernel_extra=""):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d3", Path(t) / "d3_x", crash=crash, retried=retried)
+            (d / "kernel.log").write_text("".join(self.LINE.replace("pid=2796053", f"pid={p_}")
+                                                  for p_ in xid_pids) + kernel_extra or "-- No entries --\n")
+            return report(d)
+
+    def test_an_xid_block_and_an_ordinary_crash_block_are_crashing(self):
+        # recheck probe5's S4
+        crash = {("spec-mtpe-n2-c8", r, a) for r in (1, 6) for a in ("first", "retry")}
+        rc, out = self.run_d3(crash, {("spec-mtpe-n2-c8", r, "retry") for r in (1, 6)}, xid_pids=(1001,))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("- spec-mtpe-n2-c8: crashing at its level, cause not separable from the host "
+                      "(crashes in blocks [1, 6]", out)
+        self.assertIn("- 8. not scored", out)
+        self.assertIn("- interaction spec-mtpe-n2-c8: not judged", out)
+        self.assertRegex(out, r"\| MTP depth 2 with requests in flight \| at 8 only, weakly \| [^|]*"
+                              r"spec-mtpe-n2-c8: crashing, cause not separable from the host;[^|]* \| - \|")
+
+    def test_an_xid_against_another_pid_does_not_count_as_one(self):
+        crash = {("spec-mtpe-n2-c8", r, a) for r in (1, 6) for a in ("first", "retry")}
+        rc, out = self.run_d3(crash, {("spec-mtpe-n2-c8", r, "retry") for r in (1, 6)}, xid_pids=(4242, 4343))
+        self.assertIn("- spec-mtpe-n2-c8: failing at its level (crashes in blocks [1, 6])", out)
+        self.assertNotIn("crashing at its level", out)
+        self.assertNotIn("[Xid 109 against its server]", out)
+
+    def test_an_xid_on_the_first_attempt_with_a_counted_retry_still_counts_its_block(self):
+        crash = {("spec-mtpe-n2-c8", r, "first") for r in (1, 6)}
+        rc, out = self.run_d3(crash, {("spec-mtpe-n2-c8", r, "retry") for r in (1, 6)}, xid_pids=(1001, 1006))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("64 of 64 cells counted", out)
+        self.assertIn("- spec-mtpe-n2-c8: crashing at its level", out)
+
+    def test_an_xid_where_a_baseline_at_that_level_has_one_costs_only_its_block(self):
+        crash = {("spec-mtpe-n2-c8", r, a) for r in (1, 6) for a in ("first", "retry")} | \
+            {("baseline-c8", 3, "first")}
+        retried = {("spec-mtpe-n2-c8", r, "retry") for r in (1, 6)} | {("baseline-c8", 3, "retry")}
+        rc, out = self.run_d3(crash, retried, xid_pids=(1001, 1006, 1003))
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("spec-mtpe-n2-c8: crashing", out)
+        self.assertNotIn("spec-mtpe-n2-c8: failing", out)
+        self.assertNotIn("- spec-mtpe-n2-c8: a crash that counts", out)
+
+    def test_an_xid_at_another_level_does_not_excuse_one_at_eight(self):
+        # recheck probe5's S7: the one-slot baseline's Xid 109 is at another level
+        crash = {("spec-mtpe-n2-c8", r, a) for r in (2, 5) for a in ("first", "retry")} | {("baseline", 3, "first")}
+        retried = {("spec-mtpe-n2-c8", r, "retry") for r in (2, 5)} | {("baseline", 3, "retry")}
+        rc, out = self.run_d3(crash, retried, xid_pids=(1002, 1005, 1003))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("- spec-mtpe-n2-c8: crashing at its level", out)
+
+    def test_a_baseline_crashing_at_eight_leaves_that_level_not_judged(self):
+        crash = {("baseline-c8", r, a) for r in (2, 5) for a in ("first", "retry", "retry2")}
+        retried = {("baseline-c8", r, a) for r in (2, 5) for a in ("retry", "retry2")}
+        rc, out = self.run_d3(crash, retried)
+        self.assertEqual(rc, 0, out)
+        for arm in ("spec-mtpe-n2-c8", "spec-mtpe-n1-c8"):
+            self.assertIn(f"- {arm}: not judged: baseline-c8 failing at its level", out)
+        self.assertIn("- interaction spec-mtpe-n2-c8: not judged", out)
+        self.assertIn("- 8. not scored", out)
+        self.assertRegex(out, r"- spec-mtpe-n2-c4: (faster|slower|not shown)")
+        self.assertIn("spec-mtpe-n2-c8: not judged", out[out.index("table of conditions"):])
+
+    def test_a_failing_baseline_in_d1_leaves_every_arm_not_judged(self):
+        crash = {("baseline", r, a) for r in (2, 5) for a in ("first", "retry", "retry2")}
+        retried = {("baseline", r, a) for r in (2, 5) for a in ("retry", "retry2")}
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = report(build("d1", Path(t) / "d1_x", crash=crash, retried=retried))
+        self.assertIn("- spec-ext-n4: not judged: baseline failing in this run", out)
+        self.assertIn("- 4. not scored", out)
+
+    def test_an_interaction_is_not_judged_when_an_arm_is_crashing(self):
+        out = verdicts("d3", {"spec-mtpe-n2": E(1.3, 0.1, 0.4), "spec-mtpe-n2-c8": E(1.0, -0.1, 0.1)},
+                       ia={"spec-mtpe-n2-c8": E(0.8, -0.4, -0.1)}, crashing={"spec-mtpe-n2-c8": [1, 2]})
+        self.assertIn("- interaction spec-mtpe-n2-c8: not judged", out)
+
+
+class TheReportsFurtherGuards(unittest.TestCase):
+    """The recheck's surviving mutants, each with a test that fails under it."""
+
+    def retries(self, d):
+        """D.retries, a refusal turned into a test failure rather than an error."""
+        try:
+            return D.retries(d, 1)
+        except SystemExit as e:
+            self.fail(f"the retries were refused: {e}")
+
+    def test_retries_run_in_the_order_they_were_created(self):
+        # created: spec-mtpe-n8 rep3's retry, then baseline rep5's; names sort the other way
+        crash = {("spec-mtpe-n8", 3, "first"), ("baseline", 5, "first")}
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = report(build("d1", Path(t) / "d1_x", crash=crash,
+                                   retried={("spec-mtpe-n8", 3, "retry"), ("baseline", 5, "retry")}))
+        self.assertRegex(out, r"\| 5 \| baseline \| retry \| spec-mtpe-n8 \(block 3, retry\) \|")
+
+    def drafting_row(self, out, arm):
+        m = re.search(rf"^\| {arm} \| (\d+) \| (\d+) \| [^|]+ \| (\S+) \|", out, re.M)
+        self.assertIsNotNone(m, out)
+        return int(m.group(1)), int(m.group(2)), m.group(3)
+
+    def test_drafting_in_d1_counts_only_the_kept_prompts_from_the_log(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x", logs=True)
+            # the first prompt left out, by one short baseline request
+            edit(d / "sq1" / "baseline__rep0.json",
+                 lambda r: r["rows"][0].update(predicted_n=20, finish_reason="stop"))
+            data, _ = D.load(d)
+            rc, out = report(d)
+        rows = [r for (rep_, a), res in data["cells"].items() if a == "spec-mtpe-n7" for r in res["rows"]
+                if r["tag"] != TAGS[0]]
+        drafted, accepted, steps = self.drafting_row(out, "spec-mtpe-n7")
+        self.assertEqual(drafted, sum(r["draft_n"] for r in rows))
+        self.assertEqual(accepted, sum(r["draft_n_accepted"] for r in rows))
+        self.assertEqual(int(steps), sum(r["predicted_n"] - 1 - r["draft_n_accepted"] for r in rows))
+
+    def test_steps_are_accept_calls_not_drafts_generated(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x", logs=True, extra_drafts=3)
+            data, _ = D.load(d)
+            rc, out = report(d)
+        rows = [r for (rep_, a), res in data["cells"].items() if a == "spec-mtpe-n7" for r in res["rows"]]
+        drafted, accepted, steps = self.drafting_row(out, "spec-mtpe-n7")
+        self.assertEqual(int(steps), sum(r["predicted_n"] - 1 - r["draft_n_accepted"] for r in rows))
+
+    def test_a_log_whose_lines_do_not_pair_with_the_requests_is_not_read(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x", logs=True)
+            data, _ = D.load(d)
+            res = data["cells"][(0, "spec-mtpe-n7")]
+            self.assertIsNotNone(D.log_requests(res))
+            lp = Path(res["_dir"]) / res["server_log"]
+            lp.write_text(lp.read_text() + lp.read_text().splitlines(keepends=True)[-1])
+            try:
+                got = D.log_requests(res)
+            except Exception as e:                       # noqa: BLE001 - a raise is a failure here
+                self.fail(f"log_requests raised {type(e).__name__} on a log that does not pair")
+            self.assertIsNone(got)
+
+    def test_a_retry_with_neither_marker_gives_no_verdicts(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x", crash={("spec-mtpe-n8", 3, "first")},
+                      retried={("spec-mtpe-n8", 3, "retry")})
+            (d / "retry_spec-mtpe-n8_rep3" / "RUN_COMPLETE.json").unlink()
+            rc, out = report(d)
+        self.assertEqual(rc, 1)
+        self.assertIn("retry_spec-mtpe-n8_rep3 has neither RUN_COMPLETE.json nor RUN_FAILED.json", out)
+
+    def test_a_retry_with_other_target_files_gives_no_verdicts(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x", crash={("spec-mtpe-n8", 3, "first")},
+                      retried={("spec-mtpe-n8", 3, "retry")})
+            edit(d / "retry_spec-mtpe-n8_rep3" / "manifest.json",
+                 lambda m_: m_["target_files"][1].update(sha256="0" * 64))
+            rc, out = report(d)
+        self.assertEqual(rc, 1)
+        self.assertIn("hashed another target than sq1", out)
+
+    def test_a_retry_with_other_libraries_gives_no_verdicts(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x", crash={("spec-mtpe-n8", 3, "first")},
+                      retried={("spec-mtpe-n8", 3, "retry")})
+            edit(d / "retry_spec-mtpe-n8_rep3" / "manifest.json",
+                 lambda m_: m_.update(server_lib_sha256={"libllama.so": "z" * 64}))
+            rc, out = report(d)
+        self.assertEqual(rc, 1)
+        self.assertIn("hashed other libraries when it started", out)
+
+    def test_the_mapped_reference_is_the_first_arm_run(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x")
+            # the last arm-run of the square maps another CUDA library
+            edit(d / "sq1" / "spec-ext-n4__rep7.json",
+                 lambda r: r.update(server_mapped={"/usr/lib/libcuda.so.1": {"size": 1, "sha256": "e" * 64}}))
+            self.assertEqual(self.retries(d), [("spec-ext-n4", 7)])
+
+    def test_a_crash_is_not_a_run_wide_reason(self):
+        crash = {(a, r, "first") for r in range(5) for a in D.RUNS["d1"]["arms"]}
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x", crash=crash)
+            self.assertEqual(len(self.retries(d)), 40)
+
+    def test_a_quarter_of_the_square_is_not_run_wide(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x")
+            for f in sorted((d / "sq1").glob("*__rep*.json"))[:20]:
+                edit(f, lambda r: r.update(cpus_allowed="8-15"))
+            self.assertEqual(len(self.retries(d)), 20)
+
+    def test_a_crashed_baseline_and_an_unreadable_kernel_log_still_get_verdicts(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x", crash={("baseline", 2, "first")},
+                      retried={("baseline", 2, "retry")})
+            (d / "kernel.log").write_text("KERNEL LOG UNAVAILABLE\n")
+            rc, out = report(d)
+        self.assertEqual(rc, 0, out)
+
+
+class TheLoadPilotRunsNoSampler(unittest.TestCase):
+    """K2: the GPU and host samplers do not run during the load pilot."""
+
+    def test_no_trace_and_no_host_log(self):
+        k = TheDriverUnderStubs()
+        p_, out, log, t = k.drive(D_RUN="", D_PILOT="load")
+        self.assertEqual(p_.returncode, 0, p_.stderr)
+        self.assertFalse((out / "telemetry.csv").exists())
+        self.assertFalse((out / "host.log").exists())
+        self.assertTrue((out / "RUN_COMPLETE").exists())
 
 
 if __name__ == "__main__":

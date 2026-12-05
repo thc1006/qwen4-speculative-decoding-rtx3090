@@ -2454,7 +2454,7 @@ def run_arm(arm: str, rep: int) -> dict:
             props = server_props(PORT)
         except Exception as e:  # noqa: BLE001 - bad flags / OOM / model rejected
             # server_pid on every path: a kernel Xid line names the pid, and
-            # that is how a host fault is told from a crash of the arm
+            # that is how an Xid 109 is tied to its server
             return {"arm": arm, "repeat": rep, "ready_s": None, "server_pid": proc.pid,
                     "argv": proc._cmd,  # type: ignore[attr-defined]
                     "gpu_before": gpu_before, "gpu_after": nvidia_smi(),

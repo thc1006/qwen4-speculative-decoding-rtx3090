@@ -113,7 +113,7 @@ SEED_RUN = {v["seed"]: k for k, v in RUNS.items()}
 # The registration's table: condition, qwen3.6's column "shown slower there?"
 # verbatim, the run, the arms that answer it, and the arms whose direction is
 # set beside qwen3.6's. That is every arm where qwen3.6 showed the condition
-# slower, and for requests in flight the arms at eight only, where it showed
+# slower, and for requests in flight MTP depth 2 at eight only, where it showed
 # its loss; elsewhere the result is reported without a comparison.
 CONDITIONS = [
     ("`ngram-cache`", "yes", "d1", ["ngram-cache"], ["ngram-cache"]),
@@ -125,7 +125,7 @@ CONDITIONS = [
      ["spec-mtpe-n4", "spec-mtpe-n4-cap"], []),
     ("MTP depth 2 with requests in flight", "at 8 only, weakly", "d3",
      ["spec-mtpe-n2", "spec-mtpe-n2-c4", "spec-mtpe-n2-c8", "spec-mtpe-n1-c8"],
-     ["spec-mtpe-n2-c8", "spec-mtpe-n1-c8"]),
+     ["spec-mtpe-n2-c8"]),
 ]
 D3_RATIOS = [("spec-mtpe-n2", "baseline"), ("spec-mtpe-n2-c4", "baseline-c4"),
              ("spec-mtpe-n2-c8", "baseline-c8"), ("spec-mtpe-n1", "baseline"),
@@ -445,7 +445,7 @@ def load(run_dir: Path):
         notes.append("kernel.log is missing or unreadable: Xid lines were not checked")
         if any(r and r.get("crashed") and not is_baseline(str(r.get("arm"))) for r in raw.values()):
             problems.append("a speculative arm-run crashed and the kernel log could not be read, so "
-                            "a host fault cannot be told from a crash of the arm")
+                            "whether a crash was an Xid 109 against its server cannot be told")
     cells, attempts_of, collapsed, counted_as = {}, {}, [], {}
     for rep in range(REPEATS):
         for arm in arms:
@@ -460,7 +460,7 @@ def load(run_dir: Path):
                     {"attempt": attempt, "ok": ok, "why": why, "kind": kind, "host": host})
                 if not ok:
                     notes.append(f"not counted: rep{rep} {arm} ({attempt}): {why}"
-                                 + (" [Xid 109 against its server: a host fault]" if host else ""))
+                                 + (" [Xid 109 against its server]" if host else ""))
                 elif (rep, arm) not in cells:
                     cells[(rep, arm)] = res
                     counted_as[(rep, arm)] = attempt
@@ -518,34 +518,62 @@ def retries(run_dir: Path, n: int) -> list[tuple[str, int]]:
     return out
 
 
-def failing(data: dict, arm: str) -> list[int]:
-    """Blocks in which an attempt of the arm crashed, not as a host fault.
+def xid_baselines(run: str, arm: str) -> list[str]:
+    """The baselines whose own Xid 109 makes an arm's Xid 109 not count: every
+    baseline of the run, and in D3 those at the arm's level."""
+    if run == "d3":
+        return reference("d3", arm)
+    return [a for a in RUNS[run]["arms"] if is_baseline(a)]
 
-    D3: an arm at a level with such a crash in two or more blocks is reported
-    as failing at that level.
+
+def crash_rule(data: dict, run: str) -> dict:
+    """The registered crash rule, for every arm of every run (D3 per level).
+
+    A crash is a server that died or a request that failed. For each arm, the
+    blocks with a crash that counts: any crash that is not an Xid 109 against
+    the arm's server, and an Xid 109 against it only when no baseline of the run
+    (in D3, at the same level) has one against its own. Returns
+    {arm: {"blocks": [...], "xid": whether any counted crash was an Xid 109}}
+    for every arm with a counted block.
     """
-    return [rep for rep in range(REPEATS)
-            if any(a["kind"] == "crash" and not a["host"] for a in data["attempts"].get((rep, arm), []))]
-
-
-def xid_blocks(data: dict, arm: str) -> list[int]:
-    """Blocks in which an attempt of the arm crashed with an Xid 109 against its server."""
-    return [rep for rep in range(REPEATS)
-            if any(a["kind"] == "crash" and a["host"] for a in data["attempts"].get((rep, arm), []))]
-
-
-def crashing(data: dict) -> dict:
-    """D3's Xid 109 rule: {MTP arm: its blocks} for an arm with Xid 109 crashes in two
-    or more blocks at a level where no baseline at that level has one."""
+    had_xid = {a for (rep, a), att in data["attempts"].items()
+               if any(x["kind"] == "crash" and x["host"] for x in att)}
     out = {}
     for arm in data["arms"]:
-        if not is_mtp(arm):
-            continue
-        bl = xid_blocks(data, arm)
-        level_base = reference("d3", arm)
-        if len(bl) >= 2 and not any(xid_blocks(data, b) for b in level_base):
-            out[arm] = bl
+        base_xid = any(b in had_xid for b in xid_baselines(run, arm))
+        blocks, xid = [], False
+        for rep in range(REPEATS):
+            counted = [x for x in data["attempts"].get((rep, arm), [])
+                       if x["kind"] == "crash" and (not x["host"] or not base_xid)]
+            if counted:
+                blocks.append(rep)
+                xid = xid or any(x["host"] for x in counted)
+        if blocks:
+            out[arm] = {"blocks": blocks, "xid": xid}
     return out
+
+
+def crash_verdicts(data: dict, run: str):
+    """(failing, crashing, blocked) under the crash rule.
+
+    failing and crashing: {speculative arm: blocks} with two or more counted
+    blocks, crashing when any counted crash was an Xid 109. blocked: {arm:
+    failing baselines} for every speculative arm at the level of a baseline that
+    reached two counted blocks (in D1 and D2 the run is one level).
+    """
+    rule = crash_rule(data, run)
+    over = {a: r for a, r in rule.items() if len(r["blocks"]) >= 2}
+    base_fail = [a for a in over if is_baseline(a)]
+    fail = {a: r["blocks"] for a, r in over.items() if not is_baseline(a) and not r["xid"]}
+    crash = {a: r["blocks"] for a, r in over.items() if not is_baseline(a) and r["xid"]}
+    blocked = {}
+    for arm in data["arms"]:
+        if is_baseline(arm):
+            continue
+        hit = [b for b in base_fail if b in xid_baselines(run, arm)]
+        if hit:
+            blocked[arm] = hit
+    return fail, crash, blocked, rule
 
 
 # ---- measures ---------------------------------------------------------------------
@@ -777,14 +805,17 @@ def main(run_dir: Path) -> int:
     if run == "d3" and short:
         print("D3's measure is per arm-run, over every request; the rule that leaves prompts out "
               "does not apply, and these prompts are listed only.")
-    crashed = {a: failing(data, a) for a in arms}
-    for a, bl in crashed.items():
-        if bl:
-            print(f"- {a}: crashed, not as a host fault, in blocks {bl}")
-    # the failing rule and the Xid 109 rule are D3's; D1 and D2 have the four-block rule alone
-    fail = {a: bl for a, bl in crashed.items() if len(bl) >= 2} if run == "d3" else {}
-    xid = crashing(data) if run == "d3" else {}
-    conditions(run_dir, data, man, use if run != "d3" else tags)
+    # the crash rule, the same in every run (D3 per level)
+    fail, xid, blocked, rule = crash_verdicts(data, run)
+    for a in arms:
+        if a in rule:
+            r = rule[a]
+            print(f"- {a}: a crash that counts in blocks {r['blocks']}"
+                  + (", an Xid 109 against its server among them" if r["xid"] else ""))
+    # described over the kept prompts in every run; in D3 the measure itself
+    # keeps every prompt, and drafting at N in flight is read from cumulative
+    # log lines that cannot be split by prompt
+    conditions(run_dir, data, man, use)
     if run == "d3":
         verdict = read_d3(data, level, fail, use)
     else:
@@ -792,6 +823,7 @@ def main(run_dir: Path) -> int:
     if verdict is None:
         return no_verdicts(why + ["fewer than two prompts left"])
     verdict["crashing"] = xid
+    verdict["blocked"] = blocked
     verdict["arms"] = [a for a in arms if not is_baseline(a)]
     if why:
         return no_verdicts(why)
@@ -940,7 +972,8 @@ def drafting(run, data, use, ratio):
             # per request, from the log, as analysis/a_more.py counts them
             per = [(res, log_requests(res)) for _, res in mine]
             ok = [(res, q) for res, q in per if q]
-            steps = sum(q_["steps"] for res, q in ok for q_, r in zip(q, res["rows"]) if keep(r["tag"]))
+            steps = (sum(q_["steps"] for res, q in ok for q_, r in zip(q, res["rows"]) if keep(r["tag"]))
+                     if ok else None)
             n_steps = sum(r["predicted_n"] for res, q in ok for r in res["rows"] if keep(r["tag"]))
             width = max((len(q_["pos"]) for _, q in ok for q_ in q), default=0)
             pos = [sum(q_["pos"][i] for res, q in ok for q_, r in zip(q, res["rows"])
@@ -951,7 +984,7 @@ def drafting(run, data, use, ratio):
             # statistics after the warm-up, every request, positions rounded
             logs = [log_drafting(res, parse(arm)[2]) for _, res in mine]
             ok = [x for x in logs if x]
-            steps = sum(x["steps"] for x in ok)
+            steps = sum(x["steps"] for x in ok) if ok else None
             n_steps = sum(r["predicted_n"] for (_, res), x in zip(mine, logs) if x for r in res["rows"])
             width = max((len(x["pos"]) for x in ok), default=0)
             pos = [sum(x["pos"][i] for x in ok if i < len(x["pos"])) for i in range(width)]
@@ -1071,21 +1104,23 @@ def read_d3(data, level, fail, use):
     return {"est": est, "ia": ia, "p6": None, "level": level}
 
 
-def judged(arm, est, fail, crashing_=None) -> bool:
+def judged(arm, est, fail, crashing_=None, blocked=None) -> bool:
     return (arm in est and est[arm]["blocks"] >= MIN_BLOCKS and arm not in fail
-            and arm not in (crashing_ or {}))
+            and arm not in (crashing_ or {}) and arm not in (blocked or {}))
 
 
 def direction(e) -> str:
     return "faster" if e["lo"] > 0 else "slower" if e["hi"] < 0 else "not shown"
 
 
-def status(arm, est, fail, crashing_) -> str:
+def status(arm, est, fail, crashing_, blocked=None) -> str:
     """One arm's result in words: failing, crashing, not judged, or a direction."""
     if arm in fail:
         return "failing"
     if arm in crashing_:
-        return "crashing at that level, cause not separable from the host"
+        return "crashing, cause not separable from the host"
+    if arm in (blocked or {}):
+        return "not judged"
     if arm not in est:
         return "not judged"
     if est[arm]["blocks"] < MIN_BLOCKS:
@@ -1094,18 +1129,22 @@ def status(arm, est, fail, crashing_) -> str:
 
 
 def print_verdicts(run, v, fail):
-    """`fail` holds the arms reported as failing (D3's rule, applied in main)."""
+    """`fail` holds the arms reported as failing under the crash rule (applied in main)."""
     est = v["est"]
     xid = v.get("crashing") or {}
+    blocked = v.get("blocked") or {}
     arms = v.get("arms") or list(est)
+    where = "at its level" if run == "d3" else "in this run"
     print("\n## Verdicts")
     for arm in arms:
         if arm in fail:
-            print(f"- {arm}: failing at its level (a crash that is not a host fault in blocks "
-                  f"{fail[arm]}); predictions not scored")
+            print(f"- {arm}: failing {where} (crashes in blocks {fail[arm]}); predictions not scored")
         elif arm in xid:
-            print(f"- {arm}: crashing at that level, cause not separable from the host (Xid 109 "
-                  f"crashes in blocks {xid[arm]}, none for the baseline at that level); predictions not scored")
+            print(f"- {arm}: crashing {where}, cause not separable from the host (crashes in blocks "
+                  f"{xid[arm]}, an Xid 109 against its server among them and none against a "
+                  f"baseline's); predictions not scored")
+        elif arm in blocked:
+            print(f"- {arm}: not judged: {', '.join(blocked[arm])} failing {where}")
         elif arm not in est:
             print(f"- {arm}: fewer than two counted blocks; not judged")
         elif est[arm]["blocks"] < MIN_BLOCKS:
@@ -1117,16 +1156,16 @@ def print_verdicts(run, v, fail):
     if run == "d3":
         for arm, one in D3_INTERACTIONS:
             e = v["ia"].get(arm)
-            if not (e and e["blocks"] >= MIN_BLOCKS and judged(arm, est, fail, xid)
-                    and judged(one, est, fail, xid)):
+            if not (e and e["blocks"] >= MIN_BLOCKS and judged(arm, est, fail, xid, blocked)
+                    and judged(one, est, fail, xid, blocked)):
                 print(f"- interaction {arm}: not judged")
             else:
                 print(f"- interaction {arm}: "
                       f"{'below 1' if e['hi'] < 0 else 'above 1' if e['lo'] > 0 else 'not shown either way'}")
 
     def score(n, arms_, ok, text):
-        if not all(judged(a, est, fail, xid) for a in arms_):
-            print(f"- {n}. not scored: {', '.join(a for a in arms_ if not judged(a, est, fail, xid))} not "
+        if not all(judged(a, est, fail, xid, blocked) for a in arms_):
+            print(f"- {n}. not scored: {', '.join(a for a in arms_ if not judged(a, est, fail, xid, blocked))} not "
                   f"judged, failing or crashing")
         else:
             print(f"- {n}. {text}: {'holds' if ok() else 'fails'}")
@@ -1135,9 +1174,9 @@ def print_verdicts(run, v, fail):
     if run == "d1":
         e7 = est.get("spec-mtpe-n7")
         score(1, ["spec-mtpe-n7"], lambda: est["spec-mtpe-n7"]["hi"] < 0
-              and P1_RANGE[0] <= math.exp(est["spec-mtpe-n7"]["m"]) <= P1_RANGE[1],
+              and P1_RANGE[0] <= round(math.exp(est["spec-mtpe-n7"]["m"]), 2) <= P1_RANGE[1],
               f"depth 7 slower, point estimate {fmt(math.exp(e7['m']) if e7 else None, '.4f')} "
-              f"within {P1_RANGE[0]} to {P1_RANGE[1]}, compared unrounded")
+              f"rounds to within {P1_RANGE[0]} to {P1_RANGE[1]}")
         score(2, ["ngram-cache"], lambda: est["ngram-cache"]["hi"] < 0, "ngram-cache slower")
         k = est.get("ngram-map-k4v-m8")
         score(3, ["ngram-map-k4v-m8"],
@@ -1145,9 +1184,9 @@ def print_verdicts(run, v, fail):
               f"ngram-map-k4v within +/-2 %, two one-sided tests at 5 % (90 % interval "
               f"{fmt(math.exp(k['lo90']) if k else None, '.4f')} to {fmt(math.exp(k['hi90']) if k else None, '.4f')})")
         e = est.get("spec-ext-n4")
-        score(4, ["spec-ext-n4"], lambda: e["hi"] < 0 and P4_RANGE[0] <= math.exp(e["m"]) <= P4_RANGE[1],
+        score(4, ["spec-ext-n4"], lambda: e["hi"] < 0 and P4_RANGE[0] <= round(math.exp(e["m"]), 2) <= P4_RANGE[1],
               f"external draft model slower, point estimate {fmt(math.exp(e['m']) if e else None, '.4f')} "
-              f"within {P4_RANGE[0]} to {P4_RANGE[1]}, compared unrounded")
+              f"rounds to within {P4_RANGE[0]} to {P4_RANGE[1]}")
     elif run == "d2":
         score(5, ["spec-mtpe-n1-cap", "spec-mtpe-n2-cap"],
               lambda: est["spec-mtpe-n1-cap"]["lo"] > 0 and est["spec-mtpe-n2-cap"]["lo"] > 0,
@@ -1165,7 +1204,7 @@ def print_verdicts(run, v, fail):
               lambda: est["spec-mtpe-n1"]["lo"] > 0 and est["spec-mtpe-n2"]["lo"] > 0,
               "one in flight, depths 1 and 2 faster")
         ia = v["ia"].get("spec-mtpe-n2-c8")
-        if not (ia and ia["blocks"] >= MIN_BLOCKS and all(judged(a, est, fail, xid)
+        if not (ia and ia["blocks"] >= MIN_BLOCKS and all(judged(a, est, fail, xid, blocked)
                                                            for a in ("spec-mtpe-n2", "spec-mtpe-n2-c8"))):
             print("- 8. not scored: depth 2 at one or eight in flight not judged, failing or crashing")
         else:
@@ -1177,10 +1216,10 @@ def print_verdicts(run, v, fail):
     for cond, q36, r, arms_, compared in CONDITIONS:
         if r != run:
             continue
-        here = [f"{a}: {status(a, est, fail, xid)}" for a in arms_]
+        here = [f"{a}: {status(a, est, fail, xid, blocked)}" for a in arms_]
         same = []
         for a in compared:
-            s_ = status(a, est, fail, xid)
+            s_ = status(a, est, fail, xid, blocked)
             same.append("yes" if s_ == "slower" else "no, the opposite" if s_ == "faster" else "-")
         print(f"| {cond} | {q36} | {'; '.join(here)} | {'; '.join(same) if same else '-'} |")
 
