@@ -5,14 +5,23 @@ what changes that speed: MTP speculative decoding, the K/V cache type at long
 context, where the 11.5 GB n-gram ("engram") table lives, the power limit, and
 CPU threads.
 
+**The card is overclocked.** On this host the RTX 3090 runs with clock offsets
+of +100 MHz graphics and +800 MT/s memory transfer rate (+400 MHz of memory
+clock; 2,220 and 10,151 MHz maximum, against 2,130 and 9,751 at stock),
+applied at every boot by a service, which is not to be changed at present.
+Every phase ran in that state and every number below is for it: compare
+results within this repository, not with cards at stock clocks. What the
+offsets can and cannot change is in the
+[erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05).
+
 The quantisation used here, UD-IQ4_XS, is two files. The first, 20.5 GB, goes
 on the card. The second, 11.5 GB, is the per-layer n-gram table
 (`per_layer_token_embd`). llama.cpp keeps it in host memory, as it does every
 input-layer tensor, and gathers its rows on the CPU. The runs pass `-ot
 per_layer_token_embd=CPU`, which restates that.
 
-**Status, 2026-12-05:** phases L1 to L3 have run. Their results and limits
-are below. Speculative decoding has not been measured yet.
+**Status, 2026-12-05:** phases L1 to L3, A and B have run. Their results and
+limits are below. Phase A's replication on another day, A2, has not.
 
 ## Results so far
 
@@ -166,6 +175,61 @@ Cut: 4,372.7 tok/s.
 
 </details>
 
+<a id="phase-a-results"></a>
+
+### A: MTP speculative decoding by draft depth
+
+Phase A measured MTP speculative decoding with the head embedded in the Qwen4
+GGUF, at draft depths 1 to 4, through llama-server on MT-Bench's first turns
+(40 prompts, five per category, responses up to 512 tokens, thinking on at the
+template's effort "high"). Against no speculation, decode ran 1.306 times as
+fast at depth 1, 1.354 at depth 2, 1.252 at depth 3 and 1.137 at depth 4; every
+depth's 98.75 % interval lies above 1. Acceptance fell from 0.798 at depth 1 to
+0.319 at depth 4. The gain was largest on math and extraction prompts and
+smallest on humanities, roleplay and writing. Over only the prompts whose
+responses ran to 512 tokens in every request it was lower, 1.273 at depth 1 and
+1.294 at depth 2; the other prompts were admitted by a revision made after the
+pilot had shown depth 4 gaining on them. Request wall time per generated token,
+which includes prompt processing, fell to 0.781 and 0.753 of no speculation's.
+Speculation changed the text, so each arm's rate is over its own response: at
+each depth at most one request in ten matched the baseline's, and lengths
+differed. The rule registered before the run picks depth 1, the smallest depth
+not shown more than 2 % slower than the fastest, for later phases,
+provisionally until A2; the margin is narrow, and leaving out either of two
+prompts would pick depth 2. All four ratios were above their predicted ranges
+while acceptance was below its assumed values. The card ran with clock offsets
+of about 4 % on both clocks in every phase, which the results did not say at
+first; the
+[erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)
+sets out what that can change. The host aborted nine arm-runs with GPU
+context-switch timeouts (Xid 109); they were run again or left out as
+registered. This is one session; the replication, A2, has not run.
+[Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-a-results-2026-12-05),
+[the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/a_report_a_20261205_144004.md).
+
+<a id="phase-b-results"></a>
+
+### B: decode by context depth and K/V cache type
+
+Phase B measured llama-bench's decode (tg128) and prompt processing (pp512)
+with 16,384 to 131,072 tokens already in the cache, the K/V cache in q8_0 or
+f16, six rounds in random orders. With q8_0, decode kept 0.873 of its depth-0
+rate at 16,384 tokens and 0.483 at 131,072; with f16, 0.941 and 0.803. At
+131,072 tokens f16 decoded 1.68 times as fast as q8_0 (108.7 and 64.8 tok/s),
+and it was not slower at any depth. The rule registered before the run gives
+f16 K/V to later phases without speculation whose requests reach 16,384
+tokens. The gap at 65,536 and 131,072 includes a clock difference: q8_0's
+decode there ran under the card's power cap, 2 and 5 % below its depth-0
+clock, while f16's did not. The result is for this build: an open llama.cpp
+pull request gives q8_0 the kernel f16 already uses. Three of the 63
+invocations aborted with CUDA errors, two of them while filling the cache and
+with GPU faults this host had not logged since it booted in October (Xid 13,
+31 and 43), one with the context-switch timeout of the earlier phases (Xid
+109). The same arguments ran cleanly when repeated, and this run cannot say
+whether the build or the clock offsets cause the faults.
+[Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-b-results-2026-12-05),
+[the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/b_report_b_20261205_191636.md).
+
 ## How the measurements are made
 
 Every phase is written into [PREREGISTRATION.md](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md)
@@ -183,7 +247,7 @@ condition that crashes or runs out of memory is reported as that outcome.
 
 | | |
 |---|---|
-| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default) |
+| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); clock offsets +100 MHz graphics and +800 MT/s memory transfer rate, applied at boot by a service on this host, in every phase ([erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)) |
 | Host | KVM guest, 12 vCPUs of an i9-13900, 31 GiB RAM, Debian 13 |
 | llama.cpp | [`a274a3948`](https://github.com/ggml-org/llama.cpp/commit/a274a3948fa5c917d54a3f28fe8af74bca513688), CUDA 13.3, sm_86, built by [`build_llamacpp.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/build_llamacpp.sh) |
 | Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision `85a51187`, UD-IQ4_XS, sha256-checked by [`fetch_quant.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/fetch_quant.sh) |
@@ -213,3 +277,5 @@ has its own build and its own baseline.
 
 Code: MIT ([LICENSE](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/LICENSE)).
 Measurement data: CC0 1.0 ([DATA_LICENSE](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/DATA_LICENSE)).
+MT-Bench's question file in `bench/prompts/`: Apache-2.0, from FastChat
+([source note](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/bench/prompts/MT_BENCH_SOURCE.txt)).
