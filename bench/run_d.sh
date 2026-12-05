@@ -3,10 +3,9 @@
 # (PREREGISTRATION.md, Phase D).
 #   D_RUN=d1 bash bench/run_d.sh            -> results/d1_<stamp>/sq1, retry_*, retry2_*
 #   D_RUN=d2 / D_RUN=d3                     -> results/d2_<stamp>/..., results/d3_<stamp>/...
-#   D_RUN=d1 D_PILOT=1 bash bench/run_d.sh  -> results/pilot/d1_<stamp>/sq1: one block of
-#        the run's arms, no retries
 #   D_PILOT=load bash bench/run_d.sh        -> results/pilot/dload_<stamp>/{on,off}: the load
-#        pilot, each new server configuration started and sent two requests, no rates kept
+#        pilot, each new server configuration started and sent two requests, nothing kept
+#        from which a decode rate could be derived
 # Stop it with TERM; the cleanup stops the runner, its server and the samplers.
 #
 # One Williams square of eight arms, eight blocks, a run of bench/retest_runner.py;
@@ -16,7 +15,8 @@
 # run if it fails; the driver checks it before and after the run too.
 # llama-server runs pinned to vCPUs 0-7 with -t 8 and the n-gram table copied
 # into process memory; the runner (the HTTP client) on vCPUs 8-10; the 1 s GPU
-# sampler and a 5 s host sampler on vCPU 11. Nothing else runs on the host.
+# sampler and a 5 s host sampler on vCPU 11. Nothing else runs on the host;
+# the host's processes are recorded at the start and at the end.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -31,7 +31,7 @@ DRAFT_BYTES=$(sed -n 's/^SIZE=//p' bench/fetch_drafter.sh)
 STAMP=$(date +%Y%m%d_%H%M%S)
 PILOT=${D_PILOT:-0}
 RUN=${D_RUN:-}
-case $PILOT in 0|1|load) ;; *) echo "REFUSED: D_PILOT=$PILOT is not 0, 1 or load" >&2; exit 2 ;; esac
+case $PILOT in 0|load) ;; *) echo "REFUSED: D_PILOT=$PILOT is not 0 or load" >&2; exit 2 ;; esac
 # The registered runs: arms, seed, and what the whole invocation sets.
 RUN_ENV=()
 case $RUN in
@@ -52,14 +52,16 @@ LOAD_ON=spec-ext-n4,spec-mtpe-n7,spec-mtpe-n8,ngram-cache,ngram-mod-n24,ngram-ma
 LOAD_OFF=spec-mtpe-n4,spec-mtpe-n4-cap
 case $PILOT in
   0) OUT=$ROOT/results/${RUN}_$STAMP ;;
-  1) OUT=$ROOT/results/pilot/${RUN}_$STAMP ;;
   load) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=load covers every run; unset D_RUN" >&2; exit 2; }
         OUT=$ROOT/results/pilot/dload_$STAMP ;;
 esac
+# a directory that exists holds another run's files; nothing is written into it
+[ -e "$OUT" ] && { echo "REFUSED: $OUT exists" >&2; exit 2; }
 # Every lock a run in this repository or qwen3.6's takes, wherever this
 # checkout is: a worktree's own lock alone would not keep out a run elsewhere.
 LOCKS=()
-for L in "$ROOT/.gpu-in-use.lock" "$HOME/dev/qwen4-speculative-decoding-rtx3090/.gpu-in-use.lock" \
+for L in "$ROOT/.gpu-in-use.lock" "$HOME/.gpu-in-use.lock" \
+         "$HOME/dev/qwen4-speculative-decoding-rtx3090/.gpu-in-use.lock" \
          "$HOME/dev/qwen3.6-speculative-decoding-rtx3090/.gpu-in-use.lock"; do
   dup=0
   for K in "${LOCKS[@]}"; do [ "$(realpath -m "$K")" = "$(realpath -m "$L")" ] && dup=1; done
@@ -70,10 +72,13 @@ TELE_CPU=11
 # Every arm's server gets these, so the arms' argv differ only in speculation
 # and slots (Phase A's argv). One slot comes from BENCH_PIN_SLOTS.
 EXTRA="-cram 0 --no-cache-prompt -ctkd f16 -ctvd f16 --spec-draft-p-min 0 --spec-draft-sampling greedy"
-# llama-server reads LLAMA_ARG_* and LLAMA_TRACE, ggml reads GGML_*, CUDA reads
-# CUDA_*, and the runner reads BENCH_* and MODEL_*: none may reach a run from
-# the operator's shell. The runner sets CUDA_VISIBLE_DEVICES itself.
-for v in $(compgen -e | grep -E '^(LLAMA_|GGML_|CUDA_|BENCH_|MODEL_|OMP_|GOMP_|KMP_)'); do unset "$v"; done
+# llama-server reads LLAMA_ARG_* and LLAMA_TRACE, ggml reads GGML_*, CUDA and
+# cuBLAS read CUDA_*, CUBLAS_* and NVIDIA_TF32_OVERRIDE, the dynamic loader
+# LD_PRELOAD and LD_LIBRARY_PATH, Python PYTHONPATH and PYTHONHOME, and the
+# runner BENCH_* and MODEL_*: none may reach a run from the operator's shell.
+# The runner sets CUDA_VISIBLE_DEVICES itself.
+for v in $(compgen -e | grep -E '^(LLAMA_|GGML_|CUDA_|CUBLAS_|BENCH_|MODEL_|OMP_|GOMP_|KMP_)'); do unset "$v"; done
+unset LD_PRELOAD LD_LIBRARY_PATH PYTHONPATH PYTHONHOME NVIDIA_TF32_OVERRIDE
 export LLAMA_SERVER_BIN=$SERVER MODEL_TARGET=$M BENCH_GPU=0 BENCH_PORT=18131 \
        BENCH_MAX_TOKENS=512 BENCH_FLAVOR=master BENCH_PROMPTS=mtbench40 BENCH_CTX=16384 \
        BENCH_ENGRAM=copy BENCH_PIN_CPUS=0-7 BENCH_THREADS=8 BENCH_THINK=on \
@@ -99,15 +104,15 @@ done
 
 PIDS=$OUT/.pids; mkdir -p "$PIDS"
 declare -A WAITPID=()
-# spawn NAME CMD...: CMD runs as the leader of a new session; its pid, which is
-# also the session id, goes to $PIDS/NAME. The runner starts llama-server in a
-# session of its own (os.setsid), so stopping the runner's session does not
-# reach the server: the runner's TERM handler stops it, and the cleanup below
-# stops any llama-server still on the port.
+# spawn NAME CMD...: CMD runs as the leader of a new session, with no terminal
+# input; its pid, which is also the session id, goes to $PIDS/NAME. The runner
+# starts llama-server in a session of its own (os.setsid), so stopping the
+# runner's session does not reach the server: the runner's TERM handler stops
+# it, and the cleanup below stops any llama-server still on the port.
 spawn() {
   local name=$1; shift
   rm -f "$PIDS/$name"
-  setsid -w bash -c 'echo $$ > "$0" && exec "$@"' "$PIDS/$name" "$@" &
+  setsid -w bash -c 'echo $$ > "$0" && exec "$@"' "$PIDS/$name" "$@" < /dev/null &
   WAITPID[$name]=$!
   local i
   for i in $(seq 1 50); do [ -s "$PIDS/$name" ] && return 0; sleep 0.1; done
@@ -115,6 +120,7 @@ spawn() {
   kill "${WAITPID[$name]}" 2>/dev/null
   return 1
 }
+alive() { [ -s "$PIDS/$1" ] && pgrep -s "$(cat "$PIDS/$1")" >/dev/null 2>&1; }
 # stop NAME: TERM the session, KILL what is left after 60 s (the runner's TERM
 # handler waits for its server to exit and the card's memory to settle), reap.
 stop() {
@@ -144,10 +150,12 @@ cleanup() {
     done
     [ -e "$PIDS/host" ] && stop host
     [ -e "$PIDS/tele" ] && stop tele
-    sudo -n journalctl -k --since "$T_START" --no-pager -o short-iso > "$OUT/kernel.log" 2>&1 \
+    # every observation here is bounded: a cleanup that hangs keeps the locks
+    timeout 60 sudo -n journalctl -k --since "$T_START" --no-pager -o short-iso > "$OUT/kernel.log" 2>&1 \
       || echo "KERNEL LOG UNAVAILABLE" > "$OUT/kernel.log"
-    bash bench/gpu_state.sh > "$OUT/gpu_state_end.txt" 2>&1
-    sudo -n nvidia-smi -i 0 -pl 420 >/dev/null 2>&1
+    timeout 60 bash bench/gpu_state.sh > "$OUT/gpu_state_end.txt" 2>&1
+    timeout 30 ps -eo pid,ppid,etimes,pcpu,args > "$OUT/ps_end.txt" 2>&1
+    timeout 30 sudo -n nvidia-smi -i 0 -pl 420 >/dev/null 2>&1
   fi
   for T in "${TAKEN[@]}"; do rm -f "$T"; done
 }
@@ -157,12 +165,23 @@ trap 'exit 143' TERM
 
 ver=$("$SERVER" --version 2>&1)
 case "$ver" in *"commit $PIN"*) ;; *) die "llama-server is not commit $PIN: $ver" ;; esac
-for f in "$M" "$M2"; do [ -f "$f.sha256ok" ] || die "$f has no sha256 record from fetch_quant.sh"; done
+# each split against the size and sha256 the registration lists for it
+# (PREREGISTRATION.md, "Host and build"), not only against its own record
+for f in "$M" "$M2"; do
+  part=${f##*UD-IQ4_XS}
+  reg=$(grep -E "^\s*- \`${part}\` [0-9,]+ bytes, \`[0-9a-f]{64}\`" PREREGISTRATION.md | head -1)
+  want_sha=$(echo "$reg" | grep -oE '[0-9a-f]{64}')
+  want_size=$(echo "$reg" | grep -oE '[0-9,]+ bytes' | tr -d ', bytes')
+  [ -n "$want_sha" ] && [ -n "$want_size" ] || die "PREREGISTRATION.md lists no size and sha256 for $part"
+  [ "$(cut -d' ' -f1 "$f.sha256ok" 2>/dev/null)" = "$want_sha" ] \
+    || die "$f has no sha256 record from fetch_quant.sh matching the registered $want_sha"
+  [ "$(stat -L -c %s "$f" 2>/dev/null)" = "$want_size" ] || die "$f is not the registered $want_size bytes"
+done
 if [ "$RUN" = d1 ] || [ "$PILOT" = load ]; then
   [ -n "$DRAFT_SHA" ] && [ -n "$DRAFT_BYTES" ] || die "bench/fetch_drafter.sh pins no hash or size"
   [ "$(cut -d' ' -f1 "$DRAFT.sha256ok" 2>/dev/null)" = "$DRAFT_SHA" ] \
     || die "$DRAFT has no sha256 record from bench/fetch_drafter.sh matching $DRAFT_SHA"
-  [ "$(stat -c %s "$DRAFT" 2>/dev/null)" = "$DRAFT_BYTES" ] || die "$DRAFT is not $DRAFT_BYTES bytes"
+  [ "$(stat -L -c %s "$DRAFT" 2>/dev/null)" = "$DRAFT_BYTES" ] || die "$DRAFT is not $DRAFT_BYTES bytes"
 fi
 apps=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader) || die "nvidia-smi failed"
 [ -z "$(echo "$apps" | grep -v '^$')" ] || die "the card has compute processes: $apps"
@@ -174,13 +193,24 @@ pgrep -x llama-server >/dev/null && die "a llama-server is running"
 ss -ltn "sport = :$BENCH_PORT" | grep -q LISTEN && die "port $BENCH_PORT is in use"
 python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner tests.test_phase_d >/dev/null 2>&1 \
   || die "the runner's tests do not pass"
+# every arm's argv as the runner would start it, from this environment, against
+# what analysis/d_report.py requires of a counted arm-run; nothing is started
+if [ "$PILOT" = load ]; then
+  env MODEL_DRAFT="$DRAFT" python3 bench/d_argv_check.py "$LOAD_ON" > "$OUT/argv_check.txt" 2>&1 \
+    && env BENCH_THINK=off BENCH_HARDCAP_SUFFIX=-cap python3 bench/d_argv_check.py "$LOAD_OFF" >> "$OUT/argv_check.txt" 2>&1 \
+    || die "an arm's server argv is not the one analysis/d_report.py requires: $(tr '\n' ' ' < "$OUT/argv_check.txt")"
+else
+  python3 bench/d_argv_check.py "$ARMS" > "$OUT/argv_check.txt" 2>&1 \
+    || die "an arm's server argv is not the one analysis/d_report.py requires: $(tr '\n' ' ' < "$OUT/argv_check.txt")"
+fi
 ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("idleCompaction"))' 2>/dev/null)
 [ "$ic" = False ] || die "the operator's Claude Code settings do not turn idle compaction off ($ic)"
 sudo -n true 2>/dev/null || die "sudo -n fails: the kernel log could not be read at the end"
 # every phase ran with the clock offsets this host applies at boot; a run in
 # another state is not comparable with them (PREREGISTRATION.md, erratum)
-bash bench/gpu_state.sh --expect > "$OUT/gpu_state.txt" 2>&1 \
+timeout 60 bash bench/gpu_state.sh --expect > "$OUT/gpu_state.txt" 2>&1 \
   || die "the card's clock state is not the one every phase ran in: $(tr '\n' ' ' < "$OUT/gpu_state.txt")"
+ps -eo pid,ppid,etimes,pcpu,args > "$OUT/ps_start.txt" 2>&1
 ARMED=1
 
 spawn tele env BENCH_TELEMETRY_OUT="$OUT/telemetry.csv" taskset -c "$TELE_CPU" chrt -i 0 \
@@ -211,6 +241,12 @@ sleep 2
   echo "git: $(git rev-parse HEAD) $(git status --porcelain --untracked-files=no | wc -l) modified tracked files"
 } > "$OUT/env.txt" 2>&1
 
+# samplers: a run whose 1 s or 5 s sampler died has no record of its conditions
+samplers_alive() {
+  alive tele || die "the GPU sampler died ($1)"
+  alive host || die "the host sampler died ($1)"
+}
+
 # run_square DIR [ENV=VALUE ...]: one runner invocation into $OUT/DIR
 run_square() {
   local dir=$1; shift
@@ -221,27 +257,46 @@ run_square() {
   wait "${WAITPID[runner]}"; local rc=$?
   unset "WAITPID[runner]"; rm -f "$PIDS/runner"
   echo "[$(date +%T)] $dir exited $rc"
-  # the runner stops at the first crash after which the card's state check fails
+  # the runner stops at the first crash after which the card's state check
+  # fails: it writes CRASH_GATE_FAILED and exits 3, and either ends the run
   [ -f "$OUT/$dir/CRASH_GATE_FAILED" ] \
     && die "$dir: bench/gpu_state.sh --expect failed after a crash: $(cat "$OUT/$dir/CRASH_GATE_FAILED")"
+  [ "$rc" = 3 ] && die "$dir: the runner stopped the run (exit 3)"
   # A crashed arm-run makes the runner write RUN_FAILED.json; the analysis counts
   # what is valid and lists the rest. Neither marker means it did not finish.
   if [ -f "$OUT/$dir/RUN_COMPLETE.json" ]; then :
   elif [ -f "$OUT/$dir/RUN_FAILED.json" ]; then echo "$dir: RUN_FAILED.json"
   else die "$dir wrote neither RUN_COMPLETE.json nor RUN_FAILED.json (exit $rc)"
   fi
+  samplers_alive "after $dir"
 }
 
 # retry_round N PREFIX: the arm-runs analysis/d_report.py says need attempt N+1
 # (N = 1: every cell not counted after the square; N = 2: baselines still not
-# counted after their first retry), each in a run of its own
+# counted after their first retry), each in a run of its own. The list is read
+# on its own descriptor, so nothing a runner does with its input can consume it.
 retry_round() {
-  local n=$1 prefix=$2
+  local n=$1 prefix=$2 arm rep
   python3 analysis/d_report.py --retries "$n" "$OUT" > "$OUT/retries_$n.txt" \
     || die "could not read the run to choose retries ($n)"
-  while read -r arm rep; do
+  while read -r -u 3 arm rep; do
     run_square "${prefix}_${arm}_rep${rep}" BENCH_ARMS="$arm" BENCH_REPEATS=1 BENCH_ORDER=cyclic
-  done < "$OUT/retries_$n.txt"
+  done 3< "$OUT/retries_$n.txt"
+}
+
+# every retry the lists named ran, into its own directory, and finished
+retries_ran() {
+  local n prefix arm rep d
+  for n in 1 2; do
+    prefix=retry; [ "$n" = 2 ] && prefix=retry2
+    [ -f "$OUT/retries_$n.txt" ] || die "retries_$n.txt is missing"
+    while read -r -u 4 arm rep; do
+      d="$OUT/${prefix}_${arm}_rep${rep}"
+      [ -d "$d" ] || die "the retry of $arm rep$rep in retries_$n.txt has no directory"
+      [ -f "$d/RUN_COMPLETE.json" ] || [ -f "$d/RUN_FAILED.json" ] \
+        || die "the retry of $arm rep$rep wrote neither marker"
+    done 4< "$OUT/retries_$n.txt"
+  done
 }
 
 case $PILOT in
@@ -250,15 +305,15 @@ case $PILOT in
       MODEL_DRAFT="$DRAFT"
     run_square off BENCH_ARMS="$LOAD_OFF" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on \
       BENCH_THINK=off BENCH_HARDCAP_SUFFIX=-cap ;;
-  1)
-    run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS=1 BENCH_ORDER=cyclic ;;
   0)
     run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS=8 BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"
     retry_round 1 retry
-    retry_round 2 retry2 ;;
+    retry_round 2 retry2
+    retries_ran ;;
 esac
+samplers_alive "at the end"
 # the clock state again at the end; a run that ends in another state is not complete
-bash bench/gpu_state.sh --expect > "$OUT/gpu_state_after.txt" 2>&1 \
+timeout 60 bash bench/gpu_state.sh --expect > "$OUT/gpu_state_after.txt" 2>&1 \
   || die "the card's clock state at the end is not the one the run started in: $(tr '\n' ' ' < "$OUT/gpu_state_after.txt")"
 date -Iseconds > "$OUT/RUN_COMPLETE"
 echo "done: $OUT"

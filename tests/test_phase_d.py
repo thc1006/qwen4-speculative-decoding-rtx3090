@@ -14,6 +14,7 @@ import math
 import os
 import random
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,25 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "bench" / "retest_runner.py"
+
+
+# Every scratch directory a test makes is removed when the module's tests end:
+# /tmp is a tmpfs on the bench host, and the driver's preflight and
+# tests/mutate.py run these tests again and again.
+_SCRATCH: list[str] = []
+
+
+def scratch() -> str:
+    d = tempfile.mkdtemp(prefix="qwen4-test-")
+    _SCRATCH.append(d)
+    return d
+
+
+def tearDownModule():
+    import shutil
+    for d in _SCRATCH:
+        shutil.rmtree(d, ignore_errors=True)
+    _SCRATCH.clear()
 FIX = ROOT / "tests" / "fixtures" / "phase_d_logs"
 A_LOGS = ROOT / "results" / "a_20261205_144004" / "sq1" / "server_logs"
 sys.path.insert(0, str(ROOT / "analysis"))
@@ -62,7 +82,7 @@ def argv(m, arm):
 
     with mock.patch.object(m.subprocess, "Popen", P), \
             mock.patch.object(m, "port_is_free", lambda port: True):
-        m.start_server(m.ARMS[m.arm_base(arm)], Path(tempfile.mkdtemp()) / "x.log",
+        m.start_server(m.ARMS[m.arm_base(arm)], Path(scratch()) / "x.log",
                        args_of_arm=m.ARMS[m.arm_base(arm)], cpus=m.arm_cpus(arm),
                        n_parallel=m.arm_own_concurrency(arm))
     return seen["cmd"]
@@ -172,6 +192,11 @@ class ArmNamesResolveOneWay(unittest.TestCase):
             self.assertEqual(m.parse_arm("x-c4-alt"),
                              {"base": "x-c4", "hardcap": False, "concurrency": None, "alt_pin": True})
 
+    def test_two_suffixes_that_end_alike_are_refused(self):
+        with self.assertRaises(SystemExit):
+            load(BENCH_HARDCAP_SUFFIX="-x", BENCH_PIN_SUFFIX="-y-x", BENCH_PIN_CPUS="0-7",
+                 BENCH_PIN_ALT_CPUS="8-15", BENCH_THREADS="8")
+
     def test_a_suffix_that_reads_as_a_level_is_refused(self):
         with self.assertRaises(SystemExit):
             load(BENCH_HARDCAP_SUFFIX="-c4")
@@ -233,7 +258,7 @@ class EachLevelScalesItsServer(unittest.TestCase):
         seen = {}
 
         class Pool:
-            def __init__(self, max_workers):
+            def __init__(self, max_workers, **kw):
                 seen["workers"] = max_workers
 
             def __enter__(self):
@@ -241,6 +266,9 @@ class EachLevelScalesItsServer(unittest.TestCase):
 
             def __exit__(self, *a):
                 return False
+
+            def shutdown(self, **kw):
+                pass
 
             def submit(self, *a, **k):
                 raise RuntimeError("stop")
@@ -281,7 +309,7 @@ class RunArmUsesTheArmsLevel(unittest.TestCase):
             if "Warm up" in user:
                 seen["warm"] += 1
             return {}
-        out = Path(tempfile.mkdtemp())
+        out = Path(scratch())
         with mock.patch.object(m, "OUT", out), \
                 mock.patch.object(m, "start_server", start_server), \
                 mock.patch.object(m, "nvidia_smi", lambda: ""), \
@@ -325,6 +353,11 @@ class TheAggregateRateIsFirstSentToLastResponse(unittest.TestCase):
 
     def test_no_rows(self):
         self.assertIsNone(load().aggregate_rate([])["tok_s"])
+
+    def test_a_row_without_times_is_not_counted(self):
+        got = load().aggregate_rate([{"t_start": 0.0, "t_end": 2.0, "predicted_n": 100},
+                                     {"predicted_n": 900}])
+        self.assertEqual((got["tokens"], got["requests"]), (100, 1))
 
     def test_run_arm_records_it(self):
         self.assertIn('"aggregate" : aggregate_rate ( rows )', code(RUNNER))
@@ -397,6 +430,18 @@ class SpeculationStartedIsReadFromTheLog(unittest.TestCase):
             self.assertEqual(f["spec_stats_types"], [])
             self.assertIn("requires a DFlash draft model", f["spec_init_error"])
 
+    def test_another_type_added_is_not_a_start(self):
+        m = load()
+        text = (FIX / "spec-ext-n4.log").read_text() + (
+            "I spec common_specu: adding speculative implementation 'ngram-cache'\n")
+        self.assertFalse(m.server_log_facts(text, "draft-simple")["spec_started"])
+
+    def test_a_context_that_cannot_speculate_is_not_a_start(self):
+        m = load()
+        text = (FIX / "spec-ext-n4.log").read_text() + (
+            "W srv    load_model: speculative decoding not supported by this context\n")
+        self.assertFalse(m.server_log_facts(text, "draft-simple")["spec_started"])
+
     def test_a_logged_failure_is_not_a_start_whatever_else_is_there(self):
         m = load()
         text = (FIX / "spec-ext-n4.log").read_text() + (
@@ -465,7 +510,7 @@ class FakeServerRun:
 
     def __call__(self):
         m = self.m
-        out = Path(tempfile.mkdtemp())
+        out = Path(scratch())
 
         def run_arm(arm, rep):
             (out / "server_logs").mkdir(exist_ok=True)
@@ -586,19 +631,95 @@ class TheLoadPilotKeepsNoRate(unittest.TestCase):
             self.assertNotIn("t_end", r)
         self.assertEqual(len(rows), 2)
 
-    def test_the_log_is_cut_where_the_first_request_begins(self):
+    def test_the_log_keeps_errors_and_spec_lines_and_loses_every_timing(self):
         m = load(BENCH_LOAD_PILOT="on")
-        p = Path(tempfile.mkdtemp()) / "x.log"
-        p.write_text("a startup line\nslot launch_slot_: id 0\nprint_timing: 100 tokens per second\n")
-        self.assertEqual(m.cut_log_at_first_request(p), 2)
-        self.assertNotIn("per second", p.read_text())
-        self.assertIn("a startup line", p.read_text())
+        p = Path(scratch()) / "x.log"
+        p.write_text("0.00.100.001 I startup line\n"
+                     "0.13.464.185 I spec common_specu: adding speculative implementation 'draft-mtp'\n"
+                     "0.13.500.000 I slot launch_slot_: id 0 | task 0 | processing\n"
+                     "0.14.000.000 I slot print_timing: id 0 | task 0 | eval time = 700 ms / 110 tokens\n"
+                     "0.14.000.001 I spec common_specu: statistics draft-mtp: #calls(b,g,a) = 1 2 2, x\n"
+                     "0.14.100.000 W srv  update: a warning\n"
+                     "0.14.200.000 E CUDA error: unspecified launch failure\n"
+                     "/x/libggml-base.so.1(ggml_abort+0x11e) [0x7f]\n"
+                     "0.14.300.000 I slot release: id 0 | task 0 | stop processing: n_tokens = 150\n")
+        self.assertEqual(m.scrub_pilot_log(p), 2)
+        text = p.read_text()
+        self.assertIn("0.00.100.001 I startup line", text)
+        self.assertIn("adding speculative implementation 'draft-mtp'", text)
+        self.assertIn("W srv  update: a warning", text)
+        self.assertIn("E CUDA error: unspecified launch failure", text)
+        self.assertIn("ggml_abort", text)
+        self.assertNotIn("eval time", text)
+        self.assertNotIn("statistics", text)
+        later = text[text.index("launch_slot_"):].splitlines()
+        self.assertFalse([x for x in later if re.match(r"\d+\.\d+", x)], later)
 
-    def test_the_record_drops_every_timed_field(self):
-        src = code(RUNNER)
-        self.assertIn('LOAD_PILOT_DROPPED = ( "wall_s" , "aggregate_tok_s" , "aggregate" , "wall_clock" )', src)
-        self.assertIn("for k in LOAD_PILOT_DROPPED : res . pop ( k , None )", src)
-        self.assertIn("res [ \"server_log_lines_cut\" ] = cut_log_at_first_request ( _lp )", src)
+    def test_a_crashed_arm_runs_log_keeps_its_crash(self):
+        # Phase A's depth 2, block 0, which crashed at its 26th prompt
+        m = load(BENCH_LOAD_PILOT="on")
+        src = (A_LOGS / "spec-mtpe-n2__rep0.log").read_text(errors="replace")
+        p = Path(scratch()) / "x.log"
+        p.write_text(src)
+        m.scrub_pilot_log(p)
+        text = p.read_text(errors="replace")
+        for k in ("CUDA error", "ggml_abort", "adding speculative implementation"):
+            self.assertEqual(text.count(k), src.count(k), k)
+        for k in ("tokens per second", "statistics ", "draft acceptance", "acc per pos"):
+            self.assertNotIn(k, text[text.index("launch_slot_"):])
+
+    def test_a_pilot_record_holds_nothing_a_rate_could_come_from(self):
+        m = load(**{**DRIVER_ENV, "BENCH_LOAD_PILOT": "on"})
+        out = Path(scratch())
+
+        def run_arm(arm, rep):
+            (out / "server_logs").mkdir(exist_ok=True)
+            (out / "server_logs" / f"{arm}__rep{rep}.log").write_text((FIX / "spec-mtpe-n2-c4.log").read_text())
+            m.TEARDOWN[(arm, rep)] = {"settled": True, "mib_after": 1, "mib_before": 1, "wait_s": 3.2,
+                                      "readings": 4}
+            m.LOAD_FACTS[(arm, rep)] = {"peak_mib": 21000, "samples": 40, "arm_run_s": 21.7}
+            row = {"tag": "t", "predicted_n": 512, "predicted_ms": 4000.0, "wall_ms": 4100.0, "t_start": 1.0,
+                   "t_end": 5.1, "timings": {"predicted_ms": 4000.0, "prompt_ms": 30.0},
+                   "predicted_per_second": 128.0, "request_tok_s": 128.0, "draft_n": 3, "draft_n_accepted": 1,
+                   "finish_reason": "length", "thinking_suppressed": True, "n_reasoning_chars": 9,
+                   "n_content_chars": 9, "usage": {"completion_tokens": 512}, "content": "x",
+                   "reasoning_content": "y"}
+            return {"arm": arm, "repeat": rep, "ready_s": 13.5, "server_pid": 7, "argv": ["x"],
+                    "server_threads": {"clk_tck": 100, "threads": [{"tid": 7, "ticks": 2100}]},
+                    "wall_s": 9.0, "aggregate_tok_s": 113.0, "aggregate": {"tok_s": 113.0, "wall_s": 9.0},
+                    "wall_clock": {"requests_started_unix": 1.0}, "server_log": f"server_logs/{arm}__rep{rep}.log",
+                    "rows": [row, dict(row, tag="u")], "crashed": None, "concurrency": 4, "ctx": "65536",
+                    "max_client_requests_in_flight": 2, "server_identity": {"model_path": "/dev/null"}}
+        with mock.patch.object(m, "OUT", out), mock.patch.object(m, "run_arm", run_arm), \
+                mock.patch.object(m, "REPEATS", 1), mock.patch.object(m, "ORDER_MODE", "cyclic"), \
+                mock.patch.object(m, "nvidia_smi", lambda: ""), \
+                mock.patch.dict(os.environ, {"BENCH_ARMS": "spec-mtpe-n2-c4"}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            try:
+                m.main()
+            except SystemExit:
+                pass
+        rec = json.loads((out / "spec-mtpe-n2-c4__rep0.json").read_text())
+        allowed = json.loads((out / "all_results.json").read_text())[0]
+        self.assertEqual(rec, allowed)
+        self.assertLessEqual(set(rec), set(m.LOAD_PILOT_KEEP) | {"server_log_sha256", "crash_gate"})
+        timed = re.compile(r"_ms$|_s$|^t_(start|end)$|wall|tick|ready|unix|per_second|tok_s|timings|thread"
+                           r"|^requests_(started|ended)")
+
+        def keys(x, path=""):
+            if isinstance(x, dict):
+                for k, v in x.items():
+                    yield f"{path}.{k}", k
+                    yield from keys(v, f"{path}.{k}")
+            elif isinstance(x, list):
+                for v in x:
+                    yield from keys(v, path)
+        bad = [p_ for p_, k in keys(rec) if timed.search(k)]
+        self.assertEqual(bad, [])
+        self.assertEqual(rec["load_pilot"], {"peak_mib": 21000, "samples": 40, "arm_run_min": 0})
+        self.assertTrue(rec["server_log_facts"]["spec_started"])
+        log = (out / rec["server_log"]).read_text()
+        self.assertNotIn("statistics", log[log.find("launch_slot_"):] if "launch_slot_" in log else "")
 
 
 # ---------------------------------------------------------------- report ---------
@@ -638,7 +759,12 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
                 "think": R["think"], "hardcap_suffix": R["hardcap"], "load_pilot": False,
                 "crash_gate": D.CRASH_GATE, "server_lib_sha256": {"libllama.so": "l" * 64},
                 "schedule_seed": R["seed"], "order_mode": "williams", "repeats": 8,
-                "runner_sha256": "x", "schedule": [list(arms) for _ in range(8)]})
+                "runner_sha256": "x", "schedule": [list(arms) for _ in range(8)],
+                "target_files": [{"path": f"/m/{name}", "sha256": sha}
+                                 for name, (_, sha) in sorted(D.registered_target().items())],
+                "created": "2026-12-06T10:00:00+0800", "port": 18131,
+                "gpu_fields": "index,name,memory.used,temperature.gpu,uuid"})
+    man["target_sha256"] = man["target_files"][0]["sha256"]
 
     def manifest(sub):
         m = dict(man)
@@ -662,7 +788,11 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
         block = rng.gauss(0, 0.01)
         for tag in TAGS:
             r = base_rate[tag] * effect(arm, n) * math.exp(block + rng.gauss(0, 0.005)) / (1 + 0.1 * (n - 1))
-            pn = 512 if (cap or R["think"] == "on") else stop_len[tag]
+            # lengths vary by prompt, thinking on or off; in D3 the MTP arms stop a
+            # fifth earlier on every seventh prompt, so length is a described difference
+            pn = 512 if cap else stop_len[tag]
+            if run == "d3" and D.is_mtp(arm) and TAGS.index(tag) % 7 == 0:
+                pn = int(pn * 0.8)
             ms = 1000 * pn / r
             w = min(range(n), key=lambda i: free[i])
             t0 = free[w]
@@ -675,9 +805,11 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
                          "content": f"text {tag}", "reasoning_content":
                          "thinking" if (arm, rep) in reasoning and tag == TAGS[3] else ""})
         return {"arm": arm, "repeat": rep if attempt == "first" else 0, "server_pid": 1000 + rep,
+                "gpu_before": f"0, NVIDIA GeForce RTX 3090, 17 MiB, {40 + rep}, GPU-x",
                 "crashed": {"tag": "mt85_c0", "error": "RemoteDisconnected"} if (arm, rep, attempt) in crash else None,
                 "server_identity": {"commit": "a274a3948", "model_path": f"/m/{D.A.TARGET_NAME}"},
                 "server_lib_sha256": {"libllama.so": "l" * 64}, "argv": D.argv_of(man, arm),
+                "server_mapped": {"/usr/lib/libcuda.so.1": {"size": 1, "sha256": "c" * 64}},
                 "cpus_allowed": "0-7", "rows": rows, "server_log_facts": facts,
                 "max_client_requests_in_flight": n, "server_log": "server_logs/none.log",
                 "wall_clock": {"monotonic_offset_before": T0_UNIX}}
@@ -690,11 +822,13 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
         for arm in arms:
             if (arm, rep) not in skip:
                 (sq / f"{arm}__rep{rep}.json").write_text(json.dumps(record(arm, rep, "first")))
-    for arm, rep, attempt in retried:
+    for i, (arm, rep, attempt) in enumerate(sorted(retried, key=lambda x: (x[2], x[1], x[0]))):
         rd = d / f"{dict(D.ATTEMPTS)[attempt]}_{arm}_rep{rep}"
         rd.mkdir()
-        (rd / "manifest.json").write_text(json.dumps({**manifest([arm]), "order_mode": "cyclic", "repeats": 1}))
+        (rd / "manifest.json").write_text(json.dumps({**manifest([arm]), "order_mode": "cyclic", "repeats": 1,
+                                                      "created": f"2026-12-06T11:{i:02d}:00+0800"}))
         (rd / f"{arm}__rep0.json").write_text(json.dumps(record(arm, rep, attempt)))
+        (rd / ("RUN_FAILED.json" if (arm, rep, attempt) in crash else "RUN_COMPLETE.json")).write_text("{}")
     (d / "env.txt").write_text(f"date: 2026-12-06T10:00:00+08:00\nrun: {run}  seed: {R['seed']}\n"
                                f"pilot: {1 if pilot else 0}  client cpus: 8-10\n")
     (d / "kernel.log").write_text("-- No entries --\n")
@@ -735,7 +869,8 @@ class TheReportReadsACompleteRun(unittest.TestCase):
         self.assertIn("| `ngram-cache` | yes | ngram-cache: slower | yes |", out)
         self.assertIn("| `ngram-map-k4v`, drafts of 8 | no | ngram-map-k4v-m8: not shown | - |", out)
         self.assertIn(D.SPEC_START_LINE, out)
-        self.assertRegex(out, r"\| 0 \| spec-mtpe-n8 \| spec-mtpe-n7 \| 60 \| \d+ \| 1800 \| 350\.0 \| 0\.\d+ \| 0 \|")
+        self.assertRegex(out, r"\| 0 \| spec-mtpe-n8 \| first \| spec-mtpe-n7 \(block 0, first\) \| 40 \| \d+ "
+                              r"\| 1800 \| 350\.0 \| 0\.\d+ \| 0 \|")
 
     def test_d2(self):
         with tempfile.TemporaryDirectory() as t:
@@ -868,13 +1003,27 @@ class CountingAndRetries(unittest.TestCase):
         self.assertIn("- ngram-cache: 3 counted blocks, fewer than 4; not judged", out)
         self.assertIn("- 2. not scored: ngram-cache", out)
 
-    def test_a_d2_request_with_reasoning_text_loses_its_arm_run(self):
+    def test_a_d2_request_with_reasoning_text_leaves_its_prompt_out_of_every_arm(self):
         with tempfile.TemporaryDirectory() as t:
             d = build("d2", Path(t) / "d2_x", reasoning={("spec-mtpe-n2", 4)})
-            self.assertEqual(D.retries(d, 1), [("spec-mtpe-n2", 4)])
+            self.assertEqual(D.retries(d, 1), [])
             rc, out = report(d)
-        self.assertIn("not counted: rep4 spec-mtpe-n2 (first): 1 requests returned reasoning text", out)
-        self.assertIn("63 of 64 cells counted", out)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("64 of 64 cells counted", out)
+        self.assertIn(f"thinking off: ['{TAGS[3]}']", out)
+        self.assertIn("## Decode-rate ratio to no speculation (39 prompts)", out)
+
+    def test_five_prompts_with_reasoning_text_give_no_verdicts(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d2", Path(t) / "d2_x")
+            f = d / "sq1" / "baseline-cap__rep2.json"
+            r = json.loads(f.read_text())
+            for row in r["rows"][:5]:
+                row["reasoning_content"] = "x"
+            f.write_text(json.dumps(r))
+            rc, out = report(d)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("5 prompts left out", out)
 
     def test_a_d3_crash_at_four_in_flight_on_both_attempts_in_two_blocks_is_failing(self):
         crash = {("spec-mtpe-n2-c4", r, a) for r in (1, 6) for a in ("first", "retry")}
@@ -883,7 +1032,8 @@ class CountingAndRetries(unittest.TestCase):
                       retried={("spec-mtpe-n2-c4", r, "retry") for r in (1, 6)})
             rc, out = report(d)
         self.assertEqual(rc, 0, out)
-        self.assertIn("- spec-mtpe-n2-c4: failing at its level (crashed in blocks [1, 6]); no ratio", out)
+        self.assertIn("- spec-mtpe-n2-c4: failing at its level (a crash that is not a host fault in blocks "
+                      "[1, 6])", out)
         self.assertIn("spec-mtpe-n2-c4: failing", out)
 
     def test_one_failed_block_in_d3_is_not_failing(self):
@@ -891,16 +1041,19 @@ class CountingAndRetries(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             rc, out = report(build("d3", Path(t) / "d3_x", crash=crash,
                                    retried={("spec-mtpe-n2-c4", 1, "retry")}))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("- spec-mtpe-n2-c4: crashed, not as a host fault, in blocks [1]", out)
         self.assertNotIn("failing at its level", out)
 
-    def test_a_crash_retried_successfully_in_two_blocks_is_not_failing(self):
+    def test_a_crash_in_two_blocks_retried_successfully_is_still_failing(self):
+        # the rule counts blocks with a crash that is not a host fault, on any attempt
         crash = {("spec-mtpe-n2-c8", r, "first") for r in (2, 5)}
         with tempfile.TemporaryDirectory() as t:
             rc, out = report(build("d3", Path(t) / "d3_x", crash=crash,
                                    retried={("spec-mtpe-n2-c8", r, "retry") for r in (2, 5)}))
         self.assertEqual(rc, 0, out)
-        self.assertNotIn("failing at its level", out)
         self.assertIn("64 of 64 cells counted", out)
+        self.assertIn("- spec-mtpe-n2-c8: failing at its level", out)
 
     def test_a_level_arm_run_with_too_few_in_flight_does_not_count(self):
         with tempfile.TemporaryDirectory() as t:
@@ -1058,7 +1211,7 @@ class TheLogsDraftingAgreesWithTheRows(unittest.TestCase):
         line = ("I spec common_specu: statistics        draft-mtp: #calls(b,g,a) =    {c}     1    {c}, "
                 "#gen drafts =    1, #acc drafts =    1, #gen tokens =   {g}, #acc tokens =   {a}, "
                 "#mean acc len = 1.5, #acc rate/pos = (0.500)\n")
-        p = Path(tempfile.mkdtemp())
+        p = Path(scratch())
         (p / "x.log").write_text(line.format(c=10, g=20, a=5) + line.format(c=20, g=40, a=10)
                                  + line.format(c=50, g=100, a=25))
         got = D.log_drafting({"_dir": str(p), "server_log": "x.log"}, 2)
@@ -1096,7 +1249,7 @@ class TheDriverRunsTheRegisteredRuns(unittest.TestCase):
     def test_the_square_then_two_retry_rounds(self):
         d = (ROOT / "bench" / "run_d.sh").read_text()
         self.assertIn('BENCH_REPEATS=8 BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"', d)
-        self.assertIn("    retry_round 1 retry\n    retry_round 2 retry2 ;;", d)
+        self.assertIn("    retry_round 1 retry\n    retry_round 2 retry2\n    retries_ran ;;", d)
         self.assertIn('python3 analysis/d_report.py --retries "$n" "$OUT"', d)
 
     def test_the_state_check_before_and_after(self):
@@ -1105,6 +1258,1123 @@ class TheDriverRunsTheRegisteredRuns(unittest.TestCase):
         self.assertIn('bash bench/gpu_state.sh --expect > "$OUT/gpu_state_after.txt"', d)
         self.assertLess(d.index('gpu_state_after.txt" 2>&1 \\\n  || die'),
                         d.index('date -Iseconds > "$OUT/RUN_COMPLETE"'))
+
+
+# ============================================================= after the reviews ===
+def edit(f: Path, fn):
+    r = json.loads(f.read_text())
+    fn(r)
+    f.write_text(json.dumps(r))
+
+
+def sentinel_interval(m, se, df, level):
+    # the half-width is the level itself, so an estimate shows which level was used
+    return m - level, m + level
+
+
+def verdicts(run, est, fail=None, p6=None, ia=None, crashing=None):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        D.print_verdicts(run, {"est": est, "p6": p6, "ia": ia or {}, "crashing": crashing or {}},
+                         fail or {})
+    return buf.getvalue()
+
+
+def E(r, lo, hi, lo90=None, hi90=None, blocks=8):
+    m = math.log(r)
+    return {"m": m, "lo": lo, "hi": hi, "lo90": lo if lo90 is None else lo90,
+            "hi90": hi if hi90 is None else hi90, "blocks": blocks}
+
+
+class TheLevelsAreTheRegisteredOnes(unittest.TestCase):
+
+    def test_d1_d2_ratio_and_prediction_6(self):
+        for run, n in (("d1", 6), ("d2", 6)):
+            with tempfile.TemporaryDirectory() as t:
+                data, _ = D.load(build(run, Path(t) / f"{run}_x"))
+                use = [x["tag"] for x in next(iter(data["cells"].values()))["rows"]]
+                with mock.patch.object(D.A, "interval", sentinel_interval), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    v = D.read_d12(run, data, use, 1 - 0.05 / n, {})
+            for a, e in v["est"].items():
+                self.assertAlmostEqual(e["hi"] - e["m"], 1 - 0.05 / n, msg=a)
+                self.assertAlmostEqual(e["hi90"] - e["m"], 0.90, msg=a)
+            if run == "d2":
+                self.assertAlmostEqual(v["p6"]["hi"] - v["p6"]["m"], 0.90)
+
+    def test_d3(self):
+        with tempfile.TemporaryDirectory() as t:
+            data, _ = D.load(build("d3", Path(t) / "d3_x"))
+            with mock.patch.object(D.A, "interval", sentinel_interval), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                v = D.read_d3(data, 1 - 0.05 / 8, {}, [])
+        for a, e in list(v["est"].items()) + list(v["ia"].items()):
+            self.assertAlmostEqual(e["hi"] - e["m"], 1 - 0.05 / 8, msg=a)
+
+    def test_printed_exactly(self):
+        self.assertEqual(D.pct(1 - 0.05 / 8), "99.375")
+        self.assertEqual(D.pct(1 - 0.05 / 6), "99.167")
+
+
+class EachClauseOfEachPrediction(unittest.TestCase):
+
+    def test_tost_uses_the_90_interval(self):
+        self.assertRegex(verdicts("d1", {"ngram-map-k4v-m8": E(1.0, -0.03, 0.03, -0.01, 0.01)}),
+                         r"- 3\. .*: holds")
+
+    def test_point_estimates_print_four_decimals_and_say_unrounded(self):
+        out = verdicts("d1", {"spec-mtpe-n7": E(0.9104, -0.3, -0.01), "spec-ext-n4": E(0.40, -1.5, -0.5)})
+        self.assertIn("point estimate 0.9104 within 0.82 to 0.91, compared unrounded: fails", out)
+        self.assertIn("point estimate 0.4000 within 0.25 to 0.6, compared unrounded: holds", out)
+
+    def test_p1_needs_slower(self):
+        self.assertRegex(verdicts("d1", {"spec-mtpe-n7": E(0.86, -0.3, 0.01)}), r"- 1\. .*: fails")
+
+    def test_p4_needs_slower(self):
+        self.assertRegex(verdicts("d1", {"spec-ext-n4": E(0.40, -1.5, 0.01)}), r"- 4\. .*: fails")
+
+    def test_p5_needs_both(self):
+        out = verdicts("d2", {"spec-mtpe-n1-cap": E(1.3, 0.1, 0.4), "spec-mtpe-n2-cap": E(1.0, -0.1, 0.1)})
+        self.assertRegex(out, r"- 5\. .*: fails")
+
+    def test_p6_is_not_scored_without_four_common_blocks(self):
+        est = {"spec-mtpe-n2-cap": E(1.3, 0.1, 0.4), "spec-mtpe-n4-cap": E(1.1, 0.01, 0.2)}
+        self.assertIn("- 6. not scored", verdicts("d2", est, p6=None))
+        self.assertIn("- 6. not scored", verdicts("d2", est, p6={"m": -0.2, "hi": -0.1, "blocks": 3}))
+        self.assertRegex(verdicts("d2", est, p6={"m": -0.2, "hi": -0.1, "blocks": 4}), r"- 6\. .*: holds")
+
+    def test_p7_needs_both(self):
+        out = verdicts("d3", {"spec-mtpe-n1": E(1.0, -0.1, 0.1), "spec-mtpe-n2": E(1.3, 0.1, 0.4),
+                              "spec-mtpe-n2-c8": E(1.0, -0.1, 0.1)},
+                       ia={"spec-mtpe-n2-c8": E(0.8, -0.4, -0.1)})
+        self.assertRegex(out, r"- 7\. .*: fails")
+
+    def test_a_failing_arm_is_not_scored(self):
+        out = verdicts("d3", {"spec-mtpe-n1": E(1.3, 0.1, 0.4), "spec-mtpe-n2": E(1.3, 0.1, 0.4),
+                              "spec-mtpe-n2-c8": E(1.0, -0.1, 0.1)},
+                       fail={"spec-mtpe-n2": [1, 4]}, ia={"spec-mtpe-n2-c8": E(0.8, -0.4, -0.1)})
+        self.assertIn("- 7. not scored", out)
+        self.assertIn("- 8. not scored", out)
+
+    def test_a_crashing_arm_is_not_scored(self):
+        out = verdicts("d3", {"spec-mtpe-n1": E(1.3, 0.1, 0.4), "spec-mtpe-n2": E(1.3, 0.1, 0.4),
+                              "spec-mtpe-n2-c8": E(1.0, -0.1, 0.1)},
+                       ia={"spec-mtpe-n2-c8": E(0.8, -0.4, -0.1)}, crashing={"spec-mtpe-n2-c8": [2, 3]})
+        self.assertRegex(out, r"- 7\. .*: holds")
+        self.assertIn("- 8. not scored", out)
+        self.assertIn("- spec-mtpe-n2-c8: crashing at that level, cause not separable from the host", out)
+
+    def test_four_blocks_are_judged(self):
+        self.assertRegex(verdicts("d1", {"ngram-cache": E(0.8, -0.4, -0.1, blocks=4)}),
+                         r"- 2\. ngram-cache slower: holds")
+
+    def test_faster_where_qwen36_was_slower_is_the_opposite(self):
+        self.assertIn("| `ngram-cache` | yes | ngram-cache: faster | no, the opposite |",
+                      verdicts("d1", {"ngram-cache": E(1.2, 0.1, 0.3)}))
+
+    def test_an_interaction_needs_four_blocks_and_both_arms_judged(self):
+        est = {"spec-mtpe-n2": E(1.3, 0.1, 0.4), "spec-mtpe-n2-c8": E(1.0, -0.1, 0.1)}
+        self.assertIn("- interaction spec-mtpe-n2-c8: below 1",
+                      verdicts("d3", est, ia={"spec-mtpe-n2-c8": E(0.8, -0.4, -0.1)}))
+        self.assertIn("- interaction spec-mtpe-n2-c8: not judged",
+                      verdicts("d3", est, ia={"spec-mtpe-n2-c8": E(0.8, -0.4, -0.1, blocks=3)}))
+        self.assertIn("- interaction spec-mtpe-n2-c8: not judged",
+                      verdicts("d3", {"spec-mtpe-n2-c8": E(1.0, -0.1, 0.1)},
+                               ia={"spec-mtpe-n2-c8": E(0.8, -0.4, -0.1)}))
+        self.assertIn("- interaction spec-mtpe-n2-c4: not judged", verdicts("d3", est))
+
+    def test_requests_in_flight_are_set_beside_qwen36_at_eight_only(self):
+        out = verdicts("d3", {"spec-mtpe-n2": E(0.8, -0.4, -0.1), "spec-mtpe-n2-c4": E(0.8, -0.4, -0.1),
+                              "spec-mtpe-n2-c8": E(0.8, -0.4, -0.1), "spec-mtpe-n1-c8": E(1.2, 0.1, 0.3)})
+        self.assertIn("| MTP depth 2 with requests in flight | at 8 only, weakly | spec-mtpe-n2: slower; "
+                      "spec-mtpe-n2-c4: slower; spec-mtpe-n2-c8: slower; spec-mtpe-n1-c8: faster | "
+                      "yes; no, the opposite |", out)
+
+
+class WhatIsComparedWithWhat(unittest.TestCase):
+
+    def test_d1_against_both_baselines(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x")
+            for rep in range(8):
+                edit(d / "sq1" / f"baseline-b__rep{rep}.json",
+                     lambda r: [x.update(predicted_ms=x["predicted_ms"] / 1.10) for x in r["rows"]])
+            rc, out = report(d)
+        m = re.search(r"\| ngram-map-k4v-m8 \| baseline, baseline-b \| 8 \| ([\d.]+) \|", out)
+        self.assertIsNotNone(m, out)
+        self.assertAlmostEqual(float(m.group(1)), 1 / math.sqrt(1.10), delta=0.01)
+
+    def test_d3_references_and_full_load_measure(self):
+        with tempfile.TemporaryDirectory() as t:
+            data, _ = D.load(build("d3", Path(t) / "d3_x"))
+            with contextlib.redirect_stdout(io.StringIO()):
+                v = D.read_d3(data, 1 - 0.05 / 8, {}, [])
+        cells = data["cells"]
+
+        def lr(a, b):
+            xs = [math.log(D.full_load_rate(cells[(r, a)]["rows"]) / D.full_load_rate(cells[(r, b)]["rows"]))
+                  for r in range(8)]
+            return sum(xs) / len(xs)
+        for a, b in D.D3_RATIOS:
+            self.assertAlmostEqual(v["est"][a]["m"], lr(a, b), places=9, msg=a)
+        self.assertAlmostEqual(v["ia"]["spec-mtpe-n2-c8"]["m"],
+                               lr("spec-mtpe-n2-c8", "baseline-c8") - lr("spec-mtpe-n2", "baseline"), places=9)
+        self.assertEqual(D.D3_RATIOS, [("spec-mtpe-n2", "baseline"), ("spec-mtpe-n2-c4", "baseline-c4"),
+                                       ("spec-mtpe-n2-c8", "baseline-c8"), ("spec-mtpe-n1", "baseline"),
+                                       ("spec-mtpe-n1-c8", "baseline-c8")])
+        self.assertEqual(D.D3_INTERACTIONS, [("spec-mtpe-n2-c4", "spec-mtpe-n2"),
+                                             ("spec-mtpe-n2-c8", "spec-mtpe-n2"),
+                                             ("spec-mtpe-n1-c8", "spec-mtpe-n1")])
+
+
+class TheCommonPromptSet(unittest.TestCase):
+
+    def test_d2_a_prompt_left_out_in_ignore_eos_mode_is_left_out_of_free_stop(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d2", Path(t) / "d2_x")
+            edit(d / "sq1" / "spec-mtpe-n1-cap__rep0.json", lambda r: r["rows"][9].update(finish_reason="abort"))
+            rc, out = report(d)
+        self.assertIn(f"['{TAGS[9]}']", out)
+        self.assertIn("## Decode-rate ratio to no speculation (39 prompts)", out)
+
+    def test_four_left_out_still_get_verdicts(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d2", Path(t) / "d2_x")
+            edit(d / "sq1" / "baseline__rep0.json",
+                 lambda r: [x.update(predicted_n=20, finish_reason="stop") for x in r["rows"][:4]])
+            rc, out = report(d)
+        self.assertEqual(rc, 0, out)
+
+
+class Xid109(unittest.TestCase):
+    """A real Xid 109 line from this host, against a synthetic run's servers."""
+
+    LINE = (FIX / "kernel_xid109.log").read_text()
+
+    def kernel(self, pids):
+        return "".join(self.LINE.replace("pid=2796053", f"pid={p}") for p in pids)
+
+    def run_with(self, run, arm, blocks, *, code=None, base_too=False):
+        crash = {(arm, r, a) for r in blocks for a in ("first", "retry")}
+        retried = {(arm, r, "retry") for r in blocks}
+        with tempfile.TemporaryDirectory() as t:
+            d = build(run, Path(t) / f"{run}_x", crash=crash, retried=retried)
+            pids = [1000 + r for r in blocks]
+            text = self.kernel(pids)
+            if code is not None:
+                text = text.replace("): 109,", f"): {code},")
+            if base_too:
+                edit(d / "sq1" / "baseline-c4__rep5.json",
+                     lambda r: r.update(crashed={"tag": "x", "error": "RemoteDisconnected"}, server_pid=7777))
+                text += self.kernel([7777])
+            (d / "kernel.log").write_text(text)
+            return report(d)
+
+    def test_the_fixture_is_the_registered_code(self):
+        self.assertRegex(self.LINE, r"Xid \(PCI:[^)]*\): 109, pid=\d+")
+
+    def test_a_host_fault_in_d1(self):
+        rc, out = self.run_with("d1", "spec-mtpe-n8", (1, 6))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("a host fault]", out)
+        self.assertIn("- spec-mtpe-n8: slower than no speculation", out)
+
+    def test_a_host_fault_in_d2(self):
+        rc, out = self.run_with("d2", "spec-mtpe-n2-cap", (1, 6))
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("crashing at that level", out)
+
+    def test_d3_xid_109_in_two_blocks_is_crashing_at_that_level(self):
+        rc, out = self.run_with("d3", "spec-mtpe-n2-c4", (1, 6))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("- spec-mtpe-n2-c4: crashing at that level, cause not separable from the host", out)
+        self.assertNotIn("failing at its level", out)
+
+    def test_d3_not_when_the_baseline_at_that_level_has_one(self):
+        rc, out = self.run_with("d3", "spec-mtpe-n2-c4", (1, 6), base_too=True)
+        self.assertNotIn("crashing at that level", out)
+
+    def test_d3_not_in_one_block(self):
+        rc, out = self.run_with("d3", "spec-mtpe-n2-c4", (1,))
+        self.assertNotIn("crashing at that level", out)
+
+    def test_d3_another_code_is_failing(self):
+        rc, out = self.run_with("d3", "spec-mtpe-n2-c4", (1, 6), code=13)
+        self.assertIn("- spec-mtpe-n2-c4: failing at its level", out)
+
+
+class TheReportsGates(unittest.TestCase):
+
+    def counted_after(self, run, arm, rep, fn):
+        with tempfile.TemporaryDirectory() as t:
+            d = build(run, Path(t) / f"{run}_x")
+            edit(d / "sq1" / f"{arm}__rep{rep}.json", fn)
+            return (arm, rep) not in D.retries(d, 1)
+
+    def test_low_but_not_collapsed_acceptance_counts(self):
+        self.assertTrue(self.counted_after("d1", "spec-mtpe-n7", 2,
+                        lambda r: [x.update(draft_n=100, draft_n_accepted=5) for x in r["rows"]]))
+
+    def test_other_libraries_do_not_count(self):
+        self.assertFalse(self.counted_after("d1", "spec-mtpe-n7", 2,
+                         lambda r: r.update(server_lib_sha256={"libllama.so": "m" * 64})))
+
+    def test_other_mapped_libraries_do_not_count(self):
+        self.assertFalse(self.counted_after("d1", "spec-mtpe-n7", 2, lambda r: r.update(
+            server_mapped={"/usr/lib/libcuda.so.1": {"size": 1, "sha256": "d" * 64}})))
+        self.assertFalse(self.counted_after("d1", "spec-mtpe-n7", 2,
+                         lambda r: r.update(server_mapped={"error": "unreadable"})))
+
+    def test_39_rows_do_not_count(self):
+        self.assertFalse(self.counted_after("d1", "spec-mtpe-n7", 2, lambda r: r["rows"].pop()))
+
+    def test_a_parameter_missing_from_the_log_does_not_count(self):
+        self.assertFalse(self.counted_after("d1", "spec-mtpe-n7", 2,
+                         lambda r: r["server_log_facts"]["spec_params"].pop("n_max")))
+
+    def test_another_commit_does_not_count(self):
+        self.assertFalse(self.counted_after("d1", "spec-mtpe-n7", 2,
+                         lambda r: r["server_identity"].update(commit="deadbeef0")))
+
+    def test_other_vcpus_do_not_count(self):
+        self.assertFalse(self.counted_after("d1", "spec-mtpe-n7", 2, lambda r: r.update(cpus_allowed="8-15")))
+
+    def test_a_null_token_count_does_not_crash_the_report(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x")
+            edit(d / "sq1" / "spec-mtpe-n7__rep2.json", lambda r: r["rows"][0].update(predicted_n=None))
+            rc, out = report(d)
+        self.assertNotIn("report itself failed", out)
+        self.assertIn("not counted: rep2 spec-mtpe-n7 (first): a request with no tokens", out)
+
+    def no_verdicts(self, d):
+        rc, out = report(d)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("No verdicts", out)
+        self.assertNotIn("report itself failed", out)
+        return out
+
+    def test_a_retry_with_another_setting(self):
+        for k, v in (("think", "off"), ("order_mode", "williams")):
+            with self.subTest(k=k), tempfile.TemporaryDirectory() as t:
+                d = build("d1", Path(t) / "d1_x", crash={("spec-mtpe-n8", 3, "first")},
+                          retried={("spec-mtpe-n8", 3, "retry")})
+                edit(d / "retry_spec-mtpe-n8_rep3" / "manifest.json", lambda m: m.update({k: v}))
+                self.no_verdicts(d)
+
+    def test_a_retry_that_hashed_another_target(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x", crash={("spec-mtpe-n8", 3, "first")},
+                      retried={("spec-mtpe-n8", 3, "retry")})
+            edit(d / "retry_spec-mtpe-n8_rep3" / "manifest.json", lambda m: m.update(target_sha256="0" * 64))
+            self.assertIn("hashed another target than sq1", self.no_verdicts(d))
+
+    def test_a_model_change_in_a_retrys_run_failed(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x", crash={("spec-mtpe-n8", 3, "first")},
+                      retried={("spec-mtpe-n8", 3, "retry")})
+            rd = d / "retry_spec-mtpe-n8_rep3"
+            (rd / "RUN_COMPLETE.json").unlink()
+            (rd / "RUN_FAILED.json").write_text(json.dumps(
+                {"problems": ["a model file changed while the matrix ran: x"]}))
+            self.assertIn("retry_spec-mtpe-n8_rep3: a model file changed", self.no_verdicts(d))
+
+    def test_a_target_not_the_registered_one(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x")
+            edit(d / "sq1" / "manifest.json", lambda m: m["target_files"][1].update(sha256="0" * 64))
+            self.assertIn("target files hash to", self.no_verdicts(d))
+
+    def test_a_square_not_williams(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x")
+            edit(d / "sq1" / "manifest.json", lambda m: m.update(order_mode="cyclic"))
+            self.no_verdicts(d)
+
+    def test_env_names_another_run(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x")
+            (d / "env.txt").write_text((d / "env.txt").read_text().replace("run: d1 ", "run: d2 "))
+            self.no_verdicts(d)
+
+    def test_a_model_change_in_run_failed(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x")
+            (d / "sq1" / "RUN_COMPLETE.json").unlink()
+            (d / "sq1" / "RUN_FAILED.json").write_text(json.dumps(
+                {"problems": ["a model file changed while the matrix ran"]}))
+            self.no_verdicts(d)
+
+    def test_undecodable_bytes_in_the_kernel_log_and_env(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x")
+            (d / "kernel.log").write_bytes(b"-- No entries --\n\xff\xfe\n")
+            (d / "env.txt").write_bytes((d / "env.txt").read_bytes() + b"\xff\n")
+            rc, out = report(d)
+        self.assertEqual(rc, 0, out)
+
+
+class TheReportDescribes(unittest.TestCase):
+
+    def test_no_nan_anywhere(self):
+        for run in ("d1", "d2", "d3"):
+            with self.subTest(run=run), tempfile.TemporaryDirectory() as t:
+                d = build(run, Path(t) / f"{run}_x")
+                if run == "d1":
+                    for rep in range(8):
+                        edit(d / "sq1" / f"ngram-mod-n24__rep{rep}.json",
+                             lambda r: [x.update(draft_n=0, draft_n_accepted=0) for x in r["rows"]])
+                rc, out = report(d)
+            self.assertEqual(rc, 0, out)
+            self.assertNotIn("nan", out.lower())
+
+    def test_acceptance_by_position_for_mtp_only(self):
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = report(build("d1", Path(t) / "d1_x"))
+        self.assertRegex(out, r"\| ngram-cache \| [^\n]* \| responses, n - 1 - accepted \| - \|\n")
+        self.assertRegex(out, r"\| spec-ext-n4 \| [^\n]* \| responses, n - 1 - accepted \| - \|\n")
+        self.assertRegex(out, r"\| spec-mtpe-n7 \| [^\n]* \| log, per request \(0 of 8 logs\) \| - \|\n")
+
+    def test_d3_describes_the_window_memory_and_length(self):
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = report(build("d3", Path(t) / "d3_x"))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("share of its tokens interpolated", out)
+        m = re.search(r"share of its tokens interpolated[^\n]*\n(?:- [^\n]*\n)*?- spec-mtpe-n2-c8: ([^\n]*)", out)
+        self.assertIsNotNone(m, out)
+        shares = [float(x.split()[0]) for x in m.group(1).split(", ")]
+        self.assertEqual(len(shares), 8)
+        self.assertTrue(all(0 < x < 0.5 for x in shares), shares)
+        self.assertIn("- baseline: 0.000 (1.00)", out)
+        self.assertRegex(out, r"Peak GPU memory[^\n]*\n- baseline: 20000")
+        self.assertIn("## Generated length against no speculation", out)
+        self.assertIn("99.375 % intervals", out)
+
+    def test_a_failing_arm_with_no_estimate_is_still_reported_failing(self):
+        crash = {("spec-mtpe-n2-c8", r, a) for r in range(8) for a in ("first", "retry")}
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = report(build("d3", Path(t) / "d3_x", crash=crash,
+                                   retried={("spec-mtpe-n2-c8", r, "retry") for r in range(8)}))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("- spec-mtpe-n2-c8: failing at its level", out)
+        self.assertIn("spec-mtpe-n2-c8: failing", out[out.index("table of conditions"):])
+        self.assertIn("- 8. not scored", out)
+
+    def test_preceded_by_is_the_order_things_ran(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x", crash={("spec-mtpe-n8", 3, "first")},
+                      retried={("spec-mtpe-n8", 3, "retry")})
+            rc, out = report(d)
+        # block 1's first arm follows block 0's last; the retry follows the square's last
+        self.assertRegex(out, r"\| 1 \| baseline \| first \| spec-ext-n4 \(block 0, first\) \|")
+        self.assertRegex(out, r"\| 0 \| baseline \| first \| - \|")
+        self.assertRegex(out, r"\| 3 \| spec-mtpe-n8 \| retry \| spec-ext-n4 \(block 7, first\) \|")
+
+
+class TheRunnersCrashGate(unittest.TestCase):
+
+    def run_gate(self, gate_behaviour):
+        m = load(**DRIVER_ENV)
+        out = Path(scratch())
+        seen = {}
+        order = []
+
+        def run_arm(arm, rep):
+            return {"arm": arm, "repeat": rep, "server_pid": 4242, "rows": [],
+                    "server_log": f"server_logs/{arm}__rep{rep}.log",
+                    "crashed": {"tag": "__startup__", "error": "x"}}
+
+        def fake_run(argv, **kw):
+            seen["record_on_disk"] = (out / "baseline__rep0.json").exists()
+            seen["pid"] = json.loads((out / "baseline__rep0.json").read_text()).get("server_pid")
+            return gate_behaviour()
+        real_write = Path.write_text
+
+        def spy(self_, *a, **k):
+            order.append(self_.name)
+            return real_write(self_, *a, **k)
+        with mock.patch.object(m, "OUT", out), mock.patch.object(m, "run_arm", run_arm), \
+                mock.patch.object(m, "REPEATS", 1), mock.patch.object(m, "ORDER_MODE", "cyclic"), \
+                mock.patch.object(m, "nvidia_smi", lambda: ""), \
+                mock.patch.object(m, "CRASH_GATE", ["gate"]), \
+                mock.patch.object(m.subprocess, "run", fake_run), \
+                mock.patch.object(Path, "write_text", spy), \
+                mock.patch.dict(os.environ, {"BENCH_ARMS": "baseline,baseline-b"}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            try:
+                m.main()
+                rc = 0
+            except SystemExit as e:
+                rc = e.code
+            except Exception as e:                       # noqa: BLE001 - a raise is what is tested
+                rc = f"raised {type(e).__name__}"
+        return rc, out, seen, order
+
+    def test_the_record_is_on_disk_before_the_gate_runs(self):
+        rc, out, seen, order = self.run_gate(lambda: m_completed(1))
+        self.assertTrue(seen["record_on_disk"])
+        self.assertEqual(seen["pid"], 4242)
+
+    def test_a_gate_that_times_out_or_cannot_start_is_a_failure(self):
+        import subprocess as sp
+        for exc in (sp.TimeoutExpired("gate", 120), OSError("no such file")):
+            with self.subTest(exc=type(exc).__name__):
+                def boom(exc=exc):
+                    raise exc
+                rc, out, seen, order = self.run_gate(boom)
+                self.assertEqual(rc, 3)
+                self.assertTrue((out / "CRASH_GATE_FAILED").exists())
+                g = json.loads((out / "baseline__rep0.json").read_text())["crash_gate"]
+                self.assertEqual(g["returncode"], -1)
+                self.assertIn(type(exc).__name__, g["error"])
+
+    def test_the_marker_is_written_before_run_failed(self):
+        rc, out, seen, order = self.run_gate(lambda: m_completed(1))
+        self.assertEqual(rc, 3)
+        self.assertIn("CRASH_GATE_FAILED", order)
+        self.assertIn("RUN_FAILED.json", order)
+        self.assertLess(order.index("CRASH_GATE_FAILED"), order.index("RUN_FAILED.json"))
+
+
+def m_completed(rc):
+    import subprocess as sp
+    return sp.CompletedProcess(["gate"], rc, "out", "")
+
+
+class TheRunnerByBehaviour(unittest.TestCase):
+
+    def test_validate_run_reports_a_type_that_did_not_start(self):
+        m = load(**DRIVER_ENV)
+        res = {"arm": "spec-mtpe-n7", "repeat": 0, "rows": [], "teardown": {"settled": True},
+               "server_identity": {"model_path": "/dev/null"},
+               "server_log_facts": {"spec_started": False, "n_slots": 1, "n_ctx_slot": 16384}}
+        probs = m.validate_run(Path(scratch()), ["spec-mtpe-n7"], 1, [res])
+        self.assertTrue(any("does not show 'draft-mtp'" in p_ for p_ in probs), probs)
+
+    def test_a_load_pilot_run_reads_facts_first_and_completes(self):
+        m = load(**{**DRIVER_ENV, "BENCH_LOAD_PILOT": "on"})
+        out = Path(scratch())
+        log = (FIX / "spec-mtpe-n2-c4.log").read_text().splitlines(keepends=True)
+        log.insert(-1, "0.14.000.000 I slot launch_slot_: id 0 | task 0 | processing task\n")
+
+        def run_arm(arm, rep):
+            (out / "server_logs").mkdir(exist_ok=True)
+            (out / "server_logs" / f"{arm}__rep{rep}.log").write_text("".join(log))
+            m.TEARDOWN[(arm, rep)] = {"settled": True}
+            return {"arm": arm, "repeat": rep, "server_pid": 7, "server_log": f"server_logs/{arm}__rep{rep}.log",
+                    "rows": [{"tag": t_, "predicted_n": 64, "finish_reason": "length", "thinking_suppressed": True,
+                              "drafted_any": True} for t_, _, _ in m.PROMPTS],
+                    "crashed": None, "wall_s": 1.0, "aggregate": {"tok_s": 9.0}, "aggregate_tok_s": 9.0,
+                    "wall_clock": {}, "max_client_requests_in_flight": 0, "concurrency": 4,
+                    "server_identity": {"model_path": "/dev/null"}}
+        with mock.patch.object(m, "OUT", out), mock.patch.object(m, "run_arm", run_arm), \
+                mock.patch.object(m, "REPEATS", 1), mock.patch.object(m, "ORDER_MODE", "cyclic"), \
+                mock.patch.object(m, "nvidia_smi", lambda: ""), \
+                mock.patch.dict(os.environ, {"BENCH_ARMS": "spec-mtpe-n2-c4"}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            try:
+                m.main()
+            except SystemExit:
+                pass
+        r = json.loads((out / "spec-mtpe-n2-c4__rep0.json").read_text())
+        self.assertTrue(r["server_log_facts"]["spec_started"])
+        for k in ("wall_s", "aggregate", "aggregate_tok_s", "wall_clock"):
+            self.assertNotIn(k, r)
+        self.assertNotIn("statistics", (out / r["server_log"]).read_text())
+        self.assertTrue((out / "RUN_COMPLETE.json").exists(),
+                        (out / "RUN_FAILED.json").read_text() if (out / "RUN_FAILED.json").exists() else "")
+
+    def test_the_record_has_the_aggregate_of_its_rows(self):
+        m = load(**DRIVER_ENV)
+        rows = [{"tag": "a", "t_start": 0.0, "t_end": 2.0, "predicted_n": 100, "predicted_ms": 1.0,
+                 "draft_n": 0, "draft_n_accepted": 0, "predicted_per_second": 1.0, "thinking_suppressed": True}]
+
+        class P:
+            pid = 1
+            _cmd = ["x"]
+
+            def poll(self):
+                return None
+        with mock.patch.object(m, "OUT", Path(scratch())), \
+                mock.patch.object(m, "start_server", lambda *a, **k: P()), \
+                mock.patch.object(m, "nvidia_smi", lambda: ""), mock.patch.object(m, "vram_temp", lambda: None), \
+                mock.patch.object(m, "gpu_mem_used_mib", lambda: 0), \
+                mock.patch.object(m, "stop_server", lambda *a, **k: None), \
+                mock.patch.object(m, "wait_health", lambda *a, **k: 1.0), \
+                mock.patch.object(m, "server_props", lambda p_: {}), mock.patch.object(m, "chat", lambda *a, **k: {}), \
+                mock.patch.object(m, "run_prompt_set", lambda *a: (rows, None, 2.0)), \
+                mock.patch.object(m, "_thread_times", lambda pid: {}), \
+                mock.patch.object(m, "_mapped_objects", lambda pid: {}), \
+                mock.patch.object(m, "_server_lib_hashes", lambda: {}), contextlib.redirect_stdout(io.StringIO()):
+            rec = m.run_arm("baseline", 0)
+        self.assertAlmostEqual((rec.get("aggregate") or {}).get("tok_s") or 0, 50.0)
+
+    def test_run_square_dies_on_a_failed_crash_gate(self):
+        src = (ROOT / "bench" / "run_d.sh").read_text()
+        body = src[src.index("run_square() {"):src.index("\n}\n", src.index("run_square() {")) + 3]
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "sq1").mkdir()
+            (Path(t) / "sq1" / "CRASH_GATE_FAILED").write_text("x rep0\n")
+            (Path(t) / "sq1" / "RUN_FAILED.json").write_text("{}")
+            script = ("set -u\ndeclare -A WAITPID=()\nPIDS=$OUT\nCLIENT_CPUS=0\n"
+                      "die() { echo DIED; exit 2; }\nsamplers_alive() { :; }\n"
+                      "spawn() { local n=$1; ( exit 1 ) & WAITPID[$n]=$!; }\n" + body
+                      + "\nrun_square sq1 X=1\necho CONTINUED\n")
+            p_ = subprocess.run(["bash", "-c", script], env={"OUT": t, "PATH": "/usr/bin:/bin"},
+                                capture_output=True, text=True)
+        self.assertIn("DIED", p_.stdout)
+        self.assertNotIn("CONTINUED", p_.stdout)
+
+
+class TheStartCheckIsExact(unittest.TestCase):
+
+    def test_phase_as_42_real_arm_runs_are_unchanged(self):
+        env = {**DRIVER_ENV, "LLAMA_SERVER_BIN": "/x/llama-server", "MODEL_TARGET": "/x/t.gguf"}
+        m = load(**env)
+        root = ROOT / "results" / "a_20261205_144004"
+        total = flagged = 0
+        for d in [root / "sq1"] + sorted(p for p in root.glob("retry_*") if p.is_dir()):
+            with mock.patch.object(m, "OUT", d):
+                for f in sorted(d.glob("*__rep*.json")):
+                    res = json.loads(f.read_text())
+                    total += 1
+                    res["server_log_facts"] = m.log_facts_of(res)
+                    if res.get("crashed"):
+                        continue
+                    flagged += bool(m.log_problems(res))
+        self.assertEqual((total, flagged), (42, 0))
+
+    def test_an_unmapped_type_is_not_checked(self):
+        m = load(**DRIVER_ENV)
+        self.assertIsNone(m.arm_spec_check("spec-dflash-n2"))
+        self.assertEqual(m.arm_spec_check("spec-ext-n4"), "draft-simple")
+        r = {"arm": "spec-dflash-n2", "repeat": 0, "max_client_requests_in_flight": 1,
+             "server_log_facts": {"spec_started": False, "spec_lines": True, "n_slots": 1, "n_ctx_slot": 16384}}
+        self.assertEqual(m.log_problems(r), [])
+
+    def test_the_legacy_flavour_is_not_checked(self):
+        m = load(**{**DRIVER_ENV, "BENCH_FLAVOR": "legacy"})
+        self.assertIsNone(m.arm_spec_check("ngram-cache"))
+        r = {"arm": "spec-draft-n4", "repeat": 0, "server_log_facts": {"spec_lines": True, "n_slots": 4}}
+        self.assertEqual(m.log_problems(r), [])
+
+
+# ------------------------------------------------------------ the driver, stubbed --
+STUB = {
+    "python3": '''#!/bin/bash
+case "$1" in
+  -m) [ -e "$FAKE_STATE/tests_fail" ] && exit 1; exit 0 ;;
+  -c) exec /usr/bin/python3 "$@" ;;
+  bench/retest_runner.py) exec bash "$FAKE_STATE/../fake_runner.sh" ;;
+  analysis/d_report.py) echo "d_report $*" >> "$FAKE_STATE/dreport.log"; cat "$FAKE_STATE/retries_$3" 2>/dev/null; exit 0 ;;
+esac
+exec /usr/bin/python3 "$@"
+''',
+    "sudo": '''#!/bin/bash
+[ "$1" = -n ] && shift
+case "$1" in
+  true) exit 0 ;;
+  journalctl) echo "-- No entries --"; exit 0 ;;
+  nvidia-smi) exit 0 ;;
+  env) [ -e "$FAKE_STATE/clock_bad" ] && { echo 0; exit 0; }
+       case "$*" in *GraphicsClockOffset*) echo 100;; *MemoryTransferRate*) echo 800;; *FanControl*) echo 0;; esac; exit 0 ;;
+esac
+exit 1
+''',
+    "nvidia-smi": '''#!/bin/bash
+case "$*" in
+  *-l*) echo "timestamp, index, memory.used [MiB]"; while :; do echo "$(date '+%Y/%m/%d %T.000'), 0, 17 MiB"; sleep 1; done ;;
+  *query-compute-apps*) exit 0 ;;
+  *clocks.max.graphics,clocks.max.memory,power.limit*) echo "2220, 10151, 420.00" ;;
+  *query-gpu=power.limit*) echo "420.00" ;;
+  *) echo "fake nvidia-smi" ;;
+esac
+''',
+    "taskset": '#!/bin/bash\n[ "$1" = -c ] && shift 2\nexec "$@"\n',
+    "chrt": '#!/bin/bash\nshift 2\nexec "$@"\n',
+}
+FAKE_RUNNER = '''#!/bin/bash
+b=$(basename "$BENCH_OUT")
+mode=$(cat "$FAKE_STATE/mode_$b" 2>/dev/null || echo complete)
+echo "$b $mode" >> "$FAKE_STATE/runs.log"
+env | grep -E '^(BENCH_|MODEL_|LD_|PYTHONPATH|PYTHONHOME|NVIDIA_|CUBLAS_|GGML_|LLAMA_ARG)' | sort > "$FAKE_STATE/env_$b"
+mkdir -p "$BENCH_OUT"
+case $mode in
+  complete) echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
+  failed) echo '{}' > "$BENCH_OUT/RUN_FAILED.json"; exit 1 ;;
+  gatefail) echo x > "$BENCH_OUT/CRASH_GATE_FAILED"; echo '{}' > "$BENCH_OUT/RUN_FAILED.json"; exit 3 ;;
+  rc3) echo '{}' > "$BENCH_OUT/RUN_FAILED.json"; exit 3 ;;
+  neither) exit 1 ;;
+  clockbad) touch "$FAKE_STATE/clock_bad"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
+  killsamplers) R=$(dirname "$BENCH_OUT"); pkill -KILL -s "$(cat $R/.pids/tele)"; pkill -KILL -s "$(cat $R/.pids/host)";
+                sleep 1; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
+  readstdin) read -r line; echo "stdin: $line" >> "$FAKE_STATE/runs.log"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
+esac
+exit 0
+'''
+
+
+class TheDriverUnderStubs(unittest.TestCase):
+    """bench/run_d.sh against stub binaries: no GPU, no server, no real lock."""
+
+    def kit(self, t: Path) -> Path:
+        repo = t / "repo"
+        (repo / "bench").mkdir(parents=True)
+        for f in ("run_d.sh", "gpu_state.sh", "gpu_telemetry.sh", "fetch_drafter.sh", "d_argv_check.py",
+                  "retest_runner.py", "vram_temp.py", "prompts/mt_bench_question.jsonl"):
+            (repo / "bench" / f).parent.mkdir(parents=True, exist_ok=True)
+            (repo / "bench" / f).write_text((ROOT / "bench" / f).read_text())
+        (repo / "analysis").mkdir()
+        for f in ("d_report.py", "a_report.py"):
+            (repo / "analysis" / f).write_text((ROOT / "analysis" / f).read_text())
+        src = (repo / "bench" / "run_d.sh").read_text()
+        self.assertEqual(src.count("/proc/loadavg"), 2)
+        (t / "loadavg").write_text("0.10 0.10 0.10 1/1 1\n")
+        (repo / "bench" / "run_d.sh").write_text(src.replace("/proc/loadavg", str(t / "loadavg")))
+        (repo / "PREREGISTRATION.md").write_text((ROOT / "PREREGISTRATION.md").read_text())
+        models = repo / "models" / "UD-IQ4_XS"
+        models.mkdir(parents=True)
+        for name, (size, sha) in D.registered_target().items():
+            with open(models / name, "wb") as fh:
+                fh.truncate(size)
+            (models / f"{name}.sha256ok").write_text(f"{sha}  UD-IQ4_XS/{name}\n")
+        dr = repo / "models" / "drafter"
+        dr.mkdir()
+        with open(dr / D.DRAFT_NAME, "wb") as fh:
+            fh.truncate(D.DRAFT_BYTES)
+        (dr / f"{D.DRAFT_NAME}.sha256ok").write_text(f"{D.DRAFT_SHA256}  {D.DRAFT_NAME}\n")
+        srv = repo / "llama.cpp" / "build" / "bin"
+        srv.mkdir(parents=True)
+        (srv / "llama-server").write_text('#!/bin/bash\necho "version: 1 (build 1, commit a274a3948)"\n')
+        (srv / "llama-server").chmod(0o755)
+        b = t / "bin"
+        b.mkdir()
+        for k, v in STUB.items():
+            (b / k).write_text(v)
+            (b / k).chmod(0o755)
+        (t / "fake_runner.sh").write_text(FAKE_RUNNER)
+        (t / "state").mkdir()
+        (t / "home" / ".claude").mkdir(parents=True)
+        (t / "home" / ".claude" / "settings.json").write_text('{"idleCompaction": false}')
+        return t
+
+    def drive(self, modes=None, retries=None, **env):
+        t = Path(scratch())
+        self.kit(t)
+        for k, v in (modes or {}).items():
+            (t / "state" / f"mode_{k}").write_text(v)
+        for k, v in (retries or {}).items():
+            (t / "state" / f"retries_{k}").write_text(v)
+        e = {"HOME": str(t / "home"), "PATH": f"{t / 'bin'}:/usr/bin:/bin", "FAKE_STATE": str(t / "state"),
+             "D_RUN": "d1", **env}
+        p = subprocess.run(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e, capture_output=True,
+                           text=True, timeout=240)
+        runs = sorted((t / "repo" / "results").glob("d1_*")) + sorted((t / "repo" / "results").glob("pilot/*"))
+        out = runs[0] if runs else None
+        log = (t / "state" / "runs.log").read_text() if (t / "state" / "runs.log").exists() else ""
+        return p, out, log, t
+
+    def test_a_complete_run_is_complete(self):
+        p, out, log, t = self.drive()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue((out / "RUN_COMPLETE").exists())
+        for f in ("ps_start.txt", "ps_end.txt", "gpu_state.txt", "gpu_state_after.txt", "kernel.log"):
+            self.assertTrue((out / f).exists(), f)
+        self.assertFalse((t / "home" / ".gpu-in-use.lock").exists())
+
+    def no_complete(self, p, out, text):
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn(text, p.stderr)
+        self.assertFalse(out is not None and (out / "RUN_COMPLETE").exists())
+
+    def test_a_failed_crash_gate_stops_the_run(self):
+        p, out, log, t = self.drive(modes={"sq1": "gatefail"}, retries={"1": "ngram-cache 1\n"})
+        self.no_complete(p, out, "failed after a crash")
+        self.assertNotIn("retry_", log)
+
+    def test_a_runner_that_stopped_with_3_stops_the_run(self):
+        p, out, log, t = self.drive(modes={"sq1": "rc3"})
+        self.no_complete(p, out, "stopped the run (exit 3)")
+
+    def test_a_runner_with_neither_marker_stops_the_run(self):
+        p, out, log, t = self.drive(modes={"sq1": "neither"})
+        self.no_complete(p, out, "wrote neither")
+
+    def test_a_retry_does_not_swallow_the_next(self):
+        p, out, log, t = self.drive(modes={"retry_ngram-cache_rep1": "readstdin"},
+                                    retries={"1": "ngram-cache 1\nspec-ext-n4 2\n"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("retry_spec-ext-n4_rep2 complete", log)
+        self.assertTrue((out / "RUN_COMPLETE").exists())
+
+    def test_a_dead_sampler_stops_the_run(self):
+        p, out, log, t = self.drive(modes={"sq1": "killsamplers"})
+        self.no_complete(p, out, "sampler died")
+
+    def test_a_clock_state_changed_by_the_end_stops_the_run(self):
+        p, out, log, t = self.drive(modes={"sq1": "clockbad"})
+        self.no_complete(p, out, "clock state at the end")
+
+    def test_a_target_not_the_registered_one_is_refused(self):
+        t = Path(scratch())
+        self.kit(t)
+        f = next((t / "repo" / "models" / "UD-IQ4_XS").glob("*00002-of-00002.gguf.sha256ok"))
+        f.write_text("0" * 64 + "  x\n")
+        e = {"HOME": str(t / "home"), "PATH": f"{t / 'bin'}:/usr/bin:/bin", "FAKE_STATE": str(t / "state"),
+             "D_RUN": "d1"}
+        p = subprocess.run(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e, capture_output=True,
+                           text=True, timeout=120)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("matching the registered", p.stderr)
+
+    def test_a_retry_runs_cyclic_with_the_runs_settings(self):
+        p, out, log, t = self.drive(retries={"1": "ngram-cache 1\n"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("retry_ngram-cache_rep1 complete", log)
+        self.assertIn("--retries 2", (t / "state" / "dreport.log").read_text())
+        env = (t / "state" / "env_retry_ngram-cache_rep1").read_text().splitlines()
+        for k in ("BENCH_ARMS=ngram-cache", "BENCH_REPEATS=1", "BENCH_ORDER=cyclic", "BENCH_THINK=on",
+                  "BENCH_CRASH_GATE=bash bench/gpu_state.sh --expect"):
+            self.assertIn(k, env)
+        self.assertTrue(any(x.startswith("MODEL_DRAFT=") for x in env), env)
+        sq = (t / "state" / "env_sq1").read_text().splitlines()
+        for k in ("BENCH_REPEATS=8", "BENCH_ORDER=williams", "BENCH_SCHEDULE_SEED=20261209"):
+            self.assertIn(k, sq)
+
+    def test_the_operators_variables_do_not_reach_the_runner(self):
+        p, out, log, t = self.drive(LD_PRELOAD="", LD_LIBRARY_PATH="/x", PYTHONPATH="/x",
+                                    NVIDIA_TF32_OVERRIDE="0", CUBLAS_WORKSPACE_CONFIG=":4096:8",
+                                    GGML_CUDA_X="1", BENCH_MAX_TOKENS="9")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        env = (t / "state" / "env_sq1").read_text()
+        self.assertIn("BENCH_MAX_TOKENS=512", env)
+        for k in ("LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "NVIDIA_TF32_OVERRIDE", "CUBLAS_", "GGML_CUDA_X"):
+            self.assertNotIn(k, env)
+
+    def test_the_load_pilot(self):
+        p, out, log, t = self.drive(D_RUN="", D_PILOT="load")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([x.split()[0] for x in log.splitlines()], ["on", "off"])
+        off = (t / "state" / "env_off").read_text().splitlines()
+        for k in ("BENCH_LOAD_PILOT=on", "BENCH_THINK=off", "BENCH_HARDCAP_SUFFIX=-cap"):
+            self.assertIn(k, off)
+        self.assertIn("BENCH_LOAD_PILOT=on", (t / "state" / "env_on").read_text())
+
+    def refused(self, t, text):
+        e = {"HOME": str(t / "home"), "PATH": f"{t / 'bin'}:/usr/bin:/bin", "FAKE_STATE": str(t / "state"),
+             "D_RUN": "d1"}
+        p = subprocess.run(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e, capture_output=True,
+                           text=True, timeout=120)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn(text, p.stderr)
+        self.assertFalse(list((t / "repo" / "results").glob("d1_*/RUN_COMPLETE")))
+        return p
+
+    def test_failing_tests_refuse_the_run(self):
+        t = self.kit(Path(scratch()))
+        (t / "state" / "tests_fail").write_text("")
+        self.refused(t, "the runner's tests do not pass")
+
+    def test_a_lock_in_home_refuses_the_run(self):
+        t = self.kit(Path(scratch()))
+        (t / "home" / ".gpu-in-use.lock").write_text("pid=1 another run\n")
+        self.refused(t, "another run")
+        self.assertEqual((t / "home" / ".gpu-in-use.lock").read_text(), "pid=1 another run\n")
+
+    def test_an_existing_output_directory_is_refused(self):
+        import datetime as dt_
+        t = self.kit(Path(scratch()))
+        now = dt_.datetime.now()
+        for i in range(0, 30):
+            (t / "repo" / "results" / f"d1_{(now + dt_.timedelta(seconds=i)):%Y%m%d_%H%M%S}").mkdir(
+                parents=True, exist_ok=True)
+        self.refused(t, "exists")
+
+    def test_model_files_reached_through_links_are_measured_at_their_targets(self):
+        t = self.kit(Path(scratch()))
+        models = t / "repo" / "models" / "UD-IQ4_XS"
+        store = t / "store"
+        store.mkdir()
+        for f in list(models.glob("*.gguf")):
+            f.rename(store / f.name)
+            f.symlink_to(store / f.name)
+        e = {"HOME": str(t / "home"), "PATH": f"{t / 'bin'}:/usr/bin:/bin", "FAKE_STATE": str(t / "state"),
+             "D_RUN": "d1"}
+        p = subprocess.run(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e, capture_output=True,
+                           text=True, timeout=240)
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_the_removed_pilot_mode_is_refused(self):
+        p, out, log, t = self.drive(D_PILOT="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("is not 0 or load", p.stderr)
+
+
+
+class AStopReachesTheServersStop(unittest.TestCase):
+    """C1, C10: a TERM during an arm-run must reach run_arm's `finally`."""
+
+    def test_an_interrupt_at_eight_in_flight_does_not_wait_for_the_queue(self):
+        import threading
+        import time
+        m = load(**DRIVER_ENV)
+        calls = []
+        lock = threading.Lock()
+
+        def chat(*a, **k):
+            with lock:
+                calls.append(1)
+                n = len(calls)
+            if n == 10:
+                raise KeyboardInterrupt("TERM")
+            time.sleep(0.2)
+            return {"predicted_n": 1, "thinking_suppressed": True, "draft_n": 0, "draft_n_accepted": 0,
+                    "predicted_per_second": 1.0}
+
+        class Proc:
+            def poll(self):
+                return None
+        t0 = time.perf_counter()
+        with mock.patch.object(m, "chat", chat), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(KeyboardInterrupt):
+                m.run_prompt_set("spec-mtpe-n2-c8", 0, Proc())
+        self.assertLess(time.perf_counter() - t0, 1.5)
+        time.sleep(0.5)
+        self.assertLess(len(calls), 30)
+
+    def test_pool_workers_and_the_memory_sampler_never_take_a_term(self):
+        import signal as sg
+        m = load(**DRIVER_ENV)
+        pool = m._pool(2)
+        try:
+            mask = pool.submit(lambda: sg.pthread_sigmask(sg.SIG_BLOCK, [])).result()
+        finally:
+            pool.shutdown()
+        self.assertIn(sg.SIGTERM, mask)
+        self.assertIn(sg.SIGINT, mask)
+
+    def test_a_term_while_the_server_is_stopped_waits_for_the_stop(self):
+        import os as os_
+        import signal as sg
+        import time
+        m = load(**DRIVER_ENV)
+        log = []
+
+        def handler(signum, frame):
+            raise KeyboardInterrupt(f"signal {signum}")
+        old = sg.signal(sg.SIGTERM, handler)
+        try:
+            with mock.patch.object(m, "gpu_mem_used_mib", lambda: (time.sleep(0.05), 1)[1]):
+                peak = m.PeakMemory().start()
+                time.sleep(0.2)
+                try:
+                    held = sg.pthread_sigmask(sg.SIG_BLOCK, {sg.SIGINT, sg.SIGTERM})
+                    try:
+                        os_.kill(os_.getpid(), sg.SIGTERM)
+                        time.sleep(0.3)
+                        peak.stop()
+                        log.append("sampler stopped")
+                        time.sleep(0.1)
+                        log.append("server stopped")
+                    finally:
+                        sg.pthread_sigmask(sg.SIG_SETMASK, held)
+                except KeyboardInterrupt:
+                    log.append("interrupted")
+        finally:
+            sg.signal(sg.SIGTERM, old)
+        self.assertEqual(log, ["sampler stopped", "server stopped", "interrupted"])
+
+
+class TheContextIsOneLlamaCppKeeps(unittest.TestCase):
+    """C9: llama.cpp pads each slot's context to a multiple of 256."""
+
+    def test_a_context_it_would_pad_is_refused(self):
+        m = load(**{**DRIVER_ENV, "BENCH_CTX": "16000"})
+        self.assertTrue(any("multiple of 256" in p_ for p_ in m.arm_problems(["baseline"])))
+        self.assertTrue(any("multiple of 256" in p_ for p_ in m.arm_problems(["baseline-c4"])))
+
+    def test_the_registered_one_passes(self):
+        self.assertEqual(load(**DRIVER_ENV).arm_problems(["baseline", "baseline-c8"]), [])
+
+
+class ARunWideReasonStopsTheRetries(unittest.TestCase):
+    """C2: a reason common to the run is not retried cell by cell."""
+
+    def test_every_argv_wrong_stops(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x")
+            for f in (d / "sq1").glob("*__rep*.json"):
+                edit(f, lambda r: r["argv"].__setitem__(r["argv"].index("--port") + 1, "18132"))
+            with self.assertRaises(SystemExit) as cm:
+                D.retries(d, 1)
+        self.assertIn("argv differs", str(cm.exception))
+
+    def test_a_few_do_not(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x")
+            for f in sorted((d / "sq1").glob("*__rep*.json"))[:5]:
+                edit(f, lambda r: r.update(cpus_allowed="8-15"))
+            self.assertEqual(len(D.retries(d, 1)), 5)
+
+    def test_the_port_is_recorded_and_compared(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x")
+            edit(d / "sq1" / "manifest.json", lambda m_: m_.update(port=18132))
+            rc, out = report(d)
+        self.assertIn("manifest port is 18132", out)
+
+    def test_the_driver_refuses_a_port_the_report_does_not_expect(self):
+        k = TheDriverUnderStubs()
+        t = k.kit(Path(scratch()))
+        f = t / "repo" / "bench" / "run_d.sh"
+        f.write_text(f.read_text().replace("BENCH_PORT=18131", "BENCH_PORT=18132"))
+        e = {"HOME": str(t / "home"), "PATH": f"{t / 'bin'}:/usr/bin:/bin", "FAKE_STATE": str(t / "state"),
+             "D_RUN": "d1"}
+        p_ = subprocess.run(["bash", str(f)], env=e, capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(p_.returncode, 0)
+        self.assertIn("argv is not the one analysis/d_report.py requires", p_.stderr)
+        self.assertFalse((t / "state" / "runs.log").exists())
+
+
+class TheLogIsReadAsAMoreReadsIt(unittest.TestCase):
+    """C4: MTP steps and positions per request, against Phase A's a_more output."""
+
+    def test_phase_as_depth_1_and_2(self):
+        sys.path.insert(0, str(ROOT / "analysis"))
+        import a_more as AM
+        run = ROOT / "results" / "a_20261205_144004"
+        with contextlib.redirect_stdout(io.StringIO()):
+            man, phase, cells, failures, notes, problems, xids = D.A.load(run)
+        tags = [r["tag"] for r in next(iter(cells.values()))["rows"]]
+        short = {r["tag"] for res in cells.values() for r in res["rows"]
+                 if r["predicted_n"] < D.A.MIN_TOKENS or r.get("finish_reason") not in ("length", "stop")}
+        use = [t_ for t_ in tags if t_ not in short]
+        table = (ROOT / "analysis" / "a_more_a_20261205_144004.md").read_text()
+        table = table[table.index("| arm | requests | steps | tokens per step"):]
+        for arm in ("spec-mtpe-n1", "spec-mtpe-n2"):
+            steps = accepted = pos0 = 0
+            for (rep, a), res in cells.items():
+                if a != arm:
+                    continue
+                res = dict(res, _dir=str(AM.source_dir(run, rep, arm, res)))
+                q = D.log_requests(res)
+                self.assertIsNotNone(q, (arm, rep))
+                for x, r in zip(q, res["rows"]):
+                    if r["tag"] in use:
+                        steps += x["steps"]
+                        accepted += r["draft_n_accepted"]
+                        pos0 += x["pos"][0]
+            m = re.search(rf"^\| {arm} \| \d+ \| (\d+) \|", table, re.M)
+            self.assertEqual(steps, int(m.group(1)), arm)
+            if arm == "spec-mtpe-n1":
+                self.assertEqual(pos0, accepted)
+
+
+class TheConditionsAreOverTheKeptPrompts(unittest.TestCase):
+    """C3, C5: decode windows of kept prompts only; the temperature before the server started."""
+
+    def test_a_left_out_prompt_adds_no_samples(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build("d1", Path(t) / "d1_x")
+            edit(d / "sq1" / "spec-mtpe-n8__rep0.json",
+                 lambda r: r["rows"][0].update(predicted_n=20, finish_reason="stop", predicted_ms=3.0e6))
+            rc, out = report(d)
+        m = re.search(r"\| 0 \| spec-mtpe-n8 \| first \| [^|]+ \| 40 \| (\d+) \|", out)
+        self.assertIsNotNone(m, out)
+        self.assertLess(int(m.group(1)), 1000)
+
+
+class D3DescribesLength(unittest.TestCase):
+    """C7."""
+
+    def test_the_mtp_arms_shorter_answers_show(self):
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = report(build("d3", Path(t) / "d3_x"))
+        m = re.search(r"- spec-mtpe-n2: length ratio ([\d.]+); prompts outside 0\.952 to 1\.050: (\d+)", out)
+        self.assertIsNotNone(m, out)
+        self.assertLess(float(m.group(1)), 1.0)
+        self.assertEqual(int(m.group(2)), 6)
+
+
+class FetchingTheDrafter(unittest.TestCase):
+    """C8: a download that is not the pinned file never takes its name."""
+
+    def test_a_wrong_download_is_removed_and_refused(self):
+        t = Path(scratch())
+        (t / "bench").mkdir()
+        (t / "bench" / "fetch_drafter.sh").write_text((ROOT / "bench" / "fetch_drafter.sh").read_text())
+        (t / "bin").mkdir()
+        (t / "bin" / "curl").write_text(f'''#!/bin/bash
+for a in "$@"; do case $a in *api/models*) api=1;; esac; done
+if [ -n "${{api:-}}" ]; then
+  echo '[{{"type": "file", "path": "{D.DRAFT_NAME}", "size": {D.DRAFT_BYTES}, "lfs": {{"oid": "{D.DRAFT_SHA256}"}}}}]'
+  exit 0
+fi
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; [ "$1" = -C ] && echo "resumed" >&2; shift; done
+echo "not the drafter" > "$out"
+''')
+        (t / "bin" / "curl").chmod(0o755)
+        (t / "models" / "drafter").mkdir(parents=True)
+        (t / "models" / "drafter" / D.DRAFT_NAME).write_text("an old file of the same name")
+        p_ = subprocess.run(["bash", str(t / "bench" / "fetch_drafter.sh")],
+                            env={"PATH": f"{t / 'bin'}:/usr/bin:/bin"}, capture_output=True, text=True)
+        self.assertNotEqual(p_.returncode, 0)
+        self.assertIn("SIZE MISMATCH", p_.stderr)
+        self.assertNotIn("resumed", p_.stderr)
+        self.assertFalse((t / "models" / "drafter" / f"{D.DRAFT_NAME}.part").exists())
+        self.assertFalse((t / "models" / "drafter" / f"{D.DRAFT_NAME}.sha256ok").exists())
+        self.assertEqual((t / "models" / "drafter" / D.DRAFT_NAME).read_text(), "an old file of the same name")
+
+
+class TheRegisteredFlagsAndParameters(unittest.TestCase):
+    """C11: FLAGS and PARAMS against the registration's text and real logs, not themselves."""
+
+    def phase_d_text(self):
+        reg = (ROOT / "PREREGISTRATION.md").read_text()
+        return " ".join(reg[reg.index("## Phase D"):].replace("`", " ").split())
+
+    def test_each_ngram_and_drafter_flag_is_in_the_registration(self):
+        text = self.phase_d_text()
+        for arm in ("ngram-mod-n24", "ngram-map-k4v-m8", "spec-ext-n4"):
+            f = D.FLAGS[arm]
+            for i in range(len(f)):
+                if f[i].startswith("-") and f[i] not in ("-md",) and i + 1 < len(f) \
+                        and not f[i + 1].startswith("{") and f[i] != "--spec-type":
+                    with self.subTest(arm=arm, flag=f[i]):
+                        self.assertIn(f"{f[i]} {f[i + 1]}", text)
+        self.assertIn("--spec-type draft-simple", text)
+        self.assertIn("ngram-cache", text)
+
+    def test_params_are_the_registered_numbers(self):
+        text = self.phase_d_text()
+        for arm, flag, key in (("ngram-mod-n24", "--spec-ngram-mod-n-match", "n_match"),
+                               ("ngram-mod-n24", "--spec-ngram-mod-n-min", "n_min"),
+                               ("ngram-mod-n24", "--spec-ngram-mod-n-max", "n_max"),
+                               ("ngram-map-k4v-m8", "--spec-ngram-map-k4v-size-n", "size_key"),
+                               ("ngram-map-k4v-m8", "--spec-ngram-map-k4v-size-m", "size_value"),
+                               ("spec-ext-n4", "--spec-draft-n-max", "n_max"),
+                               ("spec-ext-n4", "--spec-draft-n-min", "n_min"),
+                               ("spec-ext-n4", "-ngld", "gpu_layers")):
+            with self.subTest(arm=arm, key=key):
+                m = re.search(rf"{re.escape(flag)} (\d+)", text)
+                self.assertEqual(D.PARAMS[arm][key], int(m.group(1)))
+
+    def test_params_hold_on_real_logs(self):
+        m = load(**DRIVER_ENV)
+        for arm, fix, typ in (("ngram-mod-n24", "ngram-mod-n24", "ngram-mod"),
+                              ("ngram-map-k4v-m8", "ngram-map-k4v-m8", "ngram-map-k4v"),
+                              ("spec-ext-n4", "spec-ext-n4", "draft-simple"),
+                              ("spec-mtpe-n2", "spec-mtpe-n2-c4", "draft-mtp")):
+            got = m.server_log_facts((FIX / f"{fix}.log").read_text(), typ)["spec_params"]
+            with self.subTest(arm=arm):
+                self.assertEqual({k: v for k, v in D.PARAMS[arm].items() if D._num(got.get(k)) != v}, {})
+
+    def test_a_real_arm_wins_at_the_hard_cap_too(self):
+        m = load(BENCH_HARDCAP_SUFFIX="-cap")
+        with mock.patch.dict(m.ARMS, {"x-cap": ["--spec-type", "ngram-cache"], "x": []}):
+            self.assertEqual(m.parse_arm("x-cap")["base"], "x-cap")
+            self.assertEqual(m.parse_arm("x-cap-c4"),
+                             {"base": "x-cap", "hardcap": False, "concurrency": 4, "alt_pin": False})
 
 
 if __name__ == "__main__":

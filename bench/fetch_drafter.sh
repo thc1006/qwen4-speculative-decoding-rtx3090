@@ -30,9 +30,19 @@ PY
 )
 [ "$listed" = "$SHA256 $SIZE" ] || { echo "the API lists $FILE at $REV as '$listed', not '$SHA256 $SIZE'" >&2; exit 1; }
 rm -f "$path.sha256ok"
+# Not resumed: `curl -C -` takes a server's 416 for a file already full length
+# as success, so a stale or corrupt file of that name would never be fetched
+# again. The download goes to a file of its own, is checked for size and hash,
+# and takes the real name only then.
+tmp=$path.part
+rm -f "$tmp"
 echo "get  $path ($SIZE bytes)"
-curl -fL --retry 5 --retry-delay 5 -C - -o "$path" "https://huggingface.co/$REPO/resolve/$REV/$FILE"
-got=$(sha256sum "$path" | cut -d' ' -f1)
-if [ "$got" != "$SHA256" ]; then echo "SHA MISMATCH $path: $got != $SHA256" >&2; exit 1; fi
+curl -fL --retry 5 --retry-delay 5 -o "$tmp" "https://huggingface.co/$REPO/resolve/$REV/$FILE" \
+  || { rm -f "$tmp"; echo "download failed" >&2; exit 1; }
+got_size=$(stat -c %s "$tmp")
+if [ "$got_size" != "$SIZE" ]; then rm -f "$tmp"; echo "SIZE MISMATCH $path: $got_size != $SIZE" >&2; exit 1; fi
+got=$(sha256sum "$tmp" | cut -d' ' -f1)
+if [ "$got" != "$SHA256" ]; then rm -f "$tmp"; echo "SHA MISMATCH $path: $got != $SHA256" >&2; exit 1; fi
+mv -f "$tmp" "$path"
 echo "$SHA256  $path" > "$path.sha256ok"
 echo "ok   $path $SHA256"

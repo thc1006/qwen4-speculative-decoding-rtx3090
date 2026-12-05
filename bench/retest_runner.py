@@ -567,11 +567,12 @@ PROMPTS = PROMPT_SETS[_PS]()
 
 # Phase D's load pilot: each server configuration is started, warmed up and sent
 # the first two prompts, to see that it loads, its peak GPU memory, its log's
-# speculation-start and slot lines, and its time. It records NO decode rate:
-# rows keep counts and how they ended, nothing timed; nothing is printed with a
-# rate; and the server log is cut where the first request begins, since the
-# lines after it carry per-request timings. Its directory is never an analysis
-# input (analysis/d_report.py refuses it).
+# speculation-start and slot lines, and its time. It keeps nothing a decode
+# rate could be derived from: the record holds only LOAD_PILOT_KEEP's fields,
+# rows keep counts and how they ended, the arm-run's time is in whole minutes,
+# nothing is printed with a rate, and the server log loses its timing lines and,
+# from the first request on, its line stamps (scrub_pilot_log). Its directory is
+# never an analysis input (analysis/d_report.py refuses it).
 LOAD_PILOT = _env_bool("BENCH_LOAD_PILOT", False)
 LOAD_PILOT_PROMPTS = 2
 if LOAD_PILOT:
@@ -892,6 +893,23 @@ def arm_spec_type(arm: str) -> str | None:
         return None
     i = flags.index("--spec-type")
     return flags[i + 1] if i + 1 < len(flags) else None
+
+
+# The types whose start `server_log_facts` can read exactly: at a274a3948 each
+# prints `statistics <type>:` under the name it was given. Not mapped, so not
+# checked: the DFlash family, since `--spec-type draft-dflash` runs whichever
+# head the draft model carries and prints that head's name
+# (common/speculative.cpp:3378-3415), and any other type. Under
+# BENCH_FLAVOR=legacy no log check applies at all: those builds print other
+# lines, and their runs were validated without them.
+SPEC_START_MAPPED = ("draft-mtp", "draft-simple", "ngram-cache", "ngram-mod", "ngram-map-k",
+                     "ngram-map-k4v", "ngram-simple")
+
+
+def arm_spec_check(arm: str) -> str | None:
+    """The type whose start the log must show for this arm, or None when unchecked."""
+    t = arm_spec_type(arm)
+    return t if FLAVOR == "master" and t in SPEC_START_MAPPED else None
 
 
 def arm_cpus(arm: str) -> str:
@@ -1474,16 +1492,15 @@ def wait_health(port: int, timeout: float = 300.0,
     raise RuntimeError(f"llama-server not ready after {timeout}s")
 
 
-def start_server(extra: list[str], log_path: Path,
-                 args_of_arm: list[str] | None = None,
-                 cpus: str = "",
-                 arm_env: dict[str, str] | None = None,
-                 n_parallel: int | None = None) -> subprocess.Popen:
-    """`n_parallel` is an arm's own concurrency (its `-c<N>` suffix), or None."""
+def server_cmd(extra: list[str], args_of_arm: list[str] | None = None, cpus: str = "",
+               n_parallel: int | None = None) -> list[str]:
+    """The server's whole argv for an arm's flags, without starting anything.
+
+    `n_parallel` is an arm's own concurrency (its `-c<N>` suffix), or None.
+    bench/run_d.sh's preflight builds every arm's argv with this and compares
+    it with what analysis/d_report.py requires, before any GPU work.
+    """
     args_of_arm = args_of_arm if args_of_arm is not None else extra
-    env = os.environ.copy()
-    env["CUDA_VISIBLE_DEVICES"] = GPU
-    env.update(arm_env or {})
     common = list(COMMON_ARGS)
     extra = [a for a in extra if a != KV_FP16]
     if KV_FP16 in list(args_of_arm):
@@ -1542,6 +1559,25 @@ def start_server(extra: list[str], log_path: Path,
     cmd += common + [a.replace("{DRAFT}", DRAFT).replace("{DFLASH}", DFLASH)
                      .replace("{MTP}", MTP)
                      for a in extra]
+    return cmd
+
+
+def arm_server_cmd(arm: str) -> list[str]:
+    """`server_cmd` for an arm name, as `run_arm` starts it."""
+    flags = ARMS[arm_base(arm)]
+    return server_cmd(flags, args_of_arm=flags, cpus=arm_cpus(arm), n_parallel=arm_own_concurrency(arm))
+
+
+def start_server(extra: list[str], log_path: Path,
+                 args_of_arm: list[str] | None = None,
+                 cpus: str = "",
+                 arm_env: dict[str, str] | None = None,
+                 n_parallel: int | None = None) -> subprocess.Popen:
+    """Start the server `server_cmd` describes, its output to `log_path`."""
+    cmd = server_cmd(extra, args_of_arm, cpus, n_parallel)
+    env = os.environ.copy()
+    env["CUDA_VISIBLE_DEVICES"] = GPU
+    env.update(arm_env or {})
     log_path.parent.mkdir(parents=True, exist_ok=True)
     if not port_is_free(PORT):
         raise RuntimeError(
@@ -1860,14 +1896,80 @@ def load_pilot_row(r: dict) -> dict:
 
 # where a server log stops being startup: the first request's sampler
 FIRST_REQUEST = re.compile(r"launch_slot_|init_sampler")
+# lines that time a request or a draft, removed from a pilot's log
+TIMING_LINE = re.compile(r"print_timing|statistics\s+\S+: #calls|eval time|tokens per second"
+                         r"|draft acceptance|acc per pos")
+# the elapsed-time stamp the server's log puts before every line
+LINE_STAMP = re.compile(r"^\d+(?:\.\d+)+ ")
 
 
-def cut_log_at_first_request(path: Path) -> int:
-    """Keep only the startup part of a server log; return the lines dropped."""
+def scrub_pilot_log(path: Path) -> int:
+    """Make a load pilot's server log hold nothing a decode rate could come from.
+
+    Nothing is cut: the startup part, up to the first request, stays as it is,
+    and so does every later line, errors, warnings, a crash's backtrace and the
+    speculation lines, except two things. Lines that time a request or a draft
+    (TIMING_LINE) are removed, and the later lines lose their elapsed-time
+    stamp, which between a request's first and last line would time it. Returns
+    the number of lines removed.
+    """
     lines = path.read_text(errors="replace").splitlines(keepends=True)
-    keep = next((i for i, x in enumerate(lines) if FIRST_REQUEST.search(x)), len(lines))
-    path.write_text("".join(lines[:keep]) + "[cut by the load pilot: request lines removed]\n")
-    return len(lines) - keep
+    first = next((i for i, x in enumerate(lines) if FIRST_REQUEST.search(x)), len(lines))
+    kept = lines[:first]
+    later = [LINE_STAMP.sub("", x) for x in lines[first:] if not TIMING_LINE.search(x)]
+    path.write_text("".join(kept + later)
+                    + "[scrubbed by the load pilot: request timings and line stamps removed]\n")
+    return len(lines) - len(kept) - len(later)
+
+
+# What a load-pilot arm-run record may keep: identity, placement, memory, the
+# log's facts, counts, and minutes. Anything else, and every field that times a
+# request, a thread or the server's start (ready_s, wall_s, server_threads,
+# wall_clock, aggregate), is left out.
+LOAD_PILOT_KEEP = ("arm", "repeat", "server_pid", "argv", "cpus_requested", "cpus_allowed",
+                   "threads", "poll", "poll_batch", "cpu_strict", "server_env", "server_identity",
+                   "server_lib_sha256", "server_mapped", "server_loaded_commit", "concurrency",
+                   "ctx", "gpu_before", "gpu_after", "vram_temp_before", "vram_temp_after",
+                   "server_log", "server_log_facts", "server_log_lines_scrubbed", "crashed",
+                   "rows", "teardown", "load_pilot", "max_client_requests_in_flight")
+LOAD_PILOT_TEARDOWN = ("settled", "mib_after", "mib_before", "ceiling_mib", "readable")
+
+
+def load_pilot_record(res: dict) -> dict:
+    """The record a load pilot keeps: LOAD_PILOT_KEEP's fields, times in minutes."""
+    out = {k: res[k] for k in LOAD_PILOT_KEEP if k in res}
+    out["rows"] = [load_pilot_row(r) if set(r) - set(LOAD_PILOT_ROW) - {"drafted_any"} else r
+                   for r in res.get("rows") or []]
+    if isinstance(res.get("teardown"), dict):
+        out["teardown"] = {k: res["teardown"][k] for k in LOAD_PILOT_TEARDOWN if k in res["teardown"]}
+    lp = res.get("load_pilot") or {}
+    out["load_pilot"] = {"peak_mib": lp.get("peak_mib"), "samples": lp.get("samples"),
+                         "arm_run_min": round(lp["arm_run_s"] / 60) if lp.get("arm_run_s") is not None else None}
+    return out
+
+
+def run_crash_gate(arm: str, rep: int) -> dict:
+    """BENCH_CRASH_GATE after a crash; anything but exit 0 is a failure."""
+    gf = OUT / f"crash_gate_{arm}__rep{rep}.txt"
+    try:
+        gp = subprocess.run(CRASH_GATE, capture_output=True, text=True, timeout=120)
+        rc, err, text = gp.returncode, None, gp.stdout + gp.stderr
+    except Exception as e:                                        # noqa: BLE001
+        rc, err, text = -1, f"{type(e).__name__}: {e}", ""
+    gf.write_text(text + (f"error {err}\n" if err else f"exit {rc}\n"))
+    print(f"    [{arm} rep{rep} {'CRASH GATE':13s}] {' '.join(CRASH_GATE)}: "
+          f"{err or 'exit ' + str(rc)}", flush=True)
+    return {"argv": CRASH_GATE, "returncode": rc, "error": err, "output": gf.name}
+
+
+def _quiet_thread() -> None:
+    """Block TERM and INT in the calling thread, which is never the main one."""
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+
+
+def _pool(n: int) -> cf.ThreadPoolExecutor:
+    """A pool whose workers never take TERM or INT (see `_quiet_thread`)."""
+    return cf.ThreadPoolExecutor(max_workers=n, initializer=_quiet_thread)
 
 
 class PeakMemory:
@@ -1879,6 +1981,10 @@ class PeakMemory:
         self._t = threading.Thread(target=self._run, daemon=True)
 
     def _run(self):
+        # The main thread blocks TERM and INT while it stops the server; a
+        # thread that left them open would be the one the kernel delivers them
+        # to, and Python would still raise in the main thread inside that block.
+        _quiet_thread()
         while not self._stop.is_set():
             v = gpu_mem_used_mib()
             if v is not None:
@@ -1942,7 +2048,12 @@ def run_prompt_set(arm: str, rep: int,
     # flight. Results are re-ordered to the prompt list afterwards so row order
     # matches the sequential path and repeats stay comparable.
     got: dict[str, dict] = {}
-    with cf.ThreadPoolExecutor(max_workers=n_flight) as pool:
+    # Not a `with` block: leaving one waits for every queued request, so a TERM
+    # during a -c<N> arm-run would reach run_arm's `finally` (the server's stop)
+    # only after all forty were answered, and the driver kills the runner first.
+    # On any exception the queue is dropped and the call returns at once.
+    pool = _pool(n_flight)
+    try:
         # `hardcap` HAS to be passed here. It was not, and `chat()` defaulted it
         # to False, so at CONCURRENCY > 1 every `*-cap` arm sent no
         # `ignore_eos` and ran freerun while the manifest recorded it as a
@@ -1970,6 +2081,10 @@ def run_prompt_set(arm: str, rep: int,
                 r = load_pilot_row(r)
             got[tag] = r
             _report(arm, rep, r)
+    except BaseException:
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    pool.shutdown(wait=True)
     wall_s = time.perf_counter() - t0
     rows = [got[tag] for tag, _, _ in PROMPTS if tag in got]
     return rows, crashed, wall_s
@@ -2113,7 +2228,8 @@ def log_facts_of(res: dict) -> dict:
     """`server_log_facts` for an arm-run record, from its log under OUT."""
     lp = OUT / str(res.get("server_log") or "")
     text = lp.read_text(errors="replace") if res.get("server_log") and lp.is_file() else ""
-    out = server_log_facts(text, arm_spec_type(str(res.get("arm"))))
+    out = server_log_facts(text, arm_spec_check(str(res.get("arm"))))
+    out["spec_type_of_arm"] = arm_spec_type(str(res.get("arm")))
     out["log_read"] = bool(text)
     return out
 
@@ -2129,13 +2245,15 @@ def log_problems(res: dict) -> list[str]:
     arm, rep = str(res.get("arm")), res.get("repeat")
     facts = res.get("server_log_facts") or {}
     out = []
-    given = arm_spec_type(arm)
+    if FLAVOR != "master":
+        return out
+    given = arm_spec_check(arm)
     if given and not facts.get("spec_started"):
         out.append(f"arm-run {arm} rep{rep}: its server log does not show {given!r} "
                    f"starting (added {facts.get('spec_types_added')}, context "
                    f"initialised {facts.get('spec_context_initialized')}, error "
                    f"{facts.get('spec_init_error')!r})")
-    if not given and facts.get("spec_lines"):
+    if arm_spec_type(arm) is None and facts.get("spec_lines"):
         out.append(f"arm-run {arm} rep{rep}: it was given no speculative type and its "
                    f"server log shows speculation lines")
     n = arm_own_concurrency(arm)
@@ -2155,8 +2273,6 @@ def log_problems(res: dict) -> list[str]:
 SCHEDULE: list[list[str]] = []
 TEARDOWN: dict = {}
 LOAD_FACTS: dict = {}
-# what a load-pilot arm-run record drops: every field that times decoding
-LOAD_PILOT_DROPPED = ("wall_s", "aggregate_tok_s", "aggregate", "wall_clock")
 
 
 def position_counts(schedule: list[list[str]]) -> dict[str, list[int]]:
@@ -2361,10 +2477,15 @@ def run_arm(arm: str, rep: int) -> dict:
             if n_flight == 1:
                 chat(*_wu, hardcap=arm_is_hardcap(arm))
             else:
-                with cf.ThreadPoolExecutor(max_workers=n_flight) as pool:
-                    for f in [pool.submit(chat, *_wu, hardcap=arm_is_hardcap(arm))
+                wpool = _pool(n_flight)
+                try:
+                    for f in [wpool.submit(chat, *_wu, hardcap=arm_is_hardcap(arm))
                               for _ in range(n_flight)]:
                         f.result()
+                except BaseException:
+                    wpool.shutdown(wait=False, cancel_futures=True)
+                    raise
+                wpool.shutdown(wait=True)
         except Exception as e:  # noqa: BLE001
             return {"arm": arm, "repeat": rep, "ready_s": ready_s, "server_pid": proc.pid,
                     "argv": proc._cmd,  # type: ignore[attr-defined]
@@ -2510,6 +2631,12 @@ def arm_problems(arms: list[str]) -> list[str]:
         if not re.fullmatch(r"[1-9][0-9]*", CTX):
             out.append(f"BENCH_CTX={CTX!r} is not a positive integer, and a -c<N> arm's "
                        f"context is N times it")
+    # llama.cpp pads the context, and each sequence's share of it, to a multiple
+    # of 256 (src/llama-context.cpp:395 and :401), and the slot check compares
+    # the log's n_ctx_slot with BENCH_CTX: another value would fail every arm-run
+    if (own or PIN_SLOTS) and CTX.isdigit() and int(CTX) % 256:
+        out.append(f"BENCH_CTX={CTX} is not a multiple of 256, to which llama.cpp pads "
+                   f"each slot's context; the log's n_ctx_slot would not be BENCH_CTX")
     return out
 
 
@@ -2702,6 +2829,7 @@ def main() -> None:
         "draft": DRAFT or None,
         "draft_sha256": sha256(DRAFT) if DRAFT else None,
         "draft_bytes": os.path.getsize(DRAFT) if DRAFT else None,
+        "port": PORT,
         "load_pilot": LOAD_PILOT,
         "crash_gate": CRASH_GATE,
         "dflash": DFLASH or None,
@@ -2788,15 +2916,8 @@ def main() -> None:
         for arm in order:
             res = run_arm(arm, rep)
             res["teardown"] = TEARDOWN.get((arm, rep))
-            if LOAD_PILOT:
-                # peak GPU memory, server start to stop, and the arm-run's time
-                # with its load; no field that times decoding is kept
-                res["load_pilot"] = LOAD_FACTS.get((arm, rep))
-                for k in LOAD_PILOT_DROPPED:
-                    res.pop(k, None)
             # after stop_server, so the file is complete and closed
             _lp = OUT / str(res.get("server_log") or "")
-            res["server_log_sha256"] = sha256(str(_lp)) if _lp.is_file() else None
             # read from the closed log: whether the given speculative type
             # started, and the slot layout the server reported
             res["server_log_facts"] = log_facts_of(res)
@@ -2804,37 +2925,39 @@ def main() -> None:
             print(f"    [{arm} rep{rep} {'LOG':13s}] spec type {_f['spec_type_given']}: "
                   f"started {_f['spec_started']}; n_slots {_f['n_slots']}, "
                   f"n_ctx_slot {_f['n_ctx_slot']}", flush=True)
-            if LOAD_PILOT and _lp.is_file():
-                # the facts are read; what follows the first request is timed
-                res["server_log_lines_cut"] = cut_log_at_first_request(_lp)
-                res["server_log_sha256"] = sha256(str(_lp))
-            gate_failed = False
-            if res.get("crashed") and CRASH_GATE:
-                gp = subprocess.run(CRASH_GATE, capture_output=True, text=True, timeout=120)
-                gf = OUT / f"crash_gate_{arm}__rep{rep}.txt"
-                gf.write_text(gp.stdout + gp.stderr + f"exit {gp.returncode}\n")
-                res["crash_gate"] = {"argv": CRASH_GATE, "returncode": gp.returncode,
-                                     "output": gf.name}
-                gate_failed = gp.returncode != 0
-                print(f"    [{arm} rep{rep} {'CRASH GATE':13s}] {' '.join(CRASH_GATE)}: "
-                      f"exit {gp.returncode}", flush=True)
+            if LOAD_PILOT:
+                # the facts are read; the lines that time requests go, and the
+                # record keeps only what LOAD_PILOT_KEEP allows
+                if _lp.is_file():
+                    res["server_log_lines_scrubbed"] = scrub_pilot_log(_lp)
+                res["load_pilot"] = LOAD_FACTS.get((arm, rep))
+                res = load_pilot_record(res)
+            res["server_log_sha256"] = sha256(str(_lp)) if _lp.is_file() else None
             results.append(res)
-            (OUT / f"{arm}__rep{rep}.json").write_text(
-                json.dumps(res, indent=2, ensure_ascii=False) + "\n")
-            if gate_failed:
-                # Stopped here: later arm-runs would run in a state the phase
-                # did not register. The record says why and what ran.
-                stopped = {"problems": [f"after {arm} rep{rep} crashed, {' '.join(CRASH_GATE)} "
-                                        f"failed, so the run stopped"],
-                           "stopped_by_crash_gate": True,
-                           "observed_arm_runs": len(results),
-                           "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-                (OUT / "all_results.json").write_text(
-                    json.dumps(results, indent=2, ensure_ascii=False) + "\n")
-                (OUT / "RUN_FAILED.json").write_text(json.dumps(stopped, indent=2) + "\n")
-                (OUT / "CRASH_GATE_FAILED").write_text(f"{arm} rep{rep}\n")
-                print("\n=== RUN STOPPED: the state check after a crash failed ===", flush=True)
-                sys.exit(3)
+            _rec = OUT / f"{arm}__rep{rep}.json"
+            # written before the crash gate runs, so a gate that hangs or fails
+            # leaves the crashed arm-run, and the pid an Xid line names, on disk
+            _rec.write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n")
+            if res.get("crashed") and CRASH_GATE:
+                gate = run_crash_gate(arm, rep)
+                res["crash_gate"] = gate
+                _rec.write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n")
+                if gate["returncode"] != 0:
+                    # Stopped here: later arm-runs would run in a state the
+                    # phase did not register. The marker first, so a reader
+                    # that sees RUN_FAILED.json can always find why.
+                    (OUT / "CRASH_GATE_FAILED").write_text(f"{arm} rep{rep}\n")
+                    stopped = {"problems": [f"after {arm} rep{rep} crashed, {' '.join(CRASH_GATE)} "
+                                            f"failed ({gate.get('error') or 'exit ' + str(gate['returncode'])}), "
+                                            f"so the run stopped"],
+                               "stopped_by_crash_gate": True,
+                               "observed_arm_runs": len(results),
+                               "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+                    (OUT / "all_results.json").write_text(
+                        json.dumps(results, indent=2, ensure_ascii=False) + "\n")
+                    (OUT / "RUN_FAILED.json").write_text(json.dumps(stopped, indent=2) + "\n")
+                    print("\n=== RUN STOPPED: the state check after a crash failed ===", flush=True)
+                    sys.exit(3)
 
     (OUT / "all_results.json").write_text(
         json.dumps(results, indent=2, ensure_ascii=False) + "\n")

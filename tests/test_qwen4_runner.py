@@ -16,6 +16,25 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "bench" / "retest_runner.py"
 
 
+# Every scratch directory a test makes is removed when the module's tests end:
+# /tmp is a tmpfs on the bench host, and the driver's preflight and
+# tests/mutate.py run these tests again and again.
+_SCRATCH: list[str] = []
+
+
+def scratch() -> str:
+    d = tempfile.mkdtemp(prefix="qwen4-test-")
+    _SCRATCH.append(d)
+    return d
+
+
+def tearDownModule():
+    import shutil
+    for d in _SCRATCH:
+        shutil.rmtree(d, ignore_errors=True)
+    _SCRATCH.clear()
+
+
 def load(**env):
     base = {"LLAMA_SERVER_BIN": "/bin/true", "MODEL_TARGET": "/dev/null"}
     base.update(env)
@@ -353,7 +372,7 @@ class OneSlotIsAChoice(unittest.TestCase):
         with mock.patch.object(m.subprocess, "Popen", P), \
                 mock.patch.object(m, "port_is_free", lambda port: True):
             try:
-                m.start_server([], Path(tempfile.mkdtemp()) / "x.log")
+                m.start_server([], Path(scratch()) / "x.log")
             except Exception:
                 pass
         return seen.get("cmd", [])
@@ -380,7 +399,7 @@ class EveryArmRunRecordNamesItsServer(unittest.TestCase):
 
             def poll(self):
                 return 1
-        out = Path(tempfile.mkdtemp())
+        out = Path(scratch())
         with mock.patch.object(m, "OUT", out), \
                 mock.patch.object(m, "start_server", lambda *a, **k: P()), \
                 mock.patch.object(m, "nvidia_smi", lambda: ""), \
