@@ -132,6 +132,10 @@ python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner >/dev/
 ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("idleCompaction"))' 2>/dev/null)
 [ "$ic" = False ] || die "the operator's Claude Code settings do not turn idle compaction off ($ic)"
 sudo -n true 2>/dev/null || die "sudo -n fails: the kernel log could not be read at the end"
+# every phase ran with the clock offsets this host applies at boot; a run in
+# another state is not comparable with them (PREREGISTRATION.md, erratum)
+bash bench/gpu_state.sh --expect > "$OUT/gpu_state.txt" 2>&1 \
+  || die "the card's clock state is not the one every phase ran in: $(tr '\n' ' ' < "$OUT/gpu_state.txt")"
 ARMED=1
 
 spawn tele env BENCH_TELEMETRY_OUT="$OUT/telemetry.csv" taskset -c "$TELE_CPU" chrt -i 0 \
