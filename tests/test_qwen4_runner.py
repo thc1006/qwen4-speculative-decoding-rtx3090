@@ -203,14 +203,13 @@ class AChangedSplitIsNamed(unittest.TestCase):
         self.assertTrue(any("target_sha256" in g for g in got), got)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class Captured:
     """What chat() would have sent, without a server."""
 
     def __init__(self, m):
+        self.m = m
         self.body = None
         outer = self
 
@@ -271,7 +270,8 @@ class MtBench40IsFiveFirstTurnsPerCategory(unittest.TestCase):
             self.assertEqual(user, q["turns"][0])
             self.assertEqual(system, "You are a helpful assistant.")
             cats.setdefault(cat, []).append(int(qid))
-        self.assertEqual(len(cats), 8)
+        self.assertEqual(list(cats), ["writing", "roleplay", "reasoning", "math", "coding",
+                                      "extraction", "stem", "humanities"])
         for cat, ids in cats.items():
             lowest = sorted(q["question_id"] for q in qs if q["category"] == cat)[:5]
             self.assertEqual(sorted(ids), lowest)
@@ -284,9 +284,14 @@ class MtBench40IsFiveFirstTurnsPerCategory(unittest.TestCase):
 
 class EveryArmGetsTheSameExtraFlags(unittest.TestCase):
 
-    def test_server_extra_reaches_common_args_in_order(self):
-        m = load(BENCH_SERVER_EXTRA="-np 1 -cram 0 --no-cache-prompt")
-        self.assertEqual(m.COMMON_ARGS[-5:], ["-np", "1", "-cram", "0", "--no-cache-prompt"])
+    def test_server_extra_follows_the_placement_flags_split_like_a_shell(self):
+        m = load(BENCH_ENGRAM="copy", BENCH_SERVER_EXTRA="-cram 0 --alias 'a b'")
+        self.assertEqual(m.COMMON_ARGS[-10:], m.ENGRAM_ARGS + ["-cram", "0", "--alias", "a b"])
+
+    def test_a_flag_the_runner_owns_is_refused(self):
+        for flag in ("-np 1", "--parallel=2", "-ctk f16", "-v", "-lv 4", "-ngl 99", "--poll 0"):
+            with self.subTest(flag=flag), self.assertRaises(SystemExit):
+                load(BENCH_SERVER_EXTRA=flag)
 
     def test_unset_adds_nothing(self):
         self.assertEqual(load().SERVER_EXTRA, [])
@@ -305,6 +310,62 @@ class LogVerbosityIsAChoice(unittest.TestCase):
         i = m.COMMON_ARGS.index("-lv")
         self.assertEqual(m.COMMON_ARGS[i + 1], "4")
 
-    def test_an_unknown_level_is_refused(self):
-        with self.assertRaises(SystemExit):
-            load(BENCH_LOG_VERBOSITY="9")
+    def test_a_level_that_drops_the_identity_lines_is_refused(self):
+        for lv in ("0", "3", "5", "9"):
+            with self.subTest(lv=lv), self.assertRaises(SystemExit):
+                load(BENCH_LOG_VERBOSITY=lv)
+
+
+class TheManifestRecordsTheRequestOptions(unittest.TestCase):
+
+    def test_request_options(self):
+        m = load(BENCH_LOGPROBS="off", BENCH_CACHE_PROMPT="off", BENCH_SERVER_EXTRA="-cram 0",
+                 BENCH_LOG_VERBOSITY="4", BENCH_PIN_SLOTS="on")
+        self.assertEqual(m.request_options(), {"logprobs": False, "cache_prompt": "off",
+                                               "server_extra": ["-cram", "0"],
+                                               "log_args": ["-lv", "4"], "pin_slots": True})
+
+    def test_main_puts_them_in_the_manifest(self):
+        src = RUNNER.read_text()
+        self.assertIn("        **request_options(),\n", src)
+
+    def test_tokens_are_none_without_logprobs(self):
+        c = Captured(load(BENCH_LOGPROBS="off"))
+        with c.patch:
+            r = c.m.chat("s", "u", hardcap=False)
+        self.assertIsNone(r["tokens"])
+
+
+class OneSlotIsAChoice(unittest.TestCase):
+
+    def _argv(self, **env):
+        m = load(**env)
+        seen = {}
+
+        class P:
+            pid = 1
+
+            def __init__(self, cmd, **kw):
+                seen["cmd"] = cmd
+
+            def poll(self):
+                return None
+        with mock.patch.object(m.subprocess, "Popen", P), \
+                mock.patch.object(m, "port_is_free", lambda port: True):
+            try:
+                m.start_server([], Path(tempfile.mkdtemp()) / "x.log")
+            except Exception:
+                pass
+        return seen.get("cmd", [])
+
+    def test_unset_passes_no_parallel(self):
+        self.assertNotIn("--parallel", self._argv())
+
+    def test_on_passes_parallel_1(self):
+        cmd = self._argv(BENCH_PIN_SLOTS="on")
+        self.assertIn("--parallel", cmd)
+        self.assertEqual(cmd[cmd.index("--parallel") + 1], "1")
+
+
+if __name__ == "__main__":
+    unittest.main()
