@@ -1,6 +1,8 @@
 """Phase A's reading, as PREREGISTRATION.md fixes it.
 
-    python3 analysis/a_report.py results/a_<stamp>       (or a2_<stamp> for A2)
+    python3 analysis/a_report.py results/a_<stamp>
+    python3 analysis/a_report.py results/a2_<stamp> results/a_<stamp>   (A2, with the
+        decision for phases run after A2, from both)
 
 One session: a Williams square of six arms (baseline, baseline-b, MTP depth 1
 to 4), six blocks, each arm-run a fresh server answering MT-Bench's 40 first
@@ -142,7 +144,8 @@ def tz_of(run: Path):
 
 
 def kernel_xids(run: Path):
-    """Xid lines as (time, pid, line), or None if the kernel log was not read."""
+    """Every Xid line as (time, pid, code, line), or None if the kernel log was
+    not read. Only code 109 makes a crash a host fault; all are described."""
     kf = run / "kernel.log"
     if not kf.exists():
         return None
@@ -151,16 +154,14 @@ def kernel_xids(run: Path):
         return None
     out = []
     for line in txt.splitlines():
-        # Xid 109 (CTX SWITCH TIMEOUT) only: the code L3 saw, also under other
-        # programs. An illegal memory access in the server logs 13, 31 or 43,
-        # and that is the depth's own crash.
-        if re.search(r"Xid \(PCI:[^)]*\): 109,", line):
+        code = re.search(r"Xid \(PCI:[^)]*\): (\d+),", line)
+        if code:
             m = re.search(r"pid=(\d+)", line)
             try:
                 t = dt.datetime.fromisoformat(line.split()[0]).timestamp()
             except ValueError:
                 t = None
-            out.append((t, int(m.group(1)) if m else None, line))
+            out.append((t, int(m.group(1)) if m else None, int(code.group(1)), line))
     return out
 
 
@@ -234,10 +235,10 @@ def load(run: Path):
                 if rp:
                     problems.extend(rp)
                 raw[(rep, arm, "retry")] = json.loads((rd / f"{arm}__rep0.json").read_text())
-    # the libraries of the first arm-run in time, which the schedule names
-    sched = man.get("schedule") or [[]]
-    first = raw.get((0, sched[0][0], "first")) if sched and sched[0] else None
-    lib0 = (first or {}).get("server_lib_sha256")
+    # the libraries hashed when the run started, before any server
+    lib0 = man.get("server_lib_sha256")
+    if not lib0:
+        problems.append("the manifest holds no library hashes to compare arm-runs with")
     xids = kernel_xids(run)
     if xids is None:
         notes.append("kernel.log is missing or unreadable: Xid lines were not checked")
@@ -254,8 +255,11 @@ def load(run: Path):
                 res = raw[(rep, arm, attempt)]
                 ok, why, kind = armrun(res, man, n_prompts, lib0)
                 host = False
+                # Xid 109 (CTX SWITCH TIMEOUT), the code L3 saw, also under other
+                # programs. An illegal memory access in the server logs 13, 31 or
+                # 43, and that is the depth's own crash.
                 if kind == "crash" and xids and res and res.get("server_pid"):
-                    host = any(p == res["server_pid"] for _, p, _ in xids)
+                    host = any(p == res["server_pid"] and c == 109 for _, p, c, _ in xids)
                 if not ok:
                     notes.append(f"not counted: rep{rep} {arm} ({attempt}): {why}"
                                  + (" [Xid 109 against its server: a host fault]" if host else ""))
@@ -291,7 +295,12 @@ def first_divergence(a: str, b: str) -> int:
 
 
 # ---- the report --------------------------------------------------------------
+RESULT: dict = {}   # what the decision needs, set by main() for a combined A and A2 reading
+
+
 def main(run: Path) -> int:
+    RESULT.clear()
+    RESULT.update({"verdicts": False, "pick": None, "usable": {}})
     man, phase, cells, failures, notes, problems, xids = load(run)
     print(f"# Phase {phase or '?'}, {run.name}: {len(cells)} of {REPEATS * len(ARMS)} cells counted")
     for n in notes:
@@ -525,13 +534,16 @@ def main(run: Path) -> int:
               f"{DEPTH[chosen]}")
     usable = [a for a in sorted(near, key=DEPTH.get) if est[a]["lo"] > WORTH_IT]
     pick = chosen if chosen in usable else (usable[0] if usable else None)
+    RESULT.update({"verdicts": True, "pick": DEPTH[pick] if pick else None,
+                   "usable": {DEPTH[a]: math.exp(est[a]["lo"]) for a in eligible if est[a]["lo"] > WORTH_IT}})
     print("\n## Decision fixed in the registration")
     what = (f"depth {DEPTH[pick]} (Bonferroni lower bound {math.exp(est[pick]['lo']):.4f}, above 1.01)"
             if pick else "no speculation: no usable depth within 2 % of the best is shown more than 1 % faster")
     if phase == "A":
         print(f"- Later phases that measure speculative decoding use {what}; provisional until A2.")
     else:
-        print(f"- A2 by the same rule: {what}. A2 does not decide; it is compared with A.")
+        print(f"- A2 by the same rule: {what}. With A's directory as a second argument, the "
+              f"decision for phases run after A2 follows.")
 
     print("\n## Predictions")
     print("- 1. the two baselines within +/-1 %: holds")
@@ -633,15 +645,39 @@ def conditions(run: Path, cells, xids) -> None:
                 cpu = f"{(h1['cpu'] - h0['cpu']) / 1000:.0f}"
             if h0["mem"] is not None and h1["mem"] is not None:
                 mem = f"{(h1['mem'] - h0['mem']) / 1000:.0f}"
-        nx = "-" if xids is None else sum(1 for _, p, _ in xids if p == res.get("server_pid"))
+        nx = "-" if xids is None else ",".join(str(c) for _, p, c, _ in xids
+                                                if p == res.get("server_pid")) or "0"
         print(f"| {rep} | {arm} | {f'{first[1]:.0f}' if first else '-'} | "
               f"{f'{first[2]:.0f}' if first else '-'} | {f'{min(inside):.0f}' if inside else '-'} | "
               f"{steal} | {cpu} | {mem} | {nx} |")
     if xids:
         print("\nKernel Xid lines during the run:")
-        for _, _, line in xids:
+        for _, _, _, line in xids:
             print(f"- {line}")
 
 
+def after_a2(a2: dict, a: dict) -> str:
+    """The registered rule for phases run after A2."""
+    if not a2["verdicts"]:
+        return ("A2 gave no verdicts: A's choice stands, unconfirmed: "
+                + (f"depth {a['pick']}" if a["pick"] else "no speculation"))
+    if not a["verdicts"]:
+        return "A gave no verdicts: no speculation until a registered rerun gives them"
+    if a["pick"] is not None and a["pick"] == a2["pick"]:
+        return f"depth {a['pick']}, chosen by both"
+    both = sorted(set(a["usable"]) & set(a2["usable"]))
+    return (f"depth {both[0]}, the smallest depth shown more than 1 % faster in both, without two "
+            f"failures in either" if both else "no speculation: no depth is usable in both")
+
+
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1])))
+    rc = main(Path(sys.argv[1]))
+    if len(sys.argv) > 2:
+        import contextlib
+        import io
+        a2 = dict(RESULT)
+        with contextlib.redirect_stdout(io.StringIO()):
+            main(Path(sys.argv[2]))
+        print("\n## Decision for phases run after A2")
+        print(f"- {after_a2(a2, dict(RESULT))}")
+    sys.exit(rc)

@@ -707,8 +707,8 @@ and is recorded in `env.txt`. Driver `bench/run_a.sh`; report
 `analysis/a_report.py`.
 
 **What counts.** An arm-run counts when it did not crash, its server log names
-commit a274a3948 and the target file, its shared libraries match the first
-arm-run's, its argv is the registered one, its server ran on vCPUs 0-7, it
+commit a274a3948 and the target file, its shared libraries match those hashed
+when the run started, its argv is the registered one, its server ran on vCPUs 0-7, it
 answered all 40 prompts with tokens and decode time, a baseline drafted
 nothing, and an MTP arm drafted with acceptance of at least 0.01. The first
 attempt that counts is used; a retry joins its block although that block's
@@ -753,7 +753,8 @@ prompts as a sample of prompts like them.
   their answer within 512 tokens; per category (five prompts each); per block;
   prompt-processing time and request wall time against no speculation; the
   spread of no-speculation rates across prompts; GPU temperature and clocks,
-  steal, CPU and memory pressure per arm-run; kernel Xid lines.
+  steal, CPU and memory pressure per arm-run; every kernel Xid line, whatever
+  its code.
 
 No verdict is computed from a run that the driver did not finish
 (`RUN_COMPLETE`), a pilot, a manifest (of the square or of a retry) that
@@ -788,7 +789,8 @@ depth 1; that number is not an input.
    least-squares slope over depths 1 to 4 is between 0.30 and 0.45: the range
    of c(N) above.
 
-Predictions 2, 4, 6 and 7 are scored only for judged depths.
+Predictions 2 and 4 are scored only for judged depths, 6 and 7 only when all
+four depths are judged.
 
 **Decision.** Later phases that measure speculative decoding use the chosen
 depth if its lower bound against no speculation (98.75 %) is above 1.01;
@@ -798,9 +800,11 @@ conditions. A depth not judged, or failed twice, is not used. If no verdicts
 are computed, for any reason above, later phases run without speculation
 until a registered rerun gives them. The choice is provisional until A2.
 Phases run after A2 use the depth both chose. If A and A2 differ, they use the
-smaller of the two whose A2 lower bound is above 1.01, otherwise no
-speculation; results from phases run before A2 that used A's depth say so. If
-A2 gives no verdicts, A's choice stands and is labelled unconfirmed.
+smallest depth that both show more than 1 % faster (lower bound above 1.01)
+without two failures in either, otherwise no speculation; results from phases
+run before A2 that used A's depth say so. If A2 gives no verdicts, A's choice
+stands and is labelled unconfirmed. `analysis/a_report.py` given A2's and A's
+directories prints this decision.
 
 **Pilot.** After this text is pushed and before the run: one server without
 speculation and one at depth 4, all 40 prompts once, then one without

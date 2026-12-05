@@ -21,9 +21,9 @@ Inputs, and where they come from:
   177.7, 169.5, 166.9 at N = 1 to 3) with "draft acceptance" 0.77, 0.49, 0.43
   (https://computingforgeeks.com/run-qwen4-35b-a3b-locally/, updated
   2026-12-05) imply c of 1.57, 1.84 and 2.17, a least-squares 1.27 + 0.30 N
-  (`implied_4090_costs` below). The page's "mean accepted length" column, 1.77,
-  1.98, 2.30, equals 1 + N x acceptance, which is why acceptance is read as
-  accepted over drafted. An RTX 3090 has less compute and a smaller L2, so the
+  (`implied_4090_costs` and `fit` below). The page's "mean accepted length"
+  column, 1.77, 1.98, 2.30, matches 1 + N x acceptance to rounding, which is
+  why acceptance is read as accepted over drafted. An RTX 3090 has less compute and a smaller L2, so the
   range runs from about the 4090's cost to higher: k0 from 1.25 to 1.45 and k1
   from 0.30 to 0.45, centre 1.33 and 0.37.
 
@@ -48,8 +48,19 @@ def implied_4090_costs() -> list[float]:
     return [(1 + n * a) / (r / base) for n, r, a in ((1, 177.7, 0.77), (2, 169.5, 0.49), (3, 166.9, 0.43))]
 
 
+def fit(ys: list[float]) -> tuple[float, float]:
+    """Least-squares intercept and slope of ys against N = 1, 2, ..."""
+    xs = list(range(1, len(ys) + 1))
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    k1 = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sum((x - mx) ** 2 for x in xs)
+    return my - k1 * mx, k1
+
+
 if __name__ == "__main__":
-    print("implied RTX 4090 costs, N = 1 to 3: " + ", ".join(f"{c:.2f}" for c in implied_4090_costs()))
+    c = implied_4090_costs()
+    k0, k1 = fit(c)
+    print("implied RTX 4090 costs, N = 1 to 3: " + ", ".join(f"{x:.2f}" for x in c)
+          + f"; least squares {k0:.2f} + {k1:.2f} N")
     print("| depth | a(N) | centre | low | high |")
     print("|---|---|---|---|---|")
     for n, a in A.items():
