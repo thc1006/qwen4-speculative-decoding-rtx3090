@@ -12,10 +12,11 @@ mean over prompts of the per-prompt log ratio, with a prompt term and a block
 term and Welch-Satterthwaite degrees of freedom. D3 is read per block from each
 arm-run's rate while the server is full.
 
-Speculation started, the line this reads (PREREGISTRATION.md, Phase D, "Common
-to the three runs"): `statistics <type>: #calls(b,g,a) = ...`, printed at
-`-lv 4` by `common_speculative_print_stats` (common/speculative.cpp:3715, the
-line at :3749) after every request, the warm-up included, once for each
+Speculation started, the line this reads (PREREGISTRATION.md, Phase D, "How
+every run works", its "What counts" paragraph):
+`statistics <type>: #calls(b,g,a) = ...`, printed at `-lv 4` by
+`common_speculative_print_stats` (common/speculative.cpp:3715, the line at
+:3749) after every request, the warm-up included, once for each
 implementation of the server's initialised speculative context and not at all
 when there is none. It is the one line that both names the type and exists only
 when that type started. The runner records it per arm-run under
