@@ -141,3 +141,5 @@ has its own build and its own baseline.
 
 Code: MIT ([LICENSE](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/LICENSE)).
 Measurement data: CC0 1.0 ([DATA_LICENSE](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/DATA_LICENSE)).
+MT-Bench's question file in `bench/prompts/`: Apache-2.0, from FastChat
+([source note](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/bench/prompts/MT_BENCH_SOURCE.txt)).

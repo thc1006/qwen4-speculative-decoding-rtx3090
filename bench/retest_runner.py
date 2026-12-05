@@ -17,8 +17,10 @@ Fixes every protocol defect the audit found in the v1/v2/v3 harnesses:
     trailing stop-word tokens (`server-context.cpp:2036-2039`), so it can run a
     few short of `predicted_n`. Measured on this build: exact for some requests,
     2-5 short for others. `predicted_n` remains the authority for token counts;
-    `tokens` is for inspecting what was actually generated.
-  * the server's own `-v` log per arm, so the drafter's honest
+    `tokens` is for inspecting what was actually generated. With
+    BENCH_LOGPROBS=off no ids are asked for and `tokens` is None; the generated
+    text is still kept.
+  * the server's own log per arm at `-v` or `-lv 4`, so the drafter's honest
     `statistics draft:` counters survive (ERRATA A1)
   * a manifest recording argv, binary sha256, model sha256s, and GPU telemetry
     before and after each arm (ERRATA D5: the committed v2 script does not
@@ -38,11 +40,13 @@ Everything is configured through the environment:
     BENCH_MAX_TOKENS   max_tokens per completion               (default 300)
     BENCH_ARMS         comma-separated arm names to run        (default: all)
     BENCH_FLAVOR       legacy | master  - speculative flag spelling (default legacy)
-    BENCH_PROMPTS      v1 | extended - which prompt set. Default v1, the ten
-                       prompts every archived and v4 number rests on. `extended`
-                       is twenty deliberately different ones, including two real
-                       multi-turn exchanges, and exists to test whether a result
-                       is a property of the v1 mix.
+    BENCH_PROMPTS      v1 | extended | mtbench40 - which prompt set. Default v1,
+                       the ten prompts every archived and v4 number rests on.
+                       `extended` is twenty deliberately different ones,
+                       including two real multi-turn exchanges, and exists to
+                       test whether a result is a property of the v1 mix.
+                       `mtbench40` is MT-Bench's first turns, five per category
+                       (bench/prompts/MT_BENCH_SOURCE.txt), read only when chosen.
     BENCH_CTX          N  - context passed as -c, applied to every arm in the
                        run (default 16384). Lower it to buy headroom, but note
                        that with BENCH_FIT=on the fitter will reclaim what you
@@ -84,6 +88,7 @@ import json
 import re
 import socket
 import os
+import shlex
 import signal
 import subprocess
 import random
@@ -115,6 +120,12 @@ OUT = Path(os.environ.get("BENCH_OUT", "retest_out"))
 # of the wrong treatment.
 _TRUE = {"on", "1", "true", "yes", "enabled", "think_on"}
 _FALSE = {"off", "0", "false", "no", "disabled", "none", "think_off"}
+
+
+def request_options() -> dict:
+    """What the manifest records about requests and the server's extra flags."""
+    return {"logprobs": LOGPROBS, "cache_prompt": CACHE_PROMPT,
+            "server_extra": SERVER_EXTRA, "log_args": LOG_ARGS, "pin_slots": PIN_SLOTS}
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -250,6 +261,13 @@ if HARDCAP_SUFFIX:
 _THINK_RAW = os.environ.get("BENCH_THINK", "on")
 THINK = "on" if _env_bool("BENCH_THINK", True) else "off"
 CONCURRENCY = _env_int("BENCH_CONCURRENCY", 1, 1)
+# Whether requests carry `logprobs` (the token ids) and what they say about the
+# server's prompt cache. `default` sends no cache_prompt field.
+LOGPROBS = _env_bool("BENCH_LOGPROBS", True)
+# At concurrency 1 the runner passed no --parallel, and llama-server then opens
+# four slots. BENCH_PIN_SLOTS=on passes --parallel 1 there instead.
+PIN_SLOTS = _env_bool("BENCH_PIN_SLOTS", False)
+CACHE_PROMPT = _env_choice("BENCH_CACHE_PROMPT", "default", ("default", "on", "off"))
 ORDER_MODE = _env_choice("BENCH_ORDER", "latin",
                          ("latin", "cyclic", "mirrored", "williams"))
 # `williams` randomises its row order; the seed is recorded so the schedule is
@@ -280,10 +298,21 @@ CTX = os.environ.get("BENCH_CTX", "16384").strip()
 # previous arm's memory came back in time. Lowering -c does not help, because the
 # fitter simply takes the freed memory back; raising the margin does.
 FIT_TARGET = os.environ.get("BENCH_FIT_TARGET", "").strip()
+# `-v` logs everything, and at a274a3948 a speculative arm writes more lines per
+# token than a plain one, formatted on the decoding thread. BENCH_LOG_VERBOSITY=4
+# replaces it with `-lv 4`; unset keeps `-v`, as before. 4 is the only level
+# allowed: the lines server_identity() reads (`build N (commit)` at
+# common/common.cpp:424, `loaded meta data` through common/log.cpp:551) and the
+# drafter's `statistics` line (common/speculative.cpp:3749) are printed at
+# trace, level 4, so below it every arm-run would lose its identity.
+_LV = os.environ.get("BENCH_LOG_VERBOSITY", "").strip()
+if _LV and _LV != "4":
+    sys.exit(f"BENCH_LOG_VERBOSITY={_LV!r}: only 4 keeps the lines the runner reads")
+LOG_ARGS = ["-lv", _LV] if _LV else ["-v"]
 COMMON_ARGS_PINNED = [
     "-ngl", "999", "-c", CTX, "--jinja",
     "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0",
-    "--no-webui", "-v",
+    "--no-webui", *LOG_ARGS,
 ]
 COMMON_ARGS = ([a for i, a in enumerate(COMMON_ARGS_PINNED)
                 if not (a == "-ngl" or (i > 0 and COMMON_ARGS_PINNED[i - 1] == "-ngl"))]
@@ -315,6 +344,26 @@ ENGRAM_ARGS = {
     "copy": ["-ot", "per_layer_token_embd=CPU", "--load-mode", "none", "--lazy-mode", "off"],
 }[ENGRAM]
 COMMON_ARGS = COMMON_ARGS + ENGRAM_ARGS
+# Server flags every arm of a run gets, so that what a speculative arm does by
+# default is written down for all arms alike (slots, prompt cache, the draft
+# context's cache type). Split like a shell would; empty adds nothing. They go
+# after the common flags and before an arm's own. A flag the runner sets or
+# records itself is refused: llama.cpp takes the last of a repeated flag, so the
+# server would run one value while the manifest named another.
+SERVER_EXTRA = shlex.split(os.environ.get("BENCH_SERVER_EXTRA", ""))
+_RESERVED = {"-m", "--model", "--host", "--port", "-t", "--threads", "-tb", "--threads-batch",
+             "-c", "--ctx-size", "-ngl", "--gpu-layers", "--n-gpu-layers", "--fit", "--fit-target",
+             "-ctk", "-ctv", "--cache-type-k", "--cache-type-v", "-fa", "--flash-attn",
+             "-v", "--verbose", "--log-verbose", "-lv", "--verbosity", "--log-verbosity",
+             "-np", "--parallel", "-cb", "--cont-batching", "--poll", "--poll-batch",
+             "--cpu-strict", "-ot", "--override-tensor", "-lm", "--load-mode", "-lzm",
+             "--lazy-mode", "-md", "--model-draft", "--spec-type", "--spec-draft-n-max",
+             "--spec-draft-n-min", "--jinja", "--no-webui"}
+_clash = sorted({a.split("=", 1)[0] for a in SERVER_EXTRA} & _RESERVED)
+if _clash:
+    sys.exit(f"BENCH_SERVER_EXTRA sets {', '.join(_clash)}, which the runner sets or records "
+             f"itself; the manifest would name a value the server did not run")
+COMMON_ARGS = COMMON_ARGS + SERVER_EXTRA
 
 # The BOS key the draft GGUF never received: Qwen/Qwen3.5-0.8B has no
 # generation_config.json upstream (HTTP 404), so convert_hf_to_gguf wrote no
@@ -481,12 +530,35 @@ PROMPTS_EXTENDED: list[tuple[str, str, object]] = [
      "expression, then the number."),
 ]
 
-PROMPT_SETS = {"v1": PROMPTS, "extended": PROMPTS_EXTENDED}
+def _mtbench40() -> list[tuple[str, str, str]]:
+    """MT-Bench's first turns, five per category: the lowest question_ids.
+
+    The file is FastChat's, unchanged (bench/prompts/MT_BENCH_SOURCE.txt). MT-Bench
+    has no system prompt; the runner always sends one, so it is the same neutral
+    sentence for every question.
+    """
+    path = Path(__file__).resolve().parent / "prompts" / "mt_bench_question.jsonl"
+    qs = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    cats: list[str] = []
+    for q in qs:
+        if q["category"] not in cats:
+            cats.append(q["category"])
+    out = []
+    for c in cats:
+        for q in sorted((q for q in qs if q["category"] == c), key=lambda q: q["question_id"])[:5]:
+            out.append((f"mt{q['question_id']}_{c}", "You are a helpful assistant.", q["turns"][0]))
+    return out
+
+
+# Built only when chosen, so a runner copied without bench/prompts/ still runs
+# the other sets.
+PROMPT_SETS = {"v1": lambda: PROMPTS, "extended": lambda: PROMPTS_EXTENDED,
+               "mtbench40": _mtbench40}
 _PS = os.environ.get("BENCH_PROMPTS", "v1").strip().lower()
 if _PS not in PROMPT_SETS:
     sys.exit(f"BENCH_PROMPTS must be one of {', '.join(PROMPT_SETS)}")
 PROMPT_SET_NAME = _PS
-PROMPTS = PROMPT_SETS[_PS]
+PROMPTS = PROMPT_SETS[_PS]()
 
 KV_FP16 = "--kv-fp16"
 
@@ -1342,6 +1414,9 @@ def start_server(extra: list[str], log_path: Path,
         # this workload uses (longest prompt + 300 generated tokens). Holding
         # the memory footprint constant is the control that matters here.
         cmd += ["--parallel", str(CONCURRENCY), "-cb"]
+    elif PIN_SLOTS:
+        # one request at a time on one slot; unset, llama-server opens 4
+        cmd += ["--parallel", "1"]
     cmd += common + [a.replace("{DRAFT}", DRAFT).replace("{DFLASH}", DFLASH)
                      .replace("{MTP}", MTP)
                      for a in extra]
@@ -1558,9 +1633,15 @@ def chat(system: str, user, *, hardcap: bool) -> dict:
         "temperature": 0.0,
         "seed": 42,
         "stream": False,
-        # token ids arrive through logprobs on this endpoint - see module docstring
-        "logprobs": True,
     }
+    # token ids arrive through logprobs on this endpoint - see module docstring.
+    # At a274a3948 a request with logprobs makes the server rank the whole
+    # vocabulary for every generated token, inside predicted_ms, so a timed run
+    # can turn it off and compare the generated text instead.
+    if LOGPROBS:
+        body["logprobs"] = True
+    if CACHE_PROMPT != "default":
+        body["cache_prompt"] = CACHE_PROMPT == "on"
     if THINK == "off":
         body["chat_template_kwargs"] = {"enable_thinking": False}
     if IGNORE_EOS or hardcap:
@@ -1626,7 +1707,7 @@ def chat(system: str, user, *, hardcap: bool) -> dict:
         "thinking_suppressed": len(reasoning) == 0,
         "n_reasoning_chars": len(reasoning),
         "n_content_chars": len(content),
-        "tokens": [x.get("id") for x in lp],
+        "tokens": [x.get("id") for x in lp] if LOGPROBS else None,
     }
 
 
@@ -1926,7 +2007,9 @@ def run_arm(arm: str, rep: int) -> dict:
             ready_s = wait_health(PORT, proc=proc)
             props = server_props(PORT)
         except Exception as e:  # noqa: BLE001 - bad flags / OOM / model rejected
-            return {"arm": arm, "repeat": rep, "ready_s": None,
+            # server_pid on every path: a kernel Xid line names the pid, and
+            # that is how a host fault is told from a crash of the arm
+            return {"arm": arm, "repeat": rep, "ready_s": None, "server_pid": proc.pid,
                     "argv": proc._cmd,  # type: ignore[attr-defined]
                     "gpu_before": gpu_before, "gpu_after": nvidia_smi(),
                     "vram_temp_before": vram_before,
@@ -1953,7 +2036,7 @@ def run_arm(arm: str, rep: int) -> dict:
                               for _ in range(CONCURRENCY)]:
                         f.result()
         except Exception as e:  # noqa: BLE001
-            return {"arm": arm, "repeat": rep, "ready_s": ready_s,
+            return {"arm": arm, "repeat": rep, "ready_s": ready_s, "server_pid": proc.pid,
                     "argv": proc._cmd,  # type: ignore[attr-defined]
                     "gpu_before": gpu_before, "gpu_after": nvidia_smi(),
                     "vram_temp_before": vram_before,
@@ -2271,6 +2354,7 @@ def main() -> None:
         # arms that read both ways under the suffix; each ran as itself
         "ambiguous_arms": AMBIGUOUS_ARMS,
         "repeats": REPEATS, "max_tokens": MAX_TOKENS,
+        **request_options(),
         "temperature": 0.0, "seed": 42, "think": THINK, "think_env": _THINK_RAW, "ignore_eos": IGNORE_EOS,
         "concurrency": CONCURRENCY, "fit": FIT, "ctx": CTX,
         "runner_sha256": runner_sha256(),

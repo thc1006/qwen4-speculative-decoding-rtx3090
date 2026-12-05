@@ -203,5 +203,206 @@ class AChangedSplitIsNamed(unittest.TestCase):
         self.assertTrue(any("target_sha256" in g for g in got), got)
 
 
+
+
+class Captured:
+    """What chat() would have sent, without a server."""
+
+    def __init__(self, m):
+        self.m = m
+        self.body = None
+        outer = self
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b'{"choices":[{"message":{"content":"x"},"finish_reason":"length"}],"timings":{}}'
+
+        def urlopen(req, timeout=None):
+            import json as _j
+            outer.body = _j.loads(req.data)
+            return Resp()
+
+        self.patch = mock.patch.object(m.urllib.request, "urlopen", urlopen)
+
+
+def sent(m):
+    c = Captured(m)
+    with c.patch:
+        m.chat("s", "u", hardcap=False)
+    return c.body
+
+
+class TheRequestFieldsAreChoices(unittest.TestCase):
+
+    def test_logprobs_are_asked_for_unless_turned_off(self):
+        self.assertIs(sent(load())["logprobs"], True)
+        self.assertNotIn("logprobs", sent(load(BENCH_LOGPROBS="off")))
+
+    def test_cache_prompt_is_sent_only_when_set(self):
+        self.assertNotIn("cache_prompt", sent(load()))
+        self.assertIs(sent(load(BENCH_CACHE_PROMPT="off"))["cache_prompt"], False)
+        self.assertIs(sent(load(BENCH_CACHE_PROMPT="on"))["cache_prompt"], True)
+
+    def test_an_unknown_cache_prompt_value_is_refused(self):
+        with self.assertRaises(SystemExit):
+            load(BENCH_CACHE_PROMPT="maybe")
+
+
+class MtBench40IsFiveFirstTurnsPerCategory(unittest.TestCase):
+
+    def test_the_selection(self):
+        import json
+        m = load(BENCH_PROMPTS="mtbench40")
+        qs = [json.loads(x) for x in (ROOT / "bench/prompts/mt_bench_question.jsonl")
+              .read_text(encoding="utf-8").splitlines() if x.strip()]
+        self.assertEqual(len(m.PROMPTS), 40)
+        cats = {}
+        for tag, system, user in m.PROMPTS:
+            qid, cat = tag[2:].split("_", 1)
+            q = next(q for q in qs if q["question_id"] == int(qid))
+            self.assertEqual(q["category"], cat)
+            self.assertEqual(user, q["turns"][0])
+            self.assertEqual(system, "You are a helpful assistant.")
+            cats.setdefault(cat, []).append(int(qid))
+        self.assertEqual(list(cats), ["writing", "roleplay", "reasoning", "math", "coding",
+                                      "extraction", "stem", "humanities"])
+        for cat, ids in cats.items():
+            lowest = sorted(q["question_id"] for q in qs if q["category"] == cat)[:5]
+            self.assertEqual(sorted(ids), lowest)
+
+    def test_the_file_is_the_one_the_source_note_names(self):
+        import hashlib
+        h = hashlib.sha256((ROOT / "bench/prompts/mt_bench_question.jsonl").read_bytes()).hexdigest()
+        self.assertIn(h, (ROOT / "bench/prompts/MT_BENCH_SOURCE.txt").read_text())
+
+
+class EveryArmGetsTheSameExtraFlags(unittest.TestCase):
+
+    def test_server_extra_follows_the_placement_flags_split_like_a_shell(self):
+        m = load(BENCH_ENGRAM="copy", BENCH_SERVER_EXTRA="-cram 0 --alias 'a b'")
+        self.assertEqual(m.COMMON_ARGS[-10:], m.ENGRAM_ARGS + ["-cram", "0", "--alias", "a b"])
+
+    def test_a_flag_the_runner_owns_is_refused(self):
+        for flag in ("-np 1", "--parallel=2", "-ctk f16", "-v", "-lv 4", "-ngl 99", "--poll 0"):
+            with self.subTest(flag=flag), self.assertRaises(SystemExit):
+                load(BENCH_SERVER_EXTRA=flag)
+
+    def test_unset_adds_nothing(self):
+        self.assertEqual(load().SERVER_EXTRA, [])
+
+
+class LogVerbosityIsAChoice(unittest.TestCase):
+
+    def test_unset_keeps_v(self):
+        m = load()
+        self.assertIn("-v", m.COMMON_ARGS)
+        self.assertNotIn("-lv", m.COMMON_ARGS)
+
+    def test_a_level_replaces_v(self):
+        m = load(BENCH_LOG_VERBOSITY="4")
+        self.assertNotIn("-v", m.COMMON_ARGS)
+        i = m.COMMON_ARGS.index("-lv")
+        self.assertEqual(m.COMMON_ARGS[i + 1], "4")
+
+    def test_a_level_that_drops_the_identity_lines_is_refused(self):
+        for lv in ("0", "3", "5", "9"):
+            with self.subTest(lv=lv), self.assertRaises(SystemExit):
+                load(BENCH_LOG_VERBOSITY=lv)
+
+
+class TheManifestRecordsTheRequestOptions(unittest.TestCase):
+
+    def test_request_options(self):
+        m = load(BENCH_LOGPROBS="off", BENCH_CACHE_PROMPT="off", BENCH_SERVER_EXTRA="-cram 0",
+                 BENCH_LOG_VERBOSITY="4", BENCH_PIN_SLOTS="on")
+        self.assertEqual(m.request_options(), {"logprobs": False, "cache_prompt": "off",
+                                               "server_extra": ["-cram", "0"],
+                                               "log_args": ["-lv", "4"], "pin_slots": True})
+
+    def test_main_puts_them_in_the_manifest(self):
+        src = RUNNER.read_text()
+        self.assertIn("        **request_options(),\n", src)
+
+    def test_tokens_are_none_without_logprobs(self):
+        c = Captured(load(BENCH_LOGPROBS="off"))
+        with c.patch:
+            r = c.m.chat("s", "u", hardcap=False)
+        self.assertIsNone(r["tokens"])
+
+
+class OneSlotIsAChoice(unittest.TestCase):
+
+    def _argv(self, **env):
+        m = load(**env)
+        seen = {}
+
+        class P:
+            pid = 1
+
+            def __init__(self, cmd, **kw):
+                seen["cmd"] = cmd
+
+            def poll(self):
+                return None
+        with mock.patch.object(m.subprocess, "Popen", P), \
+                mock.patch.object(m, "port_is_free", lambda port: True):
+            try:
+                m.start_server([], Path(tempfile.mkdtemp()) / "x.log")
+            except Exception:
+                pass
+        return seen.get("cmd", [])
+
+    def test_unset_passes_no_parallel(self):
+        self.assertNotIn("--parallel", self._argv())
+
+    def test_on_passes_parallel_1(self):
+        cmd = self._argv(BENCH_PIN_SLOTS="on")
+        self.assertIn("--parallel", cmd)
+        self.assertEqual(cmd[cmd.index("--parallel") + 1], "1")
+
+
+
+class EveryArmRunRecordNamesItsServer(unittest.TestCase):
+    """A host fault is told from a crash by the pid in the kernel's Xid line."""
+
+    def _run(self, fail_at):
+        m = load()
+
+        class P:
+            pid = 4242
+            _cmd = ["srv"]
+
+            def poll(self):
+                return 1
+        out = Path(tempfile.mkdtemp())
+        with mock.patch.object(m, "OUT", out), \
+                mock.patch.object(m, "start_server", lambda *a, **k: P()), \
+                mock.patch.object(m, "nvidia_smi", lambda: ""), \
+                mock.patch.object(m, "vram_temp", lambda: None), \
+                mock.patch.object(m, "gpu_mem_used_mib", lambda: 0), \
+                mock.patch.object(m, "stop_server", lambda *a, **k: None, create=True), \
+                mock.patch.object(m, "wait_health",
+                                  (lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+                                  if fail_at == "startup" else (lambda *a, **k: 1.0)), \
+                mock.patch.object(m, "server_props", lambda port: {}), \
+                mock.patch.object(m, "chat", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x"))):
+            try:
+                return m.run_arm("baseline", 0)
+            except Exception as e:   # teardown paths not stubbed here
+                self.fail(f"run_arm raised {e!r}")
+
+    def test_a_startup_failure_records_the_pid(self):
+        self.assertEqual(self._run("startup").get("server_pid"), 4242)
+
+    def test_a_warmup_failure_records_the_pid(self):
+        self.assertEqual(self._run("warmup").get("server_pid"), 4242)
+
+
 if __name__ == "__main__":
     unittest.main()
