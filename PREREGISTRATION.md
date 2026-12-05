@@ -1102,3 +1102,120 @@ before it runs, names it in its results, and refuses to run in any other
 state, so that its results are comparable with these. Measuring the effect of
 the offsets would take a run at stock clocks, registered as its own phase when
 the host can be changed.
+
+## Phase B: decode and prompt processing by context depth and K/V cache type
+
+Registered 2026-12-05, after Phase A and before any Phase B data. A review of
+a first draft changed it before this text; what it found is listed below.
+
+**Question.** How llama-bench's decode (tg128) and prompt processing (pp512)
+change with the context already in the cache, from 0 to 131,072 tokens, with
+the K/V cache in q8_0 or f16, and which type a later phase without
+speculation should use at long context.
+
+L1 asked this and could not answer it: its table was mapped with
+`--lazy-mode off`, the page cache was evicted unevenly between invocations,
+invocations with identical arguments differed by 8.2 % in tg128, and with f16
+tg128 was higher at 16384 to 65536 tokens than at none, which depth cannot
+cause. L2 showed that copying the table into process memory removes that.
+The card runs with the clock offsets the erratum above describes; the driver
+refuses to start in any other clock state.
+
+**What depth and K/V type mean here.** llama-bench fills the cache to depth D
+once per invocation, untimed, keeps a copy, and restores it before each timed
+repetition (`tools/llama-bench/llama-bench.cpp`); pp512 at D is the rate of
+512 new tokens after D cached ones, tg128 the rate of 128 single-token decode
+steps after them. Only some of Qwen4's layers keep K/V, and its attention
+selects a bounded set of cached tokens per query. At this commit, on sm_86, a
+single-token query on a quantized cache takes the vector kernel
+(`ggml/src/ggml-cuda/fattn.cu`, kernel selection), which reads every cell,
+while f16 can take the MMA kernel with sparse gathering; the f16-against-q8_0
+contrast at depth is therefore mostly one between two kernel paths, not
+between two precisions. At depth 0 they differ too: on sm_86 f16 takes the
+dense MMA kernel rather than the vector one, and q8_0 turns on a Hadamard
+rotation in this model. `-ctk` also sets the type of the cache the attention's
+indexer reads in full at every step. The sparse gather applies once the cached
+length passes about 4,096 cells, so at every depth above 0 here. All of this concerns decode one
+token at a time: a speculative step verifies several tokens, which can take
+another path, so this phase says nothing about K/V under speculation.
+
+**Conditions.** K/V cache q8_0 or f16 (`-ctk` and `-ctv` together) at depth 0,
+16384, 32768, 65536 and 131072: ten conditions. Every invocation:
+`llama-bench -ngl 999 -fa on -ot per_layer_token_embd=CPU -ctk X -ctv X -d D
+-p 512 -n 128 -r 5 -t 8 -lm none -lzm off -o jsonl`, pinned with `taskset -c
+0-7`, the 1 s sampler on vCPU 11, nothing else on the host. Six rounds, each a
+random order of the ten, seed 20261208, written to `schedule.tsv` first. The
+run starts with the GPU at 50 °C or less, taken as its reference. Each
+invocation starts once the GPU is back within 10 °C of the reference, at
+least 10 s and at most 90 s after the last, and its starting temperature is
+recorded; deep invocations heat the card, the random order spreads that over
+conditions, and the wait limits how much reaches the next. An invocation
+whose llama-bench exits other than 0, writes other than two rows, or loses the
+sampler is run again once at the end of its round. An invocation counts when
+it did none of those and its two rows' fields match the condition (depth, both
+cache types, 8 threads, load and lazy modes, commit); a field mismatch is left
+out by the report, not rerun, since a rerun would repeat it. The last counted
+attempt in a round is used. The command has not run at a depth above 0 with
+the table copied; the copy and a 131,072-token f16 state take about 15 GiB of
+host memory, against about 25 GiB available. Driver `bench/run_b.sh`; report
+`analysis/b_report.py`.
+
+**Analysis.** Every comparison is within a round, then over rounds: the mean
+log ratio and its t-interval. If any comparison has fewer than four rounds in
+which both of its conditions counted, no verdict is computed.
+
+- Retention: each depth against depth 0 of the same K/V type, 95 %. It
+  includes whatever clock state the fill leaves behind; the GPU's SM clock,
+  temperature and power over the samples with the GPU at least half busy, and
+  each invocation's starting temperature, are described.
+- K/V type: f16 against q8_0 at the same depth, 95 %, and 98.75 % (Bonferroni
+  over the four depths above 0) for the decision; at depth 0 a 90 % interval
+  against +/-1 %, the bound L3 settled on for tg128.
+- pp512 is reported the same way, with the median repetition beside the mean
+  (L3 found occasional slow pp512 repetitions); it is described, and tg128
+  carries the predictions and the decision.
+
+No verdict is computed for a run the driver did not finish (`RUN_COMPLETE`),
+a dry run, fewer than six rounds scheduled, a scheduled invocation that never
+ran, a failed first attempt not run again, an interrupted one, or any
+comparison short of four rounds.
+
+**Predictions.** L1's depth block, for all its confounds, kept 0.571 of tg128
+at 131072 with q8_0 and 0.897 with f16; an RTX 5090 Laptop on llama.cpp master
+with this quant kept 0.48 and 0.82 (llama.cpp #33682, which traces the q8_0
+loss to the masked attention path this build still uses). The kernel paths
+above say the same: q8_0's decode reads every cached cell, so its step time
+grows with depth, and f16's gathers a bounded set, so it grows less.
+Predictions 1 and 4 are judged on point estimates.
+
+1. At 131072, q8_0 keeps between 0.40 and 0.70 of its depth-0 tg128, and f16
+   between 0.75 and 1.00.
+2. f16 is faster than q8_0 in tg128 at every depth above 0 (98.75 % lower
+   bound above 1).
+3. At depth 0, f16 and q8_0 are within +/-1 % of each other in tg128. No
+   decision rests on it.
+4. q8_0's tg128 retention falls at each step of depth.
+
+**Decision.** For later phases without speculation: D* is the smallest depth
+above 0 such that, at it and every measured depth above it, f16 is shown more
+than 1 % faster than q8_0 in tg128 (98.75 % lower bound above 1.01). A phase
+whose requests reach a depth of at least D* (its longest prompt plus its
+generation, not the `-c` it allocates) uses f16 K/V; otherwise q8_0, as every
+phase so far. Beyond 131,072 tokens this is an extrapolation. If no such depth exists, or no verdicts are computed, q8_0. If
+f16 at the phase's context does not fit beside the other weights, q8_0, and
+the phase says so. Phases with speculation decide their K/V type separately.
+
+**What the review of the first draft changed.** The decision applied a
+single-token result to every later phase, including speculative ones, and did
+not say how a phase's context maps to the measured depths; it now covers
+phases without speculation and uses a threshold depth. The four-round rule
+counted rounds per condition, so a comparison could rest on two; it now counts
+rounds per comparison. A fixed 10 s gap let a deep invocation's heat reach
+the next; invocations now wait for the GPU to cool and the clocks are
+described; a second review set the wait at 10 °C and 90 s, since 3 °C above
+an idle reference would have added about two and a half hours. The equivalence
+bound at depth 0 was +/-2 %, which L3 had rejected
+for tg128; it is +/-1 %. The report now checks each row's fields against its
+condition, does not crash on a truncated row or a run that never started,
+refuses a failed first attempt that was not retried, and describes the
+median pp512 repetition. The dry run records the real command line.
