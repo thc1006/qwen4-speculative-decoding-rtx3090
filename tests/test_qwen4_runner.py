@@ -280,3 +280,31 @@ class MtBench40IsFiveFirstTurnsPerCategory(unittest.TestCase):
         import hashlib
         h = hashlib.sha256((ROOT / "bench/prompts/mt_bench_question.jsonl").read_bytes()).hexdigest()
         self.assertIn(h, (ROOT / "bench/prompts/MT_BENCH_SOURCE.txt").read_text())
+
+
+class EveryArmGetsTheSameExtraFlags(unittest.TestCase):
+
+    def test_server_extra_reaches_common_args_in_order(self):
+        m = load(BENCH_SERVER_EXTRA="-np 1 -cram 0 --no-cache-prompt")
+        self.assertEqual(m.COMMON_ARGS[-5:], ["-np", "1", "-cram", "0", "--no-cache-prompt"])
+
+    def test_unset_adds_nothing(self):
+        self.assertEqual(load().SERVER_EXTRA, [])
+
+
+class LogVerbosityIsAChoice(unittest.TestCase):
+
+    def test_unset_keeps_v(self):
+        m = load()
+        self.assertIn("-v", m.COMMON_ARGS)
+        self.assertNotIn("-lv", m.COMMON_ARGS)
+
+    def test_a_level_replaces_v(self):
+        m = load(BENCH_LOG_VERBOSITY="4")
+        self.assertNotIn("-v", m.COMMON_ARGS)
+        i = m.COMMON_ARGS.index("-lv")
+        self.assertEqual(m.COMMON_ARGS[i + 1], "4")
+
+    def test_an_unknown_level_is_refused(self):
+        with self.assertRaises(SystemExit):
+            load(BENCH_LOG_VERBOSITY="9")

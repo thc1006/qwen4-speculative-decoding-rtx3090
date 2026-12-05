@@ -84,6 +84,7 @@ import json
 import re
 import socket
 import os
+import shlex
 import signal
 import subprocess
 import random
@@ -284,10 +285,17 @@ CTX = os.environ.get("BENCH_CTX", "16384").strip()
 # previous arm's memory came back in time. Lowering -c does not help, because the
 # fitter simply takes the freed memory back; raising the margin does.
 FIT_TARGET = os.environ.get("BENCH_FIT_TARGET", "").strip()
+# `-v` logs everything, and at a274a3948 a speculative arm writes more lines per
+# token than a plain one, formatted on the decoding thread. BENCH_LOG_VERBOSITY
+# replaces it with `-lv N` (3 info, 4 trace); unset keeps `-v`, as before.
+_LV = os.environ.get("BENCH_LOG_VERBOSITY", "").strip()
+if _LV and _LV not in ("0", "1", "2", "3", "4"):
+    sys.exit(f"BENCH_LOG_VERBOSITY={_LV!r} is not a level in 0..4")
+LOG_ARGS = ["-lv", _LV] if _LV else ["-v"]
 COMMON_ARGS_PINNED = [
     "-ngl", "999", "-c", CTX, "--jinja",
     "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0",
-    "--no-webui", "-v",
+    "--no-webui", *LOG_ARGS,
 ]
 COMMON_ARGS = ([a for i, a in enumerate(COMMON_ARGS_PINNED)
                 if not (a == "-ngl" or (i > 0 and COMMON_ARGS_PINNED[i - 1] == "-ngl"))]
@@ -319,6 +327,11 @@ ENGRAM_ARGS = {
     "copy": ["-ot", "per_layer_token_embd=CPU", "--load-mode", "none", "--lazy-mode", "off"],
 }[ENGRAM]
 COMMON_ARGS = COMMON_ARGS + ENGRAM_ARGS
+# Server flags every arm of a run gets, so that what a speculative arm does by
+# default is written down for all arms alike (slots, prompt cache, the draft
+# context's cache type). Split like a shell would; empty adds nothing.
+SERVER_EXTRA = shlex.split(os.environ.get("BENCH_SERVER_EXTRA", ""))
+COMMON_ARGS = COMMON_ARGS + SERVER_EXTRA
 
 # The BOS key the draft GGUF never received: Qwen/Qwen3.5-0.8B has no
 # generation_config.json upstream (HTTP 404), so convert_hf_to_gguf wrote no
@@ -2302,6 +2315,7 @@ def main() -> None:
         "ambiguous_arms": AMBIGUOUS_ARMS,
         "repeats": REPEATS, "max_tokens": MAX_TOKENS,
         "logprobs": LOGPROBS, "cache_prompt": CACHE_PROMPT,
+        "server_extra": SERVER_EXTRA, "log_args": LOG_ARGS,
         "temperature": 0.0, "seed": 42, "think": THINK, "think_env": _THINK_RAW, "ignore_eos": IGNORE_EOS,
         "concurrency": CONCURRENCY, "fit": FIT, "ctx": CTX,
         "runner_sha256": runner_sha256(),
