@@ -89,8 +89,13 @@ def within(xs, ys, groups):
     return b, math.sqrt(rss / df / sxx), df
 
 
+def signed(v, digits):
+    """+1.23, -1.23, and 0.00 for anything that rounds to zero (no negative zero)."""
+    return f"{0:.{digits}f}" if round(v, digits) == 0 else f"{v:+.{digits}f}"
+
+
 def pct(x, digits=2):
-    return f"{100 * (math.exp(x) - 1):+.{digits}f} %"
+    return f"{signed(100 * (math.exp(x) - 1), digits)} %"
 
 
 def telemetry(run: Path):
@@ -234,7 +239,7 @@ def main(run: Path) -> int:
                        - sum(bool(x["why"] & POWER_CAP) for x in b) / len(b))
         print(f"| {arm} | {len(bl)} | {', '.join(med)} | {pct(st.mean(smr))} "
               f"(blocks {min(smr) * 100:+.2f} to {max(smr) * 100:+.2f} %) | {pct(st.mean(pw))} | "
-              f"{st.mean(cap):+.3f} |")
+              f"{signed(st.mean(cap), 3)} |")
     print("\nSM medians per block are written MTP/baselines. SM clocks move in 15 MHz steps, so the "
           "ratio uses means.")
 
