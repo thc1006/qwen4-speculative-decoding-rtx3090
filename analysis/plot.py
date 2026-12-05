@@ -321,7 +321,8 @@ def a_figure(mode: str) -> None:
     fig.subplots_adjust(left=0.185, right=0.6, top=0.735, bottom=0.08, hspace=0.62)
     six = [n for n in depths if r["blocks"][n] == a_report.REPEATS]
     fewer = sorted({r["blocks"][n] for n in depths} - {a_report.REPEATS})
-    blocks = (f"six blocks, {', '.join(str(b) for b in fewer)} counted at depths "
+    words = {4: "four", 5: "five"}
+    blocks = (f"six blocks, {', '.join(words.get(b, str(b)) for b in fewer)} counted at depths "
               f"{' and '.join(str(n) for n in depths if n not in six)}" if fewer else "six blocks")
     header(fig, c, "MTP speculative decoding by draft depth (A)",
            f"MT-Bench's first turns, 40 prompts, {blocks}. Interval: 98.75 %.\n"
@@ -414,7 +415,7 @@ def b_figure(mode: str) -> None:
     header(fig, c, "Speed kept with context already in the cache (B)",
            "llama-bench, against depth 0 of the same K/V cache type (1 by definition, hollow),\n"
            "mean over six rounds, 95 % interval: a vertical line where taller than the marker.\n"
-           "Dotted lines only join the measured depths. Each type is moved 3 pt to its side.")
+           "Dotted lines carry no values between depths. Each type is moved 3 pt to its side.")
     for ax, t, label in ((axes[0], "tg128", "tg128, decode"), (axes[1], "pp512", "pp512, prompt processing")):
         pt_per_unit = (ax.get_position().height * 6.4 * 72) / 1.05
         ends = {}
