@@ -619,3 +619,264 @@ L2 was not checked.
 The revision says the first registration "was pushed at 02:26:40". That is
 the time of its commit, 262f47d; the push reached GitHub at 02:26:42. Both are
 before the set-aside run started at 02:27:17.
+
+## Phase A: MTP speculative decoding by draft depth
+
+Registered 2026-12-05, after L3 and before any Phase A data except the smoke
+test of 2026-12-05 00:26. That test ran one server without speculation and
+one with MTP at draft depth 1, each answering a code prompt with thinking off,
+`top_k` 1, 256 tokens, an 8,192 context and the table mapped and prefetched at
+load. Without speculation the first request ran at 99.21 tok/s and the second
+at 129.32; with MTP the first ran at 122.26, acceptance 119 of 135. It does
+not measure the MTP effect: the baseline's second request was 30 % faster than
+its first, more than the gap between the two first requests.
+
+**Question.** How much speculative decoding with the MTP head embedded in the
+Qwen4 GGUF changes decode throughput on this RTX 3090, at draft depths 1 to 4,
+and which depth later phases should use.
+
+**How this design was reached.** A first draft was reviewed twice and the
+server at a274a3948 was read for what the arms would do. What changed:
+
+- The blocks were the unit. At temperature 0 an arm's text for a prompt is
+  fixed, so repeating blocks repeats the same text; on synthetic data with no
+  true effect the first analysis called one depth faster and three slower.
+  The prompts are now a unit too, and both enter the interval (below).
+- Requests carried `logprobs`, with which the server copies and partially
+  sorts the whole vocabulary's logits for every generated token
+  (`tools/server/server-common.cpp:1832`), inside the timed decode. They are
+  off; the identity of outputs is checked on the text.
+- The server opens four slots unless told (`-np`), keeps a prompt cache, gives
+  the draft context an f16 cache whatever the target's is, and with `-v`
+  formats more log lines per token for a speculative arm than for a plain one.
+  All are now set for every arm, and the log level is 4, the lowest that still
+  prints the lines the runner reads for its identity check and the drafting
+  counters (`common/common.cpp:424`, `common/speculative.cpp:3749`).
+- Thinking left to the chat template runs at effort "high". The estimand now
+  says so.
+- The fastest depth was the highest mean, with no control for four depths and
+  no rule for a tie. Both are now fixed in advance.
+- A crash counted against its depth even when the host caused it (L3 had two
+  Xid 109 aborts in 82 invocations). A crash with an Xid 109 against its server
+  is now a host fault, and every crashed or collapsed arm-run is run once more.
+- The noise floor compared prompts and could hardly fail, since the two
+  baselines' timing offsets are shared by all their prompts. It now compares
+  blocks.
+- There were no predictions, and the pilot would have shown a depth's rate
+  before they existed.
+
+**Server.** `llama-server` at a274a3948, one per arm-run, started by
+`bench/retest_runner.py` and pinned to vCPUs 0-7 with `-t 8 -tb 8 --parallel 1`:
+`-ngl 999 -c 16384 --jinja -fa on -ctk q8_0 -ctv q8_0 --no-webui -lv 4 --fit
+off -ot per_layer_token_embd=CPU --load-mode none --lazy-mode off -cram 0
+--no-cache-prompt -ctkd f16 -ctvd f16 --spec-draft-p-min 0
+--spec-draft-sampling greedy`. The MTP arms add `--spec-draft-n-max N
+--spec-draft-n-min 1 --spec-type draft-mtp` for N = 1 to 4. The arms' argv
+differ only there. Inside the server the MTP arms also create a draft context
+and set the target's recurrent-state rollback to N with `rs_replay` on
+(`common/common.h:418-428`, `src/llama-context.cpp:186-197`); that is part of
+what is measured. No variable that llama.cpp, ggml or CUDA reads reaches the
+server from the operator's shell (the driver unsets `LLAMA_*`, `GGML_*`,
+`CUDA_*`, `BENCH_*` and `MODEL_*` before setting its own). Upstream issue
+#33673 reports an illegal memory access with MTP at depth 2 or more on this
+model; it was first seen with two slots and has since been reproduced with
+one. A crash here at depth 2 to 4 may be that bug, and it counts against its
+depth.
+
+**Requests.** MT-Bench's first turns, the five lowest question_ids in each of
+its eight categories, 40 prompts (`BENCH_PROMPTS=mtbench40`, FastChat at
+b494d0c6), sent one at a time after one warm-up request; temperature 0, seed
+42, `max_tokens` 512, no `logprobs`, `cache_prompt` false. Thinking is left to
+the chat template, which turns it on at effort "high". The estimand is the
+decode rate over the first 512 generated tokens of each prompt, reasoning or
+answer. Speculation does not preserve output at this commit (in the smoke
+test the MTP text first differed from the baseline's at character 288), so
+each arm's rate is
+measured on its own text, and the ratio includes any effect of that text.
+
+**Schedule.** One Williams square of six arms, baseline, baseline-b (the same
+server again), and MTP depths 1 to 4: six blocks, each arm once per block,
+carryover-balanced, row order shuffled with seed 20261206. 36 arm-runs, then
+one retry of each that crashed, did not run, or whose acceptance collapsed,
+each as its own run after the square. The client runs on vCPUs 8-10, the 1 s
+GPU sampler and a 5 s host sampler (CPU and memory pressure, per-vCPU
+counters) on vCPU 11. Nothing else runs on the host, as L3 decided. The session
+that starts the run makes no tool call until it ends, and the driver refuses
+to start unless its idle compaction is off. Xorg keeps its context on the card
+and is recorded in `env.txt`. Driver `bench/run_a.sh`; report
+`analysis/a_report.py`.
+
+**What counts.** An arm-run counts when it did not crash, its server log names
+commit a274a3948 and the target file, its shared libraries match those hashed
+when the run started, its argv is the registered one, its server ran on vCPUs 0-7, it
+answered all 40 prompts with tokens and decode time, a baseline drafted
+nothing, and an MTP arm drafted with acceptance of at least 0.01. The first
+attempt that counts is used; a retry joins its block although that block's
+baselines ran earlier and its predecessor differs. A crash whose server the
+kernel log names in an Xid 109 line (CTX SWITCH TIMEOUT, the code L3 saw, also
+under other programs) is a host fault. Any other crash, including one with
+Xid 13, 31 or 43, and a collapsed acceptance, is a failure of its depth. If an
+MTP arm-run crashed and the kernel log could not be read, no verdict is
+computed. A prompt is left out of every comparison if any counted
+request for it generated fewer than 512 tokens or stopped for a reason other
+than length. An arm with fewer than four counted blocks of six is not judged.
+
+**Analysis.** Rate: `predicted_n / predicted_ms`, the server's decode
+(prompt processing excluded; it counts the first token without its time, about
+0.2 % above the server's own rate, the same for every arm). For arm a, prompt
+p and block b, d(a, p, b) is the log rate minus the mean log rate of the
+block's counted baselines for p. L(a, p) is its mean over blocks, D(a, b) its
+mean over prompts. The estimate is the mean of L over prompts; its standard
+error is the square root of var(L)/P + var(D)/B, with Welch-Satterthwaite
+degrees of freedom. The first term carries the variation in text, the second
+the timing offset each arm-run shares across its prompts; the per-request
+residual enters both, so the error is conservative. The interval treats the 40
+prompts as a sample of prompts like them.
+
+- Noise floor: D(baseline-b, b) against baseline over the blocks, 90 %
+  interval within +/-1 %. It shows that two identical servers agree within a
+  block; it cannot detect a difference specific to the MTP arms. Text identity
+  of the two baselines is described.
+- Each depth against no speculation: a 98.75 % interval (Bonferroni over four
+  depths); faster or slower when it excludes 1.
+- Depth to use: among the judged depths with at most one failure, the one with
+  the highest mean is the reference; a depth is near it unless the ratio of
+  its rate to the reference's, computed the same way, has a one-sided 95 %
+  upper bound below 0.98 (Bonferroni over the others), that is, unless it is
+  shown more than 2 % slower. The chosen depth is the smallest near one.
+  Smaller is preferred because it keeps less recurrent and draft state.
+- Described; no decision rests on them: acceptance per depth and the step
+  cost it implies,
+  (1 + N x acceptance) / ratio; each depth's text against baseline (first
+  differing character) and against itself across blocks; requests whose text
+  repeats a 200-character span; the ratio without the prompts that reached
+  their answer within 512 tokens; per category (five prompts each); per block;
+  prompt-processing time and request wall time against no speculation; the
+  spread of no-speculation rates across prompts; GPU temperature and clocks,
+  steal, CPU and memory pressure per arm-run; every kernel Xid line, whatever
+  its code.
+
+No verdict is computed from a run that the driver did not finish
+(`RUN_COMPLETE`), a pilot, a manifest (of the square or of a retry) that
+differs from this text, one with more than four prompts left out, one with
+fewer than four blocks holding both baselines, one where the noise floor
+fails, or one where an MTP arm-run crashed and the kernel log could not be
+read.
+
+**Predictions.** `analysis/a_predictions.py` derives the ranges from
+(1 + N x a(N)) / c(N): acceptance a(N) of 0.89, 0.68, 0.50 and 0.38 +/-0.05
+(Unsloth's greedy figures for this model at depths 1 to 3, the fourth
+extrapolated), and a step cost c(N) = k0 + k1 x N with k0 from 1.25 to 1.45
+and k1 from 0.30 to 0.45, from about the 1.27 + 0.30 N that published RTX 4090
+rates for this model at an older llama.cpp imply to higher. Sources are in the
+script. The
+ranges were written after the smoke test, whose first requests gave 1.232 at
+depth 1; that number is not an input.
+
+1. The noise floor holds.
+2. Ratios to no speculation: depth 1 between 0.97 and 1.25, depth 2 between
+   0.96 and 1.33, depth 3 between 0.84 and 1.23, depth 4 between 0.71 and 1.11.
+3. Depth 1 or depth 2 is faster than no speculation.
+4. Depth 4 is slower than depth 2: the 95 % interval of their ratio lies below
+   1.
+5. The chosen depth is 1 or 2. It fails if another depth is chosen or none is
+   eligible.
+6. Acceptance, accepted over drafted pooled over the kept prompts per depth, is
+   above 0.80 at depth 1 and below 0.50 at depth 4, and falls at each step.
+   With longest-prefix acceptance the fall is close to certain; the two bounds
+   carry the prediction.
+7. The implied step cost is between 1.55 and 1.90 at depth 1, and its
+   least-squares slope over depths 1 to 4 is between 0.30 and 0.45: the range
+   of c(N) above.
+
+Predictions 2 and 4 are scored only for judged depths, 6 and 7 only when all
+four depths are judged.
+
+**Decision.** Later phases that measure speculative decoding use the chosen
+depth if its lower bound against no speculation (98.75 %) is above 1.01;
+otherwise the smallest near depth whose bound is; otherwise no speculation,
+and the README says MTP did not speed up decode on this host under these
+conditions. A depth not judged, or failed twice, is not used. If no verdicts
+are computed, for any reason above, later phases run without speculation
+until a registered rerun gives them. The choice is provisional until A2.
+Phases run after A2 use the depth both decisions name (no speculation if both
+name none), provided A and A2 ran the same build. If A and A2 differ, they use the
+smallest depth that both show more than 1 % faster (lower bound above 1.01)
+without two failures in either, otherwise no speculation; results from phases
+run before A2 that used A's depth say so. If A2 gives no verdicts, A's choice
+stands and is labelled unconfirmed. `analysis/a_report.py` given A2's and A's
+directories prints this decision.
+
+**Pilot.** After this text is pushed and before the run: one server without
+speculation and one at depth 4, all 40 prompts once, then one without
+speculation with `logprobs` on (`A_PILOT=1`). It checks that the identity
+lines print at level 4, that depth 4 (the most memory) loads, how long an
+arm-run takes, how many prompts reach their answer within 512 tokens, and what
+`logprobs` cost. It may change only the log level, the identity check,
+timeouts, and memory flags depth 4 needs to load, applied to every arm, each
+by a dated addendum here; not the depths, prompts, gates, predictions or decision. A crash at
+depth 4 in the pilot changes nothing. Its rates are disclosed with the results.
+
+**A2.** The same design, build, driver, power limit and code, with seed
+20261207 (`A_SEED=20261207`), run as its own session on another day and
+reported beside Phase A, not pooled with it.
+
+### Phase A revised before its run, after the pilot, 2026-12-05
+
+The registration above was pushed at 14:23:12. The pilot ran from 14:23:32 to
+14:32:06 (`results/pilot/a_20261205_142330`): baseline and depth 4 without
+`logprobs`, then baseline with them, 40 prompts each.
+
+What it showed:
+
+- The identity lines print at `-lv 4`, depth 4 loads (20,299 MiB on the
+  card at most), a server is ready in 12 to 14 s, and a complete arm-run's
+  requests take about 2 to 2.5 minutes (124 s and 150 s).
+- The baseline without `logprobs` aborted at its 27th prompt with a CUDA
+  "unspecified launch failure"; the kernel logged Xid 109 against its server at
+  14:25:42. Its 26 answered requests are kept.
+- `logprobs` cost 9.6 % of the decode rate: over the 26 prompts both baseline
+  runs answered, the rate with them was 0.9043 of the rate without (0.8968 to
+  0.9158 per prompt), with identical text.
+- Many responses end before 512 tokens: 10 of 26, 15 of 40 and 14 of 40
+  requests stopped, and 20, 25 and 25 reached their answer within 512 tokens.
+  Under the gate above, a prompt with any such request is left out, and more
+  than four left out means no verdicts. As registered, the run would give
+  none.
+
+What was seen of rates: while reading why the pilot's first run failed, the
+last 30 lines of `sq1.console`, which hold depth 4's requests from the 17th
+prompt on and its aggregate, 135.6 tok/s. They show depth 4 accepting more and
+running faster on the requests that stopped early (math, extraction) than on
+those that ran to 512 tokens; over all 40, by a later count of depth 4's own
+file, geometric means of 159.2 against 136.5 tok/s and acceptance 0.393
+against 0.299 (15 and 25 requests). The baseline's console lines
+and any depth-4 ratio to it were not read; the `logprobs` ratio above was
+computed from the two baselines only. The session made no tool call from
+14:23:35 until the pilot ended at 14:32:06; this revision was written after.
+
+What changes, beyond what the pilot clause allowed, and why: the gate. A
+request now counts if it ended by length or by stop and generated at least 32
+tokens (fewer would give a rate from a handful of steps; the pilot's shortest
+response was 83); a prompt is left out only if a counted request did not.
+The alternative, keeping the first-512-token estimand and analysing only the
+prompts that reach 512 tokens in every request, was rejected as the primary
+analysis: that set is chosen by the response length, which speculation itself
+changes, and in the pilot it would be about 25 prompts. It is kept as a
+sensitivity analysis, with the same interval as the primary one. Since the
+change admits the prompts on which depth 4 drafted best, a reader should
+compare the two. Each arm's
+rate is over the response it generated, up to 512 tokens. Since speculation
+changes the text, an arm's response to a prompt may be longer or shorter than
+the baseline's; the report describes, per depth, the ratio of generated
+lengths to the baseline's and the number of prompts where they differ by more
+than 5 %, and repeats the estimate over only the prompts where every request
+reached 512 tokens. The estimand is now the decode rate over each response up
+to 512 tokens, reasoning and answer. With responses of different lengths, the
+rate `predicted_n / predicted_ms` is 1/(n - 1) above the server's own rate, not
+a constant 0.2 %: in the pilot 0.008 % on average and at most 0.29 % on one
+prompt. The sensitivity analysis without the prompts that reached their answer
+now sits inside the 512-only one. Prediction 6's acceptance is pooled over the
+kept prompts, which now include the stopped ones; in the pilot that moved
+depth 4 from 0.299 to 0.319. Nothing else changes: the depths, prompts,
+analysis, predictions and decision stand as registered.
