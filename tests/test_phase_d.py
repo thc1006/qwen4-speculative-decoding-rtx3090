@@ -1911,6 +1911,28 @@ class TheStartCheckIsExact(unittest.TestCase):
 
 
 # ------------------------------------------------------------ the driver, stubbed --
+def run_bounded(argv, env, limit):
+    """Run the driver in a session of its own and kill that session when it
+    ends or times out, so a stub left hanging by a defect does not outlive the test.
+    Returns the CompletedProcess, or None when the limit was reached."""
+    import signal as sg
+    p_ = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          start_new_session=True)
+    try:
+        out, err = p_.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:
+        out = None
+    try:
+        # SIGKILL: the driver's children may ignore TERM
+        os.killpg(p_.pid, sg.SIGKILL)
+    except ProcessLookupError:
+        pass
+    if out is None:
+        p_.communicate()
+        return None
+    return subprocess.CompletedProcess(argv, p_.returncode, out, err)
+
+
 STUB = {
     "python3": '''#!/bin/bash
 case "$1" in
@@ -2028,10 +2050,8 @@ class TheDriverUnderStubs(unittest.TestCase):
             (t / "state" / f"retries_{k}").write_text(v)
         e = {"HOME": str(t / "home"), "PATH": f"{t / 'bin'}:/usr/bin:/bin", "FAKE_STATE": str(t / "state"),
              "D_RUN": "d1", **env}
-        try:
-            p = subprocess.run(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e, capture_output=True,
-                               text=True, timeout=self.limit)
-        except subprocess.TimeoutExpired:
+        p = run_bounded(["bash", str(t / "repo" / "bench" / "run_d.sh")], e, self.limit)
+        if p is None:
             self.fail(f"the driver did not finish within {self.limit} s")
         runs = sorted((t / "repo" / "results").glob("d1_*")) + sorted((t / "repo" / "results").glob("pilot/*"))
         out = runs[0] if runs else None
@@ -2718,10 +2738,8 @@ class TheDriverStopsAndLeavesItsReason(unittest.TestCase):
     def drive(self, t, limit=120, **env):
         e = {"HOME": str(t / "home"), "PATH": f"{t / 'bin'}:/usr/bin:/bin", "D_RUN": "d1", **env}
         t0 = __import__("time").monotonic()
-        try:
-            p_ = subprocess.run(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e,
-                                capture_output=True, text=True, timeout=limit)
-        except subprocess.TimeoutExpired:
+        p_ = run_bounded(["bash", str(t / "repo" / "bench" / "run_d.sh")], e, limit)
+        if p_ is None:
             self.fail(f"the driver did not finish within {limit} s")
         runs = sorted((t / "repo" / "results").glob("d1_*")) if (t / "repo" / "results").exists() else []
         return p_, (runs[0] if runs else None), __import__("time").monotonic() - t0
