@@ -719,7 +719,7 @@ class TheLoadPilotKeepsNoRate(unittest.TestCase):
                     yield from keys(v, path)
         bad = [p_ for p_, k in keys(rec) if timed.search(k)]
         self.assertEqual(bad, [])
-        self.assertEqual(rec["load_pilot"], {"peak_mib": 21000, "samples": 40, "arm_run_min": 0})
+        self.assertEqual(rec["load_pilot"], {"peak_mib": 21000, "arm_run_min": 0})
         self.assertTrue(rec["server_log_facts"]["spec_started"])
         log = (out / rec["server_log"]).read_text()
         self.assertNotIn("dur(b,g,a)", log)

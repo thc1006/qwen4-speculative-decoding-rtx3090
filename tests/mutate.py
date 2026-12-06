@@ -30,6 +30,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # (description, file, correct text, defect, test that must fail)
 MUTATIONS = [
+    ("the load pilot keeps the count of half-second memory samples, a clock",
+     'bench/retest_runner.py',
+     '    out["load_pilot"] = {"peak_mib": lp.get("peak_mib"),\n',
+     '    out["load_pilot"] = {"peak_mib": lp.get("peak_mib"), "samples": lp.get("samples"),\n',
+     'tests.test_phase_d.TheLoadPilotKeepsNoRate'),
     ("the pinned run no longer turns the fitter off",
      "bench/retest_runner.py",
      '    COMMON_ARGS = COMMON_ARGS + ["--fit", "off"]',

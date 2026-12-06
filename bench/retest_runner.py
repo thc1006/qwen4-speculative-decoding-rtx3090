@@ -1951,7 +1951,8 @@ def load_pilot_record(res: dict) -> dict:
     if isinstance(res.get("teardown"), dict):
         out["teardown"] = {k: res["teardown"][k] for k in LOAD_PILOT_TEARDOWN if k in res["teardown"]}
     lp = res.get("load_pilot") or {}
-    out["load_pilot"] = {"peak_mib": lp.get("peak_mib"), "samples": lp.get("samples"),
+    # not the sampler's count of half-second samples: it times the arm-run
+    out["load_pilot"] = {"peak_mib": lp.get("peak_mib"),
                          "arm_run_min": round(lp["arm_run_s"] / 60) if lp.get("arm_run_s") is not None else None}
     return out
 
