@@ -1171,6 +1171,41 @@ arms decoded at a 2 to 4 % lower clock than its baseline.
   blocks for every prompt; baseline gave a different text in one block each
   for mt113_math (from character 434) and mt132_extraction (from 284).
 
+### Phase A2 results, 2026-12-06
+
+Run `results/a2_20261206_172812`, 17:28:12 to 19:06:28, under Phase A's
+registration as revised after its pilot, seed 20261207, from harness commit
+142a413. Its manifest and Phase A's record the same llama-server binary and
+libraries, target file, prompt set and runner (sha256 dddc9c93...), and the
+clock offsets were checked by `bench/gpu_state.sh --expect`. Report:
+`analysis/a_report_a2_20261206_172812.md`; its first note, that the runner is
+not byte-identical to the one in this tree, refers to the Phase D harness
+(f39f27c to 3da5829), which changed the runner on a branch that harness commit
+142a413 does not contain; A2 ran Phase A's runner (sha256 dddc9c93..., as
+committed in 671d157).
+
+33 of 36 cells counted. 11 of the 44 arm-runs crashed, two of them baselines,
+each with an Xid 109 against its server, a host fault under the registration
+(`analysis/crash_summary_20261207.md`). Depth 2 rests on five blocks and depth
+4 on four; the others on six.
+
+| depth | decode-rate ratio to no speculation, Phase A | A2 | A2's 98.75 % interval |
+|---|---|---|---|
+| 1 | 1.3058 | 1.3050 | 1.2774 to 1.3332 |
+| 2 | 1.3536 | 1.3535 | 1.2992 to 1.4100 |
+| 3 | 1.2520 | 1.2512 | 1.1908 to 1.3147 |
+| 4 | 1.1366 | 1.1357 | 1.0762 to 1.1985 |
+
+Every depth's ratio is within 0.001 of Phase A's, and acceptance is Phase A's
+to three decimals (0.798, 0.581, 0.427, 0.319). The predictions come out as in
+Phase A: 1, 3, 4 and 5 hold, 2, 6 and 7 fail. The registered rule names depth
+1 again, by as narrow a margin: its one-sided upper bound against depth 2 is
+0.9836 (Phase A 0.9830), against the 0.98 threshold. A and A2 ran the same
+build, so later phases use depth 1, no longer provisionally. Two sessions are
+too few to estimate the spread between sessions. Two shell loops calling
+`pgrep` ran on the host during A2, which the registration did not allow; see
+the erratum after Phase D's results.
+
 ## Phase B: decode and prompt processing by context depth and K/V cache type
 
 Registered 2026-12-05, after Phase A and before any Phase B data. A review of
@@ -1773,3 +1808,137 @@ are used for MTP only. The pilot could not in fact remove an arm; an arm whose
 server cannot start is kept and comes under the crash rule. The driver's
 stops are stated. Several quotations of upstream reports, qwen3.6 and qwen3.8
 were corrected.
+
+### Phase D results, 2026-12-07
+
+Runs `results/d1_20261206_191559`, `results/d2_20261206_230950` and
+`results/d3_20261207_020901`, on main at c60056d, one after another from
+2026-12-06 19:15 to 2026-12-07 04:18, after the load pilot
+(`results/pilot/dload_20261206_190629`). Reports:
+`analysis/d_report_d1_20261206_191559.md`,
+`analysis/d_report_d2_20261206_230950.md` and
+`analysis/d_report_d3_20261207_020901.md`, generated after 3da5829, which is
+why each notes that the runner that ran differs from the one in this tree;
+that change touched only the load pilot's records. Each run wrote
+`RUN_COMPLETE` and gives verdicts; none was stopped. The chain that ran them
+(`results/overnight_chain_20261206.log`) first started all three straight
+after the load pilot, and each exited with status 2 before writing anything;
+the chain's console, since overwritten, showed the preflight check refusing
+them because the one-minute load average was 1.02, above its limit of 1.0. A
+second chain waited for the load to fall below 0.5 before each run: D1 started
+a minute later at 0.41, D2 and D3 a minute after the run before, at 0.37 and
+0.35.
+
+The load pilot started all thirteen configurations; none crashed, every
+speculative type started, every level had its slots of 16384 tokens, and the
+largest peak in its records (`peak_mib`) was 22,809 MiB, MTP depth 2 at eight
+in flight. The registration let the pilot keep nothing from which a decode
+rate could be derived, but its records kept the number of half-second memory
+samples taken during each arm-run, which times the arm-run (load, warm-up and
+two requests) to about half a second. It was not used; it is still in the
+committed records, and the harness no longer writes it (3da5829).
+
+D1 counted 60 of 64 cells, D2 59 and D3 59.
+
+The table of conditions, filled in:
+
+| condition | qwen3.6: shown slower there? | here | same direction as qwen3.6 |
+|---|---|---|---|
+| `ngram-cache` | yes | slower: 0.7316 (0.7035 to 0.7609) | yes |
+| `ngram-mod`, lookup 24, drafts 48 to 64 | yes | slower: 0.9953 (0.9914 to 0.9992) | yes |
+| `ngram-map-k4v`, drafts of 8 | no | within +/-2 %: 0.9993 (90 %: 0.9931 to 1.0055) | - |
+| external draft model | yes | slower: 0.5119 (0.4583 to 0.5718) | yes |
+| MTP depth 8, thinking on | yes, once | slower: 0.8394 (0.7924 to 0.8892) | yes |
+| MTP depth 4, thinking off | not after matching length | faster: 1.1401 (1.0624 to 1.2234) free stop, 1.1220 (1.0522 to 1.1965) with `ignore_eos` | - |
+| MTP depth 2 with requests in flight | at 8 only, in two of three repeats | faster at one, 1.3043 (1.3013 to 1.3073), and at four, 1.1388 (1.1328 to 1.1448); at eight, crashing, cause not separable from the host | - |
+
+Ratios are to no speculation in the same blocks: of decode rate in D1 and D2,
+of the rate while the server is full in D3. Intervals are 99.17 % in D1 and D2
+and 99.375 % in D3 unless marked; qwen3.6's figures and their sources are in
+the table under **Question**.
+
+On Qwen4, with this build on this host, every condition under which qwen3.6
+showed speculation slower and that could be judged here is slower here too:
+`ngram-cache`, `ngram-mod`, the external draft model (registered as a weak
+analogue, Qwen3.5-0.8B for Qwen4) and MTP at depth 8. The other rows are
+reported without a comparison, as registered: `ngram-map-k4v` was within 2 %
+of no speculation, MTP at depth 4 was faster with thinking off, and MTP at
+depth 2 was faster with one and with four requests in flight. At eight in
+flight both MTP arms crashed in three blocks each, which the registered rule
+reports instead of a ratio; depth 2's estimate there, from the six blocks in
+which it counted, is 1.1101.
+
+| prediction | result |
+|---|---|
+| 1. MTP depth 7 slower, point estimate 0.82 to 0.91 | holds: 0.8764 (0.8259 to 0.9301) |
+| 2. `ngram-cache` slower | holds |
+| 3. `ngram-map-k4v` within +/-2 % | holds |
+| 4. external draft model slower, 0.25 to 0.60 | holds: 0.5119 |
+| 5. with `ignore_eos`, MTP depths 1 and 2 faster | holds: 1.3040 and 1.3514 |
+| 6. with `ignore_eos`, depth 4 below depth 2 | holds: 0.8302, one-sided upper bound 0.8482 |
+| 7. at one in flight, MTP depths 1 and 2 faster | holds: 1.2730 and 1.3043 |
+| 8. depth 2's gain shrinks at eight in flight | not scored: depth 2 at eight is crashing |
+
+Described, not registered:
+
+- **D1.** Steps at depths 7 and 8 produced 2.2858 and 2.2799 tokens; the
+  positions past the fourth added almost nothing (acceptance 0.005 and less).
+  The step cost was 2.608 at depth 7 and 2.716 at depth 8, and depth 8 decoded
+  at 0.9577 of depth 7's rate (95 %: 0.9451 to 0.9705). `ngram-cache` drafted
+  93,170 tokens and had 0.123 of them accepted; `ngram-mod` drafted 1,757
+  tokens in all and `ngram-map-k4v` 1,704. The external drafter had 0.353
+  accepted, at a step cost of 3.485 plain-token times. The two baselines
+  agreed (0.9993) and gave identical text in 280 of 280 requests.
+- **D2.** No request returned reasoning text. Two prompts, mt131_extraction
+  and mt132_extraction, were left out under the registered rule (a request
+  with fewer than 32 tokens or an end other than length or stop), leaving 38.
+  Acceptance with thinking off was 0.821, 0.596 and 0.324 at depths 1, 2 and
+  4. Phase A's, with thinking on, were 0.798, 0.581 and 0.319, but that is
+  another session, 40 prompts rather than 38, and reasoning text rather than
+  answers, so the two are not compared. The free-stop ratios were 0.3 to 1.6 %
+  above the `ignore_eos` ones, and 34 to 36 % of an `ignore_eos` arm's tokens
+  came after its free-stop length.
+- **D3.** At one in flight the measure covers the whole arm-run, prompt
+  processing included, so depth 2's 1.3043 there is not Phase A's 1.3536.
+  Depth 2's ratio at four in flight was 0.8731 times its ratio at one (0.8681
+  to 0.8782). Acceptance hardly moved with the level: 0.581, 0.579 and 0.578
+  for depth 2 at one, four and eight. At eight in flight 10 to 16 % of a
+  window's tokens came from requests still running at its end, counted as if
+  spread evenly, and peak memory reached 22,857 MiB.
+- **Crashes.** Every arm-run that crashed did so with an Xid 109 against its
+  own server: 18 of 78 arm-runs in D1, 21 of 80 in D2 and 19 of 78 in D3,
+  baselines among them (7, 5 and 7); Phase A had 9 of 42 and A2 11 of 44
+  (`analysis/crash_summary_20261207.md`). In A2, D1 and D2 most came at
+  mt105_reasoning, mt132_extraction, mt134_extraction and mt124_coding; in D3
+  they were spread over 13 prompts, coding prompts most often. Both MTP arms
+  at eight in flight crashed in three blocks each; the baseline at eight had
+  none, and the baseline at one in flight crashed in four. The prompts run in
+  one fixed order, so a prompt and its position in the arm-run are not
+  separated. Nothing here says whether the offsets, the build, the prompts or
+  the position cause them.
+
+Two shell loops ran on the host during these runs; see the erratum below. The
+card ran with the clock offsets throughout, as in every phase, and all of this
+is one build.
+
+### Erratum: two shell loops ran on the host during measurements, 2026-12-07
+
+Every phase's registration says that nothing runs on the host during a
+measurement beyond what the phase puts there. Two shell loops did:
+
+- One from another project, `while pgrep -f "rsync --server" ...; do sleep 10;
+  done`, started 2026-11-26 00:34 with init as its parent. Its pattern
+  matched its own command line, so it never ended. It ran through every phase
+  of this repository, L1 to D3, and was stopped on 2026-12-07 at about 04:46.
+- One left by a review agent of this work, `until [ -s ... ] && ! pgrep -f
+  ...; do sleep 5; done`, started 2026-12-06 at about 03:05, which matched
+  itself the same way. It ran through A2, Phase D's load pilot and D1 to D3,
+  and was stopped at 04:29.
+
+Both show in every `ps_start.txt` and `ps_end.txt` that the Phase D driver
+wrote, which were not read until a review after D3; L1 to L3, A, A2 and B kept
+no process snapshot, and their overlap follows from the start times. Each loop
+woke every 5 or 10 s to run `pgrep` and `sleep`. No phase ran without the
+first loop, so these data cannot show what it changed. An idle interactive
+session of another project was also open during Phase D. Both stops are
+recorded in `HOST_CHANGES.log`.

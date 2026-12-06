@@ -20,8 +20,8 @@ on the card. The second, 11.5 GB, is the per-layer n-gram table
 input-layer tensor, and gathers its rows on the CPU. The runs pass `-ot
 per_layer_token_embd=CPU`, which restates that.
 
-**Status, 2026-12-05:** phases L1 to L3, A and B have run. Their results and
-limits are below. Phase A's replication on another day, A2, has not.
+**Status, 2026-12-07:** phases L1 to L3, A, its replication A2, B and D have
+run. Their results and limits are below.
 
 ## Results so far
 
@@ -29,9 +29,10 @@ limits are below. Phase A's replication on another day, A2, has not.
 |---|---|---|
 | [L1](#l1-baseline-no-speculation) | How fast is plain decoding, and what moves it? | tg128 averaged 109.67 tok/s over six identical invocations with the table prefetched at load (`--lazy-mode off`, not llama.cpp's default); the fastest was 8.2 % above the slowest in tg128 and 66.0 % in pp512. CPU threads moved pp512 (648 tok/s at one, 1,914 at eight), not tg128. |
 | [L2](#l2-where-the-n-gram-table-is-read-from) | Does it matter how the 11.5 GB n-gram table is read? | Copied into process memory: means of tg128 134.13 tok/s and pp512 4,774.75, with tg128 within 0.4 % across six runs. Through the file mapping: prefetched at load, means of 113.49 and 1,733.60, with pp512 varying by 29.7 % from run to run; rows read on demand, llama.cpp's default here, 118.19 and 2,025.73, varying by 26.5 %. |
-| [L3](#l3-can-other-work-share-the-host) | Can other work run on vCPUs 8-10 while the benchmark runs on 0-7? | tg128 stayed within 1 % under every load there. pp512 stayed within 2 % under CPU load, but was not shown to under memory-bandwidth load or a loop of this repository's tests. Later phases run no other work during measurements and keep the 1 s GPU sampler. |
-| [A](#a-mtp-speculative-decoding-by-draft-depth) | Does MTP speculative decoding speed decoding up, and at which draft depth? | On MT-Bench's first turns, decode ran 1.31 times as fast as without speculation at depth 1, 1.35 at depth 2, 1.25 at depth 3 and 1.14 at depth 4. Later phases use depth 1, the smallest not shown more than 2 % slower than the fastest, by a narrow margin and until a replication on another day. |
+| [L3](#l3-can-other-work-share-the-host) | Can other work run on vCPUs 8-10 while the benchmark runs on 0-7? | tg128 stayed within 1 % under every load there. pp512 stayed within 2 % under CPU load, but was not shown to under memory-bandwidth load or a loop of this repository's tests. Later phases run no other work during measurements and keep the 1 s GPU sampler; two stray shell loops did run, one from another project through every phase and one from a review agent of this work during A2 and Phase D ([erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-two-shell-loops-ran-on-the-host-during-measurements-2026-12-07)). |
+| [A](#a-mtp-speculative-decoding-by-draft-depth) | Does MTP speculative decoding speed decoding up, and at which draft depth? | On MT-Bench's first turns, decode ran 1.31 times as fast as without speculation at depth 1, 1.35 at depth 2, 1.25 at depth 3 and 1.14 at depth 4. Later phases use depth 1, the smallest not shown more than 2 % slower than the fastest, by a narrow margin; A2, run a day later with the same build, gave ratios within 0.001 of these and the same choice by as narrow a margin. |
 | [B](#b-decode-by-context-depth-and-kv-cache-type) | How much does decode slow with context in the cache, and with which K/V cache type? | At 131,072 tokens of context, decode kept 0.483 of its rate at depth 0 with a q8_0 cache and 0.803 with f16; there f16 decoded 1.68 times as fast as q8_0, a gap that includes q8_0 decoding about 5 % below its depth-0 clock under the power cap, with this build, which an open llama.cpp pull request changes for q8_0. Later phases without speculation use f16 when their requests reach 16,384 tokens. |
+| [D](#d-qwen36s-speculation-conditions-run-on-qwen4) | Does speculation lose on Qwen4 where it lost on Qwen3.6? | Where qwen3.6 found it slower and the result could be judged here, it is slower here too: `ngram-cache` at 0.73 of no speculation's decode rate, `ngram-mod` at 0.995, Qwen3.5-0.8B as an external draft model at 0.51, MTP at depth 8 at 0.84. With thinking off, MTP at depth 4 was faster (1.14). Counting prompt processing, depth 2 was 1.30 times as fast with one request in flight and 1.14 with four; at eight, crashes leave it unjudged. |
 
 ## Phases
 
@@ -196,8 +197,8 @@ which includes prompt processing, fell to 0.781 and 0.753 of no speculation's.
 Speculation changed the text, so each arm's rate is over its own response: at
 each depth at most one request in ten matched the baseline's, and lengths
 differed. The rule registered before the run picks depth 1, the smallest depth
-not shown more than 2 % slower than the fastest, for later phases,
-provisionally until A2; the margin is narrow, and leaving out either of two
+not shown more than 2 % slower than the fastest, for later phases; the
+margin is narrow, and leaving out either of two
 prompts would pick depth 2. All four ratios were above their predicted ranges
 while acceptance was below its assumed values. The card ran with clock offsets
 of about 4 % on both clocks in every phase, which the results did not say at
@@ -205,7 +206,10 @@ first; the
 [erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)
 sets out what that can change. The host aborted nine arm-runs with GPU
 context-switch timeouts (Xid 109); they were run again or left out as
-registered. This is one session; the replication, A2, has not run.
+registered. A2, the same design run a day later with the same build and
+runner, gave ratios within 0.001 of these and named depth 1 again, by as
+narrow a margin
+([A2's results](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-a2-results-2026-12-06)).
 [Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-a-results-2026-12-05),
 [the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/a_report_a_20261205_144004.md).
 
@@ -271,6 +275,39 @@ whether the build or the clock offsets cause the faults.
 | 131,072 | pp512 | 0.6585 | 0.6537 to 0.6633 | 0.6738 | 0.6629 to 0.6848 |
 
 </details>
+
+<a id="phase-d-results"></a>
+
+### D: qwen3.6's speculation conditions, run on Qwen4
+
+Phase D ran on Qwen4 the conditions under which the qwen3.6 repository had
+measured speculation on Qwen3.6-35B-A3B, on Phase A's prompts and server, each
+against no speculation run alongside it. Only the direction is set beside
+qwen3.6's: the host, build, quantisation, prompts, token cap and measure all
+differ. Where qwen3.6 showed speculation slower and the result could be judged
+here, it is slower here too: `ngram-cache` decoded at 0.732 of no
+speculation's rate, `ngram-mod` at 0.995, Qwen3.5-0.8B as an external draft
+model (there is no small Qwen4, so this is a weak analogue of qwen3.6's) at
+0.512, and MTP at depth 8 at 0.839. MTP at depth 7, at 0.876, fell inside the
+0.82 to 0.91 predicted from Phase A's step cost. The other conditions are
+reported without a comparison, as registered. `ngram-map-k4v` was within 2 %
+of no speculation. With thinking off, MTP ran 1.31 times as fast at depth 1
+and 1.14 at depth 4 when responses stopped freely, and 1.30 and 1.12 when they
+ran to 512 tokens. Measured as the server's total rate while it was kept full,
+prompt processing included, depth 2 ran 1.30 times as fast as no speculation
+with one request in flight and 1.14 with four. At eight both MTP arms crashed
+in three blocks, each time with a GPU context-switch timeout (Xid 109), so the
+registered rule reports them as crashing and gives no ratio. In Phase A, A2
+and each Phase D run 21 to 26 % of arm-runs ended with that timeout, in all
+but D3 most at the same four prompts; the cause is not known. Two shell loops
+ran on the host: one from another project through every phase, and one from a
+review agent of this work during A2 and Phase D
+([erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-two-shell-loops-ran-on-the-host-during-measurements-2026-12-07)).
+[Verdicts and
+caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-d-results-2026-12-07),
+[D1](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_d1_20261206_191559.md),
+[D2](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_d2_20261206_230950.md),
+[D3](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_d3_20261207_020901.md).
 
 ## How the measurements are made
 
