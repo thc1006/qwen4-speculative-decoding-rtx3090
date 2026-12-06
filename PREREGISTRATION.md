@@ -1942,3 +1942,85 @@ woke every 5 or 10 s to run `pgrep` and `sleep`. No phase ran without the
 first loop, so these data cannot show what it changed. An idle interactive
 session of another project was also open during Phase D. Both stops are
 recorded in `HOST_CHANGES.log`.
+
+## Phase E: truncating MTP drafts with p_min
+
+Registered 2026-12-07, after Phase D's results and before any Phase E data: no
+Phase E run, smoke test or pilot had taken place when this was first
+committed.
+
+**Question.** Deeper MTP drafts are worth less here. In Phase A the fourth
+draft position was accepted in 0.021 of steps, and each position adds drafting
+time, about 0.10 plain-token times per step (`analysis/a_more.py`); in D1,
+depths 7 and 8 were slower than no speculation. `--spec-draft-p-min P` stops a
+draft at the first position whose top candidate falls below P. This phase asks
+whether truncating drafts that way makes a given depth faster, and whether any
+truncated setting is faster than depth 1 without truncation, the setting later
+phases use.
+
+**What p_min does at this build.** In the MTP drafter
+(`common/speculative.cpp`, `common_speculative_impl_draft_mtp`, around line
+2340) each drafted position's top candidate is compared with p_min, and below
+it the draft stops there. The candidates come from the draft sampler, top-k 10
+followed by the dist sampler, which computes probabilities
+(`common/sampling.cpp`, around line 410): the probability compared is the top
+candidate's share among the draft head's ten most likely tokens, so it is at
+least its probability over the whole vocabulary. A draft cut below n_min, 1
+here, is dropped (around line 2405), and that step decodes without
+speculation. With p_min 0, as in every phase so far, nothing is cut.
+
+**Arms.** Ten arms, one Williams square of ten blocks, seed 20261213: no
+speculation twice (baseline and baseline-b), and MTP at depths 1, 2, 4 and 8,
+each with p_min 0 and with p_min 0.75 (`--spec-draft-p-min 0.75`; the other
+arms keep Phase A's `--spec-draft-p-min 0`). 0.75 is the value at which the
+qwen3.6 repository measured its external drafter's acceptance rise from 29.7
+to 80.2 % (its ERRATA A8). Everything else is Phase D's, as run in D1:
+thinking at the template's default, 512 tokens, MT-Bench's 40 first turns, one
+request at a time. Driver `bench/run_d.sh` with `D_RUN=e1`; report
+`analysis/d_report.py`.
+
+**Rules.** Phase D's "How every run works", "Analysis" and crash rule apply
+unchanged, with this phase's arms.
+
+**Load pilot and positive control.** Before the run, the load pilot starts all
+eight MTP arms and sends each two requests, as in Phase D, and records per
+request the drafted and generated tokens, which are counts and carry no time.
+Phase E runs only if every truncated arm drafted at least one token and fewer
+drafted tokens per generated token than the same depth without truncation. If
+not, truncation is not doing what this text says, the phase does not run, and
+that is reported.
+
+**Analysis.** Two families, each as Phase D's analysis:
+
+- Truncation at each depth: the truncated arm against the untruncated arm at
+  the same depth, four comparisons, 98.75 % intervals; faster, slower or not
+  shown either way.
+- Against the setting in use: each of the other seven MTP arms against depth 1
+  without truncation, 99.29 % intervals. An arm is shown faster than it when
+  the lower bound is above 1.01.
+
+Every arm against no speculation, drafted tokens per verification step,
+acceptance and step cost are described.
+
+**Decision.** If one or more arms are shown faster than depth 1 without
+truncation, later phases use the one with the highest point estimate among
+them; otherwise depth 1 without truncation stays.
+
+**Predictions.** In Phase A acceptance by position was 0.78, 0.37, 0.11 and
+0.02 at depth 4: late positions are mostly drafted and rejected, so cutting
+them where the drafter is unsure should save drafting and verification without
+losing much.
+
+1. At depth 8, truncation is faster than none.
+2. At depth 4, truncation is faster than none.
+3. At depth 1, truncation is within +/-2 % of none (two one-sided tests at 5 %,
+   outside the families).
+4. At depths 4 and 8, acceptance is higher with truncation than without.
+
+No prediction is made for whether any arm is faster than depth 1 without
+truncation.
+
+**Not in this phase.** Other values of p_min, truncation with requests in
+flight or with thinking off.
+
+**Cost.** Ten arms in ten blocks, about 5 to 6 h with retries.
