@@ -94,7 +94,10 @@ class TheTruncatedArms(unittest.TestCase):
     def test_every_server_gets_the_flag_once_with_its_value(self):
         m = runner()
         for arm in MTP:
-            cmd = m.arm_server_cmd(arm)
+            try:
+                cmd = m.arm_server_cmd(arm)
+            except ValueError as e:
+                self.fail(f"{arm}: {e}")
             self.assertEqual(cmd.count("--spec-draft-p-min"), 1, arm)
             want = {"p30": "0.3", "p75": "0.75"}.get(arm.rsplit("-", 1)[1], "0")
             self.assertEqual(cmd[cmd.index("--spec-draft-p-min") + 1], want, arm)
@@ -205,11 +208,62 @@ class TheLoadPilotKeepsCounts(unittest.TestCase):
         for k in m.LOAD_PILOT_ROW:
             self.assertNotRegex(k, r"ms$|_s$|per_second|^t_|wall|time")
         self.assertEqual(set(r), set(m.LOAD_PILOT_ROW) | {"drafted_any"})
+        counts = {"log_draft_calls": 40, "log_gen_drafts": 30, "log_drafted": 55, "log_accept_calls": 30,
+                  "log_accepted": 20}
         rec = m.load_pilot_record({"arm": "a", "rows": [{"tag": "t", "predicted_n": 64, "draft_n": 30,
-                                                         "draft_n_accepted": 12, "predicted_ms": 1.0}],
+                                                         "draft_n_accepted": 12, "predicted_ms": 1.0, **counts}],
                                    "load_pilot": {"peak_mib": 1, "arm_run_s": 61.0}})
         self.assertEqual(rec["rows"][0]["draft_n"], 30)
+        self.assertEqual({k: rec["rows"][0][k] for k in counts}, counts)
         self.assertNotIn("predicted_ms", rec["rows"][0])
+
+    def test_the_counts_per_request_from_a_phase_a_log(self):
+        m = runner()
+        d = ROOT / "results" / "a_20261205_144004" / "sq1"
+        r = json.loads((d / "spec-mtpe-n2__rep1.json").read_text())
+        text = (d / r["server_log"]).read_text(errors="replace")
+        c = m.log_request_counts(text, len(r["rows"]), 1)
+        self.assertEqual(len(c), len(r["rows"]))
+        self.assertEqual([x["log_drafted"] for x in c], [x["draft_n"] for x in r["rows"]])
+        self.assertEqual([x["log_accepted"] for x in c], [x["draft_n_accepted"] for x in r["rows"]])
+        self.assertTrue(all(x["log_draft_calls"] == x["log_gen_drafts"] == x["log_accept_calls"] for x in c))
+        # lines that do not pair with the requests give nothing
+        self.assertIsNone(m.log_request_counts(text, len(r["rows"]) - 1, 1))
+        self.assertIsNone(m.log_request_counts(text, len(r["rows"]), 0))
+        # two warm-ups: the second line is the first request's start
+        self.assertEqual(m.log_request_counts(text, len(r["rows"]) - 1, 2), c[1:])
+
+    def test_the_records_rows_carry_their_logs_counts(self):
+        """The runner's main loop in a load pilot: each row gets its request's
+        counts from the log before the log is scrubbed."""
+        m = runner(BENCH_LOAD_PILOT="on")
+        out = Path(scratch())
+        rows = [{"tag": t_, "predicted_n": pn, "draft_n": dn, "draft_n_accepted": da, "finish_reason": "stop",
+                 "thinking_suppressed": False, "n_reasoning_chars": 1, "n_content_chars": 1}
+                for t_, pn, dn, da in (("a", 300, 400, 120), ("b", 200, 250, 80))]
+        log = TD.mtp_log(rows, 1, 0, 0.25)
+
+        def run_arm(arm, rep):
+            (out / "server_logs").mkdir(exist_ok=True)
+            (out / "server_logs" / f"{arm}__rep{rep}.log").write_text(log)
+            m.TEARDOWN[(arm, rep)] = {"settled": True}
+            m.LOAD_FACTS[(arm, rep)] = {"peak_mib": 1, "arm_run_s": 1.0}
+            return {"arm": arm, "repeat": rep, "server_pid": 7, "argv": ["x"], "crashed": None,
+                    "server_log": f"server_logs/{arm}__rep{rep}.log", "rows": [dict(r) for r in rows]}
+        with mock.patch.object(m, "OUT", out), mock.patch.object(m, "run_arm", run_arm), \
+                mock.patch.object(m, "REPEATS", 1), mock.patch.object(m, "ORDER_MODE", "cyclic"), \
+                mock.patch.object(m, "nvidia_smi", lambda: ""), \
+                mock.patch.dict(os.environ, {"BENCH_ARMS": "spec-mtpe-n4-p30"}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            try:
+                m.main()
+            except SystemExit:
+                pass
+        rec = json.loads((out / "spec-mtpe-n4-p30__rep0.json").read_text())
+        want = m.log_request_counts(log, 2, 1)
+        self.assertEqual([{k: r_[k] for k in want[0]} for r_ in rec["rows"]], want)
+        self.assertEqual([r_["log_draft_calls"] - r_["log_gen_drafts"] for r_ in rec["rows"]], [45, 30])
+        self.assertNotIn("dur(b,g,a)", (out / rec["server_log"]).read_text())
 
 
 # ------------------------------------------------------- the positive control --
@@ -222,10 +276,13 @@ def default_counts(arm):
         if not cut:
             out.append((gen, acc, steps, steps, n * steps))
         else:
-            drafts = steps * 4 // 5           # a fifth of the steps draft nothing
-            per = min(n, 2)                   # and the rest stop early
-            out.append((gen, acc, steps, drafts, per * drafts - (1 if n >= 4 else 0)))
+            drafts = steps * 4 // 5           # a fifth of the draft calls return no draft
+            out.append((gen, acc, steps, drafts, int(MEAN_CUT[n] * drafts)))   # and the rest stop early
     return out
+
+
+# a truncated arm's drafts average, by depth, in the synthetic pilots
+MEAN_CUT = {2: 1.5, 4: 2.5, 8: 3.0}
 
 
 def write_pilot(d: Path, *, counts=None, server_bin="/x/llama-server", target="/m/t.gguf",
@@ -279,7 +336,7 @@ for a in arms:
     rows = []
     for gen, steps in ((300, 200), (200, 120)):
         drafts = steps * 4 // 5 if cut else steps
-        dn = (min(n, 2) * drafts - (1 if n >= 4 else 0)) if cut else n * steps
+        dn = int({2: 1.5, 4: 2.5, 8: 3.0}[n] * drafts) if cut else n * steps
         rows.append({"tag": "mt8", "predicted_n": gen, "draft_n": dn, "draft_n_accepted": gen - 1 - steps,
                      "log_draft_calls": steps, "log_gen_drafts": drafts, "log_drafted": dn,
                      "log_accept_calls": drafts, "log_accepted": gen - 1 - steps})
@@ -304,7 +361,7 @@ class ThePositiveControl(unittest.TestCase):
         self.assertEqual(v["modified"], 0)
         self.assertEqual(sorted(v["counts"]), sorted(MTP))
         self.assertEqual(v["counts"]["spec-mtpe-n4-p30"],
-                         {"calls": 320, "drafts": 256, "drafted": 510, "generated": 500, "accepted": 178,
+                         {"calls": 320, "drafts": 256, "drafted": 640, "generated": 500, "accepted": 178,
                           "steps": 320})
 
     def fails(self, why, **kw):
@@ -317,13 +374,21 @@ class ThePositiveControl(unittest.TestCase):
         self.fails("spec-mtpe-n2-p75: 320 draft calls, not more than its 320 drafts",
                    counts={"spec-mtpe-n2-p75": [(300, 99, 200, 200, 300), (200, 79, 120, 120, 180)]})
 
-    def test_a_truncated_arm_at_depth_4_or_8_drafting_full_length_fails(self):
-        self.fails("spec-mtpe-n8-p30: drafts average 7.9500 tokens, not fewer than 7.9500",
-                   counts={"spec-mtpe-n8-p30": [(300, 99, 200, 160, 1272), (200, 79, 120, 80, 636)]})
-        # depth 2 is not held to it
-        v = self.run_control(write_pilot(Path(scratch()) / "eload_y", counts={
-            "spec-mtpe-n2-p30": [(300, 99, 200, 160, 320), (200, 79, 120, 80, 160)]}))
-        self.assertEqual(v["verdict"], "pass", v["reasons"])
+    def test_a_truncated_arms_drafts_average_below_the_depth_less_0_1_or_0_5_at_8(self):
+        # 250 drafts over the two requests: an average at the threshold fails, a token less passes
+        for arm, at in (("spec-mtpe-n2-p30", 1.9), ("spec-mtpe-n4-p75", 3.9), ("spec-mtpe-n8-p30", 7.5)):
+            dn = round(at * 250)
+            self.assertEqual(dn, at * 250)
+            self.fails(f"{arm}: drafts average {at:.4f} tokens, not fewer than {at:.4f}",
+                       counts={arm: [(300, 99, 200, 150, dn // 2), (200, 79, 120, 100, dn - dn // 2)]})
+            v = self.run_control(write_pilot(Path(scratch()) / "eload_y", counts={
+                arm: [(300, 99, 200, 150, (dn - 1) // 2), (200, 79, 120, 100, (dn - 1) - (dn - 1) // 2)]}))
+            self.assertEqual(v["verdict"], "pass", (arm, v["reasons"]))
+
+    def test_the_registered_cut_margins(self):
+        text = " ".join(section("Phase E").split())
+        self.assertIn("its drafts average fewer tokens than the depth less 0.1 (less 0.5 at depth 8)", text)
+        self.assertEqual({k: float(v) for k, v in control_module().CUT.items()}, {2: 0.1, 4: 0.1, 8: 0.5})
 
     def test_a_truncated_arm_drafting_under_0_05_a_step_fails(self):
         # 15 tokens over 320 steps is 0.047
@@ -344,6 +409,10 @@ class ThePositiveControl(unittest.TestCase):
                    counts={"spec-mtpe-n2": [(300, 99, 200, 200, 380), (200, 79, 120, 120, 240)]})
         self.fails("spec-mtpe-n1: drafts average 0.9375 tokens, fewer than 0.9500",
                    counts={"spec-mtpe-n1": [(300, 99, 200, 200, 180), (200, 79, 120, 120, 120)]})
+        # at the depth less 0.05 exactly it passes: 624 over 320 is 1.95
+        v = self.run_control(write_pilot(Path(scratch()) / "eload_y", counts={
+            "spec-mtpe-n2": [(300, 99, 200, 200, 390), (200, 79, 120, 120, 234)]}))
+        self.assertEqual(v["verdict"], "pass", v["reasons"])
 
     def test_a_missing_or_crashed_arm_run_fails(self):
         d = write_pilot(Path(scratch()) / "eload_x")
@@ -404,7 +473,7 @@ class ThePositiveControl(unittest.TestCase):
         rc, out = self.cli(d)
         self.assertEqual(rc, 0, out)
         self.assertIn("Phase E positive control, eload_x: pass", out)
-        self.assertIn("- spec-mtpe-n4-p30: draft calls 320, drafts 256, drafted 510, generated 500, "
+        self.assertIn("- spec-mtpe-n4-p30: draft calls 320, drafts 256, drafted 640, generated 500, "
                       "accepted 178, steps 320", out)
         self.assertEqual(json.loads((d / "e_control.json").read_text())["verdict"], "pass")
         d = write_pilot(Path(scratch()) / "eload_y", counts={"spec-mtpe-n8-p75": [(300, 99, 200, 0, 0),
@@ -450,10 +519,11 @@ class ThePositiveControl(unittest.TestCase):
     def test_the_registration_says_what_the_control_checks(self):
         text = " ".join(section("Phase E").split())
         for phrase in ("checks, over each arm's two requests, that every truncated arm's log shows more draft "
-                       "calls than generated drafts, that at depths 4 and 8 its drafts average fewer tokens than "
-                       "the depth less 0.05, and that it drafted at least 0.05 tokens per step; and that both "
+                       "calls than generated drafts, that its drafts average fewer tokens than the depth less 0.1 "
+                       "(less 0.5 at depth 8), and that it drafted at least 0.05 tokens per step; and that both "
                        "untruncated arms show draft calls equal to generated drafts and drafts averaging at least "
                        "the depth less 0.05.",
+                       "a pilot server that does not start or crashes fails the control.",
                        "the load pilot starts the eight MTP arms and sends each two requests",
                        "a step is a target forward pass after the first token, n - 1 - accepted per request."):
             self.assertIn(phrase, text)
@@ -464,45 +534,47 @@ class ThePositiveControl(unittest.TestCase):
 
 
 class TheControlAgainstEarlierLogs(unittest.TestCase):
-    """The known negative: every untruncated MTP log of Phase A, A2 and D1 passes
-    the untruncated arm's check and fails the truncated arm's, over the whole
-    arm-run and over its first two requests, the pilot's window."""
+    """The known negative: over any two consecutive requests of every untruncated
+    MTP log of Phase A, A2 and D1, the draft calls equal the drafts, so the
+    truncated arm's check fails, and at depths 1 and 2, the pilot's untruncated
+    arms, the untruncated arm's check passes. The drafts' shortfall below the
+    depth is the registration's at most."""
 
-    def test_every_untruncated_log(self):
+    def test_every_pair_of_consecutive_requests(self):
         m, q = runner(), control_module()
-        seen = {}
+        seen, worst = {}, {}
         for run in ("a_20261205_144004", "a2_20261206_172812", "d1_20261206_191559"):
             for f in sorted((ROOT / "results" / run).rglob("spec-mtpe-n*__rep*.json")):
                 r = json.loads(f.read_text())
                 log = f.parent / str(r.get("server_log"))
                 counts = m.log_request_counts(log.read_text(errors="replace"), len(r["rows"]), 1)
                 self.assertIsNotNone(counts, f)
-                arm = r["arm"]
-                for window in (slice(None), slice(0, 2)):
-                    rows, cs = r["rows"][window], counts[window]
+                arm, n = r["arm"], D.depth(r["arm"])
+                for i in range(len(counts) - 1):
+                    rows, cs = r["rows"][i:i + 2], counts[i:i + 2]
                     c = {"calls": sum(x["log_draft_calls"] for x in cs), "drafts": sum(x["log_gen_drafts"] for x in cs),
                          "drafted": sum(x["log_drafted"] for x in cs),
                          "generated": sum(x["predicted_n"] for x in rows),
                          "accepted": sum(x["draft_n_accepted"] for x in rows),
                          "steps": sum(x["predicted_n"] - 1 - x["draft_n_accepted"] for x in rows)}
-                    self.assertEqual(q.checks(arm, c), [], f"{f.relative_to(ROOT)} {window}")
-                    self.assertTrue(q.checks(f"{arm}-p30", c), f"{f.relative_to(ROOT)} {window}")
-                    if window == slice(None):
-                        self.assertLessEqual(D.depth(arm) - c["drafted"] / c["drafts"], 0.04, f)
-                        self.assertEqual(c["drafted"], sum(x["draft_n"] for x in rows), f)
+                    where = f"{f.relative_to(ROOT)} requests {i} and {i + 1}"
+                    self.assertEqual(c["calls"], c["drafts"], where)
+                    self.assertEqual(c["drafted"], sum(x["draft_n"] for x in rows), where)
+                    if n in (1, 2):
+                        self.assertEqual(q.checks(arm, c), [], where)
+                    if n in q.CUT:
+                        self.assertIn(f"{arm}-p30: {c['calls']} draft calls, not more than its {c['drafts']} drafts",
+                                      q.checks(f"{arm}-p30", c), where)
+                    worst[n] = max(worst.get(n, 0.0), n - c["drafted"] / c["drafts"])
                 seen[run] = seen.get(run, 0) + 1
-        # every MTP arm-run on record, retries included: Phase A's and A2's depths 1
-        # to 4, D1's 7 and 8 (counted from the files)
+        # every MTP arm-run on record, retries included (counted from the files)
         self.assertEqual(seen, {"a_20261205_144004": 29, "a2_20261206_172812": 30, "d1_20261206_191559": 17})
-
-
-# ------------------------------------------------------------- the e1 reading --
-def e1(t, **kw):
-    return TD.build("e1", Path(t) / "e1_x", **kw)
-
-
-def lines(out: str, head: str) -> str:
-    return out[out.index(head):]
+        text = " ".join(section("Phase E").split())
+        self.assertIn("drafts average at most 0.005 below the depth at depth 2, 0.017 at depth 4 and 0.062 at "
+                      "depth 8", text)
+        # the registration's figures are these, to three decimals (depth 8's is 0.0623)
+        self.assertEqual({k: round(worst[k], 3) for k in (2, 4, 8)}, {2: 0.005, 4: 0.017, 8: 0.062})
+        self.assertEqual(worst[1], 0.0)
 
 
 class ThePredictionsModel(unittest.TestCase):
@@ -513,17 +585,38 @@ class ThePredictionsModel(unittest.TestCase):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "e_predictions.py")], capture_output=True,
                            text=True, cwd=ROOT, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         self.assertEqual(p.returncode, 0, p.stderr)
-        got = dict(re.findall(r"^- (\S+ / \S+): ([\d.]+ to [\d.]+)$", p.stdout, re.M))
+        got = {a: (r, alt) for a, r, alt in re.findall(
+            r"^- (\S+ / \S+): ([\d.]+ to [\d.]+); with a step without a draft at 1\.1 \+ d: ([\d.]+ to [\d.]+)$",
+            p.stdout, re.M)}
         text = " ".join(section("Phase E").split())
-        for pair, phrase in (("spec-mtpe-n2-p30 / spec-mtpe-n1", "shown faster than `spec-mtpe-n1` (model {})"),
-                             ("spec-mtpe-n2-p30 / spec-mtpe-n2", "point estimate 1.00 to 1.04 (model {})"),
-                             ("spec-mtpe-n2-p75 / spec-mtpe-n2", "not shown faster than `spec-mtpe-n2` (model {})")):
-            self.assertIn(phrase.format(got[pair]), text, pair)
-        self.assertIn(f"at p_min 0.3 and at 0.75 (model {got['spec-mtpe-n8-p30 / spec-mtpe-n4-p30']} and "
-                      f"{got['spec-mtpe-n8-p75 / spec-mtpe-n4-p75']})", text)
-        p75 = [got[f"spec-mtpe-n{n}-p75 / spec-mtpe-n1"].split(" to ") for n in (2, 4, 8)]
-        self.assertIn(f"(model {min(x[0] for x in p75)} to {max(x[1] for x in p75)}, either side of the "
-                      f"threshold)", text)
+        for pair, phrase in (("spec-mtpe-n2-p30 / spec-mtpe-n1", "shown faster than `spec-mtpe-n1` (model {}; {})"),
+                             ("spec-mtpe-n2-p30 / spec-mtpe-n2", "between 1.00 and 1.04 (model {}; {})"),
+                             ("spec-mtpe-n2-p75 / spec-mtpe-n2", "not shown faster than `spec-mtpe-n2` (model {}; {})")):
+            self.assertIn(phrase.format(*got[pair]), text, pair)
+        self.assertIn(f"at 0.75 (model {got['spec-mtpe-n8-p30 / spec-mtpe-n4-p30'][0]} and "
+                      f"{got['spec-mtpe-n8-p75 / spec-mtpe-n4-p75'][0]})", text)
+
+        def span(arms):
+            r = [got[f"{a} / spec-mtpe-n1"][0].split(" to ") for a in arms]
+            hi_alt = max(got[f"{a} / spec-mtpe-n1"][1].split(" to ")[1] for a in arms)
+            return f"model {min(x[0] for x in r)} to {max(x[1] for x in r)}; up to {hi_alt}"
+        self.assertIn(f"({span(['spec-mtpe-n2-p75', 'spec-mtpe-n4-p75', 'spec-mtpe-n8-p75'])}), either side "
+                      f"of the threshold", text)
+        self.assertIn(f"`spec-mtpe-n8-p30` against it ({span(['spec-mtpe-n4-p30', 'spec-mtpe-n8-p30'])})", text)
+        un = re.search(r"^Untruncated depths 1 to 4 .*: ([\d.]+), ([\d.]+), ([\d.]+), ([\d.]+)$", p.stdout, re.M)
+        self.assertIn(f"The model's untruncated ratios, {un.group(1)}, {un.group(2)}, {un.group(3)} and "
+                      f"{un.group(4)} at depths 1 to 4", text)
+        low = min(float(x) for x in re.findall(r"^- spec-mtpe-n\d-p\d+: ([\d.]+) to", p.stdout, re.M))
+        self.assertIn(f"the model's lowest, {low:.2f} per step", text)
+
+
+# ------------------------------------------------------------- the e1 reading --
+def e1(t, **kw):
+    return TD.build("e1", Path(t) / "e1_x", **kw)
+
+
+def lines(out: str, head: str) -> str:
+    return out[out.index(head):]
 
 
 class TheE1Reading(unittest.TestCase):
@@ -541,19 +634,26 @@ class TheE1Reading(unittest.TestCase):
         self.assertIn("- spec-mtpe-n2-p75 against spec-mtpe-n1: not shown faster", v)
         self.assertIn("- spec-mtpe-n2-p30 against spec-mtpe-n2: faster", v)
         self.assertIn("- spec-mtpe-n2-p75 against spec-mtpe-n2: slower", v)
-        self.assertIn("- spec-mtpe-n8-p30 against spec-mtpe-n4-p30: within +/-2 %", v)
+        self.assertIn("- spec-mtpe-n8-p30 against spec-mtpe-n4-p30: not shown within +/-2 %", v)
+        self.assertIn("- spec-mtpe-n8-p75 against spec-mtpe-n4-p75: within +/-2 %", v)
         self.assertIn("later phases use spec-mtpe-n2-p30: the smallest depth among them (2)", v)
         self.assertIn("- phases with requests in flight or with thinking off keep depth 1 without truncation", v)
         self.assertRegex(v, r"- 1\. spec-mtpe-n2-p30 shown faster than spec-mtpe-n1 \(99\.167 % lower bound "
                             r"1\.\d{4} above 1\.02\): holds")
-        self.assertRegex(v, r"- 2\. spec-mtpe-n2-p30 against spec-mtpe-n2, point estimate 1\.0\d+ within 1\.00 "
-                            r"to 1\.04: holds")
+        self.assertRegex(v, r"- 2\. spec-mtpe-n2-p30 against spec-mtpe-n2, the point estimate 1\.0\d+ \(rounds to "
+                            r"1\.0\d\) rounds to between 1\.00 and 1\.04: holds")
         self.assertRegex(v, r"- 3\. spec-mtpe-n2-p75 not shown faster than spec-mtpe-n2 .*: holds")
-        self.assertRegex(v, r"- 4\. depths 8 and 4 within \+/-2 % at p_min 0\.3 and at 0\.75 .*: holds")
+        self.assertIn("- 4. depth 8 against depth 4: holds, both parts below", v)
+        self.assertRegex(v, r"- 4a\. the point estimates round to between 0\.98 and 1\.01 at p_min 0\.3 \(0\.98\d+, "
+                            r"rounds to 0\.98\) and between 0\.99 and 1\.01 at 0\.75 \(1\.00\d+, rounds to 1\.00\): "
+                            r"holds")
+        self.assertIn("- 4b. the test shows within +/-2 % at 0.75 only (0.3: not shown within +/-2 %; 0.75: within "
+                      "+/-2 %): holds", v)
         self.assertIn("spec-mtpe-n2 against spec-mtpe-n1 (described), 10 blocks", out)
         self.assertIn("- spec-mtpe-n4-p30: parameters in effect from its log: backend_sampling=1, n_max=4, "
                       "n_min=1, p_min=0.3", out)
         self.assertIn("| spec-mtpe-n8-p75 | 10 |", lines(out, "## Decode-rate ratio to no speculation, both"))
+        self.assertIn("| arm | steps | draft calls with no draft |", out)
 
     def test_the_step_table_counts_steps_from_the_responses_and_empty_steps_from_the_log(self):
         with tempfile.TemporaryDirectory() as t:
@@ -594,7 +694,9 @@ class TheE1Reading(unittest.TestCase):
                        "depth 8 against depth 4 at p_min 0.3 and at 0.75, two one-sided tests at 2.5 % each, "
                        "that is a 95 % interval inside 0.98 to 1.02",
                        "A truncated arm-run that drafted fewer than 0.05 tokens per step is handled as Phase D "
-                       "handles an arm-run with acceptance below 0.01."):
+                       "handles an arm-run with acceptance below 0.01:",
+                       "comparisons against no speculation are described, not judged, and the three families "
+                       "below replace its Bonferroni family"):
             self.assertIn(phrase, text)
         self.assertEqual([a for a, _ in D.E_FAM_A], [a for a in E_ARMS if D.is_truncated(a)])
         self.assertEqual(len(D.E_FAM_A), 6)
@@ -716,8 +818,7 @@ class TheE1Reading(unittest.TestCase):
             rc, out = TD.report(e1(t, crash=crash, retried={("spec-mtpe-n1", r, "retry") for r in (1, 7)}))
         v = lines(out, "## Verdicts")
         self.assertIn("- spec-mtpe-n2-p30 against spec-mtpe-n1: not judged: spec-mtpe-n1 failing or crashing", v)
-        self.assertIn("- no truncated arm shown faster than spec-mtpe-n1; depth 1 without truncation stays (no "
-                      "comparison with spec-mtpe-n1 could be judged)", v)
+        self.assertIn("- spec-mtpe-n1 is not judged (failing or crashing); depth 1 without truncation stays", v)
         self.assertIn("- 1. not scored: spec-mtpe-n1 failing or crashing", v)
         self.assertRegex(v, r"- 2\. .*: holds")
 
@@ -735,17 +836,33 @@ class TheE1Reading(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             rc, out = TD.report(e1(t, effects=slow))
         v = lines(out, "## Decision")
-        self.assertIn("- no truncated arm shown faster than spec-mtpe-n1; depth 1 without truncation stays\n", v)
+        self.assertIn("- no truncated arm remains shown faster than spec-mtpe-n1; depth 1 without truncation "
+                      "stays\n", v)
         self.assertRegex(lines(out, "## Predictions"), r"- 1\. .*: fails")
 
     def test_shown_faster_needs_the_lower_bound_above_1_02_not_above_1(self):
         # about 1.03 over depth 1: a lower bound above 1, not above 1.02
-        just = {a: 1.30 for a in E_ARMS if D.is_truncated(a)} | {"spec-mtpe-n4-p30": 1.30 * 1.034}
+        just = {a: 1.30 for a in E_ARMS if D.is_truncated(a)} | {"spec-mtpe-n2-p30": 1.30 * 1.030}
         with tempfile.TemporaryDirectory() as t:
             rc, out = TD.report(e1(t, effects=just))
-        row = re.search(r"^\| spec-mtpe-n4-p30 \| spec-mtpe-n1 \| 10 \| ([\d.]+) \| ([\d.]+) to", out, re.M)
+        row = re.search(r"^\| spec-mtpe-n2-p30 \| spec-mtpe-n1 \| 10 \| ([\d.]+) \| ([\d.]+) to", out, re.M)
         self.assertTrue(1.0 < float(row.group(2)) < 1.02, row.group(0))
-        self.assertIn("- spec-mtpe-n4-p30 against spec-mtpe-n1: not shown faster", out)
+        self.assertIn("- spec-mtpe-n2-p30 against spec-mtpe-n1: not shown faster", out)
+        self.assertRegex(lines(out, "## Predictions"), r"- 1\. spec-mtpe-n2-p30 shown faster .*: fails")
+
+    def test_a_comparison_with_three_common_blocks_is_not_judged(self):
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = TD.report(e1(t, skip={("spec-mtpe-n2-p30", r) for r in range(7)}))
+        v = lines(out, "## Verdicts")
+        self.assertIn("- spec-mtpe-n2-p30 against spec-mtpe-n1: not judged: 3 blocks with both counted, fewer "
+                      "than 4", v)
+        self.assertIn("- 1. not scored: 3 blocks with both counted, fewer than 4", v)
+        self.assertIn("- 2. not scored: 3 blocks", v)
+
+    def test_both_baselines_are_the_reference_as_in_d1(self):
+        for arm in E_ARMS:
+            self.assertEqual(D.reference("e1", arm), ["baseline", "baseline-b"], arm)
+        self.assertEqual(D.xid_baselines("e1", "spec-mtpe-n2-p30"), ["baseline", "baseline-b"])
 
     def test_the_decision_takes_the_smallest_depth_then_the_higher_point_estimate(self):
         # depth 8 is fastest, but depth 4 is the smallest depth shown faster
@@ -762,28 +879,94 @@ class TheE1Reading(unittest.TestCase):
             rc, out = TD.report(e1(t, effects=fx))
         v = lines(out, "## Predictions")
         self.assertRegex(v, r"- 1\. .*: fails")
-        self.assertRegex(v, r"- 2\. .*point estimate 0\.9\d+ within 1\.00 to 1\.04: fails")
+        self.assertRegex(v, r"- 2\. .*the point estimate 0\.9\d+ \(rounds to 0\.9\d\) rounds to between 1\.00 and "
+                            r"1\.04: fails")
         self.assertRegex(v, r"- 3\. .*: fails")
         self.assertRegex(v, r"- 4\. .*: fails")
 
-    def test_prediction_2_reads_the_estimate_as_printed_against_1_00_and_1_04(self):
-        def p2(m):
-            f = {"e": {"m": math.log(m), "lo": 0.0, "hi": 0.0}, "why": None, "word": "x", "ref": "r"}
-            v = {"fam_a": {a: dict(f) for a, _ in D.E_FAM_A}, "fam_b": {a: dict(f) for a, _ in D.E_FAM_B},
-                 "fam_c": {a: dict(f) for a, _ in D.E_FAM_C}}
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                D.print_e1(v, {}, {})
-            return re.search(r"^- 2\. .*: (holds|fails)$", buf.getvalue(), re.M).group(1)
-        self.assertEqual([p2(x) for x in (0.9999, 1.0, 1.04, 1.0401)], ["fails", "holds", "holds", "fails"])
+    @staticmethod
+    def printed(fam_b_m=None, c30=None, c75=None, words=None):
+        """print_e1 on hand-made families: point estimates and words as given."""
+        def f(m, word="x", lo=0.0, hi=0.0):
+            return {"e": {"m": math.log(m), "lo": lo, "hi": hi}, "why": None, "word": word, "ref": "r"}
+        v = {"fam_a": {a: f(1.0) for a, _ in D.E_FAM_A},
+             "fam_b": {a: f(fam_b_m or 1.02) for a, _ in D.E_FAM_B},
+             "fam_c": {"spec-mtpe-n8-p30": f(c30 or 0.985, (words or {}).get(0.3, "not shown within +/-2 %")),
+                       "spec-mtpe-n8-p75": f(c75 or 1.0, (words or {}).get(0.75, "within +/-2 %"))}}
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            D.print_e1(v, {}, {})
+        return buf.getvalue()
 
-    def test_prediction_4_needs_both_intervals_inside(self):
+    def test_prediction_2_reads_the_estimate_rounded_half_up(self):
+        def p2(m):
+            return re.search(r"^- 2\. .*: (holds|fails)$", self.printed(fam_b_m=m), re.M).group(1)
+        self.assertEqual([p2(x) for x in (0.9949, 0.995, 1.0449, 1.045)], ["fails", "holds", "holds", "fails"])
+
+    def test_prediction_4_scores_each_part(self):
+        def p4(**kw):
+            out = self.printed(**kw)
+            return (re.search(r"^- 4\. depth 8 against depth 4: (holds|fails), both parts below$", out, re.M).group(1),
+                    *(re.search(rf"^- 4{x}\. .*: (holds|fails)$", out, re.M).group(1) for x in ("a", "b")))
+        self.assertEqual(p4(), ("holds", "holds", "holds"))
+        # the estimates: 0.3's rounds to 0.97, or 0.75's to 0.98
+        self.assertEqual(p4(c30=0.9749), ("fails", "fails", "holds"))
+        self.assertEqual(p4(c30=0.975), ("holds", "holds", "holds"))
+        self.assertEqual(p4(c30=1.0149), ("holds", "holds", "holds"))
+        self.assertEqual(p4(c75=0.9849), ("fails", "fails", "holds"))
+        self.assertEqual(p4(c75=1.015), ("fails", "fails", "holds"))
+        # the test: within at 0.3 as well, or not within at 0.75
+        self.assertEqual(p4(words={0.3: "within +/-2 %"}), ("fails", "holds", "fails"))
+        self.assertEqual(p4(words={0.75: "not shown within +/-2 %"}), ("fails", "holds", "fails"))
+
+    def test_prediction_4_on_a_run(self):
         with tempfile.TemporaryDirectory() as t:
-            rc, out = TD.report(e1(t, effects={"spec-mtpe-n8-p75": 1.335 * 1.03}))
+            rc, out = TD.report(e1(t, effects={"spec-mtpe-n8-p75": 1.335 * 1.03, "spec-mtpe-n8-p30": 1.39}))
+        v = lines(out, "## Predictions")
         self.assertIn("- spec-mtpe-n8-p75 against spec-mtpe-n4-p75: not shown within +/-2 %", out)
         self.assertIn("- spec-mtpe-n8-p30 against spec-mtpe-n4-p30: within +/-2 %", out)
-        self.assertRegex(lines(out, "## Predictions"), r"- 4\. .*: fails")
+        self.assertIn("- 4. depth 8 against depth 4: fails", v)
+        self.assertRegex(v, r"- 4a\. .*rounds to 1\.03\): fails")
+        self.assertIn("(0.3: within +/-2 %; 0.75: not shown within +/-2 %): fails", v)
 
+    def test_the_decision_leaves_out_a_depth_2_arm_shown_slower_than_depth_2(self):
+        fx = {"spec-mtpe-n2": 1.45, "spec-mtpe-n2-p75": 1.40, "spec-mtpe-n2-p30": 1.30, "spec-mtpe-n4-p30": 1.39,
+              "spec-mtpe-n4-p75": 1.30, "spec-mtpe-n8-p30": 1.30, "spec-mtpe-n8-p75": 1.30}
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = TD.report(e1(t, effects=fx))
+        v = lines(out, "## Decision")
+        self.assertIn("- spec-mtpe-n2-p75 against spec-mtpe-n1: shown faster", out)
+        self.assertIn("- spec-mtpe-n2-p75 against spec-mtpe-n2: slower", out)
+        self.assertIn("- left out, shown slower than spec-mtpe-n2: spec-mtpe-n2-p75", v)
+        self.assertIn("later phases use spec-mtpe-n4-p30: the smallest depth among them (4)", v)
+
+    def test_a_depth_2_choice_not_shown_faster_than_depth_2_says_so(self):
+        fx = {"spec-mtpe-n2": 1.40, "spec-mtpe-n2-p30": 1.40, "spec-mtpe-n2-p75": 1.30}
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = TD.report(e1(t, effects=fx))
+        v = lines(out, "## Decision")
+        self.assertIn("later phases use spec-mtpe-n2-p30: the smallest depth among them (2)", v)
+        self.assertIn("- spec-mtpe-n2-p30 is not shown faster than spec-mtpe-n2: its gain over depth 1 is not shown "
+                      "to come from truncation", v)
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = TD.report(e1(t))
+        self.assertNotIn("is not shown to come from truncation", out)
+
+    def test_depth_1_not_judged_keeps_it(self):
+        crash = {("spec-mtpe-n1", r, a) for r in (1, 7) for a in ("first", "retry")}
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = TD.report(e1(t, crash=crash, retried={("spec-mtpe-n1", r, "retry") for r in (1, 7)}))
+        self.assertIn("## Decision\n- spec-mtpe-n1 is not judged (failing or crashing); depth 1 without truncation "
+                      "stays", out)
+
+    def test_a_run_without_verdicts_keeps_depth_1(self):
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = TD.report(e1(t, complete=False))
+        self.assertEqual(rc, 1)
+        self.assertIn("## Decision\n- the run gives no verdicts; depth 1 without truncation stays", out)
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = TD.report(TD.build("d1", Path(t) / "d1_x", complete=False))
+        self.assertNotIn("## Decision", out)
 
 # ------------------------------------------------------------------ the driver --
 class TheDriverRunsE1(unittest.TestCase):

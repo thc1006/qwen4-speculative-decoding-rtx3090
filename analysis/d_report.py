@@ -159,6 +159,7 @@ E_LEVEL_C = 0.95                          # two one-sided tests at 2.5 % each
 E_SHOWN_FASTER = math.log(1.02)           # Phase A's margin for keeping depth 1
 E_WITHIN = 0.02
 E_MIN_PER_STEP = 0.05                     # a truncated arm-run drafting less is a collapse
+E_P4_RANGE = {0.3: (0.98, 1.01), 0.75: (0.99, 1.01)}   # prediction 4's rounded point estimates
 SEED_RUN = {v["seed"]: k for k, v in RUNS.items()}
 
 # The registration's table: condition, qwen3.6's column "shown slower there?"
@@ -835,8 +836,11 @@ def fmt(x, spec: str) -> str:
 
 
 # ---- the report ---------------------------------------------------------------------
-def no_verdicts(why: list[str]) -> int:
+def no_verdicts(why: list[str], run: str | None = None) -> int:
     print("\nNo verdicts: " + "; ".join(why) + ".")
+    if run == "e1":
+        # Phase E's decision when the run gives no verdicts
+        print("\n## Decision\n- the run gives no verdicts; depth 1 without truncation stays")
     return 1
 
 
@@ -886,7 +890,7 @@ def main(run_dir: Path) -> int:
         print(f"- collapse: {c}")
     why = gates(run_dir, data)
     if not cells:
-        return no_verdicts(why + ["no counted arm-runs"])
+        return no_verdicts(why + ["no counted arm-runs"], run)
     tags = [r["tag"] for r in next(iter(cells.values()))["rows"]]
     short = sorted({r["tag"] for res in cells.values() for r in res["rows"]
                     if (r.get("predicted_n") or 0) < MIN_TOKENS
@@ -925,12 +929,12 @@ def main(run_dir: Path) -> int:
     else:
         verdict = read_d12(run, data, use, level, fail)
     if verdict is None:
-        return no_verdicts(why + ["fewer than two prompts left"])
+        return no_verdicts(why + ["fewer than two prompts left"], run)
     verdict["crashing"] = xid
     verdict["blocked"] = blocked
     verdict["arms"] = [a for a in arms if not is_baseline(a)]
     if why:
-        return no_verdicts(why)
+        return no_verdicts(why, run)
     if run == "e1":
         print_e1(verdict, fail, xid)
     else:
@@ -1341,11 +1345,12 @@ def read_e1(data, use, fail, crashing_, blocked):
     length_against_baseline("e1", cells, arms, use)
     print("\n## Steps (described)")
     print("A step is a target forward pass after the first token, n - 1 - accepted per request, from the "
-          "responses; the server counts accept calls only for steps with a draft. Draft calls, drafts "
-          "generated and acceptance by position are the log's, per request, over the requests whose log "
-          "could be read; acceptance by position is over steps with a draft. The step cost is tokens per "
-          "step over the ratio to no speculation.")
-    print("| arm | steps | without a draft | drafted per step | per step with a draft | accepted per step "
+          "responses; the server counts accept calls only for steps with a draft, and calls the drafter on "
+          "every step that has room for one. Draft calls with no draft is (draft calls - drafts generated) "
+          "over draft calls. Draft calls, drafts generated and acceptance by position are the log's, per "
+          "request, over the requests whose log could be read; acceptance by position is over steps with a "
+          "draft. The step cost is tokens per step over the ratio to no speculation.")
+    print("| arm | steps | draft calls with no draft | drafted per step | per step with a draft | accepted per step "
           "| acceptance | tokens per step | ratio | step cost | logs | acceptance by position |")
     print("|---|---|---|---|---|---|---|---|---|---|---|---|")
     for arm in arms:
@@ -1377,6 +1382,37 @@ def read_e1(data, use, fail, crashing_, blocked):
     return {"fam_a": fam_a, "fam_b": fam_b, "fam_c": fam_c, "est": {}, "ia": {}, "p6": None, "level": None}
 
 
+def e_decision(fam_a, fam_b, fail, crashing_) -> list[str]:
+    """The registered decision, for one request at a time with thinking on.
+
+    Among the truncated arms shown faster than spec-mtpe-n1, leaving out a
+    depth-2 arm shown slower than spec-mtpe-n2 in the second family: the
+    smallest depth, and at it the higher point estimate. If none remains or
+    spec-mtpe-n1 is not judged, depth 1 without truncation stays."""
+    if E_REF in fail or E_REF in crashing_:
+        return [f"{E_REF} is not judged (failing or crashing); depth 1 without truncation stays"]
+    shown = [a for a, f in fam_a.items() if f["word"] == "shown faster"]
+    slower = [a for a in shown if depth(a) == 2 and fam_b.get(a, {}).get("word") == "slower"]
+    left = [a for a in shown if a not in slower]
+    out = []
+    if slower:
+        out.append(f"left out, shown slower than spec-mtpe-n2: {', '.join(slower)}")
+    if not left:
+        judged_ = [a for a, f in fam_a.items() if not f["why"]]
+        out.append(f"no truncated arm remains shown faster than {E_REF}; depth 1 without truncation stays"
+                   + ("" if judged_ else f" (no comparison with {E_REF} could be judged)"))
+        return out
+    least = min(depth(a) for a in left)
+    best = max((a for a in left if depth(a) == least), key=lambda a: fam_a[a]["e"]["m"])
+    out.append(f"shown faster than {E_REF}: {', '.join(left)}; for one request at a time with thinking on, "
+               f"later phases use {best}: the smallest depth among them ({least}), and at that depth the higher "
+               f"point estimate ({math.exp(fam_a[best]['e']['m']):.4f})")
+    if least == 2 and fam_b.get(best, {}).get("word") != "faster":
+        out.append(f"{best} is not shown faster than spec-mtpe-n2: its gain over depth 1 is not shown to come "
+                   f"from truncation")
+    return out
+
+
 def print_e1(v, fail, crashing_):
     """Phase E's verdicts, decision and predictions."""
     fam_a, fam_b, fam_c = v["fam_a"], v["fam_b"], v["fam_c"]
@@ -1394,17 +1430,8 @@ def print_e1(v, fail, crashing_):
         for arm, f in fam.items():
             print(f"- {arm} against {f['ref']}: {f['word']}")
     print("\n## Decision")
-    shown = [a for a, f in fam_a.items() if f["word"] == "shown faster"]
-    if shown:
-        least = min(depth(a) for a in shown)
-        best = max((a for a in shown if depth(a) == least), key=lambda a: fam_a[a]["e"]["m"])
-        print(f"- shown faster than {E_REF}: {', '.join(shown)}; for one request at a time with thinking on, "
-              f"later phases use {best}: the smallest depth among them ({least}), and at that depth the higher "
-              f"point estimate ({math.exp(fam_a[best]['e']['m']):.4f})")
-    else:
-        judged_ = [a for a, f in fam_a.items() if not f["why"]]
-        print(f"- no truncated arm shown faster than {E_REF}; depth 1 without truncation stays"
-              + ("" if judged_ else f" (no comparison with {E_REF} could be judged)"))
+    for line in e_decision(fam_a, fam_b, fail, crashing_):
+        print(f"- {line}")
     print("- phases with requests in flight or with thinking off keep depth 1 without truncation")
 
     print("\n## Predictions")
@@ -1419,9 +1446,10 @@ def print_e1(v, fail, crashing_):
                 f"{math.exp(a['e']['lo']) if a['e'] else float('nan'):.4f} above 1.02)",
           lambda e: e["lo"] > E_SHOWN_FASTER)
     b = fam_b["spec-mtpe-n2-p30"]
-    score(2, b, f"spec-mtpe-n2-p30 against spec-mtpe-n2, point estimate "
-                f"{estimate_text(math.exp(b['e']['m'])) if b['e'] else '-'} within 1.00 to 1.04",
-          lambda e: Decimal("1.00") <= Decimal(estimate_text(math.exp(e["m"]))) <= Decimal("1.04"))
+    score(2, b, f"spec-mtpe-n2-p30 against spec-mtpe-n2, the point estimate "
+                f"{estimate_text(math.exp(b['e']['m'])) if b['e'] else '-'} (rounds to "
+                f"{round2(math.exp(b['e']['m'])) if b['e'] else '-'}) rounds to between 1.00 and 1.04",
+          lambda e: rounds_within(math.exp(e["m"]), (1.00, 1.04)))
     b = fam_b["spec-mtpe-n2-p75"]
     score(3, b, f"spec-mtpe-n2-p75 not shown faster than spec-mtpe-n2 ({pct(E_LEVEL_B)} % lower bound "
                 f"{math.exp(b['e']['lo']) if b['e'] else float('nan'):.4f} not above 1)",
@@ -1430,10 +1458,17 @@ def print_e1(v, fail, crashing_):
     if why:
         print(f"- 4. not scored: {'; '.join(why)}")
     else:
-        ok = all(f["word"] == "within +/-2 %" for f in fam_c.values())
-        print("- 4. depths 8 and 4 within +/-2 % at p_min 0.3 and at 0.75 ("
-              + "; ".join(f"{a}: {pct(E_LEVEL_C)} % {math.exp(f['e']['lo']):.4f} to {math.exp(f['e']['hi']):.4f}"
-                          for a, f in fam_c.items()) + f"): {'holds' if ok else 'fails'}")
+        c30, c75 = fam_c["spec-mtpe-n8-p30"], fam_c["spec-mtpe-n8-p75"]
+        x30, x75 = math.exp(c30["e"]["m"]), math.exp(c75["e"]["m"])
+        part_a = rounds_within(x30, E_P4_RANGE[0.3]) and rounds_within(x75, E_P4_RANGE[0.75])
+        part_b = c30["word"] == "not shown within +/-2 %" and c75["word"] == "within +/-2 %"
+        print(f"- 4. depth 8 against depth 4: {'holds' if part_a and part_b else 'fails'}, both parts below")
+        print(f"- 4a. the point estimates round to between {E_P4_RANGE[0.3][0]:.2f} and {E_P4_RANGE[0.3][1]:.2f} at "
+              f"p_min 0.3 ({estimate_text(x30)}, rounds to {round2(x30)}) and between {E_P4_RANGE[0.75][0]:.2f} and "
+              f"{E_P4_RANGE[0.75][1]:.2f} at 0.75 ({estimate_text(x75)}, rounds to {round2(x75)}): "
+              f"{'holds' if part_a else 'fails'}")
+        print(f"- 4b. the test shows within +/-2 % at 0.75 only (0.3: {c30['word']}; 0.75: {c75['word']}): "
+              f"{'holds' if part_b else 'fails'}")
 
 
 def judged(arm, est, fail, crashing_=None, blocked=None) -> bool:

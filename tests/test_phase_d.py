@@ -732,8 +732,9 @@ T0_UNIX = __import__("datetime").datetime.fromisoformat("2026-12-06T10:00:00+08:
 EFFECT = {"baseline": 1.0, "baseline-b": 1.0, "spec-mtpe-n7": 0.86, "spec-mtpe-n8": 0.78,
           "ngram-cache": 0.80, "ngram-mod-n24": 0.90, "ngram-map-k4v-m8": 1.0, "spec-ext-n4": 0.40,
           "spec-mtpe-n1": 1.30, "spec-mtpe-n2": 1.35, "spec-mtpe-n4": 1.15,
-          # Phase E: p_min 0.3 helps at every depth and depth 8 runs as depth 4; 0.75 a little
-          "spec-mtpe-n2-p30": 1.40, "spec-mtpe-n4-p30": 1.39, "spec-mtpe-n8-p30": 1.388,
+          # Phase E: p_min 0.3 helps at every depth, depth 8 about 2 % below depth 4; 0.75 a
+          # little, depth 8 as depth 4
+          "spec-mtpe-n2-p30": 1.40, "spec-mtpe-n4-p30": 1.39, "spec-mtpe-n8-p30": 1.39 * 0.978,
           "spec-mtpe-n2-p75": 1.33, "spec-mtpe-n4-p75": 1.335, "spec-mtpe-n8-p75": 1.335}
 # Phase E's drafting: tokens drafted per generated token, the share of them
 # accepted, and the share of steps without a draft

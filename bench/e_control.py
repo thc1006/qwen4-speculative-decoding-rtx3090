@@ -12,7 +12,7 @@ arm's two requests:
 
 - every truncated arm shows more draft calls than drafts generated (a step
   whose draft was cut at its first position drafts nothing);
-- at depths 4 and 8 its drafts average fewer tokens than the depth less 0.05;
+- its drafts average fewer tokens than the depth less 0.1, less 0.5 at depth 8;
 - every truncated arm drafted at least 0.05 tokens per step, a step being
   n - 1 - accepted per request;
 - both untruncated arms show draft calls equal to drafts generated, and drafts
@@ -21,7 +21,7 @@ arm's two requests:
 The draft calls, drafts generated and drafted tokens are the server's, per
 request (the runner's `log_request_counts`); n and accepted are the
 responses'. Before that, every one of the eight arm-runs must be the
-registered one: not crashed, the argv analysis/d_report.py requires (one
+registered one: started and not crashed, the argv analysis/d_report.py requires (one
 --spec-draft-p-min, the arm's value), speculation started, and the log's
 n_max, n_min, p_min and backend_sampling the registered ones. Anything missing
 or different fails the control. The comparisons are made in integers.
@@ -39,7 +39,9 @@ sys.path.insert(0, str(ROOT / "analysis"))
 import d_report as D  # noqa: E402
 
 PROMPTS = 2           # the load pilot's requests per arm (retest_runner.LOAD_PILOT_PROMPTS)
-MARGIN = Fraction(5, 100)       # drafts average below / at least the depth less this
+CUT = {2: Fraction(1, 10), 4: Fraction(1, 10), 8: Fraction(1, 2)}   # a truncated arm's drafts average below
+                                                                    # the depth less this
+MARGIN = Fraction(5, 100)       # an untruncated arm's drafts average at least the depth less this
 PER_STEP = Fraction(5, 100)     # a truncated arm drafts at least this many tokens a step
 COUNTS = ("predicted_n", "draft_n_accepted", "log_draft_calls", "log_gen_drafts", "log_drafted")
 VERDICT = "e_control.json"
@@ -60,8 +62,8 @@ def checks(arm: str, c: dict) -> list[str]:
     if D.is_truncated(arm):
         if not c["calls"] > c["drafts"]:
             out.append(f"{arm}: {c['calls']} draft calls, not more than its {c['drafts']} drafts")
-        if n in (4, 8) and not (mean is not None and mean < n - MARGIN):
-            out.append(f"{arm}: drafts average {_f(mean)} tokens, not fewer than {_f(n - MARGIN)}")
+        if not (mean is not None and mean < n - CUT[n]):
+            out.append(f"{arm}: drafts average {_f(mean)} tokens, not fewer than {_f(n - CUT[n])}")
         if not (c["steps"] > 0 and Fraction(c["drafted"], c["steps"]) >= PER_STEP):
             out.append(f"{arm}: {c['drafted']} tokens drafted over {c['steps']} steps, fewer than "
                        f"{_f(PER_STEP)} a step")
