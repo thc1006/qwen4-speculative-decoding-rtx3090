@@ -1,0 +1,1331 @@
+"""Phase D's reading, as PREREGISTRATION.md fixes it.
+
+    python3 analysis/d_report.py results/d1_<stamp>        (d1, d2 or d3, read from the manifest)
+    python3 analysis/d_report.py --retries N results/d<k>_<stamp>
+        the arm-runs bench/run_d.sh runs again: N = 1 after the square, every
+        cell with no counted attempt; N = 2 after that, baselines only
+
+Each run is one Williams square of eight arms over eight blocks, each arm-run a
+fresh server answering MT-Bench's 40 first turns, then retries. D1 and D2 are
+read as Phase A was: for an arm against no speculation in the same blocks, the
+mean over prompts of the per-prompt log ratio, with a prompt term and a block
+term and Welch-Satterthwaite degrees of freedom. D3 is read per block from each
+arm-run's rate while the server is full.
+
+Speculation started, the line this reads (PREREGISTRATION.md, Phase D, "How
+every run works", its "What counts" paragraph):
+`statistics <type>: #calls(b,g,a) = ...`, printed at `-lv 4` by
+`common_speculative_print_stats` (common/speculative.cpp:3715, the line at
+:3749) after every request, the warm-up included, once for each
+implementation of the server's initialised speculative context and not at all
+when there is none. It is the one line that both names the type and exists only
+when that type started. The runner records it per arm-run under
+`server_log_facts` (`spec_stats_types`), with the other lines it needs: the
+type's `adding speculative implementation '<type>'` line (printed before
+draft-simple's vocabulary check, so not enough alone), `speculative decoding
+context initialized` (which names no type), and the absence of `failed to
+initialize speculative decoding context`.
+
+The report never stops on a run it cannot judge: it prints "No verdicts: ..."
+with the reasons, and exits 1.
+"""
+from __future__ import annotations
+
+import bisect
+import csv
+import datetime as dt
+import hashlib
+import json
+import math
+import re
+import statistics as st
+import sys
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import a_report as A  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC_START_LINE = "statistics <type>: #calls(b,g,a) = ... (common/speculative.cpp:3749)"
+COMMIT = A.COMMIT
+REPEATS = 8
+MIN_BLOCKS = 4
+MAX_PROMPTS_OUT = 4
+MIN_TOKENS = A.MIN_TOKENS
+MAX_TOKENS = 512
+CTX = 16384
+ALPHA = 0.05
+COLLAPSE = 0.01
+TOST_BOUND = 0.02
+P1_RANGE = (0.82, 0.91)      # analysis/d_predictions.py
+P4_RANGE = (0.25, 0.60)
+
+
+def round2(x: float) -> Decimal:
+    """A point estimate rounded to two decimals, half up, as predictions 1 and 4
+    are judged: 0.815 is 0.82 (Python's round gives 0.81 for that float)."""
+    return Decimal(str(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def estimate_text(x: float) -> str:
+    """The estimate the rounding reads, cut (not rounded) to six places, so it
+    lies on the same side of every 0.xx5 boundary as the estimate: 0.8149996
+    prints 0.814999 and rounds to 0.81, never "0.8150 (rounds to 0.81)"."""
+    return str(Decimal(str(x)).quantize(Decimal("0.000001"), rounding=ROUND_DOWN))
+
+
+def rounds_within(x: float, rng) -> bool:
+    return Decimal(str(rng[0])) <= round2(x) <= Decimal(str(rng[1]))
+DRAFT_NAME = "Qwen3.5-0.8B-Q8_0.gguf"
+DRAFT_SHA256 = "49738991d8d1441056f9048043a518bf61ff8c83bb51eed9b621358f7797da30"
+DRAFT_BYTES = 833590240
+CRASH_GATE = ["bash", "bench/gpu_state.sh", "--expect"]
+PORT = 18131
+BASELINES = ("baseline", "baseline-b")
+EXTRA = A.EXTRA
+COMMON = A.COMMON
+
+
+def _mtpe(n):
+    return ["--spec-draft-n-max", str(n), "--spec-draft-n-min", "1", "--spec-type", "draft-mtp"]
+
+
+# The registered flags of each server, by base arm, as the runner writes them.
+FLAGS = {
+    "baseline": [], "baseline-b": [],
+    **{f"spec-mtpe-n{n}": _mtpe(n) for n in (1, 2, 4, 7, 8)},
+    "ngram-cache": ["--spec-type", "ngram-cache"],
+    "ngram-mod-n24": ["--spec-type", "ngram-mod", "--spec-ngram-mod-n-max", "64",
+                      "--spec-ngram-mod-n-min", "48", "--spec-ngram-mod-n-match", "24"],
+    "ngram-map-k4v-m8": ["--spec-type", "ngram-map-k4v", "--spec-ngram-map-k4v-size-n", "12",
+                         "--spec-ngram-map-k4v-size-m", "8"],
+    "spec-ext-n4": ["-md", "{DRAFT}", "-ngld", "99", "--spec-draft-n-max", "4",
+                    "--spec-draft-n-min", "1", "--spec-type", "draft-simple"],
+}
+# What the server's log must show in effect, by base arm: the registered values.
+# Other logged parameters (ngram-cache's draft length, min_hits) are described.
+PARAMS = {
+    **{f"spec-mtpe-n{n}": {"n_max": n, "n_min": 1, "p_min": 0} for n in (1, 2, 4, 7, 8)},
+    "ngram-mod-n24": {"n_match": 24, "n_min": 48, "n_max": 64},
+    "ngram-map-k4v-m8": {"size_key": 12, "size_value": 8},
+    "spec-ext-n4": {"n_max": 4, "n_min": 1, "p_min": 0, "gpu_layers": 99},
+    "ngram-cache": {},
+}
+
+RUNS = {
+    "d1": {"seed": 20261209, "think": "on", "hardcap": None, "level": 0.9917,
+           "arms": ["baseline", "baseline-b", "spec-mtpe-n7", "spec-mtpe-n8", "ngram-cache",
+                    "ngram-mod-n24", "ngram-map-k4v-m8", "spec-ext-n4"]},
+    "d2": {"seed": 20261210, "think": "off", "hardcap": "-cap", "level": 0.9917,
+           "arms": ["baseline", "spec-mtpe-n1", "spec-mtpe-n2", "spec-mtpe-n4", "baseline-cap",
+                    "spec-mtpe-n1-cap", "spec-mtpe-n2-cap", "spec-mtpe-n4-cap"]},
+    "d3": {"seed": 20261211, "think": "on", "hardcap": None, "level": 0.99375,
+           "arms": ["baseline", "baseline-c4", "baseline-c8", "spec-mtpe-n2", "spec-mtpe-n2-c4",
+                    "spec-mtpe-n2-c8", "spec-mtpe-n1", "spec-mtpe-n1-c8"]},
+}
+# the registered levels are rounded in the text; the exact ones are Bonferroni
+# over the run's comparisons: six in D1, six in D2, eight in D3
+N_COMPARISONS = {"d1": 6, "d2": 6, "d3": 8}
+SEED_RUN = {v["seed"]: k for k, v in RUNS.items()}
+
+# The registration's table: condition, qwen3.6's column "shown slower there?"
+# verbatim, the run, the arms that answer it, and the arms whose direction is
+# set beside qwen3.6's. That is every arm where qwen3.6 showed the condition
+# slower, and for requests in flight MTP depth 2 at eight only, where it showed
+# its loss; elsewhere the result is reported without a comparison.
+CONDITIONS = [
+    ("`ngram-cache`", "yes", "d1", ["ngram-cache"], ["ngram-cache"]),
+    ("`ngram-mod`, lookup 24, drafts 48 to 64", "yes", "d1", ["ngram-mod-n24"], ["ngram-mod-n24"]),
+    ("`ngram-map-k4v`, drafts of 8", "no", "d1", ["ngram-map-k4v-m8"], []),
+    ("external draft model (Qwen3.5-0.8B, Q4_K_M, BOS override)", "yes", "d1", ["spec-ext-n4"], ["spec-ext-n4"]),
+    ("MTP depth 8, thinking on", "yes, once", "d1", ["spec-mtpe-n8"], ["spec-mtpe-n8"]),
+    ("MTP depth 4, thinking off", "not after matching length", "d2",
+     ["spec-mtpe-n4", "spec-mtpe-n4-cap"], []),
+    ("MTP depth 2 with requests in flight", "at 8 only, in two of three repeats", "d3",
+     ["spec-mtpe-n2", "spec-mtpe-n2-c4", "spec-mtpe-n2-c8", "spec-mtpe-n1-c8"],
+     ["spec-mtpe-n2-c8"]),
+]
+D3_RATIOS = [("spec-mtpe-n2", "baseline"), ("spec-mtpe-n2-c4", "baseline-c4"),
+             ("spec-mtpe-n2-c8", "baseline-c8"), ("spec-mtpe-n1", "baseline"),
+             ("spec-mtpe-n1-c8", "baseline-c8")]
+D3_INTERACTIONS = [("spec-mtpe-n2-c4", "spec-mtpe-n2"), ("spec-mtpe-n2-c8", "spec-mtpe-n2"),
+                   ("spec-mtpe-n1-c8", "spec-mtpe-n1")]
+
+
+def pct(level: float) -> str:
+    """A level as the text gives it: 99.375, 99.167."""
+    return f"{100 * level:.3f}".rstrip("0").rstrip(".")
+
+
+# ---- names -----------------------------------------------------------------------
+def parse(arm: str):
+    """(base, hard-capped, requests in flight) for a registered arm name."""
+    m = re.fullmatch(r"(.+?)(-cap)?(?:-c([48]))?", arm)
+    base, cap, n = m.group(1), bool(m.group(2)), int(m.group(3) or 1)
+    return base, cap, n
+
+
+def is_baseline(arm: str) -> bool:
+    return parse(arm)[0] in BASELINES
+
+
+def is_mtp(arm: str) -> bool:
+    return parse(arm)[0].startswith("spec-mtpe-")
+
+
+def depth(arm: str) -> int:
+    return int(parse(arm)[0].rsplit("n", 1)[1])
+
+
+def reference(run: str, arm: str) -> list[str]:
+    """The no-speculation arms an arm is compared with in its block."""
+    if run == "d1":
+        return list(BASELINES)
+    _, cap, n = parse(arm)
+    if run == "d2":
+        return ["baseline-cap" if cap else "baseline"]
+    return ["baseline" if n == 1 else f"baseline-c{n}"]
+
+
+def flags_of(arm: str) -> list[str]:
+    return FLAGS[parse(arm)[0]]
+
+
+def argv_of(man: dict, arm: str) -> list[str]:
+    """The server's whole argv as the runner builds it for the registered run."""
+    _, _, n = parse(arm)
+    slots = ["--parallel", str(n), "-cb"] if n > 1 else ["--parallel", "1"]
+    common = list(COMMON)
+    common[common.index("-c") + 1] = str(CTX * n)
+    flags = [x.replace("{DRAFT}", str(man.get("draft"))) for x in flags_of(arm)]
+    return (["taskset", "-c", "0-7", man.get("server_bin"), "-m", man.get("target"),
+             "--host", "127.0.0.1", "--port", str(PORT), "-t", "8", "-tb", "8"]
+            + slots + common + flags)
+
+
+def read_text(p: Path):
+    """A file's text, undecodable bytes replaced, or None when it cannot be read."""
+    try:
+        return p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def registered_target() -> dict:
+    """{split file name: (bytes, sha256)} from the registration's host section."""
+    text = read_text(ROOT / "PREREGISTRATION.md") or ""
+    stem = A.TARGET_NAME.replace("-00001-of-00002.gguf", "")
+    out = {}
+    for part, size, sha in re.findall(r"^\s*- `(-\d{5}-of-\d{5}\.gguf)` ([\d,]+) bytes, `([0-9a-f]{64})`",
+                                      text, re.M):
+        out[stem + part] = (int(size.replace(",", "")), sha)
+    return out
+
+
+def manifest_problems(man: dict, where: str, run: str, arms: list[str]) -> list[str]:
+    """Every field of a manifest that differs from the registered run."""
+    R = RUNS[run]
+    want = dict(A.MANIFEST)
+    want.update({
+        "think": R["think"], "hardcap_suffix": R["hardcap"],
+        "hardcap_arms": sorted(a for a in arms if parse(a)[1]),
+        "arms": {a: flags_of(a) for a in arms},
+        "arm_concurrency": {a: parse(a)[2] for a in arms},
+        "arm_ctx": {a: str(CTX * parse(a)[2]) for a in arms},
+        "load_pilot": False, "crash_gate": CRASH_GATE, "port": PORT,
+    })
+    out = [f"{where} manifest {k} is {man.get(k)!r}, the registration {v!r}"
+           for k, v in want.items() if man.get(k) != v]
+    if Path(man.get("target") or "").name != A.TARGET_NAME:
+        out.append(f"{where} target is {man.get('target')!r}")
+    reg = registered_target()
+    got = {Path(x.get("path") or "").name: x.get("sha256") for x in man.get("target_files") or []}
+    if not reg or got != {k: v[1] for k, v in reg.items()}:
+        out.append(f"{where} target files hash to {got}, the registration {({k: v[1] for k, v in reg.items()})}")
+    if any(parse(a)[0] == "spec-ext-n4" for a in arms):
+        if Path(man.get("draft") or "").name != DRAFT_NAME:
+            out.append(f"{where} drafter is {man.get('draft')!r}, not {DRAFT_NAME}")
+        if man.get("draft_sha256") != DRAFT_SHA256:
+            out.append(f"{where} drafter sha256 is {man.get('draft_sha256')!r}, the registration {DRAFT_SHA256}")
+        if man.get("draft_bytes") != DRAFT_BYTES:
+            out.append(f"{where} drafter is {man.get('draft_bytes')!r} bytes, the registration {DRAFT_BYTES}")
+    return out
+
+
+# ---- one arm-run -------------------------------------------------------------------
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def mapped_sig(res: dict):
+    """{path: sha256} of what the server mapped, or the error the runner recorded."""
+    m = res.get("server_mapped")
+    if not isinstance(m, dict) or "error" in m:
+        return {"error": (m or {}).get("error") if isinstance(m, dict) else "not recorded"}
+    return {p: (e.get("sha256") or e.get("error")) for p, e in m.items() if isinstance(e, dict)}
+
+
+def armrun(res, man, run: str, lib0, mapped0=None):
+    """(counted, why not, failure kind) for one arm-run record.
+
+    The failure kind is 'crash', 'collapse' or None. Only a crash counts
+    against an arm (the crash rule); a collapse is an arm-run that does not
+    count and is run again, and like a crash it is no common cause. In D3 a
+    collapse is no failure: the arm-run counts and is reported. `mapped0` is
+    what the run's first arm-run mapped; a server that mapped other shared
+    objects (a library swapped, or a different CUDA runtime on its path) does
+    not count.
+    """
+    if res is None:
+        return False, "no file", None
+    arm = str(res.get("arm"))
+    rows = res.get("rows") or []
+    if res.get("crashed"):
+        c = res["crashed"]
+        return False, f"crashed at {c.get('tag')}: {c.get('error')}", "crash"
+    ident = res.get("server_identity") or {}
+    if (ident.get("commit") or "")[:9] != COMMIT:
+        return False, f"server log names commit {ident.get('commit')!r}", None
+    if Path(ident.get("model_path") or "").name != Path(man.get("target") or "?").name:
+        return False, f"server loaded {ident.get('model_path')!r}", None
+    if lib0 is not None and res.get("server_lib_sha256") != lib0:
+        return False, "its shared libraries differ from those hashed when the run started", None
+    if mapped0 is not None and mapped_sig(res) != mapped0:
+        return False, "its server mapped other shared objects than the run's first arm-run", None
+    if (res.get("argv") or []) != argv_of(man, arm):
+        return False, "its argv differs from the registration", None
+    if res.get("cpus_allowed") not in ("0-7", "0,1,2,3,4,5,6,7"):
+        return False, f"server ran on vCPUs {res.get('cpus_allowed')}", None
+    if len(rows) != man.get("n_prompts", 40):
+        return False, f"{len(rows)} of {man.get('n_prompts')} prompts answered", None
+    if any(not ((r.get("predicted_n") or 0) > 0 and (r.get("predicted_ms") or 0) > 0) for r in rows):
+        return False, "a request with no tokens or no decode time", None
+    if any(not isinstance(r.get("t_start"), (int, float)) or not isinstance(r.get("t_end"), (int, float))
+           for r in rows):
+        return False, "a request without its start and end times", None
+    facts = res.get("server_log_facts")
+    if not isinstance(facts, dict):
+        return False, "no facts read from its server log", None
+    base, cap, n = parse(arm)
+    if (facts.get("n_slots"), facts.get("n_ctx_slot")) != (n, CTX):
+        return False, (f"its log shows n_slots {facts.get('n_slots')} and n_ctx_slot "
+                       f"{facts.get('n_ctx_slot')}, not {n} and {CTX}"), None
+    if n > 1 and (res.get("max_client_requests_in_flight") or 0) < n:
+        return False, f"at most {res.get('max_client_requests_in_flight')} requests in flight, not {n}", None
+    drafted = sum(r.get("draft_n") or 0 for r in rows)
+    accepted = sum(r.get("draft_n_accepted") or 0 for r in rows)
+    if base in BASELINES:
+        if drafted or facts.get("spec_lines"):
+            return False, f"a baseline that drafted {drafted} tokens or logged speculation", None
+    else:
+        spec_type = flags_of(arm)[flags_of(arm).index("--spec-type") + 1]
+        if not (facts.get("spec_started") and facts.get("spec_stats_types") == [spec_type]):
+            return False, (f"its log does not show {spec_type!r} starting (statistics lines for "
+                           f"{facts.get('spec_stats_types')}, error {facts.get('spec_init_error')!r})"), None
+        got = facts.get("spec_params") or {}
+        bad = {k: got.get(k) for k, v in PARAMS[base].items() if _num(got.get(k)) != v}
+        if bad:
+            return False, f"its log shows parameters {bad}, not the registered {PARAMS[base]}", None
+    if cap and any(r.get("predicted_n") != MAX_TOKENS for r in rows):
+        return False, f"an ignore_eos request that did not generate {MAX_TOKENS} tokens", None
+    if is_mtp(arm) and run != "d3" and (drafted == 0 or accepted / drafted < COLLAPSE):
+        return False, f"acceptance collapsed, {accepted}/{drafted}", "collapse"
+    return True, "", None
+
+
+ATTEMPTS = (("first", "sq1"), ("retry", "retry"), ("retry2", "retry2"))
+
+
+def attempt_dir(run_dir: Path, attempt: str, arm: str, rep: int) -> Path:
+    return run_dir / "sq1" if attempt == "first" else run_dir / f"{dict(ATTEMPTS)[attempt]}_{arm}_rep{rep}"
+
+
+def read_json(p: Path):
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def kernel_xids(run_dir: Path):
+    """Every Xid line as (time, pid, code, line), or None if the kernel log was
+    not read (a_report.kernel_xids, reading undecodable bytes as replaced)."""
+    txt = read_text(run_dir / "kernel.log")
+    if txt is None:
+        return None
+    if "-- No entries --" not in txt and not re.search(r"^\d{4}-\d\d-\d\dT", txt, re.M):
+        return None
+    out = []
+    for line in txt.splitlines():
+        code = re.search(r"Xid \(PCI:[^)]*\): (\d+),", line)
+        if "Xid" in line and not code:
+            out.append((None, None, None, line))
+        elif code:
+            m = re.search(r"pid=(\d+)", line)
+            try:
+                t = dt.datetime.fromisoformat(line.split()[0]).timestamp()
+            except (ValueError, IndexError):
+                t = None
+            out.append((t, int(m.group(1)) if m else None, int(code.group(1)), line))
+    return out
+
+
+def tz_of(run_dir: Path):
+    env = read_text(run_dir / "env.txt") or ""
+    m = re.search(r"^date: \S+([+-]\d\d:\d\d)$", env, re.M)
+    return dt.datetime.strptime(m.group(1).replace(":", ""), "%z").tzinfo if m else None
+
+
+def execution_order(run_dir: Path, man: dict) -> list[tuple[int, str, str]]:
+    """Every attempt in the order it ran: the square's rows, then the retries by
+    their manifests' creation time (each retry is its own run, one after another)."""
+    order = [(rep, arm, "first") for rep, row in enumerate(man.get("schedule") or []) for arm in row]
+    later = []
+    for d in run_dir.iterdir() if run_dir.is_dir() else []:
+        m = re.fullmatch(r"(retry2?)_(.+)_rep(\d+)", d.name)
+        if not (m and d.is_dir()):
+            continue
+        created = (read_json(d / "manifest.json") or {}).get("created") or ""
+        try:
+            when = dt.datetime.strptime(created, "%Y-%m-%dT%H:%M:%S%z").timestamp()
+        except ValueError:
+            when = float("inf")
+        later.append((when, d.name, (int(m.group(3)), m.group(2), m.group(1))))
+    return order + [x[2] for x in sorted(later)]
+
+
+def load(run_dir: Path):
+    """Everything the reading needs, or (None, problems) when the run cannot be read."""
+    problems, notes = [], []
+    d = run_dir / "sq1"
+    man = read_json(d / "manifest.json")
+    if not isinstance(man, dict):
+        return None, [f"{d}/manifest.json is missing or not JSON"]
+    run = SEED_RUN.get(man.get("schedule_seed"))
+    if run is None:
+        return None, [f"the manifest's schedule seed {man.get('schedule_seed')!r} is not a "
+                      f"registered Phase D run"]
+    arms = RUNS[run]["arms"]
+    if man.get("load_pilot"):
+        problems.append("the manifest is a load pilot's")
+    problems += manifest_problems(man, "sq1", run, arms)
+    problems += [f"sq1 manifest {k} is {man.get(k)!r}, the registration {v!r}"
+                 for k, v in (("order_mode", "williams"), ("repeats", REPEATS)) if man.get(k) != v]
+    runner = ROOT / "bench" / "retest_runner.py"
+    if man.get("runner_sha256") != hashlib.sha256(runner.read_bytes()).hexdigest():
+        notes.append("the runner that ran is not byte-identical to bench/retest_runner.py in this tree")
+
+    def markers(dd: Path, name: str):
+        if (dd / "RUN_FAILED.json").exists():
+            for p in (read_json(dd / "RUN_FAILED.json") or {}).get("problems", []):
+                notes.append(f"{name} RUN_FAILED: {p}")
+                if "model file changed" in p:
+                    problems.append(f"{name}: {p}")
+        elif not (dd / "RUN_COMPLETE.json").exists():
+            problems.append(f"{name} has neither RUN_COMPLETE.json nor RUN_FAILED.json")
+    markers(d, "sq1")
+    lib0 = man.get("server_lib_sha256")
+    if not lib0:
+        problems.append("the manifest holds no library hashes to compare arm-runs with")
+    raw = {}
+    for rep in range(REPEATS):
+        for arm in arms:
+            for attempt, _ in ATTEMPTS:
+                ad = attempt_dir(run_dir, attempt, arm, rep)
+                f = ad / (f"{arm}__rep{rep}.json" if attempt == "first" else f"{arm}__rep0.json")
+                if attempt != "first" and not ad.exists():
+                    continue
+                res = read_json(f) if f.exists() else None
+                if res is not None:
+                    res["_dir"] = str(ad)
+                if attempt != "first":
+                    rman = read_json(ad / "manifest.json") or {}
+                    rp = manifest_problems(rman, ad.name, run, [arm])
+                    rp += [f"{ad.name} manifest {k} is {rman.get(k)!r}, the registration {v!r}"
+                           for k, v in (("order_mode", "cyclic"), ("repeats", 1)) if rman.get(k) != v]
+                    if rman.get("server_lib_sha256") != lib0:
+                        rp.append(f"{ad.name} hashed other libraries when it started")
+                    if (rman.get("target_sha256"), rman.get("target_files")) != \
+                            (man.get("target_sha256"), man.get("target_files")):
+                        rp.append(f"{ad.name} hashed another target than sq1 did")
+                    problems += rp
+                    markers(ad, ad.name)
+                raw[(rep, arm, attempt)] = res
+    order = execution_order(run_dir, man)
+    # what the run's first arm-run mapped, the reference for every server after it
+    mapped0 = next((mapped_sig(raw[k]) for k in order if raw.get(k)
+                    and "error" not in mapped_sig(raw[k])), None)
+    if mapped0 is None:
+        problems.append("no arm-run records what its server mapped, so the libraries in use are unchecked")
+    xids = kernel_xids(run_dir)
+    if xids is None:
+        notes.append("kernel.log is missing or unreadable: Xid lines were not checked")
+        # any crashed arm-run, a baseline's too: a baseline's Xid 109 decides
+        # whether the other arms' Xid 109s count
+        if any(r and r.get("crashed") for r in raw.values()):
+            problems.append("an arm-run crashed and the kernel log could not be read, so "
+                            "whether a crash was an Xid 109 against its server cannot be told")
+    cells, attempts_of, collapsed, counted_as = {}, {}, [], {}
+    for rep in range(REPEATS):
+        for arm in arms:
+            for attempt, _ in ATTEMPTS:
+                if (rep, arm, attempt) not in raw:
+                    continue
+                res = raw[(rep, arm, attempt)]
+                ok, why, kind = armrun(res, man, run, lib0, mapped0)
+                # an Xid 109 against this arm-run's server, whether or not it crashed:
+                # a baseline's excuses the other arms' (the registration's "has one")
+                host = bool(xids and res and res.get("server_pid")
+                            and any(p == res["server_pid"] and c == 109 for _, p, c, _ in xids))
+                attempts_of.setdefault((rep, arm), []).append(
+                    {"attempt": attempt, "ok": ok, "why": why, "kind": kind, "host": host})
+                if not ok:
+                    notes.append(f"not counted: rep{rep} {arm} ({attempt}): {why}"
+                                 + (" [Xid 109 against its server]" if host else ""))
+                elif (rep, arm) not in cells:
+                    cells[(rep, arm)] = res
+                    counted_as[(rep, arm)] = attempt
+                    if run == "d3" and is_mtp(arm):
+                        rows = res["rows"]
+                        dn = sum(r.get("draft_n") or 0 for r in rows)
+                        da = sum(r.get("draft_n_accepted") or 0 for r in rows)
+                        if dn == 0 or da / dn < COLLAPSE:
+                            collapsed.append(f"rep{rep} {arm}: acceptance {da}/{dn}, counted (D3)")
+    return {"man": man, "run": run, "arms": arms, "cells": cells, "attempts": attempts_of,
+            "notes": notes, "problems": problems, "xids": xids, "collapsed": collapsed,
+            "order": order, "counted_as": counted_as}, problems
+
+
+def common_reason(data: dict):
+    """(reason, count) when one reason not to count, other than a crash or a
+    collapse, holds for half the square's first arm-runs or more, baselines
+    among them, else None.
+
+    Baselines among them means every baseline arm of the run has a first
+    arm-run with that reason. A reason the baselines do not share belongs to
+    the arms that have it (D1's speculative types not starting, D2's ignore_eos
+    arms short of 512 tokens) and is retried cell by cell. One the baselines
+    share (an argv the driver builds wrongly, a library swapped) belongs to the
+    run, and a retry would only repeat it; bench/run_d.sh stops and writes it to
+    the run's directory.
+    """
+    why: dict = {}
+    for (rep, arm), att in data["attempts"].items():
+        first = next((a for a in att if a["attempt"] == "first"), None)
+        if first and not first["ok"] and first["kind"] is None and first["why"] != "no file":
+            k = re.sub(r"\d+|'[^']*'|\{[^}]*\}|\[[^\]]*\]", "#", first["why"])
+            why.setdefault(k, []).append(arm)
+    total = REPEATS * len(data["arms"])
+    bases = [a for a in data["arms"] if is_baseline(a)]
+    for k, arms in sorted(why.items(), key=lambda kv: -len(kv[1])):
+        if len(arms) * 2 >= total and all(b in arms for b in bases):
+            return k, len(arms)
+    return None
+
+
+def retries(run_dir: Path, n: int) -> list[tuple[str, int]]:
+    """The (arm, block) cells bench/run_d.sh runs as attempt n + 1."""
+    data, _ = load(run_dir)
+    if data is None:
+        raise SystemExit(f"cannot read {run_dir}")
+    common = common_reason(data)
+    if common:
+        raise SystemExit(f"{common[1]} of the square's {REPEATS * len(data['arms'])} first arm-runs, "
+                         f"the baselines among them, do not count for one reason, '{common[0]}': it is "
+                         f"the run's, and retries would repeat it")
+    out = []
+    for rep in range(REPEATS):
+        for arm in data["arms"]:
+            if (rep, arm) in data["cells"]:
+                continue
+            made = [a["attempt"] for a in data["attempts"].get((rep, arm), [])]
+            if n == 1 and made in ([], ["first"]):
+                out.append((arm, rep))
+            elif n == 2 and is_baseline(arm) and "retry" in made and "retry2" not in made:
+                out.append((arm, rep))
+    return out
+
+
+def xid_baselines(run: str, arm: str) -> list[str]:
+    """The baselines whose own Xid 109 makes an arm's Xid 109 not count: every
+    baseline of the run, and in D3 those at the arm's level."""
+    if run == "d3":
+        return reference("d3", arm)
+    return [a for a in RUNS[run]["arms"] if is_baseline(a)]
+
+
+def crash_rule(data: dict, run: str) -> dict:
+    """The registered crash rule, for every arm of every run (D3 per level).
+
+    A crash is a server that died or a request that failed. For each arm, the
+    blocks with a crash that counts: any crash that is not an Xid 109 against
+    the arm's server, and an Xid 109 against it only when no baseline of the run
+    (in D3, at the same level) has one against its own server, in any attempt,
+    whether or not that attempt crashed. Returns
+    {arm: {"blocks": [...], "xid": whether any counted crash was an Xid 109}}
+    for every arm with a counted block.
+    """
+    # an arm "has one" when any attempt's server had an Xid 109, crashed or not
+    had_xid = {a for (rep, a), att in data["attempts"].items() if any(x["host"] for x in att)}
+    out = {}
+    for arm in data["arms"]:
+        base_xid = any(b in had_xid for b in xid_baselines(run, arm))
+        blocks, xid = [], False
+        for rep in range(REPEATS):
+            counted = [x for x in data["attempts"].get((rep, arm), [])
+                       if x["kind"] == "crash" and (not x["host"] or not base_xid)]
+            if counted:
+                blocks.append(rep)
+                xid = xid or any(x["host"] for x in counted)
+        if blocks:
+            out[arm] = {"blocks": blocks, "xid": xid}
+    return out
+
+
+def crash_verdicts(data: dict, run: str):
+    """(failing, crashing, blocked) under the crash rule.
+
+    failing and crashing: {speculative arm: blocks} with two or more counted
+    blocks, crashing when any counted crash was an Xid 109. blocked: {arm:
+    failing baselines} for every speculative arm compared with a baseline that
+    reached two counted blocks: in D1 both baselines, so either failing blocks
+    the arm, whose estimate uses both; in D2 the one of its stopping mode; in D3
+    the one at its level (`reference`).
+    """
+    rule = crash_rule(data, run)
+    over = {a: r for a, r in rule.items() if len(r["blocks"]) >= 2}
+    base_fail = [a for a in over if is_baseline(a)]
+    fail = {a: r["blocks"] for a, r in over.items() if not is_baseline(a) and not r["xid"]}
+    crash = {a: r["blocks"] for a, r in over.items() if not is_baseline(a) and r["xid"]}
+    blocked = {}
+    for arm in data["arms"]:
+        if is_baseline(arm):
+            continue
+        hit = [b for b in base_fail if b in reference(run, arm)]
+        if hit:
+            blocked[arm] = hit
+    return fail, crash, blocked, rule
+
+
+# ---- measures ---------------------------------------------------------------------
+def rate(r) -> float:
+    return math.log(r["predicted_n"] / r["predicted_ms"])
+
+
+def full_load_window(rows: list[dict]):
+    """The window while the server is full, or None.
+
+    Tokens generated from the first request sent until the queue is empty and
+    the first client worker goes idle, over that time. The queue is empty once
+    the last request has been sent, at the latest `t_start`; the first worker
+    goes idle at the first response after that, the earliest `t_end` later than
+    it. Requests finished by then count whole. A request still running then
+    counts as if its tokens came evenly over its decode time, `[t_end -
+    predicted_ms / 1000, t_end]`: the server reports only a request's totals.
+    `interpolated` is the part of `tokens` counted that way. With one request in
+    flight the window is the whole arm-run and nothing is interpolated.
+    """
+    timed = [r for r in rows if isinstance(r.get("t_start"), (int, float))
+             and isinstance(r.get("t_end"), (int, float))]
+    if not timed:
+        return None
+    t0 = min(r["t_start"] for r in timed)
+    last_sent = max(r["t_start"] for r in timed)
+    later = [r["t_end"] for r in timed if r["t_end"] > last_sent]
+    if not later:
+        return None
+    t_idle = min(later)
+    tokens = interp = 0.0
+    for r in timed:
+        n = r.get("predicted_n") or 0
+        if r["t_end"] <= t_idle:
+            tokens += n
+            continue
+        dec = (r.get("predicted_ms") or 0) / 1000.0
+        if dec <= 0:
+            continue
+        part = n * min(max((t_idle - (r["t_end"] - dec)) / dec, 0.0), 1.0)
+        tokens += part
+        interp += part
+    if t_idle <= t0:
+        return None
+    return {"rate": tokens / (t_idle - t0), "tokens": tokens, "interpolated": interp,
+            "start": t0, "end": t_idle}
+
+
+def full_load_rate(rows: list[dict]):
+    w = full_load_window(rows)
+    return w["rate"] if w else None
+
+
+def whole_rate(rows: list[dict]):
+    """The arm-run's whole aggregate: tokens over first request sent to last response."""
+    timed = [r for r in rows if isinstance(r.get("t_start"), (int, float))
+             and isinstance(r.get("t_end"), (int, float))]
+    if not timed:
+        return None
+    t0, t1 = min(r["t_start"] for r in timed), max(r["t_end"] for r in timed)
+    return sum(r.get("predicted_n") or 0 for r in timed) / (t1 - t0) if t1 > t0 else None
+
+
+def t_interval(xs: list[float], level: float):
+    m = st.mean(xs)
+    se = st.stdev(xs) / math.sqrt(len(xs))
+    lo, hi = A.interval(m, se, len(xs) - 1, level)
+    return m, lo, hi
+
+
+STATS = re.compile(r"statistics\s+([A-Za-z0-9_-]+): #calls\(b,g,a\) =\s*(\d+)\s+(\d+)\s+(\d+), "
+                   r"#gen drafts =\s*(\d+), #acc drafts =\s*(\d+), #gen tokens =\s*(\d+), "
+                   r"#acc tokens =\s*(\d+)(?:, #mean acc len = [\d.]+, #acc rate/pos = \(([^)]*)\))?")
+
+
+def log_drafting(res: dict, n_warm: int):
+    """Measured requests' drafting from the server log's cumulative statistics:
+    the last line minus the one after the warm-up's `n_warm` requests. Used for
+    MTP only: for the n-gram and draft-model types the logged counts are the
+    implementation's and do not match the responses' when the server
+    checkpoints (in the smoke test, ngram-cache 189 accepted in the log against
+    97 in the responses, draft-simple 420 against 243)."""
+    path = Path(res.get("_dir", ".")) / str(res.get("server_log") or "")
+    text = read_text(path)
+    if text is None:
+        return None
+    lines = []
+    for m in STATS.finditer(text):
+        calls = int(m.group(4))
+        pos = [float(x) for x in m.group(9).split(",")] if m.group(9) else []
+        lines.append({"accept_calls": calls, "gen_tokens": int(m.group(7)), "acc_tokens": int(m.group(8)),
+                      "pos": [round(p * calls) for p in pos]})
+    if len(lines) <= n_warm:
+        return None
+    a, b = lines[n_warm - 1], lines[-1]
+    pos = [y - x for x, y in zip(a["pos"] + [0] * (len(b["pos"]) - len(a["pos"])), b["pos"])]
+    return {"lines": len(lines), "steps": b["accept_calls"] - a["accept_calls"],
+            "drafted": b["gen_tokens"] - a["gen_tokens"], "accepted": b["acc_tokens"] - a["acc_tokens"],
+            "pos": pos}
+
+
+PER_POS = re.compile(r"\| task (\d+) \|\s+acc per pos = \(([^)]*)\)")
+
+
+def log_requests(res: dict):
+    """Per measured request, one request in flight: (steps, drafted, accepted,
+    counts by position), as analysis/a_more.py's `log_requests` reads them.
+
+    The statistics line after each request is cumulative, so a request's steps,
+    drafted and accepted tokens are the differences from the line before; its
+    `acc per pos` line gives each position's share of its own verification
+    steps, three decimals, which times a request's few hundred steps rounds to
+    the exact count. The first line is the warm-up's. None when the log cannot
+    be read or its lines do not pair with the requests.
+    """
+    text = read_text(Path(res.get("_dir", ".")) / str(res.get("server_log") or ""))
+    if text is None:
+        return None
+    stats, perpos = [], []
+    for line in text.splitlines():
+        m = STATS.search(line)
+        if m:
+            stats.append((int(m.group(4)), int(m.group(7)), int(m.group(8))))
+            continue
+        m = PER_POS.search(line)
+        if m:
+            perpos.append([float(x) for x in m.group(2).split(",")])
+    if len(stats) != len(perpos) or len(stats) != len(res.get("rows") or []) + 1:
+        return None
+    out = []
+    for i in range(1, len(stats)):
+        (pa, pg, pc), (ca, cg, cc) = stats[i - 1], stats[i]
+        steps = ca - pa
+        out.append({"steps": steps, "drafted": cg - pg, "accepted": cc - pc,
+                    "pos": [round(r * steps) for r in perpos[i]]})
+    return out
+
+
+def telemetry(run_dir: Path) -> list[dict]:
+    """The 1 s GPU samples, in env.txt's zone."""
+    tz = tz_of(run_dir)
+    text = read_text(run_dir / "telemetry.csv")
+    if text is None or tz is None:
+        return []
+    out = []
+    rd = csv.reader(text.splitlines())
+    head = [h.strip() for h in next(rd, [])]
+    for r in rd:
+        if len(r) != len(head):
+            continue
+        d = dict(zip(head, (x.strip() for x in r)))
+        try:
+            t = dt.datetime.strptime(d["timestamp"], "%Y/%m/%d %H:%M:%S.%f").replace(tzinfo=tz).timestamp()
+            out.append({"t": t, "temp": float(d["temperature.gpu"]),
+                        "sm": float(d["clocks.current.sm [MHz]"].split()[0]),
+                        "w": float(d["power.draw [W]"].split()[0]),
+                        "mem": float(d["memory.used [MiB]"].split()[0]),
+                        "cap": bool(int(d["clocks_event_reasons.active"], 16) & 0x4)})
+        except (KeyError, ValueError, IndexError):
+            continue
+    return out
+
+
+def fmt(x, spec: str) -> str:
+    """A number, or '-' when there is none (no nan in a printed table)."""
+    return "-" if x is None or (isinstance(x, float) and math.isnan(x)) else format(x, spec)
+
+
+# ---- the report ---------------------------------------------------------------------
+def no_verdicts(why: list[str]) -> int:
+    print("\nNo verdicts: " + "; ".join(why) + ".")
+    return 1
+
+
+def gates(run_dir: Path, data: dict) -> list[str]:
+    """Every registered reason not to compute verdicts, except the prompt count."""
+    why = list(data["problems"])
+    if not (run_dir / "RUN_COMPLETE").exists():
+        why.append("the driver did not write RUN_COMPLETE")
+    env = read_text(run_dir / "env.txt") or ""
+    if not re.search(r"^pilot: 0 ", env, re.M) or "pilot" in run_dir.resolve().parts:
+        why.append("env.txt does not record a run that is not a pilot")
+    m = re.search(r"^run: (\S+) ", env, re.M)
+    if not m or m.group(1) != data["run"]:
+        why.append(f"env.txt names run {m.group(1) if m else None!r}, the manifest's seed {data['run']}")
+    if not (run_dir / "gpu_state_after.txt").exists():
+        why.append("the clock-state check at the end of the run is not recorded")
+    return why
+
+
+def main(run_dir: Path) -> int:
+    data, problems = load(run_dir)
+    if data is None:
+        print(f"# Phase D, {run_dir.name}")
+        return no_verdicts(problems)
+    run, cells, man = data["run"], data["cells"], data["man"]
+    arms = data["arms"]
+    level = 1 - ALPHA / N_COMPARISONS[run]
+    data["tele"] = telemetry(run_dir)
+    print(f"# Phase D, {run.upper()}, {run_dir.name}: {len(cells)} of {REPEATS * len(arms)} cells counted")
+    print(f"\nSpeculation started is read from the line `{SPEC_START_LINE}` naming the arm's type, "
+          f"with `adding speculative implementation` for it alone, `speculative decoding context "
+          f"initialized`, and no `failed to initialize speculative decoding context`.")
+    print(f"Bonferroni over {N_COMPARISONS[run]} comparisons: {pct(level)} % intervals.")
+    for n in data["notes"]:
+        print(f"- {n}")
+    for c in data["collapsed"]:
+        print(f"- collapse: {c}")
+    why = gates(run_dir, data)
+    if not cells:
+        return no_verdicts(why + ["no counted arm-runs"])
+    tags = [r["tag"] for r in next(iter(cells.values()))["rows"]]
+    short = sorted({r["tag"] for res in cells.values() for r in res["rows"]
+                    if (r.get("predicted_n") or 0) < MIN_TOKENS
+                    or r.get("finish_reason") not in ("length", "stop")})
+    # D2: a request that returns reasoning text is left out with its prompt, in
+    # every arm; the arm-run itself counts
+    thinking = sorted({r["tag"] for res in cells.values() for r in res["rows"]
+                       if r.get("reasoning_content")}) if run == "d2" else []
+    out = sorted(set(short) | set(thinking))
+    use = [t for t in tags if t not in out]
+    print(f"\nPrompts: {len(tags)}. Left out (a counted request with fewer than {MIN_TOKENS} tokens or an "
+          f"end other than length or stop{', in either stopping mode' if run == 'd2' else ''}): "
+          f"{short or 'none'}.")
+    if run == "d2":
+        print(f"Left out for a request that returned reasoning text with thinking off: {thinking or 'none'}.")
+    if run != "d3" and len(out) > MAX_PROMPTS_OUT:
+        why.append(f"{len(out)} prompts left out, more than {MAX_PROMPTS_OUT}")
+    if run == "d3" and short:
+        print("D3's measure is per arm-run, over every request; the rule that leaves prompts out "
+              "does not apply, and these prompts are listed only.")
+    # the crash rule, the same in every run (D3 per level)
+    fail, xid, blocked, rule = crash_verdicts(data, run)
+    for a in arms:
+        if a in rule:
+            r = rule[a]
+            print(f"- {a}: a crash that counts in blocks {r['blocks']}"
+                  + (", an Xid 109 against its server among them" if r["xid"] else ""))
+    # described over the kept prompts in every run; in D3 the measure itself
+    # keeps every prompt, and drafting at N in flight is read from cumulative
+    # log lines that cannot be split by prompt
+    conditions(run_dir, data, man, use)
+    if run == "d3":
+        verdict = read_d3(data, level, fail, use)
+    else:
+        verdict = read_d12(run, data, use, level, fail)
+    if verdict is None:
+        return no_verdicts(why + ["fewer than two prompts left"])
+    verdict["crashing"] = xid
+    verdict["blocked"] = blocked
+    verdict["arms"] = [a for a in arms if not is_baseline(a)]
+    if why:
+        return no_verdicts(why)
+    print_verdicts(run, verdict, fail)
+    return 0
+
+
+def blocks_with(cells, arm, refs):
+    return [rep for rep in range(REPEATS) if (rep, arm) in cells and any((rep, b) in cells for b in refs)]
+
+
+def row_of(cells, rep, arm, tag):
+    return next(x for x in cells[(rep, arm)]["rows"] if x["tag"] == tag)
+
+
+def length_against_baseline(run, cells, arms, use):
+    print("\n## Generated length against no speculation (described): per prompt, mean over blocks")
+    for arm in arms:
+        if is_baseline(arm):
+            continue
+        refs = reference(run, arm)
+        vals = []
+        for t in use:
+            per = [math.log(row_of(cells, rep, arm, t)["predicted_n"]) - st.mean(
+                math.log(row_of(cells, rep, b, t)["predicted_n"]) for b in refs if (rep, b) in cells)
+                for rep in blocks_with(cells, arm, refs)]
+            if per:
+                vals.append(st.mean(per))
+        if vals:
+            print(f"- {arm}: length ratio {math.exp(st.mean(vals)):.4f}; prompts outside 0.952 to 1.050: "
+                  f"{sum(abs(v) > math.log(1.05) for v in vals)}")
+
+
+def read_d12(run, data, use, level, fail):
+    cells = data["cells"]
+    arms = data["arms"]
+    if len(use) < 2:
+        return None
+
+    def row(rep, arm, tag):
+        return row_of(cells, rep, arm, tag)
+
+    def ref(rep, tag, refs):
+        return st.mean(rate(row(rep, b, tag)) for b in refs if (rep, b) in cells)
+
+    def diffs(arm, prompts, refs):
+        bl = blocks_with(cells, arm, refs)
+        if not bl:
+            return [], [], []
+        one = {(rep, t): rate(row(rep, arm, t)) - ref(rep, t, refs) for rep in bl for t in prompts}
+        return ([st.mean(one[(rep, t)] for rep in bl) for t in prompts],
+                [st.mean(one[(rep, t)] for t in prompts) for rep in bl], bl)
+
+    def paired(a, b):
+        bl = [rep for rep in range(REPEATS) if (rep, a) in cells and (rep, b) in cells]
+        if len(bl) < 2:
+            return None
+        pp = [st.mean(rate(row(rep, a, t)) - rate(row(rep, b, t)) for rep in bl) for t in use]
+        pb = [st.mean(rate(row(rep, a, t)) - rate(row(rep, b, t)) for t in use) for rep in bl]
+        return A.combined(pp, pb), len(bl)
+
+    spec = [a for a in arms if not is_baseline(a)]
+    print(f"\n## Decode-rate ratio to no speculation ({len(use)} prompts)")
+    print(f"| arm | against | blocks | ratio | {pct(level)} % interval | 90 % interval | df |")
+    print("|---|---|---|---|---|---|---|")
+    est = {}
+    for arm in spec:
+        refs = reference(run, arm)
+        pp, pb, bl = diffs(arm, use, refs)
+        if len(bl) < 2:
+            print(f"| {arm} | {', '.join(refs)} | {len(bl)} | too few | | | |")
+            continue
+        m, se, df = A.combined(pp, pb)
+        lo, hi = A.interval(m, se, df, level)
+        lo90, hi90 = A.interval(m, se, df, 0.90)
+        est[arm] = {"m": m, "lo": lo, "hi": hi, "lo90": lo90, "hi90": hi90, "blocks": len(bl), "pb": pb}
+        print(f"| {arm} | {', '.join(refs)} | {len(bl)} | {math.exp(m):.4f} | {math.exp(lo):.4f} to "
+              f"{math.exp(hi):.4f} | {math.exp(lo90):.4f} to {math.exp(hi90):.4f} | {df:.1f} |")
+    if run == "d1":
+        pb = [rep for rep in range(REPEATS) if (rep, "baseline") in cells and (rep, "baseline-b") in cells]
+        if len(pb) >= 2:
+            (m, se, df), nb = paired("baseline-b", "baseline")
+            lo, hi = A.interval(m, se, df, 0.90)
+            print(f"\nbaseline-b against baseline (described), {nb} blocks: {math.exp(m):.4f}, 90 % "
+                  f"{math.exp(lo):.4f} to {math.exp(hi):.4f}; identical text in "
+                  f"{sum(A.text(row(r, 'baseline', t)) == A.text(row(r, 'baseline-b', t)) for r in pb for t in use)}"
+                  f" of {len(pb) * len(use)} requests")
+        p = paired("spec-mtpe-n8", "spec-mtpe-n7")
+        if p:
+            (m, se, df), nb = p
+            lo, hi = A.interval(m, se, df, 0.95)
+            print(f"Depth 8 against depth 7 (described), {nb} blocks: {math.exp(m):.4f}, 95 % "
+                  f"{math.exp(lo):.4f} to {math.exp(hi):.4f}")
+    p6 = None
+    if run == "d2":
+        p = paired("spec-mtpe-n4-cap", "spec-mtpe-n2-cap")
+        if p:
+            (m, se, df), nb = p
+            _, hi = A.interval(m, se, df, 0.90)
+            p6 = {"m": m, "hi": hi, "blocks": nb}
+            print(f"\nignore_eos depth 4 against depth 2, {nb} blocks: {math.exp(m):.4f}, one-sided 95 % "
+                  f"upper bound {math.exp(hi):.4f}")
+        print("\nFree stop against ignore_eos (described): ratio with free stop over ratio with ignore_eos")
+        for d in (1, 2, 4):
+            f, c = f"spec-mtpe-n{d}", f"spec-mtpe-n{d}-cap"
+            if f in est and c in est:
+                print(f"- depth {d}: {math.exp(est[f]['m']):.4f} / {math.exp(est[c]['m']):.4f} = "
+                      f"{math.exp(est[f]['m'] - est[c]['m']):.4f}")
+        print("\nShare of each ignore_eos arm's tokens, pooled over its kept prompts and counted blocks, "
+              "generated after the same arm's free-stop length for the same prompt in the same block "
+              "(described):")
+        for arm in ("baseline-cap", "spec-mtpe-n1-cap", "spec-mtpe-n2-cap", "spec-mtpe-n4-cap"):
+            free = arm[:-len("-cap")]
+            after = total = 0
+            for rep in range(REPEATS):
+                if (rep, arm) in cells and (rep, free) in cells:
+                    for t in use:
+                        n_cap = row(rep, arm, t)["predicted_n"]
+                        after += max(n_cap - row(rep, free, t)["predicted_n"], 0)
+                        total += n_cap
+            print(f"- {arm}: {after / total:.4f} of {total} tokens" if total else f"- {arm}: no pair")
+    length_against_baseline(run, cells, arms, use)
+    drafting(run, data, use, {a: math.exp(e["m"]) for a, e in est.items()})
+    return {"est": est, "p6": p6, "ia": {}, "level": level}
+
+
+def drafting(run, data, use, ratio):
+    """Drafted and accepted tokens, steps, acceptance by position and step cost (described)."""
+    cells = data["cells"]
+    print("\n## Drafting (described)")
+    print("| arm | drafted | accepted | acceptance | steps | tokens per step | ratio | step cost "
+          "| steps from | acceptance by position |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
+    for arm in data["arms"]:
+        if is_baseline(arm):
+            continue
+        keep = (lambda t: True) if run == "d3" else (lambda t: t in use)
+        mine = [(rep, res) for (rep, a), res in sorted(cells.items()) if a == arm]
+        rows = [r for _, res in mine for r in res["rows"] if keep(r["tag"])]
+        if not rows:
+            continue
+        dn = sum(r.get("draft_n") or 0 for r in rows)
+        da = sum(r.get("draft_n_accepted") or 0 for r in rows)
+        n = sum(r["predicted_n"] for r in rows)
+        steps, n_steps, pos, source = None, n, [], "-"
+        if is_mtp(arm) and parse(arm)[2] == 1:
+            # per request, from the log, as analysis/a_more.py counts them
+            per = [(res, log_requests(res)) for _, res in mine]
+            ok = [(res, q) for res, q in per if q]
+            steps = (sum(q_["steps"] for res, q in ok for q_, r in zip(q, res["rows"]) if keep(r["tag"]))
+                     if ok else None)
+            n_steps = sum(r["predicted_n"] for res, q in ok for r in res["rows"] if keep(r["tag"]))
+            width = max((len(q_["pos"]) for _, q in ok for q_ in q), default=0)
+            pos = [sum(q_["pos"][i] for res, q in ok for q_, r in zip(q, res["rows"])
+                       if keep(r["tag"]) and i < len(q_["pos"])) for i in range(width)]
+            source = f"log, per request ({len(ok)} of {len(per)} logs)"
+        elif is_mtp(arm):
+            # several requests in flight interleave their lines: the cumulative
+            # statistics after the warm-up, every request, positions rounded
+            logs = [log_drafting(res, parse(arm)[2]) for _, res in mine]
+            ok = [x for x in logs if x]
+            steps = sum(x["steps"] for x in ok) if ok else None
+            n_steps = sum(r["predicted_n"] for (_, res), x in zip(mine, logs) if x for r in res["rows"])
+            width = max((len(x["pos"]) for x in ok), default=0)
+            pos = [sum(x["pos"][i] for x in ok if i < len(x["pos"])) for i in range(width)]
+            source = f"log, cumulative ({len(ok)} of {len(logs)} logs)"
+        else:
+            steps = sum(r["predicted_n"] - 1 - (r.get("draft_n_accepted") or 0) for r in rows)
+            source = "responses, n - 1 - accepted"
+        tps = n_steps / steps if steps else None
+        r = ratio.get(arm)
+        print(f"| {arm} | {dn} | {da} | {fmt(da / dn if dn else None, '.3f')} | {fmt(steps, 'd')} | "
+              f"{fmt(tps, '.4f')} | {fmt(r, '.4f')} | {fmt(tps / r if (tps and r) else None, '.3f')} | "
+              f"{source} | {', '.join(f'{c / steps:.3f}' for c in pos) if (pos and steps) else '-'} |")
+    print("\nDrafted and accepted are the responses'. For MTP, steps are verification steps from the "
+          "server log and tokens per step is generated tokens over them, as analysis/a_more.py counts "
+          "them; acceptance by position is the share of steps that accepted at least i draft tokens. "
+          "For the n-gram and draft-model arms the log's counts are the implementation's and do not "
+          "match the responses' when the server checkpoints, and the responses carry no counts by "
+          "position: steps are the target's forward passes after the first token, n - 1 - accepted. "
+          "The step cost is tokens per step over the ratio.")
+    params = {}
+    for (rep, a), res in cells.items():
+        p_ = (res.get("server_log_facts") or {}).get("spec_params")
+        if p_:
+            params.setdefault(a, p_)
+    for a, p_ in params.items():
+        print(f"- {a}: parameters in effect from its log: "
+              + ", ".join(f"{k}={v}" for k, v in sorted(p_.items())))
+
+
+def read_d3(data, level, fail, use):
+    cells = data["cells"]
+    win = {k: full_load_window(v["rows"]) for k, v in cells.items()}
+    full = {k: (w["rate"] if w else None) for k, w in win.items()}
+    whole = {k: whole_rate(v["rows"]) for k, v in cells.items()}
+
+    def per_block(arm, base, rates):
+        return {rep: math.log(rates[(rep, arm)] / rates[(rep, base)]) for rep in range(REPEATS)
+                if (rep, arm) in cells and (rep, base) in cells and rates[(rep, arm)] and rates[(rep, base)]}
+
+    base_of = dict(D3_RATIOS)
+    print("\n## Rate while the server is full, ratio to no speculation at the same level")
+    print(f"| arm | against | blocks | ratio | {pct(level)} % interval | per block | whole arm-run, "
+          f"described |")
+    print("|---|---|---|---|---|---|---|")
+    est = {}
+    for arm, base in D3_RATIOS:
+        pb = per_block(arm, base, full)
+        wb = per_block(arm, base, whole)
+        w = f"{math.exp(st.mean(wb.values())):.4f}" if wb else "-"
+        if len(pb) < 2:
+            print(f"| {arm} | {base} | {len(pb)} | too few | | | {w} |")
+            continue
+        m, lo, hi = t_interval(list(pb.values()), level)
+        est[arm] = {"m": m, "lo": lo, "hi": hi, "blocks": len(pb), "pb": pb}
+        print(f"| {arm} | {base} | {len(pb)} | {math.exp(m):.4f} | {math.exp(lo):.4f} to {math.exp(hi):.4f} | "
+              f"{', '.join(f'{math.exp(x):.3f}' for x in pb.values())} | {w} |")
+    print("\n## Interaction: the ratio at N in flight over the ratio at one, per block")
+    print(f"| arm | blocks | interaction | {pct(level)} % interval |")
+    print("|---|---|---|---|")
+    ia = {}
+    for arm, one in D3_INTERACTIONS:
+        a, b = per_block(arm, base_of[arm], full), per_block(one, base_of[one], full)
+        xs = [a[r] - b[r] for r in sorted(set(a) & set(b))]
+        if len(xs) < 2:
+            print(f"| {arm} / {one} | {len(xs)} | too few | |")
+            continue
+        m, lo, hi = t_interval(xs, level)
+        ia[arm] = {"m": m, "lo": lo, "hi": hi, "blocks": len(xs)}
+        print(f"| {arm} / {one} | {len(xs)} | {math.exp(m):.4f} | {math.exp(lo):.4f} to {math.exp(hi):.4f} |")
+    print("\nThe intervals are over blocks only, t with blocks - 1 degrees of freedom, so they hold for "
+          "these 40 prompts. A request still running when the first worker goes idle counts as if its "
+          "tokens came evenly over its decode time.")
+    print("\n## The full-load window per arm-run (described): share of its tokens interpolated, "
+          "and the window's length over the arm-run's")
+    for arm in data["arms"]:
+        parts = []
+        for rep in range(REPEATS):
+            w = win.get((rep, arm))
+            if not w:
+                continue
+            rows = cells[(rep, arm)]["rows"]
+            span = max(r["t_end"] for r in rows) - min(r["t_start"] for r in rows)
+            parts.append(f"{w['interpolated'] / w['tokens'] if w['tokens'] else 0:.3f} "
+                         f"({(w['end'] - w['start']) / span if span > 0 else 0:.2f})")
+        if parts:
+            print(f"- {arm}: " + ", ".join(parts))
+    print("\n## Peak GPU memory during each arm-run's requests, MiB (described)")
+    tele = data.get("tele") or []
+    for arm in data["arms"]:
+        peaks = []
+        for rep in range(REPEATS):
+            res = cells.get((rep, arm))
+            off = ((res or {}).get("wall_clock") or {}).get("monotonic_offset_before")
+            if res is None or off is None:
+                continue
+            t0 = min(r["t_start"] for r in res["rows"]) + off
+            t1 = max(r["t_end"] for r in res["rows"]) + off
+            mem = [x["mem"] for x in tele if t0 <= x["t"] <= t1]   # a few hundred samples per arm-run
+            peaks.append(f"{max(mem):.0f}" if mem else "-")
+        if peaks:
+            print(f"- {arm}: " + ", ".join(peaks))
+    print("\n## Acceptance per arm and level (described)")
+    for arm in data["arms"]:
+        if is_mtp(arm):
+            rows = [r for (rep, a), res in cells.items() if a == arm for r in res["rows"]]
+            dn = sum(r.get("draft_n") or 0 for r in rows)
+            da = sum(r.get("draft_n_accepted") or 0 for r in rows)
+            per = []
+            for (rep, a), res in sorted(cells.items()):
+                if a == arm:
+                    d_ = sum(r.get("draft_n") or 0 for r in res["rows"])
+                    per.append(fmt(sum(r.get("draft_n_accepted") or 0 for r in res["rows"]) / d_
+                                   if d_ else None, ".3f"))
+            print(f"- {arm}: {da}/{dn} = {fmt(da / dn if dn else None, '.3f')}; per arm-run " + ", ".join(per))
+    length_against_baseline("d3", cells, data["arms"], use)
+    drafting("d3", data, [], {a: math.exp(e["m"]) for a, e in est.items()})
+    return {"est": est, "ia": ia, "p6": None, "level": level}
+
+
+def judged(arm, est, fail, crashing_=None, blocked=None) -> bool:
+    return (arm in est and est[arm]["blocks"] >= MIN_BLOCKS and arm not in fail
+            and arm not in (crashing_ or {}) and arm not in (blocked or {}))
+
+
+def direction(e) -> str:
+    return "faster" if e["lo"] > 0 else "slower" if e["hi"] < 0 else "not shown"
+
+
+def status(arm, est, fail, crashing_, blocked=None) -> str:
+    """One arm's result in words: failing, crashing, not judged, or a direction."""
+    if arm in fail:
+        return "failing"
+    if arm in crashing_:
+        return "crashing, cause not separable from the host"
+    if arm in (blocked or {}):
+        return "not judged"
+    if arm not in est:
+        return "not judged"
+    if est[arm]["blocks"] < MIN_BLOCKS:
+        return "not judged"
+    return direction(est[arm])
+
+
+def print_verdicts(run, v, fail):
+    """`fail` holds the arms reported as failing under the crash rule (applied in main)."""
+    est = v["est"]
+    xid = v.get("crashing") or {}
+    blocked = v.get("blocked") or {}
+    arms = v.get("arms") or list(est)
+    where = "at its level" if run == "d3" else "in this run"
+    print("\n## Verdicts")
+    for arm in arms:
+        if arm in fail:
+            print(f"- {arm}: failing {where} (crashes in blocks {fail[arm]}); predictions not scored")
+        elif arm in xid:
+            print(f"- {arm}: crashing {where}, cause not separable from the host (crashes in blocks "
+                  f"{xid[arm]}, an Xid 109 against its server among them and none against a "
+                  f"baseline's); predictions not scored")
+        elif arm in blocked:
+            print(f"- {arm}: not judged: compared with {', '.join(blocked[arm])}, failing {where}")
+        elif arm not in est:
+            print(f"- {arm}: fewer than two counted blocks; not judged")
+        elif est[arm]["blocks"] < MIN_BLOCKS:
+            print(f"- {arm}: {est[arm]['blocks']} counted blocks, fewer than {MIN_BLOCKS}; not judged")
+        elif direction(est[arm]) == "not shown":
+            print(f"- {arm}: not shown different from no speculation")
+        else:
+            print(f"- {arm}: {direction(est[arm])} than no speculation")
+    if run == "d3":
+        for arm, one in D3_INTERACTIONS:
+            e = v["ia"].get(arm)
+            if not (e and e["blocks"] >= MIN_BLOCKS and judged(arm, est, fail, xid, blocked)
+                    and judged(one, est, fail, xid, blocked)):
+                print(f"- interaction {arm}: not judged")
+            else:
+                print(f"- interaction {arm}: "
+                      f"{'below 1' if e['hi'] < 0 else 'above 1' if e['lo'] > 0 else 'not shown either way'}")
+
+    def score(n, arms_, ok, text):
+        if not all(judged(a, est, fail, xid, blocked) for a in arms_):
+            print(f"- {n}. not scored: {', '.join(a for a in arms_ if not judged(a, est, fail, xid, blocked))} not "
+                  f"judged, failing or crashing")
+        else:
+            print(f"- {n}. {text}: {'holds' if ok() else 'fails'}")
+
+    print("\n## Predictions")
+    if run == "d1":
+        e7 = est.get("spec-mtpe-n7")
+        score(1, ["spec-mtpe-n7"], lambda: est["spec-mtpe-n7"]["hi"] < 0
+              and rounds_within(math.exp(est["spec-mtpe-n7"]["m"]), P1_RANGE),
+              f"depth 7 slower, point estimate {estimate_text(math.exp(e7['m'])) if e7 else '-'} "
+              f"(rounds to {round2(math.exp(e7['m'])) if e7 else '-'}) within {P1_RANGE[0]} to {P1_RANGE[1]}")
+        score(2, ["ngram-cache"], lambda: est["ngram-cache"]["hi"] < 0, "ngram-cache slower")
+        k = est.get("ngram-map-k4v-m8")
+        score(3, ["ngram-map-k4v-m8"],
+              lambda: k["lo90"] > math.log(1 - TOST_BOUND) and k["hi90"] < math.log(1 + TOST_BOUND),
+              f"ngram-map-k4v within +/-2 %, two one-sided tests at 5 % (90 % interval "
+              f"{fmt(math.exp(k['lo90']) if k else None, '.4f')} to {fmt(math.exp(k['hi90']) if k else None, '.4f')})")
+        e = est.get("spec-ext-n4")
+        score(4, ["spec-ext-n4"], lambda: e["hi"] < 0 and rounds_within(math.exp(e["m"]), P4_RANGE),
+              f"external draft model slower, point estimate {estimate_text(math.exp(e['m'])) if e else '-'} "
+              f"(rounds to {round2(math.exp(e['m'])) if e else '-'}) within {P4_RANGE[0]} to {P4_RANGE[1]}")
+    elif run == "d2":
+        score(5, ["spec-mtpe-n1-cap", "spec-mtpe-n2-cap"],
+              lambda: est["spec-mtpe-n1-cap"]["lo"] > 0 and est["spec-mtpe-n2-cap"]["lo"] > 0,
+              "with ignore_eos, depths 1 and 2 faster")
+        p6 = v["p6"]
+        if p6 is None or p6["blocks"] < MIN_BLOCKS:
+            print(f"- 6. not scored: depth 4 and depth 2 with ignore_eos share "
+                  f"{p6['blocks'] if p6 else 'fewer than two'} counted blocks, fewer than {MIN_BLOCKS}")
+        else:
+            score(6, ["spec-mtpe-n2-cap", "spec-mtpe-n4-cap"], lambda: p6["hi"] < 0,
+                  f"with ignore_eos, depth 4 below depth 2 (one-sided 95 % upper bound "
+                  f"{math.exp(p6['hi']):.4f})")
+    else:
+        score(7, ["spec-mtpe-n1", "spec-mtpe-n2"],
+              lambda: est["spec-mtpe-n1"]["lo"] > 0 and est["spec-mtpe-n2"]["lo"] > 0,
+              "one in flight, depths 1 and 2 faster")
+        ia = v["ia"].get("spec-mtpe-n2-c8")
+        if not (ia and ia["blocks"] >= MIN_BLOCKS and all(judged(a, est, fail, xid, blocked)
+                                                           for a in ("spec-mtpe-n2", "spec-mtpe-n2-c8"))):
+            print("- 8. not scored: depth 2 at one or eight in flight not judged, failing or crashing")
+        else:
+            print(f"- 8. depth 2's interaction at eight in flight below 1 (upper end "
+                  f"{math.exp(ia['hi']):.4f}): {'holds' if ia['hi'] < 0 else 'fails'}")
+    print("\n## The registration's table of conditions, this run's rows")
+    print("| condition | qwen3.6: shown slower there? | here | same direction as qwen3.6 |")
+    print("|---|---|---|---|")
+    for cond, q36, r, arms_, compared in CONDITIONS:
+        if r != run:
+            continue
+        here = [f"{a}: {status(a, est, fail, xid, blocked)}" for a in arms_]
+        same = []
+        for a in compared:
+            s_ = status(a, est, fail, xid, blocked)
+            same.append("yes" if s_ == "slower" else "no, the opposite" if s_ == "faster" else "-")
+        print(f"| {cond} | {q36} | {'; '.join(here)} | {'; '.join(same) if same else '-'} |")
+
+
+def gpu_snapshot(man: dict, snap) -> dict:
+    """The runner's nvidia-smi snapshot as {field: value}, by the manifest's field list."""
+    fields = [f.strip() for f in str(man.get("gpu_fields") or "").split(",")]
+    vals = [v.strip() for v in str(snap or "").split(",")]
+    return dict(zip(fields, vals)) if len(fields) == len(vals) else {}
+
+
+def conditions(run_dir: Path, data: dict, man: dict, use: list[str]) -> None:
+    """GPU state inside each counted arm-run's decode windows over the kept
+    prompts (a_more.py's method), the attempt that ran before it, the card's
+    temperature when the server started (the preceding arm's heat), and Xid lines."""
+    tele = sorted(data.get("tele") or [], key=lambda x: x["t"])
+    times = [x["t"] for x in tele]
+
+    def between(t0, t1):
+        return tele[bisect.bisect_left(times, t0):bisect.bisect_right(times, t1)]
+    order = data.get("order") or []
+    print("\n## Conditions per counted arm-run (described)")
+    print("| block | arm | attempt | preceded by | GPU °C before its server started | samples in decode "
+          "windows | SM MHz median | power W median | power-cap bit share | Xid against its server |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
+    xids = data["xids"]
+    for (rep, arm), res in sorted(data["cells"].items()):
+        attempt = data["counted_as"].get((rep, arm), "first")
+        key = (rep, arm, attempt)
+        i = order.index(key) if key in order else -1
+        prev = "-" if i <= 0 else f"{order[i - 1][1]} (block {order[i - 1][0]}, {order[i - 1][2]})"
+        off = (res.get("wall_clock") or {}).get("monotonic_offset_before")
+        s_ = {}
+        if off is not None:
+            for r in res["rows"]:
+                if r["tag"] not in use:
+                    continue
+                t1 = r["t_end"] + off
+                for x in between(t1 - r["predicted_ms"] / 1000, t1):
+                    s_[x["t"]] = x
+        s_ = list(s_.values())
+        before = gpu_snapshot(man, res.get("gpu_before")).get("temperature.gpu", "")
+        nx = "-" if xids is None else ",".join(str(c) for _, p_, c, _ in xids if p_ == res.get("server_pid")) or "0"
+        temp = before.split()[0] if before and before.split()[0].replace(".", "").isdigit() else "-"
+        sm = "%.0f" % st.median(x["sm"] for x in s_) if s_ else "-"
+        w = "%.1f" % st.median(x["w"] for x in s_) if s_ else "-"
+        cap = "%.3f" % (sum(x["cap"] for x in s_) / len(s_)) if s_ else "-"
+        print(f"| {rep} | {arm} | {attempt} | {prev} | {temp} | {len(s_)} | {sm} | {w} | {cap} | {nx} |")
+    if xids:
+        print("\nKernel Xid lines during the run:")
+        for _, _, _, line in xids:
+            print(f"- {line}")
+
+
+def entry(argv: list[str]) -> int:
+    try:
+        if argv[:1] == ["--retries"]:
+            for arm, rep in retries(Path(argv[2]), int(argv[1])):
+                print(arm, rep)
+            return 0
+        return main(Path(argv[0]))
+    except SystemExit:
+        raise
+    except Exception as e:                                   # noqa: BLE001
+        # A defect in this file, not in the run: said as such, never as a verdict.
+        # With --retries it goes to stderr: stdout is the list the driver reads.
+        print(f"\nNo verdicts: the report itself failed (a defect in analysis/d_report.py): "
+              f"{type(e).__name__}: {e}", file=sys.stderr if argv[:1] == ["--retries"] else sys.stdout)
+        return 3
+
+
+if __name__ == "__main__":
+    sys.exit(entry(sys.argv[1:]))

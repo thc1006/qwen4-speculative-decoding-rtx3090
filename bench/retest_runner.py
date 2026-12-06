@@ -72,7 +72,11 @@ Everything is configured through the environment:
                        speculative decoding pay on a MoE target (ERRATA A9), and
                        this repository never tested it - the original README
                        listed it as an untested caveat.
-    BENCH_THINK        on | off  - request-level thinking control (default on)
+    <arm>-c<N>         an arm's own concurrency, so two levels share one
+                       invocation: --parallel N -cb and -c N x BENCH_CTX, N
+                       requests in flight. Needs BENCH_CONCURRENCY=1 and
+                       BENCH_PIN_SLOTS=on (see `parse_arm`).
+    BENCH_THINK       on | off  - request-level thinking control (default on)
                        `off` sends chat_template_kwargs {"enable_thinking": false}.
                        Whether it took effect is VERIFIED per request and recorded
                        as `thinking_suppressed`; never assume it worked - /no_think
@@ -93,6 +97,7 @@ import signal
 import subprocess
 import random
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -560,6 +565,23 @@ if _PS not in PROMPT_SETS:
 PROMPT_SET_NAME = _PS
 PROMPTS = PROMPT_SETS[_PS]()
 
+# Phase D's load pilot: each server configuration is started, warmed up and sent
+# the first two prompts, to see that it loads, its peak GPU memory, its log's
+# speculation-start and slot lines, and its time. It keeps nothing a decode
+# rate could be derived from: the record holds only LOAD_PILOT_KEEP's fields,
+# rows keep counts and how they ended, the arm-run's time is in whole minutes,
+# nothing is printed with a rate, and the server log loses its timing lines and,
+# from the first request on, its line stamps (scrub_pilot_log). Its directory is
+# never an analysis input (analysis/d_report.py refuses it).
+LOAD_PILOT = _env_bool("BENCH_LOAD_PILOT", False)
+LOAD_PILOT_PROMPTS = 2
+if LOAD_PILOT:
+    PROMPTS = PROMPTS[:LOAD_PILOT_PROMPTS]
+# Phase D: after an arm-run that crashed, this command runs before the next
+# arm-run (the driver gives `bash bench/gpu_state.sh --expect`), and if it fails
+# the run stops: the clock state every phase ran in is checked after any crash.
+CRASH_GATE = shlex.split(os.environ.get("BENCH_CRASH_GATE", ""))
+
 KV_FP16 = "--kv-fp16"
 
 
@@ -592,6 +614,24 @@ def _mtpe(nmax: int, nmin: int = 1) -> list[str]:
     """
     return ["--spec-draft-n-max", str(nmax), "--spec-draft-n-min", str(nmin),
             "--spec-type", "draft-mtp"]
+
+
+def _draft_ext(nmax: int, nmin: int = 1) -> list[str]:
+    """Phase D's external draft model: a separate GGUF under `draft-simple`.
+
+    Not `_draft`, which adds BOS_OVERRIDE for the qwen3.6 drafter. At a274a3948
+    `common_speculative_are_compatible` (common/speculative.cpp:108-171) compares
+    the BOS id only when `add_bos` is set, and the EOS id only when `add_eos` is;
+    both are false in Qwen4-35B-A3B's GGUF and in Qwen3.5-0.8B-Q8_0's, so
+    neither id is compared and no override is needed. The rest holds for this
+    pair: both vocabularies are gpt2, both hold 248320 tokens, and the text of
+    every token from id 5 is identical. An incompatible pair throws in the
+    `draft-simple` constructor at this build, with no translation fallback, and
+    the server then runs without speculation (server-context.cpp:1528-1549).
+    Master's spelling whatever BENCH_FLAVOR says, as for `_mtpe`.
+    """
+    return ["-md", "{DRAFT}", "-ngld", "99", "--spec-draft-n-max", str(nmax),
+            "--spec-draft-n-min", str(nmin), "--spec-type", "draft-simple"]
 
 
 def _dflash(nmax: int, nmin: int = 1) -> list[str]:
@@ -650,6 +690,14 @@ ARMS: dict[str, list[str]] = {
     "spec-mtpe-n2": _mtpe(2),
     "spec-mtpe-n3": _mtpe(3),
     "spec-mtpe-n4": _mtpe(4),
+    # Phase D: depths 7 and 8, which verify 8 and 9 tokens and so sit either
+    # side of the width where the expert matmuls leave MMVQ for MMQ, and the
+    # external draft model at depth 4 (`_draft_ext`, MODEL_DRAFT). Depth 6 was
+    # in a first draft of the design and is kept for its smoke test.
+    "spec-mtpe-n6": _mtpe(6),
+    "spec-mtpe-n7": _mtpe(7),
+    "spec-mtpe-n8": _mtpe(8),
+    "spec-ext-n4": _draft_ext(4),
 
     # Run J found n4 at +18.7 % aggregate and n8 already negative, so the
     # optimum is at or below 4 and the sweep has to reach down to 1 to bracket
@@ -762,27 +810,106 @@ for _a, _e in ARM_ENV.items():
                  f"runtime's variables belong there")
 
 
-def arm_is_hardcap(arm: str) -> bool:
-    """True for `<base><suffix>` where `<base>` is a real arm and this is not.
+# Concurrency as a property of the arm (Phase D, D3): `<base>-c<N>` runs its
+# server with `--parallel N -cb` and `-c` of N times BENCH_CTX, so every slot
+# keeps BENCH_CTX, and its client keeps N requests in flight. An arm without it
+# runs at BENCH_CONCURRENCY, which must then be 1, on one slot (BENCH_PIN_SLOTS),
+# so that both levels share one invocation and one balanced square.
+#
+# The three suffixes compose in one order, `<base>[HARDCAP][-c<N>][PIN]`, and
+# are resolved from the outside in. At each step a real arm wins: a table entry
+# whose name happens to end like a suffix is served as itself. Anything that
+# does not resolve to a table entry is refused before the first server starts.
+CONC_MAX = 16
+for _n, _s in (("BENCH_HARDCAP_SUFFIX", HARDCAP_SUFFIX), ("BENCH_PIN_SUFFIX", PIN_SUFFIX)):
+    if _s and re.search(r"-c[0-9]+$", _s):
+        sys.exit(f"{_n}={_s!r} ends like the concurrency suffix -c<N>, so an arm "
+                 f"name would read two ways")
+if HARDCAP_SUFFIX and PIN_SUFFIX and (HARDCAP_SUFFIX.endswith(PIN_SUFFIX)
+                                      or PIN_SUFFIX.endswith(HARDCAP_SUFFIX)):
+    sys.exit(f"BENCH_HARDCAP_SUFFIX={HARDCAP_SUFFIX!r} and BENCH_PIN_SUFFIX="
+             f"{PIN_SUFFIX!r}: one ends with the other, so an arm name would read two ways")
 
-    A real arm always wins: if the suffix happened to match the tail of a
-    genuine entry, that entry is served as itself.
+
+def parse_arm(arm: str) -> dict | None:
+    """`{"base", "hardcap", "concurrency", "alt_pin"}` for an arm name, or None.
+
+    `concurrency` is the N of a `-c<N>` suffix, or None when the name has none.
+    N is 2 to CONC_MAX without a leading zero: `-c1` would be a second name for
+    the arm without a suffix, and `-c04` a second spelling of `-c4`.
     """
-    if not HARDCAP_SUFFIX or arm in ARMS or not arm.endswith(HARDCAP_SUFFIX):
-        return False
-    return arm[:-len(HARDCAP_SUFFIX)] in ARMS
+    if arm in ARMS:
+        return {"base": arm, "hardcap": False, "concurrency": None, "alt_pin": False}
+    name, alt, conc, hard = arm, False, None, False
+    if PIN_SUFFIX and name.endswith(PIN_SUFFIX) and len(name) > len(PIN_SUFFIX):
+        name, alt = name[:-len(PIN_SUFFIX)], True
+    if name not in ARMS:
+        m = re.fullmatch(r"(.+)-c([0-9]+)", name)
+        if m:
+            if not re.fullmatch(r"[1-9][0-9]*", m.group(2)) or not 2 <= int(m.group(2)) <= CONC_MAX:
+                return None
+            name, conc = m.group(1), int(m.group(2))
+    if name not in ARMS and HARDCAP_SUFFIX and name.endswith(HARDCAP_SUFFIX) \
+            and len(name) > len(HARDCAP_SUFFIX):
+        name, hard = name[:-len(HARDCAP_SUFFIX)], True
+    if name not in ARMS:
+        return None
+    return {"base": name, "hardcap": hard, "concurrency": conc, "alt_pin": alt}
+
+
+def arm_is_hardcap(arm: str) -> bool:
+    """True when the name carries BENCH_HARDCAP_SUFFIX (see `parse_arm`)."""
+    p = parse_arm(arm)
+    return bool(p and p["hardcap"])
 
 
 def arm_is_alt_pin(arm: str) -> bool:
-    """True for `<base><PIN_SUFFIX>` where `<base>` is a real arm and this is not.
+    """True when the name carries BENCH_PIN_SUFFIX (see `parse_arm`)."""
+    p = parse_arm(arm)
+    return bool(p and p["alt_pin"])
 
-    Same resolution as `arm_is_hardcap`, and for the same reason: a real arm
-    always wins, so a table entry that happens to end with the suffix is served
-    as itself.
-    """
-    if not PIN_SUFFIX or arm in ARMS or not arm.endswith(PIN_SUFFIX):
-        return False
-    return arm[:-len(PIN_SUFFIX)] in ARMS
+
+def arm_own_concurrency(arm: str) -> int | None:
+    """The N of the arm's `-c<N>` suffix, or None when it has none."""
+    p = parse_arm(arm)
+    return p["concurrency"] if p else None
+
+
+def arm_concurrency(arm: str) -> int:
+    """Requests this arm keeps in flight: its own N, else BENCH_CONCURRENCY."""
+    return arm_own_concurrency(arm) or CONCURRENCY
+
+
+def arm_ctx(arm: str) -> str:
+    """The `-c` this arm's server gets: BENCH_CTX per slot for a `-c<N>` arm."""
+    n = arm_own_concurrency(arm)
+    return str(int(CTX) * n) if n else CTX
+
+
+def arm_spec_type(arm: str) -> str | None:
+    """The `--spec-type` the arm's flags give its server, or None."""
+    flags = ARMS.get(arm_base(arm), [])
+    if "--spec-type" not in flags:
+        return None
+    i = flags.index("--spec-type")
+    return flags[i + 1] if i + 1 < len(flags) else None
+
+
+# The types whose start `server_log_facts` can read exactly: at a274a3948 each
+# prints `statistics <type>:` under the name it was given. Not mapped, so not
+# checked: the DFlash family, since `--spec-type draft-dflash` runs whichever
+# head the draft model carries and prints that head's name
+# (common/speculative.cpp:3378-3415), and any other type. Under
+# BENCH_FLAVOR=legacy no log check applies at all: those builds print other
+# lines, and their runs were validated without them.
+SPEC_START_MAPPED = ("draft-mtp", "draft-simple", "ngram-cache", "ngram-mod", "ngram-map-k",
+                     "ngram-map-k4v", "ngram-simple")
+
+
+def arm_spec_check(arm: str) -> str | None:
+    """The type whose start the log must show for this arm, or None when unchecked."""
+    t = arm_spec_type(arm)
+    return t if FLAVOR == "master" and t in SPEC_START_MAPPED else None
 
 
 def arm_cpus(arm: str) -> str:
@@ -795,12 +922,13 @@ def arm_cpus(arm: str) -> str:
 def arm_base(arm: str) -> str:
     """The arm whose server flags this one runs with.
 
-    Both suffixes are stripped, pinning first: the two are independent
-    dimensions and an arm may carry either, so resolving one must not hide the
-    other. `arm_is_hardcap` is asked about the already-unpinned name.
+    Every suffix is stripped (`parse_arm`); they are independent dimensions and
+    an arm may carry any of them, so resolving one must not hide another. A
+    name that does not resolve is returned as it is, and the lookup in ARMS
+    that follows fails on it.
     """
-    a = arm[:-len(PIN_SUFFIX)] if arm_is_alt_pin(arm) else arm
-    return a[:-len(HARDCAP_SUFFIX)] if arm_is_hardcap(a) else a
+    p = parse_arm(arm)
+    return p["base"] if p else arm
 
 
 
@@ -1364,14 +1492,15 @@ def wait_health(port: int, timeout: float = 300.0,
     raise RuntimeError(f"llama-server not ready after {timeout}s")
 
 
-def start_server(extra: list[str], log_path: Path,
-                 args_of_arm: list[str] | None = None,
-                 cpus: str = "",
-                 arm_env: dict[str, str] | None = None) -> subprocess.Popen:
+def server_cmd(extra: list[str], args_of_arm: list[str] | None = None, cpus: str = "",
+               n_parallel: int | None = None) -> list[str]:
+    """The server's whole argv for an arm's flags, without starting anything.
+
+    `n_parallel` is an arm's own concurrency (its `-c<N>` suffix), or None.
+    bench/run_d.sh's preflight builds every arm's argv with this and compares
+    it with what analysis/d_report.py requires, before any GPU work.
+    """
     args_of_arm = args_of_arm if args_of_arm is not None else extra
-    env = os.environ.copy()
-    env["CUDA_VISIBLE_DEVICES"] = GPU
-    env.update(arm_env or {})
     common = list(COMMON_ARGS)
     extra = [a for a in extra if a != KV_FP16]
     if KV_FP16 in list(args_of_arm):
@@ -1407,7 +1536,17 @@ def start_server(extra: list[str], log_path: Path,
         cmd += ["--cpu-strict", CPU_STRICT]
     if FIT and FIT_TARGET:
         cmd += ["--fit-target", FIT_TARGET]
-    if CONCURRENCY > 1:
+    if n_parallel is not None:
+        # An arm's own level (Phase D, D3). Unlike BENCH_CONCURRENCY below, the
+        # total context is scaled, so every one of the N slots keeps BENCH_CTX:
+        # the registration compares a server of four 16384-token slots with
+        # Phase A's one. main() refuses a run that mixes this with
+        # BENCH_CONCURRENCY or leaves the other arms without --parallel 1.
+        if n_parallel < 2:
+            raise ValueError(f"an arm's own concurrency must be 2 or more, not {n_parallel}")
+        cmd += ["--parallel", str(n_parallel), "-cb"]
+        common[common.index("-c") + 1] = str(int(CTX) * n_parallel)
+    elif CONCURRENCY > 1:
         # Total -c is held at 16384 rather than scaled by N, so VRAM and model
         # placement stay identical across concurrency levels; llama.cpp splits
         # it into N slots, and 16384/8 = 2048 per slot is still far more than
@@ -1420,6 +1559,25 @@ def start_server(extra: list[str], log_path: Path,
     cmd += common + [a.replace("{DRAFT}", DRAFT).replace("{DFLASH}", DFLASH)
                      .replace("{MTP}", MTP)
                      for a in extra]
+    return cmd
+
+
+def arm_server_cmd(arm: str) -> list[str]:
+    """`server_cmd` for an arm name, as `run_arm` starts it."""
+    flags = ARMS[arm_base(arm)]
+    return server_cmd(flags, args_of_arm=flags, cpus=arm_cpus(arm), n_parallel=arm_own_concurrency(arm))
+
+
+def start_server(extra: list[str], log_path: Path,
+                 args_of_arm: list[str] | None = None,
+                 cpus: str = "",
+                 arm_env: dict[str, str] | None = None,
+                 n_parallel: int | None = None) -> subprocess.Popen:
+    """Start the server `server_cmd` describes, its output to `log_path`."""
+    cmd = server_cmd(extra, args_of_arm, cpus, n_parallel)
+    env = os.environ.copy()
+    env["CUDA_VISIBLE_DEVICES"] = GPU
+    env.update(arm_env or {})
     log_path.parent.mkdir(parents=True, exist_ok=True)
     if not port_is_free(PORT):
         raise RuntimeError(
@@ -1714,11 +1872,142 @@ def chat(system: str, user, *, hardcap: bool) -> dict:
 # ----------------------------------------------------------------- main ----
 
 def _report(arm: str, rep: int, r: dict) -> None:
+    think = "" if r["thinking_suppressed"] else "  THINKING"
+    if LOAD_PILOT:
+        print(f"    [{arm} rep{rep} {r['tag']:13s}] {r['predicted_n']:>4d}tok "
+              f"{r.get('finish_reason')} drafted {r.get('drafted_any')}{think}", flush=True)
+        return
     acc = (f"  counted-draft {r['draft_n_accepted']}/{r['draft_n']}"
            if r["draft_n"] else "")
-    think = "" if r["thinking_suppressed"] else "  THINKING"
     print(f"    [{arm} rep{rep} {r['tag']:13s}] {r['predicted_n']:>4d}tok "
           f"@ {r['predicted_per_second']:6.1f} tok/s{acc}{think}", flush=True)
+
+
+# what a load-pilot row keeps: counts and how the request ended, nothing timed
+LOAD_PILOT_ROW = ("tag", "finish_reason", "predicted_n", "thinking_suppressed",
+                  "n_reasoning_chars", "n_content_chars")
+
+
+def load_pilot_row(r: dict) -> dict:
+    out = {k: r.get(k) for k in LOAD_PILOT_ROW}
+    out["drafted_any"] = bool(r.get("draft_n"))
+    return out
+
+
+# where a server log stops being startup: the first request's sampler
+FIRST_REQUEST = re.compile(r"launch_slot_|init_sampler")
+# lines that time a request, removed from a pilot's log
+TIMING_LINE = re.compile(r"print_timing|eval time|tokens per second|draft acceptance|acc per pos")
+# the elapsed-time stamp the server's log puts before every line
+LINE_STAMP = re.compile(r"^\d+(?:\.\d+)+ ")
+# timing fields inside lines that are kept: the statistics line's draft timer,
+# wherever it appears, and after the first request any figure in milliseconds or
+# microseconds (`init sampler, took 0.01 ms`); before it they time only the load
+STATS_TIMER = re.compile(r", dur\(b,g,a\) = [^\n]*? ms\b")
+TIMING_FIELD = re.compile(r" \d+(?:\.\d+)? ?(?:ms|us)\b")
+
+
+def scrub_pilot_log(path: Path) -> int:
+    """Make a load pilot's server log hold nothing a decode rate could come from.
+
+    Nothing is cut: the startup part, up to the first request, stays as it is,
+    and so does every later line, errors, warnings, a crash's backtrace and the
+    speculation lines, the `statistics <type>:` lines among them, except three
+    things. Lines that time a request (TIMING_LINE) are removed; the later
+    lines lose their elapsed-time stamp, which between a request's first and
+    last line would time it; and timing fields inside them are removed: the
+    statistics line's draft timer everywhere (STATS_TIMER), other figures in
+    milliseconds after the first request (TIMING_FIELD). Returns the number of
+    lines removed.
+    """
+    lines = path.read_text(errors="replace").splitlines(keepends=True)
+    first = next((i for i, x in enumerate(lines) if FIRST_REQUEST.search(x)), len(lines))
+    kept = [STATS_TIMER.sub("", x) for x in lines[:first]]
+    later = [TIMING_FIELD.sub(" (time removed)", STATS_TIMER.sub("", LINE_STAMP.sub("", x)))
+             for x in lines[first:] if not TIMING_LINE.search(x)]
+    path.write_text("".join(kept + later)
+                    + "[scrubbed by the load pilot: request timings and line stamps removed]\n")
+    return len(lines) - len(kept) - len(later)
+
+
+# What a load-pilot arm-run record may keep: identity, placement, memory, the
+# log's facts, counts, and minutes. Anything else, and every field that times a
+# request, a thread or the server's start (ready_s, wall_s, server_threads,
+# wall_clock, aggregate), is left out.
+LOAD_PILOT_KEEP = ("arm", "repeat", "server_pid", "argv", "cpus_requested", "cpus_allowed",
+                   "threads", "poll", "poll_batch", "cpu_strict", "server_env", "server_identity",
+                   "server_lib_sha256", "server_mapped", "server_loaded_commit", "concurrency",
+                   "ctx", "gpu_before", "gpu_after", "vram_temp_before", "vram_temp_after",
+                   "server_log", "server_log_facts", "server_log_lines_scrubbed", "crashed",
+                   "rows", "teardown", "load_pilot", "max_client_requests_in_flight")
+LOAD_PILOT_TEARDOWN = ("settled", "mib_after", "mib_before", "ceiling_mib", "readable")
+
+
+def load_pilot_record(res: dict) -> dict:
+    """The record a load pilot keeps: LOAD_PILOT_KEEP's fields, times in minutes."""
+    out = {k: res[k] for k in LOAD_PILOT_KEEP if k in res}
+    out["rows"] = [load_pilot_row(r) if set(r) - set(LOAD_PILOT_ROW) - {"drafted_any"} else r
+                   for r in res.get("rows") or []]
+    if isinstance(res.get("teardown"), dict):
+        out["teardown"] = {k: res["teardown"][k] for k in LOAD_PILOT_TEARDOWN if k in res["teardown"]}
+    lp = res.get("load_pilot") or {}
+    out["load_pilot"] = {"peak_mib": lp.get("peak_mib"), "samples": lp.get("samples"),
+                         "arm_run_min": round(lp["arm_run_s"] / 60) if lp.get("arm_run_s") is not None else None}
+    return out
+
+
+def run_crash_gate(arm: str, rep: int) -> dict:
+    """BENCH_CRASH_GATE after a crash; anything but exit 0 is a failure."""
+    gf = OUT / f"crash_gate_{arm}__rep{rep}.txt"
+    try:
+        gp = subprocess.run(CRASH_GATE, capture_output=True, text=True, timeout=120)
+        rc, err, text = gp.returncode, None, gp.stdout + gp.stderr
+    except Exception as e:                                        # noqa: BLE001
+        rc, err, text = -1, f"{type(e).__name__}: {e}", ""
+    gf.write_text(text + (f"error {err}\n" if err else f"exit {rc}\n"))
+    print(f"    [{arm} rep{rep} {'CRASH GATE':13s}] {' '.join(CRASH_GATE)}: "
+          f"{err or 'exit ' + str(rc)}", flush=True)
+    return {"argv": CRASH_GATE, "returncode": rc, "error": err, "output": gf.name}
+
+
+def _quiet_thread() -> None:
+    """Block TERM and INT in the calling thread, which is never the main one."""
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+
+
+def _pool(n: int) -> cf.ThreadPoolExecutor:
+    """A pool whose workers never take TERM or INT (see `_quiet_thread`)."""
+    return cf.ThreadPoolExecutor(max_workers=n, initializer=_quiet_thread)
+
+
+class PeakMemory:
+    """The highest `memory.used` nvidia-smi reports while it runs, every 0.5 s."""
+
+    def __init__(self):
+        self.peak, self.samples = None, 0
+        self._stop = threading.Event()
+        self._t = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        # The main thread blocks TERM and INT while it stops the server; a
+        # thread that left them open would be the one the kernel delivers them
+        # to, and Python would still raise in the main thread inside that block.
+        _quiet_thread()
+        while not self._stop.is_set():
+            v = gpu_mem_used_mib()
+            if v is not None:
+                self.samples += 1
+                self.peak = v if self.peak is None else max(self.peak, v)
+            self._stop.wait(0.5)
+
+    def start(self):
+        self._t.start()
+        return self
+
+    def stop(self) -> dict:
+        self._stop.set()
+        self._t.join(timeout=30)
+        return {"peak_mib": self.peak, "samples": self.samples}
 
 
 def run_prompt_set(arm: str, rep: int,
@@ -1741,8 +2030,10 @@ def run_prompt_set(arm: str, rep: int,
     crashed: dict | None = None
     t0 = time.perf_counter()
     hardcap = arm_is_hardcap(arm)
+    # the arm's own level when its name carries one, else BENCH_CONCURRENCY
+    n_flight = arm_concurrency(arm)
 
-    if CONCURRENCY == 1:
+    if n_flight == 1:
         for tag, sysmsg, usermsg in PROMPTS:
             try:
                 r = chat(sysmsg, usermsg, hardcap=hardcap)
@@ -1755,15 +2046,22 @@ def run_prompt_set(arm: str, rep: int,
                       f"{type(e).__name__}", flush=True)
                 break
             r["tag"] = tag
+            if LOAD_PILOT:
+                r = load_pilot_row(r)
             rows.append(r)
             _report(arm, rep, r)
         return rows, crashed, time.perf_counter() - t0
 
-    # Every prompt is submitted up front; the pool holds CONCURRENCY of them in
+    # Every prompt is submitted up front; the pool holds n_flight of them in
     # flight. Results are re-ordered to the prompt list afterwards so row order
     # matches the sequential path and repeats stay comparable.
     got: dict[str, dict] = {}
-    with cf.ThreadPoolExecutor(max_workers=CONCURRENCY) as pool:
+    # Not a `with` block: leaving one waits for every queued request, so a TERM
+    # during a -c<N> arm-run would reach run_arm's `finally` (the server's stop)
+    # only after all forty were answered, and the driver kills the runner first.
+    # On any exception the queue is dropped and the call returns at once.
+    pool = _pool(n_flight)
+    try:
         # `hardcap` HAS to be passed here. It was not, and `chat()` defaulted it
         # to False, so at CONCURRENCY > 1 every `*-cap` arm sent no
         # `ignore_eos` and ran freerun while the manifest recorded it as a
@@ -1787,8 +2085,14 @@ def run_prompt_set(arm: str, rep: int,
                       f"{type(e).__name__}", flush=True)
                 continue
             r["tag"] = tag
+            if LOAD_PILOT:
+                r = load_pilot_row(r)
             got[tag] = r
             _report(arm, rep, r)
+    except BaseException:
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    pool.shutdown(wait=True)
     wall_s = time.perf_counter() - t0
     rows = [got[tag] for tag, _, _ in PROMPTS if tag in got]
     return rows, crashed, wall_s
@@ -1830,8 +2134,153 @@ def max_client_requests_in_flight(rows: list[dict]) -> int:
     return peak
 
 
+def aggregate_rate(rows: list[dict]) -> dict:
+    """Generated tokens over the wall time from the first request sent to the last response.
+
+    Phase D's measure at four requests in flight, where a request's own rate is
+    not the system's, and recorded at every level so both share a definition.
+    The window is the rows' own: the earliest `t_start` (taken just before the
+    request is sent) to the latest `t_end` (the response read). Only answered
+    requests have rows, so a crashed arm-run's aggregate covers what it answered.
+    """
+    timed = [r for r in rows if isinstance(r.get("t_start"), (int, float))
+             and isinstance(r.get("t_end"), (int, float))]
+    if not timed:
+        return {"requests": 0, "tokens": 0, "first_sent": None, "last_response": None,
+                "wall_s": None, "tok_s": None}
+    t0 = min(r["t_start"] for r in timed)
+    t1 = max(r["t_end"] for r in timed)
+    n = sum(int(r.get("predicted_n") or 0) for r in timed)
+    return {"requests": len(timed), "tokens": n, "first_sent": t0, "last_response": t1,
+            "wall_s": t1 - t0, "tok_s": n / (t1 - t0) if t1 > t0 else None}
+
+
+# What the server's own log says about speculation and slots, read once the
+# server is stopped and the file is closed. At `-lv 4`, at a274a3948:
+#   common/speculative.cpp
+#       each implementation's constructor prints `adding speculative
+#       implementation '<type>'` and then its parameters as `- key=value, ...`
+#       lines (draft-simple :246, draft-mtp :1983, ngram-map-k/-k4v :2517,
+#       ngram-mod :2588, ngram-cache :2757). draft-simple prints them BEFORE its
+#       vocabulary check (:285), which throws, so they alone show no start.
+#       :3749 `statistics <type>: #calls(b,g,a) = ...`, printed by
+#       `common_speculative_print_stats` (:3715) after every request, the
+#       warm-up included, once for each implementation of the server's
+#       initialised context, and not at all when that context is null (:3716).
+#       It is the one line that names the type and exists only if the type
+#       started, so it is what the gate reads.
+#   tools/server/server-context.cpp
+#       :1519 `initializing, n_slots = N, n_ctx_slot = M, kv_unified = '...'`
+#       :1532 `failed to initialize speculative decoding context: <why>`, after
+#             which the server carries on without speculation (:1543-1549)
+#       :1544 `speculative decoding context initialized`, which names no type
+#       :1511 `speculative decoding not supported by this context`
+SPEC_ADDING = re.compile(r"adding speculative implementation '([A-Za-z0-9_-]+)'")
+SPEC_STATS = re.compile(r"statistics\s+([A-Za-z0-9_-]+): #calls\(b,g,a\)")
+SPEC_PARAMS = re.compile(r"spec common_specu: - ([a-z_]+=[^\n]*)")
+SPEC_INITIALIZED = "speculative decoding context initialized"
+SPEC_FAILED = re.compile(r"failed to initialize speculative decoding context: ([^\n]*)")
+SPEC_UNSUPPORTED = "speculative decoding not supported by this context"
+SLOTS_LINE = re.compile(r"initializing, n_slots = (\d+), n_ctx_slot = (\d+)")
+
+
+def _spec_params(text: str) -> dict:
+    """The `- key=value, ...` lines an implementation's constructor prints.
+
+    The values the server ran with, which for the n-gram types include defaults
+    argv does not show and a build may change (ngram-cache's draft length is a
+    constant, `create_state_ngram_cache`, common/speculative.cpp:2906).
+    """
+    out: dict = {}
+    for line in SPEC_PARAMS.findall(text):
+        for part in line.split(", "):
+            k, sep, v = part.partition("=")
+            if sep and re.fullmatch(r"[a-z_]+", k):
+                out[k] = v.strip()
+    return out
+
+
+def server_log_facts(text: str, spec_type: str | None) -> dict:
+    """Whether the speculative type an arm was given started, and the slot layout.
+
+    `spec_started` needs a `statistics <type>:` line for exactly the given type
+    and no other, the `adding` line for it alone, the context initialised, and
+    no failure or refusal. A baseline is given no type, and for it `spec_lines`
+    says whether any speculative line appeared.
+    """
+    added = SPEC_ADDING.findall(text)
+    stats_types = sorted(set(SPEC_STATS.findall(text)))
+    initialized = SPEC_INITIALIZED in text
+    failed = SPEC_FAILED.search(text)
+    unsupported = SPEC_UNSUPPORTED in text
+    slots = SLOTS_LINE.findall(text)
+    return {
+        "spec_type_given": spec_type,
+        "spec_types_added": added,
+        "spec_stats_types": stats_types,
+        "spec_params": _spec_params(text),
+        "spec_context_initialized": initialized,
+        "spec_init_error": failed.group(1).strip() if failed else None,
+        "spec_unsupported": unsupported,
+        "spec_started": (spec_type is not None and stats_types == [spec_type]
+                         and added == [spec_type] and initialized
+                         and failed is None and not unsupported),
+        "spec_lines": bool(added or stats_types or initialized or failed),
+        # one `initializing` line per server; more than one is not this server
+        "n_slots": int(slots[0][0]) if len(slots) == 1 else None,
+        "n_ctx_slot": int(slots[0][1]) if len(slots) == 1 else None,
+    }
+
+
+def log_facts_of(res: dict) -> dict:
+    """`server_log_facts` for an arm-run record, from its log under OUT."""
+    lp = OUT / str(res.get("server_log") or "")
+    text = lp.read_text(errors="replace") if res.get("server_log") and lp.is_file() else ""
+    out = server_log_facts(text, arm_spec_check(str(res.get("arm"))))
+    out["spec_type_of_arm"] = arm_spec_type(str(res.get("arm")))
+    out["log_read"] = bool(text)
+    return out
+
+
+def log_problems(res: dict) -> list[str]:
+    """What an uncrashed arm-run's own log and windows say against its name.
+
+    A speculative arm whose type did not start ran without speculation, and the
+    server says so only in its log. A `-c<N>` arm must have had N slots of
+    BENCH_CTX each and N requests in flight; an arm on one pinned slot, one slot
+    of BENCH_CTX.
+    """
+    arm, rep = str(res.get("arm")), res.get("repeat")
+    facts = res.get("server_log_facts") or {}
+    out = []
+    if FLAVOR != "master":
+        return out
+    given = arm_spec_check(arm)
+    if given and not facts.get("spec_started"):
+        out.append(f"arm-run {arm} rep{rep}: its server log does not show {given!r} "
+                   f"starting (added {facts.get('spec_types_added')}, context "
+                   f"initialised {facts.get('spec_context_initialized')}, error "
+                   f"{facts.get('spec_init_error')!r})")
+    if arm_spec_type(arm) is None and facts.get("spec_lines"):
+        out.append(f"arm-run {arm} rep{rep}: it was given no speculative type and its "
+                   f"server log shows speculation lines")
+    n = arm_own_concurrency(arm)
+    want = n if n else (1 if PIN_SLOTS and CONCURRENCY == 1 else None)
+    if want is not None and CTX.isdigit() and (facts.get("n_slots"), facts.get("n_ctx_slot")) \
+            != (want, int(CTX)):
+        out.append(f"arm-run {arm} rep{rep}: its server log shows n_slots "
+                   f"{facts.get('n_slots')} and n_ctx_slot {facts.get('n_ctx_slot')}, "
+                   f"not {want} and {CTX}")
+    # the load pilot sends two requests after the warm-up's N at once
+    if n and not LOAD_PILOT and (res.get("max_client_requests_in_flight") or 0) < n:
+        out.append(f"arm-run {arm} rep{rep}: at most {res.get('max_client_requests_in_flight')} "
+                   f"client requests were in flight, not {n}")
+    return out
+
+
 SCHEDULE: list[list[str]] = []
 TEARDOWN: dict = {}
+LOAD_FACTS: dict = {}
 
 
 def position_counts(schedule: list[list[str]]) -> dict[str, list[int]]:
@@ -2000,15 +2449,20 @@ def run_arm(arm: str, rep: int) -> dict:
     gpu_before = nvidia_smi()
     vram_before = vram_temp()
     mem_before = gpu_mem_used_mib()
+    # load pilot: peak memory from before the server starts to before it stops
+    mem_peak = PeakMemory().start() if LOAD_PILOT else None
+    t_arm0 = time.perf_counter()
+    n_flight = arm_concurrency(arm)
     proc = start_server(extra, log_path, args_of_arm=extra, cpus=arm_cpus(arm),
-                        arm_env=ARM_ENV.get(arm_base(arm)))
+                        arm_env=ARM_ENV.get(arm_base(arm)),
+                        n_parallel=arm_own_concurrency(arm))
     try:
         try:
             ready_s = wait_health(PORT, proc=proc)
             props = server_props(PORT)
         except Exception as e:  # noqa: BLE001 - bad flags / OOM / model rejected
             # server_pid on every path: a kernel Xid line names the pid, and
-            # that is how a host fault is told from a crash of the arm
+            # that is how an Xid 109 is tied to its server
             return {"arm": arm, "repeat": rep, "ready_s": None, "server_pid": proc.pid,
                     "argv": proc._cmd,  # type: ignore[attr-defined]
                     "gpu_before": gpu_before, "gpu_after": nvidia_smi(),
@@ -2028,13 +2482,18 @@ def run_arm(arm: str, rep: int) -> dict:
             # single warm-up request never triggers, and that cost would land
             # inside the measured window.
             _wu = ("You are concise.", "Warm up with a few sentences about the weather.")
-            if CONCURRENCY == 1:
+            if n_flight == 1:
                 chat(*_wu, hardcap=arm_is_hardcap(arm))
             else:
-                with cf.ThreadPoolExecutor(max_workers=CONCURRENCY) as pool:
-                    for f in [pool.submit(chat, *_wu, hardcap=arm_is_hardcap(arm))
-                              for _ in range(CONCURRENCY)]:
+                wpool = _pool(n_flight)
+                try:
+                    for f in [wpool.submit(chat, *_wu, hardcap=arm_is_hardcap(arm))
+                              for _ in range(n_flight)]:
                         f.result()
+                except BaseException:
+                    wpool.shutdown(wait=False, cancel_futures=True)
+                    raise
+                wpool.shutdown(wait=True)
         except Exception as e:  # noqa: BLE001
             return {"arm": arm, "repeat": rep, "ready_s": ready_s, "server_pid": proc.pid,
                     "argv": proc._cmd,  # type: ignore[attr-defined]
@@ -2059,11 +2518,12 @@ def run_arm(arm: str, rep: int) -> dict:
         n_tok = sum(r["predicted_n"] for r in rows)
         agg = n_tok / wall_s if wall_s > 0 else float("nan")
         peak = max_client_requests_in_flight(rows)
-        print(f"    [{arm} rep{rep} {'AGGREGATE':13s}] {n_tok:>4d}tok in "
-              f"{wall_s:6.1f}s = {agg:6.1f} tok/s aggregate  "
-              f"(c={CONCURRENCY}, peak client requests in flight {peak})", flush=True)
-        if peak < CONCURRENCY:
-            print(f"    [{arm} rep{rep}] WARNING: asked for {CONCURRENCY} client "
+        if not LOAD_PILOT:
+            print(f"    [{arm} rep{rep} {'AGGREGATE':13s}] {n_tok:>4d}tok in "
+                  f"{wall_s:6.1f}s = {agg:6.1f} tok/s aggregate  "
+                  f"(c={n_flight}, peak client requests in flight {peak})", flush=True)
+        if peak < n_flight and not LOAD_PILOT:
+            print(f"    [{arm} rep{rep}] WARNING: asked for {n_flight} client "
                   f"requests in flight, only ever observed {peak}. This arm-run "
                   f"does NOT measure concurrency.", flush=True)
         return {
@@ -2117,9 +2577,14 @@ def run_arm(arm: str, rep: int) -> dict:
             # `server_log_sha256` is filled in by the driver after the server is
             # stopped: hashing it here would hash a file still being written.
             # system-level metric, valid at every concurrency level
-            "concurrency": CONCURRENCY,
+            "concurrency": n_flight,
+            "ctx": arm_ctx(arm),
             "wall_s": wall_s,
             "aggregate_tok_s": agg,
+            # Phase D's measure at every level: generated tokens over the time
+            # from the first request sent to the last response, from the rows'
+            # own windows rather than from the loop around them.
+            "aggregate": aggregate_rate(rows),
             "max_client_requests_in_flight": peak,
             "max_in_flight": peak,  # deprecated alias, runs A-R used this name
             "argv": proc._cmd,  # type: ignore[attr-defined]
@@ -2140,9 +2605,47 @@ def run_arm(arm: str, rep: int) -> dict:
         # before it has killed anything.
         _held = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
         try:
+            if mem_peak is not None:
+                LOAD_FACTS[(arm, rep)] = {**mem_peak.stop(),
+                                          "arm_run_s": time.perf_counter() - t_arm0}
             TEARDOWN[(arm, rep)] = stop_server(proc, baseline_mib=mem_before)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, _held)
+
+
+def arm_problems(arms: list[str]) -> list[str]:
+    """Every reason the arm names cannot be run as they read, before any GPU work."""
+    out = []
+    for a in arms:
+        if parse_arm(a) is None:
+            hint = "".join(
+                "" if not suf else
+                f" (BENCH_{env}={suf!r}, so '<arm>{suf}' is accepted for any "
+                f"known arm)"
+                for env, suf in (("HARDCAP_SUFFIX", HARDCAP_SUFFIX),
+                                 ("PIN_SUFFIX", PIN_SUFFIX)))
+            out.append(f"unknown arm {a!r}{hint}; a name is <arm>[hard-cap suffix]"
+                       f"[-c<N>, N 2 to {CONC_MAX}][pin suffix]; known: {', '.join(ARMS)}")
+    own = sorted(a for a in arms if parse_arm(a) and parse_arm(a)["concurrency"])
+    if own:
+        if CONCURRENCY != 1:
+            out.append(f"BENCH_CONCURRENCY={CONCURRENCY} and {', '.join(own)} carry their "
+                       f"own level: two sources of concurrency, and the arms without a "
+                       f"suffix would not be the one-at-a-time server")
+        if not PIN_SLOTS:
+            out.append(f"{', '.join(own)} carry their own level and BENCH_PIN_SLOTS is "
+                       f"off, so the arms without a suffix would open llama-server's "
+                       f"default slots rather than one")
+        if not re.fullmatch(r"[1-9][0-9]*", CTX):
+            out.append(f"BENCH_CTX={CTX!r} is not a positive integer, and a -c<N> arm's "
+                       f"context is N times it")
+    # llama.cpp pads the context, and each sequence's share of it, to a multiple
+    # of 256 (src/llama-context.cpp:395 and :401), and the slot check compares
+    # the log's n_ctx_slot with BENCH_CTX: another value would fail every arm-run
+    if (own or PIN_SLOTS) and CTX.isdigit() and int(CTX) % 256:
+        out.append(f"BENCH_CTX={CTX} is not a multiple of 256, to which llama.cpp pads "
+                   f"each slot's context; the log's n_ctx_slot would not be BENCH_CTX")
+    return out
 
 
 def validate_run(out: Path, arms: list[str], repeats: int,
@@ -2185,6 +2688,7 @@ def validate_run(out: Path, arms: list[str], repeats: int,
             problems.append(f"arm-run {arm} rep{rep} crashed at "
                             f"{c.get('tag')}: {c.get('error')}")
             continue
+        problems += log_problems(res)
         rows = res.get("rows") or []
         if len(rows) != len(PROMPTS):
             problems.append(f"arm-run {arm} rep{rep} has {len(rows)} prompt rows, "
@@ -2255,15 +2759,9 @@ def main() -> None:
                  f"cannot tell the two runs apart. Use a fresh directory.")
     wanted = os.environ.get("BENCH_ARMS")
     arms = [a.strip() for a in wanted.split(",")] if wanted else list(ARMS)
-    for a in arms:
-        if a not in ARMS and not arm_is_hardcap(a) and not arm_is_alt_pin(a):
-            hint = "".join(
-                "" if not suf else
-                f" (BENCH_{env}={suf!r}, so '<arm>{suf}' is accepted for any "
-                f"known arm)"
-                for env, suf in (("HARDCAP_SUFFIX", HARDCAP_SUFFIX),
-                                 ("PIN_SUFFIX", PIN_SUFFIX)))
-            sys.exit(f"unknown arm {a!r}{hint}; known: {', '.join(ARMS)}")
+    refused = arm_problems(arms)
+    if refused:
+        sys.exit("; ".join(refused))
     # A real arm named `<other><suffix>` reads two ways: as itself, or as the
     # capped twin of `<other>`. `arm_is_hardcap` resolves it deterministically -
     # the real arm wins - and that resolution is deliberate and tested. What was
@@ -2272,12 +2770,14 @@ def main() -> None:
     # configuration outright would break `BENCH_HARDCAP_SUFFIX=-kvfp16`, which
     # is a real arm suffix in this table and nothing to do with capping.
     AMBIGUOUS_ARMS = sorted(a for a in arms
-                            if HARDCAP_SUFFIX and a in ARMS
-                            and a.endswith(HARDCAP_SUFFIX)
-                            and a[:-len(HARDCAP_SUFFIX)] in ARMS)
+                            if a in ARMS and (
+                                (HARDCAP_SUFFIX and a.endswith(HARDCAP_SUFFIX)
+                                 and a[:-len(HARDCAP_SUFFIX)] in ARMS)
+                                or ((m := re.fullmatch(r"(.+)-c[1-9][0-9]*", a))
+                                    and parse_arm(m.group(1)) is not None)))
     if AMBIGUOUS_ARMS:
         print(f"  note: {', '.join(AMBIGUOUS_ARMS)} are real arms whose names "
-              f"also read as '<arm>{HARDCAP_SUFFIX}'; each runs as ITSELF, and "
+              f"also read as an arm with a suffix; each runs as ITSELF, and "
               f"the manifest records that under `ambiguous_arms`.", flush=True)
     # A global BENCH_POLL and an arm whose own flags carry `--poll` would both
     # reach argv. llama.cpp takes the last one, and the record would name the
@@ -2336,6 +2836,10 @@ def main() -> None:
         "engram": ENGRAM,
         "draft": DRAFT or None,
         "draft_sha256": sha256(DRAFT) if DRAFT else None,
+        "draft_bytes": os.path.getsize(DRAFT) if DRAFT else None,
+        "port": PORT,
+        "load_pilot": LOAD_PILOT,
+        "crash_gate": CRASH_GATE,
         "dflash": DFLASH or None,
         "mtp": MTP or None,
         "dflash_sha256": sha256(DFLASH) if DFLASH else None,
@@ -2351,6 +2855,13 @@ def main() -> None:
                      if (PIN_CPUS or PIN_ALT_CPUS) else {}),
         "threads": int(THREADS) if THREADS else None,
         "hardcap_arms": sorted(a for a in arms if arm_is_hardcap(a)),
+        # Per arm: requests in flight, the -c its server gets, and the
+        # speculative type whose start its log must show. `arm_names` is how
+        # each name resolved into its base and suffixes.
+        "arm_concurrency": {a: arm_concurrency(a) for a in arms},
+        "arm_ctx": {a: arm_ctx(a) for a in arms},
+        "arm_spec_type": {a: arm_spec_type(a) for a in arms},
+        "arm_names": {a: parse_arm(a) for a in arms},
         # arms that read both ways under the suffix; each ran as itself
         "ambiguous_arms": AMBIGUOUS_ARMS,
         "repeats": REPEATS, "max_tokens": MAX_TOKENS,
@@ -2415,10 +2926,46 @@ def main() -> None:
             res["teardown"] = TEARDOWN.get((arm, rep))
             # after stop_server, so the file is complete and closed
             _lp = OUT / str(res.get("server_log") or "")
+            # read from the closed log: whether the given speculative type
+            # started, and the slot layout the server reported
+            res["server_log_facts"] = log_facts_of(res)
+            _f = res["server_log_facts"]
+            print(f"    [{arm} rep{rep} {'LOG':13s}] spec type {_f['spec_type_given']}: "
+                  f"started {_f['spec_started']}; n_slots {_f['n_slots']}, "
+                  f"n_ctx_slot {_f['n_ctx_slot']}", flush=True)
+            if LOAD_PILOT:
+                # the facts are read; the lines that time requests go, and the
+                # record keeps only what LOAD_PILOT_KEEP allows
+                if _lp.is_file():
+                    res["server_log_lines_scrubbed"] = scrub_pilot_log(_lp)
+                res["load_pilot"] = LOAD_FACTS.get((arm, rep))
+                res = load_pilot_record(res)
             res["server_log_sha256"] = sha256(str(_lp)) if _lp.is_file() else None
             results.append(res)
-            (OUT / f"{arm}__rep{rep}.json").write_text(
-                json.dumps(res, indent=2, ensure_ascii=False) + "\n")
+            _rec = OUT / f"{arm}__rep{rep}.json"
+            # written before the crash gate runs, so a gate that hangs or fails
+            # leaves the crashed arm-run, and the pid an Xid line names, on disk
+            _rec.write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n")
+            if res.get("crashed") and CRASH_GATE:
+                gate = run_crash_gate(arm, rep)
+                res["crash_gate"] = gate
+                _rec.write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n")
+                if gate["returncode"] != 0:
+                    # Stopped here: later arm-runs would run in a state the
+                    # phase did not register. The marker first, so a reader
+                    # that sees RUN_FAILED.json can always find why.
+                    (OUT / "CRASH_GATE_FAILED").write_text(f"{arm} rep{rep}\n")
+                    stopped = {"problems": [f"after {arm} rep{rep} crashed, {' '.join(CRASH_GATE)} "
+                                            f"failed ({gate.get('error') or 'exit ' + str(gate['returncode'])}), "
+                                            f"so the run stopped"],
+                               "stopped_by_crash_gate": True,
+                               "observed_arm_runs": len(results),
+                               "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+                    (OUT / "all_results.json").write_text(
+                        json.dumps(results, indent=2, ensure_ascii=False) + "\n")
+                    (OUT / "RUN_FAILED.json").write_text(json.dumps(stopped, indent=2) + "\n")
+                    print("\n=== RUN STOPPED: the state check after a crash failed ===", flush=True)
+                    sys.exit(3)
 
     (OUT / "all_results.json").write_text(
         json.dumps(results, indent=2, ensure_ascii=False) + "\n")
