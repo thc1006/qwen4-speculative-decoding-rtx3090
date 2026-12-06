@@ -1949,9 +1949,8 @@ Registered 2026-12-07, after Phase D's results and before any Phase E data: no
 Phase E run, smoke test or pilot had taken place when this was first
 committed. Its first version (b9c66ad, first committed as 0aea356) was revised
 after design reviews, still before any Phase E run; each version is a commit
-(28cceb2, c649912, 56ca263, and the commit that adds this sentence). The
-harness is written after this text; any later revision is listed at the end of
-this section with what had run by then.
+(28cceb2, c649912 and 56ca263). The harness is written after this text; any
+later revision is listed at the end of this section with what had run by then.
 
 **Question.** Deeper MTP drafts are worth less here: in Phase A, given that
 the third position was accepted, the fourth was accepted in 0.201 of steps,
@@ -2109,9 +2108,10 @@ flight or with thinking off, and long contexts.
 
 **Cost.** Ten arms in ten blocks, about 5 to 6 h with retries.
 
-**Revision after the harness was written, 2026-12-07.** In 1de9bf7, after
-code reviews of the harness and before any Phase E run, pilot or smoke test:
-the third family's level is stated as shared over its two tests (it was
-already 2.5 % per side), and a failing baseline is stated to take no arm out
-of the families, as the harness already read it. Neither changes what the
-harness computes.
+**Revision after the harness was written, 2026-12-07.** In 1de9bf7, after code
+reviews of the harness and before any Phase E run, pilot or smoke test: the
+third family's level is stated as shared over its two tests (it was already
+2.5 % per side), and a failing baseline is stated to take no arm out of the
+families, as the harness already read it; the opening's list of versions,
+which said two and named two, became a list of three. None of this changes
+what the harness computes.

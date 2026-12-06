@@ -1252,6 +1252,9 @@ class TheHostIsQuiet(unittest.TestCase):
         # with a time limit, so a regression fails instead of hanging the suite
         d = Path(scratch())
         os.mkfifo(d / "fifo")
+        # a relative script in the checker's own directory: with the process's
+        # directory unreadable it must not be read from here instead
+        (d / "rel.sh").write_text("until false; do :; done\n")
         code = ("import importlib.util, sys\n"
                 f"spec = importlib.util.spec_from_file_location('q', {str(QUIET)!r})\n"
                 "q = importlib.util.module_from_spec(spec); spec.loader.exec_module(q)\n"
@@ -1261,7 +1264,7 @@ class TheHostIsQuiet(unittest.TestCase):
         # stdin holds a loop: read as a script it would be the checker's own input
         try:
             r = subprocess.run([sys.executable, "-c", code], input="until false; do :; done\n",
-                               capture_output=True, text=True, timeout=20)
+                               capture_output=True, text=True, timeout=20, cwd=d)
         except subprocess.TimeoutExpired:
             self.fail("reading a script path blocked")
         self.assertEqual(r.stdout.strip(), "'' '' ''", r.stderr)
