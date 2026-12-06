@@ -364,6 +364,14 @@ class ThePositiveControl(unittest.TestCase):
                          {"calls": 320, "drafts": 256, "drafted": 640, "generated": 500, "accepted": 178,
                           "steps": 320})
 
+    def test_accepted_and_the_steps_are_the_servers_counts(self):
+        def responses_say_nothing(r):
+            for x in r["rows"]:
+                x["draft_n_accepted"] = 0
+        v = self.run_control(write_pilot(Path(scratch()) / "eload_x", edit={"spec-mtpe-n4-p30": responses_say_nothing}))
+        self.assertEqual((v["counts"]["spec-mtpe-n4-p30"]["accepted"], v["counts"]["spec-mtpe-n4-p30"]["steps"]),
+                         (178, 320))
+
     def fails(self, why, **kw):
         v = self.run_control(write_pilot(Path(scratch()) / "eload_x", **kw))
         self.assertEqual(v["verdict"], "fail")
@@ -445,7 +453,7 @@ class ThePositiveControl(unittest.TestCase):
 
     def test_one_request_or_a_count_missing_fails(self):
         self.fails("spec-mtpe-n2: not 2 requests", edit={"spec-mtpe-n2": lambda r: r["rows"].pop()})
-        for k in ("log_draft_calls", "log_gen_drafts", "log_drafted", "draft_n_accepted", "predicted_n"):
+        for k in ("log_draft_calls", "log_gen_drafts", "log_drafted", "log_accepted", "predicted_n"):
             self.fails("spec-mtpe-n2: not 2 requests", edit={"spec-mtpe-n2": lambda r, k=k: r["rows"][0].pop(k)})
         self.fails("spec-mtpe-n2: not 2 requests",
                    edit={"spec-mtpe-n2": lambda r: r["rows"][0].update(log_drafted=True)})
@@ -534,16 +542,20 @@ class ThePositiveControl(unittest.TestCase):
 
 
 class TheControlAgainstEarlierLogs(unittest.TestCase):
-    """The known negative: over any two consecutive requests of every untruncated
-    MTP log of Phase A, A2 and D1, the draft calls equal the drafts, so the
-    truncated arm's check fails, and at depths 1 and 2, the pilot's untruncated
-    arms, the untruncated arm's check passes. The drafts' shortfall below the
-    depth is the registration's at most."""
+    """The known negative: the untruncated MTP logs of Phase A, A2 and D1.
+
+    Over any two consecutive measured requests the draft calls equal the
+    drafts, so the truncated arm's check fails; at depths 1 to 4 the
+    untruncated arm's check passes (the pilot's untruncated arms are depths 1
+    and 2). The registration's figures, which analysis/e_known_negative.py
+    computes with each log's warm-up included, are upper bounds of these."""
+
+    RUNS = ("a_20261205_144004", "a2_20261206_172812", "d1_20261206_191559")
 
     def test_every_pair_of_consecutive_requests(self):
         m, q = runner(), control_module()
         seen, worst = {}, {}
-        for run in ("a_20261205_144004", "a2_20261206_172812", "d1_20261206_191559"):
+        for run in self.RUNS:
             for f in sorted((ROOT / "results" / run).rglob("spec-mtpe-n*__rep*.json")):
                 r = json.loads(f.read_text())
                 log = f.parent / str(r.get("server_log"))
@@ -555,26 +567,51 @@ class TheControlAgainstEarlierLogs(unittest.TestCase):
                     c = {"calls": sum(x["log_draft_calls"] for x in cs), "drafts": sum(x["log_gen_drafts"] for x in cs),
                          "drafted": sum(x["log_drafted"] for x in cs),
                          "generated": sum(x["predicted_n"] for x in rows),
-                         "accepted": sum(x["draft_n_accepted"] for x in rows),
-                         "steps": sum(x["predicted_n"] - 1 - x["draft_n_accepted"] for x in rows)}
+                         "accepted": sum(x["log_accepted"] for x in cs),
+                         "steps": sum(x["predicted_n"] - 1 - y["log_accepted"] for x, y in zip(rows, cs))}
                     where = f"{f.relative_to(ROOT)} requests {i} and {i + 1}"
                     self.assertEqual(c["calls"], c["drafts"], where)
                     self.assertEqual(c["drafted"], sum(x["draft_n"] for x in rows), where)
-                    if n in (1, 2):
+                    self.assertEqual(c["accepted"], sum(x["draft_n_accepted"] for x in rows), where)
+                    if n <= 4:
                         self.assertEqual(q.checks(arm, c), [], where)
                     if n in q.CUT:
                         self.assertIn(f"{arm}-p30: {c['calls']} draft calls, not more than its {c['drafts']} drafts",
                                       q.checks(f"{arm}-p30", c), where)
                     worst[n] = max(worst.get(n, 0.0), n - c["drafted"] / c["drafts"])
                 seen[run] = seen.get(run, 0) + 1
-        # every MTP arm-run on record, retries included (counted from the files)
-        self.assertEqual(seen, {"a_20261205_144004": 29, "a2_20261206_172812": 30, "d1_20261206_191559": 17})
+        # every MTP arm-run on record, retries included: the registration's 76 logs
         text = " ".join(section("Phase E").split())
-        self.assertIn("drafts average at most 0.005 below the depth at depth 2, 0.017 at depth 4 and 0.062 at "
-                      "depth 8", text)
-        # the registration's figures are these, to three decimals (depth 8's is 0.0623)
-        self.assertEqual({k: round(worst[k], 3) for k in (2, 4, 8)}, {2: 0.005, 4: 0.017, 8: 0.062})
+        logs = int(re.search(r"Over any two consecutive requests in the (\d+) untruncated MTP logs", text).group(1))
+        self.assertEqual(sum(seen.values()), logs)
+        bound = re.search(r"drafts average at most ([\d.]+) below the depth at depth 2, ([\d.]+) at depth 4 and "
+                          r"([\d.]+) at depth 8", text)
+        for n, b in zip((2, 4, 8), bound.groups()):
+            self.assertLessEqual(worst[n], float(b), n)
         self.assertEqual(worst[1], 0.0)
+
+    def test_the_registrations_script_agrees(self):
+        p = subprocess.run([sys.executable, str(ROOT / "analysis" / "e_known_negative.py"),
+                            *(str(ROOT / "results" / r) for r in self.RUNS)],
+                           capture_output=True, text=True, cwd=ROOT, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        table = {int(n): (int(logs), int(uneq), float(w)) for n, logs, uneq, w in
+                 re.findall(r"^\| (\d+) \| (\d+) \| (\d+) \| ([\d.]+) \|$", p.stdout, re.M)}
+        text = " ".join(section("Phase E").split())
+        logs = int(re.search(r"in the (\d+) untruncated MTP logs", text).group(1))
+        self.assertEqual(sum(v[0] for v in table.values()), logs)
+        self.assertTrue(all(v[1] == 0 for v in table.values()))
+        bound = re.search(r"at most ([\d.]+) below the depth at depth 2, ([\d.]+) at depth 4 and ([\d.]+) at depth 8",
+                          text).groups()
+        for n, b in zip((2, 4, 8), bound):
+            self.assertLessEqual(table[n][2], float(b), n)
+
+    def test_a_truncated_pair_fails_the_untruncated_check(self):
+        q = control_module()
+        c = {"calls": 320, "drafts": 256, "drafted": 640, "generated": 500, "accepted": 178, "steps": 320}
+        self.assertIn("spec-mtpe-n2: 320 draft calls, not equal to its 256 drafts", q.checks("spec-mtpe-n2", c))
+        c = {"calls": 320, "drafts": 320, "drafted": 480, "generated": 500, "accepted": 178, "steps": 320}
+        self.assertIn("spec-mtpe-n2: drafts average 1.5000 tokens, fewer than 1.9500", q.checks("spec-mtpe-n2", c))
 
 
 class ThePredictionsModel(unittest.TestCase):
@@ -606,8 +643,14 @@ class ThePredictionsModel(unittest.TestCase):
         un = re.search(r"^Untruncated depths 1 to 4 .*: ([\d.]+), ([\d.]+), ([\d.]+), ([\d.]+)$", p.stdout, re.M)
         self.assertIn(f"The model's untruncated ratios, {un.group(1)}, {un.group(2)}, {un.group(3)} and "
                       f"{un.group(4)} at depths 1 to 4", text)
-        low = min(float(x) for x in re.findall(r"^- spec-mtpe-n\d-p\d+: ([\d.]+) to", p.stdout, re.M))
+        per_step = p.stdout[p.stdout.index("Drafted tokens per step"):p.stdout.index("Depth less the mean")]
+        low = min(float(x) for x in re.findall(r"^- spec-mtpe-n\d-p\d+: ([\d.]+) to", per_step, re.M))
         self.assertIn(f"the model's lowest, {low:.2f} per step", text)
+        short = p.stdout[p.stdout.index("Depth less the mean"):p.stdout.index("Untruncated depths")]
+        least = min(float(x) for x in re.findall(r"^- spec-mtpe-n\d-p\d+: ([\d.]+) to", short, re.M))
+        bound = float(re.search(r"the model puts truncated drafts that are not empty at least ([\d.]+) below it",
+                                text).group(1))
+        self.assertGreaterEqual(least, bound)
 
 
 # ------------------------------------------------------------- the e1 reading --

@@ -14,13 +14,13 @@ arm's two requests:
   whose draft was cut at its first position drafts nothing);
 - its drafts average fewer tokens than the depth less 0.1, less 0.5 at depth 8;
 - every truncated arm drafted at least 0.05 tokens per step, a step being
-  n - 1 - accepted per request;
+  n - 1 - accepted per request, accepted the server's count;
 - both untruncated arms show draft calls equal to drafts generated, and drafts
   averaging at least the depth less 0.05.
 
-The draft calls, drafts generated and drafted tokens are the server's, per
-request (the runner's `log_request_counts`); n and accepted are the
-responses'. Before that, every one of the eight arm-runs must be the
+The draft calls, drafts generated, drafted and accepted tokens are the
+server's, per request (the runner's `log_request_counts`); n, the tokens the
+request generated, is the response's. Before that, every one of the eight arm-runs must be the
 registered one: started and not crashed, the argv analysis/d_report.py requires (one
 --spec-draft-p-min, the arm's value), speculation started, and the log's
 n_max, n_min, p_min and backend_sampling the registered ones. Anything missing
@@ -43,7 +43,7 @@ CUT = {2: Fraction(1, 10), 4: Fraction(1, 10), 8: Fraction(1, 2)}   # a truncate
                                                                     # the depth less this
 MARGIN = Fraction(5, 100)       # an untruncated arm's drafts average at least the depth less this
 PER_STEP = Fraction(5, 100)     # a truncated arm drafts at least this many tokens a step
-COUNTS = ("predicted_n", "draft_n_accepted", "log_draft_calls", "log_gen_drafts", "log_drafted")
+COUNTS = ("predicted_n", "log_draft_calls", "log_gen_drafts", "log_drafted", "log_accepted")
 VERDICT = "e_control.json"
 ARMS = [a for a in D.RUNS["e1"]["arms"] if D.is_mtp(a)]
 
@@ -128,12 +128,12 @@ def control(pilot: Path) -> dict:
                 isinstance(x.get(k), int) and not isinstance(x.get(k), bool) and x[k] >= 0
                 for x in rows for k in COUNTS):
             why.append(f"{arm}: not {PROMPTS} requests with their server counts (draft calls, drafts, "
-                       f"drafted tokens) and the responses' generated and accepted tokens")
+                       f"drafted and accepted tokens) and generated tokens")
             continue
         c = {"calls": sum(x["log_draft_calls"] for x in rows), "drafts": sum(x["log_gen_drafts"] for x in rows),
              "drafted": sum(x["log_drafted"] for x in rows), "generated": sum(x["predicted_n"] for x in rows),
-             "accepted": sum(x["draft_n_accepted"] for x in rows),
-             "steps": sum(x["predicted_n"] - 1 - x["draft_n_accepted"] for x in rows)}
+             "accepted": sum(x["log_accepted"] for x in rows),
+             "steps": sum(x["predicted_n"] - 1 - x["log_accepted"] for x in rows)}
         counts[arm] = c
         why += checks(arm, c)
     return {"verdict": "fail" if why else "pass", "reasons": why, "pilot": pilot.name,
