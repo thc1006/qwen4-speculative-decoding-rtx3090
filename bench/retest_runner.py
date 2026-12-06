@@ -583,6 +583,10 @@ if LOAD_PILOT:
 CRASH_GATE = shlex.split(os.environ.get("BENCH_CRASH_GATE", ""))
 
 KV_FP16 = "--kv-fp16"
+# The one common flag an arm's own flags may set: its value replaces the common
+# one in place (`server_cmd`). Any other flag in both is refused (`arm_problems`).
+PMIN_FLAG = "--spec-draft-p-min"
+OVERRIDABLE = (PMIN_FLAG,)
 
 
 def _draft(nmax, nmin=1, extra=(), p_min=None):
@@ -614,6 +618,19 @@ def _mtpe(nmax: int, nmin: int = 1) -> list[str]:
     """
     return ["--spec-draft-n-max", str(nmax), "--spec-draft-n-min", str(nmin),
             "--spec-type", "draft-mtp"]
+
+
+# Phase E: the truncated MTP arms' p_min, `--spec-draft-p-min 0.3` and `0.75`,
+# by the name's suffix
+E_PMIN = {"p30": "0.3", "p75": "0.75"}
+
+
+def _mtpe_pmin(nmax: int, p_min: str) -> list[str]:
+    """`_mtpe` with its own p_min (Phase E). The run's common flags carry
+    `--spec-draft-p-min 0` (bench/run_d.sh); `server_cmd` puts this arm's value
+    in that place, so the server gets the flag once, and the truncated arm's
+    argv differs from the untruncated one's in that value alone."""
+    return _mtpe(nmax) + [PMIN_FLAG, p_min]
 
 
 def _draft_ext(nmax: int, nmin: int = 1) -> list[str]:
@@ -698,6 +715,8 @@ ARMS: dict[str, list[str]] = {
     "spec-mtpe-n7": _mtpe(7),
     "spec-mtpe-n8": _mtpe(8),
     "spec-ext-n4": _draft_ext(4),
+    # Phase E: depths 2, 4 and 8 with drafts truncated at p_min 0.3 and 0.75
+    **{f"spec-mtpe-n{_n}-{_t}": _mtpe_pmin(_n, _v) for _n in (2, 4, 8) for _t, _v in E_PMIN.items()},
 
     # Run J found n4 at +18.7 % aggregate and n8 already negative, so the
     # optimum is at or below 4 and the sweep has to reach down to 1 to bracket
@@ -1503,6 +1522,13 @@ def server_cmd(extra: list[str], args_of_arm: list[str] | None = None, cpus: str
     args_of_arm = args_of_arm if args_of_arm is not None else extra
     common = list(COMMON_ARGS)
     extra = [a for a in extra if a != KV_FP16]
+    # An arm's own p_min (Phase E) takes the common flag's place: one flag, the
+    # arm's value, where the untruncated arms have theirs.
+    for f in OVERRIDABLE:
+        if f in extra and f in common:
+            i, j = extra.index(f), common.index(f)
+            common[j + 1] = extra[i + 1]
+            del extra[i:i + 2]
     if KV_FP16 in list(args_of_arm):
         # fp16 KV: drop the q8_0 cache-type flags entirely
         for f in ("-ctk", "-ctv"):
@@ -1559,7 +1585,18 @@ def server_cmd(extra: list[str], args_of_arm: list[str] | None = None, cpus: str
     cmd += common + [a.replace("{DRAFT}", DRAFT).replace("{DFLASH}", DFLASH)
                      .replace("{MTP}", MTP)
                      for a in extra]
+    twice = repeated_flags(cmd)
+    if twice:
+        # llama.cpp keeps the last of a repeated flag, and the record would hold both
+        raise ValueError(f"the server's argv would carry {', '.join(twice)} more than once")
     return cmd
+
+
+def repeated_flags(cmd: list[str]) -> list[str]:
+    """Every flag the server's own argv (from the binary on) holds more than once."""
+    tail = cmd[cmd.index(SERVER):] if SERVER in cmd else cmd
+    flags = [a for a in tail if re.match(r"--?[A-Za-z]", a)]
+    return sorted({a for a in flags if flags.count(a) > 1})
 
 
 def arm_server_cmd(arm: str) -> list[str]:
@@ -1885,7 +1922,11 @@ def _report(arm: str, rep: int, r: dict) -> None:
 
 # what a load-pilot row keeps: counts and how the request ended, nothing timed
 LOAD_PILOT_ROW = ("tag", "finish_reason", "predicted_n", "thinking_suppressed",
-                  "n_reasoning_chars", "n_content_chars")
+                  "n_reasoning_chars", "n_content_chars",
+                  # Phase E's positive control: tokens drafted and accepted, and the
+                  # server's statistics for the request (`log_request_counts`), counts
+                  "draft_n", "draft_n_accepted", "log_draft_calls", "log_gen_drafts", "log_drafted",
+                  "log_accept_calls", "log_accepted")
 
 
 def load_pilot_row(r: dict) -> dict:
@@ -1905,6 +1946,33 @@ LINE_STAMP = re.compile(r"^\d+(?:\.\d+)+ ")
 # microseconds (`init sampler, took 0.01 ms`); before it they time only the load
 STATS_TIMER = re.compile(r", dur\(b,g,a\) = [^\n]*? ms\b")
 TIMING_FIELD = re.compile(r" \d+(?:\.\d+)? ?(?:ms|us)\b")
+
+
+# the speculative statistics line's counts: draft calls (b, g, a), drafts
+# generated and accepted, tokens drafted and accepted (common/speculative.cpp:3749)
+STATS_COUNTS = re.compile(r"statistics\s+[A-Za-z0-9_-]+: #calls\(b,g,a\) =\s*(\d+)\s+(\d+)\s+(\d+), "
+                          r"#gen drafts =\s*(\d+), #acc drafts =\s*(\d+), #gen tokens =\s*(\d+), "
+                          r"#acc tokens =\s*(\d+)")
+
+
+def log_request_counts(text: str, n_rows: int, n_warm: int) -> list[dict] | None:
+    """Per measured request, the server's speculative counts for it (Phase E's
+    load pilot): the statistics line printed after it minus the one before.
+
+    The server prints the cumulative line after every request, the warm-up's
+    `n_warm` first. g counts every draft call; a, an accept call, only a call
+    whose draft was not empty (Phase E, "Steps"). None when the lines do not
+    pair with the requests.
+    """
+    lines = [tuple(int(m.group(k)) for k in (2, 3, 4, 6, 7)) for m in STATS_COUNTS.finditer(text)]
+    if n_warm < 1 or len(lines) != n_rows + n_warm:
+        return None
+    out = []
+    for prev, cur in zip(lines[n_warm - 1:], lines[n_warm:]):
+        g, a, drafts, drafted, accepted = (y - x for x, y in zip(prev, cur))
+        out.append({"log_draft_calls": g, "log_accept_calls": a, "log_gen_drafts": drafts,
+                    "log_drafted": drafted, "log_accepted": accepted})
+    return out
 
 
 def scrub_pilot_log(path: Path) -> int:
@@ -2640,6 +2708,20 @@ def arm_problems(arms: list[str]) -> list[str]:
         if not re.fullmatch(r"[1-9][0-9]*", CTX):
             out.append(f"BENCH_CTX={CTX!r} is not a positive integer, and a -c<N> arm's "
                        f"context is N times it")
+    # an arm's flags may set a common flag only where it replaces it in place
+    # (OVERRIDABLE); anything else would reach the server twice
+    for a in arms:
+        if parse_arm(a) is None:
+            continue
+        both = sorted({f for f in ARMS[arm_base(a)] if re.match(r"--?[A-Za-z]", f)}
+                      & {f for f in COMMON_ARGS if re.match(r"--?[A-Za-z]", f)} - set(OVERRIDABLE))
+        if both:
+            out.append(f"{a} sets {', '.join(both)}, which every arm's common flags set too")
+            continue
+        try:
+            arm_server_cmd(a)
+        except ValueError as e:
+            out.append(f"{a}: {e}")
     # llama.cpp pads the context, and each sequence's share of it, to a multiple
     # of 256 (src/llama-context.cpp:395 and :401), and the slot check compares
     # the log's n_ctx_slot with BENCH_CTX: another value would fail every arm-run
@@ -2938,6 +3020,11 @@ def main() -> None:
                 # the facts are read; the lines that time requests go, and the
                 # record keeps only what LOAD_PILOT_KEEP allows
                 if _lp.is_file():
+                    # each request's speculative counts first, from the whole log
+                    counts = log_request_counts(_lp.read_text(errors="replace"), len(res.get("rows") or []),
+                                                arm_concurrency(arm)) if arm_spec_type(arm) else None
+                    for r, c in zip(res.get("rows") or [], counts or []):
+                        r.update(c)
                     res["server_log_lines_scrubbed"] = scrub_pilot_log(_lp)
                 res["load_pilot"] = LOAD_FACTS.get((arm, rep))
                 res = load_pilot_record(res)

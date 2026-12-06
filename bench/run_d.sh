@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Phase D: qwen3.6's speculation conditions, run on Qwen4
-# (PREREGISTRATION.md, Phase D).
+# Phase D: qwen3.6's speculation conditions, run on Qwen4, and Phase E: truncating
+# MTP drafts with p_min (PREREGISTRATION.md, Phase D and Phase E).
 #   D_RUN=d1 bash bench/run_d.sh            -> results/d1_<stamp>/sq1, retry_*, retry2_*
 #   D_RUN=d2 / D_RUN=d3                     -> results/d2_<stamp>/..., results/d3_<stamp>/...
 #   D_PILOT=load bash bench/run_d.sh        -> results/pilot/dload_<stamp>/{on,off}: the load
 #        pilot, each new server configuration started and sent two requests, nothing kept
 #        from which a decode rate could be derived
+#   D_PILOT=load-e1 bash bench/run_d.sh     -> results/pilot/eload_<stamp>/e1: Phase E's load
+#        pilot, its eight MTP arms; then python3 bench/e_control.py on it, the positive control
+#   D_RUN=e1 bash bench/run_d.sh            -> results/e1_<stamp>/...: ten arms, ten blocks; it
+#        refuses to start without a passing control from a load pilot of this commit
+#        (the newest results/pilot/eload_*, or the one E_PILOT names)
 # Stop it with TERM; the cleanup stops the runner, its server and the samplers.
 #
 # One Williams square of eight arms, eight blocks, a run of bench/retest_runner.py;
@@ -31,9 +36,10 @@ DRAFT_BYTES=$(sed -n 's/^SIZE=//p' bench/fetch_drafter.sh)
 STAMP=$(date +%Y%m%d_%H%M%S)
 PILOT=${D_PILOT:-0}
 RUN=${D_RUN:-}
-case $PILOT in 0|load) ;; *) echo "REFUSED: D_PILOT=$PILOT is not 0 or load" >&2; exit 2 ;; esac
-# The registered runs: arms, seed, and what the whole invocation sets.
+case $PILOT in 0|load|load-e1) ;; *) echo "REFUSED: D_PILOT=$PILOT is not 0, load or load-e1" >&2; exit 2 ;; esac
+# The registered runs: arms, seed, blocks, and what the whole invocation sets.
 RUN_ENV=()
+REPEATS=8
 case $RUN in
   d1) SEED=20261209
       ARMS=baseline,baseline-b,spec-mtpe-n7,spec-mtpe-n8,ngram-cache,ngram-mod-n24,ngram-map-k4v-m8,spec-ext-n4
@@ -43,17 +49,22 @@ case $RUN in
       RUN_ENV=(BENCH_THINK=off BENCH_HARDCAP_SUFFIX=-cap) ;;
   d3) SEED=20261211
       ARMS=baseline,baseline-c4,baseline-c8,spec-mtpe-n2,spec-mtpe-n2-c4,spec-mtpe-n2-c8,spec-mtpe-n1,spec-mtpe-n1-c8 ;;
-  "") [ "$PILOT" = load ] || { echo "REFUSED: set D_RUN to d1, d2 or d3" >&2; exit 2; } ;;
-  *) echo "REFUSED: D_RUN=$RUN is not d1, d2 or d3" >&2; exit 2 ;;
+  e1) SEED=20261213
+      ARMS=baseline,baseline-b,spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,spec-mtpe-n4-p30,spec-mtpe-n8-p30,spec-mtpe-n2-p75,spec-mtpe-n4-p75,spec-mtpe-n8-p75
+      REPEATS=10 ;;
+  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3 or e1" >&2; exit 2; } ;;
+  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3 or e1" >&2; exit 2 ;;
 esac
 # the load pilot: the drafter, MTP depths 7 and 8, the n-gram types, four and
 # eight in flight with thinking on; depth 4 free and capped with thinking off
 LOAD_ON=spec-ext-n4,spec-mtpe-n7,spec-mtpe-n8,ngram-cache,ngram-mod-n24,ngram-map-k4v-m8,baseline-c4,spec-mtpe-n2-c4,baseline-c8,spec-mtpe-n2-c8,spec-mtpe-n1-c8
 LOAD_OFF=spec-mtpe-n4,spec-mtpe-n4-cap
+# Phase E's load pilot: its eight MTP arms, the positive control's records
+LOAD_E1=spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,spec-mtpe-n4-p30,spec-mtpe-n8-p30,spec-mtpe-n2-p75,spec-mtpe-n4-p75,spec-mtpe-n8-p75
 case $PILOT in
   0) OUT=$ROOT/results/${RUN}_$STAMP ;;
-  load) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=load covers every run; unset D_RUN" >&2; exit 2; }
-        OUT=$ROOT/results/pilot/dload_$STAMP ;;
+  load|load-e1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
+        OUT=$ROOT/results/pilot/$([ "$PILOT" = load ] && echo dload || echo eload)_$STAMP ;;
 esac
 # a directory that exists holds another run's files; nothing is written into it
 [ -e "$OUT" ] && { echo "REFUSED: $OUT exists" >&2; exit 2; }
@@ -156,7 +167,7 @@ ARMED=0   # set once the preflight passes; before that the cleanup removes only 
 # a load pilot's files all carry the run's start as their time: the time each
 # was written would give every arm-run's duration
 pilot_flatten() {
-  [ "$PILOT" = load ] && [ "$ARMED" = 1 ] && find "$OUT" -exec touch -h -d "$T_START" {} +
+  [ "$PILOT" != 0 ] && [ "$ARMED" = 1 ] && find "$OUT" -exec touch -h -d "$T_START" {} +
   return 0
 }
 cleanup() {
@@ -178,6 +189,10 @@ cleanup() {
     timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh > "$OUT/gpu_state_end.txt" 2>&1
     # process names only: other users' command lines stay out of the record
     timeout "$OBS_TIMEOUT" ps -eo pid,ppid,etimes,pcpu,comm > "$OUT/ps_end.txt" 2>&1
+    # the same rule over the two snapshots and the host now, names only
+    timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ --end "$OUT/ps_start.txt" "$OUT/ps_end.txt" \
+      > "$OUT/HOST_ACTIVITY.txt" 2>&1
+    [ $? -le 1 ] || echo "the check of the host's activity at the end did not complete" >> "$OUT/HOST_ACTIVITY.txt"
     timeout "$OBS_TIMEOUT" sudo -n nvidia-smi -i 0 -pl 420 >/dev/null 2>&1
     pilot_flatten
   fi
@@ -222,7 +237,13 @@ load=$(cut -d' ' -f1 /proc/loadavg)
 awk -v l="$load" 'BEGIN{exit !(l < 1.0)}' || die "load average is $load"
 pgrep -x llama-server >/dev/null && die "a llama-server is running"
 ss -ltn "sport = :$BENCH_PORT" | grep -q LISTEN && die "port $BENCH_PORT is in use"
-python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner tests.test_phase_d >/dev/null 2>&1 \
+# nothing outside this driver's tree waits in a loop (bench/quiet_host.py): two
+# such loops ran through A2 and all of Phase D, in ps_start.txt, read by nobody;
+# their command lines go to this console only, never to a file
+quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /dev/null)
+[ $? = 0 ] || die "the host is not quiet, outside this driver: $(echo "$quiet" | sed 's/$/;/' | tr '\n' ' ')"
+python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner tests.test_phase_d tests.test_phase_e \
+  >/dev/null 2>&1 \
   || die "the runner's tests do not pass"
 # every arm's argv as the runner would start it, from this environment, against
 # what analysis/d_report.py requires of a counted arm-run; nothing is started
@@ -230,9 +251,25 @@ if [ "$PILOT" = load ]; then
   env MODEL_DRAFT="$DRAFT" python3 bench/d_argv_check.py "$LOAD_ON" > "$PRE/argv_check.txt" 2>&1 \
     && env BENCH_THINK=off BENCH_HARDCAP_SUFFIX=-cap python3 bench/d_argv_check.py "$LOAD_OFF" >> "$PRE/argv_check.txt" 2>&1 \
     || die "an arm's server argv is not the one analysis/d_report.py requires: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
+elif [ "$PILOT" = load-e1 ]; then
+  python3 bench/d_argv_check.py "$LOAD_E1" > "$PRE/argv_check.txt" 2>&1 \
+    || die "an arm's server argv is not the one analysis/d_report.py requires: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
 else
   python3 bench/d_argv_check.py "$ARMS" > "$PRE/argv_check.txt" 2>&1 \
     || die "an arm's server argv is not the one analysis/d_report.py requires: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
+fi
+# Phase E runs only after its load pilot's positive control passed on this very
+# tree: the newest results/pilot/eload_*, or the one E_PILOT names, checked
+# again from its records (bench/e_control.py --require)
+EPILOT=
+if [ "$RUN" = e1 ]; then
+  EPILOT=${E_PILOT:-$(ls -d "$ROOT"/results/pilot/eload_* 2>/dev/null | sort | tail -1)}
+  [ -n "$EPILOT" ] || die "no Phase E load pilot: run D_PILOT=load-e1 and bench/e_control.py on it first"
+  head_sha=$(git rev-parse HEAD 2>/dev/null) || die "not a git checkout: the control's commit cannot be compared"
+  [ -z "$(git status --porcelain --untracked-files=no)" ] \
+    || die "tracked files are modified: the control's commit would not describe this tree"
+  python3 bench/e_control.py --require "$EPILOT" --commit "$head_sha" > "$PRE/e_control_check.txt" 2>&1 \
+    || die "the positive control does not let Phase E run: $(tr '\n' ' ' < "$PRE/e_control_check.txt")"
 fi
 ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("idleCompaction"))' 2>/dev/null)
 [ "$ic" = False ] || die "the operator's Claude Code settings do not turn idle compaction off ($ic)"
@@ -259,7 +296,7 @@ ARMED=1
 # a decode rate could be derived from, and a 1 s trace of utilisation and
 # power over two requests is such a thing; its peak memory comes from the
 # runner's own sampler.
-if [ "$PILOT" != load ]; then
+if [ "$PILOT" = 0 ]; then
   spawn tele env BENCH_TELEMETRY_OUT="$OUT/telemetry.csv" taskset -c "$TELE_CPU" chrt -i 0 \
     bash bench/gpu_telemetry.sh raw 1 d >> "$OUT/telemetry.start" 2>&1 || die "the GPU sampler did not start"
   # every 5 s: the time, CPU and memory pressure totals, and the per-vCPU counters
@@ -279,6 +316,7 @@ fi
   env | grep -E '^(BENCH_|LLAMA_SERVER_BIN|MODEL_)' | sort
   cat "$M.sha256ok" "$M2.sha256ok"
   if [ "$RUN" = d1 ] || [ "$PILOT" = load ]; then cat "$DRAFT.sha256ok"; echo "drafter bytes: $DRAFT_BYTES"; fi
+  [ "$RUN" = e1 ] && echo "positive control: $(head -1 "$OUT/e_control_check.txt")"
   cat "$OUT/gpu_state.txt"
   nvidia-smi --query-gpu=name,driver_version,power.limit --format=csv
   free -b; df -h /tmp | tail -1
@@ -291,7 +329,7 @@ fi
 
 # samplers: a run whose 1 s or 5 s sampler died has no record of its conditions
 samplers_alive() {
-  [ "$PILOT" = load ] && return 0
+  [ "$PILOT" != 0 ] && return 0
   alive tele || die "the GPU sampler died ($1)"
   alive host || die "the host sampler died ($1)"
 }
@@ -356,8 +394,10 @@ case $PILOT in
       MODEL_DRAFT="$DRAFT"
     run_square off BENCH_ARMS="$LOAD_OFF" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on \
       BENCH_THINK=off BENCH_HARDCAP_SUFFIX=-cap ;;
+  load-e1)
+    run_square e1 BENCH_ARMS="$LOAD_E1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
   0)
-    run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS=8 BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"
+    run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS="$REPEATS" BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"
     retry_round 1 retry
     retry_round 2 retry2
     retries_ran ;;
