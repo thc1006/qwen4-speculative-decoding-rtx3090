@@ -214,7 +214,7 @@ class TheLoadPilotKeepsCounts(unittest.TestCase):
                                                          "draft_n_accepted": 12, "predicted_ms": 1.0, **counts}],
                                    "load_pilot": {"peak_mib": 1, "arm_run_s": 61.0}})
         self.assertEqual(rec["rows"][0]["draft_n"], 30)
-        self.assertEqual({k: rec["rows"][0][k] for k in counts}, counts)
+        self.assertEqual({k: rec["rows"][0].get(k) for k in counts}, counts)
         self.assertNotIn("predicted_ms", rec["rows"][0])
 
     def test_the_counts_per_request_from_a_phase_a_log(self):
@@ -261,8 +261,9 @@ class TheLoadPilotKeepsCounts(unittest.TestCase):
                 pass
         rec = json.loads((out / "spec-mtpe-n4-p30__rep0.json").read_text())
         want = m.log_request_counts(log, 2, 1)
-        self.assertEqual([{k: r_[k] for k in want[0]} for r_ in rec["rows"]], want)
-        self.assertEqual([r_["log_draft_calls"] - r_["log_gen_drafts"] for r_ in rec["rows"]], [45, 30])
+        self.assertEqual([{k: r_.get(k) for k in want[0]} for r_ in rec["rows"]], want)
+        self.assertEqual([(r_.get("log_draft_calls") or 0) - (r_.get("log_gen_drafts") or 0) for r_ in rec["rows"]],
+                         [45, 30])
         self.assertNotIn("dur(b,g,a)", (out / rec["server_log"]).read_text())
 
 
@@ -373,7 +374,10 @@ class ThePositiveControl(unittest.TestCase):
                          (178, 320))
 
     def fails(self, why, **kw):
-        v = self.run_control(write_pilot(Path(scratch()) / "eload_x", **kw))
+        try:
+            v = self.run_control(write_pilot(Path(scratch()) / "eload_x", **kw))
+        except Exception as e:                       # noqa: BLE001
+            self.fail(f"the control raised instead of failing: {type(e).__name__}: {e}")
         self.assertEqual(v["verdict"], "fail")
         self.assertTrue(any(why in r for r in v["reasons"]), v["reasons"])
 
@@ -819,20 +823,18 @@ class TheE1Reading(unittest.TestCase):
 
     def test_at_0_05_a_step_it_counts_and_untruncated_arms_are_not_held_to_it(self):
         with tempfile.TemporaryDirectory() as t:
-            d = e1(t)
-            data, _ = D.load(d)
-        rows = data["cells"][(0, "spec-mtpe-n4-p30")]["rows"]
-        n_steps = D.steps_of(rows)
+            data, _ = D.load(e1(t))
         res = json.loads(json.dumps(data["cells"][(0, "spec-mtpe-n4-p30")]))
-        need = math.ceil(0.05 * n_steps)
         for r in res["rows"]:
             r["draft_n"], r["draft_n_accepted"] = 0, 0
-        res["rows"][0]["draft_n"], res["rows"][0]["draft_n_accepted"] = need, need // 2
-        n_steps = D.steps_of(res["rows"])
-        need = math.ceil(0.05 * n_steps)
-        res["rows"][0]["draft_n"] = need
-        self.assertEqual(D.armrun(res, data["man"], "e1", res["server_lib_sha256"])[0], True)
-        res["rows"][0]["draft_n"] = need - 1
+        res["rows"][0]["draft_n_accepted"] = 10
+        # a step count that 0.05 divides: the floor exactly is reached, not missed
+        res["rows"][0]["predicted_n"] += (20 - D.steps_of(res["rows"]) % 20) % 20
+        floor = D.steps_of(res["rows"]) // 20
+        self.assertEqual(floor * 20, D.steps_of(res["rows"]))
+        res["rows"][0]["draft_n"] = floor
+        self.assertEqual(D.armrun(res, data["man"], "e1", res["server_lib_sha256"])[:2], (True, ""))
+        res["rows"][0]["draft_n"] = floor - 1
         self.assertEqual(D.armrun(res, data["man"], "e1", res["server_lib_sha256"])[2], "collapse")
         self.assertFalse(D.is_truncated("spec-mtpe-n2"))
         self.assertTrue(D.is_truncated("spec-mtpe-n2-p30"))
@@ -971,6 +973,13 @@ class TheE1Reading(unittest.TestCase):
         self.assertIn("- 4. depth 8 against depth 4: fails", v)
         self.assertRegex(v, r"- 4a\. .*rounds to 1\.03\): fails")
         self.assertIn("(0.3: within +/-2 %; 0.75: not shown within +/-2 %): fails", v)
+        # an interval inside 0.97 to 1.03 but reaching past 1.02 is not within +/-2 %
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = TD.report(e1(t, effects={"spec-mtpe-n8-p75": 1.335 * 1.015}))
+        row = re.search(r"^\| spec-mtpe-n8-p75 \| spec-mtpe-n4-p75 \| 10 \| [\d.]+ \| ([\d.]+) to ([\d.]+) \|",
+                        out, re.M)
+        self.assertTrue(0.97 < float(row.group(1)) and 1.02 < float(row.group(2)) < 1.03, row.group(0))
+        self.assertIn("- spec-mtpe-n8-p75 against spec-mtpe-n4-p75: not shown within +/-2 %", out)
 
     def test_the_decision_leaves_out_a_depth_2_arm_shown_slower_than_depth_2(self):
         fx = {"spec-mtpe-n2": 1.45, "spec-mtpe-n2-p75": 1.40, "spec-mtpe-n2-p30": 1.30, "spec-mtpe-n4-p30": 1.39,
@@ -1065,6 +1074,7 @@ class TheDriverRunsE1(unittest.TestCase):
         self.assertNotIn("MODEL_DRAFT", env)
         self.assertFalse((out / "telemetry.csv").exists())
         self.assertFalse((out / "host.log").exists())
+        self.assertTrue((out / "argv_check.txt").exists())
         self.assertIn("8 arms, 0 differences", (out / "argv_check.txt").read_text())
         self.assertRegex((out / "env.txt").read_text(), r"(?m)^pilot: load-e1 ")
         self.assertEqual(len({os.lstat(x).st_mtime for x in [out, *out.rglob("*")]}), 1)
