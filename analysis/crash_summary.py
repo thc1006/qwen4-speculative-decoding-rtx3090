@@ -1,6 +1,6 @@
 """Where Phase A, A2 and the Phase D runs crashed, read from their registered reports.
 
-    python3 analysis/crash_summary.py analysis/a_report_a2_<stamp>.md analysis/d_report_d*_<stamp>.md
+    python3 analysis/crash_summary.py analysis/a_report_a_<stamp>.md analysis/a_report_a2_<stamp>.md analysis/d_report_d*_<stamp>.md
 
 Descriptive, written after the runs. For each report: the arm-runs the run
 attempted (the arm-run records in its directory, first attempts and retries),
