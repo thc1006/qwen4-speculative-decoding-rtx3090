@@ -1989,10 +1989,10 @@ speculation twice (baseline and baseline-b); MTP without truncation at depths
 p_min 0.3 and with p_min 0.75 (`spec-mtpe-n2-p30` to `spec-mtpe-n8-p75`). The
 untruncated arms keep Phase A's `--spec-draft-p-min 0`. 0.75 was upstream's
 default before it became 0 (the qwen3.6 repository's ERRATA A8); 0.3 is where
-the model below puts depth 2's gain over depth 1 highest. Everything else is
-Phase D's, as run in D1: thinking at the template's default, 512 tokens,
-MT-Bench's 40 first turns, one request at a time. Driver `bench/run_d.sh` with
-`D_RUN=e1`; report `analysis/d_report.py`.
+the model below puts depth 2's gain over depth 1 highest, level with 0.2.
+Everything else is Phase D's, as run in D1: thinking at the template's
+default, 512 tokens, MT-Bench's 40 first turns, one request at a time. Driver
+`bench/run_d.sh` with `D_RUN=e1`; report `analysis/d_report.py`.
 
 **Rules.** Phase D's "How every run works", "What counts", "Crashes" and
 "Stopped runs" apply unchanged, with this phase's arms. Its "Analysis" applies
@@ -2018,16 +2018,17 @@ the step cost (tokens per step over the ratio).
 **Load pilot and positive control.** Before the run, the load pilot starts the
 eight MTP arms and sends each two requests, as in Phase D, and keeps per
 request the server's counts of draft calls, generated drafts, drafted tokens
-and generated tokens, which carry no time. `bench/e_control.py` then checks,
-over each arm's two requests, that every truncated arm's log shows more draft
-calls than generated drafts, that its drafts average fewer tokens than the
-depth less 0.1 (less 0.5 at depth 8), and that it drafted at least 0.05 tokens
-per step; and that both untruncated arms show draft calls equal to generated
-drafts and drafts averaging at least the depth less 0.05. Over any two
-consecutive requests in the untruncated MTP logs of Phase A, A2 and D1 the
-calls equal the drafts, and drafts average at most 0.005 below the depth at
-depth 2, 0.017 at depth 4 and 0.062 at depth 8; the model puts truncated
-drafts at least 0.23 below it. Phase E runs only if every check holds;
+and accepted tokens, and the tokens the request generated, which carry no
+time. `bench/e_control.py` then checks, over each arm's two requests, that
+every truncated arm's log shows more draft calls than generated drafts, that
+its drafts average fewer tokens than the depth less 0.1 (less 0.5 at depth 8),
+and that it drafted at least 0.05 tokens per step; and that both untruncated
+arms show draft calls equal to generated drafts and drafts averaging at least
+the depth less 0.05. Over any two consecutive requests in the 76 untruncated
+MTP logs of Phase A, A2 and D1 the calls equal the drafts, and drafts average
+at most 0.005 below the depth at depth 2, 0.017 at depth 4 and 0.063 at depth
+8 (`analysis/e_known_negative.py`); the model puts truncated drafts that are
+not empty at least 0.22 below it. Phase E runs only if every check holds;
 otherwise the counts are reported and the phase does not run.
 
 **Analysis.** Ratios between arms as in Phase A: per prompt the log ratio of
@@ -2052,9 +2053,9 @@ Every arm against no speculation, `spec-mtpe-n2` against `spec-mtpe-n1`
 arms shown faster than `spec-mtpe-n1`, leaving out a depth-2 arm shown slower
 than `spec-mtpe-n2` in the second family, later phases use the smallest depth
 with its p_min; at that depth, if both p_min remain, the one with the higher
-point estimate. If none remains, `spec-mtpe-n1` is not judged, or the run
-gives no verdicts, depth 1 without truncation stays. If the chosen arm is at
-depth 2 and the second family does not show it faster than `spec-mtpe-n2`,
+point estimate. If none remains, if `spec-mtpe-n1` is not judged, or if the
+run gives no verdicts, depth 1 without truncation stays. If the chosen arm is
+at depth 2 and the second family does not show it faster than `spec-mtpe-n2`,
 the report says its gain over depth 1 is not shown to come from truncation.
 Phases with requests in flight or with thinking off keep depth 1 without
 truncation.
@@ -2067,31 +2068,30 @@ derivation, not evidence). The ranges are the lowest and highest over the six
 settings of its two unknowns; the second range in brackets has a step without
 a draft cost 1.1 + d plain-token times instead of the fit's k0 + d.
 
-1. `spec-mtpe-n2-p30` is shown faster than `spec-mtpe-n1` (model 1.046 to
-   1.073; 1.048 to 1.081). Shown faster needs a point estimate above about
-   1.04 at D1's precision for two MTP depths; the model's range starts at
-   1.046, so a failure at its low end can be noise.
-2. `spec-mtpe-n2-p30` against `spec-mtpe-n2`: the point estimate rounds to
-   between 1.00 and 1.04 (model 1.009 to 1.036; 1.011 to 1.043).
-3. `spec-mtpe-n2-p75` is not shown faster than `spec-mtpe-n2` (model 0.897 to
-   1.001; 0.913 to 1.013).
-4. Depth 8 against depth 4: the point estimate rounds to between 0.98 and 1.01
-   at p_min 0.3 and between 0.99 and 1.01 at 0.75 (model 0.985 to 0.996 and
-   0.999 to 1.001). The third family's test is predicted to show "within
-   +/-2 %" only at 0.75: at D1's precision for two MTP depths (depth 8 against
-   depth 7, 95 %: 0.9451 to 0.9705) a 95 % interval lies inside 0.98 to 1.02
-   only for a point estimate between about 0.993 and 1.007, and most of the
-   model's range at 0.3 is below that.
+1. `spec-mtpe-n2-p30` is shown faster than `spec-mtpe-n1` (model 1.045 to
+1.075; 1.049 to 1.082). Shown faster needs a point estimate above about 1.04
+at D1's precision for two MTP depths; the model's range starts at 1.045, so a
+failure at its low end can be noise. 2. `spec-mtpe-n2-p30` against
+`spec-mtpe-n2`: the point estimate rounds to between 1.00 and 1.04 (model
+1.008 to 1.038; 1.011 to 1.044). 3. `spec-mtpe-n2-p75` is not shown faster
+than `spec-mtpe-n2` (model 0.896 to 1.001; 0.913 to 1.015). 4. Depth 8 against
+depth 4: the point estimate rounds to between 0.98 and 1.01 at p_min 0.3 and
+between 0.99 and 1.01 at 0.75 (model 0.982 to 0.996 and 0.999 to 1.001). The
+third family's test is predicted to show "within +/-2 %" only at 0.75: at D1's
+precision for two MTP depths (depth 8 against depth 7, 95 %: 0.9451 to 0.9705)
+a 95 % interval lies inside 0.98 to 1.02 only for a point estimate between
+about 0.993 and 1.007, and most of the model's range at 0.3 is below that.
 
 No prediction is made for the p_min 0.75 arms against `spec-mtpe-n1` (model
-0.921 to 1.037; up to 1.050), either side of the threshold, nor for
-`spec-mtpe-n4-p30` and `spec-mtpe-n8-p30` against it (model 0.975 to 1.062;
-up to 1.071). The model's untruncated ratios, 1.297, 1.345, 1.246 and 1.128 at
+0.921 to 1.037; up to 1.051), either side of the threshold, nor for
+`spec-mtpe-n4-p30` and `spec-mtpe-n8-p30` against it (model 0.972 to 1.065; up
+to 1.072). The model's untruncated ratios, 1.295, 1.343, 1.247 and 1.128 at
 depths 1 to 4, sit 0.4 to 0.8 % below Phase A's (1.3058, 1.3536, 1.2520,
 1.1366); they agree by construction, since the inputs are Phase A's, and test
-nothing about truncation. In D1's depth-8 logs the fifth and sixth positions
-were accepted given the one before at about 0.2, as the model assumes past the
-fourth.
+nothing about truncation. In D1's depth-8 logs the fifth position was accepted
+given the fourth in about a quarter of steps (0.005 against 0.021, at the
+logs' three decimals), near the model's 0.201; the sixth rests on a handful of
+acceptances.
 
 The closest earlier result is the qwen3.8 repository's Phase B, MTP on another
 model at another build (`results/phase_b.json` there, mean decode rate over 75
