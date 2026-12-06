@@ -1174,31 +1174,33 @@ arms decoded at a 2 to 4 % lower clock than its baseline.
 ### Phase A2 results, 2026-12-06
 
 Run `results/a2_20261206_172812`, 17:28:12 to 19:06:28, under Phase A's
-registration as revised after its pilot, seed 20261207. It ran on commit
-142a413, whose runner is byte-identical to the one Phase A ran (sha256
-dddc9c93... in both manifests), with the same clock offsets, checked by
-`bench/gpu_state.sh --expect`. Report: `analysis/a_report_a2_20261206_172812.md`.
+registration as revised after its pilot, seed 20261207, from harness commit
+142a413. Its manifest and Phase A's record the same llama-server binary and
+libraries, target file, prompt set and runner (sha256 dddc9c93...), and the
+clock offsets were checked by `bench/gpu_state.sh --expect`. Report:
+`analysis/a_report_a2_20261206_172812.md`; its first note, that the runner is
+not byte-identical to the one in this tree, refers to 3da5829, made after D3,
+which changed only what the load pilot records.
 
-33 of 36 cells counted. Eleven arm-runs crashed, two of them baselines, each
-with an Xid 109 against its server, a host fault under the registration
-(`analysis/crash_summary_20261207.md`). Depth 2 rests on five blocks and
-depth 4 on four; the others on six.
+33 of 36 cells counted. 11 of the 44 arm-runs crashed, two of them baselines,
+each with an Xid 109 against its server, a host fault under the registration
+(`analysis/crash_summary_20261207.md`). Depth 2 rests on five blocks and depth
+4 on four; the others on six.
 
-| depth | Phase A | A2 | A2's 98.75 % interval |
+| depth | decode-rate ratio to no speculation, Phase A | A2 | A2's 98.75 % interval |
 |---|---|---|---|
 | 1 | 1.3058 | 1.3050 | 1.2774 to 1.3332 |
 | 2 | 1.3536 | 1.3535 | 1.2992 to 1.4100 |
 | 3 | 1.2520 | 1.2512 | 1.1908 to 1.3147 |
 | 4 | 1.1366 | 1.1357 | 1.0762 to 1.1985 |
 
-Every depth's ratio is within 0.08 % of Phase A's, and acceptance is Phase A's
-to three decimals (0.798, 0.581, 0.427, 0.319). The qwen3.6 repository ran one
-configuration six times a quarter of an hour apart and saw its gain spread
-over 8.33 points (its run U); here the gain at each depth moved by at most
-0.09 points between two sessions a day apart, with the n-gram table copied
-into memory. That is two sessions, not six. The predictions come out as in
+Every depth's ratio is within 0.001 of Phase A's, and acceptance is Phase A's
+to three decimals (0.798, 0.581, 0.427, 0.319). The predictions come out as in
 Phase A: 1, 3, 4 and 5 hold, 2, 6 and 7 fail. The registered rule names depth
-1 in both sessions, so later phases use depth 1 without the proviso.
+1 again, by as narrow a margin: its one-sided upper bound against depth 2 is
+0.9836 (Phase A 0.9830), against the 0.98 threshold. A and A2 ran the same
+build, so later phases use depth 1, no longer provisionally. Two sessions are
+too few to estimate the spread between sessions.
 
 ## Phase B: decode and prompt processing by context depth and K/V cache type
 
@@ -1810,26 +1812,24 @@ Runs `results/d1_20261206_191559`, `results/d2_20261206_230950` and
 2026-12-06 19:15 to 2026-12-07 04:18, after the load pilot
 (`results/pilot/dload_20261206_190629`). Reports:
 `analysis/d_report_d1_20261206_191559.md`,
-`analysis/d_report_d2_20261206_230950.md`,
+`analysis/d_report_d2_20261206_230950.md` and
 `analysis/d_report_d3_20261207_020901.md`. Each run wrote `RUN_COMPLETE` and
 gives verdicts; none was stopped. The chain that ran them
-(`results/overnight_chain_20261206.log`) first started all three straight after
-the load pilot, and each refused at its preflight because the one-minute load
-average was 1.02; nothing was written, and they were started again once the
-load had fallen below 0.5.
+(`results/overnight_chain_20261206.log`) first started all three straight
+after the load pilot, and each stopped at its preflight check that the load
+average is below 1.0, before anything was written; they were started again a
+minute later, at a load of 0.41.
 
 The load pilot started all thirteen configurations; none crashed, every
 speculative type started, every level had its slots of 16384 tokens, and the
-largest peak was 22,809 MiB, MTP depth 2 at eight in flight. Its records kept
-one field the registration did not allow: the number of half-second memory
-samples taken during each arm-run, which times the whole arm-run (load,
-warm-up and two requests) to about half a second. It was not used for
-anything, and the harness no longer keeps it.
+largest peak was 22,809 MiB, MTP depth 2 at eight in flight. The registration
+let the pilot keep nothing from which a decode rate could be derived, but its
+records kept the number of half-second memory samples taken during each
+arm-run, which times the arm-run (load, warm-up and two requests) to about
+half a second. It was not used; it is still in the committed records, and the
+harness no longer writes it (3da5829).
 
-D1 counted 60 of 64 cells, D2 59 and D3 59. Every arm-run that crashed did so
-with an Xid 109 against its own server: 18 in D1, 21 in D2 and 19 in D3,
-baselines among them (7, 5 and 7), most often at mt105_reasoning in D1 and D2
-and at the coding prompts in D3 (`analysis/crash_summary_20261207.md`).
+D1 counted 60 of 64 cells, D2 59 and D3 59.
 
 The table of conditions, filled in:
 
@@ -1840,20 +1840,23 @@ The table of conditions, filled in:
 | `ngram-map-k4v`, drafts of 8 | no | within +/-2 %: 0.9993 (90 %: 0.9931 to 1.0055) | - |
 | external draft model | yes | slower: 0.5119 (0.4583 to 0.5718) | yes |
 | MTP depth 8, thinking on | yes, once | slower: 0.8394 (0.7924 to 0.8892) | yes |
-| MTP depth 4, thinking off | not after matching length | faster: 1.1401 free stop, 1.1220 with `ignore_eos` | - |
-| MTP depth 2 with requests in flight | at 8 only, in two of three repeats | faster at one and at four; at eight, crashing, cause not separable from the host | - |
+| MTP depth 4, thinking off | not after matching length | faster: 1.1401 (1.0624 to 1.2234) free stop, 1.1220 (1.0522 to 1.1965) with `ignore_eos` | - |
+| MTP depth 2 with requests in flight | at 8 only, in two of three repeats | faster at one, 1.3043 (1.3013 to 1.3073), and at four, 1.1388 (1.1328 to 1.1448); at eight, crashing, cause not separable from the host | - |
 
-Ratios are to no speculation in the same blocks; intervals 99.17 % in D1 and
-D2, 99.375 % in D3, unless marked.
+Ratios are to no speculation in the same blocks: of decode rate in D1 and D2,
+of the rate while the server is full in D3. Intervals are 99.17 % in D1 and D2
+and 99.375 % in D3 unless marked; qwen3.6's figures and their sources are in
+the table under **Question**.
 
-So on Qwen4, with this build on this host, every condition under which qwen3.6
+On Qwen4, with this build on this host, every condition under which qwen3.6
 showed speculation slower and that could be judged here is slower here too:
-n-gram drafting, an external draft model and MTP at depth 8. Two conditions
-come out otherwise. With thinking off, MTP still gains about as much as Phase
-A measured with it on. With requests in flight its gain shrinks but stays: at
-four in flight depth 2 is 1.1388 times as fast as no speculation, and at eight
-its estimate is 1.1101 over six blocks, but crashes in three blocks at that
-level, which the registered rule reports instead of a ratio.
+`ngram-cache`, `ngram-mod`, the external draft model and MTP at depth 8. Of
+the conditions qwen3.6 had not shown slower, none was slower here:
+`ngram-map-k4v` was within 2 % of no speculation, and MTP was faster with
+thinking off and with one or four requests in flight. At eight in flight both
+MTP arms crashed in three blocks each, which the registered rule reports
+instead of a ratio; depth 2's estimate there, from the six blocks in which it
+counted, is 1.1101.
 
 | prediction | result |
 |---|---|
@@ -1870,33 +1873,34 @@ Described, not registered:
 
 - **D1.** Steps at depths 7 and 8 produced 2.2858 and 2.2799 tokens; the
   positions past the fourth added almost nothing (acceptance 0.005 and less).
-  The step cost was 2.608 at depth 7 and 2.716 at depth 8. Phase A's straight
-  line gives 2.647 and 2.857: depth 8 is 4.9 % below it, where the qwen3.8
-  repository found 26 % for a dense model, and depth 8 decoded at 0.9577 of
-  depth 7's rate (95 %: 0.9451 to 0.9705). `ngram-cache` drafted 93,170 tokens
-  and had 0.123 of them accepted; `ngram-mod` drafted 1,757 tokens in all and
-  `ngram-map-k4v` 1,704. The external drafter had 0.353 accepted, at a step
-  cost of 3.485 plain-token times. The two baselines agreed (0.9993) and gave
-  identical text in 280 of 280 requests.
-- **D2.** No request returned reasoning text. Two prompts, mt131_extraction
-  and mt132_extraction, were left out under the registered rule (a request
-  with fewer than 32 tokens or an end other than length or stop), leaving 38.
+  The step cost was 2.608 at depth 7 and 2.716 at depth 8, and depth 8 decoded
+  at 0.9577 of depth 7's rate (95 %: 0.9451 to 0.9705). `ngram-cache` drafted
+  93,170 tokens and had 0.123 of them accepted; `ngram-mod` drafted 1,757
+  tokens in all and `ngram-map-k4v` 1,704. The external drafter had 0.353
+  accepted, at a step cost of 3.485 plain-token times. The two baselines agreed
+  (0.9993) and gave identical text in 280 of 280 requests.
+- **D2.** No request returned reasoning text. Two prompts, mt131_extraction and
+  mt132_extraction, were left out under the registered rule (a request with
+  fewer than 32 tokens or an end other than length or stop), leaving 38.
   Acceptance with thinking off was 0.821, 0.596 and 0.324 at depths 1, 2 and
   4, against Phase A's 0.798, 0.581 and 0.319 with it on. The free-stop ratios
   were 0.3 to 1.6 % above the `ignore_eos` ones, and 34 to 36 % of an
   `ignore_eos` arm's tokens came after its free-stop length.
 - **D3.** At one in flight the measure covers the whole arm-run, prompt
   processing included, so depth 2's 1.3043 there is not Phase A's 1.3536.
-  Depth 2's gain at four in flight was 0.8731 of its gain at one (0.8681 to
-  0.8782). Acceptance did not move with the level: 0.581, 0.579 and 0.578 for
-  depth 2 at one, four and eight. At eight in flight 10 to 16 % of a window's
-  tokens were interpolated, and peak memory reached 22,857 MiB. Both MTP arms
-  at eight crashed in three blocks each, always with an Xid 109 against their
-  own server; the baseline at eight had none.
+  Depth 2's ratio at four in flight was 0.8731 times its ratio at one (0.8681
+  to 0.8782). Acceptance hardly moved with the level: 0.581, 0.579 and 0.578
+  for depth 2 at one, four and eight. At eight in flight 10 to 16 % of a
+  window's tokens came from requests still running at its end, counted as if
+  spread evenly, and peak memory reached 22,857 MiB.
+- **Crashes.** Every arm-run that crashed did so with an Xid 109 against its
+  own server: 18 of 78 arm-runs in D1, 21 of 80 in D2 and 19 of 78 in D3,
+  baselines among them (7, 5 and 7); Phase A had 9 of 42 and A2 11 of 44
+  (`analysis/crash_summary_20261207.md`). In A2, D1 and D2 most came at
+  mt105_reasoning, mt132_extraction, mt134_extraction and mt124_coding; in D3
+  they were spread over 13 prompts, coding prompts most often. Both MTP arms at
+  eight in flight crashed in three blocks each; the baseline at eight had none.
+  Nothing here says whether the offsets, the build or the prompts cause them.
 
 The card ran with the clock offsets throughout, as in every phase, and all of
-this is one build. The Xid 109 aborts were about twice as frequent as in Phase
-A (9) and A2 (11). In A2, D1 and D2 most came at mt105_reasoning,
-mt132_extraction, mt134_extraction and mt124_coding, and in D3 at the coding
-prompts; nothing here says whether the offsets, the build or the prompts cause
-them.
+this is one build.
