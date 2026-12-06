@@ -731,34 +731,46 @@ TAGS = [f"mt{81 + i}_c{i // 5}" for i in range(40)]
 T0_UNIX = __import__("datetime").datetime.fromisoformat("2026-12-06T10:00:00+08:00").timestamp()
 EFFECT = {"baseline": 1.0, "baseline-b": 1.0, "spec-mtpe-n7": 0.86, "spec-mtpe-n8": 0.78,
           "ngram-cache": 0.80, "ngram-mod-n24": 0.90, "ngram-map-k4v-m8": 1.0, "spec-ext-n4": 0.40,
-          "spec-mtpe-n1": 1.30, "spec-mtpe-n2": 1.35, "spec-mtpe-n4": 1.15}
+          "spec-mtpe-n1": 1.30, "spec-mtpe-n2": 1.35, "spec-mtpe-n4": 1.15,
+          # Phase E: p_min 0.3 helps at every depth and depth 8 runs as depth 4; 0.75 a little
+          "spec-mtpe-n2-p30": 1.40, "spec-mtpe-n4-p30": 1.39, "spec-mtpe-n8-p30": 1.388,
+          "spec-mtpe-n2-p75": 1.33, "spec-mtpe-n4-p75": 1.335, "spec-mtpe-n8-p75": 1.335}
+# Phase E's drafting: tokens drafted per generated token, the share of them
+# accepted, and the share of steps without a draft
+DRAFTS = {"spec-mtpe-n1": (0.55, 0.78, 0.0), "spec-mtpe-n2": (0.9, 0.55, 0.0),
+          "spec-mtpe-n2-p30": (0.7, 0.65, 0.1), "spec-mtpe-n4-p30": (1.0, 0.55, 0.12),
+          "spec-mtpe-n8-p30": (1.1, 0.52, 0.12), "spec-mtpe-n2-p75": (0.4, 0.8, 0.45),
+          "spec-mtpe-n4-p75": (0.45, 0.78, 0.45), "spec-mtpe-n8-p75": (0.46, 0.78, 0.45)}
 SPEC = {"draft-mtp": "spec-mtpe", "ngram-cache": "ngram-cache", "ngram-mod": "ngram-mod-n24",
         "ngram-map-k4v": "ngram-map-k4v-m8", "draft-simple": "spec-ext-n4"}
 
 
-def effect(arm, n):
+def effect(arm, n, effects=None):
     base = D.parse(arm)[0]
-    e = EFFECT[base]
+    e = (effects or EFFECT)[base]
     # the gain shrinks with requests in flight
     return 1 + (e - 1) * (1.0 if n == 1 else 0.5 if n == 4 else 0.2)
 
 
-def mtp_log(rows, n_warm, extra_drafts=0):
+def mtp_log(rows, n_warm, extra_drafts=0, empty=0.0):
     """A server log as an MTP arm-run writes it at -lv 4: after each request, warm-up
     first, its `acc per pos` line and the cumulative statistics line. With
     `extra_drafts`, `#gen drafts` runs ahead of the accept calls by that many a request,
-    as it does when several sequences draft in one call."""
+    as it does when several sequences draft in one call. With `empty`, that share of
+    a request's steps drafts nothing (Phase E's truncation): every step is a draft
+    call, and only the others are drafts generated and accept calls."""
     reqs = [(11, 10, 20, 5)] * n_warm + [
         (r["predicted_n"] - 1 - r["draft_n_accepted"], r["predicted_n"] - 1 - r["draft_n_accepted"],
          r["draft_n"], r["draft_n_accepted"]) for r in rows]
-    out, A, GD, GT, AT = [], 0, 0, 0, 0
+    out, G, AC, GD, GT, AT = [], 0, 0, 0, 0, 0
     for i, (steps, calls, drafted, acc) in enumerate(reqs):
-        A, GD, GT, AT = A + calls, GD + calls + extra_drafts, GT + drafted, AT + acc
+        with_draft = calls - round(calls * empty)
+        G, AC, GD, GT, AT = G + calls, AC + with_draft, GD + with_draft + extra_drafts, GT + drafted, AT + acc
         out.append(f"0.01.{i:03d}.000 I slot print_timing: id  0 | task {i} |      acc per pos = "
-                   f"({acc / steps:.3f}, 0.000)\n")
+                   f"({acc / with_draft:.3f}, 0.000)\n")
         out.append(f"0.01.{i:03d}.001 I spec common_specu: statistics        draft-mtp: #calls(b,g,a) = "
-                   f"{i + 1} {A} {A}, #gen drafts = {GD}, #acc drafts = {AT}, #gen tokens = {GT}, "
-                   f"#acc tokens = {AT}, #mean acc len = 1.50, #acc rate/pos = ({AT / A:.3f}, 0.000), "
+                   f"{i + 1} {G} {AC}, #gen drafts = {GD}, #acc drafts = {AT}, #gen tokens = {GT}, "
+                   f"#acc tokens = {AT}, #mean acc len = 1.50, #acc rate/pos = ({AT / AC:.3f}, 0.000), "
                    f"dur(b,g,a) = 0.001, 0.100, 0.010 ms\n")
     return "".join(out)
 
@@ -769,7 +781,7 @@ def pid_of(run, arm, rep, attempt="first"):
 
 
 def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retried=(),
-          reasoning=(), seed=1, logs=False, extra_drafts=0):
+          reasoning=(), seed=1, logs=False, extra_drafts=0, effects=None, drafts=None):
     """A synthetic run directory as bench/run_d.sh leaves it.
 
     skip: (arm, rep) with no file; crash: (arm, rep, attempt) that crashed;
@@ -779,6 +791,9 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
     rng = random.Random(seed)
     R = D.RUNS[run]
     arms = R["arms"]
+    nrep = R["repeats"]
+    effects = {**EFFECT, **(effects or {})}
+    drafts = {**DRAFTS, **(drafts or {})}
     man = dict(D.A.MANIFEST)
     man.update({"server_bin": "/x/llama-server", "target": f"/m/{D.A.TARGET_NAME}",
                 "draft": f"/m/{D.DRAFT_NAME}" if run == "d1" else None,
@@ -786,8 +801,8 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
                 "draft_bytes": D.DRAFT_BYTES if run == "d1" else None,
                 "think": R["think"], "hardcap_suffix": R["hardcap"], "load_pilot": False,
                 "crash_gate": D.CRASH_GATE, "server_lib_sha256": {"libllama.so": "l" * 64},
-                "schedule_seed": R["seed"], "order_mode": "williams", "repeats": 8,
-                "runner_sha256": "x", "schedule": [list(arms) for _ in range(8)],
+                "schedule_seed": R["seed"], "order_mode": "williams", "repeats": nrep,
+                "runner_sha256": "x", "schedule": [list(arms) for _ in range(nrep)],
                 "target_files": [{"path": f"/m/{name}", "sha256": sha}
                                  for name, (_, sha) in sorted(D.registered_target().items())],
                 "created": "2026-12-06T10:00:00+0800", "port": 18131,
@@ -810,12 +825,13 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
         typ = None if D.is_baseline(arm) else D.flags_of(arm)[D.flags_of(arm).index("--spec-type") + 1]
         facts = {"spec_started": typ is not None, "spec_lines": typ is not None,
                  "spec_stats_types": [typ] if typ else [], "spec_types_added": [typ] if typ else [],
-                 "spec_params": {k: str(v) for k, v in D.PARAMS.get(D.parse(arm)[0], {}).items()},
+                 "spec_params": {**{k: str(v) for k, v in D.PARAMS.get(D.parse(arm)[0], {}).items()},
+                                 **({"backend_sampling": "1"} if typ else {})},
                  "n_slots": n, "n_ctx_slot": 16384}
         rows, free = [], [0.0] * n
         block = rng.gauss(0, 0.01)
         for tag in TAGS:
-            r = base_rate[tag] * effect(arm, n) * math.exp(block + rng.gauss(0, 0.005)) / (1 + 0.1 * (n - 1))
+            r = base_rate[tag] * effect(arm, n, effects) * math.exp(block + rng.gauss(0, 0.005)) / (1 + 0.1 * (n - 1))
             # lengths vary by prompt, thinking on or off; in D3 the MTP arms stop a
             # fifth earlier on every seventh prompt, so length is a described difference
             pn = 512 if cap else stop_len[tag]
@@ -826,10 +842,16 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
             t0 = free[w]
             t1 = t0 + ms / 1000 + 0.05
             free[w] = t1
-            dn = 0 if typ is None else pn // 2
+            if run == "e1" and typ is not None:
+                fd, fa, _ = drafts[D.parse(arm)[0]]
+                dn = int(pn * fd)
+                da = int(dn * fa)
+            else:
+                dn = 0 if typ is None else pn // 2
+                da = dn // 2
             rows.append({"tag": tag, "predicted_n": pn, "predicted_ms": ms, "finish_reason":
                          "length" if pn == 512 else "stop", "t_start": t0, "t_end": t1, "wall_ms": (t1 - t0) * 1000,
-                         "timings": {"prompt_ms": 30.0}, "draft_n": dn, "draft_n_accepted": dn // 2,
+                         "timings": {"prompt_ms": 30.0}, "draft_n": dn, "draft_n_accepted": da,
                          "content": f"text {tag}", "reasoning_content":
                          "thinking" if (arm, rep) in reasoning and tag == TAGS[3] else ""})
         return {"arm": arm, "repeat": rep if attempt == "first" else 0, "server_pid": pid_of(run, arm, rep, attempt),
@@ -842,7 +864,8 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
                 "max_client_requests_in_flight": n, "server_log": f"server_logs/{arm}__rep{rep}.log",
                 # each arm-run at its own time: a minute per arm, ten per block
                 "wall_clock": {"monotonic_offset_before": T0_UNIX + 600 * rep + 60 * arms.index(arm)},
-                "_log": mtp_log(rows, n, extra_drafts) if (logs and D.is_mtp(arm)) else None}
+                "_log": mtp_log(rows, n, extra_drafts, drafts.get(D.parse(arm)[0], (0, 0, 0.0))[2]
+                                if run == "e1" else 0.0) if (logs and D.is_mtp(arm)) else None}
 
     def write(dd, name, rec):
         log = rec.pop("_log")
@@ -855,7 +878,7 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
     sq.mkdir(parents=True)
     (sq / "manifest.json").write_text(json.dumps(manifest(arms)))
     (sq / "RUN_COMPLETE.json").write_text("{}")
-    for rep in range(8):
+    for rep in range(nrep):
         for arm in arms:
             if (arm, rep) not in skip:
                 write(sq, f"{arm}__rep{rep}.json", record(arm, rep, "first"))
@@ -867,7 +890,9 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
         write(rd, f"{arm}__rep0.json", record(arm, rep, attempt))
         (rd / ("RUN_FAILED.json" if (arm, rep, attempt) in crash else "RUN_COMPLETE.json")).write_text("{}")
     (d / "env.txt").write_text(f"date: 2026-12-06T10:00:00+08:00\nrun: {run}  seed: {R['seed']}\n"
-                               f"pilot: {1 if pilot else 0}  client cpus: 8-10\n")
+                               f"pilot: {1 if pilot else 0}  client cpus: 8-10\n"
+                               + (f"positive control: pass /r/results/pilot/eload_x commit {'a' * 40}\n"
+                                  if run == "e1" else ""))
     (d / "kernel.log").write_text("-- No entries --\n")
     # one sample a second from the synthetic clock's zero for two hours, SM 1800 MHz,
     # the cap bit on every other, and memory falling a MiB a second, so a window's
@@ -1299,7 +1324,13 @@ class TheDriverRunsTheRegisteredRuns(unittest.TestCase):
 
     def test_the_square_then_two_retry_rounds(self):
         d = (ROOT / "bench" / "run_d.sh").read_text()
-        self.assertIn('BENCH_REPEATS=8 BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"', d)
+        self.assertIn('BENCH_REPEATS="$REPEATS" BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"', d)
+        # each run's blocks are the report's
+        self.assertIn("RUN_ENV=()\nREPEATS=8\ncase $RUN in", d)
+        self.assertEqual(D.RUNS["e1"]["repeats"], 10)
+        self.assertIn("  e1) SEED=20261213\n      ARMS=", d)
+        self.assertRegex(d, r"\n      REPEATS=10 ;;\n")
+        self.assertTrue(all(R["repeats"] == 8 for r, R in D.RUNS.items() if r.startswith("d")))
         self.assertIn("    retry_round 1 retry\n    retry_round 2 retry2\n    retries_ran ;;", d)
         self.assertIn('python3 analysis/d_report.py --retries "$n" "$OUT"', d)
 
@@ -1971,6 +2002,7 @@ case "$1" in
   -m) env | sort > "@STATE@/env_preflight"; [ -e "@STATE@/tests_fail" ] && exit 1; exit 0 ;;
   -c) exec /usr/bin/python3 "$@" ;;
   bench/retest_runner.py) exec bash "@STATE@/../fake_runner.sh" ;;
+  bench/quiet_host.py) exec /usr/bin/python3 "$@" --only-env "QWEN4_KIT=@STATE@" ;;
   analysis/d_report.py) echo "d_report $*" >> "@STATE@/dreport.log"
     [ -e "@STATE@/common_reason" ] && { cat "@STATE@/common_reason" >&2; exit 1; }
     [ -e "@STATE@/reason_on_stdout" ] && { cat "@STATE@/reason_on_stdout"; exit 3; }
@@ -2030,6 +2062,11 @@ case $mode in
   stamped) echo '{}' > "$BENCH_OUT/arm__rep0.json"; touch -d "2001-02-03 04:05:06" "$BENCH_OUT/arm__rep0.json"
            echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
   readstdin) read -r line; echo "stdin: $line" >> "@STATE@/runs.log"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
+  e1pilot) /usr/bin/python3 "@STATE@/../write_pilot.py" "$BENCH_OUT" || exit 1 ;;
+  stray) QWEN4_KIT="@STATE@" setsid -f bash -c 'echo $$ > "$0"; while true; do sleep 5; done' "@STATE@/stray.pid" \
+           < /dev/null > /dev/null 2>&1
+         for i in $(seq 1 50); do [ -s "@STATE@/stray.pid" ] && break; sleep 0.1; done
+         echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
 esac
 exit 0
 '''
@@ -2044,7 +2081,8 @@ class TheDriverUnderStubs(unittest.TestCase):
         repo = t / "repo"
         (repo / "bench").mkdir(parents=True)
         for f in ("run_d.sh", "gpu_state.sh", "gpu_telemetry.sh", "fetch_drafter.sh", "d_argv_check.py",
-                  "retest_runner.py", "vram_temp.py", "prompts/mt_bench_question.jsonl"):
+                  "retest_runner.py", "vram_temp.py", "e_control.py", "quiet_host.py",
+                  "prompts/mt_bench_question.jsonl"):
             (repo / "bench" / f).parent.mkdir(parents=True, exist_ok=True)
             (repo / "bench" / f).write_text((ROOT / "bench" / f).read_text())
         (repo / "analysis").mkdir()
@@ -2246,7 +2284,7 @@ class TheDriverUnderStubs(unittest.TestCase):
     def test_the_removed_pilot_mode_is_refused(self):
         p, out, log, t = self.drive(D_PILOT="1")
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("is not 0 or load", p.stderr)
+        self.assertIn("is not 0, load or load-e1", p.stderr)
 
 
 
