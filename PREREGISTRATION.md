@@ -1180,8 +1180,9 @@ libraries, target file, prompt set and runner (sha256 dddc9c93...), and the
 clock offsets were checked by `bench/gpu_state.sh --expect`. Report:
 `analysis/a_report_a2_20261206_172812.md`; its first note, that the runner is
 not byte-identical to the one in this tree, refers to the Phase D harness
-(f39f27c to 3da5829), which extended the runner after A2 ran; A2 ran Phase A's
-runner, byte-identical to Phase A's.
+(f39f27c to 3da5829), which changed the runner on a branch that harness commit
+142a413 does not contain; A2 ran Phase A's runner (sha256 dddc9c93..., as
+committed in 671d157).
 
 33 of 36 cells counted. 11 of the 44 arm-runs crashed, two of them baselines,
 each with an Xid 109 against its server, a host fault under the registration
@@ -1922,8 +1923,8 @@ is one build.
 
 ### Erratum: two shell loops ran on the host during measurements, 2026-12-07
 
-Every phase's registration says that nothing else runs on the host during a
-measurement. Two shell loops did:
+Every phase's registration says that nothing runs on the host during a
+measurement beyond what the phase puts there. Two shell loops did:
 
 - One from another project, `while pgrep -f "rsync --server" ...; do sleep 10;
   done`, started 2026-11-26 00:34 with init as its parent. Its pattern
