@@ -20,10 +20,20 @@ predictions a derivation; it is not evidence. Its assumptions:
   drafted, with k0 the intercept of `a_more`'s fit "n / steps / ratio", d the
   slope of "drafting alone" and v the first slope less d. A step yields one
   token more than it accepts.
+- A step without a draft costs k0 + d, the fit extended to no drafted tokens,
+  which Phase A did not measure; the script also prints every ratio with that
+  step at 1.1 + d.
+- The confidences at different positions are independent of each other and of
+  whether earlier positions were right. Phase A's conditional acceptance falls
+  with position (0.778, 0.473, 0.291, 0.201); one confidence shared by a
+  step's positions would make it rise.
 
 Each (kappa, shift) pair gives every arm's ratio to no speculation; the
 script prints, for each comparison the registration predicts, the range of
-that comparison over the six pairs. Fixed seed; 200,000 steps per arm.
+that comparison over the six pairs, drafted tokens per step for each
+truncated arm, the untruncated depths 1 to 4 for comparison with Phase A
+(in sample: the inputs are Phase A's), and depth 2's ratio to depth 1 over a
+range of p_min. Fixed seed; 200,000 steps per arm.
 The input is `analysis/a_more_a_20261205_144004.md`, or the path given.
 """
 from __future__ import annotations
@@ -40,6 +50,8 @@ KAPPAS = (0.6, 1.0, 2.0)
 SHIFTS = (0.0, 0.1)
 STEPS = 200_000
 SEED = 20261213
+EMPTY_ALT = 1.1
+SWEEP = (0.1, 0.2, 0.3, 0.4, 0.5, 0.75)
 ARMS = [(1, 0.0), (2, 0.0), (2, 0.3), (4, 0.3), (8, 0.3), (2, 0.75), (4, 0.75), (8, 0.75)]
 
 
@@ -62,7 +74,7 @@ def read_inputs(text: str) -> tuple[list[float], float, float, float]:
     return [float(d1.group(1))] + cond, k0, d, k1 - d
 
 
-def ratio(n, p_min, kappa, shift, cond, k0, d, v, rng) -> float:
+def ratio(n, p_min, kappa, shift, cond, k0, d, v, rng, empty=None, per_step=False):
     means = [cond[0]] if n == 1 else [cond[1 + min(j, 3)] for j in range(n)]
     ps = np.column_stack([rng.beta(m * kappa, (1 - m) * kappa, STEPS) for m in means])
     right = rng.random(ps.shape) < ps
@@ -71,7 +83,12 @@ def ratio(n, p_min, kappa, shift, cond, k0, d, v, rng) -> float:
     passes = np.where(drafted < n, drafted + 1, n)
     lead = np.where((~right).any(1), (~right).argmax(1), n)
     accepted = np.minimum(lead, drafted)
-    return float((accepted + 1).sum() / (k0 + d * passes + v * drafted).sum())
+    cost = k0 + d * passes + v * drafted
+    if empty is not None:
+        cost = np.where(drafted == 0, empty + d, cost)
+    if per_step:
+        return float(drafted.mean())
+    return float((accepted + 1).sum() / cost.sum())
 
 
 def main(argv: list[str]) -> int:
@@ -81,21 +98,39 @@ def main(argv: list[str]) -> int:
     print(f"conditional acceptance by position {cond[1:]} (depth 1: {cond[0]}), "
           f"k0 {k0}, drafting per pass {d}, verification per drafted token {v:.3f}\n")
     rng = np.random.default_rng(SEED)
-    res = {}
+    res, alt, dps = {}, {}, {}
     for kappa in KAPPAS:
         for shift in SHIFTS:
             res[kappa, shift] = {name(n, pm): ratio(n, pm, kappa, shift, cond, k0, d, v, rng) for n, pm in ARMS}
+            alt[kappa, shift] = {name(n, pm): ratio(n, pm, kappa, shift, cond, k0, d, v, rng, empty=EMPTY_ALT)
+                                 for n, pm in ARMS}
+            dps[kappa, shift] = {name(n, pm): ratio(n, pm, kappa, shift, cond, k0, d, v, rng, per_step=True)
+                                 for n, pm in ARMS if pm > 0}
     print("| kappa | shift | " + " | ".join(name(n, pm) for n, pm in ARMS) + " |")
     print("|---|---|" + "---|" * len(ARMS))
     for (kappa, shift), r in res.items():
         print(f"| {kappa} | {shift} | " + " | ".join(f"{r[name(n, pm)]:.3f}" for n, pm in ARMS) + " |")
     comps = [(name(n, pm), "spec-mtpe-n1") for n, pm in ARMS if pm > 0]
-    comps += [("spec-mtpe-n2-p30", "spec-mtpe-n2"), ("spec-mtpe-n2-p75", "spec-mtpe-n2"),
+    comps += [("spec-mtpe-n2", "spec-mtpe-n1"), ("spec-mtpe-n2-p30", "spec-mtpe-n2"), ("spec-mtpe-n2-p75", "spec-mtpe-n2"),
               ("spec-mtpe-n8-p30", "spec-mtpe-n4-p30"), ("spec-mtpe-n8-p75", "spec-mtpe-n4-p75")]
     print("\nRatios between arms, lowest and highest over the six (kappa, shift) pairs:")
     for a, b in comps:
         xs = [r[a] / r[b] for r in res.values()]
-        print(f"- {a} / {b}: {min(xs):.3f} to {max(xs):.3f}")
+        ys = [r[a] / r[b] for r in alt.values()]
+        print(f"- {a} / {b}: {min(xs):.3f} to {max(xs):.3f}; "
+              f"with a step without a draft at {EMPTY_ALT} + d: {min(ys):.3f} to {max(ys):.3f}")
+    print("\nDrafted tokens per step, lowest and highest over the six pairs:")
+    for a in dps[KAPPAS[0], SHIFTS[0]]:
+        xs = [r[a] for r in dps.values()]
+        print(f"- {a}: {min(xs):.2f} to {max(xs):.2f}")
+    un = [ratio(n, 0.0, 1.0, 0.0, cond, k0, d, v, rng) for n in (1, 2, 3, 4)]
+    print("\nUntruncated depths 1 to 4 (kappa 1; p_min 0 cuts nothing, so kappa and shift do not enter): "
+          + ", ".join(f"{x:.3f}" for x in un))
+    print("\nDepth 2 against depth 1 without truncation, by p_min, lowest and highest over the six pairs:")
+    for pm in SWEEP:
+        xs = [ratio(2, pm, kp, sh, cond, k0, d, v, rng) / r["spec-mtpe-n1"]
+              for (kp, sh), r in res.items()]
+        print(f"- p_min {pm}: {min(xs):.3f} to {max(xs):.3f}")
     return 0
 
 
