@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -59,15 +60,27 @@ def shell_script(cmdline: str, cwd: Path) -> str:
     if len(args) < 2 or "-c" in args[1:]:
         return ""
     path = next((a for a in args[1:] if not a.startswith("-")), None)
-    try:
-        path = os.path.join(os.readlink(cwd), path)   # a relative path is the process's
-    except (OSError, TypeError):
-        pass
-    try:
-        with open(path, "rb") as f:
-            return f.read(1 << 16).decode(errors="replace")
-    except (OSError, TypeError):
+    if path is None:
         return ""
+    if not os.path.isabs(path):
+        try:
+            path = os.path.join(os.readlink(cwd), path)   # a relative path is the process's
+        except OSError:
+            return ""                                    # its directory cannot be read
+    # a regular file only, opened without blocking: a FIFO would wait for a
+    # writer, and /dev/stdin or /dev/fd/N would be this checker's own
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return ""
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return ""
+        return os.read(fd, 1 << 16).decode(errors="replace")
+    except OSError:
+        return ""
+    finally:
+        os.close(fd)
 
 
 def read_host(proc: Path, only_env: str | None):

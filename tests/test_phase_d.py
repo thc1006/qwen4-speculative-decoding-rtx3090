@@ -3216,7 +3216,7 @@ class TheMutationRunner(unittest.TestCase):
             # gone or a zombie; the process can be reaped between two reads
             try:
                 return "Z" not in Path(f"/proc/{child}/stat").read_text().split()[2]
-            except FileNotFoundError:
+            except OSError:
                 return False
         for _ in range(50):
             if not running():

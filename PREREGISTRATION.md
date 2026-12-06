@@ -2108,3 +2108,10 @@ depth 3.
 flight or with thinking off, and long contexts.
 
 **Cost.** Ten arms in ten blocks, about 5 to 6 h with retries.
+
+**Revision after the harness was written, 2026-12-07.** In 1de9bf7, after
+code reviews of the harness and before any Phase E run, pilot or smoke test:
+the third family's level is stated as shared over its two tests (it was
+already 2.5 % per side), and a failing baseline is stated to take no arm out
+of the families, as the harness already read it. Neither changes what the
+harness computes.

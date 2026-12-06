@@ -240,7 +240,7 @@ ss -ltn "sport = :$BENCH_PORT" | grep -q LISTEN && die "port $BENCH_PORT is in u
 # nothing outside this driver's tree waits in a loop (bench/quiet_host.py): two
 # such loops ran through A2 and all of Phase D, in ps_start.txt, read by nobody;
 # their command lines go to this console only, never to a file
-quiet=$(python3 bench/quiet_host.py --driver $$ 2>&1)
+quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /dev/null)
 [ $? = 0 ] || die "the host is not quiet, outside this driver: $(echo "$quiet" | sed 's/$/;/' | tr '\n' ' ')"
 python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner tests.test_phase_d tests.test_phase_e \
   >/dev/null 2>&1 \

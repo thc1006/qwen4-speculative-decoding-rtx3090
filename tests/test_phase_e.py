@@ -1247,6 +1247,25 @@ class TheHostIsQuiet(unittest.TestCase):
                         ("nvidia-smi", "nvidia-smi -q -d CLOCK"), ("nvidia-smi", "nvidia-smi --query-gpu=name")):
             self.assertIsNone(q.is_offender(c, line), line)
 
+    def test_a_script_path_that_is_no_regular_file_is_not_read_and_does_not_block(self):
+        # a FIFO with no writer, and /dev/stdin (this checker's own), in a child
+        # with a time limit, so a regression fails instead of hanging the suite
+        d = Path(scratch())
+        os.mkfifo(d / "fifo")
+        code = ("import importlib.util, sys\n"
+                f"spec = importlib.util.spec_from_file_location('q', {str(QUIET)!r})\n"
+                "q = importlib.util.module_from_spec(spec); spec.loader.exec_module(q)\n"
+                f"print(repr(q.shell_script('bash {d}/fifo', '/nonexistent')), "
+                "repr(q.shell_script('bash /dev/stdin', '/nonexistent')), "
+                "repr(q.shell_script('bash rel.sh', '/nonexistent')))\n")
+        # stdin holds a loop: read as a script it would be the checker's own input
+        try:
+            r = subprocess.run([sys.executable, "-c", code], input="until false; do :; done\n",
+                               capture_output=True, text=True, timeout=20)
+        except subprocess.TimeoutExpired:
+            self.fail("reading a script path blocked")
+        self.assertEqual(r.stdout.strip(), "'' '' ''", r.stderr)
+
     def test_a_script_started_by_its_shebang_is_a_shell_and_its_loop_is_read(self):
         # a real process: comm is the script's name, the executable is bash,
         # the loop is in the file and not on the command line, and it has no
@@ -1323,6 +1342,14 @@ class TheHostIsQuiet(unittest.TestCase):
 class TheDriverRefusesABusyHost(unittest.TestCase):
     """bench/run_d.sh with a real stray loop, under the stub kit, whose filter
     lets the check see only the processes this test marks."""
+
+    def test_the_preflight_check_is_time_limited_and_reads_no_stdin(self):
+        d = (ROOT / "bench" / "run_d.sh").read_text()
+        line = 'quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /dev/null)'
+        self.assertIn(line, d)
+        self.assertLess(d.index("\nOBS_TIMEOUT="), d.index(line))
+        # a check that times out is a refusal, not a pass
+        self.assertIn(line + "\n[ $? = 0 ] || die \"the host is not quiet", d)
 
     def test_a_loop_started_before_the_driver_refuses_it(self):
         import signal as sg
