@@ -1332,6 +1332,9 @@ class TheDriverRunsTheRegisteredRuns(unittest.TestCase):
         self.assertIn("  e1) SEED=20261213\n      ARMS=", d)
         self.assertRegex(d, r"\n      REPEATS=10 ;;\n")
         self.assertTrue(all(R["repeats"] == 8 for r, R in D.RUNS.items() if r.startswith("d")))
+        # d1 to d3 keep the default 8: no branch before e1's sets REPEATS
+        block = d[d.index("case $RUN in"):d.index("  e1) SEED=")]
+        self.assertNotIn("REPEATS=", block)
         self.assertIn("    retry_round 1 retry\n    retry_round 2 retry2\n    retries_ran ;;", d)
         self.assertIn('python3 analysis/d_report.py --retries "$n" "$OUT"', d)
 
@@ -3208,11 +3211,18 @@ class TheMutationRunner(unittest.TestCase):
         self.assertEqual(got, "timeout")
         self.assertLess(time.monotonic() - t0, 30)
         child = int((d / "child.pid").read_text())
+
+        def running() -> bool:
+            # gone or a zombie; the process can be reaped between two reads
+            try:
+                return "Z" not in Path(f"/proc/{child}/stat").read_text().split()[2]
+            except FileNotFoundError:
+                return False
         for _ in range(50):
-            if not Path(f"/proc/{child}").exists() or "Z" in Path(f"/proc/{child}/stat").read_text().split()[2]:
+            if not running():
                 break
             time.sleep(0.1)
-        alive = Path(f"/proc/{child}").exists() and "Z" not in Path(f"/proc/{child}/stat").read_text().split()[2]
+        alive = running()
         self.assertFalse(alive, "the hung test's child outlived it")
         (d / "x.txt").write_text("good\n")
         with mock.patch.object(m, "run", lambda test, cwd: "timeout"):

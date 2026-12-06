@@ -1948,10 +1948,10 @@ recorded in `HOST_CHANGES.log`.
 Registered 2026-12-07, after Phase D's results and before any Phase E data: no
 Phase E run, smoke test or pilot had taken place when this was first
 committed. Its first version (b9c66ad, first committed as 0aea356) was revised
-twice after design reviews, in 28cceb2 and in the commit that adds this
-sentence, still before any Phase E run. The harness is written after this
-text; any later revision is listed at the end of this section with what had
-run by then.
+after design reviews, still before any Phase E run; each version is a commit
+(28cceb2, c649912, 56ca263, and the commit that adds this sentence). The
+harness is written after this text; any later revision is listed at the end of
+this section with what had run by then.
 
 **Question.** Deeper MTP drafts are worth less here: in Phase A, given that
 the third position was accepted, the fourth was accepted in 0.201 of steps,
@@ -2043,11 +2043,15 @@ crashing arm is not scored. Three families, each with Bonferroni within it:
 - Truncation at depth 2: `spec-mtpe-n2-p30` and `spec-mtpe-n2-p75` against
   `spec-mtpe-n2`, 97.5 % intervals; faster, slower or not shown either way.
 - The depth cap under truncation: depth 8 against depth 4 at p_min 0.3 and at
-  0.75, two one-sided tests at 2.5 % each, that is a 95 % interval inside 0.98
-  to 1.02 for "within +/-2 %".
+  0.75, two one-sided tests at 2.5 % each (5 % shared over the two
+  comparisons), that is a 95 % interval inside 0.98 to 1.02 for "within +/-2
+  %".
 
 Every arm against no speculation, `spec-mtpe-n2` against `spec-mtpe-n1`
 (already decided by Phase A and A2), and the step counts above are described.
+No family compares with no speculation, so a baseline failing under the crash
+rule makes only those described comparisons incomplete; it takes no arm out of
+the families.
 
 **Decision.** For one request at a time with thinking on: among the truncated
 arms shown faster than `spec-mtpe-n1`, leaving out a depth-2 arm shown slower

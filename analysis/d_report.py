@@ -925,7 +925,7 @@ def main(run_dir: Path) -> int:
     if run == "d3":
         verdict = read_d3(data, level, fail, use)
     elif run == "e1":
-        verdict = read_e1(data, use, fail, xid, blocked)
+        verdict = read_e1(data, use, fail, xid, blocked, judged=not why)
     else:
         verdict = read_d12(run, data, use, level, fail)
     if verdict is None:
@@ -1282,8 +1282,11 @@ def e_steps(cells, arm, use):
     return out
 
 
-def read_e1(data, use, fail, crashing_, blocked):
-    """Phase E: the three families, the described comparisons and the step counts."""
+def read_e1(data, use, fail, crashing_, blocked, judged=True):
+    """Phase E: the three families, the described comparisons and the step counts.
+
+    With judged False (a gate stopped the verdicts of the run) the families
+    print their estimates and no verdict word."""
     cells, arms = data["cells"], data["arms"]
     if len(use) < 2:
         return None
@@ -1323,7 +1326,7 @@ def read_e1(data, use, fail, crashing_, blocked):
         for arm, ref in pairs:
             e = pair_estimate(cells, arm, ref, use, level)
             why = comparable(arm, ref, e, fail, crashing_)
-            word = f"not judged: {why}" if why else judge(e)
+            word = "no verdicts in this run" if not judged else f"not judged: {why}" if why else judge(e)
             out[arm] = {"e": e, "why": why, "ref": ref, "word": word}
             if e is None:
                 print(f"| {arm} | {ref} | 0 | too few | | | {word} |")

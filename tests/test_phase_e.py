@@ -18,6 +18,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -738,8 +739,8 @@ class TheE1Reading(unittest.TestCase):
         for phrase in ("the six truncated arms against `spec-mtpe-n1`, 99.17 % intervals. An arm is shown faster "
                        "when the lower bound is above 1.02",
                        "`spec-mtpe-n2-p30` and `spec-mtpe-n2-p75` against `spec-mtpe-n2`, 97.5 % intervals",
-                       "depth 8 against depth 4 at p_min 0.3 and at 0.75, two one-sided tests at 2.5 % each, "
-                       "that is a 95 % interval inside 0.98 to 1.02",
+                       "depth 8 against depth 4 at p_min 0.3 and at 0.75, two one-sided tests at 2.5 % each "
+                       "(5 % shared over the two comparisons), that is a 95 % interval inside 0.98 to 1.02",
                        "A truncated arm-run that drafted fewer than 0.05 tokens per step is handled as Phase D "
                        "handles an arm-run with acceptance below 0.01:",
                        "comparisons against no speculation are described, not judged, and the three families "
@@ -777,6 +778,11 @@ class TheE1Reading(unittest.TestCase):
             rc, out = TD.report(e1(t, complete=False))
         self.assertEqual(rc, 1)
         self.assertIn("the driver did not write RUN_COMPLETE", out)
+        # a stopped run's family tables carry estimates, never a verdict word:
+        # all ten family rows end with the same note
+        last = [line.rsplit("|", 2)[1].strip() for line in out.splitlines()
+                if line.startswith("| spec-mtpe-") and line.count("| spec-mtpe-") == 2]
+        self.assertEqual(last, ["no verdicts in this run"] * 10)
 
     def test_an_arm_run_whose_argv_or_log_is_not_the_registered_one_does_not_count(self):
         with tempfile.TemporaryDirectory() as t:
@@ -1226,6 +1232,45 @@ class TheHostIsQuiet(unittest.TestCase):
         self.assertIsNone(q.is_offender("bash", "bash -c echo meanwhile done"))
         self.assertIsNone(q.is_offender("python3", "python3 -c while True: pass"))
         self.assertIsNone(q.is_offender("bash", None))
+        # Claude Code's tool shells: the loop sits after a quote
+        self.assertIsNotNone(q.is_offender("bash", "bash -c source s.sh && eval 'until [ -e x ]; do sleep 60; done'"))
+        self.assertIsNotNone(q.is_offender("bash", 'bash -c eval "while true; do :; done"'))
+        for c in ("timeout", "top", "htop", "nvtop"):
+            self.assertEqual(q.is_offender(c, c), c)
+        for c, line in (("tail", "tail -f x.log"), ("tail", "tail -F x"), ("tail", "tail --follow=name x"),
+                        ("tail", "tail -n5 -f x"), ("journalctl", "journalctl -fu x"),
+                        ("journalctl", "journalctl --follow"), ("nvidia-smi", "nvidia-smi -l 1"),
+                        ("nvidia-smi", "nvidia-smi -lms 500"), ("nvidia-smi", "nvidia-smi dmon"),
+                        ("nvidia-smi", "nvidia-smi pmon -c 1")):
+            self.assertIsNotNone(q.is_offender(c, line), line)
+        for c, line in (("tail", "tail -n 5 x.log"), ("journalctl", "journalctl -b -k"),
+                        ("nvidia-smi", "nvidia-smi -q -d CLOCK"), ("nvidia-smi", "nvidia-smi --query-gpu=name")):
+            self.assertIsNone(q.is_offender(c, line), line)
+
+    def test_a_script_started_by_its_shebang_is_a_shell_and_its_loop_is_read(self):
+        # a real process: comm is the script's name, the executable is bash,
+        # the loop is in the file and not on the command line, and it has no
+        # sleep child (read -t on a fifo blocks in the shell itself)
+        d = Path(scratch())
+        (d / "fifo").parent.mkdir(parents=True, exist_ok=True)
+        os.mkfifo(d / "fifo")
+        script = d / "waitloop.sh"
+        script.write_text('#!/bin/bash\nexec 3<>"$1"\nwhile :; do read -t 30 -u 3 x; done\n')
+        script.chmod(0o755)
+        mark = f"QWEN4_QUIET_TEST={os.getpid()}"
+        p = subprocess.Popen(["./waitloop.sh", "fifo"], cwd=d, env={**os.environ, mark.split("=")[0]: mark.split("=")[1]})
+        try:
+            time.sleep(0.5)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                # a driver pid that does not exist, so the loop is outside its tree
+                rc = quiet_module().main(["--driver", "2147483647", "--only-env", mark])
+            self.assertEqual(rc, 1, buf.getvalue())
+            self.assertIn(f"pid {p.pid} ", buf.getvalue())
+            self.assertIn("[the script it runs holds a while or until loop]", buf.getvalue())
+        finally:
+            p.kill()
+            p.wait()
 
     def test_the_driver_its_children_and_its_parents_are_its_own(self):
         q = quiet_module()

@@ -10,8 +10,12 @@
 
 An offender is a process outside the driver's own tree (the driver, what it
 started, and the processes it was started from) that is a `sleep`, `pgrep`,
-`watch` or `inotifywait`, or a shell whose command line holds `while ` or
-`until `. Two such loops ran through A2 and all of Phase D: each waited on a
+`watch`, `inotifywait`, `timeout`, `top`, `htop` or `nvtop`; a `tail` or
+`journalctl` that follows; an `nvidia-smi` that repeats (`-l`, `-lms`,
+`--loop`, `dmon`, `pmon`); or a shell whose command line, or the script it
+runs, holds `while` or `until` as a word. A shell is known by its executable
+as well as its name, so a script started by its shebang, whose name is the
+script's, is one. A loop in another language (python, perl) is not seen. Two such loops ran through A2 and all of Phase D: each waited on a
 `pgrep -f` that matched its own command line, so it never ended, and both were
 in ps_start.txt where nobody read them.
 
@@ -27,18 +31,43 @@ import re
 import sys
 from pathlib import Path
 
-WAITERS = {"sleep", "pgrep", "watch", "inotifywait"}
+WAITERS = {"sleep", "pgrep", "watch", "inotifywait", "timeout", "top", "htop", "nvtop"}
+# a short-option cluster holding the follow flag (-f, -fu, -n5f), or --follow
+FOLLOWERS = {"tail": re.compile(r"(?:^|\s)(?:-(?!-)[a-zA-Z0-9]*[fF]|--follow)"),
+             "journalctl": re.compile(r"(?:^|\s)(?:-(?!-)[a-zA-Z]*f|--follow)"),
+             "nvidia-smi": re.compile(r"(?:^|\s)(?:-l\b|-lms\b|--loop|dmon|pmon)")}
 SHELLS = {"bash", "sh", "dash", "zsh", "ksh", "mksh", "fish"}
-LOOP = re.compile(r"(?:^|[\s;&|(])(?:while|until) ")
+# `while` or `until` as a word: after a start, a space, an operator, a quote
+# (Claude Code's tool shells run `eval '<command>'`), a brace or a backtick
+LOOP = re.compile(r"(?:^|[\s;&|('\"`{])(?:while|until)\s")
 
 
 def is_offender(comm: str, cmdline: str | None) -> str | None:
     """Why a process is one, or None."""
     if comm in WAITERS:
         return comm
+    if comm in FOLLOWERS and cmdline is not None and FOLLOWERS[comm].search(cmdline):
+        return f"{comm}, following or repeating"
     if comm in SHELLS and cmdline is not None and LOOP.search(cmdline):
         return f"{comm}, a shell running a while or until loop"
     return None
+
+
+def shell_script(cmdline: str, cwd: Path) -> str:
+    """The text of the script a shell was started on, or "" (`-c` runs its argument, already in the line)."""
+    args = cmdline.split()
+    if len(args) < 2 or "-c" in args[1:]:
+        return ""
+    path = next((a for a in args[1:] if not a.startswith("-")), None)
+    try:
+        path = os.path.join(os.readlink(cwd), path)   # a relative path is the process's
+    except (OSError, TypeError):
+        pass
+    try:
+        with open(path, "rb") as f:
+            return f.read(1 << 16).decode(errors="replace")
+    except (OSError, TypeError):
+        return ""
 
 
 def read_host(proc: Path, only_env: str | None):
@@ -58,6 +87,14 @@ def read_host(proc: Path, only_env: str | None):
             cmdline = (d / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
         except OSError:
             continue                       # it ended while being read
+        try:
+            exe = os.path.basename(os.readlink(d / "exe"))
+        except OSError:
+            exe = ""
+        if exe in SHELLS and comm not in SHELLS:
+            comm = exe                     # a script started by its shebang
+        if comm in SHELLS and not LOOP.search(cmdline) and LOOP.search(shell_script(cmdline, d / "cwd")):
+            cmdline += " [the script it runs holds a while or until loop]"
         fields = stat[stat.rindex(")") + 2:].split()
         ppid, start = int(fields[1]), int(fields[19])
         if only_env is not None:
@@ -135,8 +172,9 @@ def main(argv: list[str]) -> int:
     for pid, ppid, el, why, _ in now:
         lines.append(f"at the end, the host itself: pid {pid} ppid {ppid} elapsed {el} s comm {why}")
     print("\n".join(lines) if lines else
-          "none: no process outside the driver's tree was a sleep, pgrep, watch or inotifywait, "
-          "or a shell running a while or until loop, at the start or the end")
+          "none: no process outside the driver's tree was a waiter (sleep, pgrep, watch, inotifywait, "
+          "timeout, top, htop, nvtop), a follower (tail, journalctl, nvidia-smi repeating) or a shell "
+          "running a while or until loop, at the start or the end")
     return 1 if lines else 0
 
 
