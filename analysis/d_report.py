@@ -1177,8 +1177,8 @@ def print_verdicts(run, v, fail):
             print(f"- {arm}: failing {where} (crashes in blocks {fail[arm]}); predictions not scored")
         elif arm in xid:
             print(f"- {arm}: crashing {where}, cause not separable from the host (crashes in blocks "
-                  f"{xid[arm]}, an Xid 109 against its server among them and none against a "
-                  f"baseline's); predictions not scored")
+                  f"{xid[arm]}, an Xid 109 against its server among them and none against the "
+                  f"baselines it is compared with); predictions not scored")
         elif arm in blocked:
             print(f"- {arm}: not judged: compared with {', '.join(blocked[arm])}, failing {where}")
         elif arm not in est:

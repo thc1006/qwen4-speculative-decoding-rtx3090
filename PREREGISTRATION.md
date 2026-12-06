@@ -1200,7 +1200,9 @@ Phase A: 1, 3, 4 and 5 hold, 2, 6 and 7 fail. The registered rule names depth
 1 again, by as narrow a margin: its one-sided upper bound against depth 2 is
 0.9836 (Phase A 0.9830), against the 0.98 threshold. A and A2 ran the same
 build, so later phases use depth 1, no longer provisionally. Two sessions are
-too few to estimate the spread between sessions.
+too few to estimate the spread between sessions. Two shell loops calling
+`pgrep` ran on the host during A2, which the registration did not allow; they
+are described at the end of Phase D's results.
 
 ## Phase B: decode and prompt processing by context depth and K/V cache type
 
@@ -1813,8 +1815,10 @@ Runs `results/d1_20261206_191559`, `results/d2_20261206_230950` and
 (`results/pilot/dload_20261206_190629`). Reports:
 `analysis/d_report_d1_20261206_191559.md`,
 `analysis/d_report_d2_20261206_230950.md` and
-`analysis/d_report_d3_20261207_020901.md`. Each run wrote `RUN_COMPLETE` and
-gives verdicts; none was stopped. The chain that ran them
+`analysis/d_report_d3_20261207_020901.md`, generated after 3da5829, which is
+why each notes that the runner that ran differs from the one in this tree;
+that change touched only the load pilot's records. Each run wrote
+`RUN_COMPLETE` and gives verdicts; none was stopped. The chain that ran them
 (`results/overnight_chain_20261206.log`) first started all three straight
 after the load pilot, and each stopped at its preflight check that the load
 average is below 1.0, before anything was written; they were started again a
@@ -1850,13 +1854,13 @@ the table under **Question**.
 
 On Qwen4, with this build on this host, every condition under which qwen3.6
 showed speculation slower and that could be judged here is slower here too:
-`ngram-cache`, `ngram-mod`, the external draft model and MTP at depth 8. Of
-the conditions qwen3.6 had not shown slower, none was slower here:
-`ngram-map-k4v` was within 2 % of no speculation, and MTP was faster with
-thinking off and with one or four requests in flight. At eight in flight both
-MTP arms crashed in three blocks each, which the registered rule reports
-instead of a ratio; depth 2's estimate there, from the six blocks in which it
-counted, is 1.1101.
+`ngram-cache`, `ngram-mod`, the external draft model and MTP at depth 8. The
+other rows are reported without a comparison, as registered: `ngram-map-k4v`
+was within 2 % of no speculation, MTP at depth 4 was faster with thinking off,
+and MTP at depth 2 was faster with one and with four requests in flight. At
+eight in flight both MTP arms crashed in three blocks each, which the
+registered rule reports instead of a ratio; depth 2's estimate there, from the
+six blocks in which it counted, is 1.1101.
 
 | prediction | result |
 |---|---|
@@ -1877,15 +1881,17 @@ Described, not registered:
   at 0.9577 of depth 7's rate (95 %: 0.9451 to 0.9705). `ngram-cache` drafted
   93,170 tokens and had 0.123 of them accepted; `ngram-mod` drafted 1,757
   tokens in all and `ngram-map-k4v` 1,704. The external drafter had 0.353
-  accepted, at a step cost of 3.485 plain-token times. The two baselines agreed
-  (0.9993) and gave identical text in 280 of 280 requests.
-- **D2.** No request returned reasoning text. Two prompts, mt131_extraction and
-  mt132_extraction, were left out under the registered rule (a request with
-  fewer than 32 tokens or an end other than length or stop), leaving 38.
+  accepted, at a step cost of 3.485 plain-token times. The two baselines
+  agreed (0.9993) and gave identical text in 280 of 280 requests.
+- **D2.** No request returned reasoning text. Two prompts, mt131_extraction
+  and mt132_extraction, were left out under the registered rule (a request
+  with fewer than 32 tokens or an end other than length or stop), leaving 38.
   Acceptance with thinking off was 0.821, 0.596 and 0.324 at depths 1, 2 and
-  4, against Phase A's 0.798, 0.581 and 0.319 with it on. The free-stop ratios
-  were 0.3 to 1.6 % above the `ignore_eos` ones, and 34 to 36 % of an
-  `ignore_eos` arm's tokens came after its free-stop length.
+  4. Phase A's, with thinking on, were 0.798, 0.581 and 0.319, but that is
+  another session, 40 prompts rather than 38, and reasoning text rather than
+  answers, so the two are not compared. The free-stop ratios were 0.3 to 1.6 %
+  above the `ignore_eos` ones, and 34 to 36 % of an `ignore_eos` arm's tokens
+  came after its free-stop length.
 - **D3.** At one in flight the measure covers the whole arm-run, prompt
   processing included, so depth 2's 1.3043 there is not Phase A's 1.3536.
   Depth 2's ratio at four in flight was 0.8731 times its ratio at one (0.8681
@@ -1898,9 +1904,20 @@ Described, not registered:
   baselines among them (7, 5 and 7); Phase A had 9 of 42 and A2 11 of 44
   (`analysis/crash_summary_20261207.md`). In A2, D1 and D2 most came at
   mt105_reasoning, mt132_extraction, mt134_extraction and mt124_coding; in D3
-  they were spread over 13 prompts, coding prompts most often. Both MTP arms at
-  eight in flight crashed in three blocks each; the baseline at eight had none.
-  Nothing here says whether the offsets, the build or the prompts cause them.
+  they were spread over 13 prompts, coding prompts most often. Both MTP arms
+  at eight in flight crashed in three blocks each; the baseline at eight had
+  none. The prompts run in one fixed order, so a prompt and its position in
+  the arm-run are not separated. Nothing here says whether the offsets, the
+  build, the prompts or the position cause them.
 
-The card ran with the clock offsets throughout, as in every phase, and all of
-this is one build.
+Two other processes ran on the host through A2 and every Phase D run, which
+the registration did not allow: a shell loop left by a review agent of this
+work, calling `pgrep` every 5 s (its pattern matched its own command line, so
+it never ended; it was stopped at 2026-12-07 04:29), and a loop of the same
+kind from another project, calling `pgrep` every 10 s since 2026-11-26
+(stopped at about 04:46). Both show in the runs' `ps_start.txt` and
+`ps_end.txt`, which were not read before. Each call takes a few milliseconds
+of one vCPU; nothing in the results points to an effect, and none was tested.
+An idle interactive session of another project was also open. The card ran
+with the clock offsets throughout, as in every phase, and all of this is one
+build.

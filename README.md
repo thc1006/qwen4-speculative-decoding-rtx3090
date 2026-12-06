@@ -32,7 +32,7 @@ run. Their results and limits are below.
 | [L3](#l3-can-other-work-share-the-host) | Can other work run on vCPUs 8-10 while the benchmark runs on 0-7? | tg128 stayed within 1 % under every load there. pp512 stayed within 2 % under CPU load, but was not shown to under memory-bandwidth load or a loop of this repository's tests. Later phases run no other work during measurements and keep the 1 s GPU sampler. |
 | [A](#a-mtp-speculative-decoding-by-draft-depth) | Does MTP speculative decoding speed decoding up, and at which draft depth? | On MT-Bench's first turns, decode ran 1.31 times as fast as without speculation at depth 1, 1.35 at depth 2, 1.25 at depth 3 and 1.14 at depth 4. Later phases use depth 1, the smallest not shown more than 2 % slower than the fastest, by a narrow margin; A2, run a day later with the same build, gave ratios within 0.001 of these and the same choice by as narrow a margin. |
 | [B](#b-decode-by-context-depth-and-kv-cache-type) | How much does decode slow with context in the cache, and with which K/V cache type? | At 131,072 tokens of context, decode kept 0.483 of its rate at depth 0 with a q8_0 cache and 0.803 with f16; there f16 decoded 1.68 times as fast as q8_0, a gap that includes q8_0 decoding about 5 % below its depth-0 clock under the power cap, with this build, which an open llama.cpp pull request changes for q8_0. Later phases without speculation use f16 when their requests reach 16,384 tokens. |
-| [D](#d-qwen36s-speculation-conditions-run-on-qwen4) | Does speculation lose on Qwen4 where it lost on Qwen3.6? | Where qwen3.6 found it slower and the result could be judged here, it is slower here too: `ngram-cache` at 0.73 of no speculation's decode rate, `ngram-mod` at 0.995, Qwen3.5-0.8B as an external draft model at 0.51, MTP at depth 8 at 0.84. With thinking off, MTP gained about what Phase A measured with it on. Counting prompt processing, depth 2 was 1.30 times as fast with one request in flight and 1.14 with four; at eight, crashes leave it unjudged. |
+| [D](#d-qwen36s-speculation-conditions-run-on-qwen4) | Does speculation lose on Qwen4 where it lost on Qwen3.6? | Where qwen3.6 found it slower and the result could be judged here, it is slower here too: `ngram-cache` at 0.73 of no speculation's decode rate, `ngram-mod` at 0.995, Qwen3.5-0.8B as an external draft model at 0.51, MTP at depth 8 at 0.84. With thinking off, MTP at depth 4 was still faster (1.14). Counting prompt processing, depth 2 was 1.30 times as fast with one request in flight and 1.14 with four; at eight, crashes leave it unjudged. |
 
 ## Phases
 
@@ -289,10 +289,10 @@ here, it is slower here too: `ngram-cache` decoded at 0.732 of no
 speculation's rate, `ngram-mod` at 0.995, Qwen3.5-0.8B as an external draft
 model (there is no small Qwen4) at 0.512, and MTP at depth 8 at 0.839. MTP at
 depth 7, at 0.876, fell inside the 0.82 to 0.91 predicted from Phase A's step
-cost. Where qwen3.6 had not shown a loss, none appeared here. `ngram-map-k4v`
-was within 2 % of no speculation. With thinking off, MTP ran 1.31 times as
-fast at depth 1 and 1.14 at depth 4, about Phase A's gains with thinking on,
-whether responses stopped freely or ran to 512 tokens. Measured as the
+cost. The other conditions are reported without a comparison, as registered.
+`ngram-map-k4v` was within 2 % of no speculation. With thinking off, MTP ran
+1.31 times as fast at depth 1 and 1.14 at depth 4, whether responses stopped
+freely or ran to 512 tokens. Measured as the
 server's total rate while it was kept full, prompt processing included, depth
 2 ran 1.30 times as fast as no speculation with one request in flight and 1.14
 with four. At eight both MTP arms crashed in three blocks, each time with a GPU
