@@ -3268,8 +3268,10 @@ class TheMutationRunner(unittest.TestCase):
                 time.sleep(0.1)
             alive = running()
         finally:
+            # it can exit between the read and the kill
             if running():
-                os.kill(child, sg.SIGKILL)
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(child, sg.SIGKILL)
         self.assertFalse(alive, "the hung test's child outlived it")
         (d / "x.txt").write_text("good\n")
         with mock.patch.object(m, "run", lambda test, cwd: "timeout"):
