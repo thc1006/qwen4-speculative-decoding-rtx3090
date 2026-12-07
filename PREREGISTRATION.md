@@ -3013,19 +3013,21 @@ measured, so the margin may fail. A server whose log shows an allocation
 failure (`out of memory`, `failed to allocate`), while loading or serving, is
 a failed margin like a peak above 23,611 MiB. A server that is not ready
 within 300 s, or exits before it is ready, without such a line is a crash,
-resumed as above; if all four attempts of a request end that way with no Xid
-109 against the server, the pilot stops and is run again once the kernel log
-and the card's state have been read, and the context does not move. If the
-margin fails, every arm moves to `-c 122880` with a top level of 121,856 (744
-to 754 MiB estimated), then to `-c 114688` with 113,664 (964 to 974), each by
-a dated addendum and a new pilot. If both fail, Phase G does not run under
-this text. If the batch starts differ from the reading above, the counts are
-reported and the run waits for a revision. Any other failure is a harness
-fault: it is repaired and the pilot run again. The pilot also counts how many
-responses reach 512 tokens, as Phase A's did. Its prompt times are written to
-`pp.json`, and `analysis/g_predictions.py --pp` turns them into the run's cost
-and the limits, both written in the dated addendum that records the pilot,
-before the run.
+resumed as above. If all four attempts of a request end in such load failures,
+or in a mix of them and P crashes, with at least one such load failure, the
+pilot stops, and after the kernel log and the card's state have been read it
+is run again, once, at the same context; if the rerun stops the same way,
+Phase G does not run under this text. If the margin fails, every arm moves to
+`-c 122880` with a top level of 121,856 (744 to 754 MiB estimated), then to
+`-c 114688` with 113,664 (964 to 974), each by a dated addendum and a new
+pilot. If both fail, Phase G does not run under this text. If the batch starts
+differ from the reading above, the counts are reported and the run waits for a
+revision. Any other failure is a harness fault: it is repaired and the pilot
+run again. The pilot also counts how many responses reach 512 tokens, as Phase
+A's did. Its prompt times are written to `pp.json`, and
+`analysis/g_predictions.py --pp` turns them into the run's cost and the
+limits, both written in the dated addendum that records the pilot, before the
+run.
 
 **Analysis.** Rate: `predicted_n / predicted_ms` per request, prompt processing
 excluded, as in Phase A. For arm a, document p, block b and level L,

@@ -56,9 +56,10 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    end it). Instances are numbered from 1 within each arm-run. Under
    `BENCH_LOAD_PILOT=on` a request gets four attempts, the invocation has no
    crash limit, and nothing is left for retry; if all four attempts of a
-   request end with its server not ready within 300 s or exiting before it is
-   ready, with no allocation-failure line in its log and no Xid 109 against
-   it, the invocation stops and records that it stopped. Every row gets
+   request end in load failures (not ready within 300 s, or exiting before
+   ready, with no allocation-failure line and no Xid 109 against the server),
+   or in a mix of those and P crashes with at least one such load failure, the
+   invocation stops and records that it stopped. Every row gets
    `server_instance`, `server_pid`, `attempt` and `since_ready_s` (seconds
    from the server's ready time to the request's send). `crashed` becomes a
    list; `validate_run` and `analysis/d_report.py`'s readers accept the list
@@ -189,11 +190,11 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
     share; a crash with an unreadable kernel log reads as O in an MTP arm and
     is left out of the baseline's count;
   - pilot: a request with four P-crashed attempts does not fail it and five
-    crashes do not end it; an `out of memory` line fails the margin and a
-    load failure without one does not; four such load failures with no Xid
-    109 stop it; a pilot request past 900 s stops it;
-    the pilot's timeout is 900 s whatever g1's environment holds, and
-    `within_limit` follows the registered limit;
+    crashes do not end it; an `out of memory` line fails the margin and a load
+    failure without one does not; four such load failures with no Xid 109, or
+    three and one P crash, stop it, and four P crashes do not; a pilot request
+    past 900 s stops it; the pilot's timeout is 900 s whatever g1's
+    environment holds, and `within_limit` follows the registered limit;
   - placebo thresholds: a document with one complete pair is left out, a
     level with five documents gets no verdicts;
     - sensitivity: the 60 s window drops a restarted instance's early requests
