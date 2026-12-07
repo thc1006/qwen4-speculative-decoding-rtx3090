@@ -9,6 +9,8 @@
 #                                      are 0 and the maximum clocks are GMAX and
 #                                      MMAX, as bench/run_replay.sh --zero-offsets
 #                                      recorded them right after zeroing them
+# With --expect or --expect-zeroed, each value that is not the expected one is
+# named on stderr, as `not as expected: power_limit_w=450 (want 420)`.
 #
 # This host applies clock offsets at boot (gpu-overclock.service, through a
 # headless Xorg on :0; PREREGISTRATION.md, "Erratum: the card ran with clock
@@ -36,10 +38,16 @@ echo "fan_control_state=${fan:-unreadable}"
 echo "clocks_max_graphics_mhz=$gmax"
 echo "clocks_max_memory_mhz=$mmax"
 echo "power_limit_w=$pl"
+# each value that is not the expected one is named, on stderr, then exit 1
+miss=
+want() { [ "$2" = "$3" ] || miss="$miss${miss:+; }$1=${2:-unreadable} (want $3)"; }
 if [ "${1:-}" = --expect ]; then
-  [ "$core" = 100 ] && [ "$mem" = 800 ] && [ "$fan" = 0 ] && [ "$gmax" = 2220 ] \
-    && [ "$mmax" = 10151 ] && [ "${pl%.*}" = 420 ] || exit 1
+  want graphics_clock_offset "$core" 100; want memory_transfer_rate_offset "$mem" 800
+  want fan_control_state "$fan" 0; want clocks_max_graphics_mhz "$gmax" 2220
+  want clocks_max_memory_mhz "$mmax" 10151; want power_limit_w "${pl%.*}" 420
 elif [ "${1:-}" = --expect-zeroed ]; then
-  [ "$core" = 0 ] && [ "$mem" = 0 ] && [ "$fan" = 0 ] && [ "$gmax" = "$want_gmax" ] \
-    && [ "$mmax" = "$want_mmax" ] && [ "${pl%.*}" = 420 ] || exit 1
+  want graphics_clock_offset "$core" 0; want memory_transfer_rate_offset "$mem" 0
+  want fan_control_state "$fan" 0; want clocks_max_graphics_mhz "$gmax" "$want_gmax"
+  want clocks_max_memory_mhz "$mmax" "$want_mmax"; want power_limit_w "${pl%.*}" 420
 fi
+[ -z "$miss" ] || { echo "not as expected: $miss" >&2; exit 1; }

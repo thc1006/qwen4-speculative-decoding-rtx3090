@@ -183,10 +183,18 @@ while [ $# -gt 0 ]; do
           [ -e "$S/nvs_set_slow" ] && { touch "$S/setting"; sleep 3; }
           [ -e "$S/nvs_set_fails" ] && { echo "ERROR: Error assigning value" >&2; exit 1; }
           [ -e "$S/nvs_set_ignored" ] && { shift 2; continue; }
+          # the graphics offset is set, the memory one is not
+          [ -e "$S/nvs_set_half" ] && [ "${attr#*/}" = GPUMemoryTransferRateOffsetAllPerformanceLevels ] \
+            && { shift 2; continue; }
         else
           [ -e "$S/nvs_restore_fails" ] && { echo "ERROR: Error assigning value" >&2; exit 1; }
           [ -e "$S/nvs_restore_ignored" ] && { shift 2; continue; }
+          [ -e "$S/nvs_restore_half" ] && [ "${attr#*/}" = GPUMemoryTransferRateOffsetAllPerformanceLevels ] \
+            && { shift 2; continue; }
           [ -e "$S/nvs_restore_breaks_fan" ] && touch "$S/fan_bad"
+          [ -e "$S/nvs_restore_breaks_power" ] && echo 450.00 > "$S/power_limit"
+          # the value is assigned, and the command still exits 1
+          [ -e "$S/nvs_restore_exits_1" ] && rc=1
         fi
         case $attr in
           '[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels') core=$v ;;
@@ -198,9 +206,10 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option $1" >&2; exit 1 ;;
   esac
 done
-exit 0
+exit "${rc:-0}"
 '''
 NVSMI_STUB = r'''#!/bin/bash
+pl=$(cat "@STATE@/power_limit" 2>/dev/null || echo 420.00)
 case "$*" in
   *-l\ *|*-l) echo "timestamp, index, memory.used [MiB], utilization.gpu [%], clocks.current.graphics [MHz], clocks.current.sm [MHz], power.draw [W], temperature.gpu, pstate, clocks_event_reasons.active"
        while :; do echo "$(date '+%Y/%m/%d %T.000'), 0, 17 MiB, 0 %, 210 MHz, 210 MHz, 30.00 W, 41, P8, 0x1"; sleep 1; done ;;
@@ -209,8 +218,8 @@ case "$*" in
        # the maximum clocks follow the offsets: @STATE@/zeroed_max (default 2120, 9751) at 0 0
        if [ "$(cat "@STATE@/offsets" 2>/dev/null)" = "0 0" ]; then m=$(cat "@STATE@/zeroed_max" 2>/dev/null || echo "2120, 9751")
        else m="2220, 10151"; fi
-       case "$*" in *power.limit*) echo "$m, 420.00" ;; *) echo "$m" ;; esac ;;
-  *query-gpu=power.limit*) echo "420.00" ;;
+       case "$*" in *power.limit*) echo "$m, $pl" ;; *) echo "$m" ;; esac ;;
+  *query-gpu=power.limit*) echo "$pl" ;;
   *temperature.gpu,clocks.current.graphics*)
        n=$(cat "@STATE@/temp_calls" 2>/dev/null || echo 0); echo $((n + 1)) > "@STATE@/temp_calls"
        if [ -e "@STATE@/temps" ]; then sed -n "$((n + 1))p" "@STATE@/temps" | grep . || tail -1 "@STATE@/temps"; else exit 1; fi ;;
@@ -759,9 +768,9 @@ class NothingRunsWithoutTheDriversLock(unittest.TestCase):
 
 # ------------------------------------------------------------------ driver ----
 
-def run_bounded(argv, env, limit, on_start=None):
+def run_bounded(argv, env, limit, on_start=None, stderr=subprocess.PIPE):
     """The driver in a session of its own, killed with that session when it ends or times out."""
-    p = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    p = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=stderr, text=True,
                          start_new_session=True)
     try:
         if on_start:
@@ -775,6 +784,18 @@ def run_bounded(argv, env, limit, on_start=None):
         p.communicate()
         return None
     return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
+def samplers(runs: Path) -> list[int]:
+    """The pids whose environment writes telemetry into a run under `runs`: the GPU sampler and its children."""
+    want = re.compile(rb"\0BENCH_TELEMETRY_OUT=" + re.escape(str(runs).encode()) + rb"/[^/\0]+/telemetry\.csv\0")
+    pids = []
+    for d in Path("/proc").iterdir():
+        if d.name.isdigit():
+            with contextlib.suppress(OSError):
+                if want.search(b"\0" + (d / "environ").read_bytes()):
+                    pids.append(int(d.name))
+    return pids
 
 
 DRIVER_STUBS = {
@@ -954,11 +975,11 @@ class TheDriverUnderStubs(unittest.TestCase):
         self.assertEqual(self.smi(k), ["-i 0 -rgc"])
         self.nothing_ran(k, out)
 
-    def term_when_running(self, k):
+    def term_when_running(self, k, sig=signal.SIGTERM):
         def stop_when_running(proc):
             wait_for(lambda: any(f.stat().st_size for f in
                                  (k.repo / "results" / "diag").glob("xid_replay_*/requests.jsonl")))
-            proc.send_signal(signal.SIGTERM)
+            proc.send_signal(sig)
         return stop_when_running
 
     def test_lgc_is_restored_when_the_run_is_stopped(self):
@@ -1068,9 +1089,9 @@ class TheZeroedOffsets(unittest.TestCase):
         self.assertNotIn("WARNING", p.stderr)
         self.assertEqual(alive_fakes(k.state), [])
 
-    def not_restored(self, k, p, out, why):
+    def not_restored(self, k, p, out, why, head="WARNING: the clock offsets were NOT restored to +100 / +800: "):
         self.assertEqual(p.returncode, 3, p.stderr)
-        self.assertIn("WARNING: the clock offsets were NOT restored", p.stderr)
+        self.assertIn(head, p.stderr)
         text = (out / "OFFSETS_NOT_RESTORED").read_text()
         self.assertIn(why, text)
         self.assertIn(f"sudo env DISPLAY=:0 nvidia-settings -c :0 -a '{CORE}=100' -a '{MEM}=800'", text)
@@ -1221,13 +1242,113 @@ class TheZeroedOffsets(unittest.TestCase):
         self.assertEqual(self.assigns(k), SET + RESTORE * 3)
 
     def test_a_card_state_that_is_wrong_after_the_restore_exits_3(self):
+        # the offsets are back: the warning says so, and names what else is wrong
+        for setup, miss in (("nvs_restore_breaks_fan", "fan_control_state=1 (want 0)"),
+                            ("nvs_restore_breaks_power", "power_limit_w=450 (want 420)")):
+            k = self.kit()
+            (k.state / setup).write_text("")
+            p, out = self.drive(k, ["--zero-offsets", *QUICK, "--requests", "1"])
+            self.not_restored(k, p, out, "bench/gpu_state.sh --expect failed after the restore: ",
+                              head="WARNING: the clock offsets read back +100 / +800, but bench/gpu_state.sh "
+                                   f"--expect failed after the restore, not as expected: {miss}\n")
+            self.assertNotIn("NOT restored", p.stderr, setup)
+            self.assertIn("refused until what that names is set back", p.stderr, setup)
+            self.assertIn(f"not as expected: {miss}", (out / "OFFSETS_NOT_RESTORED").read_text(), setup)
+            self.assertEqual(self.assigns(k), SET + RESTORE, setup)
+            self.assertEqual(self.offsets(k), "100 800", setup)
+
+    def test_a_restore_whose_command_fails_although_the_offsets_read_back_exits_3(self):
         k = self.kit()
-        (k.state / "nvs_restore_breaks_fan").write_text("")
+        (k.state / "nvs_restore_exits_1").write_text("")
         p, out = self.drive(k, ["--zero-offsets", *QUICK, "--requests", "1"])
-        self.not_restored(k, p, out, "bench/gpu_state.sh --expect failed after the restore")
-        self.assertIn("fan_control_state=1", (out / "OFFSETS_NOT_RESTORED").read_text())
+        why = ("on the last of three tries nvidia-settings -a 100, 800 exited 1, "
+               "although the offsets read back '100 800'")
+        self.not_restored(k, p, out, why, head=f"WARNING: the clock offsets read back +100 / +800, "
+                                               f"but the restore is not confirmed: {why}\n")
+        self.assertNotIn("NOT restored", p.stderr)
+        self.assertNotIn("failed three times", p.stderr)
+        self.assertEqual(self.assigns(k), SET + RESTORE * 3)
+        self.assertEqual(self.offsets(k), "100 800")
+
+    def test_a_half_zeroed_set_restores_and_starts_nothing(self):
+        k = self.kit()
+        (k.state / "nvs_set_half").write_text("")
+        p, out = self.drive(k, ["--zero-offsets", *QUICK, "--requests", "1"])
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("the offsets read back '0 800' after they were set to 0, not '0 0'", p.stderr)
+        self.assertEqual(self.assigns(k), SET + RESTORE)
+        self.restored(k, p, out)
+        self.assertEqual(k.servers_started(), 0)
+        self.assertFalse((out / "telemetry.csv").exists())
+
+    def test_a_half_restored_restore_exits_3(self):
+        k = self.kit()
+        (k.state / "nvs_restore_half").write_text("")
+        p, out = self.drive(k, ["--zero-offsets", *QUICK, "--requests", "1"])
+        self.not_restored(k, p, out, "the offsets read back '100 0' after three restores, not '100 800'")
+        self.assertEqual(self.assigns(k), SET + RESTORE * 3)
+        self.assertEqual(self.offsets(k), "100 0")
+
+    def test_a_signal_with_stderr_on_a_pipe_without_a_reader_exits_as_a_signal(self):
+        # ^C stops tee and the driver together: "stopped by signal" goes to a
+        # pipe nobody reads, and the driver still records it and exits 130
+        k = self.kit({"delay_s": 0.2})
+        r, w = os.pipe()
+        os.close(r)
+        e = {"HOME": str(k.t), "PATH": f"{k.bin}:/usr/bin:/bin"}
+        runs = k.repo / "results" / "diag"
+        try:
+            p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), "--zero-offsets", *QUICK,
+                             "--budget-s", "100"], e, self.limit, on_start=self.term_when_running(k, signal.SIGINT),
+                            stderr=w)
+        finally:
+            os.close(w)
+            stop_fakes(k.state)
+            left = samplers(runs)
+            for pid in left:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+        self.assertIsNotNone(p, f"the driver did not finish within {self.limit} s")
+        self.assertEqual(p.returncode, 130, p.stdout)
+        self.assertEqual(left, [], "the GPU sampler outlived the driver")
+        (out,) = runs.glob("xid_replay_*")
+        self.assertIn("stopped by signal SIGINT", (out / "STOPPED.txt").read_text())
         self.assertEqual(self.assigns(k), SET + RESTORE)
         self.assertEqual(self.offsets(k), "100 800")
+        self.assertFalse((out / "OFFSETS_NOT_RESTORED").exists())
+        self.assertFalse((k.t / ".gpu-in-use.lock").exists())
+        self.assertTrue((out / "kernel.log").exists())
+
+    def test_a_warning_to_a_pipe_without_a_reader_does_not_stop_the_cleanup(self):
+        # `bash bench/run_replay.sh ... 2>&1 | tee log`, then ^C: tee is gone
+        # and the WARNING block goes to a pipe nobody reads
+        k = self.kit()
+        (k.state / "nvs_restore_fails").write_text("")
+        r, w = os.pipe()
+        os.close(r)
+        e = {"HOME": str(k.t), "PATH": f"{k.bin}:/usr/bin:/bin"}
+        runs = k.repo / "results" / "diag"
+        try:
+            p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), "--zero-offsets", *QUICK,
+                             "--requests", "1"], e, self.limit, stderr=w)
+        finally:
+            os.close(w)
+            stop_fakes(k.state)
+            # the sampler runs in a session of its own: whatever the driver did, none is left
+            left = samplers(runs)
+            for pid in left:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+        self.assertIsNotNone(p, f"the driver did not finish within {self.limit} s")
+        self.assertEqual(p.returncode, 3, p.stdout)
+        self.assertEqual(left, [], "the GPU sampler outlived the driver")
+        (out,) = runs.glob("xid_replay_*")
+        self.assertTrue((out / "OFFSETS_NOT_RESTORED").exists())
+        self.assertFalse((out / "RUN_COMPLETE").exists())
+        self.assertFalse((k.t / ".gpu-in-use.lock").exists())
+        self.assertFalse((k.repo / ".gpu-in-use.lock").exists())
+        self.assertTrue((out / "kernel.log").exists())
+        self.assertIn("-i 0 -pl 420", (k.state / "smi.log").read_text().splitlines())
 
     def test_nothing_is_changed_unless_the_booted_state_is_read_first(self):
         for setup, text in (("nvs_query_fails", "reads the offsets as '', not '100 800'; nothing was changed"),
@@ -1253,9 +1374,11 @@ class TheZeroedOffsets(unittest.TestCase):
             self.assertFalse((k.state / "nvs.log").exists(), args)
 
     def test_nvidia_settings_is_found_on_the_path_where_the_stub_is(self):
-        # an absolute path would pass the stubs by and reach the card from a test
-        for f in ("bench/run_replay.sh", "bench/gpu_state.sh"):
-            self.assertNotRegex((ROOT / f).read_text(), r"/nvidia-settings\b", f)
+        # a path, absolute or not, would pass the stubs by and reach the card from a test
+        scripts = sorted((ROOT / "bench").glob("*.sh"))
+        self.assertTrue({"run_replay.sh", "gpu_state.sh", "run_d.sh"} <= {f.name for f in scripts})
+        for f in scripts:
+            self.assertNotRegex(f.read_text(), r"/(?:sudo|nvidia-settings|nvidia-smi)\b", f.name)
 
 
 class TheReport(unittest.TestCase):

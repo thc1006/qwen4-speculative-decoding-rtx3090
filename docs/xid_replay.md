@@ -197,7 +197,12 @@ driver does not depend on it. The commands, in order:
 6. If the restore fails three times, the offsets do not read back 100 and
    800, or `--expect` fails after them, the driver prints a `WARNING` block,
    writes `OFFSETS_NOT_RESTORED` with the reason and the command to run by
-   hand, removes `RUN_COMPLETE`, and exits 3. The command is:
+   hand, removes `RUN_COMPLETE`, and exits 3. The first line of the block
+   says what was seen: offsets that were not restored; offsets that read back
+   100 and 800 while the command that set them still failed on the third try;
+   or offsets that are back while `--expect` fails on something else, which
+   `bench/gpu_state.sh` names (for example `power_limit_w=450 (want 420)`).
+   The command is:
 
    ```
    sudo env DISPLAY=:0 nvidia-settings -c :0 -a '[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels=100' -a '[gpu:0]/GPUMemoryTransferRateOffsetAllPerformanceLevels=800' && bash bench/gpu_state.sh --expect
@@ -207,6 +212,14 @@ If the driver is killed outright, the replay stops before its next request
 (it checks the driver's pid before each one, in every mode), but the offsets
 stay at 0 until someone runs that command, or until the next boot applies
 them again.
+
+A boot also sets the power limit to 450 W: `gpu-overclock.service` runs
+`/usr/bin/nvidia-smi -pl 450` before it starts the Xorg. `HOST_CHANGES.log`
+records this ("sets the power limit to 450 W") and that the limit was then set
+to 420 W by `sudo nvidia-smi -pl 420`, before any Qwen4 run. After a reboot
+`bench/gpu_state.sh --expect` therefore fails, on `power_limit_w=450 (want
+420)`, and every run is refused until the limit is set back with
+`sudo nvidia-smi -i 0 -pl 420`.
 
 `offsets.txt` in the run's directory records each step; `gpu_state_zeroed.txt`
 the state right after zeroing; `gpu_state_after_restore.txt` the state after

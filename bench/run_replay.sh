@@ -118,7 +118,10 @@ for v in LANG LC_ALL TZ USER; do [ -n "${!v+x}" ] && RUNNER_ENV+=("$v=${!v}"); d
 while IFS= read -r kv; do RUNNER_ENV+=("$kv"); done \
   < <(env | grep -E '^(BENCH_[A-Z_]+|MODEL_[A-Z_]+|LLAMA_SERVER_BIN|PYTHONDONTWRITEBYTECODE)=')
 
+# die and on_signal leave the driver: from there on a stderr whose reader is
+# gone does not kill it, and the cleanup below runs as it would otherwise
 die() {
+  trap '' PIPE
   echo "REFUSED: $*" >&2
   [ "${ARMED:-0}" = 1 ] && printf '%s\n' "$*" >> "$OUT/STOPPED.txt"
   exit 2
@@ -226,10 +229,13 @@ set_offsets() {
 }
 MANUAL_RESTORE="sudo env DISPLAY=:0 nvidia-settings -c :0 -a '$NVS_CORE=$BOOT_CORE' -a '$NVS_MEM=$BOOT_MEM' && bash $ROOT/bench/gpu_state.sh --expect"
 # three tries of the set and its read-back, then the card's state; a failure
-# of either leaves OFFSETS_NOT_RESTORED, removes RUN_COMPLETE, and the driver exits 3
+# of either leaves OFFSETS_NOT_RESTORED, removes RUN_COMPLETE, and the driver
+# exits 3. The WARNING says what was seen: offsets that do not read back
+# 100 and 800, a set that kept failing although they do, or offsets that are
+# back with another part of the state wrong, named by bench/gpu_state.sh
 restore_offsets() {
   [ "$OFFSETS_SET" = 1 ] || return 0
-  local out rc now i
+  local out rc now i head next
   for i in 1 2 3; do
     out=$(set_offsets "$BOOT_CORE" "$BOOT_MEM"); rc=$?
     now=$(offsets_now)
@@ -237,6 +243,8 @@ restore_offsets() {
     offsets_record "restore attempt $i: nvidia-settings -a $BOOT_CORE, $BOOT_MEM exited $rc, read back '$now': $(echo "$out" | tr '\n' ' ')"
     [ "$i" -lt 3 ] && sleep 2
   done
+  head=
+  next="every later run on this card is in the wrong state until this is run:"
   if [ "$rc" = 0 ] && [ "$now" = "$BOOT_CORE $BOOT_MEM" ]; then
     OFFSETS_SET=0
     offsets_record "restored: nvidia-settings -a $BOOT_CORE, $BOOT_MEM exited 0 and read back '$now'"
@@ -244,19 +252,25 @@ restore_offsets() {
       offsets_record "bench/gpu_state.sh --expect passed after the restore"
     else
       OFFSETS_FAILED="bench/gpu_state.sh --expect failed after the restore: $(tr '\n' ' ' < "$OUT/gpu_state_after_restore.txt")"
+      head="the clock offsets read back +$BOOT_CORE / +$BOOT_MEM, but bench/gpu_state.sh --expect failed after the restore"
+      head="$head, $(grep -m1 '^not as expected: ' "$OUT/gpu_state_after_restore.txt" || echo "see $OUT/gpu_state_after_restore.txt")"
+      next="every later run on this card is refused until what that names is set back and this passes:"
     fi
+  elif [ "$now" = "$BOOT_CORE $BOOT_MEM" ]; then
+    OFFSETS_FAILED="on the last of three tries nvidia-settings -a $BOOT_CORE, $BOOT_MEM exited $rc, although the offsets read back '$now'"
+    head="the clock offsets read back +$BOOT_CORE / +$BOOT_MEM, but the restore is not confirmed: $OFFSETS_FAILED"
   elif [ "$rc" != 0 ]; then
     OFFSETS_FAILED="nvidia-settings -a $BOOT_CORE, $BOOT_MEM failed three times (last exit $rc, read back '$now')"
   else
     OFFSETS_FAILED="the offsets read back '$now' after three restores, not '$BOOT_CORE $BOOT_MEM'"
   fi
   if [ -n "$OFFSETS_FAILED" ]; then
-    printf '%s\nRun by hand:\n  %s\n' "$OFFSETS_FAILED" "$MANUAL_RESTORE" > "$OUT/OFFSETS_NOT_RESTORED"
+    printf '%s\n%s\n  %s\n' "$OFFSETS_FAILED" "${next^}" "$MANUAL_RESTORE" > "$OUT/OFFSETS_NOT_RESTORED"
     offsets_record "RESTORE FAILED: $OFFSETS_FAILED"
     {
       echo "################################################################################"
-      echo "WARNING: the clock offsets were NOT restored to +$BOOT_CORE / +$BOOT_MEM: $OFFSETS_FAILED"
-      echo "WARNING: every later run on this card is in the wrong state until this is run:"
+      echo "WARNING: ${head:-the clock offsets were NOT restored to +$BOOT_CORE / +$BOOT_MEM: $OFFSETS_FAILED}"
+      echo "WARNING: $next"
       echo "  $MANUAL_RESTORE"
       echo "################################################################################"
     } >&2
@@ -266,7 +280,10 @@ restore_offsets() {
 T_START=$(date '+%Y-%m-%d %H:%M:%S')
 ARMED=0
 cleanup() {
-  trap '' INT TERM HUP
+  # PIPE too: with stderr on a pipe whose reader is gone (`2>&1 | tee`, then
+  # ^C), the first WARNING line would kill the cleanup before the locks, the
+  # sampler, the kernel log and the power limit
+  trap '' INT TERM HUP PIPE
   # the replay stopped where it is first, so it sends nothing more; then the
   # clock or the offsets, before anything else that could keep the card in the
   # run's state; then its TERM
@@ -299,6 +316,7 @@ cleanup() {
   fi
 }
 on_signal() {
+  trap '' PIPE
   echo "stopped by signal $1" >&2
   [ "$ARMED" = 1 ] && printf 'stopped by signal %s\n' "$1" >> "$OUT/STOPPED.txt"
   exit "$2"
