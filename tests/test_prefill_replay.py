@@ -145,17 +145,71 @@ case "$1" in
               echo "All done." ;;
       *-lgc*) echo "GPU clocks set" ;;
     esac; exit 0 ;;
-  env) [ -e "@STATE@/clock_bad" ] && { echo 0; exit 0; }
-       case "$*" in *GraphicsClockOffset*) echo 100;; *MemoryTransferRate*) echo 800;; *FanControl*) echo 0;; esac; exit 0 ;;
+  # only the form bench/gpu_state.sh and bench/run_replay.sh use reaches the
+  # nvidia-settings stub; anything else, an absolute path included, fails here
+  env) [ "$2" = DISPLAY=:0 ] && [ "$3" = nvidia-settings ] || exit 1
+       shift 3; exec "@BIN@/nvidia-settings" "$@" ;;
 esac
 exit 1
+'''
+# the offsets live in @STATE@/offsets, "CORE MEM", 100 800 when it is absent;
+# an assignment of 0 is the driver's set, any other its restore
+NVS_STUB = r'''#!/bin/bash
+S="@STATE@"
+echo "$*" >> "$S/nvs.log"
+if [ -s "$S/offsets" ]; then read -r core mem < "$S/offsets"; else core=100 mem=800; fi
+while [ $# -gt 0 ]; do
+  case $1 in
+    -t) shift ;;
+    -c) shift 2 ;;
+    -q) [ -e "$S/nvs_query_fails" ] && { echo "ERROR: Unable to connect to X server" >&2; exit 1; }
+        if [ -e "$S/clock_bad" ]; then echo 0
+        else case $2 in
+          '[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels') echo "$core" ;;
+          '[gpu:0]/GPUMemoryTransferRateOffsetAllPerformanceLevels') echo "$mem" ;;
+          '[gpu:0]/GPUFanControlState') if [ -e "$S/fan_bad" ]; then echo 1; else echo 0; fi ;;
+          *) echo "unknown attribute $2" >&2; exit 1 ;;
+        esac; fi
+        shift 2 ;;
+    -a) attr=${2%%=*} v=${2#*=}
+        if [ "$v" = 0 ]; then kind=set; else kind=restore; fi
+        echo "$kind $2" >> "$S/nvs_assign.log"
+        if [ "$kind" = restore ] && [ -e "$S/record_replay_state" ]; then
+          for f in @REPO@/results/diag/*/.pids/replay; do
+            [ -s "$f" ] && ps -o stat= -s "$(cat "$f")" >> "$S/replay_state_at_restore"
+          done
+        fi
+        if [ "$kind" = set ]; then
+          [ -e "$S/nvs_set_slow" ] && { touch "$S/setting"; sleep 3; }
+          [ -e "$S/nvs_set_fails" ] && { echo "ERROR: Error assigning value" >&2; exit 1; }
+          [ -e "$S/nvs_set_ignored" ] && { shift 2; continue; }
+        else
+          [ -e "$S/nvs_restore_fails" ] && { echo "ERROR: Error assigning value" >&2; exit 1; }
+          [ -e "$S/nvs_restore_ignored" ] && { shift 2; continue; }
+          [ -e "$S/nvs_restore_breaks_fan" ] && touch "$S/fan_bad"
+        fi
+        case $attr in
+          '[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels') core=$v ;;
+          '[gpu:0]/GPUMemoryTransferRateOffsetAllPerformanceLevels') mem=$v ;;
+          *) echo "unknown attribute $attr" >&2; exit 1 ;;
+        esac
+        echo "$core $mem" > "$S/offsets"
+        shift 2 ;;
+    *) echo "unknown option $1" >&2; exit 1 ;;
+  esac
+done
+exit 0
 '''
 NVSMI_STUB = r'''#!/bin/bash
 case "$*" in
   *-l\ *|*-l) echo "timestamp, index, memory.used [MiB], utilization.gpu [%], clocks.current.graphics [MHz], clocks.current.sm [MHz], power.draw [W], temperature.gpu, pstate, clocks_event_reasons.active"
        while :; do echo "$(date '+%Y/%m/%d %T.000'), 0, 17 MiB, 0 %, 210 MHz, 210 MHz, 30.00 W, 41, P8, 0x1"; sleep 1; done ;;
   *query-compute-apps*) exit 0 ;;
-  *clocks.max.graphics,clocks.max.memory,power.limit*) echo "2220, 10151, 420.00" ;;
+  *clocks.max.graphics,clocks.max.memory*)
+       # the maximum clocks follow the offsets: @STATE@/zeroed_max (default 2120, 9751) at 0 0
+       if [ "$(cat "@STATE@/offsets" 2>/dev/null)" = "0 0" ]; then m=$(cat "@STATE@/zeroed_max" 2>/dev/null || echo "2120, 9751")
+       else m="2220, 10151"; fi
+       case "$*" in *power.limit*) echo "$m, 420.00" ;; *) echo "$m" ;; esac ;;
   *query-gpu=power.limit*) echo "420.00" ;;
   *temperature.gpu,clocks.current.graphics*)
        n=$(cat "@STATE@/temp_calls" 2>/dev/null || echo 0); echo $((n + 1)) > "@STATE@/temp_calls"
@@ -183,8 +237,8 @@ class Kit:
         self.server = self.bin / "llama-server"
         self.server.write_text(f'#!/bin/bash\n[ "$1" = --version ] && {{ echo "version: 1.1.1-dev (build 12992, '
                                f'commit a274a3948)"; exit 0; }}\nexec {PY} {fake} --conf {self.t / "conf.json"} "$@"\n')
-        for name, text in (("sudo", SUDO_STUB), ("nvidia-smi", NVSMI_STUB)):
-            (self.bin / name).write_text(text.replace("@STATE@", str(self.state))
+        for name, text in (("sudo", SUDO_STUB), ("nvidia-smi", NVSMI_STUB), ("nvidia-settings", NVS_STUB)):
+            (self.bin / name).write_text(text.replace("@STATE@", str(self.state)).replace("@BIN@", str(self.bin))
                                          .replace("@REPO@", str(repo) if repo else "/nonexistent"))
         for f in self.bin.iterdir():
             f.chmod(0o755)
@@ -482,23 +536,26 @@ class TheReplayAgainstAFakeServer(unittest.TestCase):
         self.assertEqual((c["outcome"], c.get("died_by_itself")), ("crash", False))
 
     def test_the_replay_stops_when_its_driver_is_gone(self):
-        k = Kit({"token_counts": mt_token_counts(), "delay_s": 0.1})
-        driver = subprocess.Popen(["sleep", "300"])
-        # killed and left unreaped: a zombie is gone as well
-        killer = threading.Thread(target=lambda: (wait_for(lambda: k.rows()), driver.kill()))
-        killer.start()
-        try:
-            # without the check it would run out its budget and end 0
-            p = k.run(QUICK + ["--budget-s", "20"], env={"REPLAY_LOCK_PID": str(driver.pid)},
-                      lock_pid=driver.pid, timeout=90)
-        finally:
-            driver.kill()
-            driver.wait()
-            killer.join()
-        self.assertEqual(p.returncode, 1, p.stderr)
-        self.assertIn(f"the driver (pid {driver.pid}) is gone",
-                      json.loads((k.out / "REPLAY_STOPPED.json").read_text())["reason"])
-        self.assertIn("the driver", k.instances()[-1]["end_reason"])
+        # with the offsets as booted, and zeroed: the check does not depend on the mode
+        for extra in ([], ["--offsets-zeroed", "2120,9751"]):
+            k = Kit({"token_counts": mt_token_counts(), "delay_s": 0.1})
+            driver = subprocess.Popen(["sleep", "300"])
+            # killed and left unreaped: a zombie is gone as well
+            killer = threading.Thread(target=lambda: (wait_for(lambda: k.rows()), driver.kill()))
+            killer.start()
+            try:
+                # without the check it would run out its budget and end 0
+                p = k.run(QUICK + ["--budget-s", "20", *extra], env={"REPLAY_LOCK_PID": str(driver.pid)},
+                          lock_pid=driver.pid, timeout=90)
+            finally:
+                driver.kill()
+                driver.wait()
+                killer.join()
+            self.assertEqual(p.returncode, 1, p.stderr)
+            self.assertIn(f"the driver (pid {driver.pid}) is gone",
+                          json.loads((k.out / "REPLAY_STOPPED.json").read_text())["reason"])
+            self.assertIn("the driver", k.instances()[-1]["end_reason"])
+            self.assertEqual({r["conditions"]["offsets_zeroed"] for r in k.rows()}, {bool(extra)}, extra)
 
     def test_a_crash_without_an_xid_line_is_still_a_crash(self):
         k = Kit({"token_counts": mt_token_counts(), "die_at": [178], "die_max": 1, "xid": False, "decoy_xid": False})
@@ -677,9 +734,27 @@ class NothingRunsWithoutTheDriversLock(unittest.TestCase):
         for args in (["--ub", "8", "--requests", "1"], ["--requests", "1", "--idle-s", "5"], [],
                      ["--requests", "1", "--locked-clocks", "2000,1500"], ["--requests", "1", "--synth", "x"],
                      ["--req", "1"], ["--requests", "1", "--precede", "--ub", "128"],
-                     ["--requests", "1", "--thermal", "cold", "--precede-decode"]):
+                     ["--requests", "1", "--thermal", "cold", "--precede-decode"],
+                     ["--requests", "1", "--offsets-zeroed", "2120"],
+                     ["--requests", "1", "--offsets-zeroed", "2120,9751", "--locked-clocks", "210,1995"]):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 R.parse_args(["--out", "/x", "--lock", "/x", *args])
+
+    def test_the_crash_gate_expects_the_state_the_run_is_in(self):
+        base = ["--out", "/x", "--lock", "/x", "--requests", "1"]
+        zeroed = ["--offsets-zeroed", "2120,9751"]
+        for args in ([*zeroed, "--crash-gate", "bash bench/gpu_state.sh --expect"],
+                     [*zeroed, "--crash-gate", "bash bench/gpu_state.sh --expect-zeroed 2220,10151"],
+                     [*zeroed, "--crash-gate", "bash bench/gpu_state.sh --expect-zeroed 2120,9751 --expect"],
+                     ["--crash-gate", "bash bench/gpu_state.sh --expect-zeroed 2120,9751"]):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+                R.parse_args([*base, *args])
+            self.assertIn("crash gate", err.getvalue(), args)
+        a = R.parse_args([*base, *zeroed, "--crash-gate", "bash bench/gpu_state.sh --expect-zeroed 2120,9751"])
+        self.assertTrue(R.conditions(a)["offsets_zeroed"])
+        a = R.parse_args([*base, "--crash-gate", "bash bench/gpu_state.sh --expect"])
+        self.assertFalse(R.conditions(a)["offsets_zeroed"])
 
 
 # ------------------------------------------------------------------ driver ----
@@ -801,6 +876,11 @@ class TheDriverUnderStubs(unittest.TestCase):
         env = json.loads((out / "replay_env.json").read_text())
         self.assertIsNone(env["conditions"]["locked_clocks"])
         self.assertEqual(env["args"]["crash_gate"], "bash bench/gpu_state.sh --expect")
+        # the offsets as booted: nothing assigned, and the rows say so
+        self.assertFalse(env["conditions"]["offsets_zeroed"])
+        self.assertEqual({r["conditions"]["offsets_zeroed"] for r in rows}, {False})
+        self.assertFalse((k.state / "nvs_assign.log").exists())
+        self.assertIn("offsets_zeroed: no", (out / "env.txt").read_text())
 
     def test_a_lock_held_refuses_the_run(self):
         k = self.kit()
@@ -839,6 +919,8 @@ class TheDriverUnderStubs(unittest.TestCase):
                            (["--crash", "true", "--requests", "1"], "an option the driver sets"),
                            (["--locked=1,2", "--requests", "1"], "an option the driver sets"),
                            (["--kernel-log", "x", "--requests", "1"], "an option the driver sets"),
+                           (["--offsets-zeroed", "2120,9751", "--requests", "1"], "an option the driver sets"),
+                           (["--offsets=2120,9751", "--requests", "1"], "an option the driver sets"),
                            (["--check", "--requests", "1"], "an option the driver sets"),
                            (["--lgc", "2000", "--requests", "1"], "is not MIN,MAX"),
                            (["--lgc", "2000,1500", "--requests", "1"], "is not MIN,MAX"),
@@ -952,6 +1034,230 @@ class TheDriverUnderStubs(unittest.TestCase):
             self.assertEqual(got, want, arm)
 
 
+CORE = "[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels"
+MEM = "[gpu:0]/GPUMemoryTransferRateOffsetAllPerformanceLevels"
+SET = [f"set {CORE}=0", f"set {MEM}=0"]
+RESTORE = [f"restore {CORE}=100", f"restore {MEM}=800"]
+
+
+class TheZeroedOffsets(unittest.TestCase):
+    """bench/run_replay.sh --zero-offsets against stub nvidia-settings and nvidia-smi."""
+
+    limit = 180
+    kit = TheDriverUnderStubs.kit
+    drive = TheDriverUnderStubs.drive
+    smi = TheDriverUnderStubs.smi
+    nothing_ran = TheDriverUnderStubs.nothing_ran
+    term_when_running = TheDriverUnderStubs.term_when_running
+
+    def assigns(self, k) -> list[str]:
+        f = k.state / "nvs_assign.log"
+        return f.read_text().splitlines() if f.exists() else []
+
+    def offsets(self, k) -> str:
+        f = k.state / "offsets"
+        return f.read_text().strip() if f.exists() else "100 800"
+
+    def restored(self, k, p, out):
+        self.assertEqual(self.offsets(k), "100 800")
+        self.assertFalse((out / "OFFSETS_NOT_RESTORED").exists())
+        rec = (out / "offsets.txt").read_text()
+        self.assertIn("restored: nvidia-settings -a 100, 800 exited 0 and read back '100 800'", rec)
+        self.assertIn("bench/gpu_state.sh --expect passed after the restore", rec)
+        self.assertIn("graphics_clock_offset=100", (out / "gpu_state_after_restore.txt").read_text())
+        self.assertNotIn("WARNING", p.stderr)
+        self.assertEqual(alive_fakes(k.state), [])
+
+    def not_restored(self, k, p, out, why):
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn("WARNING: the clock offsets were NOT restored", p.stderr)
+        text = (out / "OFFSETS_NOT_RESTORED").read_text()
+        self.assertIn(why, text)
+        self.assertIn(f"sudo env DISPLAY=:0 nvidia-settings -c :0 -a '{CORE}=100' -a '{MEM}=800'", text)
+        self.assertIn("RESTORE FAILED", (out / "offsets.txt").read_text())
+        self.assertFalse((out / "RUN_COMPLETE").exists())
+
+    def test_a_run_is_zeroed_its_crash_gate_expects_that_and_the_offsets_are_restored(self):
+        k = self.kit({"die_at": [178], "die_max": 1})
+        (k.state / "zeroed_max").write_text("2105, 9501\n")    # read from the card, not assumed
+        p, out = self.drive(k, ["--zero-offsets", "--label", "z", *QUICK, "--requests", str(N_QUICK)])
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertEqual(self.assigns(k), SET + RESTORE)
+        self.restored(k, p, out)
+        self.assertTrue((out / "RUN_COMPLETE").exists())
+        self.assertEqual(self.smi(k), [])
+        env = json.loads((out / "replay_env.json").read_text())
+        self.assertTrue(env["conditions"]["offsets_zeroed"])
+        self.assertEqual(env["args"]["offsets_zeroed"], "2105,9501")
+        # the crash gate passed after the crash in the zeroed state, which --expect fails
+        self.assertEqual(env["args"]["crash_gate"], "bash bench/gpu_state.sh --expect-zeroed 2105,9501")
+        rows = jsonl(out / "requests.jsonl")
+        self.assertEqual(len(rows), N_QUICK)
+        self.assertEqual(len([r for r in rows if r["outcome"] == "crash"]), 1)
+        self.assertEqual({r["conditions"]["offsets_zeroed"] for r in rows}, {True})
+        self.assertFalse((out / "CRASH_GATE_FAILED").exists())
+        # the checks before the change see the booted state, those after it the zeroed one
+        self.assertIn("graphics_clock_offset=100", (out / "gpu_state.txt").read_text())
+        for f in ("gpu_state_zeroed.txt", "gpu_state_after.txt"):
+            st = (out / f).read_text()
+            self.assertIn("graphics_clock_offset=0\nmemory_transfer_rate_offset=0\n", st, f)
+            self.assertIn("clocks_max_graphics_mhz=2105\nclocks_max_memory_mhz=9501\n", st, f)
+        envtxt = (out / "env.txt").read_text()
+        self.assertIn("offsets_zeroed: yes", envtxt)
+        self.assertIn("bash bench/gpu_state.sh --expect-zeroed 2105,9501", envtxt)
+        rec = (out / "offsets.txt").read_text()
+        for line in ("checked before the change", "read back '0 0'", "graphics 2105 MHz, memory 9501 MHz",
+                     "--expect-zeroed 2105,9501 passed"):
+            self.assertIn(line, rec)
+
+    def test_a_crash_gate_of_the_booted_state_would_have_stopped_the_run(self):
+        # the control for the test above: in the zeroed state, --expect fails and --expect-zeroed passes
+        k = Kit()
+        e = {"PATH": f"{k.bin}:/usr/bin:/bin", "HOME": str(k.t)}
+
+        def state(*args):
+            return subprocess.run(["bash", str(ROOT / "bench" / "gpu_state.sh"), *args], env=e,
+                                  capture_output=True, text=True, timeout=30).returncode
+        self.assertEqual((state("--expect"), state("--expect-zeroed", "2120,9751")), (0, 1))
+        (k.state / "offsets").write_text("0 0\n")
+        self.assertEqual((state("--expect"), state("--expect-zeroed", "2120,9751"),
+                          state("--expect-zeroed", "2220,10151"), state("--expect-zeroed", "2120,9750")),
+                         (1, 0, 1, 1))
+        (k.state / "offsets").write_text("0 800\n")
+        self.assertEqual(state("--expect-zeroed", "2220,10151"), 1)
+        self.assertEqual((state("--expect-zeroed"), state("--expect-zeroed", "x"), state("--bogus")), (2, 2, 2))
+
+    def test_a_replay_that_fails_mid_run_restores(self):
+        k = self.kit({"token_counts": {}})    # the MT-Bench check refuses, after the first server started
+        p, out = self.drive(k, ["--zero-offsets", *QUICK, "--requests", "1"])
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("the replay stopped", p.stderr)
+        self.assertGreaterEqual(k.servers_started(), 1)
+        self.assertEqual(self.assigns(k), SET + RESTORE)
+        self.restored(k, p, out)
+        self.assertFalse((out / "RUN_COMPLETE").exists())
+
+    def test_a_signal_restores(self):
+        for sig, code in ((signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)):
+            k = self.kit({"delay_s": 0.2})
+
+            def send_when_running(proc, k=k, sig=sig):
+                wait_for(lambda: any(f.stat().st_size for f in
+                                     (k.repo / "results" / "diag").glob("xid_replay_*/requests.jsonl")))
+                proc.send_signal(sig)
+            p, out = self.drive(k, ["--zero-offsets", *QUICK, "--budget-s", "100"], on_start=send_when_running)
+            self.assertEqual(p.returncode, code, p.stderr)
+            self.assertEqual(self.assigns(k), SET + RESTORE, sig)
+            self.restored(k, p, out)
+            self.assertIn(f"stopped by signal {sig.name}", (out / "STOPPED.txt").read_text())
+            self.assertFalse((out / "RUN_COMPLETE").exists())
+            self.assertTrue(jsonl(out / "requests.jsonl"))
+
+    def test_the_replay_is_stopped_before_the_restore_and_terminated_after_it(self):
+        k = self.kit({"delay_s": 0.2})
+        (k.state / "record_replay_state").write_text("")
+        p, out = self.drive(k, ["--zero-offsets", *QUICK, "--budget-s", "100"],
+                            on_start=self.term_when_running(k))
+        self.assertEqual(p.returncode, 143, p.stderr)
+        seen = k.state / "replay_state_at_restore"
+        states = seen.read_text().split() if seen.exists() else []
+        self.assertTrue(states, "no replay process was seen at the restore")
+        self.assertTrue(all(x.startswith("T") for x in states), states)
+        # its TERM came after: the replay's own handler wrote why it stopped
+        self.assertEqual(json.loads((out / "REPLAY_STOPPED.json").read_text())["reason"],
+                         f"stopped by signal {int(signal.SIGTERM)}")
+        self.assertEqual(self.assigns(k), SET + RESTORE)
+        self.restored(k, p, out)
+
+    def test_an_interrupt_during_the_set_still_restores(self):
+        k = self.kit()
+        (k.state / "nvs_set_slow").write_text("")
+
+        def term_while_setting(proc):
+            wait_for(lambda: (k.state / "setting").exists())
+            proc.send_signal(signal.SIGTERM)
+        p, out = self.drive(k, ["--zero-offsets", *QUICK, "--requests", "1"], on_start=term_while_setting)
+        self.assertEqual(p.returncode, 143, p.stderr)
+        self.assertEqual(self.assigns(k), SET + RESTORE)
+        self.restored(k, p, out)
+        self.assertEqual(k.servers_started(), 0)
+
+    def test_a_set_that_fails_restores_and_starts_nothing(self):
+        k = self.kit()
+        (k.state / "nvs_set_fails").write_text("")
+        p, out = self.drive(k, ["--zero-offsets", *QUICK, "--requests", "1"])
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("nvidia-settings -a 0, 0 failed", p.stderr)
+        self.assertEqual(self.assigns(k), SET[:1] + RESTORE)
+        self.restored(k, p, out)
+        self.assertEqual(k.servers_started(), 0)
+
+    def test_a_read_back_that_is_not_0_after_the_set_restores_and_starts_nothing(self):
+        k = self.kit()
+        (k.state / "nvs_set_ignored").write_text("")
+        p, out = self.drive(k, ["--zero-offsets", *QUICK, "--requests", "1"])
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("the offsets read back '100 800' after they were set to 0", p.stderr)
+        self.assertIn("read back '100 800'", (out / "STOPPED.txt").read_text())
+        self.assertEqual(self.assigns(k), SET + RESTORE)
+        self.restored(k, p, out)
+        self.assertEqual(k.servers_started(), 0)
+        self.assertFalse((out / "replay_env.json").exists())
+
+    def test_a_restore_that_fails_is_tried_three_times_and_the_run_exits_3(self):
+        k = self.kit()
+        (k.state / "nvs_restore_fails").write_text("")
+        p, out = self.drive(k, ["--zero-offsets", *QUICK, "--requests", "1"])
+        self.not_restored(k, p, out, "failed three times (last exit 1, read back '0 0')")
+        self.assertEqual(self.assigns(k), SET + RESTORE[:1] * 3)
+        self.assertEqual((out / "offsets.txt").read_text().count("restore attempt"), 3)
+        self.assertEqual(self.offsets(k), "0 0")
+
+    def test_a_read_back_that_is_not_100_800_after_the_restore_exits_3(self):
+        k = self.kit()
+        (k.state / "nvs_restore_ignored").write_text("")
+        p, out = self.drive(k, ["--zero-offsets", *QUICK, "--requests", "1"])
+        self.not_restored(k, p, out, "the offsets read back '0 0' after three restores, not '100 800'")
+        self.assertEqual(self.assigns(k), SET + RESTORE * 3)
+
+    def test_a_card_state_that_is_wrong_after_the_restore_exits_3(self):
+        k = self.kit()
+        (k.state / "nvs_restore_breaks_fan").write_text("")
+        p, out = self.drive(k, ["--zero-offsets", *QUICK, "--requests", "1"])
+        self.not_restored(k, p, out, "bench/gpu_state.sh --expect failed after the restore")
+        self.assertIn("fan_control_state=1", (out / "OFFSETS_NOT_RESTORED").read_text())
+        self.assertEqual(self.assigns(k), SET + RESTORE)
+        self.assertEqual(self.offsets(k), "100 800")
+
+    def test_nothing_is_changed_unless_the_booted_state_is_read_first(self):
+        for setup, text in (("nvs_query_fails", "reads the offsets as '', not '100 800'; nothing was changed"),
+                            ("offsets", "reads the offsets as '50 800', not '100 800'; nothing was changed"),
+                            ("fan_bad", "not the one every phase ran in (before the run)")):
+            k = self.kit()
+            (k.state / setup).write_text("50 800\n" if setup == "offsets" else "")
+            p, out = self.drive(k, ["--zero-offsets", *QUICK, "--requests", "1"])
+            self.assertEqual(p.returncode, 2, p.stderr)
+            self.assertIn(text, p.stderr, setup)
+            self.nothing_ran(k, out)
+            self.assertEqual(self.assigns(k), [], setup)
+
+    def test_it_is_never_combined_with_lgc(self):
+        for args in (["--zero-offsets", "--lgc", "210,1995"], ["--lgc", "210,1995", "--zero-offsets"],
+                     ["--lgc=210,1995", "--zero-offsets"]):
+            k = self.kit()
+            p, out = self.drive(k, [*args, *QUICK, "--requests", "1"])
+            self.assertEqual(p.returncode, 2, args)
+            self.assertIn("--zero-offsets and --lgc are never combined", p.stderr, args)
+            self.nothing_ran(k, out)
+            self.assertEqual((self.assigns(k), self.smi(k)), ([], []), args)
+            self.assertFalse((k.state / "nvs.log").exists(), args)
+
+    def test_nvidia_settings_is_found_on_the_path_where_the_stub_is(self):
+        # an absolute path would pass the stubs by and reach the card from a test
+        for f in ("bench/run_replay.sh", "bench/gpu_state.sh"):
+            self.assertNotRegex((ROOT / f).read_text(), r"/nvidia-settings\b", f)
+
+
 class TheReport(unittest.TestCase):
 
     def test_exact_intervals(self):
@@ -1012,6 +1318,32 @@ class TheReport(unittest.TestCase):
         self.assertIn("1 completed requests whose logged batch starts are not the cuts", text)
         self.assertIn("server log 17", text)
 
+    def test_zeroed_offsets_are_a_condition_of_their_own(self):
+        t = scratch()
+        ok = [self.row(i, "syn_m170", "ok", 198, starts=[0, 24, 194]) for i in range(3)]
+        crash = [self.row(3, "syn_m170", "crash", 198, starts=[0, 24])]
+        # A: a run from before the option, its rows without the key; A2: the key, False; B: zeroed
+        self.write_run(t / "a1", {"arm": "baseline", "ub": None}, ok + crash)
+        self.write_run(t / "a2", {"arm": "baseline", "ub": None, "offsets_zeroed": False}, ok)
+        self.write_run(t / "b1", {"arm": "baseline", "ub": None, "offsets_zeroed": True}, ok)
+        env = json.loads((t / "b1" / "replay_env.json").read_text())
+        env["args"] = {"offsets_zeroed": "2120,9751"}
+        (t / "b1" / "replay_env.json").write_text(json.dumps(env))
+        text = REP.report([t / "a1", t / "a2", t / "b1"])
+        self.assertIn("| run | condition | offsets | scored | failures |", text)
+        self.assertIn("| a1 | arm=baseline ub=default offsets=booted | +100/+800 (as booted) | 4 | 1 | 0 |", text)
+        self.assertIn("| a2 | arm=baseline ub=default offsets=booted | +100/+800 (as booted) | 3 | 0 | 0 |", text)
+        self.assertIn("| b1 | arm=baseline ub=default offsets=zero | 0/0 (max clocks 2120/9751) | 3 | 0 | 0 |", text)
+        main = text.split("## By the prompt's main chunk")[1].split("##")[0]
+        # booted pools a1 and a2 (1 of 7); zeroed stays apart (0 of 3)
+        self.assertIn("| main chunk at -ub 512 | arm=baseline ub=default offsets=booted | "
+                      "arm=baseline ub=default offsets=zero |", main)
+        self.assertIn(f"| 170 | {REP.cell(1, 7)} | {REP.cell(0, 3)} |", main)
+        self.assertEqual(REP.condition_key({"arm": "baseline"}), REP.condition_key(
+            {"arm": "baseline", "offsets_zeroed": False}))
+        self.assertNotEqual(REP.condition_key({"arm": "baseline"}), REP.condition_key(
+            {"arm": "baseline", "offsets_zeroed": True}))
+
     def test_servers_that_died_between_requests_are_listed(self):
         t = scratch()
         self.write_run(t / "a", {"arm": "baseline"}, [self.row(1, "syn_m170", "ok", 198, starts=[0, 24, 194])])
@@ -1042,7 +1374,8 @@ class TheReport(unittest.TestCase):
         text = REP.report([t / "a", t / "b"])
         self.assertIn("| 2 | 1 | 165 | 2025 | 1.00 |", text)
         self.assertIn("a seq 1: 8/8", text)
-        self.assertIn("| clock before | arm=baseline ub=128 | arm=baseline ub=default |", text)
+        self.assertIn("| clock before | arm=baseline ub=128 offsets=booted | arm=baseline ub=default offsets=booted |",
+                      text)
         self.assertIn("| 2025 | 0/1 = 0.000 [0.000, 0.975] | 1/2 = 0.500 [0.013, 0.987] |", text)
         self.assertIn("| yes | 2025 |", text)
 

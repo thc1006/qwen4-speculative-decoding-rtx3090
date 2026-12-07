@@ -5,8 +5,11 @@
 RUN_DIR is a directory bench/run_replay.sh wrote (results/diag/xid_replay_*).
 Several directories are pooled by condition: the condition is the set of
 settings a run's rows carry (arm, -ub, a preceding decode, CUDA_LAUNCH_BLOCKING,
-GGML_CUDA_DISABLE_GRAPHS, thermal mode, a locked clock), so two runs under one
-condition add up and a run under another stays apart.
+GGML_CUDA_DISABLE_GRAPHS, thermal mode, a locked clock, and the clock offsets:
+as booted, +100 and +800, or zeroed by --zero-offsets), so two runs under one
+condition add up and a run under another stays apart. A row without
+`offsets_zeroed` ran with the offsets as booted: before the option existed,
+every run did.
 
 Scored rows are the prefill-only requests. A failure is a request whose server
 died or logged a CUDA error (`crash`) or did not answer within the timeout
@@ -119,7 +122,19 @@ def condition_key(c: dict) -> str:
         parts.append(f"warm >= {c.get('warm_temp')}C")
     if c.get("locked_clocks"):
         parts.append(f"lgc {c['locked_clocks']}")
+    parts.append("offsets=zero" if c.get("offsets_zeroed") else "offsets=booted")
     return " ".join(parts)
+
+
+def offsets_cell(env: dict) -> str:
+    """The Runs table's offsets: as booted, or zeroed with the maximum clocks
+    the driver recorded then."""
+    if not env:
+        return "?"
+    if not (env.get("conditions") or {}).get("offsets_zeroed"):
+        return "+100/+800 (as booted)"
+    zm = (env.get("args") or {}).get("offsets_zeroed") or "?"
+    return f"0/0 (max clocks {zm.replace(',', '/')})"
 
 
 def load_run(d: Path) -> dict:
@@ -251,14 +266,16 @@ def report(dirs: list[Path]) -> str:
          "(hang). Intervals: exact 95 % (Clopper-Pearson).", ""]
 
     o += ["## Runs", "", "The highest graphics clock is the telemetry's, over the whole run: under a locked "
-          "clock (lgc) it shows whether the lock held.", "",
-          "| run | condition | scored | failures | servers | ended | complete | highest graphics clock MHz |",
-          "|---|---|---|---|---|---|---|---|"]
+          "clock (lgc) it shows whether the lock held. Offsets: graphics / memory transfer rate, MHz; a "
+          "zeroed run shows the maximum clocks nvidia-smi reported once they were 0.", "",
+          "| run | condition | offsets | scored | failures | servers | ended | complete | "
+          "highest graphics clock MHz |",
+          "|---|---|---|---|---|---|---|---|---|"]
     for run in runs:
         rs = [r for r in run["rows"] if r.get("scored")]
         c = condition_key(run["env"].get("conditions") or {}) if run["env"] else "?"
         e = run["end"] or {}
-        o.append(f"| {run['dir'].name} | {c} | {len(rs)} | {sum(r.get('outcome') in FAILURES for r in rs)} | "
+        o.append(f"| {run['dir'].name} | {c} | {offsets_cell(run['env'])} | {len(rs)} | {sum(r.get('outcome') in FAILURES for r in rs)} | "
                  f"{len(run['instances'])} | {e.get('reason', 'no end record')} | "
                  f"{'yes' if run['driver_complete'] and e.get('file') == 'REPLAY_COMPLETE.json' else 'NO'} | "
                  f"{max_clock(run['telemetry'])} |")

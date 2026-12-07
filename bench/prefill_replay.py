@@ -1,6 +1,6 @@
 """Prefill-only replay of the Xid 109 hang. A diagnostic, not a registered phase.
 
-    bash bench/run_replay.sh [--lgc MIN,MAX] [--label NAME] [options below]
+    bash bench/run_replay.sh [--lgc MIN,MAX | --zero-offsets] [--label NAME] [options below]
 
 The driver takes the locks, checks the host and the card, starts the GPU
 sampler and runs this file; run directly, this refuses to start (see --lock).
@@ -155,6 +155,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--warm-max-s", type=float, default=600.0)
     ap.add_argument("--locked-clocks", default=None,
                     help="MIN,MAX: recorded only; the driver locked the graphics clock (--lgc)")
+    ap.add_argument("--offsets-zeroed", default=None,
+                    help="GMAX,MMAX: recorded only; the driver set both clock offsets to 0 "
+                         "(--zero-offsets), and nvidia-smi then reported these maximum clocks")
     ap.add_argument("--prompts", default="all", choices=("all", "mt", "synthetic"))
     ap.add_argument("--mt-copies", type=int, default=1, help="each MT-Bench prompt this many times per block")
     ap.add_argument("--synth", default=",".join(map(str, SYNTH_DEFAULT)),
@@ -215,6 +218,11 @@ def check_args(a: argparse.Namespace) -> list[str]:
         m = re.fullmatch(r"(\d{3,4}),(\d{3,4})", a.locked_clocks)
         if not m or int(m.group(1)) > int(m.group(2)):
             p.append(f"--locked-clocks {a.locked_clocks!r} is not MIN,MAX with MIN <= MAX")
+    if a.offsets_zeroed is not None and not re.fullmatch(r"\d{3,5},\d{3,5}", a.offsets_zeroed):
+        p.append(f"--offsets-zeroed {a.offsets_zeroed!r} is not GMAX,MMAX in MHz")
+    if a.offsets_zeroed is not None and a.locked_clocks is not None:
+        p.append("--offsets-zeroed and --locked-clocks are never combined")
+    p += gate_problems(a)
     if a.mt_copies < 1:
         p.append("--mt-copies must be 1 or more")
     try:
@@ -231,12 +239,31 @@ def check_args(a: argparse.Namespace) -> list[str]:
     return p
 
 
+def gate_problems(a: argparse.Namespace) -> list[str]:
+    """The crash gate checks the card against the state the run is in: the
+    offsets as booted (`--expect`), or zeroed, with the maximum clocks the
+    driver recorded (`--expect-zeroed GMAX,MMAX`)."""
+    if not a.crash_gate:
+        return []
+    try:
+        gate = shlex.split(a.crash_gate)
+    except ValueError:
+        return [f"--crash-gate {a.crash_gate!r} is not a command"]
+    if a.offsets_zeroed is not None:
+        if gate[-2:] != ["--expect-zeroed", a.offsets_zeroed]:
+            return [f"--offsets-zeroed {a.offsets_zeroed}: the crash gate must end in "
+                    f"--expect-zeroed {a.offsets_zeroed}, not {a.crash_gate!r}"]
+    elif "--expect-zeroed" in gate:
+        return [f"the crash gate {a.crash_gate!r} expects zeroed offsets, without --offsets-zeroed"]
+    return []
+
+
 def conditions(a: argparse.Namespace) -> dict:
     """What a row's condition is: everything that may change the crash rate."""
     return {"arm": a.arm, "ub": a.ub, "precede_decode": a.precede_decode,
             "launch_blocking": a.launch_blocking, "disable_graphs": a.disable_graphs,
             "thermal": a.thermal, "idle_s": a.idle_s, "warm_temp": a.warm_temp,
-            "locked_clocks": a.locked_clocks}
+            "locked_clocks": a.locked_clocks, "offsets_zeroed": a.offsets_zeroed is not None}
 
 
 def condition_env(a: argparse.Namespace) -> dict[str, str]:
@@ -719,7 +746,7 @@ class Replay:
 
     def check_driver(self) -> None:
         """Stop unless the driver that holds the locks is alive: without it
-        nobody restores a locked clock or stops this."""
+        nobody restores a locked clock or zeroed offsets, or stops this."""
         try:
             os.kill(self.driver_pid, 0)
             st = Path(f"/proc/{self.driver_pid}/stat").read_text()
