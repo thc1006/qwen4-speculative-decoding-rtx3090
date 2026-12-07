@@ -1027,6 +1027,548 @@ class TheDriverIsAlive(unittest.TestCase):
         self.assertEqual(m.arm_problems(["baseline", "spec-mtpe-n1"]), [])
 
 
+# ------------------------------------------------------------------ the driver --
+import tests.test_phase_d as TD                      # noqa: E402  the stub kit of bench/run_d.sh
+import tests.test_prefill_replay as TR               # noqa: E402  the stub nvidia-settings of --zero-offsets
+
+CORE = "[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels"
+MEM = "[gpu:0]/GPUMemoryTransferRateOffsetAllPerformanceLevels"
+SET = [f"set {CORE}=0", f"set {MEM}=0"]
+RESTORE = [f"restore {CORE}=100", f"restore {MEM}=800"]
+REAL_SHA = "cc152802026602ead73b0b80b6c77d88157768287d64a9e5488436e77368824d"
+
+PY_STUB = '''#!/bin/bash
+case "$1" in
+  -m) env | sort > "@STATE@/env_preflight"; exit 0 ;;
+  -c) exec /usr/bin/python3 "$@" ;;
+  bench/retest_runner.py) exec bash "@STATE@/../fake_runner.sh" ;;
+  bench/quiet_host.py) exec /usr/bin/python3 "$@" --only-env "QWEN4_KIT=@STATE@" ;;
+  bench/g_prompts.py) echo "g_prompts $*" >> "@STATE@/gprompts.log"
+    [ -e "@STATE@/gprompts_fail" ] && { echo "book-armadale__65536.json differs"; exit 1; }; echo "check: 32 prompts as the manifest"; exit 0 ;;
+  bench/g_control.py) echo "g_control $*" >> "@STATE@/gcontrol.log"
+    [ -e "@STATE@/gcontrol_fail" ] && { echo "the pilot stopped"; exit 1; }; echo "control passes"; exit 0 ;;
+  bench/e_control.py|bench/f_control.py) [ "$2" = --retries ] && exit 0; echo "control passes"; exit 0 ;;
+  analysis/g_report.py) echo "g_report $*" >> "@STATE@/greport.log"; cat "@STATE@/retries_$3" 2>/dev/null; exit 0 ;;
+  analysis/d_report.py) cat "@STATE@/retries_$3" 2>/dev/null; exit 0 ;;
+esac
+exec /usr/bin/python3 "$@"
+'''
+G_RUNNER = '''#!/bin/bash
+b=$(basename "$BENCH_OUT")
+mode=$(cat "@STATE@/mode_$b" 2>/dev/null || echo complete)
+echo "$b $mode" >> "@STATE@/runs.log"
+env | sort > "@STATE@/env_$b"
+[ -n "${BENCH_DRIVER_PID:-}" ] && tr '\\0' ' ' < "/proc/$BENCH_DRIVER_PID/cmdline" > "@STATE@/driver_$b" 2>/dev/null
+mkdir -p "$BENCH_OUT"
+case $mode in
+  complete) echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
+  failed) echo '{}' > "$BENCH_OUT/RUN_FAILED.json"; exit 1 ;;
+  neither) exit 1 ;;
+  gatefail) echo x > "$BENCH_OUT/CRASH_GATE_FAILED"; echo '{}' > "$BENCH_OUT/RUN_FAILED.json"; exit 3 ;;
+  hang4) echo '{"tag": "g_b1_65536"}' > "$BENCH_OUT/HANG.json"; exit 4 ;;
+  rc4) exit 4 ;;
+  hangfile) echo '{"tag": "g_b1_65536"}' > "$BENCH_OUT/HANG.json"; echo '{}' > "$BENCH_OUT/RUN_FAILED.json"; exit 1 ;;
+  load5) echo '{"tag": "g_b1_130048"}' > "$BENCH_OUT/LOAD_STOPPED.json"; exit 5 ;;
+  loadfile) echo '{"tag": "g_b1_130048"}' > "$BENCH_OUT/LOAD_STOPPED.json"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
+  sleep) trap 'echo TERM >> "@STATE@/runner_termed"; exit 143' TERM
+         touch "@STATE@/runner_running"; while :; do sleep 0.2; done ;;
+esac
+exit 0
+'''
+
+
+class DKit:
+    """bench/run_d.sh in a repo copy, with the runner, the controls and the
+    reports replaced by stubs, and sudo, nvidia-settings and nvidia-smi by
+    tests.test_prefill_replay's stubs, which keep the offsets in a file."""
+
+    def __init__(self):
+        t = self.t = scratch()
+        repo = self.repo = t / "repo"
+        for f in ("bench/run_d.sh", "bench/gpu_state.sh", "bench/gpu_telemetry.sh", "bench/fetch_drafter.sh",
+                  "bench/d_argv_check.py", "bench/retest_runner.py", "bench/vram_temp.py", "bench/e_control.py",
+                  "bench/f_control.py", "bench/quiet_host.py", "bench/prompts/mt_bench_question.jsonl",
+                  "bench/g_sources.json", "analysis/d_report.py", "analysis/a_report.py"):
+            (repo / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / f, repo / f)
+        self.sha, _ = write_prompts(repo)
+        reg = (ROOT / "PREREGISTRATION.md").read_text()
+        assert reg.count(REAL_SHA) == 1
+        (repo / "PREREGISTRATION.md").write_text(reg.replace(REAL_SHA, self.sha))
+        src = (repo / "bench" / "run_d.sh").read_text()
+        for old, new in (("/proc/loadavg", str(t / "loadavg")), ("OBS_TIMEOUT=60\n", "OBS_TIMEOUT=5\n")):
+            assert src.count(old) >= 1, old
+            src = src.replace(old, new)
+        (repo / "bench" / "run_d.sh").write_text(src)
+        (t / "loadavg").write_text("0.10 0.10 0.10 1/1 1\n")
+        models = repo / "models" / "UD-IQ4_XS"
+        models.mkdir(parents=True)
+        for name, (size, sha) in TD.D.registered_target().items():
+            with open(models / name, "wb") as fh:
+                fh.truncate(size)
+            (models / f"{name}.sha256ok").write_text(f"{sha}  UD-IQ4_XS/{name}\n")
+        dr = repo / "models" / "drafter"
+        dr.mkdir()
+        with open(dr / TD.D.DRAFT_NAME, "wb") as fh:
+            fh.truncate(TD.D.DRAFT_BYTES)
+        (dr / f"{TD.D.DRAFT_NAME}.sha256ok").write_text(f"{TD.D.DRAFT_SHA256}  {TD.D.DRAFT_NAME}\n")
+        srv = repo / "llama.cpp" / "build" / "bin"
+        srv.mkdir(parents=True)
+        (srv / "llama-server").write_text('#!/bin/bash\necho "version: 1 (build 1, commit a274a3948)"\n')
+        (srv / "llama-server").chmod(0o755)
+        self.state = t / "state"
+        self.state.mkdir()
+        self.bin = t / "bin"
+        self.bin.mkdir()
+        runner_glob = f"{repo}/results/*/.pids/runner {repo}/results/pilot/*/.pids/runner"
+        stubs = {k: TD.STUB[k] for k in ("taskset", "chrt", "ss", "pgrep")}
+        stubs.update({"python3": PY_STUB, "sudo": TR.SUDO_STUB, "nvidia-settings": TR.NVS_STUB,
+                      "nvidia-smi": TR.NVSMI_STUB})
+        for k, v in stubs.items():
+            v = v.replace("@REPO@/results/diag/*/.pids/replay", runner_glob)
+            (self.bin / k).write_text(v.replace("@STATE@", str(self.state)).replace("@BIN@", str(self.bin))
+                                      .replace("@REPO@", str(repo)))
+            (self.bin / k).chmod(0o755)
+        stubs_shadow(self.bin, ("sudo", "nvidia-smi", "nvidia-settings", "python3"))
+        (t / "fake_runner.sh").write_text(G_RUNNER.replace("@STATE@", str(self.state)))
+        (t / "home" / ".claude").mkdir(parents=True)
+        (t / "home" / ".claude" / "settings.json").write_text('{"idleCompaction": false}')
+        # the model files are sparse and tens of GB long: git never reads them
+        (repo / ".gitignore").write_text("models/\nllama.cpp/\nresults/\n")
+        g = ["git", "-C", str(repo)]
+        subprocess.run([*g, "init", "-q"], check=True)
+        subprocess.run([*g, "add", "-A"], check=True)
+        subprocess.run([*g, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "kit"],
+                       check=True)
+        (repo / "results" / "pilot" / "gload_20000101_000000").mkdir(parents=True)
+
+    def env(self, **env) -> dict:
+        e = {"HOME": str(self.t / "home"), "PATH": f"{self.bin}:/usr/bin:/bin", **env}
+        return {k: v for k, v in e.items() if v is not None}
+
+    def runs(self) -> list[Path]:
+        return sorted(p for p in (*self.repo.glob("results/*_*"), *self.repo.glob("results/pilot/*"))
+                      if not p.name.endswith("_20000101_000000") and p.is_dir())
+
+    def assigns(self) -> list[str]:
+        f = self.state / "nvs_assign.log"
+        return f.read_text().splitlines() if f.exists() else []
+
+    def offsets(self) -> str:
+        f = self.state / "offsets"
+        return f.read_text().strip() if f.exists() else "100 800"
+
+    def runner_env(self, d: str) -> dict:
+        f = self.state / f"env_{d}"
+        return dict(x.split("=", 1) for x in f.read_text().splitlines() if "=" in x) if f.exists() else {}
+
+    def runs_log(self) -> str:
+        f = self.state / "runs.log"
+        return f.read_text() if f.exists() else ""
+
+
+class TheDriverZeroesTheOffsets(unittest.TestCase):
+    """bench/run_d.sh item 7, with tests.test_prefill_replay.TheZeroedOffsets's cases carried over."""
+
+    limit = 240
+
+    def drive(self, k: DKit, modes=None, retries=None, on_start=None, stderr=subprocess.PIPE,
+              stdout=subprocess.PIPE, **env):
+        for d, mode in (modes or {}).items():
+            (k.state / f"mode_{d}").write_text(mode)
+        for n, text in (retries or {}).items():
+            (k.state / f"retries_{n}").write_text(text)
+        env = {"D_RUN": "g1", **env}
+        p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(**env), self.limit, on_start,
+                           stderr=stderr, stdout=stdout)
+        if p is None:
+            self.fail(f"the driver did not finish within {self.limit} s")
+        runs = k.runs()
+        return p, (runs[0] if runs else None)
+
+    def restored(self, k, p, out):
+        self.assertEqual(k.offsets(), "100 800")
+        self.assertFalse((out / "OFFSETS_NOT_RESTORED").exists())
+        rec = (out / "offsets.txt").read_text()
+        self.assertIn("restored: nvidia-settings -a 100, 800 exited 0 and read back '100 800'", rec)
+        self.assertIn("bench/gpu_state.sh --expect passed after the restore", rec)
+        self.assertIn("graphics_clock_offset=100", (out / "gpu_state_after_restore.txt").read_text())
+        if p.stderr is not None:
+            self.assertNotIn("WARNING", p.stderr)
+        self.assertFalse((k.repo / ".gpu-in-use.lock").exists())
+
+    def not_restored(self, k, p, out, why, head="WARNING: the clock offsets were NOT restored to +100 / +800: "):
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn(head, p.stderr)
+        text = (out / "OFFSETS_NOT_RESTORED").read_text()
+        self.assertIn(why, text)
+        self.assertIn(f"sudo env DISPLAY=:0 nvidia-settings -c :0 -a '{CORE}=100' -a '{MEM}=800'", text)
+        self.assertIn("RESTORE FAILED", (out / "offsets.txt").read_text())
+        self.assertFalse((out / "RUN_COMPLETE").exists())
+
+    def nothing_ran(self, k, p, out):
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIsNone(out)
+        self.assertEqual(k.assigns(), [])
+        self.assertEqual(k.runs_log(), "")
+        self.assertFalse((k.repo / ".gpu-in-use.lock").exists())
+
+    def term_when_running(self, k, sig=signal.SIGTERM):
+        def go(proc):
+            wait_until(lambda: (k.state / "runner_running").exists(), 120)
+            proc.send_signal(sig)
+        return go
+
+    def test_g1_is_zeroed_its_gate_is_the_zeroed_check_and_the_offsets_are_restored(self):
+        k = DKit()
+        (k.state / "zeroed_max").write_text("2105, 9501\n")    # read from the card, not assumed
+        p, out = self.drive(k, retries={"1": "spec-mtpe-n1 2 g_b1_1024,g_c1_65536\n", "2": ""})
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertTrue((out / "RUN_COMPLETE").exists())
+        self.assertTrue(out.name.startswith("g1_"))
+        self.assertEqual(k.assigns(), SET + RESTORE)
+        self.restored(k, p, out)
+        gate = "bash bench/gpu_state.sh --expect-zeroed 2105,9501"
+        for d in ("sq1", "retry_spec-mtpe-n1_rep2"):
+            e = k.runner_env(d)
+            # both reach the runner, on its env -i line, and the pid is this driver's
+            self.assertEqual(e.get("BENCH_CRASH_GATE"), gate, d)
+            self.assertRegex(e.get("BENCH_DRIVER_PID", ""), r"^[0-9]+$", d)
+            self.assertIn("bench/run_d.sh", (k.state / f"driver_{d}").read_text(), d)
+            for kv in ("BENCH_PROMPTS=longctx", "BENCH_CTX=131072", "BENCH_KV=f16", "BENCH_RESUME=on",
+                       "BENCH_REQUEST_LIMITS=1024:120,16384:120,65536:180,130048:300",
+                       f"BENCH_PROMPT_MANIFEST_SHA={k.sha}", f"BENCH_SERVER_EXTRA={EXTRA}"):
+                key, _, v = kv.partition("=")
+                self.assertEqual(e.get(key), v, (d, key))
+        sq = k.runner_env("sq1")
+        self.assertEqual((sq["BENCH_ARMS"], sq["BENCH_REPEATS"], sq["BENCH_ORDER"], sq["BENCH_SCHEDULE_SEED"]),
+                         ("baseline,spec-mtpe-n1,spec-mtpe-n2", "6", "williams", "20261215"))
+        rt = k.runner_env("retry_spec-mtpe-n1_rep2")
+        self.assertEqual((rt["BENCH_ARMS"], rt["BENCH_REPEATS"], rt["BENCH_ORDER"], rt["BENCH_ONLY_TAGS"],
+                          rt["BENCH_BLOCK"]), ("spec-mtpe-n1", "1", "cyclic", "g_b1_1024,g_c1_65536", "2"))
+        self.assertEqual((k.state / "greport.log").read_text().split("\n")[:2],
+                         [f"g_report analysis/g_report.py --retries 1 {out}",
+                          f"g_report analysis/g_report.py --retries 2 {out}"])
+        self.assertIn(f"--require {k.repo}/results/pilot/gload_20000101_000000", (k.state / "gcontrol.log").read_text())
+        self.assertIn("--ctx 131072", (k.state / "gcontrol.log").read_text())
+        self.assertIn("check --offline", (k.state / "gprompts.log").read_text())
+        envtxt = (out / "env.txt").read_text()
+        self.assertIn("offsets_zeroed: yes", envtxt)
+        self.assertIn(f"crash gate and every check of the card in the run: {gate}", envtxt)
+        for f in ("gpu_state_zeroed.txt", "gpu_state_after.txt"):
+            st = (out / f).read_text()
+            self.assertIn("graphics_clock_offset=0\nmemory_transfer_rate_offset=0\n", st, f)
+            self.assertIn("clocks_max_graphics_mhz=2105\nclocks_max_memory_mhz=9501\n", st, f)
+        self.assertIn("graphics_clock_offset=100", (out / "gpu_state.txt").read_text())
+        rec = (out / "offsets.txt").read_text()
+        for line in ("checked before the change", "read back '0 0'", "graphics 2105 MHz, memory 9501 MHz",
+                     "--expect-zeroed 2105,9501 passed"):
+            self.assertIn(line, rec)
+        # a registered run's lines carry their time
+        self.assertTrue(all(re.match(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d", x) for x in rec.splitlines()))
+        # the preflight's unit tests ran without either
+        pre = (k.state / "env_preflight").read_text()
+        self.assertNotIn("BENCH_DRIVER_PID", pre)
+        self.assertNotIn("--expect-zeroed", pre)
+
+    def test_the_load_pilot_is_zeroed_and_its_record_has_no_clock_time(self):
+        k = DKit()
+        p, out = self.drive(k, D_RUN=None, D_PILOT="load-g1")
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertTrue(out.name.startswith("gload_"))
+        self.assertEqual(k.assigns(), SET + RESTORE)
+        self.restored(k, p, out)
+        e = k.runner_env("g1")
+        for kv in ("BENCH_ARMS=baseline,spec-mtpe-n1,spec-mtpe-n2", "BENCH_REPEATS=1", "BENCH_ORDER=cyclic",
+                   "BENCH_LOAD_PILOT=on", "BENCH_PILOT_SET=g1", "BENCH_PROMPTS=longctx", "BENCH_KV=f16",
+                   "BENCH_RESUME=on", "BENCH_CRASH_GATE=bash bench/gpu_state.sh --expect-zeroed 2120,9751"):
+            key, _, v = kv.partition("=")
+            self.assertEqual(e.get(key), v, key)
+        self.assertIn("BENCH_DRIVER_PID", e)
+        self.assertFalse((out / "telemetry.csv").exists())
+        self.assertFalse((k.state / "gcontrol.log").exists())
+        rec = (out / "offsets.txt").read_text()
+        self.assertIn("read back '0 0'", rec)
+        self.assertIn("restored:", rec)
+        self.assertNotRegex(rec, r"\d\d:\d\d:\d\d")
+        self.assertNotRegex(rec, r"\d{4}-\d\d-\d\d")
+
+    def test_a_booted_gate_would_have_stopped_it(self):
+        # the control for the two tests above: zeroed, --expect fails and --expect-zeroed passes
+        k = DKit()
+        e = k.env()
+
+        def state(*args):
+            return subprocess.run(["bash", str(k.repo / "bench" / "gpu_state.sh"), *args], env=e,
+                                  capture_output=True, text=True, timeout=30).returncode
+        self.assertEqual((state("--expect"), state("--expect-zeroed", "2120,9751")), (0, 1))
+        (k.state / "offsets").write_text("0 0\n")
+        self.assertEqual((state("--expect"), state("--expect-zeroed", "2120,9751")), (1, 0))
+
+    def test_a_runner_that_fails_mid_run_restores(self):
+        for mode, why in (("neither", "wrote neither RUN_COMPLETE.json nor RUN_FAILED.json"),
+                          ("gatefail", "--expect-zeroed 2120,9751 failed after a crash")):
+            k = DKit()
+            p, out = self.drive(k, modes={"sq1": mode})
+            self.assertEqual(p.returncode, 2, p.stderr)
+            self.assertIn(why, p.stderr)
+            self.assertIn(why, (out / "STOPPED.txt").read_text())
+            self.assertEqual(k.assigns(), SET + RESTORE, mode)
+            self.restored(k, p, out)
+            self.assertFalse((out / "RUN_COMPLETE").exists())
+
+    def test_a_hang_or_a_stopped_pilot_stops_the_run_before_the_end_markers(self):
+        for mode, env, why in (("hang4", {}, "hang: sq1"), ("rc4", {}, "hang: sq1"), ("hangfile", {}, "hang: sq1"),
+                               ("load5", {"D_RUN": None, "D_PILOT": "load-g1"}, "load failure: g1"),
+                               ("loadfile", {"D_RUN": None, "D_PILOT": "load-g1"}, "load failure: g1")):
+            k = DKit()
+            d = "g1" if env else "sq1"
+            p, out = self.drive(k, modes={d: mode}, **env)
+            self.assertEqual(p.returncode, 2, (mode, p.stderr))
+            self.assertIn(why, p.stderr, mode)
+            self.assertIn(why, (out / "STOPPED.txt").read_text(), mode)
+            self.assertFalse((out / "RUN_COMPLETE").exists(), mode)
+            self.assertEqual(k.assigns(), SET + RESTORE, mode)
+            self.restored(k, p, out)
+            self.assertNotIn("retry", k.runs_log(), mode)
+
+    def test_a_signal_restores(self):
+        for sig, code in ((signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)):
+            k = DKit()
+            p, out = self.drive(k, modes={"sq1": "sleep"}, on_start=self.term_when_running(k, sig))
+            self.assertEqual(p.returncode, code, p.stderr)
+            self.assertEqual(k.assigns(), SET + RESTORE, sig)
+            self.restored(k, p, out)
+            self.assertIn(f"stopped by signal {sig.name}", (out / "STOPPED.txt").read_text())
+            self.assertFalse((out / "RUN_COMPLETE").exists())
+
+    def test_the_runner_is_stopped_before_the_restore_and_ended_after_it(self):
+        k = DKit()
+        (k.state / "record_replay_state").write_text("")
+        p, out = self.drive(k, modes={"sq1": "sleep"}, on_start=self.term_when_running(k))
+        self.assertEqual(p.returncode, 143, p.stderr)
+        seen = k.state / "replay_state_at_restore"
+        states = seen.read_text().split() if seen.exists() else []
+        self.assertTrue(states, "no runner process was seen at the restore")
+        self.assertTrue(all(x.startswith("T") for x in states), states)
+        self.assertEqual((k.state / "runner_termed").read_text().strip(), "TERM")
+        self.assertEqual(k.assigns(), SET + RESTORE)
+        self.restored(k, p, out)
+
+    def test_an_interrupt_during_the_set_still_restores(self):
+        k = DKit()
+        (k.state / "nvs_set_slow").write_text("")
+
+        def term_while_setting(proc):
+            wait_until(lambda: (k.state / "setting").exists(), 120)
+            proc.send_signal(signal.SIGTERM)
+        p, out = self.drive(k, on_start=term_while_setting)
+        self.assertEqual(p.returncode, 143, p.stderr)
+        self.assertEqual(k.assigns(), SET + RESTORE)
+        self.restored(k, p, out)
+        self.assertEqual(k.runs_log(), "")
+
+    def test_a_set_that_fails_or_does_not_read_back_0_0_restores_and_starts_nothing(self):
+        for setup, why, assigned in (("nvs_set_fails", "nvidia-settings -a 0, 0 failed", SET[:1] + RESTORE),
+                                     ("nvs_set_ignored", "the offsets read back '100 800' after they were set to 0",
+                                      SET + RESTORE),
+                                     ("nvs_set_half", "the offsets read back '0 800' after they were set to 0, "
+                                                      "not '0 0'", SET + RESTORE)):
+            k = DKit()
+            (k.state / setup).write_text("")
+            p, out = self.drive(k)
+            self.assertEqual(p.returncode, 2, p.stderr)
+            self.assertIn(why, p.stderr, setup)
+            self.assertIn(why, (out / "STOPPED.txt").read_text(), setup)
+            self.assertEqual(k.assigns(), assigned, setup)
+            self.restored(k, p, out)
+            self.assertEqual(k.runs_log(), "", setup)
+            self.assertFalse((out / "telemetry.csv").exists(), setup)
+
+    def test_a_restore_that_fails_exits_3(self):
+        cases = (("nvs_restore_fails", "failed three times (last exit 1, read back '0 0')", RESTORE[:1] * 3, "0 0",
+                  None),
+                 ("nvs_restore_ignored", "the offsets read back '0 0' after three restores, not '100 800'",
+                  RESTORE * 3, "0 0", None),
+                 ("nvs_restore_half", "the offsets read back '100 0' after three restores, not '100 800'",
+                  RESTORE * 3, "100 0", None),
+                 ("nvs_restore_exits_1", "on the last of three tries nvidia-settings -a 100, 800 exited 1, "
+                                         "although the offsets read back '100 800'", RESTORE * 3, "100 800",
+                  "WARNING: the clock offsets read back +100 / +800, but the restore is not confirmed: "),
+                 ("nvs_restore_breaks_fan", "bench/gpu_state.sh --expect failed after the restore: ", RESTORE,
+                  "100 800", "WARNING: the clock offsets read back +100 / +800, but bench/gpu_state.sh --expect "
+                             "failed after the restore, not as expected: fan_control_state=1 (want 0)\n"),
+                 ("nvs_restore_breaks_power", "bench/gpu_state.sh --expect failed after the restore: ", RESTORE,
+                  "100 800", "WARNING: the clock offsets read back +100 / +800, but bench/gpu_state.sh --expect "
+                             "failed after the restore, not as expected: power_limit_w=450 (want 420)\n"))
+        for setup, why, restores, left, head in cases:
+            k = DKit()
+            (k.state / setup).write_text("")
+            p, out = self.drive(k)
+            if head:
+                self.not_restored(k, p, out, why, head=head)
+                self.assertNotIn("NOT restored", p.stderr, setup)
+            else:
+                self.not_restored(k, p, out, why)
+            self.assertEqual(k.assigns(), SET + restores, setup)
+            self.assertEqual(k.offsets(), left, setup)
+            # the run itself finished; the failed restore takes its RUN_COMPLETE away
+            self.assertIn("sq1 complete", k.runs_log(), setup)
+
+    def dead_pipe(self, k, which: str, **kw):
+        r, w = os.pipe()
+        os.close(r)
+        try:
+            return self.drive(k, **{which: w}, **kw)
+        finally:
+            os.close(w)
+
+    def test_a_stderr_or_stdout_without_a_reader_still_restores(self):
+        k = DKit()
+        (k.state / "nvs_restore_fails").write_text("")
+        p, out = self.dead_pipe(k, "stderr")
+        self.assertEqual(p.returncode, 3, p.stdout)
+        self.assertTrue((out / "OFFSETS_NOT_RESTORED").exists())
+        self.assertFalse((out / "RUN_COMPLETE").exists())
+        self.assertFalse((k.repo / ".gpu-in-use.lock").exists())
+        self.assertTrue((out / "kernel.log").exists())
+        self.assertIn("-i 0 -pl 420", (k.state / "smi.log").read_text().splitlines())
+        k = DKit()
+        p, out = self.dead_pipe(k, "stdout")
+        self.assertEqual(p.returncode, 141, p.stderr)
+        self.assertIn("stopped by signal SIGPIPE", (out / "STOPPED.txt").read_text())
+        self.assertEqual(k.assigns(), SET + RESTORE)
+        self.assertEqual(k.offsets(), "100 800")
+        self.assertFalse((out / "OFFSETS_NOT_RESTORED").exists())
+        k = DKit()
+        (k.state / "nvs_restore_fails").write_text("")
+        p, out = self.dead_pipe(k, "stdout")
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertTrue((out / "OFFSETS_NOT_RESTORED").exists())
+
+    def test_a_signal_with_stderr_on_a_pipe_without_a_reader_exits_as_a_signal(self):
+        k = DKit()
+        p, out = self.dead_pipe(k, "stderr", modes={"sq1": "sleep"},
+                                on_start=self.term_when_running(k, signal.SIGINT))
+        self.assertEqual(p.returncode, 130, p.stdout)
+        self.assertIn("stopped by signal SIGINT", (out / "STOPPED.txt").read_text())
+        self.assertEqual(k.assigns(), SET + RESTORE)
+        self.assertEqual(k.offsets(), "100 800")
+        self.assertFalse((out / "OFFSETS_NOT_RESTORED").exists())
+        self.assertFalse((k.repo / ".gpu-in-use.lock").exists())
+
+    def test_nothing_is_changed_unless_100_800_is_read_first(self):
+        for setup, content, text in (("nvs_query_fails", "", "reads the offsets as '', not '100 800'; nothing was changed"),
+                                     ("offsets", "50 800\n", "reads the offsets as '50 800', not '100 800'"),
+                                     ("offsets", "0 0\n", "reads the offsets as '0 0', not '100 800'"),
+                                     ("fan_bad", "", "not the one every phase ran in (before the run)")):
+            k = DKit()
+            (k.state / setup).write_text(content)
+            for env in ({}, {"D_RUN": None, "D_PILOT": "load-g1"}):
+                p, out = self.drive(k, **env)
+                self.assertIn(text, p.stderr, setup)
+                self.nothing_ran(k, p, out)
+
+    def test_no_other_run_assigns_the_offsets(self):
+        for env in ({"D_RUN": "d1"}, {"D_RUN": "d2"}, {"D_RUN": "d3"}, {"D_RUN": "e1"}, {"D_RUN": "f1"},
+                    {"D_RUN": None, "D_PILOT": "load"}, {"D_RUN": None, "D_PILOT": "load-e1"},
+                    {"D_RUN": None, "D_PILOT": "load-f1"}):
+            k = DKit()
+            for d in ("results/pilot/eload_20000101_000000", "results/pilot/fload_20000101_000000"):
+                (k.repo / d).mkdir(parents=True)
+            p, out = self.drive(k, retries={"1": "", "2": ""}, **env)
+            self.assertEqual(p.returncode, 0, (env, p.stderr))
+            self.assertTrue((out / "RUN_COMPLETE").exists(), env)
+            self.assertEqual(k.assigns(), [], env)
+            self.assertFalse((out / "offsets.txt").exists(), env)
+            self.assertIn("offsets_zeroed: no", (out / "env.txt").read_text())
+            for f in k.state.glob("env_*"):
+                if f.name == "env_preflight":
+                    continue
+                e = dict(x.split("=", 1) for x in f.read_text().splitlines() if "=" in x)
+                self.assertEqual(e.get("BENCH_CRASH_GATE"), "bash bench/gpu_state.sh --expect", (env, f.name))
+                self.assertNotIn("BENCH_DRIVER_PID", e, (env, f.name))
+                self.assertNotEqual(e.get("BENCH_PROMPTS"), "longctx", (env, f.name))
+            self.assertNotIn("set ", "".join(k.assigns()))
+            nvs = k.state / "nvs.log"
+            self.assertNotIn("-a", nvs.read_text().split() if nvs.exists() else [], env)
+
+
+class TheDriverRunsG1(unittest.TestCase):
+    """bench/run_d.sh items 1 to 6."""
+
+    limit = 240
+    drive = TheDriverZeroesTheOffsets.drive
+
+    def refused(self, k, p, out, text):
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn(text, p.stderr)
+        self.assertIsNone(out)
+        self.assertEqual(k.assigns(), [])
+        self.assertEqual(k.runs_log(), "")
+
+    def test_the_mode_names(self):
+        k = DKit()
+        p, out = self.drive(k, D_PILOT="load-g1")
+        self.refused(k, p, out, "D_PILOT=load-g1 is a pilot of its own; unset D_RUN")
+        p, out = self.drive(k, D_RUN="g2")
+        self.refused(k, p, out, "D_RUN=g2 is not d1, d2, d3, e1 or f1, nor g1")
+        p, out = self.drive(k, D_RUN=None, D_PILOT="load-g2")
+        self.refused(k, p, out, "D_PILOT=load-g2 is not 0, load, load-e1 or load-f1, nor load-g1")
+        src = (ROOT / "bench" / "run_d.sh").read_text()
+        self.assertIn("  g1) SEED=20261215\n      ARMS=baseline,spec-mtpe-n1,spec-mtpe-n2\n      REPEATS=6 ;;", src)
+        self.assertIn("tests.test_phase_g", src)
+
+    def test_g1_needs_a_passing_control_of_this_clean_commit(self):
+        k = DKit()
+        (k.state / "gcontrol_fail").write_text("")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "the positive control does not let Phase G run: the pilot stopped")
+        k = DKit()
+        (k.repo / "results" / "pilot" / "gload_20000101_000000").rmdir()
+        p, out = self.drive(k)
+        self.refused(k, p, out, "no Phase G load pilot")
+        k = DKit()
+        f = k.repo / "bench" / "g_sources.json"
+        f.write_text(f.read_text() + " ")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "tracked files are modified")
+
+    def test_the_prompts_are_checked_before_anything(self):
+        k = DKit()
+        (k.state / "gprompts_fail").write_text("")
+        for env in ({}, {"D_RUN": None, "D_PILOT": "load-g1"}):
+            p, out = self.drive(k, **env)
+            self.refused(k, p, out, "python3 bench/g_prompts.py check --offline fails: ")
+
+    def test_the_manifest_and_the_limits_come_from_the_registration(self):
+        k = DKit()
+        reg = (k.repo / "PREREGISTRATION.md").read_text()
+        (k.repo / "PREREGISTRATION.md").write_text(reg.replace(k.sha, "0" * 64))
+        p, out = self.drive(k, BENCH_PROMPT_MANIFEST_SHA=k.sha, BENCH_REQUEST_LIMITS="1024:9")
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIsNone(out)
+        self.assertEqual(k.assigns(), [])
+        # the argv check loads the runner with the registration's sha, not the shell's, and refuses
+        self.assertIn("an arm's server argv is not the one Phase G registers", p.stderr)
+        k = DKit()
+        reg = (k.repo / "PREREGISTRATION.md").read_text()
+        add = "\n`BENCH_REQUEST_LIMITS=1024:200,16384:200,65536:400,130048:700`\n"
+        (k.repo / "PREREGISTRATION.md").write_text(reg + add)
+        subprocess.run(["git", "-C", str(k.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "commit", "-qam", "addendum"], check=True)
+        p, out = self.drive(k)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(k.runner_env("sq1")["BENCH_REQUEST_LIMITS"], "1024:200,16384:200,65536:400,130048:700")
+
+    def test_a_fallback_context_needs_its_addendum(self):
+        k = DKit()
+        p, out = self.drive(k, G_CTX="122880")
+        self.refused(k, p, out, "G_CTX=122880 needs the fallback's addendum")
+        p, out = self.drive(k, G_CTX="100000")
+        self.refused(k, p, out, "G_CTX=100000 is not 131072, 122880 or 114688")
+
+
 class TheResumedRecordIsNotPhaseDs(unittest.TestCase):
     """Item 5: `crashed` is a list only under BENCH_RESUME=on; the readers of
     Phases D to F refuse one, and read a dict as before."""

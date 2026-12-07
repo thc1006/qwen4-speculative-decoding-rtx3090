@@ -18,6 +18,17 @@
 #   D_RUN=f1 bash bench/run_d.sh            -> results/f1_<stamp>/...: ten arms, ten blocks; it
 #        refuses to start without a passing control from a load pilot of this commit
 #        (the newest results/pilot/fload_*, or the one F_PILOT names)
+#   D_PILOT=load-g1 bash bench/run_d.sh     -> results/pilot/gload_<stamp>/g1: Phase G's load
+#        pilot, its three arms sent BENCH_PILOT_SET=g1's seven long prompts with both clock
+#        offsets at 0; then python3 bench/g_control.py on it, the positive control
+#   D_RUN=g1 bash bench/run_d.sh            -> results/g1_<stamp>/...: three arms, six blocks,
+#        two retry rounds by request, with both clock offsets at 0 for the whole invocation;
+#        it refuses to start without a passing control from a load pilot of this commit
+#        (the newest results/pilot/gload_*, or the one G_PILOT names). G_CTX (default
+#        131072) may be 122880 or 114688 once the fallback's addendum is registered.
+#   For g1 and load-g1 the driver sets both clock offsets to 0 once every check has
+#   passed and puts them back on every way out but SIGKILL (bench/run_replay.sh's
+#   --zero-offsets procedure, copied below); every other run never assigns them.
 # Stop it with TERM; the cleanup stops the runner, its server and the samplers.
 #
 # One Williams square of eight arms, eight blocks, a run of bench/retest_runner.py;
@@ -43,7 +54,8 @@ DRAFT_BYTES=$(sed -n 's/^SIZE=//p' bench/fetch_drafter.sh)
 STAMP=$(date +%Y%m%d_%H%M%S)
 PILOT=${D_PILOT:-0}
 RUN=${D_RUN:-}
-case $PILOT in 0|load|load-e1|load-f1) ;; *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1" >&2; exit 2 ;; esac
+case $PILOT in 0|load|load-e1|load-f1) ;; load-g1) ;;
+  *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1, nor load-g1" >&2; exit 2 ;; esac
 # The registered runs: arms, seed, blocks, and what the whole invocation sets.
 RUN_ENV=()
 REPEATS=8
@@ -62,9 +74,51 @@ case $RUN in
   f1) SEED=20261214
       ARMS=baseline,spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,baseline-g0,spec-mtpe-n1-g0,spec-mtpe-n2-g0,spec-mtpe-n2-p30-g0,spec-mtpe-n2-r0,spec-mtpe-n2-p30-r0
       REPEATS=10 ;;
-  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1 or f1" >&2; exit 2; } ;;
-  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1" >&2; exit 2 ;;
+  g1) SEED=20261215
+      ARMS=baseline,spec-mtpe-n1,spec-mtpe-n2
+      REPEATS=6 ;;
+  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1, f1 or g1" >&2; exit 2; } ;;
+  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1, nor g1" >&2; exit 2 ;;
 esac
+# Phase G's load pilot: its three arms
+LOAD_G1=baseline,spec-mtpe-n1,spec-mtpe-n2
+# Phase G (g1 and load-g1): the long prompts at G_CTX, f16 K/V, request-level
+# resume and the per-level limits, and both clock offsets at 0 for the whole
+# invocation. The manifest's sha256 and the limits are read from
+# PREREGISTRATION.md, never from the environment.
+ZERO=0
+if [ "$RUN" = g1 ] || [ "$PILOT" = load-g1 ]; then
+  ZERO=1
+  G_CTX=${G_CTX:-131072}
+  REG=$(tr '\n' ' ' < PREREGISTRATION.md | sed 's/  */ /g')
+  case $G_CTX in
+    131072) G_TOP=130048
+            # "their manifest is: `bench/g_prompts_manifest.json`, sha256 `<hex>`" (Phase G, "Material")
+            GMAN_SHA=$(echo "$REG" | grep -oE '`bench/g_prompts_manifest\.json`, sha256 `[0-9a-f]{64}`' \
+              | grep -oE '[0-9a-f]{64}' | sort -u) ;;
+    122880|114688)
+            [ "$G_CTX" = 122880 ] && G_TOP=121856 || G_TOP=113664
+            # the fallback's dated addendum: one line naming `-c G_CTX` and the new manifest's sha256
+            GMAN_SHA=$(grep -E "\`-c $G_CTX\`.*\`[0-9a-f]{64}\`" PREREGISTRATION.md | grep -oE '[0-9a-f]{64}' | sort -u)
+            [ -n "$GMAN_SHA" ] || { echo "REFUSED: G_CTX=$G_CTX needs the fallback's addendum in PREREGISTRATION.md (a line naming \`-c $G_CTX\` and the new manifest's sha256)" >&2; exit 2; } ;;
+    *) echo "REFUSED: G_CTX=$G_CTX is not 131072, 122880 or 114688" >&2; exit 2 ;;
+  esac
+  [ "$(echo "$GMAN_SHA" | grep -c .)" = 1 ] \
+    || { echo "REFUSED: PREREGISTRATION.md does not give one sha256 for the prompts' manifest at -c $G_CTX ('$GMAN_SHA')" >&2; exit 2; }
+  # "a hang: 120 s at 1,024 and 16,384, 180 s at 65,536, 300 s at the top level" (Phase G, "Hang"),
+  # or the limits the pilot's addendum registers as `BENCH_REQUEST_LIMITS=1024:S,16384:S,65536:S,TOP:S`
+  G_LIMITS=$(echo "$REG" | grep -oE '`BENCH_REQUEST_LIMITS=[0-9:,]+`' | tail -1 | tr -d '`' | sed 's/^BENCH_REQUEST_LIMITS=//')
+  if [ -z "$G_LIMITS" ]; then
+    lim=$(echo "$REG" | grep -oE 'a hang: [0-9]+ s at 1,024 and 16,384, [0-9]+ s at 65,536, [0-9]+ s at the top level' | head -1)
+    read -r l1 l2 l3 < <(echo "$lim" | grep -oE '[0-9]+ s at' | grep -oE '^[0-9]+' | tr '\n' ' ')
+    [ -n "${l3:-}" ] || { echo "REFUSED: PREREGISTRATION.md gives no request limits for Phase G" >&2; exit 2; }
+    G_LIMITS="1024:$l1,16384:$l1,65536:$l2,$G_TOP:$l3"
+  fi
+  [[ $G_LIMITS =~ ^1024:[0-9]+,16384:[0-9]+,65536:[0-9]+,$G_TOP:[0-9]+$ ]] \
+    || { echo "REFUSED: the registered request limits '$G_LIMITS' are not 1024, 16384, 65536 and $G_TOP" >&2; exit 2; }
+  RUN_ENV=(BENCH_PROMPTS=longctx BENCH_CTX="$G_CTX" BENCH_KV=f16 BENCH_RESUME=on
+           BENCH_REQUEST_LIMITS="$G_LIMITS" BENCH_PROMPT_MANIFEST_SHA="$GMAN_SHA")
+fi
 # the load pilot: the drafter, MTP depths 7 and 8, the n-gram types, four and
 # eight in flight with thinking on; depth 4 free and capped with thinking off
 LOAD_ON=spec-ext-n4,spec-mtpe-n7,spec-mtpe-n8,ngram-cache,ngram-mod-n24,ngram-map-k4v-m8,baseline-c4,spec-mtpe-n2-c4,baseline-c8,spec-mtpe-n2-c8,spec-mtpe-n1-c8
@@ -75,9 +129,9 @@ LOAD_E1=spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,spec-mtpe-n4-p30,spec-mtpe-n8
 LOAD_F1=baseline,spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,baseline-g0,spec-mtpe-n1-g0,spec-mtpe-n2-g0,spec-mtpe-n2-p30-g0,spec-mtpe-n2-r0,spec-mtpe-n2-p30-r0
 case $PILOT in
   0) OUT=$ROOT/results/${RUN}_$STAMP ;;
-  load|load-e1|load-f1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
+  load|load-e1|load-f1|load-g1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
         case $PILOT in load) OUT=$ROOT/results/pilot/dload_$STAMP ;; load-e1) OUT=$ROOT/results/pilot/eload_$STAMP ;;
-                       load-f1) OUT=$ROOT/results/pilot/fload_$STAMP ;; esac ;;
+                       load-f1) OUT=$ROOT/results/pilot/fload_$STAMP ;; load-g1) OUT=$ROOT/results/pilot/gload_$STAMP ;; esac ;;
 esac
 # a directory that exists holds another run's files; nothing is written into it
 [ -e "$OUT" ] && { echo "REFUSED: $OUT exists" >&2; exit 2; }
@@ -110,6 +164,10 @@ export LLAMA_SERVER_BIN=$SERVER MODEL_TARGET=$M BENCH_GPU=0 BENCH_PORT=18131 \
        BENCH_LOG_VERBOSITY=4 BENCH_SERVER_EXTRA="$EXTRA" BENCH_PIN_SLOTS=on \
        BENCH_CRASH_GATE="bash bench/gpu_state.sh --expect" PYTHONDONTWRITEBYTECODE=1
 [ ${#RUN_ENV[@]} -gt 0 ] && export "${RUN_ENV[@]}"
+# g1 and load-g1: the crash gate and the driver's pid reach the runner only once
+# the offsets are zeroed, on run_square's env -i line (ZERO_ENV, below)
+[ "$ZERO" = 1 ] && unset BENCH_CRASH_GATE
+ZERO_ENV=()
 # The runner, and every server it starts, get this environment and nothing
 # else: a list of what may pass rather than of what may not, so a variable
 # nobody thought of (GLIBC_TUNABLES, MALLOC_*, LD_AUDIT) cannot reach a run.
@@ -123,6 +181,7 @@ OBS_TIMEOUT=60
 # A refusal before the run is armed leaves nothing behind; a stop after it
 # writes its reason to the run's directory as well.
 die() {
+  trap '' PIPE
   echo "REFUSED: $*" >&2
   [ "${ARMED:-0}" = 1 ] && printf '%s\n' "$*" >> "$OUT/STOPPED.txt"
   exit 2
@@ -168,12 +227,95 @@ stop() {
   if [ -s "$PIDS/$name" ]; then
     sid=$(cat "$PIDS/$name")
     pkill -TERM -s "$sid" 2>/dev/null
+    pkill -CONT -s "$sid" 2>/dev/null   # a session the cleanup stopped
     for i in $(seq 1 1200); do pgrep -s "$sid" >/dev/null 2>&1 || break; sleep 0.1; done
     pkill -KILL -s "$sid" 2>/dev/null
   fi
   [ -n "${WAITPID[$name]:-}" ] && wait "${WAITPID[$name]}" 2>/dev/null
   unset "WAITPID[$name]"
   rm -f "$PIDS/$name"
+}
+# g1 and load-g1: both clock offsets at 0, as bench/run_replay.sh --zero-offsets
+# sets them (reviewed in PR #29; docs/xid_replay.md, "Zeroed clock offsets").
+# Copied, not sourced: tests.test_prefill_replay's kits copy run_replay.sh and a
+# fixed list of files, so a file both drivers sourced would be missing there.
+# The offsets as the boot service applies them, read and set through the
+# headless Xorg on :0 under sudo -n. OFFSETS_SET is set before the call that
+# zeroes them and cleared once they are restored; OFFSETS_FAILED says why the
+# restore, or the card's state after it, failed.
+BOOT_CORE=100
+BOOT_MEM=800
+NVS_CORE='[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels'
+NVS_MEM='[gpu:0]/GPUMemoryTransferRateOffsetAllPerformanceLevels'
+OFFSETS_SET=0
+OFFSETS_FAILED=
+ZEROED=
+# what every check of the card expects: the offsets as booted, or, once they
+# are zeroed, 0 and 0 with the maximum clocks recorded then
+STATE_EXPECT=(--expect)
+STATE_DESC="the one every phase ran in"
+# a load pilot's lines carry no clock time: it would give the pilot's duration
+offsets_record() {
+  local line="$*"
+  [ "$PILOT" = 0 ] && line="$(date -Iseconds) $line"
+  if [ "${ARMED:-0}" = 1 ]; then printf '%s\n' "$line" >> "$OUT/offsets.txt"; else printf '%s\n' "$line" >> "$PRE/offsets.txt"; fi
+}
+# "CORE MEM" as nvidia-settings reads them now; less when it cannot
+offsets_now() {
+  timeout "$OBS_TIMEOUT" sudo -n env DISPLAY=:0 nvidia-settings -t -q "$NVS_CORE" -q "$NVS_MEM" 2>/dev/null \
+    | grep -E '^-?[0-9]+$' | head -2 | tr '\n' ' ' | sed 's/ $//'
+}
+set_offsets() {
+  timeout "$OBS_TIMEOUT" sudo -n env DISPLAY=:0 nvidia-settings -c :0 -a "$NVS_CORE=$1" -a "$NVS_MEM=$2" 2>&1
+}
+MANUAL_RESTORE="sudo env DISPLAY=:0 nvidia-settings -c :0 -a '$NVS_CORE=$BOOT_CORE' -a '$NVS_MEM=$BOOT_MEM' && bash $ROOT/bench/gpu_state.sh --expect"
+# three tries of the set and its read-back, then the card's state; a failure
+# of either leaves OFFSETS_NOT_RESTORED, removes RUN_COMPLETE, and the driver
+# exits 3. The WARNING says what was seen: offsets that do not read back
+# 100 and 800, a set that kept failing although they do, or offsets that are
+# back with another part of the state wrong, named by bench/gpu_state.sh
+restore_offsets() {
+  [ "$OFFSETS_SET" = 1 ] || return 0
+  local out rc now i head next
+  for i in 1 2 3; do
+    out=$(set_offsets "$BOOT_CORE" "$BOOT_MEM"); rc=$?
+    now=$(offsets_now)
+    [ "$rc" = 0 ] && [ "$now" = "$BOOT_CORE $BOOT_MEM" ] && break
+    offsets_record "restore attempt $i: nvidia-settings -a $BOOT_CORE, $BOOT_MEM exited $rc, read back '$now': $(echo "$out" | tr '\n' ' ')"
+    [ "$i" -lt 3 ] && sleep 2
+  done
+  head=
+  next="every later run on this card is in the wrong state until this is run:"
+  if [ "$rc" = 0 ] && [ "$now" = "$BOOT_CORE $BOOT_MEM" ]; then
+    OFFSETS_SET=0
+    offsets_record "restored: nvidia-settings -a $BOOT_CORE, $BOOT_MEM exited 0 and read back '$now'"
+    if timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh --expect > "$OUT/gpu_state_after_restore.txt" 2>&1; then
+      offsets_record "bench/gpu_state.sh --expect passed after the restore"
+    else
+      OFFSETS_FAILED="bench/gpu_state.sh --expect failed after the restore: $(tr '\n' ' ' < "$OUT/gpu_state_after_restore.txt")"
+      head="the clock offsets read back +$BOOT_CORE / +$BOOT_MEM, but bench/gpu_state.sh --expect failed after the restore"
+      head="$head, $(grep -m1 '^not as expected: ' "$OUT/gpu_state_after_restore.txt" || echo "see $OUT/gpu_state_after_restore.txt")"
+      next="every later run on this card is refused until what that names is set back and this passes:"
+    fi
+  elif [ "$now" = "$BOOT_CORE $BOOT_MEM" ]; then
+    OFFSETS_FAILED="on the last of three tries nvidia-settings -a $BOOT_CORE, $BOOT_MEM exited $rc, although the offsets read back '$now'"
+    head="the clock offsets read back +$BOOT_CORE / +$BOOT_MEM, but the restore is not confirmed: $OFFSETS_FAILED"
+  elif [ "$rc" != 0 ]; then
+    OFFSETS_FAILED="nvidia-settings -a $BOOT_CORE, $BOOT_MEM failed three times (last exit $rc, read back '$now')"
+  else
+    OFFSETS_FAILED="the offsets read back '$now' after three restores, not '$BOOT_CORE $BOOT_MEM'"
+  fi
+  if [ -n "$OFFSETS_FAILED" ]; then
+    printf '%s\n%s\n  %s\n' "$OFFSETS_FAILED" "${next^}" "$MANUAL_RESTORE" > "$OUT/OFFSETS_NOT_RESTORED"
+    offsets_record "RESTORE FAILED: $OFFSETS_FAILED"
+    {
+      echo "################################################################################"
+      echo "WARNING: ${head:-the clock offsets were NOT restored to +$BOOT_CORE / +$BOOT_MEM: $OFFSETS_FAILED}"
+      echo "WARNING: $next"
+      echo "  $MANUAL_RESTORE"
+      echo "################################################################################"
+    } >&2
+  fi
 }
 T_START=$(date '+%Y-%m-%d %H:%M:%S')
 ARMED=0   # set once the preflight passes; before that the cleanup removes only the locks and its records
@@ -184,7 +326,14 @@ pilot_flatten() {
   return 0
 }
 cleanup() {
-  trap '' INT TERM
+  # PIPE too: with stderr on a pipe whose reader is gone (`2>&1 | tee`, then
+  # ^C), the first WARNING line would kill the cleanup before the locks, the
+  # samplers, the kernel log and the power limit
+  trap '' INT TERM HUP PIPE
+  # zeroed offsets: the runner stopped where it is first, so it sends nothing
+  # more; then the offsets, before anything else; then its TERM
+  [ "$ARMED" = 1 ] && [ "$OFFSETS_SET" = 1 ] && [ -s "$PIDS/runner" ] && pkill -STOP -s "$(cat "$PIDS/runner")" 2>/dev/null
+  restore_offsets
   if [ "$ARMED" = 1 ]; then
     [ -e "$PIDS/runner" ] && stop runner
     # only a server this run started: it inherited BENCH_OUT under $OUT
@@ -211,9 +360,14 @@ cleanup() {
   fi
   rm -rf "$PRE"
   for T in "${TAKEN[@]}"; do rm -f "$T"; done
+  if [ -n "$OFFSETS_FAILED" ]; then
+    rm -f "$OUT/RUN_COMPLETE"
+    exit 3
+  fi
 }
 # a run stopped by a signal says so in its directory, as every stopped run does
 on_signal() {
+  trap '' PIPE
   echo "stopped by signal $1" >&2
   [ "$ARMED" = 1 ] && printf 'stopped by signal %s\n' "$1" >> "$OUT/STOPPED.txt"
   exit "$2"
@@ -221,6 +375,10 @@ on_signal() {
 trap cleanup EXIT
 trap 'on_signal SIGINT 130' INT
 trap 'on_signal SIGTERM 143' TERM
+trap 'on_signal SIGHUP 129' HUP
+# a write to a pipe nobody reads (only tee died) stops the run as a signal; a
+# handler, not an ignore, so the children started later keep the default
+trap 'on_signal SIGPIPE 141' PIPE
 
 ver=$("$SERVER" --version 2>&1)
 case "$ver" in *"commit $PIN"*) ;; *) die "llama-server is not commit $PIN: $ver" ;; esac
@@ -259,13 +417,24 @@ quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /d
 # failed (the preflight directory is removed on a refusal); a passing suite's
 # output is kept with the run. On 2026-12-07 one failure that seven reruns did
 # not reproduce left nothing to read.
-python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner tests.test_phase_d tests.test_phase_e \
+python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner tests.test_phase_g tests.test_phase_d tests.test_phase_e \
   tests.test_phase_f > "$PRE/preflight_tests.txt" 2>&1 \
   || { cat "$PRE/preflight_tests.txt" >&2; false; } \
   || die "the runner's tests do not pass: $(grep -E '^(FAIL|ERROR):' "$PRE/preflight_tests.txt" | tr '\n' ' ')"
+# Phase G's prompts, rebuilt and compared with the manifest byte for byte,
+# before the argv check reads them
+if [ "$ZERO" = 1 ]; then
+  python3 bench/g_prompts.py check --offline > "$PRE/g_prompts_check.txt" 2>&1 \
+    || die "python3 bench/g_prompts.py check --offline fails: $(tail -5 "$PRE/g_prompts_check.txt" | tr '\n' ' ')"
+fi
 # every arm's argv as the runner would start it, from this environment, against
 # what analysis/d_report.py requires of a counted arm-run; nothing is started
-if [ "$PILOT" = load ]; then
+if [ "$ZERO" = 1 ]; then
+  # g1's: -c G_CTX -ctk f16 -ctv f16 and no -ub or -b
+  if [ "$PILOT" = load-g1 ]; then G_ARMS=$LOAD_G1; else G_ARMS=$ARMS; fi
+  python3 bench/d_argv_check.py --g1-ctx "$G_CTX" "$G_ARMS" > "$PRE/argv_check.txt" 2>&1 \
+    || die "an arm's server argv is not the one Phase G registers: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
+elif [ "$PILOT" = load ]; then
   env MODEL_DRAFT="$DRAFT" python3 bench/d_argv_check.py "$LOAD_ON" > "$PRE/argv_check.txt" 2>&1 \
     && env BENCH_THINK=off BENCH_HARDCAP_SUFFIX=-cap python3 bench/d_argv_check.py "$LOAD_OFF" >> "$PRE/argv_check.txt" 2>&1 \
     || die "an arm's server argv is not the one analysis/d_report.py requires: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
@@ -306,18 +475,41 @@ if [ "$RUN" = f1 ]; then
   python3 bench/f_control.py --require "$FPILOT" --commit "$head_sha" > "$PRE/f_control_check.txt" 2>&1 \
     || die "the positive control does not let Phase F run: $(tr '\n' ' ' < "$PRE/f_control_check.txt")"
 fi
+# and Phase G only after its own: the newest results/pilot/gload_*, or the one
+# G_PILOT names (bench/g_control.py --require), at this run's -c
+GPILOT=
+if [ "$RUN" = g1 ]; then
+  GPILOT=${G_PILOT:-$(ls -d "$ROOT"/results/pilot/gload_* 2>/dev/null | sort | tail -1)}
+  [ -n "$GPILOT" ] || die "no Phase G load pilot: run D_PILOT=load-g1 and bench/g_control.py on it first"
+  g_head=$(git rev-parse HEAD 2>/dev/null) || die "not a git checkout: the control's commit cannot be compared"
+  [ -z "$(git status --porcelain --untracked-files=no)" ] \
+    || die "tracked files are modified: the control's commit would not describe this tree"
+  python3 bench/g_control.py --require "$GPILOT" --commit "$g_head" --ctx "$G_CTX" > "$PRE/g_control_check.txt" 2>&1 \
+    || die "the positive control does not let Phase G run: $(tr '\n' ' ' < "$PRE/g_control_check.txt")"
+fi
 ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("idleCompaction"))' 2>/dev/null)
 [ "$ic" = False ] || die "the operator's Claude Code settings do not turn idle compaction off ($ic)"
 sudo -n true 2>/dev/null || die "sudo -n fails: the kernel log could not be read at the end"
 # every phase ran with the clock offsets this host applies at boot; a run in
-# another state is not comparable with them (PREREGISTRATION.md, erratum)
+# another state is not comparable with them (PREREGISTRATION.md, erratum).
+# Phase G runs with both at 0 (its "Clock state"): once zeroed, every check is
+# bench/gpu_state.sh --expect-zeroed against the maximum clocks recorded then.
 # expect_state FILE WHEN: the clock check, bounded, saying which way it failed
 expect_state() {
-  timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh --expect > "$1" 2>&1
+  timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh "${STATE_EXPECT[@]}" > "$1" 2>&1
   local rc=$?
+  [ "$rc" = 124 ] && [ "${STATE_EXPECT[0]}" != --expect ] && die "bench/gpu_state.sh ${STATE_EXPECT[*]} timed out after $OBS_TIMEOUT s ($2)"
   [ "$rc" = 124 ] && die "bench/gpu_state.sh --expect timed out after $OBS_TIMEOUT s ($2)"
-  [ "$rc" = 0 ] || die "the card's clock state is not the one every phase ran in ($2): $(tr '\n' ' ' < "$1")"
+  [ "$rc" = 0 ] || die "the card's clock state is not $STATE_DESC ($2): $(tr '\n' ' ' < "$1")"
 }
+if [ "$ZERO" = 1 ]; then
+  # the query the set and the restore will use reads the offsets the boot
+  # service applied: a run after a SIGKILL, offsets left at 0, refuses here
+  now=$(offsets_now)
+  [ "$now" = "$BOOT_CORE $BOOT_MEM" ] \
+    || die "zeroing the offsets: nvidia-settings on :0 reads the offsets as '$now', not '$BOOT_CORE $BOOT_MEM'; nothing was changed"
+  offsets_record "checked before the change: sudo -n env DISPLAY=:0 nvidia-settings -t -q read '$now'"
+fi
 expect_state "$PRE/gpu_state.txt" "before the run"
 # process names only: other users' command lines stay out of the record
 ps -eo pid,ppid,etimes,pcpu,comm > "$PRE/ps_start.txt" 2>&1
@@ -326,6 +518,31 @@ mkdir -p "$(dirname "$OUT")" && mkdir "$OUT" || die "could not create $OUT"
 mv "$PRE"/* "$OUT"/
 PIDS=$OUT/.pids; mkdir -p "$PIDS"
 ARMED=1
+
+# g1 and load-g1: both offsets to 0, before the samplers or any server
+if [ "$ZERO" = 1 ]; then
+  OFFSETS_SET=1   # before the call: an interrupt during it still restores
+  out=$(set_offsets 0 0) \
+    || die "zeroing the offsets: nvidia-settings -a 0, 0 failed: $(echo "$out" | tr '\n' ' ')"
+  now=$(offsets_now)
+  offsets_record "zeroed: sudo -n env DISPLAY=:0 nvidia-settings -c :0 -a $NVS_CORE=0 -a $NVS_MEM=0, read back '$now': $(echo "$out" | tr '\n' ' ')"
+  [ "$now" = "0 0" ] || die "zeroing the offsets: the offsets read back '$now' after they were set to 0, not '0 0'"
+  read -r zg zm < <(timeout "$OBS_TIMEOUT" nvidia-smi --query-gpu=clocks.max.graphics,clocks.max.memory \
+    --format=csv,noheader,nounits | head -1 | tr -d ',')
+  [[ ${zg:-} =~ ^[0-9]{3,5}$ && ${zm:-} =~ ^[0-9]{3,5}$ ]] \
+    || die "zeroing the offsets: nvidia-smi reported no maximum clocks with the offsets at 0 ('${zg:-}', '${zm:-}')"
+  [ "$zg" -le 2220 ] && [ "$zm" -le 10151 ] \
+    || die "zeroing the offsets: with the offsets at 0 nvidia-smi reports maximum clocks $zg, $zm, above the booted 2220, 10151"
+  ZEROED=$zg,$zm
+  offsets_record "maximum clocks nvidia-smi reports with the offsets at 0: graphics $zg MHz, memory $zm MHz"
+  STATE_EXPECT=(--expect-zeroed "$ZEROED")
+  STATE_DESC="the zeroed one recorded at the start (offsets 0, 0; maximum clocks $zg, $zm)"
+  expect_state "$OUT/gpu_state_zeroed.txt" "after the offsets were zeroed"
+  offsets_record "bench/gpu_state.sh ${STATE_EXPECT[*]} passed"
+  # only now, and on the runner's env -i line: the zeroed gate and this driver's pid
+  ZERO_ENV=(BENCH_CRASH_GATE="bash bench/gpu_state.sh ${STATE_EXPECT[*]}" BENCH_DRIVER_PID=$$)
+fi
+GATE="bash bench/gpu_state.sh ${STATE_EXPECT[*]}"
 
 # The samplers run for the registered runs only. The load pilot keeps nothing
 # a decode rate could be derived from, and a 1 s trace of utilisation and
@@ -353,7 +570,16 @@ fi
   if [ "$RUN" = d1 ] || [ "$PILOT" = load ]; then cat "$DRAFT.sha256ok"; echo "drafter bytes: $DRAFT_BYTES"; fi
   [ "$RUN" = e1 ] && echo "positive control: $(head -1 "$OUT/e_control_check.txt")"
   [ "$RUN" = f1 ] && echo "positive control: $(head -1 "$OUT/f_control_check.txt")"
+  [ "$RUN" = g1 ] && echo "positive control: $(head -1 "$OUT/g_control_check.txt")"
+  if [ "$ZERO" = 1 ]; then
+    echo "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then ${ZEROED/,/, } MHz)"
+    echo "G_CTX: $G_CTX  request limits: $G_LIMITS  prompts' manifest sha256: $GMAN_SHA"
+  else
+    echo "offsets_zeroed: no (as booted: graphics +$BOOT_CORE, memory transfer rate +$BOOT_MEM)"
+  fi
+  echo "crash gate and every check of the card in the run: $GATE"
   cat "$OUT/gpu_state.txt"
+  [ "$ZERO" = 1 ] && { echo "after zeroing:"; cat "$OUT/gpu_state_zeroed.txt"; }
   nvidia-smi --query-gpu=name,driver_version,power.limit --format=csv
   free -b; df -h /tmp | tail -1
   echo "loadavg: $(cat /proc/loadavg)"
@@ -375,7 +601,7 @@ run_square() {
   local dir=$1; shift
   echo "[$(date +%T)] $dir: $*"
   spawn runner env -i "${RUNNER_ENV[@]}" BENCH_OUT="$OUT/$dir" "$@" \
-    taskset -c "$CLIENT_CPUS" python3 bench/retest_runner.py > "$OUT/$dir.console" 2>&1 \
+    "${ZERO_ENV[@]}" taskset -c "$CLIENT_CPUS" python3 bench/retest_runner.py > "$OUT/$dir.console" 2>&1 \
     || die "the runner did not start"
   wait "${WAITPID[runner]}"; local rc=$?
   unset "WAITPID[runner]"; rm -f "$PIDS/runner"
@@ -383,7 +609,15 @@ run_square() {
   # the runner stops at the first crash after which the card's state check
   # fails: it writes CRASH_GATE_FAILED and exits 3, and either ends the run
   [ -f "$OUT/$dir/CRASH_GATE_FAILED" ] \
-    && die "$dir: bench/gpu_state.sh --expect failed after a crash: $(cat "$OUT/$dir/CRASH_GATE_FAILED")"
+    && die "$dir: bench/gpu_state.sh ${STATE_EXPECT[*]} failed after a crash: $(cat "$OUT/$dir/CRASH_GATE_FAILED")"
+  # Phase G: a hang stops the run, and so does a load pilot stopped by load
+  # failures; neither writes an end marker, so these come first
+  if [ "$rc" = 4 ] || [ -f "$OUT/$dir/HANG.json" ]; then
+    die "hang: $dir: a request unanswered within its limit while its server was alive (exit $rc): $(tr '\n' ' ' < "$OUT/$dir/HANG.json" 2>/dev/null)"
+  fi
+  if [ "$rc" = 5 ] || [ -f "$OUT/$dir/LOAD_STOPPED.json" ]; then
+    die "load failure: $dir: four attempts of a request crashed, a load failure among them (exit $rc): $(tr '\n' ' ' < "$OUT/$dir/LOAD_STOPPED.json" 2>/dev/null)"
+  fi
   [ "$rc" = 3 ] && die "$dir: the runner stopped the run (exit 3)"
   # A crashed arm-run makes the runner write RUN_FAILED.json; the analysis counts
   # what is valid and lists the rest. Neither marker means it did not finish.
@@ -409,13 +643,28 @@ retry_round() {
   done 3< "$OUT/retries_$n.txt"
 }
 
+# g_retry_round N PREFIX: Phase G's retries are by request: one runner
+# invocation per (arm, block, tags) line of analysis/g_report.py --retries N,
+# holding only that arm-run's missing requests in their registered order
+g_retry_round() {
+  local n=$1 prefix=$2 arm rep tags
+  python3 analysis/g_report.py --retries "$n" "$OUT" > "$OUT/retries_$n.txt" 2> "$OUT/retries_$n.err" \
+    || die "no retries chosen by request ($n): $(tr '\n' ' ' < "$OUT/retries_$n.err"; tr '\n' ' ' < "$OUT/retries_$n.txt")"
+  while read -r -u 3 arm rep tags; do
+    [[ ,$ARMS, == *",$arm,"* && $rep =~ ^[0-9]+$ && $tags =~ ^g_[a-z0-9_]+(,g_[a-z0-9_]+)*$ ]] \
+      || die "retries_$n.txt holds a line that is not ARM BLOCK TAGS of this run: '$arm $rep $tags'"
+    run_square "${prefix}_${arm}_rep${rep}" BENCH_ARMS="$arm" BENCH_ORDER=cyclic BENCH_REPEATS=1 \
+      BENCH_ONLY_TAGS="$tags" BENCH_BLOCK="$rep"
+  done 3< "$OUT/retries_$n.txt"
+}
+
 # every retry the lists named ran, into its own directory, and finished
 retries_ran() {
   local n prefix arm rep d
   for n in 1 2; do
     prefix=retry; [ "$n" = 2 ] && prefix=retry2
     [ -f "$OUT/retries_$n.txt" ] || die "retries_$n.txt is missing"
-    while read -r -u 4 arm rep; do
+    while read -r -u 4 arm rep _; do
       d="$OUT/${prefix}_${arm}_rep${rep}"
       [ -d "$d" ] || die "the retry of $arm rep$rep in retries_$n.txt has no directory"
       [ -f "$d/RUN_COMPLETE.json" ] || [ -f "$d/RUN_FAILED.json" ] \
@@ -424,6 +673,14 @@ retries_ran() {
   done
 }
 
+if [ "$RUN" = g1 ]; then
+  # Phase G: the square, then two retry rounds by request, in this invocation,
+  # so in the same zeroed state
+  run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS="$REPEATS" BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"
+  g_retry_round 1 retry
+  g_retry_round 2 retry2
+  retries_ran
+else
 case $PILOT in
   load)
     run_square on BENCH_ARMS="$LOAD_ON" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on \
@@ -432,6 +689,8 @@ case $PILOT in
       BENCH_THINK=off BENCH_HARDCAP_SUFFIX=-cap ;;
   load-e1)
     run_square e1 BENCH_ARMS="$LOAD_E1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
+  load-g1)
+    run_square g1 BENCH_ARMS="$LOAD_G1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on BENCH_PILOT_SET=g1 ;;
   load-f1)
     # -lv 5 and the two debug variables for this pilot alone (retest_runner.py,
     # BENCH_GRAPH_DEBUG); they replace the run's -lv 4 in the runner's environment
@@ -454,6 +713,7 @@ case $PILOT in
     retry_round 2 retry2
     retries_ran ;;
 esac
+fi
 samplers_alive "at the end"
 # the clock state again at the end; a run that ends in another state is not complete
 expect_state "$OUT/gpu_state_after.txt" "at the end"
