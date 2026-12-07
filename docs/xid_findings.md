@@ -40,28 +40,38 @@ from 120 to 420 tokens. A server that died was restarted and the run went on.
   (`ggml/src/ggml-cuda/template-instances/../mmq.cuh:1600`), the error check
   after the quantized matrix product's main kernel, on the path that splits
   the work across blocks (stream-k) and needs a fixup pass.
-- **Serializing the launches makes it rarer.** With `CUDA_LAUNCH_BLOCKING=1`
-  the MT-Bench prompts failed in 7 of 4689 prefills; without it, in the step-1
-  slices, in 13 of 180.
+- **Serializing the launches made it rarer in one run.** With
+  `CUDA_LAUNCH_BLOCKING=1` the MT-Bench prompts failed in 7 of 4689 prefills;
+  in the step-1 slices without it, in 13 of 180. That run was not alternated
+  with a control, held only the MT-Bench prompts, and ran with fewer
+  crash-and-restart pauses, so the card was hotter for most of it than in any
+  default-`-ub` slice. The `-ub 128` slices also ran hotter than the default
+  ones; the report does not break the counts down by temperature.
 - **The card hangs rather than faults.** From about 2 s after the request's
   start, utilisation stays at 99 % or more while power falls to about 150 W,
-  until the driver's context-switch timeout ends the process, 5 to 12 s after
-  the start. The graphics clock just before a request showed no clear relation
-  to failing.
+  until the driver's context-switch timeout ends the context and the server
+  aborts, 5 to 12 s after the start. The graphics clock just before a request
+  showed no clear relation to failing.
 
 ## What it does not show
 
 Whether the clock offsets are needed for the hang. A locked clock
 (`nvidia-smi -lgc`) would move the card to a lower bin but keep the +100 MHz
-offset at every bin, so it cannot answer this; only a run with the offsets
-removed can. Nothing here separates a defect in the MMQ kernel from a card
-that a defect-free kernel drives past its margin at these sizes; the size
-dependence and the effect of serializing launches are what a timing-dependent
-fault in the kernel would show, and they are not proof of it.
+graphics offset at every bin, and leaves the +800 memory offset alone, so it
+cannot answer this; only a run with the offsets removed can. Nothing here
+separates a defect in the MMQ kernel from a card that a defect-free kernel
+drives past its margin at these sizes. The size dependence fits either. The
+server runs its kernels on one stream here, so `CUDA_LAUNCH_BLOCKING` does not
+change their order or let them overlap; it adds a pause after each launch,
+which changes the load as much as any timing.
 
 ## What follows for the benchmark
 
-Every phase so far ran at the default `-ub`, so its crashes are this hang.
-A later phase can pass `-ub 128` to all arms to make it rare; that changes how
-prompts are processed (smaller batches) and has to be registered and its
-prompt-processing cost measured before a phase relies on it.
+Phases A and D to F ran at the default `-ub`, and their crashes have this
+hang's signature: an Xid 109 against the server at the start of a prefill, at
+the same prompts. Phase B's one Xid 109 was at `launch_mul_mat_q`
+(`mmq.cuh:1600`) as here; its other two failures were faults of another kind
+(Xid 13 with 31 or 43), which no replay run produced. A later phase can pass
+`-ub 128` to all arms to make the hang rare; that changes how prompts are
+processed (smaller batches) and has to be registered and its prompt-processing
+cost measured before a phase relies on it.
