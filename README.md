@@ -1,16 +1,23 @@
 # Qwen4-35B-A3B on one RTX 3090 with llama.cpp
 
 Measurements of how fast Qwen4-35B-A3B generates text on a single 24 GB
-RTX 3090 under llama.cpp, and of the settings that change it: MTP speculative
-decoding and its draft depth, other kinds of speculative decoding, the K/V
-cache type at long context, and where the model's 11.5 GB n-gram table is
-read from. Every phase was written down and committed before it ran, in
+RTX 3090 under llama.cpp, and of the settings that change it:
+
+- MTP (multi-token prediction) speculative decoding, in which a head inside
+  the model drafts up to a set number of tokens, the draft depth, for the
+  model to check in one pass;
+- other kinds of speculative decoding;
+- the K/V cache type at long context;
+- where the model's 11.5 GB per-layer n-gram table is read from. llama.cpp
+  keeps this table in host memory, not on the card.
+
+Every phase was written down and committed before it ran, in
 [PREREGISTRATION.md](PREREGISTRATION.md); this page summarises the results.
 
 **The card is overclocked.** A service on this host adds 100 MHz to the
-graphics clock and 800 MT/s to the memory transfer rate at every boot. It
-stays that way for this work. Every number here was measured in that state.
-Compare them with each other, not with a card at stock clocks
+graphics clock and 800 MT/s to the memory transfer rate at every boot, and
+every number here was measured in that state. Compare them with each other,
+not with a card at stock clocks
 ([erratum](PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)).
 
 **Status, 2026-12-08:** phases L1 to L3, A, its replication A2, B, D, E and F
@@ -18,66 +25,77 @@ have run. Phase G, MTP at long context, is being prepared.
 
 ## What it found
 
-- **MTP speculative decoding is faster at short draft depths.** On MT-Bench's
-  first turns, decoding ran 1.31 times as fast as without speculation at depth
-  1, 1.35 at depth 2, 1.25 at depth 3 and 1.14 at depth 4. A replication a day
-  later agreed within 0.001. Later phases use depth 1, which the rule fixed
-  before the run chose by a narrow margin; depth 2 was faster in each session
-  that measured both. [A](#a-mtp-speculative-decoding-by-draft-depth)
-- **Long draft depths, n-gram caches and a small separate draft model are
-  slower.** MTP at depth 8 ran at 0.84 of the rate without speculation,
-  `ngram-cache` at 0.73, and Qwen3.5-0.8B as a draft model at 0.51.
-  [D](#d-qwen36s-speculation-conditions-run-on-qwen4)
-- **Cutting MTP drafts short with `--spec-draft-p-min` does not help.** Every
+- **MTP speculative decoding was faster at draft depths 1 to 4.** On
+  MT-Bench's first turns, decoding ran 1.31 times as fast as without
+  speculation at depth 1, 1.35 at depth 2, 1.25 at depth 3 and 1.14 at depth 4.
+  A replication a day later agreed within 0.001. Later phases use depth 1: the
+  rule fixed before the run picks the smallest depth not shown more than 2 %
+  slower than the fastest, and depth 1 passed by a narrow margin. Depth 2 was
+  faster in every session that measured both.
+  [A](#a-mtp-speculative-decoding-by-draft-depth)
+- **Long MTP drafts and the other kinds of speculation were slower than none,
+  or no faster.** MTP at depths 7 and 8 ran at 0.88 and 0.84 of the rate
+  without speculation, `ngram-cache` at 0.73 and Qwen3.5-0.8B as a separate
+  draft model at 0.51. `ngram-mod` was 0.5 % slower and `ngram-map-k4v` within
+  2 % of none. [D](#d-qwen36s-speculation-conditions-run-on-qwen4)
+- **Cutting MTP drafts short with `--spec-draft-p-min` did not help.** Every
   truncated setting was slower than depth 1 without truncation, by 6 to 32 %.
-  The drafts change length from step to step. On many steps llama.cpp then
-  rebuilds its compute graph and the CUDA backend stops replaying its recorded
-  one; the extra time came to about 5 ms for each such step.
+  A truncated draft changes length from step to step. At depth 2 with P 0.3,
+  llama.cpp rebuilt its compute graph on about 30 % of steps, and the CUDA
+  backend then stopped replaying its recorded one. Phase F, which lost its
+  verdict to crashes, puts the extra time at about 5 ms for each such step.
   [E](#e-truncating-mtp-drafts-with-p_min),
   [F](#f-cuda-graphs-and-truncated-mtp-drafts)
-- **At long context, use an f16 K/V cache.** With 131,072 tokens in the cache,
-  decoding kept 0.803 of its short-context rate with an f16 cache and 0.483
-  with q8_0. [B](#b-decode-by-context-depth-and-kv-cache-type)
-- **Copy the n-gram table into memory.** Read through the file mapping, prompt
-  processing varied by up to 30 % from run to run. Copied into process memory
-  (`--load-mode none`), decoding was fastest and varied by 0.4 %.
-  [L2](#l2-where-the-n-gram-table-is-read-from)
-- **A fifth to a third of runs crashed, and `-ub 128` nearly stops it.** The
-  GPU hangs while it processes a prompt in batches of about 150 to 340 tokens;
-  the driver logs an Xid 109 and the server exits. In a replay of prompts
-  alone, 43 of 967 crashed at the default batch size and 3 of 6,129 with `-ub
-  128`. [Crashes](#the-crashes)
+- **At long context, an f16 K/V cache decoded faster than q8_0 in this
+  build.** With 131,072 tokens in the cache, decoding kept 0.80 of its
+  empty-cache rate with f16 and 0.48 with q8_0. At that length f16 peaked at
+  22,887 of the card's 24,123 MiB.
+  [B](#b-decode-by-context-depth-and-kv-cache-type)
+- **On this 31 GiB host, copying the n-gram table into memory was fastest.**
+  Read through the file mapping, prompt processing varied by up to 30 % from
+  run to run. Copied into process memory (`--load-mode none`, about 12 GiB),
+  tg128 ran at 134.13 tok/s against 118.19 with llama.cpp's default on-demand
+  reads, and varied by 0.4 %. On a host with more free memory the gap may
+  shrink; that was not measured. [L2](#l2-where-the-n-gram-table-is-read-from)
+- **In the llama-server phases, 18 to 36 % of runs crashed.** The GPU hung
+  while it processed a prompt, the driver logged an Xid 109 and the server
+  exited. In a replay of prompts alone, without speculation, 43 of 967 prompt
+  requests crashed at the default batch size and 3 of 6,129 with `-ub 128`,
+  which processes a prompt in batches of at most 128 tokens. What `-ub 128`
+  costs in prompt processing was not measured. [Crashes](#the-crashes)
 
 ## Phases
 
 | phase | question | answer here |
 |---|---|---|
-| [L1](#l1-baseline-no-speculation) | How fast is plain decoding, and what moves it? | 109.67 tok/s on average, but six identical runs differed by 8 % in decoding and 66 % in prompt processing. |
-| [L2](#l2-where-the-n-gram-table-is-read-from) | Does it matter how the n-gram table is read? | Yes. Copied into memory: 134.13 tok/s and steady. Mapped: 113 to 118 tok/s and unsteady in prompt processing. |
-| [L3](#l3-can-other-work-share-the-host) | Can other work run on spare CPU cores during a measurement? | Not shown to be harmless, so later phases run nothing else. |
-| [A](#a-mtp-speculative-decoding-by-draft-depth) | How much faster is MTP, and at which draft depth? | 1.14 to 1.35 times at depths 1 to 4; depth 1 chosen. |
-| [B](#b-decode-by-context-depth-and-kv-cache-type) | How much does decoding slow with a long context, by K/V type? | At 131,072 tokens: 0.803 of the short-context rate with f16, 0.483 with q8_0. |
+| [L1](#l1-baseline-no-speculation) | How fast is plain decoding, and what moves it? | 109.67 tok/s with the table prefetched through the mapping (not llama.cpp's default); six identical runs differed by 8 % in decoding and 66 % in prompt processing. |
+| [L2](#l2-where-the-n-gram-table-is-read-from) | Does it matter how the n-gram table is read? | Yes. Copied into memory: 134.13 tok/s and steady. Mapped: means of 113.49 and 118.19 tok/s, and prompt processing unsteady. |
+| [L3](#l3-can-other-work-share-the-host) | Can other work run on spare CPU cores during a measurement? | Not shown to be harmless, so later phases were to run nothing else. |
+| [A](#a-mtp-speculative-decoding-by-draft-depth) | How much faster is MTP, and at which draft depth? | 1.31, 1.35, 1.25 and 1.14 times at depths 1 to 4; depth 1 chosen. |
+| [B](#b-decode-by-context-depth-and-kv-cache-type) | How much does decoding slow with a long context, by K/V type? | At 131,072 tokens: 0.80 of the empty-cache rate with f16, 0.48 with q8_0. |
 | [D](#d-qwen36s-speculation-conditions-run-on-qwen4) | Does speculation lose on Qwen4 where it lost on Qwen3.6? | Yes, in every case that could be judged. |
 | [E](#e-truncating-mtp-drafts-with-p_min) | Does truncating MTP drafts beat depth 1? | No: 6 to 32 % slower. |
-| [F](#f-cuda-graphs-and-truncated-mtp-drafts) | Where does a truncated draft lose its time? | No registered verdict (crashes); described, mostly in rebuilt graphs. |
+| [F](#f-cuda-graphs-and-truncated-mtp-drafts) | Where does a truncated draft lose its time? | No registered verdict (crashes). Described: about 5 ms extra for each step that rebuilt the graph; how that time splits is partly unmeasured. |
 
 <a id="phase-l1"></a><a id="l1-results"></a>
 
 ### L1: baseline, no speculation
 
-`llama-bench`, prompt processing of 512 tokens (pp512) and generation of 128
-(tg128), across K/V cache type and context depth, two ways of reading the
-n-gram table, power limits from 420 to 220 W, and 1 to 12 CPU threads; 46
-runs, all completed ([`bench/run_l1.sh`](bench/run_l1.sh)).
+L1 ran `llama-bench` 46 times, all to completion
+([`bench/run_l1.sh`](bench/run_l1.sh)). Each run measured prompt processing
+of 512 tokens (pp512) and generation of 128 (tg128). The runs varied the K/V
+cache type and context length, two ways of reading the n-gram table, the
+power limit from 420 to 220 W, and the CPU threads from 1 to 12.
 
-At the default settings tg128 averaged 109.67 tok/s and pp512 1,618.88. Six
-runs with identical arguments disagreed: the fastest was 8.2 % above the
-slowest in tg128 and 66.0 % in pp512. The likely cause is the page cache: the
-two model files (29.84 GiB) were larger than the free memory (23.59 GiB), so
-parts of the mapped n-gram table could be evicted while it ran; L2 tested this. CPU threads changed pp512 (648
-tok/s with one, 1,914 with eight) and not tg128. At 220 W, tg128 kept 0.853 of
-its 420 W rate, from two pairs of runs (interval 0.17 to 1.54), too few to
-say more.
+With the table prefetched through the file mapping (`--lazy-mode off`, this
+phase's default but not llama.cpp's), tg128 averaged 109.67 tok/s and pp512
+1,618.88. Six runs with identical arguments disagreed: the fastest was 8.2 %
+above the slowest in tg128 and 66.0 % in pp512. The likely cause was the page
+cache: the two model files (29.84 GiB) were larger than the memory available
+(23.59 GiB), so parts of the mapped table could be evicted between runs; L2
+tested this. CPU threads changed pp512 (648 tok/s with one, 1,914 with eight)
+and not tg128. At 220 W, tg128 kept 0.853 of its 420 W rate, from two pairs
+of runs (interval 0.17 to 1.54), too few to say more.
 [Verdicts and caveats](PREREGISTRATION.md#l1-results-2026-12-05),
 [report](analysis/l1_report_l1_20261205_004021.md),
 [raw data](results/l1_20261205_004021/index.tsv).
@@ -86,8 +104,8 @@ say more.
 
 ### L2: where the n-gram table is read from
 
-Three ways of reading the table, six runs each in balanced order, with
-llama-bench on eight vCPUs.
+L2 ran `llama-bench` six times for each of three ways of reading the table,
+in balanced order, on eight vCPUs.
 
 <a href="analysis/plot_l2_placement.png">
 <picture>
@@ -101,16 +119,22 @@ llama-bench on eight vCPUs.
 | how the table is read | tg128 mean | tg128 range | pp512 mean | pp512 range |
 |---|---|---|---|---|
 | Copied into process memory (`--load-mode none`) | 134.13 | 133.82 to 134.42 | 4,774.75 | 4,678.74 to 4,820.59 |
-| Mapped, rows read on demand (`--lazy-mode on`, the default here) | 118.19 | 115.97 to 119.82 | 2,025.73 | 1,693.10 to 2,142.05 |
+| Mapped, rows read on demand (`--lazy-mode on`; llama.cpp's default does this for a table this large) | 118.19 | 115.97 to 119.82 | 2,025.73 | 1,693.10 to 2,142.05 |
 | Mapped, prefetched at load (`--lazy-mode off`) | 113.49 | 109.66 to 114.91 | 1,733.60 | 1,458.17 to 1,891.00 |
 
 </details>
 
 Copied into memory, the six tg128 runs were within 0.4 % of each other. In
 pp512 the two mapped ways varied by 26.5 % (on demand) and 29.7 % (prefetched),
-the copy by 3.0 %. The copy used about 12 GiB of resident memory. The runs
-used random tokens, and other work ran on the host during part of the phase;
-the report shows the result holds without the affected runs.
+the copy by 3.0 %. The copy used about 12 GiB of resident memory.
+
+Of L2's two predictions for L1's explanation, one held: the prefetched
+mapping had by far the most major page faults (19,199 against 536 and 860).
+The other failed: its tg128 spread, 4.8 %, was not more than twice the
+on-demand mapping's 3.3 %. The runs used random tokens. Other work ran on the
+host during part of the phase; without the three runs that span its
+timestamped part, the copy was still fastest and steadiest, but which runs the
+other work affected is not known.
 [Verdicts and caveats](PREREGISTRATION.md#l2-results-2026-12-05),
 [report](analysis/l2_report_l2_20261205_012903.md).
 
@@ -118,14 +142,14 @@ the report shows the result holds without the affected runs.
 
 ### L3: can other work share the host
 
-Ten rounds of eight conditions: idle, CPU, memory-bandwidth or test-suite load
-on three spare vCPUs, load on the benchmark's own vCPUs, and the 1 s GPU
-sampler stopped.
+L3 ran ten rounds of eight conditions: idle; CPU, memory-bandwidth or
+test-suite load on three spare vCPUs; load on the benchmark's own vCPUs; and
+the 1 s GPU sampler stopped.
 
 <a href="analysis/plot_l3_interference.png">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l3_interference_dark.png">
-  <img alt="Interval plot of change against idle for seven loads: tg128 within 1 % except on the benchmark's own vCPUs; pp512 often not within 2 %. Numbers below." src="analysis/plot_l3_interference.png">
+  <img alt="Interval plot against idle, seven loads: tg128 within 1 % except under 8 workers on the benchmark's vCPUs; pp512 within 2 % only idle or under CPU load." src="analysis/plot_l3_interference.png">
 </picture>
 </a>
 
@@ -143,12 +167,18 @@ sampler stopped.
 
 </details>
 
-tg128 stayed within 1 % of idle in every condition except load on the
-benchmark's own vCPUs (−8.9 %). pp512 was not shown to stay within 2 % under
-memory-bandwidth load, the test suite or a stopped sampler, mostly because of
-single slow repetitions whose cause was not found. So later phases run nothing
-else during a measurement and keep the sampler. Activity on the host during
-the run, including the session that launched it, is listed in the caveats.
+tg128 stayed within 1 % of idle in every condition except eight CPU workers
+on the benchmark's own vCPUs (−8.9 %). pp512 was not shown to stay within 2 %
+under memory-bandwidth load, the test suite or a stopped sampler, mostly
+because of single slow repetitions whose cause was not found. So later phases
+were to run nothing else during a measurement and keep the sampler. What else
+ran on the host during L3 is listed in the caveats.
+
+Two shell loops ran anyway: one from another project through every phase from
+L1 to D3, and one left behind by a review of this work during A2 and Phase D.
+Each woke every 5 or 10 s to run `pgrep` and `sleep`; what they changed cannot
+be told, since no phase ran without the first
+([erratum](PREREGISTRATION.md#erratum-two-shell-loops-ran-on-the-host-during-measurements-2026-12-07)).
 [Verdicts and caveats](PREREGISTRATION.md#l3-results-2026-12-05),
 [report](analysis/l3_report_l3_20261205_025955.md).
 
@@ -157,7 +187,7 @@ the run, including the session that launched it, is listed in the caveats.
 <a href="analysis/plot_l3_repetitions.png">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l3_repetitions_dark.png">
-  <img alt="Every L3 pp512 repetition in run order, by condition group: slow ones appear only under the memory, test, sampler-off and own-vCPU loads." src="analysis/plot_l3_repetitions.png">
+  <img alt="Strip plot of every L3 pp512 repetition in run order: slow ones only under memory, test, sampler-off and own-vCPU loads. Numbers below." src="analysis/plot_l3_repetitions.png">
 </picture>
 </a>
 
@@ -173,14 +203,16 @@ the run, including the session that launched it, is listed in the caveats.
 
 ### A: MTP speculative decoding by draft depth
 
-The Qwen4 GGUF carries an MTP head that drafts tokens for the model to check.
-Phase A ran llama-server on MT-Bench's first turns (40 prompts, responses up to
-512 tokens, thinking on) at draft depths 1 to 4 and without speculation.
+Phase A ran llama-server on MT-Bench's first turns (40 prompts, responses up
+to 512 tokens, thinking on) at draft depths 1 to 4 and without speculation, in
+blocks. A block runs every setting once over the 40 prompts; one setting in
+one block is a run. The rate compared is llama-server's decode rate over each
+response, not llama-bench's tg128, so it is not comparable with L2's 134.13.
 
 <a href="analysis/plot_a_depth.png">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_a_depth_dark.png">
-  <img alt="Two panels by draft depth 1 to 4: speed-up against no speculation, all above prediction; acceptance, falling from 0.80 to 0.32. Numbers below." src="analysis/plot_a_depth.png">
+  <img alt="Two panels by draft depth 1 to 4: every ratio above 1 and above its predicted range; acceptance falls from 0.80 to 0.32, below assumed. Numbers below." src="analysis/plot_a_depth.png">
 </picture>
 </a>
 
@@ -197,13 +229,14 @@ Phase A ran llama-server on MT-Bench's first turns (40 prompts, responses up to
 
 Without speculation, requests decoded at 125.3 to 129.3 tok/s (mean 127.3).
 Every depth was faster than no speculation, and faster than predicted, while
-acceptance was lower than assumed. The gain was largest on math and extraction
-prompts and smallest on humanities, roleplay and writing. Counting only the
-prompts whose responses always reached 512 tokens, it was lower: 1.273 at
-depth 1 and 1.294 at depth 2. The other prompts were admitted by a revision
-made after the pilot. Counting prompt processing, the time per generated token
-fell to 0.781 of no speculation's at depth 1 and 0.753 at depth 2. Speculation
-changed the generated text, so each rate is over its own response.
+acceptance was lower than assumed. The ratio was highest on math and
+extraction prompts and lowest on humanities, roleplay and writing. Counting
+only the prompts whose responses always reached 512 tokens, it was lower:
+1.273 at depth 1 and 1.294 at depth 2. The other prompts, which stop earlier,
+were admitted by a revision made after the pilot, whose depth-4 results had
+shown them gaining more. Counting prompt processing, the time per generated
+token fell to 0.781 of no speculation's at depth 1 and 0.753 at depth 2.
+Speculation changed the generated text, so each rate is over its own response.
 
 The rule fixed before the run takes the smallest depth not shown more than
 2 % slower than the fastest. It chose depth 1, by a narrow margin: depth 1 ran
@@ -219,19 +252,20 @@ at 1.0355 times depth 1. Later phases use depth 1.
 
 ### B: decode by context depth and K/V cache type
 
-llama-bench's tg128 and pp512 with 16,384 to 131,072 tokens already in the
-cache, the K/V cache in q8_0 or f16, six rounds in random order.
+Phase B ran llama-bench's tg128 and pp512 with 16,384 to 131,072 tokens
+already in the cache and the K/V cache in q8_0 or f16, in six rounds of random
+order.
 
 <a href="analysis/plot_b_depth.png">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_b_depth_dark.png">
-  <img alt="Share of the depth-0 rate kept as the cache fills to 131,072 tokens: decoding keeps 0.80 with f16 and 0.48 with q8_0. Numbers below." src="analysis/plot_b_depth.png">
+  <img alt="Two line panels, rate kept as the cache fills to 131,072 tokens: tg128 keeps 0.80 with f16, 0.48 with q8_0; pp512 about 0.67 with both. Numbers below." src="analysis/plot_b_depth.png">
 </picture>
 </a>
 
 <details><summary>Numbers in the figure</summary>
 
-| depth | test | q8_0 kept | 95 % interval | f16 kept | 95 % interval |
+| tokens in the cache | test | q8_0 kept | 95 % interval | f16 kept | 95 % interval |
 |---|---|---|---|---|---|
 | 16,384 | tg128 | 0.8730 | 0.8713 to 0.8747 | 0.9409 | 0.9386 to 0.9432 |
 | 32,768 | tg128 | 0.7861 | 0.7837 to 0.7885 | 0.9187 | 0.9170 to 0.9204 |
@@ -244,11 +278,14 @@ cache, the K/V cache in q8_0 or f16, six rounds in random order.
 
 </details>
 
-At 131,072 tokens f16 decoded at 108.7 tok/s and q8_0 at 64.8. f16 was not
-slower at any depth, so later phases without speculation use it once requests
-reach 16,384 tokens. Part of the gap at 65,536 and 131,072 tokens is clock:
-q8_0 ran into the power limit there, 2 and 5 % below its depth-0 clock, and
-f16 did not. The result is for this build; an open llama.cpp pull request,
+At 131,072 tokens f16 decoded at 108.7 tok/s and q8_0 at 64.8. f16 was
+shown more than 1 % faster from 16,384 tokens on, so later phases without
+speculation use it once requests reach that length; phases with speculation
+decide separately. At 131,072 tokens f16 peaked at 22,887 of the 24,123 MiB
+CUDA reports, so a setting that adds anything on the card there may not fit.
+At 65,536 and 131,072 tokens the gap includes a clock difference: q8_0 ran
+under the power limit there, 2 and 5 % below its clock with an empty cache,
+and f16 did not. The result is for this build; an open llama.cpp pull request,
 [#33682](https://github.com/ggml-org/llama.cpp/pull/33682), gives q8_0 the
 kernel f16 already uses. Three of 63 runs crashed; repeated, they ran cleanly.
 [Verdicts and caveats](PREREGISTRATION.md#phase-b-results-2026-12-05),
@@ -264,19 +301,23 @@ ran the same kinds on Qwen4, on Phase A's prompts and server, each against no
 speculation in the same blocks. The host, build, quantisation, prompts and
 measure differ from qwen3.6's, so only the direction is compared.
 
-| setting | qwen3.6 | here, decode rate against no speculation |
+| setting | qwen3.6 | here, rate against no speculation |
 |---|---|--:|
 | `ngram-cache` | slower | 0.732 |
 | `ngram-mod` | slower | 0.995 |
-| Qwen3.5-0.8B as a draft model (no small Qwen4 exists) | slower | 0.512 |
+| Qwen3.5-0.8B as a draft model | slower | 0.512 |
 | MTP depth 8 | slower once | 0.839 |
-| MTP depth 7 | not among its conditions | 0.876, inside the 0.82 to 0.91 predicted from Phase A |
-| `ngram-map-k4v` | not slower | within 2 % of none |
-| MTP depth 4, thinking off | slower, but not after matching response length | 1.14 |
-| MTP depth 2, one and four requests in flight, prompt processing included | slower at eight only | 1.30 and 1.14 |
+| MTP depth 7 | not run | 0.876 |
+| `ngram-map-k4v` | not shown slower | 0.999 |
+| MTP depth 4, thinking off | slower, but not after matching response length | 1.140 |
+| MTP depth 2, one and four requests in flight | slower at eight only | 1.304, 1.139 |
 
-At eight requests in flight both MTP settings crashed in three blocks each, so
-the rule reports them as crashing and gives no ratio.
+The rates are decode rates, except in the last row, which is the server's
+total rate while kept full, prompt processing included. No small Qwen4
+exists, so the draft model is Qwen3.5-0.8B. Depth 7's 0.876 lay inside the
+0.82 to 0.91 predicted from Phase A. At eight requests in flight, MTP at
+depths 1 and 2 crashed in three blocks each, so under the crash rule they have
+no ratio.
 [Verdicts and caveats](PREREGISTRATION.md#phase-d-results-2026-12-07),
 [D1](analysis/d_report_d1_20261206_191559.md),
 [D2](analysis/d_report_d2_20261206_230950.md),
@@ -290,12 +331,18 @@ and 0.75, against depths 1 and 2 without truncation, in ten blocks.
 
 No truncated setting was faster than depth 1. At P 0.3 they ran at 0.94, 0.78
 and 0.68 of its rate at depths 2, 4 and 8; at 0.75, at 0.77 to 0.79. At depth
-2, truncation ran at 0.91 of no truncation at 0.3 and 0.76 at 0.75. The time
-was not lost in drafting. Depth 2 at 0.75 gave the model fewer tokens to check
-per step than depth 1 (1.86 against 2), yet took 2.4 ms longer per step
-outside drafting. A model written before the run had predicted depth 2 at 0.3
-to be faster than depth 1. Phase F looked for where the time goes. [Verdicts
-and caveats](PREREGISTRATION.md#phase-e-results-2026-12-07),
+2, truncation ran at 0.91 of no truncation at 0.3 and 0.76 at 0.75. Against
+untruncated depth 2, the truncated depth-2 settings spent no longer drafting;
+their extra time was in the rest of the step. Depth 2 at 0.75 gave the model
+fewer tokens to check per step than depth 1 (1.86 against 2), yet took 2.4 ms
+longer per step outside drafting. A performance model written before the run
+had predicted depth 2 at 0.3 to be faster than depth 1. Phase F looked for
+where the time goes.
+
+E's verdict stands only because a run without speculation crashed twice.
+Without that, five settings would have counted as crashing under the crash
+rule ([the crashes](#the-crashes)).
+[Verdicts and caveats](PREREGISTRATION.md#phase-e-results-2026-12-07),
 [report](analysis/d_report_e1_20261207_065552.md).
 
 ### F: CUDA graphs and truncated MTP drafts
@@ -307,44 +354,57 @@ launches the kernels one at a time until the shape has held for a step, then
 records again. A truncated draft changes how many tokens the model checks from
 step to step. Phase F ran no speculation, depth 1, depth 2 and depth 2 at P
 0.3, each with CUDA graphs on and off, and the two depth-2 settings also with
-graph reuse off, in ten blocks. A short pilot first confirmed that the
-truncated setting dropped its recorded graph about 0.29 times per step and the
-others under 0.04 times.
+graph reuse off, in ten blocks. In a short pilot, the truncated setting
+dropped its recorded graph about 0.29 times per step and the others under
+0.04 times.
 
-The phase gives no registered verdict. 48 of 134 runs crashed, none of them
-without speculation. Under the crash rule fixed before the run, that left
-seven of the eight speculative settings counted as crashing.
+The phase gives no registered verdict. Of 134 runs, 48 crashed, all with
+speculation. The crash rule fixed before the run excuses these crashes only
+if a run without speculation in the same session also had one; none did, so
+seven of the eight speculative settings counted as crashing and neither
+registered test was judged.
 
 What was measured, over the blocks that completed: the truncated setting
 rebuilt the model's graph on 0.295 of its steps, untruncated depth 2 on 0.020.
-Its extra time came to 4.95 ms for each step on which it rebuilt the graph.
-With CUDA graphs off that fell to 1.46 ms; with graph reuse off, untruncated
-depth 2 took 1.91 ms more per step. The rest of the 4.95 ms, about 3 ms, is
-what the analysis assigns to launching the kernels one at a time and recording
-the graph again; it was not measured directly. With CUDA graphs off, no
-speculation, depth 1 and depth 2 ran at 0.81 to 0.85 of their rate. [Verdicts
-and caveats](PREREGISTRATION.md#phase-f-results-2026-12-07),
+The truncated setting's extra time came to 4.95 ms for each step on which it
+rebuilt the graph. With CUDA graphs off that fell to 1.46 ms; with graph reuse
+off, untruncated depth 2 took 1.91 ms more per step. The rest of the 4.95 ms,
+about 3 ms, is what the analysis assigns to launching the kernels one at a
+time and recording the graph again; it was not measured directly. With CUDA
+graphs off, no speculation, depth 1 and depth 2 ran at 0.81 to 0.85 of their
+rate.
+[Verdicts and caveats](PREREGISTRATION.md#phase-f-results-2026-12-07),
 [report](analysis/d_report_f1_20261207_163236.md).
 
 ## The crashes
 
-In Phases A, A2, D and E, 18 to 26 % of runs ended when the GPU hung and the
-driver logged an Xid 109 (context-switch timeout); in Phase F, 36 %. A restart
-of llama-server always recovered. Phase B also had two faults of another kind
-(Xid 13 with 31 or 43), which the replay below never produced. A separate replay, sending only prompts and
-no generation, reproduced it in minutes
-([findings](docs/xid_findings.md)):
+In Phases A, A2, D and E, 18 to 26 % of runs (one setting over the 40
+prompts in one block) ended when the GPU hung and the driver logged an Xid 109
+(context-switch timeout); in Phase F, 36 %
+([counts](analysis/crash_summary_20261207.md)). Restarting llama-server
+always recovered. A setting that crashed in two or more blocks of a session
+counts as crashing and is not judged; an Xid 109 is excused only if a run
+without speculation in the same session also had one. Phase B, with
+llama-bench, had three failures: one Xid 109 and two faults of another kind
+(Xid 13 with 31 or 43).
 
-- At the default batch size (`-ub 512`), 43 of 967 replayed prompts crashed,
-  all of them processed in batches of 150 to 340 tokens; none of the 229
-  processed in batches of 350 to 420 did.
-- With `-ub 128`, 3 of 6,129 prompts crashed.
-- With `CUDA_LAUNCH_BLOCKING=1`, every crash was reported in llama.cpp's
-  quantized matrix-multiply kernel (`launch_mul_mat_q`).
+A replay that sent only prompts, to a server without speculation and with no
+generation, reproduced the Xid 109 hang within minutes; it never produced the
+other two faults ([findings](docs/xid_findings.md)). The server processes most
+of a short prompt in one batch, at most 512 tokens by default (`-ub 512`).
 
-Whether the clock offsets are needed for it is not known yet; a run with them
-removed is planned. The registered phases above all ran at the default batch
-size.
+- At the default batch size, 43 of 967 prompt requests crashed, all with
+  batches of 150 to 340 tokens; none of the 229 with batches of 350 to 420
+  did, nor any of the 76 with 120 to 140.
+- With `-ub 128`, 3 of 6,129 crashed.
+- With `CUDA_LAUNCH_BLOCKING=1`, all seven crashes were caught at the error
+  check after llama.cpp's quantised matrix-multiply kernel
+  (`launch_mul_mat_q`). This does not separate a defect in that kernel from a
+  card driven past its margin.
+
+Whether the clock offsets are needed for the hang is not known yet; a run
+with them removed is planned. The registered phases above all ran at the
+default batch size.
 
 ## What these results do not cover
 
@@ -369,7 +429,7 @@ of memory is reported as that.
 
 ## Host, build and weights
 
-| | |
+| part | detail |
 |---|---|
 | GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); +100 MHz graphics and +800 MT/s memory offsets in every phase |
 | Host | KVM guest, 12 vCPUs of an i9-13900, 31 GiB RAM, Debian 13 |
