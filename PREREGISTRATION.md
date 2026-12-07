@@ -2631,3 +2631,500 @@ minutes, nothing here shows a connection either way. The system's apt-daily
 job ran at 17:49:50 and the temporary-files cleanup at 19:11:38
 (`results/chain_f_20261207/timers_end.txt`). The card ran with the clock
 offsets throughout, as in every phase, and all of this is one build.
+
+## Phase G: MTP speculative decoding at long context
+
+Registered 2026-12-08, after Phase F's results and the Xid 109 replay
+(`docs/xid_findings.md`), and before any Phase G data: no Phase G run, smoke
+test or pilot had taken place when this was first committed, and no Phase G
+prompt had been sent to a server. The prompts were built before this text
+(`bench/g_prompts.py`, merged from 3ebbef0); the build reads the model's
+tokenizer from the GGUF and loads no weights. The harness is written after
+this text; what it must do is listed in `bench/G_HARNESS.md`. Any later
+revision is listed at the end of this section with what had run by then.
+Every planning figure below is printed by `analysis/g_predictions.py`, whose
+output is `analysis/g_predictions_output.md`; the other numbers are cited
+where they appear.
+
+**Question.** Phase A measured MTP on MT-Bench first turns of 47 to 392 prompt
+tokens (`task.n_tokens` in its server logs): decode ran 1.3058 times as fast as without speculation at depth 1 and
+1.3536 at depth 2. Phase B measured decode without speculation with up to
+131,072 tokens in the cache. Nothing in this repository has measured the two
+together. For one request at a time with thinking on, this phase asks whether
+MTP's decode gain at depths 1 and 2 changes with the length of the prompt.
+Each of eight documents is cut to about 1K, 16K, 64K and 130K tokens, every
+cut ending in the same final passage and followed by the same question about
+it. For an arm, document and block, d(L) is the log of MTP's decode rate over
+no speculation's at length L; the registered contrast is the interaction
+e(L) = d(L) - d(1K), the change in the gain from 1K to L. The second question
+is where the step's time goes as the context grows. Later phases' setting for
+requests of 65,536 tokens or more is decided from the answer.
+
+**What earlier phases show.** In Phase A an MTP step gave 1.80 tokens at depth
+1 and 2.16 at depth 2 and cost 1.380 and 1.600 plain-token times
+(`analysis/a_more_a_20261205_144004.md`). In Phase E a plain token took 7.872
+ms; a depth-1 step 10.942 ms, 0.944 of it drafting, and a depth-2 step 12.838
+ms, 1.754 of it drafting (`analysis/e_more_e1_20261207_065552.md`). In Phase B
+f16 tg128 kept 0.8032 of its depth-0 rate at 131,072, so a plain token gains
+about 1.8 ms there; llama-bench filled that cache with random token ids
+(`tools/llama-bench/llama-bench.cpp:2152-2154`), not text. The qwen3.8
+repository measured MTP depth 2 on its dense hybrid Qwen3.8-27B from 8,192 to
+98,304 tokens of public-domain filler with an unrelated question: the speedup
+over no speculation stayed flat, +54.6 % to +53.4 %, and tokens a step went
+from 2.178 to 2.239 (`analysis/phase_l_ladder.txt` there, at 705dc22). Its
+H5a had predicted the speedup to widen, because a verification step reads the
+cache once for all its tokens.
+
+**What the build does at long context.** Read from source at a274a3948.
+
+- The MTP draft context gets the target's `n_ctx`
+  (`common/speculative.cpp:3250-3251`) and the `-ctkd`/`-ctvd` cache types
+  (`3189-3190`). For qwen4exp it holds the MTP block alone, its attention and
+  its indexer (`src/llama-model.cpp:3460-3466`): Phase A's log shows 16,384
+  cells, one layer, 32 MiB of f16 K/V and 8 MiB of indexer keys.
+- The MTP block is a sparse (QSA) layer like the target's ten attention
+  layers: the GGUF's `compress_ratios` has 41 entries, the last 4, and
+  `blk.40` carries indexer tensors. Every QSA pass scores all pooled blocks of
+  the cache with the indexer, takes the top 512 blocks for each query and
+  gathers about 2,051 cells for it (`src/models/qwen4exp.cpp:804`, `882`,
+  `886`, `898`). The selection is per query token.
+- At depth N a step makes N passes of the MTP block, one token each, over its
+  whole cache; one target pass verifying N + 1 tokens; and one more pass of the
+  MTP block over those N + 1 tokens (`common/speculative.cpp:2245`, `2307`,
+  `2098-2190`; the server calls it at `tools/server/server-context.cpp:4733`,
+  untimed). A plain token is one target pass of one token.
+- The QSA inputs `pool_cells`, `pool_idxs` and `pool_mask` live in host
+  buffers, are filled on the CPU for every pass and grow with the number of
+  pooled blocks (`src/models/qwen4exp.cpp:786-792`,
+  `src/llama-memory-hybrid-idx.cpp:750-756`), a quarter of the cached cells.
+- The sparse gather needs at least 4,102 cached cells for one query, 8,204 for
+  two (depth 1's verification) and 12,306 for three (depth 2's)
+  (`ggml/src/ggml-cuda/fattn.cu:217-223`, with `ncols2` 8 for this model's
+  grouping, inferred and not traced). The 1K level runs the dense kernels;
+  16K and above run the sparse ones at every width here.
+- Nothing is copied per step: the target rolls back with `rs_replay`
+  (`tools/server/server-context.cpp:3934-3941`). If the draft context missed
+  prompt positions, the drafter logs `Drafts may degrade`
+  (`common/speculative.cpp:2086-2095`).
+- A prompt is processed in batches that end at the user message's start, every
+  2,048 tokens, and 4 + n_ubatch and 4 tokens before the prompt's end
+  (`tools/server/server-context.cpp:4438-4511`); `llama_decode` cuts each batch
+  into consecutive pieces of at most n_ubatch (`src/llama-memory-hybrid-idx.cpp:97`).
+  With the system prompt every phase uses, the user message starts at token 24
+  in all 32 prompts (the manifest's `user_start`). The server logs each batch's
+  start (`cached n_tokens = ...`, `4329`) and makes context checkpoints, host
+  copies of the recurrent state, at 24 and at the two offsets before the end.
+
+Three ways the context cost of a plain token, x'(L), can carry over to an MTP
+step bound what to expect (`analysis/g_predictions_output.md`):
+
+| model | what grows with L | context cost of a step, in plain-token context costs |
+|---|---|---|
+| M1 shared | per layer on the device, one read shared by the queries of a pass | (11 + N)/10 |
+| M2 per query | per layer and per query on the device | (11(N+1) + N)/10 |
+| M3 per pass | per pass on the host (the QSA inputs) | N + 2 |
+
+M1 is qwen3.8's H5a: verification amortises the cache read and the gain grows.
+The source above points to M2 and M3. The run tells them apart (Analysis).
+
+**The Xid 109 hang, and `-ub 128` for every arm.** Phases A and D to F ran at
+the default `-ub` (512), and their crashes have one signature: an Xid 109
+against the server at the start of a prefill. Phase F was left without a
+verdict by them. The prefill-only replay of 2026-12-07
+(`docs/xid_findings.md`) reproduced the hang with the baseline's server
+alone: at the default `-ub`, 43 of 967 prefills failed, every one an Xid 109
+(Info 0xc003) against its server; the failures came at main chunks of 150 to
+340 tokens and none at 350 to 420 (0 of 229), and batches above 420 were not
+tested. Run with `CUDA_LAUNCH_BLOCKING=1`, every failure was reported at
+`launch_mul_mat_q` (`mmq.cuh:1600`): the quantized matrix product, MMQ. With
+`-ub 128`, 3 of 6129 prefills failed, all three at one synthetic prompt of 428
+tokens. Phase G's prompts run to 130,047 tokens; at the default `-ub` every
+one would pass hundreds of 512-token pieces through MMQ, a size the replay did
+not test. **Every arm of this phase, the baseline included, therefore runs
+with `-ub 128`.** At `-ub 128` the batches end 132 and 4 tokens before the
+prompt's end, and every piece holds at most 128 tokens: over the 32 prompts
+the pieces other than 128 hold 4 to 106 tokens, and none lies in 150 to 340
+(`analysis/g_predictions_output.md`). In the replay's `-ub 128` runs the
+logged batch starts were the computed ones in 6129 of 6129 prefills. `-ub 128`
+changes how a prompt is processed, not how a token is decoded: a decode step
+of one to three tokens is one piece at either setting. Its prefill cost at
+long context is not known: on the replay's prompts of 150 to 450 tokens a
+token's prefill took 1.346 times as long as at the default (geometric mean
+over 38 prompts, 1.217 to 1.525), and the load pilot below measures it at
+every level and arm. Phase B's long fills, at 512-token pieces, also failed
+with faults of another kind, Xid 13 with 31 or 43, in 2 of 63 attempts; no
+replay run produced those, and `-ub 128` is not known to change them.
+
+**Arms.** Three arms, `baseline`, `spec-mtpe-n1` and `spec-mtpe-n2`, with
+Phase E's flags; two 3 x 3 Williams squares, the second the first with each
+row reversed, six blocks, row order shuffled with seed 20261215; every
+ordered pair of arms is adjacent twice. Every arm's server has Phase A's argv
+with `-c 131072 -ctk f16 -ctv f16 -ub 128` in place of
+`-c 16384 -ctk q8_0 -ctv q8_0`, and `-ctkd f16 -ctvd f16` as before. One
+context serves every level, so the arms of a level differ only in
+speculation and the levels only in the prompt. f16 because Phase B found it
+1.6784 times as fast as q8_0 in tg128 at 131,072 and the sparse path is
+f16's; it is used at the 1K level too, so the K/V type does not change with
+the level. There is no second baseline: the interaction is taken within one
+baseline arm-run and one MTP arm-run in each block, so an offset shared by an
+arm-run's requests cancels, and A, D1 and E found their two baselines at
+0.9999, 0.9993 and 0.9997 of each other. A split-half placebo on the
+baseline's blocks (Analysis) is the known-negative check in its place. Driver
+`bench/run_d.sh` with `D_RUN=g1`; report `analysis/g_report.py`.
+
+**Material.** Eight documents, real text that does not repeat, pinned in
+`bench/g_sources.json` and built by `bench/g_prompts.py`; the 32 prompts
+(6.5 MB) are not committed, their manifest is:
+`bench/g_prompts_manifest.json`, sha256
+`cc152802026602ead73b0b80b6c77d88157768287d64a9e5488436e77368824d`, which
+gives every prompt file's sha256 and token counts. `python3 bench/g_prompts.py
+check` rebuilds them and compares byte for byte.
+
+- b1 to b4, four novels from Project Gutenberg, each pinned by ebook number
+  and the sha256 of the fetched file, header, footer and licence removed:
+  *The Way We Live Now* (Trollope, 5231), *Armadale* (Collins, 1895),
+  *Daniel Deronda* (Eliot, 7469), *Our Mutual Friend* (Dickens, 883).
+- c1 to c4, concatenations of llama.cpp source files at a274a3948 (MIT), each
+  file pinned by blob id and sha256 and preceded by a line naming it:
+  `code-ggml-cuda`, `code-llama-context`, `code-llama-server` and
+  `code-common-speculative` in `bench/g_sources.json`.
+
+Each document ends with a fixed final passage of 591 to 658 tokens
+(paragraphs of the novel; one function, for code) and carries one question
+about that passage, pinned with its answer in `bench/g_sources.json`. A level's text is the longest
+stretch ending with the passage that starts at a paragraph (books) or a
+non-blank line (code) and fits the level with the chat template applied; the
+passage, the question and everything after the cut are the same bytes and
+tokens at every level, and only the text before them grows. Tokens are
+counted by a port of llama.cpp's tokenizer for this model, checked against the
+server's `task.n_tokens` and batch starts on 7193 MT-Bench requests of runs
+e1 and d2 and against llama.cpp's own tokenizer, id for id, on all 64
+rendered prompts (3ebbef0's message).
+
+**Prompts.** System: "You are a helpful assistant." (Phase A's). User:
+"Below is an excerpt from a longer text. Read it, then answer the question
+that follows it.", a blank line, the excerpt, a blank line, and "Question: "
+with the document's question. Levels, as nominal prompt tokens: 1,024,
+16,384, 65,536 and 130,048, the last 1,024 under `-c`, so a 512-token decode
+ends at most at 130,559 of 131,072 cells. Realised counts with thinking on:
+902 to 1,023 at the first level, 15,964 to 16,380, 65,410 to 65,534, and
+129,957 to 130,047; a level is a category in the analysis, and its mean
+count is what the predictions use. The memory fallback below lowers the top
+level to 121,856 or 113,664 with `-c`; their prompts are built by the same
+script with that length added, which leaves the other 24 prompts unchanged,
+and the new manifest's sha256 goes into the fallback's addendum.
+
+Every arm-run sends 32 requests after Phase A's warm-up, document by document
+in the order b1 c1 b2 c2 b3 c3 b4 c4, each document's four levels in the
+order of a row of the 4 x 4 Williams square over the levels (the runner's
+construction): rows 0, 2, 1, 3, 2, 0, 3 and 1. Within each genre every level
+holds each position once, and every ordered pair of levels is adjacent twice
+within a document. Requests are Phase A's: temperature 0, seed 42,
+`max_tokens` 512, no `logprobs`, `cache_prompt` false with
+`--no-cache-prompt -cram 0`, thinking at the template's default (effort
+"high"), one at a time.
+
+**Rules.** Phase D's "How every run works" and "Stopped runs" apply with this
+phase's arms and the changes below. Its "What counts" applies per request,
+not per arm-run: the sentence that an arm-run counts when it answered all its
+prompts does not apply here, and neither does its rerun of an arm-run whose
+acceptance collapsed. Its "Crashes" is replaced by the resume, hang and crash
+rules below. Phase E's checks of an MTP arm-run's `n_max=<depth>, n_min=1,
+p_min=0.00` and `backend_sampling=1` apply to every server an arm-run starts.
+
+- A request counts if its `timings.prompt_n` and `usage.prompt_tokens` equal
+  the manifest's count with thinking on (a reused prefix would show as
+  fewer); its server's log shows `n_ubatch = 128` and `n_ctx_seq` equal to
+  `-c` for the target and, in an MTP arm, the draft context, and `K (f16)`
+  for the target's K/V and indexer; no `Drafts may degrade` line falls
+  inside it; and it generated at least 32 tokens and ended by length or stop
+  (Phase A as revised). An MTP request whose acceptance is below 0.01 counts
+  and is reported, as in D3: a collapse with long prompts (#27572) is one of
+  the things measured.
+- A (document, level) cell is left out of every comparison if any counted
+  request in it failed the 32-token or ending rule. A comparison at a level
+  needs, for each document kept, four blocks in which every request it uses
+  counted; a level with more than two of eight documents left out or short of
+  blocks is not judged for that comparison.
+- **Resume.** A crash ends the request it hit, not the arm-run. A crash is a
+  server that dies, fails a request (HTTP error, unreadable response) or its
+  warm-up, or is not ready within 300 s. The runner stops the server, runs
+  `bench/gpu_state.sh --expect` (a failure stops the run, as now), starts a new
+  server with the same argv, warms it up, and sends the crashed request again.
+  A request gets at most two attempts in a runner invocation; after its second
+  crash it is left for the retry rounds and the invocation continues with the
+  next request on a new server. An invocation ends after its fifth crash, its
+  unsent requests left for the retry rounds. Each row records its server
+  instance (1 for the invocation's first server), the attempt, and the seconds
+  since that server was ready. Two retry rounds follow the square, each one
+  runner invocation per (arm, block) holding only that arm-run's missing
+  requests in their registered order, under the same rule; a cell missing
+  after the second is missing.
+- **Hang.** A request unanswered within its limit while its server is alive is
+  a hang: 120 s at 1,024 and 16,384, 180 s at 65,536, 300 s at the top level,
+  5.1 to 22.6 times the slowest expected request at the replay's prefill
+  factor. If the load pilot's longest prompt time at a level exceeds a third
+  of its limit, that level's limit becomes three times that prompt time plus
+  1.5 times a baseline decode of 512 tokens there, rounded up to a minute
+  (`analysis/g_predictions.py --pp`), written in the pilot's addendum before
+  the run. An Xid 109 ends the server's context and the server aborts 5 to 12
+  s after the request starts (`docs/xid_findings.md`), so it is a crash, not
+  a hang. On a hang the runner kills the server, runs the clock check, writes
+  `HANG.json` and exits; the driver stops the run, which gets no verdicts. It
+  is run once more from the start, with the same seed, once the kernel log and
+  the card's state have been read; if that run hangs too, the phase reports
+  what both hold and decides nothing.
+- **What a crash was.** Every crashed attempt gets one class, from the kernel
+  log's Xid lines while its server ran (those naming its pid, and any naming
+  no pid) and from its server's log:
+  - **P, the documented hang**: an Xid 109 and no other Xid against the
+    server, and no `n_gen =` line for the request (printed once 100 tokens
+    are out, `tools/server/server-context.cpp:750-768`). That is the
+    replay's signature: a hang in prefill, which the baseline's server shows
+    alone. A hang within a request's first 100 generated tokens also reads
+    as P, since the log at `-lv 4` has no earlier mark of decoding.
+  - **D, a hang in decode**: an Xid 109 and no other Xid, with an `n_gen =`
+    line for the request. No phase so far has had one.
+  - **O, anything else**: any other Xid, alone or beside an Xid 109; a CUDA
+    error, abort or signal without an Xid; an HTTP error from a live server;
+    a server not ready within 300 s with no Xid 109.
+
+  Every crash is recorded with its arm, block, document, level, attempt,
+  server instance, class, error, the kernel's Xid lines against its server,
+  the seconds from the request's start, and where its server log puts it
+  (in prefill if the request's last logged batch start is before n - 4, in
+  decode if an `n_gen =` line exists, undetermined otherwise; an abort can
+  lose the last lines, which moves a crash towards prefill).
+- **Crash rule.** P crashes count against no arm, in any number: they are the
+  host's documented hang, resumed like every crash, and they cost time and,
+  through missing cells, judged levels, never an arm's verdict. D and O
+  crashes are an arm's own. An MTP arm is failing if, over the run (the
+  square and both retry rounds, all levels), its D and O crashes against the
+  baseline's give a one-sided exact binomial p below 0.05: the arm's share of
+  the two arms' D and O crashes, tested against its share of the attempts the
+  two arms sent. A failing arm's comparisons are not judged at any level and
+  its predictions are not scored. With equal attempts this makes an arm
+  failing at 5 own crashes against none, 7 against 1, 9 against 2; with no
+  baseline crash it can still fire, and it fires by chance in at most 0.05 of
+  runs when both arms crash at the same rate (0.028 at Phase B's rate of
+  faults without an Xid 109, 6.52 an arm over the run). An own-cause rate of
+  0.03 a request above the host's is caught with probability 0.682 when the
+  host adds none and 0.301 at Phase B's rate (`analysis/g_predictions_output.md`).
+  The baseline cannot fail this rule; its D and O crashes are its
+  comparison. Why not Phase D's rule: in Phase F an Xid 109 counted against an
+  arm unless a baseline of the run had one, and with 48 crashes in the
+  speculative arms' 114 attempts and none in the baselines' 20, seven of eight
+  arms were crashing and the phase had no verdict, from the hang the replay
+  then reproduced with the baseline's server alone. Here no exemption waits on
+  a baseline crash, and a speculative arm that crashes for a reason of its own
+  (a fault other than the hang, or a hang in decode) is still compared with
+  the baseline. Described beside the verdicts, not judged: each MTP arm's P
+  crashes per attempt against the baseline's, by level and pooled, with the
+  same exact test; MTP also runs its head over the prompt and processes it
+  1.09 to 1.10 times as long in Phase A, so its prefill is not the baseline's
+  exposure.
+
+No verdict is computed from a run without `RUN_COMPLETE`, a pilot, a manifest
+(of the square, a retry or the prompts) that differs from the registered one,
+a prompt file whose sha256 differs from the manifest, a crashed request whose
+kernel log could not be read, or a run in which the placebo below fails.
+
+**Load pilot and positive control.** Before the run, `D_PILOT=load-g1` starts
+each arm once with the run's argv, warms it up and sends, in this order: b1 at
+1,024, 16,384, 65,536 and 130,048, c1 and b2 at 130,048, then b1 at 16,384
+again. It keeps, per request, `prompt_n`, `usage.prompt_tokens`,
+`timings.prompt_ms`, the finish reason, generated and reasoning lengths,
+draft and acceptance counts, the batch starts and checkpoints the log shows,
+and whether the request was answered within its limit; per server, the
+buffer lines of both contexts, `n_ubatch`, `n_ctx_seq`, the K/V types and the
+peak memory from the runner's own sampler. Prompt processing is the one time
+it keeps: it is what `-ub 128` changes, and the cost and the limits are
+updated from it. It keeps nothing from which a decode rate could be derived:
+`predicted_ms`, the request's wall time and the log's timing lines are
+removed and file times flattened, as in Phase D, and the samplers do not run.
+A crash is resumed as in the run. `bench/g_control.py` then checks:
+
+- every server loads and every request is answered within two attempts and
+  within its limit;
+- `prompt_n` and `usage.prompt_tokens` equal the manifest in every request,
+  the second 16,384-token request included (no reuse);
+- both contexts show `n_ubatch = 128` and `n_ctx_seq` equal to `-c`, and the
+  target `K (f16)`;
+- no `Drafts may degrade` line;
+- each request's logged batch starts are 0, 24, every 2,048 after 24 up to
+  n - 132, n - 132 and n - 4: the pieces `-ub 128` rests on;
+- every arm's peak is at least 512 MiB under the 24,123 MiB CUDA reports.
+
+The second and fifth checks are detectors that a pilot cannot show firing; the
+harness tests run each on a log fixture that should fire (a reused prefix, a
+batch start off the computed ones) and one that should not. The memory
+margin is 512 MiB because the runner's note on `-c`
+(`bench/retest_runner.py:290-296`) records 120 MiB allocations failing at a
+peak of 23,946 MiB, 177 MiB under this card's CUDA total, and the runner's
+sampler, every 0.5 s, misses transients. The estimate for depth 2 at
+`-c 131072`, from peaks measured at the default `-ub`, leaves 524 to 534 MiB;
+at `-ub 128` the compute buffers are expected to be smaller, which was not
+measured, so the margin may fail. If it does, every arm moves to
+`-c 122880` with a top level of 121,856 (744 to 754 MiB estimated), then to
+`-c 114688` with 113,664 (964 to 974), each by a dated addendum and a new
+pilot. If both fail, Phase G does not run under this text. If the batch
+starts differ from the reading above, the counts are reported and the run
+waits for a revision. Any other failure is a harness fault: it is repaired
+and the pilot run again. The pilot also counts how many responses reach 512
+tokens, as Phase A's did. Its prompt times are written to `pp.json`, and
+`analysis/g_predictions.py --pp` turns them into the run's cost and the
+limits, both written in the dated addendum that records the pilot, before the
+run.
+
+**Analysis.** Rate: `predicted_n / predicted_ms` per request, prompt processing
+excluded, as in Phase A. For arm a, document p, block b and level L,
+d(a, p, b, L) is the log rate less the baseline's for p, b and L, and
+e(a, p, b, L) = d(a, p, b, L) - d(a, p, b, 1024). Each quantity is averaged
+over the blocks in which it is defined, then over documents, with Phase A's
+document and block terms and Welch-Satterthwaite degrees of freedom; results
+are shown as ratios. Three families, Bonferroni within each:
+
+- **The question:** e for depths 1 and 2 at 65,536 and at the top level,
+  98.75 % intervals. The gain shrinks when the interval lies below 1, grows
+  when above, and is not shown to change otherwise.
+- **The decision:** d for depths 1 and 2 at 65,536 and at the top level,
+  98.75 %; and depth 1 against depth 2 at both levels, one-sided 97.5 % upper
+  bounds against 0.98 (shown more than 2 % slower when below), Phase A's rule.
+- **The step:** for depths 1 and 2, the log of the step cost at the top level
+  less at 1,024, one-sided 97.5 % lower bounds; the step cost rises when its
+  bound is above 0. A request's step cost S_N is its step time,
+  `predicted_ms` over steps (n - 1 - accepted, accepted from the server's
+  statistics line differenced per request, as `analysis/e_more.py` reads
+  it), over the plain-token time of the baseline's request for the same
+  document, block and level, `predicted_ms / (predicted_n - 1)`. It needs no
+  acceptance, so it isolates cost.
+
+**Placebo and the run's positive control.** The baseline's six blocks, in run
+order, form three pairs; for each document, level and pair, the log rate of the
+first block less the second's is a placebo d, and the placebo e follows as
+above. Its ratios and interactions at 65,536 and the top level, at 98.75 %,
+must all contain 1: two blocks of the same server differ by nothing the design
+controls. If any excludes 1, the estimator's error terms do not hold for this
+run and no verdicts are computed. Depths 1 and 2 at 1,024 against no
+speculation (98.75 %, prediction 2) are the known positive: Phase A's gain on
+short prompts. If neither is shown faster, the run says so and no decision is
+taken. The estimator is tested before the run on synthetic data with a planted
+interaction and with none, and the placebo on synthetic data with a drift
+between blocks and without.
+
+**Sensitivity analyses,** each reported beside the three families; no decision
+rests on them, and the report says which verdict any of them reverses:
+
+- without the (document, level) cells in which any response, in any arm and
+  block, holds some 200-character span three or more times (a repetition
+  loop, which a drafter predicts well);
+- without every term that uses a request answered by a server started after a
+  crash (a later instance of its arm-run, or a retry round): a restarted card
+  starts cooler, and the survey of Phases A to E found crashes more frequent
+  at a higher boost clock;
+- over only the cells in which every request reached 512 tokens.
+
+**Described, not judged:** everything at 16,384; the 1,024 ratios; depth 2
+against depth 1 by level and its change from 1,024; the trend from 16,384 to
+the top level, within the sparse kernels; acceptance by position and tokens a
+step by level; prompt processing time at `-ub 128` by arm and level, with MTP
+against without, and request wall time per generated token; the baseline's
+retention by level against Phase B's random-token figures; SM clock, power
+and the power-cap bit inside each decode window and the 10 s before each
+request (`analysis/a_more.py`'s method), since a top-level fill runs for tens
+of seconds right before its decode; text identity, length ratios and
+200-character repeats against the baseline; whether each response names the
+answer written in `bench/g_sources.json`; the tokens before and after
+`</think>` in each response; a copy measure, the share of generated tokens
+that lie in a run of eight or more tokens found verbatim in the prompt, by arm
+and level and against acceptance; every result per genre; crashes by arm,
+level and class; rate against requests since a restart; every Xid line. Token
+counts come from `bench/g_prompts.py`'s tokenizer, which loads no weights and
+needs no GPU, since responses carry no token ids without `logprobs`.
+
+The time split, read against the three models. With drafting per step from
+the server's timer differenced per request and the rest of the step as step
+less drafting, rho_draft(L) is the growth of drafting per step from 1,024 to L
+over the growth of a plain token's time, and rho_rest the same for the rest
+(`analysis/g_more.py`):
+
+| model | rho_draft, depth 1 / 2 | rho_rest, depth 1 / 2 | sum, depth 1 / 2 |
+|---|---|---|---|
+| M1 shared | 0.1 / 0.2 | 1.1 / 1.1 | 1.2 / 1.3 |
+| M2 per query | 0.1 / 0.2 | 2.2 / 3.3 | 2.3 / 3.5 |
+| M3 per pass | 1.0 / 2.0 | 2.0 / 2.0 | 3.0 / 4.0 |
+
+rho_draft separates host work from device work and rho_rest shared from per
+query; mixtures fall between. The drafting timer can also hold the end of the
+head's re-run, which the server submits without waiting (Phase F), so part of
+rho_rest can appear in rho_draft; their sum is free of that. Described with the
+nearest row, not scored.
+
+**Decision.** For later phases with one request at a time whose requests reach
+65,536 tokens or more:
+
+- if depth 1's ratio to no speculation has a 98.75 % lower bound above 1.01 at
+  both 65,536 and the top level, MTP at depth 1 stays for them, unless depth 1
+  is shown more than 2 % slower than depth 2 at both levels and depth 2's lower
+  bounds are above 1.01 at both, when depth 2 is used for them;
+- otherwise, if depth 2's lower bounds are above 1.01 at both levels, depth 2;
+- otherwise no speculation for them, and the README says MTP was not shown
+  faster on prompts of that length on this host.
+
+Requests below 65,536 tokens keep Phase A's depth 1. A level not judged, or an
+arm failing, gives no decision there; if none can be taken, depth 1 stays,
+labelled untested above 65,536 tokens. The README states, beside the
+decision, the P crashes per attempt of the chosen setting and of no
+speculation at 65,536 and above.
+
+**Predictions.** From `analysis/g_predictions.py` (output
+`analysis/g_predictions_output.md`): Phase A's tokens a step (1.80, 2.16) and
+step costs (1.380, 1.600), held fixed; Phase B's f16 tg128 retention at the
+middle of each level's decode, at the level's mean realised count, giving
+x' = 0.0631, 0.1451 and 0.2437 at 16,384, 65,536 and 130,048; and the three
+cost models. A derivation, not evidence: acceptance is assumed not to change
+with length, and Phase B's retention was measured on random token ids. The
+source points to M2 and M3; M1 is the alternative the run must be able to
+show.
+
+1. Without speculation, decode at the top level runs at 0.75 to 0.85 of its
+   rate at 1,024 (point estimate; the script gives 0.804).
+2. At 1,024, depths 1 and 2 are faster than no speculation (98.75 % lower
+   bound above 1).
+3. The gain shrinks: at the top level the interactions of depths 1 and 2 are
+   shown below 1. M2 and M3 put them at 0.884 and 0.813 for depth 1 and 0.811
+   and 0.773 for depth 2; M1 at 1.026 and 1.038. At 65,536 the point estimates
+   are below 1 (M2 and M3: 0.922 and 0.870, 0.869 and 0.840).
+4. The step cost rises: S_1 and S_2 at the top level over their values at
+   1,024 are shown above 1. M2 and M3 put them at 1.131 to 1.230 and 1.233 to
+   1.294; M1 at 0.974 and 0.963.
+5. Depth 2's margin over depth 1 at the top level is below its margin at
+   1,024 (point estimate of the ratio of the two). M2 and M3 give 0.917 and
+   0.951, M1 1.012.
+
+Prediction 4 is derived without acceptance; a rise in acceptance with length
+could hide what prediction 3 expects. Under M3 the decision is close: depth
+1's ratio at 130,048 is 1.059, against a 98.75 % half-width near 6.3 % for
+eight documents from the document term alone (from Phase A's interval), so
+its lower bound would sit near 1. With the fallback's top level of 121,856 or
+113,664 the interactions move by at most 0.016.
+
+**Not in this phase.** Requests in flight; thinking off; q8_0 target K/V with
+MTP; `p_min` truncation; depths above 2; prompt reuse between requests; CUDA
+graphs off; a 32K level; a second baseline; any `-ub` other than 128, and the
+default `-ub` at long context; whether the clock offsets are needed for the
+hang (`docs/xid_findings.md`); contexts above 131,072.
+
+**Cost.** A planning figure, updated before the run. At Phase B's pp512
+rates, arm-runs of 11.2 to 11.5 min and six blocks 3.41 h; at the replay's
+`-ub 128` prefill factor of 1.346, 13.7 to 14.2 min and 4.22 h; at twice that
+factor, 7.37 h; all before crashes. Crashes, resumed, add about 0.75 h at
+Phase B's rate of long-fill failures (about 28 crashes) and 1.79 h at the
+replay's `-ub 128` rate per 128-token piece (about 67), a rate from three
+failures at one prompt that puts 0.274 of top-level first attempts at a
+crash; neither is a measurement of this design. The load pilot takes about 13
+min at the replay's factor, each fallback pilot as much again. The run's cost
+is then recomputed from the pilot's prompt times by
+`analysis/g_predictions.py --pp` and stated in the pilot's addendum; that
+figure, not these, is the run's cost line. The prompt build and the token
+counts after the run load no weights.
