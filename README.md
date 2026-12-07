@@ -313,27 +313,29 @@ caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main
 ### E: truncating MTP drafts with p_min
 
 `--spec-draft-p-min P` ends an MTP draft at the first position whose top
-candidate's probability falls below P. Phase E ran depths 2, 4 and 8 with P
-at 0.3 and at 0.75 against depth 1 and depth 2 without truncation, one
-request at a time with thinking on, in ten blocks; 22 of 119 arm-runs ended
-with the same GPU timeout (Xid 109) as in earlier phases, and three arms rest
-on nine blocks. No truncated arm was faster than depth 1: at 0.3 they ran at
-0.94, 0.78 and 0.68 of its decode rate at depths 2, 4 and 8, at 0.75 at 0.77
-to 0.79. At depth 2, truncation ran at 0.91 of no truncation at 0.3 and 0.76
-at 0.75. At 0.75, 38 to 40 % of draft calls returned no draft and drafts
-rarely went past the fourth position: depth 8 drafted 0.920 tokens a step and
-depth 4 0.911, and the two decoded within 2 % of each other. A model built
-before the run from Phase A's step cost had predicted depth 2 at 0.3 to be
-faster than depth 1; it was not. Described after the run: in both truncated
-depth-2 arms a step took longer than in untruncated depth 2, not in drafting,
-which took no longer, but in the rest of the step, the target's verification
-and the draft head's untimed re-run over the same tokens, though the target
-was given fewer tokens. Depth 2 at 0.75 gave the target fewer tokens a step
-than depth 1 (1.86 against 2) and its step outside drafting was still 2.4 ms
-longer. How many tokens a truncated arm gives the target changes from step to
-step; whether that is what costs the time was not tested.
-[Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-e-results-2026-12-07),
-[the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_e1_20261207_065552.md).
+candidate's probability falls below P. Phase E ran depths 2, 4 and 8 with P at
+0.3 and at 0.75 against depth 1 and depth 2 without truncation, one request at
+a time with thinking on, in ten blocks; 22 of 119 arm-runs ended with the same
+GPU timeout (Xid 109) as in earlier phases, and three arms rest on nine
+blocks. No truncated arm was faster than depth 1: at 0.3 they ran at 0.94,
+0.78 and 0.68 of its decode rate at depths 2, 4 and 8, at 0.75 at 0.77 to
+0.79. At depth 2, truncation ran at 0.91 of no truncation at 0.3 and 0.76 at
+0.75. At 0.75, 38 to 40 % of draft calls returned no draft and drafts rarely
+went past the fourth position: depth 8 drafted 0.920 tokens a step and depth 4
+0.911, and the two decoded within 2 % of each other. A model built before the
+run from Phase A's step cost had predicted depth 2 at 0.3 to be faster than
+depth 1; it was not. Described after the run: in both truncated depth-2 arms a
+step took longer than in untruncated depth 2, not in drafting, which took no
+longer, but in the rest of the step, which holds the target's verification,
+the draft head's untimed re-run over the tokens the target was given, and
+everything else the server does per step, though the target was given fewer
+tokens. Depth 2 at 0.75 gave the target fewer tokens a step than depth 1 (1.86
+against 2) and its step outside drafting was still 2.4 ms longer. How many
+tokens a truncated arm gives the target changes from step to step; whether
+that is what costs the time was not tested. [Verdicts and
+caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-e-results-2026-12-07),
+[the
+report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_e1_20261207_065552.md).
 
 ## How the measurements are made
 

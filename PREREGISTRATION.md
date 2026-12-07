@@ -2123,21 +2123,24 @@ the load pilot `results/pilot/eload_20261207_063650` on the same commit.
 Report: `analysis/d_report_e1_20261207_065552.md`. The run wrote
 `RUN_COMPLETE` and gives verdicts.
 
-The chain that ran them started twice (`results/chain_e_20261207/`). The
-first start ran the load pilot, 06:36 to 06:42, and the positive control
-passed: every truncated arm had more draft calls than generated drafts and
-drafts shorter than its depth, and both untruncated arms had calls equal to
-drafts (`e_control.json` in the pilot's directory). Its e1 was then refused at
+The chain that ran them started twice (`results/chain_e_20261207/`). The first
+start ran the load pilot, 06:36 to 06:42, and the positive control passed:
+every truncated arm had more draft calls than generated drafts and drafts
+shorter than its depth, and both untruncated arms had calls equal to drafts
+(`e_control.json` in the pilot's directory). Its e1 was then refused at
 `run_d.sh`'s preflight, "the runner's tests do not pass", before anything was
-written. The preflight discards the suite's output, so which test failed is
-not known. Afterwards the suite passed every time it was run: once alone, once
-with the chain's environment variables, once inside a copy of the driver
-stopped after its tests, and four times at once, the last ending at 06:53, 40
-s before the second start. The second start reused the first start's pilot,
-which the registration does not rule out and which the driver accepts only
-for a pilot on the same commit, with no modified tracked file, whose control
-passed (`bench/run_d.sh`, `bench/e_control.py --require`); it ran the suite
-once with its output kept (passed) and started e1 at 06:55.
+written. At 8af399b the preflight discarded the suite's output, so which test
+failed is not known. Afterwards the suite passed every time it was run: once
+alone, once with the chain's environment variables, once inside a copy of the
+driver stopped after its tests, and four times at once, which ended at
+06:53:02, 40 s before the second start (their output and exit codes are in
+`results/chain_e_20261207/reruns/`, the time from the files' modification
+times, which git does not keep; the first three left no file). The second
+start reused the first start's pilot, which the registration does not rule out
+and which the driver accepts only for a pilot on the same commit, with no
+modified tracked file, whose control passed (`bench/run_d.sh`,
+`bench/e_control.py --require`); it ran the suite once with its output kept
+(passed) and started e1 at 06:55.
 
 97 of 100 cells counted: `spec-mtpe-n2`, `spec-mtpe-n2-p30` and
 `spec-mtpe-n2-p75` rest on nine blocks each, the others on ten. 22 of the 119
@@ -2206,22 +2209,22 @@ Described, not registered:
   `analysis/e_more_e1_20261207_065552.md`). A step's time is split into
   drafting, the server's own timer around the draft call, and the rest, the
   step time less drafting; the rest is a residual, not a measured component,
-  and holds the target's verification and the draft head's re-run over the
-  verified tokens after every target pass (`common_speculative_process`,
-  which the server does not time). Against untruncated depth 2, both truncated
-  depth-2 arms spent no more time drafting (1.733 and 1.471 ms against 1.754
-  ms) and more on the rest (12.353 and 12.428 ms against 11.084 ms), though
-  the target was given fewer tokens a step (2.789 and 1.855 against 2.997).
-  `spec-mtpe-n2-p75` gave the target fewer tokens a step than depth 1 (2.000),
-  and its rest was still 2.4 ms longer (9.998 ms at depth 1). Against depth 1,
-  every truncated arm also spent longer drafting. The registration expected a
-  cut to save the later head passes and the verification of what it removes;
-  drafting time fell, the rest of the step did not. A truncated arm's
-  verification width changes from step to step, where an untruncated arm's
-  stays at its depth plus one except near a response's end. Whether that
-  change is what costs the time, for instance by stopping CUDA graphs from
-  being reused in the target's pass or in the head's re-run (the build has
-  `USE_GRAPHS = 1`), was not tested.
+  and holds the target's verification, the draft head's re-run over the
+  verified tokens after every target pass (`common_speculative_process`, which
+  the server does not time), and everything else the server does per step.
+  Against untruncated depth 2, both truncated depth-2 arms spent no more time
+  drafting (1.733 and 1.471 ms against 1.754 ms) and more on the rest (12.353
+  and 12.428 ms against 11.084 ms), though the target was given fewer tokens a
+  step (2.789 and 1.855 against 2.997). `spec-mtpe-n2-p75` gave the target
+  fewer tokens a step than depth 1 (2.000), and its rest was still 2.4 ms
+  longer (9.998 ms at depth 1). Against depth 1, every truncated arm also
+  spent longer drafting. The registration expected a cut to save the later
+  head passes and the verification of what it removes; drafting time fell, the
+  rest of the step did not. A truncated arm's verification width changes from
+  step to step, where an untruncated arm's stays at its depth plus one except
+  near a response's end. Whether that change is what costs the time, for
+  instance by stopping CUDA graphs from being reused in the target's pass or
+  in the head's re-run (the build has `USE_GRAPHS = 1`), was not tested.
 
 The card ran with the clock offsets throughout, as in every phase, and all of
 this is one build.
