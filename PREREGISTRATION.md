@@ -2542,3 +2542,68 @@ it.
 109, baselines among them, concentrated on a few prompts; with two baselines
 the crash rule's exemption is expected to apply. A prediction whose contrast
 involves a crashing arm is not scored.
+
+### Phase F results, 2026-12-07
+
+Run `results/f1_20261207_163236`, on main at 70706dc, 16:32 to 21:36, after
+the load pilot `results/pilot/fload_20261207_162449` on the same commit, 16:24
+to 16:31 (`results/chain_f_20261207/`). Report:
+`analysis/d_report_f1_20261207_163236.md`. The run wrote `RUN_COMPLETE`.
+
+The positive control passed (`results/chain_f_20261207/f_control.txt`). No
+pilot arm-run crashed. `spec-mtpe-n2-p30` and `spec-mtpe-n2-p30-r0` logged
+0.2887 warmup resets a step; `baseline`, `spec-mtpe-n1`, `spec-mtpe-n2` and
+`spec-mtpe-n2-r0` 0.0064 to 0.0361; the `-g0` arms no graph line at all; the
+`-r0` arms `graph reuse disabled` and `graphs reused = 0` after every request.
+Graphs of different widths do share a captured graph, as the source reading
+said.
+
+**No registered verdict.** 86 of 100 cells counted. 48 of the 134 arm-runs
+crashed, each with an Xid 109 against its server
+(`analysis/crash_summary_20261207.md`), none of them `baseline` or
+`baseline-g0` (0 of 20 attempts). With no Xid 109 against a baseline, the crash
+rule's exemption did not apply, and seven of the eight speculative arms
+crashed in two or more blocks: they are crashing, cause not separable from the
+host. Both contrasts involve crashing arms, so neither is judged, no
+prediction is scored, and the reading is not decided. Depth 1 without
+truncation stays, as registered. 23 of the 48 crashes came at
+mt105_reasoning. The share of arm-runs that crashed, 0.36, is above every
+earlier run's 0.18 to 0.26; this run's baselines crashed in none.
+
+Described, not registered (the estimates below are over the blocks in which
+the arms counted, with the crashing arms included; they are not verdicts):
+
+- **What the graphs are worth.** With the graphs off, `baseline` ran at 0.8134
+  of its rate (95 %: 0.8121 to 0.8147), `spec-mtpe-n1` at 0.8287 and
+  `spec-mtpe-n2` at 0.8460. Responses were the same text and length with the
+  graphs off in 398 of 400 baseline requests, and in 275 of 280, 199 of 200
+  and 308 of 320 for depth 1, depth 2 and depth 2 at p_min 0.3.
+- **The excess with the graphs off.** Over the line through the untruncated
+  arms in the same condition, `spec-mtpe-n2-p30`'s rest was 1.463 ms above
+  with the graphs on (Phase E: 1.497) and 0.429 ms with them off. With the
+  graphs off, `spec-mtpe-n2-p30` ran at 0.9776 of `spec-mtpe-n2`; the rate
+  interaction, graphs off against on, was 1.0753 (95 %: 1.0649 to 1.0859),
+  inside the 1.075 to 1.112 the model gave for the resets carrying the time
+  and above the 0.984 to 1.043 it gave for llama's rebuild.
+- **The contrasts' estimates.** z_G was 0.271 ms (97.5 %: 0.231 to 0.311) over
+  the two blocks in which its six arms all counted, and z_R -0.580 ms (-0.676
+  to -0.485) over seven. That pair is the reading table's first row.
+- **What a rebuilt step costs, and its split.** 4.951 ms (Phase E: 5.066):
+  llama's rebuild 1.460 ms (`spec-mtpe-n2-p30-g0`'s excess over its rebuilt
+  share), the rebuild and the comparison 1.909 ms (`spec-mtpe-n2-r0`'s rest
+  less `spec-mtpe-n2`'s), and the resets, what remains, 3.042 ms.
+  `spec-mtpe-n2-p30-r0`'s rest exceeded `spec-mtpe-n2-p30`'s by 1.405 ms,
+  where the model put 1.345.
+- **Against the predictions, had they been scored.** z_G above 0 and the
+  graphs-off excess at most 0.5 ms (0.412 over z_G's cells) would hold; z_R
+  below 0 would hold and the rebuild with the comparison at most 1.5 ms would
+  fail (1.909); `spec-mtpe-n2-g0` at no less than 0.70 of `spec-mtpe-n2` would
+  hold (0.8460). The guesses for llama's rebuild (0.25 to 1.0 ms) and the
+  comparison (0 to 0.5) were low: their sum measured 1.909.
+- **Crashes and the graphs.** The `-g0` arms crashed in 22 of 55 attempts and
+  their graphs-on arms in 13 of 50: turning the graphs off did not make the
+  crashes rarer.
+
+The system's apt-daily job ran at 17:49:50 and the temporary-files cleanup at
+19:11:38, each for under two seconds (from the journal). The card ran with the
+clock offsets throughout, as in every phase, and all of this is one build.
