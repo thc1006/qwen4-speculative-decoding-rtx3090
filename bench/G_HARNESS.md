@@ -31,8 +31,8 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    the `--kv-fp16` sentinel, which drops the flags so the argv no longer
    states f16.
 3. **`-ub` (`BENCH_UB`, default unset).** Unset passes nothing, as every run
-   so far; `128` appends `-ub 128` to every arm's argv. `bench/prefill_replay.py`
-   already builds `-ub` this way; reuse its form.
+   so far; `128` appends `-ub 128` to every arm's argv.
+   `bench/prefill_replay.py` already builds `-ub` this way; reuse its form.
 4. **Per-request limits and the hang (`BENCH_REQUEST_LIMITS`).** `chat()`
    takes the request's limit instead of the fixed 900 s (default 900 when
    unset). For g1: `1024:120,16384:120,65536:180,<top>:300`, or the values the
@@ -42,23 +42,27 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    server was ready) and exit 4. A connection error, an HTTP error or a dead
    server is a crash, not a hang.
 5. **Request-level resume (`BENCH_RESUME=on`).** `run_arm` and the
-   one-at-a-time loop of `run_prompt_set` become a loop over server
-   instances: instance k logs to `server_logs/<arm>__rep<b>__s<k>.log`; each
-   instance's pid, argv, log, identity checks, library hashes, mapped
-   objects, ready time and warm-up result go in a `servers` list. On a crash
-   (request failure, warm-up failure, not ready within 300 s): record a crash
-   entry, stop the server, run the crash gate (a failure still writes
-   `CRASH_GATE_FAILED` and exits 3), start instance k+1, warm up, send the
-   same request again; after its second crash in the invocation mark it
-   `left_for_retry` and go on with the next request on a new instance; after
-   the invocation's fifth crash stop and mark every unsent request
-      `left_for_retry`. Under `BENCH_LOAD_PILOT=on` a request gets four
-   attempts, the invocation has no crash limit, and nothing is left for
-   retry. Every row gets `server_instance`, `server_pid`, `attempt` and
-   `since_ready_s` (seconds from the server's ready time to the request's
-   send). `crashed` becomes a list; `validate_run` and
-   `analysis/d_report.py`'s readers accept the list only under
-   `BENCH_RESUME=on`.
+   one-at-a-time loop of `run_prompt_set` become a loop over server instances:
+   instance k logs to `server_logs/<arm>__rep<b>__s<k>.log`; each instance's
+   pid, argv, log, identity checks, library hashes, mapped objects, ready time
+   and warm-up result go in a `servers` list. On a crash (request failure,
+   warm-up failure, not ready within 300 s): record a crash entry, stop the
+   server, run the crash gate (a failure still writes `CRASH_GATE_FAILED` and
+   exits 3), start instance k+1, warm up, send the same request again; after
+   its second crash in the invocation mark it `left_for_retry` and go on with
+   the next request on a new instance; after the arm-run's fifth crash in the
+   invocation mark its unsent requests `left_for_retry` and go on with the
+   next arm-run (the square is one invocation, so a cap per invocation would
+   end it). Instances are numbered from 1 within each arm-run. Under
+   `BENCH_LOAD_PILOT=on` a request gets four attempts, the invocation has no
+   crash limit, and nothing is left for retry; if all four attempts of a
+   request end with its server not ready within 300 s or exiting before it is
+   ready, with no allocation-failure line in its log and no Xid 109 against
+   it, the invocation stops and records that it stopped. Every row gets
+   `server_instance`, `server_pid`, `attempt` and `since_ready_s` (seconds
+   from the server's ready time to the request's send). `crashed` becomes a
+   list; `validate_run` and `analysis/d_report.py`'s readers accept the list
+   only under `BENCH_RESUME=on`.
 6. **Crash class.** Each crash entry holds the kernel log's Xid lines while
    its server ran (those naming its pid, and any naming no pid), the server
    log's last batch start for the request, whether a `created context
@@ -110,8 +114,10 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    PREREGISTRATION.md, never from the environment.
 2. **`D_PILOT=load-g1`**: `OUT=results/pilot/gload_<stamp>`, the three arms
    with `BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on
-      BENCH_PILOT_SET=g1` and g1's environment without `BENCH_REQUEST_LIMITS`,
-   so that every pilot request gets 900 s (a test pins it), then `python3
+   BENCH_PILOT_SET=g1` and g1's environment; under `BENCH_LOAD_PILOT=on`
+   every request's timeout is 900 s whatever `BENCH_REQUEST_LIMITS` holds,
+   and `within_limit` records whether it was answered within the limit that
+   variable gives (tests pin both), then `python3
    bench/g_control.py` on it. `pilot_flatten` and the no-samplers rule apply
    unchanged.
 3. **g1 needs a passing control**, as e1 and f1 do: the newest
@@ -145,14 +151,15 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
 - `analysis/g_report.py`: the per-level estimator (Phase A's document and
   block terms, Welch-Satterthwaite), d and e, the four families, the placebo
   gate on e (d described; a document needs two of three pairs, a level six
-  documents), the positive control, the crash classes and the crash rule's exact
-  test weighted by prompt tokens sent (a crashed attempt counts its whole
-  prompt, a crash before any request none), the described P-crash comparison
-  with the same weighting, which failing verdicts rest only on crashes whose
-  kernel log could not be read, the four sensitivity analyses (the 60 s
-  window on `since_ready_s`, instances after the first only; a level an
-  analysis leaves unjudged reported as not reached), the decision,
-  prediction scoring, and `--retries N`.
+  documents), the positive control, the crash classes and the crash rule's
+  exact test weighted by prompt tokens sent (a crashed attempt counts its
+  whole prompt, a crash before the attempt's request was sent none), the
+  described P-crash comparison with the same weighting, which failing verdicts
+  rest only on crashes whose kernel log could not be read, the four
+  sensitivity analyses (the 60 s window on `since_ready_s`, every instance
+  except instance 1 of an arm-run in the square; a level an analysis leaves
+  unjudged reported as not reached), the decision, prediction scoring, and
+  `--retries N`.
 - `analysis/g_more.py`: step split by level (drafting from the statistics
   line's `dur`, differenced per instance), rho_draft and rho_rest, clocks and
   power in decode windows and in the 10 s before each request, prompt time by
@@ -170,25 +177,28 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
     unchanged byte for byte;
   - resume: no crash (one instance); crash once at k (instance 2, attempt 2,
     rows complete); crash twice at k (`left_for_retry`, continues at k+1 on
-    instance 3); five crashes (stops, the rest left for retry); a failing
-    crash gate still exits 3;
+    instance 3); five crashes in one arm-run (its rest left for retry, the
+    next arm-run starts on instance 1); a failing crash gate still exits 3;
   - hang: a server that does not answer within the limit gives `HANG.json`
     and exit 4, and the driver stops;
   - crash class: P, D and O fixtures, an Xid 109 beside an Xid 13 reading
     as O, an `n_gen =` line without the checkpoint line still reading as P,
-    and the location (prefill, after the prompt);
+    and the location (prefill, after n - 4);
   - crash rule: 5 own crashes against 0 fails an arm and 4 does not; P
-        crashes in any number fail none; unequal prompt tokens sent move the
+    crashes in any number fail none; unequal prompt tokens sent move the
     share; a crash with an unreadable kernel log reads as O in an MTP arm and
     is left out of the baseline's count;
   - pilot: a request with four P-crashed attempts does not fail it and five
     crashes do not end it; an `out of memory` line fails the margin and a
-    load failure without one does not; a pilot request past 900 s stops it;
-    the pilot's limit is 900 s whatever g1's environment holds;
+    load failure without one does not; four such load failures with no Xid
+    109 stop it; a pilot request past 900 s stops it;
+    the pilot's timeout is 900 s whatever g1's environment holds, and
+    `within_limit` follows the registered limit;
   - placebo thresholds: a document with one complete pair is left out, a
     level with five documents gets no verdicts;
-  - sensitivity: the 60 s window drops a restarted instance's early requests
-    and none of the first instance's; the retry-round analysis drops only
+    - sensitivity: the 60 s window drops a restarted instance's early requests
+    and a retry invocation's first instance's, and none of instance 1's in
+    the square; the retry-round analysis drops only
     retry rows;
   - detectors both ways: a reused prefix (`prompt_n` short) and not; a batch
     start off the computed ones and not; a `Drafts may degrade` line inside a
@@ -201,7 +211,7 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
   - pilot scrub: `prompt processing`, `n_gen` and `predicted_ms` removed,
     `prompt_ms` kept.
 - `tests/mutate.py`: a mutation for each new guard (manifest hash, argv and
-    `-ub`, limit, resume caps, crash class, crash rule and its weighting, the
+  `-ub`, limit, resume caps, crash class, crash rule and its weighting, the
   unreadable-log rule, the pilot's attempts, limit and margin rules, the
   four detectors, odd Williams, placebo gate and thresholds, the sensitivity
   windows, pilot scrub).
