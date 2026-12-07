@@ -2115,3 +2115,90 @@ third family's level is stated as shared over its two tests (it was already
 families, as the harness already read it; the opening's list of versions,
 which said two and named two, became a list of three. None of this changes
 what the harness computes.
+
+### Phase E results, 2026-12-07
+
+Run `results/e1_20261207_065552`, on main at 8af399b, 06:55 to 11:51, after
+the load pilot `results/pilot/eload_20261207_063650` on the same commit.
+Report: `analysis/d_report_e1_20261207_065552.md`. The run wrote
+`RUN_COMPLETE` and gives verdicts.
+
+The chain that ran them (`results/chain_e_20261207.log`) started twice. The
+first start ran the load pilot, 06:36 to 06:42, and the positive control
+passed: every truncated arm had more draft calls than generated drafts and
+drafts shorter than its depth, and both untruncated arms had calls equal to
+drafts (`e_control.json` in the pilot's directory). Its e1 was then refused at
+`run_d.sh`'s preflight, "the runner's tests do not pass", before anything was
+written. The preflight discards the suite's output, so which test failed is
+not known; the suite passed in six runs afterwards, alone, with the run's
+environment, inside a copy of the driver stopped after its tests, and four at
+once. The second start reused the first start's pilot, as the registration
+allows (same commit, clean tree, control passed), ran the suite once with its
+output kept (passed), and started e1 at 06:55. The four parallel suite runs
+had ended at about 06:51.
+
+97 of 100 cells counted: `spec-mtpe-n2`, `spec-mtpe-n2-p30` and
+`spec-mtpe-n2-p75` rest on nine blocks each, the others on ten. 22 of the 119
+arm-runs crashed, two of them baselines, each with an Xid 109 against its
+server (`analysis/crash_summary_20261207.md`); no arm is failing or crashing
+under the crash rule. No prompt was left out. `HOST_ACTIVITY.txt` found no
+process outside the driver's tree that the check looks for, at the start or
+the end. The other project's interactive session was open and idle
+throughout, and the system's man-db job ran once, at 10:18:41, for under a
+second.
+
+| arm | decode-rate ratio to no speculation (described, 95 %) | against `spec-mtpe-n1`, 99.17 % |
+|---|---|---|
+| `spec-mtpe-n1` | 1.3069 (1.2857 to 1.3285) | - |
+| `spec-mtpe-n2` | 1.3532 (1.3115 to 1.3963) | described: 1.0355 (95 %: 1.0175 to 1.0538) |
+| `spec-mtpe-n2-p30` | 1.2283 (1.1787 to 1.2800) | 0.9393 (0.9053 to 0.9747) |
+| `spec-mtpe-n4-p30` | 1.0148 (0.9744 to 1.0569) | 0.7765 (0.7465 to 0.8077) |
+| `spec-mtpe-n8-p30` | 0.8899 (0.8652 to 0.9154) | 0.6809 (0.6648 to 0.6975) |
+| `spec-mtpe-n2-p75` | 1.0267 (0.9887 to 1.0662) | 0.7857 (0.7598 to 0.8126) |
+| `spec-mtpe-n4-p75` | 1.0007 (0.9680 to 1.0345) | 0.7657 (0.7438 to 0.7882) |
+| `spec-mtpe-n8-p75` | 1.0024 (0.9711 to 1.0348) | 0.7670 (0.7474 to 0.7872) |
+
+No truncated arm is shown faster than `spec-mtpe-n1`; each interval lies
+below 1. Truncation at depth 2 is slower than none: `spec-mtpe-n2-p30` at
+0.9075 of `spec-mtpe-n2` (97.5 %: 0.8925 to 0.9228) and `spec-mtpe-n2-p75` at
+0.7590 (0.7458 to 0.7725). Depth 8 against depth 4 is within +/-2 % at p_min
+0.75, 1.0017 (95 %: 0.9925 to 1.0111), and not at 0.3, where depth 8 is
+slower, 0.8770 (0.8588 to 0.8956). The two baselines agreed (0.9997).
+
+**Decision.** Depth 1 without truncation stays, in every later phase.
+
+| prediction | result |
+|---|---|
+| 1. `spec-mtpe-n2-p30` shown faster than `spec-mtpe-n1` | fails: 0.9393 |
+| 2. `spec-mtpe-n2-p30` against `spec-mtpe-n2` rounds to 1.00 to 1.04 | fails: 0.9075 |
+| 3. `spec-mtpe-n2-p75` not shown faster than `spec-mtpe-n2` | holds |
+| 4. depth 8 against depth 4 rounds to 0.98 to 1.01 at 0.3 and 0.99 to 1.01 at 0.75; within +/-2 % shown at 0.75 only | fails: 0.88 at 0.3; the second part holds |
+
+The model behind the predictions was wrong where it mattered: it put every
+truncated arm at p_min 0.3 near or above depth 1, and they were 6 to 32 %
+below it.
+
+Described, not registered:
+
+- **Drafts.** At p_min 0.3, 0.036 to 0.041 of draft calls returned no draft;
+  at 0.75, 0.380 to 0.395. At 0.75 acceptance rose to 0.848 to 0.892, and the
+  first position was accepted in 0.947 of the steps that had a draft, against
+  0.798 without truncation; at 0.3 the positions were accepted much as without
+  it. Depth 8 at 0.75 drafted 0.920 tokens per step, depth 4 0.911.
+- **Where the time went** (`analysis/e_more.py`, output in
+  `analysis/e_more_e1_20261207_065552.md`). Drafting per step, the server's
+  own timer around the draft call, followed the head passes: 0.944 ms at depth
+  1 and 1.754 ms at depth 2 without truncation, 1.471 ms for
+  `spec-mtpe-n2-p75`. The rest of the step, the step time less drafting, is
+  where the truncated arms lost. Without truncation it was 9.998 ms at depth
+  1, where the target verifies two tokens a step, and 11.084 ms at depth 2,
+  three. `spec-mtpe-n2-p75` verified 1.855 tokens a step on average, fewer
+  than depth 1, and its rest was 12.428 ms; `spec-mtpe-n2-p30` verified 2.789,
+  fewer than untruncated depth 2, and its rest was 12.353 ms. A truncated
+  arm's verification width changes from step to step, where an untruncated
+  arm's stays at its depth plus one. Whether that change is what costs the
+  time, for instance by stopping the target's CUDA graphs from being reused
+  (the build has `USE_GRAPHS = 1`), was not tested here.
+
+The card ran with the clock offsets throughout, as in every phase, and all of
+this is one build.

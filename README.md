@@ -20,8 +20,8 @@ on the card. The second, 11.5 GB, is the per-layer n-gram table
 input-layer tensor, and gathers its rows on the CPU. The runs pass `-ot
 per_layer_token_embd=CPU`, which restates that.
 
-**Status, 2026-12-07:** phases L1 to L3, A, its replication A2, B and D have
-run. Their results and limits are below.
+**Status, 2026-12-07:** phases L1 to L3, A, its replication A2, B, D and E
+have run. Their results and limits are below.
 
 ## Results so far
 
@@ -33,6 +33,7 @@ run. Their results and limits are below.
 | [A](#a-mtp-speculative-decoding-by-draft-depth) | Does MTP speculative decoding speed decoding up, and at which draft depth? | On MT-Bench's first turns, decode ran 1.31 times as fast as without speculation at depth 1, 1.35 at depth 2, 1.25 at depth 3 and 1.14 at depth 4. Later phases use depth 1, the smallest not shown more than 2 % slower than the fastest, by a narrow margin; A2, run a day later with the same build, gave ratios within 0.001 of these and the same choice by as narrow a margin. |
 | [B](#b-decode-by-context-depth-and-kv-cache-type) | How much does decode slow with context in the cache, and with which K/V cache type? | At 131,072 tokens of context, decode kept 0.483 of its rate at depth 0 with a q8_0 cache and 0.803 with f16; there f16 decoded 1.68 times as fast as q8_0, a gap that includes q8_0 decoding about 5 % below its depth-0 clock under the power cap, with this build, which an open llama.cpp pull request changes for q8_0. Later phases without speculation use f16 when their requests reach 16,384 tokens. |
 | [D](#d-qwen36s-speculation-conditions-run-on-qwen4) | Does speculation lose on Qwen4 where it lost on Qwen3.6? | Where qwen3.6 found it slower and the result could be judged here, it is slower here too: `ngram-cache` at 0.73 of no speculation's decode rate, `ngram-mod` at 0.995, Qwen3.5-0.8B as an external draft model at 0.51, MTP at depth 8 at 0.84. With thinking off, MTP at depth 4 was faster (1.14). Counting prompt processing, depth 2 was 1.30 times as fast with one request in flight and 1.14 with four; at eight, crashes leave it unjudged. |
+| [E](#e-truncating-mtp-drafts-with-p_min) | Does cutting MTP drafts short with `--spec-draft-p-min` beat depth 1? | No. Depths 2, 4 and 8 with p_min 0.3 or 0.75 all decoded slower than depth 1 without truncation, by 6 to 32 %, and at depth 2 truncation was slower than none. Later phases keep depth 1 without truncation. |
 
 ## Phases
 
@@ -308,6 +309,26 @@ caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main
 [D1](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_d1_20261206_191559.md),
 [D2](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_d2_20261206_230950.md),
 [D3](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_d3_20261207_020901.md).
+
+### E: truncating MTP drafts with p_min
+
+`--spec-draft-p-min P` ends an MTP draft at the first position whose top
+candidate falls below P. Phase E ran depths 2, 4 and 8 with P at 0.3 and at
+0.75 against depth 1 and depth 2 without truncation, ten blocks, one request
+at a time with thinking on. No truncated arm was faster than depth 1: at 0.3
+they ran at 0.94, 0.78 and 0.68 of its decode rate at depths 2, 4 and 8, at
+0.75 at 0.77 to 0.79. At depth 2, truncation at 0.3 ran at 0.91 of no
+truncation. At 0.75, 38 to 40 % of draft calls returned no draft and depth no
+longer mattered: depths 4 and 8 were within 2 % of each other. A model built
+before the run from Phase A's step cost had predicted depth 2 at 0.3 to be
+faster than depth 1; it was not. Drafting time per step followed the number of
+head passes, so the extra cost sits in the rest of the step: depth 2 at 0.75
+verified fewer tokens per step than depth 1 and still took 2.4 ms more outside
+drafting. A truncated arm's verification width changes from step to step;
+whether that is what costs the time was not tested. [Verdicts and
+caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-e-results-2026-12-07),
+[the
+report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_e1_20261207_065552.md).
 
 ## How the measurements are made
 
