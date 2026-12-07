@@ -7,7 +7,8 @@
     python3 bench/g_control.py --require results/pilot/gload_<stamp> --commit <sha> --ctx N
         what bench/run_d.sh runs before D_RUN=g1: the control read again from the
         records, the same as g_control.json, passing, from a pilot at -c N that
-        ran on <sha> with no tracked file modified
+        ran with no tracked file modified on <sha> (HEAD), or on an ancestor of
+        it whose tree differs in PREREGISTRATION.md alone (the pilot's addendum)
 
 PREREGISTRATION.md, Phase G, "Load pilot and positive control". The pilot
 (bench/run_d.sh D_PILOT=load-g1) starts each of the three arms once with the
@@ -358,8 +359,9 @@ def main(argv: list[str]) -> int:
             why.append(f"{VERDICT} is not what the records give now")
         if now["verdict"] != "pass":
             why.append("the control fails: " + "; ".join(now["reasons"]))
-        if now["commit"] != sha:
-            why.append(f"the pilot ran on commit {now['commit']}, this tree is {sha}")
+        # the pilot's addendum is committed after it: its commit may be an
+        # ancestor whose tree differs in PREREGISTRATION.md alone
+        why += G.pilot_commit_problems(now["commit"], sha)
         if now["modified"] != 0:
             why.append(f"the pilot ran with {now['modified']} modified tracked files")
         if now["ctx"] != ctx:
@@ -367,7 +369,7 @@ def main(argv: list[str]) -> int:
         if why:
             print("refused: " + "; ".join(why))
             return 1
-        print(f"pass {pilot} commit {sha}")
+        print(f"pass {pilot} pilot commit {now['commit']} run commit {sha}")
         return 0
     if len(argv) != 1:
         print("usage: g_control.py PILOT_DIR | --require PILOT_DIR --commit SHA --ctx N")

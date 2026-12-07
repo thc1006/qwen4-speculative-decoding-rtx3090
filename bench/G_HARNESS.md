@@ -165,7 +165,12 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    unchanged.
 3. **g1 needs a passing control**, as e1 and f1 do: the newest
    `results/pilot/gload_*` or `G_PILOT`, `bench/g_control.py --require <dir>
-   --commit <sha> --ctx $G_CTX`, tracked files unmodified.
+   --commit <HEAD> --ctx $G_CTX`, tracked files unmodified. The pilot's
+   commit is HEAD, or an ancestor of HEAD whose tree differs from HEAD's in
+   PREREGISTRATION.md alone: the pilot's addendum (limits, cost) is committed
+   after the pilot and before the run. The pass line, which env.txt keeps as
+   `positive control: pass <dir> pilot commit <X> run commit <HEAD>`, names
+   both; analysis/g_report.py applies the same rule to it.
 4. **Preflight**: add `tests.test_phase_g` to the unit-test line;
    `bench/d_argv_check.py` must require `-c $G_CTX -ctk f16 -ctv f16` and no
    `-ub` or `-b` for g1's arms and keep every other run's argv as it is; run

@@ -1229,6 +1229,7 @@ case "$1" in
   bench/g_prompts.py) echo "g_prompts $*" >> "@STATE@/gprompts.log"
     [ -e "@STATE@/gprompts_fail" ] && { echo "book-armadale__65536.json differs"; exit 1; }; echo "check: 32 prompts as the manifest"; exit 0 ;;
   bench/g_control.py) echo "g_control $*" >> "@STATE@/gcontrol.log"
+    [ -e "@STATE@/gcontrol_real" ] && exec /usr/bin/python3 "$@"
     [ -e "@STATE@/gcontrol_fail" ] && { echo "the pilot stopped"; exit 1; }; echo "control passes"; exit 0 ;;
   bench/e_control.py|bench/f_control.py) [ "$2" = --retries ] && exit 0; echo "control passes"; exit 0 ;;
   analysis/g_report.py) echo "g_report $*" >> "@STATE@/greport.log"; cat "@STATE@/retries_$3" 2>/dev/null; exit 0 ;;
@@ -1768,6 +1769,37 @@ class TheDriverRunsG1(unittest.TestCase):
         p, out = self.drive(k)
         self.refused(k, p, out, "tracked files are modified")
 
+    def test_the_real_control_takes_a_pilot_whose_later_commit_changed_the_registration_alone(self):
+        # bench/g_control.py itself, not the stub, on a pilot that fails the control for want of records
+        k = DKit()
+        for f in [*ROOT.glob("bench/*.py"), *ROOT.glob("bench/*.json"), *ROOT.glob("analysis/*.py")]:
+            dst = k.repo / f.relative_to(ROOT)
+            if not dst.exists():
+                shutil.copy(f, dst)
+        g = ["git", "-C", str(k.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+
+        def commit(msg: str) -> str:
+            subprocess.run([*g, "add", "-A"], check=True)
+            subprocess.run([*g, "commit", "-qm", msg], check=True)
+            return subprocess.run([*g, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        pilot = commit("the pilot's commit")
+        pdir = k.repo / "results" / "pilot" / "gload_20000101_000000"
+        (pdir / "env.txt").write_text(f"pilot: load-g1  client cpus: 8-10\ngit: {pilot} 0 modified tracked files\n")
+        (k.state / "gcontrol_real").write_text("")
+        reg = k.repo / "PREREGISTRATION.md"
+        reg.write_text(reg.read_text() + "\n### Addendum to Phase G, after the load pilot\n\nThe cost.\n")
+        commit("the pilot's addendum")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "the positive control does not let Phase G run: refused: ")
+        self.assertIn("has no g_control.json", p.stderr)
+        self.assertNotIn("not an ancestor", p.stderr)
+        self.assertNotIn("PREREGISTRATION.md alone", p.stderr)
+        (k.repo / "bench" / "x.txt").write_text("x\n")
+        commit("another file")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "the positive control does not let Phase G run: refused: ")
+        self.assertIn("bench/x.txt changed, not PREREGISTRATION.md alone", p.stderr)
+
     def test_the_prompts_are_checked_before_anything(self):
         k = DKit()
         (k.state / "gprompts_fail").write_text("")
@@ -2021,6 +2053,102 @@ class PilotKit:
         with self.patched(), contextlib.redirect_stdout(buf):
             rc = GC.main(list(argv))
         return rc, buf.getvalue()
+
+
+def git_repo() -> tuple[Path, list[str]]:
+    """A repository whose commits are: the pilot's (0), the pilot's addendum to
+    PREREGISTRATION.md (1), another file changed (2), and a commit on a branch
+    from 0 (3); returns (repo, their shas)."""
+    r = scratch() / "git"
+    r.mkdir()
+    g = ["git", "-C", str(r), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run([*g, "init", "-q", "-b", "main"], check=True)
+    shas = []
+
+    def commit(f: str, text: str, msg: str) -> None:
+        (r / f).write_text(text)
+        subprocess.run([*g, "add", f], check=True)
+        subprocess.run([*g, "commit", "-qm", msg], check=True)
+        shas.append(subprocess.run([*g, "rev-parse", "HEAD"], capture_output=True, text=True,
+                                   check=True).stdout.strip())
+    commit("PREREGISTRATION.md", "registration\n", "pilot")
+    (r / "bench").mkdir()
+    (r / "bench" / "x.py").write_text("x = 1\n")
+    subprocess.run([*g, "add", "bench/x.py"], check=True)
+    subprocess.run([*g, "commit", "-q", "--amend", "--no-edit"], check=True)
+    shas[0] = subprocess.run([*g, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    commit("PREREGISTRATION.md", "registration\naddendum\n", "addendum")
+    commit("bench/x.py", "x = 2\n", "another file")
+    subprocess.run([*g, "checkout", "-q", "-b", "side", shas[0]], check=True)
+    commit("PREREGISTRATION.md", "registration\nelsewhere\n", "side")
+    return r, shas
+
+
+class ThePilotsCommit(unittest.TestCase):
+    """A load pilot lets a run go on its own commit, or on a later one whose tree
+    differs in PREREGISTRATION.md alone: its addendum is committed after it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.repo, cls.shas = git_repo()
+
+    def test_the_rule(self):
+        p, add, other, side = self.shas
+        f = lambda a, b: GR.pilot_commit_problems(a, b, self.repo)   # noqa: E731
+        self.assertEqual(f(p, p), [])
+        self.assertEqual(f(p, add), [])
+        self.assertEqual(f(p, other), [f"the pilot ran on commit {p}, and between it and the run's {other} "
+                                       f"bench/x.py changed, not PREREGISTRATION.md alone"])
+        self.assertEqual(f(p, side), [])
+        self.assertEqual(f(side, add), [f"the pilot ran on commit {side}, which is not an ancestor of the run's {add}"])
+        why = f(add, p)
+        self.assertTrue(len(why) == 1 and "is not an ancestor" in why[0], why)
+        why = f("cd" * 20, add)
+        self.assertTrue(len(why) == 1 and "is not an ancestor" in why[0], why)
+        self.assertEqual(len(f(None, add)), 1)
+
+    def test_require_takes_a_pilot_whose_later_commit_changed_the_registration_alone(self):
+        k = PilotKit()
+        p, add, other, side = self.shas
+        env = (k.dir / "env.txt").read_text()
+        (k.dir / "env.txt").write_text(env.replace(k.sha, p))
+        with mock.patch.object(GR, "GIT_ROOT", self.repo):
+            rc, out = k.main(str(k.dir))
+            self.assertEqual(rc, 0, out)
+            rc, out = k.main("--require", str(k.dir), "--commit", add, "--ctx", "131072")
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(out.strip(), f"pass {k.dir} pilot commit {p} run commit {add}")
+            rc, out = k.main("--require", str(k.dir), "--commit", other, "--ctx", "131072")
+            self.assertEqual(rc, 1, out)
+            self.assertIn("bench/x.py changed, not PREREGISTRATION.md alone", out)
+            (k.dir / "env.txt").write_text(env.replace(k.sha, side))
+            rc, out = k.main(str(k.dir))
+            rc, out = k.main("--require", str(k.dir), "--commit", add, "--ctx", "131072")
+            self.assertEqual(rc, 1, out)
+            self.assertIn("is not an ancestor", out)
+
+    def test_the_report_applies_the_same_rule(self):
+        p, add, other, side = self.shas
+        for pilot, run, why in ((p, add, None), (p, other, "bench/x.py changed, not PREREGISTRATION.md alone"),
+                                (side, add, "is not an ancestor")):
+            g = GRun()
+            env = (g.dir / "env.txt").read_text()
+            sha = "ab" * 20
+            env = env.replace(f"pilot commit {sha} run commit {sha}", f"pilot commit {pilot} run commit {run}")
+            (g.dir / "env.txt").write_text(env.replace(f"git: {sha} ", f"git: {run} "))
+            with mock.patch.object(GR, "GIT_ROOT", self.repo):
+                problems = GR.gates(g.save(), {"problems": [], "man": g.man})
+            if why is None:
+                self.assertEqual(problems, [])
+            else:
+                self.assertTrue(any(why in x for x in problems), problems)
+        # and the control must have been required at the run's own commit
+        g = GRun()
+        env = (g.dir / "env.txt").read_text()
+        (g.dir / "env.txt").write_text(env.replace(f"git: {'ab' * 20} ", f"git: {'cd' * 20} "))
+        problems = GR.gates(g.save(), {"problems": [], "man": g.man})
+        self.assertTrue(any(f"was required at commit {'ab' * 20}, the run's {'cd' * 20}" in x for x in problems),
+                        problems)
 
 
 def reasons(v: dict) -> str:
@@ -2352,7 +2480,7 @@ class GRun:
         (self.dir / "env.txt").write_text(
             "date: 2026-12-15T10:00:00+08:00\nrun: g1  seed: 20261215  arms: baseline,spec-mtpe-n1,spec-mtpe-n2\n"
             "pilot: 0  client cpus: 8-10  sampler cpu: 11\n"
-            f"positive control: pass results/pilot/gload_x commit {sha}\n"
+            f"positive control: pass results/pilot/gload_x pilot commit {sha} run commit {sha}\n"
             "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then 2130, 9751 MHz)\n"
             f"crash gate and every check of the card in the run: {' '.join(ZGATE)}\n"
             f"git: {sha} 0 modified tracked files\n")

@@ -41,6 +41,7 @@ import json
 import math
 import re
 import statistics as st
+import subprocess
 import sys
 from pathlib import Path
 
@@ -857,6 +858,37 @@ def predictions(data: Data, comps: list[dict], failing: set, gated: bool) -> lis
 
 
 # ---- the report ---------------------------------------------------------------------
+# what may change between the load pilot's commit and the run's: the pilot's
+# addendum (its limits and cost), committed to the registration after the pilot
+PILOT_TO_RUN = ("PREREGISTRATION.md",)
+# the repository whose history the two commits are read from
+GIT_ROOT = ROOT
+
+
+def pilot_commit_problems(pilot: str | None, head: str | None, repo: Path | None = None) -> list[str]:
+    """Why a load pilot of commit `pilot` does not let a run at `head` go: none
+    when they are the same, or when `pilot` is an ancestor of `head` and the two
+    trees differ in PREREGISTRATION.md alone (bench/run_d.sh, bench/g_control.py
+    --require and the report's gate apply this one rule)."""
+    if not pilot or not head:
+        return [f"the pilot's commit ({pilot}) or the run's ({head}) is not recorded"]
+    if pilot == head:
+        return []
+    git = ["git", "-C", str(repo or GIT_ROOT)]
+    anc = subprocess.run([*git, "merge-base", "--is-ancestor", pilot, head], capture_output=True, text=True)
+    if anc.returncode != 0:
+        return [f"the pilot ran on commit {pilot}, which is not an ancestor of the run's {head}"
+                + (f" ({anc.stderr.strip()})" if anc.stderr.strip() else "")]
+    diff = subprocess.run([*git, "diff", "--name-only", pilot, head], capture_output=True, text=True)
+    if diff.returncode != 0:
+        return [f"git diff {pilot} {head} failed: {diff.stderr.strip()}"]
+    other = [f for f in diff.stdout.splitlines() if f and f not in PILOT_TO_RUN]
+    if other:
+        return [f"the pilot ran on commit {pilot}, and between it and the run's {head} {', '.join(other)} changed, "
+                f"not {' '.join(PILOT_TO_RUN)} alone"]
+    return []
+
+
 def gates(run_dir: Path, data: dict) -> list[str]:
     """Every registered reason not to compute verdicts but the placebo."""
     why = list(data["problems"])
@@ -868,13 +900,15 @@ def gates(run_dir: Path, data: dict) -> list[str]:
     m = re.search(r"^run: (\S+) ", env, re.M)
     if not m or m.group(1) != RUN:
         why.append(f"env.txt names run {m.group(1) if m else None!r}, not {RUN}")
-    pc = re.search(r"^positive control: pass \S+ commit ([0-9a-f]{40})$", env, re.M)
+    pc = re.search(r"^positive control: pass \S+ pilot commit ([0-9a-f]{40}) run commit ([0-9a-f]{40})$", env, re.M)
     git = re.search(r"^git: ([0-9a-f]{40}) ", env, re.M)
     if not pc:
         why.append("env.txt records no passing positive control from a Phase G load pilot")
-    elif not (git and git.group(1) == pc.group(1)):
-        why.append(f"env.txt's positive control is of commit {pc.group(1)}, the run's "
+    elif not (git and git.group(1) == pc.group(2)):
+        why.append(f"env.txt's positive control was required at commit {pc.group(2)}, the run's "
                    f"{git.group(1) if git else 'is not recorded'}")
+    else:
+        why += [f"env.txt's positive control: {x}" for x in pilot_commit_problems(pc.group(1), pc.group(2))]
     zg = data["man"].get("offsets_zeroed")
     if not re.search(r"^offsets_zeroed: yes ", env, re.M) or \
             f"crash gate and every check of the card in the run: bash bench/gpu_state.sh --expect-zeroed {zg}" \

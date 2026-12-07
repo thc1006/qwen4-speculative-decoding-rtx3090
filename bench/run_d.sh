@@ -501,6 +501,9 @@ if [ "$RUN" = g1 ]; then
   g_head=$(git rev-parse HEAD 2>/dev/null) || die "not a git checkout: the control's commit cannot be compared"
   [ -z "$(git status --porcelain --untracked-files=no)" ] \
     || die "tracked files are modified: the control's commit would not describe this tree"
+  # the pilot's commit is HEAD, or an ancestor whose tree differs from HEAD's in
+  # PREREGISTRATION.md alone (its addendum); the pass line, which env.txt keeps,
+  # names both commits
   python3 bench/g_control.py --require "$GPILOT" --commit "$g_head" --ctx "$G_CTX" > "$PRE/g_control_check.txt" 2>&1 \
     || die "the positive control does not let Phase G run: $(tr '\n' ' ' < "$PRE/g_control_check.txt")"
 fi
