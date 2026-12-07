@@ -1152,6 +1152,23 @@ class TheDriverIsAlive(unittest.TestCase):
         self.assertEqual(k.alive_fakes(), [])
         self.assertFalse((k.out / "RUN_COMPLETE.json").exists())
 
+    def test_a_driver_gone_before_a_server_starts_starts_none(self):
+        # a model is never loaded for a driver that is gone: the check comes before the server, not only
+        # before the warm-up's request
+        k = GKit()
+        drv = subprocess.Popen(["true"])
+        drv.wait()
+        p = k.run(BENCH_DRIVER_PID=str(drv.pid))
+        self.assertEqual(p.returncode, 6, p.stdout + p.stderr)
+        self.assertIn("is gone", json.loads((k.out / "DRIVER_GONE.json").read_text())["reason"])
+        self.assertEqual(k.servers_started(), 0)
+        self.assertEqual(k.bodies(), [])
+        # the known negative: a driver that is there gets its server
+        k = GKit()
+        p = k.run(BENCH_ONLY_TAGS="g_b1_1024")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(k.servers_started(), 1)
+
     def stopped_pilot(self, rule: dict, stop) -> tuple[GKit, subprocess.Popen, str]:
         """A load pilot of spec-mtpe-n1, stopped by `stop(proc)` once its second
         request is in flight; (kit, process, console)."""
@@ -1549,6 +1566,27 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
             self.assertEqual(k.assigns(), SET + RESTORE, mode)
             self.restored(k, p, out)
             self.assertNotIn("retry", k.runs_log(), mode)
+
+    def test_a_retry_line_that_is_not_arm_block_tags_of_this_run_stops_the_run(self):
+        for line in ("spec-ext-n4 2 g_b1_1024",              # an arm this run does not have
+                     "spec-mtpe-n1 x g_b1_1024",             # a block that is not a number
+                     "spec-mtpe-n1 2 g_b1_1024;touch_x",     # tags that are not tags
+                     "spec-mtpe-n1 2"):                      # no tags
+            k = DKit()
+            p, out = self.drive(k, retries={"1": line + "\n", "2": ""})
+            why = f"retries_1.txt holds a line that is not ARM BLOCK TAGS of this run: '{line}"
+            self.assertEqual(p.returncode, 2, (line, p.stderr))
+            self.assertIn(why, p.stderr, line)
+            self.assertIn(why, (out / "STOPPED.txt").read_text(), line)
+            self.assertNotIn("retry", k.runs_log(), line)
+            self.assertFalse((out / "RUN_COMPLETE").exists(), line)
+            self.assertEqual(k.assigns(), SET + RESTORE, line)
+            self.restored(k, p, out)
+        # the known negative: a line of this run is run
+        k = DKit()
+        p, out = self.drive(k, retries={"1": "spec-mtpe-n1 2 g_b1_1024,g_c1_65536\n", "2": ""})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("retry_spec-mtpe-n1_rep2 complete", k.runs_log())
 
     def test_a_pilots_hang_reaches_stopped_txt_and_the_console_without_its_times(self):
         # the runner's own HANG.json and console, from a pilot whose request hung, through the driver

@@ -3189,6 +3189,11 @@ MUTATIONS += [
      '            [ -n "$GMAN_SHA" ] || { echo "REFUSED: G_CTX=$G_CTX needs',
      '            true || { echo "REFUSED: G_CTX=$G_CTX needs',
      G + 'TheDriverRunsG1.test_a_fallback_context_needs_its_addendum'),
+    ("G-D6 a retries line that is not ARM BLOCK TAGS of this run is run",
+     'bench/run_d.sh',
+     '      || die "retries_$n.txt holds a line that is not ARM BLOCK TAGS of this run',
+     '      || echo "retries_$n.txt holds a line that is not ARM BLOCK TAGS of this run',
+     D7 + 'test_a_retry_line_that_is_not_arm_block_tags_of_this_run_stops_the_run'),
     ("G-D6 a retry round sends the arm-run's whole list",
      'bench/run_d.sh',
      '      BENCH_ONLY_TAGS="$tags" BENCH_BLOCK="$rep"',
@@ -3196,6 +3201,11 @@ MUTATIONS += [
      D7 + 'test_g1_is_zeroed_its_gate_is_the_zeroed_check_and_the_offsets_are_restored'),
 ]
 MUTATIONS += [
+    ("G14 a server is started, a model loaded, for a driver that is gone",
+     'bench/retest_runner.py',
+     '                check_driver()\n                proc = start_server(',
+     '                proc = start_server(',
+     G + 'TheDriverIsAlive.test_a_driver_gone_before_a_server_starts_starts_none'),
     ("G6 a crash's kernel log is read once, not waited on",
      'bench/retest_runner.py',
      '        if named or time.monotonic() >= t_end:',
