@@ -843,7 +843,7 @@ class TheLoadPilot(unittest.TestCase):
         for c in r["crashed"]:
             for f in ("t_request_s", "since_ready_s"):
                 self.assertNotIn(f, c)
-        self.assertEqual(r["load_pilot"]["peak_interval_s"], 0.5)
+        self.assertEqual(r["load_pilot"].get("peak_interval_s"), 0.5)
         self.assertNotIn("samples", r["load_pilot"])
         for lp in (k.out / "server_logs").glob("*.log"):
             text = lp.read_text()
@@ -909,6 +909,8 @@ class TheDetectorsFireBothWays(unittest.TestCase):
         self.assertEqual({t: rows[t]["prompt_n_ok"] for t in tags},
                          {"g_b1_1024": False, "g_b1_65536": True, "g_c1_16384": True, "g_c1_1024": True})
         self.assertEqual(rows["g_b1_1024"]["prompt_n"], k.counts[k.m("g_b1_1024")] - 100)
+        # a cached prefix shows in timings.prompt_n alone: usage.prompt_tokens counts the whole prompt
+        self.assertEqual(rows["g_b1_1024"]["usage_prompt_tokens"], k.counts[k.m("g_b1_1024")])
         self.assertEqual({t: rows[t]["batch_starts_ok"] for t in tags},
                          {"g_b1_1024": True, "g_b1_65536": False, "g_c1_16384": True, "g_c1_1024": True})
         self.assertEqual({t: rows[t]["degrade_lines"] for t in tags},
@@ -1244,8 +1246,9 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
         self.assertEqual((sq["BENCH_ARMS"], sq["BENCH_REPEATS"], sq["BENCH_ORDER"], sq["BENCH_SCHEDULE_SEED"]),
                          ("baseline,spec-mtpe-n1,spec-mtpe-n2", "6", "williams", "20261215"))
         rt = k.runner_env("retry_spec-mtpe-n1_rep2")
-        self.assertEqual((rt["BENCH_ARMS"], rt["BENCH_REPEATS"], rt["BENCH_ORDER"], rt["BENCH_ONLY_TAGS"],
-                          rt["BENCH_BLOCK"]), ("spec-mtpe-n1", "1", "cyclic", "g_b1_1024,g_c1_65536", "2"))
+        self.assertEqual(tuple(rt.get(x) for x in ("BENCH_ARMS", "BENCH_REPEATS", "BENCH_ORDER", "BENCH_ONLY_TAGS",
+                                                   "BENCH_BLOCK")),
+                         ("spec-mtpe-n1", "1", "cyclic", "g_b1_1024,g_c1_65536", "2"))
         self.assertEqual((k.state / "greport.log").read_text().split("\n")[:2],
                          [f"g_report analysis/g_report.py --retries 1 {out}",
                           f"g_report analysis/g_report.py --retries 2 {out}"])
@@ -1457,6 +1460,15 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
         self.assertFalse((out / "OFFSETS_NOT_RESTORED").exists())
         self.assertFalse((k.repo / ".gpu-in-use.lock").exists())
 
+    def test_a_stop_with_stderr_on_a_pipe_without_a_reader_still_says_why(self):
+        # die ignores PIPE before its message: the reason reaches STOPPED.txt and the exit is die's 2
+        k = DKit()
+        p, out = self.dead_pipe(k, "stderr", modes={"sq1": "hang4"})
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("hang: sq1", (out / "STOPPED.txt").read_text())
+        self.assertEqual(k.assigns(), SET + RESTORE)
+        self.assertEqual(k.offsets(), "100 800")
+
     def test_nothing_is_changed_unless_100_800_is_read_first(self):
         for setup, content, text in (("nvs_query_fails", "", "reads the offsets as '', not '100 800'; nothing was changed"),
                                      ("offsets", "50 800\n", "reads the offsets as '50 800', not '100 800'"),
@@ -1576,14 +1588,20 @@ class TheResumedRecordIsNotPhaseDs(unittest.TestCase):
     def test_d_report_and_validate_run_refuse_a_list(self):
         D = _load(ROOT / "analysis" / "d_report.py", "d_report_g")
         lst = {"arm": "baseline", "repeat": 0, "crashed": [{"tag": "g_b1_1024", "class": "P"}], "rows": []}
-        ok, why, kind = D.armrun(lst, {}, "e1", None)
+        try:
+            ok, why, kind = D.armrun(lst, {}, "e1", None)
+        except AttributeError as e:
+            self.fail(f"analysis/d_report.py reads a list of crashes as a dict: {e}")
         self.assertEqual((ok, kind), (False, "crash"))
         self.assertIn("only BENCH_RESUME=on writes", why)
         ok, why, kind = D.armrun({**lst, "crashed": {"tag": "mt81_writing", "error": "x"}}, {}, "e1", None)
         self.assertEqual((ok, why, kind), (False, "crashed at mt81_writing: x", "crash"))
         m = load_root_runner(phase_env("e1_20261207_065552"))
         t = scratch()
-        probs = m.validate_run(t, ["baseline"], 1, [{**lst, "teardown": {"settled": True}}])
+        try:
+            probs = m.validate_run(t, ["baseline"], 1, [{**lst, "teardown": {"settled": True}}])
+        except AttributeError as e:
+            self.fail(f"validate_run reads a list of crashes as a dict: {e}")
         self.assertTrue(any("its crashes are a list" in x for x in probs), probs)
         probs = m.validate_run(t, ["baseline"], 1, [{**lst, "crashed": {"tag": "a", "error": "b"},
                                                      "teardown": {"settled": True}}])

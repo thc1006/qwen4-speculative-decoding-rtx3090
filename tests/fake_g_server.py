@@ -36,8 +36,8 @@ CONF (JSON):
                           lines reach xid.log that long after the server died
                   hang    never answer
                   delay   answer after `delay_s`
-                  reuse   prompt_n and usage.prompt_tokens `short` (default
-                          100) fewer
+                  reuse   timings.prompt_n `short` (default 100) fewer, as a
+                          cached prefix shows; usage.prompt_tokens stays n
                   batch_off  one batch start one token later
                   degrade    a `Drafts may degrade` line inside the request
   degrade_outside  a `Drafts may degrade` line at startup, outside any request
@@ -262,11 +262,10 @@ def make_handler(sv: Server):
                        f"#acc tokens = {st[5]:6d}, #mean acc len = 1.80, #acc rate/pos = (0.800), "
                        f"dur(b,g,a) = 0.007, 82.188, 0.262 ms")
             sv.log(f"slot      release: id  0 | task {task} | stop processing: n_tokens = {n + m}, truncated = 0")
-            pn = n - rule.get("short", 100) if do == "reuse" else n
-            timings["prompt_n"] = pn
+            timings["prompt_n"] = n - rule.get("short", 100) if do == "reuse" else n
             self.reply(200, {"choices": [{"finish_reason": "length",
                                           "message": {"content": "x " * 4, "reasoning_content": "think"}}],
-                             "usage": {"prompt_tokens": pn, "completion_tokens": m},
+                             "usage": {"prompt_tokens": n, "completion_tokens": m},
                              "timings": timings})
 
     return H
