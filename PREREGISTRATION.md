@@ -2123,29 +2123,45 @@ the load pilot `results/pilot/eload_20261207_063650` on the same commit.
 Report: `analysis/d_report_e1_20261207_065552.md`. The run wrote
 `RUN_COMPLETE` and gives verdicts.
 
-The chain that ran them (`results/chain_e_20261207.log`) started twice. The
+The chain that ran them started twice (`results/chain_e_20261207/`). The
 first start ran the load pilot, 06:36 to 06:42, and the positive control
 passed: every truncated arm had more draft calls than generated drafts and
 drafts shorter than its depth, and both untruncated arms had calls equal to
 drafts (`e_control.json` in the pilot's directory). Its e1 was then refused at
 `run_d.sh`'s preflight, "the runner's tests do not pass", before anything was
 written. The preflight discards the suite's output, so which test failed is
-not known; the suite passed in six runs afterwards, alone, with the run's
-environment, inside a copy of the driver stopped after its tests, and four at
-once. The second start reused the first start's pilot, as the registration
-allows (same commit, clean tree, control passed), ran the suite once with its
-output kept (passed), and started e1 at 06:55. The four parallel suite runs
-had ended at about 06:51.
+not known. Afterwards the suite passed every time it was run: once alone, once
+with the chain's environment variables, once inside a copy of the driver
+stopped after its tests, and four times at once, the last ending at 06:53, 40
+s before the second start. The second start reused the first start's pilot,
+which the registration does not rule out and which the driver accepts only
+for a pilot on the same commit, with no modified tracked file, whose control
+passed (`bench/run_d.sh`, `bench/e_control.py --require`); it ran the suite
+once with its output kept (passed) and started e1 at 06:55.
 
 97 of 100 cells counted: `spec-mtpe-n2`, `spec-mtpe-n2-p30` and
 `spec-mtpe-n2-p75` rest on nine blocks each, the others on ten. 22 of the 119
-arm-runs crashed, two of them baselines, each with an Xid 109 against its
-server (`analysis/crash_summary_20261207.md`); no arm is failing or crashing
-under the crash rule. No prompt was left out. `HOST_ACTIVITY.txt` found no
-process outside the driver's tree that the check looks for, at the start or
-the end. The other project's interactive session was open and idle
-throughout, and the system's man-db job ran once, at 10:18:41, for under a
-second.
+arm-runs crashed, each with an Xid 109 against its server
+(`analysis/crash_summary_20261207.md`). No arm is failing or crashing under
+the crash rule, but only because `baseline-b` had an Xid 109 in blocks 0 and
+1, which keeps the other arms' Xid 109s from counting. Without that,
+`spec-mtpe-n1`, `spec-mtpe-n2-p30`, `spec-mtpe-n2-p75`, `spec-mtpe-n4-p75`
+and `spec-mtpe-n8-p75`, with first-attempt crashes in two to five blocks,
+would be crashing and no prediction would be scored. The three p_min 0.75
+arms had 11 of the 19 first-attempt crashes in 30 of the 100 first attempts
+(`spec-mtpe-n2-p75` 5 of 10), and 8 of the 22 crashes came at
+mt124_coding; nothing here separates the cause. No prompt was left out.
+
+Responses were 2.0 to 5.2 % shorter than without speculation (length ratios
+0.9483 to 0.9798 by arm), and the decode-rate ratios include what that does.
+
+`HOST_ACTIVITY.txt` found none of the processes it looks for outside the
+driver's tree, at the start or the end. Two Claude Code processes were running
+at both snapshots (`ps_start.txt`, `ps_end.txt`): the session that started the
+chain, which made no tool call from starting it at 06:53 until the run ended,
+and an interactive session of another project, whose activity in between was
+not recorded. The system's man-db job ran once during the run, at 10:18:41
+(`results/chain_e_20261207/timers_end_2.txt`).
 
 | arm | decode-rate ratio to no speculation (described, 95 %) | against `spec-mtpe-n1`, 99.17 % |
 |---|---|---|
@@ -2174,31 +2190,38 @@ slower, 0.8770 (0.8588 to 0.8956). The two baselines agreed (0.9997).
 | 3. `spec-mtpe-n2-p75` not shown faster than `spec-mtpe-n2` | holds |
 | 4. depth 8 against depth 4 rounds to 0.98 to 1.01 at 0.3 and 0.99 to 1.01 at 0.75; within +/-2 % shown at 0.75 only | fails: 0.88 at 0.3; the second part holds |
 
-The model behind the predictions was wrong where it mattered: it put every
-truncated arm at p_min 0.3 near or above depth 1, and they were 6 to 32 %
-below it.
+The model put each truncated arm at p_min 0.3 at 0.97 to 1.08 of depth 1;
+they were at 0.68 to 0.94.
 
 Described, not registered:
 
 - **Drafts.** At p_min 0.3, 0.036 to 0.041 of draft calls returned no draft;
-  at 0.75, 0.380 to 0.395. At 0.75 acceptance rose to 0.848 to 0.892, and the
-  first position was accepted in 0.947 of the steps that had a draft, against
-  0.798 without truncation; at 0.3 the positions were accepted much as without
-  it. Depth 8 at 0.75 drafted 0.920 tokens per step, depth 4 0.911.
+  at 0.75, 0.380 to 0.395. At 0.75 acceptance was 0.848 to 0.892, against
+  0.581 at depth 2 without truncation, and the first position was accepted in
+  0.947 of the steps that had a draft, against 0.798 at depth 1 and 0.784 at
+  depth 2 without truncation; at 0.3 the first two positions were accepted in
+  0.797 to 0.809 and 0.364 to 0.372 of them, against 0.784 and 0.376. Depth 8
+  at 0.75 drafted 0.920 tokens per step, depth 4 0.911.
 - **Where the time went** (`analysis/e_more.py`, output in
-  `analysis/e_more_e1_20261207_065552.md`). Drafting per step, the server's
-  own timer around the draft call, followed the head passes: 0.944 ms at depth
-  1 and 1.754 ms at depth 2 without truncation, 1.471 ms for
-  `spec-mtpe-n2-p75`. The rest of the step, the step time less drafting, is
-  where the truncated arms lost. Without truncation it was 9.998 ms at depth
-  1, where the target verifies two tokens a step, and 11.084 ms at depth 2,
-  three. `spec-mtpe-n2-p75` verified 1.855 tokens a step on average, fewer
-  than depth 1, and its rest was 12.428 ms; `spec-mtpe-n2-p30` verified 2.789,
-  fewer than untruncated depth 2, and its rest was 12.353 ms. A truncated
-  arm's verification width changes from step to step, where an untruncated
-  arm's stays at its depth plus one. Whether that change is what costs the
-  time, for instance by stopping the target's CUDA graphs from being reused
-  (the build has `USE_GRAPHS = 1`), was not tested here.
+  `analysis/e_more_e1_20261207_065552.md`). A step's time is split into
+  drafting, the server's own timer around the draft call, and the rest, the
+  step time less drafting; the rest is a residual, not a measured component,
+  and holds the target's verification and the draft head's re-run over the
+  verified tokens after every target pass (`common_speculative_process`,
+  which the server does not time). Against untruncated depth 2, both truncated
+  depth-2 arms spent no more time drafting (1.733 and 1.471 ms against 1.754
+  ms) and more on the rest (12.353 and 12.428 ms against 11.084 ms), though
+  the target was given fewer tokens a step (2.789 and 1.855 against 2.997).
+  `spec-mtpe-n2-p75` gave the target fewer tokens a step than depth 1 (2.000),
+  and its rest was still 2.4 ms longer (9.998 ms at depth 1). Against depth 1,
+  every truncated arm also spent longer drafting. The registration expected a
+  cut to save the later head passes and the verification of what it removes;
+  drafting time fell, the rest of the step did not. A truncated arm's
+  verification width changes from step to step, where an untruncated arm's
+  stays at its depth plus one except near a response's end. Whether that
+  change is what costs the time, for instance by stopping CUDA graphs from
+  being reused in the target's pass or in the head's re-run (the build has
+  `USE_GRAPHS = 1`), was not tested.
 
 The card ran with the clock offsets throughout, as in every phase, and all of
 this is one build.

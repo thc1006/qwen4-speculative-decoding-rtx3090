@@ -12,7 +12,9 @@ and the server log:
 - drafting per step: the server's own timer around the draft call (`dur g`
   in the log's cumulative statistics line, differenced per request) over the
   steps; host time that waits for the draft's tokens;
-- the rest of the step, the first less the second: the target's verification
+- the rest of the step, the first less the second: the target's verification,
+  the draft head's re-run over the verified tokens after every target pass
+  (`common_speculative_process`, which the server's statistics do not time),
   and everything else the server does per step;
 - the mean verification width, 1 + drafted tokens per step, and the share of
   draft calls that returned no draft.
@@ -65,6 +67,7 @@ def main(argv: list[str]) -> int:
                 continue
             q = per_request(res)
             if q is None:
+                print(f"- rep{rep} {arm}: its log's statistics lines do not pair with its requests; left out")
                 continue
             for (c, g, dg), r in zip(q, res["rows"]):
                 ms += r["predicted_ms"]

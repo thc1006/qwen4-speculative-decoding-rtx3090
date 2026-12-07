@@ -5,7 +5,8 @@
 Descriptive, written after the runs. For each report: the arm-runs the run
 attempted (the arm-run records in its directory, first attempts and retries),
 those that crashed, how many were baselines, how many the kernel log ties to an
-Xid 109 against their own server, and the prompts they crashed at. The run
+Xid 109 against their own server, and the prompts they crashed at; then, per
+report and arm, the blocks whose first attempt crashed. The run
 directory is the report's name without its "a_report_"/"d_report_" prefix,
 under results/.
 """
@@ -17,6 +18,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+FIRST = re.compile(r"^- not counted: rep(\d+) (\S+) \(first\): crashed at ", re.M)
 LINE = re.compile(r"^- not counted: rep\d+ (\S+) \((\w+)\): crashed at (\S+?):.*\[(.*)\]$", re.M)
 
 
@@ -34,6 +36,14 @@ def main(paths: list[str]) -> int:
         total = len(list(run.glob("*/*__rep*.json")))
         print(f"| {Path(p).stem} | {total} | {len(rows)} | {len(rows) / total:.2f} | {base} | {xid} | "
               + ", ".join(f"{k} {v}" for k, v in prompts) + " |")
+    print("\n## First attempts that crashed, by arm (blocks)\n")
+    for p in paths:
+        text = Path(p).read_text(encoding="utf-8")
+        first = collections.defaultdict(list)
+        for m in FIRST.finditer(text):
+            first[m.group(2)].append(int(m.group(1)))
+        print(f"- {Path(p).stem}: {sum(len(v) for v in first.values())} first attempts crashed; "
+              + "; ".join(f"{a} {len(b)} ({', '.join(map(str, sorted(b)))})" for a, b in sorted(first.items())))
     return 0
 
 
