@@ -34,7 +34,7 @@ have run. Their results and limits are below.
 | [B](#b-decode-by-context-depth-and-kv-cache-type) | How much does decode slow with context in the cache, and with which K/V cache type? | At 131,072 tokens of context, decode kept 0.483 of its rate at depth 0 with a q8_0 cache and 0.803 with f16; there f16 decoded 1.68 times as fast as q8_0, a gap that includes q8_0 decoding about 5 % below its depth-0 clock under the power cap, with this build, which an open llama.cpp pull request changes for q8_0. Later phases without speculation use f16 when their requests reach 16,384 tokens. |
 | [D](#d-qwen36s-speculation-conditions-run-on-qwen4) | Does speculation lose on Qwen4 where it lost on Qwen3.6? | Where qwen3.6 found it slower and the result could be judged here, it is slower here too: `ngram-cache` at 0.73 of no speculation's decode rate, `ngram-mod` at 0.995, Qwen3.5-0.8B as an external draft model at 0.51, MTP at depth 8 at 0.84. With thinking off, MTP at depth 4 was faster (1.14). Counting prompt processing, depth 2 was 1.30 times as fast with one request in flight and 1.14 with four; at eight, crashes leave it unjudged. |
 | [E](#e-truncating-mtp-drafts-with-p_min) | Does cutting MTP drafts short with `--spec-draft-p-min` beat depth 1? | No. Depths 2, 4 and 8 with p_min 0.3 or 0.75 all decoded slower than depth 1 without truncation, by 6 to 32 %, and at depth 2 truncation was slower than none. Later phases keep depth 1 without truncation. |
-| [F](#f-cuda-graphs-and-truncated-mtp-drafts) | Where does a truncated draft lose its time? | No registered verdict: seven of the eight speculative arms crashed in two or more blocks and the baselines in none, so under the crash rule neither test is judged. Described: the truncated arm's extra time came to about 5 ms for each step on which it rebuilt the target's graph; about 1.9 ms of that was the rebuild and the comparison with the last graph, and the registration's split puts the remaining 3 ms on running the step without the recorded graph and recording it again. With CUDA graphs off, no speculation and the untruncated arms ran 15 to 19 % slower. Depth 1 without truncation stays. |
+| [F](#f-cuda-graphs-and-truncated-mtp-drafts) | Where does a truncated draft lose its time? | No registered verdict: seven of the eight speculative arms crashed in two or more blocks and the baselines in none, so under the crash rule neither test is judged. Described: the truncated arm's extra time came to about 5 ms for each step on which it rebuilt the target's graph; the registration's split puts about 1.9 ms of that, measured on untruncated depth 2 with llama's graph reuse off, on the rebuild and the comparison with the last graph, and the remaining 3 ms, not measured on its own, on running the step without the recorded graph and recording it again. With CUDA graphs off, no speculation and the untruncated arms ran 15 to 19 % slower. Depth 1 without truncation stays. |
 
 ## Phases
 
@@ -347,10 +347,11 @@ records the graph's kernel launches once and replays them; when the graph
 changes, it launches the kernels one by one until the graph has stayed the
 same for a step, then records it again. A truncated draft changes how many
 tokens the target checks from step to step. Phase F ran no speculation, depth
-1, depth 2 and depth 2 with p_min 0.3, each with CUDA graphs on and off for the
-whole process, and the two depth-2 arms also with llama's graph reuse off, in
-ten blocks, one request at a time. In a pilot the truncated arm logged 0.29
-dropped recordings a step, the other arms under 0.04.
+1, depth 2 and depth 2 with p_min 0.3, each with CUDA graphs on and off for
+the whole process, and the two depth-2 arms also with llama's graph reuse off,
+in ten blocks, one request at a time. In a pilot the two truncated arms with
+the graphs on logged 0.29 dropped recordings a step, no speculation and the
+untruncated arms under 0.04.
 
 The run gives no registered verdict. 48 of 134 arm-runs ended with the same
 GPU timeout (Xid 109) as in earlier phases, none of them a run without
@@ -360,17 +361,18 @@ as crashing and neither of the two registered tests is judged.
 
 Described, over the blocks in which each arm counted: the truncated arm
 rebuilt the target's graph on 0.295 of its steps, untruncated depth 2 on
-0.020. Its extra time a step, beyond what the untruncated arms' times give for
-the number of tokens it checked, came to 4.95 ms for each rebuilt step. With
-CUDA graphs off the extra time fell from 1.46 to 0.43 ms a step, or 1.46 ms
-for each rebuilt step, which the registration takes as llama's rebuild; with
-reuse off, depth 2 took 1.91 ms more a step outside drafting, the rebuild and
-the backend's comparison of the new graph with the last one. The 3.04 ms that
-remains is what the registration's split assigns to launching the kernels one
-by one and recording them again; it was not measured on its own. With the
-graphs off, no speculation, depth 1 and depth 2 ran at 0.81 to 0.85 of their
-rate. The arms with the graphs off crashed in 22 of 55 attempts, those with
-them on in 13 of 50. Depth 1 without truncation stays. [Verdicts and
+0.020. Its extra time, beyond what the untruncated arms' times give for the
+number of tokens it checked, was 1.46 ms a step, or 4.95 ms for each rebuilt
+step. With CUDA graphs off it fell to 0.43 ms a step, 1.46 ms for each rebuilt
+step, which the registration takes as llama's rebuild. With reuse off, depth 2
+took 1.91 ms more a step outside drafting, which the registration takes as the
+rebuild and the backend's comparison of the new graph with the last one. The
+3.04 ms left of the 4.95 after those 1.91 is what the registration's split
+assigns to launching the kernels one by one and recording them again; it was
+not measured on its own. With the graphs off, no speculation, depth 1 and
+depth 2 ran at 0.81 to 0.85 of their rate. The arms with the graphs off
+crashed in 22 of 55 attempts, the same four arms with them on in 13 of 50.
+Depth 1 without truncation stays. [Verdicts and
 caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-f-results-2026-12-07),
 [the
 report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_f1_20261207_163236.md).

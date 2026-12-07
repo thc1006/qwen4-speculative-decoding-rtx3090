@@ -2555,11 +2555,11 @@ pilot arm-run crashed. `spec-mtpe-n2-p30` and `spec-mtpe-n2-p30-r0` logged
 0.2887 warmup resets a step, `baseline`, `spec-mtpe-n1`, `spec-mtpe-n2` and
 `spec-mtpe-n2-r0` 0.0064 to 0.0361, the `-g0` arms no graph line at all, and
 the `-r0` arms `graph reuse disabled` and `graphs reused = 0` after every
-request. Had graphs of different widths not shared a captured graph, the
-truncated arm would have logged fewer than 0.15 resets a step. Also counted:
-`CUDA graph update failed`, an executable instantiated again, 0.6772 times a
-step in the two truncated arms, against 0.1005 to 0.1134 in the untruncated
-ones and 0.0381 in `baseline`.
+request. The registration took fewer than 0.15 a step as the sign that graphs
+of different widths do not share a captured graph. Also counted: `CUDA graph
+update failed`, an executable instantiated again, 0.6772 times a step in the
+two truncated arms, against 0.1005 to 0.1134 in the untruncated ones and
+0.0381 in `baseline`.
 
 **No registered verdict.** Seven of the eight speculative arms are crashing
 under the crash rule, so neither contrast is judged, no prediction is scored
@@ -2569,12 +2569,12 @@ speculative arms' 114 attempts and none of the baselines' 20. The registration
 expected the crash rule's exemption to apply with two baselines; with no Xid
 109 against a baseline it did not, and every speculative arm but
 `spec-mtpe-n2` crashed in two or more blocks: crashing, cause not separable
-from the host. z_G could not have been judged even without the crash rule:
-its six arms all counted in two blocks, against the four registered. 86 of the
-square's 100 arm-runs counted. 23 of the 48 crashes came at mt105_reasoning.
-The share of arm-runs that crashed, 0.36, is above every earlier run's 0.18 to
-0.26. Depth 1 without truncation stays, as registered; what would have to
-change before truncation is tested again is not decided.
+from the host. z_G could not have been judged even without the crash rule: its
+six arms counted together in only two blocks, against the four registered. 86
+of the square's 100 arm-runs counted. 23 of the 48 crashes came at
+mt105_reasoning. The share of arm-runs that crashed, 0.36, is above every
+earlier run's 0.18 to 0.26. Depth 1 without truncation stays, as registered;
+what would have to change before truncation is tested again is not decided.
 
 Described, as registered, over the blocks in which each arm counted. Every arm
 below except `baseline`, `baseline-g0` and `spec-mtpe-n2` is crashing, and none
@@ -2601,20 +2601,20 @@ of this is a verdict:
   nearer 0.
 - **What a rebuilt step costs, and its split.** `spec-mtpe-n2-p30`'s excess
   over its rebuilt share, 1.463 / 0.295 = 4.951 ms (Phase E: 5.066). Split as
-  registered: llama's rebuild 1.460 ms (`spec-mtpe-n2-p30-g0`'s excess over its
-  rebuilt share), the rebuild and the comparison 1.909 ms (`spec-mtpe-n2-r0`'s
-  rest less `spec-mtpe-n2`'s), and 3.042 ms that remains, which the split
-  assigns to the resets; it was not measured on its own. The first two rest on
-  different blocks, so their difference, about 0.45 ms, is not a measurement
-  of the comparison either. `spec-mtpe-n2-p30-r0`'s rest exceeded
-  `spec-mtpe-n2-p30`'s by 1.405 ms, where the model put 1.345.
+  registered: llama's rebuild 1.460 ms (`spec-mtpe-n2-p30-g0`'s excess over
+  its rebuilt share), the rebuild and the comparison 1.909 ms
+  (`spec-mtpe-n2-r0`'s rest less `spec-mtpe-n2`'s), and 3.042 ms that remains,
+  which the split assigns to the resets; it was not measured on its own. The
+  first two rest on different blocks, so their difference, about 0.45 ms, is
+  not a measurement of the comparison either. `spec-mtpe-n2-p30-r0`'s rest
+  exceeded `spec-mtpe-n2-p30`'s by 1.405 ms, where the model put 1.345.
 - **Against the model.** Its guess for llama's rebuild, 0.25 to 1.0 ms a
   rebuilt step, was low: 1.460. The rebuild and the comparison together came
-  to 1.908 over z_R's cells, above the 1.5 that prediction 2 allowed.
+  to 1.908 over z_R's cells, above the 0.250 to 1.500 the model gave for it.
 - **Crashes with the graphs off.** The `-g0` arms crashed in 22 of 55 attempts
   and their graphs-on arms in 13 of 50; by pair, depth 1 7 of 16 against 4 of
-  12, depth 2 10 of 15 against 1 of 11, depth 2 at p_min 0.3 5 of 14 against
-  8 of 17.
+  12, depth 2 10 of 15 against 1 of 11, depth 2 at p_min 0.3 5 of 14 against 8
+  of 17.
 
 **Activity on the host.** `HOST_ACTIVITY.txt` found none of the processes it
 looks for outside the driver's tree, at the start or the end. Two Claude Code
@@ -2623,11 +2623,11 @@ which read the chain's log twice during the run, at 16:34 and 21:14, and did
 nothing else on the host, and an interactive session of another project, whose
 activity was not recorded. The journal records ten SSH sessions of the owner's
 account from two other machines on the tailnet during the run, from 16:34:05
-to 21:24:51, the longest 21:15:53 to 21:24:51; what they ran is not recorded.
+to 21:24:52, the longest 21:14:20 to 21:24:52; what they ran is not recorded.
 Two Xid 109s came 21 and 17 s after two of these sessions ended (16:36:09,
-20:26:50) and two during the last (21:16:18, 21:22:02); with 48 crashes in
-five hours, about one every six minutes, nothing here shows a connection
-either way. The system's apt-daily job ran at 17:49:50 and the temporary-files
-cleanup at 19:11:38 (`results/chain_f_20261207/timers_end.txt`). The card ran
-with the clock offsets throughout, as in every phase, and all of this is one
-build.
+20:26:50) and two while the two longest, which overlapped, were open
+(21:16:18, 21:22:02); with 48 crashes in five hours, about one every six
+minutes, nothing here shows a connection either way. The system's apt-daily
+job ran at 17:49:50 and the temporary-files cleanup at 19:11:38
+(`results/chain_f_20261207/timers_end.txt`). The card ran with the clock
+offsets throughout, as in every phase, and all of this is one build.
