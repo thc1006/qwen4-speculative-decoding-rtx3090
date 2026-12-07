@@ -404,6 +404,10 @@ def armrun(res, man, run: str, lib0, mapped0=None):
         return False, "no file", None
     arm = str(res.get("arm"))
     rows = res.get("rows") or []
+    if isinstance(res.get("crashed"), list):
+        # only a runner under BENCH_RESUME=on (Phase G) writes a list, and this
+        # report reads Phases D, E and F; analysis/g_report.py reads that list
+        return False, "its crashes are a list, which only BENCH_RESUME=on writes", "crash"
     if res.get("crashed"):
         c = res["crashed"]
         return False, f"crashed at {c.get('tag')}: {c.get('error')}", "crash"
