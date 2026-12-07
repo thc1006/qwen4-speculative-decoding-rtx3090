@@ -2,7 +2,7 @@
 # The prefill-only replay of the Xid 109 hang (bench/prefill_replay.py). A
 # diagnostic, not a registered phase: docs/xid_replay.md says what it measures.
 #
-#   bash bench/run_replay.sh [--lgc MIN,MAX] [--label NAME] [prefill_replay.py options]
+#   bash bench/run_replay.sh [--lgc MIN,MAX | --zero-offsets] [--label NAME] [prefill_replay.py options]
 #       -> results/diag/xid_replay_<stamp>[_NAME]/
 #
 #   e.g. bash bench/run_replay.sh --label plain --budget-s 1200
@@ -25,7 +25,22 @@
 # must succeed (the restore is shown to work); from the moment it is set, the
 # EXIT trap restores it with `nvidia-smi -rgc` on every way out but SIGKILL,
 # first, before anything else in the cleanup. lgc.txt in the run's directory
-# records both. Clock offsets are never touched.
+# records both. Clock offsets are not touched by --lgc.
+#
+# --zero-offsets sets both clock offsets to 0 for the run (graphics and memory
+# transfer rate; the boot service gpu-overclock.service applies +100 and
+# +800), a change to the host. Off unless given; never with --lgc. Before
+# anything is set, nvidia-settings must read both offsets on :0, through the
+# same sudo -n as the set and the restore, as 100 and 800, and
+# bench/gpu_state.sh --expect must pass. From the moment the set is called,
+# the EXIT trap restores 100 and 800 on every way out but SIGKILL (after
+# stopping the replay, before its TERM), reads them back and runs
+# bench/gpu_state.sh --expect; if any of that fails it writes
+# OFFSETS_NOT_RESTORED with the command to run by hand and exits 3. After the
+# set, both must read back 0, and the maximum clocks nvidia-smi reports then
+# are recorded: every later check of the card during the run, the replay's
+# crash gate included, is bench/gpu_state.sh --expect-zeroed GMAX,MMAX against
+# them. offsets.txt in the run's directory records each step.
 #
 # Stop it with TERM; the cleanup stops the replay, its server and the sampler.
 set -uo pipefail
@@ -39,13 +54,14 @@ STAMP=$(date +%Y%m%d_%H%M%S)
 OBS_TIMEOUT=60
 
 LGC=
+ZERO=0
 LABEL=
 ARGS=()
 # an option the driver sets for the replay, named in full or abbreviated
 reserved() {
   local a=${1%%=*} o
   case $a in --?*) ;; *) return 1 ;; esac
-  for o in --out --lock --locked-clocks --crash-gate --kernel-log-cmd --check-args; do
+  for o in --out --lock --locked-clocks --offsets-zeroed --crash-gate --kernel-log-cmd --check-args; do
     case $o in "$a"*) return 0 ;; esac
   done
   return 1
@@ -54,6 +70,7 @@ while [ $# -gt 0 ]; do
   case $1 in
     --lgc) [ $# -ge 2 ] || { echo "REFUSED: --lgc needs MIN,MAX" >&2; exit 2; }; LGC=$2; shift 2 ;;
     --lgc=*) LGC=${1#--lgc=}; shift ;;
+    --zero-offsets) ZERO=1; shift ;;
     --label) [ $# -ge 2 ] || { echo "REFUSED: --label needs a name" >&2; exit 2; }; LABEL=$2; shift 2 ;;
     --label=*) LABEL=${1#--label=}; shift ;;
     *) reserved "$1" && { echo "REFUSED: $1 is, or abbreviates, an option the driver sets" >&2; exit 2; }
@@ -64,6 +81,8 @@ if [ -n "$LGC" ]; then
   [[ $LGC =~ ^([0-9]{3,4}),([0-9]{3,4})$ ]] && [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ] \
     || { echo "REFUSED: --lgc $LGC is not MIN,MAX in MHz with MIN <= MAX" >&2; exit 2; }
 fi
+[ -n "$LGC" ] && [ "$ZERO" = 1 ] \
+  && { echo "REFUSED: --zero-offsets and --lgc are never combined: one change to the card per run" >&2; exit 2; }
 [ -z "$LABEL" ] || [[ $LABEL =~ ^[A-Za-z0-9_-]{1,40}$ ]] \
   || { echo "REFUSED: --label $LABEL is not 1 to 40 of A-Z a-z 0-9 _ -" >&2; exit 2; }
 # the replay's own options, checked before anything is taken or started
@@ -99,7 +118,10 @@ for v in LANG LC_ALL TZ USER; do [ -n "${!v+x}" ] && RUNNER_ENV+=("$v=${!v}"); d
 while IFS= read -r kv; do RUNNER_ENV+=("$kv"); done \
   < <(env | grep -E '^(BENCH_[A-Z_]+|MODEL_[A-Z_]+|LLAMA_SERVER_BIN|PYTHONDONTWRITEBYTECODE)=')
 
+# die and on_signal leave the driver: from there on a stderr whose reader is
+# gone does not kill it, and the cleanup below runs as it would otherwise
 die() {
+  trap '' PIPE
   echo "REFUSED: $*" >&2
   [ "${ARMED:-0}" = 1 ] && printf '%s\n' "$*" >> "$OUT/STOPPED.txt"
   exit 2
@@ -180,14 +202,94 @@ restore_clocks() {
   fi
 }
 
+# --zero-offsets: the offsets as the boot service applies them, read and set
+# through the headless Xorg on :0 as gpu-apply-offsets.sh does, under sudo -n
+# as bench/gpu_state.sh reads them. OFFSETS_SET is set before the call that
+# zeroes them and cleared once they are restored; OFFSETS_FAILED says why the
+# restore, or the card's state after it, failed
+BOOT_CORE=100
+BOOT_MEM=800
+NVS_CORE='[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels'
+NVS_MEM='[gpu:0]/GPUMemoryTransferRateOffsetAllPerformanceLevels'
+OFFSETS_SET=0
+OFFSETS_FAILED=
+ZEROED=
+# what every check of the card during the run expects: the offsets as booted,
+# or, once they are zeroed, 0 and 0 with the maximum clocks recorded then
+STATE_EXPECT=(--expect)
+STATE_DESC="the one every phase ran in"
+offsets_record() { if [ "${ARMED:-0}" = 1 ]; then printf '%s %s\n' "$(date -Iseconds)" "$*" >> "$OUT/offsets.txt"; else printf '%s %s\n' "$(date -Iseconds)" "$*" >> "$PRE/offsets.txt"; fi; }
+# "CORE MEM" as nvidia-settings reads them now; less when it cannot
+offsets_now() {
+  timeout "$OBS_TIMEOUT" sudo -n env DISPLAY=:0 nvidia-settings -t -q "$NVS_CORE" -q "$NVS_MEM" 2>/dev/null \
+    | grep -E '^-?[0-9]+$' | head -2 | tr '\n' ' ' | sed 's/ $//'
+}
+set_offsets() {
+  timeout "$OBS_TIMEOUT" sudo -n env DISPLAY=:0 nvidia-settings -c :0 -a "$NVS_CORE=$1" -a "$NVS_MEM=$2" 2>&1
+}
+MANUAL_RESTORE="sudo env DISPLAY=:0 nvidia-settings -c :0 -a '$NVS_CORE=$BOOT_CORE' -a '$NVS_MEM=$BOOT_MEM' && bash $ROOT/bench/gpu_state.sh --expect"
+# three tries of the set and its read-back, then the card's state; a failure
+# of either leaves OFFSETS_NOT_RESTORED, removes RUN_COMPLETE, and the driver
+# exits 3. The WARNING says what was seen: offsets that do not read back
+# 100 and 800, a set that kept failing although they do, or offsets that are
+# back with another part of the state wrong, named by bench/gpu_state.sh
+restore_offsets() {
+  [ "$OFFSETS_SET" = 1 ] || return 0
+  local out rc now i head next
+  for i in 1 2 3; do
+    out=$(set_offsets "$BOOT_CORE" "$BOOT_MEM"); rc=$?
+    now=$(offsets_now)
+    [ "$rc" = 0 ] && [ "$now" = "$BOOT_CORE $BOOT_MEM" ] && break
+    offsets_record "restore attempt $i: nvidia-settings -a $BOOT_CORE, $BOOT_MEM exited $rc, read back '$now': $(echo "$out" | tr '\n' ' ')"
+    [ "$i" -lt 3 ] && sleep 2
+  done
+  head=
+  next="every later run on this card is in the wrong state until this is run:"
+  if [ "$rc" = 0 ] && [ "$now" = "$BOOT_CORE $BOOT_MEM" ]; then
+    OFFSETS_SET=0
+    offsets_record "restored: nvidia-settings -a $BOOT_CORE, $BOOT_MEM exited 0 and read back '$now'"
+    if timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh --expect > "$OUT/gpu_state_after_restore.txt" 2>&1; then
+      offsets_record "bench/gpu_state.sh --expect passed after the restore"
+    else
+      OFFSETS_FAILED="bench/gpu_state.sh --expect failed after the restore: $(tr '\n' ' ' < "$OUT/gpu_state_after_restore.txt")"
+      head="the clock offsets read back +$BOOT_CORE / +$BOOT_MEM, but bench/gpu_state.sh --expect failed after the restore"
+      head="$head, $(grep -m1 '^not as expected: ' "$OUT/gpu_state_after_restore.txt" || echo "see $OUT/gpu_state_after_restore.txt")"
+      next="every later run on this card is refused until what that names is set back and this passes:"
+    fi
+  elif [ "$now" = "$BOOT_CORE $BOOT_MEM" ]; then
+    OFFSETS_FAILED="on the last of three tries nvidia-settings -a $BOOT_CORE, $BOOT_MEM exited $rc, although the offsets read back '$now'"
+    head="the clock offsets read back +$BOOT_CORE / +$BOOT_MEM, but the restore is not confirmed: $OFFSETS_FAILED"
+  elif [ "$rc" != 0 ]; then
+    OFFSETS_FAILED="nvidia-settings -a $BOOT_CORE, $BOOT_MEM failed three times (last exit $rc, read back '$now')"
+  else
+    OFFSETS_FAILED="the offsets read back '$now' after three restores, not '$BOOT_CORE $BOOT_MEM'"
+  fi
+  if [ -n "$OFFSETS_FAILED" ]; then
+    printf '%s\n%s\n  %s\n' "$OFFSETS_FAILED" "${next^}" "$MANUAL_RESTORE" > "$OUT/OFFSETS_NOT_RESTORED"
+    offsets_record "RESTORE FAILED: $OFFSETS_FAILED"
+    {
+      echo "################################################################################"
+      echo "WARNING: ${head:-the clock offsets were NOT restored to +$BOOT_CORE / +$BOOT_MEM: $OFFSETS_FAILED}"
+      echo "WARNING: $next"
+      echo "  $MANUAL_RESTORE"
+      echo "################################################################################"
+    } >&2
+  fi
+}
+
 T_START=$(date '+%Y-%m-%d %H:%M:%S')
 ARMED=0
 cleanup() {
-  trap '' INT TERM HUP
+  # PIPE too: with stderr on a pipe whose reader is gone (`2>&1 | tee`, then
+  # ^C), the first WARNING line would kill the cleanup before the locks, the
+  # sampler, the kernel log and the power limit
+  trap '' INT TERM HUP PIPE
   # the replay stopped where it is first, so it sends nothing more; then the
-  # clock, before anything else that could keep the card locked; then its TERM
+  # clock or the offsets, before anything else that could keep the card in the
+  # run's state; then its TERM
   [ "$ARMED" = 1 ] && [ -s "$PIDS/replay" ] && pkill -STOP -s "$(cat "$PIDS/replay")" 2>/dev/null
   restore_clocks
+  restore_offsets
   if [ "$ARMED" = 1 ]; then
     [ -e "$PIDS/replay" ] && stop replay
     for p in $(pgrep -x llama-server); do
@@ -208,12 +310,13 @@ cleanup() {
   fi
   rm -rf "$PRE"
   for T in "${TAKEN[@]}"; do rm -f "$T"; done
-  if [ -n "$LGC_FAILED" ]; then
+  if [ -n "$LGC_FAILED" ] || [ -n "$OFFSETS_FAILED" ]; then
     rm -f "$OUT/RUN_COMPLETE"
     exit 3
   fi
 }
 on_signal() {
+  trap '' PIPE
   echo "stopped by signal $1" >&2
   [ "$ARMED" = 1 ] && printf 'stopped by signal %s\n' "$1" >> "$OUT/STOPPED.txt"
   exit "$2"
@@ -222,6 +325,9 @@ trap cleanup EXIT
 trap 'on_signal SIGINT 130' INT
 trap 'on_signal SIGTERM 143' TERM
 trap 'on_signal SIGHUP 129' HUP
+# a write to a pipe nobody reads (only tee died) stops the run as a signal; a
+# handler, not an ignore, so the children started later keep the default
+trap 'on_signal SIGPIPE 141' PIPE
 
 ver=$("$SERVER" --version 2>&1)
 case "$ver" in *"commit $PIN"*) ;; *) die "llama-server is not commit $PIN: $ver" ;; esac
@@ -245,7 +351,7 @@ pgrep -x llama-server >/dev/null && die "a llama-server is running"
 ss -ltn "sport = :$BENCH_PORT" | grep -q LISTEN && die "port $BENCH_PORT is in use"
 quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /dev/null)
 [ $? = 0 ] || die "the host is not quiet, outside this driver: $(echo "$quiet" | sed 's/$/;/' | tr '\n' ' ')"
-# after the load and quiet checks above: the suite itself loads the host for about a minute
+# after the load and quiet checks above: the suite itself loads the host for about two minutes
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -q tests.test_prefill_replay > "$PRE/preflight_tests.txt" 2>&1 \
   || { cat "$PRE/preflight_tests.txt" >&2; false; } \
   || die "the replay's tests do not pass: $(grep -E '^(FAIL|ERROR):' "$PRE/preflight_tests.txt" | tr '\n' ' ')"
@@ -253,11 +359,18 @@ ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.cla
 [ "$ic" = False ] || die "the operator's Claude Code settings do not turn idle compaction off ($ic)"
 sudo -n true 2>/dev/null || die "sudo -n fails: the kernel log could not be read"
 expect_state() {
-  timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh --expect > "$1" 2>&1
+  timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh "${STATE_EXPECT[@]}" > "$1" 2>&1
   local rc=$?
-  [ "$rc" = 124 ] && die "bench/gpu_state.sh --expect timed out after $OBS_TIMEOUT s ($2)"
-  [ "$rc" = 0 ] || die "the card's clock state is not the one every phase ran in ($2): $(tr '\n' ' ' < "$1")"
+  [ "$rc" = 124 ] && die "bench/gpu_state.sh ${STATE_EXPECT[*]} timed out after $OBS_TIMEOUT s ($2)"
+  [ "$rc" = 0 ] || die "the card's clock state is not $STATE_DESC ($2): $(tr '\n' ' ' < "$1")"
 }
+if [ "$ZERO" = 1 ]; then
+  # the query the set and the restore will use reads the offsets the boot service applied
+  now=$(offsets_now)
+  [ "$now" = "$BOOT_CORE $BOOT_MEM" ] \
+    || die "--zero-offsets: nvidia-settings on :0 reads the offsets as '$now', not '$BOOT_CORE $BOOT_MEM'; nothing was changed"
+  offsets_record "checked before the change: sudo -n env DISPLAY=:0 nvidia-settings -t -q read '$now'"
+fi
 expect_state "$PRE/gpu_state.txt" "before the run"
 if [ -n "$LGC" ]; then
   # the restore is shown to work before anything is locked
@@ -278,6 +391,27 @@ if [ -n "$LGC" ]; then
     || die "sudo -n nvidia-smi -i 0 -lgc $LGC failed: $(echo "$out" | tr '\n' ' ')"
   lgc_record "locked: sudo -n nvidia-smi -i 0 -lgc $LGC: $(echo "$out" | tr '\n' ' ')"
 fi
+if [ "$ZERO" = 1 ]; then
+  OFFSETS_SET=1   # before the call: an interrupt during it still restores
+  out=$(set_offsets 0 0) \
+    || die "--zero-offsets: nvidia-settings -a 0, 0 failed: $(echo "$out" | tr '\n' ' ')"
+  now=$(offsets_now)
+  offsets_record "zeroed: sudo -n env DISPLAY=:0 nvidia-settings -c :0 -a $NVS_CORE=0 -a $NVS_MEM=0, read back '$now': $(echo "$out" | tr '\n' ' ')"
+  [ "$now" = "0 0" ] || die "--zero-offsets: the offsets read back '$now' after they were set to 0, not '0 0'"
+  read -r zg zm < <(timeout "$OBS_TIMEOUT" nvidia-smi --query-gpu=clocks.max.graphics,clocks.max.memory \
+    --format=csv,noheader,nounits | head -1 | tr -d ',')
+  [[ ${zg:-} =~ ^[0-9]{3,5}$ && ${zm:-} =~ ^[0-9]{3,5}$ ]] \
+    || die "--zero-offsets: nvidia-smi reported no maximum clocks with the offsets at 0 ('${zg:-}', '${zm:-}')"
+  [ "$zg" -le 2220 ] && [ "$zm" -le 10151 ] \
+    || die "--zero-offsets: with the offsets at 0 nvidia-smi reports maximum clocks $zg, $zm, above the booted 2220, 10151"
+  ZEROED=$zg,$zm
+  offsets_record "maximum clocks nvidia-smi reports with the offsets at 0: graphics $zg MHz, memory $zm MHz"
+  STATE_EXPECT=(--expect-zeroed "$ZEROED")
+  STATE_DESC="the zeroed one recorded at the start (offsets 0, 0; maximum clocks $zg, $zm)"
+  expect_state "$OUT/gpu_state_zeroed.txt" "after the offsets were zeroed"
+  offsets_record "bench/gpu_state.sh ${STATE_EXPECT[*]} passed"
+fi
+GATE="bash bench/gpu_state.sh ${STATE_EXPECT[*]}"
 
 spawn tele env BENCH_TELEMETRY_OUT="$OUT/telemetry.csv" taskset -c "$TELE_CPU" chrt -i 0 \
   bash bench/gpu_telemetry.sh raw 1 replay >> "$OUT/telemetry.start" 2>&1 || die "the GPU sampler did not start"
@@ -289,10 +423,17 @@ sleep 2
   echo "llama-server: $ver" | tr '\n' ' '; echo
   echo "replay options: ${ARGS[*]}"
   echo "locked graphics clock: ${LGC:-none}  label: ${LABEL:-none}"
+  if [ "$ZERO" = 1 ]; then
+    echo "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then ${ZEROED/,/, } MHz)"
+  else
+    echo "offsets_zeroed: no (as booted: graphics +$BOOT_CORE, memory transfer rate +$BOOT_MEM)"
+  fi
+  echo "crash gate and every check of the card in the run: $GATE"
   echo "client cpus: $CLIENT_CPUS  sampler cpu: $TELE_CPU"
   env | grep -E '^(BENCH_|LLAMA_SERVER_BIN|MODEL_)' | sort
   cat "$M.sha256ok" "$M2.sha256ok"
   cat "$OUT/gpu_state.txt"
+  [ "$ZERO" = 1 ] && { echo "after zeroing:"; cat "$OUT/gpu_state_zeroed.txt"; }
   nvidia-smi --query-gpu=name,driver_version,power.limit --format=csv
   free -b
   echo "loadavg: $(cat /proc/loadavg)"
@@ -304,12 +445,12 @@ LOCKARGS=()
 for T in "${TAKEN[@]}"; do LOCKARGS+=(--lock "$T"); done
 echo "[$(date +%T)] replay: ${ARGS[*]}"
 spawn replay env -i "${RUNNER_ENV[@]}" REPLAY_LOCK_PID=$$ taskset -c "$CLIENT_CPUS" \
-  python3 bench/prefill_replay.py --out "$OUT" "${LOCKARGS[@]}" --crash-gate "bash bench/gpu_state.sh --expect" \
-  ${LGC:+--locked-clocks "$LGC"} "${ARGS[@]}" > "$OUT/replay.console" 2>&1 || die "the replay did not start"
+  python3 bench/prefill_replay.py --out "$OUT" "${LOCKARGS[@]}" --crash-gate "$GATE" \
+  ${LGC:+--locked-clocks "$LGC"} ${ZEROED:+--offsets-zeroed "$ZEROED"} "${ARGS[@]}" > "$OUT/replay.console" 2>&1 || die "the replay did not start"
 wait "${WAITPID[replay]}"; rc=$?
 unset "WAITPID[replay]"; rm -f "$PIDS/replay"
 echo "[$(date +%T)] replay exited $rc"
-[ -f "$OUT/CRASH_GATE_FAILED" ] && die "bench/gpu_state.sh --expect failed after a crash: $(head -1 "$OUT/CRASH_GATE_FAILED")"
+[ -f "$OUT/CRASH_GATE_FAILED" ] && die "$GATE failed after a crash: $(head -1 "$OUT/CRASH_GATE_FAILED")"
 [ "$rc" = 0 ] && [ -f "$OUT/REPLAY_COMPLETE.json" ] || die "the replay stopped (exit $rc): $(tail -3 "$OUT/replay.console" | tr '\n' ' ')"
 alive tele || die "the GPU sampler died"
 expect_state "$OUT/gpu_state_after.txt" "at the end"

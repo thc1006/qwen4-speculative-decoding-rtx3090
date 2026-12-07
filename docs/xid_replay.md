@@ -68,12 +68,12 @@ replaced and charged to no request; the report lists it. The run ends at
 `--requests N` scored requests, after `--budget-s S` seconds, or at
 `--max-crashes K`, and at once if the driver is gone (the tool checks the
 driver's pid before every request: without the driver nothing would restore
-a locked clock).
+a locked clock or zeroed offsets).
 
 ## Running it
 
 ```
-bash bench/run_replay.sh [--lgc MIN,MAX] [--label NAME] [options]
+bash bench/run_replay.sh [--lgc MIN,MAX | --zero-offsets] [--label NAME] [options]
 python3 analysis/replay_report.py results/diag/xid_replay_<stamp>_<label> [...] > report.md
 ```
 
@@ -87,13 +87,15 @@ The driver runs the same checks as `bench/run_d.sh`:
 - a load average under 1.0;
 - a quiet host (`bench/quiet_host.py`);
 - this tool's tests, after the two checks above, since they load the host
-  for about a minute;
+  for about two minutes;
 - the card's clock state (`bench/gpu_state.sh --expect`) before the run,
-  after every crash and at the end.
+  after every crash and at the end; with `--zero-offsets`, every check after
+  the offsets are zeroed is `bench/gpu_state.sh --expect-zeroed GMAX,MMAX`
+  instead (see below).
 
 It also runs the 1 s GPU sampler (`telemetry.csv`) and keeps the kernel log
 of the run (`kernel.log`). The server runs on vCPUs 0-7, the client on 8-10
-and the sampler on 11. Clock offsets are never touched.
+and the sampler on 11. Clock offsets are touched only by `--zero-offsets`.
 
 Options (`python3 bench/prefill_replay.py --help` lists all of them):
 
@@ -107,12 +109,14 @@ Options (`python3 bench/prefill_replay.py --help` lists all of them):
 | `--thermal cold [--idle-s S]` | waits S seconds (default 60) with the card idle before every scored request; refused with `--precede-decode` |
 | `--thermal warm [--warm-temp T]` | after every server start, sends 512-token requests until the card reaches T degrees C (default 80); only the start state, see below |
 | `--lgc MIN,MAX` (driver) | locks the graphics clock with `nvidia-smi -lgc MIN,MAX` for the run (see below) |
+| `--zero-offsets` (driver) | sets both clock offsets to 0 for the run and restores +100 and +800 after it (see below); never with `--lgc` |
 | `--prompts mt\|synthetic\|all`, `--mt-copies K`, `--synth A,B,S` | which prompts a block holds |
 
 Options are never abbreviated: the tool refuses `--req` for `--requests`, and
 the driver refuses any option that is or abbreviates one it sets itself
-(`--out`, `--lock`, `--locked-clocks`, `--crash-gate`, `--kernel-log-cmd`,
-`--check-args`; so `--ou`, `--crash`, `--locked` too).
+(`--out`, `--lock`, `--locked-clocks`, `--offsets-zeroed`, `--crash-gate`,
+`--kernel-log-cmd`, `--check-args`; so `--ou`, `--crash`, `--locked`,
+`--offsets` too).
 
 Neither `CUDA_LAUNCH_BLOCKING` nor `GGML_CUDA_DISABLE_GRAPHS` can come from
 the operator's shell: the driver unsets them, and the tool refuses to run if
@@ -146,6 +150,89 @@ restore. The report's Runs table shows the highest graphics clock in the
 telemetry, so you can see whether the lock held. If you keep a result, add a
 line to `HOST_CHANGES.log`.
 
+### Zeroed clock offsets (`--zero-offsets`)
+
+At boot, `gpu-overclock.service` starts a headless Xorg on `:0` (with `-ac`)
+and `/usr/local/bin/gpu-apply-offsets.sh` sets a graphics clock offset of
++100 MHz and a memory transfer rate offset of +800 on every performance
+level. Every phase ran with them. This option sets both to 0 for the run and
+puts them back afterwards. It is off unless given and changes the host for
+the length of the run. The driver refuses it together with `--lgc`: one
+change to the card per run.
+
+The driver reads and sets the offsets with `nvidia-settings` through `:0`
+under `sudo -n`, as root, as the boot script does and as
+`bench/gpu_state.sh` reads them. Because the Xorg runs with `-ac`, a query
+works without sudo as well; whether an assignment does was not tried, so the
+driver does not depend on it. The commands, in order:
+
+1. Before anything changes: `sudo -n env DISPLAY=:0 nvidia-settings -t -q
+   '[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels' -q
+   '[gpu:0]/GPUMemoryTransferRateOffsetAllPerformanceLevels'` must read 100
+   and 800, and `bench/gpu_state.sh --expect` must pass. Otherwise the run
+   is refused and nothing is changed.
+2. The driver marks the offsets as changed, then runs `sudo -n env
+   DISPLAY=:0 nvidia-settings -c :0 -a
+   '[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels=0' -a
+   '[gpu:0]/GPUMemoryTransferRateOffsetAllPerformanceLevels=0'`. An
+   interrupt during that call still leads to a restore.
+3. The same query must read 0 and 0. The driver then records the maximum
+   clocks `nvidia-smi --query-gpu=clocks.max.graphics,clocks.max.memory`
+   reports (GMAX, MMAX; they must be numbers and not above the booted 2220
+   and 10151) and runs `bench/gpu_state.sh --expect-zeroed GMAX,MMAX`. If
+   any of this fails, the run stops before the sampler or a server starts,
+   and the restore below runs.
+4. From then on every check of the card is `bench/gpu_state.sh
+   --expect-zeroed GMAX,MMAX`: offsets 0 and 0, fan control 0, the maximum
+   clocks recorded in step 3, a power limit of 420 W. That is the replay's
+   crash gate (`--crash-gate`, recorded in `replay_env.json`) and the check
+   at the end. The booted `--expect` would fail in this state; the tool
+   refuses a crash gate that does not match the mode.
+5. The EXIT trap, on every way out except SIGKILL, first stops the replay
+   where it is (SIGSTOP to its session), then sets 100 and 800 with the
+   command of step 2, reads them back, up to three tries 2 s apart, and runs
+   `bench/gpu_state.sh --expect`; only then does it send the replay its
+   TERM. The server runs in a session of its own and is not stopped, so a
+   request already in flight can finish during the restore.
+6. If the restore fails three times, the offsets do not read back 100 and
+   800, or `--expect` fails after them, the driver prints a `WARNING` block,
+   writes `OFFSETS_NOT_RESTORED` with the reason and the command to run by
+   hand, removes `RUN_COMPLETE`, and exits 3. The first line of the block
+   says what was seen: offsets that were not restored; offsets that read back
+   100 and 800 while the command that set them still failed on the third try;
+   or offsets that are back while `--expect` fails on something else, which
+   `bench/gpu_state.sh` names (for example `power_limit_w=450 (want 420)`).
+   The command is:
+
+   ```
+   sudo env DISPLAY=:0 nvidia-settings -c :0 -a '[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels=100' -a '[gpu:0]/GPUMemoryTransferRateOffsetAllPerformanceLevels=800' && bash bench/gpu_state.sh --expect
+   ```
+
+If the driver is killed outright, the replay stops before its next request
+(it checks the driver's pid before each one, in every mode), but the offsets
+stay at 0 until someone runs that command, or until the next boot applies
+them again.
+
+A boot also sets the power limit to 450 W: `gpu-overclock.service` runs
+`/usr/bin/nvidia-smi -pl 450` before it starts the Xorg. `HOST_CHANGES.log`
+records this ("sets the power limit to 450 W") and that the limit was then set
+to 420 W by `sudo nvidia-smi -pl 420`, before any Qwen4 run. The service has
+`Restart=on-failure`, so if the Xorg on :0 exits with an error it is started
+again within seconds and sets 450 W and +100 / +800 again, during a run too.
+In a zero-offset run the next check of the card, `--expect-zeroed` in the
+crash gate or at the end, then fails, and the run stops without
+`RUN_COMPLETE`. After a reboot or such a restart, `run_replay.sh`
+and `run_d.sh` refuse to start (`power limit is 450.00 W, not 420`), as does
+`bench/gpu_state.sh --expect` (`power_limit_w=450 (want 420)`), until the
+limit is set back with `sudo nvidia-smi -i 0 -pl 420`.
+
+`offsets.txt` in the run's directory records each step; `gpu_state_zeroed.txt`
+the state right after zeroing; `gpu_state_after_restore.txt` the state after
+the restore. `env.txt` has an `offsets_zeroed:` line and the gate's command.
+Each row's `conditions` carries `offsets_zeroed`, so the report keeps zeroed
+runs apart from the others. If you keep a result, add a line to
+`HOST_CHANGES.log`.
+
 ## What each condition tests
 
 The hypotheses are from the research notes of 2026-12-07 and are numbered as
@@ -165,6 +252,7 @@ there:
 | `--launch-blocking` | Which kernel hangs? | With launches synchronous, the error comes at the call of the kernel that did not finish, and the backtrace in the server log names it (MoE `mul_mat_q`, flash attention, gated delta net, cuBLAS). It also changes timing: if crashes go away, that points at overlap between kernels (an H2 race), not at one kernel. Slow; never use it for speed. |
 | `--disable-graphs` | Is it the known llama.cpp CUDA-graph hang? | Expected: no change. Graphs are used in decode, not prefill, and that known hang logs Xid 8, not 109. Cheap to rule out, and most useful together with `--precede-decode`. |
 | `--thermal cold` / `warm` | Does the card's state at the start of a request matter? | In Phases A to E, crashes were 2 to 2.8 times as likely when the clock in the 2 s before the request was at 2025 MHz or more, that is, a cooler card at a higher boost bin. That was found after the fact. H1 predicts cold > warm. `cold` idles before every scored request, so it holds for each one. `warm` only sets the state at each server start: the back-to-back prefills that follow set their own, so the label describes the start, not the requests; the per-condition clock table is what the requests had. |
+| `--zero-offsets` | Do the clock offsets take part in the hang? | `docs/xid_findings.md` found that a locked clock cannot answer this, since it keeps the +100 graphics offset at every bin and leaves the memory offset alone. H1 with the offsets as the margin that runs out predicts a drop at 0 and 0; H2 and H3 predict no change. A drop does not say which offset matters: both are removed together. |
 | `--lgc MIN,MAX` | Does keeping the card out of its top boost bins remove the hang? | The most direct test of H1. For example `--lgc 210,1995` keeps it under the 2025 and 2040 MHz bins. H1 predicts a drop; H2 and H3 predict no change. It changes the system being measured, so it is the owner's decision. |
 | `--arm spec-mtpe-n1` | Does the MTP head's own prefill matter? | In Phases A to E, crash rates were about the same across arms (0.041 to 0.045 at the six prompts). The backtrace of one Phase E crash in an MTP arm ran through the MTP draft context's processing of the prompt. |
 
@@ -180,8 +268,11 @@ trigger, and content (routing) is part of it.
 condition add up; runs under different conditions stay in separate columns.
 The report has these sections:
 
-- **Runs**: each run's condition, scored requests, failures, servers started,
-  why it ended, whether the driver completed, and the highest graphics clock.
+- **Runs**: each run's condition, its clock offsets (as booted, or 0 and 0
+  with the maximum clocks recorded then), scored requests, failures, servers
+  started, why it ended, whether the driver completed, and the highest
+  graphics clock. Every condition carries `offsets=booted` or `offsets=zero`;
+  a run from before `--zero-offsets` existed ran as booted.
 - **By the prompt's main chunk at the default -ub**: failures out of scored
   requests in 10-token buckets of n - 28 (each labelled by the nearest
   multiple of 10), per condition. A prompt stays in its row whatever the
@@ -236,7 +327,7 @@ Limits:
 
 | item | time |
 |---|---|
-| driver checks, this tool's tests, telemetry start | about 1.5 min |
+| driver checks, this tool's tests, telemetry start | about 2.5 min |
 | server start | 15 to 20 s, at the start and after every failure |
 | fitting the synthetic prompts (tokenizer only, no GPU work) | a few seconds |
 | prefill-only request | about 0.15 s; a block of 38 prompts is about 6 s |
@@ -315,3 +406,30 @@ minute between slices about 115 minutes. Then run
 `python3 analysis/replay_report.py results/diag/xid_replay_*` over them. The
 thermal conditions, `--disable-graphs` and `--lgc` come in a later session.
 `--lgc` needs the owner's decision because it changes the host.
+
+## A session on the clock offsets
+
+The owner approved a diagnostic window with both offsets at 0, restored to
++100 and +800 afterwards; regular benchmark runs keep the offsets.
+Alternate the offsets as booted (A) and zeroed (B), A B A B, 10 minutes
+each, at the default `-ub`, with the synthetic prompts narrowed to the range
+where the first session saw failures (main chunks 150 to 340) plus the seven
+MT-Bench prompts:
+
+```
+bash bench/run_replay.sh --label offA1 --synth 150,340,10 --budget-s 600
+bash bench/run_replay.sh --label offB1 --zero-offsets --synth 150,340,10 --budget-s 600
+bash bench/run_replay.sh --label offA2 --synth 150,340,10 --budget-s 600
+bash bench/run_replay.sh --label offB2 --zero-offsets --synth 150,340,10 --budget-s 600
+python3 analysis/replay_report.py results/diag/xid_replay_*_offA1 results/diag/xid_replay_*_offB1 \
+  results/diag/xid_replay_*_offA2 results/diag/xid_replay_*_offB2 > report.md
+```
+
+A block is 27 prompts (20 synthetic, 7 MT-Bench). That is 40 minutes of
+runs; with each slice's start-up (about 2.5 min) and a minute between
+slices, about 55 minutes. Give the card that minute between slices, as above.
+After each B slice, check that its directory has `RUN_COMPLETE` and no
+`OFFSETS_NOT_RESTORED`, and that `bash bench/gpu_state.sh --expect` passes,
+before the next slice starts; an A slice refuses to start anyway if the
+offsets are not back, since its preflight runs `--expect`. The report puts
+A and B in separate columns and lists the maximum clocks of each B run.

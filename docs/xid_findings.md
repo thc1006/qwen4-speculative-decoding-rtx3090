@@ -4,9 +4,10 @@ Diagnostic, not a registered phase. The tool and how to read it are in
 `docs/xid_replay.md`; the reports are
 `analysis/diag/replay_report_step1_20261207.md` and
 `analysis/diag/replay_report_blocking_20261207.md`, from the runs in
-`results/diag/`. All runs used main at c077d7f, the `baseline` server of
-Phases A to F (no speculation), the clock offsets as in every phase, and no
-locked clock.
+`results/diag/`. The runs of 2026-12-07 used main at c077d7f, the
+`baseline` server of Phases A to F (no speculation), the clock offsets as in
+every phase, and no locked clock; the session of 2026-12-08 has its own
+section below.
 
 ## What was run
 
@@ -55,15 +56,16 @@ from 120 to 420 tokens. A server that died was restarted and the run went on.
 
 ## What it does not show
 
-Whether the clock offsets are needed for the hang. A locked clock
-(`nvidia-smi -lgc`) would move the card to a lower bin but keep the +100 MHz
-graphics offset at every bin, and leaves the +800 memory offset alone, so it
-cannot answer this; only a run with the offsets removed can. Nothing here
-separates a defect in the MMQ kernel from a card that a defect-free kernel
-drives past its margin at these sizes. The size dependence fits either. The
-server runs its kernels on one stream here, so `CUDA_LAUNCH_BLOCKING` does not
-change their order or let them overlap; it adds a pause after each launch,
-which changes the load as much as any timing.
+Whether the clock offsets are needed for the hang. A locked clock (`nvidia-smi
+-lgc`) would move the card to a lower bin but keep the +100 MHz graphics
+offset at every bin, and leaves the +800 memory offset alone, so it cannot
+answer this; only a run with the offsets removed can, and the session of
+2026-12-08 below was such a run. Nothing in these two runs separates a defect
+in the MMQ kernel from a card that a defect-free kernel drives past its margin
+at these sizes. The size dependence fits either. The server runs its kernels
+on one stream here, so `CUDA_LAUNCH_BLOCKING` does not change their order or
+let them overlap; it adds a pause after each launch, which changes the load as
+much as any timing.
 
 ## What follows for the benchmark
 
@@ -74,4 +76,58 @@ the same prompts. Phase B's one Xid 109 was at `launch_mul_mat_q`
 (Xid 13 with 31 or 43), which no replay run produced. A later phase can pass
 `-ub 128` to all arms to make the hang rare; that changes how prompts are
 processed (smaller batches) and has to be registered and its prompt-processing
-cost measured before a phase relies on it.
+cost measured before a phase relies on it. After the session below, Phase G
+and later phases run at stock clocks instead.
+
+## The clock offsets, 2026-12-08
+
+Diagnostic, not a registered phase. Main at 8b67be5, `bench/run_replay.sh`
+with and without `--zero-offsets` (`docs/xid_replay.md`), the `baseline`
+server, the default `-ub`, synthetic prompts whose main chunk runs from 150 to
+340 tokens and the seven MT-Bench prompts. Four 10-minute slices from 01:07 to
+02:01, the offsets as booted (+100 MHz graphics, +800 MT/s memory) and both at
+0 alternated, A B A B. Report:
+`analysis/diag/replay_report_offsets_20261208.md`; the pooled counts and the
+card's temperature, power and clock:
+`analysis/diag/offsets_summary_20261208.md` (`analysis/offsets_summary.py`);
+runs: `results/diag/xid_replay_20261208_*_off*`.
+
+- **With both offsets at 0 nothing failed.** As booted, 44 of 821 prefills
+  failed (22 of 381 and 22 of 440); with the offsets at 0, none of 9,147
+  (4,540 and 4,607; exact 95 % upper bound 0.0004). Prompts whose main chunk
+  lies in 165 to 220 failed in 28 of 366 as booted and in none of 4,065 at 0.
+  Every failure was a crash with an Xid 109, Info 0xc003, naming its own
+  server, and the server was restarted after each and came up healthy. The
+  zeroed slices answered eleven times as many requests because they had no
+  hangs and restarts to wait out.
+- **The zeroed slices ran hotter.** In the samples where the card was busy,
+  the zeroed slices had medians of 79 and 80 °C (at most 82) and of 350 and
+  353 W. As booted, most busy samples fell in hangs (191 of 235 and 187 of
+  239), and the busy medians were 151 and 152 W; outside the hangs the
+  medians were 61.5 and 63 °C (at most 66) and 308 and 339 W. A cooler card
+  does not explain the difference.
+- **Zeroed, the card had its stock maximum clocks.** nvidia-smi reported
+  maximum clocks of 2,130 and 9,751 MHz with the offsets at 0, the stock
+  values in PREREGISTRATION.md's erratum. While busy, the zeroed card's
+  graphics clock had a median of 1,905 MHz and reached at most 1,965 and
+  1,980; as booted, outside the hangs, the medians were 2,017.5 and 2,040.
+- **H1 of `docs/xid_replay.md`, an overclocked operating point that is not
+  stable enough, predicted a drop with the offsets at 0; H2 and H3 predicted
+  no change.** The drop came. It does not show that the MMQ kernel is free of
+  a defect that stock clocks merely avoid.
+
+What it does not show: which offset matters, since both were set to 0
+together. As booted, the busy clock outside the hangs was above the 1,980 MHz
+the zeroed card reached at most in 80 of 96 samples, and 1 s samples do not
+show the clock at the moment a hang began; a higher clock, or the lower
+voltage at which a positive offset reaches a given clock, would fit the
+graphics offset, and the data fit the memory offset equally. It covers prefill
+of short prompts on the `baseline` server, one card, twenty minutes for each
+condition; none in 9,147 bounds the rate at stock clocks, it does not show the
+hang cannot happen there. Phases A to F all ran with the offsets, and their
+crash shares are those of the overclocked card.
+
+What follows: the owner decided on 2026-12-08 that Phase G and later phases
+run with both offsets at 0 for the whole run, restored afterwards, and at the
+default `-ub`, which drops the `-ub 128` plan. Phase G's registration is
+revised before it runs.
