@@ -71,7 +71,7 @@ DECODE_MAX_TOKENS = 512
 # start of the last user message, and min(n_batch, 4 + n_ubatch) and 4 tokens
 # before the end, where it makes its context checkpoints. Every prompt here
 # has the same system prompt, so the user message starts at token 24 (every
-# Phase E log); with the default -ub 512 a prompt of up to 532 tokens is cut
+# Phase E log); with the default -ub 512 a prompt of up to 516 tokens is cut
 # at 24 and n - 4, and its main chunk is n - 28. With -ub 128 a prompt of 193
 # to 248 tokens is cut at 24, n - 132 and n - 4. Ubatches split within the
 # segments these cuts make; the server logs the segments.
@@ -219,8 +219,8 @@ def check_args(a: argparse.Namespace) -> list[str]:
         p.append("--mt-copies must be 1 or more")
     try:
         t = synth_targets(a.synth)
-        if not t or min(t) < 16 or max(t) > 4000:
-            p.append(f"--synth {a.synth} gives no targets in 16 to 4000")
+        if not t or min(t) < 16 or max(t) > 512:
+            p.append(f"--synth {a.synth} gives no targets in 16 to 512 (above 512 the main segment is no longer n - 28)")
     except ValueError:
         p.append(f"--synth {a.synth!r} is not FIRST,LAST,STEP")
     if not a.check_args:

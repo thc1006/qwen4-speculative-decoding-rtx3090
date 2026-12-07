@@ -24,7 +24,7 @@ llama-server prefills a prompt in batches. At a274a3948
 starts a new batch at the start of the last user message, which is token 24
 for every prompt here, and at 4 + ub and 4 tokens before the end, where it
 makes its context checkpoints (ub is `-ub`, 512 by default). With the default
--ub, a prompt of n tokens up to 532 is cut at 24 and n - 4, and its main
+-ub, a prompt of n tokens up to 516 is cut at 24 and n - 4, and its main
 chunk is the middle batch, n - 28 tokens; that is the size Phases A to E
 crashed at. With `-ub 128`, a prompt of 193 to 248 tokens is cut at 24,
 n - 132 and n - 4: batches of 24, n - 156, 128 and 4. The server logs these
