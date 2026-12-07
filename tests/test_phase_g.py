@@ -645,7 +645,7 @@ WRAP_STOPS = ("import importlib.util, sys\nsys.argv = ['@RUNNER@']\n"
               "m.stop_server = stop_server\nm.main()\n")
 # what a load pilot's files and console must not hold: the timing lines a
 # server log has, and HANG.json's times
-PILOT_GONE = ("prompt processing", "n_gen =", "dur(b,g,a)", "tg = ", "t/s", "since_request", "since_ready")
+PILOT_GONE = ("prompt processing", "n_gen =", "dur(b,g,a)", "tg = ", " t/s", "since_request", "since_ready")
 
 
 def wrap_stops(k: "GKit", t: int) -> tuple[str, Path]:
@@ -1294,7 +1294,7 @@ while :; do sleep 0.1; done
 '''
 # the nvidia-settings stub, at the restore: each fake server's state
 SERVER_STATE = '''        if [ "$kind" = restore ] && [ -e "$S/record_server_state" ]; then
-          for n in server other; do
+          for n in server other prefix; do
             [ -s "$S/${n}_pid" ] && ps -o stat= -p "$(cat "$S/${n}_pid")" >> "$S/${n}_state_at_restore"
           done
         fi
@@ -1659,9 +1659,24 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
                                       "BENCH_OUT": str(k.repo / "results" / "g1_20000101_000000" / "sq1")},
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         pids = []
+        prefix = []
+
+        def start_prefix_then_term(proc):
+            # a server whose BENCH_OUT shares this run's directory name as a prefix:
+            # only the "/" after $OUT keeps it out of the match
+            def run_dir():
+                found = [d for d in (k.repo / "results").glob("g1_*") if d.name != "g1_20000101_000000"]
+                return found[0] if found else None
+            wait_until(lambda: run_dir() is not None, 120)
+            prefix.append(subprocess.Popen(
+                [str(fb / "llama-server"), "prefix"], start_new_session=True,
+                env={"PATH": "/usr/bin:/bin", "BENCH_OUT": str(run_dir()) + "x/sq1"},
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            wait_until(lambda: (k.state / "prefix_pid").exists(), 30)
+            self.term_when_running(k)(proc)
         try:
             self.assertTrue(wait_until(lambda: (k.state / "other_pid").exists(), 30))
-            p, out = self.drive(k, modes={"sq1": "server"}, on_start=self.term_when_running(k))
+            p, out = self.drive(k, modes={"sq1": "server"}, on_start=start_prefix_then_term)
             if (k.state / "server_pid").exists():
                 pids.append(int((k.state / "server_pid").read_text()))
             self.assertEqual(p.returncode, 143, p.stderr)
@@ -1685,6 +1700,11 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
             self.assertTrue(states and not any(x.startswith("T") for x in states), states)
             self.assertIsNone(other.poll())
             self.assertFalse((k.state / "other_termed").exists())
+            # and the server whose BENCH_OUT only starts with this run's directory name
+            states = (k.state / "prefix_state_at_restore").read_text().split()
+            self.assertTrue(states and not any(x.startswith("T") for x in states), states)
+            self.assertIsNone(prefix[0].poll())
+            self.assertFalse((k.state / "prefix_termed").exists())
             self.assertEqual(k.assigns(), SET + RESTORE)
             self.restored(k, p, out)
         finally:
@@ -1693,6 +1713,9 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
                     os.kill(pid, signal.SIGKILL)
             other.kill()
             other.wait()
+            for q in prefix:
+                q.kill()
+                q.wait()
 
     def test_an_interrupt_during_the_set_still_restores(self):
         k = DKit()

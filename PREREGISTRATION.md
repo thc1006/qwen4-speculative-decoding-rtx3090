@@ -2741,7 +2741,7 @@ replay of 2026-12-07 (`docs/xid_findings.md`) reproduced the hang with the
 baseline's server alone: at the default `-ub`, 43 of 967 prefills failed,
 every one an Xid 109 (Info 0xc003) against its server, at main chunks of 150
 to 340 tokens. Run with `CUDA_LAUNCH_BLOCKING=1`, every failure was reported
-at `launch_mul_mat_q` (`mmq.cuh:1600`): the quantised matrix product, MMQ.
+at `launch_mul_mat_q` (`mmq.cuh:1600`): the quantized matrix product, MMQ.
 With `-ub 128`, 3 of 6129 prefills failed. On 2026-12-08 the replay alternated
 the offsets as booted with both at 0 (`docs/xid_findings.md`, "The clock
 offsets, 2026-12-08"): as booted 44 of 821 prefills failed, with both at 0

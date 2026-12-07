@@ -244,10 +244,10 @@ alive() { [ -s "$PIDS/$1" ] && pgrep -s "$(cat "$PIDS/$1")" >/dev/null 2>&1; }
 run_servers() {
   local d c
   for d in /proc/[0-9]*; do
-    c=; read -r c < "$d/comm" 2>/dev/null
+    c=; read -r c 2>/dev/null < "$d/comm"
     [ "$c" = llama-server ] || continue
     # a here-string, not a pipe: grep -q's early exit would fail tr, and pipefail the match
-    grep -q "^BENCH_OUT=$OUT/" <<< "$(tr '\0' '\n' < "$d/environ" 2>/dev/null)" && echo "${d#/proc/}"
+    grep -q "^BENCH_OUT=$OUT/" <<< "$(tr '\0' '\n' 2>/dev/null < "$d/environ")" && echo "${d#/proc/}"
   done
   return 0
 }
