@@ -2763,9 +2763,9 @@ cannot occur there, and no rate for this phase's prompts is derived from it.
 Phase B's llama-bench fills, with the offsets, did pass pieces of 512: 3 of 63
 attempts failed, one with an Xid 109 caught in `launch_mul_mat_q` and two with
 faults of another kind, Xid 13 with 31 or 43, which no replay produced;
-nothing is known of either at stock clocks. The crash classes, the resume rule
-and the crash rule below therefore stay as they were written when this phase
-was to run with the offsets.
+nothing is known of either at stock clocks. The crash classes, the crash rule
+and the resume rule below, but for its crash gate (Clock state), therefore
+stay as they were written when this phase was to run with the offsets.
 
 At the default `-ub` a prompt's batches end at token 24, every 2,048 tokens
 after it, and 516 and 4 tokens before the prompt's end, and each is cut into
@@ -2792,36 +2792,39 @@ to three tries) and runs `bench/gpu_state.sh --expect`, and only then ends the
 runner and the server; if that fails it writes `OFFSETS_NOT_RESTORED` with the
 command to run by hand, removes `RUN_COMPLETE` and exits 3. The host's boot
 configuration is not changed: a restart of `gpu-overclock.service` during the
-run applies +100, +800 and 450 W again: the next zeroed check, which may come
-only at the next crash or at the end of the square, hours later, fails and the
-run stops without verdicts (Phase D's "Stopped runs"), the requests sent
-between the restart and that check having run with the offsets; the restore's
-`--expect` then fails on the 450 W limit, so the driver writes
-`OFFSETS_NOT_RESTORED`, and the limit is set back to 420 W by hand. A reboot
-ends the run with its driver and brings back the same state, which the next
-driver's preflight refuses until the limit is 420 W again. A driver killed
-outright leaves the offsets at 0 until they are restored by hand, and the next
-driver refuses to start until then; the runner checks before each request that
-its driver is alive and stops if not, so it does not go on at 0 alone.
+run applies +100, +800 and 450 W again; the next zeroed check, which may come
+only at the next crash or when the runner invocation ends (the square's lasts
+hours), fails and the run stops without verdicts (Phase D's "Stopped runs"),
+the requests sent between the restart and that check having run with the
+offsets; the restore's `--expect` then fails on the 450 W limit, so the driver
+writes `OFFSETS_NOT_RESTORED`, and the limit is set back to 420 W by hand. A
+reboot ends the run with its driver and brings back the same state, which the
+next driver's preflight refuses until the limit is 420 W again. A driver
+killed outright leaves the offsets at 0 until they are restored by hand, and
+the next driver refuses to start until then; the runner checks before each
+request that its driver is alive and stops if not, so it does not go on at 0
+alone.
 
 Every earlier phase ran with the offsets, so this phase's absolute rates and
 times are not comparable with theirs; its results describe the card at stock
-clocks. This departs from the erratum's rule that every later phase runs in
-the state the earlier phases ran in and refuses any other (the clock-offset
-erratum, "What follows"), by the owner's decision of 2026-12-08. Its
-registered contrasts are taken within the phase, between arms run in the same
-state and block. The figures it borrows from Phases A, B and E were measured
-with the offsets. Their ratios (tokens a step, step costs in plain-token
-times, Phase B's retention, MTP's prompt-time factor) are assumed to carry
-over to stock clocks; the erratum takes about 3 % as a bound on the change of
-each depth's ratio to no speculation, and a change shared by all levels
-cancels in e and in the step cost's change. That bound comes from another
-model, other depths and a lower clock range, applied to Phase A's short
-prompts; a change that differs by level, as long contexts lean more on memory
-bandwidth, does not cancel, and its size is not known. The absolute figures
-(Phase A's rate, Phase B's pp512 rates) enter only the cost, the hang limits
-and the reason given against a 300 s window (Sensitivity analyses), and the
-load pilot measures the prompt times from which both are updated.
+clocks. This departs, by the owner's decision of 2026-12-08, from two rules of
+the erratum ("Erratum: the card ran with clock offsets in every phase", "What
+follows"): that the offsets stay as they are on this host, and that every
+later phase runs in the state the earlier phases ran in and refuses any other.
+Its registered contrasts are taken within the phase, between arms run in the
+same state and block. The figures it borrows from Phases A, B and E were
+measured with the offsets. Their ratios (tokens a step, step costs in
+plain-token times, Phase B's retention, MTP's prompt-time factor) are assumed
+to carry over to stock clocks; the erratum takes about 3 % as a bound on the
+change of each depth's ratio to no speculation, and a change shared by all
+levels cancels in e and in the step cost's change. That bound transports
+another model's elasticities, measured at other depths and over a lower clock
+range, to Phase A's short prompts; a change that differs by level, as long
+contexts lean more on memory bandwidth, does not cancel, and its size is not
+known. The absolute figures (Phase A's rate, Phase B's pp512 rates) enter only
+the cost, the hang limits and the reason given against a 300 s window
+(Sensitivity analyses), and the load pilot measures the prompt times from
+which both are updated.
 
 **Arms.** Three arms, `baseline`, `spec-mtpe-n1` and `spec-mtpe-n2`, with
 Phase E's flags; two 3 x 3 Williams squares, the second the first with each
