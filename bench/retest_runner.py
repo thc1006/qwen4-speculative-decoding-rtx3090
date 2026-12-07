@@ -316,9 +316,13 @@ _LV = os.environ.get("BENCH_LOG_VERBOSITY", "").strip()
 if _LV and _LV not in ("4", "5"):
     sys.exit(f"BENCH_LOG_VERBOSITY={_LV!r}: only 4 keeps the lines the runner reads")
 LOG_ARGS = ["-lv", _LV] if _LV else ["-v"]
+# The target's K/V cache type, every arm's. q8_0 is every phase's up to F; Phase
+# G runs f16 (PREREGISTRATION.md, Phase G, "Arms"). The flags stay in argv either
+# way, so the argv states the type; the `--kv-fp16` sentinel below drops them.
+KV = _env_choice("BENCH_KV", "q8_0", ("q8_0", "f16"))
 COMMON_ARGS_PINNED = [
     "-ngl", "999", "-c", CTX, "--jinja",
-    "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0",
+    "-fa", "on", "-ctk", KV, "-ctv", KV,
     "--no-webui", *LOG_ARGS,
 ]
 COMMON_ARGS = ([a for i, a in enumerate(COMMON_ARGS_PINNED)
@@ -557,10 +561,163 @@ def _mtbench40() -> list[tuple[str, str, str]]:
     return out
 
 
+# Phase G's long prompts (PREREGISTRATION.md, Phase G, "Material" and
+# "Prompts"; bench/G_HARNESS.md, item 1): the files bench/g_prompts.py built in
+# bench/g_build/prompts/, each checked against bench/g_prompts_manifest.json,
+# whose own sha256 must be the one the driver read from the registration. The
+# top level follows BENCH_CTX, 1,024 tokens under it.
+G_TOP = {"131072": 130048, "122880": 121856, "114688": 113664}
+G_LOW_LEVELS = (1024, 16384, 65536)
+# the rows of the 4 x 4 Williams square over the levels, document by document
+G_WILLIAMS_ROWS = (0, 2, 1, 3, 2, 0, 3, 1)
+# per tag: doc (b1 .. c4), doc_id (g_sources.json's), level, expected_tokens
+# (the manifest's n_tokens.on), user_start, limit_s; filled by `_longctx`
+G_META: dict[str, dict] = {}
+G_MANIFEST: dict = {}
+G_MANIFEST_SHA = ""
+# every tag of the registered list, before BENCH_ONLY_TAGS narrows it
+G_ALL_TAGS: list[str] = []
+G_PILOT_SET = os.environ.get("BENCH_PILOT_SET", "").strip().lower()
+G_ONLY_TAGS = [t.strip() for t in os.environ.get("BENCH_ONLY_TAGS", "").split(",") if t.strip()]
+
+
+def williams_base_rows(n: int) -> list[list[int]]:
+    """The runner's Williams construction over 0..n-1, rows in order, unshuffled:
+    first row 0, n-1, 1, n-2, ..., each next row the previous one shifted by one."""
+    first, lo, hi = [], 0, n - 1
+    while lo <= hi:
+        first.append(lo)
+        lo += 1
+        if lo <= hi:
+            first.append(hi)
+            hi -= 1
+    return [[(x + i) % n for x in first] for i in range(n)]
+
+
+def g_doc_order(sources: dict) -> list[tuple[str, str]]:
+    """(short name, document id) in the registered order b1 c1 b2 c2 b3 c3 b4 c4:
+    books and code documents each in bench/g_sources.json's order."""
+    books = [d["id"] for d in sources["documents"] if d["kind"] == "book"]
+    code = [d["id"] for d in sources["documents"] if d["kind"] == "code"]
+    if len(books) != 4 or len(code) != 4:
+        sys.exit(f"bench/g_sources.json lists {len(books)} books and {len(code)} code documents, not 4 and 4")
+    out = []
+    for i in range(4):
+        out += [(f"b{i + 1}", books[i]), (f"c{i + 1}", code[i])]
+    return out
+
+
+def g_expected_batch_starts(n: int, user_start: int, server_model: dict) -> list[int]:
+    """Where llama-server starts each batch of a fresh prompt of n tokens: at 0,
+    at the user message's start, every n_batch after it, and n_batch-capped
+    checkpoint offsets before the end (0, 24, every 2,048 after 24 below
+    n - 516, n - 516 and n - 4 at the default n_ubatch). Computed from the
+    manifest's `server_model`, as bench/g_prompts.py's `server_batches` walks it."""
+    nb = int(server_model["n_batch"])
+    offs = [min(nb, int(o)) for o in server_model["checkpoint_offsets"]]
+    starts, pos = [], 0
+    while pos < n:
+        starts.append(pos)
+        start = pos
+        while pos < n and pos - start < nb:
+            pos += 1
+            if pos == user_start:
+                break
+            if any(n == pos + o for o in offs):
+                break
+    return starts
+
+
+def parse_request_limits(raw: str, levels: list[int]) -> dict[int, int]:
+    """BENCH_REQUEST_LIMITS, `LEVEL:SECONDS,...`: one positive whole number of
+    seconds for each level, and no other level."""
+    out: dict[int, int] = {}
+    for part in raw.split(","):
+        m = re.fullmatch(r"\s*([1-9][0-9]*):([1-9][0-9]*)\s*", part)
+        if not m:
+            sys.exit(f"BENCH_REQUEST_LIMITS={raw!r}: {part!r} is not LEVEL:SECONDS")
+        lv, sec = int(m.group(1)), int(m.group(2))
+        if lv in out:
+            sys.exit(f"BENCH_REQUEST_LIMITS={raw!r} gives level {lv} twice")
+        out[lv] = sec
+    if sorted(out) != sorted(levels):
+        sys.exit(f"BENCH_REQUEST_LIMITS={raw!r} gives levels {sorted(out)}, not this run's {sorted(levels)}")
+    return out
+
+
+def _longctx() -> list[tuple[str, str, str]]:
+    """The 32 requests of an arm-run in the registered order, or the load pilot's
+    list (BENCH_PILOT_SET=g1), or the tags BENCH_ONLY_TAGS names, in that order."""
+    global G_MANIFEST, G_MANIFEST_SHA
+    here = Path(__file__).resolve().parent
+    raw = (here / "g_prompts_manifest.json").read_bytes()
+    want = os.environ.get("BENCH_PROMPT_MANIFEST_SHA", "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", want):
+        sys.exit("BENCH_PROMPTS=longctx needs BENCH_PROMPT_MANIFEST_SHA, the registered sha256 of "
+                 "bench/g_prompts_manifest.json, as 64 hex digits")
+    # hashlib here: this runs at import, before the helpers below are defined
+    G_MANIFEST_SHA = hashlib.sha256(raw).hexdigest()
+    if G_MANIFEST_SHA != want:
+        sys.exit(f"bench/g_prompts_manifest.json has sha256 {G_MANIFEST_SHA}, not the registered {want}")
+    man = json.loads(raw)
+    G_MANIFEST = man
+    if CTX not in G_TOP:
+        sys.exit(f"BENCH_PROMPTS=longctx: BENCH_CTX={CTX!r} is not one of {', '.join(G_TOP)}")
+    levels = [*G_LOW_LEVELS, G_TOP[CTX]]
+    # every prompt file built must be the manifest's, byte for byte
+    pdir = here / "g_build" / "prompts"
+    by_file = {p["file"]: p for p in man["prompts"]}
+    built = sorted(pdir.glob("*.json")) if pdir.is_dir() else []
+    for f in built:
+        if f.name not in by_file:
+            sys.exit(f"{f} is not in bench/g_prompts_manifest.json")
+        if hashlib.sha256(f.read_bytes()).hexdigest() != by_file[f.name]["file_sha256"]:
+            sys.exit(f"{f} does not have the manifest's sha256 {by_file[f.name]['file_sha256']}")
+    sources = json.loads((here / "g_sources.json").read_text(encoding="utf-8"))
+    rows = williams_base_rows(len(levels))
+    out = []
+    for (short, doc_id), r in zip(g_doc_order(sources), G_WILLIAMS_ROWS):
+        for li in rows[r]:
+            level = levels[li]
+            p = next((x for x in man["prompts"] if x["doc"] == doc_id and x["length"] == level), None)
+            if p is None:
+                sys.exit(f"bench/g_prompts_manifest.json has no prompt for {doc_id} at {level}")
+            f = pdir / p["file"]
+            if not f.is_file():
+                sys.exit(f"{f} is not built: run python3 bench/g_prompts.py build")
+            body = json.loads(f.read_text(encoding="utf-8"))
+            tag = f"g_{short}_{level}"
+            G_META[tag] = {"doc": short, "doc_id": doc_id, "level": level,
+                           "expected_tokens": int(p["n_tokens"]["on"]),
+                           "user_start": int(p["user_start"]["on"])}
+            out.append((tag, body["system"], body["user"]))
+    G_ALL_TAGS[:] = [t for t, _, _ in out]
+    if G_PILOT_SET:
+        if G_PILOT_SET != "g1":
+            sys.exit(f"BENCH_PILOT_SET={G_PILOT_SET!r} is not g1")
+        if G_ONLY_TAGS:
+            sys.exit("BENCH_PILOT_SET and BENCH_ONLY_TAGS are never combined")
+        by_tag = {t: (t, s, u) for t, s, u in out}
+        top = G_TOP[CTX]
+        want_tags = ["g_b1_1024", "g_b1_16384", "g_b1_65536", f"g_b1_{top}", f"g_c1_{top}", f"g_b2_{top}"]
+        out = [by_tag[t] for t in want_tags]
+        G_META["g_b1_16384_r2"] = dict(G_META["g_b1_16384"])
+        out.append(("g_b1_16384_r2", by_tag["g_b1_16384"][1], by_tag["g_b1_16384"][2]))
+    elif G_ONLY_TAGS:
+        bad = [t for t in G_ONLY_TAGS if t not in G_ALL_TAGS]
+        if bad:
+            sys.exit(f"BENCH_ONLY_TAGS names {', '.join(bad)}, not in this run's manifest list")
+        if len(set(G_ONLY_TAGS)) != len(G_ONLY_TAGS):
+            sys.exit("BENCH_ONLY_TAGS names a tag twice")
+        out = [x for x in out if x[0] in G_ONLY_TAGS]
+    return out
+
+
 # Built only when chosen, so a runner copied without bench/prompts/ still runs
 # the other sets.
 PROMPT_SETS = {"v1": lambda: PROMPTS, "extended": lambda: PROMPTS_EXTENDED,
-               "mtbench40": _mtbench40}
+               "mtbench40": _mtbench40,
+               "longctx": _longctx}
 _PS = os.environ.get("BENCH_PROMPTS", "v1").strip().lower()
 if _PS not in PROMPT_SETS:
     sys.exit(f"BENCH_PROMPTS must be one of {', '.join(PROMPT_SETS)}")
@@ -577,8 +734,47 @@ PROMPTS = PROMPT_SETS[_PS]()
 # never an analysis input (analysis/d_report.py refuses it).
 LOAD_PILOT = _env_bool("BENCH_LOAD_PILOT", False)
 LOAD_PILOT_PROMPTS = 2
-if LOAD_PILOT:
+# Phase G's load pilot sends its own list (BENCH_PILOT_SET=g1), whole
+if LOAD_PILOT and PROMPT_SET_NAME != "longctx":
     PROMPTS = PROMPTS[:LOAD_PILOT_PROMPTS]
+
+# Phase G (bench/G_HARNESS.md, items 4, 5, 6, 10, 13 and 14).
+# BENCH_RESUME=on: a crash ends the request it hit, not the arm-run; each arm-run
+# is a loop over server instances (`run_arm_resume`).
+RESUME = _env_bool("BENCH_RESUME", False)
+# Per-level limits on a request, LEVEL:SECONDS; a request unanswered within its
+# limit while its server is alive is a hang. Unset, every request has 900 s;
+# under BENCH_LOAD_PILOT=on every request has 900 s whatever this says, and
+# `within_limit` records whether it was answered within the limit it gives.
+REQUEST_TIMEOUT_DEFAULT = 900
+_LIMITS_RAW = os.environ.get("BENCH_REQUEST_LIMITS", "").strip()
+REQUEST_LIMITS: dict[int, int] | None = None
+if PROMPT_SET_NAME == "longctx":
+    if _LIMITS_RAW:
+        REQUEST_LIMITS = parse_request_limits(_LIMITS_RAW, [*G_LOW_LEVELS, G_TOP[CTX]])
+    for _m in G_META.values():
+        _m["limit_s"] = REQUEST_LIMITS[_m["level"]] if REQUEST_LIMITS else REQUEST_TIMEOUT_DEFAULT
+else:
+    for _name, _set in (("BENCH_REQUEST_LIMITS", _LIMITS_RAW), ("BENCH_PILOT_SET", G_PILOT_SET),
+                        ("BENCH_ONLY_TAGS", G_ONLY_TAGS), ("BENCH_BLOCK", os.environ.get("BENCH_BLOCK", "").strip())):
+        if _set:
+            sys.exit(f"{_name} is Phase G's (BENCH_PROMPTS=longctx), not {PROMPT_SET_NAME}'s")
+# the block a retry invocation fills (bench/run_d.sh's retry rounds), recorded
+BLOCK = _env_int("BENCH_BLOCK", 0, 0) if os.environ.get("BENCH_BLOCK", "").strip() else None
+# The driver's pid (bench/run_d.sh exports it once the offsets are zeroed). Before
+# every request, warm-ups included, the runner checks that it is alive and stops
+# if not, so a driver killed outright does not leave it running at 0 for hours.
+DRIVER_PID_RAW = os.environ.get("BENCH_DRIVER_PID", "").strip()
+if DRIVER_PID_RAW and not re.fullmatch(r"[1-9][0-9]*", DRIVER_PID_RAW):
+    sys.exit(f"BENCH_DRIVER_PID={DRIVER_PID_RAW!r} is not a pid")
+DRIVER_PID = int(DRIVER_PID_RAW) if DRIVER_PID_RAW else None
+# how a crash's kernel log is read, after its server is stopped; {since} is the
+# server's start, in Unix seconds
+KERNEL_LOG_CMD = (os.environ.get("BENCH_KERNEL_LOG_CMD", "").strip()
+                  or "sudo -n journalctl -k --no-pager -o short-iso --since @{since}")
+# how long a crash's kernel log is read again while it shows no Xid line naming
+# the server: a line the journal has not written yet would make a P crash an O
+XID_WAIT_S = _env_int("BENCH_XID_WAIT_S", 10, 0, 60)
 # Phase F's load pilot (PREREGISTRATION.md, Phase F, "Load pilot and positive
 # control"): every arm's server also gets GGML_CUDA_GRAPH_DEBUG=1 and
 # LLAMA_TRACE=1 and runs at -lv 5, where the CUDA graph lines are printed. Only
@@ -1026,6 +1222,11 @@ def prompt_set_sha256() -> str:
     """
     canon = json.dumps(PROMPTS, sort_keys=True, ensure_ascii=False,
                        separators=(",", ":")).encode("utf-8")
+    if PROMPT_SET_NAME == "longctx":
+        # Phase G: the manifest the prompts were checked against, and what each
+        # request is expected to be, as well as the text sent
+        canon += json.dumps({"manifest_sha256": G_MANIFEST_SHA, "meta": G_META}, sort_keys=True,
+                            separators=(",", ":")).encode("utf-8")
     return sha256_bytes(canon)
 
 
@@ -1875,7 +2076,29 @@ def stop_server(proc: subprocess.Popen, baseline_mib: int | None = None,
             "wait_s": round(time.perf_counter() - t0, 2), "readable": True}
 
 
-def chat(system: str, user, *, hardcap: bool) -> dict:
+class DriverGone(BaseException):
+    """The driver named by BENCH_DRIVER_PID is gone. A BaseException, so that no
+    `except Exception` around a request reads it as the server's crash."""
+
+
+def check_driver() -> None:
+    """Stop unless the driver BENCH_DRIVER_PID names exists and is not a zombie,
+    as bench/prefill_replay.py's `check_driver` does. No-op when it is unset."""
+    if DRIVER_PID is None:
+        return
+    try:
+        os.kill(DRIVER_PID, 0)
+        st = Path(f"/proc/{DRIVER_PID}/stat").read_text()
+        gone = st[st.rindex(")") + 2] == "Z"          # exited, not yet reaped
+    except ProcessLookupError:
+        gone = True
+    except (PermissionError, OSError, ValueError):
+        gone = False
+    if gone:
+        raise DriverGone(f"the driver (pid {DRIVER_PID}) is gone")
+
+
+def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_DEFAULT) -> dict:
     """`user` is a string for a single turn, or a list of message dicts for a
     real multi-turn exchange. The v1 set only ever used the first form, which is
     why its `multi_turn_1` / `multi_turn_2` tags are two independent single-turn
@@ -1917,8 +2140,10 @@ def chat(system: str, user, *, hardcap: bool) -> dict:
         f"http://127.0.0.1:{PORT}/v1/chat/completions",
         data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json"})
+    # the driver first: a request is never sent for a driver that is gone
+    check_driver()
     t0 = time.perf_counter()
-    with urllib.request.urlopen(req, timeout=900) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         data = json.loads(r.read())
     wall_ms = (time.perf_counter() - t0) * 1000
     t = data.get("timings", {}) or {}
@@ -2514,12 +2739,14 @@ def carryover_counts(sched: list[list[str]]) -> dict:
 
 
 def is_carryover_balanced(sched: list[list[str]], arms: list[str]) -> bool:
-    """Every ordered pair of distinct arms adjacent exactly once, within rows."""
+    """Every ordered pair of distinct arms adjacent exactly once, within rows; for
+    an odd number of arms, whose design is two squares, exactly twice."""
     c = carryover_counts(sched)
     want = {a for a in arms}
+    times = 2 if len(arms) % 2 else 1
     for b in want:
         preds = c.get(b, {})
-        if set(preds) != want - {b} or set(preds.values()) != {1}:
+        if set(preds) != want - {b} or set(preds.values()) != {times}:
             return False
     return True
 
@@ -2530,8 +2757,8 @@ def williams_square(arms: list[str], seed: int) -> list[list[str]]:
     First row `1, n, 2, n-1, 3, ...`, then each row is the previous one shifted
     by one. For even `n` the adjacent differences in that first row are all
     distinct, so every ordered pair of arms is adjacent exactly once across the
-    square. Odd `n` needs two squares and is refused here rather than silently
-    producing an unbalanced schedule.
+    square. Odd `n` needs two squares: the n rows and their reversals, 2n rows,
+    every ordered pair adjacent exactly twice.
 
     The ROW order is then shuffled with `seed`. Rows run back to back, so the
     n-1 transitions between them are extra adjacencies that no n x n square can
@@ -2540,9 +2767,13 @@ def williams_square(arms: list[str], seed: int) -> list[list[str]]:
     """
     n = len(arms)
     if n % 2:
-        sys.exit(f"BENCH_ORDER=williams needs an even number of arms; got {n}. "
-                 f"An odd-sized Williams design is two squares, which this "
-                 f"runner does not build.")
+        # An odd n is two squares: the n rows and each of them reversed. Every
+        # ordered pair of arms is then adjacent exactly twice (Phase G's three
+        # arms, six blocks). The row order is shuffled as for an even n.
+        rows = [[arms[x] for x in r] for r in williams_base_rows(n)]
+        rows += [list(reversed(r)) for r in rows]
+        random.Random(seed).shuffle(rows)
+        return rows
     first, lo, hi = [], 0, n - 1
     while lo <= hi:
         first.append(lo)
@@ -2568,9 +2799,11 @@ def build_schedule(arms: list[str], repeats: int, mode: str) -> list[list[str]]:
     """
     n = len(arms)
     if mode == "williams":
-        if repeats != n:
+        # one row per arm, two for an odd number of arms (two squares)
+        rows_needed = 2 * n if n % 2 else n
+        if repeats != rows_needed:
             sys.exit(f"BENCH_ORDER=williams is one row per arm: BENCH_REPEATS "
-                     f"must be {n}, not {repeats}. The balance is a property of "
+                     f"must be {rows_needed}, not {repeats}. The balance is a property of "
                      f"the whole square and a truncated one does not have it.")
         sched = williams_square(arms, SCHEDULE_SEED)
         if not is_carryover_balanced(sched, arms):
@@ -2800,6 +3033,551 @@ def run_arm(arm: str, rep: int) -> dict:
             signal.pthread_sigmask(signal.SIG_SETMASK, _held)
 
 
+# ------------------------------------------------------------------ Phase G ----
+# bench/G_HARNESS.md, items 4 to 8 and 11: the server log's facts per request
+# and per server, the kernel log of a crash and its class, the resumed arm-run,
+# and the load pilot's record.
+
+# `new prompt, ... task.n_tokens = N` opens a request's lines in the log
+G_NEW_PROMPT = re.compile(r"\| task (\d+) \| new prompt, .*?task\.n_tokens = (\d+)")
+G_CACHED = re.compile(r"\| task (\d+) \| cached n_tokens = (\d+), memory_seq_rm")
+G_CHECKPOINT = re.compile(r"\| task (\d+) \| created context checkpoint .*?\bn_tokens = (\d+)")
+G_DEGRADE = "Drafts may degrade"
+G_N_UBATCH = re.compile(r"llama_context: n_ubatch\s+=\s+(\d+)")
+G_N_CTX_SEQ = re.compile(r"llama_context: n_ctx_seq\s+=\s+(\d+)")
+G_KV_LINE = re.compile(r"llama_kv_cache: size = .*?, K \(([A-Za-z0-9_]+)\):")
+# an allocation failure while loading or serving: a failed memory margin, not a crash
+G_ALLOC_FAIL = re.compile(r"out of memory|failed to allocate", re.I)
+# an Xid line, with the pid it names when it names one
+G_XID = re.compile(r"NVRM: Xid \(PCI:[^)]*\): (\d+)(?:, pid=([0-9]+))?")
+G_ISO = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:[.,]\d+)?)([+-]\d\d:?\d\d|Z)?")
+# the timing lines a Phase G load pilot's log loses beyond TIMING_LINE's: the
+# prompt's progress lines and the `n_gen = ..., tg = ...` line
+G_TIMING_LINE = re.compile(r"prompt processing|n_gen\s*=|\btg\s*=|t/s\b")
+# what a Phase G load-pilot row keeps: LOAD_PILOT_ROW's counts and these; of the
+# times, prompt_ms alone (the cost and the limits are updated from it)
+G_PILOT_ROW = LOAD_PILOT_ROW + ("doc", "level", "prompt_n", "usage_prompt_tokens", "expected_tokens", "prompt_ms",
+                                "batch_starts", "expected_batch_starts", "batch_starts_ok", "prompt_n_ok",
+                                "checkpoints", "degrade_lines", "limit_s", "within_limit", "attempt",
+                                "server_instance", "server_pid", "offsets_zeroed")
+# an instance's record in a load pilot: nothing timed
+G_PILOT_SERVER = ("instance", "server_pid", "argv", "server_log", "server_identity", "server_lib_sha256",
+                  "server_mapped", "server_loaded_commit", "server_env", "cpus_allowed", "warmup",
+                  "server_log_facts", "ctx_facts", "server_log_sha256", "server_log_lines_scrubbed")
+G_PILOT_CRASH_DROP = ("t_request_s", "since_ready_s")
+# the load pilot's memory sampler takes a reading every this many seconds
+PEAK_INTERVAL_S = 0.5
+
+
+def g_request_segments(text: str) -> list[dict]:
+    """Each request's part of a server log, in order: from its `new prompt` line
+    to the line before the next one. Per part: its task, task.n_tokens, the
+    batch starts and checkpoints its task logged, and its `Drafts may degrade`
+    lines."""
+    lines = text.splitlines()
+    opens = [(i, m) for i, x in enumerate(lines) for m in [G_NEW_PROMPT.search(x)] if m]
+    out = []
+    for j, (i, m) in enumerate(opens):
+        end = opens[j + 1][0] if j + 1 < len(opens) else len(lines)
+        seg = lines[i:end]
+        task = m.group(1)
+        out.append({
+            "task": int(task), "n_tokens": int(m.group(2)),
+            "batch_starts": [int(c.group(2)) for x in seg for c in [G_CACHED.search(x)] if c and c.group(1) == task],
+            "checkpoints": [int(c.group(2)) for x in seg for c in [G_CHECKPOINT.search(x)]
+                            if c and c.group(1) == task],
+            "degrade_lines": sum(G_DEGRADE in x for x in seg),
+        })
+    return out
+
+
+def g_ctx_facts(text: str, ctx: str) -> dict:
+    """Per server: n_ubatch and n_ctx_seq of each context it built (the target
+    first, the draft context second in an MTP arm), the K type of each K/V
+    cache it allocated (the target's, its indexer's, then the draft's), and
+    whether an allocation failed."""
+    sm = G_MANIFEST.get("server_model") or {}
+    ub = [int(x) for x in G_N_UBATCH.findall(text)]
+    seq = [int(x) for x in G_N_CTX_SEQ.findall(text)]
+    kv = G_KV_LINE.findall(text)
+    return {"n_ubatch": ub, "n_ctx_seq": seq, "kv_k_types": kv,
+            "n_ubatch_ok": bool(ub) and all(x == int(sm.get("n_ubatch", -1)) for x in ub),
+            "n_ctx_seq_ok": bool(seq) and CTX.isdigit() and all(x == int(CTX) for x in seq),
+            "target_k_f16": len(kv) >= 2 and kv[0] == "f16" and kv[1] == "f16",
+            "alloc_failure": bool(G_ALLOC_FAIL.search(text))}
+
+
+def g_row_facts(row: dict, seg: dict | None) -> dict:
+    """A request's counts against what the manifest expects of it: prompt_n and
+    usage.prompt_tokens (a reused prefix shows as fewer), the batch starts the
+    log shows against the computed ones, the checkpoints and any `Drafts may
+    degrade` line inside the request."""
+    meta = G_META.get(row.get("tag"), {})
+    n = meta.get("expected_tokens")
+    sm = G_MANIFEST.get("server_model") or {}
+    exp = g_expected_batch_starts(n, meta["user_start"], sm) if n and sm else None
+    pn = (row.get("timings") or {}).get("prompt_n", row.get("prompt_n"))
+    up = (row.get("usage") or {}).get("prompt_tokens", row.get("usage_prompt_tokens"))
+    starts = seg["batch_starts"] if seg else None
+    return {"prompt_n": pn, "usage_prompt_tokens": up, "expected_tokens": n,
+            "prompt_ms": (row.get("timings") or {}).get("prompt_ms", row.get("prompt_ms")),
+            "prompt_n_ok": pn == n and up == n,
+            "batch_starts": starts, "expected_batch_starts": exp,
+            "batch_starts_ok": starts is not None and starts == exp,
+            "checkpoints": seg["checkpoints"] if seg else None,
+            "degrade_lines": seg["degrade_lines"] if seg else None,
+            "log_n_tokens": seg["n_tokens"] if seg else None}
+
+
+def _line_time(line: str) -> float | None:
+    m = G_ISO.match(line.strip())
+    if not m:
+        return None
+    tz = m.group(2) or ""
+    if re.fullmatch(r"[+-]\d{4}", tz):
+        tz = tz[:3] + ":" + tz[3:]
+    try:
+        import datetime as _dt
+        return _dt.datetime.fromisoformat(m.group(1).replace(",", ".") + tz).timestamp()
+    except ValueError:
+        return None
+
+
+def read_kernel_log(since: float) -> tuple[str | None, str | None]:
+    """(text, None), or (None, why) when the kernel log could not be read."""
+    argv = [x.replace("{since}", str(int(since))) for x in shlex.split(KERNEL_LOG_CMD)]
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, f"{type(e).__name__}: {e}"
+    if p.returncode != 0:
+        return None, f"exit {p.returncode}: {p.stderr.strip()[:200]}"
+    return p.stdout, None
+
+
+def wait_xid_lines(pid: int, t0: float) -> tuple[str | None, str | None, list[str] | None]:
+    """The kernel log since a server's start, read again every second for up to
+    XID_WAIT_S while it holds no Xid line naming that server: (text, error,
+    the server's Xid lines), the last two None and the error when it cannot be read."""
+    t_end = time.monotonic() + XID_WAIT_S
+    while True:
+        klog, kerr = read_kernel_log(t0 - 1)
+        xl = xid_lines_for(klog, pid, t0, time.time()) if klog is not None else None
+        named = [x for x in xl or [] if (m := G_XID.search(x)) and m.group(2) is not None]
+        if named or time.monotonic() >= t_end:
+            return klog, kerr, xl
+        time.sleep(1.0)
+
+
+def xid_lines_for(text: str, pid: int, t0: float, t1: float) -> list[str]:
+    """The kernel's Xid lines while a server ran, between t0 and t1 (a line
+    whose time cannot be read is kept): those naming its pid and those naming
+    no pid."""
+    out = []
+    for ln in text.splitlines():
+        m = G_XID.search(ln)
+        if not m:
+            continue
+        t = _line_time(ln)
+        if t is not None and not (t0 - 1 <= t <= t1 + 1):
+            continue
+        if m.group(2) is None or int(m.group(2)) == pid:
+            out.append(ln.strip())
+    return out
+
+
+def crash_class(xid_codes: list[int] | None, n4_line: bool) -> str:
+    """P: an Xid 109 and no other Xid, and no n - 4 checkpoint line; D: the same
+    with the line; O: anything else, a kernel log that could not be read
+    (None) included."""
+    if xid_codes is not None and set(xid_codes) == {109}:
+        return "D" if n4_line else "P"
+    return "O"
+
+
+def _g_record_path(arm: str, rep: int) -> Path:
+    return OUT / f"{arm}__rep{rep}.json"
+
+
+def _g_write(res: dict) -> None:
+    rec = g_pilot_record(res) if LOAD_PILOT else res
+    _g_record_path(res["arm"], res["repeat"]).write_text(json.dumps(rec, indent=2, ensure_ascii=False) + "\n")
+
+
+def _g_gate(arm: str, rep: int, k: int) -> dict:
+    """BENCH_CRASH_GATE after a crash or a hang; anything but exit 0 fails it."""
+    gf = OUT / f"crash_gate_{arm}__rep{rep}__s{k}.txt"
+    try:
+        gp = subprocess.run(CRASH_GATE, capture_output=True, text=True, timeout=120)
+        rc, err, text = gp.returncode, None, gp.stdout + gp.stderr
+    except Exception as e:  # noqa: BLE001 - a gate that cannot run has failed
+        rc, err, text = -1, f"{type(e).__name__}: {e}", ""
+    gf.write_text(text + (f"error {err}\n" if err else f"exit {rc}\n"))
+    print(f"    [{arm} rep{rep} s{k} {'CRASH GATE':13s}] {' '.join(CRASH_GATE)}: "
+          f"{err or 'exit ' + str(rc)}", flush=True)
+    return {"argv": CRASH_GATE, "returncode": rc, "error": err, "output": gf.name}
+
+
+def _g_stop(proc: subprocess.Popen, mem_before) -> dict:
+    """stop_server with TERM and INT held, as run_arm's `finally` does."""
+    held = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+    try:
+        return stop_server(proc, baseline_mib=mem_before)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, held)
+
+
+def _is_timeout(e: BaseException) -> bool:
+    return isinstance(e, TimeoutError) or (isinstance(e, urllib.error.URLError)
+                                           and isinstance(getattr(e, "reason", None), TimeoutError))
+
+
+def _g_stop_run(res: dict, marker: str, body: dict, code: int, results: list) -> None:
+    """Write the arm-run so far, the marker, every arm-run so far, and exit."""
+    _g_write(res)
+    (OUT / marker).write_text(json.dumps(body, indent=2, ensure_ascii=False) + "\n")
+    last = g_pilot_record(res) if LOAD_PILOT else res
+    (OUT / "all_results.json").write_text(json.dumps(results + [last], indent=2, ensure_ascii=False) + "\n")
+    print(f"\n=== RUN STOPPED: {marker} ===", flush=True)
+    sys.exit(code)
+
+
+def _g_finish_instance(arm: str, inst: dict, rows: list[dict]) -> list[dict]:
+    """Once an instance is stopped: its log's facts, and each of its answered
+    rows' (item 7: the statistics per instance, with the warm-up's line first;
+    item 8: the per-request counts). Returns the request segments."""
+    lp = OUT / inst["server_log"]
+    text = lp.read_text(errors="replace") if lp.is_file() else ""
+    inst["server_log_facts"] = server_log_facts(text, arm_spec_check(arm))
+    # the identity checks, per instance (validate_resume_run runs them again)
+    if inst.get("server_identity") is not None:
+        inst["identity_problems"] = check_identity(arm, inst.get("instance"), inst["server_identity"],
+                                                   inst.get("server_lib_sha256") or {}, healthy=bool(rows))
+    inst["ctx_facts"] = g_ctx_facts(text, CTX)
+    segs = g_request_segments(text)
+    # the first `new prompt` is the warm-up's; the answered rows follow it in order
+    body = segs[1:]
+    for j, r in enumerate(rows):
+        r.update(g_row_facts(r, body[j] if j < len(body) else None))
+    counts = log_request_counts(text, len(rows), 1) if arm_spec_type(arm) else None
+    for r, c in zip(rows, counts or []):
+        r.update(c)
+    inst["log_request_counts_paired"] = counts is not None if arm_spec_type(arm) else None
+    if LOAD_PILOT and lp.is_file():
+        inst["server_log_lines_scrubbed"] = g_scrub_pilot_log(lp)
+    inst["server_log_sha256"] = sha256(str(lp)) if lp.is_file() else None
+    return segs
+
+
+def run_arm_resume(arm: str, rep: int, results: list) -> dict:
+    """One arm-run under BENCH_RESUME=on: a loop over server instances.
+
+    Instance k (from 1, per arm-run and invocation) logs to
+    `server_logs/<arm>__rep<b>__s<k>.log`. A crash (a request that fails, a
+    warm-up that fails, a server not ready within 300 s) is recorded, its server
+    stopped, its kernel log read, the crash gate run (a failure writes
+    CRASH_GATE_FAILED and exits 3), and the same request is sent again on
+    instance k+1. A request gets two attempts in an invocation, then is left
+    for the retry rounds; the arm-run ends at its fifth crash, its unanswered
+    requests left for retry. Under BENCH_LOAD_PILOT=on a request gets four
+    attempts, no arm-run ends at a crash count and nothing is left for retry;
+    four crashed attempts of a request, a load failure among them, stop the
+    pilot (LOAD_STOPPED.json, exit 5). A request unanswered within its limit
+    while its server is alive is a hang (HANG.json, exit 4).
+    """
+    extra = ARMS[arm_base(arm)]
+    hardcap = arm_is_hardcap(arm)
+    attempts_max = 4 if LOAD_PILOT else 2
+    crash_cap = None if LOAD_PILOT else 5
+    gate_clocks = zeroed_gate_clocks(CRASH_GATE)
+    res: dict = {"arm": arm, "repeat": rep, "block": BLOCK, "resume": True,
+                 "crash_gate": CRASH_GATE, "offsets_zeroed": gate_clocks,
+                 "concurrency": 1, "ctx": arm_ctx(arm), "argv": None,
+                 "cpus_requested": arm_cpus(arm) or None, "threads": int(THREADS) if THREADS else None,
+                 "gpu_before": nvidia_smi(), "vram_temp_before": vram_temp(),
+                 "servers": [], "crashed": [], "rows": [], "left_for_retry": [], "unanswered": []}
+    mem_peak = PeakMemory().start() if LOAD_PILOT else None
+    t_arm0 = time.perf_counter()
+    crashes_of: dict[str, list[dict]] = {}
+    k = 0
+    proc = inst = None
+    inst_rows: list[dict] = []
+    mem_before = None
+    i = 0
+
+    try:
+        while i < len(PROMPTS):
+            tag, sysmsg, usermsg = PROMPTS[i]
+            meta = G_META.get(tag, {})
+            limit = meta.get("limit_s", REQUEST_TIMEOUT_DEFAULT)
+            timeout = REQUEST_TIMEOUT_DEFAULT if LOAD_PILOT else limit
+            attempt = len(crashes_of.get(tag, [])) + 1
+            phase, err, t_req0, sent = None, None, None, False
+            if proc is None:
+                k += 1
+                log_path = OUT / "server_logs" / f"{arm}__rep{rep}__s{k}.log"
+                mem_before = gpu_mem_used_mib()
+                inst = {"instance": k, "server_log": str(log_path.relative_to(OUT)), "t_start_unix": time.time()}
+                res["servers"].append(inst)
+                check_driver()
+                proc = start_server(extra, log_path, args_of_arm=extra, cpus=arm_cpus(arm),
+                                    n_parallel=None, arm_env=arm_env_of(arm))
+                inst.update(server_pid=proc.pid, argv=proc._cmd)  # type: ignore[attr-defined]
+                res["argv"] = res["argv"] or proc._cmd             # type: ignore[attr-defined]
+                try:
+                    inst["ready_s"] = wait_health(PORT, proc=proc)
+                    inst["ready_perf"] = time.perf_counter()
+                    inst["wall_offset"] = _wall_offset()
+                    props = server_props(PORT)
+                except Exception as e:  # noqa: BLE001 - not ready, or exited before
+                    phase, err = "startup", e
+                if phase is None:
+                    inst.update(server_identity=dict(server_identity(log_path), props=props),
+                                server_lib_sha256=_server_lib_hashes(), server_mapped=_mapped_objects(proc.pid),
+                                server_loaded_commit=server_identity(log_path).get("commit"),
+                                server_env=_runtime_env(proc.pid), cpus_allowed=_cpus_allowed(proc.pid))
+                    t_wu0 = time.perf_counter()
+                    try:
+                        chat("You are concise.", "Warm up with a few sentences about the weather.",
+                             hardcap=hardcap, timeout=REQUEST_TIMEOUT_DEFAULT)
+                        inst["warmup"] = {"ok": True}
+                    except Exception as e:  # noqa: BLE001
+                        inst["warmup"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+                        # a warm-up unanswered while its server lives is a hang too
+                        if _is_timeout(e) and proc.poll() is None:
+                            g_hang(res, results, arm, rep, "__warmup__", attempt, k, proc, inst,
+                                   REQUEST_TIMEOUT_DEFAULT, REQUEST_TIMEOUT_DEFAULT, t_wu0, mem_before)
+                        phase, err = "warmup", e
+            if phase is None:
+                t_req0 = time.perf_counter()
+                since_ready = t_req0 - inst["ready_perf"]
+                sent = True
+                try:
+                    r = chat(sysmsg, usermsg, hardcap=hardcap, timeout=timeout)
+                except Exception as e:  # noqa: BLE001
+                    if _is_timeout(e) and proc.poll() is None:
+                        g_hang(res, results, arm, rep, tag, attempt, k, proc, inst, limit, timeout, t_req0,
+                               mem_before)
+                    phase, err = "request", e
+                else:
+                    r.update(tag=tag, doc=meta.get("doc"), level=meta.get("level"), limit_s=limit,
+                             within_limit=r["wall_ms"] / 1000.0 <= limit, attempt=attempt,
+                             server_instance=k, server_pid=proc.pid, since_ready_s=since_ready,
+                             offsets_zeroed=gate_clocks, crash_gate=CRASH_GATE, block=BLOCK)
+                    res["rows"].append(r)
+                    inst_rows.append(r)
+                    if LOAD_PILOT:
+                        print(f"    [{arm} rep{rep} s{k} {tag:18s}] {r['predicted_n']:>4d}tok "
+                              f"{r.get('finish_reason')} attempt {attempt}", flush=True)
+                    else:
+                        _report(arm, rep, r)
+                    i += 1
+                    continue
+            # a crash: the server stopped, its log and kernel log read, the gate run
+            t_crash = time.perf_counter()
+            pid = proc.pid
+            rc = proc.poll()
+            inst["teardown"] = _g_stop(proc, mem_before)
+            proc = None
+            lp = OUT / inst["server_log"]
+            text = lp.read_text(errors="replace") if lp.is_file() else ""
+            klog, kerr, xl = wait_xid_lines(pid, inst["t_start_unix"])
+            codes = sorted({int(G_XID.search(x).group(1)) for x in xl}) if xl is not None else None
+            # the warm-up's part, the answered rows' parts, then this request's
+            segs = g_request_segments(text)
+            idx = 1 + len(inst_rows)
+            seg = segs[idx] if phase == "request" and len(segs) > idx else None
+            n_log = seg["n_tokens"] if seg else meta.get("expected_tokens")
+            n4 = bool(seg and n_log is not None and (n_log - 4) in seg["checkpoints"])
+            alloc = bool(G_ALLOC_FAIL.search(text))
+            cls = crash_class(codes, n4)
+            entry = {"arm": arm, "repeat": rep, "block": BLOCK, "tag": tag, "doc": meta.get("doc"),
+                     "level": meta.get("level"), "attempt": attempt, "server_instance": k, "server_pid": pid,
+                     "phase": phase, "error": f"{type(err).__name__}: {err}", "returncode": rc,
+                     "class": cls, "xid_lines": xl, "xid_codes": codes, "kernel_log_read": klog is not None,
+                     "kernel_log_error": kerr,
+                     "last_batch_start": (seg["batch_starts"][-1] if seg and seg["batch_starts"] else None),
+                     "n4_checkpoint": n4,
+                     "location": ("after n - 4" if n4 else "prefill") if phase == "request" else "before the request",
+                     "alloc_failure": alloc,
+                     "load_failure": phase == "startup" and not alloc and not (codes and 109 in codes),
+                     "sent": sent, "prompt_tokens_sent": meta.get("expected_tokens", 0) if sent else 0,
+                     "t_request_s": (t_crash - t_req0) if t_req0 is not None else None,
+                     "since_ready_s": (t_req0 - inst["ready_perf"]) if t_req0 is not None else None}
+            res["crashed"].append(entry)
+            crashes_of.setdefault(tag, []).append(entry)
+            print(f"    [{arm} rep{rep} s{k} {tag:18s}] CRASH ({phase}, class {cls}, attempt {attempt}): "
+                  f"{type(err).__name__}", flush=True)
+            inst["wall_offset_end"] = _wall_offset()
+            _g_finish_instance(arm, inst, inst_rows)
+            inst, inst_rows = None, []
+            # the record first, so a gate that hangs or fails leaves the crash on disk
+            _g_write(res)
+            if CRASH_GATE:
+                gate = _g_gate(arm, rep, k)
+                entry["crash_gate"] = gate
+                if gate.get("returncode") != 0:
+                    (OUT / "CRASH_GATE_FAILED").write_text(f"{arm} rep{rep} s{k}\n")
+                    _g_stop_run(res, "RUN_FAILED.json",
+                                {"problems": [f"after {arm} rep{rep} instance {k} crashed, {' '.join(CRASH_GATE)} "
+                                              f"failed ({gate.get('error') or 'exit ' + str(gate['returncode'])}), "
+                                              f"so the run stopped"],
+                                 "stopped_by_crash_gate": True, "observed_arm_runs": len(results) + 1,
+                                 "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, 3, results)
+            mine = crashes_of[tag]
+            if len(mine) >= attempts_max:
+                if LOAD_PILOT:
+                    if any(c["load_failure"] for c in mine):
+                        _g_stop_run(res, "LOAD_STOPPED.json",
+                                    {"arm": arm, "repeat": rep, "tag": tag,
+                                     "attempts": [{"attempt": c["attempt"], "class": c["class"],
+                                                   "phase": c["phase"], "error": c["error"],
+                                                   "load_failure": c["load_failure"]} for c in mine]}, 5, results)
+                    res["unanswered"].append(tag)
+                else:
+                    res["left_for_retry"].append(tag)
+                i += 1
+            if crash_cap is not None and len(res["crashed"]) >= crash_cap:
+                rest = [t for t, _, _ in PROMPTS[i:]]
+                res["left_for_retry"] += rest
+                print(f"    [{arm} rep{rep}] {len(res['crashed'])} crashes: {len(rest)} requests left for retry",
+                      flush=True)
+                break
+    finally:
+        held = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+        try:
+            if proc is not None:
+                inst["teardown"] = stop_server(proc, baseline_mib=mem_before)
+                proc = None
+            if mem_peak is not None:
+                res["load_pilot"] = {**mem_peak.stop(), "arm_run_s": time.perf_counter() - t_arm0,
+                                     "peak_interval_s": PEAK_INTERVAL_S}
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, held)
+    if inst is not None:
+        inst["wall_offset_end"] = _wall_offset()
+        _g_finish_instance(arm, inst, inst_rows)
+    res["gpu_after"] = nvidia_smi()
+    res["vram_temp_after"] = vram_temp()
+    res["server_pids"] = [s.get("server_pid") for s in res["servers"]]
+    return res
+
+
+def g_hang(res, results, arm, rep, tag, attempt, k, proc, inst, limit, timeout, t_req0, mem_before) -> None:
+    """A hang: the server stopped, its kernel log read, the crash gate run,
+    HANG.json written; exit 4 (3, with CRASH_GATE_FAILED, if the gate fails)."""
+    now = time.perf_counter()
+    pid = proc.pid
+    inst["teardown"] = _g_stop(proc, mem_before)
+    klog, kerr = read_kernel_log(inst["t_start_unix"] - 1)
+    body = {"arm": arm, "repeat": rep, "block": BLOCK, "tag": tag, "attempt": attempt, "instance": k,
+            "server_pid": pid, "limit_s": limit, "timeout_s": timeout,
+            "since_request_s": now - t_req0, "since_ready_s": now - inst["ready_perf"],
+            "xid_lines": xid_lines_for(klog, pid, inst["t_start_unix"], time.time()) if klog is not None else None,
+            "kernel_log_error": kerr}
+    print(f"    [{arm} rep{rep} s{k} {tag:18s}] HANG: unanswered after {timeout} s, the server alive", flush=True)
+    res["hang"] = body
+    _g_write(res)
+    code = 4
+    if CRASH_GATE:
+        gate = _g_gate(arm, rep, k)
+        body["crash_gate"] = gate
+        if gate["returncode"] != 0:
+            (OUT / "CRASH_GATE_FAILED").write_text(f"{arm} rep{rep} s{k} (hang)\n")
+            code = 3
+    _g_stop_run(res, "HANG.json", body, code, results)
+
+
+def g_scrub_pilot_log(path: Path) -> int:
+    """`scrub_pilot_log`, and then the lines a Phase G pilot also loses: the
+    prompt's progress lines and the `n_gen = ..., tg = ...` line."""
+    n = scrub_pilot_log(path)
+    lines = path.read_text(errors="replace").splitlines(keepends=True)
+    kept = [x for x in lines if not G_TIMING_LINE.search(x)]
+    path.write_text("".join(kept))
+    return n + len(lines) - len(kept)
+
+
+def g_pilot_row(r: dict) -> dict:
+    out = {k: r.get(k) for k in G_PILOT_ROW}
+    out["drafted_any"] = bool(r.get("draft_n"))
+    return out
+
+
+def g_pilot_record(res: dict) -> dict:
+    """What a Phase G load pilot keeps of an arm-run: LOAD_PILOT_KEEP's fields,
+    rows of counts and prompt_ms, each instance's untimed facts, the crashes
+    without their times, and the peak memory with the sampler's interval."""
+    out = {k: res[k] for k in LOAD_PILOT_KEEP if k in res and k not in ("rows", "crashed", "load_pilot")}
+    out.update(block=res.get("block"), resume=True, crash_gate=res.get("crash_gate"),
+               offsets_zeroed=res.get("offsets_zeroed"), left_for_retry=res.get("left_for_retry"),
+               unanswered=res.get("unanswered"), server_pids=res.get("server_pids"))
+    out["rows"] = [g_pilot_row(r) for r in res.get("rows") or []]
+    out["servers"] = []
+    for s in res.get("servers") or []:
+        x = {k: s[k] for k in G_PILOT_SERVER if k in s}
+        if isinstance(s.get("teardown"), dict):
+            x["teardown"] = {k: s["teardown"][k] for k in LOAD_PILOT_TEARDOWN if k in s["teardown"]}
+        out["servers"].append(x)
+    out["crashed"] = [{k: v for k, v in c.items() if k not in G_PILOT_CRASH_DROP} for c in res.get("crashed") or []]
+    lp = res.get("load_pilot") or {}
+    out["load_pilot"] = {"peak_mib": lp.get("peak_mib"), "peak_interval_s": lp.get("peak_interval_s"),
+                         "arm_run_min": (round(lp["arm_run_s"] / 60) if lp.get("arm_run_s") is not None else None)}
+    if "hang" in res:
+        out["hang"] = {k: v for k, v in res["hang"].items() if k not in ("since_request_s", "since_ready_s")}
+    return out
+
+
+def validate_resume_run(out: Path, arms: list[str], repeats: int, results: list[dict]) -> list[str]:
+    """`validate_run` for arm-runs under BENCH_RESUME=on: every (arm, repeat) once,
+    each instance's identity, teardown and log, every request answered (one
+    left for retry, or unanswered in a pilot, is a problem), and the files."""
+    problems: list[str] = []
+    expected = {(a, r) for a in arms for r in range(repeats)}
+    seen: dict = {}
+    for res in results:
+        key = (res.get("arm"), res.get("repeat"))
+        seen[key] = seen.get(key, 0) + 1
+    for key, n in sorted(seen.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]))):
+        if n > 1:
+            problems.append(f"arm-run {key[0]} rep{key[1]} recorded {n} times")
+    for a, r in sorted(expected - set(seen)):
+        problems.append(f"arm-run {a} rep{r} missing from the results")
+    for res in results:
+        arm, rep = res.get("arm"), res.get("repeat")
+        if not isinstance(res.get("crashed"), list):
+            problems.append(f"arm-run {arm} rep{rep}: its crashes are not a list, as BENCH_RESUME=on writes them")
+        rows = res.get("rows") or []
+        for s in res.get("servers") or []:
+            k = s.get("instance")
+            healthy = any(r.get("server_instance") == k for r in rows)
+            problems += check_identity(arm, rep, s.get("server_identity") or {}, s.get("server_lib_sha256") or {},
+                                       healthy=healthy)
+            td = s.get("teardown") or {}
+            if not td.get("settled"):
+                problems.append(f"arm-run {arm} rep{rep} instance {k}: the GPU held {td.get('mib_after')} MiB "
+                                f"after teardown against {td.get('mib_before')} before the server started")
+            if healthy:
+                problems += log_problems({"arm": arm, "repeat": rep, "server_log_facts": s.get("server_log_facts"),
+                                          "max_client_requests_in_flight": 1})
+        for t in res.get("left_for_retry") or []:
+            problems.append(f"arm-run {arm} rep{rep}: {t} was left for retry")
+        for t in res.get("unanswered") or []:
+            problems.append(f"arm-run {arm} rep{rep}: {t} was not answered in four attempts")
+        got = [r.get("tag") for r in rows]
+        if sorted(got) != sorted({t for t, _, _ in PROMPTS} - set(res.get("left_for_retry") or [])
+                                 - set(res.get("unanswered") or [])) or len(set(got)) != len(got):
+            problems.append(f"arm-run {arm} rep{rep}: its rows are {got}, not one for each request answered")
+        for r in rows:
+            if not r.get("predicted_n"):
+                problems.append(f"arm-run {arm} rep{rep} prompt {r.get('tag')} produced no tokens")
+    on_disk = {f.name for f in out.glob("*__rep*.json")}
+    for a, r in sorted(expected):
+        if f"{a}__rep{r}.json" not in on_disk:
+            problems.append(f"{a}__rep{r}.json was not written")
+    return problems
+
+
 def arm_problems(arms: list[str]) -> list[str]:
     """Every reason the arm names cannot be run as they read, before any GPU work."""
     out = []
@@ -2846,6 +3624,58 @@ def arm_problems(arms: list[str]) -> list[str]:
     if (own or PIN_SLOTS) and CTX.isdigit() and int(CTX) % 256:
         out.append(f"BENCH_CTX={CTX} is not a multiple of 256, to which llama.cpp pads "
                    f"each slot's context; the log's n_ctx_slot would not be BENCH_CTX")
+    out += g_problems(arms)
+    return out
+
+
+# the flags that set llama-server's batch or ubatch size, in any spelling
+UB_FLAGS = ("-ub", "--ubatch-size", "-b", "--batch-size")
+# the crash gate of a run whose offsets were zeroed (bench/run_d.sh, item 7)
+ZEROED_GATE = re.compile(r"[0-9]{3,5},[0-9]{3,5}")
+
+
+def zeroed_gate_clocks(gate: list[str]) -> str | None:
+    """GMAX,MMAX when the crash gate is `bash bench/gpu_state.sh --expect-zeroed
+    GMAX,MMAX`, exactly; None for any other gate."""
+    if len(gate) == 4 and gate[:3] == ["bash", "bench/gpu_state.sh", "--expect-zeroed"] \
+            and ZEROED_GATE.fullmatch(gate[3]):
+        return gate[3]
+    return None
+
+
+def g_problems(arms: list[str]) -> list[str]:
+    """Phase G's settings (bench/G_HARNESS.md, items 12, 13 and 14), and what
+    BENCH_RESUME and the load pilot's list need."""
+    out = []
+    if RESUME and (CONCURRENCY != 1 or any(arm_own_concurrency(a) for a in arms if parse_arm(a))):
+        out.append("BENCH_RESUME=on resends a request on a new server, one request at a time: "
+                   "it needs one in flight")
+    if PROMPT_SET_NAME != "longctx":
+        return out
+    if KV != "f16":
+        out.append(f"BENCH_PROMPTS=longctx runs the target's K/V at f16, not BENCH_KV={KV}")
+    if CTX not in G_TOP:
+        out.append(f"BENCH_PROMPTS=longctx: BENCH_CTX={CTX} is not one of {', '.join(G_TOP)}")
+    if not RESUME:
+        out.append("BENCH_PROMPTS=longctx needs BENCH_RESUME=on")
+    if not (PIN_SLOTS and CONCURRENCY == 1) or any(arm_own_concurrency(a) for a in arms if parse_arm(a)):
+        out.append("BENCH_PROMPTS=longctx runs one slot, one request at a time: BENCH_PIN_SLOTS=on, "
+                   "BENCH_CONCURRENCY=1 and no -c<N> arm")
+    ub = sorted({a.split("=", 1)[0] for a in SERVER_EXTRA} & set(UB_FLAGS))
+    if ub:
+        out.append(f"BENCH_PROMPTS=longctx runs at the default -ub and -b; BENCH_SERVER_EXTRA sets {', '.join(ub)}")
+    if _LV not in ("4", "5"):
+        out.append("BENCH_PROMPTS=longctx needs -lv 4 or above (BENCH_LOG_VERBOSITY=4), where the "
+                   "`created context checkpoint` line is printed")
+    if zeroed_gate_clocks(CRASH_GATE) is None:
+        out.append(f"BENCH_PROMPTS=longctx runs with both clock offsets at 0: the crash gate must be "
+                   f"`bash bench/gpu_state.sh --expect-zeroed GMAX,MMAX`, not {' '.join(CRASH_GATE)!r}")
+    if DRIVER_PID is None:
+        out.append("BENCH_PROMPTS=longctx needs BENCH_DRIVER_PID, the driver that restores the offsets")
+    if LOAD_PILOT and G_PILOT_SET != "g1":
+        out.append("a load pilot of BENCH_PROMPTS=longctx sends BENCH_PILOT_SET=g1's list")
+    if G_PILOT_SET and not LOAD_PILOT:
+        out.append("BENCH_PILOT_SET is the load pilot's list: it needs BENCH_LOAD_PILOT=on")
     return out
 
 
@@ -2884,6 +3714,11 @@ def validate_run(out: Path, arms: list[str], repeats: int,
                             f"teardown against {td.get('mib_before')} before the "
                             f"server started, so the next arm sized itself "
                             f"against a stale reading")
+        if isinstance(res.get("crashed"), list):
+            # a list is BENCH_RESUME's (validate_resume_run), never this reader's
+            problems.append(f"arm-run {arm} rep{rep}: its crashes are a list, which only "
+                            f"BENCH_RESUME=on writes")
+            continue
         if res.get("crashed"):
             c = res["crashed"]
             problems.append(f"arm-run {arm} rep{rep} crashed at "
@@ -3091,6 +3926,15 @@ def main() -> None:
         "schedule_carryover_counts": carryover_counts(SCHEDULE) if SCHEDULE else {},
         "prompt_set": PROMPT_SET_NAME, "n_prompts": len(PROMPTS),
         "prompt_tags": [t for t, _, _ in PROMPTS],
+        # Phase G's settings, recorded only where they apply: other runs' manifests stay as they were
+        **({"kv": KV, "resume": RESUME, "prompt_manifest_sha256": G_MANIFEST_SHA,
+            "prompt_meta": G_META, "registered_tags": G_ALL_TAGS, "only_tags": G_ONLY_TAGS or None,
+            "pilot_set": G_PILOT_SET or None, "block": BLOCK, "request_limits": REQUEST_LIMITS,
+            "request_timeout_s": REQUEST_TIMEOUT_DEFAULT if LOAD_PILOT else None,
+            "offsets_zeroed": zeroed_gate_clocks(CRASH_GATE), "driver_pid": DRIVER_PID,
+            "kernel_log_cmd": KERNEL_LOG_CMD, "xid_wait_s": XID_WAIT_S,
+            "peak_interval_s": PEAK_INTERVAL_S if LOAD_PILOT else None}
+           if PROMPT_SET_NAME == "longctx" or RESUME else {}),
         "fit_target": FIT_TARGET or None,
         "ordering": {
             "latin": "cyclic rotation, validated position-balanced before the run",
@@ -3125,6 +3969,19 @@ def main() -> None:
         order = SCHEDULE[rep]
         print(f"\n=== repeat {rep}  order: {' -> '.join(order)} ===", flush=True)
         for arm in order:
+            if RESUME:
+                # Phase G: every crash already ran the crash gate, so none runs here
+                try:
+                    res = run_arm_resume(arm, rep, results)
+                except DriverGone as e:
+                    (OUT / "DRIVER_GONE.json").write_text(json.dumps(
+                        {"arm": arm, "repeat": rep, "reason": str(e)}, indent=2) + "\n")
+                    print(f"\n=== RUN STOPPED: {e} ===", flush=True)
+                    sys.exit(6)
+                rec = g_pilot_record(res) if LOAD_PILOT else res
+                results.append(rec)
+                _g_record_path(arm, rep).write_text(json.dumps(rec, indent=2, ensure_ascii=False) + "\n")
+                continue
             res = run_arm(arm, rep)
             res["teardown"] = TEARDOWN.get((arm, rep))
             # after stop_server, so the file is complete and closed
@@ -3206,7 +4063,7 @@ def main() -> None:
              "dflash_sha256": sha256(DFLASH) if DFLASH else None,
              "mtp_sha256": sha256(MTP) if MTP else None}
     model_moved = moved_models(manifest, after)
-    problems = validate_run(OUT, arms, REPEATS, results)
+    problems = (validate_resume_run if RESUME else validate_run)(OUT, arms, REPEATS, results)
     if model_moved:
         problems.append("a model file changed while the matrix ran: " + "; ".join(model_moved))
     stamp = {

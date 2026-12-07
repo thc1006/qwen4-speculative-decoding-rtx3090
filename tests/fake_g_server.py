@@ -1,0 +1,296 @@
+"""A stand-in for llama-server, for tests/test_phase_g.py. No GPU.
+
+Not tests/fake_llama_server.py, the name bench/G_HARNESS.md gives: that path
+is an untracked file of the main checkout, excluded in its .git/info/exclude,
+and a tracked file there would meet it on checkout.
+
+    python3 tests/fake_g_server.py --conf CONF.json [llama-server's argv]
+
+It answers /health, /props and /v1/chat/completions as bench/retest_runner.py
+uses them, and writes to stdout (the runner's server log) the lines
+llama-server writes at `-lv 4` that the runner reads: the build and model
+lines, each context's `n_ctx_seq` and `n_ubatch` (a second context in an MTP
+arm, `--spec-type draft-mtp`), each K/V cache's `K (<type>)`, the slot line,
+the speculation lines, and per request `new prompt ... task.n_tokens = N`,
+`cached n_tokens = S` at every batch start, `created context checkpoint ...
+n_tokens = X` at 24, n - 4 - ub and n - 4, a prompt-processing progress line,
+`n_gen = ..., tg = ...`, the cumulative `statistics draft-mtp:` line in an
+MTP arm, and `stop processing`. A prompt's tokens are counted from
+`token_counts` ({text in the request: n}), else its words.
+
+CONF (JSON):
+  state         directory for its records: argv_<pid>.json, bodies.jsonl,
+                xid.log (the fake kernel log), counters
+  token_counts  {text: n}
+  starts        {"<k>": "exit" | "oom"}: the k-th server started across the
+                test (1-based) exits before it is ready, "oom" after an
+                `out of memory` line
+  rules         a list of {"match": text, "times": n, "do": what, ...}: the
+                first `times` requests holding `match`, across every server,
+                get `do`:
+                  crash   die in prefill (`n4`: true, after the n - 4
+                          checkpoint line; `n_gen`: true, an `n_gen =` line
+                          first); `xid`: codes written to xid.log, with this
+                          server's pid (`xid_pid`: "own", default), no pid
+                          ("none") or another's ("other"); `xid_delay_s`: the
+                          lines reach xid.log that long after the server died
+                  hang    never answer
+                  delay   answer after `delay_s`
+                  reuse   prompt_n and usage.prompt_tokens `short` (default
+                          100) fewer
+                  batch_off  one batch start one token later
+                  degrade    a `Drafts may degrade` line inside the request
+  degrade_outside  a `Drafts may degrade` line at startup, outside any request
+  n_ubatch_log  the n_ubatch the log claims (default: -ub, else 512)
+  max_tokens    tokens generated (default: the request's max_tokens)
+"""
+from __future__ import annotations
+
+import contextlib
+import datetime
+import json
+import os
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+
+def batch_starts(n: int, user_start: int, ub: int, n_batch: int = 2048) -> list[int]:
+    offs = [min(n_batch, 4 + ub), 4]
+    starts, pos = [], 0
+    while pos < n:
+        starts.append(pos)
+        start = pos
+        while pos < n and pos - start < n_batch:
+            pos += 1
+            if pos == user_start:
+                break
+            if any(n == pos + o for o in offs):
+                break
+    return starts
+
+
+def counter(state: Path, name: str) -> int:
+    """Increment and return a counter shared by every server of the test."""
+    f = state / f"count_{name}"
+    with open(state / "count.lock", "a") as lk:
+        import fcntl
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        n = int(f.read_text()) + 1 if f.exists() else 1
+        f.write_text(str(n))
+    return n
+
+
+class Server:
+    def __init__(self, conf: dict, argv: list[str]):
+        self.conf = conf
+        self.argv = argv
+        self.state = Path(conf["state"])
+        self.lock = threading.Lock()
+        self.task = 0
+        self.t0 = time.monotonic()
+        self.ub = int(argv[argv.index("-ub") + 1]) if "-ub" in argv else 512
+        self.ctx = int(argv[argv.index("-c") + 1]) if "-c" in argv else 4096
+        self.ctk = argv[argv.index("-ctk") + 1] if "-ctk" in argv else "f16"
+        self.mtp = "--spec-type" in argv and argv[argv.index("--spec-type") + 1] == "draft-mtp"
+        self.depth = int(argv[argv.index("--spec-draft-n-max") + 1]) if "--spec-draft-n-max" in argv else 0
+        self.model = argv[argv.index("-m") + 1] if "-m" in argv else "fake.gguf"
+        self.stats = [0, 0, 0, 0, 0, 0]   # b, g, a, gen drafts, gen tokens, acc tokens
+
+    def log(self, msg: str) -> None:
+        dt = time.monotonic() - self.t0
+        m, s = divmod(dt, 60)
+        sys.stdout.write(f"0.{int(m):02d}.{int(s):02d}{int((s % 1) * 1e3):03d} I {msg}\n")
+        sys.stdout.flush()
+
+    def startup(self) -> None:
+        c = self.conf
+        self.log("cmn  common_param: common_params_print_info: build 12992 (a274a3948) with GNU 14.2.0 for Linux x86_64")
+        self.log(f"llama_model_loader: loaded meta data with 70 key-value pairs and 912 tensors from {self.model} "
+                 f"(version GGUF V3 (latest))")
+        if c.get("degrade_outside"):
+            self.log("spec common_specu: Drafts may degrade: the draft context missed prompt positions")
+        ubl = c.get("n_ubatch_log", self.ub)
+        contexts = [(self.ctk, 10), ("f16", 1)] if self.mtp else [(self.ctk, 10)]
+        for i, (kt, layers) in enumerate(contexts):
+            self.log("llama_context: constructing llama_context")
+            self.log(f"llama_context: n_ctx_seq             = {self.ctx}")
+            self.log(f"llama_context: n_ubatch              = {ubl}")
+            self.log(f"llama_kv_cache: size =  170.00 MiB ( {self.ctx} cells,  {layers} layers,  1/1 seqs), "
+                     f"K ({kt}):   85.00 MiB, V ({kt}):   85.00 MiB")
+            self.log(f"llama_kv_cache: size =   42.50 MiB ( {self.ctx} cells,  {layers} layers,  1/1 seqs), "
+                     f"K ({kt}):   42.50 MiB, V ({kt}):    0.00 MiB")
+        if self.mtp:
+            self.log("spec common_specu: adding speculative implementation 'draft-mtp'")
+            self.log(f"spec common_specu: - n_max={self.depth}, n_min=1, p_min=0.00")
+            self.log("srv  load_model: speculative decoding context initialized")
+        self.log(f"srv          init: initializing, n_slots = 1, n_ctx_slot = {self.ctx}, kv_unified = 'true'")
+
+    def rule_for(self, text: str):
+        for i, r in enumerate(self.conf.get("rules", [])):
+            if r["match"] in text and counter(self.state, f"rule{i}") <= r.get("times", 1):
+                return r
+        return None
+
+    def ntokens(self, text: str) -> int:
+        for u, n in self.conf.get("token_counts", {}).items():
+            if u in text:
+                return n
+        return len(text.split())
+
+    def write_xid(self, codes: list[int], who: str, delay: float = 0, server_pid: int | None = None) -> None:
+        server_pid = server_pid or os.getpid()
+        if delay:
+            # a child that outlives this server by `delay` seconds writes them, as a
+            # journal that has not yet written the kernel's line would show it late
+            if os.fork():
+                return
+            os.setsid()
+            os.closerange(3, 1024)      # not the client's connection: the server's death closes it
+            time.sleep(delay)
+            self.write_xid(codes, who, server_pid=server_pid)
+            os._exit(0)
+        now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+        with (self.state / "xid.log").open("a") as f:
+            for code in codes:
+                if who == "none":
+                    f.write(f"{now} host kernel: NVRM: Xid (PCI:0000:01:00): {code}, GPU has fallen off the bus.\n")
+                else:
+                    pid = server_pid if who == "own" else 1
+                    f.write(f"{now} host kernel: NVRM: Xid (PCI:0000:01:00): {code}, pid={pid}, name=llama-server, "
+                            f"channel 0x00000004, errorString CTX SWITCH TIMEOUT, Info 0xc003\n")
+
+
+def make_handler(sv: Server):
+    class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *a):
+            pass
+
+        def reply(self, code: int, obj: dict) -> None:
+            raw = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            self.wfile.flush()
+
+        def do_GET(self):
+            if self.path == "/health":
+                self.reply(200, {"status": "ok"})
+            elif self.path == "/props":
+                self.reply(200, {"model_path": sv.model, "n_ctx": sv.ctx})
+            else:
+                self.reply(404, {"error": "no"})
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            b = json.loads(self.rfile.read(n) or b"{}")
+            if self.path == "/v1/chat/completions":
+                self.chat(b)
+            else:
+                self.reply(404, {"error": "no"})
+
+        def chat(self, b: dict) -> None:
+            c = sv.conf
+            with (sv.state / "bodies.jsonl").open("a") as f:
+                f.write(json.dumps({"pid": os.getpid(), **b}) + "\n")
+            text = "\n".join(m["content"] for m in b["messages"])
+            n = sv.ntokens(text)
+            rule = sv.rule_for(text)
+            do = rule["do"] if rule else None
+            with sv.lock:
+                task = sv.task
+                sv.task += 1
+            sv.log(f"slot   operator(): id  0 | task {task} | new prompt, n_ctx_slot = {sv.ctx}, n_keep = 0, "
+                   f"task.n_tokens = {n}")
+            starts = batch_starts(n, c.get("user_start", 24), sv.ub)
+            if do == "batch_off" and len(starts) > 2:
+                starts[2] += 1
+            ckpts = sorted({x for x in (24, n - 4 - sv.ub, n - 4) if 0 < x < n})
+            if do == "crash":
+                # prefill up to the batch before the last two, then the checkpoint line if asked
+                for s in starts[:-2] if not rule.get("n4") else starts:
+                    sv.log(f"slot   operator(): id  0 | task {task} | cached n_tokens = {s}, memory_seq_rm [{s}, end)")
+                if rule.get("n4"):
+                    for x in ckpts:
+                        sv.log(f"slot create_check: id  0 | task {task} | created context checkpoint 1 of 32 "
+                               f"(pos_min = {x - 1}, pos_max = {x - 1}, n_tokens = {x}, size = 63.094 MiB)")
+                if rule.get("n_gen"):
+                    sv.log(f"slot print_timing: id  0 | task {task} | n_gen =    100, tg = 129.38 t/s")
+                sv.write_xid(rule.get("xid", [109]), rule.get("xid_pid", "own"), rule.get("xid_delay_s", 0))
+                sys.stdout.write("/x/ggml-cuda.cu:117: CUDA error\n")
+                sv.log("CUDA error: unspecified launch failure")
+                sys.stdout.flush()
+                os._exit(134)
+            for s in starts:
+                sv.log(f"slot   operator(): id  0 | task {task} | cached n_tokens = {s}, memory_seq_rm [{s}, end)")
+            sv.log(f"slot update_slots: id  0 | task {task} | prompt processing progress, n_tokens = {n}, "
+                   f"batch.n_tokens = {n}, progress = 1.000000")
+            for x in ckpts:
+                sv.log(f"slot create_check: id  0 | task {task} | created context checkpoint 1 of 32 "
+                       f"(pos_min = {x - 1}, pos_max = {x - 1}, n_tokens = {x}, size = 63.094 MiB)")
+            if do == "degrade":
+                sv.log("spec common_specu: Drafts may degrade: the draft context missed prompt positions")
+            if do == "hang":
+                with (sv.state / "hanging").open("a") as f:
+                    f.write(f"{os.getpid()}\n")
+                time.sleep(10_000)
+            if do == "delay":
+                time.sleep(rule.get("delay_s", 1))
+            m = c.get("max_tokens", b.get("max_tokens", 16))
+            sv.log(f"slot print_timing: id  0 | task {task} | n_gen =    {m}, tg = 129.38 t/s, tg_3s = 129.71 t/s")
+            timings = {"prompt_n": n, "prompt_ms": 12.5, "predicted_n": m, "predicted_ms": 100.0,
+                       "predicted_per_second": 10.0 * m}
+            if sv.mtp:
+                g = m // 2
+                a = g * 3 // 4
+                st = sv.stats
+                st[0] += 1
+                st[1] += g
+                st[2] += g
+                st[3] += g
+                st[4] += g * sv.depth
+                st[5] += a
+                timings.update(draft_n=g * sv.depth, draft_n_accepted=a)
+                sv.log(f"spec common_specu: statistics        draft-mtp: #calls(b,g,a) = {st[0]:4d} {st[1]:6d} "
+                       f"{st[2]:6d}, #gen drafts = {st[3]:6d}, #acc drafts = {st[5]:6d}, #gen tokens = {st[4]:6d}, "
+                       f"#acc tokens = {st[5]:6d}, #mean acc len = 1.80, #acc rate/pos = (0.800), "
+                       f"dur(b,g,a) = 0.007, 82.188, 0.262 ms")
+            sv.log(f"slot      release: id  0 | task {task} | stop processing: n_tokens = {n + m}, truncated = 0")
+            pn = n - rule.get("short", 100) if do == "reuse" else n
+            timings["prompt_n"] = pn
+            self.reply(200, {"choices": [{"finish_reason": "length",
+                                          "message": {"content": "x " * 4, "reasoning_content": "think"}}],
+                             "usage": {"prompt_tokens": pn, "completion_tokens": m},
+                             "timings": timings})
+
+    return H
+
+
+def main(argv: list[str]) -> None:
+    conf = json.loads(Path(argv[argv.index("--conf") + 1]).read_text())
+    port = int(argv[argv.index("--port") + 1])
+    sv = Server(conf, argv)
+    (sv.state / f"argv_{os.getpid()}.json").write_text(json.dumps(argv))
+    k = counter(sv.state, "starts")
+    what = conf.get("starts", {}).get(str(k))
+    sv.startup()
+    if what == "oom":
+        sv.log("ggml_backend_cuda_buffer_type_alloc_buffer: allocating 512.00 MiB on device 0: cudaMalloc failed: "
+               "out of memory")
+    if what in ("exit", "oom"):
+        os._exit(1)
+    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(sv))
+    srv.daemon_threads = True
+    sv.log("srv  main: server is listening")
+    with contextlib.suppress(KeyboardInterrupt):
+        srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
