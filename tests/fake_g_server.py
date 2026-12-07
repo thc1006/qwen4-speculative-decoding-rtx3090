@@ -23,9 +23,10 @@ CONF (JSON):
   state         directory for its records: argv_<pid>.json, bodies.jsonl,
                 xid.log (the fake kernel log), counters
   token_counts  {text: n}
-  starts        {"<k>": "exit" | "oom"}: the k-th server started across the
-                test (1-based) exits before it is ready, "oom" after an
-                `out of memory` line
+  starts        {"<k>": "exit" | "oom" | "xid"}: the k-th server started across
+                the test (1-based) exits before it is ready, "oom" after an
+                `out of memory` line, "xid" after an Xid 109 naming its pid
+                reached xid.log
   rules         a list of {"match": text, "times": n, "do": what, ...}: the
                 first `times` requests holding `match`, across every server,
                 get `do`:
@@ -36,6 +37,10 @@ CONF (JSON):
                           ("none") or another's ("other"); `xid_delay_s`: the
                           lines reach xid.log that long after the server died
                   hang    never answer
+                  orphan  die without answering while a child it forked
+                          holds the connection open for `hold_s` (default
+                          30), so the client sees no answer and no close; the
+                          child's pid is written to `holders`
                   delay   answer after `delay_s`
                   reuse   timings.prompt_n `short` (default 100) fewer, as a
                           cached prefix shows; usage.prompt_tokens stays n
@@ -245,6 +250,19 @@ def make_handler(sv: Server):
                 with (sv.state / "hanging").open("a") as f:
                     f.write(f"{os.getpid()}\n")
                 time.sleep(10_000)
+            if do == "orphan":
+                sys.stdout.flush()
+                keep = self.connection.fileno()
+                child = os.fork()
+                if child == 0:
+                    # the connection alone: not the listening socket, which the next server binds
+                    os.closerange(3, keep)
+                    os.closerange(keep + 1, 1024)
+                    time.sleep(rule.get("hold_s", 30))
+                    os._exit(0)
+                with (sv.state / "holders").open("a") as f:
+                    f.write(f"{child}\n")
+                os._exit(134)
             if do == "delay":
                 time.sleep(rule.get("delay_s", 1))
             m = c.get("max_tokens", b.get("max_tokens", 16))
@@ -287,7 +305,9 @@ def main(argv: list[str]) -> None:
     if what == "oom":
         sv.log("ggml_backend_cuda_buffer_type_alloc_buffer: allocating 512.00 MiB on device 0: cudaMalloc failed: "
                "out of memory")
-    if what in ("exit", "oom"):
+    if what == "xid":
+        sv.write_xid([109], "own")
+    if what in ("exit", "oom", "xid"):
         os._exit(1)
     srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(sv))
     srv.daemon_threads = True

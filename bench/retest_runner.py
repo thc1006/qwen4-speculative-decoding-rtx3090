@@ -1271,18 +1271,20 @@ _LIB_BASELINE: dict | None = None
 
 
 def check_identity(arm: str, rep: int, ident: dict, libs: dict,
-                   healthy: bool = True) -> list[str]:
-    """Compare what answered against what the caller said should answer."""
+                   healthy: bool = True, instance: int | None = None) -> list[str]:
+    """Compare what answered against what the caller said should answer. Under
+    BENCH_RESUME=on an arm-run has instances, and the problems name the one."""
     bad: list[str] = []
+    who = f"{arm} rep{rep}" if instance is None else f"{arm} rep{rep} instance {instance}"
     if EXPECT_COMMIT:
         got = ident.get("commit") or ""
         if not got.startswith(EXPECT_COMMIT) and not EXPECT_COMMIT.startswith(got or "\0"):
-            bad.append(f"{arm} rep{rep}: server reports commit {got!r}, "
+            bad.append(f"{who}: server reports commit {got!r}, "
                        f"BENCH_EXPECT_COMMIT={EXPECT_COMMIT!r}")
     if EXPECT_LIB:
         impl = libs.get("libllama-server-impl.so", "")
         if impl != EXPECT_LIB:
-            bad.append(f"{arm} rep{rep}: libllama-server-impl.so is {impl[:16]!r}, "
+            bad.append(f"{who}: libllama-server-impl.so is {impl[:16]!r}, "
                        f"BENCH_EXPECT_LIB_SHA256={EXPECT_LIB[:16]!r}")
     # What answered must have loaded the model the manifest names. The log line
     # and /props are two independent reads of the same fact; both are compared
@@ -1294,14 +1296,14 @@ def check_identity(arm: str, rep: int, ident: dict, libs: dict,
         if got:
             seen_identity.append(src)
         if got and TARGET and os.path.realpath(got) != os.path.realpath(TARGET):
-            bad.append(f"{arm} rep{rep}: {src} says the target is {got!r}, "
+            bad.append(f"{who}: {src} says the target is {got!r}, "
                        f"MODEL_TARGET={TARGET!r}")
     # A crashed arm-run has neither source and the crash is the finding. An
     # arm-run that produced rows and yet yielded no observed target identity is
     # a different thing: nothing then ties the numbers to the model the
     # manifest names, and comparing nothing used to pass.
     if healthy and not seen_identity:
-        bad.append(f"{arm} rep{rep}: the run produced results but neither the "
+        bad.append(f"{who}: the run produced results but neither the "
                    f"startup log nor /props yielded a target path, so nothing "
                    f"observed ties it to MODEL_TARGET")
     # `libllama-server-impl.so` is the server's own code, but it is not the only
@@ -1322,7 +1324,7 @@ def check_identity(arm: str, rep: int, ident: dict, libs: dict,
         gone = sorted(set(_LIB_BASELINE) - set(libs))
         moved = sorted(k for k in set(libs) & set(_LIB_BASELINE)
                        if libs[k] != _LIB_BASELINE[k])
-        bad.append(f"{arm} rep{rep}: the loaded shared libraries changed since "
+        bad.append(f"{who}: the loaded shared libraries changed since "
                    f"the first arm-run of this run - "
                    f"different: {moved}, added: {added}, removed: {gone}")
     return bad
@@ -3242,7 +3244,7 @@ def _g_stop_run(res: dict, marker: str, body: dict, code: int, results: list) ->
     sys.exit(code)
 
 
-def _g_finish_instance(arm: str, inst: dict, rows: list[dict]) -> list[dict]:
+def _g_finish_instance(arm: str, rep: int, inst: dict, rows: list[dict]) -> list[dict]:
     """Once an instance is stopped: its log's facts, and each of its answered
     rows' (item 7: the statistics per instance, with the warm-up's line first;
     item 8: the per-request counts). Returns the request segments."""
@@ -3251,8 +3253,9 @@ def _g_finish_instance(arm: str, inst: dict, rows: list[dict]) -> list[dict]:
     inst["server_log_facts"] = server_log_facts(text, arm_spec_check(arm))
     # the identity checks, per instance (validate_resume_run runs them again)
     if inst.get("server_identity") is not None:
-        inst["identity_problems"] = check_identity(arm, inst.get("instance"), inst["server_identity"],
-                                                   inst.get("server_lib_sha256") or {}, healthy=bool(rows))
+        inst["identity_problems"] = check_identity(arm, rep, inst["server_identity"],
+                                                   inst.get("server_lib_sha256") or {}, healthy=bool(rows),
+                                                   instance=inst.get("instance"))
     inst["ctx_facts"] = g_ctx_facts(text, CTX)
     segs = g_request_segments(text)
     # the first `new prompt` is the warm-up's; the answered rows follow it in order
@@ -3304,6 +3307,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
     inst_rows: list[dict] = []
     mem_before = None
     i = 0
+    ended = False
 
     try:
         while i < len(PROMPTS):
@@ -3345,7 +3349,9 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                         inst["warmup"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
                         # a warm-up unanswered while its server lives is a hang too
                         if _is_timeout(e) and proc.poll() is None:
-                            g_hang(res, results, arm, rep, "__warmup__", attempt, k, proc, inst,
+                            # g_hang stops it: the `finally` below has no server left to stop
+                            hung, proc = proc, None
+                            g_hang(res, results, arm, rep, "__warmup__", attempt, k, hung, inst, inst_rows,
                                    REQUEST_TIMEOUT_DEFAULT, REQUEST_TIMEOUT_DEFAULT, t_wu0, mem_before)
                         phase, err = "warmup", e
             if phase is None:
@@ -3356,8 +3362,9 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                     r = chat(sysmsg, usermsg, hardcap=hardcap, timeout=timeout)
                 except Exception as e:  # noqa: BLE001
                     if _is_timeout(e) and proc.poll() is None:
-                        g_hang(res, results, arm, rep, tag, attempt, k, proc, inst, limit, timeout, t_req0,
-                               mem_before)
+                        hung, proc = proc, None
+                        g_hang(res, results, arm, rep, tag, attempt, k, hung, inst, inst_rows, limit, timeout,
+                               t_req0, mem_before)
                     phase, err = "request", e
                 else:
                     r.update(tag=tag, doc=meta.get("doc"), level=meta.get("level"), limit_s=limit,
@@ -3409,7 +3416,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
             print(f"    [{arm} rep{rep} s{k} {tag:18s}] CRASH ({phase}, class {cls}, attempt {attempt}): "
                   f"{type(err).__name__}", flush=True)
             inst["wall_offset_end"] = _wall_offset()
-            _g_finish_instance(arm, inst, inst_rows)
+            _g_finish_instance(arm, rep, inst, inst_rows)
             inst, inst_rows = None, []
             # the record first, so a gate that hangs or fails leaves the crash on disk
             _g_write(res)
@@ -3432,7 +3439,9 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                                     {"arm": arm, "repeat": rep, "tag": tag,
                                      "attempts": [{"attempt": c["attempt"], "class": c["class"],
                                                    "phase": c["phase"], "error": c["error"],
-                                                   "load_failure": c["load_failure"]} for c in mine]}, 5, results)
+                                                   "load_failure": c["load_failure"],
+                                                   "kernel_log_read": c["kernel_log_read"]} for c in mine]},
+                                    5, results)
                     res["unanswered"].append(tag)
                 else:
                     res["left_for_retry"].append(tag)
@@ -3443,12 +3452,19 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                 print(f"    [{arm} rep{rep}] {len(res['crashed'])} crashes: {len(rest)} requests left for retry",
                       flush=True)
                 break
+        ended = True
     finally:
         held = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
         try:
             if proc is not None:
                 inst["teardown"] = stop_server(proc, baseline_mib=mem_before)
                 proc = None
+            # a pilot stopped mid-instance (DriverGone, TERM): its server is
+            # stopped and its log loses the timing lines all the same
+            if LOAD_PILOT and not ended and inst is not None and "server_log_sha256" not in inst:
+                lp = OUT / inst["server_log"]
+                if lp.is_file():
+                    inst["server_log_lines_scrubbed"] = g_scrub_pilot_log(lp)
             if mem_peak is not None:
                 res["load_pilot"] = {**mem_peak.stop(), "arm_run_s": time.perf_counter() - t_arm0,
                                      "peak_interval_s": PEAK_INTERVAL_S}
@@ -3456,23 +3472,30 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
             signal.pthread_sigmask(signal.SIG_SETMASK, held)
     if inst is not None:
         inst["wall_offset_end"] = _wall_offset()
-        _g_finish_instance(arm, inst, inst_rows)
+        _g_finish_instance(arm, rep, inst, inst_rows)
     res["gpu_after"] = nvidia_smi()
     res["vram_temp_after"] = vram_temp()
     res["server_pids"] = [s.get("server_pid") for s in res["servers"]]
     return res
 
 
-def g_hang(res, results, arm, rep, tag, attempt, k, proc, inst, limit, timeout, t_req0, mem_before) -> None:
-    """A hang: the server stopped, its kernel log read, the crash gate run,
-    HANG.json written; exit 4 (3, with CRASH_GATE_FAILED, if the gate fails)."""
+def g_hang(res, results, arm, rep, tag, attempt, k, proc, inst, inst_rows, limit, timeout, t_req0,
+           mem_before) -> None:
+    """A hang: the server stopped, its log's facts read (a pilot's log scrubbed),
+    its kernel log read, the crash gate run, HANG.json written; exit 4 (3, with
+    CRASH_GATE_FAILED, if the gate fails). A pilot's HANG.json, which bench/run_d.sh
+    copies to STOPPED.txt and its console, holds no time since the request or
+    since the server was ready: the time to a timeout is a time."""
     now = time.perf_counter()
     pid = proc.pid
     inst["teardown"] = _g_stop(proc, mem_before)
+    inst["wall_offset_end"] = _wall_offset()
+    _g_finish_instance(arm, rep, inst, inst_rows)
     klog, kerr = read_kernel_log(inst["t_start_unix"] - 1)
+    since = {"since_request_s": now - t_req0, "since_ready_s": now - inst["ready_perf"]}
     body = {"arm": arm, "repeat": rep, "block": BLOCK, "tag": tag, "attempt": attempt, "instance": k,
             "server_pid": pid, "limit_s": limit, "timeout_s": timeout,
-            "since_request_s": now - t_req0, "since_ready_s": now - inst["ready_perf"],
+            **({} if LOAD_PILOT else since),
             "xid_lines": xid_lines_for(klog, pid, inst["t_start_unix"], time.time()) if klog is not None else None,
             "kernel_log_error": kerr}
     print(f"    [{arm} rep{rep} s{k} {tag:18s}] HANG: unanswered after {timeout} s, the server alive", flush=True)
@@ -3531,7 +3554,8 @@ def g_pilot_record(res: dict) -> dict:
 def validate_resume_run(out: Path, arms: list[str], repeats: int, results: list[dict]) -> list[str]:
     """`validate_run` for arm-runs under BENCH_RESUME=on: every (arm, repeat) once,
     each instance's identity, teardown and log, every request answered (one
-    left for retry, or unanswered in a pilot, is a problem), and the files."""
+    left for retry, or unanswered in a pilot, is a problem), none not scheduled,
+    and the files, each named as its contents say."""
     problems: list[str] = []
     expected = {(a, r) for a in arms for r in range(repeats)}
     seen: dict = {}
@@ -3543,6 +3567,8 @@ def validate_resume_run(out: Path, arms: list[str], repeats: int, results: list[
             problems.append(f"arm-run {key[0]} rep{key[1]} recorded {n} times")
     for a, r in sorted(expected - set(seen)):
         problems.append(f"arm-run {a} rep{r} missing from the results")
+    for key in sorted(set(seen) - expected, key=lambda k: (str(k[0]), str(k[1]))):
+        problems.append(f"arm-run {key[0]} rep{key[1]} was not scheduled")
     for res in results:
         arm, rep = res.get("arm"), res.get("repeat")
         if not isinstance(res.get("crashed"), list):
@@ -3552,7 +3578,7 @@ def validate_resume_run(out: Path, arms: list[str], repeats: int, results: list[
             k = s.get("instance")
             healthy = any(r.get("server_instance") == k for r in rows)
             problems += check_identity(arm, rep, s.get("server_identity") or {}, s.get("server_lib_sha256") or {},
-                                       healthy=healthy)
+                                       healthy=healthy, instance=k)
             td = s.get("teardown") or {}
             if not td.get("settled"):
                 problems.append(f"arm-run {arm} rep{rep} instance {k}: the GPU held {td.get('mib_after')} MiB "
@@ -3571,11 +3597,7 @@ def validate_resume_run(out: Path, arms: list[str], repeats: int, results: list[
         for r in rows:
             if not r.get("predicted_n"):
                 problems.append(f"arm-run {arm} rep{rep} prompt {r.get('tag')} produced no tokens")
-    on_disk = {f.name for f in out.glob("*__rep*.json")}
-    for a, r in sorted(expected):
-        if f"{a}__rep{r}.json" not in on_disk:
-            problems.append(f"{a}__rep{r}.json was not written")
-    return problems
+    return problems + run_files_problems(out, expected)
 
 
 def arm_problems(arms: list[str]) -> list[str]:
@@ -3745,6 +3767,14 @@ def validate_run(out: Path, arms: list[str], repeats: int,
                                 f"hard cap; the point of the cap is that the arm "
                                 f"generates exactly {MAX_TOKENS}")
 
+    return problems + run_files_problems(out, expected)
+
+
+def run_files_problems(out: Path, expected: set) -> list[str]:
+    """The arm-run files of a run directory: each one's name agrees with its
+    contents, and each scheduled arm-run's was written (validate_run's and
+    validate_resume_run's)."""
+    problems: list[str] = []
     # A file whose name disagrees with its contents makes every per-arm glob a
     # lie, and no count-based check can see it.
     for f in sorted(out.glob("*__rep*.json")):

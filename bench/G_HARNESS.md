@@ -49,7 +49,12 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    the server, run the crash gate, write `HANG.json` (arm, rep, tag, attempt,
    instance, limit, seconds since the request began and since the server was
    ready) and exit 4. A connection error, an HTTP error or a dead server is a
-   crash, not a hang.
+   crash, not a hang, a timeout whose server has died included. A warm-up
+   unanswered while its server lives is a hang too. In a load pilot the hung
+   instance's log is read and scrubbed as any other instance's, and
+   `HANG.json`, which the driver copies to `STOPPED.txt` and its console,
+   leaves out the two times; so does the log of an instance a stopped driver
+   or a TERM ends.
 5. **Request-level resume (`BENCH_RESUME=on`).** `run_arm` and the
    one-at-a-time loop of `run_prompt_set` become a loop over server instances:
    instance k logs to `server_logs/<arm>__rep<b>__s<k>.log`; each instance's

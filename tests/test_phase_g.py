@@ -217,17 +217,21 @@ class GKit:
         return subprocess.Popen([PY, str(self.repo / "bench" / "retest_runner.py")], cwd=self.repo,
                                 env=self.env(**env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
+    def fake_pids(self) -> list[int]:
+        """Every fake server's pid, and every child an `orphan` rule forked."""
+        holders = self.state / "holders"
+        return ([int(f.stem.split("_")[1]) for f in self.state.glob("argv_*.json")]
+                + ([int(x) for x in holders.read_text().split()] if holders.exists() else []))
+
     def stop_fakes(self) -> None:
-        for f in self.state.glob("argv_*.json"):
-            pid = int(f.stem.split("_")[1])
+        for pid in self.fake_pids():
             with contextlib.suppress(OSError, ProcessLookupError):
                 if "fake_g_server" in Path(f"/proc/{pid}/cmdline").read_text(errors="replace"):
                     os.kill(pid, signal.SIGKILL)
 
     def alive_fakes(self) -> list[int]:
         out = []
-        for f in self.state.glob("argv_*.json"):
-            pid = int(f.stem.split("_")[1])
+        for pid in self.fake_pids():
             with contextlib.suppress(OSError):
                 st = Path(f"/proc/{pid}/stat").read_text()
                 if "fake_g_server" in Path(f"/proc/{pid}/cmdline").read_text(errors="replace") \
@@ -488,6 +492,12 @@ class TheArgvIsRegistered(unittest.TestCase):
             probs = k.load(BENCH_CRASH_GATE=gate).arm_problems(["baseline"])
             self.assertTrue(any("the crash gate must be" in x for x in probs), gate)
         self.assertTrue(any("one in flight" in x for x in k.load().arm_problems(["baseline-c4"])))
+        # a load pilot sends g1's list, and g1's list is a load pilot's
+        probs = k.load(BENCH_LOAD_PILOT="on").arm_problems(["baseline"])
+        self.assertTrue(any("sends BENCH_PILOT_SET=g1's list" in x for x in probs), probs)
+        probs = k.load(BENCH_PILOT_SET="g1").arm_problems(["baseline"])
+        self.assertTrue(any("it needs BENCH_LOAD_PILOT=on" in x for x in probs), probs)
+        self.assertEqual(k.load(BENCH_LOAD_PILOT="on", BENCH_PILOT_SET="g1").arm_problems(["baseline"]), [])
 
     def test_the_runner_refuses_to_start_without_the_drivers_pid(self):
         k = GKit()
@@ -621,6 +631,39 @@ class TheResume(unittest.TestCase):
 
 
 # ------------------------------------------------------------------ the hang --
+# the runner with REQUEST_TIMEOUT_DEFAULT shortened to @T@ s, every stop_server
+# call's server pid appended to @STOPS@
+WRAP_STOPS = ("import importlib.util, sys\nsys.argv = ['@RUNNER@']\n"
+              "spec = importlib.util.spec_from_file_location('rr', '@RUNNER@')\n"
+              "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+              "m.REQUEST_TIMEOUT_DEFAULT = @T@\n"
+              "_stop = m.stop_server\n"
+              "def stop_server(proc, *a, **kw):\n"
+              "    with open('@STOPS@', 'a') as f:\n"
+              "        f.write(f'{proc.pid}\\n')\n"
+              "    return _stop(proc, *a, **kw)\n"
+              "m.stop_server = stop_server\nm.main()\n")
+# what a load pilot's files and console must not hold: the timing lines a
+# server log has, and HANG.json's times
+PILOT_GONE = ("prompt processing", "n_gen =", "dur(b,g,a)", "tg = ", "t/s", "since_request", "since_ready")
+
+
+def wrap_stops(k: "GKit", t: int) -> tuple[str, Path]:
+    stops = k.t / "stops"
+    return WRAP_STOPS.replace("@T@", str(t)).replace("@STOPS@", str(stops)), stops
+
+
+def pilot_hang(test: unittest.TestCase) -> tuple["GKit", subprocess.CompletedProcess]:
+    """A load pilot of spec-mtpe-n1 whose third request hangs, its timeout 3 s."""
+    k = GKit({"rules": [{"match": GKit.m("g_b1_65536"), "times": 1, "do": "hang"}]})
+    wrap, _ = wrap_stops(k, 3)
+    p = k.run(wrapper=wrap, BENCH_LOAD_PILOT="on", BENCH_PILOT_SET="g1",
+              BENCH_REQUEST_LIMITS="1024:600,16384:600,65536:600,130048:600", BENCH_ARMS="spec-mtpe-n1")
+    test.assertEqual(p.returncode, 4, p.stdout + p.stderr)
+    test.assertTrue((k.out / "HANG.json").exists())
+    return k, p
+
+
 class TheHang(unittest.TestCase):
     """Item 4: a request unanswered within its limit while its server lives."""
 
@@ -633,6 +676,9 @@ class TheHang(unittest.TestCase):
         h = json.loads((k.out / "HANG.json").read_text())
         self.assertEqual((h["arm"], h["repeat"], h["tag"], h["attempt"], h["instance"], h["limit_s"]),
                          ("baseline", 0, "g_c1_16384", 1, 1, 2))
+        # a run's HANG.json keeps both times
+        self.assertIn("since_request_s", h)
+        self.assertIn("since_ready_s", h)
         self.assertGreaterEqual(h["since_request_s"], 2)
         self.assertLess(h["since_request_s"], 3.5)
         self.assertGreaterEqual(h["since_ready_s"], h["since_request_s"])
@@ -641,6 +687,65 @@ class TheHang(unittest.TestCase):
         for f in ("RUN_COMPLETE.json", "RUN_FAILED.json"):
             self.assertFalse((k.out / f).exists(), f)
         self.assertEqual(len(k.bodies()), 3)        # the warm-up, the first request and the hung one
+        self.assertEqual(k.alive_fakes(), [])
+        # the hung instance's log is read as any other's, and a run's keeps its timing lines
+        (s,) = k.record()["servers"]
+        self.assertIn("server_log_facts", s)
+        self.assertIn("tg = ", (k.out / s["server_log"]).read_text())
+
+    def test_a_warmup_unanswered_while_its_server_lives_is_a_hang(self):
+        k = GKit({"rules": [{"match": "Warm up with a few sentences", "times": 1, "do": "hang"}]})
+        wrap, stops = wrap_stops(k, 3)
+        p = k.run(wrapper=wrap, BENCH_ONLY_TAGS="g_b1_1024", BENCH_REQUEST_LIMITS=self.LIM)
+        self.assertEqual(p.returncode, 4, p.stdout + p.stderr)
+        self.assertTrue((k.out / "HANG.json").exists())
+        h = json.loads((k.out / "HANG.json").read_text())
+        self.assertEqual((h["tag"], h["instance"], h["timeout_s"]), ("__warmup__", 1, 3))
+        self.assertIn("since_request_s", h)
+        self.assertGreaterEqual(h["since_request_s"], 3)
+        self.assertEqual(len(k.bodies()), 1)
+        (s,) = k.record()["servers"]
+        self.assertIn("server_log_facts", s)
+        # stopped once: g_hang stops it, and the arm-run's `finally` finds no server left
+        self.assertEqual(stops.read_text().split(), [str(s["server_pid"])])
+        self.assertEqual(k.alive_fakes(), [])
+
+    def test_a_timeout_whose_server_died_is_a_crash_not_a_hang(self):
+        # the server dies; a child it forked holds the connection, so the request times out
+        k = GKit({"rules": [{"match": GKit.m("g_c1_16384"), "times": 1, "do": "orphan", "hold_s": 30}]})
+        p = k.run(BENCH_ONLY_TAGS="g_c1_16384", BENCH_REQUEST_LIMITS=self.LIM)
+        self.assertTrue((k.state / "holders").exists())
+        self.assertFalse((k.out / "HANG.json").exists(), p.stdout + p.stderr)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        r = k.record()
+        (c,) = r["crashed"]
+        self.assertEqual((c["phase"], c["returncode"]), ("request", 134))
+        self.assertTrue(c["error"].startswith("TimeoutError"), c["error"])
+        self.assertEqual([(x["tag"], x["attempt"]) for x in r["rows"]], [("g_c1_16384", 2)])
+        self.assertEqual(k.alive_fakes(), [])
+
+    def test_a_pilots_hang_leaves_no_time_in_its_files_or_console(self):
+        k, p = pilot_hang(self)
+        text = (k.out / "HANG.json").read_text()
+        self.assertEqual(json.loads(text)["tag"], "g_b1_65536")
+        console = p.stdout + p.stderr
+        for gone in PILOT_GONE:
+            self.assertNotIn(gone, text)
+            self.assertNotIn(gone, console)
+        logs = sorted((k.out / "server_logs").glob("*.log"))
+        self.assertEqual(len(logs), 1)
+        for lp in logs:
+            log = lp.read_text()
+            for gone in PILOT_GONE:
+                self.assertNotIn(gone, log, lp.name)
+            self.assertIn("scrubbed by the load pilot", log)
+            self.assertIn("cached n_tokens", log)
+        r = k.record("spec-mtpe-n1")
+        (s,) = r["servers"]
+        self.assertIn("server_log_facts", s)
+        self.assertEqual([x["tag"] for x in r["rows"]], ["g_b1_1024", "g_b1_16384"])
+        self.assertTrue(all(x.get("batch_starts") for x in r["rows"]))
+        self.assertEqual((k.t / "stops").read_text().split(), [str(s["server_pid"])])
         self.assertEqual(k.alive_fakes(), [])
 
     def test_a_slow_answer_within_the_limit_is_no_hang(self):
@@ -804,9 +909,25 @@ class TheLoadPilot(unittest.TestCase):
         self.assertEqual((s["arm"], s["tag"]), ("baseline", "g_b1_1024"))
         self.assertEqual([a["load_failure"] for a in s["attempts"]], [True] * 4)
         self.assertEqual([a["attempt"] for a in s["attempts"]], [1, 2, 3, 4])
+        self.assertEqual([a.get("kernel_log_read") for a in s["attempts"]], [True] * 4)
         for f in ("RUN_COMPLETE.json", "RUN_FAILED.json"):
             self.assertFalse((k.out / f).exists())
         self.assertEqual(k.bodies(), [])
+        # each attempt says whether its kernel log was read
+        k, p = self.pilot({"starts": {str(i): "exit" for i in (1, 2, 3, 4)}}, BENCH_KERNEL_LOG_CMD="false")
+        self.assertEqual(p.returncode, 5, p.stdout + p.stderr)
+        s = json.loads((k.out / "LOAD_STOPPED.json").read_text())
+        self.assertEqual([a.get("kernel_log_read") for a in s["attempts"]], [False] * 4)
+
+    def test_a_start_that_fails_with_an_xid_109_of_its_server_is_not_a_load_failure(self):
+        k, p = self.pilot({"starts": {str(i): "xid" for i in (1, 2, 3, 4)}})
+        self.assertFalse((k.out / "LOAD_STOPPED.json").exists(), p.stdout + p.stderr)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        r = k.record()
+        self.assertEqual([(c["phase"], c["xid_codes"], c["load_failure"]) for c in r["crashed"]],
+                         [("startup", [109], False)] * 4)
+        self.assertEqual(r["unanswered"], ["g_b1_1024"])
+        self.assertEqual(k.alive_fakes(), [])
 
     def test_one_load_failure_and_three_other_crashes_stop_it(self):
         k, p = self.pilot({"starts": {"1": "exit"},
@@ -850,6 +971,10 @@ class TheLoadPilot(unittest.TestCase):
                 self.assertNotIn(f, c)
         self.assertEqual(r["load_pilot"].get("peak_interval_s"), 0.5)
         self.assertNotIn("samples", r["load_pilot"])
+        # each log is scrubbed once, after its facts are read: the count is the lines it lost
+        self.assertEqual(len(r["servers"]), 2)
+        for s in r["servers"]:
+            self.assertGreater(s.get("server_log_lines_scrubbed") or 0, 0, s["server_log"])
         for lp in (k.out / "server_logs").glob("*.log"):
             text = lp.read_text()
             for gone in ("prompt processing", "n_gen =", "dur(b,g,a)", "tg = "):
@@ -1027,6 +1152,57 @@ class TheDriverIsAlive(unittest.TestCase):
         self.assertEqual(k.alive_fakes(), [])
         self.assertFalse((k.out / "RUN_COMPLETE.json").exists())
 
+    def stopped_pilot(self, rule: dict, stop) -> tuple[GKit, subprocess.Popen, str]:
+        """A load pilot of spec-mtpe-n1, stopped by `stop(proc)` once its second
+        request is in flight; (kit, process, console)."""
+        k = GKit({"rules": [{"match": GKit.m("g_b1_16384"), "times": 1, **rule}]})
+        drv = subprocess.Popen(["sleep", "300"])
+        p = None
+        try:
+            p = k.popen(BENCH_DRIVER_PID=str(drv.pid), BENCH_LOAD_PILOT="on", BENCH_PILOT_SET="g1",
+                        BENCH_ARMS="spec-mtpe-n1")
+            self.assertTrue(wait_until(lambda: len(k.bodies()) >= 3, 60))
+            stop(p, drv)
+            out, err = p.communicate(timeout=120)
+        finally:
+            if p is not None and p.poll() is None:
+                p.kill()
+                p.communicate()
+            with contextlib.suppress(ProcessLookupError):
+                drv.kill()
+            drv.wait()
+            k.stop_fakes()
+        return k, p, out + err
+
+    def assert_no_time(self, k: GKit, console: str) -> None:
+        for gone in PILOT_GONE:
+            self.assertNotIn(gone, console)
+        logs = sorted((k.out / "server_logs").glob("*.log"))
+        self.assertEqual(len(logs), 1)
+        for lp in logs:
+            log = lp.read_text()
+            for gone in PILOT_GONE:
+                self.assertNotIn(gone, log, lp.name)
+            self.assertIn("scrubbed by the load pilot", log)
+        self.assertEqual(k.alive_fakes(), [])
+
+    def test_a_pilot_its_driver_left_keeps_no_time_in_its_log(self):
+        def kill_driver(p, drv):
+            drv.kill()
+            drv.wait()
+        k, p, console = self.stopped_pilot({"do": "delay", "delay_s": 2}, kill_driver)
+        self.assertEqual(p.returncode, 6, console)
+        self.assertTrue((k.out / "DRIVER_GONE.json").exists())
+        self.assertEqual(len(k.bodies()), 3)
+        self.assert_no_time(k, console)
+
+    def test_a_pilot_ended_by_term_keeps_no_time_in_its_log(self):
+        k, p, console = self.stopped_pilot({"do": "hang"}, lambda p, drv: p.send_signal(signal.SIGTERM))
+        self.assertNotEqual(p.returncode, 0, console)
+        self.assertIn("KeyboardInterrupt", console)
+        self.assertEqual(len(k.bodies()), 3)
+        self.assert_no_time(k, console)
+
     def test_a_run_without_the_variable_behaves_as_before(self):
         m = load_root_runner(phase_env("e1_20261207_065552"))
         self.assertIsNone(m.DRIVER_PID)
@@ -1074,6 +1250,7 @@ case $mode in
   gatefail) echo x > "$BENCH_OUT/CRASH_GATE_FAILED"; echo '{}' > "$BENCH_OUT/RUN_FAILED.json"; exit 3 ;;
   hang4) echo '{"tag": "g_b1_65536"}' > "$BENCH_OUT/HANG.json"; exit 4 ;;
   rc4) exit 4 ;;
+  copyhang) cp "@STATE@/hang_src/HANG.json" "$BENCH_OUT/HANG.json"; cat "@STATE@/hang_src/console"; exit 4 ;;
   hangfile) echo '{"tag": "g_b1_65536"}' > "$BENCH_OUT/HANG.json"; echo '{}' > "$BENCH_OUT/RUN_FAILED.json"; exit 1 ;;
   load5) echo '{"tag": "g_b1_130048"}' > "$BENCH_OUT/LOAD_STOPPED.json"; exit 5 ;;
   loadfile) echo '{"tag": "g_b1_130048"}' > "$BENCH_OUT/LOAD_STOPPED.json"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
@@ -1350,6 +1527,36 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
             self.restored(k, p, out)
             self.assertNotIn("retry", k.runs_log(), mode)
 
+    def test_a_pilots_hang_reaches_stopped_txt_and_the_console_without_its_times(self):
+        # the runner's own HANG.json and console, from a pilot whose request hung, through the driver
+        hk, hp = pilot_hang(self)
+        k = DKit()
+        (k.state / "hang_src").mkdir()
+        shutil.copy(hk.out / "HANG.json", k.state / "hang_src" / "HANG.json")
+        (k.state / "hang_src" / "console").write_text(hp.stdout + hp.stderr)
+        p, out = self.drive(k, modes={"g1": "copyhang"}, D_RUN=None, D_PILOT="load-g1")
+        self.assertEqual(p.returncode, 2, p.stderr)
+        stopped = (out / "STOPPED.txt").read_text()
+        self.assertIn("hang: g1", stopped)
+        self.assertIn('"tag": "g_b1_65536"', stopped)
+        console = (out / "g1.console").read_text()
+        self.assertIn("HANG: unanswered after 3 s", console)
+        for gone in PILOT_GONE:
+            for name, text in (("STOPPED.txt", stopped), ("g1.console", console), ("stderr", p.stderr)):
+                self.assertNotIn(gone, text, name)
+        self.restored(k, p, out)
+        # the known positive: a run's HANG.json keeps its times, and they reach STOPPED.txt the same way
+        hk = GKit({"rules": [{"match": GKit.m("g_c1_16384"), "times": 1, "do": "hang"}]})
+        hp = hk.run(BENCH_ONLY_TAGS="g_c1_16384", BENCH_REQUEST_LIMITS=TheHang.LIM)
+        self.assertEqual(hp.returncode, 4, hp.stdout + hp.stderr)
+        k = DKit()
+        (k.state / "hang_src").mkdir()
+        shutil.copy(hk.out / "HANG.json", k.state / "hang_src" / "HANG.json")
+        (k.state / "hang_src" / "console").write_text(hp.stdout + hp.stderr)
+        p, out = self.drive(k, modes={"sq1": "copyhang"})
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("since_request_s", (out / "STOPPED.txt").read_text())
+
     def test_a_signal_restores(self):
         for sig, code in ((signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)):
             k = DKit()
@@ -1621,6 +1828,41 @@ class TheResumedRecordIsNotPhaseDs(unittest.TestCase):
         probs = m.validate_run(t, ["baseline"], 1, [{**lst, "crashed": {"tag": "a", "error": "b"},
                                                      "teardown": {"settled": True}}])
         self.assertTrue(any("crashed at a: b" in x for x in probs), probs)
+
+
+class TheResumedRunIsValidated(unittest.TestCase):
+    """validate_resume_run: what validate_run checks of the arm-runs and their
+    files, and identity problems that name the instance."""
+
+    def record(self, arm="baseline", rep=0, **kw) -> dict:
+        return {"arm": arm, "repeat": rep, "crashed": [], "servers": [], "rows": [], **kw}
+
+    def test_an_arm_run_not_scheduled_and_a_file_named_for_another_are_problems(self):
+        m = runner_module()
+        t = scratch()
+        good = [self.record()]
+        (t / "baseline__rep0.json").write_text(json.dumps(good[0]))
+        probs = m.validate_resume_run(t, ["baseline"], 1, good)
+        self.assertFalse(any("not scheduled" in x or "contains arm=" in x for x in probs), probs)
+        probs = m.validate_resume_run(t, ["baseline"], 1, good + [self.record(rep=1)])
+        self.assertIn("arm-run baseline rep1 was not scheduled", probs)
+        (t / "baseline__rep0.json").write_text(json.dumps(self.record(arm="spec-mtpe-n1")))
+        probs = m.validate_resume_run(t, ["baseline"], 1, good)
+        self.assertIn("baseline__rep0.json contains arm='spec-mtpe-n1' repeat=0", probs)
+
+    def test_an_identity_problem_names_the_arm_run_and_the_instance(self):
+        m = runner_module()
+        t = scratch()
+        srv = {"instance": 2, "server_identity": {"model_path": "/elsewhere/m.gguf"}, "teardown": {"settled": True}}
+        rec = self.record(rep=3, servers=[srv], rows=[{"tag": "g_b1_1024", "server_instance": 2}])
+        probs = m.validate_resume_run(t, ["baseline"], 4, [rec])
+        self.assertTrue(any(x.startswith("baseline rep3 instance 2: startup log says the target is") for x in probs),
+                        probs)
+        # and as each instance is finished, in its record
+        inst = {"instance": 2, "server_log": "server_logs/none.log", "server_identity": srv["server_identity"]}
+        m._g_finish_instance("baseline", 3, inst, [{"tag": "g_b1_1024"}])
+        self.assertTrue(any(x.startswith("baseline rep3 instance 2: startup log says the target is")
+                            for x in inst["identity_problems"]), inst["identity_problems"])
 
 
 def wait_until(cond, limit: float = 30.0) -> bool:
