@@ -124,14 +124,14 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
     `BENCH_PROMPTS=longctx` the runner refuses a gate that is not the zeroed
     form, as `bench/prefill_replay.py` refuses a gate that does not match its
     mode, and records the gate and `offsets_zeroed` in each row's record.
-14. **The driver is alive.** The driver exports `BENCH_DRIVER_PID=$$` with the
+14. **The driver is alive.** The driver passes `BENCH_DRIVER_PID=$$` with the
     zeroed gate (item 7 below), and for `BENCH_PROMPTS=longctx` the runner
-    refuses to start without it; the runner checks before each request,
-    warm-ups included, that the driver's pid exists and is not a zombie, as
-    `bench/prefill_replay.py` does (`check_driver`, line 747), and stops if
-    not, so that a driver killed outright does not leave it running at 0 for
-    hours; a test kills the driver and finds the runner stopped before its
-    next request.
+    refuses to start without it; when it is set, the runner checks before each
+    request, warm-ups included, that the driver's pid exists and is not a
+    zombie, as `bench/prefill_replay.py` does (`check_driver`, line 747), and
+    stops if not, so that a driver killed outright does not leave it running
+    at 0 for hours; a test kills the driver and finds the runner stopped
+    before its next request.
 
 ## bench/run_d.sh
 
@@ -188,11 +188,14 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
      10151); `bench/gpu_state.sh --expect-zeroed GMAX,MMAX` passes. Any
      failure dies, and the trap restores;
    - from then on every check of the card is the zeroed one: the end check,
-     the check after each `run_square`, and `BENCH_CRASH_GATE` and
-     `BENCH_DRIVER_PID`, which for these two runs are exported after the
-     zeroing, not with the rest of the runner's environment
-     (`bench/run_d.sh:111` today); the message after a failed gate names the
-     zeroed check;
+     the check after each `run_square`, and `BENCH_CRASH_GATE`, which for
+     these two runs is passed after the zeroing together with
+     `BENCH_DRIVER_PID=$$` (item 14 above), on the runner's `env -i` line
+     (`bench/run_d.sh` builds `RUNNER_ENV` before the zeroing, so a later
+     export would not reach the runner; `run_replay.sh` passes
+     `REPLAY_LOCK_PID=$$` the same way), not with the rest of the runner's
+     environment (`bench/run_d.sh:111` today); the message after a failed gate
+     names the zeroed check;
    - the EXIT trap, on every way out but SIGKILL: stop the runner's session
      where it is (SIGSTOP), then `restore_offsets` (100 and 800, read back,
      up to three tries 2 s apart, then `bench/gpu_state.sh --expect`), then
