@@ -8,15 +8,16 @@ and a tracked file there would meet it on checkout.
 
 It answers /health, /props and /v1/chat/completions as bench/retest_runner.py
 uses them, and writes to stdout (the runner's server log) the lines
-llama-server writes at `-lv 4` that the runner reads: the build and model
-lines, each context's `n_ctx_seq` and `n_ubatch` (a second context in an MTP
-arm, `--spec-type draft-mtp`), each K/V cache's `K (<type>)`, the slot line,
-the speculation lines, and per request `new prompt ... task.n_tokens = N`,
-`cached n_tokens = S` at every batch start, `created context checkpoint ...
-n_tokens = X` at 24, n - 4 - ub and n - 4, a prompt-processing progress line,
-`n_gen = ..., tg = ...`, the cumulative `statistics draft-mtp:` line in an
-MTP arm, and `stop processing`. A prompt's tokens are counted from
-`token_counts` ({text in the request: n}), else its words.
+llama-server writes at `-lv 4` that the runner reads: the build, CUDA device
+and model lines, each context's `n_ctx_seq` and `n_ubatch` (a second context
+in an MTP arm, `--spec-type draft-mtp`), each K/V cache's `K (<type>)`, the
+slot line, the speculation lines, and per request `launch_slot_`, `new prompt
+... task.n_tokens = N`, `cached n_tokens = S` at every batch start, `created
+context checkpoint ... n_tokens = X` at 24, n - 4 - ub and n - 4, a
+prompt-processing progress line, `n_gen = ..., tg = ...`, the cumulative
+`statistics draft-mtp:` line in an MTP arm, and `stop processing`. A prompt's
+tokens are counted from `token_counts` ({text in the request: n}), else its
+words.
 
 CONF (JSON):
   state         directory for its records: argv_<pid>.json, bodies.jsonl,
@@ -42,6 +43,7 @@ CONF (JSON):
                   degrade    a `Drafts may degrade` line inside the request
   degrade_outside  a `Drafts may degrade` line at startup, outside any request
   n_ubatch_log  the n_ubatch the log claims (default: -ub, else 512)
+  cuda_total_mib  the total the CUDA device line gives (default 24123)
   max_tokens    tokens generated (default: the request's max_tokens)
 """
 from __future__ import annotations
@@ -108,6 +110,8 @@ class Server:
     def startup(self) -> None:
         c = self.conf
         self.log("cmn  common_param: common_params_print_info: build 12992 (a274a3948) with GNU 14.2.0 for Linux x86_64")
+        self.log(f"cmn  common_param:   - CUDA0   : NVIDIA GeForce RTX 3090 ({c.get('cuda_total_mib', 24123)} MiB, "
+                 f"23843 MiB free)")
         self.log(f"llama_model_loader: loaded meta data with 70 key-value pairs and 912 tensors from {self.model} "
                  f"(version GGUF V3 (latest))")
         if c.get("degrade_outside"):
@@ -124,7 +128,7 @@ class Server:
                      f"K ({kt}):   42.50 MiB, V ({kt}):    0.00 MiB")
         if self.mtp:
             self.log("spec common_specu: adding speculative implementation 'draft-mtp'")
-            self.log(f"spec common_specu: - n_max={self.depth}, n_min=1, p_min=0.00")
+            self.log(f"spec common_specu: - n_max={self.depth}, n_min=1, p_min=0.00, n_embd=8192, backend_sampling=1")
             self.log("srv  load_model: speculative decoding context initialized")
         self.log(f"srv          init: initializing, n_slots = 1, n_ctx_slot = {self.ctx}, kv_unified = 'true'")
 
@@ -206,6 +210,7 @@ def make_handler(sv: Server):
             with sv.lock:
                 task = sv.task
                 sv.task += 1
+            sv.log(f"slot launch_slot_: id  0 | task {task} | processing task, is_child = 0")
             sv.log(f"slot   operator(): id  0 | task {task} | new prompt, n_ctx_slot = {sv.ctx}, n_keep = 0, "
                    f"task.n_tokens = {n}")
             starts = batch_starts(n, c.get("user_start", 24), sv.ub)
