@@ -242,9 +242,14 @@ ss -ltn "sport = :$BENCH_PORT" | grep -q LISTEN && die "port $BENCH_PORT is in u
 # their command lines go to this console only, never to a file
 quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /dev/null)
 [ $? = 0 ] || die "the host is not quiet, outside this driver: $(echo "$quiet" | sed 's/$/;/' | tr '\n' ' ')"
+# a refusal prints the suite's output to the console and names the tests that
+# failed (the preflight directory is removed on a refusal); a passing suite's
+# output is kept with the run. On 2026-12-07 one failure that seven reruns did
+# not reproduce left nothing to read.
 python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner tests.test_phase_d tests.test_phase_e \
-  >/dev/null 2>&1 \
-  || die "the runner's tests do not pass"
+  > "$PRE/preflight_tests.txt" 2>&1 \
+  || { cat "$PRE/preflight_tests.txt" >&2; false; } \
+  || die "the runner's tests do not pass: $(grep -E '^(FAIL|ERROR):' "$PRE/preflight_tests.txt" | tr '\n' ' ')"
 # every arm's argv as the runner would start it, from this environment, against
 # what analysis/d_report.py requires of a counted arm-run; nothing is started
 if [ "$PILOT" = load ]; then
