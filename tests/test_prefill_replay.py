@@ -768,19 +768,20 @@ class NothingRunsWithoutTheDriversLock(unittest.TestCase):
 
 # ------------------------------------------------------------------ driver ----
 
-def run_bounded(argv, env, limit, on_start=None, stderr=subprocess.PIPE):
+def run_bounded(argv, env, limit, on_start=None, stderr=subprocess.PIPE, stdout=subprocess.PIPE):
     """The driver in a session of its own, killed with that session when it ends or times out."""
-    p = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=stderr, text=True,
+    p = subprocess.Popen(argv, env=env, stdout=stdout, stderr=stderr, text=True,
                          start_new_session=True)
+    timed_out = False
     try:
         if on_start:
             on_start(p)
         out, err = p.communicate(timeout=limit)
     except subprocess.TimeoutExpired:
-        out = err = None
+        timed_out = True
     with contextlib.suppress(ProcessLookupError):
         os.killpg(p.pid, signal.SIGKILL)
-    if out is None:
+    if timed_out:
         p.communicate()
         return None
     return subprocess.CompletedProcess(argv, p.returncode, out, err)
@@ -1349,6 +1350,47 @@ class TheZeroedOffsets(unittest.TestCase):
         self.assertFalse((k.repo / ".gpu-in-use.lock").exists())
         self.assertTrue((out / "kernel.log").exists())
         self.assertIn("-i 0 -pl 420", (k.state / "smi.log").read_text().splitlines())
+
+    def drive_stdout_to_a_dead_pipe(self, k):
+        """The driver with stdout on a pipe nobody reads, as when only tee has died; stderr is kept."""
+        r, w = os.pipe()
+        os.close(r)
+        e = {"HOME": str(k.t), "PATH": f"{k.bin}:/usr/bin:/bin"}
+        runs = k.repo / "results" / "diag"
+        try:
+            p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), "--zero-offsets", *QUICK,
+                             "--requests", "1"], e, self.limit, stdout=w)
+        finally:
+            os.close(w)
+            stop_fakes(k.state)
+            left = samplers(runs)
+            for pid in left:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+        self.assertIsNotNone(p, f"the driver did not finish within {self.limit} s")
+        self.assertEqual(left, [], "the GPU sampler outlived the driver")
+        (out,) = runs.glob("xid_replay_*")
+        self.assertFalse((k.t / ".gpu-in-use.lock").exists())
+        self.assertFalse((k.repo / ".gpu-in-use.lock").exists())
+        self.assertTrue((out / "kernel.log").exists())
+        return p, out
+
+    def test_a_dead_stdout_in_the_main_flow_stops_the_run_as_a_signal_and_restores(self):
+        k = self.kit()
+        p, out = self.drive_stdout_to_a_dead_pipe(k)
+        self.assertEqual(p.returncode, 141, p.stderr)
+        self.assertIn("stopped by signal SIGPIPE", (out / "STOPPED.txt").read_text())
+        self.assertEqual(self.assigns(k), SET + RESTORE)
+        self.assertEqual(self.offsets(k), "100 800")
+        self.assertFalse((out / "OFFSETS_NOT_RESTORED").exists())
+
+    def test_a_dead_stdout_with_a_failed_restore_still_exits_3(self):
+        k = self.kit()
+        (k.state / "nvs_restore_fails").write_text("")
+        p, out = self.drive_stdout_to_a_dead_pipe(k)
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertTrue((out / "OFFSETS_NOT_RESTORED").exists())
+        self.assertFalse((out / "RUN_COMPLETE").exists())
 
     def test_nothing_is_changed_unless_the_booted_state_is_read_first(self):
         for setup, text in (("nvs_query_fails", "reads the offsets as '', not '100 800'; nothing was changed"),

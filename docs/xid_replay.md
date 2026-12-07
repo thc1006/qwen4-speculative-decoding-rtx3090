@@ -216,10 +216,15 @@ them again.
 A boot also sets the power limit to 450 W: `gpu-overclock.service` runs
 `/usr/bin/nvidia-smi -pl 450` before it starts the Xorg. `HOST_CHANGES.log`
 records this ("sets the power limit to 450 W") and that the limit was then set
-to 420 W by `sudo nvidia-smi -pl 420`, before any Qwen4 run. After a reboot
-`bench/gpu_state.sh --expect` therefore fails, on `power_limit_w=450 (want
-420)`, and every run is refused until the limit is set back with
-`sudo nvidia-smi -i 0 -pl 420`.
+to 420 W by `sudo nvidia-smi -pl 420`, before any Qwen4 run. The service has
+`Restart=on-failure`, so if the Xorg on :0 exits with an error it is started
+again within seconds and sets 450 W and +100 / +800 again, during a run too.
+In a zero-offset run the next check of the card, `--expect-zeroed` in the
+crash gate or at the end, then fails, and the run stops without
+`RUN_COMPLETE`. After a reboot or such a restart, `run_replay.sh`
+and `run_d.sh` refuse to start (`power limit is 450.00 W, not 420`), as does
+`bench/gpu_state.sh --expect` (`power_limit_w=450 (want 420)`), until the
+limit is set back with `sudo nvidia-smi -i 0 -pl 420`.
 
 `offsets.txt` in the run's directory records each step; `gpu_state_zeroed.txt`
 the state right after zeroing; `gpu_state_after_restore.txt` the state after

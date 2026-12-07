@@ -325,6 +325,9 @@ trap cleanup EXIT
 trap 'on_signal SIGINT 130' INT
 trap 'on_signal SIGTERM 143' TERM
 trap 'on_signal SIGHUP 129' HUP
+# a write to a pipe nobody reads (only tee died) stops the run as a signal; a
+# handler, not an ignore, so the children started later keep the default
+trap 'on_signal SIGPIPE 141' PIPE
 
 ver=$("$SERVER" --version 2>&1)
 case "$ver" in *"commit $PIN"*) ;; *) die "llama-server is not commit $PIN: $ver" ;; esac
