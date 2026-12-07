@@ -2924,7 +2924,12 @@ checks of an MTP arm-run's `n_max=<depth>, n_min=1, p_min=0.00` and
   and is reported, as in D3: a collapse with long prompts (#27572) is one of
   the things measured.
 - A (document, level) cell is left out of every comparison if any counted
-  request in it failed the 32-token or ending rule. A comparison at a level
+  request in it failed the 32-token or ending rule. That rule does not
+  decide whether a request counts, and a request that fails it is not sent
+  again: the request counts if it meets the other conditions, and its
+  (document, level) cell is left out of every comparison, in every arm and
+  block, the placebo included. A cell left out at 1,024 takes its document
+  out of every comparison that uses 1,024. A comparison at a level
   needs, for each document kept, four blocks in which every request it uses
   counted; a level with more than two of eight documents left out or short of
   blocks is not judged for that comparison.
@@ -2945,7 +2950,13 @@ checks of an MTP arm-run's `n_max=<depth>, n_min=1, p_min=0.00` and
   seconds since that server was ready. Two retry rounds follow the square,
   each one runner invocation per (arm, block) holding only that arm-run's
   missing requests in their registered order, under the same rule; a cell
-  missing after the second is missing.
+  missing after the second is missing. A request is missing, for the retry
+  rounds, when none of its attempts so far has counted: its attempts
+  crashed, or it was answered and did not count. The second round sends only
+  what is still missing after the first. The per-request stop of "Stopped
+  runs" is checked by `analysis/g_report.py --retries` before each round;
+  when it applies, the driver stops the run, writes `STOPPED.txt`, and no
+  verdicts are computed.
 - **Hang.** A request unanswered within its limit while its server is alive is
   a hang: 120 s at 1,024 and 16,384, 180 s at 65,536, 300 s at the top level,
   6.6 to 22.9 times the slowest expected request at Phase B's pp512 rates,
@@ -3087,6 +3098,10 @@ text. `bench/g_control.py` then checks:
   after they were set, every check of the card as the zeroed one, and the
   offsets restored at the end, with no `OFFSETS_NOT_RESTORED`.
 
+The checks of `n_ubatch`, `n_ctx_seq` and `K (f16)` apply to each server that
+answered a request; every server's log, answered or not, is checked for an
+allocation failure and for `Drafts may degrade`.
+
 The second and fifth checks are detectors that a pilot cannot show firing; the
 harness tests run each on a log fixture that should fire (a reused prefix, a
 batch start off the computed ones) and one that should not. The memory margin
@@ -3112,8 +3127,10 @@ the run waits for a revision. Any other failure is a harness fault: it is
 repaired and the pilot run again. The pilot also counts how many responses
 reach 512 tokens, as Phase A's did. Its prompt times are written to `pp.json`,
 and `analysis/g_predictions.py --pp` turns them into the run's cost and the
-limits, both written in the dated addendum that records the pilot, before the
-run.
+limits, both written in the dated addendum that records the pilot, before
+the run. The run therefore runs on a later commit than its pilot: the
+control accepts the pilot when its commit is an ancestor of the run's and
+only PREREGISTRATION.md differs between the two.
 
 **Analysis.** Rate: `predicted_n / predicted_ms` per request, prompt processing
 excluded, as in Phase A. For arm a, document p, block b and level L,
@@ -3165,7 +3182,12 @@ between blocks that differs by level (which it must catch), with a uniform one
 **Sensitivity analyses,** each reported beside the four families; no decision
 rests on them, and the report says which verdict any of them reverses. A
 verdict at a level that an analysis leaves not judged is reported as not
-reached there, not as reversed:
+reached there, not as reversed. The placebo is computed once, on the main
+reading, and each analysis keeps its result: a level whose placebo was not
+computed gets no verdicts in any analysis, and a placebo that excludes 1
+leaves none. Each analysis recomputes only the comparisons' own thresholds
+(four blocks a document, six documents a level) on the requests it keeps;
+cells left out in the main reading stay out:
 
 - without the (document, level) cells in which any response, in any arm and
   block, holds some 200-character span three or more times (a repetition
@@ -3191,18 +3213,20 @@ the top level, within the sparse kernels; acceptance by position and tokens a
 step by level; prompt processing time by arm and level, with MTP against
 without, and request wall time per generated token; the baseline's retention
 by level against Phase B's random-token figures, measured with the offsets;
-the maximum clocks recorded when the offsets were zeroed; SM clock, power
-and the power-cap bit inside each decode window and the 10 s before each
-request (`analysis/a_more.py`'s method), since a top-level fill runs for tens
-of seconds right before its decode; text identity, length ratios and
+the maximum clocks recorded when the offsets were zeroed; SM clock, power and
+the power-cap bit inside each decode window and the 10 s before each request
+(`analysis/a_more.py`'s method), since a top-level fill runs for tens of
+seconds right before its decode; text identity, length ratios and
 200-character repeats against the baseline; whether each response names the
-answer written in `bench/g_sources.json`; the tokens before and after
-`</think>` in each response; a copy measure, the share of generated tokens
-that lie in a run of eight or more tokens found verbatim in the prompt, by arm
-and level and against acceptance; every result per genre; crashes by arm,
-level and class; rate against requests since a restart; every Xid line. Token
-counts come from `bench/g_prompts.py`'s tokenizer, which loads no weights and
-needs no GPU, since responses carry no token ids without `logprobs`.
+answer written in `bench/g_sources.json` (the written answer found in the
+response, case and final punctuation aside, so a paraphrase reads as not
+named); the tokens before and after `</think>` in each response; a copy
+measure, the share of generated tokens that lie in a run of eight or more
+tokens found verbatim in the prompt, by arm and level and against acceptance;
+every result per genre; crashes by arm, level and class; rate against requests
+since a restart; every Xid line. Token counts come from `bench/g_prompts.py`'s
+tokenizer, which loads no weights and needs no GPU, since responses carry no
+token ids without `logprobs`.
 
 The time split, read against the three models. With drafting per step from
 the server's timer differenced per request and the rest of the step as step
@@ -3233,9 +3257,17 @@ nearest row, not scored.
 - otherwise no speculation for them, and the README says MTP was not shown
   faster on prompts of that length on this host.
 
-Requests below 65,536 tokens keep Phase A's depth 1. A level not judged, or an
-arm failing, gives no decision there; if none can be taken, depth 1 stays,
-labelled untested above 65,536 tokens. The README states, beside the
+Requests below 65,536 tokens keep Phase A's depth 1. A level not judged, or
+an arm failing, gives no decision there; if none can be taken, depth 1 stays,
+labelled untested above 65,536 tokens. A comparison the rule needs that is
+not judged (its level not judged, its placebo not computed, or an arm in it
+failing) is read as unknown: a decision is taken when every outcome the
+unknown comparisons could have gives the same setting, and otherwise none is
+taken. A depth's condition fails as soon as one of its two levels is judged
+and does not pass. A positive-control comparison that is not judged is not
+shown faster. If depth 1 fails the crash rule, it is not kept by default:
+requests of 65,536 tokens or more run without speculation until a registered
+rerun, and the README says why. The README states, beside the
 decision, the P crashes per attempt of the chosen setting and of no
 speculation at 65,536 and above, and that the decision was measured with the
 card at stock clocks.
@@ -3266,6 +3298,12 @@ alternative the run must be able to show.
 5. Depth 2's margin over depth 1 at the top level is below its margin at
    1,024 (point estimate of the ratio of the two). M2 and M3 give 0.917 and
    0.951, M1 1.012.
+
+Prediction 3 is scored on the top level; the point estimates at 65,536 are
+reported beside its score and not scored. A prediction about both depths is
+not scored when either MTP arm fails the crash rule, or when a comparison it
+uses is not judged. Predictions 1 and 5 are point estimates, scored when at
+least six documents are kept, and not scored in a run without verdicts.
 
 Prediction 4 is derived without acceptance; a rise in acceptance with length
 could hide what prediction 3 expects. Under M3 the decision is close: depth
@@ -3312,3 +3350,16 @@ arms' names and their other flags, the prompts and manifest, levels,
 estimators, families, predictions, decision rule, crash classes and the hang
 and crash rules are unchanged, and so is the resume rule except that its crash
 gate is the zeroed check. The text before this revision is at cd91984.
+
+**Readings written in before any Phase G data, 2026-12-08.** Writing the
+harness showed places where this text was silent. These were filled from
+the readings the harness takes, after a review against the text and before
+any Phase G run: what a missing request is for the retry rounds and where
+the per-request stop is checked (Resume); that the 32-token and ending rule
+leaves a cell out without deciding whether a request counts; that the pilot
+may sit on an earlier commit than the run, with only this file changed
+between them; which servers the pilot's configuration checks apply to; how
+the sensitivity analyses use the placebo and the left-out cells; how
+comparisons that are not judged enter the decision, and what follows if
+depth 1 fails the crash rule; how the predictions are scored; and how the
+answer check matches. Nothing else changed.
