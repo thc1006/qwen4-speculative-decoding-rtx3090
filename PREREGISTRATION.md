@@ -2231,13 +2231,16 @@ this is one build.
 
 ## Phase F: CUDA graphs and truncated MTP drafts
 
-Registered 2026-12-07, after Phase E's results and before any Phase F data:
-no Phase F run, smoke test or pilot had taken place when this was first
-committed (b467190). It was revised after a design review, still before any
-Phase F run: the truncated arm is depth 2 with p_min 0.3 instead of 0.75, and
-the control's limits, the second contrast and the reading table changed. The
-harness is written after this text; any later revision is listed at the end of
-this section with what had run by then.
+Registered 2026-12-07, after Phase E's results and before any Phase F data: no
+Phase F run, smoke test or pilot had taken place when this was first committed
+(b467190). It was revised after a design review, still before any Phase F run:
+the truncated arm is depth 2 with p_min 0.3 instead of 0.75; the control's
+limits, the second contrast and the reading table changed; and the pilot keeps
+the graphs-reused line and reruns a crashed arm-run once, cells need the
+untruncated widths 0.5 apart, and a counted arm-run's argv must have `-lv 4`.
+A recheck then corrected the second contrast's weighting and the arms it
+needs. The harness is written after this text; any later revision is listed at
+the end of this section with what had run by then.
 
 **Question.** In Phase E every truncated arm spent more time a step outside the
 server's drafting timer than its verification width explains. `spec-mtpe-n2-p30`
@@ -2298,24 +2301,26 @@ every kernel launch as an eager one does, then updates or instantiates the
 executables, one per 512 nodes (`3254-3279`, `3212-3250`). An untruncated
 arm's width stays at its depth plus one except near a response's end, so its
 target graph is launched; a truncated arm's width changes from step to step.
-The target fuses kernels at width 1 only (`ggml/src/ggml-cuda/fusion.cu:138`,
-`168`), so its cost is not linear from width 1 to 2; this is why the truncated
-arm here is p_min 0.3, whose width stays between 2 and 3.
+The target fuses its dense matrix products at width 1 only
+(`ggml/src/ggml-cuda/fusion.cu:138`, `168`); its expert products fuse at
+widths 2 and 3 too (`173`). So its cost need not be linear from width 1 to 2;
+this is why the truncated arm here is p_min 0.3, nearly all of whose steps are
+2 or 3 wide.
 
 The MTP draft context has its own CUDA backend (`src/llama-context.cpp:450`)
-and two graph results: the re-run of the head over the verified tokens marks no
-output (`common/speculative.cpp:2157`) and uses one, the drafting passes mark
-their token as output (`2278`) and use the other
+and two graph results: the re-run of the head over the verified tokens marks
+no output (`common/speculative.cpp:2157`) and uses one, the drafting passes
+mark their token as output (`2278`) and use the other
 (`src/llama-context.cpp:2972-2974`). Their keys differ. llama reuses only the
 result it used last, so in every MTP arm the re-run and each step's first
 drafting pass are rebuilt every step; a second drafting pass reuses the
 first's graph. The drafting passes are always one token wide, so their
 properties do not change and their graph stays captured, except when the draft
 context's KV length crosses a multiple of 256 (`src/llama-kv-cache.cpp:1321`).
-The re-run is as wide as the target's verification and changes with it. The
-re-run's GPU time largely falls into the next drafting timer, since nothing
-waits for it; what the rest of the step holds of it is mostly its host-side
-cost.
+The re-run is as wide as the target's verification and changes with it.
+Nothing waits for the re-run's GPU work until the next drafting pass reads its
+own output, inside the drafting timer; what the rest of the step holds of the
+re-run is mostly its host-side cost.
 
 `GGML_CUDA_DISABLE_GRAPHS` turns the graphs off in the whole process, the draft
 context included, when it is set to any value, 0 included
@@ -2341,11 +2346,11 @@ E, each also with `GGML_CUDA_DISABLE_GRAPHS=1` (`baseline-g0`,
 `spec-mtpe-n2` and `spec-mtpe-n2-p30` with `LLAMA_GRAPH_REUSE_DISABLE=1`
 (`spec-mtpe-n2-r0`, `spec-mtpe-n2-p30-r0`). Each arm's flags are its base
 arm's. The truncated arm is p_min 0.3 at depth 2: its mean width, 2.789, lies
-between the untruncated arms' 2 and 3, and 0.036 to 0.041 of its draft calls
-drafted nothing, against 0.380 at p_min 0.75, whose width-1 steps the line
-through widths 2 and 3 would not describe. Everything else is Phase E's:
-thinking at the template's default, 512 tokens, MT-Bench's 40 first turns, one
-request at a time. Driver `bench/run_d.sh` with `D_RUN=f1`; report
+between the untruncated arms' 2 and 3, and 0.037 of its draft calls drafted
+nothing, against 0.380 at p_min 0.75, whose width-1 steps the line through
+widths 2 and 3 would not describe. Everything else is Phase E's: thinking at
+the template's default, 512 tokens, MT-Bench's 40 first turns, one request at
+a time. Driver `bench/run_d.sh` with `D_RUN=f1`; report
 `analysis/d_report.py`.
 
 **Rules.** Phase D's "How every run works", "What counts", "Crashes" and
@@ -2370,8 +2375,9 @@ tokens, `graphs reused`), the tokens each request generated, and the counts of
 the debug lines above, none of which carries a time; it keeps the line that
 carries `graphs reused` and drops the timings beside it. The GPU and host
 samplers do not run. A pilot arm-run that crashes with an Xid 109 is run once
-more; a second crash fails the control. `bench/f_control.py` then checks, over
-each arm's two requests, steps counted as in Phase E (n - 1 - accepted):
+more; a second crash, or any other crash, fails the control.
+`bench/f_control.py` then checks, over each arm's two requests, steps counted
+as in Phase E (n - 1 - accepted):
 
 - every arm with graphs on logs at least one `CUDA graph warmup complete`; every
   `-g0` arm logs none of the three graph lines nor `CUDA Graph id`;
@@ -2421,18 +2427,19 @@ uses has statistics lines that pair with its requests.
   the line through `spec-mtpe-n1-g0` and `spec-mtpe-n2-g0`. Above 0: switching
   the graphs off removes more than half of the excess.
 - z_R, the rebuild: `spec-mtpe-n2-r0`'s rest less `spec-mtpe-n2`'s, less half
-  of c for that block, c being `spec-mtpe-n2-p30`'s mean excess over the
-  block's prompts divided by its rebuilt share over the block's steps (from
-  `graphs reused`). Above 0: rebuilding the target graph, with nothing else
-  changed, costs more than half of what a rebuilt step costs in this run.
+  of c for that block, c being `spec-mtpe-n2-p30`'s excess summed over the
+  block's cells, each request's times its steps, divided by its rebuilt steps
+  over the same requests (from `graphs reused`). Above 0: rebuilding the
+  target graph, with nothing else changed, costs more than half of what a
+  rebuilt step costs in this run.
 
 Each per prompt over the blocks in which all its arms counted, then over
 prompts, with Phase A's prompt and block terms and Welch-Satterthwaite degrees
 of freedom, as Phase D's estimator treats a log ratio. One family, Bonferroni
 over the two, 97.5 % intervals; each shown above 0, shown below 0, or neither.
 A contrast needs four blocks in which all its arms counted (six arms for z_G,
-three for z_R). A prediction whose contrast involves a failing or crashing arm
-is not scored.
+four for z_R, whose c needs `spec-mtpe-n2-p30` and `spec-mtpe-n1`). A
+prediction whose contrast involves a failing or crashing arm is not scored.
 
 Why milliseconds and not a ratio of decode rates, as in every phase so far.
 Switching the graphs off adds an eager cost to both arms of a ratio, which
@@ -2443,10 +2450,12 @@ cost does. Under the model below, the interaction (`spec-mtpe-n2-p30-g0` over
 1.112 with the resets carrying the time and 0.984 to 1.043 with llama's
 rebuild carrying it. An excess drawn against a line within its own condition
 holds neither effect, provided the cost is linear in the width from 2 to 3 in
-each condition, which the truncated arm's widths stay within. Precision: in
-Phase E `spec-mtpe-n2-p30`'s excess per prompt and block was 1.380 ms (97.5 %:
-1.202 to 1.559), and `spec-mtpe-n2`'s rest less `spec-mtpe-n1`'s 1.094 (1.043
-to 1.145) (`analysis/f_precision.py`).
+each condition, and a width-1 step's cost lies on the line too or such steps
+are few: in Phase E 0.037 of `spec-mtpe-n2-p30`'s draft calls drafted nothing,
+and nearly all its other steps were 2 or 3 wide, the two widths the line rests
+on. Precision: in Phase E `spec-mtpe-n2-p30`'s excess per prompt and block was
+1.380 ms (97.5 %: 1.202 to 1.559), and `spec-mtpe-n2`'s rest less
+`spec-mtpe-n1`'s 1.094 (1.043 to 1.145) (`analysis/f_precision.py`).
 
 | z_G | z_R | reading |
 |---|---|---|
@@ -2527,9 +2536,9 @@ every MTP arm; that cost is inside the line, and this phase does not measure
 it.
 
 **Cost.** The pilot, ten arm-runs of two requests, about 10 to 15 minutes
-(Phase E's eight took 6). The run, ten arms in ten blocks: Phase E's took
-4 h 56 min with retries, and the four `-g0` arms will take longer a request;
-about 5 to 6.5 h. In Phases A to E, 18 to 26 % of arm-runs crashed with an Xid
+(Phase E's eight took 6). The run, ten arms in ten blocks: Phase E's took 4 h
+56 min with retries, and the four `-g0` arms will take longer a request; about
+5 to 6.5 h. In Phases A, D and E, 18 to 26 % of arm-runs crashed with an Xid
 109, baselines among them, concentrated on a few prompts; with two baselines
 the crash rule's exemption is expected to apply. A prediction whose contrast
 involves a crashing arm is not scored.
