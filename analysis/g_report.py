@@ -1065,15 +1065,18 @@ def reading(run_dir: Path, data: dict) -> int:
 
     print("\n## Decision")
     pc_ok = any(c["judged"] and c["verdict"] == "faster" for c in pos)
+    # no decision taken: depth 1 stays, unless it fails the crash rule ("Decision")
+    default = ("depth 1 stays, labelled untested above 65,536 tokens" if MTP[0] not in failing else
+               f"{MTP[0]} fails the crash rule, so depth 1 is not kept: requests of 65,536 tokens or more run "
+               f"without speculation until a registered rerun; below 65,536, Phase A's depth 1")
     if gated:
-        print("- no verdicts: depth 1 stays, labelled untested above 65,536 tokens")
+        print(f"- no verdicts: {default}")
     elif not pc_ok:
-        print("- the positive control did not show either depth faster at 1,024: no decision; depth 1 stays, "
-              "labelled untested above 65,536 tokens")
+        print(f"- the positive control did not show either depth faster at 1,024: no decision; {default}")
     else:
         dec, reason = decision(comps, top)
         if dec is None:
-            print(f"- none can be taken ({reason}): depth 1 stays, labelled untested above 65,536 tokens")
+            print(f"- none can be taken ({reason}): {default}")
         else:
             print(f"- for requests of 65,536 tokens or more: {dec}; below 65,536, Phase A's depth 1")
     print("- measured with the card at stock clocks (both offsets at 0)")

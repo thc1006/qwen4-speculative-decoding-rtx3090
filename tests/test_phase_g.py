@@ -2866,6 +2866,40 @@ class TheCrashRule(unittest.TestCase):
         self.assertIn("2. depths 1 and 2 faster at 1,024 (98.75 % lower bound above 1): not scored: an arm failing",
                       out)
 
+    def test_depth_1_failing_is_not_kept_by_default(self):
+        # "If depth 1 fails the crash rule, it is not kept by default: requests of
+        # 65,536 tokens or more run without speculation until a registered rerun"
+        run = GRun(noisy(GAIN, run_sd=0.02))
+        rec = run.recs[("sq1", "spec-mtpe-n1", 0)]
+        rec["crashed"] = [GRun.crash(t, 1, codes=(13,)) for t in run.order[:5]]
+        rc, out = run.report()
+        self.assertIn("spec-mtpe-n1: 5 own crashes against the baseline's 0", out)
+        dec = out.split("\n## Decision\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("- none can be taken (the comparisons it needs are not all judged): spec-mtpe-n1 fails the "
+                      "crash rule, so depth 1 is not kept: requests of 65,536 tokens or more run without speculation "
+                      "until a registered rerun; below 65,536, Phase A's depth 1", dec)
+        self.assertNotIn("depth 1 stays", dec)
+        # without a verdict in the run, the same default
+        with mock.patch.object(GR, "gates", lambda run_dir, data: ["a gate"]):
+            rc, out = run.report()
+        dec = out.split("\n## Decision\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("- no verdicts: spec-mtpe-n1 fails the crash rule, so depth 1 is not kept", dec)
+        # a decision the rule takes stands
+        with mock.patch.object(GR, "decision", lambda comps, top: ("depth 2", "")):
+            rc, out = run.report()
+        dec = out.split("\n## Decision\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("- for requests of 65,536 tokens or more: depth 2; below 65,536, Phase A's depth 1", dec)
+        self.assertNotIn("not kept", dec)
+        # the known negative: depth 2 failing leaves depth 1's default as it was
+        run = GRun(noisy(GAIN, run_sd=0.02))
+        rec = run.recs[("sq1", "spec-mtpe-n2", 0)]
+        rec["crashed"] = [GRun.crash(t, 1, codes=(13,)) for t in run.order[:5]]
+        rc, out = run.report()
+        dec = out.split("\n## Decision\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("- none can be taken (the comparisons it needs are not all judged): depth 1 stays, labelled "
+                      "untested above 65,536 tokens", dec)
+        self.assertNotIn("not kept", dec)
+
 
 class TheSensitivityWindows(unittest.TestCase):
     """The 60 s window drops a restarted instance's early requests and a retry
