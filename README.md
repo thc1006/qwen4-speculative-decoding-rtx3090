@@ -17,9 +17,9 @@ Every phase was written down and committed before it ran, in
 
 **The card is overclocked.** A service on this host adds 100 MHz to the
 graphics clock and 800 MT/s to the memory transfer rate at every boot, and
-every phase here ran in that state; only one diagnostic replay, in
-[the crashes](#the-crashes), ran without it. Compare the phases' numbers with
-each other, not with a card at stock clocks
+every phase here ran in that state; only the zeroed half of one diagnostic
+replay, in [the crashes](#the-crashes), ran without it. Compare the phases'
+numbers with each other, not with a card at stock clocks
 ([erratum](PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)).
 
 **Status, 2026-12-08:** phases L1 to L3, A, its replication A2, B, D, E and F
@@ -61,12 +61,13 @@ clocks.
   tg128 ran at 134.13 tok/s against 118.19 with llama.cpp's default on-demand
   reads, and varied by 0.4 %. On a host with more free memory the gap may
   shrink; that was not measured. [L2](#l2-where-the-n-gram-table-is-read-from)
-- **In the llama-server phases, 18 to 36 % of runs crashed, and the crash
-  needed the overclock.** Each crash came with an Xid 109 while a prompt was
-  being processed, the signature of a GPU hang that a replay of prompts alone
-  reproduced, and the server exited. In a later replay, 44 of 821 prompt
-  requests crashed with the clock offsets and none of 9,147 with both offsets
-  at 0, although the card ran hotter without them. [Crashes](#the-crashes)
+- **In the llama-server phases, 18 to 36 % of runs crashed, all with the card
+  overclocked; a replay at stock clocks produced no crash.** Each crash came
+  with an Xid 109 while a prompt was being processed, the signature of a GPU
+  hang that a replay of prompts alone reproduced, and the server exited. In a
+  later replay, 44 of 821 prompt requests crashed with the clock offsets and
+  none of 9,147 with both offsets at 0, although the card ran hotter without
+  them. [Crashes](#the-crashes)
 
 ## Phases
 
@@ -422,11 +423,13 @@ it is in the middle batch.
   defect in that kernel from a card driven past its margin.
 
 A later replay alternated the clock offsets as booted with both at 0, which
-runs the card at its stock clocks (2,130 and 9,751 MHz). With the offsets,
-44 of 821 prompt requests crashed; at 0, none of 9,147, although the card then
-ran hotter (a median of 79 to 80 °C against 57 to 58). Which of the two
-offsets matters is not known. The registered phases above all ran with the
-offsets and at the default `-ub`; Phases G and H will run at stock clocks
+restores the card's stock maximum clocks (2,130 MHz graphics, 9,751 MHz
+memory). With the offsets, 44 of 821 prompt requests crashed; at 0, none of
+9,147, although the card then ran hotter: its median busy temperature, 79 to
+80 °C, was above the 66 °C it reached at most with the offsets. Which of the
+two offsets matters is not known. The registered phases above all ran with the
+offsets and at the default `-ub`; Phase G and later phases will run at stock
+clocks
 ([findings](docs/xid_findings.md#the-clock-offsets-2026-12-08)).
 
 ## What these results do not cover
