@@ -23,6 +23,8 @@ CONF (JSON) says where it may fail:
   die_linger_s  after the CUDA error, close the connection and wait this long before exiting
   drop_at, drop_max  prompt token counts at which it closes the connection, logs nothing and lives on
   quiet_log   log no `init sampler` line
+  hang_with_error  log a CUDA error, then hang
+  user_start  where the user message starts (default 24)
   die_idle_after  exit on its own this many seconds after its first answer
   token_counts  {user text: n}: a prompt holding that text is n tokens
 """
@@ -44,6 +46,20 @@ ENV_KEYS = ("CUDA_VISIBLE_DEVICES", "CUDA_LAUNCH_BLOCKING", "GGML_CUDA_DISABLE_G
 def template(messages: list[dict]) -> str:
     parts = [f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n" for m in messages]
     return "".join(parts) + "<|im_start|>assistant\n"
+
+
+def batch_starts(n: int, ub: int, user_start: int) -> list[int]:
+    """The batch starts of llama-server's prompt loop (server-context.cpp at
+    a274a3948), walked token by token: a batch ends at the user message's
+    start, or when 4 + ub or 4 tokens are left."""
+    starts, pos = [0], 0
+    while pos < n:
+        pos += 1
+        if pos == n:
+            break
+        if pos == user_start or n - pos == min(2048, 4 + ub) or n - pos == 4:
+            starts.append(pos)
+    return starts
 
 
 def ntokens(conf: dict, text: str) -> int:
@@ -135,8 +151,11 @@ def make_handler(st: State):
                 task = st.task
             st.log(f"slot   operator(): id  0 | task {task} | new prompt, n_ctx_slot = 16384, n_keep = 0, "
                    f"task.n_tokens = {n}")
-            starts = [0, 24, n - 4] if n > 28 else [0, n - 4]
-            for s in starts[:2]:
+            starts = batch_starts(n, st.ub, c.get("user_start", 24))
+            # a failure comes in the largest batch, after its start is logged
+            sizes = [(e - b, i) for i, (b, e) in enumerate(zip(starts, starts[1:] + [n]))]
+            k = max(sizes)[1] + 1
+            for s in starts[:k]:
                 st.log(f"slot   operator(): id  0 | task {task} | cached n_tokens = {s}, memory_seq_rm [{s}, end)")
             if n in c.get("die_at", []) and st.take("die", c.get("die_max")):
                 time.sleep(c.get("die_after_s", 0.2))
@@ -162,8 +181,10 @@ def make_handler(st: State):
             if n in c.get("hang_at", []) and st.take("hang", c.get("hang_max")):
                 with (st.dir / "hanging").open("a") as f:
                     f.write(f"{os.getpid()}\n")
+                if c.get("hang_with_error"):
+                    st.log("CUDA error: unspecified launch failure")
                 time.sleep(10_000)
-            for s in starts[2:]:
+            for s in starts[k:]:
                 st.log(f"slot   operator(): id  0 | task {task} | cached n_tokens = {s}, memory_seq_rm [{s}, end)")
             if not c.get("quiet_log"):
                 st.log(f"slot init_sampler: id  0 | task {task} | init sampler, took 0.01 ms, tokens: text = {n}, "
@@ -187,6 +208,7 @@ def main(argv: list[str]) -> None:
     conf = json.loads(Path(argv[argv.index("--conf") + 1]).read_text())
     port = int(argv[argv.index("--port") + 1])
     st = State(conf)
+    st.ub = int(argv[argv.index("-ub") + 1]) if "-ub" in argv else 512
     (st.dir / f"argv_{os.getpid()}.json").write_text(json.dumps(argv))
     (st.dir / f"env_{os.getpid()}.json").write_text(json.dumps({k: os.environ[k] for k in ENV_KEYS
                                                                  if k in os.environ}))

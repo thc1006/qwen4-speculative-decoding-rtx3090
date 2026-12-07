@@ -18,6 +18,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -108,6 +109,18 @@ def alive_fakes(state: Path) -> list[int]:
     return out
 
 
+def wait_for(cond, limit: float = 60.0) -> bool:
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < limit:
+        try:
+            if cond():
+                return True
+        except OSError:
+            pass
+        time.sleep(0.1)
+    return False
+
+
 def jsonl(p: Path) -> list[dict]:
     return [json.loads(x) for x in p.read_text().splitlines() if x.strip()] if p.exists() else []
 
@@ -120,6 +133,13 @@ case "$1" in
   nvidia-smi) shift; echo "$*" >> "@STATE@/smi.log"
     case "$*" in
       *-rgc*) n=$(grep -c -- -rgc "@STATE@/smi.log")
+              if [ -e "@STATE@/record_replay_state" ]; then
+                for f in @REPO@/results/diag/*/.pids/replay; do
+                  [ -s "$f" ] && ps -o stat= -s "$(cat "$f")" >> "@STATE@/replay_state_at_rgc"
+                done
+              fi
+              [ -e "@STATE@/rgc_breaks_state_first" ] && touch "@STATE@/clock_bad"
+              [ -e "@STATE@/rgc_breaks_state_second" ] && [ "$n" -ge 2 ] && touch "@STATE@/clock_bad"
               [ -e "@STATE@/rgc_fail" ] && exit 1
               [ -e "@STATE@/rgc_fail_second" ] && [ "$n" -ge 2 ] && exit 1
               echo "All done." ;;
@@ -164,7 +184,8 @@ class Kit:
         self.server.write_text(f'#!/bin/bash\n[ "$1" = --version ] && {{ echo "version: 1.1.1-dev (build 12992, '
                                f'commit a274a3948)"; exit 0; }}\nexec {PY} {fake} --conf {self.t / "conf.json"} "$@"\n')
         for name, text in (("sudo", SUDO_STUB), ("nvidia-smi", NVSMI_STUB)):
-            (self.bin / name).write_text(text.replace("@STATE@", str(self.state)))
+            (self.bin / name).write_text(text.replace("@STATE@", str(self.state))
+                                         .replace("@REPO@", str(repo) if repo else "/nonexistent"))
         for f in self.bin.iterdir():
             f.chmod(0o755)
         self.lock = self.t / "lock"
@@ -204,11 +225,13 @@ N_QUICK = len(R.MT_IDS) + 7
 
 class TheServerIsPhaseEs(unittest.TestCase):
 
-    def test_the_argv_is_the_runners_for_both_arms(self):
-        m = load_runner()
+    def test_the_argv_is_the_one_phase_e_recorded_for_both_arms(self):
         for arm in R.ARMS:
-            self.assertEqual(R.server_argv(m, arm, None), m.arm_server_cmd(arm))
-            self.assertEqual(R.server_argv(m, arm, 128), m.arm_server_cmd(arm) + ["-ub", "128"])
+            want = json.loads((ROOT / "results" / "e1_20261207_065552" / "sq1" / f"{arm}__rep0.json")
+                              .read_text())["argv"]
+            m = load_runner(LLAMA_SERVER_BIN=want[3], MODEL_TARGET=want[5])
+            self.assertEqual(R.server_argv(m, arm, None), want, arm)
+            self.assertEqual(R.server_argv(m, arm, 128), want + ["-ub", "128"], arm)
 
     def test_the_prompts_are_the_harnesss(self):
         m = load_runner()
@@ -294,7 +317,6 @@ class TheLogIsReadPerTask(unittest.TestCase):
         f = R.task_facts(self.LOG + "x/ggml-cuda.cu:117: CUDA error\n1.04 E CUDA error: unspecified launch failure\n")
         self.assertEqual((f["task_id"], f["n_prompt_logged"], f["chunk_starts"]), (8, 243, [0, 24]))
         self.assertEqual(f["chunks"], [24])
-        self.assertIsNone(f["main_chunk_logged"])
         self.assertFalse(f["prefill_logged_complete"])
         self.assertIn("1.04 E CUDA error: unspecified launch failure", f["error_lines"])
 
@@ -303,7 +325,6 @@ class TheLogIsReadPerTask(unittest.TestCase):
                          "memory_seq_rm [239, end)\n0.56.9 I slot init_sampler: id  0 | task 8 | init sampler, "
                          "took 0.01 ms, tokens: text = 243, total = 243\n")
         self.assertEqual(f["chunks"], [24, 215, 4])
-        self.assertEqual(f["main_chunk_logged"], 215)
         self.assertTrue(f["prefill_logged_complete"])
 
     def test_a_real_phase_e_log(self):
@@ -311,10 +332,35 @@ class TheLogIsReadPerTask(unittest.TestCase):
         t = (ROOT / "results" / "e1_20261207_065552" / "retry_spec-mtpe-n2-p30_rep7" / "server_logs" /
              "spec-mtpe-n2-p30__rep0.log").read_text(errors="replace")
         ok = R.task_facts(t[t.index("| task 2558 | new prompt") - 60:])
-        self.assertEqual((ok["n_prompt_logged"], ok["chunks"], ok["main_chunk_logged"]), (69, [24, 41, 4], 41))
+        self.assertEqual((ok["n_prompt_logged"], ok["chunks"]), (69, [24, 41, 4]))
+        # the cuts this file computes are the ones the server logged
+        self.assertEqual(ok["chunk_starts"], [0] + R.server_cuts(69))
         bad = R.task_facts(t[t.index("| task 3078 | new prompt") - 60:])
-        self.assertEqual((bad["n_prompt_logged"], bad["chunk_starts"], bad["main_chunk_logged"]), (243, [0, 24], None))
+        self.assertEqual((bad["n_prompt_logged"], bad["chunk_starts"]), (243, [0, 24]))
+        self.assertEqual(R.server_segments(243), [[0, 24], [24, 239], [239, 243]])
         self.assertIn("unspecified launch failure", " ".join(bad["error_lines"]))
+
+    def test_the_cuts_follow_the_ubatch(self):
+        # server-context.cpp at a274a3948: the user message's start, and 4 + ub and 4 before the end
+        self.assertEqual(R.server_cuts(193), [24, 189])
+        self.assertEqual(R.server_cuts(193, 128), [24, 61, 189])
+        self.assertEqual(R.server_cuts(248, 128), [24, 116, 244])
+        self.assertEqual(R.server_cuts(150, 128), [18, 24, 146])
+        self.assertEqual(R.server_cuts(600), [24, 84, 596])
+        self.assertEqual(R.largest_segment(243), 215)
+        self.assertEqual(R.largest_segment(243, 128), 128)
+        self.assertEqual(R.largest_segment(193, 256), 165)
+
+    def test_the_fake_servers_walk_gives_the_same_cuts(self):
+        # two implementations: the fake walks the prompt token by token, as the server's loop does
+        sys.path.insert(0, str(ROOT / "tests"))
+        try:
+            import fake_replay_server as F
+        finally:
+            sys.path.pop(0)
+        for ub in (16, 64, 128, 256, 512, 1024):
+            for n in range(2, 700, 7):
+                self.assertEqual(F.batch_starts(n, ub, 24), [0] + R.server_cuts(n, ub), (n, ub))
 
     def test_another_tasks_lines_are_not_this_ones(self):
         f = R.task_facts(self.LOG + "0.57 I slot   operator(): id  0 | task 9 | cached n_tokens = 100, "
@@ -352,9 +398,9 @@ class TheReplayAgainstAFakeServer(unittest.TestCase):
             self.assertEqual(r["n_prompt_logged"], n)
             self.assertEqual(r["n_prompt_calibrated"], n)
             self.assertEqual(r["chunks"], [24, n - 28, 4])
-            self.assertEqual(r["main_chunk_logged"], n - 28)
+            self.assertEqual((r["largest_segment"], r["ub_effective"], r["cuts_match"]), (n - 28, 512, True))
             if r["prompt_set"] == "synthetic":
-                self.assertEqual(r["main_chunk_logged"], r["target_main"])
+                self.assertEqual(r["largest_segment"], r["target_main"])
             else:
                 self.assertEqual(n, R.MT_EXPECTED_TOKENS[r["prompt_id"]])
         for b in k.bodies():
@@ -378,7 +424,7 @@ class TheReplayAgainstAFakeServer(unittest.TestCase):
         for r in crashes:
             self.assertEqual(r.get("exit_code"), 134)
             self.assertEqual((r["n_prompt_logged"], r["chunk_starts"]), (178, [0, 24]))
-            self.assertIsNone(r["main_chunk_logged"])
+            self.assertEqual(r["segment_at_failure"], [24, 174])
             self.assertTrue(any("unspecified launch failure" in x for x in r["error_lines"]))
             # its own server's line, and neither the decoy's nor the other crash's
             self.assertEqual(len(r["xid_lines"]), 1)
@@ -398,7 +444,7 @@ class TheReplayAgainstAFakeServer(unittest.TestCase):
         # and the report reads it
         text = REP.report([k.out])
         self.assertIn("2 of 2 crashes have an Xid line naming their server's pid.", text)
-        self.assertIn("| syn_m150 | 178 | 150 | crash |", text)
+        self.assertIn("| syn_m150 | 178 | [24, 174) = 150 | crash |", text)
 
     def test_a_log_without_the_lines_stops_the_wait(self):
         k = Kit({"token_counts": mt_token_counts(), "quiet_log": True})
@@ -408,6 +454,51 @@ class TheReplayAgainstAFakeServer(unittest.TestCase):
         # three waits of 2 s, then none
         self.assertLess(time.monotonic() - t0, 6 * 2.0)
         self.assertEqual(json.loads((k.out / "REPLAY_COMPLETE.json").read_text())["answered_without_logged_chunks"], 6)
+
+    def test_under_ub_128_the_crash_is_in_the_128_batch(self):
+        k = Kit({"token_counts": mt_token_counts(), "die_at": [178], "die_max": 1})
+        p = k.run(QUICK + ["--requests", str(N_QUICK), "--ub", "128"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rows = k.rows()
+        (c,) = [r for r in rows if r["outcome"] != "ok"]
+        # 178 tokens at -ub 128: cut at 24, 46 and 174
+        self.assertEqual((c["chunk_starts"], c["segment_at_failure"]), ([0, 24, 46], [46, 174]))
+        for r in rows:
+            if r["outcome"] == "ok":
+                self.assertTrue(r["cuts_match"], r)
+                self.assertEqual(r["chunk_starts"], [x[0] for x in r["segments_expected"]])
+                n = r["n_prompt"]
+                # [24, n - 132) and [n - 132, n - 4): the larger; below 157 tokens, [24, n - 4)
+                self.assertEqual(r["largest_segment"], n - 28 if n - 28 <= 128 else max(128, n - 156), n)
+        text = REP.report([k.out])
+        self.assertIn("| syn_m150 | 178 | [46, 174) = 128 | crash |", text)
+        self.assertNotIn("logged batch starts are not the cuts", text)
+
+    def test_a_timeout_with_a_cuda_error_in_the_log_is_a_crash(self):
+        k = Kit({"token_counts": mt_token_counts(), "hang_at": [178], "hang_max": 1, "hang_with_error": True})
+        p = k.run(QUICK + ["--requests", str(N_QUICK), "--request-timeout-s", "1.5"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        (c,) = [r for r in k.rows() if r["outcome"] != "ok"]
+        self.assertEqual((c["outcome"], c.get("died_by_itself")), ("crash", False))
+
+    def test_the_replay_stops_when_its_driver_is_gone(self):
+        k = Kit({"token_counts": mt_token_counts(), "delay_s": 0.1})
+        driver = subprocess.Popen(["sleep", "300"])
+        # killed and left unreaped: a zombie is gone as well
+        killer = threading.Thread(target=lambda: (wait_for(lambda: k.rows()), driver.kill()))
+        killer.start()
+        try:
+            # without the check it would run out its budget and end 0
+            p = k.run(QUICK + ["--budget-s", "20"], env={"REPLAY_LOCK_PID": str(driver.pid)},
+                      lock_pid=driver.pid, timeout=90)
+        finally:
+            driver.kill()
+            driver.wait()
+            killer.join()
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn(f"the driver (pid {driver.pid}) is gone",
+                      json.loads((k.out / "REPLAY_STOPPED.json").read_text())["reason"])
+        self.assertIn("the driver", k.instances()[-1]["end_reason"])
 
     def test_a_crash_without_an_xid_line_is_still_a_crash(self):
         k = Kit({"token_counts": mt_token_counts(), "die_at": [178], "die_max": 1, "xid": False, "decoy_xid": False})
@@ -584,7 +675,9 @@ class NothingRunsWithoutTheDriversLock(unittest.TestCase):
 
     def test_bad_options(self):
         for args in (["--ub", "8", "--requests", "1"], ["--requests", "1", "--idle-s", "5"], [],
-                     ["--requests", "1", "--locked-clocks", "2000,1500"], ["--requests", "1", "--synth", "x"]):
+                     ["--requests", "1", "--locked-clocks", "2000,1500"], ["--requests", "1", "--synth", "x"],
+                     ["--req", "1"], ["--requests", "1", "--precede", "--ub", "128"],
+                     ["--requests", "1", "--thermal", "cold", "--precede-decode"]):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 R.parse_args(["--out", "/x", "--lock", "/x", *args])
 
@@ -740,8 +833,13 @@ class TheDriverUnderStubs(unittest.TestCase):
         self.nothing_ran(k, out)
 
     def test_options_the_driver_sets_or_that_are_invalid_are_refused_first(self):
-        for args, text in ((["--out", "/x", "--requests", "1"], "the driver's to set"),
-                           (["--lock", "/x", "--requests", "1"], "the driver's to set"),
+        for args, text in ((["--out", "/x", "--requests", "1"], "an option the driver sets"),
+                           (["--lock", "/x", "--requests", "1"], "an option the driver sets"),
+                           (["--ou", "/x", "--requests", "1"], "an option the driver sets"),
+                           (["--crash", "true", "--requests", "1"], "an option the driver sets"),
+                           (["--locked=1,2", "--requests", "1"], "an option the driver sets"),
+                           (["--kernel-log", "x", "--requests", "1"], "an option the driver sets"),
+                           (["--check", "--requests", "1"], "an option the driver sets"),
                            (["--lgc", "2000", "--requests", "1"], "is not MIN,MAX"),
                            (["--lgc", "2000,1500", "--requests", "1"], "is not MIN,MAX"),
                            (["--ub", "4", "--requests", "1"], "options are not valid"),
@@ -774,18 +872,17 @@ class TheDriverUnderStubs(unittest.TestCase):
         self.assertEqual(self.smi(k), ["-i 0 -rgc"])
         self.nothing_ran(k, out)
 
+    def term_when_running(self, k):
+        def stop_when_running(proc):
+            wait_for(lambda: any(f.stat().st_size for f in
+                                 (k.repo / "results" / "diag").glob("xid_replay_*/requests.jsonl")))
+            proc.send_signal(signal.SIGTERM)
+        return stop_when_running
+
     def test_lgc_is_restored_when_the_run_is_stopped(self):
         k = self.kit({"delay_s": 0.2})
-
-        def stop_when_running(proc):
-            for _ in range(600):
-                if any((k.repo / "results" / "diag").glob("xid_replay_*/requests.jsonl")) and \
-                        any(f.stat().st_size for f in (k.repo / "results" / "diag").glob("xid_replay_*/requests.jsonl")):
-                    break
-                time.sleep(0.1)
-            proc.send_signal(signal.SIGTERM)
-
-        p, out = self.drive(k, ["--lgc", "1500,1995", *QUICK, "--budget-s", "100"], on_start=stop_when_running)
+        p, out = self.drive(k, ["--lgc", "1500,1995", *QUICK, "--budget-s", "100"],
+                            on_start=self.term_when_running(k))
         self.assertEqual(p.returncode, 143, p.stderr)
         self.assertEqual(self.smi(k), ["-i 0 -rgc", "-i 0 -lgc 1500,1995", "-i 0 -rgc"])
         self.assertIn("restored:", (out / "lgc.txt").read_text())
@@ -800,12 +897,59 @@ class TheDriverUnderStubs(unittest.TestCase):
         self.assertIn("the replay stopped", p.stderr)
         self.assertEqual(self.smi(k), ["-i 0 -rgc", "-i 0 -lgc 1500,1995", "-i 0 -rgc"])
 
-    def test_a_restore_that_fails_says_so(self):
+    def test_a_restore_that_fails_is_tried_three_times_and_the_run_exits_3(self):
         k = self.kit()
         (k.state / "rgc_fail_second").write_text("")
         p, out = self.drive(k, ["--lgc", "1500,1995", *QUICK, "--requests", "1"])
+        self.assertEqual(p.returncode, 3, p.stderr)
         self.assertIn("NOT restored", p.stderr)
         self.assertIn("RESTORE FAILED", (out / "lgc.txt").read_text())
+        self.assertTrue((out / "LGC_NOT_RESTORED").exists())
+        self.assertFalse((out / "RUN_COMPLETE").exists())
+        self.assertEqual(self.smi(k), ["-i 0 -rgc", "-i 0 -lgc 1500,1995"] + ["-i 0 -rgc"] * 3)
+
+    def test_a_card_state_that_is_wrong_after_the_restore_exits_3(self):
+        k = self.kit()
+        (k.state / "rgc_breaks_state_second").write_text("")
+        p, out = self.drive(k, ["--lgc", "1500,1995", *QUICK, "--requests", "1"])
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn("gpu_state.sh --expect failed after the restore", (out / "LGC_NOT_RESTORED").read_text())
+        self.assertFalse((out / "RUN_COMPLETE").exists())
+
+    def test_a_card_state_that_is_wrong_after_the_restore_check_refuses_the_lock(self):
+        k = self.kit()
+        (k.state / "rgc_breaks_state_first").write_text("")
+        p, out = self.drive(k, ["--lgc", "1500,1995", *QUICK, "--requests", "1"])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("after the restore check", p.stderr)
+        self.assertEqual(self.smi(k), ["-i 0 -rgc"])
+        self.nothing_ran(k, out)
+
+    def test_on_a_signal_the_replay_is_stopped_before_the_clock_is_restored(self):
+        k = self.kit({"delay_s": 0.2})
+        (k.state / "record_replay_state").write_text("")
+        p, out = self.drive(k, ["--lgc", "1500,1995", *QUICK, "--budget-s", "100"],
+                            on_start=self.term_when_running(k))
+        self.assertEqual(p.returncode, 143, p.stderr)
+        states = (k.state / "replay_state_at_rgc").read_text().split()
+        self.assertTrue(states, "no replay process was seen at the restore")
+        self.assertTrue(all(x.startswith("T") for x in states), states)
+        self.assertEqual(self.smi(k), ["-i 0 -rgc", "-i 0 -lgc 1500,1995", "-i 0 -rgc"])
+        self.assertEqual(alive_fakes(k.state), [])
+
+    def test_the_server_argv_is_phase_es(self):
+        # the argv the driver's environment gives, against the one Phase E's arm-runs recorded
+        for arm in R.ARMS:
+            k = self.kit()
+            p, out = self.drive(k, [*QUICK, "--requests", "1", "--arm", arm])
+            self.assertEqual(p.returncode, 0, p.stderr)
+            got = json.loads((out / "replay_env.json").read_text())["server_argv"]
+            rec = json.loads((ROOT / "results" / "e1_20261207_065552" / "sq1" / f"{arm}__rep0.json").read_text())
+            want = rec["argv"]
+            got = [want[3] if x == str(k.repo / "llama.cpp" / "build" / "bin" / "llama-server") else
+                   want[5] if x.endswith("UD-IQ4_XS-00001-of-00002.gguf") else x for x in got]
+            got[got.index("--port") + 1] = "18131"
+            self.assertEqual(got, want, arm)
 
 
 class TheReport(unittest.TestCase):
@@ -831,30 +975,53 @@ class TheReport(unittest.TestCase):
         if tel:
             (d / "telemetry.csv").write_text("\n".join(tel) + "\n")
 
-    def row(self, seq, pid, outcome, main=None, n=None, t=1000.0, **kw):
+    def row(self, seq, pid, outcome, n=None, t=1000.0, starts=None, **kw):
         return {"seq": seq, "kind": "prefill", "scored": True, "prompt_id": pid, "prompt_set": "synthetic",
-                "outcome": outcome, "main_chunk_logged": main, "n_prompt_logged": n, "t_start_unix": t,
-                "t_end_unix": t + 0.1, **kw}
+                "outcome": outcome, "n_prompt_logged": n, "chunk_starts": starts or [],
+                "prefill_logged_complete": outcome == "ok", "t_start_unix": t, "t_end_unix": t + 0.1, **kw}
 
-    def test_counts_pool_by_condition_and_the_main_chunk_falls_back(self):
+    def test_counts_pool_by_condition_and_follow_the_ubatch(self):
         base = {"arm": "baseline", "ub": None}
         ub = {"arm": "baseline", "ub": 128}
         t = scratch()
-        rows_a = [self.row(i, "syn_m170", "ok", 170, 198) for i in range(4)] + \
-                 [self.row(4, "syn_m170", "crash", None, 198)] + \
-                 [self.row(5, "syn_m300", "crash", None, 328)]          # never completed: 328 - 28
-        rows_b = [self.row(i, "syn_m170", "ok", 170, 198) for i in range(4)] + \
-                 [self.row(4, "syn_m170", "hang", None, 198)]
-        rows_c = [self.row(i, "syn_m170", "ok", 170, 198) for i in range(5)]
+        rows_a = [self.row(i, "syn_m170", "ok", 198, starts=[0, 24, 194]) for i in range(4)] + \
+                 [self.row(4, "syn_m170", "crash", 198, starts=[0, 24])] + \
+                 [self.row(5, "syn_m300", "crash", 328, starts=[0, 24])]
+        rows_b = [self.row(i, "syn_m170", "ok", 198, starts=[0, 24, 194]) for i in range(4)] + \
+                 [self.row(4, "syn_m170", "hang", 198, starts=[0, 24])]
+        # 198 tokens at -ub 128: cut at 24, 66 and 194; one row logged otherwise
+        rows_c = [self.row(i, "syn_m170", "ok", 198, starts=[0, 24, 66, 194]) for i in range(4)] + \
+                 [self.row(4, "syn_m170", "crash", 198, starts=[0, 24, 66]),
+                  self.row(5, "syn_m170", "ok", 198, starts=[0, 24, 194])]
         self.write_run(t / "a", base, rows_a)
         self.write_run(t / "b", base, rows_b)
         self.write_run(t / "c", ub, rows_c)
         text = REP.report([t / "a", t / "b", t / "c"])
         lo, hi = REP.clopper_pearson(2, 10)
-        # the columns: ub=128, then ub=default
-        self.assertIn(f"| 170 | 0/5 = 0.000 [0.000, 0.522] | 2/10 = 0.200 [{lo:.3f}, {hi:.3f}] |", text)
-        self.assertIn("| 300 | - | 1/1 = 1.000 [0.025, 1.000] |", text)
-        self.assertIn("logged 13, same prompt, logged elsewhere 2, prompt tokens - 28 1", text)
+        lo6, hi6 = REP.clopper_pearson(1, 6)
+        main, seg = text.split("## By the largest batch")
+        # the columns: ub=128, then ub=default; by the prompt, both at 170
+        self.assertIn(f"| 170 | 1/6 = 0.167 [{lo6:.3f}, {hi6:.3f}] | 2/10 = 0.200 [{lo:.3f}, {hi:.3f}] |", main)
+        self.assertIn("| 300 | - | 1/1 = 1.000 [0.025, 1.000] |", main)
+        # by the batch the server cut: 128 at -ub 128, 170 at the default
+        self.assertIn(f"| 130 | 1/6 = 0.167 [{lo6:.3f}, {hi6:.3f}] | - |", seg)
+        self.assertIn(f"| 170 | - | 2/10 = 0.200 [{lo:.3f}, {hi:.3f}] |", seg)
+        self.assertIn("| [66, 194) = 128 | crash |", text)
+        self.assertIn("| [24, 194) = 170 | crash |", text)
+        self.assertIn("| [24, 324) = 300 | crash |", text)
+        self.assertIn("1 completed requests whose logged batch starts are not the cuts", text)
+        self.assertIn("server log 17", text)
+
+    def test_servers_that_died_between_requests_are_listed(self):
+        t = scratch()
+        self.write_run(t / "a", {"arm": "baseline"}, [self.row(1, "syn_m170", "ok", 198, starts=[0, 24, 194])])
+        (t / "a" / "instances.jsonl").write_text(
+            json.dumps({"instance": 1, "pid": 41, "end_reason": "exited with 1 between requests"}) + "\n"
+            + json.dumps({"instance": 2, "pid": 42, "end_reason": "died at seq 9"}) + "\n")
+        text = REP.report([t / "a"])
+        part = text.split("## Servers that died between requests")[1].split("##")[0]
+        self.assertIn("instance 1 (pid 41): exited with 1 between requests", part)
+        self.assertNotIn("pid 42", part)
 
     def test_telemetry_around_a_failure(self):
         t = scratch()
@@ -866,13 +1033,17 @@ class TheReport(unittest.TestCase):
             hung = 1 <= s <= 8
             tel.append(f"2026/12/07 10:00:{s + 10:02d}.000, 0, 20000 MiB, {100 if hung else 40} %, 2025 MHz, "
                        f"2025 MHz, {165 if hung else 350}.00 W, 70, P2, 0x0")
-        rows = [self.row(1, "syn_m200", "crash", None, 228, t=t0 + 10.2, t_death_unix=t0 + 19.5),
-                self.row(2, "syn_m200", "ok", 200, 228, t=t0 + 7.5)]
+        rows = [self.row(1, "syn_m200", "crash", 228, t=t0 + 10.2, t_death_unix=t0 + 19.5, starts=[0, 24]),
+                self.row(2, "syn_m200", "ok", 228, t=t0 + 7.5, starts=[0, 24, 224])]
         self.write_run(t / "a", {"arm": "baseline"}, rows, tel)
-        text = REP.report([t / "a"])
+        # a second condition, its one request at the same clock, kept in its own column
+        self.write_run(t / "b", {"arm": "baseline", "ub": 128},
+                       [self.row(3, "syn_m200", "ok", 228, t=t0 + 6.5, starts=[0, 24, 96, 224])], tel)
+        text = REP.report([t / "a", t / "b"])
         self.assertIn("| 2 | 1 | 165 | 2025 | 1.00 |", text)
         self.assertIn("a seq 1: 8/8", text)
-        self.assertIn("| 2025 | 1/2 = 0.500", text)
+        self.assertIn("| clock before | arm=baseline ub=128 | arm=baseline ub=default |", text)
+        self.assertIn("| 2025 | 0/1 = 0.000 [0.000, 0.975] | 1/2 = 0.500 [0.013, 0.987] |", text)
         self.assertIn("| yes | 2025 |", text)
 
 

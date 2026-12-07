@@ -41,15 +41,23 @@ OBS_TIMEOUT=60
 LGC=
 LABEL=
 ARGS=()
+# an option the driver sets for the replay, named in full or abbreviated
+reserved() {
+  local a=${1%%=*} o
+  case $a in --?*) ;; *) return 1 ;; esac
+  for o in --out --lock --locked-clocks --crash-gate --kernel-log-cmd --check-args; do
+    case $o in "$a"*) return 0 ;; esac
+  done
+  return 1
+}
 while [ $# -gt 0 ]; do
   case $1 in
     --lgc) [ $# -ge 2 ] || { echo "REFUSED: --lgc needs MIN,MAX" >&2; exit 2; }; LGC=$2; shift 2 ;;
     --lgc=*) LGC=${1#--lgc=}; shift ;;
     --label) [ $# -ge 2 ] || { echo "REFUSED: --label needs a name" >&2; exit 2; }; LABEL=$2; shift 2 ;;
     --label=*) LABEL=${1#--label=}; shift ;;
-    --out|--out=*|--lock*|--locked-clocks*|--crash-gate*|--kernel-log-cmd*|--check-args)
-      echo "REFUSED: $1 is the driver's to set" >&2; exit 2 ;;
-    *) ARGS+=("$1"); shift ;;
+    *) reserved "$1" && { echo "REFUSED: $1 is, or abbreviates, an option the driver sets" >&2; exit 2; }
+       ARGS+=("$1"); shift ;;
   esac
 done
 if [ -n "$LGC" ]; then
@@ -129,6 +137,7 @@ stop() {
   if [ -s "$PIDS/$name" ]; then
     sid=$(cat "$PIDS/$name")
     pkill -TERM -s "$sid" 2>/dev/null
+    pkill -CONT -s "$sid" 2>/dev/null   # a session the cleanup stopped
     for i in $(seq 1 1200); do pgrep -s "$sid" >/dev/null 2>&1 || break; sleep 0.1; done
     pkill -KILL -s "$sid" 2>/dev/null
   fi
@@ -137,19 +146,37 @@ stop() {
   rm -f "$PIDS/$name"
 }
 
-# --lgc: set once the lock is about to be applied, cleared once it is restored
+# --lgc: set once the lock is about to be applied, cleared once it is restored;
+# LGC_FAILED says why the restore, or the card's state after it, failed
 LGC_SET=0
+LGC_FAILED=
 lgc_record() { if [ "${ARMED:-0}" = 1 ]; then printf '%s %s\n' "$(date -Iseconds)" "$*" >> "$OUT/lgc.txt"; else printf '%s %s\n' "$(date -Iseconds)" "$*" >> "$PRE/lgc.txt"; fi; }
+# three tries, then the card's state; a failure of either leaves LGC_NOT_RESTORED,
+# removes RUN_COMPLETE, and the driver exits 3
 restore_clocks() {
   [ "$LGC_SET" = 1 ] || return 0
-  local out rc
-  out=$(timeout "$OBS_TIMEOUT" sudo -n nvidia-smi -i 0 -rgc 2>&1); rc=$?
+  local out rc i
+  for i in 1 2 3; do
+    out=$(timeout "$OBS_TIMEOUT" sudo -n nvidia-smi -i 0 -rgc 2>&1); rc=$?
+    [ "$rc" = 0 ] && break
+    lgc_record "restore attempt $i: sudo -n nvidia-smi -i 0 -rgc exited $rc: $(echo "$out" | tr '\n' ' ')"
+    [ "$i" -lt 3 ] && sleep 2
+  done
   if [ "$rc" = 0 ]; then
     LGC_SET=0
     lgc_record "restored: sudo -n nvidia-smi -i 0 -rgc exited 0: $(echo "$out" | tr '\n' ' ')"
+    if timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh --expect > "$OUT/gpu_state_after_restore.txt" 2>&1; then
+      lgc_record "bench/gpu_state.sh --expect passed after the restore"
+    else
+      LGC_FAILED="bench/gpu_state.sh --expect failed after the restore: $(tr '\n' ' ' < "$OUT/gpu_state_after_restore.txt")"
+    fi
   else
-    lgc_record "RESTORE FAILED: sudo -n nvidia-smi -i 0 -rgc exited $rc: $(echo "$out" | tr '\n' ' ')"
-    echo "WARNING: the graphics clock lock was NOT restored (exit $rc). Run: sudo nvidia-smi -i 0 -rgc" >&2
+    LGC_FAILED="sudo -n nvidia-smi -i 0 -rgc failed three times (exit $rc)"
+  fi
+  if [ -n "$LGC_FAILED" ]; then
+    printf '%s\n' "$LGC_FAILED" > "$OUT/LGC_NOT_RESTORED"
+    lgc_record "RESTORE FAILED: $LGC_FAILED"
+    echo "WARNING: the graphics clock lock was NOT restored: $LGC_FAILED. Run: sudo nvidia-smi -i 0 -rgc" >&2
   fi
 }
 
@@ -157,7 +184,9 @@ T_START=$(date '+%Y-%m-%d %H:%M:%S')
 ARMED=0
 cleanup() {
   trap '' INT TERM HUP
-  # the clock first: nothing below may keep the card locked
+  # the replay stopped where it is first, so it sends nothing more; then the
+  # clock, before anything else that could keep the card locked; then its TERM
+  [ "$ARMED" = 1 ] && [ -s "$PIDS/replay" ] && pkill -STOP -s "$(cat "$PIDS/replay")" 2>/dev/null
   restore_clocks
   if [ "$ARMED" = 1 ]; then
     [ -e "$PIDS/replay" ] && stop replay
@@ -179,6 +208,10 @@ cleanup() {
   fi
   rm -rf "$PRE"
   for T in "${TAKEN[@]}"; do rm -f "$T"; done
+  if [ -n "$LGC_FAILED" ]; then
+    rm -f "$OUT/RUN_COMPLETE"
+    exit 3
+  fi
 }
 on_signal() {
   echo "stopped by signal $1" >&2
@@ -212,7 +245,8 @@ pgrep -x llama-server >/dev/null && die "a llama-server is running"
 ss -ltn "sport = :$BENCH_PORT" | grep -q LISTEN && die "port $BENCH_PORT is in use"
 quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /dev/null)
 [ $? = 0 ] || die "the host is not quiet, outside this driver: $(echo "$quiet" | sed 's/$/;/' | tr '\n' ' ')"
-python3 -m unittest -q tests.test_prefill_replay > "$PRE/preflight_tests.txt" 2>&1 \
+# after the load and quiet checks above: the suite itself loads the host for about a minute
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -q tests.test_prefill_replay > "$PRE/preflight_tests.txt" 2>&1 \
   || { cat "$PRE/preflight_tests.txt" >&2; false; } \
   || die "the replay's tests do not pass: $(grep -E '^(FAIL|ERROR):' "$PRE/preflight_tests.txt" | tr '\n' ' ')"
 ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("idleCompaction"))' 2>/dev/null)
@@ -230,6 +264,7 @@ if [ -n "$LGC" ]; then
   out=$(timeout "$OBS_TIMEOUT" sudo -n nvidia-smi -i 0 -rgc 2>&1) \
     || die "cannot confirm that a locked clock could be restored: sudo -n nvidia-smi -i 0 -rgc failed: $(echo "$out" | tr '\n' ' ')"
   lgc_record "restore checked before the lock: sudo -n nvidia-smi -i 0 -rgc exited 0"
+  expect_state "$PRE/gpu_state_after_rgc.txt" "after the restore check"
 fi
 ps -eo pid,ppid,etimes,pcpu,comm > "$PRE/ps_start.txt" 2>&1
 mkdir -p "$(dirname "$OUT")" && mkdir "$OUT" || die "could not create $OUT"

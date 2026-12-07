@@ -9,13 +9,16 @@ GGML_CUDA_DISABLE_GRAPHS, thermal mode, a locked clock), so two runs under one
 condition add up and a run under another stays apart.
 
 Scored rows are the prefill-only requests. A failure is a request whose server
-died (`crash`) or did not answer within the timeout and was stopped (`hang`);
-intervals are exact (Clopper-Pearson) 95 % binomial intervals. A row's main
-chunk is the chunk the server logged as starting at its second chunk start;
-a crashed request never logs where that chunk ends, so it takes the main chunk
-the same prompt had, under the same -ub, in rows that completed; failing that,
-its prompt tokens minus 28 (Phase E's split), and the report says how many
-rows each source gave.
+died or logged a CUDA error (`crash`) or did not answer within the timeout
+and was stopped (`hang`); intervals are exact (Clopper-Pearson) 95 % binomial
+intervals. A row's batches are computed from its prompt tokens (the server's
+log, else its answer, else the fitting) and its condition's -ub, as the server
+cuts them (`server_segments` in bench/prefill_replay.py): at the user
+message's start, and 4 + ub and 4 tokens before the end. Rows are counted by
+the prompt's main chunk at the default -ub (the same prompts in every column)
+and by the largest batch at the row's own -ub; a failure also by the batch the
+server had logged starting when it failed. Completed rows whose logged starts
+differ from the computed cuts are counted in a note.
 
 Telemetry (telemetry.csv, 1 s, nvidia-smi's local timestamps) is read in this
 process's time zone; run the report on the host that ran the replay, or with
@@ -25,6 +28,7 @@ from __future__ import annotations
 
 import bisect
 import collections
+import importlib.util
 import json
 import math
 import re
@@ -33,9 +37,9 @@ import sys
 import time
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
 FAILURES = ("crash", "hang")
-DANGER = (165, 220)        # the main chunks of the six prompts every crash came at
-CHUNK_OVERHEAD = 28
+DANGER = (165, 220)        # the main chunks, at the default -ub, of the six prompts every crash came at
 K_RANGE = range(-3, 13)    # seconds around a request's start, for the telemetry
 CLOCK_BINS = ((0, 1995, "<=1995"), (1996, 2010, "2010"), (2011, 2025, "2025"), (2026, 99999, ">=2040"))
 XID_INFO = re.compile(r"NVRM: Xid \(PCI:[^)]*\): (\d+), pid=(\d+),.*?Info (0x[0-9a-f]+)")
@@ -134,25 +138,47 @@ def load_run(d: Path) -> dict:
             "driver_complete": (d / "RUN_COMPLETE").exists()}
 
 
-def main_chunks(rows: list[dict]) -> collections.Counter:
-    """Each row's `_main` and `_main_src`; the counter of sources."""
-    seen: dict[tuple, collections.Counter] = collections.defaultdict(collections.Counter)
-    for r in rows:
-        if r.get("main_chunk_logged") is not None:
-            seen[(r["prompt_id"], (r.get("conditions") or {}).get("ub"))][r["main_chunk_logged"]] += 1
+def _tool():
+    """bench/prefill_replay.py, for the server's cut points: one definition for both."""
+    spec = importlib.util.spec_from_file_location("prefill_replay_rep", ROOT / "bench" / "prefill_replay.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+T = _tool()
+
+
+def shape(rows: list[dict]) -> collections.Counter:
+    """Each row's prompt tokens `_n`, its prompt's main chunk at the default -ub
+    `_main`, its largest batch at its own -ub `_seg`, and for a failure the
+    batch it failed in `_fail`; the counter of where `_n` came from."""
     src = collections.Counter()
     for r in rows:
-        key = (r["prompt_id"], (r.get("conditions") or {}).get("ub"))
-        if r.get("main_chunk_logged") is not None:
-            r["_main"], r["_main_src"] = r["main_chunk_logged"], "logged"
-        elif seen.get(key):
-            r["_main"], r["_main_src"] = seen[key].most_common(1)[0][0], "same prompt, logged elsewhere"
+        ub = (r.get("conditions") or {}).get("ub")
+        for key, label in (("n_prompt_logged", "server log"), ("n_prompt_server", "server's answer"),
+                           ("n_prompt_calibrated", "fitting")):
+            if r.get(key):
+                r["_n"] = r[key]
+                src[label] += 1
+                break
         else:
-            n = r.get("n_prompt_logged") or r.get("n_prompt_server") or r.get("n_prompt_calibrated")
-            r["_main"] = n - CHUNK_OVERHEAD if n else None
-            r["_main_src"] = "prompt tokens - 28"
-        src[r["_main_src"]] += 1
+            r["_n"] = None
+            src["none"] += 1
+        n = r["_n"]
+        r["_main"] = T.largest_segment(n, None) if n else None
+        r["_seg"] = T.largest_segment(n, ub) if n else None
+        r["_fail"] = None
+        starts = r.get("chunk_starts") or []
+        if n and r.get("outcome") in FAILURES + ("conn_error",) and starts:
+            r["_fail"] = next((x for x in T.server_segments(n, ub) if x[0] == starts[-1]), [starts[-1], None])
+        r["_cuts_ok"] = (starts == [x[0] for x in T.server_segments(n, ub)]) if n and \
+            r.get("prefill_logged_complete") else None
     return src
+
+
+def batches(n: int, ub) -> str:
+    return "/".join(str(e - b) for b, e in T.server_segments(n, ub))
 
 
 def bucket(main: int | None) -> int | None:
@@ -216,13 +242,13 @@ def clock_bin(c: float | None) -> str | None:
 def report(dirs: list[Path]) -> str:
     runs = [load_run(d) for d in dirs]
     rows = [r for run in runs for r in run["rows"]]
-    src = main_chunks(rows)
+    src = shape(rows)
     scored = [r for r in rows if r.get("scored")]
     conds = sorted({r["_cond"] for r in scored})
     o = ["# Prefill-only replay: crashes by prompt length and condition", "",
          "Diagnostic, not a registered phase (docs/xid_replay.md). A failure is a scored prefill-only "
-         "request whose server died (crash) or did not answer and was stopped (hang). Intervals: exact "
-         "95 % (Clopper-Pearson).", ""]
+         "request whose server died or logged a CUDA error (crash), or did not answer and was stopped "
+         "(hang). Intervals: exact 95 % (Clopper-Pearson).", ""]
 
     o += ["## Runs", "", "The highest graphics clock is the telemetry's, over the whole run: under a locked "
           "clock (lgc) it shows whether the lock held.", "",
@@ -255,29 +281,42 @@ def report(dirs: list[Path]) -> str:
     if mism:
         notes.append(f"{len(mism)} answered requests whose prompt tokens differ from the fitting's, e.g. "
                      f"{mism[0]['prompt_id']}: {mism[0]['n_prompt_server']} vs {mism[0]['n_prompt_calibrated']}")
+    cut_bad = [r for r in rows if r.get("_cuts_ok") is False]
+    if cut_bad:
+        r = cut_bad[0]
+        notes.append(f"{len(cut_bad)} completed requests whose logged batch starts are not the cuts this report "
+                     f"computes, e.g. {r['prompt_id']}: logged {r.get('chunk_starts')}, computed "
+                     f"{[x[0] for x in T.server_segments(r['_n'], (r.get('conditions') or {}).get('ub'))]}; "
+                     f"the batch tables below are wrong by that much")
     other = collections.Counter(r.get("outcome") for r in scored if r.get("outcome") not in FAILURES + ("ok",))
     if other:
         notes.append("scored requests neither answered nor failed (left out of the rates): "
                      + ", ".join(f"{k} {v}" for k, v in sorted(other.items(), key=str)))
     if notes:
         o += ["Notes:", ""] + [f"- {n}" for n in notes] + [""]
-    o += ["Main chunk of a row, by source: " + ", ".join(f"{k} {v}" for k, v in src.most_common()) + ".", ""]
+    o += ["Prompt tokens of a row, by source: " + ", ".join(f"{k} {v}" for k, v in src.most_common()) + ". "
+          "The batches are computed from them and the condition's -ub, as the server cuts them: at the "
+          f"user message's start ({T.USER_START}), and 4 + ub and 4 tokens before the end.", ""]
 
     def counted(rs):
         rs = [r for r in rs if r.get("outcome") in FAILURES + ("ok",)]
         return sum(r["outcome"] in FAILURES for r in rs), len(rs)
 
-    o += ["## By main chunk (10-token buckets, the label the nearest multiple of 10)", "",
-          "| main chunk | " + " | ".join(conds) + " |", "|---|" + "---|" * len(conds)]
-    buckets = sorted({bucket(r["_main"]) for r in scored if r.get("_main") is not None})
-    for b in buckets:
-        cells = [cell(*counted([r for r in scored if r["_cond"] == c and bucket(r.get("_main")) == b]))
-                 for c in conds]
-        o.append(f"| {b} | " + " | ".join(cells) + " |")
-    o.append("")
+    def table(title, key, label):
+        out = [title, "", f"| {label} | " + " | ".join(conds) + " |", "|---|" + "---|" * len(conds)]
+        for b in sorted({bucket(r[key]) for r in scored if r.get(key) is not None}):
+            out.append(f"| {b} | " + " | ".join(
+                cell(*counted([r for r in scored if r["_cond"] == c and bucket(r.get(key)) == b])) for c in conds)
+                + " |")
+        return out + [""]
 
-    o += [f"## Inside and outside the main chunks of the six crashing prompts ({DANGER[0]}-{DANGER[1]})", "",
-          "| condition | inside | outside |", "|---|---|---|"]
+    o += table("## By the prompt's main chunk at the default -ub (prompt tokens - 28; 10-token buckets)",
+               "_main", "main chunk at -ub 512")
+    o += ["The same prompts in every column: a prompt's row does not move with -ub.", ""]
+    o += table("## By the largest batch the server cuts the prompt into at the condition's -ub", "_seg",
+               "largest batch")
+    o += [f"## Inside and outside the main chunks of the six crashing prompts ({DANGER[0]}-{DANGER[1]} "
+          "at the default -ub)", "", "| condition | inside | outside |", "|---|---|---|"]
     for c in conds:
         rs = [r for r in scored if r["_cond"] == c and r.get("_main") is not None]
         ins = [r for r in rs if DANGER[0] <= r["_main"] <= DANGER[1]]
@@ -287,17 +326,20 @@ def report(dirs: list[Path]) -> str:
 
     mt = sorted({r["prompt_id"] for r in scored if r.get("prompt_set") == "mt"})
     if mt:
-        o += ["## The MT-Bench prompts", "", "| prompt | main chunk | " + " | ".join(conds) + " |",
-              "|---|---|" + "---|" * len(conds)]
+        o += ["## The MT-Bench prompts", "", "| prompt | tokens | batches (-ub: sizes) | " + " | ".join(conds)
+              + " |", "|---|---|---|" + "---|" * len(conds)]
         for p in mt:
-            mains = sorted({r["_main"] for r in scored if r["prompt_id"] == p and r.get("_main") is not None})
+            rs = [r for r in scored if r["prompt_id"] == p and r.get("_n")]
+            ns = sorted({r["_n"] for r in rs})
+            ubs = sorted({(r.get("conditions") or {}).get("ub") or T.DEFAULT_UB for r in rs})
+            segs = "; ".join(f"{u}: {batches(ns[0], u)}" for u in ubs) if ns else "-"
             cells = [cell(*counted([r for r in scored if r["_cond"] == c and r["prompt_id"] == p])) for c in conds]
-            o.append(f"| {p} | {', '.join(map(str, mains))} | " + " | ".join(cells) + " |")
+            o.append(f"| {p} | {', '.join(map(str, ns))} | {segs} | " + " | ".join(cells) + " |")
         o.append("")
 
     fails = [r for r in rows if r.get("outcome") in FAILURES + ("conn_error",)]
     o += ["## Every failure", "",
-          "| run | seq | kind | condition | prompt | tokens | main chunk | outcome | s since ready | "
+          "| run | seq | kind | condition | prompt | tokens | batch it failed in | outcome | s since ready | "
           "s to death | Xid (code, Info) | first error line |",
           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in fails:
@@ -305,13 +347,20 @@ def report(dirs: list[Path]) -> str:
         xid = ", ".join(f"{m.group(1)} {m.group(3)}" for m in xs if m) or "none for its pid"
         death = (f"{r['t_death_unix'] - r['t_start_unix']:.1f}" if r.get("t_death_unix") else "-")
         err = (r.get("error_lines") or [""])[0].replace("|", "/")[:90]
+        f = r.get("_fail")
+        seg = f"[{f[0]}, {f[1]}) = {f[1] - f[0]}" if f and f[1] is not None else (f"from {f[0]}" if f else "-")
         o.append(f"| {r['_run']} | {r['seq']} | {r['kind']} | {r['_cond']} | {r['prompt_id']} | "
-                 f"{r.get('n_prompt_logged')} | {r.get('_main')} | {r['outcome']} | {r.get('since_ready_s')} | "
+                 f"{r.get('_n')} | {seg} | {r['outcome']} | {r.get('since_ready_s')} | "
                  f"{death} | {xid} | {err} |")
     o.append("")
     nx = sum(1 for r in fails if r.get("outcome") == "crash" and r.get("xid_lines"))
     nc = sum(1 for r in fails if r.get("outcome") == "crash")
     o += [f"{nx} of {nc} crashes have an Xid line naming their server's pid.", ""]
+    idle = [(run["dir"].name, i) for run in runs for i in run["instances"]
+            if "between requests" in (i.get("end_reason") or "")]
+    o += ["## Servers that died between requests", ""]
+    o += ([f"- {name}: instance {i['instance']} (pid {i.get('pid')}): {i['end_reason']}" for name, i in idle]
+          or ["None."]) + [""]
     inst = [i for run in runs for i in run["instances"] if i.get("ready_s") is not None]
     if inst:
         rd = sorted(i["ready_s"] for i in inst)
@@ -328,7 +377,7 @@ def telemetry_section(runs: list[dict]) -> list[str]:
         return o + ["No telemetry.csv in these runs.", ""]
     per_k = collections.defaultdict(lambda: {"power": [], "util": [], "gfx": []})
     sig = []
-    pre = []   # (failed, gfx before, temp before) for scored rows in the danger zone
+    pre = []   # (condition, failed, gfx before) for scored rows in the danger zone
     for run in with_tel:
         tel = run["telemetry"]
         for r in run["rows"]:
@@ -346,8 +395,8 @@ def telemetry_section(runs: list[dict]) -> list[str]:
                 sig.append((r["_run"], r["seq"], len(hung), len(ks)))
             if r.get("scored") and r.get("outcome") in FAILURES + ("ok",) and r.get("_main") is not None \
                     and DANGER[0] <= r["_main"] <= DANGER[1]:
-                pre.append((r["outcome"] in FAILURES, sample_at(tel, r["t_start_unix"] - 0.01, "gfx"),
-                            sample_at(tel, r["t_start_unix"] - 0.01, "temp")))
+                pre.append((r["_cond"], r["outcome"] in FAILURES,
+                            sample_at(tel, r["t_start_unix"] - 0.01, "gfx")))
     if per_k:
         o += ["Seconds from the failed request's start: median power, median graphics clock, and the share "
               "of samples at 99 % utilisation or more.", "",
@@ -364,13 +413,18 @@ def telemetry_section(runs: list[dict]) -> list[str]:
               "or more and under 200 W, of the seconds in that span: "
               + ", ".join(f"{run} seq {s}: {h}/{n}" for run, s, h, n in sig) + ".", ""]
     if pre:
+        conds = sorted({c for c, _, _ in pre})
         o += [f"Main chunks {DANGER[0]}-{DANGER[1]}: failures by the graphics clock of the last sample before "
-              "the request (the hypothesis of the research notes: a higher boost bin, more crashes).", "",
-              "| clock before | failures |", "|---|---|"]
+              "the request (the hypothesis of the research notes: a higher boost bin, more crashes), per "
+              "condition. A condition changes both the clock and the rate, so the columns are never pooled.", "",
+              "| clock before | " + " | ".join(conds) + " |", "|---|" + "---|" * len(conds)]
         for _, _, label in CLOCK_BINS:
-            sel = [f for f, g, _ in pre if clock_bin(g) == label]
-            o.append(f"| {label} | {cell(sum(sel), len(sel))} |")
-        none = sum(1 for _, g, _ in pre if g is None)
+            cells = []
+            for c in conds:
+                sel = [f for cc, f, g in pre if cc == c and clock_bin(g) == label]
+                cells.append(cell(sum(sel), len(sel)))
+            o.append(f"| {label} | " + " | ".join(cells) + " |")
+        none = sum(1 for _, _, g in pre if g is None)
         o += ["", f"{none} of {len(pre)} requests had no sample within 1.5 s before them.", ""]
     return o
 

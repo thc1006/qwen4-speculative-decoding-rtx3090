@@ -66,10 +66,19 @@ MT_EXPECTED_TOKENS = {"mt135_extraction": 193, "mt131_extraction": 209, "mt124_c
 # chunk of 19), which never crashed in Phases A to E.
 DECODE_PROMPT = "mt122_coding"
 DECODE_MAX_TOKENS = 512
-# Phase E's logs split every prompt of n tokens into chunks starting at 0, 24
-# and n - 4: the main chunk is n - 28. Only the fitting's target uses this; a
-# row records the chunks the server logged.
-CHUNK_OVERHEAD = 28
+# Where llama-server starts a new batch in a prompt of n tokens, at a274a3948
+# (tools/server/server-context.cpp, the prompt loop in update_slots): at the
+# start of the last user message, and min(n_batch, 4 + n_ubatch) and 4 tokens
+# before the end, where it makes its context checkpoints. Every prompt here
+# has the same system prompt, so the user message starts at token 24 (every
+# Phase E log); with the default -ub 512 a prompt of up to 532 tokens is cut
+# at 24 and n - 4, and its main chunk is n - 28. With -ub 128 a prompt of 193
+# to 248 tokens is cut at 24, n - 132 and n - 4. Ubatches split within the
+# segments these cuts make; the server logs the segments.
+USER_START = 24
+DEFAULT_UB = 512
+N_BATCH = 2048
+CHUNK_OVERHEAD = 28     # a synthetic prompt's target: n = main chunk at the default -ub + 28
 SYNTH_DEFAULT = (120, 420, 10)
 FILLER_SEED = 1207
 FILLER_WORDS = (
@@ -101,6 +110,23 @@ class Stop(Exception):
     """A signal, or a reason the run cannot go on."""
 
 
+def server_cuts(n: int, ub: int | None = None, user_start: int = USER_START) -> list[int]:
+    """The positions, between 0 and n, at which the server starts a new batch."""
+    ub = ub or DEFAULT_UB
+    cuts = {user_start, n - min(N_BATCH, 4 + ub), n - 4}
+    return sorted(c for c in cuts if 0 < c < n)
+
+
+def server_segments(n: int, ub: int | None = None) -> list[list[int]]:
+    """[start, end) of every batch the server makes of a prompt of n tokens."""
+    b = [0] + server_cuts(n, ub) + [n]
+    return [[x, y] for x, y in zip(b, b[1:])]
+
+
+def largest_segment(n: int, ub: int | None = None) -> int:
+    return max(e - s for s, e in server_segments(n, ub))
+
+
 def _on_signal(signum, frame):
     raise Stop(f"stopped by signal {signum}")
 
@@ -108,7 +134,8 @@ def _on_signal(signum, frame):
 # ------------------------------------------------------------- arguments ----
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    ap = argparse.ArgumentParser(prog="prefill_replay.py", description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(prog="prefill_replay.py", description=__doc__.split("\n")[0],
+                                 allow_abbrev=False)
     ap.add_argument("--check-args", action="store_true",
                     help="validate the options, print the conditions, start nothing")
     ap.add_argument("--out", help="the run's directory (the driver's)")
@@ -178,6 +205,8 @@ def check_args(a: argparse.Namespace) -> list[str]:
         p.append("--idle-s goes with --thermal cold")
     if a.idle_s is not None and a.idle_s <= 0:
         p.append("--idle-s must be positive")
+    if a.thermal == "cold" and a.precede_decode:
+        p.append("--thermal cold with --precede-decode: the decode heats the card the idle wait cooled")
     if a.warm_temp is not None and a.thermal != "warm":
         p.append("--warm-temp goes with --thermal warm")
     if a.warm_temp is not None and not 40 <= a.warm_temp <= 88:
@@ -437,12 +466,11 @@ def task_facts(text: str) -> dict:
     chunk starts the server logged for it, and the error lines after it.
 
     A chunk is complete when the next start is logged, and the last chunk when
-    `init sampler` is (it follows the last batch's start). The main chunk is
-    the one that starts at the second logged start."""
+    `init sampler` is (it follows the last batch's start)."""
     m = NEW_PROMPT.search(text)
     if not m:
         return {"task_id": None, "n_prompt_logged": None, "chunk_starts": [], "chunks": [],
-                "prefill_logged_complete": False, "main_chunk_logged": None,
+                "prefill_logged_complete": False,
                 "error_lines": [ln.strip() for ln in text.splitlines() if ERROR_LINE.search(ln)][:6]}
     task, n = m.group(1), int(m.group(2))
     rest = text[m.start():]
@@ -450,9 +478,8 @@ def task_facts(text: str) -> dict:
     done = any(i.group(1) == task for i in INIT_SAMPLER.finditer(rest))
     bounds = starts + ([n] if done else [])
     chunks = [b - a for a, b in zip(bounds, bounds[1:])]
-    main = chunks[1] if len(chunks) >= 2 and len(starts) >= 2 else None
     return {"task_id": int(task), "n_prompt_logged": n, "chunk_starts": starts, "chunks": chunks,
-            "prefill_logged_complete": done, "main_chunk_logged": main,
+            "prefill_logged_complete": done,
             "error_lines": [ln.strip() for ln in rest.splitlines() if ERROR_LINE.search(ln)][:6]}
 
 
@@ -548,6 +575,7 @@ class Replay:
         # reads, and waiting would only add to every request
         self.fact_wait = 2.0
         self.fact_misses = 0
+        self.driver_pid = int(os.environ["REPLAY_LOCK_PID"])
         self.baseline_mib = runner.gpu_mem_used_mib()
         self.rows_f = (out / "requests.jsonl").open("a")
         self.inst_f = (out / "instances.jsonl").open("a")
@@ -605,6 +633,7 @@ class Replay:
     # -- requests
     def request(self, item: dict, kind: str, max_tokens: int, timeout: float, **extra) -> dict:
         """Send one request, record it; after a failure the server is replaced."""
+        self.check_driver()
         if self.proc.poll() is not None:
             # it died between requests: no request is charged with it
             self.stop(f"exited with {self.proc.returncode} between requests")
@@ -632,6 +661,7 @@ class Replay:
                        prompt_ms=t.get("prompt_ms"), predicted_n=t.get("predicted_n"),
                        finish_reason=(d.get("choices") or [{}])[0].get("finish_reason"))
             row.update(wait_task_facts(self.log, offset, timeout=self.fact_wait))
+            row.update(self.segments(row))
             if not row["prefill_logged_complete"]:
                 self.fact_misses += 1
                 if self.fact_misses >= 3:
@@ -651,14 +681,15 @@ class Replay:
         teardown = self.stop(f"{'died' if died else res['kind']} at seq {self.seq}")
         row["teardown_settled"] = teardown.get("settled")
         row.update(task_facts(self.log.text_from(offset)))
-        # A crash: the server died, or the connection broke and the server
-        # logged a CUDA error but had not exited by --death-wait-s. A request
-        # that timed out is a hang whatever came after.
-        if res["kind"] == "timeout" and not died:
-            row["outcome"] = "hang"
-        elif died or row["error_lines"]:
+        row.update(self.segments(row))
+        # A crash: the server died, or it logged a CUDA error, whether the
+        # connection broke or the request timed out. A hang: no answer by the
+        # timeout and no CUDA error in its log.
+        if died or row["error_lines"]:
             row["outcome"] = "crash"
             row["died_by_itself"] = bool(died)
+        elif res["kind"] == "timeout":
+            row["outcome"] = "hang"
         else:
             row["outcome"] = "conn_error"
         row.update(wait_xid(self.a.kernel_log_cmd, inst_t0 - 2, pid,
@@ -668,6 +699,37 @@ class Replay:
         self.gate(row)
         self.restart_or_stop()
         return row
+
+    def segments(self, row: dict) -> dict:
+        """The batches the server cuts this prompt into at this -ub, whether the
+        log agrees, and for a failed request the one it was in."""
+        n = row.get("n_prompt_logged") or row.get("n_prompt_server") or row.get("n_prompt_calibrated")
+        if not n:
+            return {}
+        segs = server_segments(n, self.a.ub)
+        out = {"n_prompt": n, "ub_effective": self.a.ub or DEFAULT_UB, "segments_expected": segs,
+               "largest_segment": largest_segment(n, self.a.ub)}
+        starts = row.get("chunk_starts") or []
+        if row.get("prefill_logged_complete"):
+            out["cuts_match"] = starts == [x[0] for x in segs]
+        elif starts:
+            out["segment_at_failure"] = next((x for x in segs if x[0] == starts[-1]), [starts[-1], None])
+            out["cuts_match"] = starts == [x[0] for x in segs][:len(starts)]
+        return out
+
+    def check_driver(self) -> None:
+        """Stop unless the driver that holds the locks is alive: without it
+        nobody restores a locked clock or stops this."""
+        try:
+            os.kill(self.driver_pid, 0)
+            st = Path(f"/proc/{self.driver_pid}/stat").read_text()
+            gone = st[st.rindex(")") + 2] == "Z"          # exited, not yet reaped
+        except ProcessLookupError:
+            gone = True
+        except (PermissionError, OSError, ValueError):
+            gone = False
+        if gone:
+            raise Stop(f"the driver (pid {self.driver_pid}) is gone")
 
     def wait_death(self, wait_s: float) -> float | None:
         t0 = time.monotonic()
