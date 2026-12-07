@@ -2791,33 +2791,37 @@ pauses the runner where it is (SIGSTOP), sets 100 and 800, reads them back (up
 to three tries) and runs `bench/gpu_state.sh --expect`, and only then ends the
 runner and the server; if that fails it writes `OFFSETS_NOT_RESTORED` with the
 command to run by hand, removes `RUN_COMPLETE` and exits 3. The host's boot
-configuration is not changed: a reboot or a restart of `gpu-overclock.service`
-applies +100, +800 and 450 W again, the next zeroed check fails, and the run
-stops without verdicts (Phase D's "Stopped runs"); requests sent between the
-restart and that check ran with the offsets. The restore's `--expect` then
-fails on the 450 W limit, so the driver writes `OFFSETS_NOT_RESTORED`, and the
-limit is set back to 420 W by hand. A driver killed outright leaves the
-offsets at 0 until they are restored by hand, and the next driver refuses to
-start until then; the runner checks before each request that its driver is
-alive and stops if not, so it does not go on at 0 alone.
+configuration is not changed: a restart of `gpu-overclock.service` during the
+run applies +100, +800 and 450 W again: the next zeroed check, which may come
+only at the next crash or at the end of the square, hours later, fails and the
+run stops without verdicts (Phase D's "Stopped runs"), the requests sent
+between the restart and that check having run with the offsets; the restore's
+`--expect` then fails on the 450 W limit, so the driver writes
+`OFFSETS_NOT_RESTORED`, and the limit is set back to 420 W by hand. A reboot
+ends the run with its driver and brings back the same state, which the next
+driver's preflight refuses until the limit is 420 W again. A driver killed
+outright leaves the offsets at 0 until they are restored by hand, and the next
+driver refuses to start until then; the runner checks before each request that
+its driver is alive and stops if not, so it does not go on at 0 alone.
 
 Every earlier phase ran with the offsets, so this phase's absolute rates and
 times are not comparable with theirs; its results describe the card at stock
 clocks. This departs from the erratum's rule that every later phase runs in
-the state the earlier phases ran in and refuses any other ("What follows"), by
-the owner's decision of 2026-12-08. Its registered contrasts are taken within
-the phase, between arms run in the same state and block. The figures it
-borrows from Phases A, B and E were measured with the offsets. Their ratios
-(tokens a step, step costs in plain-token times, Phase B's retention, MTP's
-prompt-time factor) are assumed to carry over to stock clocks; the erratum
-takes about 3 % as a bound on the change of each depth's ratio to no
-speculation, and a change shared by all levels cancels in e and in the step
-cost's change. That bound comes from another model's clock elasticity applied
-to short prompts; a change that differs by level, as long contexts lean more
-on memory bandwidth, does not cancel, and its size is not known. The absolute
-figures (Phase A's rate, Phase B's pp512 rates) enter only the cost, the hang
-limits and the reason given against a 300 s window (Sensitivity analyses), and
-the load pilot measures the prompt times from which both are updated.
+the state the earlier phases ran in and refuses any other (the clock-offset
+erratum, "What follows"), by the owner's decision of 2026-12-08. Its
+registered contrasts are taken within the phase, between arms run in the same
+state and block. The figures it borrows from Phases A, B and E were measured
+with the offsets. Their ratios (tokens a step, step costs in plain-token
+times, Phase B's retention, MTP's prompt-time factor) are assumed to carry
+over to stock clocks; the erratum takes about 3 % as a bound on the change of
+each depth's ratio to no speculation, and a change shared by all levels
+cancels in e and in the step cost's change. That bound comes from another
+model, other depths and a lower clock range, applied to Phase A's short
+prompts; a change that differs by level, as long contexts lean more on memory
+bandwidth, does not cancel, and its size is not known. The absolute figures
+(Phase A's rate, Phase B's pp512 rates) enter only the cost, the hang limits
+and the reason given against a 300 s window (Sensitivity analyses), and the
+load pilot measures the prompt times from which both are updated.
 
 **Arms.** Three arms, `baseline`, `spec-mtpe-n1` and `spec-mtpe-n2`, with
 Phase E's flags; two 3 x 3 Williams squares, the second the first with each
@@ -3279,10 +3283,11 @@ and Phase A's decode rate, both measured with the offsets, arm-runs of 11.2 to
 before crashes. A crash, resumed, costs about 0.6 min at 1,024 and 1.6 min at
 the top level; no number of crashes is planned, since no rate for these
 prompts at stock clocks is known. The load pilot takes about 10.5 min at Phase
-B's rates, each fallback pilot as much again. The run's cost is then
-recomputed from the pilot's prompt times by `analysis/g_predictions.py --pp`
-and stated in the pilot's addendum; that figure, not these, is the run's cost
-line. The prompt build and the token counts after the run load no weights.
+B's rates and Phase A's decode rate, each fallback pilot as much again. The
+run's cost is then recomputed from the pilot's prompt times by
+`analysis/g_predictions.py --pp` and stated in the pilot's addendum; that
+figure, not these, is the run's cost line. The prompt build and the token
+counts after the run load no weights.
 
 **Revision of 2026-12-08, before any Phase G data.** No Phase G run, smoke
 test or pilot had taken place, and no Phase G prompt had been sent to a
@@ -3296,10 +3301,11 @@ expect `n_ubatch = 512` and batch starts at n - 516 in place of 128 and n -
 132; adds the clock state and what it does to the comparison with earlier
 phases; drops the crashes expected in the run and the share of top-level first
 attempts expected to crash, which came from the crash rates seen with the
-offsets, and restates the limits' margins and the cost, which used the `-ub
-128` prefill factor and marks Phase B's fault rate in the crash rule's figures
-as measured with the offsets; and adds the clock state to the pilot's checks.
-The questions, the arms' names and their other flags, the prompts and
-manifest, levels, estimators, families, predictions, decision rule, crash
-classes and the resume, hang and crash rules are unchanged. The text before
-this revision is at cd91984.
+offsets; restates the limits' margins and the cost, which used the `-ub 128`
+prefill factor; marks Phase B's fault rate in the crash rule's figures as
+measured with the offsets; changes the resume rule's crash gate to the zeroed
+check; and adds the clock state to the pilot's checks. The questions, the
+arms' names and their other flags, the prompts and manifest, levels,
+estimators, families, predictions, decision rule, crash classes and the hang
+and crash rules are unchanged, and so is the resume rule except that its crash
+gate is the zeroed check. The text before this revision is at cd91984.

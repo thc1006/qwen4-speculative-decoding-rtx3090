@@ -124,13 +124,14 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
     `BENCH_PROMPTS=longctx` the runner refuses a gate that is not the zeroed
     form, as `bench/prefill_replay.py` refuses a gate that does not match its
     mode, and records the gate and `offsets_zeroed` in each row's record.
-14. **The driver is alive.** With the offsets zeroed (`BENCH_DRIVER_PID`
-    set by the driver), the runner checks before each request, warm-ups
-    included, that the driver's pid exists and is not a zombie, as
-    `bench/prefill_replay.py` does (`check_driver`, line 747), and stops
-    if not, so that a driver killed outright does not leave it running at 0
-    for hours; a test kills the driver and finds the runner stopped before
-    its next request.
+14. **The driver is alive.** The driver exports `BENCH_DRIVER_PID=$$` with the
+    zeroed gate (item 7 below), and for `BENCH_PROMPTS=longctx` the runner
+    refuses to start without it; the runner checks before each request,
+    warm-ups included, that the driver's pid exists and is not a zombie, as
+    `bench/prefill_replay.py` does (`check_driver`, line 747), and stops if
+    not, so that a driver killed outright does not leave it running at 0 for
+    hours; a test kills the driver and finds the runner stopped before its
+    next request.
 
 ## bench/run_d.sh
 
@@ -187,10 +188,11 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
      10151); `bench/gpu_state.sh --expect-zeroed GMAX,MMAX` passes. Any
      failure dies, and the trap restores;
    - from then on every check of the card is the zeroed one: the end check,
-     the check after each `run_square`, and `BENCH_CRASH_GATE`, which for
-     these two runs is exported after the zeroing, not with the rest of the
-     runner's environment (`bench/run_d.sh:111` today); the message after a
-     failed gate names the zeroed check;
+     the check after each `run_square`, and `BENCH_CRASH_GATE` and
+     `BENCH_DRIVER_PID`, which for these two runs are exported after the
+     zeroing, not with the rest of the runner's environment
+     (`bench/run_d.sh:111` today); the message after a failed gate names the
+     zeroed check;
    - the EXIT trap, on every way out but SIGKILL: stop the runner's session
      where it is (SIGSTOP), then `restore_offsets` (100 and 800, read back,
      up to three tries 2 s apart, then `bench/gpu_state.sh --expect`), then
@@ -314,13 +316,14 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
     restores; nothing is changed unless 100 800 is read first; and a d, e or f
     run, or the load, load-e1 or load-f1 pilot, never calls `nvidia-settings
     -a`.
-- `tests/mutate.py`: a mutation for each new guard (manifest hash, argv and
-  no `-ub`, limit, resume caps, crash class, crash rule and its weighting,
-  the unreadable-log rule, the pilot's attempts, limit and margin rules, the
-  four detectors, odd Williams, placebo gate and thresholds, the sensitivity
-  windows, pilot scrub). For the driver's zeroing: the Z1 to Z4 mutations
-  of `run_replay.sh --zero-offsets`, applied to `bench/run_d.sh` (or kept as
-  they are if the code moves into a shared file both drivers source), and
-  one for each step of item 7 that none of them covers: the mark before the
-  set, the read-back of 0 0, the zeroed crash gate, the restore before the
-  runner is stopped, the exit 3, and no clock time in the pilot's record.
+- `tests/mutate.py`: a mutation for each new guard (manifest hash, argv and no
+  `-ub`, limit, resume caps, crash class, crash rule and its weighting, the
+  unreadable-log rule, the pilot's attempts, limit and margin rules, the four
+  detectors, odd Williams, placebo gate and thresholds, the sensitivity
+  windows, pilot scrub, the driver-alive check and its refusal without
+  `BENCH_DRIVER_PID`). For the driver's zeroing: the Z1 to Z4 mutations of
+  `run_replay.sh --zero-offsets`, applied to `bench/run_d.sh` (or kept as they
+  are if the code moves into a shared file both drivers source), and one for
+  each step of item 7 that none of them covers: the mark before the set, the
+  read-back of 0 0, the zeroed crash gate, the restore before the runner is
+  stopped, the exit 3, and no clock time in the pilot's record.
