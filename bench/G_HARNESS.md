@@ -147,7 +147,14 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    `G_CTX` defaults to 131072 and may be 122880 or 114688 only once the
    fallback's addendum is in PREREGISTRATION.md (grep its line, as the model
    hashes are grepped). The manifest's sha256 and the limits are read from
-   PREREGISTRATION.md, never from the environment.
+   PREREGISTRATION.md, never from the environment. The limits are read from
+   Phase G's section alone (from `## Phase G:` to the next `## ` heading, its
+   `### ` addenda included): the registration's "a hang: ..." sentence, or,
+   once the pilot's addendum changes them, a line of the form
+   `` `BENCH_REQUEST_LIMITS=1024:S,16384:S,65536:S,TOP:S` ``, backticked, the
+   last such line counting; `analysis/g_predictions.py --pp` prints that
+   line. A mention of `BENCH_REQUEST_LIMITS` in any other form, or an
+   addendum giving limits in seconds without that line, is refused.
 2. **`D_PILOT=load-g1`**: `OUT=results/pilot/gload_<stamp>`, the three arms
    with `BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on
    BENCH_PILOT_SET=g1` and g1's environment; under `BENCH_LOAD_PILOT=on`

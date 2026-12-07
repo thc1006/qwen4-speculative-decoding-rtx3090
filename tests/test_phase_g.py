@@ -1795,6 +1795,61 @@ class TheDriverRunsG1(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(k.runner_env("sq1")["BENCH_REQUEST_LIMITS"], "1024:200,16384:200,65536:400,130048:700")
 
+    def with_text(self, text: str) -> DKit:
+        k = DKit()
+        reg = (k.repo / "PREREGISTRATION.md").read_text()
+        (k.repo / "PREREGISTRATION.md").write_text(reg + text)
+        subprocess.run(["git", "-C", str(k.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "commit", "-qam", "addendum"], check=True)
+        return k
+
+    def test_the_limits_are_read_from_phase_gs_section_and_in_one_form(self):
+        registered = "1024:120,16384:120,65536:180,130048:300"
+        line = "`BENCH_REQUEST_LIMITS=1024:120,16384:120,65536:240,130048:300`"
+        # a line in a later phase's section is not Phase G's
+        k = self.with_text(f"\n## Phase H: later\n\n{line}\n")
+        p, out = self.drive(k)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(k.runner_env("sq1")["BENCH_REQUEST_LIMITS"], registered)
+        # an addendum giving limits in seconds in prose alone is refused, not passed over
+        k = self.with_text("\n### Addendum to Phase G, after the load pilot\n\nThe limit at 65,536 becomes 240 s.\n")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "an addendum to Phase G gives request limits in seconds")
+        # so is the variable named in another form
+        k = self.with_text("\n### Addendum\n\nBENCH_REQUEST_LIMITS = 1024:120,16384:120,65536:240,130048:300\n")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "names BENCH_REQUEST_LIMITS 1 times, 0 of them as a backticked")
+        # the known negative: prose beside the line is read as the line
+        k = self.with_text(f"\n### Addendum to Phase G, after the load pilot\n\nThe limit at 65,536 becomes 240 s:\n"
+                           f"\n{line}\n")
+        p, out = self.drive(k)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(k.runner_env("sq1")["BENCH_REQUEST_LIMITS"], line.strip("`").split("=", 1)[1])
+
+    def test_the_line_g_predictions_pp_prints_is_the_line_the_driver_reads(self):
+        t = scratch()
+        pp = {a: {"1024": [1.0], "16384": [10.0], "65536": [50.0], "130048": [200.0]}
+              for a in ("baseline", "spec-mtpe-n1", "spec-mtpe-n2")}
+        (t / "pp.json").write_text(json.dumps(pp))
+        g = subprocess.run([PY, str(ROOT / "analysis" / "g_predictions.py"), "--pp", str(t / "pp.json")], cwd=ROOT,
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(g.returncode, 0, g.stderr)
+        lines = [x for x in g.stdout.splitlines() if "BENCH_REQUEST_LIMITS" in x]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertRegex(lines[0], r"^`BENCH_REQUEST_LIMITS=1024:[0-9]+,16384:[0-9]+,65536:[0-9]+,130048:[0-9]+`$")
+        got = lines[0].strip("`").split("=", 1)[1]
+        # a top-level prompt time of 200 s is above a third of 300 s, so the rule moves that limit
+        self.assertNotEqual(got, "1024:120,16384:120,65536:180,130048:300")
+        k = self.with_text(f"\n### Addendum to Phase G, after the load pilot\n\nThe limits by the rule:\n\n{lines[0]}\n")
+        p, out = self.drive(k)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(k.runner_env("sq1")["BENCH_REQUEST_LIMITS"], got)
+        # without --pp, no line: the registered limits stand until the pilot's addendum
+        g = subprocess.run([PY, str(ROOT / "analysis" / "g_predictions.py")], cwd=ROOT, capture_output=True,
+                           text=True, timeout=120)
+        self.assertEqual(g.returncode, 0, g.stderr)
+        self.assertNotIn("BENCH_REQUEST_LIMITS", g.stdout)
+
     def test_a_fallback_context_needs_its_addendum(self):
         k = DKit()
         p, out = self.drive(k, G_CTX="122880")

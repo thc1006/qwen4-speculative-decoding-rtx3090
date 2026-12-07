@@ -106,10 +106,27 @@ if [ "$RUN" = g1 ] || [ "$PILOT" = load-g1 ]; then
   [ "$(echo "$GMAN_SHA" | grep -c .)" = 1 ] \
     || { echo "REFUSED: PREREGISTRATION.md does not give one sha256 for the prompts' manifest at -c $G_CTX ('$GMAN_SHA')" >&2; exit 2; }
   # "a hang: 120 s at 1,024 and 16,384, 180 s at 65,536, 300 s at the top level" (Phase G, "Hang"),
-  # or the limits the pilot's addendum registers as `BENCH_REQUEST_LIMITS=1024:S,16384:S,65536:S,TOP:S`
-  G_LIMITS=$(echo "$REG" | grep -oE '`BENCH_REQUEST_LIMITS=[0-9:,]+`' | tail -1 | tr -d '`' | sed 's/^BENCH_REQUEST_LIMITS=//')
+  # or the limits the pilot's addendum registers as `BENCH_REQUEST_LIMITS=1024:S,16384:S,65536:S,TOP:S`,
+  # the last such line; both read from Phase G's section alone, from its `## Phase G:` heading to the
+  # next `## ` heading, its addenda (its `### ` parts) included (bench/G_HARNESS.md, item 12)
+  GSEC=$(awk '/^## Phase G:/ {on = 1; print; next} on && /^## / {exit} on' PREREGISTRATION.md)
+  [ -n "$GSEC" ] || { echo "REFUSED: PREREGISTRATION.md has no \`## Phase G:\` section" >&2; exit 2; }
+  GREG=$(echo "$GSEC" | tr '\n' ' ' | sed 's/  */ /g')
+  n_named=$(echo "$GREG" | grep -oE 'BENCH_REQUEST_LIMITS' | wc -l)
+  n_lines=$(echo "$GREG" | grep -oE '`BENCH_REQUEST_LIMITS=[0-9:,]+`' | wc -l)
+  [ "$n_named" = "$n_lines" ] \
+    || { echo "REFUSED: Phase G's section names BENCH_REQUEST_LIMITS $n_named times, $n_lines of them as a backticked \`BENCH_REQUEST_LIMITS=1024:S,16384:S,65536:S,$G_TOP:S\`, the one form read" >&2; exit 2; }
+  G_LIMITS=$(echo "$GREG" | grep -oE '`BENCH_REQUEST_LIMITS=[0-9:,]+`' | tail -1 | tr -d '`' | sed 's/^BENCH_REQUEST_LIMITS=//')
   if [ -z "$G_LIMITS" ]; then
-    lim=$(echo "$REG" | grep -oE 'a hang: [0-9]+ s at 1,024 and 16,384, [0-9]+ s at 65,536, [0-9]+ s at the top level' | head -1)
+    # an addendum that gives limits in seconds, or restates the hang's sentence, in any other form
+    # would be passed over for the registration's own sentence: refused instead
+    GADD=$(echo "$GSEC" | awk '/^### / {on = 1} on' | tr '\n' ' ' | sed 's/  */ /g')
+    # (a here-string, not a pipe: grep -q's early exit would fail echo, and pipefail the test)
+    if grep -qiE 'limit[^.]*[0-9]+ s\b|[0-9]+ s\b[^.]*limit|a hang: [0-9]' <<< "$GADD"; then
+      echo "REFUSED: an addendum to Phase G gives request limits in seconds, but not as a backticked \`BENCH_REQUEST_LIMITS=1024:S,16384:S,65536:S,$G_TOP:S\` line, the one form bench/run_d.sh reads" >&2
+      exit 2
+    fi
+    lim=$(echo "$GREG" | grep -oE 'a hang: [0-9]+ s at 1,024 and 16,384, [0-9]+ s at 65,536, [0-9]+ s at the top level' | head -1)
     read -r l1 l2 l3 < <(echo "$lim" | grep -oE '[0-9]+ s at' | grep -oE '^[0-9]+' | tr '\n' ' ')
     [ -n "${l3:-}" ] || { echo "REFUSED: PREREGISTRATION.md gives no request limits for Phase G" >&2; exit 2; }
     G_LIMITS="1024:$l1,16384:$l1,65536:$l2,$G_TOP:$l3"

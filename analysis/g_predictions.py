@@ -613,6 +613,7 @@ def main(argv=None) -> int:
         return f + M.decode_s(mean_n[L], ARMS[arm]) + overhead_req(round(mean_n[L]))
 
     rows = scen.items() if pilot_pp is None else [("pilot", None)]
+    by_rule = {}
     for name, factor in rows:
         print(f"\n{name}:\n")
         print("| level | fill, baseline s | fill, depth 2 s | slowest request s | limit s | limit over slowest | limit by the registered rule |")
@@ -622,8 +623,13 @@ def main(argv=None) -> int:
             pmax = max(fill(a, L, factor)[1] for a in ARMS)
             dec = 1.5 * GEN / (M.base_rate / (1 + M.x(mean_n[L])))
             rule = LIMITS[L] if pmax <= LIMITS[L] / 3 else 60 * math.ceil(3 * (pmax + dec) / 60)
+            by_rule[L] = rule
             print(f"| {L:,} | {fill('baseline', L, factor)[0]:.1f} | {fill('spec-mtpe-n2', L, factor)[0]:.1f} | "
                   f"{slow:.1f} | {LIMITS[L]} | {LIMITS[L] / slow:.1f} | {rule} |")
+    if pilot_pp is not None:
+        # the one form bench/run_d.sh reads from the pilot's addendum (bench/G_HARNESS.md, item 12)
+        print("\nThe limits by the registered rule, as the pilot's addendum states them, on a line of its own:\n")
+        print("`BENCH_REQUEST_LIMITS=" + ",".join(f"{L}:{by_rule[L]}" for L in levels) + "`")
     name, factor = ("Phase B pp512 as it is", 1.0) if pilot_pp is None else ("pilot", None)
     print(f"\nSeconds from an arm-run's first request to the end of each document, in the run's order "
           f"(prefill {name}; warm-up not included):\n")
