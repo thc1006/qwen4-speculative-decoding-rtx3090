@@ -2742,92 +2742,101 @@ baseline's server alone: at the default `-ub`, 43 of 967 prefills failed,
 every one an Xid 109 (Info 0xc003) against its server, at main chunks of 150
 to 340 tokens. Run with `CUDA_LAUNCH_BLOCKING=1`, every failure was reported
 at `launch_mul_mat_q` (`mmq.cuh:1600`): the quantized matrix product, MMQ.
-With `-ub 128`, 3 of 6129 prefills failed. On 2026-12-08 the replay
-alternated the offsets as booted with both at 0 (`docs/xid_findings.md`, "The
-clock offsets, 2026-12-08"): as booted 44 of 821 prefills failed, with both
-at 0 none of 9,147 (exact 95 % upper bound 0.0004 a request), although the
-zeroed card ran hotter. Which of the two offsets matters was not separated.
-**Every arm of this phase, the baseline included, and its load pilot
-therefore run with both offsets at 0, the card's stock clocks, and at the
-default `-ub`.** This replaces the first plan of this registration, `-ub 128`
-with the offsets as booted (revision at the end of this section).
+With `-ub 128`, 3 of 6129 prefills failed. On 2026-12-08 the replay alternated
+the offsets as booted with both at 0 (`docs/xid_findings.md`, "The clock
+offsets, 2026-12-08"): as booted 44 of 821 prefills failed, with both at 0
+none of 9,147 (exact 95 % upper bound 0.0004 a request), although the zeroed
+card ran hotter. The two offsets were set to 0 together, so which one matters
+is not known. **By the owner's decision after that session, every arm of this
+phase, the baseline included, and its load pilot run with both offsets at 0,
+the card's stock clocks, and at the default `-ub`.** This replaces the first
+plan of this registration, `-ub 128` with the offsets as booted (revision at
+the end of this section).
 
 What that evidence does not cover: the zeroed slices sent the baseline's
 server prompts of at most 392 tokens, whose largest piece held 364, and no
 replay, with or without the offsets, sent a piece above 420 tokens; every
-prompt here passes pieces of 512, one at 1,024 and 253 on average at the top
-level (`analysis/g_predictions_output.md`). None in 9,147 bounds the rate for
-short prompts at stock clocks; it does not show that the hang cannot occur
-there, and no rate for this phase's prompts is derived from it. Phase B's
-llama-bench fills, with the offsets, did pass pieces of 512: 3 of 63 attempts
-failed, one with an Xid 109 caught in `launch_mul_mat_q` and two with faults
-of another kind, Xid 13 with 31 or 43, which no replay produced; nothing is
-known of either at stock clocks. The crash classes, the resume rule and the
-crash rule below therefore stay as written for the card with the offsets.
+prompt here passes pieces of 512, one in each prompt at 1,024 and 253 in each
+at the top level (`analysis/g_predictions_output.md`). None in 9,147 bounds
+the rate for short prompts at stock clocks; it does not show that the hang
+cannot occur there, and no rate for this phase's prompts is derived from it.
+Phase B's llama-bench fills, with the offsets, did pass pieces of 512: 3 of 63
+attempts failed, one with an Xid 109 caught in `launch_mul_mat_q` and two with
+faults of another kind, Xid 13 with 31 or 43, which no replay produced;
+nothing is known of either at stock clocks. The crash classes, the resume rule
+and the crash rule below therefore stay as they were written when this phase
+was to run with the offsets.
 
 At the default `-ub` a prompt's batches end at token 24, every 2,048 tokens
 after it, and 516 and 4 tokens before the prompt's end, and each is cut into
 pieces of at most 512: over the 32 prompts the pieces other than 512 hold 4,
-24, 64 and 358 to 483 tokens, none in 150 to 340 and none in the range of 160
-to 230 that `bench/g_prompts.py` kept every partial piece out of when it built
-the prompts for this `-ub` (`analysis/g_predictions_output.md`). This is read
-from the source: the longest prompt in this repository's server logs has 448
-tokens, too short to show the split at n - 516 or a 2,048-token batch, so the
-load pilot checks them.
+24, 64 and 358 to 483 tokens, none in 150 to 340 (`bench/g_prompts.py` kept
+every partial piece out of 160 to 230 for this `-ub`;
+`analysis/g_predictions_output.md`). This is read from the source: the longest
+prompt in this repository's server logs has 448 tokens, too short to show the
+split at n - 516 or a 2,048-token batch, so the load pilot checks them.
 
 **Clock state.** `bench/run_d.sh` zeroes the offsets for the load pilot
 (`D_PILOT=load-g1`) and for the run (`D_RUN=g1`: the square and both retry
-rounds, one driver invocation) with the procedure of
-`bench/run_replay.sh --zero-offsets` (merged in PR #29; `docs/xid_replay.md`,
-"Zeroed clock offsets"). Before anything changes, `nvidia-settings` must read
-both offsets as 100 and 800, and `bench/gpu_state.sh --expect` must pass. The
-driver then sets both to 0, reads them back as 0 and 0, records the maximum
-clocks `nvidia-smi` reports (2,130 and 9,751 MHz on 2026-12-08; each run
-records its own) and runs `bench/gpu_state.sh --expect-zeroed` against them.
-From then on every check of the card, the crash gate after every crash and the
-check at the end included, is that zeroed check. On every way out but SIGKILL
-its EXIT trap stops the runner where it is, sets 100 and 800, reads them back
-(up to three tries) and runs `bench/gpu_state.sh --expect`, before it stops
-the runner and the server; if that fails it writes `OFFSETS_NOT_RESTORED` with
-the command to run by hand, removes `RUN_COMPLETE` and exits 3. The host's
-boot configuration is not changed: a reboot or a restart of
-`gpu-overclock.service` applies +100, +800 and 450 W again, the next zeroed
-check fails, and the run stops. A driver killed outright leaves the offsets at
-0 until they are restored by hand, and the next driver refuses to start until
-then.
+rounds, one driver invocation) with the procedure of `bench/run_replay.sh
+--zero-offsets` (merged in PR #29; `docs/xid_replay.md`, "Zeroed clock
+offsets"). Before anything changes, `nvidia-settings` must read both offsets
+as 100 and 800, and `bench/gpu_state.sh --expect` must pass. The driver then
+sets both to 0, reads them back as 0 and 0, records the maximum clocks
+`nvidia-smi` reports (2,130 and 9,751 MHz on 2026-12-08; each run records its
+own) and runs `bench/gpu_state.sh --expect-zeroed` against them. From then on
+every check of the card, the crash gate after every crash and the check at the
+end included, is that zeroed check. On every way out but SIGKILL its EXIT trap
+pauses the runner where it is (SIGSTOP), sets 100 and 800, reads them back (up
+to three tries) and runs `bench/gpu_state.sh --expect`, and only then ends the
+runner and the server; if that fails it writes `OFFSETS_NOT_RESTORED` with the
+command to run by hand, removes `RUN_COMPLETE` and exits 3. The host's boot
+configuration is not changed: a reboot or a restart of `gpu-overclock.service`
+applies +100, +800 and 450 W again, the next zeroed check fails, and the run
+stops without verdicts (Phase D's "Stopped runs"); requests sent between the
+restart and that check ran with the offsets. The restore's `--expect` then
+fails on the 450 W limit, so the driver writes `OFFSETS_NOT_RESTORED`, and the
+limit is set back to 420 W by hand. A driver killed outright leaves the
+offsets at 0 until they are restored by hand, and the next driver refuses to
+start until then; the runner checks before each request that its driver is
+alive and stops if not, so it does not go on at 0 alone.
 
 Every earlier phase ran with the offsets, so this phase's absolute rates and
 times are not comparable with theirs; its results describe the card at stock
-clocks. Its registered contrasts are taken within the phase, between arms run
-in the same state and block. The figures it borrows from Phases A, B and E
-were measured with the offsets. Their ratios (tokens a step, step costs in
-plain-token times, Phase B's retention, MTP's prompt-time factor) are assumed
-to carry over to stock clocks; the erratum takes about 3 % as a bound on the
-change of each depth's ratio to no speculation, and a change shared by all
-levels cancels in e and in the step cost's change. The absolute figures
-(Phase A's rate, Phase B's pp512 rates) enter only the cost and the hang
-limits, and the load pilot measures the prompt times from which both are
-updated.
+clocks. This departs from the erratum's rule that every later phase runs in
+the state the earlier phases ran in and refuses any other ("What follows"), by
+the owner's decision of 2026-12-08. Its registered contrasts are taken within
+the phase, between arms run in the same state and block. The figures it
+borrows from Phases A, B and E were measured with the offsets. Their ratios
+(tokens a step, step costs in plain-token times, Phase B's retention, MTP's
+prompt-time factor) are assumed to carry over to stock clocks; the erratum
+takes about 3 % as a bound on the change of each depth's ratio to no
+speculation, and a change shared by all levels cancels in e and in the step
+cost's change. That bound comes from another model's clock elasticity applied
+to short prompts; a change that differs by level, as long contexts lean more
+on memory bandwidth, does not cancel, and its size is not known. The absolute
+figures (Phase A's rate, Phase B's pp512 rates) enter only the cost, the hang
+limits and the reason given against a 300 s window (Sensitivity analyses), and
+the load pilot measures the prompt times from which both are updated.
 
 **Arms.** Three arms, `baseline`, `spec-mtpe-n1` and `spec-mtpe-n2`, with
 Phase E's flags; two 3 x 3 Williams squares, the second the first with each
-row reversed, six blocks, row order shuffled with seed 20261215; every
-ordered pair of arms is adjacent twice. Every arm's server has Phase A's argv
-with `-c 131072 -ctk f16 -ctv f16` in place of
-`-c 16384 -ctk q8_0 -ctv q8_0`, `-ctkd f16 -ctvd f16` as before, and no
-`-ub`, as in every phase. One context serves every level, so the arms of a
-level differ only in speculation and the levels only in the prompt. f16
-because Phase B found it 1.6784 times as fast as q8_0 in tg128 at 131,072 and
-the sparse path is f16's; it is used at the 1K level too, so the K/V type does
-not change with the level. There is no second baseline: the interaction is
-taken within one baseline arm-run and one MTP arm-run in each block, so an
-offset shared by an arm-run's requests cancels, and A, D1 and E found their
-two baselines at 0.9999, 0.9993 and 0.9997 of each other. A split-half placebo
-on the baseline's blocks (Analysis) is the known-negative check for the
-interaction e in its place; it compares blocks, not two arm-runs of one block,
-so d, the decision's contrast, has no known-negative in this run beyond those
-three earlier figures. Driver `bench/run_d.sh` with `D_RUN=g1`; report
-`analysis/g_report.py`.
+row reversed, six blocks, row order shuffled with seed 20261215; every ordered
+pair of arms is adjacent twice. Every arm's server has Phase A's argv with `-c
+131072 -ctk f16 -ctv f16` in place of `-c 16384 -ctk q8_0 -ctv q8_0`, `-ctkd
+f16 -ctvd f16` as before, and no `-ub` or `-b`, as in every phase. One context
+serves every level, so the arms of a level differ only in speculation and the
+levels only in the prompt. f16 because Phase B found it 1.6784 times as fast
+as q8_0 in tg128 at 131,072 and the sparse path is f16's; it is used at the 1K
+level too, so the K/V type does not change with the level. There is no second
+baseline: the interaction is taken within one baseline arm-run and one MTP
+arm-run in each block, so an offset shared by an arm-run's requests cancels,
+and A, D1 and E found their two baselines at 0.9999, 0.9993 and 0.9997 of each
+other. A split-half placebo on the baseline's blocks (Analysis) is the
+known-negative check for the interaction e in its place; it compares blocks,
+not two arm-runs of one block, so d, the decision's contrast, has no
+known-negative in this run beyond those three earlier figures. Driver
+`bench/run_d.sh` with `D_RUN=g1`; report `analysis/g_report.py`.
 
 **Material.** Eight documents, real text rather than repeated filler, pinned in
 `bench/g_sources.json` and built by `bench/g_prompts.py`; the 32 prompts
@@ -2914,12 +2923,13 @@ checks of an MTP arm-run's `n_max=<depth>, n_min=1, p_min=0.00` and
   blocks is not judged for that comparison.
 - **Resume.** A crash ends the request it hit, not the arm-run. A crash is a
   server that dies, fails a request (HTTP error, unreadable response) or its
-  warm-up, or is not ready within 300 s. The runner stops the server, runs
-  `bench/gpu_state.sh --expect` (a failure stops the run, as now), starts a
-  new server with the same argv, warms it up, and sends the crashed request
-  again. A request gets at most two attempts in a runner invocation; after its
-  second crash it is left for the retry rounds and the arm-run continues with
-  the next request on a new server. An arm-run ends in an invocation after its
+  warm-up, or is not ready within 300 s. The runner stops the server, runs the
+  crash gate, `bench/gpu_state.sh --expect-zeroed` against the clocks recorded
+  at the zeroing (Clock state; a failure stops the run, as now), starts a new
+  server with the same argv, warms it up, and sends the crashed request again.
+  A request gets at most two attempts in a runner invocation; after its second
+  crash it is left for the retry rounds and the arm-run continues with the
+  next request on a new server. An arm-run ends in an invocation after its
   fifth crash there, its unsent requests left for the retry rounds, and the
   invocation goes on with the next arm-run: the square is one runner
   invocation (`bench/run_d.sh`'s `run_square sq1`), so a limit per invocation
@@ -2937,29 +2947,30 @@ checks of an MTP arm-run's `n_max=<depth>, n_min=1, p_min=0.00` and
   three times that prompt time plus 1.5 times a baseline decode of 512 tokens
   there, rounded up to a minute (`analysis/g_predictions.py --pp`), written in
   the pilot's addendum before the run. An Xid 109 ends the server's context
-  and the server aborts, in the replay about 3 to 10 s after the hang began
-  (`docs/xid_findings.md`), so it is a crash, not a hang. On a hang the runner
-  kills the server, runs the clock check, writes `HANG.json` and exits; the
-  driver stops the run, which gets no verdicts. It is run once more from the
-  start, with the same seed, once the kernel log and the card's state have
-  been read; if that run hangs too, the phase reports what both hold and
-  decides nothing.
+  and the server aborts, in the replay, with the offsets, about 3 to 10 s
+  after the hang began (`docs/xid_findings.md`), so it is a crash, not a hang.
+  On a hang the runner kills the server, runs the clock check, writes
+  `HANG.json` and exits; the driver stops the run, which gets no verdicts. It
+  is run once more from the start, with the same seed, once the kernel log and
+  the card's state have been read; if that run hangs too, the phase reports
+  what both hold and decides nothing.
 - **What a crash was.** Every crashed attempt gets one class, from the kernel
   log's Xid lines while its server ran (those naming its pid, and any naming
   no pid) and from its server's log:
   - **P, the documented hang**: an Xid 109 and no other Xid against the
     server, and no `created context checkpoint` line with `n_tokens = n - 4`
-    for the request. That is the replay's signature: a hang in prefill,
-    which the baseline's server shows alone. The server writes that line
-    after reading the state of both contexts, which waits for each to finish
-    (`tools/server/server-context.cpp:2766-2777`, `common/common.cpp:2454-2488`,
-    `src/llama-context.cpp:5079-5082`), so by then every batch up to n - 4
-    has run; after it only the prompt's last 4 tokens and steps of one to
-    three tokens remain. It is written at every prompt's end whatever the
-    checkpoint spacing (`near_prompt_end`, `server-context.cpp:4511, 4557`)
-    and logged at trace level, which `-lv 4` prints. In runs a, d2 and e1 it
-    is missing from exactly as many requests as crashed (9, 21 and 22) and
-    present in every other, with and without speculation.
+    for the request. That is the replay's signature: a hang in prefill, which
+    the baseline's server showed alone in the replay, with the offsets. The
+    server writes that line after reading the state of both contexts, which
+    waits for each to finish (`tools/server/server-context.cpp:2766-2777`,
+    `common/common.cpp:2454-2488`, `src/llama-context.cpp:5079-5082`), so by
+    then every batch up to n - 4 has run; after it only the prompt's last 4
+    tokens and steps of one to three tokens remain. It is written at every
+    prompt's end whatever the checkpoint spacing (`near_prompt_end`,
+    `server-context.cpp:4511, 4557`) and logged at trace level, which `-lv 4`
+    prints. In runs a, d2 and e1 it is missing from exactly as many requests
+    as crashed (9, 21 and 22) and present in every other, with and without
+    speculation.
   - **D, a hang after n - 4**: an Xid 109 and no other Xid, with that
     line. No phase so far has had one. The `n_gen =` line does not mark
     decoding: it is printed once 100 tokens are out and 3 s have passed
@@ -2981,42 +2992,43 @@ checks of an MTP arm-run's `n_max=<depth>, n_min=1, p_min=0.00` and
   blocks, and notes that the 3 to 10 s between a hang and the abort can
   make that difference positive for a prefill hang, and at 1,024, where a
   prompt takes under a second, always do.
-- **Crash rule.** P crashes count against no arm, in any number: they are the
-  host's documented hang, resumed like every crash, and they cost time and,
-  through missing cells, judged levels, never an arm's verdict. D and O
-  crashes are an arm's own. An MTP arm is failing if, over the run (the square
-  and both retry rounds, all levels), its D and O crashes against the
-  baseline's give a one-sided exact binomial p below 0.05: the arm's share of
-  the two arms' D and O crashes, tested against its share of the prompt tokens
-  the two arms sent over all their attempts. Retries gather at the top level,
-  so a share of attempts would understate an arm's exposure. A crashed attempt
-  counts its whole prompt; a crash before the attempt's request was sent (a
-  warm-up that failed, a server not ready) counts no tokens. A failing arm's
-  comparisons are not judged at any level and its predictions are not scored.
-  With equal shares this makes an arm failing at 5 own crashes against none, 7
-  against 1, 9 against 2; with no baseline crash it can still fire, and it
-  fires by chance in at most 0.05 of runs for each MTP arm when both arms
-  crash at the same rate (0.028 if faults without an Xid 109 came at Phase
-  B's rate, 6.52 an arm over the run), and for either of the two in at most
-  0.10. A crash whose kernel log could not be read is classed O in an MTP arm
-  and left out of the baseline's count, which can only make an MTP arm more
-  likely to fail. An own-cause rate of 0.03 a request above the host's is
-  caught with probability 0.682 when the host adds none and 0.301 when it
-  adds faults at Phase B's rate (`analysis/g_predictions_output.md`). Phase
-  B's rate was measured with the clock offsets and is a scenario here: no rate
-  of such faults at stock clocks is known. The baseline cannot fail this rule;
-  its D and O crashes are its comparison. Why not Phase D's rule: in Phase F
-  an Xid 109 counted against an arm unless a baseline of the run had one, and
-  with 48 crashes in the speculative arms' 114 attempts and none in the
-  baselines' 20, seven of eight arms were crashing and the phase had no
-  verdict, from the hang the replay then reproduced with the baseline's server
-  alone. Here no exemption waits on a baseline crash, and a speculative arm
-  that crashes for a reason of its own (a fault other than the hang, or a hang
-  after n - 4) is still compared with the baseline. Described beside the
-  verdicts, not judged: each MTP arm's P crashes against the baseline's, by
-  level and pooled, with the same exact test, weighted by prompt tokens sent;
-  MTP also runs its head over the prompt and processes it 1.09 to 1.10 times
-  as long in Phase A, so its prefill is not the baseline's exposure.
+- **Crash rule.** P crashes count against no arm, in any number: they have the
+  signature of the hang the replay documented with the offsets, are resumed
+  like every crash, and cost time and, through missing cells, judged levels,
+  never an arm's verdict. D and O crashes are an arm's own. An MTP arm is
+  failing if, over the run (the square and both retry rounds, all levels), its
+  D and O crashes against the baseline's give a one-sided exact binomial p
+  below 0.05: the arm's share of the two arms' D and O crashes, tested against
+  its share of the prompt tokens the two arms sent over all their attempts.
+  Retries gather at the top level, so a share of attempts would understate an
+  arm's exposure. A crashed attempt counts its whole prompt; a crash before
+  the attempt's request was sent (a warm-up that failed, a server not ready)
+  counts no tokens. A failing arm's comparisons are not judged at any level
+  and its predictions are not scored. With equal shares this makes an arm
+  failing at 5 own crashes against none, 7 against 1, 9 against 2; with no
+  baseline crash it can still fire, and it fires by chance in at most 0.05 of
+  runs for each MTP arm when both arms crash at the same rate (0.028 if faults
+  without an Xid 109 came at Phase B's rate, 6.52 an arm over the run), and
+  for either of the two in at most 0.10. A crash whose kernel log could not be
+  read is classed O in an MTP arm and left out of the baseline's count, which
+  can only make an MTP arm more likely to fail. An own-cause rate of 0.03 a
+  request above the host's is caught with probability 0.682 when the host adds
+  none and 0.301 when it adds faults at Phase B's rate
+  (`analysis/g_predictions_output.md`). Phase B's rate was measured with the
+  clock offsets and is a scenario here: no rate of such faults at stock clocks
+  is known. The baseline cannot fail this rule; its D and O crashes are its
+  comparison. Why not Phase D's rule: in Phase F an Xid 109 counted against an
+  arm unless a baseline of the run had one, and with 48 crashes in the
+  speculative arms' 114 attempts and none in the baselines' 20, seven of eight
+  arms were crashing and the phase had no verdict, from the hang the replay
+  then reproduced with the baseline's server alone. Here no exemption waits on
+  a baseline crash, and a speculative arm that crashes for a reason of its own
+  (a fault other than the hang, or a hang after n - 4) is still compared with
+  the baseline. Described beside the verdicts, not judged: each MTP arm's P
+  crashes against the baseline's, by level and pooled, with the same exact
+  test, weighted by prompt tokens sent; MTP also runs its head over the prompt
+  and processes it 1.09 to 1.10 times as long in Phase A, so its prefill is
+  not the baseline's exposure.
 
 No verdict is computed from a run without `RUN_COMPLETE`, a pilot, a manifest
 (of the square, a retry or the prompts) that differs from the registered one,
@@ -3224,13 +3236,13 @@ card at stock clocks.
 **Predictions.** From `analysis/g_predictions.py` (output
 `analysis/g_predictions_output.md`): Phase A's tokens a step (1.80, 2.16) and
 step costs (1.380, 1.600), held fixed; Phase B's f16 tg128 retention at the
-middle of each level's decode, at the level's mean realised count, giving
-x' = 0.0631, 0.1451 and 0.2437 at 16,384, 65,536 and 130,048; and the three
-cost models. A derivation, not evidence: acceptance is assumed not to change
-with length, Phase B's retention was measured on random token ids, and both
-phases ran with the clock offsets, whose ratios are assumed to hold at stock
-clocks (Clock state). The source points to M2 and M3; M1 is the alternative
-the run must be able to show.
+middle of each level's decode, at the level's mean realised count, giving x' =
+0.0631, 0.1451 and 0.2437 at 16,384, 65,536 and 130,048; and the three cost
+models. A derivation, not evidence: acceptance is assumed not to change with
+length, Phase B's retention was measured on random token ids, and both phases
+ran with the clock offsets; the ratios taken from them are assumed to hold at
+stock clocks (Clock state). The source points to M2 and M3; M1 is the
+alternative the run must be able to show.
 
 1. Without speculation, decode at the top level runs at 0.75 to 0.85 of its
    rate at 1,024 (point estimate; the script gives 0.804).
@@ -3257,36 +3269,37 @@ its lower bound would sit near 1. With the fallback's top level of 121,856 or
 
 **Not in this phase.** Requests in flight; thinking off; q8_0 target K/V with
 MTP; `p_min` truncation; depths above 2; prompt reuse between requests; CUDA
-graphs off; a 32K level; a second baseline; any `-ub` other than the
-default; the card with its clock offsets applied, and which of the two
-offsets the hang needs (`docs/xid_findings.md`); contexts above 131,072.
+graphs off; a 32K level; a second baseline; any `-ub` other than the default;
+the card with its clock offsets applied, and which of the two offsets is tied
+to the hang (`docs/xid_findings.md`); contexts above 131,072.
 
-**Cost.** A planning figure, updated before the run. At Phase B's pp512
-rates, measured with the offsets, arm-runs of 11.2 to 11.5 min and six blocks
-3.41 h; at twice those prompt times, 5.75 h; both before crashes. A crash,
-resumed, costs about 0.6 min at 1,024 and 1.6 min at the top level; no number
-of crashes is planned, since no rate for these prompts at stock clocks is
-known. The load pilot takes about 10.5 min at Phase B's rates, each fallback
-pilot as much again. The run's cost is then recomputed from the pilot's prompt
-times by `analysis/g_predictions.py --pp` and stated in the pilot's addendum;
-that figure, not these, is the run's cost line. The prompt build and the
-token counts after the run load no weights.
+**Cost.** A planning figure, updated before the run. At Phase B's pp512 rates
+and Phase A's decode rate, both measured with the offsets, arm-runs of 11.2 to
+11.5 min and six blocks 3.41 h; at twice those prompt times, 5.75 h; both
+before crashes. A crash, resumed, costs about 0.6 min at 1,024 and 1.6 min at
+the top level; no number of crashes is planned, since no rate for these
+prompts at stock clocks is known. The load pilot takes about 10.5 min at Phase
+B's rates, each fallback pilot as much again. The run's cost is then
+recomputed from the pilot's prompt times by `analysis/g_predictions.py --pp`
+and stated in the pilot's addendum; that figure, not these, is the run's cost
+line. The prompt build and the token counts after the run load no weights.
 
 **Revision of 2026-12-08, before any Phase G data.** No Phase G run, smoke
 test or pilot had taken place, and no Phase G prompt had been sent to a
 server. After the replay session of 2026-12-08 on the clock offsets
 (`docs/xid_findings.md`, "The clock offsets, 2026-12-08"), the owner decided
-that Phases G and H run with both offsets at 0 for the whole run, the load
-pilot included, restored to +100 and +800 afterwards with the host's boot
-configuration unchanged, and at the default `-ub`. This revision drops
+that Phase G and later phases run with both offsets at 0 for the whole run,
+the load pilot included, restored to +100 and +800 afterwards with the host's
+boot configuration unchanged, and at the default `-ub`. This revision drops
 `-ub 128` from every arm and from the checks that rested on it, which now
-expect `n_ubatch = 512` and batch starts at n - 516 in place of 128 and
-n - 132; adds the clock state and what it does to the comparison with earlier
-phases; restates the planning figures that came from the crash rates seen with
-the offsets and from the `-ub 128` prefill factor (the crashes expected in the
-run, the share of top-level first attempts expected to crash, the limits'
-margins, the cost) and marks Phase B's fault rate in the crash rule's figures
+expect `n_ubatch = 512` and batch starts at n - 516 in place of 128 and n -
+132; adds the clock state and what it does to the comparison with earlier
+phases; drops the crashes expected in the run and the share of top-level first
+attempts expected to crash, which came from the crash rates seen with the
+offsets, and restates the limits' margins and the cost, which used the `-ub
+128` prefill factor and marks Phase B's fault rate in the crash rule's figures
 as measured with the offsets; and adds the clock state to the pilot's checks.
-The questions, arms, prompts and manifest, levels, estimators, families,
-predictions, decision rule, crash classes and the resume, hang and crash rules
-are unchanged. The text before this revision is at cd91984.
+The questions, the arms' names and their other flags, the prompts and
+manifest, levels, estimators, families, predictions, decision rule, crash
+classes and the resume, hang and crash rules are unchanged. The text before
+this revision is at cd91984.

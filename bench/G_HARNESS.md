@@ -124,6 +124,13 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
     `BENCH_PROMPTS=longctx` the runner refuses a gate that is not the zeroed
     form, as `bench/prefill_replay.py` refuses a gate that does not match its
     mode, and records the gate and `offsets_zeroed` in each row's record.
+14. **The driver is alive.** With the offsets zeroed (`BENCH_DRIVER_PID`
+    set by the driver), the runner checks before each request, warm-ups
+    included, that the driver's pid exists and is not a zombie, as
+    `bench/prefill_replay.py` does (`check_driver`, line 747), and stops
+    if not, so that a driver killed outright does not leave it running at 0
+    for hours; a test kills the driver and finds the runner stopped before
+    its next request.
 
 ## bench/run_d.sh
 
@@ -292,20 +299,21 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
   - pilot scrub: `prompt processing`, `n_gen` and `predicted_ms` removed,
     `prompt_ms` kept; no clock time in the pilot's `offsets.txt`.
   - stock clocks (bench/run_d.sh, item 7), driving `bench/run_d.sh` with
-    `D_RUN=g1` and `D_PILOT=load-g1` under the stub `sudo`,
-    `nvidia-settings` and `nvidia-smi` of `tests.test_prefill_replay`'s
-    `TheZeroedOffsets`, each of its cases carried over: a run is zeroed, its
-    crash gate is `--expect-zeroed` and the offsets are restored; a booted
-    `--expect` gate would have stopped it; a runner that fails mid-run, a
-    signal (INT, TERM, HUP) and an interrupt during the set all restore; the
-    runner is stopped before the restore and ended after it; a set that
-    fails, a read-back that is not 0 0, and a half-zeroed set restore and
-    start nothing; a restore that fails three times, a read-back that is not
-    100 800, a half-restored restore, a command that fails although the
-    offsets read back, and a card state wrong after the restore each exit 3
-    with `OFFSETS_NOT_RESTORED` and no `RUN_COMPLETE`; a stderr or stdout on
-    a pipe without a reader still restores; nothing is changed unless 100 800
-    is read first; and a d, e or f run never calls `nvidia-settings -a`.
+    `D_RUN=g1` and `D_PILOT=load-g1` under the stub `sudo`, `nvidia-settings`
+    and `nvidia-smi` of `tests.test_prefill_replay`'s `TheZeroedOffsets`, each
+    of its cases carried over: a run is zeroed, its crash gate is
+    `--expect-zeroed` and the offsets are restored; a booted `--expect` gate
+    would have stopped it; a runner that fails mid-run, a signal (INT, TERM,
+    HUP) and an interrupt during the set all restore; the runner is stopped
+    before the restore and ended after it; a set that fails, a read-back that
+    is not 0 0, and a half-zeroed set restore and start nothing; a restore
+    that fails three times, a read-back that is not 100 800, a half-restored
+    restore, a command that fails although the offsets read back, and a card
+    state wrong after the restore each exit 3 with `OFFSETS_NOT_RESTORED` and
+    no `RUN_COMPLETE`; a stderr or stdout on a pipe without a reader still
+    restores; nothing is changed unless 100 800 is read first; and a d, e or f
+    run, or the load, load-e1 or load-f1 pilot, never calls `nvidia-settings
+    -a`.
 - `tests/mutate.py`: a mutation for each new guard (manifest hash, argv and
   no `-ub`, limit, resume caps, crash class, crash rule and its weighting,
   the unreadable-log rule, the pilot's attempts, limit and margin rules, the
