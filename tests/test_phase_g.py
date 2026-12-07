@@ -1145,7 +1145,9 @@ class DKit:
         (repo / "results" / "pilot" / "gload_20000101_000000").mkdir(parents=True)
 
     def env(self, **env) -> dict:
-        e = {"HOME": str(self.t / "home"), "PATH": f"{self.bin}:/usr/bin:/bin", **env}
+        # the driver's mktemp writes under the kit, so a run whose cleanup a mutation broke leaves nothing in /tmp
+        (self.t / "tmp").mkdir(exist_ok=True)
+        e = {"HOME": str(self.t / "home"), "PATH": f"{self.bin}:/usr/bin:/bin", "TMPDIR": str(self.t / "tmp"), **env}
         return {k: v for k, v in e.items() if v is not None}
 
     def runs(self) -> list[Path]:
@@ -1181,10 +1183,18 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
         for n, text in (retries or {}).items():
             (k.state / f"retries_{n}").write_text(text)
         env = {"D_RUN": "g1", **env}
-        p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(**env), self.limit, on_start,
-                           stderr=stderr, stdout=stdout)
+        try:
+            p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(**env), self.limit, on_start,
+                               stderr=stderr, stdout=stdout)
+        finally:
+            # the GPU sampler stub runs in a session of its own: whatever the driver did, none is left
+            left = TR.samplers(k.repo / "results")
+            for pid in left:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
         if p is None:
             self.fail(f"the driver did not finish within {self.limit} s")
+        self.assertEqual(left, [], "the GPU sampler outlived the driver")
         runs = k.runs()
         return p, (runs[0] if runs else None)
 
