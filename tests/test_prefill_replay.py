@@ -1,0 +1,880 @@
+"""The prefill-only replay: bench/prefill_replay.py, bench/run_replay.sh, analysis/replay_report.py.
+
+No GPU and no llama-server: tests/fake_replay_server.py stands in for the
+server, and stub binaries for sudo, nvidia-smi, taskset and the rest. Every
+fake server a test started is stopped when the test ends.
+"""
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+PY = "/usr/bin/python3" if Path("/usr/bin/python3").exists() else sys.executable
+_SCRATCH: list[str] = []
+
+
+def scratch() -> Path:
+    d = tempfile.mkdtemp(prefix="qwen4-replay-test-")
+    _SCRATCH.append(d)
+    return Path(d)
+
+
+def tearDownModule():
+    for d in _SCRATCH:
+        shutil.rmtree(d, ignore_errors=True)
+    _SCRATCH.clear()
+
+
+def _load(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+R = _load(ROOT / "bench" / "prefill_replay.py", "prefill_replay_t")
+REP = _load(ROOT / "analysis" / "replay_report.py", "replay_report_t")
+
+# what bench/run_replay.sh exports, without the paths (Phase E's, bench/run_d.sh)
+PHASE_E_ENV = {"BENCH_GPU": "0", "BENCH_PORT": "18131", "BENCH_MAX_TOKENS": "512",
+               "BENCH_FLAVOR": "master", "BENCH_PROMPTS": "mtbench40", "BENCH_CTX": "16384",
+               "BENCH_ENGRAM": "copy", "BENCH_PIN_CPUS": "0-7", "BENCH_THREADS": "8",
+               "BENCH_THINK": "on", "BENCH_CONCURRENCY": "1", "BENCH_LOGPROBS": "off",
+               "BENCH_CACHE_PROMPT": "off", "BENCH_LOG_VERBOSITY": "4",
+               "BENCH_SERVER_EXTRA": "-cram 0 --no-cache-prompt -ctkd f16 -ctvd f16 "
+                                     "--spec-draft-p-min 0 --spec-draft-sampling greedy",
+               "BENCH_PIN_SLOTS": "on"}
+
+
+def load_runner(**env):
+    base = {"LLAMA_SERVER_BIN": "/x/llama-server", "MODEL_TARGET": "/x/m.gguf", **PHASE_E_ENV, **env}
+    keep = {k: v for k, v in os.environ.items()
+            if not k.startswith(("BENCH_", "OMP_", "GOMP_", "KMP_", "MODEL_", "LLAMA_"))}
+    with mock.patch.dict(os.environ, {**keep, **base}, clear=True):
+        return _load(ROOT / "bench" / "retest_runner.py", "rr_replay_t")
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def mt_token_counts() -> dict:
+    """{user text: Phase E's token count} for the seven MT-Bench prompts, so the
+    fake server tokenizes them as the real one did."""
+    hp = R.harness_prompts(load_runner())
+    return {hp[t][1]: R.MT_EXPECTED_TOKENS[t] for t in R.MT_IDS}
+
+
+def stop_fakes(state: Path) -> None:
+    """Every fake server started under `state` that still runs: TERM, then KILL."""
+    for f in state.glob("argv_*.json"):
+        pid = int(f.stem.split("_")[1])
+        try:
+            if "fake_replay_server" not in Path(f"/proc/{pid}/cmdline").read_text(errors="replace"):
+                continue
+            os.kill(pid, signal.SIGKILL)
+        except (OSError, ProcessLookupError):
+            pass
+
+
+def alive_fakes(state: Path) -> list[int]:
+    out = []
+    for f in state.glob("argv_*.json"):
+        pid = int(f.stem.split("_")[1])
+        try:
+            st = Path(f"/proc/{pid}/stat").read_text()
+            if "fake_replay_server" in Path(f"/proc/{pid}/cmdline").read_text(errors="replace") \
+                    and st[st.rindex(")") + 2] != "Z":
+                out.append(pid)
+        except OSError:
+            pass
+    return out
+
+
+def jsonl(p: Path) -> list[dict]:
+    return [json.loads(x) for x in p.read_text().splitlines() if x.strip()] if p.exists() else []
+
+
+SUDO_STUB = r'''#!/bin/bash
+[ "$1" = -n ] && shift
+case "$1" in
+  true) exit 0 ;;
+  journalctl) cat "@STATE@/xid.log" 2>/dev/null; exit 0 ;;
+  nvidia-smi) shift; echo "$*" >> "@STATE@/smi.log"
+    case "$*" in
+      *-rgc*) n=$(grep -c -- -rgc "@STATE@/smi.log")
+              [ -e "@STATE@/rgc_fail" ] && exit 1
+              [ -e "@STATE@/rgc_fail_second" ] && [ "$n" -ge 2 ] && exit 1
+              echo "All done." ;;
+      *-lgc*) echo "GPU clocks set" ;;
+    esac; exit 0 ;;
+  env) [ -e "@STATE@/clock_bad" ] && { echo 0; exit 0; }
+       case "$*" in *GraphicsClockOffset*) echo 100;; *MemoryTransferRate*) echo 800;; *FanControl*) echo 0;; esac; exit 0 ;;
+esac
+exit 1
+'''
+NVSMI_STUB = r'''#!/bin/bash
+case "$*" in
+  *-l\ *|*-l) echo "timestamp, index, memory.used [MiB], utilization.gpu [%], clocks.current.graphics [MHz], clocks.current.sm [MHz], power.draw [W], temperature.gpu, pstate, clocks_event_reasons.active"
+       while :; do echo "$(date '+%Y/%m/%d %T.000'), 0, 17 MiB, 0 %, 210 MHz, 210 MHz, 30.00 W, 41, P8, 0x1"; sleep 1; done ;;
+  *query-compute-apps*) exit 0 ;;
+  *clocks.max.graphics,clocks.max.memory,power.limit*) echo "2220, 10151, 420.00" ;;
+  *query-gpu=power.limit*) echo "420.00" ;;
+  *temperature.gpu,clocks.current.graphics*)
+       n=$(cat "@STATE@/temp_calls" 2>/dev/null || echo 0); echo $((n + 1)) > "@STATE@/temp_calls"
+       if [ -e "@STATE@/temps" ]; then sed -n "$((n + 1))p" "@STATE@/temps" | grep . || tail -1 "@STATE@/temps"; else exit 1; fi ;;
+  *) exit 1 ;;
+esac
+'''
+
+
+class Kit:
+    """A scratch directory: the fake server behind a llama-server wrapper, stubs, a lock."""
+
+    def __init__(self, conf: dict | None = None, repo: Path | None = None):
+        self.t = scratch()
+        self.state = self.t / "state"
+        self.state.mkdir()
+        self.bin = self.t / "bin"
+        self.bin.mkdir()
+        self.out = self.t / "out"
+        self.out.mkdir()
+        self.port = free_port()
+        self.conf = {"state": str(self.state), **(conf or {})}
+        (self.t / "conf.json").write_text(json.dumps(self.conf))
+        fake = (repo or ROOT) / "tests" / "fake_replay_server.py"
+        self.server = self.bin / "llama-server"
+        self.server.write_text(f'#!/bin/bash\n[ "$1" = --version ] && {{ echo "version: 1.1.1-dev (build 12992, '
+                               f'commit a274a3948)"; exit 0; }}\nexec {PY} {fake} --conf {self.t / "conf.json"} "$@"\n')
+        for name, text in (("sudo", SUDO_STUB), ("nvidia-smi", NVSMI_STUB)):
+            (self.bin / name).write_text(text.replace("@STATE@", str(self.state)))
+        for f in self.bin.iterdir():
+            f.chmod(0o755)
+        self.lock = self.t / "lock"
+
+    def run(self, args: list[str], env: dict | None = None, lock_pid: int | None = None, timeout: float = 120,
+            **popen) -> subprocess.CompletedProcess:
+        pid = os.getpid() if lock_pid is None else lock_pid
+        self.lock.write_text(f"pid={pid} test\n")
+        e = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.t), "REPLAY_LOCK_PID": str(os.getpid()),
+             "LLAMA_SERVER_BIN": str(self.server), "MODEL_TARGET": "/x/m.gguf", **PHASE_E_ENV,
+             "BENCH_PIN_CPUS": "", "BENCH_PORT": str(self.port), "PYTHONDONTWRITEBYTECODE": "1",
+             **(env or {})}
+        e = {k: v for k, v in e.items() if v is not None}
+        argv = [PY, str(ROOT / "bench" / "prefill_replay.py"), "--out", str(self.out), "--lock", str(self.lock),
+                "--xid-wait-s", "1", *args]
+        try:
+            return subprocess.run(argv, env=e, capture_output=True, text=True, timeout=timeout, **popen)
+        finally:
+            stop_fakes(self.state)
+
+    def rows(self):
+        return jsonl(self.out / "requests.jsonl")
+
+    def instances(self):
+        return jsonl(self.out / "instances.jsonl")
+
+    def bodies(self):
+        return jsonl(self.state / "bodies.jsonl")
+
+    def servers_started(self) -> int:
+        return len(list(self.state.glob("argv_*.json")))
+
+
+QUICK = ["--synth", "120,180,10"]           # seven synthetic prompts: a block of 14
+N_QUICK = len(R.MT_IDS) + 7
+
+
+class TheServerIsPhaseEs(unittest.TestCase):
+
+    def test_the_argv_is_the_runners_for_both_arms(self):
+        m = load_runner()
+        for arm in R.ARMS:
+            self.assertEqual(R.server_argv(m, arm, None), m.arm_server_cmd(arm))
+            self.assertEqual(R.server_argv(m, arm, 128), m.arm_server_cmd(arm) + ["-ub", "128"])
+
+    def test_the_prompts_are_the_harnesss(self):
+        m = load_runner()
+        hp = R.harness_prompts(m)
+        have = {t: (s, u) for t, s, u in m.PROMPTS}
+        for t in R.MT_IDS + (R.DECODE_PROMPT,):
+            self.assertEqual(hp[t], have[t])
+
+    def test_another_prompt_set_is_refused(self):
+        with self.assertRaises(R.Stop):
+            R.harness_prompts(load_runner(BENCH_PROMPTS="v1"))
+
+    def test_the_body_is_the_runners_with_one_token(self):
+        m = load_runner()
+        seen = {}
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps({"choices": [{"message": {}}], "timings": {}}).encode()
+
+        def urlopen(req, timeout):
+            seen["body"] = json.loads(req.data)
+            return Resp()
+
+        s, u = R.harness_prompts(m)["mt105_reasoning"]
+        with mock.patch.object(m.urllib.request, "urlopen", urlopen):
+            m.chat(s, u, hardcap=False)
+        self.assertEqual(R.request_body(m, s, u, m.MAX_TOKENS), seen["body"])
+        one = R.request_body(m, s, u, 1)
+        self.assertEqual(one["max_tokens"], 1)
+        self.assertIs(one["cache_prompt"], False)
+        self.assertEqual({k: v for k, v in one.items() if k != "max_tokens"},
+                         {k: v for k, v in seen["body"].items() if k != "max_tokens"})
+
+
+class TheOrderAndTheFitting(unittest.TestCase):
+
+    def test_a_block_is_every_item_once_in_an_order_the_seed_fixes(self):
+        items = [{"prompt_id": f"p{i}", "copy": 0} for i in range(38)]
+        a, b = R.block_order(items, 7, 0), R.block_order(items, 7, 0)
+        self.assertEqual(a, b)
+        self.assertEqual(sorted(x["prompt_id"] for x in a), sorted(x["prompt_id"] for x in items))
+        self.assertNotEqual(a, R.block_order(items, 7, 1))
+        self.assertNotEqual(a, R.block_order(items, 8, 0))
+        self.assertNotEqual([x["prompt_id"] for x in a], [x["prompt_id"] for x in items])
+
+    def test_the_fit_hits_the_target_when_a_word_overshoots(self):
+        # "lantern" is two tokens: the fewest words can overshoot by one
+        def count(system, user):
+            return 10 + sum(2 if w == "lantern" else 1 for w in user.split())
+        for target in range(40, 140):
+            f = R.fit_synthetic(count, "s", target)
+            self.assertEqual(count("s", f["user"]), target, target)
+            self.assertTrue(f["exact"])
+
+    def test_a_target_that_cannot_be_hit_says_so(self):
+        def count(system, user):
+            return 2 * len(user.split())
+        f = R.fit_synthetic(count, "s", 41)
+        self.assertFalse(f["exact"])
+        self.assertEqual(f["n_prompt_calibrated"], 40)
+
+    def test_the_filler_is_fixed(self):
+        self.assertEqual(R.filler(5), R.filler(5))
+        self.assertTrue(R.filler(6).startswith(R.filler(5)))
+
+
+class TheLogIsReadPerTask(unittest.TestCase):
+
+    LOG = ("0.49.39 I slot   operator(): id  0 | task 7 | stop processing: n_tokens = 220, truncated = 0\n"
+           "0.56.78 I slot   operator(): id  0 | task 8 | new prompt, n_ctx_slot = 16384, n_keep = 0, "
+           "task.n_tokens = 243\n"
+           "0.56.78 I slot   operator(): id  0 | task 8 | cached n_tokens = 0, memory_seq_rm [0, end)\n"
+           "0.56.80 I slot   operator(): id  0 | task 8 | cached n_tokens = 24, memory_seq_rm [24, end)\n")
+
+    def test_a_request_that_died_in_its_main_chunk(self):
+        f = R.task_facts(self.LOG + "x/ggml-cuda.cu:117: CUDA error\n1.04 E CUDA error: unspecified launch failure\n")
+        self.assertEqual((f["task_id"], f["n_prompt_logged"], f["chunk_starts"]), (8, 243, [0, 24]))
+        self.assertEqual(f["chunks"], [24])
+        self.assertIsNone(f["main_chunk_logged"])
+        self.assertFalse(f["prefill_logged_complete"])
+        self.assertIn("1.04 E CUDA error: unspecified launch failure", f["error_lines"])
+
+    def test_a_request_that_completed(self):
+        f = R.task_facts(self.LOG + "0.56.9 I slot   operator(): id  0 | task 8 | cached n_tokens = 239, "
+                         "memory_seq_rm [239, end)\n0.56.9 I slot init_sampler: id  0 | task 8 | init sampler, "
+                         "took 0.01 ms, tokens: text = 243, total = 243\n")
+        self.assertEqual(f["chunks"], [24, 215, 4])
+        self.assertEqual(f["main_chunk_logged"], 215)
+        self.assertTrue(f["prefill_logged_complete"])
+
+    def test_a_real_phase_e_log(self):
+        # a server of Phase E's that answered task 2558 and died in task 3078's main chunk
+        t = (ROOT / "results" / "e1_20261207_065552" / "retry_spec-mtpe-n2-p30_rep7" / "server_logs" /
+             "spec-mtpe-n2-p30__rep0.log").read_text(errors="replace")
+        ok = R.task_facts(t[t.index("| task 2558 | new prompt") - 60:])
+        self.assertEqual((ok["n_prompt_logged"], ok["chunks"], ok["main_chunk_logged"]), (69, [24, 41, 4], 41))
+        bad = R.task_facts(t[t.index("| task 3078 | new prompt") - 60:])
+        self.assertEqual((bad["n_prompt_logged"], bad["chunk_starts"], bad["main_chunk_logged"]), (243, [0, 24], None))
+        self.assertIn("unspecified launch failure", " ".join(bad["error_lines"]))
+
+    def test_another_tasks_lines_are_not_this_ones(self):
+        f = R.task_facts(self.LOG + "0.57 I slot   operator(): id  0 | task 9 | cached n_tokens = 100, "
+                         "memory_seq_rm [100, end)\n0.57 I slot init_sampler: id  0 | task 9 | init sampler\n")
+        self.assertEqual(f["chunk_starts"], [0, 24])
+        self.assertFalse(f["prefill_logged_complete"])
+
+    def test_the_xid_lines_are_the_pids_own(self):
+        text = ("2026-12-07T06:59:50+08:00 h kernel: NVRM: Xid (PCI:0000:01:00): 109, pid=123, name=llama-server, "
+                "channel 0x00000004, errorString CTX SWITCH TIMEOUT, Info 0xc003\n"
+                "2026-12-07T06:59:51+08:00 h kernel: NVRM: Xid (PCI:0000:01:00): 109, pid=1234, name=llama-server, "
+                "channel 0x00000004, Info 0xc003\n"
+                "2026-12-07T06:59:52+08:00 h kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=12, name=x, Info 0x0\n")
+        self.assertEqual(len(R.xid_lines(text, 123)), 1)
+        self.assertIn("pid=123,", R.xid_lines(text, 123)[0])
+        self.assertEqual(R.XID.search(R.xid_lines(text, 12)[0]).group(1), "13")
+        self.assertEqual(R.xid_lines(text, 99), [])
+
+
+class TheReplayAgainstAFakeServer(unittest.TestCase):
+
+    def test_a_block_without_failures_writes_its_rows(self):
+        k = Kit({"token_counts": mt_token_counts()})
+        p = k.run(QUICK + ["--requests", str(N_QUICK)])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rows = k.rows()
+        self.assertEqual(len(rows), N_QUICK)
+        self.assertEqual(sorted(r["prompt_id"] for r in rows),
+                         sorted(list(R.MT_IDS) + [f"syn_m{m:03d}" for m in range(120, 181, 10)]))
+        for r in rows:
+            self.assertEqual(r["outcome"], "ok")
+            self.assertEqual((r["instance"], r["block"], r["kind"], r["scored"]), (1, 0, "prefill", True))
+            self.assertLessEqual(r["t_start_unix"], r["t_end_unix"])
+            n = r["n_prompt_server"]
+            self.assertEqual(r["n_prompt_logged"], n)
+            self.assertEqual(r["n_prompt_calibrated"], n)
+            self.assertEqual(r["chunks"], [24, n - 28, 4])
+            self.assertEqual(r["main_chunk_logged"], n - 28)
+            if r["prompt_set"] == "synthetic":
+                self.assertEqual(r["main_chunk_logged"], r["target_main"])
+            else:
+                self.assertEqual(n, R.MT_EXPECTED_TOKENS[r["prompt_id"]])
+        for b in k.bodies():
+            self.assertEqual((b["max_tokens"], b["cache_prompt"]), (1, False))
+        env = json.loads((k.out / "replay_env.json").read_text())
+        self.assertEqual(env["conditions"]["arm"], "baseline")
+        self.assertTrue((k.out / "REPLAY_COMPLETE.json").exists())
+        self.assertEqual(alive_fakes(k.state), [])
+
+    def test_a_crash_is_recorded_with_its_xid_and_the_server_replaced(self):
+        k = Kit({"token_counts": mt_token_counts(), "die_at": [150 + 28], "die_max": 2, "decoy_xid": True})
+        p = k.run(QUICK + ["--requests", str(2 * N_QUICK)])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rows = k.rows()
+        self.assertEqual(len(rows), 2 * N_QUICK)
+        crashes = [r for r in rows if r["outcome"] != "ok"]
+        self.assertEqual([r["outcome"] for r in crashes], ["crash", "crash"])
+        self.assertEqual({r["prompt_id"] for r in crashes}, {"syn_m150"})
+        pids = [i["pid"] for i in k.instances()]
+        self.assertEqual(len(set(pids)), 3)
+        for r in crashes:
+            self.assertEqual(r.get("exit_code"), 134)
+            self.assertEqual((r["n_prompt_logged"], r["chunk_starts"]), (178, [0, 24]))
+            self.assertIsNone(r["main_chunk_logged"])
+            self.assertTrue(any("unspecified launch failure" in x for x in r["error_lines"]))
+            # its own server's line, and neither the decoy's nor the other crash's
+            self.assertEqual(len(r["xid_lines"]), 1)
+            self.assertIn(f"pid={r['server_pid']},", r["xid_lines"][0])
+            self.assertEqual(r["xid_codes"], [109])
+        # each crash ended its server, and the next request went to a new one
+        for r in crashes:
+            nxt = next(x for x in rows if x["seq"] == r["seq"] + 1) if r["seq"] < len(rows) else None
+            if nxt:
+                self.assertEqual(nxt["instance"], r["instance"] + 1)
+                self.assertNotEqual(nxt["server_pid"], r["server_pid"])
+        ends = [i["end_reason"] for i in k.instances()]
+        self.assertTrue(ends[0].startswith("died at seq"), ends)
+        self.assertTrue(ends[1].startswith("died at seq"), ends)
+        self.assertTrue(all(r.get("died_by_itself") for r in crashes))
+        self.assertEqual(alive_fakes(k.state), [])
+        # and the report reads it
+        text = REP.report([k.out])
+        self.assertIn("2 of 2 crashes have an Xid line naming their server's pid.", text)
+        self.assertIn("| syn_m150 | 178 | 150 | crash |", text)
+
+    def test_a_log_without_the_lines_stops_the_wait(self):
+        k = Kit({"token_counts": mt_token_counts(), "quiet_log": True})
+        t0 = time.monotonic()
+        p = k.run(QUICK + ["--requests", "6"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        # three waits of 2 s, then none
+        self.assertLess(time.monotonic() - t0, 6 * 2.0)
+        self.assertEqual(json.loads((k.out / "REPLAY_COMPLETE.json").read_text())["answered_without_logged_chunks"], 6)
+
+    def test_a_crash_without_an_xid_line_is_still_a_crash(self):
+        k = Kit({"token_counts": mt_token_counts(), "die_at": [178], "die_max": 1, "xid": False, "decoy_xid": False})
+        p = k.run(QUICK + ["--requests", str(N_QUICK)])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        (c,) = [r for r in k.rows() if r["outcome"] != "ok"]
+        self.assertEqual((c["outcome"], c["xid_lines"], c["xid_codes"]), ("crash", [], []))
+
+    def test_a_hang_is_stopped_and_the_run_goes_on(self):
+        k = Kit({"token_counts": mt_token_counts(), "hang_at": [178], "hang_max": 1})
+        p = k.run(QUICK + ["--requests", str(N_QUICK), "--request-timeout-s", "1.5"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rows = k.rows()
+        (h,) = [r for r in rows if r["outcome"] != "ok"]
+        self.assertEqual(h["outcome"], "hang")
+        self.assertEqual(len(rows), N_QUICK)
+        self.assertTrue(k.instances()[0]["end_reason"].startswith("timeout at seq"))
+        self.assertEqual(len(k.instances()), 2)
+        self.assertEqual(alive_fakes(k.state), [])
+
+    def test_a_server_slow_to_exit_after_its_cuda_error_is_a_crash(self):
+        k = Kit({"token_counts": mt_token_counts(), "die_at": [178], "die_max": 1, "die_linger_s": 4})
+        p = k.run(QUICK + ["--requests", str(N_QUICK), "--death-wait-s", "0.5"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        (c,) = [r for r in k.rows() if r["outcome"] != "ok"]
+        self.assertEqual((c["outcome"], c.get("died_by_itself")), ("crash", False))
+        self.assertEqual(alive_fakes(k.state), [])
+
+    def test_a_broken_connection_without_an_error_is_not_a_crash(self):
+        k = Kit({"token_counts": mt_token_counts(), "drop_at": [178], "drop_max": 1})
+        p = k.run(QUICK + ["--requests", str(N_QUICK), "--death-wait-s", "0.5"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        (c,) = [r for r in k.rows() if r["outcome"] != "ok"]
+        self.assertEqual(c["outcome"], "conn_error")
+        self.assertEqual(len(k.instances()), 2)
+
+    def test_a_server_that_died_between_requests_charges_no_request(self):
+        temps = "\n".join(["60, 2025"] * 40) + "\n"
+        k = Kit({"token_counts": mt_token_counts(), "die_idle_after": 0.0})
+        (k.state / "temps").write_text(temps)
+        p = k.run(QUICK + ["--requests", "3", "--thermal", "cold", "--idle-s", "0.4"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rows = k.rows()
+        self.assertEqual([r["outcome"] for r in rows], ["ok"] * 3)
+        self.assertEqual([r["temp_before_c"] for r in rows], [60] * 3)
+        ends = [i["end_reason"] for i in k.instances()]
+        self.assertGreaterEqual(sum("between requests" in e for e in ends), 2, ends)
+
+    def test_a_failing_crash_gate_stops_the_run(self):
+        k = Kit({"token_counts": mt_token_counts(), "die_at": [178]})
+        p = k.run(QUICK + ["--requests", str(3 * N_QUICK), "--crash-gate", "false"])
+        self.assertEqual(p.returncode, 3, p.stderr)
+        rows = k.rows()
+        self.assertEqual(rows[-1]["outcome"], "crash")
+        self.assertTrue((k.out / "CRASH_GATE_FAILED").exists())
+        self.assertTrue((k.out / "REPLAY_STOPPED.json").exists())
+        self.assertEqual(len(k.instances()), 1)
+
+    def test_a_passing_crash_gate_lets_it_go_on(self):
+        k = Kit({"token_counts": mt_token_counts(), "die_at": [178], "die_max": 1})
+        p = k.run(QUICK + ["--requests", str(N_QUICK), "--crash-gate", "true"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(len(k.rows()), N_QUICK)
+
+    def test_the_conditions_reach_the_server_and_the_rows(self):
+        k = Kit({"token_counts": mt_token_counts()})
+        p = k.run(QUICK + ["--requests", "2", "--launch-blocking", "--disable-graphs", "--ub", "128",
+                           "--arm", "spec-mtpe-n1"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        (argv_f,) = k.state.glob("argv_*.json")
+        argv = json.loads(argv_f.read_text())
+        self.assertEqual(argv[-4:], ["--spec-type", "draft-mtp", "-ub", "128"])
+        self.assertEqual(argv.count("-ub"), 1)
+        self.assertIn("draft-mtp", argv)
+        env = json.loads(next(k.state.glob("env_*.json")).read_text())
+        self.assertEqual((env.get("CUDA_LAUNCH_BLOCKING"), env.get("GGML_CUDA_DISABLE_GRAPHS")), ("1", "1"))
+        inst = k.instances()[0]
+        self.assertEqual(inst["env_seen"]["CUDA_LAUNCH_BLOCKING"], "1")
+        c = k.rows()[0]["conditions"]
+        self.assertEqual((c["arm"], c["ub"], c["launch_blocking"], c["disable_graphs"]),
+                         ("spec-mtpe-n1", 128, True, True))
+
+    def test_without_conditions_the_server_gets_none_of_them(self):
+        k = Kit({"token_counts": mt_token_counts()})
+        p = k.run(QUICK + ["--requests", "1"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        argv = json.loads(next(k.state.glob("argv_*.json")).read_text())
+        self.assertNotIn("-ub", argv)
+        env = json.loads(next(k.state.glob("env_*.json")).read_text())
+        self.assertNotIn("CUDA_LAUNCH_BLOCKING", env)
+        self.assertNotIn("GGML_CUDA_DISABLE_GRAPHS", env)
+
+    def test_a_decode_precedes_each_prefill(self):
+        k = Kit({"token_counts": mt_token_counts()})
+        p = k.run(QUICK + ["--requests", "4", "--precede-decode"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rows = k.rows()
+        self.assertEqual([r["kind"] for r in rows], ["decode", "prefill"] * 4)
+        for d, f in zip(rows[::2], rows[1::2]):
+            self.assertEqual((d["max_tokens"], d["prompt_id"], d["scored"]), (512, R.DECODE_PROMPT, False))
+            self.assertEqual(f["preceded_by_seq"], d["seq"])
+            self.assertEqual(f["max_tokens"], 1)
+        self.assertEqual([b["max_tokens"] for b in k.bodies()], [512, 1] * 4)
+
+    def test_a_warm_start_decodes_until_the_card_is_warm(self):
+        k = Kit({"token_counts": mt_token_counts()})
+        (k.state / "temps").write_text("70, 2025\n75, 2025\n82, 2010\n")
+        p = k.run(QUICK + ["--requests", "2", "--thermal", "warm", "--warm-temp", "80"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([r["kind"] for r in k.rows()], ["warmup", "warmup", "prefill", "prefill"])
+        self.assertEqual([r.get("temp_before_c") for r in k.rows()[:2]], [70, 75])
+
+    def test_the_mt_bench_prompts_must_tokenize_as_in_phase_e(self):
+        k = Kit()
+        p = k.run(QUICK + ["--requests", "5"])
+        self.assertEqual(p.returncode, 2)
+        self.assertEqual(k.rows(), [])
+        self.assertIn("Phase E's counts", json.loads((k.out / "REPLAY_STOPPED.json").read_text())["reason"])
+        p = Kit().run(QUICK + ["--requests", "1", "--expected-counts", "none"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_term_stops_the_server(self):
+        k = Kit({"token_counts": mt_token_counts(), "delay_s": 0.2})
+        k.lock.write_text(f"pid={os.getpid()} test\n")
+        e = {"PATH": f"{k.bin}:/usr/bin:/bin", "HOME": str(k.t), "REPLAY_LOCK_PID": str(os.getpid()),
+             "LLAMA_SERVER_BIN": str(k.server), "MODEL_TARGET": "/x/m.gguf", **PHASE_E_ENV,
+             "BENCH_PIN_CPUS": "", "BENCH_PORT": str(k.port)}
+        proc = subprocess.Popen([PY, str(ROOT / "bench" / "prefill_replay.py"), "--out", str(k.out),
+                                 "--lock", str(k.lock), *QUICK, "--budget-s", "100"], env=e,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            for _ in range(300):
+                if k.rows():
+                    break
+                time.sleep(0.1)
+            self.assertTrue(k.rows())
+            proc.send_signal(signal.SIGTERM)
+            proc.communicate(timeout=60)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+            pids = alive_fakes(k.state)
+            stop_fakes(k.state)
+        self.assertEqual(pids, [])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("signal", json.loads((k.out / "REPLAY_STOPPED.json").read_text())["reason"])
+        self.assertIn("signal", k.instances()[-1]["end_reason"])
+
+
+class NothingRunsWithoutTheDriversLock(unittest.TestCase):
+
+    def test_no_owner(self):
+        k = Kit({"token_counts": mt_token_counts()})
+        p = k.run(QUICK + ["--requests", "1"], env={"REPLAY_LOCK_PID": None})
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("REPLAY_LOCK_PID", p.stderr)
+        self.assertEqual(k.servers_started(), 0)
+
+    def test_a_lock_held_by_another(self):
+        k = Kit({"token_counts": mt_token_counts()})
+        p = k.run(QUICK + ["--requests", "1"], lock_pid=1)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("held by another", p.stderr)
+        self.assertEqual(k.servers_started(), 0)
+        self.assertFalse((k.out / "requests.jsonl").exists())
+
+    def test_the_operators_cuda_variables(self):
+        k = Kit({"token_counts": mt_token_counts()})
+        p = k.run(QUICK + ["--requests", "1"], env={"CUDA_LAUNCH_BLOCKING": "1"})
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("CUDA_LAUNCH_BLOCKING", p.stderr)
+        self.assertEqual(k.servers_started(), 0)
+
+    def test_bad_options(self):
+        for args in (["--ub", "8", "--requests", "1"], ["--requests", "1", "--idle-s", "5"], [],
+                     ["--requests", "1", "--locked-clocks", "2000,1500"], ["--requests", "1", "--synth", "x"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                R.parse_args(["--out", "/x", "--lock", "/x", *args])
+
+
+# ------------------------------------------------------------------ driver ----
+
+def run_bounded(argv, env, limit, on_start=None):
+    """The driver in a session of its own, killed with that session when it ends or times out."""
+    p = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         start_new_session=True)
+    try:
+        if on_start:
+            on_start(p)
+        out, err = p.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:
+        out = err = None
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(p.pid, signal.SIGKILL)
+    if out is None:
+        p.communicate()
+        return None
+    return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
+DRIVER_STUBS = {
+    "python3": '''#!/bin/bash
+case "$1" in
+  -m) exit 0 ;;
+  bench/quiet_host.py) exec @PY@ "$@" --only-env "QWEN4_KIT=@STATE@" ;;
+esac
+exec @PY@ "$@"
+''',
+    "taskset": '#!/bin/bash\n[ "$1" = -c ] && shift 2\nexec "$@"\n',
+    "chrt": '#!/bin/bash\nshift 2\nexec "$@"\n',
+    "ss": '#!/bin/bash\nexit 0\n',
+    "pgrep": ('#!/bin/bash\n[ "$*" = "-x llama-server" ] && { [ -e "@STATE@/server_running" ] && echo 1; '
+              '[ -e "@STATE@/server_running" ]; exit; }\nexec /usr/bin/pgrep "$@"\n'),
+}
+
+
+class TheDriverUnderStubs(unittest.TestCase):
+    """bench/run_replay.sh against the fake server and stub binaries."""
+
+    limit = 180
+
+    def kit(self, conf=None, load="0.10"):
+        t = scratch()
+        repo = t / "repo"
+        for f in ("bench/run_replay.sh", "bench/prefill_replay.py", "bench/retest_runner.py", "bench/gpu_state.sh",
+                  "bench/gpu_telemetry.sh", "bench/quiet_host.py", "bench/vram_temp.py",
+                  "bench/prompts/mt_bench_question.jsonl", "tests/fake_replay_server.py", "PREREGISTRATION.md"):
+            (repo / f).parent.mkdir(parents=True, exist_ok=True)
+            (repo / f).write_text((ROOT / f).read_text())
+        port = free_port()
+        src = (repo / "bench" / "run_replay.sh").read_text()
+        for old, new in (("/proc/loadavg", str(t / "loadavg")), ("OBS_TIMEOUT=60\n", "OBS_TIMEOUT=5\n"),
+                         ("BENCH_PORT=18131", f"BENCH_PORT={port}")):
+            self.assertGreaterEqual(src.count(old), 1, old)
+            src = src.replace(old, new)
+        (repo / "bench" / "run_replay.sh").write_text(src)
+        (t / "loadavg").write_text(f"{load} 0.10 0.10 1/1 1\n")
+        models = repo / "models" / "UD-IQ4_XS"
+        models.mkdir(parents=True)
+        reg = re.findall(r"^\s*- `(-0000\d-of-00002\.gguf)` ([0-9,]+) bytes, `([0-9a-f]{64})`",
+                         (ROOT / "PREREGISTRATION.md").read_text(), re.M)
+        self.assertEqual(len(reg), 2)
+        for part, size, sha in reg:
+            name = f"Qwen4-35B-A3B-UD-IQ4_XS{part}"
+            with open(models / name, "wb") as fh:
+                fh.truncate(int(size.replace(",", "")))
+            (models / f"{name}.sha256ok").write_text(f"{sha}  UD-IQ4_XS/{name}\n")
+        k = Kit({"token_counts": mt_token_counts(), **(conf or {})}, repo=repo)
+        srv = repo / "llama.cpp" / "build" / "bin"
+        srv.mkdir(parents=True)
+        shutil.copy(k.server, srv / "llama-server")
+        for name, text in DRIVER_STUBS.items():
+            (k.bin / name).write_text(text.replace("@STATE@", str(k.state)).replace("@PY@", PY))
+            (k.bin / name).chmod(0o755)
+        (k.t / ".claude").mkdir()
+        (k.t / ".claude" / "settings.json").write_text('{"idleCompaction": false}')
+        k.repo = repo
+        return k
+
+    def drive(self, k, args, on_start=None, **env):
+        e = {"HOME": str(k.t), "PATH": f"{k.bin}:/usr/bin:/bin", **env}
+        try:
+            p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), *args], e, self.limit, on_start)
+        finally:
+            leftover = alive_fakes(k.state)
+            stop_fakes(k.state)
+        if p is None:
+            self.fail(f"the driver did not finish within {self.limit} s")
+        self.assertEqual(leftover, [], "a fake server outlived the driver")
+        runs = sorted((k.repo / "results" / "diag").glob("xid_replay_*"))
+        return p, (runs[0] if runs else None)
+
+    def smi(self, k) -> list[str]:
+        f = k.state / "smi.log"
+        return [x for x in f.read_text().splitlines() if "-lgc" in x or "-rgc" in x] if f.exists() else []
+
+    def nothing_ran(self, k, out):
+        self.assertIsNone(out)
+        self.assertEqual(k.servers_started(), 0)
+        self.assertFalse((k.t / ".gpu-in-use.lock").exists())
+        self.assertFalse((k.repo / ".gpu-in-use.lock").exists())
+
+    def test_a_run_with_a_crash_completes(self):
+        k = self.kit({"die_at": [178], "die_max": 1})
+        p, out = self.drive(k, ["--label", "t", *QUICK, "--requests", str(N_QUICK)])
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertTrue(out.name.endswith("_t"))
+        for f in ("RUN_COMPLETE", "REPLAY_COMPLETE.json", "env.txt", "telemetry.csv", "kernel.log", "ps_start.txt",
+                  "ps_end.txt", "gpu_state.txt", "gpu_state_after.txt", "HOST_ACTIVITY.txt", "requests.jsonl"):
+            self.assertTrue((out / f).exists(), f)
+        rows = jsonl(out / "requests.jsonl")
+        self.assertEqual(len(rows), N_QUICK)
+        (c,) = [r for r in rows if r["outcome"] == "crash"]
+        self.assertEqual(len(c["xid_lines"]), 1)
+        self.assertFalse((k.t / ".gpu-in-use.lock").exists())
+        self.assertEqual(self.smi(k), [])
+        env = json.loads((out / "replay_env.json").read_text())
+        self.assertIsNone(env["conditions"]["locked_clocks"])
+        self.assertEqual(env["args"]["crash_gate"], "bash bench/gpu_state.sh --expect")
+
+    def test_a_lock_held_refuses_the_run(self):
+        k = self.kit()
+        (k.t / ".gpu-in-use.lock").write_text("pid=1 another run\n")
+        p, out = self.drive(k, [*QUICK, "--requests", "1"])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("another run", p.stderr)
+        self.assertIsNone(out)
+        self.assertEqual(k.servers_started(), 0)
+        self.assertEqual((k.t / ".gpu-in-use.lock").read_text(), "pid=1 another run\n")
+
+    def test_a_host_that_is_not_quiet_refuses_the_run(self):
+        k = self.kit()
+        env = {**os.environ, "QWEN4_KIT": str(k.state)}
+        stray = subprocess.Popen(["sleep", "300"], env=env, start_new_session=True)
+        try:
+            p, out = self.drive(k, [*QUICK, "--requests", "1"])
+        finally:
+            stray.kill()
+            stray.wait()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("not quiet", p.stderr)
+        self.nothing_ran(k, out)
+
+    def test_a_load_of_one_refuses_the_run(self):
+        k = self.kit(load="1.00")
+        p, out = self.drive(k, [*QUICK, "--requests", "1"])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("load average is 1.00", p.stderr)
+        self.nothing_ran(k, out)
+
+    def test_options_the_driver_sets_or_that_are_invalid_are_refused_first(self):
+        for args, text in ((["--out", "/x", "--requests", "1"], "the driver's to set"),
+                           (["--lock", "/x", "--requests", "1"], "the driver's to set"),
+                           (["--lgc", "2000", "--requests", "1"], "is not MIN,MAX"),
+                           (["--lgc", "2000,1500", "--requests", "1"], "is not MIN,MAX"),
+                           (["--ub", "4", "--requests", "1"], "options are not valid"),
+                           (["--label", "a b", "--requests", "1"], "is not 1 to 40")):
+            k = self.kit()
+            p, out = self.drive(k, args)
+            self.assertNotEqual(p.returncode, 0, args)
+            self.assertIn(text, p.stderr, args)
+            self.nothing_ran(k, out)
+            self.assertEqual(self.smi(k), [])
+
+    def test_lgc_is_set_and_restored(self):
+        k = self.kit()
+        p, out = self.drive(k, ["--lgc", "1500,1995", *QUICK, "--requests", "3"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.smi(k), ["-i 0 -rgc", "-i 0 -lgc 1500,1995", "-i 0 -rgc"])
+        lgc = (out / "lgc.txt").read_text()
+        self.assertIn("restore checked before the lock", lgc)
+        self.assertIn("locked: sudo -n nvidia-smi -i 0 -lgc 1500,1995", lgc)
+        self.assertIn("restored:", lgc)
+        env = json.loads((out / "replay_env.json").read_text())
+        self.assertEqual(env["conditions"]["locked_clocks"], "1500,1995")
+
+    def test_lgc_is_refused_when_the_restore_cannot_be_shown_to_work(self):
+        k = self.kit()
+        (k.state / "rgc_fail").write_text("")
+        p, out = self.drive(k, ["--lgc", "1500,1995", *QUICK, "--requests", "1"])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("cannot confirm that a locked clock could be restored", p.stderr)
+        self.assertEqual(self.smi(k), ["-i 0 -rgc"])
+        self.nothing_ran(k, out)
+
+    def test_lgc_is_restored_when_the_run_is_stopped(self):
+        k = self.kit({"delay_s": 0.2})
+
+        def stop_when_running(proc):
+            for _ in range(600):
+                if any((k.repo / "results" / "diag").glob("xid_replay_*/requests.jsonl")) and \
+                        any(f.stat().st_size for f in (k.repo / "results" / "diag").glob("xid_replay_*/requests.jsonl")):
+                    break
+                time.sleep(0.1)
+            proc.send_signal(signal.SIGTERM)
+
+        p, out = self.drive(k, ["--lgc", "1500,1995", *QUICK, "--budget-s", "100"], on_start=stop_when_running)
+        self.assertEqual(p.returncode, 143, p.stderr)
+        self.assertEqual(self.smi(k), ["-i 0 -rgc", "-i 0 -lgc 1500,1995", "-i 0 -rgc"])
+        self.assertIn("restored:", (out / "lgc.txt").read_text())
+        self.assertIn("stopped by signal SIGTERM", (out / "STOPPED.txt").read_text())
+        self.assertFalse((out / "RUN_COMPLETE").exists())
+        self.assertTrue(jsonl(out / "requests.jsonl"))
+
+    def test_lgc_is_restored_when_the_replay_fails(self):
+        k = self.kit({"token_counts": {}})    # the MT-Bench check refuses
+        p, out = self.drive(k, ["--lgc", "1500,1995", *QUICK, "--requests", "1"])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("the replay stopped", p.stderr)
+        self.assertEqual(self.smi(k), ["-i 0 -rgc", "-i 0 -lgc 1500,1995", "-i 0 -rgc"])
+
+    def test_a_restore_that_fails_says_so(self):
+        k = self.kit()
+        (k.state / "rgc_fail_second").write_text("")
+        p, out = self.drive(k, ["--lgc", "1500,1995", *QUICK, "--requests", "1"])
+        self.assertIn("NOT restored", p.stderr)
+        self.assertIn("RESTORE FAILED", (out / "lgc.txt").read_text())
+
+
+class TheReport(unittest.TestCase):
+
+    def test_exact_intervals(self):
+        cp = REP.clopper_pearson
+        self.assertAlmostEqual(cp(0, 328)[1], 1 - 0.025 ** (1 / 328), places=9)
+        self.assertEqual(cp(0, 328)[0], 0.0)
+        lo, hi = cp(5, 20)                      # R: binom.test(5, 20)
+        self.assertAlmostEqual(lo, 0.0865715, places=6)
+        self.assertAlmostEqual(hi, 0.4910459, places=6)
+        self.assertAlmostEqual(cp(10, 10)[0], 0.025 ** 0.1, places=9)
+        lo, hi = cp(2, 10)                      # R: binom.test(2, 10)
+        self.assertAlmostEqual(lo, 0.02521073, places=6)
+        self.assertAlmostEqual(hi, 0.5560955, places=6)
+
+    def write_run(self, d: Path, cond: dict, rows: list[dict], tel: list[str] | None = None):
+        d.mkdir(parents=True)
+        (d / "replay_env.json").write_text(json.dumps({"conditions": cond}))
+        (d / "REPLAY_COMPLETE.json").write_text(json.dumps({"reason": "x"}))
+        (d / "RUN_COMPLETE").write_text("x")
+        (d / "requests.jsonl").write_text("".join(json.dumps({"conditions": cond, **r}) + "\n" for r in rows))
+        if tel:
+            (d / "telemetry.csv").write_text("\n".join(tel) + "\n")
+
+    def row(self, seq, pid, outcome, main=None, n=None, t=1000.0, **kw):
+        return {"seq": seq, "kind": "prefill", "scored": True, "prompt_id": pid, "prompt_set": "synthetic",
+                "outcome": outcome, "main_chunk_logged": main, "n_prompt_logged": n, "t_start_unix": t,
+                "t_end_unix": t + 0.1, **kw}
+
+    def test_counts_pool_by_condition_and_the_main_chunk_falls_back(self):
+        base = {"arm": "baseline", "ub": None}
+        ub = {"arm": "baseline", "ub": 128}
+        t = scratch()
+        rows_a = [self.row(i, "syn_m170", "ok", 170, 198) for i in range(4)] + \
+                 [self.row(4, "syn_m170", "crash", None, 198)] + \
+                 [self.row(5, "syn_m300", "crash", None, 328)]          # never completed: 328 - 28
+        rows_b = [self.row(i, "syn_m170", "ok", 170, 198) for i in range(4)] + \
+                 [self.row(4, "syn_m170", "hang", None, 198)]
+        rows_c = [self.row(i, "syn_m170", "ok", 170, 198) for i in range(5)]
+        self.write_run(t / "a", base, rows_a)
+        self.write_run(t / "b", base, rows_b)
+        self.write_run(t / "c", ub, rows_c)
+        text = REP.report([t / "a", t / "b", t / "c"])
+        lo, hi = REP.clopper_pearson(2, 10)
+        # the columns: ub=128, then ub=default
+        self.assertIn(f"| 170 | 0/5 = 0.000 [0.000, 0.522] | 2/10 = 0.200 [{lo:.3f}, {hi:.3f}] |", text)
+        self.assertIn("| 300 | - | 1/1 = 1.000 [0.025, 1.000] |", text)
+        self.assertIn("logged 13, same prompt, logged elsewhere 2, prompt tokens - 28 1", text)
+
+    def test_telemetry_around_a_failure(self):
+        t = scratch()
+        t0 = time.mktime(time.strptime("2026/12/07 10:00:00", "%Y/%m/%d %H:%M:%S"))
+        head = ("timestamp, index, memory.used [MiB], utilization.gpu [%], clocks.current.graphics [MHz], "
+                "clocks.current.sm [MHz], power.draw [W], temperature.gpu, pstate, clocks_event_reasons.active")
+        tel = [head]
+        for s in range(-5, 12):
+            hung = 1 <= s <= 8
+            tel.append(f"2026/12/07 10:00:{s + 10:02d}.000, 0, 20000 MiB, {100 if hung else 40} %, 2025 MHz, "
+                       f"2025 MHz, {165 if hung else 350}.00 W, 70, P2, 0x0")
+        rows = [self.row(1, "syn_m200", "crash", None, 228, t=t0 + 10.2, t_death_unix=t0 + 19.5),
+                self.row(2, "syn_m200", "ok", 200, 228, t=t0 + 7.5)]
+        self.write_run(t / "a", {"arm": "baseline"}, rows, tel)
+        text = REP.report([t / "a"])
+        self.assertIn("| 2 | 1 | 165 | 2025 | 1.00 |", text)
+        self.assertIn("a seq 1: 8/8", text)
+        self.assertIn("| 2025 | 1/2 = 0.500", text)
+        self.assertIn("| yes | 2025 |", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
