@@ -3,6 +3,10 @@
 The changes PREREGISTRATION.md's Phase G needs, written with the registration
 and before any of them. Nothing here has been written yet. Line numbers were
 read at 126df83 and may have moved; read the code again before editing.
+Revised 2026-12-08 with the registration (its "Revision of 2026-12-08"):
+Phase G runs at stock clocks, both clock offsets at 0 for the whole run, and
+at the default `-ub`; the `-ub 128` items are dropped and the driver gains
+the offset zeroing (bench/run_d.sh, item 7).
 
 Two rules hold throughout: every existing run (A to F) must start with a
 byte-identical argv and request list after the change (a test pins it), and
@@ -32,9 +36,10 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    literal `q8_0` pair in `COMMON_ARGS_PINNED` with the variable; do not use
    the `--kv-fp16` sentinel, which drops the flags so the argv no longer
    states f16.
-3. **`-ub` (`BENCH_UB`, default unset).** Unset passes nothing, as every run
-   so far; `128` appends `-ub 128` to every arm's argv.
-   `bench/prefill_replay.py` already builds `-ub` this way; reuse its form.
+3. **`-ub`: nothing.** Phase G runs at the default `-ub`, as every run so
+   far, so no `BENCH_UB` variable is added (the first plan's `-ub 128` is
+   dropped). The argv check (bench/run_d.sh, item 4) refuses a `-ub` or `-b`
+   in any g1 arm's argv.
 4. **Per-request limits and the hang (`BENCH_REQUEST_LIMITS`).** `chat()`
    takes the request's limit instead of the fixed 900 s (default 900 when
    unset; under `BENCH_LOAD_PILOT=on` always 900, while `within_limit` records
@@ -92,6 +97,9 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    `Drafts may degrade` line falls inside it, `timings.prompt_n`,
    `usage.prompt_tokens` and the expected count; per server `n_ubatch` and
    `n_ctx_seq` of both contexts. These are counts, kept in the pilot too.
+   The expected batch starts are 0, 24, every 2,048 after 24 below n - 516,
+   n - 516 and n - 4, and the expected `n_ubatch` is 512: both computed from
+   the manifest's `server_model`, never typed.
 9. **Williams for odd n.** `williams_square` refuses odd n. For odd n return
    the n rows and their reversals (2n rows), then shuffle; `build_schedule`
    requires `BENCH_REPEATS = 2n`; `is_carryover_balanced` accepts each
@@ -108,15 +116,21 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
     included, each pinned by a test on a fixture. Record the peak sampler's
     interval.
 12. **`arm_problems`**: for `BENCH_PROMPTS=longctx` require `BENCH_KV=f16`,
-    `BENCH_UB=128`, `BENCH_CTX` in {131072, 122880, 114688},
-    `BENCH_RESUME=on` and one slot.
+    `BENCH_CTX` in {131072, 122880, 114688}, `BENCH_RESUME=on`, one slot,
+    and no `-ub` or `-b` in `BENCH_SERVER_EXTRA`.
+13. **The crash gate in the zeroed state.** `BENCH_CRASH_GATE` is set by the
+    driver after it zeroes the offsets, to
+    `bash bench/gpu_state.sh --expect-zeroed GMAX,MMAX` (item 7 below). For
+    `BENCH_PROMPTS=longctx` the runner refuses a gate that is not the zeroed
+    form, as `bench/prefill_replay.py` refuses a gate that does not match its
+    mode, and records the gate and `offsets_zeroed` in each row's record.
 
 ## bench/run_d.sh
 
 1. **`D_RUN=g1`**: `SEED=20261215`,
    `ARMS=baseline,spec-mtpe-n1,spec-mtpe-n2`, `REPEATS=6`, and
-   `BENCH_PROMPTS=longctx BENCH_CTX=$G_CTX BENCH_KV=f16 BENCH_UB=128
-   BENCH_RESUME=on BENCH_REQUEST_LIMITS=... BENCH_PROMPT_MANIFEST_SHA=...`.
+   `BENCH_PROMPTS=longctx BENCH_CTX=$G_CTX BENCH_KV=f16 BENCH_RESUME=on
+   BENCH_REQUEST_LIMITS=... BENCH_PROMPT_MANIFEST_SHA=...`, and no `-ub`.
    `G_CTX` defaults to 131072 and may be 122880 or 114688 only once the
    fallback's addendum is in PREREGISTRATION.md (grep its line, as the model
    hashes are grepped). The manifest's sha256 and the limits are read from
@@ -133,8 +147,8 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    `results/pilot/gload_*` or `G_PILOT`, `bench/g_control.py --require <dir>
    --commit <sha> --ctx $G_CTX`, tracked files unmodified.
 4. **Preflight**: add `tests.test_phase_g` to the unit-test line;
-   `bench/d_argv_check.py` must require `-c $G_CTX -ctk f16 -ctv f16 -ub 128`
-   for g1's arms and keep every other run's argv as it is; run
+   `bench/d_argv_check.py` must require `-c $G_CTX -ctk f16 -ctv f16` and no
+   `-ub` or `-b` for g1's arms and keep every other run's argv as it is; run
    `python3 bench/g_prompts.py check --offline` before the run's directory is
    made, and refuse if it fails.
 5. **Hang stops the run**: a runner exit of 4 or a `HANG.json` calls `die
@@ -145,6 +159,50 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    `analysis/g_report.py --retries N`, with `BENCH_ARMS=$arm BENCH_REPEATS=1
    BENCH_ORDER=cyclic BENCH_ONLY_TAGS=$tags BENCH_BLOCK=$rep`; two rounds for
    every arm; `retries_ran` checks those directories.
+7. **Stock clocks for g1 and load-g1.** For `D_RUN=g1` and `D_PILOT=load-g1`
+   the driver sets both clock offsets to 0 for the whole invocation and puts
+   them back afterwards; every other run keeps `bench/gpu_state.sh --expect`
+   and never calls `nvidia-settings -a`. Reuse the reviewed code of
+   `bench/run_replay.sh --zero-offsets` (on main since PR #29;
+   `docs/xid_replay.md`, "Zeroed clock offsets"): `offsets_now`,
+   `set_offsets`, `restore_offsets`, `offsets_record`, `MANUAL_RESTORE`,
+   `STATE_EXPECT` and `STATE_DESC` in `expect_state`, and the cleanup's order.
+   Better moved into one file both drivers source than copied, with
+   `tests.test_prefill_replay` and its mutations passing unchanged. In order:
+   - in the preflight, before the run's directory is made: `nvidia-settings`
+     on :0, through the same `sudo -n` as the set and the restore, reads 100
+     and 800, and `bench/gpu_state.sh --expect` passes; otherwise refuse with
+     nothing changed (so a run after a SIGKILL, offsets left at 0, refuses);
+   - once armed, before the samplers or any server: `OFFSETS_SET=1` before
+     the call that sets 0 and 0, so an interrupt during it still restores;
+     both read back as 0 and 0; `clocks.max.graphics` and
+     `clocks.max.memory` recorded as GMAX,MMAX (numbers, not above 2220 and
+     10151); `bench/gpu_state.sh --expect-zeroed GMAX,MMAX` passes. Any
+     failure dies, and the trap restores;
+   - from then on every check of the card is the zeroed one: the end check,
+     the check after each `run_square`, and `BENCH_CRASH_GATE`, which for
+     these two runs is exported after the zeroing, not with the rest of the
+     runner's environment (`bench/run_d.sh:111` today); the message after a
+     failed gate names the zeroed check;
+   - the EXIT trap, on every way out but SIGKILL: stop the runner's session
+     where it is (SIGSTOP), then `restore_offsets` (100 and 800, read back,
+     up to three tries 2 s apart, then `bench/gpu_state.sh --expect`), then
+     stop the runner, its server and the samplers as now. A failed restore
+     prints the WARNING block, writes `OFFSETS_NOT_RESTORED` with the reason
+     and the command to run by hand, removes `RUN_COMPLETE` and exits 3;
+   - signals as in `run_replay.sh`: HUP handled (129) beside INT and TERM;
+     SIGPIPE handled by `on_signal SIGPIPE 141`, a handler, not an ignore,
+     so children keep the default; `die` and `on_signal` start with
+     `trap '' PIPE` and the cleanup ignores PIPE, so a dead `tee` neither
+     kills the cleanup nor skips the restore;
+   - `env.txt` gets an `offsets_zeroed:` line and the gate's command, and
+     `offsets.txt` records each step. Under `D_PILOT=load-g1` no line the
+     zeroing writes carries a clock time (the run's start time or none), since
+     those times would give the pilot's duration, which `pilot_flatten`'s
+     rule keeps out;
+   - g1's retry rounds run in the same invocation, so in the same state; a
+     rerun after a hang or a stopped pilot is a new invocation and zeroes
+     again.
 
 ## New files
 
@@ -157,10 +215,13 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
   allocation-failure line, no Xid 109 against the server), stops the pilot,
   and `--require` refuses a pilot that stopped; a pilot hang stops it;
   `prompt_n` and `usage.prompt_tokens` equal the manifest, the repeat
-  included; both contexts `n_ubatch = 128` and `n_ctx_seq` equal to `-c`,
+  included; both contexts `n_ubatch = 512` and `n_ctx_seq` equal to `-c`,
   target `K (f16)`; no `Drafts may degrade`; batch starts 0, 24, every 2,048
-  after 24 up to n - 132, n - 132, n - 4; each arm's peak at least 512 MiB
-  under 24,123). Writes `pp.json`, {arm: {level: [prompt seconds, ...]}}, for
+  after 24 below n - 516, n - 516, n - 4; each arm's peak at least 512 MiB
+  under 24,123; the pilot ran zeroed: `offsets.txt` shows the offsets read
+  back as 0 and 0 and restored at the end, every gate and check was the
+  zeroed one, and there is no `OFFSETS_NOT_RESTORED`). Writes `pp.json`,
+  {arm: {level: [prompt seconds, ...]}}, for
   `analysis/g_predictions.py --pp`. `--require` for the driver.
 - `analysis/g_report.py`: the per-level estimator (Phase A's document and
   block terms, Welch-Satterthwaite), d and e, the four families, the placebo
@@ -179,7 +240,8 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
   power in decode windows and in the 10 s before each request, prompt time by
   arm and level, the copy measure and think tokens (counted with
   `bench/g_prompts.py`'s tokenizer, no GPU), answers against
-  `bench/g_sources.json`, rate against requests since a restart.
+  `bench/g_sources.json`, rate against requests since a restart, and the
+  maximum clocks `offsets.txt` recorded when the offsets were zeroed.
 - `tests/test_phase_g.py`, with `tests/fake_llama_server.py` extended to
   crash at request k (with and without the n - 4 checkpoint line before
   it), hang at
@@ -187,8 +249,9 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
   and `Drafts may degrade` lines:
   - manifest: a changed byte in a prompt file refuses; a changed manifest
     refuses;
-  - argv: g1's arms carry `-c 131072 -ctk f16 -ctv f16 -ub 128`; A to F
-    unchanged byte for byte;
+  - argv: g1's arms carry `-c 131072 -ctk f16 -ctv f16` and no `-ub` or
+    `-b`, and an argv with `-ub 128` is refused; A to F unchanged byte for
+    byte;
   - resume: no crash (one instance); crash once at k (instance 2, attempt 2,
     rows complete); crash twice at k (`left_for_retry`, continues at k+1 on
     instance 3); five crashes in one arm-run (its rest left for retry, the
@@ -219,16 +282,37 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
     retry rows;
   - detectors both ways: a reused prefix (`prompt_n` short) and not; a batch
     start off the computed ones and not; a `Drafts may degrade` line inside a
-    request and only outside it; `n_ubatch = 512` and 128;
+    request and only outside it; `n_ubatch = 128` (fires) and 512 (does
+    not);
   - odd Williams: three arms, six rows, each ordered pair twice;
   - estimator: synthetic data with a planted interaction (found) and none
     (not found); the placebo e with a block drift that differs by level
     (fails), with a uniform block drift (passes, it cancels) and with none
     (passes);
   - pilot scrub: `prompt processing`, `n_gen` and `predicted_ms` removed,
-    `prompt_ms` kept.
+    `prompt_ms` kept; no clock time in the pilot's `offsets.txt`.
+  - stock clocks (bench/run_d.sh, item 7), driving `bench/run_d.sh` with
+    `D_RUN=g1` and `D_PILOT=load-g1` under the stub `sudo`,
+    `nvidia-settings` and `nvidia-smi` of `tests.test_prefill_replay`'s
+    `TheZeroedOffsets`, each of its cases carried over: a run is zeroed, its
+    crash gate is `--expect-zeroed` and the offsets are restored; a booted
+    `--expect` gate would have stopped it; a runner that fails mid-run, a
+    signal (INT, TERM, HUP) and an interrupt during the set all restore; the
+    runner is stopped before the restore and ended after it; a set that
+    fails, a read-back that is not 0 0, and a half-zeroed set restore and
+    start nothing; a restore that fails three times, a read-back that is not
+    100 800, a half-restored restore, a command that fails although the
+    offsets read back, and a card state wrong after the restore each exit 3
+    with `OFFSETS_NOT_RESTORED` and no `RUN_COMPLETE`; a stderr or stdout on
+    a pipe without a reader still restores; nothing is changed unless 100 800
+    is read first; and a d, e or f run never calls `nvidia-settings -a`.
 - `tests/mutate.py`: a mutation for each new guard (manifest hash, argv and
-  `-ub`, limit, resume caps, crash class, crash rule and its weighting, the
-  unreadable-log rule, the pilot's attempts, limit and margin rules, the
+  no `-ub`, limit, resume caps, crash class, crash rule and its weighting,
+  the unreadable-log rule, the pilot's attempts, limit and margin rules, the
   four detectors, odd Williams, placebo gate and thresholds, the sensitivity
-  windows, pilot scrub).
+  windows, pilot scrub). For the driver's zeroing: the Z1 to Z4 mutations
+  of `run_replay.sh --zero-offsets`, applied to `bench/run_d.sh` (or kept as
+  they are if the code moves into a shared file both drivers source), and
+  one for each step of item 7 that none of them covers: the mark before the
+  set, the read-back of 0 0, the zeroed crash gate, the restore before the
+  runner is stopped, the exit 3, and no clock time in the pilot's record.

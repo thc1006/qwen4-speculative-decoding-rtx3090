@@ -25,18 +25,20 @@ Tokens with thinking on (the template's default, no `chat_template_kwargs`).
 - every arm-run: 1,702,522 prompt tokens; the run, 3 arms x 6 blocks: 30.65 M
 - final passages: 591 to 658 tokens
 
-## Prompt batches at -ub 128
+## Prompt batches at -ub 512 (the default)
 
-n_batch 2048; a batch ends at the user message's start, every 2048 tokens, and 132 and 4 tokens before the prompt's end; each batch is cut into pieces of at most 128.
+n_batch 2048; a batch ends at the user message's start, every 2048 tokens, and 516 and 4 tokens before the prompt's end; each batch is cut into pieces of at most 512. The manifest's server model is the same (n_batch 2048, n_ubatch 512, checkpoint offsets 516 and 4).
 
 - user message starts at token 24 in every prompt: yes
-- largest piece over all 32 prompts: 128; pieces other than 128: 4 to 106 (24 sizes)
-- pieces in 150 to 340 (the sizes that hung at the default -ub): none
-- book-way-we-live-now at 1,024 (960 tokens): 10 pieces, 7 of 128; batch starts 0, 24, then every 2048 to 828, 828, 956
-- book-way-we-live-now at 16,384 (16,347 tokens): 130 pieces, 127 of 128; batch starts 0, 24, then every 2048 to 16,215, 16,215, 16,343
-- book-way-we-live-now at 65,536 (65,532 tokens): 514 pieces, 511 of 128; batch starts 0, 24, then every 2048 to 65,400, 65,400, 65,528
-- book-way-we-live-now at 130,048 (129,957 tokens): 1018 pieces, 1015 of 128; batch starts 0, 24, then every 2048 to 129,825, 129,825, 129,953
-- full pieces of 128 per prompt, mean by level: 1,024: 6.9, 16,384: 126.6, 65,536: 510.8, 130,048: 1,015.0
+- largest piece over all 32 prompts: 512; pieces other than 512: 4, 24, 64 and 358 to 483 (24 sizes), as the manifest's `partial_ubatches` give them
+- pieces in 150 to 340 (the main chunks that hung at the default -ub, with the offsets): none; in the prompt build's AVOID range 160 to 230: none
+- book-way-we-live-now at 1,024 (960 tokens): 4 pieces, 1 of 512; batch starts 0, 24, 444, 956
+- book-way-we-live-now at 16,384 (16,347 tokens): 34 pieces, 31 of 512; batch starts 0, 24, 2,072 to 14,360 every 2048, 15,831, 16,343
+- book-way-we-live-now at 65,536 (65,532 tokens): 130 pieces, 127 of 512; batch starts 0, 24, 2,072 to 63,512 every 2048, 65,016, 65,528
+- book-way-we-live-now at 130,048 (129,957 tokens): 256 pieces, 253 of 512; batch starts 0, 24, 2,072 to 129,048 every 2048, 129,441, 129,953
+- full pieces of 512 per prompt, mean by level: 1,024: 1.0, 16,384: 31.0, 65,536: 127.0, 130,048: 253.0
+
+The longest prompt in this repository's server logs (`results/**/server_logs/*.log`, `task.n_tokens`) has 448 tokens: no logged prompt is long enough to show the split at n - 516 (it needs more than 540) or a 2048-token batch. These batches are read from the source, and the load pilot checks them.
 
 ## Order of the 32 requests in every arm-run
 
@@ -113,18 +115,21 @@ Spread of a prompt's log ratio implied by Phase A's depth-1 98.75 % interval (1.
 - 8 documents: 98.75 % half-width about 6.3 % of a level's ratio (document term alone)
 - under M3, depth 1 at 130,048: ratio 1.059, lower bound near 0.996; at 65,536 1.134
 
-## Crashes: planning figures
+## Crashes: what is known, and at which clocks
 
-Xid 109 replay (`results/diag/xid_replay_*/requests.jsonl`, the CUDA_LAUNCH_BLOCKING run left out): default -ub 43 of 967 prefills failed; -ub 128 3 of 6129, over 9,515 full pieces of 128. At -ub 128 the logged batch starts were 0, 24, n - 132 and n - 4 as computed in 6129 of 6129 prefills (`cuts_match`).
-Phase B: 3 of 63 llama-bench attempts failed (Xids 109; 13, 31; 13, 43), 2 without an Xid 109, over about 3.13 M prompt tokens (each invocation's fill plus six pp512 runs).
+Xid 109 replays (`results/diag/xid_replay_*/requests.jsonl`, the CUDA_LAUNCH_BLOCKING run left out), scored prefills by session, -ub and clock offsets (as booted: +100 graphics, +800 memory transfer rate; the runs of 2026-12-07 predate the record and ran as booted); exact 95 % intervals (Clopper-Pearson). Every replay sent the `baseline` server short prompts.
 
-| scenario | rate | expected in the run | 95 % range | per first attempt at 130,048 |
-|---|---|---|---|---|
-| replay at -ub 128, per full piece | 3.15e-04 | 75.3 | 15.5 to 220.2 | 0.274 |
-| Phase B, every failure, per prompt token | 0.96 per M | 29.3 | 6.1 to 85.7 | 0.117 |
-| Phase B, without Xid 109, per prompt token | 0.64 per M | 19.6 | 2.4 to 70.7 | 0.080 |
+| session | -ub | offsets | prefills | failed | 95 % interval | longest prompt | largest piece | batch starts as computed |
+|---|---|---|---|---|---|---|---|---|
+| 20261207 | 128 | as booted | 6,129 | 3 | 0.0001 to 0.0014 | 448 | 128 | 6,129 |
+| 20261207 | default | as booted | 967 | 43 | 0.0324 to 0.0594 | 448 | 420 | 967 |
+| 20261208 | default | as booted | 821 | 44 | 0.0392 to 0.0713 | 392 | 364 | 821 |
+| 20261208 | default | 0, 0 | 9,147 | 0 | 0.0000 to 0.0004 | 392 | 364 | 9,147 |
 
-576 first attempts in the run, 192 per arm. Neither scenario is a measurement of this design. The replay's 3 failures at -ub 128 all came at one prompt, so a rate per piece is a planning figure only.
+At stock clocks (both offsets at 0): 0 of 9,147 prefills failed, exact 95 % upper bound 0.0004 a request. Those prompts had at most 392 tokens, and no prefill in any replay had a piece above 420 tokens; every prompt of this phase passes pieces of 512 (mean 1.0 at 1,024, 31.0 at 16,384, 127.0 at 65,536, 253.0 at 130,048). No crash rate for this phase's prompts is derived from the replays.
+Phase B, with the offsets: 3 of 63 llama-bench attempts failed (Xids 109; 13, 31; 13, 43), 2 without an Xid 109, over about 3.13 M prompt tokens (each invocation's fill plus six pp512 runs). No figure exists for these faults at stock clocks.
+
+576 first attempts in the run, 192 per arm.
 
 ### The crash rule's test (own-cause crashes, an MTP arm against the baseline)
 
@@ -134,9 +139,9 @@ One-sided exact binomial of the arm's share of the two arms' own-cause crashes, 
 - baseline 2: 9 (p 0.0327; 8 gives 0.0547)
 - baseline 3: 10 (p 0.0461; 9 gives 0.0730)
 
-Host faults without Xid 109 at Phase B's rate: 6.52 expected per arm over the run. Probability that an arm is made failing, with its own-cause rate per attempt added to the host's:
+Host faults without Xid 109 at Phase B's rate, measured with the offsets: 6.52 expected per arm over the run. Probability that an arm is made failing, with its own-cause rate per attempt added to the host's; the first column is the host adding none, the second Phase B's rate as a scenario:
 
-| own-cause rate per attempt | host rate 0 | host rate at Phase B's |
+| own-cause rate per attempt | host rate 0 | host rate at Phase B's (with the offsets) |
 |---|---|---|
 | 0.00 | 0.000 | 0.028 |
 | 0.01 | 0.046 | 0.082 |
@@ -144,9 +149,9 @@ Host faults without Xid 109 at Phase B's rate: 6.52 expected per arm over the ru
 | 0.03 | 0.682 | 0.301 |
 | 0.05 | 0.962 | 0.584 |
 
-## Prefill at -ub 128, request times and limits
+## Request times and limits at -ub 512
 
-Replay: per-token prefill time at -ub 128 over the default, median per prompt, 38 prompts of 150 to 450 tokens: geometric mean 1.346 (1.217 to 1.525). Short prompts at depth 0; how the factor runs at long context is what the load pilot measures.
+Prefill from Phase B's f16 pp512 rates by depth (llama-bench, pieces of 512, measured with the offsets) as they are, and those prompt times multiplied by 2 as a margin (assumed); decode from Phase A's rate, also with the offsets. Neither was measured at stock clocks; the load pilot measures the prompt times.
 
 Phase B pp512 as it is:
 
@@ -157,41 +162,35 @@ Phase B pp512 as it is:
 | 65,536 | 16.2 | 17.8 | 23.7 | 180 | 7.6 | 180 |
 | 130,048 | 34.9 | 38.2 | 45.7 | 300 | 6.6 | 300 |
 
-x 1.35 (replay):
+x 2:
 
 | level | fill, baseline s | fill, depth 2 s | slowest request s | limit s | limit over slowest | limit by the registered rule |
 |---|---|---|---|---|---|---|
-| 1,024 | 0.3 | 0.3 | 5.3 | 120 | 22.6 | 120 |
-| 16,384 | 5.0 | 5.4 | 10.5 | 120 | 11.4 | 120 |
-| 65,536 | 21.8 | 23.9 | 29.8 | 180 | 6.0 | 180 |
-| 130,048 | 46.9 | 51.4 | 58.9 | 300 | 5.1 | 300 |
+| 1,024 | 0.4 | 0.4 | 5.4 | 120 | 22.1 | 120 |
+| 16,384 | 7.4 | 8.1 | 12.9 | 120 | 9.3 | 120 |
+| 65,536 | 32.4 | 35.5 | 41.4 | 180 | 4.3 | 180 |
+| 130,048 | 69.7 | 76.4 | 83.9 | 300 | 3.6 | 300 |
 
-x 2.69:
+Seconds from an arm-run's first request to the end of each document, in the run's order (prefill Phase B pp512 as it is; warm-up not included):
 
-| level | fill, baseline s | fill, depth 2 s | slowest request s | limit s | limit over slowest | limit by the registered rule |
-|---|---|---|---|---|---|---|
-| 1,024 | 0.5 | 0.6 | 5.6 | 120 | 21.5 | 120 |
-| 16,384 | 9.9 | 10.9 | 15.5 | 120 | 7.7 | 120 |
-| 65,536 | 43.7 | 47.8 | 53.7 | 180 | 3.4 | 180 |
-| 130,048 | 93.9 | 102.8 | 110.3 | 300 | 2.7 | 360 |
+- baseline: b1 80, c1 160, b2 240, c2 320, b3 400, c3 480, b4 561, c4 641
+- spec-mtpe-n1: b1 82, c1 164, b2 246, c2 328, b3 410, c3 492, b4 574, c4 657
+- spec-mtpe-n2: b1 82, c1 165, b2 247, c2 329, b3 411, c3 494, b4 576, c4 658
 
 ## Cost
 
-Decode from the M2 model; 30 s an arm-run and 1 + 1.5 s per 100,000 prompt tokens a request for everything else (assumed).
+Decode from the M2 model; 30 s an arm-run and 1 + 1.5 s per 100,000 prompt tokens a request for everything else (assumed). Before crashes.
 
 | prefill | arm-runs, min (baseline / depth 1 / depth 2) | block, min | six blocks, h | load pilot, min |
 |---|---|---|---|---|
 | Phase B pp512 as it is | 11.2 / 11.4 / 11.5 | 34.1 | 3.41 | 10.5 |
-| x 1.35 (replay) | 13.7 / 14.2 / 14.2 | 42.2 | 4.22 | 12.8 |
-| x 2.69 | 23.6 / 25.0 / 25.1 | 73.7 | 7.37 | 22.0 |
+| x 2 | 18.5 / 19.5 / 19.5 | 57.5 | 5.75 | 17.3 |
 
-A crash, resumed, costs a restart and the request again, taken as 30 s and 1.5 requests (prefill x 1.35 (replay)):
-- the replay's rate per piece: about 67 crashes, +1.79 h
-- Phase B's rate, every failure: about 28 crashes, +0.75 h
+A crash, resumed, costs a restart and the request again, taken as 30 s and 1.5 requests (prefill Phase B pp512 as it is): 0.6 min at 1,024, 0.7 min at 16,384, 1.1 min at 65,536, 1.6 min at 130,048. No number of crashes is planned: no rate for these prompts at stock clocks exists.
 
 ## Memory, one slot, f16 target K/V (MiB)
 
-CUDA reports 24,123 MiB (`results/a_20261205_144004/sq1/server_logs/spec-mtpe-n2__rep1.log`). Anchors: peaks {'ngram': 19461, 'e1_n2': 20267, 'd3_n2c8': 22809} (`load_pilot.peak_mib`); Phase B f16 peaks 19,657 at depth 0 and 22,887 at 131,072, so the compute buffers grow about 30 beyond the K/V. Target K/V and indexer at 131,072 cells, f16: 3,200; draft: 320. The anchors ran at the default -ub; at -ub 128 the compute buffers are expected to be smaller (not measured), so these are taken as upper estimates.
+CUDA reports 24,123 MiB (`results/a_20261205_144004/sq1/server_logs/spec-mtpe-n2__rep1.log`). Anchors: peaks {'ngram': 19461, 'e1_n2': 20267, 'd3_n2c8': 22809} (`load_pilot.peak_mib`); Phase B f16 peaks 19,657 at depth 0 and 22,887 at 131,072, so the compute buffers grow about 30 beyond the K/V. Target K/V and indexer at 131,072 cells, f16: 3,200; draft: 320. The anchors ran at the default -ub (512), as this phase does.
 
 Each 8,192 cells of -c: 220 MiB (target and draft K/V and indexer).
 

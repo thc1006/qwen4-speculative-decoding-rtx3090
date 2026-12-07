@@ -9,7 +9,19 @@ lacks the line it reads. Every output is a derivation under the assumptions
 stated with it, not evidence. Adapted from the registration draft's script of
 2026-12-07: the levels, the three cost models and the memory items are its;
 the prompt counts now come from the built prompts' manifest, the batching from
-`-ub 128`, and the crash figures from Phase B and the Xid 109 replay.
+the default `-ub` (512), and the crash figures from Phase B and the Xid 109
+replays of 2026-12-07 and 2026-12-08.
+
+Revised 2026-12-08, before any Phase G run: Phase G runs at stock clocks
+(both clock offsets at 0) and at the default `-ub`. Every input here was
+measured with the offsets. The ratios (tokens a step, step costs in plain-token
+times, Phase B's retention) are assumed to carry over to stock clocks; the
+absolute figures (Phase A's rate, Phase B's pp512 rates) enter only the cost
+and the limits, which the load pilot's prompt times replace. The replay of
+2026-12-08 (`results/diag/xid_replay_20261208_*`, added with
+`docs/xid_findings.md`'s section "The clock offsets, 2026-12-08") gives the
+only crash count at stock clocks; no crash rate for this phase's prompts is
+derived from it.
 
 With `--pp`, the prompt-processing seconds the load pilot measured (a JSON
 object {arm: {level: [seconds, ...]}}, written by the pilot's control) replace
@@ -52,10 +64,11 @@ RUNNER = "bench/retest_runner.py"
 ARMS = {"baseline": None, "spec-mtpe-n1": 1, "spec-mtpe-n2": 2}
 BLOCKS = 6
 GEN = 512
-UB = 128                      # every arm's -ub in Phase G (docs/xid_findings.md)
+UB = 512                      # the server's default; Phase G passes no -ub (revision of 2026-12-08)
 N_BATCH = 2048                # the server's default, as in every phase
 CKPT = (4 + UB, 4)            # tools/server/server-context.cpp:4490 at a274a3948
-HANG_512 = (150, 340)         # docs/xid_findings.md: failures at main chunks 150 to 340 at the default -ub
+HANG_CHUNKS = (150, 340)      # docs/xid_findings.md: failures at main chunks 150 to 340 at the default -ub
+SCEN_MARGIN = 2.0             # a planning scenario: twice Phase B's prompt times (assumed)
 LIMITS = {1024: 120, 16384: 120, 65536: 180, 130048: 300}
 FALLBACK = {131072: 130048, 122880: 121856, 114688: 113664}
 MARGIN_MIB = 512
@@ -138,32 +151,35 @@ def phase_e():
 
 
 def replay():
-    """-ub 128 and default slices of the Xid 109 replay (the CUDA_LAUNCH_BLOCKING run left out):
-    prefills, failures, full 128-token ubatches processed, and per-token prefill time by prompt."""
-    out = {ub: {"n": 0, "fail": 0, "pieces": 0, "cuts": 0} for ub in (128, 512)}
-    per_tok: dict[str, dict[int, list[float]]] = {}
+    """The Xid 109 replays' scored prefills (the CUDA_LAUNCH_BLOCKING run left out), by session
+    (the run directory's date), -ub and clock offsets (`conditions.offsets_zeroed`; the runs of
+    2026-12-07 predate the field and ran as booted): prefills, failures, the largest prompt and
+    the largest piece of a prefill, and how many prefills logged the computed batch starts."""
+    out: dict[tuple[str, int, bool], dict] = {}
     files = sorted(glob.glob(str(ROOT / REPLAY)))
     if not files:
         raise SystemExit(f"{REPLAY}: no replay results")
     for f in files:
+        m = re.search(r"xid_replay_(\d{8})_", f)
+        if not m:
+            raise SystemExit(f"{f}: no session date in the run's name")
         for line in Path(f).read_text(encoding="utf-8").splitlines():
             r = json.loads(line)
             c = r.get("conditions", {})
             if not r.get("scored") or r.get("kind") != "prefill" or c.get("launch_blocking"):
                 continue
             ub = c.get("ub") or 512
-            o = out[ub]
+            o = out.setdefault((m.group(1), ub, bool(c.get("offsets_zeroed"))),
+                               {"n": 0, "fail": 0, "cuts": 0, "max_n": 0, "max_piece": 0})
             o["n"] += 1
             o["fail"] += r.get("outcome") != "ok"
-            o["pieces"] += sum(x // ub for x in r.get("chunks") or [])
             o["cuts"] += r.get("cuts_match") is True
-            if r.get("outcome") == "ok" and r.get("prompt_ms") and r.get("prompt_n"):
-                per_tok.setdefault(r["prompt_id"], {}).setdefault(ub, []).append(r["prompt_ms"] / r["prompt_n"])
-    ratios = []
-    for v in per_tok.values():
-        if v.get(128) and v.get(512):
-            ratios.append(median(v[128]) / median(v[512]))
-    return out, ratios
+            o["max_n"] = max(o["max_n"], r.get("n_prompt") or 0)
+            o["max_piece"] = max([o["max_piece"]] + [min(x, ub) for x in r.get("chunks") or []])
+    if not any(z for _, _, z in out):
+        raise SystemExit(f"{REPLAY}: no run with the clock offsets at 0; the runs of 2026-12-08 "
+                         "(results/diag/xid_replay_20261208_*) are needed")
+    return out
 
 
 def memory_items():
@@ -181,12 +197,6 @@ def memory_items():
 
 
 # ------------------------------------------------------------- helpers ----
-def median(xs):
-    s = sorted(xs)
-    k = len(s) // 2
-    return s[k] if len(s) % 2 else (s[k - 1] + s[k]) / 2
-
-
 def interp(table: dict[int, float], d: float) -> float:
     ks = sorted(table)
     if d <= ks[0]:
@@ -208,24 +218,35 @@ def poisson_cdf(k: int, lam: float) -> float:
     return min(s, 1.0)
 
 
-def poisson_ci(k: int, conf: float = 0.95) -> tuple[float, float]:
-    """Exact (Garwood) interval for a Poisson count, by bisection."""
+def binom_sf(k: int, n: int, p: float) -> float:
+    """P(X >= k) for X ~ Binomial(n, p)."""
+    return sum(math.comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(k, n + 1))
+
+
+def binom_cdf(k: int, n: int, p: float) -> float:
+    """P(X <= k) for X ~ Binomial(n, p), in logs, for large n."""
+    if p <= 0:
+        return 1.0
+    if p >= 1:
+        return 1.0 if k >= n else 0.0
+    lp, lq = math.log(p), math.log1p(-p)
+    return min(1.0, sum(math.exp(math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1)
+                                 + i * lp + (n - i) * lq) for i in range(0, k + 1)))
+
+
+def clopper_pearson(k: int, n: int, conf: float = 0.95) -> tuple[float, float]:
+    """Exact (Clopper-Pearson) interval for k failures in n, by bisection."""
     a = (1 - conf) / 2
 
     def bisect(below):
-        lo, hi = 0.0, 1e4
+        lo, hi = 0.0, 1.0
         for _ in range(200):
             mid = (lo + hi) / 2
             lo, hi = (mid, hi) if below(mid) else (lo, mid)
         return (lo + hi) / 2
-    lower = 0.0 if k == 0 else bisect(lambda lam: 1 - poisson_cdf(k - 1, lam) < a)
-    upper = bisect(lambda lam: poisson_cdf(k, lam) > a)
+    lower = 0.0 if k == 0 else bisect(lambda p: 1 - binom_cdf(k - 1, n, p) < a)
+    upper = 1.0 if k == n else bisect(lambda p: binom_cdf(k, n, p) > a)
     return lower, upper
-
-
-def binom_sf(k: int, n: int, p: float) -> float:
-    """P(X >= k) for X ~ Binomial(n, p)."""
-    return sum(math.comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(k, n + 1))
 
 
 def own_cause_p(k_arm: int, a_arm: int, k_base: int, a_base: int) -> float:
@@ -377,33 +398,55 @@ def main(argv=None) -> int:
     pt = [man["documents"][d]["passage_tokens"] for d in docs]
     print(f"- final passages: {min(pt)} to {max(pt)} tokens")
 
-    # ------------------------------------------------- batches at -ub 128 ----
-    print(f"\n## Prompt batches at -ub {UB}\n")
+    # ------------------------------------------ batches at the default -ub ----
+    sm = man["server_model"]
+    assert (sm["n_batch"], sm["n_ubatch"], tuple(sm["checkpoint_offsets"])) == (N_BATCH, UB, CKPT), sm
+    avoid = tuple(man["avoid_partial_ubatch"])
+    print(f"\n## Prompt batches at -ub {UB} (the default)\n")
     print(f"n_batch {N_BATCH}; a batch ends at the user message's start, every {N_BATCH} tokens, and "
-          f"{CKPT[0]} and {CKPT[1]} tokens before the prompt's end; each batch is cut into pieces of at most {UB}.\n")
+          f"{CKPT[0]} and {CKPT[1]} tokens before the prompt's end; each batch is cut into pieces of at most {UB}. "
+          f"The manifest's server model is the same (n_batch {sm['n_batch']}, n_ubatch {sm['n_ubatch']}, "
+          f"checkpoint offsets {sm['checkpoint_offsets'][0]} and {sm['checkpoint_offsets'][1]}).\n")
     worst = 0
     partial = set()
     starts_ok = True
     for k in sorted(n_on):
         ub = ubatches(n_on[k], u_on[k])
         assert sum(ub) == n_on[k]
+        assert [x for x in ub if x != UB] == prompts[k]["partial_ubatches"]["on"], k
         worst = max(worst, max(ub))
         partial.update(x for x in ub if x != UB)
         starts_ok &= u_on[k] == 24
     tails = sorted(partial)
     print(f"- user message starts at token 24 in every prompt: {'yes' if starts_ok else 'NO'}")
-    print(f"- largest piece over all 32 prompts: {worst}; pieces other than {UB}: {tails[0]} to {tails[-1]} "
-          f"({len(tails)} sizes)")
-    print(f"- pieces in {HANG_512[0]} to {HANG_512[1]} (the sizes that hung at the default -ub): "
-          f"{'none' if worst < HANG_512[0] else 'SOME'}")
+    print(f"- largest piece over all 32 prompts: {worst}; pieces other than {UB}: "
+          + ", ".join(str(x) for x in tails if x < HANG_CHUNKS[0])
+          + f" and {min(x for x in tails if x >= HANG_CHUNKS[0])} to {tails[-1]} ({len(tails)} sizes), "
+          "as the manifest's `partial_ubatches` give them")
+    print(f"- pieces in {HANG_CHUNKS[0]} to {HANG_CHUNKS[1]} (the main chunks that hung at the default -ub, "
+          f"with the offsets): {'none' if not any(HANG_CHUNKS[0] <= x <= HANG_CHUNKS[1] for x in tails) else 'SOME'}; "
+          f"in the prompt build's AVOID range {avoid[0]} to {avoid[1]}: "
+          f"{'none' if not any(avoid[0] <= x <= avoid[1] for x in tails) else 'SOME'}")
     for L in levels:
         k = (books[0], L)
         ub = ubatches(n_on[k], u_on[k])
-        print(f"- {k[0]} at {L:,} ({n_on[k]:,} tokens): {len(ub)} pieces, {sum(1 for x in ub if x == UB)} of {UB}; "
-              f"batch starts 0, 24, then every {N_BATCH} to {n_on[k] - CKPT[0]:,}, {n_on[k] - CKPT[0]:,}, {n_on[k] - CKPT[1]:,}")
+        n = n_on[k]
+        bulk = list(range(24 + N_BATCH, n - CKPT[0], N_BATCH))
+        starts = "0, 24, " + (f"{bulk[0]:,} to {bulk[-1]:,} every {N_BATCH}, " if bulk else "") \
+            + f"{n - CKPT[0]:,}, {n - CKPT[1]:,}"
+        print(f"- {k[0]} at {L:,} ({n:,} tokens): {len(ub)} pieces, {sum(1 for x in ub if x == UB)} of {UB}; "
+              f"batch starts {starts}")
     full = {L: sum(sum(1 for x in ubatches(n_on[(d, L)], u_on[(d, L)]) if x == UB) for d in docs) / len(docs)
             for L in levels}
-    print("- full pieces of 128 per prompt, mean by level: " + ", ".join(f"{L:,}: {full[L]:,.1f}" for L in levels))
+    print(f"- full pieces of {UB} per prompt, mean by level: " + ", ".join(f"{L:,}: {full[L]:,.1f}" for L in levels))
+    logs = sorted((ROOT / "results").rglob("server_logs/*.log"))
+    longest = max((int(x) for p in logs
+                   for x in re.findall(r"task\.n_tokens = (\d+)", p.read_text(encoding="utf-8", errors="replace"))),
+                  default=0)
+    print(f"\nThe longest prompt in this repository's server logs (`results/**/server_logs/*.log`, "
+          f"`task.n_tokens`) has {longest} tokens: no logged prompt is long enough to show the split at n - "
+          f"{CKPT[0]} (it needs more than {CKPT[0] + 24}) or a {N_BATCH}-token batch. These batches are read "
+          "from the source, and the load pilot checks them.")
 
     # ------------------------------------------------------ order ----
     print("\n## Order of the 32 requests in every arm-run\n")
@@ -487,36 +530,37 @@ def main(argv=None) -> int:
           f"{M.ratio(1, mean_n[130048], 'M3 per pass') / math.exp(hw):.3f}; at 65,536 {M.ratio(1, mean_n[65536], 'M3 per pass'):.3f}")
 
     # ---------------------------------------------------------- crashes ----
-    rep, pp_ratios = replay()
-    print("\n## Crashes: planning figures\n")
-    r128, r512 = rep[128], rep[512]
-    print(f"Xid 109 replay (`{REPLAY}`, the CUDA_LAUNCH_BLOCKING run left out): default -ub {r512['fail']} of "
-          f"{r512['n']} prefills failed; -ub {UB} {r128['fail']} of {r128['n']}, over {r128['pieces']:,} full pieces of {UB}. "
-          f"At -ub {UB} the logged batch starts were 0, 24, n - {CKPT[0]} and n - {CKPT[1]} as computed in "
-          f"{r128['cuts']} of {r128['n']} prefills (`cuts_match`).")
+    rep = replay()
+    print("\n## Crashes: what is known, and at which clocks\n")
+    print(f"Xid 109 replays (`{REPLAY}`, the CUDA_LAUNCH_BLOCKING run left out), scored prefills by session, "
+          "-ub and clock offsets (as booted: +100 graphics, +800 memory transfer rate; the runs of 2026-12-07 "
+          "predate the record and ran as booted); exact 95 % intervals (Clopper-Pearson). Every replay sent "
+          "the `baseline` server short prompts.\n")
+    print("| session | -ub | offsets | prefills | failed | 95 % interval | longest prompt | largest piece | "
+          "batch starts as computed |")
+    print("|---|---|---|---|---|---|---|---|---|")
+    for (day, ub, zero), o in sorted(rep.items()):
+        lo, hi = clopper_pearson(o["fail"], o["n"])
+        print(f"| {day} | {ub if ub != UB else 'default'} | {'0, 0' if zero else 'as booted'} | {o['n']:,} | "
+              f"{o['fail']} | {lo:.4f} to {hi:.4f} | {o['max_n']} | {o['max_piece']} | {o['cuts']:,} |")
+    zn = sum(o["n"] for (_, _, z), o in rep.items() if z)
+    zf = sum(o["fail"] for (_, _, z), o in rep.items() if z)
+    zmax_n = max(o["max_n"] for (_, _, z), o in rep.items() if z)
+    any_piece = max(o["max_piece"] for o in rep.values())
+    zhi = clopper_pearson(zf, zn)[1]
+    print(f"\nAt stock clocks (both offsets at 0): {zf} of {zn:,} prefills failed, exact 95 % upper bound "
+          f"{zhi:.4f} a request. Those prompts had at most {zmax_n} tokens, and no prefill in any replay had a "
+          f"piece above {any_piece} tokens; every prompt of this phase passes pieces of {UB} (mean "
+          + ", ".join(f"{full[L]:,.1f} at {L:,}" for L in levels)
+          + "). No crash rate for this phase's prompts is derived from the replays.")
     b_tok = M.b_rounds * 2 * sum(d + 6 * 512 for d in M.b_rates)
     non109 = sum(1 for x in M.b_xids if x != [109])
-    print(f"Phase B: {M.b_failed} of {M.b_counted + M.b_failed} llama-bench attempts failed (Xids "
+    print(f"Phase B, with the offsets: {M.b_failed} of {M.b_counted + M.b_failed} llama-bench attempts failed (Xids "
           f"{'; '.join(', '.join(map(str, x)) for x in M.b_xids)}), {non109} without an Xid 109, over about "
-          f"{b_tok / 1e6:.2f} M prompt tokens (each invocation's fill plus six pp512 runs).\n")
-    run_tok = len(ARMS) * BLOCKS * sum(n_on.values())
+          f"{b_tok / 1e6:.2f} M prompt tokens (each invocation's fill plus six pp512 runs). No figure exists for "
+          "these faults at stock clocks.")
     first = len(ARMS) * BLOCKS * len(prompts)
-    print("| scenario | rate | expected in the run | 95 % range | per first attempt at 130,048 |")
-    print("|---|---|---|---|---|")
-    h = r128["fail"] / r128["pieces"]
-    hl, hh = (x / r128["pieces"] for x in poisson_ci(r128["fail"]))
-    pieces_run = len(ARMS) * BLOCKS * sum(full[L] * len(docs) for L in levels)
-    p_top = 1 - math.exp(-h * full[130048])
-    print(f"| replay at -ub {UB}, per full piece | {h:.2e} | {h * pieces_run:.1f} | {hl * pieces_run:.1f} to "
-          f"{hh * pieces_run:.1f} | {p_top:.3f} |")
-    for lab, k in (("Phase B, every failure, per prompt token", M.b_failed), ("Phase B, without Xid 109, per prompt token", non109)):
-        rate = k / b_tok
-        cl, ch = poisson_ci(k)
-        print(f"| {lab} | {rate * 1e6:.2f} per M | {rate * run_tok:.1f} | {cl / b_tok * run_tok:.1f} to "
-              f"{ch / b_tok * run_tok:.1f} | {1 - math.exp(-rate * mean_n[130048]):.3f} |")
-    print(f"\n{first} first attempts in the run, {first // len(ARMS)} per arm. Neither scenario is a measurement of "
-          f"this design. The replay's {r128['fail']} failures at -ub {UB} all came at one prompt, so a rate per piece is a "
-          f"planning figure only.")
+    print(f"\n{first} first attempts in the run, {first // len(ARMS)} per arm.")
 
     print("\n### The crash rule's test (own-cause crashes, an MTP arm against the baseline)\n")
     att = BLOCKS * len(prompts)
@@ -537,20 +581,21 @@ def main(argv=None) -> int:
             tot += pb * (1 - poisson_cdf(ka - 1, lam_arm))
         return tot
     host = non109 / b_tok * sum(n_on.values()) * BLOCKS
-    print(f"\nHost faults without Xid 109 at Phase B's rate: {host:.2f} expected per arm over the run. Probability "
-          "that an arm is made failing, with its own-cause rate per attempt added to the host's:\n")
-    print("| own-cause rate per attempt | host rate 0 | host rate at Phase B's |")
+    print(f"\nHost faults without Xid 109 at Phase B's rate, measured with the offsets: {host:.2f} expected per arm "
+          "over the run. Probability that an arm is made failing, with its own-cause rate per attempt added to "
+          "the host's; the first column is the host adding none, the second Phase B's rate as a scenario:\n")
+    print("| own-cause rate per attempt | host rate 0 | host rate at Phase B's (with the offsets) |")
     print("|---|---|---|")
     for r in (0.0, 0.01, 0.02, 0.03, 0.05):
         print(f"| {r:.2f} | {flag_prob(r * att, 0.0):.3f} | {flag_prob(host + r * att, host):.3f} |")
 
     # ------------------------------------------------- times and limits ----
-    print("\n## Prefill at -ub 128, request times and limits\n")
-    fac = math.exp(sum(math.log(x) for x in pp_ratios) / len(pp_ratios))
-    print(f"Replay: per-token prefill time at -ub {UB} over the default, median per prompt, {len(pp_ratios)} prompts of "
-          f"150 to 450 tokens: geometric mean {fac:.3f} ({min(pp_ratios):.3f} to {max(pp_ratios):.3f}). Short prompts at "
-          "depth 0; how the factor runs at long context is what the load pilot measures.")
-    scen = {"Phase B pp512 as it is": 1.0, f"x {fac:.2f} (replay)": fac, f"x {2 * fac:.2f}": 2 * fac}
+    print(f"\n## Request times and limits at -ub {UB}\n")
+    print(f"Prefill from Phase B's f16 pp512 rates by depth (llama-bench, pieces of 512, measured with the "
+          f"offsets) as they are, and those prompt times multiplied by {SCEN_MARGIN:g} as a margin (assumed); decode from Phase A's "
+          "rate, also with the offsets. Neither was measured at stock clocks; the load pilot measures the prompt "
+          "times.")
+    scen = {"Phase B pp512 as it is": 1.0, f"x {SCEN_MARGIN:.0f}": SCEN_MARGIN}
     pilot_pp = None
     if args.pp:
         pilot_pp = json.loads(Path(args.pp).read_text(encoding="utf-8"))
@@ -579,11 +624,20 @@ def main(argv=None) -> int:
             rule = LIMITS[L] if pmax <= LIMITS[L] / 3 else 60 * math.ceil(3 * (pmax + dec) / 60)
             print(f"| {L:,} | {fill('baseline', L, factor)[0]:.1f} | {fill('spec-mtpe-n2', L, factor)[0]:.1f} | "
                   f"{slow:.1f} | {LIMITS[L]} | {LIMITS[L] / slow:.1f} | {rule} |")
+    name, factor = ("Phase B pp512 as it is", 1.0) if pilot_pp is None else ("pilot", None)
+    print(f"\nSeconds from an arm-run's first request to the end of each document, in the run's order "
+          f"(prefill {name}; warm-up not included):\n")
+    for a in ARMS:
+        t, ends = 0.0, []
+        for lab, row in zip(DOC_ORDER, LEVEL_ROWS):
+            t += sum(request(a, levels[x], factor) for x in sq4[row])
+            ends.append(f"{lab} {t:,.0f}")
+        print(f"- {a}: " + ", ".join(ends))
 
     # ----------------------------------------------------------- cost ----
     print("\n## Cost\n")
     print(f"Decode from the M2 model; {OVERHEAD_ARMRUN:.0f} s an arm-run and 1 + 1.5 s per 100,000 prompt tokens a "
-          "request for everything else (assumed).\n")
+          "request for everything else (assumed). Before crashes.\n")
     print("| prefill | arm-runs, min (baseline / depth 1 / depth 2) | block, min | six blocks, h | load pilot, min |")
     print("|---|---|---|---|---|")
     for name, factor in rows:
@@ -591,15 +645,12 @@ def main(argv=None) -> int:
         block = sum(ar.values())
         pil = sum(OVERHEAD_ARMRUN + sum(request(a, L, factor) for _, L in PILOT) for a in ARMS) / 60
         print(f"| {name} | {' / '.join(f'{v:.1f}' for v in ar.values())} | {block:.1f} | {BLOCKS * block / 60:.2f} | {pil:.1f} |")
-    name, factor = (f"x {fac:.2f} (replay)", fac) if pilot_pp is None else ("pilot", None)
+    name, factor = ("Phase B pp512 as it is", 1.0) if pilot_pp is None else ("pilot", None)
     mean_req = {L: sum(request(a, L, factor) for a in ARMS) / len(ARMS) for L in levels}
     print(f"\nA crash, resumed, costs a restart and the request again, taken as {OVERHEAD_ARMRUN:.0f} s and 1.5 requests "
-          f"(prefill {name}):")
-    for lab, per_req in (("the replay's rate per piece", lambda L: 1 - math.exp(-h * full[L])),
-                         ("Phase B's rate, every failure", lambda L: 1 - math.exp(-M.b_failed / b_tok * mean_n[L]))):
-        k = sum(per_req(L) * len(ARMS) * BLOCKS * len(docs) for L in levels)
-        extra = sum(per_req(L) * len(ARMS) * BLOCKS * len(docs) * (OVERHEAD_ARMRUN + 1.5 * mean_req[L]) for L in levels)
-        print(f"- {lab}: about {k:.0f} crashes, +{extra / 3600:.2f} h")
+          f"(prefill {name}): " + ", ".join(f"{(OVERHEAD_ARMRUN + 1.5 * mean_req[L]) / 60:.1f} min at {L:,}"
+                                            for L in levels)
+          + ". No number of crashes is planned: no rate for these prompts at stock clocks exists.")
 
     # ---------------------------------------------------------- memory ----
     a, d3, total, peaks, note = memory_items()
@@ -623,8 +674,7 @@ def main(argv=None) -> int:
     print(f"CUDA reports {total:,} MiB (`{A_LOG}`). Anchors: peaks {peaks} (`load_pilot.peak_mib`); Phase B f16 "
           f"peaks {M.b_peaks[0]:,} at depth 0 and {M.b_peaks[131072]:,} at 131,072, so the compute buffers grow about "
           f"{growth:.0f} beyond the K/V. Target K/V and indexer at 131,072 cells, f16: {kv_t + idx_t:,.0f}; draft: {kv_d + idx_d:,.0f}. "
-          f"The anchors ran at the default -ub; at -ub {UB} the compute buffers are expected to be smaller (not measured), "
-          "so these are taken as upper estimates.\n")
+          f"The anchors ran at the default -ub ({UB}), as this phase does.\n")
     print(f"Each 8,192 cells of -c: {per_cell * 8192:.0f} MiB (target and draft K/V and indexer).\n")
     print(f"| -c | top level | baseline estimate | depth 2 estimate | depth 2 left of {total:,} | at least {MARGIN_MIB} left |")
     print("|---|---|---|---|---|---|")
