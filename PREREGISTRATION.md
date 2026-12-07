@@ -2772,7 +2772,7 @@ arm-run's requests cancels, and A, D1 and E found their two baselines at
 baseline's blocks (Analysis) is the known-negative check in its place. Driver
 `bench/run_d.sh` with `D_RUN=g1`; report `analysis/g_report.py`.
 
-**Material.** Eight documents, real text that does not repeat, pinned in
+**Material.** Eight documents, real text rather than repeated filler, pinned in
 `bench/g_sources.json` and built by `bench/g_prompts.py`; the 32 prompts
 (6.5 MB) are not committed, their manifest is:
 `bench/g_prompts_manifest.json`, sha256
@@ -2812,7 +2812,10 @@ ends at most at 130,559 of 131,072 cells. Realised counts with thinking on:
 count is what the predictions use. The memory fallback below lowers the top
 level to 121,856 or 113,664 with `-c`; their prompts are built by the same
 script with that length added, which leaves the other 24 prompts unchanged,
-and the new manifest's sha256 goes into the fallback's addendum.
+and the new manifest's sha256 goes into the fallback's addendum, with the
+commit that adds the length to `bench/g_prompts.py`'s `LENGTHS` and lets
+`analysis/g_predictions.py` take the top level from the manifest (both are
+written for 130,048 today).
 
 Every arm-run sends 32 requests after Phase A's warm-up, document by document
 in the order b1 c1 b2 c2 b3 c3 b4 c4, each document's four levels in the
@@ -2867,9 +2870,9 @@ p_min=0.00` and `backend_sampling=1` apply to every server an arm-run starts.
   of its limit, that level's limit becomes three times that prompt time plus
   1.5 times a baseline decode of 512 tokens there, rounded up to a minute
   (`analysis/g_predictions.py --pp`), written in the pilot's addendum before
-  the run. An Xid 109 ends the server's context and the server aborts 5 to 12
-  s after the request starts (`docs/xid_findings.md`), so it is a crash, not
-  a hang. On a hang the runner kills the server, runs the clock check, writes
+  the run. An Xid 109 ends the server's context and the server aborts, in the
+  replay about 3 to 10 s after the hang began (`docs/xid_findings.md`), so
+  it is a crash, not a hang. On a hang the runner kills the server, runs the clock check, writes
   `HANG.json` and exits; the driver stops the run, which gets no verdicts. It
   is run once more from the start, with the same seed, once the kernel log and
   the card's state have been read; if that run hangs too, the phase reports
@@ -2878,36 +2881,55 @@ p_min=0.00` and `backend_sampling=1` apply to every server an arm-run starts.
   log's Xid lines while its server ran (those naming its pid, and any naming
   no pid) and from its server's log:
   - **P, the documented hang**: an Xid 109 and no other Xid against the
-    server, and no `n_gen =` line for the request (printed once 100 tokens
-    are out, `tools/server/server-context.cpp:750-768`). That is the
-    replay's signature: a hang in prefill, which the baseline's server shows
-    alone. A hang within a request's first 100 generated tokens also reads
-    as P, since the log at `-lv 4` has no earlier mark of decoding.
-  - **D, a hang in decode**: an Xid 109 and no other Xid, with an `n_gen =`
-    line for the request. No phase so far has had one.
+    server, and no `created context checkpoint` line with `n_tokens = n - 4`
+    for the request. That is the replay's signature: a hang in prefill,
+    which the baseline's server shows alone. The server writes that line
+    after reading the state of both contexts, which waits for each to finish
+    (`tools/server/server-context.cpp:2766-2777`, `common/common.cpp:2454-2488`,
+    `src/llama-context.cpp:5079-5082`), so by then every batch up to n - 4
+    has run; after it only the prompt's last 4 tokens and steps of one to
+    three tokens remain. It is written at every prompt's end whatever the
+    checkpoint spacing (`near_prompt_end`, `server-context.cpp:4511, 4557`)
+    and logged at trace level, which `-lv 4` prints. In runs a, d2 and e1 it
+    is missing from exactly as many requests as crashed (9, 21 and 22) and
+    present in every other, with and without speculation.
+  - **D, a hang after the prompt**: an Xid 109 and no other Xid, with that
+    line. No phase so far has had one. The `n_gen =` line does not mark
+    decoding: it is printed once 100 tokens are out and 3 s have passed
+    since the first (`server-context.cpp:750-768, 4863-4866`). In runs a
+    and e1, over responses of 512 tokens, it first appears at 378 to 390
+    tokens without speculation and at 438 to 510 at depths 1 and 2, and not
+    at all in 208 of those depths' 823.
   - **O, anything else**: any other Xid, alone or beside an Xid 109; a CUDA
     error, abort or signal without an Xid; an HTTP error from a live server;
     a server not ready within 300 s with no Xid 109.
 
   Every crash is recorded with its arm, block, document, level, attempt,
   server instance, class, error, the kernel's Xid lines against its server,
-  the seconds from the request's start, and where its server log puts it
-  (in prefill if the request's last logged batch start is before n - 4, in
-  decode if an `n_gen =` line exists, undetermined otherwise; an abort can
-  lose the last lines, which moves a crash towards prefill).
+  the seconds from the request's start, and where its server log puts it:
+  after the prompt if the n - 4 checkpoint line exists, in prefill
+  otherwise. An abort can lose the last lines, which moves a crash towards
+  prefill; as a cross-check the report gives the seconds from the request's
+  start less the longest `prompt_ms` of the same document, level and arm in
+  other blocks.
 - **Crash rule.** P crashes count against no arm, in any number: they are the
   host's documented hang, resumed like every crash, and they cost time and,
   through missing cells, judged levels, never an arm's verdict. D and O
   crashes are an arm's own. An MTP arm is failing if, over the run (the
   square and both retry rounds, all levels), its D and O crashes against the
   baseline's give a one-sided exact binomial p below 0.05: the arm's share of
-  the two arms' D and O crashes, tested against its share of the attempts the
-  two arms sent. A failing arm's comparisons are not judged at any level and
-  its predictions are not scored. With equal attempts this makes an arm
-  failing at 5 own crashes against none, 7 against 1, 9 against 2; with no
-  baseline crash it can still fire, and it fires by chance in at most 0.05 of
-  runs when both arms crash at the same rate (0.028 at Phase B's rate of
-  faults without an Xid 109, 6.52 an arm over the run). An own-cause rate of
+  the two arms' D and O crashes, tested against its share of the prompt
+  tokens the two arms sent over all their attempts. Retries gather at the
+  top level, so a share of attempts would understate an arm's exposure. A
+  failing arm's comparisons are not judged at any level and its predictions
+  are not scored. With equal shares this makes an arm failing at 5 own
+  crashes against none, 7 against 1, 9 against 2; with no baseline crash it
+  can still fire, and it fires by chance in at most 0.05 of runs for each
+  MTP arm when both arms crash at the same rate (0.028 at Phase B's rate of
+  faults without an Xid 109, 6.52 an arm over the run), and for either of
+  the two in at most 0.10. A crash whose kernel log could not be read is
+  classed O in an MTP arm and left out of the baseline's count, which can
+  only make an MTP arm more likely to fail. An own-cause rate of
   0.03 a request above the host's is caught with probability 0.682 when the
   host adds none and 0.301 at Phase B's rate (`analysis/g_predictions_output.md`).
   The baseline cannot fail this rule; its D and O crashes are its
@@ -2926,8 +2948,8 @@ p_min=0.00` and `backend_sampling=1` apply to every server an arm-run starts.
 
 No verdict is computed from a run without `RUN_COMPLETE`, a pilot, a manifest
 (of the square, a retry or the prompts) that differs from the registered one,
-a prompt file whose sha256 differs from the manifest, a crashed request whose
-kernel log could not be read, or a run in which the placebo below fails.
+a prompt file whose sha256 differs from the manifest, or a run in which the
+placebo below fails.
 
 **Load pilot and positive control.** Before the run, `D_PILOT=load-g1` starts
 each arm once with the run's argv, warms it up and sends, in this order: b1 at
@@ -2937,15 +2959,21 @@ again. It keeps, per request, `prompt_n`, `usage.prompt_tokens`,
 draft and acceptance counts, the batch starts and checkpoints the log shows,
 and whether the request was answered within its limit; per server, the
 buffer lines of both contexts, `n_ubatch`, `n_ctx_seq`, the K/V types and the
-peak memory from the runner's own sampler. Prompt processing is the one time
+peak memory from the runner's own memory sampler, the only sampler that
+runs in the pilot. Prompt processing is the one time
 it keeps: it is what `-ub 128` changes, and the cost and the limits are
 updated from it. It keeps nothing from which a decode rate could be derived:
 `predicted_ms`, the request's wall time and the log's timing lines are
-removed and file times flattened, as in Phase D, and the samplers do not run.
-A crash is resumed as in the run. `bench/g_control.py` then checks:
+removed and file times flattened, as in Phase D, and the host's samplers do
+not run. A crash is resumed as in the run, but a request gets up to four
+attempts, and P crashes do not fail the pilot: a request left unanswered by
+four P crashes is reported and the checks below that need an answer use the
+others. Pilot requests have a 900 s limit, so that a prompt time above the
+registered limit is measured, not ended as a hang. `bench/g_control.py` then
+checks:
 
-- every server loads and every request is answered within two attempts and
-  within its limit;
+- every server loads and every request is answered within four attempts and
+  within 900 s;
 - `prompt_n` and `usage.prompt_tokens` equal the manifest in every request,
   the second 16,384-token request included (no reuse);
 - both contexts show `n_ubatch = 128` and `n_ctx_seq` equal to `-c`, and the
@@ -2964,7 +2992,10 @@ peak of 23,946 MiB, 177 MiB under this card's CUDA total, and the runner's
 sampler, every 0.5 s, misses transients. The estimate for depth 2 at
 `-c 131072`, from peaks measured at the default `-ub`, leaves 524 to 534 MiB;
 at `-ub 128` the compute buffers are expected to be smaller, which was not
-measured, so the margin may fail. If it does, every arm moves to
+measured, so the margin may fail. A server that fails to load, or an
+allocation failure (`out of memory`, `failed to allocate`) in a server's log,
+is a failed margin like a peak above 23,611 MiB. If the margin fails, every
+arm moves to
 `-c 122880` with a top level of 121,856 (744 to 754 MiB estimated), then to
 `-c 114688` with 113,664 (964 to 974), each by a dated addendum and a new
 pilot. If both fail, Phase G does not run under this text. If the batch
@@ -2982,14 +3013,16 @@ d(a, p, b, L) is the log rate less the baseline's for p, b and L, and
 e(a, p, b, L) = d(a, p, b, L) - d(a, p, b, 1024). Each quantity is averaged
 over the blocks in which it is defined, then over documents, with Phase A's
 document and block terms and Welch-Satterthwaite degrees of freedom; results
-are shown as ratios. Three families, Bonferroni within each:
+are shown as ratios. Four families, Bonferroni within each:
 
 - **The question:** e for depths 1 and 2 at 65,536 and at the top level,
   98.75 % intervals. The gain shrinks when the interval lies below 1, grows
   when above, and is not shown to change otherwise.
 - **The decision:** d for depths 1 and 2 at 65,536 and at the top level,
-  98.75 %; and depth 1 against depth 2 at both levels, one-sided 97.5 % upper
-  bounds against 0.98 (shown more than 2 % slower when below), Phase A's rule.
+  98.75 %.
+- **The choice:** depth 1 against depth 2 at both levels, one-sided 97.5 %
+  upper bounds against 0.98 (shown more than 2 % slower when below), Phase
+  A's rule.
 - **The step:** for depths 1 and 2, the log of the step cost at the top level
   less at 1,024, one-sided 97.5 % lower bounds; the step cost rises when its
   bound is above 0. A request's step cost S_N is its step time,
@@ -3002,26 +3035,35 @@ are shown as ratios. Three families, Bonferroni within each:
 **Placebo and the run's positive control.** The baseline's six blocks, in run
 order, form three pairs; for each document, level and pair, the log rate of the
 first block less the second's is a placebo d, and the placebo e follows as
-above. Its ratios and interactions at 65,536 and the top level, at 98.75 %,
-must all contain 1: two blocks of the same server differ by nothing the design
-controls. If any excludes 1, the estimator's error terms do not hold for this
-run and no verdicts are computed. Depths 1 and 2 at 1,024 against no
+above. The two blocks of a pair run the same server with the same argv; they
+differ in time and in the baseline's position in the Williams rows. The
+placebo e at 65,536 and at the top level, at 98.75 %, must both contain 1. If
+either excludes 1, the estimator's error terms do not hold for this run and
+no verdicts are computed. The placebo d is described, not a gate: a shift
+between blocks cancels in every registered contrast, since each is taken
+within a block. A document enters the placebo at a level if at least two of
+its three pairs are defined there; with fewer than six documents the placebo
+is not computed and that level gets no verdicts. Depths 1 and 2 at 1,024 against no
 speculation (98.75 %, prediction 2) are the known positive: Phase A's gain on
 short prompts. If neither is shown faster, the run says so and no decision is
 taken. The estimator is tested before the run on synthetic data with a planted
 interaction and with none, and the placebo on synthetic data with a drift
-between blocks and without.
+between blocks that differs by level (which it must catch), with a uniform
+one (which cancels) and with none.
 
-**Sensitivity analyses,** each reported beside the three families; no decision
+**Sensitivity analyses,** each reported beside the four families; no decision
 rests on them, and the report says which verdict any of them reverses:
 
 - without the (document, level) cells in which any response, in any arm and
   block, holds some 200-character span three or more times (a repetition
   loop, which a drafter predicts well);
-- without every term that uses a request answered by a server started after a
-  crash (a later instance of its arm-run, or a retry round): a restarted card
-  starts cooler, and the survey of Phases A to E found crashes more frequent
-  at a higher boost clock;
+- without every term that uses a request sent within 300 s of its server
+  becoming ready, for every server instance, the first included: a
+  restarted card starts cooler, and the survey of Phases A to E found
+  crashes more frequent at a higher boost clock. Dropping every request
+  after a restart instead would leave little, since with the planned crash
+  rates most arm-runs restart at least once;
+- without every term that uses a request answered in a retry round;
 - over only the cells in which every request reached 512 tokens.
 
 **Described, not judged:** everything at 16,384; the 1,024 ratios; depth 2
@@ -3094,7 +3136,8 @@ show.
 3. The gain shrinks: at the top level the interactions of depths 1 and 2 are
    shown below 1. M2 and M3 put them at 0.884 and 0.813 for depth 1 and 0.811
    and 0.773 for depth 2; M1 at 1.026 and 1.038. At 65,536 the point estimates
-   are below 1 (M2 and M3: 0.922 and 0.870, 0.869 and 0.840).
+   are below 1 (M2 and M3: 0.922 and 0.870 for depth 1, 0.869 and 0.840 for
+   depth 2).
 4. The step cost rises: S_1 and S_2 at the top level over their values at
    1,024 are shown above 1. M2 and M3 put them at 1.131 to 1.230 and 1.233 to
    1.294; M1 at 0.974 and 0.963.

@@ -58,11 +58,15 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    `BENCH_RESUME=on`.
 6. **Crash class.** Each crash entry holds the kernel log's Xid lines while
    its server ran (those naming its pid, and any naming no pid), the server
-   log's last batch start for the
-   request, whether an `n_gen =` line exists for it, and the class: P (Xid
-   109 and no other Xid, no `n_gen =` line), D (Xid 109 and no other Xid,
-   an `n_gen =` line) or O (anything else). The kernel log is read after the
-   server is stopped; a crash whose kernel log cannot be read is marked so.
+   log's last batch start for the request, whether a `created context
+   checkpoint` line with `n_tokens = n - 4` exists for it, and the class: P
+   (Xid 109 and no other Xid, no such line), D (Xid 109 and no other Xid,
+   the line present) or O (anything else). `n_gen =` lines are not used:
+   they first appear hundreds of tokens into decoding, or never. The kernel
+   log is read after the server is stopped; a crash whose kernel log cannot
+   be read is marked so, and the report classes it O in an MTP arm and
+   leaves it out of the baseline's count. The server must run at `-lv 4` or
+   above, where the checkpoint line is printed.
 7. **Per-instance statistics.** `log_request_counts` needs the warm-up's
    count per server: call it per instance log with `n_warm = 1` and that
    instance's answered rows. A crashed attempt leaves no statistics line and
@@ -124,7 +128,9 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
 ## New files
 
 - `bench/g_control.py`: the pilot's checks (every server loads, every
-  request answered within two attempts and its limit; `prompt_n` and
+  request answered within four attempts and 900 s, P crashes not failing
+  the pilot; an allocation failure or a server that does not load is a
+  failed margin; `prompt_n` and
   `usage.prompt_tokens` equal the manifest, the repeat included; both
   contexts `n_ubatch = 128` and `n_ctx_seq` equal to `-c`, target `K (f16)`;
   no `Drafts may degrade`; batch starts 0, 24, every 2,048 after 24 up to
@@ -132,9 +138,11 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
   Writes `pp.json`, {arm: {level: [prompt seconds, ...]}}, for
   `analysis/g_predictions.py --pp`. `--require` for the driver.
 - `analysis/g_report.py`: the per-level estimator (Phase A's document and
-  block terms, Welch-Satterthwaite), d and e, the three families, the placebo
-  gate, the positive control, the crash classes and the crash rule's exact
-  test, the described P-crash comparison, the three sensitivity analyses, the
+  block terms, Welch-Satterthwaite), d and e, the four families, the placebo
+  gate on e (d described; a document needs two of three pairs, a level six
+  documents), the positive control, the crash classes and the crash rule's exact
+  test weighted by prompt tokens sent, the described P-crash comparison, the
+  four sensitivity analyses, the
   decision, prediction scoring, and `--retries N`.
 - `analysis/g_more.py`: step split by level (drafting from the statistics
   line's `dur`, differenced per instance), rho_draft and rho_rest, clocks and
@@ -143,7 +151,7 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
   `bench/g_prompts.py`'s tokenizer, no GPU), answers against
   `bench/g_sources.json`, rate against requests since a restart.
 - `tests/test_phase_g.py`, with `tests/fake_llama_server.py` extended to
-  crash at request k (with and without an `n_gen =` line before it), hang at
+  crash at request k (with and without the n - 4 checkpoint line before it), hang at
   request k, and write `cached n_tokens`, checkpoint, `n_ubatch`, `n_gen`
   and `Drafts may degrade` lines:
   - manifest: a changed byte in a prompt file refuses; a changed manifest
@@ -157,7 +165,8 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
   - hang: a server that does not answer within the limit gives `HANG.json`
     and exit 4, and the driver stops;
   - crash class: P, D and O fixtures, an Xid 109 beside an Xid 13 reading
-    as O, and the location (prefill, decode, undetermined);
+    as O, an `n_gen =` line without the checkpoint line still reading as P,
+    and the location (prefill, after the prompt);
   - crash rule: 5 own crashes against 0 fails an arm and 4 does not; P
     crashes in any number fail none; unequal attempts move the share;
   - detectors both ways: a reused prefix (`prompt_n` short) and not; a batch
@@ -165,7 +174,9 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
     request and only outside it; `n_ubatch = 512` and 128;
   - odd Williams: three arms, six rows, each ordered pair twice;
   - estimator: synthetic data with a planted interaction (found) and none
-    (not found); the placebo with a block drift (fails) and without (passes);
+    (not found); the placebo e with a block drift that differs by level
+    (fails), with a uniform block drift (passes, it cancels) and with none
+    (passes);
   - pilot scrub: `prompt processing`, `n_gen` and `predicted_ms` removed,
     `prompt_ms` kept.
 - `tests/mutate.py`: a mutation for each new guard (manifest hash, argv and
