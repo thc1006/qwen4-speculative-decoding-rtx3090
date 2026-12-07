@@ -94,9 +94,21 @@ GRAPHS_REUSED = re.compile(r"graphs reused =")
 FIRST_REQUEST = re.compile(r"launch_slot_|init_sampler")
 LINE_STAMP = re.compile(r"^\d+(?:\.\d+)+ ")
 SCRUBBED = "[scrubbed by the load pilot"
-# what no pilot row keeps: the times from which a decode rate could be derived
-NO_ROW_KEYS = ("predicted_ms", "wall_ms", "t_start", "t_end", "timings", "predicted_per_second",
-               "request_tok_s", "upstream_reported_predicted_per_second")
+# what a pilot row may keep, and nothing else (bench/retest_runner.py's G_PILOT_ROW
+# and `drafted_any`): counts, how the request ended, its place and its prompt
+# time; a key not listed (a time from which a decode rate could be derived, as
+# since_ready_s or predicted_ms) fails the control
+PILOT_ROW_KEYS = frozenset((
+    "tag", "finish_reason", "predicted_n", "thinking_suppressed", "n_reasoning_chars", "n_content_chars",
+    "draft_n", "draft_n_accepted", "log_draft_calls", "log_gen_drafts", "log_drafted", "log_accept_calls",
+    "log_accepted", "log_graphs_reused", "log_graphs_reused_delta", "log_warmup_complete", "log_warmup_reset",
+    "log_update_failed", "log_disabling", "log_graph_id_reused", "log_trace_lines",
+    "doc", "level", "prompt_n", "usage_prompt_tokens", "expected_tokens", "prompt_ms", "batch_starts",
+    "expected_batch_starts", "batch_starts_ok", "prompt_n_ok", "checkpoints", "degrade_lines", "limit_s",
+    "within_limit", "attempt", "server_instance", "server_pid", "offsets_zeroed", "drafted_any"))
+# the total CUDA reports for the card, as the registration gives it (Phase G, "Load pilot and
+# positive control": "at least 512 MiB under the 24,123 MiB CUDA reports")
+CUDA_TOTAL_MIB = 24123
 # a date or a clock time in a line of offsets.txt
 CLOCK = re.compile(r"^\d{4}-\d\d-\d\d|\d\d:\d\d:\d\d")
 
@@ -289,8 +301,13 @@ def control(pilot: Path, ctx: str | None = None) -> dict:
         peak = (r.get("load_pilot") or {}).get("peak_mib")
         if not totals or len(set(totals)) != 1:
             why.append(f"{arm}: its server logs give CUDA's total as {sorted(set(totals))}, not one value")
-        elif not isinstance(peak, int) or peak > totals[0] - MARGIN_MIB:
-            why.append(f"{arm}: peak {peak} MiB, not at least {MARGIN_MIB} MiB under the {totals[0]} MiB CUDA reports")
+        else:
+            if totals[0] != CUDA_TOTAL_MIB:
+                why.append(f"{arm}: its server logs give CUDA's total as {totals[0]} MiB, not the registered "
+                           f"{CUDA_TOTAL_MIB}")
+            if not isinstance(peak, int) or peak > totals[0] - MARGIN_MIB:
+                why.append(f"{arm}: peak {peak} MiB, not at least {MARGIN_MIB} MiB under the {totals[0]} MiB CUDA "
+                           f"reports")
         # every request answered, or four P or O crashes
         by_tag = {x.get("tag"): x for x in rows}
         for t in tags:
@@ -323,7 +340,7 @@ def control(pilot: Path, ctx: str | None = None) -> dict:
                 why.append(f"{arm} {t}: batch starts {x.get('batch_starts')}, not {want}")
             if x.get("degrade_lines") != 0:
                 why.append(f"{arm} {t}: `{DEGRADE}` lines inside it: {x.get('degrade_lines')}")
-            kept = [k for k in NO_ROW_KEYS if k in x]
+            kept = sorted(k for k in x if k not in PILOT_ROW_KEYS)
             if kept:
                 why.append(f"{arm} {t}: the row keeps {kept}")
         levels = {meta[base_tag(str(x.get('tag')))]["level"] for x in rows if base_tag(str(x.get("tag"))) in meta}

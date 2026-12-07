@@ -73,6 +73,8 @@ LOW = (1024, 16384, 65536)
 SHORT, MID = 1024, 65536
 DOCS = tuple(GP.DOC_ORDER)          # b1 c1 b2 c2 b3 c3 b4 c4
 ROUNDS = ("sq1", "retry", "retry2")
+# the built prompts (bench/g_prompts.py build), each compared with the manifest's sha256 when present
+PROMPT_DIR = ROOT / "bench" / "g_build" / "prompts"
 MIN_TOKENS = A.MIN_TOKENS           # a request counts with at least 32 tokens, ended by length or stop
 MAX_TOKENS = 512
 MIN_BLOCKS = 4                      # blocks a document kept in a comparison needs
@@ -309,8 +311,11 @@ def load(run_dir: Path) -> dict:
     tree = (ROOT / "bench" / "g_prompts_manifest.json").read_bytes()
     if hashlib.sha256(tree).hexdigest() != sha:
         problems.append("bench/g_prompts_manifest.json in this tree is not the registered manifest")
-    pdir = ROOT / "bench" / "g_build" / "prompts"
+    pdir = PROMPT_DIR
     by_file = {p["file"]: p["file_sha256"] for p in json.loads(tree)["prompts"]}
+    if not pdir.is_dir():
+        notes.append(f"{pdir.relative_to(ROOT) if pdir.is_relative_to(ROOT) else pdir} is not in this tree: the "
+                     f"prompt files were not compared with the manifest's sha256")
     for f in sorted(pdir.glob("*.json")) if pdir.is_dir() else []:
         if hashlib.sha256(f.read_bytes()).hexdigest() != by_file.get(f.name):
             problems.append(f"{f.name} does not have the manifest's sha256")
@@ -711,7 +716,12 @@ def in_window(a: dict) -> bool:
 
 
 def sensitivity(tab: dict, out: set) -> dict:
-    """The four analyses' tables and left-out cells."""
+    """The four analyses' tables and left-out cells.
+
+    Each analysis starts from the main reading's left-out cells (`out`) and adds
+    its own; the cells are not recomputed on the requests an analysis keeps,
+    as the registration's sensitivity text says: "cells left out in the main
+    reading stay out"."""
     rep = {(a["doc"], a["level"]) for a in tab.values() if repeats_span(A.text(a["row"]))}
     full = {(a["doc"], a["level"]) for a in tab.values() if a["row"]["predicted_n"] != MAX_TOKENS}
     return {

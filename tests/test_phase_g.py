@@ -2290,8 +2290,14 @@ class ThePilotControl(unittest.TestCase):
                                                  f"24123 MiB CUDA reports"], peak)
         # the total is the one the server's log gives, not a number of the control's
         k = PilotKit({"cuda_total_mib": 23500})
-        self.assertIn("baseline: peak 23000 MiB, not at least 512 MiB under the 23500 MiB CUDA reports",
-                      reasons(k.control()))
+        why = reasons(k.control())
+        self.assertIn("baseline: peak 23000 MiB, not at least 512 MiB under the 23500 MiB CUDA reports", why)
+        # and a total other than the registered 24,123 fails the control, margin or not
+        self.assertIn("baseline: its server logs give CUDA's total as 23500 MiB, not the registered 24123", why)
+        k = PilotKit({"cuda_total_mib": 25000})
+        why = reasons(k.control())
+        self.assertIn("baseline: its server logs give CUDA's total as 25000 MiB, not the registered 24123", why)
+        self.assertNotIn("peak", why)
 
     def test_detectors_fire_on_their_fixtures_and_not_on_the_clean_one(self):
         self.assertEqual(self.clean.control()["reasons"], [])
@@ -2357,6 +2363,14 @@ class ThePilotControl(unittest.TestCase):
         k = self.copy()
         k.edit("baseline", lambda r: r["rows"][0].update(predicted_ms=812.5))
         self.assertIn("baseline g_b1_1024: the row keeps ['predicted_ms']", reasons(k.control()))
+        # a key no list of times names fails it too: a row may keep only the pilot row's keys
+        k = self.copy()
+        k.edit("baseline", lambda r: r["rows"][0].update(since_ready_s=40.0))
+        self.assertIn("baseline g_b1_1024: the row keeps ['since_ready_s']", reasons(k.control()))
+        # the list is the runner's
+        m = runner_module()
+        self.assertEqual(GC.PILOT_ROW_KEYS, frozenset(m.G_PILOT_ROW) | {"drafted_any"})
+        self.assertEqual(set(m.g_pilot_row({"tag": "x"})), GC.PILOT_ROW_KEYS)
         for line in ("slot update_slots: id  0 | task 3 | prompt processing progress, n_tokens = 960",
                      "slot print_timing: id  0 | task 3 | n_gen =    100, tg = 129.38 t/s"):
             k = self.copy()
@@ -3050,6 +3064,15 @@ class TheReportsGates(unittest.TestCase):
         def gate(run):
             run.man["crash_gate"] = ["bash", "bench/gpu_state.sh", "--expect"]
         self.gated("sq1 crash gate is ['bash', 'bench/gpu_state.sh', '--expect'], not the zeroed check", before=gate)
+
+    def test_a_tree_without_the_built_prompts_says_so(self):
+        run = GRun(noisy(GAIN, run_sd=0.02))
+        note = "is not in this tree: the prompt files were not compared with the manifest's sha256"
+        for pdir, said in ((scratch() / "none", True), (scratch(), False)):
+            with mock.patch.object(GR, "PROMPT_DIR", pdir):
+                rc, out = run.report()
+            self.assertEqual(rc, 0, out[-2000:])
+            self.assertEqual(note in out, said, out[-2000:])
 
     @staticmethod
     def retried(run) -> None:
