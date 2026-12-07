@@ -413,10 +413,10 @@ n − 28 and 4 tokens, so most of it is in the middle batch.
   whose middle batch was 150 to 340 tokens; none of the 229 whose middle
   batch was 350 to 420 did, nor any of the 76 at 120 to 140.
 - With `-ub 128`, 3 of 6,129 crashed, all at one 428-token prompt.
-- With `CUDA_LAUNCH_BLOCKING=1`, 7 of 4,689 MT-Bench prompt requests crashed, all
-  caught at the error check after llama.cpp's quantised matrix-multiply kernel
-  (`launch_mul_mat_q`). This does not separate a defect in that kernel from a
-  card driven past its margin.
+- With `CUDA_LAUNCH_BLOCKING=1`, 7 of 4,689 MT-Bench prompt requests
+  crashed, all caught at the error check after llama.cpp's quantised
+  matrix-multiply kernel (`launch_mul_mat_q`). This does not separate a
+  defect in that kernel from a card driven past its margin.
 
 Whether the clock offsets are needed for the hang is not known yet; a run
 with them removed is planned. The registered phases above all ran at the
