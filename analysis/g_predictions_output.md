@@ -128,7 +128,7 @@ Phase B: 3 of 63 llama-bench attempts failed (Xids 109; 13, 31; 13, 43), 2 witho
 
 ### The crash rule's test (own-cause crashes, an MTP arm against the baseline)
 
-One-sided exact binomial of the arm's share of the two arms' own-cause crashes, against its share of their attempts; failing when p < 0.05. With 192 attempts each, the fewest crashes that make an arm failing, by the baseline's count:
+One-sided exact binomial of the arm's share of the two arms' own-cause crashes, against its share of the prompt tokens they sent; failing when p < 0.05. With equal shares (192 requests each), the fewest crashes that make an arm failing, by the baseline's count:
 - baseline 0: 5 (p 0.0312; 4 gives 0.0625)
 - baseline 1: 7 (p 0.0352; 6 gives 0.0625)
 - baseline 2: 9 (p 0.0327; 8 gives 0.0547)

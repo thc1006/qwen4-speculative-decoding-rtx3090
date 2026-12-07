@@ -52,8 +52,11 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    same request again; after its second crash in the invocation mark it
    `left_for_retry` and go on with the next request on a new instance; after
    the invocation's fifth crash stop and mark every unsent request
-   `left_for_retry`. Every row gets `server_instance`, `server_pid`, `attempt`
-   and `since_ready_s`. `crashed` becomes a list; `validate_run` and
+      `left_for_retry`. Under `BENCH_LOAD_PILOT=on` a request gets four
+   attempts, the invocation has no crash limit, and nothing is left for
+   retry. Every row gets `server_instance`, `server_pid`, `attempt` and
+   `since_ready_s` (seconds from the server's ready time to the request's
+   send). `crashed` becomes a list; `validate_run` and
    `analysis/d_report.py`'s readers accept the list only under
    `BENCH_RESUME=on`.
 6. **Crash class.** Each crash entry holds the kernel log's Xid lines while
@@ -107,7 +110,8 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    PREREGISTRATION.md, never from the environment.
 2. **`D_PILOT=load-g1`**: `OUT=results/pilot/gload_<stamp>`, the three arms
    with `BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on
-   BENCH_PILOT_SET=g1` and g1's environment, then `python3
+      BENCH_PILOT_SET=g1` and g1's environment without `BENCH_REQUEST_LIMITS`,
+   so that every pilot request gets 900 s (a test pins it), then `python3
    bench/g_control.py` on it. `pilot_flatten` and the no-samplers rule apply
    unchanged.
 3. **g1 needs a passing control**, as e1 and f1 do: the newest
@@ -127,10 +131,11 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
 
 ## New files
 
-- `bench/g_control.py`: the pilot's checks (every server loads, every
-  request answered within four attempts and 900 s, P crashes not failing
-  the pilot; an allocation failure or a server that does not load is a
-  failed margin; `prompt_n` and
+- `bench/g_control.py`: the pilot's checks (every request answered within
+  four attempts and 900 s, except one whose four attempts all ended in P
+  crashes; an allocation failure in a server's log is a failed margin; a
+  load that fails without one is a crash, and four such attempts stop the
+  pilot; a pilot hang stops it; `prompt_n` and
   `usage.prompt_tokens` equal the manifest, the repeat included; both
   contexts `n_ubatch = 128` and `n_ctx_seq` equal to `-c`, target `K (f16)`;
   no `Drafts may degrade`; batch starts 0, 24, every 2,048 after 24 up to
@@ -141,9 +146,13 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
   block terms, Welch-Satterthwaite), d and e, the four families, the placebo
   gate on e (d described; a document needs two of three pairs, a level six
   documents), the positive control, the crash classes and the crash rule's exact
-  test weighted by prompt tokens sent, the described P-crash comparison, the
-  four sensitivity analyses, the
-  decision, prediction scoring, and `--retries N`.
+  test weighted by prompt tokens sent (a crashed attempt counts its whole
+  prompt, a crash before any request none), the described P-crash comparison
+  with the same weighting, which failing verdicts rest only on crashes whose
+  kernel log could not be read, the four sensitivity analyses (the 60 s
+  window on `since_ready_s`, instances after the first only; a level an
+  analysis leaves unjudged reported as not reached), the decision,
+  prediction scoring, and `--retries N`.
 - `analysis/g_more.py`: step split by level (drafting from the statistics
   line's `dur`, differenced per instance), rho_draft and rho_rest, clocks and
   power in decode windows and in the 10 s before each request, prompt time by
@@ -151,7 +160,8 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
   `bench/g_prompts.py`'s tokenizer, no GPU), answers against
   `bench/g_sources.json`, rate against requests since a restart.
 - `tests/test_phase_g.py`, with `tests/fake_llama_server.py` extended to
-  crash at request k (with and without the n - 4 checkpoint line before it), hang at
+  crash at request k (with and without the n - 4 checkpoint line before
+  it), hang at
   request k, and write `cached n_tokens`, checkpoint, `n_ubatch`, `n_gen`
   and `Drafts may degrade` lines:
   - manifest: a changed byte in a prompt file refuses; a changed manifest
@@ -168,7 +178,18 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
     as O, an `n_gen =` line without the checkpoint line still reading as P,
     and the location (prefill, after the prompt);
   - crash rule: 5 own crashes against 0 fails an arm and 4 does not; P
-    crashes in any number fail none; unequal attempts move the share;
+        crashes in any number fail none; unequal prompt tokens sent move the
+    share; a crash with an unreadable kernel log reads as O in an MTP arm and
+    is left out of the baseline's count;
+  - pilot: a request with four P-crashed attempts does not fail it and five
+    crashes do not end it; an `out of memory` line fails the margin and a
+    load failure without one does not; a pilot request past 900 s stops it;
+    the pilot's limit is 900 s whatever g1's environment holds;
+  - placebo thresholds: a document with one complete pair is left out, a
+    level with five documents gets no verdicts;
+  - sensitivity: the 60 s window drops a restarted instance's early requests
+    and none of the first instance's; the retry-round analysis drops only
+    retry rows;
   - detectors both ways: a reused prefix (`prompt_n` short) and not; a batch
     start off the computed ones and not; a `Drafts may degrade` line inside a
     request and only outside it; `n_ubatch = 512` and 128;
@@ -180,5 +201,7 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
   - pilot scrub: `prompt processing`, `n_gen` and `predicted_ms` removed,
     `prompt_ms` kept.
 - `tests/mutate.py`: a mutation for each new guard (manifest hash, argv and
-  `-ub`, limit, resume caps, crash class, crash rule, the four detectors, odd
-  Williams, placebo gate, pilot scrub).
+    `-ub`, limit, resume caps, crash class, crash rule and its weighting, the
+  unreadable-log rule, the pilot's attempts, limit and margin rules, the
+  four detectors, odd Williams, placebo gate and thresholds, the sensitivity
+  windows, pilot scrub).

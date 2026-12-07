@@ -230,7 +230,7 @@ def binom_sf(k: int, n: int, p: float) -> float:
 
 def own_cause_p(k_arm: int, a_arm: int, k_base: int, a_base: int) -> float:
     """The crash rule's test: one-sided exact binomial of the arm's share of the two arms'
-    own-cause crashes, against its share of their attempts."""
+    own-cause crashes, against its share of the prompt tokens they sent (a_arm, a_base)."""
     n = k_arm + k_base
     return 1.0 if n == 0 else binom_sf(k_arm, n, a_arm / (a_arm + a_base))
 
@@ -521,7 +521,7 @@ def main(argv=None) -> int:
     print("\n### The crash rule's test (own-cause crashes, an MTP arm against the baseline)\n")
     att = BLOCKS * len(prompts)
     print(f"One-sided exact binomial of the arm's share of the two arms' own-cause crashes, against its share of "
-          f"their attempts; failing when p < {ALPHA}. With {att} attempts each, the fewest crashes that make an arm "
+          f"the prompt tokens they sent; failing when p < {ALPHA}. With equal shares ({att} requests each), the fewest crashes that make an arm "
           "failing, by the baseline's count:")
     for kb in range(0, 4):
         ka = next(k for k in range(0, 60) if own_cause_p(k, att, kb, att) < ALPHA)
