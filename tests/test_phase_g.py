@@ -2983,6 +2983,162 @@ class TheRetryLists(unittest.TestCase):
         self.assertEqual(len(out.splitlines()), 6)
 
 
+def reading(run: "GRun"):
+    """The report's reading of a saved run: (data, comparisons judged with no gate, the Data)."""
+    data = GR.load(run.save())
+    tab = GR.table(data["attempts"])
+    gd = GR.Data(tab, GR.left_out(tab), data["top"])
+    comps = GR.comparisons(gd)
+    GR.judge(comps, set(), GR.placebo(gd), False)
+    return data, comps, gd
+
+
+class TheReportsGates(unittest.TestCase):
+    """Each registered reason for no verdicts, one at a time, on a run that
+    passes every other: exit 1 and a `No verdicts:` line naming it."""
+
+    def gated(self, text: str, before=None, after=None) -> None:
+        run = GRun(noisy(GAIN, run_sd=0.02))
+        if before:
+            before(run)
+        d = run.save()
+        if after:
+            after(d)
+        buf = __import__("io").StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = GR.main([str(d)])
+        out = buf.getvalue()
+        line = next((x for x in out.splitlines() if x.startswith("No verdicts: ")), "")
+        self.assertIn(text, line, out[-3000:])
+        self.assertEqual(rc, 1, out[-3000:])
+
+    @staticmethod
+    def env(d: Path, old: str, new: str) -> None:
+        e = (d / "env.txt").read_text()
+        assert e.count(old) == 1, old
+        (d / "env.txt").write_text(e.replace(old, new))
+
+    def test_the_run_without_a_change_passes(self):
+        rc, out = GRun(noisy(GAIN, run_sd=0.02)).report()
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertNotIn("No verdicts", out)
+
+    def test_run_complete(self):
+        self.gated("the driver did not write RUN_COMPLETE", after=lambda d: (d / "RUN_COMPLETE").unlink())
+
+    def test_the_pilot_line(self):
+        self.gated("env.txt does not record a run that is not a pilot",
+                   after=lambda d: self.env(d, "pilot: 0 ", "pilot: load-g1 "))
+
+    def test_the_positive_control_line(self):
+        self.gated("env.txt records no passing positive control from a Phase G load pilot",
+                   after=lambda d: self.env(d, "positive control: pass", "positive control: refused"))
+
+    def test_offsets_not_restored(self):
+        self.gated("the run has OFFSETS_NOT_RESTORED", after=lambda d: (d / "OFFSETS_NOT_RESTORED").write_text("x\n"))
+
+    def test_stopped_txt(self):
+        self.gated("the run has STOPPED.txt", after=lambda d: (d / "STOPPED.txt").write_text("x\n"))
+
+    def test_hang_json(self):
+        self.gated("sq1 has HANG.json", after=lambda d: (d / "sq1" / "HANG.json").write_text("{}\n"))
+
+    def test_driver_gone_json(self):
+        self.gated("sq1 has DRIVER_GONE.json", after=lambda d: (d / "sq1" / "DRIVER_GONE.json").write_text("{}\n"))
+
+    def test_the_manifests_crash_gate(self):
+        def gate(run):
+            run.man["crash_gate"] = ["bash", "bench/gpu_state.sh", "--expect"]
+        self.gated("sq1 crash gate is ['bash', 'bench/gpu_state.sh', '--expect'], not the zeroed check", before=gate)
+
+    @staticmethod
+    def retried(run) -> None:
+        run.drop("spec-mtpe-n1", 2, "g_c1_65536")
+        rec = run.recs[("sq1", "spec-mtpe-n1", 2)]
+        rec["crashed"] = [GRun.crash("g_c1_65536", a) for a in (1, 2)]
+        rec["left_for_retry"] = ["g_c1_65536"]
+        run.retry("retry", "spec-mtpe-n1", 2, ["g_c1_65536"])
+
+    def test_a_retrys_manifest(self):
+        def kv(d):
+            f = d / "retry_spec-mtpe-n1_rep2" / "manifest.json"
+            m = json.loads(f.read_text())
+            m["kv"] = "q8_0"
+            f.write_text(json.dumps(m))
+        self.gated("retry_spec-mtpe-n1_rep2 manifest kv is 'q8_0', the registration 'f16'", before=self.retried,
+                   after=kv)
+
+    def test_a_retry_records_block(self):
+        def block(d):
+            f = d / "retry_spec-mtpe-n1_rep2" / "spec-mtpe-n1__rep0.json"
+            r = json.loads(f.read_text())
+            r["block"] = 3
+            f.write_text(json.dumps(r))
+        self.gated("retry_spec-mtpe-n1_rep2/spec-mtpe-n1__rep0.json records block 3, not 2", before=self.retried,
+                   after=block)
+
+
+class TheBoundsAndPredictions(unittest.TestCase):
+    """The choice and the step at one-sided 97.5 % bounds, the others at 98.75 %
+    two-sided; each prediction scored hit and miss; the retries stopped only
+    for a reason the baseline shares."""
+
+    def test_the_choice_and_the_step_use_one_sided_bounds(self):
+        _, comps, gd = reading(GRun(noisy(GAIN, run_sd=0.02)))
+        seen = set()
+        for c in comps:
+            if c["family"] == "choice":
+                vals, gone = gd.d(GR.MTP[0], GR.MTP[1], c["level"])
+            elif c["family"] == "step":
+                vals, gone = gd.step(c["arm"])
+            else:
+                continue
+            seen.add(c["family"])
+            one = GR.estimate(vals, 0.95, gone)
+            two = GR.estimate(vals, GR.LEVEL4, gone)
+            self.assertEqual((c["est"]["lo"], c["est"]["hi"]), (one["lo"], one["hi"]), c["family"])
+            self.assertNotEqual((c["est"]["lo"], c["est"]["hi"]), (two["lo"], two["hi"]), c["family"])
+        self.assertEqual(seen, {"choice", "step"})
+        for c in comps:
+            if c["family"] in ("question", "decision", "positive"):
+                self.assertEqual(c["est"]["level"], GR.LEVEL4, c["family"])
+
+    def scored(self, effects) -> dict:
+        data, comps, gd = reading(GRun(noisy(effects, run_sd=0.02)))
+        return {k.split(".")[0]: v for k, v in GR.predictions(gd, comps, set(), False)}
+
+    def test_each_prediction_hit_and_missed(self):
+        lo, hi = GR.registered_retention_range()
+        top = 130048
+        # every arm decodes at the baseline's retention at the top level, times its own gain there
+        ret = (lo + hi) / 2
+        hit = dict(GAIN)
+        hit[("baseline", top)] = math.log(ret)
+        hit[("spec-mtpe-n1", top)] = math.log(1.30 * 0.85 * ret)
+        hit[("spec-mtpe-n2", top)] = math.log(1.35 * 0.80 * ret)
+        got = self.scored(hit)
+        for n in ("1", "3", "4", "5"):
+            self.assertTrue(got[n].startswith("hit"), (n, got[n]))
+        ret = min(1.0, hi * 1.1)
+        miss = dict(GAIN)
+        miss[("baseline", top)] = math.log(ret)
+        miss[("spec-mtpe-n1", top)] = math.log(1.30 * ret)
+        miss[("spec-mtpe-n2", top)] = math.log(1.35 * 1.10 * ret)
+        got = self.scored(miss)
+        for n in ("1", "3", "4", "5"):
+            self.assertTrue(got[n].startswith("miss"), (n, got[n]))
+
+    def test_the_retries_stop_only_for_a_reason_the_baseline_shares(self):
+        def att(arm, ok):
+            return {"round": "sq1", "answered": True, "attempt": 1, "ok": ok, "arm": arm,
+                    "why": "" if ok else "its argv differs from the registration"}
+        mtp_only = [att(a, False) for a in GR.MTP for _ in range(3)] + [att(GR.BASE, True) for _ in range(6)]
+        self.assertIsNone(GR.common_reason(mtp_only))
+        shared = [att(a, False) for a in GR.MTP for _ in range(3)] + [att(GR.BASE, False)] + \
+            [att(GR.BASE, True) for _ in range(5)]
+        self.assertEqual(GR.common_reason(shared), ("its argv differs from the registration", 7, 12))
+
+
 class TheDecision(unittest.TestCase):
     """The registered rule over judged comparisons; a comparison not judged gives
     no decision unless every way it could go gives the same one."""
