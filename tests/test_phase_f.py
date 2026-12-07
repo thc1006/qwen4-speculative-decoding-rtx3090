@@ -198,7 +198,12 @@ class TheServersEnvironment(unittest.TestCase):
                "HOME": "/nowhere", "CUDA_VISIBLE_DEVICES": "0"}
         p = subprocess.Popen(["sleep", "30"], env=env)
         try:
-            got = m._runtime_env(p.pid)
+            # until the child has exec'd: before that /proc shows this process's environment
+            for _ in range(100):
+                got = m._runtime_env(p.pid)
+                if got:
+                    break
+                time.sleep(0.02)
         finally:
             p.kill()
             p.wait()
@@ -277,7 +282,7 @@ class ThePilotsLevelAndDebugVariables(unittest.TestCase):
 
 # a server log at -lv 5 with the graph debug lines: warm-up, then two requests
 def debug_log(reused=(10, 40, 90), resets=(3, 5), complete=(4, 6), graph_id=(30, 40), trace=(20, 30),
-              disabled=False):
+              disabled=False, debug_accepted=False):
     out = ["0.00.000.001 I startup\n"]
     if disabled:
         out.append("0.00.000.002 W llama_context: graph reuse disabled\n")
@@ -291,6 +296,13 @@ def debug_log(reused=(10, 40, 90), resets=(3, 5), complete=(4, 6), graph_id=(30,
         out += ["0.02.000.002 D ggml_backend_cuda_graph_compute: CUDA graph warmup complete\n"] * complete[i]
         out += [f"0.02.000.003 D CUDA Graph id {k} reused\n" for k in range(graph_id[i])]
         out += ["0.02.000.004 I slot update_slots: id  0 | task 1 | accepted  1/ 2 draft tokens\n"] * trace[i]
+        if debug_accepted:
+            # -lv 5's own line after every verified draft (server-context.cpp:5036), and a
+            # trace line for a draft whose state was restored (4945)
+            out += ["0.02.000.006 D slot update_slots: id  0 | task 1 | accepted 1/2 draft tokens, new n_tokens "
+                    "= 57\n"] * trace[i]
+            out.append("0.02.000.007 I slot update_slots: id  0 | task 1 | accepted  0/ 2 draft tokens (restore "
+                       "checkpoint)\n")
         out.append("0.02.000.005 D srv  log_server_r: response: {\"timings\": {\"predicted_ms\": 1234.5}}\n")
         out.append(f"0.02.500.000 I slot print_timing: id  0 | task {i + 1} |        eval time =  1410.08 ms /   158 "
                    f"tokens (    8.98 ms per token,   111.34 tokens per second)\n")
@@ -312,7 +324,10 @@ class ThePilotKeepsCounts(unittest.TestCase):
         self.assertEqual([r["log_graph_id_reused"] for r in rows], [30, 40])
         self.assertEqual([r["log_trace_lines"] for r in rows], [20, 30])
         self.assertEqual([r["log_update_failed"] for r in rows], [0, 0])
-        self.assertEqual(facts, {"graphs_reused_warmup": [10], "reuse_disabled_lines": 0, "trace_on_lines": 1})
+        # over the whole log: the warm-up's capture and the update failure after the last request too
+        self.assertEqual(facts, {"graphs_reused_warmup": [10], "reuse_disabled_lines": 0, "trace_on_lines": 1,
+                                 "whole_log": {"warmup_complete": 11, "warmup_reset": 8, "update_failed": 1,
+                                               "disabling": 0, "graph_id_reused": 70}})
         self.assertEqual(m.log_graph_counts(debug_log(disabled=True), 2, 1)[1]["reuse_disabled_lines"], 1)
         self.assertIsNone(m.log_graph_counts(debug_log(), 3, 1))
         self.assertIsNone(m.log_graph_counts(debug_log(), 2, 0))
@@ -418,11 +433,15 @@ def fpilot_records(D, man, arms, counts_of, crash=(), pid0=7000):
         facts = ({"spec_started": True, "spec_lines": True, "spec_stats_types": ["draft-mtp"],
                   "spec_params": {"n_max": str(p["n_max"]), "n_min": "1", "p_min": f"{p['p_min']:.2f}",
                                   "backend_sampling": "1"}} if mtp else {"spec_started": False, "spec_lines": False})
+        g0 = a.endswith("-g0")
+        whole = {"warmup_complete": 0 if g0 else 9, "warmup_reset": 0 if g0 else sum(c["reset"] for c in
+                 counts_of(a)) + 2, "update_failed": 0, "disabling": 0, "graph_id_reused": 0 if g0 else 700}
         out[a] = {"arm": a, "repeat": 0, "server_pid": pid0 + k, "argv": argv,
+                  "server_lib_sha256": {"libllama.so": "l" * 64},
                   "crashed": {"tag": "mt80", "error": "RemoteDisconnected"} if a in crash else None,
                   "server_env": {**D.env_of(a), **debug}, "server_log_facts": facts,
                   "rows": [] if a in crash else rows,
-                  "log_graph_facts": {"graphs_reused_warmup": [0 if r0 else 10],
+                  "log_graph_facts": {"graphs_reused_warmup": [0 if r0 else 10], "whole_log": whole,
                                       "reuse_disabled_lines": 2 if r0 else 0, "trace_on_lines": 1}}
     return out
 
@@ -431,7 +450,8 @@ def fpilot_manifest(D, server_bin, target, arms):
     debug = {"GGML_CUDA_GRAPH_DEBUG": "1", "LLAMA_TRACE": "1"}
     return {"server_bin": server_bin, "target": target, "draft": None, "load_pilot": True, "think": "on",
             "repeats": 1, "arms": {a: D.flags_of(a) for a in arms}, "graph_debug": True,
-            "log_args": ["-lv", "5"], "arm_env": {a: {**D.env_of(a), **debug} for a in arms}}
+            "log_args": ["-lv", "5"], "arm_env": {a: {**D.env_of(a), **debug} for a in arms},
+            "server_lib_sha256": {"libllama.so": "l" * 64}}
 '''
 _CORE: dict = {}
 exec(FPILOT_CORE, _CORE)
@@ -490,13 +510,20 @@ def write_fpilot(d: Path, *, counts=None, server_bin="/x/llama-server", target="
     return d
 
 
-def write_retry(d: Path, arm: str, *, crashed=False, server_bin="/x/llama-server", target="/m/t.gguf"):
+def write_retry(d: Path, arm: str, *, crashed=False, server_bin="/x/llama-server", target="/m/t.gguf",
+                marker=None, libs=None):
     rd = d / f"f1_retry_{arm}"
     rd.mkdir()
     man = fpilot_manifest(D, server_bin, target, [arm])
+    if libs is not None:
+        man["server_lib_sha256"] = libs
     (rd / "manifest.json").write_text(json.dumps(man))
     rec = fpilot_records(D, man, [arm], default_pilot_counts, {arm} if crashed else set(), 8000)[arm]
+    if libs is not None:
+        rec["server_lib_sha256"] = libs
     (rd / f"{arm}__rep0.json").write_text(json.dumps(rec))
+    for m in (marker if marker is not None else ("RUN_FAILED.json" if crashed else "RUN_COMPLETE.json",)):
+        (rd / m).write_text("{}")
     return rd
 
 
@@ -780,7 +807,8 @@ def build_f1(d: Path, model=None, *, seed=3, edit=None, **kw) -> Path:
         log.write_text(f1_log(arm, rows, mrows, cond == "r0"))
         f.write_text(json.dumps(rec))
     env = (d / "env.txt").read_text()
-    (d / "env.txt").write_text(env + f"positive control: pass /r/results/pilot/fload_x commit {'a' * 40}\n")
+    (d / "env.txt").write_text(env + f"positive control: pass /r/results/pilot/fload_x commit {'a' * 40}\n"
+                               f"git: {'a' * 40} 0 modified tracked files\n")
     return d
 
 
@@ -837,7 +865,7 @@ class TheF1Reading(unittest.TestCase):
         self.assertIn("- 1a. z_G is shown above 0", v)
         self.assertRegex(v, r"- 1b\. spec-mtpe-n2-p30-g0's excess, point estimate 1\.\d+ ms, at most 0\.5 ms: fails")
         self.assertRegex(v, r"- 2b\. spec-mtpe-n2-r0's rest less spec-mtpe-n2's, point estimate 2\.\d+ ms, at most "
-                            r"1\.5 ms: fails")
+                            r"1\.5 ms \(read as: [^)]*\): fails")
 
     def test_the_excess_vanishing_with_graphs_off_and_reuse_off_adding_more_than_half(self):
         rc, out = self.run_model(e_on=1.5, e_off=0.0, inc=3.5)
@@ -979,15 +1007,15 @@ class TheF1Reading(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             rc, out = report(build_f1(Path(t) / "f1_x", skip=skip))
         v = part(out, "## Verdicts")
-        self.assertIn("- z_G: not judged: 3 blocks in which all its arms counted, fewer than 4", v)
+        self.assertIn("- z_G: not judged: 3 blocks with a value, fewer than 4 (3 in which all its arms counted)", v)
         self.assertIn("- z_R: below 0", v)
-        self.assertIn("- 1. not scored: 3 blocks in which all its arms counted, fewer than 4", v)
+        self.assertIn("- 1. not scored: 3 blocks with a value, fewer than 4 (3 in which all its arms counted)", v)
         self.assertIn("not decided: z_G not judged", v)
         skip = {("spec-mtpe-n1", r) for r in range(7)}
         with tempfile.TemporaryDirectory() as t:
             rc, out = report(build_f1(Path(t) / "f1_x", skip=skip))
         # c needs spec-mtpe-n1's line: z_R's four arms
-        self.assertIn("- z_R: not judged: 3 blocks in which all its arms counted, fewer than 4",
+        self.assertIn("- z_R: not judged: 3 blocks with a value, fewer than 4 (3 in which all its arms counted)",
                       part(out, "## Verdicts"))
         self.assertEqual(D.F_CONTRASTS["z_R"], ("spec-mtpe-n2", "spec-mtpe-n2-r0", T, "spec-mtpe-n1"))
         self.assertEqual(len(D.F_CONTRASTS["z_G"]), 6)
@@ -1187,6 +1215,99 @@ class ThePredictionsAsRegistered(unittest.TestCase):
 
 
 # ------------------------------------------------------------------ the driver --
+class TheReviewsFixes(unittest.TestCase):
+    """The fixes two reviews of the harness asked for, each with what it guards."""
+
+    def test_a_contrast_not_judged_says_why_its_blocks_gave_no_value(self):
+        def req(rest, width, steps=200, reused=150):
+            return {"rest": rest, "width": width, "steps": steps, "reused": reused}
+        cells = {}
+        for rep in range(5):
+            n2w = 2.2 if rep == 2 else 3.0
+            tr = 200 if rep == 1 else 150
+            cells[(rep, "spec-mtpe-n1")] = {"_f1": {t: req(10.0, 2.0) for t in "ab"}}
+            cells[(rep, "spec-mtpe-n2")] = {"_f1": {t: req(11.0, n2w) for t in "ab"}}
+            cells[(rep, T)] = {"_f1": {t: req(11.5, 2.5, 200, tr) for t in "ab"}}
+            cells[(rep, "spec-mtpe-n2-r0")] = {"_f1": None if rep == 0 else {t: req(11.2, 3.0) for t in "ab"}}
+        fv = D.f_values(cells, ["a", "b"])["z_R"]
+        self.assertEqual((fv["unread"], fv["no_c"], fv["no_cell"], fv["counted"]), ([0], [1], [2], [0, 1, 2, 3, 4]))
+        e = D.f_estimate(fv["vals"], D.F_LEVEL)
+        self.assertEqual(D.f_why("z_R", e, {}, {}, fv),
+                         "2 blocks with a value, fewer than 4 (5 in which all its arms counted; a counted arm-run's "
+                         "log lines not pairing with its requests in blocks [0]; no c, its rebuilt steps 0 or fewer "
+                         "in blocks [1]; no cell whose untruncated widths are 0.5 apart in blocks [2])")
+
+    def test_a_request_reusing_more_graphs_than_its_steps_does_not_pair(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build_f1(Path(t) / "f1_x")
+            rec = json.loads((d / "sq1" / f"{T}__rep0.json").read_text())
+            log = d / "sq1" / rec["server_log"]
+            text = log.read_text()
+            vals = [int(x) for x in re.findall(r"graphs reused =\s+(\d+)", text)]
+            s0 = rec["rows"][0]["predicted_n"] - 1 - rec["rows"][0]["draft_n_accepted"]
+            # the first request's reuse jumps above its steps; every later count by as much
+            jump = vals[0] + s0 + 3 - vals[1]
+            it = iter([vals[0]] + [v + jump for v in vals[1:]])
+            log.write_text(re.sub(r"graphs reused =\s+\d+", lambda m_: f"graphs reused = {next(it):10d}", text))
+            data, _ = D.load(d)
+            self.assertIn((0, T), data["cells"])
+            self.assertIsNone(D.f_requests(data["cells"][(0, T)]))
+            rc, out = report(d)
+        self.assertIn("- z_G: blocks [0] left out: a counted arm-run's log lines do not pair with its requests", out)
+        self.assertIn("- z_R: blocks [0] left out: a counted arm-run's log lines do not pair with its requests", out)
+
+    def test_a_g0_arm_shows_no_graph_line_in_its_whole_log(self):
+        m = control_module()
+        for k in ("warmup_complete", "warmup_reset", "update_failed", "graph_id_reused"):
+            arm = "spec-mtpe-n1-g0"
+            d = write_fpilot(Path(scratch()) / "fload_x",
+                             edit={arm: lambda r: r["log_graph_facts"]["whole_log"].update({k: 1})})
+            with self.subTest(k=k):
+                self.assertEqual(m.control(d)["reasons"],
+                                 [f"{arm}: graphs off and its whole log shows CUDA graph lines {{'{k}': 1}}"])
+        d = write_fpilot(Path(scratch()) / "fload_y", edit={"baseline": lambda r: r["log_graph_facts"].pop("whole_log")})
+        self.assertRegex(m.control(d)["reasons"][0], r"^baseline: not 2 requests with their server counts")
+        self.assertEqual(m.control(write_fpilot(Path(scratch()) / "fload_z"))["verdict"], "pass")
+
+    def test_a_run_once_more_completes_on_the_same_libraries(self):
+        m = control_module()
+        pid = 7000 + F_ARMS.index(T)
+        for kw, why in (({"marker": ("RUN_FAILED.json",)}, f"{T}: f1_retry_{T} did not write RUN_COMPLETE.json alone"),
+                        ({"marker": ()}, f"{T}: f1_retry_{T} did not write RUN_COMPLETE.json alone"),
+                        ({"marker": ("RUN_COMPLETE.json", "RUN_FAILED.json")},
+                         f"{T}: f1_retry_{T} did not write RUN_COMPLETE.json alone"),
+                        ({"libs": {"libllama.so": "m" * 64}},
+                         f"{T}: f1_retry_{T} ran with other server libraries than the first round")):
+            d = write_fpilot(Path(scratch()) / "fload_x", crash=[T], kernel=xid_line(pid))
+            write_retry(d, T, **kw)
+            with self.subTest(kw=kw):
+                self.assertEqual(m.control(d)["reasons"], [why])
+
+    def test_the_control_is_of_the_runs_commit(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = build_f1(Path(t) / "f1_x")
+            env = (d / "env.txt").read_text()
+            (d / "env.txt").write_text(env.replace(f"git: {'a' * 40} ", f"git: {'b' * 40} "))
+            rc, out = report(d)
+            self.assertEqual(rc, 1)
+            self.assertIn(f"env.txt's positive control is of commit {'a' * 40}, the run's {'b' * 40}", out)
+            (d / "env.txt").write_text(env.replace(f"git: {'a' * 40} 0 modified tracked files\n", ""))
+            rc, out = report(d)
+        self.assertIn(f"env.txt's positive control is of commit {'a' * 40}, the run's is not recorded", out)
+
+    def test_prediction_2b_says_how_it_is_read(self):
+        p = ThePredictionsAsRegistered().verdict(inc=-0.3)
+        self.assertIn("- 2b. spec-mtpe-n2-r0's rest less spec-mtpe-n2's, point estimate -0.300 ms, at most 1.5 ms "
+                      "(read as: the difference's point estimate is at most 1.5 ms, a negative one included): holds", p)
+
+    def test_a_trace_line_is_counted_once_at_level_5(self):
+        m = pilot_runner()
+        rows, _ = m.log_graph_counts(debug_log(debug_accepted=True), 2, 1)
+        self.assertEqual([r["log_trace_lines"] for r in rows], [21, 31])
+        rows, _ = m.log_graph_counts(debug_log(), 2, 1)
+        self.assertEqual([r["log_trace_lines"] for r in rows], [20, 30])
+
+
 class TheDriverRunsF1(unittest.TestCase):
     """bench/run_d.sh's f1 and load-f1 under tests/test_phase_d.py's stub kit,
     its repository a git checkout so the control's commit can be compared."""

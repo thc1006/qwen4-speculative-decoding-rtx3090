@@ -15,12 +15,14 @@ PREREGISTRATION.md, Phase F, "Load pilot and positive control". The pilot starts
 the ten arms, each with GGML_CUDA_GRAPH_DEBUG=1 and LLAMA_TRACE=1 added to its
 own environment, at -lv 5, and sends each two requests. A pilot arm-run that
 crashes with an Xid 109 is run once more; a second crash fails the control, and
-so does any other crash. Over each arm's two requests, a step being n - 1 -
+so does any other crash. The run once more must write RUN_COMPLETE.json alone
+and hash the same server libraries as the first round. Over each arm's two requests, a step being n - 1 -
 accepted per request, accepted the server's count (none for a baseline):
 
 - every arm with the graphs on logs at least one `CUDA graph warmup complete`;
   every -g0 arm logs none of the three graph lines (`warmup complete`, `warmup
-  reset`, `update failed`) nor `CUDA Graph id`;
+  reset`, `update failed`) nor `CUDA Graph id`, over its two requests and over
+  its whole log, startup and warm-up included;
 - spec-mtpe-n2-p30 and spec-mtpe-n2-p30-r0 log `CUDA graph warmup reset` at
   least 0.15 times a step;
 - baseline, spec-mtpe-n1, spec-mtpe-n2 and spec-mtpe-n2-r0 log it at most 0.10
@@ -65,6 +67,8 @@ COUNTS = ("predicted_n", "log_graphs_reused", "log_graphs_reused_delta", "log_wa
           "log_warmup_reset", "log_update_failed", "log_disabling", "log_graph_id_reused", "log_trace_lines")
 MTP_COUNTS = ("log_draft_calls", "log_gen_drafts", "log_drafted", "log_accepted")
 VERDICT = "f_control.json"
+# the log lines a -g0 arm shows none of, over its whole log (runner's GRAPH_LINES)
+G0_NONE = ("warmup_complete", "warmup_reset", "update_failed", "graph_id_reused")
 XID = 109
 
 
@@ -146,6 +150,10 @@ def checks(arm: str, c: dict) -> list[str]:
         lines = {k: c[k] for k in ("complete", "reset", "update_failed", "graph_id") if c[k]}
         if lines:
             out.append(f"{arm}: graphs off and its log shows CUDA graph lines {lines}")
+        # the whole log, startup and warm-up included, not only the two requests
+        whole = {k: v for k, v in c["whole_log"].items() if k in G0_NONE and v}
+        if whole:
+            out.append(f"{arm}: graphs off and its whole log shows CUDA graph lines {whole}")
     elif not c["complete"] >= 1:
         out.append(f"{arm}: no `CUDA graph warmup complete` over its two requests")
     per = Fraction(c["reset"], c["steps"]) if c["steps"] > 0 else None
@@ -207,6 +215,11 @@ def control(pilot: Path) -> dict:
             p = manifest_problem(m2, [arm], rd.name)
             if p:
                 why.append(p)
+            if not (rd / "RUN_COMPLETE.json").exists() or (rd / "RUN_FAILED.json").exists():
+                why.append(f"{arm}: {rd.name} did not write RUN_COMPLETE.json alone")
+            libs = man.get("server_lib_sha256")
+            if not libs or (m2 or {}).get("server_lib_sha256") != libs or r2.get("server_lib_sha256") != libs:
+                why.append(f"{arm}: {rd.name} ran with other server libraries than the first round")
             r, m_ = r2, (m2 if isinstance(m2, dict) else {})
             retried.append(arm)
         if m_ and r.get("argv") != pilot_argv(m_, arm):
@@ -233,6 +246,8 @@ def control(pilot: Path) -> dict:
         lg = r.get("log_graph_facts")
         if len(rows) != PROMPTS or not all(_isint(x.get(k)) for x in rows for k in need) \
                 or not isinstance(lg, dict) or not _isint(lg.get("reuse_disabled_lines")) \
+                or not (isinstance(lg.get("whole_log"), dict)
+                        and all(_isint(lg["whole_log"].get(k)) for k in G0_NONE)) \
                 or not (isinstance(lg.get("graphs_reused_warmup"), list) and lg["graphs_reused_warmup"]
                         and all(_isint(v) for v in lg["graphs_reused_warmup"])):
             why.append(f"{arm}: not {PROMPTS} requests with their server counts (graphs reused, the CUDA graph "
@@ -250,7 +265,8 @@ def control(pilot: Path) -> dict:
              "trace_lines": sum(x["log_trace_lines"] for x in rows),
              "reused_delta": sum(x["log_graphs_reused_delta"] for x in rows),
              "reused_after": list(lg["graphs_reused_warmup"]) + [x["log_graphs_reused"] for x in rows],
-             "reuse_disabled_lines": lg["reuse_disabled_lines"]}
+             "reuse_disabled_lines": lg["reuse_disabled_lines"],
+             "whole_log": {k: lg["whole_log"][k] for k in G0_NONE}}
         counts[arm] = c
         why += checks(arm, c)
     return {"verdict": "fail" if why else "pass", "reasons": why, "pilot": pilot.name,

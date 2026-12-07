@@ -982,8 +982,14 @@ def gates(run_dir: Path, data: dict) -> list[str]:
     if data["run"] == "e1" and not re.search(r"^positive control: pass \S+ commit [0-9a-f]{40}$", env, re.M):
         why.append("env.txt records no passing positive control from a Phase E load pilot")
     # and Phase F only after its own (bench/f_control.py)
-    if data["run"] == "f1" and not re.search(r"^positive control: pass \S+ commit [0-9a-f]{40}$", env, re.M):
-        why.append("env.txt records no passing positive control from a Phase F load pilot")
+    if data["run"] == "f1":
+        pc = re.search(r"^positive control: pass \S+ commit ([0-9a-f]{40})$", env, re.M)
+        git = re.search(r"^git: ([0-9a-f]{40}) ", env, re.M)
+        if not pc:
+            why.append("env.txt records no passing positive control from a Phase F load pilot")
+        elif not (git and git.group(1) == pc.group(1)):
+            why.append(f"env.txt's positive control is of commit {pc.group(1)}, the run's "
+                       f"{git.group(1) if git else 'is not recorded'}")
     return why
 
 
@@ -1631,6 +1637,7 @@ def f_requests(res: dict):
     a baseline, which drafts nothing), and the target's reused graphs, `graphs
     reused` differenced. From them the rest of the step, (predicted_ms less the
     drafting time) over the steps, and the width, 1 + drafted over the steps.
+    A request that reused more graphs than it had steps does not pair either.
     """
     if "_f1" in res:
         return res["_f1"]
@@ -1647,6 +1654,11 @@ def f_requests(res: dict):
             for r, dg, u0, u1 in zip(rows, d, reused, reused[1:]):
                 s = r["predicted_n"] - 1 - (r.get("draft_n_accepted") or 0)
                 dn = r.get("draft_n") or 0
+                if u1 - u0 > s:
+                    # more graphs reused than the request had steps: its rebuilt
+                    # steps would be negative, so the lines do not pair with it
+                    out = None
+                    break
                 out[r["tag"]] = {"steps": s, "ms": r["predicted_ms"], "dur": dg, "drafted": dn,
                                  "reused": u1 - u0, "n": r["predicted_n"],
                                  "rest": (r["predicted_ms"] - dg) / s if s > 0 else None,
@@ -1676,9 +1688,11 @@ def f_values(cells, use):
     out = {}
     for name, arms in F_CONTRASTS.items():
         vals, side, unread, undefined, narrow, c_of = {}, {}, [], 0, 0, {}
+        counted, no_c = [], []
         for rep in blocks_of(cells):
             if not all((rep, a) in cells for a in arms):
                 continue
+            counted.append(rep)
             q = {a: f_requests(cells[(rep, a)]) for a in arms}
             if any(v is None for v in q.values()):
                 unread.append(rep)
@@ -1704,7 +1718,8 @@ def f_values(cells, use):
                 excess_ms = sum(e * x_of[t][F_TRUNC]["steps"] for t, e in ex.items())
                 rebuilt = sum(x_of[t][F_TRUNC]["steps"] - x_of[t][F_TRUNC]["reused"] for t in ex)
                 if not ex or rebuilt <= 0:
-                    unread.append(rep)
+                    if ex:
+                        no_c.append(rep)
                     continue
                 c = excess_ms / rebuilt
                 c_of[rep] = (excess_ms, rebuilt, c)
@@ -1712,8 +1727,11 @@ def f_values(cells, use):
                     d = x_of[t]["spec-mtpe-n2-r0"]["rest"] - x_of[t]["spec-mtpe-n2"]["rest"]
                     vals[(rep, t)] = d - c / 2
                     side[(rep, t)] = d
+        valued = {k[0] for k in vals}
         out[name] = {"vals": vals, "side": side, "unread": unread, "undefined": undefined, "narrow": narrow,
-                     "c": c_of}
+                     "c": c_of, "counted": counted, "no_c": no_c,
+                     "no_cell": [rep for rep in counted if rep not in valued and rep not in unread
+                                 and rep not in no_c]}
     return out
 
 
@@ -1732,14 +1750,23 @@ def f_estimate(v: dict, level: float):
     return {"m": m, "lo": lo, "hi": hi, "df": df, "blocks": len(reps), "prompts": len(tags), "cells": len(v)}
 
 
-def f_why(name: str, e, fail, crashing_):
+def f_why(name: str, e, fail, crashing_, info=None):
     """Why a contrast is not judged, or None: an arm failing or crashing, or fewer
-    than four blocks in which all its arms counted."""
+    than four blocks with a value, with how many blocks had all its arms counted
+    and why the others among them gave none (`f_values`)."""
     out = [a for a in F_CONTRASTS[name] if a in fail or a in crashing_]
     if out:
         return f"{', '.join(out)} failing or crashing"
+    info = info or {}
+    valued = len({k[0] for k in info.get("vals") or {}})
     if e is None or e["blocks"] < MIN_BLOCKS:
-        return f"{e['blocks'] if e else 'fewer than two'} blocks in which all its arms counted, fewer than {MIN_BLOCKS}"
+        lost = [f"{label} in blocks {info[k]}" for k, label in
+                (("unread", "a counted arm-run's log lines not pairing with its requests"),
+                 ("no_c", "no c, its rebuilt steps 0 or fewer"),
+                 ("no_cell", f"no cell whose untruncated widths are {F_MIN_SPREAD} apart"))
+                if info.get(k)]
+        return (f"{valued} blocks with a value, fewer than {MIN_BLOCKS} ({len(info.get('counted') or [])} "
+                f"in which all its arms counted" + "".join(f"; {x}" for x in lost) + ")")
     return None
 
 
@@ -1872,7 +1899,7 @@ def read_f1(data, use, fail, crashing_, blocked, judged=True):
     for name in F_CONTRASTS:
         info = fv[name]
         e = f_estimate(info["vals"], F_LEVEL)
-        why = f_why(name, e, fail, crashing_)
+        why = f_why(name, e, fail, crashing_, info)
         word = ("no verdicts in this run" if not judged else f"not judged: {why}" if why else f_verdict(e))
         side = f_estimate(info["side"], F_LEVEL)
         contrasts[name] = {"e": e, "why": why, "word": word, "side": side}
@@ -1883,7 +1910,12 @@ def read_f1(data, use, fail, crashing_, blocked, judged=True):
                   f"{e['df']:.1f} | {word} |")
         if info["unread"]:
             print(f"- {name}: blocks {info['unread']} left out: a counted arm-run's log lines do not pair with its "
-                  f"requests{', or the block has no c' if name == 'z_R' else ''}")
+                  f"requests")
+        if info["no_c"]:
+            print(f"- {name}: blocks {info['no_c']} left out: no c, {F_TRUNC}'s rebuilt steps 0 or fewer")
+        if info["no_cell"]:
+            print(f"- {name}: blocks {info['no_cell']} left out: no cell whose untruncated widths are "
+                  f"{F_MIN_SPREAD} apart")
         if info["undefined"]:
             print(f"- {name}: {info['undefined']} prompt-block cells without a request of every arm that has steps")
         if info["narrow"]:
@@ -2046,7 +2078,8 @@ def print_f1(v, fail, crashing_):
         print(f"- 2a. z_R is shown below 0 ({r['e']['m']:.3f} ms, {pct(F_LEVEL)} % {r['e']['lo']:.3f} to "
               f"{r['e']['hi']:.3f}): {'holds' if part_a else 'fails'}")
         print(f"- 2b. spec-mtpe-n2-r0's rest less spec-mtpe-n2's, point estimate {fmt(inc, '.3f')} ms, at most "
-              f"{F_P2_INCREASE} ms: {'holds' if part_b else 'fails'}")
+              f"{F_P2_INCREASE} ms (read as: the difference's point estimate is at most {F_P2_INCREASE} ms, a "
+              f"negative one included): {'holds' if part_b else 'fails'}")
     if v["p3_why"]:
         print(f"- 3. not scored: {v['p3_why']}")
     else:

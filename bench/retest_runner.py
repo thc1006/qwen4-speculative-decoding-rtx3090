@@ -2054,8 +2054,10 @@ def log_request_counts(text: str, n_rows: int, n_warm: int) -> list[dict] | None
 # after every request (tools/server/server-context.cpp:806-808), not reset while
 # the server runs
 GRAPHS_REUSED = re.compile(r"print_timing: id\s+\d+ \| task\s+-?\d+ \|\s+graphs reused =\s+(\d+)")
-# LLAMA_TRACE's line for a verified draft (server-context.cpp:4944-4946, 4971-4972)
-TRACE_LINE = re.compile(r"\| accepted\s+(\d+)/\s*(\d+) draft tokens")
+# LLAMA_TRACE's line for a verified draft (server-context.cpp:4944-4946, 4971-4972),
+# to the line's end: at -lv 5 the debug line `accepted %d/%d draft tokens, new
+# n_tokens = %d` (5036) follows every verified draft too
+TRACE_LINE = re.compile(r"\| accepted\s+(\d+)/\s*(\d+) draft tokens(?: \(restore checkpoint\))?\s*$")
 # llama's warning when LLAMA_GRAPH_REUSE_DISABLE is set (src/llama-context.cpp:381)
 REUSE_DISABLED = "graph reuse disabled"
 
@@ -2067,7 +2069,8 @@ def log_graph_counts(text: str, n_rows: int, n_warm: int):
     start after the one before (the warm-up's `n_warm` first). Per request:
     `graphs reused` after it and its difference from the line before; the
     CUDA graph debug lines (GRAPH_LINES) and the trace's lines, one a verified
-    draft. For the log: the warm-ups' `graphs reused`, and its lines that say
+    draft. For the log: the warm-ups' `graphs reused`, each graph line's count
+    over the whole log, startup and warm-up included, and its lines that say
     llama's graph reuse is off and that the trace is on. None when the
     `graphs reused` lines do not pair with the requests.
     """
@@ -2082,6 +2085,7 @@ def log_graph_counts(text: str, n_rows: int, n_warm: int):
                      **{f"log_{k}": sum(p in x for x in seg) for k, p in GRAPH_LINES.items()},
                      "log_trace_lines": sum(bool(TRACE_LINE.search(x)) for x in seg)})
     facts = {"graphs_reused_warmup": [v for _, v in at[:n_warm]],
+             "whole_log": {k: sum(p in x for x in lines) for k, p in GRAPH_LINES.items()},
              "reuse_disabled_lines": sum(REUSE_DISABLED in x for x in lines),
              "trace_on_lines": sum("LLAMA_TRACE = 1" in x for x in lines)}
     return rows, facts
