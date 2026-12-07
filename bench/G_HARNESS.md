@@ -63,16 +63,15 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    (`bench/retest_runner.py`, after `res.get("crashed")`) is not run again,
    since every crash already ran it. Under `BENCH_LOAD_PILOT=on` a request
    gets four attempts, no arm-run has a crash limit, and nothing is left for
-   retry; if all four attempts of a request end in load failures (not ready
-   within 300 s, or exiting before ready, with no allocation-failure line and
-   no Xid 109 against the server), or in a mix of those and P crashes with at
-   least one such load failure, the invocation stops: it writes
-   `LOAD_STOPPED.json` (arm, tag, each attempt's class and error), no end
-   marker, and exits 5. Every row gets `server_instance`, `server_pid`,
-   `attempt` and `since_ready_s` (seconds from the server's ready time to the
-   request's send). `crashed` becomes a list; `validate_run` and
-   `analysis/d_report.py`'s readers accept the list only under
-   `BENCH_RESUME=on`.
+   retry; if all four attempts of a request end in crashes, at least one of
+   them a load failure (not ready within 300 s, or exiting before ready, with
+   no allocation-failure line and no Xid 109 against the server), the
+   invocation stops: it writes `LOAD_STOPPED.json` (arm, tag, each attempt's
+   class and error), no end marker, and exits 5. Every row gets
+   `server_instance`, `server_pid`, `attempt` and `since_ready_s` (seconds
+   from the server's ready time to the request's send). `crashed` becomes a
+   list; `validate_run` and `analysis/d_report.py`'s readers accept the list
+   only under `BENCH_RESUME=on`.
 6. **Crash class.** Each crash entry holds the kernel log's Xid lines while
    its server ran (those naming its pid, and any naming no pid), the server
    log's last batch start for the request, whether a `created context
@@ -151,11 +150,12 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
 
 - `bench/g_control.py`: the pilot's checks (every request answered within four
   attempts and 900 s, except one whose four attempts all ended in P or O
-  crashes; an allocation failure in a server's log is a failed margin; a load
-  that fails without one is a crash; a request whose four attempts are all
-  load failures (no allocation-failure line, no Xid 109 against the server),
-  or load failures and P crashes with at least one load failure, stops the
-  pilot, and `--require` refuses a pilot that stopped; a pilot hang stops it;
+  crashes without stopping the pilot as a load failure; every arm answered at
+  least once at each level; an allocation failure in a server's log is a
+  failed margin; a load that fails without one is a crash; a request whose
+  four attempts all end in crashes, at least one of them a load failure (no
+  allocation-failure line, no Xid 109 against the server), stops the pilot,
+  and `--require` refuses a pilot that stopped; a pilot hang stops it;
   `prompt_n` and `usage.prompt_tokens` equal the manifest, the repeat
   included; both contexts `n_ubatch = 128` and `n_ctx_seq` equal to `-c`,
   target `K (f16)`; no `Drafts may degrade`; batch starts 0, 24, every 2,048
@@ -202,14 +202,15 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
     crashes in any number fail none; unequal prompt tokens sent move the
     share; a crash with an unreadable kernel log reads as O in an MTP arm and
     is left out of the baseline's count;
-  - pilot: a request with four P-crashed or O-crashed attempts does not fail
-    it and five crashes in one arm-run do not end that arm-run; an `out of
-    memory` line fails the margin and a load failure without one does not;
-    four such load failures with no Xid 109, or three and one P crash, stop
-    it, and four P crashes do not; a pilot request past 900 s stops it; a
-    stopped pilot exits 5 and `run_d.sh` dies with `STOPPED.txt`; the pilot's
-    timeout is 900 s whatever g1's environment holds, and `within_limit`
-    follows the registered limit;
+  - pilot: a request with four P-crashed attempts, or four O-crashed attempts
+    none of which is a load failure, does not fail it and five crashes in one
+    arm-run do not end that arm-run; an `out of memory` line fails the margin
+    and a load failure without one does not; four such load failures with no
+    Xid 109, or one and three other crashes, stop it; an arm with no answer at
+    a level fails it; and four P crashes do not; a pilot request past 900 s
+    stops it; a stopped pilot exits 5 and `run_d.sh` dies with `STOPPED.txt`;
+    the pilot's timeout is 900 s whatever g1's environment holds, and
+    `within_limit` follows the registered limit;
   - placebo thresholds: a document with one complete pair is left out, a
     level with five documents gets no verdicts;
       - sensitivity: the 60 s window drops a restarted instance's early requests

@@ -2837,9 +2837,11 @@ phase's arms and the changes below. Its "What counts" applies per request, not
 per arm-run: the sentence that an arm-run counts when it answered all its
 prompts does not apply here, and neither does its rerun of an arm-run whose
 acceptance collapsed. In "Stopped runs", the stop when half or more of the
-square's first arm-runs do not count applies per request: the run stops when
-half or more of the square's first-attempt requests do not count for one
-reason, other than a crash, that every baseline arm-run also has. Its
+square's first arm-runs do not count applies per request: the run stops when,
+of the square's requests whose first attempt was answered, half or more do not
+count on that attempt for one reason, other than a crash, that an answered
+first attempt in every baseline arm also shows. A crashed first attempt, its
+retry, and a request the square never sent are outside this count. Its
 "Crashes" is replaced by the resume, hang and crash rules below. Phase E's
 checks of an MTP arm-run's `n_max=<depth>, n_min=1, p_min=0.00` and
 `backend_sampling=1` apply to every server an arm-run starts.
@@ -2982,18 +2984,21 @@ request's wall time and the log's timing lines are removed and file times
 flattened, as in Phase D, and the host's samplers do not run. A crash is
 resumed as in the run, but within the pilot's one invocation a request gets up
 to four attempts and no arm-run ends at its fifth crash. P and O crashes do
-not fail the pilot: a request whose four attempts all ended in crashes of
-those classes is reported, with each crash's class and error in the pilot's
-addendum, and the checks below that need an answer use the other requests. The
-pilot judges no arm; an arm's own crashes are judged in the run. Pilot
-requests have a 900 s limit, so that a prompt time above the registered limit
-is measured, not ended as a hang. A pilot request unanswered within 900 s
-while its server is alive is a hang: the pilot stops and is run once more once
-the kernel log and the card's state have been read; if that one hangs too,
-Phase G does not run under this text. `bench/g_control.py` then checks:
+not fail the pilot, except that load failures stop it as below: a request
+whose four attempts all ended in crashes of those classes, and that did not
+stop the pilot, is reported, with each crash's class and error in the pilot's
+addendum, and the checks below that need an answer use the other requests;
+every arm needs at least one answered request at each level, or the pilot
+fails. The pilot judges no arm; an arm's own crashes are judged in the run.
+Pilot requests have a 900 s limit, so that a prompt time above the registered
+limit is measured, not ended as a hang. A pilot request unanswered within 900
+s while its server is alive is a hang: the pilot stops and is run once more
+once the kernel log and the card's state have been read; if that one hangs
+too, Phase G does not run under this text. `bench/g_control.py` then checks:
 
-- every request is answered within four attempts and within 900 s, except
-  one whose four attempts all ended in P or O crashes;
+- every request is answered within four attempts and within 900 s, except one
+  whose four attempts all ended in P or O crashes without stopping the pilot
+  as a load failure;
 - `prompt_n` and `usage.prompt_tokens` equal the manifest in every request,
   the second 16,384-token request included (no reuse);
 - both contexts show `n_ubatch = 128` and `n_ctx_seq` equal to `-c`, and the
@@ -3017,20 +3022,20 @@ failure (`out of memory`, `failed to allocate`), while loading or serving, is
 a failed margin like a peak above 23,611 MiB. A server that is not ready
 within 300 s, or exits before it is ready, without such a line is a crash,
 resumed as above; with no Xid 109 against it, that crash is a load failure. If
-all four attempts of a request are load failures, or load failures and P
-crashes with at least one load failure, the pilot stops, and after the kernel
-log and the card's state have been read it is run again, once, at the same
-context; if the rerun stops the same way, Phase G does not run under this
-text. If the margin fails, every arm moves to `-c 122880` with a top level of
-121,856 (744 to 754 MiB estimated), then to `-c 114688` with 113,664 (964 to
-974), each by a dated addendum and a new pilot. If both fail, Phase G does not
-run under this text. If the batch starts differ from the reading above, the
-counts are reported and the run waits for a revision. Any other failure is a
-harness fault: it is repaired and the pilot run again. The pilot also counts
-how many responses reach 512 tokens, as Phase A's did. Its prompt times are
-written to `pp.json`, and `analysis/g_predictions.py --pp` turns them into the
-run's cost and the limits, both written in the dated addendum that records the
-pilot, before the run.
+all four attempts of a request end in crashes, at least one of them a load
+failure, the pilot stops, and after the kernel log and the card's state have
+been read it is run again, once, at the same context; if the rerun stops the
+same way, Phase G does not run under this text. If the margin fails, every arm
+moves to `-c 122880` with a top level of 121,856 (744 to 754 MiB estimated),
+then to `-c 114688` with 113,664 (964 to 974), each by a dated addendum and a
+new pilot. If both fail, Phase G does not run under this text. If the batch
+starts differ from the reading above, the counts are reported and the run
+waits for a revision. Any other failure is a harness fault: it is repaired and
+the pilot run again. The pilot also counts how many responses reach 512
+tokens, as Phase A's did. Its prompt times are written to `pp.json`, and
+`analysis/g_predictions.py --pp` turns them into the run's cost and the
+limits, both written in the dated addendum that records the pilot, before the
+run.
 
 **Analysis.** Rate: `predicted_n / predicted_ms` per request, prompt processing
 excluded, as in Phase A. For arm a, document p, block b and level L,
