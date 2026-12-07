@@ -2228,3 +2228,317 @@ Described, not registered:
 
 The card ran with the clock offsets throughout, as in every phase, and all of
 this is one build.
+
+## Phase F: CUDA graphs and truncated MTP drafts
+
+Registered 2026-12-07, after Phase E's results and before any Phase F data: no
+Phase F run, smoke test or pilot had taken place when this was first committed
+(b467190). It was revised after a design review, still before any Phase F run:
+the truncated arm is depth 2 with p_min 0.3 instead of 0.75; the control's
+limits, the second contrast and the reading table changed; and the pilot keeps
+the graphs-reused line and reruns a crashed arm-run once, cells need the
+untruncated widths 0.5 apart, and a counted arm-run's argv must have `-lv 4`.
+A recheck then corrected the second contrast's weighting and the arms it
+needs. The harness is written after this text; any later revision is listed at
+the end of this section with what had run by then.
+
+**Question.** In Phase E every truncated arm spent more time a step outside the
+server's drafting timer than its verification width explains. `spec-mtpe-n2-p30`
+gave the target 2.789 tokens a step, fewer than untruncated depth 2's 2.997,
+and its rest of the step was 12.353 ms against 11.084
+(`analysis/e_more_e1_20261207_065552.md`). This phase asks where that time goes,
+for one request at a time with thinking on: to the CUDA backend running a step
+eagerly and capturing its graph again when the graph changes shape, to llama
+building the graph again, to the backend's comparison of every rebuilt graph
+with the last one, or to none of these. It changes no setting: depth 1 without
+truncation stays, as Phase E decided.
+
+**What Phase E's logs already show.** Computed after Phase E's results, from
+its logs, by `analysis/f_reuse.py` (output
+`analysis/f_reuse_e1_20261207_065552.md`). The predictions below are derived
+from it, so it does not test them. After each request the server prints
+`graphs reused = N`, the target context's count of decodes whose llama graph
+was reused (`tools/server/server-context.cpp:806-808`). Differenced per
+request, over the steps:
+
+| arm | target graph rebuilt, share of steps | rest above the line, ms | per rebuilt step, ms |
+|---|---|---|---|
+| `baseline` | 0.010 | - | - |
+| `spec-mtpe-n1` | 0.015 | 0 (on the line by construction) | - |
+| `spec-mtpe-n2` | 0.020 | 0 (on the line by construction) | - |
+| `spec-mtpe-n2-p30` | 0.295 | 1.497 | 5.066 |
+| `spec-mtpe-n4-p30` | 0.682 | 3.012 | 4.414 |
+| `spec-mtpe-n8-p30` | 0.846 | 3.410 | 4.029 |
+| `spec-mtpe-n2-p75` | 0.581 | 2.587 | 4.453 |
+| `spec-mtpe-n4-p75` | 0.617 | 2.733 | 4.428 |
+| `spec-mtpe-n8-p75` | 0.609 | 2.700 | 4.431 |
+
+The line is through the two untruncated arms' rest, 7.823 + 1.088 x width ms;
+widths outside 2 to 3 are outside the two points it rests on: depths 4 and 8
+above, p_min 0.75 below. Every truncated arm spent 4.0 to 5.1 ms more for each
+step whose target graph was rebuilt. That is a ratio, not a mechanism: a
+rebuilt step carries all three candidate costs at once, and these logs cannot
+separate them.
+
+**What the build does.** At a274a3948 the CUDA backend keeps its captured
+graphs in a map keyed by the address of the graph's first node
+(`ggml/src/ggml-cuda/ggml-cuda.cu:3132-3134`, `877-902`). llama builds each
+decode's graph into the same arena, created again on the same buffer
+(`src/llama-graph.cpp:1621-1661`), in an order that does not depend on the
+width, so a graph of another width should get the same first-node address and
+the same key; the pilot below checks this. When llama can reuse the previous
+graph (`src/llama-context.cpp:1836`, which needs the same token count,
+`src/llama-graph.h:928-931`, and the same KV length,
+`src/llama-graph.cpp:53-70`), the scheduler's graph keeps its `uid` and the
+backend launches the captured graph without looking at it
+(`ggml-cuda.cu:3143-3150`). When llama rebuilds it, the scheduler gives it a
+new `uid` (`ggml/src/ggml-backend.cpp:2087`) and the backend compares every
+node's properties, about 1 KB a node, with those of the last graph under the
+key (`ggml-cuda.cu:3136-3176`): 6864 nodes in the target's graph. If any
+differ, it runs that step eagerly and needs one more call with unchanged
+properties before it captures again (`3549-3575`). The capturing call issues
+every kernel launch as an eager one does, then updates or instantiates the
+executables, one per 512 nodes (`3254-3279`, `3212-3250`). An untruncated
+arm's width stays at its depth plus one except near a response's end, so its
+target graph is launched; a truncated arm's width changes from step to step.
+The target fuses its dense matrix products at width 1 only
+(`ggml/src/ggml-cuda/fusion.cu:138`, `168`); its expert products fuse at
+widths 2 and 3 too (`173`). So its cost need not be linear from width 1 to 2;
+this is why the truncated arm here is p_min 0.3, nearly all of whose steps are
+2 or 3 wide.
+
+The MTP draft context has its own CUDA backend (`src/llama-context.cpp:450`)
+and two graph results: the re-run of the head over the verified tokens marks
+no output (`common/speculative.cpp:2157`) and uses one, the drafting passes
+mark their token as output (`2278`) and use the other
+(`src/llama-context.cpp:2972-2974`). Their keys differ. llama reuses only the
+result it used last, so in every MTP arm the re-run and each step's first
+drafting pass are rebuilt every step; a second drafting pass reuses the
+first's graph. The drafting passes are always one token wide, so their
+properties do not change and their graph stays captured, except when the draft
+context's KV length crosses a multiple of 256 (`src/llama-kv-cache.cpp:1321`).
+The re-run is as wide as the target's verification and changes with it.
+Nothing waits for the re-run's GPU work until the next drafting pass reads its
+own output, inside the drafting timer; what the rest of the step holds of the
+re-run is mostly its host-side cost.
+
+`GGML_CUDA_DISABLE_GRAPHS` turns the graphs off in the whole process, the draft
+context included, when it is set to any value, 0 included
+(`ggml/src/ggml-cuda/graph.cuh:66`); llama's graph reuse stays on.
+`LLAMA_GRAPH_REUSE_DISABLE=1` makes llama rebuild every graph in every context
+(`src/llama-context.cpp:377-383`), so the second drafting pass rebuilds too,
+inside the drafting timer; the graphs stay on. `GGML_CUDA_GRAPH_DEBUG=1` logs
+`CUDA graph warmup reset` when a key whose graph had been captured sees
+changed properties, `CUDA graph warmup complete` when it captures again
+(`ggml-cuda.cu:3555-3569`), and `CUDA graph update failed` when an executable
+has to be instantiated again (`3238-3240`). These are debug lines, printed
+only at log verbosity 5 or `-v` (`common/log.cpp:548-565`); the runs so far
+used `-lv 4`. A reset is logged only for a key whose graph had been captured,
+so a width that changed on every step would run every step eagerly and log
+nothing. `LLAMA_TRACE=1` makes the server log each verified draft's size and
+what was accepted of it (`tools/server/server-context.cpp:1594-1598`,
+`4971-4972`); steps with no draft log nothing there (`4895`).
+
+**Arms.** Ten arms, one Williams square of ten blocks, seed 20261214:
+`baseline`, `spec-mtpe-n1`, `spec-mtpe-n2` and `spec-mtpe-n2-p30`, as in Phase
+E, each also with `GGML_CUDA_DISABLE_GRAPHS=1` (`baseline-g0`,
+`spec-mtpe-n1-g0`, `spec-mtpe-n2-g0`, `spec-mtpe-n2-p30-g0`); and
+`spec-mtpe-n2` and `spec-mtpe-n2-p30` with `LLAMA_GRAPH_REUSE_DISABLE=1`
+(`spec-mtpe-n2-r0`, `spec-mtpe-n2-p30-r0`). Each arm's flags are its base
+arm's. The truncated arm is p_min 0.3 at depth 2: its mean width, 2.789, lies
+between the untruncated arms' 2 and 3, and 0.037 of its draft calls drafted
+nothing, against 0.380 at p_min 0.75, whose width-1 steps the line through
+widths 2 and 3 would not describe. Everything else is Phase E's: thinking at
+the template's default, 512 tokens, MT-Bench's 40 first turns, one request at
+a time. Driver `bench/run_d.sh` with `D_RUN=f1`; report
+`analysis/d_report.py`.
+
+**Rules.** Phase D's "How every run works", "What counts", "Crashes" and
+"Stopped runs" apply unchanged, with this phase's arms, as do Phase E's checks
+of an MTP arm-run's `n_max`, `n_min`, `p_min` and `backend_sampling` and its
+floor of 0.05 drafted tokens a step for a truncated arm-run. Both `baseline`
+and `baseline-g0` are baselines for the crash rule. An arm-run counts only if
+its argv has `-lv 4` and its record shows the environment its arm sets and no
+other among the variables llama.cpp and ggml read:
+`GGML_CUDA_DISABLE_GRAPHS=1` in the `-g0` arms only,
+`LLAMA_GRAPH_REUSE_DISABLE=1` in the `-r0` arms only, and
+`GGML_CUDA_GRAPH_DEBUG` and `LLAMA_TRACE` in none. A `-r0` arm-run counts only
+if its log shows `graph reuse disabled` and `graphs reused = 0` after every
+request; every other arm-run only if the count is above 0 after its last
+request.
+
+**Load pilot and positive control.** Before the run, the load pilot starts the
+ten arms, each with `GGML_CUDA_GRAPH_DEBUG=1` and `LLAMA_TRACE=1` added to its
+own environment and at log verbosity 5, and sends each two requests. It keeps
+the server's counts per request (draft calls, drafts, drafted and accepted
+tokens, `graphs reused`), the tokens each request generated, and the counts of
+the debug lines above, none of which carries a time; it keeps the line that
+carries `graphs reused` and drops the timings beside it. The GPU and host
+samplers do not run. A pilot arm-run that crashes with an Xid 109 is run once
+more; a second crash, or any other crash, fails the control.
+`bench/f_control.py` then checks, over each arm's two requests, steps counted
+as in Phase E (n - 1 - accepted):
+
+- every arm with graphs on logs at least one `CUDA graph warmup complete`; every
+  `-g0` arm logs none of the three graph lines nor `CUDA Graph id`;
+- `spec-mtpe-n2-p30` and `spec-mtpe-n2-p30-r0` log `CUDA graph warmup reset`
+  at least 0.15 times a step;
+- `baseline`, `spec-mtpe-n1`, `spec-mtpe-n2` and `spec-mtpe-n2-r0` log it at
+  most 0.10 times a step;
+- each `-r0` arm's log shows `graph reuse disabled` and `graphs reused = 0`
+  after every request.
+
+The first check is the detector's own: a log that the debug lines do not reach
+would pass the third and fail the first. An MTP arm has three graphs that can
+reset: the target's, the head's re-run and its drafting pass, the last
+whenever the draft context's KV length crosses a multiple of 256. On the
+pilot's two prompts Phase E's `spec-mtpe-n2` rebuilt its target graph on 8 of
+388 steps, 0.041 resets a step in the first two alone; 0.10 leaves room for
+the third. `spec-mtpe-n2-p30` rebuilt its target graph on 0.295 of steps; a
+reset is logged in the target and again in the re-run for each rebuilt step
+that follows a reused one, 2 x 0.705 x 0.295 = 0.416 a step if the two kinds
+of step came independently, and 0.15 allows reused runs more than twice as
+long. `spec-mtpe-n2-r0` must stay at or below 0.10 as well: rebuilding a graph
+whose width did not change must not reset it, or the `-r0` arms would change
+more than the rebuild. Also described, not checked: `warmup complete`,
+`update failed` and `disabling CUDA graphs` lines a step.
+
+Phase F runs only if every check holds. If the debug lines do not reach the
+log, the pilot is repaired and run again. If `spec-mtpe-n2-p30` logs fewer
+resets than the threshold while the first check holds, widths of different
+sizes do not share a captured graph as the source reading says, the
+hypothesis is refuted before any timing, the counts are reported, and the run
+does not take place under this text. If an untruncated arm, or
+`spec-mtpe-n2-r0`, logs more than the limit, the arms meant to keep their
+graphs do not, the contrasts below lose their meaning, and the run does not
+take place either.
+
+**Analysis.** Two contrasts in milliseconds a step. A request's rest of the
+step is its `predicted_ms` less its drafting time (the log's `dur` for that
+request, as `analysis/e_more.py` reads it), over its steps; its width is 1 +
+drafted tokens over steps. A truncated request's excess is its rest less the
+line through the rests, at their widths, of the two untruncated requests for
+the same prompt in the same block and condition. A cell counts only if those
+two untruncated requests' widths differ by at least 0.5 and every arm-run it
+uses has statistics lines that pair with its requests.
+
+- z_G, graphs: half of `spec-mtpe-n2-p30`'s excess over the line through
+  `spec-mtpe-n1` and `spec-mtpe-n2`, less `spec-mtpe-n2-p30-g0`'s excess over
+  the line through `spec-mtpe-n1-g0` and `spec-mtpe-n2-g0`. Above 0: switching
+  the graphs off removes more than half of the excess.
+- z_R, the rebuild: `spec-mtpe-n2-r0`'s rest less `spec-mtpe-n2`'s, less half
+  of c for that block, c being `spec-mtpe-n2-p30`'s excess summed over the
+  block's cells, each request's times its steps, divided by its rebuilt steps
+  over the same requests (from `graphs reused`). Above 0: rebuilding the
+  target graph, with nothing else changed, costs more than half of what a
+  rebuilt step costs in this run.
+
+Each per prompt over the blocks in which all its arms counted, then over
+prompts, with Phase A's prompt and block terms and Welch-Satterthwaite degrees
+of freedom, as Phase D's estimator treats a log ratio. One family, Bonferroni
+over the two, 97.5 % intervals; each shown above 0, shown below 0, or neither.
+A contrast needs four blocks in which all its arms counted (six arms for z_G,
+four for z_R, whose c needs `spec-mtpe-n2-p30` and `spec-mtpe-n1`). A
+prediction whose contrast involves a failing or crashing arm is not scored.
+
+Why milliseconds and not a ratio of decode rates, as in every phase so far.
+Switching the graphs off adds an eager cost to both arms of a ratio, which
+moves the ratio towards 1 and an interaction of two ratios above 1 with no
+reset cost at all; and the eager cost need not follow the width as the graphs'
+cost does. Under the model below, the interaction (`spec-mtpe-n2-p30-g0` over
+`spec-mtpe-n2-g0`) over (`spec-mtpe-n2-p30` over `spec-mtpe-n2`) is 1.075 to
+1.112 with the resets carrying the time and 0.984 to 1.043 with llama's
+rebuild carrying it. An excess drawn against a line within its own condition
+holds neither effect, provided the cost is linear in the width from 2 to 3 in
+each condition, and a width-1 step's cost lies on the line too or such steps
+are few: in Phase E 0.037 of `spec-mtpe-n2-p30`'s draft calls drafted nothing,
+and nearly all its other steps were 2 or 3 wide, the two widths the line rests
+on. Precision: in Phase E `spec-mtpe-n2-p30`'s excess per prompt and block was
+1.380 ms (97.5 %: 1.202 to 1.559), and `spec-mtpe-n2`'s rest less
+`spec-mtpe-n1`'s 1.094 (1.043 to 1.145) (`analysis/f_precision.py`).
+
+| z_G | z_R | reading |
+|---|---|---|
+| above 0 | below 0 | the backend's handling of a changed graph (the eager step, the capture, the update) carries most of the excess |
+| below 0 | above 0 | llama's rebuild of the graph carries most of it |
+| above 0 | above 0 | neither the backend's handling of a changed graph nor llama's rebuild carries most of it; how much the comparison carries is in the split described below |
+| below 0 | below 0 | the model these readings rest on does not hold; not decided |
+| any other | | not decided |
+
+The first two rows follow from the model: graphs off removes the comparison
+and the resets and keeps llama's rebuild, so z_G is above 0 when the rebuild is
+under half of what a rebuilt step costs; the `-r0` arm pays the rebuild and the
+comparison and no reset, so z_R is above 0 when those two are over half.
+
+Described: every arm's decode-rate ratio to `baseline`, and for the `-g0` arms
+to `baseline-g0` too; `baseline-g0`, `spec-mtpe-n1-g0` and `spec-mtpe-n2-g0`
+against their graphs-on arms, what the graphs are worth here;
+`spec-mtpe-n2-p30-g0` against `spec-mtpe-n2-g0`; the two rate-ratio
+interactions, with graphs off and with reuse off; 95 % intervals. Phase E's
+step accounting for every arm, with the rebuilt share from `graphs reused`;
+from it the extra time a rebuilt step costs in this run, and its split: llama's
+rebuild as `spec-mtpe-n2-p30-g0`'s excess over its rebuilt share, the rebuild
+and the comparison as `spec-mtpe-n2-r0`'s rest less `spec-mtpe-n2`'s, the
+resets as what remains; the slope of the graphs-off line against the
+graphs-on line's. `spec-mtpe-n2-p30-r0`'s rest less `spec-mtpe-n2-p30`'s,
+which the model puts at the share of steps `spec-mtpe-n2-p30` did not rebuild
+times `spec-mtpe-n2-r0`'s increase: a truncated arm already pays the rebuild on
+its rebuilt steps, and reuse off should add no reset. Whether each `-g0` arm's
+responses are the same tokens as its graphs-on arm's. Crashes by arm, and
+whether the `-g0` arms crashed less often.
+
+**Decision.** None for later phases' settings: depth 1 without truncation
+stays. The reading goes into Phase E's description, as an addendum to "Where
+the time went" that cites this phase, and says which of these would have to
+change before truncation is tested again: the backend's handling of a graph
+whose shape changed, llama's rebuild, or neither. Whether a later phase tests
+truncation on another build is not decided here.
+
+**Predictions.** From `analysis/f_predictions.py` (output
+`analysis/f_predictions_e1_20261207_065552.md`), a model on Phase E's step
+accounting for `spec-mtpe-n2` and `spec-mtpe-n2-p30`. It splits the 5.066 ms a
+rebuilt step cost into llama's rebuild, the comparison and the resets; lets
+the eager cost of a step, how it follows the width, and the eager cost of a
+head pass range; holds tokens a step fixed; and pools over steps. The script
+states every assumption. With the resets carrying the time, and llama's
+rebuild at 0.25 to 1.0 ms and the comparison at 0 to 0.5 ms a rebuilt step,
+which are guesses for building, splitting and allocating a 6864-node graph and
+comparing about 7 MB of node properties on this CPU, not measurements:
+
+1. z_G is shown above 0 (model 0.453 to 0.675 ms), and
+   `spec-mtpe-n2-p30-g0`'s excess is at most 0.5 ms (point estimate; model
+   0.074 to 0.295), against 1.380 in Phase E.
+2. z_R is shown below 0 (model -2.283 to -1.033 ms), and `spec-mtpe-n2-r0`'s
+   rest exceeds `spec-mtpe-n2`'s by at most 1.5 ms (point estimate; model
+   0.250 to 1.500).
+3. `spec-mtpe-n2-g0` runs at no less than 0.70 of `spec-mtpe-n2` (decode-rate
+   ratio, point estimate). If every rebuilt step runs eagerly, the eager cost
+   of a step is at most the 5.066 ms a rebuilt step costs; with a head pass
+   costing up to 0.15 ms more, the ratio is at least 0.705. A larger loss would
+   mean the graphs are worth more than a rebuilt step costs, so that rebuilt
+   steps do not all run eagerly.
+
+Under the other readings the model gives: llama's rebuild carrying the time,
+z_G -0.748 to -0.601 ms and z_R 2.533; the comparison carrying it, z_G 0.601
+to 0.675 and z_R 2.533.
+
+Described, from the same script and not tested here: with the excess set to
+zero, pooled over steps, `spec-mtpe-n2-p30` would have run at 1.0299 of
+`spec-mtpe-n1` instead of 0.9204, where Phase E's model had put it at 1.045 to
+1.075, and `spec-mtpe-n2-p75` at 0.9488 instead of 0.7722.
+
+**Not in this phase.** p_min 0.75 and other values of p_min, depths 4 and 8;
+requests in flight, where the verification width also changes as slots join
+and leave; thinking off; a build that keeps a captured graph per width, or any
+other change to the source; `GGML_CUDA_GRAPH_CHUNK_SIZE`; a profiler. The
+draft context rebuilds its re-run and its first drafting pass every step in
+every MTP arm; that cost is inside the line, and this phase does not measure
+it.
+
+**Cost.** The pilot, ten arm-runs of two requests, about 10 to 15 minutes
+(Phase E's eight took 6). The run, ten arms in ten blocks: Phase E's took 4 h
+56 min with retries, and the four `-g0` arms will take longer a request; about
+5 to 6.5 h. In Phases A, D and E, 18 to 26 % of arm-runs crashed with an Xid
+109, baselines among them, concentrated on a few prompts; with two baselines
+the crash rule's exemption is expected to apply. A prediction whose contrast
+involves a crashing arm is not scored.

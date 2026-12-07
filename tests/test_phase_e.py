@@ -1164,7 +1164,7 @@ class TheDriverRunsE1(unittest.TestCase):
         p = self.drive(t, D_PILOT="load-e1", D_RUN="e1")
         self.assertIn("REFUSED: D_PILOT=load-e1 is a pilot of its own; unset D_RUN", p.stderr)
         p = self.drive(t, D_RUN="e2")
-        self.assertIn("REFUSED: D_RUN=e2 is not d1, d2, d3 or e1", p.stderr)
+        self.assertIn("REFUSED: D_RUN=e2 is not d1, d2, d3, e1 or f1", p.stderr)
         src = (ROOT / "bench" / "run_d.sh").read_text()
         self.assertIn("LOAD_E1=" + ",".join(MTP) + "\n", src)
         self.assertIn("  e1) SEED=20261213\n      ARMS=" + ",".join(E_ARMS) + "\n      REPEATS=10 ;;", src)

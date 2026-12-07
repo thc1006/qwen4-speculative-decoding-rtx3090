@@ -309,9 +309,11 @@ FIT_TARGET = os.environ.get("BENCH_FIT_TARGET", "").strip()
 # allowed: the lines server_identity() reads (`build N (commit)` at
 # common/common.cpp:424, `loaded meta data` through common/log.cpp:551) and the
 # drafter's `statistics` line (common/speculative.cpp:3749) are printed at
-# trace, level 4, so below it every arm-run would lose its identity.
+# trace, level 4, so below it every arm-run would lose its identity. 5, debug,
+# is Phase F's load pilot's level alone (BENCH_GRAPH_DEBUG, below): the CUDA
+# graph lines it counts are debug lines (common/log.cpp:548-565).
 _LV = os.environ.get("BENCH_LOG_VERBOSITY", "").strip()
-if _LV and _LV != "4":
+if _LV and _LV not in ("4", "5"):
     sys.exit(f"BENCH_LOG_VERBOSITY={_LV!r}: only 4 keeps the lines the runner reads")
 LOG_ARGS = ["-lv", _LV] if _LV else ["-v"]
 COMMON_ARGS_PINNED = [
@@ -577,6 +579,19 @@ LOAD_PILOT = _env_bool("BENCH_LOAD_PILOT", False)
 LOAD_PILOT_PROMPTS = 2
 if LOAD_PILOT:
     PROMPTS = PROMPTS[:LOAD_PILOT_PROMPTS]
+# Phase F's load pilot (PREREGISTRATION.md, Phase F, "Load pilot and positive
+# control"): every arm's server also gets GGML_CUDA_GRAPH_DEBUG=1 and
+# LLAMA_TRACE=1 and runs at -lv 5, where the CUDA graph lines are printed. Only
+# a load pilot, only at that level, and that level only with it: a registered
+# run logs at -lv 4 with neither variable.
+GRAPH_DEBUG = _env_bool("BENCH_GRAPH_DEBUG", False)
+GRAPH_DEBUG_ENV = {"GGML_CUDA_GRAPH_DEBUG": "1", "LLAMA_TRACE": "1"}
+if GRAPH_DEBUG and not (LOAD_PILOT and _LV == "5"):
+    sys.exit("BENCH_GRAPH_DEBUG=on is Phase F's load pilot: it needs BENCH_LOAD_PILOT=on and "
+             "BENCH_LOG_VERBOSITY=5")
+if _LV == "5" and not GRAPH_DEBUG:
+    sys.exit("BENCH_LOG_VERBOSITY='5' is Phase F's load pilot's level only (BENCH_GRAPH_DEBUG=on); "
+             "only 4 keeps the lines the runner reads and nothing more")
 # Phase D: after an arm-run that crashed, this command runs before the next
 # arm-run (the driver gives `bash bench/gpu_state.sh --expect`), and if it fails
 # the run stops: the clock state every phase ran in is checked after any crash.
@@ -803,6 +818,29 @@ ARMS: dict[str, list[str]] = {
 ARM_ENV: dict[str, dict[str, str]] = {
     "spec-dflash-n2-passive": {"OMP_WAIT_POLICY": "passive"},
 }
+# Phase F (PREREGISTRATION.md, Phase F, "Arms"): four arms with the CUDA graphs
+# off, `GGML_CUDA_DISABLE_GRAPHS=1` (any value turns them off,
+# ggml/src/ggml-cuda/graph.cuh:66), and two with llama's graph reuse off,
+# `LLAMA_GRAPH_REUSE_DISABLE=1` (src/llama-context.cpp:377-383). Each runs its
+# base arm's flags; its server's environment is what differs.
+F_GRAPHS_OFF = {"GGML_CUDA_DISABLE_GRAPHS": "1"}
+F_REUSE_OFF = {"LLAMA_GRAPH_REUSE_DISABLE": "1"}
+F_ARMS_G0 = ("baseline", "spec-mtpe-n1", "spec-mtpe-n2", "spec-mtpe-n2-p30")
+F_ARMS_R0 = ("spec-mtpe-n2", "spec-mtpe-n2-p30")
+for _a in F_ARMS_G0:
+    ARMS[f"{_a}-g0"] = list(ARMS[_a])
+    ARM_ENV[f"{_a}-g0"] = dict(F_GRAPHS_OFF)
+for _a in F_ARMS_R0:
+    ARMS[f"{_a}-r0"] = list(ARMS[_a])
+    ARM_ENV[f"{_a}-r0"] = dict(F_REUSE_OFF)
+# llama.cpp's and ggml's own variables an arm may set, each by its exact name:
+# a prefix such as LLAMA_ would also admit LLAMA_SERVER_BIN, the runner's own
+ARM_ENV_NAMES = ("GGML_CUDA_DISABLE_GRAPHS", "LLAMA_GRAPH_REUSE_DISABLE")
+# Phase F's variables and its pilot's two. From the invocation's environment
+# any of them would reach every arm's server, a graphs-on arm's among them, so
+# the runner refuses them there, and `start_server` gives a server only those
+# its arm sets.
+GRAPH_ENV_NAMES = ARM_ENV_NAMES + tuple(GRAPH_DEBUG_ENV)
 # The runtime's variables, by prefix: libgomp's `OMP_` and `GOMP_`, and the
 # `KMP_` spelling LLVM's and Intel's runtimes read, which ggml itself sets when
 # it is absent. One of these in the INVOCATION's environment would reach every
@@ -821,12 +859,23 @@ if _inherited_runtime_env:
              f"{'them' if len(_inherited_runtime_env) > 1 else 'it'} and no record "
              f"would say so; unset {'them' if len(_inherited_runtime_env) > 1 else 'it'}, "
              f"and put a per-arm setting in ARM_ENV.")
+_inherited_graph_env = sorted(k for k in GRAPH_ENV_NAMES if k in os.environ)
+if _inherited_graph_env:
+    sys.exit(f"{', '.join(_inherited_graph_env)} set in the environment this runner was "
+             f"started with. Every arm's server would inherit it, the arms meant to run "
+             f"without it among them; unset it, and put a per-arm setting in ARM_ENV.")
 for _a, _e in ARM_ENV.items():
     if _a not in ARMS:
         sys.exit(f"ARM_ENV names {_a!r}, which is not an arm")
-    if any(not k.startswith(RUNTIME_ENV_PREFIXES) for k in _e):
+    if any(not (k.startswith(RUNTIME_ENV_PREFIXES) or k in ARM_ENV_NAMES) for k in _e):
         sys.exit(f"ARM_ENV[{_a!r}] sets {sorted(_e)}, and only the OpenMP "
-                 f"runtime's variables belong there")
+                 f"runtime's variables and {', '.join(ARM_ENV_NAMES)} belong there")
+
+
+def arm_env_of(arm: str) -> dict[str, str]:
+    """The environment this arm's server gets beyond the runner's own: its
+    `ARM_ENV`, and in Phase F's load pilot the two debug variables."""
+    return {**ARM_ENV.get(arm_base(arm), {}), **(GRAPH_DEBUG_ENV if GRAPH_DEBUG else {})}
 
 
 # Concurrency as a property of the arm (Phase D, D3): `<base>-c<N>` runs its
@@ -1614,6 +1663,9 @@ def start_server(extra: list[str], log_path: Path,
     cmd = server_cmd(extra, args_of_arm, cpus, n_parallel)
     env = os.environ.copy()
     env["CUDA_VISIBLE_DEVICES"] = GPU
+    # Phase F's variables reach a server from its arm's own environment alone
+    for k in GRAPH_ENV_NAMES:
+        env.pop(k, None)
     env.update(arm_env or {})
     log_path.parent.mkdir(parents=True, exist_ok=True)
     if not port_is_free(PORT):
@@ -1643,14 +1695,22 @@ def _argv_int(cmd: list, flag: str) -> int | None:
     return int(cmd[i + 1])
 
 
+# what `_runtime_env` records: the OpenMP runtime's variables, and llama.cpp's
+# and ggml's (Phase F's rule reads them), less the runner's own LLAMA_SERVER_BIN
+RECORDED_ENV_PREFIXES = RUNTIME_ENV_PREFIXES + ("GGML_", "LLAMA_")
+RECORDED_ENV_SKIP = ("LLAMA_SERVER_BIN",)
+
+
 def _runtime_env(pid: int) -> dict:
-    """The OpenMP runtime's variables in the server's environment, as the kernel has it.
+    """The OpenMP runtime's, llama.cpp's and ggml's variables in the server's
+    environment, as the kernel has it.
 
     Read from `/proc/<pid>/environ`, the environment the process was started
     with, rather than from the dict this runner passed: the record should say
     what the server was GIVEN, which is the same question `cpus_allowed` answers
-    for the mask. `taskset` execs in place, so the pid is the server's. Only the
-    runtime's prefixes are kept; the rest of an environment is noise and some of
+    for the mask. `taskset` execs in place, so the pid is the server's. Only
+    those prefixes are kept (RECORDED_ENV_PREFIXES, less the runner's own
+    LLAMA_SERVER_BIN); the rest of an environment is noise and some of
     it is private. An unreadable environment is an `error`, never an empty
     dict, because empty is the value that means "none was set".
     """
@@ -1661,7 +1721,7 @@ def _runtime_env(pid: int) -> dict:
     out = {}
     for item in raw.split(b"\0"):
         k, sep, v = item.decode("utf-8", "replace").partition("=")
-        if sep and k.startswith(RUNTIME_ENV_PREFIXES):
+        if sep and k.startswith(RECORDED_ENV_PREFIXES) and k not in RECORDED_ENV_SKIP:
             out[k] = v
     return out
 
@@ -1920,13 +1980,24 @@ def _report(arm: str, rep: int, r: dict) -> None:
           f"@ {r['predicted_per_second']:6.1f} tok/s{acc}{think}", flush=True)
 
 
+# Phase F's load pilot: the CUDA backend's debug lines it counts per request, at
+# -lv 5 with GGML_CUDA_GRAPH_DEBUG=1 (ggml/src/ggml-cuda/ggml-cuda.cu:3555-3569,
+# 3238-3240, 3119 and 3519, and 3145 for a graph launched as captured)
+GRAPH_LINES = {"warmup_complete": "CUDA graph warmup complete", "warmup_reset": "CUDA graph warmup reset",
+               "update_failed": "CUDA graph update failed", "disabling": "disabling CUDA graphs",
+               "graph_id_reused": "CUDA Graph id "}
 # what a load-pilot row keeps: counts and how the request ended, nothing timed
 LOAD_PILOT_ROW = ("tag", "finish_reason", "predicted_n", "thinking_suppressed",
                   "n_reasoning_chars", "n_content_chars",
                   # Phase E's positive control: tokens drafted and accepted, and the
                   # server's statistics for the request (`log_request_counts`), counts
                   "draft_n", "draft_n_accepted", "log_draft_calls", "log_gen_drafts", "log_drafted",
-                  "log_accept_calls", "log_accepted")
+                  "log_accept_calls", "log_accepted",
+                  # Phase F's: the target's `graphs reused` after the request and its
+                  # difference from the line before, and the CUDA graph debug lines and
+                  # the trace's lines (`log_graph_counts`), counts
+                  "log_graphs_reused", "log_graphs_reused_delta", *(f"log_{k}" for k in GRAPH_LINES),
+                  "log_trace_lines")
 
 
 def load_pilot_row(r: dict) -> dict:
@@ -1937,8 +2008,12 @@ def load_pilot_row(r: dict) -> dict:
 
 # where a server log stops being startup: the first request's sampler
 FIRST_REQUEST = re.compile(r"launch_slot_|init_sampler")
-# lines that time a request, removed from a pilot's log
-TIMING_LINE = re.compile(r"print_timing|eval time|tokens per second|draft acceptance|acc per pos")
+# lines that time a request, removed from a pilot's log; at -lv 5 (Phase F's
+# pilot) also the debug lines that hold a response's body or a slot's settings
+# as JSON (tools/server/server-http.cpp:74, server-context.cpp:2013), whose
+# `timings` give its decode rate
+TIMING_LINE = re.compile(r"print_timing|eval time|tokens per second|draft acceptance|acc per pos"
+                         r"|\"timings\"|_ms\"\s*:|per_second")
 # the elapsed-time stamp the server's log puts before every line
 LINE_STAMP = re.compile(r"^\d+(?:\.\d+)+ ")
 # timing fields inside lines that are kept: the statistics line's draft timer,
@@ -1975,13 +2050,56 @@ def log_request_counts(text: str, n_rows: int, n_warm: int) -> list[dict] | None
     return out
 
 
+# the target context's count of decodes whose llama graph was reused, printed
+# after every request (tools/server/server-context.cpp:806-808), not reset while
+# the server runs
+GRAPHS_REUSED = re.compile(r"print_timing: id\s+\d+ \| task\s+-?\d+ \|\s+graphs reused =\s+(\d+)")
+# LLAMA_TRACE's line for a verified draft (server-context.cpp:4944-4946, 4971-4972),
+# to the line's end: at -lv 5 the debug line `accepted %d/%d draft tokens, new
+# n_tokens = %d` (5036) follows every verified draft too
+TRACE_LINE = re.compile(r"\| accepted\s+(\d+)/\s*(\d+) draft tokens(?: \(restore checkpoint\))?\s*$")
+# llama's warning when LLAMA_GRAPH_REUSE_DISABLE is set (src/llama-context.cpp:381)
+REUSE_DISABLED = "graph reuse disabled"
+
+
+def log_graph_counts(text: str, n_rows: int, n_warm: int):
+    """Per measured request, Phase F's counts from the server log, and the log's own.
+
+    A request's lines end at the `graphs reused` line printed after it, and
+    start after the one before (the warm-up's `n_warm` first). Per request:
+    `graphs reused` after it and its difference from the line before; the
+    CUDA graph debug lines (GRAPH_LINES) and the trace's lines, one a verified
+    draft. For the log: the warm-ups' `graphs reused`, each graph line's count
+    over the whole log, startup and warm-up included, and its lines that say
+    llama's graph reuse is off and that the trace is on. None when the
+    `graphs reused` lines do not pair with the requests.
+    """
+    lines = text.splitlines()
+    at = [(i, int(m.group(1))) for i, x in enumerate(lines) for m in [GRAPHS_REUSED.search(x)] if m]
+    if n_warm < 1 or len(at) != n_rows + n_warm:
+        return None
+    rows = []
+    for (i0, v0), (i1, v1) in zip(at[n_warm - 1:], at[n_warm:]):
+        seg = lines[i0 + 1:i1]
+        rows.append({"log_graphs_reused": v1, "log_graphs_reused_delta": v1 - v0,
+                     **{f"log_{k}": sum(p in x for x in seg) for k, p in GRAPH_LINES.items()},
+                     "log_trace_lines": sum(bool(TRACE_LINE.search(x)) for x in seg)})
+    facts = {"graphs_reused_warmup": [v for _, v in at[:n_warm]],
+             "whole_log": {k: sum(p in x for x in lines) for k, p in GRAPH_LINES.items()},
+             "reuse_disabled_lines": sum(REUSE_DISABLED in x for x in lines),
+             "trace_on_lines": sum("LLAMA_TRACE = 1" in x for x in lines)}
+    return rows, facts
+
+
 def scrub_pilot_log(path: Path) -> int:
     """Make a load pilot's server log hold nothing a decode rate could come from.
 
     Nothing is cut: the startup part, up to the first request, stays as it is,
     and so does every later line, errors, warnings, a crash's backtrace and the
     speculation lines, the `statistics <type>:` lines among them, except three
-    things. Lines that time a request (TIMING_LINE) are removed; the later
+    things. Lines that time a request (TIMING_LINE) are removed, though not the
+    one that carries `graphs reused`, a count (Phase F keeps it, and drops the
+    timings beside it); the later
     lines lose their elapsed-time stamp, which between a request's first and
     last line would time it; and timing fields inside them are removed: the
     statistics line's draft timer everywhere (STATS_TIMER), other figures in
@@ -1992,7 +2110,7 @@ def scrub_pilot_log(path: Path) -> int:
     first = next((i for i, x in enumerate(lines) if FIRST_REQUEST.search(x)), len(lines))
     kept = [STATS_TIMER.sub("", x) for x in lines[:first]]
     later = [TIMING_FIELD.sub(" (time removed)", STATS_TIMER.sub("", LINE_STAMP.sub("", x)))
-             for x in lines[first:] if not TIMING_LINE.search(x)]
+             for x in lines[first:] if not TIMING_LINE.search(x) or GRAPHS_REUSED.search(x)]
     path.write_text("".join(kept + later)
                     + "[scrubbed by the load pilot: request timings and line stamps removed]\n")
     return len(lines) - len(kept) - len(later)
@@ -2007,7 +2125,7 @@ LOAD_PILOT_KEEP = ("arm", "repeat", "server_pid", "argv", "cpus_requested", "cpu
                    "server_lib_sha256", "server_mapped", "server_loaded_commit", "concurrency",
                    "ctx", "gpu_before", "gpu_after", "vram_temp_before", "vram_temp_after",
                    "server_log", "server_log_facts", "server_log_lines_scrubbed", "crashed",
-                   "rows", "teardown", "load_pilot", "max_client_requests_in_flight")
+                   "rows", "teardown", "load_pilot", "max_client_requests_in_flight", "log_graph_facts")
 LOAD_PILOT_TEARDOWN = ("settled", "mib_after", "mib_before", "ceiling_mib", "readable")
 
 
@@ -2523,7 +2641,7 @@ def run_arm(arm: str, rep: int) -> dict:
     t_arm0 = time.perf_counter()
     n_flight = arm_concurrency(arm)
     proc = start_server(extra, log_path, args_of_arm=extra, cpus=arm_cpus(arm),
-                        arm_env=ARM_ENV.get(arm_base(arm)),
+                        arm_env=arm_env_of(arm),
                         n_parallel=arm_own_concurrency(arm))
     try:
         try:
@@ -2913,7 +3031,9 @@ def main() -> None:
         "poll": int(POLL) if POLL else None,
         "cpu_strict": int(CPU_STRICT) if CPU_STRICT else None,
         # Per-arm server environment, `ARM_ENV`, for the arms in this run.
-        "arm_env": {a: ARM_ENV[arm_base(a)] for a in arms if arm_base(a) in ARM_ENV},
+        "arm_env": {a: arm_env_of(a) for a in arms if arm_env_of(a)},
+        # Phase F's load pilot: GRAPH_DEBUG_ENV added to every arm's server, at -lv 5
+        "graph_debug": GRAPH_DEBUG,
         "target": TARGET, "target_sha256": TARGET_FILES_AT_START[0]["sha256"],
         "target_files": TARGET_FILES_AT_START,
         "engram": ENGRAM,
@@ -3021,10 +3141,17 @@ def main() -> None:
                 # record keeps only what LOAD_PILOT_KEEP allows
                 if _lp.is_file():
                     # each request's speculative counts first, from the whole log
-                    counts = log_request_counts(_lp.read_text(errors="replace"), len(res.get("rows") or []),
+                    _text = _lp.read_text(errors="replace")
+                    counts = log_request_counts(_text, len(res.get("rows") or []),
                                                 arm_concurrency(arm)) if arm_spec_type(arm) else None
                     for r, c in zip(res.get("rows") or [], counts or []):
                         r.update(c)
+                    if GRAPH_DEBUG:
+                        # Phase F's counts too, every arm's, before any line goes
+                        g = log_graph_counts(_text, len(res.get("rows") or []), arm_concurrency(arm))
+                        for r, c in zip(res.get("rows") or [], g[0] if g else []):
+                            r.update(c)
+                        res["log_graph_facts"] = g[1] if g else None
                     res["server_log_lines_scrubbed"] = scrub_pilot_log(_lp)
                 res["load_pilot"] = LOAD_FACTS.get((arm, rep))
                 res = load_pilot_record(res)
