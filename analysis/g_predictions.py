@@ -627,7 +627,7 @@ def main(argv=None) -> int:
             print(f"| {L:,} | {fill('baseline', L, factor)[0]:.1f} | {fill('spec-mtpe-n2', L, factor)[0]:.1f} | "
                   f"{slow:.1f} | {LIMITS[L]} | {LIMITS[L] / slow:.1f} | {rule} |")
     if pilot_pp is not None:
-        # the one form bench/run_d.sh reads from the pilot's addendum (bench/G_HARNESS.md, item 12)
+        # the one form bench/run_d.sh reads from the pilot's addendum (bench/G_HARNESS.md, bench/run_d.sh's item 1)
         print("\nThe limits by the registered rule, as the pilot's addendum states them, on a line of its own:\n")
         print("`BENCH_REQUEST_LIMITS=" + ",".join(f"{L}:{by_rule[L]}" for L in levels) + "`")
     name, factor = ("Phase B pp512 as it is", 1.0) if pilot_pp is None else ("pilot", None)

@@ -23,7 +23,8 @@
 #        offsets at 0; then python3 bench/g_control.py on it, the positive control
 #   D_RUN=g1 bash bench/run_d.sh            -> results/g1_<stamp>/...: three arms, six blocks,
 #        two retry rounds by request, with both clock offsets at 0 for the whole invocation;
-#        it refuses to start without a passing control from a load pilot of this commit
+#        it refuses to start without a passing control from a load pilot of this commit,
+#        or of an ancestor whose tree differs from this one's in PREREGISTRATION.md alone
 #        (the newest results/pilot/gload_*, or the one G_PILOT names). G_CTX (default
 #        131072) may be 122880 or 114688 once the fallback's addendum is registered.
 #   For g1 and load-g1 the driver sets both clock offsets to 0 once every check has
@@ -108,7 +109,8 @@ if [ "$RUN" = g1 ] || [ "$PILOT" = load-g1 ]; then
   # "a hang: 120 s at 1,024 and 16,384, 180 s at 65,536, 300 s at the top level" (Phase G, "Hang"),
   # or the limits the pilot's addendum registers as `BENCH_REQUEST_LIMITS=1024:S,16384:S,65536:S,TOP:S`,
   # the last such line; both read from Phase G's section alone, from its `## Phase G:` heading to the
-  # next `## ` heading, its addenda (its `### ` parts) included (bench/G_HARNESS.md, item 12)
+  # next `## ` heading, its addenda (its `### ` parts) included (bench/G_HARNESS.md, bench/run_d.sh's item 1);
+  # analysis/g_report.py's phase_g_section() cuts the section by the same rule, and a test holds them together
   GSEC=$(awk '/^## Phase G:/ {on = 1; print; next} on && /^## / {exit} on' PREREGISTRATION.md)
   [ -n "$GSEC" ] || { echo "REFUSED: PREREGISTRATION.md has no \`## Phase G:\` section" >&2; exit 2; }
   GREG=$(echo "$GSEC" | tr '\n' ' ' | sed 's/  */ /g')

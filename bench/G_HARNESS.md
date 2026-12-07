@@ -1,8 +1,8 @@
 # Phase G: what the harness must do
 
 The changes PREREGISTRATION.md's Phase G needs, written with the registration
-and before any of them. Nothing here has been written yet. Line numbers were
-read at 126df83 and may have moved; read the code again before editing.
+and before any of them. Line numbers were read at 126df83 and may have moved;
+read the code again before editing.
 Revised 2026-12-08 with the registration (its "Revision of 2026-12-08"):
 Phase G runs at stock clocks, both clock offsets at 0 for the whole run, and
 at the default `-ub`; the `-ub 128` items are dropped and the driver gains
@@ -168,14 +168,20 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
    --commit <HEAD> --ctx $G_CTX`, tracked files unmodified. The pilot's
    commit is HEAD, or an ancestor of HEAD whose tree differs from HEAD's in
    PREREGISTRATION.md alone: the pilot's addendum (limits, cost) is committed
-   after the pilot and before the run. The pass line, which env.txt keeps as
+   after the pilot and before the run. The pilot's record
+   (`results/pilot/gload_*`) is committed after the run, not before it: the
+   control accepts nothing but PREREGISTRATION.md changed between the pilot's
+   commit and the run's. The pass line, which env.txt keeps as
    `positive control: pass <dir> pilot commit <X> run commit <HEAD>`, names
    both; analysis/g_report.py applies the same rule to it.
 4. **Preflight**: add `tests.test_phase_g` to the unit-test line;
    `bench/d_argv_check.py` must require `-c $G_CTX -ctk f16 -ctv f16` and no
    `-ub` or `-b` for g1's arms and keep every other run's argv as it is; run
    `python3 bench/g_prompts.py check --offline` before the run's directory is
-   made, and refuse if it fails.
+   made, and refuse if it fails. `bench/g_build/` is gitignored: the operator
+   places `bench/g_build/sources/` and `bench/g_build/prompts/` before the
+   preflight (copies at `~/dev/qwen4-phase-g-sources`, with their sha256
+   lists), or the check fails.
 5. **Hang stops the run**: a runner exit of 4 or a `HANG.json` calls `die
    "hang: ..."`, which writes `STOPPED.txt`. A runner exit of 5 or a
    `LOAD_STOPPED.json` calls `die "load failure: ..."` the same way; checked
