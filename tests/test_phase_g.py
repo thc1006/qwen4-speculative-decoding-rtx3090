@@ -1858,6 +1858,23 @@ class TheDriverRunsG1(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(k.runner_env("sq1")["BENCH_REQUEST_LIMITS"], line.strip("`").split("=", 1)[1])
 
+    def test_the_report_reads_the_limits_the_driver_reads(self):
+        line = "`BENCH_REQUEST_LIMITS=1024:120,16384:120,65536:240,130048:300`"
+        other = "`BENCH_REQUEST_LIMITS=1024:200,16384:200,65536:400,130048:700`"
+        for text, at in (("", 180),
+                         # a later phase's line is not Phase G's, for either
+                         (f"\n## Phase H: later\n\n{other}\n", 180),
+                         (f"\n### Addendum to Phase G, after the load pilot\n\nThe limits:\n\n{line}\n"
+                          f"\n## Phase H: later\n\n{other}\n", 240)):
+            k = self.with_text(text) if text else DKit()
+            p, out = self.drive(k)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            with mock.patch.object(GR, "ROOT", k.repo):
+                got = GR.registered_limits(130048)
+            self.assertEqual(",".join(f"{a}:{b}" for a, b in got.items()), k.runner_env("sq1")["BENCH_REQUEST_LIMITS"],
+                             text)
+            self.assertEqual(got[65536], at, text)
+
     def test_the_line_g_predictions_pp_prints_is_the_line_the_driver_reads(self):
         t = scratch()
         pp = {a: {"1024": [1.0], "16384": [10.0], "65536": [50.0], "130048": [200.0]}

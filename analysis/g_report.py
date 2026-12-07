@@ -112,10 +112,26 @@ def registered_manifest_sha(ctx: str) -> str | None:
     return got.pop() if len(got) == 1 else None
 
 
+def phase_g_section() -> str:
+    """Phase G's section of PREREGISTRATION.md as bench/run_d.sh cuts it (its awk
+    line): from the `## Phase G:` heading to the next `## ` heading, its `### `
+    addenda included; whitespace collapsed as in `registration()`."""
+    out, on = [], False
+    for line in (D.read_text(ROOT / "PREREGISTRATION.md") or "").split("\n"):
+        if line.startswith("## Phase G:"):
+            on = True
+        elif on and line.startswith("## "):
+            break
+        if on:
+            out.append(line)
+    return " ".join(" ".join(out).split())
+
+
 def registered_limits(top: int) -> dict[int, int] | None:
     """The per-level limits: the pilot's addendum's `BENCH_REQUEST_LIMITS=...`,
-    else the "Hang" sentence (as bench/run_d.sh reads them)."""
-    reg = registration()
+    else the "Hang" sentence, both from Phase G's section alone (as bench/run_d.sh
+    reads them): a later phase's line is not Phase G's."""
+    reg = phase_g_section()
     m = re.findall(r"`BENCH_REQUEST_LIMITS=([0-9:,]+)`", reg)
     if m:
         return {int(a): int(b) for a, b in (x.split(":") for x in m[-1].split(","))}
