@@ -2741,7 +2741,7 @@ replay of 2026-12-07 (`docs/xid_findings.md`) reproduced the hang with the
 baseline's server alone: at the default `-ub`, 43 of 967 prefills failed,
 every one an Xid 109 (Info 0xc003) against its server, at main chunks of 150
 to 340 tokens. Run with `CUDA_LAUNCH_BLOCKING=1`, every failure was reported
-at `launch_mul_mat_q` (`mmq.cuh:1600`): the quantized matrix product, MMQ.
+at `launch_mul_mat_q` (`mmq.cuh:1600`): the quantised matrix product, MMQ.
 With `-ub 128`, 3 of 6129 prefills failed. On 2026-12-08 the replay alternated
 the offsets as booted with both at 0 (`docs/xid_findings.md`, "The clock
 offsets, 2026-12-08"): as booted 44 of 821 prefills failed, with both at 0
@@ -2919,14 +2919,14 @@ checks of an MTP arm-run's `n_max=<depth>, n_min=1, p_min=0.00` and
   the manifest's count with thinking on (a reused prefix would show as
   fewer); its server's log shows `n_ubatch = 512` and `n_ctx_seq` equal to
   `-c` for the target and, in an MTP arm, the draft context, and `K (f16)`
-  for the target's K/V and indexer; no `Drafts may degrade` line falls
-  inside it; and it generated at least 32 tokens and ended by length or stop
-  (Phase A as revised). An MTP request whose acceptance is below 0.01 counts
-  and is reported, as in D3: a collapse with long prompts (#27572) is one of
-  the things measured.
+  for the target's K/V and indexer; and no `Drafts may degrade` line falls
+  inside it. An MTP request whose acceptance is below 0.01 counts and is
+  reported, as in D3: a collapse with long prompts (#27572) is one of the
+  things measured.
 - A (document, level) cell is left out of every comparison if any counted
-  request in it failed the 32-token or ending rule. That rule does not
-  decide whether a request counts, and a request that fails it is not sent
+  request in it failed the 32-token or ending rule (at least 32 tokens
+  generated and an end by length or stop; Phase A as revised). That rule does
+  not decide whether a request counts, and a request that fails it is not sent
   again: the request counts if it meets the other conditions, and its
   (document, level) cell is left out of every comparison, in every arm and
   block, the placebo included. A cell left out at 1,024 takes its document
@@ -2963,12 +2963,12 @@ checks of an MTP arm-run's `n_max=<depth>, n_min=1, p_min=0.00` and
   6.6 to 22.9 times the slowest expected request at Phase B's pp512 rates,
   which were measured with the offsets. If the load pilot's longest prompt
   time at a level exceeds a third of its limit, that level's limit becomes
-  three times that prompt time plus 1.5 times a baseline decode of 512 tokens
-  there, rounded up to a minute (`analysis/g_predictions.py --pp`), written in
-  the pilot's addendum before the run. An Xid 109 ends the server's context
-  and the server aborts, in the replay, with the offsets, about 3 to 10 s
-  after the hang began (`docs/xid_findings.md`), so it is a crash, not a hang.
-  On a hang the runner kills the server, runs the clock check, writes
+  three times the sum of that prompt time and 1.5 times a baseline decode of
+  512 tokens there, rounded up to a minute (`analysis/g_predictions.py --pp`),
+  written in the pilot's addendum before the run. An Xid 109 ends the server's
+  context and the server aborts, in the replay, with the offsets, about 3 to
+  10 s after the hang began (`docs/xid_findings.md`), so it is a crash, not a
+  hang. On a hang the runner kills the server, runs the clock check, writes
   `HANG.json` and exits; the driver stops the run, which gets no verdicts. It
   is run once more from the start, with the same seed, once the kernel log and
   the card's state have been read; if that run hangs too, the phase reports
@@ -3362,5 +3362,7 @@ may sit on an earlier commit than the run, with only this file changed
 between them; which servers the pilot's configuration checks apply to; how
 the sensitivity analyses use the placebo and the left-out cells; how
 comparisons that are not judged enter the decision, and what follows if
-depth 1 fails the crash rule; how the predictions are scored; and how the
-answer check matches. Nothing else changed.
+depth 1 fails the crash rule; how the predictions are scored; how the answer
+check matches; and that the cleanup pauses the runner's server with the runner
+(Clock state). The limit formula's wording (Hang) now matches
+`analysis/g_predictions.py`. Nothing else changed.
