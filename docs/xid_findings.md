@@ -101,10 +101,11 @@ runs: `results/diag/xid_replay_20261208_*_off*`.
   zeroed slices answered eleven times as many requests because they had no
   hangs and restarts to wait out.
 - **The zeroed slices ran hotter.** In the samples where the card was busy,
-  the zeroed slices had a median of 79 and 80 °C (at most 82) and 350 and
-  353 W. As booted, most busy samples fell in hangs, at 151 and 152 W; outside
-  the hangs the medians were 61.5 and 63 °C (at most 66) and 308 and 339 W. A
-  cooler card does not explain the difference.
+  the zeroed slices had medians of 79 and 80 °C (at most 82) and of 350 and
+  353 W. As booted, most busy samples fell in hangs (191 of 235 and 187 of
+  239), and the busy medians were 151 and 152 W; outside the hangs the
+  medians were 61.5 and 63 °C (at most 66) and 308 and 339 W. A cooler card
+  does not explain the difference.
 - **Zeroed, the card had its stock maximum clocks.** nvidia-smi reported
   maximum clocks of 2,130 and 9,751 MHz with the offsets at 0, the stock
   values in PREREGISTRATION.md's erratum. While busy, the zeroed card's
@@ -117,14 +118,14 @@ runs: `results/diag/xid_replay_20261208_*_off*`.
 
 What it does not show: which offset matters, since both were set to 0
 together. As booted, the busy clock outside the hangs was above the 1,980 MHz
-the zeroed card reached at most, and 1 s samples do not show the clock at the
-moment a hang began; a higher clock, or the lower voltage at which a positive
-offset reaches a given clock, would fit the graphics offset, and the data fit
-the memory offset equally. It covers prefill of short prompts on the
-`baseline` server, one card, twenty minutes for each condition; none in 9,147
-bounds the rate at stock clocks, it does not show the hang cannot happen
-there. Phases A to F all ran with the offsets, and their crash shares are
-those of the overclocked card.
+the zeroed card reached at most in 80 of 96 samples, and 1 s samples do not
+show the clock at the moment a hang began; a higher clock, or the lower
+voltage at which a positive offset reaches a given clock, would fit the
+graphics offset, and the data fit the memory offset equally. It covers prefill
+of short prompts on the `baseline` server, one card, twenty minutes for each
+condition; none in 9,147 bounds the rate at stock clocks, it does not show the
+hang cannot happen there. Phases A to F all ran with the offsets, and their
+crash shares are those of the overclocked card.
 
 What follows: the owner decided on 2026-12-08 that Phase G and later phases
 run with both offsets at 0 for the whole run, restored afterwards, and at the

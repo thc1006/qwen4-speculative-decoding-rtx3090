@@ -56,10 +56,14 @@ def run(d: Path) -> dict:
         t = time.mktime(time.strptime(ts.split(".")[0], "%Y/%m/%d %H:%M:%S")) + float("0." + ts.split(".")[1])
         samples.append((t, num(r[ix["utilization.gpu [%]"]]), num(r[ix["clocks.current.graphics [MHz]"]]),
                         num(r[ix["power.draw [W]"]]), num(r[ix["temperature.gpu"]])))
+    t0 = min(r["t_start_unix"] for r in reqs)
+    assert samples[0][0] <= t0 <= samples[-1][0], (
+        f"{d}: the first request is outside the telemetry; run with the host's time zone (TZ) of the run")
     busy = [s for s in samples if s[1] >= 50]
     outside = [s for s in busy if not any(a <= s[0] <= b for a, b in hangs)]
     return {"dir": d.name, "zeroed": zeroed.pop(), "scored": len(scored), "failures": len(fails),
-            "busy": busy, "outside": outside, "max_clock": max(s[2] for s in samples)}
+            "busy": busy, "outside": outside, "in_hangs": len(busy) - len(outside),
+            "max_clock": max(s[2] for s in samples)}
 
 
 def stats(ss: list) -> str:
@@ -89,11 +93,16 @@ def main() -> int:
     print("|---|---|--:|--:|--:|--:|--:|--:|")
     for r in runs:
         print(f"| {r['dir']} | {'0' if r['zeroed'] else 'as booted'} {stats(r['busy'])} {r['max_clock']:g} |")
+    top = max(r["max_clock"] for r in runs if r["zeroed"])
     print("\n## The card while busy outside hangs, by run\n")
-    print("| run | offsets | samples | median °C | max °C | median W | median graphics MHz |")
-    print("|---|---|--:|--:|--:|--:|--:|")
+    print(f"Busy samples in hangs are left out and counted. Above {top:g}: outside-hang samples whose graphics "
+          "clock is above the highest the zeroed runs reached.\n")
+    print(f"| run | offsets | in hangs | samples | median °C | max °C | median W | median graphics MHz | "
+          f"above {top:g} MHz |")
+    print("|---|---|--:|--:|--:|--:|--:|--:|--:|")
     for r in runs:
-        print(f"| {r['dir']} | {'0' if r['zeroed'] else 'as booted'} {stats(r['outside'])}")
+        above = sum(1 for s in r["outside"] if s[2] > top)
+        print(f"| {r['dir']} | {'0' if r['zeroed'] else 'as booted'} | {r['in_hangs']} {stats(r['outside'])} {above} |")
     return 0
 
 

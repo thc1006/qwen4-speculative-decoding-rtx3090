@@ -425,8 +425,8 @@ it is in the middle batch.
 A later replay alternated the clock offsets as booted with both at 0, which
 restores the card's stock maximum clocks (2,130 MHz graphics, 9,751 MHz
 memory). With the offsets, 44 of 821 prompt requests crashed; at 0, none of
-9,147, although the card then ran hotter: its median busy temperature, 79 to
-80 °C, was above the 66 °C it reached at most with the offsets. Which of the
+9,147, although the card then ran hotter: its median busy temperatures, 79 and
+80 °C, were above 66 °C, the highest it reached with the offsets. Which of the
 two offsets matters is not known. The registered phases above all ran with the
 offsets and at the default `-ub`; Phase G and later phases will run at stock
 clocks
