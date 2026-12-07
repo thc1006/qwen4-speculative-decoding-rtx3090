@@ -1,182 +1,206 @@
 # Qwen4-35B-A3B on one RTX 3090 with llama.cpp
 
-How fast Qwen4-35B-A3B decodes on a single 24 GB RTX 3090 under llama.cpp, and
-what changes that speed: MTP speculative decoding, the K/V cache type at long
-context, where the 11.5 GB n-gram ("engram") table lives, the power limit, and
-CPU threads.
+Measurements of how fast Qwen4-35B-A3B generates text on a single 24 GB
+RTX 3090 under llama.cpp, and of the settings that change it:
 
-**The card is overclocked.** On this host the RTX 3090 runs with clock offsets
-of +100 MHz graphics and +800 MT/s memory transfer rate (+400 MHz of memory
-clock; 2,220 and 10,151 MHz maximum, against 2,130 and 9,751 at stock),
-applied at every boot by a service, which is not to be changed at present.
-Every phase ran in that state and every number below is for it: compare
-results within this repository, not with cards at stock clocks. What the
-offsets can and cannot change is in the
-[erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05).
+- MTP (multi-token prediction) speculative decoding, in which a head inside
+  the model drafts up to a set number of tokens, the draft depth, for the
+  model to check in one pass;
+- other kinds of speculative decoding;
+- the K/V cache type at long context;
+- where the model's 11.5 GB per-layer n-gram table is read from. llama.cpp
+  reads this table on the CPU, from the file mapping or from process memory,
+  not on the card.
 
-The quantisation used here, UD-IQ4_XS, is two files. The first, 20.5 GB, goes
-on the card. The second, 11.5 GB, is the per-layer n-gram table
-(`per_layer_token_embd`). llama.cpp keeps it in host memory, as it does every
-input-layer tensor, and gathers its rows on the CPU. The runs pass `-ot
-per_layer_token_embd=CPU`, which restates that.
+Every phase was written down and committed before it ran, in
+[PREREGISTRATION.md](PREREGISTRATION.md); this page summarises the results.
 
-**Status, 2026-12-07:** phases L1 to L3, A, its replication A2, B, D, E and F
-have run. Their results and limits are below.
+**The card is overclocked.** A service on this host adds 100 MHz to the
+graphics clock and 800 MT/s to the memory transfer rate at every boot, and
+every number here was measured in that state. Compare them with each other,
+not with a card at stock clocks
+([erratum](PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)).
 
-## Results so far
+**Status, 2026-12-08:** phases L1 to L3, A, its replication A2, B, D, E and F
+have run. Phase G, MTP at long context, is being prepared.
 
-| phase | question | on this host |
-|---|---|---|
-| [L1](#l1-baseline-no-speculation) | How fast is plain decoding, and what moves it? | tg128 averaged 109.67 tok/s over six identical invocations with the table prefetched at load (`--lazy-mode off`, not llama.cpp's default); the fastest was 8.2 % above the slowest in tg128 and 66.0 % in pp512. CPU threads moved pp512 (648 tok/s at one, 1,914 at eight), not tg128. |
-| [L2](#l2-where-the-n-gram-table-is-read-from) | Does it matter how the 11.5 GB n-gram table is read? | Copied into process memory: means of tg128 134.13 tok/s and pp512 4,774.75, with tg128 within 0.4 % across six runs. Through the file mapping: prefetched at load, means of 113.49 and 1,733.60, with pp512 varying by 29.7 % from run to run; rows read on demand, llama.cpp's default here, 118.19 and 2,025.73, varying by 26.5 %. |
-| [L3](#l3-can-other-work-share-the-host) | Can other work run on vCPUs 8-10 while the benchmark runs on 0-7? | tg128 stayed within 1 % under every load there. pp512 stayed within 2 % under CPU load, but was not shown to under memory-bandwidth load or a loop of this repository's tests. Later phases run no other work during measurements and keep the 1 s GPU sampler; two stray shell loops did run, one from another project through every phase and one from a review agent of this work during A2 and Phase D ([erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-two-shell-loops-ran-on-the-host-during-measurements-2026-12-07)). |
-| [A](#a-mtp-speculative-decoding-by-draft-depth) | Does MTP speculative decoding speed decoding up, and at which draft depth? | On MT-Bench's first turns, decode ran 1.31 times as fast as without speculation at depth 1, 1.35 at depth 2, 1.25 at depth 3 and 1.14 at depth 4. Later phases use depth 1, the smallest not shown more than 2 % slower than the fastest, by a narrow margin; A2, run a day later with the same build, gave ratios within 0.001 of these and the same choice by as narrow a margin. |
-| [B](#b-decode-by-context-depth-and-kv-cache-type) | How much does decode slow with context in the cache, and with which K/V cache type? | At 131,072 tokens of context, decode kept 0.483 of its rate at depth 0 with a q8_0 cache and 0.803 with f16; there f16 decoded 1.68 times as fast as q8_0, a gap that includes q8_0 decoding about 5 % below its depth-0 clock under the power cap, with this build, which an open llama.cpp pull request changes for q8_0. Later phases without speculation use f16 when their requests reach 16,384 tokens. |
-| [D](#d-qwen36s-speculation-conditions-run-on-qwen4) | Does speculation lose on Qwen4 where it lost on Qwen3.6? | Where qwen3.6 found it slower and the result could be judged here, it is slower here too: `ngram-cache` at 0.73 of no speculation's decode rate, `ngram-mod` at 0.995, Qwen3.5-0.8B as an external draft model at 0.51, MTP at depth 8 at 0.84. With thinking off, MTP at depth 4 was faster (1.14). Counting prompt processing, depth 2 was 1.30 times as fast with one request in flight and 1.14 with four; at eight, crashes leave it unjudged. |
-| [E](#e-truncating-mtp-drafts-with-p_min) | Does cutting MTP drafts short with `--spec-draft-p-min` beat depth 1? | No. Depths 2, 4 and 8 with p_min 0.3 or 0.75 all decoded slower than depth 1 without truncation, by 6 to 32 %, and at depth 2 truncation was slower than none. Later phases keep depth 1 without truncation. |
-| [F](#f-cuda-graphs-and-truncated-mtp-drafts) | Where does a truncated draft lose its time? | No registered verdict: seven of the eight speculative arms crashed in two or more blocks and the baselines in none, so under the crash rule neither test is judged. Described: the truncated arm's extra time came to about 5 ms for each step on which it rebuilt the target's graph; the registration's split puts about 1.9 ms of that, measured on untruncated depth 2 with llama's graph reuse off, on the rebuild and the comparison with the last graph, and the remaining 3 ms, not measured on its own, on running the step without the recorded graph and recording it again. With CUDA graphs off, no speculation and the untruncated arms ran 15 to 19 % slower. Depth 1 without truncation stays. |
+## What it found
+
+- **MTP speculative decoding was faster at draft depths 1 to 4.** On
+  MT-Bench's first turns, decoding ran 1.31 times as fast as without
+  speculation at depth 1, 1.35 at depth 2, 1.25 at depth 3 and 1.14 at depth 4.
+  A replication a day later agreed within 0.001. Later phases use depth 1: the
+  rule fixed before the run picks the smallest depth not shown more than 2 %
+  slower than the fastest, and depth 1 passed by a narrow margin. Depth 2 was
+  faster in every session that measured both.
+  [A](#a-mtp-speculative-decoding-by-draft-depth)
+- **Long MTP drafts and the other kinds of speculation were slower than none,
+  or no faster.** MTP at depths 7 and 8 ran at 0.88 and 0.84 of the rate
+  without speculation, `ngram-cache` at 0.73 and Qwen3.5-0.8B as a separate
+  draft model at 0.51. `ngram-mod` was 0.5 % slower and `ngram-map-k4v` within
+  2 % of none. [D](#d-qwen36s-speculation-conditions-run-on-qwen4)
+- **Cutting MTP drafts short with `--spec-draft-p-min` did not help.** Every
+  truncated setting was slower than depth 1 without truncation, by 6 to 32 %.
+      A truncated draft changes length from step to step. At depth 2 with
+  `--spec-draft-p-min 0.3`, llama.cpp rebuilt its compute graph on about 30 %
+  of steps, and the CUDA backend then stopped replaying its recorded one.
+  Phase F, which gave no registered verdict because of crashes, puts the
+  extra time at about 5 ms for each such step.
+  [E](#e-truncating-mtp-drafts-with-p_min),
+  [F](#f-cuda-graphs-and-truncated-mtp-drafts)
+- **At long context, an f16 K/V cache decoded faster than q8_0 in this
+  build.** With 131,072 tokens in the cache, decoding kept 0.80 of its
+  empty-cache rate with f16 and 0.48 with q8_0. At that length f16 peaked at
+  22,887 of the card's 24,123 MiB.
+  [B](#b-decode-by-context-depth-and-kv-cache-type)
+- **On this 31 GiB host, copying the n-gram table into memory was fastest.**
+  Read through the file mapping, prompt processing varied by up to 30 % from
+  run to run. Copied into process memory (`--load-mode none`, about 12 GiB),
+  tg128 ran at 134.13 tok/s against 118.19 with llama.cpp's default on-demand
+  reads, and varied by 0.4 %. On a host with more free memory the gap may
+  shrink; that was not measured. [L2](#l2-where-the-n-gram-table-is-read-from)
+- **In the llama-server phases, 18 to 36 % of runs crashed.** Each crash came
+  with an Xid 109 while a prompt was being processed, the signature of a GPU
+  hang that a replay reproduced, and the server exited. In that replay, which
+  sent only prompts to a server without speculation, 43 of 967 prompt requests
+  crashed at the default `-ub` and 3 of 6,129 with `-ub 128`, which makes
+  llama.cpp process a prompt at most 128 tokens at a time. What `-ub 128`
+  costs in prompt processing was not measured. [Crashes](#the-crashes)
 
 ## Phases
+
+| phase | question | answer here |
+|---|---|---|
+| [L1](#l1-baseline-no-speculation) | How fast is plain decoding, and what moves it? | 109.67 tok/s with the table prefetched through the mapping (not llama.cpp's default); six runs with identical arguments differed by 8 % in decoding and 66 % in prompt processing. |
+| [L2](#l2-where-the-n-gram-table-is-read-from) | Does it matter how the n-gram table is read? | Yes. Copied into memory: 134.13 tok/s and steady. Mapped: means of 113.49 and 118.19 tok/s, and prompt processing unsteady. |
+| [L3](#l3-can-other-work-share-the-host) | Can other work run on spare CPU cores during a measurement? | Not shown to be harmless, so later phases were to run nothing else. |
+| [A](#a-mtp-speculative-decoding-by-draft-depth) | How much faster is MTP, and at which draft depth? | 1.31, 1.35, 1.25 and 1.14 times at depths 1 to 4; depth 1 chosen. |
+| [B](#b-decode-by-context-depth-and-kv-cache-type) | How much does decoding slow with a long context, by K/V type? | At 131,072 tokens: 0.80 of the empty-cache rate with f16, 0.48 with q8_0. |
+| [D](#d-qwen36s-speculation-conditions-run-on-qwen4) | Does speculation lose on Qwen4 where it lost on Qwen3.6? | Yes, in every case that could be judged. |
+| [E](#e-truncating-mtp-drafts-with-p_min) | Does truncating MTP drafts beat depth 1? | No: 6 to 32 % slower. |
+| [F](#f-cuda-graphs-and-truncated-mtp-drafts) | Where does a truncated draft lose its time? | No registered verdict (crashes). Described: about 5 ms extra for each step that rebuilt the graph; how that time splits is partly unmeasured. |
 
 <a id="phase-l1"></a><a id="l1-results"></a>
 
 ### L1: baseline, no speculation
 
-`llama-bench`, no speculative decoding, pp512 and tg128, five repetitions per
-invocation. Driver: [`bench/run_l1.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/bench/run_l1.sh).
+L1 ran `llama-bench` 46 times, all to completion
+([`bench/run_l1.sh`](bench/run_l1.sh)). Each run measured prompt processing
+of 512 tokens (pp512) and generation of 128 (tg128). The runs varied the K/V
+cache type and context length, two ways of reading the n-gram table, the
+power limit from 420 to 220 W, and the CPU threads from 1 to 12.
 
-- K/V type (q8_0, f16) crossed with context depth (0 to 131,072 tokens)
-- the n-gram table prefetched whole at load or row by row (`--lazy-mode off` or `on`), read through the file mapping either way
-- power limit 420, 350, 280 and 220 W
-- CPU threads 12, 8, 4, 2 and 1
-
-46 invocations, all completed. On this host, tg128 at this phase's default
-arguments (`--lazy-mode off`, chosen before llama.cpp's own default was
-understood) averaged 109.67 tok/s and pp512 1,618.88, but among those six invocations,
-whose arguments were identical, the fastest was 8.2 % above the slowest in
-tg128 and 66.0 % in pp512. All six read the table with `--lazy-mode off`. The
-four invocations that read it with `--lazy-mode on` ran at 115.56 to 116.73
-tok/s in tg128 and 1,500.75 to 1,513.97 in pp512. llama.cpp's default,
-`--lazy-mode auto`, chooses `on` for a table this size. The likely cause of
-the spread, page-cache eviction, is a hypothesis the next phase tests: the
-two files (29.84 GiB) are larger than the memory that was available
-(23.59 GiB), though not than the host's 31.28 GiB.
-
-pp512 depends on CPU threads (648 tok/s at one, 1,914 at eight); tg128 does not.
-At 131,072 tokens of context, tg128 kept 0.571 of its depth-0 rate with a q8_0
-cache and 0.897 with f16. With f16, tg128 was higher at 16,384 to 65,536
-tokens than at none, which depth cannot cause: these ratios mix depth with
-page-cache state.
-Verdicts, numbers and caveats:
-[PREREGISTRATION.md](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l1-results-2026-12-05),
-[the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l1_report_l1_20261205_004021.md),
-[raw data](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/results/l1_20261205_004021/index.tsv).
+With the table prefetched through the file mapping (`--lazy-mode off`, this
+phase's default but not llama.cpp's), tg128 averaged 109.67 tok/s and pp512
+1,618.88. Six runs with identical arguments disagreed: the fastest was 8.2 %
+above the slowest in tg128 and 66.0 % in pp512. The likely cause was the page
+cache: the two model files (29.84 GiB) were larger than the memory available
+(23.59 GiB), so parts of the mapped table could be evicted between runs; L2
+tested this. CPU threads changed pp512 (648 tok/s with one, 1,914 with eight)
+and not tg128. At 220 W, tg128 kept 0.853 of its 420 W rate, from two pairs
+of runs (interval 0.17 to 1.54), too few to say more.
+[Verdicts and caveats](PREREGISTRATION.md#l1-results-2026-12-05),
+[report](analysis/l1_report_l1_20261205_004021.md),
+[raw data](results/l1_20261205_004021/index.tsv).
 
 <a id="l2-results"></a>
 
 ### L2: where the n-gram table is read from
 
+L2 ran `llama-bench` six times for each of three ways of reading the table,
+in balanced order, on eight vCPUs.
+
 <a href="analysis/plot_l2_placement.png">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l2_placement_dark.png">
-  <img alt="Dot plots of tg128 and pp512 for three ways of reading the n-gram table, six invocations each: copied into process memory is fastest and steadiest. Numbers below." src="analysis/plot_l2_placement.png">
+  <img alt="Dot plot of tg128 and pp512 for three ways of reading the n-gram table: copied into memory is fastest and steadiest. Numbers below." src="analysis/plot_l2_placement.png">
 </picture>
 </a>
 
-<details><summary>The numbers in this figure (tok/s)</summary>
+<details><summary>Numbers in the figure (tok/s)</summary>
 
-| placement | tg128 mean | tg128 range | pp512 mean | pp512 range |
+| how the table is read | tg128 mean | tg128 range | pp512 mean | pp512 range |
 |---|---|---|---|---|
 | Copied into process memory (`--load-mode none`) | 134.13 | 133.82 to 134.42 | 4,774.75 | 4,678.74 to 4,820.59 |
-| Mapped, rows read on demand (`--lazy-mode on`) | 118.19 | 115.97 to 119.82 | 2,025.73 | 1,693.10 to 2,142.05 |
+| Mapped, rows read on demand (`--lazy-mode on`; llama.cpp's default does this for a table this large) | 118.19 | 115.97 to 119.82 | 2,025.73 | 1,693.10 to 2,142.05 |
 | Mapped, prefetched at load (`--lazy-mode off`) | 113.49 | 109.66 to 114.91 | 1,733.60 | 1,458.17 to 1,891.00 |
 
 </details>
 
-L2 compared three ways of reading the table, six times each in balanced
-orders, with llama-bench pinned to eight vCPUs. Copying the table into process
-memory (`--load-mode none`) ran tg128 at 134.13 tok/s and pp512 at 4,774.75,
-with the six tg128 values within 0.4 % of each other. Through the file mapping
-with llama.cpp's default lazy reads it ran 118.19 and 2,025.73, and with the
-whole table prefetched at load 113.49 and 1,733.60. In pp512 both mapped
-conditions varied from run to run, by 26.5 % and 29.7 % in that order, and the copy by
-3.0 %. Other work ran on the host during part of the phase, against its
-registration; the report shows how the figures change without the three
-invocations that span the timestamped activity (the copy stays fastest and
-steadiest). The copy's process peaked at about 12 GiB of resident memory, and
-these runs used random tokens; whether the gap holds on a host with more RAM,
-or on real text, was not measured.
-[Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l2-results-2026-12-05),
-[the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l2_report_l2_20261205_012903.md).
+Copied into memory, the six tg128 runs were within 0.4 % of each other. In
+pp512 the two mapped ways varied by 26.5 % (on demand) and 29.7 % (prefetched),
+the copy by 3.0 %. The copy used about 12 GiB of resident memory.
+
+Of L2's two predictions for L1's explanation, one held: the prefetched mapping
+had by far the most major page faults (19,199 against 536 and 860), though the
+on-demand mapping's per-batch prefetches (`MADV_WILLNEED`) start reads that
+the fault count does not include. The other failed: the prefetched mapping's
+tg128 spread, 4.8 %, was not more than twice the on-demand mapping's 3.3 %.
+The runs used random tokens. Other work ran on the host during part of the
+phase; without the three runs that span its timestamped part, the copy was
+still fastest and steadiest, but which runs the other work affected is not
+known. [Verdicts and caveats](PREREGISTRATION.md#l2-results-2026-12-05),
+[report](analysis/l2_report_l2_20261205_012903.md).
 
 <a id="l3-results"></a>
 
 ### L3: can other work share the host
 
+L3 ran ten rounds of eight conditions: idle; CPU, memory-bandwidth or
+test-suite load on three spare vCPUs; load on the benchmark's own vCPUs; and
+the 1 s GPU sampler stopped.
+
 <a href="analysis/plot_l3_interference.png">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l3_interference_dark.png">
-  <img alt="Change against the idle reference for seven L3 conditions, 90 % intervals, registered bounds shaded. tg128 within 1 % except with 8 workers on the benchmark's vCPUs; pp512 within 2 % only idle and under CPU load elsewhere. Numbers below." src="analysis/plot_l3_interference.png">
+  <img alt="Interval plot against idle, seven loads: tg128 within 1 % except under 8 workers on the benchmark's vCPUs; pp512 within 2 % only idle or under CPU load." src="analysis/plot_l3_interference.png">
 </picture>
 </a>
 
-<details><summary>The numbers in this figure (change against the reference, %; 8–10 and 0–7 are vCPUs)</summary>
+<details><summary>Numbers in the figure (change against idle, %)</summary>
 
-| condition | tg128, % | 90 % interval | within 1 %? | pp512, % | 90 % interval | within 2 %? |
+| condition | tg128 | 90 % interval | within 1 %? | pp512 | 90 % interval | within 2 %? |
 |---|---|---|---|---|---|---|
 | N2, idle, second reference | 0.0 | −0.2 to +0.1 | yes | +0.1 | −0.2 to +0.4 | yes |
-| C, 3 CPU workers, 8–10 | 0.0 | −0.2 to +0.2 | yes | −0.2 | −0.5 to +0.2 | yes |
-| M, memory bandwidth, 8–10 | −0.7 | −0.8 to −0.5 | yes | −3.0 | −4.6 to −1.4 | not shown |
-| R, repo's tests, 8–10 | −0.1 | −0.2 to 0.0 | yes | −1.5 | −2.9 to −0.2 | not shown |
+| C, 3 CPU workers, vCPUs 8–10 | 0.0 | −0.2 to +0.2 | yes | −0.2 | −0.5 to +0.2 | yes |
+| M, memory bandwidth, vCPUs 8–10 | −0.7 | −0.8 to −0.5 | yes | −3.0 | −4.6 to −1.4 | not shown |
+| R, this repository's tests, vCPUs 8–10 | −0.1 | −0.2 to 0.0 | yes | −1.5 | −2.9 to −0.2 | not shown |
 | T0, GPU sampler stopped | −0.2 | −0.2 to −0.1 | yes | −1.3 | −2.4 to −0.2 | not shown |
 | W, 20 % of vCPU 7 | 0.0 | −0.1 to +0.1 | yes | −4.4 | −6.0 to −2.6 | below |
-| P, 8 CPU workers, 0–7 | −8.9 | −9.3 to −8.6 | below | −11.7 | −13.8 to −9.5 | below |
+| P, 8 CPU workers, vCPUs 0–7 | −8.9 | −9.3 to −8.6 | below | −11.7 | −13.8 to −9.5 | below |
 
 </details>
 
-L3 asked whether other work can run on three of the host's vCPUs while the
-benchmark runs on eight others, and whether the 1 s GPU sampler every phase
-runs changes the result. Ten rounds of eight conditions, with the table copied
-into memory as in L2. tg128 stayed within the 1 % bound in every condition but
-one, eight CPU-bound workers on the benchmark's own vCPUs, which cost 8.9 %;
-memory-bandwidth load on the other vCPUs still cost a measurable 0.7 %. pp512
-was not shown to be within its 2 % bound under memory-bandwidth load (mean
-ratio 0.970 to the idle reference), a loop of this repository's tests (0.985)
-and the sampler stopped (0.987); under 20 % load on one benchmark vCPU it was
-below the bound (0.956). Counted after the run, most of that loss is single
-slow repetitions. In the first three of those conditions they ran 15 to 23 %
-below the median idle repetition and appeared in 10 of 30 invocations, against
-none of the 20 idle reference invocations and none of the 10 with the other
-vCPUs running a CPU load. They were more frequent at the end: in the last two
-rounds all six invocations of those three conditions had one, and the six idle
-or CPU-load invocations of the same rounds had none. Their cause was not
-identified. Under the decision registered before the run, later phases run no
-other work during measurements, because the test loop was not shown equivalent,
-and keep the sampler, because stopping it was not shown equivalent. The Claude
-Code session that launched the run compacted its conversation during one
-invocation with slow repetitions and most of one without; none of the other
-nine with slow repetitions had a recorded event beside it. That and other
-recorded activity are listed in the caveats. Two invocations aborted with a GPU
-context-switch timeout (Xid 109) and were run again.
-[Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#l3-results-2026-12-05),
-[the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/l3_report_l3_20261205_025955.md).
+tg128 stayed within 1 % of idle in every condition except eight CPU workers
+on the benchmark's own vCPUs (−8.9 %). pp512 was not shown to stay within 2 %
+under memory-bandwidth load, the test suite or a stopped sampler, mostly
+because of single slow repetitions whose cause was not found. So later phases
+were to run nothing else during a measurement and keep the sampler. What else
+ran on the host during L3 is listed in the caveats.
+
+Two shell loops ran anyway: one from another project through every phase from
+L1 to D3, and one left behind by a review of this work during A2 and Phase D.
+Each woke every 5 or 10 s to run `pgrep` and `sleep`. What they changed cannot
+be told: no phase from L1 to D3 ran without the first, and none compared runs
+with and without them
+([erratum](PREREGISTRATION.md#erratum-two-shell-loops-ran-on-the-host-during-measurements-2026-12-07)).
+[Verdicts and caveats](PREREGISTRATION.md#l3-results-2026-12-05),
+[report](analysis/l3_report_l3_20261205_025955.md).
+
+<details><summary>The slow pp512 repetitions, in run order</summary>
 
 <a href="analysis/plot_l3_repetitions.png">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_l3_repetitions_dark.png">
-  <img alt="Every pp512 repetition of L3 in run order, in three panels by condition group, with the slow ones filled: none for N, N2 and C, 13 for M, R and T0, 43 for W and P. Numbers below." src="analysis/plot_l3_repetitions.png">
+  <img alt="Strip plot of every L3 pp512 repetition in run order: slow ones only under memory, test, sampler-off and own-vCPU loads. Numbers below." src="analysis/plot_l3_repetitions.png">
 </picture>
 </a>
 
-<details><summary>The numbers in this figure</summary>
-
-| conditions | repetitions | below the cut | invocations with one or more below | lowest |
+| conditions | repetitions | below 4,372.7 tok/s | runs with one or more below | lowest |
 |---|---|---|---|---|
 | N, N2, C | 150 | 0 | 0 of 30 | 4,616 |
 | M, R, T0 | 150 | 13 | 10 of 30 | 3,726 |
 | W, P | 100 | 43 | 17 of 20 | 3,680 |
-
-Cut: 4,372.7 tok/s.
 
 </details>
 
@@ -184,45 +208,21 @@ Cut: 4,372.7 tok/s.
 
 ### A: MTP speculative decoding by draft depth
 
-Phase A measured MTP speculative decoding with the head embedded in the Qwen4
-GGUF, at draft depths 1 to 4, through llama-server on MT-Bench's first turns
-(40 prompts, five per category, responses up to 512 tokens, thinking on at the
-template's effort "high"). Against no speculation, decode ran 1.306 times as
-fast at depth 1, 1.354 at depth 2, 1.252 at depth 3 and 1.137 at depth 4; every
-depth's 98.75 % interval lies above 1. Acceptance fell from 0.798 at depth 1 to
-0.319 at depth 4. The gain was largest on math and extraction prompts and
-smallest on humanities, roleplay and writing. Over only the prompts whose
-responses ran to 512 tokens in every request it was lower, 1.273 at depth 1 and
-1.294 at depth 2; the other prompts were admitted by a revision made after the
-pilot had shown depth 4 gaining on them. Request wall time per generated token,
-which includes prompt processing, fell to 0.781 and 0.753 of no speculation's.
-Speculation changed the text, so each arm's rate is over its own response: at
-each depth at most one request in ten matched the baseline's, and lengths
-differed. The rule registered before the run picks depth 1, the smallest depth
-not shown more than 2 % slower than the fastest, for later phases; the
-margin is narrow, and leaving out either of two
-prompts would pick depth 2. All four ratios were above their predicted ranges
-while acceptance was below its assumed values. The card ran with clock offsets
-of about 4 % on both clocks in every phase, which the results did not say at
-first; the
-[erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)
-sets out what that can change. The host aborted nine arm-runs with GPU
-context-switch timeouts (Xid 109); they were run again or left out as
-registered. A2, the same design run a day later with the same build and
-runner, gave ratios within 0.001 of these and named depth 1 again, by as
-narrow a margin
-([A2's results](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-a2-results-2026-12-06)).
-[Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-a-results-2026-12-05),
-[the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/a_report_a_20261205_144004.md).
+Phase A ran llama-server on MT-Bench's first turns (40 prompts, responses up
+to 512 tokens, thinking on) at draft depths 1 to 4 and without speculation, in
+blocks. A block runs every setting once over the 40 prompts; in the
+llama-server phases, one setting in one block is a run. The rate compared is
+llama-server's decode rate over each response, not llama-bench's tg128, so it
+is not comparable with L2's 134.13.
 
 <a href="analysis/plot_a_depth.png">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_a_depth_dark.png">
-  <img alt="Two panels by draft depth 1 to 4. Decode rate against no speculation: 1.306, 1.354, 1.252 and 1.137, each above the range predicted before the run, every 98.75 % interval above 1; depth 1 chosen. Acceptance: 0.798, 0.581, 0.427 and 0.319, each below the range assumed before the run. Numbers below." src="analysis/plot_a_depth.png">
+  <img alt="Two panels by draft depth 1 to 4: every ratio above 1 and above its predicted range; acceptance falls from 0.80 to 0.32, below assumed. Numbers below." src="analysis/plot_a_depth.png">
 </picture>
 </a>
 
-<details><summary>The numbers in this figure</summary>
+<details><summary>Numbers in the figure</summary>
 
 | depth | ratio to no speculation | 98.75 % interval | predicted range | acceptance | assumed acceptance |
 |---|---|---|---|---|---|
@@ -233,39 +233,45 @@ narrow a margin
 
 </details>
 
+Without speculation, requests decoded at 125.3 to 129.3 tok/s (mean 127.3).
+Every depth was faster than no speculation, and faster than predicted, while
+acceptance was lower than assumed. The ratio was highest on math and
+extraction prompts and lowest on humanities, roleplay and writing. Counting
+only the prompts whose responses always reached 512 tokens, it was lower:
+1.273 at depth 1 and 1.294 at depth 2. The other prompts, which stop earlier,
+were admitted by a revision made after the pilot had shown them gaining more
+at depth 4. Counting prompt processing, the time per generated
+token fell to 0.781 of no speculation's at depth 1 and 0.753 at depth 2.
+Speculation changed the generated text, so each rate is over its own response.
+
+The rule fixed before the run takes the smallest depth not shown more than
+2 % slower than the fastest. It chose depth 1, by a narrow margin: depth 1 ran
+at 0.965 of depth 2, and its one-sided upper bound, 0.983, was just above the
+0.98 the rule needs. A2 repeated the phase a day later on the same build and
+gave ratios within 0.001 of these and the same choice. Phase E measured depth 2
+at 1.0355 times depth 1. Later phases use depth 1.
+[Verdicts and caveats](PREREGISTRATION.md#phase-a-results-2026-12-05),
+[A2](PREREGISTRATION.md#phase-a2-results-2026-12-06),
+[report](analysis/a_report_a_20261205_144004.md).
+
 <a id="phase-b-results"></a>
 
 ### B: decode by context depth and K/V cache type
 
-Phase B measured llama-bench's decode (tg128) and prompt processing (pp512)
-with 16,384 to 131,072 tokens already in the cache, the K/V cache in q8_0 or
-f16, six rounds in random orders. With q8_0, decode kept 0.873 of its depth-0
-rate at 16,384 tokens and 0.483 at 131,072; with f16, 0.941 and 0.803. At
-131,072 tokens f16 decoded 1.68 times as fast as q8_0 (108.7 and 64.8 tok/s),
-and it was not slower at any depth. The rule registered before the run gives
-f16 K/V to later phases without speculation whose requests reach 16,384
-tokens. The gap at 65,536 and 131,072 includes a clock difference: q8_0's
-decode there ran under the card's power cap, 2 and 5 % below its depth-0
-clock, while f16's did not. The result is for this build: an open llama.cpp
-pull request gives q8_0 the kernel f16 already uses. Three of the 63
-invocations aborted with CUDA errors, two of them while filling the cache and
-with GPU faults this host had not logged since it booted in October (Xid 13,
-31 and 43), one with the context-switch timeout of the earlier phases (Xid
-109). The same arguments ran cleanly when repeated, and this run cannot say
-whether the build or the clock offsets cause the faults.
-[Verdicts and caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-b-results-2026-12-05),
-[the report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/b_report_b_20261205_191636.md).
+Phase B ran llama-bench's tg128 and pp512 with 16,384 to 131,072 tokens
+already in the cache and the K/V cache in q8_0 or f16, in six rounds of random
+order.
 
 <a href="analysis/plot_b_depth.png">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="analysis/plot_b_depth_dark.png">
-  <img alt="Two panels against tokens already in the cache, 0 to 131,072. Decode (tg128) kept: f16 falls to 0.803, q8_0 to 0.483. Prompt processing (pp512) kept: both types alike, 0.82 at 16,384, 0.84 at 32,768, 0.674 and 0.658 at 131,072. Numbers below." src="analysis/plot_b_depth.png">
+  <img alt="Two line panels, rate kept as the cache fills to 131,072 tokens: tg128 keeps 0.80 with f16, 0.48 with q8_0; pp512 about 0.67 with both. Numbers below." src="analysis/plot_b_depth.png">
 </picture>
 </a>
 
-<details><summary>The numbers in this figure</summary>
+<details><summary>Numbers in the figure</summary>
 
-| depth | test | q8_0 kept | 95 % interval | f16 kept | 95 % interval |
+| tokens in the cache | test | q8_0 kept | 95 % interval | f16 kept | 95 % interval |
 |---|---|---|---|---|---|
 | 16,384 | tg128 | 0.8730 | 0.8713 to 0.8747 | 0.9409 | 0.9386 to 0.9432 |
 | 32,768 | tg128 | 0.7861 | 0.7837 to 0.7885 | 0.9187 | 0.9170 to 0.9204 |
@@ -278,161 +284,193 @@ whether the build or the clock offsets cause the faults.
 
 </details>
 
+At 131,072 tokens f16 decoded at 108.7 tok/s and q8_0 at 64.8. f16 was shown
+more than 1 % faster from 16,384 tokens on, so later phases without
+speculation use it once requests reach that length; phases with speculation
+decide separately. At 131,072 tokens f16 peaked at 22,887 of the 24,123 MiB
+CUDA reports, so a setting that adds anything on the card there may not fit.
+At 65,536 and 131,072 tokens the gap includes a clock difference: during tg128
+the power limit held q8_0's clock 2 and 5 % below its clock with an empty
+cache, while f16's clock stayed at its empty-cache 2,040 MHz. The result is
+for this build; an open llama.cpp pull request,
+[#33682](https://github.com/ggml-org/llama.cpp/pull/33682), gives q8_0 the
+kernel f16 already uses. Three of 63 runs crashed; repeated, they ran cleanly.
+[Verdicts and caveats](PREREGISTRATION.md#phase-b-results-2026-12-05),
+[report](analysis/b_report_b_20261205_191636.md).
+
 <a id="phase-d-results"></a>
 
 ### D: qwen3.6's speculation conditions, run on Qwen4
 
-Phase D ran on Qwen4 the conditions under which the qwen3.6 repository had
-measured speculation on Qwen3.6-35B-A3B, on Phase A's prompts and server, each
-against no speculation run alongside it. Only the direction is set beside
-qwen3.6's: the host, build, quantisation, prompts, token cap and measure all
-differ. Where qwen3.6 showed speculation slower and the result could be judged
-here, it is slower here too: `ngram-cache` decoded at 0.732 of no
-speculation's rate, `ngram-mod` at 0.995, Qwen3.5-0.8B as an external draft
-model (there is no small Qwen4, so this is a weak analogue of qwen3.6's) at
-0.512, and MTP at depth 8 at 0.839. MTP at depth 7, at 0.876, fell inside the
-0.82 to 0.91 predicted from Phase A's step cost. The other conditions are
-reported without a comparison, as registered. `ngram-map-k4v` was within 2 %
-of no speculation. With thinking off, MTP ran 1.31 times as fast at depth 1
-and 1.14 at depth 4 when responses stopped freely, and 1.30 and 1.12 when they
-ran to 512 tokens. Measured as the server's total rate while it was kept full,
-prompt processing included, depth 2 ran 1.30 times as fast as no speculation
-with one request in flight and 1.14 with four. At eight both MTP arms crashed
-in three blocks, each time with a GPU context-switch timeout (Xid 109), so the
-registered rule reports them as crashing and gives no ratio. In Phase A, A2
-and each Phase D run 21 to 26 % of arm-runs ended with that timeout, in all
-but D3 most at the same four prompts; the cause is not known. Two shell loops
-ran on the host: one from another project through every phase, and one from a
-review agent of this work during A2 and Phase D
-([erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-two-shell-loops-ran-on-the-host-during-measurements-2026-12-07)).
-[Verdicts and
-caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-d-results-2026-12-07),
-[D1](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_d1_20261206_191559.md),
-[D2](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_d2_20261206_230950.md),
-[D3](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_d3_20261207_020901.md).
+The [qwen3.6 repository](https://github.com/thc1006/qwen3.6-speculative-decoding-rtx3090)
+found several kinds of speculation slower than none on Qwen3.6-35B-A3B. Phase D
+ran the same kinds on Qwen4, on Phase A's prompts and server, each against no
+speculation in the same blocks. The host, build, quantisation, prompts and
+measure differ from qwen3.6's, so only the direction is compared.
+
+| setting | qwen3.6 | here, rate against no speculation |
+|---|---|--:|
+| `ngram-cache` | slower | 0.732 |
+| `ngram-mod` | slower | 0.995 |
+| Qwen3.5-0.8B as a draft model | slower | 0.512 |
+| MTP depth 8 | slower once | 0.839 |
+| MTP depth 7 | not run | 0.876 |
+| `ngram-map-k4v` | not shown slower | 0.999 |
+| MTP depth 4, thinking off | slower, but not after matching response length | 1.140 |
+| MTP depth 2, one and four requests in flight | slower at eight only | 1.304, 1.139 |
+
+The rates are decode rates, except in the last row, which is the server's
+total rate while kept full, prompt processing included. No small Qwen4
+exists, so the draft model is Qwen3.5-0.8B. Depth 7's 0.876 lay inside the
+0.82 to 0.91 predicted from Phase A. At eight requests in flight, MTP at
+depths 1 and 2 crashed in three blocks each, so under the crash rule they have
+no ratio.
+[Verdicts and caveats](PREREGISTRATION.md#phase-d-results-2026-12-07),
+[D1](analysis/d_report_d1_20261206_191559.md),
+[D2](analysis/d_report_d2_20261206_230950.md),
+[D3](analysis/d_report_d3_20261207_020901.md).
 
 ### E: truncating MTP drafts with p_min
 
-`--spec-draft-p-min P` ends an MTP draft at the first position whose top
-candidate's probability falls below P. Phase E ran depths 2, 4 and 8 with P at
-0.3 and at 0.75 against depth 1 and depth 2 without truncation, one request at
-a time with thinking on, in ten blocks; 22 of 119 arm-runs ended with the same
-GPU timeout (Xid 109) as in earlier phases, and three arms rest on nine
-blocks. No truncated arm was faster than depth 1: at 0.3 they ran at 0.94,
-0.78 and 0.68 of its decode rate at depths 2, 4 and 8, at 0.75 at 0.77 to
-0.79. At depth 2, truncation ran at 0.91 of no truncation at 0.3 and 0.76 at
-0.75. At 0.75, 38 to 40 % of draft calls returned no draft and drafts rarely
-went past the fourth position: depth 8 drafted 0.920 tokens a step and depth 4
-0.911, and the two decoded within 2 % of each other. A model built before the
-run from Phase A's step cost had predicted depth 2 at 0.3 to be faster than
-depth 1; it was not. Described after the run: in both truncated depth-2 arms a
-step took longer than in untruncated depth 2, not in drafting, which took no
-longer, but in the rest of the step, which holds the target's verification,
-the draft head's untimed re-run over the tokens the target was given, and
-everything else the server does per step, though the target was given fewer
-tokens. Depth 2 at 0.75 gave the target fewer tokens a step than depth 1 (1.86
-against 2) and its step outside drafting was still 2.4 ms longer. How many
-tokens a truncated arm gives the target changes from step to step; whether
-that is what costs the time was not tested. [Verdicts and
-caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-e-results-2026-12-07),
-[the
-report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_e1_20261207_065552.md).
+`--spec-draft-p-min P` ends an MTP draft at the first position where the head's
+best guess has probability below P. Phase E ran depths 2, 4 and 8 with P at 0.3
+and 0.75, against depths 1 and 2 without truncation, in ten blocks.
+
+No truncated setting was faster than depth 1. At P 0.3 they ran at 0.94, 0.78
+and 0.68 of its rate at depths 2, 4 and 8; at 0.75, at 0.77 to 0.79. At depth
+2, truncation ran at 0.91 of no truncation at 0.3 and 0.76 at 0.75. Against
+untruncated depth 2, the truncated depth-2 settings spent no longer drafting;
+their extra time was in the rest of the step. Depth 2 at 0.75 gave the model
+fewer tokens to check per step than depth 1 (1.86 against 2), yet took 2.4 ms
+longer per step outside drafting. A performance model written before the run
+had predicted depth 2 at 0.3 to be faster than depth 1. Phase F looked for
+where the time goes.
+
+E has verdicts only because the second no-speculation setting, `baseline-b`,
+crashed with an Xid 109 in blocks 0 and 1, which under the crash rule excused
+every other Xid 109 in the session. Without it, five settings, untruncated
+depth 1 among them, would have counted as crashing and no prediction would
+have been scored ([the crashes](#the-crashes)).
+[Verdicts and caveats](PREREGISTRATION.md#phase-e-results-2026-12-07),
+[report](analysis/d_report_e1_20261207_065552.md).
 
 ### F: CUDA graphs and truncated MTP drafts
 
-Phase E's truncated drafts lost their time outside drafting, in the rest of
-the step. llama.cpp builds a compute graph for each decode step and reuses the
-last one when the step has the same shape. With CUDA graphs on, the backend
-records the graph's kernel launches once and replays them; when the graph
-changes, it launches the kernels one by one until the graph has stayed the
-same for a step, then records it again. A truncated draft changes how many
-tokens the target checks from step to step. Phase F ran no speculation, depth
-1, depth 2 and depth 2 with p_min 0.3, each with CUDA graphs on and off for
-the whole process, and the two depth-2 arms also with llama's graph reuse off,
-in ten blocks, one request at a time. In a pilot the two truncated arms with
-the graphs on logged 0.29 dropped recordings a step, no speculation and the
-untruncated arms under 0.04.
+llama.cpp builds a compute graph for each step and reuses the last one when
+the step has the same shape. With CUDA graphs on, the backend records a
+graph's kernel launches once and replays them. When the graph changes, it
+launches the kernels one at a time until the shape has held for a step, then
+records again. A truncated draft changes how many tokens the model checks from
+step to step. Phase F ran no speculation, depth 1, depth 2 and depth 2 at P
+0.3, each with CUDA graphs on and off, and the two depth-2 settings also with
+graph reuse off, in ten blocks. In a short pilot, the truncated setting
+dropped its recorded graph about 0.29 times per step and the others under
+0.04 times.
 
-The run gives no registered verdict. 48 of 134 arm-runs ended with the same
-GPU timeout (Xid 109) as in earlier phases, none of them a run without
-speculation. The registered crash rule counts these timeouts against an arm
-only when no baseline had one, so seven of the eight speculative arms count
-as crashing and neither of the two registered tests is judged.
+The phase gives no registered verdict. Of 134 runs, 48 crashed, all with
+speculation. The crash rule fixed before the run excuses these crashes only
+if a run without speculation in the same session also had one; none did, so
+seven of the eight speculative settings counted as crashing and neither
+registered test was judged.
 
-Described, over the blocks in which each arm counted: the truncated arm
-rebuilt the target's graph on 0.295 of its steps, untruncated depth 2 on
-0.020. Its extra time, beyond what the untruncated arms' times give for the
-number of tokens it checked, was 1.46 ms a step, or 4.95 ms for each rebuilt
-step. With CUDA graphs off it fell to 0.43 ms a step, 1.46 ms for each rebuilt
-step, which the registration takes as llama's rebuild. With reuse off, depth 2
-took 1.91 ms more a step outside drafting, which the registration takes as the
-rebuild and the backend's comparison of the new graph with the last one. The
-3.04 ms left of the 4.95 after those 1.91 is what the registration's split
-assigns to launching the kernels one by one and recording them again; it was
-not measured on its own. With the graphs off, no speculation, depth 1 and
-depth 2 ran at 0.81 to 0.85 of their rate. The arms with the graphs off
-crashed in 22 of 55 attempts, the same four arms with them on in 13 of 50.
-Depth 1 without truncation stays. [Verdicts and
-caveats](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#phase-f-results-2026-12-07),
-[the
-report](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/analysis/d_report_f1_20261207_163236.md).
+What was measured, over the blocks in which each setting counted: the
+truncated setting rebuilt the model's graph on 0.295 of its steps, untruncated
+depth 2 on 0.020. The truncated setting's extra time came to 4.95 ms for each
+step on which it rebuilt the graph. With CUDA graphs off that fell to 1.46 ms,
+which the analysis counts as llama.cpp rebuilding the graph. Untruncated depth
+2 with graph reuse off took 1.91 ms more per step, for the rebuild and the
+comparison with the recorded graph together; the analysis assigns the other
+3.04 ms of the 4.95 ms (4.95 less 1.91) to launching the kernels one at a time
+and recording the graph again. That 3.04 ms was not measured directly. With
+CUDA graphs off, no speculation, depth 1 and depth 2 ran at 0.81 to 0.85 of
+their rate. [Verdicts and
+caveats](PREREGISTRATION.md#phase-f-results-2026-12-07),
+[report](analysis/d_report_f1_20261207_163236.md).
+
+## The crashes
+
+In Phases A, A2, D and E, 18 to 26 % of runs (one setting over the 40 prompts
+in one block) ended with an Xid 109 in the kernel log (a context-switch
+timeout) while a prompt was being processed; in Phase F, 36 %
+([counts](analysis/crash_summary_20261207.md)). Restarting llama-server always
+recovered. In Phases A and A2 every Xid 109 was treated as a host fault. From
+Phase D on, a speculative setting that crashed in two or more blocks of a
+session counts as crashing and is not judged, and its Xid 109s are excused
+only if a run without speculation in the same session (in D3, at the same
+number of requests in flight) also had one. Phase B, with llama-bench, had
+three failures: one Xid 109 and two faults of another kind (Xid 13 with 31 or
+43).
+
+A replay that sent only prompts, to a server without speculation and with one
+generated token, reproduced the Xid 109 as a GPU hang within minutes; it never
+produced the other two faults ([findings](docs/xid_findings.md)). The server
+cuts a prompt into batches at the start of the last user message (token 24 for
+every prompt here), at 4 + ub tokens before the end and at 4 tokens before the
+end, where ub is the `-ub` setting (512 by default); llama.cpp then processes
+each batch at most ub tokens at a time. At the default setting a prompt of n
+tokens, up to 516, is cut into batches of 24, n − 28 and 4 tokens, so most of
+it is in the middle batch.
+
+- At the default `-ub`, 43 of 967 prompt requests crashed, all at prompts
+  whose middle batch was 150 to 340 tokens; none of the 229 whose middle
+  batch was 350 to 420 did, nor any of the 76 at 120 to 140.
+- With `-ub 128`, 3 of 6,129 crashed, all at one 428-token prompt.
+- With `CUDA_LAUNCH_BLOCKING=1`, 7 of 4,689 MT-Bench prompt requests
+  crashed, all caught at the error check after llama.cpp's quantised
+  matrix-multiply kernel (`launch_mul_mat_q`). This does not separate a
+  defect in that kernel from a card driven past its margin.
+
+Whether the clock offsets are needed for the hang is not known yet; a run
+with them removed is planned. The registered phases above all ran at the
+default `-ub`.
+
+## What these results do not cover
+
+- One card, overclocked as described above, on one host.
+- One llama.cpp build (`a274a3948`) and one quantisation (UD-IQ4_XS).
+- MT-Bench's 40 first turns: short English prompts, responses up to 512 tokens,
+  thinking on, greedy decoding.
+- Mostly one request at a time; Phase D measured four and eight in flight.
+- Long context only in Phase B, with llama-bench's random tokens rather than
+  real text.
 
 ## How the measurements are made
 
-Every phase is written into [PREREGISTRATION.md](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md)
-and committed before it runs: the conditions, their order, the analysis, and a
-numeric prediction for each question. The commit history is the record of what
-was fixed before the data existed. Results that a phase did not predict are
-reported as observations, not as findings.
-
-Within a phase, conditions run in rounds whose order alternates, cycles
-through every order, or is drawn at random, so that drift
-over a session (temperature, page cache, clocks) falls on every condition. A
-condition that crashes or runs out of memory is reported as that outcome.
+Each phase is written into [PREREGISTRATION.md](PREREGISTRATION.md) and
+committed before it runs: the conditions, their order, the analysis, and a
+numeric prediction for each question. The commit history shows what was fixed
+before the data existed. A result a phase did not predict is reported as an
+observation. Conditions run in rounds whose order alternates, cycles or is
+drawn at random, so that drift over a session (temperature, page cache,
+clocks) falls on every condition alike. A condition that crashes or runs out
+of memory is reported as that.
 
 ## Host, build and weights
 
-| | |
+| part | detail |
 |---|---|
-| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); clock offsets +100 MHz graphics and +800 MT/s memory transfer rate, applied at boot by a service on this host, in every phase ([erratum](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)) |
+| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); +100 MHz graphics and +800 MT/s memory offsets in every phase |
 | Host | KVM guest, 12 vCPUs of an i9-13900, 31 GiB RAM, Debian 13 |
-| llama.cpp | [`a274a3948`](https://github.com/ggml-org/llama.cpp/commit/a274a3948fa5c917d54a3f28fe8af74bca513688), CUDA 13.3, sm_86, built by [`build_llamacpp.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/build_llamacpp.sh) |
-| Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision `85a51187`, UD-IQ4_XS, sha256-checked by [`fetch_quant.sh`](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/fetch_quant.sh) |
+| llama.cpp | [`a274a3948`](https://github.com/ggml-org/llama.cpp/commit/a274a3948fa5c917d54a3f28fe8af74bca513688), CUDA 13.3, sm_86, built by [`build_llamacpp.sh`](build_llamacpp.sh) |
+| Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision `85a51187`, UD-IQ4_XS, checked by [`fetch_quant.sh`](fetch_quant.sh) |
 
-## Figures from elsewhere this work starts from
+UD-IQ4_XS is two files. The first, 20.5 GB, goes on the card. The second,
+11.5 GB, is the per-layer n-gram table (`per_layer_token_embd`), which
+llama.cpp reads on the CPU, from the file mapping or from process memory.
+
+## Other measurements
 
 - `llama-bench` tg128 133.82 ± 0.07 tok/s on one RTX 3090 at llama.cpp b12973,
-  CUDA 12.6 ([cpuchip/qwen4-3090](https://github.com/cpuchip/qwen4-3090)). Not
-  comparable with the figures here: Q4_K_M rather than UD-IQ4_XS, the table
-  read lazily through the mapping, llama-bench's default f16 cache, another
-  build and host.
-- On an RTX 5090 Laptop GPU, with IQ4_XS and the build of [llama.cpp
-  #33682](https://github.com/ggml-org/llama.cpp/pull/33682) with its change
-  turned off, tg128 with a q8_0 cache fell from 145.65 tok/s at depth 0 to
-  70.25 at depth 131,072, and with an f16 cache from 153.53 to 125.38. These
-  figures were in the pull request's description on 2026-12-04 and are no
-  longer.
-
-## Earlier work
-
-- [qwen3.6-speculative-decoding-rtx3090](https://github.com/thc1006/qwen3.6-speculative-decoding-rtx3090):
-  llama.cpp speculative decoding for Qwen3.6-35B-A3B, the same model class, on
-  another RTX 3090.
-- [qwen3.8-speculative-decoding-rtx3090](https://github.com/thc1006/qwen3.8-speculative-decoding-rtx3090):
-  mostly Qwen3.8-27B. 54 of the 68 JSON files at the top of its results/
-  record this host; the other 14 are the warp-kernel phases, run on two other
-  hosts, and phase A's second-host run. Those from this host record the host,
-  not the card's uuid. 51 of the 54 ran with both clock offsets at zero;
-  phases R and R2 started there and set the memory offset to +/-800 in some
-  arms on purpose, and the dry run before the reset recorded the 2,220 and
-  10,151 MHz maximum clocks the card had as found.
-
-Their absolute rates are not comparable with this repository's: each used its
-own build, model and clock state, and measured its own baseline.
+  CUDA 12.6 ([cpuchip/qwen4-3090](https://github.com/cpuchip/qwen4-3090)), with
+  Q4_K_M, the table read lazily through the mapping, an f16 cache and another
+  build and host, so not comparable with the numbers here.
+- [qwen3.6-speculative-decoding-rtx3090](https://github.com/thc1006/qwen3.6-speculative-decoding-rtx3090)
+  and [qwen3.8-speculative-decoding-rtx3090](https://github.com/thc1006/qwen3.8-speculative-decoding-rtx3090),
+  earlier work on Qwen3.6-35B-A3B and Qwen3.8-27B. Each used its own build,
+  model and clock state, so their absolute rates are not comparable with these.
 
 ## Licence
 
-Code: MIT ([LICENSE](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/LICENSE)).
-Measurement data: CC0 1.0 ([DATA_LICENSE](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/DATA_LICENSE)).
-MT-Bench's question file in `bench/prompts/`: Apache-2.0, from FastChat
-([source note](https://github.com/thc1006/qwen4-speculative-decoding-rtx3090/blob/main/bench/prompts/MT_BENCH_SOURCE.txt)).
+Code: MIT ([LICENSE](LICENSE)). Measurement data: CC0 1.0
+([DATA_LICENSE](DATA_LICENSE)). MT-Bench's question file in `bench/prompts/`:
+Apache-2.0, from FastChat ([source note](bench/prompts/MT_BENCH_SOURCE.txt)).
