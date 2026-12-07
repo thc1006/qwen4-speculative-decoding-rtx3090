@@ -3,7 +3,7 @@
     python3 analysis/f_predictions.py results/e1_<stamp>
 
 A model, not evidence. Inputs, all from Phase E's logs via f_reuse.collect:
-for spec-mtpe-n2 (n) and spec-mtpe-n2-p75 (p) the step s, tokens per step,
+for spec-mtpe-n2 (n) and the truncated arm TRUNC, spec-mtpe-n2-p30 (p), the step s, tokens per step,
 the rebuilt share f (target graph rebuilt rather than reused), the head
 passes per step k (at depth 2, draft calls plus drafts generated), and the
 excess e_on of p's rest over the line through spec-mtpe-n1's and
@@ -46,6 +46,8 @@ import itertools
 import sys
 from pathlib import Path
 
+TRUNC = "spec-mtpe-n2-p30"
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import f_reuse  # noqa: E402
 
@@ -77,7 +79,7 @@ def rng(vals, d=3):
 def main(argv: list[str]) -> int:
     repo, run_dir = Path(__file__).resolve().parents[1], Path(argv[0])
     out, plain, (icpt, slope) = f_reuse.collect(repo, run_dir)
-    n, p, n1 = out["spec-mtpe-n2"], out["spec-mtpe-n2-p75"], out["spec-mtpe-n1"]
+    n, p, n1 = out["spec-mtpe-n2"], out[TRUNC], out["spec-mtpe-n1"]
     f = 1 - p["reused"]
     e_on = p["excess"]
     c = e_on / f
@@ -85,11 +87,11 @@ def main(argv: list[str]) -> int:
     print(f"# Phase F: predictions from {run_dir.name} (a model, not evidence)\n")
     print(f"spec-mtpe-n2: step {n['step']:.3f} ms, {n['tps']:.3f} tokens a step, head passes a step "
           f"{n['calls'] + n['drafts']:.3f}, target graph rebuilt on {1 - n['reused']:.3f} of steps")
-    print(f"spec-mtpe-n2-p75: step {p['step']:.3f} ms, {p['tps']:.3f} tokens a step, head passes a step "
+    print(f"{TRUNC}: step {p['step']:.3f} ms, {p['tps']:.3f} tokens a step, head passes a step "
           f"{p['calls'] + p['drafts']:.3f}, rebuilt on {f:.3f} of steps, rest {e_on:.3f} ms above the line")
     print(f"c, the extra time per rebuilt step: {c:.3f} ms; half of it {c / 2:.3f} ms; half of e_on {e_on / 2:.3f} ms")
-    print(f"the line's slope {slope:.3f} ms a width; between spec-mtpe-n2's width and spec-mtpe-n2-p75's, {gap:.3f} ms\n")
-    print(f"pooled step-rate ratio of spec-mtpe-n2-p75 to spec-mtpe-n2 as run: "
+    print(f"the line's slope {slope:.3f} ms a width; between spec-mtpe-n2's width and {TRUNC}'s, {gap:.3f} ms\n")
+    print(f"pooled step-rate ratio of {TRUNC} to spec-mtpe-n2 as run: "
           f"{(p['tps'] / p['step']) / (n['tps'] / n['step']):.4f}\n")
 
     def points(name, eps):

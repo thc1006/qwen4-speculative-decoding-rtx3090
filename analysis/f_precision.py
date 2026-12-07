@@ -3,9 +3,9 @@
     python3 analysis/f_precision.py results/e1_<stamp>
 
 Read-only. For each block and prompt in which spec-mtpe-n1, spec-mtpe-n2 and
-spec-mtpe-n2-p75 all counted: each request's rest of the step, (predicted_ms
+the truncated arm (TRUNC, spec-mtpe-n2-p30) all counted: each request's rest of the step, (predicted_ms
 less its drafting time from the log) over its steps, and its width, 1 +
-drafted over steps; the excess is spec-mtpe-n2-p75's rest less the line
+drafted over steps; the excess is its rest less the line
 through the two untruncated requests' (width, rest) at its width. Combined
 over prompts and blocks as Phase A's estimator combines log ratios
 (a_report.combined: a prompt and a block term, Welch-Satterthwaite df). Also
@@ -15,6 +15,8 @@ spread of a two-arm difference of rests (the -r0 contrast's form).
 import statistics as st
 import sys
 from pathlib import Path
+
+TRUNC = "spec-mtpe-n2-p30"
 
 
 def main(argv):
@@ -43,7 +45,7 @@ def main(argv):
 
     ex, dd = {}, {}
     for rep in D.blocks_of(cells):
-        a, b, p = per_req(rep, "spec-mtpe-n1"), per_req(rep, "spec-mtpe-n2"), per_req(rep, "spec-mtpe-n2-p75")
+        a, b, p = per_req(rep, "spec-mtpe-n1"), per_req(rep, "spec-mtpe-n2"), per_req(rep, TRUNC)
         if not (a and b and p):
             continue
         for t in set(a) & set(b) & set(p):
@@ -52,7 +54,7 @@ def main(argv):
                 continue
             ex[(rep, t)] = rp - (r1 + (r2 - r1) * (wp - w1) / (w2 - w1))
             dd[(rep, t)] = r2 - r1
-    for name, v in (("excess of spec-mtpe-n2-p75 over the n1-n2 line, ms a step", ex),
+    for name, v in ((f"excess of {TRUNC} over the n1-n2 line, ms a step", ex),
                     ("spec-mtpe-n2's rest less spec-mtpe-n1's, ms a step", dd)):
         reps = sorted({k[0] for k in v}); tags = sorted({k[1] for k in v})
         pp = [st.mean(v[(r, t)] for r in reps if (r, t) in v) for t in tags]
