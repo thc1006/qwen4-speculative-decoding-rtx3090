@@ -3210,6 +3210,42 @@ class TheDescribedMeasures(unittest.TestCase):
         rec["rows"].append({"tag": "d", "server_instance": 2})
         self.assertEqual(GM.drafting_by_instance(rec), {(1, "a"): 20.0, (1, "b"): 40.0})
 
+    def test_acceptance_by_position_is_read_per_instance_with_the_warmup_first(self):
+        t = scratch()
+        line = "slot print_timing: id  0 | task {k} |      acc per pos = ({p})\n"
+        (t / "s1.log").write_text("".join(line.format(k=k, p=p) for k, p in
+                                          ((0, "0.500, 0.100"), (1, "0.800, 0.300"), (2, "0.700, 0.200"))))
+        (t / "s2.log").write_text("".join(line.format(k=k, p=p) for k, p in ((0, "0.400"), (1, "0.900"))))
+        rec = {"_dir": str(t), "servers": [{"instance": 1, "server_log": "s1.log"}, {"instance": 2, "server_log": "s2.log"}],
+               "rows": [{"tag": "a", "server_instance": 1}, {"tag": "b", "server_instance": 1},
+                        {"tag": "c", "server_instance": 2}]}
+        self.assertEqual(GM.acceptance_by_position(rec),
+                         {(1, "a"): [0.8, 0.3], (1, "b"): [0.7, 0.2], (2, "c"): [0.9]})
+        rec["rows"].append({"tag": "d", "server_instance": 2})
+        self.assertEqual(GM.acceptance_by_position(rec), {(1, "a"): [0.8, 0.3], (1, "b"): [0.7, 0.2]})
+
+    def test_the_step_and_drafting_are_means_over_the_same_requests(self):
+        def att(arm, tag, ms, acc, k=1):
+            return {"arm": arm, "level": 1024, "round": "sq1", "block": 0, "instance": k, "tag": tag,
+                    "row": {"predicted_ms": ms, "predicted_n": 101, "log_accepted": acc}}
+        tab = {1: att("baseline", "a", 500.0, 0), 2: att("spec-mtpe-n1", "a", 600.0, 50),
+               3: att("spec-mtpe-n1", "b", 900.0, 50)}
+        # drafting is read for request a only; b's step is left out with it
+        with mock.patch.object(GM, "drafting_by_instance", lambda rec: {(1, "a"): 100.0}):
+            split = GM.step_split(tab, {("sq1", "spec-mtpe-n1", 0): {}}, [1024])
+        got = split[("spec-mtpe-n1", 1024)]
+        self.assertEqual((got["n"], got["step"], got["draft"], got["rest"]), (1, 12.0, 2.0, 10.0))
+        self.assertEqual(split[("baseline", 1024)]["plain"], 5.0)
+
+    def test_a_requests_place_since_a_restart_counts_every_request_of_its_server(self):
+        def att(tag, t):
+            return {"arm": "baseline", "level": 1024, "round": "sq1", "block": 0, "instance": 1, "tag": tag,
+                    "row": {"predicted_ms": 100.0, "predicted_n": 11, "t_start": t}}
+        tab = {(i, tag): att(tag, i) for i, tag in enumerate(("a", "b", "c"))}
+        self.assertEqual(sorted(k for k, xs in GM.since_restart(tab).items()), [("baseline", "0"), ("baseline", "1"),
+                                                                                ("baseline", "2")])
+        self.assertEqual(sorted(GM.since_restart(tab, only={(2, "c")})), [("baseline", "2")])
+
     def test_the_copy_measure_and_rho(self):
         prompt = list(range(100))
         gen = [500, 501] + list(range(10, 18)) + [600] + list(range(30, 37))
@@ -3230,6 +3266,13 @@ class TheDescribedMeasures(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("## The step split", p.stdout)
         self.assertIn("not counted: ", p.stdout)        # no tokenizer in the test
+        # every result by arm and level, and again for each genre
+        for part in ("", " (book)", " (code)"):
+            for head in ("## The step split", "## Clocks and power", "## Prompt time and wall time",
+                         "## Acceptance and tokens a step", "## Acceptance by draft position", "## Text against the baseline",
+                         "## Answers", "## Tokens before and after </think>, and the copy measure",
+                         "## Rate against requests since a restart"):
+                self.assertTrue(re.search("^" + re.escape(head + part) + r"(?: \(|$)", p.stdout, re.M), head + part)
 
 
 if __name__ == "__main__":

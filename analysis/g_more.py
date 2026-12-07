@@ -16,7 +16,8 @@ Over the counted requests (g_report's `table`), by arm and level:
   10 s before each request, from telemetry.csv (analysis/a_more.py's method);
 - prompt processing time, MTP against no speculation, and wall time per
   generated token;
-- acceptance and tokens a step;
+- acceptance and tokens a step, and acceptance by draft position (each
+  request's `acc per pos` line, the warm-up's first in each instance);
 - text identity, length ratios and 200-character repeats against the baseline;
 - whether each response names the answer bench/g_sources.json gives;
 - the tokens before and after `</think>` (the reasoning and the content) and
@@ -27,6 +28,11 @@ Over the counted requests (g_report's `table`), by arm and level:
 - the rate against requests since a restart, relative to the same request's
   mean over its blocks;
 - the maximum clocks offsets.txt recorded when the offsets were zeroed.
+
+Every result by arm and level is given over all counted requests and then
+for each genre (book, code), as the registration's "every result per genre"
+asks; a request's place since its server's restart is counted among all the
+requests its server answered, whatever their genre.
 
 Nothing here is judged.
 """
@@ -86,6 +92,27 @@ def drafting_by_instance(rec: dict) -> dict:
     return out
 
 
+def acceptance_by_position(rec: dict) -> dict:
+    """{(instance, tag): [share of the request's verification steps accepting at
+    least k drafted tokens, k = 1, 2, ...]} from each instance's `acc per pos`
+    lines, the warm-up's first. An instance whose lines do not pair with its
+    answered requests gives nothing."""
+    out = {}
+    rows = rec.get("rows") or []
+    for s in rec.get("servers") or []:
+        k = s.get("instance")
+        mine = [r for r in rows if r.get("server_instance") == k]
+        text = D.read_text(Path(rec.get("_dir", ".")) / str(s.get("server_log") or ""))
+        if text is None or not mine:
+            continue
+        pos = [[float(x) for x in m.group(2).split(",")] for m in D.PER_POS.finditer(text)]
+        if len(pos) != len(mine) + 1:
+            continue
+        for r, p in zip(mine, pos[1:]):
+            out[(k, r.get("tag"))] = p
+    return out
+
+
 def steps(row: dict):
     acc = row.get("log_accepted")
     if not isinstance(acc, int):
@@ -95,7 +122,9 @@ def steps(row: dict):
 
 
 def step_split(tab: dict, records: dict, levels: list[int]) -> dict:
-    """{(arm, level): {"plain", "step", "draft", "rest"}} in ms, means over requests."""
+    """{(arm, level): {"plain", "step", "draft", "rest", "n"}} in ms, means over
+    requests: an MTP arm's step and drafting over the same requests, those whose
+    drafting its log gives (n of them)."""
     draft = {}
     for (rnd, arm, b), rec in records.items():
         for (k, tag), ms in drafting_by_instance(rec).items():
@@ -105,20 +134,20 @@ def step_split(tab: dict, records: dict, levels: list[int]) -> dict:
         base = [a["row"]["predicted_ms"] / (a["row"]["predicted_n"] - 1) for a in tab.values()
                 if a["arm"] == G.BASE and a["level"] == lv and a["row"]["predicted_n"] > 1]
         out[(G.BASE, lv)] = {"plain": mean(base), "step": mean(base), "draft": 0.0 if base else None,
-                             "rest": mean(base)}
+                             "rest": mean(base), "n": len(base)}
         for arm in G.MTP:
             sp, dr = [], []
             for a in tab.values():
                 if a["arm"] != arm or a["level"] != lv:
                     continue
                 n = steps(a["row"])
-                if n is None:
+                ms = draft.get((a["round"], arm, a["block"], a["instance"], a["tag"]))
+                if n is None or ms is None:
                     continue
                 sp.append(a["row"]["predicted_ms"] / n)
-                ms = draft.get((a["round"], arm, a["block"], a["instance"], a["tag"]))
-                dr.append(ms / n if ms is not None else None)
+                dr.append(ms / n)
             s, d = mean(sp), mean(dr)
-            out[(arm, lv)] = {"plain": mean(base), "step": s, "draft": d,
+            out[(arm, lv)] = {"plain": mean(base), "step": s, "draft": d, "n": len(sp),
                               "rest": s - d if s is not None and d is not None else None}
     return out
 
@@ -242,9 +271,11 @@ def pearson(xs, ys):
     return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / (sx * sy) if sx and sy else None
 
 
-def since_restart(tab: dict) -> dict:
+def since_restart(tab: dict, only=None) -> dict:
     """{(arm, bucket): [log rate less the same request's mean over its blocks]},
-    the bucket the requests its server answered before it: 0, 1, 2, 3-7, 8+."""
+    the bucket the requests its server answered before it: 0, 1, 2, 3-7, 8+;
+    for the requests whose keys are in `only` when given, each placed among
+    all of them."""
     by_req: dict = {}
     for a in tab.values():
         by_req.setdefault((a["arm"], a["tag"]), []).append(G.lr(a))
@@ -256,8 +287,10 @@ def since_restart(tab: dict) -> dict:
         order[k] = i + 1
         a["_since"] = i
     out: dict = {}
-    for a in tab.values():
+    for key, a in tab.items():
         i = a.pop("_since")
+        if only is not None and key not in only:
+            continue
         bucket = str(i) if i < 3 else "3-7" if i < 8 else "8+"
         out.setdefault((a["arm"], bucket), []).append(G.lr(a) - st.mean(by_req[(a["arm"], a["tag"])]))
     return out
@@ -268,29 +301,21 @@ def fmt(x, spec=".3f"):
     return D.fmt(x, spec)
 
 
-def main(argv: list[str]) -> int:
-    if not argv or len(argv) not in (1, 3) or (len(argv) == 3 and argv[1] != "--gguf"):
-        print("usage: g_more.py RUN_DIR [--gguf PATH]", file=sys.stderr)
-        return 2
-    run_dir = Path(argv[0])
-    gguf = Path(argv[2]) if len(argv) == 3 else None
-    try:
-        data = G.load(run_dir)
-    except SystemExit as e:
-        print(f"cannot read {run_dir}: {e}")
-        return 1
-    tab = G.table(data["attempts"])
-    levels = data["levels"]
-    print(f"# Phase G, described: {run_dir.name}, {len(tab)} counted requests\n")
-
-    print("## The step split (ms; drafting from the statistics line, differenced per instance)\n")
-    split = step_split(tab, data["records"], levels)
-    print("| arm | level | plain token | step | drafting a step | rest of the step |")
-    print("|---|---|---|---|---|---|")
+def described(tab: dict, sub: dict, data: dict, levels: list[int], samples: list, tok, why: str,
+              part: str) -> None:
+    """Every result by arm and level over the counted requests in `sub` (all of
+    `tab`, or one genre's), each heading followed by `part`."""
+    sfx = f" ({part})" if part else ""
+    print(f"\n## The step split{sfx} (ms; drafting from the statistics line, differenced per instance; step and "
+          f"drafting over the same requests)\n")
+    split = step_split(sub, data["records"], levels)
+    print("| arm | level | requests | plain token | step | drafting a step | rest of the step |")
+    print("|---|---|---|---|---|---|---|")
     for arm in G.ARMS:
         for lv in levels:
             s = split.get((arm, lv)) or {}
-            print(f"| {arm} | {lv:,} | {fmt(s.get('plain'))} | {fmt(s.get('step'))} | {fmt(s.get('draft'))} | "
+            print(f"| {arm} | {lv:,} | {s.get('n', '-')} | {fmt(s.get('plain'))} | {fmt(s.get('step'))} | "
+                  f"{fmt(s.get('draft'))} | "
                   f"{fmt(s.get('rest'))} |")
     models = model_rho()
     print("\nrho from 1,024 (growth per step over a plain token's growth), with the nearest model:\n")
@@ -303,17 +328,16 @@ def main(argv: list[str]) -> int:
             print(f"- {arm} {lv:,}: rho_draft {r[0]:.2f}, rho_rest {r[1]:.2f}, sum {sum(r):.2f}; nearest "
                   f"{nearest_rho(models, i, r)} ({models.get(nearest_rho(models, i, r), {}).get(i, '-')})")
 
-    print("\n## Clocks and power")
-    samples = D.telemetry(run_dir)
+    print(f"\n## Clocks and power{sfx}")
     if not samples:
         print("- telemetry.csv is missing or unreadable")
     else:
-        win = windows(tab, data["records"])
+        win = windows(sub, data["records"])
         for arm in G.ARMS:
             for lv in levels:
                 dec, pre = [], []
                 for key, (dw, bw) in win.items():
-                    a = tab[key]
+                    a = sub[key]
                     if a["arm"] == arm and a["level"] == lv:
                         dec += in_span(samples, *dw)
                         pre += in_span(samples, *bw)
@@ -322,11 +346,11 @@ def main(argv: list[str]) -> int:
                       f"{len(dec)} samples; 10 s before SM {fmt(mean(s['sm'] for s in pre), '.0f')} MHz, "
                       f"{fmt(mean(s['w'] for s in pre), '.0f')} W, cap in {sum(s['cap'] for s in pre)} of {len(pre)}")
 
-    print("\n## Prompt time and wall time")
+    print(f"\n## Prompt time and wall time{sfx}")
     pt = {}
     for arm in G.ARMS:
         for lv in levels:
-            rows = [a["row"] for a in tab.values() if a["arm"] == arm and a["level"] == lv]
+            rows = [a["row"] for a in sub.values() if a["arm"] == arm and a["level"] == lv]
             pt[(arm, lv)] = mean((r.get("timings") or {}).get("prompt_ms") for r in rows)
             wall = mean(r["wall_ms"] / r["predicted_n"] for r in rows
                         if isinstance(r.get("wall_ms"), (int, float)) and r.get("predicted_n"))
@@ -336,10 +360,10 @@ def main(argv: list[str]) -> int:
                   + (f" ({fmt(ratio, '.3f')} of no speculation's)" if arm != G.BASE else "")
                   + f"; wall time a generated token {fmt(wall, '.2f')} ms")
 
-    print("\n## Acceptance and tokens a step")
+    print(f"\n## Acceptance and tokens a step{sfx}")
     for arm in G.MTP:
         for lv in levels:
-            rows = [a["row"] for a in tab.values() if a["arm"] == arm and a["level"] == lv]
+            rows = [a["row"] for a in sub.values() if a["arm"] == arm and a["level"] == lv]
             dn = sum(r.get("draft_n") or 0 for r in rows)
             da = sum(r.get("draft_n_accepted") or 0 for r in rows)
             st_ = [steps(r) for r in rows]
@@ -347,41 +371,56 @@ def main(argv: list[str]) -> int:
             print(f"- {arm} {lv:,}: acceptance {da}/{dn} ({fmt(da / dn if dn else None)}), tokens a step "
                   f"{fmt(n / sum(s for s in st_ if s) if any(st_) else None)}")
 
-    print("\n## Text against the baseline")
+    print(f"\n## Acceptance by draft position{sfx} (mean over requests of the share of a request's steps "
+          f"accepting at least k drafted tokens)")
+    per = {}
+    for (rnd, arm, b), rec in data["records"].items():
+        for (k, tag), p in acceptance_by_position(rec).items():
+            per[(rnd, arm, b, k, tag)] = p
+    for arm in G.MTP:
+        for lv in levels:
+            got = [per.get((a["round"], arm, a["block"], a["instance"], a["tag"])) for a in sub.values()
+                   if a["arm"] == arm and a["level"] == lv]
+            got = [x for x in got if x is not None]
+            width = max((len(x) for x in got), default=0)
+            cols = [mean(x[i] for x in got if len(x) > i) for i in range(width)]
+            print(f"- {arm} {lv:,}: " + (", ".join(f"position {i + 1} {fmt(c)}" for i, c in enumerate(cols))
+                                          if got else "no request's line read") + f" over {len(got)} requests")
+
+    print(f"\n## Text against the baseline{sfx}")
     for arm in G.MTP:
         for lv in levels:
             same = tot = 0
             lens = []
-            for (a_, b, t), a in tab.items():
-                if a_ != arm or a["level"] != lv or (G.BASE, b, t) not in tab:
+            for (a_, b, t), a in sub.items():
+                if a_ != arm or a["level"] != lv or (G.BASE, b, t) not in sub:
                     continue
-                q = tab[(G.BASE, b, t)]["row"]
+                q = sub[(G.BASE, b, t)]["row"]
                 tot += 1
                 same += A.text(a["row"]) == A.text(q)
                 lens.append(a["row"]["predicted_n"] / q["predicted_n"])
-            loops = sum(G.repeats_span(A.text(a["row"])) for a in tab.values() if a["arm"] == arm and a["level"] == lv)
+            loops = sum(G.repeats_span(A.text(a["row"])) for a in sub.values() if a["arm"] == arm and a["level"] == lv)
             print(f"- {arm} {lv:,}: identical to the baseline in {same} of {tot}; length ratio {fmt(mean(lens))}; "
                   f"responses holding a 200-character span three times: {loops}")
 
-    print("\n## Answers")
+    print(f"\n## Answers{sfx}")
     src = json.loads((ROOT / "bench" / "g_sources.json").read_text(encoding="utf-8"))
     answer = {d["id"]: d.get("answer") or "" for d in src["documents"]}
     for arm in G.ARMS:
         for lv in levels:
-            rows = [a for a in tab.values() if a["arm"] == arm and a["level"] == lv]
+            rows = [a for a in sub.values() if a["arm"] == arm and a["level"] == lv]
             hit = sum(names_answer(a["row"].get("content"), answer.get(data["meta"][a["tag"]]["doc_id"], ""))
                       for a in rows)
             print(f"- {arm} {lv:,}: {hit} of {len(rows)} responses name the answer")
 
-    print("\n## Tokens before and after </think>, and the copy measure")
-    tok, why = load_tokenizer(gguf)
+    print(f"\n## Tokens before and after </think>, and the copy measure{sfx}")
     if tok is None:
         print(f"- not counted: {why}")
     else:
         ptoks = prompt_tokens(tok.encode, data["meta"])
         for arm in G.ARMS:
             for lv in levels:
-                rows = [a for a in tab.values() if a["arm"] == arm and a["level"] == lv]
+                rows = [a for a in sub.values() if a["arm"] == arm and a["level"] == lv]
                 before, after, shares, acc = [], [], [], []
                 for a in rows:
                     r_, c_ = think_split(a["row"])
@@ -400,10 +439,33 @@ def main(argv: list[str]) -> int:
                       f"copy share {fmt(mean(shares))} over {len(shares)} responses"
                       + (f", against acceptance r = {fmt(corr)}" if arm != G.BASE else ""))
 
-    print("\n## Rate against requests since a restart (log rate less the request's mean over blocks)")
-    for (arm, bucket), xs in sorted(since_restart(tab).items()):
+    print(f"\n## Rate against requests since a restart{sfx} (log rate less the request's mean over blocks)")
+    for (arm, bucket), xs in sorted(since_restart(tab, only=set(sub)).items()):
         print(f"- {arm}, {bucket} before it on its server: {len(xs)} requests, mean {fmt(mean(xs), '+.4f')}")
 
+
+
+def main(argv: list[str]) -> int:
+    if not argv or len(argv) not in (1, 3) or (len(argv) == 3 and argv[1] != "--gguf"):
+        print("usage: g_more.py RUN_DIR [--gguf PATH]", file=sys.stderr)
+        return 2
+    run_dir = Path(argv[0])
+    gguf = Path(argv[2]) if len(argv) == 3 else None
+    try:
+        data = G.load(run_dir)
+    except SystemExit as e:
+        print(f"cannot read {run_dir}: {e}")
+        return 1
+    tab = G.table(data["attempts"])
+    levels = data["levels"]
+    print(f"# Phase G, described: {run_dir.name}, {len(tab)} counted requests\n")
+
+    samples = D.telemetry(run_dir)
+    tok, why = load_tokenizer(gguf)
+    described(tab, tab, data, levels, samples, tok, why, "")
+    for genre in ("book", "code"):
+        sub = {k: a for k, a in tab.items() if data["meta"][a["tag"]]["genre"] == genre}
+        described(tab, sub, data, levels, samples, tok, why, genre)
     print("\n## The maximum clocks when the offsets were zeroed")
     rec = D.read_text(run_dir / "offsets.txt") or ""
     m = re.search(r"maximum clocks nvidia-smi reports with the offsets at 0: graphics (\d+) MHz, memory (\d+) MHz", rec)
