@@ -1,6 +1,8 @@
-"""Phase G's harness, stage 1: bench/retest_runner.py under BENCH_PROMPTS=longctx
-and BENCH_RESUME=on, bench/d_argv_check.py --g1-ctx, and bench/run_d.sh with
-D_RUN=g1 and D_PILOT=load-g1 (bench/G_HARNESS.md).
+"""Phase G's harness (bench/G_HARNESS.md). Stage 1: bench/retest_runner.py under
+BENCH_PROMPTS=longctx and BENCH_RESUME=on, bench/d_argv_check.py --g1-ctx, and
+bench/run_d.sh with D_RUN=g1 and D_PILOT=load-g1. Stage 2: bench/g_control.py on
+load pilots the runner wrote against the fake server, analysis/g_report.py and
+analysis/g_more.py on run directories written here.
 
 No GPU and no llama-server: tests/fake_g_server.py stands in for the server,
 and stub binaries for sudo, nvidia-smi and nvidia-settings shadow the real ones
@@ -14,11 +16,14 @@ import contextlib
 import hashlib
 import importlib.util
 import json
+import math
 import os
+import random
 import re
 import shutil
 import signal
 import socket
+import statistics as st
 import subprocess
 import sys
 import tempfile
@@ -1626,6 +1631,1001 @@ def wait_until(cond, limit: float = 30.0) -> bool:
                 return True
         time.sleep(0.05)
     return False
+
+
+# ===================================================================== stage 2 ==
+# bench/g_control.py, analysis/g_report.py and analysis/g_more.py (bench/G_HARNESS.md,
+# "New files"): the pilot's checks on pilots the runner wrote against the fake
+# server, and the report's estimator, placebo, crash rule, sensitivity windows
+# and retry lists on run directories written here.
+sys.path.insert(0, str(ROOT / "analysis"))
+import a_report as AR                                 # noqa: E402
+import g_report as GR                                 # noqa: E402
+
+GC = _load(ROOT / "bench" / "g_control.py", "g_control_t")
+GM = _load(ROOT / "analysis" / "g_more.py", "g_more_t")
+ZG = "2130,9751"
+ZGATE = ["bash", "bench/gpu_state.sh", "--expect-zeroed", ZG]
+OFFSETS_TXT = (
+    "checked before the change: sudo -n env DISPLAY=:0 nvidia-settings -t -q read '100 800'\n"
+    f"zeroed: sudo -n env DISPLAY=:0 nvidia-settings -c :0 -a {CORE}=0 -a {MEM}=0, read back '0 0': \n"
+    "maximum clocks nvidia-smi reports with the offsets at 0: graphics 2130 MHz, memory 9751 MHz\n"
+    f"bench/gpu_state.sh --expect-zeroed {ZG} passed\n"
+    "restored: nvidia-settings -a 100, 800 exited 0 and read back '100 800'\n"
+    "bench/gpu_state.sh --expect passed after the restore\n")
+ZEROED_STATE = ("graphics_clock_offset=0\nmemory_transfer_rate_offset=0\nfan_control_state=0\n"
+                "clocks_max_graphics_mhz=2130\nclocks_max_memory_mhz=9751\npower_limit_w=420.00\n")
+PILOT_ARMS = "baseline,spec-mtpe-n1,spec-mtpe-n2"
+
+
+class PilotKit:
+    """A load pilot as bench/run_d.sh leaves it: g1/ written by the runner against
+    the fake server (BENCH_LOAD_PILOT=on, BENCH_PILOT_SET=g1, the three arms), and
+    the driver's env.txt, offsets.txt, state files and RUN_COMPLETE around it.
+    The stub nvidia-smi reads no memory, so each record's peak is set to `peak`."""
+
+    def __init__(self, conf: dict | None = None, peak: int | None = 23000, **env):
+        self.k = GKit(conf)
+        self.proc = self.k.run(BENCH_LOAD_PILOT="on", BENCH_PILOT_SET="g1", BENCH_ARMS=PILOT_ARMS, **env)
+        self.dir = self.k.t / "results" / "pilot" / "gload_20261208_000000"
+        self.dir.mkdir(parents=True)
+        shutil.move(str(self.k.out), str(self.dir / "g1"))
+        self.sub = self.dir / "g1"
+        self.sha = "ab" * 20
+        (self.dir / "env.txt").write_text(
+            "date: 2026-12-08T10:00:00+08:00\nrun: none  seed: none  arms: none\n"
+            "pilot: load-g1  client cpus: 8-10  sampler cpu: 11\n"
+            "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then 2130, 9751 MHz)\n"
+            f"crash gate and every check of the card in the run: {' '.join(ZGATE)}\n"
+            f"git: {self.sha} 0 modified tracked files\n")
+        (self.dir / "offsets.txt").write_text(OFFSETS_TXT)
+        for f in ("gpu_state_zeroed.txt", "gpu_state_after.txt"):
+            (self.dir / f).write_text(ZEROED_STATE)
+        (self.dir / "RUN_COMPLETE").write_text("2026-12-08T10:00:00+08:00\n")
+        self.argv = {}
+        for arm in PILOT_ARMS.split(","):
+            f = self.sub / f"{arm}__rep0.json"
+            if not f.exists():
+                continue
+            r = json.loads(f.read_text())
+            if peak is not None:
+                r["load_pilot"]["peak_mib"] = peak
+            f.write_text(json.dumps(r))
+            self.argv[arm] = next((s["argv"] for s in r["servers"] if s.get("argv")), None)
+        self.cpus = {s.get("cpus_allowed") for a in self.argv for s in self.record(a)["servers"]} - {None}
+
+    def record(self, arm: str) -> dict:
+        return json.loads((self.sub / f"{arm}__rep0.json").read_text())
+
+    def edit(self, arm: str, fn) -> None:
+        r = self.record(arm)
+        fn(r)
+        (self.sub / f"{arm}__rep0.json").write_text(json.dumps(r))
+
+    def log(self, arm: str, k: int = 1) -> Path:
+        return self.sub / "server_logs" / f"{arm}__rep0__s{k}.log"
+
+    def patched(self):
+        """The kit's server is not at the registered path and port, nor pinned to
+        vCPUs 0-7, and its prompts' manifest is the kit's: those, and only those,
+        are the kit's in the checks."""
+        st_ = contextlib.ExitStack()
+        st_.enter_context(mock.patch.object(GR, "g_argv", lambda man, arm, ctx: self.argv.get(arm)))
+        st_.enter_context(mock.patch.object(GR, "CPUS", tuple(self.cpus)))
+        st_.enter_context(mock.patch.object(GR, "registered_manifest_sha", lambda ctx: self.k.sha))
+        return st_
+
+    def control(self) -> dict:
+        with self.patched():
+            return GC.control(self.dir)
+
+    def main(self, *argv: str) -> tuple[int, str]:
+        buf = __import__("io").StringIO()
+        with self.patched(), contextlib.redirect_stdout(buf):
+            rc = GC.main(list(argv))
+        return rc, buf.getvalue()
+
+
+def reasons(v: dict) -> str:
+    return "\n".join(v["reasons"])
+
+
+class ThePilotControl(unittest.TestCase):
+    """bench/g_control.py on pilots the runner wrote: each check both ways."""
+
+    limit = 240
+
+    @classmethod
+    def setUpClass(cls):
+        cls.clean = PilotKit()
+
+    def copy(self) -> PilotKit:
+        """The clean pilot, copied, to change one file of."""
+        k = PilotKit.__new__(PilotKit)
+        k.__dict__.update(self.clean.__dict__)
+        t = scratch()
+        shutil.copytree(self.clean.dir, t / self.clean.dir.name)
+        k.dir = t / self.clean.dir.name
+        k.sub = k.dir / "g1"
+        return k
+
+    def test_a_clean_pilot_passes_and_writes_its_prompt_times(self):
+        k = self.clean
+        self.assertEqual(k.proc.returncode, 0, k.proc.stderr[-2000:])
+        v = k.control()
+        self.assertEqual(v["reasons"], [])
+        self.assertEqual(v["verdict"], "pass")
+        rc, out = k.main(str(k.dir))
+        self.assertEqual(rc, 0, out)
+        pp = json.loads((k.dir / "pp.json").read_text())
+        self.assertEqual(sorted(pp), sorted(PILOT_ARMS.split(",")))
+        for arm, by in pp.items():
+            # the four levels, each answered; b1 at 16,384 twice
+            self.assertEqual(sorted(by, key=int), ["1024", "16384", "65536", "130048"])
+            self.assertEqual([len(by[x]) for x in ("1024", "16384", "65536", "130048")], [1, 2, 1, 3])
+            self.assertTrue(all(abs(s - 0.0125) < 1e-9 for xs in by.values() for s in xs), by)
+        saved = json.loads((k.dir / "g_control.json").read_text())
+        self.assertEqual(saved["verdict"], "pass")
+        rc, out = k.main("--require", str(k.dir), "--commit", k.sha, "--ctx", "131072")
+        self.assertEqual(rc, 0, out)
+        rc, out = k.main("--require", str(k.dir), "--commit", "cd" * 20, "--ctx", "131072")
+        self.assertEqual(rc, 1)
+        self.assertIn("the pilot ran on commit", out)
+        rc, out = k.main("--require", str(k.dir), "--commit", k.sha, "--ctx", "122880")
+        self.assertEqual(rc, 1)
+        self.assertIn("the pilot ran at -c 131072, this run at -c 122880", out)
+
+    def test_require_refuses_a_saved_verdict_the_records_do_not_give(self):
+        k = self.copy()
+        rc, out = k.main(str(k.dir))
+        self.assertEqual(rc, 0, out)
+        saved = json.loads((k.dir / "g_control.json").read_text())
+        saved["counts"]["baseline"]["answered"] = 99
+        (k.dir / "g_control.json").write_text(json.dumps(saved))
+        rc, out = k.main("--require", str(k.dir), "--commit", k.sha, "--ctx", "131072")
+        self.assertEqual(rc, 1)
+        self.assertIn("g_control.json is not what the records give now", out)
+        env = (k.dir / "env.txt").read_text()
+        (k.dir / "env.txt").write_text(env.replace(" 0 modified tracked files", " 2 modified tracked files"))
+        rc, out = k.main(str(k.dir))
+        rc, out = k.main("--require", str(k.dir), "--commit", k.sha, "--ctx", "131072")
+        self.assertEqual(rc, 1)
+        self.assertIn("the pilot ran with 2 modified tracked files", out)
+
+    def test_four_p_crashed_attempts_do_not_fail_it_and_five_crashes_do_not_end_the_arm_run(self):
+        k = PilotKit({"rules": [{"match": GKit.m("g_c1_130048"), "times": 4, "do": "crash", "xid": [109]},
+                                {"match": GKit.m("g_b2_130048"), "times": 1, "do": "crash", "xid": [109]}]})
+        r = k.record("baseline")
+        self.assertEqual(len(r["crashed"]), 5)
+        self.assertEqual(r["unanswered"], ["g_c1_130048"])
+        self.assertIn("g_b2_130048", [x["tag"] for x in r["rows"]])
+        v = k.control()
+        self.assertEqual(v["reasons"], [])
+        self.assertEqual([(x["arm"], x["tag"], [a["class"] for a in x["attempts"]]) for x in v["excepted"]],
+                         [("baseline", "g_c1_130048", ["P"] * 4)])
+
+    def test_four_o_crashed_attempts_none_a_load_failure_do_not_fail_it(self):
+        k = PilotKit({"rules": [{"match": GKit.m("g_c1_130048"), "times": 4, "do": "crash", "xid": [13]}]})
+        v = k.control()
+        self.assertEqual(v["reasons"], [])
+        self.assertEqual([a["class"] for a in v["excepted"][0]["attempts"]], ["O"] * 4)
+
+    def test_four_d_crashed_attempts_fail_it(self):
+        k = PilotKit({"rules": [{"match": GKit.m("g_c1_130048"), "times": 4, "do": "crash", "xid": [109],
+                                 "n4": True}]})
+        v = k.control()
+        self.assertIn("baseline g_c1_130048: not answered within 4 attempts and 900 s (crashes ['D', 'D', 'D', 'D'])",
+                      reasons(v))
+        self.assertEqual(v["excepted"], [])
+
+    def test_an_arm_with_no_answer_at_a_level_fails_it(self):
+        # b1 is the pilot's only request at 65,536: four P crashes leave the baseline none there
+        k = PilotKit({"rules": [{"match": GKit.m("g_b1_65536"), "times": 4, "do": "crash", "xid": [109]}]})
+        v = k.control()
+        self.assertEqual(v["reasons"], ["baseline: no request answered at 65,536"])
+
+    def test_an_allocation_failure_fails_the_margin_and_a_load_failure_without_one_does_not(self):
+        k = PilotKit({"starts": {"2": "oom"}})
+        v = k.control()
+        self.assertIn("spec-mtpe-n1 instance 1: its log shows an allocation failure, a failed memory margin",
+                      reasons(v))
+        self.assertIn("spec-mtpe-n1: a crash with an allocation failure, a failed memory margin", reasons(v))
+        k = PilotKit({"starts": {"2": "exit"}})
+        r = k.record("spec-mtpe-n1")
+        self.assertTrue(r["crashed"][0]["load_failure"])
+        v = k.control()
+        self.assertEqual(v["reasons"], [])
+
+    def test_four_load_failures_stop_it_and_require_refuses(self):
+        k = PilotKit({"starts": {"2": "exit", "3": "exit", "4": "exit", "5": "exit"}})
+        self.assertEqual(k.proc.returncode, 5, k.proc.stdout[-1500:])
+        v = k.control()
+        self.assertIn("the pilot stopped: four attempts of a request crashed, a load failure among them "
+                      "(LOAD_STOPPED.json)", reasons(v))
+        rc, out = k.main(str(k.dir))
+        self.assertEqual(rc, 1)
+        rc, out = k.main("--require", str(k.dir), "--commit", k.sha, "--ctx", "131072")
+        self.assertEqual(rc, 1)
+        self.assertIn("the control fails: the pilot stopped", out)
+
+    def test_a_hang_stops_it(self):
+        k = self.copy()
+        (k.sub / "HANG.json").write_text('{"tag": "g_b1_130048"}\n')
+        v = k.control()
+        self.assertIn("the pilot stopped: a request went unanswered within 900 s while its server was alive "
+                      "(HANG.json)", reasons(v))
+
+    def test_the_memory_margin_is_512_mib_under_cudas_total(self):
+        for peak, ok in ((23611, True), (23612, False), (None, False)):
+            k = self.copy()
+            k.edit("spec-mtpe-n2", lambda r: r["load_pilot"].update(peak_mib=peak))
+            v = k.control()
+            bad = [x for x in v["reasons"] if "peak" in x]
+            self.assertEqual(bad, [] if ok else [f"spec-mtpe-n2: peak {peak} MiB, not at least 512 MiB under the "
+                                                 f"24123 MiB CUDA reports"], peak)
+        # the total is the one the server's log gives, not a number of the control's
+        k = PilotKit({"cuda_total_mib": 23500})
+        self.assertIn("baseline: peak 23000 MiB, not at least 512 MiB under the 23500 MiB CUDA reports",
+                      reasons(k.control()))
+
+    def test_detectors_fire_on_their_fixtures_and_not_on_the_clean_one(self):
+        self.assertEqual(self.clean.control()["reasons"], [])
+        k = PilotKit({"rules": [{"match": GKit.m("g_b1_16384"), "times": 4, "do": "reuse"}]})
+        # the pilot's second 16,384-token request of b1 reused a prefix in every arm
+        self.assertIn("baseline g_b1_16384_r2: prompt_n", reasons(k.control()))
+        k = PilotKit({"rules": [{"match": GKit.m("g_b1_65536"), "times": 1, "do": "batch_off"}]})
+        self.assertRegex(reasons(k.control()), r"baseline g_b1_65536: batch starts \[0, 24, 2073, ")
+        k = PilotKit({"rules": [{"match": GKit.m("g_b1_1024"), "times": 1, "do": "degrade"}]})
+        got = reasons(k.control())
+        self.assertIn("baseline g_b1_1024: `Drafts may degrade` lines inside it: 1", got)
+        self.assertIn("baseline instance 1: its log shows `Drafts may degrade`", got)
+        k = PilotKit({"degrade_outside": True})
+        got = reasons(k.control())
+        # outside every request: the pilot's check is of the whole log, not of a request
+        self.assertNotIn("lines inside it", got)
+        self.assertIn("baseline instance 1: its log shows `Drafts may degrade`", got)
+        k = PilotKit({"n_ubatch_log": 128})
+        self.assertIn("baseline instance 1: its log shows n_ubatch [128], not 512 for each of its 1 contexts",
+                      reasons(k.control()))
+        k = PilotKit({"n_ubatch_log": 512})
+        self.assertEqual(k.control()["reasons"], [])
+
+    def test_the_pilot_ran_zeroed(self):
+        cases = [
+            ("offsets.txt", lambda s: s.replace("read back '0 0'", "read back '0 800'"), "does not show `read back '0 0'`"),
+            ("offsets.txt", lambda s: s.replace("restored: ", "restore: "), "does not show `restored: nvidia-settings"),
+            ("offsets.txt", lambda s: s.replace("bench/gpu_state.sh --expect passed after the restore\n", ""),
+             "does not show `bench/gpu_state.sh --expect passed after the restore`"),
+            ("offsets.txt", lambda s: s + "RESTORE FAILED: x\n", "the offsets were not restored"),
+            ("offsets.txt", lambda s: "2026-12-08T10:00:00+08:00 " + s, "offsets.txt carries a clock time"),
+            ("env.txt", lambda s: s.replace("--expect-zeroed 2130,9751", "--expect"), "env.txt does not record"),
+            ("gpu_state_after.txt", lambda s: s.replace("graphics_clock_offset=0", "graphics_clock_offset=100"),
+             "gpu_state_after.txt does not show both offsets at 0"),
+        ]
+        for f, fn, want in cases:
+            k = self.copy()
+            (k.dir / f).write_text(fn((k.dir / f).read_text()))
+            self.assertIn(want, reasons(k.control()), (f, want))
+        k = self.copy()
+        (k.dir / "OFFSETS_NOT_RESTORED").write_text("x\n")
+        self.assertIn("the offsets were not restored", reasons(k.control()))
+        k = self.copy()
+        k.edit("spec-mtpe-n1", lambda r: r.update(crash_gate=["bash", "bench/gpu_state.sh", "--expect"]))
+        self.assertIn("spec-mtpe-n1: its record's crash gate is ['bash', 'bench/gpu_state.sh', '--expect']",
+                      reasons(k.control()))
+
+    def test_the_zeroing_the_driver_records_reads_as_zeroed(self):
+        """The driver's own offsets.txt and env.txt of a load-g1 pilot, against the
+        same check: what bench/run_d.sh writes is what g_control reads."""
+        d = DKit()
+        p, out = TheDriverZeroesTheOffsets.drive(self, d, D_RUN=None, D_PILOT="load-g1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        gate = ["bash", "bench/gpu_state.sh", "--expect-zeroed", "2120,9751"]
+        man = {"crash_gate": gate, "offsets_zeroed": "2120,9751"}
+        self.assertEqual(GC.zeroed_problems(out, man, [{"arm": "baseline", "crash_gate": gate,
+                                                        "offsets_zeroed": "2120,9751", "rows": []}]), [])
+        rec = (out / "offsets.txt").read_text()
+        (out / "offsets.txt").write_text(rec.replace("read back '0 0'", "read back '0 0 '"))
+        self.assertIn("offsets.txt does not show `read back '0 0'`", "\n".join(GC.zeroed_problems(out, man, [])))
+
+    def test_the_pilot_keeps_no_decode_time(self):
+        k = self.copy()
+        k.edit("baseline", lambda r: r["rows"][0].update(predicted_ms=812.5))
+        self.assertIn("baseline g_b1_1024: the row keeps ['predicted_ms']", reasons(k.control()))
+        for line in ("slot update_slots: id  0 | task 3 | prompt processing progress, n_tokens = 960",
+                     "slot print_timing: id  0 | task 3 | n_gen =    100, tg = 129.38 t/s"):
+            k = self.copy()
+            with k.log("spec-mtpe-n1").open("a") as f:
+                f.write(line + "\n")
+            self.assertIn("spec-mtpe-n1 instance 1: its log keeps a timing line", reasons(k.control()), line)
+        k = self.copy()
+        with k.log("spec-mtpe-n2").open("a") as f:
+            f.write("0.13.497.448 I slot   operator(): id  0 | task 9 | stop processing\n")
+        self.assertIn("spec-mtpe-n2 instance 1: its log keeps the time stamps of lines after the first request",
+                      reasons(k.control()))
+        # the one time a pilot keeps
+        self.assertTrue(all(isinstance(x.get("prompt_ms"), (int, float)) for x in self.clean.record("baseline")["rows"]))
+
+
+# ------------------------------------------------------------- the report's runs --
+RATE0 = math.log(0.127)          # tokens a millisecond, Phase A's baseline rate
+
+
+def g_order() -> list[str]:
+    return GR.prompt_meta(130048)[0]
+
+
+class GRun:
+    """A g1 run directory as bench/run_d.sh and the runner leave it, for the fields
+    analysis/g_report.py reads: the square's manifest and 18 records of 32 requests
+    each, every server passing the run's checks, and the driver's files.
+
+    `rate(arm, block, doc, level)` gives each request's log rate (tokens a ms)."""
+
+    def __init__(self, rate=None, gates=True):
+        self.t = scratch()
+        self.dir = self.t / "results" / "g1_20261215_000000"
+        (self.dir / "sq1").mkdir(parents=True)
+        self.order, self.meta = GR.prompt_meta(130048)
+        self.rate = rate or (lambda arm, b, p, lv: RATE0)
+        self.man = self.manifest(square=True)
+        self.recs = {}
+        for b in range(6):
+            for arm in GR.ARMS:
+                rec = {"arm": arm, "repeat": b, "block": None, "resume": True, "crash_gate": ZGATE,
+                       "offsets_zeroed": ZG, "servers": [self.server(arm, 1)], "crashed": [], "left_for_retry": [],
+                       "unanswered": [], "rows": [self.row(arm, b, t) for t in self.order]}
+                self.recs[("sq1", arm, b)] = rec
+        if gates:
+            self.write_gates()
+
+    def manifest(self, square: bool, block=None, tags=None) -> dict:
+        man = {k: v for k, v in AR.MANIFEST.items() if k != "prompt_set_sha256"}
+        reg = TD.D.registered_target()
+        man.update({"prompt_set": "longctx", "ctx": "131072", "common_args": GR.ARGV.g1_argv(list(AR.COMMON), "131072"),
+                    "hardcap_suffix": None, "arms": {a: TD.D.flags_of(a) for a in GR.ARMS},
+                    "arm_concurrency": {a: 1 for a in GR.ARMS}, "arm_ctx": {a: "131072" for a in GR.ARMS},
+                    "load_pilot": False, "port": TD.D.PORT, "kv": "f16", "resume": True, "graph_debug": False,
+                    "prompt_manifest_sha256": GR.registered_manifest_sha("131072"), "pilot_set": None,
+                    "registered_tags": self.order, "crash_gate": ZGATE, "offsets_zeroed": ZG,
+                    "request_limits": {str(k): v for k, v in GR.registered_limits(130048).items()},
+                    "target": "/r/models/UD-IQ4_XS/" + AR.TARGET_NAME, "server_bin": "/r/llama.cpp/build/bin/llama-server",
+                    "draft": None, "target_files": [{"path": n, "sha256": s} for n, (_, s) in reg.items()],
+                    "target_sha256": "t", "server_lib_sha256": {"libggml.so": "1" * 64},
+                    "runner_sha256": hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest()})
+        if square:
+            man.update({"schedule_seed": 20261215, "order_mode": "williams", "repeats": 6, "only_tags": None,
+                        "block": None, "n_prompts": 32, "schedule": [list(GR.ARMS)] * 6})
+        else:
+            man.update({"order_mode": "cyclic", "repeats": 1, "block": block, "only_tags": tags,
+                        "n_prompts": len(tags)})
+        return man
+
+    def server(self, arm: str, k: int) -> dict:
+        mtp = TD.D.is_mtp(arm)
+        n = 2 if mtp else 1
+        return {"instance": k, "server_pid": 1000 + k, "argv": GR.g_argv(self.man, arm, "131072"),
+                "server_log": f"server_logs/{arm}__rep0__s{k}.log",
+                "server_identity": {"commit": "a274a3948", "model_path": self.man["target"]},
+                "server_lib_sha256": self.man["server_lib_sha256"], "server_mapped": {}, "server_env": {},
+                "cpus_allowed": "0-7", "wall_offset": 1.7e9,
+                "server_log_facts": {"n_slots": 1, "n_ctx_slot": 131072, "spec_started": mtp,
+                                     "spec_stats_types": ["draft-mtp"] if mtp else [], "spec_lines": mtp,
+                                     "spec_params": ({"n_max": str(TD.D.depth(arm)), "n_min": "1", "p_min": "0.00",
+                                                      "backend_sampling": "1"} if mtp else {})},
+                "ctx_facts": {"n_ubatch": [512] * n, "n_ctx_seq": [131072] * n, "kv_k_types": ["f16"] * (2 * n)}}
+
+    def row(self, arm: str, b: int, tag: str, attempt=1, k=1, since=100.0, **kw) -> dict:
+        m = self.meta[tag]
+        lr = self.rate(arm, b, m["doc"], m["level"])
+        n = 512
+        out = {"tag": tag, "doc": m["doc"], "level": m["level"], "attempt": attempt, "server_instance": k,
+               "since_ready_s": since, "predicted_n": n, "predicted_ms": n / math.exp(lr), "finish_reason": "length",
+               "timings": {"prompt_n": m["tokens"], "prompt_ms": 1000.0, "predicted_n": n},
+               "usage": {"prompt_tokens": m["tokens"]}, "degrade_lines": 0, "content": f"answer {tag} {b}",
+               "reasoning_content": "", "draft_n": 300 if TD.D.is_mtp(arm) else 0,
+               "draft_n_accepted": 240 if TD.D.is_mtp(arm) else 0,
+               "log_accepted": 240 if TD.D.is_mtp(arm) else 0, "t_start": 10.0, "t_end": 20.0}
+        out.update(kw)
+        return out
+
+    @staticmethod
+    def crash(tag: str, attempt=1, k=1, codes=(109,), n4=False, read=True, sent=True, cls=None) -> dict:
+        codes = list(codes) if codes is not None else None
+        return {"tag": tag, "attempt": attempt, "server_instance": k, "xid_codes": codes if read else None,
+                "n4_checkpoint": n4, "kernel_log_read": read, "sent": sent, "phase": "request" if sent else "startup",
+                "error": "RemoteDisconnected: x", "t_request_s": 5.0, "since_ready_s": 3.0,
+                "class": cls or GR.crash_class(codes if read else None, n4), "xid_lines": []}
+
+    def drop(self, arm, b, tag, rnd="sq1") -> None:
+        rec = self.recs[(rnd, arm, b)]
+        rec["rows"] = [r for r in rec["rows"] if r["tag"] != tag]
+
+    def retry(self, rnd: str, arm: str, b: int, tags: list[str], answered=None) -> dict:
+        rec = {"arm": arm, "repeat": 0, "block": b, "resume": True, "crash_gate": ZGATE, "offsets_zeroed": ZG,
+               "servers": [self.server(arm, 1)], "crashed": [], "left_for_retry": [], "unanswered": [],
+               "rows": [self.row(arm, b, t) for t in tags if answered is None or t in answered]}
+        self.recs[(rnd, arm, b)] = rec
+        return rec
+
+    def write_gates(self) -> None:
+        (self.dir / "RUN_COMPLETE").write_text("x\n")
+        (self.dir / "gpu_state_after.txt").write_text(ZEROED_STATE)
+        sha = "ab" * 20
+        (self.dir / "env.txt").write_text(
+            "date: 2026-12-15T10:00:00+08:00\nrun: g1  seed: 20261215  arms: baseline,spec-mtpe-n1,spec-mtpe-n2\n"
+            "pilot: 0  client cpus: 8-10  sampler cpu: 11\n"
+            f"positive control: pass results/pilot/gload_x commit {sha}\n"
+            "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then 2130, 9751 MHz)\n"
+            f"crash gate and every check of the card in the run: {' '.join(ZGATE)}\n"
+            f"git: {sha} 0 modified tracked files\n")
+        (self.dir / "kernel.log").write_text("-- No entries --\n")
+
+    def save(self) -> Path:
+        (self.dir / "sq1" / "manifest.json").write_text(json.dumps(self.man))
+        for (rnd, arm, b), rec in self.recs.items():
+            if rnd == "sq1":
+                d = self.dir / "sq1"
+                f = d / f"{arm}__rep{b}.json"
+            else:
+                d = self.dir / f"{rnd}_{arm}_rep{b}"
+                d.mkdir(exist_ok=True)
+                f = d / f"{arm}__rep0.json"
+                tags = sorted({r["tag"] for r in rec["rows"]} | {c["tag"] for c in rec["crashed"]},
+                              key=self.order.index)
+                m = self.manifest(square=False, block=b, tags=tags)
+                m["arms"] = {arm: TD.D.flags_of(arm)}
+                m["arm_concurrency"], m["arm_ctx"] = {arm: 1}, {arm: "131072"}
+                (d / "manifest.json").write_text(json.dumps(m))
+            f.write_text(json.dumps(rec))
+        return self.dir
+
+    def data(self) -> dict:
+        return GR.load(self.save())
+
+    def report(self) -> tuple[int, str]:
+        buf = __import__("io").StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = GR.main([str(self.save())])
+        return rc, buf.getvalue()
+
+
+def noisy(effects=None, sd=0.01, seed=7, run_sd=0.0, drift=None):
+    """A rate function: Phase A's rate, a term per document and per arm-run, the
+    `effects` {(arm, level): log ratio}, a `drift` (block, level) -> log term on
+    the baseline, and noise of sd `sd` per request, fixed by `seed`."""
+    rnd = random.Random(seed)
+    doc = {p: rnd.gauss(0, 0.05) for p in DOCS}
+    run = {(a, b): rnd.gauss(0, run_sd) for a in GR.ARMS for b in range(6)}
+    noise: dict = {}
+
+    def rate(arm, b, p, lv):
+        key = (arm, b, p, lv)
+        if key not in noise:
+            noise[key] = rnd.gauss(0, sd)
+        x = RATE0 + doc[p] + run[(arm, b)] + noise[key] + (effects or {}).get((arm, lv), 0.0)
+        if drift and arm == "baseline":
+            x += drift(b, lv)
+        return x
+    return rate
+
+
+GAIN = {("spec-mtpe-n1", lv): math.log(1.30) for lv in (1024, 16384, 65536, 130048)}
+GAIN.update({("spec-mtpe-n2", lv): math.log(1.35) for lv in (1024, 16384, 65536, 130048)})
+
+
+def by_family(comps):
+    return {(c["family"], c["arm"], c["level"]): c for c in comps}
+
+
+class TheEstimator(unittest.TestCase):
+    """The per-level estimator on synthetic runs: a planted interaction is found and
+    none is not; it is Phase A's (a_report.combined) on Phase A's terms."""
+
+    def judged(self, run: GRun):
+        data = run.data()
+        tab = GR.table(data["attempts"])
+        gd = GR.Data(tab, GR.left_out(tab), 130048)
+        comps = GR.comparisons(gd)
+        GR.judge(comps, set(), GR.placebo(gd), False)
+        return gd, by_family(comps)
+
+    def test_a_planted_interaction_is_found(self):
+        eff = dict(GAIN)
+        eff[("spec-mtpe-n1", 130048)] = math.log(1.30 * 0.88)
+        eff[("spec-mtpe-n1", 65536)] = math.log(1.30 * 0.93)
+        _, c = self.judged(GRun(noisy(eff, run_sd=0.02)))
+        q = c[("question", "spec-mtpe-n1", 130048)]
+        self.assertEqual(q["verdict"], "shrinks")
+        self.assertAlmostEqual(math.exp(q["est"]["m"]), 0.88, delta=0.01)
+        self.assertEqual(c[("question", "spec-mtpe-n1", 65536)]["verdict"], "shrinks")
+        self.assertEqual(c[("question", "spec-mtpe-n2", 130048)]["verdict"], "not shown to change")
+        self.assertEqual(c[("positive", "spec-mtpe-n1", 1024)]["verdict"], "faster")
+
+    def test_none_is_not_found(self):
+        _, c = self.judged(GRun(noisy(GAIN, run_sd=0.02)))
+        for arm in GR.MTP:
+            for lv in (65536, 130048):
+                self.assertEqual(c[("question", arm, lv)]["verdict"], "not shown to change", (arm, lv))
+                # d carries the gain, and the arm-run terms that e cancels
+                self.assertEqual(c[("decision", arm, lv)]["verdict"], "above 1.01", (arm, lv))
+
+    def test_it_is_phase_as_estimator(self):
+        """Per document the mean over blocks, per block the mean over documents,
+        a_report.combined and a_report.interval: written out here by hand."""
+        run = GRun(noisy(GAIN, run_sd=0.02))
+        gd, c = self.judged(run)
+        vals, _ = gd.d("spec-mtpe-n2", "baseline", 65536)
+        pp = [st.mean(v for (p, b), v in vals.items() if p == d) for d in DOCS]
+        pb = [st.mean(v for (p, b), v in vals.items() if b == k) for k in range(6)]
+        m, se, df = AR.combined(pp, pb)
+        lo, hi = AR.interval(m, se, df, 1 - 0.05 / 4)
+        e = c[("decision", "spec-mtpe-n2", 65536)]["est"]
+        self.assertEqual((e["m"], e["lo"], e["hi"], e["df"]), (m, lo, hi, df))
+        self.assertGreater(se, 0)
+        # the choice and the step are one-sided at 97.5 %: the two-sided 95 % interval's bounds
+        self.assertEqual(GR.one_sided(GR.ONE_SIDED), 0.95)
+
+    def test_the_step_cost_rises_when_the_plain_token_does_not_explain_it(self):
+        eff = dict(GAIN)
+        run = GRun(noisy(eff, run_sd=0.02))
+        for (rnd, arm, b), rec in run.recs.items():
+            if arm == "spec-mtpe-n2":
+                for r in rec["rows"]:
+                    if r["level"] == 130048:
+                        r["predicted_ms"] *= 1.2        # each step 1.2 times as long, the accepted count the same
+        _, c = self.judged(run)
+        self.assertEqual(c[("step", "spec-mtpe-n2", 130048)]["verdict"], "rises")
+        self.assertEqual(c[("step", "spec-mtpe-n1", 130048)]["verdict"], "not shown to rise")
+        self.assertAlmostEqual(math.exp(c[("step", "spec-mtpe-n2", 130048)]["est"]["m"]), 1.2, delta=0.02)
+
+    def test_the_step_cost_takes_the_accepted_tokens_out(self):
+        # depth 2 accepts fewer at the top level and takes as much longer as its extra steps: each step costs the same
+        run = GRun(noisy(GAIN, run_sd=0.02))
+        for (rnd, arm, b), rec in run.recs.items():
+            if arm == "spec-mtpe-n2":
+                for r in rec["rows"]:
+                    if r["level"] == 130048:
+                        r["log_accepted"] = 200
+                        r["predicted_ms"] *= (511 - 200) / (511 - 240)
+        _, c = self.judged(run)
+        s = c[("step", "spec-mtpe-n2", 130048)]
+        self.assertEqual(s["verdict"], "not shown to rise")
+        self.assertAlmostEqual(math.exp(s["est"]["m"]), 1.0, delta=0.02)
+
+    def test_a_comparisons_document_needs_four_blocks_and_a_level_six_documents(self):
+        run = GRun(noisy(GAIN))
+        for b in (0, 1, 2):
+            run.drop("spec-mtpe-n1", b, "g_b1_130048")
+        _, c = self.judged(run)
+        e = c[("decision", "spec-mtpe-n1", 130048)]["est"]
+        self.assertEqual(e["short"], ["b1"])
+        self.assertTrue(c[("decision", "spec-mtpe-n1", 130048)]["judged"])
+        for doc in ("c1", "b2"):
+            for b in (0, 1, 2):
+                run.drop("spec-mtpe-n1", b, f"g_{doc}_130048")
+        _, c = self.judged(run)
+        self.assertFalse(c[("decision", "spec-mtpe-n1", 130048)]["judged"])
+        self.assertIn("5 documents kept", c[("decision", "spec-mtpe-n1", 130048)]["why"])
+        self.assertTrue(c[("decision", "spec-mtpe-n1", 65536)]["judged"])
+        # four blocks are enough
+        run = GRun(noisy(GAIN))
+        for doc in ("b1", "c1", "b2"):
+            for b in (0, 1):
+                run.drop("spec-mtpe-n1", b, f"g_{doc}_130048")
+        _, c = self.judged(run)
+        self.assertEqual(c[("decision", "spec-mtpe-n1", 130048)]["est"]["short"], [])
+
+    def test_a_cell_with_a_short_or_unended_answer_is_left_out(self):
+        run = GRun(noisy(GAIN))
+        run.recs[("sq1", "spec-mtpe-n2", 3)]["rows"][0].update(predicted_n=31)
+        run.recs[("sq1", "baseline", 1)]["rows"][5].update(finish_reason="abort")
+        data = run.data()
+        tab = GR.table(data["attempts"])
+        t0 = run.recs[("sq1", "spec-mtpe-n2", 3)]["rows"][0]["tag"]
+        t5 = run.recs[("sq1", "baseline", 1)]["rows"][5]["tag"]
+        self.assertEqual(GR.left_out(tab), {(run.meta[t]["doc"], run.meta[t]["level"]) for t in (t0, t5)})
+
+    def test_a_request_counts_only_with_its_prompt_and_no_degrade_line_inside_it(self):
+        run = GRun()
+        m = run.meta["g_b1_1024"]
+        r = run.row("baseline", 0, "g_b1_1024")
+        self.assertIsNone(GR.row_problem(r, run.meta))
+        r2 = run.row("baseline", 0, "g_b1_1024", timings={"prompt_n": m["tokens"] - 100})
+        self.assertIn("prompt_n", GR.row_problem(r2, run.meta) or "")
+        self.assertIn("inside it", GR.row_problem(run.row("baseline", 0, "g_b1_1024", degrade_lines=1), run.meta) or "")
+        srv = run.server("spec-mtpe-n1", 1)
+        args = (srv, "spec-mtpe-n1", run.man, "131072", run.man["server_lib_sha256"], {}, 512)
+        self.assertIsNone(GR.server_problem(*args))
+        srv["ctx_facts"]["n_ubatch"] = [512, 128]
+        self.assertIn("n_ubatch [512, 128]", GR.server_problem(*args) or "")
+        srv = run.server("spec-mtpe-n1", 1)
+        srv["ctx_facts"]["n_ctx_seq"] = [131072]
+        self.assertIn("n_ctx_seq [131072], not 131072 for each of its 2 contexts",
+                      GR.server_problem(srv, *args[1:]) or "")
+        srv = run.server("baseline", 1)
+        srv["ctx_facts"]["kv_k_types"] = ["q8_0", "q8_0"]
+        self.assertIn("not K (f16)", GR.server_problem(srv, "baseline", *args[2:]) or "")
+
+
+class ThePlacebo(unittest.TestCase):
+    """The placebo e: a block drift that differs by level fails it, a uniform one
+    cancels, none passes; and its thresholds."""
+
+    def placebo(self, run: GRun):
+        data = run.data()
+        tab = GR.table(data["attempts"])
+        return GR.placebo(GR.Data(tab, GR.left_out(tab), 130048))
+
+    def test_a_drift_that_differs_by_level_fails_it(self):
+        run = GRun(noisy(GAIN, sd=0.003, drift=lambda b, lv: 0.02 * b if lv == 130048 else 0.0))
+        p = self.placebo(run)
+        self.assertTrue(p[130048]["fails"])
+        self.assertFalse(p[65536]["fails"])
+        rc, out = run.report()
+        self.assertEqual(rc, 1)
+        self.assertIn("No verdicts: the placebo e excludes 1", out)
+        self.assertNotIn("| shrinks |", out)
+
+    def test_a_uniform_drift_cancels_and_none_passes(self):
+        for drift in (lambda b, lv: 0.02 * b, None):
+            p = self.placebo(GRun(noisy(GAIN, sd=0.003, drift=drift)))
+            for lv in (65536, 130048):
+                self.assertTrue(p[lv]["computed"] and p[lv]["passes"], (lv, p[lv]["est"]))
+        # the placebo d sees the uniform drift that e cancels
+        run = GRun(noisy(GAIN, sd=0.003, drift=lambda b, lv: 0.02 * b))
+        tab = GR.table(run.data()["attempts"])
+        vals, _ = GR.Data(tab, set(), 130048).placebo(130048, e=False)
+        self.assertAlmostEqual(st.mean(vals.values()), -0.02, delta=0.003)
+
+    def test_a_run_passing_every_gate_gives_verdicts(self):
+        eff = dict(GAIN)
+        eff[("spec-mtpe-n1", 130048)] = math.log(1.30 * 0.88)
+        eff.update({("spec-mtpe-n2", lv): math.log(1.40) for lv in (1024, 16384, 65536, 130048)})
+        rc, out = GRun(noisy(eff, run_sd=0.02)).report()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("No verdicts", out)
+        self.assertRegex(out, r"\| question \| spec-mtpe-n1 \| 130,048 \| 8 \| 6 \| 0\.8\d+ \| .* \| shrinks \|")
+        self.assertIn("for requests of 65,536 tokens or more: depth 2", out)
+        self.assertRegex(out, r"\| choice \| spec-mtpe-n1 against spec-mtpe-n2 \| 65,536 \| .* \| depth 1 more than 2 % slower \|")
+
+    def test_without_the_positive_control_no_decision_is_taken(self):
+        flat = {("spec-mtpe-n1", lv): 0.0 for lv in (1024, 16384, 65536, 130048)}
+        rc, out = GRun(noisy({**GAIN, **flat}, run_sd=0.02)).report()
+        self.assertIn("| positive | spec-mtpe-n1 | 1,024 |", out)
+        self.assertIn("| positive | spec-mtpe-n2 | 1,024 |", out)
+        self.assertNotIn("Neither depth is shown faster", out)
+        self.assertIn("for requests of 65,536 tokens or more: depth 2", out)
+        flat.update({("spec-mtpe-n2", lv): 0.0 for lv in (1024, 16384, 65536, 130048)})
+        rc, out = GRun(noisy(flat, run_sd=0.02)).report()
+        self.assertIn("Neither depth is shown faster than no speculation at 1,024: the positive control fails", out)
+        self.assertIn("- the positive control did not show either depth faster at 1,024: no decision; depth 1 stays, "
+                      "labelled untested above 65,536 tokens", out)
+        self.assertNotIn("for requests of 65,536 tokens or more", out)
+
+    def test_a_document_with_one_pair_is_left_out_and_a_level_with_five_documents_gets_no_verdicts(self):
+        run = GRun(noisy(GAIN))
+        for b in (2, 4):
+            run.drop("baseline", b, "g_b1_130048")
+        p = self.placebo(run)
+        self.assertEqual(p[130048]["est"]["short"], ["b1"])
+        self.assertTrue(p[130048]["computed"])
+        run = GRun(noisy(GAIN))
+        for doc in ("b1", "c1", "b2"):
+            for b in (0, 2):
+                run.drop("baseline", b, f"g_{doc}_130048")
+        p = self.placebo(run)
+        self.assertEqual(len(p[130048]["est"]["docs"]), 5)
+        self.assertFalse(p[130048]["computed"])
+        self.assertTrue(p[65536]["computed"])
+        data = run.data()
+        tab = GR.table(data["attempts"])
+        gd = GR.Data(tab, GR.left_out(tab), 130048)
+        comps = GR.comparisons(gd)
+        GR.judge(comps, set(), p, False)
+        c = by_family(comps)
+        # each document still has four blocks for the comparisons: the placebo alone withholds them
+        self.assertTrue(c[("decision", "spec-mtpe-n1", 130048)]["est"]["judged"])
+        self.assertEqual(c[("decision", "spec-mtpe-n1", 130048)]["why"], "the placebo at 130,048 is not computed")
+        self.assertEqual(c[("step", "spec-mtpe-n2", 130048)]["why"], "the placebo at 130,048 is not computed")
+        self.assertTrue(c[("decision", "spec-mtpe-n1", 65536)]["judged"])
+
+
+def att(arm: str, tokens: int, crash: dict | None = None, level: int = 130048) -> dict:
+    return {"arm": arm, "tokens": tokens, "crash": crash, "level": level, "round": "sq1"}
+
+
+def cr(cls_codes=(109,), n4=False, read=True) -> dict:
+    return {"xid_codes": list(cls_codes) if read and cls_codes is not None else None, "n4_checkpoint": n4,
+            "kernel_log_read": read}
+
+
+class TheCrashRule(unittest.TestCase):
+    """An MTP arm fails at 5 own crashes against none and not at 4, P crashes fail
+    none, the share is of prompt tokens sent, and an unreadable kernel log reads O
+    in an MTP arm and is left out of the baseline's count."""
+
+    def rule(self, own: list, base: list, t_arm=1000, t_base=1000, arm="spec-mtpe-n1"):
+        a = [att(arm, t_arm)] + [att(arm, 0, c) for c in own]
+        b = [att("baseline", t_base)] + [att("baseline", 0, c) for c in base]
+        return GR.crash_rule(a + b)[arm]
+
+    def test_five_own_crashes_against_none_fail_and_four_do_not(self):
+        o, d = cr((13,)), cr((109,), n4=True)
+        r = self.rule([o, o, d, d, o], [])
+        self.assertEqual((r["own"], r["base"]), (5, 0))
+        self.assertAlmostEqual(r["p"], 0.5 ** 5)
+        self.assertTrue(r["failing"])
+        r = self.rule([o, d, d, o], [])
+        self.assertAlmostEqual(r["p"], 0.5 ** 4)
+        self.assertFalse(r["failing"])
+        # 7 against 1 fails, 6 against 1 does not (the registration's figures)
+        self.assertTrue(self.rule([o] * 7, [o])["failing"])
+        self.assertFalse(self.rule([o] * 6, [o])["failing"])
+
+    def test_p_crashes_in_any_number_fail_none(self):
+        p = cr((109,))
+        r = self.rule([p] * 30, [])
+        self.assertEqual(r["own"], 0)
+        self.assertFalse(r["failing"])
+        self.assertEqual(GR.crash_class([109], False), "P")
+        self.assertEqual(GR.crash_class([109], True), "D")
+        self.assertEqual(GR.crash_class([109, 13], False), "O")
+        self.assertEqual(GR.crash_class(None, False), "O")
+
+    def test_unequal_prompt_tokens_sent_move_the_share(self):
+        o = cr((13,))
+        self.assertFalse(self.rule([o] * 4, [], 1000, 1000)["failing"])
+        r = self.rule([o] * 4, [], 400, 600)
+        self.assertAlmostEqual(r["share"], 0.4)
+        self.assertAlmostEqual(r["p"], 0.4 ** 4)
+        self.assertTrue(r["failing"])
+
+    def test_a_crashed_attempt_counts_its_whole_prompt_and_one_before_its_request_none(self):
+        run = GRun()
+        rec = run.recs[("sq1", "spec-mtpe-n1", 0)]
+        run.drop("spec-mtpe-n1", 0, "g_b1_130048")
+        rec["crashed"] = [GRun.crash("g_b1_130048", 1, sent=True), GRun.crash("g_b1_130048", 2, sent=False)]
+        rec["left_for_retry"] = ["g_b1_130048"]
+        data = run.data()
+        got = [a["tokens"] for a in data["attempts"] if a["crash"] is not None]
+        self.assertEqual(got, [run.meta["g_b1_130048"]["tokens"], 0])
+        tot = GR.crash_rule(data["attempts"])["spec-mtpe-n1"]["tokens"]
+        self.assertEqual(tot, sum(m["tokens"] for m in run.meta.values()) * 6)
+
+    def test_an_unreadable_kernel_log_reads_o_in_an_mtp_arm_and_is_left_out_of_the_baselines_count(self):
+        u = cr(None, read=False)
+        self.assertEqual(GR.crash_counts_as(u, "spec-mtpe-n2"), "O")
+        self.assertIsNone(GR.crash_counts_as(u, "baseline"))
+        r = self.rule([u] * 4 + [cr((13,))], [u] * 3)
+        self.assertEqual((r["own"], r["base"], r["unreadable"]), (5, 0, 4))
+        self.assertTrue(r["failing"])
+        self.assertTrue(r["rests_on_unreadable"])
+        r = self.rule([cr((13,))] * 5, [u] * 3)
+        self.assertTrue(r["failing"])
+        self.assertFalse(r["rests_on_unreadable"])
+
+    def test_p_crashes_are_compared_with_the_same_test_described(self):
+        a = [att("spec-mtpe-n1", 500, cr((109,)), 130048), att("spec-mtpe-n1", 500, cr((109,)), 1024),
+             att("baseline", 1000)]
+        got = GR.p_crashes(a, [1024, 130048])
+        self.assertEqual((got[("spec-mtpe-n1", None)]["k"], got[("spec-mtpe-n1", None)]["kb"]), (2, 0))
+        self.assertAlmostEqual(got[("spec-mtpe-n1", None)]["p"], 0.25)
+        # by level, each arm's tokens at that level: at 1,024 the baseline sent none
+        self.assertAlmostEqual(got[("spec-mtpe-n1", 130048)]["p"], 1 / 3)
+        self.assertAlmostEqual(got[("spec-mtpe-n1", 1024)]["p"], 1.0)
+
+    def test_a_failing_arm_is_not_judged_and_its_predictions_are_not_scored(self):
+        run = GRun(noisy(GAIN, run_sd=0.02))
+        rec = run.recs[("sq1", "spec-mtpe-n2", 0)]
+        rec["crashed"] = [GRun.crash(t, 1, codes=(13,)) for t in run.order[:5]]
+        rc, out = run.report()
+        self.assertIn("spec-mtpe-n2: 5 own crashes against the baseline's 0", out)
+        self.assertIn("FAILING", out)
+        self.assertIn("| decision | spec-mtpe-n2 | 65,536 | 8 | 6 |", out)
+        self.assertIn("not judged: spec-mtpe-n2 failing the crash rule", out)
+        self.assertIn("2. depths 1 and 2 faster at 1,024 (98.75 % lower bound above 1): not scored: an arm failing",
+                      out)
+
+
+class TheSensitivityWindows(unittest.TestCase):
+    """The 60 s window drops a restarted instance's early requests and a retry
+    invocation's first instance's, and none of instance 1's in the square; the
+    retry-round analysis drops only retry rows."""
+
+    def test_the_windows(self):
+        run = GRun()
+        rows = run.recs[("sq1", "spec-mtpe-n1", 0)]["rows"]
+        run.recs[("sq1", "spec-mtpe-n1", 0)]["servers"].append(run.server("spec-mtpe-n1", 2))
+        rows[0].update(server_instance=1, since_ready_s=5.0)       # instance 1 of the square: kept
+        rows[1].update(server_instance=2, since_ready_s=5.0)       # a restart: dropped
+        rows[2].update(server_instance=2, since_ready_s=61.0)      # a restart, later: kept
+        run.drop("spec-mtpe-n1", 1, "g_b1_1024")
+        r = run.retry("retry", "spec-mtpe-n1", 1, ["g_b1_1024"])
+        r["rows"][0].update(since_ready_s=5.0)                     # a retry's instance 1: dropped
+        data = run.data()
+        tab = GR.table(data["attempts"])
+        sens = GR.sensitivity(tab, set())
+        win = sens["without requests sent within 60 s of a restart"][0]
+        gone = set(tab) - set(win)
+        self.assertEqual(gone, {("spec-mtpe-n1", 0, rows[1]["tag"]), ("spec-mtpe-n1", 1, "g_b1_1024")})
+        retry = sens["without requests answered in a retry round"][0]
+        self.assertEqual(set(tab) - set(retry), {("spec-mtpe-n1", 1, "g_b1_1024")})
+        self.assertEqual(len(tab), 18 * 32)
+
+    def test_repetition_and_512_cells(self):
+        run = GRun()
+        run.recs[("sq1", "baseline", 2)]["rows"][3]["content"] = "abcd" * 160      # a loop: 200 characters three times
+        run.recs[("sq1", "spec-mtpe-n2", 4)]["rows"][7]["predicted_n"] = 400
+        tab = GR.table(run.data()["attempts"])
+        sens = GR.sensitivity(tab, set())
+        t3 = run.recs[("sq1", "baseline", 2)]["rows"][3]["tag"]
+        t7 = run.recs[("sq1", "spec-mtpe-n2", 4)]["rows"][7]["tag"]
+        self.assertEqual(sens["without repetition loops"][1], {(run.meta[t3]["doc"], run.meta[t3]["level"])})
+        self.assertEqual(sens["cells where every request reached 512 tokens"][1],
+                         {(run.meta[t7]["doc"], run.meta[t7]["level"])})
+        self.assertFalse(GR.repeats_span("x" * 201))
+        self.assertTrue(GR.repeats_span("x" * 202))
+
+    def test_a_level_an_analysis_leaves_unjudged_is_not_reached_not_reversed(self):
+        main = [{"family": "question", "arm": "a", "level": 1, "judged": True, "verdict": "shrinks"}] * 3
+        other = [{"judged": False, "verdict": None}, {"judged": True, "verdict": "shrinks"},
+                 {"judged": True, "verdict": "not shown to change"}]
+        self.assertEqual([s for _, s in GR.compare(main, other)],
+                         ["not reached", "same", "reverses (shrinks -> not shown to change)"])
+
+
+class TheRetryLists(unittest.TestCase):
+    """analysis/g_report.py --retries N, in the format bench/run_d.sh reads."""
+
+    def lines(self, d: Path, n: int) -> tuple[int, str, str]:
+        p = subprocess.run([PY, str(ROOT / "analysis" / "g_report.py"), "--retries", str(n), str(d)],
+                           capture_output=True, text=True, timeout=120)
+        return p.returncode, p.stdout, p.stderr
+
+    def run_d_accepts(self, text: str, ok: bool = True) -> None:
+        """Each line through the test bench/run_d.sh applies before a retry invocation."""
+        src = (ROOT / "bench" / "run_d.sh").read_text()
+        # the condition, without the line's continuation into its `|| die`
+        cond = next(x.strip() for x in src.splitlines() if x.strip().startswith("[[ ,$ARMS, ==")).rstrip("\\").rstrip()
+        f = scratch() / "retries.txt"
+        f.write_text(text)
+        p = subprocess.run(["bash", "-c", f'ARMS={PILOT_ARMS}; while read -r -u 3 arm rep tags; do {cond} || '
+                                          f'exit 1; echo "$arm|$rep|$tags"; done 3< "{f}"'],
+                           capture_output=True, text=True, timeout=30)
+        if not ok:
+            self.assertEqual(p.returncode, 1, (text, p.stderr))
+            return
+        self.assertEqual(p.returncode, 0, (text, p.stderr))
+        self.assertEqual(len(p.stdout.splitlines()), len(text.splitlines()))
+
+    def test_round_1_lists_each_arm_runs_missing_requests_in_registered_order(self):
+        run = GRun()
+        for t in ("g_c1_65536", "g_b1_1024"):
+            run.drop("spec-mtpe-n1", 2, t)
+        rec = run.recs[("sq1", "spec-mtpe-n1", 2)]
+        rec["crashed"] = [GRun.crash(t, a) for t in ("g_b1_1024", "g_c1_65536") for a in (1, 2)]
+        rec["left_for_retry"] = ["g_b1_1024", "g_c1_65536"]
+        rows = run.recs[("sq1", "baseline", 4)]["rows"]
+        bad = next(r for r in rows if r["tag"] == "g_b3_16384")
+        bad["timings"]["prompt_n"] -= 100                          # answered, a reused prefix: not counted
+        rc, out, err = self.lines(run.save(), 1)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, "spec-mtpe-n1 2 g_b1_1024,g_c1_65536\nbaseline 4 g_b3_16384\n")
+        self.run_d_accepts(out)
+        # and the test refuses what is not a line of this run's
+        for bad in ("spec-mtpe-n4 2 g_b1_1024\n", "baseline x g_b1_1024\n", "baseline 4 g_b1_1024 g_c1_65536\n"):
+            self.run_d_accepts(bad, ok=False)
+        # the runner takes each line's tags as its list, in that order, and the block as its label
+        for line in out.splitlines():
+            arm, rep, tags = line.split()
+            m = GKit().load(BENCH_ARMS=arm, BENCH_ONLY_TAGS=tags, BENCH_BLOCK=rep)
+            self.assertEqual([t for t, _, _ in m.PROMPTS], tags.split(","))
+            self.assertEqual(m.BLOCK, int(rep))
+
+    def test_round_2_lists_what_round_1_left_and_skips_an_arm_run_it_already_ran(self):
+        run = GRun()
+        for t in ("g_c1_65536", "g_b1_1024"):
+            run.drop("spec-mtpe-n1", 2, t)
+        run.recs[("sq1", "spec-mtpe-n1", 2)]["left_for_retry"] = ["g_b1_1024", "g_c1_65536"]
+        r = run.retry("retry", "spec-mtpe-n1", 2, ["g_b1_1024", "g_c1_65536"], answered=["g_b1_1024"])
+        r["crashed"] = [GRun.crash("g_c1_65536", a) for a in (1, 2)]
+        r["left_for_retry"] = ["g_c1_65536"]
+        d = run.save()
+        self.assertEqual(self.lines(d, 2)[1], "spec-mtpe-n1 2 g_c1_65536\n")
+        # round 1's directory exists: round 1 lists nothing for that arm-run again
+        self.assertEqual(self.lines(d, 1)[1], "")
+        (d / "retry2_spec-mtpe-n1_rep2").mkdir()
+        self.assertEqual(self.lines(d, 2)[1], "")
+
+    def test_a_reason_the_baseline_shares_on_half_the_first_attempts_stops_the_retries(self):
+        run = GRun()
+        for rec in run.recs.values():
+            for s in rec["servers"]:
+                s["argv"] = s["argv"] + ["-ub", "128"]
+        rc, out, err = self.lines(run.save(), 1)
+        self.assertEqual(rc, 1)
+        self.assertEqual(out, "")
+        self.assertIn("'its argv differs from the registration': it is the run's", err)
+        # fewer than half: retried
+        run = GRun()
+        for (rnd, arm, b), rec in run.recs.items():
+            if b < 2:
+                for s in rec["servers"]:
+                    s["argv"] = s["argv"] + ["-ub", "128"]
+        rc, out, err = self.lines(run.save(), 1)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(out.splitlines()), 6)
+
+
+class TheDecision(unittest.TestCase):
+    """The registered rule over judged comparisons; a comparison not judged gives
+    no decision unless every way it could go gives the same one."""
+
+    def comps(self, d1, d2, ch, judged=None):
+        judged = judged or {}
+        out = []
+        for lv, (a, b, c) in zip((65536, 130048), zip(d1, d2, ch)):
+            for fam, arm, lo, hi in (("decision", "spec-mtpe-n1", a, a + 0.1), ("decision", "spec-mtpe-n2", b, b + 0.1),
+                                     ("choice", "spec-mtpe-n1 against spec-mtpe-n2", c - 0.1, c)):
+                out.append({"family": fam, "arm": arm, "level": lv, "est": {"lo": lo, "hi": hi},
+                            "judged": judged.get((fam, arm, lv), True)})
+        return out
+
+    def test_the_rule(self):
+        up, flat, slow, even = 0.02, 0.0, -0.03, 0.0
+        cases = [((up, up), (flat, flat), (even, even), "depth 1"),
+                 ((up, up), (up, up), (slow, slow), "depth 2"),
+                 ((up, up), (up, up), (slow, even), "depth 1"),
+                 ((flat, up), (up, up), (even, even), "depth 2"),
+                 ((flat, up), (flat, up), (even, even), "no speculation")]
+        for d1, d2, ch, want in cases:
+            self.assertEqual(GR.decision(self.comps(d1, d2, ch), 130048), (want, ""), (d1, d2, ch))
+        # depth 1's bound at 65,536 not judged, and its other below 1.01: no speculation either way
+        c = self.comps((up, flat), (flat, flat), (even, even), {("decision", "spec-mtpe-n1", 65536): False})
+        self.assertEqual(GR.decision(c, 130048)[0], "no speculation")
+        # depth 1 above 1.01 at both, the choice at the top level not judged: depth 1 or depth 2
+        c = self.comps((up, up), (up, up), (slow, slow), {("choice", "spec-mtpe-n1 against spec-mtpe-n2", 130048): False})
+        self.assertIsNone(GR.decision(c, 130048)[0])
+
+
+class TheDescribedMeasures(unittest.TestCase):
+    """analysis/g_more.py: drafting differenced per instance, the copy measure, rho."""
+
+    def test_drafting_is_differenced_per_instance_with_the_warmup_first(self):
+        t = scratch()
+        line = ("spec common_specu: statistics        draft-mtp: #calls(b,g,a) =    1  {g}  {g}, #gen drafts =  {g}, "
+                "#acc drafts = 1, #gen tokens = 1, #acc tokens = 1, dur(b,g,a) = 0.007, {d}, 0.262 ms\n")
+        (t / "s1.log").write_text("".join(line.format(g=g, d=d) for g, d in ((1, 10.0), (5, 30.0), (9, 70.0))))
+        (t / "s2.log").write_text("".join(line.format(g=g, d=d) for g, d in ((1, 1.0), (3, 6.0))))
+        rec = {"_dir": str(t), "servers": [{"instance": 1, "server_log": "s1.log"}, {"instance": 2, "server_log": "s2.log"}],
+               "rows": [{"tag": "a", "server_instance": 1}, {"tag": "b", "server_instance": 1},
+                        {"tag": "c", "server_instance": 2}]}
+        self.assertEqual(GM.drafting_by_instance(rec), {(1, "a"): 20.0, (1, "b"): 40.0, (2, "c"): 5.0})
+        # a log whose lines do not pair with its answered requests gives nothing for that instance
+        rec["rows"].append({"tag": "d", "server_instance": 2})
+        self.assertEqual(GM.drafting_by_instance(rec), {(1, "a"): 20.0, (1, "b"): 40.0})
+
+    def test_the_copy_measure_and_rho(self):
+        prompt = list(range(100))
+        gen = [500, 501] + list(range(10, 18)) + [600] + list(range(30, 37))
+        # eight tokens copied of 18; the run of seven is too short
+        self.assertAlmostEqual(GM.copy_share(gen, prompt), 8 / 18)
+        split = {("spec-mtpe-n1", 1024): {"plain": 7.0, "step": 10.0, "draft": 1.0, "rest": 9.0},
+                 ("spec-mtpe-n1", 130048): {"plain": 9.0, "step": 14.0, "draft": 2.0, "rest": 12.0}}
+        self.assertEqual(GM.rho(split, "spec-mtpe-n1", 130048), (0.5, 1.5))
+        self.assertEqual(sorted(GM.model_rho()), ["M1 shared", "M2 per query", "M3 per pass"])
+        self.assertTrue(GM.names_answer("He walked as far as Oxford street, then left.", "Oxford Street."))
+        self.assertFalse(GM.names_answer("Bond Street", "Oxford Street."))
+
+    def test_it_reads_a_run(self):
+        run = GRun(noisy(GAIN))
+        d = run.save()
+        p = subprocess.run([PY, str(ROOT / "analysis" / "g_more.py"), str(d), "--gguf", str(d / "none.gguf")],
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("## The step split", p.stdout)
+        self.assertIn("not counted: ", p.stdout)        # no tokenizer in the test
 
 
 if __name__ == "__main__":
