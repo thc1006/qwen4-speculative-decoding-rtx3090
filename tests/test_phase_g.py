@@ -1257,8 +1257,30 @@ case $mode in
   loadfile) echo '{"tag": "g_b1_130048"}' > "$BENCH_OUT/LOAD_STOPPED.json"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
   sleep) trap 'echo TERM >> "@STATE@/runner_termed"; exit 143' TERM
          touch "@STATE@/runner_running"; while :; do sleep 0.2; done ;;
+  # a server in a session of its own, as the runner's os.setsid gives it; on a
+  # TERM the runner TERMs it and waits, then KILLs it, as stop_server does
+  server) setsid "@STATE@/../fakebin/llama-server" server < /dev/null > /dev/null 2>&1 &
+          for i in $(seq 1 100); do [ -s "@STATE@/server_pid" ] && break; sleep 0.1; done
+          srv=$(cat "@STATE@/server_pid")
+          trap 'echo TERM >> "@STATE@/runner_termed"; kill -TERM "$srv"
+                for i in $(seq 1 100); do kill -0 "$srv" 2>/dev/null || exit 143; sleep 0.1; done
+                echo KILL >> "@STATE@/server_killed"; kill -KILL "$srv"; exit 143' TERM
+          touch "@STATE@/runner_running"; while :; do sleep 0.2; done ;;
 esac
 exit 0
+'''
+FAKE_SERVER = '''#!/bin/bash
+# named llama-server, so the driver's cleanup can find it by name and environment
+trap 'echo TERM >> "@STATE@/$1_termed"; exit 0' TERM
+echo $$ > "@STATE@/$1_pid"
+while :; do sleep 0.1; done
+'''
+# the nvidia-settings stub, at the restore: each fake server's state
+SERVER_STATE = '''        if [ "$kind" = restore ] && [ -e "$S/record_server_state" ]; then
+          for n in server other; do
+            [ -s "$S/${n}_pid" ] && ps -o stat= -p "$(cat "$S/${n}_pid")" >> "$S/${n}_state_at_restore"
+          done
+        fi
 '''
 
 
@@ -1580,6 +1602,59 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
         self.assertEqual((k.state / "runner_termed").read_text().strip(), "TERM")
         self.assertEqual(k.assigns(), SET + RESTORE)
         self.restored(k, p, out)
+
+    def test_the_runners_server_is_stopped_before_the_restore_and_another_runs_server_is_not(self):
+        k = DKit()
+        fb = k.t / "fakebin"
+        fb.mkdir()
+        (fb / "llama-server").write_text(FAKE_SERVER.replace("@STATE@", str(k.state)))
+        (fb / "llama-server").chmod(0o755)
+        nvs = k.bin / "nvidia-settings"
+        text = nvs.read_text()
+        anchor = '        if [ "$kind" = restore ] && [ -e "$S/record_replay_state" ]; then\n'
+        self.assertEqual(text.count(anchor), 1)
+        nvs.write_text(text.replace(anchor, SERVER_STATE + anchor))
+        (k.state / "record_server_state").write_text("")
+        # another run's server, by the same name: its BENCH_OUT is under another run's directory
+        other = subprocess.Popen([str(fb / "llama-server"), "other"], start_new_session=True,
+                                 env={"PATH": "/usr/bin:/bin",
+                                      "BENCH_OUT": str(k.repo / "results" / "g1_20000101_000000" / "sq1")},
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pids = []
+        try:
+            self.assertTrue(wait_until(lambda: (k.state / "other_pid").exists(), 30))
+            p, out = self.drive(k, modes={"sq1": "server"}, on_start=self.term_when_running(k))
+            if (k.state / "server_pid").exists():
+                pids.append(int((k.state / "server_pid").read_text()))
+            self.assertEqual(p.returncode, 143, p.stderr)
+            seen = (k.state / "server_state_at_restore")
+            states = seen.read_text().split() if seen.exists() else []
+            self.assertTrue(states, "no server was seen at the restore")
+            self.assertTrue(all(x.startswith("T") for x in states), states)
+            # continued once the runner had its TERM: the server acted on the runner's, not on a KILL
+            self.assertFalse((k.state / "server_killed").exists(), "the server was left stopped until its KILL")
+            self.assertTrue((k.state / "server_termed").exists(), "the server never acted on a TERM")
+            self.assertEqual((k.state / "server_termed").read_text().strip(), "TERM")
+
+            def running(pid: int) -> bool:
+                try:
+                    return Path(f"/proc/{pid}/stat").read_text().split(") ")[1][0] != "Z"
+                except (OSError, IndexError):
+                    return False
+            self.assertFalse(running(pids[0]), "the server outlived the driver")
+            # the known negative: the other run's server ran on, untouched
+            states = (k.state / "other_state_at_restore").read_text().split()
+            self.assertTrue(states and not any(x.startswith("T") for x in states), states)
+            self.assertIsNone(other.poll())
+            self.assertFalse((k.state / "other_termed").exists())
+            self.assertEqual(k.assigns(), SET + RESTORE)
+            self.restored(k, p, out)
+        finally:
+            for pid in pids:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+            other.kill()
+            other.wait()
 
     def test_an_interrupt_during_the_set_still_restores(self):
         k = DKit()

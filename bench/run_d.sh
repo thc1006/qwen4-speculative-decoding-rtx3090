@@ -236,15 +236,31 @@ spawn() {
   return 1
 }
 alive() { [ -s "$PIDS/$1" ] && pgrep -s "$(cat "$PIDS/$1")" >/dev/null 2>&1; }
+# this run's llama-servers: a process named llama-server whose environment holds
+# BENCH_OUT under $OUT, which only the runner's env -i line gives and what it
+# starts inherits; never the name alone (another worktree's server, a reviewer's)
+run_servers() {
+  local d c
+  for d in /proc/[0-9]*; do
+    c=; read -r c < "$d/comm" 2>/dev/null
+    [ "$c" = llama-server ] || continue
+    # a here-string, not a pipe: grep -q's early exit would fail tr, and pipefail the match
+    grep -q "^BENCH_OUT=$OUT/" <<< "$(tr '\0' '\n' < "$d/environ" 2>/dev/null)" && echo "${d#/proc/}"
+  done
+  return 0
+}
 # stop NAME: TERM the session, KILL what is left after 120 s, reap. The runner's
 # TERM handler stops its server, which may take 30 s for a TERM, 15 more for a
 # KILL and 60 for the card's memory to settle.
 stop() {
-  local name=$1 sid i
+  local name=$1 sid i p
   if [ -s "$PIDS/$name" ]; then
     sid=$(cat "$PIDS/$name")
     pkill -TERM -s "$sid" 2>/dev/null
     pkill -CONT -s "$sid" 2>/dev/null   # a session the cleanup stopped
+    # and the runner's servers it stopped, so that the runner's TERM to its
+    # server is acted on, not left pending until its KILL 30 s later
+    if [ "$name" = runner ]; then for p in $(run_servers); do kill -CONT "$p" 2>/dev/null; done; fi
     for i in $(seq 1 1200); do pgrep -s "$sid" >/dev/null 2>&1 || break; sleep 0.1; done
     pkill -KILL -s "$sid" 2>/dev/null
   fi
@@ -348,8 +364,11 @@ cleanup() {
   # samplers, the kernel log and the power limit
   trap '' INT TERM HUP PIPE
   # zeroed offsets: the runner stopped where it is first, so it sends nothing
-  # more; then the offsets, before anything else; then its TERM
+  # more, and its server, in a session of its own, so it prefills nothing more
+  # once the offsets are back; then the offsets, before anything else; then
+  # their TERM
   [ "$ARMED" = 1 ] && [ "$OFFSETS_SET" = 1 ] && [ -s "$PIDS/runner" ] && pkill -STOP -s "$(cat "$PIDS/runner")" 2>/dev/null
+  if [ "$ARMED" = 1 ] && [ "$OFFSETS_SET" = 1 ]; then for p in $(run_servers); do kill -STOP "$p" 2>/dev/null; done; fi
   restore_offsets
   if [ "$ARMED" = 1 ]; then
     [ -e "$PIDS/runner" ] && stop runner
@@ -357,7 +376,7 @@ cleanup() {
     for p in $(pgrep -x llama-server); do
       if tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -q "^BENCH_OUT=$OUT/"; then
         echo "cleanup: stopping llama-server $p that this run started" >&2
-        kill -TERM "$p" 2>/dev/null; sleep 10; kill -KILL "$p" 2>/dev/null
+        kill -TERM "$p" 2>/dev/null; kill -CONT "$p" 2>/dev/null; sleep 10; kill -KILL "$p" 2>/dev/null
       fi
     done
     [ -e "$PIDS/host" ] && stop host

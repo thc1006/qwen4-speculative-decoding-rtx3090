@@ -214,11 +214,14 @@ every new guard gets a mutation in `tests/mutate.py` that the suite kills.
      environment (`bench/run_d.sh:111` today); the message after a failed gate
      names the zeroed check;
    - the EXIT trap, on every way out but SIGKILL: stop the runner's session
-     where it is (SIGSTOP), then `restore_offsets` (100 and 800, read back,
-     up to three tries 2 s apart, then `bench/gpu_state.sh --expect`), then
-     stop the runner, its server and the samplers as now. A failed restore
-     prints the WARNING block, writes `OFFSETS_NOT_RESTORED` with the reason
-     and the command to run by hand, removes `RUN_COMPLETE` and exits 3;
+     where it is (SIGSTOP), and this run's llama-servers, each in a session
+     of its own (a process named llama-server whose environment holds
+     `BENCH_OUT` under the run's directory, never the name alone), then
+     `restore_offsets` (100 and 800, read back, up to three tries 2 s apart,
+     then `bench/gpu_state.sh --expect`), then stop the runner, its server and
+     the samplers as now. A failed restore prints the WARNING block, writes
+     `OFFSETS_NOT_RESTORED` with the reason and the command to run by hand,
+     removes `RUN_COMPLETE` and exits 3;
    - signals as in `run_replay.sh`: HUP handled (129) beside INT and TERM;
      SIGPIPE handled by `on_signal SIGPIPE 141`, a handler, not an ignore,
      so children keep the default; `die` and `on_signal` start with

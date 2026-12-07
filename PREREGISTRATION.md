@@ -2787,10 +2787,11 @@ sets both to 0, reads them back as 0 and 0, records the maximum clocks
 own) and runs `bench/gpu_state.sh --expect-zeroed` against them. From then on
 every check of the card, the crash gate after every crash and the check at the
 end included, is that zeroed check. On every way out but SIGKILL its EXIT trap
-pauses the runner where it is (SIGSTOP), sets 100 and 800, reads them back (up
-to three tries) and runs `bench/gpu_state.sh --expect`, and only then ends the
-runner and the server; if that fails it writes `OFFSETS_NOT_RESTORED` with the
-command to run by hand, removes `RUN_COMPLETE` and exits 3. The host's boot
+pauses the runner and its server where they are (SIGSTOP), sets 100 and 800,
+reads them back (up to three tries) and runs `bench/gpu_state.sh --expect`,
+and only then ends the runner and the server; if that fails it writes
+`OFFSETS_NOT_RESTORED` with the command to run by hand, removes `RUN_COMPLETE`
+and exits 3. The host's boot
 configuration is not changed: a restart of `gpu-overclock.service` during the
 run applies +100, +800 and 450 W again; the next zeroed check, which may come
 only at the next crash or when the runner invocation ends (the square's lasts
