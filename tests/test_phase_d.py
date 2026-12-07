@@ -2003,7 +2003,8 @@ def run_bounded(argv, env, limit):
 STUB = {
     "python3": '''#!/bin/bash
 case "$1" in
-  -m) env | sort > "@STATE@/env_preflight"; [ -e "@STATE@/tests_fail" ] && exit 1; exit 0 ;;
+  -m) env | sort > "@STATE@/env_preflight"
+      [ -e "@STATE@/tests_fail" ] && { echo "FAIL: test_x (tests.test_y.Z.test_x)"; exit 1; }; exit 0 ;;
   -c) exec /usr/bin/python3 "$@" ;;
   bench/retest_runner.py) exec bash "@STATE@/../fake_runner.sh" ;;
   bench/quiet_host.py) exec /usr/bin/python3 "$@" --only-env "QWEN4_KIT=@STATE@" ;;
@@ -2252,7 +2253,8 @@ class TheDriverUnderStubs(unittest.TestCase):
     def test_failing_tests_refuse_the_run(self):
         t = self.kit(Path(scratch()))
         (t / "state" / "tests_fail").write_text("")
-        self.refused(t, "the runner's tests do not pass")
+        # the refusal names the failing test
+        self.refused(t, "the runner's tests do not pass: FAIL: test_x (tests.test_y.Z.test_x)")
 
     def test_a_lock_in_home_refuses_the_run(self):
         t = self.kit(Path(scratch()))
