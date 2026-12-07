@@ -1982,12 +1982,26 @@ class TheStartCheckIsExact(unittest.TestCase):
 
 
 # ------------------------------------------------------------ the driver, stubbed --
+def kit_tmpdir(argv, env: dict) -> dict:
+    """`env` with TMPDIR in the kit that holds the driver (`<kit>/repo/bench/<x>.sh`)
+    unless it is set, so that a driver whose cleanup a mutation broke leaves
+    its `mktemp -d` inside the kit, removed with it, not in /tmp."""
+    if "TMPDIR" in env:
+        return env
+    script = next((Path(a) for a in argv if str(a).endswith(".sh")), None)
+    if script is None or script.parents[1].name != "repo":
+        return env
+    tmp = script.parents[2] / "tmp"
+    tmp.mkdir(exist_ok=True)
+    return {**env, "TMPDIR": str(tmp)}
+
+
 def run_bounded(argv, env, limit):
     """Run the driver in a session of its own and kill that session when it
     ends or times out, so a stub left hanging by a defect does not outlive the test.
     Returns the CompletedProcess, or None when the limit was reached."""
     import signal as sg
-    p_ = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    p_ = subprocess.Popen(argv, env=kit_tmpdir(argv, env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                           start_new_session=True)
     try:
         out, err = p_.communicate(timeout=limit)
@@ -2205,6 +2219,7 @@ class TheDriverUnderStubs(unittest.TestCase):
         f.write_text("0" * 64 + "  x\n")
         e = {"HOME": str(t / "home"), "PATH": f"{t / 'bin'}:/usr/bin:/bin", "FAKE_STATE": str(t / "state"),
              "D_RUN": "d1"}
+        e = kit_tmpdir([str(t / "repo" / "bench" / "run_d.sh")], e)
         p = subprocess.run(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e, capture_output=True,
                            text=True, timeout=120)
         self.assertNotEqual(p.returncode, 0)
@@ -2249,6 +2264,7 @@ class TheDriverUnderStubs(unittest.TestCase):
     def refused(self, t, text):
         e = {"HOME": str(t / "home"), "PATH": f"{t / 'bin'}:/usr/bin:/bin", "FAKE_STATE": str(t / "state"),
              "D_RUN": "d1"}
+        e = kit_tmpdir([str(t / "repo" / "bench" / "run_d.sh")], e)
         p = subprocess.run(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e, capture_output=True,
                            text=True, timeout=120)
         self.assertNotEqual(p.returncode, 0)
@@ -2291,6 +2307,7 @@ class TheDriverUnderStubs(unittest.TestCase):
             f.symlink_to(store / f.name)
         e = {"HOME": str(t / "home"), "PATH": f"{t / 'bin'}:/usr/bin:/bin", "FAKE_STATE": str(t / "state"),
              "D_RUN": "d1"}
+        e = kit_tmpdir([str(t / "repo" / "bench" / "run_d.sh")], e)
         p = subprocess.run(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e, capture_output=True,
                            text=True, timeout=240)
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -3112,6 +3129,7 @@ class TheDriverStopsAndLeavesItsReason(unittest.TestCase):
         t = self.kit()
         (t / "state" / "mode_sq1").write_text("hang")
         e = {"HOME": str(t / "home"), "PATH": f"{t / 'bin'}:/usr/bin:/bin", "D_RUN": "d1"}
+        e = kit_tmpdir([str(t / "repo" / "bench" / "run_d.sh")], e)
         p_ = subprocess.Popen(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e, text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         try:
@@ -3182,6 +3200,17 @@ class TheLoadPilotRunsNoSampler(unittest.TestCase):
         self.assertEqual(len(times), 1, sorted(times))
 
 
+class TheDriversTmpdirIsInTheKit(unittest.TestCase):
+    def test_kit_tmpdir(self):
+        t = Path(scratch())
+        drv = str(t / "repo" / "bench" / "run_d.sh")
+        e = kit_tmpdir(["bash", drv], {"PATH": "/usr/bin"})
+        self.assertEqual(e, {"PATH": "/usr/bin", "TMPDIR": str(t / "tmp")})
+        self.assertTrue((t / "tmp").is_dir())
+        self.assertEqual(kit_tmpdir(["bash", drv], {"TMPDIR": "/x"}), {"TMPDIR": "/x"})
+        self.assertEqual(kit_tmpdir(["bash", str(ROOT / "bench" / "gpu_state.sh")], {}), {})
+
+
 class TheMutationRunner(unittest.TestCase):
     """tests/mutate.py itself: its worker count and a test that does not end."""
 
@@ -3205,21 +3234,26 @@ class TheMutationRunner(unittest.TestCase):
             self.assertEqual(m.jobs(), max(1, (os.cpu_count() or 1) - 2))
 
     def test_a_test_that_does_not_end_is_errored_and_its_children_killed(self):
+        import signal as sg
         import time
         m = self.mutate()
         d = Path(scratch())
+        # The child outlives any wait below by far, so a group kill that missed
+        # it is seen; the wait ends as soon as it is gone. It once outlived a
+        # 5 s wait on a loaded host (once in 508 runs), and the hung test needs
+        # time to start before the timeout, or it writes no pid.
         (d / "t_hang.py").write_text(
             "import subprocess, time, unittest\n"
             "class T(unittest.TestCase):\n"
             "    def test(self):\n"
-            "        c = subprocess.Popen(['sleep', '120'])\n"
+            "        c = subprocess.Popen(['sleep', '3600'])\n"
             "        open('child.pid', 'w').write(str(c.pid))\n"
             "        time.sleep(120)\n")
-        m.TIMEOUT = 2
+        m.TIMEOUT = 10
         t0 = time.monotonic()
         got = m.run("t_hang", d)
         self.assertEqual(got, "timeout")
-        self.assertLess(time.monotonic() - t0, 30)
+        self.assertLess(time.monotonic() - t0, 60)
         child = int((d / "child.pid").read_text())
 
         def running() -> bool:
@@ -3228,17 +3262,20 @@ class TheMutationRunner(unittest.TestCase):
                 return "Z" not in Path(f"/proc/{child}/stat").read_text().split()[2]
             except OSError:
                 return False
-        for _ in range(50):
-            if not running():
-                break
-            time.sleep(0.1)
-        alive = running()
+        try:
+            t1 = time.monotonic()
+            while running() and time.monotonic() - t1 < 60:
+                time.sleep(0.1)
+            alive = running()
+        finally:
+            if running():
+                os.kill(child, sg.SIGKILL)
         self.assertFalse(alive, "the hung test's child outlived it")
         (d / "x.txt").write_text("good\n")
         with mock.patch.object(m, "run", lambda test, cwd: "timeout"):
             line, k = m.one(("x", "x.txt", "good", "bad", "t"), d)
         self.assertEqual((d / "x.txt").read_text(), "good\n")
-        self.assertEqual((line, k), ("ERRORED  x: the test did not finish within 2 s", 1))
+        self.assertEqual((line, k), ("ERRORED  x: the test did not finish within 10 s", 1))
 
     def test_each_run_has_its_own_tmpdir_and_no_stdin(self):
         m = self.mutate()

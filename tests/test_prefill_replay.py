@@ -768,9 +768,12 @@ class NothingRunsWithoutTheDriversLock(unittest.TestCase):
 
 # ------------------------------------------------------------------ driver ----
 
+from tests.test_phase_d import kit_tmpdir  # noqa: E402  the driver's TMPDIR in its kit
+
+
 def run_bounded(argv, env, limit, on_start=None, stderr=subprocess.PIPE, stdout=subprocess.PIPE):
     """The driver in a session of its own, killed with that session when it ends or times out."""
-    p = subprocess.Popen(argv, env=env, stdout=stdout, stderr=stderr, text=True,
+    p = subprocess.Popen(argv, env=kit_tmpdir(argv, env), stdout=stdout, stderr=stderr, text=True,
                          start_new_session=True)
     timed_out = False
     try:
