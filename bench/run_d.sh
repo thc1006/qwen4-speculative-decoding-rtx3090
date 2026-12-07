@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Phase D: qwen3.6's speculation conditions, run on Qwen4, and Phase E: truncating
-# MTP drafts with p_min (PREREGISTRATION.md, Phase D and Phase E).
+# Phase D: qwen3.6's speculation conditions, run on Qwen4, Phase E: truncating
+# MTP drafts with p_min, and Phase F: CUDA graphs and truncated MTP drafts
+# (PREREGISTRATION.md, Phase D, Phase E and Phase F).
 #   D_RUN=d1 bash bench/run_d.sh            -> results/d1_<stamp>/sq1, retry_*, retry2_*
 #   D_RUN=d2 / D_RUN=d3                     -> results/d2_<stamp>/..., results/d3_<stamp>/...
 #   D_PILOT=load bash bench/run_d.sh        -> results/pilot/dload_<stamp>/{on,off}: the load
@@ -11,6 +12,12 @@
 #   D_RUN=e1 bash bench/run_d.sh            -> results/e1_<stamp>/...: ten arms, ten blocks; it
 #        refuses to start without a passing control from a load pilot of this commit
 #        (the newest results/pilot/eload_*, or the one E_PILOT names)
+#   D_PILOT=load-f1 bash bench/run_d.sh     -> results/pilot/fload_<stamp>/f1: Phase F's load
+#        pilot, its ten arms at -lv 5 with the CUDA graph debug lines and the trace on;
+#        then python3 bench/f_control.py on it, the positive control
+#   D_RUN=f1 bash bench/run_d.sh            -> results/f1_<stamp>/...: ten arms, ten blocks; it
+#        refuses to start without a passing control from a load pilot of this commit
+#        (the newest results/pilot/fload_*, or the one F_PILOT names)
 # Stop it with TERM; the cleanup stops the runner, its server and the samplers.
 #
 # One Williams square of eight arms, eight blocks, a run of bench/retest_runner.py;
@@ -36,7 +43,7 @@ DRAFT_BYTES=$(sed -n 's/^SIZE=//p' bench/fetch_drafter.sh)
 STAMP=$(date +%Y%m%d_%H%M%S)
 PILOT=${D_PILOT:-0}
 RUN=${D_RUN:-}
-case $PILOT in 0|load|load-e1) ;; *) echo "REFUSED: D_PILOT=$PILOT is not 0, load or load-e1" >&2; exit 2 ;; esac
+case $PILOT in 0|load|load-e1|load-f1) ;; *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1" >&2; exit 2 ;; esac
 # The registered runs: arms, seed, blocks, and what the whole invocation sets.
 RUN_ENV=()
 REPEATS=8
@@ -52,8 +59,11 @@ case $RUN in
   e1) SEED=20261213
       ARMS=baseline,baseline-b,spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,spec-mtpe-n4-p30,spec-mtpe-n8-p30,spec-mtpe-n2-p75,spec-mtpe-n4-p75,spec-mtpe-n8-p75
       REPEATS=10 ;;
-  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3 or e1" >&2; exit 2; } ;;
-  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3 or e1" >&2; exit 2 ;;
+  f1) SEED=20261214
+      ARMS=baseline,spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,baseline-g0,spec-mtpe-n1-g0,spec-mtpe-n2-g0,spec-mtpe-n2-p30-g0,spec-mtpe-n2-r0,spec-mtpe-n2-p30-r0
+      REPEATS=10 ;;
+  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1 or f1" >&2; exit 2; } ;;
+  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1" >&2; exit 2 ;;
 esac
 # the load pilot: the drafter, MTP depths 7 and 8, the n-gram types, four and
 # eight in flight with thinking on; depth 4 free and capped with thinking off
@@ -61,10 +71,13 @@ LOAD_ON=spec-ext-n4,spec-mtpe-n7,spec-mtpe-n8,ngram-cache,ngram-mod-n24,ngram-ma
 LOAD_OFF=spec-mtpe-n4,spec-mtpe-n4-cap
 # Phase E's load pilot: its eight MTP arms, the positive control's records
 LOAD_E1=spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,spec-mtpe-n4-p30,spec-mtpe-n8-p30,spec-mtpe-n2-p75,spec-mtpe-n4-p75,spec-mtpe-n8-p75
+# Phase F's load pilot: its ten arms, the positive control's records
+LOAD_F1=baseline,spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,baseline-g0,spec-mtpe-n1-g0,spec-mtpe-n2-g0,spec-mtpe-n2-p30-g0,spec-mtpe-n2-r0,spec-mtpe-n2-p30-r0
 case $PILOT in
   0) OUT=$ROOT/results/${RUN}_$STAMP ;;
-  load|load-e1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
-        OUT=$ROOT/results/pilot/$([ "$PILOT" = load ] && echo dload || echo eload)_$STAMP ;;
+  load|load-e1|load-f1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
+        case $PILOT in load) OUT=$ROOT/results/pilot/dload_$STAMP ;; load-e1) OUT=$ROOT/results/pilot/eload_$STAMP ;;
+                       load-f1) OUT=$ROOT/results/pilot/fload_$STAMP ;; esac ;;
 esac
 # a directory that exists holds another run's files; nothing is written into it
 [ -e "$OUT" ] && { echo "REFUSED: $OUT exists" >&2; exit 2; }
@@ -247,7 +260,7 @@ quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /d
 # output is kept with the run. On 2026-12-07 one failure that seven reruns did
 # not reproduce left nothing to read.
 python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner tests.test_phase_d tests.test_phase_e \
-  > "$PRE/preflight_tests.txt" 2>&1 \
+  tests.test_phase_f > "$PRE/preflight_tests.txt" 2>&1 \
   || { cat "$PRE/preflight_tests.txt" >&2; false; } \
   || die "the runner's tests do not pass: $(grep -E '^(FAIL|ERROR):' "$PRE/preflight_tests.txt" | tr '\n' ' ')"
 # every arm's argv as the runner would start it, from this environment, against
@@ -258,6 +271,11 @@ if [ "$PILOT" = load ]; then
     || die "an arm's server argv is not the one analysis/d_report.py requires: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
 elif [ "$PILOT" = load-e1 ]; then
   python3 bench/d_argv_check.py "$LOAD_E1" > "$PRE/argv_check.txt" 2>&1 \
+    || die "an arm's server argv is not the one analysis/d_report.py requires: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
+elif [ "$PILOT" = load-f1 ]; then
+  # the argv and environment each arm will have in f1, at -lv 4; the pilot's own
+  # -lv 5 and debug variables are checked from its records by bench/f_control.py
+  python3 bench/d_argv_check.py "$LOAD_F1" > "$PRE/argv_check.txt" 2>&1 \
     || die "an arm's server argv is not the one analysis/d_report.py requires: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
 else
   python3 bench/d_argv_check.py "$ARMS" > "$PRE/argv_check.txt" 2>&1 \
@@ -275,6 +293,18 @@ if [ "$RUN" = e1 ]; then
     || die "tracked files are modified: the control's commit would not describe this tree"
   python3 bench/e_control.py --require "$EPILOT" --commit "$head_sha" > "$PRE/e_control_check.txt" 2>&1 \
     || die "the positive control does not let Phase E run: $(tr '\n' ' ' < "$PRE/e_control_check.txt")"
+fi
+# and Phase F only after its own: the newest results/pilot/fload_*, or the one
+# F_PILOT names (bench/f_control.py --require)
+FPILOT=
+if [ "$RUN" = f1 ]; then
+  FPILOT=${F_PILOT:-$(ls -d "$ROOT"/results/pilot/fload_* 2>/dev/null | sort | tail -1)}
+  [ -n "$FPILOT" ] || die "no Phase F load pilot: run D_PILOT=load-f1 and bench/f_control.py on it first"
+  head_sha=$(git rev-parse HEAD 2>/dev/null) || die "not a git checkout: the control's commit cannot be compared"
+  [ -z "$(git status --porcelain --untracked-files=no)" ] \
+    || die "tracked files are modified: the control's commit would not describe this tree"
+  python3 bench/f_control.py --require "$FPILOT" --commit "$head_sha" > "$PRE/f_control_check.txt" 2>&1 \
+    || die "the positive control does not let Phase F run: $(tr '\n' ' ' < "$PRE/f_control_check.txt")"
 fi
 ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("idleCompaction"))' 2>/dev/null)
 [ "$ic" = False ] || die "the operator's Claude Code settings do not turn idle compaction off ($ic)"
@@ -322,6 +352,7 @@ fi
   cat "$M.sha256ok" "$M2.sha256ok"
   if [ "$RUN" = d1 ] || [ "$PILOT" = load ]; then cat "$DRAFT.sha256ok"; echo "drafter bytes: $DRAFT_BYTES"; fi
   [ "$RUN" = e1 ] && echo "positive control: $(head -1 "$OUT/e_control_check.txt")"
+  [ "$RUN" = f1 ] && echo "positive control: $(head -1 "$OUT/f_control_check.txt")"
   cat "$OUT/gpu_state.txt"
   nvidia-smi --query-gpu=name,driver_version,power.limit --format=csv
   free -b; df -h /tmp | tail -1
@@ -401,6 +432,22 @@ case $PILOT in
       BENCH_THINK=off BENCH_HARDCAP_SUFFIX=-cap ;;
   load-e1)
     run_square e1 BENCH_ARMS="$LOAD_E1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
+  load-f1)
+    # -lv 5 and the two debug variables for this pilot alone (retest_runner.py,
+    # BENCH_GRAPH_DEBUG); they replace the run's -lv 4 in the runner's environment
+    run_square f1 BENCH_ARMS="$LOAD_F1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on \
+      BENCH_LOG_VERBOSITY=5 BENCH_GRAPH_DEBUG=on
+    # an arm-run that crashed with an Xid 109 against its server runs once more,
+    # in a run of its own (bench/f_control.py --retries, from the kernel log so far;
+    # the cleanup writes the whole run's kernel.log over it)
+    timeout "$OBS_TIMEOUT" sudo -n journalctl -k --since "$T_START" --no-pager -o short-iso > "$OUT/kernel.log" 2>&1 \
+      || echo "KERNEL LOG UNAVAILABLE" > "$OUT/kernel.log"
+    python3 bench/f_control.py --retries "$OUT" > "$OUT/retries_1.txt" 2> "$OUT/retries_1.err" \
+      || die "no pilot retries chosen: $(cat "$OUT/retries_1.err" "$OUT/retries_1.txt" | tr '\n' ' ')"
+    while read -r -u 3 arm; do
+      run_square "f1_retry_$arm" BENCH_ARMS="$arm" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on \
+        BENCH_LOG_VERBOSITY=5 BENCH_GRAPH_DEBUG=on
+    done 3< "$OUT/retries_1.txt" ;;
   0)
     run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS="$REPEATS" BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"
     retry_round 1 retry

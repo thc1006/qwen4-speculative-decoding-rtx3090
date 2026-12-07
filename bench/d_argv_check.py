@@ -1,5 +1,6 @@
 """Before a Phase D run: every arm's server argv as the runner would start it,
-against the argv analysis/d_report.py requires of a counted arm-run.
+against the argv analysis/d_report.py requires of a counted arm-run, and the
+environment the runner gives its server against the one Phase F registers.
 
     python3 bench/d_argv_check.py ARM[,ARM...]
 
@@ -34,6 +35,11 @@ def main(arms: list[str]) -> int:
         if got != want:
             bad += 1
             print(f"{arm}: the runner would start\n  {got}\nand the report requires\n  {want}")
+        # Phase F: the server's environment beyond the runner's own, its arm's
+        got_env, want_env = runner.arm_env_of(arm), D.env_of(arm)
+        if got_env != want_env:
+            bad += 1
+            print(f"{arm}: the runner would give its server {got_env} and the report requires {want_env}")
     if runner.PORT != D.PORT:
         bad += 1
         print(f"the runner's port is {runner.PORT}, the report's {D.PORT}")

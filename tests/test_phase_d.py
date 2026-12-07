@@ -815,7 +815,11 @@ def build(run, d: Path, *, complete=True, pilot=False, skip=(), crash=(), retrie
         m.update({"hardcap_arms": sorted(a for a in sub if D.parse(a)[1]),
                   "arms": {a: D.flags_of(a) for a in sub},
                   "arm_concurrency": {a: D.parse(a)[2] for a in sub},
-                  "arm_ctx": {a: str(16384 * D.parse(a)[2]) for a in sub}})
+                  "arm_ctx": {a: str(16384 * D.parse(a)[2]) for a in sub},
+                  # Phase F: the -g0 and -r0 arms' servers' environment
+                  "arm_env": {a: D.env_of(a) for a in sub if D.env_of(a)}})
+        if run == "f1":
+            m["graph_debug"] = False
         return m
 
     base_rate = {t: rng.uniform(90, 150) for t in TAGS}
@@ -2019,7 +2023,8 @@ exec /usr/bin/python3 "$@"
 [ "$1" = -n ] && shift
 case "$1" in
   true) exit 0 ;;
-  journalctl) [ -e "@STATE@/journal_hang" ] && exec sleep 1000; echo "-- No entries --"; exit 0 ;;
+  journalctl) [ -e "@STATE@/journal_hang" ] && exec sleep 1000
+              [ -e "@STATE@/journal" ] && { cat "@STATE@/journal"; exit 0; }; echo "-- No entries --"; exit 0 ;;
   nvidia-smi) [ -e "@STATE@/smi_hang" ] && exec sleep 1000; exit 0 ;;
   env) [ -e "@STATE@/settings_hang" ] && exec sleep 1000
        [ -e "@STATE@/clock_bad" ] && { echo 0; exit 0; }
@@ -2068,6 +2073,7 @@ case $mode in
            echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
   readstdin) read -r line; echo "stdin: $line" >> "@STATE@/runs.log"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
   e1pilot) /usr/bin/python3 "@STATE@/../write_pilot.py" "$BENCH_OUT" || exit 1 ;;
+  f1pilot) /usr/bin/python3 "@STATE@/../write_fpilot.py" "$BENCH_OUT" || exit 1 ;;
   stray) QWEN4_KIT="@STATE@" setsid -f bash -c 'echo $$ > "$0"; while true; do sleep 5; done' "@STATE@/stray.pid" \
            < /dev/null > /dev/null 2>&1
          for i in $(seq 1 50); do [ -s "@STATE@/stray.pid" ] && break; sleep 0.1; done
@@ -2086,7 +2092,7 @@ class TheDriverUnderStubs(unittest.TestCase):
         repo = t / "repo"
         (repo / "bench").mkdir(parents=True)
         for f in ("run_d.sh", "gpu_state.sh", "gpu_telemetry.sh", "fetch_drafter.sh", "d_argv_check.py",
-                  "retest_runner.py", "vram_temp.py", "e_control.py", "quiet_host.py",
+                  "retest_runner.py", "vram_temp.py", "e_control.py", "f_control.py", "quiet_host.py",
                   "prompts/mt_bench_question.jsonl"):
             (repo / "bench" / f).parent.mkdir(parents=True, exist_ok=True)
             (repo / "bench" / f).write_text((ROOT / "bench" / f).read_text())
@@ -2292,7 +2298,7 @@ class TheDriverUnderStubs(unittest.TestCase):
     def test_the_removed_pilot_mode_is_refused(self):
         p, out, log, t = self.drive(D_PILOT="1")
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("is not 0, load or load-e1", p.stderr)
+        self.assertIn("is not 0, load, load-e1 or load-f1", p.stderr)
 
 
 

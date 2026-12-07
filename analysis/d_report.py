@@ -1,6 +1,6 @@
-"""Phase D's and Phase E's reading, as PREREGISTRATION.md fixes it.
+"""Phase D's, Phase E's and Phase F's reading, as PREREGISTRATION.md fixes it.
 
-    python3 analysis/d_report.py results/d1_<stamp>        (d1, d2, d3 or e1, read from the manifest)
+    python3 analysis/d_report.py results/d1_<stamp>        (d1, d2, d3, e1 or f1, read from the manifest)
     python3 analysis/d_report.py --retries N results/d<k>_<stamp>
         the arm-runs bench/run_d.sh runs again: N = 1 after the square, every
         cell with no counted attempt; N = 2 after that, baselines only
@@ -12,7 +12,10 @@ mean over prompts of the per-prompt log ratio, with a prompt term and a block
 term and Welch-Satterthwaite degrees of freedom. D3 is read per block from each
 arm-run's rate while the server is full. E1 is one square of ten arms over ten
 blocks, read as D1 against each other in three families (`read_e1`), and runs
-only after its load pilot's positive control passed (bench/e_control.py).
+only after its load pilot's positive control passed (bench/e_control.py). F1
+is one square of ten arms over ten blocks, read as two contrasts in
+milliseconds a step (`read_f1`), and runs only after its own control passed
+(bench/f_control.py).
 
 Speculation started, the line this reads (PREREGISTRATION.md, Phase D, "How
 every run works", its "What counts" paragraph):
@@ -122,6 +125,19 @@ PARAMS = {
     "spec-ext-n4": {"n_max": 4, "n_min": 1, "p_min": 0, "gpu_layers": 99},
     "ngram-cache": {},
 }
+# Phase F: an arm's server environment by the name's suffix, `-g0` the CUDA
+# graphs off and `-r0` llama's graph reuse off; its flags and parameters are its
+# base arm's. Every other arm's server has neither, nor the pilot's two debug
+# variables (PREREGISTRATION.md, Phase F, "Rules").
+F_ENV = {"g0": {"GGML_CUDA_DISABLE_GRAPHS": "1"}, "r0": {"LLAMA_GRAPH_REUSE_DISABLE": "1"}}
+# The truncated arm is depth 2 at p_min 0.3, whose width stays between 2 and 3
+F_TRUNC = "spec-mtpe-n2-p30"
+F_G0 = ("baseline", "spec-mtpe-n1", "spec-mtpe-n2", F_TRUNC)
+F_R0 = ("spec-mtpe-n2", F_TRUNC)
+for _a, _s in [(a, "g0") for a in F_G0] + [(a, "r0") for a in F_R0]:
+    FLAGS[f"{_a}-{_s}"] = FLAGS[_a]
+    if _a in PARAMS:
+        PARAMS[f"{_a}-{_s}"] = PARAMS[_a]
 
 RUNS = {
     "d1": {"seed": 20261209, "think": "on", "hardcap": None, "level": 0.9917, "repeats": 8,
@@ -138,6 +154,11 @@ RUNS = {
            "arms": ["baseline", "baseline-b", "spec-mtpe-n1", "spec-mtpe-n2", "spec-mtpe-n2-p30",
                     "spec-mtpe-n4-p30", "spec-mtpe-n8-p30", "spec-mtpe-n2-p75", "spec-mtpe-n4-p75",
                     "spec-mtpe-n8-p75"]},
+    # Phase F: one Williams square of ten arms over ten blocks
+    "f1": {"seed": 20261214, "think": "on", "hardcap": None, "level": None, "repeats": 10,
+           "arms": ["baseline", "spec-mtpe-n1", "spec-mtpe-n2", "spec-mtpe-n2-p30", "baseline-g0",
+                    "spec-mtpe-n1-g0", "spec-mtpe-n2-g0", "spec-mtpe-n2-p30-g0", "spec-mtpe-n2-r0",
+                    "spec-mtpe-n2-p30-r0"]},
 }
 # the registered levels are rounded in the text; the exact ones are Bonferroni
 # over the run's comparisons: six in D1, six in D2, eight in D3
@@ -160,6 +181,31 @@ E_SHOWN_FASTER = math.log(1.02)           # Phase A's margin for keeping depth 1
 E_WITHIN = 0.02
 E_MIN_PER_STEP = 0.05                     # a truncated arm-run drafting less is a collapse
 E_P4_RANGE = {0.3: (0.98, 1.01), 0.75: (0.99, 1.01)}   # prediction 4's rounded point estimates
+# Phase F's two contrasts in ms a step, one family, Bonferroni over the two
+# (PREREGISTRATION.md, Phase F, "Analysis"). z_G: half of spec-mtpe-n2-p30's
+# excess over the line through spec-mtpe-n1 and spec-mtpe-n2, less
+# spec-mtpe-n2-p30-g0's over the line through their -g0 arms. z_R:
+# spec-mtpe-n2-r0's rest less spec-mtpe-n2's, less half of c for the block, c
+# being spec-mtpe-n2-p30's excess summed over the block's cells, each request's
+# times its steps, over its rebuilt steps over the same requests: four arms,
+# since c needs spec-mtpe-n2-p30 and spec-mtpe-n1's line.
+F_CONTRASTS = {"z_G": ("spec-mtpe-n1", "spec-mtpe-n2", F_TRUNC,
+                       "spec-mtpe-n1-g0", "spec-mtpe-n2-g0", f"{F_TRUNC}-g0"),
+               "z_R": ("spec-mtpe-n2", "spec-mtpe-n2-r0", F_TRUNC, "spec-mtpe-n1")}
+F_LEVEL = 1 - ALPHA / len(F_CONTRASTS)    # 97.5 %
+F_MIN_SPREAD = 0.5                        # the two untruncated requests' widths differ by at least this
+F_P1_EXCESS = 0.5                         # prediction 1: spec-mtpe-n2-p30-g0's excess at most this, ms
+F_P2_INCREASE = 1.5                       # prediction 2: spec-mtpe-n2-r0's rest over spec-mtpe-n2's at most this
+F_P3_RATIO = 0.70                         # prediction 3: spec-mtpe-n2-g0 at no less than this of spec-mtpe-n2
+# the reading, by (z_G, z_R); any other pair is not decided
+F_READING = {
+    ("above 0", "below 0"): "the backend's handling of a changed graph (the eager step, the capture, the "
+                            "update) carries most of the excess",
+    ("below 0", "above 0"): "llama's rebuild of the graph carries most of it",
+    ("above 0", "above 0"): "neither the backend's handling of a changed graph nor llama's rebuild carries most "
+                            "of it; how much the comparison carries is in the split described below",
+    ("below 0", "below 0"): "the model these readings rest on does not hold; not decided",
+}
 SEED_RUN = {v["seed"]: k for k, v in RUNS.items()}
 
 # The registration's table: condition, qwen3.6's column "shown slower there?"
@@ -199,8 +245,25 @@ def parse(arm: str):
     return base, cap, n
 
 
+def split_env(base: str):
+    """(the arm whose flags it runs, Phase F's environment suffix 'g0' or 'r0' or None)."""
+    m = re.fullmatch(r"(.+)-(g0|r0)", base)
+    return (m.group(1), m.group(2)) if m else (base, None)
+
+
+def stem(arm: str) -> str:
+    """The base arm without Phase F's environment suffix."""
+    return split_env(parse(arm)[0])[0]
+
+
+def env_of(arm: str) -> dict:
+    """The environment Phase F registers for this arm's server: its suffix's, else none."""
+    s = split_env(parse(arm)[0])[1]
+    return dict(F_ENV[s]) if s else {}
+
+
 def is_baseline(arm: str) -> bool:
-    return parse(arm)[0] in BASELINES
+    return stem(arm) in BASELINES
 
 
 def is_mtp(arm: str) -> bool:
@@ -208,12 +271,12 @@ def is_mtp(arm: str) -> bool:
 
 
 def depth(arm: str) -> int:
-    return int(re.fullmatch(r"spec-mtpe-n(\d+)(?:-p\d+)?", parse(arm)[0]).group(1))
+    return int(re.fullmatch(r"spec-mtpe-n(\d+)(?:-p\d+)?", stem(arm)).group(1))
 
 
 def is_truncated(arm: str) -> bool:
-    """Phase E's truncated arms, p_min 0.3 or 0.75."""
-    return re.fullmatch(r"spec-mtpe-n\d+-p(30|75)", parse(arm)[0]) is not None
+    """Phase E's truncated arms, p_min 0.3 or 0.75, and Phase F's with either environment."""
+    return re.fullmatch(r"spec-mtpe-n\d+-p(30|75)", stem(arm)) is not None
 
 
 def steps_of(rows) -> int:
@@ -226,6 +289,10 @@ def reference(run: str, arm: str) -> list[str]:
     """The no-speculation arms an arm is compared with in its block."""
     if run in ("d1", "e1"):
         return list(BASELINES)
+    if run == "f1":
+        # every arm against `baseline`; the -g0 arms against `baseline-g0` too,
+        # described apart (`read_f1`)
+        return ["baseline"]
     _, cap, n = parse(arm)
     if run == "d2":
         return ["baseline-cap" if cap else "baseline"]
@@ -283,7 +350,11 @@ def manifest_problems(man: dict, where: str, run: str, arms: list[str]) -> list[
         "arm_concurrency": {a: parse(a)[2] for a in arms},
         "arm_ctx": {a: str(CTX * parse(a)[2]) for a in arms},
         "load_pilot": False, "crash_gate": CRASH_GATE, "port": PORT,
+        # Phase F: the -g0 and -r0 arms' servers' environment; none in other runs
+        "arm_env": {a: env_of(a) for a in arms if env_of(a)},
     })
+    if run == "f1":
+        want["graph_debug"] = False
     out = [f"{where} manifest {k} is {man.get(k)!r}, the registration {v!r}"
            for k, v in want.items() if man.get(k) != v]
     if Path(man.get("target") or "").name != A.TARGET_NAME:
@@ -345,8 +416,20 @@ def armrun(res, man, run: str, lib0, mapped0=None):
         return False, "its shared libraries differ from those hashed when the run started", None
     if mapped0 is not None and mapped_sig(res) != mapped0:
         return False, "its server mapped other shared objects than the run's first arm-run", None
-    if (res.get("argv") or []) != argv_of(man, arm):
+    argv = res.get("argv") or []
+    if run == "f1" and not (argv.count("-lv") == 1 and argv[argv.index("-lv") + 1:argv.index("-lv") + 2] == ["4"]):
+        # Phase F: its own rule, before the whole argv's, since its pilot ran at -lv 5
+        return False, "its argv does not have -lv 4", None
+    if argv != argv_of(man, arm):
         return False, "its argv differs from the registration", None
+    if run == "f1":
+        # Phase F: the environment its arm sets and no other llama.cpp or ggml variable
+        env = res.get("server_env")
+        got = ({k: v for k, v in env.items() if k.startswith(F_ENV_PREFIXES)}
+               if isinstance(env, dict) and "error" not in env else env)
+        if got != env_of(arm):
+            return False, (f"its server's environment shows {got!r}, not the registered "
+                           f"{env_of(arm)!r}"), None
     if res.get("cpus_allowed") not in ("0-7", "0,1,2,3,4,5,6,7"):
         return False, f"server ran on vCPUs {res.get('cpus_allowed')}", None
     if len(rows) != man.get("n_prompts", 40):
@@ -367,7 +450,7 @@ def armrun(res, man, run: str, lib0, mapped0=None):
         return False, f"at most {res.get('max_client_requests_in_flight')} requests in flight, not {n}", None
     drafted = sum(r.get("draft_n") or 0 for r in rows)
     accepted = sum(r.get("draft_n_accepted") or 0 for r in rows)
-    if base in BASELINES:
+    if stem(arm) in BASELINES:
         if drafted or facts.get("spec_lines"):
             return False, f"a baseline that drafted {drafted} tokens or logged speculation", None
     else:
@@ -376,11 +459,15 @@ def armrun(res, man, run: str, lib0, mapped0=None):
             return False, (f"its log does not show {spec_type!r} starting (statistics lines for "
                            f"{facts.get('spec_stats_types')}, error {facts.get('spec_init_error')!r})"), None
         got = facts.get("spec_params") or {}
-        # Phase E: every speculative arm-run's log shows draft backend sampling on
-        want = {**PARAMS[base], **({"backend_sampling": 1} if run == "e1" else {})}
+        # Phase E and F: every speculative arm-run's log shows draft backend sampling on
+        want = {**PARAMS[base], **({"backend_sampling": 1} if run in ("e1", "f1") else {})}
         bad = {k: got.get(k) for k, v in want.items() if _num(got.get(k)) != v}
         if bad:
             return False, f"its log shows parameters {bad}, not the registered {want}", None
+    if run == "f1":
+        why = f_log_problem(res, arm)
+        if why:
+            return False, why, None
     if cap and any(r.get("predicted_n") != MAX_TOKENS for r in rows):
         return False, f"an ignore_eos request that did not generate {MAX_TOKENS} tokens", None
     # Phase E: a truncated arm-run that drafted fewer than 0.05 tokens per step is
@@ -391,6 +478,38 @@ def armrun(res, man, run: str, lib0, mapped0=None):
     if is_mtp(arm) and run != "d3" and (drafted == 0 or accepted / drafted < COLLAPSE):
         return False, f"acceptance collapsed, {accepted}/{drafted}", "collapse"
     return True, "", None
+
+
+# Phase F: the target context's count of decodes whose llama graph was reused,
+# printed after every request, warm-up first (tools/server/server-context.cpp:806-808)
+REUSED = re.compile(r"print_timing: id\s+\d+ \| task\s+-?\d+ \|\s+graphs reused =\s+(\d+)")
+# llama's warning when its graph reuse is off (src/llama-context.cpp:381)
+F_REUSE_DISABLED = "graph reuse disabled"
+# the variables llama.cpp and ggml read, as the runner records them (`_runtime_env`)
+F_ENV_PREFIXES = ("GGML_", "LLAMA_")
+
+
+def f_log_problem(res: dict, arm: str):
+    """Why a Phase F arm-run's log does not let it count, or None (PREREGISTRATION.md,
+    Phase F, "Rules"): a -r0 arm-run's log shows `graph reuse disabled` and
+    `graphs reused = 0` after every request, the warm-up's included; every other
+    arm-run's, a count above 0 after its last request. Either way the lines pair
+    with the requests, one after each."""
+    text = read_text(Path(res.get("_dir", ".")) / str(res.get("server_log") or ""))
+    if text is None:
+        return "its server log cannot be read"
+    v = [int(x) for x in REUSED.findall(text)]
+    n = len(res.get("rows") or []) + parse(arm)[2]
+    if len(v) != n:
+        return f"its log has {len(v)} `graphs reused` lines, not one after each of its {n} requests"
+    if split_env(parse(arm)[0])[1] == "r0":
+        if F_REUSE_DISABLED not in text:
+            return "its log does not show `graph reuse disabled`"
+        if any(v):
+            return f"its log shows `graphs reused` above 0 after a request ({max(v)})"
+    elif not v[-1] > 0:
+        return f"its log shows `graphs reused = {v[-1]}` after its last request, not above 0"
+    return None
 
 
 ATTEMPTS = (("first", "sq1"), ("retry", "retry"), ("retry2", "retry2"))
@@ -841,6 +960,8 @@ def no_verdicts(why: list[str], run: str | None = None) -> int:
     if run == "e1":
         # Phase E's decision when the run gives no verdicts
         print("\n## Decision\n- the run gives no verdicts; depth 1 without truncation stays")
+    if run == "f1":
+        print(f"\n## Decision\n- {F_DECISION}")
     return 1
 
 
@@ -860,6 +981,9 @@ def gates(run_dir: Path, data: dict) -> list[str]:
     # Phase E runs only after its load pilot's positive control passed
     if data["run"] == "e1" and not re.search(r"^positive control: pass \S+ commit [0-9a-f]{40}$", env, re.M):
         why.append("env.txt records no passing positive control from a Phase E load pilot")
+    # and Phase F only after its own (bench/f_control.py)
+    if data["run"] == "f1" and not re.search(r"^positive control: pass \S+ commit [0-9a-f]{40}$", env, re.M):
+        why.append("env.txt records no passing positive control from a Phase F load pilot")
     return why
 
 
@@ -882,6 +1006,9 @@ def main(run_dir: Path) -> int:
               f"comparisons, {pct(E_LEVEL_A)} % intervals; truncation at depth 2, {len(E_FAM_B)}, "
               f"{pct(E_LEVEL_B)} %; depth 8 against depth 4 under truncation, two one-sided tests at 2.5 % "
               f"each, {pct(E_LEVEL_C)} % intervals.")
+    elif run == "f1":
+        print(f"One family, Bonferroni over its {len(F_CONTRASTS)} contrasts in milliseconds a step, "
+              f"{', '.join(F_CONTRASTS)}: {pct(F_LEVEL)} % intervals.")
     else:
         print(f"Bonferroni over {N_COMPARISONS[run]} comparisons: {pct(level)} % intervals.")
     for n in data["notes"]:
@@ -926,6 +1053,8 @@ def main(run_dir: Path) -> int:
         verdict = read_d3(data, level, fail, use)
     elif run == "e1":
         verdict = read_e1(data, use, fail, xid, blocked, judged=not why)
+    elif run == "f1":
+        verdict = read_f1(data, use, fail, xid, blocked, judged=not why)
     else:
         verdict = read_d12(run, data, use, level, fail)
     if verdict is None:
@@ -937,6 +1066,8 @@ def main(run_dir: Path) -> int:
         return no_verdicts(why, run)
     if run == "e1":
         print_e1(verdict, fail, xid)
+    elif run == "f1":
+        print_f1(verdict, fail, xid)
     else:
         print_verdicts(run, verdict, fail)
     return 0
@@ -1472,6 +1603,456 @@ def print_e1(v, fail, crashing_):
               f"{'holds' if part_a else 'fails'}")
         print(f"- 4b. the test shows within +/-2 % at 0.75 only (0.3: {c30['word']}; 0.75: {c75['word']}): "
               f"{'holds' if part_b else 'fails'}")
+
+
+# ---- Phase F --------------------------------------------------------------------------
+F_DECISION = "none for later phases' settings: depth 1 without truncation stays, as Phase E decided"
+# the cumulative statistics line's drafting timer, `dur(b,g,a)`, its g the draft
+# calls' (common/speculative.cpp:3749), as analysis/e_more.py reads it
+F_DUR = re.compile(r"statistics\s+draft-mtp: #calls\(b,g,a\) =[^\n]*?dur\(b,g,a\) = ([0-9.]+), ([0-9.]+), "
+                   r"([0-9.]+) ms")
+# what the reading says would have to change before truncation is tested again,
+# from the registration's list (PREREGISTRATION.md, Phase F, "Decision"); the
+# fourth row decides nothing
+F_CHANGE = {
+    F_READING[("above 0", "below 0")]: "the backend's handling of a graph whose shape changed",
+    F_READING[("below 0", "above 0")]: "llama's rebuild",
+    F_READING[("above 0", "above 0")]: "neither",
+}
+
+
+def f_requests(res: dict):
+    """Per measured request of a Phase F arm-run, by prompt, or None when its log's
+    lines do not pair with its requests.
+
+    From the response: predicted_ms, drafted tokens and the steps, n - 1 -
+    accepted. From the log: the drafting time, the statistics line's `dur g`
+    differenced per request as analysis/e_more.py's `per_request` reads it (0 for
+    a baseline, which drafts nothing), and the target's reused graphs, `graphs
+    reused` differenced. From them the rest of the step, (predicted_ms less the
+    drafting time) over the steps, and the width, 1 + drafted over the steps.
+    """
+    if "_f1" in res:
+        return res["_f1"]
+    out = None
+    rows = res.get("rows") or []
+    text = read_text(Path(res.get("_dir", ".")) / str(res.get("server_log") or ""))
+    if text is not None:
+        reused = [int(x) for x in REUSED.findall(text)]
+        durs = [float(m.group(2)) for m in F_DUR.finditer(text)]
+        mtp = is_mtp(str(res.get("arm")))
+        if len(reused) == len(rows) + 1 and (len(durs) == len(rows) + 1 or not mtp):
+            d = [b - a for a, b in zip(durs, durs[1:])] if mtp else [0.0] * len(rows)
+            out = {}
+            for r, dg, u0, u1 in zip(rows, d, reused, reused[1:]):
+                s = r["predicted_n"] - 1 - (r.get("draft_n_accepted") or 0)
+                dn = r.get("draft_n") or 0
+                out[r["tag"]] = {"steps": s, "ms": r["predicted_ms"], "dur": dg, "drafted": dn,
+                                 "reused": u1 - u0, "n": r["predicted_n"],
+                                 "rest": (r["predicted_ms"] - dg) / s if s > 0 else None,
+                                 "width": 1 + dn / s if s > 0 else None}
+    res["_f1"] = out
+    return out
+
+
+def f_excess(p: dict, a: dict, b: dict):
+    """p's rest less the line through a's and b's (width, rest), at p's width;
+    None when a's and b's widths differ by less than F_MIN_SPREAD, where the
+    cell does not count (PREREGISTRATION.md, Phase F, "Analysis")."""
+    if abs(b["width"] - a["width"]) < F_MIN_SPREAD:
+        return None
+    return p["rest"] - (a["rest"] + (b["rest"] - a["rest"]) * (p["width"] - a["width"]) / (b["width"] - a["width"]))
+
+
+def f_values(cells, use):
+    """Each contrast's value per block and prompt, over the blocks in which all its
+    arms counted and every one's log lines pair with its requests, with what the
+    predictions read beside it: spec-mtpe-n2-p30-g0's excess (z_G) and
+    spec-mtpe-n2-r0's rest less spec-mtpe-n2's (z_R). A cell counts only if its
+    untruncated requests' widths are F_MIN_SPREAD apart (`f_excess`), z_R's as
+    z_G's. For z_R, c per block: spec-mtpe-n2-p30's excess summed over the
+    block's cells, each request's times its steps, over its rebuilt steps
+    (steps less `graphs reused` differenced) over the same requests."""
+    out = {}
+    for name, arms in F_CONTRASTS.items():
+        vals, side, unread, undefined, narrow, c_of = {}, {}, [], 0, 0, {}
+        for rep in blocks_of(cells):
+            if not all((rep, a) in cells for a in arms):
+                continue
+            q = {a: f_requests(cells[(rep, a)]) for a in arms}
+            if any(v is None for v in q.values()):
+                unread.append(rep)
+                continue
+            x_of = {t: {a: q[a].get(t) for a in arms} for t in use}
+            ok = [t for t in use if all(v is not None and v["rest"] is not None for v in x_of[t].values())]
+            undefined += len(use) - len(ok)
+            if name == "z_G":
+                for t in ok:
+                    x = x_of[t]
+                    e_on = f_excess(x[F_TRUNC], x["spec-mtpe-n1"], x["spec-mtpe-n2"])
+                    e_off = f_excess(x[f"{F_TRUNC}-g0"], x["spec-mtpe-n1-g0"], x["spec-mtpe-n2-g0"])
+                    if e_on is None or e_off is None:
+                        narrow += 1
+                        continue
+                    vals[(rep, t)] = e_on / 2 - e_off
+                    side[(rep, t)] = e_off
+            else:
+                ex = {t: e for t in ok for e in [f_excess(x_of[t][F_TRUNC], x_of[t]["spec-mtpe-n1"],
+                                                          x_of[t]["spec-mtpe-n2"])] if e is not None}
+                narrow += len(ok) - len(ex)
+                # step-weighted throughout: the excess time over the rebuilt steps
+                excess_ms = sum(e * x_of[t][F_TRUNC]["steps"] for t, e in ex.items())
+                rebuilt = sum(x_of[t][F_TRUNC]["steps"] - x_of[t][F_TRUNC]["reused"] for t in ex)
+                if not ex or rebuilt <= 0:
+                    unread.append(rep)
+                    continue
+                c = excess_ms / rebuilt
+                c_of[rep] = (excess_ms, rebuilt, c)
+                for t in ex:
+                    d = x_of[t]["spec-mtpe-n2-r0"]["rest"] - x_of[t]["spec-mtpe-n2"]["rest"]
+                    vals[(rep, t)] = d - c / 2
+                    side[(rep, t)] = d
+        out[name] = {"vals": vals, "side": side, "unread": unread, "undefined": undefined, "narrow": narrow,
+                     "c": c_of}
+    return out
+
+
+def f_estimate(v: dict, level: float):
+    """Phase A's estimator over {(block, prompt): value}: per prompt the mean over
+    its blocks, then the mean over prompts, with a prompt and a block term and
+    Welch-Satterthwaite degrees of freedom (a_report.combined)."""
+    reps = sorted({k[0] for k in v})
+    tags = sorted({k[1] for k in v})
+    if len(reps) < 2 or len(tags) < 2:
+        return None
+    pp = [st.mean(v[(r, t)] for r in reps if (r, t) in v) for t in tags]
+    pb = [st.mean(v[(r, t)] for t in tags if (r, t) in v) for r in reps]
+    m, se, df = A.combined(pp, pb)
+    lo, hi = A.interval(m, se, df, level)
+    return {"m": m, "lo": lo, "hi": hi, "df": df, "blocks": len(reps), "prompts": len(tags), "cells": len(v)}
+
+
+def f_why(name: str, e, fail, crashing_):
+    """Why a contrast is not judged, or None: an arm failing or crashing, or fewer
+    than four blocks in which all its arms counted."""
+    out = [a for a in F_CONTRASTS[name] if a in fail or a in crashing_]
+    if out:
+        return f"{', '.join(out)} failing or crashing"
+    if e is None or e["blocks"] < MIN_BLOCKS:
+        return f"{e['blocks'] if e else 'fewer than two'} blocks in which all its arms counted, fewer than {MIN_BLOCKS}"
+    return None
+
+
+def f_verdict(e) -> str:
+    return "above 0" if e["lo"] > 0 else "below 0" if e["hi"] < 0 else "neither"
+
+
+def f_pooled(cells, arm, use):
+    """One arm's requests pooled over its counted arm-runs whose logs pair, kept prompts."""
+    tot = {"steps": 0, "ms": 0.0, "dur": 0.0, "drafted": 0, "reused": 0, "n": 0, "runs": 0, "logs": 0}
+    for (rep, a), res in sorted(cells.items()):
+        if a != arm:
+            continue
+        tot["runs"] += 1
+        q = f_requests(res)
+        if q is None:
+            continue
+        tot["logs"] += 1
+        for t in use:
+            if t in q:
+                for k in ("steps", "ms", "dur", "drafted", "reused", "n"):
+                    tot[k] += q[t][k]
+    s = tot["steps"]
+    tot.update(rest=(tot["ms"] - tot["dur"]) / s if s else None, width=1 + tot["drafted"] / s if s else None,
+               dps=tot["dur"] / s if s else None, rebuilt=1 - tot["reused"] / s if s else None)
+    return tot
+
+
+def f_crashes(data) -> list[str]:
+    """Crashes by arm, and the -g0 arms' share against their graphs-on arms' (described)."""
+    out, share = [], {}
+    for arm in data["arms"]:
+        att = [x for rep in range(data["repeats"]) for x in data["attempts"].get((rep, arm), [])]
+        crashed = [x for x in att if x["kind"] == "crash"]
+        share[arm] = (len(crashed), len(att))
+        if crashed:
+            reps = sorted({rep for rep in range(data["repeats"])
+                           for x in data["attempts"].get((rep, arm), []) if x["kind"] == "crash"})
+            out.append(f"{arm}: {len(crashed)} of {len(att)} attempts crashed, in blocks {reps}; "
+                       f"{sum(x['host'] for x in crashed)} with an Xid 109 against its server")
+    if not out:
+        out.append("no attempt crashed")
+    g0 = [a for a in data["arms"] if split_env(parse(a)[0])[1] == "g0"]
+    on = [stem(a) for a in g0]
+
+    def frac(arms_):
+        k, n = sum(share[a][0] for a in arms_), sum(share[a][1] for a in arms_)
+        return k, n, (k / n if n else None)
+    kg, ng, fg = frac(g0)
+    ko, no, fo = frac(on)
+    word = ("less often" if (fg is not None and fo is not None and fg < fo)
+            else "not less often" if (fg is not None and fo is not None) else "not comparable")
+    out.append(f"the -g0 arms crashed in {kg} of {ng} attempts ({fmt(fg, '.3f')}), their graphs-on arms in {ko} of "
+               f"{no} ({fmt(fo, '.3f')}): {word}; by pair, "
+               + "; ".join(f"{a} {share[a][0]}/{share[a][1]} against {stem(a)} {share[stem(a)][0]}/"
+                           f"{share[stem(a)][1]}" for a in g0))
+    return out
+
+
+def read_f1(data, use, fail, crashing_, blocked, judged=True):
+    """Phase F: the two contrasts, the described comparisons, the step accounting.
+
+    With judged False (a gate stopped the verdicts of the run) the contrasts
+    print their estimates and no verdict word."""
+    cells, arms = data["cells"], data["arms"]
+    if len(use) < 2:
+        return None
+    tg0, tr0 = f"{F_TRUNC}-g0", f"{F_TRUNC}-r0"
+
+    def ratio_table(title, pairs):
+        print(f"\n## {title}")
+        print("| arm | against | blocks | ratio | 95 % interval |")
+        print("|---|---|---|---|---|")
+        out = {}
+        for a, b in pairs:
+            e = pair_estimate(cells, a, b, use, 0.95)
+            out[(a, b)] = e
+            if e is None:
+                print(f"| {a} | {b} | 0 | too few | |")
+            else:
+                print(f"| {a} | {b} | {e['blocks']} | {math.exp(e['m']):.4f} | {math.exp(e['lo']):.4f} to "
+                      f"{math.exp(e['hi']):.4f} |")
+        return out
+
+    against = [(a, "baseline") for a in arms if not is_baseline(a)]
+    against += [(a, "baseline-g0") for a in arms if not is_baseline(a) and split_env(parse(a)[0])[1] == "g0"]
+    ratio_table(f"Decode-rate ratio to no speculation (described, {len(use)} prompts)", against)
+    if blocked:
+        print("A baseline failing under the crash rule leaves this table described only: "
+              + "; ".join(f"{a}: {', '.join(b)}" for a, b in sorted(blocked.items())))
+    worth = ratio_table("Graphs off against graphs on, what the graphs are worth here (described)",
+                        [("baseline-g0", "baseline"), ("spec-mtpe-n1-g0", "spec-mtpe-n1"),
+                         ("spec-mtpe-n2-g0", "spec-mtpe-n2"), (tg0, "spec-mtpe-n2-g0")])
+
+    print("\n## Rate-ratio interactions (described)")
+    print("Per prompt and block, the truncated arm's log ratio to spec-mtpe-n2 in the switched condition less "
+          "the same with both switches on, over the blocks in which all four arms counted.")
+    print("| interaction | blocks | ratio | 95 % interval |")
+    print("|---|---|---|---|")
+    for title, p_, n_ in ((f"graphs off: ({tg0} / spec-mtpe-n2-g0) / ({F_TRUNC} / spec-mtpe-n2)", tg0,
+                           "spec-mtpe-n2-g0"),
+                          (f"reuse off: ({tr0} / spec-mtpe-n2-r0) / ({F_TRUNC} / spec-mtpe-n2)", tr0,
+                           "spec-mtpe-n2-r0")):
+        four = (p_, n_, F_TRUNC, "spec-mtpe-n2")
+        v = {(rep, t): (rate(row_of(cells, rep, p_, t)) - rate(row_of(cells, rep, n_, t)))
+             - (rate(row_of(cells, rep, F_TRUNC, t)) - rate(row_of(cells, rep, "spec-mtpe-n2", t)))
+             for rep in blocks_of(cells) if all((rep, a) in cells for a in four) for t in use}
+        e = f_estimate(v, 0.95)
+        print(f"| {title} | {e['blocks'] if e else 0} | "
+              + (f"{math.exp(e['m']):.4f} | {math.exp(e['lo']):.4f} to {math.exp(e['hi']):.4f} |" if e
+                 else "too few | |"))
+
+    fv = f_values(cells, use)
+    print(f"\n## The contrasts, ms a step (one family, {len(F_CONTRASTS)} contrasts, {pct(F_LEVEL)} % intervals)")
+    print("A request's rest of the step is its predicted_ms less its drafting time from the log (`dur g`, "
+          "differenced per request), over its steps, n - 1 - accepted; its width is 1 + drafted tokens over "
+          "steps. A truncated request's excess is its rest less the line through the rests, at their widths, of "
+          "the two untruncated requests for the same prompt in the same block and condition; a cell counts only "
+          f"if their widths differ by at least {F_MIN_SPREAD} and every arm-run it uses has statistics lines that "
+          f"pair with its requests. z_G is half of {F_TRUNC}'s excess less {tg0}'s; z_R is spec-mtpe-n2-r0's rest "
+          f"less spec-mtpe-n2's, less half of c for the block, c being {F_TRUNC}'s excess summed over the block's "
+          "cells, each request's times its steps, over its rebuilt steps over the same requests (steps less "
+          "`graphs reused`, differenced). Each per prompt over the blocks in which all "
+          "its arms counted, then over prompts, with a prompt and a block term and Welch-Satterthwaite degrees "
+          f"of freedom. A contrast needs {MIN_BLOCKS} such blocks: z_G's arms are "
+          f"{', '.join(F_CONTRASTS['z_G'])}; z_R's {', '.join(F_CONTRASTS['z_R'])} (spec-mtpe-n1 for c's line).")
+    print(f"| contrast | blocks | prompts | estimate, ms | {pct(F_LEVEL)} % interval | df | verdict |")
+    print("|---|---|---|---|---|---|---|")
+    contrasts = {}
+    for name in F_CONTRASTS:
+        info = fv[name]
+        e = f_estimate(info["vals"], F_LEVEL)
+        why = f_why(name, e, fail, crashing_)
+        word = ("no verdicts in this run" if not judged else f"not judged: {why}" if why else f_verdict(e))
+        side = f_estimate(info["side"], F_LEVEL)
+        contrasts[name] = {"e": e, "why": why, "word": word, "side": side}
+        if e is None:
+            print(f"| {name} | {len({k[0] for k in info['vals']})} | - | too few | | | {word} |")
+        else:
+            print(f"| {name} | {e['blocks']} | {e['prompts']} | {e['m']:.3f} | {e['lo']:.3f} to {e['hi']:.3f} | "
+                  f"{e['df']:.1f} | {word} |")
+        if info["unread"]:
+            print(f"- {name}: blocks {info['unread']} left out: a counted arm-run's log lines do not pair with its "
+                  f"requests{', or the block has no c' if name == 'z_R' else ''}")
+        if info["undefined"]:
+            print(f"- {name}: {info['undefined']} prompt-block cells without a request of every arm that has steps")
+        if info["narrow"]:
+            print(f"- {name}: {info['narrow']} prompt-block cells whose untruncated requests' widths differ by less "
+                  f"than {F_MIN_SPREAD}")
+    for rep, (ex, rebuilt, c) in sorted(fv["z_R"]["c"].items()):
+        print(f"- z_R, block {rep}: c = {ex:.1f} ms of excess / {rebuilt} rebuilt steps = {c:.3f} ms")
+    g, r = contrasts["z_G"]["side"], contrasts["z_R"]["side"]
+    print(f"\n{tg0}'s excess over the line through spec-mtpe-n1-g0 and spec-mtpe-n2-g0, over z_G's cells: "
+          f"{fmt(g['m'] if g else None, '.3f')} ms; spec-mtpe-n2-r0's rest less spec-mtpe-n2's, over z_R's cells: "
+          f"{fmt(r['m'] if r else None, '.3f')} ms.")
+
+    print("\n## Steps and rebuilt graphs (described)")
+    print("As Phase E's step table, over each arm's counted arm-runs and kept prompts, with the share of steps "
+          "whose target graph llama rebuilt, 1 - (`graphs reused`, differenced per request) over the steps, and the "
+          "drafting time and rest of the step pooled over the requests whose log lines pair. The excess is over "
+          "the line through spec-mtpe-n1 and spec-mtpe-n2 in the same condition, pooled.")
+    print("| arm | steps | draft calls with no draft | drafted per step | accepted per step | acceptance | "
+          "tokens per step | rebuilt share | drafting per step, ms | rest, ms | width | excess, ms | logs |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    pooled = {a: f_pooled(cells, a, use) for a in arms}
+
+    def line(a, b):
+        pa, pb_ = pooled.get(a), pooled.get(b)
+        if not (pa and pb_ and pa["rest"] is not None and pb_["rest"] is not None) or pa["width"] == pb_["width"]:
+            return None
+        k = (pb_["rest"] - pa["rest"]) / (pb_["width"] - pa["width"])
+        return pa["rest"] - k * pa["width"], k
+    lines_ = {"on": line("spec-mtpe-n1", "spec-mtpe-n2"), "g0": line("spec-mtpe-n1-g0", "spec-mtpe-n2-g0")}
+
+    def excess(a):
+        s_ = split_env(parse(a)[0])[1]
+        ln, p_ = lines_.get("on" if s_ is None else s_), pooled[a]
+        if ln is None or p_["rest"] is None or not is_mtp(a):
+            return None
+        return p_["rest"] - (ln[0] + ln[1] * p_["width"])
+    for arm in arms:
+        x, p_ = e_steps(cells, arm, use), pooled[arm]
+        if not x["runs"]:
+            continue
+        s_ = x["steps"]
+        print(f"| {arm} | {s_} | {fmt((x['calls'] - x['drafts']) / x['calls'] if x['calls'] else None, '.3f')} | "
+              f"{fmt(x['drafted'] / s_ if s_ else None, '.3f')} | {fmt(x['accepted'] / s_ if s_ else None, '.3f')} | "
+              f"{fmt(x['accepted'] / x['drafted'] if x['drafted'] else None, '.3f')} | "
+              f"{fmt(x['n'] / s_ if s_ else None, '.4f')} | {fmt(p_['rebuilt'], '.3f')} | {fmt(p_['dps'], '.3f')} | "
+              f"{fmt(p_['rest'], '.3f')} | {fmt(p_['width'], '.3f')} | {fmt(excess(arm), '.3f')} | "
+              f"{p_['logs']} of {p_['runs']} |")
+    for c_, ln in lines_.items():
+        if ln:
+            sfx = "" if c_ == "on" else "-g0"
+            print(f"- the line through spec-mtpe-n1{sfx} and spec-mtpe-n2{sfx}: {ln[0]:.3f} + {ln[1]:.3f} x width, ms")
+    if lines_["on"] and lines_["g0"] and lines_["on"][1]:
+        print(f"- the graphs-off line's slope over the graphs-on line's: {lines_['g0'][1] / lines_['on'][1]:.3f}")
+    params = {}
+    for (rep, a), res in cells.items():
+        p_ = (res.get("server_log_facts") or {}).get("spec_params")
+        if p_:
+            params.setdefault(a, p_)
+    for a in arms:
+        if a in params:
+            print(f"- {a}: parameters in effect from its log: "
+                  + ", ".join(f"{k}={v}" for k, v in sorted(params[a].items())))
+
+    print("\n## What a rebuilt step costs here, and its split (described)")
+    e_on, e_off = excess(F_TRUNC), excess(tg0)
+    f_on, f_off = pooled[F_TRUNC]["rebuilt"], pooled[tg0]["rebuilt"]
+    n2, n2r = pooled["spec-mtpe-n2"]["rest"], pooled["spec-mtpe-n2-r0"]["rest"]
+    pt, ptr = pooled[F_TRUNC]["rest"], pooled[tr0]["rest"]
+    c_ = e_on / f_on if (e_on is not None and f_on) else None
+    b_ = e_off / f_off if (e_off is not None and f_off) else None
+    x_ = n2r - n2 if (n2 is not None and n2r is not None) else None
+    print(f"- a rebuilt step's extra time, {F_TRUNC}'s excess over its rebuilt share: {fmt(e_on, '.3f')} / "
+          f"{fmt(f_on, '.3f')} = {fmt(c_, '.3f')} ms (Phase E: 5.066)")
+    print(f"- llama's rebuild, {tg0}'s excess over its rebuilt share: {fmt(e_off, '.3f')} / {fmt(f_off, '.3f')} = "
+          f"{fmt(b_, '.3f')} ms")
+    print(f"- the rebuild and the comparison, spec-mtpe-n2-r0's rest less spec-mtpe-n2's: {fmt(x_, '.3f')} ms")
+    print(f"- the resets, what remains: {fmt(c_ - x_ if (c_ is not None and x_ is not None) else None, '.3f')} ms")
+    model = (1 - f_on) * x_ if (f_on is not None and x_ is not None) else None
+    print(f"- {tr0}'s rest less {F_TRUNC}'s: {fmt(ptr - pt if (pt is not None and ptr is not None) else None, '.3f')} "
+          f"ms; the model's, the share of steps {F_TRUNC} did not rebuild times spec-mtpe-n2-r0's increase: "
+          f"{fmt(model, '.3f')} ms")
+
+    print("\n## Responses with the graphs off against on (described)")
+    for g0 in [a for a in arms if split_env(parse(a)[0])[1] == "g0"]:
+        on = stem(g0)
+        same = total = 0
+        for rep in blocks_of(cells):
+            if (rep, g0) in cells and (rep, on) in cells:
+                for t in use:
+                    a_, b_r = row_of(cells, rep, g0, t), row_of(cells, rep, on, t)
+                    total += 1
+                    same += A.text(a_) == A.text(b_r) and a_["predicted_n"] == b_r["predicted_n"]
+        print(f"- {g0} against {on}: the same text and token count in {same} of {total} requests")
+
+    print("\n## Crashes by arm (described)")
+    for line_ in f_crashes(data):
+        print(f"- {line_}")
+    p3 = pair_estimate(cells, "spec-mtpe-n2-g0", "spec-mtpe-n2", use, 0.95)
+    return {"f": contrasts, "p3": p3, "p3_why": comparable("spec-mtpe-n2-g0", "spec-mtpe-n2", p3, fail, crashing_),
+            "worth": worth, "est": {}, "ia": {}, "p6": None, "level": None}
+
+
+def f_reading(contrasts) -> str:
+    """The reading the registration's table gives for the two contrasts' verdicts."""
+    g, r = contrasts["z_G"], contrasts["z_R"]
+    if g["why"] or r["why"]:
+        return "not decided: " + "; ".join(f"{n} not judged ({c['why']})" for n, c in (("z_G", g), ("z_R", r))
+                                           if c["why"])
+    return F_READING.get((g["word"], r["word"]), f"not decided (z_G {g['word']}, z_R {r['word']})")
+
+
+def print_f1(v, fail, crashing_):
+    """Phase F's verdicts, reading, decision and predictions."""
+    contrasts = v["f"]
+    print("\n## Verdicts")
+    for arm in RUNS["f1"]["arms"]:
+        if is_baseline(arm):
+            continue
+        if arm in fail:
+            print(f"- {arm}: failing in this run (crashes in blocks {fail[arm]}); predictions not scored")
+        elif arm in crashing_:
+            print(f"- {arm}: crashing in this run, cause not separable from the host (crashes in blocks "
+                  f"{crashing_[arm]}, an Xid 109 against its server among them and none against a "
+                  f"baseline's); predictions not scored")
+    for name, c in contrasts.items():
+        print(f"- {name}: {c['word']}")
+    reading = f_reading(contrasts)
+    print("\n## Reading")
+    print("| z_G | z_R | reading |")
+    print("|---|---|---|")
+    print(f"| {contrasts['z_G']['word']} | {contrasts['z_R']['word']} | {reading} |")
+    print("\n## Decision")
+    print(f"- {F_DECISION}")
+    print(f"- what would have to change before truncation is tested again: "
+          f"{F_CHANGE.get(reading, 'not decided by this run')}")
+
+    print("\n## Predictions")
+    g = contrasts["z_G"]
+    if g["why"]:
+        print(f"- 1. not scored: {g['why']}")
+    else:
+        part_a = g["word"] == "above 0"
+        off = g["side"]["m"] if g["side"] else None
+        part_b = off is not None and off <= F_P1_EXCESS
+        print(f"- 1. z_G shown above 0, and {F_TRUNC}-g0's excess at most {F_P1_EXCESS} ms: "
+              f"{'holds' if part_a and part_b else 'fails'}, both parts below")
+        print(f"- 1a. z_G is shown above 0 ({g['e']['m']:.3f} ms, {pct(F_LEVEL)} % {g['e']['lo']:.3f} to "
+              f"{g['e']['hi']:.3f}): {'holds' if part_a else 'fails'}")
+        print(f"- 1b. {F_TRUNC}-g0's excess, point estimate {fmt(off, '.3f')} ms, at most {F_P1_EXCESS} ms: "
+              f"{'holds' if part_b else 'fails'}")
+    r = contrasts["z_R"]
+    if r["why"]:
+        print(f"- 2. not scored: {r['why']}")
+    else:
+        part_a = r["word"] == "below 0"
+        inc = r["side"]["m"] if r["side"] else None
+        part_b = inc is not None and inc <= F_P2_INCREASE
+        print(f"- 2. z_R shown below 0, and spec-mtpe-n2-r0's rest above spec-mtpe-n2's by at most {F_P2_INCREASE} "
+              f"ms: {'holds' if part_a and part_b else 'fails'}, both parts below")
+        print(f"- 2a. z_R is shown below 0 ({r['e']['m']:.3f} ms, {pct(F_LEVEL)} % {r['e']['lo']:.3f} to "
+              f"{r['e']['hi']:.3f}): {'holds' if part_a else 'fails'}")
+        print(f"- 2b. spec-mtpe-n2-r0's rest less spec-mtpe-n2's, point estimate {fmt(inc, '.3f')} ms, at most "
+              f"{F_P2_INCREASE} ms: {'holds' if part_b else 'fails'}")
+    if v["p3_why"]:
+        print(f"- 3. not scored: {v['p3_why']}")
+    else:
+        x = math.exp(v["p3"]["m"])
+        print(f"- 3. spec-mtpe-n2-g0 runs at no less than {F_P3_RATIO:.2f} of spec-mtpe-n2 (decode-rate ratio, point "
+              f"estimate {x:.4f}): {'holds' if x >= F_P3_RATIO else 'fails'}")
 
 
 def judged(arm, est, fail, crashing_=None, blocked=None) -> bool:
