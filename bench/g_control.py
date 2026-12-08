@@ -240,10 +240,12 @@ def control(pilot: Path, ctx: str | None = None) -> dict:
         why.append(p)
     man = man if isinstance(man, dict) else {}
     mctx = str(man.get("ctx"))
-    top = G.TOPS.get(mctx, G.TOPS["131072"])
+    # the pilot's -c, whose manifest gives the top level (an unknown one is refused above)
+    gctx = mctx if mctx in G.TOPS else "131072"
+    top = G.TOPS[gctx]
     tags = pilot_tags(top)
-    _, meta = G.prompt_meta(top)
-    gman = json.loads((ROOT / "bench" / "g_prompts_manifest.json").read_text(encoding="utf-8"))
+    _, meta = G.prompt_meta(top, gctx)
+    gman = G.read_manifest(gctx)
     sm = gman["server_model"]
     n_ubatch = int(sm["n_ubatch"])
     starts_of = {(p_["doc"], p_["length"]): (int(p_["n_tokens"]["on"]), int(p_["user_start"]["on"]))

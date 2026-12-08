@@ -101,32 +101,38 @@ exit 0
 '''
 
 
-def write_prompts(repo: Path, extra_levels: tuple = (), drop: tuple = ()) -> tuple[str, dict]:
+# the memory fallback's contexts and their top levels (PREREGISTRATION.md, Phase G)
+FALLBACK = {"122880": 121856, "114688": 113664}
+
+
+def write_prompts(repo: Path, ctx: str = "131072", drop: tuple = ()) -> tuple[str, dict]:
     """A manifest of synthetic prompt files with the real manifest's counts and
-    server model; returns (its sha256, {marker: tokens})."""
-    real = json.loads((ROOT / "bench" / "g_prompts_manifest.json").read_text())
-    pdir = repo / "bench" / "g_build" / "prompts"
+    server model; returns (its sha256, {marker: tokens}). A fallback context's
+    manifest and files are its own, as bench/g_prompts.py writes them
+    (bench/g_prompts_manifest_<ctx>.json and bench/g_build/prompts_<ctx>/), with
+    the counts of the real one committed beside the registered manifest."""
+    name = "g_prompts_manifest.json" if ctx == "131072" else f"g_prompts_manifest_{ctx}.json"
+    real = json.loads((ROOT / "bench" / name).read_text())
+    pdir = repo / "bench" / "g_build" / ("prompts" if ctx == "131072" else f"prompts_{ctx}")
     pdir.mkdir(parents=True, exist_ok=True)
     man = {k: v for k, v in real.items() if k != "prompts"}
     man["prompts"] = []
     counts = {}
     for p in real["prompts"]:
-        for lv in (p["length"], *([x for x in extra_levels] if p["length"] == 130048 else [])):
-            q = dict(p, length=lv, file=f"{p['doc']}__{lv}.json")
-            n = p["n_tokens"]["on"] - (130048 - lv if lv in extra_levels else 0)
-            q["n_tokens"] = {"on": n, "off": n + 1}
-            body = {"doc": p["doc"], "length": lv, "system": "You are a helpful assistant.",
-                    "user": f"Below is an excerpt. {marker(p['doc'], lv)} Question: what?"}
-            raw = (json.dumps(body, sort_keys=True, indent=1) + "\n").encode()
-            if (p["doc"], lv) not in drop:
-                (pdir / q["file"]).write_bytes(raw)
-            q["file_sha256"] = hashlib.sha256(raw).hexdigest()
-            man["prompts"].append(q)
-            counts[marker(p["doc"], lv)] = n
-    if extra_levels:
-        man["lengths"] = sorted(set(man["lengths"]) | set(extra_levels))
+        lv = p["length"]
+        q = dict(p, file=f"{p['doc']}__{lv}.json")
+        n = p["n_tokens"]["on"]
+        q["n_tokens"] = {"on": n, "off": n + 1}
+        body = {"doc": p["doc"], "length": lv, "system": "You are a helpful assistant.",
+                "user": f"Below is an excerpt. {marker(p['doc'], lv)} Question: what?"}
+        raw = (json.dumps(body, sort_keys=True, indent=1) + "\n").encode()
+        if (p["doc"], lv) not in drop:
+            (pdir / q["file"]).write_bytes(raw)
+        q["file_sha256"] = hashlib.sha256(raw).hexdigest()
+        man["prompts"].append(q)
+        counts[marker(p["doc"], lv)] = n
     raw = (json.dumps(man, indent=1, sort_keys=True) + "\n").encode()
-    (repo / "bench" / "g_prompts_manifest.json").write_bytes(raw)
+    (repo / "bench" / name).write_bytes(raw)
     return hashlib.sha256(raw).hexdigest(), counts
 
 
@@ -143,7 +149,7 @@ class GKit:
     """A repo copy with the runner, a synthetic manifest and prompts, the fake
     server behind a llama-server wrapper, a crash gate stub, and stub binaries."""
 
-    def __init__(self, conf: dict | None = None, extra_levels: tuple = ()):
+    def __init__(self, conf: dict | None = None, ctx: str = "131072"):
         self.t = scratch()
         self.repo = self.t / "repo"
         (self.repo / "bench").mkdir(parents=True)
@@ -152,7 +158,12 @@ class GKit:
                   "bench/d_argv_check.py", "analysis/d_report.py", "analysis/a_report.py"):
             (self.repo / f).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / f, self.repo / f)
-        self.sha, self.counts = write_prompts(self.repo, extra_levels)
+        self.sha, self.counts = write_prompts(self.repo)
+        # a fallback context: its own manifest and files beside the registered ones
+        self.ctx = ctx
+        if ctx != "131072":
+            self.sha, more = write_prompts(self.repo, ctx)
+            self.counts.update(more)
         self.state = self.t / "state"
         self.state.mkdir()
         (self.state / "xid.log").write_text("")
@@ -184,7 +195,7 @@ class GKit:
              "LLAMA_SERVER_BIN": str(self.server), "MODEL_TARGET": str(self.target),
              "BENCH_OUT": str(self.out), "BENCH_PORT": str(self.port), "BENCH_GPU": "0",
              "BENCH_MAX_TOKENS": "512", "BENCH_FLAVOR": "master", "BENCH_PROMPTS": "longctx",
-             "BENCH_CTX": "131072", "BENCH_KV": "f16", "BENCH_RESUME": "on", "BENCH_ENGRAM": "copy",
+             "BENCH_CTX": self.ctx, "BENCH_KV": "f16", "BENCH_RESUME": "on", "BENCH_ENGRAM": "copy",
              "BENCH_THINK": "on", "BENCH_CONCURRENCY": "1", "BENCH_LOGPROBS": "off",
              "BENCH_CACHE_PROMPT": "off", "BENCH_LOG_VERBOSITY": "4", "BENCH_SERVER_EXTRA": EXTRA,
              "BENCH_PIN_SLOTS": "on", "BENCH_CRASH_GATE": GATE, "BENCH_DRIVER_PID": str(os.getpid()),
@@ -344,13 +355,68 @@ class TheLongPromptsAreTheManifests(unittest.TestCase):
     def test_the_top_level_follows_the_context(self):
         k = GKit()
         p = k.run(BENCH_CTX="122880")
-        self.assertIn("has no prompt for", p.stderr)
-        self.assertIn("at 121856", p.stderr)
+        self.assertIn("bench/g_prompts_manifest_122880.json does not exist", p.stderr)
+        self.assertEqual(k.servers_started(), 0)
         p = k.run(BENCH_CTX="65536")
         self.assertIn("is not one of 131072, 122880, 114688", p.stderr)
-        k = GKit(extra_levels=(121856,))
-        m = k.load(BENCH_CTX="122880")
-        self.assertEqual([t for t, _, _ in m.PROMPTS], registered_tags(121856))
+        for ctx, top in FALLBACK.items():
+            k = GKit(ctx=ctx)
+            m = k.load()
+            self.assertEqual([t for t, _, _ in m.PROMPTS], registered_tags(top), ctx)
+            want = json.loads((k.repo / "bench" / f"g_prompts_manifest_{ctx}.json").read_text())
+            n = {(p["doc"], p["length"]): p["n_tokens"]["on"] for p in want["prompts"]}
+            self.assertEqual({t: x["expected_tokens"] for t, x in m.G_META.items()},
+                             {t: n[(x["doc_id"], x["level"])] for t, x in m.G_META.items()}, ctx)
+            self.assertEqual(m.G_MANIFEST_SHA, k.sha)
+            m = k.load(BENCH_LOAD_PILOT="on", BENCH_PILOT_SET="g1",
+                       BENCH_REQUEST_LIMITS=f"1024:120,16384:120,65536:180,{top}:300")
+            self.assertEqual([t for t, _, _ in m.PROMPTS],
+                             ["g_b1_1024", "g_b1_16384", "g_b1_65536", f"g_b1_{top}", f"g_c1_{top}",
+                              f"g_b2_{top}", "g_b1_16384_r2"])
+            self.assertEqual(m.G_META[f"g_c1_{top}"]["limit_s"], 300)
+
+    def test_a_fallback_context_reads_its_own_manifest_and_files(self):
+        k = GKit(ctx="122880")
+        # the registered manifest's sha does not open the fallback's
+        reg = hashlib.sha256((k.repo / "bench" / "g_prompts_manifest.json").read_bytes()).hexdigest()
+        p = k.run(BENCH_PROMPT_MANIFEST_SHA=reg)
+        self.assertIn(f"bench/g_prompts_manifest_122880.json has sha256 {k.sha}, not the registered {reg}", p.stderr)
+        self.assertEqual(k.servers_started(), 0)
+        # and the fallback's own sha does not open the registered set
+        p = k.run(BENCH_CTX="131072")
+        self.assertIn("bench/g_prompts_manifest.json has sha256", p.stderr)
+        # a changed byte in one of its files refuses, in its own directory
+        f = k.repo / "bench" / "g_build" / "prompts_122880" / f"{doc_ids()['c2']}__121856.json"
+        f.write_text(f.read_text().replace("excerpt", "Excerpt"))
+        p = k.run()
+        self.assertIn("does not have the manifest's sha256", p.stderr)
+        self.assertEqual(k.servers_started(), 0)
+        # a file of the registered set beside them is not in its manifest
+        k = GKit(ctx="122880")
+        shutil.copy(k.repo / "bench" / "g_build" / "prompts" / f"{doc_ids()['b1']}__130048.json",
+                    k.repo / "bench" / "g_build" / "prompts_122880")
+        p = k.run()
+        self.assertIn("is not in bench/g_prompts_manifest_122880.json", p.stderr)
+        k = GKit(ctx="122880")
+        (k.repo / "bench" / "g_build" / "prompts_122880" / f"{doc_ids()['b3']}__121856.json").unlink()
+        p = k.run()
+        self.assertIn("is not built: run python3 bench/g_prompts.py build --ctx 122880", p.stderr)
+        # the known negative: the same kit, untouched, sends the fallback's prompts
+        k = GKit(ctx="122880")
+        p = k.run(BENCH_ONLY_TAGS="g_c1_121856")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn(k.m("g_c1_121856"), k.bodies()[1]["messages"][1]["content"])
+
+    def test_the_runner_names_the_files_bench_g_prompts_writes(self):
+        m = runner_module()
+        GP = _load(ROOT / "bench" / "g_prompts.py", "g_prompts_names")
+        for ctx in ("131072", *FALLBACK):
+            self.assertEqual(m.g_manifest_name(ctx), GP.manifest_path(int(ctx)).name)
+            self.assertEqual(m.g_prompts_dirname(ctx), GP.prompts_dir(int(ctx)).name)
+            self.assertEqual(GR.manifest_path(ctx), GP.manifest_path(int(ctx)))
+            self.assertEqual(GR.prompt_dir(ctx), GP.prompts_dir(int(ctx)))
+            self.assertEqual(m.G_TOP[ctx], GP.lengths_for(int(ctx))[-1])
+            self.assertEqual(GR.TOPS[ctx], GP.lengths_for(int(ctx))[-1])
 
     def test_the_load_pilots_list_is_whole(self):
         m = GKit().load(BENCH_LOAD_PILOT="on", BENCH_PILOT_SET="g1")
@@ -1318,6 +1384,9 @@ class DKit:
         self.sha, _ = write_prompts(repo)
         reg = (ROOT / "PREREGISTRATION.md").read_text()
         assert reg.count(REAL_SHA) == 1
+        # the memory fallback's lines (`-c N` and a sha256 on one line) are each test's own
+        reg = "".join(x for x in reg.splitlines(keepends=True)
+                      if not re.search(r"`-c \d+`.*`[0-9a-f]{64}`", x))
         (repo / "PREREGISTRATION.md").write_text(reg.replace(REAL_SHA, self.sha))
         src = (repo / "bench" / "run_d.sh").read_text()
         for old, new in (("/proc/loadavg", str(t / "loadavg")), ("OBS_TIMEOUT=60\n", "OBS_TIMEOUT=5\n")):
@@ -2035,6 +2104,108 @@ class TheDriverRunsG1(unittest.TestCase):
         self.assertEqual(g.returncode, 0, g.stderr)
         self.assertNotIn("BENCH_REQUEST_LIMITS", g.stdout)
 
+    def fallback_kit(self, ctx: str, line: str | None = None) -> tuple["DKit", str]:
+        """A kit with the fallback's manifest and prompts committed and, unless
+        `line` is "", the addendum's line naming `-c ctx` and its sha256."""
+        k = DKit()
+        sha, _ = write_prompts(k.repo, ctx)
+        g = ["git", "-C", str(k.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run([*g, "add", "bench"], check=True)
+        subprocess.run([*g, "commit", "-qm", "the fallback's prompts"], check=True)
+        if line != "":
+            reg = k.repo / "PREREGISTRATION.md"
+            reg.write_text(reg.read_text() + "\n### Addendum to Phase G, the memory fallback\n\n"
+                           + (line if line is not None else f"`-c {ctx}` `{sha}`") + "\n")
+            subprocess.run([*g, "commit", "-qam", "addendum"], check=True)
+        return k, sha
+
+    def test_a_fallback_context_with_its_addendum_runs_at_its_own_top_level(self):
+        for ctx, top in FALLBACK.items():
+            for mode in ({}, {"D_RUN": None, "D_PILOT": "load-g1"}):
+                with self.subTest(ctx=ctx, mode=mode):
+                    k, sha = self.fallback_kit(ctx)
+                    p, out = self.drive(k, G_CTX=ctx, **mode)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    d = "sq1" if not mode else "g1"
+                    env = k.runner_env(d)
+                    self.assertEqual(env["BENCH_CTX"], ctx)
+                    self.assertEqual(env["BENCH_PROMPT_MANIFEST_SHA"], sha)
+                    self.assertEqual(env["BENCH_REQUEST_LIMITS"], f"1024:120,16384:120,65536:180,{top}:300")
+                    self.assertEqual((k.state / "gprompts.log").read_text(),
+                                     f"g_prompts bench/g_prompts.py check --offline --ctx {ctx}\n")
+                    if not mode:
+                        self.assertIn(f"--ctx {ctx}", (k.state / "gcontrol.log").read_text())
+                    # the report reads the registration as the driver does
+                    with mock.patch.object(GR, "ROOT", k.repo):
+                        self.assertEqual(GR.registered_manifest_sha(ctx), sha)
+        # the registered context's check is the registered set's, as before
+        k = DKit()
+        p, out = self.drive(k)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual((k.state / "gprompts.log").read_text(), "g_prompts bench/g_prompts.py check --offline\n")
+
+    def test_a_fallback_line_with_another_sha_or_none_refuses(self):
+        k, sha = self.fallback_kit("122880", line="")
+        p, out = self.drive(k, G_CTX="122880")
+        self.refused(k, p, out, "G_CTX=122880 needs the fallback's addendum")
+        # the line names the context and a sha256 on one line; the sha must open the manifest
+        k, sha = self.fallback_kit("122880", line=f"`-c 122880` `{'0' * 64}`")
+        p, out = self.drive(k, G_CTX="122880")
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("an arm's server argv is not the one Phase G registers", p.stderr)
+        self.assertEqual(k.assigns(), [])
+        # another context's line does not open this one
+        k, sha = self.fallback_kit("122880", line=f"`-c 114688` `{'0' * 64}`")
+        p, out = self.drive(k, G_CTX="122880")
+        self.refused(k, p, out, "G_CTX=122880 needs the fallback's addendum")
+
+    def test_g_predictions_takes_the_top_level_from_the_fallbacks_manifest(self):
+        script = str(ROOT / "analysis" / "g_predictions.py")
+        g = subprocess.run([PY, script, "--ctx", "122880"], cwd=ROOT, capture_output=True, text=True, timeout=120)
+        self.assertEqual(g.returncode, 0, g.stderr)
+        # the committed output is what the script prints for -c 122880
+        self.assertEqual(g.stdout, (ROOT / "analysis" / "g_predictions_output_122880.md").read_text())
+        self.assertIn("| model | depth | R at 1,024 | R at 16,384 | R at 65,536 | R at 121,856 |", g.stdout)
+        self.assertNotIn("130,048", g.stdout.split("## Memory")[0])
+        g = subprocess.run([PY, script, "--ctx", "114688"], cwd=ROOT, capture_output=True, text=True, timeout=120)
+        self.assertEqual(g.returncode, 0, g.stderr)
+        self.assertIn("| model | depth | S at 1,024 | S at 65,536 | S at 113,664 | S(113,664) / S(1,024) |", g.stdout)
+        g = subprocess.run([PY, script, "--ctx", "65536"], cwd=ROOT, capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(g.returncode, 0)
+        self.assertIn("--ctx 65536 is not one of 131072, 122880, 114688", g.stderr)
+        # --pp at the fallback's levels prints the line the driver reads at that context
+        t = scratch()
+        pp = {a: {"1024": [1.0], "16384": [10.0], "65536": [50.0], "121856": [200.0]}
+              for a in ("baseline", "spec-mtpe-n1", "spec-mtpe-n2")}
+        (t / "pp.json").write_text(json.dumps(pp))
+        g = subprocess.run([PY, script, "--ctx", "122880", "--pp", str(t / "pp.json")], cwd=ROOT,
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(g.returncode, 0, g.stderr)
+        lines = [x for x in g.stdout.splitlines() if "BENCH_REQUEST_LIMITS" in x]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertRegex(lines[0], r"^`BENCH_REQUEST_LIMITS=1024:[0-9]+,16384:[0-9]+,65536:[0-9]+,121856:[0-9]+`$")
+        k, _ = self.fallback_kit("122880")
+        reg = k.repo / "PREREGISTRATION.md"
+        reg.write_text(reg.read_text() + f"\nThe limits by the rule:\n\n{lines[0]}\n")
+        subprocess.run(["git", "-C", str(k.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "commit", "-qam", "limits"], check=True)
+        p, out = self.drive(k, G_CTX="122880")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(k.runner_env("sq1")["BENCH_REQUEST_LIMITS"], lines[0].strip("`").split("=", 1)[1])
+
+    def test_g_predictions_refuses_a_manifest_whose_top_level_is_not_the_contexts(self):
+        gp = _load(ROOT / "analysis" / "g_predictions.py", "g_predictions_top_t")
+        for ctx, other in (("122880", "bench/g_prompts_manifest.json"),
+                           ("131072", "bench/g_prompts_manifest_122880.json")):
+            with mock.patch.object(gp, "manifest_for", lambda c, o=other: o), \
+                    contextlib.redirect_stdout(__import__("io").StringIO()):
+                with self.assertRaises(SystemExit) as cm:
+                    gp.main(["--ctx", ctx])
+            self.assertIn(f"the top level of -c {ctx}", str(cm.exception))
+        # the known negative: each context with its own manifest
+        with contextlib.redirect_stdout(__import__("io").StringIO()):
+            self.assertEqual(gp.main(["--ctx", "122880"]), 0)
+
     def test_a_fallback_context_needs_its_addendum(self):
         k = DKit()
         p, out = self.drive(k, G_CTX="122880")
@@ -2146,8 +2317,8 @@ class PilotKit:
     the driver's env.txt, offsets.txt, state files and RUN_COMPLETE around it.
     The stub nvidia-smi reads no memory, so each record's peak is set to `peak`."""
 
-    def __init__(self, conf: dict | None = None, peak: int | None = 23000, **env):
-        self.k = GKit(conf)
+    def __init__(self, conf: dict | None = None, peak: int | None = 23000, ctx: str = "131072", **env):
+        self.k = GKit(conf, ctx=ctx)
         self.proc = self.k.run(BENCH_LOAD_PILOT="on", BENCH_PILOT_SET="g1", BENCH_ARMS=PILOT_ARMS, **env)
         self.dir = self.k.t / "results" / "pilot" / "gload_20261208_000000"
         self.dir.mkdir(parents=True)
@@ -2353,6 +2524,30 @@ class ThePilotControl(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("the pilot ran at -c 131072, this run at -c 122880", out)
 
+    def test_a_fallback_pilot_is_checked_at_its_own_top_level(self):
+        for ctx, top in FALLBACK.items():
+            with self.subTest(ctx=ctx):
+                k = PilotKit(ctx=ctx)
+                self.assertEqual(k.proc.returncode, 0, k.proc.stderr[-2000:])
+                self.assertEqual(GC.pilot_tags(top)[3:6], [f"g_b1_{top}", f"g_c1_{top}", f"g_b2_{top}"])
+                v = k.control()
+                self.assertEqual(v["reasons"], [])
+                rc, out = k.main(str(k.dir))
+                self.assertEqual(rc, 0, out)
+                pp = json.loads((k.dir / "pp.json").read_text())
+                for arm, by in pp.items():
+                    self.assertEqual(sorted(by, key=int), ["1024", "16384", "65536", str(top)])
+                    self.assertEqual([len(by[x]) for x in ("1024", "16384", "65536", str(top))], [1, 2, 1, 3])
+                rc, out = k.main("--require", str(k.dir), "--commit", k.sha, "--ctx", ctx)
+                self.assertEqual(rc, 0, out)
+                rc, out = k.main("--require", str(k.dir), "--commit", k.sha, "--ctx", "131072")
+                self.assertEqual(rc, 1)
+                self.assertIn(f"the pilot ran at -c {ctx}, this run at -c 131072", out)
+        # the counts are the fallback manifest's: one prompt short of its count there fails the pilot
+        k = PilotKit(ctx="122880")
+        k.edit("baseline", lambda r: r["rows"][3].update(prompt_n=r["rows"][3]["prompt_n"] - 1))
+        self.assertIn("prompt_n", reasons(k.control()))
+
     def test_require_refuses_a_saved_verdict_the_records_do_not_give(self):
         k = self.copy()
         rc, out = k.main(str(k.dir))
@@ -2554,11 +2749,13 @@ class GRun:
 
     `rate(arm, block, doc, level)` gives each request's log rate (tokens a ms)."""
 
-    def __init__(self, rate=None, gates=True):
+    def __init__(self, rate=None, gates=True, ctx="131072"):
         self.t = scratch()
         self.dir = self.t / "results" / "g1_20261215_000000"
         (self.dir / "sq1").mkdir(parents=True)
-        self.order, self.meta = GR.prompt_meta(130048)
+        # a fallback context's run reads its own manifest, at its own top level
+        self.ctx, self.top = ctx, GR.TOPS[ctx]
+        self.order, self.meta = GR.prompt_meta(self.top, ctx)
         self.rate = rate or (lambda arm, b, p, lv: RATE0)
         self.man = self.manifest(square=True)
         self.recs = {}
@@ -2574,13 +2771,13 @@ class GRun:
     def manifest(self, square: bool, block=None, tags=None) -> dict:
         man = {k: v for k, v in AR.MANIFEST.items() if k != "prompt_set_sha256"}
         reg = TD.D.registered_target()
-        man.update({"prompt_set": "longctx", "ctx": "131072", "common_args": GR.ARGV.g1_argv(list(AR.COMMON), "131072"),
+        man.update({"prompt_set": "longctx", "ctx": self.ctx, "common_args": GR.ARGV.g1_argv(list(AR.COMMON), self.ctx),
                     "hardcap_suffix": None, "arms": {a: TD.D.flags_of(a) for a in GR.ARMS},
-                    "arm_concurrency": {a: 1 for a in GR.ARMS}, "arm_ctx": {a: "131072" for a in GR.ARMS},
+                    "arm_concurrency": {a: 1 for a in GR.ARMS}, "arm_ctx": {a: self.ctx for a in GR.ARMS},
                     "load_pilot": False, "port": TD.D.PORT, "kv": "f16", "resume": True, "graph_debug": False,
-                    "prompt_manifest_sha256": GR.registered_manifest_sha("131072"), "pilot_set": None,
+                    "prompt_manifest_sha256": GR.registered_manifest_sha(self.ctx), "pilot_set": None,
                     "registered_tags": self.order, "crash_gate": ZGATE, "offsets_zeroed": ZG,
-                    "request_limits": {str(k): v for k, v in GR.registered_limits(130048).items()},
+                    "request_limits": {str(k): v for k, v in GR.registered_limits(self.top).items()},
                     "target": "/r/models/UD-IQ4_XS/" + AR.TARGET_NAME, "server_bin": "/r/llama.cpp/build/bin/llama-server",
                     "draft": None, "target_files": [{"path": n, "sha256": s} for n, (_, s) in reg.items()],
                     "target_sha256": "t", "server_lib_sha256": {"libggml.so": "1" * 64},
@@ -2596,16 +2793,16 @@ class GRun:
     def server(self, arm: str, k: int) -> dict:
         mtp = TD.D.is_mtp(arm)
         n = 2 if mtp else 1
-        return {"instance": k, "server_pid": 1000 + k, "argv": GR.g_argv(self.man, arm, "131072"),
+        return {"instance": k, "server_pid": 1000 + k, "argv": GR.g_argv(self.man, arm, self.ctx),
                 "server_log": f"server_logs/{arm}__rep0__s{k}.log",
                 "server_identity": {"commit": "a274a3948", "model_path": self.man["target"]},
                 "server_lib_sha256": self.man["server_lib_sha256"], "server_mapped": {}, "server_env": {},
                 "cpus_allowed": "0-7", "wall_offset": 1.7e9,
-                "server_log_facts": {"n_slots": 1, "n_ctx_slot": 131072, "spec_started": mtp,
+                "server_log_facts": {"n_slots": 1, "n_ctx_slot": int(self.ctx), "spec_started": mtp,
                                      "spec_stats_types": ["draft-mtp"] if mtp else [], "spec_lines": mtp,
                                      "spec_params": ({"n_max": str(TD.D.depth(arm)), "n_min": "1", "p_min": "0.00",
                                                       "backend_sampling": "1"} if mtp else {})},
-                "ctx_facts": {"n_ubatch": [512] * n, "n_ctx_seq": [131072] * n, "kv_k_types": ["f16"] * (2 * n)}}
+                "ctx_facts": {"n_ubatch": [512] * n, "n_ctx_seq": [int(self.ctx)] * n, "kv_k_types": ["f16"] * (2 * n)}}
 
     def row(self, arm: str, b: int, tag: str, attempt=1, k=1, since=100.0, **kw) -> dict:
         m = self.meta[tag]
@@ -2667,7 +2864,7 @@ class GRun:
                               key=self.order.index)
                 m = self.manifest(square=False, block=b, tags=tags)
                 m["arms"] = {arm: TD.D.flags_of(arm)}
-                m["arm_concurrency"], m["arm_ctx"] = {arm: 1}, {arm: "131072"}
+                m["arm_concurrency"], m["arm_ctx"] = {arm: 1}, {arm: self.ctx}
                 (d / "manifest.json").write_text(json.dumps(m))
             f.write_text(json.dumps(rec))
         return self.dir
@@ -3286,6 +3483,80 @@ class TheReportsGates(unittest.TestCase):
             f.write_text(json.dumps(r))
         self.gated("retry_spec-mtpe-n1_rep2/spec-mtpe-n1__rep0.json records block 3, not 2", before=self.retried,
                    after=block)
+
+
+class TheReportAtAFallbackContext(unittest.TestCase):
+    """analysis/g_report.py on a run at -c 122880 or 114688: the fallback's own
+    manifest, its top level and its predictions' output."""
+
+    def run_at(self, ctx: str, rate=None):
+        sha = hashlib.sha256(GR.manifest_path(ctx).read_bytes()).hexdigest()
+        with mock.patch.object(GR, "registered_manifest_sha", lambda c: sha if c == ctx else None):
+            run = GRun(rate or noisy(GAIN, run_sd=0.02), ctx=ctx)
+            data = run.data()
+            rc, out = run.report()
+        return data, out
+
+    def test_each_fallback_run_is_read_at_its_own_top_level(self):
+        for ctx, top in FALLBACK.items():
+            with self.subTest(ctx=ctx):
+                data, out = self.run_at(ctx)
+                self.assertEqual(data["problems"], [])
+                self.assertEqual((data["top"], data["levels"]), (top, [1024, 16384, 65536, top]))
+                man = json.loads(GR.manifest_path(ctx).read_text())
+                n = {(p["doc"], p["length"]): p["n_tokens"]["on"] for p in man["prompts"]}
+                self.assertEqual(data["order"], registered_tags(top))
+                self.assertEqual({t: m["tokens"] for t, m in data["meta"].items()},
+                                 {t: n[(m["doc_id"], m["level"])] for t, m in data["meta"].items()})
+                self.assertTrue(out.startswith(f"# Phase G, g1_20261215_000000: 576 of 576 requests counted"), out[:200])
+                self.assertIn(f"| question | spec-mtpe-n1 | {top:,} |", out)
+                self.assertNotIn("130,048", out)
+
+    def test_a_fallback_run_reads_its_own_predictions_and_not_another_levels(self):
+        self.assertEqual(GR.predictions_output("131072"), ROOT / "analysis" / "g_predictions_output.md")
+        self.assertEqual(GR.predictions_output("122880"), ROOT / "analysis" / "g_predictions_output_122880.md")
+        got = GR.model_values("122880")
+        self.assertEqual(sorted(got), ["M1 shared", "M2 per query", "M3 per pass"])
+        self.assertIn(("e", 1, 121856), got["M2 per query"])
+        self.assertNotIn(("e", 1, 130048), got["M2 per query"])
+        self.assertIn(("e", 1, 130048), GR.model_values("131072")["M2 per query"])
+        # another context's output is not read as this one's
+        with mock.patch.object(GR, "predictions_output", lambda ctx: ROOT / "analysis" / "g_predictions_output.md"):
+            self.assertEqual(GR.model_values("122880"), {})
+        _, out = self.run_at("122880")
+        # each described value at the top level is set beside a model of this context's predictions
+        for arm in GR.MTP:
+            self.assertRegex(out, rf"- described: {arm} question at 121,856: \S+, nearest M\d ")
+        self.assertRegex(out, r"the baseline's retention at 121,856 against 1,024: .*random token ids, with the "
+                              r"offsets: 0\.\d+")
+
+    def test_g_more_reads_a_fallback_runs_own_prompt_files(self):
+        t = scratch()
+        man = GR.read_manifest("122880")
+        (t / "prompts_122880").mkdir()
+        for p in man["prompts"]:
+            (t / "prompts_122880" / p["file"]).write_text(json.dumps({"user": f"{p['doc']} {p['length']}"}))
+        _, meta = GR.prompt_meta(121856, "122880")
+        with mock.patch.object(GR, "PROMPT_DIR", t / "prompts"):
+            got = GM.prompt_tokens(str.split, meta, "122880")
+            self.assertEqual(len(got), 32)
+            self.assertEqual(got["g_c1_121856"], [doc_ids()["c1"], "121856"])
+            # the registered context's directory and manifest are not the fallback's
+            self.assertEqual(GM.prompt_tokens(str.split, meta, "131072"), {})
+
+    def test_a_manifest_whose_top_level_is_not_the_contexts_is_refused(self):
+        t = scratch()
+        (t / "bench").mkdir()
+        shutil.copy(GR.manifest_path("131072"), t / "bench" / "g_prompts_manifest_122880.json")
+        shutil.copy(ROOT / "bench" / "g_sources.json", t / "bench" / "g_sources.json")
+        with mock.patch.object(GR, "ROOT", t):
+            with self.assertRaises(SystemExit) as cm:
+                GR.prompt_meta(121856, "122880")
+            self.assertIn("not a top level of 121856 for -c 122880", str(cm.exception))
+            (t / "bench" / "g_prompts_manifest_122880.json").unlink()
+            with self.assertRaises(SystemExit) as cm:
+                GR.server_model("122880")
+            self.assertIn("bench/g_prompts_manifest_122880.json cannot be read", str(cm.exception))
 
 
 class TheBoundsAndPredictions(unittest.TestCase):

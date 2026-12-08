@@ -3366,3 +3366,46 @@ depth 1 fails the crash rule; how the predictions are scored; how the answer
 check matches; and that the cleanup pauses the runner's server with the runner
 (Clock state). The limit formula's wording (Hang) now matches
 `analysis/g_predictions.py`. Nothing else changed.
+
+### Addendum of 2026-12-08: the memory margin failed, so `-c 122880`
+
+The load pilot ran on 2026-12-08 on commit ed951a8, at `-c 131072` with both
+clock offsets at 0 (`results/pilot/gload_20261208_074549`). Each arm
+answered its seven requests on its first server and at the first attempt,
+and no server crashed. `bench/g_control.py` failed the pilot on the memory
+margin alone. The peaks from the runner's sampler were 22,613 MiB for
+`baseline`, 23,901 MiB for `spec-mtpe-n1` and 23,903 MiB for
+`spec-mtpe-n2`, against at most 23,611 MiB, 512 under the 24,123 MiB CUDA
+reports: both MTP arms failed the margin, and the baseline did not.
+
+Therefore, as registered (Load pilot and positive control), every arm moves
+to `-c 122880` with a top level of 121,856, and a new load pilot follows at
+that context before the run. The arms, the other levels and every rule above
+apply as written, with 121,856 as the top level.
+
+The fallback's prompts were built by `bench/g_prompts.py` with 121,856 in
+place of 130,048 (`--ctx 122880`). Their manifest is a file of its own,
+`bench/g_prompts_manifest_122880.json`, and their prompt files go to
+`bench/g_build/prompts_122880/`; the registered manifest and its files are
+unchanged. The 24 prompts at 1,024, 16,384 and 65,536 are the registered
+manifest's, entry for entry, with the same file sha256. At 121,856 the
+counts with thinking on are 121,640 to 121,855. The build kept every partial
+piece out of 160 to 230 tokens as before, but two prompts at 121,856 have a
+partial piece in the range of 150 to 340 tokens named under "The Xid 109
+hang": b1 has one of 290 tokens and b4 one of 268. The registered prompts
+have none there.
+
+The context and the sha256 of its manifest, the line `bench/run_d.sh` and
+`analysis/g_report.py` read before a run at this context:
+
+`-c 122880` `1c1f322d7b2fcd2f77399e2d270e6ec396bbf45889cddcb3f05d32eacf14d04d`
+
+The code that adds the length to `bench/g_prompts.py` (its levels for each
+`-c`, from `FALLBACK_TOPS` beside `LENGTHS`; `LENGTHS` itself keeps the four
+registered levels, so the registered manifest is unchanged) and lets
+`analysis/g_predictions.py` take the top level from the manifest (`--ctx`),
+together with the runner, the driver's prompt check, `bench/g_control.py` and
+the reports, is commit c57e387418acfb158b96f1fcc79cbcc537e7ce93, which also
+adds the manifest. The planning figures at this top level, from
+`analysis/g_predictions.py --ctx 122880`, are in
+`analysis/g_predictions_output_122880.md`.

@@ -24,7 +24,8 @@ Over the counted requests (g_report's `table`), by arm and level:
   the copy measure, the share of generated tokens in a run of eight or more
   tokens found verbatim in the prompt, against acceptance: counted with
   bench/g_prompts.py's tokenizer, which reads the GGUF's vocabulary and loads
-  no weights; the prompts are read from bench/g_build/prompts/;
+  no weights; the prompts are read from bench/g_build/prompts/ (prompts_<ctx>/
+  for the memory fallback's contexts);
 - the rate against requests since a restart, relative to the same request's
   mean over its blocks;
 - the maximum clocks offsets.txt recorded when the offsets were zeroed.
@@ -237,12 +238,12 @@ def think_split(row: dict) -> tuple[str, str]:
     return r, c
 
 
-def load_tokenizer(gguf: Path | None):
+def load_tokenizer(gguf: Path | None, ctx: str = "131072"):
     """bench/g_prompts.py's tokenizer, or (None, why)."""
     try:
         gp = _bench("g_prompts")
         tok = gp.Tokenizer.from_gguf(gguf or gp.default_gguf())
-        man = json.loads((ROOT / "bench" / "g_prompts_manifest.json").read_text(encoding="utf-8"))
+        man = G.read_manifest(ctx)
         if tok.identity() != man.get("tokenizer_identity"):
             return None, "the tokenizer's identity is not the manifest's"
         return tok, None
@@ -250,13 +251,13 @@ def load_tokenizer(gguf: Path | None):
         return None, f"{type(e).__name__}: {e}"
 
 
-def prompt_tokens(encode, meta: dict) -> dict:
-    """{tag: the prompt's user text in tokens}, from the built prompt files."""
-    man = json.loads((ROOT / "bench" / "g_prompts_manifest.json").read_text(encoding="utf-8"))
+def prompt_tokens(encode, meta: dict, ctx: str = "131072") -> dict:
+    """{tag: the prompt's user text in tokens}, from the built prompt files of -c ctx."""
+    man = G.read_manifest(ctx)
     files = {(p["doc"], p["length"]): p["file"] for p in man["prompts"]}
     out = {}
     for tag, m in meta.items():
-        f = ROOT / "bench" / "g_build" / "prompts" / str(files.get((m["doc_id"], m["level"])))
+        f = G.prompt_dir(ctx) / str(files.get((m["doc_id"], m["level"])))
         if f.is_file():
             out[tag] = encode(json.loads(f.read_text(encoding="utf-8"))["user"])
     return out
@@ -417,7 +418,7 @@ def described(tab: dict, sub: dict, data: dict, levels: list[int], samples: list
     if tok is None:
         print(f"- not counted: {why}")
     else:
-        ptoks = prompt_tokens(tok.encode, data["meta"])
+        ptoks = prompt_tokens(tok.encode, data["meta"], data["ctx"])
         for arm in G.ARMS:
             for lv in levels:
                 rows = [a for a in sub.values() if a["arm"] == arm and a["level"] == lv]
@@ -461,7 +462,7 @@ def main(argv: list[str]) -> int:
     print(f"# Phase G, described: {run_dir.name}, {len(tab)} counted requests\n")
 
     samples = D.telemetry(run_dir)
-    tok, why = load_tokenizer(gguf)
+    tok, why = load_tokenizer(gguf, data["ctx"])
     described(tab, tab, data, levels, samples, tok, why, "")
     for genre in ("book", "code"):
         sub = {k: a for k, a in tab.items() if data["meta"][a["tag"]]["genre"] == genre}

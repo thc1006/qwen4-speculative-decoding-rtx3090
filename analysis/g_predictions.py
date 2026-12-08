@@ -2,6 +2,10 @@
 
     python3 analysis/g_predictions.py > analysis/g_predictions_output.md
     python3 analysis/g_predictions.py --pp <pilot dir>/pp.json   (after the load pilot)
+    python3 analysis/g_predictions.py --ctx 122880 > analysis/g_predictions_output_122880.md
+        the memory fallback's context (122880 or 114688): the prompts' manifest
+        of that context (bench/g_prompts_manifest_<ctx>.json), whose last level
+        is the top level every figure below uses; --pp goes with it
 
 Nothing here is measured. Every input is read from a file committed in this
 repository, named beside the reader that takes it; the script stops if a file
@@ -69,12 +73,15 @@ N_BATCH = 2048                # the server's default, as in every phase
 CKPT = (4 + UB, 4)            # tools/server/server-context.cpp:4490 at a274a3948
 HANG_CHUNKS = (150, 340)      # docs/xid_findings.md: failures at main chunks 150 to 340 at the default -ub
 SCEN_MARGIN = 2.0             # a planning scenario: twice Phase B's prompt times (assumed)
-LIMITS = {1024: 120, 16384: 120, 65536: 180, 130048: 300}
+# the registered limits ("Hang"): the three lower levels', and the top level's, whatever -c gives it
+LOW_LIMITS = {1024: 120, 16384: 120, 65536: 180}
+TOP_LIMIT = 300
 FALLBACK = {131072: 130048, 122880: 121856, 114688: 113664}
 MARGIN_MIB = 512
 ALPHA = 0.05
 OVERHEAD_ARMRUN = 30.0        # s: start (ready in 12 to 14 s in Phase A's pilot), warm-up, teardown; assumed
-PILOT = [("b1", 1024), ("b1", 16384), ("b1", 65536), ("b1", 130048), ("c1", 130048), ("b2", 130048),
+# the load pilot's requests; None is the top level
+PILOT = [("b1", 1024), ("b1", 16384), ("b1", 65536), ("b1", None), ("c1", None), ("b2", None),
          ("b1", 16384)]
 DOC_ORDER = ["b1", "c1", "b2", "c2", "b3", "c3", "b4", "c4"]
 LEVEL_ROWS = [0, 2, 1, 3, 2, 0, 3, 1]
@@ -352,17 +359,33 @@ def overhead_req(n_tokens: int) -> float:
     return 1.0 + 1.5 * n_tokens / 100_000      # assumed: HTTP, template, tokenising
 
 
+def manifest_for(ctx: int) -> str:
+    """The prompts' manifest of a run at -c ctx (bench/g_prompts.py's manifest_path)."""
+    if ctx not in FALLBACK:
+        raise SystemExit(f"--ctx {ctx} is not one of {', '.join(map(str, FALLBACK))}")
+    return MANIFEST if ctx == 131072 else MANIFEST.replace(".json", f"_{ctx}.json")
+
+
 # ---------------------------------------------------------------- main ----
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pp", help="the load pilot's prompt-processing seconds, {arm: {level: [s, ...]}}")
+    ap.add_argument("--ctx", type=int, default=131072, help="the run's -c: 131072, or the memory fallback's "
+                    "122880 or 114688, whose manifest gives the top level")
     args = ap.parse_args(argv)
     M = Model()
-    man_bytes = (ROOT / MANIFEST).read_bytes()
+    manifest = manifest_for(args.ctx)
+    man_bytes = (ROOT / manifest).read_bytes()
     man = json.loads(man_bytes)
     src = json.loads(read(SOURCES))
     levels = man["lengths"]
-    assert levels == sorted(LIMITS), (levels, sorted(LIMITS))
+    # the top level is the manifest's last, and must be the one -c gives
+    top = levels[-1]
+    if levels[:-1] != sorted(LOW_LIMITS) or top != FALLBACK[args.ctx]:
+        raise SystemExit(f"{manifest}: levels {levels}, not {sorted(LOW_LIMITS)} and {FALLBACK[args.ctx]}, "
+                         f"the top level of -c {args.ctx}")
+    LIMITS = {**LOW_LIMITS, top: TOP_LIMIT}
+    pilot = [(lab, top if L is None else L) for lab, L in PILOT]
     docs = [d["id"] for d in src["documents"]]
     books = [d for d in docs if d.startswith("book-")]
     code = [d for d in docs if d.startswith("code-")]
@@ -375,12 +398,12 @@ def main(argv=None) -> int:
 
     print("# Phase G: predictions and planning figures (derivations, not evidence)\n")
     print("Inputs: " + ", ".join(f"`{x}`" for x in (B_REPORT, B_EXTRA, A_MORE, A_REPORT, E_MORE, PREREG,
-                                                     MANIFEST, SOURCES, REPLAY)) + ", and the server logs and "
+                                                     manifest, SOURCES, REPLAY)) + ", and the server logs and "
           "pilot records named in the memory section.\n")
 
     # ------------------------------------------------------- material ----
     print("## The prompts\n")
-    print(f"`{MANIFEST}`: sha256 {hashlib.sha256(man_bytes).hexdigest()}, {len(man['prompts'])} prompts, "
+    print(f"`{manifest}`: sha256 {hashlib.sha256(man_bytes).hexdigest()}, {len(man['prompts'])} prompts, "
           f"lengths {', '.join(f'{L:,}' for L in levels)}, tokenizer identity {man['tokenizer_identity'][:12]}..., "
           f"system \"{man['system']}\".\n")
     print("| label | document | kind | final passage, tokens | " + " | ".join(f"tokens at {L:,}" for L in levels) + " |")
@@ -480,30 +503,34 @@ def main(argv=None) -> int:
     for L in levels:
         x = M.x(mean_n[L])
         print(f"| {L:,} | {mean_n[L]:,.0f} | {mean_n[L] + GEN / 2:,.0f} | {x:.4f} | {M.base_rate / (1 + x):.1f} | {1 / (1 + x):.3f} |")
-    for t in (121856, 113664):
+    # the fallback's top levels below this run's
+    lower = [t for t in FALLBACK.values() if t < top]
+    for t in lower:
         print(f"- fallback top level {t:,} (counts taken as 50 under it): x' {M.x(t - 50):.4f}")
 
     # ----------------------------------------------------- predictions ----
     print("\n## Ratio to no speculation, interaction with 1,024, step cost\n")
     print(f"Phase A, held fixed: tokens a step (n - 1)/steps {M.tau[1]:.4f} and {M.tau[2]:.4f}; step cost n / steps / "
           f"ratio {M.cost[1]:.3f} and {M.cost[2]:.3f}; ratio to no speculation {M.a_ratio[1]} and {M.a_ratio[2]}.\n")
-    print("| model | depth | R at 1,024 | R at 16,384 | R at 65,536 | R at 130,048 | e at 16,384 | e at 65,536 | e at 130,048 |")
+    print(f"| model | depth | R at 1,024 | R at 16,384 | R at 65,536 | R at {top:,} | e at 16,384 | e at 65,536 | e at {top:,} |")
     print("|---|---|---|---|---|---|---|---|---|")
     for m in M.models:
         for n in (1, 2):
             rs = [M.ratio(n, mean_n[L], m) for L in levels]
             print(f"| {m} | {n} | " + " | ".join(f"{r:.3f}" for r in rs) + " | "
                   + " | ".join(f"{r / rs[0]:.3f}" for r in rs[1:]) + " |")
-    shift = max(abs(M.ratio(n, t - 50, m) - M.ratio(n, mean_n[130048], m)) / M.ratio(n, mean_n[1024], m)
-                for m in M.models for n in (1, 2) for t in (121856, 113664))
-    print(f"\nLargest change of an interaction when the top level falls to 121,856 or 113,664: {shift:.3f}")
-    print("\n| model | depth | S at 1,024 | S at 65,536 | S at 130,048 | S(130,048) / S(1,024) |")
+    if lower:
+        shift = max(abs(M.ratio(n, t - 50, m) - M.ratio(n, mean_n[top], m)) / M.ratio(n, mean_n[1024], m)
+                    for m in M.models for n in (1, 2) for t in lower)
+        print(f"\nLargest change of an interaction when the top level falls to "
+              f"{' or '.join(f'{t:,}' for t in lower)}: {shift:.3f}")
+    print(f"\n| model | depth | S at 1,024 | S at 65,536 | S at {top:,} | S({top:,}) / S(1,024) |")
     print("|---|---|---|---|---|---|")
     for m in M.models:
         for n in (1, 2):
-            s = [M.step(n, mean_n[L], m) for L in (1024, 65536, 130048)]
+            s = [M.step(n, mean_n[L], m) for L in (1024, 65536, top)]
             print(f"| {m} | {n} | {s[0]:.3f} | {s[1]:.3f} | {s[2]:.3f} | {s[2] / s[0]:.3f} |")
-    print("\nDepth 2 over depth 1, and its value at 130,048 over its value at 1,024:")
+    print(f"\nDepth 2 over depth 1, and its value at {top:,} over its value at 1,024:")
     for m in M.models:
         a = [M.ratio(2, mean_n[L], m) / M.ratio(1, mean_n[L], m) for L in levels]
         print(f"- {m}: " + ", ".join(f"{L:,}: {v:.3f}" for L, v in zip(levels, a)) + f"; {a[-1] / a[0]:.3f}")
@@ -512,9 +539,9 @@ def main(argv=None) -> int:
     print("|---|---|---|---|")
     for m, (fd, fr) in M.split.items():
         print(f"| {m} | {fd(1):.1f} / {fd(2):.1f} | {fr(1):.1f} / {fr(2):.1f} | {fd(1) + fr(1):.1f} / {fd(2) + fr(2):.1f} |")
-    x13 = M.x(mean_n[130048])
+    x13 = M.x(mean_n[top])
     tg0 = M.b_rates[0][0]
-    print(f"\nAt 130,048 a plain token grows by x' = {x13:.4f} plain tokens, {1000 * x13 / tg0:.3f} ms at Phase B's "
+    print(f"\nAt {top:,} a plain token grows by x' = {x13:.4f} plain tokens, {1000 * x13 / tg0:.3f} ms at Phase B's "
           f"depth-0 tg128 ({tg0} tok/s). Phase E: plain token {M.e_plain} ms; depth 1 step {M.e_rows['spec-mtpe-n1'][0]}, "
           f"drafting {M.e_rows['spec-mtpe-n1'][1]}; depth 2 step {M.e_rows['spec-mtpe-n2'][0]}, drafting {M.e_rows['spec-mtpe-n2'][1]} ms.")
 
@@ -526,8 +553,8 @@ def main(argv=None) -> int:
           f"({lo:.4f} to {hi:.4f}, 40 prompts): at most {sd:.4f}.")
     hw = t_quantile(1 - 0.0125 / 2, 7) * sd / math.sqrt(8)
     print(f"- 8 documents: 98.75 % half-width about {100 * (math.exp(hw) - 1):.1f} % of a level's ratio (document term alone)")
-    print(f"- under M3, depth 1 at 130,048: ratio {M.ratio(1, mean_n[130048], 'M3 per pass'):.3f}, lower bound near "
-          f"{M.ratio(1, mean_n[130048], 'M3 per pass') / math.exp(hw):.3f}; at 65,536 {M.ratio(1, mean_n[65536], 'M3 per pass'):.3f}")
+    print(f"- under M3, depth 1 at {top:,}: ratio {M.ratio(1, mean_n[top], 'M3 per pass'):.3f}, lower bound near "
+          f"{M.ratio(1, mean_n[top], 'M3 per pass') / math.exp(hw):.3f}; at 65,536 {M.ratio(1, mean_n[65536], 'M3 per pass'):.3f}")
 
     # ---------------------------------------------------------- crashes ----
     rep = replay()
@@ -649,7 +676,7 @@ def main(argv=None) -> int:
     for name, factor in rows:
         ar = {a: (OVERHEAD_ARMRUN + sum(request(a, L, factor) for L in levels) * len(docs)) / 60 for a in ARMS}
         block = sum(ar.values())
-        pil = sum(OVERHEAD_ARMRUN + sum(request(a, L, factor) for _, L in PILOT) for a in ARMS) / 60
+        pil = sum(OVERHEAD_ARMRUN + sum(request(a, L, factor) for _, L in pilot) for a in ARMS) / 60
         print(f"| {name} | {' / '.join(f'{v:.1f}' for v in ar.values())} | {block:.1f} | {BLOCKS * block / 60:.2f} | {pil:.1f} |")
     name, factor = ("Phase B pp512 as it is", 1.0) if pilot_pp is None else ("pilot", None)
     mean_req = {L: sum(request(a, L, factor) for a in ARMS) / len(ARMS) for L in levels}
@@ -697,7 +724,7 @@ def main(argv=None) -> int:
 
     # ----------------------------------------------------------- pilot ----
     print("\n## The load pilot's requests\n")
-    print("Per arm, in this order: " + ", ".join(f"{lab} ({label[lab]}) at {L:,}" for lab, L in PILOT)
+    print("Per arm, in this order: " + ", ".join(f"{lab} ({label[lab]}) at {L:,}" for lab, L in pilot)
           + "; the second 16,384-token request of b1 checks that nothing is reused.")
     return 0
 

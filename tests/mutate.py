@@ -15,6 +15,12 @@ MUTATIONS order whatever finished first, so the output is the serial run's.
 Before any mutation, every named test is run once on an unmutated mirror and
 must pass: a test that fails clean would make its mutation read as caught.
 Bytecode is not written, so a cached .pyc cannot outlive a restore.
+
+After each run every process whose working directory is inside that run's
+mirror or its TMPDIR is killed, found by /proc/PID/cwd and never by name: a
+mutation that breaks a driver's cleanup can leave a sampler loop in a session
+of its own, which the group kill does not reach. Each line says how many it
+killed.
 """
 from __future__ import annotations
 
@@ -24,6 +30,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1454,8 +1461,8 @@ MUTATIONS = [
      'tests.test_phase_d.TheMutationRunner.test_each_run_has_its_own_tmpdir_and_no_stdin'),
     ("mutate.py: a run's TMPDIR is left behind",
      'tests/mutate.py',
-     '    finally:\n        shutil.rmtree(tmp, ignore_errors=True)\n',
-     '    finally:\n        pass\n',
+     '            killed.extend(gone)\n        shutil.rmtree(tmp, ignore_errors=True)\n',
+     '            killed.extend(gone)\n',
      'tests.test_phase_d.TheMutationRunner.test_each_run_has_its_own_tmpdir_and_no_stdin'),
     ('mutate.py: MUTATE_JOBS takes any Unicode digit',
      'tests/mutate.py',
@@ -3176,8 +3183,8 @@ MUTATIONS += [
      G + 'TheDriverRunsG1.test_g1_needs_a_passing_control_of_this_clean_commit'),
     ("G-D4 the prompts are not rebuilt and compared before the run",
      'bench/run_d.sh',
-     'if [ "$ZERO" = 1 ]; then\n  python3 bench/g_prompts.py check --offline',
-     'if false; then\n  python3 bench/g_prompts.py check --offline',
+     'if [ "$ZERO" = 1 ]; then\n  G_CHECK="python3 bench/g_prompts.py check --offline"',
+     'if false; then\n  G_CHECK="python3 bench/g_prompts.py check --offline"',
      G + 'TheDriverRunsG1.test_the_prompts_are_checked_before_anything'),
     ("G-D4 g1's argv is checked as Phase D's",
      'bench/run_d.sh',
@@ -3586,6 +3593,148 @@ MUTATIONS += [
 ]
 
 
+# The memory fallback (PREREGISTRATION.md, Phase G): -c 122880 or 114688, each
+# with a manifest and prompt files of its own and its own top level.
+GFB = G + 'TheLongPromptsAreTheManifests.'
+GFR = G + 'TheReportAtAFallbackContext.'
+GFP = 'tests.test_g_prompts.TheFallbackContextsHaveTheirOwnFiles.'
+MUTATIONS += [
+    ("FB1 the runner reads the registered manifest at every context",
+     'bench/retest_runner.py',
+     '    return "g_prompts_manifest.json" if ctx == G_CTX_REGISTERED else f"g_prompts_manifest_{ctx}.json"',
+     '    return "g_prompts_manifest.json"',
+     GFB + 'test_the_runner_names_the_files_bench_g_prompts_writes'),
+    ("FB1 the runner reads the registered prompt files at every context",
+     'bench/retest_runner.py',
+     '    return "prompts" if ctx == G_CTX_REGISTERED else f"prompts_{ctx}"',
+     '    return "prompts"',
+     GFB + 'test_the_runner_names_the_files_bench_g_prompts_writes'),
+    ("FB1 a fallback run's files are checked against the registered manifest",
+     'bench/retest_runner.py',
+     '    mfile = here / g_manifest_name(CTX)\n',
+     '    mfile = here / g_manifest_name(G_CTX_REGISTERED)\n',
+     GFB + 'test_a_fallback_context_reads_its_own_manifest_and_files'),
+    ("FB2 g_prompts.py builds the registered levels at every context",
+     'bench/g_prompts.py',
+     '    return (*LENGTHS[:-1], FALLBACK_TOPS[ctx])',
+     '    return LENGTHS',
+     GFP + 'test_the_levels_and_files_of_each_context'),
+    ("FB2 g_prompts.py writes a fallback's manifest over the registered one",
+     'bench/g_prompts.py',
+     '    return MANIFEST if ctx == CTX else MANIFEST.with_name(f"{MANIFEST.stem}_{ctx}{MANIFEST.suffix}")',
+     '    return MANIFEST',
+     GFP + 'test_the_levels_and_files_of_each_context'),
+    ("FB2 a fallback's prompts below the top are not compared with the registered manifest",
+     'bench/g_prompts.py',
+     '        base = fallback_diffs(json.loads(MANIFEST.read_text(encoding="utf-8")), man)',
+     '        base = []',
+     GFP + 'test_the_command_line_writes_and_checks_a_fallback_manifest_beside_the_registered'),
+    ("FB2 a fallback manifest that changes a registered prompt is written",
+     'bench/g_prompts.py',
+     '    if a.command == "manifest":\n        if base:',
+     '    if a.command == "manifest":\n        if False:',
+     GFP + 'test_the_command_line_writes_and_checks_a_fallback_manifest_beside_the_registered'),
+    ("FB2 the comparison passes over the prompts below the top",
+     'bench/g_prompts.py',
+     '        if rp.get(key) != mp.get(key):\n            diffs.append(f"{key[0]} {key[1]}: not the registered',
+     '        if False:\n            diffs.append(f"{key[0]} {key[1]}: not the registered',
+     GFP + 'test_a_fallback_manifest_that_changes_a_registered_prompt_is_caught'),
+    ("FB2 the comparison passes over the manifest's other fields",
+     'bench/g_prompts.py',
+     '        if k not in ("lengths", "prompts", "total_prompt_tokens") and registered.get(k) != man.get(k):',
+     '        if False:',
+     GFP + 'test_a_fallback_manifest_that_changes_a_registered_prompt_is_caught'),
+    ("FB3 the driver checks the registered prompts at a fallback context",
+     'bench/run_d.sh',
+     '  [ "$G_CTX" = 131072 ] || G_CHECK="$G_CHECK --ctx $G_CTX"',
+     '  true || G_CHECK="$G_CHECK --ctx $G_CTX"',
+     G + 'TheDriverRunsG1.test_a_fallback_context_with_its_addendum_runs_at_its_own_top_level'),
+    ("FB4 the report reads the registered manifest at every context",
+     'analysis/g_report.py',
+     '    return ROOT / "bench" / ("g_prompts_manifest.json" if ctx == "131072" else f"g_prompts_manifest_{ctx}.json")',
+     '    return ROOT / "bench" / "g_prompts_manifest.json"',
+     GFB + 'test_the_runner_names_the_files_bench_g_prompts_writes'),
+    ("FB4 the report compares the registered prompt files at every context",
+     'analysis/g_report.py',
+     '    return PROMPT_DIR if ctx == "131072" else PROMPT_DIR.with_name(f"{PROMPT_DIR.name}_{ctx}")',
+     '    return PROMPT_DIR',
+     GFB + 'test_the_runner_names_the_files_bench_g_prompts_writes'),
+    ("FB4 a manifest whose last level is not the context's top is read",
+     'analysis/g_report.py',
+     '    if (man.get("lengths") or [None])[-1] != TOPS[ctx]:',
+     '    if False:',
+     GFR + 'test_a_manifest_whose_top_level_is_not_the_contexts_is_refused'),
+    ("FB4 a fallback run's requests are counted against the registered manifest",
+     'analysis/g_report.py',
+     '    order, meta = prompt_meta(top, ctx)\n',
+     '    order, meta = prompt_meta(top)\n',
+     GFR + 'test_each_fallback_run_is_read_at_its_own_top_level'),
+    ("FB4 a fallback run's tree is checked for the registered manifest",
+     'analysis/g_report.py',
+     '    tree = manifest_path(ctx).read_bytes()\n',
+     '    tree = manifest_path("131072").read_bytes()\n',
+     GFR + 'test_each_fallback_run_is_read_at_its_own_top_level'),
+    ("FB4 the predictions of another top level are read as this one's",
+     'analysis/g_report.py',
+     '    if not re.search(rf"^\\| model \\| depth \\| R at 1,024 \\|.* \\| e at {top:,} \\|$", text, re.M):',
+     '    if False:',
+     GFR + 'test_a_fallback_run_reads_its_own_predictions_and_not_another_levels'),
+    ("FB4 a fallback run is described from the registered predictions",
+     'analysis/g_report.py',
+     '    models = model_values(data["ctx"])\n',
+     '    models = model_values()\n',
+     GFR + 'test_a_fallback_run_reads_its_own_predictions_and_not_another_levels'),
+    ("FB4 a fallback run's retention is set beside the registered levels'",
+     'analysis/g_report.py',
+     '    pred = D.read_text(predictions_output(data["ctx"])) or ""',
+     '    pred = D.read_text(predictions_output("131072")) or ""',
+     GFR + 'test_a_fallback_run_reads_its_own_predictions_and_not_another_levels'),
+    ("FB5 the pilot's control reads the registered manifest at every context",
+     'bench/g_control.py',
+     '    gctx = mctx if mctx in G.TOPS else "131072"\n',
+     '    gctx = "131072"\n',
+     GCT + 'test_a_fallback_pilot_is_checked_at_its_own_top_level'),
+    ("FB6 g_more.py reads the registered prompt files at every context",
+     'analysis/g_more.py',
+     '        f = G.prompt_dir(ctx) / str(files.get((m["doc_id"], m["level"])))',
+     '        f = G.prompt_dir("131072") / str(files.get((m["doc_id"], m["level"])))',
+     GFR + 'test_g_more_reads_a_fallback_runs_own_prompt_files'),
+    ("FB7 g_predictions.py reads the registered manifest whatever --ctx says",
+     'analysis/g_predictions.py',
+     '    manifest = manifest_for(args.ctx)\n',
+     '    manifest = MANIFEST\n',
+     G + 'TheDriverRunsG1.test_g_predictions_takes_the_top_level_from_the_fallbacks_manifest'),
+    ("FB7 g_predictions.py takes a manifest whose top level is not the context's",
+     'analysis/g_predictions.py',
+     '    if levels[:-1] != sorted(LOW_LIMITS) or top != FALLBACK[args.ctx]:',
+     '    if False:',
+     G + 'TheDriverRunsG1.test_g_predictions_refuses_a_manifest_whose_top_level_is_not_the_contexts'),
+    ("FB7 g_predictions.py keeps the registered top level's limit",
+     'analysis/g_predictions.py',
+     '    LIMITS = {**LOW_LIMITS, top: TOP_LIMIT}',
+     '    LIMITS = {**LOW_LIMITS, 130048: TOP_LIMIT}',
+     G + 'TheDriverRunsG1.test_g_predictions_takes_the_top_level_from_the_fallbacks_manifest'),
+    ("FB7 g_predictions.py's tables name the registered top level",
+     'analysis/g_predictions.py',
+     '    print(f"\\n| model | depth | S at 1,024 | S at 65,536 | S at {top:,} | S({top:,}) / S(1,024) |")',
+     '    print("\\n| model | depth | S at 1,024 | S at 65,536 | S at 130,048 | S(130,048) / S(1,024) |")',
+     G + 'TheDriverRunsG1.test_g_predictions_takes_the_top_level_from_the_fallbacks_manifest'),
+]
+# tests/mutate.py itself: what a broken cleanup left in a mirror
+MUTATIONS += [
+    ("MR1 nothing left in a mirror is killed after its run",
+     'tests/mutate.py',
+     '        gone = kill_strays([cwd, Path(tmp)])\n',
+     '        gone = []\n',
+     'tests.test_phase_d.TheMutationRunner.test_a_process_left_in_the_mirror_is_killed_by_its_working_directory'),
+    ("MR1 what runs beside the mirror is killed too",
+     'tests/mutate.py',
+     '        gone = kill_strays([cwd, Path(tmp)])\n',
+     '        gone = kill_strays([cwd.parent])\n',
+     'tests.test_phase_d.TheMutationRunner.test_a_process_left_in_the_mirror_is_killed_by_its_working_directory'),
+]
+
+
 def tracked() -> list[str]:
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
                          text=True, check=True).stdout
@@ -3604,10 +3753,53 @@ def mirror(dst: Path) -> None:
 TIMEOUT = 600   # seconds for one test run
 
 
-def run(test: str, cwd: Path) -> str:
+def strays(roots: list[Path]) -> list[int]:
+    """Processes whose working directory is one of `roots` or inside one, read
+    from /proc/PID/cwd (a removed directory reads with " (deleted)" after it,
+    still under its root), never matched by name; this process is never one."""
+    rs = [os.path.realpath(r) for r in roots]
+    out = []
+    for d in os.listdir("/proc"):
+        if not d.isdigit() or int(d) == os.getpid():
+            continue
+        try:
+            cwd = os.readlink(f"/proc/{d}/cwd")
+        except OSError:
+            continue
+        if any(cwd == r or cwd.startswith(r + os.sep) or cwd == r + " (deleted)" for r in rs):
+            out.append(int(d))
+    return out
+
+
+def kill_strays(roots: list[Path]) -> list[int]:
+    """SIGKILL every stray under `roots`, read again until none is left (a loop
+    can start a child between two reads); the pids killed."""
+    killed: list[int] = []
+    for _ in range(20):
+        pids = [x for x in strays(roots) if x not in killed]
+        if not pids:
+            break
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+                killed.append(pid)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.05)
+    return killed
+
+
+def run_into(test: str, killed: list[int], cwd: Path) -> str:
+    """run() with the mirror last, as a pool worker passes it."""
+    return run(test, cwd, killed)
+
+
+def run(test: str, cwd: Path, killed: list[int] | None = None) -> str:
     """'ok', 'failed' (an assertion failed, nothing errored), 'errored' or
     'timeout' (the run passed TIMEOUT; its whole process group is killed, so a
-    child it started does not outlive it)."""
+    child it started does not outlive it). Every process left with its working
+    directory in the mirror or the run's TMPDIR is killed after it, and its pid
+    added to `killed`."""
     # a TMPDIR of its own beside the mirror: runs in other mirrors share nothing
     tmp = tempfile.mkdtemp(prefix="tmp-", dir=cwd.parent)
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TMPDIR=tmp)
@@ -3631,6 +3823,10 @@ def run(test: str, cwd: Path) -> str:
             p.stderr.close()
             return "timeout"
     finally:
+        # what a broken cleanup left in a session of its own, which the group kill missed
+        gone = kill_strays([cwd, Path(tmp)])
+        if killed is not None:
+            killed.extend(gone)
         shutil.rmtree(tmp, ignore_errors=True)
     tail = err.strip().splitlines()[-1] if err.strip() else ""
     if p.returncode == 0 and tail.startswith("OK"):
@@ -3665,17 +3861,19 @@ def one(mutation, m: Path) -> tuple[str, int]:
     for g, d_ in zip(goods, defects):
         out = out.replace(g, d_)
     p.write_text(out, encoding="utf-8")
+    killed: list[int] = []
     try:
-        got = run(test, m)
+        got = run(test, m, killed)
     finally:
         p.write_text(src, encoding="utf-8")
+    note = f" (killed {len(killed)} processes left in its mirror)" if killed else ""
     if got == "ok":
-        return f"SURVIVED {desc}", 1
+        return f"SURVIVED {desc}{note}", 1
     if got == "errored":
-        return f"ERRORED  {desc}: the test raised instead of failing an assertion", 1
+        return f"ERRORED  {desc}: the test raised instead of failing an assertion{note}", 1
     if got == "timeout":
-        return f"ERRORED  {desc}: the test did not finish within {TIMEOUT} s", 1
-    return f"caught   {desc}", 0
+        return f"ERRORED  {desc}: the test did not finish within {TIMEOUT} s{note}", 1
+    return f"caught   {desc}{note}", 0
 
 
 def main() -> int:
@@ -3692,9 +3890,12 @@ def main() -> int:
         if n == 1:
             # one worker: the order and timing of the serial version, line by line
             for test in controls:
-                if run(test, mirrors[0]) != "ok":
+                killed: list[int] = []
+                if run(test, mirrors[0], killed) != "ok":
                     print(f"CONTROL FAILED {test}: it does not pass on the unmutated tree", flush=True)
                     bad += 1
+                if killed:
+                    print(f"CONTROL LEFT {len(killed)} processes in its mirror, killed: {test}", flush=True)
             if bad:
                 return 1
             for mutation in MUTATIONS:
@@ -3718,11 +3919,14 @@ def main() -> int:
                 finally:
                     free.put(m)
             with cf.ThreadPoolExecutor(max_workers=n) as pool:
-                ok = list(pool.map(lambda t: with_mirror(run, t), controls))
+                left: dict[str, list[int]] = {t: [] for t in controls}
+                ok = list(pool.map(lambda t: with_mirror(run_into, t, left[t]), controls))
                 for test, got in zip(controls, ok):
                     if got != "ok":
                         print(f"CONTROL FAILED {test}: it does not pass on the unmutated tree", flush=True)
                         bad += 1
+                    if left[test]:
+                        print(f"CONTROL LEFT {len(left[test])} processes in its mirror, killed: {test}", flush=True)
                 if bad:
                     return 1
                 for line, k in pool.map(lambda mu: with_mirror(one, mu), MUTATIONS):
