@@ -73,7 +73,8 @@ LOW = (1024, 16384, 65536)
 SHORT, MID = 1024, 65536
 DOCS = tuple(GP.DOC_ORDER)          # b1 c1 b2 c2 b3 c3 b4 c4
 ROUNDS = ("sq1", "retry", "retry2")
-# the built prompts (bench/g_prompts.py build), each compared with the manifest's sha256 when present
+# the built prompts (bench/g_prompts.py build), each compared with the manifest's sha256 when present;
+# the memory fallback's beside them in prompts_<ctx>, with their own manifest (prompt_dir, manifest_path)
 PROMPT_DIR = ROOT / "bench" / "g_build" / "prompts"
 MIN_TOKENS = A.MIN_TOKENS           # a request counts with at least 32 tokens, ended by length or stop
 MAX_TOKENS = 512
@@ -93,6 +94,33 @@ SPAN, SPAN_TIMES = 200, 3           # a repetition loop: a 200-character span th
 COLLAPSE = D.COLLAPSE
 # the vCPUs llama-server is pinned to (bench/run_d.sh)
 CPUS = ("0-7", "0,1,2,3,4,5,6,7")
+
+
+def manifest_path(ctx: str) -> Path:
+    """The prompts' manifest of a run at -c ctx: the registered one, or the memory
+    fallback's own file beside it (bench/g_prompts.py's manifest_path)."""
+    if ctx not in TOPS:
+        raise SystemExit(f"-c {ctx!r} is not one of {', '.join(TOPS)}")
+    return ROOT / "bench" / ("g_prompts_manifest.json" if ctx == "131072" else f"g_prompts_manifest_{ctx}.json")
+
+
+def prompt_dir(ctx: str) -> Path:
+    """Where the prompt files of a run at -c ctx are built (bench/g_prompts.py's prompts_dir)."""
+    if ctx not in TOPS:
+        raise SystemExit(f"-c {ctx!r} is not one of {', '.join(TOPS)}")
+    return PROMPT_DIR if ctx == "131072" else PROMPT_DIR.with_name(f"{PROMPT_DIR.name}_{ctx}")
+
+
+def read_manifest(ctx: str) -> dict:
+    """The manifest of a run at -c ctx; its last level must be the run's top level."""
+    try:
+        man = json.loads(manifest_path(ctx).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"bench/{manifest_path(ctx).name} cannot be read: {e}")
+    if (man.get("lengths") or [None])[-1] != TOPS[ctx]:
+        raise SystemExit(f"{manifest_path(ctx).name} gives levels {man.get('lengths')}, "
+                         f"not a top level of {TOPS[ctx]} for -c {ctx}")
+    return man
 
 
 # ---- the registration ---------------------------------------------------------------
@@ -148,10 +176,10 @@ def registered_retention_range() -> tuple[float, float] | None:
     return (float(m.group(1)), float(m.group(2))) if m else None
 
 
-def prompt_meta(top: int) -> tuple[list[str], dict]:
+def prompt_meta(top: int, ctx: str = "131072") -> tuple[list[str], dict]:
     """The registered order of an arm-run's 32 tags and, per tag, its document,
-    level, genre and the manifest's count with thinking on."""
-    man = json.loads((ROOT / "bench" / "g_prompts_manifest.json").read_text(encoding="utf-8"))
+    level, genre and the count with thinking on in the manifest of -c ctx."""
+    man = read_manifest(ctx)
     src = json.loads((ROOT / "bench" / "g_sources.json").read_text(encoding="utf-8"))
     books = [d["id"] for d in src["documents"] if d["kind"] == "book"]
     code = [d["id"] for d in src["documents"] if d["kind"] == "code"]
@@ -175,8 +203,8 @@ def tag_of(doc: str, level: int) -> str:
     return f"g_{doc}_{level}"
 
 
-def server_model() -> dict:
-    return json.loads((ROOT / "bench" / "g_prompts_manifest.json").read_text(encoding="utf-8"))["server_model"]
+def server_model(ctx: str = "131072") -> dict:
+    return read_manifest(ctx)["server_model"]
 
 
 # ---- one server, one request --------------------------------------------------------
@@ -320,14 +348,14 @@ def load(run_dir: Path) -> dict:
     if ctx not in TOPS:
         raise SystemExit(f"the square's -c is {ctx!r}, not one of {', '.join(TOPS)}")
     top = TOPS[ctx]
-    order, meta = prompt_meta(top)
+    order, meta = prompt_meta(top, ctx)
     sha = registered_manifest_sha(ctx)
     if sha is None:
         problems.append(f"PREREGISTRATION.md gives no single sha256 for the prompts' manifest at -c {ctx}")
-    tree = (ROOT / "bench" / "g_prompts_manifest.json").read_bytes()
+    tree = manifest_path(ctx).read_bytes()
     if hashlib.sha256(tree).hexdigest() != sha:
-        problems.append("bench/g_prompts_manifest.json in this tree is not the registered manifest")
-    pdir = PROMPT_DIR
+        problems.append(f"bench/{manifest_path(ctx).name} in this tree is not the registered manifest")
+    pdir = prompt_dir(ctx)
     by_file = {p["file"]: p["file_sha256"] for p in json.loads(tree)["prompts"]}
     if not pdir.is_dir():
         notes.append(f"{pdir.relative_to(ROOT) if pdir.is_relative_to(ROOT) else pdir} is not in this tree: the "
@@ -379,7 +407,7 @@ def load(run_dir: Path) -> dict:
                     if "error" not in D.mapped_sig(s)), None)
     if mapped0 is None:
         problems.append("no server records what it mapped, so the libraries in use are unchecked")
-    n_ubatch = int(server_model()["n_ubatch"])
+    n_ubatch = int(server_model(ctx)["n_ubatch"])
     attempts = []
     for (rnd, arm, b), res in records.items():
         servers = {s.get("instance"): s for s in res.get("servers") or []}
@@ -803,15 +831,25 @@ def decision(comps: list[dict], top: int) -> tuple[str | None, str]:
 
 
 # ---- predictions --------------------------------------------------------------------
-def model_values() -> dict:
-    """analysis/g_predictions_output.md: per model and depth, e at 65,536 and at
-    130,048, S(130,048)/S(1,024), and depth 2's margin at 130,048 over at 1,024."""
-    text = D.read_text(ROOT / "analysis" / "g_predictions_output.md") or ""
+def predictions_output(ctx: str) -> Path:
+    """analysis/g_predictions.py's output for -c ctx: g_predictions_output.md, or
+    g_predictions_output_<ctx>.md for the memory fallback's contexts."""
+    return ROOT / "analysis" / ("g_predictions_output.md" if ctx == "131072" else f"g_predictions_output_{ctx}.md")
+
+
+def model_values(ctx: str = "131072") -> dict:
+    """The predictions' output for -c ctx: per model and depth, e at 65,536 and at
+    the top level, S(top)/S(1,024), and depth 2's margin at the top level over at
+    1,024; nothing when the output's table is not for this context's top level."""
+    text = D.read_text(predictions_output(ctx)) or ""
+    top = TOPS[ctx]
+    if not re.search(rf"^\| model \| depth \| R at 1,024 \|.* \| e at {top:,} \|$", text, re.M):
+        return {}
     out: dict = {}
     for name, dep, *vals in re.findall(r"^\| (M\d [a-z ]+) \| (\d) \| ([0-9.]+) \| ([0-9.]+) \| ([0-9.]+) \| "
                                        r"([0-9.]+) \| ([0-9.]+) \| ([0-9.]+) \| ([0-9.]+) \|$", text, re.M):
         out.setdefault(name, {})[("e", int(dep), MID)] = float(vals[5])
-        out[name][("e", int(dep), 130048)] = float(vals[6])
+        out[name][("e", int(dep), top)] = float(vals[6])
     for name, dep, ratio in re.findall(r"^\| (M\d [a-z ]+) \| (\d) \| [0-9.]+ \| [0-9.]+ \| [0-9.]+ \| ([0-9.]+) \|$",
                                        text, re.M):
         out.setdefault(name, {})[("S", int(dep))] = float(ratio)
@@ -1108,11 +1146,11 @@ def reading(run_dir: Path, data: dict) -> int:
     print("\n## Predictions")
     for name, res in predictions(gd, comps, failing, gated):
         print(f"- {name}: {res}")
-    models = model_values()
-    if models and top == 130048:
+    models = model_values(data["ctx"])
+    if models:
         by = {(c["family"], c["arm"], c["level"]): c for c in comps}
         for i, arm in enumerate(MTP, 1):
-            for fam, key in (("question", ("e", i, MID)), ("question", ("e", i, 130048)), ("step", ("S", i))):
+            for fam, key in (("question", ("e", i, MID)), ("question", ("e", i, top)), ("step", ("S", i))):
                 lv = key[2] if fam == "question" else top
                 c = by.get((fam, arm, lv))
                 if c and c["est"]["m"] is not None:
@@ -1140,7 +1178,7 @@ def reading(run_dir: Path, data: dict) -> int:
         ve, ge = gd.e(MTP[1], MTP[0], lv)
         ee = estimate(ve, LEVEL4, ge)
         print(f"- depth 2 against depth 1 at {lv:,}: {ratio(e['m'])}; its change from 1,024: {ratio(ee['m'])}")
-    pred = D.read_text(ROOT / "analysis" / "g_predictions_output.md") or ""
+    pred = D.read_text(predictions_output(data["ctx"])) or ""
     phase_b = {int(x.replace(",", "")): r for x, r in
                re.findall(r"^\| ([0-9,]+) \| [0-9,]+ \| [0-9,]+ \| [0-9.]+ \| [0-9.]+ \| ([0-9.]+) \|$", pred, re.M)}
     for lv in data["levels"][1:]:

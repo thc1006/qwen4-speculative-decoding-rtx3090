@@ -12,6 +12,10 @@
     python3 bench/g_prompts.py llamacheck  tokenize every built prompt with llama.cpp's own
                                            tokenizer (bench/g_tokenize.cpp, vocabulary only)
                                            and compare id for id
+    --ctx 122880 or --ctx 114688 (build, check, manifest, llamacheck): the memory
+    fallback's prompts, whose top level is 121,856 or 113,664, in their own manifest
+    (bench/g_prompts_manifest_<ctx>.json) and directory (bench/g_build/prompts_<ctx>/);
+    the default, 131072, is the registered set above
     --offline never touches the network: the books must be in bench/g_build/sources/
     (or --cache) and the llama.cpp files in the local clone.
 
@@ -31,6 +35,14 @@ The counts assume the runner sends them as {"messages": [system, user]} to
 /v1/chat/completions with --jinja, as bench/retest_runner.py does: `on` with no
 chat_template_kwargs, `off` with {"enable_thinking": false}, which adds one
 token. A prompt of L = 130048 leaves 1024 tokens of a 131072 context.
+
+The memory fallback (PREREGISTRATION.md, Phase G, "Prompts" and "Load pilot
+and positive control") runs every arm at -c 122880 with a top level of 121,856,
+then at -c 114688 with 113,664. Its prompts are built by this script with that
+length in place of 130,048: the 24 prompts at the three lower levels are the
+registered manifest's, entry for entry, and `check`, `build` and `manifest`
+with --ctx compare them with it. Each context's manifest and prompt files are
+its own, so the registered manifest stays as it is.
 
 Tokens are counted with the target model's own tokenizer, read from the GGUF
 (no weights are loaded, nothing touches the GPU): the vocabulary, the merges and
@@ -81,6 +93,10 @@ MANIFEST = ROOT / "bench" / "g_prompts_manifest.json"
 BUILD = ROOT / "bench" / "g_build"
 
 LENGTHS = (1024, 16384, 65536, 130048)
+CTX = 131072  # the -c of LENGTHS's top level, the registered one
+# the memory fallback: -c and its top level, 1,024 under it; the levels below
+# the top are LENGTHS's
+FALLBACK_TOPS = {122880: 121856, 114688: 113664}
 N_BATCH = 2048
 N_UBATCH = 512
 # checkpoint_offsets at a274a3948: {4 + n_ubatch, 4}
@@ -115,6 +131,29 @@ def default_gguf() -> Path:
 
 def default_llama_cpp() -> Path:
     return main_checkout() / "llama.cpp"
+
+
+def lengths_for(ctx: int) -> tuple[int, ...]:
+    """The levels of a run at -c ctx: LENGTHS, or the fallback's top level in
+    place of LENGTHS's."""
+    if ctx == CTX:
+        return LENGTHS
+    if ctx not in FALLBACK_TOPS:
+        raise SystemExit(f"-c {ctx} is not {CTX} or one of the fallback's {', '.join(map(str, FALLBACK_TOPS))}")
+    return (*LENGTHS[:-1], FALLBACK_TOPS[ctx])
+
+
+def manifest_path(ctx: int) -> Path:
+    """The manifest of a run at -c ctx: the registered one, or the fallback's own
+    file beside it."""
+    lengths_for(ctx)
+    return MANIFEST if ctx == CTX else MANIFEST.with_name(f"{MANIFEST.stem}_{ctx}{MANIFEST.suffix}")
+
+
+def prompts_dir(ctx: int) -> Path:
+    """Where the prompt files of a run at -c ctx are built."""
+    lengths_for(ctx)
+    return BUILD / "prompts" if ctx == CTX else BUILD / f"prompts_{ctx}"
 
 
 # --------------------------------------------------------------------------
@@ -802,6 +841,26 @@ def compare_manifests(want: dict, got: dict) -> list[str]:
     return diffs
 
 
+def fallback_diffs(registered: dict, man: dict) -> list[str]:
+    """How a fallback manifest departs from the registered one where it must not:
+    every field but the levels, the prompts and their total, and every prompt
+    below the top level, entry for entry. Empty when it leaves them unchanged."""
+    diffs = []
+    for k in sorted(set(registered) | set(man)):
+        if k not in ("lengths", "prompts", "total_prompt_tokens") and registered.get(k) != man.get(k):
+            diffs.append(f"{k}: the registered manifest's differs from this one's")
+    low = set(man.get("lengths", [])[:-1])
+    if sorted(low) != sorted(registered.get("lengths", [])[:-1]):
+        diffs.append(f"levels below the top {sorted(low)}, the registered manifest's "
+                     f"{sorted(registered.get('lengths', [])[:-1])}")
+    rp = {(p["doc"], p["length"]): p for p in registered.get("prompts", []) if p["length"] in low}
+    mp = {(p["doc"], p["length"]): p for p in man.get("prompts", []) if p["length"] in low}
+    for key in sorted(set(rp) | set(mp)):
+        if rp.get(key) != mp.get(key):
+            diffs.append(f"{key[0]} {key[1]}: not the registered manifest's prompt")
+    return diffs
+
+
 def built_file_diffs(man: dict, out: Path) -> list[str]:
     """Prompt files already in `out` whose bytes are not the manifest's: what
     a runner would read. Files not built yet are not a difference."""
@@ -953,9 +1012,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--gguf", type=Path, default=None)
     ap.add_argument("--llama-cpp", type=Path, default=None)
     ap.add_argument("--cache", type=Path, default=BUILD / "sources")
-    ap.add_argument("--out", type=Path, default=BUILD / "prompts")
+    ap.add_argument("--out", type=Path, default=None, help="default: bench/g_build/prompts/, "
+                    "or bench/g_build/prompts_<ctx>/ with a fallback --ctx")
+    ap.add_argument("--ctx", type=int, default=CTX, help=f"the run's -c: {CTX} (the default), or the memory "
+                    f"fallback's {' or '.join(map(str, FALLBACK_TOPS))}")
     ap.add_argument("--offline", action="store_true", help="never touch the network")
     a = ap.parse_args(argv)
+    lengths = lengths_for(a.ctx)
+    mpath = manifest_path(a.ctx)
+    a.out = a.out or prompts_dir(a.ctx)
     llama_cpp = a.llama_cpp or default_llama_cpp()
     gguf = a.gguf or default_gguf()
     sources = load_sources()
@@ -979,7 +1044,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"tokcheck: {n} requests, {len(problems)} problems")
         return 1 if problems or n == 0 else 0
     texts = all_texts(sources, a.cache, llama_cpp, a.offline)
-    man = build(tok, sources, texts, a.out if a.command == "build" else None)
+    man = build(tok, sources, texts, a.out if a.command == "build" else None, lengths)
+    # a fallback's prompts below the top level are the registered manifest's
+    base = []
+    if a.ctx != CTX and a.command in ("manifest", "check", "build"):
+        if not MANIFEST.exists():
+            print(f"{MANIFEST} does not exist: the fallback's prompts are compared with it")
+            return 1
+        base = fallback_diffs(json.loads(MANIFEST.read_text(encoding="utf-8")), man)
     if a.command == "llamacheck":
         prompts = []
         for spec in sources["documents"]:
@@ -994,22 +1066,27 @@ def main(argv: list[str] | None = None) -> int:
         print(f"llamacheck: {len(prompts)} prompts, {len(problems)} differ")
         return 1 if problems else 0
     if a.command == "manifest":
-        MANIFEST.write_bytes(manifest_bytes(man))
+        if base:
+            for d in base:
+                print(d)
+            print(f"not written: {len(base)} differences from {MANIFEST.name} below the top level")
+            return 1
+        mpath.write_bytes(manifest_bytes(man))
         print(report(man))
         return 0
     if a.command == "check" or a.command == "build":
-        if not MANIFEST.exists():
+        if not mpath.exists():
             print(report(man))
-            print(f"{MANIFEST} does not exist; `manifest` writes it")
+            print(f"{mpath} does not exist; `manifest` writes it")
             return 1
-        want = json.loads(MANIFEST.read_text(encoding="utf-8"))
-        diffs = compare_manifests(want, man) + built_file_diffs(want, a.out)
+        want = json.loads(mpath.read_text(encoding="utf-8"))
+        diffs = compare_manifests(want, man) + built_file_diffs(want, a.out) + base
         if a.command == "build":
             print(report(man))
             print(f"wrote {len(man['prompts'])} prompts to {a.out}")
         for d in diffs:
             print(d)
-        print(f"check: {len(man['prompts'])} prompts rebuilt, {len(diffs)} differences from {MANIFEST.name}")
+        print(f"check: {len(man['prompts'])} prompts rebuilt, {len(diffs)} differences from {mpath.name}")
         return 1 if diffs else 0
     return 2
 

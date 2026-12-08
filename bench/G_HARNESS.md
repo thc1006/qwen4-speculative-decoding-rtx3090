@@ -12,6 +12,25 @@ Two rules hold throughout: every existing run (A to F) must start with a
 byte-identical argv and request list after the change (a test pins it), and
 every new guard gets a mutation in `tests/mutate.py` that the suite kills.
 
+## The memory fallback
+
+Added 2026-12-08, after the load pilot failed the memory margin. At `G_CTX`
+122880 or 114688 every reader takes the fallback's own files: the manifest
+`bench/g_prompts_manifest_<ctx>.json` and the prompt files in
+`bench/g_build/prompts_<ctx>/`, written by `python3 bench/g_prompts.py
+manifest --ctx <ctx>` and `build --ctx <ctx>`. Its levels are 1,024, 16,384,
+65,536 and the top level 1,024 under `-c` (121,856 or 113,664); the 24
+prompts below the top are the registered manifest's entry for entry, which
+`check`, `build` and `manifest --ctx` compare. The registered manifest and
+`bench/g_build/prompts/` are left as they are. The runner
+(`g_manifest_name`, `g_prompts_dirname`), `bench/g_control.py`,
+`analysis/g_report.py` (`manifest_path`, `prompt_dir`, `read_manifest`),
+`analysis/g_more.py` and `analysis/g_predictions.py --ctx` read the top level
+from that manifest; the report reads the predictions of that context from
+`analysis/g_predictions_output_<ctx>.md`. The driver's preflight runs
+`python3 bench/g_prompts.py check --offline --ctx <ctx>`, so the operator
+places `bench/g_build/prompts_<ctx>/` beside `bench/g_build/prompts/`.
+
 ## bench/retest_runner.py
 
 1. **Long prompts from the built files (`BENCH_PROMPTS=longctx`).** Add

@@ -460,10 +460,14 @@ python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner tests.
   || { cat "$PRE/preflight_tests.txt" >&2; false; } \
   || die "the runner's tests do not pass: $(grep -E '^(FAIL|ERROR):' "$PRE/preflight_tests.txt" | tr '\n' ' ')"
 # Phase G's prompts, rebuilt and compared with the manifest byte for byte,
-# before the argv check reads them
+# before the argv check reads them; the memory fallback's (G_CTX 122880 or
+# 114688) with their own manifest and files, and compared with the registered
+# manifest below the top level
 if [ "$ZERO" = 1 ]; then
-  python3 bench/g_prompts.py check --offline > "$PRE/g_prompts_check.txt" 2>&1 \
-    || die "python3 bench/g_prompts.py check --offline fails: $(tail -5 "$PRE/g_prompts_check.txt" | tr '\n' ' ')"
+  G_CHECK="python3 bench/g_prompts.py check --offline"
+  [ "$G_CTX" = 131072 ] || G_CHECK="$G_CHECK --ctx $G_CTX"
+  $G_CHECK > "$PRE/g_prompts_check.txt" 2>&1 \
+    || die "$G_CHECK fails: $(tail -5 "$PRE/g_prompts_check.txt" | tr '\n' ' ')"
 fi
 # every arm's argv as the runner would start it, from this environment, against
 # what analysis/d_report.py requires of a counted arm-run; nothing is started

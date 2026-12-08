@@ -565,8 +565,24 @@ def _mtbench40() -> list[tuple[str, str, str]]:
 # "Prompts"; bench/G_HARNESS.md, item 1): the files bench/g_prompts.py built in
 # bench/g_build/prompts/, each checked against bench/g_prompts_manifest.json,
 # whose own sha256 must be the one the driver read from the registration. The
-# top level follows BENCH_CTX, 1,024 tokens under it.
+# top level follows BENCH_CTX, 1,024 tokens under it. The memory fallback's
+# contexts read their own manifest and prompt files (bench/g_prompts.py's
+# manifest_path and prompts_dir): bench/g_prompts_manifest_<ctx>.json and
+# bench/g_build/prompts_<ctx>/.
 G_TOP = {"131072": 130048, "122880": 121856, "114688": 113664}
+G_CTX_REGISTERED = "131072"
+
+
+def g_manifest_name(ctx: str) -> str:
+    """The prompts' manifest of a run at -c ctx, in bench/."""
+    return "g_prompts_manifest.json" if ctx == G_CTX_REGISTERED else f"g_prompts_manifest_{ctx}.json"
+
+
+def g_prompts_dirname(ctx: str) -> str:
+    """The prompt files' directory of a run at -c ctx, in bench/g_build/."""
+    return "prompts" if ctx == G_CTX_REGISTERED else f"prompts_{ctx}"
+
+
 G_LOW_LEVELS = (1024, 16384, 65536)
 # the rows of the 4 x 4 Williams square over the levels, document by document
 G_WILLIAMS_ROWS = (0, 2, 1, 3, 2, 0, 3, 1)
@@ -650,27 +666,32 @@ def _longctx() -> list[tuple[str, str, str]]:
     list (BENCH_PILOT_SET=g1), or the tags BENCH_ONLY_TAGS names, in that order."""
     global G_MANIFEST, G_MANIFEST_SHA
     here = Path(__file__).resolve().parent
-    raw = (here / "g_prompts_manifest.json").read_bytes()
+    if CTX not in G_TOP:
+        sys.exit(f"BENCH_PROMPTS=longctx: BENCH_CTX={CTX!r} is not one of {', '.join(G_TOP)}")
+    mname = f"bench/{g_manifest_name(CTX)}"
+    mfile = here / g_manifest_name(CTX)
+    if not mfile.is_file():
+        sys.exit(f"{mname} does not exist: BENCH_CTX={CTX} needs its prompts' manifest "
+                 f"(python3 bench/g_prompts.py manifest --ctx {CTX})")
+    raw = mfile.read_bytes()
     want = os.environ.get("BENCH_PROMPT_MANIFEST_SHA", "").strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", want):
         sys.exit("BENCH_PROMPTS=longctx needs BENCH_PROMPT_MANIFEST_SHA, the registered sha256 of "
-                 "bench/g_prompts_manifest.json, as 64 hex digits")
+                 f"{mname}, as 64 hex digits")
     # hashlib here: this runs at import, before the helpers below are defined
     G_MANIFEST_SHA = hashlib.sha256(raw).hexdigest()
     if G_MANIFEST_SHA != want:
-        sys.exit(f"bench/g_prompts_manifest.json has sha256 {G_MANIFEST_SHA}, not the registered {want}")
+        sys.exit(f"{mname} has sha256 {G_MANIFEST_SHA}, not the registered {want}")
     man = json.loads(raw)
     G_MANIFEST = man
-    if CTX not in G_TOP:
-        sys.exit(f"BENCH_PROMPTS=longctx: BENCH_CTX={CTX!r} is not one of {', '.join(G_TOP)}")
     levels = [*G_LOW_LEVELS, G_TOP[CTX]]
     # every prompt file built must be the manifest's, byte for byte
-    pdir = here / "g_build" / "prompts"
+    pdir = here / "g_build" / g_prompts_dirname(CTX)
     by_file = {p["file"]: p for p in man["prompts"]}
     built = sorted(pdir.glob("*.json")) if pdir.is_dir() else []
     for f in built:
         if f.name not in by_file:
-            sys.exit(f"{f} is not in bench/g_prompts_manifest.json")
+            sys.exit(f"{f} is not in {mname}")
         if hashlib.sha256(f.read_bytes()).hexdigest() != by_file[f.name]["file_sha256"]:
             sys.exit(f"{f} does not have the manifest's sha256 {by_file[f.name]['file_sha256']}")
     sources = json.loads((here / "g_sources.json").read_text(encoding="utf-8"))
@@ -681,10 +702,11 @@ def _longctx() -> list[tuple[str, str, str]]:
             level = levels[li]
             p = next((x for x in man["prompts"] if x["doc"] == doc_id and x["length"] == level), None)
             if p is None:
-                sys.exit(f"bench/g_prompts_manifest.json has no prompt for {doc_id} at {level}")
+                sys.exit(f"{mname} has no prompt for {doc_id} at {level}")
             f = pdir / p["file"]
             if not f.is_file():
-                sys.exit(f"{f} is not built: run python3 bench/g_prompts.py build")
+                sys.exit(f"{f} is not built: run python3 bench/g_prompts.py build"
+                         + ("" if CTX == G_CTX_REGISTERED else f" --ctx {CTX}"))
             body = json.loads(f.read_text(encoding="utf-8"))
             tag = f"g_{short}_{level}"
             G_META[tag] = {"doc": short, "doc_id": doc_id, "level": level,

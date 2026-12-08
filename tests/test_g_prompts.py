@@ -486,6 +486,106 @@ class TheCommittedManifestKeepsItsRules(unittest.TestCase):
                              sum(p["n_tokens"][m] for p in self.man["prompts"]))
 
 
+class TheFallbackContextsHaveTheirOwnFiles(unittest.TestCase):
+    """The memory fallback (PREREGISTRATION.md, Phase G): -c 122880 with a top
+    level of 121,856, then -c 114688 with 113,664, each with a manifest and
+    prompt files of its own, the registered ones left as they are."""
+
+    def test_the_levels_and_files_of_each_context(self):
+        self.assertEqual(G.lengths_for(131072), G.LENGTHS)
+        self.assertEqual(G.manifest_path(131072), G.MANIFEST)
+        self.assertEqual(G.prompts_dir(131072), G.BUILD / "prompts")
+        for ctx, top in ((122880, 121856), (114688, 113664)):
+            self.assertEqual(G.lengths_for(ctx), (1024, 16384, 65536, top))
+            self.assertEqual(top, ctx - 1024)
+            self.assertEqual(G.manifest_path(ctx), ROOT / "bench" / f"g_prompts_manifest_{ctx}.json")
+            self.assertEqual(G.prompts_dir(ctx), G.BUILD / f"prompts_{ctx}")
+        for bad in (65536, 131071, 0):
+            with self.assertRaises(SystemExit):
+                G.lengths_for(bad)
+            with self.assertRaises(SystemExit):
+                G.manifest_path(bad)
+
+    def test_the_committed_fallback_manifests_keep_the_registered_prompts_below_the_top(self):
+        reg = json.loads(G.MANIFEST.read_text(encoding="utf-8"))
+        by = {(p["doc"], p["length"]): p for p in reg["prompts"]}
+        src = G.load_sources()
+        for ctx in G.FALLBACK_TOPS:
+            with self.subTest(ctx=ctx):
+                man = json.loads(G.manifest_path(ctx).read_text(encoding="utf-8"))
+                self.assertEqual(man["lengths"], list(G.lengths_for(ctx)))
+                self.assertEqual({(p["doc"], p["length"]) for p in man["prompts"]},
+                                 {(d["id"], L) for d in src["documents"] for L in G.lengths_for(ctx)})
+                self.assertEqual(G.fallback_diffs(reg, man), [])
+                low = [p for p in man["prompts"] if p["length"] != man["lengths"][-1]]
+                self.assertEqual(len(low), 24)
+                for p in low:
+                    self.assertEqual(p["file_sha256"], by[(p["doc"], p["length"])]["file_sha256"])
+                for p in man["prompts"]:
+                    for m in G.THINK_MODES:
+                        n = p["n_tokens"][m]
+                        self.assertLessEqual(n, p["length"])
+                        self.assertEqual(p["partial_ubatches"][m], G.partial_ubatches(n, p["user_start"][m]))
+                        self.assertFalse(any(G.in_avoid(t) for t in p["partial_ubatches"][m]))
+                for m in G.THINK_MODES:
+                    self.assertEqual(man["total_prompt_tokens"][m], sum(p["n_tokens"][m] for p in man["prompts"]))
+
+    def test_a_fallback_manifest_that_changes_a_registered_prompt_is_caught(self):
+        reg = json.loads(G.MANIFEST.read_text(encoding="utf-8"))
+        man = json.loads(G.manifest_path(122880).read_text(encoding="utf-8"))
+        self.assertEqual(G.fallback_diffs(reg, man), [])
+        changed = json.loads(json.dumps(man))
+        p = next(x for x in changed["prompts"] if x["length"] == 16384)
+        p["file_sha256"] = "0" * 64
+        self.assertEqual(G.fallback_diffs(reg, changed), [f"{p['doc']} 16384: not the registered manifest's prompt"])
+        changed = dict(man, system="You are a different assistant.")
+        self.assertEqual(G.fallback_diffs(reg, changed), ["system: the registered manifest's differs from this one's"])
+        changed = dict(man, prompts=[x for x in man["prompts"] if (x["doc"], x["length"]) != (p["doc"], 1024)])
+        self.assertEqual(G.fallback_diffs(reg, changed), [f"{p['doc']} 1024: not the registered manifest's prompt"])
+        # the top level is the fallback's own: a change there is not this check's
+        changed = json.loads(json.dumps(man))
+        next(x for x in changed["prompts"] if x["length"] == 121856)["file_sha256"] = "0" * 64
+        self.assertEqual(G.fallback_diffs(reg, changed), [])
+
+    def toy(self, d: Path):
+        tok = toy_tokenizer()
+        src = {"tokenizer_identity": tok.identity(), "documents": [BOOK_SPEC], "llama_cpp_commit": "0" * 40}
+        st = contextlib.ExitStack()
+        for obj, name, val in ((G, "all_texts", mock.Mock(return_value={"toy-book": toy_book()})),
+                               (G, "LENGTHS", TOY_LENGTHS), (G, "FALLBACK_TOPS", {9999: 5000}),
+                               (G.Tokenizer, "from_gguf", mock.Mock(return_value=tok)),
+                               (G, "template_matches", mock.Mock()), (G, "load_sources", mock.Mock(return_value=src)),
+                               (G, "MANIFEST", d / "m.json")):
+            st.enter_context(mock.patch.object(obj, name, val))
+        st.enter_context(contextlib.redirect_stdout(io.StringIO()))
+        return st
+
+    def test_the_command_line_writes_and_checks_a_fallback_manifest_beside_the_registered(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            with self.toy(d):
+                self.assertEqual(G.main(["manifest", "--offline", "--ctx", "9999"]), 1)   # no registered manifest yet
+                self.assertFalse((d / "m_9999.json").exists())
+                self.assertEqual(G.main(["manifest", "--offline"]), 0)
+                reg = (d / "m.json").read_bytes()
+                self.assertEqual(G.main(["manifest", "--offline", "--ctx", "9999"]), 0)
+                self.assertEqual((d / "m.json").read_bytes(), reg)
+                fb = json.loads((d / "m_9999.json").read_text())
+                self.assertEqual(fb["lengths"], [400, 2048, 5000])
+                self.assertEqual(G.main(["build", "--offline", "--ctx", "9999", "--out", str(d / "p_9999")]), 0)
+                self.assertEqual(sorted(f.name for f in (d / "p_9999").iterdir()),
+                                 ["toy-book__2048.json", "toy-book__400.json", "toy-book__5000.json"])
+                self.assertEqual(G.main(["check", "--offline", "--ctx", "9999", "--out", str(d / "p_9999")]), 0)
+                # the registered manifest's prompt below the top changes: the fallback no longer matches it
+                m = json.loads(reg)
+                next(x for x in m["prompts"] if x["length"] == 2048)["start_line"] += 1
+                (d / "m.json").write_text(json.dumps(m))
+                self.assertEqual(G.main(["check", "--offline", "--ctx", "9999", "--out", str(d / "p_9999")]), 1)
+                (d / "m_9999.json").unlink()
+                self.assertEqual(G.main(["manifest", "--offline", "--ctx", "9999"]), 1)
+                self.assertFalse((d / "m_9999.json").exists())
+
+
 class TheTokenCheckReadsTheServerLog(unittest.TestCase):
     """tokcheck() against a synthetic run: passes when the log says what the
     tokenizer says, fails when it does not (both ways, so a pass means
