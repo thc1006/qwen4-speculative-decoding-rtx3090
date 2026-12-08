@@ -3980,3 +3980,105 @@ case, when the choice shows depth 1 more than 2 % slower than depth 2, read
 depth 1 when depth 2 is not eligible and depth 1 is, so that a depth eligible
 on its build is not set aside because the other one is not.
 The change is commit cdd844b.
+
+### Phase H results, 2026-12-09
+
+Run `results/h1_20261209_021336`, on main at 4978550, after the load pilot
+`results/pilot/hload_20261209_015633` on the same commit, which the driver's
+control accepted (`h_control_check.txt`). An earlier attempt at the pilot,
+also on 4978550, was refused at its preflight before it made a directory: two
+test files copied into `tests/` from another repository when this one was
+set up, kept out of git by `.git/info/exclude`, failed under `unittest
+discover`, which the preflight runs since Phase H's harness. They were moved
+out of `tests/` and the pilot was run again unchanged
+(`results/chain_h_20261209/README.txt`). The driver started at 02:13, the
+square ran from 02:26:45 to 05:28:00 (10,875 s, or 3.0 h, against the 3.75 h
+of "Cost"), and the driver wrote `RUN_COMPLETE` at 05:28:01. Report:
+`analysis/h_report_h1_20261209_021336.md` (`analysis/h_report.py`, which
+reproduces it byte for byte from the run's directory). The run gives verdicts.
+
+The card ran at stock clocks throughout. The driver read the offsets as 100
+and 800, set both to 0, read back 0 and 0, recorded maximum clocks of 2,130
+and 9,751 MHz and passed `bench/gpu_state.sh --expect-zeroed 2130,9751`; at
+the end it restored +100 and +800, read them back and passed `--expect`
+(`offsets.txt`).
+
+**Requests and crashes.** 3,600 of 3,600 requests counted: six arms, six
+blocks, 100 prompts. Every request counted at its first attempt, so both retry
+rounds had nothing to send, and no prompt was left out by the 32-token or
+ending rule. No server crashed and nothing hung: no P, D or O crash in any
+arm, and `kernel.log` holds no Xid line ("-- No entries --"). The crash rule
+finds no MTP arm failing (0 own crashes against the baseline's 0, p 1.0000).
+17 of the 100 prompts are processed in a piece of 150 to 340 tokens; each was
+answered in all 36 of its requests.
+
+**The families** (ratios; 100 prompts and 6 blocks in every row; 90 %
+interval for the known negative, 98.75 % for the positive control, 97.5 % for
+the #33778 effect and tokens a step, and 95 %, whose upper end is the
+registered one-sided 97.5 % bound, for the choice):
+
+| family | comparison | ratio | interval | verdict |
+|---|---|---|---|---|
+| known negative | `baseline-pr33778` against `baseline` | 0.9996 | 0.9988 to 1.0003 | within 0.99 to 1.01 |
+| positive control | `spec-mtpe-n1` | 1.3073 | 1.2906 to 1.3242 | faster |
+| positive control | `spec-mtpe-n2` | 1.3698 | 1.3332 to 1.4074 | faster |
+| positive control | `spec-mtpe-n1-pr33778` | 1.3028 | 1.2854 to 1.3205 | faster |
+| positive control | `spec-mtpe-n2-pr33778` | 1.3857 | 1.3477 to 1.4248 | faster |
+| #33778 effect | depth 1 | 0.9966 | 0.9927 to 1.0005 | not shown either way |
+| #33778 effect | depth 2 | 1.0116 | 1.0063 to 1.0169 | faster |
+| tokens a step | `spec-mtpe-n1-pr33778` against `spec-mtpe-n1` | 0.9949 | 0.9921 to 0.9976 | lower |
+| tokens a step | `spec-mtpe-n2-pr33778` against `spec-mtpe-n2` | 1.0117 | 1.0068 to 1.0167 | higher |
+| choice | depth 1 against depth 2, stock build | 0.9543 | 0.9421 to 0.9667 | depth 1 more than 2 % slower |
+| choice | depth 1 against depth 2, #33778 build | 0.9402 | 0.9281 to 0.9524 | depth 1 more than 2 % slower |
+
+The known negative held: the two builds decoded at the same rate without
+speculation, to within 0.12 % at 90 %. At depth 2, #33778 raised MTP's gain
+over its own build's baseline by 1.16 % and its tokens a step by 1.17 %. At
+depth 1 it lowered tokens a step by 0.51 %, and its effect on the gain was not
+shown either way. Every response was the same text on both
+builds, in all 600 pairs of each arm: #33778 changes which tokens are drafted,
+not what the model generates.
+
+**Decision.** Every MTP arm's lower bound is above 1.01, so all four are
+eligible. On each build the choice shows depth 1 more than 2 % slower than
+depth 2, so Phase A's rule gives depth 2 on both. The known negative holds,
+the #33778 effect family shows the #33778 build faster at depth 2 and slower
+at neither depth, and neither of its MTP arms fails the crash rule, so later
+phases use the #33778 build at depth 2, for one request at a time, with
+thinking on, on prompts below 65,536 tokens. Requests of 65,536 tokens or
+more keep Phase G's depth 1, and phases with thinking off or requests in
+flight keep depth 1, as Phase E decided; those depths were chosen on the
+stock build and run on the #33778 build. The decision was measured with the
+card at stock clocks.
+
+**Predictions.**
+
+| prediction | result |
+|---|---|
+| 1. known negative within 0.99 to 1.01 | hit: 0.9996, 0.9988 to 1.0003 |
+| 2. every MTP arm faster than its own baseline | hit |
+| 3. ratios in the registered ranges | hit: 1.31, 1.37, 1.30 and 1.39 |
+| 4. #33778 at depth 1, tokens a step and effect 0.99 to 1.01 | hit: 0.99 and 1.00 |
+| 5. #33778 at depth 2, tokens a step and effect 1.01 to 1.02 | hit: 1.01 and 1.01 |
+| 6. depth 1 more than 2 % slower than depth 2 on each build | hit |
+
+Prediction 6 had been marked as one that may fail, since depth 1 was not
+slower than depth 2 on Phase A's humanities, roleplay and writing prompts.
+By kind of prompt, depth 1 over depth 2 on the stock build was above 1 on
+brainstorming (1.0148), creative writing (1.0140) and general questions
+(1.0054), and below it on the other seven kinds, from 0.9897 on open
+questions to 0.8872 on code; five of those seven are dolly's, among them
+closed questions at 0.9056. These by-kind figures are means of per-request
+values, described and not judged.
+
+**Described, not judged.** Acceptance at the first draft position was 0.824
+on `spec-mtpe-n1` and 0.815 on `spec-mtpe-n1-pr33778`; at depth 2 it was 0.816
+and 0.804 at the first position and 0.434 and 0.473 at the second. Arm
+against arm without the baselines, #33778's decode rate was 0.9961 (0.9927 to
+0.9996) at depth 1 and 1.0112 (1.0060 to 1.0163) at depth 2. 49 of the 100
+prompts had at least one response shorter than 512 tokens; over the other 51,
+depth 1 over depth 2 was 0.9803 on the stock build and 0.9650 on the #33778
+build, and `spec-mtpe-n1` over `baseline` 1.2756; with more than ten prompts
+left out, none of these is judged. In decode windows the card ran at a mean
+SM clock of 1,917 to 1,920 MHz in every arm, at 353 W without speculation and
+358 to 370 W with it.
