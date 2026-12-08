@@ -83,8 +83,8 @@ class TheRegistration(unittest.TestCase):
 
     def test_the_provenance_is_the_one_registered(self):
         sha = hashlib.sha256(PROVENANCE.read_bytes()).hexdigest()
-        self.assertIn(f"`docs/builds/a274a3948-pr33778.PROVENANCE.txt`, a byte-for-byte copy of the\n"
-                      f"build's own (sha256\n{sha})", phase_h_section())
+        self.assertIn(" ".join(f"`docs/builds/a274a3948-pr33778.PROVENANCE.txt` (sha256 {sha}), a copy of".split()),
+                      " ".join(phase_h_section().split()))
 
 
 if __name__ == "__main__":

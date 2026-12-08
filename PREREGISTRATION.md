@@ -3707,9 +3707,12 @@ the build and depth of later phases.
 The #33778 build is a274a3948 with the pull request's merge commit
 0a069810e605f3d5486bfea489164dba46647614 cherry-picked, built on 2026-12-07
 with `build_llamacpp.sh`'s configuration. Its record is
-`docs/builds/a274a3948-pr33778.PROVENANCE.txt`, a byte-for-byte copy of the
-build's own (sha256
-af05b58d55f282efd48111815a28ea991d8cd84f6d5ef66bad7b4e38871e0a80). Its commit
+`docs/builds/a274a3948-pr33778.PROVENANCE.txt` (sha256
+cb2791b91d8e790857fedbbc6a841d125e950688bf8b3e1f4c3537d41e9edf48), a copy of
+the build's own (sha256
+af05b58d55f282efd48111815a28ea991d8cd84f6d5ef66bad7b4e38871e0a80) with its
+second line redacted: the local path of the script that wrote it and the
+host name are left out. Its commit
 is 5ad48a0798b5a832a1b480b0031ab4efa3784f65, whose id holds the time of the
 cherry-pick, and its tree, which identifies the content, is
 7e0431bce466f98658f06a81b64d7fea40fdebcf. It differs from a274a3948 in
