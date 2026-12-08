@@ -3792,7 +3792,7 @@ crash classes P, D and O, with these changes:
 - A prompt is left out of every comparison if any counted request for it fails
   Phase A's 32-token or ending rule. A comparison needs, for each prompt kept,
   four blocks in which both of its requests counted (for the #33778 effect,
-all four of its requests); with more than ten of the 100 prompts left out or
+  all four of its requests); with more than ten of the 100 prompts left out or
   short of blocks it is not judged.
 
 No verdict is computed from a run without `RUN_COMPLETE`, a pilot, a manifest
@@ -3826,9 +3826,8 @@ Families, Bonferroni within each:
 - **The #33778 effect:** at depth N, per prompt and block, the log ratio of
   `spec-mtpe-nN-pr33778` to `baseline-pr33778` less that of `spec-mtpe-nN` to
   `baseline`, decode rate, for N = 1 and 2, 97.5 %: faster, slower, or not
-  shown either way. A rate difference between the two builds that holds for a
-  build's MTP arm
-and its baseline alike cancels in it.
+  shown either way. A factor that scales both arms of one build alike cancels
+  in it.
 - **Tokens a step:** `spec-mtpe-nN-pr33778` against `spec-mtpe-nN`, arm
   against arm, 97.5 %: higher, lower, or not shown. A baseline drafts nothing
   and its tokens a step are 1, and the count holds no time, so there is no
@@ -3859,13 +3858,14 @@ rule applied to it:
 
 A choice not judged, or one in which an arm fails the crash rule, is read as
 not shown, and a depth not judged, or whose arm fails the crash rule, is not
-eligible. Later phases use the #33778 build with
-its setting if the known negative holds, the #33778 effect family shows it
-faster at depth 1 or depth 2 and slower at neither, neither of its MTP arms
-fails the crash rule, and its setting is a depth; there, a comparison not
-judged is neither faster nor slower. Otherwise they use the stock build with
-its setting; if that is no speculation, the README says MTP was not shown more
-than 1 % faster on these prompts on this host, on the build chosen.
+eligible. Later phases use the #33778 build with its setting if the known
+negative holds, the #33778 effect family shows it faster at depth 1 or depth 2
+and slower at neither, neither of its MTP arms fails the crash rule, and its
+setting is a depth; there, a comparison not judged is neither faster nor
+slower. Otherwise they use the stock build with its setting; if that is no
+speculation, the README says why: MTP was not shown more than 1 % faster on
+these prompts on this host, on the build chosen, or an arm failed the crash
+rule.
 
 The setting applies to one request at a time, with thinking on, on prompts
 below 65,536 tokens. Requests of 65,536 tokens or more keep Phase G's depth 1,
@@ -3911,10 +3911,11 @@ Prediction 6 may fail: in Phase A, depth 1 over depth 2 was 1.015, 1.017 and
 1.000 on MT-Bench's humanities, roleplay and writing prompts, and 80 of these
 100 prompts are general instructions from dolly.
 
-A prediction whose comparison is not judged or gives no verdict, or involves
-an arm that fails the crash rule, is not scored. In a run without verdicts
-only prediction 1 is scored, when the known negative was judged and the
-run's prompt file and #33778 build are the registered ones.
+A prediction is not scored when a comparison it uses is not judged or gives
+no verdict, or when it involves an arm that fails the crash rule, with one
+exception: in a run without verdicts prediction 1 alone is scored, on the
+known negative's interval, when the known negative was judged and the run's
+prompt file and #33778 build are the registered ones.
 
 **Size and precision.** The planning variances are the prompt, block and
 residual terms of the same comparisons in Phases A, A2 and E. For the #33778
@@ -3932,10 +3933,10 @@ would not be); the #33778 effect's 97.5 % interval has a half-width of 1.30 %
 0.80, and that of tokens a step 1.30 % or 0.64 %, detecting 1.79 % or 0.88 %.
 The model's 1.0069 to 1.0249 at depth 2 may therefore go unshown in the decode
 rate. The known negative's 90 % half-width is 0.20 %; the positive control's
-98.75 % half-widths are 1.35 % and 2.54 %. The difference in differences
-adds the baselines' variance to the arms', which takes the two contrasts as
-independent; a positive correlation between their block terms would make
-its half-width smaller than planned, not larger.
+98.75 % half-widths are 1.35 % and 2.54 %. The difference in differences adds
+the baselines' variance to the arms', which takes the two contrasts as
+independent; a positive correlation between them would make its half-width
+smaller than planned, a negative one larger.
 
 **Load pilot.** Before the run, `D_PILOT=load-h1`, with the offsets at 0,
 starts each of the six arms once with the run's argv, warms it up and sends

@@ -85,10 +85,10 @@ suite kills.
    `REPEATS=6`, and `BENCH_PROMPTS=h100 BENCH_RESUME=on
    BENCH_REQUEST_LIMITS=all:<S> BENCH_PROMPT_FILE_SHA=<hex>
    BENCH_ALT_SERVER_BIN=... BENCH_BIN_SUFFIX=-pr33778`, the #33778 binary's
-   directory from `bench/h_builds.py`. Nothing in that line is typed into the
-   driver: everything else is read from Phase H's section alone, cut from `##
-   Phase H:` to the next `## ` heading as `GSEC` cuts Phase G's (114), its
-   `### ` addenda included:
+   directory from `bench/h_builds.py`. `<S>` and `<hex>` are not typed into
+   the driver: they, and the record's sha256, are read from Phase H's section
+   alone, cut from `## Phase H:` to the next `## ` heading as `GSEC` cuts
+   Phase G's (114), its `### ` addenda included:
    - the hang limit S: the last backticked `` `BENCH_REQUEST_LIMITS=all:S` ``
      line, else the registered sentence "A request unanswered within S s while
      its server lives is a hang"; any other mention of `BENCH_REQUEST_LIMITS`,
@@ -124,22 +124,22 @@ suite kills.
     may write there or fetch); every file the
     record lists, for both builds, must have its sha256. `env.txt` gets both
     version lines (610) and the tree.
-11. **Preflight.** The unit-test line (458-459) runs the whole suite,
-    `python3 -m unittest discover -s tests -t .`, not a list of modules, so
-    that a test file added later is not left out (`tests.test_h_prompts`,
-    `tests.test_h_predictions` and `tests.test_prefill_replay` are outside
-    today's list). `tests/` needs an empty `__init__.py` for it: Python
-    3.13's discover refuses a start directory that is not a package
-    ("Start directory is not importable"). Three tests pin today's list and
-    change with it (`tests/test_phase_e.py`, `test_phase_f.py` and
-    `test_phase_g.py` read the line's module names); `tests.test_g_prompts`
-    is among the modules today's list leaves out;
-    and run `python3 bench/h_prompts.py check --offline` before the run's
-    directory is made, refusing if it fails; `bench/h_build/` is gitignored,
-    so the operator places the three source files in `bench/h_build/sources/`
-    (`python3 bench/h_prompts.py fetch` on a networked machine, sha256
-    checked). `bench/d_argv_check.py` takes each arm's binary (its `man` at 53
-    uses `runner.SERVER`) and requires Phase A's argv for h1's arms.
+11. **Preflight.** The unit-test line (458-459) runs the whole suite, `python3
+    -m unittest discover -s tests -t .`, not a list of modules, so that a test
+    file added later is not left out (`tests.test_h_prompts`,
+    `tests.test_h_predictions`, `tests.test_prefill_replay` and
+    `tests.test_g_prompts` are outside today's list). `tests/` needs an empty
+    `__init__.py` for it: Python 3.13's discover refuses a start directory
+    that is not a package ("Start directory is not importable"). Three tests
+    pin today's list and change with it (`tests/test_phase_e.py`,
+    `test_phase_f.py` and `test_phase_g.py` read the line's module names). The
+    preflight also runs `python3 bench/h_prompts.py check --offline` before
+    the run's directory is made, refusing if it fails; `bench/h_build/` is
+    gitignored, so the operator places the three source files in
+    `bench/h_build/sources/` (`python3 bench/h_prompts.py fetch` on a
+    networked machine, sha256 checked). `bench/d_argv_check.py` takes each
+    arm's binary (its `man` at 53 uses `runner.SERVER`) and requires Phase A's
+    argv for h1's arms.
 12. **h1 needs a passing control** from load-h1, as g1 does (522-534): the
     newest `results/pilot/hload_*` or `H_PILOT`, `bench/h_control.py --require
     <dir> --commit <HEAD>`, tracked files unmodified, the pilot's commit HEAD
@@ -197,6 +197,10 @@ suite kills.
   - `repeated_flags` on an alternate binary's argv (the taskset `-c` case);
   - h100: a prompt file with one byte changed refuses; the requests are the
     file's, in its order; the pilot sends the first two;
+  - the decision and scoring: a choice in which an arm fails the crash rule
+    reads as not shown and the rule falls back to depth 1; in a run without
+    verdicts only prediction 1 is scored; with the known negative failed or
+    not judged, the predictions across builds are not scored;
   - resume, hang and crash class as G's tests, on h100 prompts; the crash rule
     pairs each MTP arm with its own build's baseline;
   - estimator: synthetic data with a planted #33778 effect (found) and none
