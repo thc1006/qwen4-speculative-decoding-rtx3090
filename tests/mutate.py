@@ -4614,6 +4614,11 @@ MUTATIONS += [
      '            elif not D.is_mtp(arm) and facts.get("spec_lines"):',
      '            elif False:',
      _HT + 'ThePilotControl.test_a_server_that_answered_nothing_shows_the_registered_parameters_too'),
+    ("H2-G g_predictions counts h100's unchecked batch starts as mismatches",
+     'analysis/g_predictions.py',
+     '                 if isinstance(r.get("batch_starts_ok"), bool) and r.get("batch_starts") is not None]',
+     '                 if "batch_starts_ok" in r and r.get("batch_starts") is not None]',
+     _HT + 'PhaseGsPredictionsIgnoreH100Records.test_the_three_outputs_stay_byte_identical_with_h100_records_present'),
 ]
 
 def tracked() -> list[str]:

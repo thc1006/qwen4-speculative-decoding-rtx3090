@@ -1187,6 +1187,50 @@ class TheRunnerRecordsNoTokenChecksForH100(unittest.TestCase):
                             for x in rec["rows"]), rec["rows"])
 
 
+class PhaseGsPredictionsIgnoreH100Records(unittest.TestCase):
+    """analysis/g_predictions.py counts the batch starts of the runs that check them:
+    h100's rows, whose batch_starts_ok is None, leave its three outputs byte-identical."""
+
+    def outputs(self, extra_rows: list[dict]) -> dict:
+        gp = _load(ROOT / "analysis" / "g_predictions.py", f"g_predictions_h100_{len(extra_rows)}")
+        t = TG.scratch()
+        rec = t / "h1_x" / "sq1" / "baseline__rep0.json"
+        rec.parent.mkdir(parents=True)
+        rec.write_text(json.dumps({"rows": extra_rows}))
+        log = t / "h1_x" / "sq1" / "server_logs" / "baseline__rep0__s1.log"
+        log.parent.mkdir()
+        log.write_text("task.n_tokens = 120\n" * 3)
+        orig = gp.tracked
+
+        def tracked(pattern):
+            got = orig(pattern)
+            if pattern == "results/*__rep*.json":
+                return got + [str(rec)]
+            if pattern == "results/*server_logs/*.log":
+                return got + [str(log)]
+            return got
+        out = {}
+        with mock.patch.object(gp, "tracked", tracked):
+            for ctx, name in (("131072", "g_predictions_output.md"), ("122880", "g_predictions_output_122880.md"),
+                              ("114688", "g_predictions_output_114688.md")):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    self.assertEqual(gp.main(["--ctx", ctx]), 0)
+                out[name] = buf.getvalue()
+        return out
+
+    def test_the_three_outputs_stay_byte_identical_with_h100_records_present(self):
+        rows = [{"tag": t, "batch_starts": [0, 9], "batch_starts_ok": None, "expected_tokens": None,
+                 "prompt_n_ok": None} for t in ORDER] * 6
+        for name, text in self.outputs(rows).items():
+            self.assertEqual(text, (ROOT / "analysis" / name).read_text(), name)
+        # the known positive: rows recorded as False, as the runner wrote them before, do move the count
+        rows = [dict(r, batch_starts_ok=False) for r in rows]
+        moved = self.outputs(rows)
+        self.assertNotEqual(moved["g_predictions_output_122880.md"],
+                            (ROOT / "analysis" / "g_predictions_output_122880.md").read_text())
+
+
 class TheReportReadsTheBuildSuffix(unittest.TestCase):
     """analysis/d_report.py: the -pr33778 arms parse, each gets Phase A's argv with its
     own build's binary, and d1 to g1 are read as before."""

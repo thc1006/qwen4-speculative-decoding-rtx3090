@@ -410,8 +410,10 @@ def logged_batches(logs: list[Path], records: list[Path]) -> str:
         text = p.read_text(encoding="utf-8", errors="replace")
         if '"batch_starts_ok"' not in text:
             continue
+        # a run that checks batch starts records a bool; Phase H's h100, which has no
+        # manifest to check them against, records None, and is not counted
         rows += [r for r in json.loads(text).get("rows", [])
-                 if "batch_starts_ok" in r and r.get("batch_starts") is not None]
+                 if isinstance(r.get("batch_starts_ok"), bool) and r.get("batch_starts") is not None]
     if not rows:
         return f"{head}, {shows}. No tracked request record compares its logged batch starts with the computed ones."
     ok = sum(1 for r in rows if r["batch_starts_ok"] is True)
