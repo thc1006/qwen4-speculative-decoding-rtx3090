@@ -1497,7 +1497,7 @@ MUTATIONS = [
      'tests.test_phase_e.TheTruncatedArms.test_a_flag_in_both_the_arm_and_the_common_flags_is_refused'),
     ('E-R repeated flags counted from taskset on',
      'bench/retest_runner.py',
-     '    tail = cmd[cmd.index(SERVER):] if SERVER in cmd else cmd',
+     '    tail = cmd[cmd.index(binary):] if binary in cmd else cmd',
      '    tail = cmd',
      'tests.test_phase_e.TheTruncatedArms.test_repeated_flags_reads_only_the_servers_argv'),
     ('E-R p_min 0.3 written 0.30',

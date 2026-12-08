@@ -50,6 +50,8 @@ CONF (JSON):
   n_ubatch_log  the n_ubatch the log claims (default: -ub, else 512)
   cuda_total_mib  the total the CUDA device line gives (default 24123)
   max_tokens    tokens generated (default: the request's max_tokens)
+  build         the startup line's `build N (commit)` (default 12992 (a274a3948),
+                the stock build's)
 """
 from __future__ import annotations
 
@@ -114,7 +116,8 @@ class Server:
 
     def startup(self) -> None:
         c = self.conf
-        self.log("cmn  common_param: common_params_print_info: build 12992 (a274a3948) with GNU 14.2.0 for Linux x86_64")
+        self.log(f"cmn  common_param: common_params_print_info: build {c.get('build', '12992 (a274a3948)')} "
+                 f"with GNU 14.2.0 for Linux x86_64")
         self.log(f"cmn  common_param:   - CUDA0   : NVIDIA GeForce RTX 3090 ({c.get('cuda_total_mib', 24123)} MiB, "
                  f"23843 MiB free)")
         self.log(f"llama_model_loader: loaded meta data with 70 key-value pairs and 912 tensors from {self.model} "

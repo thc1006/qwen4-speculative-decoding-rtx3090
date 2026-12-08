@@ -322,7 +322,7 @@ class RunArmUsesTheArmsLevel(unittest.TestCase):
                 mock.patch.object(m, "run_prompt_set", lambda *a: ([], None, 1.0)), \
                 mock.patch.object(m, "_thread_times", lambda pid: {}), \
                 mock.patch.object(m, "_mapped_objects", lambda pid: {}), \
-                mock.patch.object(m, "_server_lib_hashes", lambda: {}):
+                mock.patch.object(m, "_server_lib_hashes", lambda *_: {}):
             rec = m.run_arm(arm, 0)
         return seen, rec
 
@@ -1927,7 +1927,7 @@ class TheRunnerByBehaviour(unittest.TestCase):
                 mock.patch.object(m, "run_prompt_set", lambda *a: (rows, None, 2.0)), \
                 mock.patch.object(m, "_thread_times", lambda pid: {}), \
                 mock.patch.object(m, "_mapped_objects", lambda pid: {}), \
-                mock.patch.object(m, "_server_lib_hashes", lambda: {}), contextlib.redirect_stdout(io.StringIO()):
+                mock.patch.object(m, "_server_lib_hashes", lambda *_: {}), contextlib.redirect_stdout(io.StringIO()):
             rec = m.run_arm("baseline", 0)
         self.assertAlmostEqual((rec.get("aggregate") or {}).get("tok_s") or 0, 50.0)
 
