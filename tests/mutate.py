@@ -4597,6 +4597,24 @@ MUTATIONS += [
      '                                                           else None) if sent else 0),',
      _HT + 'TheRunnerRecordsNoTokenChecksForH100.test_the_fields_are_none_under_h100_and_phase_gs_otherwise'),
 ]
+# the end-to-end review of PR #37
+MUTATIONS += [
+    ("H2-C an arm that answered no request passes the pilot",
+     _HC,
+     '        if not rows:\n            why.append(f"{arm}: answered no request',
+     '        if False:\n            why.append(f"{arm}: answered no request',
+     _HT + 'ThePilotControl.test_an_arm_that_answered_nothing_fails'),
+    ("H2-C a server that answered nothing is not held to the registered parameters",
+     _HC,
+     '            if D.is_mtp(arm) and facts.get("spec_params"):',
+     '            if False:',
+     _HT + 'ThePilotControl.test_a_server_that_answered_nothing_shows_the_registered_parameters_too'),
+    ("H2-C a baseline server that answered nothing may speculate",
+     _HC,
+     '            elif not D.is_mtp(arm) and facts.get("spec_lines"):',
+     '            elif False:',
+     _HT + 'ThePilotControl.test_a_server_that_answered_nothing_shows_the_registered_parameters_too'),
+]
 
 def tracked() -> list[str]:
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,

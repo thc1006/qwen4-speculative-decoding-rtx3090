@@ -2289,6 +2289,43 @@ class ThePilotControl(unittest.TestCase):
                 self.kit.edit(d, N1P, lambda r: r["servers"][0]["server_log_facts"]["spec_params"].update({k: v}))
             self.fails(ed, "its log shows parameters")
 
+    def test_an_arm_that_answered_nothing_fails(self):
+        # every request crashed in warm-up, four times each, all P: Phase G's exception for one
+        # request, but an arm with no answer has shown none of the registered checks
+        def warm(d):
+            def ed(r):
+                r["rows"] = []
+                r["crashed"] = [{"tag": t, "attempt": i, "server_instance": i, "phase": "startup", "sent": False,
+                                 "kernel_log_read": True, "xid_codes": [109], "n4_checkpoint": False, "class": "P",
+                                 "error": "RemoteDisconnected: x", "alloc_failure": False}
+                                for t in ORDER[:2] for i in range(1, 5)]
+                r["unanswered"] = ORDER[:2]
+            self.kit.edit(d, N1P, ed)
+        self.fails(warm, f"{N1P}: answered no request")
+        d = self.kit.copy()
+        warm(d)
+        v = self.kit.control(d)
+        # the two prompts themselves read as excepted, as Phase G's rule has it: the new check is what fails it
+        self.assertEqual(sorted(x["tag"] for x in v["excepted"] if x["arm"] == N1P), sorted(ORDER[:2]))
+
+    def test_a_server_that_answered_nothing_shows_the_registered_parameters_too(self):
+        def extra(arm, **facts):
+            def ed(d):
+                def add(r):
+                    s = json.loads(json.dumps(r["servers"][0]))
+                    s["instance"] = 2
+                    s["server_log_facts"].update(facts)
+                    r["servers"].append(s)
+                self.kit.edit(d, arm, add)
+            return ed
+        self.fails(extra(N1P, spec_params={"n_max": "2", "n_min": "1", "p_min": "0.00", "backend_sampling": "1"}),
+                   f"{N1P} instance 2: its log shows parameters")
+        self.fails(extra(BP, spec_lines=True), f"{BP} instance 2: a baseline whose log shows speculation lines")
+        # the same server with the registered facts passes
+        d = self.kit.copy()
+        extra(N1P)(d)
+        self.assertEqual(self.kit.control(d)["verdict"], "pass", self.kit.control(d)["reasons"])
+
     def test_each_baseline_drafted_nothing(self):
         def ed(d):
             self.kit.edit(d, BP, lambda r: r["rows"][0].update(draft_n=3, drafted_any=True))

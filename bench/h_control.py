@@ -170,6 +170,9 @@ def control(pilot: Path) -> dict:
         rows = r.get("rows") or []
         crashed = r.get("crashed") if isinstance(r.get("crashed"), list) else []
         servers = {s.get("instance"): s for s in r.get("servers") or []}
+        # as Phase G's pilot: an arm that answered nothing has shown none of the checks
+        if not rows:
+            why.append(f"{arm}: answered no request, so its server's checks were never made")
         for k, s in servers.items():
             got = (s.get("server_identity") or {}).get("commit") or ""
             if any(x.get("server_instance") == k for x in rows):
@@ -179,6 +182,16 @@ def control(pilot: Path) -> dict:
                     why.append(f"{arm} instance {k}: {p}")
             elif got and want is not None and not want[b]["commit"].startswith(got):
                 why.append(f"{arm} instance {k}: its server log names commit {got!r}, not the {b} build's")
+            # every server, answered or not: the parameters its log shows, and a baseline's no speculation
+            facts = s.get("server_log_facts") if isinstance(s.get("server_log_facts"), dict) else {}
+            if D.is_mtp(arm) and facts.get("spec_params"):
+                need = {**D.PARAMS[D.stem(arm)], "backend_sampling": 1}
+                bad = {x: facts["spec_params"].get(x) for x, v in need.items()
+                       if D._num(facts["spec_params"].get(x)) != v}
+                if bad:
+                    why.append(f"{arm} instance {k}: its log shows parameters {bad}, not the registered {need}")
+            elif not D.is_mtp(arm) and facts.get("spec_lines"):
+                why.append(f"{arm} instance {k}: a baseline whose log shows speculation lines")
         totals = []
         for k, s in servers.items():
             text = D.read_text(sub / str(s.get("server_log") or "")) if s.get("server_log") else None
