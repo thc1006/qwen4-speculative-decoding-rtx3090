@@ -17,14 +17,14 @@ Every phase was written down and committed before it ran, in
 
 **The card is overclocked.** A service on this host adds 100 MHz to the
 graphics clock and 800 MT/s to the memory transfer rate at every boot, and
-every phase here ran in that state; only the zeroed half of one diagnostic
-replay, in [the crashes](#the-crashes), ran without it. Compare the phases'
-numbers with each other, not with a card at stock clocks
+every phase up to F ran in that state. Phase G and the zeroed half of one
+diagnostic replay, in [the crashes](#the-crashes), ran with both offsets at 0,
+the card's stock clocks. Compare the numbers of Phases L1 to F with each
+other, not with Phase G's or with a card at stock clocks
 ([erratum](PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)).
 
-**Status, 2026-12-08:** phases L1 to L3, A, its replication A2, B, D, E and F
-have run. Phase G, MTP at long context, is being prepared, to run at stock
-clocks.
+**Status, 2026-12-08:** phases L1 to L3, A, its replication A2, B, D, E, F
+and G have run. Phase G, MTP at long context, ran at stock clocks.
 
 ## What it found
 
@@ -50,6 +50,13 @@ clocks.
   extra time at about 5 ms for each such step.
   [E](#e-truncating-mtp-drafts-with-p_min),
   [F](#f-cuda-graphs-and-truncated-mtp-drafts)
+- **MTP's decode gain was not shown to change on prompts of up to 113,664
+  tokens.** At 65,536 and 113,664 tokens, decoding ran 1.32 and 1.31 times as
+  fast as without speculation at depth 1, and 1.39 and 1.36 at depth 2; at
+  1,024, 1.32 and 1.41. Depth 1 stays for requests of 65,536 tokens or more.
+  Counting prompt processing, which MTP made 1.09 to 1.10 times as long, MTP
+  took longer per generated token at these lengths. Measured at stock clocks.
+  [G](#g-mtp-at-long-context)
 - **At long context, an f16 K/V cache decoded faster than q8_0 in this
   build.** With 131,072 tokens in the cache, decoding kept 0.80 of its
   empty-cache rate with f16 and 0.48 with q8_0. At that length f16 peaked at
@@ -61,13 +68,15 @@ clocks.
   tg128 ran at 134.13 tok/s against 118.19 with llama.cpp's default on-demand
   reads, and varied by 0.4 %. On a host with more free memory the gap may
   shrink; that was not measured. [L2](#l2-where-the-n-gram-table-is-read-from)
-- **In the llama-server phases, 18 to 36 % of runs crashed, all with the card
-  overclocked; a replay at stock clocks produced no crash.** Each crash came
+- **In the llama-server phases up to F, 18 to 36 % of runs crashed, all with
+  the card overclocked; at stock clocks a replay and Phase G produced no
+  crash.** Each crash came
   with an Xid 109 while a prompt was being processed, the signature of a GPU
   hang that a replay of prompts alone reproduced, and the server exited. In a
   later replay, 44 of 821 prompt requests crashed with the clock offsets and
   none of 9,147 with both offsets at 0, although the card ran hotter without
-  them. [Crashes](#the-crashes)
+  them. Phase G, at stock clocks, had no crash in 576 requests.
+  [Crashes](#the-crashes)
 
 ## Phases
 
@@ -81,6 +90,7 @@ clocks.
 | [D](#d-qwen36s-speculation-conditions-run-on-qwen4) | Does speculation lose on Qwen4 where it lost on Qwen3.6? | Yes, in every case that could be judged. |
 | [E](#e-truncating-mtp-drafts-with-p_min) | Does truncating MTP drafts beat depth 1? | No: 6 to 32 % slower. |
 | [F](#f-cuda-graphs-and-truncated-mtp-drafts) | Where does a truncated draft lose its time? | No registered verdict (crashes). Described: about 5 ms extra for each step that rebuilt the graph; how that time splits is partly unmeasured. |
+| [G](#g-mtp-at-long-context) | Does MTP's gain change with the length of the prompt? | Not shown to. At 113,664 tokens, 1.31 times at depth 1 and 1.36 at depth 2; depth 1 stays for long requests. |
 
 <a id="phase-l1"></a><a id="l1-results"></a>
 
@@ -389,6 +399,57 @@ their rate. [Verdicts and
 caveats](PREREGISTRATION.md#phase-f-results-2026-12-07),
 [report](analysis/d_report_f1_20261207_163236.md).
 
+<a id="phase-g-results"></a>
+
+### G: MTP at long context
+
+Phase G ran MTP at depths 1 and 2 and no speculation on prompts of about
+1,024, 16,384, 65,536 and 113,664 tokens, in six blocks. The prompts came
+from eight documents, four novels and four sets of llama.cpp source files.
+Each was cut to the four lengths, always ending with the same passage and a
+question about it. Requests were sent one at a time, with thinking on and
+responses of up to 512 tokens. The registered longest prompt was 130,048
+tokens, but with MTP the card had too little memory to spare at that
+length and at 121,856, so the phase ran at 113,664. It was the first phase
+run at stock clocks.
+
+| prompt tokens | no speculation, rate kept against 1,024 | depth 1 against no speculation | depth 2 against no speculation |
+|---|---|---|---|
+| 1,024 | 1 | 1.3236 | 1.4096 |
+| 16,384 | 0.9588 | 1.3248 | 1.4033 |
+| 65,536 | 0.8919 | 1.3181 | 1.3884 |
+| 113,664 | 0.8446 | 1.3107 | 1.3641 |
+
+All 576 requests counted, and none crashed. The registered test asked whether
+MTP's gain changes from 1,024 tokens to 65,536 and 113,664. No change was
+shown at either depth: every interval contained 1, though the four estimates
+were 0.9677 to 0.9959. A reading of llama.cpp's source had predicted that the
+gain would shrink and that an MTP step would cost more, in plain-token times,
+at long context. The step's cost was not shown to rise either. Without
+speculation, decoding at 113,664 tokens kept 0.8446 of its rate at 1,024;
+Phase B, on random tokens and with the offsets, gave 0.822.
+
+Depth 2 was faster than depth 1 at every length, 1.0650 times at 1,024 and
+1.0408 at 113,664. The rule fixed before the run keeps depth 1 for requests of
+65,536 tokens or more. Depth 1's lower bounds there, 1.2886 and 1.2687, were
+above the 1.01 the rule needs. Depth 1 was shown more than 2 % slower than
+depth 2 at 65,536 only, and the switch to depth 2 needs both lengths. At
+65,536 tokens and above, neither depth 1 nor no speculation crashed, 0 of 96
+requests each. The decision was measured at stock clocks.
+
+MTP processed a prompt 1.091 to 1.098 times as long as no speculation from
+16,384 tokens on. Counting that time, MTP took longer per generated token at
+65,536 and 113,664 tokens. At 113,664 a generated token took 110.45 ms at
+depth 1 and 113.06 at depth 2, against 105.87 without speculation. Every code
+response reached 512 tokens; the book responses stopped at 45 to 385.
+
+These rates were measured at stock clocks, so they are not comparable with
+Phases A to F. [Verdicts and
+caveats](PREREGISTRATION.md#phase-g-results-2026-12-08),
+[report](analysis/g_report_g1_20261208_110258.md),
+[described](analysis/g_more_g1_20261208_110258.md),
+[raw data](results/g1_20261208_110258).
+
 ## The crashes
 
 In Phases A, A2, D and E, 18 to 26 % of runs (one setting over the 40 prompts
@@ -427,20 +488,23 @@ restores the card's stock maximum clocks (2,130 MHz graphics, 9,751 MHz
 memory). With the offsets, 44 of 821 prompt requests crashed; at 0, none of
 9,147, although the card then ran hotter: its median busy temperatures, 79 and
 80 °C, were above 66 °C, the highest it reached with the offsets. Which of the
-two offsets matters is not known. The registered phases above all ran with the
-offsets and at the default `-ub`; Phase G and later phases will run at stock
-clocks
-([findings](docs/xid_findings.md#the-clock-offsets-2026-12-08)).
+two offsets matters is not known. Phases A to F ran with the offsets and at
+the default `-ub`. Phase G ran at stock clocks and the default
+`-ub`, and none of its 576 requests crashed, with prompts of up to 113,659
+tokens ([findings](docs/xid_findings.md#the-clock-offsets-2026-12-08)).
 
 ## What these results do not cover
 
-- One card, overclocked as described above, on one host.
+- One card on one host, overclocked as described above in every phase but G.
 - One llama.cpp build (`a274a3948`) and one quantisation (UD-IQ4_XS).
-- MT-Bench's 40 first turns: short English prompts, responses up to 512 tokens,
-  thinking on, greedy decoding.
+- MT-Bench's 40 first turns, short English prompts, in Phases A and D to F,
+  and eight documents with one question each in Phase G; responses up to 512
+  tokens, thinking on, greedy decoding.
 - Mostly one request at a time; Phase D measured four and eight in flight.
-- Long context only in Phase B, with llama-bench's random tokens rather than
-  real text.
+- Long prompts only in Phase G: four novels and four sets of llama.cpp source
+  files, up to 113,659 tokens, with MTP at depths 1 and 2 and an f16 K/V
+  cache. Phase B filled the cache to 131,072 tokens with llama-bench's random
+  tokens.
 
 ## How the measurements are made
 
@@ -457,7 +521,7 @@ of memory is reported as that.
 
 | part | detail |
 |---|---|
-| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); +100 MHz graphics and +800 MT/s memory offsets in every phase |
+| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); +100 MHz graphics and +800 MT/s memory offsets in every phase but G, which ran at stock clocks |
 | Host | KVM guest, 12 vCPUs of an i9-13900, 31 GiB RAM, Debian 13 |
 | llama.cpp | [`a274a3948`](https://github.com/ggml-org/llama.cpp/commit/a274a3948fa5c917d54a3f28fe8af74bca513688), CUDA 13.3, sm_86, built by [`build_llamacpp.sh`](build_llamacpp.sh) |
 | Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision `85a51187`, UD-IQ4_XS, checked by [`fetch_quant.sh`](fetch_quant.sh) |
