@@ -72,24 +72,24 @@ Phase A's category means bound the stock arms: a set of new kinds of prompt is t
 | S2 | two MTP arms of one depth whose drafts differ: spec-mtpe-n2-p30 against spec-mtpe-n2 (E) | e1_20261207_065552 | 40 | 8 | 0.9075 | 2.019e-03 | 6.234e-06 | 5.234e-05 |
 | S2tau | the same, tokens a step | e1_20261207_065552 | 40 | 8 | 0.9894 | 7.911e-04 | 0.000e+00 | 0.000e+00 |
 
-The planning components are each key's mean over its runs, negative ones taken as 0. S1 stands for the #33778 comparisons at their largest, S2 for a change of drafts at one depth; nothing in this repository has measured two MTP arms of one depth that differ only in the head.
+The planning components are each key's mean over its runs, negative ones taken as 0. S1 stands for the #33778 comparisons at their largest, S2 for a change of drafts at one depth; nothing in this repository has measured two MTP arms of one depth that differ only in the head. The #33778 effect on the decode rate is taken against each build's own baseline, a difference in differences; its terms are S1's or S2's with the two baselines' (K's) added: S1d: s2_prompt 2.930e-03, s2_block 1.773e-05, s2_resid 4.842e-05; S2d: s2_prompt 2.019e-03, s2_block 1.183e-05, s2_resid 6.889e-05.
 
 ## Precision by design (P prompts, B blocks)
 
 Half-widths of the registered intervals and the effect each detects with probability 0.80 (two-sided, at the interval's level), in per cent of the ratio.
 
-| P | B | known negative, 90 %, blocks only | positive control 98.75 %, depth 1 / 2 | #33778 rate 97.5 %, S1 / S2 | detected, S1 / S2 | #33778 tokens a step 97.5 %, S1 / S2 | detected, S1 / S2 | depth 1 against 2, one-sided 97.5 % bound above the estimate |
+| P | B | known negative, 90 %, blocks only | positive control 98.75 %, depth 1 / 2 | #33778 rate, difference in differences, 97.5 %, S1 / S2 | detected, S1 / S2 | #33778 tokens a step, arm against arm, 97.5 %, S1 / S2 | detected, S1 / S2 | depth 1 against 2, one-sided 97.5 % bound above the estimate |
 |---|---|---|---|---|---|---|---|---|
-| 40 | 6 | 0.20 % | 2.16 % / 4.15 % | 2.04 % / 1.69 % | 2.80 % / 2.32 % | 2.11 % / 1.04 % | 2.90 % / 1.43 % | 1.77 % |
-| 60 | 6 | 0.20 % | 1.74 % / 3.33 % | 1.65 % / 1.37 % | 2.27 % / 1.88 % | 1.70 % / 0.84 % | 2.33 % / 1.15 % | 1.44 % |
-| 80 | 6 | 0.20 % | 1.51 % / 2.85 % | 1.43 % / 1.18 % | 1.97 % / 1.62 % | 1.46 % / 0.72 % | 2.01 % / 0.99 % | 1.25 % |
-| 100 | 6 | 0.20 % | 1.35 % / 2.54 % | 1.28 % / 1.06 % | 1.76 % / 1.45 % | 1.30 % / 0.64 % | 1.79 % / 0.88 % | 1.12 % |
-| 120 | 6 | 0.20 % | 1.23 % / 2.31 % | 1.18 % / 0.97 % | 1.62 % / 1.33 % | 1.18 % / 0.58 % | 1.63 % / 0.80 % | 1.02 % |
-| 40 | 12 | 0.13 % | 2.15 % / 4.15 % | 2.03 % / 1.68 % | 2.78 % / 2.30 % | 2.11 % / 1.04 % | 2.90 % / 1.43 % | 1.76 % |
-| 60 | 12 | 0.13 % | 1.73 % / 3.32 % | 1.64 % / 1.36 % | 2.25 % / 1.86 % | 1.70 % / 0.84 % | 2.33 % / 1.15 % | 1.42 % |
-| 80 | 12 | 0.12 % | 1.49 % / 2.85 % | 1.41 % / 1.17 % | 1.94 % / 1.60 % | 1.46 % / 0.72 % | 2.01 % / 0.99 % | 1.23 % |
-| 100 | 12 | 0.12 % | 1.33 % / 2.53 % | 1.26 % / 1.04 % | 1.73 % / 1.43 % | 1.30 % / 0.64 % | 1.79 % / 0.88 % | 1.10 % |
-| 120 | 12 | 0.12 % | 1.21 % / 2.30 % | 1.15 % / 0.95 % | 1.58 % / 1.31 % | 1.18 % / 0.58 % | 1.63 % / 0.80 % | 1.00 % |
+| 40 | 6 | 0.20 % | 2.16 % / 4.15 % | 2.06 % / 1.71 % | 2.82 % / 2.34 % | 2.11 % / 1.04 % | 2.90 % / 1.43 % | 1.77 % |
+| 60 | 6 | 0.20 % | 1.74 % / 3.33 % | 1.67 % / 1.39 % | 2.29 % / 1.90 % | 1.70 % / 0.84 % | 2.33 % / 1.15 % | 1.44 % |
+| 80 | 6 | 0.20 % | 1.51 % / 2.85 % | 1.45 % / 1.20 % | 1.99 % / 1.65 % | 1.46 % / 0.72 % | 2.01 % / 0.99 % | 1.25 % |
+| 100 | 6 | 0.20 % | 1.35 % / 2.54 % | 1.30 % / 1.08 % | 1.79 % / 1.49 % | 1.30 % / 0.64 % | 1.79 % / 0.88 % | 1.12 % |
+| 120 | 6 | 0.20 % | 1.23 % / 2.31 % | 1.20 % / 1.00 % | 1.65 % / 1.37 % | 1.18 % / 0.58 % | 1.63 % / 0.80 % | 1.02 % |
+| 40 | 12 | 0.13 % | 2.15 % / 4.15 % | 2.04 % / 1.69 % | 2.79 % / 2.31 % | 2.11 % / 1.04 % | 2.90 % / 1.43 % | 1.76 % |
+| 60 | 12 | 0.13 % | 1.73 % / 3.32 % | 1.64 % / 1.36 % | 2.26 % / 1.87 % | 1.70 % / 0.84 % | 2.33 % / 1.15 % | 1.42 % |
+| 80 | 12 | 0.12 % | 1.49 % / 2.85 % | 1.42 % / 1.18 % | 1.95 % / 1.62 % | 1.46 % / 0.72 % | 2.01 % / 0.99 % | 1.23 % |
+| 100 | 12 | 0.12 % | 1.33 % / 2.53 % | 1.27 % / 1.05 % | 1.75 % / 1.45 % | 1.30 % / 0.64 % | 1.79 % / 0.88 % | 1.10 % |
+| 120 | 12 | 0.12 % | 1.21 % / 2.30 % | 1.16 % / 0.96 % | 1.60 % / 1.33 % | 1.18 % / 0.58 % | 1.63 % / 0.80 % | 1.00 % |
 
 The design: P = 100 (`bench/prompts/h_prompts.jsonl`: 100 prompts of 10 kinds), B = 6. Depth 1 is shown more than 2 % slower than depth 2 when its point estimate is below about 0.9692 (S1's precision).
 
@@ -106,9 +106,9 @@ Ranges are of point estimates rounded to two decimals, half up (analysis/d_repor
 1. The two baselines' ratio has a 90 % interval inside 0.99 to 1.01 (half-width about 0.20 % at this design).
 2. Every MTP arm is faster than its own build's baseline (98.75 % interval above 1).
 3. Each arm's ratio to its own build's baseline rounds to: `spec-mtpe-n1` 1.23 to 1.40; `spec-mtpe-n2` 1.21 to 1.51; `spec-mtpe-n1-pr33778` 1.23 to 1.40; `spec-mtpe-n2-pr33778` 1.22 to 1.55.
-4. #33778 at depth 1: tokens a step and decode rate round to 0.99 to 1.01 (model 1.0000, +/-0.37 % for one round of 123 at position 0).
+4. #33778 at depth 1: tokens a step and decode rate round to 0.99 to 1.01 (model 1.0000; a change of 0.0084 of q_0, one round at position 0 in #33723's table, would move tau by 0.37 %).
 5. #33778 at depth 2: tokens a step and decode rate round to 1.01 to 1.02 (model 1.0069 to 1.0249).
-6. On each build Phase A's rule chooses depth 2: depth 1's one-sided 97.5 % upper bound against depth 2 lies below 0.98. The model puts depth 1 over depth 2 at 0.9647 on the stock build and 0.9412 to 0.9580 on the #33778 build, against about 0.9692 at this design's precision (S1).
+6. On each build depth 1 is shown more than 2 % slower than depth 2 (the choice's one-sided 97.5 % upper bound lies below 0.98), so that Phase A's rule chooses depth 2 where depth 2 is eligible; it is scored on the choice alone. The model puts depth 1 over depth 2 at 0.9647 on the stock build and 0.9412 to 0.9580 on the #33778 build, against about 0.9692 at this design's precision (S1).
 
 ## Cost
 

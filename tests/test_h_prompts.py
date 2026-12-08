@@ -207,5 +207,24 @@ class TheCommittedFile(unittest.TestCase):
                 self.assertTrue(r["user"].endswith("\n```"))
 
 
+class ThePieces(unittest.TestCase):
+    """analysis/h_prompts_pieces.md (`bench/h_prompts.py pieces`, which needs the
+    GGUF's vocabulary) read against itself, the prompt file and the registration."""
+
+    def test_the_summary_is_the_tables_and_the_registration_quotes_it(self):
+        text = (ROOT / "analysis" / "h_prompts_pieces.md").read_text(encoding="utf-8")
+        rows = re.findall(r"^\| (\S+) \| (\d+) \| ([0-9, ]+) \|$", text, re.M)
+        tags = [json.loads(x)["tag"] for x in H.OUT.read_text(encoding="utf-8").splitlines() if x]
+        self.assertEqual([r[0] for r in rows], tags)
+        lo, hi = H.HANG_PIECES
+        hit = sum(any(lo <= int(k) <= hi for k in r[2].split(", ")) for r in rows)
+        ns = [int(r[1]) for r in rows]
+        m = re.search(r"^(\d+) prompts of (\d+) to (\d+) tokens; (\d+) are processed in a piece of "
+                      r"(\d+) to (\d+) tokens", text, re.M)
+        self.assertEqual(tuple(int(x) for x in m.groups()), (len(rows), min(ns), max(ns), hit, lo, hi))
+        self.assertIn(f"{hit} of these {len(rows)} prompts are processed in a piece of {lo} to {hi} tokens",
+                      " ".join(phase_h_section().split()))
+
+
 if __name__ == "__main__":
     unittest.main()

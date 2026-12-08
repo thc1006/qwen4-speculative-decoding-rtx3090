@@ -37,6 +37,15 @@ multiplication sign and bold written plainly):
   (0.1136 to 0.1019) while q_0 stays at 96.7 % of 123 rounds; depth 1 is
   therefore taken as unchanged within one round in 123.
 
+These figures were measured on a GB10 with Q4_K_M (#33778) and on the
+unquantised BF16 model (#33723), not on this card or with UD-IQ4_XS. The
+check that #33723's three shares average to its stated figure holds whether
+they are unconditional shares (q_0, q_1, q_2, as read here) or not, so it
+cannot tell the two readings apart: if they were conditional rates (q_1 given
+q_0, q_2 given q_1), q_1's relative change would be the same, since q_0 does
+not change, and only the share of the depth-3 gain that falls on position 1
+would differ, which moves derivation c alone.
+
 Planning variances come from the counted cells of Phases A, A2 and E
 (results/a_20261205_144004, results/a2_20261206_172812,
 results/e1_20261207_065552, read with analysis/a_report.py's and
@@ -226,6 +235,10 @@ SCENARIOS = {
            "spec-mtpe-n2-p30", "spec-mtpe-n2", "rate", "E"),
     "S2tau": ("the same, tokens a step", "spec-mtpe-n2-p30", "spec-mtpe-n2", "tau", "E"),
 }
+# The #33778 effect family is a difference in differences, (n-pr over baseline-pr)
+# less (n over baseline): S1's or S2's terms with the two baselines' terms (K's)
+# added to them
+DID = {"S1d": ("S1", "K"), "S2d": ("S2", "K")}
 
 
 def scenario_components(runs) -> dict:
@@ -237,6 +250,9 @@ def scenario_components(runs) -> dict:
         if any(v is None for v in per.values()):
             raise SystemExit(f"scenario {key}: a run has fewer than two blocks with both arms")
         out[key] = {"per": per, "mean": {k: st.mean(v[k] for v in per.values()) for k in ("sp", "sb", "se")}}
+    for key, (a, b) in DID.items():
+        out[key] = {"per": {}, "mean": {k: max(out[a]["mean"][k], 0.0) + max(out[b]["mean"][k], 0.0)
+                                        for k in ("sp", "sb", "se")}}
     return out
 
 
@@ -374,12 +390,18 @@ def main() -> int:
     print("| key | contrast | run | P | B | estimate | s2_prompt | s2_block | s2_resid |")
     print("|---|---|---|---|---|---|---|---|---|")
     for key, v in comps.items():
+        if key in DID:
+            continue
         for n, c in v["per"].items():
             print(f"| {key} | {SCENARIOS[key][0]} | {n} | {c['P']} | {c['B']} | {math.exp(c['m']):.4f} | "
                   f"{c['sp']:.3e} | {c['sb']:.3e} | {c['se']:.3e} |")
     print("\nThe planning components are each key's mean over its runs, negative ones taken as 0. "
           "S1 stands for the #33778 comparisons at their largest, S2 for a change of drafts at one depth; "
-          "nothing in this repository has measured two MTP arms of one depth that differ only in the head.")
+          "nothing in this repository has measured two MTP arms of one depth that differ only in the head. "
+          "The #33778 effect on the decode rate is taken against each build's own baseline, a difference in "
+          "differences; its terms are S1's or S2's with the two baselines' (K's) added: "
+          + "; ".join(f"{k}: s2_prompt {v['mean']['sp']:.3e}, s2_block {v['mean']['sb']:.3e}, "
+                      f"s2_resid {v['mean']['se']:.3e}" for k, v in comps.items() if k in DID) + ".")
 
     print("\n## Precision by design (P prompts, B blocks)\n")
     lv_q1 = 1 - ALPHA / 2          # two comparisons
@@ -387,7 +409,8 @@ def main() -> int:
     print(f"Half-widths of the registered intervals and the effect each detects with probability {POWER:.2f} "
           f"(two-sided, at the interval's level), in per cent of the ratio.\n")
     print("| P | B | known negative, 90 %, blocks only | positive control 98.75 %, depth 1 / 2 | "
-          "#33778 rate 97.5 %, S1 / S2 | detected, S1 / S2 | #33778 tokens a step 97.5 %, S1 / S2 | "
+          "#33778 rate, difference in differences, 97.5 %, S1 / S2 | detected, S1 / S2 | "
+          "#33778 tokens a step, arm against arm, 97.5 %, S1 / S2 | "
           "detected, S1 / S2 | depth 1 against 2, one-sided 97.5 % bound above the estimate |")
     print("|---|---|---|---|---|---|---|---|---|")
     m = {k: v["mean"] for k, v in comps.items()}
@@ -395,8 +418,8 @@ def main() -> int:
         for P in DESIGN_P:
             print(f"| {P} | {B} | {pct(blocks_only_half_width(m['K'], P, B, 0.90))} | "
                   f"{pct(half_width(m['PC1'], P, B, lv_pc))} / {pct(half_width(m['PC2'], P, B, lv_pc))} | "
-                  f"{pct(half_width(m['S1'], P, B, lv_q1))} / {pct(half_width(m['S2'], P, B, lv_q1))} | "
-                  f"{pct(mde(m['S1'], P, B, lv_q1))} / {pct(mde(m['S2'], P, B, lv_q1))} | "
+                  f"{pct(half_width(m['S1d'], P, B, lv_q1))} / {pct(half_width(m['S2d'], P, B, lv_q1))} | "
+                  f"{pct(mde(m['S1d'], P, B, lv_q1))} / {pct(mde(m['S2d'], P, B, lv_q1))} | "
                   f"{pct(half_width(m['S1tau'], P, B, lv_q1))} / {pct(half_width(m['S2tau'], P, B, lv_q1))} | "
                   f"{pct(mde(m['S1tau'], P, B, lv_q1))} / {pct(mde(m['S2tau'], P, B, lv_q1))} | "
                   f"{pct(half_width(m['S1'], P, B, 1 - 2 * (ALPHA / 2)))} |")
@@ -426,11 +449,13 @@ def main() -> int:
     print("3. Each arm's ratio to its own build's baseline rounds to: " + "; ".join(
         f"`{a}` {r2(lo)} to {r2(hi)}" for a, (lo, hi) in rng.items()) + ".")
     print(f"4. #33778 at depth 1: tokens a step and decode rate round to {r2(1 - 0.01)} to {r2(1 + 0.01)} "
-          f"(model 1.0000, +/-{100 * d1_res:.2f} % for one round of {BF16_ROUNDS} at position 0).")
+          f"(model 1.0000; a change of {one_round:.4f} of q_0, one round at position 0 in #33723's table, "
+          f"would move tau by {100 * d1_res:.2f} %).")
     print(f"5. #33778 at depth 2: tokens a step and decode rate round to {r2(lo2)} to {r2(hi2)} "
           f"(model {lo2:.4f} to {hi2:.4f}).")
-    print(f"6. On each build Phase A's rule chooses depth 2: depth 1's one-sided 97.5 % upper bound against "
-          f"depth 2 lies below {NEAR}. The model puts depth 1 over depth 2 at {a_ratio:.4f} on the stock build "
+    print(f"6. On each build depth 1 is shown more than 2 % slower than depth 2 (the choice's one-sided "
+          f"97.5 % upper bound lies below {NEAR}), so that Phase A's rule chooses depth 2 where depth 2 is "
+          f"eligible; it is scored on the choice alone. The model puts depth 1 over depth 2 at {a_ratio:.4f} on the stock build "
           f"and {a_ratio / hi2:.4f} to {a_ratio / lo2:.4f} on the #33778 build, against about {thr:.4f} at "
           f"this design's precision (S1).")
 
