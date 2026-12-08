@@ -3409,3 +3409,43 @@ the reports, is commit c57e387418acfb158b96f1fcc79cbcc537e7ce93, which also
 adds the manifest. The planning figures at this top level, from
 `analysis/g_predictions.py --ctx 122880`, are in
 `analysis/g_predictions_output_122880.md`.
+
+### Addendum of 2026-12-08: the margin failed at `-c 122880`, so `-c 114688`
+
+The load pilot at `-c 122880` ran on 2026-12-08 on commit ae345d2, with both
+clock offsets at 0 (`results/pilot/gload_20261208_094721`). An earlier start
+on the same commit was refused by the driver's preflight before anything on
+the card changed: the unit-test process ended with a segmentation fault in
+the Python interpreter, and the pilot was started again. A start before that,
+on commit e510322, was refused at the same preflight by a test that failed
+because `analysis/g_predictions.py` read untracked results; that was
+repaired (pull request #33) before ae345d2.
+
+Each arm answered its seven requests on its first server and at the first
+attempt, and no server crashed. `bench/g_control.py` failed the pilot on the
+memory margin alone. The peaks from the runner's sampler were 22,397 MiB for
+`baseline`, 23,649 MiB for `spec-mtpe-n1` and 23,651 MiB for
+`spec-mtpe-n2`, against at most 23,611 MiB: both MTP arms failed the margin
+again, and the baseline did not.
+
+Therefore, as registered, every arm moves to `-c 114688` with a top level of
+113,664, and a new load pilot follows at that context before the run. The
+arms, the other levels and every rule above apply as written, with 113,664
+as the top level. This is the last fallback the registration provides: if
+the margin fails at `-c 114688` as well, Phase G does not run under this
+text.
+
+The prompts were built by `bench/g_prompts.py --ctx 114688` with commit
+c57e387 (pull request #32), and their manifest is
+`bench/g_prompts_manifest_114688.json`; the 24 prompts at 1,024, 16,384 and
+65,536 are the registered manifest's, entry for entry. At 113,664 the counts
+with thinking on are 112,916 to 113,659: b4 holds 748 tokens under the level,
+and has a partial piece of 248 tokens, in the range of 150 to 340 named under
+"The Xid 109 hang". The planning figures at this top level, from
+`analysis/g_predictions.py --ctx 114688`, are in
+`analysis/g_predictions_output_114688.md`.
+
+The context and the sha256 of its manifest, the line `bench/run_d.sh` and
+`analysis/g_report.py` read before a run at this context:
+
+`-c 114688` `b1981537e38a28e5c5e7bad220ca62019a6a6f49ee77b31db901f4026c2f0e34`
