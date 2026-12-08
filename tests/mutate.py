@@ -3814,6 +3814,17 @@ MUTATIONS += [
      '7e0431bce466f98658f06a81b64d7fea40fdebcf. It differs',
      '7e0431bce466f98658f06a81b64d7fea40fdebce. It differs',
      'tests.test_h_predictions.TheRegistration.test_every_identifier_in_phase_h_is_in_a_committed_file'),
+    ("H11 Phase H's results carry a decimal neither the report nor the registration has",
+     'PREREGISTRATION.md',
+     '| `spec-mtpe-n1` | 1.3073 | 1.2906 to 1.3242 | faster |',
+     '| `spec-mtpe-n1` | 1.3074 | 1.2906 to 1.3242 | faster |',
+     'tests.test_h_predictions.TheRegistration.'
+     'test_every_decimal_in_phase_hs_results_is_one_the_report_prints_or_the_registration_states'),
+    ("H12 the registration's decimal check reads the results too, or stops before the registration's end",
+     'tests/test_h_predictions.py',
+     '    return s if i < 0 else s[:i]',
+     '    return s',
+     'tests.test_h_predictions.TheRegistration.test_every_decimal_in_phase_h_is_one_the_output_prints'),
 ]
 
 
