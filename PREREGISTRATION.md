@@ -3986,11 +3986,13 @@ The change is commit cdd844b.
 Run `results/h1_20261209_021336`, on main at 4978550, after the load pilot
 `results/pilot/hload_20261209_015633` on the same commit, which the driver's
 control accepted (`h_control_check.txt`). An earlier attempt at the pilot,
-also on 4978550, was refused at its preflight before it made a directory: two
-test files copied into `tests/` from another repository when this one was
-set up, kept out of git by `.git/info/exclude`, failed under `unittest
-discover`, which the preflight runs since Phase H's harness. They were moved
-out of `tests/` and the pilot was run again unchanged
+also on 4978550, was refused at its preflight before it made a directory: a
+test module, `tests/test_harness_invariants.py`, and its helper
+`tests/fake_llama_server.py`, copied into `tests/` from another repository
+when this one was set up and kept out of git by `.git/info/exclude`; the
+module's tests failed under `unittest discover` (110 failures, 346 errors),
+which the preflight runs since Phase H's harness. Both files were moved out
+of `tests/` and the pilot was run again unchanged
 (`results/chain_h_20261209/README.txt`). The driver started at 02:13, the
 square ran from 02:26:45 to 05:28:00 (10,875 s, or 3.0 h, against the 3.75 h
 of "Cost"), and the driver wrote `RUN_COMPLETE` at 05:28:01. Report:
@@ -4031,13 +4033,13 @@ registered one-sided 97.5 % bound, for the choice):
 | choice | depth 1 against depth 2, stock build | 0.9543 | 0.9421 to 0.9667 | depth 1 more than 2 % slower |
 | choice | depth 1 against depth 2, #33778 build | 0.9402 | 0.9281 to 0.9524 | depth 1 more than 2 % slower |
 
-The known negative held: the two builds decoded at the same rate without
-speculation, to within 0.12 % at 90 %. At depth 2, #33778 raised MTP's gain
-over its own build's baseline by 1.16 % and its tokens a step by 1.17 %. At
-depth 1 it lowered tokens a step by 0.51 %, and its effect on the gain was not
-shown either way. Every response was the same text on both
-builds, in all 600 pairs of each arm: #33778 changes which tokens are drafted,
-not what the model generates.
+The known negative held: without speculation the two builds' 90 % interval,
+0.9988 to 1.0003, lies within 0.99 to 1.01. At depth 2, #33778 multiplied
+MTP's ratio to its own build's baseline by 1.0116 and its tokens a step by
+1.0117. At depth 1 it multiplied tokens a step by 0.9949, and its effect on
+the ratio was not shown either way. Every response was the same text on both
+builds, in all 600 pairs of each arm (described, not judged): on these
+prompts #33778 changed the tokens a step, not the text.
 
 **Decision.** Every MTP arm's lower bound is above 1.01, so all four are
 eligible. On each build the choice shows depth 1 more than 2 % slower than
