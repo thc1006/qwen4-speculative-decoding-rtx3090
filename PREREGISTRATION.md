@@ -3463,13 +3463,13 @@ for `spec-mtpe-n1` and 23,403 MiB for `spec-mtpe-n2`, under the 23,611 MiB
 allowed. `bench/g_control.py` passed the pilot, with no failed check.
 
 The pilot's prompt times (`pp.json`), through
-`analysis/g_predictions.py --ctx 114688 --pp`, put the slowest request at
-each level at 5.3, 9.6, 24.8 and 42.2 s. None exceeds a third of its limit,
-so the limits of the rule under "Hang" apply as registered, with 113,664 as
-the top level, and no other limits are written here.
+`analysis/g_predictions.py --ctx 114688 --pp`, put the longest prompt time
+at each level at 0.4, 4.5, 18.9 and 35.1 s, and the slowest request at 5.3,
+9.6, 24.8 and 42.2 s. Neither exceeds a third of its limit at any level.
+The limits of the rule under "Hang" therefore apply as registered, with
+113,664 as the top level, and no other limits are written here.
 
 The same output puts an arm-run at 10.8 min for `baseline` and 11.1 min for
-each MTP arm, a block at 33.0 min and the six blocks at 3.30 h, before
-crashes and retry rounds. This is the run's cost line. The run follows on the
-commit that adds this addendum, which differs from c095a3e only in this
-file.
+each MTP arm, a block at 33.0 min and the six blocks at 3.30 h, before crashes
+and retry rounds. This is the run's cost line. The run follows on a commit
+whose tree differs from c095a3e's only in this file.
