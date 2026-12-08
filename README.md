@@ -35,7 +35,8 @@ G and H have run. Phases G and H ran at stock clocks.
   rule fixed before the run picks the smallest depth not shown more than 2 %
   slower than the fastest, and depth 1 passed by a narrow margin. Depth 2 was
   faster in every session that measured both, and Phase H, on new prompts,
-  chose it. [A](#a-mtp-speculative-decoding-by-draft-depth)
+  chose it for one request at a time, with thinking on, on prompts below
+  65,536 tokens. [A](#a-mtp-speculative-decoding-by-draft-depth)
 - **Long MTP drafts and the other kinds of speculation were slower than none,
   or no faster.** MTP at depths 7 and 8 ran at 0.88 and 0.84 of the rate
   without speculation, `ngram-cache` at 0.73 and Qwen3.5-0.8B as a separate
@@ -101,7 +102,7 @@ G and H have run. Phases G and H ran at stock clocks.
 | [E](#e-truncating-mtp-drafts-with-p_min) | Does truncating MTP drafts beat depth 1? | No: 6 to 32 % slower. |
 | [F](#f-cuda-graphs-and-truncated-mtp-drafts) | Where does a truncated draft lose its time? | No registered verdict (crashes). Described: about 5 ms extra for each step that rebuilt the graph; how that time splits is partly unmeasured. |
 | [G](#g-mtp-at-long-context) | Does MTP's gain change with the length of the prompt? | Not shown to. At 113,664 tokens MTP decoded 1.31 times as fast as no speculation at depth 1 and 1.36 at depth 2; depth 1 stays for requests of 65,536 tokens or more. |
-| [H](#h-33778-and-the-draft-depth-on-new-prompts) | Does #33778 change MTP, and which depth should later phases use? | At depth 2, MTP's ratio to no speculation 1.0116 times as high with #33778; at depth 1, no change shown. Depth 2 chosen on both builds; later phases use #33778 at depth 2 for one request at a time on prompts below 65,536 tokens. |
+| [H](#h-33778-and-the-draft-depth-on-new-prompts) | Does #33778 change MTP, and which depth should later phases use? | #33778 multiplied MTP's ratio to no speculation by 1.0116 at depth 2; at depth 1, no change shown. Depth 2 chosen on both builds; later phases use #33778 at depth 2 for one request at a time, with thinking on, on prompts below 65,536 tokens. |
 
 <a id="phase-l1"></a><a id="l1-results"></a>
 
@@ -504,15 +505,17 @@ depth 2's lower bound was above 1.01 on both, so the rule fixed before the
 run picks depth 2. Phase A, on MT-Bench's 40 first turns with the clock
 offsets, chose depth 1: its estimate was 0.965 and its upper bound 0.983,
 just above 0.98. Here, on 100 prompts, the stock build's estimate was 0.9543
-and its upper bound 0.9667. By kind of prompt, depth 1 was slower than depth
-2 on seven of ten kinds on the stock build and on nine on the #33778 build,
-most on code and math (described, not judged).
+and its upper bound 0.9667. The estimates are close; the registration had
+worked out that 100 prompts would show an estimate like Phase A's more than
+2 % slower and 40 would not. By kind of prompt (means of per-request values,
+described, not judged), depth 1 was below depth 2 on seven of ten kinds on
+the stock build and on nine on the #33778 build, most on code and maths.
 
 Later phases use the #33778 build at depth 2 for one request at a time, with
 thinking on, on prompts below 65,536 tokens. Requests of 65,536 tokens or
-more keep Phase G's depth 1, and thinking off or requests in flight keep
-depth 1; those depths were chosen on the stock build and now run on the
-#33778 build.
+more keep Phase G's depth 1, and phases with thinking off or requests in
+flight keep depth 1, as Phase E decided; those depths were chosen on the
+stock build, and run here on the #33778 build.
 
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and

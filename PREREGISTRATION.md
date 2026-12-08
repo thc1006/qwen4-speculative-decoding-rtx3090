@@ -3986,13 +3986,14 @@ The change is commit cdd844b.
 Run `results/h1_20261209_021336`, on main at 4978550, after the load pilot
 `results/pilot/hload_20261209_015633` on the same commit, which the driver's
 control accepted (`h_control_check.txt`). An earlier attempt at the pilot,
-also on 4978550, was refused at its preflight before it made a directory: a
-test module, `tests/test_harness_invariants.py`, and its helper
-`tests/fake_llama_server.py`, copied into `tests/` from another repository
-when this one was set up and kept out of git by `.git/info/exclude`; the
-module's tests failed under `unittest discover` (110 failures, 346 errors),
-which the preflight runs since Phase H's harness. Both files were moved out
-of `tests/` and the pilot was run again unchanged
+also on 4978550, was refused at its preflight before it made a directory.
+Two files had been copied into `tests/` from another repository when this one
+was set up and kept out of git by `.git/info/exclude`: a test module,
+`tests/test_harness_invariants.py`, and its helper
+`tests/fake_llama_server.py`. The module's tests failed (110 failures, 346
+errors) under `unittest discover`, which the preflight has run since Phase
+H's harness. Both files were moved out of `tests/` and the pilot was run
+again unchanged
 (`results/chain_h_20261209/README.txt`). The driver started at 02:13, the
 square ran from 02:26:45 to 05:28:00 (10,875 s, or 3.0 h, against the 3.75 h
 of "Cost"), and the driver wrote `RUN_COMPLETE` at 05:28:01. Report:
