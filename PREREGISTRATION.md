@@ -3450,3 +3450,26 @@ The context and the sha256 of its manifest, the line `bench/run_d.sh` and
 `analysis/g_report.py` read before a run at this context:
 
 `-c 114688` `b1981537e38a28e5c5e7bad220ca62019a6a6f49ee77b31db901f4026c2f0e34`
+
+### Addendum of 2026-12-08: the pilot at `-c 114688`, its limits and its cost
+
+The load pilot at `-c 114688` ran on 2026-12-08 on commit c095a3e, with both
+clock offsets at 0 (`results/pilot/gload_20261208_101610`; maximum clocks
+2,130 and 9,751 MHz once zeroed, and the offsets restored to +100 and +800
+afterwards). Each arm answered its seven requests on its first server and at
+the first attempt, within the registered limits, and no server crashed. The
+peaks from the runner's sampler were 22,183 MiB for `baseline`, 23,401 MiB
+for `spec-mtpe-n1` and 23,403 MiB for `spec-mtpe-n2`, under the 23,611 MiB
+allowed. `bench/g_control.py` passed the pilot, with no failed check.
+
+The pilot's prompt times (`pp.json`), through
+`analysis/g_predictions.py --ctx 114688 --pp`, put the slowest request at
+each level at 5.3, 9.6, 24.8 and 42.2 s. None exceeds a third of its limit,
+so the limits of the rule under "Hang" apply as registered, with 113,664 as
+the top level, and no other limits are written here.
+
+The same output puts an arm-run at 10.8 min for `baseline` and 11.1 min for
+each MTP arm, a block at 33.0 min and the six blocks at 3.30 h, before
+crashes and retry rounds. This is the run's cost line. The run follows on the
+commit that adds this addendum, which differs from c095a3e only in this
+file.
