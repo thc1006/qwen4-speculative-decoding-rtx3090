@@ -3435,14 +3435,15 @@ as the top level. This is the last fallback the registration provides: if
 the margin fails at `-c 114688` as well, Phase G does not run under this
 text.
 
-The prompts were built by `bench/g_prompts.py --ctx 114688` with commit
-c57e387 (pull request #32), and their manifest is
-`bench/g_prompts_manifest_114688.json`; the 24 prompts at 1,024, 16,384 and
-65,536 are the registered manifest's, entry for entry. At 113,664 the counts
-with thinking on are 112,916 to 113,659: b4 holds 748 tokens under the level,
-and has a partial piece of 248 tokens, in the range of 150 to 340 named under
-"The Xid 109 hang". The planning figures at this top level, from
-`analysis/g_predictions.py --ctx 114688`, are in
+The prompts were built by `bench/g_prompts.py` with 113,664 in place of
+130,048 (`--ctx 114688`) with commit c57e387 (pull request #32), and their
+manifest is `bench/g_prompts_manifest_114688.json`; the 24 prompts at 1,024,
+16,384 and 65,536 are the registered manifest's, entry for entry. At 113,664
+the counts with thinking on are 112,916 to 113,659: b4 holds 748 tokens under
+the level, and has a partial piece of 248 tokens, in the range of 150 to 340
+named under "The Xid 109 hang"; the other seven prompts at 113,664 have none
+there, and none has a partial piece in 160 to 230. The planning figures at
+this top level, from `analysis/g_predictions.py --ctx 114688`, are in
 `analysis/g_predictions_output_114688.md`.
 
 The context and the sha256 of its manifest, the line `bench/run_d.sh` and

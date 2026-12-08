@@ -2169,6 +2169,8 @@ class TheDriverRunsG1(unittest.TestCase):
         self.assertNotIn("130,048", g.stdout.split("## Memory")[0])
         g = subprocess.run([PY, script, "--ctx", "114688"], cwd=ROOT, capture_output=True, text=True, timeout=120)
         self.assertEqual(g.returncode, 0, g.stderr)
+        # and the committed output for -c 114688, which the report reads at that context
+        self.assertEqual(g.stdout, (ROOT / "analysis" / "g_predictions_output_114688.md").read_text())
         self.assertIn("| model | depth | S at 1,024 | S at 65,536 | S at 113,664 | S(113,664) / S(1,024) |", g.stdout)
         g = subprocess.run([PY, script, "--ctx", "65536"], cwd=ROOT, capture_output=True, text=True, timeout=120)
         self.assertNotEqual(g.returncode, 0)
