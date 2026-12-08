@@ -88,6 +88,7 @@ from __future__ import annotations
 
 import hashlib
 import concurrent.futures as cf
+import importlib.util
 import json
 import re
 import socket
@@ -735,11 +736,77 @@ def _longctx() -> list[tuple[str, str, str]]:
     return out
 
 
+# Phase H's prompts (PREREGISTRATION.md, Phase H, "Prompts"; bench/H_HARNESS.md,
+# item 5): bench/prompts/h_prompts.jsonl, whose sha256 must be the one the driver
+# read from the registration, each line's system and user message sent as they
+# are, in the file's order, under its tag.
+H_PROMPT_FILE = "bench/prompts/h_prompts.jsonl"
+H_FILE_SHA = ""
+
+
+def _h100() -> list[tuple[str, str, str]]:
+    """The 100 requests of an arm-run in the file's order, or the tags
+    BENCH_ONLY_TAGS names, in that order."""
+    global H_FILE_SHA
+    path = Path(__file__).resolve().parent / "prompts" / "h_prompts.jsonl"
+    want = os.environ.get("BENCH_PROMPT_FILE_SHA", "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", want):
+        sys.exit(f"BENCH_PROMPTS=h100 needs BENCH_PROMPT_FILE_SHA, the registered sha256 of {H_PROMPT_FILE}, "
+                 f"as 64 hex digits")
+    try:
+        raw = path.read_bytes()
+    except OSError as e:
+        sys.exit(f"{H_PROMPT_FILE} cannot be read: {e}")
+    # hashlib here: this runs at import, before the helpers below are defined
+    H_FILE_SHA = hashlib.sha256(raw).hexdigest()
+    if H_FILE_SHA != want:
+        sys.exit(f"{H_PROMPT_FILE} has sha256 {H_FILE_SHA}, not the registered {want}")
+    # split on b"\n" alone, as bench/h_prompts.py writes and reads it
+    lines = raw.split(b"\n")
+    if lines and lines[-1] == b"":
+        lines.pop()
+    out = []
+    for i, ln in enumerate(lines, 1):
+        try:
+            rec = json.loads(ln)
+            tag, system, user = rec["tag"], rec["system"], rec["user"]
+        except (ValueError, KeyError, TypeError) as e:
+            sys.exit(f"{H_PROMPT_FILE} line {i} is not a prompt with tag, system and user: {e}")
+        if not (isinstance(tag, str) and re.fullmatch(r"[a-z][a-z0-9_]*", tag)
+                and isinstance(system, str) and isinstance(user, str)):
+            sys.exit(f"{H_PROMPT_FILE} line {i}: its tag, system or user is not as bench/h_prompts.py writes them")
+        if tag in G_META:
+            sys.exit(f"{H_PROMPT_FILE} gives the tag {tag} twice")
+        G_META[tag] = {"kind": rec.get("kind")}
+        out.append((tag, system, user))
+    G_ALL_TAGS[:] = [t for t, _, _ in out]
+    if G_PILOT_SET:
+        sys.exit("BENCH_PILOT_SET is Phase G's list; a load pilot of BENCH_PROMPTS=h100 sends the first two prompts")
+    if G_ONLY_TAGS:
+        unknown = [t for t in G_ONLY_TAGS if t not in G_ALL_TAGS]
+        if unknown:
+            sys.exit(f"BENCH_ONLY_TAGS names {', '.join(unknown)}, not in {H_PROMPT_FILE}")
+        if len(set(G_ONLY_TAGS)) != len(G_ONLY_TAGS):
+            sys.exit("BENCH_ONLY_TAGS names a tag twice")
+        out = [x for x in out if x[0] in G_ONLY_TAGS]
+    return out
+
+
+def parse_all_limit(raw: str) -> dict[str, int]:
+    """Phase H's BENCH_REQUEST_LIMITS, `all:SECONDS`: one positive whole number of
+    seconds for every request."""
+    m = re.fullmatch(r"\s*all:([1-9][0-9]*)\s*", raw)
+    if not m:
+        sys.exit(f"BENCH_REQUEST_LIMITS={raw!r}: BENCH_PROMPTS=h100 takes one limit for every request, all:SECONDS")
+    return {"all": int(m.group(1))}
+
+
 # Built only when chosen, so a runner copied without bench/prompts/ still runs
 # the other sets.
 PROMPT_SETS = {"v1": lambda: PROMPTS, "extended": lambda: PROMPTS_EXTENDED,
                "mtbench40": _mtbench40,
-               "longctx": _longctx}
+               "longctx": _longctx,
+               "h100": _h100}
 _PS = os.environ.get("BENCH_PROMPTS", "v1").strip().lower()
 if _PS not in PROMPT_SETS:
     sys.exit(f"BENCH_PROMPTS must be one of {', '.join(PROMPT_SETS)}")
@@ -776,6 +843,12 @@ if PROMPT_SET_NAME == "longctx":
         REQUEST_LIMITS = parse_request_limits(_LIMITS_RAW, [*G_LOW_LEVELS, G_TOP[CTX]])
     for _m in G_META.values():
         _m["limit_s"] = REQUEST_LIMITS[_m["level"]] if REQUEST_LIMITS else REQUEST_TIMEOUT_DEFAULT
+elif PROMPT_SET_NAME == "h100":
+    # Phase H: one limit for every request (BENCH_PILOT_SET was refused with the prompts)
+    if _LIMITS_RAW:
+        REQUEST_LIMITS = parse_all_limit(_LIMITS_RAW)
+    for _m in G_META.values():
+        _m["limit_s"] = REQUEST_LIMITS["all"] if REQUEST_LIMITS else REQUEST_TIMEOUT_DEFAULT
 else:
     for _name, _set in (("BENCH_REQUEST_LIMITS", _LIMITS_RAW), ("BENCH_PILOT_SET", G_PILOT_SET),
                         ("BENCH_ONLY_TAGS", G_ONLY_TAGS), ("BENCH_BLOCK", os.environ.get("BENCH_BLOCK", "").strip())):
@@ -1115,9 +1188,44 @@ if HARDCAP_SUFFIX and PIN_SUFFIX and (HARDCAP_SUFFIX.endswith(PIN_SUFFIX)
                                       or PIN_SUFFIX.endswith(HARDCAP_SUFFIX)):
     sys.exit(f"BENCH_HARDCAP_SUFFIX={HARDCAP_SUFFIX!r} and BENCH_PIN_SUFFIX="
              f"{PIN_SUFFIX!r}: one ends with the other, so an arm name would read two ways")
+# Phase H (bench/H_HARNESS.md, item 2): a second llama-server. An arm whose name
+# ends with BENCH_BIN_SUFFIX runs on BENCH_ALT_SERVER_BIN with its base arm's
+# flags, every other arm on LLAMA_SERVER_BIN, so the two builds share one
+# invocation and one balanced square. The suffix is the outermost of the four,
+# `<base>[HARDCAP][-c<N>][PIN][BIN]`, resolved first. A `BENCH_*` name, because
+# bench/run_d.sh passes the runner only those; Phase H's alone (BENCH_PROMPTS=h100,
+# below), where bench/h_builds.py says what each binary must be.
+ALT_SERVER = os.environ.get("BENCH_ALT_SERVER_BIN", "").strip()
+BIN_SUFFIX = os.environ.get("BENCH_BIN_SUFFIX", "").strip()
+if bool(ALT_SERVER) != bool(BIN_SUFFIX):
+    sys.exit("BENCH_ALT_SERVER_BIN and BENCH_BIN_SUFFIX go together: one names the second binary, "
+             "the other the arms that run on it")
+if BIN_SUFFIX:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", BIN_SUFFIX) or BIN_SUFFIX in (".", ".."):
+        sys.exit(f"BENCH_BIN_SUFFIX={BIN_SUFFIX!r} is not a name an arm may have; it becomes part of a "
+                 f"treatment identity and of a filename")
+    if re.search(r"-c[0-9]+$", BIN_SUFFIX):
+        sys.exit(f"BENCH_BIN_SUFFIX={BIN_SUFFIX!r} ends like the concurrency suffix -c<N>, so an arm "
+                 f"name would read two ways")
+    for _n, _s in (("BENCH_HARDCAP_SUFFIX", HARDCAP_SUFFIX), ("BENCH_PIN_SUFFIX", PIN_SUFFIX)):
+        if _s and (_s.endswith(BIN_SUFFIX) or BIN_SUFFIX.endswith(_s)):
+            sys.exit(f"{_n}={_s!r} and BENCH_BIN_SUFFIX={BIN_SUFFIX!r}: one ends with the other, so an "
+                     f"arm name would read two ways")
 
 
 def parse_arm(arm: str) -> dict | None:
+    """`parse_arm_names`, and under BENCH_BIN_SUFFIX `alt_bin`: whether the arm
+    runs on BENCH_ALT_SERVER_BIN. The suffix is resolved first, a real arm
+    winning as at every step. Without the suffix the dict is as it was, so a
+    manifest's `arm_names` is unchanged for every run before Phase H."""
+    if BIN_SUFFIX and arm not in ARMS and arm.endswith(BIN_SUFFIX) and len(arm) > len(BIN_SUFFIX):
+        p = parse_arm_names(arm[:-len(BIN_SUFFIX)])
+        return None if p is None else {**p, "alt_bin": True}
+    p = parse_arm_names(arm)
+    return {**p, "alt_bin": False} if p is not None and BIN_SUFFIX else p
+
+
+def parse_arm_names(arm: str) -> dict | None:
     """`{"base", "hardcap", "concurrency", "alt_pin"}` for an arm name, or None.
 
     `concurrency` is the N of a `-c<N>` suffix, or None when the name has none.
@@ -1153,6 +1261,25 @@ def arm_is_alt_pin(arm: str) -> bool:
     """True when the name carries BENCH_PIN_SUFFIX (see `parse_arm`)."""
     p = parse_arm(arm)
     return bool(p and p["alt_pin"])
+
+
+def arm_is_alt_bin(arm: str) -> bool:
+    """True when the name carries BENCH_BIN_SUFFIX (see `parse_arm`)."""
+    p = parse_arm(arm)
+    return bool(p and p.get("alt_bin"))
+
+
+def arm_server_bin(arm: str) -> str:
+    """The llama-server this arm's server runs: BENCH_ALT_SERVER_BIN for a name
+    with BENCH_BIN_SUFFIX, LLAMA_SERVER_BIN for any other."""
+    return ALT_SERVER if arm_is_alt_bin(arm) else SERVER
+
+
+def arm_build(arm: str) -> str | None:
+    """Phase H: the build of bench/h_builds.py an arm runs on, or None outside Phase H."""
+    if not H_BUILDS:
+        return None
+    return H_ALT_BUILD if arm_is_alt_bin(arm) else H_STOCK_BUILD
 
 
 def arm_own_concurrency(arm: str) -> int | None:
@@ -1249,6 +1376,10 @@ def prompt_set_sha256() -> str:
         # request is expected to be, as well as the text sent
         canon += json.dumps({"manifest_sha256": G_MANIFEST_SHA, "meta": G_META}, sort_keys=True,
                             separators=(",", ":")).encode("utf-8")
+    elif PROMPT_SET_NAME == "h100":
+        # Phase H: the file the prompts were read from, and each request's limit
+        canon += json.dumps({"file_sha256": H_FILE_SHA, "meta": G_META}, sort_keys=True,
+                            separators=(",", ":")).encode("utf-8")
     return sha256_bytes(canon)
 
 
@@ -1288,8 +1419,70 @@ if EXPECT_LIB and not re.fullmatch(r"[0-9a-f]{64}", EXPECT_LIB):
     sys.exit(f"BENCH_EXPECT_LIB_SHA256={EXPECT_LIB!r} must be a full 64-character "
              f"sha256; a prefix would accept a library it was never checked against")
 
-# The map every arm-run is compared against, taken from the first one.
+# Phase H (bench/H_HARNESS.md, items 1 and 4): two builds, each binary's commit,
+# libraries and llama-server read from their record by bench/h_builds.py, whose
+# sha256 the driver read from the registration (BENCH_BUILD_RECORD_SHA). The
+# single values above cannot describe two binaries, so they are refused here.
+H_BUILDS: dict = {}
+H_EXPECT: dict = {}
+H_STOCK_BUILD = H_ALT_BUILD = H_RECORD_REL = ""
+H_RECORD_SHA = os.environ.get("BENCH_BUILD_RECORD_SHA", "").strip().lower()
+if PROMPT_SET_NAME == "h100":
+    if not BIN_SUFFIX:
+        sys.exit("BENCH_PROMPTS=h100 runs two builds: it needs BENCH_ALT_SERVER_BIN and BENCH_BIN_SUFFIX")
+    if not re.fullmatch(r"[0-9a-f]{64}", H_RECORD_SHA):
+        sys.exit("BENCH_PROMPTS=h100 needs BENCH_BUILD_RECORD_SHA, the registered sha256 of the builds' "
+                 "record, as 64 hex digits")
+    if EXPECT_COMMIT or EXPECT_LIB:
+        sys.exit("BENCH_EXPECT_COMMIT and BENCH_EXPECT_LIB_SHA256 are single values and BENCH_PROMPTS=h100 runs "
+                 "two binaries: each one's commit and libraries are its record's (bench/h_builds.py)")
+    _hb_spec = importlib.util.spec_from_file_location("h_builds", Path(__file__).resolve().parent / "h_builds.py")
+    _hb = importlib.util.module_from_spec(_hb_spec)
+    _hb_spec.loader.exec_module(_hb)
+    try:
+        H_BUILDS = _hb.read_record(H_RECORD_SHA, Path(__file__).resolve().parents[1])
+    except _hb.RecordError as e:
+        sys.exit(f"bench/h_builds.py refuses the builds' record: {e}")
+    H_STOCK_BUILD, H_RECORD_REL = _hb.STOCK, _hb.RECORD_REL
+    _alt = [b for b in _hb.BUILDS if b != _hb.STOCK]
+    if len(_alt) != 1 or BIN_SUFFIX != f"-{_alt[0]}":
+        sys.exit(f"BENCH_BIN_SUFFIX={BIN_SUFFIX!r} is not '-' and the name of the record's other build, {_alt}")
+    H_ALT_BUILD = _alt[0]
+    H_EXPECT = {b: {"commit": H_BUILDS[b]["commit"], "server": H_BUILDS[b]["server"],
+                    "server_sha256": H_BUILDS[b]["files"]["llama-server"],
+                    "lib_sha256": _hb.expected_lib_hashes(H_BUILDS[b])} for b in _hb.BUILDS}
+else:
+    for _name, _v in (("BENCH_ALT_SERVER_BIN", ALT_SERVER), ("BENCH_BIN_SUFFIX", BIN_SUFFIX),
+                      ("BENCH_BUILD_RECORD_SHA", H_RECORD_SHA),
+                      ("BENCH_PROMPT_FILE_SHA", os.environ.get("BENCH_PROMPT_FILE_SHA", "").strip())):
+        if _v:
+            sys.exit(f"{_name} is Phase H's (BENCH_PROMPTS=h100), not {PROMPT_SET_NAME}'s")
+
+
+def h_identity_problems(who: str, build: str, ident: dict, libs: dict, healthy: bool) -> list[str]:
+    """Phase H: what answered against its own build's record. The commit the log
+    names must be a prefix of the build's, and the libraries beside the arm's
+    binary the record's, whenever they were read; a server that produced rows
+    without either is a problem as well, and a crash before them is the finding."""
+    out = []
+    want = H_EXPECT[build]
+    got = ident.get("commit") or ""
+    if (got or healthy) and not (len(got) >= 7 and want["commit"].startswith(got)):
+        out.append(f"{who}: server reports commit {got!r}, not the {build} build's {want['commit'][:9]} "
+                   f"(bench/h_builds.py)")
+    if (libs or healthy) and libs != want["lib_sha256"]:
+        exp = want["lib_sha256"]
+        moved = sorted(k for k in set(libs) & set(exp) if libs[k] != exp[k])
+        out.append(f"{who}: the libraries beside its binary are not the {build} build's record's - "
+                   f"different: {moved}, added: {sorted(set(libs) - set(exp))}, removed: {sorted(set(exp) - set(libs))}")
+    return out
+
+
+# The map every arm-run is compared against, taken from the first one. Phase H
+# runs two binaries, every file of whose builds differs, so it keeps one map per
+# binary (`_LIB_BASELINES`): the two builds' maps are never compared with each other.
 _LIB_BASELINE: dict | None = None
+_LIB_BASELINES: dict[str, dict] = {}
 
 
 def check_identity(arm: str, rep: int, ident: dict, libs: dict,
@@ -1298,6 +1491,8 @@ def check_identity(arm: str, rep: int, ident: dict, libs: dict,
     BENCH_RESUME=on an arm-run has instances, and the problems name the one."""
     bad: list[str] = []
     who = f"{arm} rep{rep}" if instance is None else f"{arm} rep{rep} instance {instance}"
+    if H_BUILDS:
+        bad += h_identity_problems(who, arm_build(str(arm)), ident, libs, healthy)
     if EXPECT_COMMIT:
         got = ident.get("commit") or ""
         if not got.startswith(EXPECT_COMMIT) and not EXPECT_COMMIT.startswith(got or "\0"):
@@ -1339,6 +1534,16 @@ def check_identity(arm: str, rep: int, ident: dict, libs: dict,
         # a crashed arm-run never got far enough to hash anything; it is
         # already a failure and must not become the baseline for the rest
         return bad
+    if H_BUILDS:
+        # one map per binary, each pinned to the first arm-run on that binary
+        b = arm_server_bin(str(arm))
+        first = _LIB_BASELINES.setdefault(b, dict(libs))
+        if libs != first:
+            moved = sorted(k for k in set(libs) & set(first) if libs[k] != first[k])
+            bad.append(f"{who}: the loaded shared libraries changed since the first arm-run on "
+                       f"{b} - different: {moved}, added: {sorted(set(libs) - set(first))}, "
+                       f"removed: {sorted(set(first) - set(libs))}")
+        return bad
     if _LIB_BASELINE is None:
         _LIB_BASELINE = dict(libs)
     elif libs != _LIB_BASELINE:
@@ -1352,15 +1557,17 @@ def check_identity(arm: str, rep: int, ident: dict, libs: dict,
     return bad
 
 
-def _server_lib_hashes() -> dict:
+def _server_lib_hashes(server_bin: str | None = None) -> dict:
     """Hash every shared object beside the server binary, de-duplicated by the
     file the symlink resolves to. Both `libfoo.so` and `libfoo.so.0` are present
-    for most of them and they are the same file."""
-    if not SERVER:
+    for most of them and they are the same file. `server_bin` is an arm's own
+    binary (`arm_server_bin`); unset, LLAMA_SERVER_BIN."""
+    binary = SERVER if server_bin is None else server_bin
+    if not binary:
         return {}
     seen: dict[str, str] = {}
     by_target: dict[str, str] = {}
-    for p in sorted(Path(SERVER).parent.glob("*.so*")):
+    for p in sorted(Path(binary).parent.glob("*.so*")):
         try:
             real = str(p.resolve())
         except OSError:
@@ -1786,14 +1993,16 @@ def wait_health(port: int, timeout: float = 300.0,
 
 
 def server_cmd(extra: list[str], args_of_arm: list[str] | None = None, cpus: str = "",
-               n_parallel: int | None = None) -> list[str]:
+               n_parallel: int | None = None, server_bin: str | None = None) -> list[str]:
     """The server's whole argv for an arm's flags, without starting anything.
 
     `n_parallel` is an arm's own concurrency (its `-c<N>` suffix), or None.
+    `server_bin` is the arm's binary (`arm_server_bin`); unset, LLAMA_SERVER_BIN.
     bench/run_d.sh's preflight builds every arm's argv with this and compares
     it with what analysis/d_report.py requires, before any GPU work.
     """
     args_of_arm = args_of_arm if args_of_arm is not None else extra
+    binary = SERVER if server_bin is None else server_bin
     common = list(COMMON_ARGS)
     extra = [a for a in extra if a != KV_FP16]
     # An arm's own p_min (Phase E) takes the common flag's place: one flag, the
@@ -1814,7 +2023,7 @@ def server_cmd(extra: list[str], args_of_arm: list[str] | None = None, cpus: str
     # llama.cpp otherwise sizes its pool from the affinity mask and the two would
     # move together.
     cmd = (["taskset", "-c", cpus] if cpus else []) + [
-        SERVER, "-m", TARGET, "--host", "127.0.0.1", "--port", str(PORT)]
+        binary, "-m", TARGET, "--host", "127.0.0.1", "--port", str(PORT)]
     if THREADS:
         cmd += ["-t", THREADS, "-tb", THREADS]
     # After `-t`, because these are the same threadpool's parameters and argv
@@ -1859,16 +2068,19 @@ def server_cmd(extra: list[str], args_of_arm: list[str] | None = None, cpus: str
     cmd += common + [a.replace("{DRAFT}", DRAFT).replace("{DFLASH}", DFLASH)
                      .replace("{MTP}", MTP)
                      for a in extra]
-    twice = repeated_flags(cmd)
+    twice = repeated_flags(cmd, binary)
     if twice:
         # llama.cpp keeps the last of a repeated flag, and the record would hold both
         raise ValueError(f"the server's argv would carry {', '.join(twice)} more than once")
     return cmd
 
 
-def repeated_flags(cmd: list[str]) -> list[str]:
-    """Every flag the server's own argv (from the binary on) holds more than once."""
-    tail = cmd[cmd.index(SERVER):] if SERVER in cmd else cmd
+def repeated_flags(cmd: list[str], server_bin: str | None = None) -> list[str]:
+    """Every flag the server's own argv (from the binary on) holds more than once.
+    `server_bin` is the binary the argv starts, the arm's own; unset, LLAMA_SERVER_BIN.
+    Cut anywhere else, taskset's `-c` and the server's would read as one flag twice."""
+    binary = SERVER if server_bin is None else server_bin
+    tail = cmd[cmd.index(binary):] if binary in cmd else cmd
     flags = [a for a in tail if re.match(r"--?[A-Za-z]", a)]
     return sorted({a for a in flags if flags.count(a) > 1})
 
@@ -1876,16 +2088,18 @@ def repeated_flags(cmd: list[str]) -> list[str]:
 def arm_server_cmd(arm: str) -> list[str]:
     """`server_cmd` for an arm name, as `run_arm` starts it."""
     flags = ARMS[arm_base(arm)]
-    return server_cmd(flags, args_of_arm=flags, cpus=arm_cpus(arm), n_parallel=arm_own_concurrency(arm))
+    return server_cmd(flags, args_of_arm=flags, cpus=arm_cpus(arm), n_parallel=arm_own_concurrency(arm),
+                      server_bin=arm_server_bin(arm))
 
 
 def start_server(extra: list[str], log_path: Path,
                  args_of_arm: list[str] | None = None,
                  cpus: str = "",
                  arm_env: dict[str, str] | None = None,
-                 n_parallel: int | None = None) -> subprocess.Popen:
+                 n_parallel: int | None = None,
+                 server_bin: str | None = None) -> subprocess.Popen:
     """Start the server `server_cmd` describes, its output to `log_path`."""
-    cmd = server_cmd(extra, args_of_arm, cpus, n_parallel)
+    cmd = server_cmd(extra, args_of_arm, cpus, n_parallel, server_bin)
     env = os.environ.copy()
     env["CUDA_VISIBLE_DEVICES"] = GPU
     # Phase F's variables reach a server from its arm's own environment alone
@@ -2898,7 +3112,7 @@ def run_arm(arm: str, rep: int) -> dict:
     t_arm0 = time.perf_counter()
     n_flight = arm_concurrency(arm)
     proc = start_server(extra, log_path, args_of_arm=extra, cpus=arm_cpus(arm),
-                        arm_env=arm_env_of(arm),
+                        arm_env=arm_env_of(arm), server_bin=arm_server_bin(arm),
                         n_parallel=arm_own_concurrency(arm))
     try:
         try:
@@ -3010,7 +3224,7 @@ def run_arm(arm: str, rep: int) -> dict:
             "server_identity": dict(server_identity(log_path), props=props),
             # Taken per arm-run, not once per run: the run-level hash cannot
             # see a binary replaced between two arms.
-            "server_lib_sha256": _server_lib_hashes(),
+            "server_lib_sha256": _server_lib_hashes(arm_server_bin(arm)),
             # And what it ACTUALLY mapped, which is a different question.
             # The line above hashes the directory beside the binary; this
             # one reads /proc/<pid>/maps, so it sees the CUDA runtime that
@@ -3145,9 +3359,10 @@ def g_row_facts(row: dict, seg: dict | None) -> dict:
     starts = seg["batch_starts"] if seg else None
     return {"prompt_n": pn, "usage_prompt_tokens": up, "expected_tokens": n,
             "prompt_ms": (row.get("timings") or {}).get("prompt_ms", row.get("prompt_ms")),
-            "prompt_n_ok": pn == n and up == n,
+            # Phase H has no manifest of token counts: neither check exists, and None says so
+            "prompt_n_ok": None if PROMPT_SET_NAME == "h100" else pn == n and up == n,
             "batch_starts": starts, "expected_batch_starts": exp,
-            "batch_starts_ok": starts is not None and starts == exp,
+            "batch_starts_ok": None if PROMPT_SET_NAME == "h100" else starts is not None and starts == exp,
             "checkpoints": seg["checkpoints"] if seg else None,
             "degrade_lines": seg["degrade_lines"] if seg else None,
             "log_n_tokens": seg["n_tokens"] if seg else None}
@@ -3347,7 +3562,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                 res["servers"].append(inst)
                 check_driver()
                 proc = start_server(extra, log_path, args_of_arm=extra, cpus=arm_cpus(arm),
-                                    n_parallel=None, arm_env=arm_env_of(arm))
+                                    n_parallel=None, arm_env=arm_env_of(arm), server_bin=arm_server_bin(arm))
                 inst.update(server_pid=proc.pid, argv=proc._cmd)  # type: ignore[attr-defined]
                 res["argv"] = res["argv"] or proc._cmd             # type: ignore[attr-defined]
                 try:
@@ -3359,7 +3574,8 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                     phase, err = "startup", e
                 if phase is None:
                     inst.update(server_identity=dict(server_identity(log_path), props=props),
-                                server_lib_sha256=_server_lib_hashes(), server_mapped=_mapped_objects(proc.pid),
+                                server_lib_sha256=_server_lib_hashes(arm_server_bin(arm)),
+                                server_mapped=_mapped_objects(proc.pid),
                                 server_loaded_commit=server_identity(log_path).get("commit"),
                                 server_env=_runtime_env(proc.pid), cpus_allowed=_cpus_allowed(proc.pid))
                     t_wu0 = time.perf_counter()
@@ -3430,7 +3646,11 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                      "location": ("after n - 4" if n4 else "prefill") if phase == "request" else "before the request",
                      "alloc_failure": alloc,
                      "load_failure": phase == "startup" and not alloc and not (codes and 109 in codes),
-                     "sent": sent, "prompt_tokens_sent": meta.get("expected_tokens", 0) if sent else 0,
+                     # Phase H: a sent prompt's tokens are not known here (analysis/h_report.py counts them)
+                     "sent": sent, "prompt_tokens_sent": ((None if PROMPT_SET_NAME == "h100"
+                                                           else meta.get("expected_tokens", 0)) if sent else 0),
+                     # Phase H: no prompt's tokens are known before it is sent; the log's count, when it got that far
+                     **({"log_n_tokens": n_log} if PROMPT_SET_NAME == "h100" else {}),
                      "t_request_s": (t_crash - t_req0) if t_req0 is not None else None,
                      "since_ready_s": (t_req0 - inst["ready_perf"]) if t_req0 is not None else None}
             res["crashed"].append(entry)
@@ -3632,9 +3852,10 @@ def arm_problems(arms: list[str]) -> list[str]:
                 f" (BENCH_{env}={suf!r}, so '<arm>{suf}' is accepted for any "
                 f"known arm)"
                 for env, suf in (("HARDCAP_SUFFIX", HARDCAP_SUFFIX),
-                                 ("PIN_SUFFIX", PIN_SUFFIX)))
+                                 ("PIN_SUFFIX", PIN_SUFFIX), ("BIN_SUFFIX", BIN_SUFFIX)))
             out.append(f"unknown arm {a!r}{hint}; a name is <arm>[hard-cap suffix]"
-                       f"[-c<N>, N 2 to {CONC_MAX}][pin suffix]; known: {', '.join(ARMS)}")
+                       f"[-c<N>, N 2 to {CONC_MAX}][pin suffix]{'[binary suffix]' if BIN_SUFFIX else ''}; "
+                       f"known: {', '.join(ARMS)}")
     own = sorted(a for a in arms if parse_arm(a) and parse_arm(a)["concurrency"])
     if own:
         if CONCURRENCY != 1:
@@ -3669,6 +3890,7 @@ def arm_problems(arms: list[str]) -> list[str]:
         out.append(f"BENCH_CTX={CTX} is not a multiple of 256, to which llama.cpp pads "
                    f"each slot's context; the log's n_ctx_slot would not be BENCH_CTX")
     out += g_problems(arms)
+    out += h_problems(arms)
     return out
 
 
@@ -3720,6 +3942,59 @@ def g_problems(arms: list[str]) -> list[str]:
         out.append("a load pilot of BENCH_PROMPTS=longctx sends BENCH_PILOT_SET=g1's list")
     if G_PILOT_SET and not LOAD_PILOT:
         out.append("BENCH_PILOT_SET is the load pilot's list: it needs BENCH_LOAD_PILOT=on")
+    return out
+
+
+def h_problems(arms: list[str]) -> list[str]:
+    """Phase H's settings (bench/H_HARNESS.md, item 6): Phase G's per-request
+    machinery at Phase A's argv, and each binary the record's."""
+    if PROMPT_SET_NAME != "h100":
+        return []
+    out = []
+    if KV != "q8_0" or CTX != "16384":
+        out.append(f"BENCH_PROMPTS=h100 runs Phase A's argv: BENCH_KV=q8_0 at BENCH_CTX=16384, not {KV} at {CTX}")
+    if not RESUME:
+        out.append("BENCH_PROMPTS=h100 needs BENCH_RESUME=on")
+    if not (PIN_SLOTS and CONCURRENCY == 1) or any(arm_own_concurrency(a) for a in arms if parse_arm(a)):
+        out.append("BENCH_PROMPTS=h100 runs one slot, one request at a time: BENCH_PIN_SLOTS=on, "
+                   "BENCH_CONCURRENCY=1 and no -c<N> arm")
+    ub = sorted({a.split("=", 1)[0] for a in SERVER_EXTRA} & set(UB_FLAGS))
+    if ub:
+        out.append(f"BENCH_PROMPTS=h100 runs Phase A's argv, at the default -ub and -b; BENCH_SERVER_EXTRA sets "
+                   f"{', '.join(ub)}")
+    if _LV not in ("4", "5"):
+        out.append("BENCH_PROMPTS=h100 needs -lv 4 or above (BENCH_LOG_VERBOSITY=4), where the "
+                   "`created context checkpoint` line the crash class reads is printed")
+    if THINK != "on":
+        out.append("BENCH_PROMPTS=h100 sends no chat_template_kwargs: thinking at the template's default, BENCH_THINK=on")
+    if not zeroed_gate_clocks(CRASH_GATE):
+        out.append(f"BENCH_PROMPTS=h100 runs with both clock offsets at 0: the crash gate must be "
+                   f"`bash bench/gpu_state.sh --expect-zeroed GMAX,MMAX`, not {' '.join(CRASH_GATE)!r}")
+    if not DRIVER_PID:
+        out.append("BENCH_PROMPTS=h100 needs BENCH_DRIVER_PID, the driver that restores the offsets")
+    if LOAD_PILOT and G_ONLY_TAGS:
+        out.append("a load pilot of BENCH_PROMPTS=h100 sends the first two prompts, not BENCH_ONLY_TAGS")
+    # each binary the record's: an arm whose suffix names one build never runs the other's
+    for name, got, b in (("LLAMA_SERVER_BIN", SERVER, H_STOCK_BUILD), ("BENCH_ALT_SERVER_BIN", ALT_SERVER, H_ALT_BUILD)):
+        if os.path.realpath(got) != os.path.realpath(H_EXPECT[b]["server"]):
+            out.append(f"{name}={got} is not the {b} build's llama-server, {H_EXPECT[b]['server']} (bench/h_builds.py)")
+    return out
+
+
+def h_binary_problems() -> list[str]:
+    """Phase H, before any server starts: each build's llama-server and the
+    libraries beside it have their record's sha256."""
+    out = []
+    for b in (H_STOCK_BUILD, H_ALT_BUILD):
+        x = H_EXPECT[b]
+        try:
+            got = sha256(x["server"])
+        except OSError as e:
+            got = f"unreadable ({e})"
+        if got != x["server_sha256"]:
+            out.append(f"the {b} build's {x['server']} has sha256 {got}, not its record's {x['server_sha256']}")
+        if _server_lib_hashes(x["server"]) != x["lib_sha256"]:
+            out.append(f"the libraries beside the {b} build's {x['server']} are not its record's")
     return out
 
 
@@ -3850,6 +4125,9 @@ def main() -> None:
     refused = arm_problems(arms)
     if refused:
         sys.exit("; ".join(refused))
+    # Phase H: both builds' binaries and libraries are their record's before any server starts
+    if H_BUILDS and (refused := h_binary_problems()):
+        sys.exit("; ".join(refused))
     # A real arm named `<other><suffix>` reads two ways: as itself, or as the
     # capped twin of `<other>`. `arm_is_hardcap` resolves it deterministically -
     # the real arm wins - and that resolution is deliberate and tested. What was
@@ -3904,14 +4182,17 @@ def main() -> None:
         "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "host": os.uname().nodename,
         "gpu_env": GPU,
-        "server_bin": SERVER,
-        "server_sha256": sha256(SERVER),
+        # Phase H's are maps by build (bench/h_builds.py's names); every other run's are as they were
+        "server_bin": SERVER if not H_BUILDS else {H_STOCK_BUILD: SERVER, H_ALT_BUILD: ALT_SERVER},
+        "server_sha256": sha256(SERVER) if not H_BUILDS else {H_STOCK_BUILD: sha256(SERVER),
+                                                                 H_ALT_BUILD: sha256(ALT_SERVER)},
         # `llama-server` is a ~18 kB launcher; the server logic lives in the
         # shared objects beside it, and the launcher is byte-identical between a
         # stock build and one with instrumentation compiled in. Hashing only the
         # launcher records nothing about the code that answered the requests, so
         # every shared object in the same directory is hashed too.
-        "server_lib_sha256": _server_lib_hashes(),
+        "server_lib_sha256": _server_lib_hashes() if not H_BUILDS else {
+            H_STOCK_BUILD: _server_lib_hashes(SERVER), H_ALT_BUILD: _server_lib_hashes(ALT_SERVER)},
         # The INVOCATION's setting, BENCH_POLL and BENCH_CPU_STRICT. An arm that
         # carries its own `--poll` shows it under `arms` below, and each arm-run
         # records the value its server's argv actually held.
@@ -3987,6 +4268,14 @@ def main() -> None:
             "kernel_log_cmd": KERNEL_LOG_CMD, "xid_wait_s": XID_WAIT_S,
             "peak_interval_s": PEAK_INTERVAL_S if LOAD_PILOT else None}
            if PROMPT_SET_NAME == "longctx" or RESUME else {}),
+        # Phase H: the prompt file, each arm's binary and build, and what each build must be
+        **({"prompt_file": H_PROMPT_FILE, "prompt_file_sha256": H_FILE_SHA, "bin_suffix": BIN_SUFFIX,
+            "arm_build": {a: arm_build(a) for a in arms}, "arm_server_bin": {a: arm_server_bin(a) for a in arms},
+            "build_record": {"path": H_RECORD_REL, "sha256": H_RECORD_SHA},
+            "build_expect": {b: {"commit": x["commit"], "server_sha256": x["server_sha256"],
+                                 "lib_sha256": x["lib_sha256"]} for b, x in H_EXPECT.items()},
+            "build_tree": H_BUILDS[H_ALT_BUILD].get("tree")}
+           if H_BUILDS else {}),
         "fit_target": FIT_TARGET or None,
         "ordering": {
             "latin": "cyclic rotation, validated position-balanced before the run",

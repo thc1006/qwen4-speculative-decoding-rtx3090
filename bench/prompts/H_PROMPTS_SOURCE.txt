@@ -1,0 +1,49 @@
+h_prompts.jsonl holds Phase H's 100 prompts (PREREGISTRATION.md, Phase H),
+chosen by bench/h_prompts.py from three source files, each fetched at a pinned
+revision and checked against its sha256:
+
+  databricks-dolly-15k, eight kinds (80 prompts):
+  https://huggingface.co/datasets/databricks/databricks-dolly-15k/resolve/bdd27f4d94b9c1f951818a7da7fd7aeea5dbff1a/databricks-dolly-15k.jsonl
+  sha256 2df9083338b4abd6bceb5635764dab5d833b393b55759dffb0959b6fcbf794ec
+  Databricks, Inc., "databricks-dolly-15k" (2023). Licensed under the Creative
+  Commons Attribution-ShareAlike 3.0 Unported License,
+  https://creativecommons.org/licenses/by-sa/3.0/legalcode
+  Some records' context is text from Wikipedia, also under CC BY-SA 3.0.
+
+  GSM8K, test split (10 prompts, kind "math"):
+  https://raw.githubusercontent.com/openai/grade-school-math/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/data/test.jsonl
+  sha256 3730d312f6e3440559ace48831e51066acaca737f6eabec99bccb9e4b3c39d14
+  Cobbe et al., "Training Verifiers to Solve Math Word Problems" (2021).
+  MIT License; its text is in LICENSE-grade-school-math.
+
+  HumanEval (10 prompts, kind "code"):
+  https://raw.githubusercontent.com/openai/human-eval/b9453e8f1865df0a0057a1383767caa400acfbcf/data/HumanEval.jsonl.gz
+  sha256 b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef
+  Chen et al., "Evaluating Large Language Models Trained on Code" (2021).
+  MIT License; its text is in LICENSE-human-eval. The repository marked
+  HumanEval deprecated and unmaintained on 2026-10-16; the file is unchanged
+  since 2021.
+
+Each file is the one its host records: the dolly file's sha256 is its Hugging
+Face LFS object id, and the git blob ids of the GSM8K and HumanEval files are
+the ones GitHub lists at those commits (e4c2ff4942b9a78bd74f04141224c11e28d12dc9
+and 998d25196e17af24daf9b6cb3a975fe752528e46).
+
+Each line of h_prompts.jsonl is one prompt: tag, kind, source, source_id (the
+record's 0-based line for dolly and GSM8K, the task number for HumanEval), the
+sha256 of the source line, the order key, the licence of its source, and the
+system and user messages the runner sends. The user message is the dolly
+instruction, then a blank line and the context when there is one; the GSM8K
+question unchanged; for HumanEval, "Complete the following Python function.",
+a blank line, and the function's prompt in a fenced Python block. The rule that
+chose them, and the order they are sent in, are in bench/h_prompts.py.
+
+h_prompts.jsonl sha256 dd35b1ef2d325a3a9289d19b78c52b6e508d57673f9b997abeb7af1ed8b32a04
+
+The lines whose source is dolly are an adaptation of databricks-dolly-15k and
+are licensed under CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/legalcode;
+its text is LICENSES/CC-BY-SA-3.0.txt, fetched unchanged from
+https://creativecommons.org/licenses/by-sa/3.0/legalcode.txt on 2026-12-08,
+sha256 3f941b3b89cf7b8370ceb83cc76d2120d471b58735d8ca60238a751a48d7f72f);
+the lines whose source is gsm8k or humaneval are redistributed under the MIT
+License of their source.

@@ -513,16 +513,18 @@ def build(fn, levels: tuple, out: set, blocks=range(REPEATS)) -> tuple[dict, lis
 
 
 def estimate(vals: dict, level: float, gone=(), min_blocks: int = MIN_BLOCKS,
-             min_docs: int = len(DOCS) - MAX_DOCS_OUT) -> dict:
+             min_docs: int = len(DOCS) - MAX_DOCS_OUT, units: tuple = DOCS) -> dict:
     """The mean over documents of each document's mean over its blocks, with a
     document and a block term and Welch-Satterthwaite degrees of freedom
     (a_report.combined). A document with fewer than `min_blocks` blocks is short
-    and left out; the estimate is judged when at least `min_docs` documents stay."""
+    and left out; the estimate is judged when at least `min_docs` documents stay.
+    `units` are the documents in their order (analysis/h_report.py passes its
+    prompts)."""
     per: dict = {}
     for (p, b), v in vals.items():
         per.setdefault(p, {})[b] = v
-    short = [p for p in DOCS if p not in gone and len(per.get(p, {})) < min_blocks]
-    kept = [p for p in DOCS if p not in gone and p not in short]
+    short = [p for p in units if p not in gone and len(per.get(p, {})) < min_blocks]
+    kept = [p for p in units if p not in gone and p not in short]
     out = {"docs": kept, "gone": list(gone), "short": short, "judged": len(kept) >= min_docs,
            "m": None, "lo": None, "hi": None, "se": None, "df": None, "level": level}
     blocks = sorted({b for p in kept for b in per[p]})

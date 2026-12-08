@@ -4,11 +4,20 @@ environment the runner gives its server against the one Phase F registers.
 
     python3 bench/d_argv_check.py ARM[,ARM...]
     python3 bench/d_argv_check.py --g1-ctx N ARM[,ARM...]
+    python3 bench/d_argv_check.py --h1 ARM[,ARM...]
 
 With --g1-ctx (Phase G, run g1 and its load pilot) the argv required is the
 report's with `-c N -ctk f16 -ctv f16` in place of `-c 16384 -ctk q8_0 -ctv
 q8_0`, N one of 131072, 122880 and 114688, and no `-ub` or `-b` in any
 spelling; every other run's is the report's, unchanged.
+
+With --h1 (Phase H, run h1 and its load pilot) the argv required is the
+report's, Phase A's, for the arm's base, with the arm's own binary: the #33778
+build's llama-server for a name ending with `-` and that build's name
+(`-pr33778`), the stock build's for any other, both as bench/h_builds.py reads
+them from the record whose sha256 the driver gives the runner
+(BENCH_BUILD_RECORD_SHA). A suffixed arm on the stock binary, or the reverse,
+differs here.
 
 Run by bench/run_d.sh with its own environment, so the runner reads exactly
 the settings the run will use; nothing is started. A difference here would
@@ -46,14 +55,40 @@ def g1_argv(want: list[str], ctx: str) -> list[str]:
     return out
 
 
-def main(arms: list[str], g1_ctx: str | None = None) -> int:
+def h1_arm(arm: str, builds: dict, stock: str) -> tuple[str, str]:
+    """(the arm's base name, its build) from the name alone: a name ending with
+    `-<build>` for a build other than the stock one runs on that build."""
+    for b in builds:
+        if b != stock and arm.endswith(f"-{b}") and len(arm) > len(b) + 1:
+            return arm[:-len(b) - 1], b
+    return arm, stock
+
+
+def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False) -> int:
     runner = _load(ROOT / "bench" / "retest_runner.py", "retest_runner")
     sys.path.insert(0, str(ROOT / "analysis"))
     import d_report as D  # noqa: E402
     man = {"server_bin": runner.SERVER, "target": runner.TARGET, "draft": runner.DRAFT or None}
+    builds = stock = None
+    if h1:
+        if runner.PROMPT_SET_NAME != "h100":
+            print(f"--h1 checks Phase H's environment, BENCH_PROMPTS=h100, not {runner.PROMPT_SET_NAME}")
+            return 1
+        hb = _load(ROOT / "bench" / "h_builds.py", "h_builds")
+        try:
+            builds = hb.read_record(runner.H_RECORD_SHA or None)
+        except hb.RecordError as e:
+            print(f"bench/h_builds.py refuses the builds' record: {e}")
+            return 1
+        stock = hb.STOCK
     bad = 0
     for arm in arms:
-        got, want = runner.arm_server_cmd(arm), D.argv_of(man, arm)
+        base = arm
+        if h1:
+            # the binary from the record and the name, never from the runner's own choice
+            base, build = h1_arm(arm, builds, stock)
+            man = {**man, "server_bin": builds[build]["server"]}
+        got, want = runner.arm_server_cmd(arm), D.argv_of(man, base)
         if g1_ctx is not None:
             want = g1_argv(want, g1_ctx)
             ub = sorted({a.split("=", 1)[0] for a in got} & set(UB_FLAGS))
@@ -64,7 +99,7 @@ def main(arms: list[str], g1_ctx: str | None = None) -> int:
             bad += 1
             print(f"{arm}: the runner would start\n  {got}\nand the report requires\n  {want}")
         # Phase F: the server's environment beyond the runner's own, its arm's
-        got_env, want_env = runner.arm_env_of(arm), D.env_of(arm)
+        got_env, want_env = runner.arm_env_of(arm), D.env_of(base)
         if got_env != want_env:
             bad += 1
             print(f"{arm}: the runner would give its server {got_env} and the report requires {want_env}")
@@ -78,10 +113,13 @@ def main(arms: list[str], g1_ctx: str | None = None) -> int:
 if __name__ == "__main__":
     args = sys.argv[1:]
     ctx = None
+    h1 = False
     if args[:1] == ["--g1-ctx"]:
         if len(args) < 2 or args[1] not in G_CTXS:
             sys.exit(f"--g1-ctx takes one of {', '.join(G_CTXS)}")
         ctx, args = args[1], args[2:]
+    elif args[:1] == ["--h1"]:
+        h1, args = True, args[1:]
     if len(args) != 1:
-        sys.exit("usage: python3 bench/d_argv_check.py [--g1-ctx N] ARM[,ARM...]")
-    sys.exit(main([a for a in args[0].split(",") if a], ctx))
+        sys.exit("usage: python3 bench/d_argv_check.py [--g1-ctx N | --h1] ARM[,ARM...]")
+    sys.exit(main([a for a in args[0].split(",") if a], ctx, h1))

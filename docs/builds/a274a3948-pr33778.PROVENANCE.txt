@@ -1,0 +1,227 @@
+PROVENANCE: llama.cpp a274a3948 + PR #33778 (commit 0a069810), built 2026-12-07T15:24:33+08:00
+Written by a provenance script from command output on 2026-12-07T15:31:02+08:00, on the benchmark host. [Redacted in the repository copy: this line's local script path and host name are left out; the unredacted file's sha256 is af05b58d55f282efd48111815a28ea991d8cd84f6d5ef66bad7b4e38871e0a80.]
+
+== Source tree ==
+directory: /home/thc1006/dev/qwen4-builds/a274a3948-pr33778/llama.cpp
+made with: git clone --shared --no-checkout /home/thc1006/dev/qwen4-speculative-decoding-rtx3090/llama.cpp llama.cpp
+  (started 2026-12-07T15:23:22+08:00, with GIT_NO_LAZY_FETCH=1)
+  The source clone is a blob:none partial clone of github.com/ggml-org/llama.cpp.
+  --shared writes objects/info/alternates instead of copying objects, so the
+  main clone's object store is read, not written, and its worktree list is
+  unchanged. --no-local was not used: its upload-pack would have had to send
+  objects the partial clone does not hold and would have lazily fetched them
+  from GitHub into the main clone. This clone is NOT standalone: it needs
+  /home/thc1006/dev/qwen4-speculative-decoding-rtx3090/llama.cpp/.git/objects (alternates below).
+alternates: /home/thc1006/dev/qwen4-speculative-decoding-rtx3090/llama.cpp/.git/objects
+then, in /home/thc1006/dev/qwen4-builds/a274a3948-pr33778/llama.cpp:
+  git checkout -q --detach a274a3948fa5c917d54a3f28fe8af74bca513688
+  git cherry-pick -x 0a069810e605f3d5486bfea489164dba46647614   (applied without conflict)
+base commit:        a274a3948fa5c917d54a3f28fe8af74bca513688  openvino: CI fixes, new models, improve NPU, Q2_0 support (#33652)
+picked commit:      0a069810e605f3d5486bfea489164dba46647614  qwen4exp : normalize the MTP hidden input over the full hc*n_embd width (#33778)
+  its parent:       a105b192467c08611c1a00aec4f322bb947275ee
+result HEAD:        5ad48a0798b5a832a1b480b0031ab4efa3784f65  (parent a274a3948fa5c917d54a3f28fe8af74bca513688)
+result HEAD tree:   7e0431bce466f98658f06a81b64d7fea40fdebcf
+  The HEAD id includes the cherry-pick's committer time (2026-12-07T15:23:28+08:00); the tree id
+  is what identifies the content. Commit message ends with: (cherry picked from commit 0a069810e605f3d5486bfea489164dba46647614)
+git diff a274a3948 HEAD --stat:
+   src/models/qwen4exp.cpp | 7 ++++---
+   1 file changed, 4 insertions(+), 3 deletions(-)
+changed lines identical to the PR's own diff (0a069810^..0a069810):
+  yes
+git status --porcelain (untracked files included):
+  (end)
+
+== Toolchain ==
+cmake:  cmake version 3.31.6
+ninja:  1.12.1
+nvcc:   Build cuda_13.3.r13.3/compiler.38244171_0
+c++:    c++ (Debian 14.2.0-19) 14.2.0
+cc:     cc (Debian 14.2.0-19) 14.2.0
+ccache: ccache version 4.11.2  (GGML_CCACHE=ON, as in the stock build's cache)
+OpenSSL headers: _OPENSSL_VERSION:INTERNAL=3.5.10 here; stock build: _OPENSSL_VERSION:INTERNAL=3.5.9
+  dpkg.log: 2026-12-06 06:38:16 upgrade openssl:amd64 3.5.9-1~deb13u1 3.5.10-1~deb13u1
+
+== Configuration ==
+The stock build's command (build_llamacpp.sh), reproduced with nice and with one
+environment variable added (HF_UI_VERSION, see below):
+  cd /home/thc1006/dev/qwen4-builds/a274a3948-pr33778
+  HF_UI_VERSION=b12992 CUDACXX=/usr/local/cuda-13.3/bin/nvcc nice -n 10 cmake -B llama.cpp/build -S llama.cpp -GNinja \
+    -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=86 -DLLAMA_CURL=OFF
+  configure: 2026-12-07T15:24:16+08:00 to 2026-12-07T15:24:18+08:00
+UI assets: the server embeds a prebuilt web UI that the build downloads from the
+Hugging Face bucket named by the build number (LLAMA_USE_PREBUILT_UI=ON). The stock
+build fetched b12992 (its build/ui/apps/chat/.ui-stamp: 'ggml-org/llama-ui|b12992').
+This clone's build number is 12993, so HF_UI_VERSION=b12992 pins the same version,
+and dist/, dist.tar.gz, dist.tar.gz.sha256 and .ui-stamp were copied (cp -a) from the
+stock build's build/ui/apps/chat/ before building, so the stamp matched and nothing
+was downloaded. dist.tar.gz sha256: a221f0c289542d276ab3d8cefeb525969f318c83969087db05423fbe0aeb77a5
+  build log: UI: HF stamp matches 'ggml-org/llama-ui|b12992', skipping HF fetch;UI: embedded 294 assets;UI: gzip compression applied (/home/thc1006/dev/qwen4-builds/a274a3948-pr33778/llama.cpp/build/ui/apps/chat/ui-gzip/_gzip);
+  embedded UI stamp (.ui-embed.sha256) here:  030f5fcba85d3cac6c809bdcf9d681500195180ee48a3c346a220d504b794abe
+  embedded UI stamp (.ui-embed.sha256) stock: 030f5fcba85d3cac6c809bdcf9d681500195180ee48a3c346a220d504b794abe
+
+CMakeCache.txt, every entry, source path replaced by <SRC>, stock (<) against this (>):
+  369c369
+  < FIND_PACKAGE_MESSAGE_DETAILS_OpenSSL:INTERNAL=[/usr/lib/x86_64-linux-gnu/libcrypto.so][/usr/include][c ][v3.5.9()]
+  ---
+  > FIND_PACKAGE_MESSAGE_DETAILS_OpenSSL:INTERNAL=[/usr/lib/x86_64-linux-gnu/libcrypto.so][/usr/include][c ][v3.5.10()]
+  614c614
+  < _OPENSSL_VERSION:INTERNAL=3.5.9
+  ---
+  > _OPENSSL_VERSION:INTERNAL=3.5.10
+  (633 entries compared; the lines above are every difference)
+Key entries of this build:
+  BUILD_SHARED_LIBS:BOOL=ON
+  CMAKE_BUILD_TYPE:STRING=Release
+  CMAKE_CUDA_ARCHITECTURES:UNINITIALIZED=86
+  CMAKE_CUDA_COMPILER:FILEPATH=/usr/local/cuda-13.3/bin/nvcc
+  CMAKE_CUDA_FLAGS:STRING=
+  CMAKE_CUDA_FLAGS_RELEASE:STRING=-O3 -DNDEBUG
+  CMAKE_CXX_COMPILER:FILEPATH=/usr/bin/c++
+  CMAKE_CXX_FLAGS:STRING=
+  CMAKE_CXX_FLAGS_RELEASE:STRING=-O3 -DNDEBUG
+  CMAKE_C_COMPILER:FILEPATH=/usr/bin/cc
+  CMAKE_C_FLAGS:STRING=
+  CMAKE_C_FLAGS_RELEASE:STRING=-O3 -DNDEBUG
+  GGML_CCACHE:BOOL=ON
+  GGML_CUDA:BOOL=ON
+  GGML_CUDA_CCCL_VERSION:STRING=
+  GGML_CUDA_COMPRESSION_MODE:STRING=size
+  GGML_CUDA_FA:BOOL=ON
+  GGML_CUDA_FA_ALL_QUANTS:BOOL=OFF
+  GGML_CUDA_FA_QUANTS:STRING=q4_0-q4_0;q8_0-q8_0;f16-f16;bf16-bf16;f8_e4m3-f8_e4m3
+  GGML_CUDA_FORCE_CUBLAS:BOOL=OFF
+  GGML_CUDA_FORCE_MMQ:BOOL=OFF
+  GGML_CUDA_GRAPHS:BOOL=ON
+  GGML_CUDA_NCCL:BOOL=ON
+  GGML_CUDA_NO_PEER_COPY:BOOL=OFF
+  GGML_CUDA_NO_VMM:BOOL=OFF
+  GGML_NATIVE:BOOL=ON
+  GGML_OPENMP:BOOL=ON
+  LLAMA_BUILD_UI:BOOL=OFF
+  LLAMA_CURL:UNINITIALIZED=OFF
+  LLAMA_OPENSSL:BOOL=ON
+  LLAMA_USE_PREBUILT_UI:BOOL=ON
+  CMAKE_GENERATOR:INTERNAL=Ninja
+
+== Build ==
+  cd /home/thc1006/dev/qwen4-builds/a274a3948-pr33778
+  nice -n 10 cmake --build llama.cpp/build -j 8 --target llama-server llama-bench llama-cli llama-perplexity
+  (the stock script's targets; -j 8 where it used -j 12)
+  start: 2026-12-07T15:24:33+08:00  end: 2026-12-07T15:30:56+08:00  rc=0
+  User time (seconds): 2936.50
+  System time (seconds): 102.53
+  Elapsed (wall clock) time (h:mm:ss or m:ss): 6:22.67
+  Maximum resident set size (kbytes): 852140
+  ninja steps: 362; warnings in the log: 0
+
+== Version ==
+this:  version: 1.1.1-dev (build 12993, commit 5ad48a079) built with GNU 14.2.0 for Linux x86_64 
+stock: version: 1.1.1-dev (build 12992, commit a274a3948) built with GNU 14.2.0 for Linux x86_64 
+
+== Linked libraries (ldd, build directory replaced by <BIN>) ==
+llama-server: identical to the stock build's
+  linux-vdso.so.1
+  libllama-server-impl.so => /home/thc1006/dev/qwen4-builds/a274a3948-pr33778/llama.cpp/build/bin/libllama-server-impl.so
+  libstdc++.so.6 => /lib/x86_64-linux-gnu/libstdc++.so.6
+  libgcc_s.so.1 => /lib/x86_64-linux-gnu/libgcc_s.so.1
+  libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6
+  libllama-common.so.1 => /home/thc1006/dev/qwen4-builds/a274a3948-pr33778/llama.cpp/build/bin/libllama-common.so.1
+  libmtmd.so.1 => /home/thc1006/dev/qwen4-builds/a274a3948-pr33778/llama.cpp/build/bin/libmtmd.so.1
+  libllama.so.1 => /home/thc1006/dev/qwen4-builds/a274a3948-pr33778/llama.cpp/build/bin/libllama.so.1
+  libggml.so.1 => /home/thc1006/dev/qwen4-builds/a274a3948-pr33778/llama.cpp/build/bin/libggml.so.1
+  libggml-base.so.1 => /home/thc1006/dev/qwen4-builds/a274a3948-pr33778/llama.cpp/build/bin/libggml-base.so.1
+  libssl.so.3 => /lib/x86_64-linux-gnu/libssl.so.3
+  libcrypto.so.3 => /lib/x86_64-linux-gnu/libcrypto.so.3
+  libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6
+  /lib64/ld-linux-x86-64.so.2
+  libggml-cpu.so.1 => /home/thc1006/dev/qwen4-builds/a274a3948-pr33778/llama.cpp/build/bin/libggml-cpu.so.1
+  libggml-cuda.so.1 => /home/thc1006/dev/qwen4-builds/a274a3948-pr33778/llama.cpp/build/bin/libggml-cuda.so.1
+  libgomp.so.1 => /lib/x86_64-linux-gnu/libgomp.so.1
+  libz.so.1 => /lib/x86_64-linux-gnu/libz.so.1
+  libzstd.so.1 => /lib/x86_64-linux-gnu/libzstd.so.1
+  libcudart.so.13 => /usr/local/cuda/targets/x86_64-linux/lib/libcudart.so.13
+  libcublas.so.13 => /usr/local/cuda/targets/x86_64-linux/lib/libcublas.so.13
+  libcublasLt.so.13 => /usr/local/cuda/targets/x86_64-linux/lib/libcublasLt.so.13
+  libcuda.so.1 => /lib/x86_64-linux-gnu/libcuda.so.1
+  libdl.so.2 => /lib/x86_64-linux-gnu/libdl.so.2
+  libpthread.so.0 => /lib/x86_64-linux-gnu/libpthread.so.0
+  librt.so.1 => /lib/x86_64-linux-gnu/librt.so.1
+RUNPATH: /home/thc1006/dev/qwen4-builds/a274a3948-pr33778/llama.cpp/build/bin:
+  libggml-base.so: ldd identical to the stock build's
+  libggml-cpu.so: ldd identical to the stock build's
+  libggml-cuda.so: ldd identical to the stock build's
+  libggml.so: ldd identical to the stock build's
+  libllama-bench-impl.so: ldd identical to the stock build's
+  libllama-cli-impl.so: ldd identical to the stock build's
+  libllama-common.so: ldd identical to the stock build's
+  libllama-perplexity-impl.so: ldd identical to the stock build's
+  libllama-server-impl.so: ldd identical to the stock build's
+  libllama.so: ldd identical to the stock build's
+  libmtmd.so: ldd identical to the stock build's
+
+== sha256 (files, symlinks resolved; stock build alongside) ==
+  file                                     this build                                                        stock build (same)
+  llama-server                             b4e16285ad4708df6b296955d6276d184148bf6ed8d05e5ed013472bab4485b8  differs: 87d391f4dba5ae1c2df9ac17d4e1d2fec37e297c7c1070bd9dd70bf557ab6602
+  llama-bench                              0a96d9b75cac4db7a94d96992f8cce56303112a4de9f6d23ee014c64c8755e4d  differs: 5f9ddcd379799c2063baab7ddebac25a3943eeb37f8c008129d8c9f2a2551de4
+  llama-cli                                c12961a889880d3a55c95d8b7feea12f0a3fb284e79f2ed91dc71519a48ba6da  differs: 9083d43f88e6efbc14eea4805ba6948c76d095fb5fc033737e6570208a65ef53
+  llama-perplexity                         a438c6718c33c81b2c8f387cdb8a73bab19c51eab62abfc790054cdd40034f86  differs: 69b125a1ce0bee66c383280e9bcb4d73ad6333eb25b3a446d1ec6a21c413ef0c
+  libggml-base.so                          -> libggml-base.so.1
+  libggml-base.so.1                        -> libggml-base.so.1.2.0
+  libggml-base.so.1.2.0                    1e36dd8e37c602bb1c14394bc433d1b25815b9cc332df546327b0ae2e7089891  differs: 6d18b96f8e60ed822632f42b673276ca512340495e66151dca8a30cf5caba20c
+  libggml-cpu.so                           -> libggml-cpu.so.1
+  libggml-cpu.so.1                         -> libggml-cpu.so.1.2.0
+  libggml-cpu.so.1.2.0                     65df3dba40b11b92bbf10584c77a3cabf6172a0a9c67a8d154213f1ff6988cef  differs: c974e48631f744fbbbfd4ef883e8b65f8c4eec04d4e0a25c255cfb880210982e
+  libggml-cuda.so                          -> libggml-cuda.so.1
+  libggml-cuda.so.1                        -> libggml-cuda.so.1.2.0
+  libggml-cuda.so.1.2.0                    d9a8be1c76b76b75ffe9ce6c50977ba060755ce8b794a8a0c99097c9fedf7d03  differs: 5b0e7dd0f82d6166acbcac8bce3814ee21abe8d34b3738a5b2158d1249907b0a
+  libggml.so                               -> libggml.so.1
+  libggml.so.1                             -> libggml.so.1.2.0
+  libggml.so.1.2.0                         357902d550aeba94837a755b6abc1d507e918d523bc20d2dbee87dafe77860e1  differs: 6b579218c36964b9331deffe7b45f7909d34471a0b0066db1c56b94ef2302f52
+  libllama-bench-impl.so                   f9d9fe0c7727351b3207730c9083dd1e0affaaca3f86fbdf6bf20c749db36340  differs: b81dec4a876182e0f2118381cd1f473232dd2813badb636990a7ea62b7a8634e
+  libllama-cli-impl.so                     893f19c641561a3166db80120f9dfcc7bd4f1690a87c89d1b40df635e7c685b7  differs: f15e73b88cef412f490554ddb5b8daf620f9364604becec35807207d63385baf
+  libllama-common.so                       -> libllama-common.so.1
+  libllama-common.so.1                     -> libllama-common.so.1.1.1
+  libllama-common.so.1.1.1                 e47e48b50e58c49b6b7f26433b3d57b0fa19ce916dc14b1bf3c5b05a9ba9647f  differs: 30104316eeca17a8bdfc4a1f6b80313dec3228700d33c69acc9644f65bcefac4
+  libllama-perplexity-impl.so              7ad05eb0f5da23529c8ad614e7fc4db7b0d6a118b94ae598ad941be2331ab999  differs: 5f0a6aa845bf164881daf977a1af1e74ee653d4d4cbef76eb4b17955a23e5807
+  libllama-server-impl.so                  b20eb9581f3903ca41f72e9f88e733c124e0b3c04f540da4a6adef2b83d736d7  differs: 824eb62ca9f85bd366612f148b4a25cfae2b395a4b94425f4a94e53d598cc832
+  libllama.so                              -> libllama.so.1
+  libllama.so.1                            -> libllama.so.1.1.1
+  libllama.so.1.1.1                        07a779090949b3419cc340d814ef6705a7e5ebaf595e381710fdeaba3d8ccfb3  differs: 8ed6adfaeba8f62e98126d109be4d29050641f7844508ec879757eb505808de2
+  libmtmd.so                               -> libmtmd.so.1
+  libmtmd.so.1                             -> libmtmd.so.1.1.1
+  libmtmd.so.1.1.1                         1b10f1aacba62d74b9bc9a0215627c80dc4c0f356d51e618532c5ffc66ea5e89  differs: 3d45343fbca63b3636fb7887efbb4f1243534728e14c6347540fe218d162c9ee
+
+== Main clone untouched ==
+git -C /home/thc1006/dev/qwen4-speculative-decoding-rtx3090/llama.cpp status --porcelain=v2 --branch: before and after:
+  identical
+  # branch.oid a274a3948fa5c917d54a3f28fe8af74bca513688
+  # branch.head (detached)
+worktree list: identical (1 entry)
+build dir mtimes/sizes of 1432 entries: identical
+.git mtimes/sizes: DIFFERENT:
+  1c1
+  < 1796627885.6426282240 4096 /home/thc1006/dev/qwen4-speculative-decoding-rtx3090/llama.cpp/.git
+  ---
+  > 1796628292.4786124580 4096 /home/thc1006/dev/qwen4-speculative-decoding-rtx3090/llama.cpp/.git
+
+Note on the .git line above (written by hand after the script ran):
+  Only the main clone's .git directory's own mtime moved, to 2026-12-07T15:24:52+08:00;
+  no file or directory under it changed in mtime or size, and the entry count is
+  the same, so something created and removed a transient file there (the
+  signature of an index.lock taken and released). A test on a scratch
+  repository showed that a plain `git status` does exactly this, while
+  `GIT_OPTIONAL_LOCKS=0 git status`, `git rev-parse` and `git log` do not. The
+  "before" value 15:18:05 is the same signature, from the `git status` run at
+  the start of this task as the requested before-check. No command of this task
+  ran git against the main clone at 15:24:52 (the build had started at
+  15:24:33, and its build.ninja and CMakeCache reference no path in the main
+  clone); another process on the host, most likely a `git status` there, did.
+  This file's checks use GIT_OPTIONAL_LOCKS=0.
+
+Note on the hashes: every file differs from the stock build, including the
+llama-server launcher and libraries whose source did not change. The build
+directory's absolute path is compiled in (RUNPATH, readelf above; source file
+names in assertions), and the build number and commit are compiled into
+libllama-common. A hash comparison between the two builds therefore cannot
+show which libraries the patch changed; only src/models/qwen4exp.cpp (in
+libllama) did.

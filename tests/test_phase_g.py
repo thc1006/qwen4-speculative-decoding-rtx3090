@@ -1367,6 +1367,16 @@ SERVER_STATE = '''        if [ "$kind" = restore ] && [ -e "$S/record_server_sta
 '''
 
 
+def add_to_phase_g(reg: str, text: str) -> str:
+    """The registration with `text` at the end of Phase G's section, where an
+    addendum to Phase G goes: before the next phase's `## ` heading, or at the
+    end of the file when Phase G is the last phase."""
+    m = re.search(r"^## Phase G:.*?(?=^## |\Z)", reg, re.M | re.S)
+    assert m, "PREREGISTRATION.md has no `## Phase G:` section"
+    head, tail = reg[:m.end()], reg[m.end():]
+    return head.rstrip("\n") + "\n" + text + ("\n" + tail if tail else "")
+
+
 class DKit:
     """bench/run_d.sh in a repo copy, with the runner, the controls and the
     reports replaced by stubs, and sudo, nvidia-settings and nvidia-smi by
@@ -1463,9 +1473,15 @@ class DKit:
 
 
 class TheDriverZeroesTheOffsets(unittest.TestCase):
-    """bench/run_d.sh item 7, with tests.test_prefill_replay.TheZeroedOffsets's cases carried over."""
+    """bench/run_d.sh item 7, with tests.test_prefill_replay.TheZeroedOffsets's cases carried over.
+    tests.test_phase_h runs the cases that name no run's own settings for h1 and load-h1 (RUN, PILOT,
+    PILOT_DIR and KIT, below)."""
 
     limit = 240
+    RUN, PILOT, PILOT_DIR = "g1", "load-g1", "g1"
+
+    def kit(self) -> "DKit":
+        return DKit()
 
     def drive(self, k: DKit, modes=None, retries=None, on_start=None, stderr=subprocess.PIPE,
               stdout=subprocess.PIPE, **env):
@@ -1473,7 +1489,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
             (k.state / f"mode_{d}").write_text(mode)
         for n, text in (retries or {}).items():
             (k.state / f"retries_{n}").write_text(text)
-        env = {"D_RUN": "g1", **env}
+        env = {"D_RUN": getattr(self, "RUN", "g1"), **env}
         try:
             p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(**env), self.limit, on_start,
                                stderr=stderr, stdout=stdout)
@@ -1523,7 +1539,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
         return go
 
     def test_g1_is_zeroed_its_gate_is_the_zeroed_check_and_the_offsets_are_restored(self):
-        k = DKit()
+        k = self.kit()
         (k.state / "zeroed_max").write_text("2105, 9501\n")    # read from the card, not assumed
         p, out = self.drive(k, retries={"1": "spec-mtpe-n1 2 g_b1_1024,g_c1_65536\n", "2": ""})
         self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
@@ -1576,7 +1592,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
         self.assertNotIn("--expect-zeroed", pre)
 
     def test_the_load_pilot_is_zeroed_and_its_record_has_no_clock_time(self):
-        k = DKit()
+        k = self.kit()
         p, out = self.drive(k, D_RUN=None, D_PILOT="load-g1")
         self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
         self.assertTrue(out.name.startswith("gload_"))
@@ -1599,7 +1615,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
 
     def test_a_booted_gate_would_have_stopped_it(self):
         # the control for the two tests above: zeroed, --expect fails and --expect-zeroed passes
-        k = DKit()
+        k = self.kit()
         e = k.env()
 
         def state(*args):
@@ -1612,7 +1628,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
     def test_a_runner_that_fails_mid_run_restores(self):
         for mode, why in (("neither", "wrote neither RUN_COMPLETE.json nor RUN_FAILED.json"),
                           ("gatefail", "--expect-zeroed 2120,9751 failed after a crash")):
-            k = DKit()
+            k = self.kit()
             p, out = self.drive(k, modes={"sq1": mode})
             self.assertEqual(p.returncode, 2, p.stderr)
             self.assertIn(why, p.stderr)
@@ -1622,11 +1638,12 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
             self.assertFalse((out / "RUN_COMPLETE").exists())
 
     def test_a_hang_or_a_stopped_pilot_stops_the_run_before_the_end_markers(self):
+        pilot = {"D_RUN": None, "D_PILOT": self.PILOT}
         for mode, env, why in (("hang4", {}, "hang: sq1"), ("rc4", {}, "hang: sq1"), ("hangfile", {}, "hang: sq1"),
-                               ("load5", {"D_RUN": None, "D_PILOT": "load-g1"}, "load failure: g1"),
-                               ("loadfile", {"D_RUN": None, "D_PILOT": "load-g1"}, "load failure: g1")):
-            k = DKit()
-            d = "g1" if env else "sq1"
+                               ("load5", pilot, f"load failure: {self.PILOT_DIR}"),
+                               ("loadfile", pilot, f"load failure: {self.PILOT_DIR}")):
+            k = self.kit()
+            d = self.PILOT_DIR if env else "sq1"
             p, out = self.drive(k, modes={d: mode}, **env)
             self.assertEqual(p.returncode, 2, (mode, p.stderr))
             self.assertIn(why, p.stderr, mode)
@@ -1641,7 +1658,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
                      "spec-mtpe-n1 x g_b1_1024",             # a block that is not a number
                      "spec-mtpe-n1 2 g_b1_1024;touch_x",     # tags that are not tags
                      "spec-mtpe-n1 2"):                      # no tags
-            k = DKit()
+            k = self.kit()
             p, out = self.drive(k, retries={"1": line + "\n", "2": ""})
             why = f"retries_1.txt holds a line that is not ARM BLOCK TAGS of this run: '{line}"
             self.assertEqual(p.returncode, 2, (line, p.stderr))
@@ -1652,7 +1669,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
             self.assertEqual(k.assigns(), SET + RESTORE, line)
             self.restored(k, p, out)
         # the known negative: a line of this run is run
-        k = DKit()
+        k = self.kit()
         p, out = self.drive(k, retries={"1": "spec-mtpe-n1 2 g_b1_1024,g_c1_65536\n", "2": ""})
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("retry_spec-mtpe-n1_rep2 complete", k.runs_log())
@@ -1660,7 +1677,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
     def test_a_pilots_hang_reaches_stopped_txt_and_the_console_without_its_times(self):
         # the runner's own HANG.json and console, from a pilot whose request hung, through the driver
         hk, hp = pilot_hang(self)
-        k = DKit()
+        k = self.kit()
         (k.state / "hang_src").mkdir()
         shutil.copy(hk.out / "HANG.json", k.state / "hang_src" / "HANG.json")
         (k.state / "hang_src" / "console").write_text(hp.stdout + hp.stderr)
@@ -1679,7 +1696,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
         hk = GKit({"rules": [{"match": GKit.m("g_c1_16384"), "times": 1, "do": "hang"}]})
         hp = hk.run(BENCH_ONLY_TAGS="g_c1_16384", BENCH_REQUEST_LIMITS=TheHang.LIM)
         self.assertEqual(hp.returncode, 4, hp.stdout + hp.stderr)
-        k = DKit()
+        k = self.kit()
         (k.state / "hang_src").mkdir()
         shutil.copy(hk.out / "HANG.json", k.state / "hang_src" / "HANG.json")
         (k.state / "hang_src" / "console").write_text(hp.stdout + hp.stderr)
@@ -1689,7 +1706,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
 
     def test_a_signal_restores(self):
         for sig, code in ((signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)):
-            k = DKit()
+            k = self.kit()
             p, out = self.drive(k, modes={"sq1": "sleep"}, on_start=self.term_when_running(k, sig))
             self.assertEqual(p.returncode, code, p.stderr)
             self.assertEqual(k.assigns(), SET + RESTORE, sig)
@@ -1698,7 +1715,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
             self.assertFalse((out / "RUN_COMPLETE").exists())
 
     def test_the_runner_is_stopped_before_the_restore_and_ended_after_it(self):
-        k = DKit()
+        k = self.kit()
         (k.state / "record_replay_state").write_text("")
         p, out = self.drive(k, modes={"sq1": "sleep"}, on_start=self.term_when_running(k))
         self.assertEqual(p.returncode, 143, p.stderr)
@@ -1711,7 +1728,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
         self.restored(k, p, out)
 
     def test_the_runners_server_is_stopped_before_the_restore_and_another_runs_server_is_not(self):
-        k = DKit()
+        k = self.kit()
         fb = k.t / "fakebin"
         fb.mkdir()
         (fb / "llama-server").write_text(FAKE_SERVER.replace("@STATE@", str(k.state)))
@@ -1734,7 +1751,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
             # a server whose BENCH_OUT shares this run's directory name as a prefix:
             # only the "/" after $OUT keeps it out of the match
             def run_dir():
-                found = [d for d in (k.repo / "results").glob("g1_*") if d.name != "g1_20000101_000000"]
+                found = [d for d in (k.repo / "results").glob(f"{self.RUN}_*") if d.name != "g1_20000101_000000"]
                 return found[0] if found else None
             wait_until(lambda: run_dir() is not None, 120)
             prefix.append(subprocess.Popen(
@@ -1787,7 +1804,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
                 q.wait()
 
     def test_an_interrupt_during_the_set_still_restores(self):
-        k = DKit()
+        k = self.kit()
         (k.state / "nvs_set_slow").write_text("")
 
         def term_while_setting(proc):
@@ -1805,7 +1822,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
                                       SET + RESTORE),
                                      ("nvs_set_half", "the offsets read back '0 800' after they were set to 0, "
                                                       "not '0 0'", SET + RESTORE)):
-            k = DKit()
+            k = self.kit()
             (k.state / setup).write_text("")
             p, out = self.drive(k)
             self.assertEqual(p.returncode, 2, p.stderr)
@@ -1833,7 +1850,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
                   "100 800", "WARNING: the clock offsets read back +100 / +800, but bench/gpu_state.sh --expect "
                              "failed after the restore, not as expected: power_limit_w=450 (want 420)\n"))
         for setup, why, restores, left, head in cases:
-            k = DKit()
+            k = self.kit()
             (k.state / setup).write_text("")
             p, out = self.drive(k)
             if head:
@@ -1855,7 +1872,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
             os.close(w)
 
     def test_a_stderr_or_stdout_without_a_reader_still_restores(self):
-        k = DKit()
+        k = self.kit()
         (k.state / "nvs_restore_fails").write_text("")
         p, out = self.dead_pipe(k, "stderr")
         self.assertEqual(p.returncode, 3, p.stdout)
@@ -1864,21 +1881,21 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
         self.assertFalse((k.repo / ".gpu-in-use.lock").exists())
         self.assertTrue((out / "kernel.log").exists())
         self.assertIn("-i 0 -pl 420", (k.state / "smi.log").read_text().splitlines())
-        k = DKit()
+        k = self.kit()
         p, out = self.dead_pipe(k, "stdout")
         self.assertEqual(p.returncode, 141, p.stderr)
         self.assertIn("stopped by signal SIGPIPE", (out / "STOPPED.txt").read_text())
         self.assertEqual(k.assigns(), SET + RESTORE)
         self.assertEqual(k.offsets(), "100 800")
         self.assertFalse((out / "OFFSETS_NOT_RESTORED").exists())
-        k = DKit()
+        k = self.kit()
         (k.state / "nvs_restore_fails").write_text("")
         p, out = self.dead_pipe(k, "stdout")
         self.assertEqual(p.returncode, 3, p.stderr)
         self.assertTrue((out / "OFFSETS_NOT_RESTORED").exists())
 
     def test_a_signal_with_stderr_on_a_pipe_without_a_reader_exits_as_a_signal(self):
-        k = DKit()
+        k = self.kit()
         p, out = self.dead_pipe(k, "stderr", modes={"sq1": "sleep"},
                                 on_start=self.term_when_running(k, signal.SIGINT))
         self.assertEqual(p.returncode, 130, p.stdout)
@@ -1890,7 +1907,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
 
     def test_a_stop_with_stderr_on_a_pipe_without_a_reader_still_says_why(self):
         # die ignores PIPE before its message: the reason reaches STOPPED.txt and the exit is die's 2
-        k = DKit()
+        k = self.kit()
         p, out = self.dead_pipe(k, "stderr", modes={"sq1": "hang4"})
         self.assertEqual(p.returncode, 2, p.stdout)
         self.assertIn("hang: sq1", (out / "STOPPED.txt").read_text())
@@ -1902,9 +1919,9 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
                                      ("offsets", "50 800\n", "reads the offsets as '50 800', not '100 800'"),
                                      ("offsets", "0 0\n", "reads the offsets as '0 0', not '100 800'"),
                                      ("fan_bad", "", "not the one every phase ran in (before the run)")):
-            k = DKit()
+            k = self.kit()
             (k.state / setup).write_text(content)
-            for env in ({}, {"D_RUN": None, "D_PILOT": "load-g1"}):
+            for env in ({}, {"D_RUN": None, "D_PILOT": self.PILOT}):
                 p, out = self.drive(k, **env)
                 self.assertIn(text, p.stderr, setup)
                 self.nothing_ran(k, p, out)
@@ -1913,7 +1930,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
         for env in ({"D_RUN": "d1"}, {"D_RUN": "d2"}, {"D_RUN": "d3"}, {"D_RUN": "e1"}, {"D_RUN": "f1"},
                     {"D_RUN": None, "D_PILOT": "load"}, {"D_RUN": None, "D_PILOT": "load-e1"},
                     {"D_RUN": None, "D_PILOT": "load-f1"}):
-            k = DKit()
+            k = self.kit()
             for d in ("results/pilot/eload_20000101_000000", "results/pilot/fload_20000101_000000"):
                 (k.repo / d).mkdir(parents=True)
             p, out = self.drive(k, retries={"1": "", "2": ""}, **env)
@@ -1957,7 +1974,9 @@ class TheDriverRunsG1(unittest.TestCase):
         self.refused(k, p, out, "D_PILOT=load-g2 is not 0, load, load-e1 or load-f1, nor load-g1")
         src = (ROOT / "bench" / "run_d.sh").read_text()
         self.assertIn("  g1) SEED=20261215\n      ARMS=baseline,spec-mtpe-n1,spec-mtpe-n2\n      REPEATS=6 ;;", src)
-        self.assertIn("tests.test_phase_g", src)
+        # the preflight runs the whole suite, Phase G's tests among it (bench/H_HARNESS.md, item 11)
+        self.assertIn('\npython3 -m unittest discover -q -s tests -t . > "$PRE/preflight_tests.txt" 2>&1 \\\n', src)
+        self.assertTrue((ROOT / "tests" / "__init__.py").is_file())
 
     def test_g1_needs_a_passing_control_of_this_clean_commit(self):
         k = DKit()
@@ -1992,7 +2011,7 @@ class TheDriverRunsG1(unittest.TestCase):
         (pdir / "env.txt").write_text(f"pilot: load-g1  client cpus: 8-10\ngit: {pilot} 0 modified tracked files\n")
         (k.state / "gcontrol_real").write_text("")
         reg = k.repo / "PREREGISTRATION.md"
-        reg.write_text(reg.read_text() + "\n### Addendum to Phase G, after the load pilot\n\nThe cost.\n")
+        reg.write_text(add_to_phase_g(reg.read_text(), "\n### Addendum to Phase G, after the load pilot\n\nThe cost.\n"))
         commit("the pilot's addendum")
         p, out = self.drive(k)
         self.refused(k, p, out, "the positive control does not let Phase G run: refused: ")
@@ -2025,7 +2044,7 @@ class TheDriverRunsG1(unittest.TestCase):
         k = DKit()
         reg = (k.repo / "PREREGISTRATION.md").read_text()
         add = "\n`BENCH_REQUEST_LIMITS=1024:200,16384:200,65536:400,130048:700`\n"
-        (k.repo / "PREREGISTRATION.md").write_text(reg + add)
+        (k.repo / "PREREGISTRATION.md").write_text(add_to_phase_g(reg, add))
         subprocess.run(["git", "-C", str(k.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                         "commit", "-qam", "addendum"], check=True)
         p, out = self.drive(k)
@@ -2035,7 +2054,7 @@ class TheDriverRunsG1(unittest.TestCase):
     def with_text(self, text: str) -> DKit:
         k = DKit()
         reg = (k.repo / "PREREGISTRATION.md").read_text()
-        (k.repo / "PREREGISTRATION.md").write_text(reg + text)
+        (k.repo / "PREREGISTRATION.md").write_text(add_to_phase_g(reg, text))
         subprocess.run(["git", "-C", str(k.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                         "commit", "-qam", "addendum"], check=True)
         return k
@@ -2114,8 +2133,8 @@ class TheDriverRunsG1(unittest.TestCase):
         subprocess.run([*g, "commit", "-qm", "the fallback's prompts"], check=True)
         if line != "":
             reg = k.repo / "PREREGISTRATION.md"
-            reg.write_text(reg.read_text() + "\n### Addendum to Phase G, the memory fallback\n\n"
-                           + (line if line is not None else f"`-c {ctx}` `{sha}`") + "\n")
+            reg.write_text(add_to_phase_g(reg.read_text(), "\n### Addendum to Phase G, the memory fallback\n\n"
+                                          + (line if line is not None else f"`-c {ctx}` `{sha}`") + "\n"))
             subprocess.run([*g, "commit", "-qam", "addendum"], check=True)
         return k, sha
 
@@ -2188,7 +2207,7 @@ class TheDriverRunsG1(unittest.TestCase):
         self.assertRegex(lines[0], r"^`BENCH_REQUEST_LIMITS=1024:[0-9]+,16384:[0-9]+,65536:[0-9]+,121856:[0-9]+`$")
         k, _ = self.fallback_kit("122880")
         reg = k.repo / "PREREGISTRATION.md"
-        reg.write_text(reg.read_text() + f"\nThe limits by the rule:\n\n{lines[0]}\n")
+        reg.write_text(add_to_phase_g(reg.read_text(), f"\nThe limits by the rule:\n\n{lines[0]}\n"))
         subprocess.run(["git", "-C", str(k.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                         "commit", "-qam", "limits"], check=True)
         p, out = self.drive(k, G_CTX="122880")

@@ -52,6 +52,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import a_report as A  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _h_builds():
+    """bench/h_builds.py, or None in a copy of this file without it (the test kits
+    and copies made before Phase H, which read no Phase H run)."""
+    import importlib.util
+    path = ROOT / "bench" / "h_builds.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("d_report_h_builds", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# Phase H: an arm on a build other than the stock one carries `-<build>` after
+# every other suffix (bench/retest_runner.py's BENCH_BIN_SUFFIX, outermost); the
+# names come from bench/h_builds.py, never typed here. Without that file no
+# suffix is known: a suffixed name then stays whole and is no registered arm.
+_HB = _h_builds()
+STOCK_BUILD = _HB.STOCK if _HB else None
+BUILD_SUFFIXES = {f"-{b}": b for b in _HB.BUILDS if b != _HB.STOCK} if _HB else {}
 SPEC_START_LINE = "statistics <type>: #calls(b,g,a) = ... (common/speculative.cpp:3749)"
 COMMIT = A.COMMIT
 MIN_BLOCKS = 4
@@ -159,7 +181,14 @@ RUNS = {
            "arms": ["baseline", "spec-mtpe-n1", "spec-mtpe-n2", "spec-mtpe-n2-p30", "baseline-g0",
                     "spec-mtpe-n1-g0", "spec-mtpe-n2-g0", "spec-mtpe-n2-p30-g0", "spec-mtpe-n2-r0",
                     "spec-mtpe-n2-p30-r0"]},
+    # Phase H: one Williams square of six arms over six blocks, three on each build;
+    # read by analysis/h_report.py, which this report refuses to stand in for (`load`)
+    "h1": {"seed": 20261216, "think": "on", "hardcap": None, "level": None, "repeats": 6,
+           "arms": ["baseline", "spec-mtpe-n1", "spec-mtpe-n2", "baseline-pr33778", "spec-mtpe-n1-pr33778",
+                    "spec-mtpe-n2-pr33778"]},
 }
+# the runs another report reads: their seed is registered here, their reading is not
+READ_ELSEWHERE = {"h1": "analysis/h_report.py"}
 # the registered levels are rounded in the text; the exact ones are Bonferroni
 # over the run's comparisons: six in D1, six in D2, eight in D3
 N_COMPARISONS = {"d1": 6, "d2": 6, "d3": 8}
@@ -238,8 +267,24 @@ def pct(level: float) -> str:
 
 
 # ---- names -----------------------------------------------------------------------
+def split_build(arm: str) -> tuple[str, str]:
+    """(the name without Phase H's build suffix, the build it runs on): `-pr33778`
+    is stripped and names its build; any other name runs on the stock build."""
+    for sfx, b in BUILD_SUFFIXES.items():
+        if arm.endswith(sfx) and len(arm) > len(sfx):
+            return arm[:-len(sfx)], b
+    return arm, STOCK_BUILD
+
+
+def build_of(arm: str) -> str:
+    """The build an arm runs on (Phase H), the stock one for every arm before it."""
+    return split_build(arm)[1]
+
+
 def parse(arm: str):
-    """(base, hard-capped, requests in flight) for a registered arm name."""
+    """(base, hard-capped, requests in flight) for a registered arm name; Phase H's
+    build suffix is stripped first, and `build_of` gives the build."""
+    arm = split_build(arm)[0]
     m = re.fullmatch(r"(.+?)(-cap)?(?:-c([48]))?", arm)
     base, cap, n = m.group(1), bool(m.group(2)), int(m.group(3) or 1)
     return base, cap, n
@@ -315,7 +360,12 @@ def argv_of(man: dict, arm: str) -> list[str]:
         i = flags.index(PMIN_FLAG)
         common[common.index(PMIN_FLAG) + 1] = flags[i + 1]
         flags = flags[:i] + flags[i + 2:]
-    return (["taskset", "-c", "0-7", man.get("server_bin"), "-m", man.get("target"),
+    # Phase H's manifests keep one binary per build (`server_bin` by build); every
+    # earlier one a single path
+    sb = man.get("server_bin")
+    if isinstance(sb, dict):
+        sb = sb.get(build_of(arm))
+    return (["taskset", "-c", "0-7", sb, "-m", man.get("target"),
              "--host", "127.0.0.1", "--port", str(PORT), "-t", "8", "-tb", "8"]
             + slots + common + flags)
 
@@ -588,6 +638,8 @@ def load(run_dir: Path):
     if run is None:
         return None, [f"the manifest's schedule seed {man.get('schedule_seed')!r} is not a "
                       f"registered Phase D run"]
+    if run in READ_ELSEWHERE:
+        return None, [f"the manifest's schedule seed is {run}'s, which {READ_ELSEWHERE[run]} reads"]
     arms = RUNS[run]["arms"]
     if man.get("load_pilot"):
         problems.append("the manifest is a load pilot's")
