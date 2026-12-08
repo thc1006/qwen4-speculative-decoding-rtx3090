@@ -233,3 +233,14 @@ suite kills.
   and commit, the prompt file's sha256, the tree and status checks, the
   control's checks, the known-negative gate, the crash rule's pairing, each
   branch of the decision).
+
+## For the operator: writing the pilot's addendum
+
+The pilot's addendum to Phase H's section is read by `bench/run_d.sh` before
+h1 runs. A request limit there must be a backticked
+`` `BENCH_REQUEST_LIMITS=all:S` `` line, the one form the driver reads. When
+the section holds no such line, a sentence of an addendum that puts a number
+of seconds ("N s") and the word "limit" together, either way round and in
+any case, or says "a hang: N" or "unanswered within N", is refused (the
+driver's `HADD` check), as Phase G's addenda are: write such times without
+the word "limit", or in a sentence of their own.
