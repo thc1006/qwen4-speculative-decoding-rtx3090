@@ -3637,8 +3637,11 @@ needs. No verdict was reversed.
 
 **Activity on the host.** `HOST_ACTIVITY.txt` found none of the processes it
 looks for outside the driver's tree, at the start or the end. Two Claude Code
-processes were running at both snapshots (`ps_start.txt`, `ps_end.txt`); what
-they did during the run is not recorded in the run's directory.
+processes were running at both snapshots (`ps_start.txt`, `ps_end.txt`). One
+was the session that launched the run: it edited one of its own notes twice
+at about 11:03, while the driver ran its preflight, and did nothing else until
+the run ended at 14:00. The other was an idle session in another directory,
+open since 2026-11-26, as in earlier phases; what it did is not recorded.
 
 **Caveats.**
 
