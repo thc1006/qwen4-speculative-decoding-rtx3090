@@ -93,14 +93,42 @@ class TheRegistration(unittest.TestCase):
     def test_every_decimal_in_phase_hs_results_is_one_the_report_prints_or_the_registration_states(self):
         # the run's figures come from analysis/h_report.py's committed output; the
         # registration's own (its cost line, its levels) may be quoted. The one
-        # derived figure, the run's 10,875 s as 3.0 h, is also the licence's
-        # version in the registration, and is named here so that it does not
-        # pass by that coincidence alone.
-        res = results_part()
-        self.assertIn("10,875 s, or 3.0 h", " ".join(res.split()))
-        known = set(DECIMAL.findall(REPORT.read_text(encoding="utf-8"))) | set(DECIMAL.findall(registration_part()))
-        missing = sorted(set(DECIMAL.findall(res)) - known - {"3.0"})
+        # derived figure, the run's 10,875 s as 3.0 h, is taken out by its phrase.
+        res = " ".join(results_part().split())
+        self.assertIn("10,875 s, or 3.0 h", res)
+        # the licence's "3.0" in the registration is not a figure the results may lean on
+        known = (set(DECIMAL.findall(REPORT.read_text(encoding="utf-8")))
+                 | set(DECIMAL.findall(registration_part().replace("CC BY-SA 3.0", ""))))
+        missing = sorted(set(DECIMAL.findall(res.replace("10,875 s, or 3.0 h", ""))) - known)
         self.assertEqual(missing, [])
+
+    def test_the_two_parts_are_the_whole_section(self):
+        self.assertTrue(results_part())
+        self.assertEqual(registration_part() + results_part(), phase_h_section())
+
+    def test_the_results_tables_are_the_reports_row_by_row(self):
+        # membership in the report's decimals does not catch a figure moved to
+        # another row; the families and the predictions are compared in order
+        rep = REPORT.read_text(encoding="utf-8")
+        fam = rep[rep.index("## The families"):rep.index("## Decision")]
+        want = [(c[4], DECIMAL.findall(c[5])[:2], c[7].rstrip(" |")) for c in
+                (r.split(" | ") for r in fam.splitlines() if r.startswith("| ") and r.count(" | ") == 7)
+                if c[4] != "ratio"]
+        res = results_part()
+        tab = res[res.index("**The families**"):res.index("The known negative held")]
+        got = [(c[2], DECIMAL.findall(c[3]), c[4].rstrip(" |")) for c in
+               (r.split(" | ") for r in tab.splitlines() if r.startswith("| ") and r.count(" | ") == 4)
+               if c[2] != "ratio"]
+        self.assertEqual(len(want), 11)
+        self.assertEqual(got, want)
+        pre = rep[rep.index("## Predictions"):rep.index("## Described")]
+        want_p = [(m.group(1), m.group(2), DECIMAL.findall(m.group(3) or ""))
+                  for m in re.finditer(r"^- (\d)\. .*: (hit|miss|not scored)(?: \((.*)\))?$", pre, re.M)]
+        ptab = res[res.index("**Predictions.**"):res.index("Prediction 6 had been")]
+        got_p = [(m.group(1), m.group(2), DECIMAL.findall(m.group(3) or ""))
+                 for m in re.finditer(r"^\| (\d)\. .* \| (hit|miss|not scored)(?:: (.*))? \|$", ptab, re.M)]
+        self.assertEqual(len(want_p), 6)
+        self.assertEqual(got_p, want_p)
 
     def test_every_identifier_in_phase_h_is_in_a_committed_file(self):
         prov = PROVENANCE.read_text(encoding="utf-8")

@@ -3820,11 +3820,26 @@ MUTATIONS += [
      '| `spec-mtpe-n1` | 1.3074 | 1.2906 to 1.3242 | faster |',
      'tests.test_h_predictions.TheRegistration.'
      'test_every_decimal_in_phase_hs_results_is_one_the_report_prints_or_the_registration_states'),
-    ("H12 the registration's decimal check reads the results too, or stops before the registration's end",
+    ("H12 the registration's decimal check reads the results too",
      'tests/test_h_predictions.py',
      '    return s if i < 0 else s[:i]',
      '    return s',
      'tests.test_h_predictions.TheRegistration.test_every_decimal_in_phase_h_is_one_the_output_prints'),
+    ("H13 the results' check stops before the section's end",
+     'tests/test_h_predictions.py',
+     '    return "" if i < 0 else s[i:]',
+     '    return "" if i < 0 else s[i:i + 1500]',
+     'tests.test_h_predictions.TheRegistration.test_the_two_parts_are_the_whole_section'),
+    ("H14 a results row carries the other build's figures",
+     'PREREGISTRATION.md',
+     '| choice | depth 1 against depth 2, stock build | 0.9543 | 0.9421 to 0.9667 |',
+     '| choice | depth 1 against depth 2, stock build | 0.9402 | 0.9421 to 0.9667 |',
+     'tests.test_h_predictions.TheRegistration.test_the_results_tables_are_the_reports_row_by_row'),
+    ("H15 a prediction's figures are swapped",
+     'PREREGISTRATION.md',
+     '| hit: 1.31, 1.37, 1.30 and 1.39 |',
+     '| hit: 1.30, 1.37, 1.31 and 1.39 |',
+     'tests.test_h_predictions.TheRegistration.test_the_results_tables_are_the_reports_row_by_row'),
 ]
 
 

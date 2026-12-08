@@ -4071,8 +4071,8 @@ By kind of prompt, depth 1 over depth 2 on the stock build was above 1 on
 brainstorming (1.0148), creative writing (1.0140) and general questions
 (1.0054), and below it on the other seven kinds, from 0.9897 on open
 questions to 0.8872 on code; five of those seven are dolly's, among them
-closed questions at 0.9056. These by-kind figures are means of per-request
-values, described and not judged.
+closed questions at 0.9056. These by-kind figures are geometric means of
+per-request ratios, described and not judged.
 
 **Described, not judged.** Acceptance at the first draft position was 0.824
 on `spec-mtpe-n1` and 0.815 on `spec-mtpe-n1-pr33778`; at depth 2 it was 0.816
