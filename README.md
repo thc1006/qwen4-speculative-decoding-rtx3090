@@ -556,3 +556,6 @@ llama.cpp reads on the CPU, from the file mapping or from process memory.
 Code: MIT ([LICENSE](LICENSE)). Measurement data: CC0 1.0
 ([DATA_LICENSE](DATA_LICENSE)). MT-Bench's question file in `bench/prompts/`:
 Apache-2.0, from FastChat ([source note](bench/prompts/MT_BENCH_SOURCE.txt)).
+Phase H's prompts in `bench/prompts/h_prompts.jsonl`: CC BY-SA 3.0 for the
+lines from databricks-dolly-15k, MIT for those from GSM8K and HumanEval
+([source note](bench/prompts/H_PROMPTS_SOURCE.txt)).

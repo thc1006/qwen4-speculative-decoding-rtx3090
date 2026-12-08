@@ -3681,3 +3681,249 @@ repository. The other was an idle session in another directory, open since
   does it show that the offsets caused the earlier crashes: no arm here ran
   with the offsets, and only b4's prompt at 113,664 held a partial piece of
   150 to 340 tokens, the sizes of the replayed crashes.
+
+## Phase H: MTP with #33778's head norm, on new prompts
+
+Registered 2026-12-08, after Phase G's results and before any Phase H data:
+no Phase H run, smoke test or pilot had taken place when this was first
+committed, no Phase H prompt had been sent to a server, and nothing in this
+repository records the #33778 build answering a request. The harness is
+written after this text; what it must do is in `bench/H_HARNESS.md`. Every
+planning figure below is printed by `analysis/h_predictions.py`, whose output
+is `analysis/h_predictions_output.md`; other numbers are cited where they
+appear. Any later revision is listed at the end of this section with what had
+run by then.
+
+**Questions.** llama.cpp pull request #33778, merged upstream on 2026-12-05,
+after this repository's build, makes the MTP head normalise its hidden input
+over the whole residual of the four streams instead of per stream (issue
+#33723). (1) Does it change MTP's tokens a step and decode rate on Qwen4, at
+depth 1 and at depth 2? (2) On prompts this repository has not used, which
+depth should later work use under Phase A's rule (the smallest depth not shown
+more than 2 % slower than the faster one), on each build? The answers decide
+the build and depth of later phases.
+
+**The two builds.** The stock build is the registered one ("Host and build").
+The #33778 build is a274a3948 with the pull request's merge commit
+0a069810e605f3d5486bfea489164dba46647614 cherry-picked, built on 2026-12-07
+with `build_llamacpp.sh`'s configuration. Its record is
+`docs/builds/a274a3948-pr33778.PROVENANCE.txt`, a byte-for-byte copy of the
+build's own (sha256
+af05b58d55f282efd48111815a28ea991d8cd84f6d5ef66bad7b4e38871e0a80). Its commit
+is 5ad48a0798b5a832a1b480b0031ab4efa3784f65, whose id holds the time of the
+cherry-pick, and its tree, which identifies the content, is
+7e0431bce466f98658f06a81b64d7fea40fdebcf. It differs from a274a3948 in
+`src/models/qwen4exp.cpp` alone, four lines added and three removed: how
+`nextn.hnorm` is loaded and how the MTP graph normalises its input. The graph
+without MTP is the same code in both builds. Its `llama-server --version`
+prints `commit 5ad48a079` and build 12993. Every file of the two builds has a
+different sha256, since the build directory and the build number are compiled
+in; the record lists both builds' hashes, among them, for the #33778 build,
+`llama-server`
+b4e16285ad4708df6b296955d6276d184148bf6ed8d05e5ed013472bab4485b8 and
+`libllama.so.1.1.1`, the library whose source changed,
+07a779090949b3419cc340d814ef6705a7e5ebaf595e381710fdeaba3d8ccfb3. Before a run
+the driver checks that the #33778 clone's tree is that tree with no file
+modified, that every shared library beside each build's `llama-server` has the
+sha256 the record lists, and that each binary's version names its commit; an
+arm-run's server log must name its own build's commit.
+
+**Arms.** Six: `baseline`, `spec-mtpe-n1` and `spec-mtpe-n2` on the stock
+build, and the same three with the suffix `-pr33778` on the #33778 build, with
+Phase E's flags. Depths 3 and 4 are left out: Phase A showed both more than
+2 % slower than depth 2. One 6 x 6 Williams square, six blocks, row order
+shuffled with seed 20261216. The server and requests are Phase A's, as Phase
+D's "How every run works" states them: q8_0 K/V, `-c 16384`, thinking at the
+template's default, temperature 0, seed 42, `max_tokens` 512, one request at
+a time after a warm-up, the default `-ub`. The two builds' argv differ only in
+the binary's path. Driver `bench/run_d.sh` with `D_RUN=h1`; report
+`analysis/h_report.py`.
+
+**Stock clocks.** By the owner's decision of 2026-12-08, Phase G and later
+phases run with both clock offsets at 0. The load pilot and the run zero and
+restore them, and check the card, as Phase G's "Clock state" says. Absolute
+rates here are at stock clocks, as Phase G's are, and are not comparable with
+those of Phases A to F.
+
+**Prompts.** `bench/prompts/h_prompts.jsonl`, sha256
+`dd35b1ef2d325a3a9289d19b78c52b6e508d57673f9b997abeb7af1ed8b32a04`: 100
+prompts of ten kinds, ten of each, chosen by `bench/h_prompts.py` from three
+pinned sources (`bench/prompts/H_PROMPTS_SOURCE.txt`): the eight kinds of
+databricks-dolly-15k (brainstorming, classification, closed QA, creative
+writing, general QA, information extraction, open QA, summarisation; CC BY-SA
+3.0), GSM8K's test split (maths; MIT) and HumanEval (code; MIT). An item's key
+is the sha256 of "20261216 <source> <id>"; an item is eligible when its user
+message holds at most 4,000 characters; each kind takes the ten eligible items
+with the lowest keys. The 100 are sent in key order, the same in every
+arm-run, so the prompts of one kind are not sent together. The system message
+is Phase A's. The user message is the dolly instruction, followed by a blank
+line and its context (a Wikipedia passage) when it has one; the GSM8K
+question; or "Complete the following Python function." and the HumanEval
+prompt in a fenced block. `python3 bench/h_prompts.py check` rebuilds the file
+from the sources and compares it byte for byte.
+
+Spec-Bench's categories outside MT-Bench were the first candidate. Its
+summarisation prompts are CNN and Daily Mail articles, whose terms of
+redistribution are the publishers', and its translation prompts WMT14
+sentences, whose licence Hugging Face lists as unknown. GSM8K and HumanEval
+alone are two kinds, both of the sort on which Phase A's gain was largest
+(maths and coding), and would weigh question (2) toward depth 2.
+
+**Rules.** Phase G's "Rules" apply, with its per-request reading of Phase D's
+"What counts" and "Stopped runs", its resume, hang and crash rules and its
+crash classes P, D and O, with these changes:
+
+- A request's server must name its own build's commit and have its own
+  build's libraries. Phase G's checks of prompt tokens against a manifest,
+  `n_ubatch`, `n_ctx_seq` and `K (f16)` do not apply: these prompts run at
+  Phase A's argv, as in Phases A to F, and `--no-cache-prompt -cram 0` leaves
+  no prefix to reuse. Phase G's other conditions on a request stand: Phase
+  E's check of an MTP server's `n_max`, `n_min`, `p_min` and
+  `backend_sampling`, no `Drafts may degrade` line inside the request, and a
+  request whose acceptance collapsed counted and reported.
+- A request unanswered within 120 s while its server lives is a hang, Phase
+  G's limit at 1,024 tokens.
+- The crash rule tests each MTP arm against its own build's baseline.
+- A prompt is left out of every comparison if any counted request for it
+  fails Phase A's 32-token or ending rule. A comparison needs, for each prompt
+  kept, four blocks in which both of its requests counted; with more than ten
+  of the 100 prompts left out or short of blocks it is not judged.
+
+No verdict is computed from a run without `RUN_COMPLETE`, a pilot, a manifest
+of the square or a retry that differs from the registered one, a prompt file
+whose sha256 differs from the one above, a #33778 build whose tree or
+libraries differ from its record, or a run whose known negative fails.
+
+**Analysis.** Rate: `predicted_n / predicted_ms` per request, as in Phase A.
+Tokens a step: (n - 1) / (n - 1 - accepted) per request, from the response, as
+Phase E counts steps. Each comparison is Phase G's estimator with prompts in
+place of documents: the log ratio of two arms' requests for a prompt in one
+block, averaged over the blocks where both counted and then over prompts, with
+Phase A's prompt and block terms and Welch-Satterthwaite degrees of freedom.
+Families, Bonferroni within each:
+
+- **Known negative:** `baseline-pr33778` against `baseline`, per block over
+  prompts, as Phase A's noise floor: the 90 % interval must lie within 0.99 to
+  1.01, or no verdicts are computed, as when it is not judged. It is this
+  run's only check that the two builds differ in nothing but the MTP head and
+  that the estimator's block term holds. Whether the two baselines' texts are
+  identical is described; Phase A's two identical servers gave the same text
+  in 198 of 200 request pairs, A2's in 239 of 240.
+- **Positive control and eligibility:** each MTP arm against its own build's
+  baseline, 98.75 %. An arm is faster when the interval lies above 1; a depth
+  is eligible on its build when its lower bound is above 1.01.
+- **The #33778 effect:** `spec-mtpe-n1-pr33778` against `spec-mtpe-n1` and
+  `spec-mtpe-n2-pr33778` against `spec-mtpe-n2`, decode rate, 97.5 %: faster,
+  slower, or not shown either way.
+- **Tokens a step:** the same two pairs, 97.5 %: higher, lower, or not shown.
+- **The choice:** depth 1 against depth 2 on each build, decode rate,
+  one-sided 97.5 % upper bounds against 0.98: Phase A's rule, with Bonferroni
+  over the two builds as Phase G took it over two levels.
+
+Described, not judged: acceptance by position from the server logs and the
+step cost (tokens a step over the rate ratio); the #33778 comparisons taken
+against each build's own baseline, in which a difference shared by a build's
+two arms cancels; text identity and the first differing character of each
+#33778 arm against the stock arm of its depth; length ratios; every comparison
+by kind; over only the prompts whose every request reached 512 tokens; without
+requests answered in a retry round; clocks and power in decode windows;
+crashes by arm and class; every Xid line.
+
+**Decision.** If no verdicts are computed, or neither stock MTP arm is shown
+faster than no speculation, no decision is taken: the stock build and Phase
+A's depth 1 stay. Otherwise each build's setting is Phase A's rule applied to
+it:
+
+- if the choice shows depth 1 more than 2 % slower than depth 2: depth 2 if
+  it is eligible, otherwise no speculation;
+- otherwise: depth 1 if it is eligible, otherwise depth 2 if it is eligible,
+  otherwise no speculation.
+
+A choice not judged is read as not shown, and a depth not judged, or whose
+arm fails the crash rule, is not eligible. Later phases use the #33778 build
+with its setting if the #33778 family shows it faster at depth 1 or depth 2
+and slower at neither, neither of its MTP arms fails the crash rule, and its
+setting is a depth; there, a comparison not judged is neither faster nor
+slower. Otherwise they use the stock build with its setting; if that is no
+speculation, the README says MTP was not shown faster on these prompts on
+this host.
+
+The setting applies to one request at a time, with thinking on, on prompts
+below 65,536 tokens. Requests of 65,536 tokens or more keep Phase G's depth 1,
+and phases with thinking off or requests in flight keep depth 1, as Phase E
+decided; they run on the build chosen here, and if that is the #33778 build,
+the README says that those depths were chosen on the stock build.
+
+**Predictions.** From `analysis/h_predictions.py`, a derivation and not
+evidence. Phase A's model: a step at depth N yields tau(N) = 1 + q_0 + ... +
+q_{N-1} tokens, q_k the share of steps that accepted draft position k, and
+costs c(N) plain-token times; the ratio to no speculation is tau(N) / c(N).
+#33778 adds no pass, so c(N) is held fixed and its effect is the change in
+tau. #33723's BF16 evaluation of the MTP layer (123 rounds at depth 3) gives
+q_k per stream 96.7, 60.2 and 22.8 % and with the global norm 96.7, 62.6 and
+27.6 %; its C++ copy-edit workload moves q_1 from 61.4 to 70.2 %; #33778
+reports acceptance at depth 3 from 46.0 to 47.5 % on mixed chat. Applied to
+Phase A's q_1 of 0.376 at depth 2, these give tau ratios of 1.0069 to 1.0249;
+at depth 1 q_0 is unchanged, and one round in 123 would move tau by 0.37 %.
+The stock arms' ratios are bounded by Phase A's eight MT-Bench categories,
+measured with the offsets; the script states every assumption.
+
+1. The known negative holds: the two baselines' 90 % interval lies within
+   0.99 to 1.01.
+2. Every MTP arm is faster than its own build's baseline.
+3. Ratios to their own build's baseline, point estimates rounded to two
+   decimals: `spec-mtpe-n1` and `spec-mtpe-n1-pr33778` 1.23 to 1.40,
+   `spec-mtpe-n2` 1.21 to 1.51, `spec-mtpe-n2-pr33778` 1.22 to 1.55.
+4. #33778 at depth 1: tokens a step and decode rate round to 0.99 to 1.01.
+5. #33778 at depth 2: tokens a step and decode rate round to 1.01 to 1.02.
+6. On each build Phase A's rule chooses depth 2: depth 1 is shown more than
+   2 % slower than depth 2. The model puts depth 1 over depth 2 at 0.9647 on
+   the stock build and 0.9412 to 0.9580 on the #33778 build; at this design's
+   precision a point estimate below about 0.9692 is shown.
+
+A prediction whose comparison is not judged, or involves an arm that fails
+the crash rule, is not scored; none is scored in a run without verdicts.
+Prediction 6 is scored for each build.
+
+**Size and precision.** The planning variances are the prompt, block and
+residual terms of the same comparisons in Phases A, A2 and E. For the #33778
+comparisons nothing earlier is alike: S1 takes the spread of depth 2 against
+depth 1, two MTP arms whose drafts differ, and S2 that of `spec-mtpe-n2-p30`
+against `spec-mtpe-n2` in Phase E, a change of drafts at one depth. The prompt
+term dominates every MTP comparison and the block term only the known
+negative, so prompts buy precision and a second square would not. With 100
+prompts and six blocks: the choice's one-sided bound lies 1.12 % above its
+estimate, so a ratio like Phase A's 0.9647 would be shown more than 2 % slower
+(with Phase A's 40 prompts the bound lies 1.77 % above, and it would not be);
+the #33778 effect's 97.5 % interval has a half-width of 1.28 % (S1) or 1.06 %
+(S2) for the decode rate and 1.30 % or 0.64 % for tokens a step, which detect,
+with probability 0.80, effects of 1.76 % or 1.45 % and 1.79 % or 0.88 %. The
+model's 1.0069 to 1.0249 at depth 2 may therefore go unshown in the decode
+rate. The known negative's 90 % half-width is 0.20 %; the positive control's
+98.75 % half-widths are 1.35 % and 2.54 %.
+
+**Load pilot.** Before the run, `D_PILOT=load-h1`, with the offsets at 0,
+starts each of the six arms once with the run's argv, warms it up and sends
+the first two prompts, keeping what Phase D's load pilot keeps and nothing
+from which a decode rate could be derived. `bench/h_control.py` then checks
+that each server's log names its build's commit, that each build's libraries
+have the sha256 of its record, that each MTP arm logs the registered `n_max`,
+`n_min`, `p_min` and `backend_sampling` and each baseline drafts nothing, that
+every arm's peak memory is at least 512 MiB under the 24,123 MiB CUDA reports,
+and that the pilot ran at stock clocks, as Phase G's last check says. A failed
+check is a fault of the harness or the build: it is repaired and the pilot
+run again; the pilot changes nothing else. The run accepts a pilot of its own
+commit, or of an ancestor whose tree differs from the run's in this file
+alone, as in Phase G.
+
+**Not in this phase.** Upstream master, which also carries #33702, #33707
+and #33618 (one matrix product for the MTP block's input projection, a fusion
+that removes kernel launches from every pass, and changes to the expert
+kernels); depths above 2; `p_min` truncation; thinking off; requests in
+flight; long prompts; the card with its clock offsets.
+
+**Cost.** With every response taken as 512 tokens at Phase G's rates at 1,024
+tokens, a block of six arm-runs takes 37.5 min and the six blocks 3.75 h,
+3,600 requests, before crashes and retries; the pilot a few minutes. No crash
+is planned for: at stock clocks, Phase G's three load pilots (63 requests) and
+its run (576) had none.

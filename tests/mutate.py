@@ -3759,6 +3759,63 @@ MUTATIONS += [
      'tests.test_phase_d.TheMutationRunner.test_a_process_left_in_the_mirror_is_killed_by_its_working_directory'),
 ]
 
+# Phase H's registration (PREREGISTRATION.md, Phase H): the prompts' builder, the
+# planning script, and the rules that tie the registration's figures and
+# identifiers to them
+MUTATIONS += [
+    ("H1 a source file with another sha256 is accepted",
+     'bench/h_prompts.py',
+     '    if got != s["sha256"]:\n',
+     '    if False:\n',
+     'tests.test_h_prompts.TheSources.test_a_source_with_another_hash_is_refused'),
+    ("H2 the cap on a user message's length is dropped",
+     'bench/h_prompts.py',
+     '        ok = [it for it in pool if it["kind"] == kind and it["user"].strip()\n'
+     '              and len(it["user"]) <= MAX_CHARS]\n',
+     '        ok = [it for it in pool if it["kind"] == kind and it["user"].strip()]\n',
+     'tests.test_h_prompts.TheRule.test_an_item_over_the_cap_is_not_eligible'),
+    ("H3 each kind takes its first items in the file, not its lowest keys",
+     'bench/h_prompts.py',
+     '        ok.sort(key=lambda it: order_key(it["source"], it["source_id"]))\n',
+     '',
+     'tests.test_h_prompts.TheRule.test_each_kind_takes_its_lowest_keys_and_all_go_in_key_order'),
+    ("H4 a source's records are split with str.splitlines",
+     'bench/h_prompts.py',
+     '    out = raw.split(b"\\n")\n',
+     '    out = [x.encode("utf-8") for x in raw.decode("utf-8").splitlines()]\n',
+     'tests.test_h_prompts.TheRule.test_a_line_holding_u2028_is_one_record'),
+    ("H5 the prompt file's pin in the registration is not the file's sha256",
+     'PREREGISTRATION.md',
+     '`dd35b1ef2d325a3a9289d19b78c52b6e508d57673f9b997abeb7af1ed8b32a04`: 100',
+     '`dd35b1ef2d325a3a9289d19b78c52b6e508d57673f9b997abeb7af1ed8b32a05`: 100',
+     'tests.test_h_prompts.TheCommittedFile.test_its_sha256_is_the_one_the_note_and_the_registration_pin'),
+    ("H6 the planning script reads results git does not track",
+     'analysis/h_predictions.py',
+     '        if bad:\n',
+     '        if False:\n',
+     'tests.test_h_predictions.TheOutput.test_it_refuses_results_git_does_not_track'),
+    ("H7 upstream shares that do not average to the stated figure pass",
+     'analysis/h_predictions.py',
+     '        if abs(st.mean(qs) - avg) > 0.051:\n',
+     '        if False:\n',
+     'tests.test_h_predictions.TheOutput.test_it_stops_when_upstream_shares_do_not_average_to_the_stated_figure'),
+    ("H8 the committed output is not what the script prints",
+     'analysis/h_predictions_output.md',
+     'a block of six arm-runs 37.5 min',
+     'a block of six arm-runs 37.6 min',
+     'tests.test_h_predictions.TheOutput.test_the_committed_output_is_the_scripts'),
+    ("H9 the registration carries a decimal the planning script does not print",
+     'PREREGISTRATION.md',
+     'block of six arm-runs takes 37.5 min',
+     'block of six arm-runs takes 37.6 min',
+     'tests.test_h_predictions.TheRegistration.test_every_decimal_in_phase_h_is_one_the_output_prints'),
+    ("H10 the registration carries a tree id no committed file holds",
+     'PREREGISTRATION.md',
+     '7e0431bce466f98658f06a81b64d7fea40fdebcf. It differs',
+     '7e0431bce466f98658f06a81b64d7fea40fdebce. It differs',
+     'tests.test_h_predictions.TheRegistration.test_every_identifier_in_phase_h_is_in_a_committed_file'),
+]
+
 
 def tracked() -> list[str]:
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,

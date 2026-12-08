@@ -1367,6 +1367,16 @@ SERVER_STATE = '''        if [ "$kind" = restore ] && [ -e "$S/record_server_sta
 '''
 
 
+def add_to_phase_g(reg: str, text: str) -> str:
+    """The registration with `text` at the end of Phase G's section, where an
+    addendum to Phase G goes: before the next phase's `## ` heading, or at the
+    end of the file when Phase G is the last phase."""
+    m = re.search(r"^## Phase G:.*?(?=^## |\Z)", reg, re.M | re.S)
+    assert m, "PREREGISTRATION.md has no `## Phase G:` section"
+    head, tail = reg[:m.end()], reg[m.end():]
+    return head.rstrip("\n") + "\n" + text + ("\n" + tail if tail else "")
+
+
 class DKit:
     """bench/run_d.sh in a repo copy, with the runner, the controls and the
     reports replaced by stubs, and sudo, nvidia-settings and nvidia-smi by
@@ -1992,7 +2002,7 @@ class TheDriverRunsG1(unittest.TestCase):
         (pdir / "env.txt").write_text(f"pilot: load-g1  client cpus: 8-10\ngit: {pilot} 0 modified tracked files\n")
         (k.state / "gcontrol_real").write_text("")
         reg = k.repo / "PREREGISTRATION.md"
-        reg.write_text(reg.read_text() + "\n### Addendum to Phase G, after the load pilot\n\nThe cost.\n")
+        reg.write_text(add_to_phase_g(reg.read_text(), "\n### Addendum to Phase G, after the load pilot\n\nThe cost.\n"))
         commit("the pilot's addendum")
         p, out = self.drive(k)
         self.refused(k, p, out, "the positive control does not let Phase G run: refused: ")
@@ -2025,7 +2035,7 @@ class TheDriverRunsG1(unittest.TestCase):
         k = DKit()
         reg = (k.repo / "PREREGISTRATION.md").read_text()
         add = "\n`BENCH_REQUEST_LIMITS=1024:200,16384:200,65536:400,130048:700`\n"
-        (k.repo / "PREREGISTRATION.md").write_text(reg + add)
+        (k.repo / "PREREGISTRATION.md").write_text(add_to_phase_g(reg, add))
         subprocess.run(["git", "-C", str(k.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                         "commit", "-qam", "addendum"], check=True)
         p, out = self.drive(k)
@@ -2035,7 +2045,7 @@ class TheDriverRunsG1(unittest.TestCase):
     def with_text(self, text: str) -> DKit:
         k = DKit()
         reg = (k.repo / "PREREGISTRATION.md").read_text()
-        (k.repo / "PREREGISTRATION.md").write_text(reg + text)
+        (k.repo / "PREREGISTRATION.md").write_text(add_to_phase_g(reg, text))
         subprocess.run(["git", "-C", str(k.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                         "commit", "-qam", "addendum"], check=True)
         return k
@@ -2114,8 +2124,8 @@ class TheDriverRunsG1(unittest.TestCase):
         subprocess.run([*g, "commit", "-qm", "the fallback's prompts"], check=True)
         if line != "":
             reg = k.repo / "PREREGISTRATION.md"
-            reg.write_text(reg.read_text() + "\n### Addendum to Phase G, the memory fallback\n\n"
-                           + (line if line is not None else f"`-c {ctx}` `{sha}`") + "\n")
+            reg.write_text(add_to_phase_g(reg.read_text(), "\n### Addendum to Phase G, the memory fallback\n\n"
+                                          + (line if line is not None else f"`-c {ctx}` `{sha}`") + "\n"))
             subprocess.run([*g, "commit", "-qam", "addendum"], check=True)
         return k, sha
 
@@ -2188,7 +2198,7 @@ class TheDriverRunsG1(unittest.TestCase):
         self.assertRegex(lines[0], r"^`BENCH_REQUEST_LIMITS=1024:[0-9]+,16384:[0-9]+,65536:[0-9]+,121856:[0-9]+`$")
         k, _ = self.fallback_kit("122880")
         reg = k.repo / "PREREGISTRATION.md"
-        reg.write_text(reg.read_text() + f"\nThe limits by the rule:\n\n{lines[0]}\n")
+        reg.write_text(add_to_phase_g(reg.read_text(), f"\nThe limits by the rule:\n\n{lines[0]}\n"))
         subprocess.run(["git", "-C", str(k.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                         "commit", "-qam", "limits"], check=True)
         p, out = self.drive(k, G_CTX="122880")
