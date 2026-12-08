@@ -1121,5 +1121,1209 @@ class ThePreflight(unittest.TestCase):
         self.assertEqual(p.stdout.split(), [f"tests.{f}" for f in files])
 
 
+# ===================================================================== stage 2 ==
+# analysis/d_report.py's -pr33778 names, analysis/h_report.py on run directories
+# written here, and bench/h_control.py on pilots the runner wrote against the fake
+# servers (bench/H_HARNESS.md, "New files").
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import math  # noqa: E402
+import random  # noqa: E402
+import statistics as st  # noqa: E402
+from unittest import mock  # noqa: E402
+
+import a_report as AR  # noqa: E402
+import g_report as GR  # noqa: E402
+import h_report as HR  # noqa: E402
+
+HC = _load(ROOT / "bench" / "h_control.py", "h_control_t")
+BUILDS, _why = HR.read_builds()
+assert BUILDS is not None, _why
+WANT = HR.expected(BUILDS)
+ORDER, META = HR.prompt_meta()
+RATE0 = math.log(0.127)            # tokens a millisecond, Phase A's baseline rate
+ZG = TG.ZG
+ZGATE = TG.ZGATE
+ALT, STOCK = HR.ALT, HR.STOCK
+N1, N2 = HR.MTP[STOCK]
+N1P, N2P = HR.MTP[ALT]
+B0, BP = HR.BASE[STOCK], HR.BASE[ALT]
+
+
+class TheReportReadsTheBuildSuffix(unittest.TestCase):
+    """analysis/d_report.py: the -pr33778 arms parse, each gets Phase A's argv with its
+    own build's binary, and d1 to g1 are read as before."""
+
+    def test_every_h1_arm_parses_and_gets_phase_as_argv_with_its_own_binary(self):
+        man = {"server_bin": {b: BUILDS[b]["server"] for b in HR.BUILDS}, "target": "/m/t.gguf"}
+        for arm in H1_ARMS:
+            base, build = D.split_build(arm)
+            self.assertEqual(build, ALT if arm.endswith("-pr33778") else STOCK, arm)
+            self.assertEqual(D.parse(arm), D.parse(base), arm)
+            self.assertEqual(D.stem(arm), base, arm)
+            self.assertEqual(D.is_baseline(arm), base == "baseline", arm)
+            self.assertEqual(D.is_mtp(arm), base != "baseline", arm)
+            self.assertEqual(D.flags_of(arm), D.flags_of(base), arm)
+            self.assertEqual(D.env_of(arm), {}, arm)
+            if D.is_mtp(arm):
+                self.assertEqual(D.depth(arm), int(base[-1]), arm)
+            want = D.argv_of({"server_bin": BUILDS[build]["server"], "target": "/m/t.gguf"}, base)
+            self.assertEqual(D.argv_of(man, arm), want, arm)
+            self.assertEqual(want[3], BUILDS[build]["server"], arm)
+            # Phase A's argv, which differs from its stock twin's in the binary alone
+            twin = D.argv_of(man, base)
+            self.assertEqual([i for i, (x, y) in enumerate(zip(want, twin)) if x != y],
+                             [3] if build != STOCK else [], arm)
+            self.assertEqual(want[want.index("-ngl"):want.index("-ngl") + len(AR.COMMON)], AR.COMMON, arm)
+        self.assertEqual(D.RUNS["h1"]["arms"], H1_ARMS)
+
+    def test_d1_to_g1_are_read_as_before(self):
+        for run in ("d1_20261206_191559", "d2_20261206_230950", "d3_20261207_020901", "e1_20261207_065552",
+                    "f1_20261207_163236"):
+            man = json.loads((ROOT / "results" / run / "sq1" / "manifest.json").read_text())
+            self.assertIsInstance(man["server_bin"], str, run)
+            recs = sorted((ROOT / "results" / run / "sq1").glob("*__rep0.json"))
+            seen = 0
+            for f in recs:
+                r = json.loads(f.read_text())
+                if r.get("argv"):
+                    seen += 1
+                    self.assertEqual(D.argv_of(man, r["arm"]), r["argv"], (run, r["arm"]))
+                    self.assertEqual(D.build_of(r["arm"]), STOCK, (run, r["arm"]))
+            self.assertGreaterEqual(seen, 8, run)
+        run = ROOT / "results" / "g1_20261208_110258"
+        man = json.loads((run / "sq1" / "manifest.json").read_text())
+        for r in json.loads((run / "sq1" / "all_results.json").read_text()):
+            for s in r["servers"]:
+                self.assertEqual(GR.g_argv(man, r["arm"], str(man["ctx"])), s["argv"], r["arm"])
+
+    def test_h1_is_the_drivers_seed_arms_and_blocks(self):
+        src = (ROOT / "bench" / "run_d.sh").read_text()
+        m = re.search(r"^  h1\) SEED=(\d+)\n      ARMS=([^\s;]+)\n      REPEATS=(\d+) ;;", src, re.M)
+        self.assertIsNotNone(m)
+        R = D.RUNS["h1"]
+        self.assertEqual((int(m.group(1)), m.group(2).split(","), int(m.group(3))),
+                         (R["seed"], R["arms"], R["repeats"]))
+        self.assertEqual((HR.SEED, list(HR.ARMS), HR.REPEATS), (R["seed"], R["arms"], R["repeats"]))
+
+    def test_a_copy_without_h_builds_reads_every_earlier_arm_as_before(self):
+        t = TG.scratch()
+        (t / "analysis").mkdir()
+        for f in ("d_report.py", "a_report.py"):
+            shutil.copy(ROOT / "analysis" / f, t / "analysis" / f)
+        p = subprocess.run([PY, "-c", "import sys; sys.path.insert(0, 'analysis'); import d_report as D\n"
+                                      "print(D.split_build('spec-mtpe-n2-pr33778'), D.split_build('spec-mtpe-n2-p30-g0'), "
+                                      "D.parse('spec-mtpe-n2-c8'))"],
+                           cwd=t, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.strip(), "('spec-mtpe-n2-pr33778', None) ('spec-mtpe-n2-p30-g0', None) "
+                                           "('spec-mtpe-n2', False, 8)")
+
+    def test_d_report_leaves_h1_to_its_own_report(self):
+        t = TG.scratch()
+        (t / "sq1").mkdir()
+        (t / "sq1" / "manifest.json").write_text(json.dumps({"schedule_seed": D.RUNS["h1"]["seed"]}))
+        try:
+            data, why = D.load(t)
+        except Exception as e:                       # noqa: BLE001
+            self.fail(f"d_report.load read an h1 manifest and raised {e!r}")
+        self.assertIsNone(data)
+        self.assertEqual(why, ["the manifest's schedule seed is h1's, which analysis/h_report.py reads"])
+
+
+# --------------------------------------------------------------- the report --
+def noisy(effects=None, sd=0.01, seed=7, run_sd=0.005, offset=None):
+    """A rate function: Phase A's rate, a term per prompt and per arm-run, the
+    `effects` {arm: log ratio}, an `offset(build, block)` on both arms of a build,
+    and noise of sd `sd` per request, fixed by `seed`."""
+    rnd = random.Random(seed)
+    pt = {p: rnd.gauss(0, 0.05) for p in ORDER}
+    run = {(a, b): rnd.gauss(0, run_sd) for a in HR.ARMS for b in range(6)}
+    noise: dict = {}
+
+    def rate(arm, b, p):
+        if (arm, b, p) not in noise:
+            noise[(arm, b, p)] = rnd.gauss(0, sd)
+        x = RATE0 + pt[p] + run[(arm, b)] + noise[(arm, b, p)] + (effects or {}).get(arm, 0.0)
+        if offset:
+            x += offset(D.build_of(arm), b)
+        return x
+    return rate
+
+
+GAIN = {N1: math.log(1.30), N2: math.log(1.35), N1P: math.log(1.30), N2P: math.log(1.35)}
+
+
+def accepted(seed=11, more=None):
+    """Accepted tokens per request: about 240 of 511 steps' worth, with noise, and
+    `more` {arm: extra} on top."""
+    rnd = random.Random(seed)
+    cache: dict = {}
+
+    def acc(arm, b, p):
+        if not D.is_mtp(arm):
+            return 0
+        if (arm, b, p) not in cache:
+            cache[(arm, b, p)] = 240 + int(rnd.gauss(0, 6)) + (more or {}).get(arm, 0)
+        return cache[(arm, b, p)]
+    return acc
+
+
+class HRun:
+    """An h1 run directory as bench/run_d.sh and the runner leave it, for the fields
+    analysis/h_report.py reads: the square's manifest and 36 records of 100 requests,
+    every server its own build's as the committed record gives it, and the driver's
+    files."""
+
+    def __init__(self, rate=None, acc=None, gates=True):
+        self.t = TG.scratch()
+        self.dir = self.t / "results" / "h1_20261216_000000"
+        (self.dir / "sq1").mkdir(parents=True)
+        self.rate = rate or noisy(GAIN)
+        self.acc = acc or accepted()
+        self.man = self.manifest(square=True)
+        self.recs = {}
+        for b in range(6):
+            for arm in HR.ARMS:
+                self.recs[("sq1", arm, b)] = {
+                    "arm": arm, "repeat": b, "block": None, "resume": True, "crash_gate": ZGATE,
+                    "offsets_zeroed": ZG, "servers": [self.server(arm, 1)], "crashed": [], "left_for_retry": [],
+                    "unanswered": [], "rows": [self.row(arm, b, t) for t in ORDER]}
+        if gates:
+            self.write_gates()
+
+    def manifest(self, square: bool, block=None, tags=None) -> dict:
+        man = {k: v for k, v in AR.MANIFEST.items() if k != "prompt_set_sha256"}
+        reg = D.registered_target()
+        sb = {b: BUILDS[b]["server"] for b in HR.BUILDS}
+        man.update({"prompt_set": "h100", "ctx": "16384", "common_args": list(AR.COMMON), "hardcap_suffix": None,
+                    "arms": {a: D.flags_of(a) for a in HR.ARMS}, "arm_concurrency": {a: 1 for a in HR.ARMS},
+                    "arm_ctx": {a: "16384" for a in HR.ARMS}, "load_pilot": False, "port": D.PORT, "kv": "q8_0",
+                    "resume": True, "graph_debug": False, "pilot_set": None, "registered_tags": ORDER,
+                    "prompt_file": HR.PROMPT_REL, "prompt_file_sha256": HR.registered_prompt_sha(),
+                    "bin_suffix": f"-{ALT}", "arm_build": {a: D.build_of(a) for a in HR.ARMS}, "server_bin": sb,
+                    "arm_server_bin": {a: sb[D.build_of(a)] for a in HR.ARMS},
+                    "build_record": {"path": RECORD_REL, "sha256": HR.registered_record_sha()},
+                    "build_expect": WANT, "build_tree": BUILDS[ALT]["tree"],
+                    "server_sha256": {b: WANT[b]["server_sha256"] for b in HR.BUILDS},
+                    "server_lib_sha256": {b: WANT[b]["lib_sha256"] for b in HR.BUILDS},
+                    "request_limits": {"all": HR.registered_limit()}, "crash_gate": ZGATE, "offsets_zeroed": ZG,
+                    "target": "/r/models/UD-IQ4_XS/" + AR.TARGET_NAME, "draft": None,
+                    "target_files": [{"path": n, "sha256": s} for n, (_, s) in reg.items()], "target_sha256": "t",
+                    "runner_sha256": hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest()})
+        if square:
+            man.update({"schedule_seed": HR.SEED, "order_mode": "williams", "repeats": 6, "only_tags": None,
+                        "block": None, "n_prompts": len(ORDER), "schedule": [list(HR.ARMS)] * 6})
+        else:
+            man.update({"order_mode": "cyclic", "repeats": 1, "block": block, "only_tags": tags,
+                        "n_prompts": len(tags)})
+        return man
+
+    def server(self, arm: str, k: int) -> dict:
+        mtp = D.is_mtp(arm)
+        b = D.build_of(arm)
+        return {"instance": k, "server_pid": 1000 + k, "argv": HR.h_argv(self.man, arm),
+                "server_log": f"server_logs/{arm}__rep0__s{k}.log",
+                "server_identity": {"commit": BUILDS[b]["version_commit"], "model_path": self.man["target"]},
+                "server_lib_sha256": WANT[b]["lib_sha256"], "server_mapped": {}, "server_env": {},
+                "cpus_allowed": "0-7", "wall_offset": 1.7e9,
+                "server_log_facts": {"n_slots": 1, "n_ctx_slot": 16384, "spec_started": mtp,
+                                     "spec_stats_types": ["draft-mtp"] if mtp else [], "spec_lines": mtp,
+                                     "spec_params": ({"n_max": str(D.depth(arm)), "n_min": "1", "p_min": "0.00",
+                                                      "backend_sampling": "1"} if mtp else {})}}
+
+    def row(self, arm: str, b: int, tag: str, attempt=1, k=1, **kw) -> dict:
+        lr = self.rate(arm, b, tag)
+        n, tok = 512, 100 + ORDER.index(tag)
+        acc = self.acc(arm, b, tag)
+        out = {"tag": tag, "attempt": attempt, "server_instance": k, "since_ready_s": 100.0, "predicted_n": n,
+               "predicted_ms": n / math.exp(lr), "finish_reason": "length",
+               "timings": {"prompt_n": tok, "prompt_ms": 50.0, "predicted_n": n}, "prompt_n": tok,
+               "usage": {"prompt_tokens": tok, "completion_tokens": n},
+               "log_n_tokens": tok, "degrade_lines": 0, "content": f"answer {tag} {D.parse(arm)[0]}",
+               "reasoning_content": "", "draft_n": 300 if acc else 0, "draft_n_accepted": acc, "log_accepted": acc,
+               "t_start": 10.0, "t_end": 20.0}
+        out.update(kw)
+        return out
+
+    @staticmethod
+    def crash(tag: str, attempt=1, k=1, codes=(109,), n4=False, read=True, sent=True, log_n=None) -> dict:
+        codes = list(codes) if codes is not None else None
+        return {"tag": tag, "attempt": attempt, "server_instance": k, "xid_codes": codes if read else None,
+                "n4_checkpoint": n4, "kernel_log_read": read, "sent": sent, "phase": "request" if sent else "startup",
+                "error": "RemoteDisconnected: x", "t_request_s": 5.0, "since_ready_s": 3.0, "prompt_tokens_sent": 0,
+                "log_n_tokens": log_n, "class": GR.crash_class(codes if read else None, n4), "xid_lines": []}
+
+    def drop(self, arm, b, tag, rnd="sq1") -> None:
+        rec = self.recs[(rnd, arm, b)]
+        rec["rows"] = [r for r in rec["rows"] if r["tag"] != tag]
+
+    def retry(self, rnd: str, arm: str, b: int, tags: list[str], answered=None) -> dict:
+        rec = {"arm": arm, "repeat": 0, "block": b, "resume": True, "crash_gate": ZGATE, "offsets_zeroed": ZG,
+               "servers": [self.server(arm, 1)], "crashed": [], "left_for_retry": [], "unanswered": [],
+               "rows": [self.row(arm, b, t) for t in tags if answered is None or t in answered]}
+        self.recs[(rnd, arm, b)] = rec
+        return rec
+
+    def write_gates(self) -> None:
+        (self.dir / "RUN_COMPLETE").write_text("x\n")
+        (self.dir / "gpu_state_after.txt").write_text(TG.ZEROED_STATE)
+        sha = "ab" * 20
+        n = sum(len(BUILDS[b]["files"]) for b in HR.BUILDS)
+        (self.dir / "env.txt").write_text(
+            "date: 2026-12-16T10:00:00+08:00\n"
+            f"#33778 clone: {BUILDS[ALT]['clone']}  HEAD {BUILDS[ALT]['commit']}  tree {BUILDS[ALT]['tree']}  "
+            "status: clean\n"
+            f"builds' record: {RECORD_REL} sha256 {HR.registered_record_sha()}; {n} files of 2 builds, 0 differences\n"
+            f"run: h1  seed: {HR.SEED}  arms: {','.join(HR.ARMS)}\n"
+            "pilot: 0  client cpus: 8-10  sampler cpu: 11\n"
+            f"positive control: pass results/pilot/hload_x pilot commit {sha} run commit {sha}\n"
+            "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then 2130, 9751 MHz)\n"
+            f"request limit: all:{HR.registered_limit()}  prompt file sha256: {HR.registered_prompt_sha()}\n"
+            f"crash gate and every check of the card in the run: {' '.join(ZGATE)}\n"
+            f"git: {sha} 0 modified tracked files\n")
+        (self.dir / "kernel.log").write_text("-- No entries --\n")
+
+    def save(self) -> Path:
+        (self.dir / "sq1" / "manifest.json").write_text(json.dumps(self.man))
+        for (rnd, arm, b), rec in self.recs.items():
+            if rnd == "sq1":
+                f = self.dir / "sq1" / f"{arm}__rep{b}.json"
+            else:
+                d = self.dir / f"{rnd}_{arm}_rep{b}"
+                d.mkdir(exist_ok=True)
+                f = d / f"{arm}__rep0.json"
+                tags = sorted({r["tag"] for r in rec["rows"]} | {c["tag"] for c in rec["crashed"]}, key=ORDER.index)
+                m = self.manifest(square=False, block=b, tags=tags)
+                m["arms"] = {arm: D.flags_of(arm)}
+                m["arm_concurrency"], m["arm_ctx"] = {arm: 1}, {arm: "16384"}
+                m["arm_build"], m["arm_server_bin"] = {arm: D.build_of(arm)}, {arm: m["server_bin"][D.build_of(arm)]}
+                (d / "manifest.json").write_text(json.dumps(m))
+            f.write_text(json.dumps(rec))
+        return self.dir
+
+    def data(self) -> dict:
+        return HR.load(self.save())
+
+    def report(self) -> tuple[int, str]:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = HR.main([str(self.save())])
+        return rc, buf.getvalue()
+
+
+def judged(run: HRun, failing=frozenset(), gated=False):
+    data = run.data()
+    tab = HR.table(data["attempts"])
+    gd = HR.Data(tab, HR.left_out(tab), data["order"])
+    comps = HR.comparisons(gd)
+    kn = HR.judge(comps, set(failing), gated)
+    return gd, HR.by_key(comps), kn, data
+
+
+KN = f"{BP} against {B0}"
+EFF1, EFF2 = "depth 1", "depth 2"
+TOK1, TOK2 = f"{N1P} against {N1}", f"{N2P} against {N2}"
+CH_S, CH_P = f"{N1} against {N2}", f"{N1P} against {N2P}"
+
+
+class TheEstimator(unittest.TestCase):
+    """g_report's estimator with prompts in place of documents: a planted #33778 effect
+    is found and none is not; a build's shared offset cancels in the difference in
+    differences; a missing request leaves its block out of the effect only."""
+
+    def test_a_planted_33778_effect_is_found(self):
+        eff = dict(GAIN)
+        eff[N2P] = math.log(1.35 * 1.03)
+        _, c, kn, _ = judged(HRun(noisy(eff)))
+        self.assertEqual(kn, "holds")
+        e = c[("effect", EFF2)]
+        self.assertEqual(e["verdict"], "faster")
+        self.assertTrue(e["est"]["lo"] < math.log(1.03) < e["est"]["hi"], e["est"])
+        self.assertAlmostEqual(math.exp(e["est"]["m"]), 1.03, delta=0.01)
+        self.assertEqual(c[("effect", EFF1)]["verdict"], "not shown either way")
+        self.assertEqual(c[("positive", N2P)]["verdict"], "faster")
+        # slower, the other way
+        eff[N2P] = math.log(1.35 / 1.03)
+        _, c, _, _ = judged(HRun(noisy(eff)))
+        self.assertEqual(c[("effect", EFF2)]["verdict"], "slower")
+
+    def test_none_is_not_found(self):
+        _, c, kn, _ = judged(HRun())
+        self.assertEqual(kn, "holds")
+        for k in (("effect", EFF1), ("effect", EFF2), ("tokens", TOK1), ("tokens", TOK2)):
+            self.assertEqual(c[k]["verdict"], "not shown either way", k)
+        for arm in (N1, N2, N1P, N2P):
+            self.assertEqual(c[("positive", arm)]["verdict"], "faster", arm)
+        for k in (CH_S, CH_P):
+            self.assertEqual(c[("choice", k)]["verdict"], "depth 1 more than 2 % slower", k)
+
+    def test_tokens_a_step_arm_against_arm(self):
+        _, c, _, _ = judged(HRun(acc=accepted(more={N2P: 30})))
+        t = c[("tokens", TOK2)]
+        self.assertEqual(t["verdict"], "higher")
+        # (n - 1) / (n - 1 - accepted): 511 / 241 against 511 / 271, about
+        self.assertAlmostEqual(math.exp(t["est"]["m"]), (511 - 240) / (511 - 270), delta=0.01)
+        self.assertEqual(c[("tokens", TOK1)]["verdict"], "not shown either way")
+
+    def test_an_offset_shared_by_both_arms_of_one_build_cancels_in_the_difference_in_differences(self):
+        sign = (1, -1, 1, -1, 1, -1)
+        plain = judged(HRun(noisy(GAIN, seed=5)))[1]
+        moved = judged(HRun(noisy(GAIN, seed=5, offset=lambda bd, b: 0.04 * sign[b] if bd == ALT else 0.0)))[1]
+        for k in (("effect", EFF1), ("effect", EFF2)):
+            self.assertAlmostEqual(moved[k]["est"]["m"], plain[k]["est"]["m"], places=9)
+            self.assertAlmostEqual(moved[k]["est"]["se"], plain[k]["est"]["se"], places=9)
+        # arm against arm it does not cancel: the block term carries it
+        gd_p = judged(HRun(noisy(GAIN, seed=5)))[0]
+        gd_m = judged(HRun(noisy(GAIN, seed=5, offset=lambda bd, b: 0.04 * sign[b] if bd == ALT else 0.0)))[0]
+        ep = HR.estimate(gd_p.d(N1P, N1)[0], HR.EFFECT_LEVEL, [], ORDER)
+        em = HR.estimate(gd_m.d(N1P, N1)[0], HR.EFFECT_LEVEL, [], ORDER)
+        self.assertGreater(em["se"], 3 * ep["se"])
+
+    def test_a_block_missing_one_of_its_four_requests_is_left_out_of_the_effect_only(self):
+        run = HRun()
+        p = ORDER[3]
+        run.drop(B0, 0, p)
+        gd, c, _, _ = judged(run)
+        for n in (1, 2):
+            vals, _ = gd.effect(n)
+            self.assertNotIn((p, 0), vals)
+            self.assertIn((p, 1), vals)
+        for vals in (gd.tokens(N1P, N1)[0], gd.tokens(N2P, N2)[0], gd.d(N1P, BP)[0], gd.d(N1, N2)[0]):
+            self.assertIn((p, 0), vals)
+        self.assertNotIn((p, 0), gd.d(N1, B0)[0])
+        self.assertTrue(c[("effect", EFF1)]["judged"])
+        self.assertEqual(c[("effect", EFF1)]["est"]["short"], [])
+
+    def test_four_blocks_a_prompt_and_ten_prompts_out_at_most(self):
+        run = HRun()
+        for p in ORDER[:10]:
+            for b in (0, 1, 2):
+                run.drop(N1, b, p)
+        _, c, _, _ = judged(run)
+        e = c[("positive", N1)]
+        self.assertEqual(e["est"]["short"], ORDER[:10])
+        self.assertTrue(e["judged"])
+        run.drop(N1, 0, ORDER[10])
+        run.drop(N1, 1, ORDER[10])
+        run.drop(N1, 2, ORDER[10])
+        _, c, _, _ = judged(run)
+        self.assertFalse(c[("positive", N1)]["judged"])
+        self.assertIn("89 prompts kept", c[("positive", N1)]["why"])
+        # four blocks are enough
+        run = HRun()
+        for b in (0, 1):
+            run.drop(N1, b, ORDER[0])
+        _, c, _, _ = judged(run)
+        self.assertEqual(c[("positive", N1)]["est"]["short"], [])
+
+    def test_a_prompt_with_a_short_or_unended_answer_is_left_out_of_every_comparison(self):
+        run = HRun()
+        run.recs[("sq1", N2P, 3)]["rows"][4].update(predicted_n=31)
+        run.recs[("sq1", B0, 1)]["rows"][9].update(finish_reason="abort")
+        run.recs[("sq1", N1, 2)]["rows"][7].update(predicted_n=32, finish_reason="stop")
+        gd, c, _, _ = judged(run)
+        self.assertEqual(gd.out, {ORDER[4], ORDER[9]})
+        for x in c.values():
+            self.assertEqual(sorted(x["est"]["gone"]), sorted([ORDER[4], ORDER[9]]), x["family"])
+
+    def test_two_baselines_2_percent_apart_fail_the_known_negative_and_withhold_only_cross_build_verdicts(self):
+        eff = dict(GAIN)
+        eff[BP] = math.log(1.02)
+        eff[N1P] += math.log(1.02)
+        eff[N2P] += math.log(1.02)
+        _, c, kn, _ = judged(HRun(noisy(eff)))
+        self.assertEqual(kn, "fails")
+        self.assertEqual(c[("known negative", KN)]["verdict"], "not within 0.99 to 1.01")
+        self.assertAlmostEqual(math.exp(c[("known negative", KN)]["est"]["m"]), 1.02, delta=0.003)
+        for k in (("effect", EFF1), ("effect", EFF2), ("tokens", TOK1), ("tokens", TOK2)):
+            self.assertIsNone(c[k]["verdict"], k)
+            self.assertEqual(c[k]["why"], "the known negative fails: no verdicts across builds", k)
+        for k in [("positive", a) for a in (N1, N2, N1P, N2P)] + [("choice", CH_S), ("choice", CH_P)]:
+            self.assertTrue(c[k]["judged"], k)
+        # 2 % slower fails it as well
+        eff[BP] = math.log(0.98)
+        _, c, kn, _ = judged(HRun(noisy(eff)))
+        self.assertEqual(kn, "fails")
+        # within 1 % it holds
+        eff[BP] = math.log(1.002)
+        _, c, kn, _ = judged(HRun(noisy(eff)))
+        self.assertEqual(kn, "holds")
+        self.assertTrue(c[("effect", EFF1)]["judged"])
+
+    def test_the_known_negative_is_per_block_over_prompts_at_90_percent(self):
+        gd, c, _, _ = judged(HRun())
+        e = c[("known negative", KN)]["est"]
+        vals, _ = gd.d(BP, B0)
+        pb = [st.mean(v for (p, b), v in vals.items() if b == k) for k in range(6)]
+        lo, hi = AR.interval(st.mean(pb), st.stdev(pb) / math.sqrt(6), 5, 0.90)
+        self.assertEqual((e["m"], e["lo"], e["hi"], e["df"]), (st.mean(pb), lo, hi, 5))
+        self.assertEqual(HR.KN_LEVEL, 0.90)
+        self.assertEqual(HR.CHOICE_LEVEL, 0.95)
+
+    def test_on_phase_as_data_it_gives_phase_as_published_numbers(self):
+        """Phase A's run read through this estimator: depth 1 against the mean of the two
+        baselines, the two baselines (baseline-b as the second build's), and depth 1
+        against depth 2, each against analysis/a_report_a_20261205_144004.md."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            man, phase, cells, failures, notes, problems, xids = AR.load(ROOT / "results" / "a_20261205_144004")
+        tags = [r["tag"] for r in next(iter(cells.values()))["rows"]]
+        name = {"baseline": B0, "baseline-b": BP, "spec-mtpe-n1": N1, "spec-mtpe-n2": N2}
+        tab = {(name[a], rep, r["tag"]): {"row": r} for (rep, a), res in cells.items() if a in name
+               for r in res["rows"]}
+        gd = HR.Data(tab, set(), tags)
+        pub = (ROOT / "analysis" / "a_report_a_20261205_144004.md").read_text()
+        m = re.search(r"^\| spec-mtpe-n1 \| 40 \| (\d) \| ([0-9.]+) \| [0-9.]+ to [0-9.]+ \| ([0-9.]+) to ([0-9.]+) \| "
+                      r"([0-9.]+) \|", pub, re.M)
+        lr = {k: math.log(a["row"]["predicted_n"] / a["row"]["predicted_ms"]) for k, a in tab.items()}
+        vals = {}
+        for t in tags:
+            for rep in range(6):
+                have = [lr[(x, rep, t)] for x in (B0, BP) if (x, rep, t) in lr]
+                if (N1, rep, t) in lr and have:
+                    vals[(t, rep)] = lr[(N1, rep, t)] - st.mean(have)
+        e = HR.estimate(vals, HR.POS_LEVEL, [], tags)
+        self.assertEqual((f"{math.exp(e['m']):.4f}", f"{math.exp(e['lo']):.4f}", f"{math.exp(e['hi']):.4f}",
+                          f"{e['df']:.1f}", e["blocks"]), (m.group(2), m.group(3), m.group(4), m.group(5),
+                                                          int(m.group(1))))
+        m = re.search(r"^- (\d) blocks, ratio ([0-9.]+), ([0-9.]+) to ([0-9.]+); within \+/-1 %: yes$", pub, re.M)
+        k = HR.known_negative_est(*gd.d(BP, B0), tags)
+        self.assertEqual((f"{math.exp(k['m']):.4f}", f"{math.exp(k['lo']):.4f}", f"{math.exp(k['hi']):.4f}",
+                          k["blocks"]), (m.group(2), m.group(3), m.group(4), int(m.group(1))))
+        self.assertEqual(HR.verdict("known negative", k), "within 0.99 to 1.01")
+        # the choice: Phase A bounded it one-sided at 95 % over its three other depths
+        m = re.search(r"^- spec-mtpe-n1 against the highest mean \(spec-mtpe-n2\): ([0-9.]+), one-sided upper bound "
+                      r"([0-9.]+)$", pub, re.M)
+        c = HR.estimate(gd.d(N1, N2)[0], 1 - 2 * 0.05 / 3, [], tags)
+        self.assertEqual((f"{math.exp(c['m']):.4f}", f"{math.exp(c['hi']):.4f}"), (m.group(1), m.group(2)))
+
+
+# a comparison's estimate as the decision and scoring read it
+def comps_with(est: dict, failing=frozenset(), gated=False):
+    """Every comparison, its estimate (m, lo, hi) from `est` by key, judged on 100
+    prompts; a key given None is not judged (too few prompts)."""
+    comps = HR.comparisons(HR.Data({}, set(), ORDER))
+    base = {("known negative", KN): (0.0, -0.003, 0.003), ("effect", EFF1): (0.0, -0.01, 0.01),
+            ("effect", EFF2): (0.0, -0.01, 0.01), ("tokens", TOK1): (0.0, -0.01, 0.01),
+            ("tokens", TOK2): (0.0, -0.01, 0.01), ("choice", CH_S): (math.log(0.96), -0.06, math.log(0.97)),
+            ("choice", CH_P): (math.log(0.96), -0.06, math.log(0.97))}
+    for a in (N1, N2, N1P, N2P):
+        base[("positive", a)] = (math.log(1.3), math.log(1.25), math.log(1.35))
+    base.update(est)
+    for c in comps:
+        v = base[(c["family"], c["arm"])]
+        if v is None:
+            c["est"].update(judged=False, docs=ORDER[:80], gone=[], short=ORDER[80:])
+        else:
+            c["est"].update(m=v[0], lo=v[1], hi=v[2], judged=True, docs=list(ORDER), gone=[], short=[], df=50.0)
+    kn = HR.judge(comps, set(failing), gated)
+    return comps, kn
+
+
+def decide(est=None, failing=frozenset(), gated=False, kn=None):
+    comps, k = comps_with(est or {}, failing, gated)
+    return HR.decision(comps, set(failing), gated, kn or k)
+
+
+LOG = math.log
+
+
+class TheDecision(unittest.TestCase):
+    """The registered decision, one case per branch, with its defaults."""
+
+    def test_no_verdicts_keeps_the_stock_build_and_depth_1(self):
+        d = decide(gated=True)
+        self.assertEqual((d["taken"], d["build"], d["setting"], d["readme"]), (False, STOCK, "depth 1", []))
+
+    def test_spec_mtpe_n1_failing_the_crash_rule_with_no_verdicts_runs_later_phases_without_speculation(self):
+        d = decide(gated=True, failing={N1})
+        self.assertEqual((d["taken"], d["build"], d["setting"]), (False, STOCK, "no speculation"))
+        self.assertEqual(len(d["readme"]), 1)
+        self.assertIn(f"{N1} fails the crash rule", d["readme"][0])
+        self.assertIn("until a registered rerun", d["readme"][0])
+        # another arm failing keeps depth 1
+        self.assertEqual(decide(gated=True, failing={N2})["setting"], "depth 1")
+
+    def test_neither_stock_mtp_arm_shown_faster_takes_no_decision(self):
+        slow = (0.0, -0.01, 0.01)
+        d = decide({("positive", N1): slow, ("positive", N2): slow})
+        self.assertEqual((d["taken"], d["setting"]), (False, "depth 1"))
+        d = decide({("positive", N1): None, ("positive", N2): slow})
+        self.assertFalse(d["taken"])
+        # one of them faster is enough
+        self.assertTrue(decide({("positive", N1): slow})["taken"])
+
+    def test_the_choice_shown_takes_depth_2_when_it_is_eligible(self):
+        d = decide()
+        self.assertEqual(d["settings"], {STOCK: "depth 2", ALT: "depth 2"})
+        self.assertEqual((d["build"], d["setting"]), (STOCK, "depth 2"))
+        # depth 2 shown faster but not above 1.01: not eligible, no speculation
+        d = decide({("positive", N2): (LOG(1.02), LOG(1.005), LOG(1.03))})
+        self.assertEqual(d["settings"][STOCK], "no speculation")
+        self.assertEqual(d["readme"], ["Later phases run without speculation: MTP was not shown more than 1 % faster "
+                                       "on these prompts on this host, on the stock build."])
+
+    def test_the_choice_not_shown_takes_depth_1_then_depth_2(self):
+        near = (LOG(0.99), LOG(0.975), LOG(1.005))
+        d = decide({("choice", CH_S): near})
+        self.assertEqual(d["settings"][STOCK], "depth 1")
+        d = decide({("choice", CH_S): near, ("positive", N1): (LOG(1.02), LOG(1.005), LOG(1.03))})
+        self.assertEqual(d["settings"][STOCK], "depth 2")
+        d = decide({("choice", CH_S): near, ("positive", N1): None})
+        self.assertEqual(d["settings"][STOCK], "depth 2")
+        d = decide({("choice", CH_S): near, ("positive", N1): None, ("positive", N2): None})
+        self.assertFalse(d["taken"])
+
+    def test_a_choice_not_judged_reads_as_not_shown(self):
+        self.assertEqual(decide({("choice", CH_S): None})["settings"][STOCK], "depth 1")
+
+    def test_a_choice_with_an_arm_failing_the_crash_rule_reads_as_not_shown_and_falls_back_to_depth_1(self):
+        d = decide(failing={N2})
+        self.assertEqual(d["settings"][STOCK], "depth 1")
+        self.assertEqual(d["settings"][ALT], "depth 2")
+        # the setting reads the crash rule itself, not the judged verdict alone
+        comps, kn = comps_with({}, set(), False)
+        self.assertEqual(HR.setting(comps, STOCK, {N2}), "depth 1")
+        self.assertEqual(HR.setting(comps, STOCK, set()), "depth 2")
+
+    def test_a_depth_failing_the_crash_rule_is_not_eligible(self):
+        comps, _ = comps_with({("choice", CH_S): (LOG(0.99), LOG(0.975), LOG(1.005))})
+        self.assertEqual(HR.setting(comps, STOCK, set()), "depth 1")
+        self.assertEqual(HR.setting(comps, STOCK, {N1}), "depth 2")
+        self.assertEqual(HR.setting(comps, STOCK, {N1, N2}), "no speculation")
+
+    def test_the_33778_build_when_the_effect_is_faster_and_slower_at_neither(self):
+        fast = (LOG(1.02), LOG(1.01), LOG(1.03))
+        d = decide({("effect", EFF1): fast})
+        self.assertEqual((d["build"], d["setting"]), (ALT, "depth 2"))
+        self.assertEqual(len(d["readme"]), 1)
+        self.assertIn("chosen on the stock build", d["readme"][0])
+        # an effect not judged is neither faster nor slower
+        d = decide({("effect", EFF1): fast, ("effect", EFF2): None})
+        self.assertEqual(d["build"], ALT)
+        # slower at the other depth
+        d = decide({("effect", EFF1): fast, ("effect", EFF2): (LOG(0.98), LOG(0.97), LOG(0.99))})
+        self.assertEqual(d["build"], STOCK)
+        # neither faster
+        self.assertEqual(decide()["build"], STOCK)
+
+    def test_a_33778_arm_failing_the_crash_rule_keeps_the_stock_build(self):
+        fast = (LOG(1.02), LOG(1.01), LOG(1.03))
+        for arm in (N1P, N2P):
+            d = decide({("effect", EFF1): fast, ("effect", EFF2): fast}, failing={arm})
+            self.assertEqual(d["build"], STOCK, arm)
+
+    def test_a_failed_or_unjudged_known_negative_keeps_the_stock_build(self):
+        fast = (LOG(1.02), LOG(1.01), LOG(1.03))
+        d = decide({("effect", EFF1): fast, ("known negative", KN): (LOG(1.02), LOG(1.015), LOG(1.025))})
+        self.assertEqual(d["build"], STOCK)
+        self.assertEqual(d["setting"], "depth 2")
+        d = decide({("effect", EFF1): fast, ("known negative", KN): None})
+        self.assertEqual(d["build"], STOCK)
+        # the decision reads the known negative itself, not only the verdicts it withheld
+        comps, _ = comps_with({("effect", EFF1): fast})
+        self.assertEqual(HR.decision(comps, set(), False, "fails")["build"], STOCK)
+        self.assertEqual(HR.decision(comps, set(), False, "holds")["build"], ALT)
+
+    def test_the_33778_build_with_no_speculation_keeps_the_stock_build(self):
+        fast = (LOG(1.02), LOG(1.01), LOG(1.03))
+        d = decide({("effect", EFF1): fast, ("positive", N1P): None, ("positive", N2P): None})
+        self.assertEqual(d["settings"][ALT], "no speculation")
+        self.assertEqual(d["build"], STOCK)
+
+    def test_no_speculation_for_an_arm_failing_the_crash_rule_says_so(self):
+        d = decide({("positive", N1): (LOG(1.02), LOG(1.005), LOG(1.03))}, failing={N2})
+        self.assertEqual((d["taken"], d["setting"]), (True, "no speculation"))
+        self.assertEqual(d["readme"], ["Later phases run without speculation: MTP was not shown more than 1 % faster "
+                                       f"on these prompts on this host, on the stock build; {N2} failed the crash "
+                                       "rule."])
+        # both failing: neither is shown faster, so no decision, and depth 1 failing ends speculation
+        d = decide(failing={N1, N2})
+        self.assertEqual((d["taken"], d["setting"]), (False, "no speculation"))
+        self.assertIn("until a registered rerun", d["readme"][0])
+
+
+class TheScoring(unittest.TestCase):
+    """Prediction scoring with its exceptions."""
+
+    def score(self, est=None, failing=frozenset(), gated=False, material=()):
+        comps, kn = comps_with(est or {}, failing, gated)
+        return dict(HR.predictions(comps, set(failing), gated, kn, list(material)))
+
+    def by_number(self, got: dict) -> dict:
+        return {k.split(".")[0]: v for k, v in got.items()}
+
+    def test_a_run_without_verdicts_scores_prediction_1_alone(self):
+        got = self.by_number(self.score(gated=True))
+        self.assertTrue(got["1"].startswith("hit ("), got["1"])
+        for k in ("2", "3", "4", "5", "6"):
+            self.assertEqual(got[k], "not scored: no verdicts in this run", k)
+        got = self.by_number(self.score({("known negative", KN): (LOG(1.02), LOG(1.015), LOG(1.025))}, gated=True))
+        self.assertTrue(got["1"].startswith("miss ("), got["1"])
+        # only when the run's prompt file and #33778 build are the registered ones, and the known negative judged
+        got = self.by_number(self.score(gated=True, material=["the prompt file differs"]))
+        self.assertTrue(got["1"].startswith("not scored"), got["1"])
+        got = self.by_number(self.score({("known negative", KN): None}, gated=True))
+        self.assertEqual(got["1"], "not scored: the known negative is not judged")
+        # the rule is the scoring's own, not only the verdicts the gates withheld
+        comps, kn = comps_with({}, set(), False)
+        got = self.by_number(dict(HR.predictions(comps, set(), True, kn, [])))
+        for k in ("2", "3", "4", "5", "6"):
+            self.assertEqual(got[k], "not scored: no verdicts in this run", k)
+
+    def test_with_the_known_negative_failed_or_not_judged_the_predictions_across_builds_are_not_scored(self):
+        for kn in ((LOG(1.02), LOG(1.015), LOG(1.025)), None):
+            got = self.by_number(self.score({("known negative", KN): kn}))
+            for k in ("4", "5"):
+                self.assertTrue(got[k].startswith("not scored: the known negative"), (kn, got[k]))
+            for k in ("2", "3", "6"):
+                self.assertTrue(got[k].startswith(("hit", "miss")), (kn, k, got[k]))
+            self.assertTrue(got["1"].startswith("miss" if kn else "not scored"), got["1"])
+
+    def test_each_prediction_hit_and_missed(self):
+        got = self.by_number(self.score())
+        self.assertEqual(got["2"], "hit")
+        self.assertTrue(got["3"].startswith("hit ("), got["3"])
+        self.assertTrue(got["4"].startswith("hit ("), got["4"])
+        self.assertTrue(got["5"].startswith("miss ("), got["5"])
+        self.assertEqual(got["6"], "hit")
+        r = HR.registered_ranges()
+        got = self.by_number(self.score({("positive", N2P): (LOG(r[3][N2P][1] + 0.006), LOG(1.4), LOG(1.6)),
+                                         ("effect", EFF2): (LOG(1.015), -0.01, 0.03),
+                                         ("tokens", TOK2): (LOG(1.0149), -0.01, 0.03),
+                                         ("choice", CH_P): (LOG(0.99), LOG(0.97), LOG(1.01))}))
+        self.assertTrue(got["3"].startswith("miss ("), got["3"])
+        self.assertTrue(got["5"].startswith("hit ("), got["5"])
+        self.assertEqual(got["6"], "miss")
+        got = self.by_number(self.score({("positive", N1): (0.0, -0.01, 0.01)}))
+        self.assertEqual(got["2"], "miss")
+
+    def test_a_prediction_with_an_arm_failing_the_crash_rule_or_a_comparison_not_judged_is_not_scored(self):
+        got = self.by_number(self.score(failing={N2P}))
+        for k in ("2", "3", "5", "6"):
+            self.assertEqual(got[k], "not scored: an arm failing the crash rule", k)
+        self.assertTrue(got["4"].startswith("hit"), got["4"])
+        got = self.by_number(self.score({("effect", EFF1): None}))
+        self.assertTrue(got["4"].startswith("not scored: 80 prompts kept"), got["4"])
+        self.assertTrue(got["5"].startswith(("hit", "miss")), got["5"])
+
+    def test_the_ranges_are_the_registrations(self):
+        r = HR.registered_ranges()
+        reg = HR.section()
+        self.assertIn(f"`spec-mtpe-n1` and `spec-mtpe-n1-pr33778` {r[3][N1][0]:.2f} to {r[3][N1][1]:.2f}", reg)
+        self.assertIn(f"`spec-mtpe-n2-pr33778` {r[3][N2P][0]:.2f} to {r[3][N2P][1]:.2f}", reg)
+        self.assertIn(f"round to {r[5][0]:.2f} to {r[5][1]:.2f}", reg)
+        self.assertEqual(r[3][N1], r[3][N1P])
+
+
+def att(arm: str, tokens: int, crash: dict | None = None) -> dict:
+    return {"arm": arm, "tokens": tokens, "crash": crash, "round": "sq1"}
+
+
+class TheCrashRule(unittest.TestCase):
+    """g_report's crash rule, each MTP arm against its own build's baseline, weighted
+    by the prompt tokens actually sent."""
+
+    def test_each_mtp_arm_is_tested_against_its_own_builds_baseline(self):
+        o = TG.cr((13,))
+        xs = [att(a, 1000) for a in HR.ARMS]
+        # the #33778 baseline crashed as often as its depth-1 arm; the stock baseline never
+        xs += [att(BP, 0, o) for _ in range(6)] + [att(N1P, 0, o) for _ in range(6)]
+        xs += [att(N1, 0, o) for _ in range(6)]
+        r = HR.crash_rule(xs)
+        self.assertEqual(sorted(r), sorted([N1, N2, N1P, N2P]))
+        self.assertEqual((r[N1]["against"], r[N1P]["against"]), (B0, BP))
+        self.assertEqual((r[N1]["own"], r[N1]["base"]), (6, 0))
+        self.assertTrue(r[N1]["failing"])
+        self.assertEqual((r[N1P]["own"], r[N1P]["base"]), (6, 6))
+        self.assertFalse(r[N1P]["failing"])
+        self.assertEqual((r[N2]["own"], r[N2]["base"], r[N2P]["base"]), (0, 0, 6))
+        self.assertEqual((r[N1]["tokens"], r[N1]["base_tokens"]), (1000, 1000))
+
+    def test_an_unreadable_kernel_log_is_o_in_an_mtp_arm_and_left_out_of_either_baseline(self):
+        u = TG.cr(read=False)
+        xs = [att(a, 1000) for a in HR.ARMS] + [att(BP, 0, u) for _ in range(5)] + [att(N2P, 0, u)
+                                                                                    for _ in range(5)]
+        r = HR.crash_rule(xs)
+        self.assertEqual((r[N2P]["own"], r[N2P]["base"], r[N2P]["unreadable"]), (5, 0, 5))
+        self.assertTrue(r[N2P]["failing"] and r[N2P]["rests_on_unreadable"])
+        self.assertIsNone(HR.crash_counts_as(u, BP))
+        self.assertEqual(HR.crash_counts_as(u, N2P), "O")
+
+    def test_the_tokens_are_the_ones_actually_sent(self):
+        run = HRun()
+        p, q, r_, u = ORDER[5], ORDER[6], ORDER[7], ORDER[8]
+        # q and r_ answered by no request of this arm in any block: only other arms give their count
+        for b in range(6):
+            run.drop(N2P, b, q)
+            run.drop(N2P, b, r_)
+        rec = run.recs[("sq1", N2P, 2)]
+        rec["rows"] = [x for x in rec["rows"] if x["tag"] not in (p, u)]
+        rec["crashed"] = [run.crash(p, log_n=77), run.crash(q, log_n=77), run.crash(r_, log_n=None),
+                          run.crash(u, sent=False, log_n=None)]
+        run.recs[("sq1", N1, 4)]["crashed"] = [run.crash("nope_tag", log_n=None)]
+        data = run.data()
+        got = {x["tag"]: x["tokens"] for x in data["attempts"] if x["crash"] is not None}
+        # an answered request of the same prompt and arm first, whatever the log says
+        self.assertEqual(got[p], 100 + ORDER.index(p))
+        # then the log's count
+        self.assertEqual(got[q], 77)
+        # then unknown: other arms' answered requests of the prompt, and said so
+        self.assertEqual(got[r_], 100 + ORDER.index(r_))
+        self.assertTrue(any(f"{r_} attempt 1: its prompt tokens are unknown" in n and n.endswith(
+            str(100 + ORDER.index(r_))) for n in data["notes"]), data["notes"])
+        # never sent, or a prompt no arm answered: nothing
+        self.assertEqual(got[u], 0)
+        self.assertEqual(got["nope_tag"], 0)
+        self.assertTrue(any("no arm answered this prompt" in n for n in data["notes"]))
+        ans = [x for x in data["attempts"] if x["answered"] and x["arm"] == B0 and x["block"] == 0]
+        self.assertEqual(sum(x["tokens"] for x in ans), sum(100 + i for i in range(100)))
+        # an answered request counts its usage.prompt_tokens, then its timings' prompt_n
+        row = run.recs[("sq1", B0, 0)]["rows"][0]
+        row["usage"]["prompt_tokens"] = 6
+        row["timings"]["prompt_n"] = 5
+        a = next(x for x in run.data()["attempts"] if x["answered"] and x["arm"] == B0 and x["block"] == 0
+                 and x["tag"] == ORDER[0])
+        self.assertEqual(a["tokens"], 6)
+        del row["usage"]
+        a = next(x for x in run.data()["attempts"] if x["answered"] and x["arm"] == B0 and x["block"] == 0
+                 and x["tag"] == ORDER[0])
+        self.assertEqual(a["tokens"], 5)
+
+    def test_the_report_runs_the_rule_by_build(self):
+        run = HRun()
+        for b in range(6):
+            rec = run.recs[("sq1", N1P, b)]
+            rec["crashed"] = [run.crash(ORDER[0], codes=(13,), log_n=100)]
+        rc, out = run.report()
+        self.assertIn(f"- {N1P} against {BP}: 6 own crashes against the baseline's 0", out)
+        self.assertIn("FAILING", out)
+        self.assertIn(f"- {N1} against {B0}: 0 own crashes", out)
+
+
+class TheReportsGates(unittest.TestCase):
+    """What gives no verdicts, and what withholds less."""
+
+    def problems(self, run: HRun) -> list[str]:
+        d = run.data()
+        return HR.gates(run.dir, d)
+
+    def test_a_clean_run_has_none(self):
+        run = HRun()
+        self.assertEqual(self.problems(run), [])
+        rc, out = run.report()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("No verdicts", out)
+        self.assertIn(f"- later phases: the {STOCK} build, depth 2", out)
+
+    def test_run_complete_and_the_markers(self):
+        run = HRun()
+        (run.dir / "RUN_COMPLETE").unlink()
+        self.assertIn("the driver did not write RUN_COMPLETE", self.problems(run))
+        run = HRun()
+        (run.dir / "STOPPED.txt").write_text("x\n")
+        self.assertIn("the run has STOPPED.txt", self.problems(run))
+        run = HRun()
+        run.save()
+        (run.dir / "retry_baseline_rep0").mkdir()
+        (run.dir / "retry_baseline_rep0" / "HANG.json").write_text("{}")
+        self.assertTrue(any("has HANG.json" in x for x in self.problems(run)))
+
+    def test_the_prompt_file_and_the_builds_are_the_registered_ones(self):
+        run = HRun()
+        run.man["prompt_file_sha256"] = "0" * 64
+        d = run.data()
+        self.assertTrue(any("ran the prompt file of sha256" in x for x in d["material"]))
+        self.assertTrue(any("ran the prompt file of sha256" in x for x in d["problems"]))
+        run = HRun()
+        run.man["build_tree"] = "0" * 40
+        self.assertTrue(any("names the #33778 tree" in x for x in run.data()["material"]))
+        run = HRun()
+        run.man["server_lib_sha256"] = {**run.man["server_lib_sha256"], ALT: WANT[STOCK]["lib_sha256"]}
+        self.assertTrue(any("other libraries than the record's" in x for x in run.data()["material"]))
+        run = HRun()
+        run.man["build_record"] = {"path": RECORD_REL, "sha256": "0" * 64}
+        self.assertTrue(any("read the builds' record" in x for x in run.data()["material"]))
+
+    def test_a_prompt_file_with_one_byte_changed_is_not_the_registered_one(self):
+        f = TG.scratch() / "h_prompts.jsonl"
+        raw = HR.PROMPT_FILE.read_bytes()
+        f.write_bytes(raw.replace(b"helpful", b"Helpful", 1))
+        run = HRun()
+        with mock.patch.object(HR, "PROMPT_FILE", f):
+            d = run.data()
+        self.assertIn(f"{HR.PROMPT_REL} in this tree is not the registered file", d["material"])
+        self.assertEqual([x for x in run.data()["material"]], [])
+
+    def test_env_txt_names_the_records_tree_and_every_file_checked(self):
+        run = HRun()
+        env = (run.dir / "env.txt").read_text()
+        (run.dir / "env.txt").write_text(env.replace(f"tree {BUILDS[ALT]['tree']}", "tree " + "0" * 40))
+        d = run.data()
+        self.assertIn("env.txt does not record the #33778 clone at the record's tree with no file modified",
+                      HR.gates(run.dir, d))
+        self.assertTrue(d["material"])
+        run = HRun()
+        (run.dir / "env.txt").write_text(env.replace("0 differences", "1 differences"))
+        d = run.data()
+        self.assertIn("env.txt does not record every file of both builds with its record's sha256",
+                      HR.gates(run.dir, d))
+
+    def test_a_retrys_manifest_and_block(self):
+        run = HRun()
+        run.drop(N1, 2, ORDER[0])
+        rec = run.retry("retry", N1, 2, [ORDER[0]])
+        run.save()
+        m = json.loads((run.dir / f"retry_{N1}_rep2" / "manifest.json").read_text())
+        m["order_mode"] = "williams"
+        (run.dir / f"retry_{N1}_rep2" / "manifest.json").write_text(json.dumps(m))
+        d = HR.load(run.dir)
+        self.assertTrue(any(f"retry_{N1}_rep2 manifest order_mode" in x for x in d["problems"]))
+        run = HRun()
+        run.drop(N1, 2, ORDER[0])
+        rec = run.retry("retry", N1, 2, [ORDER[0]])
+        rec["block"] = 3
+        self.assertTrue(any("records block 3, not 2" in x for x in run.data()["problems"]))
+
+    def test_a_server_of_the_other_build_or_other_libraries_is_not_counted(self):
+        run = HRun()
+        run.recs[("sq1", N1P, 0)]["servers"][0]["server_identity"]["commit"] = BUILDS[STOCK]["version_commit"]
+        run.recs[("sq1", N1, 1)]["servers"][0]["server_identity"]["commit"] = BUILDS[ALT]["version_commit"]
+        lib = dict(WANT[ALT]["lib_sha256"])
+        lib["libllama.so"] = "0" * 64
+        run.recs[("sq1", BP, 2)]["servers"][0]["server_lib_sha256"] = lib
+        run.recs[("sq1", B0, 3)]["servers"][0]["server_lib_sha256"] = WANT[ALT]["lib_sha256"]
+        d = run.data()
+        bad = {(a["arm"], a["block"]): a["why"] for a in d["attempts"] if not a["ok"]}
+        self.assertEqual(set(bad), {(N1P, 0), (N1, 1), (BP, 2), (B0, 3)})
+        self.assertIn(f"not the {ALT} build's", bad[(N1P, 0)])
+        self.assertIn(f"not the {STOCK} build's", bad[(N1, 1)])
+        self.assertIn(f"not the {ALT} build's record's", bad[(BP, 2)])
+        self.assertIn(f"not the {STOCK} build's record's", bad[(B0, 3)])
+
+    def test_mapped_objects_by_build_and_the_same_outside_both(self):
+        run = HRun()
+        dirs = {b: BUILDS[b]["bindir"] for b in HR.BUILDS}
+        for (rnd, arm, b), rec in run.recs.items():
+            bd = D.build_of(arm)
+            rec["servers"][0]["server_mapped"] = {f"{dirs[bd]}/libllama.so.1.1.1": {"sha256": bd},
+                                                  "/usr/lib/libc.so.6": {"sha256": "c"}}
+        d = run.data()
+        self.assertTrue(all(a["ok"] for a in d["attempts"]), [a["why"] for a in d["attempts"] if not a["ok"]][:3])
+        self.assertEqual([x for x in d["problems"] if "mapped" in x], [])
+        run.recs[("sq1", BP, 4)]["servers"][0]["server_mapped"][f"{dirs[ALT]}/libllama.so.1.1.1"] = {"sha256": "x"}
+        d = run.data()
+        self.assertEqual({(a["arm"], a["block"]) for a in d["attempts"] if not a["ok"]}, {(BP, 4)})
+        for rec in [r for (rnd, arm, b), r in run.recs.items() if D.build_of(arm) == ALT]:
+            rec["servers"][0]["server_mapped"]["/usr/lib/libc.so.6"] = {"sha256": "other"}
+        self.assertIn("the two builds' first servers mapped different objects outside their build directories",
+                      run.data()["problems"])
+
+    def test_the_positive_control_lines_pilot_commit_rule(self):
+        repo, shas = TG.git_repo()
+        p, add, other, side = shas
+        for pilot, run_sha, why in ((p, add, None), (p, other, "bench/x.py changed, not PREREGISTRATION.md alone"),
+                                    (side, add, "is not an ancestor")):
+            run = HRun()
+            env = (run.dir / "env.txt").read_text()
+            sha = "ab" * 20
+            env = env.replace(f"pilot commit {sha} run commit {sha}", f"pilot commit {pilot} run commit {run_sha}")
+            (run.dir / "env.txt").write_text(env.replace(f"git: {sha} ", f"git: {run_sha} "))
+            with mock.patch.object(GR, "GIT_ROOT", repo):
+                problems = self.problems(run)
+            if why is None:
+                self.assertEqual(problems, [])
+            else:
+                self.assertTrue(any(why in x for x in problems), problems)
+
+    def test_no_verdicts_still_scores_prediction_1_and_says_why(self):
+        run = HRun()
+        (run.dir / "RUN_COMPLETE").unlink()
+        rc, out = run.report()
+        self.assertEqual(rc, 1)
+        self.assertIn("No verdicts: the driver did not write RUN_COMPLETE.", out)
+        self.assertRegex(out, r"- 1\. the known negative holds[^\n]*: hit \(")
+        self.assertIn("- 2. every MTP arm faster than its own build's baseline: not scored: no verdicts in this run",
+                      out)
+        self.assertIn("- no decision (no verdicts in this run): the stock build, and Phase A's depth 1, stay", out)
+
+
+class TheRetryLists(unittest.TestCase):
+    """--retries: by request, in the file's order, in the line format bench/run_d.sh checks."""
+
+    def lines(self, run: HRun, n: int) -> list[str]:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = HR.main(["--retries", str(n), str(run.save())])
+        self.assertEqual(rc, 0)
+        return buf.getvalue().splitlines()
+
+    def driver_check(self, lines: list[str]) -> subprocess.CompletedProcess:
+        """bench/run_d.sh's own condition on each line, cut from h_retry_round."""
+        src = (ROOT / "bench" / "run_d.sh").read_text()
+        body = src[src.index("h_retry_round() {"):]
+        m = re.search(r"(\[\[ ,\$ARMS, == .*?\]\]) \\\n\s*\|\| die \"retries_\$n\.txt holds a line that is not ARM "
+                      r"BLOCK TAGS of this h1 run", body, re.S)
+        self.assertIsNotNone(m)
+        f = TG.scratch() / "retries.txt"
+        f.write_text("".join(x + "\n" for x in lines))
+        script = (f"ARMS={','.join(HR.ARMS)}\nwhile read -r -u 3 arm rep tags; do\n  {m.group(1)} "
+                  "|| { echo \"bad: $arm $rep $tags\"; exit 1; }\ndone 3< \"$1\"\necho ok\n")
+        return subprocess.run(["bash", "-c", script, "check", str(f)], capture_output=True, text=True, timeout=60)
+
+    def test_by_request_in_the_files_order_and_in_the_drivers_format(self):
+        run = HRun()
+        run.drop(N2P, 4, ORDER[50])
+        run.drop(N2P, 4, ORDER[3])
+        run.drop(B0, 0, ORDER[99])
+        got = self.lines(run, 1)
+        self.assertEqual(got, [f"{B0} 0 {ORDER[99]}", f"{N2P} 4 {ORDER[3]},{ORDER[50]}"])
+        p = self.driver_check(got)
+        self.assertEqual((p.returncode, p.stdout.strip()), (0, "ok"), p.stdout + p.stderr)
+        # the check is not empty: another run's line fails it
+        p = self.driver_check(["baseline 0 g_b1_1024"])
+        self.assertEqual(p.returncode, 1, p.stdout)
+        # every request of an arm-run, the longest line there is
+        run = HRun()
+        run.recs[("sq1", N1P, 5)]["rows"] = []
+        got = self.lines(run, 1)
+        self.assertEqual(got, [f"{N1P} 5 {','.join(ORDER)}"])
+        self.assertEqual(self.driver_check(got).returncode, 0)
+
+    def test_a_round_already_run_is_not_listed_again(self):
+        run = HRun()
+        run.drop(N1, 1, ORDER[2])
+        run.retry("retry", N1, 1, [ORDER[2]], answered=[])
+        self.assertEqual(self.lines(run, 1), [])
+        self.assertEqual(self.lines(run, 2), [f"{N1} 1 {ORDER[2]}"])
+
+
+class TheReportDescribes(unittest.TestCase):
+    """The described items, and the README's wording."""
+
+    def test_the_described_items_are_printed(self):
+        rc, out = HRun().report()
+        part = out[out.index("## Described, not judged"):]
+        for want in (f"- {N1P}: acceptance by draft position", "step cost (tokens a step over the rate ratio)",
+                     f"- decode rate, {N1P} against {N1} (no baselines)", f"- {BP} against {B0}: identical text in "
+                     "600 of 600 request pairs", f"- {N2P} against {N2}: identical text in 600 of 600",
+                     "- every comparison by kind", "  - math: ", "over only the prompts whose every request reached "
+                     "512 tokens", "without requests answered in a retry round",
+                     "- clocks and power: telemetry.csv is missing or unreadable"):
+            self.assertIn(want, part)
+        self.assertIn("Every Xid line in kernel.log: 0", out)
+
+    def test_the_readme_says_why_when_the_33778_build_is_chosen(self):
+        eff = dict(GAIN)
+        eff[N1P] = math.log(1.30 * 1.03)
+        eff[N2P] = math.log(1.35 * 1.03)
+        rc, out = HRun(noisy(eff)).report()
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"- later phases: the {ALT} build, depth 2", out)
+        self.assertIn("- the README says: Requests of 65,536 tokens or more keep Phase G's depth 1", out)
+
+
+# ---------------------------------------------------------------- the pilot --
+class HPilotKit:
+    """A Phase H load pilot as bench/run_d.sh leaves it: h1/ written by the runner
+    against the two fake builds (BENCH_LOAD_PILOT=on, the six arms), and the
+    driver's env.txt, offsets.txt, state files and RUN_COMPLETE around it."""
+
+    def __init__(self, peak: int | None = 23000):
+        self.k = HKit()
+        self.proc = self.k.run(BENCH_LOAD_PILOT="on", BENCH_ARMS=",".join(H1_ARMS))
+        self.dir = self.k.t / "results" / "pilot" / "hload_20261216_000000"
+        self.dir.mkdir(parents=True)
+        shutil.move(str(self.k.out), str(self.dir / "h1"))
+        self.sub = self.dir / "h1"
+        self.sha = "ab" * 20
+        (self.dir / "env.txt").write_text(
+            "date: 2026-12-16T10:00:00+08:00\nrun: none  seed: none  arms: none\n"
+            "pilot: load-h1  client cpus: 8-10  sampler cpu: 11\n"
+            "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then 2130, 9751 MHz)\n"
+            f"crash gate and every check of the card in the run: {' '.join(ZGATE)}\n"
+            f"git: {self.sha} 0 modified tracked files\n")
+        (self.dir / "offsets.txt").write_text(TG.OFFSETS_TXT)
+        for f in ("gpu_state_zeroed.txt", "gpu_state_after.txt"):
+            (self.dir / f).write_text(TG.ZEROED_STATE)
+        (self.dir / "RUN_COMPLETE").write_text("2026-12-16T10:00:00+08:00\n")
+        self.argv = {}
+        for arm in H1_ARMS:
+            f = self.sub / f"{arm}__rep0.json"
+            if not f.exists():
+                continue
+            r = json.loads(f.read_text())
+            if peak is not None:
+                r["load_pilot"]["peak_mib"] = peak
+            f.write_text(json.dumps(r))
+            self.argv[arm] = next((s["argv"] for s in r["servers"] if s.get("argv")), None)
+        self.cpus = {s.get("cpus_allowed") for a in self.argv for s in self.record(a)["servers"]} - {None}
+
+    def record(self, arm: str, d: Path | None = None) -> dict:
+        return json.loads(((d or self.dir) / "h1" / f"{arm}__rep0.json").read_text())
+
+    def copy(self) -> Path:
+        d = TG.scratch() / "results" / "pilot" / self.dir.name
+        shutil.copytree(self.dir, d, symlinks=True)
+        return d
+
+    def edit(self, d: Path, arm: str, fn) -> None:
+        r = self.record(arm, d)
+        fn(r)
+        (d / "h1" / f"{arm}__rep0.json").write_text(json.dumps(r))
+
+    def patched(self):
+        """The kit's servers are not at the registered path and port, nor pinned to
+        vCPUs 0-7, and its builds' record is the kit's: those, and only those, are
+        the kit's in the checks."""
+        s = contextlib.ExitStack()
+        s.enter_context(mock.patch.object(HR, "h_argv", lambda man, arm: self.argv.get(arm)))
+        s.enter_context(mock.patch.object(HR, "CPUS", tuple(self.cpus)))
+        s.enter_context(mock.patch.object(HR, "read_builds", lambda: (self.k.builds, None)))
+        s.enter_context(mock.patch.object(HR, "registered_record_sha", lambda: self.k.rec_sha))
+        return s
+
+    def control(self, d: Path | None = None) -> dict:
+        with self.patched():
+            return HC.control(d or self.dir)
+
+    def main(self, *argv: str) -> tuple[int, str]:
+        buf = io.StringIO()
+        with self.patched(), contextlib.redirect_stdout(buf):
+            rc = HC.main(list(argv))
+        return rc, buf.getvalue()
+
+
+class ThePilotControl(unittest.TestCase):
+    """bench/h_control.py on a pilot the runner wrote: each registered check both ways."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.kit = HPilotKit()
+
+    def fails(self, edit, why: str) -> None:
+        d = self.kit.copy()
+        edit(d)
+        v = self.kit.control(d)
+        self.assertEqual(v["verdict"], "fail", why)
+        self.assertTrue(any(why in x for x in v["reasons"]), (why, v["reasons"]))
+
+    def test_the_clean_pilot_passes(self):
+        self.assertEqual(self.kit.proc.returncode, 0, self.kit.proc.stdout + self.kit.proc.stderr)
+        v = self.kit.control()
+        self.assertEqual((v["verdict"], v["reasons"]), ("pass", []))
+        self.assertEqual(sorted(v["counts"]), sorted(H1_ARMS))
+        self.assertTrue(all(c["answered"] == 2 for c in v["counts"].values()), v["counts"])
+        # each arm on its own build's binary
+        for arm in H1_ARMS:
+            self.assertIn(str(self.kit.k.alt if arm.endswith("-pr33778") else self.kit.k.server),
+                          self.kit.argv[arm][:4], arm)
+
+    def test_each_servers_log_names_its_builds_commit(self):
+        def other(arm, commit):
+            return lambda d: self.kit.edit(d, arm, lambda r: r["servers"][0]["server_identity"].update(commit=commit))
+        self.fails(other(N1P, BUILDS[STOCK]["version_commit"]), f"names commit '{BUILDS[STOCK]['version_commit']}'")
+        self.fails(other(B0, self.kit.k.head[:9]), f"names commit '{self.kit.k.head[:9]}'")
+
+        # a server that answered nothing, a second instance of the arm-run
+        def idle(d):
+            def add(r):
+                s = json.loads(json.dumps(r["servers"][0]))
+                s["instance"] = 2
+                s["server_identity"]["commit"] = BUILDS[STOCK]["version_commit"]
+                r["servers"].append(s)
+            self.kit.edit(d, N2P, add)
+        self.fails(idle, f"{N2P} instance 2: its server log names commit '{BUILDS[STOCK]['version_commit']}'")
+
+    def test_each_builds_libraries_have_its_records_sha256(self):
+        def lib(d):
+            self.kit.edit(d, BP, lambda r: r["servers"][0]["server_lib_sha256"].update({"libllama.so": "0" * 64}))
+        self.fails(lib, "shared libraries are not the pr33778 build's record's")
+
+        def man(d):
+            m = json.loads((d / "h1" / "manifest.json").read_text())
+            m["server_lib_sha256"]["stock"]["libllama.so"] = "0" * 64
+            (d / "h1" / "manifest.json").write_text(json.dumps(m))
+        self.fails(man, "the libraries beside the two binaries are not the record's")
+
+    def test_each_mtp_arm_logs_the_registered_parameters(self):
+        for k, v in (("n_max", "2"), ("n_min", "2"), ("p_min", "0.30"), ("backend_sampling", "0")):
+            def ed(d, k=k, v=v):
+                self.kit.edit(d, N1P, lambda r: r["servers"][0]["server_log_facts"]["spec_params"].update({k: v}))
+            self.fails(ed, "its log shows parameters")
+
+    def test_each_baseline_drafted_nothing(self):
+        def ed(d):
+            self.kit.edit(d, BP, lambda r: r["rows"][0].update(draft_n=3, drafted_any=True))
+        self.fails(ed, "a baseline whose request drafted tokens")
+
+        def spec(d):
+            self.kit.edit(d, B0, lambda r: r["servers"][0]["server_log_facts"].update(spec_lines=True))
+        self.fails(spec, "a baseline whose log shows speculation lines")
+
+    def test_the_memory_margin_is_512_mib_under_cudas_total(self):
+        for peak, ok in ((24123 - 512, True), (24123 - 511, False)):
+            d = self.kit.copy()
+            self.kit.edit(d, N2P, lambda r: r["load_pilot"].update(peak_mib=peak))
+            v = self.kit.control(d)
+            self.assertEqual(v["verdict"] == "pass", ok, (peak, v["reasons"]))
+
+    def test_the_pilot_ran_at_stock_clocks(self):
+        def ed(d):
+            t = (d / "offsets.txt").read_text()
+            (d / "offsets.txt").write_text(t.replace("bench/gpu_state.sh --expect passed after the restore\n", ""))
+        self.fails(ed, "offsets.txt does not show `bench/gpu_state.sh --expect passed after the restore`")
+
+        def gate(d):
+            self.kit.edit(d, N1, lambda r: r.update(crash_gate=["bash", "bench/gpu_state.sh", "--expect"]))
+        self.fails(gate, "its record's crash gate is")
+
+    def test_the_pilot_is_the_registered_one_and_answered_both_prompts(self):
+        def man(d):
+            m = json.loads((d / "h1" / "manifest.json").read_text())
+            m["prompt_file_sha256"] = "0" * 64
+            (d / "h1" / "manifest.json").write_text(json.dumps(m))
+        self.fails(man, "is not the registered pilot: ['prompt_file_sha256']")
+
+        def drop(d):
+            self.kit.edit(d, N2, lambda r: r.update(rows=r["rows"][:1]))
+        self.fails(drop, f"{N2} {ORDER[1]}: not answered within 4 attempts")
+
+        def keep(d):
+            self.kit.edit(d, N2, lambda r: r["rows"][0].update(predicted_ms=100.0))
+        self.fails(keep, "the row keeps ['predicted_ms']")
+
+    def test_require_takes_its_own_commit_and_an_ancestor_differing_in_the_registration_alone(self):
+        d = self.kit.copy()
+        rc, out = self.kit.main(str(d))
+        self.assertEqual(rc, 0, out)
+        rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha)
+        self.assertEqual((rc, out.strip()), (0, f"pass {d} pilot commit {self.kit.sha} run commit {self.kit.sha}"))
+        # the pass line is what the report's gate reads from env.txt
+        self.assertRegex(f"positive control: {out.strip()}",
+                         r"^positive control: pass \S+ pilot commit ([0-9a-f]{40}) run commit ([0-9a-f]{40})$")
+        repo, shas = TG.git_repo()
+        p, add, other, side = shas
+        env = (d / "env.txt").read_text()
+        (d / "env.txt").write_text(env.replace(self.kit.sha, p))
+        with mock.patch.object(GR, "GIT_ROOT", repo):
+            rc, out = self.kit.main(str(d))
+            rc, out = self.kit.main("--require", str(d), "--commit", add)
+            self.assertEqual(rc, 0, out)
+            rc, out = self.kit.main("--require", str(d), "--commit", other)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("bench/x.py changed, not PREREGISTRATION.md alone", out)
+        # a saved verdict the records no longer give
+        self.kit.edit(d, N1, lambda r: r["load_pilot"].update(peak_mib=24000))
+        with mock.patch.object(GR, "GIT_ROOT", repo):
+            rc, out = self.kit.main("--require", str(d), "--commit", add)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("h_control.json is not what the records give now", out)
+        # none saved
+        d = self.kit.copy()
+        rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("has no h_control.json", out)
+
 if __name__ == "__main__":
     unittest.main()
