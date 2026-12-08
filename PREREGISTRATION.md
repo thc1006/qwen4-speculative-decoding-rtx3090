@@ -3482,12 +3482,14 @@ on c095a3e; the tree of 5bab643 differs from c095a3e's only in this file, and
 the driver's control accepted the pilot (`g_control_check.txt`). The two
 earlier pilots, `results/pilot/gload_20261208_074549` at `-c 131072` and
 `results/pilot/gload_20261208_094721` at `-c 122880`, failed the memory
-margin (addenda above). The driver started at 11:02, the square's requests ran
-from 11:10:51 to 14:00:21 (10,170 s, or 2.8 h, against the 3.30 h of the
+margin (addenda above). The driver started at 11:02, the square ran from
+11:10:51 to 14:00:21 (10,170 s, or 2.8 h, against the 3.30 h of the
 pilot's cost line), and the driver wrote `RUN_COMPLETE` at 14:00:21. Reports:
 `analysis/g_report_g1_20261208_110258.md` (`analysis/g_report.py`) and
-`analysis/g_more_g1_20261208_110258.md` (`analysis/g_more.py`). The run gives
-verdicts.
+`analysis/g_more_g1_20261208_110258.md` (`analysis/g_more.py`). Regenerating
+them needs a full clone: `analysis/g_report.py` checks the pilot's commit with
+git, and `analysis/g_more.py` counts tokens with gguf-py and the model file.
+The run gives verdicts.
 
 The card ran at stock clocks throughout. The driver read the offsets as 100
 and 800, set both to 0, read back 0 and 0, recorded maximum clocks of 2,130
@@ -3566,7 +3568,8 @@ Beside prediction 3, not scored: at 65,536 the point estimates were below 1,
 at 0.894 and 0.825, M3 at 0.827 and 0.789; S(113,664) / S(1,024) at 0.977 and
 0.967 (M1), 1.119 and 1.212 (M2), 1.209 and 1.267 (M3); and depth 2's margin
 at 1.011 (M1), 0.923 (M2) and 0.954 (M3). The report puts every measured e and
-S nearest M1, although the reading of the source had pointed to M2 and M3.
+S nearest M1, although the reading of the source had pointed to M2 and M3; the
+measured e were below 1, where M1 put them above.
 
 **Sensitivity analyses.** Without repetition loops, without requests sent
 within 60 s of a restart, and without requests answered in a retry round, each
@@ -3583,8 +3586,10 @@ needs. No verdict was reversed.
 
 - **Retention without speculation.** Against 1,024, the baseline kept 0.9588
   of its decode rate at 16,384, 0.8919 at 65,536 and 0.8446 at 113,664.
-  Phase B's f16 tg128 on random token ids, with the offsets, gives 0.941,
-  0.873 and 0.822 at those lengths.
+  Phase B's f16 tg128 on random token ids, with the offsets and against an
+  empty cache, interpolated linearly to the middle of each level's decode
+  (`analysis/g_predictions.py`), gives 0.941, 0.873 and 0.822; Phase B
+  measured no length between 65,536 and 131,072.
 - **The gain by level.** d for depth 1 was 1.3236, 1.3248, 1.3181 and 1.3107
   from 1,024 to 113,664, and for depth 2 1.4096, 1.4033, 1.3884 and 1.3641;
   e at 16,384 was 1.0009 and 0.9956. The trend from 16,384 to 113,664 was
@@ -3612,11 +3617,15 @@ needs. No verdict was reversed.
 - **Prompt processing and wall time.** MTP's prompt took 1.135 to 1.139 times
   no speculation's at 1,024 and 1.091 to 1.098 times at 16,384 and above; at
   113,664 the prompt took 31,472 ms without speculation, 34,567 ms at depth 1
-  and 34,535 ms at depth 2. Counting the prompt, the wall time per generated
-  token at 1,024 was 9.75 ms without speculation, 7.95 at depth 1 and 7.52 at
-  depth 2; at 65,536 it was 77.97, 82.97 and 81.22, and at 113,664 105.87,
-  110.45 and 113.06. At 65,536 and 113,664, counting the prompt, both depths
-  took longer per generated token than no speculation.
+  and 34,535 ms at depth 2. Counting the prompt, a request's wall time over
+  its generated tokens, averaged over requests, at 1,024 was 9.75 ms without
+  speculation, 7.95 at depth 1 and 7.52 at depth 2; at 65,536 it was 77.97,
+  82.97 and 81.22, and at 113,664 105.87, 110.45 and 113.06. At 65,536 and
+  113,664, counting the prompt, both depths took longer per generated token
+  than no speculation. The short book responses weigh most in that average,
+  which therefore does not order the two depths; in the code responses, all
+  512 tokens long, it was 44.33, 45.47 and 45.10 ms at 65,536 and 72.39, 76.31
+  and 75.89 at 113,664.
 - **Clocks and power.** In the decode windows the mean SM clock was 1,911 to
   1,916 MHz and the mean power 352 to 379 W by arm and level. The power-cap
   bit was set in 21 to 36 of each arm and level's 106 to 179 samples.
@@ -3629,25 +3638,28 @@ needs. No verdict was reversed.
   written answer, and none of the code responses did.
 - **Thinking and copying.** Without speculation, responses had on average 179
   to 237 tokens before `</think>` by level; the code responses 284 to 406 and
-  the book responses 67 to 90. The copy measure, the share of generated tokens in a run
-  of eight or more found verbatim in the prompt, was 0.110 to 0.223 in the
-  baseline's book responses from 1,024 to 113,664 and 0.022 to 0.043 in its
-  code responses. Its correlation with acceptance, over 24 responses an arm,
-  level and genre, ranged from -0.894 to 0.997 with no consistent sign.
+  the book responses 67 to 90. The copy measure, the share of generated tokens
+  in a run of eight or more found verbatim in the prompt, was 0.110 to 0.223
+  in the baseline's book responses from 1,024 to 113,664 and 0.022 to 0.043 in
+  its code responses. Its correlation with acceptance, over 24 responses an
+  arm, level and genre, ranged from -0.894 to 0.997 with no consistent sign.
 
 **Activity on the host.** `HOST_ACTIVITY.txt` found none of the processes it
 looks for outside the driver's tree, at the start or the end. Two Claude Code
 processes were running at both snapshots (`ps_start.txt`, `ps_end.txt`). One
-was the session that launched the run: it edited one of its own notes twice
-at about 11:03, while the driver ran its preflight, and did nothing else until
-the run ended at 14:00. The other was an idle session in another directory,
-open since 2026-11-26, as in earlier phases; what it did is not recorded.
+was the session that launched the run: it edited one of its own notes twice at
+about 11:03, while the driver ran its preflight, and did nothing else until
+the run ended at 14:00, by that session's own record, which is not in this
+repository. The other was an idle session in another directory, open since
+2026-11-26, as in earlier phases; what it did is not recorded.
 
 **Caveats.**
 
 - Stock clocks. Every earlier phase ran with the clock offsets, so this
   phase's absolute rates and times are not comparable with those of Phases A
-  to F; only its within-phase ratios are. The figures it borrows from them
+  to F. Its ratios can be set beside theirs only on the registration's
+  assumption that ratios carry over to stock clocks (Clock state); a change
+  that differs by level is of unknown size. The figures it borrows from them
   (Phase A's tokens a step and step costs, Phase B's retention) were measured
   with the offsets.
 - The top level is 113,664 tokens (prompts of 112,916 to 113,659), not the
@@ -3662,4 +3674,7 @@ open since 2026-11-26, as in earlier phases; what it did is not recorded.
   tokens. Half the responses, the books', stopped before 512 tokens, so the
   books' rates rest on shorter responses.
 - No crash at stock clocks in 576 requests, whose prompts passed many pieces of
-  512 tokens, does not show that the hang cannot occur at stock clocks.
+  512 tokens, does not show that the hang cannot occur at stock clocks. Nor
+  does it show that the offsets caused the earlier crashes: no arm here ran
+  with the offsets, and only b4's prompt at 113,664 held a partial piece of
+  150 to 340 tokens, the sizes of the replayed crashes.

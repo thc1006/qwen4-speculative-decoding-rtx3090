@@ -134,5 +134,8 @@ revised before it runs.
 
 Phase G then ran at stock clocks on 2026-12-08. Its three load pilots that
 reached the card (63 requests) and its run (576 requests, with MTP and
-without, on prompts of up to 113,664 tokens) had no crash, and their kernel
-logs no Xid line (PREREGISTRATION.md, "Phase G results, 2026-12-08").
+without, on prompts of up to 113,659 tokens) had no crash, and their kernel
+logs no Xid line (PREREGISTRATION.md, "Phase G results, 2026-12-08"). That
+does not show that the offsets caused the earlier crashes: no arm of Phase G
+ran with the offsets, and only one of its prompts, b4 at 113,664, held a
+partial piece of 150 to 340 tokens.
