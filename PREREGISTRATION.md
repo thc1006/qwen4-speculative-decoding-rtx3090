@@ -3473,3 +3473,190 @@ The same output puts an arm-run at 10.8 min for `baseline` and 11.1 min for
 each MTP arm, a block at 33.0 min and the six blocks at 3.30 h, before crashes
 and retry rounds. This is the run's cost line. The run follows on a commit
 whose tree differs from c095a3e's only in this file.
+
+### Phase G results, 2026-12-08
+
+Run `results/g1_20261208_110258`, on main at 5bab643, at `-c 114688` with a
+top level of 113,664, after the load pilot `results/pilot/gload_20261208_101610`
+on c095a3e; the tree of 5bab643 differs from c095a3e's only in this file, and
+the driver's control accepted the pilot (`g_control_check.txt`). The two
+earlier pilots, `results/pilot/gload_20261208_074549` at `-c 131072` and
+`results/pilot/gload_20261208_094721` at `-c 122880`, failed the memory
+margin (addenda above). The driver started at 11:02, the square's requests ran
+from 11:10:51 to 14:00:21 (10,170 s, or 2.8 h, against the 3.30 h of the
+pilot's cost line), and the driver wrote `RUN_COMPLETE` at 14:00:21. Reports:
+`analysis/g_report_g1_20261208_110258.md` (`analysis/g_report.py`) and
+`analysis/g_more_g1_20261208_110258.md` (`analysis/g_more.py`). The run gives
+verdicts.
+
+The card ran at stock clocks throughout. The driver read the offsets as 100
+and 800, set both to 0, read back 0 and 0, recorded maximum clocks of 2,130
+and 9,751 MHz and passed `bench/gpu_state.sh --expect-zeroed 2130,9751`; at
+the end it restored +100 and +800, read them back and passed `--expect`
+(`offsets.txt`). Every request row records the offsets as zeroed.
+
+**Requests and crashes.** 576 of 576 requests counted: three arms, six
+blocks, 32 requests each. Every request was answered at its first attempt on
+the first server of its arm-run, within its limit, with `prompt_n` and
+`usage.prompt_tokens` equal to the manifest's count and no `Drafts may
+degrade` line, so both retry rounds had nothing to send. No (document, level)
+cell was left out by the 32-token or ending rule. No server crashed and
+nothing hung: no P, D or O crash in any arm, and `kernel.log` holds no Xid
+line ("-- No entries --"). The crash rule finds neither MTP arm failing (0 own
+crashes against the baseline's 0, p 1.0000). b4's prompt at 113,664, the one
+prompt here with a partial piece in the 150 to 340 tokens named under "The
+Xid 109 hang" (248 tokens), was answered in all 18 of its requests. In all
+576 requests the logged batch starts were the ones computed from the source.
+
+**Placebo.** The placebo e contained 1 at both levels: 0.9974 (98.75 %: 0.9935
+to 1.0012) at 65,536 and 1.0000 (0.9896 to 1.0106) at 113,664, each over 8
+documents with two or more pairs. The placebo d, described, was 1.0007,
+1.0014, 0.9981 and 1.0007 at the four levels.
+
+**The four families and the positive control** (ratios; 98.75 % intervals for
+the question, the decision and the positive control; 95 % intervals, whose
+upper or lower end is the registered one-sided 97.5 % bound, for the choice
+and the step; 8 documents and 6 blocks in every row):
+
+| family | arm | level | ratio | interval | verdict |
+|---|---|---|---|---|---|
+| question (e) | `spec-mtpe-n1` | 65,536 | 0.9959 | 0.9511 to 1.0428 | not shown to change |
+| question (e) | `spec-mtpe-n1` | 113,664 | 0.9902 | 0.9398 to 1.0434 | not shown to change |
+| question (e) | `spec-mtpe-n2` | 65,536 | 0.9850 | 0.9527 to 1.0183 | not shown to change |
+| question (e) | `spec-mtpe-n2` | 113,664 | 0.9677 | 0.9273 to 1.0099 | not shown to change |
+| decision (d) | `spec-mtpe-n1` | 65,536 | 1.3181 | 1.2886 to 1.3484 | above 1.01 |
+| decision (d) | `spec-mtpe-n1` | 113,664 | 1.3107 | 1.2687 to 1.3540 | above 1.01 |
+| decision (d) | `spec-mtpe-n2` | 65,536 | 1.3884 | 1.3350 to 1.4440 | above 1.01 |
+| decision (d) | `spec-mtpe-n2` | 113,664 | 1.3641 | 1.3060 to 1.4248 | above 1.01 |
+| choice | depth 1 against depth 2 | 65,536 | 0.9494 | 0.9289 to 0.9703 | depth 1 more than 2 % slower |
+| choice | depth 1 against depth 2 | 113,664 | 0.9608 | 0.9383 to 0.9838 | not shown more than 2 % slower |
+| step (S) | `spec-mtpe-n1` | 113,664 against 1,024 | 1.0064 | 0.9946 to 1.0183 | not shown to rise |
+| step (S) | `spec-mtpe-n2` | 113,664 against 1,024 | 1.0086 | 0.9945 to 1.0229 | not shown to rise |
+| positive control (d) | `spec-mtpe-n1` | 1,024 | 1.3236 | 1.2771 to 1.3718 | faster |
+| positive control (d) | `spec-mtpe-n2` | 1,024 | 1.4096 | 1.3376 to 1.4855 | faster |
+
+MTP's gain was not shown to change with the length of the prompt: every
+interaction's interval contains 1, though all four point estimates are below
+it. The step cost was not shown to rise from 1,024 to 113,664. The positive
+control passed: both depths were faster than no speculation at 1,024.
+
+**Decision.** Depth 1's lower bounds, 1.2886 at 65,536 and 1.2687 at 113,664,
+are above 1.01. Depth 1 was shown more than 2 % slower than depth 2 at 65,536
+but not at 113,664, so the exception for depth 2, which needs both levels,
+does not apply. As the rule gives it: for later phases with one request at a
+time whose requests reach 65,536 tokens or more, MTP at depth 1 stays; below
+65,536, Phase A's depth 1. P crashes per attempt at 65,536 and above: 0 of 96
+for `spec-mtpe-n1` and 0 of 96 for `baseline` (and 0 of 96 for
+`spec-mtpe-n2`). The decision was measured with the card at stock clocks, at a
+top level of 113,664 tokens.
+
+**Predictions.**
+
+| prediction | result |
+|---|---|
+| 1. without speculation, the top level at 0.75 to 0.85 of 1,024's rate | holds: 0.8446 |
+| 2. depths 1 and 2 faster than no speculation at 1,024 | holds |
+| 3. the gain shrinks: e at the top level shown below 1 for depths 1 and 2 | fails: 0.9902 and 0.9677, neither shown below 1 |
+| 4. the step cost rises: S at the top level over at 1,024 shown above 1 | fails: 1.0064 and 1.0086, neither shown above 1 |
+| 5. depth 2's margin over depth 1 smaller at the top level (point estimate below 1) | holds: 0.9773 |
+
+Beside prediction 3, not scored: at 65,536 the point estimates were below 1,
+0.9959 and 0.9850, as it said. Against the three cost models at 113,664
+(`analysis/g_predictions_output_114688.md`): M1 put e at 1.024 and 1.035, M2
+at 0.894 and 0.825, M3 at 0.827 and 0.789; S(113,664) / S(1,024) at 0.977 and
+0.967 (M1), 1.119 and 1.212 (M2), 1.209 and 1.267 (M3); and depth 2's margin
+at 1.011 (M1), 0.923 (M2) and 0.954 (M3). The report puts every measured e and
+S nearest M1, although the reading of the source had pointed to M2 and M3.
+
+**Sensitivity analyses.** Without repetition loops, without requests sent
+within 60 s of a restart, and without requests answered in a retry round, each
+analysis kept all 576 requests and left no cell out, and every verdict was the
+same: there were no loops, no restarts and no retry rounds. Over only the
+cells in which every request reached 512 tokens, 16 cells were left out, and
+every comparison, the four families and the positive control, was "not
+reached": no book response reached 512 tokens, so all 16 book cells went, and
+the four code documents left at each level are fewer than the six a level
+needs. No verdict was reversed.
+
+**Described, not judged** (`analysis/g_report_g1_20261208_110258.md`,
+`analysis/g_more_g1_20261208_110258.md`):
+
+- **Retention without speculation.** Against 1,024, the baseline kept 0.9588
+  of its decode rate at 16,384, 0.8919 at 65,536 and 0.8446 at 113,664.
+  Phase B's f16 tg128 on random token ids, with the offsets, gives 0.941,
+  0.873 and 0.822 at those lengths.
+- **The gain by level.** d for depth 1 was 1.3236, 1.3248, 1.3181 and 1.3107
+  from 1,024 to 113,664, and for depth 2 1.4096, 1.4033, 1.3884 and 1.3641;
+  e at 16,384 was 1.0009 and 0.9956. The trend from 16,384 to 113,664 was
+  0.9893 at depth 1 and 0.9720 at depth 2.
+- **Depth 2 against depth 1.** 1.0650 at 1,024, 1.0593 at 16,384, 1.0533 at
+  65,536 and 1.0408 at 113,664; its change from 1,024 at 113,664, 0.9773.
+- **Books and code** (means over their requests). Depth 1's e at 65,536 and
+  113,664 was 1.0191 and 1.0195 for the books and 0.9733 and 0.9618 for the
+  code; depth 2's 0.9785 and 0.9497 for the books and 0.9915 and 0.9861 for
+  the code.
+- **Acceptance and tokens a step.** Depth 1's acceptance went from 0.847 at
+  1,024 to 0.826 at 113,664 and its tokens a step from 1.848 to 1.825; depth
+  2's from 0.639 to 0.625 and from 2.277 to 2.248. In the books, depth 1's
+  acceptance rose from 0.826 to 0.854 and depth 2's fell from 0.672 to 0.618;
+  in the code, depth 1's fell from 0.856 to 0.811 and depth 2's was 0.625
+  and 0.629.
+- **Where the step's time went.** A plain token took 8.199 ms at 1,024 and
+  9.688 ms at 113,664; a depth-1 step 11.437 and 13.598 ms, 1.009 and 1.258 of
+  it drafting; a depth-2 step 13.493 and 16.077 ms, 1.881 and 2.374 drafting.
+  Against the growth of a plain token's time, rho_draft was 0.12 to 0.17 at
+  depth 1 and 0.24 to 0.33 at depth 2, and the sum of rho_draft and rho_rest
+  1.41 to 1.51 and 1.58 to 1.74. M1 gives sums of 1.2 and 1.3, M2 2.3 and
+  3.5, M3 3.0 and 4.0; the report puts every level nearest M1. The rho_draft
+  values are near M1's and M2's 0.1 and 0.2, far from M3's 1.0 and 2.0.
+- **Prompt processing and wall time.** MTP's prompt took 1.135 to 1.139 times
+  no speculation's at 1,024 and 1.091 to 1.098 times at 16,384 and above; at
+  113,664 the prompt took 31,472 ms without speculation, 34,567 ms at depth 1
+  and 34,535 ms at depth 2. Counting the prompt, the wall time per generated
+  token at 1,024 was 9.75 ms without speculation, 7.95 at depth 1 and 7.52 at
+  depth 2; at 65,536 it was 77.97, 82.97 and 81.22, and at 113,664 105.87,
+  110.45 and 113.06. At 65,536 and 113,664, counting the prompt, both depths
+  took longer per generated token than no speculation.
+- **Clocks and power.** In the decode windows the mean SM clock was 1,911 to
+  1,916 MHz and the mean power 352 to 379 W by arm and level. The power-cap
+  bit was set in 21 to 36 of each arm and level's 106 to 179 samples.
+- **Responses.** 288 of the 576 responses reached 512 tokens: every code
+  response and no book response; the book responses stopped at 45 to 385
+  tokens. With depth 1 at 1,024, 6 of 48 responses were identical to the
+  baseline's; at every other arm and level, none. Length ratios against the
+  baseline were 0.974 to 1.046, and no response held a 200-character span
+  three times. 12 of the 24 book responses in every arm and level named the
+  written answer, and none of the code responses did.
+- **Thinking and copying.** Without speculation, responses had on average 179
+  to 237 tokens before `</think>` by level; the code responses 284 to 406 and
+  the book responses 67 to 90. The copy measure, the share of generated tokens in a run
+  of eight or more found verbatim in the prompt, was 0.110 to 0.223 in the
+  baseline's book responses from 1,024 to 113,664 and 0.022 to 0.043 in its
+  code responses. Its correlation with acceptance, over 24 responses an arm,
+  level and genre, ranged from -0.894 to 0.997 with no consistent sign.
+
+**Activity on the host.** `HOST_ACTIVITY.txt` found none of the processes it
+looks for outside the driver's tree, at the start or the end. Two Claude Code
+processes were running at both snapshots (`ps_start.txt`, `ps_end.txt`); what
+they did during the run is not recorded in the run's directory.
+
+**Caveats.**
+
+- Stock clocks. Every earlier phase ran with the clock offsets, so this
+  phase's absolute rates and times are not comparable with those of Phases A
+  to F; only its within-phase ratios are. The figures it borrows from them
+  (Phase A's tokens a step and step costs, Phase B's retention) were measured
+  with the offsets.
+- The top level is 113,664 tokens (prompts of 112,916 to 113,659), not the
+  registered 130,048: the MTP arms failed the memory margin at `-c 131072` and
+  `-c 122880`. Nothing here was measured between 113,664 and 131,072 tokens.
+- One card, one host, one build (`a274a3948`) and one quantisation.
+- These eight documents: four novels and four concatenations of llama.cpp
+  source, each with one question about its last passage. Other text, other
+  questions or a question about an earlier part of the context may behave
+  differently.
+- One request at a time, thinking on, temperature 0, responses of at most 512
+  tokens. Half the responses, the books', stopped before 512 tokens, so the
+  books' rates rest on shorter responses.
+- No crash at stock clocks in 576 requests, whose prompts passed many pieces of
+  512 tokens, does not show that the hang cannot occur at stock clocks.
