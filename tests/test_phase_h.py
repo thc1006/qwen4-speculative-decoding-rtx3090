@@ -1738,11 +1738,30 @@ class TheDecision(unittest.TestCase):
         d = decide()
         self.assertEqual(d["settings"], {STOCK: "depth 2", ALT: "depth 2"})
         self.assertEqual((d["build"], d["setting"]), (STOCK, "depth 2"))
-        # depth 2 shown faster but not above 1.01: not eligible, no speculation
+        # depth 2 shown faster but not above 1.01: not eligible, so depth 1, which is
         d = decide({("positive", N2): (LOG(1.02), LOG(1.005), LOG(1.03))})
+        self.assertEqual(d["settings"][STOCK], "depth 1")
+        self.assertEqual(d["readme"], [])
+        # neither eligible: no speculation, and the README says why
+        d = decide({("positive", N2): (LOG(1.02), LOG(1.005), LOG(1.03)),
+                    ("positive", N1): (LOG(1.02), LOG(1.005), LOG(1.03))})
         self.assertEqual(d["settings"][STOCK], "no speculation")
         self.assertEqual(d["readme"], ["Later phases run without speculation: MTP was not shown more than 1 % faster "
                                        "on these prompts on this host, on the stock build."])
+
+    def test_every_case_of_the_rule_as_registered(self):
+        """Phase H's "Decision", its two branches written out: shown, depth 2 if eligible,
+        otherwise depth 1 if eligible, otherwise none; not shown, depth 1, depth 2, none."""
+        shown, near = (LOG(0.96), -0.06, LOG(0.97)), (LOG(0.99), LOG(0.975), LOG(1.005))
+        yes, no = (LOG(1.3), LOG(1.25), LOG(1.35)), (LOG(1.02), LOG(1.005), LOG(1.03))
+        for ch in (True, False):
+            for e1 in (True, False):
+                for e2 in (True, False):
+                    comps, _ = comps_with({("choice", CH_S): shown if ch else near,
+                                           ("positive", N1): yes if e1 else no, ("positive", N2): yes if e2 else no})
+                    order = (("depth 2", e2), ("depth 1", e1)) if ch else (("depth 1", e1), ("depth 2", e2))
+                    want = next((x for x, ok in order if ok), "no speculation")
+                    self.assertEqual(HR.setting(comps, STOCK, set()), want, (ch, e1, e2))
 
     def test_the_choice_not_shown_takes_depth_1_then_depth_2(self):
         near = (LOG(0.99), LOG(0.975), LOG(1.005))
@@ -1762,7 +1781,7 @@ class TheDecision(unittest.TestCase):
         d = decide(failing={N2})
         self.assertEqual(d["settings"][STOCK], "depth 1")
         self.assertEqual(d["settings"][ALT], "depth 2")
-        # the setting reads the crash rule itself, not the judged verdict alone
+        # from the setting alone, whatever the verdicts: a failing depth 2 leaves depth 1
         comps, kn = comps_with({}, set(), False)
         self.assertEqual(HR.setting(comps, STOCK, {N2}), "depth 1")
         self.assertEqual(HR.setting(comps, STOCK, set()), "depth 2")

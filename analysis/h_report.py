@@ -713,7 +713,7 @@ def setting(comps: list[dict], build: str, failing: set) -> str:
         c = by[("positive", MTP[build][i])]
         return c["judged"] and MTP[build][i] not in failing and c["est"]["lo"] > WORTH_IT
     if shown:
-        return "depth 2" if eligible(1) else "no speculation"
+        return "depth 2" if eligible(1) else "depth 1" if eligible(0) else "no speculation"
     return "depth 1" if eligible(0) else "depth 2" if eligible(1) else "no speculation"
 
 

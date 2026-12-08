@@ -3852,7 +3852,8 @@ why, as in Phase G's decision. Otherwise each build's setting is Phase A's
 rule applied to it:
 
 - if the choice shows depth 1 more than 2 % slower than depth 2: depth 2 if
-  it is eligible, otherwise no speculation;
+  it is eligible, otherwise depth 1 if it is eligible, otherwise no
+  speculation;
 - otherwise: depth 1 if it is eligible, otherwise depth 2 if it is eligible,
   otherwise no speculation.
 
