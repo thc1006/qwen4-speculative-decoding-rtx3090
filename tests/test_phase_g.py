@@ -3524,7 +3524,9 @@ class TheReportAtAFallbackContext(unittest.TestCase):
         with mock.patch.object(GR, "predictions_output", lambda ctx: ROOT / "analysis" / "g_predictions_output.md"):
             self.assertEqual(GR.model_values("122880"), {})
         _, out = self.run_at("122880")
-        self.assertIn("- described: spec-mtpe-n1 question at 121,856: ", out)
+        # each described value at the top level is set beside a model of this context's predictions
+        for arm in GR.MTP:
+            self.assertRegex(out, rf"- described: {arm} question at 121,856: \S+, nearest M\d ")
         self.assertRegex(out, r"the baseline's retention at 121,856 against 1,024: .*random token ids, with the "
                               r"offsets: 0\.\d+")
 
@@ -3546,6 +3548,7 @@ class TheReportAtAFallbackContext(unittest.TestCase):
         t = scratch()
         (t / "bench").mkdir()
         shutil.copy(GR.manifest_path("131072"), t / "bench" / "g_prompts_manifest_122880.json")
+        shutil.copy(ROOT / "bench" / "g_sources.json", t / "bench" / "g_sources.json")
         with mock.patch.object(GR, "ROOT", t):
             with self.assertRaises(SystemExit) as cm:
                 GR.prompt_meta(121856, "122880")
