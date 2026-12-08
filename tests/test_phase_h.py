@@ -1150,6 +1150,43 @@ N1P, N2P = HR.MTP[ALT]
 B0, BP = HR.BASE[STOCK], HR.BASE[ALT]
 
 
+class TheRunnerRecordsNoTokenChecksForH100(unittest.TestCase):
+    """h100 has no manifest of token counts: the runner records the checks that need
+    one, and a sent crash's prompt tokens, as None, so no reader takes them at face value."""
+
+    def test_the_fields_are_none_under_h100_and_phase_gs_otherwise(self):
+        k = HKit()
+        tags = k.tags(3)
+        k.set_conf(rules=[{"match": k.user(tags[1]), "times": 1, "do": "crash", "n4": True}])
+        p = k.run(BENCH_ARMS="spec-mtpe-n1-pr33778", BENCH_ONLY_TAGS=",".join(tags))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        r = k.record("spec-mtpe-n1-pr33778")
+        (c,) = r["crashed"]
+        self.assertTrue(c["sent"])
+        self.assertIsNone(c["prompt_tokens_sent"])
+        self.assertIsInstance(c["log_n_tokens"], int)
+        self.assertEqual(len(r["rows"]), 3)
+        for row in r["rows"]:
+            self.assertIsNone(row["prompt_n_ok"], row["tag"])
+            self.assertIsNone(row["batch_starts_ok"], row["tag"])
+            self.assertIsInstance(row["log_n_tokens"], int)
+        # a crash before the request was sent counts 0, as in Phase G
+        k = HKit()
+        k.set_conf(rules=[{"match": "Warm up", "times": 1, "do": "crash"}])
+        p = k.run(BENCH_ONLY_TAGS=k.tags(1)[0])
+        cs = k.record()["crashed"]
+        self.assertTrue(cs and not cs[0]["sent"], p.stdout + p.stderr)
+        self.assertEqual(cs[0]["prompt_tokens_sent"], 0)
+        # Phase G's runs keep their checks and counts
+        g = TG.GKit()
+        g.set_conf(rules=[{"match": g.m("g_b1_16384"), "times": 1, "do": "crash"}])
+        p = g.run(BENCH_ONLY_TAGS="g_b1_1024,g_b1_16384")
+        rec = g.record()
+        self.assertEqual(rec["crashed"][0]["prompt_tokens_sent"], g.counts[g.m("g_b1_16384")])
+        self.assertTrue(all(isinstance(x["prompt_n_ok"], bool) and isinstance(x["batch_starts_ok"], bool)
+                            for x in rec["rows"]), rec["rows"])
+
+
 class TheReportReadsTheBuildSuffix(unittest.TestCase):
     """analysis/d_report.py: the -pr33778 arms parse, each gets Phase A's argv with its
     own build's binary, and d1 to g1 are read as before."""

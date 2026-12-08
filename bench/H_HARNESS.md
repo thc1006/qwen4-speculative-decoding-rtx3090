@@ -186,6 +186,20 @@ suite kills.
   the decision as registered, with its defaults for comparisons not judged;
   prediction scoring with `analysis/d_report.py`'s `round2`; the described
   items; `--retries N`.
+- The crash rule's weight under h100 (written with stage 2, after the
+  stage-1 review). The runner cannot know a prompt's tokens before it is
+  sent, so under h100 it records `prompt_tokens_sent` as None for a sent
+  attempt (0 for one never sent), and `prompt_n_ok` and `batch_starts_ok`,
+  which need Phase G's manifest, as None. `analysis/h_report.py` counts an
+  answered request's usage.prompt_tokens (else its timings' prompt_n, else
+  `log_n_tokens`), fixed per prompt and template. A sent crashed attempt
+  counts the usage.prompt_tokens of an answered request of the same prompt
+  and arm; else the count its server's log gave for the request
+  (`log_n_tokens`, the `new prompt` line); else its count is unknown, and it
+  counts the prompt's tokens as other arms' answered requests give them, or
+  nothing when no arm answered the prompt, the report noting each such
+  attempt and how it was counted. An attempt never sent counts nothing, as
+  in Phase G.
 - `tests/test_phase_h.py`, beside `tests/test_h_prompts.py` and
   `tests/test_h_predictions.py`, written with the registration:
   - argv: each h1 arm's argv is Phase A's with its own binary; A to G

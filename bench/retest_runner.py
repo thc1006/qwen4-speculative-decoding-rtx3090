@@ -3359,9 +3359,10 @@ def g_row_facts(row: dict, seg: dict | None) -> dict:
     starts = seg["batch_starts"] if seg else None
     return {"prompt_n": pn, "usage_prompt_tokens": up, "expected_tokens": n,
             "prompt_ms": (row.get("timings") or {}).get("prompt_ms", row.get("prompt_ms")),
-            "prompt_n_ok": pn == n and up == n,
+            # Phase H has no manifest of token counts: neither check exists, and None says so
+            "prompt_n_ok": None if PROMPT_SET_NAME == "h100" else pn == n and up == n,
             "batch_starts": starts, "expected_batch_starts": exp,
-            "batch_starts_ok": starts is not None and starts == exp,
+            "batch_starts_ok": None if PROMPT_SET_NAME == "h100" else starts is not None and starts == exp,
             "checkpoints": seg["checkpoints"] if seg else None,
             "degrade_lines": seg["degrade_lines"] if seg else None,
             "log_n_tokens": seg["n_tokens"] if seg else None}
@@ -3645,7 +3646,9 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                      "location": ("after n - 4" if n4 else "prefill") if phase == "request" else "before the request",
                      "alloc_failure": alloc,
                      "load_failure": phase == "startup" and not alloc and not (codes and 109 in codes),
-                     "sent": sent, "prompt_tokens_sent": meta.get("expected_tokens", 0) if sent else 0,
+                     # Phase H: a sent prompt's tokens are not known here (analysis/h_report.py counts them)
+                     "sent": sent, "prompt_tokens_sent": ((None if PROMPT_SET_NAME == "h100"
+                                                           else meta.get("expected_tokens", 0)) if sent else 0),
                      # Phase H: no prompt's tokens are known before it is sent; the log's count, when it got that far
                      **({"log_n_tokens": n_log} if PROMPT_SET_NAME == "h100" else {}),
                      "t_request_s": (t_crash - t_req0) if t_req0 is not None else None,

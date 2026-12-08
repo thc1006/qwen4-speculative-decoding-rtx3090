@@ -4574,6 +4574,29 @@ MUTATIONS += [
      _HT + 'TheReportReadsTheBuildSuffix.test_d_report_leaves_h1_to_its_own_report'),
 ]
 
+# the runner under h100: what it cannot know is recorded as None
+MUTATIONS += [
+    ("H2-S an h100 sent crash records 0 prompt tokens",
+     'bench/retest_runner.py',
+     '"prompt_tokens_sent": ((None if PROMPT_SET_NAME == "h100"\n',
+     '"prompt_tokens_sent": ((0 if PROMPT_SET_NAME == "h100"\n',
+     _HT + 'TheRunnerRecordsNoTokenChecksForH100.test_the_fields_are_none_under_h100_and_phase_gs_otherwise'),
+    ("H2-S an h100 row records prompt_n_ok against no manifest",
+     'bench/retest_runner.py',
+     '"prompt_n_ok": None if PROMPT_SET_NAME == "h100" else pn == n and up == n,',
+     '"prompt_n_ok": pn == n and up == n,',
+     _HT + 'TheRunnerRecordsNoTokenChecksForH100.test_the_fields_are_none_under_h100_and_phase_gs_otherwise'),
+    ("H2-S an h100 row records batch_starts_ok against no manifest",
+     'bench/retest_runner.py',
+     '"batch_starts_ok": None if PROMPT_SET_NAME == "h100" else starts is not None and starts == exp,',
+     '"batch_starts_ok": starts is not None and starts == exp,',
+     _HT + 'TheRunnerRecordsNoTokenChecksForH100.test_the_fields_are_none_under_h100_and_phase_gs_otherwise'),
+    ("H2-S Phase G's sent crash records no prompt tokens",
+     'bench/retest_runner.py',
+     '                                                           else meta.get("expected_tokens", 0)) if sent else 0),',
+     '                                                           else None) if sent else 0),',
+     _HT + 'TheRunnerRecordsNoTokenChecksForH100.test_the_fields_are_none_under_h100_and_phase_gs_otherwise'),
+]
 
 def tracked() -> list[str]:
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
