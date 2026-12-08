@@ -3401,10 +3401,11 @@ The context and the sha256 of its manifest, the line `bench/run_d.sh` and
 `-c 122880` `1c1f322d7b2fcd2f77399e2d270e6ec396bbf45889cddcb3f05d32eacf14d04d`
 
 The code that adds the length to `bench/g_prompts.py` (its levels for each
-`-c`, `FALLBACK_TOPS` beside `LENGTHS`) and lets
+`-c`, from `FALLBACK_TOPS` beside `LENGTHS`; `LENGTHS` itself keeps the four
+registered levels, so the registered manifest is unchanged) and lets
 `analysis/g_predictions.py` take the top level from the manifest (`--ctx`),
-together with the runner, the driver's prompt check, `bench/g_control.py`
-and the reports, is commit c57e387418acfb158b96f1fcc79cbcc537e7ce93, which
-also adds the manifest. The planning figures at this top level, from
+together with the runner, the driver's prompt check, `bench/g_control.py` and
+the reports, is commit c57e387418acfb158b96f1fcc79cbcc537e7ce93, which also
+adds the manifest. The planning figures at this top level, from
 `analysis/g_predictions.py --ctx 122880`, are in
 `analysis/g_predictions_output_122880.md`.
