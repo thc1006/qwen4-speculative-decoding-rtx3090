@@ -131,3 +131,12 @@ What follows: the owner decided on 2026-12-08 that Phase G and later phases
 run with both offsets at 0 for the whole run, restored afterwards, and at the
 default `-ub`, which drops the `-ub 128` plan. Phase G's registration is
 revised before it runs.
+
+Phase G then ran at stock clocks on 2026-12-08. Its three load pilots that
+reached the card (63 requests) and its run (576 requests, with MTP and
+without, on prompts of up to 113,659 tokens) had no crash, and their kernel
+logs no Xid line (PREREGISTRATION.md, "Phase G results, 2026-12-08"). That
+does not show that the offsets caused the earlier crashes: no arm of Phase G
+ran with the offsets, and only two of its prompts held a partial piece of 150
+to 340 tokens, b4 at 113,664 in the run (18 requests, 248 tokens) and b1 at
+121,856 in the load pilot at `-c 122880` (3 requests, 290 tokens).

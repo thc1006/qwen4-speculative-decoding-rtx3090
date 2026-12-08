@@ -38,7 +38,7 @@ n_batch 2048; a batch ends at the user message's start, every 2048 tokens, and 5
 - book-way-we-live-now at 121,856 (121,662 tokens): 240 pieces, 237 of 512; batch starts 0, 24, 2,072 to 120,856 every 2048, 121,146, 121,658
 - full pieces of 512 per prompt, mean by level: 1,024: 1.0, 16,384: 31.0, 65,536: 127.0, 121,856: 237.0
 
-The longest prompt in this repository's server logs (`results/**/server_logs/*.log`, `task.n_tokens`) has 448 tokens: no logged prompt is long enough to show the split at n - 516 (it needs more than 540) or a 2048-token batch. These batches are read from the source, and the load pilot checks them.
+The longest prompt in this repository's server logs (`results/**/server_logs/*.log`, `task.n_tokens`) has 130044 tokens, long enough to show the split at n - 516 (it needs more than 540) and a 2048-token batch (more than 2588). In the request records these results track (`batch_starts_ok` in `results/**/*__rep*.json`), 639 of 639 requests logged the batch starts read from the source, 486 of the 486 with more than 2588 tokens among them.
 
 ## Order of the 32 requests in every arm-run
 

@@ -2220,6 +2220,41 @@ class TheDriverRunsG1(unittest.TestCase):
         finally:
             shutil.rmtree(t, ignore_errors=True)
 
+    def test_g_predictions_says_what_the_logged_batches_show_once_a_prompt_is_long_enough(self):
+        # the sentence follows the longest logged prompt, not a fixed count
+        gp = _load(ROOT / "analysis" / "g_predictions.py", "g_predictions_batches_t")
+        t = scratch()
+        short, long_ = t / "short.log", t / "long.log"
+        short.write_text("task.n_tokens = 448\n")
+        long_.write_text("task.n_tokens = 448\ntask.n_tokens = 113659\n")
+        rec = t / "baseline__rep0.json"
+        rec.write_text(json.dumps({"rows": [
+            {"batch_starts": [0, 24], "batch_starts_ok": True, "expected_tokens": 1000},
+            {"batch_starts": [0, 24, 2072], "batch_starts_ok": True, "expected_tokens": 16000},
+            {"batch_starts": [0, 24, 2072], "batch_starts_ok": False, "expected_tokens": 65000},
+            {"batch_starts": None, "batch_starts_ok": False, "expected_tokens": 65000}]}))
+        old = t / "a__rep0.json"
+        old.write_text(json.dumps({"rows": [{"tokens": 512}]}))
+        # the known negative: a 448-token prompt shows neither split, and the records are not read
+        s = gp.logged_batches([short], [rec, old])
+        self.assertIn("has 448 tokens: no logged prompt is long enough to show the split at n - 516", s)
+        self.assertNotIn("of 3 requests", s)
+        # the known positive: a long prompt shows both, and the records are counted, the
+        # row without logged starts left out
+        s = gp.logged_batches([short, long_], [rec, old])
+        self.assertIn("has 113659 tokens, long enough to show the split at n - 516 (it needs more than 540) "
+                      "and a 2048-token batch (more than 2588)", s)
+        self.assertIn("2 of 3 requests logged the batch starts read from the source, 1 of the 2 with more than "
+                      "2588 tokens among them", s)
+        self.assertNotIn("no logged prompt", s)
+        # between the two thresholds: the split only; no record, no count
+        mid = t / "mid.log"
+        mid.write_text("task.n_tokens = 1000\n")
+        s = gp.logged_batches([mid], [old])
+        self.assertIn("has 1000 tokens, long enough to show the split at n - 516 (it needs more than 540) "
+                      "but not a 2048-token batch", s)
+        self.assertIn("No tracked request record compares", s)
+
     def test_g_predictions_refuses_a_manifest_whose_top_level_is_not_the_contexts(self):
         gp = _load(ROOT / "analysis" / "g_predictions.py", "g_predictions_top_t")
         for ctx, other in (("122880", "bench/g_prompts_manifest.json"),

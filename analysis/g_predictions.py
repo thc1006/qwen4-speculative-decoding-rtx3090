@@ -387,6 +387,41 @@ def manifest_for(ctx: int) -> str:
     return MANIFEST if ctx == 131072 else MANIFEST.replace(".json", f"_{ctx}.json")
 
 
+def logged_batches(logs: list[Path], records: list[Path]) -> str:
+    """What the tracked server logs show of the batches: the longest logged prompt
+    (`task.n_tokens`) and, once one is long enough to show the split at n - CKPT[0],
+    how many tracked request records that carry `batch_starts_ok` (Phase G's)
+    logged the batch starts computed from the source."""
+    longest = max((int(x) for p in logs
+                   for x in re.findall(r"task\.n_tokens = (\d+)", p.read_text(encoding="utf-8", errors="replace"))),
+                  default=0)
+    split, bulk = CKPT[0] + 24, CKPT[0] + 24 + N_BATCH
+    head = (f"The longest prompt in this repository's server logs (`results/**/server_logs/*.log`, "
+            f"`task.n_tokens`) has {longest} tokens")
+    if longest <= split:
+        return (f"{head}: no logged prompt is long enough to show the split at n - {CKPT[0]} (it needs more than "
+                f"{split}) or a {N_BATCH}-token batch. These batches are read from the source, and the load pilot "
+                "checks them.")
+    shows = (f"long enough to show the split at n - {CKPT[0]} (it needs more than {split}) "
+             + (f"and a {N_BATCH}-token batch (more than {bulk})" if longest > bulk
+                else f"but not a {N_BATCH}-token batch (it needs more than {bulk})"))
+    rows = []
+    for p in records:
+        text = p.read_text(encoding="utf-8", errors="replace")
+        if '"batch_starts_ok"' not in text:
+            continue
+        rows += [r for r in json.loads(text).get("rows", [])
+                 if "batch_starts_ok" in r and r.get("batch_starts") is not None]
+    if not rows:
+        return f"{head}, {shows}. No tracked request record compares its logged batch starts with the computed ones."
+    ok = sum(1 for r in rows if r["batch_starts_ok"] is True)
+    big = [r for r in rows if (r.get("expected_tokens") or 0) > bulk]
+    ok_big = sum(1 for r in big if r["batch_starts_ok"] is True)
+    return (f"{head}, {shows}. In the request records these results track (`batch_starts_ok` in "
+            f"`results/**/*__rep*.json`), {ok} of {len(rows)} requests logged the batch starts read from the "
+            f"source, {ok_big} of the {len(big)} with more than {bulk} tokens among them.")
+
+
 # ---------------------------------------------------------------- main ----
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
@@ -483,14 +518,8 @@ def main(argv=None) -> int:
     full = {L: sum(sum(1 for x in ubatches(n_on[(d, L)], u_on[(d, L)]) if x == UB) for d in docs) / len(docs)
             for L in levels}
     print(f"- full pieces of {UB} per prompt, mean by level: " + ", ".join(f"{L:,}: {full[L]:,.1f}" for L in levels))
-    logs = [Path(p) for p in tracked("results/*server_logs/*.log")]
-    longest = max((int(x) for p in logs
-                   for x in re.findall(r"task\.n_tokens = (\d+)", p.read_text(encoding="utf-8", errors="replace"))),
-                  default=0)
-    print(f"\nThe longest prompt in this repository's server logs (`results/**/server_logs/*.log`, "
-          f"`task.n_tokens`) has {longest} tokens: no logged prompt is long enough to show the split at n - "
-          f"{CKPT[0]} (it needs more than {CKPT[0] + 24}) or a {N_BATCH}-token batch. These batches are read "
-          "from the source, and the load pilot checks them.")
+    print("\n" + logged_batches([Path(p) for p in tracked("results/*server_logs/*.log")],
+                                [Path(p) for p in tracked("results/*__rep*.json")]))
 
     # ------------------------------------------------------ order ----
     print("\n## Order of the 32 requests in every arm-run\n")
