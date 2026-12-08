@@ -56,9 +56,8 @@ and G have run. Phase G, MTP at long context, ran at stock clocks.
   1,024, 1.32 and 1.41. Depth 1 stays for requests of 65,536 tokens or more.
   Counting prompt processing, which MTP made 1.09 to 1.10 times as long, a
   request of 65,536 or 113,664 tokens with a response of at most 512 tokens
-  took longer per generated token with MTP than without. Measured at stock
-  clocks.
-  [G](#g-mtp-at-long-context)
+  took longer per generated token with MTP than without, on average. Measured
+  at stock clocks. [G](#g-mtp-at-long-context)
 - **At long context, an f16 K/V cache decoded faster than q8_0 in this
   build.** With 131,072 tokens in the cache, decoding kept 0.80 of its
   empty-cache rate with f16 and 0.48 with q8_0. At that length f16 peaked at
@@ -430,9 +429,9 @@ together span 0.9273 to 1.0434, contained 1. A reading of llama.cpp's source
 had predicted that the gain would shrink and that an MTP step would cost more,
 in plain-token times, at long context. The step's cost was not shown to rise
 either. Without speculation, decoding at 113,664 tokens kept 0.8446 of its
-rate at 1,024; Phase B, on random tokens, with the offsets and against an
-empty cache, gave 0.8735 at 65,536 and 0.8032 at 131,072, or 0.822
-interpolated to this length.
+rate at 1,024; Phase B, on random tokens and with the offsets, kept 0.8735 of
+its empty-cache rate at 65,536 and 0.8032 at 131,072, or 0.822 interpolated to
+this length.
 
 Depth 2's estimate was above depth 1's at every length, 1.0650 times at 1,024
 and 1.0408 at 113,664. The rule fixed before the run keeps depth 1 for
@@ -448,8 +447,8 @@ token was longer with MTP at 65,536 and 113,664 tokens. The book responses
 stopped at 45 to 385 tokens, so the code responses, all 512 tokens long, show
 it most plainly: at 113,664, 76.31 ms at depth 1 and 75.89 at depth 2, against
 72.39 without speculation. Averaged over all requests the figures were 110.45,
-113.06 and 105.87 ms; there the short book responses weigh most, so that
-average does not order the two depths.
+113.06 and 105.87 ms; there the book responses, short and of different lengths
+in each arm, weigh most, so that average does not order the two depths.
 
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and
@@ -497,12 +496,12 @@ memory). With the offsets, 44 of 821 prompt requests crashed; at 0, none of
 9,147, although the card then ran hotter: its median busy temperatures, 79 and
 80 °C, were above 66 °C, the highest it reached with the offsets. Which of the
 two offsets matters is not known. Phases A to F ran with the offsets and at
-the default `-ub`. Phase G ran at stock clocks and the default
-`-ub`, and none of its 576 requests crashed, with prompts of up to 113,659
-tokens. It ran no arm with the offsets, and only one of its prompts, b4 at
-113,664 (18 requests), held a piece of 150 to 340 tokens, the sizes of the
-replayed crashes; its lack of crashes does not show that the offsets caused
-them ([findings](docs/xid_findings.md#the-clock-offsets-2026-12-08)).
+the default `-ub`. Phase G ran at stock clocks and the default `-ub`, and none
+of its 576 requests crashed, with prompts of up to 113,659 tokens. It ran no
+arm with the offsets, and only one prompt, b4 at 113,664 (18 requests), was
+processed in part as 150 to 340 tokens at once, the range in which the
+replayed crashes came; its lack of crashes does not show that the offsets
+caused them ([findings](docs/xid_findings.md#the-clock-offsets-2026-12-08)).
 
 ## What these results do not cover
 
