@@ -3274,7 +3274,7 @@ class TheMutationRunner(unittest.TestCase):
                     os.kill(child, sg.SIGKILL)
         self.assertFalse(alive, "the hung test's child outlived it")
         (d / "x.txt").write_text("good\n")
-        with mock.patch.object(m, "run", lambda test, cwd: "timeout"):
+        with mock.patch.object(m, "run", lambda test, cwd, killed=None: "timeout"):
             line, k = m.one(("x", "x.txt", "good", "bad", "t"), d)
         self.assertEqual((d / "x.txt").read_text(), "good\n")
         self.assertEqual((line, k), ("ERRORED  x: the test did not finish within 10 s", 1))
@@ -3294,6 +3294,55 @@ class TheMutationRunner(unittest.TestCase):
         self.assertEqual(gettemp, tmpdir)
         self.assertFalse(Path(tmpdir).exists(), "the run's TMPDIR was left behind")
         self.assertEqual(stdin, "''")
+
+    def test_a_process_left_in_the_mirror_is_killed_by_its_working_directory(self):
+        import signal as sg
+        import time
+        m = self.mutate()
+        d = Path(scratch())
+        # a sibling of the mirror: what runs there is not the run's, whatever its name
+        outside = Path(scratch())
+        loop = "while :; do sleep 1; done"
+        (d / "t_leak.py").write_text(
+            "import os, subprocess, unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test(self):\n"
+            "        def loop(cwd):\n"
+            f"            return subprocess.Popen(['bash', '-c', {loop!r}], cwd=cwd, start_new_session=True,\n"
+            "                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,\n"
+            "                                    stderr=subprocess.DEVNULL).pid\n"
+            f"        pids = [loop('.'), loop(os.environ['TMPDIR']), loop({str(outside)!r})]\n"
+            "        open('pids', 'w').write(' '.join(map(str, pids)))\n")
+
+        def running(pid: int) -> bool:
+            try:
+                return "Z" not in Path(f"/proc/{pid}/stat").read_text().split()[2]
+            except OSError:
+                return False
+        killed: list[int] = []
+        pids: list[int] = []
+        try:
+            got = m.run("t_leak", d, killed)
+            pids = [int(x) for x in (d / "pids").read_text().split()]
+            t0 = time.monotonic()
+            while (running(pids[0]) or running(pids[1])) and time.monotonic() - t0 < 10:
+                time.sleep(0.05)
+            alive = [running(x) for x in pids]
+        finally:
+            for pid in pids:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(pid, sg.SIGKILL)
+        self.assertEqual(got, "ok")
+        # in the mirror and in the run's TMPDIR: killed; beside them, with the same command: left alone
+        self.assertEqual(alive, [False, False, True])
+        self.assertIn(pids[0], killed)
+        self.assertIn(pids[1], killed)
+        self.assertNotIn(pids[2], killed)
+        # a mutation's line says what was killed after its run
+        (d / "x.txt").write_text("good\n")
+        with mock.patch.object(m, "run", lambda test, cwd, k=None: (k.extend([1, 2]), "failed")[1]):
+            line, n = m.one(("x", "x.txt", "good", "bad", "t"), d)
+        self.assertEqual((line, n), ("caught   x (killed 2 processes left in its mirror)", 0))
 
     def test_a_grandchild_holding_the_pipes_does_not_stall_a_timeout(self):
         import signal as sg
