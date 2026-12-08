@@ -3970,3 +3970,13 @@ load pilots (63 requests) and its run (576) had none either. 17 of these 100
 prompts are processed in a piece of 150 to 340 tokens, the sizes at which the
 replay's prefills hung with the offsets (`analysis/h_prompts_pieces.md`, from
 `python3 bench/h_prompts.py pieces`).
+
+### Revision, 2026-12-09
+
+Made before any Phase H data: no Phase H run, smoke test or pilot had taken
+place, and no Phase H prompt had been sent to a server. The decision's first
+case, when the choice shows depth 1 more than 2 % slower than depth 2, read
+"depth 2 if it is eligible, otherwise no speculation". It now falls back to
+depth 1 when depth 2 is not eligible and depth 1 is, so that a depth shown
+faster than no speculation is not set aside because the other one is not.
+The change is commit cdd844b.
