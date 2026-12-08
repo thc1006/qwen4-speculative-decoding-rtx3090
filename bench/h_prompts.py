@@ -8,6 +8,12 @@ pinned sources and committed as bench/prompts/h_prompts.jsonl.
     python3 bench/h_prompts.py check [--offline]  choose them again from the sources and compare
                                                   with the committed file byte for byte; exit 1
                                                   on a difference
+    python3 bench/h_prompts.py pieces             count each committed prompt's tokens
+                                                  with bench/g_prompts.py's tokenizer (the
+                                                  GGUF's vocabulary only, no weights, no GPU)
+                                                  and print the pieces the server processes
+                                                  it in at the default -ub; its output is
+                                                  analysis/h_prompts_pieces.md
     --cache DIR                                   the sources' directory (default
                                                   bench/h_build/sources/, gitignored)
 
@@ -187,12 +193,47 @@ def source_bytes(name: str, cache: Path, offline: bool) -> bytes:
     return raw
 
 
+# the main pieces of the prefills that hung in the Xid 109 replay, with the clock
+# offsets, at the default -ub (docs/xid_findings.md)
+HANG_PIECES = (150, 340)
+
+
+def pieces() -> int:
+    """Each committed prompt's tokens with thinking on, and how many prompts the
+    server processes in a piece of HANG_PIECES' sizes."""
+    sys.path.insert(0, str(ROOT / "bench"))
+    import g_prompts as G
+    tok = G.Tokenizer.from_gguf(G.default_gguf())
+    G.template_matches(tok)
+    rows = [json.loads(x) for x in OUT.read_bytes().decode("utf-8").split("\n") if x]
+    print("# Phase H's prompts: tokens and prefill pieces\n")
+    print(f"Written by `python3 bench/h_prompts.py pieces` from `{OUT.relative_to(ROOT)}`, with "
+          "`bench/g_prompts.py`'s tokenizer (the GGUF's vocabulary; no weights), thinking on, the default "
+          f"-ub ({G.N_UBATCH}).\n")
+    print("| tag | tokens | pieces other than 512 |")
+    print("|---|---|---|")
+    ns, hit = [], 0
+    for r in rows:
+        n = tok.count(G.render_chat(r["system"], r["user"], "on"))
+        u = G.user_start(tok, "on")
+        part = G.partial_ubatches(n, u)
+        ns.append(n)
+        hit += any(HANG_PIECES[0] <= k <= HANG_PIECES[1] for k in part)
+        print(f"| {r['tag']} | {n} | {', '.join(str(k) for k in part)} |")
+    print(f"\n{len(rows)} prompts of {min(ns)} to {max(ns)} tokens; {hit} are processed in a piece of "
+          f"{HANG_PIECES[0]} to {HANG_PIECES[1]} tokens, the sizes at which the replay's prefills hung "
+          "with the clock offsets.")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=("fetch", "build", "check"))
+    ap.add_argument("cmd", choices=("fetch", "build", "check", "pieces"))
     ap.add_argument("--offline", action="store_true")
     ap.add_argument("--cache", type=Path, default=CACHE)
     a = ap.parse_args(argv)
+    if a.cmd == "pieces":
+        return pieces()
     raws = {n: source_bytes(n, a.cache, a.offline) for n in SOURCES}
     if a.cmd == "fetch":
         for n in SOURCES:
