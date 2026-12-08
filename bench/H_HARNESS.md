@@ -127,7 +127,11 @@ suite kills.
     `python3 -m unittest discover -s tests -t .`, not a list of modules, so
     that a test file added later is not left out (`tests.test_h_prompts`,
     `tests.test_h_predictions` and `tests.test_prefill_replay` are outside
-    today's list);
+    today's list). `tests/` needs an empty `__init__.py` for it: Python
+    3.13's discover refuses a start directory that is not a package
+    ("Start directory is not importable"). Three tests pin today's list and
+    change with it (`tests/test_phase_e.py`, `test_phase_f.py` and
+    `test_phase_g.py` read the line's module names);
     and run `python3 bench/h_prompts.py check --offline` before the run's
     directory is made, refusing if it fails; `bench/h_build/` is gitignored,
     so the operator places the three source files in `bench/h_build/sources/`
