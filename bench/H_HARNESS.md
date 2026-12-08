@@ -238,15 +238,26 @@ suite kills.
 
 The pilot's addendum to Phase H's section is read by `bench/run_d.sh` before
 h1 runs. A request limit there must be a backticked
-`` `BENCH_REQUEST_LIMITS=all:S` `` line, the one form the driver reads. When
-the section holds no such line, the driver joins the addenda's lines,
-headings included, and refuses them (its `HADD` check) when a number of
-seconds ("N s") and the word "limit" stand anywhere between two full stops,
-either way round and in any case, or when they say "a hang: N" or
-"unanswered within N". A heading has no full stop, so "limit" in a heading
-reaches into the sentence after it, and a question mark does not end the
-stretch either. Write such times without the word "limit" anywhere in the
-addendum. Phase G's addenda are checked the same way, without the
-"unanswered within N" form. The name `BENCH_REQUEST_LIMITS` anywhere in the
-section, other than in a backticked `` `BENCH_REQUEST_LIMITS=all:S` `` line,
-is refused too.
+`` `BENCH_REQUEST_LIMITS=all:S` `` line, the one form the driver reads; when
+the section holds more than one, the last is read, wherever it stands. The
+name `BENCH_REQUEST_LIMITS` anywhere in the section in another form is
+refused.
+
+When the section holds no such line, the driver joins the addenda's lines,
+headings included, and refuses them (its `HADD` check) when "limit" and a
+number of seconds written "N s" stand between the same two dots, either way
+round and in any case, or when they say "a hang: N" or "unanswered within
+N". The check is narrow, and it is not a guard against stating a limit in
+prose:
+
+- any dot ends the stretch, a file name's or a decimal's included, so "The
+  limit in `bench/run_d.sh` becomes 150 s." passes it, and the run keeps the
+  registered limit;
+- a heading has no dot, and a question mark does not end the stretch, so
+  "limit" in a heading or a question reaches the sentence after it;
+- "limit" is matched inside a word ("limits", "unlimited"), and "150s" or
+  "150 seconds" is not a number of seconds to it.
+
+So an addendum gives a limit as the backticked line or not at all, and keeps
+the word "limit" out of its prose. Phase G's addenda are checked the same
+way, without the "unanswered within N" form.
