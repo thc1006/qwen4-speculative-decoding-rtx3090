@@ -1909,6 +1909,18 @@ class TheScoring(unittest.TestCase):
 
     def test_the_ranges_are_the_registrations(self):
         r = HR.registered_ranges()
+        # printed with the registration's two decimals
+        comps, kn = comps_with({})
+        names = [n for n, _ in HR.predictions(comps, set(), False, kn, [])]
+        self.assertIn(f"{N1} {r[3][N1][0]:.2f} to {r[3][N1][1]:.2f}", names[2])
+        self.assertTrue(re.search(r" 1\.40[ ,]|1\.40$", names[2]) or "1.40" not in HR.section(), names[2])
+        self.assertNotRegex(names[2], r"\b\d\.\d(?!\d)")
+        self.assertNotRegex(names[3] + names[4], r"\b\d\.\d(?!\d)")
+        # a range whose decimals end in 0 keeps them
+        with mock.patch.object(HR, "registered_ranges", lambda: {**r, 4: (1.0, 1.1), 5: (0.9, 1.0)}):
+            names = [n for n, _ in HR.predictions(comps, set(), False, kn, [])]
+        self.assertIn("round to 1.00 to 1.10", names[3])
+        self.assertIn("round to 0.90 to 1.00", names[4])
         reg = HR.section()
         self.assertIn(f"`spec-mtpe-n1` and `spec-mtpe-n1-pr33778` {r[3][N1][0]:.2f} to {r[3][N1][1]:.2f}", reg)
         self.assertIn(f"`spec-mtpe-n2-pr33778` {r[3][N2P][0]:.2f} to {r[3][N2P][1]:.2f}", reg)

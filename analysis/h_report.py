@@ -50,7 +50,7 @@ counts, in this order: the usage.prompt_tokens of an answered request of the sam
 prompt and arm; the count its server's log gave for the request (`log_n_tokens`,
 the `new prompt` line's n_tokens), when the log reached it; else its count is
 unknown, and it counts the prompt's tokens as answered requests of other arms
-give them (the same text under the same template, read by one tokenizer in both
+give them (the same text under the same template, read by one tokeniser in both
 builds), or nothing when no arm answered the prompt; the report notes each
 unknown one and how it was counted. An attempt never sent counts nothing, as in
 Phase G. A crash whose kernel log could not be read is O in an MTP arm and left
@@ -797,7 +797,7 @@ def predictions(comps: list[dict], failing: set, gated: bool, kn: str, material:
         out.append(("3. ratios to their own build's baseline", "not scored: the registration's ranges not read"))
     else:
         name, res = scored("3. ratios to their own build's baseline, rounded to two decimals, in "
-                           + ", ".join(f"{c['arm']} {r3[c['arm']][0]} to {r3[c['arm']][1]}" for c in pos),
+                           + ", ".join(f"{c['arm']} {r3[c['arm']][0]:.2f} to {r3[c['arm']][1]:.2f}" for c in pos),
                            pos, lambda c: D.rounds_within(math.exp(c["est"]["m"]), r3[c["arm"]]))
         if res in ("hit", "miss"):
             res += " (" + ", ".join(f"{c['arm']} {D.round2(math.exp(c['est']['m']))}" for c in pos) + ")"
@@ -808,7 +808,7 @@ def predictions(comps: list[dict], failing: set, gated: bool, kn: str, material:
         if r is None:
             out.append((f"{k}. #33778 at depth {n}", "not scored: the registration's range not read"))
             continue
-        name, res = scored(f"{k}. #33778 at depth {n}: tokens a step and the #33778 effect round to {r[0]} to {r[1]}",
+        name, res = scored(f"{k}. #33778 at depth {n}: tokens a step and the #33778 effect round to {r[0]:.2f} to {r[1]:.2f}",
                            cs, lambda c: D.rounds_within(math.exp(c["est"]["m"]), r))
         if res in ("hit", "miss"):
             res += f" ({D.round2(math.exp(cs[0]['est']['m']))}, {D.round2(math.exp(cs[1]['est']['m']))})"

@@ -4619,6 +4619,16 @@ MUTATIONS += [
      '                 if isinstance(r.get("batch_starts_ok"), bool) and r.get("batch_starts") is not None]',
      '                 if "batch_starts_ok" in r and r.get("batch_starts") is not None]',
      _HT + 'PhaseGsPredictionsIgnoreH100Records.test_the_three_outputs_stay_byte_identical_with_h100_records_present'),
+    ("H2-R the predictions' ranges print as floats",
+     _HR,
+     "{r3[c['arm']][0]:.2f} to {r3[c['arm']][1]:.2f}",
+     "{r3[c['arm']][0]} to {r3[c['arm']][1]}",
+     _HT + 'TheScoring.test_the_ranges_are_the_registrations'),
+    ("H2-R the effect's range prints as floats",
+     _HR,
+     'round to {r[0]:.2f} to {r[1]:.2f}',
+     'round to {r[0]} to {r[1]}',
+     _HT + 'TheScoring.test_the_ranges_are_the_registrations'),
 ]
 
 def tracked() -> list[str]:
