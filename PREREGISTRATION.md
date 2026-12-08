@@ -3940,8 +3940,9 @@ smaller than planned, a negative one larger.
 
 **Load pilot.** Before the run, `D_PILOT=load-h1`, with the offsets at 0,
 starts each of the six arms once with the run's argv, warms it up and sends
-the first two prompts, keeping what Phase D's load pilot keeps and nothing
-from which a decode rate could be derived. `bench/h_control.py` then checks
+the first two prompts, keeping what Phase G's load pilot keeps (its prompt
+times among them, which are prefill alone) and nothing from which a decode
+rate could be derived. `bench/h_control.py` then checks
 that each server's log names its build's commit, that each build's libraries
 have the sha256 of its record, that each MTP arm logs the registered `n_max`,
 `n_min`, `p_min` and `backend_sampling` and each baseline drafts nothing, that
