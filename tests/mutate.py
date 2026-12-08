@@ -4599,6 +4599,11 @@ MUTATIONS += [
 ]
 # the end-to-end review of PR #37
 MUTATIONS += [
+    ("H2-C a request answered by a server the record does not list passes the pilot",
+     _HC,
+     '        if lost:\n            why.append(f"{arm}: requests answered by server instance',
+     '        if False:\n            why.append(f"{arm}: requests answered by server instance',
+     _HT + 'ThePilotControl.test_a_request_answered_by_a_server_the_record_does_not_list_fails'),
     ("H2-C an arm that answered no request passes the pilot",
      _HC,
      '        if not rows:\n            why.append(f"{arm}: answered no request',

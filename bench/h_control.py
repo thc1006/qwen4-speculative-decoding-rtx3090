@@ -173,6 +173,10 @@ def control(pilot: Path) -> dict:
         # as Phase G's pilot: an arm that answered nothing has shown none of the checks
         if not rows:
             why.append(f"{arm}: answered no request, so its server's checks were never made")
+        # a request answered by a server the record does not list was answered by a server never checked
+        lost = sorted({str(x.get("server_instance")) for x in rows if x.get("server_instance") not in servers})
+        if lost:
+            why.append(f"{arm}: requests answered by server instance {', '.join(lost)}, which the record does not list")
         for k, s in servers.items():
             got = (s.get("server_identity") or {}).get("commit") or ""
             if any(x.get("server_instance") == k for x in rows):

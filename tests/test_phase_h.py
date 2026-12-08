@@ -61,6 +61,15 @@ def phase_h_section(text: str | None = None) -> str:
     return m.group(0)
 
 
+def add_to_phase_h_text(reg: str, text: str) -> str:
+    """The registration with `text` in Phase H's text proper, before its first `### ` addendum."""
+    m = re.search(r"^## Phase H:.*?(?=^## |\Z)", reg, re.M | re.S)
+    assert m
+    a = re.search(r"^### ", reg[m.start():m.end()], re.M)
+    at = m.start() + a.start() if a else m.end()
+    return reg[:at].rstrip("\n") + "\n" + text + "\n" + reg[at:]
+
+
 def add_to_phase_h(reg: str, text: str) -> str:
     """The registration with `text` at the end of Phase H's section."""
     m = re.search(r"^## Phase H:.*?(?=^## |\Z)", reg, re.M | re.S)
@@ -1046,9 +1055,9 @@ class TheDriverRunsH1(unittest.TestCase):
             k.edit_reg(lambda r: add_to_phase_h(r, f"\n### Addendum to Phase H\n\n{text}\n"))
             p, out = self.drive(k)
             self.refused(k, p, out, why)
-        # the sentence given twice is refused
+        # the sentence given twice in the section's text proper (an addendum's is refused above) is refused
         k = HDKit()
-        k.edit_reg(lambda r: add_to_phase_h(r, "\nA request unanswered within 60 s while its server lives is a hang.\n"))
+        k.edit_reg(lambda r: add_to_phase_h_text(r, "\nA request unanswered within 60 s while its server lives is a hang.\n"))
         p, out = self.drive(k)
         self.refused(k, p, out, "gives the hang's sentence 2 times, not once")
 
@@ -2400,6 +2409,14 @@ class ThePilotControl(unittest.TestCase):
         d = self.kit.copy()
         extra(N1P)(d)
         self.assertEqual(self.kit.control(d)["verdict"], "pass", self.kit.control(d)["reasons"])
+
+    def test_a_request_answered_by_a_server_the_record_does_not_list_fails(self):
+        def ed(d):
+            def lose(r):
+                for x in r["rows"]:
+                    x["server_instance"] = 99
+            self.kit.edit(d, N1P, lose)
+        self.fails(ed, f"{N1P}: requests answered by server instance 99, which the record does not list")
 
     def test_each_baseline_drafted_nothing(self):
         def ed(d):
