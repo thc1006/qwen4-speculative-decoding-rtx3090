@@ -1168,7 +1168,9 @@ class TheDriverRunsE1(unittest.TestCase):
         src = (ROOT / "bench" / "run_d.sh").read_text()
         self.assertIn("LOAD_E1=" + ",".join(MTP) + "\n", src)
         self.assertIn("  e1) SEED=20261213\n      ARMS=" + ",".join(E_ARMS) + "\n      REPEATS=10 ;;", src)
-        self.assertIn("tests.test_phase_d tests.test_phase_e", src)
+        # the preflight runs the whole suite, Phase E's tests among it (bench/H_HARNESS.md, item 11)
+        self.assertIn('\npython3 -m unittest discover -q -s tests -t . > "$PRE/preflight_tests.txt" 2>&1 \\\n', src)
+        self.assertTrue((ROOT / "tests" / "__init__.py").is_file())
 
 
 

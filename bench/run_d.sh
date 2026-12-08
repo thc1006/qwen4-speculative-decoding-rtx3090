@@ -27,7 +27,15 @@
 #        or of an ancestor whose tree differs from this one's in PREREGISTRATION.md alone
 #        (the newest results/pilot/gload_*, or the one G_PILOT names). G_CTX (default
 #        131072) may be 122880 or 114688 once the fallback's addendum is registered.
-#   For g1 and load-g1 the driver sets both clock offsets to 0 once every check has
+#   D_PILOT=load-h1 bash bench/run_d.sh     -> results/pilot/hload_<stamp>/h1: Phase H's load
+#        pilot, its six arms on the two builds sent the first two of bench/prompts/h_prompts.jsonl
+#        with both clock offsets at 0; then python3 bench/h_control.py on it, the positive control
+#   D_RUN=h1 bash bench/run_d.sh            -> results/h1_<stamp>/...: six arms on two builds, six
+#        blocks, two retry rounds by request, with both clock offsets at 0 for the whole
+#        invocation; it refuses to start without a passing control from a load pilot of this
+#        commit, or of an ancestor whose tree differs from this one's in PREREGISTRATION.md alone
+#        (the newest results/pilot/hload_*, or the one H_PILOT names)
+#   For g1, load-g1, h1 and load-h1 the driver sets both clock offsets to 0 once every check has
 #   passed and puts them back on every way out but SIGKILL (bench/run_replay.sh's
 #   --zero-offsets procedure, copied below); every other run never assigns them.
 # Stop it with TERM; the cleanup stops the runner, its server and the samplers.
@@ -55,8 +63,8 @@ DRAFT_BYTES=$(sed -n 's/^SIZE=//p' bench/fetch_drafter.sh)
 STAMP=$(date +%Y%m%d_%H%M%S)
 PILOT=${D_PILOT:-0}
 RUN=${D_RUN:-}
-case $PILOT in 0|load|load-e1|load-f1) ;; load-g1) ;;
-  *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1, nor load-g1" >&2; exit 2 ;; esac
+case $PILOT in 0|load|load-e1|load-f1) ;; load-g1|load-h1) ;;
+  *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1, nor load-g1 or load-h1" >&2; exit 2 ;; esac
 # The registered runs: arms, seed, blocks, and what the whole invocation sets.
 RUN_ENV=()
 REPEATS=8
@@ -78,11 +86,16 @@ case $RUN in
   g1) SEED=20261215
       ARMS=baseline,spec-mtpe-n1,spec-mtpe-n2
       REPEATS=6 ;;
-  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1, f1 or g1" >&2; exit 2; } ;;
-  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1, nor g1" >&2; exit 2 ;;
+  h1) SEED=20261216
+      ARMS=baseline,spec-mtpe-n1,spec-mtpe-n2,baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778
+      REPEATS=6 ;;
+  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1, f1, g1 or h1" >&2; exit 2; } ;;
+  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1, nor g1 or h1" >&2; exit 2 ;;
 esac
 # Phase G's load pilot: its three arms
 LOAD_G1=baseline,spec-mtpe-n1,spec-mtpe-n2
+# Phase H's load pilot: its six arms, h1's
+LOAD_H1=baseline,spec-mtpe-n1,spec-mtpe-n2,baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778
 # Phase G (g1 and load-g1): the long prompts at G_CTX, f16 K/V, request-level
 # resume and the per-level limits, and both clock offsets at 0 for the whole
 # invocation. The manifest's sha256 and the limits are read from
@@ -138,6 +151,60 @@ if [ "$RUN" = g1 ] || [ "$PILOT" = load-g1 ]; then
   RUN_ENV=(BENCH_PROMPTS=longctx BENCH_CTX="$G_CTX" BENCH_KV=f16 BENCH_RESUME=on
            BENCH_REQUEST_LIMITS="$G_LIMITS" BENCH_PROMPT_MANIFEST_SHA="$GMAN_SHA")
 fi
+# Phase H (h1 and load-h1): Phase A's server and requests on the prompts of
+# bench/prompts/h_prompts.jsonl, the arms on two builds (a name ending with
+# -pr33778 on the #33778 build), request-level resume with one limit for every
+# request, and both clock offsets at 0 for the whole invocation, as Phase G's
+# (bench/H_HARNESS.md, items 7 to 9). Nothing of it is typed here: the limit, the
+# prompt file's sha256 and the builds' record's are read from Phase H's section
+# alone, from its `## Phase H:` heading to the next `## ` heading, its addenda (its
+# `### ` parts) included, as GSEC cuts Phase G's; the #33778 build's binary from
+# that record, by bench/h_builds.py, which refuses a record of another sha256.
+HZ=0
+if [ "$RUN" = h1 ] || [ "$PILOT" = load-h1 ]; then
+  ZERO=1
+  HZ=1
+  HSEC=$(awk '/^## Phase H:/ {on = 1; print; next} on && /^## / {exit} on' PREREGISTRATION.md)
+  [ -n "$HSEC" ] || { echo "REFUSED: PREREGISTRATION.md has no \`## Phase H:\` section" >&2; exit 2; }
+  HREG=$(echo "$HSEC" | tr '\n' ' ' | sed 's/  */ /g')
+  # the hang's limit: the last backticked `BENCH_REQUEST_LIMITS=all:S` line, else the registered
+  # sentence "A request unanswered within S s while its server lives is a hang"; any other
+  # mention of the variable is refused, as for g1
+  h_named=$(echo "$HREG" | grep -oE 'BENCH_REQUEST_LIMITS' | wc -l)
+  h_lines=$(echo "$HREG" | grep -oE '`BENCH_REQUEST_LIMITS=all:[0-9]+`' | wc -l)
+  [ "$h_named" = "$h_lines" ] \
+    || { echo "REFUSED: Phase H's section names BENCH_REQUEST_LIMITS $h_named times, $h_lines of them as a backticked \`BENCH_REQUEST_LIMITS=all:S\`, the one form read" >&2; exit 2; }
+  H_LIMIT=$(echo "$HREG" | grep -oE '`BENCH_REQUEST_LIMITS=all:[0-9]+`' | tail -1 | tr -d '`' | sed 's/^BENCH_REQUEST_LIMITS=all://')
+  if [ -z "$H_LIMIT" ]; then
+    # an addendum that gives a limit in seconds, or restates the hang's sentence, in any other
+    # form would be passed over for the registration's own sentence: refused instead. Only
+    # the addenda: the registered sentence itself reads as a limit in seconds.
+    HADD=$(echo "$HSEC" | awk '/^### / {on = 1} on' | tr '\n' ' ' | sed 's/  */ /g')
+    if grep -qiE 'limit[^.]*[0-9]+ s\b|[0-9]+ s\b[^.]*limit|a hang: [0-9]|unanswered within [0-9]' <<< "$HADD"; then
+      echo "REFUSED: an addendum to Phase H gives a request limit in seconds, but not as a backticked \`BENCH_REQUEST_LIMITS=all:S\` line, the one form bench/run_d.sh reads" >&2
+      exit 2
+    fi
+    h_said=$(echo "$HREG" | grep -oE 'A request unanswered within [0-9]+ s while its server lives is a hang')
+    [ "$(echo "$h_said" | grep -c .)" = 1 ] \
+      || { echo "REFUSED: Phase H's section gives the hang's sentence $(echo "$h_said" | grep -c .) times, not once" >&2; exit 2; }
+    H_LIMIT=$(echo "$h_said" | grep -oE '[0-9]+')
+  fi
+  [[ $H_LIMIT =~ ^[1-9][0-9]*$ ]] \
+    || { echo "REFUSED: the registered request limit '$H_LIMIT' is not a whole number of seconds" >&2; exit 2; }
+  # "`bench/prompts/h_prompts.jsonl`, sha256 `<hex>`" (Phase H, "Prompts"), exactly once
+  HPROMPT_SHA=$(echo "$HREG" | grep -oE '`bench/prompts/h_prompts\.jsonl`, sha256 `[0-9a-f]{64}`' | grep -oE '[0-9a-f]{64}')
+  [ "$(echo "$HPROMPT_SHA" | grep -c .)" = 1 ] \
+    || { echo "REFUSED: Phase H's section gives the prompt file's sha256 $(echo "$HPROMPT_SHA" | grep -c .) times, not once" >&2; exit 2; }
+  # "`docs/builds/a274a3948-pr33778.PROVENANCE.txt` (sha256 <hex>)" (Phase H, "The two builds"), exactly once
+  HREC_SHA=$(echo "$HREG" | grep -oE '`docs/builds/a274a3948-pr33778\.PROVENANCE\.txt` \(sha256 [0-9a-f]{64}\)' | grep -oE '[0-9a-f]{64}')
+  [ "$(echo "$HREC_SHA" | grep -c .)" = 1 ] \
+    || { echo "REFUSED: Phase H's section gives the builds' record's sha256 $(echo "$HREC_SHA" | grep -c .) times, not once" >&2; exit 2; }
+  H_ALT=$(python3 bench/h_builds.py --record-sha "$HREC_SHA" get pr33778 server 2>&1) \
+    || { echo "REFUSED: bench/h_builds.py: $H_ALT" >&2; exit 2; }
+  RUN_ENV=(BENCH_PROMPTS=h100 BENCH_RESUME=on BENCH_REQUEST_LIMITS="all:$H_LIMIT"
+           BENCH_PROMPT_FILE_SHA="$HPROMPT_SHA" BENCH_ALT_SERVER_BIN="$H_ALT" BENCH_BIN_SUFFIX=-pr33778
+           BENCH_BUILD_RECORD_SHA="$HREC_SHA")
+fi
 # the load pilot: the drafter, MTP depths 7 and 8, the n-gram types, four and
 # eight in flight with thinking on; depth 4 free and capped with thinking off
 LOAD_ON=spec-ext-n4,spec-mtpe-n7,spec-mtpe-n8,ngram-cache,ngram-mod-n24,ngram-map-k4v-m8,baseline-c4,spec-mtpe-n2-c4,baseline-c8,spec-mtpe-n2-c8,spec-mtpe-n1-c8
@@ -148,9 +215,10 @@ LOAD_E1=spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,spec-mtpe-n4-p30,spec-mtpe-n8
 LOAD_F1=baseline,spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,baseline-g0,spec-mtpe-n1-g0,spec-mtpe-n2-g0,spec-mtpe-n2-p30-g0,spec-mtpe-n2-r0,spec-mtpe-n2-p30-r0
 case $PILOT in
   0) OUT=$ROOT/results/${RUN}_$STAMP ;;
-  load|load-e1|load-f1|load-g1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
+  load|load-e1|load-f1|load-g1|load-h1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
         case $PILOT in load) OUT=$ROOT/results/pilot/dload_$STAMP ;; load-e1) OUT=$ROOT/results/pilot/eload_$STAMP ;;
-                       load-f1) OUT=$ROOT/results/pilot/fload_$STAMP ;; load-g1) OUT=$ROOT/results/pilot/gload_$STAMP ;; esac ;;
+                       load-f1) OUT=$ROOT/results/pilot/fload_$STAMP ;; load-g1) OUT=$ROOT/results/pilot/gload_$STAMP ;;
+                       load-h1) OUT=$ROOT/results/pilot/hload_$STAMP ;; esac ;;
 esac
 # a directory that exists holds another run's files; nothing is written into it
 [ -e "$OUT" ] && { echo "REFUSED: $OUT exists" >&2; exit 2; }
@@ -420,6 +488,34 @@ trap 'on_signal SIGPIPE 141' PIPE
 
 ver=$("$SERVER" --version 2>&1)
 case "$ver" in *"commit $PIN"*) ;; *) die "llama-server is not commit $PIN: $ver" ;; esac
+# Phase H: both builds, each as its record says (bench/H_HARNESS.md, item 10). The
+# #33778 clone reads the main clone's objects through its alternates, and that clone
+# is a partial clone of GitHub's: neither git command may write there or fetch.
+if [ "$HZ" = 1 ]; then
+  hb() { python3 bench/h_builds.py --record-sha "$HREC_SHA" "$@"; }
+  # the stock binary is this checkout's (bench/h_builds.py's stock directory); the runner and
+  # bench/d_argv_check.py hold each arm's binary to it. Its version names PIN, checked above.
+  H_STOCK_VC=$(hb get stock version_commit 2>&1) || die "bench/h_builds.py: $H_STOCK_VC"
+  [ "$H_STOCK_VC" = "$PIN" ] || die "the record's stock build is commit $H_STOCK_VC, not $PIN"
+  H_VC=$(hb get pr33778 version_commit 2>&1) || die "bench/h_builds.py: $H_VC"
+  H_COMMIT=$(hb get pr33778 commit 2>&1) || die "bench/h_builds.py: $H_COMMIT"
+  H_CLONE=$(hb get pr33778 clone 2>&1) || die "bench/h_builds.py: $H_CLONE"
+  H_TREE=$(hb get pr33778 tree 2>&1) || die "bench/h_builds.py: $H_TREE"
+  hver=$("$H_ALT" --version 2>&1)
+  case "$hver" in *"commit $H_VC"*) ;; *) die "the #33778 llama-server is not commit $H_VC: $hver" ;; esac
+  htree=$(GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 git -C "$H_CLONE" rev-parse 'HEAD^{tree}' 2>&1) \
+    || die "git rev-parse in the #33778 clone $H_CLONE failed: $htree"
+  [ "$htree" = "$H_TREE" ] || die "the #33778 clone's tree is $htree, not the registered $H_TREE"
+  hhead=$(GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 git -C "$H_CLONE" rev-parse HEAD 2>&1) \
+    || die "git rev-parse in the #33778 clone $H_CLONE failed: $hhead"
+  [ "$hhead" = "$H_COMMIT" ] || die "the #33778 clone's HEAD is $hhead, not the record's $H_COMMIT"
+  hstat=$(GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 git -C "$H_CLONE" status --porcelain 2>&1) \
+    || die "git status in the #33778 clone $H_CLONE failed: $(echo "$hstat" | tr '\n' ' ')"
+  [ -z "$hstat" ] || die "the #33778 clone has modified or untracked files: $(echo "$hstat" | head -5 | tr '\n' ' ')"
+  # every file the record lists, for both builds, against its sha256, and every symlink against its target
+  hb check-files > "$PRE/h_builds_check.txt" 2>&1 \
+    || die "a file of the two builds is not its record's: $(tr '\n' ' ' < "$PRE/h_builds_check.txt")"
+fi
 # each split against the size and sha256 the registration lists for it
 # (PREREGISTRATION.md, "Host and build"), not only against its own record
 for f in "$M" "$M2"; do
@@ -455,15 +551,22 @@ quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /d
 # failed (the preflight directory is removed on a refusal); a passing suite's
 # output is kept with the run. On 2026-12-07 one failure that seven reruns did
 # not reproduce left nothing to read.
-python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner tests.test_phase_g tests.test_phase_d tests.test_phase_e \
-  tests.test_phase_f > "$PRE/preflight_tests.txt" 2>&1 \
+# The whole suite, not a list of modules, so that a test file added later is not
+# left out (tests/ is a package for it: Python 3.13's discover refuses a start
+# directory that is not importable).
+python3 -m unittest discover -q -s tests -t . > "$PRE/preflight_tests.txt" 2>&1 \
   || { cat "$PRE/preflight_tests.txt" >&2; false; } \
   || die "the runner's tests do not pass: $(grep -E '^(FAIL|ERROR):' "$PRE/preflight_tests.txt" | tr '\n' ' ')"
 # Phase G's prompts, rebuilt and compared with the manifest byte for byte,
 # before the argv check reads them; the memory fallback's (G_CTX 122880 or
 # 114688) with their own manifest and files, and compared with the registered
 # manifest below the top level
-if [ "$ZERO" = 1 ]; then
+# Phase H's prompts the same way: chosen again from the three sources the operator
+# placed in bench/h_build/sources/ (gitignored) and compared with the committed file
+if [ "$HZ" = 1 ]; then
+  python3 bench/h_prompts.py check --offline > "$PRE/h_prompts_check.txt" 2>&1 \
+    || die "python3 bench/h_prompts.py check --offline fails: $(tail -5 "$PRE/h_prompts_check.txt" | tr '\n' ' ')"
+elif [ "$ZERO" = 1 ]; then
   G_CHECK="python3 bench/g_prompts.py check --offline"
   [ "$G_CTX" = 131072 ] || G_CHECK="$G_CHECK --ctx $G_CTX"
   $G_CHECK > "$PRE/g_prompts_check.txt" 2>&1 \
@@ -471,7 +574,12 @@ if [ "$ZERO" = 1 ]; then
 fi
 # every arm's argv as the runner would start it, from this environment, against
 # what analysis/d_report.py requires of a counted arm-run; nothing is started
-if [ "$ZERO" = 1 ]; then
+if [ "$HZ" = 1 ]; then
+  # h1's: Phase A's argv for each arm's base, with the binary of its own build
+  if [ "$PILOT" = load-h1 ]; then H_ARMS=$LOAD_H1; else H_ARMS=$ARMS; fi
+  python3 bench/d_argv_check.py --h1 "$H_ARMS" > "$PRE/argv_check.txt" 2>&1 \
+    || die "an arm's server argv is not the one Phase H registers: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
+elif [ "$ZERO" = 1 ]; then
   # g1's: -c G_CTX -ctk f16 -ctv f16 and no -ub or -b
   if [ "$PILOT" = load-g1 ]; then G_ARMS=$LOAD_G1; else G_ARMS=$ARMS; fi
   python3 bench/d_argv_check.py --g1-ctx "$G_CTX" "$G_ARMS" > "$PRE/argv_check.txt" 2>&1 \
@@ -531,6 +639,18 @@ if [ "$RUN" = g1 ]; then
   # names both commits
   python3 bench/g_control.py --require "$GPILOT" --commit "$g_head" --ctx "$G_CTX" > "$PRE/g_control_check.txt" 2>&1 \
     || die "the positive control does not let Phase G run: $(tr '\n' ' ' < "$PRE/g_control_check.txt")"
+fi
+# and Phase H only after its own: the newest results/pilot/hload_*, or the one
+# H_PILOT names (bench/h_control.py --require), by g1's rule for the pilot's commit
+HPILOT=
+if [ "$RUN" = h1 ]; then
+  HPILOT=${H_PILOT:-$(ls -d "$ROOT"/results/pilot/hload_* 2>/dev/null | sort | tail -1)}
+  [ -n "$HPILOT" ] || die "no Phase H load pilot: run D_PILOT=load-h1 and bench/h_control.py on it first"
+  h_head=$(git rev-parse HEAD 2>/dev/null) || die "not a git checkout: the control's commit cannot be compared"
+  [ -z "$(git status --porcelain --untracked-files=no)" ] \
+    || die "tracked files are modified: the control's commit would not describe this tree"
+  python3 bench/h_control.py --require "$HPILOT" --commit "$h_head" > "$PRE/h_control_check.txt" 2>&1 \
+    || die "the positive control does not let Phase H run: $(tr '\n' ' ' < "$PRE/h_control_check.txt")"
 fi
 ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("idleCompaction"))' 2>/dev/null)
 [ "$ic" = False ] || die "the operator's Claude Code settings do not turn idle compaction off ($ic)"
@@ -608,6 +728,11 @@ fi
 {
   echo "date: $(date -Iseconds)"; echo "host: $(hostname)"; uname -a
   echo "llama-server: $ver" | tr '\n' ' '; echo
+  if [ "$HZ" = 1 ]; then
+    echo "llama-server (#33778, $H_ALT): $hver" | tr '\n' ' '; echo
+    echo "#33778 clone: $H_CLONE  HEAD $hhead  tree $htree  status: clean"
+    echo "builds' record: docs/builds/a274a3948-pr33778.PROVENANCE.txt sha256 $HREC_SHA; $(tail -1 "$OUT/h_builds_check.txt")"
+  fi
   echo "run: ${RUN:-none}  seed: ${SEED:-none}  arms: ${ARMS:-none}"
   echo "pilot: $PILOT  client cpus: $CLIENT_CPUS  sampler cpu: $TELE_CPU"
   env | grep -E '^(BENCH_|LLAMA_SERVER_BIN|MODEL_)' | sort
@@ -616,9 +741,14 @@ fi
   [ "$RUN" = e1 ] && echo "positive control: $(head -1 "$OUT/e_control_check.txt")"
   [ "$RUN" = f1 ] && echo "positive control: $(head -1 "$OUT/f_control_check.txt")"
   [ "$RUN" = g1 ] && echo "positive control: $(head -1 "$OUT/g_control_check.txt")"
+  [ "$RUN" = h1 ] && echo "positive control: $(head -1 "$OUT/h_control_check.txt")"
   if [ "$ZERO" = 1 ]; then
     echo "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then ${ZEROED/,/, } MHz)"
-    echo "G_CTX: $G_CTX  request limits: $G_LIMITS  prompts' manifest sha256: $GMAN_SHA"
+    if [ "$HZ" = 1 ]; then
+      echo "request limit: all:$H_LIMIT  prompt file sha256: $HPROMPT_SHA"
+    else
+      echo "G_CTX: $G_CTX  request limits: $G_LIMITS  prompts' manifest sha256: $GMAN_SHA"
+    fi
   else
     echo "offsets_zeroed: no (as booted: graphics +$BOOT_CORE, memory transfer rate +$BOOT_MEM)"
   fi
@@ -703,6 +833,21 @@ g_retry_round() {
   done 3< "$OUT/retries_$n.txt"
 }
 
+# h_retry_round N PREFIX: Phase H's, by request as g1's: one runner invocation per
+# (arm, block, tags) line of analysis/h_report.py --retries N, the tags h100's
+h_retry_round() {
+  local n=$1 prefix=$2 arm rep tags
+  python3 analysis/h_report.py --retries "$n" "$OUT" > "$OUT/retries_$n.txt" 2> "$OUT/retries_$n.err" \
+    || die "no retries chosen by request ($n): $(tr '\n' ' ' < "$OUT/retries_$n.err"; tr '\n' ' ' < "$OUT/retries_$n.txt")"
+  while read -r -u 3 arm rep tags; do
+    [[ ,$ARMS, == *",$arm,"* && $rep =~ ^[0-9]+$
+       && $tags =~ ^(dolly|gsm|he)[0-9]+_[a-z_]+(,(dolly|gsm|he)[0-9]+_[a-z_]+)*$ ]] \
+      || die "retries_$n.txt holds a line that is not ARM BLOCK TAGS of this h1 run: '$arm $rep $tags'"
+    run_square "${prefix}_${arm}_rep${rep}" BENCH_ARMS="$arm" BENCH_ORDER=cyclic BENCH_REPEATS=1 \
+      BENCH_BLOCK="$rep" BENCH_ONLY_TAGS="$tags"
+  done 3< "$OUT/retries_$n.txt"
+}
+
 # every retry the lists named ran, into its own directory, and finished
 retries_ran() {
   local n prefix arm rep d
@@ -725,6 +870,12 @@ if [ "$RUN" = g1 ]; then
   g_retry_round 1 retry
   g_retry_round 2 retry2
   retries_ran
+elif [ "$RUN" = h1 ]; then
+  # Phase H: the same, its retries by request from analysis/h_report.py
+  run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS="$REPEATS" BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"
+  h_retry_round 1 retry
+  h_retry_round 2 retry2
+  retries_ran
 else
 case $PILOT in
   load)
@@ -736,6 +887,8 @@ case $PILOT in
     run_square e1 BENCH_ARMS="$LOAD_E1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
   load-g1)
     run_square g1 BENCH_ARMS="$LOAD_G1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on BENCH_PILOT_SET=g1 ;;
+  load-h1)
+    run_square h1 BENCH_ARMS="$LOAD_H1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
   load-f1)
     # -lv 5 and the two debug variables for this pilot alone (retest_runner.py,
     # BENCH_GRAPH_DEBUG); they replace the run's -lv 4 in the runner's environment
