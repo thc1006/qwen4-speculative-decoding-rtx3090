@@ -86,14 +86,15 @@ suite kills.
    BENCH_REQUEST_LIMITS=all:<S> BENCH_PROMPT_FILE_SHA=<hex>
    BENCH_ALT_SERVER_BIN=... BENCH_BIN_SUFFIX=-pr33778`, the #33778 binary's
    directory from `bench/h_builds.py`. Nothing in that line is typed into the
-   driver: everything is read from Phase H's section alone, cut from
-   `## Phase H:` to the next `## ` heading as `GSEC` cuts Phase G's (114),
-   its `### ` addenda included:
+   driver: everything else is read from Phase H's section alone, cut from `##
+   Phase H:` to the next `## ` heading as `GSEC` cuts Phase G's (114), its
+   `### ` addenda included:
    - the hang limit S: the last backticked `` `BENCH_REQUEST_LIMITS=all:S` ``
-     line, else the registered sentence "A request unanswered within S s
-     while its server lives is a hang"; any other mention of
-     `BENCH_REQUEST_LIMITS`, or limits in seconds given in another form, is
-     refused, as for g1 (114-137);
+     line, else the registered sentence "A request unanswered within S s while
+     its server lives is a hang"; any other mention of `BENCH_REQUEST_LIMITS`,
+     or limits in seconds given in another form in the section's `### `
+     addenda (as g1's GADD reads only Phase G's addenda; the registered
+     sentence itself matches g1's pattern), is refused, as for g1 (114-137);
    - the prompt file's sha256: the pattern
      `` `bench/prompts/h_prompts.jsonl`, sha256 `<hex>` ``, exactly one match
      (the text may break the line between the two; join the section's lines
@@ -131,7 +132,8 @@ suite kills.
     3.13's discover refuses a start directory that is not a package
     ("Start directory is not importable"). Three tests pin today's list and
     change with it (`tests/test_phase_e.py`, `test_phase_f.py` and
-    `test_phase_g.py` read the line's module names);
+    `test_phase_g.py` read the line's module names); `tests.test_g_prompts`
+    is among the modules today's list leaves out;
     and run `python3 bench/h_prompts.py check --offline` before the run's
     directory is made, refusing if it fails; `bench/h_build/` is gitignored,
     so the operator places the three source files in `bench/h_build/sources/`
@@ -157,33 +159,33 @@ suite kills.
   `bench/g_control.py` checks `offsets.txt`). `--require` for the driver, with
   G's pilot-commit rule.
 - `analysis/h_report.py`: `analysis/g_report.py`'s loader by request and its
-  `estimate` (515) with prompts in place of documents and no levels. The
-  arm names it reads through `analysis/d_report.py` carry the `-pr33778`
-  suffix, which that module does not know: `parse` (241) and `stem` (254)
-  return `spec-mtpe-n2-pr33778` whole, `is_baseline` reads
-  `baseline-pr33778` as no baseline (`BASELINES`, 89), `depth` (273) raises
-  AttributeError and `flags_of` (302) KeyError for every such arm today. The
-  suffix is stripped in `parse` and `stem` (the arm's build kept beside its
-  base), `BASELINES` or `is_baseline` admits `baseline-pr33778`, and
-  `argv_of` (306) takes the arm's own `server_bin` from a manifest map by
-  build or by arm, not `man["server_bin"]`; `RUNS` (142), `SEED_RUN` (209)
-  and every other place that checks a run's name gain `h1`, with its arms and
-  seed. A test parses every h1 arm and checks that each gets Phase A's argv
-  with its own binary, and that d1 to g1 are read as before. Per-arm
-  commit, libraries and mapped objects by build (the objects outside the two
-  build directories, CUDA runtime, cuBLAS, libssl, libgomp and libc, the same
-  for both); the left-out rule (Phase A's 32-token and ending rule) and the
-  thresholds (four blocks a prompt, ten prompts a comparison); the families
-  (known negative, blocks-only 90 % interval as `analysis/a_report.py`'s noise
-  floor, which when it fails withholds only the comparisons across builds and
-  the switch of build; positive control 98.75 %; the #33778 effect, per prompt
-  and block the MTP arm's log ratio to its own build's baseline on the #33778
-  build less the same on the stock build, from blocks in which all four
-  requests counted, 97.5 %; tokens a step, arm against arm, 97.5 %; the
-  choice, one-sided 97.5 %); the crash rule (694) with each MTP arm
-  against its own build's baseline; the decision as registered, with its
-  defaults for comparisons not judged; prediction scoring with
-  `analysis/d_report.py`'s `round2`; the described items; `--retries N`.
+  `estimate` (515) with prompts in place of documents and no levels. The arm
+  names it reads through `analysis/d_report.py` carry the `-pr33778` suffix,
+  which that module does not know: `parse` (241) and `stem` (254) return
+  `spec-mtpe-n2-pr33778` whole, `is_baseline` reads `baseline-pr33778` as no
+  baseline (`BASELINES`, 89), `depth` (273) raises AttributeError and
+  `flags_of` (302) KeyError for every such arm today. The suffix is stripped
+  in `parse` and `stem` (the arm's build kept beside its base), `BASELINES` or
+  `is_baseline` admits `baseline-pr33778`, and `argv_of` (306) takes the arm's
+  own `server_bin` from a manifest map by build or by arm, not
+  `man["server_bin"]`; `RUNS` (142), `SEED_RUN` (209) and every other place
+  that checks a run's name gain `h1`, with its arms and seed. A test parses
+  every h1 arm and checks that each gets Phase A's argv with its own binary,
+  and that d1 to g1 are read as before. Per-arm commit, libraries and mapped
+  objects by build (the objects outside the two build directories, CUDA
+  runtime, cuBLAS, libssl, libgomp and libc, the same for both); the left-out
+  rule (Phase A's 32-token and ending rule) and the thresholds (four blocks a
+  prompt, ten prompts a comparison); the families (known negative, blocks-only
+  90 % interval as `analysis/a_report.py`'s noise floor, which when it fails
+  or is not judged withholds only the comparisons across builds and the switch
+  of build; positive control 98.75 %; the #33778 effect, per prompt and block
+  the MTP arm's log ratio to its own build's baseline on the #33778 build less
+  the same on the stock build, from blocks in which all four requests counted,
+  97.5 %; tokens a step, arm against arm, 97.5 %; the choice, one-sided 97.5
+  %); the crash rule (694) with each MTP arm against its own build's baseline;
+  the decision as registered, with its defaults for comparisons not judged;
+  prediction scoring with `analysis/d_report.py`'s `round2`; the described
+  items; `--retries N`.
 - `tests/test_phase_h.py`, beside `tests/test_h_prompts.py` and
   `tests/test_h_predictions.py`, written with the registration:
   - argv: each h1 arm's argv is Phase A's with its own binary; A to G
@@ -201,8 +203,8 @@ suite kills.
     (not found); an offset shared by both arms of one build (cancels in the
     difference in differences); a block with one of the four requests missing
     (left out of the effect only); and two baselines 2 % apart (the known
-    negative fails: no verdicts across builds, the stock build's comparisons
-    still judged);
+    negative fails: no verdicts across builds, each build's comparisons within
+    it still judged);
   - decision: one case per branch, including a comparison not judged, a
     #33778 arm failing the crash rule, a failed known negative, and
     `spec-mtpe-n1` failing the crash rule with no verdicts;

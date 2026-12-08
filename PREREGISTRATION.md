@@ -3789,10 +3789,10 @@ crash classes P, D and O, with these changes:
 - A request unanswered within 120 s while its server lives is a hang, Phase
   G's limit at 1,024 tokens.
 - The crash rule tests each MTP arm against its own build's baseline.
-- A prompt is left out of every comparison if any counted request for it
-  fails Phase A's 32-token or ending rule. A comparison needs, for each prompt
-  kept, four blocks in which both of its requests counted (all four, for the
-  #33778 effect family); with more than ten of the 100 prompts left out or
+- A prompt is left out of every comparison if any counted request for it fails
+  Phase A's 32-token or ending rule. A comparison needs, for each prompt kept,
+  four blocks in which both of its requests counted (for the #33778 effect,
+all four of its requests); with more than ten of the 100 prompts left out or
   short of blocks it is not judged.
 
 No verdict is computed from a run without `RUN_COMPLETE`, a pilot, a manifest
@@ -3805,7 +3805,8 @@ libraries differ from its record. A known negative that fails withholds less
 Tokens a step: (n - 1) / (n - 1 - accepted) per request, from the response, as
 Phase E counts steps. Each comparison is Phase G's estimator with prompts in
 place of documents: the log ratio of two arms' requests for a prompt in one
-block, averaged over the blocks where both counted and then over prompts, with
+block, averaged over the blocks where both counted (all four requests, for the
+#33778 effect) and then over prompts, with
 Phase A's prompt and block terms and Welch-Satterthwaite degrees of freedom.
 Families, Bonferroni within each:
 
@@ -3825,8 +3826,9 @@ Families, Bonferroni within each:
 - **The #33778 effect:** at depth N, per prompt and block, the log ratio of
   `spec-mtpe-nN-pr33778` to `baseline-pr33778` less that of `spec-mtpe-nN` to
   `baseline`, decode rate, for N = 1 and 2, 97.5 %: faster, slower, or not
-  shown either way. A difference the two builds' baselines share cancels in
-  it, as an offset shared by the levels cancels in Phase G's e(L).
+  shown either way. A rate difference between the two builds that holds for a
+  build's MTP arm
+and its baseline alike cancels in it.
 - **Tokens a step:** `spec-mtpe-nN-pr33778` against `spec-mtpe-nN`, arm
   against arm, 97.5 %: higher, lower, or not shown. A baseline drafts nothing
   and its tokens a step are 1, and the count holds no time, so there is no
@@ -3855,8 +3857,9 @@ rule applied to it:
 - otherwise: depth 1 if it is eligible, otherwise depth 2 if it is eligible,
   otherwise no speculation.
 
-A choice not judged is read as not shown, and a depth not judged, or whose arm
-fails the crash rule, is not eligible. Later phases use the #33778 build with
+A choice not judged, or one in which an arm fails the crash rule, is read as
+not shown, and a depth not judged, or whose arm fails the crash rule, is not
+eligible. Later phases use the #33778 build with
 its setting if the known negative holds, the #33778 effect family shows it
 faster at depth 1 or depth 2 and slower at neither, neither of its MTP arms
 fails the crash rule, and its setting is a depth; there, a comparison not
@@ -3881,8 +3884,9 @@ q_k per stream 96.7, 60.2 and 22.8 % and with the global norm 96.7, 62.6 and
 reports acceptance at depth 3 from 46.0 to 47.5 % on mixed chat, on a GB10
 with Q4_K_M. None of these was measured on this card or with UD-IQ4_XS.
 Applied to Phase A's q_1 of 0.376 at depth 2, they give tau ratios of 1.0069
-to 1.0249; at depth 1 q_0 is unchanged, and a change of 0.0084 of q_0, one
-round at position 0 in #33723's table, would move tau by 0.37 %. The stock
+to 1.0249; at depth 1 q_0 is unchanged, and a relative change of 0.0084 in
+q_0, one round more or fewer at position 0 in
+#33723's table, would move tau by 0.37 %. The stock
 arms' ratios are bounded by Phase A's eight MT-Bench categories, measured with
 the offsets; the script states every assumption.
 
@@ -3892,8 +3896,10 @@ the offsets; the script states every assumption.
 3. Ratios to their own build's baseline, point estimates rounded to two
    decimals: `spec-mtpe-n1` and `spec-mtpe-n1-pr33778` 1.23 to 1.40,
    `spec-mtpe-n2` 1.21 to 1.51, `spec-mtpe-n2-pr33778` 1.22 to 1.55.
-4. #33778 at depth 1: tokens a step and decode rate round to 0.99 to 1.01.
-5. #33778 at depth 2: tokens a step and decode rate round to 1.01 to 1.02.
+4. #33778 at depth 1: tokens a step and the #33778 effect on the decode rate
+   round to 0.99 to 1.01.
+5. #33778 at depth 2: tokens a step and the #33778 effect on the decode rate
+   round to 1.01 to 1.02.
 6. On each build depth 1 is shown more than 2 % slower than depth 2 (the
    choice's one-sided 97.5 % upper bound lies below 0.98), so that Phase A's
    rule chooses depth 2 where depth 2 is eligible; it is scored on the choice
@@ -3905,9 +3911,10 @@ Prediction 6 may fail: in Phase A, depth 1 over depth 2 was 1.015, 1.017 and
 1.000 on MT-Bench's humanities, roleplay and writing prompts, and 80 of these
 100 prompts are general instructions from dolly.
 
-A prediction whose comparison is not judged, or involves an arm that fails the
-crash rule, is not scored. In a run without verdicts only prediction 1 is
-scored, when the known negative was judged.
+A prediction whose comparison is not judged or gives no verdict, or involves
+an arm that fails the crash rule, is not scored. In a run without verdicts
+only prediction 1 is scored, when the known negative was judged and the
+run's prompt file and #33778 build are the registered ones.
 
 **Size and precision.** The planning variances are the prompt, block and
 residual terms of the same comparisons in Phases A, A2 and E. For the #33778
@@ -3925,7 +3932,10 @@ would not be); the #33778 effect's 97.5 % interval has a half-width of 1.30 %
 0.80, and that of tokens a step 1.30 % or 0.64 %, detecting 1.79 % or 0.88 %.
 The model's 1.0069 to 1.0249 at depth 2 may therefore go unshown in the decode
 rate. The known negative's 90 % half-width is 0.20 %; the positive control's
-98.75 % half-widths are 1.35 % and 2.54 %.
+98.75 % half-widths are 1.35 % and 2.54 %. The difference in differences
+adds the baselines' variance to the arms', which takes the two contrasts as
+independent; a positive correlation between their block terms would make
+its half-width smaller than planned, not larger.
 
 **Load pilot.** Before the run, `D_PILOT=load-h1`, with the offsets at 0,
 starts each of the six arms once with the run's argv, warms it up and sends

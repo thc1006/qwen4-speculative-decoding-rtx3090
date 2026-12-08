@@ -448,10 +448,10 @@ def main() -> int:
     print("2. Every MTP arm is faster than its own build's baseline (98.75 % interval above 1).")
     print("3. Each arm's ratio to its own build's baseline rounds to: " + "; ".join(
         f"`{a}` {r2(lo)} to {r2(hi)}" for a, (lo, hi) in rng.items()) + ".")
-    print(f"4. #33778 at depth 1: tokens a step and decode rate round to {r2(1 - 0.01)} to {r2(1 + 0.01)} "
-          f"(model 1.0000; a change of {one_round:.4f} of q_0, one round at position 0 in #33723's table, "
+    print(f"4. #33778 at depth 1: tokens a step and the #33778 effect on the decode rate round to {r2(1 - 0.01)} to {r2(1 + 0.01)} "
+          f"(model 1.0000; a relative change of {one_round:.4f} in q_0, one round more or fewer at position 0 in #33723's table, "
           f"would move tau by {100 * d1_res:.2f} %).")
-    print(f"5. #33778 at depth 2: tokens a step and decode rate round to {r2(lo2)} to {r2(hi2)} "
+    print(f"5. #33778 at depth 2: tokens a step and the #33778 effect on the decode rate round to {r2(lo2)} to {r2(hi2)} "
           f"(model {lo2:.4f} to {hi2:.4f}).")
     print(f"6. On each build depth 1 is shown more than 2 % slower than depth 2 (the choice's one-sided "
           f"97.5 % upper bound lies below {NEAR}), so that Phase A's rule chooses depth 2 where depth 2 is "

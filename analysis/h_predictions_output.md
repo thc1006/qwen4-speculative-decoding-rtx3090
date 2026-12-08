@@ -106,8 +106,8 @@ Ranges are of point estimates rounded to two decimals, half up (analysis/d_repor
 1. The two baselines' ratio has a 90 % interval inside 0.99 to 1.01 (half-width about 0.20 % at this design).
 2. Every MTP arm is faster than its own build's baseline (98.75 % interval above 1).
 3. Each arm's ratio to its own build's baseline rounds to: `spec-mtpe-n1` 1.23 to 1.40; `spec-mtpe-n2` 1.21 to 1.51; `spec-mtpe-n1-pr33778` 1.23 to 1.40; `spec-mtpe-n2-pr33778` 1.22 to 1.55.
-4. #33778 at depth 1: tokens a step and decode rate round to 0.99 to 1.01 (model 1.0000; a change of 0.0084 of q_0, one round at position 0 in #33723's table, would move tau by 0.37 %).
-5. #33778 at depth 2: tokens a step and decode rate round to 1.01 to 1.02 (model 1.0069 to 1.0249).
+4. #33778 at depth 1: tokens a step and the #33778 effect on the decode rate round to 0.99 to 1.01 (model 1.0000; a relative change of 0.0084 in q_0, one round more or fewer at position 0 in #33723's table, would move tau by 0.37 %).
+5. #33778 at depth 2: tokens a step and the #33778 effect on the decode rate round to 1.01 to 1.02 (model 1.0069 to 1.0249).
 6. On each build depth 1 is shown more than 2 % slower than depth 2 (the choice's one-sided 97.5 % upper bound lies below 0.98), so that Phase A's rule chooses depth 2 where depth 2 is eligible; it is scored on the choice alone. The model puts depth 1 over depth 2 at 0.9647 on the stock build and 0.9412 to 0.9580 on the #33778 build, against about 0.9692 at this design's precision (S1).
 
 ## Cost
