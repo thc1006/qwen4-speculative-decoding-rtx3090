@@ -2193,6 +2193,31 @@ class TheDriverRunsG1(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(k.runner_env("sq1")["BENCH_REQUEST_LIMITS"], lines[0].strip("`").split("=", 1)[1])
 
+    def test_g_predictions_reads_only_the_results_git_tracks(self):
+        # a load pilot's directory sits untracked in the checkout until the run is
+        # committed; the output must follow the commit, not what lies on disk
+        gp = _load(ROOT / "analysis" / "g_predictions.py", "g_predictions_tracked_t")
+        t = scratch()
+        try:
+            git = ["git", "-C", str(t), "-c", "user.name=t", "-c", "user.email=t@t"]
+            subprocess.run(git[:3] + ["init", "-q"], check=True)
+            logs = t / "results" / "a" / "server_logs"
+            logs.mkdir(parents=True)
+            (logs / "x.log").write_text("task.n_tokens = 448\n")
+            subprocess.run(git + ["add", "results/a/server_logs/x.log"], check=True)
+            subprocess.run(git + ["commit", "-q", "-m", "t"], check=True)
+            untracked = t / "results" / "pilot" / "gload_x" / "sq1" / "server_logs"
+            untracked.mkdir(parents=True)
+            (untracked / "y.log").write_text("task.n_tokens = 130044\n")
+            with mock.patch.object(gp, "ROOT", t):
+                self.assertEqual(gp.tracked("results/*server_logs/*.log"), [str(logs / "x.log")])
+            # the known positive: outside a git tree every matching file counts
+            shutil.rmtree(t / ".git")
+            with mock.patch.object(gp, "ROOT", t):
+                self.assertEqual(len(gp.tracked("results/*server_logs/*.log")), 2)
+        finally:
+            shutil.rmtree(t, ignore_errors=True)
+
     def test_g_predictions_refuses_a_manifest_whose_top_level_is_not_the_contexts(self):
         gp = _load(ROOT / "analysis" / "g_predictions.py", "g_predictions_top_t")
         for ctx, other in (("122880", "bench/g_prompts_manifest.json"),
@@ -3508,7 +3533,7 @@ class TheReportAtAFallbackContext(unittest.TestCase):
                 self.assertEqual(data["order"], registered_tags(top))
                 self.assertEqual({t: m["tokens"] for t, m in data["meta"].items()},
                                  {t: n[(m["doc_id"], m["level"])] for t, m in data["meta"].items()})
-                self.assertTrue(out.startswith(f"# Phase G, g1_20261215_000000: 576 of 576 requests counted"), out[:200])
+                self.assertTrue(out.startswith("# Phase G, g1_20261215_000000: 576 of 576 requests counted"), out[:200])
                 self.assertIn(f"| question | spec-mtpe-n1 | {top:,} |", out)
                 self.assertNotIn("130,048", out)
 

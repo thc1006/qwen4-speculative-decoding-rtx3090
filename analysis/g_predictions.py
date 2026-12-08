@@ -37,7 +37,6 @@ Python 3 standard library only.
 from __future__ import annotations
 
 import argparse
-import glob
 import hashlib
 import json
 import math
@@ -58,6 +57,28 @@ E_MORE = "analysis/e_more_e1_20261207_065552.md"
 MANIFEST = "bench/g_prompts_manifest.json"
 SOURCES = "bench/g_sources.json"
 REPLAY = "results/diag/xid_replay_*/requests.jsonl"
+
+
+def tracked(pattern: str) -> list[str]:
+    """The files git tracks under ROOT that match a glob pattern, so that the output
+    depends on the commit and not on results left untracked in a checkout (a load
+    pilot's directory before its run is committed, say). Outside a git work tree,
+    the files the pattern matches."""
+    import fnmatch
+    import subprocess
+    try:
+        top = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--show-toplevel"],
+                             capture_output=True, check=True, text=True).stdout.strip()
+        if Path(top).resolve() != Path(ROOT).resolve():
+            raise OSError("ROOT is not the top of its own work tree")
+        out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", "results"],
+                             capture_output=True, check=True).stdout.decode()
+    except (OSError, subprocess.CalledProcessError):
+        files = [p.relative_to(ROOT).as_posix() for p in (Path(ROOT) / "results").rglob("*") if p.is_file()]
+    else:
+        files = [f for f in out.split("\0") if f]
+    # fnmatch's * crosses "/", so a pattern reads the same whichever list it filters
+    return sorted(str(ROOT / f) for f in files if fnmatch.fnmatch(f, pattern))
 A_LOG = "results/a_20261205_144004/sq1/server_logs/spec-mtpe-n2__rep1.log"
 D3_LOG = "results/d3_20261207_020901/retry_spec-mtpe-n2-c8_rep5/server_logs/spec-mtpe-n2-c8__rep0.log"
 PEAK_NGRAM = "results/pilot/dload_20261206_190629/on/ngram-cache__rep0.json"
@@ -163,7 +184,7 @@ def replay():
     2026-12-07 predate the field and ran as booted): prefills, failures, the largest prompt and
     the largest piece of a prefill, and how many prefills logged the computed batch starts."""
     out: dict[tuple[str, int, bool], dict] = {}
-    files = sorted(glob.glob(str(ROOT / REPLAY)))
+    files = tracked(REPLAY)
     if not files:
         raise SystemExit(f"{REPLAY}: no replay results")
     for f in files:
@@ -462,7 +483,7 @@ def main(argv=None) -> int:
     full = {L: sum(sum(1 for x in ubatches(n_on[(d, L)], u_on[(d, L)]) if x == UB) for d in docs) / len(docs)
             for L in levels}
     print(f"- full pieces of {UB} per prompt, mean by level: " + ", ".join(f"{L:,}: {full[L]:,.1f}" for L in levels))
-    logs = sorted((ROOT / "results").rglob("server_logs/*.log"))
+    logs = [Path(p) for p in tracked("results/*server_logs/*.log")]
     longest = max((int(x) for p in logs
                    for x in re.findall(r"task\.n_tokens = (\d+)", p.read_text(encoding="utf-8", errors="replace"))),
                   default=0)
