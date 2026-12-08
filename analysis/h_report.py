@@ -50,7 +50,7 @@ counts, in this order: the usage.prompt_tokens of an answered request of the sam
 prompt and arm; the count its server's log gave for the request (`log_n_tokens`,
 the `new prompt` line's n_tokens), when the log reached it; else its count is
 unknown, and it counts the prompt's tokens as answered requests of other arms
-give them (the same text under the same template, read by one tokeniser in both
+give them (the same text under the same template, read by one tokenizer in both
 builds), or nothing when no arm answered the prompt; the report notes each
 unknown one and how it was counted. An attempt never sent counts nothing, as in
 Phase G. A crash whose kernel log could not be read is O in an MTP arm and left

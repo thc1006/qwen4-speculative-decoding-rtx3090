@@ -3977,6 +3977,6 @@ Made before any Phase H data: no Phase H run, smoke test or pilot had taken
 place, and no Phase H prompt had been sent to a server. The decision's first
 case, when the choice shows depth 1 more than 2 % slower than depth 2, read
 "depth 2 if it is eligible, otherwise no speculation". It now falls back to
-depth 1 when depth 2 is not eligible and depth 1 is, so that a depth shown
-faster than no speculation is not set aside because the other one is not.
+depth 1 when depth 2 is not eligible and depth 1 is, so that a depth eligible
+on its build is not set aside because the other one is not.
 The change is commit cdd844b.

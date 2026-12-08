@@ -239,8 +239,14 @@ suite kills.
 The pilot's addendum to Phase H's section is read by `bench/run_d.sh` before
 h1 runs. A request limit there must be a backticked
 `` `BENCH_REQUEST_LIMITS=all:S` `` line, the one form the driver reads. When
-the section holds no such line, a sentence of an addendum that puts a number
-of seconds ("N s") and the word "limit" together, either way round and in
-any case, or says "a hang: N" or "unanswered within N", is refused (the
-driver's `HADD` check), as Phase G's addenda are: write such times without
-the word "limit", or in a sentence of their own.
+the section holds no such line, the driver joins the addenda's lines,
+headings included, and refuses them (its `HADD` check) when a number of
+seconds ("N s") and the word "limit" stand anywhere between two full stops,
+either way round and in any case, or when they say "a hang: N" or
+"unanswered within N". A heading has no full stop, so "limit" in a heading
+reaches into the sentence after it, and a question mark does not end the
+stretch either. Write such times without the word "limit" anywhere in the
+addendum. Phase G's addenda are checked the same way, without the
+"unanswered within N" form. The name `BENCH_REQUEST_LIMITS` anywhere in the
+section, other than in a backticked `` `BENCH_REQUEST_LIMITS=all:S` `` line,
+is refused too.
