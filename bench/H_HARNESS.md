@@ -49,12 +49,12 @@ suite kills.
    and the server's `-c` read as one flag twice, and the arm refuses to start.
    It must cut at the arm's own binary.
 4. **Libraries and commit per binary.** `_server_lib_hashes()` (1355) hashes
-   the directory of `SERVER`; it must take the arm's binary. `check_identity()`
-   (1295) pins every arm-run's map to the first arm-run's (`_LIB_BASELINE`,
-   1292); since every file of the two builds differs, it must keep one map per
-   binary, and compare each with `bench/h_builds.py`'s hashes.
-   `BENCH_EXPECT_COMMIT` and `BENCH_EXPECT_LIB_SHA256` (1285-1290) are single
-   values: per binary. The manifest's `server_bin`, `server_sha256` and
+   the directory of `SERVER`; it must take the arm's binary.
+   `check_identity()` (1295) pins every arm-run's map to the first arm-run's
+   (`_LIB_BASELINE`, 1292); since every file of the two builds differs, it
+   must keep one map per binary, and compare each with `bench/h_builds.py`'s
+   hashes. `BENCH_EXPECT_COMMIT` and `BENCH_EXPECT_LIB_SHA256` (1285-1290) are
+   single values: per binary. The manifest's `server_bin`, `server_sha256` and
    `server_lib_sha256` (3907-3914) become maps by build; the per-arm record
    (3013) is already per arm-run but hashes the wrong directory today.
    `server_mapped` (`_mapped_objects`, 1384) is per arm-run and needs no
@@ -83,12 +83,27 @@ suite kills.
 7. **`D_RUN=h1`**: `SEED=20261216`,
    `ARMS=baseline,spec-mtpe-n1,spec-mtpe-n2,baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778`,
    `REPEATS=6`, and `BENCH_PROMPTS=h100 BENCH_RESUME=on
-   BENCH_REQUEST_LIMITS=all:120 BENCH_PROMPT_FILE_SHA=...
-   BENCH_ALT_SERVER_BIN=... BENCH_BIN_SUFFIX=-pr33778`, the prompt file's
-   sha256 read from Phase H's section alone (from `## Phase H:` to the next
-   `## ` heading, as `GSEC` cuts Phase G's, 114) and the #33778 binary's
-   directory from `bench/h_builds.py`. Add `h1` to the `RUN` case (63-83)
-   and its refusal messages.
+   BENCH_REQUEST_LIMITS=all:<S> BENCH_PROMPT_FILE_SHA=<hex>
+   BENCH_ALT_SERVER_BIN=... BENCH_BIN_SUFFIX=-pr33778`, the #33778 binary's
+   directory from `bench/h_builds.py`. Nothing in that line is typed into the
+   driver: everything is read from Phase H's section alone, cut from
+   `## Phase H:` to the next `## ` heading as `GSEC` cuts Phase G's (114),
+   its `### ` addenda included:
+   - the hang limit S: the last backticked `` `BENCH_REQUEST_LIMITS=all:S` ``
+     line, else the registered sentence "A request unanswered within S s
+     while its server lives is a hang"; any other mention of
+     `BENCH_REQUEST_LIMITS`, or limits in seconds given in another form, is
+     refused, as for g1 (114-137);
+   - the prompt file's sha256: the pattern
+     `` `bench/prompts/h_prompts.jsonl`, sha256 `<hex>` ``, exactly one match
+     (the text may break the line between the two; join the section's lines
+     first, as `GREG` does);
+   - the record's sha256: the pattern
+     `` `docs/builds/a274a3948-pr33778.PROVENANCE.txt` (sha256 <hex>) ``,
+     exactly one match, which `bench/h_builds.py` then requires of the file.
+   Tests: a limits line in Phase H's section changes nothing for g1, and one
+   in Phase G's nothing for h1; a second prompt-file pattern, or none, is
+   refused. Add `h1` to the `RUN` case (63-83) and its refusal messages.
 8. **`D_PILOT=load-h1`**: the six arms with `BENCH_REPEATS=1
    BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on` and h1's environment, then
    `python3 bench/h_control.py` on it; `pilot_flatten` and the no-samplers
@@ -100,14 +115,19 @@ suite kills.
    restore. Tests: G's `TheZeroedOffsets` cases run for h1 and load-h1 too.
 10. **Both builds before the run.** Beside the stock binary's version check
     (`PIN`, 48; 421-422): the #33778 binary's `--version` must name
-    `commit 5ad48a079`; `GIT_OPTIONAL_LOCKS=0 git -C <clone> rev-parse
-    HEAD^{tree}` must print the registered tree and `GIT_OPTIONAL_LOCKS=0 git
-    -C <clone> status --porcelain` nothing (the clone reads the main clone's
-    objects through its alternates and must not write there); every file the
+    `commit 5ad48a079`; `GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 git -C
+    <clone> rev-parse HEAD^{tree}` must print the registered tree and
+    `GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 git -C <clone> status
+    --porcelain` nothing (the clone reads the main clone's objects through its
+    alternates, and that clone is a partial clone of GitHub's: neither command
+    may write there or fetch); every file the
     record lists, for both builds, must have its sha256. `env.txt` gets both
     version lines (610) and the tree.
-11. **Preflight.** Add `tests.test_phase_h`, `tests.test_h_prompts` and
-    `tests.test_h_predictions` to the unit-test line (458-459),
+11. **Preflight.** The unit-test line (458-459) runs the whole suite,
+    `python3 -m unittest discover -s tests -t .`, not a list of modules, so
+    that a test file added later is not left out (`tests.test_h_prompts`,
+    `tests.test_h_predictions` and `tests.test_prefill_replay` are outside
+    today's list);
     and run `python3 bench/h_prompts.py check --offline` before the run's
     directory is made, refusing if it fails; `bench/h_build/` is gitignored,
     so the operator places the three source files in `bench/h_build/sources/`
@@ -128,19 +148,35 @@ suite kills.
 - `bench/h_control.py`: the pilot's checks as registered (each server's log
   names its build's commit; each build's libraries have its record's sha256;
   each MTP arm logs `n_max=<depth>, n_min=1, p_min=0.00` and
-  `backend_sampling=1`; each baseline drafted nothing; each arm's peak at least
-  512 MiB under 24,123 MiB; the pilot ran zeroed, as `bench/g_control.py`
-  checks `offsets.txt`). `--require` for the driver, with G's pilot-commit
-  rule.
+  `backend_sampling=1`; each baseline drafted nothing; each arm's peak at
+  least 512 MiB under 24,123 MiB; the pilot ran zeroed, as
+  `bench/g_control.py` checks `offsets.txt`). `--require` for the driver, with
+  G's pilot-commit rule.
 - `analysis/h_report.py`: `analysis/g_report.py`'s loader by request and its
-  `estimate` (515) with prompts in place of documents and no levels; per-arm
+  `estimate` (515) with prompts in place of documents and no levels. The
+  arm names it reads through `analysis/d_report.py` carry the `-pr33778`
+  suffix, which that module does not know: `parse` (241) and `stem` (254)
+  return `spec-mtpe-n2-pr33778` whole, `is_baseline` reads
+  `baseline-pr33778` as no baseline (`BASELINES`, 89), `depth` (273) raises
+  AttributeError and `flags_of` (302) KeyError for every such arm today. The
+  suffix is stripped in `parse` and `stem` (the arm's build kept beside its
+  base), `BASELINES` or `is_baseline` admits `baseline-pr33778`, and
+  `argv_of` (306) takes the arm's own `server_bin` from a manifest map by
+  build or by arm, not `man["server_bin"]`; `RUNS` (142), `SEED_RUN` (209)
+  and every other place that checks a run's name gain `h1`, with its arms and
+  seed. A test parses every h1 arm and checks that each gets Phase A's argv
+  with its own binary, and that d1 to g1 are read as before. Per-arm
   commit, libraries and mapped objects by build (the objects outside the two
   build directories, CUDA runtime, cuBLAS, libssl, libgomp and libc, the same
   for both); the left-out rule (Phase A's 32-token and ending rule) and the
   thresholds (four blocks a prompt, ten prompts a comparison); the families
   (known negative, blocks-only 90 % interval as `analysis/a_report.py`'s noise
-  floor; positive control 98.75 %; the #33778 effect and tokens a step 97.5 %;
-  the choice, one-sided 97.5 %); the crash rule (694) with each MTP arm
+  floor, which when it fails withholds only the comparisons across builds and
+  the switch of build; positive control 98.75 %; the #33778 effect, per prompt
+  and block the MTP arm's log ratio to its own build's baseline on the #33778
+  build less the same on the stock build, from blocks in which all four
+  requests counted, 97.5 %; tokens a step, arm against arm, 97.5 %; the
+  choice, one-sided 97.5 %); the crash rule (694) with each MTP arm
   against its own build's baseline; the decision as registered, with its
   defaults for comparisons not judged; prediction scoring with
   `analysis/d_report.py`'s `round2`; the described items; `--retries N`.
@@ -148,7 +184,7 @@ suite kills.
   `tests/test_h_predictions.py`, written with the registration:
   - argv: each h1 arm's argv is Phase A's with its own binary; A to G
     unchanged byte for byte; a `-pr33778` arm on the stock binary, or the
-    reverse, is refused;
+    reverse, is refused; every h1 arm parses in `analysis/d_report.py`;
   - identity: a stock arm-run whose log names `5ad48a079`, a #33778 arm-run
     that names `a274a3948`, and a library whose hash is not its record's are
     each not counted; the two builds' library maps do not flag each other;
@@ -158,10 +194,14 @@ suite kills.
   - resume, hang and crash class as G's tests, on h100 prompts; the crash rule
     pairs each MTP arm with its own build's baseline;
   - estimator: synthetic data with a planted #33778 effect (found) and none
-    (not found), and two baselines 2 % apart (the known negative fails, no
-    verdicts);
-  - decision: one case per branch, including a comparison not judged and a
-    #33778 arm failing the crash rule;
+    (not found); an offset shared by both arms of one build (cancels in the
+    difference in differences); a block with one of the four requests missing
+    (left out of the effect only); and two baselines 2 % apart (the known
+    negative fails: no verdicts across builds, the stock build's comparisons
+    still judged);
+  - decision: one case per branch, including a comparison not judged, a
+    #33778 arm failing the crash rule, a failed known negative, and
+    `spec-mtpe-n1` failing the crash rule with no verdicts;
   - the driver: h1 refuses a #33778 clone whose tree or status differs, a
     library whose sha256 differs, and a binary that names another commit.
 - `tests/mutate.py`: a mutation for each new guard (the provenance's sha256,
