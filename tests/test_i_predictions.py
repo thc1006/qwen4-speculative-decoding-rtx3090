@@ -115,8 +115,19 @@ class TheOutput(unittest.TestCase):
     def test_a_missing_request_stops_it(self):
         for arm in self.USED:
             for where, tag in self.tags(arm).items():
-                with self.subTest(arm=arm, where=where), self.doctor(lambda tab: tab.pop((arm, 2, tag))):
-                    stops(self, IP.load_h1, "counted")
+                for blk in (0, 3, 5):
+                    with self.subTest(arm=arm, where=where, block=blk), \
+                            self.doctor(lambda tab: tab.pop((arm, blk, tag))):
+                        stops(self, IP.load_h1, "counted")
+
+    def test_a_block_missing_from_every_arm_stops_it(self):
+        # the whole block gone, so that no other check sees a request missing
+        for blk in (0, 3, 5):
+            def drop(tab, blk=blk):
+                for key in [k for k in tab if k[1] == blk]:
+                    del tab[key]
+            with self.subTest(block=blk), self.doctor(drop):
+                stops(self, IP.load_h1, "counted")
 
     def test_a_prompt_left_out_stops_it(self):
         # a counted request under 32 tokens, or ended by neither length nor stop, in every arm used
