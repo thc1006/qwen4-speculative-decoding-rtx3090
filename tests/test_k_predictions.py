@@ -306,6 +306,43 @@ class TheOutput(unittest.TestCase):
                 self.assertGreater(high, mid)
                 self.assertGreater(one, high)
 
+    def test_the_middle_columns_are_beta_high(self):
+        # with an arm-run taking 60 s times beta, each cell of the minutes table reads beta mid /
+        # beta high / 1 in minutes, and each design's hours follow from the same three betas
+        p0_l1, kappa, beta, pooled, r_low = KP.l1_model(KP.l1_power())
+        b_hi, b_lo = max(beta[(220, rd)] for rd in (1, 2)), min(beta[(220, rd)] for rd in (1, 2))
+        self.assertNotEqual(f"{b_hi:.1f}", f"{b_lo:.1f}")
+        buf = io.StringIO()
+        with mock.patch.object(KP.Plan, "arm_run_s", lambda self, pk, a, lim, b_, prompts=None: 60.0 * b_), \
+                contextlib.redirect_stdout(buf):
+            KP.main()
+        out = buf.getvalue()
+        table = out.split("Minutes an arm-run and a block at each limit, beta mid / high / 1:")[1].split("\n\n")[1]
+        rows = [r for r in table.splitlines() if re.match(r"^\| \d+ \|", r)]
+        self.assertEqual(len(rows), len(KP.LIMITS))
+        for r in rows:
+            for cell in r.split("|")[2:-2]:
+                with self.subTest(row=r.split("|")[1], cell=cell):
+                    self.assertEqual(cell.strip(), f"{pooled:.1f} / {b_hi:.1f} / 1.0")
+        extra = 60.0 + 2 * (KP.P8_WAIT_S + KP.FLOOR_S)
+        designs = [r for r in out.splitlines() if re.match(r"^\| \d+ \| \d \| [0-9.]+ % ", r)]
+        self.assertEqual(len(designs), len(KP.PER_KINDS) * len(KP.PASSES))
+        for r in designs:
+            n = int(r.split("|")[2])
+            want = " / ".join(f"{(n * 15 * 60.0 * b + extra) / 3600:.2f}" for b in (pooled, b_hi, 1.0))
+            with self.subTest(design=r.split("|")[1:3]):
+                self.assertEqual(r.split("|")[-2].strip(), want)
+
+    def test_the_known_negatives_odds_take_both_tails(self):
+        # an offset of known spread against a band set off its centre: the odds are the normal
+        # mass between the band's two ends, each end moved in by the half-width
+        single = {"sb": 0.0001, "se": 0.0}
+        hw, p = KP.kn_hold(single, 30, 0.02)
+        sd = (2 * 0.0001) ** 0.5
+        want = KP.phi(KP.math.log(1.02) / sd) - KP.phi(KP.math.log(0.98) / sd)
+        self.assertEqual(hw, 0.0)
+        self.assertAlmostEqual(p, want, places=12)
+
     def test_the_integral_is_the_trapezoid(self):
         samples = [{"t": t, "w": w} for t, w in ((0.0, 100.0), (1.0, 200.0), (2.0, 200.0), (3.0, 50.0))]
         ts = [s["t"] for s in samples]

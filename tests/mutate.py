@@ -5295,6 +5295,16 @@ MUTATIONS += [
      '        hrs = " / ".join(f"{pl.hours(k_, n, b_):.2f}" for b_ in (pl.beta_pool, pl.b_hi, 1.0))\n',
      '        hrs = " / ".join(f"{pl.hours(k_, n, b_):.2f}" for b_ in (pl.beta_pool, pl.b_lo, 1.0))\n',
      _KT + 'TheOutput.test_the_high_beta_column_is_the_slowest'),
+    ("PK32 the minutes table's middle column is beta mid again",
+     'analysis/k_predictions.py',
+     '    bset = (pl.beta_pool, pl.b_hi, 1.0)\n',
+     '    bset = (pl.beta_pool, pl.beta_pool, 1.0)\n',
+     _KT + 'TheOutput.test_the_middle_columns_are_beta_high'),
+    ("PK33 the known negative's odds count one tail twice",
+     'analysis/k_predictions.py',
+     '    return hw, (1.0 if sd == 0 else phi(hi / sd) - phi(lo / sd))\n',
+     '    return hw, (1.0 if sd == 0 else 2 * phi(hi / sd) - 1)\n',
+     _KT + 'TheOutput.test_the_known_negatives_odds_take_both_tails'),
 ]
 
 def tracked() -> list[str]:
