@@ -138,15 +138,13 @@ class TheOutput(unittest.TestCase):
             return tab
         return mock.patch.object(G, "table", doctored)
 
-    CELLS = (("b2", "a book"), ("c3", "code"))
-
     def test_a_missing_request_stops_it(self):
-        # every arm, both levels, a book and a code document, an early, a middle and a late block
+        # every arm, both levels, every document, an early, a middle and a late block
         for arm in G.ARMS:
             for lv in LEVELS:
-                for doc, kind in self.CELLS:
+                for doc in JP.DOCS:
                     for blk in (0, 3, 5):
-                        with self.subTest(arm=arm, level=lv, doc=kind, block=blk), \
+                        with self.subTest(arm=arm, level=lv, doc=doc, block=blk), \
                                 self.doctor(lambda tab: tab.pop((arm, blk, G.tag_of(doc, lv)))):
                             stops(self, JP.load_g1, "counted")
 
@@ -159,23 +157,23 @@ class TheOutput(unittest.TestCase):
                 stops(self, JP.load_g1, "counted")
 
     def test_a_cell_left_out_stops_it(self):
-        # a counted request under 32 tokens, or ended by neither length nor stop, in every arm at both levels
+        # a counted request under 32 tokens, or ended by neither length nor stop, in every arm, level and document
         for arm in G.ARMS:
             for lv in LEVELS:
-                for doc, kind in self.CELLS:
+                for doc in JP.DOCS:
                     for change in ({"predicted_n": 10, "finish_reason": "stop"}, {"finish_reason": "abort"}):
-                        with self.subTest(arm=arm, level=lv, doc=kind, change=change), \
+                        with self.subTest(arm=arm, level=lv, doc=doc, change=change), \
                                 self.doctor(lambda tab: tab[(arm, 1, G.tag_of(doc, lv))]["row"].update(change)):
                             stops(self, JP.load_g1, "left out")
 
     def test_a_length_that_differs_between_blocks_stops_it(self):
         for arm in G.ARMS:
             for lv in LEVELS:
-                for doc, kind in self.CELLS:
+                for doc in JP.DOCS:
                     for blk in (0, 3, 5):
                         def shorten(tab, key=(arm, blk, G.tag_of(doc, lv))):
                             tab[key]["row"].update(predicted_n=tab[key]["row"]["predicted_n"] - 7)
-                        with self.subTest(arm=arm, level=lv, doc=kind, block=blk), self.doctor(shorten):
+                        with self.subTest(arm=arm, level=lv, doc=doc, block=blk), self.doctor(shorten):
                             stops(self, JP.load_g1, "differs between blocks")
 
     def test_the_estimator_gives_phase_gs_reported_figures(self):
@@ -207,13 +205,14 @@ class TheOutput(unittest.TestCase):
                             self.assertEqual(JP.window_lrate(r, k[(p, lv)]), JP.D.rate(r))
                         else:
                             self.assertGreater(JP.window_lrate(r, k[(p, lv)]), JP.D.rate(r))
-        # the shortest response of any arm sets k: each arm in turn made the shortest at one cell
+        # the shortest response of any arm sets k: each arm in turn made the shortest, at every cell
         for arm in G.ARMS:
             for lv in LEVELS:
-                with self.subTest(shortest=arm, level=lv):
-                    short = {key: (dict(r, predicted_n=40) if key[0] == arm and key[2] == "c1" and key[3] == lv
-                                   else r) for key, r in rows.items()}
-                    self.assertEqual(JP.k_of(short, blocks)[("c1", lv)], 40)
+                for doc in JP.DOCS:
+                    with self.subTest(shortest=arm, level=lv, doc=doc):
+                        short = {key: (dict(r, predicted_n=40) if key[0] == arm and key[2] == doc and key[3] == lv
+                                       else r) for key, r in rows.items()}
+                        self.assertEqual(JP.k_of(short, blocks)[(doc, lv)], 40)
 
     def test_a_shift_moves_only_the_arm_it_names(self):
         rows, blocks, _ = JP.load_g1()
