@@ -6,26 +6,34 @@ Written by `analysis/diag/nvml_energy_reads.py`. Read only: nothing on the card 
 - windows of 30 s; the counter read at each window's ends and, in between, at the interval named; the reference, nvmlDeviceGetPowerUsage, every 0.25 s; 3 rounds, the order rotated each round; 5 s between windows
 - kept: the counter's mean power over the window as a percentage of the reference's mean
 
-| round | condition | seconds | counter reads | counter, W | reference reads | reference, W | kept, % | P-states |
-|---|---|---|---|---|---|---|---|---|
-| 1 | the two ends only | 30.00 | 2 | 32.25 | 120 | 32.37 | 99.6 | P8 |
-| 1 | every 10 s | 30.00 | 4 | 32.23 | 120 | 32.26 | 99.9 | P8 |
-| 1 | every 1 s | 30.00 | 31 | 31.56 | 120 | 32.23 | 97.9 | P8 |
-| 1 | every 0.1 s | 30.00 | 301 | 19.90 | 120 | 32.09 | 62.0 | P8 |
-| 2 | every 10 s | 30.00 | 4 | 32.01 | 120 | 32.21 | 99.4 | P8 |
-| 2 | every 1 s | 30.00 | 31 | 29.91 | 120 | 32.14 | 93.1 | P8 |
-| 2 | every 0.1 s | 30.00 | 301 | 3.57 | 120 | 32.18 | 11.1 | P8 |
-| 2 | the two ends only | 30.00 | 2 | 32.25 | 120 | 32.29 | 99.9 | P8 |
-| 3 | every 1 s | 30.00 | 31 | 31.14 | 120 | 32.19 | 96.7 | P8 |
-| 3 | every 0.1 s | 30.00 | 301 | 16.84 | 120 | 32.17 | 52.3 | P8 |
-| 3 | the two ends only | 30.00 | 2 | 31.97 | 120 | 32.06 | 99.7 | P8 |
-| 3 | every 10 s | 30.00 | 4 | 31.80 | 120 | 32.09 | 99.1 | P8 |
+| round | condition | seconds | counter reads | counter, W | reference reads | reference, W | kept, % | field 186, W | P-states |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | the two ends only | 30.00 | 2 | 33.19 | 120 | 33.22 | 99.9 | - | P8 |
+| 1 | every 10 s | 30.00 | 4 | 32.59 | 120 | 32.71 | 99.7 | - | P8 |
+| 1 | every 1 s | 30.00 | 31 | 31.04 | 120 | 32.51 | 95.5 | - | P8 |
+| 1 | every 0.1 s | 30.00 | 301 | 12.65 | 120 | 32.29 | 39.2 | - | P8 |
+| 1 | the two ends only, field 186 every 0.1 s | 30.00 | 2 | 32.19 | 120 | 32.29 | 99.7 | 32.29 | P8 |
+| 2 | every 10 s | 30.00 | 4 | 32.19 | 120 | 32.30 | 99.6 | - | P8 |
+| 2 | every 1 s | 30.00 | 31 | 31.52 | 120 | 32.18 | 97.9 | - | P8 |
+| 2 | every 0.1 s | 30.00 | 301 | 19.92 | 120 | 32.34 | 61.6 | - | P8 |
+| 2 | the two ends only, field 186 every 0.1 s | 30.00 | 2 | 32.13 | 120 | 32.22 | 99.7 | 32.23 | P8 |
+| 2 | the two ends only | 30.00 | 2 | 31.87 | 120 | 31.97 | 99.7 | - | P8 |
+| 3 | every 1 s | 30.00 | 31 | 30.09 | 120 | 31.98 | 94.1 | - | P8 |
+| 3 | every 0.1 s | 30.00 | 301 | 27.12 | 120 | 32.01 | 84.7 | - | P8 |
+| 3 | the two ends only, field 186 every 0.1 s | 30.00 | 2 | 32.17 | 120 | 32.21 | 99.9 | 32.24 | P8 |
+| 3 | the two ends only | 30.00 | 2 | 32.19 | 120 | 32.27 | 99.8 | - | P8 |
+| 3 | every 10 s | 30.00 | 4 | 32.03 | 120 | 32.28 | 99.2 | - | P8 |
 
 ## Summary
 
-| condition | kept, % (median of the rounds) | lowest | highest |
-|---|---|---|---|
-| the two ends only | 99.7 | 99.6 | 99.9 |
-| every 10 s | 99.4 | 99.1 | 99.9 |
-| every 1 s | 96.7 | 93.1 | 97.9 |
-| every 0.1 s | 52.3 | 11.1 | 62.0 |
+The shortfall a read: the reference's energy less the counter's over the window, over the counter's reads, in joules and in milliseconds of the reference's power; the most over the rounds. It is an upper bound on what a read loses: it puts the whole shortfall, the two readings' own difference included, on the reads.
+
+| condition | kept, % (median of the rounds at P8) | lowest | highest | shortfall a read, J, most | ms, most |
+|---|---|---|---|---|---|
+| the two ends only | 99.8 | 99.7 | 99.9 | 1.52 | 47.5 |
+| every 10 s | 99.6 | 99.2 | 99.7 | 1.86 | 57.5 |
+| every 1 s | 95.5 | 94.1 | 97.9 | 1.82 | 57.0 |
+| every 0.1 s | 61.6 | 39.2 | 84.7 | 1.96 | 60.6 |
+| the two ends only, field 186 every 0.1 s | 99.7 | 99.7 | 99.9 | 1.51 | 46.8 |
+
+Windows set aside for leaving P8: 0 of 15.
