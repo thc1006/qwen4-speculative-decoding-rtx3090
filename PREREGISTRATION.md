@@ -4602,20 +4602,23 @@ carries" and "Rules" left open, and the harness follows it:
   reasoning text and then one with answer text, the final result's changes. A
   response cut inside its reasoning may close on a lone reasoning chunk.
 - The role chunk carries the `timings` when the first token's text changes
-  nothing in the parsed message. A first token whose text ends inside a
-  multibyte character makes no result at all, so the stream then has no role
-  chunk and its first `timings` carry `predicted_n` 2; that token counts as
-  one without a chunk of its own.
+  nothing in the parsed message. A token that leaves the generated text ending
+  inside a multibyte character makes no result at all, so a stream whose first
+  tokens do so has no role chunk, and its first `timings` carry a
+  `predicted_n` above 1 (2 when the second token completes the character);
+  each token before it counts as one without a chunk of its own.
 - A status other than 200, the server's reply when its first result is an
   error (`tools/server/server-context.cpp` 5439-5442), is not answered, as an
   error event is not.
 - After a stream breaks, the runner waits 5 s for its server to exit. A server
   that has exited makes the attempt a crash; one still running makes it an
-  attempt that does not count. A server still on its way down after the wait,
-  writing a backtrace for instance, sends the next request no status at all:
-  that crash is then the broken request's, classed from that request's part of
-  the server log, and the next request is sent again as one not yet tried. The
-  report names both requests.
+  attempt that does not count. When the next request on that server gets no
+  status line at all, the server is taken to be going down with the broken
+  stream: the runner stops it, the crash is the broken request's, classed from
+  that request's part of the server log, and the next request is sent again as
+  one not yet tried. The report names both requests. A request that has its
+  own part of the server log, or follows a request that was answered, keeps
+  its own crash.
 - Prediction 4 is scored on question 1's two verdicts: depth 1 shown more than
   2 % slower than depth 2 over the 100 prompts and not over the long set. The
   depth the rule then gives also rests on eligibility, which prediction 2
