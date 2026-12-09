@@ -3820,6 +3820,17 @@ MUTATIONS += [
      '| `spec-mtpe-n1` | 1.3074 | 1.2906 to 1.3242 | faster |',
      'tests.test_h_predictions.TheRegistration.'
      'test_every_decimal_in_phase_hs_results_is_one_the_report_prints_or_the_registration_states'),
+    ("H16 the committed description is not what analysis/h_more.py prints",
+     'analysis/h_more_h1_20261209_021336.md',
+     '| spec-mtpe-n1 over baseline | 1.2756; 306; 1.000 |',
+     '| spec-mtpe-n1 over baseline | 1.2757; 306; 1.000 |',
+     'tests.test_h_predictions.TheOutput.test_the_committed_description_is_the_scripts'),
+    ("H17 the described section carries a decimal neither output has",
+     'PREREGISTRATION.md',
+     'over `baseline` 1.3001; over the pairs in which both stopped before it, 1.3471',
+     'over `baseline` 1.3001; over the pairs in which both stopped before it, 1.3472',
+     'tests.test_h_predictions.TheRegistration.'
+     'test_every_decimal_in_phase_hs_results_is_one_the_report_prints_or_the_registration_states'),
     ("H12 the registration's decimal check reads the results too",
      'tests/test_h_predictions.py',
      '    return s if i < 0 else s[:i]',

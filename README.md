@@ -516,10 +516,21 @@ more keep Phase G's depth 1, and phases with thinking off or requests in
 flight keep depth 1, as Phase E decided; those depths were chosen on the
 stock build, and run here on the #33778 build.
 
+Two limits were described after the results. MTP's gain was smaller on
+responses that ran to the 512-token cap than on those that stopped before it:
+1.2756 against 1.3471 at depth 1 and 1.3001 against 1.4596 at depth 2, on the
+stock build. Over the pairs at the cap, depth 1 over depth 2 was 0.9796 on the
+stock build and 0.9643 on the #33778 build, so the choice of depth 2 rests
+most on the shorter responses. Responses with thinking on often run well past
+512 tokens, which was not measured. And the run is one session; no second
+session on another day has been run
+([described](PREREGISTRATION.md#phase-h-described-after-the-results-2026-12-09)).
+
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and
 caveats](PREREGISTRATION.md#phase-h-results-2026-12-09),
 [report](analysis/h_report_h1_20261209_021336.md),
+[described](analysis/h_more_h1_20261209_021336.md),
 [raw data](results/h1_20261209_021336).
 
 ## The crashes

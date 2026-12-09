@@ -4085,3 +4085,34 @@ build, and `spec-mtpe-n1` over `baseline` 1.2756; with more than ten prompts
 left out, none of these is judged. In decode windows the card ran at a mean
 SM clock of 1,917 to 1,920 MHz in every arm, at 353 W without speculation and
 358 to 370 W with it.
+
+### Phase H, described after the results, 2026-12-09
+
+Written after the results, from `analysis/h_more_h1_20261209_021336.md`
+(`analysis/h_more.py`), and judged by nothing: the verdicts and the decision
+above stand as `analysis/h_report.py` gives them. Two things the results
+section did not say.
+
+MTP's gain depends on how far a response runs. Without speculation the decode
+rate hardly moved with the length of the response: its medians were 123.6
+tok/s for responses under 128 tokens and 123.1 for those at the 512-token
+cap. With MTP they fell: on the stock build from 169.6 to 156.0 at depth 1 and
+from 195.6 to 157.3 at depth 2. Over the request pairs in which both responses
+reached the cap, `spec-mtpe-n1` over `baseline` was 1.2756 and `spec-mtpe-n2`
+over `baseline` 1.3001; over the pairs in which both stopped before it, 1.3471
+and 1.4596, the MTP response being on average 1.037 and 1.066 times as long.
+Depth 1 over depth 2 was 0.9796 on the stock build and 0.9643 on the #33778
+build over the pairs at the cap, and 0.9195 and 0.9083 over the pairs that
+stopped before it. The choice of depth 2 therefore rests most on responses
+that ended before 512 tokens; on the #33778 build, which later phases use,
+depth 1 was still below depth 2 at the cap. The pairs at the cap and those
+before it come mostly from different prompts, so these figures do not
+separate the part of a response being decoded from the kind of prompt.
+Responses with thinking on often run far past 512 tokens, which this phase
+did not measure.
+
+The run is one session. Its six blocks, each with its own server starts, gave
+`spec-mtpe-n1` over `baseline` from 1.3032 to 1.3113 and depth 1 over depth 2
+on the #33778 build from 0.9364 to 0.9439, but a second session on another
+day, as A2 was for Phase A, has not been run, and the intervals above cover
+this session alone.

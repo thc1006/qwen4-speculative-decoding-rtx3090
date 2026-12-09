@@ -30,6 +30,8 @@ OUTPUT = ROOT / "analysis" / "h_predictions_output.md"
 PROVENANCE = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
 PROMPTS = ROOT / "bench" / "prompts" / "h_prompts.jsonl"
 REPORT = ROOT / "analysis" / "h_report_h1_20261209_021336.md"
+MORE = ROOT / "analysis" / "h_more_h1_20261209_021336.md"
+RUN = ROOT / "results" / "h1_20261209_021336"
 RESULTS = "### Phase H results, "
 # a number with one decimal point, not part of a version (1.1.1) or a name; a
 # full stop after it ends a sentence
@@ -66,6 +68,13 @@ class TheOutput(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout, OUTPUT.read_text(encoding="utf-8"))
 
+    def test_the_committed_description_is_the_scripts(self):
+        p = subprocess.run([sys.executable, str(ROOT / "analysis" / "h_more.py"), str(RUN)], cwd=ROOT,
+                           capture_output=True, text=True, timeout=300,
+                           env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout, MORE.read_text(encoding="utf-8"))
+
     def test_it_refuses_results_git_does_not_track(self):
         with mock.patch.object(HP, "untracked_or_modified", lambda rel: [f"{rel}/sq1/extra.json"]), \
                 self.assertRaises(SystemExit) as e:
@@ -91,13 +100,15 @@ class TheRegistration(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_every_decimal_in_phase_hs_results_is_one_the_report_prints_or_the_registration_states(self):
-        # the run's figures come from analysis/h_report.py's committed output; the
+        # the run's figures come from analysis/h_report.py's committed output, or
+        # analysis/h_more.py's for the section described after the results; the
         # registration's own (its cost line, its levels) may be quoted. The one
         # derived figure, the run's 10,875 s as 3.0 h, is taken out by its phrase.
         res = " ".join(results_part().split())
         self.assertIn("10,875 s, or 3.0 h", res)
         # the licence's "3.0" in the registration is not a figure the results may lean on
         known = (set(DECIMAL.findall(REPORT.read_text(encoding="utf-8")))
+                 | set(DECIMAL.findall(MORE.read_text(encoding="utf-8")))
                  | set(DECIMAL.findall(registration_part().replace("CC BY-SA 3.0", ""))))
         missing = sorted(set(DECIMAL.findall(res.replace("10,875 s, or 3.0 h", ""))) - known)
         self.assertEqual(missing, [])
