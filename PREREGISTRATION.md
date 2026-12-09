@@ -4612,13 +4612,16 @@ carries" and "Rules" left open, and the harness follows it:
   error event is not.
 - After a stream breaks, the runner waits 5 s for its server to exit. A server
   that has exited makes the attempt a crash; one still running makes it an
-  attempt that does not count. When the next request on that server gets no
-  status line at all, the server is taken to be going down with the broken
+  attempt that does not count. When the next request's connection to that
+  server is refused or closed before any status line, the request having no
+  part of the server log, the server is taken to be going down with the broken
   stream: the runner stops it, the crash is the broken request's, classed from
   that request's part of the server log, and the next request is sent again as
-  one not yet tried. The report names both requests. A request that has its
-  own part of the server log, or follows a request that was answered, keeps
-  its own crash.
+  one not yet tried. The report names both requests, and weighs the broken
+  request's prompt once in the crash rule. A request that gets a status line,
+  has its own part of the server log, or follows a request that was answered,
+  keeps its own crash; one with no status line by its deadline is a hang, as
+  any request is.
 - Prediction 4 is scored on question 1's two verdicts: depth 1 shown more than
   2 % slower than depth 2 over the 100 prompts and not over the long set. The
   depth the rule then gives also rests on eligibility, which prediction 2
