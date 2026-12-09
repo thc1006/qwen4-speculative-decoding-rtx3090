@@ -4085,3 +4085,69 @@ build, and `spec-mtpe-n1` over `baseline` 1.2756; with more than ten prompts
 left out, none of these is judged. In decode windows the card ran at a mean
 SM clock of 1,917 to 1,920 MHz in every arm, at 353 W without speculation and
 358 to 370 W with it.
+
+### Phase H, described after the results, 2026-12-09
+
+Written after the results from `analysis/h_more_h1_20261209_021336.md`
+(`analysis/h_more.py`, which prints this text). Nothing in it is judged; the
+verdicts and the decision in the results stand.
+
+Each arm gave each prompt a response of the same length in all 6 blocks, so a
+prompt's 6 request pairs fall in one class, and the classes below are sets of
+prompts. Of each arm's 600 responses, 318 to 336 were cut at the 512-token
+cap, 126 to 150 of them before any answer text; how much further a response
+with thinking on would have run was not measured. Every arm reached the cap at
+all 10 general questions, at 9 of the 10 brainstorming and 9 of the 10
+creative-writing prompts and at 8 of the 10 code prompts; no arm reached it at
+any of the 10 maths prompts or at 8 of the 10 closed questions.
+
+Median decode rate in tokens a second, over the responses shorter than 128
+tokens (3 to 5 prompts, not the same ones in every row) and over those at the
+cap:
+
+| arm | shorter than 128 tokens | at the cap |
+|---|---|---|
+| `baseline` | 123.6 | 123.1 |
+| `spec-mtpe-n1` | 169.6 | 156.0 |
+| `spec-mtpe-n2` | 195.6 | 157.3 |
+| `baseline-pr33778` | 123.2 | 123.0 |
+| `spec-mtpe-n1-pr33778` | 172.7 | 154.3 |
+| `spec-mtpe-n2-pr33778` | 199.1 | 157.9 |
+
+Ratios over the request pairs in which both responses reached the cap and in
+which both stopped before it, geometric means of per-request ratios, with the
+prompts behind them:
+
+| comparison | both at the cap | prompts | both before it | prompts |
+|---|---|---|---|---|
+| `spec-mtpe-n1` over `baseline` | 1.2756 | 51 | 1.3471 | 43 |
+| `spec-mtpe-n2` over `baseline` | 1.3001 | 53 | 1.4596 | 44 |
+| `spec-mtpe-n1-pr33778` over `baseline-pr33778` | 1.2698 | 51 | 1.3466 | 43 |
+| `spec-mtpe-n2-pr33778` over `baseline-pr33778` | 1.3146 | 53 | 1.4778 | 44 |
+| `spec-mtpe-n1` over `spec-mtpe-n2` | 0.9796 | 53 | 0.9195 | 42 |
+| `spec-mtpe-n1-pr33778` over `spec-mtpe-n2-pr33778` | 0.9643 | 53 | 0.9083 | 42 |
+
+MTP's gain was smaller at the prompts whose responses ran to the cap than at
+those that stopped before it, and so was depth 2's margin over depth 1. At the
+cap, depth 1 over depth 2 was 0.9796 on the stock build and 0.9643 on the
+#33778 build; before it, 0.9195 and 0.9083. These are point estimates over 53
+and 42 prompts, and the rule judges a bound, not an estimate. Of the summed
+log ratio of depth 1 over depth 2 over all 600 pairs, the pairs that stopped
+before the cap hold 75 % on the stock build and 66 % on the #33778 build. The
+two classes are different prompts, so these figures do not separate the part
+of a response being decoded from the kind of prompt. The classes are also
+chosen by response length, which speculation changes; for that reason, among
+others, Phase A's revision rejected such a set as its primary analysis. Phase
+H's registration describes, and does not judge, one set chosen by length, the
+prompts at which every request reached the cap (51 here), and gives no reason
+for it. For `spec-mtpe-n1` over `baseline` and `spec-mtpe-n1-pr33778` over
+`baseline-pr33778`, the class at the cap is that set; the other classes here,
+taken comparison by comparison, were not registered. The results section's
+0.9803 and 0.9650 are over those 51 prompts; the table keeps, for each
+comparison, the prompts at which its own two arms did.
+
+The run is one session. Its 6 blocks, each with its own server starts, gave
+`spec-mtpe-n1` over `baseline` from 1.3032 to 1.3113 and depth 1 over depth 2
+on the #33778 build from 0.9364 to 0.9439; no second session on another day,
+as A2 was for Phase A, has been run, and the intervals in the results cover
+this session alone.
