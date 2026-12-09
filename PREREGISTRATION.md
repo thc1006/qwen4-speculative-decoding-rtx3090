@@ -4583,3 +4583,42 @@ alone.
 requests in flight; long prompts; responses past 2,048 tokens; streaming's
 cost on the baseline, which the known negative does not measure; the card
 with its clock offsets.
+
+### Revision, 2026-12-09, before any Phase I data
+
+Written with the harness (`bench/I_HARNESS.md`), before any Phase I data: no
+Phase I run, smoke test or pilot had taken place. Read again against the
+#33778 clone at 5ad48a079, the server settles what "What a streamed response
+carries" and "Rules" left open, and the harness follows it:
+
+- A client cannot see that a chunk without `timings` is "followed by one that
+  carries the same token's timings": no chunk names its token, and `created`
+  counts whole seconds. One result makes at most one chunk for the reasoning
+  and one for the answer, in that order, with `timings` on the last
+  (`common/chat.cpp` 244-261, `tools/server/server-task.cpp` 1156-1168). The
+  rule read is that structure: within the stream, a chunk without `timings` is
+  a reasoning chunk immediately followed by an answer chunk that carries them.
+- The closing chunks before the `finish_reason` chunk are at most one with
+  reasoning text and then one with answer text, the final result's changes. A
+  response cut inside its reasoning may close on a lone reasoning chunk.
+- The role chunk carries the `timings` when the first token's text changes
+  nothing in the parsed message. A first token whose text ends inside a
+  multibyte character makes no result at all, so the stream then has no role
+  chunk and its first `timings` carry `predicted_n` 2; that token counts as
+  one without a chunk of its own.
+- A status other than 200, the server's reply when its first result is an
+  error (`tools/server/server-context.cpp` 5439-5442), is not answered, as an
+  error event is not.
+- After a stream breaks, the runner waits 5 s for its server to exit. A server
+  that has exited makes the attempt a crash; one still running makes it an
+  attempt that does not count. A server still on its way down after the wait,
+  writing a backtrace for instance, sends the next request no status at all:
+  that crash is then the broken request's, classed from that request's part of
+  the server log, and the next request is sent again as one not yet tried. The
+  report names both requests.
+- Prediction 4 is scored on question 1's two verdicts: depth 1 shown more than
+  2 % slower than depth 2 over the 100 prompts and not over the long set. The
+  depth the rule then gives also rests on eligibility, which prediction 2
+  scores.
+- A stream that breaks during a server's warm-up fails the warm-up, and is
+  counted as Phase H counts a warm-up that fails.
