@@ -52,6 +52,42 @@ CONF (JSON):
   max_tokens    tokens generated (default: the request's max_tokens)
   build         the startup line's `build N (commit)` (default 12992 (a274a3948),
                 the stock build's)
+  stream        Phase I: a request with `"stream": true` is answered as the
+                #33778 server streams it (tests/fake_stream.py), chunked, with
+                timings only when it asked for `timings_per_token` and the
+                usage chunk only when it asked for usage; this dict's `think`,
+                `hold`, `hold_end` and `pattern` shape it (a rule's own
+                `stream` dict over it). Rules for a streamed request, each at
+                event `at` (default: the middle):
+                  stream_error    an error event there, and the end
+                  stream_close    the connection closed there, no [DONE]
+                  stream_die      the server exits there
+                  stream_untimed  chunk `at` without its timings
+                  stream_fall     chunk `at`'s `key` (predicted_n) lowered
+                  stream_pings    `n` pings first, `every_s` apart (0.2)
+                  stream_pinghang pings every `every_s` from event `at` on,
+                                  never answering
+                  stream_slow     `delay_s` before every event
+                  stream_batch    every event in one HTTP chunk
+                  stream_close_dying  the connection closed at `at`, then no
+                                  status for any request, and the server
+                                  exits `die_after_s` (3) later; `xid`: codes
+                                  written to xid.log, naming it, at the close
+                  die_silent      no status and no line of the request in the
+                                  log; the server exits `die_after_s` (0.5) later
+                  status_500      no stream: an HTTP 500 with a JSON error, as the
+                                  server answers an error that is its first
+                                  result, after the request's `new prompt`
+                                  line and before any prefill
+                  status_500_bare the same with no line of the request in the
+                                  log, and the server exiting `die_after_s`
+                                  later when that is given
+                  stream_stall    `n` pings `every_s` apart first, then
+                                  nothing, the connection held open
+                Streamed requests get their status line and headers before
+                prefill, as the server's begin result sends them
+                (server-context.cpp 4300-4308), unless `stream_begin` is
+                false in CONF.
 """
 from __future__ import annotations
 
@@ -64,6 +100,9 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fake_stream as FS  # noqa: E402
 
 
 def batch_starts(n: int, user_start: int, ub: int, n_batch: int = 2048) -> list[int]:
@@ -200,6 +239,10 @@ def make_handler(sv: Server):
                 self.reply(404, {"error": "no"})
 
         def do_POST(self):
+            if getattr(sv, "dying", False):
+                # a server on its way down: the connection closes with no status line
+                self.close_connection = True
+                return
             n = int(self.headers.get("Content-Length") or 0)
             b = json.loads(self.rfile.read(n) or b"{}")
             if self.path == "/v1/chat/completions":
@@ -215,12 +258,28 @@ def make_handler(sv: Server):
             n = sv.ntokens(text)
             rule = sv.rule_for(text)
             do = rule["do"] if rule else None
+            if do == "die_silent":
+                threading.Timer(rule.get("die_after_s", 0.5), lambda: os._exit(134)).start()
+                self.close_connection = True
+                return
+            if do == "status_500_bare":
+                if rule.get("die_after_s") is not None:
+                    threading.Timer(rule["die_after_s"], lambda: os._exit(134)).start()
+                self.reply(500, {"error": {"code": 500, "message": "fake failure", "type": "server_error"}})
+                return
+            self.began = False
+            if b.get("stream") and do != "status_500" and c.get("stream_begin", True):
+                self.begin()
             with sv.lock:
                 task = sv.task
                 sv.task += 1
             sv.log(f"slot launch_slot_: id  0 | task {task} | processing task, is_child = 0")
             sv.log(f"slot   operator(): id  0 | task {task} | new prompt, n_ctx_slot = {sv.ctx}, n_keep = 0, "
                    f"task.n_tokens = {n}")
+            if do == "status_500":
+                # an error as the first result: no prefill, no checkpoint
+                self.reply(500, {"error": {"code": 500, "message": "fake failure", "type": "server_error"}})
+                return
             starts = batch_starts(n, c.get("user_start", 24), sv.ub)
             if do == "batch_off" and len(starts) > 2:
                 starts[2] += 1
@@ -289,10 +348,81 @@ def make_handler(sv: Server):
                        f"dur(b,g,a) = 0.007, 82.188, 0.262 ms")
             sv.log(f"slot      release: id  0 | task {task} | stop processing: n_tokens = {n + m}, truncated = 0")
             timings["prompt_n"] = n - rule.get("short", 100) if do == "reuse" else n
+            if b.get("stream"):
+                self.stream(b, m, n, rule)
+                return
             self.reply(200, {"choices": [{"finish_reason": "length",
                                           "message": {"content": "x " * 4, "reasoning_content": "think"}}],
                              "usage": {"prompt_tokens": n, "completion_tokens": m},
                              "timings": timings})
+
+        def begin(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.flush()
+            self.began = True
+
+        def write_chunk(self, data: bytes) -> None:
+            self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
+            self.wfile.flush()
+
+        def stream(self, b: dict, m: int, n: int, rule) -> None:
+            """Phase I: the response as the #33778 server streams it, and a rule's fault."""
+            sc = {**(sv.conf.get("stream") or {}), **((rule or {}).get("stream") or {})}
+            ev = FS.build(m, sv.depth if sv.mtp else 0, think=sc.get("think"), hold=tuple(sc.get("hold", ())),
+                          hold_end=sc.get("hold_end", 0), pattern=sc.get("pattern"), utf8=bool(sc.get("utf8")),
+                          timings=bool(b.get("timings_per_token")),
+                          include_usage=bool((b.get("stream_options") or {}).get("include_usage")), prompt_n=n)
+            do = rule["do"] if rule else None
+            at = (rule or {}).get("at", len(ev) // 2)
+            if do in ("stream_untimed", "stream_fall"):
+                c = [e for e in ev if isinstance(e, dict)][at]
+                if do == "stream_untimed":
+                    c.pop("timings", None)
+                else:
+                    c["timings"][rule.get("key", "predicted_n")] = 0
+            if do == "stream_error":
+                ev = ev[:at] + [("error", {"code": 500, "message": "fake failure", "type": "server_error"})]
+            if do in ("stream_pings", "stream_stall"):
+                ev = [":"] * rule.get("n", 2) + ev
+            if not self.began:
+                self.begin()
+            if do == "stream_batch":
+                self.write_chunk(b"".join(FS.encode(ev)))
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+                return
+            if do == "stream_close_dying":
+                for raw in FS.encode(ev[:at]):
+                    self.write_chunk(raw)
+                if rule.get("xid"):
+                    sv.write_xid(rule["xid"], "own")
+                sv.dying = True
+                threading.Timer(rule.get("die_after_s", 3), lambda: os._exit(134)).start()
+                self.close_connection = True
+                return
+            for i, raw in enumerate(FS.encode(ev)):
+                if do == "stream_close" and i == at:
+                    self.close_connection = True
+                    return
+                if do == "stream_die" and i == at:
+                    sys.stdout.flush()
+                    os._exit(134)
+                if do == "stream_pinghang" and i == at:
+                    while True:
+                        self.write_chunk(b":\n\n")
+                        time.sleep(rule.get("every_s", 0.2))
+                if do in ("stream_pings", "stream_stall") and raw == b":\n\n":
+                    time.sleep(rule.get("every_s", 0.2))
+                if do == "stream_stall" and raw != b":\n\n":
+                    time.sleep(10_000)
+                if do == "stream_slow":
+                    time.sleep(rule.get("delay_s", 0.03))
+                self.write_chunk(raw)
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
 
     return H
 

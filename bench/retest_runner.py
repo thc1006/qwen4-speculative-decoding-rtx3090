@@ -88,6 +88,7 @@ from __future__ import annotations
 
 import hashlib
 import concurrent.futures as cf
+import http.client
 import importlib.util
 import json
 import re
@@ -1211,9 +1212,53 @@ if BIN_SUFFIX:
         if _s and (_s.endswith(BIN_SUFFIX) or BIN_SUFFIX.endswith(_s)):
             sys.exit(f"{_n}={_s!r} and BENCH_BIN_SUFFIX={BIN_SUFFIX!r}: one ends with the other, so an "
                      f"arm name would read two ways")
+# Phase I (bench/I_HARNESS.md, items 2 to 8): BENCH_STREAM=on streams every request
+# (`chat_stream`, read by bench/i_stream.py) but those of an arm whose name ends with
+# BENCH_NOSTREAM_SUFFIX, which runs its name's server, same argv, with its requests
+# not streamed. The suffix is the outermost of the five,
+# `<base>[HARDCAP][-c<N>][PIN][BIN][NOSTREAM]`, resolved first. Phase I's alone
+# (BENCH_PROMPTS=h100; `i_problems` holds the rest of its settings).
+STREAM = _env_bool("BENCH_STREAM", False)
+NOSTREAM_SUFFIX = os.environ.get("BENCH_NOSTREAM_SUFFIX", "").strip()
+# how long a stream that broke waits for its server to exit before it is read as
+# a stream broken on a live server (`stream_server_gone`)
+STREAM_EXIT_WAIT_S = _env_int("BENCH_STREAM_EXIT_WAIT_S", 5, 0, 60)
+if STREAM and PROMPT_SET_NAME != "h100":
+    sys.exit(f"BENCH_STREAM=on is Phase I's (BENCH_PROMPTS=h100), not {PROMPT_SET_NAME}'s")
+if NOSTREAM_SUFFIX:
+    if not STREAM:
+        sys.exit("BENCH_NOSTREAM_SUFFIX names the arms whose requests are not streamed: it needs BENCH_STREAM=on")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", NOSTREAM_SUFFIX) or NOSTREAM_SUFFIX in (".", ".."):
+        sys.exit(f"BENCH_NOSTREAM_SUFFIX={NOSTREAM_SUFFIX!r} is not a name an arm may have; it becomes part of a "
+                 f"treatment identity and of a filename")
+    if re.search(r"-c[0-9]+$", NOSTREAM_SUFFIX):
+        sys.exit(f"BENCH_NOSTREAM_SUFFIX={NOSTREAM_SUFFIX!r} ends like the concurrency suffix -c<N>, so an arm "
+                 f"name would read two ways")
+    for _n, _s in (("BENCH_HARDCAP_SUFFIX", HARDCAP_SUFFIX), ("BENCH_PIN_SUFFIX", PIN_SUFFIX),
+                   ("BENCH_BIN_SUFFIX", BIN_SUFFIX)):
+        if _s and (_s.endswith(NOSTREAM_SUFFIX) or NOSTREAM_SUFFIX.endswith(_s)):
+            sys.exit(f"{_n}={_s!r} and BENCH_NOSTREAM_SUFFIX={NOSTREAM_SUFFIX!r}: one ends with the other, so an "
+                     f"arm name would read two ways")
+I_STREAM = None
+if STREAM:
+    _is_spec = importlib.util.spec_from_file_location("i_stream", Path(__file__).resolve().parent / "i_stream.py")
+    I_STREAM = importlib.util.module_from_spec(_is_spec)
+    _is_spec.loader.exec_module(I_STREAM)
 
 
 def parse_arm(arm: str) -> dict | None:
+    """`parse_bin_arm`, and under BENCH_STREAM=on `streamed`: false for an arm
+    whose name ends with BENCH_NOSTREAM_SUFFIX, resolved first, a real arm
+    winning as at every step. Without BENCH_STREAM the dict is as it was, so a
+    manifest's `arm_names` is unchanged for every run before Phase I."""
+    if NOSTREAM_SUFFIX and arm not in ARMS and arm.endswith(NOSTREAM_SUFFIX) and len(arm) > len(NOSTREAM_SUFFIX):
+        p = parse_bin_arm(arm[:-len(NOSTREAM_SUFFIX)])
+        return None if p is None else {**p, "streamed": False}
+    p = parse_bin_arm(arm)
+    return {**p, "streamed": True} if p is not None and STREAM else p
+
+
+def parse_bin_arm(arm: str) -> dict | None:
     """`parse_arm_names`, and under BENCH_BIN_SUFFIX `alt_bin`: whether the arm
     runs on BENCH_ALT_SERVER_BIN. The suffix is resolved first, a real arm
     winning as at every step. Without the suffix the dict is as it was, so a
@@ -1223,6 +1268,13 @@ def parse_arm(arm: str) -> dict | None:
         return None if p is None else {**p, "alt_bin": True}
     p = parse_arm_names(arm)
     return {**p, "alt_bin": False} if p is not None and BIN_SUFFIX else p
+
+
+def arm_is_streamed(arm: str) -> bool:
+    """Phase I: whether this arm's requests are streamed (BENCH_STREAM=on and no
+    BENCH_NOSTREAM_SUFFIX); False in every run before it."""
+    p = parse_arm(arm)
+    return bool(STREAM and p and p.get("streamed"))
 
 
 def parse_arm_names(arm: str) -> dict | None:
@@ -2336,11 +2388,17 @@ def check_driver() -> None:
         raise DriverGone(f"the driver (pid {DRIVER_PID}) is gone")
 
 
-def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_DEFAULT) -> dict:
+def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_DEFAULT,
+         stream: bool = False) -> dict:
     """`user` is a string for a single turn, or a list of message dicts for a
     real multi-turn exchange. The v1 set only ever used the first form, which is
     why its `multi_turn_1` / `multi_turn_2` tags are two independent single-turn
-    requests (ERRATA C3). The extended set uses the second."""
+    requests (ERRATA C3). The extended set uses the second.
+
+    Phase I (BENCH_STREAM=on): every request asks for `timings_per_token`, and a
+    streamed one (`stream`) for the stream and its usage, read by `chat_stream`;
+    the non-streamed arm's body is the streamed one's with `stream` false and no
+    `stream_options`. Without BENCH_STREAM the body is every earlier run's."""
     turns = user if isinstance(user, list) else [{"role": "user", "content": user}]
     body = {
         "model": "retest",
@@ -2350,6 +2408,13 @@ def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_D
         "seed": 42,
         "stream": False,
     }
+    if stream and not STREAM:
+        raise ValueError("a streamed request is Phase I's (BENCH_STREAM=on)")
+    if STREAM:
+        if stream:
+            body["stream"] = True
+            body["stream_options"] = {"include_usage": True}
+        body["timings_per_token"] = True
     # token ids arrive through logprobs on this endpoint - see module docstring.
     # At a274a3948 a request with logprobs makes the server rank the whole
     # vocabulary for every generated token, inside predicted_ms, so a timed run
@@ -2374,6 +2439,8 @@ def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_D
         # Pooled throughput then compares arms that did different amounts of
         # work. This is RETEST_TODO P1-3's "force ignore_eos + a hard cap".
         body["ignore_eos"] = True
+    if stream:
+        return chat_stream(body, timeout)
     req = urllib.request.Request(
         f"http://127.0.0.1:{PORT}/v1/chat/completions",
         data=json.dumps(body).encode("utf-8"),
@@ -2427,6 +2494,178 @@ def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_D
         "n_content_chars": len(content),
         "tokens": [x.get("id") for x in lp] if LOGPROBS else None,
     }
+
+
+class StreamBroken(Exception):
+    """Phase I: a streamed request not answered, its stream ended by an error
+    event, a status other than 200, or a connection that closed or failed before
+    `data: [DONE]`. `partial` is the row of what was read; `reached` whether a
+    status line came back at all (a server already dying sends none)."""
+
+    def __init__(self, why: str, partial: dict, reached: bool = True):
+        super().__init__(why)
+        self.partial = partial
+        self.reached = reached
+
+
+DONE_LINES = ("data: [DONE]", "data:[DONE]")
+
+
+def chat_stream(body: dict, timeout: float) -> dict:
+    """Phase I's streamed request (bench/I_HARNESS.md, items 4 and 5): answered at
+    `data: [DONE]`, after which nothing more is read. Before each read the
+    socket's timeout is what is left of `timeout`, so a request unanswered
+    within it raises TimeoutError however many pings arrived; an error event, a
+    status other than 200, or a connection that closes or fails first raises
+    StreamBroken. Each line's receive time is taken as it is read, in ms since
+    the request was sent."""
+    raw = json.dumps(body).encode("utf-8")
+    # the driver first: a request is never sent for a driver that is gone
+    check_driver()
+    t0 = time.perf_counter()
+    deadline = t0 + timeout
+    lines: list[tuple[str, float]] = []
+    why = None
+    reached = False
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
+    try:
+        try:
+            conn.request("POST", "/v1/chat/completions", body=raw, headers={"Content-Type": "application/json"})
+            resp = conn.getresponse()
+            reached = True
+            if resp.status != 200:
+                why = f"HTTP {resp.status}: {resp.read(4096).decode('utf-8', errors='replace')[:400]}"
+            while why is None:
+                left = deadline - time.perf_counter()
+                if left <= 0:
+                    raise TimeoutError(f"no data: [DONE] within {timeout} s")
+                if conn.sock is not None:
+                    conn.sock.settimeout(left)
+                got = resp.readline()
+                t = round((time.perf_counter() - t0) * 1000.0, 3)
+                if not got:
+                    why = "the connection closed before data: [DONE]"
+                    break
+                line = got.decode("utf-8", errors="replace").rstrip("\r\n")
+                lines.append((line, t))
+                if line in DONE_LINES:
+                    break
+        except TimeoutError:
+            raise
+        except (OSError, http.client.HTTPException) as e:
+            why = f"{type(e).__name__}: {e}"
+    finally:
+        conn.close()
+    wall_ms = (time.perf_counter() - t0) * 1000
+    rec = I_STREAM.read(lines)
+    row = stream_row(rec, t0, wall_ms)
+    # an error event ends the stream, and says why it ended
+    if rec["error"] is not None:
+        why = f"an error event: {json.dumps(rec['error'])[:400]}"
+    if why is not None or not rec["answered"]:
+        why = why or "not answered"
+        row["stream"]["error"] = why
+        row["stream_ok"] = False
+        raise StreamBroken(why, row, reached)
+    return row
+
+
+def stream_row(rec: dict, t0: float, wall_ms: float) -> dict:
+    """The row a streamed request records: `chat`'s fields from the final
+    timings and usage (so the whole-response rate is Phase H's), and the stream."""
+    t = (rec["closing"] or {}).get("timings") or {}
+    reasoning, content = rec["reasoning_content"], rec["content"]
+    return {
+        "wall_ms": wall_ms, "t_start": t0, "t_end": t0 + wall_ms / 1000.0,
+        "finish_reason": rec["closing"].get("finish_reason"),
+        "usage": rec["closing"].get("usage") or {},
+        "timings": t,
+        "predicted_ms": t.get("predicted_ms", 0),
+        "predicted_n": t.get("predicted_n", 0),
+        "upstream_reported_predicted_per_second": t.get("predicted_per_second", 0),
+        "predicted_per_second": t.get("predicted_per_second", 0),
+        "request_tok_s": (1000.0 * t["predicted_n"] / t["predicted_ms"]
+                          if t.get("predicted_ms") and t.get("predicted_n") else 0),
+        "draft_n": t.get("draft_n", 0),
+        "draft_n_accepted": t.get("draft_n_accepted", 0),
+        "content": content,
+        "reasoning_content": reasoning,
+        "thinking_suppressed": len(reasoning) == 0,
+        "n_reasoning_chars": len(reasoning),
+        "n_content_chars": len(content),
+        "tokens": None,
+        "streamed": True,
+        "stream_ok": rec["answered"] and not rec["problems"],
+        "stream": {k: rec[k] for k in ("answered", "error", "problems", "chunks_timed", "chunks_untimed", "pings",
+                                        "role_chunk", "tokens_without_chunk", "closing", "steps", "windows")},
+    }
+
+
+class LogParts:
+    """Phase I: the `new prompt` lines a server's log holds so far, read on from where the
+    last count stopped (whole lines only). Counted before each request is sent, it says
+    which part of the log is that request's, if any: a request answered with an HTTP error
+    before its `new prompt` line has none, and pairing by position would give it the next
+    request's."""
+
+    def __init__(self, path: Path):
+        self.path, self.off, self.n, self.tail = path, 0, 0, b""
+
+    def count(self) -> int:
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(self.off)
+                data = f.read()
+        except OSError:
+            return self.n
+        self.off += len(data)
+        lines = (self.tail + data).split(b"\n")
+        self.tail = lines.pop()
+        self.n += sum(1 for x in lines if G_NEW_PROMPT.search(x.decode("utf-8", errors="replace")))
+        return self.n
+
+
+def prev_stream_broken(inst_rows: list[dict]) -> bool:
+    """Phase I: whether the last request this server took was streamed and not
+    answered (its stream broke)."""
+    prev = inst_rows[-1] if inst_rows else None
+    return bool(STREAM and prev is not None and prev.get("streamed")
+                and not (prev.get("stream") or {}).get("answered"))
+
+
+def stream_server_gone(proc: subprocess.Popen) -> bool:
+    """After a broken stream: whether its server exits within BENCH_STREAM_EXIT_WAIT_S
+    (a server that crashed closes the connection as it dies, and may be reaped a
+    moment later)."""
+    try:
+        proc.wait(timeout=STREAM_EXIT_WAIT_S)
+        return True
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def record_json(rec) -> str:
+    """A record as JSON with indent 2, every run's form; under BENCH_STREAM=on each
+    `steps` list on one line, which indent 2 would spread over seven lines a step."""
+    if not STREAM:
+        return json.dumps(rec, indent=2, ensure_ascii=False)
+    flat: list[str] = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            out = {}
+            for k, v in x.items():
+                if k == "steps" and isinstance(v, list):
+                    flat.append(json.dumps(v, separators=(",", ":")))
+                    out[k] = f"@@steps{len(flat) - 1}@@"
+                else:
+                    out[k] = walk(v)
+            return out
+        if isinstance(x, list):
+            return [walk(v) for v in x]
+        return x
+    text = json.dumps(walk(rec), indent=2, ensure_ascii=False)
+    return re.sub(r'"@@steps(\d+)@@"', lambda m: flat[int(m.group(1))], text)
 
 
 # ----------------------------------------------------------------- main ----
@@ -3438,9 +3677,18 @@ def _g_record_path(arm: str, rep: int) -> Path:
     return OUT / f"{arm}__rep{rep}.json"
 
 
+def without_pending(res: dict) -> dict:
+    """The arm-run as its record keeps it: no server entry holds the runner's count of a request
+    still unanswered (`log_parts_unanswered`, Phase I), which a run stopped mid-request leaves."""
+    if not any("log_parts_unanswered" in s for s in res.get("servers") or []):
+        return res
+    return {**res, "servers": [{k: v for k, v in s.items() if k != "log_parts_unanswered"}
+                               for s in res.get("servers") or []]}
+
+
 def _g_write(res: dict) -> None:
-    rec = g_pilot_record(res) if LOAD_PILOT else res
-    _g_record_path(res["arm"], res["repeat"]).write_text(json.dumps(rec, indent=2, ensure_ascii=False) + "\n")
+    rec = g_pilot_record(res) if LOAD_PILOT else without_pending(res)
+    _g_record_path(res["arm"], res["repeat"]).write_text(record_json(rec) + "\n")
 
 
 def _g_gate(arm: str, rep: int, k: int) -> dict:
@@ -3475,8 +3723,8 @@ def _g_stop_run(res: dict, marker: str, body: dict, code: int, results: list) ->
     """Write the arm-run so far, the marker, every arm-run so far, and exit."""
     _g_write(res)
     (OUT / marker).write_text(json.dumps(body, indent=2, ensure_ascii=False) + "\n")
-    last = g_pilot_record(res) if LOAD_PILOT else res
-    (OUT / "all_results.json").write_text(json.dumps(results + [last], indent=2, ensure_ascii=False) + "\n")
+    last = g_pilot_record(res) if LOAD_PILOT else without_pending(res)
+    (OUT / "all_results.json").write_text(record_json(results + [last]) + "\n")
     print(f"\n=== RUN STOPPED: {marker} ===", flush=True)
     sys.exit(code)
 
@@ -3495,9 +3743,19 @@ def _g_finish_instance(arm: str, rep: int, inst: dict, rows: list[dict]) -> list
                                                    instance=inst.get("instance"))
     inst["ctx_facts"] = g_ctx_facts(text, CTX)
     segs = g_request_segments(text)
-    # the first `new prompt` is the warm-up's; the answered rows follow it in order
-    body = segs[1:]
-    for j, r in enumerate(rows):
+    # Phase I: each row's part is the one its count before sending names, when the next
+    # count (or the unanswered request's, or the log's end) shows one was written
+    end = inst.pop("log_parts_unanswered", None)
+    if STREAM and rows and all(isinstance(r.get("log_parts_before"), int) for r in rows):
+        bounds = [r["log_parts_before"] for r in rows] + [len(segs) if end is None else end]
+        for j, r in enumerate(rows):
+            p = bounds[j]
+            r.update(g_row_facts(r, segs[p] if bounds[j + 1] > p and p < len(segs) else None))
+        body = None
+    else:
+        # the first `new prompt` is the warm-up's; the answered rows follow it in order
+        body = segs[1:]
+    for j, r in enumerate(rows if body is not None else []):
         r.update(g_row_facts(r, body[j] if j < len(body) else None))
     counts = log_request_counts(text, len(rows), 1) if arm_spec_type(arm) else None
     for r, c in zip(rows, counts or []):
@@ -3527,6 +3785,8 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
     """
     extra = ARMS[arm_base(arm)]
     hardcap = arm_is_hardcap(arm)
+    # Phase I: this arm's requests streamed (its warm-up's too), read by `chat_stream`
+    streamed = arm_is_streamed(arm)
     attempts_max = 4 if LOAD_PILOT else 2
     crash_cap = None if LOAD_PILOT else 5
     gate_clocks = zeroed_gate_clocks(CRASH_GATE)
@@ -3541,6 +3801,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
     crashes_of: dict[str, list[dict]] = {}
     k = 0
     proc = inst = None
+    parts = None
     inst_rows: list[dict] = []
     mem_before = None
     i = 0
@@ -3563,6 +3824,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                 check_driver()
                 proc = start_server(extra, log_path, args_of_arm=extra, cpus=arm_cpus(arm),
                                     n_parallel=None, arm_env=arm_env_of(arm), server_bin=arm_server_bin(arm))
+                parts = LogParts(log_path) if STREAM else None
                 inst.update(server_pid=proc.pid, argv=proc._cmd)  # type: ignore[attr-defined]
                 res["argv"] = res["argv"] or proc._cmd             # type: ignore[attr-defined]
                 try:
@@ -3581,7 +3843,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                     t_wu0 = time.perf_counter()
                     try:
                         chat("You are concise.", "Warm up with a few sentences about the weather.",
-                             hardcap=hardcap, timeout=REQUEST_TIMEOUT_DEFAULT)
+                             hardcap=hardcap, timeout=REQUEST_TIMEOUT_DEFAULT, stream=streamed)
                         inst["warmup"] = {"ok": True}
                     except Exception as e:  # noqa: BLE001
                         inst["warmup"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
@@ -3593,22 +3855,41 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                                    REQUEST_TIMEOUT_DEFAULT, REQUEST_TIMEOUT_DEFAULT, t_wu0, mem_before)
                         phase, err = "warmup", e
             if phase is None:
+                # Phase I: the log's parts before this request, so that its own part is known
+                pb = parts.count() if STREAM and parts is not None else None
+                if pb is not None:
+                    inst["log_parts_unanswered"] = pb
                 t_req0 = time.perf_counter()
                 since_ready = t_req0 - inst["ready_perf"]
                 sent = True
                 try:
-                    r = chat(sysmsg, usermsg, hardcap=hardcap, timeout=timeout)
+                    r = chat(sysmsg, usermsg, hardcap=hardcap, timeout=timeout, stream=streamed)
+                except StreamBroken as e:
+                    # Phase I: not answered. A server that died makes it a crash; on a live one the
+                    # attempt is a row that does not count, sent again in the retry rounds. A connection
+                    # refused or closed before any status line, after a broken stream on this server, is
+                    # the server going down with that stream: a crash, whether or not it has exited yet
+                    # (it is stopped below). A request with no status line by its deadline is a hang,
+                    # as every request is (TimeoutError, below), not this
+                    if (not e.reached and prev_stream_broken(inst_rows)) or stream_server_gone(proc):
+                        phase, err = "request", e
+                    else:
+                        r = e.partial
                 except Exception as e:  # noqa: BLE001
                     if _is_timeout(e) and proc.poll() is None:
                         hung, proc = proc, None
                         g_hang(res, results, arm, rep, tag, attempt, k, hung, inst, inst_rows, limit, timeout,
                                t_req0, mem_before)
                     phase, err = "request", e
-                else:
+                if phase is None:
                     r.update(tag=tag, doc=meta.get("doc"), level=meta.get("level"), limit_s=limit,
                              within_limit=r["wall_ms"] / 1000.0 <= limit, attempt=attempt,
                              server_instance=k, server_pid=proc.pid, since_ready_s=since_ready,
                              offsets_zeroed=gate_clocks, crash_gate=CRASH_GATE, block=BLOCK)
+                    if STREAM:
+                        r["streamed"] = streamed
+                        r["log_parts_before"] = pb
+                        inst.pop("log_parts_unanswered", None)
                     res["rows"].append(r)
                     inst_rows.append(r)
                     if LOAD_PILOT:
@@ -3631,14 +3912,43 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
             # the warm-up's part, the answered rows' parts, then this request's
             segs = g_request_segments(text)
             idx = 1 + len(inst_rows)
+            # Phase I: a server that outlived BENCH_STREAM_EXIT_WAIT_S after a broken stream, and then
+            # refused or closed the next request's connection before any status line, died of the
+            # broken one when the log shows the broken request's own part and none for this one
+            # (each request's part known by the count before it was sent, never by position): the
+            # crash is that request's sending (its row does not count, and analysis/i_report.py
+            # weighs its prompt once), and this request is sent again, its attempt unspent. Any
+            # other case keeps this request's own crash: it got a status line, it has its own part
+            # of the log, or the broken request has none.
+            prev = inst_rows[-1] if inst_rows else None
+            pb = inst.get("log_parts_unanswered") if STREAM else None
+            moved = (STREAM and phase == "request" and isinstance(err, StreamBroken) and not err.reached
+                     and prev_stream_broken(inst_rows) and isinstance(pb, int)
+                     and isinstance(prev.get("log_parts_before"), int) and prev["log_parts_before"] < pb
+                     and len(segs) == pb)
+            ctag, cattempt = (prev["tag"], prev["attempt"]) if moved else (tag, attempt)
+            # the record describes the sending it is charged to: the broken request's. Its t_request_s
+            # runs to that stream's break; an own crash's runs from the request to the server's stop
+            cmeta = G_META.get(ctag, {}) if moved else meta
+            if moved:
+                idx = prev["log_parts_before"]
+                cerror = f"StreamBroken: {(prev.get('stream') or {}).get('error')}"
+                c_t_request = prev["wall_ms"] / 1000.0
+                c_since_ready = prev.get("since_ready_s")
+            else:
+                if isinstance(pb, int):
+                    idx = pb
+                cerror = f"{type(err).__name__}: {err}"
+                c_t_request = (t_crash - t_req0) if t_req0 is not None else None
+                c_since_ready = (t_req0 - inst["ready_perf"]) if t_req0 is not None else None
             seg = segs[idx] if phase == "request" and len(segs) > idx else None
-            n_log = seg["n_tokens"] if seg else meta.get("expected_tokens")
+            n_log = seg["n_tokens"] if seg else cmeta.get("expected_tokens")
             n4 = bool(seg and n_log is not None and (n_log - 4) in seg["checkpoints"])
             alloc = bool(G_ALLOC_FAIL.search(text))
             cls = crash_class(codes, n4)
-            entry = {"arm": arm, "repeat": rep, "block": BLOCK, "tag": tag, "doc": meta.get("doc"),
-                     "level": meta.get("level"), "attempt": attempt, "server_instance": k, "server_pid": pid,
-                     "phase": phase, "error": f"{type(err).__name__}: {err}", "returncode": rc,
+            entry = {"arm": arm, "repeat": rep, "block": BLOCK, "tag": ctag, "doc": cmeta.get("doc"),
+                     "level": cmeta.get("level"), "attempt": cattempt, "server_instance": k, "server_pid": pid,
+                     "phase": phase, "error": cerror, "returncode": rc,
                      "class": cls, "xid_lines": xl, "xid_codes": codes, "kernel_log_read": klog is not None,
                      "kernel_log_error": kerr,
                      "last_batch_start": (seg["batch_starts"][-1] if seg and seg["batch_starts"] else None),
@@ -3648,15 +3958,16 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                      "load_failure": phase == "startup" and not alloc and not (codes and 109 in codes),
                      # Phase H: a sent prompt's tokens are not known here (analysis/h_report.py counts them)
                      "sent": sent, "prompt_tokens_sent": ((None if PROMPT_SET_NAME == "h100"
-                                                           else meta.get("expected_tokens", 0)) if sent else 0),
+                                                           else cmeta.get("expected_tokens", 0)) if sent else 0),
                      # Phase H: no prompt's tokens are known before it is sent; the log's count, when it got that far
                      **({"log_n_tokens": n_log} if PROMPT_SET_NAME == "h100" else {}),
-                     "t_request_s": (t_crash - t_req0) if t_req0 is not None else None,
-                     "since_ready_s": (t_req0 - inst["ready_perf"]) if t_req0 is not None else None}
+                     "t_request_s": c_t_request,
+                     "since_ready_s": c_since_ready,
+                     **({"found_by": tag, "found_by_error": f"{type(err).__name__}: {err}"} if moved else {})}
             res["crashed"].append(entry)
-            crashes_of.setdefault(tag, []).append(entry)
-            print(f"    [{arm} rep{rep} s{k} {tag:18s}] CRASH ({phase}, class {cls}, attempt {attempt}): "
-                  f"{type(err).__name__}", flush=True)
+            crashes_of.setdefault(ctag, []).append(entry)
+            print(f"    [{arm} rep{rep} s{k} {ctag:18s}] CRASH ({phase}, class {cls}, attempt {cattempt}): "
+                  f"{type(err).__name__}{f', found by {tag}' if moved else ''}", flush=True)
             inst["wall_offset_end"] = _wall_offset()
             _g_finish_instance(arm, rep, inst, inst_rows)
             inst, inst_rows = None, []
@@ -3673,7 +3984,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                                               f"so the run stopped"],
                                  "stopped_by_crash_gate": True, "observed_arm_runs": len(results) + 1,
                                  "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, 3, results)
-            mine = crashes_of[tag]
+            mine = crashes_of.get(tag, [])
             if len(mine) >= attempts_max:
                 if LOAD_PILOT:
                     if any(c["load_failure"] for c in mine):
@@ -3766,6 +4077,33 @@ def g_scrub_pilot_log(path: Path) -> int:
 def g_pilot_row(r: dict) -> dict:
     out = {k: r.get(k) for k in G_PILOT_ROW}
     out["drafted_any"] = bool(r.get("draft_n"))
+    if STREAM:
+        out.update(i_pilot_fields(r))
+    return out
+
+
+# Phase I's load pilot (bench/I_HARNESS.md, item 7): what a row keeps of its stream,
+# counts and the checks' outcomes, no time, no rate and no ping count; and of each
+# window whether the response reached it, whether its end was placed, and where
+I_PILOT_ROW = ("streamed", "stream_ok", "stream_answered", "stream_error", "stream_problems", "chunks_timed",
+               "chunks_untimed", "tokens_without_chunk", "n_steps", "text_sha256", "windows")
+I_PILOT_WINDOW = ("w", "reached", "placed", "whole", "late_by", "end_n")
+
+
+def i_pilot_fields(r: dict) -> dict:
+    s = r.get("stream") if isinstance(r.get("stream"), dict) else None
+    text = (r.get("reasoning_content") or "") + "\x00" + (r.get("content") or "")
+    out = {"streamed": r.get("streamed"), "text_sha256": sha256_bytes(text.encode("utf-8")),
+           "stream_ok": r.get("stream_ok"), "stream_answered": None, "stream_error": None, "stream_problems": None,
+           "chunks_timed": None, "chunks_untimed": None, "tokens_without_chunk": None, "n_steps": None,
+           "windows": None}
+    if s is not None:
+        out.update(stream_answered=s.get("answered"), stream_error=s.get("error"),
+                   stream_problems=s.get("problems"), chunks_timed=s.get("chunks_timed"),
+                   chunks_untimed=s.get("chunks_untimed"), tokens_without_chunk=s.get("tokens_without_chunk"),
+                   n_steps=len(s.get("steps") or []),
+                   windows=[{**{k: w.get(k) for k in I_PILOT_WINDOW if k != "end_n"},
+                             "end_n": (w.get("end") or [None])[0]} for w in s.get("windows") or []])
     return out
 
 
@@ -3837,6 +4175,10 @@ def validate_resume_run(out: Path, arms: list[str], repeats: int, results: list[
                                  - set(res.get("unanswered") or [])) or len(set(got)) != len(got):
             problems.append(f"arm-run {arm} rep{rep}: its rows are {got}, not one for each request answered")
         for r in rows:
+            # Phase I: a streamed request that was not answered, or broke the registration's rules
+            if STREAM and r.get("streamed") and not r.get("stream_ok"):
+                problems.append(f"arm-run {arm} rep{rep} prompt {r.get('tag')}: its stream does not count "
+                                f"({(r.get('stream') or {}).get('error') or 'its rules'})")
             if not r.get("predicted_n"):
                 problems.append(f"arm-run {arm} rep{rep} prompt {r.get('tag')} produced no tokens")
     return problems + run_files_problems(out, expected)
@@ -3891,6 +4233,7 @@ def arm_problems(arms: list[str]) -> list[str]:
                    f"each slot's context; the log's n_ctx_slot would not be BENCH_CTX")
     out += g_problems(arms)
     out += h_problems(arms)
+    out += i_problems(arms)
     return out
 
 
@@ -3978,6 +4321,29 @@ def h_problems(arms: list[str]) -> list[str]:
     for name, got, b in (("LLAMA_SERVER_BIN", SERVER, H_STOCK_BUILD), ("BENCH_ALT_SERVER_BIN", ALT_SERVER, H_ALT_BUILD)):
         if os.path.realpath(got) != os.path.realpath(H_EXPECT[b]["server"]):
             out.append(f"{name}={got} is not the {b} build's llama-server, {H_EXPECT[b]['server']} (bench/h_builds.py)")
+    return out
+
+
+def i_problems(arms: list[str]) -> list[str]:
+    """Phase I's settings (bench/I_HARNESS.md, item 8): h100's at 2,048 tokens, every
+    arm on the alternate build, the requests streamed but the -nostream arm's."""
+    if not STREAM:
+        return []
+    out = []
+    if MAX_TOKENS != 2048:
+        out.append(f"BENCH_STREAM=on is Phase I's, whose requests send max_tokens 2048, not BENCH_MAX_TOKENS={MAX_TOKENS}")
+    if LOGPROBS:
+        out.append("BENCH_STREAM=on sends no logprobs: BENCH_LOGPROBS=off")
+    if CACHE_PROMPT != "off":
+        out.append(f"BENCH_STREAM=on sends cache_prompt false: BENCH_CACHE_PROMPT=off, not {CACHE_PROMPT}")
+    if IGNORE_EOS or HARDCAP_SUFFIX:
+        out.append("BENCH_STREAM=on: a response ends when the model stops or at 2,048 tokens, no hard cap")
+    if NOSTREAM_SUFFIX != "-nostream":
+        out.append(f"BENCH_STREAM=on: the arm whose requests are not streamed ends with -nostream "
+                   f"(analysis/d_report.py), so BENCH_NOSTREAM_SUFFIX=-nostream, not {NOSTREAM_SUFFIX!r}")
+    stock = sorted(a for a in arms if parse_arm(a) and not arm_is_alt_bin(a))
+    if stock:
+        out.append(f"BENCH_STREAM=on runs the #33778 build alone: {', '.join(stock)} would run on the stock build")
     return out
 
 
@@ -4276,6 +4642,15 @@ def main() -> None:
                                  "lib_sha256": x["lib_sha256"]} for b, x in H_EXPECT.items()},
             "build_tree": H_BUILDS[H_ALT_BUILD].get("tree")}
            if H_BUILDS else {}),
+        # Phase I: which arms stream, what every request adds, and where the client ran
+        **({"stream": True, "nostream_suffix": NOSTREAM_SUFFIX or None,
+            "arm_streamed": {a: arm_is_streamed(a) for a in arms},
+            "request_body": {"streamed": {"stream": True, "stream_options": {"include_usage": True},
+                                          "timings_per_token": True},
+                             "not_streamed": {"stream": False, "timings_per_token": True}},
+            "stream_exit_wait_s": STREAM_EXIT_WAIT_S,
+            "client_cpus": sorted(os.sched_getaffinity(0))}
+           if STREAM else {}),
         "fit_target": FIT_TARGET or None,
         "ordering": {
             "latin": "cyclic rotation, validated position-balanced before the run",
@@ -4321,7 +4696,7 @@ def main() -> None:
                     sys.exit(6)
                 rec = g_pilot_record(res) if LOAD_PILOT else res
                 results.append(rec)
-                _g_record_path(arm, rep).write_text(json.dumps(rec, indent=2, ensure_ascii=False) + "\n")
+                _g_record_path(arm, rep).write_text(record_json(rec) + "\n")
                 continue
             res = run_arm(arm, rep)
             res["teardown"] = TEARDOWN.get((arm, rep))
@@ -4380,8 +4755,7 @@ def main() -> None:
                     print("\n=== RUN STOPPED: the state check after a crash failed ===", flush=True)
                     sys.exit(3)
 
-    (OUT / "all_results.json").write_text(
-        json.dumps(results, indent=2, ensure_ascii=False) + "\n")
+    (OUT / "all_results.json").write_text(record_json(results) + "\n")
     print(f"\n=== wrote {OUT}/ ({len(results)} arm-runs) ===")
     # RUN_COMPLETE.json is the marker every downstream consumer trusts to mean
     # "this directory holds a whole run". It used to be written unconditionally
