@@ -4078,12 +4078,12 @@ def validate_resume_run(out: Path, arms: list[str], repeats: int, results: list[
                                  - set(res.get("unanswered") or [])) or len(set(got)) != len(got):
             problems.append(f"arm-run {arm} rep{rep}: its rows are {got}, not one for each request answered")
         for r in rows:
-            if not r.get("predicted_n"):
-                problems.append(f"arm-run {arm} rep{rep} prompt {r.get('tag')} produced no tokens")
             # Phase I: a streamed request that was not answered, or broke the registration's rules
             if STREAM and r.get("streamed") and not r.get("stream_ok"):
                 problems.append(f"arm-run {arm} rep{rep} prompt {r.get('tag')}: its stream does not count "
                                 f"({(r.get('stream') or {}).get('error') or 'its rules'})")
+            if not r.get("predicted_n"):
+                problems.append(f"arm-run {arm} rep{rep} prompt {r.get('tag')} produced no tokens")
     return problems + run_files_problems(out, expected)
 
 
