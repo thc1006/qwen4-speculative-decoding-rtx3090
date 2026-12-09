@@ -203,7 +203,8 @@ def load_smoke():
         if lab.endswith("base"):
             continue
         n = int(lab[-1])
-        got = [[float(x) for x in m.group(2).split(",")] for m in D.PER_POS.finditer(read(f"{SMOKE}/{lab}.server.log"))]
+        got = [[float(x) for x in m.group(2).split(",") if x.strip()]
+               for m in D.PER_POS.finditer(read(f"{SMOKE}/{lab}.server.log"))]
         if len(got) != 1 + len(SMOKE_PROMPTS) or any(len(x) != n for x in got):
             raise SystemExit(f"{SMOKE}/{lab}.server.log: {len(got)} acceptance lines, not one for the warm-up "
                              f"and one for each of the {len(SMOKE_PROMPTS)} prompts, each of {n} positions")
