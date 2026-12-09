@@ -4583,3 +4583,394 @@ alone.
 requests in flight; long prompts; responses past 2,048 tokens; streaming's
 cost on the baseline, which the known negative does not measure; the card
 with its clock offsets.
+
+## Phase J: MTP depth at long context, on the #33778 build
+
+Registered 2026-12-09, after Phase I's registration and before any Phase J
+data: no Phase J run, smoke test or pilot had taken place when this was first
+committed, and nothing in this repository records the #33778 build serving a
+context of more than 16,384 tokens (Phase H ran it at `-c 16384`). The
+harness is written after this text; what it must do is listed under "What
+the harness must do" and is set out in full in `bench/J_HARNESS.md` before
+any of it is written. Every planning figure below is printed by
+`analysis/j_predictions.py`, whose output is
+`analysis/j_predictions_output.md`; other numbers are cited where they
+appear. Any later revision is listed at the end of this section with what had
+run by then.
+
+**Why.** Phase G kept MTP at depth 1 for requests of 65,536 tokens or more,
+on the stock build. At 65,536 tokens depth 1 over depth 2 was 0.9494, its
+one-sided 97.5 % upper bound 0.9703, so depth 1 was shown more than 2 %
+slower; at 113,664 it was 0.9608, with a bound of 0.9838 against 0.98, and it
+was not; Phase G's rule needs both levels to move to depth 2. That reading
+rests on one session and on responses of unequal length. Every code response
+ran to the 512-token cap, while the book responses stopped at 75 to 385
+tokens at these two levels, each arm at a length of its own, and Phase G's
+reading over the cells in which every response reached 512 tokens kept too
+few documents to judge anything. Since then Phase H chose the #33778 build,
+which Phase G never ran: on short prompts #33778 multiplied depth 2's ratio
+to no speculation by 1.0116, and depth 1's by 0.9966, not shown to differ
+from 1. Phase H's description after the results found MTP's gain, and depth
+2's margin over depth 1, smaller on the prompts whose responses ran to the
+cap, and Phase I reads rates in windows of a streamed response.
+
+**Questions.** On the #33778 build, one request at a time, thinking on, on
+Phase G's eight documents at 65,536 and 113,664 tokens: (1) which depth Phase
+A's rule chooses when the two depths are read over the same number of
+generated tokens; (2) whether each depth is faster than no speculation there,
+and by more than 1 %; (3) whether the #33778 effect at long context, set
+against Phase G's run, differs from Phase H's on short prompts. (1) and (2)
+set the depth later phases use for requests of 65,536 tokens or more; (3) is
+reported with them and changes nothing.
+
+**Build.** The #33778 build alone, as Phase H registered it: its record is
+`docs/builds/a274a3948-pr33778.PROVENANCE.txt` (sha256
+cb2791b91d8e790857fedbbc6a841d125e950688bf8b3e1f4c3537d41e9edf48), its
+commit 5ad48a0798b5a832a1b480b0031ab4efa3784f65 and its tree
+7e0431bce466f98658f06a81b64d7fea40fdebcf, which the driver checks with the
+clone's status, the libraries' sha256 and the binary's version line, as it
+did for Phase H; every arm-run's server log must name commit 5ad48a079. The
+build differs from the stock one in the MTP head alone, and the graph without
+MTP is the same code (Phase H, "The two builds"); in Phase H every response
+was the same text on both builds. The stock build is not run.
+
+**Arms.** Four, in one 4 x 4 Williams square, four blocks, row order
+shuffled with seed 20261218: `baseline-pr33778`, `spec-mtpe-n1-pr33778` and
+`spec-mtpe-n2-pr33778`, whose requests are streamed, and
+`spec-mtpe-n2-pr33778-nostream`, the depth-2 server again with requests not
+streamed (the known negative, below). The server is Phase G's as it ran
+(`results/g1_20261208_110258`): Phase A's argv with a context of 114,688
+tokens (`-c 114688`, the memory fallback of Phase G's addenda) and f16 K/V
+for the target and the draft, Phase E's flags, one slot, no `-ub` or `-b`,
+on the #33778 build's binary. The two depth-2 arms have the same argv.
+Driver `bench/run_d.sh` with `D_RUN=j1`; report `analysis/j_report.py`.
+
+**Stock clocks.** As in Phases G, H and I: both clock offsets at 0 for the
+load pilot and the run, set, read back, checked and restored as Phase G's
+"Clock state" says.
+
+**Prompts.** The 16 prompts at 65,536 and 113,664 tokens of Phase G's run,
+from `bench/g_prompts_manifest_114688.json`, sha256
+`b1981537e38a28e5c5e7bad220ca62019a6a6f49ee77b31db901f4026c2f0e34`. Their
+prompt files are not committed; the driver's preflight compares them with
+the manifest (`python3 bench/g_prompts.py check --offline --ctx 114688`), as
+for Phase G. They hold 65,410 to 65,534 and 112,916 to 113,659 tokens with
+thinking on. Each arm-run sends them in Phase G's order with the requests at
+1,024 and 16,384 left out: documents b1 c1 b2 c2 b3 c3 b4 c4, and within
+each genre two documents start at 65,536 and two at 113,664.
+
+**Requests.** Phase G's: temperature 0, seed 42, `max_tokens` 512, no
+`logprobs`, `cache_prompt` false, thinking at the template's default (effort
+"high"), one at a time after Phase A's warm-up. The three streamed arms add
+`"stream": true`, `"stream_options": {"include_usage": true}` and
+`"timings_per_token": true`, as in Phase I; the non-streamed arm sends Phase
+G's body unchanged. A streamed response's chunks are read as Phase I's "What
+a streamed response carries" describes them. The server sends nothing on a
+streamed request before the first result of its generation, which follows
+the prompt's processing: it waits for that result before it sends the
+response's status (`tools/server/server-context.cpp` 5433-5461 at
+5ad48a079), and only then can the 30 s ping of a quiet stream start. In
+Phase G's run a prompt at 113,664 took up to 35.4 s.
+
+**The window.** For document p and level L, k(p, L) is the fewest tokens
+generated by any counted request of the three streamed arms for p at L, over
+the four blocks: a length every streamed response to that prompt reaches.
+Each streamed request is read over its first k(p, L) tokens, the window's end
+placed as Phase I places window 1's, with k(p, L) in place of 512: the last
+chunk that carries `timings` with the same `predicted_ms` as the first one
+whose `predicted_n` reaches k(p, L), which is the end of the step that
+generated token k(p, L) as far as the stream shows it, and the rate there is
+`predicted_n / predicted_ms`. A response of k(p, L) tokens is read whole. The
+same k(p, L) holds for the three arms and every block, so each is read over
+the same number of tokens of its own response; the texts may differ, since
+speculation does not preserve the output. k is set by this run's lengths,
+which speculation changes, but it cuts every response to a prompt at one
+point and leaves no prompt out. In Phase G each arm's length for a cell was
+the same in all six blocks; k would have been 512 at every code cell, where
+the window is the whole response, and 75 to 365 at the book cells, and the
+window would have left out 1.6 % of a response's tokens on average and
+22.0 % at most. With one k for every arm, the first token, whose time
+`predicted_ms` leaves out, weighs the same in each; with a request's time
+taken as even along it, the window moves each of Phase G's comparisons by at
+most 0.01 %. How the rate runs along a response has not been measured, and a
+window's end can fall up to the depth past token k.
+
+**Why the window.** Three ways of reading the depths over equal work were
+weighed. `ignore_eos`, Phase D2's precedent, runs every response to 512
+tokens: at these two levels 51.6 % of a book response's tokens on average
+(24.8 to 85.4 %), and 25.8 % of all tokens, would come after the natural end,
+text no client receives. In Phase D2, with thinking off, 34 to 36 % of an
+`ignore_eos` arm's tokens came after its free-stop length, and the free-stop
+ratios were 0.3 to 1.6 % above the `ignore_eos` ones. It also changes every
+request, so no reading would be Phase G's. A cap at a k taken from Phase G's
+lengths needs no streaming, but a response that stops before its k cannot be
+cut afterwards, and the cap loses the whole response, which question 3 and the
+sensitivity reading need. Streaming keeps Phase G's requests and gives the
+whole response and any k from one request; its cost is the known negative's
+arm. A second request for another reading would cost most of its time in the
+prompt, which in Phase G took 31,472 to 34,567 ms at 113,664 (its results).
+`ignore_eos` is therefore not run, not even as a sensitivity reading.
+
+**Rules.** Phase G's "Rules" apply, with its per-request reading of Phase
+D's "What counts" and "Stopped runs", its checks of the prompt tokens against
+the manifest, of `n_ubatch`, `n_ctx_seq`, `K (f16)`, `Drafts may degrade`
+and the batch starts, its 32-token and ending rule by (document, level)
+cell, its resume, retry rounds, crash classes P, D and O and its crash rule,
+each MTP arm (`spec-mtpe-n1-pr33778`, `spec-mtpe-n2-pr33778` and
+`spec-mtpe-n2-pr33778-nostream`) tested against `baseline-pr33778`, with
+these changes:
+
+- A request's server must name the #33778 build's commit and have its
+  libraries, as in Phase H.
+- A request unanswered within its level's limit while its server lives is a
+  hang: 180 s at 65,536 and 300 s at 113,664. These are Phase G's limits at
+  the two levels, 7.7 and 7.6 times the slowest request of its run there. A
+  streamed request is answered when `data: [DONE]` arrives. On a hang the
+  run stops without verdicts and is run once more, as Phase G's "Hang" says.
+- A streamed request counts only if it was read to its end and its chunks
+  meet Phase I's "Rules"; a stream that breaks, or ends with an error event,
+  is handled as Phase I says.
+- A comparison at a level needs, for each document kept, three of the four
+  blocks in which every request it uses counted; a level with more than two
+  of the eight documents left out or short of blocks is not judged for that
+  comparison. The known negative needs three blocks in which both depth-2
+  arms counted at every cell kept.
+
+No verdict is computed from a run without `RUN_COMPLETE`, a pilot, a
+manifest of the square or a retry that differs from the registered one, a
+prompts' manifest or prompt file whose sha256 differs from the registered
+one, or a build whose tree or libraries differ from its record; and none but
+the known negative's when the known negative fails or is not judged.
+
+**Analysis.** Rate: `predicted_n / predicted_ms`, at the window's end (the
+primary reading) or from a request's final `timings` (whole responses). Each
+comparison is Phase G's estimator at one level: the log ratio of two arms'
+requests for a document in one block, averaged over the blocks in which both
+counted and then over documents, with Phase A's document and block terms and
+Welch-Satterthwaite degrees of freedom. Families, Bonferroni within each:
+
+- **Known negative:** `spec-mtpe-n2-pr33778` against
+  `spec-mtpe-n2-pr33778-nostream`, whole responses, per block over the 16
+  (document, level) cells, as Phase A's noise floor: the 90 % interval must
+  lie within 0.99 to 1.01. It shows that streaming and its reader cost the
+  arm that sends the most tokens a second less than 1 % of its rate, and
+  that the block term holds; it cannot see a cost confined to part of a
+  response. If it fails or is not judged, the run gives no other verdict:
+  every other comparison sets streamed arms against each other or against
+  Phase G, which did not stream. Phase I's known negative is the same
+  comparison on short prompts; if it has failed by the time this phase is
+  due to run, this text is revised before the run.
+- **Question 2, positive control and eligibility:** `spec-mtpe-n1-pr33778`
+  and `spec-mtpe-n2-pr33778` against `baseline-pr33778` at each level, over
+  the window, 98.75 %. An arm is faster at a level when the interval lies
+  above 1; a depth is eligible when its lower bound is above 1.01 at both
+  levels.
+- **Question 1, the choice:** depth 1 against depth 2 at each level, over
+  the window, one-sided 97.5 % upper bounds against 0.98: Phase G's level, a
+  Bonferroni correction over the two levels. Depth 1 is shown more than 2 %
+  slower at a level when its bound lies below 0.98. A rule that needs both
+  levels is an intersection-union test and would allow one-sided 95 % at
+  each, as Phase I's two-set rule takes it; at that level Phase G's own
+  bounds would have been 0.9661 and 0.9793, both below 0.98, and Phase G's
+  rule would have given depth 2. Phase J keeps Phase G's level, so that it
+  asks Phase G's question as Phase G asked it.
+- **Question 3, the #33778 effect across sessions:** for depth N (1 and 2),
+  over the 16 cells, the mean over this run's blocks of the whole-response
+  log ratio of `spec-mtpe-nN-pr33778` to `baseline-pr33778`, less the mean
+  over Phase G's six blocks of `spec-mtpe-nN` to `baseline`
+  (`results/g1_20261208_110258`), averaged over cells, with a cell term and
+  each run's block term; less the log of Phase H's #33778 effect at depth N
+  (`analysis/h_report_h1_20261209_021336.md`), whose standard error, from its
+  97.5 % interval and degrees of freedom, is added in quadrature, with
+  Welch-Satterthwaite degrees of freedom; 97.5 %. The long-context effect
+  differs from Phase H's when the interval excludes 1; otherwise no
+  difference is shown. The session, streaming and the build are not
+  separated in it: in Phase A and A2, the same design on two days, depth 2's
+  ratio to no speculation moved by 0.007 %.
+
+**Sensitivity readings,** each reported beside the families; no decision
+rests on them, and the report says which verdict any of them reverses: every
+family over whole responses, Phase G's estimand; and Phase G's other three,
+without the cells holding a repetition loop, without the terms that use a
+request sent within 60 s of its server becoming ready (instance 1 of each
+arm-run in the square excepted), and without the terms that use a request
+answered in a retry round. Phase G's reading over the cells in which every
+response reached 512 tokens is not repeated: the window replaces it.
+
+**Described, not judged:** k(p, L) and the arm that set it, against the k
+that Phase G's lengths give (`analysis/j_predictions_output.md`); window
+ends placed more than the depth past token k, and tokens without a chunk of
+their own; whether each arm's text at each cell is that of Phase G's arm of
+the same depth, and whether the two depth-2 arms' texts are the same; each
+arm's whole-response rates against Phase G's (both at stock clocks, in
+another session); acceptance and tokens a step by level; prompt processing
+time by arm and level, against Phase G's; clocks and power in decode
+windows; crashes by arm and class; every Xid line.
+
+**Decision.** For later phases with one request at a time whose requests
+reach 65,536 tokens or more, on the #33778 build. No decision is taken if no
+verdicts are computed, if the known negative fails or is not judged, or if
+neither MTP arm is shown faster than no speculation at either level (the
+positive control; a positive-control comparison not judged is not shown
+faster). Otherwise Phase A's rule, over the window:
+
+- if the choice shows depth 1 more than 2 % slower than depth 2 at both
+  levels: depth 2 if it is eligible, otherwise depth 1 if it is eligible,
+  otherwise no speculation;
+- otherwise: depth 1 if it is eligible, otherwise depth 2 if it is
+  eligible, otherwise no speculation.
+
+A depth whose arm fails the crash rule is not eligible, and a choice with an
+arm that fails it is read as not shown, as in Phase H; the known negative
+with an arm that fails it is not judged, so a failure of either depth-2 arm
+leaves no decision, as in Phase I. A comparison the rule
+needs that is not judged for another reason (its level short of documents)
+is read as unknown, as in Phase G: a decision is taken when every outcome the
+unknown comparisons could have gives the same setting, and otherwise none is
+taken; a depth is not eligible as soon as one of its two levels is judged
+and its lower bound there is not above 1.01. When no decision is taken,
+Phase G's depth 1 stays for these requests on the #33778 build, and the
+README says that it was chosen on the stock build and not confirmed on this
+one; if `spec-mtpe-n1-pr33778` fails the crash rule, they run without
+speculation until a registered rerun, and the README says why. The README
+says which branch gave the setting, states beside it the P crashes per
+attempt of the chosen setting and of no speculation, and says that it was
+measured at stock clocks with a top level of 113,664 tokens. Nothing here
+changes the setting for requests below 65,536 tokens, which Phases H and I
+give, or for thinking off and requests in flight, which keep depth 1 as
+Phase E decided.
+
+**Predictions.** From `analysis/j_predictions.py`, a derivation and not
+evidence. Phase G's requests at the two levels are read over the window,
+their time taken as even along each response, under two scenarios: (a) Phase
+H's #33778 effect holds at long context, each MTP arm's rate multiplied by
+it, 0.9966 at depth 1 and 1.0116 at depth 2; (b) #33778 changes nothing
+there. How likely an outcome is takes each estimate as normal about the
+scenario's ratio with the planning standard error, the two levels correlated
+-0.06, as Phase G's per-document means of depth 1 over depth 2 were.
+
+1. The known negative holds: the 90 % interval lies within 0.99 to 1.01.
+2. Both depths are faster than no speculation at both levels, and both are
+   eligible.
+3. Point estimates over the window, rounded to two decimals: depth 1 over no
+   speculation 1.31 to 1.32 at 65,536 and 1.31 at 113,664; depth 2 over no
+   speculation 1.39 to 1.40 and 1.36 to 1.38; depth 1 over depth 2 0.94 to
+   0.95 and 0.95 to 0.96.
+4. The choice shows depth 1 more than 2 % slower than depth 2 at both
+   levels, so the rule gives depth 2 for requests of 65,536 tokens or more.
+   The model gives this with probability 0.846 in scenario a and 0.287 in b.
+5. Question 3 shows no difference from Phase H's effect at either depth.
+
+Prediction 4 turns on 113,664 and on scenario a: there the choice is shown
+with probability 0.850 in a and 0.342 in b, and with probability 0.80 only
+when its true ratio is 0.9485 or below, where scenario a puts it at 0.9467.
+Prediction 5 says that the effect carries over to long context. Under
+scenario b the difference at depth 2 would be about the size of Phase H's
+effect, and question 3 detects one of 0.86 % with probability 0.80 when the
+cell-by-session term is 0.
+
+A prediction is not scored when a comparison it uses is not judged or gives
+no verdict, or when it involves an arm that fails the crash rule, with one
+exception: in a run without verdicts prediction 1 alone is scored, on the
+known negative's interval, when the known negative was judged and the run's
+prompts and build are the registered ones.
+
+**Size and precision.** Phase G's terms by document and block, for the same
+comparisons at the same levels on the stock build, stand for this run's. The
+document term carries almost all of every MTP comparison's error, so blocks
+buy little: from four blocks to eight, the choice's one-sided 97.5 % bound at
+113,664 moves from 2.42 % to 2.39 % above its estimate; at 65,536 it is
+2.22 % with four. With four blocks depth 1 is shown more than 2 % slower
+when its estimate is below about 0.9588 at 65,536 and 0.9568 at 113,664, and
+a depth is eligible when its estimates are above about 1.0333 and 1.0434
+(depth 1) and 1.0505 and 1.0550 (depth 2). The positive control's 98.75 %
+half-widths are 2.30 % and 4.01 % at 65,536 and 3.31 % and 4.45 % at
+113,664. The known negative's 90 % half-width is 0.38 %, with twice the
+block and residual terms of Phase G's depth-2 arm as its stand-in. Question
+3's 97.5 % half-width, with Phase H's error, is 0.66 % at depth 1 and 0.63 %
+at depth 2 paired by cell with no cell-by-session term, and 2.13 % and 3.19 %
+with each session's cell term; the reading's own cell term will lie between.
+More precision at the top level would need more documents, not blocks.
+
+**Cost.** From Phase G's measured times, its run's request wall times at the
+two levels and 19.3 s an arm-run beyond its requests: arm-runs of 7.8 min
+without speculation and 8.2 min with it, and 256 requests in 2.17 h before
+the pilot, crashes and retries; the load pilot about 8.7 min. Two squares,
+eight blocks, would take 4.33 h for the precision above; three arms without
+the known negative's, in Phase G's six blocks, 2.43 h. No crash is planned
+for: Phase G's 576 requests and Phase H's 3,600 had none at stock clocks.
+
+**Load pilot.** Before the run, `D_PILOT=load-j1`, with the offsets at 0,
+starts each of the four arms once with the run's argv and request bodies,
+warms it up and sends b1 at 65,536, b1 at 113,664, c1 at 113,664 (a code
+document, whose response runs to the cap at the deepest context) and b1 at
+65,536 again (no reuse). It keeps what Phase G's load pilot keeps, its
+prompt times among them, which are prefill alone, and nothing from which a
+decode rate could be derived; the runner checks each stream as it reads it
+and keeps counts and the checks' outcomes, not the timings, as in Phase I. A
+check then confirms what Phase G's control confirmed (prompt tokens against
+the manifest, no reuse, `n_ubatch`, `n_ctx_seq`, `K (f16)`, no `Drafts may
+degrade` line, the batch starts, the memory margin and stock clocks), what
+Phase H's confirmed of the build (each server's commit, the libraries'
+sha256, the MTP arms' logged `n_max`, `n_min`, `p_min` and
+`backend_sampling`, a baseline that drafts nothing), and what Phase I's
+confirmed of each streamed request, and that a window's end can be placed
+at every length from 32 tokens to the response's own.
+
+The memory margin is the check Phase G's pilots failed twice. Phase G's last
+pilot, on the stock build at this context, peaked at 22,183 MiB without
+speculation and 23,401 and 23,403 MiB with MTP, and its run at no more than
+23,403 MiB, against the 23,611 MiB allowed, 512 under the 24,123 MiB CUDA
+reports. In Phase H's pilot each #33778 arm peaked at exactly its stock arm's
+figure, and the streamed and non-streamed arms have the same argv, so the MTP
+arms are expected near 23,403 MiB, 208 under the limit. The pilot must show
+every arm's peak at or under 23,611 MiB and no allocation failure in any
+server's log. If it does not, Phase J does not run under this text: a smaller
+context would need prompts at a lower top level, which no registration has. If
+the pilot's longest prompt time at a level exceeds a third of its limit, that
+level's limit changes by Phase G's rule under "Hang", stated in the pilot's
+addendum in the one form the driver reads; Phase G's pilot at this context had
+longest prompt times of 18.9 and 35.1 s. A failed check is a fault of the
+harness or the build: it is repaired and the pilot run again, and the pilot
+changes nothing else. The run accepts a pilot of its own commit, or of an
+ancestor whose tree differs from the run's in this file alone.
+
+**What the harness must do.** Written out in `bench/J_HARNESS.md`:
+
+- run the four arms, `baseline-pr33778`, `spec-mtpe-n1-pr33778`,
+  `spec-mtpe-n2-pr33778` and `spec-mtpe-n2-pr33778-nostream`, on the #33778
+  build's binary taken from its record as for Phase H, in one 4 x 4 Williams
+  square of four blocks shuffled with seed 20261218, with Phase G's argv at
+  a context of 114,688 tokens and f16 K/V, the two depth-2 arms with the same
+  argv;
+- send the 16 prompts at 65,536 and 113,664 of the manifest named above, in
+  Phase G's order with the other levels left out and with Phase G's tags,
+  after checking the manifest's sha256 against this section and the prompt
+  files against the manifest, and check each request as Phase G's runner
+  does (prompt tokens, `n_ubatch`, `n_ctx_seq`, `K (f16)`, `Drafts may
+  degrade`, batch starts);
+- on the streamed arms, add Phase I's three fields and read the stream with
+  Phase I's reader, keeping every step's end with its counters and refusing a
+  stream that breaks Phase I's "Rules"; the non-streamed arm sends Phase G's
+  body;
+- for the hang, run each level's limit from the sending of the request to
+  `data: [DONE]`, since nothing arrives before the prompt is processed;
+- `D_RUN=j1` and `D_PILOT=load-j1` beside g1, h1 and i1: zero and restore
+  the clock offsets as for Phase G, check the build as for Phase H, and read
+  the manifest's sha256, the record's sha256 and the limits from this section
+  alone, from its `## Phase J:` heading to the next `## ` heading, its
+  addenda included; the limits from the hang's sentence or from the pilot's
+  addendum in one backticked form, refusing an addendum that gives a limit in
+  seconds in any other form, as for Phases G and H;
+- the pilot's checks above, kept without timings, the memory margin among
+  them;
+- the report: k(p, L) for each cell, the window rates, the families, the
+  gates, the decision with its defaults, the predictions, the sensitivity
+  readings and question 3 from Phase G's run and Phase H's report; and each
+  new guard with a mutation the suite kills.
+
+**Not in this phase.** The stock build; the levels of 1,024 and 16,384
+tokens, at which Phase G measured the gain; contexts above 114,688 tokens, at
+which Phase G's MTP arms failed the memory margin; depths above 2; responses
+past 512 tokens, and `ignore_eos`; documents other than Phase G's eight;
+thinking off; requests in flight; the card with its clock offsets.
