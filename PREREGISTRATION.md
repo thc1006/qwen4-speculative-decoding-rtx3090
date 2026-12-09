@@ -4705,11 +4705,13 @@ ratios were 0.3 to 1.6 % above the `ignore_eos` ones. It also changes every
 request, so no reading would be Phase G's. A cap at a k taken from Phase G's
 lengths needs no streaming, but a response that stops before its k cannot be
 cut afterwards, and the cap loses the whole response, which question 3 and the
-sensitivity reading need. Streaming keeps Phase G's requests and gives the
-whole response and any k from one request; its cost is the known negative's
-arm. A second request for another reading would cost most of its time in the
-prompt, which in Phase G took 31,472 to 34,567 ms at 113,664 (its results).
-`ignore_eos` is therefore not run, not even as a sensitivity reading.
+sensitivity reading need. Streaming leaves Phase G's prompts and request
+parameters as they were and gives the whole response and any k from one
+request; its cost is the known negative's arm, which checks that it leaves the
+rate as it was. A second request for another reading would cost most of its
+time in the prompt, which in Phase G took 31,472 to 34,567 ms at 113,664 (its
+results). `ignore_eos` is therefore not run, not even as a sensitivity
+reading.
 
 **Rules.** Phase G's "Rules" apply, with its per-request reading of Phase
 D's "What counts" and "Stopped runs", its checks of the prompt tokens against
