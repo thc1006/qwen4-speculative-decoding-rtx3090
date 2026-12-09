@@ -84,7 +84,7 @@ Against the thresholds at B = 4 (0.9693 over all prompts, 0.9656 over the long s
 - depth 1 over depth 2: a yes; b yes; c yes
 - depth 1 over depth 2, the long set: a yes; b no; c no
 
-How likely the two-set rule is to give depth 2, at B = 4 and the one-sided 95 % bound, if each scenario's ratios are the true ones: each estimate taken as normal about its true log ratio with the planning standard error (0.66 % over 100 prompts, 0.88 % over the long set), the two correlated through the long set's prompts, which the 100 include (correlation 0.75, the ratio of the two errors).
+How likely the two-set rule is to give depth 2, at B = 4 and the one-sided 95 % bound, if each scenario's ratios are the true ones: each estimate taken as normal about its true log ratio with the planning standard error (0.66 % over 100 prompts, 0.88 % over the long set), the two correlated through the long set's prompts, which the 100 include: correlation 0.68, the long set's share of the 100 times the ratio of its error to theirs, an approximation that takes the other prompts as independent of the long set and leaves out the small block term the two share.
 
 | scenario | shown over the 100 prompts | shown over the long set | both: depth 2 |
 |---|---|---|---|

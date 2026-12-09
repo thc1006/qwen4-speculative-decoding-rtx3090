@@ -438,14 +438,18 @@ def main() -> int:
         v = rng[label][2]
         print(f"- {label}: " + "; ".join(f"{sc} {'yes' if v[sc] < thr[key] else 'no'}" for sc in SCENARIOS))
     sa, sl = (HP.plan(c[x], p, B) for x, p in (("CH", P_ALL), ("CHL", PL)))
-    rho = min(sa[0] / sl[0], 0.999)
+    # the 100 prompts' mean holds the long set's mean with weight PL / P_ALL; the rest of the
+    # prompts and the per-request residual taken as independent of it, the block term left out
+    rho = min(PL / P_ALL * sl[0] / sa[0], 0.999)
     qa, ql = (A.t_quantile(CHOICE_ONE_SIDED, s_[1]) for s_ in (sa, sl))
     p_two = {}
     print(f"\nHow likely the two-set rule is to give depth 2, at B = {B} and the one-sided "
           f"{100 * CHOICE_ONE_SIDED:.0f} % bound, if each scenario's ratios are the true ones: each estimate taken "
           f"as normal about its true log ratio with the planning standard error ({100 * sa[0]:.2f} % over "
           f"{P_ALL} prompts, {100 * sl[0]:.2f} % over the long set), the two correlated through the long set's "
-          f"prompts, which the {P_ALL} include (correlation {rho:.2f}, the ratio of the two errors).\n")
+          f"prompts, which the {P_ALL} include: correlation {rho:.2f}, the long set's share of the {P_ALL} "
+          "times the ratio of its error to theirs, an approximation that takes the other prompts as "
+          "independent of the long set and leaves out the small block term the two share.\n")
     print("| scenario | shown over the 100 prompts | shown over the long set | both: depth 2 |")
     print("|---|---|---|---|")
     for sc in SCENARIOS:
