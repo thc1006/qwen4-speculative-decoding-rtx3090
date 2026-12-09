@@ -4672,7 +4672,7 @@ G's body unchanged. A streamed response's chunks are read as Phase I's "What a
 streamed response carries" describes them, with its revision of 2026-12-09.
 The server sends a streamed request's status line and headers when the slot
 starts on the prompt, before processing it: a begin result at
-SLOT_STATE_STARTED (`tools/server/server-context.cpp` 4300-4308 at 5ad48a079),
+SLOT_STATE_STARTED (`tools/server/server-context.cpp` 4302-4309 at 5ad48a079),
 sent as the headers and status 200 with no event (5452-5453). A 30 s ping can
 then come while the prompt is processed: in Phase G's run a prompt at 113,664
 took up to 35.4 s. Neither the headers nor a ping is an answer.
@@ -4810,19 +4810,21 @@ Welch-Satterthwaite degrees of freedom. Families, Bonferroni within each:
   requests at 1,024 and 16,384 that Phase G's arm-runs held and this run's do
   not; in Phase A and A2, the same design on two days, depth 2's ratio to no
   speculation moved by 0.007 %. The known negative allows streaming 1 % of the
-  rate, more than the 0.86 % question 3 detects with probability 0.80.
+  rate, more than the 0.86 % question 3 detects with probability 0.80 (0.91 %
+  at depth 2 under the memory fallback).
 
 **Sensitivity readings,** each reported beside the families; no decision rests
 on them, and the report says which verdict any of them reverses: every family
-over whole responses, Phase G's estimand; every family over windows that end
-at k(p, L) - 16, so that no window holds a response's end; question 3 at depth
-2 with `spec-mtpe-n2-pr33778-nostream` in place of the streamed arm; and Phase
-G's other three, without the cells holding a repetition loop, without the
-terms that use a request sent within 60 s of its server becoming ready
-(instance 1 of each arm-run in the square excepted), and without the terms
-that use a request answered in a retry round. Phase G's reading over the cells
-in which every response reached 512 tokens is not repeated: the window
-replaces it.
+over whole responses, Phase G's estimand; questions 1 and 2 over windows that
+end at k(p, L) - 16, so that no window holds a response's end, a cell whose
+k(p, L) - 16 is below 32 left out of that reading (the known negative and
+question 3 use whole responses); question 3 at depth 2 with
+`spec-mtpe-n2-pr33778-nostream` in place of the streamed arm; and Phase G's
+other three, without the cells holding a repetition loop, without the terms
+that use a request sent within 60 s of its server becoming ready (instance 1
+of each arm-run in the square excepted), and without the terms that use a
+request answered in a retry round. Phase G's reading over the cells in which
+every response reached 512 tokens is not repeated: the window replaces it.
 
 **Described, not judged:** k(p, L) and the arm that set it, against the k that
 Phase G's lengths give (`analysis/j_predictions_output.md`); the cells whose k
@@ -4866,7 +4868,7 @@ speculation. It says that the setting was measured at stock clocks with the
 top level the run was held to (113,664 or 105,472 tokens) and responses of up
 to 512 tokens, that it rests on the decode rate alone, and that Phase G found
 MTP, counting the prompt's time, took longer per generated token than no
-speculation at both of its levels. Nothing here changes the setting for
+speculation at 65,536 and 113,664 tokens. Nothing here changes the setting for
 requests below 65,536 tokens, which Phases H and I give, or for thinking off
 and requests in flight, which keep depth 1 as Phase E decided.
 
@@ -4882,7 +4884,8 @@ residual terms, 0.23 % at 65,536 and 0.34 % at 113,664, the two levels
 independent, and a cell-by-session term no run has measured taken as 0. The
 bound the run computes still holds the document term. The output also gives
 the probabilities with the documents drawn anew, which overstates the spread,
-and with a cell-by-session term of 1 % a document, an assumed figure.
+and with a cell-by-session term of 1 % a document in each session, an assumed
+figure.
 
 1. The known negative holds: the 90 % interval lies within 0.99 to 1.01.
 2. Both depths are faster than no speculation at both levels, and both are
@@ -4947,22 +4950,25 @@ warms it up and sends b1 at 65,536, b1 at the top level, c1 at the top level
 b1 at 65,536 again (no reuse). Phase G's rules for its load pilot apply: a
 request's limit is 900 s and a request gets up to four attempts; P and O
 crashes do not fail the pilot, but every arm needs an answered request at each
-level; a request unanswered within 900 s while its server lives is a hang, and
-a request whose four attempts end in crashes, one of them a load failure,
-stops the pilot; either is run once more after the kernel log and the card's
-state have been read, and if the rerun stops the same way, Phase J does not
-run under this text, at either context. The pilot keeps what Phase G's load
-pilot keeps, its prompt times among them, which are prefill alone, and nothing
-from which a decode rate could be derived; the runner checks each stream as it
-reads it and keeps counts and the checks' outcomes, not the timings, as in
-Phase I. A check then confirms what Phase G's control confirmed (prompt tokens
-against the manifest, no reuse, `n_ubatch`, `n_ctx_seq`, `K (f16)`, no `Drafts
-may degrade` line, the batch starts, the memory margin and stock clocks), what
-Phase H's confirmed of the build (each server's commit, the libraries' sha256,
-the MTP arms' logged `n_max`, `n_min`, `p_min` and `backend_sampling`, a
-baseline that drafts nothing), and what Phase I's confirmed of each streamed
-request, with its revision of 2026-12-09, and that a window's end can be
-placed at every length from 32 tokens to the response's own.
+level, and a pilot in which an arm has none at a level, every attempt there a
+P or O crash, is run once more, and if the rerun ends the same way, Phase J
+does not run under this text; a request unanswered within 900 s while its
+server lives is a hang, and a request whose four attempts end in crashes, one
+of them a load failure, stops the pilot; either is run once more after the
+kernel log and the card's state have been read, and if the rerun stops the
+same way, Phase J does not run under this text, at either context. The pilot
+keeps what Phase G's load pilot keeps, its prompt times among them, which are
+prefill alone, and nothing from which a decode rate could be derived; the
+runner checks each stream as it reads it and keeps counts and the checks'
+outcomes, not the timings, as in Phase I. A check then confirms what Phase G's
+control confirmed (prompt tokens against the manifest, no reuse, `n_ubatch`,
+`n_ctx_seq`, `K (f16)`, no `Drafts may degrade` line, the batch starts, the
+memory margin and stock clocks), what Phase H's confirmed of the build (each
+server's commit, the libraries' sha256, the MTP arms' logged `n_max`, `n_min`,
+`p_min` and `backend_sampling`, a baseline that drafts nothing), and what
+Phase I's confirmed of each streamed request, with its revision of 2026-12-09,
+and that a window's end can be placed at every length from 32 tokens to the
+response's own.
 
 The memory margin is the check Phase G's pilots failed twice. Phase G's last
 pilot, on the stock build at this context, peaked at 22,183 MiB without
@@ -4993,23 +4999,28 @@ context whose pilot passes, 114,688 or 106,496; if both pilots fail the
 margin, Phase J does not run under this text. At 105,472 the run has no window
 planned from Phase G, which never ran that level, and question 3 is read over
 the eight cells at 65,536 alone, since Phase G has no cell at 105,472 to set
-against it.
+against it; there its 97.5 % half-width, with Phase H's error and paired by
+cell, is 0.66 % at each depth, and it detects 0.90 % at depth 1 and 0.91 % at
+depth 2 with probability 0.80.
 
 **The pilot's addendum.** A dated addendum written before the run records the
-pilot that passed and gives the run's context and manifest, each on a line of
-its own in these backticked forms and no other: `J_CTX=C`, with C 114688 or
-106496, and `J_MANIFEST_SHA256=H`, with H the sha256 of that context's
-manifest. If the pilot's longest prompt time at a level exceeds a third of its
-limit, that level's limit changes by Phase G's rule under "Hang", and the
-addendum gives the two levels' limits on a line of their own as
-`J_REQUEST_LIMITS=65536:A,T:B`, T the top level and A and B whole seconds;
-otherwise it gives none. Phase G's pilot at 114,688 had longest prompt times
-of 18.9 and 35.1 s. The addendum names no context in any other form and states
-no limit in seconds in its prose. A failed check other than the margin, a hang
-and a load failure is a fault of the harness or the build: it is repaired and
-the pilot run again, and the pilot changes nothing else. The run accepts a
-pilot of its own commit, or of an ancestor whose tree differs from the run's
-in this file alone.
+pilot that passed and gives the run's context and manifest, each alone on a
+line of its own in these backticked forms and no other: `J_CTX=C`, with C
+114688 or 106496, and `J_MANIFEST_SHA256=H`, with H the sha256 this section
+gives for that context's manifest; the two are given together. If the pilot's
+longest prompt time at a level exceeds a third of its limit, that level's
+limit changes by Phase G's rule under "Hang", and the addendum gives the two
+levels' limits on a line of their own as `J_REQUEST_LIMITS=65536:A,T:B`, alone
+on its line, T the top level in plain digits (C less 1024) and A and B whole
+seconds of at least 1; otherwise it gives none, and the limits of the hang's
+sentence hold. Phase G's pilot at 114,688 had longest prompt times of 18.9 and
+35.1 s. As the driver's guard reads it, with the form lines left out: no
+sentence of an addendum holds "limit" and a number of seconds, and no addendum
+gives a context as a backticked `-c N`. A failed check other than the margin,
+a hang, a load failure and a level with no answered request is a fault of the
+harness or the build: it is repaired and the pilot run again, and the pilot
+changes nothing else. The run accepts a pilot of its own commit, or of an
+ancestor whose tree differs from the run's in this file alone.
 
 **What the harness must do.** Written out in `bench/J_HARNESS.md`:
 
@@ -5037,8 +5048,12 @@ in this file alone.
   manifests' sha256, the record's sha256, the limits and the addendum's
   `J_CTX`, `J_MANIFEST_SHA256` and `J_REQUEST_LIMITS` lines from this section
   alone, from its `## Phase J:` heading to the next `## ` heading, its addenda
-  included, refusing an addendum that gives a context or a limit in any other
-  form, as for Phases G and H;
+  included, refusing an addendum whose forms disagree with each other or with
+  this section, or that, with its form lines left out, holds "limit" and a
+  number of seconds in one sentence or a backticked `-c N`, as for Phases G
+  and H; the addendum's limits, when given, take precedence over the hang's
+  sentence, and the runner and the report take the context and the top level
+  from `J_CTX`;
 - the pilot's checks and rules above, kept without timings, the memory margin
   among them; the fallback: `bench/g_prompts.py` taking 106,496 with its top
   level 105,472 beside Phase G's two, so that its `check --offline` rebuilds
