@@ -30,9 +30,12 @@ OUTPUT = ROOT / "analysis" / "h_predictions_output.md"
 PROVENANCE = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
 PROMPTS = ROOT / "bench" / "prompts" / "h_prompts.jsonl"
 REPORT = ROOT / "analysis" / "h_report_h1_20261209_021336.md"
+HP_ARMS = ("baseline", "spec-mtpe-n1", "spec-mtpe-n2", "baseline-pr33778", "spec-mtpe-n1-pr33778",
+           "spec-mtpe-n2-pr33778")
 MORE = ROOT / "analysis" / "h_more_h1_20261209_021336.md"
 RUN = ROOT / "results" / "h1_20261209_021336"
 RESULTS = "### Phase H results, "
+DESCRIBED = "### Phase H, described after the results, "
 # a number with one decimal point, not part of a version (1.1.1) or a name; a
 # full stop after it ends a sentence
 DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
@@ -58,6 +61,30 @@ def results_part() -> str:
     s = phase_h_section()
     i = s.find("\n" + RESULTS)
     return "" if i < 0 else s[i:]
+
+
+def registered_results() -> str:
+    """The results as written from analysis/h_report.py, before the later description."""
+    s = results_part()
+    i = s.find("\n" + DESCRIBED)
+    return s if i < 0 else s[:i]
+
+
+def described_part() -> str:
+    s = results_part()
+    i = s.find("\n" + DESCRIBED)
+    return "" if i < 0 else s[i:]
+
+
+def md_rows(text: str, ncols: int) -> list[list[str]]:
+    """The cells of every table row with `ncols` cells, header and rule rows left out."""
+    out = []
+    for line in text.splitlines():
+        if line.startswith("| ") and line.rstrip().endswith("|"):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) == ncols and not set(cells[0]) <= set("-"):
+                out.append(cells)
+    return out
 
 
 class TheOutput(unittest.TestCase):
@@ -100,18 +127,44 @@ class TheRegistration(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_every_decimal_in_phase_hs_results_is_one_the_report_prints_or_the_registration_states(self):
-        # the run's figures come from analysis/h_report.py's committed output, or
-        # analysis/h_more.py's for the section described after the results; the
+        # the run's figures come from analysis/h_report.py's committed output; the
         # registration's own (its cost line, its levels) may be quoted. The one
         # derived figure, the run's 10,875 s as 3.0 h, is taken out by its phrase.
-        res = " ".join(results_part().split())
+        # analysis/h_more.py's figures belong to the later section alone.
+        res = " ".join(registered_results().split())
         self.assertIn("10,875 s, or 3.0 h", res)
         # the licence's "3.0" in the registration is not a figure the results may lean on
         known = (set(DECIMAL.findall(REPORT.read_text(encoding="utf-8")))
-                 | set(DECIMAL.findall(MORE.read_text(encoding="utf-8")))
                  | set(DECIMAL.findall(registration_part().replace("CC BY-SA 3.0", ""))))
         missing = sorted(set(DECIMAL.findall(res.replace("10,875 s, or 3.0 h", ""))) - known)
         self.assertEqual(missing, [])
+
+    def test_the_described_sections_figures_are_h_mores_in_their_places(self):
+        more, desc = MORE.read_text(encoding="utf-8"), described_part()
+        self.assertTrue(desc)
+        # decimals: analysis/h_more.py's, or the report's where the section quotes it
+        known = set(DECIMAL.findall(more)) | set(DECIMAL.findall(REPORT.read_text(encoding="utf-8")))
+        self.assertEqual(sorted(set(DECIMAL.findall(desc)) - known), [])
+        # the rate table: each arm's first and last length band, as the script prints them
+        bands = {c[0]: (c[1].split(" ")[0], c[-1].split(" ")[0]) for c in md_rows(more, 6)
+                 if c[0] in HP_ARMS}
+        got = {c[0].strip("`"): (c[1], c[2]) for c in md_rows(desc, 3) if c[0].strip("`") in HP_ARMS}
+        self.assertEqual(len(got), 5)
+        self.assertEqual(got, {a: bands[a] for a in got})
+        # the ratio table: both at the cap and both before it, with the prompts behind each
+        ratios = {}
+        for c in md_rows(more, 5):
+            if " over " in c[0]:
+                cells = [x.split("; ") for x in c[1:4]]
+                ratios[c[0]] = (cells[0][0], cells[0][1].split("(")[1].rstrip(")"),
+                                cells[2][0], cells[2][1].split("(")[1].rstrip(")"))
+        got = {c[0].replace("`", ""): tuple(c[1:5]) for c in md_rows(desc, 5) if " over " in c[0]}
+        self.assertEqual(len(got), 6)
+        self.assertEqual(got, {k: ratios[k] for k in got})
+
+    def test_the_results_split_into_the_registered_and_the_described(self):
+        self.assertEqual(registered_results() + described_part(), results_part())
+        self.assertNotIn(DESCRIBED, registered_results())
 
     def test_the_two_parts_are_the_whole_section(self):
         self.assertTrue(results_part())

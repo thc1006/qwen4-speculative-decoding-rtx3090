@@ -6,15 +6,25 @@ described after the results, 2026-12-09").
 
 Over the counted requests of analysis/h_report.py's `table`:
 
-- by arm, the requests that reached the 512-token cap and the mean tokens
+- by arm, the requests that reached the 512-token cap, those of them with no
+  answer text (an empty `content`: cut while thinking), and the mean tokens
   generated;
+- by kind of prompt, the prompts at which every arm, no arm, or some arms
+  reached the cap (every arm gives a prompt the same length in all six
+  blocks, which the script checks, so a prompt's pairs fall in one class);
 - each arm's decode rate (predicted_n / predicted_ms), median over the
   requests whose response length falls in each band;
 - each MTP arm over its own build's baseline, and depth 1 over depth 2 on each
   build, as geometric means of per-request ratios over the request pairs (same
   block, same prompt) in which both responses reached 512 tokens, both stopped
-  before it, or one of each, with the mean length ratio of the pairs;
-- the same ratios block by block, over all 100 prompts.
+  before it, or one of each, with the prompts behind the pairs and their mean
+  length ratio;
+- the same ratios block by block, over all 100 prompts, beside the baseline's
+  arithmetic mean rate.
+
+The classes are chosen by response length, which speculation itself changes;
+that is why the registration kept the prompts that reach 512 tokens in every
+request as a sensitivity analysis rather than the primary one.
 
 Nothing here is judged: these are descriptions written after the run, and the
 registered verdicts and decision stand as analysis/h_report.py gives them.
@@ -70,16 +80,37 @@ def main(argv: list[str]) -> int:
     rows = {k: a["row"] for k, a in tab.items()}
     blocks = sorted({k[1] for k in rows})
     tags = sorted({k[2] for k in rows})
+    # what the description rests on: every request counted, none past the cap, no
+    # prompt left out, and each arm's length for a prompt the same in every block
+    if len(rows) != len(H.ARMS) * len(blocks) * len(tags) or len(blocks) != H.REPEATS:
+        raise SystemExit(f"{len(rows)} counted requests: the description needs the complete square")
+    if H.left_out(tab):
+        raise SystemExit(f"prompts left out: {sorted(H.left_out(tab))}")
+    if any(r["predicted_n"] > CAP for r in rows.values()):
+        raise SystemExit(f"a response longer than {CAP} tokens")
+    if any(len({rows[(a, b, t)]["predicted_n"] for b in blocks}) != 1 for a in H.ARMS for t in tags):
+        raise SystemExit("an arm's response length for a prompt differs between blocks")
+    kind = {t: data["meta"][t]["kind"] for t in tags}
     print(f"# Phase H, {run_dir.name}: described after the results\n")
     print(f"{len(rows)} counted requests, {len(tags)} prompts, {len(blocks)} blocks. Nothing here is judged.\n")
 
     print(f"## Responses at the {CAP}-token cap\n")
-    print("| arm | requests | at the cap | mean tokens |")
-    print("|---|---|---|---|")
+    print("| arm | requests | at the cap | at the cap with no answer text | mean tokens |")
+    print("|---|---|---|---|---|")
     for arm in H.ARMS:
         xs = [r for k, r in rows.items() if k[0] == arm]
-        print(f"| {arm} | {len(xs)} | {sum(r['predicted_n'] == CAP for r in xs)} | "
+        capped = [r for r in xs if r["predicted_n"] == CAP]
+        print(f"| {arm} | {len(xs)} | {len(capped)} | {sum(not (r.get('content') or '').strip() for r in capped)} | "
               f"{st.mean(r['predicted_n'] for r in xs):.1f} |")
+
+    print("\n## Prompts by kind and class (each prompt's length is the same in every block)\n")
+    print("| kind | prompts | every arm at the cap | no arm at the cap | some arms |")
+    print("|---|---|---|---|---|")
+    for k in sorted(set(kind.values())):
+        ts = [t for t in tags if kind[t] == k]
+        at = [sum(rows[(a, blocks[0], t)]["predicted_n"] == CAP for a in H.ARMS) for t in ts]
+        print(f"| {k} | {len(ts)} | {sum(n == len(H.ARMS) for n in at)} | {sum(n == 0 for n in at)} | "
+              f"{sum(0 < n < len(H.ARMS) for n in at)} |")
 
     print("\n## Decode rate by response length (median tok/s; requests in brackets)\n")
     print("| arm | " + " | ".join(f"{lo} to {hi}" if lo != hi else f"{lo}" for lo, hi in BANDS) + " |")
@@ -91,7 +122,7 @@ def main(argv: list[str]) -> int:
             cells.append(f"{st.median(xs):.1f} ({len(xs)})" if xs else "-")
         print(f"| {arm} | " + " | ".join(cells) + " |")
 
-    print("\n## Ratios by pair class (geometric mean of per-request ratios; pairs; mean length ratio)\n")
+    print("\n## Ratios by pair class (geometric mean of per-request ratios; pairs (prompts); mean length ratio)\n")
     print("| comparison | " + " | ".join(CLASSES) + " | all pairs |")
     print("|---|" + "---|" * (len(CLASSES) + 1))
     for label, num, den in comparisons():
@@ -102,13 +133,13 @@ def main(argv: list[str]) -> int:
             y = rows[(den, blk, tag)]
             groups[pair_class(x, y)].append((rate(x) / rate(y), x["predicted_n"] / y["predicted_n"]))
         everything = [v for g in groups.values() for v in g]
-        cells = [f"{gmean([r for r, _ in g]):.4f}; {len(g)}; {st.mean(l for _, l in g):.3f}" if g else "-"
-                 for g in (groups[c] for c in CLASSES)]
+        cells = [f"{gmean([r for r, _ in g]):.4f}; {len(g)} ({len(g) // len(blocks)}); "
+                 f"{st.mean(l for _, l in g):.3f}" if g else "-" for g in (groups[c] for c in CLASSES)]
         cells.append(f"{gmean([r for r, _ in everything]):.4f}; {len(everything)}")
         print(f"| {label} | " + " | ".join(cells) + " |")
 
-    print("\n## By block (geometric mean of per-request ratios over the block's prompts)\n")
-    print(f"| block | {H.BASE[H.STOCK]} tok/s | " + " | ".join(label for label, _, _ in comparisons()) + " |")
+    print("\n## By block (ratios: geometric mean of per-request ratios over the block's prompts)\n")
+    print(f"| block | {H.BASE[H.STOCK]} mean tok/s | " + " | ".join(label for label, _, _ in comparisons()) + " |")
     print("|---|---|" + "---|" * len(comparisons()))
     for blk in blocks:
         base = [rate(rows[(H.BASE[H.STOCK], blk, t)]) for t in tags if (H.BASE[H.STOCK], blk, t) in rows]

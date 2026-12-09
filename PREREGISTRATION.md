@@ -4088,31 +4088,58 @@ SM clock of 1,917 to 1,920 MHz in every arm, at 353 W without speculation and
 
 ### Phase H, described after the results, 2026-12-09
 
-Written after the results, from `analysis/h_more_h1_20261209_021336.md`
-(`analysis/h_more.py`), and judged by nothing: the verdicts and the decision
-above stand as `analysis/h_report.py` gives them. Two things the results
-section did not say.
+Written after the results from `analysis/h_more_h1_20261209_021336.md`
+(`analysis/h_more.py`). Nothing in it is judged; the verdicts and the decision
+in the results stand.
 
-MTP's gain depends on how far a response runs. Without speculation the decode
-rate hardly moved with the length of the response: its medians were 123.6
-tok/s for responses under 128 tokens and 123.1 for those at the 512-token
-cap. With MTP they fell: on the stock build from 169.6 to 156.0 at depth 1 and
-from 195.6 to 157.3 at depth 2. Over the request pairs in which both responses
-reached the cap, `spec-mtpe-n1` over `baseline` was 1.2756 and `spec-mtpe-n2`
-over `baseline` 1.3001; over the pairs in which both stopped before it, 1.3471
-and 1.4596, the MTP response being on average 1.037 and 1.066 times as long.
-Depth 1 over depth 2 was 0.9796 on the stock build and 0.9643 on the #33778
-build over the pairs at the cap, and 0.9195 and 0.9083 over the pairs that
-stopped before it. The choice of depth 2 therefore rests most on responses
-that ended before 512 tokens; on the #33778 build, which later phases use,
-depth 1 was still below depth 2 at the cap. The pairs at the cap and those
-before it come mostly from different prompts, so these figures do not
-separate the part of a response being decoded from the kind of prompt.
-Responses with thinking on often run far past 512 tokens, which this phase
-did not measure.
+Each arm gave each prompt a response of the same length in all six blocks, so
+a prompt's six request pairs fall in one class, and the classes below are sets
+of prompts. Between 318 and 336 of each arm's 600 responses were cut at the
+512-token cap, 126 to 150 of them before any answer text; how much further a
+response with thinking on would have run was not measured. Every arm reached
+the cap at all 10 general questions, at 9 of the 10 brainstorming and of the
+10 creative-writing prompts and at 8 of the 10 code prompts; no arm reached it
+at any of the 10 maths prompts or at 8 of the 10 closed questions.
+
+Median decode rate in tokens a second, over the responses shorter than 128
+tokens (3 to 5 prompts) and over those at the cap:
+
+| arm | shorter than 128 tokens | at the cap |
+|---|---|---|
+| `baseline` | 123.6 | 123.1 |
+| `spec-mtpe-n1` | 169.6 | 156.0 |
+| `spec-mtpe-n2` | 195.6 | 157.3 |
+| `spec-mtpe-n1-pr33778` | 172.7 | 154.3 |
+| `spec-mtpe-n2-pr33778` | 199.1 | 157.9 |
+
+Ratios over the request pairs in which both responses reached the cap and in
+which both stopped before it, geometric means of per-request ratios, with the
+prompts behind them:
+
+| comparison | both at the cap | prompts | both before it | prompts |
+|---|---|---|---|---|
+| `spec-mtpe-n1` over `baseline` | 1.2756 | 51 | 1.3471 | 43 |
+| `spec-mtpe-n2` over `baseline` | 1.3001 | 53 | 1.4596 | 44 |
+| `spec-mtpe-n1-pr33778` over `baseline-pr33778` | 1.2698 | 51 | 1.3466 | 43 |
+| `spec-mtpe-n2-pr33778` over `baseline-pr33778` | 1.3146 | 53 | 1.4778 | 44 |
+| `spec-mtpe-n1` over `spec-mtpe-n2` | 0.9796 | 53 | 0.9195 | 42 |
+| `spec-mtpe-n1-pr33778` over `spec-mtpe-n2-pr33778` | 0.9643 | 53 | 0.9083 | 42 |
+
+MTP's gain was smaller at the prompts whose responses ran to the cap than at
+those that stopped before it, and so was depth 2's margin over depth 1. At
+the cap, depth 1 over depth 2 was 0.9796 on the stock build, at the rule's
+2 % line, and 0.9643 on the #33778 build, which later phases use; the choice
+of depth 2 rests most on the prompts that stopped early. The two classes are
+different prompts, so these figures do not separate the part of a response
+being decoded from the kind of prompt; and they are chosen by response
+length, which speculation changes, which is why the registration kept the
+capped prompts as a sensitivity analysis and not the primary one. The results
+section's 0.9803 and 0.9650 are over the 51 prompts at which all six arms
+reached the cap; the table keeps, for each comparison, the prompts at which
+its own two arms did.
 
 The run is one session. Its six blocks, each with its own server starts, gave
 `spec-mtpe-n1` over `baseline` from 1.3032 to 1.3113 and depth 1 over depth 2
-on the #33778 build from 0.9364 to 0.9439, but a second session on another
-day, as A2 was for Phase A, has not been run, and the intervals above cover
+on the #33778 build from 0.9364 to 0.9439; no second session on another day,
+as A2 was for Phase A, has been run, and the intervals in the results cover
 this session alone.
