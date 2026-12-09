@@ -435,6 +435,299 @@ class TheReportReadsTheNames(unittest.TestCase):
         self.assertIn("which analysis/i_report.py reads", problems[0])
 
 
+# ---------------------------------------------------------------- the driver --
+I_CASES = '''  bench/i_control.py) echo "i_control $*" >> "@STATE@/icontrol.log"
+    [ -e "@STATE@/icontrol_fail" ] && { echo "the pilot stopped"; exit 1; }; echo "control passes"; exit 0 ;;
+  analysis/i_report.py) echo "i_report $*" >> "@STATE@/ireport.log"; cat "@STATE@/retries_$3" 2>/dev/null; exit 0 ;;
+'''
+I_PY_STUB = TH.H_PY_STUB.replace("  analysis/d_report.py)", I_CASES + "  analysis/d_report.py)", 1)
+assert I_PY_STUB != TH.H_PY_STUB
+
+
+def phase_i_section(text: str) -> str:
+    m = re.search(r"^## Phase I:.*?(?=^## |\Z)", text, re.M | re.S)
+    assert m, "PREREGISTRATION.md has no `## Phase I:` section"
+    return m.group(0)
+
+
+def add_to_phase_i(reg: str, text: str) -> str:
+    """The registration with `text` at the end of Phase I's section."""
+    m = re.search(r"^## Phase I:.*?(?=^## |\Z)", reg, re.M | re.S)
+    head, tail = reg[:m.end()], reg[m.end():]
+    return head.rstrip("\n") + "\n" + text + ("\n" + tail if tail else "\n")
+
+
+def add_to_phase_i_text(reg: str, text: str) -> str:
+    """`text` in Phase I's text proper, before its first `### ` addendum."""
+    m = re.search(r"^## Phase I:.*?(?=^## |\Z)", reg, re.M | re.S)
+    a = re.search(r"^### ", reg[m.start():m.end()], re.M)
+    at = m.start() + a.start() if a else m.end()
+    return reg[:at].rstrip("\n") + "\n" + text + "\n" + reg[at:]
+
+
+class IDKit(TH.HDKit):
+    """tests.test_phase_h.HDKit with Phase I's: the record's sha256 replaced in Phase I's section
+    too, the reader beside the runner, the stubs of its control and report, and its pilot."""
+
+    def __init__(self):
+        super().__init__()
+        repo = self.repo
+        shutil.copy(ROOT / "bench" / "i_stream.py", repo / "bench" / "i_stream.py")
+        reg = (repo / "PREREGISTRATION.md").read_text()
+        sec = phase_i_section(reg)
+        assert sec.count(TH.REAL_RECORD_SHA) == 1
+        (repo / "PREREGISTRATION.md").write_text(reg.replace(sec, sec.replace(TH.REAL_RECORD_SHA, self.rec_sha)))
+        (self.bin / "python3").write_text(I_PY_STUB.replace("@STATE@", str(self.state)))
+        (repo / "results" / "pilot" / "iload_20000101_000000").mkdir(parents=True)
+        self.commit("phase i")
+
+
+class TheDriverZeroesTheOffsetsForI1(TG.TheDriverZeroesTheOffsets):
+    """Item 10: tests.test_phase_g's cases of the zeroing that name no run's own settings, for i1
+    and load-i1 (each of theirs for g1 is replaced below by i1's)."""
+
+    RUN, PILOT, PILOT_DIR = "i1", "load-i1", "i1"
+
+    def kit(self) -> IDKit:
+        return IDKit()
+
+    test_g1_is_zeroed_its_gate_is_the_zeroed_check_and_the_offsets_are_restored = None
+    test_a_retry_line_that_is_not_arm_block_tags_of_this_run_stops_the_run = None
+    test_a_pilots_hang_reaches_stopped_txt_and_the_console_without_its_times = None
+    test_no_other_run_assigns_the_offsets = None
+
+    def test_i1_is_zeroed_its_runner_streams_and_the_offsets_are_restored(self):
+        k = IDKit()
+        (k.state / "zeroed_max").write_text("2105, 9501\n")
+        t1, t2 = [json.loads(x)["tag"] for x in (k.repo / "bench" / "prompts" / "h_prompts.jsonl")
+                  .read_text().splitlines()[:2]]
+        p, out = self.drive(k, retries={"1": f"{NOSTREAM} 2 {t1},{t2}\n", "2": ""})
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertTrue((out / "RUN_COMPLETE").exists())
+        self.assertTrue(out.name.startswith("i1_"))
+        self.assertEqual(k.assigns(), TG.SET + TG.RESTORE)
+        self.restored(k, p, out)
+        gate = "bash bench/gpu_state.sh --expect-zeroed 2105,9501"
+        for d in ("sq1", f"retry_{NOSTREAM}_rep2"):
+            e = k.runner_env(d)
+            self.assertEqual(e.get("BENCH_CRASH_GATE"), gate, d)
+            self.assertRegex(e.get("BENCH_DRIVER_PID", ""), r"^[0-9]+$", d)
+            for kv in ("BENCH_PROMPTS=h100", "BENCH_CTX=16384", "BENCH_RESUME=on", "BENCH_REQUEST_LIMITS=all:120",
+                       f"BENCH_PROMPT_FILE_SHA={k.file_sha}", f"BENCH_BUILD_RECORD_SHA={k.rec_sha}",
+                       f"BENCH_ALT_SERVER_BIN={k.alt_dir / 'llama-server'}", "BENCH_BIN_SUFFIX=-pr33778",
+                       "BENCH_MAX_TOKENS=2048", "BENCH_STREAM=on", "BENCH_NOSTREAM_SUFFIX=-nostream",
+                       "BENCH_LOGPROBS=off", "BENCH_CACHE_PROMPT=off", f"LLAMA_SERVER_BIN={k.stock / 'llama-server'}"):
+                key, _, v = kv.partition("=")
+                self.assertEqual(e.get(key), v, (d, key))
+        sq = k.runner_env("sq1")
+        self.assertEqual((sq["BENCH_ARMS"], sq["BENCH_REPEATS"], sq["BENCH_ORDER"], sq["BENCH_SCHEDULE_SEED"]),
+                         (",".join(I_ARMS), "4", "williams", "20261217"))
+        rt = k.runner_env(f"retry_{NOSTREAM}_rep2")
+        self.assertEqual(tuple(rt.get(x) for x in ("BENCH_ARMS", "BENCH_REPEATS", "BENCH_ORDER", "BENCH_ONLY_TAGS",
+                                                   "BENCH_BLOCK")),
+                         (NOSTREAM, "1", "cyclic", f"{t1},{t2}", "2"))
+        self.assertEqual((k.state / "ireport.log").read_text().split("\n")[:2],
+                         [f"i_report analysis/i_report.py --retries 1 {out}",
+                          f"i_report analysis/i_report.py --retries 2 {out}"])
+        for other in ("hreport.log", "greport.log", "hcontrol.log", "gcontrol.log"):
+            self.assertFalse((k.state / other).exists(), other)
+        self.assertIn(f"--require {k.repo}/results/pilot/iload_20000101_000000",
+                      (k.state / "icontrol.log").read_text())
+        self.assertIn("check --offline", (k.state / "hprompts.log").read_text())
+        envtxt = (out / "env.txt").read_text()
+        self.assertIn(f"#33778 clone: {k.clone}  HEAD {k.head}  tree {k.tree}  status: clean", envtxt)
+        self.assertIn("30 files of 2 builds, 0 differences", envtxt)
+        self.assertIn(f"request limit: all:120  prompt file sha256: {k.file_sha}", envtxt)
+        self.assertIn("positive control: control passes", envtxt)
+        self.assertIn("run: i1  seed: 20261217", envtxt)
+        self.assertIn("4 arms, 0 differences", (out / "argv_check.txt").read_text())
+
+    def test_the_load_pilot_is_zeroed_and_its_record_has_no_clock_time(self):
+        k = IDKit()
+        p, out = self.drive(k, D_RUN=None, D_PILOT="load-i1")
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertTrue(out.name.startswith("iload_"))
+        self.assertEqual(k.assigns(), TG.SET + TG.RESTORE)
+        self.restored(k, p, out)
+        e = k.runner_env("i1")
+        for kv in (f"BENCH_ARMS={','.join(I_ARMS)}", "BENCH_REPEATS=1", "BENCH_ORDER=cyclic", "BENCH_LOAD_PILOT=on",
+                   "BENCH_PROMPTS=h100", "BENCH_RESUME=on", "BENCH_BIN_SUFFIX=-pr33778", "BENCH_MAX_TOKENS=2048",
+                   "BENCH_STREAM=on", "BENCH_NOSTREAM_SUFFIX=-nostream",
+                   "BENCH_CRASH_GATE=bash bench/gpu_state.sh --expect-zeroed 2120,9751"):
+            key, _, v = kv.partition("=")
+            self.assertEqual(e.get(key), v, key)
+        self.assertIn("BENCH_DRIVER_PID", e)
+        self.assertFalse((out / "telemetry.csv").exists())
+        self.assertFalse((k.state / "icontrol.log").exists())
+        self.assertIn("4 arms, 0 differences", (out / "argv_check.txt").read_text())
+        rec = (out / "offsets.txt").read_text()
+        self.assertIn("read back '0 0'", rec)
+        self.assertNotRegex(rec, r"\d\d:\d\d:\d\d")
+
+    def test_a_retry_line_that_is_not_arm_block_tags_of_i1_stops_the_run(self):
+        k0 = IDKit()
+        t1 = json.loads((k0.repo / "bench" / "prompts" / "h_prompts.jsonl").read_text().splitlines()[0])["tag"]
+        for line in (f"spec-mtpe-n2 2 {t1}", f"baseline 2 {t1}", f"{N2} x {t1}", f"{N2} 2 {t1};touch_x",
+                     f"{N2} 2 g_b1_1024", f"{N2} 2"):
+            k = IDKit()
+            p, out = self.drive(k, retries={"1": line + "\n", "2": ""})
+            why = f"retries_1.txt holds a line that is not ARM BLOCK TAGS of this i1 run: '{line}"
+            self.assertEqual(p.returncode, 2, (line, p.stderr))
+            self.assertIn(why, (out / "STOPPED.txt").read_text(), line)
+            self.assertNotIn("retry", k.runs_log(), line)
+            self.restored(k, p, out)
+        p, out = self.drive(k0, retries={"1": f"baseline-pr33778 3 {t1}\n", "2": f"{N2} 0 {t1}\n"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("retry_baseline-pr33778_rep3 complete", k0.runs_log())
+        self.assertIn(f"retry2_{N2}_rep0 complete", k0.runs_log())
+
+
+class TheDriverRunsI1(unittest.TestCase):
+    """Items 9 to 13."""
+
+    limit = 240
+    RUN = "i1"
+    drive = TG.TheDriverZeroesTheOffsets.drive
+
+    def refused(self, k, p, out, text):
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn(text, p.stderr)
+        self.assertIsNone(out)
+        self.assertEqual(k.assigns(), [])
+        self.assertEqual(k.runs_log(), "")
+
+    def test_the_mode_names(self):
+        k = IDKit()
+        p, out = self.drive(k, D_PILOT="load-i1")
+        self.refused(k, p, out, "D_PILOT=load-i1 is a pilot of its own; unset D_RUN")
+        p, out = self.drive(k, D_RUN="i2")
+        self.refused(k, p, out, "D_RUN=i2 is not d1, d2, d3, e1 or f1, nor g1, h1 or i1")
+        p, out = self.drive(k, D_RUN=None, D_PILOT="load-i2")
+        self.refused(k, p, out, "D_PILOT=load-i2 is not 0, load, load-e1 or load-f1, nor load-g1, load-h1 or load-i1")
+        src = (ROOT / "bench" / "run_d.sh").read_text()
+        self.assertIn(f"  i1) SEED=20261217\n      ARMS={','.join(I_ARMS)}\n      REPEATS=4 ;;", src)
+        self.assertIn(f"LOAD_I1={','.join(I_ARMS)}\n", src)
+        sec = TH.HB.joined(phase_i_section((ROOT / "PREREGISTRATION.md").read_text()))
+        self.assertIn("one 4 x 4 Williams square, four blocks, row order shuffled with seed 20261217", sec)
+        for a in I_ARMS:
+            self.assertIn(f"`{a}`", sec)
+
+    def test_i1_needs_a_passing_control_of_this_clean_commit(self):
+        k = IDKit()
+        (k.state / "icontrol_fail").write_text("")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "the load pilot's control does not let Phase I run: the pilot stopped")
+        k = IDKit()
+        (k.repo / "results" / "pilot" / "iload_20000101_000000").rmdir()
+        p, out = self.drive(k)
+        self.refused(k, p, out, "no Phase I load pilot")
+        k = IDKit()
+        f = k.repo / "bench" / "g_sources.json"
+        f.write_text(f.read_text() + " ")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "tracked files are modified")
+        # the pilot I_PILOT names, else the newest; never Phase H's
+        k = IDKit()
+        (k.repo / "results" / "pilot" / "iload_20000102_000000").mkdir()
+        (k.repo / "results" / "pilot" / "hload_20000103_000000").mkdir()
+        p, out = self.drive(k)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("iload_20000102_000000", (k.state / "icontrol.log").read_text())
+        k = IDKit()
+        p, out = self.drive(k, I_PILOT=str(k.repo / "results" / "pilot" / "iload_20000101_000000"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("iload_20000101_000000", (k.state / "icontrol.log").read_text())
+
+    def test_the_prompts_and_the_builds_are_checked_before_anything(self):
+        for setup, why in (
+                (lambda k: (k.state / "hprompts_fail").write_text(""),
+                 "python3 bench/h_prompts.py check --offline fails: line 7 differs"),
+                (lambda k: (k.clone / "stray.cpp").write_text("x\n"),
+                 "the #33778 clone has modified or untracked files: ?? stray.cpp"),
+                (lambda k: (k.alt_dir / next(n for n in TH.NAMES if n.startswith("libllama.so"))).write_text("x\n"),
+                 "a file of the two builds is not its record's: pr33778: "),
+                (lambda k: (k.alt_dir / "llama-server").write_text('#!/bin/bash\necho "version: 1 (build 9, commit '
+                                                                   'a274a3948)"\n'),
+                 "the #33778 llama-server is not commit ")):
+            k = IDKit()
+            setup(k)
+            for env in ({}, {"D_RUN": None, "D_PILOT": "load-i1"}):
+                p, out = self.drive(k, **env)
+                self.refused(k, p, out, why)
+
+    def test_the_limit_is_read_from_phase_is_section_and_in_one_form(self):
+        line = "`BENCH_REQUEST_LIMITS=all:150`"
+        # a backticked line in Phase I's addendum is read, one in Phase H's is not
+        k = IDKit()
+        k.edit_reg(lambda r: add_to_phase_i(r, f"\n### Addendum to Phase I, after the load pilot\n\nThe limit:\n\n"
+                                               f"{line}\n"))
+        p, out = self.drive(k)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(k.runner_env("sq1")["BENCH_REQUEST_LIMITS"], "all:150")
+        k = IDKit()
+        k.edit_reg(lambda r: TH.add_to_phase_h(r, f"\n### Addendum to Phase H\n\n{line}\n"))
+        p, out = self.drive(k)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(k.runner_env("sq1")["BENCH_REQUEST_LIMITS"], "all:120")
+        # and one in Phase I's changes nothing for h1
+        k = IDKit()
+        k.edit_reg(lambda r: add_to_phase_i(r, f"\n### Addendum to Phase I\n\n{line}\n"))
+        p, out = self.drive(k, D_RUN="h1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(k.runner_env("sq1")["BENCH_REQUEST_LIMITS"], "all:120")
+        self.assertNotIn("BENCH_STREAM", k.runner_env("sq1"))
+        self.assertEqual(k.runner_env("sq1")["BENCH_MAX_TOKENS"], "512")
+        # an addendum giving the limit in prose alone, or the variable in another form, is refused
+        for text, why in (("The limit becomes 150 s.", "an addendum to Phase I gives a request limit in seconds"),
+                          ("A request unanswered within 150 s is a hang.", "an addendum to Phase I gives a request "
+                                                                           "limit in seconds"),
+                          ("BENCH_REQUEST_LIMITS = all:150", "Phase I's section names BENCH_REQUEST_LIMITS 1 times, "
+                                                             "0 of them")):
+            k = IDKit()
+            k.edit_reg(lambda r: add_to_phase_i(r, f"\n### Addendum to Phase I\n\n{text}\n"))
+            p, out = self.drive(k)
+            self.refused(k, p, out, why)
+        k = IDKit()
+        k.edit_reg(lambda r: add_to_phase_i_text(r, "\nA request unanswered within 60 s while its server lives is a "
+                                                    "hang.\n"))
+        p, out = self.drive(k)
+        self.refused(k, p, out, "Phase I's section gives the hang's sentence 2 times, not once")
+
+    def test_the_prompt_file_and_the_record_are_read_once_from_phase_is_section(self):
+        k = IDKit()
+        p, out = self.drive(k)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        e = k.runner_env("sq1")
+        self.assertEqual(e["BENCH_BUILD_RECORD_SHA"], k.rec_sha)
+        self.assertEqual(e["BENCH_PROMPT_FILE_SHA"], k.file_sha)
+        pline = f"`bench/prompts/h_prompts.jsonl`, sha256 `{'1' * 64}`"
+        rline = f"`{TH.RECORD_REL}` (sha256 {'1' * 64})"
+
+        def in_i(r, old, new):
+            sec = phase_i_section(r)
+            return r.replace(sec, sec.replace(old, new))
+        for fn, why in (
+                (lambda r, kk: add_to_phase_i(r, f"\n### Addendum\n\n{pline}\n"),
+                 "Phase I's section gives the prompt file's sha256 2 times, not once"),
+                (lambda r, kk: in_i(r, f"`bench/prompts/h_prompts.jsonl`, sha256\n`{kk.file_sha}`", "the file"),
+                 "Phase I's section gives the prompt file's sha256 0 times, not once"),
+                (lambda r, kk: add_to_phase_i(r, f"\n### Addendum\n\n{rline}\n"),
+                 "Phase I's section gives the builds' record's sha256 2 times, not once"),
+                (lambda r, kk: in_i(r, kk.rec_sha, "0" * 64), "bench/h_builds.py: refused: ")):
+            k2 = IDKit()
+            reg = (k2.repo / "PREREGISTRATION.md").read_text()
+            self.assertNotEqual(fn(reg, k2), reg, why)
+            k2.edit_reg(lambda r: fn(r, k2))
+            p, out = self.drive(k2)
+            self.refused(k2, p, out, why)
+        # Phase H's section's lines are not Phase I's
+        k = IDKit()
+        k.edit_reg(lambda r: TH.add_to_phase_h(r, f"\n### Addendum to Phase H\n\n{pline}\n\n{rline}\n"))
+        p, out = self.drive(k)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(k.runner_env("sq1")["BENCH_PROMPT_FILE_SHA"], k.file_sha)
+
+
 class TheRecordForm(unittest.TestCase):
     def test_indent_2_everywhere_and_steps_on_one_line(self):
         rec = {"a": [1, {"steps": [[1, 0.5, 0, 0, 3.25], [3, 9.0, 2, 1, 4.0]], "x": {"steps": []}}], "b": "s"}
