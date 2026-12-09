@@ -31,8 +31,6 @@ OUTPUT = ROOT / "analysis" / "h_predictions_output.md"
 PROVENANCE = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
 PROMPTS = ROOT / "bench" / "prompts" / "h_prompts.jsonl"
 REPORT = ROOT / "analysis" / "h_report_h1_20261209_021336.md"
-HP_ARMS = ("baseline", "spec-mtpe-n1", "spec-mtpe-n2", "baseline-pr33778", "spec-mtpe-n1-pr33778",
-           "spec-mtpe-n2-pr33778")
 MORE = ROOT / "analysis" / "h_more_h1_20261209_021336.md"
 RUN = ROOT / "results" / "h1_20261209_021336"
 RESULTS = "### Phase H results, "
@@ -75,17 +73,6 @@ def described_part() -> str:
     s = results_part()
     i = s.find("\n" + DESCRIBED)
     return "" if i < 0 else s[i:]
-
-
-def md_rows(text: str, ncols: int) -> list[list[str]]:
-    """The cells of every table row with `ncols` cells, header and rule rows left out."""
-    out = []
-    for line in text.splitlines():
-        if line.startswith("| ") and line.rstrip().endswith("|"):
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if len(cells) == ncols and not set(cells[0]) <= set("-"):
-                out.append(cells)
-    return out
 
 
 class TheOutput(unittest.TestCase):
@@ -182,71 +169,27 @@ class TheRegistration(unittest.TestCase):
         missing = sorted(set(DECIMAL.findall(res.replace("10,875 s, or 3.0 h", ""))) - known)
         self.assertEqual(missing, [])
 
-    def test_the_described_sections_figures_are_h_mores_in_their_places(self):
-        more, desc = MORE.read_text(encoding="utf-8"), described_part()
-        self.assertTrue(desc)
-        # decimals: analysis/h_more.py's, or the report's where the section quotes it
-        known = set(DECIMAL.findall(more)) | set(DECIMAL.findall(REPORT.read_text(encoding="utf-8")))
-        self.assertEqual(sorted(set(DECIMAL.findall(desc)) - known), [])
-        # the rate table: each arm's first and last length band, as the script prints them
-        bands = {c[0]: (c[1].split(" ")[0], c[-1].split(" ")[0]) for c in md_rows(more, 6)
-                 if c[0] in HP_ARMS}
-        got = {c[0].strip("`"): (c[1], c[2]) for c in md_rows(desc, 3) if c[0].strip("`") in HP_ARMS}
-        self.assertEqual(len(got), 6)
-        self.assertEqual(got, {a: bands[a] for a in got})
-        # the ratio table: both at the cap and both before it, with the prompts behind each
-        ratios = {}
-        for c in md_rows(more, 6):
-            if " over " in c[0]:
-                cells = [x.split("; ") for x in c[1:4]]
-                ratios[c[0]] = (cells[0][0], cells[0][1].split("(")[1].rstrip(")"),
-                                cells[2][0], cells[2][1].split("(")[1].rstrip(")"))
-        got = {c[0].replace("`", ""): tuple(c[1:5]) for c in md_rows(desc, 5) if " over " in c[0]}
-        self.assertEqual(len(got), 6)
-        self.assertEqual(got, {k: ratios[k] for k in got})
+    def test_the_described_section_and_the_readme_paragraph_are_h_mores_text(self):
+        # analysis/h_more.py prints both texts from its own figures, after checking the
+        # data have the shape the words describe; the files must carry that text,
+        # whitespace aside, so no figure, class or direction can be edited by hand
+        more = MORE.read_text(encoding="utf-8")
+        flat = lambda t: " ".join(t.split())  # noqa: E731
+        reg = more.split(f'## Text for PREREGISTRATION.md, under "{DESCRIBED}2026-12-09"')[1]
+        reg, readme = reg.split("## Text for README.md, Phase H section")
+        desc = described_part().split("\n", 2)[2]
+        self.assertEqual(flat(desc), flat(reg))
+        self.assertIn(flat(readme), flat((ROOT / "README.md").read_text(encoding="utf-8")))
+        self.assertTrue(flat(readme).startswith("Two limits were described after the results."))
 
-    def test_the_described_prose_and_the_readme_quote_h_more_in_place(self):
-        # every figure in the section's sentences and the README's paragraph, as a
-        # phrase built from the outputs, so that two figures swapped do not pass
-        more, rep = MORE.read_text(encoding="utf-8"), REPORT.read_text(encoding="utf-8")
-        cap = {c[0]: c for c in md_rows(more, 5) if c[0] in HP_ARMS}
-        kinds = {c[0]: c for c in md_rows(more, 5) if c[0] not in HP_ARMS and c[0] != "comparison"}
-        band = {c[0]: c for c in md_rows(more, 6) if c[0] in HP_ARMS}
-        ratio = {c[0]: [x.split("; ") for x in c[1:5]] + [c[5].split(", ")]
-                 for c in md_rows(more, 6) if " over " in c[0]}
-        blocks = [c for c in md_rows(more, 8) if c[0].isdigit()]
-        n_caps, n_empty = [int(c[2]) for c in cap.values()], [int(c[3]) for c in cap.values()]
-        short = [int(c[1].split("(")[1].rstrip(")")) // 6 for c in band.values()]
-        st_c, pr_c = "spec-mtpe-n1 over spec-mtpe-n2", "spec-mtpe-n1-pr33778 over spec-mtpe-n2-pr33778"
-        sub = re.findall(r"choice \S+ against \S+ ([0-9.]+)", rep.split("over only the prompts")[1].split("\n")[0])
-        col = lambda i: [c[i] for c in blocks]  # noqa: E731
-        want_reg = [
-            f"Between {min(n_caps)} and {max(n_caps)} of each arm's 600 responses were cut at the 512-token cap, "
-            f"{min(n_empty)} to {max(n_empty)} of them before any answer text",
-            f"at all {kinds['general_qa'][2]} general questions, at {kinds['brainstorming'][2]} of the 10 "
-            f"brainstorming and of the 10 creative-writing prompts and at {kinds['code'][2]} of the 10 code prompts",
-            f"at any of the {kinds['math'][3]} maths prompts or at {kinds['closed_qa'][3]} of the 10 closed questions",
-            f"tokens ({min(short)} to {max(short)} prompts, not the same ones in every row)",
-            f"depth 1 over depth 2 was {ratio[st_c][0][0]} on the stock build and {ratio[pr_c][0][0]} on the "
-            f"#33778 build, which later phases use; these are point estimates over "
-            f"{ratio[st_c][0][1].split('(')[1].rstrip(')')} prompts",
-            f"hold {ratio[st_c][4][2]} on the stock build and {ratio[pr_c][4][2]} on the #33778 build, from "
-            f"{ratio[st_c][2][1].split('(')[1].rstrip(')')} of the 100 prompts",
-            f"The results section's {sub[0]} and {sub[1]} are over the 51 prompts",
-            f"`spec-mtpe-n1` over `baseline` from {min(col(2))} to {max(col(2))} and depth 1 over depth 2 on the "
-            f"#33778 build from {min(col(7))} to {max(col(7))}",
-        ]
-        desc = " ".join(described_part().split())
-        self.assertEqual(kinds["brainstorming"][2], kinds["creative_writing"][2])
-        self.assertEqual([w for w in want_reg if w not in desc], [])
-        n1, n2 = ratio["spec-mtpe-n1 over baseline"], ratio["spec-mtpe-n2 over baseline"]
-        want_readme = [
-            f"{n1[0][0]} against {n1[2][0]} at depth 1 and {n2[0][0]} against {n2[2][0]} at depth 2 on the stock build",
-            f"depth 1 over depth 2 was {ratio[st_c][0][0]} on the stock build and {ratio[pr_c][0][0]} on the "
-            f"#33778 build",
-        ]
-        readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
-        self.assertEqual([w for w in want_readme if w not in readme], [])
+    def test_h_mores_capped_subset_is_the_reports(self):
+        # the script computes the results section's subset figures on its own
+        rep = REPORT.read_text(encoding="utf-8")
+        line = rep.split("over only the prompts whose every request reached")[1].split("\n")[0]
+        want = re.findall(r"choice \S+ against \S+ ([0-9.]+)", line)
+        got = re.search(r"The results section's ([0-9.]+) and ([0-9.]+) are over",
+                        " ".join(MORE.read_text(encoding="utf-8").split())).groups()
+        self.assertEqual(list(got), want)
 
     def test_the_results_split_into_the_registered_and_the_described(self):
         self.assertEqual(registered_results() + described_part(), results_part())

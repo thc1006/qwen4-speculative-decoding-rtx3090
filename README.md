@@ -518,14 +518,14 @@ stock build, and run here on the #33778 build.
 
 Two limits were described after the results. MTP's gain was smaller at the
 prompts whose responses ran to the 512-token cap than at those that stopped
-before it, 1.2756 against 1.3471 at depth 1 and 1.3001 against 1.4596 at
-depth 2 on the stock build, and so was depth 2's margin: at the cap, depth 1
-over depth 2 was 0.9796 on the stock build and 0.9643 on the #33778 build.
-The two sets are different prompts, chosen by a length that speculation
-itself changes, so this does not separate the part of a response being
-decoded from the kind of prompt, and how the rates continue past 512 tokens
-was not measured. And the run is one session; no second
-session on another day has been run
+before it: 1.2756 against 1.3471 at depth 1 and 1.3001 against 1.4596 at depth
+2 on the stock build. Depth 2's margin was smaller there too: depth 1 over
+depth 2 was 0.9796 at the cap and 0.9195 before it on the stock build, and
+0.9643 and 0.9083 on the #33778 build. The two sets are different prompts, so
+this does not separate the part of a response being decoded from the kind of
+prompt; they are also chosen by a length that speculation itself changes. How
+the rates continue past 512 tokens was not measured. And the run is one
+session; no second session on another day has been run
 ([described](PREREGISTRATION.md#phase-h-described-after-the-results-2026-12-09)).
 
 These rates were measured at stock clocks, so they are not comparable with

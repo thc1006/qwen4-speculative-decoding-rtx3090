@@ -20,7 +20,11 @@ Over the counted requests of analysis/h_report.py's `table`:
   before it, or one of each, with the prompts behind the pairs and their mean
   length ratio, and each class's share of the summed log ratio over all pairs;
 - the same ratios block by block, over all 100 prompts, beside the baseline's
-  arithmetic mean rate.
+  arithmetic mean rate;
+- the text of PREREGISTRATION.md's section and of the README's paragraph that
+  quote these figures, filled from them, after checking that the data have the
+  shape the words describe (tests/test_h_predictions.py holds both files to
+  this text).
 
 The classes are chosen by response length, which speculation itself changes;
 that is why Phase A's revision rejected the prompts that reach 512 tokens in
@@ -33,6 +37,7 @@ registered verdicts and decision stand as analysis/h_report.py gives them.
 from __future__ import annotations
 
 import math
+import textwrap
 import statistics as st
 import sys
 from pathlib import Path
@@ -71,6 +76,17 @@ def comparisons() -> list[tuple[str, str, str]]:
     return out
 
 
+def fill(text: str) -> str:
+    """Paragraphs wrapped at 78 columns; table rows and blank lines as they are."""
+    out = []
+    for para in text.strip("\n").split("\n\n"):
+        lines = para.split("\n")
+        out.append(para if lines[0].startswith("|") else textwrap.fill(" ".join(lines), 78,
+                                                                        break_on_hyphens=False,
+                                                                        break_long_words=False))
+    return "\n\n".join(out)
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("usage: h_more.py RUN_DIR", file=sys.stderr)
@@ -93,68 +109,173 @@ def main(argv: list[str]) -> int:
         raise SystemExit(f"a response longer than {CAP} tokens")
     if any(len({rows[(a, b, t)]["predicted_n"] for b in blocks}) != 1 for a in H.ARMS for t in tags):
         raise SystemExit("an arm's response length for a prompt differs between blocks")
+    if any(not isinstance(r.get("content"), str) for r in rows.values()):
+        raise SystemExit("a counted request with no content field")
     kind = {t: data["meta"][t]["kind"] for t in tags}
-    print(f"# Phase H, {run_dir.name}: described after the results\n")
-    print(f"{len(rows)} counted requests, {len(tags)} prompts, {len(blocks)} blocks. Nothing here is judged.\n")
+    B, P = len(blocks), len(tags)
 
+    capped = {a: [r for k, r in rows.items() if k[0] == a and r["predicted_n"] == CAP] for a in H.ARMS}
+    empty = {a: sum(not r["content"].strip() for r in capped[a]) for a in H.ARMS}
+    per_arm = {a: len([1 for k in rows if k[0] == a]) for a in H.ARMS}
+    at_cap = {t: sum(rows[(a, blocks[0], t)]["predicted_n"] == CAP for a in H.ARMS) for t in tags}
+    kinds = {}
+    for k in sorted(set(kind.values())):
+        ts = [t for t in tags if kind[t] == k]
+        kinds[k] = (len(ts), sum(at_cap[t] == len(H.ARMS) for t in ts), sum(at_cap[t] == 0 for t in ts))
+    bands = {a: [[rate(r) for k, r in rows.items() if k[0] == a and lo <= r["predicted_n"] <= hi]
+                 for lo, hi in BANDS] for a in H.ARMS}
+    stats = {}
+    for label, num, den in comparisons():
+        groups = {c: [] for c in CLASSES}
+        for (arm, blk, tag), x in rows.items():
+            if arm == num and (den, blk, tag) in rows:
+                y = rows[(den, blk, tag)]
+                groups[pair_class(x, y)].append((rate(x) / rate(y), x["predicted_n"] / y["predicted_n"]))
+        allr = [r for g in groups.values() for r, _ in g]
+        total = sum(math.log(r) for r in allr)
+        stats[label] = {c: (gmean([r for r, _ in g]) if g else None, len(g), len(g) // B,
+                            st.mean(l for _, l in g) if g else None,
+                            100 * sum(math.log(r) for r, _ in g) / total) for c, g in groups.items()}
+        stats[label]["all"] = (gmean(allr), len(allr))
+    per_block = {blk: {label: gmean([rate(rows[(num, blk, t)]) / rate(rows[(den, blk, t)]) for t in tags])
+                       for label, num, den in comparisons()} for blk in blocks}
+    base_block = {blk: st.mean(rate(rows[(H.BASE[H.STOCK], blk, t)]) for t in tags) for blk in blocks}
+    every = [t for t in tags if at_cap[t] == len(H.ARMS)]
+    choice = {b: f"{H.MTP[b][0]} over {H.MTP[b][1]}" for b in H.BUILDS}
+    sub = {b: gmean([rate(rows[(H.MTP[b][0], blk, t)]) / rate(rows[(H.MTP[b][1], blk, t)])
+                     for t in every for blk in blocks]) for b in H.BUILDS}
+
+    print(f"# Phase H, {run_dir.name}: described after the results\n")
+    print(f"{len(rows)} counted requests, {P} prompts, {B} blocks. Nothing here is judged.\n")
     print(f"## Responses at the {CAP}-token cap\n")
     print("| arm | requests | at the cap | at the cap with no answer text | mean tokens |")
     print("|---|---|---|---|---|")
-    for arm in H.ARMS:
-        xs = [r for k, r in rows.items() if k[0] == arm]
-        capped = [r for r in xs if r["predicted_n"] == CAP]
-        print(f"| {arm} | {len(xs)} | {len(capped)} | {sum(not r['content'].strip() for r in capped)} | "
-              f"{st.mean(r['predicted_n'] for r in xs):.1f} |")
-
+    for a in H.ARMS:
+        xs = [r for k, r in rows.items() if k[0] == a]
+        print(f"| {a} | {len(xs)} | {len(capped[a])} | {empty[a]} | {st.mean(r['predicted_n'] for r in xs):.1f} |")
     print("\n## Prompts by kind and class (each prompt's length is the same in every block)\n")
     print("| kind | prompts | every arm at the cap | no arm at the cap | some arms |")
     print("|---|---|---|---|---|")
-    for k in sorted(set(kind.values())):
-        ts = [t for t in tags if kind[t] == k]
-        at = [sum(rows[(a, blocks[0], t)]["predicted_n"] == CAP for a in H.ARMS) for t in ts]
-        print(f"| {k} | {len(ts)} | {sum(n == len(H.ARMS) for n in at)} | {sum(n == 0 for n in at)} | "
-              f"{sum(0 < n < len(H.ARMS) for n in at)} |")
-
+    for k, (n, e, z) in kinds.items():
+        print(f"| {k} | {n} | {e} | {z} | {n - e - z} |")
     print("\n## Decode rate by response length (median tok/s; requests in brackets)\n")
     print("| arm | " + " | ".join(f"{lo} to {hi}" if lo != hi else f"{lo}" for lo, hi in BANDS) + " |")
     print("|---|" + "---|" * len(BANDS))
-    for arm in H.ARMS:
-        cells = []
-        for lo, hi in BANDS:
-            xs = [rate(r) for k, r in rows.items() if k[0] == arm and lo <= r["predicted_n"] <= hi]
-            cells.append(f"{st.median(xs):.1f} ({len(xs)})" if xs else "-")
-        print(f"| {arm} | " + " | ".join(cells) + " |")
-
+    for a in H.ARMS:
+        print(f"| {a} | " + " | ".join(f"{st.median(x):.1f} ({len(x)})" if x else "-" for x in bands[a]) + " |")
     print("\n## Ratios by pair class (geometric mean of per-request ratios; pairs (prompts); mean length ratio)\n")
     print("| comparison | " + " | ".join(CLASSES) + " | all pairs | share of the summed log ratio, "
           + ", ".join(CLASSES) + " |")
     print("|---|" + "---|" * (len(CLASSES) + 2))
-    for label, num, den in comparisons():
-        groups = {c: [] for c in CLASSES}
-        for (arm, blk, tag), x in rows.items():
-            if arm != num or (den, blk, tag) not in rows:
-                continue
-            y = rows[(den, blk, tag)]
-            groups[pair_class(x, y)].append((rate(x) / rate(y), x["predicted_n"] / y["predicted_n"]))
-        everything = [v for g in groups.values() for v in g]
-        cells = [f"{gmean([r for r, _ in g]):.4f}; {len(g)} ({len(g) // len(blocks)}); "
-                 f"{st.mean(l for _, l in g):.3f}" if g else "-" for g in (groups[c] for c in CLASSES)]
-        cells.append(f"{gmean([r for r, _ in everything]):.4f}; {len(everything)}")
-        total = sum(math.log(r) for r, _ in everything)
-        cells.append(", ".join(f"{100 * sum(math.log(r) for r, _ in groups[c]) / total:.0f} %" for c in CLASSES))
+    for label in stats:
+        sx = stats[label]
+        cells = [f"{sx[c][0]:.4f}; {sx[c][1]} ({sx[c][2]}); {sx[c][3]:.3f}" if sx[c][1] else "-" for c in CLASSES]
+        cells.append(f"{sx['all'][0]:.4f}; {sx['all'][1]}")
+        cells.append(", ".join(f"{sx[c][4]:.0f} %" for c in CLASSES))
         print(f"| {label} | " + " | ".join(cells) + " |")
-
     print("\n## By block (ratios: geometric mean of per-request ratios over the block's prompts)\n")
-    print(f"| block | {H.BASE[H.STOCK]} mean tok/s | " + " | ".join(label for label, _, _ in comparisons()) + " |")
-    print("|---|---|" + "---|" * len(comparisons()))
+    print(f"| block | {H.BASE[H.STOCK]} mean tok/s | " + " | ".join(stats) + " |")
+    print("|---|---|" + "---|" * len(stats))
     for blk in blocks:
-        base = [rate(rows[(H.BASE[H.STOCK], blk, t)]) for t in tags if (H.BASE[H.STOCK], blk, t) in rows]
-        cells = []
-        for _, num, den in comparisons():
-            rs = [rate(rows[(num, blk, t)]) / rate(rows[(den, blk, t)]) for t in tags
-                  if (num, blk, t) in rows and (den, blk, t) in rows]
-            cells.append(f"{gmean(rs):.4f}")
-        print(f"| {blk} | {st.mean(base):.2f} | " + " | ".join(cells) + " |")
+        print(f"| {blk} | {base_block[blk]:.2f} | " + " | ".join(f"{per_block[blk][l]:.4f}" for l in stats) + " |")
+
+    # the shape the words below describe, checked before they are printed
+    AT, BEFORE = CLASSES[0], CLASSES[2]
+    mtp = [f"{a} over {H.BASE[b]}" for b in H.BUILDS for a in H.MTP[b]]
+    assert all(stats[l][AT][0] < stats[l][BEFORE][0] for l in mtp), "MTP's gain is not smaller at the cap"
+    assert all(stats[choice[b]][AT][0] > stats[choice[b]][BEFORE][0] for b in H.BUILDS), \
+        "depth 2's margin is not smaller at the cap"
+    assert kinds["general_qa"][1] == kinds["general_qa"][0] and kinds["math"][2] == kinds["math"][0], \
+        "the kinds sentence's 'all' and 'any'"
+    assert stats[choice[H.STOCK]][AT][2] == stats[choice[H.ALT]][AT][2], "one count of prompts at the cap"
+    assert stats[choice[H.STOCK]][BEFORE][2] == stats[choice[H.ALT]][BEFORE][2], "one count before it"
+    assert stats[choice[H.STOCK]]["all"][1] == stats[choice[H.ALT]]["all"][1], "one count of pairs"
+    f4 = lambda x: f"{x:.4f}"  # noqa: E731
+    n1s, n2s = H.MTP[H.STOCK]
+    st_c, al_c = stats[choice[H.STOCK]], stats[choice[H.ALT]]
+    short = [len(bands[a][0]) // B for a in H.ARMS]
+    caps, empties = [len(capped[a]) for a in H.ARMS], list(empty.values())
+    n1b = [per_block[blk][mtp[0]] for blk in blocks]
+    chb = [per_block[blk][choice[H.ALT]] for blk in blocks]
+    k = kinds
+    rate_rows = "\n".join(f"| `{a}` | {st.median(bands[a][0]):.1f} | {st.median(bands[a][-1]):.1f} |" for a in H.ARMS)
+    ratio_rows = "\n".join(
+        f"| `{stats_l.split(' over ')[0]}` over `{stats_l.split(' over ')[1]}` | {f4(stats[stats_l][AT][0])} | "
+        f"{stats[stats_l][AT][2]} | {f4(stats[stats_l][BEFORE][0])} | {stats[stats_l][BEFORE][2]} |"
+        for stats_l in stats)
+    reg = f"""
+Written after the results from `analysis/h_more_h1_20261209_021336.md`
+(`analysis/h_more.py`, which prints this text). Nothing in it is judged; the
+verdicts and the decision in the results stand.
+
+Each arm gave each prompt a response of the same length in all {B} blocks, so
+a prompt's {B} request pairs fall in one class, and the classes below are sets
+of prompts. Between {min(caps)} and {max(caps)} of each arm's {per_arm[H.ARMS[0]]} responses were cut at the
+{CAP}-token cap, {min(empties)} to {max(empties)} of them before any answer text; how much further a
+response with thinking on would have run was not measured. Every arm reached
+the cap at all {k['general_qa'][0]} general questions, at {k['brainstorming'][1]} of the {k['brainstorming'][0]} brainstorming and
+{k['creative_writing'][1]} of the {k['creative_writing'][0]} creative-writing prompts and at {k['code'][1]} of the {k['code'][0]} code prompts;
+no arm reached it at any of the {k['math'][0]} maths prompts or at {k['closed_qa'][2]} of the {k['closed_qa'][0]} closed
+questions.
+
+Median decode rate in tokens a second, over the responses shorter than
+{BANDS[0][1] + 1} tokens ({min(short)} to {max(short)} prompts, not the same ones in every row) and over those
+at the cap:
+
+| arm | shorter than {BANDS[0][1] + 1} tokens | at the cap |
+|---|---|---|
+{rate_rows}
+
+Ratios over the request pairs in which both responses reached the cap and in
+which both stopped before it, geometric means of per-request ratios, with the
+prompts behind them:
+
+| comparison | both at the cap | prompts | both before it | prompts |
+|---|---|---|---|---|
+{ratio_rows}
+
+MTP's gain was smaller at the prompts whose responses ran to the cap than at
+those that stopped before it, and so was depth 2's margin over depth 1. At
+the cap, depth 1 over depth 2 was {f4(st_c[AT][0])} on the stock build and {f4(al_c[AT][0])} on the
+#33778 build, which later phases use; before it, {f4(st_c[BEFORE][0])} and {f4(al_c[BEFORE][0])}. These are
+point estimates over {st_c[AT][2]} and {st_c[BEFORE][2]} prompts, and the rule judges a bound, not an
+estimate. Of the summed log ratio of depth 1 over depth 2 over all {st_c['all'][1]}
+pairs, the pairs that stopped before the cap hold {st_c[BEFORE][4]:.0f} % on the stock build
+and {al_c[BEFORE][4]:.0f} % on the #33778 build. The two classes are different prompts, so
+these figures do not separate the part of a response being decoded from the
+kind of prompt. The classes are also chosen by response length, which
+speculation changes; for that reason Phase A's revision rejected such a set
+as its primary analysis. Phase H's registration lists only the prompts at
+which every request reached the cap, as described, not judged, and gives no
+reason; the other classes here were not registered. The results section's
+{f4(sub[H.STOCK])} and {f4(sub[H.ALT])} are over the {len(every)} prompts at which all six arms reached the cap;
+the table keeps, for each comparison, the prompts at which its own two arms
+did.
+
+The run is one session. Its {B} blocks, each with its own server starts, gave
+`{n1s}` over `{H.BASE[H.STOCK]}` from {f4(min(n1b))} to {f4(max(n1b))} and depth 1 over depth 2
+on the #33778 build from {f4(min(chb))} to {f4(max(chb))}; no second session on another day,
+as A2 was for Phase A, has been run, and the intervals in the results cover
+this session alone.
+"""
+    s1, s2 = stats[mtp[0]], stats[mtp[1]]
+    readme = f"""
+Two limits were described after the results. MTP's gain was smaller at the
+prompts whose responses ran to the {CAP}-token cap than at those that stopped
+before it: {f4(s1[AT][0])} against {f4(s1[BEFORE][0])} at depth 1 and {f4(s2[AT][0])} against {f4(s2[BEFORE][0])} at depth 2
+on the stock build. Depth 2's margin was smaller there too: depth 1 over
+depth 2 was {f4(st_c[AT][0])} at the cap and {f4(st_c[BEFORE][0])} before it on the stock build, and
+{f4(al_c[AT][0])} and {f4(al_c[BEFORE][0])} on the #33778 build. The two sets are different prompts, so
+this does not separate the part of a response being decoded from the kind of
+prompt; they are also chosen by a length that speculation itself changes. How
+the rates continue past {CAP} tokens was not measured. And the run is one
+session; no second session on another day has been run
+([described](PREREGISTRATION.md#phase-h-described-after-the-results-2026-12-09)).
+"""
+    print("\n## Text for PREREGISTRATION.md, under \"### Phase H, described after the results, 2026-12-09\"\n")
+    print(fill(reg))
+    print("\n## Text for README.md, Phase H section\n")
+    print(fill(readme))
     return 0
 
 
