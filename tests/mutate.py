@@ -5238,8 +5238,8 @@ MUTATIONS += [
      _KT + 'TheOutput.test_the_committed_output_is_the_scripts'),
     ("PK21 the registration carries a decimal the planning script does not print",
      'PREREGISTRATION.md',
-     '  here about 0.0189 % of its energy.',
-     '  here about 0.0190 % of its energy.',
+     'the least energy about 0.026 % of',
+     'the least energy about 0.027 % of',
      _KT + 'TheRegistration.test_every_decimal_in_phase_k_is_one_the_output_prints'),
     ("PK22 the registration carries a tree id no committed file holds",
      'PREREGISTRATION.md',
@@ -5285,6 +5285,16 @@ MUTATIONS += [
      '        if not m:\n            raise SystemExit(f"{PROBE}: no summary row',
      '        if False:\n            raise SystemExit(f"{PROBE}: no summary row',
      _KT + 'TheOutput.test_a_probe_without_a_summary_row_stops_it'),
+    ("PK30 the minutes table's beta high column takes beta low",
+     'analysis/k_predictions.py',
+     '    bset = (pl.beta_pool, pl.b_hi, 1.0)\n',
+     '    bset = (pl.beta_pool, pl.b_lo, 1.0)\n',
+     _KT + 'TheOutput.test_the_high_beta_column_is_the_slowest'),
+    ("PK31 the design table's beta high hours take beta low",
+     'analysis/k_predictions.py',
+     '        hrs = " / ".join(f"{pl.hours(k_, n, b_):.2f}" for b_ in (pl.beta_pool, pl.b_hi, 1.0))\n',
+     '        hrs = " / ".join(f"{pl.hours(k_, n, b_):.2f}" for b_ in (pl.beta_pool, pl.b_lo, 1.0))\n',
+     _KT + 'TheOutput.test_the_high_beta_column_is_the_slowest'),
 ]
 
 def tracked() -> list[str]:

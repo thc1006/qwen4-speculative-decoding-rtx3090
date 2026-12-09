@@ -164,8 +164,8 @@ class TheOutput(unittest.TestCase):
         out = (ROOT / KP.PROBE).read_text(encoding="utf-8")
         kept = KP.probe_kept()
         self.assertEqual(sorted(kept), sorted(KP.PROBE_CONDITIONS))
-        for c, (med, lo, hi) in kept.items():
-            self.assertIn(f"| {c} | {med:.1f} | {lo:.1f} | {hi:.1f} |", out)
+        for c, (med, lo, hi, j, ms) in kept.items():
+            self.assertIn(f"| {c} | {med:.1f} | {lo:.1f} | {hi:.1f} | {j:.2f} | {ms:.1f} |", out)
 
     def test_an_empty_trace_stops_it(self):
         _, tab, _, _, _, data = KP.load_h1()
@@ -277,6 +277,34 @@ class TheOutput(unittest.TestCase):
         for passes in (1, 3, 5, 8):
             with self.subTest(passes=passes):
                 stops(self, lambda: KP.schedule(passes), "even number")
+
+    def test_the_high_beta_column_is_the_slowest(self):
+        # in the minutes table, at every limit below 420 W and for every arm and the block,
+        # beta high takes at least as long as beta mid, and beta = 1 at least as long as both;
+        # the script's own output, not the committed one
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            KP.main()
+        out = buf.getvalue()
+        table = out.split("Minutes an arm-run and a block at each limit, beta mid / high / 1:")[1].split("\n\n")[1]
+        rows = [r for r in table.splitlines() if re.match(r"^\| \d+ \|", r)]
+        self.assertEqual([int(r.split("|")[1]) for r in rows], list(KP.LIMITS))
+        for r in rows:
+            lim = int(r.split("|")[1])
+            for cell in r.split("|")[2:-1]:
+                mid, high, one = (float(x) for x in cell.split(" / "))
+                with self.subTest(limit=lim, cell=cell):
+                    if lim < KP.REF:
+                        self.assertGreaterEqual(high, mid)
+                    self.assertGreaterEqual(one, high)
+        # and in the precision table's hours, for every design
+        designs = [r for r in out.splitlines() if re.match(r"^\| \d+ \| \d \| [0-9.]+ % ", r)]
+        self.assertEqual(len(designs), len(KP.PER_KINDS) * len(KP.PASSES))
+        for r in designs:
+            mid, high, one = (float(x) for x in r.split("|")[-2].split(" / "))
+            with self.subTest(design=r.split("|")[1:3]):
+                self.assertGreater(high, mid)
+                self.assertGreater(one, high)
 
     def test_the_integral_is_the_trapezoid(self):
         samples = [{"t": t, "w": w} for t, w in ((0.0, 100.0), (1.0, 200.0), (2.0, 200.0), (3.0, 50.0))]
