@@ -300,9 +300,9 @@ class TheDescriptionsChecks(unittest.TestCase):
         self.refused(edit, "no pair has one response at the cap")
 
     def test_a_server_that_answered_in_two_blocks(self):
-        # every arm, at a prompt of every class, a server of an early block answering in a later,
-        # non-adjacent one
-        for arm, cls, (first, later) in self.every_case(self.CLASSES, ((0, 4), (2, 5))):
+        # every arm, at a prompt of every class, a server of one block answering in a later one, the
+        # next (as a runner keeping a server for the same arm across a block boundary would) or not
+        for arm, cls, (first, later) in self.every_case(self.CLASSES, ((0, 4), (2, 5), (4, 5))):
             with self.subTest(arm=arm, cls=cls, blocks=(first, later)):
                 tag = self.prompt_for(arm, cls)
 
