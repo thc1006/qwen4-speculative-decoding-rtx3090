@@ -40,7 +40,7 @@ Tokens each Phase G arm generated, the same in every block, and k, the fewest of
 | 113,664 | b4 | 379 | 385 | 365 | 365 | 20 (5.2 %) |
 | 113,664 | c4 | 512 | 512 | 512 | 512 | 0 (0.0 %) |
 
-Over the 288 requests at the two levels the window leaves out 1.6 % of a response's tokens on average and 22.0 % at most. Every code response reached the 512-token cap, so there k is 512 and the window is the whole response; the book responses stopped at 75 to 385 tokens, and k at the book cells is 75 to 365.
+Over the 288 requests at the two levels the window leaves out 1.6 % of a response's tokens on average and 22.0 % at most. Every code response reached the 512-token cap, so there k is 512 and the window is the whole response; the book responses stopped at 75 to 385 tokens, and k at the book cells is 75 to 365. Cut 16 tokens earlier, at k - 16, no window would hold a response's end: 59 to 349 at the book cells. Cells whose k is below 0.75 of the median length of their three responses: none.
 
 With `ignore_eos` every response would run to 512 tokens: 51.6 % of a book response's tokens on average (24.8 to 85.4 %), and 25.8 % of all tokens at the two levels, would come after its natural end. Phase D2, on MT-Bench with thinking off, found 34 to 36 % of an `ignore_eos` arm's tokens after its free-stop length, and the free-stop ratios 0.3 to 1.6 % above the `ignore_eos` ones (`PREREGISTRATION.md`, Phase D results).
 
@@ -111,14 +111,17 @@ Phase H's #33778 effect (`analysis/h_report_h1_20261209_021336.md`), on 100 shor
 | 113,664 | depth 2 over no speculation | 1.3799 | 1.3641 |
 | 113,664 | depth 1 over depth 2 | 0.9467 | 0.9609 |
 
-How likely the choice is to show depth 1 more than 2 % slower, at B = 4, if a scenario's ratios are the true ones: each estimate taken as normal about its true log ratio with the planning standard error (0.94 % at 65,536 and 1.04 % at 113,664), the two levels correlated -0.06, the correlation of Phase G's per-document means of depth 1 over depth 2 at the two levels (eight documents).
+How likely the choice is to show depth 1 more than 2 % slower, at B = 4, if a scenario's ratios are the true ones. The bound is the one the run computes, its document term included. Two models of the estimate:
 
-| scenario | shown at 65,536 | shown at 113,664 | both: the rule gives depth 2 |
+- documents drawn anew: normal about the scenario's log ratio with the planning standard error (0.94 % at 65,536 and 1.04 % at 113,664), the two levels correlated -0.06, as Phase G's per-document means of depth 1 over depth 2 were. This treats the eight documents as a new sample, which they are not.
+- Phase G's documents (registered): the same eight documents, whose terms Phase G's run has already realised, so the estimate departs from the scenario's ratio only by this run's and Phase G's block and residual terms (0.23 % at 65,536 and 0.34 % at 113,664), the two levels taken as independent, and by a cell-by-session term no run has measured, taken as 0; the last column gives it a standard deviation of 1 % a document, an assumed figure.
+
+| scenario | anew: 65,536 / 113,664 / both | Phase G's documents: 65,536 / 113,664 / both | both, cell-by-session 1 % |
 |---|---|---|---|
-| a | 0.999 | 0.931 | 0.930 |
-| b | 0.935 | 0.516 | 0.479 |
+| a | 0.999 / 0.931 / 0.930 | 1.000 / 1.000 / 1.000 | 0.999 |
+| b | 0.935 / 0.516 / 0.479 | 1.000 / 0.547 / 0.547 | 0.533 |
 
-At 113,664 the choice is shown with probability 0.80 when its true ratio is 0.9530 or below.
+At 113,664 the choice is shown with probability 0.80 when the true ratio on these documents is 0.9585 or below (Phase G's documents), or 0.9530 or below with documents drawn anew. Rerunning Phase G's eight documents tells nothing about other documents; the bound's document term still describes them as a sample.
 
 ## The #33778 effect at long context, across sessions
 
@@ -158,7 +161,7 @@ Over those contexts each 8,192 cells of -c moved the peak by `baseline` 215.0, `
 | 65,536 | 180 | 18.9 / 19.7 | 23.4 | 7.7 |
 | 113,664 | 300 | 35.1 / 35.4 | 39.3 | 7.6 |
 
-In a streamed request the server sends nothing until the prompt is processed and the first token generated, so the limit runs from sending the request to the stream's end.
+On a streamed request the server sends its status line and headers when the slot starts on the prompt, before processing it (a begin result at SLOT_STATE_STARTED, `tools/server/server-context.cpp` 4300-4308 at 5ad48a079, sent as the headers and status 200 at 5452-5453), and a 30 s ping can follow while a prompt of 113,664 tokens is processed. The limit therefore runs from the sending of the request to `data: [DONE]`; neither the headers nor a ping is an answer.
 
 ## Cost
 
@@ -187,5 +190,5 @@ Ranges are of point estimates over the first k tokens, rounded to two decimals, 
 1. The known negative's 90 % interval lies inside 0.99 to 1.01 (half-width about 0.38 % at B = 4 with the stand-in's terms).
 2. Both depths are faster than no speculation at both levels (98.75 % intervals above 1), and both are eligible at both (lower bounds above 1.01).
 3. depth 1 over no speculation at 65,536 rounds to 1.31 to 1.32; depth 1 over no speculation at 113,664 rounds to 1.31; depth 2 over no speculation at 65,536 rounds to 1.39 to 1.40; depth 2 over no speculation at 113,664 rounds to 1.36 to 1.38; depth 1 over depth 2 at 65,536 rounds to 0.94 to 0.95; depth 1 over depth 2 at 113,664 rounds to 0.95 to 0.96.
-4. The choice shows depth 1 more than 2 % slower than depth 2 at both levels, so the rule gives depth 2 for requests of 65,536 tokens or more (probability 0.930 in a, 0.479 in b).
+4. The choice shows depth 1 more than 2 % slower than depth 2 at both levels, so the rule gives depth 2 for requests of 65,536 tokens or more (probability 1.000 in a, 0.547 in b).
 5. The #33778 effect at long context, across sessions, is not shown to differ from Phase H's at either depth.

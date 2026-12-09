@@ -98,6 +98,9 @@ PILOTS_G = {131072: "results/pilot/gload_20261208_074549", 122880: "results/pilo
 FALLBACK_CTX = 106496
 FALLBACK_TOP = FALLBACK_CTX - 1024
 FALLBACK_MANIFEST = "bench/g_prompts_manifest_106496.json"
+END_GAP = 16                              # the sensitivity reading's window ends at k - 16
+FAR = 0.75                                # a cell's k far below its median length, described
+CS_SD = 0.01                              # an assumed cell-by-session spread, for the stress column
 HANG_PIECES = GP.HANG_CHUNKS                # pieces of 150 to 340 tokens hung in the replay, with the offsets
 
 untracked_or_modified = HP.untracked_or_modified
@@ -335,11 +338,16 @@ def main() -> int:
     after = [(GEN - n) / GEN for n in book_n]
     all_after = sum(GEN - rows[key]["predicted_n"] for key in rows) / (GEN * len(rows))
     book_k = [k[(p, lv)] for p in DOCS if p[0] == "b" for lv in LEVELS]
+    far = [(p, lv) for p in DOCS for lv in LEVELS
+           if k[(p, lv)] < FAR * st.median(rows[(a, 0, p, lv)]["predicted_n"] for a in G_ARMS)]
     print(f"\nOver the {len(rows)} requests at the two levels the window leaves out "
           f"{100 * st.mean(cut_share):.1f} % of a response's tokens on average and {100 * max(cut_share):.1f} % "
           f"at most. Every code response reached the {GEN}-token cap, so there k is {GEN} and the window is the "
           f"whole response; the book responses stopped at {min(book_n)} to {max(book_n)} tokens, and k at the "
-          f"book cells is {min(book_k)} to {max(book_k)}.")
+          f"book cells is {min(book_k)} to {max(book_k)}. Cut {END_GAP} tokens earlier, at k - {END_GAP}, no window "
+          f"would hold a response's end: {min(book_k) - END_GAP} to {max(book_k) - END_GAP} at the book cells. Cells "
+          f"whose k is below {FAR} of the median length of their three responses: "
+          + (", ".join(f"{p} at {lv:,}" for p, lv in far) if far else "none") + ".")
     lo_r, hi_r, lo_t, hi_t = d2_ignore_eos()
     print(f"\nWith `ignore_eos` every response would run to {GEN} tokens: {100 * st.mean(after):.1f} % of a book "
           f"response's tokens on average ({100 * min(after):.1f} to {100 * max(after):.1f} %), and "
@@ -473,26 +481,51 @@ def main() -> int:
     per_doc = {lv: [st.mean(D.rate(rows[("spec-mtpe-n1", b, p, lv)]) - D.rate(rows[("spec-mtpe-n2", b, p, lv)])
                             for b in blocks) for p in DOCS] for lv in LEVELS}
     rho = corr(per_doc[G.MID], per_doc[TOP])
+
+    def cond_sd(lv, cs_sd=0.0):
+        """The spread of Phase J's estimate about the scenario's ratio given Phase G's eight documents: this
+        run's and Phase G's block and residual terms, and a cell-by-session term of cs_sd a document."""
+        c = comps[("CH", lv)][1]
+        sb, se = max(c["sb"], 0.0), max(c["se"], 0.0)
+        P = len(DOCS)
+        return math.sqrt((sb + se / P) / B + (sb + se / P) / B_G + cs_sd ** 2 / P)
+
     print(f"\nHow likely the choice is to show depth 1 more than 2 % slower, at B = {B}, if a scenario's ratios "
-          f"are the true ones: each estimate taken as normal about its true log ratio with the planning standard "
-          f"error ({' and '.join(f'{100 * plans[lv][0]:.2f} % at {lv:,}' for lv in LEVELS)}), the two levels "
-          f"correlated {rho:.2f}, the correlation of Phase G's per-document means of depth 1 over depth 2 at the "
-          "two levels (eight documents).\n")
-    print(f"| scenario | shown at {G.MID:,} | shown at {TOP:,} | both: the rule gives depth 2 |")
+          "are the true ones. The bound is the one the run computes, its document term included. Two models of "
+          "the estimate:\n")
+    print(f"- documents drawn anew: normal about the scenario's log ratio with the planning standard error "
+          f"({' and '.join(f'{100 * plans[lv][0]:.2f} % at {lv:,}' for lv in LEVELS)}), the two levels "
+          f"correlated {rho:.2f}, as Phase G's per-document means of depth 1 over depth 2 were. This treats the "
+          "eight documents as a new sample, which they are not.")
+    print(f"- Phase G's documents (registered): the same eight documents, whose terms Phase G's run has already "
+          f"realised, so the estimate departs from the scenario's ratio only by this run's and Phase G's block "
+          f"and residual terms ({' and '.join(f'{100 * cond_sd(lv):.2f} % at {lv:,}' for lv in LEVELS)}), the two "
+          f"levels taken as independent, and by a cell-by-session term no run has measured, taken as 0; the last "
+          f"column gives it a standard deviation of {100 * CS_SD:.0f} % a document, an assumed figure.\n")
+    print(f"| scenario | anew: {G.MID:,} / {TOP:,} / both | Phase G's documents: {G.MID:,} / {TOP:,} / both "
+          f"| both, cell-by-session {100 * CS_SD:.0f} % |")
     print("|---|---|---|---|")
-    p_both = {}
+    p_both, p_anew = {}, {}
     for sc in sh:
-        z = {}
+        z, zc, zs = {}, {}, {}
         for lv in LEVELS:
             s, df = plans[lv]
             q = A.t_quantile(CHOICE_ONE_SIDED, df)
-            z[lv] = (math.log(NEAR) - q * s - math.log(est[("depth 1 over depth 2", lv)][sc])) / s
-        p_both[sc] = IP.phi2(z[G.MID], z[TOP], rho)
-        print(f"| {sc} | {IP.phi(z[G.MID]):.3f} | {IP.phi(z[TOP]):.3f} | {p_both[sc]:.3f} |")
+            gap = math.log(NEAR) - q * s - math.log(est[("depth 1 over depth 2", lv)][sc])
+            z[lv], zc[lv], zs[lv] = gap / s, gap / cond_sd(lv), gap / cond_sd(lv, CS_SD)
+        p_anew[sc] = IP.phi2(z[G.MID], z[TOP], rho)
+        p_both[sc] = IP.phi(zc[G.MID]) * IP.phi(zc[TOP])
+        p_cs = IP.phi(zs[G.MID]) * IP.phi(zs[TOP])
+        print(f"| {sc} | {IP.phi(z[G.MID]):.3f} / {IP.phi(z[TOP]):.3f} / {p_anew[sc]:.3f} | "
+              f"{IP.phi(zc[G.MID]):.3f} / {IP.phi(zc[TOP]):.3f} / {p_both[sc]:.3f} | {p_cs:.3f} |")
     s_top, df_top = plans[TOP]
-    need = NEAR * math.exp(-(A.t_quantile(CHOICE_ONE_SIDED, df_top) + IP.norm_quantile(HP.POWER)) * s_top)
-    print(f"\nAt {TOP:,} the choice is shown with probability {HP.POWER:.2f} when its true ratio is {need:.4f} or "
-          "below.")
+    q_top = A.t_quantile(CHOICE_ONE_SIDED, df_top)
+    need = NEAR * math.exp(-(q_top + IP.norm_quantile(HP.POWER)) * s_top)
+    need_c = NEAR * math.exp(-q_top * s_top - IP.norm_quantile(HP.POWER) * cond_sd(TOP))
+    print(f"\nAt {TOP:,} the choice is shown with probability {HP.POWER:.2f} when the true ratio on these documents "
+          f"is {need_c:.4f} or below (Phase G's documents), or {need:.4f} or below with documents drawn anew. "
+          "Rerunning Phase G's eight documents tells nothing about other documents; the bound's document term "
+          "still describes them as a sample.")
 
     # ---- question 3
     print("\n## The #33778 effect at long context, across sessions\n")
@@ -589,8 +622,11 @@ def main() -> int:
         prun = max(rows[key]["prompt_ms"] for key in rows if key[3] == lv) / 1000
         slow = max(rows[key]["wall_ms"] for key in rows if key[3] == lv) / 1000
         print(f"| {lv:,} | {limits[lv]} | {pmax:.1f} / {prun:.1f} | {slow:.1f} | {limits[lv] / slow:.1f} |")
-    print("\nIn a streamed request the server sends nothing until the prompt is processed and the first token "
-          "generated, so the limit runs from sending the request to the stream's end.")
+    print("\nOn a streamed request the server sends its status line and headers when the slot starts on the "
+          "prompt, before processing it (a begin result at SLOT_STATE_STARTED, `tools/server/server-context.cpp` "
+          "4300-4308 at 5ad48a079, sent as the headers and status 200 at 5452-5453), and a 30 s ping can follow "
+          "while a prompt of 113,664 tokens is processed. The limit therefore runs from the sending of the request "
+          "to `data: [DONE]`; neither the headers nor a ping is an answer.")
 
     # ---- cost
     over, span, runs = run_overhead(rows, data)
