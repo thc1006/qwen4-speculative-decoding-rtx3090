@@ -87,7 +87,7 @@ class TheOutput(unittest.TestCase):
 
     def test_it_refuses_results_git_does_not_track(self):
         # each run it reads, in turn
-        for run, fn in ((KP.RUN_H, KP.load_h1), (KP.RUN_L1, KP.l1_power)):
+        for run, fn in ((KP.RUN_H, KP.load_h1), (KP.RUN_L1, KP.l1_power), (KP.PROBE, KP.probe_kept)):
             with self.subTest(run=run), mock.patch.object(
                     KP, "untracked_or_modified", lambda rel, run=run: [f"{rel}/extra.json"] if rel == run else []):
                 stops(self, fn, "tracked results only")
@@ -147,6 +147,25 @@ class TheOutput(unittest.TestCase):
                     with self.subTest(arm=arm, where=where, change=change), \
                             self.doctor(lambda tab: tab[(arm, 1, tag)]["row"].update(change)):
                         stops(self, KP.load_h1, "left out")
+
+    def test_a_probe_without_a_summary_row_stops_it(self):
+        # each condition's summary row in turn missing from the counter probe's output
+        real = KP.Path.read_text
+        for c in KP.PROBE_CONDITIONS:
+            def read_text(path, *a, c=c, **k):
+                text = real(path, *a, **k)
+                if path.name != Path(KP.PROBE).name:
+                    return text
+                return "".join(x for x in text.splitlines(keepends=True) if not x.startswith(f"| {c} | "))
+            with self.subTest(condition=c), mock.patch.object(KP.Path, "read_text", read_text):
+                stops(self, KP.probe_kept, "no summary row")
+
+    def test_the_probe_figures_are_its_output(self):
+        out = (ROOT / KP.PROBE).read_text(encoding="utf-8")
+        kept = KP.probe_kept()
+        self.assertEqual(sorted(kept), sorted(KP.PROBE_CONDITIONS))
+        for c, (med, lo, hi) in kept.items():
+            self.assertIn(f"| {c} | {med:.1f} | {lo:.1f} | {hi:.1f} |", out)
 
     def test_an_empty_trace_stops_it(self):
         _, tab, _, _, _, data = KP.load_h1()

@@ -5280,6 +5280,11 @@ MUTATIONS += [
      '5ad48a0798b5a832a1b480b0031ab4efa3784f65 and its tree\n'
      '7e0431bce466f98658f06a81b64d7fea40fdebcf; the driver',
      _KT + 'TheRegistration.test_the_provenance_is_the_one_registered'),
+    ("PK29 the counter probe's output is read with a summary row missing",
+     'analysis/k_predictions.py',
+     '        if not m:\n            raise SystemExit(f"{PROBE}: no summary row',
+     '        if False:\n            raise SystemExit(f"{PROBE}: no summary row',
+     _KT + 'TheOutput.test_a_probe_without_a_summary_row_stops_it'),
 ]
 
 def tracked() -> list[str]:
