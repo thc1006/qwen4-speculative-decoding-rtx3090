@@ -5015,7 +5015,7 @@ MUTATIONS += [
      _HT + 'TheRunnerRecordsNoTokenChecksForH100.test_the_fields_are_none_under_h100_and_phase_gs_otherwise'),
     ("H2-S Phase G's sent crash records no prompt tokens",
      'bench/retest_runner.py',
-     '                                                           else meta.get("expected_tokens", 0)) if sent else 0),',
+     '                                                           else cmeta.get("expected_tokens", 0)) if sent else 0),',
      '                                                           else None) if sent else 0),',
      _HT + 'TheRunnerRecordsNoTokenChecksForH100.test_the_fields_are_none_under_h100_and_phase_gs_otherwise'),
 ]
@@ -6071,6 +6071,30 @@ MUTATIONS += [
      '              + (f"; its server outlived the wait after this stream broke and refused {c[\'found_by\']}, "',
      '              + (f"; its server outlived the wait after this stream broke, "',
      _IP + 'TheICrashLines.test_a_crash_found_by_the_next_request_says_so'),
+]
+
+MUTATIONS += [
+    ("I18 a moved crash weighs its broken stream's prompt again",
+     _IRR,
+     '        if c is not None and c.get("found_by") and sending(a) in rows:\n            a["tokens"] = 0',
+     '        if c is not None and c.get("found_by") and sending(a) in rows:\n            pass',
+     _IP + 'TheTokensSentOnce.test_each_sending_weighs_its_prompt_once'),
+    ("I6 a moved crash takes the timing of the request that found it",
+     _RR,
+     '                c_t_request = prev["wall_ms"] / 1000.0\n                c_since_ready = prev.get("since_ready_s")',
+     '                c_t_request = (t_crash - t_req0) if t_req0 is not None else None\n'
+     '                c_since_ready = (t_req0 - inst["ready_perf"]) if t_req0 is not None else None',
+     _IP + 'TheStream.test_a_server_dying_after_the_wait_is_the_broken_requests_crash'),
+    ("I6 a moved crash takes the error of the request that found it",
+     _RR,
+     '                cerror = f"StreamBroken: {(prev.get(\'stream\') or {}).get(\'error\')}"',
+     '                cerror = f"{type(err).__name__}: {err}"',
+     _IP + 'TheStream.test_a_server_dying_after_the_wait_is_the_broken_requests_crash'),
+    ("I6 a request with a status line is moved back as one without",
+     _RR,
+     '            moved = (STREAM and phase == "request" and isinstance(err, StreamBroken) and not err.reached\n',
+     '            moved = (STREAM and phase == "request" and isinstance(err, StreamBroken)\n',
+     _IP + 'TheStream.test_a_status_line_then_a_lost_server_after_a_broken_stream_is_its_own_crash'),
 ]
 
 

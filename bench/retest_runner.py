@@ -3817,9 +3817,11 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                     r = chat(sysmsg, usermsg, hardcap=hardcap, timeout=timeout, stream=streamed)
                 except StreamBroken as e:
                     # Phase I: not answered. A server that died makes it a crash; on a live one the
-                    # attempt is a row that does not count, sent again in the retry rounds. No status
-                    # line at all after a broken stream on this server is the server going down with
-                    # that stream: a crash, whether or not it has exited yet (it is stopped below)
+                    # attempt is a row that does not count, sent again in the retry rounds. A connection
+                    # refused or closed before any status line, after a broken stream on this server, is
+                    # the server going down with that stream: a crash, whether or not it has exited yet
+                    # (it is stopped below). A request with no status line by its deadline is a hang,
+                    # as every request is (TimeoutError, below), not this
                     if (not e.reached and prev_stream_broken(inst_rows)) or stream_server_gone(proc):
                         phase, err = "request", e
                     else:
@@ -3860,22 +3862,34 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
             segs = g_request_segments(text)
             idx = 1 + len(inst_rows)
             # Phase I: a server that outlived BENCH_STREAM_EXIT_WAIT_S after a broken stream, and then
-            # sent no status at all to the next request, died of the broken one: the crash is that
-            # request's (its row does not count), and this request is sent again, its attempt unspent
+            # refused or closed the next request's connection before any status line, the request
+            # having no part of the log, died of the broken one: the crash is that request's sending
+            # (its row does not count, and analysis/i_report.py weighs its prompt once), and this
+            # request is sent again, its attempt unspent. A request that got a status line (an HTTP
+            # error before its part of the log, say) and then lost its server keeps its own crash
             prev = inst_rows[-1] if inst_rows else None
             moved = (STREAM and phase == "request" and isinstance(err, StreamBroken) and not err.reached
                      and prev_stream_broken(inst_rows) and len(segs) <= idx)
             ctag, cattempt = (prev["tag"], prev["attempt"]) if moved else (tag, attempt)
+            # the record describes the sending it is charged to: the broken request's
+            cmeta = G_META.get(ctag, {}) if moved else meta
             if moved:
                 idx -= 1
+                cerror = f"StreamBroken: {(prev.get('stream') or {}).get('error')}"
+                c_t_request = prev["wall_ms"] / 1000.0
+                c_since_ready = prev.get("since_ready_s")
+            else:
+                cerror = f"{type(err).__name__}: {err}"
+                c_t_request = (t_crash - t_req0) if t_req0 is not None else None
+                c_since_ready = (t_req0 - inst["ready_perf"]) if t_req0 is not None else None
             seg = segs[idx] if phase == "request" and len(segs) > idx else None
-            n_log = seg["n_tokens"] if seg else meta.get("expected_tokens")
+            n_log = seg["n_tokens"] if seg else cmeta.get("expected_tokens")
             n4 = bool(seg and n_log is not None and (n_log - 4) in seg["checkpoints"])
             alloc = bool(G_ALLOC_FAIL.search(text))
             cls = crash_class(codes, n4)
-            entry = {"arm": arm, "repeat": rep, "block": BLOCK, "tag": ctag, "doc": meta.get("doc"),
-                     "level": meta.get("level"), "attempt": cattempt, "server_instance": k, "server_pid": pid,
-                     "phase": phase, "error": f"{type(err).__name__}: {err}", "returncode": rc,
+            entry = {"arm": arm, "repeat": rep, "block": BLOCK, "tag": ctag, "doc": cmeta.get("doc"),
+                     "level": cmeta.get("level"), "attempt": cattempt, "server_instance": k, "server_pid": pid,
+                     "phase": phase, "error": cerror, "returncode": rc,
                      "class": cls, "xid_lines": xl, "xid_codes": codes, "kernel_log_read": klog is not None,
                      "kernel_log_error": kerr,
                      "last_batch_start": (seg["batch_starts"][-1] if seg and seg["batch_starts"] else None),
@@ -3885,12 +3899,12 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                      "load_failure": phase == "startup" and not alloc and not (codes and 109 in codes),
                      # Phase H: a sent prompt's tokens are not known here (analysis/h_report.py counts them)
                      "sent": sent, "prompt_tokens_sent": ((None if PROMPT_SET_NAME == "h100"
-                                                           else meta.get("expected_tokens", 0)) if sent else 0),
+                                                           else cmeta.get("expected_tokens", 0)) if sent else 0),
                      # Phase H: no prompt's tokens are known before it is sent; the log's count, when it got that far
                      **({"log_n_tokens": n_log} if PROMPT_SET_NAME == "h100" else {}),
-                     "t_request_s": (t_crash - t_req0) if t_req0 is not None else None,
-                     "since_ready_s": (t_req0 - inst["ready_perf"]) if t_req0 is not None else None,
-                     **({"found_by": tag} if moved else {})}
+                     "t_request_s": c_t_request,
+                     "since_ready_s": c_since_ready,
+                     **({"found_by": tag, "found_by_error": f"{type(err).__name__}: {err}"} if moved else {})}
             res["crashed"].append(entry)
             crashes_of.setdefault(ctag, []).append(entry)
             print(f"    [{arm} rep{rep} s{k} {tag:18s}] CRASH ({phase}, class {cls}, attempt {attempt}): "

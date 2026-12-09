@@ -367,6 +367,7 @@ def load(run_dir: Path) -> dict:
                              "since_ready_s": c.get("since_ready_s"), "answered": False, "row": None, "crash": c,
                              "ok": False, "why": "crashed"})
     H.attempt_tokens(attempts, notes)
+    sent_once(attempts, notes)
     try:
         long, lwhy = long_set(order)
     except SystemExit as e:
@@ -376,6 +377,25 @@ def load(run_dir: Path) -> dict:
     return {"man": man, "order": order, "meta": meta, "problems": problems + material, "material": material,
             "notes": notes, "attempts": attempts, "records": records, "builds": builds, "long": long,
             "xids": D.kernel_xids(run_dir)}
+
+
+def sending(a: dict) -> tuple:
+    """The one sending an attempt records: round, arm, block, tag, attempt and server instance."""
+    return a["round"], a["arm"], a["block"], a["tag"], a["attempt"], a["instance"]
+
+
+def sent_once(attempts: list[dict], notes: list[str]) -> None:
+    """A crash the runner moved back to a broken stream (`found_by`) records the sending that
+    stream's row records already: the row keeps the prompt tokens of that one sending, as every
+    answered request's does, and the crash weighs none, so that the crash rule counts each
+    sending once."""
+    rows = {sending(a) for a in attempts if a["answered"]}
+    for a in attempts:
+        c = a["crash"]
+        if c is not None and c.get("found_by") and sending(a) in rows:
+            a["tokens"] = 0
+            notes.append(f"{a['round']} {a['arm']} rep{a['block']} {a['tag']} attempt {a['attempt']}: its crash, "
+                         f"found by {c['found_by']}, is the sending its row counts, and weighs no tokens of its own")
 
 
 def table(attempts: list[dict], rounds=ROUNDS) -> dict:
