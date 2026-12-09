@@ -1,0 +1,31 @@
+# NVML's energy counter read at fixed intervals, on the idle card
+
+Written by `analysis/diag/nvml_energy_reads.py`. Read only: nothing on the card is set.
+
+- card: NVIDIA GeForce RTX 3090; driver 610.43.02
+- windows of 30 s; the counter read at each window's ends and, in between, at the interval named; the reference, nvmlDeviceGetPowerUsage, every 0.25 s; 3 rounds, the order rotated each round; 5 s between windows
+- kept: the counter's mean power over the window as a percentage of the reference's mean
+
+| round | condition | seconds | counter reads | counter, W | reference reads | reference, W | kept, % | P-states |
+|---|---|---|---|---|---|---|---|---|
+| 1 | the two ends only | 30.00 | 2 | 32.25 | 120 | 32.37 | 99.6 | P8 |
+| 1 | every 10 s | 30.00 | 4 | 32.23 | 120 | 32.26 | 99.9 | P8 |
+| 1 | every 1 s | 30.00 | 31 | 31.56 | 120 | 32.23 | 97.9 | P8 |
+| 1 | every 0.1 s | 30.00 | 301 | 19.90 | 120 | 32.09 | 62.0 | P8 |
+| 2 | every 10 s | 30.00 | 4 | 32.01 | 120 | 32.21 | 99.4 | P8 |
+| 2 | every 1 s | 30.00 | 31 | 29.91 | 120 | 32.14 | 93.1 | P8 |
+| 2 | every 0.1 s | 30.00 | 301 | 3.57 | 120 | 32.18 | 11.1 | P8 |
+| 2 | the two ends only | 30.00 | 2 | 32.25 | 120 | 32.29 | 99.9 | P8 |
+| 3 | every 1 s | 30.00 | 31 | 31.14 | 120 | 32.19 | 96.7 | P8 |
+| 3 | every 0.1 s | 30.00 | 301 | 16.84 | 120 | 32.17 | 52.3 | P8 |
+| 3 | the two ends only | 30.00 | 2 | 31.97 | 120 | 32.06 | 99.7 | P8 |
+| 3 | every 10 s | 30.00 | 4 | 31.80 | 120 | 32.09 | 99.1 | P8 |
+
+## Summary
+
+| condition | kept, % (median of the rounds) | lowest | highest |
+|---|---|---|---|
+| the two ends only | 99.7 | 99.6 | 99.9 |
+| every 10 s | 99.4 | 99.1 | 99.9 |
+| every 1 s | 96.7 | 93.1 | 97.9 |
+| every 0.1 s | 52.3 | 11.1 | 62.0 |
