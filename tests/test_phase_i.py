@@ -321,6 +321,21 @@ class TheStream(unittest.TestCase):
             want = len(f"{system}\n{k.user(t)}".split())
             self.assertEqual(r["log_n_tokens"], want, t)
 
+    def test_raw_utf_8_and_every_event_in_one_http_chunk(self):
+        k = IKit(conf={"max_tokens": 600, "stream": {"utf8": True}})
+        tags = k.tags(2)
+        k.set_conf(rules=[k.rule(tags[1], "stream_batch")])
+        p = k.run(BENCH_ARMS=f"{N2},{BASE}", BENCH_ONLY_TAGS=",".join(tags))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for arm in (N2, BASE):
+            for t in tags:
+                r = k.row(arm, t)
+                self.assertTrue(r["stream_ok"], (arm, t, r["stream"]["problems"]))
+                self.assertIn("é思", r["reasoning_content"])
+                self.assertIn("cé思600 ", r["content"])
+                self.assertEqual(r["predicted_n"], 600)
+        self.assertIn('"content": "cé思', (k.out / f"{N2}__rep0.json").read_text(encoding="utf-8"))
+
     def test_a_silent_stream_is_a_hang_at_its_limit(self):
         """Pings for 1.5 s, then nothing: the read that waits is held to what is left of 2 s."""
         k = IKit(conf={"max_tokens": 100})
@@ -1339,7 +1354,8 @@ class TheIDecision(unittest.TestCase):
                 ({KN: (LOG(1.02), LOG(1.015), LOG(1.025))}, (), False, "the known negative fails"),
                 ({KN: None}, (), False, "the known negative is not judged"),
                 ({PC1: self.NOT_FASTER, PC2: self.NOT_FASTER}, (), False, "neither"),
-                ({}, (NOSTREAM,), False, "the known negative is not judged")):
+                ({}, (NOSTREAM,), False, "the known negative is not judged"),
+                ({}, (N1,), True, "no verdicts in this run")):
             d = self.decide(est, set(failing), gated)
             self.assertFalse(d["taken"], why)
             self.assertIn(why, d["why"])
@@ -1632,6 +1648,19 @@ class IPilotKit:
         return rc, buf.getvalue()
 
 
+class TheIPilotReachingWindow3(unittest.TestCase):
+    def test_a_pilot_at_2048_tokens_passes_with_every_window_placed(self):
+        kit = IPilotKit(max_tokens=2048)
+        self.assertEqual(kit.proc.returncode, 0, kit.proc.stdout + kit.proc.stderr)
+        v = kit.control()
+        self.assertEqual((v["verdict"], v["reasons"]), ("pass", []))
+        for arm in STREAMED:
+            self.assertEqual(v["counts"][arm]["reached"], {"1": 2, "2": 2, "3": 2}, arm)
+            for x in kit.record(arm)["rows"]:
+                self.assertEqual([(w["reached"], w["placed"], w["end_n"]) for w in x["windows"]][2],
+                                 (True, True, 2048), arm)
+
+
 class TheIPilotControl(unittest.TestCase):
     """bench/i_control.py on a pilot the runner wrote: each registered check both ways."""
 
@@ -1685,6 +1714,13 @@ class TheIPilotControl(unittest.TestCase):
             tag = self.kit.record(NOSTREAM)["rows"][i]["tag"]
             self.fails(self.row_edit(NOSTREAM, i, lambda x: x.update(streamed=True)),
                        f"{NOSTREAM} {tag}: a request of the non-streamed arm was streamed")
+            self.fails(self.row_edit(NOSTREAM, i, lambda x: x.update(windows=[])),
+                       f"{NOSTREAM} {tag}: a request not streamed keeps windows")
+        for arm in STREAMED:
+            for i in (0, 1):
+                tag = self.kit.record(arm)["rows"][i]["tag"]
+                self.fails(self.row_edit(arm, i, lambda x: x.pop("predicted_n")),
+                           f"{arm} {tag}: its length is not recorded, so the windows it reaches are not known")
 
     def test_a_row_or_a_window_keeping_a_time_fails(self):
         for arm in I_ARMS:
@@ -1718,6 +1754,181 @@ class TheIPilotControl(unittest.TestCase):
         with mock.patch.object(IR, "listed_long_set", return_value=ORDER[1:]):
             v = self.kit.control()
         self.assertIn(f"the pilot's first prompt, {ORDER[0]}, is not in the long set", v["reasons"])
+
+    # ---- every registered check, broken in each arm it applies to, at either prompt
+    def man_edit(self, **fields):
+        def f(d):
+            m = json.loads((d / "i1" / "manifest.json").read_text())
+            m.update(fields)
+            (d / "i1" / "manifest.json").write_text(json.dumps(m))
+        return f
+
+    def log_edit(self, arm, fn):
+        def f(d):
+            r = self.kit.record(arm, d)
+            lp = d / "i1" / r["servers"][0]["server_log"]
+            lp.write_text(fn(lp.read_text()))
+        return f
+
+    def env_edit(self, a, b):
+        def f(d):
+            t = (d / "env.txt").read_text()
+            assert a in t, a
+            (d / "env.txt").write_text(t.replace(a, b))
+        return f
+
+    @staticmethod
+    def crash(tag, attempt, alloc=False):
+        return {"tag": tag, "attempt": attempt, "server_instance": attempt, "xid_codes": [109], "n4_checkpoint": False,
+                "kernel_log_read": True, "class": "P", "phase": "request", "error": "StreamBroken: x",
+                "alloc_failure": alloc, "load_failure": False, "sent": True,
+                "crash_gate": {"argv": TG.ZGATE, "returncode": 0}}
+
+    def test_the_pilots_files_and_its_driver_lines(self):
+        self.fails(self.env_edit("pilot: load-i1", "pilot: load-h1"),
+                   "env.txt does not record a Phase I load pilot (pilot: load-i1)")
+        self.fails(self.env_edit(f"git: {self.kit.sha} 0 modified tracked files\n", ""), "env.txt records no commit")
+        self.fails(lambda d: (d / "RUN_COMPLETE").unlink(), "the driver did not write RUN_COMPLETE")
+        self.fails(lambda d: (d / "STOPPED.txt").write_text("stopped by signal SIGTERM\n"),
+                   "the pilot was stopped: stopped by signal SIGTERM")
+        for f in ("LOAD_STOPPED.json", "HANG.json", "DRIVER_GONE.json", "CRASH_GATE_FAILED"):
+            self.fails(lambda d, f=f: (d / "i1" / f).write_text("{}"), "the pilot stopped: ")
+            self.fails(lambda d, f=f: (d / "i1" / f).write_text("{}"), f"({f})")
+        def no_marker(d):
+            for f in ("RUN_COMPLETE.json", "RUN_FAILED.json"):
+                if (d / "i1" / f).exists():
+                    (d / "i1" / f).unlink()
+        self.fails(no_marker, "the runner wrote neither i1/RUN_COMPLETE.json nor i1/RUN_FAILED.json")
+        self.fails(lambda d: (d / "offsets.txt").unlink(), "the pilot has no offsets.txt")
+
+    def test_the_manifests_fields_and_libraries(self):
+        for key, value in (("prompt_file_sha256", "0" * 64), ("arms", {}), ("client_cpus", [0]),
+                           ("build_record", {}), ("logprobs", True), ("load_pilot", False)):
+            self.fails(self.man_edit(**{key: value}), f"i1/manifest.json is not the registered pilot: ['{key}']")
+
+        def libs(d):
+            m = json.loads((d / "i1" / "manifest.json").read_text())
+            m["server_lib_sha256"][ALT]["libllama.so"] = "0" * 64
+            (d / "i1" / "manifest.json").write_text(json.dumps(m))
+        self.fails(libs, "i1/manifest.json: the libraries beside the two binaries are not the record's")
+
+    def test_each_arms_record_servers_and_logs(self):
+        for arm in I_ARMS:
+            self.fails(lambda d, a=arm: (d / "i1" / f"{a}__rep0.json").unlink(), f"{arm}: no record")
+
+            def silent(r):
+                tags = [x["tag"] for x in r["rows"]]
+                r["rows"] = []
+                r["crashed"] = [self.crash(t, i) for t in tags for i in range(1, 5)]
+                r["unanswered"] = tags
+            self.fails(lambda d, a=arm: self.kit.edit(d, a, silent),
+                       f"{arm}: answered no request, so its server's checks were never made")
+            self.fails(self.row_edit(arm, 1, lambda x: x.update(server_instance=9)),
+                       f"{arm}: requests answered by server instance 9")
+            for fix, why in (
+                    (lambda s: s["server_identity"].update(commit=BUILDS["stock"]["version_commit"]),
+                     "its server log names commit"),
+                    (lambda s: s["server_lib_sha256"].update({"libllama.so": "0" * 64}),
+                     "its shared libraries are not the pr33778 build's record's"),
+                    (lambda s: s.update(argv=s["argv"][:-1]), "its argv differs from the registration"),
+                    (lambda s: s.update(cpus_allowed="0-63"), "its server ran on vCPUs 0-63")):
+                self.fails(lambda d, a=arm, fix=fix: self.kit.edit(d, a, lambda r: fix(r["servers"][0])),
+                           f"{arm} instance 1: {why}")
+
+            def idle(r):
+                x = json.loads(json.dumps(r["servers"][0]))
+                x["instance"] = 2
+                x["server_identity"]["commit"] = BUILDS["stock"]["version_commit"]
+                r["servers"].append(x)
+            self.fails(lambda d, a=arm: self.kit.edit(d, a, idle),
+                       f"{arm} instance 2: its server log names commit '{BUILDS['stock']['version_commit']}'")
+            self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: r["servers"][0].update(server_log="nope.log")),
+                       f"{arm} instance 1: its server log cannot be read")
+            self.fails(self.log_edit(arm, lambda t: t + "0.00.01.000 E cudaMalloc failed: out of memory\n"),
+                       f"{arm} instance 1: its log shows an allocation failure")
+            self.fails(self.log_edit(arm, lambda t: t + "spec common_specu: Drafts may degrade\n"),
+                       f"{arm} instance 1: its log shows `Drafts may degrade`")
+            self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: r["crashed"].append(
+                self.crash(r["rows"][0]["tag"], 1, alloc=True))), f"{arm}: a crash with an allocation failure")
+            self.fails(self.log_edit(arm, lambda t: t.replace("(24123 MiB", "(24000 MiB")),
+                       f"{arm}: its server logs give CUDA's total as 24000 MiB, not the registered 24123")
+            self.fails(self.log_edit(arm, lambda t: t + "cmn  common_param:   - CUDA0   : NVIDIA GeForce RTX 3090 "
+                                                       "(24000 MiB, 23843 MiB free)\n"),
+                       f"{arm}: its server logs give CUDA's total as [24000, 24123], not one value")
+            self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: r["load_pilot"].update(peak_mib=23612)),
+                       f"{arm}: peak 23612 MiB, not at least 512 MiB under the 24123 MiB CUDA reports")
+            # the margin's known negative: 23611 MiB is 512 under
+            d = self.kit.copy()
+            self.kit.edit(d, arm, lambda r: r["load_pilot"].update(peak_mib=23611))
+            self.assertEqual(self.kit.control(d)["reasons"], [], arm)
+        self.fails(lambda d: self.kit.edit(d, BASE, lambda r: r["servers"][0]["server_log_facts"].update(
+            spec_lines=True)), f"{BASE} instance 1: a baseline whose log shows speculation lines")
+
+        # a server that answered nothing is held to it too
+        def idle_spec(r):
+            x = json.loads(json.dumps(r["servers"][0]))
+            x["instance"] = 2
+            x["server_log_facts"]["spec_lines"] = True
+            r["servers"].append(x)
+        self.fails(lambda d: self.kit.edit(d, BASE, idle_spec),
+                   f"{BASE} instance 2: a baseline whose log shows speculation lines")
+
+    def test_each_arms_prompts_at_either_prompt(self):
+        for arm in I_ARMS:
+            for i in (0, 1):
+                tag = self.kit.record(arm)["rows"][i]["tag"]
+
+                def gone(r, i=i):
+                    del r["rows"][i]
+                self.fails(lambda d, a=arm, g=gone: self.kit.edit(d, a, g),
+                           f"{arm} {tag}: not answered within 4 attempts and 900 s (crashes none)")
+                self.fails(lambda d, a=arm, t=tag: self.kit.edit(d, a, lambda r: r["crashed"].extend(
+                    self.crash(t, k) for k in range(1, 5))), f"{arm} {tag}: answered after 4 crashes")
+                self.fails(self.row_edit(arm, i, lambda x: x.update(tag=ORDER[7])),
+                           f"{arm}: {ORDER[7]} is not a request of the pilot's list")
+                self.fails(self.row_edit(arm, i, lambda x: x.update(degrade_lines=1)),
+                           f"{arm} {tag}: `Drafts may degrade` lines inside it: 1")
+
+    def test_four_p_crashes_of_a_prompt_are_excepted_and_three_are_not(self):
+        tag = self.kit.record(N1)["rows"][1]["tag"]
+
+        def p4(r, n=4):
+            r["rows"] = [x for x in r["rows"] if x["tag"] != tag]
+            r["crashed"] = [self.crash(tag, k) for k in range(1, n + 1)]
+            r["unanswered"] = [tag]
+        d = self.kit.copy()
+        self.kit.edit(d, N1, p4)
+        v = self.kit.control(d)
+        self.assertEqual(v["reasons"], [])
+        self.assertEqual([x["tag"] for x in v["excepted"]], [tag])
+        self.fails(lambda d: self.kit.edit(d, N1, lambda r: p4(r, 3)), f"{N1} {tag}: not answered within 4 attempts")
+
+    def test_require_refuses_a_saved_fail_its_commits_and_modified_files(self):
+        d = self.kit.copy()
+        self.kit.edit(d, BASE, lambda r: r["rows"][0].update(degrade_lines=1))
+        rc, out = self.kit.main(str(d))
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(json.loads((d / "i_control.json").read_text())["verdict"], "fail")
+        rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("refused: the control fails: ", out)
+        self.assertNotIn("is not what the records give now", out)
+        # a passing pilot: another commit, modified files, no saved verdict
+        d = self.kit.copy()
+        rc, out = self.kit.main(str(d))
+        self.assertEqual(rc, 0, out)
+        rc, out = self.kit.main("--require", str(d), "--commit", "cd" * 20)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(f"the pilot ran on commit {self.kit.sha}", out)
+        self.env_edit(f"git: {self.kit.sha} 0 modified", f"git: {self.kit.sha} 1 modified")(d)
+        self.kit.main(str(d))
+        rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("the pilot ran with 1 modified tracked files", out)
+        d = self.kit.copy()
+        rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("has no i_control.json: run bench/i_control.py on it", out)
 
     def test_require_takes_its_own_commit(self):
         d = self.kit.copy()

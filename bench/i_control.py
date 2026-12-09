@@ -101,7 +101,9 @@ def stream_problems(arm: str, row: dict) -> list[str]:
     rules, and a window's end placed at every window it reaches."""
     t = row.get("tag")
     if arm == I.NOSTREAM:
-        return [] if row.get("streamed") is False else [f"{arm} {t}: a request of the non-streamed arm was streamed"]
+        if row.get("streamed") is not False:
+            return [f"{arm} {t}: a request of the non-streamed arm was streamed"]
+        return [] if row.get("windows") is None else [f"{arm} {t}: a request not streamed keeps windows"]
     why = []
     if row.get("streamed") is not True:
         return [f"{arm} {t}: a request of a streamed arm was not streamed"]
@@ -120,11 +122,13 @@ def stream_problems(arm: str, row: dict) -> list[str]:
         if w.get("reached") and not w.get("placed"):
             why.append(f"{arm} {t}: the response reaches window {w.get('w')} and its end was not placed")
     n = row.get("predicted_n")
-    if isinstance(n, int):
-        reached = [w.get("w") for w in ws if w.get("reached")]
-        want = [w for w, last in I.IS.WINDOWS if w == 1 or n >= last]
-        if reached != want:
-            why.append(f"{arm} {t}: windows {reached} reached by a response of {n} tokens, not {want}")
+    if not isinstance(n, int):
+        why.append(f"{arm} {t}: its length is not recorded, so the windows it reaches are not known")
+        return why
+    reached = [w.get("w") for w in ws if w.get("reached")]
+    want = [w for w, last in I.IS.WINDOWS if w == 1 or n >= last]
+    if reached != want:
+        why.append(f"{arm} {t}: windows {reached} reached by a response of {n} tokens, not {want}")
     return why
 
 
