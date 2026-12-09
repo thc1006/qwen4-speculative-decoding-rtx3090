@@ -296,29 +296,54 @@ class TheRegistration(unittest.TestCase):
         self.assertIsNone(re.search(r"limit[^.]*[0-9]+ s\b|[0-9]+ s\b[^.]*limit|a hang: [0-9]|unanswered within [0-9]",
                                     adds, re.I))
 
-    FORMS = {"J_CTX": r"(114688|106496)", "J_MANIFEST_SHA256": r"([0-9a-f]{64})",
-             "J_REQUEST_LIMITS": r"(65536:[0-9]+,(?:113664|105472):[0-9]+)"}
+    FORM = re.compile(r"`(J_CTX|J_MANIFEST_SHA256|J_REQUEST_LIMITS)=([^`]*)`")
+
+    @staticmethod
+    def registered_manifests(section: str) -> dict:
+        """{context: the sha256 the section gives for its manifest}."""
+        return {c: h for c, h in re.findall(r"`bench/g_prompts_manifest_(\d+)\.json`, sha256 `([0-9a-f]{64})`",
+                                           joined(section))}
 
     @classmethod
     def addendum_problems(cls, section: str) -> tuple[dict, list[str]]:
-        """What the section's addenda (its `### ` parts) give in the registered backticked
-        forms, and what in them breaks the rules: a form with another value, a backticked
-        `-c N`, a limit in seconds, a form given twice."""
+        """What the section's addenda (its `### ` parts) give in the registered forms, and
+        what breaks the rules: a form not alone on its line or given twice, a context
+        outside the two, a sha256 that is not that context's registered manifest, one
+        line of the pair without the other, limits for another top level or under 1 s,
+        limits without a context; and, with the form lines left out as the driver's
+        guard leaves them, "limit" and a number of seconds in one sentence, or a
+        backticked `-c N`."""
         adds = "".join(re.findall(r"^### .*?(?=^### |\Z)", section, re.M | re.S))
+        alone = re.compile(r"^\s*`(J_CTX|J_MANIFEST_SHA256|J_REQUEST_LIMITS)=([^`]*)`\s*$", re.M)
         got, bad = {}, []
-        for name, pat in cls.FORMS.items():
-            vals = re.findall(rf"`{name}=([^`]*)`", adds)
+        lines = alone.findall(adds)
+        if len(cls.FORM.findall(adds)) != len(lines):
+            bad.append("a form not alone on its line")
+        for name in ("J_CTX", "J_MANIFEST_SHA256", "J_REQUEST_LIMITS"):
+            vals = [v for n, v in lines if n == name]
             if len(vals) > 1:
                 bad.append(f"{name} given {len(vals)} times")
-            for v in vals:
-                if re.fullmatch(pat, v):
-                    got[name] = v
-                else:
-                    bad.append(f"{name}={v}")
-        if re.search(r"`-c \d+`", adds):
+            if vals:
+                got[name] = vals[0]
+        ctx = got.get("J_CTX")
+        if ctx is not None and ctx not in ("114688", "106496"):
+            bad.append(f"J_CTX={ctx}")
+        if ("J_CTX" in got) != ("J_MANIFEST_SHA256" in got):
+            bad.append("J_CTX and J_MANIFEST_SHA256 not given together")
+        if "J_MANIFEST_SHA256" in got and ctx is not None \
+                and got["J_MANIFEST_SHA256"] != cls.registered_manifests(section).get(ctx):
+            bad.append(f"J_MANIFEST_SHA256 is not the manifest registered for {ctx}")
+        if "J_REQUEST_LIMITS" in got:
+            m = re.fullmatch(r"65536:([1-9][0-9]*),([0-9]+):([1-9][0-9]*)", got["J_REQUEST_LIMITS"])
+            if ctx is None:
+                bad.append("J_REQUEST_LIMITS without J_CTX")
+            elif not m or int(m.group(2)) != int(ctx) - 1024:
+                bad.append(f"J_REQUEST_LIMITS={got['J_REQUEST_LIMITS']}")
+        prose = alone.sub("", adds)
+        if re.search(r"`-c \d+`", prose):
             bad.append("a context as `-c N`")
         if re.search(r"limit[^.]*[0-9]+ s\b|[0-9]+ s\b[^.]*limit|a hang: [0-9]|unanswered within [0-9]",
-                     joined(adds), re.I):
+                     joined(prose), re.I):
             bad.append("a limit in seconds")
         return got, bad
 
@@ -327,22 +352,75 @@ class TheRegistration(unittest.TestCase):
         for form in ("`J_CTX=C`", "`J_MANIFEST_SHA256=H`", "`J_REQUEST_LIMITS=65536:A,T:B`"):
             self.assertEqual(reg.count(form), 1, form)
         self.assertEqual(self.addendum_problems(phase_j_section()), ({}, []))
+        self.assertEqual(self.registered_manifests(phase_j_section()),
+                         {"114688": hashlib.sha256(MANIFEST.read_bytes()).hexdigest(),
+                          "106496": hashlib.sha256(FALLBACK.read_bytes()).hexdigest()})
+
+    def addendum(self, *lines: str) -> str:
+        return (phase_j_section() + "\n### Addendum of 2026-12-10: the pilot at a context of 106,496 tokens\n\n"
+                + "\n\n".join(lines) + "\n")
 
     def test_an_addendum_is_read_in_the_registered_forms_and_no_other(self):
-        fb = hashlib.sha256(FALLBACK.read_bytes()).hexdigest()
-        good = ("\n### Addendum of 2026-12-10: the pilot at a context of 106,496 tokens\n\nThe pilot passed.\n\n"
-                f"`J_CTX=106496`\n\n`J_MANIFEST_SHA256={fb}`\n\n`J_REQUEST_LIMITS=65536:180,105472:300`\n")
-        sec = phase_j_section() + good
-        self.assertEqual(self.addendum_problems(sec),
-                         ({"J_CTX": "106496", "J_MANIFEST_SHA256": fb, "J_REQUEST_LIMITS": "65536:180,105472:300"},
-                          []))
-        for wrong, why in ((f"`-c 106496` `{fb}`", "a context as `-c N`"),
-                           ("The limit at 105,472 is now 360 s.", "a limit in seconds"),
-                           ("`J_CTX=98304`", "J_CTX=98304"),
-                           ("`J_CTX=106496`", "J_CTX given 2 times"),
-                           ("`J_REQUEST_LIMITS=65536:180,113664`", "J_REQUEST_LIMITS=65536:180,113664")):
-            with self.subTest(wrong=wrong):
-                self.assertIn(why, self.addendum_problems(sec + f"\n{wrong}\n")[1])
+        sha = {"114688": hashlib.sha256(MANIFEST.read_bytes()).hexdigest(),
+               "106496": hashlib.sha256(FALLBACK.read_bytes()).hexdigest()}
+        good = {
+            "the fallback with limits": (
+                ("The pilot passed.", "`J_CTX=106496`", f"`J_MANIFEST_SHA256={sha['106496']}`",
+                 "`J_REQUEST_LIMITS=65536:180,105472:400`", "The longest prompt time at 105,472 was 131 s."),
+                {"J_CTX": "106496", "J_MANIFEST_SHA256": sha["106496"], "J_REQUEST_LIMITS": "65536:180,105472:400"}),
+            "the first context without limits": (
+                ("The pilot passed.", "`J_CTX=114688`", f"`J_MANIFEST_SHA256={sha['114688']}`"),
+                {"J_CTX": "114688", "J_MANIFEST_SHA256": sha["114688"]}),
+        }
+        for what, (lines, want) in good.items():
+            with self.subTest(good=what):
+                self.assertEqual(self.addendum_problems(self.addendum(*lines)), (want, []))
+        ctx, fsha, lim = "`J_CTX=106496`", f"`J_MANIFEST_SHA256={sha['106496']}`", "`J_REQUEST_LIMITS=65536:180,105472:300`"
+        bad = {
+            "the first context with the fallback's manifest":
+                (("`J_CTX=114688`", fsha), "not the manifest registered for 114688"),
+            "the fallback with the first context's manifest":
+                ((ctx, f"`J_MANIFEST_SHA256={sha['114688']}`"), "not the manifest registered for 106496"),
+            "a context without its manifest": ((ctx,), "not given together"),
+            "a manifest without its context": ((fsha,), "not given together"),
+            "a context outside the two": (("`J_CTX=98304`", fsha), "J_CTX=98304"),
+            "limits for another top level": ((ctx, fsha, "`J_REQUEST_LIMITS=65536:180,113664:300`"),
+                                             "J_REQUEST_LIMITS=65536:180,113664:300"),
+            "a limit of 0 s": ((ctx, fsha, "`J_REQUEST_LIMITS=65536:0,105472:300`"),
+                               "J_REQUEST_LIMITS=65536:0,105472:300"),
+            "malformed limits": ((ctx, fsha, "`J_REQUEST_LIMITS=65536:180,105472`"),
+                                 "J_REQUEST_LIMITS=65536:180,105472"),
+            "limits without a context": ((lim,), "J_REQUEST_LIMITS without J_CTX"),
+            "a form inside a sentence": ((f"The run uses {ctx}.", fsha), "a form not alone on its line"),
+            "a context twice": ((ctx, fsha, ctx), "J_CTX given 2 times"),
+            "a manifest twice": ((ctx, fsha, fsha), "J_MANIFEST_SHA256 given 2 times"),
+            "limits twice": ((ctx, fsha, lim, lim), "J_REQUEST_LIMITS given 2 times"),
+            "a context as `-c N`": ((ctx, fsha, f"`-c 106496` `{sha['106496']}`"), "a context as `-c N`"),
+            "a limit in seconds in prose": ((ctx, fsha, "The limit at 105,472 is now 360 s."), "a limit in seconds"),
+            "seconds before the limits": ((ctx, fsha, "The longest prompt took 131 s, so the limits are:", lim),
+                                          "a limit in seconds"),
+        }
+        for what, (lines, why) in bad.items():
+            with self.subTest(bad=what):
+                probs = self.addendum_problems(self.addendum(*lines))[1]
+                self.assertTrue(any(why in x for x in probs), probs)
+
+    def test_the_models_figures_are_the_outputs(self):
+        # the conditional model's spreads, its probabilities at 113,664, the true ratio shown with
+        # probability 0.80 and scenario a's ratio there, as the output prints them
+        out = OUTPUT.read_text(encoding="utf-8")
+        reg = joined(registration_part())
+        spread = re.search(r"Phase G's block and residual terms \(([0-9.]+ % at 65,536 and [0-9.]+ % at 113,664)\)",
+                           out).group(1)
+        self.assertIn(f"Phase G's block and residual terms, {spread}, the two levels independent", reg)
+        cond = {sc: re.search(rf"^\| {sc} \| [0-9. /]+ \| [0-9.]+ / ([0-9.]+) / [0-9.]+ \| [0-9.]+ \|$", out, re.M).group(1)
+                for sc in "ab"}
+        need = re.search(r"is ([0-9.]+) or below \(Phase G's documents\)", out).group(1)
+        model = out.split("## The model's ratios on the #33778 build", 1)[1].split("\n## ", 1)[0]
+        sa = re.search(r"^\| 113,664 \| depth 1 over depth 2 \| ([0-9.]+) \| [0-9.]+ \|$", model, re.M).group(1)
+        self.assertIn(f"there the choice is shown with probability {cond['a']} in a and {cond['b']} in b, and with "
+                      f"probability 0.80 when the true ratio on these documents is {need} or below, where scenario "
+                      f"a puts it at {sa}.", reg)
 
     def test_phase_gs_and_phase_hs_readings_are_unchanged(self):
         # Phase G's readers take a manifest's sha256 from any line naming `-c N` and a
