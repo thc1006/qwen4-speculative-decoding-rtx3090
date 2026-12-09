@@ -69,7 +69,8 @@ Q2_MIN = 20                              # prompts a window comparison needs to 
 ALPHA = 0.05
 KN_LEVEL = 0.90
 PC_LEVEL = 1 - ALPHA / 2                 # two MTP arms against the baseline
-CHOICE_TWO_SIDED = 0.95                  # one-sided 97.5 % bounds
+CHOICE_TWO_SIDED = 0.90                  # one-sided 95 % bounds: Phase A's rule with two depths
+CHOICE_ONE_SIDED = 1 - (1 - CHOICE_TWO_SIDED) / 2
 Q2_LEVEL = 1 - ALPHA / 4                 # two depths x two later windows
 Q3_LEVEL = 1 - ALPHA / 2                 # two ratios, each against Phase H
 H_POS_LEVEL = H.POS_LEVEL                # Phase H's levels, for its verdicts
@@ -186,6 +187,32 @@ def h_estimate(rows: dict, a: str, b: str, prompts, blocks, level: float) -> dic
     """Phase H's estimator (g_report's, as analysis/h_report.py runs it) for a against b."""
     vals = {(t, k): lrate(rows[(a, k, t)]) - lrate(rows[(b, k, t)]) for t in prompts for k in blocks}
     return H.G.estimate(vals, level, (), min_blocks=H.MIN_BLOCKS, min_docs=len(prompts), units=tuple(prompts))
+
+
+def phi(z: float) -> float:
+    return 0.5 * (1 + math.erf(z / math.sqrt(2)))
+
+
+def norm_quantile(p: float) -> float:
+    lo, hi = -10.0, 10.0
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if phi(mid) < p else (lo, mid)
+    return (lo + hi) / 2
+
+
+def phi2(a: float, b: float, rho: float, n: int = 4000) -> float:
+    """P(Z1 < a, Z2 < b) for standard normals with correlation rho (Simpson's rule over Z1)."""
+    lo = -10.0
+    if a <= lo:
+        return 0.0
+    h = (a - lo) / n
+    r = math.sqrt(1 - rho * rho)
+
+    def f(z):
+        return math.exp(-z * z / 2) / math.sqrt(2 * math.pi) * phi((b - rho * z) / r)
+    tot = f(lo) + f(a) + sum((4 if i % 2 else 2) * f(lo + i * h) for i in range(1, n))
+    return tot * h / 3
 
 
 # ------------------------------------------------------------ the model ----
@@ -326,7 +353,8 @@ def main() -> int:
     print("\n## Precision by blocks (B), in per cent of the ratio\n")
     print(f"The known negative's 90 % interval, blocks only, over {P_ALL} prompts (KN, and K for "
           f"comparison); the positive control's {100 * PC_LEVEL:.1f} % half-width, depth 1 / depth 2; "
-          f"the choice's one-sided 97.5 % bound above its estimate over {P_ALL} prompts and over the long set "
+          f"the choice's one-sided {100 * CHOICE_ONE_SIDED:.0f} % bound above its estimate over {P_ALL} prompts "
+          f"and over the long set "
           f"({PL}); the window comparison's {100 * Q2_LEVEL:.2f} % half-width at {Q2_MIN} and {PL} prompts, "
           "upper stand-in (lower stand-in); "
           f"the session difference's {100 * Q3_LEVEL:.1f} % half-width against Phase H's {B_H} blocks, "
@@ -350,7 +378,8 @@ def main() -> int:
     thr = {x: NEAR * math.exp(-o) for x, o in off.items()}
     mde_w = {x: f"{HP.pct(HP.mde(doubled(c[x]), PL, B, Q2_LEVEL))} ({HP.pct(HP.mde(doubled(c[x], False), PL, B, Q2_LEVEL))})"
              for x in ("PC2L", "PC1L")}
-    print(f"\nAt B = {B}: depth 1 is shown more than 2 % slower than depth 2 (its one-sided 97.5 % upper bound "
+    print(f"\nAt B = {B}: depth 1 is shown more than 2 % slower than depth 2 (its one-sided "
+          f"{100 * CHOICE_ONE_SIDED:.0f} % upper bound "
           f"below {NEAR}) when its point estimate is below about {thr['CH']:.4f} over all {P_ALL} prompts and "
           f"{thr['CHL']:.4f} over the long set. The window "
           f"comparison over the long set detects, with probability {HP.POWER:.2f}, a change in MTP's gain of "
@@ -408,6 +437,26 @@ def main() -> int:
     for label, key in (("depth 1 over depth 2", "CH"), ("depth 1 over depth 2, the long set", "CHL")):
         v = rng[label][2]
         print(f"- {label}: " + "; ".join(f"{sc} {'yes' if v[sc] < thr[key] else 'no'}" for sc in SCENARIOS))
+    sa, sl = (HP.plan(c[x], p, B) for x, p in (("CH", P_ALL), ("CHL", PL)))
+    rho = min(sa[0] / sl[0], 0.999)
+    qa, ql = (A.t_quantile(CHOICE_ONE_SIDED, s_[1]) for s_ in (sa, sl))
+    p_two = {}
+    print(f"\nHow likely the two-set rule is to give depth 2, at B = {B} and the one-sided "
+          f"{100 * CHOICE_ONE_SIDED:.0f} % bound, if each scenario's ratios are the true ones: each estimate taken "
+          f"as normal about its true log ratio with the planning standard error ({100 * sa[0]:.2f} % over "
+          f"{P_ALL} prompts, {100 * sl[0]:.2f} % over the long set), the two correlated through the long set's "
+          f"prompts, which the {P_ALL} include (correlation {rho:.2f}, the ratio of the two errors).\n")
+    print("| scenario | shown over the 100 prompts | shown over the long set | both: depth 2 |")
+    print("|---|---|---|---|")
+    for sc in SCENARIOS:
+        za = (math.log(NEAR) - qa * sa[0] - math.log(rng["depth 1 over depth 2"][2][sc])) / sa[0]
+        zl = (math.log(NEAR) - ql * sl[0] - math.log(rng["depth 1 over depth 2, the long set"][2][sc])) / sl[0]
+        p_two[sc] = phi2(za, zl, rho)
+        print(f"| {sc} | {phi(za):.3f} | {phi(zl):.3f} | {p_two[sc]:.3f} |")
+    need = NEAR * math.exp(-(ql + norm_quantile(HP.POWER)) * sl[0])
+    print(f"\nThe long set is shown with probability {HP.POWER:.2f} when its true ratio is {need:.4f} or below; "
+          f"over the {P_ALL} prompts every scenario is shown with a probability near 1, so the two-set rule's "
+          "chance is close to the long set's alone.")
 
     print("\n## The window comparison under the K/V model\n")
     pt_l = st.median(rows[(BASE, b, t)]["usage_prompt_tokens"] for t in long_set for b in blocks)
@@ -437,11 +486,14 @@ def main() -> int:
           f"{math.exp(h_pc2['m']):.4f} ({100 * H_POS_LEVEL:.2f} %: {math.exp(h_pc2['lo']):.4f} to "
           f"{math.exp(h_pc2['hi']):.4f}); `{N1}` over `{N2}` {math.exp(h_ch['m']):.4f} (one-sided 97.5 % upper "
           f"bound {math.exp(h_ch['hi']):.4f}).")
-    d_a = max(abs(math.log(sess["A2"][i] / sess["A"][i])) for i in (0, 1))
     ch_a = {s: v[0] / v[1] for s, v in sess.items()}
+    moved = {"depth 2 over no speculation": abs(math.log(sess["A2"][1] / sess["A"][1])),
+             "depth 1 over depth 2": abs(math.log(ch_a["A2"] / ch_a["A"]))}
     print(f"Phase A and A2, the same design on two days: depth 1 {sess['A'][0]:.4f} and {sess['A2'][0]:.4f}, "
           f"depth 2 {sess['A'][1]:.4f} and {sess['A2'][1]:.4f}, depth 1 over depth 2 {ch_a['A']:.4f} and "
-          f"{ch_a['A2']:.4f}; the largest change {100 * (math.exp(d_a) - 1):.2f} %.")
+          f"{ch_a['A2']:.4f}. The two ratios question 3 compares moved by "
+          + " and ".join(f"{100 * (math.exp(v) - 1):.3f} % ({k})" for k, v in moved.items())
+          + f"; at most {100 * (math.exp(max(moved.values())) - 1):.2f} %.")
 
     print("\n## Predictions, as registered\n")
     r2 = D.round2
@@ -455,13 +507,16 @@ def main() -> int:
         f"{lab} rounds to {r2(rng[lab][0])} to {r2(rng[lab][1])}" for lab in
         ("depth 1 over the baseline", "depth 2 over the baseline", "depth 1 over depth 2",
          "depth 1 over depth 2, the long set")) + " (scenarios a to c).")
+    depth1 = sum(p_two[sc] < 0.5 for sc in SCENARIOS) * 2 > len(SCENARIOS)
     print(f"4. Over all {P_ALL} prompts the choice shows depth 1 more than 2 % slower than depth 2; over the "
-          "long set it does not.")
+          f"long set it {'does not' if depth1 else 'does'}, so the two-set rule gives depth "
+          f"{1 if depth1 else 2} (depth 2 with probability " + ", ".join(f"{p_two[sc]:.3f} in {sc}" for sc in SCENARIOS)
+          + ").")
     print(f"5. MTP's gain in windows 2 and 3 over window 1, at each depth, rounds to {r2(min(q2))} to "
           f"{r2(max(q2))}, and no change is shown either way.")
     print(f"6. On the first window, `{N2}` over `{BASE}` rounds to {r2(math.exp(h_pc2['m']))} and `{N1}` over "
-          f"`{N2}` to {r2(math.exp(h_ch['m']))}, as in Phase H; Phase H's verdicts recur; neither session "
-          "difference is shown.")
+          f"`{N2}` to {r2(math.exp(h_ch['m']))}, as in Phase H; Phase H's verdicts recur; for neither ratio is "
+          "window 1 shown to differ from Phase H's.")
     return 0
 
 

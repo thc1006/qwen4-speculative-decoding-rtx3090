@@ -42,16 +42,16 @@ Negative components are taken as 0 in the planning figures. Nothing has measured
 
 ## Precision by blocks (B), in per cent of the ratio
 
-The known negative's 90 % interval, blocks only, over 100 prompts (KN, and K for comparison); the positive control's 97.5 % half-width, depth 1 / depth 2; the choice's one-sided 97.5 % bound above its estimate over 100 prompts and over the long set (51); the window comparison's 98.75 % half-width at 20 and 51 prompts, upper stand-in (lower stand-in); the session difference's 97.5 % half-width against Phase H's 6 blocks, depth 2 against the baseline / depth 1 against depth 2, paired by prompt (and unpaired).
+The known negative's 90 % interval, blocks only, over 100 prompts (KN, and K for comparison); the positive control's 97.5 % half-width, depth 1 / depth 2; the choice's one-sided 95 % bound above its estimate over 100 prompts and over the long set (51); the window comparison's 98.75 % half-width at 20 and 51 prompts, upper stand-in (lower stand-in); the session difference's 97.5 % half-width against Phase H's 6 blocks, depth 2 against the baseline / depth 1 against depth 2, paired by prompt (and unpaired).
 
 | B | known negative KN (K) | positive control | choice, all / long set | window, 20 / 51 prompts, depth 1 / depth 2 | session difference, paired (unpaired) |
 |---|---|---|---|---|---|
-| 3 | 0.40 % (0.16 %) | 1.22 % / 2.54 % | 1.33 % / 1.79 % | 4.78 % (0.46 %) / 9.99 % (1.72 %); 2.79 % (0.41 %) / 5.78 % (1.87 %) | 0.77 % (3.59 %) / 0.76 % (2.14 %) |
-| 4 | 0.28 % (0.11 %) | 1.22 % / 2.53 % | 1.31 % / 1.78 % | 4.77 % (0.34 %) / 9.99 % (1.00 %); 2.78 % (0.28 %) / 5.78 % (1.03 %) | 0.59 % (3.59 %) / 0.58 % (2.13 %) |
-| 5 | 0.22 % (0.09 %) | 1.21 % / 2.52 % | 1.31 % / 1.78 % | 4.77 % (0.28 %) / 9.99 % (0.75 %); 2.78 % (0.23 %) / 5.77 % (0.75 %) | 0.52 % (3.58 %) / 0.52 % (2.12 %) |
-| 6 | 0.19 % (0.08 %) | 1.21 % / 2.52 % | 1.30 % / 1.78 % | 4.77 % (0.25 %) / 9.98 % (0.62 %); 2.78 % (0.19 %) / 5.77 % (0.61 %) | 0.48 % (3.58 %) / 0.48 % (2.12 %) |
+| 3 | 0.40 % (0.16 %) | 1.22 % / 2.54 % | 1.11 % / 1.49 % | 4.78 % (0.46 %) / 9.99 % (1.72 %); 2.79 % (0.41 %) / 5.78 % (1.87 %) | 0.77 % (3.59 %) / 0.76 % (2.14 %) |
+| 4 | 0.28 % (0.11 %) | 1.22 % / 2.53 % | 1.10 % / 1.49 % | 4.77 % (0.34 %) / 9.99 % (1.00 %); 2.78 % (0.28 %) / 5.78 % (1.03 %) | 0.59 % (3.59 %) / 0.58 % (2.13 %) |
+| 5 | 0.22 % (0.09 %) | 1.21 % / 2.52 % | 1.09 % / 1.48 % | 4.77 % (0.28 %) / 9.99 % (0.75 %); 2.78 % (0.23 %) / 5.77 % (0.75 %) | 0.52 % (3.58 %) / 0.52 % (2.12 %) |
+| 6 | 0.19 % (0.08 %) | 1.21 % / 2.52 % | 1.09 % / 1.48 % | 4.77 % (0.25 %) / 9.98 % (0.62 %); 2.78 % (0.19 %) / 5.77 % (0.61 %) | 0.48 % (3.58 %) / 0.48 % (2.12 %) |
 
-At B = 4: depth 1 is shown more than 2 % slower than depth 2 (its one-sided 97.5 % upper bound below 0.98) when its point estimate is below about 0.9673 over all 100 prompts and 0.9628 over the long set. The window comparison over the long set detects, with probability 0.80, a change in MTP's gain of 3.71 % (0.35 %) at depth 1 and 7.74 % (1.22 %) at depth 2, upper stand-in (lower stand-in).
+At B = 4: depth 1 is shown more than 2 % slower than depth 2 (its one-sided 95 % upper bound below 0.98) when its point estimate is below about 0.9693 over all 100 prompts and 0.9656 over the long set. The window comparison over the long set detects, with probability 0.80, a change in MTP's gain of 3.71 % (0.35 %) at depth 1 and 7.74 % (1.22 %) at depth 2, upper stand-in (lower stand-in).
 
 ## Cost
 
@@ -80,9 +80,19 @@ Each scenario applied to Phase H's requests block by block, the K/V factor on ev
 | depth 1 over depth 2 | 100 | 0.9402 | 0.9541 | 0.9575 |
 | depth 1 over depth 2, the long set | 51 | 0.9650 | 0.9917 | 0.9935 |
 
-Against the thresholds at B = 4 (0.9673 over all prompts, 0.9628 over the long set), the choice shows depth 1 more than 2 % slower:
+Against the thresholds at B = 4 (0.9693 over all prompts, 0.9656 over the long set), the choice shows depth 1 more than 2 % slower:
 - depth 1 over depth 2: a yes; b yes; c yes
-- depth 1 over depth 2, the long set: a no; b no; c no
+- depth 1 over depth 2, the long set: a yes; b no; c no
+
+How likely the two-set rule is to give depth 2, at B = 4 and the one-sided 95 % bound, if each scenario's ratios are the true ones: each estimate taken as normal about its true log ratio with the planning standard error (0.66 % over 100 prompts, 0.88 % over the long set), the two correlated through the long set's prompts, which the 100 include (correlation 0.75, the ratio of the two errors).
+
+| scenario | shown over the 100 prompts | shown over the long set | both: depth 2 |
+|---|---|---|---|
+| a | 1.000 | 0.529 | 0.529 |
+| b | 0.992 | 0.001 | 0.001 |
+| c | 0.969 | 0.001 | 0.001 |
+
+The long set is shown with probability 0.80 when its true ratio is 0.9585 or below; over the 100 prompts every scenario is shown with a probability near 1, so the two-set rule's chance is close to the long set's alone.
 
 ## The window comparison under the K/V model
 
@@ -98,7 +108,7 @@ The first figure of each range has the step pay for the K/V cache once for each 
 ## Phase H's figures for the second session
 
 Phase H, the #33778 build, 100 prompts and 6 blocks: `spec-mtpe-n2-pr33778` over `baseline-pr33778` 1.3857 (98.75 %: 1.3477 to 1.4248); `spec-mtpe-n1-pr33778` over `spec-mtpe-n2-pr33778` 0.9402 (one-sided 97.5 % upper bound 0.9524).
-Phase A and A2, the same design on two days: depth 1 1.3058 and 1.3050, depth 2 1.3536 and 1.3535, depth 1 over depth 2 0.9647 and 0.9642; the largest change 0.06 %.
+Phase A and A2, the same design on two days: depth 1 1.3058 and 1.3050, depth 2 1.3536 and 1.3535, depth 1 over depth 2 0.9647 and 0.9642. The two ratios question 3 compares moved by 0.007 % (depth 2 over no speculation) and 0.054 % (depth 1 over depth 2); at most 0.05 %.
 
 ## Predictions, as registered
 
@@ -107,6 +117,6 @@ Ranges are of point estimates rounded to two decimals, half up (analysis/d_repor
 1. The known negative's 90 % interval lies inside 0.99 to 1.01 (half-width about 0.28 % at B = 4 with the stand-in's terms).
 2. Both MTP arms are faster than the baseline over whole responses (97.5 % interval above 1) and eligible (lower bound above 1.01).
 3. Over whole responses, depth 1 over the baseline rounds to 1.18 to 1.30; depth 2 over the baseline rounds to 1.23 to 1.39; depth 1 over depth 2 rounds to 0.94 to 0.96; depth 1 over depth 2, the long set rounds to 0.97 to 0.99 (scenarios a to c).
-4. Over all 100 prompts the choice shows depth 1 more than 2 % slower than depth 2; over the long set it does not.
+4. Over all 100 prompts the choice shows depth 1 more than 2 % slower than depth 2; over the long set it does not, so the two-set rule gives depth 1 (depth 2 with probability 0.529 in a, 0.001 in b, 0.001 in c).
 5. MTP's gain in windows 2 and 3 over window 1, at each depth, rounds to 0.99 to 1.00, and no change is shown either way.
-6. On the first window, `spec-mtpe-n2-pr33778` over `baseline-pr33778` rounds to 1.39 and `spec-mtpe-n1-pr33778` over `spec-mtpe-n2-pr33778` to 0.94, as in Phase H; Phase H's verdicts recur; neither session difference is shown.
+6. On the first window, `spec-mtpe-n2-pr33778` over `baseline-pr33778` rounds to 1.39 and `spec-mtpe-n1-pr33778` over `spec-mtpe-n2-pr33778` to 0.94, as in Phase H; Phase H's verdicts recur; for neither ratio is window 1 shown to differ from Phase H's.
