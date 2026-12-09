@@ -77,23 +77,23 @@ Negative components are taken as 0. Nothing has measured a window, so the window
 
 ## Precision, in per cent of the ratio
 
-The known negative's 90 % interval, blocks only, over the 16 cells; the positive control's 98.75 % half-width, depth 1 / depth 2; the choice's one-sided 97.5 % bound above its estimate (and at one-sided 95 %); by level, with 8 documents.
+The known negative's 90 % interval, blocks only, over the 16 cells; the positive control's 98.75 % half-width, depth 1 / depth 2; the choice's one-sided 95 % bound above its estimate (and at Phase G's one-sided 97.5 %); by level, with 8 documents.
 
 | B | known negative | positive control, 65,536 | positive control, 113,664 | choice, 65,536 | choice, 113,664 |
 |---|---|---|---|---|---|
-| 3 | 0.54 % | 2.32 % / 4.01 % | 3.32 % / 4.46 % | 2.23 % (1.79 %) | 2.45 % (1.97 %) |
-| 4 | 0.38 % | 2.30 % / 4.01 % | 3.31 % / 4.45 % | 2.22 % (1.78 %) | 2.42 % (1.95 %) |
-| 6 | 0.26 % | 2.29 % / 4.00 % | 3.30 % / 4.45 % | 2.20 % (1.76 %) | 2.40 % (1.92 %) |
-| 8 | 0.21 % | 2.29 % / 4.00 % | 3.30 % / 4.45 % | 2.19 % (1.76 %) | 2.39 % (1.91 %) |
+| 3 | 0.54 % | 2.32 % / 4.01 % | 3.32 % / 4.46 % | 1.79 % (2.23 %) | 1.97 % (2.45 %) |
+| 4 | 0.38 % | 2.30 % / 4.01 % | 3.31 % / 4.45 % | 1.78 % (2.22 %) | 1.95 % (2.42 %) |
+| 6 | 0.26 % | 2.29 % / 4.00 % | 3.30 % / 4.45 % | 1.76 % (2.20 %) | 1.92 % (2.40 %) |
+| 8 | 0.21 % | 2.29 % / 4.00 % | 3.30 % / 4.45 % | 1.76 % (2.19 %) | 1.91 % (2.39 %) |
 
-The document term carries almost all of every MTP comparison's error, so blocks buy little. At B = 4: depth 1 is shown more than 2 % slower than depth 2 at a level (its one-sided 97.5 % upper bound below 0.98) when its point estimate is below about 0.9588 at 65,536 and 0.9568 at 113,664; a depth is eligible at a level (its lower bound above 1.01) when its estimate is above about depth 1 1.0333 and 1.0434; depth 2 1.0505 and 1.0550.
+The document term carries almost all of every MTP comparison's error, so blocks buy little. At B = 4: depth 1 is shown more than 2 % slower than depth 2 at a level (its one-sided 95 % upper bound below 0.98) when its point estimate is below about 0.9629 at 65,536 and 0.9613 at 113,664; a depth is eligible at a level (its lower bound above 1.01) when its estimate is above about depth 1 1.0333 and 1.0434; depth 2 1.0505 and 1.0550.
 
 ## Phase G's choice, read at two levels of confidence
 
-- 65,536: 0.9494; one-sided 97.5 % upper bound 0.9703 (registered), one-sided 95 % 0.9661
-- 113,664: 0.9608; one-sided 97.5 % upper bound 0.9838 (registered), one-sided 95 % 0.9793
+- 65,536: 0.9494; one-sided 97.5 % upper bound 0.9703 (Phase G's level), one-sided 95 % 0.9661 (Phase J's)
+- 113,664: 0.9608; one-sided 97.5 % upper bound 0.9838 (Phase G's level), one-sided 95 % 0.9793 (Phase J's)
 
-Phase G's rule needs depth 1 shown more than 2 % slower at both levels. A rule that needs both is an intersection-union test, which would allow one-sided 95 % at each (Phase I's two-set rule takes it so); Phase G took one-sided 97.5 %, a Bonferroni correction over the two levels, and Phase J keeps Phase G's level so that it asks Phase G's question as Phase G asked it.
+The rule needs depth 1 shown more than 2 % slower at both levels: an intersection-union test, which needs no correction for the two, so Phase J takes Phase A's one-sided 95 % at each, as Phase I's two-set rule does. Phase G took one-sided 97.5 %, a Bonferroni correction over the two levels. At one-sided 95 % Phase G's own bounds are 0.9661 and 0.9793, both below 0.98: on Phase G's data, Phase J's level would have given depth 2.
 
 ## The model's ratios on the #33778 build
 
@@ -115,10 +115,10 @@ How likely the choice is to show depth 1 more than 2 % slower, at B = 4, if a sc
 
 | scenario | shown at 65,536 | shown at 113,664 | both: the rule gives depth 2 |
 |---|---|---|---|
-| a | 0.996 | 0.850 | 0.846 |
-| b | 0.854 | 0.342 | 0.287 |
+| a | 0.999 | 0.931 | 0.930 |
+| b | 0.935 | 0.516 | 0.479 |
 
-At 113,664 the choice is shown with probability 0.80 when its true ratio is 0.9485 or below.
+At 113,664 the choice is shown with probability 0.80 when its true ratio is 0.9530 or below.
 
 ## The #33778 effect at long context, across sessions
 
@@ -136,6 +136,20 @@ The session is not separated from the build here. Phase A and A2, the same desig
 CUDA reports 24,123 MiB (`results/a_20261205_144004/sq1/server_logs/spec-mtpe-n2__rep1.log`); the margin of 512 MiB allows a peak of 23,611. Phase G's last load pilot (`results/pilot/gload_20261208_101610`, stock build, `load_pilot.peak_mib`): `baseline` 22,183, `spec-mtpe-n1` 23,401, `spec-mtpe-n2` 23,403. Phase G's run (`results/g1_20261208_110258/telemetry.csv`, memory.used every second, 10,171 samples): at most 23,403. Phase H's load pilot (`results/pilot/hload_20261209_015633`, -c 16384, q8_0): `baseline` 19,457, `baseline-pr33778` 19,457, `spec-mtpe-n1` 20,255, `spec-mtpe-n1-pr33778` 20,255, `spec-mtpe-n2` 20,257, `spec-mtpe-n2-pr33778` 20,257.
 
 In Phase H each #33778 arm peaked at exactly its stock arm's figure. Taking the #33778 arms at Phase G's peaks, the MTP arms would peak at 23,403 MiB, 208 under the 23,611 allowed, and the baseline at 22,183, 1,428 under it. The non-streamed arm is the depth-2 server.
+
+## The memory fallback: -c 106,496, top level 105,472
+
+Phase G's three load pilots, one at each context it tried, `load_pilot.peak_mib` (MiB):
+
+| -c | pilot | `baseline` | `spec-mtpe-n1` | `spec-mtpe-n2` |
+|---|---|---|---|---|
+| 131,072 | `results/pilot/gload_20261208_074549` | 22,613 | 23,901 | 23,903 |
+| 122,880 | `results/pilot/gload_20261208_094721` | 22,397 | 23,649 | 23,651 |
+| 114,688 | `results/pilot/gload_20261208_101610` | 22,183 | 23,401 | 23,403 |
+
+Over those contexts each 8,192 cells of -c moved the peak by `baseline` 215.0, `spec-mtpe-n1` 250.0, `spec-mtpe-n2` 250.0 MiB on average. Carried on linearly to -c 106,496: `baseline` 21,968, `spec-mtpe-n1` 23,151, `spec-mtpe-n2` 23,153 MiB, the MTP arms 458 MiB under the 23,611 allowed.
+
+`bench/g_prompts_manifest_106496.json`: sha256 aefc3ff1ee51dc12d5758adde1bac461d28f08d778721e45b976e069c61e0502, levels 1,024, 16,384, 65,536, 105,472; its 24 prompts below the top level are `bench/g_prompts_manifest_114688.json`'s, entry for entry. At 105,472 the prompts hold 105,287 to 105,471 tokens with thinking on; partial pieces of 150 to 340 tokens: book-daniel-deronda 299.
 
 ## Request times and the hang
 
@@ -160,9 +174,9 @@ A Phase J arm-run sends 16 requests: `baseline-pr33778` 7.8 min, `spec-mtpe-n1-p
 
 | arms | blocks | requests | hours | choice's bound above its estimate at 113,664 | known negative |
 |---|---|---|---|---|---|
-| 4 | 4 | 256 | 2.17 | 2.42 % | 0.38 % |
-| 4 | 8 | 512 | 4.33 | 2.39 % | 0.21 % |
-| 3 | 6 | 288 | 2.43 | 2.40 % | none |
+| 4 | 4 | 256 | 2.17 | 1.95 % | 0.38 % |
+| 4 | 8 | 512 | 4.33 | 1.91 % | 0.21 % |
+| 3 | 6 | 288 | 2.43 | 1.92 % | none |
 
 The design: 4 arms, one 4 x 4 Williams square, B = 4, 256 requests, 2.17 h before the pilot, crashes and retries. The load pilot (b1 at 65,536, b1 at 113,664, c1 at 113,664, b1 at 65,536, each arm once): about 8.7 min.
 
@@ -173,5 +187,5 @@ Ranges are of point estimates over the first k tokens, rounded to two decimals, 
 1. The known negative's 90 % interval lies inside 0.99 to 1.01 (half-width about 0.38 % at B = 4 with the stand-in's terms).
 2. Both depths are faster than no speculation at both levels (98.75 % intervals above 1), and both are eligible at both (lower bounds above 1.01).
 3. depth 1 over no speculation at 65,536 rounds to 1.31 to 1.32; depth 1 over no speculation at 113,664 rounds to 1.31; depth 2 over no speculation at 65,536 rounds to 1.39 to 1.40; depth 2 over no speculation at 113,664 rounds to 1.36 to 1.38; depth 1 over depth 2 at 65,536 rounds to 0.94 to 0.95; depth 1 over depth 2 at 113,664 rounds to 0.95 to 0.96.
-4. The choice shows depth 1 more than 2 % slower than depth 2 at both levels, so the rule gives depth 2 for requests of 65,536 tokens or more (probability 0.846 in a, 0.287 in b).
+4. The choice shows depth 1 more than 2 % slower than depth 2 at both levels, so the rule gives depth 2 for requests of 65,536 tokens or more (probability 0.930 in a, 0.479 in b).
 5. The #33778 effect at long context, across sessions, is not shown to differ from Phase H's at either depth.

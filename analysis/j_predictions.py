@@ -80,15 +80,25 @@ GEN = G.MAX_TOKENS                        # 512
 ALPHA = 0.05
 KN_LEVEL = 0.90
 PC_LEVEL = 1 - ALPHA / 4                  # two depths x two levels
-CHOICE_ONE_SIDED = 1 - ALPHA / 2          # Phase G's: Bonferroni over the two levels
+CHOICE_ONE_SIDED = 1 - ALPHA              # Phase A's: the rule needs both levels (intersection-union)
 CHOICE_TWO_SIDED = 1 - 2 * (1 - CHOICE_ONE_SIDED)
-IUT_ONE_SIDED = 1 - ALPHA                 # the intersection-union alternative, not registered
+G_ONE_SIDED = 1 - ALPHA / 2               # Phase G's: Bonferroni over the two levels, not registered here
+G_TWO_SIDED = 1 - 2 * (1 - G_ONE_SIDED)
 Q3_LEVEL = 1 - ALPHA / 2                  # two depths
 NEAR = 0.98
 WORTH = 1.01
 EQUIV = 0.01
 MARGIN_MIB = GP.MARGIN_MIB                # 512
 PILOT_REQUESTS = (("b1", G.MID), ("b1", TOP), ("c1", TOP), ("b1", G.MID))
+# Phase G's three load pilots, one at each context it tried (its addenda)
+PILOTS_G = {131072: "results/pilot/gload_20261208_074549", 122880: "results/pilot/gload_20261208_094721",
+            114688: "results/pilot/gload_20261208_101610"}
+# Phase J's memory fallback: the next lower context in Phase G's steps of 8,192 cells, its top level 1,024
+# under it, and its manifest, built offline by bench/g_prompts.py from the archived sources
+FALLBACK_CTX = 106496
+FALLBACK_TOP = FALLBACK_CTX - 1024
+FALLBACK_MANIFEST = "bench/g_prompts_manifest_106496.json"
+HANG_PIECES = GP.HANG_CHUNKS                # pieces of 150 to 340 tokens hung in the replay, with the offsets
 
 untracked_or_modified = HP.untracked_or_modified
 
@@ -398,7 +408,8 @@ def main() -> int:
     print("\n## Precision, in per cent of the ratio\n")
     print(f"The known negative's {100 * KN_LEVEL:.0f} % interval, blocks only, over the {len(cells)} cells; the "
           f"positive control's {100 * PC_LEVEL:.2f} % half-width, depth 1 / depth 2; the choice's one-sided "
-          f"{100 * CHOICE_ONE_SIDED:.1f} % bound above its estimate (and at one-sided {100 * IUT_ONE_SIDED:.0f} %); "
+          f"{100 * CHOICE_ONE_SIDED:.0f} % bound above its estimate (and at Phase G's one-sided "
+          f"{100 * G_ONE_SIDED:.1f} %); "
           f"by level, with {len(DOCS)} documents.\n")
     print(f"| B | known negative | positive control, {G.MID:,} | positive control, {TOP:,} | choice, {G.MID:,} | "
           f"choice, {TOP:,} |")
@@ -408,7 +419,7 @@ def main() -> int:
         pc = {lv: " / ".join(HP.pct(HP.half_width(comps[(x, lv)][1], len(DOCS), B, PC_LEVEL)) for x in ("PC1", "PC2"))
               for lv in LEVELS}
         ch = {lv: f"{HP.pct(HP.half_width(comps[('CH', lv)][1], len(DOCS), B, CHOICE_TWO_SIDED))} "
-                  f"({HP.pct(HP.half_width(comps[('CH', lv)][1], len(DOCS), B, 1 - 2 * ALPHA))})" for lv in LEVELS}
+                  f"({HP.pct(HP.half_width(comps[('CH', lv)][1], len(DOCS), B, G_TWO_SIDED))})" for lv in LEVELS}
         print(f"| {B} | {kh} | {pc[G.MID]} | {pc[TOP]} | {ch[G.MID]} | {ch[TOP]} |")
     B = CHOSEN_B
     off = {lv: HP.half_width(comps[("CH", lv)][1], len(DOCS), B, CHOICE_TWO_SIDED) for lv in LEVELS}
@@ -417,24 +428,29 @@ def main() -> int:
             for n in (1, 2) for lv in LEVELS}
     print(f"\nThe document term carries almost all of every MTP comparison's error, so blocks buy little. At B = "
           f"{B}: depth 1 is shown more than 2 % slower than depth 2 at a level (its one-sided "
-          f"{100 * CHOICE_ONE_SIDED:.1f} % upper bound below {NEAR}) when its point estimate is below about "
+          f"{100 * CHOICE_ONE_SIDED:.0f} % upper bound below {NEAR}) when its point estimate is below about "
           + " and ".join(f"{thr[lv]:.4f} at {lv:,}" for lv in LEVELS)
           + "; a depth is eligible at a level (its lower bound above 1.01) when its estimate is above about "
           + "; ".join(f"depth {n} {elig[(n, G.MID)]:.4f} and {elig[(n, TOP)]:.4f}" for n in (1, 2)) + ".")
 
     # ---- Phase G's own choice at the two levels
     print("\n## Phase G's choice, read at two levels of confidence\n")
+    g_at = {}
     for lv in LEVELS:
-        reg = model_estimate(rows, "spec-mtpe-n1", "spec-mtpe-n2", lv, blocks, {}, None, CHOICE_TWO_SIDED)
-        iut = model_estimate(rows, "spec-mtpe-n1", "spec-mtpe-n2", lv, blocks, {}, None, 1 - 2 * ALPHA)
-        print(f"- {lv:,}: {math.exp(reg['m']):.4f}; one-sided {100 * CHOICE_ONE_SIDED:.1f} % upper bound "
-              f"{math.exp(reg['hi']):.4f} (registered), one-sided {100 * IUT_ONE_SIDED:.0f} % "
-              f"{math.exp(iut['hi']):.4f}")
-    print(f"\nPhase G's rule needs depth 1 shown more than 2 % slower at both levels. A rule that needs both is an "
-          f"intersection-union test, which would allow one-sided {100 * IUT_ONE_SIDED:.0f} % at each (Phase I's "
-          f"two-set rule takes it so); Phase G took one-sided {100 * CHOICE_ONE_SIDED:.1f} %, a Bonferroni "
-          f"correction over the two levels, and Phase J keeps Phase G's level so that it asks Phase G's question "
-          f"as Phase G asked it.")
+        gl = model_estimate(rows, "spec-mtpe-n1", "spec-mtpe-n2", lv, blocks, {}, None, G_TWO_SIDED)
+        jl = model_estimate(rows, "spec-mtpe-n1", "spec-mtpe-n2", lv, blocks, {}, None, CHOICE_TWO_SIDED)
+        g_at[lv] = math.exp(jl["hi"])
+        print(f"- {lv:,}: {math.exp(gl['m']):.4f}; one-sided {100 * G_ONE_SIDED:.1f} % upper bound "
+              f"{math.exp(gl['hi']):.4f} (Phase G's level), one-sided {100 * CHOICE_ONE_SIDED:.0f} % "
+              f"{math.exp(jl['hi']):.4f} (Phase J's)")
+    below = all(v < NEAR for v in g_at.values())
+    print(f"\nThe rule needs depth 1 shown more than 2 % slower at both levels: an intersection-union test, which "
+          f"needs no correction for the two, so Phase J takes Phase A's one-sided {100 * CHOICE_ONE_SIDED:.0f} % "
+          f"at each, as Phase I's two-set rule does. Phase G took one-sided {100 * G_ONE_SIDED:.1f} %, a Bonferroni "
+          f"correction over the two levels. At one-sided {100 * CHOICE_ONE_SIDED:.0f} % Phase G's own bounds are "
+          f"{' and '.join(f'{v:.4f}' for v in g_at.values())}, "
+          + ("both below" if below else "not both below") + f" {NEAR}: on Phase G's data, Phase J's level "
+          + ("would have given depth 2." if below else "would not have given depth 2."))
 
     # ---- the model
     sh = {"a": {"spec-mtpe-n1": math.log(eff[1][0]), "spec-mtpe-n2": math.log(eff[2][0])}, "b": {}}
@@ -522,6 +538,45 @@ def main() -> int:
           f"Taking the #33778 arms at Phase G's peaks, the MTP arms would peak at {mtp:,} MiB, {allowed - mtp} "
           f"under the {allowed:,} allowed, and the baseline at {pg['baseline']:,}, {allowed - pg['baseline']:,} "
           "under it. The non-streamed arm is the depth-2 server.")
+
+    # ---- the fallback
+    pk = {c: peaks(rel) for c, rel in PILOTS_G.items()}
+    for rel in PILOTS_G.values():
+        bad = untracked_or_modified(rel)
+        if bad:
+            raise SystemExit(f"{rel}: holds files git does not track or that were modified")
+    ctxs = sorted(pk)
+    fb_bytes = (ROOT / FALLBACK_MANIFEST).read_bytes()
+    fb = json.loads(fb_bytes)
+    reg_man = json.loads((ROOT / MANIFEST).read_bytes())
+    if fb.get("lengths") != [*G.LOW, FALLBACK_TOP]:
+        raise SystemExit(f"{FALLBACK_MANIFEST}: levels {fb.get('lengths')}, not {[*G.LOW, FALLBACK_TOP]}")
+    low = {(x["doc"], x["length"]): x for x in reg_man["prompts"] if x["length"] in G.LOW}
+    if {(x["doc"], x["length"]): x for x in fb["prompts"] if x["length"] in G.LOW} != low:
+        raise SystemExit(f"{FALLBACK_MANIFEST}: its prompts below the top level are not {MANIFEST}'s")
+    print(f"\n## The memory fallback: -c {FALLBACK_CTX:,}, top level {FALLBACK_TOP:,}\n")
+    print("Phase G's three load pilots, one at each context it tried, `load_pilot.peak_mib` (MiB):\n")
+    print("| -c | pilot | " + " | ".join(f"`{a}`" for a in G_ARMS) + " |")
+    print("|---|---|" + "---|" * len(G_ARMS))
+    for c in sorted(pk, reverse=True):
+        print(f"| {c:,} | `{PILOTS_G[c]}` | " + " | ".join(f"{pk[c][a]:,}" for a in G_ARMS) + " |")
+    step = {a: (pk[ctxs[-1]][a] - pk[ctxs[0]][a]) / ((ctxs[-1] - ctxs[0]) / 8192) for a in G_ARMS}
+    exp_fb = {a: pk[ctxs[0]][a] - step[a] * (ctxs[0] - FALLBACK_CTX) / 8192 for a in G_ARMS}
+    mtp_fb = max(exp_fb["spec-mtpe-n1"], exp_fb["spec-mtpe-n2"])
+    print("\nOver those contexts each 8,192 cells of -c moved the peak by "
+          + ", ".join(f"`{a}` {step[a]:.1f}" for a in G_ARMS)
+          + f" MiB on average. Carried on linearly to -c {FALLBACK_CTX:,}: "
+          + ", ".join(f"`{a}` {exp_fb[a]:,.0f}" for a in G_ARMS)
+          + f" MiB, the MTP arms {allowed - mtp_fb:,.0f} MiB under the {allowed:,} allowed.")
+    tops = [x for x in fb["prompts"] if x["length"] == FALLBACK_TOP]
+    n_fb = [x["n_tokens"]["on"] for x in tops]
+    hang = sorted((x["doc"], y) for x in tops for y in x["partial_ubatches"]["on"]
+                  if HANG_PIECES[0] <= y <= HANG_PIECES[1])
+    print(f"\n`{FALLBACK_MANIFEST}`: sha256 {hashlib.sha256(fb_bytes).hexdigest()}, levels "
+          + ", ".join(f"{x:,}" for x in fb["lengths"]) + f"; its 24 prompts below the top level are `{MANIFEST}`'s, "
+          f"entry for entry. At {FALLBACK_TOP:,} the prompts hold {min(n_fb):,} to {max(n_fb):,} tokens with "
+          f"thinking on; partial pieces of {HANG_PIECES[0]} to {HANG_PIECES[1]} tokens: "
+          + (", ".join(f"{d} {y}" for d, y in hang) if hang else "none") + ".")
 
     # ---- the hang
     pp = json.loads(read(f"{PILOT_G}/pp.json"))
