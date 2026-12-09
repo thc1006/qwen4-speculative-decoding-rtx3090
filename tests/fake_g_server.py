@@ -71,7 +71,8 @@ CONF (JSON):
                   stream_batch    every event in one HTTP chunk
                   stream_close_dying  the connection closed at `at`, then no
                                   status for any request, and the server
-                                  exits `die_after_s` (3) later
+                                  exits `die_after_s` (3) later; `xid`: codes
+                                  written to xid.log, naming it, at the close
                   die_silent      no status and no line of the request in the
                                   log; the server exits `die_after_s` (0.5) later
                   status_500      no stream: an HTTP 500 with a JSON error, as the
@@ -396,6 +397,8 @@ def make_handler(sv: Server):
             if do == "stream_close_dying":
                 for raw in FS.encode(ev[:at]):
                     self.write_chunk(raw)
+                if rule.get("xid"):
+                    sv.write_xid(rule["xid"], "own")
                 sv.dying = True
                 threading.Timer(rule.get("die_after_s", 3), lambda: os._exit(134)).start()
                 self.close_connection = True
