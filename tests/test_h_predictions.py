@@ -155,11 +155,15 @@ class TheDescriptionsChecks(unittest.TestCase):
     def test_a_prompt_left_out(self):
         self.refused(lambda tab: tab[("baseline", 0, "gsm665_math")]["row"].update(predicted_n=10), "left out")
 
+    def one_row(self, arm: str, block: int, tag: str, **change):
+        return lambda tab: tab[(arm, block, tag)]["row"].update(**change)
+
     def test_a_response_past_the_cap(self):
-        def past(tab):
-            for b in range(6):
-                tab[("baseline", b, "gsm665_math")]["row"].update(predicted_n=513)
-        self.refused(past, "longer than 512")
+        # one request of every arm, early, middle and last block
+        for arm in HP_ARMS:
+            for block in (0, 3, 5):
+                with self.subTest(arm=arm, block=block):
+                    self.refused(self.one_row(arm, block, "gsm665_math", predicted_n=513), "longer than 512")
 
     def scale(self, arm: str, cap: bool, by: float):
         """Every request of `arm` at (or below) the cap decoded `by` times as slowly."""
@@ -217,18 +221,25 @@ class TheDescriptionsChecks(unittest.TestCase):
     def test_depth_2s_margin_not_smaller_at_the_cap(self):
         self.each(self.DEPTH_2, True, 0.93, "depth 2's margin is not smaller at the cap")
 
-    def late(self, cap: bool):
-        """One request of the #33778 build's depth-2 arm in the last block, at or below the cap."""
-        return sorted(k for k, v in self.tab0().items() if k[0] == "spec-mtpe-n2-pr33778" and k[1] == 5
-                      and (v["row"]["predicted_n"] == HM.CAP) == cap)[-1]
+    def first_row(self, arm: str, block: int, cap: bool):
+        """The first request of `arm` in `block` at, or below, the cap."""
+        return sorted(k for k, v in self.tab0().items() if k[0] == arm and k[1] == block
+                      and (v["row"]["predicted_n"] == HM.CAP) == cap)[0]
 
     def test_a_response_at_the_cap_that_did_not_end_by_length(self):
-        key = self.late(True)
-        self.refused(lambda tab: tab[key]["row"].update(finish_reason="stop"), "did not end by length")
+        for arm in HP_ARMS:
+            for block in (0, 5):
+                with self.subTest(arm=arm, block=block):
+                    key = self.first_row(arm, block, True)
+                    self.refused(lambda tab, k=key: tab[k]["row"].update(finish_reason="stop"), "did not end by length")
 
     def test_a_response_below_the_cap_that_ended_by_length(self):
-        key = self.late(False)
-        self.refused(lambda tab: tab[key]["row"].update(finish_reason="length"), "below the cap ended by length")
+        for arm in HP_ARMS:
+            for block in (0, 5):
+                with self.subTest(arm=arm, block=block):
+                    key = self.first_row(arm, block, False)
+                    self.refused(lambda tab, k=key: tab[k]["row"].update(finish_reason="length"),
+                                 "below the cap ended by length")
 
     def test_a_general_question_below_the_cap(self):
         tag = next(t for (a, b, t) in self.real_keys() if t.endswith("_general_qa"))
@@ -259,10 +270,14 @@ class TheDescriptionsChecks(unittest.TestCase):
         self.refused(edit, "no pair has one response at the cap")
 
     def test_a_server_that_answered_in_two_blocks(self):
-        def edit(tab):
-            pid = tab[("spec-mtpe-n2-pr33778", 3, "gsm665_math")]["row"]["server_pid"]
-            tab[("spec-mtpe-n2-pr33778", 5, "gsm665_math")]["row"]["server_pid"] = pid
-        self.refused(edit, "a server answered in two blocks")
+        # every arm, a server of an early block answering in a later, non-adjacent one
+        for arm in HP_ARMS:
+            for first, later in ((0, 4), (2, 5)):
+                with self.subTest(arm=arm, blocks=(first, later)):
+                    def edit(tab, arm=arm, first=first, later=later):
+                        pid = tab[(arm, first, "gsm665_math")]["row"]["server_pid"]
+                        tab[(arm, later, "gsm665_math")]["row"]["server_pid"] = pid
+                    self.refused(edit, "a server answered in two blocks")
 
     def slow_mixed(self, n1: str, n2: str, by: float):
         """`n2` made `by` times as slow at the prompts where it and `n1` fall on either side of the cap."""
@@ -327,8 +342,14 @@ class TheDescriptionsChecks(unittest.TestCase):
                     and all(tab[(a, 0, t)]["row"]["predicted_n"] == HM.CAP for a in HP_ARMS))
 
     def test_a_length_that_differs_between_blocks(self):
-        self.refused(lambda tab: tab[("baseline", 0, "gsm665_math")]["row"].update(predicted_n=144),
-                     "differs between blocks")
+        # one block of every arm seven tokens longer at a prompt every arm ends well below the cap
+        tab = self.tab0()
+        for arm in HP_ARMS:
+            for block in (0, 3, 5):
+                with self.subTest(arm=arm, block=block):
+                    n = tab[(arm, block, "gsm665_math")]["row"]["predicted_n"]
+                    self.assertLess(n + 7, HM.CAP)
+                    self.refused(self.one_row(arm, block, "gsm665_math", predicted_n=n + 7), "differs between blocks")
 
 
 class TheRegisteredSentence(unittest.TestCase):
