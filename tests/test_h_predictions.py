@@ -226,11 +226,18 @@ class TheDescriptionsChecks(unittest.TestCase):
         return sorted(k for k, v in self.tab0().items() if k[0] == arm and k[1] == block
                       and (v["row"]["predicted_n"] == HM.CAP) == cap)[0]
 
+    def partial_row(self, arm: str, block: int):
+        """The last request of `arm` in `block` at the cap, at a prompt where some arm is not."""
+        tab = self.tab0()
+        return sorted(k for k, v in tab.items() if k[0] == arm and k[1] == block and v["row"]["predicted_n"] == HM.CAP
+                      and any(tab[(a, block, k[2])]["row"]["predicted_n"] < HM.CAP for a in HP_ARMS))[-1]
+
     def test_a_response_at_the_cap_that_did_not_end_by_length(self):
+        # the first such request, at a prompt every arm reaches, and the last at a prompt some arm does not
         for arm in HP_ARMS:
-            for block in (0, 5):
-                with self.subTest(arm=arm, block=block):
-                    key = self.first_row(arm, block, True)
+            for block, pick in ((0, "first"), (5, "first"), (3, "partial")):
+                with self.subTest(arm=arm, block=block, pick=pick):
+                    key = self.first_row(arm, block, True) if pick == "first" else self.partial_row(arm, block)
                     self.refused(lambda tab, k=key: tab[k]["row"].update(finish_reason="stop"), "did not end by length")
 
     def test_a_response_below_the_cap_that_ended_by_length(self):
@@ -241,13 +248,21 @@ class TheDescriptionsChecks(unittest.TestCase):
                     self.refused(lambda tab, k=key: tab[k]["row"].update(finish_reason="length"),
                                  "below the cap ended by length")
 
+    BASELINES = ("baseline", "baseline-pr33778")
+
     def test_a_general_question_below_the_cap(self):
+        # every arm below it, and the two baselines alone below it
         tag = next(t for (a, b, t) in self.real_keys() if t.endswith("_general_qa"))
-        self.refused(self.lengths(HP_ARMS, tag, 400), "a general question below the cap")
+        for arms in (HP_ARMS, self.BASELINES):
+            with self.subTest(arms=arms):
+                self.refused(self.lengths(arms, tag, 480), "a general question below the cap")
 
     def test_a_maths_prompt_at_the_cap(self):
+        # every arm at it, and the two baselines alone at it
         tag = next(t for (a, b, t) in self.real_keys() if t.endswith("_math"))
-        self.refused(self.lengths(HP_ARMS, tag, HM.CAP), "a maths prompt at the cap")
+        for arms in (HP_ARMS, self.BASELINES):
+            with self.subTest(arms=arms):
+                self.refused(self.lengths(arms, tag, HM.CAP), "a maths prompt at the cap")
 
     def test_the_two_builds_choices_with_different_counts(self):
         tag = self.every_arm_at_the_cap("code")
@@ -350,6 +365,15 @@ class TheDescriptionsChecks(unittest.TestCase):
                     n = tab[(arm, block, "gsm665_math")]["row"]["predicted_n"]
                     self.assertLess(n + 7, HM.CAP)
                     self.refused(self.one_row(arm, block, "gsm665_math", predicted_n=n + 7), "differs between blocks")
+
+    def test_a_length_at_the_cap_in_one_block_and_below_it_in_another(self):
+        # an arm at the cap in block 0 stopping before it in block 3, as MTP may after a new server start
+        tab = self.tab0()
+        for arm in HP_ARMS:
+            with self.subTest(arm=arm):
+                tag = sorted(k[2] for k, v in tab.items() if k[0] == arm and k[1] == 0
+                             and v["row"]["predicted_n"] == HM.CAP)[-1]
+                self.refused(self.one_row(arm, 3, tag, predicted_n=480, finish_reason="stop"), "differs between blocks")
 
 
 class TheRegisteredSentence(unittest.TestCase):
