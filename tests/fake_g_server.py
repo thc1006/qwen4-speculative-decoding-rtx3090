@@ -68,6 +68,7 @@ CONF (JSON):
                   stream_pinghang pings every `every_s` from event `at` on,
                                   never answering
                   stream_slow     `delay_s` before every event
+                  stream_batch    every event in one HTTP chunk
                   status_500      no stream: an HTTP 500 with a JSON error, as the
                                   server answers an error that is its first result
                   stream_stall    `n` pings `every_s` apart first, then
@@ -328,7 +329,7 @@ def make_handler(sv: Server):
             """Phase I: the response as the #33778 server streams it, and a rule's fault."""
             sc = {**(sv.conf.get("stream") or {}), **((rule or {}).get("stream") or {})}
             ev = FS.build(m, sv.depth if sv.mtp else 0, think=sc.get("think"), hold=tuple(sc.get("hold", ())),
-                          hold_end=sc.get("hold_end", 0), pattern=sc.get("pattern"),
+                          hold_end=sc.get("hold_end", 0), pattern=sc.get("pattern"), utf8=bool(sc.get("utf8")),
                           timings=bool(b.get("timings_per_token")),
                           include_usage=bool((b.get("stream_options") or {}).get("include_usage")), prompt_n=n)
             do = rule["do"] if rule else None
@@ -350,6 +351,11 @@ def make_handler(sv: Server):
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
+            if do == "stream_batch":
+                self.write_chunk(b"".join(FS.encode(ev)))
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+                return
             for i, raw in enumerate(FS.encode(ev)):
                 if do == "stream_close" and i == at:
                     self.close_connection = True
