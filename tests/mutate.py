@@ -5302,6 +5302,20 @@ MUTATIONS += [
      "window, with Phase A's one-sided 95 % upper bound (the upper end",
      "window, with Phase A's one-sided 97.5 % upper bound (the upper end",
      _JT + 'TheRegistration.test_the_design_is_the_scripts'),
+    ("J39 the addendum's context form in Phase J is not the one the tests read",
+     'PREREGISTRATION.md',
+     '`J_CTX=C`, with C 114688 or',
+     '`J_CONTEXT=C`, with C 114688 or',
+     _JT + 'TheRegistration.test_the_addendum_forms_are_registered_once_and_not_yet_used'),
+    ("J40 Phase J's prediction 4 quotes the documents-drawn-anew probabilities",
+     'PREREGISTRATION.md',
+     'gives this with probability 1.000 in scenario a and 0.547 in b.',
+     'gives this with probability 0.930 in scenario a and 0.479 in b.',
+     _JT + 'TheRegistration.test_the_predictions_are_the_outputs_in_order'),
+    ("J41 the planning script scores prediction 4 with the documents drawn anew", _JP,
+     '        p_both[sc] = IP.phi(zc[G.MID]) * IP.phi(zc[TOP])\n',
+     '        p_both[sc] = IP.phi2(z[G.MID], z[TOP], rho)\n',
+     _JT + 'TheOutput.test_the_committed_output_is_the_scripts'),
 ]
 
 def tracked() -> list[str]:

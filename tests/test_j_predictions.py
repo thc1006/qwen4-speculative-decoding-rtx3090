@@ -296,6 +296,54 @@ class TheRegistration(unittest.TestCase):
         self.assertIsNone(re.search(r"limit[^.]*[0-9]+ s\b|[0-9]+ s\b[^.]*limit|a hang: [0-9]|unanswered within [0-9]",
                                     adds, re.I))
 
+    FORMS = {"J_CTX": r"(114688|106496)", "J_MANIFEST_SHA256": r"([0-9a-f]{64})",
+             "J_REQUEST_LIMITS": r"(65536:[0-9]+,(?:113664|105472):[0-9]+)"}
+
+    @classmethod
+    def addendum_problems(cls, section: str) -> tuple[dict, list[str]]:
+        """What the section's addenda (its `### ` parts) give in the registered backticked
+        forms, and what in them breaks the rules: a form with another value, a backticked
+        `-c N`, a limit in seconds, a form given twice."""
+        adds = "".join(re.findall(r"^### .*?(?=^### |\Z)", section, re.M | re.S))
+        got, bad = {}, []
+        for name, pat in cls.FORMS.items():
+            vals = re.findall(rf"`{name}=([^`]*)`", adds)
+            if len(vals) > 1:
+                bad.append(f"{name} given {len(vals)} times")
+            for v in vals:
+                if re.fullmatch(pat, v):
+                    got[name] = v
+                else:
+                    bad.append(f"{name}={v}")
+        if re.search(r"`-c \d+`", adds):
+            bad.append("a context as `-c N`")
+        if re.search(r"limit[^.]*[0-9]+ s\b|[0-9]+ s\b[^.]*limit|a hang: [0-9]|unanswered within [0-9]",
+                     joined(adds), re.I):
+            bad.append("a limit in seconds")
+        return got, bad
+
+    def test_the_addendum_forms_are_registered_once_and_not_yet_used(self):
+        reg = joined(phase_j_section())
+        for form in ("`J_CTX=C`", "`J_MANIFEST_SHA256=H`", "`J_REQUEST_LIMITS=65536:A,T:B`"):
+            self.assertEqual(reg.count(form), 1, form)
+        self.assertEqual(self.addendum_problems(phase_j_section()), ({}, []))
+
+    def test_an_addendum_is_read_in_the_registered_forms_and_no_other(self):
+        fb = hashlib.sha256(FALLBACK.read_bytes()).hexdigest()
+        good = ("\n### Addendum of 2026-12-10: the pilot at a context of 106,496 tokens\n\nThe pilot passed.\n\n"
+                f"`J_CTX=106496`\n\n`J_MANIFEST_SHA256={fb}`\n\n`J_REQUEST_LIMITS=65536:180,105472:300`\n")
+        sec = phase_j_section() + good
+        self.assertEqual(self.addendum_problems(sec),
+                         ({"J_CTX": "106496", "J_MANIFEST_SHA256": fb, "J_REQUEST_LIMITS": "65536:180,105472:300"},
+                          []))
+        for wrong, why in ((f"`-c 106496` `{fb}`", "a context as `-c N`"),
+                           ("The limit at 105,472 is now 360 s.", "a limit in seconds"),
+                           ("`J_CTX=98304`", "J_CTX=98304"),
+                           ("`J_CTX=106496`", "J_CTX given 2 times"),
+                           ("`J_REQUEST_LIMITS=65536:180,113664`", "J_REQUEST_LIMITS=65536:180,113664")):
+            with self.subTest(wrong=wrong):
+                self.assertIn(why, self.addendum_problems(sec + f"\n{wrong}\n")[1])
+
     def test_phase_gs_and_phase_hs_readings_are_unchanged(self):
         # Phase G's readers take a manifest's sha256 from any line naming `-c N` and a
         # backticked sha256; Phase J's section must give them nothing new
