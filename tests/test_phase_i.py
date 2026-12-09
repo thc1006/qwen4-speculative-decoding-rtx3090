@@ -1627,10 +1627,11 @@ class TheICrashLines(unittest.TestCase):
         c["found_by"] = ORDER[11]
         run.recs[("sq1", N2, 1)]["crashed"] = [c, IRun.crash(ORDER[20])]
         rc, text = run.report()
-        line = next(x for x in text.splitlines() if x.startswith(f"- sq1 {N2} rep1 {ORDER[10]} attempt 1"))
+        # the crash's line in the Crashes section (a note on its tokens, above it, starts the same way)
+        line = next(x for x in text.splitlines() if x.startswith(f"- sq1 {N2} rep1 {ORDER[10]} attempt 1 instance "))
         self.assertIn(f"its server outlived the wait after this stream broke and refused {ORDER[11]}, which was "
                       f"sent again", line)
-        other = next(x for x in text.splitlines() if x.startswith(f"- sq1 {N2} rep1 {ORDER[20]} attempt 1"))
+        other = next(x for x in text.splitlines() if x.startswith(f"- sq1 {N2} rep1 {ORDER[20]} attempt 1 instance "))
         self.assertNotIn("outlived the wait", other)
 
 
