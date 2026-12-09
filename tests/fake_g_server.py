@@ -74,14 +74,19 @@ CONF (JSON):
                                   exits `die_after_s` (3) later
                   die_silent      no status and no line of the request in the
                                   log; the server exits `die_after_s` (0.5) later
+                  status_500      no stream: an HTTP 500 with a JSON error, as the
+                                  server answers an error that is its first
+                                  result, after the request's `new prompt`
+                                  line and before any prefill
+                  status_500_bare the same with no line of the request in the
+                                  log, and the server exiting `die_after_s`
+                                  later when that is given
+                  stream_stall    `n` pings `every_s` apart first, then
+                                  nothing, the connection held open
                 Streamed requests get their status line and headers before
                 prefill, as the server's begin result sends them
                 (server-context.cpp 4300-4308), unless `stream_begin` is
                 false in CONF.
-                  status_500      no stream: an HTTP 500 with a JSON error, as the
-                                  server answers an error that is its first result
-                  stream_stall    `n` pings `every_s` apart first, then
-                                  nothing, the connection held open
 """
 from __future__ import annotations
 
@@ -256,6 +261,11 @@ def make_handler(sv: Server):
                 threading.Timer(rule.get("die_after_s", 0.5), lambda: os._exit(134)).start()
                 self.close_connection = True
                 return
+            if do == "status_500_bare":
+                if rule.get("die_after_s") is not None:
+                    threading.Timer(rule["die_after_s"], lambda: os._exit(134)).start()
+                self.reply(500, {"error": {"code": 500, "message": "fake failure", "type": "server_error"}})
+                return
             self.began = False
             if b.get("stream") and do != "status_500" and c.get("stream_begin", True):
                 self.begin()
@@ -265,6 +275,10 @@ def make_handler(sv: Server):
             sv.log(f"slot launch_slot_: id  0 | task {task} | processing task, is_child = 0")
             sv.log(f"slot   operator(): id  0 | task {task} | new prompt, n_ctx_slot = {sv.ctx}, n_keep = 0, "
                    f"task.n_tokens = {n}")
+            if do == "status_500":
+                # an error as the first result: no prefill, no checkpoint
+                self.reply(500, {"error": {"code": 500, "message": "fake failure", "type": "server_error"}})
+                return
             starts = batch_starts(n, c.get("user_start", 24), sv.ub)
             if do == "batch_off" and len(starts) > 2:
                 starts[2] += 1
@@ -361,9 +375,6 @@ def make_handler(sv: Server):
                           timings=bool(b.get("timings_per_token")),
                           include_usage=bool((b.get("stream_options") or {}).get("include_usage")), prompt_n=n)
             do = rule["do"] if rule else None
-            if do == "status_500":
-                self.reply(500, {"error": {"code": 500, "message": "fake failure", "type": "server_error"}})
-                return
             at = (rule or {}).get("at", len(ev) // 2)
             if do in ("stream_untimed", "stream_fall"):
                 c = [e for e in ev if isinstance(e, dict)][at]
