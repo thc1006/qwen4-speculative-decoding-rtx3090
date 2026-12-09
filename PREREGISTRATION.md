@@ -4689,10 +4689,10 @@ MTP layer, and no other tensor, were replaced by the same range fetched at
 type, shape and offset in both files; all 30 tensors of the layer changed; and
 the built file's sha256 is the LFS oid Hugging Face records for the file at
 9bf17588. The new file is therefore the old one outside the MTP layer, byte
-for byte. Without MTP the server builds no MTP graph and creates no draft
-context (the smoke test's baseline logs have no `creating MTP draft context`
-line), so the two files' baselines should decode the same model the same way;
-the known negative tests that.
+for byte. Without MTP the server creates no draft context, the one that
+evaluates the layer (the smoke test's baseline logs have no `creating MTP
+draft context` line), so the two files' baselines should decode the same model
+the same way; the known negative tests that.
 
 **Build.** The #33778 build alone, as Phase H registered it: its record is
 `docs/builds/a274a3948-pr33778.PROVENANCE.txt` (sha256
@@ -4779,8 +4779,8 @@ baseline, with these changes:
 No verdict is computed from a run without `RUN_COMPLETE`, a pilot, a manifest
 of the square or a retry that differs from the registered one, a prompt file
 whose sha256 differs from the one above, a build whose tree or libraries
-differ from its record, or a new file whose sha256 differs from the one above.
-A known negative that fails withholds less (Analysis).
+differ from its record, or a model file whose sha256 differs from the one
+above. A known negative that fails withholds less (Analysis).
 
 **Analysis.** Rate: `predicted_n / predicted_ms` per request, as in Phase A.
 Tokens a step: (n - 1) / (n - 1 - accepted) per request, as in Phase H. Each
@@ -4831,8 +4831,8 @@ part, as Phase H's decision did.
   rule, takes no part. Phase H's choice was Bonferroni-corrected over its two
   builds; this one is made on one file, so no such correction applies.
 - **The post's claim:** `spec-mtpe-n3-pr33778-mtp1207` and
-  `spec-mtpe-n4-pr33778-mtp1207` against `spec-mtpe-n2-pr33778-mtp1207`, 97.5
-  %: faster, slower, or not shown. The claim holds when depth 2 has the
+  `spec-mtpe-n4-pr33778-mtp1207` against `spec-mtpe-n2-pr33778-mtp1207`,
+  97.5 %: faster, slower, or not shown. The claim holds when depth 2 has the
   highest estimate of the four new depths and depths 3 and 4 are both shown
   slower than it; it fails when either is shown faster; otherwise it is not
   settled.
@@ -4920,11 +4920,14 @@ file, are given beside them.
 8. The switch does not show the new file slower, and later phases use the new
    file at depth 2.
 
-Prediction 5 may fail: in S depth 3 is the fastest by about 2 %, so depth 2 is
-chosen only because it is not shown more than 2 % slower, at 0.9700 the
-estimate below which it would be; U puts depth 3 well clear. Predictions 4 and
-7 rest on two smoke-test prompts for the size of the change at position 1, and
-the head at depth 1 is shown slower in U as well (probability 1.000).
+Prediction 1 may fail: in the smoke test the new baseline ran at 0.9887 of the
+old one's rate, which this text reads as the order the servers ran in; here
+the Williams square balances that order. Prediction 5 may fail: in S depth 3
+is the fastest by about 2 %, so depth 2 is chosen only because it is not shown
+more than 2 % slower, at 0.9700 the estimate below which it would be; U puts
+depth 3 well clear. Predictions 4 and 7 rest on two smoke-test prompts for the
+size of the change at position 1, and the head at depth 1 is shown slower in U
+as well (probability 1.000).
 
 A prediction is not scored when a comparison it uses is not judged or gives no
 verdict, or when it involves an arm that fails the crash rule, with one
