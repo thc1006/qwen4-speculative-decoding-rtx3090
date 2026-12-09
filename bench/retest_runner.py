@@ -2601,6 +2601,30 @@ def stream_row(rec: dict, t0: float, wall_ms: float) -> dict:
     }
 
 
+class LogParts:
+    """Phase I: the `new prompt` lines a server's log holds so far, read on from where the
+    last count stopped (whole lines only). Counted before each request is sent, it says
+    which part of the log is that request's, if any: a request answered with an HTTP error
+    before its `new prompt` line has none, and pairing by position would give it the next
+    request's."""
+
+    def __init__(self, path: Path):
+        self.path, self.off, self.n, self.tail = path, 0, 0, b""
+
+    def count(self) -> int:
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(self.off)
+                data = f.read()
+        except OSError:
+            return self.n
+        self.off += len(data)
+        lines = (self.tail + data).split(b"\n")
+        self.tail = lines.pop()
+        self.n += sum(1 for x in lines if G_NEW_PROMPT.search(x.decode("utf-8", errors="replace")))
+        return self.n
+
+
 def prev_stream_broken(inst_rows: list[dict]) -> bool:
     """Phase I: whether the last request this server took was streamed and not
     answered (its stream broke)."""
@@ -3710,9 +3734,19 @@ def _g_finish_instance(arm: str, rep: int, inst: dict, rows: list[dict]) -> list
                                                    instance=inst.get("instance"))
     inst["ctx_facts"] = g_ctx_facts(text, CTX)
     segs = g_request_segments(text)
-    # the first `new prompt` is the warm-up's; the answered rows follow it in order
-    body = segs[1:]
-    for j, r in enumerate(rows):
+    # Phase I: each row's part is the one its count before sending names, when the next
+    # count (or the unanswered request's, or the log's end) shows one was written
+    end = inst.pop("log_parts_unanswered", None)
+    if STREAM and rows and all(isinstance(r.get("log_parts_before"), int) for r in rows):
+        bounds = [r["log_parts_before"] for r in rows] + [len(segs) if end is None else end]
+        for j, r in enumerate(rows):
+            p = bounds[j]
+            r.update(g_row_facts(r, segs[p] if bounds[j + 1] > p and p < len(segs) else None))
+        body = None
+    else:
+        # the first `new prompt` is the warm-up's; the answered rows follow it in order
+        body = segs[1:]
+    for j, r in enumerate(rows if body is not None else []):
         r.update(g_row_facts(r, body[j] if j < len(body) else None))
     counts = log_request_counts(text, len(rows), 1) if arm_spec_type(arm) else None
     for r, c in zip(rows, counts or []):
@@ -3758,6 +3792,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
     crashes_of: dict[str, list[dict]] = {}
     k = 0
     proc = inst = None
+    parts = None
     inst_rows: list[dict] = []
     mem_before = None
     i = 0
@@ -3780,6 +3815,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                 check_driver()
                 proc = start_server(extra, log_path, args_of_arm=extra, cpus=arm_cpus(arm),
                                     n_parallel=None, arm_env=arm_env_of(arm), server_bin=arm_server_bin(arm))
+                parts = LogParts(log_path) if STREAM else None
                 inst.update(server_pid=proc.pid, argv=proc._cmd)  # type: ignore[attr-defined]
                 res["argv"] = res["argv"] or proc._cmd             # type: ignore[attr-defined]
                 try:
@@ -3810,6 +3846,10 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                                    REQUEST_TIMEOUT_DEFAULT, REQUEST_TIMEOUT_DEFAULT, t_wu0, mem_before)
                         phase, err = "warmup", e
             if phase is None:
+                # Phase I: the log's parts before this request, so that its own part is known
+                pb = parts.count() if STREAM and parts is not None else None
+                if pb is not None:
+                    inst["log_parts_unanswered"] = pb
                 t_req0 = time.perf_counter()
                 since_ready = t_req0 - inst["ready_perf"]
                 sent = True
@@ -3839,6 +3879,8 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                              offsets_zeroed=gate_clocks, crash_gate=CRASH_GATE, block=BLOCK)
                     if STREAM:
                         r["streamed"] = streamed
+                        r["log_parts_before"] = pb
+                        inst.pop("log_parts_unanswered", None)
                     res["rows"].append(r)
                     inst_rows.append(r)
                     if LOAD_PILOT:
@@ -3862,23 +3904,31 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
             segs = g_request_segments(text)
             idx = 1 + len(inst_rows)
             # Phase I: a server that outlived BENCH_STREAM_EXIT_WAIT_S after a broken stream, and then
-            # refused or closed the next request's connection before any status line, the request
-            # having no part of the log, died of the broken one: the crash is that request's sending
-            # (its row does not count, and analysis/i_report.py weighs its prompt once), and this
-            # request is sent again, its attempt unspent. A request that got a status line (an HTTP
-            # error before its part of the log, say) and then lost its server keeps its own crash
+            # refused or closed the next request's connection before any status line, died of the
+            # broken one when the log shows the broken request's own part and none for this one
+            # (each request's part known by the count before it was sent, never by position): the
+            # crash is that request's sending (its row does not count, and analysis/i_report.py
+            # weighs its prompt once), and this request is sent again, its attempt unspent. Any
+            # other case keeps this request's own crash: it got a status line, it has its own part
+            # of the log, or the broken request has none.
             prev = inst_rows[-1] if inst_rows else None
+            pb = inst.get("log_parts_unanswered") if STREAM else None
             moved = (STREAM and phase == "request" and isinstance(err, StreamBroken) and not err.reached
-                     and prev_stream_broken(inst_rows) and len(segs) <= idx)
+                     and prev_stream_broken(inst_rows) and isinstance(pb, int)
+                     and isinstance(prev.get("log_parts_before"), int) and prev["log_parts_before"] < pb
+                     and len(segs) == pb)
             ctag, cattempt = (prev["tag"], prev["attempt"]) if moved else (tag, attempt)
-            # the record describes the sending it is charged to: the broken request's
+            # the record describes the sending it is charged to: the broken request's. Its t_request_s
+            # runs to that stream's break; an own crash's runs from the request to the server's stop
             cmeta = G_META.get(ctag, {}) if moved else meta
             if moved:
-                idx -= 1
+                idx = prev["log_parts_before"]
                 cerror = f"StreamBroken: {(prev.get('stream') or {}).get('error')}"
                 c_t_request = prev["wall_ms"] / 1000.0
                 c_since_ready = prev.get("since_ready_s")
             else:
+                if isinstance(pb, int):
+                    idx = pb
                 cerror = f"{type(err).__name__}: {err}"
                 c_t_request = (t_crash - t_req0) if t_req0 is not None else None
                 c_since_ready = (t_req0 - inst["ready_perf"]) if t_req0 is not None else None
@@ -3907,8 +3957,8 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                      **({"found_by": tag, "found_by_error": f"{type(err).__name__}: {err}"} if moved else {})}
             res["crashed"].append(entry)
             crashes_of.setdefault(ctag, []).append(entry)
-            print(f"    [{arm} rep{rep} s{k} {tag:18s}] CRASH ({phase}, class {cls}, attempt {attempt}): "
-                  f"{type(err).__name__}", flush=True)
+            print(f"    [{arm} rep{rep} s{k} {ctag:18s}] CRASH ({phase}, class {cls}, attempt {cattempt}): "
+                  f"{type(err).__name__}{f', found by {tag}' if moved else ''}", flush=True)
             inst["wall_offset_end"] = _wall_offset()
             _g_finish_instance(arm, rep, inst, inst_rows)
             inst, inst_rows = None, []
