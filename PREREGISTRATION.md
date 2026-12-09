@@ -4643,21 +4643,26 @@ power sensor are used, through NVML in a sampler the driver starts; Phase H's
 the counter:
 
 - field 186 (`NVML_FI_DEV_POWER_INSTANT`, the instantaneous power), read every
-  0.1 s; whatever reading it costs the counter falls inside the instrument
-  check (question 3);
+  0.1 s. In the probe below, with the counter read at a window's ends only,
+  reading field 186 every 0.1 s left the counter at 99.7 % (99.7 to 99.9) of
+  the reference against 99.8 % without it; whatever it costs the counter in
+  the run falls inside the instrument check (question 3);
 - the energy counter (`nvmlDeviceGetTotalEnergyConsumption`, millijoules since
   the driver loaded), read only at the two ends of an arm-run's span. Reading
   it loses energy. On this card, idle at P8,
   `analysis/diag/nvml_energy_reads_output.txt`
   (`analysis/diag/nvml_energy_reads.py`, which sets nothing) put the counter's
-  mean power over 30 s windows at a median of 99.7 % of the reference's,
+  mean power over 30 s windows at a median of 99.8 % of the reference's,
   `nvmlDeviceGetPowerUsage` read four times a second, when the counter was
-  read at the window's two ends only, 99.4 % when it was also read every 10 s,
-  96.7 % every 1 s and 52.3 % every 0.1 s, the last from 11.1 to 62.0 % over
-  three rounds. The shortfall with two reads only is the two readings'
-  difference, not a loss to reading. At the largest loss a read that qwen3.8's
-  `analysis/nvml_polling.txt` measured, two reads cost the smallest arm-run
-  here about 0.0189 % of its energy. `nvidia-smi` has no energy field.
+  read at the window's two ends only, 99.6 % when it was also read every 10 s,
+  95.5 % every 1 s and 61.6 % every 0.1 s, the last from 39.2 to 84.7 % over
+  three rounds. Put wholly on the reads, the shortfall comes to at most 1.96 J
+  a read, or 60.6 ms of the card's power. If a read loses a fixed number of
+  joules, two reads cost the arm-run with the least energy about 0.026 % of
+  it; if it loses a fixed time of power, they cost the shortest arm-run,
+  `spec-mtpe-n2-pr33778` at 420 W, about 0.159 %. Both lie under the
+  instrument check's tolerance, but the loss is a bias in one direction, and
+  it enters the check's mean. `nvidia-smi` has no energy field.
 
 The two are readouts of one sensor. Their agreement bounds the processing
 between the sensor and each reading, not the sensor's calibration: qwen3.8's
@@ -4679,10 +4684,18 @@ energy.
   window's mean power over the request's rate. The window is the
   `predicted_ms` before the response's end, placed on the host's wall clock as
   Phase H's report placed it on the 1 s trace (`analysis/g_more.py`'s
-  `windows`). The integral is the trapezoid of the samples, linear between
-  them, with the power at each end of the window interpolated from the samples
-  beside it. A request has this figure only when the samples run from 0.1 s
-  before its window to 0.1 s after it with no gap above 0.25 s.
+  `windows`). Each field-186 sample is placed at the midpoint of the host's
+  wall clock read just before and just after its NVML call; NVML's own
+  timestamp is recorded and not used, and no shift for the sensor's averaging
+  is applied. Placement matters most for short windows: in Phase H's blocks 1
+  to 5 over the 30 prompts, 15, 15 and 20 of each arm's 150 decode windows
+  lasted under 1 s (the shortest 0.64, 0.45 and 0.39 s for the baseline and
+  depths 1 and 2), and MTP's windows are shorter than the baseline's, so a
+  misplaced window does not weigh alike on the arms. The integral is the
+  trapezoid of the samples, linear between them, with the power at each end of
+  the window interpolated from the samples beside it. A request has this
+  figure only when the samples run from 0.1 s before its window to 0.1 s after
+  it with no gap above 0.25 s.
 - Arm-run energy per token: the counter's rise between its two reads, over the
   tokens the arm-run's requests generated (the sum of their `predicted_n`).
   The first read is taken just before the arm-run's first request after its
@@ -4696,9 +4709,13 @@ energy.
   Described only: the floor, the mean of field 186 over 30 s with no server
   and the card at P8, measured once before the warm-up arm-run and once after
   the last block, and each energy figure less the mean floor times its
-  window's length. Phase H's trace gives 32.5 W for that floor before its
-  first server; between arm-runs the lowest 1 s sample was 122.1 W, since the
-  next server was loading before the card left its working clocks.
+  window's length. If the card does not reach P8 within 60 s, the floor is
+  measured anyway, its P-states recorded, and reported as not at P8. Phase H's
+  trace gives 32.5 W for that floor before its first server; between arm-runs
+  the lowest 1 s sample was 122.1 W, since the next server was loading before
+  the card left its working clocks. The floor is the bare card's, not the
+  card's power between requests, which holds its clocks after a request: a
+  figure less the floor is not the energy a request adds.
 
 Every comparison of energy per token takes logs and uses Phase H's estimator,
 as a comparison of rates does.
@@ -4753,10 +4770,11 @@ above it as often as the one below it.
 Before block 1 the driver runs one warm-up arm-run, `baseline-pr33778` at
 420 W over Phase H's 100 prompts, about 5.8 min by Phase H's run, whose
 requests are not analysed. Phase H's first arm-run, `spec-mtpe-n2-pr33778`,
-started from a card at 42 C, which was near its working temperature only after
-about three minutes of decoding; its decode windows averaged 73.8 C and
-360.1 W, against 80.5 to 80.7 C and 362.8 to 373.0 W in its other five blocks.
-The planning figures use Phase H's blocks 1 to 5 for that reason.
+started from a card at 42 C, whose first 1 s sample within 2 C of its working
+temperature (81 C, the median in blocks 1 to 5) came 2.9 min after decoding
+began; its decode windows averaged 73.8 C and 360.1 W, against 80.5 to 80.7 C
+and 362.8 to 373.0 W in its other five blocks. The planning figures use Phase
+H's blocks 1 to 5 for that reason.
 
 **The limit.** Set only between arm-runs, with no server of the run alive.
 Before a block's first arm-run the driver sets the block's limit with
@@ -4776,11 +4794,12 @@ application clocks, the fan under the driver's control (`bench/gpu_state.sh`'s
 `fan_control_state` 0), persistence mode as found. `nvidia-smi -q` on
 2026-12-09 read the current, requested and default limits as 420 W, the
 minimum as 100 W and the maximum as 450 W; the boot service sets 450 W at
-every boot (`HOST_CHANGES.log`), and every driver since 2026-12-05 has
-required 420 W before it starts and set it at its end. Besides the offsets,
-the limit is the only setting Phase K changes. A comparison that is not judged
-gives no verdict and is reported with its estimate; nothing is read as a
-verdict by default.
+every boot (`HOST_CHANGES.log`), and every driver in `bench/` now refuses to
+start unless the limit is 420 W (`bench/run_b.sh` through
+`bench/gpu_state.sh --expect`), and every one but `bench/run_b.sh` sets 420 W
+again at its end. Besides the offsets, the limit is the only setting Phase K
+changes. A comparison that is not judged gives no verdict and is reported with
+its estimate; nothing is read as a verdict by default.
 
 **Rules.** Phase H's "Rules" apply, with its resume, retry rounds by request,
 crash classes P, D and O and hang, and these changes:
@@ -4799,8 +4818,13 @@ crash classes P, D and O and hang, and these changes:
   there are not scored. Crashes are reported by limit and class whatever the
   rule finds. Xid 109 has been seen on this card only with the clock offsets;
   no limit below 420 W has run at stock clocks.
-- An arm-run's energy figures count only when its instrument ratio lies within
-  0.97 to 1.03; its rates count either way.
+- In an energy comparison a request counts only if it counts under the rules
+  above, has a decode-window figure, and belongs to an arm-run whose
+  instrument ratio lies within 0.97 to 1.03; its rate counts either way.
+  Question 3 uses every arm-run with both counter reads and a field-186 record
+  over its span, whatever its ratio; a record with a gap above 0.25 s in the
+  span leaves the arm-run without a ratio. The driver stops the run when the
+  sampler has written no sample for 2 s.
 - A prompt is left out of every comparison if any counted request for it fails
   Phase A's 32-token or ending rule. A comparison within a limit needs, for
   each prompt kept, four of the limit's six blocks in which both of its
@@ -4831,8 +4855,11 @@ Families, Bonferroni within each:
   interval shows that the session's drift and one pair's offsets come to less
   than 1 %. If it fails for any arm, question 1 gives no verdicts and its
   estimates are reported; questions 2 and 3 compare arm-runs within one block
-  or readings within one arm-run, and stand. The two ends' energy per token is
-  described.
+  or readings within one arm-run, and stand. It covers rates. The two ends'
+  energy per token is described with its interval and gates nothing: within
+  0.98 to 1.02 it would hold with no drift with probability only 0.927, 0.909
+  and 0.782, since an arm-run's energy moved by about 1 % from one arm-run to
+  the next in Phase H.
 - **Question 1, rate:** each arm's rate at 350, 280, 220 and 160 W over its
   rate at 420 W, 99.58 %: lower (the interval below 1), higher, or not shown.
 - **Question 1, MTP's gain:** at depth N and each limit below 420 W, per
@@ -4861,15 +4888,16 @@ arm gave each prompt the same text in all six blocks); and whether the mean
 field-186 power in each capped arm-run's decode windows lies at or below its
 limit.
 
-Described, not judged: the arm-run energy per token from the counter, by arm
-and limit, with its ratios (MTP over the baseline; each limit over 420 W) and
-95 % intervals over blocks or passes; every energy figure less the floor, and
-the floor before and after; MTP's gain at each limit; the comparisons of
-question 1 over only the prompts whose texts were identical at both limits in
-every pass; each arm-run's instrument ratio; power, SM and memory clocks,
-temperature and the clock event reasons in decode windows, by arm and limit;
-the energy per token in the two 420 W end blocks; every comparison by kind;
-crashes by limit, arm and class; every Xid line.
+Every decode-window figure is also described with the window's ends placed
+0.05 s earlier and 0.05 s later. Described, not judged as well: the arm-run
+energy per token from the counter, by arm and limit, with its ratios (MTP over
+the baseline; each limit over 420 W) and 95 % intervals over blocks or passes;
+every energy figure less the floor, and the floor before and after; MTP's gain
+at each limit; the comparisons of question 1 over only the prompts whose texts
+were identical at both limits in every pass; each arm-run's instrument ratio;
+power, SM and memory clocks, temperature and the clock event reasons in decode
+windows, by arm and limit; the energy per token in the two 420 W end blocks;
+every comparison by kind; crashes by limit, arm and class; every Xid line.
 
 **Decision.** None. Later phases keep 420 W, stock clocks, the #33778 build
 and the depth Phases H and I set. A lower limit that saved energy at some cost
@@ -4914,25 +4942,34 @@ Predictions 4 to 6 rest on a model fitted to two llama-bench invocations at
 one limit with the offsets, and may fail in either direction; at 160 W a cap
 that also lowered the memory clock could slow decoding far more. Prediction 5
 rests on MTP drawing more power than the baseline at 420 W, which Phase H
-measured with the averaged 1 s field. A prediction is not scored when a
-comparison it uses is not judged or gives no verdict, or when it involves an
-arm that fails the crash rule at that limit, with one exception: in a run
-without verdicts prediction 1 alone is scored, on the known negative's
-intervals, when the known negative was judged and the run's prompt file and
-build are the registered ones.
+measured with the averaged 1 s field. Prediction 2 is scored on the counts of
+(prompt, pass) pairs in which both requests counted, whatever the families
+give. Any other prediction is not scored when a comparison it uses is not
+judged or gives no verdict, or when it involves an arm that fails the crash
+rule at that limit, with one exception: in a run without verdicts prediction 1
+alone is scored, on the known negative's intervals, when the known negative
+was judged and the run's prompt file and build are the registered ones.
 
 **Size and precision.** Phase H's terms by prompt and block, over the 30
 prompts and its blocks 1 to 5, stand for this run's; the energy terms come
 from the 1 s `power.draw`, which holds more noise than field 186 will. An
-across-limit comparison takes the arm's own block and residual terms twice and
-no prompt term. With 30 prompts and six passes the half-widths are: question
-2, 2.89 % at depth 1 and 6.33 % at depth 2; question 1's rate, 0.25 %, 0.34 %
-and 0.41 % for the baseline and depths 1 and 2; its energy, 1.77 %, 1.98 % and
-2.37 %; MTP's gain, 0.39 % and 0.45 %; the known negative's, 0.12 %, 0.14 %
-and 0.18 %. With four passes and 50 prompts question 1's energy half-widths
-would be 3.13 %, 2.89 % and 5.71 %. The model's changes at 350 W lie within
-these widths for the baseline and depth 1, which is why no direction is
-predicted there.
+across-limit comparison takes the arm's own block and residual terms twice.
+With 30 prompts and six passes, and no prompt term across limits, the
+half-widths are: question 2, 2.89 % at depth 1 and 6.33 % at depth 2; question
+1's rate, 0.25 %, 0.34 % and 0.41 % for the baseline and depths 1 and 2; its
+energy, 1.77 %, 1.98 % and 2.37 %; MTP's gain, 0.39 % and 0.45 %; the known
+negative's, 0.12 %, 0.14 % and 0.18 %. With four passes and 50 prompts
+question 1's energy half-widths would be 3.13 %, 2.89 % and 5.71 %. No prompt
+term takes the limit's effect as alike at every prompt, which the model itself
+does not: an arm's power at 420 W varied by prompt, with a log SD of 1.36 %,
+1.41 % and 1.36 %, so a cap leaves prompts different shares of it. With that
+prompt term, scaled by beta high for rates and by 1 less beta low for energy,
+question 1's half-widths become 0.50 %, 0.54 % and 0.56 % for the rate,
+1.65 %, 1.82 % and 2.25 % for the energy, and 0.39 % and 0.50 % for MTP's
+gain; the probabilities under the predictions use these. At 350 W the model's
+changes in the baseline's rate and in the energy per token of the baseline and
+depth 1 lie within these widths, which is why no direction is predicted for
+them; depth 1's rate falls by more and is predicted to.
 
 **Cost.** 30 blocks, 90 arm-runs, 2,700 requests, a warm-up arm-run and two
 floor windows: 3.06 h at the model's middle beta and 3.65 h at beta = 1, and
@@ -4965,17 +5002,23 @@ alone.
 
 **Restore.** On every way out but SIGKILL the driver's EXIT trap, in this
 order: ignores INT, TERM, HUP and PIPE; stops the runner's session and this
-run's servers where they are (SIGSTOP); restores the clock offsets to 100 and
-800 and reads them back, as for Phase G; sets the limit to 420 W and reads
-back `power.limit` and the enforced limit, up to three tries; runs
+run's servers where they are (SIGSTOP); sets the clock offsets back to 100 and
+800 and reads back the offsets alone, up to three tries; sets the limit back
+to 420 W and reads back `power.limit` and the enforced limit, up to three
+tries, whether or not the offsets came back; and only then runs
 `bench/gpu_state.sh --expect` once, which requires both offsets as booted, the
-booted maximum clocks, the fan's state and 420 W. If the limit does not read
-back as 420 W, or `--expect` then fails on it, the driver writes
-`POWER_NOT_RESTORED` in the run's directory with the command to run by hand,
-as it writes `OFFSETS_NOT_RESTORED` for the offsets, removes `RUN_COMPLETE`
-and exits 3. Only then does it end the runner, its servers and the samplers,
-the sampler last so that its record shows 420 W again, read the kernel log and
-release the locks. This replaces the cleanup's set of 420 W without a
+booted maximum clocks, the fan's state and 420 W. The limit's setter refuses
+while a server of the run is alive, with one exception: this restore, while
+the servers are stopped. Today `restore_offsets` in `bench/run_d.sh` runs
+`--expect` itself; with the limit still at the block's, that call would fail
+and write `OFFSETS_NOT_RESTORED`, so for this phase the offsets' restore reads
+back the offsets only. If the offsets do not read back, the driver writes
+`OFFSETS_NOT_RESTORED`; if the limit does not read back as 420 W, or
+`--expect` then fails on it, `POWER_NOT_RESTORED`; each holds the command to
+run by hand. Then it ends the runner, its servers and the samplers, the
+sampler last so that its record shows 420 W again, reads the kernel log and
+releases the locks; only then, if either file was written, it removes
+`RUN_COMPLETE` and exits 3. This replaces the cleanup's set of 420 W without a
 read-back, for every run. A flag set before the first change of the limit, and
 cleared once 420 W reads back, tells the trap to restore. A restart of the
 boot service during the run applies 450 W and the offsets again: the sampler
@@ -4983,13 +5026,15 @@ records the change within a second, the arm-run under way does not count, the
 next check of the card, before the next arm-run at the latest, fails and stops
 the run, and the restore then sets 420 W. A reboot ends the run with its
 driver and brings back 450 W, which the next driver's preflight refuses until
-the limit is 420 W again. A limit set back by hand is recorded in
-`HOST_CHANGES.log`. A driver killed outright leaves the limit where it was:
-the next driver's preflight refuses until it is 420 W, the runner stops when
-its driver is gone, as in Phase G, and so does the sampler.
-`bench/gpu_state.sh` takes the limit it expects, 420 W unless told otherwise,
-so that every check during a block expects that block's limit and every check
-outside one expects 420 W.
+the limit is 420 W again. A driver killed outright cannot restore. The runner
+stops when its driver is gone, as in Phase G; the sampler, finding its driver
+gone, sets 420 W with `sudo -n nvidia-smi -i 0 -pl 420`, reads it back, writes
+what it did in the run's directory and exits, so that the card is not left
+capped on a host other people use; if that fails, the next driver's preflight
+refuses until the limit is 420 W. A limit set back by hand is recorded in
+`HOST_CHANGES.log`. `bench/gpu_state.sh` takes the limit it expects, 420 W
+unless told otherwise, so that every check during a block expects that block's
+limit and every check outside one expects 420 W.
 
 **What the harness must do.** Written out in `bench/K_HARNESS.md`:
 
@@ -5001,23 +5046,32 @@ outside one expects 420 W.
   set before it, and retry rounds by request at each request's limit; the
   prompt file's and the record's sha256 and the hang read from this section,
   as the driver reads them from Phase H's;
-- a function that sets the limit only when no server of this run is alive,
-  reads back `power.limit` and the enforced limit, stops the run when either
+- a function that sets the limit only when no server of this run is alive (the
+  EXIT trap's restore, with the servers stopped, the one exception), reads
+  back `power.limit` and the enforced limit, stops the run when either
   differs, records both in `power.txt`, and sets the restore flag before its
   first call;
 - `bench/gpu_state.sh` taking the expected limit, defaulting to 420 W, with
   every in-run check and crash gate given the block's limit;
-- the EXIT trap's order above, `POWER_NOT_RESTORED`, and the read-back in
-  place of the cleanup's bare set;
+- the EXIT trap's order above: the offsets' restore reading back the offsets
+  alone, the limit restored whether or not they came back, one `--expect`
+  after both, `POWER_NOT_RESTORED`, the exit after the cleanup, and the
+  read-back in place of the cleanup's bare set;
 - a sampler in Python with ctypes on `libnvidia-ml.so.1`, started by the
   driver as its other samplers are, on vCPU 11. Every 0.1 s, on a monotonic
-  schedule, it records field 186 with NVML's own timestamp and the host's wall
-  and monotonic clocks. Once a second it records the enforced and set limits,
-  the SM and memory clocks, the temperature, the performance state, the clock
+  schedule, it records field 186 at the midpoint of the wall clock read before
+  and after the call, with NVML's own timestamp kept beside it and the
+  monotonic clock. Once a second it records the enforced and set limits, the
+  SM and memory clocks, the temperature, the performance state, the clock
   event reasons and the memory in use. It reads the energy counter only when a
   mark arrives, at once and beside a field-186 sample, and records it with the
-  mark's label. It writes line by line into the run's directory and exits when
-  its driver is gone; the driver stops the run if it dies or falls silent;
+  mark's label. It writes line by line into the run's directory. When its
+  driver is gone it sets 420 W, reads it back, records both and exits; the
+  driver stops the run if it dies or writes nothing for 2 s.
+- a guard on this section's addenda narrowed to the wording of a request limit
+  and of the hang ("unanswered within", "a hang:" and the variable the driver
+  reads them from): Phase H's guard, copied as it is, would refuse any
+  addendum that names a power limit beside a number of seconds;
 - the runner writing the marks around each arm-run's span, waiting a bounded
   time for the sampler to acknowledge the first, and recording the marks and
   the limit's readings before and after each arm-run in the arm-run's record;
@@ -5029,12 +5083,14 @@ outside one expects 420 W.
   the read-back refusing a limit that reads back otherwise; the set refused
   while a server lives; the restore on every exit path (a normal end, a
   refusal, INT, TERM, HUP, PIPE, a failed crash gate, a hang) and
-  `POWER_NOT_RESTORED` when it fails; `bench/gpu_state.sh` at every limit; the
-  sampler's marks (two counter reads an arm-run, none between) and its exit
-  when its driver dies; the schedule and the prompt list against the output's;
-  every existing run's argv and requests unchanged. Tests over limits or arms
-  loop over all five or all three, and each new guard has a mutation in
-  `tests/mutate.py` that the suite kills.
+  `POWER_NOT_RESTORED` when it fails; the offsets restored while the card is
+  still capped, without `OFFSETS_NOT_RESTORED`; the limit restored after a
+  failed offset restore; `bench/gpu_state.sh` at every limit; the sampler's
+  marks (two counter reads an arm-run, none between), its sample times, and
+  its restore of 420 W and exit when its driver dies; the schedule and the
+  prompt list against the output's; every existing run's argv and requests
+  unchanged. Tests over limits or arms loop over all five or all three, and
+  each new guard has a mutation in `tests/mutate.py` that the suite kills.
 
 **Not in this phase.** The stock build; depths above 2; thinking off; requests
 in flight; long prompts; responses past 512 tokens; limits above 420 W; the

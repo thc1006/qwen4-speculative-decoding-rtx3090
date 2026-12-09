@@ -93,6 +93,9 @@ Q3_RUN_TOL = 0.03                        # an arm-run's own ratio within 0.97 to
 TEXT_SAME = 0.98
 GAP_S = 0.25                             # the longest gap between field-186 samples a window may hold
 EDGE_S = 0.1                             # and how far beyond the window the samples must run
+WARM_C = 2                               # the card is warm within this of its working temperature
+SHORT_S = 1.0                            # decode windows shorter than this are counted
+SHIFT_S = 0.05                           # the window ends' shift read as a described figure
 
 # qwen3.8-speculative-decoding-rtx3090 at 705dc22, Qwen3.8-27B on an RTX 3090 at
 # stock clocks, nvidia-smi polled at about 10 Hz and the counter read twice a window:
@@ -105,7 +108,8 @@ QWEN38_LOST_MJ = (("at 1 Hz", 1074.84), ("at 10 Hz", 1441.54), ("at 100 Hz", 342
 # this card: analysis/diag/nvml_energy_reads.py's output, the counter's share kept when
 # read at the window's two ends only and every 10 s, 1 s and 0.1 s, on the idle card
 PROBE = "analysis/diag/nvml_energy_reads_output.txt"
-PROBE_CONDITIONS = ("the two ends only", "every 10 s", "every 1 s", "every 0.1 s")
+PROBE_CONDITIONS = ("the two ends only", "every 10 s", "every 1 s", "every 0.1 s",
+                    "the two ends only, field 186 every 0.1 s")
 
 untracked_or_modified = HP.untracked_or_modified
 
@@ -119,12 +123,14 @@ def tracked_only(rel: str) -> None:
 
 
 def probe_kept() -> dict:
-    """{condition: (median, lowest, highest) % kept} from the probe's summary table."""
+    """{condition: (median, lowest, highest % kept, the most shortfall a read in J and in ms)}
+    from the probe's summary table."""
     tracked_only(PROBE)
     text = (ROOT / PROBE).read_text(encoding="utf-8")
     out = {}
     for c in PROBE_CONDITIONS:
-        m = re.search(rf"^\| {re.escape(c)} \| ([0-9.]+) \| ([0-9.]+) \| ([0-9.]+) \|$", text, re.M)
+        m = re.search(rf"^\| {re.escape(c)} \| ([0-9.]+) \| ([0-9.]+) \| ([0-9.]+) \| (-?[0-9.]+) \| "
+                      r"(-?[0-9.]+) \|$", text, re.M)
         if not m:
             raise SystemExit(f"{PROBE}: no summary row for the counter read {c}")
         out[c] = tuple(float(x) for x in m.groups())
@@ -322,15 +328,16 @@ def two_way(x: dict, units: list, blocks: list) -> dict:
     return {"P": P, "B": B, "m": g, "sp": (msp - mse) / B, "sb": (msb - mse) / P, "se": mse}
 
 
-def across(single: dict) -> dict:
-    """An across-limit comparison of one arm: two of its arm-runs in one pass, the same text,
-    so the prompt term is taken as 0 and the block and residual terms as twice the arm's own."""
-    return {"sp": 0.0, "sb": 2 * max(single["sb"], 0.0), "se": 2 * max(single["se"], 0.0)}
+def across(single: dict, sp: float = 0.0) -> dict:
+    """An across-limit comparison of one arm: two of its arm-runs in one pass, the same text, so
+    the block and residual terms are twice the arm's own; the prompt term is sp, 0 unless the
+    limit's effect is taken to vary by prompt."""
+    return {"sp": sp, "sb": 2 * max(single["sb"], 0.0), "se": 2 * max(single["se"], 0.0)}
 
 
-def did(sa: dict, sb_: dict) -> dict:
-    """MTP's gain at a limit over its gain at 420 W: four arm-runs, prompt term taken as 0."""
-    return {"sp": 0.0, "sb": 2 * (max(sa["sb"], 0.0) + max(sb_["sb"], 0.0)),
+def did(sa: dict, sb_: dict, sp: float = 0.0) -> dict:
+    """MTP's gain at a limit over its gain at 420 W: four arm-runs, prompt term sp."""
+    return {"sp": sp, "sb": 2 * (max(sa["sb"], 0.0) + max(sb_["sb"], 0.0)),
             "se": 2 * (max(sa["se"], 0.0) + max(sb_["se"], 0.0))}
 
 
@@ -338,12 +345,12 @@ def phi(z: float) -> float:
     return 0.5 * (1 + math.erf(z / math.sqrt(2)))
 
 
-def kn_hold(single: dict, P: int) -> tuple[float, float]:
+def kn_hold(single: dict, P: int, equiv: float = EQUIV) -> tuple[float, float]:
     """(90 % half-width over prompts, probability the interval lies within 0.99 to 1.01) for
     one arm's last 420 W arm-run against its first, with no drift: the estimate's offset
     taken as normal with twice the arm's block term."""
     hw = A.t_quantile(1 - (1 - KN_LEVEL) / 2, P - 1) * math.sqrt(2 * max(single["se"], 0.0) / P)
-    room = math.log(1 + EQUIV) - hw
+    room = math.log(1 + equiv) - hw
     sd = math.sqrt(2 * max(single["sb"], 0.0) + 2 * max(single["se"], 0.0) / P)
     return hw, (0.0 if room <= 0 else (1.0 if sd == 0 else 2 * phi(room / sd) - 1))
 
@@ -449,8 +456,13 @@ def main() -> int:
             cells.append(f"{sched_h[b].index(a) + 1}: {st.mean(s['w'] for s in ss):.1f} W, "
                          f"{st.mean(s['temp'] for s in ss):.1f} C")
         print(f"| `{a}` | " + " | ".join(cells) + " |")
-    print(f"\n`{sched_h[0][0]}` opened the session, from a card at {samples[0]['temp']:.0f} C; the card was "
-          "near its working temperature after about three minutes of decoding. Phase K runs a warm-up "
+    t_dec = min(lo for (lo, _), _ in win.values())
+    t_work = st.median(s["temp"] for k, ((lo, hi), _) in win.items() if k[1] in WARM
+                       for s in window_samples(samples, ts, lo, hi))
+    t_warm = next(s["t"] for s in samples if s["t"] >= t_dec and s["temp"] >= t_work - WARM_C)
+    print(f"\n`{sched_h[0][0]}` opened the session, from a card at {samples[0]['temp']:.0f} C; its first 1 s "
+          f"sample within {WARM_C} C of the median decode-window temperature of blocks 1 to 5 ({t_work:.0f} C) came "
+          f"{(t_warm - t_dec) / 60:.1f} min after the first decode window began. Phase K runs a warm-up "
           f"arm-run before its first block, `{BASE}` at 420 W over all {len(order)} prompts, about "
           f"{pl.warmup_s() / 60:.1f} min by Phase H's run; every figure below uses blocks {WARM[0]} to "
           f"{WARM[-1]} only.\n")
@@ -546,21 +558,36 @@ def main() -> int:
           + ", ".join(f"{w} {k:.1f} %" for w, k in QWEN38_KEPT) + "; the energy lost a read "
           + ", ".join(f"{w} {mj:.2f} mJ" for w, mj in QWEN38_LOST_MJ) + ".")
     kept = probe_kept()
-    print(f"\nOn this card, `{PROBE}` (idle, at P8; medians of three rounds, lowest to highest in brackets): the "
-          "counter kept " + ", ".join(f"{kept[c][0]:.1f} % ({kept[c][1]:.1f} to {kept[c][2]:.1f}) read {'at ' if c.startswith('the') else ''}{c}"
-                                      for c in PROBE_CONDITIONS) + " of the energy the reference recorded.")
+    print(f"\nOn this card, `{PROBE}` (idle, at P8; medians of the rounds that stayed at P8, lowest to highest "
+          "in brackets): the counter kept " + ", ".join(
+              f"{kept[c][0]:.1f} % ({kept[c][1]:.1f} to {kept[c][2]:.1f}) read {'at ' if c.startswith('the') else ''}{c}"
+              for c in PROBE_CONDITIONS) + " of the energy the reference recorded.")
+    j_read = max(v[3] for v in kept.values())
+    ms_read = max(v[4] for v in kept.values())
     lim = LIMITS[-1]
-    t_run = pl.arm_run_s(pk, N2, lim, pl.b_lo) - pl.arm_over
-    e_run = kappa * lim * t_run
-    lost = 2 * max(mj for _, mj in QWEN38_LOST_MJ) / 1000
+    t_low = pl.arm_run_s(pk, N2, lim, pl.b_lo) - pl.arm_over
+    e_low = kappa * lim * t_low
+    t_short = pl.arm_run_s(pk, N2, REF, pl.b_lo) - pl.arm_over
+    print(f"\nThe most the probe's shortfall puts on one read is {j_read:.2f} J, or {ms_read:.1f} ms of the "
+          "reference's power; that bound puts the whole shortfall, the two readings' own difference included, on "
+          f"the reads. Phase K reads the counter twice an arm-run. If a read loses a fixed number of joules, two "
+          f"reads cost the arm-run with the least energy, `{N2}` at {lim} W with the least slowing ({t_low:.0f} s "
+          f"at {kappa * lim:.0f} W, {e_low / 1000:.1f} kJ), {100 * 2 * j_read / e_low:.3f} % of it; if a read "
+          f"loses a fixed time of power, two reads cost the shortest arm-run, `{N2}` at {REF} W ({t_short:.0f} s), "
+          f"{100 * 2 * ms_read / 1000 / t_short:.3f} %. Either is below the check's tolerance, but it is a bias "
+          "in one direction, and it enters the instrument check's mean.")
     print(f"\nThe check's tolerances, fixed before any data: at each limit the {100 * Q3_LEVEL:.0f} % interval of "
           f"the mean of log(counter / integral) over its arm-runs within {1 - Q3_TOL:.2f} to {1 + Q3_TOL:.2f}, and "
           f"each arm-run's own ratio within {1 - Q3_RUN_TOL:.2f} to {1 + Q3_RUN_TOL:.2f} for its energy figures to "
           f"count. A decode window counts for energy when the field-186 samples run from {EDGE_S} s before it to "
           f"{EDGE_S} s after it with no gap above {GAP_S} s.")
-    print(f"\nPhase K reads the counter twice an arm-run. The smallest arm-run's span is about that of `{N2}` at "
-          f"{lim} W with the least slowing, {t_run:.0f} s at {kappa * lim:.0f} W, {e_run / 1000:.1f} kJ; two reads "
-          f"at the largest loss above, {lost:.2f} J, are {100 * lost / e_run:.4f} % of it.")
+    under = {a: [win[(a, b, t)][0][1] - win[(a, b, t)][0][0] for t in sub for b in WARM] for a in ARMS}
+    print(f"\nDecode windows in Phase H's blocks 1 to 5 over the subset shorter than {SHORT_S:g} s: " + "; ".join(
+        f"`{a}` {sum(d < SHORT_S for d in under[a])} of {len(under[a])}, the shortest {min(under[a]):.2f} s"
+        for a in ARMS) + f". A shift of {SHIFT_S} s in where a window's ends fall on the sampler's clock is "
+        f"{100 * SHIFT_S / min(min(v) for v in under.values()):.0f} % of the shortest window's length; MTP's windows "
+        "are shorter than the baseline's for the same response, so a misplaced window does not weigh alike on the "
+        "arms.")
 
     # ---- variances
     print("\n## Planning variances (Phase H, blocks 1 to 5)\n")
@@ -600,17 +627,41 @@ def main() -> int:
                                               Q1_GAIN_LEVEL)) for a in (N1, N2))
         kn = " / ".join("{} ({:.3f})".format(HP.pct(h), p) for h, p in (kn_hold(cc[("rate", a, "own")], Pk)
                                                                        for a in ARMS))
-        hrs = " / ".join(f"{pl.hours(k_, n, b_):.2f}" for b_ in (pl.beta_pool, pl.b_lo, 1.0))
+        hrs = " / ".join(f"{pl.hours(k_, n, b_):.2f}" for b_ in (pl.beta_pool, pl.b_hi, 1.0))
         print(f"| {Pk} | {n} | {q2} | {q1r} | {q1e} | {q1g} | {kn} | {hrs} |")
     print(f"\nWith two passes an across-limit comparison has one degree of freedom for its block term. The rule: "
           f"the most passes, then the most prompts, within {BUDGET_H:.0f} h at beta = 1. It gives {P} prompts "
           f"({pk} of each kind) and {passes} passes: {len(sched)} blocks, {3 * len(sched)} arm-runs, "
           f"{3 * len(sched) * P:,} requests, {pl.hours(pk, passes, pl.beta_pool):.2f} h at beta mid and "
           f"{pl.hours(pk, passes, 1.0):.2f} h at beta = 1.\n")
+    p0p = {a: {t: st.mean(pl.wpow(a, b, t) for b in WARM) for t in sub} for a in ARMS}
+    lsd = {a: st.stdev(math.log(v) for v in p0p[a].values()) for a in ARMS}
+    gsd = {a: st.stdev(math.log(p0p[BASE][t]) - math.log(p0p[a][t]) for t in sub) for a in (N1, N2)}
+    sp_r = {a: (pl.b_hi * lsd[a]) ** 2 for a in ARMS}
+    sp_e = {a: ((1 - pl.b_lo) * lsd[a]) ** 2 for a in ARMS}
+    sp_g = {a: (pl.b_hi * gsd[a]) ** 2 for a in (N1, N2)}
+    print("The model itself does not support a zero prompt term across limits: an arm's decode-window power at "
+          "420 W varies by prompt (over the subset, blocks 1 to 5: " + "; ".join(
+              f"`{a}` {min(p0p[a].values()):.1f} to {max(p0p[a].values()):.1f} W, log SD {100 * lsd[a]:.2f} %"
+              for a in ARMS) + "), so a cap leaves prompts different shares x. Taking the prompt term as beta "
+          "high times that SD for the rate and MTP's gain, and (1 - beta low) times it for the energy, squared, "
+          "the design's half-widths become (rate, baseline / 1 / 2; energy, baseline / 1 / 2; gain, depth 1 / 2): "
+          + " / ".join(HP.pct(HP.half_width(across(c[("rate", a, "own")], sp_r[a]), P, passes, Q1_RATE_LEVEL))
+                       for a in ARMS) + "; "
+          + " / ".join(HP.pct(HP.half_width(across(c[("energy", a, "own")], sp_e[a]), P, passes, Q1_ENERGY_LEVEL))
+                       for a in ARMS) + "; "
+          + " / ".join(HP.pct(HP.half_width(did(c[("rate", a, "own")], c[("rate", BASE, "own")], sp_g[a]), P, passes,
+                                            Q1_GAIN_LEVEL)) for a in (N1, N2))
+          + ". The probabilities under the predictions use these.\n")
+    kne = [kn_hold(c[("energy", a, "own")], P, 2 * EQUIV)[1] for a in ARMS]
+    print(f"The known negative covers rates. Its energy counterpart, the energy per token at the two 420 W ends "
+          f"within {1 - 2 * EQUIV:.2f} to {1 + 2 * EQUIV:.2f}, would hold with no drift with probability only "
+          + ", ".join(f"{k:.3f}" for k in kne) + ", since an arm-run's energy moved by about 1 % from one arm-run "
+          "to the next in Phase H; it is described, not judged.\n")
     print("Minutes an arm-run and a block at each limit, beta mid / high / 1:\n")
     print("| limit, W | " + " | ".join(f"`{a}`" for a in ARMS) + " | a block |")
     print("|---|---|---|---|---|")
-    bset = (pl.beta_pool, pl.b_lo, 1.0)
+    bset = (pl.beta_pool, pl.b_hi, 1.0)
     for lim in LIMITS:
         cells = [" / ".join(f"{pl.arm_run_s(pk, a, lim, b_) / 60:.1f}" for b_ in bset) for a in ARMS]
         blk = " / ".join(f"{sum(pl.arm_run_s(pk, a, lim, b_) for a in ARMS) / 60:.1f}" for b_ in bset)
@@ -711,13 +762,13 @@ def main() -> int:
     for lim in LIMITS[1:]:
         for a in ARMS:
             _, r, e = model[(lim, a)]
-            l4.append((lim, a, rng_(r), shown(across(c[("rate", a, "own")]), P, passes, Q1_RATE_LEVEL,
+            l4.append((lim, a, rng_(r), shown(across(c[("rate", a, "own")], sp_r[a]), P, passes, Q1_RATE_LEVEL,
                                              math.log(r[1]))))
-            l6.append((lim, a, rng_(e), shown(across(c[("energy", a, "own")]), P, passes, Q1_ENERGY_LEVEL,
+            l6.append((lim, a, rng_(e), shown(across(c[("energy", a, "own")], sp_e[a]), P, passes, Q1_ENERGY_LEVEL,
                                              math.log(e[1]))))
         for a in (N1, N2):
             g = gainm[(lim, a)]
-            l5.append((lim, a, rng_(g), shown(did(c[("rate", a, "own")], c[("rate", BASE, "own")]), P, passes,
+            l5.append((lim, a, rng_(g), shown(did(c[("rate", a, "own")], c[("rate", BASE, "own")], sp_g[a]), P, passes,
                                              Q1_GAIN_LEVEL, math.log(g[1]))))
     for lim in LIMITS:
         for a in (N1, N2):
