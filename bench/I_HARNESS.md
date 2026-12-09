@@ -300,3 +300,40 @@ reader and the fake streaming server follow:
     driver's section reads and branches, the control's checks, the report's
     thresholds, families, gates, decision branches and scoring. Each is
     applied by hand once and its test seen to fail by assertion.
+
+## Written with stage 2
+
+What the implementation settled that the items above left open, each with its
+test and mutation in `tests/test_phase_i.py`, `tests/test_i_stream.py` and
+`tests/mutate.py` (`I1` to `I18`):
+
+- A chunk without `timings` "followed by one that carries the same token's
+  timings" is checked as the server writes one result's two chunks: a chunk
+  with reasoning text immediately followed by a chunk with answer text that
+  carries `timings`. Two chunks of one field cannot be one result
+  (`common/chat.cpp` 244-261), so a token's chunk that lost its `timings` in
+  the middle of the reasoning or of the answer is refused, though the client
+  cannot see which token a chunk belongs to.
+- The closing chunks are at most one with reasoning text and then one with
+  answer text, the final result's diffs.
+- A status other than 200 (the server's reply to an error as the first
+  result) is read as an error event: not answered.
+- A stream broken on a live server is a row that does not count, kept in the
+  arm-run's rows so that the rows still pair with the server log's requests;
+  `validate_resume_run` names it, the run writes RUN_FAILED.json, and the
+  report sends it again in the retry rounds, as a crash left for retry is.
+- `analysis/i_report.py` refuses a long set computed from Phase H's run that
+  is not the list `analysis/i_predictions_output.md` prints: no verdicts.
+- Question 3(a)'s three verdicts "recur" when this run's window 1 gives Phase
+  H's: depth 2 faster than no speculation (98.75 % lower bound above 1),
+  eligible (that bound above 1.01), and depth 1 more than 2 % slower
+  (one-sided 97.5 % upper bound below 0.98), Phase H's verdicts on the #33778
+  build (`analysis/h_report_h1_20261209_021336.md`).
+- Prediction 4 is scored on the two verdicts of question 1 (shown over the 100
+  prompts, not over the long set); the rule's depth then also depends on
+  eligibility, which prediction 2 scores.
+- `bench/i_control.py` also checks that the pilot's first prompt is in the long
+  set, as the registration says it is.
+- The deadline has two layers, the check before each read and the socket's
+  timeout set to what is left: a stream that keeps sending past its limit, or
+  pings and then falls silent, is a hang at the limit, not at the next read's.

@@ -157,7 +157,7 @@ def check(ev: dict) -> list[str]:
         cur = counters(t)
         if prev is not None:
             for name, a, b in zip(COUNTERS, prev[1], cur):
-                if b < a:
+                if _num(a) and _num(b) and b < a:
                     out.append(f"{name} falls from chunk {prev[0]} to chunk {i}")
         prev = (i, cur)
     # every chunk without timings: the role chunk, one immediately followed by a

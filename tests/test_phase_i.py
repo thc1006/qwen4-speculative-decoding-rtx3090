@@ -333,6 +333,23 @@ class TheStream(unittest.TestCase):
         self.assertLess(h["since_request_s"], 2.9)
         self.assertEqual(k.alive_fakes(), [])
 
+    def test_a_stream_that_keeps_sending_past_its_limit_is_a_hang(self):
+        """Tokens every 30 ms, 4.5 s in all: answered only past the 2 s limit, so a hang at 2 s."""
+        k = IKit(conf={"max_tokens": 150})
+        tags = k.tags(2)
+        k.set_conf(rules=[k.rule(tags[0], "stream_slow", delay_s=0.03)])
+        p = k.run(BENCH_ONLY_TAGS=",".join(tags), BENCH_REQUEST_LIMITS="all:2")
+        self.assertEqual(p.returncode, 4, p.stdout + p.stderr)
+        h = json.loads((k.out / "HANG.json").read_text())
+        self.assertEqual(h["tag"], tags[0])
+        self.assertLess(h["since_request_s"], 2.9)
+        # the known negative: the same stream within a limit of 10 s is answered
+        k = IKit(conf={"max_tokens": 150})
+        k.set_conf(rules=[k.rule(tags[0], "stream_slow", delay_s=0.03)])
+        p = k.run(BENCH_ONLY_TAGS=",".join(tags), BENCH_REQUEST_LIMITS="all:10")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue(k.row("baseline-pr33778", tags[0])["stream_ok"])
+
     def test_a_timeout_is_held_to_the_whole_request_not_to_one_read(self):
         """Pings every 0.25 s keep every read short; the limit is the request's."""
         k = IKit(conf={"max_tokens": 100})
@@ -540,6 +557,7 @@ class TheDriverZeroesTheOffsetsForI1(TG.TheDriverZeroesTheOffsets):
         self.assertEqual(tuple(rt.get(x) for x in ("BENCH_ARMS", "BENCH_REPEATS", "BENCH_ORDER", "BENCH_ONLY_TAGS",
                                                    "BENCH_BLOCK")),
                          (NOSTREAM, "1", "cyclic", f"{t1},{t2}", "2"))
+        self.assertTrue((k.state / "ireport.log").exists(), "analysis/i_report.py chose no retries")
         self.assertEqual((k.state / "ireport.log").read_text().split("\n")[:2],
                          [f"i_report analysis/i_report.py --retries 1 {out}",
                           f"i_report analysis/i_report.py --retries 2 {out}"])
@@ -1015,7 +1033,7 @@ class TheLongSet(unittest.TestCase):
         other = next(p for p in ORDER if p not in LONG)
         for i in (0, 25, 50):
             with mock.patch.object(IR, "listed_long_set", return_value=LONG[:i] + [other] + LONG[i + 1:]):
-                self.assertIn("is not the 51", IR.long_set(ORDER)[1], i)
+                self.assertIn("is not the 51", IR.long_set(ORDER)[1] or "", i)
         with mock.patch.object(IR, "listed_long_set", return_value=None):
             self.assertIn("lists no long set", IR.long_set(ORDER)[1])
 

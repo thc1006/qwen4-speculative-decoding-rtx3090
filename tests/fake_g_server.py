@@ -67,6 +67,7 @@ CONF (JSON):
                   stream_pings    `n` pings first, `every_s` apart (0.2)
                   stream_pinghang pings every `every_s` from event `at` on,
                                   never answering
+                  stream_slow     `delay_s` before every event
                   stream_stall    `n` pings `every_s` apart first, then
                                   nothing, the connection held open
 """
@@ -359,6 +360,8 @@ def make_handler(sv: Server):
                     time.sleep(rule.get("every_s", 0.2))
                 if do == "stream_stall" and raw != b":\n\n":
                     time.sleep(10_000)
+                if do == "stream_slow":
+                    time.sleep(rule.get("delay_s", 0.03))
                 self.write_chunk(raw)
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
