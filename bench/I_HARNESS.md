@@ -337,3 +337,10 @@ test and mutation in `tests/test_phase_i.py`, `tests/test_i_stream.py` and
 - The deadline has two layers, the check before each read and the socket's
   timeout set to what is left: a stream that keeps sending past its limit, or
   pings and then falls silent, is a hang at the limit, not at the next read's.
+- After the review of cd678e2: a stream may have no role chunk (a first token
+  that makes no result) and may close on a lone reasoning chunk; a server
+  still running after the wait that then sends the next request no status is
+  the broken request's crash (`found_by` names the request that found it), and
+  that request is sent again unspent; every reason for no verdicts and every
+  pilot check has its own test and mutation. The registration records these in
+  Phase I's "Revision, 2026-12-09".
