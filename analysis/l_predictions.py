@@ -221,6 +221,11 @@ def span(lo, hi) -> str:
     return f"{lo}" if lo == hi else f"{lo} to {hi}"
 
 
+def level(x: float) -> str:
+    """A confidence level in per cent, without trailing zeros: 97.5, 98.33, 90."""
+    return f"{100 * x:.2f}".rstrip("0").rstrip(".")
+
+
 def first_diff(a: str, b: str) -> int | None:
     return next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), None if len(a) == len(b) else min(len(a), len(b)))
 
@@ -492,13 +497,13 @@ def main() -> int:
     slow = {n: min(model[k][n][0] for k in scen) for n in DEPTHS}
     fast = {n: max(model[k][n][0] for k in scen) for n in DEPTHS}
     designs = {
-        "the eight registered (no old depth 3)": [("old", None), ("old", 1), ("old", 2), ("new", None),
+        "eight, no old depth 3 (registered)": [("old", None), ("old", 1), ("old", 2), ("new", None),
                                                  ("new", 1), ("new", 2), ("new", 3), ("new", 4)],
         "eight, old depth 3 in place of old depth 1": [("old", None), ("old", 3), ("old", 2), ("new", None),
                                                        ("new", 1), ("new", 2), ("new", 3), ("new", 4)],
-        "the nine proposed": [("old", None), ("old", 1), ("old", 2), ("old", 3), ("new", None),
+        "nine, old depths 1 to 3": [("old", None), ("old", 1), ("old", 2), ("old", 3), ("new", None),
                               ("new", 1), ("new", 2), ("new", 3), ("new", 4)],
-        "ten, with old depth 4": [("old", None), ("old", 1), ("old", 2), ("old", 3), ("old", 4), ("new", None),
+        "ten, old depths 1 to 4": [("old", None), ("old", 1), ("old", 2), ("old", 3), ("old", 4), ("new", None),
                                   ("new", 1), ("new", 2), ("new", 3), ("new", 4)],
     }
     print(f"From Phase H's run: an arm-run took {arm_over:.1f} s beyond its requests and a request "
@@ -516,7 +521,7 @@ def main() -> int:
         run_h[name] = (nb * lo_b / 60, nb * hi_b / 60)
         print(f"| {name} | {len(arms)} | {nb} | {lo_b:.1f} to {hi_b:.1f} | {nb * lo_b / 60:.2f} to "
               f"{nb * hi_b / 60:.2f} |")
-    reg = run_h["the eight registered (no old depth 3)"]
+    reg = run_h["eight, no old depth 3 (registered)"]
     print(f"\nThe registered design: {len(ARMS)} arms, one {B} x {B} Williams square, {B} blocks, "
           f"{len(ARMS) * B * P:,} requests, {reg[0]:.2f} to {reg[1]:.2f} h before the pilot, crashes and retries; "
           f"{'within' if reg[1] <= BUDGET_H else 'above'} {BUDGET_H:.0f} h by {abs(reg[1] - BUDGET_H):.2f} h at "
@@ -532,10 +537,10 @@ def main() -> int:
     def prow(label, lvl, key, cc, blocks_only=False):
         if blocks_only:
             hw = [HP.blocks_only_half_width(cc, P, b, lvl) for b in (B, B_H)]
-            print(f"| {label} | {100 * lvl:.2f} % | {key} | {HP.pct(hw[0])} | {HP.pct(hw[1])} | |")
+            print(f"| {label} | {level(lvl)} % | {key} | {HP.pct(hw[0])} | {HP.pct(hw[1])} | |")
             return
         hw = [HP.half_width(cc, P, b, lvl) for b in (B, B_H)]
-        print(f"| {label} | {100 * lvl:.2f} % | {key} | {HP.pct(hw[0])} | {HP.pct(hw[1])} | "
+        print(f"| {label} | {level(lvl)} % | {key} | {HP.pct(hw[0])} | {HP.pct(hw[1])} | "
               f"{HP.pct(HP.mde(cc, P, B, lvl))} |")
     prow("known negative, per block over prompts", KN_LEVEL, "K", terms["K"], True)
     for n in DEPTHS:
@@ -552,8 +557,8 @@ def main() -> int:
     off = {(x, y): HP.half_width(pair(x, y), P, B, CHOICE_TWO_SIDED) for x, y in ((1, 2), (2, 3), (3, 4))}
     print("\nA depth is shown more than 2 % slower than the reference when its estimate is below about "
           + ", ".join(f"{NEAR * math.exp(-o):.4f} (depth {x} against {y})" for (x, y), o in off.items())
-          + f"; one-sided {100 * CHOICE_ONE_SIDED:.2f} %, Phase A's 95 % with Bonferroni over the other three "
-          "depths.")
+          + f": its one-sided {level(CHOICE_ONE_SIDED)} % upper bound below {NEAR}, Phase A's one-sided 95 % with "
+          "Bonferroni over the other three depths.")
 
     # ---- what the model gives
     print("\n## What each scenario gives\n")
@@ -583,7 +588,7 @@ def main() -> int:
         mu = math.log(model[k][d][0] / old_ratio[2])
         sw[k] = p_shown(mu, terms["E2"] if d == 2 else pair(2, d), P, B, SWITCH_LEVEL)[0]
     print("\nThe switch (the new head at the depth chosen against the old head at depth 2, "
-          f"{100 * SWITCH_LEVEL:.0f} %), probability it shows the new head slower: "
+          f"{level(SWITCH_LEVEL)} %), probability it shows the new head slower: "
           + ", ".join(f"{k} {sw[k]:.3f} (depth {pick[k]})" for k in scen) + ".")
 
     # ---- the per-position story

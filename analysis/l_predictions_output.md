@@ -77,10 +77,10 @@ From Phase H's run: an arm-run took 18.1 s beyond its requests and a request 0.1
 
 | design | arms | blocks | a block, min | the run, h |
 |---|---|---|---|---|
-| the eight registered (no old depth 3) | 8 | 8 | 37.4 to 38.4 | 4.99 to 5.12 |
+| eight, no old depth 3 (registered) | 8 | 8 | 37.4 to 38.4 | 4.99 to 5.12 |
 | eight, old depth 3 in place of old depth 1 | 8 | 8 | 37.3 to 38.3 | 4.98 to 5.11 |
-| the nine proposed | 9 | 18 | 42.0 to 43.1 | 12.61 to 12.92 |
-| ten, with old depth 4 | 10 | 10 | 47.0 to 48.1 | 7.84 to 8.01 |
+| nine, old depths 1 to 3 | 9 | 18 | 42.0 to 43.1 | 12.61 to 12.92 |
+| ten, old depths 1 to 4 | 10 | 10 | 47.0 to 48.1 | 7.84 to 8.01 |
 
 The registered design: 8 arms, one 8 x 8 Williams square, 8 blocks, 6,400 requests, 4.99 to 5.12 h before the pilot, crashes and retries; above 5 h by 0.12 h at the slow end. Loading a file that is not in the page cache adds to an arm-run's start; it is not in these figures.
 
@@ -88,25 +88,25 @@ The registered design: 8 arms, one 8 x 8 Williams square, 8 blocks, 6,400 reques
 
 | comparison | level | stand-in | half-width, B = 8 | B = 6 | detects with probability 0.80, B = 8 |
 |---|---|---|---|---|---|
-| known negative, per block over prompts | 90.00 % | K | 0.06 % | 0.08 % | |
+| known negative, per block over prompts | 90 % | K | 0.06 % | 0.08 % | |
 | depth 1 against the new baseline | 98.75 % | PC | 1.36 % | 1.36 % | 1.81 % |
 | depth 2 against the new baseline | 98.75 % | PC | 2.82 % | 2.82 % | 3.77 % |
 | depth 3 against the new baseline | 98.75 % | APC (scaled) | 3.65 % | 3.65 % | 4.89 % |
 | depth 4 against the new baseline | 98.75 % | APC (scaled) | 3.99 % | 3.99 % | 5.35 % |
-| the head at depth 1 | 97.50 % | E1 | 0.33 % | 0.35 % | 0.45 % |
-| the head at depth 2 | 97.50 % | E2 | 0.49 % | 0.51 % | 0.68 % |
+| the head at depth 1 | 97.5 % | E1 | 0.33 % | 0.35 % | 0.45 % |
+| the head at depth 2 | 97.5 % | E2 | 0.49 % | 0.51 % | 0.68 % |
 | depth 1 against depth 2 (choice, two-sided level whose upper end is the one-sided bound) | 96.67 % | CH | 1.41 % | 1.42 % | 1.97 % |
 | depth 2 against depth 3 (choice, two-sided level whose upper end is the one-sided bound) | 96.67 % | A23 (scaled) | 1.03 % | 1.04 % | 1.44 % |
 | depth 3 against depth 4 (choice, two-sided level whose upper end is the one-sided bound) | 96.67 % | A34 (scaled) | 0.98 % | 0.99 % | 1.36 % |
 | depth 2 against depth 4 (choice, two-sided level whose upper end is the one-sided bound) | 96.67 % | A24 (scaled) | 1.20 % | 1.21 % | 1.68 % |
 | depth 1 against depth 3 (choice, two-sided level whose upper end is the one-sided bound) | 96.67 % | A13 (scaled) | 1.99 % | 1.99 % | 2.78 % |
 | depth 1 against depth 4 (choice, two-sided level whose upper end is the one-sided bound) | 96.67 % | A14 (scaled) | 2.22 % | 2.22 % | 3.10 % |
-| the post's claim: depth 3 against depth 2 | 97.50 % | A23 (scaled) | 1.09 % | 1.10 % | 1.50 % |
-| the post's claim: depth 4 against depth 2 | 97.50 % | A24 (scaled) | 1.27 % | 1.28 % | 1.75 % |
-| the switch, the new head at depth 2 against the old at depth 2 | 95.00 % | E2 | 0.43 % | 0.44 % | 0.61 % |
-| the switch, the new head at depth 3 against the old at depth 2 | 95.00 % | A23 (scaled) | 0.95 % | 0.95 % | 1.36 % |
+| the post's claim: depth 3 against depth 2 | 97.5 % | A23 (scaled) | 1.09 % | 1.10 % | 1.50 % |
+| the post's claim: depth 4 against depth 2 | 97.5 % | A24 (scaled) | 1.27 % | 1.28 % | 1.75 % |
+| the switch, the new head at depth 2 against the old at depth 2 | 95 % | E2 | 0.43 % | 0.44 % | 0.61 % |
+| the switch, the new head at depth 3 against the old at depth 2 | 95 % | A23 (scaled) | 0.95 % | 0.95 % | 1.36 % |
 
-A depth is shown more than 2 % slower than the reference when its estimate is below about 0.9664 (depth 1 against 2), 0.9700 (depth 2 against 3), 0.9705 (depth 3 against 4); one-sided 98.33 %, Phase A's 95 % with Bonferroni over the other three depths.
+A depth is shown more than 2 % slower than the reference when its estimate is below about 0.9664 (depth 1 against 2), 0.9700 (depth 2 against 3), 0.9705 (depth 3 against 4): its one-sided 98.33 % upper bound below 0.98, Phase A's one-sided 95 % with Bonferroni over the other three depths.
 
 ## What each scenario gives
 
