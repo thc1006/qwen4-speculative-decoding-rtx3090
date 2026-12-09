@@ -4420,25 +4420,27 @@ Otherwise Phase A's rule, over whole responses:
 - otherwise: depth 1 if it is eligible, otherwise depth 2 if it is eligible,
   otherwise no speculation.
 
-A comparison with an arm that fails the crash rule is not judged, as in Phase
-H's reading, so a failure of either depth-2 arm leaves the known negative not
-judged, and no decision is taken. Question 1 not judged on one set or both,
-because too many prompts were lost or because `spec-mtpe-n1-pr33778` fails the
-crash rule, is read as not shown, as Phase H read a choice not judged, and the
-second branch applies: Phase A's rule keeps the smaller depth unless the
-larger one is shown faster, and a comparison that could not be judged has
-shown nothing. A depth not judged, or whose arm fails the crash rule, is not
-eligible, so with `spec-mtpe-n1-pr33778` failing the second branch gives depth
-2 if it is eligible and otherwise no speculation.
+A comparison with an arm that fails the crash rule is not judged, extending
+Phase H's reading (which read only a choice or a depth so), so a failure of
+either depth-2 arm leaves the known negative not judged, and no decision is
+taken. Question 1 not judged on one set or both, because too many prompts were
+lost or because `spec-mtpe-n1-pr33778` fails the crash rule, is read as not
+shown, as Phase H read a choice not judged, and the second branch applies:
+Phase A's rule keeps the smaller depth unless the larger one is shown faster,
+and a comparison that could not be judged has shown nothing. A depth not
+judged, or whose arm fails the crash rule, is not eligible, so with
+`spec-mtpe-n1-pr33778` failing the second branch gives depth 2 if it is
+eligible and otherwise no speculation.
 
 The README says why the setting is what it is. Depth 1: depth 1 was not shown
 more than 2 % slower than depth 2 on both sets with responses of up to 2,048
 tokens, so Phase A's rule gives depth 1; or question 1 could not be judged on
 a set, for the reason given, and was read as not shown. Depth 2: depth 1 was
 shown more than 2 % slower on both sets; or depth 1 was not eligible, with the
-reason. No speculation: MTP was not shown more than 1 % faster on these
-prompts, with responses of up to 2,048 tokens, on this host; or an arm failed
-the crash rule, named.
+reason. Depth 1 also when depth 1 was shown more than 2 % slower on both sets
+but depth 2 was not eligible and depth 1 was, with the reason. No speculation:
+MTP was not shown more than 1 % faster on these prompts, with responses of up
+to 2,048 tokens, on this host; or an arm failed the crash rule, named.
 
 The setting applies to one request at a time, with thinking on, on prompts
 below 65,536 tokens, on the #33778 build. Responses past 2,048 tokens were not
@@ -4479,7 +4481,8 @@ set's share of the 100 prompts and the two errors.
    depth, and no change is shown either way.
 6. On window 1, `spec-mtpe-n2-pr33778` over `baseline-pr33778` rounds to 1.39
    and `spec-mtpe-n1-pr33778` over `spec-mtpe-n2-pr33778` to 0.94, as in Phase
-   H; both of Phase H's verdicts recur, and for neither ratio is window 1
+   H; all three of question 3(a)'s verdicts recur (depth 2 faster, depth 2
+   eligible, depth 1 more than 2 % slower), and for neither ratio is window 1
    shown to differ from Phase H. In Phase A and A2, the same design on two
    days, these two ratios moved by 0.007 % and 0.054 %.
 

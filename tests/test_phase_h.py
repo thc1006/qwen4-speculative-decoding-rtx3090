@@ -782,9 +782,12 @@ class HDKit(TG.DKit):
         make_bin(self.alt_dir, "pr33778", f'#!/bin/bash\necho "version: 1.1.1-dev (build 12993, commit '
                                           f'{self.head[:9]}) built with GNU 14.2.0"\n')
         self.rec_sha = write_record(repo, self.clone, self.head, self.tree)
+        # the record's sha256 replaced in Phase H's section, the one the driver reads; a later
+        # phase may cite the same record in its own section
         reg = (repo / "PREREGISTRATION.md").read_text()
-        assert reg.count(REAL_RECORD_SHA) == 1
-        (repo / "PREREGISTRATION.md").write_text(reg.replace(REAL_RECORD_SHA, self.rec_sha))
+        h = phase_h_section(reg)
+        assert h.count(REAL_RECORD_SHA) == 1
+        (repo / "PREREGISTRATION.md").write_text(reg.replace(h, h.replace(REAL_RECORD_SHA, self.rec_sha)))
         (self.bin / "python3").write_text(H_PY_STUB.replace("@STATE@", str(self.state)))
         (self.bin / "git").write_text(GIT_STUB.replace("@STATE@", str(self.state)))
         (self.bin / "git").chmod(0o755)
