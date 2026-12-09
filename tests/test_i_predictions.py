@@ -83,26 +83,49 @@ class TheOutput(unittest.TestCase):
         with mock.patch.object(IP, "A_REPORTS", {"A": "analysis/b_report_b_20261205_191636.md"}):
             stops(self, IP.a_sessions, "no line matches")
 
-    def test_a_length_that_differs_between_blocks_stops_it(self):
+    USED = (IP.BASE, IP.N1, IP.N2, IP.N2_STOCK)
+
+    def doctor(self, edit):
+        """H.table with `edit` applied to a copy of its rows."""
         real = IP.H.table
 
         def doctored(attempts, *a, **k):
             tab = {key: dict(v, row=dict(v["row"])) for key, v in real(attempts, *a, **k).items()}
-            key = next(x for x in sorted(tab) if x[0] == IP.N2 and x[1] == 3)
-            tab[key]["row"]["predicted_n"] -= 7
+            edit(tab)
             return tab
-        with mock.patch.object(IP.H, "table", doctored):
-            stops(self, IP.load_h1, "differs between blocks")
+        return mock.patch.object(IP.H, "table", doctored)
+
+    def tags(self, arm: str) -> dict:
+        """A prompt at which `arm` reached Phase H's cap and one at which it stopped before it."""
+        rows, order, *_ = IP.load_h1()
+        at = [t for t in order if rows[(arm, 0, t)]["predicted_n"] == IP.CAP_H]
+        below = [t for t in order if rows[(arm, 0, t)]["predicted_n"] < IP.CAP_H]
+        return {"at the cap": at[len(at) // 2], "below it": below[len(below) // 2]}
+
+    def test_a_length_that_differs_between_blocks_stops_it(self):
+        # every arm the figures use, at a prompt at the cap and one below it, in an early and a late block
+        for arm in self.USED:
+            for where, tag in self.tags(arm).items():
+                for blk in (0, 3, 5):
+                    with self.subTest(arm=arm, where=where, block=blk), \
+                            self.doctor(lambda tab: tab[(arm, blk, tag)]["row"].update(
+                                predicted_n=tab[(arm, blk, tag)]["row"]["predicted_n"] - 7)):
+                        stops(self, IP.load_h1, "differs between blocks")
 
     def test_a_missing_request_stops_it(self):
-        real = IP.H.table
+        for arm in self.USED:
+            for where, tag in self.tags(arm).items():
+                with self.subTest(arm=arm, where=where), self.doctor(lambda tab: tab.pop((arm, 2, tag))):
+                    stops(self, IP.load_h1, "counted")
 
-        def doctored(attempts, *a, **k):
-            tab = dict(real(attempts, *a, **k))
-            tab.pop(next(x for x in sorted(tab) if x[0] == IP.BASE))
-            return tab
-        with mock.patch.object(IP.H, "table", doctored):
-            stops(self, IP.load_h1, "counted")
+    def test_a_prompt_left_out_stops_it(self):
+        # a counted request under 32 tokens, or ended by neither length nor stop, in every arm used
+        for arm in self.USED:
+            for where, tag in self.tags(arm).items():
+                for change in ({"predicted_n": 10, "finish_reason": "stop"}, {"finish_reason": "abort"}):
+                    with self.subTest(arm=arm, where=where, change=change), \
+                            self.doctor(lambda tab: tab[(arm, 1, tag)]["row"].update(change)):
+                        stops(self, IP.load_h1, "left out")
 
     def test_a_long_set_too_small_for_a_window_comparison_stops_it(self):
         with mock.patch.object(IP, "Q2_MIN", 52):
