@@ -52,6 +52,19 @@ def joined(text: str) -> str:
     return " ".join(text.split())
 
 
+def stops(test: unittest.TestCase, fn, why: str | None = None) -> None:
+    """fn must stop with SystemExit; a crash elsewhere reads as this check failing, not as an error."""
+    caught = None
+    with contextlib.redirect_stdout(io.StringIO()):
+        try:
+            fn()
+        except BaseException as e:
+            caught = e
+    test.assertIsInstance(caught, SystemExit, repr(caught))
+    if why:
+        test.assertIn(why, str(caught))
+
+
 class TheOutput(unittest.TestCase):
     def test_the_committed_output_is_the_scripts(self):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "i_predictions.py")], cwd=ROOT,
@@ -61,18 +74,14 @@ class TheOutput(unittest.TestCase):
         self.assertEqual(p.stdout, OUTPUT.read_text(encoding="utf-8"))
 
     def test_it_refuses_results_git_does_not_track(self):
-        with mock.patch.object(IP, "untracked_or_modified", lambda rel: [f"{rel}/sq1/extra.json"]), \
-                self.assertRaises(SystemExit) as e:
-            IP.load_h1()
-        self.assertIn("tracked results only", str(e.exception))
+        with mock.patch.object(IP, "untracked_or_modified", lambda rel: [f"{rel}/sq1/extra.json"]):
+            stops(self, IP.load_h1, "tracked results only")
 
     def test_a_missing_input_line_stops_it(self):
-        with mock.patch.object(IP, "B_REPORT", "analysis/a_report_a_20261205_144004.md"), \
-                self.assertRaises(SystemExit):
-            IP.kv_slope()
-        with mock.patch.object(IP, "A_REPORTS", {"A": "analysis/b_report_b_20261205_191636.md"}), \
-                self.assertRaises(SystemExit):
-            IP.a_sessions()
+        with mock.patch.object(IP, "B_REPORT", "analysis/a_report_a_20261205_144004.md"):
+            stops(self, IP.kv_slope, "no line matches")
+        with mock.patch.object(IP, "A_REPORTS", {"A": "analysis/b_report_b_20261205_191636.md"}):
+            stops(self, IP.a_sessions, "no line matches")
 
     def test_a_length_that_differs_between_blocks_stops_it(self):
         real = IP.H.table
@@ -82,9 +91,8 @@ class TheOutput(unittest.TestCase):
             key = next(x for x in sorted(tab) if x[0] == IP.N2 and x[1] == 3)
             tab[key]["row"]["predicted_n"] -= 7
             return tab
-        with mock.patch.object(IP.H, "table", doctored), self.assertRaises(SystemExit) as e:
-            IP.load_h1()
-        self.assertIn("differs between blocks", str(e.exception))
+        with mock.patch.object(IP.H, "table", doctored):
+            stops(self, IP.load_h1, "differs between blocks")
 
     def test_a_missing_request_stops_it(self):
         real = IP.H.table
@@ -93,14 +101,12 @@ class TheOutput(unittest.TestCase):
             tab = dict(real(attempts, *a, **k))
             tab.pop(next(x for x in sorted(tab) if x[0] == IP.BASE))
             return tab
-        with mock.patch.object(IP.H, "table", doctored), self.assertRaises(SystemExit) as e:
-            IP.load_h1()
-        self.assertIn("counted", str(e.exception))
+        with mock.patch.object(IP.H, "table", doctored):
+            stops(self, IP.load_h1, "counted")
 
     def test_a_long_set_too_small_for_a_window_comparison_stops_it(self):
-        with mock.patch.object(IP, "Q2_MIN", 52), contextlib.redirect_stdout(io.StringIO()), \
-                self.assertRaises(SystemExit):
-            IP.main()
+        with mock.patch.object(IP, "Q2_MIN", 52):
+            stops(self, IP.main, "reached the cap")
 
     def test_scenario_a_gives_phase_hs_estimates_where_lengths_agree(self):
         # with every response at the cap or every one before it, scenario a is Phase H
