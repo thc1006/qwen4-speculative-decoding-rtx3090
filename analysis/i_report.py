@@ -50,6 +50,7 @@ import math
 import re
 import statistics as st
 import sys
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -367,6 +368,7 @@ def load(run_dir: Path) -> dict:
                              "since_ready_s": c.get("since_ready_s"), "answered": False, "row": None, "crash": c,
                              "ok": False, "why": "crashed"})
     H.attempt_tokens(attempts, notes)
+    fill_rows(attempts, notes)
     sent_once(attempts, notes)
     try:
         long, lwhy = long_set(order)
@@ -384,15 +386,49 @@ def sending(a: dict) -> tuple:
     return a["round"], a["arm"], a["block"], a["tag"], a["attempt"], a["instance"]
 
 
+def counted_tokens(row: dict):
+    """The prompt tokens a row's own response or log part gives, or None (Phase H's order)."""
+    for x in ((row.get("usage") or {}).get("prompt_tokens"), row.get("usage_prompt_tokens"),
+              (row.get("timings") or {}).get("prompt_n"), row.get("prompt_n"), row.get("log_n_tokens")):
+        if isinstance(x, int):
+            return x
+    return None
+
+
+def fill_rows(attempts: list[dict], notes: list[str]) -> None:
+    """A row that does not count and gives no prompt tokens of its own (a request answered with
+    an HTTP error before its part of the log) was still one sending: it weighs what Phase H gives
+    a crashed attempt of unknown count, the count of an answered request of the same prompt and
+    arm, else the one other arms' answered requests give, else none."""
+    same: dict = {}
+    other: dict = {}
+    for a in attempts:
+        if a["answered"]:
+            n = counted_tokens(a["row"])
+            if n is not None:
+                same.setdefault((a["arm"], a["tag"]), n)
+                other.setdefault(a["tag"], []).append(n)
+    for a in attempts:
+        if not a["answered"] or counted_tokens(a["row"]) is not None:
+            continue
+        n = same.get((a["arm"], a["tag"]))
+        if n is None and other.get(a["tag"]):
+            n = Counter(other[a["tag"]]).most_common(1)[0][0]
+        if n is not None:
+            a["tokens"] = n
+            notes.append(f"{a['round']} {a['arm']} rep{a['block']} {a['tag']} attempt {a['attempt']}: its row gives no "
+                         f"prompt tokens; counted as the prompt's answered requests give them, {n}")
+
+
 def sent_once(attempts: list[dict], notes: list[str]) -> None:
     """A crash the runner moved back to a broken stream (`found_by`) records the sending that
-    stream's row records already: the row keeps the prompt tokens of that one sending, as every
-    answered request's does, and the crash weighs none, so that the crash rule counts each
-    sending once."""
-    rows = {sending(a) for a in attempts if a["answered"]}
+    stream's row records already: when the row counts that sending's prompt tokens, the crash
+    weighs none, so that the crash rule counts each sending once; a row that counts none leaves
+    the crash weighed as Phase H weighs any crash."""
+    rows = {sending(a): a["tokens"] for a in attempts if a["answered"]}
     for a in attempts:
         c = a["crash"]
-        if c is not None and c.get("found_by") and sending(a) in rows:
+        if c is not None and c.get("found_by") and rows.get(sending(a), 0) > 0:
             a["tokens"] = 0
             notes.append(f"{a['round']} {a['arm']} rep{a['block']} {a['tag']} attempt {a['attempt']}: its crash, "
                          f"found by {c['found_by']}, is the sending its row counts, and weighs no tokens of its own")
@@ -1069,7 +1105,7 @@ def reading(run_dir: Path, data: dict) -> int:
               f"class {cls or 'unreadable kernel log, left out of the baseline count'}"
               f"{'' if c.get('kernel_log_read') else ' (kernel log not read)'}, {c.get('error')}, at "
               f"{c.get('location')}, {a['tokens']} prompt tokens, Xid lines {c.get('xid_lines')}"
-              + (f"; its server outlived the wait after this stream broke and refused {c['found_by']}, "
+              + (f"; its server outlived the wait after this stream broke and refused or closed {c['found_by']}, "
                  f"which was sent again" if c.get("found_by") else ""))
     print("\nBy arm and class (as counted):")
     for arm in ARMS:
