@@ -1,0 +1,302 @@
+# Phase I: what the harness must do
+
+The changes PREREGISTRATION.md's Phase I needs ("What the harness must do"),
+written after the registration and before any of them. Line numbers were read
+at 0871a07 and will move; read the code again before editing.
+
+Phase I is Phase H's harness on the #33778 build alone, with `max_tokens`
+2048, three arms whose requests are streamed and one that is not. What it
+reuses unchanged: the two builds' record and its checks (`bench/h_builds.py`,
+the driver's `HZ` block), the h100 prompts, the offset zeroing and restore,
+the resume by request (`run_arm_resume`), the crash classes, the hang, the
+driver-pid check, the retry rounds by request, and `analysis/h_report.py`'s
+server and row checks. Three rules hold throughout, as in G and H: every
+earlier run (A to H) starts with a byte-identical argv and request list (a
+test pins it), every earlier report and committed output stays byte-identical,
+and every new guard gets a mutation in `tests/mutate.py` that the suite kills.
+
+## What the server sends, read in the #33778 clone at 5ad48a079
+
+The registration's account ("What a streamed response carries") was read
+again before the reader was written. It holds, with these details, which the
+reader and the fake streaming server follow:
+
+- The first result of a stream is a begin marker that sends the headers and
+  no event (`tools/server/server-context.cpp` 4302-4309; `to_json` returns
+  null, `server-task.cpp` 1040, and the handler sends headers alone,
+  `server-context.cpp` 5452-5453). An error as the first result is not an
+  event: the reply is an HTTP error status with a JSON body (5439-5442). The reader treats a
+  status other than 200 as an error event: not answered.
+- A partial result's chunks are a role chunk on the first token
+  (`server-task.cpp` 1145-1150), then one chunk per diff, at most one for the
+  reasoning and one for the answer (`common/chat.cpp` 244-261: no tool calls
+  are asked for), and `timings` on the last of them (1156-1168). A first token
+  whose text makes no diff leaves the role chunk alone, and it then carries the
+  `timings`. A token whose text a stop string's partial match holds back still
+  makes a result (`process_token`, `server-context.cpp` 2133-2177), which
+  makes no chunk (`!deltas.empty()`, `server-task.cpp` 1156); a token ending
+  inside a multibyte character makes no result (`server-context.cpp` 2145,
+  2172-2176).
+- The final result's chunks (`server-task.cpp` 454-518) are the held text's
+  diffs (again at most one a field), a `finish_reason` chunk with an empty
+  delta, and with `include_usage` the usage chunk with empty `choices`, which
+  alone carries the final `timings` (494-510; without `include_usage` they go
+  on the `finish_reason` chunk). `include_usage` and `timings_per_token`
+  default to false (`server-task.h` 79, 102).
+- An error during the stream is `data: {"error": {...}}` and the stream ends
+  without `data: [DONE]` (`server-context.cpp` 5537-5542, 5559-5565); a ping
+  is `:` and a blank line (5523-5528).
+- What the client cannot see: which token a chunk belongs to. Chunks carry no
+  token index, and `created` is in whole seconds. "A chunk followed by one
+  that carries the same token's timings" is therefore checked as a chunk
+  immediately followed by a chunk that carries `timings`, which is what one
+  result's chunks look like; "the same token's" is not testable by a client.
+
+## bench/i_stream.py (new)
+
+1. **One reader of a stream**, shared by the runner, the pilot's control and
+   the report, Python 3 standard library only:
+   - `read_events(lines)`: the lines of one response, each with its receive
+     time, as server-sent events. A line starting with `:` is a comment
+     (counted, `pings`); a blank line separates events; `data: [DONE]` ends
+     the stream and nothing after it is read; `data: <JSON>` with an `error`
+     key is an error event and ends it; any other line, or JSON that does not
+     parse, is a problem.
+   - `check(chunks)`: the registration's "Rules" for a stream read to its end,
+     each breach a problem naming chunk indices and counter names, never a
+     time: the last three events are a `finish_reason` chunk without usage or
+     `timings`, the usage chunk with empty `choices`, the usage and the final
+     `timings`, and `[DONE]`; exactly one of each; no error event; every chunk
+     that carries `timings` has `predicted_n` and `predicted_ms`;
+     `draft_n` and `draft_n_accepted` both or neither in a chunk, and once
+     present present in every later chunk with `timings` (any arm: a
+     baseline's never are, and its control checks that); no counter falls
+     from one chunk with `timings` to the next, the final `timings` included,
+     absent draft counters read as 0; a chunk without `timings` is the role
+     chunk (the first data chunk, and only there), or immediately followed by
+     a chunk with `timings`, or a closing chunk: after the last partial chunk
+     with `timings` and before the `finish_reason` chunk, at most one with
+     reasoning text and then at most one with answer text; and the final
+     `predicted_n` equals the usage's `completion_tokens`.
+   - `steps(chunks)`: the end of every step, the last chunk with `timings` for
+     each `predicted_ms` (the final `timings` included, so a step whose last
+     tokens were held ends at the final chunk), as `[predicted_n,
+     predicted_ms, draft_n, draft_n_accepted, receive time in ms]`.
+   - `tokens_without_chunk`: from the rise in `predicted_n` between
+     consecutive partial chunks with `timings`, each rise less one, the first
+     chunk's `predicted_n` less one, and the rise from the last partial chunk
+     to the final `timings` (none of those tokens has a chunk of its own).
+   - `windows(steps, final_n)`: windows 1 to 3 end at tokens 512, 1,024 and
+     2,048. A window's end is the first step end whose `predicted_n` reaches
+     its last token (the same step as the first chunk that reaches it, since
+     the chunks of a step share `predicted_ms`); window 3 ends at the final
+     `timings`; a response has a window when its final `predicted_n` reaches
+     the window's last token, and window 1 of a shorter response is the
+     whole response (`whole`). Each window keeps its end, `late_by` (its
+     `predicted_n` less the window's last token; none for window 3 and a
+     whole response), its rate (window 1: `predicted_n / predicted_ms` at
+     its end; later: the rises since the previous window's end), and tokens a
+     step (window 1: (n - 1) / (n - 1 - accepted); later: the rise in n over
+     the rise in n less the rise in accepted). A window whose rise in n or in
+     time is not positive is `placed: false` and has no rate.
+   - `text(chunks)`: the reasoning and answer rebuilt from the deltas.
+   Tests (`tests/test_i_stream.py`), on streams `tests/fake_stream.py` builds
+   by the server's rules: a clean stream of each arm (no draft, depth 1, depth
+   2) passes; each breach above, at the first, a middle and the last chunk,
+   and for falling counters each counter in both directions (a fall refused,
+   a rise and an equal pair passed), is refused; a ping anywhere is skipped;
+   an error event and a stream cut before `[DONE]` are not answered; a held
+   token leaves the window's end at the step's last chunk with `timings`, and
+   a step whose every token is held places the end late; the window ends of
+   a baseline (one token a step) and of each depth; responses of 511, 512,
+   513, 1,023, 1,024, 2,047 and 2,048 tokens; tokens without a chunk; the
+   text rebuilt across a token that ends the reasoning and starts the answer.
+   Mutations: each rule narrowed or dropped; each counter left out of the
+   fall check; the step end taken as the first chunk of a step; the window
+   end taken as the first chunk reaching it; window 1's rate taken from 0
+   for a later window; `late_by` from the wrong token; tokens without a chunk
+   counting the final rise as one less.
+
+## bench/retest_runner.py
+
+2. **`BENCH_STREAM=on` and `BENCH_NOSTREAM_SUFFIX`** (beside `ALT_SERVER`,
+   1198-1214). Streaming is Phase I's alone: refused unless
+   `BENCH_PROMPTS=h100`, `BENCH_MAX_TOKENS=2048`, `BENCH_LOGPROBS=off`; the
+   suffix only with `BENCH_STREAM=on`, held to what an arm name may contain
+   and not ending like another suffix. It is the outermost of the five,
+   `<base>[HARDCAP][-c<N>][PIN][BIN][NOSTREAM]`, resolved first in
+   `parse_arm` (1216): such an arm runs its name's server, same argv, with
+   requests not streamed. `parse_arm`'s dict gains `streamed` only under
+   `BENCH_STREAM=on`, so every earlier manifest's `arm_names` is unchanged.
+   Tests: the four i1 arms resolve, the two depth-2 arms with the same argv;
+   the suffix and the variable refused outside Phase I; h1's arm names and
+   manifests unchanged.
+3. **The request body** (`chat`, 2339-2431). Under `BENCH_STREAM=on` every
+   request gets `"timings_per_token": true`, and a streamed arm's
+   `"stream": true` and `"stream_options": {"include_usage": true}`; the
+   non-streamed arm's body is the streamed one's with `"stream": false` and
+   without `stream_options`. Without it the body is byte for byte today's.
+   Tests: the bodies the fake server received, per arm; A to H's request
+   lists unchanged (`TheArgv` of tests/test_phase_h.py and its kin).
+4. **The streamed request** (`chat_stream`, new, beside `chat`): sent with
+   `http.client` so that the socket's timeout can be set to what is left of
+   the request's limit before each read; answered at `data: [DONE]`, after
+   which nothing more is read; a request not answered within the limit raises
+   `TimeoutError` whether or not pings arrived, and `run_arm_resume`'s hang
+   rule applies (3600-3605). An error event, a status other than 200, or a
+   connection that closes (or fails) before `[DONE]` raises `StreamBroken`
+   with what was read. Each data line's receive time is taken on
+   `time.perf_counter()` as it is read; the client stays on the vCPUs the
+   driver gives it (8 to 10), recorded in the manifest (`client_cpus`).
+   Tests: against the fake streaming server (item 15): a clean stream of each
+   arm; pings before and during the response; a stream that sends nothing
+   past the limit while pinging is a hang (`HANG.json`, exit 4); a response
+   within the limit is not; an error event and a cut stream while the server
+   lives.
+5. **What a streamed row records** (the row `chat` returns today, 2385-2431,
+   with the final `timings` in its usual fields, so that the whole-response
+   rate is Phase H's): `streamed`, and `stream` with `answered`, `error`,
+   `problems`, `chunks_timed`, `chunks_untimed`, `pings`, `role_chunk`,
+   `tokens_without_chunk`, `closing` (the `finish_reason`, and the usage and
+   final `timings` as received), `steps` and `windows` (item 1); the text
+   rebuilt. `stream_ok` is answered with no problem. The records of a run with
+   `BENCH_STREAM=on` write each `steps` list on one line (`record_json`):
+   with indent 2 a run's steps would take some hundreds of MB.
+6. **The answered and hang rules** (`run_arm_resume`, 3596-3622). A
+   `StreamBroken` waits up to `BENCH_STREAM_EXIT_WAIT_S` (5 s) for the server
+   to exit: if it has, the attempt is a crash, classed as today; if it lives,
+   the attempt is a row that does not count (`stream_ok` false, its
+   `stream.error`), the next request goes to the same server, and the report
+   sends it again in the retry rounds. A stream read to `[DONE]` that breaks
+   "Rules" is a row that does not count. `validate_resume_run` (3796) names
+   both. Tests: each of the two, alive and dead, in two blocks and at a middle
+   request; the crash class of a stream cut by a dying server; the row
+   pairing with the log's request segments after a non-counted row.
+7. **The load pilot's row** (`g_pilot_row`, 3766; `G_PILOT_ROW`, 3297): a
+   streamed row keeps `streamed`, `stream_ok`, `stream_answered`,
+   `stream_error`, `stream_problems`, `chunks_timed`, `chunks_untimed`,
+   `tokens_without_chunk`, `n_steps`, `text_sha256`, and per window
+   `reached`, `placed`, `whole`, `end_n` and `late_by`: counts and outcomes,
+   no time, no rate, no ping count. Tests: every key a pilot row keeps,
+   against the list; no number in the record equals a time or rate the fake
+   server sent.
+8. **Phase I's settings** (`i_problems`, beside `h_problems`, 3948):
+   `BENCH_STREAM=on` with `BENCH_NOSTREAM_SUFFIX=-nostream`, every arm on the
+   alternate build, h100's settings, `max_tokens` 2048, thinking on, no
+   logprobs, `cache_prompt` off. The manifest records `stream`,
+   `nostream_suffix`, `arm_streamed`, `request_body` (the fields every request
+   adds) and `client_cpus`, only under `BENCH_STREAM=on`.
+
+## bench/run_d.sh
+
+9. **`D_RUN=i1` and `D_PILOT=load-i1`** (`PILOT` case 62-63, `RUN` case
+   66-93): `SEED=20261217`,
+   `ARMS=baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778,spec-mtpe-n2-pr33778-nostream`,
+   `REPEATS=4`; `LOAD_I1` the same arms. The refusal messages name both.
+10. **Phase I's section alone** (H's block, 157-206, made one block for the
+    two phases, `PH=H` or `PH=I`): cut from `## Phase I:` to the next `## `
+    heading, its `### ` addenda included; the hang's limit (the last
+    backticked `BENCH_REQUEST_LIMITS=all:S`, else the registered sentence
+    once; any other mention of the variable refused; an addendum giving a
+    limit in seconds in another form refused, as `HADD` is); the prompt
+    file's sha256 and the record's sha256, each exactly once. `RUN_ENV`
+    adds `BENCH_MAX_TOKENS=2048 BENCH_STREAM=on
+    BENCH_NOSTREAM_SUFFIX=-nostream`. Every later use of `HZ` (the builds,
+    410-441; the prompts' check, 497-500; env.txt, 691-706) applies to i1 as
+    to h1. Tests: h1 reads Phase H's section and i1 Phase I's (a line added
+    to one changes nothing for the other); a second prompt-file pattern, or
+    none, or a second record pattern in Phase I's section refused; the
+    limit's three forms; the builds' checks for i1 and load-i1.
+11. **The argv check** (578-581): `bench/d_argv_check.py --i1`, Phase A's
+    argv on the arm's own binary, the `-nostream` suffix stripped by
+    `analysis/d_report.py`, never by the runner.
+12. **i1 needs a passing control** from load-i1 (645-654's pattern): the
+    newest `results/pilot/iload_*` or `I_PILOT`, `bench/i_control.py
+    --require <dir> --commit <HEAD>`, tracked files unmodified; env.txt's
+    `positive control:` line.
+13. **Retries by request**: `i_retry_round`, as `h_retry_round` (838-851),
+    with `analysis/i_report.py --retries N` and h100's tags; the i1 branch
+    beside h1's (866-871); `load-i1` beside `load-h1` (890-891). The
+    preflight's whole-suite line stays as it is.
+
+## bench/d_argv_check.py
+
+14. **`--i1`** (beside `--h1`, 58-124): `BENCH_STREAM=on` required; the arm's
+    `-nostream` stripped by `analysis/d_report.py`'s `split_stream`, then
+    `h1_arm`. Test: the four arms pass; the non-streamed arm on the stock
+    binary differs.
+
+## tests/fake_stream.py and tests/fake_g_server.py
+
+15. **A fake streaming server**, by the rules read above: `fake_stream.py`
+    builds a stream from a plan (tokens, the arm's depth, steps of one to
+    depth + 1 tokens with one `predicted_ms` each, `draft_n` absent until the
+    first draft, the reasoning ending and the answer starting inside one
+    token, held tokens, held text at the end) and encodes it as the server
+    writes it; `fake_g_server.py` sends it chunked when the request has
+    `"stream": true`, with timings only if the request asked for them and the
+    usage chunk only if it asked for usage, and by rule: pings, an error
+    event, a connection closed early, a counter that falls, a chunk without
+    `timings` in the middle, a server that dies mid-stream.
+
+## bench/i_control.py (new)
+
+16. **The pilot's checks**, `bench/h_control.py`'s for the four arms on the
+    #33778 build (each server's commit, the libraries' sha256, the MTP arms'
+    `n_max`, `n_min`, `p_min` and `backend_sampling`, a baseline that drafted
+    nothing, the memory margin, stock clocks, the registered manifest with
+    `max_tokens` 2048 and the stream settings, both prompts answered, the
+    first in the long set), and for each streamed row: `stream_ok`, no
+    problem, and every window the response reaches placed. Kept without
+    timings: the rows' keys against item 7's list. Recorded, not checked:
+    whether the two depth-2 arms' texts are the same (`text_sha256`), the
+    windows reached and the ends placed late. `--require` as Phase H's.
+    Tests: a clean pilot passes; each check breached in each arm it applies
+    to, at the first and the second prompt; a pilot row keeping a time fails.
+
+## analysis/d_report.py
+
+17. **The new names**: `split_stream` strips `-nostream` (outermost) before
+    `split_build` (270), so `parse`, `stem`, `flags_of`, `argv_of`,
+    `build_of`, `is_mtp` and `depth` read `spec-mtpe-n2-pr33778-nostream` as
+    `spec-mtpe-n2` on the #33778 build; `RUNS["i1"]` (164) with its arms,
+    seed and four blocks; `READ_ELSEWHERE["i1"]` (191). Tests: every i1 arm
+    parses and gets Phase A's argv with its own binary; d1 to h1 read as
+    before; `load` leaves i1 to its report.
+
+## analysis/i_report.py (new)
+
+18. **The reading**, as registered: the loader by request (`h_report`'s,
+    with Phase I's manifest: four arms, four blocks, seed 20261217,
+    `max_tokens` 2048, the stream settings, `client_cpus` 8 to 10, the prompt
+    file and record from Phase I's section); a streamed row counts only with
+    `stream_ok` and its windows recomputed from its steps; the left-out rule
+    (32 tokens, length or stop); three of four blocks a prompt; at most ten
+    of the 100 prompts and five of the long set's 51 out; window comparisons
+    with at least 20 prompts. The long set is computed from Phase H's run as
+    `analysis/i_predictions.py` computes it and must equal the list
+    `analysis/i_predictions_output.md` prints. Families: the known negative
+    (blocks only, 90 %, within 0.99 to 1.01); the positive control (97.5 %,
+    eligibility above 1.01); question 1 over the 100 prompts and the long set
+    (two-sided 90 %, upper bound against 0.98, both needed); question 2 at
+    depths 1 and 2, windows 2 and 3, over the pairs that reached the window
+    (98.75 %); question 3(a) Phase H's three verdicts at Phase H's levels on
+    window 1 and (b) the difference from Phase H's six blocks, a prompt term
+    and each run's block term (97.5 %). No verdict but the known negative's
+    when it fails or is not judged; a comparison with an arm failing the
+    crash rule (each MTP arm against the baseline) not judged. The decision
+    and its defaults, the README's reasons, the six predictions scored with
+    `round2`, the described items, `--retries N`.
+    Tests: estimator on synthetic runs (a planted window effect found, none
+    not found; a block missing; the thresholds at the limit and one past it,
+    for the 100 prompts, the long set and the windows); every branch of the
+    decision; every prediction hit, missed and not scored; the gates; the
+    retry lists.
+
+## tests/mutate.py
+
+19. A mutation for each new guard: every stream rule, the windows, the hang
+    and answered rules, the body fields, the suffix's resolution, the
+    driver's section reads and branches, the control's checks, the report's
+    thresholds, families, gates, decision branches and scoring. Each is
+    applied by hand once and its test seen to fail by assertion.
