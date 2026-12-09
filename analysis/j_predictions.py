@@ -488,10 +488,10 @@ def main() -> int:
         c = comps[("CH", lv)][1]
         sb, se = max(c["sb"], 0.0), max(c["se"], 0.0)
         P = len(DOCS)
-        return math.sqrt((sb + se / P) / B + (sb + se / P) / B_G + cs_sd ** 2 / P)
+        return math.sqrt((sb + se / P) / B + (sb + se / P) / B_G + 2 * cs_sd ** 2 / P)
 
-    print(f"\nHow likely the choice is to show depth 1 more than 2 % slower, at B = {B}, if a scenario's ratios "
-          "are the true ones. The bound is the one the run computes, its document term included. Two models of "
+    print(f"\nHow likely the choice is to show depth 1 more than 2 % slower, at B = {B}, if a scenario holds. "
+          "The bound is the one the run computes, its document term included. Two models of "
           "the estimate:\n")
     print(f"- documents drawn anew: normal about the scenario's log ratio with the planning standard error "
           f"({' and '.join(f'{100 * plans[lv][0]:.2f} % at {lv:,}' for lv in LEVELS)}), the two levels "
@@ -501,7 +501,8 @@ def main() -> int:
           f"realised, so the estimate departs from the scenario's ratio only by this run's and Phase G's block "
           f"and residual terms ({' and '.join(f'{100 * cond_sd(lv):.2f} % at {lv:,}' for lv in LEVELS)}), the two "
           f"levels taken as independent, and by a cell-by-session term no run has measured, taken as 0; the last "
-          f"column gives it a standard deviation of {100 * CS_SD:.0f} % a document, an assumed figure.\n")
+          f"column gives it a standard deviation of {100 * CS_SD:.0f} % a document in each session, an assumed "
+          "figure, so that the difference of the two sessions carries twice its variance.\n")
     print(f"| scenario | anew: {G.MID:,} / {TOP:,} / both | Phase G's documents: {G.MID:,} / {TOP:,} / both "
           f"| both, cell-by-session {100 * CS_SD:.0f} % |")
     print("|---|---|---|---|")
@@ -536,18 +537,28 @@ def main() -> int:
     print(f"| depth | Phase H's effect | session difference alone, paired (unpaired) | with Phase H's error, "
           f"{100 * Q3_LEVEL:.1f} % half-width | detects, with probability {HP.POWER:.2f} |")
     print("|---|---|---|---|---|")
-    for n in (1, 2):
+    def q3_row(c, P, n):
         e, lo, hi, df_h = eff[n]
         se_h = (math.log(hi) - math.log(lo)) / (2 * A.t_quantile(1 - (1 - Q3_LEVEL) / 2, df_h))
         out = []
         for paired in (True, False):
-            s, df = session_plan(pooled[n], len(cells), B, B_G, paired)
+            s, df = session_plan(c, P, B, B_G, paired)
             tot = math.sqrt(s * s + se_h * se_h)
             dft = tot ** 4 / (s ** 4 / df + se_h ** 4 / df_h)
             q = A.t_quantile(1 - (1 - Q3_LEVEL) / 2, dft)
             out.append((A.t_quantile(1 - (1 - Q3_LEVEL) / 2, df) * s, q * tot, (q + A.t_quantile(HP.POWER, dft)) * tot))
-        print(f"| {n} | {e:.4f} | {HP.pct(out[0][0])} ({HP.pct(out[1][0])}) | {HP.pct(out[0][1])} "
-              f"({HP.pct(out[1][1])}) | {HP.pct(out[0][2])} ({HP.pct(out[1][2])}) |")
+        return (f"| {n} | {e:.4f} | {HP.pct(out[0][0])} ({HP.pct(out[1][0])}) | {HP.pct(out[0][1])} "
+                f"({HP.pct(out[1][1])}) | {HP.pct(out[0][2])} ({HP.pct(out[1][2])}) |")
+
+    for n in (1, 2):
+        print(q3_row(pooled[n], len(cells), n))
+    print(f"\nAt the fallback's top level, which Phase G never ran, question 3 has the {len(DOCS)} cells at "
+          f"{G.MID:,} alone, with Phase G's terms there:\n")
+    print(f"| depth | Phase H's effect | session difference alone, paired (unpaired) | with Phase H's error, "
+          f"{100 * Q3_LEVEL:.1f} % half-width | detects, with probability {HP.POWER:.2f} |")
+    print("|---|---|---|---|---|")
+    for n in (1, 2):
+        print(q3_row(comps[(f"PC{n}", G.MID)][1], len(DOCS), n))
     ch_a = {s: v[0] / v[1] for s, v in sess.items()}
     mv = {"depth 2 over no speculation": abs(math.log(sess["A2"][1] / sess["A"][1])),
           "depth 1 over depth 2": abs(math.log(ch_a["A2"] / ch_a["A"]))}
@@ -624,7 +635,7 @@ def main() -> int:
         print(f"| {lv:,} | {limits[lv]} | {pmax:.1f} / {prun:.1f} | {slow:.1f} | {limits[lv] / slow:.1f} |")
     print("\nOn a streamed request the server sends its status line and headers when the slot starts on the "
           "prompt, before processing it (a begin result at SLOT_STATE_STARTED, `tools/server/server-context.cpp` "
-          "4300-4308 at 5ad48a079, sent as the headers and status 200 at 5452-5453), and a 30 s ping can follow "
+          "4302-4309 at 5ad48a079, sent as the headers and status 200 at 5452-5453), and a 30 s ping can follow "
           "while a prompt of 113,664 tokens is processed. The limit therefore runs from the sending of the request "
           "to `data: [DONE]`; neither the headers nor a ping is an answer.")
 

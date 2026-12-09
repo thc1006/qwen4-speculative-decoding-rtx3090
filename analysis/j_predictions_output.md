@@ -111,15 +111,15 @@ Phase H's #33778 effect (`analysis/h_report_h1_20261209_021336.md`), on 100 shor
 | 113,664 | depth 2 over no speculation | 1.3799 | 1.3641 |
 | 113,664 | depth 1 over depth 2 | 0.9467 | 0.9609 |
 
-How likely the choice is to show depth 1 more than 2 % slower, at B = 4, if a scenario's ratios are the true ones. The bound is the one the run computes, its document term included. Two models of the estimate:
+How likely the choice is to show depth 1 more than 2 % slower, at B = 4, if a scenario holds. The bound is the one the run computes, its document term included. Two models of the estimate:
 
 - documents drawn anew: normal about the scenario's log ratio with the planning standard error (0.94 % at 65,536 and 1.04 % at 113,664), the two levels correlated -0.06, as Phase G's per-document means of depth 1 over depth 2 were. This treats the eight documents as a new sample, which they are not.
-- Phase G's documents (registered): the same eight documents, whose terms Phase G's run has already realised, so the estimate departs from the scenario's ratio only by this run's and Phase G's block and residual terms (0.23 % at 65,536 and 0.34 % at 113,664), the two levels taken as independent, and by a cell-by-session term no run has measured, taken as 0; the last column gives it a standard deviation of 1 % a document, an assumed figure.
+- Phase G's documents (registered): the same eight documents, whose terms Phase G's run has already realised, so the estimate departs from the scenario's ratio only by this run's and Phase G's block and residual terms (0.23 % at 65,536 and 0.34 % at 113,664), the two levels taken as independent, and by a cell-by-session term no run has measured, taken as 0; the last column gives it a standard deviation of 1 % a document in each session, an assumed figure, so that the difference of the two sessions carries twice its variance.
 
 | scenario | anew: 65,536 / 113,664 / both | Phase G's documents: 65,536 / 113,664 / both | both, cell-by-session 1 % |
 |---|---|---|---|
-| a | 0.999 / 0.931 / 0.930 | 1.000 / 1.000 / 1.000 | 0.999 |
-| b | 0.935 / 0.516 / 0.479 | 1.000 / 0.547 / 0.547 | 0.533 |
+| a | 0.999 / 0.931 / 0.930 | 1.000 / 1.000 / 1.000 | 0.994 |
+| b | 0.935 / 0.516 / 0.479 | 1.000 / 0.547 / 0.547 | 0.524 |
 
 At 113,664 the choice is shown with probability 0.80 when the true ratio on these documents is 0.9585 or below (Phase G's documents), or 0.9530 or below with documents drawn anew. Rerunning Phase G's eight documents tells nothing about other documents; the bound's document term still describes them as a sample.
 
@@ -131,6 +131,13 @@ Phase J's depth-N arm over its baseline, less Phase G's, cell by cell over the 1
 |---|---|---|---|---|
 | 1 | 0.9966 | 0.57 % (2.10 %) | 0.66 % (2.13 %) | 0.90 % (2.89 %) |
 | 2 | 1.0116 | 0.38 % (3.16 %) | 0.63 % (3.19 %) | 0.86 % (4.33 %) |
+
+At the fallback's top level, which Phase G never ran, question 3 has the 8 cells at 65,536 alone, with Phase G's terms there:
+
+| depth | Phase H's effect | session difference alone, paired (unpaired) | with Phase H's error, 97.5 % half-width | detects, with probability 0.80 |
+|---|---|---|---|---|
+| 1 | 0.9966 | 0.56 % (2.78 %) | 0.66 % (2.79 %) | 0.90 % (3.70 %) |
+| 2 | 1.0116 | 0.44 % (4.85 %) | 0.66 % (4.85 %) | 0.91 % (6.44 %) |
 
 The session is not separated from the build here. Phase A and A2, the same design on two days, moved depth 2 over no speculation by 0.007 % and depth 1 over depth 2 by 0.054 %.
 
@@ -161,7 +168,7 @@ Over those contexts each 8,192 cells of -c moved the peak by `baseline` 215.0, `
 | 65,536 | 180 | 18.9 / 19.7 | 23.4 | 7.7 |
 | 113,664 | 300 | 35.1 / 35.4 | 39.3 | 7.6 |
 
-On a streamed request the server sends its status line and headers when the slot starts on the prompt, before processing it (a begin result at SLOT_STATE_STARTED, `tools/server/server-context.cpp` 4300-4308 at 5ad48a079, sent as the headers and status 200 at 5452-5453), and a 30 s ping can follow while a prompt of 113,664 tokens is processed. The limit therefore runs from the sending of the request to `data: [DONE]`; neither the headers nor a ping is an answer.
+On a streamed request the server sends its status line and headers when the slot starts on the prompt, before processing it (a begin result at SLOT_STATE_STARTED, `tools/server/server-context.cpp` 4302-4309 at 5ad48a079, sent as the headers and status 200 at 5452-5453), and a 30 s ping can follow while a prompt of 113,664 tokens is processed. The limit therefore runs from the sending of the request to `data: [DONE]`; neither the headers nor a ping is an answer.
 
 ## Cost
 
