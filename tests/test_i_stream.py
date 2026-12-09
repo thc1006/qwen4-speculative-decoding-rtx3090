@@ -93,14 +93,16 @@ class AClean(unittest.TestCase):
         belongs to the result of n_decoded 1, so the stream has none, and its first chunk with
         timings carries predicted_n 2."""
         for arm, d in ARMS.items():
-            for n in (2, 40, 600):
-                ev = F.build(n, d, first_none=True)
-                first = next(c for c in F.chunks_of(ev) if "timings" in c)
-                self.assertEqual(first["timings"]["predicted_n"], 2, (arm, n))
-                r = read(ev)
-                self.assertEqual(r["problems"], [], (arm, n))
-                self.assertFalse(r["role_chunk"], (arm, n))
-                self.assertEqual(r["tokens_without_chunk"], 1, (arm, n))
+            # one token, or a four-byte character over three byte tokens: two without a result
+            for none in (1, 2):
+                for n in (3, 40, 600):
+                    ev = F.build(n, d, first_none=none)
+                    first = next(c for c in F.chunks_of(ev) if "timings" in c)
+                    self.assertEqual(first["timings"]["predicted_n"], none + 1, (arm, n, none))
+                    r = read(ev)
+                    self.assertEqual(r["problems"], [], (arm, n, none))
+                    self.assertFalse(r["role_chunk"], (arm, n, none))
+                    self.assertEqual(r["tokens_without_chunk"], none, (arm, n, none))
 
     def test_nothing_after_done_or_an_error_event_is_read(self):
         for arm, d in ARMS.items():
