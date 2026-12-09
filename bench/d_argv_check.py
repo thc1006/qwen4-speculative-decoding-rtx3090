@@ -5,6 +5,7 @@ environment the runner gives its server against the one Phase F registers.
     python3 bench/d_argv_check.py ARM[,ARM...]
     python3 bench/d_argv_check.py --g1-ctx N ARM[,ARM...]
     python3 bench/d_argv_check.py --h1 ARM[,ARM...]
+    python3 bench/d_argv_check.py --i1 ARM[,ARM...]
 
 With --g1-ctx (Phase G, run g1 and its load pilot) the argv required is the
 report's with `-c N -ctk f16 -ctv f16` in place of `-c 16384 -ctk q8_0 -ctv
@@ -18,6 +19,11 @@ build's llama-server for a name ending with `-` and that build's name
 them from the record whose sha256 the driver gives the runner
 (BENCH_BUILD_RECORD_SHA). A suffixed arm on the stock binary, or the reverse,
 differs here.
+
+With --i1 (Phase I, run i1 and its load pilot) it is --h1's check under
+BENCH_STREAM=on, the arm's `-nostream` stripped first by analysis/d_report.py
+(`split_stream`), never by the runner: the depth-2 arm whose requests are not
+streamed must start with the depth-2 arm's argv on the #33778 build's binary.
 
 Run by bench/run_d.sh with its own environment, so the runner reads exactly
 the settings the run will use; nothing is started. A difference here would
@@ -64,12 +70,17 @@ def h1_arm(arm: str, builds: dict, stock: str) -> tuple[str, str]:
     return arm, stock
 
 
-def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False) -> int:
+def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool = False) -> int:
     runner = _load(ROOT / "bench" / "retest_runner.py", "retest_runner")
     sys.path.insert(0, str(ROOT / "analysis"))
     import d_report as D  # noqa: E402
     man = {"server_bin": runner.SERVER, "target": runner.TARGET, "draft": runner.DRAFT or None}
     builds = stock = None
+    if i1:
+        if not runner.STREAM:
+            print("--i1 checks Phase I's environment, BENCH_STREAM=on")
+            return 1
+        h1 = True
     if h1:
         if runner.PROMPT_SET_NAME != "h100":
             print(f"--h1 checks Phase H's environment, BENCH_PROMPTS=h100, not {runner.PROMPT_SET_NAME}")
@@ -85,8 +96,9 @@ def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False) -> int:
     for arm in arms:
         base = arm
         if h1:
-            # the binary from the record and the name, never from the runner's own choice
-            base, build = h1_arm(arm, builds, stock)
+            # the binary from the record and the name, never from the runner's own choice; Phase I's
+            # -nostream read by the report's rule
+            base, build = h1_arm(D.split_stream(arm)[0] if i1 else arm, builds, stock)
             man = {**man, "server_bin": builds[build]["server"]}
         got, want = runner.arm_server_cmd(arm), D.argv_of(man, base)
         if g1_ctx is not None:
@@ -113,13 +125,15 @@ def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False) -> int:
 if __name__ == "__main__":
     args = sys.argv[1:]
     ctx = None
-    h1 = False
+    h1 = i1 = False
     if args[:1] == ["--g1-ctx"]:
         if len(args) < 2 or args[1] not in G_CTXS:
             sys.exit(f"--g1-ctx takes one of {', '.join(G_CTXS)}")
         ctx, args = args[1], args[2:]
     elif args[:1] == ["--h1"]:
         h1, args = True, args[1:]
+    elif args[:1] == ["--i1"]:
+        i1, args = True, args[1:]
     if len(args) != 1:
-        sys.exit("usage: python3 bench/d_argv_check.py [--g1-ctx N | --h1] ARM[,ARM...]")
-    sys.exit(main([a for a in args[0].split(",") if a], ctx, h1))
+        sys.exit("usage: python3 bench/d_argv_check.py [--g1-ctx N | --h1 | --i1] ARM[,ARM...]")
+    sys.exit(main([a for a in args[0].split(",") if a], ctx, h1, i1))
