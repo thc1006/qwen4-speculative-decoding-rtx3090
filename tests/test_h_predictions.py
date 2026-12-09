@@ -77,6 +77,13 @@ def described_part() -> str:
     return "" if i < 0 else s[i:]
 
 
+def readme_h_section(text: str) -> str:
+    """The README's Phase H subsection: from `### H: ` to the next heading of level 2 or 3."""
+    start = text.index("\n### H: ")
+    ends = [i for i in (text.find("\n## ", start + 1), text.find("\n### ", start + 1)) if i > 0]
+    return text[start:min(ends)]
+
+
 class TheOutput(unittest.TestCase):
     def test_the_committed_output_is_the_scripts(self):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "h_predictions.py")], cwd=ROOT,
@@ -113,15 +120,22 @@ class TheOutput(unittest.TestCase):
 class TheDescriptionsChecks(unittest.TestCase):
     """analysis/h_more.py refuses a run its description does not fit."""
 
-    def refused(self, edit, why):
-        real = HM.H.table
+    def refused(self, edit, why, edit_data=None):
+        real, real_load = HM.H.table, HM.H.load
+
+        def loaded(run_dir):
+            data = real_load(run_dir)
+            if edit_data:
+                edit_data(data)
+            return data
 
         def doctored(attempts, *a, **k):
             tab = {key: dict(v, row=dict(v["row"])) for key, v in real(attempts, *a, **k).items()}
             edit(tab)
             return tab
         caught = None
-        with mock.patch.object(HM.H, "table", doctored), contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch.object(HM.H, "table", doctored), mock.patch.object(HM.H, "load", loaded), \
+                contextlib.redirect_stdout(io.StringIO()):
             try:
                 HM.main([str(RUN)])
             except BaseException as e:  # a crash elsewhere must read as this check failing, not as an error
@@ -155,22 +169,43 @@ class TheDescriptionsChecks(unittest.TestCase):
                     v["row"]["predicted_ms"] *= by
         return edit
 
-    def lengths(self, arms, tag: str, n: int):
-        """`tag`'s responses from `arms` made `n` tokens long, ended by stop, in every block."""
+    def lengths(self, arms, tags, n: int):
+        """`tags`' responses from `arms` made `n` tokens long in every block, each at its
+        own rate, ended by length at the cap and by stop below it."""
+        tags = {tags} if isinstance(tags, str) else set(tags)
+
         def edit(tab):
             for (a, _, t), v in tab.items():
-                if a in arms and t == tag:
-                    v["row"].update(predicted_n=n, finish_reason="stop")
+                if a in arms and t in tags:
+                    r = v["row"]
+                    r["predicted_ms"] *= n / r["predicted_n"]
+                    r.update(predicted_n=n, finish_reason="length" if n == HM.CAP else "stop")
         return edit
 
+    def tab0(self):
+        return HM.H.table(HM.H.load(RUN)["attempts"])
+
+    def tags_where(self, pred) -> list:
+        tab = self.tab0()
+        return [t for t in sorted({k[2] for k in tab}) if pred(t, lambda a: tab[(a, 0, t)]["row"]["predicted_n"])]
+
     def test_an_mtp_arm_not_faster_than_its_baseline_in_a_class(self):
-        self.refused(self.scale("spec-mtpe-n1", True, 2.0), "is not faster than its baseline")
+        self.refused(self.scale("spec-mtpe-n1", True, 2.0), "not faster than its baseline at the cap")
+
+    def test_another_build_and_depth_not_faster_at_the_cap(self):
+        self.refused(self.scale("spec-mtpe-n2-pr33778", True, 2.0), "not faster than its baseline at the cap")
+
+    def test_an_mtp_arm_not_faster_than_its_baseline_before_the_cap(self):
+        self.refused(self.scale("spec-mtpe-n1", False, 2.0), "not faster than its baseline before the cap")
 
     def test_mtps_gain_not_smaller_at_the_cap(self):
         self.refused(self.scale("spec-mtpe-n1", True, 0.5), "MTP's gain is not smaller at the cap")
 
     def test_depth_1_not_below_depth_2_in_a_class(self):
-        self.refused(self.scale("spec-mtpe-n2", True, 1.05), "depth 1 is not below depth 2 in a class")
+        self.refused(self.scale("spec-mtpe-n2", True, 1.05), "depth 1 is not below depth 2 at the cap")
+
+    def test_depth_1_not_below_depth_2_before_the_cap(self):
+        self.refused(self.scale("spec-mtpe-n2", False, 1.10), "depth 1 is not below depth 2 before the cap")
 
     def test_depth_2s_margin_not_smaller_at_the_cap(self):
         self.refused(self.scale("spec-mtpe-n2", True, 0.9), "depth 2's margin is not smaller at the cap")
@@ -183,13 +218,74 @@ class TheDescriptionsChecks(unittest.TestCase):
                     v["row"]["finish_reason"] = "stop"
         self.refused(edit, "did not end by length")
 
+    def test_a_response_below_the_cap_that_ended_by_length(self):
+        def edit(tab):
+            below = sorted(k for k, v in tab.items() if v["row"]["predicted_n"] < HM.CAP)[0]
+            tab[below]["row"]["finish_reason"] = "length"
+        self.refused(edit, "below the cap ended by length")
+
     def test_a_general_question_below_the_cap(self):
         tag = next(t for (a, b, t) in self.real_keys() if t.endswith("_general_qa"))
-        self.refused(self.lengths(HP_ARMS, tag, 400), "the kinds sentence")
+        self.refused(self.lengths(HP_ARMS, tag, 400), "a general question below the cap")
+
+    def test_a_maths_prompt_at_the_cap(self):
+        tag = next(t for (a, b, t) in self.real_keys() if t.endswith("_math"))
+        self.refused(self.lengths(HP_ARMS, tag, HM.CAP), "a maths prompt at the cap")
 
     def test_the_two_builds_choices_with_different_counts(self):
         tag = self.every_arm_at_the_cap("code")
-        self.refused(self.lengths(("spec-mtpe-n1-pr33778",), tag, 400), "differ in their counts")
+        self.refused(self.lengths(("spec-mtpe-n1-pr33778",), tag, 400), "differ in their prompts at the cap")
+
+    def test_the_two_builds_choices_with_different_counts_before_the_cap(self):
+        tag = self.tags_where(lambda t, n: t.endswith("_closed_qa") and all(n(a) < HM.CAP for a in HP_ARMS))[0]
+        self.refused(self.lengths(("spec-mtpe-n1-pr33778",), tag, HM.CAP), "differ in their prompts before the cap")
+
+    def test_no_pair_with_one_response_at_the_cap(self):
+        # every arm's response to a prompt as long as the baseline's
+        tab = self.tab0()
+
+        def edit(t2):
+            for (a, b, t), v in t2.items():
+                n = tab[("baseline", b, t)]["row"]["predicted_n"]
+                r = v["row"]
+                r["predicted_ms"] *= n / r["predicted_n"]
+                r.update(predicted_n=n, finish_reason="length" if n == HM.CAP else "stop")
+        self.refused(edit, "no pair has one response at the cap")
+
+    def test_a_server_that_answered_in_two_blocks(self):
+        def edit(tab):
+            pid = tab[("baseline", 0, "gsm665_math")]["row"]["server_pid"]
+            tab[("baseline", 1, "gsm665_math")]["row"]["server_pid"] = pid
+        self.refused(edit, "a server answered in two blocks")
+
+    def test_a_share_outside_0_to_100(self):
+        # the stock build's pairs with one response at the cap made far slower at depth 2
+        tab = self.tab0()
+        mixed = {t for t in {k[2] for k in tab}
+                 if (tab[("spec-mtpe-n1", 0, t)]["row"]["predicted_n"] == HM.CAP)
+                 != (tab[("spec-mtpe-n2", 0, t)]["row"]["predicted_n"] == HM.CAP)}
+        self.assertTrue(mixed)
+
+        def edit(t2):
+            for (a, b, t), v in t2.items():
+                if a == "spec-mtpe-n2" and t in mixed:
+                    v["row"]["predicted_ms"] *= 5
+        self.refused(edit, "outside 0 to 100")
+
+    def test_a_kind_the_sentence_names_with_no_prompt(self):
+        def edit_data(data):
+            for m in data["meta"].values():
+                if m["kind"] == "closed_qa":
+                    m["kind"] = "other"
+        self.refused(lambda tab: None, "a kind the kinds sentence names has no prompt", edit_data)
+
+    def test_an_arm_with_no_response_in_the_shortest_band(self):
+        short = self.tags_where(lambda t, n: any(n(a) < 128 for a in HP_ARMS))
+        self.refused(self.lengths(HP_ARMS, short, 200), "no response in a band the rate table prints")
+
+    def test_a_comparison_with_no_pair_before_the_cap(self):
+        tags = self.tags_where(lambda t, n: True)
+        self.refused(self.lengths(HP_ARMS, tags, HM.CAP), "none before it")
 
     def test_the_two_baselines_lengths_differ(self):
         tag = self.every_arm_at_the_cap("code")
@@ -244,12 +340,16 @@ class TheRegistration(unittest.TestCase):
         self.assertEqual(described_part().split("\n", 2)[2].strip("\n"), reg)
         # the README's paragraph, character for character, once, inside its Phase H section
         text = (ROOT / "README.md").read_text(encoding="utf-8")
-        start = text.index("\n### H: ")
-        section = text[start:text.index("\n## ", start + 1)]
+        section = readme_h_section(text)
         self.assertTrue(readme.startswith("Two limits were described after the results."))
         paras = [p for p in section.split("\n\n") if p.startswith("Two limits were described")]
         self.assertEqual(paras, [readme])
         self.assertEqual(text.count("Two limits were described after the results."), 1)
+
+    def test_the_readme_section_stops_at_the_next_subsection(self):
+        text = "x\n### G: g\n\ng\n### H: h\n\nin H\n### I: i\n\nin I\n## Next\n\nlast\n"
+        self.assertEqual(readme_h_section(text), "\n### H: h\n\nin H")
+        self.assertEqual(readme_h_section(text.replace("### I: i\n\nin I\n", "")), "\n### H: h\n\nin H")
 
     def test_h_mores_capped_subset_is_the_reports(self):
         # the script computes the results section's subset figures on its own
