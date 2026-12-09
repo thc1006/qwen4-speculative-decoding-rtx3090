@@ -344,3 +344,9 @@ test and mutation in `tests/test_phase_i.py`, `tests/test_i_stream.py` and
   that request is sent again unspent; every reason for no verdicts and every
   pilot check has its own test and mutation. The registration records these in
   Phase I's "Revision, 2026-12-09".
+- After the recheck of d2151ca: a request that gets no status line after a
+  broken stream on its server is a crash at once (the server is stopped), so a
+  crash cannot drift past the broken request; it is moved back only to a
+  stream that was not answered and only for a request with no part of its own
+  in the server log. The fake server sends a streamed request's status line
+  before prefill, as the server's begin result does.
