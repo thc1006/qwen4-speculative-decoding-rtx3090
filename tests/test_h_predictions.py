@@ -24,6 +24,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
+import h_more as HM  # noqa: E402
 import h_predictions as HP  # noqa: E402
 
 OUTPUT = ROOT / "analysis" / "h_predictions_output.md"
@@ -120,6 +121,48 @@ class TheOutput(unittest.TestCase):
             HP.phase_a()
 
 
+class TheDescriptionsChecks(unittest.TestCase):
+    """analysis/h_more.py refuses a run its description does not fit."""
+
+    def refused(self, edit, why):
+        real = HM.H.table
+
+        def doctored(attempts, *a, **k):
+            tab = {key: dict(v, row=dict(v["row"])) for key, v in real(attempts, *a, **k).items()}
+            edit(tab)
+            return tab
+        caught = None
+        with mock.patch.object(HM.H, "table", doctored), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                HM.main([str(RUN)])
+            except BaseException as e:  # a crash elsewhere must read as this check failing, not as an error
+                caught = e
+        self.assertIsInstance(caught, SystemExit, repr(caught))
+        self.assertIn(why, str(caught))
+
+    def test_a_prompt_with_no_counted_request(self):
+        def drop(tab):
+            for key in [k for k in tab if k[2] == "gsm665_math"]:
+                del tab[key]
+        self.refused(drop, "99 of the prompt file's 100 prompts")
+
+    def test_a_missing_request(self):
+        self.refused(lambda tab: tab.pop(("baseline", 0, "gsm665_math")), "the complete square")
+
+    def test_a_prompt_left_out(self):
+        self.refused(lambda tab: tab[("baseline", 0, "gsm665_math")]["row"].update(predicted_n=10), "left out")
+
+    def test_a_response_past_the_cap(self):
+        def past(tab):
+            for b in range(6):
+                tab[("baseline", b, "gsm665_math")]["row"].update(predicted_n=513)
+        self.refused(past, "longer than 512")
+
+    def test_a_length_that_differs_between_blocks(self):
+        self.refused(lambda tab: tab[("baseline", 0, "gsm665_math")]["row"].update(predicted_n=144),
+                     "differs between blocks")
+
+
 class TheRegistration(unittest.TestCase):
     def test_every_decimal_in_phase_h_is_one_the_output_prints(self):
         out = set(DECIMAL.findall(OUTPUT.read_text(encoding="utf-8")))
@@ -149,11 +192,11 @@ class TheRegistration(unittest.TestCase):
         bands = {c[0]: (c[1].split(" ")[0], c[-1].split(" ")[0]) for c in md_rows(more, 6)
                  if c[0] in HP_ARMS}
         got = {c[0].strip("`"): (c[1], c[2]) for c in md_rows(desc, 3) if c[0].strip("`") in HP_ARMS}
-        self.assertEqual(len(got), 5)
+        self.assertEqual(len(got), 6)
         self.assertEqual(got, {a: bands[a] for a in got})
         # the ratio table: both at the cap and both before it, with the prompts behind each
         ratios = {}
-        for c in md_rows(more, 5):
+        for c in md_rows(more, 6):
             if " over " in c[0]:
                 cells = [x.split("; ") for x in c[1:4]]
                 ratios[c[0]] = (cells[0][0], cells[0][1].split("(")[1].rstrip(")"),
@@ -161,6 +204,49 @@ class TheRegistration(unittest.TestCase):
         got = {c[0].replace("`", ""): tuple(c[1:5]) for c in md_rows(desc, 5) if " over " in c[0]}
         self.assertEqual(len(got), 6)
         self.assertEqual(got, {k: ratios[k] for k in got})
+
+    def test_the_described_prose_and_the_readme_quote_h_more_in_place(self):
+        # every figure in the section's sentences and the README's paragraph, as a
+        # phrase built from the outputs, so that two figures swapped do not pass
+        more, rep = MORE.read_text(encoding="utf-8"), REPORT.read_text(encoding="utf-8")
+        cap = {c[0]: c for c in md_rows(more, 5) if c[0] in HP_ARMS}
+        kinds = {c[0]: c for c in md_rows(more, 5) if c[0] not in HP_ARMS and c[0] != "comparison"}
+        band = {c[0]: c for c in md_rows(more, 6) if c[0] in HP_ARMS}
+        ratio = {c[0]: [x.split("; ") for x in c[1:5]] + [c[5].split(", ")]
+                 for c in md_rows(more, 6) if " over " in c[0]}
+        blocks = [c for c in md_rows(more, 8) if c[0].isdigit()]
+        n_caps, n_empty = [int(c[2]) for c in cap.values()], [int(c[3]) for c in cap.values()]
+        short = [int(c[1].split("(")[1].rstrip(")")) // 6 for c in band.values()]
+        st_c, pr_c = "spec-mtpe-n1 over spec-mtpe-n2", "spec-mtpe-n1-pr33778 over spec-mtpe-n2-pr33778"
+        sub = re.findall(r"choice \S+ against \S+ ([0-9.]+)", rep.split("over only the prompts")[1].split("\n")[0])
+        col = lambda i: [c[i] for c in blocks]  # noqa: E731
+        want_reg = [
+            f"Between {min(n_caps)} and {max(n_caps)} of each arm's 600 responses were cut at the 512-token cap, "
+            f"{min(n_empty)} to {max(n_empty)} of them before any answer text",
+            f"at all {kinds['general_qa'][2]} general questions, at {kinds['brainstorming'][2]} of the 10 "
+            f"brainstorming and of the 10 creative-writing prompts and at {kinds['code'][2]} of the 10 code prompts",
+            f"at any of the {kinds['math'][3]} maths prompts or at {kinds['closed_qa'][3]} of the 10 closed questions",
+            f"tokens ({min(short)} to {max(short)} prompts, not the same ones in every row)",
+            f"depth 1 over depth 2 was {ratio[st_c][0][0]} on the stock build and {ratio[pr_c][0][0]} on the "
+            f"#33778 build, which later phases use; these are point estimates over "
+            f"{ratio[st_c][0][1].split('(')[1].rstrip(')')} prompts",
+            f"hold {ratio[st_c][4][2]} on the stock build and {ratio[pr_c][4][2]} on the #33778 build, from "
+            f"{ratio[st_c][2][1].split('(')[1].rstrip(')')} of the 100 prompts",
+            f"The results section's {sub[0]} and {sub[1]} are over the 51 prompts",
+            f"`spec-mtpe-n1` over `baseline` from {min(col(2))} to {max(col(2))} and depth 1 over depth 2 on the "
+            f"#33778 build from {min(col(7))} to {max(col(7))}",
+        ]
+        desc = " ".join(described_part().split())
+        self.assertEqual(kinds["brainstorming"][2], kinds["creative_writing"][2])
+        self.assertEqual([w for w in want_reg if w not in desc], [])
+        n1, n2 = ratio["spec-mtpe-n1 over baseline"], ratio["spec-mtpe-n2 over baseline"]
+        want_readme = [
+            f"{n1[0][0]} against {n1[2][0]} at depth 1 and {n2[0][0]} against {n2[2][0]} at depth 2 on the stock build",
+            f"depth 1 over depth 2 was {ratio[st_c][0][0]} on the stock build and {ratio[pr_c][0][0]} on the "
+            f"#33778 build",
+        ]
+        readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+        self.assertEqual([w for w in want_readme if w not in readme], [])
 
     def test_the_results_split_into_the_registered_and_the_described(self):
         self.assertEqual(registered_results() + described_part(), results_part())

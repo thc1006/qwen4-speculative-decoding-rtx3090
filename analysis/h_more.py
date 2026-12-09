@@ -1,6 +1,6 @@
-"""Phase H described after its results: where MTP's gain and the depth choice
-come from, by how far each response ran (PREREGISTRATION.md, "Phase H,
-described after the results, 2026-12-09").
+"""Phase H described after its results: MTP's gain and depth 1 over depth 2,
+by how far each response ran (PREREGISTRATION.md, "Phase H, described after
+the results, 2026-12-09").
 
     python3 analysis/h_more.py results/h1_<stamp>
 
@@ -18,13 +18,14 @@ Over the counted requests of analysis/h_report.py's `table`:
   build, as geometric means of per-request ratios over the request pairs (same
   block, same prompt) in which both responses reached 512 tokens, both stopped
   before it, or one of each, with the prompts behind the pairs and their mean
-  length ratio;
+  length ratio, and each class's share of the summed log ratio over all pairs;
 - the same ratios block by block, over all 100 prompts, beside the baseline's
   arithmetic mean rate.
 
 The classes are chosen by response length, which speculation itself changes;
-that is why the registration kept the prompts that reach 512 tokens in every
-request as a sensitivity analysis rather than the primary one.
+that is why Phase A's revision rejected the prompts that reach 512 tokens in
+every request as its primary analysis, and Phase H registered them as
+described, not judged.
 
 Nothing here is judged: these are descriptions written after the run, and the
 registered verdicts and decision stand as analysis/h_report.py gives them.
@@ -82,6 +83,8 @@ def main(argv: list[str]) -> int:
     tags = sorted({k[2] for k in rows})
     # what the description rests on: every request counted, none past the cap, no
     # prompt left out, and each arm's length for a prompt the same in every block
+    if tags != sorted(data["order"]):
+        raise SystemExit(f"{len(tags)} of the prompt file's {len(data['order'])} prompts have a counted request")
     if len(rows) != len(H.ARMS) * len(blocks) * len(tags) or len(blocks) != H.REPEATS:
         raise SystemExit(f"{len(rows)} counted requests: the description needs the complete square")
     if H.left_out(tab):
@@ -100,7 +103,7 @@ def main(argv: list[str]) -> int:
     for arm in H.ARMS:
         xs = [r for k, r in rows.items() if k[0] == arm]
         capped = [r for r in xs if r["predicted_n"] == CAP]
-        print(f"| {arm} | {len(xs)} | {len(capped)} | {sum(not (r.get('content') or '').strip() for r in capped)} | "
+        print(f"| {arm} | {len(xs)} | {len(capped)} | {sum(not r['content'].strip() for r in capped)} | "
               f"{st.mean(r['predicted_n'] for r in xs):.1f} |")
 
     print("\n## Prompts by kind and class (each prompt's length is the same in every block)\n")
@@ -123,8 +126,9 @@ def main(argv: list[str]) -> int:
         print(f"| {arm} | " + " | ".join(cells) + " |")
 
     print("\n## Ratios by pair class (geometric mean of per-request ratios; pairs (prompts); mean length ratio)\n")
-    print("| comparison | " + " | ".join(CLASSES) + " | all pairs |")
-    print("|---|" + "---|" * (len(CLASSES) + 1))
+    print("| comparison | " + " | ".join(CLASSES) + " | all pairs | share of the summed log ratio, "
+          + ", ".join(CLASSES) + " |")
+    print("|---|" + "---|" * (len(CLASSES) + 2))
     for label, num, den in comparisons():
         groups = {c: [] for c in CLASSES}
         for (arm, blk, tag), x in rows.items():
@@ -136,6 +140,8 @@ def main(argv: list[str]) -> int:
         cells = [f"{gmean([r for r, _ in g]):.4f}; {len(g)} ({len(g) // len(blocks)}); "
                  f"{st.mean(l for _, l in g):.3f}" if g else "-" for g in (groups[c] for c in CLASSES)]
         cells.append(f"{gmean([r for r, _ in everything]):.4f}; {len(everything)}")
+        total = sum(math.log(r) for r, _ in everything)
+        cells.append(", ".join(f"{100 * sum(math.log(r) for r, _ in groups[c]) / total:.0f} %" for c in CLASSES))
         print(f"| {label} | " + " | ".join(cells) + " |")
 
     print("\n## By block (ratios: geometric mean of per-request ratios over the block's prompts)\n")

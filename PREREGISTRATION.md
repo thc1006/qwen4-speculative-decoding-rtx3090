@@ -4102,13 +4102,15 @@ the cap at all 10 general questions, at 9 of the 10 brainstorming and of the
 at any of the 10 maths prompts or at 8 of the 10 closed questions.
 
 Median decode rate in tokens a second, over the responses shorter than 128
-tokens (3 to 5 prompts) and over those at the cap:
+tokens (3 to 5 prompts, not the same ones in every row) and over those at the
+cap:
 
 | arm | shorter than 128 tokens | at the cap |
 |---|---|---|
 | `baseline` | 123.6 | 123.1 |
 | `spec-mtpe-n1` | 169.6 | 156.0 |
 | `spec-mtpe-n2` | 195.6 | 157.3 |
+| `baseline-pr33778` | 123.2 | 123.0 |
 | `spec-mtpe-n1-pr33778` | 172.7 | 154.3 |
 | `spec-mtpe-n2-pr33778` | 199.1 | 157.9 |
 
@@ -4127,13 +4129,16 @@ prompts behind them:
 
 MTP's gain was smaller at the prompts whose responses ran to the cap than at
 those that stopped before it, and so was depth 2's margin over depth 1. At
-the cap, depth 1 over depth 2 was 0.9796 on the stock build, at the rule's
-2 % line, and 0.9643 on the #33778 build, which later phases use; the choice
-of depth 2 rests most on the prompts that stopped early. The two classes are
-different prompts, so these figures do not separate the part of a response
-being decoded from the kind of prompt; and they are chosen by response
-length, which speculation changes, which is why the registration kept the
-capped prompts as a sensitivity analysis and not the primary one. The results
+the cap, depth 1 over depth 2 was 0.9796 on the stock build and 0.9643 on the
+#33778 build, which later phases use; these are point estimates over 53
+prompts, and the rule judges a bound, not an estimate. Of the summed log
+ratio of depth 1 over depth 2 over all 600 pairs, the pairs that stopped
+before the cap hold 75 % on the stock build and 66 % on the #33778 build,
+from 42 of the 100 prompts. The two classes are different prompts, so these
+figures do not separate the part of a response being decoded from the kind
+of prompt. They are also chosen by response length, which speculation
+changes: that is why Phase A's revision rejected such a set as its primary
+analysis, and Phase H registered it as described, not judged. The results
 section's 0.9803 and 0.9650 are over the 51 prompts at which all six arms
 reached the cap; the table keeps, for each comparison, the prompts at which
 its own two arms did.
