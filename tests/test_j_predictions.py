@@ -36,6 +36,7 @@ G = JP.G
 OUTPUT = ROOT / "analysis" / "j_predictions_output.md"
 PROVENANCE = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
 MANIFEST = ROOT / JP.MANIFEST
+FALLBACK = ROOT / JP.FALLBACK_MANIFEST
 G_REPORT = ROOT / "analysis" / "g_report_g1_20261208_110258.md"
 RESULTS = "### Phase J results, "
 DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
@@ -127,6 +128,40 @@ class TheOutput(unittest.TestCase):
         for got in (None, {1024: 120, 16384: 120, 65536: 180}, {1024: 120, 16384: 120, 113664: 300}):
             with self.subTest(limits=got), mock.patch.object(JP.G, "registered_limits", lambda top, got=got: got):
                 stops(self, JP.main, "no hang limits")
+
+    def test_it_refuses_pilots_git_does_not_track(self):
+        # each of Phase G's three load pilots, which the fallback's figures read
+        for rel in JP.PILOTS_G.values():
+            with self.subTest(rel=rel), mock.patch.object(
+                    JP, "untracked_or_modified", lambda r, rel=rel: [f"{r}/extra.json"] if r == rel else []):
+                stops(self, JP.main, "git does not track")
+
+    def doctored_fallback(self, edit):
+        """JP.main with the fallback's manifest replaced by an edited copy."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: [f.unlink() for f in Path(d).glob("*")] and None)
+        man = json.loads(FALLBACK.read_text(encoding="utf-8"))
+        edit(man)
+        f = Path(d) / FALLBACK.name
+        f.write_text(json.dumps(man), encoding="utf-8")
+        return mock.patch.object(JP, "FALLBACK_MANIFEST", str(f))
+
+    def test_a_fallback_manifest_with_other_levels_stops_it(self):
+        for i, other in ((3, 113664), (3, 97280), (2, 65535), (0, 1000)):
+            def edit(man, i=i, other=other):
+                man["lengths"][i] = other
+            with self.subTest(index=i, level=other), self.doctored_fallback(edit):
+                stops(self, JP.main, "levels")
+
+    def test_a_fallback_prompt_below_the_top_that_is_not_phase_gs_stops_it(self):
+        # every document at every level below the top
+        for doc in json.loads(MANIFEST.read_text(encoding="utf-8"))["documents"]:
+            for lv in G.LOW:
+                def edit(man, doc=doc, lv=lv):
+                    x = next(x for x in man["prompts"] if x["doc"] == doc and x["length"] == lv)
+                    x["start_char"] += 1
+                with self.subTest(doc=doc, level=lv), self.doctored_fallback(edit):
+                    stops(self, JP.main, "below the top level")
 
     def doctor(self, edit):
         """G.table with `edit` applied to a copy of its rows."""
@@ -234,7 +269,8 @@ class TheRegistration(unittest.TestCase):
     def test_every_identifier_in_phase_j_is_in_a_committed_file(self):
         prov = PROVENANCE.read_text(encoding="utf-8")
         hashed = {hashlib.sha256(PROVENANCE.read_bytes()).hexdigest(),
-                  hashlib.sha256(MANIFEST.read_bytes()).hexdigest()}
+                  hashlib.sha256(MANIFEST.read_bytes()).hexdigest(),
+                  hashlib.sha256(FALLBACK.read_bytes()).hexdigest()}
         ids = set(re.findall(r"\b[0-9a-f]{40}\b|\b[0-9a-f]{64}\b", phase_j_section()))
         self.assertTrue(ids)
         self.assertEqual(sorted(i for i in ids if i not in prov and i not in hashed), [])
@@ -243,6 +279,8 @@ class TheRegistration(unittest.TestCase):
         reg = joined(phase_j_section())
         sha = hashlib.sha256(MANIFEST.read_bytes()).hexdigest()
         self.assertEqual(re.findall(r"`bench/g_prompts_manifest_114688\.json`, sha256 `([0-9a-f]{64})`", reg), [sha])
+        fb = hashlib.sha256(FALLBACK.read_bytes()).hexdigest()
+        self.assertEqual(re.findall(r"`bench/g_prompts_manifest_106496\.json`, sha256 `([0-9a-f]{64})`", reg), [fb])
         rec = hashlib.sha256(PROVENANCE.read_bytes()).hexdigest()
         self.assertEqual(re.findall(r"`docs/builds/a274a3948-pr33778\.PROVENANCE\.txt` \(sha256 ([0-9a-f]{64})\)",
                                     reg), [rec])
@@ -282,6 +320,19 @@ class TheRegistration(unittest.TestCase):
         self.assertIn(f"`max_tokens` {JP.GEN}", reg)
         self.assertIn("three of the four blocks", reg)
         self.assertEqual(JP.MIN_BLOCKS, 3)
+        # the choice's level: Phase A's one-sided 95 %, not Phase G's 97.5 %
+        self.assertEqual(round(JP.CHOICE_ONE_SIDED, 6), 0.95)
+        self.assertIn("with Phase A's one-sided 95 % upper bound (the upper end of the two-sided 90 % interval) "
+                      "against 0.98", reg)
+        self.assertIn(f"to a context of {JP.FALLBACK_CTX:,} tokens with a top level of {JP.FALLBACK_TOP:,}", reg)
+
+    def test_the_fallbacks_prompts_below_the_top_are_phase_gs(self):
+        fb = json.loads(FALLBACK.read_text(encoding="utf-8"))
+        g = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        self.assertEqual(fb["lengths"], [*G.LOW, JP.FALLBACK_TOP])
+        self.assertEqual([x for x in fb["prompts"] if x["length"] in G.LOW],
+                         [x for x in g["prompts"] if x["length"] in G.LOW])
+        self.assertEqual(len([x for x in fb["prompts"] if x["length"] == JP.FALLBACK_TOP]), len(JP.DOCS))
 
     def test_the_predictions_are_the_outputs_in_order(self):
         out = OUTPUT.read_text(encoding="utf-8").split("## Predictions, as registered", 1)[1]
