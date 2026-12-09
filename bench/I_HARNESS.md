@@ -350,3 +350,10 @@ test and mutation in `tests/test_phase_i.py`, `tests/test_i_stream.py` and
   stream that was not answered and only for a request with no part of its own
   in the server log. The fake server sends a streamed request's status line
   before prefill, as the server's begin result does.
+- After the recheck of 21286cb: a crash moved back to a broken stream is that
+  stream's sending, which its row already weighs, so `analysis/i_report.py`
+  gives the crash no prompt tokens (`sent_once`) and the crash rule counts the
+  sending once; the moved record takes its error and times from the broken
+  request's sending and names the request that found it (`found_by`,
+  `found_by_error`). The fake server's HTTP 500 comes before any prefill, and
+  `status_500_bare` gives one with no line in the log.
