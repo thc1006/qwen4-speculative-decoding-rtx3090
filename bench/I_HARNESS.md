@@ -357,3 +357,11 @@ test and mutation in `tests/test_phase_i.py`, `tests/test_i_stream.py` and
   request's sending and names the request that found it (`found_by`,
   `found_by_error`). The fake server's HTTP 500 comes before any prefill, and
   `status_500_bare` gives one with no line in the log.
+- After the recheck of cfb194f: each request's part of the server log is
+  known by the count of `new prompt` lines taken before it was sent
+  (`LogParts`), not by position, so a request answered with an HTTP error
+  before its part leaves no other request's part to its row; a crash is moved
+  back only when the broken request has its own part and the next request
+  none; a moved crash weighs no tokens only when its row counts some, and a
+  row that counts none takes its prompt's count from the arm's answered
+  requests, else other arms', as Phase H counts a crash of unknown count.
