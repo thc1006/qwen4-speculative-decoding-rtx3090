@@ -67,6 +67,8 @@ CONF (JSON):
                   stream_pings    `n` pings first, `every_s` apart (0.2)
                   stream_pinghang pings every `every_s` from event `at` on,
                                   never answering
+                  stream_stall    `n` pings `every_s` apart first, then
+                                  nothing, the connection held open
 """
 from __future__ import annotations
 
@@ -336,7 +338,7 @@ def make_handler(sv: Server):
                     c["timings"][rule.get("key", "predicted_n")] = 0
             if do == "stream_error":
                 ev = ev[:at] + [("error", {"code": 500, "message": "fake failure", "type": "server_error"})]
-            if do == "stream_pings":
+            if do in ("stream_pings", "stream_stall"):
                 ev = [":"] * rule.get("n", 2) + ev
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -353,8 +355,10 @@ def make_handler(sv: Server):
                     while True:
                         self.write_chunk(b":\n\n")
                         time.sleep(rule.get("every_s", 0.2))
-                if do == "stream_pings" and raw == b":\n\n":
+                if do in ("stream_pings", "stream_stall") and raw == b":\n\n":
                     time.sleep(rule.get("every_s", 0.2))
+                if do == "stream_stall" and raw != b":\n\n":
+                    time.sleep(10_000)
                 self.write_chunk(raw)
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
