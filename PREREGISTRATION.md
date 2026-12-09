@@ -4698,7 +4698,7 @@ the same way; the known negative tests that.
 `docs/builds/a274a3948-pr33778.PROVENANCE.txt` (sha256
 cb2791b91d8e790857fedbbc6a841d125e950688bf8b3e1f4c3537d41e9edf48), its commit
 5ad48a0798b5a832a1b480b0031ab4efa3784f65 and its tree
-7e0431bce466f98658f06a81b64d7fea40fdebcf. The driver checks the clone's tree
+7e0431bce466f98658f06a81b64d7fea40fdebcf; the driver checks the clone's tree
 and status, the libraries' sha256 and the binary's version line as it did for
 Phase H, and every arm-run's server log must name commit 5ad48a079. The stock
 build is not run.
@@ -4735,7 +4735,7 @@ load pilot and the run, set, read back, checked and restored as Phase G's
 "Clock state" says.
 
 **Prompts and requests.** `bench/prompts/h_prompts.jsonl`, sha256
-`dd35b1ef2d325a3a9289d19b78c52b6e508d57673f9b997abeb7af1ed8b32a04`: Phase H's
+`dd35b1ef2d325a3a9289d19b78c52b6e508d57673f9b997abeb7af1ed8b32a04`, Phase H's
 100 prompts, sent in the file's order with Phase H's system message. Phase H's
 request body: temperature 0, seed 42, thinking at the template's default,
 `max_tokens` 512, no `logprobs`, `cache_prompt` false, not streamed, one
@@ -4769,8 +4769,8 @@ baseline, with these changes:
 
 - A request's server must name its own build's commit, have its own build's
   libraries and name its arm's file as the model it loads.
-- A request unanswered within 120 s while its server lives is a hang, as in
-  Phase H.
+- A request unanswered within 120 s while its server lives is a hang, the same
+  rule as Phase H's.
 - A prompt is left out of every comparison if any counted request for it fails
   Phase A's 32-token or ending rule. A comparison needs, for each prompt kept,
   four of the eight blocks in which both of its requests counted; with more
