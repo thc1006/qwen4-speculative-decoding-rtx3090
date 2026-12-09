@@ -341,6 +341,28 @@ class TheStream(unittest.TestCase):
         self.assertFalse(k.row(N2, tags[1])["stream_ok"])
         self.assertEqual(k.row(N2, tags[2])["server_instance"], 2)
 
+    def test_an_http_error_before_any_part_of_the_log_moves_nothing(self):
+        """A request answered with an HTTP 500 before its `new prompt` line has no part of the log:
+        a crash after it stays with the request that crashed, classed from its own part, and no
+        row takes another request's part."""
+        for begin in (True, False):
+            for second, kw in (("die_silent", {}), ("crash", {"n4": True})):
+                k = IKit(conf={"max_tokens": 60, "stream_begin": begin})
+                tags = k.tags(4)
+                k.set_conf(rules=[k.rule(tags[1], "status_500_bare"), k.rule(tags[2], second, **kw)])
+                p = k.run(BENCH_ARMS=N2, BENCH_ONLY_TAGS=",".join(tags))
+                self.assertEqual(p.returncode, 1, (begin, second, p.stdout + p.stderr))
+                r = k.record(N2)
+                (c,) = r["crashed"]
+                own = second == "crash"
+                self.assertEqual((c.get("tag"), c.get("attempt"), c.get("server_instance"), c.get("found_by"),
+                                  c.get("class"), c.get("n4_checkpoint"), c.get("log_n_tokens")),
+                                 (tags[2], 1, 1, None, "D" if own else "O", own, WORDS[tags[2]] if own else None),
+                                 (begin, second))
+                self.assertEqual([(x["tag"], x["server_instance"], x["log_n_tokens"]) for x in r["rows"]],
+                                 [(tags[0], 1, WORDS[tags[0]]), (tags[1], 1, None), (tags[2], 2, WORDS[tags[2]]),
+                                  (tags[3], 2, WORDS[tags[3]])], (begin, second))
+
     def test_a_crash_with_no_status_after_an_answered_request_is_its_own(self):
         """A request answered and counted, then one that gets no status line and loses its server:
         the crash is the second's, and the first keeps its counted row alone."""
@@ -924,6 +946,9 @@ def h_mean(arm: str, p: str) -> float:
 
 
 ACC = {BASE: 0.0, N1: 0.45, N2: 0.56, NOSTREAM: 0.56}
+# a prompt's tokens as the fake server counts them, its system and user messages' words
+WORDS = {p["tag"]: len(f"{p['system']}\n{p['user']}".split()) for p in
+         (json.loads(x) for x in (ROOT / "bench" / "prompts" / "h_prompts.jsonl").read_text().splitlines())}
 
 
 class IRun:
@@ -1004,7 +1029,7 @@ class IRun:
 
     def row(self, arm: str, b: int, tag: str, attempt=1, k=1, **kw) -> dict:
         n = self.length(arm, tag)
-        tok = 100 + ORDER.index(tag)
+        tok = WORDS[tag]
         acc = (lambda x: int(ACC[arm] * (x - 1)))
         dn = (lambda x: int(acc(x) / 0.8) if acc(x) else 0)
         steps = [[1, 0.001, 0, 0, 30.0]]
@@ -1582,42 +1607,74 @@ def retry_with(run: "IRun", **fields) -> None:
 
 class TheTokensSentOnce(unittest.TestCase):
     """A crash the runner moves back to a broken stream is that stream's one sending: the arm's
-    prompt tokens, which weigh the crash rule, count it once (the row's), in every sequence that
-    moves one."""
+    prompt tokens, which weigh the crash rule, count every sending once, in every sequence that
+    moves one and in those that must not."""
+
+    CASES = {
+        # name: (tags, rules, moved crashes, the conf's stream_begin)
+        "a stream cut, then a dying server": (3, [(1, "stream_close_dying", {"at": 30, "die_after_s": 3})], 1, True),
+        "an HTTP 500, then no status": (4, [(1, "status_500", {}), (2, "die_silent", {})], 1, True),
+        "two error events, then no status": (5, [(1, "stream_error", {"at": 10}), (2, "stream_error", {"at": 10}),
+                                                 (3, "die_silent", {})], 1, True),
+        "two cut streams in a row": (4, [(1, "stream_close_dying", {"at": 30, "die_after_s": 3}),
+                                         (2, "stream_close_dying", {"at": 30, "die_after_s": 3})], 2, True),
+        # the broken request has no part of the log: nothing is moved, whatever follows
+        "an HTTP 500 before any part, then no status": (4, [(1, "status_500_bare", {}), (2, "die_silent", {})], 0,
+                                                        True),
+        "the same without the status line before prefill": (4, [(1, "status_500_bare", {}), (2, "die_silent", {})],
+                                                            0, False),
+        "an HTTP 500 before any part, then a prefill crash": (4, [(1, "status_500_bare", {}),
+                                                                  (2, "crash", {"n4": True})], 0, True),
+        "the same, the crash with no status line": (4, [(1, "status_500_bare", {}), (2, "crash", {"n4": True})], 0,
+                                                    False),
+    }
 
     def test_each_sending_weighs_its_prompt_once(self):
-        cases = {
-            "a stream cut, then a dying server": (3, [(1, "stream_close_dying", {"at": 30, "die_after_s": 3})]),
-            "an HTTP 500, then no status": (4, [(1, "status_500", {}), (2, "die_silent", {})]),
-            "two error events, then no status": (5, [(1, "stream_error", {"at": 10}), (2, "stream_error", {"at": 10}),
-                                                     (3, "die_silent", {})]),
-            "two cut streams in a row": (4, [(1, "stream_close_dying", {"at": 30, "die_after_s": 3}),
-                                             (2, "stream_close_dying", {"at": 30, "die_after_s": 3})]),
-        }
-        for name, (n, rules) in cases.items():
-            k = IKit(conf={"max_tokens": 60})
+        for name, (n, rules, n_moved, begin) in self.CASES.items():
+            k = IKit(conf={"max_tokens": 60, "stream_begin": begin})
             tags = k.tags(n)
             k.set_conf(rules=[k.rule(tags[i], do, **kw) for i, do, kw in rules])
             p = k.run(BENCH_ARMS=N2, BENCH_ONLY_TAGS=",".join(tags))
-            self.assertEqual(p.returncode, 1, (name, p.stdout + p.stderr))
+            self.assertIn(p.returncode, (0, 1), (name, p.stdout + p.stderr))
             rec = k.record(N2)
             moved = [c for c in rec["crashed"] if c.get("found_by")]
-            self.assertEqual(len(moved), 2 if name == "two cut streams in a row" else 1, (name, rec["crashed"]))
+            self.assertEqual(len(moved), n_moved, (name, rec["crashed"]))
             self.assertEqual(sorted(x["tag"] for x in rec["rows"]), sorted(tags), name)
+            # each row's part of the log is its own, or none
+            for x in rec["rows"]:
+                bare = any(i for i, do, _ in rules if do == "status_500_bare" and tags[i] == x["tag"]
+                           and x["server_instance"] == 1)
+                self.assertEqual(x["log_n_tokens"], None if bare else WORDS[x["tag"]], (name, x["tag"]))
             if name == "an HTTP 500, then no status":
                 # an error as the first result: its part of the log has no prefill
                 self.assertEqual((k.row(N2, tags[1])["batch_starts"], k.row(N2, tags[1])["checkpoints"]), ([], []))
                 self.assertFalse(moved[0]["n4_checkpoint"])
-            # each request the servers took is one sending, its prompt's words the fake server's count
-            words = {t: len("\n".join((next(x["system"] for x in k.prompts if x["tag"] == t), k.user(t))).split())
-                     for t in tags}
             run = IRun()
             run.recs[("sq1", N2, 0)].update(rows=rec["rows"], crashed=rec["crashed"])
             data = run.data()
             mine = [a for a in data["attempts"] if (a["arm"], a["block"]) == (N2, 0)]
-            self.assertEqual(sum(a["tokens"] for a in mine), sum(words[x["tag"]] for x in rec["rows"]), name)
-            self.assertTrue(all(a["tokens"] == 0 for a in mine if a["crash"] is not None), name)
-            self.assertTrue(any("weighs no tokens of its own" in x for x in data["notes"]), name)
+            # every request a server took, a row or a crash not moved, is one sending of its prompt
+            want = (sum(WORDS[x["tag"]] for x in rec["rows"])
+                    + sum(WORDS[c["tag"]] for c in rec["crashed"] if not c.get("found_by") and c.get("sent")))
+            self.assertEqual(sum(a["tokens"] for a in mine), want, name)
+            for a in mine:
+                if a["crash"] is not None:
+                    self.assertEqual(a["tokens"], 0 if a["crash"].get("found_by") else WORDS[a["tag"]], (name, a["tag"]))
+            self.assertEqual(any("weighs no tokens of its own" in x for x in data["notes"]), bool(n_moved), name)
+
+    def test_a_moved_crash_whose_row_counts_nothing_is_weighed_as_any_crash(self):
+        def att(answered, tokens, found_by=None):
+            return {"round": "sq1", "arm": N2, "block": 0, "tag": ORDER[3], "attempt": 1, "instance": 1,
+                    "answered": answered, "tokens": tokens,
+                    "crash": None if answered else {"found_by": found_by}}
+        for row_tokens, want in ((17, 0), (0, 17)):
+            attempts = [att(True, row_tokens), att(False, 17, ORDER[4])]
+            IR.sent_once(attempts, [])
+            self.assertEqual(attempts[1]["tokens"], want, row_tokens)
+        # a crash not moved keeps its count beside its row
+        attempts = [att(True, 17), att(False, 17)]
+        IR.sent_once(attempts, [])
+        self.assertEqual(attempts[1]["tokens"], 17)
 
 
 class TheICrashLines(unittest.TestCase):
@@ -1629,7 +1686,7 @@ class TheICrashLines(unittest.TestCase):
         rc, text = run.report()
         # the crash's line in the Crashes section (a note on its tokens, above it, starts the same way)
         line = next(x for x in text.splitlines() if x.startswith(f"- sq1 {N2} rep1 {ORDER[10]} attempt 1 instance "))
-        self.assertIn(f"its server outlived the wait after this stream broke and refused {ORDER[11]}, which was "
+        self.assertIn(f"its server outlived the wait after this stream broke and refused or closed {ORDER[11]}, which was "
                       f"sent again", line)
         other = next(x for x in text.splitlines() if x.startswith(f"- sq1 {N2} rep1 {ORDER[20]} attempt 1 instance "))
         self.assertNotIn("outlived the wait", other)
