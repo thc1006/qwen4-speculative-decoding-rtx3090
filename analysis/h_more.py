@@ -67,6 +67,28 @@ def gmean(vals: list[float]) -> float:
     return math.exp(st.mean(math.log(v) for v in vals))
 
 
+def refuse(holds: bool, why: str) -> None:
+    """Stop before printing a sentence the data do not bear out."""
+    if not holds:
+        raise SystemExit(f"the text does not fit the data: {why}")
+
+
+def tick(label: str) -> str:
+    num, den = label.split(" over ")
+    return f"`{num}` over `{den}`"
+
+
+def registered_sentence(at_sets: dict, every: set) -> str:
+    """Which comparisons' class at the cap is the registered set, named from the data."""
+    same = [label for label, tags in at_sets.items() if tags == every]
+    if not same:
+        return "None of the classes here, taken comparison by comparison, was registered."
+    ticks = [tick(label) for label in same]
+    named = ticks[0] if len(ticks) == 1 else ", ".join(ticks[:-1]) + " and " + ticks[-1]
+    return (f"For {named}, the class at the cap is that set; the other classes here, taken comparison by "
+            f"comparison, were not registered.")
+
+
 def comparisons() -> list[tuple[str, str, str]]:
     """(label, numerator arm, denominator arm), in the report's order."""
     out = []
@@ -146,6 +168,7 @@ def main(argv: list[str]) -> int:
                        for label, num, den in comparisons()} for blk in blocks}
     base_block = {blk: st.mean(rate(rows[(H.BASE[H.STOCK], blk, t)]) for t in tags) for blk in blocks}
     every = [t for t in tags if at_cap[t] == len(H.ARMS)]
+    refuse(bool(every), "no prompt at which every request reached the cap (\"over those prompts\")")
     choice = {b: f"{H.MTP[b][0]} over {H.MTP[b][1]}" for b in H.BUILDS}
     sub = {b: gmean([rate(rows[(H.MTP[b][0], blk, t)]) / rate(rows[(H.MTP[b][1], blk, t)])
                      for t in every for blk in blocks]) for b in H.BUILDS}
@@ -190,14 +213,11 @@ def main(argv: list[str]) -> int:
     AT, ONE, BEFORE = CLASSES
     mtp = [f"{a} over {H.BASE[b]}" for b in H.BUILDS for a in H.MTP[b]]
 
-    def refuse(holds: bool, why: str) -> None:
-        if not holds:
-            raise SystemExit(f"the text does not fit the data: {why}")
     named = ("general_qa", "brainstorming", "creative_writing", "code", "math", "closed_qa")
     refuse(all(k in kinds for k in named), "a kind the kinds sentence names has no prompt")
-    refuse(all(stats[l][c][1] for l in stats for c in (AT, BEFORE)),
-           "a comparison with no pair at the cap or none before it (the tables print both)")
-    refuse(all(bands[a][0] and bands[a][-1] for a in H.ARMS),
+    refuse(all(stats[l][BEFORE][1] for l in stats),
+           "a comparison with no pair before the cap (the tables print it)")
+    refuse(all(bands[a][0] for a in H.ARMS),
            "an arm with no response in a band the rate table prints")
     refuse(all(r["finish_reason"] == "length" for r in rows.values() if r["predicted_n"] == CAP),
            "a response at the cap did not end by length (\"cut at the cap\")")
@@ -214,9 +234,9 @@ def main(argv: list[str]) -> int:
     refuse(kinds["general_qa"][1] == kinds["general_qa"][0], "a general question below the cap (\"at all\")")
     refuse(kinds["math"][2] == kinds["math"][0], "a maths prompt at the cap (\"at any of\")")
     refuse(stats[choice[H.STOCK]][AT][2] == stats[choice[H.ALT]][AT][2],
-           "the two builds' choices differ in their prompts at the cap (one count is printed)")
+           "the two builds' choices differ in their numbers of prompts at the cap (one count is printed)")
     refuse(stats[choice[H.STOCK]][BEFORE][2] == stats[choice[H.ALT]][BEFORE][2],
-           "the two builds' choices differ in their prompts before the cap (one count is printed)")
+           "the two builds' choices differ in their numbers of prompts before the cap (one count is printed)")
     refuse(all(stats[l][AT][0] > 1 for l in mtp), "an MTP arm is not faster than its baseline at the cap")
     refuse(all(stats[l][BEFORE][0] > 1 for l in mtp), "an MTP arm is not faster than its baseline before the cap")
     refuse(all(stats[l][AT][0] < stats[l][BEFORE][0] for l in mtp), "MTP's gain is not smaller at the cap")
@@ -225,17 +245,9 @@ def main(argv: list[str]) -> int:
     refuse(all(stats[choice[b]][AT][0] > stats[choice[b]][BEFORE][0] for b in H.BUILDS),
            "depth 2's margin is not smaller at the cap")
     # last: with every direction above holding, only the class of mixed pairs can push it out
-    refuse(all(0 <= stats[choice[b]][BEFORE][4] <= 100 for b in H.BUILDS),
-           "a share of the summed log ratio outside 0 to 100 %")
-    registered = [l for l in stats if stats[l]["tags"][AT] == set(every)]
-    tick = lambda l: f"`{l.split(' over ')[0]}` over `{l.split(' over ')[1]}`"  # noqa: E731
-    if registered:
-        named_reg = ", ".join(tick(l) for l in registered[:-1]) + (" and " if len(registered) > 1 else "") \
-            + tick(registered[-1])
-        reg_classes = (f"For {named_reg} the class at the cap is that set; the other classes here, taken "
-                       f"comparison by comparison, were not registered.")
-    else:
-        reg_classes = "None of the classes here, taken comparison by comparison, was registered."
+    refuse(all(stats[choice[b]][BEFORE][4] >= 0 for b in H.BUILDS), "a share of the summed log ratio below 0 %")
+    refuse(all(stats[choice[b]][BEFORE][4] <= 100 for b in H.BUILDS), "a share of the summed log ratio above 100 %")
+    reg_classes = registered_sentence({l: stats[l]["tags"][AT] for l in stats}, set(every))
     f4 = lambda x: f"{x:.4f}"  # noqa: E731
     n1s, n2s = H.MTP[H.STOCK]
     st_c, al_c = stats[choice[H.STOCK]], stats[choice[H.ALT]]

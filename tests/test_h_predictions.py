@@ -189,40 +189,39 @@ class TheDescriptionsChecks(unittest.TestCase):
         tab = self.tab0()
         return [t for t in sorted({k[2] for k in tab}) if pred(t, lambda a: tab[(a, 0, t)]["row"]["predicted_n"])]
 
-    def test_an_mtp_arm_not_faster_than_its_baseline_in_a_class(self):
+    def test_an_mtp_arm_not_faster_than_its_baseline_at_the_cap(self):
         self.refused(self.scale("spec-mtpe-n1", True, 2.0), "not faster than its baseline at the cap")
 
     def test_another_build_and_depth_not_faster_at_the_cap(self):
         self.refused(self.scale("spec-mtpe-n2-pr33778", True, 2.0), "not faster than its baseline at the cap")
 
     def test_an_mtp_arm_not_faster_than_its_baseline_before_the_cap(self):
-        self.refused(self.scale("spec-mtpe-n1", False, 2.0), "not faster than its baseline before the cap")
+        self.refused(self.scale("spec-mtpe-n2-pr33778", False, 2.0), "not faster than its baseline before the cap")
 
     def test_mtps_gain_not_smaller_at_the_cap(self):
-        self.refused(self.scale("spec-mtpe-n1", True, 0.5), "MTP's gain is not smaller at the cap")
+        self.refused(self.scale("spec-mtpe-n2-pr33778", True, 0.5), "MTP's gain is not smaller at the cap")
 
-    def test_depth_1_not_below_depth_2_in_a_class(self):
-        self.refused(self.scale("spec-mtpe-n2", True, 1.05), "depth 1 is not below depth 2 at the cap")
+    def test_depth_1_not_below_depth_2_at_the_cap(self):
+        self.refused(self.scale("spec-mtpe-n2-pr33778", True, 1.05), "depth 1 is not below depth 2 at the cap")
 
     def test_depth_1_not_below_depth_2_before_the_cap(self):
-        self.refused(self.scale("spec-mtpe-n2", False, 1.10), "depth 1 is not below depth 2 before the cap")
+        self.refused(self.scale("spec-mtpe-n2-pr33778", False, 1.12), "depth 1 is not below depth 2 before the cap")
 
     def test_depth_2s_margin_not_smaller_at_the_cap(self):
-        self.refused(self.scale("spec-mtpe-n2", True, 0.9), "depth 2's margin is not smaller at the cap")
+        self.refused(self.scale("spec-mtpe-n2-pr33778", True, 0.94), "depth 2's margin is not smaller at the cap")
+
+    def late(self, cap: bool):
+        """One request of the #33778 build's depth-2 arm in the last block, at or below the cap."""
+        return sorted(k for k, v in self.tab0().items() if k[0] == "spec-mtpe-n2-pr33778" and k[1] == 5
+                      and (v["row"]["predicted_n"] == HM.CAP) == cap)[-1]
 
     def test_a_response_at_the_cap_that_did_not_end_by_length(self):
-        def edit(tab):
-            capped = sorted(k for k, v in tab.items() if v["row"]["predicted_n"] == HM.CAP)[0]
-            for (a, b, t), v in tab.items():
-                if a == capped[0] and t == capped[2]:
-                    v["row"]["finish_reason"] = "stop"
-        self.refused(edit, "did not end by length")
+        key = self.late(True)
+        self.refused(lambda tab: tab[key]["row"].update(finish_reason="stop"), "did not end by length")
 
     def test_a_response_below_the_cap_that_ended_by_length(self):
-        def edit(tab):
-            below = sorted(k for k, v in tab.items() if v["row"]["predicted_n"] < HM.CAP)[0]
-            tab[below]["row"]["finish_reason"] = "length"
-        self.refused(edit, "below the cap ended by length")
+        key = self.late(False)
+        self.refused(lambda tab: tab[key]["row"].update(finish_reason="length"), "below the cap ended by length")
 
     def test_a_general_question_below_the_cap(self):
         tag = next(t for (a, b, t) in self.real_keys() if t.endswith("_general_qa"))
@@ -234,11 +233,11 @@ class TheDescriptionsChecks(unittest.TestCase):
 
     def test_the_two_builds_choices_with_different_counts(self):
         tag = self.every_arm_at_the_cap("code")
-        self.refused(self.lengths(("spec-mtpe-n1-pr33778",), tag, 400), "differ in their prompts at the cap")
+        self.refused(self.lengths(("spec-mtpe-n1-pr33778",), tag, 400), "numbers of prompts at the cap")
 
     def test_the_two_builds_choices_with_different_counts_before_the_cap(self):
         tag = self.tags_where(lambda t, n: t.endswith("_closed_qa") and all(n(a) < HM.CAP for a in HP_ARMS))[0]
-        self.refused(self.lengths(("spec-mtpe-n1-pr33778",), tag, HM.CAP), "differ in their prompts before the cap")
+        self.refused(self.lengths(("spec-mtpe-n1-pr33778",), tag, HM.CAP), "numbers of prompts before the cap")
 
     def test_no_pair_with_one_response_at_the_cap(self):
         # every arm's response to a prompt as long as the baseline's
@@ -254,23 +253,32 @@ class TheDescriptionsChecks(unittest.TestCase):
 
     def test_a_server_that_answered_in_two_blocks(self):
         def edit(tab):
-            pid = tab[("baseline", 0, "gsm665_math")]["row"]["server_pid"]
-            tab[("baseline", 1, "gsm665_math")]["row"]["server_pid"] = pid
+            pid = tab[("spec-mtpe-n2-pr33778", 3, "gsm665_math")]["row"]["server_pid"]
+            tab[("spec-mtpe-n2-pr33778", 5, "gsm665_math")]["row"]["server_pid"] = pid
         self.refused(edit, "a server answered in two blocks")
 
-    def test_a_share_outside_0_to_100(self):
-        # the stock build's pairs with one response at the cap made far slower at depth 2
+    def slow_mixed(self, n1: str, n2: str, by: float):
+        """`n2` made `by` times as slow at the prompts where it and `n1` fall on either side of the cap."""
         tab = self.tab0()
         mixed = {t for t in {k[2] for k in tab}
-                 if (tab[("spec-mtpe-n1", 0, t)]["row"]["predicted_n"] == HM.CAP)
-                 != (tab[("spec-mtpe-n2", 0, t)]["row"]["predicted_n"] == HM.CAP)}
+                 if (tab[(n1, 0, t)]["row"]["predicted_n"] == HM.CAP) != (tab[(n2, 0, t)]["row"]["predicted_n"] == HM.CAP)}
         self.assertTrue(mixed)
 
         def edit(t2):
             for (a, b, t), v in t2.items():
-                if a == "spec-mtpe-n2" and t in mixed:
-                    v["row"]["predicted_ms"] *= 5
-        self.refused(edit, "outside 0 to 100")
+                if a == n2 and t in mixed:
+                    v["row"]["predicted_ms"] *= by
+        return edit
+
+    def test_a_share_below_0(self):
+        self.refused(self.slow_mixed("spec-mtpe-n1-pr33778", "spec-mtpe-n2-pr33778", 5), "below 0 %")
+
+    def test_a_share_above_100(self):
+        self.refused(self.slow_mixed("spec-mtpe-n1", "spec-mtpe-n2", 2), "above 100 %")
+
+    def test_no_prompt_with_every_request_at_the_cap(self):
+        capped = self.tags_where(lambda t, n: n("spec-mtpe-n2-pr33778") == HM.CAP)
+        self.refused(self.lengths(("spec-mtpe-n2-pr33778",), capped, 500), "no prompt at which every request")
 
     def test_a_kind_the_sentence_names_with_no_prompt(self):
         def edit_data(data):
@@ -285,7 +293,7 @@ class TheDescriptionsChecks(unittest.TestCase):
 
     def test_a_comparison_with_no_pair_before_the_cap(self):
         tags = self.tags_where(lambda t, n: True)
-        self.refused(self.lengths(HP_ARMS, tags, HM.CAP), "none before it")
+        self.refused(self.lengths(HP_ARMS, tags, HM.CAP), "no pair before the cap")
 
     def test_the_two_baselines_lengths_differ(self):
         tag = self.every_arm_at_the_cap("code")
@@ -308,6 +316,27 @@ class TheDescriptionsChecks(unittest.TestCase):
     def test_a_length_that_differs_between_blocks(self):
         self.refused(lambda tab: tab[("baseline", 0, "gsm665_math")]["row"].update(predicted_n=144),
                      "differs between blocks")
+
+
+class TheRegisteredSentence(unittest.TestCase):
+    """Which comparisons' class at the cap is the registered set, worded from the data."""
+
+    def test_none(self):
+        self.assertEqual(HM.registered_sentence({"a over b": {1}, "c over d": {1, 2}}, {3}),
+                         "None of the classes here, taken comparison by comparison, was registered.")
+
+    def test_one_and_two_and_three(self):
+        tail = ", the class at the cap is that set; the other classes here, taken comparison by comparison, " \
+               "were not registered."
+        self.assertEqual(HM.registered_sentence({"a over b": {1}, "c over d": {2}}, {2}), "For `c` over `d`" + tail)
+        self.assertEqual(HM.registered_sentence({"a over b": {2}, "c over d": {2}, "e over f": {3}}, {2}),
+                         "For `a` over `b` and `c` over `d`" + tail)
+        self.assertEqual(HM.registered_sentence({"a over b": {2}, "c over d": {2}, "e over f": {2}}, {2}),
+                         "For `a` over `b`, `c` over `d` and `e` over `f`" + tail)
+
+    def test_a_name_inside_another_is_named_once(self):
+        self.assertEqual(HM.registered_sentence({"n1 over b": {2}, "n1-x over b-x": {2}}, {2}).split(",")[0],
+                         "For `n1` over `b` and `n1-x` over `b-x`")
 
 
 class TheRegistration(unittest.TestCase):
