@@ -27,9 +27,10 @@ Over the counted requests of analysis/h_report.py's `table`:
   this text).
 
 The classes are chosen by response length, which speculation itself changes;
-that is why Phase A's revision rejected the prompts that reach 512 tokens in
-every request as its primary analysis, and Phase H registered them as
-described, not judged.
+for that reason, among others, Phase A's revision rejected such a set as its
+primary analysis. Phase H's registration describes, and does not judge, one
+set chosen by length (the prompts at which every request reached the cap) and
+gives no reason for it; none of the classes here was registered.
 
 Nothing here is judged: these are descriptions written after the run, and the
 registered verdicts and decision stand as analysis/h_report.py gives them.
@@ -179,21 +180,42 @@ def main(argv: list[str]) -> int:
     for blk in blocks:
         print(f"| {blk} | {base_block[blk]:.2f} | " + " | ".join(f"{per_block[blk][l]:.4f}" for l in stats) + " |")
 
-    # the shape the words below describe, checked before they are printed
-    AT, BEFORE = CLASSES[0], CLASSES[2]
+    # the shape the words below describe, checked before they are printed: each
+    # refusal names the sentence it protects
+    AT, ONE, BEFORE = CLASSES
     mtp = [f"{a} over {H.BASE[b]}" for b in H.BUILDS for a in H.MTP[b]]
-    assert all(stats[l][AT][0] < stats[l][BEFORE][0] for l in mtp), "MTP's gain is not smaller at the cap"
-    assert all(stats[choice[b]][AT][0] > stats[choice[b]][BEFORE][0] for b in H.BUILDS), \
-        "depth 2's margin is not smaller at the cap"
-    assert kinds["general_qa"][1] == kinds["general_qa"][0] and kinds["math"][2] == kinds["math"][0], \
-        "the kinds sentence's 'all' and 'any'"
-    assert stats[choice[H.STOCK]][AT][2] == stats[choice[H.ALT]][AT][2], "one count of prompts at the cap"
-    assert stats[choice[H.STOCK]][BEFORE][2] == stats[choice[H.ALT]][BEFORE][2], "one count before it"
-    assert stats[choice[H.STOCK]]["all"][1] == stats[choice[H.ALT]]["all"][1], "one count of pairs"
+
+    def refuse(holds: bool, why: str) -> None:
+        if not holds:
+            raise SystemExit(f"the text does not fit the data: {why}")
+    refuse(all(stats[l][c][0] > 1 for l in mtp for c in (AT, BEFORE)),
+           "an MTP arm is not faster than its baseline in a class (\"MTP's gain\")")
+    refuse(all(stats[l][AT][0] < stats[l][BEFORE][0] for l in mtp), "MTP's gain is not smaller at the cap")
+    refuse(all(stats[choice[b]][c][0] < 1 for b in H.BUILDS for c in (AT, BEFORE)),
+           "depth 1 is not below depth 2 in a class (\"depth 2's margin\")")
+    refuse(all(stats[choice[b]][AT][0] > stats[choice[b]][BEFORE][0] for b in H.BUILDS),
+           "depth 2's margin is not smaller at the cap")
+    refuse(all((r["predicted_n"] == CAP) == (r["finish_reason"] == "length") for r in rows.values()),
+           "a response at the cap did not end by length, or one below it did (\"cut at the cap\")")
+    refuse(kinds["general_qa"][1] == kinds["general_qa"][0] and kinds["math"][2] == kinds["math"][0],
+           "the kinds sentence's \"all\" and \"any\"")
+    refuse(stats[choice[H.STOCK]][AT][2] == stats[choice[H.ALT]][AT][2]
+           and stats[choice[H.STOCK]][BEFORE][2] == stats[choice[H.ALT]][BEFORE][2]
+           and stats[choice[H.STOCK]]["all"][1] == stats[choice[H.ALT]]["all"][1],
+           "the two builds' choices differ in their counts of prompts or pairs (one count is printed)")
+    refuse(any(stats[l][ONE][1] for l in mtp)
+           and all(rows[(H.BASE[H.STOCK], b, t)]["predicted_n"] == rows[(H.BASE[H.ALT], b, t)]["predicted_n"]
+                   for b in blocks for t in tags),
+           "no pair has one response at the cap, or the two baselines' lengths differ "
+           "(\"which speculation changes\")")
     f4 = lambda x: f"{x:.4f}"  # noqa: E731
     n1s, n2s = H.MTP[H.STOCK]
     st_c, al_c = stats[choice[H.STOCK]], stats[choice[H.ALT]]
     short = [len(bands[a][0]) // B for a in H.ARMS]
+    short_sets = {frozenset(t for t in tags if rows[(a, blocks[0], t)]["predicted_n"] <= BANDS[0][1]) for a in H.ARMS}
+    short_n = f"{min(short)} to {max(short)} prompts" if min(short) < max(short) else f"{min(short)} prompts"
+    short_n += ", not the same ones in every row" if len(short_sets) > 1 else ", the same ones in every row"
+    nums = lambda xs: f"{min(xs)} to {max(xs)}" if min(xs) < max(xs) else f"{min(xs)}"  # noqa: E731
     caps, empties = [len(capped[a]) for a in H.ARMS], list(empty.values())
     n1b = [per_block[blk][mtp[0]] for blk in blocks]
     chb = [per_block[blk][choice[H.ALT]] for blk in blocks]
@@ -204,14 +226,14 @@ def main(argv: list[str]) -> int:
         f"{stats[stats_l][AT][2]} | {f4(stats[stats_l][BEFORE][0])} | {stats[stats_l][BEFORE][2]} |"
         for stats_l in stats)
     reg = f"""
-Written after the results from `analysis/h_more_h1_20261209_021336.md`
+Written after the results from `analysis/h_more_{run_dir.name}.md`
 (`analysis/h_more.py`, which prints this text). Nothing in it is judged; the
 verdicts and the decision in the results stand.
 
 Each arm gave each prompt a response of the same length in all {B} blocks, so
 a prompt's {B} request pairs fall in one class, and the classes below are sets
-of prompts. Between {min(caps)} and {max(caps)} of each arm's {per_arm[H.ARMS[0]]} responses were cut at the
-{CAP}-token cap, {min(empties)} to {max(empties)} of them before any answer text; how much further a
+of prompts. Of each arm's {per_arm[H.ARMS[0]]} responses, {nums(caps)} were cut at the
+{CAP}-token cap, {nums(empties)} of them before any answer text; how much further a
 response with thinking on would have run was not measured. Every arm reached
 the cap at all {k['general_qa'][0]} general questions, at {k['brainstorming'][1]} of the {k['brainstorming'][0]} brainstorming and
 {k['creative_writing'][1]} of the {k['creative_writing'][0]} creative-writing prompts and at {k['code'][1]} of the {k['code'][0]} code prompts;
@@ -219,7 +241,7 @@ no arm reached it at any of the {k['math'][0]} maths prompts or at {k['closed_qa
 questions.
 
 Median decode rate in tokens a second, over the responses shorter than
-{BANDS[0][1] + 1} tokens ({min(short)} to {max(short)} prompts, not the same ones in every row) and over those
+{BANDS[0][1] + 1} tokens ({short_n}) and over those
 at the cap:
 
 | arm | shorter than {BANDS[0][1] + 1} tokens | at the cap |
@@ -237,20 +259,20 @@ prompts behind them:
 MTP's gain was smaller at the prompts whose responses ran to the cap than at
 those that stopped before it, and so was depth 2's margin over depth 1. At
 the cap, depth 1 over depth 2 was {f4(st_c[AT][0])} on the stock build and {f4(al_c[AT][0])} on the
-#33778 build, which later phases use; before it, {f4(st_c[BEFORE][0])} and {f4(al_c[BEFORE][0])}. These are
+#33778 build; before it, {f4(st_c[BEFORE][0])} and {f4(al_c[BEFORE][0])}. These are
 point estimates over {st_c[AT][2]} and {st_c[BEFORE][2]} prompts, and the rule judges a bound, not an
 estimate. Of the summed log ratio of depth 1 over depth 2 over all {st_c['all'][1]}
 pairs, the pairs that stopped before the cap hold {st_c[BEFORE][4]:.0f} % on the stock build
 and {al_c[BEFORE][4]:.0f} % on the #33778 build. The two classes are different prompts, so
 these figures do not separate the part of a response being decoded from the
 kind of prompt. The classes are also chosen by response length, which
-speculation changes; for that reason Phase A's revision rejected such a set
-as its primary analysis. Phase H's registration lists only the prompts at
-which every request reached the cap, as described, not judged, and gives no
-reason; the other classes here were not registered. The results section's
-{f4(sub[H.STOCK])} and {f4(sub[H.ALT])} are over the {len(every)} prompts at which all six arms reached the cap;
-the table keeps, for each comparison, the prompts at which its own two arms
-did.
+speculation changes; for that reason, among others, Phase A's revision
+rejected such a set as its primary analysis. Phase H's registration
+describes, and does not judge, one set chosen by length, the {len(every)} prompts at
+which every request reached the cap, and gives no reason for it; none of the
+classes here, which are taken comparison by comparison, was registered. The
+results section's {f4(sub[H.STOCK])} and {f4(sub[H.ALT])} are over those {len(every)} prompts; the table
+keeps, for each comparison, the prompts at which its own two arms did.
 
 The run is one session. Its {B} blocks, each with its own server starts, gave
 `{n1s}` over `{H.BASE[H.STOCK]}` from {f4(min(n1b))} to {f4(max(n1b))} and depth 1 over depth 2

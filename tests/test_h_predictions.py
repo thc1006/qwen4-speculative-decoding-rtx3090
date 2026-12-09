@@ -31,6 +31,8 @@ OUTPUT = ROOT / "analysis" / "h_predictions_output.md"
 PROVENANCE = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
 PROMPTS = ROOT / "bench" / "prompts" / "h_prompts.jsonl"
 REPORT = ROOT / "analysis" / "h_report_h1_20261209_021336.md"
+HP_ARMS = ("baseline", "spec-mtpe-n1", "spec-mtpe-n2", "baseline-pr33778", "spec-mtpe-n1-pr33778",
+           "spec-mtpe-n2-pr33778")
 MORE = ROOT / "analysis" / "h_more_h1_20261209_021336.md"
 RUN = ROOT / "results" / "h1_20261209_021336"
 RESULTS = "### Phase H results, "
@@ -145,6 +147,68 @@ class TheDescriptionsChecks(unittest.TestCase):
                 tab[("baseline", b, "gsm665_math")]["row"].update(predicted_n=513)
         self.refused(past, "longer than 512")
 
+    def scale(self, arm: str, cap: bool, by: float):
+        """Every request of `arm` at (or below) the cap decoded `by` times as slowly."""
+        def edit(tab):
+            for (a, _, _), v in tab.items():
+                if a == arm and (v["row"]["predicted_n"] == HM.CAP) == cap:
+                    v["row"]["predicted_ms"] *= by
+        return edit
+
+    def lengths(self, arms, tag: str, n: int):
+        """`tag`'s responses from `arms` made `n` tokens long, ended by stop, in every block."""
+        def edit(tab):
+            for (a, _, t), v in tab.items():
+                if a in arms and t == tag:
+                    v["row"].update(predicted_n=n, finish_reason="stop")
+        return edit
+
+    def test_an_mtp_arm_not_faster_than_its_baseline_in_a_class(self):
+        self.refused(self.scale("spec-mtpe-n1", True, 2.0), "is not faster than its baseline")
+
+    def test_mtps_gain_not_smaller_at_the_cap(self):
+        self.refused(self.scale("spec-mtpe-n1", True, 0.5), "MTP's gain is not smaller at the cap")
+
+    def test_depth_1_not_below_depth_2_in_a_class(self):
+        self.refused(self.scale("spec-mtpe-n2", True, 1.05), "depth 1 is not below depth 2 in a class")
+
+    def test_depth_2s_margin_not_smaller_at_the_cap(self):
+        self.refused(self.scale("spec-mtpe-n2", True, 0.9), "depth 2's margin is not smaller at the cap")
+
+    def test_a_response_at_the_cap_that_did_not_end_by_length(self):
+        def edit(tab):
+            capped = sorted(k for k, v in tab.items() if v["row"]["predicted_n"] == HM.CAP)[0]
+            for (a, b, t), v in tab.items():
+                if a == capped[0] and t == capped[2]:
+                    v["row"]["finish_reason"] = "stop"
+        self.refused(edit, "did not end by length")
+
+    def test_a_general_question_below_the_cap(self):
+        tag = next(t for (a, b, t) in self.real_keys() if t.endswith("_general_qa"))
+        self.refused(self.lengths(HP_ARMS, tag, 400), "the kinds sentence")
+
+    def test_the_two_builds_choices_with_different_counts(self):
+        tag = self.every_arm_at_the_cap("code")
+        self.refused(self.lengths(("spec-mtpe-n1-pr33778",), tag, 400), "differ in their counts")
+
+    def test_the_two_baselines_lengths_differ(self):
+        tag = self.every_arm_at_the_cap("code")
+        self.refused(self.lengths(("baseline-pr33778",), tag, 400), "the two baselines' lengths differ")
+
+    def test_a_counted_request_with_no_content(self):
+        self.refused(lambda tab: tab[("baseline", 0, "gsm665_math")]["row"].update(content=None),
+                     "no content field")
+
+    def real_keys(self):
+        data = HM.H.load(RUN)
+        return list(HM.H.table(data["attempts"]))
+
+    def every_arm_at_the_cap(self, kind: str) -> str:
+        data = HM.H.load(RUN)
+        tab = HM.H.table(data["attempts"])
+        return next(t for t in sorted({k[2] for k in tab}) if t.endswith("_" + kind)
+                    and all(tab[(a, 0, t)]["row"]["predicted_n"] == HM.CAP for a in HP_ARMS))
+
     def test_a_length_that_differs_between_blocks(self):
         self.refused(lambda tab: tab[("baseline", 0, "gsm665_math")]["row"].update(predicted_n=144),
                      "differs between blocks")
@@ -174,13 +238,18 @@ class TheRegistration(unittest.TestCase):
         # data have the shape the words describe; the files must carry that text,
         # whitespace aside, so no figure, class or direction can be edited by hand
         more = MORE.read_text(encoding="utf-8")
-        flat = lambda t: " ".join(t.split())  # noqa: E731
         reg = more.split(f'## Text for PREREGISTRATION.md, under "{DESCRIBED}2026-12-09"')[1]
-        reg, readme = reg.split("## Text for README.md, Phase H section")
-        desc = described_part().split("\n", 2)[2]
-        self.assertEqual(flat(desc), flat(reg))
-        self.assertIn(flat(readme), flat((ROOT / "README.md").read_text(encoding="utf-8")))
-        self.assertTrue(flat(readme).startswith("Two limits were described after the results."))
+        reg, readme = (t.strip("\n") for t in reg.split("## Text for README.md, Phase H section"))
+        # the section after its heading, character for character
+        self.assertEqual(described_part().split("\n", 2)[2].strip("\n"), reg)
+        # the README's paragraph, character for character, once, inside its Phase H section
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        start = text.index("\n### H: ")
+        section = text[start:text.index("\n## ", start + 1)]
+        self.assertTrue(readme.startswith("Two limits were described after the results."))
+        paras = [p for p in section.split("\n\n") if p.startswith("Two limits were described")]
+        self.assertEqual(paras, [readme])
+        self.assertEqual(text.count("Two limits were described after the results."), 1)
 
     def test_h_mores_capped_subset_is_the_reports(self):
         # the script computes the results section's subset figures on its own
