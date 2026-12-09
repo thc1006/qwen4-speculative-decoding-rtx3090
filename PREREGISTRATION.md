@@ -4634,16 +4634,17 @@ build differs from the stock one in the MTP head alone, and the graph without
 MTP is the same code (Phase H, "The two builds"); in Phase H every response
 was the same text on both builds. The stock build is not run.
 
-**Arms.** Four, in one 4 x 4 Williams square, four blocks, row order
-shuffled with seed 20261218: `baseline-pr33778`, `spec-mtpe-n1-pr33778` and
+**Arms.** Four, in one 4 x 4 Williams square, four blocks, row order shuffled
+with seed 20261218: `baseline-pr33778`, `spec-mtpe-n1-pr33778` and
 `spec-mtpe-n2-pr33778`, whose requests are streamed, and
 `spec-mtpe-n2-pr33778-nostream`, the depth-2 server again with requests not
 streamed (the known negative, below). The server is Phase G's as it ran
 (`results/g1_20261208_110258`): Phase A's argv with a context of 114,688
-tokens (`-c 114688`, the memory fallback of Phase G's addenda) and f16 K/V
-for the target and the draft, Phase E's flags, one slot, no `-ub` or `-b`,
-on the #33778 build's binary. The two depth-2 arms have the same argv.
-Driver `bench/run_d.sh` with `D_RUN=j1`; report `analysis/j_report.py`.
+tokens (`-c 114688`, the memory fallback of Phase G's addenda, or the one
+below) and f16 K/V for the target and the draft, Phase E's flags, one slot, no
+`-ub` or `-b`, on the #33778 build's binary. The two depth-2 arms have the
+same argv. Driver `bench/run_d.sh` with `D_RUN=j1`; report
+`analysis/j_report.py`.
 
 **Stock clocks.** As in Phases G, H and I: both clock offsets at 0 for the
 load pilot and the run, set, read back, checked and restored as Phase G's
@@ -4754,28 +4755,36 @@ Welch-Satterthwaite degrees of freedom. Families, Bonferroni within each:
 - **Known negative:** `spec-mtpe-n2-pr33778` against
   `spec-mtpe-n2-pr33778-nostream`, whole responses, per block over the 16
   (document, level) cells, as Phase A's noise floor: the 90 % interval must
-  lie within 0.99 to 1.01. It shows that streaming and its reader cost the
-  arm that sends the most tokens a second less than 1 % of its rate, and
-  that the block term holds; it cannot see a cost confined to part of a
-  response. If it fails or is not judged, the run gives no other verdict:
-  every other comparison sets streamed arms against each other or against
-  Phase G, which did not stream. Phase I's known negative is the same
-  comparison on short prompts; if it has failed by the time this phase is
-  due to run, this text is revised before the run.
-- **Question 2, positive control and eligibility:** `spec-mtpe-n1-pr33778`
-  and `spec-mtpe-n2-pr33778` against `baseline-pr33778` at each level, over
-  the window, 98.75 %. An arm is faster at a level when the interval lies
-  above 1; a depth is eligible when its lower bound is above 1.01 at both
-  levels.
-- **Question 1, the choice:** depth 1 against depth 2 at each level, over
-  the window, one-sided 97.5 % upper bounds against 0.98: Phase G's level, a
-  Bonferroni correction over the two levels. Depth 1 is shown more than 2 %
-  slower at a level when its bound lies below 0.98. A rule that needs both
-  levels is an intersection-union test and would allow one-sided 95 % at
-  each, as Phase I's two-set rule takes it; at that level Phase G's own
-  bounds would have been 0.9661 and 0.9793, both below 0.98, and Phase G's
-  rule would have given depth 2. Phase J keeps Phase G's level, so that it
-  asks Phase G's question as Phase G asked it.
+  lie within 0.99 to 1.01. It shows that streaming and its reader cost the arm
+  that sends the most tokens a second less than 1 % of its rate, and that the
+  block term holds; it cannot see a cost confined to part of a response. If it
+  fails or is not judged, the run gives no other verdict: every other
+  comparison sets streamed arms against each other or against Phase G, which
+  did not stream. Phase I's known negative is the same comparison on short
+  prompts; if it has failed by the time this phase is due to run, this text is
+  revised before the run. Its level stays Phase A's 90 %: it is one
+  equivalence reading, unchanged by the choice's level.
+- **Question 2, positive control and eligibility:** `spec-mtpe-n1-pr33778` and
+  `spec-mtpe-n2-pr33778` against `baseline-pr33778` at each level, over the
+  window, 98.75 %. An arm is faster at a level when the interval lies above 1;
+  a depth is eligible when its lower bound is above 1.01 at both levels. The
+  level stays Phase G's: the positive control makes four claims, each depth at
+  each level, and each is read on its own, so the Bonferroni correction over
+  the four applies; eligibility is read from the same intervals, as in Phase
+  G, and the planned ratios lie far above its thresholds (Size and precision).
+- **Question 1, the choice:** depth 1 against depth 2 at each level, over the
+  window, with Phase A's one-sided 95 % upper bound (the upper end of the
+  two-sided 90 % interval) against 0.98. Depth 1 is shown more than 2 % slower
+  at a level when its bound lies below 0.98. This differs from Phase G, which
+  took one-sided 97.5 % at each level, a Bonferroni correction over the two.
+  The rule moves to depth 2 only when depth 1 is shown more than 2 % slower at
+  both levels: an intersection-union test, whose error is held at 5 % without
+  a correction for the two, as Phase I's two-set rule takes it. At one-sided
+  95 % Phase G's own bounds would have been 0.9661 and 0.9793, both below
+  0.98, so that on Phase G's data Phase J's level gives depth 2 where Phase
+  G's gave depth 1. The change does not settle the result: on the #33778 build
+  the choice is shown at both levels with probability 0.930 if Phase H's
+  effect holds at long context and 0.479 if it does not (Predictions).
 - **Question 3, the #33778 effect across sessions:** for depth N (1 and 2),
   over the 16 cells, the mean over this run's blocks of the whole-response
   log ratio of `spec-mtpe-nN-pr33778` to `baseline-pr33778`, less the mean
@@ -4860,12 +4869,12 @@ scenario's ratio with the planning standard error, the two levels correlated
    0.95 and 0.95 to 0.96.
 4. The choice shows depth 1 more than 2 % slower than depth 2 at both
    levels, so the rule gives depth 2 for requests of 65,536 tokens or more.
-   The model gives this with probability 0.846 in scenario a and 0.287 in b.
+   The model gives this with probability 0.930 in scenario a and 0.479 in b.
 5. Question 3 shows no difference from Phase H's effect at either depth.
 
 Prediction 4 turns on 113,664 and on scenario a: there the choice is shown
-with probability 0.850 in a and 0.342 in b, and with probability 0.80 only
-when its true ratio is 0.9485 or below, where scenario a puts it at 0.9467.
+with probability 0.931 in a and 0.516 in b, and with probability 0.80 only
+when its true ratio is 0.9530 or below, where scenario a puts it at 0.9467.
 Prediction 5 says that the effect carries over to long context. Under
 scenario b the difference at depth 2 would be about the size of Phase H's
 effect, and question 3 detects one of 0.86 % with probability 0.80 when the
@@ -4880,10 +4889,10 @@ prompts and build are the registered ones.
 **Size and precision.** Phase G's terms by document and block, for the same
 comparisons at the same levels on the stock build, stand for this run's. The
 document term carries almost all of every MTP comparison's error, so blocks
-buy little: from four blocks to eight, the choice's one-sided 97.5 % bound at
-113,664 moves from 2.42 % to 2.39 % above its estimate; at 65,536 it is
-2.22 % with four. With four blocks depth 1 is shown more than 2 % slower
-when its estimate is below about 0.9588 at 65,536 and 0.9568 at 113,664, and
+buy little: from four blocks to eight, the choice's one-sided 95 % bound at
+113,664 moves from 1.95 % to 1.91 % above its estimate; at 65,536 it is
+1.78 % with four. With four blocks depth 1 is shown more than 2 % slower
+when its estimate is below about 0.9629 at 65,536 and 0.9613 at 113,664, and
 a depth is eligible when its estimates are above about 1.0333 and 1.0434
 (depth 1) and 1.0505 and 1.0550 (depth 2). The positive control's 98.75 %
 half-widths are 2.30 % and 4.01 % at 65,536 and 3.31 % and 4.45 % at
@@ -4896,11 +4905,11 @@ More precision at the top level would need more documents, not blocks.
 
 **Cost.** From Phase G's measured times, its run's request wall times at the
 two levels and 19.3 s an arm-run beyond its requests: arm-runs of 7.8 min
-without speculation and 8.2 min with it, and 256 requests in 2.17 h before
-the pilot, crashes and retries; the load pilot about 8.7 min. Two squares,
-eight blocks, would take 4.33 h for the precision above; three arms without
-the known negative's, in Phase G's six blocks, 2.43 h. No crash is planned
-for: Phase G's 576 requests and Phase H's 3,600 had none at stock clocks.
+without speculation and 8.2 min with it, and 256 requests in 2.17 h before the
+pilot, crashes and retries; each load pilot about 8.7 min. Two squares, eight
+blocks, would take 4.33 h for the precision above; three arms without the
+known negative's, in Phase G's six blocks, 2.43 h. No crash is planned for:
+Phase G's 576 requests and Phase H's 3,600 had none at stock clocks.
 
 **Load pilot.** Before the run, `D_PILOT=load-j1`, with the offsets at 0,
 starts each of the four arms once with the run's argv and request bodies,
@@ -4927,15 +4936,39 @@ reports. In Phase H's pilot each #33778 arm peaked at exactly its stock arm's
 figure, and the streamed and non-streamed arms have the same argv, so the MTP
 arms are expected near 23,403 MiB, 208 under the limit. The pilot must show
 every arm's peak at or under 23,611 MiB and no allocation failure in any
-server's log. If it does not, Phase J does not run under this text: a smaller
-context would need prompts at a lower top level, which no registration has. If
-the pilot's longest prompt time at a level exceeds a third of its limit, that
-level's limit changes by Phase G's rule under "Hang", stated in the pilot's
-addendum in the one form the driver reads; Phase G's pilot at this context had
-longest prompt times of 18.9 and 35.1 s. A failed check is a fault of the
-harness or the build: it is repaired and the pilot run again, and the pilot
-changes nothing else. The run accepts a pilot of its own commit, or of an
-ancestor whose tree differs from the run's in this file alone.
+server's log.
+
+**The memory fallback.** If the pilot at a context of 114,688 tokens fails the
+margin, every arm moves to a context of 106,496 tokens with a top level of
+105,472, the next step of 8,192 cells below Phase G's, and a new load pilot
+follows there. Its prompts are built by `bench/g_prompts.py` with 105,472 in
+place of the top level, offline, from the sources archived outside the
+repository; the manifest `bench/g_prompts_manifest_106496.json`, sha256
+`aefc3ff1ee51dc12d5758adde1bac461d28f08d778721e45b976e069c61e0502`, was built
+so before this text, and its 24 prompts below the top level are those of Phase
+G's manifest at 114,688, entry for entry. At 105,472 the prompts hold 105,287
+to 105,471 tokens with thinking on; one, b3's, has a partial piece of 299
+tokens, in the range of 150 to 340 named under Phase G's "The Xid 109 hang".
+Phase G's three pilots fell by 250 MiB with MTP for each 8,192 cells of
+context; carried on, the MTP arms would peak near 23,153 MiB at 106,496, 458
+under the 23,611 MiB allowed. The pilot there must show what the first pilot
+must, the margin among it. The run uses the first context whose pilot passes,
+114,688 or 106,496, and a dated addendum written before the run records the
+pilot, the context and the manifest's sha256, in the form the driver reads; if
+both pilots fail the margin, Phase J does not run under this text. At 105,472
+the hang rule takes the limit registered for 113,664, the run has no window
+planned from Phase G, which never ran that level, and question 3 is read over
+the eight cells at 65,536 alone, since Phase G has no cell at 105,472 to set
+against it.
+
+If the pilot's longest prompt time at a level exceeds a third of its limit,
+that level's limit changes by Phase G's rule under "Hang", stated in the
+pilot's addendum in the one form the driver reads; Phase G's pilot at 114,688
+had longest prompt times of 18.9 and 35.1 s. A failed check other than the
+margin is a fault of the harness or the build: it is repaired and the pilot
+run again, and the pilot changes nothing else. The run accepts a pilot of its
+own commit, or of an ancestor whose tree differs from the run's in this file
+alone.
 
 **What the harness must do.** Written out in `bench/J_HARNESS.md`:
 
@@ -4965,14 +4998,17 @@ ancestor whose tree differs from the run's in this file alone.
   addendum in one backticked form, refusing an addendum that gives a limit in
   seconds in any other form, as for Phases G and H;
 - the pilot's checks above, kept without timings, the memory margin among
-  them;
+  them; the fallback: `bench/g_prompts.py` taking 106,496 with its top level
+  105,472 beside Phase G's two, so that its `check --offline` rebuilds the
+  committed manifest byte for byte, and the driver, runner and report taking
+  the context and manifest's sha256 from the pilot's addendum;
 - the report: k(p, L) for each cell, the window rates, the families, the
   gates, the decision with its defaults, the predictions, the sensitivity
   readings and question 3 from Phase G's run and Phase H's report; and each
   new guard with a mutation the suite kills.
 
-**Not in this phase.** The stock build; the levels of 1,024 and 16,384
-tokens, at which Phase G measured the gain; contexts above 114,688 tokens, at
-which Phase G's MTP arms failed the memory margin; depths above 2; responses
-past 512 tokens, and `ignore_eos`; documents other than Phase G's eight;
-thinking off; requests in flight; the card with its clock offsets.
+**Not in this phase.** The stock build; the levels of 1,024 and 16,384 tokens,
+at which Phase G measured the gain; contexts above 114,688 tokens, at which
+Phase G's MTP arms failed the memory margin, and below 106,496; depths above
+2; responses past 512 tokens, and `ignore_eos`; documents other than Phase G's
+eight; thinking off; requests in flight; the card with its clock offsets.
