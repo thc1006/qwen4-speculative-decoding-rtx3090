@@ -185,19 +185,16 @@ def integral(samples, ts, lo, hi) -> float:
     return sum((w0 + w1) / 2 * (t1 - t0) for (t0, w0), (t1, w1) in zip(pts, pts[1:]))
 
 
-def l1_power():
-    """{(limit, round): (tg128 rate, median 1 s power in its tg128 window, median SM clock,
-    samples)} from L1's power block."""
-    tracked_only(RUN_L1)
+def l1_invocations() -> dict:
+    """{(limit, round): (tg128 rate, start, end of its tg128 window)} for each invocation of
+    L1's power block that exited 0 with one tg128 record. The window runs from the test's
+    start for its five repetitions and a second more."""
     run = ROOT / RUN_L1
-    samples = D.telemetry(run)
-    ts = [s["t"] for s in samples]
     out = {}
     with open(run / "index.tsv", encoding="utf-8") as f:
         for r in csv.DictReader(f, delimiter="\t"):
             if r.get("block") != "power" or r.get("rc") != "0":
                 continue
-            lim = int(r["name"].rstrip("W"))
             tag = f"{int(r['seq']):03d}_{r['block']}_r{r['round']}_{r['name']}.jsonl"
             tg = [j for j in (json.loads(x) for x in (run / tag).read_text(encoding="utf-8").splitlines() if x.strip())
                   if j.get("n_gen") == 128]
@@ -205,12 +202,22 @@ def l1_power():
                 continue
             j = tg[0]
             t0 = dt.datetime.strptime(j["test_time"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp()
-            t1 = t0 + sum(j["samples_ns"]) / 1e9 + 1
-            ss = samples[bisect.bisect_left(ts, t0):bisect.bisect_right(ts, t1)]
-            if len(ss) < MIN_L1_SAMPLES:
-                continue
-            out[(lim, int(r["round"]))] = (j["avg_ts"], st.median(s["w"] for s in ss),
-                                           st.median(s["sm"] for s in ss), len(ss))
+            out[(int(r["name"].rstrip("W")), int(r["round"]))] = (j["avg_ts"], t0, t0 + sum(j["samples_ns"]) / 1e9 + 1)
+    return out
+
+
+def l1_power():
+    """{(limit, round): (tg128 rate, median 1 s power in its tg128 window, median SM clock,
+    samples)} from L1's power block."""
+    tracked_only(RUN_L1)
+    samples = D.telemetry(ROOT / RUN_L1)
+    ts = [s["t"] for s in samples]
+    out = {}
+    for key, (rate, t0, t1) in l1_invocations().items():
+        ss = samples[bisect.bisect_left(ts, t0):bisect.bisect_right(ts, t1)]
+        if len(ss) < MIN_L1_SAMPLES:
+            continue
+        out[key] = (rate, st.median(s["w"] for s in ss), st.median(s["sm"] for s in ss), len(ss))
     want = {(lim, rd) for lim in L1_LIMITS for rd in (1, 2)}
     if set(out) != want:
         raise SystemExit(f"{RUN_L1}: the power block needs a tg128 record with at least {MIN_L1_SAMPLES} 1 s "
