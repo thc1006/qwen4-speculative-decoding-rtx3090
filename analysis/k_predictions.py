@@ -379,14 +379,18 @@ class Plan:
     def x(self, pk, a, lim):
         return share(lim, self.p0[pk][a], self.kappa)
 
-    def arm_run_s(self, pk, a, lim, b_):
+    def arm_run_s(self, pk, a, lim, b_, prompts=None):
         rr = self.x(pk, a, lim) ** b_
         return self.arm_over + sum(st.mean(self.rows[(a, b, t)]["predicted_ms"] for b in WARM) / 1000 + self.req_over
-                                   for t in self.sets[pk]) / rr
+                                   for t in (self.sets[pk] if prompts is None else prompts)) / rr
+
+    def warmup_s(self):
+        """The warm-up arm-run: the baseline at 420 W over all of Phase H's prompts."""
+        return self.arm_run_s(PER_KINDS[0], BASE, REF, 1.0, self.order)
 
     def hours(self, pk, passes, b_):
         blocks_s = passes * sum(self.arm_run_s(pk, a, lim, b_) for a in ARMS for lim in LIMITS)
-        extra = self.arm_run_s(pk, BASE, REF, b_) + 2 * (P8_WAIT_S + FLOOR_S)
+        extra = self.warmup_s() + 2 * (P8_WAIT_S + FLOOR_S)
         return (blocks_s + extra) / 3600
 
 
@@ -432,7 +436,9 @@ def main() -> int:
         print(f"| `{a}` | " + " | ".join(cells) + " |")
     print(f"\n`{sched_h[0][0]}` opened the session, from a card at {samples[0]['temp']:.0f} C; the card was "
           "near its working temperature after about three minutes of decoding. Phase K runs a warm-up "
-          f"arm-run before its first block, and every figure below uses blocks {WARM[0]} to {WARM[-1]} only.\n")
+          f"arm-run before its first block, `{BASE}` at 420 W over all {len(order)} prompts, about "
+          f"{pl.warmup_s() / 60:.1f} min by Phase H's run; every figure below uses blocks {WARM[0]} to "
+          f"{WARM[-1]} only.\n")
     print("| arm | prompts | mean tokens | at the 512-token cap | mean rate, tok/s | power, W | "
           "power cap in, % of samples |")
     print("|---|---|---|---|---|---|---|")
@@ -721,10 +727,11 @@ def main() -> int:
         f"{lim} W `{a}` {v}" for lim, a, v, _ in l6) + ". " + directed(l6, "Lower than at 420 W", arm_)
         + ". Probability of the verdict at beta mid: " + "; ".join(f"{lim} W `{a}` {p:.3f}" for lim, a, _, p in l6)
         + ".")
-    print("7. MTP's decode-window energy per token over the baseline's at the same limit rounds to: " + "; ".join(
-        f"{lim} W depth {DEPTH[a]} {v}" for lim, a, v, _ in l7) + ". " + directed(l7, "MTP saves", dep_)
-        + ". Probability of the verdict at beta mid: " + "; ".join(
-            f"{lim} W depth {DEPTH[a]} {p:.3f}" for lim, a, _, p in l7) + ".")
+    print("7. " + directed(l7, "MTP saves decode-window energy per token", dep_) + ". Probability of the verdict "
+          "at beta mid: " + "; ".join(f"{lim} W depth {DEPTH[a]} {p:.3f}" for lim, a, _, p in l7) + ". The model "
+          "puts MTP's over the baseline's at: " + "; ".join(f"{lim} W depth {DEPTH[a]} {v}" for lim, a, v, _ in l7)
+          + ". These magnitudes are not scored: they rest on Phase H's averaged `power.draw`, which qwen3.8 "
+          "found short of the instantaneous field by more on its faster arms, so field 186 may put them higher.")
     return 0
 
 

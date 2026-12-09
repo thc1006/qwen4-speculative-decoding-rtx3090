@@ -4636,7 +4636,9 @@ KVM guest there is no RAPL, cpufreq or hwmon, so nothing measures the CPU, the
 memory or the host. The model's n-gram table (`per_layer_token_embd`) is read
 on the CPU for every token, so the energy per token here leaves out that work,
 as it leaves out everything off the card. Two readings of the board's one
-power sensor are used, through NVML in a sampler the driver starts:
+power sensor are used, through NVML in a sampler the driver starts; Phase H's
+1 s `nvidia-smi` trace and 5 s host sampler run as before, and neither reads
+the counter:
 
 - field 186 (`NVML_FI_DEV_POWER_INSTANT`, the instantaneous power), read every
   0.1 s, which the owner's probe of 2026-12-09 found cheap;
@@ -4740,11 +4742,12 @@ limit's mean; at each limit every arm takes every position in its block twice;
 above it as often as the one below it.
 
 Before block 1 the driver runs one warm-up arm-run, `baseline-pr33778` at
-420 W over the 30 prompts, whose requests are not analysed. Phase H's first
-arm-run, `spec-mtpe-n2-pr33778`, started from a card at 42 C; its decode
-windows averaged 73.8 C and 360.1 W, against 80.5 to 80.7 C and 362.8 to
-373.0 W in its other five blocks. The planning figures use Phase H's blocks 1
-to 5 for that reason.
+420 W over Phase H's 100 prompts, about 5.8 min by Phase H's run, whose
+requests are not analysed. Phase H's first arm-run, `spec-mtpe-n2-pr33778`,
+started from a card at 42 C, which was near its working temperature only after
+about three minutes of decoding; its decode windows averaged 73.8 C and
+360.1 W, against 80.5 to 80.7 C and 362.8 to 373.0 W in its other five blocks.
+The planning figures use Phase H's blocks 1 to 5 for that reason.
 
 **The limit.** Set only between arm-runs, with no server of the run alive.
 Before a block's first arm-run the driver sets the block's limit with
@@ -4892,9 +4895,11 @@ verdict at least 0.8 likely.
    220 and 160 W, and depth 2's at 350 W; at 350 W no direction is predicted
    for the baseline or depth 1. At 160 W the ratios round to 0.56 to 0.73,
    0.56 to 0.73 and 0.54 to 0.72.
-7. MTP saves energy per token at every limit, at both depths: MTP's over the
-   baseline's rounds to 0.78 (depth 1) and 0.76 (depth 2) at 420 W, and 0.77
-   to 0.78 and 0.73 to 0.75 below it.
+7. MTP saves decode-window energy per token at every limit, at both depths.
+   The model puts MTP's over the baseline's at 0.78 (depth 1) and 0.76 (depth
+   2) at 420 W, and 0.77 to 0.78 and 0.73 to 0.75 below it; these magnitudes
+   are not scored, since they rest on Phase H's averaged `power.draw`, which
+   qwen3.8 found short of the instantaneous field by more on its faster arms.
 
 Predictions 4 to 6 rest on a model fitted to two llama-bench invocations at
 one limit with the offsets, and may fail in either direction; at 160 W a cap
@@ -4921,8 +4926,8 @@ these widths for the baseline and depth 1, which is why no direction is
 predicted there.
 
 **Cost.** 30 blocks, 90 arm-runs, 2,700 requests, a warm-up arm-run and two
-floor windows: 2.99 h at the model's middle beta and 3.58 h at beta = 1, and
-within 5 h up to beta = 1.84; a block takes 5.2 min at 420 W and 7.0 min (10.4
+floor windows: 3.06 h at the model's middle beta and 3.65 h at beta = 1, and
+within 5 h up to beta = 1.81; a block takes 5.2 min at 420 W and 7.0 min (10.4
 at beta = 1) at 160 W. The load pilot, crashes and retries add to it. No crash
 is planned for: Phase H's 3,600 requests at stock clocks had none, but no cap
 below 420 W has run at stock clocks.
