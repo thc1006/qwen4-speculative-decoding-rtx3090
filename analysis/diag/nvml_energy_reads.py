@@ -1,5 +1,5 @@
-"""How much of the card's energy NVML's total energy counter keeps when it is read
-at a few fixed intervals: a read-only probe of the idle card, for Phase K
+"""How much of the card's energy NVML's total energy counter keeps when it is
+read at a few fixed intervals: a read-only probe of the idle card, for Phase K
 (PREREGISTRATION.md, "What is measured, and what is not").
 
     python3 analysis/diag/nvml_energy_reads.py > analysis/diag/nvml_energy_reads_output.txt
@@ -9,11 +9,12 @@ It sets nothing. In each window of WINDOW_S seconds it reads the counter
 between, every INTERVAL seconds, on a monotonic schedule; and, as the
 reference, the board's power (nvmlDeviceGetPowerUsage) every REF_S seconds.
 The counter's mean power over a window is its rise over the window's length;
-the share kept is that over the reference's mean. A fifth condition reads the counter at the window's ends only while it
-reads field 186 (NVML_FI_DEV_POWER_INSTANT) every FIELD_S seconds, as Phase
-K's sampler will, to see whether those reads cost the counter anything. The
-five conditions run in ROUNDS rounds, the order rotated each round, with
-REST_S seconds between windows. Between reads the process sleeps until the next one is due: the
+the share kept is that over the reference's mean. A fifth condition reads the
+counter at the window's ends only while it reads field 186
+(NVML_FI_DEV_POWER_INSTANT) every FIELD_S seconds, as Phase K's sampler will,
+to see whether those reads cost the counter anything. The five conditions run
+in ROUNDS rounds, the order rotated each round, with REST_S seconds between
+windows. Between reads the process sleeps until the next one is due: the
 counter is never read faster than every 0.1 s (a probe that read it about
 every millisecond woke the card).
 
@@ -21,9 +22,9 @@ Run it only on an idle card: nothing else on the card, the card at P8. Other
 programs on the host that query the card (a test suite calling nvidia-smi)
 wake it for a moment, so before each window the probe waits for P8 (at most
 P8_WAIT_S seconds), records every window's P-states, and the summary keeps
-only the windows that stayed at P8 throughout, saying how many it set aside. The
-output holds the card's name, the driver's version, each window's figures and
-a summary, and no host name or address. Python 3 standard library and
+only the windows that stayed at P8 throughout, saying how many it set aside.
+The output holds the card's name, the driver's version, each window's figures
+and a summary, and no host name or address. Python 3 standard library and
 libnvidia-ml.so.1 only.
 """
 from __future__ import annotations
