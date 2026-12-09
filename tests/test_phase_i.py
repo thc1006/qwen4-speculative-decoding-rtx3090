@@ -363,6 +363,29 @@ class TheStream(unittest.TestCase):
                                  [(tags[0], 1, WORDS[tags[0]]), (tags[1], 1, None), (tags[2], 2, WORDS[tags[2]]),
                                   (tags[3], 2, WORDS[tags[3]])], (begin, second))
 
+    def test_a_moved_crash_after_a_row_with_no_part_is_classed_from_its_own_part(self):
+        """An HTTP 500 before any part of the log (the server alive), then a stream cut by a server
+        going down with an Xid 109, then a refused request: the crash is the cut request's, classed
+        from the cut request's own part, D, though the rows before it are not one part each."""
+        for xid in ([109], None):
+            k = IKit(conf={"max_tokens": 60})
+            tags = k.tags(5)
+            extra = {"xid": xid} if xid else {}
+            k.set_conf(rules=[k.rule(tags[1], "status_500_bare"),
+                              k.rule(tags[2], "stream_close_dying", at=30, die_after_s=3, **extra)])
+            p = k.run(BENCH_ARMS=N2, BENCH_ONLY_TAGS=",".join(tags))
+            self.assertEqual(p.returncode, 1, (xid, p.stdout + p.stderr))
+            r = k.record(N2)
+            (c,) = r["crashed"]
+            self.assertEqual((c.get("tag"), c.get("found_by"), c.get("log_n_tokens"), c.get("n4_checkpoint")),
+                             (tags[2], tags[3], WORDS[tags[2]], True), xid)
+            self.assertIsInstance(c.get("last_batch_start"), int, xid)
+            self.assertEqual(c.get("class"), "D" if xid else "O", xid)
+            self.assertEqual([(x["tag"], x["server_instance"], x["log_n_tokens"]) for x in r["rows"]],
+                             [(tags[0], 1, WORDS[tags[0]]), (tags[1], 1, None), (tags[2], 1, WORDS[tags[2]]),
+                              (tags[3], 2, WORDS[tags[3]]), (tags[4], 2, WORDS[tags[4]])], xid)
+            self.assertTrue(all("log_parts_unanswered" not in s for s in r["servers"]), xid)
+
     def test_a_crash_with_no_status_after_an_answered_request_is_its_own(self):
         """A request answered and counted, then one that gets no status line and loses its server:
         the crash is the second's, and the first keeps its counted row alone."""
@@ -900,6 +923,15 @@ class TheDriverRunsI1(unittest.TestCase):
 
 
 class TheRecordForm(unittest.TestCase):
+    def test_a_record_written_mid_request_keeps_no_pending_count(self):
+        m = i_module()
+        res = {"arm": N2, "servers": [{"instance": 1, "log_parts_unanswered": 4, "x": 1}, {"instance": 2}]}
+        got = m.without_pending(res)
+        self.assertEqual(got["servers"], [{"instance": 1, "x": 1}, {"instance": 2}])
+        self.assertEqual(res["servers"][0]["log_parts_unanswered"], 4)     # the live instance keeps it
+        plain = {"arm": N2, "servers": [{"instance": 1}]}
+        self.assertIs(m.without_pending(plain), plain)
+
     def test_indent_2_everywhere_and_steps_on_one_line(self):
         rec = {"a": [1, {"steps": [[1, 0.5, 0, 0, 3.25], [3, 9.0, 2, 1, 4.0]], "x": {"steps": []}}], "b": "s"}
         g = TH.h_module()
@@ -1642,7 +1674,7 @@ class TheTokensSentOnce(unittest.TestCase):
             self.assertEqual(sorted(x["tag"] for x in rec["rows"]), sorted(tags), name)
             # each row's part of the log is its own, or none
             for x in rec["rows"]:
-                bare = any(i for i, do, _ in rules if do == "status_500_bare" and tags[i] == x["tag"]
+                bare = any(True for i, do, _ in rules if do == "status_500_bare" and tags[i] == x["tag"]
                            and x["server_instance"] == 1)
                 self.assertEqual(x["log_n_tokens"], None if bare else WORDS[x["tag"]], (name, x["tag"]))
             if name == "an HTTP 500, then no status":
@@ -1661,6 +1693,20 @@ class TheTokensSentOnce(unittest.TestCase):
                 if a["crash"] is not None:
                     self.assertEqual(a["tokens"], 0 if a["crash"].get("found_by") else WORDS[a["tag"]], (name, a["tag"]))
             self.assertEqual(any("weighs no tokens of its own" in x for x in data["notes"]), bool(n_moved), name)
+
+    def test_a_row_filled_with_its_prompts_count_has_one_note(self):
+        k = IKit(conf={"max_tokens": 60})
+        tags = k.tags(3)
+        k.set_conf(rules=[k.rule(tags[1], "status_500_bare")])
+        p = k.run(BENCH_ARMS=N2, BENCH_ONLY_TAGS=",".join(tags))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        run = IRun()
+        run.recs[("sq1", N2, 0)].update(rows=k.record(N2)["rows"], crashed=[])
+        rc, text = run.report()
+        where = f"sq1 {N2} rep0 {tags[1]} attempt 1"
+        self.assertIn(f"- {where}: its row gives no prompt tokens; counted as the prompt's answered requests give "
+                      f"them, {WORDS[tags[1]]}", text)
+        self.assertNotIn(f"- {where}: its response gives no prompt tokens, so it weighs none", text)
 
     def test_a_moved_crash_whose_row_counts_nothing_is_weighed_as_any_crash(self):
         def att(answered, tokens, found_by=None):

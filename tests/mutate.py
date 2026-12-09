@@ -6125,14 +6125,32 @@ MUTATIONS += [
      _IP + 'TheStream.test_an_http_error_before_any_part_of_the_log_moves_nothing'),
     ('I18 a row with no count of its own weighs nothing',
      _IRR,
-     '            a["tokens"] = n\n            notes.append(f"{a[\'round\']} {a[\'arm\']} rep{a[\'block\']} {a[\'tag\']} attempt {a[\'attempt\']}: its row gives no "',
-     '            notes.append(f"{a[\'round\']} {a[\'arm\']} rep{a[\'block\']} {a[\'tag\']} attempt {a[\'attempt\']}: its row gives no "',
+     '            a["tokens"] = n\n            where = f"{a[\'round\']} {a[\'arm\']} rep{a[\'block\']} {a[\'tag\']} attempt {a[\'attempt\']}"',
+     '            where = f"{a[\'round\']} {a[\'arm\']} rep{a[\'block\']} {a[\'tag\']} attempt {a[\'attempt\']}"',
      _IP + 'TheTokensSentOnce.test_each_sending_weighs_its_prompt_once'),
     ('I18 a moved crash weighs nothing though its row counts nothing',
      _IRR,
      '        if c is not None and c.get("found_by") and rows.get(sending(a), 0) > 0:',
      '        if c is not None and c.get("found_by") and sending(a) in rows:',
      _IP + 'TheTokensSentOnce.test_a_moved_crash_whose_row_counts_nothing_is_weighed_as_any_crash'),
+]
+
+MUTATIONS += [
+    ('I6 a moved crash takes the part its position names',
+     _RR,
+     '                idx = prev["log_parts_before"]',
+     '                idx = len(inst_rows)',
+     _IP + 'TheStream.test_a_moved_crash_after_a_row_with_no_part_is_classed_from_its_own_part'),
+    ("I18 a filled row keeps Phase H's note that it weighs none",
+     _IRR,
+     '            notes[:] = [x for x in notes if x != weighs_none]\n',
+     '',
+     _IP + 'TheTokensSentOnce.test_a_row_filled_with_its_prompts_count_has_one_note'),
+    ('I5 a record written mid-request keeps the pending count',
+     _RR,
+     '    return {**res, "servers": [{k: v for k, v in s.items() if k != "log_parts_unanswered"}',
+     '    return {**res, "servers": [{k: v for k, v in s.items()}',
+     _IP + 'TheRecordForm.test_a_record_written_mid_request_keeps_no_pending_count'),
 ]
 
 
