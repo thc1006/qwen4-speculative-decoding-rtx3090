@@ -80,10 +80,13 @@ def add_to_phase_h(reg: str, text: str) -> str:
 
 # --------------------------------------------------------------- fake builds --
 # the committed record's names: its regular files and its symlinks, read, not typed
-REAL = HB.read_record(None)
+# The committed record's sha256, computed here and not read through bench/h_builds.py, so that
+# a fault in how that module reads the registration fails a test instead of the import;
+# TheBuilds checks that the registration gives this value.
+REAL_RECORD_SHA = hashlib.sha256((ROOT / RECORD_REL).read_bytes()).hexdigest()
+REAL = HB.read_record(REAL_RECORD_SHA)
 NAMES = sorted(REAL["stock"]["files"])
 LINKS = dict(REAL["stock"]["links"])
-REAL_RECORD_SHA = HB.registered_record_sha((ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8"))
 
 
 def make_bin(d: Path, build: str, server_text: str | None) -> None:
@@ -266,7 +269,13 @@ class TheBuilds(unittest.TestCase):
 
     def test_the_registered_sha_is_read_once_from_phase_hs_section(self):
         reg = (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8")
-        self.assertEqual(HB.registered_record_sha(reg), sha256_bytes((ROOT / RECORD_REL).read_bytes()))
+        # a later phase cites the same record in its own section; read from more than Phase H's,
+        # the sha256 would be found twice and refused, which must fail here, not raise
+        try:
+            got = HB.registered_record_sha(reg)
+        except HB.RecordError as e:
+            got = f"refused: {e}"
+        self.assertEqual(got, sha256_bytes((ROOT / RECORD_REL).read_bytes()))
         line = f"`{RECORD_REL}` (sha256 {'1' * 64})"
         with self.assertRaises(HB.RecordError):
             HB.registered_record_sha(add_to_phase_h(reg, f"\n### Addendum\n\n{line}\n"))
@@ -782,9 +791,12 @@ class HDKit(TG.DKit):
         make_bin(self.alt_dir, "pr33778", f'#!/bin/bash\necho "version: 1.1.1-dev (build 12993, commit '
                                           f'{self.head[:9]}) built with GNU 14.2.0"\n')
         self.rec_sha = write_record(repo, self.clone, self.head, self.tree)
+        # the record's sha256 replaced in Phase H's section, the one the driver reads; a later
+        # phase may cite the same record in its own section
         reg = (repo / "PREREGISTRATION.md").read_text()
-        assert reg.count(REAL_RECORD_SHA) == 1
-        (repo / "PREREGISTRATION.md").write_text(reg.replace(REAL_RECORD_SHA, self.rec_sha))
+        h = phase_h_section(reg)
+        assert h.count(REAL_RECORD_SHA) == 1
+        (repo / "PREREGISTRATION.md").write_text(reg.replace(h, h.replace(REAL_RECORD_SHA, self.rec_sha)))
         (self.bin / "python3").write_text(H_PY_STUB.replace("@STATE@", str(self.state)))
         (self.bin / "git").write_text(GIT_STUB.replace("@STATE@", str(self.state)))
         (self.bin / "git").chmod(0o755)
@@ -1146,8 +1158,9 @@ import g_report as GR  # noqa: E402
 import h_report as HR  # noqa: E402
 
 HC = _load(ROOT / "bench" / "h_control.py", "h_control_t")
-BUILDS, _why = HR.read_builds()
-assert BUILDS is not None, _why
+# the builds from the committed record directly: a fault in how the registration is read
+# must fail the tests that read it (TheBuilds, TheReport), not this module's import
+BUILDS = HB.read_record(REAL_RECORD_SHA)
 WANT = HR.expected(BUILDS)
 ORDER, META = HR.prompt_meta()
 RATE0 = math.log(0.127)            # tokens a millisecond, Phase A's baseline rate

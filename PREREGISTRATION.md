@@ -4151,3 +4151,435 @@ The run is one session. Its 6 blocks, each with its own server starts, gave
 on the #33778 build from 0.9364 to 0.9439; no second session on another day,
 as A2 was for Phase A, has been run, and the intervals in the results cover
 this session alone.
+
+## Phase I: MTP depth on responses of up to 2,048 tokens, read in windows
+
+Registered 2026-12-09, after Phase H's results and before any Phase I data: no
+Phase I run, smoke test or pilot had taken place when this was first
+committed, and no client in this repository asks for a streamed response
+(`bench/retest_runner.py` and `bench/prefill_replay.py` send `stream` false),
+so nothing here records one. The harness is written after this text; what it
+must do is listed under "What the harness must do" and is set out in full in
+`bench/I_HARNESS.md` before any of it is written. Every planning figure below
+is printed by `analysis/i_predictions.py`, whose output is
+`analysis/i_predictions_output.md`; other numbers are cited where they appear.
+Any later revision is listed at the end of this section with what had run by
+then.
+
+**Why.** Phase H chose depth 2 on the #33778 build. On that build, its
+description after the results found that the request pairs whose responses
+stopped before the 512-token cap hold 66 % of the summed log ratio of depth 1
+over depth 2, and over the 51 prompts at which every request of the build's
+three arms reached the cap, depth 1 over depth 2 was 0.9650, against 0.9402
+over all 100. How the rates run past 512 tokens was not measured, though 126
+to 150 of each arm's 600 responses were cut there with thinking still under
+way and no answer text, and Phase H is one session.
+
+**Questions.** On the #33778 build, one request at a time, thinking on:
+(1) which depth Phase A's rule chooses when responses run to 2,048 tokens,
+over whole responses, on Phase H's 100 prompts and on the 51 of them whose
+responses ran to its cap; (2) whether MTP's gain over no speculation falls
+from the first 512 tokens of a response to tokens 513 to 1,024 and 1,025 to
+2,048, within the responses that run that far; (3) whether this run's first
+512 tokens reproduce Phase H's ratios. The answer to (1) sets the depth of
+later phases; (2) and (3) are reported with it and change nothing.
+
+**Build.** The #33778 build alone, as Phase H registered it: its record is
+`docs/builds/a274a3948-pr33778.PROVENANCE.txt` (sha256
+cb2791b91d8e790857fedbbc6a841d125e950688bf8b3e1f4c3537d41e9edf48), its
+commit 5ad48a0798b5a832a1b480b0031ab4efa3784f65 and its tree
+7e0431bce466f98658f06a81b64d7fea40fdebcf. The driver checks the clone's tree
+and status, the libraries' sha256 and the binary's version line as it did
+for Phase H, and every arm-run's server log must name commit 5ad48a079. Later
+phases use this build (Phase H's decision); the stock build is not run.
+
+**Arms.** Four, in one 4 x 4 Williams square, four blocks, row order shuffled
+with seed 20261217: `baseline-pr33778`, `spec-mtpe-n1-pr33778` and
+`spec-mtpe-n2-pr33778`, whose requests are streamed, and
+`spec-mtpe-n2-pr33778-nostream`, the depth-2 server again with requests not
+streamed (the known negative, below). The server is Phase A's, with Phase E's
+flags, as Phase H ran it on this build: q8_0 K/V, `-c 16384`, one slot, the
+default `-ub`. The two depth-2 arms have the same argv. Driver
+`bench/run_d.sh` with `D_RUN=i1`; report `analysis/i_report.py`.
+
+**Stock clocks.** As in Phases G and H: both clock offsets at 0 for the load
+pilot and the run, set, read back, checked and restored as Phase G's "Clock
+state" says.
+
+**Prompts.** `bench/prompts/h_prompts.jsonl`, sha256
+`dd35b1ef2d325a3a9289d19b78c52b6e508d57673f9b997abeb7af1ed8b32a04`: Phase H's
+100 prompts, sent in the file's order with Phase H's system message, so that
+question 3 compares the same prompts. The long set is the 51 prompts at which
+`baseline-pr33778`, `spec-mtpe-n1-pr33778` and `spec-mtpe-n2-pr33778` reached
+the 512-token cap in every block of Phase H (`results/h1_20261209_021336`);
+`analysis/i_predictions_output.md` lists them. Phase A's revision rejected a
+set chosen by response length as its primary analysis, since speculation
+changes the length. This set is chosen by Phase H's lengths, before this run,
+so this run's lengths do not choose it; it still rests on lengths that Phase
+H's MTP arms produced.
+
+**Requests.** Phase H's: temperature 0, seed 42, thinking at the template's
+default, no `logprobs`, `cache_prompt` false, one request at a time after a
+warm-up, with `max_tokens` 2048: a response ends when the model stops or at
+2,048 tokens. The longest prompt in Phase H was 774 tokens, so a request
+needs at most 2,822 of the 16,384 tokens of context, and `-c 16384` stands.
+The three streamed arms add `"stream": true`, `"stream_options":
+{"include_usage": true}` and `"timings_per_token": true`; the non-streamed
+arm sends the same body with `"stream": false` and without `stream_options`.
+
+**What a streamed response carries.** Read in the #33778 clone at 5ad48a079.
+The server makes one partial result for each generated token whose text it can
+send (`send_partial_response`, `tools/server/server-context.cpp` 2344-2385; a
+token whose text ends inside a multibyte character makes none). The chat
+parser turns the result into chunks, one for each change to the parsed
+message, and with `timings_per_token` only the last of them carries `timings`
+(`tools/server/server-task.cpp` 1122-1175): the cumulative `predicted_n` and
+`predicted_ms`, and on an MTP arm `draft_n` and `draft_n_accepted` once the
+server has drafted: they are written only when the drafted count is above 0
+(`tools/server/server-common.cpp` 164-167), the first token takes the path
+without a draft (server-context.cpp 4861), and drafts are counted as they are
+made (3919), so an MTP arm's chunks before its first non-empty draft, like a
+baseline's, carry neither. Both are read as 0 where they are absent. A token
+can therefore make several chunks: the first token's result opens with a chunk
+that names the role; a token that ends the reasoning and starts the answer
+makes one chunk for each; and a token whose text the parser holds back (part
+of a tag, for instance) makes none, its counts arriving with a later token's
+`timings`. The end of a stream is different (server-task.cpp 454-518, the
+events written by `format_oai_sse`, `tools/server/server-common.cpp`
+1926-1943, and `data: [DONE]` from server-context.cpp 5504): chunks with the
+text the parser still held, without `timings`; a chunk with `finish_reason`,
+without usage or `timings`; a last chunk with empty `choices` that carries the
+usage and the final `timings`; then `data: [DONE]`. No chunk carries
+`finish_reason`, the usage and `timings` together. A comment line (`:`) is
+sent if no result comes for 30 s (`--sse-ping-interval`, `common/common.h`
+657). The final `timings` are the ones a non-streamed response carries, so a
+streamed request's whole-response rate is the quantity Phase H read. In an MTP
+step the time is taken once (server-context.cpp 4988) and `predicted_n` rises
+by one for each token of the step (5023), so the chunks of one step carry the
+same `predicted_ms`.
+
+**Windows.** Window 1 is tokens 1 to 512 of a response, window 2 tokens 513
+to 1,024, window 3 tokens 1,025 to 2,048. Only chunks that carry `timings`
+place a window. A window's end is the last such chunk with the same
+`predicted_ms` as the first one whose `predicted_n` reaches 512 (1,024): the
+end of the step that generated the window's last token, as far as the stream
+shows it. Window 3 ends at the final `timings`. Window 1's rate is
+`predicted_n / predicted_ms` at its end, Phase H's rate for a response cut
+there; a later window's rate is the rise in `predicted_n` over the rise in
+`predicted_ms` since the previous window's end. A response has a window when
+it reaches the window's last token, except that window 1 of a response
+shorter than 512 tokens is the whole response, as in Phase H. Tokens without
+a chunk of their own are counted only from the rise in `predicted_n` between
+consecutive chunks that carry `timings`. Held-back tokens move a window's end
+in two ways. When the last tokens of a step carry no `timings` of their own,
+the end falls up to two tokens (the depth) short of the step's end, and those
+tokens fall in the next window without their time. When every token of the
+step that generated token 512 (1,024) is held back, or a hold runs past the
+end of that step, the first chunk to reach it belongs to a later step: the
+window ends late, at that step's end, and holds more tokens with their time.
+The report counts, for each arm and window, the ends placed more than the
+depth past the window's last token, and the tokens without a chunk of their
+own. Window 1 is not exactly what Phase H measured: near its cap the server
+shortened the last drafts so that token 512 ended a step (`get_n_draft_max`,
+server-context.cpp 609-627), while here the step that generates token 512 may
+generate one or two more.
+
+**Streaming and the known negative.** With `stream` on, the server parses
+the whole message again for each partial result (`common_chat_session::feed`,
+`common/chat.cpp` 2072-2080, called for each result from
+`tools/server/server-queue.cpp` 586), so its work for each token grows with
+the response. That runs in the server's process, on the vCPUs 0 to 7 its
+decoding threads use. Whether it costs decode time is not known. If it does,
+the cost grows with the tokens sent a second, which are most at depth 2, and
+with the position in the response, which is what question 2 compares. The
+known negative is therefore the depth-2 server with and without streaming:
+`spec-mtpe-n2-pr33778` against `spec-mtpe-n2-pr33778-nostream`, whole
+responses, per block over prompts, as Phase A's noise floor, its 90 %
+interval within 0.99 to 1.01. It shows that streaming and the reader cost the
+arm that sends the most tokens a second less than 1 % of its whole-response
+rate, and that the estimator's block term holds; it cannot see a cost
+confined to late windows that averages out over a response. A non-streamed
+baseline was the alternative: the baseline sends the fewest tokens a second,
+so it would be the arm least likely to show a cost. Two streamed baselines
+would test the block term and not streaming. If the known negative fails or
+is not judged, the run gives no other verdict: every other comparison sets
+streamed arms against each other or against Phase H, and a cost that rises
+with the tokens sent a second would differ between the depths, while later
+phases do not stream.
+
+**Rules.** Phase H's "Rules" apply, with its resume, retry rounds, crash
+classes P, D and O and crash rule, each MTP arm (`spec-mtpe-n1-pr33778`,
+`spec-mtpe-n2-pr33778` and `spec-mtpe-n2-pr33778-nostream`) tested against
+`baseline-pr33778`, with these changes:
+
+- A request unanswered within 120 s while its server lives is a hang, as in
+  Phase H. A streamed request is answered when `data: [DONE]` arrives. At the
+  slowest rate Phase H recorded, 2,048 tokens take 16.9 s. A stream that ends
+  with an error event, or whose connection closes without `data: [DONE]`, is
+  not answered: if its server died, it is a crash, classed as Phase H classes
+  crashes; if its server lives, the attempt does not count and its request is
+  sent again in the retry rounds, as a request that does not count is in Phase
+  H.
+- A streamed request counts only if it was read to its end: a chunk with
+  `finish_reason`, then the chunk with the usage and the final `timings`, then
+  `data: [DONE]`, with no error event; every chunk that carries `timings` has
+  `predicted_n` and `predicted_ms`; on an MTP arm, once such a chunk carries
+  `draft_n` and `draft_n_accepted`, every later one does too, and before it
+  both are read as 0; no counter, so read, falls from one such chunk to the
+  next; a chunk without `timings` is only the role chunk, a chunk followed by
+  one that carries the same token's `timings`, or one of the closing chunks;
+  and the final `predicted_n` equals the usage's `completion_tokens`.
+  Otherwise it counts as in Phase H.
+- A prompt is left out of every comparison if any counted request for it
+  fails Phase A's 32-token or ending rule. A comparison needs, for each prompt
+  kept, three of the four blocks in which both of its requests counted. Over
+  the 100 prompts it is not judged with more than ten of them left out or
+  short of blocks, over the long set with more than five of its 51, and a
+  window comparison is not judged with fewer than 20 prompts.
+
+No verdict is computed from a run without `RUN_COMPLETE`, a pilot, a
+manifest of the square or a retry that differs from the registered one, a
+prompt file whose sha256 differs from the one above, or a build whose tree or
+libraries differ from its record; and none but the known negative's when the
+known negative fails or is not judged (above).
+
+**Analysis.** Rate: `predicted_n / predicted_ms` from a request's final
+`timings` (the whole response), and by window as above. Tokens a step in a
+window: the rise in `predicted_n` over the rise in `predicted_n` less that in
+`draft_n_accepted`, read as 0 where it is absent (in window 1, Phase H's (n -
+1) / (n - 1 - accepted)). Each comparison is Phase H's estimator: the log
+ratio of two arms' requests for a prompt in one block, averaged over the
+blocks where both counted and then over prompts, with Phase A's prompt and
+block terms and Welch-Satterthwaite degrees of freedom. Families, Bonferroni
+within each:
+
+- **Known negative:** as above, 90 %.
+- **Positive control and eligibility:** `spec-mtpe-n1-pr33778` and
+  `spec-mtpe-n2-pr33778` against `baseline-pr33778`, whole responses, the 100
+  prompts, 97.5 %. An arm is faster when the interval lies above 1; a depth is
+  eligible when its lower bound is above 1.01.
+- **Question 1, the choice:** depth 1 against depth 2, whole responses, over
+  the 100 prompts and over the long set, each with Phase A's one-sided 95 %
+  upper bound (the upper end of the two-sided 90 % interval, as
+  `analysis/a_report.py` computes it with two depths) against 0.98. Depth 1 is
+  shown more than 2 % slower only when both bounds lie below 0.98. A rule that
+  needs both is an intersection-union test and needs no correction for the
+  two; Phase H's one-sided 97.5 % was a Bonferroni correction over its two
+  builds, and this run has one. Over the 100 prompts each prompt weighs the
+  same, and the prompts whose responses stop early, where depth 2's margin is
+  widest, would carry the choice again; the long set asks the question of the
+  responses that run on.
+- **Question 2, the windows:** at depth N (1 and 2) and window w (2 and 3),
+  per prompt and block, the log ratio of `spec-mtpe-nN-pr33778` to
+  `baseline-pr33778` in window w less the same in window 1, over the request
+  pairs in which both responses reached window w's last token (1,024 or
+  2,048), 98.75 %: MTP's gain falls (the interval lies below 1), rises (above
+  1), or neither is shown. The prompts are those whose responses reach the
+  window in this run, not the long set; they are chosen by this run's
+  lengths, which speculation changes, and the question is asked of the
+  responses that run that far. Both windows come from the same two responses,
+  so the position in a response is separated from the kind of prompt, though
+  not from what the model writes at that position.
+- **Question 3, window 1 against Phase H:** over the 100 prompts, window 1,
+  `spec-mtpe-n2-pr33778` over `baseline-pr33778` and `spec-mtpe-n1-pr33778`
+  over `spec-mtpe-n2-pr33778`. (a) Phase H's verdicts at Phase H's levels:
+  depth 2 faster than no speculation (its 98.75 % interval above 1), depth 2
+  eligible (that interval's lower bound above 1.01), and depth 1 shown more
+  than 2 % slower than depth 2 (one-sided 97.5 % upper bound below 0.98); each
+  recurs or does not. (b) The difference of this run's window 1 from Phase H:
+  per prompt, the mean of the log ratio over this run's blocks less its mean
+  over Phase H's six (`results/h1_20261209_021336`), averaged over prompts,
+  with a prompt term and each run's block term and Welch-Satterthwaite degrees
+  of freedom, 97.5 %: window 1 differs from Phase H (the interval excludes 1)
+  or no difference is shown. A difference has three possible sources, which
+  this design does not separate: the session (another day, other server
+  starts), streaming, which Phase H did not use, and Phase H's shorter drafts
+  near its cap.
+
+Described, not judged: the known negative over the long set and over the
+requests that reached 2,048 tokens; whether the two depth-2 arms' texts are
+identical; each arm's rate and tokens a step by window; the ratios weighted by
+tokens (each arm's tokens over its decode time, summed over prompts); the
+responses that reached 1,024 and 2,048 tokens, and those cut with no answer
+text; every comparison by kind; the window ends placed late and the tokens
+without a chunk of their own; the client's receive times; clocks and power in
+decode windows; crashes by arm and class; every Xid line.
+
+**Decision.** No decision is taken, and Phase H's setting, the #33778 build at
+depth 2, stays, if no verdicts are computed, if the known negative fails or is
+not judged, or if neither `spec-mtpe-n1-pr33778` nor `spec-mtpe-n2-pr33778` is
+shown faster than no speculation over whole responses (the positive control),
+as in Phase H's decision. Then, if `spec-mtpe-n2-pr33778` or
+`spec-mtpe-n2-pr33778-nostream` fails the crash rule, later phases run without
+speculation until a registered rerun. The README says which case it was.
+Otherwise Phase A's rule, over whole responses:
+
+- if question 1 shows depth 1 more than 2 % slower than depth 2 on both sets:
+  depth 2 if it is eligible, otherwise depth 1 if it is eligible, otherwise no
+  speculation;
+- otherwise: depth 1 if it is eligible, otherwise depth 2 if it is eligible,
+  otherwise no speculation.
+
+A comparison with an arm that fails the crash rule is not judged, extending
+Phase H's reading (which read only a choice or a depth so), so a failure of
+either depth-2 arm leaves the known negative not judged, and no decision is
+taken. Question 1 not judged on one set or both, because too many prompts were
+lost or because `spec-mtpe-n1-pr33778` fails the crash rule, is read as not
+shown, as Phase H read a choice not judged, and the second branch applies:
+Phase A's rule keeps the smaller depth unless the larger one is shown faster,
+and a comparison that could not be judged has shown nothing. A depth not
+judged, or whose arm fails the crash rule, is not eligible, so with
+`spec-mtpe-n1-pr33778` failing the second branch gives depth 2 if it is
+eligible and otherwise no speculation.
+
+The README says why the setting is what it is. Depth 1: depth 1 was not shown
+more than 2 % slower than depth 2 on both sets with responses of up to 2,048
+tokens, so Phase A's rule gives depth 1; or question 1 could not be judged on
+a set, for the reason given, and was read as not shown. Depth 2: depth 1 was
+shown more than 2 % slower on both sets; or depth 1 was not eligible, with the
+reason. Depth 1 also when depth 1 was shown more than 2 % slower on both sets
+but depth 2 was not eligible and depth 1 was, with the reason. No speculation:
+MTP was not shown more than 1 % faster on these prompts, with responses of up
+to 2,048 tokens, on this host; or an arm failed the crash rule, named.
+
+The setting applies to one request at a time, with thinking on, on prompts
+below 65,536 tokens, on the #33778 build. Responses past 2,048 tokens were not
+measured. Requests of 65,536 tokens or more keep Phase G's depth 1, and phases
+with thinking off or requests in flight keep depth 1, as Phase E decided and
+Phase H kept. Questions 2 and 3 change nothing; the README reports them
+beside the decision.
+
+**Predictions.** From `analysis/i_predictions.py`, a derivation and not
+evidence. Phase H's requests are carried past 512 tokens under three
+scenarios, block by block: a response Phase H cut at the cap runs to 2,048
+tokens, and one that stopped before it is the same response; past 512 tokens
+(a) each arm keeps its own rate on that prompt, (b) depth 2 decodes at depth
+1's rate, its margin gone, or (c) both MTP arms decode at the baseline's rate,
+MTP's gain gone. Every token past 512 also takes longer as the K/V cache
+grows: Phase B's q8_0 decode at 16,384 tokens of context ran at 0.8730 of the
+rate at 0, and a token's time is taken as linear in the context. For the
+windows, a plain token's cost grows with the cache, and a step's grows with it
+either once (the cache read once for the step) or once for each verified
+position; the model sees only the cache, not a change in what the model writes
+later in a response. How likely an outcome is under a scenario takes each
+estimate as normal about the scenario's ratio with the planning standard
+error, the two sets' estimates correlated 0.68, an approximation from the long
+set's share of the 100 prompts and the two errors.
+
+1. The known negative holds: the 90 % interval lies within 0.99 to 1.01.
+2. Both MTP arms are faster than the baseline over whole responses, and both
+   are eligible.
+3. Over whole responses, point estimates rounded to two decimals: depth 1
+   over the baseline 1.18 to 1.30, depth 2 over the baseline 1.23 to 1.39,
+   depth 1 over depth 2 0.94 to 0.96 over the 100 prompts and 0.97 to 0.99
+   over the long set.
+4. Over the 100 prompts the choice shows depth 1 more than 2 % slower than
+   depth 2; over the long set it does not, so the two-set rule gives depth 1.
+   The model gives depth 2 with probability 0.529 in scenario a, 0.001 in b
+   and 0.001 in c.
+5. MTP's gain in windows 2 and 3 over window 1 rounds to 0.99 to 1.00 at each
+   depth, and no change is shown either way.
+6. On window 1, `spec-mtpe-n2-pr33778` over `baseline-pr33778` rounds to 1.39
+   and `spec-mtpe-n1-pr33778` over `spec-mtpe-n2-pr33778` to 0.94, as in Phase
+   H; all three of question 3(a)'s verdicts recur (depth 2 faster, depth 2
+   eligible, depth 1 more than 2 % slower), and for neither ratio is window 1
+   shown to differ from Phase H. In Phase A and A2, the same design on two
+   days, these two ratios moved by 0.007 % and 0.054 %.
+
+Prediction 4 is close to even in scenario a: there the long set's ratio,
+0.9650, lies just under the 0.9656 below which it is shown at four blocks,
+and the long set is shown with probability 0.80 only when its true ratio is
+0.9585 or below. Over the 100 prompts every scenario is shown with a
+probability of at least 0.969, so the rule's outcome turns on the long set.
+Prediction 5 may fail on what the model leaves out: Phase H's gain was lower
+on the prompts whose responses ran to the cap, and how much of that is the
+kind of prompt and how much the text written late in a long response is what
+question 2 asks.
+
+A prediction is not scored when a comparison it uses is not judged or gives
+no verdict, or when it involves an arm that fails the crash rule, with one
+exception: in a run without verdicts prediction 1 alone is scored, on the
+known negative's interval, when the known negative was judged and the run's
+prompt file and build are the registered ones.
+
+**Size and precision.** Phase H's terms by prompt and block, for the same
+comparisons on this build, stand for this run's. The prompt term dominates
+every MTP comparison, so blocks buy little: the choice's one-sided 95 % bound
+over the long set lies 1.49 % above its estimate with three blocks and 1.48 %
+with six; over the 100 prompts, 1.10 % with four. With four blocks depth 1 is
+shown more than 2 % slower when its estimate is below about 0.9693 over the
+100 prompts and 0.9656 over the long set. A block takes about an hour, and
+four blocks keep the run within 5 h when every response Phase H cut runs to
+2,048 tokens and MTP gains nothing past 512 (4.39 h); five would take 4.81
+to 5.48 h. With four blocks: the positive control's 97.5 % half-widths are
+1.22 % and 2.53 %; the known negative's 90 % half-width is 0.28 %, with
+Phase H's two depth-2 arms (same text in every pair, on the two builds) as its
+stand-in; each 97.5 % half-width of question 3's difference from Phase H is
+0.59 % and 0.58 % paired by prompt, with no prompt-by-run term. Nothing has
+measured a window, so question 2's precision rests on stand-ins, the change in
+gain taken as alike at every prompt or as varying between prompts twice as
+much as the gain itself. Its 98.75 % half-width lies between 0.34 % and
+4.77 % at depth 1 and between 1.00 % and 9.99 % at depth 2 with 20 prompts,
+the fewest it is judged with, and between 0.28 % and 2.78 % and between
+1.03 % and 5.78 % with 51. The model's change is within 1 %, so question 2
+may well show nothing either way even if the model is right.
+
+**Cost.** 1,600 requests: 3.85 h (scenario a) to 4.39 h (c) if every
+response Phase H cut runs to 2,048 tokens, and 1.31 h if none runs past 512,
+from Phase H's rates and its 18.1 s an arm-run and 0.116 s a request beyond
+decoding; the pilot, crashes and retries add to it. No crash is planned for:
+Phase H's 3,600 requests had none.
+
+**Load pilot.** Before the run, `D_PILOT=load-i1`, with the offsets at 0,
+starts each of the four arms once with the run's argv and request bodies,
+warms it up and sends the first two prompts, the first of them in the long
+set. A check then confirms what Phase H's control confirmed (each server's
+commit, the libraries' sha256, the MTP arms' logged `n_max`, `n_min`, `p_min`
+and `backend_sampling`, a baseline that drafts nothing, peak memory at least
+512 MiB under the 24,123 MiB CUDA reports, and stock clocks), and that each
+streamed request meets "Rules": its closing events in order, the fields of
+every chunk that carries `timings`, no counter falling, only the chunks named
+there without `timings`, and the final `predicted_n` equal to the usage's
+`completion_tokens`; and that a window's end can be placed at every window the
+response reaches. The runner checks the stream as it reads it and the pilot
+keeps counts and the checks' outcomes, not the timings, so that nothing from
+which a decode rate could be derived is kept. Whether the streamed and
+non-streamed depth-2 responses have the same text is recorded. A failed check
+is a fault of the harness or the build: it is repaired and the pilot run
+again; the pilot changes nothing else. The run accepts a pilot of its own
+commit, or of an ancestor whose tree differs from the run's in this file
+alone.
+
+**What the harness must do.** Written out in `bench/I_HARNESS.md`:
+
+- run the four arms, `baseline-pr33778`, `spec-mtpe-n1-pr33778`,
+  `spec-mtpe-n2-pr33778` and `spec-mtpe-n2-pr33778-nostream`, in one 4 x 4
+  Williams square of four blocks shuffled with seed 20261217, the two depth-2
+  arms with the same argv;
+- send `max_tokens` 2048, and on the streamed arms `"stream": true`,
+  `"stream_options": {"include_usage": true}` and `"timings_per_token":
+  true`; the non-streamed arm's body differs only in `stream` false and no
+  `stream_options`;
+- read each streamed response as server-sent events, skipping comment lines,
+  rebuilding the reasoning and answer text from the chunks, and keep for each
+  request the end of every step (the last chunk that carries `timings` for
+  each `predicted_ms`) with its `predicted_n`, `predicted_ms`, `draft_n` and
+  `draft_n_accepted` (0 where absent), the number of chunks with and without
+  `timings`, the tokens without a chunk of their own, the closing events'
+  fields, and the client's receive time of each kept chunk; the client stays
+  on vCPUs 8 to 10;
+- place the window ends, count those placed late, and compute window rates
+  and tokens a step, as above;
+- treat a request as answered at `data: [DONE]` for the hang, and refuse one
+  whose stream breaks "Rules";
+- `D_RUN=i1` and `D_PILOT=load-i1` beside h1 and load-h1, reading the prompt
+  file's sha256, the record's sha256 and the hang from this section as the
+  driver reads them from Phase H's;
+- the pilot's checks above, kept without timings;
+- the report, its families, decision and predictions, with Phase H's run read
+  for question 3, and each new guard with a mutation the suite kills.
+
+**Not in this phase.** The stock build; depths above 2; thinking off;
+requests in flight; long prompts; responses past 2,048 tokens; streaming's
+cost on the baseline, which the known negative does not measure; the card
+with its clock offsets.
