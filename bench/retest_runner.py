@@ -3677,8 +3677,17 @@ def _g_record_path(arm: str, rep: int) -> Path:
     return OUT / f"{arm}__rep{rep}.json"
 
 
+def without_pending(res: dict) -> dict:
+    """The arm-run as its record keeps it: no server entry holds the runner's count of a request
+    still unanswered (`log_parts_unanswered`, Phase I), which a run stopped mid-request leaves."""
+    if not any("log_parts_unanswered" in s for s in res.get("servers") or []):
+        return res
+    return {**res, "servers": [{k: v for k, v in s.items() if k != "log_parts_unanswered"}
+                               for s in res.get("servers") or []]}
+
+
 def _g_write(res: dict) -> None:
-    rec = g_pilot_record(res) if LOAD_PILOT else res
+    rec = g_pilot_record(res) if LOAD_PILOT else without_pending(res)
     _g_record_path(res["arm"], res["repeat"]).write_text(record_json(rec) + "\n")
 
 
@@ -3714,7 +3723,7 @@ def _g_stop_run(res: dict, marker: str, body: dict, code: int, results: list) ->
     """Write the arm-run so far, the marker, every arm-run so far, and exit."""
     _g_write(res)
     (OUT / marker).write_text(json.dumps(body, indent=2, ensure_ascii=False) + "\n")
-    last = g_pilot_record(res) if LOAD_PILOT else res
+    last = g_pilot_record(res) if LOAD_PILOT else without_pending(res)
     (OUT / "all_results.json").write_text(record_json(results + [last]) + "\n")
     print(f"\n=== RUN STOPPED: {marker} ===", flush=True)
     sys.exit(code)
