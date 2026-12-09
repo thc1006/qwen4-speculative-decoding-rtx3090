@@ -828,6 +828,7 @@ class IRun:
         self.shift, self.win = shift or {}, win or {}
         self.length = length or (lambda arm, p: 2048 if p in LONG else 200 + ORDER.index(p))
         self.late = late or {}
+        self.retry_fix: dict = {}
         self.man = self.manifest(square=True)
         self.recs = {}
         for b in range(4):
@@ -986,6 +987,7 @@ class IRun:
                 m["arm_concurrency"], m["arm_ctx"] = {arm: 1}, {arm: "16384"}
                 m["arm_build"], m["arm_server_bin"] = {arm: ALT}, {arm: m["server_bin"][ALT]}
                 m["arm_streamed"] = {arm: arm != NOSTREAM}
+                m.update(self.retry_fix.get((rnd, arm, b), {}))
                 (d / "manifest.json").write_text(json.dumps(m))
             f.write_text(json.dumps(rec))
         return self.dir
@@ -1446,9 +1448,28 @@ class TheICrashRule(unittest.TestCase):
         self.assertTrue(all(r["base"] == 20 and not r["failing"] for r in rule.values()))
 
 
+def envsub(run: "IRun", a: str, b: str) -> None:
+    f = run.dir / "env.txt"
+    assert a in f.read_text(), a
+    f.write_text(f.read_text().replace(a, b))
+
+
+def retry_with(run: "IRun", **fields) -> None:
+    """A retry round of spec-mtpe-n2-pr33778 at block 2 whose manifest or record differs."""
+    run.drop(N2, 2, ORDER[5])
+    rec = run.retry("retry", N2, 2, [ORDER[5]])
+    if "block" in fields:
+        rec["block"] = fields.pop("block")
+    run.retry_fix[("retry", N2, 2)] = fields
+
+
 class TheIGates(unittest.TestCase):
     def test_a_clean_run_has_none(self):
         run = IRun()
+        self.assertEqual(IR.gates(run.save(), run.data()), [])
+        # and with a retry round as the driver leaves it
+        run = IRun()
+        retry_with(run)
         self.assertEqual(IR.gates(run.save(), run.data()), [])
 
     def test_each_gate(self):
@@ -1466,7 +1487,35 @@ class TheIGates(unittest.TestCase):
                 (lambda r: (r.dir / "env.txt").write_text((r.dir / "env.txt").read_text().replace(
                     "positive control: pass", "positive control: refused")),
                  "env.txt records no passing control from a Phase I load pilot"),
-                (lambda r: (r.dir / "sq1" / "HANG.json").write_text("{}"), "sq1 has HANG.json")):
+                (lambda r: (r.dir / "sq1" / "HANG.json").write_text("{}"), "sq1 has HANG.json"),
+                (lambda r: (r.dir / "sq1" / "DRIVER_GONE.json").write_text("{}"), "sq1 has DRIVER_GONE.json"),
+                (lambda r: (r.dir / "OFFSETS_NOT_RESTORED").write_text("x\n"), "the run has OFFSETS_NOT_RESTORED"),
+                (lambda r: (r.dir / "STOPPED.txt").write_text("x\n"), "the run has STOPPED.txt"),
+                (lambda r: (r.dir / "gpu_state_after.txt").unlink(),
+                 "the clock-state check at the end of the run is not recorded"),
+                (lambda r: envsub(r, "pilot: 0 ", "pilot: load-i1 "), "env.txt does not record a run that is not a pilot"),
+                (lambda r: envsub(r, f"git: {'ab' * 20}", f"git: {'cd' * 20}"),
+                 f"env.txt's control was required at commit {'ab' * 20}, the run's {'cd' * 20}"),
+                (lambda r: envsub(r, f"pilot commit {'ab' * 20}", f"pilot commit {'cd' * 20}"),
+                 f"env.txt's control: the pilot ran on commit {'cd' * 20}"),
+                (lambda r: envsub(r, "offsets_zeroed: yes", "offsets_zeroed: no"),
+                 "env.txt does not record the offsets zeroed and every check of the card as the zeroed one"),
+                (lambda r: envsub(r, "--expect-zeroed 2130,9751\n", "--expect\n"),
+                 "env.txt does not record the offsets zeroed and every check of the card as the zeroed one"),
+                (lambda r: envsub(r, "status: clean", "status: dirty"),
+                 "env.txt does not record the #33778 clone at the record's tree with no file modified"),
+                (lambda r: envsub(r, " 0 differences", " 1 differences"),
+                 "env.txt does not record every file of both builds with its record's sha256"),
+                (lambda r: r.man.update(request_limits={"all": 150}), "sq1 manifest request_limits is {'all': 150}"),
+                (lambda r: retry_with(r, max_tokens=512), "retry_spec-mtpe-n2-pr33778_rep2 manifest max_tokens is 512"),
+                (lambda r: retry_with(r, prompt_file_sha256="0" * 64),
+                 "retry_spec-mtpe-n2-pr33778_rep2 ran the prompt file of sha256"),
+                (lambda r: retry_with(r, target_sha256="u"),
+                 "retry_spec-mtpe-n2-pr33778_rep2 hashed another target than sq1 did"),
+                (lambda r: retry_with(r, offsets_zeroed="2000,9000"),
+                 "retry_spec-mtpe-n2-pr33778_rep2 ran against other zeroed clocks than sq1"),
+                (lambda r: retry_with(r, block=3), "retry_spec-mtpe-n2-pr33778_rep2/spec-mtpe-n2-pr33778__rep0.json "
+                                                   "records block 3, not 2")):
             run = IRun()
             fix(run)
             rc, text = run.report()
@@ -1474,6 +1523,20 @@ class TheIGates(unittest.TestCase):
             self.assertIn("No verdicts:", text)
             self.assertIn(why, text)
             self.assertIn("1. the known negative holds", text)
+
+    def test_the_trees_prompt_file_and_the_registered_limit(self):
+        f = TG.scratch() / "h_prompts.jsonl"
+        f.write_bytes(IR.PROMPT_FILE.read_bytes() + b"\n")
+        for patch, why in ((mock.patch.object(IR, "PROMPT_FILE", f), "bench/prompts/h_prompts.jsonl in this tree is not "
+                                                                    "the registered file"),
+                           (mock.patch.object(IR, "registered_limit", lambda: None),
+                            "Phase I's section gives no single request limit")):
+            run = IRun()
+            with patch:
+                rc, text = run.report()
+            self.assertEqual(rc, 1, why)
+            self.assertIn(why, text)
+            self.assertEqual(IR.gates(run.dir, run.data()), [])
 
 
 class TheIRetries(unittest.TestCase):
