@@ -241,10 +241,17 @@ class TheDescriptionsChecks(unittest.TestCase):
                     self.refused(lambda tab, k=key: tab[k]["row"].update(finish_reason="stop"), "did not end by length")
 
     def test_a_response_below_the_cap_that_ended_by_length(self):
+        # the first such request, and one at a prompt some other arm takes to the cap
+        tab = self.tab0()
         for arm in HP_ARMS:
-            for block in (0, 5):
-                with self.subTest(arm=arm, block=block):
-                    key = self.first_row(arm, block, False)
+            for block, pick in ((0, "first"), (5, "first"), (3, "partial")):
+                with self.subTest(arm=arm, block=block, pick=pick):
+                    if pick == "first":
+                        key = self.first_row(arm, block, False)
+                    else:
+                        key = sorted(k for k, v in tab.items() if k[0] == arm and k[1] == block
+                                     and v["row"]["predicted_n"] < HM.CAP
+                                     and any(tab[(a, block, k[2])]["row"]["predicted_n"] == HM.CAP for a in HP_ARMS))[-1]
                     self.refused(lambda tab, k=key: tab[k]["row"].update(finish_reason="length"),
                                  "below the cap ended by length")
 
@@ -264,13 +271,20 @@ class TheDescriptionsChecks(unittest.TestCase):
             with self.subTest(arms=arms):
                 self.refused(self.lengths(arms, tag, HM.CAP), "a maths prompt at the cap")
 
+    DEPTH_1 = ("spec-mtpe-n1-pr33778", "spec-mtpe-n1")
+
     def test_the_two_builds_choices_with_different_counts(self):
+        # either build's depth 1 leaving the cap, so that either build has the fewer prompts there
         tag = self.every_arm_at_the_cap("code")
-        self.refused(self.lengths(("spec-mtpe-n1-pr33778",), tag, 400), "numbers of prompts at the cap")
+        for arm in self.DEPTH_1:
+            with self.subTest(arm=arm):
+                self.refused(self.lengths((arm,), tag, 400), "numbers of prompts at the cap")
 
     def test_the_two_builds_choices_with_different_counts_before_the_cap(self):
         tag = self.tags_where(lambda t, n: t.endswith("_closed_qa") and all(n(a) < HM.CAP for a in HP_ARMS))[0]
-        self.refused(self.lengths(("spec-mtpe-n1-pr33778",), tag, HM.CAP), "numbers of prompts before the cap")
+        for arm in self.DEPTH_1:
+            with self.subTest(arm=arm):
+                self.refused(self.lengths((arm,), tag, HM.CAP), "numbers of prompts before the cap")
 
     def test_no_pair_with_one_response_at_the_cap(self):
         # every arm's response to a prompt as long as the baseline's
