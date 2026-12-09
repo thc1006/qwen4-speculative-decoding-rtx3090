@@ -69,6 +69,9 @@ CONF (JSON):
                                   never answering
                   stream_slow     `delay_s` before every event
                   stream_batch    every event in one HTTP chunk
+                  stream_close_dying  the connection closed at `at`, then no
+                                  status for any request, and the server
+                                  exits `die_after_s` (3) later
                   status_500      no stream: an HTTP 500 with a JSON error, as the
                                   server answers an error that is its first result
                   stream_stall    `n` pings `every_s` apart first, then
@@ -224,6 +227,10 @@ def make_handler(sv: Server):
                 self.reply(404, {"error": "no"})
 
         def do_POST(self):
+            if getattr(sv, "dying", False):
+                # a server on its way down: the connection closes with no status line
+                self.close_connection = True
+                return
             n = int(self.headers.get("Content-Length") or 0)
             b = json.loads(self.rfile.read(n) or b"{}")
             if self.path == "/v1/chat/completions":
@@ -355,6 +362,13 @@ def make_handler(sv: Server):
                 self.write_chunk(b"".join(FS.encode(ev)))
                 self.wfile.write(b"0\r\n\r\n")
                 self.wfile.flush()
+                return
+            if do == "stream_close_dying":
+                for raw in FS.encode(ev[:at]):
+                    self.write_chunk(raw)
+                sv.dying = True
+                threading.Timer(rule.get("die_after_s", 3), lambda: os._exit(134)).start()
+                self.close_connection = True
                 return
             for i, raw in enumerate(FS.encode(ev)):
                 if do == "stream_close" and i == at:

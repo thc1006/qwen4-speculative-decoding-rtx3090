@@ -1048,7 +1048,9 @@ def reading(run_dir: Path, data: dict) -> int:
         print(f"- {a['round']} {a['arm']} rep{a['block']} {a['tag']} attempt {a['attempt']} instance {a['instance']}: "
               f"class {cls or 'unreadable kernel log, left out of the baseline count'}"
               f"{'' if c.get('kernel_log_read') else ' (kernel log not read)'}, {c.get('error')}, at "
-              f"{c.get('location')}, {a['tokens']} prompt tokens, Xid lines {c.get('xid_lines')}")
+              f"{c.get('location')}, {a['tokens']} prompt tokens, Xid lines {c.get('xid_lines')}"
+              + (f"; its server outlived the wait after this stream broke and refused {c['found_by']}, "
+                 f"which was sent again" if c.get("found_by") else ""))
     print("\nBy arm and class (as counted):")
     for arm in ARMS:
         n = {k: sum(1 for a in crashes if a["arm"] == arm and crash_counts_as(a["crash"], arm) == k)

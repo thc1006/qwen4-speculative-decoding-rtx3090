@@ -2499,11 +2499,13 @@ def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_D
 class StreamBroken(Exception):
     """Phase I: a streamed request not answered, its stream ended by an error
     event, a status other than 200, or a connection that closed or failed before
-    `data: [DONE]`. `partial` is the row of what was read."""
+    `data: [DONE]`. `partial` is the row of what was read; `reached` whether a
+    status line came back at all (a server already dying sends none)."""
 
-    def __init__(self, why: str, partial: dict):
+    def __init__(self, why: str, partial: dict, reached: bool = True):
         super().__init__(why)
         self.partial = partial
+        self.reached = reached
 
 
 DONE_LINES = ("data: [DONE]", "data:[DONE]")
@@ -2524,11 +2526,13 @@ def chat_stream(body: dict, timeout: float) -> dict:
     deadline = t0 + timeout
     lines: list[tuple[str, float]] = []
     why = None
+    reached = False
     conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
     try:
         try:
             conn.request("POST", "/v1/chat/completions", body=raw, headers={"Content-Type": "application/json"})
             resp = conn.getresponse()
+            reached = True
             if resp.status != 200:
                 why = f"HTTP {resp.status}: {resp.read(4096).decode('utf-8', errors='replace')[:400]}"
             while why is None:
@@ -2562,7 +2566,7 @@ def chat_stream(body: dict, timeout: float) -> dict:
         why = why or "not answered"
         row["stream"]["error"] = why
         row["stream_ok"] = False
-        raise StreamBroken(why, row)
+        raise StreamBroken(why, row, reached)
     return row
 
 
@@ -3845,13 +3849,22 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
             # the warm-up's part, the answered rows' parts, then this request's
             segs = g_request_segments(text)
             idx = 1 + len(inst_rows)
+            # Phase I: a server that outlived BENCH_STREAM_EXIT_WAIT_S after a broken stream, and then
+            # sent no status at all to the next request, died of the broken one: the crash is that
+            # request's (its row does not count), and this request is sent again, its attempt unspent
+            prev = inst_rows[-1] if inst_rows else None
+            moved = (STREAM and phase == "request" and isinstance(err, StreamBroken) and not err.reached
+                     and prev is not None and prev.get("streamed") and not (prev.get("stream") or {}).get("answered"))
+            ctag, cattempt = (prev["tag"], prev["attempt"]) if moved else (tag, attempt)
+            if moved:
+                idx -= 1
             seg = segs[idx] if phase == "request" and len(segs) > idx else None
             n_log = seg["n_tokens"] if seg else meta.get("expected_tokens")
             n4 = bool(seg and n_log is not None and (n_log - 4) in seg["checkpoints"])
             alloc = bool(G_ALLOC_FAIL.search(text))
             cls = crash_class(codes, n4)
-            entry = {"arm": arm, "repeat": rep, "block": BLOCK, "tag": tag, "doc": meta.get("doc"),
-                     "level": meta.get("level"), "attempt": attempt, "server_instance": k, "server_pid": pid,
+            entry = {"arm": arm, "repeat": rep, "block": BLOCK, "tag": ctag, "doc": meta.get("doc"),
+                     "level": meta.get("level"), "attempt": cattempt, "server_instance": k, "server_pid": pid,
                      "phase": phase, "error": f"{type(err).__name__}: {err}", "returncode": rc,
                      "class": cls, "xid_lines": xl, "xid_codes": codes, "kernel_log_read": klog is not None,
                      "kernel_log_error": kerr,
@@ -3866,9 +3879,10 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                      # Phase H: no prompt's tokens are known before it is sent; the log's count, when it got that far
                      **({"log_n_tokens": n_log} if PROMPT_SET_NAME == "h100" else {}),
                      "t_request_s": (t_crash - t_req0) if t_req0 is not None else None,
-                     "since_ready_s": (t_req0 - inst["ready_perf"]) if t_req0 is not None else None}
+                     "since_ready_s": (t_req0 - inst["ready_perf"]) if t_req0 is not None else None,
+                     **({"found_by": tag} if moved else {})}
             res["crashed"].append(entry)
-            crashes_of.setdefault(tag, []).append(entry)
+            crashes_of.setdefault(ctag, []).append(entry)
             print(f"    [{arm} rep{rep} s{k} {tag:18s}] CRASH ({phase}, class {cls}, attempt {attempt}): "
                   f"{type(err).__name__}", flush=True)
             inst["wall_offset_end"] = _wall_offset()
@@ -3887,7 +3901,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                                               f"so the run stopped"],
                                  "stopped_by_crash_gate": True, "observed_arm_runs": len(results) + 1,
                                  "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, 3, results)
-            mine = crashes_of[tag]
+            mine = crashes_of.get(tag, [])
             if len(mine) >= attempts_max:
                 if LOAD_PILOT:
                     if any(c["load_failure"] for c in mine):

@@ -6033,6 +6033,19 @@ MUTATIONS += [
      _IP + 'TheIPilotControl.test_require_refuses_a_saved_fail_its_commits_and_modified_files'),
 ]
 
+MUTATIONS += [
+    ("I6 a server dying after the wait is charged to the request it refused",
+     _RR,
+     '            ctag, cattempt = (prev["tag"], prev["attempt"]) if moved else (tag, attempt)',
+     '            ctag, cattempt = (tag, attempt)',
+     _IP + 'TheStream.test_a_server_dying_after_the_wait_is_the_broken_requests_crash'),
+    ("I6 a request answered with no status after a broken stream is not told from one that was",
+     _RR,
+     '            reached = True\n            if resp.status != 200:',
+     '            if resp.status != 200:',
+     _IP + 'TheStream.test_a_server_dying_after_the_wait_is_the_broken_requests_crash'),
+]
+
 
 def tracked() -> list[str]:
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,

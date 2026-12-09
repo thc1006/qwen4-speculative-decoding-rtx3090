@@ -271,6 +271,32 @@ class TheStream(unittest.TestCase):
             failed = json.loads((k.out / "RUN_FAILED.json").read_text())
             self.assertEqual(sum("its stream does not count" in x for x in failed["problems"]), 2, do)
 
+    def test_a_server_dying_after_the_wait_is_the_broken_requests_crash(self):
+        """A server alive 2 s after it cut a stream, which then sends the next request no status
+        and exits: the crash is the cut request's, and the next request is sent again unspent."""
+        k = IKit(conf={"max_tokens": 60})
+        tags = k.tags(3)
+        k.set_conf(rules=[k.rule(tags[1], "stream_close_dying", at=30, die_after_s=3)])
+        p = k.run(BENCH_ARMS=N2, BENCH_ONLY_TAGS=",".join(tags))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        r = k.record(N2)
+        (c,) = r["crashed"]
+        self.assertEqual((c["tag"], c["attempt"], c["server_instance"], c["found_by"]), (tags[1], 1, 1, tags[2]))
+        self.assertEqual(c["log_n_tokens"], k.row(N2, tags[1])["log_n_tokens"])
+        cut = k.row(N2, tags[1])
+        self.assertEqual((cut["server_instance"], cut["stream_ok"], cut["stream"]["answered"]), (1, False, False))
+        nxt = k.row(N2, tags[2])
+        self.assertEqual((nxt["server_instance"], nxt["attempt"], nxt["stream_ok"]), (2, 1, True))
+        self.assertEqual(r["left_for_retry"], [])
+        # the known negative: a next request that got its status and then lost its server is its own crash
+        k = IKit(conf={"max_tokens": 60})
+        k.set_conf(rules=[k.rule(tags[1], "stream_close", at=30), k.rule(tags[2], "stream_die", at=30)])
+        p = k.run(BENCH_ARMS=N2, BENCH_ONLY_TAGS=",".join(tags))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        (c,) = k.record(N2)["crashed"]
+        self.assertEqual((c["tag"], c["attempt"]), (tags[2], 1))
+        self.assertNotIn("found_by", c)
+
     def test_a_stream_cut_by_a_dying_server_is_a_crash(self):
         k = IKit(conf={"max_tokens": 60})
         tags = k.tags(3)
