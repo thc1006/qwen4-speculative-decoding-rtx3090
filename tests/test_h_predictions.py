@@ -189,26 +189,33 @@ class TheDescriptionsChecks(unittest.TestCase):
         tab = self.tab0()
         return [t for t in sorted({k[2] for k in tab}) if pred(t, lambda a: tab[(a, 0, t)]["row"]["predicted_n"])]
 
-    def test_an_mtp_arm_not_faster_than_its_baseline_at_the_cap(self):
-        self.refused(self.scale("spec-mtpe-n1", True, 2.0), "not faster than its baseline at the cap")
+    MTP_ARMS = ("spec-mtpe-n1", "spec-mtpe-n2", "spec-mtpe-n1-pr33778", "spec-mtpe-n2-pr33778")
+    DEPTH_2 = ("spec-mtpe-n2", "spec-mtpe-n2-pr33778")
 
-    def test_another_build_and_depth_not_faster_at_the_cap(self):
-        self.refused(self.scale("spec-mtpe-n2-pr33778", True, 2.0), "not faster than its baseline at the cap")
+    def each(self, arms, cap: bool, by: float, why: str):
+        """The check refuses whichever one of `arms` breaks it, every one in turn."""
+        for arm in arms:
+            with self.subTest(arm=arm):
+                self.refused(self.scale(arm, cap, by), why)
+
+    def test_an_mtp_arm_not_faster_than_its_baseline_at_the_cap(self):
+        self.each(self.MTP_ARMS, True, 2.0, "not faster than its baseline at the cap")
 
     def test_an_mtp_arm_not_faster_than_its_baseline_before_the_cap(self):
-        self.refused(self.scale("spec-mtpe-n2-pr33778", False, 2.0), "not faster than its baseline before the cap")
+        self.each(self.MTP_ARMS, False, 2.0, "not faster than its baseline before the cap")
 
     def test_mtps_gain_not_smaller_at_the_cap(self):
-        self.refused(self.scale("spec-mtpe-n2-pr33778", True, 0.5), "MTP's gain is not smaller at the cap")
+        # slowed before the cap until its gain there falls below its gain at the cap
+        self.each(self.MTP_ARMS, False, 1.15, "MTP's gain is not smaller at the cap")
 
     def test_depth_1_not_below_depth_2_at_the_cap(self):
-        self.refused(self.scale("spec-mtpe-n2-pr33778", True, 1.05), "depth 1 is not below depth 2 at the cap")
+        self.each(self.DEPTH_2, True, 1.05, "depth 1 is not below depth 2 at the cap")
 
     def test_depth_1_not_below_depth_2_before_the_cap(self):
-        self.refused(self.scale("spec-mtpe-n2-pr33778", False, 1.12), "depth 1 is not below depth 2 before the cap")
+        self.each(self.DEPTH_2, False, 1.12, "depth 1 is not below depth 2 before the cap")
 
     def test_depth_2s_margin_not_smaller_at_the_cap(self):
-        self.refused(self.scale("spec-mtpe-n2-pr33778", True, 0.94), "depth 2's margin is not smaller at the cap")
+        self.each(self.DEPTH_2, True, 0.93, "depth 2's margin is not smaller at the cap")
 
     def late(self, cap: bool):
         """One request of the #33778 build's depth-2 arm in the last block, at or below the cap."""
@@ -270,11 +277,17 @@ class TheDescriptionsChecks(unittest.TestCase):
                     v["row"]["predicted_ms"] *= by
         return edit
 
+    BUILD_PAIRS = (("spec-mtpe-n1", "spec-mtpe-n2"), ("spec-mtpe-n1-pr33778", "spec-mtpe-n2-pr33778"))
+
     def test_a_share_below_0(self):
-        self.refused(self.slow_mixed("spec-mtpe-n1-pr33778", "spec-mtpe-n2-pr33778", 5), "below 0 %")
+        for n1, n2 in self.BUILD_PAIRS:
+            with self.subTest(arm=n2):
+                self.refused(self.slow_mixed(n1, n2, 5), "below 0 %")
 
     def test_a_share_above_100(self):
-        self.refused(self.slow_mixed("spec-mtpe-n1", "spec-mtpe-n2", 2), "above 100 %")
+        for n1, n2 in self.BUILD_PAIRS:
+            with self.subTest(arm=n2):
+                self.refused(self.slow_mixed(n1, n2, 2), "above 100 %")
 
     def test_no_prompt_with_every_request_at_the_cap(self):
         capped = self.tags_where(lambda t, n: n("spec-mtpe-n2-pr33778") == HM.CAP)
