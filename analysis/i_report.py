@@ -416,8 +416,12 @@ def fill_rows(attempts: list[dict], notes: list[str]) -> None:
             n = Counter(other[a["tag"]]).most_common(1)[0][0]
         if n is not None:
             a["tokens"] = n
-            notes.append(f"{a['round']} {a['arm']} rep{a['block']} {a['tag']} attempt {a['attempt']}: its row gives no "
-                         f"prompt tokens; counted as the prompt's answered requests give them, {n}")
+            where = f"{a['round']} {a['arm']} rep{a['block']} {a['tag']} attempt {a['attempt']}"
+            # Phase H's note that it weighs none (h_report.attempt_tokens) no longer holds: one sentence
+            weighs_none = f"{where}: its response gives no prompt tokens, so it weighs none in the crash rule"
+            notes[:] = [x for x in notes if x != weighs_none]
+            notes.append(f"{where}: its row gives no prompt tokens; counted as the prompt's answered requests give "
+                         f"them, {n}")
 
 
 def sent_once(attempts: list[dict], notes: list[str]) -> None:
