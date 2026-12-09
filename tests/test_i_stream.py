@@ -73,6 +73,48 @@ class AClean(unittest.TestCase):
                 want = len(set(hold) - {1}) + hold_end
                 self.assertEqual(r["tokens_without_chunk"], want, (d, hold, hold_end))
 
+    def test_a_response_cut_inside_its_reasoning_closes_with_a_lone_reasoning_chunk(self):
+        """Cut at the cap inside the reasoning while the text ends on the start of `</think>`,
+        which the parser holds until the whole parse (common/peg-parser.cpp): the last token's
+        text arrives in one closing chunk of reasoning alone."""
+        for arm, d in ARMS.items():
+            for n in (511, 2048):
+                ev = F.build(n, d, think=n, hold_end=1)
+                closing = F.chunks_of(ev)[-3]
+                self.assertEqual(list(closing["choices"][0]["delta"]), ["reasoning_content"], (arm, n))
+                self.assertNotIn("timings", closing)
+                r = read(ev)
+                self.assertEqual(r["problems"], [], (arm, n))
+                self.assertEqual(r["content"], "", (arm, n))
+                self.assertEqual(r["tokens_without_chunk"], 1, (arm, n))
+
+    def test_a_first_token_that_makes_no_result_leaves_no_role_chunk(self):
+        """A first token ending inside a multibyte character makes no result; the role chunk
+        belongs to the result of n_decoded 1, so the stream has none, and its first chunk with
+        timings carries predicted_n 2."""
+        for arm, d in ARMS.items():
+            for n in (2, 40, 600):
+                ev = F.build(n, d, first_none=True)
+                first = next(c for c in F.chunks_of(ev) if "timings" in c)
+                self.assertEqual(first["timings"]["predicted_n"], 2, (arm, n))
+                r = read(ev)
+                self.assertEqual(r["problems"], [], (arm, n))
+                self.assertFalse(r["role_chunk"], (arm, n))
+                self.assertEqual(r["tokens_without_chunk"], 1, (arm, n))
+
+    def test_nothing_after_done_or_an_error_event_is_read(self):
+        for arm, d in ARMS.items():
+            ev = F.build(600, d)
+            extra = [F.chunk({"content": "late"}, timings={"predicted_n": 1, "predicted_ms": 0.5})]
+            r = read(ev + extra)
+            self.assertEqual(r["problems"], [], arm)
+            self.assertEqual(r["chunks_timed"], read(ev)["chunks_timed"], arm)
+            cut = len(ev) // 2
+            err = ev[:cut] + [("error", {"code": 500})] + ev[cut:]
+            r = read(err)
+            self.assertEqual(r["chunks_timed"] + r["chunks_untimed"], len(F.chunks_of(ev[:cut])), arm)
+            self.assertFalse(r["answered"], arm)
+
     def test_a_ping_anywhere_is_skipped(self):
         ev = F.build(600, 2)
         n = len(ev)
@@ -268,6 +310,42 @@ class TheRules(unittest.TestCase):
                 ls = lines[:at] + [(bad, 0.0)] + lines[at:]
                 r = S.read(ls)
                 self.assertTrue(r["problems"], (bad, at))
+
+    def test_a_chunk_that_is_not_a_chat_completion_chunk(self):
+        for arm, d in ARMS.items():
+            base = F.build(600, d)
+            for at in three(list(range(1, len(base) - 3))):
+                for bad in ({"foo": 1}, {"choices": [{"index": 0, "delta": "text", "finish_reason": None}]},
+                            {"choices": "x"}, {"choices": [1]}):
+                    ev = list(base)
+                    ev.insert(at, bad)
+                    i = len([e for e in ev[:at] if isinstance(e, dict)])
+                    self.refused(ev, f"chunk {i} is not a chat completion chunk", (arm, at, bad))
+
+    def test_timings_that_are_not_an_object(self):
+        for arm, d in ARMS.items():
+            base = F.build(600, d)
+            for i in three(F.timed_indices(base)):
+                for bad in ([1, 2], "12", 3):
+                    ev = copy.deepcopy(base)
+                    nth(ev, i)["timings"] = bad
+                    self.refused(ev, f"chunk {i}'s timings are not an object", (arm, i, bad))
+
+    def test_counters_that_are_not_whole_numbers(self):
+        for arm, d in ARMS.items():
+            base = F.build(600, d)
+            for i in three(F.timed_indices(base)):
+                ev = copy.deepcopy(base)
+                nth(ev, i)["timings"]["predicted_n"] = float(nth(ev, i)["timings"]["predicted_n"])
+                self.refused(ev, f"chunk {i}'s timings lack predicted_n or predicted_ms", (arm, i))
+            if not d:
+                continue
+            drafted = [i for i in F.timed_indices(base) if "draft_n" in nth(base, i)["timings"]]
+            for key in ("draft_n", "draft_n_accepted"):
+                for i in three(drafted):
+                    ev = copy.deepcopy(base)
+                    nth(ev, i)["timings"][key] = nth(ev, i)["timings"][key] + 0.5
+                    self.refused(ev, f"chunk {i}'s draft counters are not whole numbers", (arm, key, i))
 
     def test_no_problem_names_a_time(self):
         """A problem names chunks and counters: the pilot keeps them (bench/I_HARNESS.md, item 7)."""

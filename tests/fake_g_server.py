@@ -68,6 +68,8 @@ CONF (JSON):
                   stream_pinghang pings every `every_s` from event `at` on,
                                   never answering
                   stream_slow     `delay_s` before every event
+                  status_500      no stream: an HTTP 500 with a JSON error, as the
+                                  server answers an error that is its first result
                   stream_stall    `n` pings `every_s` apart first, then
                                   nothing, the connection held open
 """
@@ -330,6 +332,9 @@ def make_handler(sv: Server):
                           timings=bool(b.get("timings_per_token")),
                           include_usage=bool((b.get("stream_options") or {}).get("include_usage")), prompt_n=n)
             do = rule["do"] if rule else None
+            if do == "status_500":
+                self.reply(500, {"error": {"code": 500, "message": "fake failure", "type": "server_error"}})
+                return
             at = (rule or {}).get("at", len(ev) // 2)
             if do in ("stream_untimed", "stream_fall"):
                 c = [e for e in ev if isinstance(e, dict)][at]

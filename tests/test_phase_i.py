@@ -245,7 +245,7 @@ class TheStream(unittest.TestCase):
             self.assertEqual(k.alive_fakes(), [])
 
     def test_a_stream_broken_while_its_server_lives_does_not_count(self):
-        for do in ("stream_error", "stream_close"):
+        for do in ("stream_error", "stream_close", "status_500"):
             k = IKit(conf={"max_tokens": 60})
             tags = k.tags(3)
             k.set_conf(rules=[k.rule(tags[1], do, times=2, at=30)])
@@ -262,8 +262,9 @@ class TheStream(unittest.TestCase):
                         if not x["stream_ok"]:
                             broken.append((arm, rep, x["tag"]))
                             self.assertFalse(x["stream"]["answered"])
-                            self.assertIn("an error event" if do == "stream_error" else "closed",
-                                          x["stream"]["error"])
+                            want = {"stream_error": "an error event", "stream_close": "closed",
+                                    "status_500": "HTTP 500: "}[do]
+                            self.assertIn(want, x["stream"]["error"], do)
             # the rule's two times: the first two arm-runs that reached the middle request
             self.assertEqual(len(broken), 2, (do, broken))
             self.assertTrue(all(t == tags[1] for _, _, t in broken))

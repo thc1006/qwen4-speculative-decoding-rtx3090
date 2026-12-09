@@ -53,11 +53,14 @@ def chunk(delta: dict, finish=None, timings=None, **extra) -> dict:
 
 def build(n: int, depth: int = 0, *, think: int | None = None, hold=(), hold_end: int = 0, finish: str = "length",
           pattern=None, ms_step: float = 7.25, timings: bool = True, include_usage: bool = True,
-          prompt_n: int = 50) -> list:
+          prompt_n: int = 50, first_none: bool = False) -> list:
     """The events of one response of n tokens. `think`: tokens of reasoning (the
     token after them ends it and starts the answer, making a chunk for each);
     default n // 3. `hold`: tokens whose text is held back; `hold_end`: the last
-    tokens held to the end."""
+    tokens held to the end. `first_none`: the first token's text ends inside a
+    multibyte character, so it makes no result at all, and no role chunk is sent
+    (the role chunk is the result of n_decoded 1 alone: tools/server/server-task.cpp
+    1145-1150; server-context.cpp 2145, 2172-2176)."""
     think = n // 3 if think is None else think
     sizes = step_sizes(n, depth, pattern)
     held = set(hold) | set(range(n - hold_end + 1, n + 1))
@@ -86,7 +89,7 @@ def build(n: int, depth: int = 0, *, think: int | None = None, hold=(), hold_end
                       "predicted_ms": ms, "predicted_per_token_ms": 1.0, "predicted_per_second": 1.0}
             if depth > 0 and drafted > 0:
                 timing.update(draft_n=drafted, draft_n_accepted=accepted)
-            if tok in held and tok != 1:
+            if (tok in held and tok != 1) or (tok == 1 and first_none):
                 continue
             res = []
             if tok == 1:
