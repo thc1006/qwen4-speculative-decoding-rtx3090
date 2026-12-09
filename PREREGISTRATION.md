@@ -4589,14 +4589,16 @@ with its clock offsets.
 Registered 2026-12-09, after Phase H's results and Phase I's registration, and
 before any Phase K data: no Phase K run, smoke test or pilot had taken place
 when this was first committed, no power limit other than 420 W had been set on
-the card at stock clocks in this repository, and no file in it records the
-card's energy counter or field 186. The harness is written after this text;
-what it must do is listed under "What the harness must do" and is set out in
-full in `bench/K_HARNESS.md` before any of it is written. Every planning
-figure below is printed by `analysis/k_predictions.py`, whose output is
-`analysis/k_predictions_output.md`; other numbers are cited where they appear.
-Any later revision is listed at the end of this section with what had run by
-then.
+the card at stock clocks in this repository, and no file in it recorded the
+card's energy counter or field 186 before
+`analysis/diag/nvml_energy_reads_output.txt`, a read-only probe of the idle
+card made for this registration (below). The harness is written after this
+text; what it must do is listed under "What the harness must do" and is set
+out in full in `bench/K_HARNESS.md` before any of it is written. Every
+planning figure below is printed by `analysis/k_predictions.py`, whose output
+is `analysis/k_predictions_output.md`; other numbers are cited where they
+appear. Any later revision is listed at the end of this section with what had
+run by then.
 
 **Why.** Every phase so far ran at a power limit of 420 W except L1's power
 block, which lowered it to 350, 280 and 220 W under llama-bench, with the
@@ -4641,12 +4643,19 @@ power sensor are used, through NVML in a sampler the driver starts; Phase H's
 the counter:
 
 - field 186 (`NVML_FI_DEV_POWER_INSTANT`, the instantaneous power), read every
-  0.1 s, which the owner's probe of 2026-12-09 found cheap;
+  0.1 s; whatever reading it costs the counter falls inside the instrument
+  check (question 3);
 - the energy counter (`nvmlDeviceGetTotalEnergyConsumption`, millijoules since
   the driver loaded), read only at the two ends of an arm-run's span. Reading
-  it loses energy: that probe, on this card, which no file here records, kept
-  99.8 % of the energy when it read the counter every 10 s, 94 % every 1 s and
-  32 % every 0.1 s. At the largest loss a read that qwen3.8's
+  it loses energy. On this card, idle at P8,
+  `analysis/diag/nvml_energy_reads_output.txt`
+  (`analysis/diag/nvml_energy_reads.py`, which sets nothing) put the counter's
+  mean power over 30 s windows at a median of 99.7 % of the reference's,
+  `nvmlDeviceGetPowerUsage` read four times a second, when the counter was
+  read at the window's two ends only, 99.4 % when it was also read every 10 s,
+  96.7 % every 1 s and 52.3 % every 0.1 s, the last from 11.1 to 62.0 % over
+  three rounds. The shortfall with two reads only is the two readings'
+  difference, not a loss to reading. At the largest loss a read that qwen3.8's
   `analysis/nvml_polling.txt` measured, two reads cost the smallest arm-run
   here about 0.0189 % of its energy. `nvidia-smi` has no energy field.
 

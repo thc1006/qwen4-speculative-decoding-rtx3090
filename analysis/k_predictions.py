@@ -41,6 +41,7 @@ import itertools
 import json
 import math
 import random
+import re
 import statistics as st
 import sys
 from pathlib import Path
@@ -101,9 +102,10 @@ QWEN38_RECORDS = (-1.229, 0.958)         # %, the same, record by record
 # analysis/nvml_polling.txt there: an idle card, 8 s windows, the counter's share kept
 QWEN38_KEPT = (("twice a window", 99.0), ("at 1 Hz", 96.2), ("at 10 Hz", 54.4), ("at 100 Hz", 7.4))
 QWEN38_LOST_MJ = (("at 1 Hz", 1074.84), ("at 10 Hz", 1441.54), ("at 100 Hz", 342.21))
-# this card, the owner's probe of 2026-12-09 (no file in this repository records it):
-# the counter's share kept when read every 10 s, 1 s and 0.1 s
-PROBE_KEPT = (("every 10 s", 99.8), ("every 1 s", 94), ("every 0.1 s", 32))
+# this card: analysis/diag/nvml_energy_reads.py's output, the counter's share kept when
+# read at the window's two ends only and every 10 s, 1 s and 0.1 s, on the idle card
+PROBE = "analysis/diag/nvml_energy_reads_output.txt"
+PROBE_CONDITIONS = ("the two ends only", "every 10 s", "every 1 s", "every 0.1 s")
 
 untracked_or_modified = HP.untracked_or_modified
 
@@ -114,6 +116,19 @@ def tracked_only(rel: str) -> None:
     if bad:
         raise SystemExit(f"{rel}: holds files git does not track or that were modified "
                          f"({len(bad)}, first {bad[0]}); the planning figures read tracked results only")
+
+
+def probe_kept() -> dict:
+    """{condition: (median, lowest, highest) % kept} from the probe's summary table."""
+    tracked_only(PROBE)
+    text = (ROOT / PROBE).read_text(encoding="utf-8")
+    out = {}
+    for c in PROBE_CONDITIONS:
+        m = re.search(rf"^\| {re.escape(c)} \| ([0-9.]+) \| ([0-9.]+) \| ([0-9.]+) \|$", text, re.M)
+        if not m:
+            raise SystemExit(f"{PROBE}: no summary row for the counter read {c}")
+        out[c] = tuple(float(x) for x in m.groups())
+    return out
 
 
 def load_h1():
@@ -529,9 +544,11 @@ def main() -> int:
           f"on the six arm means and {QWEN38_RECORDS[0]:.3f} to {QWEN38_RECORDS[1]:.3f} % record by record. Its "
           "`analysis/nvml_polling.txt`, on an idle card: the counter's share kept when read "
           + ", ".join(f"{w} {k:.1f} %" for w, k in QWEN38_KEPT) + "; the energy lost a read "
-          + ", ".join(f"{w} {mj:.2f} mJ" for w, mj in QWEN38_LOST_MJ) + ". On this card, the owner's probe of "
-          "2026-12-09, which no file here records: kept " + ", ".join(f"{k} % read {w}" for w, k in PROBE_KEPT)
-          + ".")
+          + ", ".join(f"{w} {mj:.2f} mJ" for w, mj in QWEN38_LOST_MJ) + ".")
+    kept = probe_kept()
+    print(f"\nOn this card, `{PROBE}` (idle, at P8; medians of three rounds, lowest to highest in brackets): the "
+          "counter kept " + ", ".join(f"{kept[c][0]:.1f} % ({kept[c][1]:.1f} to {kept[c][2]:.1f}) read {'at ' if c.startswith('the') else ''}{c}"
+                                      for c in PROBE_CONDITIONS) + " of the energy the reference recorded.")
     lim = LIMITS[-1]
     t_run = pl.arm_run_s(pk, N2, lim, pl.b_lo) - pl.arm_over
     e_run = kappa * lim * t_run

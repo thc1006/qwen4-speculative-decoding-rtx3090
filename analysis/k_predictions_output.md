@@ -69,7 +69,9 @@ The range used is 220 W's two rounds, 0.272 to 0.604, the lowest limit L1 ran an
 
 ## The energy counter
 
-Quoted, not computed here. qwen3.8-speculative-decoding-rtx3090 (`docs/PHASES.md`, Phase E: another model and build, stock clocks, 420, 250 and 150 W): the counter read twice a window against the integral of the instantaneous power field, -0.149 to -0.008 % on the six arm means and -1.229 to 0.958 % record by record. Its `analysis/nvml_polling.txt`, on an idle card: the counter's share kept when read twice a window 99.0 %, at 1 Hz 96.2 %, at 10 Hz 54.4 %, at 100 Hz 7.4 %; the energy lost a read at 1 Hz 1074.84 mJ, at 10 Hz 1441.54 mJ, at 100 Hz 342.21 mJ. On this card, the owner's probe of 2026-12-09, which no file here records: kept 99.8 % read every 10 s, 94 % read every 1 s, 32 % read every 0.1 s.
+Quoted, not computed here. qwen3.8-speculative-decoding-rtx3090 (`docs/PHASES.md`, Phase E: another model and build, stock clocks, 420, 250 and 150 W): the counter read twice a window against the integral of the instantaneous power field, -0.149 to -0.008 % on the six arm means and -1.229 to 0.958 % record by record. Its `analysis/nvml_polling.txt`, on an idle card: the counter's share kept when read twice a window 99.0 %, at 1 Hz 96.2 %, at 10 Hz 54.4 %, at 100 Hz 7.4 %; the energy lost a read at 1 Hz 1074.84 mJ, at 10 Hz 1441.54 mJ, at 100 Hz 342.21 mJ.
+
+On this card, `analysis/diag/nvml_energy_reads_output.txt` (idle, at P8; medians of three rounds, lowest to highest in brackets): the counter kept 99.7 % (99.6 to 99.9) read at the two ends only, 99.4 % (99.1 to 99.9) read every 10 s, 96.7 % (93.1 to 97.9) read every 1 s, 52.3 % (11.1 to 62.0) read every 0.1 s of the energy the reference recorded.
 
 The check's tolerances, fixed before any data: at each limit the 95 % interval of the mean of log(counter / integral) over its arm-runs within 0.99 to 1.01, and each arm-run's own ratio within 0.97 to 1.03 for its energy figures to count. A decode window counts for energy when the field-186 samples run from 0.1 s before it to 0.1 s after it with no gap above 0.25 s.
 
