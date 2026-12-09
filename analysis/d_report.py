@@ -186,9 +186,14 @@ RUNS = {
     "h1": {"seed": 20261216, "think": "on", "hardcap": None, "level": None, "repeats": 6,
            "arms": ["baseline", "spec-mtpe-n1", "spec-mtpe-n2", "baseline-pr33778", "spec-mtpe-n1-pr33778",
                     "spec-mtpe-n2-pr33778"]},
+    # Phase I: one 4 x 4 Williams square on the #33778 build, the last arm the depth-2
+    # server with its requests not streamed; read by analysis/i_report.py
+    "i1": {"seed": 20261217, "think": "on", "hardcap": None, "level": None, "repeats": 4,
+           "arms": ["baseline-pr33778", "spec-mtpe-n1-pr33778", "spec-mtpe-n2-pr33778",
+                    "spec-mtpe-n2-pr33778-nostream"]},
 }
 # the runs another report reads: their seed is registered here, their reading is not
-READ_ELSEWHERE = {"h1": "analysis/h_report.py"}
+READ_ELSEWHERE = {"h1": "analysis/h_report.py", "i1": "analysis/i_report.py"}
 # the registered levels are rounded in the text; the exact ones are Bonferroni
 # over the run's comparisons: six in D1, six in D2, eight in D3
 N_COMPARISONS = {"d1": 6, "d2": 6, "d3": 8}
@@ -267,9 +272,25 @@ def pct(level: float) -> str:
 
 
 # ---- names -----------------------------------------------------------------------
+# Phase I: an arm whose requests are not streamed carries `-nostream` after every
+# other suffix (bench/retest_runner.py's BENCH_NOSTREAM_SUFFIX, outermost); its
+# server is its name's without it
+NOSTREAM_SUFFIX = "-nostream"
+
+
+def split_stream(arm: str) -> tuple[str, bool]:
+    """(the name without Phase I's `-nostream`, whether its requests are streamed in
+    Phase I): every other name keeps its whole self."""
+    if arm.endswith(NOSTREAM_SUFFIX) and len(arm) > len(NOSTREAM_SUFFIX):
+        return arm[:-len(NOSTREAM_SUFFIX)], False
+    return arm, True
+
+
 def split_build(arm: str) -> tuple[str, str]:
     """(the name without Phase H's build suffix, the build it runs on): `-pr33778`
-    is stripped and names its build; any other name runs on the stock build."""
+    is stripped and names its build; any other name runs on the stock build.
+    Phase I's `-nostream`, outside it, is stripped first."""
+    arm = split_stream(arm)[0]
     for sfx, b in BUILD_SUFFIXES.items():
         if arm.endswith(sfx) and len(arm) > len(sfx):
             return arm[:-len(sfx)], b
