@@ -72,6 +72,12 @@ CONF (JSON):
                   stream_close_dying  the connection closed at `at`, then no
                                   status for any request, and the server
                                   exits `die_after_s` (3) later
+                  die_silent      no status and no line of the request in the
+                                  log; the server exits `die_after_s` (0.5) later
+                Streamed requests get their status line and headers before
+                prefill, as the server's begin result sends them
+                (server-context.cpp 4300-4308), unless `stream_begin` is
+                false in CONF.
                   status_500      no stream: an HTTP 500 with a JSON error, as the
                                   server answers an error that is its first result
                   stream_stall    `n` pings `every_s` apart first, then
@@ -246,6 +252,13 @@ def make_handler(sv: Server):
             n = sv.ntokens(text)
             rule = sv.rule_for(text)
             do = rule["do"] if rule else None
+            if do == "die_silent":
+                threading.Timer(rule.get("die_after_s", 0.5), lambda: os._exit(134)).start()
+                self.close_connection = True
+                return
+            self.began = False
+            if b.get("stream") and do != "status_500" and c.get("stream_begin", True):
+                self.begin()
             with sv.lock:
                 task = sv.task
                 sv.task += 1
@@ -328,6 +341,14 @@ def make_handler(sv: Server):
                              "usage": {"prompt_tokens": n, "completion_tokens": m},
                              "timings": timings})
 
+        def begin(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.flush()
+            self.began = True
+
         def write_chunk(self, data: bytes) -> None:
             self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
             self.wfile.flush()
@@ -354,10 +375,8 @@ def make_handler(sv: Server):
                 ev = ev[:at] + [("error", {"code": 500, "message": "fake failure", "type": "server_error"})]
             if do in ("stream_pings", "stream_stall"):
                 ev = [":"] * rule.get("n", 2) + ev
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Transfer-Encoding", "chunked")
-            self.end_headers()
+            if not self.began:
+                self.begin()
             if do == "stream_batch":
                 self.write_chunk(b"".join(FS.encode(ev)))
                 self.wfile.write(b"0\r\n\r\n")
