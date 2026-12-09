@@ -346,13 +346,15 @@ def phi(z: float) -> float:
 
 
 def kn_hold(single: dict, P: int, equiv: float = EQUIV) -> tuple[float, float]:
-    """(90 % half-width over prompts, probability the interval lies within 0.99 to 1.01) for
-    one arm's last 420 W arm-run against its first, with no drift: the estimate's offset
-    taken as normal with twice the arm's block term."""
+    """(90 % half-width over prompts, probability the interval lies within 1 - equiv to
+    1 + equiv) for one arm's last 420 W arm-run against its first, with no drift: the
+    estimate's offset taken as normal with twice the arm's block term, both tails."""
     hw = A.t_quantile(1 - (1 - KN_LEVEL) / 2, P - 1) * math.sqrt(2 * max(single["se"], 0.0) / P)
-    room = math.log(1 + equiv) - hw
+    hi, lo = math.log(1 + equiv) - hw, math.log(1 - equiv) + hw
     sd = math.sqrt(2 * max(single["sb"], 0.0) + 2 * max(single["se"], 0.0) / P)
-    return hw, (0.0 if room <= 0 else (1.0 if sd == 0 else 2 * phi(room / sd) - 1))
+    if hi <= lo:
+        return hw, 0.0
+    return hw, (1.0 if sd == 0 else phi(hi / sd) - phi(lo / sd))
 
 
 def shown(c: dict, P: int, B: int, level: float, logm: float) -> float:
@@ -644,7 +646,8 @@ def main() -> int:
           "420 W varies by prompt (over the subset, blocks 1 to 5: " + "; ".join(
               f"`{a}` {min(p0p[a].values()):.1f} to {max(p0p[a].values()):.1f} W, log SD {100 * lsd[a]:.2f} %"
               for a in ARMS) + "), so a cap leaves prompts different shares x. Taking the prompt term as beta "
-          "high times that SD for the rate and MTP's gain, and (1 - beta low) times it for the energy, squared, "
+          "high times that SD for the rate, (1 - beta low) times it for the energy and beta high times the SD below "
+          "for MTP's gain, each squared, "
           "the design's half-widths become (rate, baseline / 1 / 2; energy, baseline / 1 / 2; gain, depth 1 / 2): "
           + " / ".join(HP.pct(HP.half_width(across(c[("rate", a, "own")], sp_r[a]), P, passes, Q1_RATE_LEVEL))
                        for a in ARMS) + "; "
@@ -652,7 +655,15 @@ def main() -> int:
                        for a in ARMS) + "; "
           + " / ".join(HP.pct(HP.half_width(did(c[("rate", a, "own")], c[("rate", BASE, "own")], sp_g[a]), P, passes,
                                             Q1_GAIN_LEVEL)) for a in (N1, N2))
-          + ". The probabilities under the predictions use these.\n")
+          + ". The probabilities under the predictions use these. The energy half-widths narrow although a term "
+          "is added: the prompt term, estimated over 29 prompts, raises the Welch-Satterthwaite degrees of freedom "
+          "(energy, baseline / 1 / 2: " + " / ".join(
+              f"{HP.plan(across(c[('energy', a, 'own')]), P, passes)[1]:.1f} to "
+              f"{HP.plan(across(c[('energy', a, 'own')], sp_e[a]), P, passes)[1]:.1f}" for a in ARMS)
+          + "), and at a Bonferroni level the smaller t quantile outweighs the larger variance. The gain's prompt "
+          "term uses the SD over prompts of the log of the baseline's power less the MTP arm's, "
+          + " and ".join(f"{100 * gsd[a]:.2f} % at depth {DEPTH[a]}" for a in (N1, N2))
+          + ", not the arms' own SDs.\n")
     kne = [kn_hold(c[("energy", a, "own")], P, 2 * EQUIV)[1] for a in ARMS]
     print(f"The known negative covers rates. Its energy counterpart, the energy per token at the two 420 W ends "
           f"within {1 - 2 * EQUIV:.2f} to {1 + 2 * EQUIV:.2f}, would hold with no drift with probability only "

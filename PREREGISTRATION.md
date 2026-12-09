@@ -4704,7 +4704,9 @@ energy.
   the server's start, warm-up or teardown. An arm-run has this figure only
   when it ran without a crash and every request counted at its first attempt.
 - Instrument ratio, an arm-run: the counter's rise over the integral of field
-  186 between its two reads, each read taken beside a field-186 sample.
+  186 between its two reads, each read taken beside a field-186 sample and
+  placed, as a sample is, at the midpoint of the host's wall clock read just
+  before and just after it.
 - Idle power: no idle power is subtracted from any figure that is judged.
   Described only: the floor, the mean of field 186 over 30 s with no server
   and the card at P8, measured once before the warm-up arm-run and once after
@@ -4832,7 +4834,8 @@ crash classes P, D and O and hang, and these changes:
   which all of its requests counted. A comparison with more than three of the
   30 prompts left out or short of blocks is not judged. The known negative
   needs 27 of the 30 prompts with both requests counted, and the instrument
-  check at a limit 12 of its 18 arm-runs with both counter reads.
+  check, at each limit, 12 of its 18 arm-runs with a ratio as the next rule
+  defines it.
 
 No verdict is computed from a run without `RUN_COMPLETE`, a pilot, a schedule
 or a retry's manifest that differs from the registered one, a prompt file
@@ -4857,8 +4860,8 @@ Families, Bonferroni within each:
   estimates are reported; questions 2 and 3 compare arm-runs within one block
   or readings within one arm-run, and stand. It covers rates. The two ends'
   energy per token is described with its interval and gates nothing: within
-  0.98 to 1.02 it would hold with no drift with probability only 0.927, 0.909
-  and 0.782, since an arm-run's energy moved by about 1 % from one arm-run to
+  0.98 to 1.02 it would hold with no drift with probability only 0.930, 0.913
+  and 0.788, since an arm-run's energy moved by about 1 % from one arm-run to
   the next in Phase H.
 - **Question 1, rate:** each arm's rate at 350, 280, 220 and 160 W over its
   rate at 420 W, 99.58 %: lower (the interval below 1), higher, or not shown.
@@ -4966,10 +4969,16 @@ does not: an arm's power at 420 W varied by prompt, with a log SD of 1.36 %,
 prompt term, scaled by beta high for rates and by 1 less beta low for energy,
 question 1's half-widths become 0.50 %, 0.54 % and 0.56 % for the rate,
 1.65 %, 1.82 % and 2.25 % for the energy, and 0.39 % and 0.50 % for MTP's
-gain; the probabilities under the predictions use these. At 350 W the model's
-changes in the baseline's rate and in the energy per token of the baseline and
-depth 1 lie within these widths, which is why no direction is predicted for
-them; depth 1's rate falls by more and is predicted to.
+gain; the probabilities under the predictions use these. The energy
+half-widths narrow although a term is added, because the prompt term raises
+the Welch-Satterthwaite degrees of freedom (for the baseline from 5.6 to 8.3)
+and at a Bonferroni level the smaller t quantile outweighs the larger
+variance. MTP's gain takes the SD over prompts of the log of the baseline's
+power less the MTP arm's, 0.46 % at depth 1 and 1.01 % at depth 2, not the
+arms' own SDs. At 350 W the model's changes in the baseline's rate and in the
+energy per token of the baseline and depth 1 lie within these widths, which is
+why no direction is predicted for them; depth 1's rate falls by more and is
+predicted to.
 
 **Cost.** 30 blocks, 90 arm-runs, 2,700 requests, a warm-up arm-run and two
 floor windows: 3.06 h at the model's middle beta and 3.65 h at beta = 1, and
@@ -5012,29 +5021,37 @@ while a server of the run is alive, with one exception: this restore, while
 the servers are stopped. Today `restore_offsets` in `bench/run_d.sh` runs
 `--expect` itself; with the limit still at the block's, that call would fail
 and write `OFFSETS_NOT_RESTORED`, so for this phase the offsets' restore reads
-back the offsets only. If the offsets do not read back, the driver writes
-`OFFSETS_NOT_RESTORED`; if the limit does not read back as 420 W, or
-`--expect` then fails on it, `POWER_NOT_RESTORED`; each holds the command to
-run by hand. Then it ends the runner, its servers and the samplers, the
-sampler last so that its record shows 420 W again, reads the kernel log and
-releases the locks; only then, if either file was written, it removes
-`RUN_COMPLETE` and exits 3. This replaces the cleanup's set of 420 W without a
-read-back, for every run. A flag set before the first change of the limit, and
-cleared once 420 W reads back, tells the trap to restore. A restart of the
-boot service during the run applies 450 W and the offsets again: the sampler
-records the change within a second, the arm-run under way does not count, the
-next check of the card, before the next arm-run at the latest, fails and stops
-the run, and the restore then sets 420 W. A reboot ends the run with its
-driver and brings back 450 W, which the next driver's preflight refuses until
-the limit is 420 W again. A driver killed outright cannot restore. The runner
-stops when its driver is gone, as in Phase G; the sampler, finding its driver
-gone, sets 420 W with `sudo -n nvidia-smi -i 0 -pl 420`, reads it back, writes
-what it did in the run's directory and exits, so that the card is not left
-capped on a host other people use; if that fails, the next driver's preflight
-refuses until the limit is 420 W. A limit set back by hand is recorded in
-`HOST_CHANGES.log`. `bench/gpu_state.sh` takes the limit it expects, 420 W
-unless told otherwise, so that every check during a block expects that block's
-limit and every check outside one expects 420 W.
+back the offsets only. If the limit does not read back as 420 W, or `--expect`
+fails on the limit, the driver writes `POWER_NOT_RESTORED`. If the offsets do
+not read back, or `--expect` fails on anything else (the offsets, the maximum
+clocks, the fan's state) or does not finish, it writes `OFFSETS_NOT_RESTORED`
+with the items `--expect` named. Both are written if both apply, and each
+holds the command to run by hand. Then it ends the runner, its servers and the
+samplers, the sampler last so that its record shows 420 W again, reads the
+kernel log and releases the locks; only then, if either file was written, it
+removes `RUN_COMPLETE` and exits 3. This replaces the cleanup's set of 420 W
+without a read-back, for every run. The restore needs no flag: every run that
+passed its preflight sets 420 W in its EXIT trap and reads it back, whatever
+limit it last set, and setting 420 W on a card already at 420 W changes
+nothing. A restart of the boot service during the run applies 450 W and the
+offsets again: the sampler records the change within a second, the arm-run
+under way does not count, the next check of the card, before the next arm-run
+at the latest, fails and stops the run, and the restore then sets 420 W. A
+reboot ends the run with its driver and brings back 450 W, which the next
+driver's preflight refuses until the limit is 420 W again. A driver killed
+outright cannot restore. The runner stops when its driver is gone, as in Phase
+G. The sampler checks its driver every second as the runner does
+(`BENCH_DRIVER_PID` and the process's state in `/proc`); finding it gone, it
+sets 420 W with `sudo -n nvidia-smi -i 0 -pl 420`, reads it back, writes what
+it did in the run's directory and exits, so that the card is not left capped
+on a host other people use. A SIGTERM from the driver's own cleanup changes no
+limit, and the sampler writes nothing into the run's directory once that
+cleanup has begun, since a load pilot's cleanup sets the times of its files;
+if that fails, the next driver's preflight refuses until the limit is 420 W. A
+limit set back by hand is recorded in `HOST_CHANGES.log`. `bench/gpu_state.sh`
+takes the limit it expects, 420 W unless told otherwise, so that every check
+during a block expects that block's limit and every check outside one expects
+420 W.
 
 **What the harness must do.** Written out in `bench/K_HARNESS.md`:
 
@@ -5049,14 +5066,15 @@ limit and every check outside one expects 420 W.
 - a function that sets the limit only when no server of this run is alive (the
   EXIT trap's restore, with the servers stopped, the one exception), reads
   back `power.limit` and the enforced limit, stops the run when either
-  differs, records both in `power.txt`, and sets the restore flag before its
-  first call;
+  differs, and records both in `power.txt`;
 - `bench/gpu_state.sh` taking the expected limit, defaulting to 420 W, with
   every in-run check and crash gate given the block's limit;
 - the EXIT trap's order above: the offsets' restore reading back the offsets
   alone, the limit restored whether or not they came back, one `--expect`
-  after both, `POWER_NOT_RESTORED`, the exit after the cleanup, and the
-  read-back in place of the cleanup's bare set;
+  after both, `POWER_NOT_RESTORED` for the limit and `OFFSETS_NOT_RESTORED`
+  for anything else `--expect` names or for an `--expect` that does not
+  finish, the exit after the cleanup, and the read-back in place of the
+  cleanup's bare set;
 - a sampler in Python with ctypes on `libnvidia-ml.so.1`, started by the
   driver as its other samplers are, on vCPU 11. Every 0.1 s, on a monotonic
   schedule, it records field 186 at the midpoint of the wall clock read before
@@ -5065,13 +5083,18 @@ limit and every check outside one expects 420 W.
   SM and memory clocks, the temperature, the performance state, the clock
   event reasons and the memory in use. It reads the energy counter only when a
   mark arrives, at once and beside a field-186 sample, and records it with the
-  mark's label. It writes line by line into the run's directory. When its
-  driver is gone it sets 420 W, reads it back, records both and exits; the
-  driver stops the run if it dies or writes nothing for 2 s.
-- a guard on this section's addenda narrowed to the wording of a request limit
-  and of the hang ("unanswered within", "a hang:" and the variable the driver
-  reads them from): Phase H's guard, copied as it is, would refuse any
-  addendum that names a power limit beside a number of seconds;
+  mark's label. It writes line by line into the run's directory. It checks its
+  driver every second as the runner does; when the driver is gone it sets
+  420 W, reads it back, records both and exits, and on a SIGTERM it only
+  exits; the driver stops the run if it dies or writes nothing for 2 s.
+- a guard on this section's addenda narrowed to request limits and the hang:
+  Phase H's guard, copied as it is, would refuse any addendum that names a
+  power limit beside a number of seconds, while "unanswered within" and "a
+  hang:" alone would let other phrasings through. It refuses a number of
+  seconds in a sentence of an addendum that also holds "request", "hang",
+  "unanswered", "time out", "timed out", "timeout", "give up" or "wait", and
+  any mention of the variable the driver reads the hang from other than its
+  backticked form;
 - the runner writing the marks around each arm-run's span, waiting a bounded
   time for the sampler to acknowledge the first, and recording the marks and
   the limit's readings before and after each arm-run in the arm-run's record;
@@ -5083,14 +5106,16 @@ limit and every check outside one expects 420 W.
   the read-back refusing a limit that reads back otherwise; the set refused
   while a server lives; the restore on every exit path (a normal end, a
   refusal, INT, TERM, HUP, PIPE, a failed crash gate, a hang) and
-  `POWER_NOT_RESTORED` when it fails; the offsets restored while the card is
-  still capped, without `OFFSETS_NOT_RESTORED`; the limit restored after a
-  failed offset restore; `bench/gpu_state.sh` at every limit; the sampler's
-  marks (two counter reads an arm-run, none between), its sample times, and
-  its restore of 420 W and exit when its driver dies; the schedule and the
-  prompt list against the output's; every existing run's argv and requests
-  unchanged. Tests over limits or arms loop over all five or all three, and
-  each new guard has a mutation in `tests/mutate.py` that the suite kills.
+  `POWER_NOT_RESTORED` when it fails; a crash in block 2 (350 W) and one in
+  block 12 (350 W, right after a 420 W block), each ending with the card back
+  at 420 W; the offsets restored while the card is still capped, without
+  `OFFSETS_NOT_RESTORED`; the limit restored after a failed offset restore;
+  `bench/gpu_state.sh` at every limit; the sampler's marks (two counter reads
+  an arm-run, none between), its sample times, and its restore of 420 W and
+  exit when its driver dies; the schedule and the prompt list against the
+  output's; every existing run's argv and requests unchanged. Tests over
+  limits or arms loop over all five or all three, and each new guard has a
+  mutation in `tests/mutate.py` that the suite kills.
 
 **Not in this phase.** The stock build; depths above 2; thinking off; requests
 in flight; long prompts; responses past 512 tokens; limits above 420 W; the
