@@ -878,7 +878,7 @@ class IRun:
         return {"instance": k, "server_pid": 1000 + k, "argv": IR.H.h_argv(self.man, arm),
                 "server_log": f"server_logs/{arm}__rep0__s{k}.log",
                 "server_identity": {"commit": BUILDS[ALT]["version_commit"], "model_path": self.man["target"]},
-                "server_lib_sha256": WANT[ALT]["lib_sha256"], "server_mapped": {}, "server_env": {},
+                "server_lib_sha256": dict(WANT[ALT]["lib_sha256"]), "server_mapped": {}, "server_env": {},
                 "cpus_allowed": "0-7", "wall_offset": 1.7e9,
                 "server_log_facts": {"n_slots": 1, "n_ctx_slot": 16384, "spec_started": mtp,
                                      "spec_stats_types": ["draft-mtp"] if mtp else [], "spec_lines": mtp,
@@ -1013,6 +1013,8 @@ def judged(run: IRun, failing=frozenset(), gated=False):
 
 
 KN = ("known negative", "kn")
+PHV = [("phase h verdict", k) for k in ("faster", "eligible", "slower")]
+PHD = [("phase h difference", (N2, BASE)), ("phase h difference", (N1, N2))]
 PC1, PC2 = ("positive", N1), ("positive", N2)
 CHA, CHL = ("choice", "all"), ("choice", "long")
 
@@ -1120,7 +1122,8 @@ class TheReportEstimator(unittest.TestCase):
                     for b in (1, 2):                   # two of four blocks missing: short
                         run.drop(arm, b, p)
                 _, by, _, _ = judged(run)
-                keys = {BASE: [PC1, PC2], N1: [PC1, CHA], N2: [KN, PC2, CHA], NOSTREAM: [KN]}[arm]
+                keys = {BASE: [PC1, PC2, PHV[0], PHV[1], PHD[0]], N1: [PC1, CHA, PHV[2], PHD[1]],
+                        N2: [KN, PC2, CHA, *PHV, *PHD], NOSTREAM: [KN]}[arm]
                 for key in keys:
                     self.assertEqual(by[key]["est"]["judged"], judged_, (arm, n_out, key))
                     self.assertEqual(len(by[key]["est"]["short"]), n_out, (arm, key))
@@ -1230,6 +1233,41 @@ class TheRequestsThatCount(unittest.TestCase):
             # and it is sent again in the retry round
             self.assertIn((arm, 1, [p]), IR.retries(run.dir, 1))
 
+    def test_a_server_not_the_registered_one_does_not_count(self):
+        for arm in I_ARMS:
+            for fix, why in (
+                    (lambda srv: srv["server_identity"].update(commit=BUILDS["stock"]["version_commit"]),
+                     "its server log names commit"),
+                    (lambda srv: srv["server_lib_sha256"].update({"libllama.so": "0" * 64}),
+                     "its shared libraries are not the pr33778 build's record's"),
+                    (lambda srv: srv["argv"].__setitem__(-1, "x"), "its argv differs from the registration"),
+                    (lambda srv: srv.update(cpus_allowed="0-31"), "its server ran on vCPUs 0-31")):
+                run = IRun()
+                srv = run.recs[("sq1", arm, 2)]["servers"][0]
+                srv["argv"] = list(srv["argv"])
+                fix(srv)
+                data = run.data()
+                mine = [a for a in data["attempts"] if (a["arm"], a["block"]) == (arm, 2)]
+                self.assertEqual(len(mine), 100, (arm, why))
+                self.assertTrue(all(not a["ok"] and why in a["why"] for a in mine), (arm, why, mine[50]["why"]))
+                others = [a for a in data["attempts"] if (a["arm"], a["block"]) != (arm, 2)]
+                self.assertTrue(all(a["ok"] for a in others), (arm, why))
+
+    def test_a_row_with_a_degrade_line_or_no_tokens_does_not_count(self):
+        p = ORDER[50]
+        for arm in I_ARMS:
+            for kw, why in (({"degrade_lines": 1}, "a `Drafts may degrade` line inside it"),
+                            ({"degrade_lines": None}, "its part of the server log was not read"),
+                            ({"predicted_n": 0}, "a request with no tokens or no decode time"),
+                            ({"predicted_ms": 0}, "a request with no tokens or no decode time")):
+                run = IRun()
+                run.set_row(arm, 1, p, **kw)
+                data = run.data()
+                a = next(x for x in data["attempts"] if (x["arm"], x["block"], x["tag"]) == (arm, 1, p))
+                self.assertFalse(a["ok"], (arm, kw))
+                self.assertIn(why, a["why"], (arm, kw))
+                self.assertEqual(sum(not x["ok"] for x in data["attempts"]), 1, (arm, kw))
+
     def test_the_windows_are_placed_again_from_the_steps(self):
         run = IRun()
         r = run.set_row(N2, 0, LONG[0])
@@ -1331,6 +1369,11 @@ class TheIScoring(unittest.TestCase):
         self.assertTrue(list(out.values())[0].startswith("not scored"))
         out = self.scored({KN: None}, gated=True)
         self.assertEqual(list(out.values())[0], "not scored: the known negative is not judged")
+        # nor when either depth-2 arm fails the crash rule
+        for arm in (N2, NOSTREAM):
+            out = self.scored(gated=True, failing={arm})
+            self.assertTrue(list(out.values())[0].startswith("not scored"), (arm, out))
+        self.assertTrue(list(self.scored(gated=True, failing={N1}).values())[0].startswith("hit"))
 
     def test_a_failed_known_negative_scores_prediction_1_alone_as_a_miss(self):
         out = list(self.scored({KN: (LOG(1.02), LOG(1.015), LOG(1.025))}).values())
@@ -1352,7 +1395,10 @@ class TheIScoring(unittest.TestCase):
                           ({W(N2, 3): (LOG(0.995), LOG(0.991), LOG(0.999))}, 4),  # rounds to 0.99 and falls
                           ({W(N1, 2): (LOG(0.98), LOG(0.96), LOG(1.001))}, 4),    # rounds to 0.98
                           ({("phase h difference", (N1, N2)): (0.03, 0.01, 0.05)}, 5),
-                          ({("phase h verdict", "slower"): (LOG(0.94), LOG(0.93), LOG(0.985))}, 5)):
+                          ({("phase h verdict", "slower"): (LOG(0.94), LOG(0.93), LOG(0.985))}, 5),
+                          # Phase H's verdicts recur, the ratios round otherwise
+                          ({PHV[0]: (LOG(1.41), LOG(1.37), LOG(1.45)), PHV[1]: (LOG(1.41), LOG(1.37), LOG(1.45))}, 5),
+                          ({PHV[2]: (LOG(0.95), LOG(0.94), LOG(0.97))}, 5)):
             out = list(self.scored({**hit, **change}).values())
             self.assertTrue(out[i].startswith("miss"), (change, out[i]))
             self.assertTrue(all(v.startswith("hit") for j, v in enumerate(out) if j != i), (change, out))
