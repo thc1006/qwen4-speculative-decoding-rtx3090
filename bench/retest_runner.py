@@ -2601,6 +2601,14 @@ def stream_row(rec: dict, t0: float, wall_ms: float) -> dict:
     }
 
 
+def prev_stream_broken(inst_rows: list[dict]) -> bool:
+    """Phase I: whether the last request this server took was streamed and not
+    answered (its stream broke)."""
+    prev = inst_rows[-1] if inst_rows else None
+    return bool(STREAM and prev is not None and prev.get("streamed")
+                and not (prev.get("stream") or {}).get("answered"))
+
+
 def stream_server_gone(proc: subprocess.Popen) -> bool:
     """After a broken stream: whether its server exits within BENCH_STREAM_EXIT_WAIT_S
     (a server that crashed closes the connection as it dies, and may be reaped a
@@ -3809,8 +3817,10 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                     r = chat(sysmsg, usermsg, hardcap=hardcap, timeout=timeout, stream=streamed)
                 except StreamBroken as e:
                     # Phase I: not answered. A server that died makes it a crash; on a live one the
-                    # attempt is a row that does not count, sent again in the retry rounds
-                    if stream_server_gone(proc):
+                    # attempt is a row that does not count, sent again in the retry rounds. No status
+                    # line at all after a broken stream on this server is the server going down with
+                    # that stream: a crash, whether or not it has exited yet (it is stopped below)
+                    if (not e.reached and prev_stream_broken(inst_rows)) or stream_server_gone(proc):
                         phase, err = "request", e
                     else:
                         r = e.partial
@@ -3854,7 +3864,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
             # request's (its row does not count), and this request is sent again, its attempt unspent
             prev = inst_rows[-1] if inst_rows else None
             moved = (STREAM and phase == "request" and isinstance(err, StreamBroken) and not err.reached
-                     and prev is not None and prev.get("streamed") and not (prev.get("stream") or {}).get("answered"))
+                     and prev_stream_broken(inst_rows) and len(segs) <= idx)
             ctag, cattempt = (prev["tag"], prev["attempt"]) if moved else (tag, attempt)
             if moved:
                 idx -= 1

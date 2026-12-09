@@ -5326,8 +5326,8 @@ MUTATIONS += [
      _IP + 'TheStream.test_a_stream_read_to_its_end_that_breaks_the_rules_does_not_count'),
     ("I6 a stream broken on a live server is a crash",
      _RR,
-     '                    if stream_server_gone(proc):\n                        phase, err = "request", e\n'
-     '                    else:\n                        r = e.partial',
+     '                    if (not e.reached and prev_stream_broken(inst_rows)) or stream_server_gone(proc):\n'
+     '                        phase, err = "request", e\n                    else:\n                        r = e.partial',
      '                    phase, err = "request", e',
      _IP + 'TheStream.test_a_stream_broken_while_its_server_lives_does_not_count'),
     ("I6 a server that died with its stream is read as alive",
@@ -6043,7 +6043,34 @@ MUTATIONS += [
      _RR,
      '            reached = True\n            if resp.status != 200:',
      '            if resp.status != 200:',
+     _IP + 'TheStream.test_two_broken_requests_in_a_row_on_a_live_server_are_two_rows'),
+]
+
+MUTATIONS += [
+    ("I6 no status after a broken stream waits and becomes a row",
+     _RR,
+     '                    if (not e.reached and prev_stream_broken(inst_rows)) or stream_server_gone(proc):',
+     '                    if stream_server_gone(proc):',
      _IP + 'TheStream.test_a_server_dying_after_the_wait_is_the_broken_requests_crash'),
+    ("I6 an answered request counts as a broken stream",
+     _RR,
+     '    return bool(STREAM and prev is not None and prev.get("streamed")\n'
+     '                and not (prev.get("stream") or {}).get("answered"))',
+     '    return bool(STREAM and prev is not None and prev.get("streamed"))',
+     _IP + 'TheStream.test_a_crash_with_no_status_after_an_answered_request_is_its_own'),
+    ("I6 a crash with its own part of the log is moved back",
+     _RR,
+     '                     and prev_stream_broken(inst_rows) and len(segs) <= idx)',
+     '                     and prev_stream_broken(inst_rows))',
+     _IP + 'TheStream.test_a_crash_with_its_own_part_of_the_log_after_a_broken_stream_is_its_own'),
+]
+
+MUTATIONS += [
+    ("I18 a crash found by the next request does not say so",
+     _IRR,
+     '              + (f"; its server outlived the wait after this stream broke and refused {c[\'found_by\']}, "',
+     '              + (f"; its server outlived the wait after this stream broke, "',
+     _IP + 'TheICrashLines.test_a_crash_found_by_the_next_request_says_so'),
 ]
 
 

@@ -273,29 +273,81 @@ class TheStream(unittest.TestCase):
 
     def test_a_server_dying_after_the_wait_is_the_broken_requests_crash(self):
         """A server alive 2 s after it cut a stream, which then sends the next request no status
-        and exits: the crash is the cut request's, and the next request is sent again unspent."""
-        k = IKit(conf={"max_tokens": 60})
-        tags = k.tags(3)
-        k.set_conf(rules=[k.rule(tags[1], "stream_close_dying", at=30, die_after_s=3)])
-        p = k.run(BENCH_ARMS=N2, BENCH_ONLY_TAGS=",".join(tags))
-        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-        r = k.record(N2)
-        (c,) = r["crashed"]
-        self.assertEqual((c["tag"], c["attempt"], c["server_instance"], c["found_by"]), (tags[1], 1, 1, tags[2]))
-        self.assertEqual(c["log_n_tokens"], k.row(N2, tags[1])["log_n_tokens"])
-        cut = k.row(N2, tags[1])
-        self.assertEqual((cut["server_instance"], cut["stream_ok"], cut["stream"]["answered"]), (1, False, False))
-        nxt = k.row(N2, tags[2])
-        self.assertEqual((nxt["server_instance"], nxt["attempt"], nxt["stream_ok"]), (2, 1, True))
-        self.assertEqual(r["left_for_retry"], [])
+        line and exits 3 s, or 5 s (more than twice the wait), after the cut: the crash is the cut
+        request's, and the next request is sent again, unspent, on the next server."""
+        for die in (3, 5):
+            k = IKit(conf={"max_tokens": 60})
+            tags = k.tags(4)
+            k.set_conf(rules=[k.rule(tags[1], "stream_close_dying", at=30, die_after_s=die)])
+            p = k.run(BENCH_ARMS=N2, BENCH_ONLY_TAGS=",".join(tags))
+            self.assertEqual(p.returncode, 1, (die, p.stdout + p.stderr))
+            r = k.record(N2)
+            self.assertEqual(len(r["crashed"]), 1, (die, r["crashed"]))
+            c = r["crashed"][0]
+            self.assertEqual((c.get("tag"), c.get("attempt"), c.get("server_instance"), c.get("found_by")),
+                             (tags[1], 1, 1, tags[2]), die)
+            self.assertEqual(c.get("log_n_tokens"), k.row(N2, tags[1])["log_n_tokens"], die)
+            cut = k.row(N2, tags[1])
+            self.assertEqual((cut["server_instance"], cut["stream_ok"], cut["stream"]["answered"]), (1, False, False))
+            self.assertEqual([x["tag"] for x in r["rows"]], tags, die)
+            nxt = k.row(N2, tags[2])
+            self.assertEqual((nxt["server_instance"], nxt["attempt"], nxt["stream_ok"]), (2, 1, True), die)
+            self.assertTrue(k.row(N2, tags[3])["stream_ok"], die)
+            self.assertEqual(r["left_for_retry"], [], die)
+            self.assertEqual(k.alive_fakes(), [], die)
         # the known negative: a next request that got its status and then lost its server is its own crash
         k = IKit(conf={"max_tokens": 60})
+        tags = k.tags(3)
         k.set_conf(rules=[k.rule(tags[1], "stream_close", at=30), k.rule(tags[2], "stream_die", at=30)])
         p = k.run(BENCH_ARMS=N2, BENCH_ONLY_TAGS=",".join(tags))
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         (c,) = k.record(N2)["crashed"]
-        self.assertEqual((c["tag"], c["attempt"]), (tags[2], 1))
-        self.assertNotIn("found_by", c)
+        self.assertEqual((c.get("tag"), c.get("attempt"), c.get("found_by")), (tags[2], 1, None))
+
+    def test_two_broken_requests_in_a_row_on_a_live_server_are_two_rows(self):
+        """A broken stream, then an HTTP 500 with its status line, the server alive throughout: two
+        rows that do not count on one server, and no crash."""
+        k = IKit(conf={"max_tokens": 60})
+        tags = k.tags(3)
+        k.set_conf(rules=[k.rule(tags[1], "stream_error", at=10), k.rule(tags[2], "status_500")])
+        p = k.run(BENCH_ARMS=N2, BENCH_ONLY_TAGS=",".join(tags))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        r = k.record(N2)
+        self.assertEqual(r["crashed"], [])
+        self.assertEqual([(x["tag"], x["server_instance"], x["stream_ok"]) for x in r["rows"]],
+                         [(tags[0], 1, True), (tags[1], 1, False), (tags[2], 1, False)])
+        self.assertIn("HTTP 500: ", k.row(N2, tags[2])["stream"]["error"])
+
+    def test_a_crash_with_no_status_after_an_answered_request_is_its_own(self):
+        """A request answered and counted, then one that gets no status line and loses its server:
+        the crash is the second's, and the first keeps its counted row alone."""
+        k = IKit(conf={"max_tokens": 60})
+        tags = k.tags(3)
+        k.set_conf(rules=[k.rule(tags[1], "die_silent", die_after_s=0.5)])
+        p = k.run(BENCH_ARMS=N2, BENCH_ONLY_TAGS=",".join(tags))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        r = k.record(N2)
+        (c,) = r["crashed"]
+        self.assertEqual((c.get("tag"), c.get("attempt"), c.get("server_instance"), c.get("found_by")),
+                         (tags[1], 1, 1, None))
+        self.assertTrue(k.row(N2, tags[0])["stream_ok"])
+        self.assertEqual((k.row(N2, tags[1])["server_instance"], k.row(N2, tags[1])["attempt"]), (2, 2))
+
+    def test_a_crash_with_its_own_part_of_the_log_after_a_broken_stream_is_its_own(self):
+        """A stream broken on a live server, then a request that reaches prefill and crashes there:
+        the crash is the second's, classed from its own part of the log, with or without the
+        status line the server's begin result sends before prefill."""
+        for begin in (True, False):
+            k = IKit(conf={"max_tokens": 60, "stream_begin": begin})
+            tags = k.tags(3)
+            k.set_conf(rules=[k.rule(tags[1], "stream_error", at=10), k.rule(tags[2], "crash", n4=True)])
+            p = k.run(BENCH_ARMS=N2, BENCH_ONLY_TAGS=",".join(tags))
+            self.assertEqual(p.returncode, 1, (begin, p.stdout + p.stderr))
+            (c,) = k.record(N2)["crashed"]
+            self.assertEqual((c.get("tag"), c.get("attempt"), c.get("found_by"), c.get("class")),
+                             (tags[2], 1, None, "D"), begin)
+            self.assertFalse(k.row(N2, tags[1])["stream_ok"], begin)
+            self.assertEqual(k.row(N2, tags[2])["server_instance"], 2, begin)
 
     def test_a_stream_cut_by_a_dying_server_is_a_crash(self):
         k = IKit(conf={"max_tokens": 60})
@@ -1503,6 +1555,20 @@ def retry_with(run: "IRun", **fields) -> None:
     if "block" in fields:
         rec["block"] = fields.pop("block")
     run.retry_fix[("retry", N2, 2)] = fields
+
+
+class TheICrashLines(unittest.TestCase):
+    def test_a_crash_found_by_the_next_request_says_so(self):
+        run = IRun()
+        c = IRun.crash(ORDER[10])
+        c["found_by"] = ORDER[11]
+        run.recs[("sq1", N2, 1)]["crashed"] = [c, IRun.crash(ORDER[20])]
+        rc, text = run.report()
+        line = next(x for x in text.splitlines() if x.startswith(f"- sq1 {N2} rep1 {ORDER[10]} attempt 1"))
+        self.assertIn(f"its server outlived the wait after this stream broke and refused {ORDER[11]}, which was "
+                      f"sent again", line)
+        other = next(x for x in text.splitlines() if x.startswith(f"- sq1 {N2} rep1 {ORDER[20]} attempt 1"))
+        self.assertNotIn("outlived the wait", other)
 
 
 class TheIGates(unittest.TestCase):
