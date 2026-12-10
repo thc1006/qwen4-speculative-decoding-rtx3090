@@ -1,7 +1,7 @@
-"""Phase L (the MTP head of 2026-12-07 against the one every earlier phase used,
+"""Phase M (the MTP head of 2026-12-07 against the one every earlier phase used,
 on the #33778 build): planning figures and predictions.
 
-    python3 analysis/l_predictions.py > analysis/l_predictions_output.md
+    python3 analysis/m_predictions.py > analysis/m_predictions_output.md
 
 Nothing here is measured by this script. Every input is read from a file this
 repository commits, or is a figure quoted below from upstream with its source;
@@ -21,9 +21,9 @@ Inputs:
   depths 3 and 4, which Phase H did not run, and Phase A's
   analysis/a_more_a_20261205_144004.md for the step cost and acceptance by
   position at depths 1 to 4.
-- The smoke test of 2026-12-10, results/pilot/lsmoke_20261210 (rows.json and
-  the eight server logs, analysis/diag/l_smoke.py): two prompts outside Phase
-  H's set, one request each, old and new head, depths 1 to 3. Not Phase L
+- The smoke test of 2026-12-10, results/pilot/msmoke_20261210 (rows.json and
+  the eight server logs, analysis/diag/m_smoke.py): two prompts outside Phase
+  H's set, one request each, old and new head, depths 1 to 3. Not Phase M
   data.
 - unsloth's MTP/README.md at revision 9bf175881f7277a5721b020e78d42b0983b07cb1
   of unsloth/Qwen4-35B-A3B-GGUF, as read on 2026-12-10: one B200, main model
@@ -65,7 +65,7 @@ RUN_H = "results/h1_20261209_021336"
 H_REPORT = "analysis/h_report_h1_20261209_021336.md"
 A_MORE = "analysis/a_more_a_20261205_144004.md"
 RUNS_A = ("results/a_20261205_144004", "results/a2_20261206_172812")
-SMOKE = "results/pilot/lsmoke_20261210"
+SMOKE = "results/pilot/msmoke_20261210"
 
 # unsloth's README, the built-in rows: (shares by draft position, mean accepted length, tokens/s)
 UNSLOTH = {"old": ((0.87, 0.49, 0.16), 2.51, 192.1), "new": ((0.85, 0.68, 0.54), 3.07, 220.8)}
@@ -82,7 +82,7 @@ ARMS = (OLD_BASE, OLD[1], OLD[2], NEW_BASE, NEW[1], NEW[2], NEW[3], NEW[4])
 DEPTHS = (1, 2, 3, 4)
 HEAD_DEPTHS = (1, 2)
 SEED = 20261220
-RUN = "lm1"
+RUN = "m1"
 CAP = H.MAX_TOKENS                                       # 512
 HANG_S = 120
 MIN_BLOCKS = H.MIN_BLOCKS                                # 4
@@ -343,12 +343,12 @@ def main() -> int:
     B = len(ARMS)                    # one Williams square of an even number of arms: a block for each arm
     B_H = len(blocks)
 
-    print("# Phase L: predictions and planning figures\n")
-    print("Written by `analysis/l_predictions.py`. A derivation, not evidence; every input is named "
+    print("# Phase M: predictions and planning figures\n")
+    print("Written by `analysis/m_predictions.py`. A derivation, not evidence; every input is named "
           "where it is read.\n")
 
     # ---- the smoke test
-    print("## The smoke test (not Phase L data)\n")
+    print("## The smoke test (not Phase M data)\n")
     print(f"`{SMOKE}`: two prompts outside Phase H's set, one request each after a warm-up, "
           f"{CAP} tokens, not streamed, greedy; old and new shard 1 on the #33778 build.\n")
     print("| server | prompt | tok/s | tokens a step | acceptance by position | same text as the same file's "

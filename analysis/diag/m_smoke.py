@@ -1,14 +1,14 @@
-"""Smoke test of the Dec 7 MTP head on the #33778 build, before Phase L is registered.
+"""Smoke test of the Dec 7 MTP head on the #33778 build, before Phase M is registered.
 
-Not Phase L data: two prompts outside bench/prompts/h_prompts.jsonl, not streamed, cap 512,
+Not Phase M data: two prompts outside bench/prompts/h_prompts.jsonl, not streamed, cap 512,
 greedy, one request each per server after a short warm-up. Servers: baseline on the old and on
 the new file, and depth 1, 2 and 3 on each file (argv as Phase H recorded them, -m, the port and
 --spec-draft-n-max changed). Checks that the build loads the new head, that the two files'
 baseline texts are the same, and how the draft counts compare.
 
-    python3 l_smoke.py OUT_DIR
+    python3 m_smoke.py OUT_DIR
 
-Run on 2026-12-10; its rows.json and the eight server logs are in results/pilot/lsmoke_20261210/.
+Run on 2026-12-10; its rows.json and the eight server logs are in results/pilot/msmoke_20261210/.
 """
 from __future__ import annotations
 

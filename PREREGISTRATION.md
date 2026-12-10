@@ -4632,16 +4632,16 @@ carries" and "Rules" left open, and the harness follows it:
 - A stream that breaks during a server's warm-up fails the warm-up, and is
   counted as Phase H counts a warm-up that fails.
 
-## Phase L: the MTP head of 2026-12-07 against the earlier one
+## Phase M: the MTP head of 2026-12-07 against the earlier one
 
 Registered 2026-12-10, after Phase H's results and Phase I's registration, and
-before any Phase L data: no Phase L run or pilot had taken place when this was
+before any Phase M data: no Phase M run or pilot had taken place when this was
 first committed. One smoke test of the new head ran before it, on two prompts
-outside Phase H's set ("The smoke test", below); it is not Phase L data. The
+outside Phase H's set ("The smoke test", below); it is not Phase M data. The
 harness is written after this text; what it must do is listed under "What the
 harness must do". Every planning figure below is printed by
-`analysis/l_predictions.py`, whose output is
-`analysis/l_predictions_output.md`; other numbers are cited where they appear.
+`analysis/m_predictions.py`, whose output is
+`analysis/m_predictions_output.md`; other numbers are cited where they appear.
 Any later revision is listed at the end of this section with what had run by
 then.
 
@@ -4712,8 +4712,7 @@ Phase A's with Phase E's flags: q8_0 K/V, `-c 16384`, one slot, the default
 `-ub`. An arm's argv is that of Phase H's arm of the #33778 build at its
 depth, with `-m` naming its file; at depths 3 and 4 it is Phase H's depth-2
 argv with `--spec-draft-n-max` 3 or 4. Nothing else differs. Driver
-`bench/run_d.sh` with `D_RUN=lm1`; report `analysis/l_report.py`. The run is
-not named `l1`, which names Phase L1's run (`bench/run_l1.sh`).
+`bench/run_d.sh` with `D_RUN=m1`; report `analysis/m_report.py`.
 
 Nine arms were considered, with the old file at depth 3 as well. The runner's
 Williams square has one block for each arm, two for each when the number of
@@ -4741,8 +4740,8 @@ request body: temperature 0, seed 42, thinking at the template's default,
 `max_tokens` 512, no `logprobs`, `cache_prompt` false, not streamed, one
 request at a time after a warm-up.
 
-**The smoke test.** `analysis/diag/l_smoke.py`, run on 2026-12-10 before this
-text; its rows and server logs are in `results/pilot/lsmoke_20261210`. On the
+**The smoke test.** `analysis/diag/m_smoke.py`, run on 2026-12-10 before this
+text; its rows and server logs are in `results/pilot/msmoke_20261210`. On the
 #33778 build with Phase H's argv (`-m`, the port and `--spec-draft-n-max`
 changed), it started a baseline and depths 1, 2 and 3 on each file, the old
 file's four first, and sent each server a short warm-up and then two prompts
@@ -4761,7 +4760,7 @@ requests: depth 2 0.768 / 0.697 and 0.351 / 0.440; depth 3 0.808 / 0.730,
 text for both prompts; each MTP text left its file's baseline text at
 character 154 to 358, as in earlier phases. Two prompts and one request each:
 this is a check that the build loads and runs the new head, and an input to
-the model below, not a measurement of Phase L's questions.
+the model below, not a measurement of Phase M's questions.
 
 **Rules.** Phase H's "Rules" apply, with its resume, retry rounds, crash
 classes P, D and O and crash rule, each MTP arm tested against its own file's
@@ -4883,7 +4882,7 @@ here and at the depths this phase supports. Phase I's load pilot of 2026-12-10
 ran on the old file and passed; no Phase I run has taken place. Phases J and
 K, drafted and not merged, will use the file chosen here.
 
-**Predictions.** From `analysis/l_predictions.py`, a derivation and not
+**Predictions.** From `analysis/m_predictions.py`, a derivation and not
 evidence. The old head's shares by position and step costs on these prompts
 are Phase H's at depths 1 and 2 (0.815; 0.804 and 0.473; 1.393 and 1.644); at
 depths 3 and 4 the shares continue with Phase A's conditional rates (0.291 and
@@ -4962,7 +4961,7 @@ Williams square needs. An arm-run whose file is not in the page cache loads it
 from disk, which adds to its start and is not in these figures. No crash is
 planned for: Phase H's 3,600 requests had none.
 
-**Load pilot.** Before the run, `D_PILOT=load-lm1`, with the offsets at 0,
+**Load pilot.** Before the run, `D_PILOT=load-m1`, with the offsets at 0,
 starts each of the eight arms once with the run's argv, warms it up and sends
 the first two prompts, keeping what Phase H's load pilot keeps and nothing
 from which a decode rate could be derived. A check then confirms what Phase
@@ -4988,7 +4987,7 @@ the run's in this file alone.
 - run the eight arms in one 8 x 8 Williams square of eight blocks shuffled
   with seed 20261220, an arm whose name ends in `-mtp1207` with `-m` naming
   the new file, and every argv otherwise Phase H's for its depth;
-- `D_RUN=lm1` and `D_PILOT=load-lm1` beside h1 and i1, reading the prompt
+- `D_RUN=m1` and `D_PILOT=load-m1` beside h1 and i1, reading the prompt
   file's sha256, the record's sha256, the hang, and the new file's path and
   sha256 from this section alone, as the driver reads them from Phase H's, and
   checking both files against their sha256 before a pilot or run;

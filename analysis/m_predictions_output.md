@@ -1,10 +1,10 @@
-# Phase L: predictions and planning figures
+# Phase M: predictions and planning figures
 
-Written by `analysis/l_predictions.py`. A derivation, not evidence; every input is named where it is read.
+Written by `analysis/m_predictions.py`. A derivation, not evidence; every input is named where it is read.
 
-## The smoke test (not Phase L data)
+## The smoke test (not Phase M data)
 
-`results/pilot/lsmoke_20261210`: two prompts outside Phase H's set, one request each after a warm-up, 512 tokens, not streamed, greedy; old and new shard 1 on the #33778 build.
+`results/pilot/msmoke_20261210`: two prompts outside Phase H's set, one request each after a warm-up, 512 tokens, not streamed, greedy; old and new shard 1 on the #33778 build.
 
 | server | prompt | tok/s | tokens a step | acceptance by position | same text as the same file's baseline | first differing character | same text as the other file's server |
 |---|---|---|---|---|---|---|---|
