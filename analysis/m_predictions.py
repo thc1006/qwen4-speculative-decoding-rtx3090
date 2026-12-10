@@ -361,6 +361,16 @@ def p_eligible(mu: float, c: dict, P: int, B: int) -> float:
     return IP.phi((mu - math.log(WORTH) - t * s) / s)
 
 
+def remainder(c_old: float, c_new: float, k: float) -> float:
+    """What a difference in differences keeps of an offset k (the new baseline over the old) that lies only
+    in the main model's forward pass: |log(1/c + k (1 - 1/c))| with the old arm's c if the old file's pass
+    carries it, |log(1/c + (1 - 1/c) / k)| with the new arm's c if the new file's does; k cannot tell which,
+    so the larger. An arm without speculation (c 1 or less) keeps none."""
+    def one(cc: float, kk: float) -> float:
+        return abs(math.log(1 / cc + kk * (1 - 1 / cc))) if cc > 1 else 0.0
+    return max(one(c_old, k), one(c_new, 1 / k))
+
+
 def chosen_dist(ratios: dict, terms, P: int, B: int) -> tuple[int, dict]:
     """(the reference, {depth: probability Phase A's rule chooses it}), the reference taken as the
     model's fastest depth and the depths' 'near' events as independent."""
@@ -1061,12 +1071,13 @@ def figures() -> str:
     h2 = {s: src[s][2] for s in (REGISTERED + "-low", "T", "D")}
     # an offset confined to the main model's forward pass: a step spends 1 / c(N) of its time there, so a
     # difference in differences keeps at most (1 - 1 / c(N)) of the offset's log
-    share = {n: max(0.0, 1 - 1 / c[n]) for n in HEAD_DEPTHS}
-    res = {(n, o): share[n] * abs(math.log(o)) for n in HEAD_DEPTHS for o in offs}
+    res = {(n, o): remainder(c[n], c[n], o) for n in HEAD_DEPTHS for o in offs}
     print("\nAn offset between the baselines confined to the main model's forward pass is cancelled by a "
-          "difference in differences only for the part of a step spent there, 1 / c(N); at most 1 - 1 / c(N) "
-          "of its log remains: " + ", ".join(f"{share[n]:.2f} at depth {n}" for n in HEAD_DEPTHS)
-          + ". The remainder, in per cent of the ratio, at true baseline ratios "
+          "difference in differences only for the part of a step spent there: |log(1/c + k (1 - 1/c))| of it "
+          "remains if the old file's pass carries it and |log(1/c + (1 - 1/c) / k)| if the new file's does, k "
+          "the new baseline over the old and c the arm's step cost (planning: "
+          + ", ".join(f"{c[n]:.3f} at depth {n}" for n in HEAD_DEPTHS) + "); the larger of the two"
+          + ", in per cent of the ratio, at true baseline ratios "
           + " and ".join(f"{o:.3f}" for o in offs[1:]) + ": "
           + "; ".join(f"depth {n} " + " and ".join(f"{100 * res[(n, o)]:.2f} %" for o in offs[1:])
                       for n in HEAD_DEPTHS) + ".")
@@ -1096,10 +1107,6 @@ def figures() -> str:
     # that side; the two decisions (the switch and the depth-1 move) on the old file's side whatever k.
     ks = (1.000, 0.995, 0.992, 0.989)
 
-    def resid(cc: float, k: float) -> float:
-        s_ = max(0.0, 1 - 1 / cc)
-        return abs(math.log(1 / cc + k * s_)) if cc > 1 else 0.0
-
     def spread(cc: dict, lvl: float) -> tuple[float, float]:
         """(standard error, t quantile) of a two-sided interval at `lvl` with the planning terms."""
         s_, df = HP.plan(cc, P, B)
@@ -1116,8 +1123,9 @@ def figures() -> str:
         return IP.phi((-shift - tq * s_ - mu) / s_)
     sides = {"below": ks, "above": tuple(1 / k for k in ks)}
     # planning: both files share c(N), so each arm's r at a depth is the same
-    g_r = {(n, k): resid(c[n], k) for n in HEAD_DEPTHS for kk in sides.values() for k in kk}
-    g_rs = {(d, k): max(resid(c[d], k), resid(c[2], k)) for d in (1, 2, 3) for kk in sides.values() for k in kk}
+    g_r = {(n, k): remainder(c[n], c[n], k) for n in HEAD_DEPTHS for kk in sides.values() for k in kk}
+    # the switch: old depth 2 (O) against the new setting's arm at depth d
+    g_rs = {(d, k): remainder(c[2], c[d], k) for d in (1, 2, 3) for kk in sides.values() for k in kk}
 
     def bias(side: str, b: int, r: float) -> float:
         """The remainder really in the estimate: b of it, toward the new file below 1, the old above."""
@@ -1137,24 +1145,31 @@ def figures() -> str:
                                   -g_r[(n, k)] if sd == "below" else 0.0)
           for s in (REGISTERED + "-low", "D") for n in (2, 3) for sd, kk in sides.items()
           for j_, k in enumerate(kk) for b in (1, 0)}
-    g_r.update({(n, 0.970): resid(c[n], 0.970) for n in HEAD_DEPTHS})
+    g_r.update({(n, k): remainder(c[n], c[n], k) for n in HEAD_DEPTHS for k in (0.970, 1 / 0.970)})
     gnull = {(n, k, g): p_lo(g_r[(n, k)], head_terms(n), HEAD_LEVEL, -g_r[(n, k)] if g else 0.0)
              for n in HEAD_DEPTHS for k in ks + (0.970,) for g in (1, 0)}
-    print("\nThe guard, under this model (an offset only in the main model's forward pass). r = "
-          "|log(1/c + k (1 - 1/c))|, the larger of the two arms' at the depth; with the planning step costs, at "
+    # above 1: a true head of 1.000 with the whole remainder against the new file, shown slower
+    gnull_up = {(n, k, g): p_hi(-g_r[(n, 1 / k)], head_terms(n), HEAD_LEVEL, g_r[(n, 1 / k)] if g else 0.0)
+                for n in HEAD_DEPTHS for k in ks + (0.970,) for g in (1, 0)}
+    print("\nThe guard, under this model (an offset only in the main model's forward pass). r is the larger of "
+          "|log(1/c + k (1 - 1/c))| with the old arm's c and |log(1/c + (1 - 1/c) / k)| with the new arm's; "
+          "with the planning step costs, at "
           "k of " + ", ".join(f"{k:.3f}" for k in ks) + ": "
           + "; ".join(f"depth {n} " + ", ".join(f"{100 * g_r[(n, k)]:.2f} %" for k in ks) for n in HEAD_DEPTHS)
-          + "; the switch at depth 1 takes depth 2's, " + ", ".join(f"{100 * g_rs[(1, k)]:.2f} %" for k in ks)
+          + "; the switch with the new file at depth 1 (old depth 2 against new depth 1), "
+          + ", ".join(f"{100 * g_rs[(1, k)]:.2f} %" for k in ks)
           + ". Below, each figure is at |log k| equal to that at those four k, with k below 1 / above 1, and "
           "with the whole remainder in the estimate / none of it.\n")
     def four(f, sd, b):
         return ", ".join(f"{f(sd, j_, b):.3f}" for j_ in range(len(ks)))
-    print("- a true head of 1.000 with the whole remainder in its estimate, k below 1, is shown faster with "
-          "probability " + "; ".join(f"depth {n} " + ", ".join(f"{gnull[(n, k, 0)]:.3f}" for k in ks + (0.970,))
-                                      for n in HEAD_DEPTHS)
-          + " without the guard and " + ", ".join(f"{gnull[(n, ks[-1], 1)]:.3f}" for n in HEAD_DEPTHS)
-          + " with it at depths 1 to 3, at every k (k = " + ", ".join(f"{k:.3f}" for k in ks + (0.970,))
-          + "); above 1 the same holds for shown slower;")
+    kn = ks + (0.970,)
+    print("- a true head of 1.000 with the whole remainder in its estimate: k below 1 (k = "
+          + ", ".join(f"{k:.3f}" for k in kn) + "), shown faster without the guard / with it, "
+          + "; ".join(f"depth {n} " + ", ".join(f"{gnull[(n, k, 0)]:.3f}" for k in kn) + " / "
+                      + ", ".join(f"{gnull[(n, k, 1)]:.3f}" for k in kn) for n in HEAD_DEPTHS)
+          + "; k above 1 (|log k| the same), shown slower without the guard / with it, "
+          + "; ".join(f"depth {n} " + ", ".join(f"{gnull_up[(n, k, 0)]:.3f}" for k in kn) + " / "
+                      + ", ".join(f"{gnull_up[(n, k, 1)]:.3f}" for k in kn) for n in HEAD_DEPTHS) + ";")
     for s in (REGISTERED + "-low", "D"):
         for n in (2, 3):
             print(f"- {s}, the head at depth {n} shown faster: "
@@ -1383,13 +1398,15 @@ def figures() -> str:
             "- otherwise: the new file with its setting, unless the switch shows it slower than the old file at "
             "depth 2 or is not judged; then the old file at depth 2.",
             "The guard. Under this model, an offset between the baselines that lies only in the main model's "
-            "forward pass, a difference in differences cancels it only for the part of a step spent there, and "
-            "|log(1/c + k (1 - 1/c))| of it remains, with k the known negative's estimate and c the step cost of "
-            "the arm whose file carries the offset: the arm's mean tokens a step over its counted requests of "
-            "kept prompts, divided by its point estimate against its own file's baseline (c taken as 1, and the "
-            "remainder as 0, for an arm without speculation). k cannot tell which file's pass carries an offset, "
-            "so r is the larger of the two arms' remainders: at depth N for the head, the two depth-N arms; for "
-            "the switch, the new setting's arm and `spec-mtpe-n2-pr33778`. Under this model the remainder can "
+            "forward pass, a difference in differences cancels it only for the part of a step spent there. With "
+            "k the known negative's estimate (the new baseline over the old), |log(1/c + k (1 - 1/c))| of it "
+            "remains if the old file's pass carries it, c the old arm's step cost, and |log(1/c + (1 - 1/c) / k)| "
+            "if the new file's does, c the new arm's. An arm's step cost is its mean tokens a step over its "
+            "counted requests of kept prompts, divided by its point estimate against its own file's baseline; an "
+            "arm without speculation keeps none of an offset. k cannot tell which file's pass carries an offset, "
+            "so r is the larger of the two: for the head at depth N, with the two depth-N arms; for the switch, "
+            "with `spec-mtpe-n2-pr33778` as the old arm and the new setting's arm as the new. Under this model "
+            "the remainder can "
             "only favour the new file when k is below 1, and only the old one when k is above 1. The head's "
             "verdicts take r on that side: with k below 1 the head is shown faster only if its lower end less r "
             "is above 1, and with k above 1 it is shown slower only if its upper end plus r is below 1; its other "
@@ -1397,7 +1414,8 @@ def figures() -> str:
             "whatever k is: the switch shows the new file slower, and the head at depth 1 blocks the move of the "
             "depth-1 settings, when the interval's upper end less r is below 1. A decision moves later phases, "
             "and taking r on the remainder's side alone would let k above 1 move the depth-1 settings to a new "
-            f"file truly at {src['T'][1]:.4f} at depth 1 with probability up to {1 - g1v[len(ks) - 1]:.3f}. This "
+            f"file truly at {src['T'][1]:.4f} at depth 1 with probability {1 - g1v[len(ks) - 1]:.3f} at k of "
+            f"1/{ks[-1]:.3f}. This "
             "holds whether the known negative's rate part passes or fails. With the planning step costs r is "
             f"{100 * g_r[(1, 0.995)]:.2f} % at depth 1, {100 * g_r[(2, 0.995)]:.2f} % at depth 2 and "
             f"{100 * g_r[(3, 0.995)]:.2f} % at depth 3 for k of 0.995, and {100 * g_r[(1, 0.989)]:.2f} %, "
@@ -1440,11 +1458,16 @@ def figures() -> str:
             "file with probability " + four(lambda sd, j_, b: g1[(sd, j_, b)], "below", 0) + ". With k above 1 "
             "and none of the offset in the pass, the depth-1 settings stay on the old file with probability "
             + four(lambda sd, j_, b: g1[(sd, j_, b)], "above", 0) + " and the switch shows the new file slower "
-            "with probability " + four(lambda sd, j_, b: g2[(sd, j_, b)], "above", 0) + ". A true head of 1.000 "
+            "with probability " + four(lambda sd, j_, b: g2[(sd, j_, b)], "above", 0) + "; with the whole of it "
+            "in the pass, against the new file, " + four(lambda sd, j_, b: g1[(sd, j_, b)], "above", 1) + " and "
+            + four(lambda sd, j_, b: g2[(sd, j_, b)], "above", 1) + ". A true head of 1.000 "
             "with the whole remainder in its estimate is shown faster with probability "
             + ", ".join(f"{gnull[(n, ks[-1], 1)]:.3f}" for n in HEAD_DEPTHS) + " at depths 1 to 3 with the guard, "
             "against " + ", ".join(f"{gnull[(n, ks[-1], 0)]:.3f}" for n in HEAD_DEPTHS) + " without it at k of "
-            f"{ks[-1]:.3f} (above 1, the same for shown slower). Predictions 4 and 7 rest on two smoke-test "
+            f"{ks[-1]:.3f}; with k at 1/{ks[-1]:.3f} it is shown slower with probability "
+            + ", ".join(f"{gnull_up[(n, ks[-1], 1)]:.3f}" for n in HEAD_DEPTHS) + " with the guard and "
+            + ", ".join(f"{gnull_up[(n, ks[-1], 0)]:.3f}" for n in HEAD_DEPTHS) + " without it. Predictions 4 and "
+            "7 rest on two smoke-test "
             "prompts."],
         "scoring": [
             "Scoring. Prediction 2's old arms, prediction 4's texts and prediction 7 rest on figures outside the "
