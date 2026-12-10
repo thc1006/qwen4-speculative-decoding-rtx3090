@@ -612,7 +612,8 @@ class TheReportReadsTheNames(unittest.TestCase):
 
     def test_every_earlier_run_reads_as_before(self):
         for run, R in D.RUNS.items():
-            if run == "i1":
+            # i1's names are this test's subject; m1 comes after it (tests.test_phase_m reads its names)
+            if run in ("i1", "m1"):
                 continue
             for arm in R["arms"]:
                 self.assertEqual(D.split_stream(arm), (arm, True), (run, arm))
