@@ -305,28 +305,25 @@ class TheSmokeTest(unittest.TestCase):
                         stops(self, MP.load_smoke, f"{lab} {pk}")
 
     def test_a_log_with_the_wrong_acceptance_lines_stops_it(self):
-        # one line fewer and one more, and a line with a position fewer or more, at every MTP server
-        def fewer(t):
-            ms = list(MP.D.PER_POS.finditer(t))
-            return t[:ms[-1].start()] + t[ms[-1].end():]
+        # at every MTP server and every acceptance line (the warm-up's and each prompt's): the line
+        # dropped, the line repeated, and the line with a position fewer or more
+        def at(i, fn):
+            def edit(t):
+                m = list(MP.D.PER_POS.finditer(t))[i]
+                return t[:m.start()] + fn(m) + t[m.end():]
+            return edit
 
-        def more(t):
-            m = list(MP.D.PER_POS.finditer(t))[-1]
-            return t[:m.end()] + "\n" + m.group(0) + t[m.end():]
-
-        def short(t):
-            m = list(MP.D.PER_POS.finditer(t))[-1]
+        def short(m):
             vals = m.group(2).split(",")
-            new = m.group(0).replace(m.group(2), ",".join(vals[:-1]) if len(vals) > 1 else "")
-            return t[:m.start()] + new + t[m.end():]
-
-        def long(t):
-            m = list(MP.D.PER_POS.finditer(t))[-1]
-            return t[:m.start()] + m.group(0).replace(m.group(2), m.group(2) + ", 0.100") + t[m.end():]
+            return m.group(0).replace(m.group(2), ",".join(vals[:-1]) if len(vals) > 1 else "")
+        changes = {"dropped": lambda m: "", "repeated": lambda m: m.group(0) + "\n" + m.group(0),
+                   "short": short, "long": lambda m: m.group(0).replace(m.group(2), m.group(2) + ", 0.100")}
         for lab in SMOKE_MTP:
-            for name, fn in (("fewer", fewer), ("more", more), ("short", short), ("long", long)):
-                with self.subTest(server=lab, change=name), edited(f"{MP.SMOKE}/{lab}.server.log", fn):
-                    stops(self, MP.load_smoke, "acceptance lines")
+            for i in range(1 + len(MP.SMOKE_PROMPTS)):
+                for name, fn in changes.items():
+                    with self.subTest(server=lab, line=i, change=name), \
+                            edited(f"{MP.SMOKE}/{lab}.server.log", at(i, fn)):
+                        stops(self, MP.load_smoke, "acceptance lines")
 
 
 class TheRegistration(unittest.TestCase):
@@ -371,6 +368,16 @@ class TheRegistration(unittest.TestCase):
         size = re.search(r"`-00001-of-00002\.gguf` ([0-9,]+) bytes, `" + r["old_oid"] + "`", host).group(1)
         self.assertIn(f"sha256 `{r['new_oid']}`, {size} bytes", reg)
         self.assertIn(f"{size} bytes, sha256 {r['old_oid']}", reg)
+        # the second file: the same at both revisions by Hugging Face's listing, and one inode
+        p2 = r["path"].replace("-00001-of-", "-00002-of-")
+        old2, new2 = (r["listing"][rev][p2] for rev in (r["old_rev"], r["new_rev"]))
+        self.assertEqual(old2, new2)
+        self.assertTrue(all(r["record_checks"].values()), r["record_checks"])
+        self.assertEqual((r["shard2_link"]["same_inode"], r["shard2_link"]["size"]), (True, new2["size"]))
+        self.assertIn(f"Hugging Face's listing gives that revision's second file the same size and sha256 as the "
+                      f"old revision's, {new2['size']:,} bytes, sha256 {new2['oid']}, and the new directory holds "
+                      "it as a hard link to the old one, one inode", reg)
+        self.assertIn(f"second file, {old2['size']:,} bytes, sha256 {old2['oid']}", reg)
 
     def test_no_sentence_pairs_a_limit_with_seconds(self):
         # stricter than bench/run_d.sh, which checks only the `### ` parts: every sentence of the section
@@ -420,9 +427,43 @@ class TheRegistration(unittest.TestCase):
         out = OUTPUT.read_text(encoding="utf-8")
         self.assertIn("Depths 4 and 5 are not predicted (modelled:", reg)
         self.assertIn("Depths 4 and 5 against depth 2 are not predicted.", reg)
-        self.assertIn("depths 4 and 5 not predicted (modelled:", out)
+        self.assertIn("Depths 4 and 5 are not predicted (modelled:", out)
         for n in (4, 5):
             self.assertIn(f"| {n} (modelled) |", out)
+
+    def test_every_run_name_seed_and_depth_list_is_the_scripts(self):
+        # every occurrence, not one of them: a second copy left at an old value would read as right
+        reg = joined(phase_m_section())
+        runs = re.findall(r"`D_RUN=([^`]+)`", reg)
+        pilots = re.findall(r"`D_PILOT=([^`]+)`", reg)
+        seeds = re.findall(r"\bseed (2026\d{4})\b", reg)
+        lists = re.findall(r"`--spec-draft-n-max` (\d(?:, \d)* or \d)", reg)
+        want = ", ".join(map(str, MP.DEPTHS[2:-1])) + f" or {MP.DEPTHS[-1]}"
+        self.assertGreaterEqual(min(len(runs), len(pilots), len(seeds), len(lists)), 2)
+        self.assertEqual(set(runs), {MP.RUN})
+        self.assertEqual(set(pilots), {f"load-{MP.RUN}"})
+        self.assertEqual(set(seeds), {str(MP.SEED)})
+        self.assertEqual(set(lists), {want})
+
+    def test_the_known_negative_and_the_blocks_are_the_scripts(self):
+        reg = joined(registration_part())
+        words = {3: "three", 4: "four", 5: "five", 6: "six", 8: "eight", 10: "ten"}
+        self.assertIn(f"the {MP.level(MP.KN_LEVEL)} % interval must lie within {1 - MP.EQUIV:.2f} to "
+                      f"{1 + MP.EQUIV:.2f}", reg)
+        self.assertIn(f"{words[MP.MIN_BLOCKS]} of the {words[len(MP.ARMS)]} blocks in which both of its requests "
+                      "counted", reg)
+
+    def test_the_predictions_and_precision_are_the_outputs_word_for_word(self):
+        # the set census passes a swap of two decimals; this does not
+        out = OUTPUT.read_text(encoding="utf-8")
+        listed = re.search(r"^## Predictions, as registered\n\n.*?\n\n(1\. .*?)\n\n", out, re.M | re.S).group(1)
+        reg = registration_part()
+        mine = re.search(r"^(1\. The known negative holds.*?)\n\nPrediction 1 may fail", reg, re.M | re.S).group(1)
+        self.assertEqual(joined(mine), joined(listed))
+        prec = re.search(r"^## Precision, as registered\n\n(.*)\n", out, re.M).group(1)
+        self.assertIn(" " + joined(prec) + " ", " " + joined(reg) + " ")
+        para = re.search(r"\*\*Size and precision\.\*\*.*?(?=\n\n)", reg, re.S).group(0)
+        self.assertTrue(joined(para).endswith(joined(prec)))
 
     def test_the_provenance_is_the_one_registered(self):
         sha = hashlib.sha256(PROVENANCE.read_bytes()).hexdigest()
