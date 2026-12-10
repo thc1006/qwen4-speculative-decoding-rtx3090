@@ -66,6 +66,21 @@ def registration_part() -> str:
     return s if i < 0 else s[:i]
 
 
+def registration_units() -> list[str]:
+    """Phase M's registration as units: each paragraph, and each list item on its own, joined."""
+    units = []
+    for para in re.split(r"\n\s*\n", registration_part()):
+        cur: list[str] = []
+        for line in para.split("\n"):
+            if re.match(r"(- |\d+\. )", line) and cur:
+                units.append(joined("\n".join(cur)))
+                cur = []
+            cur.append(line)
+        if cur:
+            units.append(joined("\n".join(cur)))
+    return units
+
+
 def joined(text: str) -> str:
     """The text's lines joined, as bench/run_d.sh joins a section."""
     return " ".join(text.split())
@@ -472,16 +487,31 @@ class TheRegistration(unittest.TestCase):
         self.assertTrue(joined(para).endswith(joined(prec)))
 
     def test_the_rules_are_the_outputs_word_for_word(self):
-        # each rule the review found could be deleted with every other test green: printed by the
-        # script, quoted by the registration, compared whole
+        # every paragraph and list item that states a rule, family, level, threshold, choice,
+        # prediction, scoring, decision or next step is printed by the script, one per line, and must
+        # be the registration's units in the same order, exactly: an edit, a deletion or an addition
+        # inside them fails here
         out = OUTPUT.read_text(encoding="utf-8")
-        part = re.search(r"^## The registration's rules, word for word\n\n(.*?)(?=^## )", out, re.M | re.S).group(1)
-        rules = dict(re.findall(r"^### (.+?)\n\n(.*?)\n\n", part, re.M | re.S))
-        self.assertEqual(sorted(rules), ["decision", "head", "known negative", "may fail", "scoring", "switch"])
-        reg = " " + joined(registration_part()) + " "
-        for name, text in rules.items():
+        part = re.search(r"^## The registration's rules, word for word\n\n.*?\n\n(.*?)(?=^## )", out,
+                         re.M | re.S).group(1)
+        rules = {n: u.split("\n") for n, u in re.findall(r"^### (.+?)\n\n(.*?)\n\n", part, re.M | re.S)}
+        self.assertEqual(sorted(rules), sorted([
+            "rules", "no verdict", "analysis", "known negative", "positive control", "head", "choice",
+            "post's claim", "switch", "unsloth", "decision", "next", "predictions", "may fail", "scoring"]))
+        units = registration_units()
+        for name, want in rules.items():
             with self.subTest(rule=name):
-                self.assertIn(" " + joined(text) + " ", reg)
+                want = [joined(x) for x in want]
+                starts = [k for k, u in enumerate(units) if u == want[0]]
+                self.assertEqual(len(starts), 1, f"{name}: its first unit is in the registration {len(starts)} "
+                                                  "times")
+                self.assertEqual(units[starts[0]:starts[0] + len(want)], want)
+
+    def test_the_old_revision_is_the_records_and_the_host_sections(self):
+        r = json.loads(RECORD.read_text(encoding="utf-8"))
+        host = section("Host and build")
+        self.assertIn(f"`{r['old_rev']}`", host)
+        self.assertIn(f"The old file is the registered one: revision {r['old_rev']},", joined(phase_m_section()))
 
     def test_the_provenance_is_the_one_registered(self):
         sha = hashlib.sha256(PROVENANCE.read_bytes()).hexdigest()
