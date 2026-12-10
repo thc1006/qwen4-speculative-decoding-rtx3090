@@ -16,6 +16,7 @@ sha256 as the section gives them are the record's
 from __future__ import annotations
 
 import contextlib
+import difflib
 import hashlib
 import io
 import json
@@ -485,6 +486,20 @@ class TheRegistration(unittest.TestCase):
         self.assertIn(" " + joined(prec) + " ", " " + joined(reg) + " ")
         para = re.search(r"\*\*Size and precision\.\*\*.*?(?=\n\n)", reg, re.S).group(0)
         self.assertTrue(joined(para).endswith(joined(prec)))
+
+    def test_the_section_is_the_scripts(self):
+        # the whole section, heading to end, as `analysis/m_predictions.py --section` prints it: an
+        # insertion, deletion, rewrap or word change anywhere in it fails here
+        p = subprocess.run([sys.executable, str(ROOT / "analysis" / "m_predictions.py"), "--section"], cwd=ROOT,
+                           capture_output=True, text=True, timeout=300,
+                           env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        text = prereg()
+        mine = text[text.index("\n## Phase M:") + 1:]
+        if mine != p.stdout:
+            diff = "\n".join(difflib.unified_diff(p.stdout.splitlines(), mine.splitlines(), "the script's",
+                                                  "PREREGISTRATION.md", lineterm="", n=1))
+            self.fail("Phase M's section is not the script's:\n" + diff)
 
     def test_the_rules_are_the_outputs_word_for_word(self):
         # every paragraph and list item that states a rule, family, level, threshold, choice,
