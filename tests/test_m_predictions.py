@@ -116,12 +116,12 @@ def edited(rel: str, edit):
 
 class TheOutput(unittest.TestCase):
     def test_the_committed_output_is_the_scripts(self):
+        # bytes on both sides: universal newlines would read a CRLF line, printed or committed, as LF
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "m_predictions.py")], cwd=ROOT,
-                           capture_output=True, text=True, timeout=300,
+                           capture_output=True, timeout=300,
                            env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
-        self.assertEqual(p.returncode, 0, p.stderr)
-        # bytes decoded, not read_text: universal newlines would read a CRLF line as LF
-        self.assertEqual(p.stdout, OUTPUT.read_bytes().decode("utf-8"))
+        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
+        self.assertEqual(p.stdout, OUTPUT.read_bytes())
 
     def test_it_refuses_results_git_does_not_track(self):
         # each directory it reads, in turn, and only that one
@@ -492,14 +492,15 @@ class TheRegistration(unittest.TestCase):
         # the whole section, heading to end, as `analysis/m_predictions.py --section` prints it: an
         # insertion, deletion, rewrap or word change anywhere in it fails here
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "m_predictions.py"), "--section"], cwd=ROOT,
-                           capture_output=True, text=True, timeout=300,
+                           capture_output=True, timeout=300,
                            env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
-        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
+        out = p.stdout.decode("utf-8")
         # bytes decoded, not read_text: universal newlines would read a CRLF line as LF
         text = (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
         mine = text[text.index("\n## Phase M:") + 1:]
-        if mine != p.stdout:
-            diff = "\n".join(difflib.unified_diff(p.stdout.splitlines(), mine.splitlines(), "the script's",
+        if mine != out:
+            diff = "\n".join(difflib.unified_diff(out.splitlines(), mine.splitlines(), "the script's",
                                                   "PREREGISTRATION.md", lineterm="", n=1))
             self.fail("Phase M's section is not the script's:\n" + diff)
 
