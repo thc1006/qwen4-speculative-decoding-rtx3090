@@ -4631,3 +4631,498 @@ carries" and "Rules" left open, and the harness follows it:
   scores.
 - A stream that breaks during a server's warm-up fails the warm-up, and is
   counted as Phase H counts a warm-up that fails.
+
+## Phase M: the MTP head of 2026-12-07 against the earlier one
+
+Registered 2026-12-10, after Phase H's results and Phase I's registration, and
+before any Phase M data: no Phase M run or pilot had taken place when this was
+first committed. One smoke test of the new head ran before it, on two prompts
+outside Phase H's set ("The smoke test", below); it is not Phase M data. The
+harness is written after this text; what it must do is listed under "What the
+harness must do". Every planning figure below is printed by
+`analysis/m_predictions.py`, whose output is
+`analysis/m_predictions_output.md`; other numbers are cited where they appear.
+Any later revision is listed at the end of this section with what had run by
+then.
+
+**Why.** On 2026-12-07 Qwen published new weights for Qwen4-35B-A3B's MTP
+layer, and unsloth published new GGUF files: commit
+9bf175881f7277a5721b020e78d42b0983b07cb1 of `unsloth/Qwen4-35B-A3B-GGUF`
+changed the first of UD-IQ4_XS's two files and left the second as it was.
+Every phase so far ran revision 85a51187d937d87d799be9a10fa30732ee31432c
+("Host and build"). unsloth's `MTP/README.md` at that commit reports, on one
+B200 with UD-Q4_K_XL and three draft tokens, shares of steps accepting draft
+positions 1, 2 and 3 of 0.87, 0.49 and 0.16 with the earlier head and 0.85,
+0.68 and 0.54 with the new one, a mean accepted length from 2.51 to 3.07 and a
+rate from 192.1 to 220.8 tokens/s, and says the gain comes from draft tokens 2
+and 3. A post the user shared, without a link, says that with the new head
+depth 2 is "the sweet spot" and that "3 or 4 are slower". Phase H chose depth
+2 on the #33778 build with the earlier head.
+
+**Questions.** On the #33778 build, one request at a time, thinking on, on
+Phase H's prompts: (1) does the new head change the decode rate against the
+earlier head at the same depth, at depths 1, 2 and 3; (2) which depth of 1 to
+5 Phase A's rule chooses with the new head; (3) do the two files decode alike
+without MTP (the known negative); (4) do the post's claim and unsloth's
+account by position hold, each scored as a prediction stated below. The
+answers decide which file and depth later phases use (Decision).
+
+**The two files.** The old file is the registered one: revision
+85a51187d937d87d799be9a10fa30732ee31432c,
+`models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, 20,516,282,464
+bytes, sha256
+513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c, with its
+second file, 11,520,258,240 bytes, sha256
+419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4. The new file
+is revision 9bf175881f7277a5721b020e78d42b0983b07cb1's first file,
+`models/UD-IQ4_XS-mtp1207/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, sha256
+`9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832`,
+20,516,282,464 bytes. Hugging Face's listing gives that revision's second file
+the same size and sha256 as the old revision's, 11,520,258,240 bytes, sha256
+419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4, and the new
+directory holds it as a hard link to the old one, one inode. The listings of
+both revisions and the link are in the record below.
+
+The new file was not downloaded whole. It was built here from the old one: the
+bytes [19155584096, 19749470304), which hold the 30 tensors of `blk.40`, the
+MTP layer, and no other tensor, were replaced by the same range fetched at
+9bf17588 (`analysis/diag/mtp_verify.py`, whose record is
+`docs/weights/UD-IQ4_XS-mtp1207.mtp_verify.json`). The header, bytes [0,
+11006560), is the same at both revisions, so every tensor has the same name,
+type, shape and offset in both files; all 30 tensors of the layer changed; and
+the built file's sha256 is the LFS oid Hugging Face records for the file at
+9bf17588. The new file is therefore the old one outside the MTP layer, byte
+for byte. Without MTP the server creates no draft context, the one that
+evaluates the layer (the smoke test's baseline logs have no `creating MTP
+draft context` line), so the two files' baselines should decode the same model
+the same way; the known negative tests that.
+
+**Build.** The #33778 build alone, as Phase H registered it: its record is
+`docs/builds/a274a3948-pr33778.PROVENANCE.txt` (sha256
+cb2791b91d8e790857fedbbc6a841d125e950688bf8b3e1f4c3537d41e9edf48), its commit
+5ad48a0798b5a832a1b480b0031ab4efa3784f65 and its tree
+7e0431bce466f98658f06a81b64d7fea40fdebcf; the driver checks the clone's tree
+and status, the libraries' sha256 and the binary's version line as it did for
+Phase H, and every arm-run's server log must name commit 5ad48a079. The stock
+build is not run.
+
+**Arms.** Ten, in one 10 x 10 Williams square, ten blocks, row order shuffled
+with seed 20261220. On the old file: `baseline-pr33778`,
+`spec-mtpe-n1-pr33778` and `spec-mtpe-n2-pr33778`, Phase H's three arms of the
+#33778 build, unchanged, and `spec-mtpe-n3-pr33778`. On the new file:
+`baseline-pr33778-mtp1207` and `spec-mtpe-nN-pr33778-mtp1207` for N = 1, 2, 3,
+4 and 5. The server is Phase H's, Phase A's with Phase E's flags: q8_0 K/V,
+`-c 16384`, one slot, the default `-ub`. An arm's argv is that of Phase H's
+arm of the #33778 build at its depth, with `-m` naming its file; at depths 3
+to 5 it is Phase H's depth-2 argv with `--spec-draft-n-max` 3, 4 or 5; nothing
+else differs. Driver `bench/run_d.sh` with `D_RUN=m1`; report
+`analysis/m_report.py`.
+
+Why these ten. The old file runs at depth 1 because later phases keep depth 1
+for thinking off, requests in flight and prompts of 65,536 tokens or more
+(Phases E and G), and whether those settings move to the new file turns on the
+head's effect at depth 1 (Decision). It runs at depth 3 because the smoke test
+showed the new head's largest gain there, and unsloth's figures are for three
+draft tokens. It does not run at depth 4: Phase A and A2 put the old head's
+depth 4 below its depth 3, and its depth 3 below its depth 2 (depth 2 over
+depth 3 1.0813, the two sessions' mean). The new file runs at depths 1 to 5:
+the model below puts its fastest depth at 3 or 4, and a depth rule can choose
+a depth only from those it runs: with depth 4 the rule sees past 3, and with
+depth 5 it sees past 4 if depth 4 is faster than depth 3. Depths 4 and 5 also
+test the post's "3 or 4 are slower". The runner's Williams square has one
+block for each arm, two for each when the number of arms is odd, and refuses a
+truncated square, so nine arms would take eighteen blocks (12.61 to 12.92 h)
+and ten take ten.
+
+**Stock clocks.** As in Phases G, H and I: both clock offsets at 0 for the
+load pilot and the run, set, read back, checked and restored as Phase G's
+"Clock state" says.
+
+**Prompts and requests.** `bench/prompts/h_prompts.jsonl`, sha256
+`dd35b1ef2d325a3a9289d19b78c52b6e508d57673f9b997abeb7af1ed8b32a04`, Phase H's
+100 prompts, sent in the file's order with Phase H's system message. Phase H's
+request body: temperature 0, seed 42, thinking at the template's default,
+`max_tokens` 512, no `logprobs`, `cache_prompt` false, not streamed, one
+request at a time after a warm-up.
+
+**The smoke test.** `analysis/diag/m_smoke.py`, run on 2026-12-10 before this
+text; its rows and the eight server logs are in
+`results/pilot/msmoke_20261210`. On the #33778 build with Phase H's argv
+(`-m`, the port and `--spec-draft-n-max` changed), it started a baseline and
+depths 1, 2 and 3 on each file, the old file's four servers first, and sent
+each server a short warm-up and then two prompts that are not in Phase H's set
+(a proof and a code task), 512 tokens, greedy, not streamed. In tokens a
+second (proof / code): old baseline 129.25 / 129.13 and new 127.30 / 128.16,
+the same texts; old depth 1 159.52 / 160.09, depth 2 163.32 / 168.87, depth 3
+156.03 / 164.95; new depth 1 156.54 / 159.01, depth 2 165.67 / 168.64, depth 3
+171.29 / 184.34. New over old, geometric means over the two prompts, tokens a
+step was 0.9933 at depth 1, 1.0081 at depth 2 and 1.1156 at depth 3, and the
+rate 0.9873, 1.0065 and 1.1076. The new baseline ran at 0.9887 of the old
+one's rate. The new file's servers ran after the old file's, but nothing
+tested whether that order caused the difference, and its cause is not known;
+the rates of the new file's servers may carry it, while tokens a step, a
+count, does not, and nor does a difference in differences, which divides each
+file's MTP server by the same file's baseline: 0.9986 at depth 1, 1.0180 at
+depth 2 and 1.1203 at depth 3. Share of steps accepting each position, old /
+new, mean of the two requests: depth 2 0.768 / 0.697 and 0.351 / 0.440; depth
+3 0.808 / 0.730, 0.405 / 0.510 and 0.137 / 0.378. At each depth the two heads
+gave the same text for both prompts; each MTP text left its file's baseline
+text at character 154 to 358, as in earlier phases. Two prompts and one
+request each: this is a check that the build loads and runs the new head, and
+an input to the model below, not a measurement of Phase M's questions.
+
+**Rules.** Phase H's "Rules" apply, with its resume, retry rounds, crash
+classes P, D and O and crash rule, each MTP arm tested against its own file's
+baseline, with these changes:
+
+- A request's server must name its own build's commit, have its own build's
+  libraries and name its arm's file as the model it loads.
+- A request unanswered within 120 s while its server lives is a hang, the same
+  rule as Phase H's.
+- A prompt is left out of every comparison if any counted request for it fails
+  Phase A's 32-token or ending rule. A comparison needs, for each prompt kept,
+  four of the ten blocks in which both of its requests counted (for the head
+  and the switch, all four); with more than ten of the 100 prompts left out or
+  short of blocks it is not judged.
+
+No verdict is computed from a run without `RUN_COMPLETE`, a pilot, a manifest
+of the square or a retry that differs from the registered one, a prompt file
+whose sha256 differs from the one above, a build whose tree or libraries
+differ from its record, or a model file whose sha256 differs from the one
+above. A known negative that fails withholds less (Analysis).
+
+**Analysis.** Rate: `predicted_n / predicted_ms` per request, as in Phase A.
+Tokens a step: (n - 1) / (n - 1 - accepted) per request, as in Phase H. Each
+comparison is Phase H's estimator: the log ratio of two arms' requests for a
+prompt in one block, averaged over the blocks where both counted and then over
+prompts, with Phase A's prompt and block terms and Welch-Satterthwaite degrees
+of freedom. Families, Bonferroni within each over its comparisons, as in
+Phases A, H and I. No correction is made across families: each answers its own
+question and is read alone, and the decision reads each family for its own
+part, as Phase H's decision did.
+
+- **Known negative:** `baseline-pr33778-mtp1207` against `baseline-pr33778`,
+  in two parts. Rate: per block over prompts, as Phase A's noise floor, the
+  90 % interval must lie within 0.99 to 1.01. Text: every prompt is read,
+  including one left out of the comparisons by the 32-token or ending rule,
+  and a prompt is judged when both baselines counted in at least four of the
+  same blocks; its two baselines differ when their texts differ in every such
+  block, and the part holds when no judged prompt's do. A difference between
+  the files is deterministic under greedy decoding and would recur in every
+  block, while a difference that comes and goes is the server's own. Phase H's
+  two builds, at stock clocks as here, gave the same text in all 600 baseline
+  pairs; Phase A's two identical servers, with the clock offsets, in 198 of
+  200 pairs and A2's in 239 of 240, a rate at which about 6.8 pairs in 1,000
+  would differ by chance. Requiring a majority of blocks instead of all would
+  count such chance differences that happen to cluster. Differences in some
+  blocks only are described, beside each baseline's own agreement with itself
+  across blocks. If the text part fails, or the known negative is not judged,
+  the files are not shown to decode the main model alike: the head and the
+  switch give no verdicts, and the decision is the one taken without verdicts
+  (Decision); the comparisons within the new file (the positive control, the
+  choice and the post's claim) are still judged. If the rate part fails alone,
+  nothing is withheld: the head, the switch and the move of the depth-1
+  settings are each judged with the guard (Decision), as they are when the
+  rate part holds; the offset is reported.
+- **Positive control and eligibility:** each `spec-mtpe-nN-pr33778-mtp1207`
+  against `baseline-pr33778-mtp1207`, 99 % (Bonferroni over five depths). An
+  arm is faster when the interval lies above 1; a depth is eligible when its
+  lower bound is above 1.01.
+- **The head:** Phase H's difference in differences. At depth N, per prompt
+  and block, the log ratio of `spec-mtpe-nN-pr33778-mtp1207` to
+  `baseline-pr33778-mtp1207` less that of `spec-mtpe-nN-pr33778` to
+  `baseline-pr33778`, decode rate, for N = 1, 2 and 3, 98.33 % (Bonferroni
+  over three depths), with the guard (Decision): faster, slower, or not shown
+  either way; the interval as estimated is described. The known negative's
+  margin, 1 %, is about the size of the effect predicted at depth 1, so a
+  file-level offset the known negative passes could alone decide a verdict arm
+  against arm; the difference in differences largely cancels such an offset
+  (one confined to the main model's forward pass cancels only in part, since
+  an MTP step also spends time drafting), and also the order in which the
+  square runs the two files' arms. Arm against arm is described. Whether the
+  two heads' texts are the same at each depth is described, not required: in
+  the smoke test they were, at depths 1 to 3. If texts differ, nothing is
+  withheld, since each arm's rate is measured on its own text, as in every
+  phase since A; the count of differing pairs, their first differing
+  characters and the head over the prompts whose texts were the same in every
+  block are reported.
+- **The choice:** Phase A's rule among the new file's depths 1 to 5. The
+  reference is the judged depth with the highest estimate against the new
+  baseline; another depth is near it unless its ratio to the reference has a
+  one-sided 98.75 % upper bound below 0.98 (Phase A's one-sided 95 % with
+  Bonferroni over the other four depths, over the others judged when fewer
+  are), that is, unless it is shown more than 2 % slower; the chosen depth is
+  the smallest near one. A depth not judged, or whose arm fails the crash
+  rule, takes no part. Phase H's choice was Bonferroni-corrected over its two
+  builds; this one is made on one file, so no such correction applies.
+- **The post's claim:** `spec-mtpe-nN-pr33778-mtp1207` for N = 3, 4 and 5
+  against `spec-mtpe-n2-pr33778-mtp1207`, 98.33 % (Bonferroni over three):
+  faster, slower, or not shown. The claim holds when depth 2 has the highest
+  estimate of the five new depths and depths 3, 4 and 5 are all shown slower
+  than it; it fails when any of them is shown faster; otherwise it is not
+  settled.
+- **The switch:** the new file's setting (Decision) against
+  `spec-mtpe-n2-pr33778`, Phase H's setting, as a difference in differences
+  like the head's: the setting's arm over `baseline-pr33778-mtp1207` against
+  `spec-mtpe-n2-pr33778` over `baseline-pr33778`, 95 %; the new file is shown
+  slower when the interval, moved by the guard (Decision), lies below 1. When
+  the setting is no speculation its arm is the new baseline, so the switch
+  compares no speculation with the old file's depth 2. An offset between the
+  baselines cannot come from the files, which are the same outside a layer the
+  baselines do not run. Arm against arm, with the head at depth 2 at the smoke
+  test's tokens a step, 1.0081, baselines at true ratios 1.000, 0.995, 0.989
+  would show the new file slower with probability 0.000, 0.000, 0.277; as a
+  difference in differences, with what remains of the offset taken against the
+  new file and before the guard, at most 0.000 at each of these offsets. The
+  depth compared was chosen with this run's data, which favours the new file;
+  the switch asks only whether it is shown slower.
+
+**unsloth's account** is scored at depth 3, unsloth's three draft tokens, from
+the share of steps accepting each draft position: Phase H's reading, the
+unweighted mean over a depth's requests of each request's `acc per pos` line,
+not the server's lifetime `#acc rate/pos` line; unsloth's own figures may be
+pooled over steps. New against old, the account holds at position 1 if the
+share moves by no more than 0.03 either way (unsloth's moved by 0.02), and at
+positions 2 and 3 if each rises by more than 0.03. Nothing is decided on it.
+
+Described, not judged: acceptance by draft position, tokens a step and the
+step cost of every MTP arm; the old arms against the old baseline, and each of
+Phase H's arms against Phase H's run (another session); the head arm against
+arm and its effect on tokens a step; the switch arm against arm; the known
+negative's offset; text identity and first differing characters, by depth, and
+each baseline's agreement with itself across blocks; length ratios; every
+comparison by kind; over only the prompts whose every request reached 512
+tokens; without requests answered in a retry round; clocks and power in decode
+windows; crashes by arm and class; every Xid line.
+
+**Decision.** If no verdicts are computed, or the known negative's text part
+fails or it is not judged, no decision is taken: later phases keep the old
+file, with Phase H's setting (the #33778 build, depth 2) unless
+`spec-mtpe-n2-pr33778` fails the crash rule, and then without speculation
+until a registered rerun, and with depth 1 where they keep depth 1 unless
+`spec-mtpe-n1-pr33778` fails the crash rule, and then without speculation
+there until a registered rerun; in a run without `RUN_COMPLETE` the crash rule
+is read from the arm-runs that completed. The README says why. Otherwise the
+new file's setting is Phase A's decision on the choice: the chosen depth if it
+is eligible, otherwise the smallest near depth that is eligible, otherwise no
+speculation. Then, one rule in order, with the new setting's arm X and
+`spec-mtpe-n2-pr33778` O:
+
+- if X fails the crash rule: the old file at depth 2, or, if O fails it as
+  well, the old file without speculation until a registered rerun;
+- otherwise, if O fails the crash rule: the new file with its setting, the
+  switch not read;
+- otherwise: the new file with its setting, unless the switch shows it slower
+  than the old file at depth 2 or is not judged; then the old file at depth 2.
+
+The guard. Under this model, an offset between the baselines that lies only in
+the main model's forward pass, a difference in differences cancels it only for
+the part of a step spent there. With k the known negative's estimate (the new
+baseline over the old), |log(1/c + k (1 - 1/c))| of it remains if the old
+file's pass carries it, c the old arm's step cost, and |log(1/c + (1 - 1/c) /
+k)| if the new file's does, c the new arm's. An arm's step cost is its mean
+tokens a step over its counted requests of kept prompts, divided by its point
+estimate against its own file's baseline; an arm without speculation keeps
+none of an offset. k cannot tell which file's pass carries an offset, so r is
+the larger of the two: for the head at depth N, with the two depth-N arms; for
+the switch, with `spec-mtpe-n2-pr33778` as the old arm and the new setting's
+arm as the new. Under this model the remainder can only favour the new file
+when k is below 1, and only the old one when k is above 1. The head's verdicts
+take r on that side: with k below 1 the head is shown faster only if its lower
+end less r is above 1, and with k above 1 it is shown slower only if its upper
+end plus r is below 1; its other verdicts come from the interval as estimated.
+The two decisions take r on the old file's side whatever k is: the switch
+shows the new file slower, and the head at depth 1 blocks the move of the
+depth-1 settings, when the interval's upper end less r is below 1. A decision
+moves later phases, and taking r on the remainder's side alone would let k
+above 1 move the depth-1 settings to a new file truly at 0.9933 at depth 1
+with probability 0.487 at k of 1/0.989 with none of the offset in the main
+model's pass. This holds whether the known negative's rate part passes or
+fails. With the planning step costs r is 0.14 % at depth 1, 0.20 % at depth 2
+and 0.23 % at depth 3 for k of 0.995, and 0.31 %, 0.43 % and 0.52 % for 0.989.
+
+Requests of 65,536 tokens or more keep Phase G's depth 1, and phases with
+thinking off or requests in flight keep depth 1, as Phase E decided. They move
+to the new file only if the later phases' setting is on the new file, the head
+at depth 1 is judged and not shown slower with the guard, as the guard
+paragraph defines for the move, and `spec-mtpe-n1-pr33778-mtp1207` does not
+fail the crash rule. Otherwise they stay on the old file at depth 1, unless
+`spec-mtpe-n1-pr33778` fails the crash rule; then they run without speculation
+until a registered rerun, even if the new file's depth 1 passed: the head at
+depth 1 is then not judged, and the move needs it. Both files are kept on
+disk. The README says which file each setting runs on and why. The setting
+applies to one request at a time, with thinking on, on prompts below 65,536
+tokens, on the #33778 build, measured at stock clocks.
+
+**What the outcome changes next.** Phase I's registration will be revised,
+before any Phase I data and in a commit of its own, to run on the file chosen
+here; if this phase's setting is depth 3 or more, Phase I's depth-2 arm
+becomes that depth. Phase I's load pilot,
+`results/pilot/iload_20261210_001039`, ran on the old file and its control
+passed; no Phase I run has taken place. Phases J and K, drafted and not
+merged, will use the file chosen here.
+
+**Predictions.** From `analysis/m_predictions.py`, a derivation and not
+evidence; the numbered list below is printed there word for word. The old
+head's shares by position and step costs on these prompts are Phase H's at
+depths 1 and 2 (0.815; 0.804 and 0.473; 1.393 and 1.644); at depth 3 the
+shares continue with Phase A's conditional rate (0.291), and the costs at
+depths 3 and 4 are 1.644 times Phase A's c(N) / c(2). Nothing has run depth 5:
+its cost is modelled as Phase A's c(4) plus its last step. The two heads share
+c(N): the header is the same, so the MTP graph is. The new head's shares are
+the old ones times a factor for each position, from two sources: S, the smoke
+test's at the same depth, and U, unsloth's (0.9770, 1.3878 and 3.3750). No
+source has measured the new head at positions 4 and 5; there the model takes
+the share before each times a conditional rate between Phase A's 0.201 and the
+new head's own at position 3, so depths 4 and 5 are modelled only and not
+predicted. In unsloth's table the rate rose by 0.69 of the mean accepted
+length's rise, in logs, where a shared c(N) would give the same rise; in the
+smoke test at depth 3 they were 1.1076 and 1.1156. The registered outcomes are
+S's, measured on this card and file, and for the head those of every source
+that bears on it, the smoke test's tokens a step (T) and difference in
+differences (D) among them; U's, from another card and file, are given beside
+them.
+
+1. The known negative holds: its 90 % interval lies within 0.99 to 1.01, and
+   no judged prompt's two baselines differ in text. At ten blocks it holds on
+   rate with probability 1.000 if the true ratio is 1.000, 1.000 at 0.995 and
+   0.000 at 0.989.
+2. Every new MTP arm at depths 1 to 3 is faster than the new baseline and
+   eligible. The old arms at depths 1 and 2 round to 1.30 and 1.39 over the
+   old baseline, as in Phase H (scored on the point estimates).
+3. Ratios to the new baseline, point estimates rounded to two decimals: depth
+   1 1.29, depth 2 1.41 to 1.49, depth 3 1.44 to 1.55. Depths 4 and 5 are not
+   predicted (modelled: 1.35 to 1.57 and 1.24 to 1.54).
+4. The head, Phase H's difference in differences: at depth 1 it rounds to 0.99
+   to 1.00, and whether it is shown slower is not predicted: U-low, U-high,
+   S-low, S-high and T put it near 0.99, shown slower, and the smoke test's
+   own difference in differences at 0.9986, not shown either way. At depth 2
+   it rounds to 1.01 to 1.07 and at depth 3 to 1.12 to 1.20, each shown
+   faster. At each depth the two heads' texts are the same in every pair
+   (scored on the count).
+5. Phase A's rule on the new head chooses depth 2 (scored on the depth chosen;
+   the reference is reported, not scored). S gives it with probability 0.983,
+   with depth 3 the reference; U gives depth 3.
+6. The post's claim fails: depth 3 is shown faster than depth 2 (probability
+   0.976 in S, 1.000 in U). Depths 4 and 5 against depth 2 are not predicted.
+7. unsloth's account at depth 3 fails at position 1 (S: -0.077) and holds at
+   positions 2 and 3 (+0.123 and +0.243), scored on the shares' point
+   estimates; U's factors give -0.018, +0.183 and +0.327, where it holds at
+   all three.
+8. The switch does not show the new file slower (scored on the switch alone),
+   so later phases use the new file at the depth the rule chooses. Whether the
+   settings at depth 1 move to the new file is not predicted, since it turns
+   on the head at depth 1 (prediction 4).
+
+Prediction 1 may fail: in the smoke test the new baseline ran at 0.9887 of the
+old one's rate, for a reason not known. Prediction 5 may fail: in S depth 3 is
+the fastest by about 2 %, so depth 2 is chosen only because it is not shown
+more than 2 % slower, at 0.9695 the estimate below which it would be; U puts
+depth 3 well clear, and in the smoke test the new head's depth 3 ran at 1.063
+of its depth 2's rate, against 1.021 in S. If this run's depth 3 over depth 2
+is like the smoke test's, prediction 5 fails. Under the guard's model, with
+|log k| equal to that at 1.000, 0.995, 0.992, 0.989, k below 1 and none of the
+offset in the main model's pass (where the guard costs most): with the head at
+depth 2 at the smoke test's tokens a step, 1.0081, the switch shows the new
+file slower with probability 0.000, 0.000, 0.000, 0.000, where arm against arm
+it would be 0.000, 0.000, 0.277 at 1.000, 0.995, 0.989; depth 2 and depth 3
+are shown faster (prediction 4) with probability 1.000, 1.000, 1.000, 1.000
+and 1.000, 1.000, 1.000, 1.000 in S, and 1.000, 1.000, 1.000, 1.000 and 1.000,
+1.000, 1.000, 1.000 at the smoke test's difference in differences; with the
+head at depth 1 at 0.9933, the depth-1 settings stay on the old file with
+probability 0.986, 0.999, 1.000, 1.000. With k above 1 and none of the offset
+in the pass, the depth-1 settings stay on the old file with probability 0.986,
+0.999, 1.000, 1.000 and the switch shows the new file slower with probability
+0.000, 0.000, 0.000, 0.000; with the whole of it in the pass, against the new
+file, 0.986, 1.000, 1.000, 1.000 and 0.000, 0.000, 0.002, 0.044. A true head
+of 1.000 with the whole remainder in its estimate is shown faster with
+probability 0.007, 0.007, 0.007 at depths 1 to 3 with the guard, against
+0.395, 0.342, 0.089 without it at k of 0.989; with k at 1/0.989 it is shown
+slower with probability 0.007, 0.007, 0.007 with the guard and 0.395, 0.342,
+0.089 without it. Predictions 4 and 7 rest on two smoke-test prompts.
+
+Scoring. Prediction 2's old arms, prediction 4's texts and prediction 7 rest
+on figures outside the families: they are scored on their stated point
+estimates or counts, and are not scored only when an arm they involve fails
+the crash rule or the run gives no verdicts. Every other prediction is not
+scored when a comparison it uses is not judged or gives no verdict, or when it
+involves an arm that fails the crash rule, with one exception: in a run
+without verdicts prediction 1 alone is scored, on the known negative's
+interval and texts, when the known negative was judged and the run's prompt
+file, build and new file are the registered ones.
+
+**Size and precision.** Phase H's terms by prompt and block stand for the
+comparisons it ran on this build. The head arm against arm at depths 1 and 2
+takes those of its #33778 arm against the stock arm at the same depth (E1 and
+E2, a change of drafts at one depth with the text the same in every pair,
+which is what the smoke test showed the new head to be), and the difference in
+differences adds the two baselines' (K), as Phase H's planning did; the known
+negative takes K. Comparisons with depth 3 or 4, which Phase H did not run,
+take Phase A's and A2's terms, each multiplied by Phase H's over Phase A's for
+depth 1 against depth 2 (whose prompt term is 1.40 times Phase A's); a
+comparison with depth 5, which nothing has run, takes the same comparison with
+depth 4 in its place. The head at depth 3 takes depth 2 against depth 3 so
+scaled, a change of drafts by a whole depth, as its upper stand-in. The prompt
+term dominates every MTP comparison, so blocks buy little: the ten the square
+needs give nearly the half-widths Phase H's six would. At ten blocks: the
+known negative's 90 % half-width is 0.05 %; the positive control's 99 %
+half-widths are 1.40 %, 2.91 % and 3.77 % at depths 1 to 3, and 4.12 % at
+depths 4 and 5; the head's 98.33 % half-widths, as a difference in
+differences, are 0.35 %, 0.52 % and 1.17 % at depths 1 to 3 (0.52 % at depth 3
+with the lower stand-in), detecting effects of 0.47 %, 0.71 % and 1.57 % with
+probability 0.80, against 0.34 %, 0.52 % and 1.16 % arm against arm; the
+switch's 95 % half-width, as a difference in differences, is 0.43 % at depth 2
+and 0.95 % at depth 3; the post's claim's 98.33 % half-widths are 1.16 % at
+depth 3 and 1.35 % at depths 4 and 5. A depth is shown more than 2 % slower
+than the reference when its estimate is below about 0.9657 (depth 1 against
+2), 0.9695 (depth 2 against 3) and 0.9701 (depth 3 against 4, and depth 4
+against 5).
+
+**Cost.** 10,000 requests: 7.67 to 7.97 h before the pilot, crashes and
+retries, from Phase H's rates and its 18.1 s an arm-run and 0.116 s a request
+beyond decoding, the other arms' decode times from the model's ratios. An
+arm-run whose file is not in the page cache loads it from disk, which adds to
+its start and is not in these figures. No crash is planned for: Phase H's
+3,600 requests had none.
+
+**Load pilot.** Before the run, `D_PILOT=load-m1`, with the offsets at 0,
+starts each of the ten arms once with the run's argv, warms it up and sends
+the first two prompts, keeping what Phase H's load pilot keeps and nothing
+from which a decode rate could be derived. A check then confirms what Phase
+H's control confirmed (each server's commit, the libraries' sha256, the MTP
+arms' logged `n_max`, `n_min`, `p_min` and `backend_sampling`, a baseline that
+drafts nothing, peak memory at least 512 MiB under the 24,123 MiB CUDA
+reports, and stock clocks), and that each server's log names its arm's file
+and each MTP server creates its draft context against that file. Whether the
+two baselines' texts, and the two heads' texts at depths 1 to 3, are the same
+is recorded. A failed check is a fault of the harness or the files: it is
+repaired and the pilot run again; the pilot changes nothing else. The run
+accepts a pilot of its own commit, or of an ancestor whose tree differs from
+the run's in this file alone.
+
+**What the harness must do.**
+
+- add a script that builds the new file from the old one as
+  `analysis/diag/mtp_verify.py` did, fetching only the MTP layer's bytes at
+  9bf175881f7277a5721b020e78d42b0983b07cb1, and refuses unless the header
+  bytes are the same, no other tensor lies in the range, and the built file's
+  sha256 is the one registered above; it links the second file and writes a
+  check file beside the new one, as `fetch_quant.sh` does;
+- run the ten arms in one 10 x 10 Williams square of ten blocks shuffled with
+  seed 20261220, an arm whose name ends in `-mtp1207` with `-m` naming the new
+  file, and every argv otherwise Phase H's for its depth, with
+  `--spec-draft-n-max` 3, 4 or 5 at those depths;
+- `D_RUN=m1` and `D_PILOT=load-m1` beside h1 and i1, reading the prompt file's
+  sha256, the record's sha256, the hang, and the new file's path and sha256
+  from this section alone, as the driver reads them from Phase H's, and
+  checking both files against their sha256 before a pilot or run;
+- refuse a request whose server log does not name its arm's file;
+- the pilot's checks above;
+- the report, its families, decision and predictions, the known negative's
+  text part as defined above, and each new guard with a mutation the suite
+  kills.
+
+**Not in this phase.** The stock build; the old file at depths 4 and 5; depths
+above 5; `p_min` truncation; thinking off; requests in flight; long prompts;
+streaming; responses past 512 tokens; unsloth's standalone MTP files; other
+quantisations; the card with its clock offsets.
