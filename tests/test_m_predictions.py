@@ -741,7 +741,7 @@ def readme_sentences(f: dict) -> list[str]:
         f"Predictions {', '.join(hits[:-1])} and {hits[-1]} hit.",
         f"Prediction {misses[0]} missed because depth 1's ratio rounds to "
         f"{re.search(r'depth 1 ([0-9.]+)', pred['3'][1]).group(1)}, not the "
-        f"{MP_RATIO_1} predicted; depths 2 and 3 were in their ranges.",
+        f"{predicted_ratio_1()} predicted; depths 2 and 3 were in their ranges.",
         f"Prediction {misses[1]} missed because depth 3 was not shown faster than depth 2.",
         f"Prediction {misses[2]} missed because the share accepting position 1 fell by {u[0][1:]}, within the "
         "0.03 by which the account holds there,",
@@ -752,9 +752,10 @@ def readme_sentences(f: dict) -> list[str]:
     ]
 
 
-# the registration's depth-1 prediction, read where analysis/m_report.py reads it
-MP_RATIO_1 = re.search(r"point estimates rounded to two decimals: depth 1 ([0-9.]+),",
-                       " ".join((ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8").split())).group(1)
+def predicted_ratio_1() -> str:
+    """The registration's depth-1 prediction (prediction 3), read where analysis/m_report.py reads it."""
+    return re.search(r"point estimates rounded to two decimals: depth 1 ([0-9.]+),",
+                     joined(registration_part())).group(1)
 
 
 class TheResults(unittest.TestCase):
@@ -874,8 +875,8 @@ class TheResults(unittest.TestCase):
                       f"{k['general_qa'][('pos', 5)]} at depth 5.", res)
         d1 = re.search(r"depth 1 ([0-9.]+)", dict((n, r) for n, _, r in f["predictions"])["3"]).group(1)
         self.assertIn(f"Prediction 3 missed at depth 1 alone: its ratio, "
-                      f"{f['by'][('positive control', (1,))]['ratio']}, rounds to {d1}, below the {MP_RATIO_1} "
-                      "predicted", res)
+                      f"{f['by'][('positive control', (1,))]['ratio']}, rounds to {d1}, below the "
+                      f"{predicted_ratio_1()} predicted", res)
 
     def test_the_directions_the_results_and_the_readme_state_are_the_reports(self):
         f = report_facts()
