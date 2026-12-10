@@ -177,12 +177,12 @@ class PhaseHsRun(unittest.TestCase):
 class TheReports(unittest.TestCase):
     def test_a_missing_input_line_stops_it(self):
         # Phase H's line for each MTP arm of the old file
-        for n, arm in MP.OLD.items():
+        for n, arm in MP.OLD_H.items():
             with self.subTest(report=MP.H_REPORT, arm=arm), edited(
                     MP.H_REPORT, lambda t, arm=arm: re.sub(rf"^- {re.escape(arm)}: .*$", "", t, flags=re.M)):
                 stops(self, MP.h_positions, "no line matches")
         # Phase A's share line and step-table row for each depth
-        for n in MP.DEPTHS:
+        for n in MP.A_DEPTHS:
             for what, pat in (("shares", rf"^- spec-mtpe-n{n}: .*$"),
                               ("step row", rf"^\| spec-mtpe-n{n} \| \d+ \| \d{{4,}} .*$")):
                 with self.subTest(report=MP.A_MORE, depth=n, line=what), edited(
@@ -191,7 +191,7 @@ class TheReports(unittest.TestCase):
 
     def test_a_wrong_number_of_positions_stops_it(self):
         # one position more and one fewer, for each arm and depth
-        for n, arm in MP.OLD.items():
+        for n, arm in MP.OLD_H.items():
             for change, label in ((lambda s: s + ", position 9 0.100", "more"),
                                   (lambda s: s.rsplit(", ", 1)[0] if ", " in s else "", "fewer")):
                 def edit(t, arm=arm, change=change):
@@ -199,7 +199,7 @@ class TheReports(unittest.TestCase):
                                   lambda m: m.group(1) + change(m.group(2)) + m.group(3), t, flags=re.M)
                 with self.subTest(arm=arm, positions=label), edited(MP.H_REPORT, edit):
                     stops(self, MP.h_positions)
-        for n in MP.DEPTHS:
+        for n in MP.A_DEPTHS:
             for change, label in ((lambda s: s + ", 0.010 (0.100)", "more"),
                                   (lambda s: s.rsplit(", ", 1)[0] if ", " in s else "", "fewer")):
                 def edit(t, n=n, change=change):
@@ -212,18 +212,18 @@ class TheReports(unittest.TestCase):
         # the step table's column, not the power table's row of the same arm above it
         text = MP.read(MP.A_MORE)
         got = MP.a_depths()
-        for n in MP.DEPTHS:
+        for n in MP.A_DEPTHS:
             want = re.search(rf"^\| spec-mtpe-n{n} \| \d+ \| \d+ \| \d+\.\d{{4}} \| \d+\.\d{{4}} \| \d+\.\d{{4}} \| "
                              r"\d+\.\d{4} \| (\d+\.\d{3}) \|", text, re.M).group(1)
             with self.subTest(depth=n):
                 self.assertEqual(got[n][2], float(want))
-        self.assertEqual([got[n][2] for n in MP.DEPTHS], sorted(got[n][2] for n in MP.DEPTHS))
+        self.assertEqual([got[n][2] for n in MP.A_DEPTHS], sorted(got[n][2] for n in MP.A_DEPTHS))
 
     def test_the_old_heads_ratios_are_phase_hs(self):
         rows, order, blocks, _ = MP.load_h1()
         hpos, ad = MP.h_positions(), MP.a_depths()
         q, c = MP.old_shares(hpos, ad), MP.step_costs(hpos, ad)
-        for n in MP.HEAD_DEPTHS:
+        for n in MP.OLD_H:
             h = math.exp(MP.IP.h_estimate(rows, MP.OLD[n], MP.OLD_BASE, order, blocks, 0.95)["m"])
             with self.subTest(depth=n):
                 self.assertAlmostEqual(MP.tau(q[n]) / c[n], h, delta=0.002)
@@ -254,7 +254,8 @@ class TheReports(unittest.TestCase):
     def test_the_rules_chance_adds_to_one(self):
         rows, order, blocks, _ = MP.load_h1()
         c = MP.IP.components(rows, MP.OLD[1], MP.OLD[2], order, blocks)
-        for ratios in ({1: 1.30, 2: 1.40, 3: 1.43, 4: 1.35}, {1: 1.40, 2: 1.30, 3: 1.20, 4: 1.10}):
+        for ratios in ({1: 1.30, 2: 1.40, 3: 1.43, 4: 1.35, 5: 1.25}, {1: 1.40, 2: 1.30, 3: 1.20, 4: 1.10, 5: 1.0},
+                       {1: 1.30, 2: 1.40, 3: 1.43, 4: 1.44, 5: 1.45}):
             ref, ch = MP.chosen_dist(ratios, lambda x, y: c, 100, 8)
             with self.subTest(ratios=ratios):
                 self.assertEqual(ref, max(ratios, key=ratios.get))
@@ -388,16 +389,40 @@ class TheRegistration(unittest.TestCase):
             if arm.startswith("spec-mtpe-n") and arm.endswith(MP.SUFFIX):
                 continue
             self.assertIn(f"`{arm}`", reg)
-        self.assertIn(f"`spec-mtpe-nN-pr33778{MP.SUFFIX}` for N = 1, 2, 3 and 4", reg)
-        self.assertEqual(sorted(MP.NEW), [1, 2, 3, 4])
+        self.assertIn(f"`spec-mtpe-nN-pr33778{MP.SUFFIX}` for N = 1, 2, 3, 4 and 5", reg)
+        self.assertEqual(sorted(MP.NEW), list(MP.DEPTHS))
+        self.assertEqual(list(MP.DEPTHS), [1, 2, 3, 4, 5])
         n = len(MP.ARMS)
-        self.assertIn(f"Eight, in one {n} x {n} Williams square, eight blocks, row order shuffled with seed "
-                      f"{MP.SEED}", reg)
+        self.assertEqual(n % 2, 0)
+        word = {8: "eight", 10: "ten"}[n]
+        self.assertIn(f"{word.capitalize()}, in one {n} x {n} Williams square, {word} blocks, row order shuffled "
+                      f"with seed {MP.SEED}", reg)
         self.assertIn(f"`D_RUN={MP.RUN}`", reg)
         self.assertIn(f"`D_PILOT=load-{MP.RUN}`", reg)
         self.assertIn(f"`max_tokens` {MP.CAP}", reg)
         out = OUTPUT.read_text(encoding="utf-8")
         self.assertIn(f"The registered design: {n} arms, one {n} x {n} Williams square, {n} blocks", out)
+
+    def test_the_levels_are_the_scripts(self):
+        reg = joined(registration_part())
+        lv = MP.level
+        self.assertIn(f"{lv(MP.PC_LEVEL)} % (Bonferroni over five depths)", reg)
+        self.assertIn(f"for N = 1, 2 and 3, {lv(MP.HEAD_LEVEL)} % (Bonferroni over three depths)", reg)
+        self.assertIn(f"one-sided {lv(MP.CHOICE_ONE_SIDED)} % upper bound below {MP.NEAR}", reg)
+        self.assertIn("Bonferroni over the other four depths", reg)
+        self.assertIn(f"against `spec-mtpe-n2-pr33778-mtp1207`, {lv(MP.CLAIM_LEVEL)} % (Bonferroni over three)",
+                      reg)
+        self.assertIn(f"Phase H's setting, {lv(MP.SWITCH_LEVEL)} %", reg)
+        self.assertEqual((len(MP.DEPTHS), len(MP.HEAD_DEPTHS), len(MP.CLAIM_DEPTHS)), (5, 3, 3))
+
+    def test_depths_4_and_5_are_not_predicted(self):
+        reg = joined(registration_part())
+        out = OUTPUT.read_text(encoding="utf-8")
+        self.assertIn("Depths 4 and 5 are not predicted (modelled:", reg)
+        self.assertIn("Depths 4 and 5 against depth 2 are not predicted.", reg)
+        self.assertIn("depths 4 and 5 not predicted (modelled:", out)
+        for n in (4, 5):
+            self.assertIn(f"| {n} (modelled) |", out)
 
     def test_the_provenance_is_the_one_registered(self):
         sha = hashlib.sha256(PROVENANCE.read_bytes()).hexdigest()
