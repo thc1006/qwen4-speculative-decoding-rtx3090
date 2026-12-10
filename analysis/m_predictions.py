@@ -1089,54 +1089,83 @@ def figures() -> str:
           "toward the new file / toward the old, at true baseline ratios " + ", ".join(f"{o:.3f}" for o in offs)
           + ": " + ", ".join(f"{h1t[(o, 1)]:.3f} / {h1t[(o, -1)]:.3f}" for o in offs) + ".")
 
-    # ---- the guard. With k below 1 a remainder can only favour the new file: a conclusion that favours
-    # the new file (the head shown faster; the switch, or the head at depth 1 for the move, not shown
-    # slower) is drawn from the interval moved down by r. With k above 1 it can only favour the old file:
-    # a conclusion that favours the old file (shown slower, in the head and in the switch and the move) is
-    # drawn from the interval moved up by r. The figures here take k below 1; above 1 they mirror.
+    # ---- the guard. Under this model, an offset between the baselines that lies only in the main model's
+    # forward pass, a difference in differences keeps |log(1/c + k (1 - 1/c))| of it, c the step cost of the
+    # arm that carries it; k cannot tell which file's pass carries it, so r is the larger of the two arms'.
+    # With k below 1 it can only favour the new file, above 1 only the old. The head's verdicts take r on
+    # that side; the two decisions (the switch and the depth-1 move) on the old file's side whatever k.
     ks = (1.000, 0.995, 0.992, 0.989)
+
+    def resid(cc: float, k: float) -> float:
+        s_ = max(0.0, 1 - 1 / cc)
+        return abs(math.log(1 / cc + k * s_)) if cc > 1 else 0.0
 
     def spread(cc: dict, lvl: float) -> tuple[float, float]:
         """(standard error, t quantile) of a two-sided interval at `lvl` with the planning terms."""
         s_, df = HP.plan(cc, P, B)
         return s_, A.t_quantile(1 - (1 - lvl) / 2, df)
 
-    def faster(mu: float, cc: dict, lvl: float, r: float) -> float:
-        """P(lower end - r > 0): shown faster with the guard, k below 1."""
+    def p_lo(mu: float, cc: dict, lvl: float, shift: float) -> float:
+        """P(lower end + shift > 0)."""
         s_, tq = spread(cc, lvl)
-        return IP.phi((mu - r - tq * s_) / s_)
+        return IP.phi((mu + shift - tq * s_) / s_)
 
-    def slower(mu: float, cc: dict, lvl: float, r: float) -> float:
-        """P(upper end - r < 0): not shown slower fails, with the guard for a conclusion that favours the
-        new file, k below 1 (r = 0: the interval as estimated)."""
+    def p_hi(mu: float, cc: dict, lvl: float, shift: float) -> float:
+        """P(upper end + shift < 0)."""
         s_, tq = spread(cc, lvl)
-        return IP.phi((r - tq * s_ - mu) / s_)
-    g_r = {(n, k): share[n] * abs(math.log(k)) for n in HEAD_DEPTHS for k in ks + (0.970,)}
-    # b: the share of r that is really in the estimate (1: the whole remainder; 0: none)
-    g1 = {(k, b): slower(math.log(src["T"][1]) + b * g_r[(1, k)], head_terms(1), HEAD_LEVEL, g_r[(1, k)])
-          for k in ks for b in (1, 0)}
-    g2 = {(k, b): slower(math.log(src["T"][2]) + b * g_r[(2, k)], switch_terms(2), SWITCH_LEVEL, g_r[(2, k)])
-          for k in ks for b in (1, 0)}
-    gh = {(s, n, k, b): faster(math.log(src[s][n]) + b * g_r[(n, k)], head_terms(n), HEAD_LEVEL, g_r[(n, k)])
-          for s in (REGISTERED + "-low", "D") for n in (2, 3) for k in ks for b in (1, 0)}
-    gnull = {(n, k, g): faster(g_r[(n, k)], head_terms(n), HEAD_LEVEL, g_r[(n, k)] if g else 0.0)
+        return IP.phi((-shift - tq * s_ - mu) / s_)
+    sides = {"below": ks, "above": tuple(1 / k for k in ks)}
+    # planning: both files share c(N), so each arm's r at a depth is the same
+    g_r = {(n, k): resid(c[n], k) for n in HEAD_DEPTHS for kk in sides.values() for k in kk}
+    g_rs = {(d, k): max(resid(c[d], k), resid(c[2], k)) for d in (1, 2, 3) for kk in sides.values() for k in kk}
+
+    def bias(side: str, b: int, r: float) -> float:
+        """The remainder really in the estimate: b of it, toward the new file below 1, the old above."""
+        return b * r if side == "below" else -b * r
+    # decisions: upper end moved down by r whatever the side
+    g1 = {(sd, j_, b): p_hi(math.log(src["T"][1]) + bias(sd, b, g_r[(1, k)]), head_terms(1), HEAD_LEVEL,
+                            -g_r[(1, k)])
+          for sd, kk in sides.items() for j_, k in enumerate(kk) for b in (1, 0)}
+    g2 = {(sd, j_, b): p_hi(math.log(src["T"][2]) + bias(sd, b, g_rs[(2, k)]), switch_terms(2), SWITCH_LEVEL,
+                            -g_rs[(2, k)])
+          for sd, kk in sides.items() for j_, k in enumerate(kk) for b in (1, 0)}
+    # the depth-1 move under the verdicts' convention, k above 1: blocked only if the upper end plus r is below 1
+    g1v = {j_: p_hi(math.log(src["T"][1]), head_terms(1), HEAD_LEVEL, g_r[(1, k)])
+           for j_, k in enumerate(sides["above"])}
+    # verdicts: faster below 1 from the lower end less r; above 1 from the lower end as estimated
+    gh = {(s, n, sd, j_, b): p_lo(math.log(src[s][n]) + bias(sd, b, g_r[(n, k)]), head_terms(n), HEAD_LEVEL,
+                                  -g_r[(n, k)] if sd == "below" else 0.0)
+          for s in (REGISTERED + "-low", "D") for n in (2, 3) for sd, kk in sides.items()
+          for j_, k in enumerate(kk) for b in (1, 0)}
+    g_r.update({(n, 0.970): resid(c[n], 0.970) for n in HEAD_DEPTHS})
+    gnull = {(n, k, g): p_lo(g_r[(n, k)], head_terms(n), HEAD_LEVEL, -g_r[(n, k)] if g else 0.0)
              for n in HEAD_DEPTHS for k in ks + (0.970,) for g in (1, 0)}
-    print("\nThe guard. r(N) = max(0, 1 - 1 / c(N)) times |log k|, k the known negative's estimate and c(N) the "
-          "step cost at depth N. With the planning step costs r is "
+    print("\nThe guard, under this model (an offset only in the main model's forward pass). r = "
+          "|log(1/c + k (1 - 1/c))|, the larger of the two arms' at the depth; with the planning step costs, at "
+          "k of " + ", ".join(f"{k:.3f}" for k in ks) + ": "
           + "; ".join(f"depth {n} " + ", ".join(f"{100 * g_r[(n, k)]:.2f} %" for k in ks) for n in HEAD_DEPTHS)
-          + " for k = " + ", ".join(f"{k:.3f}" for k in ks) + f" ({100 * g_r[(2, 0.970)]:.2f} % at depth 2 for "
-          "0.970). With k below 1 (above 1 the figures mirror):")
-    print("\n- a true head of 1.000 with the whole remainder in its estimate is shown faster with probability "
-          + "; ".join(f"depth {n} " + ", ".join(f"{gnull[(n, k, 0)]:.3f}" for k in ks + (0.970,)) for n in HEAD_DEPTHS)
+          + "; the switch at depth 1 takes depth 2's, " + ", ".join(f"{100 * g_rs[(1, k)]:.2f} %" for k in ks)
+          + ". Below, each figure is at |log k| equal to that at those four k, with k below 1 / above 1, and "
+          "with the whole remainder in the estimate / none of it.\n")
+    def four(f, sd, b):
+        return ", ".join(f"{f(sd, j_, b):.3f}" for j_ in range(len(ks)))
+    print("- a true head of 1.000 with the whole remainder in its estimate, k below 1, is shown faster with "
+          "probability " + "; ".join(f"depth {n} " + ", ".join(f"{gnull[(n, k, 0)]:.3f}" for k in ks + (0.970,))
+                                      for n in HEAD_DEPTHS)
           + " without the guard and " + ", ".join(f"{gnull[(n, ks[-1], 1)]:.3f}" for n in HEAD_DEPTHS)
-          + " with it at depths 1 to 3, at every k (k = " + ", ".join(f"{k:.3f}" for k in ks + (0.970,)) + ");")
-    print("- the head at depths 2 and 3 is shown faster with the guard, with the whole remainder / none of it: "
-          + "; ".join(f"{s} depth {n} " + ", ".join(f"{gh[(s, n, k, 1)]:.3f} / {gh[(s, n, k, 0)]:.3f}" for k in ks)
-                      for s in (REGISTERED + "-low", "D") for n in (2, 3)) + ";")
-    print(f"- the head at depth 1 at T's {src['T'][1]:.4f} blocks the move with probability "
-          + ", ".join(f"{g1[(k, 1)]:.3f} / {g1[(k, 0)]:.3f}" for k in ks) + ";")
-    print(f"- the switch at depth 2 at T's {src['T'][2]:.4f} shows the new file slower with probability "
-          + ", ".join(f"{g2[(k, 1)]:.3f} / {g2[(k, 0)]:.3f}" for k in ks) + ".")
+          + " with it at depths 1 to 3, at every k (k = " + ", ".join(f"{k:.3f}" for k in ks + (0.970,))
+          + "); above 1 the same holds for shown slower;")
+    for s in (REGISTERED + "-low", "D"):
+        for n in (2, 3):
+            print(f"- {s}, the head at depth {n} shown faster: "
+                  + " / ".join(four(lambda sd, j_, b, s=s, n=n: gh[(s, n, sd, j_, b)], sd, b)
+                               for sd in sides for b in (1, 0)) + ";")
+    print(f"- the head at depth 1 at T's {src['T'][1]:.4f} blocks the move: "
+          + " / ".join(four(lambda sd, j_, b: g1[(sd, j_, b)], sd, b) for sd in sides for b in (1, 0))
+          + "; with the verdicts' convention instead, above 1 and none of the remainder, it would block it with "
+          "probability " + ", ".join(f"{g1v[j_]:.3f}" for j_ in range(len(ks))) + ";")
+    print(f"- the switch at depth 2 at T's {src['T'][2]:.4f} shows the new file slower: "
+          + " / ".join(four(lambda sd, j_, b: g2[(sd, j_, b)], sd, b) for sd in sides for b in (1, 0)) + ".")
 
     # ---- the known negative's text part: chance differences
     a_pairs = a_text_pairs()
@@ -1353,25 +1382,30 @@ def figures() -> str:
             "- otherwise, if O fails the crash rule: the new file with its setting, the switch not read;",
             "- otherwise: the new file with its setting, unless the switch shows it slower than the old file at "
             "depth 2 or is not judged; then the old file at depth 2.",
-            "The guard. A baselines' offset confined to the main model's forward pass is cancelled in a "
-            "difference in differences only for the part of a step spent there, so up to r(N) = max(0, 1 - 1 / "
-            "c(N)) times |log k| of it can remain in a comparison at depth N, with k the known negative's "
-            "estimate and c(N) the new file's depth-N arm's mean tokens a step over its counted requests of kept "
-            "prompts, divided by the positive control's point estimate at depth N. With k below 1 the remainder "
-            "can only favour the new file, and with k above 1 only the old one. A conclusion that favours the "
-            "file the remainder could favour is drawn from the interval moved by r(N) away from that file; every "
-            "other conclusion from the interval as estimated. So, with k below 1, the head is shown faster only "
-            "if its lower end less r(N) is above 1, and the switch, and the head at depth 1 for the move of the "
-            "depth-1 settings, count as not shown slower only if the upper end less r(N) is not below 1; with k "
-            "above 1, the head is shown slower, the switch shows the new file slower, and the head at depth 1 "
-            "blocks the move, only if the upper end plus r(N) is below 1. This holds whether the known "
-            "negative's rate part passes or fails. With the planning step costs r is "
+            "The guard. Under this model, an offset between the baselines that lies only in the main model's "
+            "forward pass, a difference in differences cancels it only for the part of a step spent there, and "
+            "|log(1/c + k (1 - 1/c))| of it remains, with k the known negative's estimate and c the step cost of "
+            "the arm whose file carries the offset: the arm's mean tokens a step over its counted requests of "
+            "kept prompts, divided by its point estimate against its own file's baseline (c taken as 1, and the "
+            "remainder as 0, for an arm without speculation). k cannot tell which file's pass carries an offset, "
+            "so r is the larger of the two arms' remainders: at depth N for the head, the two depth-N arms; for "
+            "the switch, the new setting's arm and `spec-mtpe-n2-pr33778`. Under this model the remainder can "
+            "only favour the new file when k is below 1, and only the old one when k is above 1. The head's "
+            "verdicts take r on that side: with k below 1 the head is shown faster only if its lower end less r "
+            "is above 1, and with k above 1 it is shown slower only if its upper end plus r is below 1; its other "
+            "verdicts come from the interval as estimated. The two decisions take r on the old file's side "
+            "whatever k is: the switch shows the new file slower, and the head at depth 1 blocks the move of the "
+            "depth-1 settings, when the interval's upper end less r is below 1. A decision moves later phases, "
+            "and taking r on the remainder's side alone would let k above 1 move the depth-1 settings to a new "
+            f"file truly at {src['T'][1]:.4f} at depth 1 with probability up to {1 - g1v[len(ks) - 1]:.3f}. This "
+            "holds whether the known negative's rate part passes or fails. With the planning step costs r is "
             f"{100 * g_r[(1, 0.995)]:.2f} % at depth 1, {100 * g_r[(2, 0.995)]:.2f} % at depth 2 and "
             f"{100 * g_r[(3, 0.995)]:.2f} % at depth 3 for k of 0.995, and {100 * g_r[(1, 0.989)]:.2f} %, "
             f"{100 * g_r[(2, 0.989)]:.2f} % and {100 * g_r[(3, 0.989)]:.2f} % for 0.989.",
             "Requests of 65,536 tokens or more keep Phase G's depth 1, and phases with thinking off or requests "
             "in flight keep depth 1, as Phase E decided. They move to the new file only if the later phases' "
-            "setting is on the new file, the head at depth 1 is judged and not shown slower with the guard, and "
+            "setting is on the new file, the head at depth 1 is judged and not shown slower with the guard, as "
+            "the guard paragraph defines for the move, and "
             "`spec-mtpe-n1-pr33778-mtp1207` does not fail the crash rule. Otherwise they "
             "stay on the old file at depth 1, unless `spec-mtpe-n1-pr33778` fails the crash rule; then they run "
             "without speculation until a registered rerun, even if the new file's depth 1 passed: the head at "
@@ -1392,22 +1426,26 @@ def figures() -> str:
             f"{NEAR * math.exp(-off[(2, 3)]):.4f} the estimate below which it would be; U puts depth 3 well clear, "
             f"and in the smoke test the new head's depth 3 ran at {sm_32:.3f} of its depth 2's rate, against "
             f"{m32[REGISTERED + '-low']:.3f} in S. If this run's depth 3 over depth 2 is like the smoke test's, "
-            "prediction 5 fails. The guard costs most when none of an offset is in the main model's pass, so "
-            "that it moves an interval that needed no moving; at |log k| equal to that at "
-            + ", ".join(f"{k:.3f}" for k in ks) + ", and with k below 1 (above 1 the figures mirror): with the head "
-            f"at depth 2 at the smoke test's tokens a step, {sm_tps[2]:.4f}, the switch shows the new file slower "
-            "with probability " + ", ".join(f"{g2[(k, 0)]:.3f}" for k in ks) + ", where arm against arm it would "
-            f"be {sw_off} at {offs_txt}; depth 2 and depth 3 are shown faster (prediction 4) with probability "
-            + ", ".join(f"{gh[(REGISTERED + '-low', 2, k, 0)]:.3f}" for k in ks) + " and "
-            + ", ".join(f"{gh[(REGISTERED + '-low', 3, k, 0)]:.3f}" for k in ks) + f" in {REGISTERED}, and "
-            + ", ".join(f"{gh[('D', 2, k, 0)]:.3f}" for k in ks) + " and "
-            + ", ".join(f"{gh[('D', 3, k, 0)]:.3f}" for k in ks) + " at the smoke test's difference in "
+            "prediction 5 fails. Under the guard's model, with |log k| equal to that at "
+            + ", ".join(f"{k:.3f}" for k in ks) + ", k below 1 and none of the offset in the main model's pass "
+            "(where the guard costs most): with the head at depth 2 at the smoke test's tokens a step, "
+            f"{sm_tps[2]:.4f}, the switch shows the new file slower with probability "
+            + four(lambda sd, j_, b: g2[(sd, j_, b)], "below", 0) + ", where arm against arm it would be "
+            f"{sw_off} at {offs_txt}; depth 2 and depth 3 are shown faster (prediction 4) with probability "
+            + four(lambda sd, j_, b: gh[(REGISTERED + "-low", 2, sd, j_, b)], "below", 0) + " and "
+            + four(lambda sd, j_, b: gh[(REGISTERED + "-low", 3, sd, j_, b)], "below", 0) + f" in {REGISTERED}, "
+            "and " + four(lambda sd, j_, b: gh[("D", 2, sd, j_, b)], "below", 0) + " and "
+            + four(lambda sd, j_, b: gh[("D", 3, sd, j_, b)], "below", 0) + " at the smoke test's difference in "
             f"differences; with the head at depth 1 at {src['T'][1]:.4f}, the depth-1 settings stay on the old "
-            "file with probability " + ", ".join(f"{g1[(k, 0)]:.3f}" for k in ks) + ". A true head of 1.000 "
+            "file with probability " + four(lambda sd, j_, b: g1[(sd, j_, b)], "below", 0) + ". With k above 1 "
+            "and none of the offset in the pass, the depth-1 settings stay on the old file with probability "
+            + four(lambda sd, j_, b: g1[(sd, j_, b)], "above", 0) + " and the switch shows the new file slower "
+            "with probability " + four(lambda sd, j_, b: g2[(sd, j_, b)], "above", 0) + ". A true head of 1.000 "
             "with the whole remainder in its estimate is shown faster with probability "
             + ", ".join(f"{gnull[(n, ks[-1], 1)]:.3f}" for n in HEAD_DEPTHS) + " at depths 1 to 3 with the guard, "
             "against " + ", ".join(f"{gnull[(n, ks[-1], 0)]:.3f}" for n in HEAD_DEPTHS) + " without it at k of "
-            f"{ks[-1]:.3f}. Predictions 4 and 7 rest on two smoke-test prompts."],
+            f"{ks[-1]:.3f} (above 1, the same for shown slower). Predictions 4 and 7 rest on two smoke-test "
+            "prompts."],
         "scoring": [
             "Scoring. Prediction 2's old arms, prediction 4's texts and prediction 7 rest on figures outside the "
             "families: they are scored on their stated point estimates or counts, and are not scored only when an "
