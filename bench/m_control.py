@@ -115,7 +115,8 @@ def control(pilot: Path) -> dict:
         why.append(f"the pilot was stopped: {(D.read_text(pilot / 'STOPPED.txt') or '').strip()}")
     sub = pilot / SUB
     for f, what in (("LOAD_STOPPED.json", "four attempts of a request crashed, a load failure among them"),
-                    ("HANG.json", "a request went unanswered within 900 s while its server was alive"),
+                    ("HANG.json", "a request went unanswered within the load pilot's 900 s (the runner's "
+                                  "limit under BENCH_LOAD_PILOT=on; the run's is 120 s) while its server was alive"),
                     ("DRIVER_GONE.json", "the runner found its driver gone"),
                     ("CRASH_GATE_FAILED", "the zeroed check failed after a crash")):
         if (sub / f).exists():

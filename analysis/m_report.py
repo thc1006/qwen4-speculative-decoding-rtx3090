@@ -694,8 +694,8 @@ def judge(cs: dict, failing: set, gated: bool) -> str:
         c["why"] = why_not(c, failing, gated, kn)
         c["judged"] = c["why"] is None
         c["verdict"] = head_verdict(c["est"], c["r"], c["k"]) if c["judged"] else None
-        # the move of the depth-1 settings reads the guard on the old file's side
-        c["blocks_move"] = shown_slower_old_side(c["est"], c["r"]) if c["judged"] else None
+        # the move of the depth-1 settings reads the head at depth 1 alone, the guard on the old file's side
+        c["blocks_move"] = shown_slower_old_side(c["est"], c["r"]) if c["judged"] and n == 1 else None
     for n, c in cs["claim"].items():
         c["why"] = why_not(c, failing, gated)
         c["judged"] = c["why"] is None
@@ -1174,13 +1174,14 @@ def text_pairs(tab: dict, x: str, y: str) -> dict:
 
 
 def self_agreement(tab: dict, arm: str) -> tuple[int, int]:
-    """(prompts whose every counted request gave one text, prompts with two or more counted)."""
+    """(prompts whose every counted request gave one text, prompts with two or more counted):
+    a prompt counted in one block alone has nothing to agree with."""
     per: dict = {}
     for (a, b, t), x in tab.items():
         if a == arm:
-            per.setdefault(t, set()).add(A.text(x["row"]))
-    many = [p for p, s in per.items() if s]
-    return sum(1 for p in many if len(per[p]) == 1), len(many)
+            per.setdefault(t, []).append(A.text(x["row"]))
+    many = [p for p, s in per.items() if len(s) >= 2]
+    return sum(1 for p in many if len(set(per[p])) == 1), len(many)
 
 
 def phase_h_session(gd: Data, order: list[str]) -> list[str]:
@@ -1202,7 +1203,7 @@ def phase_h_session(gd: Data, order: list[str]) -> list[str]:
 
 
 def described(run_dir: Path, data: dict, tab: dict, out: set, cs: dict, shares: dict, texts: dict,
-              failing: set, gated: bool, sw: dict | None) -> None:
+              failing: set, gated: bool, sw: dict | None, ch: dict | None = None) -> None:
     """Phase M's "Described, not judged"."""
     gd = Data(tab, out, data["order"])
     print("\n## Described, not judged")
@@ -1256,13 +1257,14 @@ def described(run_dir: Path, data: dict, tab: dict, out: set, cs: dict, shares: 
           + (", ".join(f"{p} {a} of {b}" for p, (a, b) in kt["some"].items()) if kt["some"] else "none"))
     for arm in (OLD_BASE, NEW_BASE):
         a, b = self_agreement(tab, arm)
-        print(f"- {arm} against itself across blocks: one text in every counted block for {a} of {b} prompts")
+        print(f"- {arm} against itself across blocks: one text in every counted block for {a} of the {b} prompts "
+              f"counted in two blocks or more")
     for x in [a for a in ARMS if D.is_mtp(a)]:
         t = text_pairs(tab, x, NEW_BASE if is_new(x) else OLD_BASE)
         print(f"- {x} against its file's baseline: {t['differ']} of {t['pairs']} pairs differ in text; length ratio "
               f"{GM.fmt(t['len'])}")
     kinds = sorted({m["kind"] for m in data["meta"].values() if m.get("kind")})
-    fams = [(c["family"], c["label"], v) for c, v in comparison_values(gd, cs)]
+    fams = [(c["family"], c["label"], v) for c, v in comparison_values(gd, cs, ch, sw)]
     print("- every comparison by kind (the mean of its per-request values over the kind's prompts):")
     for kd in kinds:
         parts = []
@@ -1291,11 +1293,17 @@ def described(run_dir: Path, data: dict, tab: dict, out: set, cs: dict, shares: 
                   f"{len(dec)} samples")
 
 
-def comparison_values(gd: Data, cs: dict) -> list[tuple[dict, dict]]:
-    """(comparison, its per (prompt, block) values) for the families estimated before the decision."""
-    out = [(c, gd.d(NEW[n], NEW_BASE)[0]) for n, c in cs["pos"].items()]
+def comparison_values(gd: Data, cs: dict, ch: dict | None = None, sw: dict | None = None) -> list[tuple[dict, dict]]:
+    """(comparison, its per (prompt, block) values) for every comparison of the families: the known
+    negative's rate part, the positive control, the head, the choice's, the post's claim and the switch."""
+    kn = {"family": "known negative", "label": f"{NEW_BASE} against {OLD_BASE}"}
+    out = [(kn, gd.d(NEW_BASE, OLD_BASE)[0])]
+    out += [(c, gd.d(NEW[n], NEW_BASE)[0]) for n, c in cs["pos"].items()]
     out += [(c, gd.did(NEW[n], OLD[n])[0]) for n, c in cs["head"].items()]
+    out += [(c, gd.d(*c["arms"])[0]) for c in (ch or {}).get("vs", {}).values()]
     out += [(c, gd.d(NEW[n], NEW[2])[0]) for n, c in cs["claim"].items()]
+    if sw is not None:
+        out.append((sw, gd.did(sw["arms"][0], SWITCH_OLD)[0]))
     return out
 
 
@@ -1406,8 +1414,15 @@ def reading(run_dir: Path, data: dict) -> int:
         else:
             print(f"- the reference: depth {ch['ref']}; near it: "
                   + ", ".join(f"depth {n}" for n in ch["judged"] if ch["near"].get(n))
-                  + f"; chosen: depth {ch['chosen']}; the new file's setting: {name(depth)}")
-    claim = claim_state(cs)
+                  + f"; chosen: depth {ch['chosen']}; "
+                  + (f"the new file's setting: {name(depth)}" if not withheld else
+                     "no decision is taken (the known negative's text part fails or it is not judged), so the "
+                     "new file has no setting"))
+            for n, c in ch["vs"].items():
+                if not c["judged"]:
+                    print(f"- depth {n} against the reference is not judged ({c['why']}): it reads as near, since "
+                          f"Phase A's rule counts a depth near unless it is shown more than 2 % slower")
+    claim = "not judged: no verdicts in this run" if gated else claim_state(cs)
     print(f"\n### The post's claim: {claim}")
     shares = shares_by_arm(tab, data["records"])
     acct = account(shares)
@@ -1428,7 +1443,7 @@ def reading(run_dir: Path, data: dict) -> int:
     print("\n## Predictions")
     for label, res in predictions(cs, ch, sw, failing, gated, kn, data["material"], texts, acct):
         print(f"- {label}: {res}")
-    described(run_dir, data, tab, out, cs, shares, texts, failing, gated, sw)
+    described(run_dir, data, tab, out, cs, shares, texts, failing, gated, sw, ch)
     return 1 if gated else 0
 
 

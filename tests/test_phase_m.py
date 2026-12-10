@@ -1007,6 +1007,26 @@ class TheGuard(unittest.TestCase):
                   "pos": {}, "head": {1: c}, "claim": {}}, set(), False)
         self.assertEqual((c["verdict"], c["blocks_move"]), ("not shown either way", True))
 
+    def test_only_the_head_at_depth_1_blocks_the_move(self):
+        r = 0.004
+        heads = {n: {"family": "head", "arms": (NEW[n], OLD[n]), "r": r, "k": 1.0,
+                     "est": {**self.est(-0.03, -r / 2), "judged": True, "docs": [], "gone": [], "short": []}}
+                 for n in (1, 2, 3)}
+        heads[1]["est"].update(lo=0.001, hi=0.02)
+        MR.judge({"kn": {"rate": {"judged": True, "lo": 0, "hi": 0}, "text": {"judged": True, "holds": True}},
+                  "pos": {}, "head": heads, "claim": {}}, set(), False)
+        self.assertEqual([heads[n]["blocks_move"] for n in (1, 2, 3)], [False, None, None])
+        self.assertEqual([heads[n]["verdict"] for n in (2, 3)], ["slower", "slower"])
+        # the review's case: the new head slower at depths 2 and 3, faster at depth 1
+        run = MRun(rate=noisy(effects={**GAIN, OLD[1]: LOG(1.29), NEW[1]: LOG(1.30), OLD[2]: LOG(1.39),
+                                       OLD[3]: LOG(1.36), NEW[2]: LOG(1.36), NEW[3]: LOG(1.33)}))
+        rc, out = run.report()
+        rows = [x for x in out.splitlines() if x.startswith("| head | depth ")]
+        self.assertEqual(len(rows), 3)
+        self.assertIn("| slower; r", rows[1])
+        for row in rows:
+            self.assertNotIn("blocks the depth-1 move", row)
+
     def test_the_report_reads_r_from_each_arms_own_step_cost(self):
         _, (gd, cs, kn, ch, depth, data) = clean()
         tab = gd.tab
@@ -1084,6 +1104,17 @@ class TheChoice(unittest.TestCase):
             ch2 = MR.choose(gd, cs, set())
         self.assertTrue(all(ch2["near"].values()))
         self.assertEqual(ch2["chosen"], 1)
+        # the report says so where it applies: depth 1 and the reference (3) each short at six prompts
+        run = MRun()
+        for arm, ps in ((NEW[1], ORDER[:6]), (NEW[3], ORDER[6:12])):
+            for p in ps:
+                for b in range(7):
+                    run.drop(arm, b, p)
+        rc, out = run.report()
+        self.assertIn("- the reference: depth 3; near it: depth 1, depth 2, depth 3; chosen: depth 1;", out)
+        self.assertRegex(out, r"\n- depth 1 against the reference is not judged \(88 prompts kept[^\n]*\): it "
+                               r"reads as near, since Phase A's rule counts a depth near unless it is shown more "
+                               r"than 2 % slower\n")
 
 
 def cmp(m=0.0, lo=None, hi=None, judged=True, why=None, verdict=None, arms=(), family="x", **kw):
@@ -1478,6 +1509,38 @@ class TheGates(unittest.TestCase):
         self.assertIn("- no decision (no verdicts in this run)", out)
         self.assertRegex(out, r"- 1\. the known negative holds: .*: hit \(")
         self.assertIn("- 8. the switch does not show the new file slower: not scored: no verdicts in this run", out)
+        self.assertIn("\n### The post's claim: not judged: no verdicts in this run\n", out)
+
+
+class TheDescribed(unittest.TestCase):
+    def test_a_baselines_agreement_with_itself_needs_two_blocks(self):
+        def row(text):
+            return {"row": {"reasoning_content": "", "content": text}}
+        tab = {(OB, 0, "a"): row("x"), (OB, 0, "b"): row("x"), (OB, 1, "b"): row("x"),
+               (OB, 0, "c"): row("x"), (OB, 3, "c"): row("y"), (NB, 0, "a"): row("z")}
+        self.assertEqual(MR.self_agreement(tab, OB), (1, 2))
+        self.assertEqual(MR.self_agreement(tab, NB), (0, 0))
+
+    def test_the_choice_without_a_decision_names_no_setting(self):
+        run = MRun()
+        for b in range(10):
+            run.edit(NB, b, MID, content="another text")
+        rc, out = run.report()
+        self.assertIn("; chosen: depth 2; no decision is taken (the known negative's text part fails or it is not "
+                      "judged), so the new file has no setting\n", out)
+        self.assertNotIn("the new file's setting:", out)
+        rc, out = MRun().report()
+        self.assertIn("; chosen: depth 2; the new file's setting: depth 2\n", out)
+
+    def test_every_comparison_by_kind_names_every_family(self):
+        rc, out = MRun().report()
+        lines = [x for x in out.splitlines() if x.startswith("  - ")]
+        self.assertTrue(lines)
+        for x in lines:
+            for name in (f"known negative {NB} against {OB} ", f"positive control {NEW[5]} against {NB} ",
+                         "head depth 2 ", f"choice {NEW[1]} against {NEW[3]} ", f"post's claim {NEW[4]} against ",
+                         f"switch {NEW[2]} over {NB} against {OLD[2]} over {OB} "):
+                self.assertIn(name, x)
 
 
 class TheRetries(unittest.TestCase):
@@ -1748,6 +1811,9 @@ class ThePilotControl(unittest.TestCase):
                    f"{OLD[3]} ")
         self.fails(lambda d: (d / "env.txt").write_text((d / "env.txt").read_text().replace("load-m1", "load-i1")),
                    "env.txt does not record a Phase M load pilot (pilot: load-m1)")
+        self.fails(lambda d: (d / "m1" / "HANG.json").write_text("{}"),
+                   "a request went unanswered within the load pilot's 900 s (the runner's limit under "
+                   "BENCH_LOAD_PILOT=on; the run's is 120 s)")
 
     def test_require_takes_its_own_commit(self):
         d = self.kit.copy()

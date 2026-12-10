@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -254,6 +255,31 @@ class TheBuild(unittest.TestCase):
         self.assertEqual(rc, 0, out + err)
         after = [(p.read_bytes(), os.stat(p).st_mtime_ns) for p in (fx.old, fx.old_dir / NAME2)]
         self.assertEqual(after, before)
+
+    def test_old_files_that_cannot_be_written_are_read_and_left_as_they_were(self):
+        # read-only, as the registered files are kept: any open for writing would fail
+        fx = Fixture(self)
+        for f in (fx.old, fx.old_dir / NAME2):
+            os.chmod(f, 0o444)
+        self.addCleanup(lambda: [os.chmod(f, 0o644) for f in (fx.old, fx.old_dir / NAME2)])
+        rc, out, err = fx.run()
+        self.assertEqual((rc, err), (0, ""), out + err)
+        self.assertEqual(sha((fx.new_dir / NAME).read_bytes()), fx.fields["new_sha"])
+        self.assertEqual(fx.old.read_bytes(), fx.old_bytes)
+
+    def test_too_little_free_space_is_refused_before_anything_is_written(self):
+        fx = Fixture(self)
+        real = shutil.disk_usage
+
+        def small(path):
+            u = real(path)
+            return u._replace(free=len(fx.old_bytes) - 1)
+        with mock.patch.object(FM.shutil, "disk_usage", side_effect=small):
+            rc, out, err = fx.run()
+        self.assertNotEqual(rc, 0)
+        self.assertIn(f"has {len(fx.old_bytes) - 1} bytes free, the new file needs {len(fx.old_bytes)}", err)
+        self.assertNotIn(NAME, fx.new_dir_files())
+        self.assertEqual([x for x in fx.new_dir_files() if x.endswith(".part")], [])
 
     def test_blk40_last_in_the_file_runs_to_its_end(self):
         fx = Fixture(self, AT_END)

@@ -178,7 +178,11 @@ H's and I's own tests).
   judged when either part is not.
 - A nearness comparison of the choice that is not judged reads as near (not
   shown more than 2 % slower), as Phase H's choice not judged read as not
-  shown.
+  shown; the report says so beside the choice wherever it applies.
+- Only the head at depth 1 is read for the move of the depth-1 settings; the
+  heads at depths 2 and 3 carry no such reading (`TheGuard.test_only_the_head_at_depth_1_blocks_the_move`).
+- A baseline's agreement with itself is counted over the prompts it answered
+  in two blocks or more.
 - A head or switch whose r cannot be computed (a step cost or k missing) is not
   judged.
 - The post's claim's "highest estimate" needs all five depths' estimates.
