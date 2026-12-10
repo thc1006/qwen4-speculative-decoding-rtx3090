@@ -35,18 +35,19 @@ Factors by position, new over old: 0.9770, 1.3878, 3.3750.
 
 ## The model
 
-Old head on Phase H's prompts and build (`analysis/h_report_h1_20261209_021336.md`): shares by position 0.815 at depth 1 and 0.804, 0.473 at depth 2, step costs 1.393 and 1.644. Depths 3 and 4 were not run there: their shares continue the depth-2 ones with Phase A's conditional rates at positions 3 and 4 (0.291 and 0.201), and their step costs are the depth-2 cost times Phase A's c(N) / c(2) (1.825 / 1.600 and 2.006 / 1.600).
+Old head on Phase H's prompts and build (`analysis/h_report_h1_20261209_021336.md`): shares by position 0.815 at depth 1 and 0.804, 0.473 at depth 2, step costs 1.393 and 1.644. Depth 3 was not run there: its shares continue the depth-2 ones with Phase A's conditional rate at position 3 (0.291). Step costs at depths 3 and 4 are the depth-2 cost times Phase A's c(N) / c(2) (1.825 / 1.600 and 2.006 / 1.600); at depth 5, which nothing has run, Phase A's c(4) plus its last step, 2.187 / 1.600 (modelled).
 
-New head, two sources of factors by position: U, unsloth's (the same at every depth); S, the smoke test's at the same depth (depth 4 takes depth 3's). The fourth position's conditional rate is not known for the new head: low, Phase A's old 0.201; high, the new head's own at the third position (acceptance falls no faster after the third position than at it).
+New head, two sources of factors by position: U, unsloth's (the same at every depth); S, the smoke test's at the same depth (depths 4 and 5 take depth 3's). No source has measured the new head at positions 4 and 5: each takes the share before it times a conditional rate, low, Phase A's old 0.201 at position 4, or high, the new head's own at position 3. Depths 4 and 5 are modelled only.
 
 | depth | c(N) | old shares | old ratio | U-low shares | U-low ratio | U-low head effect | U-high shares | U-high ratio | U-high head effect | S-low shares | S-low ratio | S-low head effect | S-high shares | S-high ratio | S-high head effect |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 1 | 1.393 | 0.815 | 1.3029 | 0.796 | 1.2895 | 0.9897 | 0.796 | 1.2895 | 0.9897 | 0.801 | 1.2926 | 0.9921 | 0.801 | 1.2926 | 0.9921 |
 | 2 | 1.644 | 0.804, 0.473 | 1.3850 | 0.786, 0.656 | 1.4854 | 1.0724 | 0.786, 0.656 | 1.4854 | 1.0724 | 0.729, 0.592 | 1.4121 | 1.0195 | 0.729, 0.592 | 1.4121 | 1.0195 |
 | 3 | 1.875 | 0.804, 0.473, 0.138 | 1.2877 | 0.786, 0.656, 0.465 | 1.5500 | 1.2037 | 0.786, 0.656, 0.465 | 1.5500 | 1.2037 | 0.727, 0.596, 0.381 | 1.4419 | 1.1198 | 0.727, 0.596, 0.381 | 1.4419 | 1.1198 |
-| 4 | 2.061 | 0.804, 0.473, 0.138, 0.028 | 1.1849 | 0.786, 0.656, 0.465, 0.093 | 1.4554 | 1.2283 | 0.786, 0.656, 0.465, 0.329 | 1.5696 | 1.3247 | 0.727, 0.596, 0.381, 0.077 | 1.3490 | 1.1384 | 0.727, 0.596, 0.381, 0.243 | 1.4297 | 1.2066 |
+| 4 (modelled) | 2.061 |  |  | 0.786, 0.656, 0.465, 0.093 | 1.4554 |  | 0.786, 0.656, 0.465, 0.329 | 1.5696 |  | 0.727, 0.596, 0.381, 0.077 | 1.3490 |  | 0.727, 0.596, 0.381, 0.243 | 1.4297 |  |
+| 5 (modelled) | 2.247 |  |  | 0.786, 0.656, 0.465, 0.093, 0.019 | 1.3433 |  | 0.786, 0.656, 0.465, 0.329, 0.233 | 1.5432 |  | 0.727, 0.596, 0.381, 0.077, 0.015 | 1.2442 |  | 0.727, 0.596, 0.381, 0.243, 0.155 | 1.3804 |  |
 
-The model's old ratios at depths 1 and 2 are Phase H's own (1.3029 and 1.3850, from tokens a step over step cost). The head effect at depths 1 to 3 does not depend on the fourth position. T, the smoke test's tokens a step taken whole: depth 1 0.9933, depth 2 1.0081, depth 3 1.1156.
+The model's old ratios at depths 1 and 2 are Phase H's own (1.3029 and 1.3850, from tokens a step over step cost). The head effect at depths 1 to 3 does not depend on positions 4 and 5. T, the smoke test's tokens a step taken whole: depth 1 0.9933, depth 2 1.0081, depth 3 1.1156.
 
 ## Planning variances
 
@@ -69,76 +70,81 @@ Phase H (`results/h1_20261209_021336`, the #33778 build, 100 prompts, 6 blocks),
 | APC3 | Phase A and A2: depth 3 against the baseline | 40 | 10 | 1.2516 | 1.417e-02 | 5.832e-06 | 3.384e-05 |
 | APC4 | Phase A and A2: depth 4 against the baseline | 40 | 9 | 1.1368 | 1.682e-02 | 1.046e-05 | 1.941e-05 |
 
-Phase H's prompt term for depth 1 against depth 2 is 1.40 times Phase A's. Comparisons with depth 3 or 4 take Phase A's terms each multiplied by Phase H's over Phase A's for depth 1 against depth 2 (CH over A12); the head effect takes E1 and E2, a change of drafts at one depth with the text unchanged, which is what the smoke test showed the new head to be.
+Phase H's prompt term for depth 1 against depth 2 is 1.40 times Phase A's. Comparisons with depth 3 or 4 take Phase A's terms each multiplied by Phase H's over Phase A's for depth 1 against depth 2 (CH over A12); a comparison with depth 5, which nothing has run, takes the same comparison with depth 4 in its place (A34 for depth 4 against depth 5). The head takes E1 and E2 at depths 1 and 2, a change of drafts at one depth with the text unchanged, which is what the smoke test showed the new head to be; at depth 3, which Phase H did not run, A23 (scaled), a change of drafts by a whole depth, as the upper stand-in, with E2 beside it as the lower.
 
 ## The design and its cost
 
-From Phase H's run: an arm-run took 18.1 s beyond its requests and a request 0.116 s beyond its decode. Phase H's three #33778 arms take their own decode times; every other arm the baseline's decode time over its modelled ratio, the slowest and fastest of the four scenarios. The runner's Williams square (`bench/retest_runner.py`, `williams_square`) has one block for each arm, two for each when the number of arms is odd, and it refuses a truncated square.
+From Phase H's run: an arm-run took 18.1 s beyond its requests and a request 0.116 s beyond its decode. Phase H's three #33778 arms take their own decode times; the old head at depth 3 the baseline's decode time over its modelled ratio, and every new arm the same with the slowest and fastest of the four scenarios. The runner's Williams square (`bench/retest_runner.py`, `williams_square`) has one block for each arm, two for each when the number of arms is odd, and it refuses a truncated square.
 
 | design | arms | blocks | a block, min | the run, h |
 |---|---|---|---|---|
-| eight, no old depth 3 (registered) | 8 | 8 | 37.4 to 38.4 | 4.99 to 5.12 |
-| eight, old depth 3 in place of old depth 1 | 8 | 8 | 37.3 to 38.3 | 4.98 to 5.11 |
-| nine, old depths 1 to 3 | 9 | 18 | 42.0 to 43.1 | 12.61 to 12.92 |
-| ten, old depths 1 to 4 | 10 | 10 | 47.0 to 48.1 | 7.84 to 8.01 |
+| ten (registered) | 10 | 10 | 46.0 to 47.8 | 7.67 to 7.97 |
+| nine, without new depth 5 | 9 | 18 | 42.0 to 43.1 | 12.61 to 12.92 |
+| eight, without old depth 3 and new depth 5 | 8 | 8 | 37.4 to 38.4 | 4.99 to 5.12 |
 
-The registered design: 8 arms, one 8 x 8 Williams square, 8 blocks, 6,400 requests, 4.99 to 5.12 h before the pilot, crashes and retries; above 5 h by 0.12 h at the slow end. Loading a file that is not in the page cache adds to an arm-run's start; it is not in these figures.
+The registered design: 10 arms, one 10 x 10 Williams square, 10 blocks, 10,000 requests, 7.67 to 7.97 h before the pilot, crashes and retries; within 8 h by 0.03 h at the slow end. Loading a file that is not in the page cache adds to an arm-run's start; it is not in these figures.
 
-## Precision at B = 8 (and at Phase H's 6), in per cent of the ratio
+## Precision at B = 10 (and at Phase H's 6), in per cent of the ratio
 
-| comparison | level | stand-in | half-width, B = 8 | B = 6 | detects with probability 0.80, B = 8 |
+| comparison | level | stand-in | half-width, B = 10 | B = 6 | detects with probability 0.80, B = 10 |
 |---|---|---|---|---|---|
-| known negative, per block over prompts | 90 % | K | 0.06 % | 0.08 % | |
-| depth 1 against the new baseline | 98.75 % | PC | 1.36 % | 1.36 % | 1.81 % |
-| depth 2 against the new baseline | 98.75 % | PC | 2.82 % | 2.82 % | 3.77 % |
-| depth 3 against the new baseline | 98.75 % | APC (scaled) | 3.65 % | 3.65 % | 4.89 % |
-| depth 4 against the new baseline | 98.75 % | APC (scaled) | 3.99 % | 3.99 % | 5.35 % |
-| the head at depth 1 | 97.5 % | E1 | 0.33 % | 0.35 % | 0.45 % |
-| the head at depth 2 | 97.5 % | E2 | 0.49 % | 0.51 % | 0.68 % |
-| depth 1 against depth 2 (choice, two-sided level whose upper end is the one-sided bound) | 96.67 % | CH | 1.41 % | 1.42 % | 1.97 % |
-| depth 2 against depth 3 (choice, two-sided level whose upper end is the one-sided bound) | 96.67 % | A23 (scaled) | 1.03 % | 1.04 % | 1.44 % |
-| depth 3 against depth 4 (choice, two-sided level whose upper end is the one-sided bound) | 96.67 % | A34 (scaled) | 0.98 % | 0.99 % | 1.36 % |
-| depth 2 against depth 4 (choice, two-sided level whose upper end is the one-sided bound) | 96.67 % | A24 (scaled) | 1.20 % | 1.21 % | 1.68 % |
-| depth 1 against depth 3 (choice, two-sided level whose upper end is the one-sided bound) | 96.67 % | A13 (scaled) | 1.99 % | 1.99 % | 2.78 % |
-| depth 1 against depth 4 (choice, two-sided level whose upper end is the one-sided bound) | 96.67 % | A14 (scaled) | 2.22 % | 2.22 % | 3.10 % |
-| the post's claim: depth 3 against depth 2 | 97.5 % | A23 (scaled) | 1.09 % | 1.10 % | 1.50 % |
-| the post's claim: depth 4 against depth 2 | 97.5 % | A24 (scaled) | 1.27 % | 1.28 % | 1.75 % |
-| the switch, the new head at depth 2 against the old at depth 2 | 95 % | E2 | 0.43 % | 0.44 % | 0.61 % |
-| the switch, the new head at depth 3 against the old at depth 2 | 95 % | A23 (scaled) | 0.95 % | 0.95 % | 1.36 % |
+| known negative, per block over prompts | 90 % | K | 0.05 % | 0.08 % | |
+| depth 1 against the new baseline | 99 % | PC | 1.40 % | 1.40 % | 1.86 % |
+| depth 2 against the new baseline | 99 % | PC | 2.91 % | 2.91 % | 3.86 % |
+| depth 3 against the new baseline | 99 % | APC (scaled) | 3.77 % | 3.77 % | 5.01 % |
+| depth 4 against the new baseline | 99 % | APC (scaled) | 4.12 % | 4.12 % | 5.48 % |
+| depth 5 against the new baseline | 99 % | APC4 (scaled, for depth 5) | 4.12 % | 4.12 % | 5.48 % |
+| the head at depth 1 | 98.33 % | E1 | 0.34 % | 0.37 % | 0.46 % |
+| the head at depth 2 | 98.33 % | E2 | 0.52 % | 0.54 % | 0.70 % |
+| the head at depth 3 | 98.33 % | A23 (scaled) | 1.16 % | 1.17 % | 1.57 % |
+| the head at depth 3, lower stand-in | 98.33 % | E2 | 0.52 % | 0.54 % | 0.70 % |
+| depth 1 against depth 2 (choice, two-sided level whose upper end is the one-sided bound) | 97.5 % | CH | 1.48 % | 1.49 % | 2.04 % |
+| depth 2 against depth 3 (choice, two-sided level whose upper end is the one-sided bound) | 97.5 % | A23 (scaled) | 1.09 % | 1.10 % | 1.49 % |
+| depth 3 against depth 4 (choice, two-sided level whose upper end is the one-sided bound) | 97.5 % | A34 (scaled) | 1.02 % | 1.05 % | 1.40 % |
+| depth 4 against depth 5 (choice, two-sided level whose upper end is the one-sided bound) | 97.5 % | A34 (scaled, for depth 5) | 1.02 % | 1.05 % | 1.40 % |
+| depth 2 against depth 4 (choice, two-sided level whose upper end is the one-sided bound) | 97.5 % | A24 (scaled) | 1.27 % | 1.28 % | 1.74 % |
+| depth 2 against depth 5 (choice, two-sided level whose upper end is the one-sided bound) | 97.5 % | A24 (scaled, for depth 5) | 1.27 % | 1.28 % | 1.74 % |
+| depth 3 against depth 5 (choice, two-sided level whose upper end is the one-sided bound) | 97.5 % | A34 (scaled, for depth 5) | 1.02 % | 1.05 % | 1.40 % |
+| depth 1 against depth 3 (choice, two-sided level whose upper end is the one-sided bound) | 97.5 % | A13 (scaled) | 2.10 % | 2.10 % | 2.89 % |
+| the post's claim: depth 3 against depth 2 | 98.33 % | A23 (scaled) | 1.16 % | 1.17 % | 1.57 % |
+| the post's claim: depth 4 against depth 2 | 98.33 % | A24 (scaled) | 1.35 % | 1.37 % | 1.83 % |
+| the post's claim: depth 5 against depth 2 | 98.33 % | A24 (scaled, for depth 5) | 1.35 % | 1.37 % | 1.83 % |
+| the switch, the new head at depth 2 against the old at depth 2 | 95 % | E2 | 0.42 % | 0.44 % | 0.60 % |
+| the switch, the new head at depth 3 against the old at depth 2 | 95 % | A23 (scaled) | 0.95 % | 0.95 % | 1.35 % |
 
-A depth is shown more than 2 % slower than the reference when its estimate is below about 0.9664 (depth 1 against 2), 0.9700 (depth 2 against 3), 0.9705 (depth 3 against 4): its one-sided 98.33 % upper bound below 0.98, Phase A's one-sided 95 % with Bonferroni over the other three depths.
+A depth is shown more than 2 % slower than the reference when its estimate is below about 0.9657 (depth 1 against 2), 0.9695 (depth 2 against 3), 0.9701 (depth 3 against 4), 0.9701 (depth 4 against 5): its one-sided 98.75 % upper bound below 0.98, Phase A's one-sided 95 % with Bonferroni over the other 4 depths.
 
 ## What each scenario gives
 
-Each estimate taken as normal about the scenario's ratio with the planning standard error at B = 8; the reference is the scenario's fastest new depth, and the depths' 'near' events are taken as independent.
+Each estimate taken as normal about the scenario's ratio with the planning standard error at B = 10; the reference is the scenario's fastest new depth, and the depths' 'near' events are taken as independent. Depths 4 and 5 enter with their modelled ratios.
 
-| scenario | new ratios, depths 1 to 4 | reference | chosen: depth 1 / 2 / 3 / 4 | eligible, each depth | head at depth 1: slower / faster | head at depth 2: slower / faster | depth 3 against 2: faster / slower | depth 4 against 2: faster / slower |
-|---|---|---|---|---|---|---|---|---|
-| U-low | 1.2895, 1.4854, 1.5500, 1.4554 | 3 | 0.000 / 0.006 / 0.994 / 0.000 | 1.000, 1.000, 1.000, 1.000 | 1.000 / 0.000 | 0.000 / 1.000 | 1.000 / 0.000 | 0.000 / 0.919 |
-| U-high | 1.2895, 1.4854, 1.5500, 1.5696 | 4 | 0.000 / 0.000 / 1.000 / 0.000 | 1.000, 1.000, 1.000, 1.000 | 1.000 / 0.000 | 0.000 / 1.000 | 1.000 / 0.000 | 1.000 / 0.000 |
-| S-low | 1.2926, 1.4121, 1.4419, 1.3490 | 3 | 0.000 / 0.978 / 0.022 / 0.000 | 1.000, 1.000, 1.000, 1.000 | 0.999 / 0.000 | 0.000 / 1.000 | 0.983 / 0.000 | 0.000 / 1.000 |
-| S-high | 1.2926, 1.4121, 1.4419, 1.4297 | 3 | 0.000 / 0.978 / 0.022 / 0.000 | 1.000, 1.000, 1.000, 1.000 | 0.999 / 0.000 | 0.000 / 1.000 | 0.983 / 0.000 | 0.486 / 0.000 |
+| scenario | new ratios, depths 1 to 5 | reference | chosen: depth 1 / 2 / 3 / 4 / 5 | eligible, each depth | head at depths 1 / 2 / 3: slower, faster | depths 3 / 4 / 5 against 2: faster, slower |
+|---|---|---|---|---|---|---|
+| U-low | 1.2895, 1.4854, 1.5500, 1.4554, 1.3433 | 3 | 0.000 / 0.007 / 0.993 / 0.000 / 0.000 | 1.000, 1.000, 1.000, 1.000, 1.000 | 1.000, 0.000 / 0.000, 1.000 / 0.000, 1.000 | 1.000, 0.000 / 0.000, 0.894 / 0.000, 1.000 |
+| U-high | 1.2895, 1.4854, 1.5500, 1.5696, 1.5432 | 4 | 0.000 / 0.000 / 1.000 / 0.000 / 0.000 | 1.000, 1.000, 1.000, 1.000, 1.000 | 1.000, 0.000 / 0.000, 1.000 / 0.000, 1.000 | 1.000, 0.000 / 1.000, 0.000 / 1.000, 0.000 |
+| S-low | 1.2926, 1.4121, 1.4419, 1.3490, 1.2442 | 3 | 0.000 / 0.983 / 0.017 / 0.000 / 0.000 | 1.000, 1.000, 1.000, 1.000, 1.000 | 0.999, 0.000 / 0.000, 1.000 / 0.000, 1.000 | 0.976, 0.000 / 0.000, 1.000 / 0.000, 1.000 |
+| S-high | 1.2926, 1.4121, 1.4419, 1.4297, 1.3804 | 3 | 0.000 / 0.983 / 0.017 / 0.000 / 0.000 | 1.000, 1.000, 1.000, 1.000, 1.000 | 0.999, 0.000 / 0.000, 1.000 / 0.000, 1.000 | 0.976, 0.000 / 0.425, 0.000 / 0.000, 0.952 |
 
 The switch (the new head at the depth chosen against the old head at depth 2, 95 %), probability it shows the new head slower: U-low 0.000 (depth 3), U-high 0.000 (depth 3), S-low 0.000 (depth 2), S-high 0.000 (depth 2).
 
-## unsloth's account by position, at depth 2
+## unsloth's account by position, at depth 3
 
-unsloth: the gain comes from draft tokens 2 and 3; the first draft's share moved by -0.02. Scored here at depth 2, the deepest depth both heads run: the account holds at position 1 if the share moves by no more than 0.03 either way, and at position 2 if it rises by more than 0.03.
+unsloth: the gain comes from draft tokens 2 and 3; the first draft's share moved by -0.02. Scored at depth 3, unsloth's own three draft tokens, on the old and new head in this run: the account holds at position 1 if the share moves by no more than 0.03 either way, and at positions 2 and 3 if each rises by more than 0.03. The old head's share at position 3 is modelled (above).
 
-| source | position 1, old to new | change | position 2, old to new | change |
-|---|---|---|---|---|
-| U | 0.804 to 0.786 | -0.018 | 0.473 to 0.656 | +0.183 |
-| S | 0.804 to 0.729 | -0.075 | 0.473 to 0.592 | +0.119 |
+| source | position 1, old to new | change | position 2, old to new | change | position 3, old to new | change |
+|---|---|---|---|---|---|---|
+| U | 0.804 to 0.786 | -0.018 | 0.473 to 0.656 | +0.183 | 0.138 to 0.465 | +0.327 |
+| S | 0.804 to 0.727 | -0.077 | 0.473 to 0.596 | +0.123 | 0.138 to 0.381 | +0.243 |
 
 ## Predictions, as registered
 
-The outcomes registered are those of S, the factors the smoke test measured on this card and file; U's, from another card and file, are given beside them. Ranges are of point estimates rounded to two decimals, half up (analysis/d_report.py's round2), over all four scenarios and, for the head, T.
+The outcomes registered are those of S, the factors the smoke test measured on this card and file; U's, from another card and file, are given beside them. Ranges are of point estimates rounded to two decimals, half up (analysis/d_report.py's round2), over all four scenarios and, for the head, T. Depths 4 and 5 are not predicted: no source has measured the new head at positions 4 and 5, and their ratios above are modelled only.
 
-1. The known negative holds: the two baselines' 90 % interval lies inside 0.99 to 1.01 (half-width about 0.06 %), and their texts are the same in all 800 pairs. In the smoke test the new baseline ran at 0.9887 of the old one's rate, geometric mean of two requests, with the same text.
-2. Every new MTP arm is faster than the new baseline and eligible; old depth 1 and old depth 2 round to 1.30 and 1.39 over the old baseline, as in Phase H.
-3. Ratios to the new baseline: depth 1 1.29; depth 2 1.41 to 1.49; depth 3 1.44 to 1.55; depth 4 1.35 to 1.57.
-4. The head, new over old, arm against arm: depth 1 0.99, slower; depth 2 1.01 to 1.07, faster (depth 3, not run: 1.12 to 1.20). Probability of the verdict: depth 1 U-low 1.000, U-high 1.000, S-low 0.999, S-high 0.999; depth 2 U-low 1.000, U-high 1.000, S-low 1.000, S-high 1.000. At each depth the two heads' texts are the same in every pair.
-5. Phase A's rule on the new head chooses depth 2, with probability 0.978 (S-low), 0.978 (S-high); with U's factors it chooses depth 3 (0.994, U-low), depth 3 (1.000, U-high). The reference, the fastest depth, is depth 3 in S.
-6. The post's claim (depth 2 the fastest, 3 and 4 slower) fails: depth 3 against depth 2 faster (probability of faster 1.000 (U-low), 1.000 (U-high), 0.983 (S-low), 0.983 (S-high)); depth 4 against depth 2 not predicted, since it turns on the fourth position, which no source measured for the new head (probability of slower 0.919 (U-low), 0.000 (U-high), 1.000 (S-low), 0.000 (S-high)).
-7. unsloth's account at depth 2 fails at position 1 (-0.075), holds at position 2 (+0.119); with U's factors it holds at position 1 (-0.018), holds at position 2 (+0.183).
+1. The known negative holds: the two baselines' 90 % interval lies inside 0.99 to 1.01 (half-width about 0.05 %), and their texts are the same in all 1,000 pairs. In the smoke test the new baseline ran at 0.9887 of the old one's rate, geometric mean of two requests, with the same text.
+2. Every new MTP arm at depths 1 to 3 is faster than the new baseline and eligible; old depth 1 and old depth 2 round to 1.30 and 1.39 over the old baseline, as in Phase H, and old depth 3 to 1.29 (modelled).
+3. Ratios to the new baseline: depth 1 1.29; depth 2 1.41 to 1.49; depth 3 1.44 to 1.55; depths 4 and 5 not predicted (modelled: depth 4 1.35 to 1.57; depth 5 1.24 to 1.54).
+4. The head, new over old, arm against arm: depth 1 0.99, slower; depth 2 1.01 to 1.07, faster; depth 3 1.12 to 1.20, faster. Probability of the verdict: depth 1 U-low 1.000, U-high 1.000, S-low 0.999, S-high 0.999; depth 2 U-low 1.000, U-high 1.000, S-low 1.000, S-high 1.000; depth 3 U-low 1.000, U-high 1.000, S-low 1.000, S-high 1.000. At each depth the two heads' texts are the same in every pair.
+5. Phase A's rule on the new head chooses depth 2, with probability 0.983 (S-low), 0.983 (S-high); with U's factors it chooses depth 3 (0.993, U-low), depth 3 (1.000, U-high). The reference, the fastest depth, is depth 3 in S, with depths 4 and 5 at their modelled ratios.
+6. The post's claim (depth 2 the fastest, deeper depths slower) fails: depth 3 against depth 2 faster (probability of faster 1.000 (U-low), 1.000 (U-high), 0.976 (S-low), 0.976 (S-high)); depths 4 and 5 against depth 2 not predicted (modelled probability of slower, depth 4 / depth 5: 0.894 / 1.000 (U-low), 0.000 / 0.000 (U-high), 1.000 / 1.000 (S-low), 0.000 / 0.952 (S-high)).
+7. unsloth's account at depth 3 fails at position 1 (-0.077), holds at position 2 (+0.123), holds at position 3 (+0.243); with U's factors it holds at position 1 (-0.018), holds at position 2 (+0.183), holds at position 3 (+0.327).
 8. The switch does not show the new head slower (probability of slower 0.000 (U-low), 0.000 (U-high), 0.000 (S-low), 0.000 (S-high)), so later phases use the new file at depth 2.

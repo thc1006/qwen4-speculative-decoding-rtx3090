@@ -20,7 +20,9 @@ Inputs:
   results/a2_20261206_172812) for the variance of comparisons that involve
   depths 3 and 4, which Phase H did not run, and Phase A's
   analysis/a_more_a_20261205_144004.md for the step cost and acceptance by
-  position at depths 1 to 4.
+  position at depths 1 to 4. Nothing has measured depth 5, and nothing has
+  measured the new head at positions 4 or 5: the figures there are modelled
+  only, and labelled so.
 - The smoke test of 2026-12-10, results/pilot/msmoke_20261210 (rows.json and
   the eight server logs, analysis/diag/m_smoke.py): two prompts outside Phase
   H's set, one request each, old and new head, depths 1 to 3. Not Phase M
@@ -75,31 +77,36 @@ ALT = H.ALT
 STOCK = H.STOCK
 SUFFIX = "-mtp1207"
 OLD_BASE = H.BASE[ALT]                                   # baseline-pr33778
-OLD = {1: H.MTP[ALT][0], 2: H.MTP[ALT][1]}               # Phase H's #33778 arms, the old head
+OLD_H = {1: H.MTP[ALT][0], 2: H.MTP[ALT][1]}             # Phase H's #33778 arms, the old head
+OLD = {**OLD_H, 3: f"spec-mtpe-n3-{ALT}"}
 NEW_BASE = OLD_BASE + SUFFIX
-NEW = {n: f"spec-mtpe-n{n}-{ALT}{SUFFIX}" for n in (1, 2, 3, 4)}
-ARMS = (OLD_BASE, OLD[1], OLD[2], NEW_BASE, NEW[1], NEW[2], NEW[3], NEW[4])
-DEPTHS = (1, 2, 3, 4)
-HEAD_DEPTHS = (1, 2)
+DEPTHS = (1, 2, 3, 4, 5)
+NEW = {n: f"spec-mtpe-n{n}-{ALT}{SUFFIX}" for n in DEPTHS}
+ARMS = (OLD_BASE, OLD[1], OLD[2], OLD[3], NEW_BASE, NEW[1], NEW[2], NEW[3], NEW[4], NEW[5])
+HEAD_DEPTHS = (1, 2, 3)
+MEASURED = (1, 2, 3)                                     # depths the smoke test ran
+CLAIM_DEPTHS = (3, 4, 5)
+A_DEPTHS = (1, 2, 3, 4)                                  # depths Phase A ran
 SEED = 20261220
 RUN = "m1"
 CAP = H.MAX_TOKENS                                       # 512
 HANG_S = 120
 MIN_BLOCKS = H.MIN_BLOCKS                                # 4
-BUDGET_H = 5.0
+BUDGET_H = 8.0
 ALPHA = 0.05
 KN_LEVEL = 0.90
-PC_LEVEL = 1 - ALPHA / 4                                 # four new depths against the new baseline
-HEAD_LEVEL = 1 - ALPHA / 2                               # the head at depths 1 and 2
-CHOICE_ONE_SIDED = 1 - ALPHA / 3                         # Phase A's: one-sided 95 %, Bonferroni over the other three
-CHOICE_TWO_SIDED = 1 - 2 * ALPHA / 3
-CLAIM_LEVEL = 1 - ALPHA / 2                              # depths 3 and 4 against depth 2
+PC_LEVEL = 1 - ALPHA / len(DEPTHS)                       # five new depths against the new baseline
+HEAD_LEVEL = 1 - ALPHA / len(HEAD_DEPTHS)                # the head at depths 1 to 3
+CHOICE_ONE_SIDED = 1 - ALPHA / (len(DEPTHS) - 1)         # Phase A's: one-sided 95 %, Bonferroni over the other four
+CHOICE_TWO_SIDED = 1 - 2 * ALPHA / (len(DEPTHS) - 1)
+CLAIM_LEVEL = 1 - ALPHA / len(CLAIM_DEPTHS)              # depths 3, 4 and 5 against depth 2
 SWITCH_LEVEL = 1 - ALPHA                                 # one comparison
 NEAR = 0.98
 WORTH = 1.01
 EQUIV = 0.01
 STORY_TOL = 0.03
 REGISTERED = "S"                         # the source whose outcomes are registered
+REGISTERED_DESIGN = "ten (registered)"
 SMOKE_PROMPTS = ("primes", "code")
 
 untracked_or_modified = HP.untracked_or_modified
@@ -133,7 +140,7 @@ def load_h1():
     rows = {k: a["row"] for k, a in tab.items()}
     order = list(data["order"])
     blocks = sorted({k[1] for k in rows})
-    used = (OLD_BASE, OLD[1], OLD[2], H.BASE[STOCK], *H.MTP[STOCK])
+    used = (OLD_BASE, OLD_H[1], OLD_H[2], H.BASE[STOCK], *H.MTP[STOCK])
     if blocks != list(range(H.REPEATS)) or any((a, b, t) not in rows for a in used for b in blocks for t in order):
         raise SystemExit(f"{RUN_H}: the figures need every request of {', '.join(used)} counted")
     if H.left_out(tab):
@@ -146,7 +153,7 @@ def load_h1():
 def h_positions() -> dict:
     """{depth: (shares by position, step cost)} of the #33778 build's MTP arms, from Phase H's report."""
     out = {}
-    for n, arm in OLD.items():
+    for n, arm in OLD_H.items():
         m = grab(H_REPORT, rf"^- {re.escape(arm)}: acceptance by draft position (.*) over \d+ requests; "
                            r"tokens a step [0-9.]+, step cost \(tokens a step over the rate ratio\) ([0-9.]+)$")
         q = [float(x) for x in re.findall(r"position \d+ ([0-9.]+)", m.group(1))]
@@ -160,7 +167,7 @@ def a_depths() -> dict:
     """{depth: (shares, conditional rates, step cost)} for depths 1 to 4, Phase A's."""
     out = {}
     text = read(A_MORE)
-    for n in DEPTHS:
+    for n in A_DEPTHS:
         m = re.search(rf"^- spec-mtpe-n{n}: (.*); acceptance, accepted over drafted, [0-9.]+$", text, re.M)
         # the step table: tokens per step, (n - 1) / steps, 1 + N x acceptance, ratio, step cost
         c = re.search(rf"^\| spec-mtpe-n{n} \| \d+ \| \d+ \| \d+\.\d{{4}} \| \d+\.\d{{4}} \| \d+\.\d{{4}} \| "
@@ -269,30 +276,32 @@ def tau(q) -> float:
 
 
 def old_shares(hpos: dict, ad: dict) -> dict:
-    """The old head's shares by position at depths 1 to 4 on Phase H's prompts and build:
-    Phase H's at depths 1 and 2; at 3 and 4, Phase H's depth-2 shares continued with
-    Phase A's conditional rates at positions 3 and 4."""
+    """The old head's shares by position at depths 1 to 3 on Phase H's prompts and build:
+    Phase H's at depths 1 and 2; at 3, Phase H's depth-2 shares continued with Phase A's
+    conditional rate at position 3."""
     q2 = hpos[2][0]
-    q3 = q2 + [q2[1] * ad[3][1][2]]
-    q4 = q3 + [q3[2] * ad[4][1][3]]
-    return {1: hpos[1][0], 2: q2, 3: q3, 4: q4}
+    return {1: hpos[1][0], 2: q2, 3: q2 + [q2[1] * ad[3][1][2]]}
 
 
 def step_costs(hpos: dict, ad: dict) -> dict:
-    """c(N): Phase H's at depths 1 and 2; at 3 and 4 its depth-2 cost times Phase A's c(N) / c(2)."""
+    """c(N): Phase H's at depths 1 and 2; at 3 and 4 its depth-2 cost times Phase A's c(N) / c(2);
+    at 5, which nothing ran, Phase A's c(4) plus its last step, c(4) - c(3), the same way."""
     c2 = hpos[2][1]
-    return {1: hpos[1][1], 2: c2, 3: c2 * ad[3][2] / ad[2][2], 4: c2 * ad[4][2] / ad[2][2]}
+    a5 = 2 * ad[4][2] - ad[3][2]
+    return {1: hpos[1][1], 2: c2, 3: c2 * ad[3][2] / ad[2][2], 4: c2 * ad[4][2] / ad[2][2], 5: c2 * a5 / ad[2][2]}
 
 
-def new_shares(q_old: dict, factors: dict, r4: float) -> dict:
-    """The new head's shares: the old ones times each position's factor at that depth, the
-    fourth position the third's share times r4 (a conditional rate)."""
+def new_shares(q_old: dict, factors: dict, r: float) -> dict:
+    """The new head's shares: the old ones at depths 1 to 3 times each position's factor at that
+    depth (depths 4 and 5 take depth 3's), and positions 4 and 5 each the share before it times
+    r, a conditional rate no source has measured for the new head."""
     out = {}
     for n in DEPTHS:
-        f = factors[min(n, 3)]
-        q = [q_old[n][k] * f[k] for k in range(min(n, 3))]
-        if n == 4:
-            q.append(q[2] * r4)
+        m = min(n, 3)
+        f = factors[m]
+        q = [q_old[m][k] * f[k] for k in range(m)]
+        while len(q) < n:
+            q.append(q[-1] * r)
         if any(q[k + 1] > q[k] for k in range(len(q) - 1)) or q[0] > 1:
             raise SystemExit(f"factors {f} give shares {q} at depth {n} that rise with the position")
         out[n] = q
@@ -405,40 +414,46 @@ def main() -> int:
     print("\n## The model\n")
     print(f"Old head on Phase H's prompts and build (`{H_REPORT}`): shares by position "
           f"{', '.join(f'{x:.3f}' for x in hpos[1][0])} at depth 1 and {', '.join(f'{x:.3f}' for x in hpos[2][0])} "
-          f"at depth 2, step costs {hpos[1][1]:.3f} and {hpos[2][1]:.3f}. Depths 3 and 4 were not run there: "
-          f"their shares continue the depth-2 ones with Phase A's conditional rates at positions 3 and 4 "
-          f"({ad[3][1][2]:.3f} and {ad[4][1][3]:.3f}), and their step costs are the depth-2 cost times Phase "
-          f"A's c(N) / c(2) ({ad[3][2]:.3f} / {ad[2][2]:.3f} and {ad[4][2]:.3f} / {ad[2][2]:.3f}).\n")
-    f_s = {n: [w / o for o, w in zip(*sm_pos[n])] for n in (1, 2, 3)}
+          f"at depth 2, step costs {hpos[1][1]:.3f} and {hpos[2][1]:.3f}. Depth 3 was not run there: its shares "
+          f"continue the depth-2 ones with Phase A's conditional rate at position 3 ({ad[3][1][2]:.3f}). Step "
+          f"costs at depths 3 and 4 are the depth-2 cost times Phase A's c(N) / c(2) ({ad[3][2]:.3f} / "
+          f"{ad[2][2]:.3f} and {ad[4][2]:.3f} / {ad[2][2]:.3f}); at depth 5, which nothing has run, Phase A's "
+          f"c(4) plus its last step, {2 * ad[4][2] - ad[3][2]:.3f} / {ad[2][2]:.3f} (modelled).\n")
+    f_s = {n: [w / o for o, w in zip(*sm_pos[n])] for n in MEASURED}
     scen = {}
-    lo_r4 = ad[4][1][3]
-    for name, fac in (("U", {n: f_u for n in (1, 2, 3)}), ("S", f_s)):
-        probe = new_shares(q_old, fac, lo_r4)
-        hi_r4 = probe[3][2] / probe[3][1]
-        for tag, r4 in (("low", lo_r4), ("high", hi_r4)):
-            scen[f"{name}-{tag}"] = (fac, r4, new_shares(q_old, fac, r4))
+    lo_r = ad[4][1][3]
+    for name, fac in (("U", {n: f_u for n in MEASURED}), ("S", f_s)):
+        probe = new_shares(q_old, fac, lo_r)
+        hi_r = probe[3][2] / probe[3][1]
+        for tag, r in (("low", lo_r), ("high", hi_r)):
+            scen[f"{name}-{tag}"] = (fac, r, new_shares(q_old, fac, r))
     print("New head, two sources of factors by position: U, unsloth's (the same at every depth); S, the smoke "
-          "test's at the same depth (depth 4 takes depth 3's). The fourth position's conditional rate is not "
-          f"known for the new head: low, Phase A's old {lo_r4:.3f}; high, the new head's own at the third "
-          "position (acceptance falls no faster after the third position than at it).\n")
+          "test's at the same depth (depths 4 and 5 take depth 3's). No source has measured the new head at "
+          "positions 4 and 5: each takes the share before it times a conditional rate, low, Phase A's old "
+          f"{lo_r:.3f} at position 4, or high, the new head's own at position 3. Depths 4 and 5 are modelled "
+          "only.\n")
     print("| depth | c(N) | old shares | old ratio | " + " | ".join(f"{k} shares | {k} ratio | {k} head effect"
                                                              for k in scen) + " |")
     print("|---|---|---|---|" + "---|---|---|" * len(scen))
     model = {k: {} for k in scen}
     old_ratio = {}
     for n in DEPTHS:
-        old_ratio[n] = tau(q_old[n]) / c[n]
+        if n in q_old:
+            old_ratio[n] = tau(q_old[n]) / c[n]
         cells = []
         for k, (_, _, qn_) in scen.items():
-            model[k][n] = (tau(qn_[n]) / c[n], tau(qn_[n]) / tau(q_old[n]))
-            cells.append(f"{', '.join(f'{x:.3f}' for x in qn_[n])} | {model[k][n][0]:.4f} | {model[k][n][1]:.4f}")
-        print(f"| {n} | {c[n]:.3f} | {', '.join(f'{x:.3f}' for x in q_old[n])} | {old_ratio[n]:.4f} | "
-              + " | ".join(cells) + " |")
+            he = tau(qn_[n]) / tau(q_old[n]) if n in q_old else None
+            model[k][n] = (tau(qn_[n]) / c[n], he)
+            cells.append(f"{', '.join(f'{x:.3f}' for x in qn_[n])} | {model[k][n][0]:.4f} | "
+                         + ("" if he is None else f"{he:.4f}"))
+        print(f"| {n}{'' if n in MEASURED else ' (modelled)'} | {c[n]:.3f} | "
+              + (f"{', '.join(f'{x:.3f}' for x in q_old[n])} | {old_ratio[n]:.4f}" if n in q_old else " | ")
+              + " | " + " | ".join(cells) + " |")
     print("\nThe model's old ratios at depths 1 and 2 are Phase H's own ("
           f"{old_ratio[1]:.4f} and {old_ratio[2]:.4f}, from tokens a step over step cost). The head effect at "
-          "depths 1 to 3 does not depend on the fourth position. T, the smoke test's tokens a step taken whole: "
-          + ", ".join(f"depth {n} {sm_tps[n]:.4f}" for n in (1, 2, 3)) + ".")
-    head = {n: sorted([model[k][n][1] for k in scen] + [sm_tps[n]]) for n in (1, 2, 3)}
+          "depths 1 to 3 does not depend on positions 4 and 5. T, the smoke test's tokens a step taken whole: "
+          + ", ".join(f"depth {n} {sm_tps[n]:.4f}" for n in MEASURED) + ".")
+    head = {n: sorted([model[k][n][1] for k in scen] + [sm_tps[n]]) for n in HEAD_DEPTHS}
 
     # ---- variances
     hc = {
@@ -471,16 +486,32 @@ def main() -> int:
               f"{v['sb']:.3e} | {v['se']:.3e} |")
     print(f"\nPhase H's prompt term for depth 1 against depth 2 is {terms['CH']['sp'] / at['A12']['sp']:.2f} times "
           "Phase A's. Comparisons with depth 3 or 4 take Phase A's terms each multiplied by Phase H's over "
-          "Phase A's for depth 1 against depth 2 (CH over A12); the head effect takes E1 and E2, a change of "
-          "drafts at one depth with the text unchanged, which is what the smoke test showed the new head to be.")
+          "Phase A's for depth 1 against depth 2 (CH over A12); a comparison with depth 5, which nothing has "
+          "run, takes the same comparison with depth 4 in its place (A34 for depth 4 against depth 5). The head "
+          "takes E1 and E2 at depths 1 and 2, a change of drafts at one depth with the text unchanged, which is "
+          "what the smoke test showed the new head to be; at depth 3, which Phase H did not run, A23 (scaled), "
+          "a change of drafts by a whole depth, as the upper stand-in, with E2 beside it as the lower.")
     sc = {k: scaled(at[k], terms["CH"], at["A12"]) for k in names}
 
     def pair(x: int, y: int) -> dict:
         x, y = sorted((x, y))
+        if y == 5:
+            x, y = (3, 4) if x == 4 else (x, 4)
         return terms["CH"] if (x, y) == (1, 2) else sc[f"A{x}{y}"]
 
+    def pair_key(x: int, y: int) -> str:
+        x, y = sorted((x, y))
+        if (x, y) == (1, 2):
+            return "CH"
+        if y == 5:
+            return f"A{3 if x == 4 else x}4 (scaled, for depth 5)"
+        return f"A{x}{y} (scaled)"
+
     def pc(n: int) -> dict:
-        return terms[f"PC{n}"] if n in (1, 2) else sc[f"APC{n}"]
+        return terms[f"PC{n}"] if n in (1, 2) else sc[f"APC{min(n, 4)}"]
+
+    def head_terms(n: int) -> dict:
+        return terms[f"E{n}"] if n in (1, 2) else pair(2, 3)
 
     # ---- the design and its cost
     print("\n## The design and its cost\n")
@@ -497,21 +528,18 @@ def main() -> int:
 
     slow = {n: min(model[k][n][0] for k in scen) for n in DEPTHS}
     fast = {n: max(model[k][n][0] for k in scen) for n in DEPTHS}
+    olds = [("old", None), ("old", 1), ("old", 2)]
     designs = {
-        "eight, no old depth 3 (registered)": [("old", None), ("old", 1), ("old", 2), ("new", None),
-                                                 ("new", 1), ("new", 2), ("new", 3), ("new", 4)],
-        "eight, old depth 3 in place of old depth 1": [("old", None), ("old", 3), ("old", 2), ("new", None),
-                                                       ("new", 1), ("new", 2), ("new", 3), ("new", 4)],
-        "nine, old depths 1 to 3": [("old", None), ("old", 1), ("old", 2), ("old", 3), ("new", None),
-                              ("new", 1), ("new", 2), ("new", 3), ("new", 4)],
-        "ten, old depths 1 to 4": [("old", None), ("old", 1), ("old", 2), ("old", 3), ("old", 4), ("new", None),
-                                  ("new", 1), ("new", 2), ("new", 3), ("new", 4)],
+        REGISTERED_DESIGN: olds + [("old", 3), ("new", None)] + [("new", n) for n in DEPTHS],
+        "nine, without new depth 5": olds + [("old", 3), ("new", None)] + [("new", n) for n in (1, 2, 3, 4)],
+        "eight, without old depth 3 and new depth 5": olds + [("new", None)] + [("new", n) for n in (1, 2, 3, 4)],
     }
     print(f"From Phase H's run: an arm-run took {arm_over:.1f} s beyond its requests and a request "
-          f"{req_over:.3f} s beyond its decode. Phase H's three #33778 arms take their own decode times; every "
-          "other arm the baseline's decode time over its modelled ratio, the slowest and fastest of the four "
-          "scenarios. The runner's Williams square (`bench/retest_runner.py`, `williams_square`) has one block for "
-          "each arm, two for each when the number of arms is odd, and it refuses a truncated square.\n")
+          f"{req_over:.3f} s beyond its decode. Phase H's three #33778 arms take their own decode times; the old "
+          "head at depth 3 the baseline's decode time over its modelled ratio, and every new arm the same with "
+          "the slowest and fastest of the four scenarios. The runner's Williams square "
+          "(`bench/retest_runner.py`, `williams_square`) has one block for each arm, two for each when the "
+          "number of arms is odd, and it refuses a truncated square.\n")
     print("| design | arms | blocks | a block, min | the run, h |")
     print("|---|---|---|---|---|")
     run_h = {}
@@ -522,7 +550,9 @@ def main() -> int:
         run_h[name] = (nb * lo_b / 60, nb * hi_b / 60)
         print(f"| {name} | {len(arms)} | {nb} | {lo_b:.1f} to {hi_b:.1f} | {nb * lo_b / 60:.2f} to "
               f"{nb * hi_b / 60:.2f} |")
-    reg = run_h["eight, no old depth 3 (registered)"]
+    reg = run_h[REGISTERED_DESIGN]
+    if len(designs[REGISTERED_DESIGN]) != len(ARMS) or B != len(ARMS):
+        raise SystemExit("the registered design's arms are not the script's")
     print(f"\nThe registered design: {len(ARMS)} arms, one {B} x {B} Williams square, {B} blocks, "
           f"{len(ARMS) * B * P:,} requests, {reg[0]:.2f} to {reg[1]:.2f} h before the pilot, crashes and retries; "
           f"{'within' if reg[1] <= BUDGET_H else 'above'} {BUDGET_H:.0f} h by {abs(reg[1] - BUDGET_H):.2f} h at "
@@ -545,43 +575,44 @@ def main() -> int:
               f"{HP.pct(HP.mde(cc, P, B, lvl))} |")
     prow("known negative, per block over prompts", KN_LEVEL, "K", terms["K"], True)
     for n in DEPTHS:
-        prow(f"depth {n} against the new baseline", PC_LEVEL, "PC" if n < 3 else "APC (scaled)", pc(n))
+        prow(f"depth {n} against the new baseline", PC_LEVEL,
+             "PC" if n < 3 else ("APC (scaled)" if n < 5 else "APC4 (scaled, for depth 5)"), pc(n))
     for n in HEAD_DEPTHS:
-        prow(f"the head at depth {n}", HEAD_LEVEL, f"E{n}", terms[f"E{n}"])
-    for x, y in ((1, 2), (2, 3), (3, 4), (2, 4), (1, 3), (1, 4)):
+        prow(f"the head at depth {n}", HEAD_LEVEL, f"E{n}" if n < 3 else "A23 (scaled)", head_terms(n))
+    prow("the head at depth 3, lower stand-in", HEAD_LEVEL, "E2", terms["E2"])
+    for x, y in ((1, 2), (2, 3), (3, 4), (4, 5), (2, 4), (2, 5), (3, 5), (1, 3)):
         prow(f"depth {x} against depth {y} (choice, two-sided level whose upper end is the one-sided bound)",
-             CHOICE_TWO_SIDED, "CH" if (x, y) == (1, 2) else f"A{x}{y} (scaled)", pair(x, y))
-    for n in (3, 4):
-        prow(f"the post's claim: depth {n} against depth 2", CLAIM_LEVEL, f"A2{n} (scaled)", pair(2, n))
+             CHOICE_TWO_SIDED, pair_key(x, y), pair(x, y))
+    for n in CLAIM_DEPTHS:
+        prow(f"the post's claim: depth {n} against depth 2", CLAIM_LEVEL, pair_key(2, n), pair(2, n))
     prow("the switch, the new head at depth 2 against the old at depth 2", SWITCH_LEVEL, "E2", terms["E2"])
     prow("the switch, the new head at depth 3 against the old at depth 2", SWITCH_LEVEL, "A23 (scaled)", pair(2, 3))
-    off = {(x, y): HP.half_width(pair(x, y), P, B, CHOICE_TWO_SIDED) for x, y in ((1, 2), (2, 3), (3, 4))}
+    off = {(x, y): HP.half_width(pair(x, y), P, B, CHOICE_TWO_SIDED) for x, y in ((1, 2), (2, 3), (3, 4), (4, 5))}
     print("\nA depth is shown more than 2 % slower than the reference when its estimate is below about "
           + ", ".join(f"{NEAR * math.exp(-o):.4f} (depth {x} against {y})" for (x, y), o in off.items())
           + f": its one-sided {level(CHOICE_ONE_SIDED)} % upper bound below {NEAR}, Phase A's one-sided 95 % with "
-          "Bonferroni over the other three depths.")
+          f"Bonferroni over the other {len(DEPTHS) - 1} depths.")
 
     # ---- what the model gives
     print("\n## What each scenario gives\n")
     print("Each estimate taken as normal about the scenario's ratio with the planning standard error at "
           f"B = {B}; the reference is the scenario's fastest new depth, and the depths' 'near' events are taken "
-          "as independent.\n")
-    print("| scenario | new ratios, depths 1 to 4 | reference | chosen: depth 1 / 2 / 3 / 4 | eligible, each depth | "
-          "head at depth 1: slower / faster | head at depth 2: slower / faster | depth 3 against 2: faster / "
-          "slower | depth 4 against 2: faster / slower |")
-    print("|---|---|---|---|---|---|---|---|---|")
+          "as independent. Depths 4 and 5 enter with their modelled ratios.\n")
+    print("| scenario | new ratios, depths 1 to 5 | reference | chosen: depth 1 / 2 / 3 / 4 / 5 | eligible, each "
+          "depth | head at depths 1 / 2 / 3: slower, faster | depths 3 / 4 / 5 against 2: faster, slower |")
+    print("|---|---|---|---|---|---|---|")
     outcome = {}
     for k in scen:
         r = {n: model[k][n][0] for n in DEPTHS}
         ref, ch = chosen_dist(r, pair, P, B)
         el = [p_eligible(math.log(r[n]), pc(n), P, B) for n in DEPTHS]
-        hd = {n: p_shown(math.log(model[k][n][1]), terms[f"E{n}"], P, B, HEAD_LEVEL) for n in HEAD_DEPTHS}
-        cl = {n: p_shown(math.log(r[n] / r[2]), pair(2, n), P, B, CLAIM_LEVEL) for n in (3, 4)}
+        hd = {n: p_shown(math.log(model[k][n][1]), head_terms(n), P, B, HEAD_LEVEL) for n in HEAD_DEPTHS}
+        cl = {n: p_shown(math.log(r[n] / r[2]), pair(2, n), P, B, CLAIM_LEVEL) for n in CLAIM_DEPTHS}
         outcome[k] = (r, ref, ch, hd, cl)
         print(f"| {k} | " + ", ".join(f"{r[n]:.4f}" for n in DEPTHS) + f" | {ref} | "
               + " / ".join(f"{ch[n]:.3f}" for n in DEPTHS) + " | " + ", ".join(f"{x:.3f}" for x in el) + " | "
-              + " | ".join(f"{hd[n][0]:.3f} / {hd[n][1]:.3f}" for n in HEAD_DEPTHS) + " | "
-              + " | ".join(f"{cl[n][1]:.3f} / {cl[n][0]:.3f}" for n in (3, 4)) + " |")
+              + " / ".join(f"{hd[n][0]:.3f}, {hd[n][1]:.3f}" for n in HEAD_DEPTHS) + " | "
+              + " / ".join(f"{cl[n][1]:.3f}, {cl[n][0]:.3f}" for n in CLAIM_DEPTHS) + " |")
     pick = {k: max(DEPTHS, key=outcome[k][2].get) for k in scen}
     sw = {}
     for k in scen:
@@ -593,19 +624,20 @@ def main() -> int:
           + ", ".join(f"{k} {sw[k]:.3f} (depth {pick[k]})" for k in scen) + ".")
 
     # ---- the per-position story
-    print("\n## unsloth's account by position, at depth 2\n")
+    print("\n## unsloth's account by position, at depth 3\n")
     print(f"unsloth: the gain comes from draft tokens 2 and 3; the first draft's share moved by "
-          f"{qn[0] - qo[0]:+.2f}. Scored here at depth 2, the deepest depth both heads run: the account holds at "
-          f"position 1 if the share moves by no more than {STORY_TOL:.2f} either way, and at position 2 if it "
-          f"rises by more than {STORY_TOL:.2f}.\n")
-    print("| source | position 1, old to new | change | position 2, old to new | change |")
-    print("|---|---|---|---|---|")
+          f"{qn[0] - qo[0]:+.2f}. Scored at depth 3, unsloth's own three draft tokens, on the old and new head "
+          f"in this run: the account holds at position 1 if the share moves by no more than {STORY_TOL:.2f} "
+          f"either way, and at positions 2 and 3 if each rises by more than {STORY_TOL:.2f}. The old head's "
+          "share at position 3 is modelled (above).\n")
+    print("| source | position 1, old to new | change | position 2, old to new | change | position 3, old to new "
+          "| change |")
+    print("|---|---|---|---|---|---|---|")
     story = {}
-    for k, fac in (("U", f_u), ("S", f_s[2])):
-        d1, d2 = (q_old[2][i] * (fac[i] - 1) for i in (0, 1))
-        story[k] = (d1, d2)
-        print(f"| {k} | {q_old[2][0]:.3f} to {q_old[2][0] * fac[0]:.3f} | {d1:+.3f} | {q_old[2][1]:.3f} to "
-              f"{q_old[2][1] * fac[1]:.3f} | {d2:+.3f} |")
+    for k, fac in (("U", f_u), ("S", f_s[3])):
+        story[k] = [q_old[3][i] * (fac[i] - 1) for i in range(3)]
+        print(f"| {k} | " + " | ".join(f"{q_old[3][i]:.3f} to {q_old[3][i] * fac[i]:.3f} | {story[k][i]:+.3f}"
+                                     for i in range(3)) + " |")
 
     # ---- predictions
     print("\n## Predictions, as registered\n")
@@ -622,22 +654,26 @@ def main() -> int:
     print(f"The outcomes registered are those of {REGISTERED}, the factors the smoke test measured on this card "
           "and file; U's, from another card and file, are given beside them. Ranges are of point estimates "
           "rounded to two decimals, half up (analysis/d_report.py's round2), over all four scenarios and, for "
-          "the head, T.\n")
-    h_pc = {n: IP.h_estimate(rows, OLD[n], OLD_BASE, order, blocks, H.POS_LEVEL)["m"] for n in HEAD_DEPTHS}
+          "the head, T. Depths 4 and 5 are not predicted: no source has measured the new head at positions 4 "
+          "and 5, and their ratios above are modelled only.\n")
+    h_pc = {n: IP.h_estimate(rows, OLD[n], OLD_BASE, order, blocks, H.POS_LEVEL)["m"] for n in (1, 2)}
     print(f"1. The known negative holds: the two baselines' 90 % interval lies inside {1 - EQUIV:.2f} to "
           f"{1 + EQUIV:.2f} (half-width about "
           f"{HP.pct(HP.blocks_only_half_width(terms['K'], P, B, KN_LEVEL))}), and their texts are the same in all "
-          f"{P * B} pairs. In the smoke test the new baseline ran at {sm_base:.4f} of the old one's rate, "
+          f"{P * B:,} pairs. In the smoke test the new baseline ran at {sm_base:.4f} of the old one's rate, "
           "geometric mean of two requests, with the same text.")
-    print(f"2. Every new MTP arm is faster than the new baseline and eligible; old depth 1 and old depth 2 "
-          f"round to {r2(math.exp(h_pc[1]))} and {r2(math.exp(h_pc[2]))} over the old baseline, as in Phase H.")
+    print(f"2. Every new MTP arm at depths 1 to 3 is faster than the new baseline and eligible; old depth 1 and "
+          f"old depth 2 round to {r2(math.exp(h_pc[1]))} and {r2(math.exp(h_pc[2]))} over the old baseline, as "
+          f"in Phase H, and old depth 3 to {r2(old_ratio[3])} (modelled).")
     print("3. Ratios to the new baseline: " + "; ".join(
         f"depth {n} {span(r2(min(model[k][n][0] for k in scen)), r2(max(model[k][n][0] for k in scen)))}"
-        for n in DEPTHS) + ".")
+        for n in MEASURED) + "; depths 4 and 5 not predicted (modelled: " + "; ".join(
+        f"depth {n} {span(r2(min(model[k][n][0] for k in scen)), r2(max(model[k][n][0] for k in scen)))}"
+        for n in DEPTHS if n not in MEASURED) + ").")
     hv = {n: agreed(lambda k, n=n: verdict(outcome[k][3][n])) for n in HEAD_DEPTHS}
     print("4. The head, new over old, arm against arm: " + "; ".join(
         f"depth {n} {span(r2(head[n][0]), r2(head[n][-1]))}, {hv[n]}" for n in HEAD_DEPTHS)
-        + f" (depth 3, not run: {span(r2(head[3][0]), r2(head[3][-1]))}). Probability of the verdict: "
+        + ". Probability of the verdict: "
         + "; ".join(f"depth {n} " + ", ".join(
             f"{k} {outcome[k][3][n][0 if hv[n] == 'slower' else 1]:.3f}" for k in scen) for n in HEAD_DEPTHS)
         + ". At each depth the two heads' texts are the same in every pair.")
@@ -646,22 +682,21 @@ def main() -> int:
           + ", ".join(f"{outcome[k][2][d_pick]:.3f} ({k})" for k in s_keys) + "; with U's factors it chooses "
           + ", ".join(f"depth {pick[k]} ({outcome[k][2][pick[k]]:.3f}, {k})" for k in scen if k not in s_keys)
           + ". The reference, the fastest depth, is depth "
-          + str(agreed(lambda k: outcome[k][1])) + f" in {REGISTERED}.")
+          + str(agreed(lambda k: outcome[k][1])) + f" in {REGISTERED}, with depths 4 and 5 at their modelled "
+          "ratios.")
     v3 = agreed(lambda k: verdict(outcome[k][4][3]))
-    v4 = agreed(lambda k: verdict(outcome[k][4][4]))
-    fails = v3 == "faster" or v4 == "faster"
-    print(f"6. The post's claim (depth 2 the fastest, 3 and 4 slower) {'fails' if fails else 'is not settled'}: "
+    claim = "fails" if v3 == "faster" else "is not settled"
+    print(f"6. The post's claim (depth 2 the fastest, deeper depths slower) {claim}: "
           f"depth 3 against depth 2 {v3} (probability of faster "
-          + ", ".join(f"{outcome[k][4][3][1]:.3f} ({k})" for k in scen) + "); depth 4 against depth 2 "
-          + (v4 if v4 else "not predicted, since it turns on the fourth position, which no source measured for "
-             "the new head") + " (probability of slower " + ", ".join(f"{outcome[k][4][4][0]:.3f} ({k})" for k in scen)
-          + ").")
-    ok = {k: (abs(story[k][0]) <= STORY_TOL, story[k][1] > STORY_TOL) for k in story}
+          + ", ".join(f"{outcome[k][4][3][1]:.3f} ({k})" for k in scen) + "); depths 4 and 5 against depth 2 "
+          "not predicted (modelled probability of slower, depth 4 / depth 5: "
+          + ", ".join(f"{outcome[k][4][4][0]:.3f} / {outcome[k][4][5][0]:.3f} ({k})" for k in scen) + ").")
+    ok = {k: (abs(story[k][0]) <= STORY_TOL, story[k][1] > STORY_TOL, story[k][2] > STORY_TOL) for k in story}
 
     def told(k):
         return ", ".join(f"{'holds' if h else 'fails'} at position {i + 1} ({story[k][i]:+.3f})"
                          for i, h in enumerate(ok[k]))
-    print(f"7. unsloth's account at depth 2 {told(REGISTERED)}; with U's factors it {told('U')}.")
+    print(f"7. unsloth's account at depth 3 {told(REGISTERED)}; with U's factors it {told('U')}.")
     print("8. The switch does not show the new head slower (probability of slower "
           + ", ".join(f"{sw[k]:.3f} ({k})" for k in scen) + f"), so later phases use the new file at depth {d_pick}.")
     return 0
