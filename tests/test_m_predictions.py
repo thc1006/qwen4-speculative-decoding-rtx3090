@@ -494,7 +494,8 @@ class TheRegistration(unittest.TestCase):
                            capture_output=True, text=True, timeout=300,
                            env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
         self.assertEqual(p.returncode, 0, p.stderr)
-        text = prereg()
+        # bytes decoded, not read_text: universal newlines would read a CRLF line as LF
+        text = (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
         mine = text[text.index("\n## Phase M:") + 1:]
         if mine != p.stdout:
             diff = "\n".join(difflib.unified_diff(p.stdout.splitlines(), mine.splitlines(), "the script's",
