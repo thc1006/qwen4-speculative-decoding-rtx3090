@@ -591,8 +591,8 @@ if [ "$MZ" = 1 ]; then
   M_ARGS=()
   for f in "$M" "$M2"; do
     part=${f##*UD-IQ4_XS}
-    reg=$(grep -E "^\s*- \`${part}\` [0-9,]+ bytes, \`[0-9a-f]{64}\`" PREREGISTRATION.md | head -1)
-    M_ARGS+=(--file "$f" "$(echo "$reg" | grep -oE '[0-9a-f]{64}')" "$(echo "$reg" | grep -oE '[0-9,]+ bytes' | tr -d ', bytes')")
+    mreg=$(grep -E "^\s*- \`${part}\` [0-9,]+ bytes, \`[0-9a-f]{64}\`" PREREGISTRATION.md | head -1)
+    M_ARGS+=(--file "$f" "$(echo "$mreg" | grep -oE '[0-9a-f]{64}')" "$(echo "$mreg" | grep -oE '[0-9,]+ bytes' | tr -d ', bytes')")
   done
   M_NEW2=${M_NEW/00001-of-00002/00002-of-00002}
   [ "$(cut -d' ' -f1 "$M_NEW.sha256ok" 2>/dev/null)" = "$M_NEW_SHA" ] \

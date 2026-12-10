@@ -315,6 +315,8 @@ class TheReportReadsTheNames(unittest.TestCase):
                 self.assertEqual(D.split_model(arm), (arm[:-len("-mtp1207")] if new else arm, new))
                 self.assertEqual(D.build_of(arm), "pr33778")
                 base = D.stem(arm)
+                self.assertIn(base, D.FLAGS)
+                self.assertEqual(base in D.PARAMS, D.is_mtp(arm))
                 self.assertEqual(D.flags_of(arm), D.FLAGS[base])
                 argv = D.argv_of(man, arm)
                 self.assertEqual(argv[:6], ["taskset", "-c", "0-7", "/p/llama-server", "-m",
@@ -777,12 +779,12 @@ class TheAccount(unittest.TestCase):
         def sh(new, old):
             return {NEW[3]: (new, 1, []), OLD[3]: (old, 1, [])}
         base = [0.5, 0.3, 0.1]
-        for d1, h1 in ((0.03, True), (-0.03, True), (0.031, False), (-0.031, False), (0.0, True)):
+        for d1, h1 in ((0.03, True), (-0.03, True), (0.031, False), (-0.031, False), (0.0, True), (0.0299, True)):
             with self.subTest(d1=d1):
                 a = MR.account(sh([0.5 + d1, 0.4, 0.2], base))
                 self.assertEqual(a["holds"][0], h1)
         for i in (1, 2):
-            for d, h in ((0.03, False), (0.031, True), (-0.05, False)):
+            for d, h in ((0.03, False), (0.031, True), (-0.05, False), (0.0300000001, False)):
                 with self.subTest(pos=i + 1, d=d):
                     new = list(base)
                     new[i] += d

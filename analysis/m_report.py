@@ -946,8 +946,10 @@ def account(shares: dict) -> dict | None:
     q_new, q_old = shares.get(NEW[STORY_DEPTH], (None,))[0], shares.get(OLD[STORY_DEPTH], (None,))[0]
     if q_new is None or q_old is None:
         return None
-    d = [x - y for x, y in zip(q_new, q_old)]
-    holds = [abs(d[0]) <= STORY_TOL + 1e-12] + [x > STORY_TOL for x in d[1:]]
+    # the shares are given to three decimals: the moves are compared at nine, so that a move of
+    # exactly 0.03 reads as 0.03 whatever the floats' last bits
+    d = [round(x - y, 9) for x, y in zip(q_new, q_old)]
+    holds = [abs(d[0]) <= STORY_TOL] + [x > STORY_TOL for x in d[1:]]
     return {"moves": d, "holds": holds}
 
 
