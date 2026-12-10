@@ -1124,7 +1124,7 @@ def gates(run_dir: Path, data: dict) -> list[str]:
         data["material"].append("the builds' files are not recorded as the record's")
     new = registered_new_file()
     if new is None or not re.search(rf"^new model file: {re.escape(new[0])} sha256 {new[1]} \({new[2]} bytes\)$",
-                                    env, re.M) or not re.search(r"^model check: checked: 3 files, 2 distinct", env, re.M):
+                                    env, re.M) or not re.search(r"^model check: checked: 4 files, 3 distinct", env, re.M):
         why.append("env.txt does not record both model files hashed against their registered sha256")
         data["material"].append("the model files are not recorded as checked against the registration")
     if not (run_dir / "gpu_state_after.txt").exists():

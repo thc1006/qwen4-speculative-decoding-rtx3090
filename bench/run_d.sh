@@ -589,12 +589,14 @@ done
 # old one (bench/m_models.py; nothing cached, each file's time printed)
 if [ "$MZ" = 1 ]; then
   M_ARGS=()
+  M_NEW2=${M_NEW/00001-of-00002/00002-of-00002}
   for f in "$M" "$M2"; do
     part=${f##*UD-IQ4_XS}
     mreg=$(grep -E "^\s*- \`${part}\` [0-9,]+ bytes, \`[0-9a-f]{64}\`" PREREGISTRATION.md | head -1)
     M_ARGS+=(--file "$f" "$(echo "$mreg" | grep -oE '[0-9a-f]{64}')" "$(echo "$mreg" | grep -oE '[0-9,]+ bytes' | tr -d ', bytes')")
   done
-  M_NEW2=${M_NEW/00001-of-00002/00002-of-00002}
+  # the new directory's second split: the old one's sha256 and size, and the same file (one inode)
+  M_ARGS+=(--file "$M_NEW2" "${M_ARGS[6]}" "${M_ARGS[7]}")
   [ "$(cut -d' ' -f1 "$M_NEW.sha256ok" 2>/dev/null)" = "$M_NEW_SHA" ] \
     || die "$M_NEW has no check file from bench/fetch_mtp1207.py matching the registered $M_NEW_SHA"
   M_ARGS+=(--file "$M_NEW" "$M_NEW_SHA" "$M_NEW_BYTES" --link "$M_NEW2" "$M2")

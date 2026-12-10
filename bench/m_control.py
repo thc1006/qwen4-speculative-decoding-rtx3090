@@ -107,7 +107,7 @@ def control(pilot: Path) -> dict:
         why.append("env.txt records no commit")
     new = M.registered_new_file()
     if new is None or not re.search(rf"^new model file: {re.escape(new[0])} sha256 {new[1]} \({new[2]} bytes\)$",
-                                    env, re.M) or not re.search(r"^model check: checked: 3 files, 2 distinct", env, re.M):
+                                    env, re.M) or not re.search(r"^model check: checked: 4 files, 3 distinct", env, re.M):
         why.append("env.txt does not record both model files hashed against their registered sha256")
     if not (pilot / "RUN_COMPLETE").exists():
         why.append("the driver did not write RUN_COMPLETE")

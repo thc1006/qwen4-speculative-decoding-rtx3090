@@ -557,7 +557,7 @@ class MRun:
             f"request limit: all:{MR.registered_limit()}  prompt file sha256: {MR.registered_prompt_sha()}\n"
             f"new model file: {new[0]} sha256 {new[1]} ({new[2]} bytes)\n"
             f"model check: sha256 ok: {OLD_DIR}/{OLD_NAME}\n"
-            "model check: checked: 3 files, 2 distinct, 31.2 s\n"
+            "model check: checked: 4 files, 3 distinct, 31.2 s\n"
             f"crash gate and every check of the card in the run: {' '.join(ZGATE)}\n"
             f"git: {sha} 0 modified tracked files\n")
         (self.dir / "kernel.log").write_text("-- No entries --\n")
@@ -1431,7 +1431,7 @@ class TheGates(unittest.TestCase):
                  "env.txt records no passing control from a Phase M load pilot"),
                 ("new file", env_edit(f"sha256 {new[1]} (", f"sha256 {'0' * 64} ("),
                  "env.txt does not record both model files hashed against their registered sha256"),
-                ("model check", env_edit("checked: 3 files, 2 distinct", "checked: 2 files, 2 distinct"),
+                ("model check", env_edit("checked: 4 files, 3 distinct", "checked: 3 files, 3 distinct"),
                  "env.txt does not record both model files hashed against their registered sha256"),
                 ("alt files", lambda run: run.man["alt_target_files"][0].update(sha256="0" * 64),
                  "sq1 the new file's splits hash to"),
@@ -1548,6 +1548,13 @@ class TheModelCheck(unittest.TestCase):
         self.assertRegex(out.splitlines()[-1], r"^checked: 3 files, 3 distinct, \d+\.\d s$")
         self.assertIn(f"link: {self.n2} is {self.o2}", out)
         self.assertEqual(out.count("sha256 ok: "), 3)
+        # as the driver passes them: the new directory's second split as a file too, hashed once
+        o2 = ["--file", str(self.n2), sha_of(self.o2), str(self.o2.stat().st_size)]
+        rc, out = self.run_main(self.args() + o2)
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out.splitlines()[-1], r"^checked: 4 files, 3 distinct, \d+\.\d s$")
+        self.assertIn(f"sha256 ok: {self.n2} {sha_of(self.o2)} {self.o2.stat().st_size} bytes (the same file as "
+                      f"{self.o2})", out)
 
     def test_each_file_of_another_sha256_or_size_is_refused(self):
         for k in ("o1", "o2", "n1"):
@@ -1611,7 +1618,7 @@ class MPilotKit:
             "date: 2026-12-20T10:00:00+08:00\nrun: none  seed: none  arms: none\n"
             "pilot: load-m1  client cpus: 8-10  sampler cpu: 11\n"
             f"new model file: {rel} sha256 {self.new[1]} ({self.new[2]} bytes)\n"
-            "model check: checked: 3 files, 2 distinct, 30.0 s\n"
+            "model check: checked: 4 files, 3 distinct, 30.0 s\n"
             "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then 2130, 9751 MHz)\n"
             f"crash gate and every check of the card in the run: {' '.join(ZGATE)}\n"
             f"git: {self.sha} 0 modified tracked files\n")
@@ -1762,7 +1769,7 @@ class ThePilotControl(unittest.TestCase):
 # ---------------------------------------------------------------- the driver --
 M_CASES = '''  bench/m_models.py) echo "m_models $*" >> "@STATE@/mmodels.log"
     [ -e "@STATE@/mmodels_fail" ] && { echo "REFUSED: x has sha256 y, not the registered z"; exit 1; }
-    echo "sha256 ok: x"; echo "checked: 3 files, 2 distinct, 30.0 s"; exit 0 ;;
+    echo "sha256 ok: x"; echo "checked: 4 files, 3 distinct, 30.0 s"; exit 0 ;;
   bench/m_control.py) echo "m_control $*" >> "@STATE@/mcontrol.log"
     [ -e "@STATE@/mcontrol_fail" ] && { echo "the pilot stopped"; exit 1; }; echo "control passes"; exit 0 ;;
   analysis/m_report.py) echo "m_report $*" >> "@STATE@/mreport.log"; cat "@STATE@/retries_$3" 2>/dev/null; exit 0 ;;
@@ -1858,11 +1865,12 @@ class TheDriverZeroesTheOffsetsForM1(TG.TheDriverZeroesTheOffsets):
                          ["m_models", "bench/m_models.py",
                           "--file", str(old1), reg[OLD_NAME][1], str(reg[OLD_NAME][0]),
                           "--file", str(old2), reg[OLD2_NAME][1], str(reg[OLD2_NAME][0]),
+                          "--file", str(k.new.parent / OLD2_NAME), reg[OLD2_NAME][1], str(reg[OLD2_NAME][0]),
                           "--file", str(k.new), k.new_sha, str(k.new_size),
                           "--link", str(k.new.parent / OLD2_NAME), str(old2)])
         envtxt = (out / "env.txt").read_text()
         self.assertIn(f"new model file: {k.new_rel} sha256 {k.new_sha} ({k.new_size} bytes)\n", envtxt)
-        self.assertIn("model check: checked: 3 files, 2 distinct, 30.0 s\n", envtxt)
+        self.assertIn("model check: checked: 4 files, 3 distinct, 30.0 s\n", envtxt)
         self.assertIn("positive control: control passes", envtxt)
         self.assertIn("run: m1  seed: 20261220", envtxt)
         self.assertIn(f"--require {k.repo}/results/pilot/mload_20000101_000000", (k.state / "mcontrol.log").read_text())
