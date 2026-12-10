@@ -48,11 +48,14 @@ Python 3 standard library only.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import math
 import re
 import statistics as st
 import sys
+import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -370,8 +373,337 @@ def chosen_dist(ratios: dict, terms, P: int, B: int) -> tuple[int, dict]:
     return ref, out
 
 
+# ------------------------------------------------------------ the section ----
+# Phase M's section of PREREGISTRATION.md, from its heading to the end. `{{name}}` is filled with the
+# rule of that name below, one paragraph or list item a unit; the whole is then wrapped at 78
+# columns. `python3 analysis/m_predictions.py --section` prints it, and the registration must be it.
+SECTION = """## Phase M: the MTP head of 2026-12-07 against the earlier one
+
+Registered 2026-12-10, after Phase H's results and Phase I's registration,
+and before any Phase M data: no Phase M run or pilot had taken place when this
+was first committed. One smoke test of the new head ran before it, on two
+prompts outside Phase H's set ("The smoke test", below); it is not Phase M
+data. The harness is written after this text; what it must do is listed under
+"What the harness must do". Every planning figure below is printed by
+`analysis/m_predictions.py`, whose output is
+`analysis/m_predictions_output.md`; other numbers are cited where they
+appear. Any later revision is listed at the end of this section with what had
+run by then.
+
+**Why.** On 2026-12-07 Qwen published new weights for Qwen4-35B-A3B's MTP
+layer, and unsloth published new GGUF files: commit
+9bf175881f7277a5721b020e78d42b0983b07cb1 of `unsloth/Qwen4-35B-A3B-GGUF`
+changed the first of UD-IQ4_XS's two files and left the second as it was.
+Every phase so far ran revision 85a51187d937d87d799be9a10fa30732ee31432c
+("Host and build"). unsloth's `MTP/README.md` at that commit reports, on one
+B200 with UD-Q4_K_XL and three draft tokens, shares of steps accepting draft
+positions 1, 2 and 3 of 0.87, 0.49 and 0.16 with the earlier head and 0.85,
+0.68 and 0.54 with the new one, a mean accepted length from 2.51 to 3.07 and
+a rate from 192.1 to 220.8 tokens/s, and says the gain comes from draft
+tokens 2 and 3. A post the user shared, without a link, says that with the
+new head depth 2 is "the sweet spot" and that "3 or 4 are slower". Phase H
+chose depth 2 on the #33778 build with the earlier head.
+
+**Questions.** On the #33778 build, one request at a time, thinking on, on
+Phase H's prompts: (1) does the new head change the decode rate against the
+earlier head at the same depth, at depths 1, 2 and 3; (2) which depth of 1 to
+5 Phase A's rule chooses with the new head; (3) do the two files decode alike
+without MTP (the known negative); (4) do the post's claim and unsloth's
+account by position hold, each scored as a prediction stated below. The
+answers decide which file and depth later phases use (Decision).
+
+**The two files.** The old file is the registered one: revision
+85a51187d937d87d799be9a10fa30732ee31432c,
+`models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`,
+20,516,282,464 bytes, sha256
+513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c, with its
+second file, 11,520,258,240 bytes, sha256
+419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4. The new
+file is revision 9bf175881f7277a5721b020e78d42b0983b07cb1's first file,
+`models/UD-IQ4_XS-mtp1207/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`,
+sha256 `9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832`,
+20,516,282,464 bytes. Hugging Face's listing gives that revision's second
+file the same size and sha256 as the old revision's, 11,520,258,240 bytes,
+sha256 419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4, and
+the new directory holds it as a hard link to the old one, one inode. The
+listings of both revisions and the link are in the record below.
+
+The new file was not downloaded whole. It was built here from the old one:
+the bytes [19155584096, 19749470304), which hold the 30 tensors of `blk.40`,
+the MTP layer, and no other tensor, were replaced by the same range fetched
+at 9bf17588 (`analysis/diag/mtp_verify.py`, whose record is
+`docs/weights/UD-IQ4_XS-mtp1207.mtp_verify.json`). The header, bytes [0,
+11006560), is the same at both revisions, so every tensor has the same name,
+type, shape and offset in both files; all 30 tensors of the layer changed;
+and the built file's sha256 is the LFS oid Hugging Face records for the file
+at 9bf17588. The new file is therefore the old one outside the MTP layer,
+byte for byte. Without MTP the server creates no draft context, the one that
+evaluates the layer (the smoke test's baseline logs have no `creating MTP
+draft context` line), so the two files' baselines should decode the same
+model the same way; the known negative tests that.
+
+**Build.** The #33778 build alone, as Phase H registered it: its record is
+`docs/builds/a274a3948-pr33778.PROVENANCE.txt` (sha256
+cb2791b91d8e790857fedbbc6a841d125e950688bf8b3e1f4c3537d41e9edf48), its
+commit 5ad48a0798b5a832a1b480b0031ab4efa3784f65 and its tree
+7e0431bce466f98658f06a81b64d7fea40fdebcf; the driver checks the clone's tree
+and status, the libraries' sha256 and the binary's version line as it did
+for Phase H, and every arm-run's server log must name commit 5ad48a079. The
+stock build is not run.
+
+**Arms.** Ten, in one 10 x 10 Williams square, ten blocks, row order
+shuffled with seed 20261220. On the old file: `baseline-pr33778`,
+`spec-mtpe-n1-pr33778` and `spec-mtpe-n2-pr33778`, Phase H's three arms of
+the #33778 build, unchanged, and `spec-mtpe-n3-pr33778`. On the new file:
+`baseline-pr33778-mtp1207` and `spec-mtpe-nN-pr33778-mtp1207` for N = 1, 2,
+3, 4 and 5. The server is Phase H's, Phase A's with Phase E's flags: q8_0
+K/V, `-c 16384`, one slot, the default `-ub`. An arm's argv is that of Phase
+H's arm of the #33778 build at its depth, with `-m` naming its file; at
+depths 3 to 5 it is Phase H's depth-2 argv with `--spec-draft-n-max` 3, 4 or
+5; nothing else differs. Driver `bench/run_d.sh` with `D_RUN=m1`; report
+`analysis/m_report.py`.
+
+Why these ten. The old file runs at depth 1 because later phases keep depth
+1 for thinking off, requests in flight and prompts of 65,536 tokens or more
+(Phases E and G), and whether those settings move to the new file turns on
+the head's effect at depth 1 (Decision). It runs at depth 3 because the
+smoke test showed the new head's largest gain there, and unsloth's figures
+are for three draft tokens. It does not run at depth 4: Phase A and A2 put
+the old head's depth 4 below its depth 3, and its depth 3 below its depth 2
+(depth 2 over depth 3 1.0813, the two sessions' mean). The new file runs at
+depths 1 to 5: the model below puts its fastest depth at 3 or 4, and a depth
+rule can choose a depth only from those it runs: with depth 4 the rule sees
+past 3, and with depth 5 it sees past 4 if depth 4 is faster than depth 3.
+Depths 4 and 5 also test the post's "3 or 4 are slower". The runner's
+Williams square has one block for each arm, two for each when the number of
+arms is odd, and refuses a truncated square, so nine arms would take
+eighteen blocks (12.61 to 12.92 h) and ten take ten.
+
+**Stock clocks.** As in Phases G, H and I: both clock offsets at 0 for the
+load pilot and the run, set, read back, checked and restored as Phase G's
+"Clock state" says.
+
+**Prompts and requests.** `bench/prompts/h_prompts.jsonl`, sha256
+`dd35b1ef2d325a3a9289d19b78c52b6e508d57673f9b997abeb7af1ed8b32a04`, Phase
+H's 100 prompts, sent in the file's order with Phase H's system message.
+Phase H's request body: temperature 0, seed 42, thinking at the template's
+default, `max_tokens` 512, no `logprobs`, `cache_prompt` false, not
+streamed, one request at a time after a warm-up.
+
+**The smoke test.** `analysis/diag/m_smoke.py`, run on 2026-12-10 before
+this text; its rows and the eight server logs are in
+`results/pilot/msmoke_20261210`. On the #33778 build with Phase H's argv
+(`-m`, the port and `--spec-draft-n-max` changed), it started a baseline and
+depths 1, 2 and 3 on each file, the old file's four servers first, and sent
+each server a short warm-up and then two prompts that are not in Phase H's
+set (a proof and a code task), 512 tokens, greedy, not streamed. In tokens a
+second (proof / code): old baseline 129.25 / 129.13 and new 127.30 / 128.16,
+the same texts; old depth 1 159.52 / 160.09, depth 2 163.32 / 168.87, depth
+3 156.03 / 164.95; new depth 1 156.54 / 159.01, depth 2 165.67 / 168.64,
+depth 3 171.29 / 184.34. New over old, geometric means over the two prompts,
+tokens a step was 0.9933 at depth 1, 1.0081 at depth 2 and 1.1156 at depth
+3, and the rate 0.9873, 1.0065 and 1.1076. The new baseline ran at 0.9887 of
+the old one's rate. The new file's servers ran after the old file's, but
+nothing tested whether that order caused the difference, and its cause is
+not known; the rates of the new file's servers may carry it, while tokens a
+step, a count, does not, and nor does a difference in differences, which
+divides each file's MTP server by the same file's baseline: 0.9986 at depth
+1, 1.0180 at depth 2 and 1.1203 at depth 3. Share of steps accepting each position, old / new,
+mean of the two requests: depth 2 0.768 / 0.697 and 0.351 / 0.440; depth 3
+0.808 / 0.730, 0.405 / 0.510 and 0.137 / 0.378. At each depth the two heads
+gave the same text for both prompts; each MTP text left its file's baseline
+text at character 154 to 358, as in earlier phases. Two prompts and one
+request each: this is a check that the build loads and runs the new head,
+and an input to the model below, not a measurement of Phase M's questions.
+
+{{rules}}
+
+{{no verdict}}
+
+{{analysis}}
+
+{{known negative}}
+{{positive control}}
+{{head}}
+{{choice}}
+{{post's claim}}
+{{switch}}
+
+{{unsloth}}
+
+Described, not judged: acceptance by draft position, tokens a step and the
+step cost of every MTP arm; the old arms against the old baseline, and each
+of Phase H's arms against Phase H's run (another session); the head arm
+against arm and its effect on tokens a step; the switch arm against arm;
+the known negative's offset;
+text identity and first differing characters, by depth, and each baseline's
+agreement with itself across blocks; length ratios; every comparison by
+kind; over only the prompts whose every request reached 512 tokens; without
+requests answered in a retry round; clocks and power in decode windows;
+crashes by arm and class; every Xid line.
+
+{{decision}}
+
+{{next}}
+
+**Predictions.** From `analysis/m_predictions.py`, a derivation and not
+evidence; the numbered list below is printed there word for word. The old
+head's shares by position and step costs on these prompts are Phase H's at
+depths 1 and 2 (0.815; 0.804 and 0.473; 1.393 and 1.644); at depth 3 the
+shares continue with Phase A's conditional rate (0.291), and the costs at
+depths 3 and 4 are 1.644 times Phase A's c(N) / c(2). Nothing has run depth
+5: its cost is modelled as Phase A's c(4) plus its last step. The two heads
+share c(N): the header is the same, so the MTP graph is. The new head's
+shares are the old ones times a factor for each position, from two sources:
+S, the smoke test's at the same depth, and U, unsloth's (0.9770, 1.3878 and
+3.3750). No source has measured the new head at positions 4 and 5; there
+the model takes the share before each times a conditional rate between Phase
+A's 0.201 and the new head's own at position 3, so depths 4 and 5 are
+modelled only and not predicted. In unsloth's table the rate rose by 0.69 of
+the mean accepted length's rise, in logs, where a shared c(N) would give the
+same rise; in the smoke test at depth 3 they were 1.1076 and 1.1156. The
+registered outcomes are S's, measured on this card and file, and for the
+head those of every source that bears on it, the smoke test's tokens a step
+(T) and difference in differences (D) among them; U's, from another card and
+file, are given beside them.
+
+{{predictions}}
+
+{{may fail}}
+
+{{scoring}}
+
+**Size and precision.** Phase H's terms by prompt and block stand for the
+comparisons it ran on this build. The head arm against arm at depths 1 and 2
+takes those of its #33778 arm against the stock arm at the same depth (E1
+and E2, a change of drafts at one depth with the text the same in every
+pair, which is what the smoke test showed the new head to be), and the
+difference in differences adds the two baselines' (K), as Phase H's planning
+did; the known negative takes K. Comparisons with depth 3 or 4, which Phase
+H did not run, take Phase A's and A2's terms, each multiplied by Phase H's
+over Phase A's for depth 1 against depth 2 (whose prompt term is 1.40 times
+Phase A's); a comparison with depth 5, which nothing has run, takes the same
+comparison with depth 4 in its place. The head at depth 3 takes depth 2
+against depth 3 so scaled, a change of drafts by a whole depth, as its upper
+stand-in. The prompt term dominates every MTP comparison, so blocks buy
+little: the ten the square needs give nearly the half-widths Phase H's six
+would. {{precision}}
+
+**Cost.** 10,000 requests: 7.67 to 7.97 h before the pilot, crashes and
+retries, from Phase H's rates and its 18.1 s an arm-run and 0.116 s a
+request beyond decoding, the other arms' decode times from the model's
+ratios. An arm-run whose file is not in the page cache loads it from disk,
+which adds to its start and is not in these figures. No crash is planned
+for: Phase H's 3,600 requests had none.
+
+**Load pilot.** Before the run, `D_PILOT=load-m1`, with the offsets at 0,
+starts each of the ten arms once with the run's argv, warms it up and sends
+the first two prompts, keeping what Phase H's load pilot keeps and nothing
+from which a decode rate could be derived. A check then confirms what Phase
+H's control confirmed (each server's commit, the libraries' sha256, the MTP
+arms' logged `n_max`, `n_min`, `p_min` and `backend_sampling`, a baseline
+that drafts nothing, peak memory at least 512 MiB under the 24,123 MiB CUDA
+reports, and stock clocks), and that each server's log names its arm's file
+and each MTP server creates its draft context against that file. Whether
+the two baselines' texts, and the two heads' texts at depths 1 to 3, are
+the same is recorded. A failed check is a fault of the harness or the files:
+it is repaired and the pilot run again; the pilot changes nothing else. The
+run accepts a pilot of its own commit, or of an ancestor whose tree differs
+from the run's in this file alone.
+
+**What the harness must do.**
+
+- add a script that builds the new file from the old one as
+  `analysis/diag/mtp_verify.py` did, fetching only the MTP layer's bytes at
+  9bf175881f7277a5721b020e78d42b0983b07cb1, and refuses unless the header
+  bytes are the same, no other tensor lies in the range, and the built
+  file's sha256 is the one registered above; it links the second file and
+  writes a check file beside the new one, as `fetch_quant.sh` does;
+- run the ten arms in one 10 x 10 Williams square of ten blocks shuffled
+  with seed 20261220, an arm whose name ends in `-mtp1207` with `-m` naming
+  the new file, and every argv otherwise Phase H's for its depth, with
+  `--spec-draft-n-max` 3, 4 or 5 at those depths;
+- `D_RUN=m1` and `D_PILOT=load-m1` beside h1 and i1, reading the prompt
+  file's sha256, the record's sha256, the hang, and the new file's path and
+  sha256 from this section alone, as the driver reads them from Phase H's,
+  and checking both files against their sha256 before a pilot or run;
+- refuse a request whose server log does not name its arm's file;
+- the pilot's checks above;
+- the report, its families, decision and predictions, the known negative's
+  text part as defined above, and each new guard with a mutation the suite
+  kills.
+
+**Not in this phase.** The stock build; the old file at depths 4 and 5;
+depths above 5; `p_min` truncation; thinking off; requests in flight; long
+prompts; streaming; responses past 512 tokens; unsloth's standalone MTP
+files; other quantisations; the card with its clock offsets.
+"""
+WIDTH = 78
+ITEM = re.compile(r"^(- |\d+\. )")
+
+
+def render(units: list[str]) -> str:
+    """Units as markdown: list items on consecutive lines, anything else a paragraph of its own."""
+    out = ""
+    for k, u in enumerate(units):
+        if k:
+            out += "\n" if ITEM.match(u) and ITEM.match(units[k - 1]) else "\n\n"
+        out += u
+    return out
+
+
+def wrapped(text: str) -> str:
+    """Each paragraph and list item of `text` wrapped at WIDTH, headings untouched, a list item's later
+    lines indented to its text; a number and its per cent sign stay on one line."""
+    text = re.sub(r"(\d) %", "\\1\u00a0%", text)
+    out, cur = [], []
+
+    def flush():
+        if cur:
+            m = ITEM.match(cur[0])
+            pre = m.group(1) if m else ""
+            body = " ".join(x.strip() for x in cur)[len(pre):]
+            out.extend(textwrap.wrap(body, WIDTH, initial_indent=pre, subsequent_indent=" " * len(pre),
+                                     break_on_hyphens=False, break_long_words=False))
+            cur.clear()
+    for line in text.split("\n"):
+        if not line.strip():
+            flush()
+            out.append("")
+        elif line.startswith("#"):
+            flush()
+            out.append(line)
+        else:
+            if ITEM.match(line):
+                flush()
+            cur.append(line)
+    flush()
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out).replace("\u00a0", " ")).rstrip("\n") + "\n"
+
+
+def section(rules: dict, precision: str) -> str:
+    text = SECTION
+    for name, units in rules.items():
+        key = "{{" + name + "}}"
+        if text.count(key) != 1:
+            raise SystemExit(f"the section's template has {key} {text.count(key)} times, not once")
+        text = text.replace(key, render(units))
+    if text.count("{{precision}}") != 1 or "{{" in text.replace("{{precision}}", ""):
+        raise SystemExit("the section's template has a placeholder no rule fills")
+    return wrapped(text.replace("{{precision}}", precision))
+
+
 # ------------------------------------------------------------------ main ----
 def main() -> int:
+    """Print the planning figures, or with --section only Phase M's section of PREREGISTRATION.md."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        sec = figures()
+    sys.stdout.write(sec if "--section" in sys.argv[1:] else buf.getvalue())
+    return 0
+
+
+def figures() -> str:
     rows, order, blocks, data = load_h1()
     hpos = h_positions()
     ad = a_depths()
@@ -757,6 +1089,34 @@ def main() -> int:
           "toward the new file / toward the old, at true baseline ratios " + ", ".join(f"{o:.3f}" for o in offs)
           + ": " + ", ".join(f"{h1t[(o, 1)]:.3f} / {h1t[(o, -1)]:.3f}" for o in offs) + ".")
 
+    # ---- the guard: an interval moved toward the old file by what the measured offset could leave
+    ks = (1.000, 0.995, 0.992, 0.989)
+
+    def guarded(mu: float, cc: dict, lvl: float, r: float) -> float:
+        """P(shown slower) when the interval's upper end is moved down by r."""
+        s_, df = HP.plan(cc, P, B)
+        tq = A.t_quantile(1 - (1 - lvl) / 2, df)
+        return IP.phi((r - tq * s_ - mu) / s_)
+    g_r = {(n, k): share[n] * abs(math.log(k)) for n in (1, 2) for k in ks + (0.970,)}
+    g1 = {(k, b): guarded(math.log(src["T"][1]) + b * g_r[(1, k)], head_terms(1), HEAD_LEVEL, g_r[(1, k)])
+          for k in ks for b in (1, 0)}
+    g2 = {(k, b): guarded(math.log(src["T"][2]) + b * g_r[(2, k)], switch_terms(2), SWITCH_LEVEL, g_r[(2, k)])
+          for k in ks + (0.970,) for b in (1, -1)}
+    print("\nThe guard. The move of the depth-1 settings and the switch are judged with the interval's upper end "
+          "moved toward the old file by (1 - 1 / c) times the absolute log of the known negative's estimate k, c "
+          "the step cost of the depth in this run: the most an offset confined to the main model's forward pass "
+          "could leave. With the planning step costs the move is "
+          + ", ".join(f"{100 * g_r[(1, k)]:.2f} %" for k in ks) + " at depth 1 and "
+          + ", ".join(f"{100 * g_r[(2, k)]:.2f} %" for k in ks) + " at depth 2 for k = "
+          + ", ".join(f"{k:.3f}" for k in ks) + f" ({100 * g_r[(2, 0.970)]:.2f} % at depth 2 for 0.970). The head "
+          f"at depth 1 at T's {src['T'][1]:.4f} blocks the move (shown slower after the shift) with probability "
+          + ", ".join(f"{g1[(k, 1)]:.3f}" for k in ks) + " when the whole remainder favours the new file, and "
+          + ", ".join(f"{g1[(k, 0)]:.3f}" for k in ks) + " when none does. The switch at depth 2 at T's "
+          f"{src['T'][2]:.4f} shows the new file slower after the shift with probability "
+          + ", ".join(f"{g2[(k, 1)]:.3f}" for k in ks + (0.970,)) + " when the remainder favours the new file, and "
+          + ", ".join(f"{g2[(k, -1)]:.3f}" for k in ks + (0.970,)) + " when it is against it, at k = "
+          + ", ".join(f"{k:.3f}" for k in ks + (0.970,)) + ".")
+
     # ---- the known negative's text part: chance differences
     a_pairs = a_text_pairs()
     same_a, all_a = sum(x for x, _ in a_pairs), sum(y for _, y in a_pairs)
@@ -839,7 +1199,8 @@ def main() -> int:
         f"({story[REGISTERED][1]:+.3f} and {story[REGISTERED][2]:+.3f}), scored on the shares' point estimates; "
         f"U's factors give {story['U'][0]:+.3f}, {story['U'][1]:+.3f} and {story['U'][2]:+.3f}, where it holds "
         "at all three.",
-        f"8. The switch does not show the new file slower, so later phases use the new file at depth {d_pick}. "
+        "8. The switch does not show the new file slower (scored on the switch alone), so later phases use the "
+        "new file at the depth the rule chooses. "
         "Whether the settings at depth 1 move to the new file is not predicted, since it turns on the head at "
         "depth 1 (prediction 4).",
     ]
@@ -898,11 +1259,9 @@ def main() -> int:
             "the files are not shown to decode the main model alike: the head and the switch give no verdicts, "
             "and the decision is the one taken without verdicts (Decision); the comparisons within the new file "
             "(the positive control, the choice and the post's claim) are still judged. If the rate part fails "
-            "alone, the head and the switch are still judged, since each divides a file's MTP arm by the same "
-            "file's baseline, which cancels the offset but for the part of a step spent drafting (at most "
-            f"{100 * res[(1, 0.989)]:.2f} % at depth 1 for an offset of 0.989, below); the settings at depth 1 "
-            "then stay on the old file, since their move turns on the head at depth 1, which that remainder "
-            "could decide, and the offset is reported."],
+            "alone, nothing is withheld: the head is judged as above, and the switch and the move of the depth-1 "
+            "settings are judged with the guard (Decision), as they are when the rate part holds; the offset is "
+            "reported."],
         "positive control": [
             "- **Positive control and eligibility:** each `spec-mtpe-nN-pr33778-mtp1207` against "
             f"`baseline-pr33778-mtp1207`, {level(PC_LEVEL)} % (Bonferroni over five depths). An arm is faster "
@@ -940,13 +1299,15 @@ def main() -> int:
             "- **The switch:** the new file's setting (Decision) against `spec-mtpe-n2-pr33778`, Phase H's "
             "setting, as a difference in differences like the head's: the setting's arm over "
             "`baseline-pr33778-mtp1207` against `spec-mtpe-n2-pr33778` over `baseline-pr33778`, "
-            f"{level(SWITCH_LEVEL)} %; the new file is shown slower when the interval lies below 1. When the "
+            f"{level(SWITCH_LEVEL)} %; the new file is shown slower when the interval, moved by the guard "
+            "(Decision), lies below 1. When the "
             "setting is no speculation its arm is the new baseline, so the switch compares no speculation with the "
             "old file's depth 2. An offset between the baselines cannot come from the files, which are the same "
             "outside a layer the baselines do not run. Arm against arm, with the head at depth 2 at the smoke "
             f"test's tokens a step, {sm_tps[2]:.4f}, baselines at true ratios {offs_txt} would show the new file "
             f"slower with probability {sw_off}; as a difference in differences, with what remains of the offset "
-            f"taken against the new file, at most {sw_worst:.3f} at each of these offsets. The depth compared was "
+            f"taken against the new file and before the guard, at most {sw_worst:.3f} at each of these offsets. "
+            "The depth compared was "
             "chosen with this run's data, which favours the new file; the switch asks only whether it is shown "
             "slower."],
         "unsloth": [
@@ -971,10 +1332,18 @@ def main() -> int:
             "- otherwise, if O fails the crash rule: the new file with its setting, the switch not read;",
             "- otherwise: the new file with its setting, unless the switch shows it slower than the old file at "
             "depth 2 or is not judged; then the old file at depth 2.",
+            "The guard. A baselines' offset confined to the main model's forward pass is cancelled in a "
+            "difference in differences only for the part of a step spent there, so the switch and the move of "
+            "the depth-1 settings below are judged with the interval's upper end moved toward the old file by "
+            "(1 - 1 / c) times the absolute log of the known negative's estimate, c the step cost of the depth "
+            "compared, in this run: the new file's arm's tokens a step over its ratio to its baseline. This holds "
+            f"whether the known negative's rate part passes or fails. With the planning step costs the move is "
+            f"{100 * g_r[(1, 0.995)]:.2f} % at depth 1 and {100 * g_r[(2, 0.995)]:.2f} % at depth 2 for an "
+            f"estimate of 0.995, and {100 * g_r[(1, 0.989)]:.2f} % and {100 * g_r[(2, 0.989)]:.2f} % for 0.989.",
             "Requests of 65,536 tokens or more keep Phase G's depth 1, and phases with thinking off or requests "
             "in flight keep depth 1, as Phase E decided. They move to the new file only if the later phases' "
-            "setting is on the new file, the known negative's rate part holds, the head at depth 1 is judged and "
-            "not shown slower, and `spec-mtpe-n1-pr33778-mtp1207` does not fail the crash rule. Otherwise they "
+            "setting is on the new file, the head at depth 1 is judged and not shown slower with the guard, and "
+            "`spec-mtpe-n1-pr33778-mtp1207` does not fail the crash rule. Otherwise they "
             "stay on the old file at depth 1, unless `spec-mtpe-n1-pr33778` fails the crash rule; then they run "
             "without speculation until a registered rerun. Both files are kept on disk. The README says which "
             "file each setting runs on and why. The setting applies to one request at a time, with thinking on, "
@@ -993,11 +1362,14 @@ def main() -> int:
             f"{NEAR * math.exp(-off[(2, 3)]):.4f} the estimate below which it would be; U puts depth 3 well clear, "
             f"and in the smoke test the new head's depth 3 ran at {sm_32:.3f} of its depth 2's rate, against "
             f"{m32[REGISTERED + '-low']:.3f} in S. If this run's depth 3 over depth 2 is like the smoke test's, "
-            "prediction 5 fails. Prediction 8 does not turn on the baselines' offset: as a difference in "
-            f"differences the switch shows the new file slower with probability at most {sw_worst:.3f} at each of "
-            f"the true baseline ratios {offs_txt}, with the head at depth 2 at the smoke test's tokens a step and "
-            f"what remains of the offset taken against the new file, where arm against arm it would be {sw_off}. "
-            "Predictions 4 and 7 rest on two smoke-test prompts."],
+            "prediction 5 fails. Prediction 8 turns little on the baselines' offset: with the head at depth 2 "
+            f"at the smoke test's tokens a step, {sm_tps[2]:.4f}, the switch with the guard shows the new file "
+            "slower with probability " + ", ".join(f"{g2[(k, -1)]:.3f}" for k in ks) + " at known negatives of "
+            + ", ".join(f"{k:.3f}" for k in ks) + " even with what remains of the offset against the new file, "
+            f"where arm against arm it would be {sw_off} at {offs_txt}. With the head at depth 1 at "
+            f"{src['T'][1]:.4f}, the guard keeps the depth-1 settings on the old file with probability "
+            + ", ".join(f"{g1[(k, 1)]:.3f}" for k in ks) + " at the same estimates even with the remainder in "
+            "the new file's favour. Predictions 4 and 7 rest on two smoke-test prompts."],
         "scoring": [
             "Scoring. Prediction 2's old arms, prediction 4's texts and prediction 7 rest on figures outside the "
             "families: they are scored on their stated point estimates or counts, and are not scored only when an "
@@ -1020,7 +1392,7 @@ def main() -> int:
     cls = [hw(pair(2, n), CLAIM_LEVEL) for n in CLAIM_DEPTHS]
     if cls[1] != cls[2]:
         raise SystemExit("depths 4 and 5 no longer share the post's claim's half-width")
-    print(f"At {words[B]} blocks: the known negative's {level(KN_LEVEL)} % half-width is "
+    prec = (f"At {words[B]} blocks: the known negative's {level(KN_LEVEL)} % half-width is "
           f"{HP.pct(HP.blocks_only_half_width(terms['K'], P, B, KN_LEVEL))}; the positive control's "
           f"{level(PC_LEVEL)} % half-widths are {pcs[0]}, {pcs[1]} and {pcs[2]} at depths 1 to 3, and {pcs[3]} at "
           f"depths 4 and 5; the head's {level(HEAD_LEVEL)} % half-widths, as a difference in differences, are "
@@ -1035,9 +1407,10 @@ def main() -> int:
           f"5. A depth is shown more than 2 % slower than the reference when its estimate is below about "
           f"{NEAR * math.exp(-off[(1, 2)]):.4f} (depth 1 against 2), {NEAR * math.exp(-off[(2, 3)]):.4f} (depth 2 "
           f"against 3) and {NEAR * math.exp(-off[(3, 4)]):.4f} (depth 3 against 4, and depth 4 against 5).")
+    print(prec)
     if f"{off[(3, 4)]:.6f}" != f"{off[(4, 5)]:.6f}":
         raise SystemExit("depth 4 against 5 no longer shares depth 3 against 4's threshold")
-    return 0
+    return section(rules, prec)
 
 
 if __name__ == "__main__":
