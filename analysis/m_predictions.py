@@ -656,7 +656,8 @@ def main() -> int:
           f"{1 + EQUIV:.2f}) with probability "
           + ", ".join(f"{kn_p[x]:.3f} if the true ratio is {x:.3f}" for x in kn_true)
           + f", at B = {B} with K's terms. A file-level offset inside the margin would leave the head's "
-          "difference in differences unchanged, since it divides each file's MTP arm by the same file's baseline.")
+          "difference in differences largely unchanged: it divides each file's MTP arm by the same file's "
+          "baseline, and only the part of a step spent drafting keeps the offset (below).")
 
     # ---- what the model gives
     print("\n## What each scenario gives\n")
@@ -726,16 +727,35 @@ def main() -> int:
               + " |")
     offs = (1.000, 0.995, 0.989)
     h2 = {s: src[s][2] for s in (REGISTERED + "-low", "T", "D")}
-    sw_did = {s: p_shown(math.log(h2[s]), switch_terms(2), P, B, SWITCH_LEVEL)[0] for s in h2}
+    # an offset confined to the main model's forward pass: a step spends 1 / c(N) of its time there, so a
+    # difference in differences keeps at most (1 - 1 / c(N)) of the offset's log
+    share = {n: 1 - 1 / c[n] for n in HEAD_DEPTHS}
+    res = {(n, o): share[n] * abs(math.log(o)) for n in HEAD_DEPTHS for o in offs}
+    print("\nAn offset between the baselines confined to the main model's forward pass is cancelled by a "
+          "difference in differences only for the part of a step spent there, 1 / c(N); at most 1 - 1 / c(N) "
+          "of its log remains: " + ", ".join(f"{share[n]:.2f} at depth {n}" for n in HEAD_DEPTHS)
+          + ". The remainder, in per cent of the ratio, at true baseline ratios "
+          + " and ".join(f"{o:.3f}" for o in offs[1:]) + ": "
+          + "; ".join(f"depth {n} " + " and ".join(f"{100 * res[(n, o)]:.2f} %" for o in offs[1:])
+                      for n in HEAD_DEPTHS) + ".")
+    sw_did = {(s, o): p_shown(math.log(h2[s]) - res[(2, o)], switch_terms(2), P, B, SWITCH_LEVEL)[0]
+              for s in h2 for o in offs}
     sw_arm = {(s, o): p_shown(math.log(h2[s] * o), terms["E2"], P, B, SWITCH_LEVEL)[0] for s in h2 for o in offs}
     print(f"\nThe switch at depth 2 ({level(SWITCH_LEVEL)} %), probability it shows the new file slower, with the "
           "head at depth 2 as each source gives it and the new baseline at each true ratio to the old one. As a "
-          "difference in differences the offset cancels; arm against arm it does not.\n")
-    print("| head at depth 2 | difference in differences | arm against arm, baselines at "
-          + ", ".join(f"{o:.3f}" for o in offs) + " |")
+          "difference in differences only the remainder above is left, taken here against the new file; arm "
+          "against arm the whole offset is.\n")
+    print("| head at depth 2 | difference in differences, baselines at " + ", ".join(f"{o:.3f}" for o in offs)
+          + " | arm against arm, the same |")
     print("|---|---|---|")
     for s in h2:
-        print(f"| {s}: {h2[s]:.4f} | {sw_did[s]:.3f} | " + ", ".join(f"{sw_arm[(s, o)]:.3f}" for o in offs) + " |")
+        print(f"| {s}: {h2[s]:.4f} | " + ", ".join(f"{sw_did[(s, o)]:.3f}" for o in offs) + " | "
+              + ", ".join(f"{sw_arm[(s, o)]:.3f}" for o in offs) + " |")
+    h1t = {(o, sgn): p_shown(math.log(src["T"][1]) + sgn * res[(1, o)], head_terms(1), P, B, HEAD_LEVEL)[0]
+           for o in offs for sgn in (1, -1)}
+    print("\nThe head at depth 1 at T's " + f"{src['T'][1]:.4f}, probability it is shown slower with the remainder "
+          "toward the new file / toward the old, at true baseline ratios " + ", ".join(f"{o:.3f}" for o in offs)
+          + ": " + ", ".join(f"{h1t[(o, 1)]:.3f} / {h1t[(o, -1)]:.3f}" for o in offs) + ".")
 
     # ---- the known negative's text part: chance differences
     a_pairs = a_text_pairs()
@@ -792,7 +812,7 @@ def main() -> int:
         raise SystemExit("the switch no longer has the outcome prediction 8's wording states")
     preds = [
         f"1. The known negative holds: its {level(KN_LEVEL)} % interval lies within {1 - EQUIV:.2f} to "
-        f"{1 + EQUIV:.2f}, and no prompt's two baselines differ in text in every block. At {words[B]} blocks it "
+        f"{1 + EQUIV:.2f}, and no judged prompt's two baselines differ in text. At {words[B]} blocks it "
         f"holds on rate with probability {kn_p[1.000]:.3f} if the true ratio is 1.000, {kn_p[0.995]:.3f} at 0.995 "
         f"and {kn_p[0.989]:.3f} at 0.989.",
         "2. Every new MTP arm at depths 1 to 3 is faster than the new baseline and eligible. The old arms at "
@@ -829,9 +849,37 @@ def main() -> int:
 
     # ---- the registration's rules, word for word
     print("\n## The registration's rules, word for word\n")
+    print("Each paragraph or list item is one line here and one unit of the registration, which quotes them in "
+          "this order within each part.\n")
     sw_off = ", ".join(f"{sw_arm[('T', o)]:.3f}" for o in offs)
-    blocks_text = {
-        "known negative": (
+    sw_worst = max(sw_did[("T", o)] for o in offs)
+    offs_txt = ", ".join(f"{o:.3f}" for o in offs)
+    w = words[len(ARMS)]
+    rules = {
+        "rules": [
+            "**Rules.** Phase H's \"Rules\" apply, with its resume, retry rounds, crash classes P, D and O and "
+            "crash rule, each MTP arm tested against its own file's baseline, with these changes:",
+            "- A request's server must name its own build's commit, have its own build's libraries and name its "
+            "arm's file as the model it loads.",
+            f"- A request unanswered within {HANG_S} s while its server lives is a hang, the same rule as Phase H's.",
+            "- A prompt is left out of every comparison if any counted request for it fails Phase A's 32-token or "
+            f"ending rule. A comparison needs, for each prompt kept, {words[MIN_BLOCKS]} of the {w} blocks in "
+            "which both of its requests counted (for the head and the switch, all four); with more than ten of "
+            f"the {P} prompts left out or short of blocks it is not judged."],
+        "no verdict": [
+            "No verdict is computed from a run without `RUN_COMPLETE`, a pilot, a manifest of the square or a "
+            "retry that differs from the registered one, a prompt file whose sha256 differs from the one above, a "
+            "build whose tree or libraries differ from its record, or a model file whose sha256 differs from the "
+            "one above. A known negative that fails withholds less (Analysis)."],
+        "analysis": [
+            "**Analysis.** Rate: `predicted_n / predicted_ms` per request, as in Phase A. Tokens a step: (n - 1) "
+            "/ (n - 1 - accepted) per request, as in Phase H. Each comparison is Phase H's estimator: the log "
+            "ratio of two arms' requests for a prompt in one block, averaged over the blocks where both counted "
+            "and then over prompts, with Phase A's prompt and block terms and Welch-Satterthwaite degrees of "
+            "freedom. Families, Bonferroni within each over its comparisons, as in Phases A, H and I. No "
+            "correction is made across families: each answers its own question and is read alone, and the "
+            "decision reads each family for its own part, as Phase H's decision did."],
+        "known negative": [
             "- **Known negative:** `baseline-pr33778-mtp1207` against `baseline-pr33778`, in two parts. Rate: per "
             f"block over prompts, as Phase A's noise floor, the {level(KN_LEVEL)} % interval must lie within "
             f"{1 - EQUIV:.2f} to {1 + EQUIV:.2f}. Text: every prompt is read, including one left out of the "
@@ -850,9 +898,16 @@ def main() -> int:
             "the files are not shown to decode the main model alike: the head and the switch give no verdicts, "
             "and the decision is the one taken without verdicts (Decision); the comparisons within the new file "
             "(the positive control, the choice and the post's claim) are still judged. If the rate part fails "
-            "alone, nothing is withheld, since the head and the switch each divide a file's MTP arm by the same "
-            "file's baseline; the offset is reported."),
-        "head": (
+            "alone, the head and the switch are still judged, since each divides a file's MTP arm by the same "
+            "file's baseline, which cancels the offset but for the part of a step spent drafting (at most "
+            f"{100 * res[(1, 0.989)]:.2f} % at depth 1 for an offset of 0.989, below); the settings at depth 1 "
+            "then stay on the old file, since their move turns on the head at depth 1, which that remainder "
+            "could decide, and the offset is reported."],
+        "positive control": [
+            "- **Positive control and eligibility:** each `spec-mtpe-nN-pr33778-mtp1207` against "
+            f"`baseline-pr33778-mtp1207`, {level(PC_LEVEL)} % (Bonferroni over five depths). An arm is faster "
+            f"when the interval lies above 1; a depth is eligible when its lower bound is above {WORTH:.2f}."],
+        "head": [
             "- **The head:** Phase H's difference in differences. At depth N, per prompt and block, the log ratio "
             "of `spec-mtpe-nN-pr33778-mtp1207` to `baseline-pr33778-mtp1207` less that of `spec-mtpe-nN-pr33778` "
             "to `baseline-pr33778`, decode rate, for N = 1, 2 and 3, "
@@ -861,8 +916,27 @@ def main() -> int:
             "so a file-level offset the known negative passes could alone decide a verdict arm against arm; the "
             "difference in differences largely cancels such an offset (one confined to the main model's forward "
             "pass cancels only in part, since an MTP step also spends time drafting), and also the order in which "
-            "the square runs the two files' arms. Arm against arm is described."),
-        "switch": (
+            "the square runs the two files' arms. Arm against arm is described. Whether the two heads' texts are "
+            "the same at each depth is described, not required: in the smoke test they were, at depths 1 to 3. "
+            "If texts differ, nothing is withheld, since each arm's rate is measured on its own text, as in every "
+            "phase since A; the count of differing pairs, their first differing characters and the head over the "
+            "prompts whose texts were the same in every block are reported."],
+        "choice": [
+            "- **The choice:** Phase A's rule among the new file's depths 1 to 5. The reference is the judged "
+            "depth with the highest estimate against the new baseline; another depth is near it unless its ratio "
+            f"to the reference has a one-sided {level(CHOICE_ONE_SIDED)} % upper bound below {NEAR} (Phase A's "
+            "one-sided 95 % with Bonferroni over the other four depths, over the others judged when fewer are), "
+            "that is, unless it is shown more than 2 % slower; the chosen depth is the smallest near one. A depth "
+            "not judged, or whose arm fails the crash rule, takes no part. Phase H's choice was "
+            "Bonferroni-corrected over its two builds; this one is made on one file, so no such correction "
+            "applies."],
+        "post's claim": [
+            "- **The post's claim:** `spec-mtpe-nN-pr33778-mtp1207` for N = 3, 4 and 5 against "
+            f"`spec-mtpe-n2-pr33778-mtp1207`, {level(CLAIM_LEVEL)} % (Bonferroni over three): faster, slower, or "
+            "not shown. The claim holds when depth 2 has the highest estimate of the five new depths and depths "
+            "3, 4 and 5 are all shown slower than it; it fails when any of them is shown faster; otherwise it is "
+            "not settled."],
+        "switch": [
             "- **The switch:** the new file's setting (Decision) against `spec-mtpe-n2-pr33778`, Phase H's "
             "setting, as a difference in differences like the head's: the setting's arm over "
             "`baseline-pr33778-mtp1207` against `spec-mtpe-n2-pr33778` over `baseline-pr33778`, "
@@ -870,37 +944,49 @@ def main() -> int:
             "setting is no speculation its arm is the new baseline, so the switch compares no speculation with the "
             "old file's depth 2. An offset between the baselines cannot come from the files, which are the same "
             "outside a layer the baselines do not run. Arm against arm, with the head at depth 2 at the smoke "
-            f"test's tokens a step, {sm_tps[2]:.4f}, baselines at true ratios "
-            f"{', '.join(f'{o:.3f}' for o in offs)} would show the "
-            f"new file slower with probability {sw_off}; as a difference in differences, "
-            f"{sw_did['T']:.3f} at each. The depth compared was chosen with this run's data, which favours the new "
-            "file; the switch asks only whether it is shown slower."),
-        "decision": (
+            f"test's tokens a step, {sm_tps[2]:.4f}, baselines at true ratios {offs_txt} would show the new file "
+            f"slower with probability {sw_off}; as a difference in differences, with what remains of the offset "
+            f"taken against the new file, at most {sw_worst:.3f} at each of these offsets. The depth compared was "
+            "chosen with this run's data, which favours the new file; the switch asks only whether it is shown "
+            "slower."],
+        "unsloth": [
+            "**unsloth's account** is scored at depth 3, unsloth's three draft tokens, from the share of steps "
+            "accepting each draft position: Phase H's reading, the unweighted mean over a depth's requests of "
+            "each request's `acc per pos` line, not the server's lifetime `#acc rate/pos` line; unsloth's own "
+            "figures may be pooled over steps. New against old, the account holds at position 1 if the share "
+            f"moves by no more than {STORY_TOL:.2f} either way (unsloth's moved by {abs(qn[0] - qo[0]):.2f}), and "
+            f"at positions 2 and 3 if each rises by more than {STORY_TOL:.2f}. Nothing is decided on it."],
+        "decision": [
             "**Decision.** If no verdicts are computed, or the known negative's text part fails or it is not "
             "judged, no decision is taken: later phases keep the old file, with Phase H's setting (the #33778 "
             "build, depth 2) unless `spec-mtpe-n2-pr33778` fails the crash rule, and then without speculation "
-            "until a registered rerun, and with depth 1 where they keep depth 1; the README says why. Otherwise "
-            "the new file's setting is Phase A's decision on the choice: the chosen depth if it is eligible, "
-            "otherwise the smallest near depth that is eligible, otherwise no speculation. Then, one rule in "
-            "order, with the new setting's arm X and `spec-mtpe-n2-pr33778` O: "
+            "until a registered rerun, and with depth 1 where they keep depth 1 unless `spec-mtpe-n1-pr33778` "
+            "fails the crash rule, and then without speculation there until a registered rerun; in a run without "
+            "`RUN_COMPLETE` the crash rule is read from the arm-runs that completed. The README says why. "
+            "Otherwise the new file's setting is Phase A's decision on the choice: the chosen depth if it is "
+            "eligible, otherwise the smallest near depth that is eligible, otherwise no speculation. Then, one "
+            "rule in order, with the new setting's arm X and `spec-mtpe-n2-pr33778` O:",
             "- if X fails the crash rule: the old file at depth 2, or, if O fails it as well, the old file without "
-            "speculation until a registered rerun; "
-            "- otherwise, if O fails the crash rule: the new file with its setting, the switch not read; "
+            "speculation until a registered rerun;",
+            "- otherwise, if O fails the crash rule: the new file with its setting, the switch not read;",
             "- otherwise: the new file with its setting, unless the switch shows it slower than the old file at "
-            "depth 2 or is not judged; then the old file at depth 2. "
+            "depth 2 or is not judged; then the old file at depth 2.",
             "Requests of 65,536 tokens or more keep Phase G's depth 1, and phases with thinking off or requests "
             "in flight keep depth 1, as Phase E decided. They move to the new file only if the later phases' "
-            "setting is on the new file, the head at depth 1 is judged and not shown slower, and "
-            "`spec-mtpe-n1-pr33778-mtp1207` does not fail the crash rule; otherwise they stay on the old file."),
-        "scoring": (
-            "Scoring. Prediction 2's old arms, prediction 4's texts and prediction 7 rest on figures outside the "
-            "families: they are scored on their stated point estimates or counts, and are not scored only when an "
-            "arm they involve fails the crash rule or the run gives no verdicts. Every other prediction is not "
-            "scored when a comparison it uses is not judged or gives no verdict, or when it involves an arm that "
-            "fails the crash rule, with one exception: in a run without verdicts prediction 1 alone is scored, on "
-            "the known negative's interval and texts, when the known negative was judged and the run's prompt "
-            "file, build and new file are the registered ones."),
-        "may fail": (
+            "setting is on the new file, the known negative's rate part holds, the head at depth 1 is judged and "
+            "not shown slower, and `spec-mtpe-n1-pr33778-mtp1207` does not fail the crash rule. Otherwise they "
+            "stay on the old file at depth 1, unless `spec-mtpe-n1-pr33778` fails the crash rule; then they run "
+            "without speculation until a registered rerun. Both files are kept on disk. The README says which "
+            "file each setting runs on and why. The setting applies to one request at a time, with thinking on, "
+            "on prompts below 65,536 tokens, on the #33778 build, measured at stock clocks."],
+        "next": [
+            "**What the outcome changes next.** Phase I's registration will be revised, before any Phase I data "
+            "and in a commit of its own, to run on the file chosen here; if this phase's setting is depth 3 or "
+            "more, Phase I's depth-2 arm becomes that depth. Phase I's load pilot, "
+            "`results/pilot/iload_20261210_001039`, ran on the old file and its control passed; no Phase I run "
+            "has taken place. Phases J and K, drafted and not merged, will use the file chosen here."],
+        "predictions": preds,
+        "may fail": [
             f"Prediction 1 may fail: in the smoke test the new baseline ran at {sm_base:.4f} of the old one's rate, "
             "for a reason not known. Prediction 5 may fail: in S depth 3 is the fastest by about 2 %, so depth 2 "
             "is chosen only because it is not shown more than 2 % slower, at "
@@ -908,13 +994,21 @@ def main() -> int:
             f"and in the smoke test the new head's depth 3 ran at {sm_32:.3f} of its depth 2's rate, against "
             f"{m32[REGISTERED + '-low']:.3f} in S. If this run's depth 3 over depth 2 is like the smoke test's, "
             "prediction 5 fails. Prediction 8 does not turn on the baselines' offset: as a difference in "
-            f"differences the switch shows the new file slower with probability {sw_did['T']:.3f} whatever the "
-            "offset, with the head at depth 2 at the smoke test's tokens a step, where arm against arm it would be "
-            f"{sw_off} at true baseline ratios "
-            f"{', '.join(f'{o:.3f}' for o in offs)}. Predictions 4 and 7 rest on two smoke-test prompts."),
+            f"differences the switch shows the new file slower with probability at most {sw_worst:.3f} at each of "
+            f"the true baseline ratios {offs_txt}, with the head at depth 2 at the smoke test's tokens a step and "
+            f"what remains of the offset taken against the new file, where arm against arm it would be {sw_off}. "
+            "Predictions 4 and 7 rest on two smoke-test prompts."],
+        "scoring": [
+            "Scoring. Prediction 2's old arms, prediction 4's texts and prediction 7 rest on figures outside the "
+            "families: they are scored on their stated point estimates or counts, and are not scored only when an "
+            "arm they involve fails the crash rule or the run gives no verdicts. Every other prediction is not "
+            "scored when a comparison it uses is not judged or gives no verdict, or when it involves an arm that "
+            "fails the crash rule, with one exception: in a run without verdicts prediction 1 alone is scored, on "
+            "the known negative's interval and texts, when the known negative was judged and the run's prompt "
+            "file, build and new file are the registered ones."],
     }
-    for name, text in blocks_text.items():
-        print(f"### {name}\n\n{text}\n")
+    for name, units in rules.items():
+        print(f"### {name}\n\n" + "\n".join(units) + "\n")
 
     # ---- the precision sentence the registration quotes
     print("## Precision, as registered\n")
