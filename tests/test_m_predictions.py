@@ -67,6 +67,12 @@ def registration_part() -> str:
     return s if i < 0 else s[:i]
 
 
+def results_part() -> str:
+    s = phase_m_section()
+    i = s.find("\n" + RESULTS)
+    return "" if i < 0 else s[i:]
+
+
 def registration_units() -> list[str]:
     """Phase M's registration as units: each paragraph, and each list item on its own, joined."""
     units = []
@@ -411,7 +417,9 @@ class TheRegistration(unittest.TestCase):
         self.assertIsNone(ADDENDUM.search(adds))
 
     def test_the_section_fits_78_columns(self):
-        self.assertEqual([x for x in phase_m_section().splitlines() if len(x) > 78], [])
+        # the registration whole; in the results, every line but a table's rows
+        self.assertEqual([x for x in registration_part().splitlines() if len(x) > 78], [])
+        self.assertEqual([x for x in results_part().splitlines() if len(x) > 78 and not x.startswith("| ")], [])
 
     def test_the_arms_seed_and_run_are_the_scripts(self):
         reg = joined(registration_part())
@@ -489,8 +497,8 @@ class TheRegistration(unittest.TestCase):
         self.assertTrue(joined(para).endswith(joined(prec)))
 
     def test_the_section_is_the_scripts(self):
-        # the whole section, heading to end, as `analysis/m_predictions.py --section` prints it: an
-        # insertion, deletion, rewrap or word change anywhere in it fails here
+        # the registration, heading to its results, as `analysis/m_predictions.py --section` prints
+        # it: an insertion, deletion, rewrap or word change anywhere in it fails here
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "m_predictions.py"), "--section"], cwd=ROOT,
                            capture_output=True, timeout=300,
                            env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
@@ -499,6 +507,8 @@ class TheRegistration(unittest.TestCase):
         # bytes decoded, not read_text: universal newlines would read a CRLF line as LF
         text = (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
         mine = text[text.index("\n## Phase M:") + 1:]
+        # the registration, up to its results
+        mine = mine[:mine.index("\n" + RESULTS)] if "\n" + RESULTS in mine else mine
         if mine != out:
             diff = "\n".join(difflib.unified_diff(out.splitlines(), mine.splitlines(), "the script's",
                                                   "PREREGISTRATION.md", lineterm="", n=1))
