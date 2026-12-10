@@ -1166,7 +1166,7 @@ class TheDecision(unittest.TestCase):
         for gated, kn, why in ((True, "holds", "no verdicts in this run"),
                                (False, "text fails", "the known negative's text part fails, so the files are not "
                                                      "shown to decode the main model alike"),
-                               (False, "not judged", "the known negative's is not judged, so the files are not shown "
+                               (False, "not judged", "the known negative is not judged, so the files are not shown "
                                                      "to decode the main model alike")):
             for failing, setting, d1 in (((), 2, 1), ((OLD[2],), None, 1), ((OLD[1],), 2, None),
                                          ((OLD[1], OLD[2]), None, None)):
@@ -1529,6 +1529,25 @@ class TheDescribed(unittest.TestCase):
         self.assertIn("; chosen: depth 2; no decision is taken (the known negative's text part fails or it is not "
                       "judged), so the new file has no setting\n", out)
         self.assertNotIn("the new file's setting:", out)
+        self.assertIn("\nThe known negative's text part fails: the files are not shown to decode the main model "
+                      "alike, so the head and the switch give no verdicts", out)
+        # the known negative not judged: the old baseline short of blocks at twelve prompts, the new depths judged
+        run = MRun()
+        for p in ORDER[:12]:
+            for b in range(7):
+                run.drop(OB, b, p)
+        gd, cs, kn, ch, depth, data = judged(run)
+        self.assertEqual(kn, "not judged")
+        self.assertTrue(all(c["judged"] for c in cs["pos"].values()))
+        self.assertEqual(cs["head"][2]["why"], "the known negative is not judged")
+        rc, out = run.report()
+        self.assertIn("; chosen: depth 2; no decision is taken (the known negative's text part fails or it is not "
+                      "judged), so the new file has no setting\n", out)
+        self.assertNotIn("the new file's setting:", out)
+        self.assertIn("\nThe known negative is not judged: the files are not shown to decode the main model alike",
+                      out)
+        self.assertIn("- no decision (the known negative is not judged, so the files are not shown to decode the "
+                      "main model alike)\n", out)
         rc, out = MRun().report()
         self.assertIn("; chosen: depth 2; the new file's setting: depth 2\n", out)
 
@@ -1541,6 +1560,21 @@ class TheDescribed(unittest.TestCase):
                          "head depth 2 ", f"choice {NEW[1]} against {NEW[3]} ", f"post's claim {NEW[4]} against ",
                          f"switch {NEW[2]} over {NB} against {OLD[2]} over {OB} "):
                 self.assertIn(name, x)
+        # the values: the known negative the new baseline over the old, the switch a difference in differences
+        run, (gd, cs, kn, ch, depth, data) = clean()
+        kind = sorted({m["kind"] for m in META.values() if m.get("kind")})[1]
+        line = next(x for x in lines if x.startswith(f"  - {kind}: "))
+        mine = [p for p in ORDER if META[p]["kind"] == kind]
+
+        def mean_of(vals):
+            v = [x for (p, _), x in vals.items() if p in mine]
+            return GR.ratio(sum(v) / len(v))
+        self.assertIn(f"known negative {NB} against {OB} {mean_of(gd.d(NB, OB)[0])};", line)
+        self.assertIn(f"switch {NEW[2]} over {NB} against {OLD[2]} over {OB} {mean_of(gd.did(NEW[2], OLD[2])[0])}",
+                      line)
+        self.assertIn(f"choice {NEW[1]} against {NEW[3]} {mean_of(gd.d(NEW[1], NEW[3])[0])};", line)
+        self.assertNotEqual(mean_of(gd.d(NB, OB)[0]), mean_of(gd.d(OB, NB)[0]))
+        self.assertNotEqual(mean_of(gd.did(NEW[2], OLD[2])[0]), mean_of(gd.d(NEW[2], OLD[2])[0]))
 
 
 class TheRetries(unittest.TestCase):

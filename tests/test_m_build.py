@@ -281,6 +281,15 @@ class TheBuild(unittest.TestCase):
         self.assertNotIn(NAME, fx.new_dir_files())
         self.assertEqual([x for x in fx.new_dir_files() if x.endswith(".part")], [])
 
+    def test_free_space_of_exactly_the_new_files_size_is_enough(self):
+        fx = Fixture(self)
+        real = shutil.disk_usage
+        with mock.patch.object(FM.shutil, "disk_usage",
+                               side_effect=lambda path: real(path)._replace(free=len(fx.old_bytes))):
+            rc, out, err = fx.run()
+        self.assertEqual((rc, err), (0, ""), out + err)
+        self.assertEqual(sha((fx.new_dir / NAME).read_bytes()), fx.fields["new_sha"])
+
     def test_blk40_last_in_the_file_runs_to_its_end(self):
         fx = Fixture(self, AT_END)
         self.assertEqual(fx.hi, len(fx.old_bytes))

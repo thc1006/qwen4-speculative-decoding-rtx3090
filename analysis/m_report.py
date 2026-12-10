@@ -97,6 +97,8 @@ STORY_TOL = MP.STORY_TOL               # 0.03
 COLLAPSE = D.COLLAPSE
 CPUS = G.CPUS
 SHOWN_SLOWER = "more than 2 % slower"
+# why the head and the switch give no verdicts and no decision is taken
+KN_WHY = {"text fails": "the known negative's text part fails", "not judged": "the known negative is not judged"}
 NO_SPEC = "no speculation"
 
 
@@ -669,7 +671,7 @@ def why_not(c: dict, failing: set, gated: bool, kn: str | None = None) -> str | 
     if gated:
         return "no verdicts in this run"
     if kn is not None and kn in ("text fails", "not judged"):
-        return f"the known negative's {'text part fails' if kn == 'text fails' else 'is not judged'}"
+        return KN_WHY[kn]
     bad = [a for a in c["arms"] if a in failing]
     if bad:
         return f"{', '.join(bad)} failing the crash rule"
@@ -821,7 +823,7 @@ def decision(cs: dict, ch: dict | None, sw: dict | None, depth: int | None, fail
     o1 = OLD[1] in failing
     if gated or kn in ("text fails", "not judged"):
         out["why"] = ("no verdicts in this run" if gated else
-                      f"the known negative's {'text part fails' if kn == 'text fails' else 'is not judged'}, so the "
+                      f"{KN_WHY[kn]}, so the "
                       f"files are not shown to decode the main model alike")
         out["setting"] = None if SWITCH_OLD in failing else 2
         out["depth1"] = ("old", None if o1 else 1)
@@ -1401,7 +1403,7 @@ def reading(run_dir: Path, data: dict) -> int:
     if sw is not None:
         print(row_of(sw, f"; r {GM.fmt(sw['r'], '.4f')}"))
     if not gated and kn in ("text fails", "not judged"):
-        print(f"\nThe known negative's {'text part fails' if kn == 'text fails' else 'is not judged'}: the files are "
+        print(f"\n{KN_WHY[kn][0].upper()}{KN_WHY[kn][1:]}: the files are "
               f"not shown to decode the main model alike, so the head and the switch give no verdicts and no decision "
               f"is taken; the comparisons within the new file are judged.")
     elif not gated and kn == "rate fails":

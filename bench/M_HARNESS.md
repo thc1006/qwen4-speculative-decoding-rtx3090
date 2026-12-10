@@ -77,8 +77,8 @@ the real section gives the registered values (`TheRegistration`).
   `test_the_registered_files_pass_and_the_record_line`). The three distinct
   files are hashed in parallel threads, after the load average and the quiet
   host are checked and before the preflight's tests: the threads' reads put
-  them in the load, and the check of a load below 1.0 would otherwise refuse
-  every pilot and run (`TheDriverRunsM1.test_the_hash_runs_after_the_load_and_quiet_host_checks`).
+  them in the load, and the check of a load below 1.0 would otherwise usually
+  refuse a pilot or a run (`TheDriverRunsM1.test_the_hash_runs_after_the_load_and_quiet_host_checks`).
   The bench host has 31 GB of memory, so most of the 52.5 GB (20.5, 20.5 and
   11.5 GB) is read from disk: at about 1.3 GB/s, the rate read from Phase H's
   host.log, the driver's hash takes 20 to 40 s. The runner hashes the files
