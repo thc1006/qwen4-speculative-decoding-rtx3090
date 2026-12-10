@@ -720,8 +720,9 @@ offsets.
   dolly, GSM8K and HumanEval in Phases H and M; responses up to 512 tokens,
   thinking on, greedy decoding.
 - Mostly one request at a time; Phase D measured four and eight in flight.
-- One session for each phase; only Phase A was repeated, as A2. Phase M's
-  comparison of its old-file arms with Phase H's run is across two sessions.
+- Each comparison ran in one session; only Phase A was repeated, as A2, a day
+  later. Phase M's old-file arms against Phase H's run of them compare two
+  sessions.
 - Long prompts only in Phase G: four novels and four sets of llama.cpp source
   files, up to 113,659 tokens, with MTP at depths 1 and 2 and an f16 K/V
   cache. Phase B filled the cache to 131,072 tokens with llama-bench's random

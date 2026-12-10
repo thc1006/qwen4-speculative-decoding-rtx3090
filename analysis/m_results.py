@@ -643,8 +643,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "each in Phase G, and 100 prompts from dolly, GSM8K and HumanEval in Phases H and M; responses up to 512 "
         "tokens, thinking on, greedy decoding.", initial="- ", indent="  ")
     out["README.md, not covered: sessions"] = para(
-        "One session for each phase; only Phase A was repeated, as A2. Phase M's comparison of its old-file arms "
-        "with Phase H's run is across two sessions.", initial="- ", indent="  ")
+        "Each comparison ran in one session; only Phase A was repeated, as A2, a day later. Phase M's old-file arms "
+        "against Phase H's run of them compare two sessions.", initial="- ", indent="  ")
     out["README.md, the GPU row"] = (
         "| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); +100 MHz graphics and +800 "
         "MT/s memory offsets in every phase but G, H and M, which ran at stock clocks |")
