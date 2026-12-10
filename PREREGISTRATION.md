@@ -4936,10 +4936,10 @@ shows the new file slower, and the head at depth 1 blocks the move of the
 depth-1 settings, when the interval's upper end less r is below 1. A decision
 moves later phases, and taking r on the remainder's side alone would let k
 above 1 move the depth-1 settings to a new file truly at 0.9933 at depth 1
-with probability 0.487 at k of 1/0.989. This holds whether the known
-negative's rate part passes or fails. With the planning step costs r is 0.14 %
-at depth 1, 0.20 % at depth 2 and 0.23 % at depth 3 for k of 0.995, and
-0.31 %, 0.43 % and 0.52 % for 0.989.
+with probability 0.487 at k of 1/0.989 with none of the offset in the main
+model's pass. This holds whether the known negative's rate part passes or
+fails. With the planning step costs r is 0.14 % at depth 1, 0.20 % at depth 2
+and 0.23 % at depth 3 for k of 0.995, and 0.31 %, 0.43 % and 0.52 % for 0.989.
 
 Requests of 65,536 tokens or more keep Phase G's depth 1, and phases with
 thinking off or requests in flight keep depth 1, as Phase E decided. They move

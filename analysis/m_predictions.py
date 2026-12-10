@@ -1069,8 +1069,9 @@ def figures() -> str:
               + " |")
     offs = (1.000, 0.995, 0.989)
     h2 = {s: src[s][2] for s in (REGISTERED + "-low", "T", "D")}
-    # an offset confined to the main model's forward pass: a step spends 1 / c(N) of its time there, so a
-    # difference in differences keeps at most (1 - 1 / c(N)) of the offset's log
+    # an offset confined to the main model's forward pass: a difference in differences keeps
+    # |log(1/c + k (1 - 1/c))| of it if the old file's pass carries it and |log(1/c + (1 - 1/c) / k)| if the
+    # new file's does, each with its own arm's c; remainder() takes the larger
     res = {(n, o): remainder(c[n], c[n], o) for n in HEAD_DEPTHS for o in offs}
     print("\nAn offset between the baselines confined to the main model's forward pass is cancelled by a "
           "difference in differences only for the part of a step spent there: |log(1/c + k (1 - 1/c))| of it "
@@ -1101,8 +1102,9 @@ def figures() -> str:
           + ": " + ", ".join(f"{h1t[(o, 1)]:.3f} / {h1t[(o, -1)]:.3f}" for o in offs) + ".")
 
     # ---- the guard. Under this model, an offset between the baselines that lies only in the main model's
-    # forward pass, a difference in differences keeps |log(1/c + k (1 - 1/c))| of it, c the step cost of the
-    # arm that carries it; k cannot tell which file's pass carries it, so r is the larger of the two arms'.
+    # forward pass, a difference in differences keeps |log(1/c + k (1 - 1/c))| of it if the old file's pass
+    # carries it and |log(1/c + (1 - 1/c) / k)| if the new file's does, each with its own arm's c; k cannot
+    # tell which file's pass carries it, so r is the larger of the two (remainder()).
     # With k below 1 it can only favour the new file, above 1 only the old. The head's verdicts take r on
     # that side; the two decisions (the switch and the depth-1 move) on the old file's side whatever k.
     ks = (1.000, 0.995, 0.992, 0.989)
@@ -1415,7 +1417,7 @@ def figures() -> str:
             "depth-1 settings, when the interval's upper end less r is below 1. A decision moves later phases, "
             "and taking r on the remainder's side alone would let k above 1 move the depth-1 settings to a new "
             f"file truly at {src['T'][1]:.4f} at depth 1 with probability {1 - g1v[len(ks) - 1]:.3f} at k of "
-            f"1/{ks[-1]:.3f}. This "
+            f"1/{ks[-1]:.3f} with none of the offset in the main model's pass. This "
             "holds whether the known negative's rate part passes or fails. With the planning step costs r is "
             f"{100 * g_r[(1, 0.995)]:.2f} % at depth 1, {100 * g_r[(2, 0.995)]:.2f} % at depth 2 and "
             f"{100 * g_r[(3, 0.995)]:.2f} % at depth 3 for k of 0.995, and {100 * g_r[(1, 0.989)]:.2f} %, "
