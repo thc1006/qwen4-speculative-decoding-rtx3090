@@ -38,6 +38,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import m_predictions as MP  # noqa: E402
+import m_results as MR  # noqa: E402
 
 OUTPUT = ROOT / "analysis" / "m_predictions_output.md"
 PROVENANCE = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
@@ -686,72 +687,6 @@ def piece_prompts() -> set[str]:
     return tags
 
 
-def readme_sentences(f: dict) -> list[str]:
-    """The README's sentences that carry the run's figures, directions and verdicts, built from the report."""
-    by = f["by"]
-    head = {n: by[("head", (n,))] for n in (1, 2, 3)}
-    pos = {n: by[("positive control", (n,))] for n in range(1, 6)}
-    ch = {n: by[("choice", (n, f["reference"]))] for n in (1, 2, 4, 5)}
-    cl = {n: by[("post's claim", (n, 2))] for n in (3, 4, 5)}
-    sw = by[("switch", (2, 2))]
-    acc = f["acc"]
-    old3, new3 = acc["spec-mtpe-n3-pr33778"]["pos"], acc["spec-mtpe-n3-pr33778-mtp1207"]["pos"]
-    u = f["unsloth"]
-    k = f["kinds"]
-    h_old = dict((a, (x, lo, hi)) for a, x, lo, hi in f["vs_h"])
-    pred = {n: (v, r) for n, v, r in f["predictions"]}
-    hits = sorted({n for n, v, _ in f["predictions"] if v == "hit"})
-    misses = sorted({n for n, v, _ in f["predictions"] if v == "miss"})
-    pct = f"{(1 - float(head[1]['ratio'])) * 100:.1f}"
-    words = {1: "one", 2: "two", 3: "three"}
-    return [
-        f"All {f['counted'][1]:,} requests counted, and none crashed.",
-        f"Without speculation the two files' ratio was {f['kn'][0]}, its 90 % interval, {f['kn'][1]} to "
-        f"{f['kn'][2]}, within 0.99 to 1.01, and the two baselines gave the same text for every prompt in every "
-        "block, so the known negative held.",
-        f"At depth 1 the new head ran at {head[1]['ratio']} of the old head's rate, {pct} % slower, and was shown "
-        f"{head[1]['verdict'].split(';')[0]}; at depths 2 and 3 it ran at {head[2]['ratio']} and {head[3]['ratio']} "
-        f"times it and was shown {head[2]['verdict'].split(';')[0]}.",
-        f"the two heads gave the same text in all {sum(int(b) for _, _, b in f['texts']):,} request pairs.",
-        f"Depth {f['reference']} had the highest estimate against no speculation, {pos[f['reference']]['ratio']}, "
-        f"and depth 2 ran at {ch[2]['ratio']} of it.",
-        f"Depth 2's one-sided upper bound against depth {f['reference']}, {ch[2]['hi']}, is above 0.98, so depth 2 "
-        "is within 2 % and the rule chose it.",
-        f"Depth 1, at {ch[1]['ratio']} of depth {f['reference']}, was shown {ch[1]['verdict']}; depths 4 and 5 "
-        "were within 2 % as well.",
-        f"Against depth 2, depth 3 ran at {cl[3]['ratio']}, depth 4 at {cl[4]['ratio']} and depth 5 at "
-        f"{cl[5]['ratio']}, and none was shown faster or slower (98.33 %: {cl[3]['lo']} to {cl[3]['hi']}, "
-        f"{cl[4]['lo']} to {cl[4]['hi']} and {cl[5]['lo']} to {cl[5]['hi']}); depth 2 did not have the highest "
-        "estimate.",
-        f"Here at depth 3 it went from {old3[0]}, {old3[1]} and {old3[2]} to {new3[0]}, {new3[1]} and {new3[2]}: "
-        f"down {u[0][1:]} at position 1 and up {u[2][1:]} and {u[4][1:]} at positions 2 and 3, so unsloth's "
-        "account held as registered",
-        f"rose at every depth from 1 to 5, from {k['code'][('pos', 1)]} and {k['math'][('pos', 1)]} at depth 1 to "
-        f"{k['code'][('pos', 5)]} and {k['math'][('pos', 5)]} at depth 5.",
-        f"On brainstorming, creative writing and general questions it was highest at depth 2, "
-        f"{k['brainstorming'][('pos', 2)]}, {k['creative_writing'][('pos', 2)]} and {k['general_qa'][('pos', 2)]}, "
-        f"and fell to {k['brainstorming'][('pos', 5)]}, {k['creative_writing'][('pos', 5)]} and "
-        f"{k['general_qa'][('pos', 5)]} at depth 5.",
-        f"Depth 3 over depth 2 was {k['code'][('claim', 3)]} on code and {k['math'][('claim', 3)]} on maths, and "
-        f"{k['brainstorming'][('claim', 3)]}, {k['creative_writing'][('claim', 3)]} and "
-        f"{k['general_qa'][('claim', 3)]} on those {words[3]} kinds.",
-        f"Against Phase H's run of each they ran at {h_old['baseline-pr33778'][0]}, "
-        f"{h_old['spec-mtpe-n1-pr33778'][0]} and {h_old['spec-mtpe-n2-pr33778'][0]}, each 95 % interval "
-        f"containing 1, and depths 1 and 2 round to Phase H's {pred['2'][1].replace(', ', ' and ')}.",
-        f"Predictions {', '.join(hits[:-1])} and {hits[-1]} hit.",
-        f"Prediction {misses[0]} missed because depth 1's ratio rounds to "
-        f"{re.search(r'depth 1 ([0-9.]+)', pred['3'][1]).group(1)}, not the "
-        f"{predicted_ratio_1()} predicted; depths 2 and 3 were in their ranges.",
-        f"Prediction {misses[1]} missed because depth 3 was not shown faster than depth 2.",
-        f"Prediction {misses[2]} missed because the share accepting position 1 fell by {u[0][1:]}, within the "
-        "0.03 by which the account holds there,",
-        f"Later phases use the {f['later'][0]} file at depth {f['later'][1]}, for {f['later'][2]}: the new file at "
-        f"depth 2 against the old file at depth 2 was {sw['ratio']} (95 %: {sw['lo']} to {sw['hi']}), not shown "
-        "slower.",
-        f"stay on the {f['depth1'][0]} file at depth {f['depth1'][1]}, because the new head was shown slower there.",
-    ]
-
-
 def predicted_ratio_1() -> str:
     """The registration's depth-1 prediction (prediction 3), read where analysis/m_report.py reads it."""
     return re.search(r"point estimates rounded to two decimals: depth 1 ([0-9.]+),",
@@ -975,32 +910,136 @@ class TheReadme(unittest.TestCase):
         self.assertIn(f"faster than no speculation, its {f['by'][('positive control', (1,))]['level'][:-3]} % "
                       "interval above 1.01", joined(sec))
 
-    def test_the_readmes_sentences_are_the_reports(self):
-        sec = joined(readme_m_section(readme()))
-        for s in readme_sentences(report_facts()):
-            with self.subTest(s=s[:60]):
-                self.assertEqual(sec.count(s), 1, s)
 
-    def test_the_bullet_and_the_row_are_the_reports(self):
-        f = report_facts()
-        by, text = f["by"], readme()
-        h = [by[("head", (d,))]["ratio"] for d in (1, 2, 3)]
-        bullet, row = joined(readme_m_bullet(text)), readme_m_row(text)
-        self.assertIn(f"decoding ran {by[('positive control', (2,))]['ratio']} times as fast as without speculation "
-                      f"at depth 2 and {by[('positive control', (3,))]['ratio']} at depth 3, against "
-                      f"{f['old']['spec-mtpe-n2-pr33778']} and {f['old']['spec-mtpe-n3-pr33778']} with the old one.",
-                      bullet)
-        self.assertIn(f"the new head ran at {h[1]} and {h[2]} times the old head's rate at those depths and at "
-                      f"{h[0]} at depth 1.", bullet)
-        self.assertIn(f"Phase A's rule chose depth {f['chosen']}, within 2 % of depth {f['reference']}.", bullet)
-        self.assertIn(f"Later phases use the {f['later'][0]} file at depth {f['later'][1]} for one request at a "
-                      f"time; the depth-1 settings stay on the {f['depth1'][0]} file.", bullet)
-        self.assertIn(f"| New head against old: {h[0]} at depth 1, {h[1]} at depth 2, {h[2]} at depth 3. Depth "
-                      f"{f['chosen']} chosen, within 2 % of depth {f['reference']}; later phases use the "
-                      f"{f['later'][0]} file at depth {f['later'][1]} for one request at a time, the depth-1 "
-                      f"settings the {f['depth1'][0]} file at depth {f['depth1'][1]}. |", row)
-        self.assertEqual([by[("head", (d,))]["verdict"].split(";")[0] for d in (1, 2, 3)],
-                         ["slower", "faster", "faster"])
+class TheTexts(unittest.TestCase):
+    """analysis/m_results.py prints every part of the documents that states Phase M's results; each
+    committed part is that text byte for byte, in its place, and no other part names Phase M."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.t = MR.texts(RUN)
+
+    def test_the_script_runs_and_prints_each_text(self):
+        p = subprocess.run([sys.executable, str(ROOT / "analysis" / "m_results.py"), str(RUN.relative_to(ROOT))],
+                           cwd=ROOT, capture_output=True, timeout=300,
+                           env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
+        out = p.stdout.decode("utf-8")
+        self.assertEqual(out, "".join(f"<!-- {k} -->\n{v}\n\n" for k, v in self.t.items()))
+
+    def test_the_results_subsection_is_the_scripts(self):
+        # bytes decoded, not read_text: universal newlines would read a CRLF line as LF
+        text = (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
+        mine = text[text.index("\n" + RESULTS):]
+        self.assertEqual(mine, "\n" + self.t["PREREGISTRATION.md, the results"] + "\n")
+
+    def test_the_readme_section_is_the_scripts(self):
+        text = (ROOT / "README.md").read_bytes().decode("utf-8")
+        self.assertEqual(readme_m_section(text), "\n" + self.t["README.md, the Phase M section"] + "\n")
+
+    def test_every_other_readme_part_is_the_scripts_once(self):
+        text = (ROOT / "README.md").read_bytes().decode("utf-8")
+        for name, block in self.t.items():
+            if name.startswith("README.md, ") and name != "README.md, the Phase M section":
+                with self.subTest(part=name):
+                    self.assertEqual(text.count("\n" + block + "\n"), 1)
+
+    def test_the_xid_paragraph_is_the_scripts(self):
+        text = (ROOT / "docs" / "xid_findings.md").read_bytes().decode("utf-8")
+        block = self.t["docs/xid_findings.md, Phase M"]
+        self.assertTrue(text.endswith("\n\n" + block + "\n"))
+        self.assertEqual(text.count("Phase M"), block.count("Phase M"))
+
+    def test_no_other_readme_part_names_phase_m(self):
+        # what the script does not print cannot name Phase M, its file or its figures: a sentence
+        # added outside the printed parts fails here
+        text = (ROOT / "README.md").read_bytes().decode("utf-8")
+        for block in self.t.values():
+            text = text.replace("\n" + block + "\n", "\n\n")
+        for marker in ("Phase M", " and M", "[M](", "mtp1207", "MTP weights", "MTP layer", "9bf17588",
+                       "10,000", "2026-12-11", "m1_2026"):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, text)
+
+    def test_the_section_and_the_results_are_whole(self):
+        # each printed part starts and ends where its neighbours do: no paragraph of the section, the
+        # results or the README is left outside the parts compared
+        res = results_part()
+        self.assertTrue(res.endswith("\n") and not res.endswith("\n\n"))
+        sec = readme_m_section(readme())
+        self.assertTrue(sec.startswith("\n" + README_HEADING + "\n"))
+        after = readme()[readme().index(sec) + len(sec):]
+        self.assertTrue(after.startswith("\n## The crashes\n"))
+
+
+class TheTextsRefuse(unittest.TestCase):
+    """analysis/m_results.py stops, and prints nothing, when the report's figures do not fit its
+    words: each direction, order and verdict word it prints is checked."""
+
+    def refused(self, old: str, new: str, why: str) -> None:
+        rep = report()
+        self.assertEqual(rep.count(old), 1, old)
+        with self.assertRaises(SystemExit) as e:
+            MR.texts(RUN, rep.replace(old, new))
+        self.assertIn(why, str(e.exception))
+
+    def test_the_head_at_depth_1_not_shown_slower(self):
+        self.refused("| 47.8 | slower; r 0.0001, k 1.0003; blocks the depth-1 move |",
+                     "| 47.8 | not shown either way; r 0.0001, k 1.0003 |", "the head at depth 1 is not shown slower")
+
+    def test_the_head_at_depth_3_not_faster(self):
+        self.refused("| head | depth 3 | 100 | 10 | 1.1157 |", "| head | depth 3 | 100 | 10 | 0.9157 |",
+                     "head at depth 3")
+
+    def test_the_posts_claim_settled(self):
+        self.refused("### The post's claim: not settled", "### The post's claim: fails", "the post's claim")
+
+    def test_a_claim_row_with_a_verdict(self):
+        self.refused("| 100.3 | not shown either way |", "| 100.3 | slower |", "the post's claim")
+
+    def test_a_choice_row_with_another_verdict(self):
+        self.refused("| 99.9 | near |", "| 99.9 | more than 2 % slower |", "the choice's verdicts")
+
+    def test_code_not_rising_at_every_depth(self):
+        self.refused("against baseline-pr33778-mtp1207 1.8880;", "against baseline-pr33778-mtp1207 1.9880;",
+                     "code does not rise at every depth")
+
+    def test_a_chat_kind_not_highest_at_depth_2(self):
+        self.refused("against baseline-pr33778-mtp1207 1.2287;", "against baseline-pr33778-mtp1207 1.2787;",
+                     "brainstorming is not highest at depth 2")
+
+    def test_the_first_position_accepted_more_often(self):
+        self.refused("acceptance by draft position position 1 0.776,", "acceptance by draft position position 1 0.876,",
+                     "acceptance by position at depth 3")
+
+    def test_unsloths_account_failing(self):
+        self.refused("position 1 -0.028 (holds)", "position 1 -0.028 (fails)", "unsloth's account")
+
+    def test_a_prediction_scored_otherwise(self):
+        self.refused("depth 3 is shown faster than depth 2: miss", "depth 3 is shown faster than depth 2: hit",
+                     "the predictions scored")
+
+    def test_the_known_negative_failing(self):
+        self.refused("0 differing in every block); holds", "0 differing in every block); rate fails",
+                     "the known negative did not hold")
+
+    def test_the_depth_1_settings_on_the_new_file(self):
+        self.refused("- the depth-1 settings: the old file, depth 1", "- the depth-1 settings: the new file, depth 1",
+                     "the decision")
+
+    def test_phase_hs_run_outside_the_interval(self):
+        self.refused("against Phase H's run of it: 0.9994 (0.9983 to 1.0005, 95 %)",
+                     "against Phase H's run of it: 0.9994 (0.9983 to 0.9995, 95 %)", "against Phase H")
+
+    def test_a_crash(self):
+        self.refused("- spec-mtpe-n3-pr33778 against baseline-pr33778: 0 own crashes",
+                     "- spec-mtpe-n3-pr33778 against baseline-pr33778: 1 own crashes", "an arm crashed")
+
+    def test_a_wrapped_line_that_reads_as_a_list(self):
+        with self.assertRaises(SystemExit) as e:
+            MR.para("x " * 39 + "1. y")
+        self.assertIn("a wrapped line reads as Markdown", str(e.exception))
+        self.assertEqual(MR.para("x " * 39 + "#33778 y").split("\n")[1], "#33778 y")
 
 
 if __name__ == "__main__":

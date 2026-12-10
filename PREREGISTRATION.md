@@ -5133,8 +5133,8 @@ Run `results/m1_20261210_164550`, on main at 3a32e33, after the load pilot
 `results/pilot/mload_20261210_161733` on the same commit, which the driver's
 control accepted (`m_control_check.txt`). The driver started at 16:45 on
 2026-12-10, the square ran from 17:08:20 to 01:13:24 the next day (29,104 s,
-or 8.1 h, against the 7.67 to 7.97 h of "Cost", which leave out loading a
-file from disk), and the driver wrote `RUN_COMPLETE` at 01:13:24. Report:
+or 8.1 h, against the 7.67 to 7.97 h of "Cost", which leave out loading a file
+from disk), and the driver wrote `RUN_COMPLETE` at 01:13:24. Report:
 `analysis/m_report_m1_20261210_164550.md` (`analysis/m_report.py`, which
 reproduces it byte for byte from the run's directory). The run gives verdicts.
 
@@ -5147,9 +5147,9 @@ back 0 and 0, recorded maximum clocks of 2,130 and 9,751 MHz and passed
 and +800, read them back and passed `--expect` (`offsets.txt`).
 
 **Requests and crashes.** 10,000 of 10,000 requests counted: ten arms, ten
-blocks, 100 prompts. Every request counted at its first attempt, so both
-retry rounds had nothing to send, and no prompt was left out by the 32-token
-or ending rule. No server crashed and nothing hung: no P, D or O crash in any
+blocks, 100 prompts. Every request counted at its first attempt, so both retry
+rounds had nothing to send, and no prompt was left out by the 32-token or
+ending rule. No server crashed and nothing hung: no P, D or O crash in any
 arm, and `kernel.log` holds no Xid line ("-- No entries --"). The crash rule
 finds none of the eight MTP arms failing (each 0 own crashes against its
 baseline's 0, p 1.0000). The 17 prompts processed in a piece of 150 to 340
@@ -5181,14 +5181,14 @@ registered one-sided 98.75 % bound, and 95 % for the switch):
 | switch | the new file at depth 2 against the old file at depth 2 | 1.0348 | 1.0282 to 1.0413 | the new file not shown slower |
 
 The known negative held: without speculation the two files' 90 % interval,
-0.9994 to 1.0012, lies within 0.99 to 1.01, and none of the 100 prompts
-judged on text had baselines that differed in any block. The guard took k,
-the known negative's estimate, as 1.0003, which left a remainder r of 0.0001
-for the head at each depth and for the switch. With the new head, MTP's rate
-against its own file's baseline was lower at depth 1 and higher at depths 2
-and 3 than with the old head, and its tokens a step moved the same way:
-0.9876, 1.0385 and 1.1234 (described). The two heads gave the same text in
-all 3,000 pairs, 1,000 at each depth (described, not judged).
+0.9994 to 1.0012, lies within 0.99 to 1.01, and none of the 100 prompts judged
+on text had baselines that differed in any block. The guard took k, the known
+negative's estimate, as 1.0003, which left a remainder r of 0.0001 for the
+head at each depth and for the switch. With the new head, MTP's rate against
+its own file's baseline was lower at depth 1 and higher at depths 2 and 3 than
+with the old head, and its tokens a step moved the same way: 0.9876, 1.0385
+and 1.1234 (described). The two heads gave the same text in all 3,000 pairs,
+1,000 at each depth (described, not judged).
 
 **Decision.** Every new MTP arm's lower bound is above 1.01, so all five
 depths are eligible. Depth 3 has the highest estimate and is the reference;
@@ -5200,8 +5200,8 @@ new file slower than the old file at depth 2, so later phases use the new file
 at depth 2, for one request at a time, with thinking on, on prompts below
 65,536 tokens, on the #33778 build. The head at depth 1 is shown slower with
 the guard on the old file's side, so requests of 65,536 tokens or more, and
-phases with thinking off or requests in flight, stay on the old file at depth
-1. Both files are kept on disk. Phase I's registration is to be revised,
+phases with thinking off or requests in flight, stay at depth 1 on the old
+file. Both files are kept on disk. Phase I's registration is to be revised,
 before any Phase I data and in a commit of its own, to run on the new file;
 the setting is depth 2, so Phase I's depth-2 arm stays at depth 2. Phases J
 and K use the new file. The decision was measured with the card at stock
@@ -5222,14 +5222,14 @@ clocks.
 | 7. unsloth's account at depth 3 fails at position 1 and holds at positions 2 and 3 | miss: -0.028, +0.105, +0.239 |
 | 8. the switch does not show the new file slower | hit |
 
-Prediction 3 missed at depth 1 alone: its ratio, 1.2849, rounds to 1.28,
-below the 1.29 predicted; depths 2 and 3, at 1.43 and 1.45, were in their
-ranges. Prediction 6 missed: depth 3 over depth 2 was 1.0129, and its 98.33 %
+Prediction 3 missed at depth 1 alone: its ratio, 1.2849, rounds to 1.28, below
+the 1.29 predicted; depths 2 and 3, at 1.43 and 1.45, were in their ranges.
+Prediction 6 missed: depth 3 over depth 2 was 1.0129, and its 98.33 %
 interval, 0.9963 to 1.0297, contains 1, so depth 3 was not shown faster.
 Prediction 7 missed at position 1: the share of steps accepting it fell by
 0.028 with the new head, within the 0.03 by which the account holds there,
-where the smoke test's factors had given a fall of 0.077; at positions 2 and
-3 it rose by 0.105 and 0.239. unsloth's account therefore held at all three
+where the smoke test's factors had given a fall of 0.077; at positions 2 and 3
+it rose by 0.105 and 0.239. unsloth's account therefore held at all three
 positions, as U's factors had given. Predictions 1 and 5, marked as ones that
 may fail, hit: the new baseline ran at 1.0003 of the old one's rate, not at
 the smoke test's 0.9887, and depth 2 was chosen with depth 3 the reference.
@@ -5242,18 +5242,18 @@ and 0.587 against 0.804 and 0.473; at depth 3, 0.776, 0.574 and 0.432 against
 0.804, 0.469 and 0.193. On the new file, tokens a step were 1.793, 2.368,
 2.785, 3.085 and 3.303 at depths 1 to 5; on the old file, 1.815, 2.278 and
 2.466 at depths 1 to 3. The step costs of the two heads at the same depth were
-1.394 and 1.395 at depth 1, 1.644 and 1.652 at depth 2, and 1.895 and 1.918
-at depth 3. The old file's MTP arms ran at 1.3021, 1.3857 and 1.3016 of its
-baseline at depths 1 to 3. The old file's three arms that Phase H ran,
-against Phase H's run of each: 0.9999 for the baseline, 0.9994 at depth 1 and
-0.9999 at depth 2, each 95 % interval containing 1. Over only the 49 prompts
-whose every request reached 512 tokens (51 left out, so none is judged),
-depths 3, 4 and 5 over depth 2 were 0.9887, 0.9669 and 0.9217, and the head
-0.9860, 1.0297 and 1.1039 at depths 1 to 3. By kind of prompt (geometric
-means of per-request ratios), on code and maths the new file's rate against
-no speculation rose at every depth from 1 to 5, from 1.3819 and 1.3715 at
-depth 1 to 1.9254 and 1.8574 at depth 5; on brainstorming, creative writing
-and general questions it was highest at depth 2, 1.2562, 1.2619 and 1.2657,
-and fell to 1.0978, 1.0936 and 1.1066 at depth 5. In decode windows the card
-ran at a mean SM clock of 1,919 to 1,922 MHz in every arm, at 352 and 353 W
-without speculation and at 358 to 395 W with it.
+1.394 and 1.395 at depth 1, 1.644 and 1.652 at depth 2, and 1.895 and 1.918 at
+depth 3. The old file's MTP arms ran at 1.3021, 1.3857 and 1.3016 of its
+baseline at depths 1 to 3. The old file's three arms that Phase H ran, against
+Phase H's run of each: 0.9999 for the baseline, 0.9994 at depth 1 and 0.9999
+at depth 2, each 95 % interval containing 1. Over only the 49 prompts whose
+every request reached 512 tokens (51 left out, so none is judged), depths 3, 4
+and 5 over depth 2 were 0.9887, 0.9669 and 0.9217, and the head 0.9860, 1.0297
+and 1.1039 at depths 1 to 3. By kind of prompt (geometric means of per-request
+ratios), on code and maths the new file's rate against no speculation rose at
+every depth from 1 to 5, from 1.3819 and 1.3715 at depth 1 to 1.9254 and
+1.8574 at depth 5; on brainstorming, creative writing and general questions it
+was highest at depth 2, 1.2562, 1.2619 and 1.2657, and fell to 1.0978, 1.0936
+and 1.1066 at depth 5. In decode windows the card ran at a mean SM clock of
+1,919 to 1,922 MHz in every arm, at 352 and 353 W without speculation and at
+358 to 395 W with it.
