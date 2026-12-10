@@ -1052,7 +1052,7 @@ def predictions(cs: dict, ch: dict | None, sw: dict | None, failing: set, gated:
         out.append(("5. the choice", "not scored: the registration's statement not read"))
     else:
         label, res = scored(label5, used, lambda: ch is not None and ch["chosen"] == want5, arms=[NEW[n] for n in DEPTHS])
-        if res in ("hit", "miss"):
+        if res in ("hit", "miss") and ch is not None:
             res += f" (depth {ch['chosen']}, reference depth {ch['ref']})"
         out.append((label, res))
     c3 = cs["claim"][3]

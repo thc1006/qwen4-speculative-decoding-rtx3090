@@ -266,7 +266,7 @@ class TheResume(unittest.TestCase):
         rows = [k.record(a)["rows"] for a in (OB, NB)]
         self.assertTrue(all(len(x) == 2 for x in rows))
         for a, b in zip(*rows):
-            self.assertRegex(a["text_sha256"], r"^[0-9a-f]{64}$")
+            self.assertRegex(a.get("text_sha256") or "", r"^[0-9a-f]{64}$")
             self.assertEqual(a["text_sha256"], b["text_sha256"])
         h = TH.HKit()
         p = h.run(BENCH_LOAD_PILOT="on", BENCH_ARMS="baseline-pr33778")
@@ -1856,6 +1856,7 @@ class TheDriverZeroesTheOffsetsForM1(TG.TheDriverZeroesTheOffsets):
         rt = k.runner_env(f"retry_{NEW[4]}_rep7")
         self.assertEqual(tuple(rt.get(x) for x in ("BENCH_ARMS", "BENCH_REPEATS", "BENCH_ORDER", "BENCH_ONLY_TAGS",
                                                    "BENCH_BLOCK")), (NEW[4], "1", "cyclic", f"{t1},{t2}", "7"))
+        self.assertTrue((k.state / "mreport.log").exists(), "analysis/m_report.py chose no retries")
         self.assertEqual((k.state / "mreport.log").read_text().split("\n")[:2],
                          [f"m_report analysis/m_report.py --retries 1 {out}",
                           f"m_report analysis/m_report.py --retries 2 {out}"])
