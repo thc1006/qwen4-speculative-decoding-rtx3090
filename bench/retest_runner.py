@@ -1014,6 +1014,7 @@ ARMS: dict[str, list[str]] = {
     "spec-mtpe-n2": _mtpe(2),
     "spec-mtpe-n3": _mtpe(3),
     "spec-mtpe-n4": _mtpe(4),
+    "spec-mtpe-n5": _mtpe(5),
     # Phase D: depths 7 and 8, which verify 8 and 9 tokens and so sit either
     # side of the width where the expert matmuls leave MMVQ for MMQ, and the
     # external draft model at depth 4 (`_draft_ext`, MODEL_DRAFT). Depth 6 was
@@ -1246,7 +1247,54 @@ if STREAM:
     _is_spec.loader.exec_module(I_STREAM)
 
 
+# Phase M (bench/M_HARNESS.md, item 3): a second model file. An arm whose name ends
+# with BENCH_MODEL_SUFFIX loads BENCH_ALT_MODEL (`-m`), every other arm MODEL_TARGET,
+# with the same argv otherwise, so the two files share one invocation and one
+# balanced square. The suffix is the outermost of the six,
+# `<base>[HARDCAP][-c<N>][PIN][BIN][NOSTREAM][MODEL]`, resolved first. Phase M's
+# alone (BENCH_PROMPTS=h100, not streamed; `m_problems` holds the rest).
+ALT_MODEL = os.environ.get("BENCH_ALT_MODEL", "").strip()
+MODEL_SUFFIX = os.environ.get("BENCH_MODEL_SUFFIX", "").strip()
+if bool(ALT_MODEL) != bool(MODEL_SUFFIX):
+    sys.exit("BENCH_ALT_MODEL and BENCH_MODEL_SUFFIX go together: one names the second model file, "
+             "the other the arms that load it")
+if MODEL_SUFFIX:
+    if PROMPT_SET_NAME != "h100" or STREAM:
+        sys.exit(f"BENCH_MODEL_SUFFIX is Phase M's (BENCH_PROMPTS=h100, not streamed), not "
+                 f"{PROMPT_SET_NAME}'s{' streamed' if STREAM else ''}")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", MODEL_SUFFIX) or MODEL_SUFFIX in (".", ".."):
+        sys.exit(f"BENCH_MODEL_SUFFIX={MODEL_SUFFIX!r} is not a name an arm may have; it becomes part of a "
+                 f"treatment identity and of a filename")
+    if re.search(r"-c[0-9]+$", MODEL_SUFFIX):
+        sys.exit(f"BENCH_MODEL_SUFFIX={MODEL_SUFFIX!r} ends like the concurrency suffix -c<N>, so an arm "
+                 f"name would read two ways")
+    for _n, _s in (("BENCH_HARDCAP_SUFFIX", HARDCAP_SUFFIX), ("BENCH_PIN_SUFFIX", PIN_SUFFIX),
+                   ("BENCH_BIN_SUFFIX", BIN_SUFFIX)):
+        if _s and (_s.endswith(MODEL_SUFFIX) or MODEL_SUFFIX.endswith(_s)):
+            sys.exit(f"{_n}={_s!r} and BENCH_MODEL_SUFFIX={MODEL_SUFFIX!r}: one ends with the other, so an "
+                     f"arm name would read two ways")
+
+
 def parse_arm(arm: str) -> dict | None:
+    """`parse_stream_arm`, and under BENCH_MODEL_SUFFIX `alt_model`: whether the arm
+    loads BENCH_ALT_MODEL, the suffix resolved first, a real arm winning as at every
+    step. Without BENCH_MODEL_SUFFIX the dict is as it was, so a manifest's
+    `arm_names` is unchanged for every run before Phase M."""
+    if MODEL_SUFFIX and arm not in ARMS and arm.endswith(MODEL_SUFFIX) and len(arm) > len(MODEL_SUFFIX):
+        p = parse_stream_arm(arm[:-len(MODEL_SUFFIX)])
+        return None if p is None else {**p, "alt_model": True}
+    p = parse_stream_arm(arm)
+    return {**p, "alt_model": False} if p is not None and MODEL_SUFFIX else p
+
+
+def arm_target(arm: str) -> str:
+    """The model file this arm's server loads (`-m`): BENCH_ALT_MODEL for a name
+    with BENCH_MODEL_SUFFIX, MODEL_TARGET for any other."""
+    p = parse_arm(arm)
+    return ALT_MODEL if p and p.get("alt_model") else TARGET
+
+
+def parse_stream_arm(arm: str) -> dict | None:
     """`parse_bin_arm`, and under BENCH_STREAM=on `streamed`: false for an arm
     whose name ends with BENCH_NOSTREAM_SUFFIX, resolved first, a real arm
     winning as at every step. Without BENCH_STREAM the dict is as it was, so a
@@ -1559,14 +1607,26 @@ def check_identity(arm: str, rep: int, ident: dict, libs: dict,
     # and /props are two independent reads of the same fact; both are compared
     # when present, and neither is required, because a server that never
     # reached the loader has neither and the crash is the finding.
+    # Phase M: the arm's own file (`arm_target`), and an MTP arm's draft context
+    # created against it; a baseline creates none
     seen_identity = []
+    want_model = arm_target(str(arm))
+    want_name = "BENCH_ALT_MODEL" if want_model != TARGET else "MODEL_TARGET"
     for src, got in (("startup log", ident.get("model_path")),
                      ("/props", (ident.get("props") or {}).get("model_path"))):
         if got:
             seen_identity.append(src)
-        if got and TARGET and os.path.realpath(got) != os.path.realpath(TARGET):
+        if got and want_model and os.path.realpath(got) != os.path.realpath(want_model):
             bad.append(f"{who}: {src} says the target is {got!r}, "
-                       f"MODEL_TARGET={TARGET!r}")
+                       f"{want_name}={want_model!r}")
+    if MODEL_SUFFIX and (ident.get("model_path") or healthy):
+        draft = ident.get("mtp_draft_model")
+        if arm_spec_type(str(arm)) == "draft-mtp":
+            if not isinstance(draft, str) or os.path.realpath(draft) != os.path.realpath(want_model):
+                bad.append(f"{who}: its log creates the MTP draft context against {draft!r}, not "
+                           f"{want_name}={want_model!r}")
+        elif draft:
+            bad.append(f"{who}: a server without MTP creates an MTP draft context, against {draft!r}")
     # A crashed arm-run has neither source and the crash is the finding. An
     # arm-run that produced rows and yet yielded no observed target identity is
     # a different thing: nothing then ties the numbers to the model the
@@ -1983,7 +2043,16 @@ def server_identity(log_path: Path) -> dict:
                      ("arch", r"general\.architecture\s*(?:str|=)\s*=?\s*(\w+)")):
         if m := re.search(pat, text):
             out[key] = m.group(1).strip()
+    # Phase M: the file an MTP server's draft context is created against
+    # (`creating MTP draft context against the target model '<path>'`), recorded only
+    # under BENCH_MODEL_SUFFIX so that every earlier record is as it was
+    if MODEL_SUFFIX:
+        got = M_DRAFT_CONTEXT.findall(text)
+        out["mtp_draft_model"] = got[0] if len(got) == 1 else (None if not got else got)
     return out
+
+
+M_DRAFT_CONTEXT = re.compile(r"creating MTP draft context against the target model '([^'\n]+)'")
 
 
 def server_props(port: int) -> dict:
@@ -2045,16 +2114,19 @@ def wait_health(port: int, timeout: float = 300.0,
 
 
 def server_cmd(extra: list[str], args_of_arm: list[str] | None = None, cpus: str = "",
-               n_parallel: int | None = None, server_bin: str | None = None) -> list[str]:
+               n_parallel: int | None = None, server_bin: str | None = None,
+               model: str | None = None) -> list[str]:
     """The server's whole argv for an arm's flags, without starting anything.
 
     `n_parallel` is an arm's own concurrency (its `-c<N>` suffix), or None.
     `server_bin` is the arm's binary (`arm_server_bin`); unset, LLAMA_SERVER_BIN.
+    `model` is the arm's model file (`arm_target`, Phase M); unset, MODEL_TARGET.
     bench/run_d.sh's preflight builds every arm's argv with this and compares
     it with what analysis/d_report.py requires, before any GPU work.
     """
     args_of_arm = args_of_arm if args_of_arm is not None else extra
     binary = SERVER if server_bin is None else server_bin
+    model = TARGET if model is None else model
     common = list(COMMON_ARGS)
     extra = [a for a in extra if a != KV_FP16]
     # An arm's own p_min (Phase E) takes the common flag's place: one flag, the
@@ -2075,7 +2147,7 @@ def server_cmd(extra: list[str], args_of_arm: list[str] | None = None, cpus: str
     # llama.cpp otherwise sizes its pool from the affinity mask and the two would
     # move together.
     cmd = (["taskset", "-c", cpus] if cpus else []) + [
-        binary, "-m", TARGET, "--host", "127.0.0.1", "--port", str(PORT)]
+        binary, "-m", model, "--host", "127.0.0.1", "--port", str(PORT)]
     if THREADS:
         cmd += ["-t", THREADS, "-tb", THREADS]
     # After `-t`, because these are the same threadpool's parameters and argv
@@ -2141,7 +2213,7 @@ def arm_server_cmd(arm: str) -> list[str]:
     """`server_cmd` for an arm name, as `run_arm` starts it."""
     flags = ARMS[arm_base(arm)]
     return server_cmd(flags, args_of_arm=flags, cpus=arm_cpus(arm), n_parallel=arm_own_concurrency(arm),
-                      server_bin=arm_server_bin(arm))
+                      server_bin=arm_server_bin(arm), model=arm_target(arm))
 
 
 def start_server(extra: list[str], log_path: Path,
@@ -2149,9 +2221,10 @@ def start_server(extra: list[str], log_path: Path,
                  cpus: str = "",
                  arm_env: dict[str, str] | None = None,
                  n_parallel: int | None = None,
-                 server_bin: str | None = None) -> subprocess.Popen:
+                 server_bin: str | None = None,
+                 model: str | None = None) -> subprocess.Popen:
     """Start the server `server_cmd` describes, its output to `log_path`."""
-    cmd = server_cmd(extra, args_of_arm, cpus, n_parallel, server_bin)
+    cmd = server_cmd(extra, args_of_arm, cpus, n_parallel, server_bin, model)
     env = os.environ.copy()
     env["CUDA_VISIBLE_DEVICES"] = GPU
     # Phase F's variables reach a server from its arm's own environment alone
@@ -3823,7 +3896,8 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                 res["servers"].append(inst)
                 check_driver()
                 proc = start_server(extra, log_path, args_of_arm=extra, cpus=arm_cpus(arm),
-                                    n_parallel=None, arm_env=arm_env_of(arm), server_bin=arm_server_bin(arm))
+                                    n_parallel=None, arm_env=arm_env_of(arm), server_bin=arm_server_bin(arm),
+                                    model=arm_target(arm))
                 parts = LogParts(log_path) if STREAM else None
                 inst.update(server_pid=proc.pid, argv=proc._cmd)  # type: ignore[attr-defined]
                 res["argv"] = res["argv"] or proc._cmd             # type: ignore[attr-defined]
@@ -4079,6 +4153,11 @@ def g_pilot_row(r: dict) -> dict:
     out["drafted_any"] = bool(r.get("draft_n"))
     if STREAM:
         out.update(i_pilot_fields(r))
+    if MODEL_SUFFIX:
+        # Phase M: whether the two files' baselines, and the two heads at each depth, give the
+        # same text is recorded from the pilot; a hash of the text, nothing timed
+        text = (r.get("reasoning_content") or "") + "\x00" + (r.get("content") or "")
+        out["text_sha256"] = sha256_bytes(text.encode("utf-8"))
     return out
 
 
@@ -4234,6 +4313,7 @@ def arm_problems(arms: list[str]) -> list[str]:
     out += g_problems(arms)
     out += h_problems(arms)
     out += i_problems(arms)
+    out += m_problems(arms)
     return out
 
 
@@ -4344,6 +4424,60 @@ def i_problems(arms: list[str]) -> list[str]:
     stock = sorted(a for a in arms if parse_arm(a) and not arm_is_alt_bin(a))
     if stock:
         out.append(f"BENCH_STREAM=on runs the #33778 build alone: {', '.join(stock)} would run on the stock build")
+    return out
+
+
+def m_problems(arms: list[str]) -> list[str]:
+    """Phase M's settings (bench/M_HARNESS.md, item 3): h100's at 512 tokens, not
+    streamed, every arm on the alternate build, the second file a split whose
+    files all exist and differ from MODEL_TARGET's first."""
+    if not MODEL_SUFFIX:
+        return []
+    out = []
+    if MAX_TOKENS != 512:
+        out.append(f"BENCH_MODEL_SUFFIX is Phase M's, whose requests send max_tokens 512, not "
+                   f"BENCH_MAX_TOKENS={MAX_TOKENS}")
+    if LOGPROBS:
+        out.append("BENCH_MODEL_SUFFIX is Phase M's, which sends no logprobs: BENCH_LOGPROBS=off")
+    if CACHE_PROMPT != "off":
+        out.append(f"BENCH_MODEL_SUFFIX is Phase M's, which sends cache_prompt false: BENCH_CACHE_PROMPT=off, "
+                   f"not {CACHE_PROMPT}")
+    if IGNORE_EOS or HARDCAP_SUFFIX:
+        out.append("BENCH_MODEL_SUFFIX: a response ends when the model stops or at 512 tokens, no hard cap")
+    on_stock = sorted(a for a in arms if parse_arm(a) and not arm_is_alt_bin(a))
+    if on_stock:
+        out.append(f"BENCH_MODEL_SUFFIX runs the #33778 build alone: {', '.join(on_stock)} would run on the stock "
+                   f"build")
+    if not re.search(r"-00001-of-\d{5}\.gguf$", ALT_MODEL):
+        out.append(f"BENCH_ALT_MODEL={ALT_MODEL!r} is not the first file of a split GGUF")
+    elif os.path.realpath(ALT_MODEL) == os.path.realpath(TARGET):
+        out.append(f"BENCH_ALT_MODEL={ALT_MODEL!r} is MODEL_TARGET itself")
+    else:
+        m = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", ALT_MODEL)
+        files = [f"{ALT_MODEL[:m.start()]}-{i:05d}-of-{m.group(2)}.gguf" for i in range(1, int(m.group(2)) + 1)]
+        missing = [f for f in files if not os.path.isfile(f)]
+        if missing:
+            out.append(f"BENCH_ALT_MODEL is split into {m.group(2)} files and these are missing: {missing}")
+    return out
+
+
+def files_hashed_once(paths: list[str], known: list[dict]) -> list[dict]:
+    """Phase M: path and sha256 of each file, a file that is a hard link to one in
+    `known` (the same device and inode) taking that one's hash; the second model
+    file's directory holds the first's second split as such a link."""
+    by_inode = {}
+    for x in known:
+        try:
+            st = os.stat(x["path"])
+            by_inode[(st.st_dev, st.st_ino)] = x["sha256"]
+        except (OSError, KeyError):
+            pass
+    out = []
+    for f in paths:
+        st = os.stat(f)
+        h = by_inode.get((st.st_dev, st.st_ino)) or sha256(f)
+        by_inode[(st.st_dev, st.st_ino)] = h
+        out.append({"path": f, "sha256": h})
     return out
 
 
@@ -4544,6 +4678,8 @@ def main() -> None:
     # Each split hashed once. The first is also `target_sha256`, the field every
     # earlier manifest carried.
     TARGET_FILES_AT_START = [{"path": f, "sha256": sha256(f)} for f in target_files(TARGET)]
+    # Phase M: the second file's splits, a hard link to one of the first's hashed once
+    ALT_FILES_AT_START = files_hashed_once(target_files(ALT_MODEL), TARGET_FILES_AT_START) if MODEL_SUFFIX else None
     manifest = {
         "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "host": os.uname().nodename,
@@ -4642,6 +4778,10 @@ def main() -> None:
                                  "lib_sha256": x["lib_sha256"]} for b, x in H_EXPECT.items()},
             "build_tree": H_BUILDS[H_ALT_BUILD].get("tree")}
            if H_BUILDS else {}),
+        # Phase M: the second model file, its splits' sha256, and which file each arm loads
+        **({"model_suffix": MODEL_SUFFIX, "alt_target": ALT_MODEL, "alt_target_files": ALT_FILES_AT_START,
+            "arm_target": {a: arm_target(a) for a in arms}}
+           if MODEL_SUFFIX else {}),
         # Phase I: which arms stream, what every request adds, and where the client ran
         **({"stream": True, "nostream_suffix": NOSTREAM_SUFFIX or None,
             "arm_streamed": {a: arm_is_streamed(a) for a in arms},
@@ -4777,6 +4917,11 @@ def main() -> None:
              "draft_sha256": sha256(DRAFT) if DRAFT else None,
              "dflash_sha256": sha256(DFLASH) if DFLASH else None,
              "mtp_sha256": sha256(MTP) if MTP else None}
+    if MODEL_SUFFIX:
+        try:
+            after["alt_target_files"] = files_hashed_once(target_files(ALT_MODEL), files_after)
+        except (SystemExit, OSError) as e:
+            after["alt_target_files"] = [{"error": str(e)}]
     model_moved = moved_models(manifest, after)
     problems = (validate_resume_run if RESUME else validate_run)(OUT, arms, REPEATS, results)
     if model_moved:

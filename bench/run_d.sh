@@ -44,7 +44,16 @@
 #        refuses to start without a passing control from a load pilot of this commit, or of an
 #        ancestor whose tree differs from this one's in PREREGISTRATION.md alone (the newest
 #        results/pilot/iload_*, or the one I_PILOT names)
-#   For g1, load-g1, h1, load-h1, i1 and load-i1 the driver sets both clock offsets to 0 once every check has
+#   D_PILOT=load-m1 bash bench/run_d.sh     -> results/pilot/mload_<stamp>/m1: Phase M's load
+#        pilot, its ten arms on the #33778 build, five on each model file, sent the first two of
+#        bench/prompts/h_prompts.jsonl with both clock offsets at 0; then python3 bench/m_control.py
+#        on it
+#   D_RUN=m1 bash bench/run_d.sh            -> results/m1_<stamp>/...: ten arms, ten blocks, two
+#        retry rounds by request, with both clock offsets at 0 for the whole invocation; it
+#        refuses to start without a passing control from a load pilot of this commit, or of an
+#        ancestor whose tree differs from this one's in PREREGISTRATION.md alone (the newest
+#        results/pilot/mload_*, or the one M_PILOT names)
+#   For g1, load-g1, h1, load-h1, i1, load-i1, m1 and load-m1 the driver sets both clock offsets to 0 once every check has
 #   passed and puts them back on every way out but SIGKILL (bench/run_replay.sh's
 #   --zero-offsets procedure, copied below); every other run never assigns them.
 # Stop it with TERM; the cleanup stops the runner, its server and the samplers.
@@ -72,8 +81,8 @@ DRAFT_BYTES=$(sed -n 's/^SIZE=//p' bench/fetch_drafter.sh)
 STAMP=$(date +%Y%m%d_%H%M%S)
 PILOT=${D_PILOT:-0}
 RUN=${D_RUN:-}
-case $PILOT in 0|load|load-e1|load-f1) ;; load-g1|load-h1|load-i1) ;;
-  *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1, nor load-g1, load-h1 or load-i1" >&2; exit 2 ;; esac
+case $PILOT in 0|load|load-e1|load-f1) ;; load-g1|load-h1|load-i1) ;; load-m1) ;;
+  *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1 or load-m1" >&2; exit 2 ;; esac
 # The registered runs: arms, seed, blocks, and what the whole invocation sets.
 RUN_ENV=()
 REPEATS=8
@@ -101,8 +110,11 @@ case $RUN in
   i1) SEED=20261217
       ARMS=baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778,spec-mtpe-n2-pr33778-nostream
       REPEATS=4 ;;
-  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1, f1, g1, h1 or i1" >&2; exit 2; } ;;
-  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1, nor g1, h1 or i1" >&2; exit 2 ;;
+  m1) SEED=20261220
+      ARMS=baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778,spec-mtpe-n3-pr33778,baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n4-pr33778-mtp1207,spec-mtpe-n5-pr33778-mtp1207
+      REPEATS=10 ;;
+  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1, f1, g1, h1, i1 or m1" >&2; exit 2; } ;;
+  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1, nor g1, h1, i1 or m1" >&2; exit 2 ;;
 esac
 # Phase G's load pilot: its three arms
 LOAD_G1=baseline,spec-mtpe-n1,spec-mtpe-n2
@@ -110,6 +122,8 @@ LOAD_G1=baseline,spec-mtpe-n1,spec-mtpe-n2
 LOAD_H1=baseline,spec-mtpe-n1,spec-mtpe-n2,baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778
 # Phase I's load pilot: its four arms, i1's
 LOAD_I1=baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778,spec-mtpe-n2-pr33778-nostream
+# Phase M's load pilot: its ten arms, m1's
+LOAD_M1=baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778,spec-mtpe-n3-pr33778,baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n4-pr33778-mtp1207,spec-mtpe-n5-pr33778-mtp1207
 # Phase G (g1 and load-g1): the long prompts at G_CTX, f16 K/V, request-level
 # resume and the per-level limits, and both clock offsets at 0 for the whole
 # invocation. The manifest's sha256 and the limits are read from
@@ -177,11 +191,16 @@ fi
 # Phase I (i1 and load-i1) is the same on the #33778 build alone, its requests
 # streamed but the -nostream arm's, at 2,048 tokens, every value read from Phase
 # I's section alone by the same rules (bench/I_HARNESS.md, item 10).
+# Phase M (m1 and load-m1) is Phase H's on the #33778 build alone, an arm ending
+# with -mtp1207 loading the new model file, whose path and sha256 are read from
+# Phase M's section alone by the same rules (bench/M_HARNESS.md, item 2).
 HZ=0
 IZ=0
+MZ=0
 PH=
 if [ "$RUN" = h1 ] || [ "$PILOT" = load-h1 ]; then PH=H; fi
 if [ "$RUN" = i1 ] || [ "$PILOT" = load-i1 ]; then PH=I; IZ=1; fi
+if [ "$RUN" = m1 ] || [ "$PILOT" = load-m1 ]; then PH=M; MZ=1; fi
 if [ -n "$PH" ]; then
   ZERO=1
   HZ=1
@@ -228,6 +247,17 @@ if [ -n "$PH" ]; then
            BENCH_BUILD_RECORD_SHA="$HREC_SHA")
   # Phase I: 2,048 tokens, the requests streamed but the -nostream arm's (bench/retest_runner.py)
   [ "$IZ" = 1 ] && RUN_ENV+=(BENCH_MAX_TOKENS=2048 BENCH_STREAM=on BENCH_NOSTREAM_SUFFIX=-nostream)
+  if [ "$MZ" = 1 ]; then
+    # "`models/UD-IQ4_XS-mtp1207/<file>`, sha256 `<hex>`, <N> bytes" (Phase M, "The two files"), exactly once
+    m_new=$(echo "$HREG" | grep -oE '`models/UD-IQ4_XS-mtp1207/[A-Za-z0-9_.-]+-00001-of-00002\.gguf`, sha256 `[0-9a-f]{64}`, [0-9,]+ bytes')
+    [ "$(echo "$m_new" | grep -c .)" = 1 ] \
+      || { echo "REFUSED: Phase M's section gives the new model file's path, sha256 and size $(echo "$m_new" | grep -c .) times, not once" >&2; exit 2; }
+    M_NEW_REL=$(echo "$m_new" | cut -d'`' -f2)
+    M_NEW_SHA=$(echo "$m_new" | grep -oE '[0-9a-f]{64}')
+    M_NEW_BYTES=$(echo "$m_new" | grep -oE '[0-9,]+ bytes$' | tr -d ', bytes')
+    M_NEW=$ROOT/$M_NEW_REL
+    RUN_ENV+=(BENCH_ALT_MODEL="$M_NEW" BENCH_MODEL_SUFFIX=-mtp1207)
+  fi
 fi
 # the load pilot: the drafter, MTP depths 7 and 8, the n-gram types, four and
 # eight in flight with thinking on; depth 4 free and capped with thinking off
@@ -239,10 +269,11 @@ LOAD_E1=spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,spec-mtpe-n4-p30,spec-mtpe-n8
 LOAD_F1=baseline,spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,baseline-g0,spec-mtpe-n1-g0,spec-mtpe-n2-g0,spec-mtpe-n2-p30-g0,spec-mtpe-n2-r0,spec-mtpe-n2-p30-r0
 case $PILOT in
   0) OUT=$ROOT/results/${RUN}_$STAMP ;;
-  load|load-e1|load-f1|load-g1|load-h1|load-i1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
+  load|load-e1|load-f1|load-g1|load-h1|load-i1|load-m1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
         case $PILOT in load) OUT=$ROOT/results/pilot/dload_$STAMP ;; load-e1) OUT=$ROOT/results/pilot/eload_$STAMP ;;
                        load-f1) OUT=$ROOT/results/pilot/fload_$STAMP ;; load-g1) OUT=$ROOT/results/pilot/gload_$STAMP ;;
-                       load-h1) OUT=$ROOT/results/pilot/hload_$STAMP ;; load-i1) OUT=$ROOT/results/pilot/iload_$STAMP ;; esac ;;
+                       load-h1) OUT=$ROOT/results/pilot/hload_$STAMP ;; load-i1) OUT=$ROOT/results/pilot/iload_$STAMP ;;
+                       load-m1) OUT=$ROOT/results/pilot/mload_$STAMP ;; esac ;;
 esac
 # a directory that exists holds another run's files; nothing is written into it
 [ -e "$OUT" ] && { echo "REFUSED: $OUT exists" >&2; exit 2; }
@@ -571,6 +602,28 @@ ss -ltn "sport = :$BENCH_PORT" | grep -q LISTEN && die "port $BENCH_PORT is in u
 # their command lines go to this console only, never to a file
 quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /dev/null)
 [ $? = 0 ] || die "the host is not quiet, outside this driver: $(echo "$quiet" | sed 's/$/;/' | tr '\n' ' ')"
+# Phase M: both model files hashed whole against the registered sha256 before any
+# server starts, the old file's splits against "Host and build", the new first split
+# against Phase M's section, and the new directory's second split a hard link to the
+# old one (bench/m_models.py; nothing cached, each file's time printed). After the
+# load average and the quiet host are read: the hash's three threads, reading 52.5 GB
+# mostly from disk on a 31 GB host, raise the load past the 1.0 that check refuses
+if [ "$MZ" = 1 ]; then
+  M_ARGS=()
+  M_NEW2=${M_NEW/00001-of-00002/00002-of-00002}
+  for f in "$M" "$M2"; do
+    part=${f##*UD-IQ4_XS}
+    mreg=$(grep -E "^\s*- \`${part}\` [0-9,]+ bytes, \`[0-9a-f]{64}\`" PREREGISTRATION.md | head -1)
+    M_ARGS+=(--file "$f" "$(echo "$mreg" | grep -oE '[0-9a-f]{64}')" "$(echo "$mreg" | grep -oE '[0-9,]+ bytes' | tr -d ', bytes')")
+  done
+  # the new directory's second split: the old one's sha256 and size, and the same file (one inode)
+  M_ARGS+=(--file "$M_NEW2" "${M_ARGS[6]}" "${M_ARGS[7]}")
+  [ "$(cut -d' ' -f1 "$M_NEW.sha256ok" 2>/dev/null)" = "$M_NEW_SHA" ] \
+    || die "$M_NEW has no check file from bench/fetch_mtp1207.py matching the registered $M_NEW_SHA"
+  M_ARGS+=(--file "$M_NEW" "$M_NEW_SHA" "$M_NEW_BYTES" --link "$M_NEW2" "$M2")
+  python3 bench/m_models.py "${M_ARGS[@]}" > "$PRE/m_models_check.txt" 2>&1 \
+    || die "the model files are not the registered ones: $(grep REFUSED "$PRE/m_models_check.txt" | tr '\n' ' ')"
+fi
 # a refusal prints the suite's output to the console and names the tests that
 # failed (the preflight directory is removed on a refusal); a passing suite's
 # output is kept with the run. On 2026-12-07 one failure that seven reruns did
@@ -598,7 +651,12 @@ elif [ "$ZERO" = 1 ]; then
 fi
 # every arm's argv as the runner would start it, from this environment, against
 # what analysis/d_report.py requires of a counted arm-run; nothing is started
-if [ "$IZ" = 1 ]; then
+if [ "$MZ" = 1 ]; then
+  # m1's: h1's check, the -mtp1207 arm read by analysis/d_report.py's rule, -m its file
+  if [ "$PILOT" = load-m1 ]; then M_ARMS=$LOAD_M1; else M_ARMS=$ARMS; fi
+  python3 bench/d_argv_check.py --m1 "$M_ARMS" > "$PRE/argv_check.txt" 2>&1 \
+    || die "an arm's server argv is not the one Phase M registers: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
+elif [ "$IZ" = 1 ]; then
   # i1's: h1's check, the -nostream arm read by analysis/d_report.py's rule
   if [ "$PILOT" = load-i1 ]; then I_ARMS=$LOAD_I1; else I_ARMS=$ARMS; fi
   python3 bench/d_argv_check.py --i1 "$I_ARMS" > "$PRE/argv_check.txt" 2>&1 \
@@ -693,6 +751,18 @@ if [ "$RUN" = i1 ]; then
   python3 bench/i_control.py --require "$IPILOT" --commit "$i_head" > "$PRE/i_control_check.txt" 2>&1 \
     || die "the load pilot's control does not let Phase I run: $(tr '\n' ' ' < "$PRE/i_control_check.txt")"
 fi
+# and Phase M only after its own: the newest results/pilot/mload_*, or the one
+# M_PILOT names (bench/m_control.py --require), by g1's rule for the pilot's commit
+MPILOT=
+if [ "$RUN" = m1 ]; then
+  MPILOT=${M_PILOT:-$(ls -d "$ROOT"/results/pilot/mload_* 2>/dev/null | sort | tail -1)}
+  [ -n "$MPILOT" ] || die "no Phase M load pilot: run D_PILOT=load-m1 and bench/m_control.py on it first"
+  m_head=$(git rev-parse HEAD 2>/dev/null) || die "not a git checkout: the control's commit cannot be compared"
+  [ -z "$(git status --porcelain --untracked-files=no)" ] \
+    || die "tracked files are modified: the control's commit would not describe this tree"
+  python3 bench/m_control.py --require "$MPILOT" --commit "$m_head" > "$PRE/m_control_check.txt" 2>&1 \
+    || die "the load pilot's control does not let Phase M run: $(tr '\n' ' ' < "$PRE/m_control_check.txt")"
+fi
 ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("idleCompaction"))' 2>/dev/null)
 [ "$ic" = False ] || die "the operator's Claude Code settings do not turn idle compaction off ($ic)"
 sudo -n true 2>/dev/null || die "sudo -n fails: the kernel log could not be read at the end"
@@ -784,6 +854,11 @@ fi
   [ "$RUN" = g1 ] && echo "positive control: $(head -1 "$OUT/g_control_check.txt")"
   [ "$RUN" = h1 ] && echo "positive control: $(head -1 "$OUT/h_control_check.txt")"
   [ "$RUN" = i1 ] && echo "positive control: $(head -1 "$OUT/i_control_check.txt")"
+  [ "$RUN" = m1 ] && echo "positive control: $(head -1 "$OUT/m_control_check.txt")"
+  if [ "$MZ" = 1 ]; then
+    echo "new model file: $M_NEW_REL sha256 $M_NEW_SHA ($M_NEW_BYTES bytes)"
+    sed 's/^/model check: /' "$OUT/m_models_check.txt"
+  fi
   if [ "$ZERO" = 1 ]; then
     echo "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then ${ZEROED/,/, } MHz)"
     if [ "$HZ" = 1 ]; then
@@ -903,6 +978,19 @@ i_retry_round() {
   done 3< "$OUT/retries_$n.txt"
 }
 
+# m_retry_round N PREFIX: Phase M's, by request as h1's, from analysis/m_report.py
+m_retry_round() {
+  local n=$1 prefix=$2 arm rep tags
+  python3 analysis/m_report.py --retries "$n" "$OUT" > "$OUT/retries_$n.txt" 2> "$OUT/retries_$n.err" \
+    || die "no retries chosen by request ($n): $(tr '\n' ' ' < "$OUT/retries_$n.err"; tr '\n' ' ' < "$OUT/retries_$n.txt")"
+  while read -r -u 3 arm rep tags; do
+    [[ ,$ARMS, == *",$arm,"* && $rep =~ ^[0-9]+$
+       && $tags =~ ^(dolly|gsm|he)[0-9]+_[a-z_]+(,(dolly|gsm|he)[0-9]+_[a-z_]+)*$ ]] \
+      || die "retries_$n.txt holds a line that is not ARM BLOCK TAGS of this m1 run: '$arm $rep $tags'"
+    run_square "${prefix}_${arm}_rep${rep}" BENCH_ARMS="$arm" BENCH_ORDER=cyclic BENCH_REPEATS=1 BENCH_BLOCK="$rep" BENCH_ONLY_TAGS="$tags"
+  done 3< "$OUT/retries_$n.txt"
+}
+
 # every retry the lists named ran, into its own directory, and finished
 retries_ran() {
   local n prefix arm rep d
@@ -937,6 +1025,12 @@ elif [ "$RUN" = i1 ]; then
   i_retry_round 1 retry
   i_retry_round 2 retry2
   retries_ran
+elif [ "$RUN" = m1 ]; then
+  # Phase M: the same, its retries by request from analysis/m_report.py
+  run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS="$REPEATS" BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"
+  m_retry_round 1 retry
+  m_retry_round 2 retry2
+  retries_ran
 else
 case $PILOT in
   load)
@@ -952,6 +1046,8 @@ case $PILOT in
     run_square h1 BENCH_ARMS="$LOAD_H1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
   load-i1)
     run_square i1 BENCH_ARMS="$LOAD_I1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
+  load-m1)
+    run_square m1 BENCH_ARMS="$LOAD_M1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
   load-f1)
     # -lv 5 and the two debug variables for this pilot alone (retest_runner.py,
     # BENCH_GRAPH_DEBUG); they replace the run's -lv 4 in the runner's environment

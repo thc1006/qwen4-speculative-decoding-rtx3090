@@ -612,7 +612,8 @@ class TheReportReadsTheNames(unittest.TestCase):
 
     def test_every_earlier_run_reads_as_before(self):
         for run, R in D.RUNS.items():
-            if run == "i1":
+            # i1's names are this test's subject; m1 comes after it (tests.test_phase_m reads its names)
+            if run in ("i1", "m1"):
                 continue
             for arm in R["arms"]:
                 self.assertEqual(D.split_stream(arm), (arm, True), (run, arm))
@@ -795,9 +796,9 @@ class TheDriverRunsI1(unittest.TestCase):
         p, out = self.drive(k, D_PILOT="load-i1")
         self.refused(k, p, out, "D_PILOT=load-i1 is a pilot of its own; unset D_RUN")
         p, out = self.drive(k, D_RUN="i2")
-        self.refused(k, p, out, "D_RUN=i2 is not d1, d2, d3, e1 or f1, nor g1, h1 or i1")
+        self.refused(k, p, out, "D_RUN=i2 is not d1, d2, d3, e1 or f1, nor g1, h1, i1 or m1")
         p, out = self.drive(k, D_RUN=None, D_PILOT="load-i2")
-        self.refused(k, p, out, "D_PILOT=load-i2 is not 0, load, load-e1 or load-f1, nor load-g1, load-h1 or load-i1")
+        self.refused(k, p, out, "D_PILOT=load-i2 is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1 or load-m1")
         src = (ROOT / "bench" / "run_d.sh").read_text()
         self.assertIn(f"  i1) SEED=20261217\n      ARMS={','.join(I_ARMS)}\n      REPEATS=4 ;;", src)
         self.assertIn(f"LOAD_I1={','.join(I_ARMS)}\n", src)

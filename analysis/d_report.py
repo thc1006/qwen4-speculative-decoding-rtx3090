@@ -125,7 +125,7 @@ def _mtpe(n):
 # The registered flags of each server, by base arm, as the runner writes them.
 FLAGS = {
     "baseline": [], "baseline-b": [],
-    **{f"spec-mtpe-n{n}": _mtpe(n) for n in (1, 2, 4, 7, 8)},
+    **{f"spec-mtpe-n{n}": _mtpe(n) for n in (1, 2, 3, 4, 5, 7, 8)},
     # Phase E: the same depth with its own p_min, which takes the common
     # `--spec-draft-p-min 0`'s place in argv (`argv_of`)
     **{f"spec-mtpe-n{n}-{t}": _mtpe(n) + [PMIN_FLAG, v[0]] for n in (2, 4, 8) for t, v in E_PMIN.items()},
@@ -140,7 +140,7 @@ FLAGS = {
 # What the server's log must show in effect, by base arm: the registered values.
 # Other logged parameters (ngram-cache's draft length, min_hits) are described.
 PARAMS = {
-    **{f"spec-mtpe-n{n}": {"n_max": n, "n_min": 1, "p_min": 0} for n in (1, 2, 4, 7, 8)},
+    **{f"spec-mtpe-n{n}": {"n_max": n, "n_min": 1, "p_min": 0} for n in (1, 2, 3, 4, 5, 7, 8)},
     **{f"spec-mtpe-n{n}-{t}": {"n_max": n, "n_min": 1, "p_min": v[1]} for n in (2, 4, 8) for t, v in E_PMIN.items()},
     "ngram-mod-n24": {"n_match": 24, "n_min": 48, "n_max": 64},
     "ngram-map-k4v-m8": {"size_key": 12, "size_value": 8},
@@ -191,9 +191,17 @@ RUNS = {
     "i1": {"seed": 20261217, "think": "on", "hardcap": None, "level": None, "repeats": 4,
            "arms": ["baseline-pr33778", "spec-mtpe-n1-pr33778", "spec-mtpe-n2-pr33778",
                     "spec-mtpe-n2-pr33778-nostream"]},
+    # Phase M: one 10 x 10 Williams square on the #33778 build, the arms ending with
+    # -mtp1207 on the new model file; read by analysis/m_report.py
+    "m1": {"seed": 20261220, "think": "on", "hardcap": None, "level": None, "repeats": 10,
+           "arms": ["baseline-pr33778", "spec-mtpe-n1-pr33778", "spec-mtpe-n2-pr33778", "spec-mtpe-n3-pr33778",
+                    "baseline-pr33778-mtp1207", "spec-mtpe-n1-pr33778-mtp1207", "spec-mtpe-n2-pr33778-mtp1207",
+                    "spec-mtpe-n3-pr33778-mtp1207", "spec-mtpe-n4-pr33778-mtp1207",
+                    "spec-mtpe-n5-pr33778-mtp1207"]},
 }
 # the runs another report reads: their seed is registered here, their reading is not
 READ_ELSEWHERE = {"h1": "analysis/h_report.py", "i1": "analysis/i_report.py"}
+READ_ELSEWHERE["m1"] = "analysis/m_report.py"
 # the registered levels are rounded in the text; the exact ones are Bonferroni
 # over the run's comparisons: six in D1, six in D2, eight in D3
 N_COMPARISONS = {"d1": 6, "d2": 6, "d3": 8}
@@ -286,10 +294,25 @@ def split_stream(arm: str) -> tuple[str, bool]:
     return arm, True
 
 
+# Phase M: an arm on the new model file carries `-mtp1207` after every other suffix
+# (bench/retest_runner.py's BENCH_MODEL_SUFFIX, outermost); its server is its name's
+# without it, with `-m` naming the new file
+MODEL_SUFFIX = "-mtp1207"
+
+
+def split_model(arm: str) -> tuple[str, bool]:
+    """(the name without Phase M's `-mtp1207`, whether it loads the new model file):
+    every other name keeps its whole self."""
+    if arm.endswith(MODEL_SUFFIX) and len(arm) > len(MODEL_SUFFIX):
+        return arm[:-len(MODEL_SUFFIX)], True
+    return arm, False
+
+
 def split_build(arm: str) -> tuple[str, str]:
     """(the name without Phase H's build suffix, the build it runs on): `-pr33778`
     is stripped and names its build; any other name runs on the stock build.
-    Phase I's `-nostream`, outside it, is stripped first."""
+    Phase I's `-nostream` and Phase M's `-mtp1207`, outside it, are stripped first."""
+    arm = split_model(arm)[0]
     arm = split_stream(arm)[0]
     for sfx, b in BUILD_SUFFIXES.items():
         if arm.endswith(sfx) and len(arm) > len(sfx):
@@ -386,7 +409,9 @@ def argv_of(man: dict, arm: str) -> list[str]:
     sb = man.get("server_bin")
     if isinstance(sb, dict):
         sb = sb.get(build_of(arm))
-    return (["taskset", "-c", "0-7", sb, "-m", man.get("target"),
+    # Phase M: an arm ending with -mtp1207 loads the manifest's second file
+    model = man.get("alt_target") if split_model(arm)[1] else man.get("target")
+    return (["taskset", "-c", "0-7", sb, "-m", model,
              "--host", "127.0.0.1", "--port", str(PORT), "-t", "8", "-tb", "8"]
             + slots + common + flags)
 

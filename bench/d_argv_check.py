@@ -6,6 +6,7 @@ environment the runner gives its server against the one Phase F registers.
     python3 bench/d_argv_check.py --g1-ctx N ARM[,ARM...]
     python3 bench/d_argv_check.py --h1 ARM[,ARM...]
     python3 bench/d_argv_check.py --i1 ARM[,ARM...]
+    python3 bench/d_argv_check.py --m1 ARM[,ARM...]
 
 With --g1-ctx (Phase G, run g1 and its load pilot) the argv required is the
 report's with `-c N -ctk f16 -ctv f16` in place of `-c 16384 -ctk q8_0 -ctv
@@ -24,6 +25,12 @@ With --i1 (Phase I, run i1 and its load pilot) it is --h1's check under
 BENCH_STREAM=on, the arm's `-nostream` stripped first by analysis/d_report.py
 (`split_stream`), never by the runner: the depth-2 arm whose requests are not
 streamed must start with the depth-2 arm's argv on the #33778 build's binary.
+
+With --m1 (Phase M, run m1 and its load pilot) it is --h1's check under
+BENCH_MODEL_SUFFIX, the arm's `-mtp1207` stripped first by analysis/d_report.py
+(`split_model`), never by the runner: an arm ending with it must start with its
+base arm's argv on the #33778 build's binary, `-m` naming BENCH_ALT_MODEL, and
+every other arm with `-m` naming MODEL_TARGET.
 
 Run by bench/run_d.sh with its own environment, so the runner reads exactly
 the settings the run will use; nothing is started. A difference here would
@@ -70,12 +77,18 @@ def h1_arm(arm: str, builds: dict, stock: str) -> tuple[str, str]:
     return arm, stock
 
 
-def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool = False) -> int:
+def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool = False,
+         m1: bool = False) -> int:
     runner = _load(ROOT / "bench" / "retest_runner.py", "retest_runner")
     sys.path.insert(0, str(ROOT / "analysis"))
     import d_report as D  # noqa: E402
     man = {"server_bin": runner.SERVER, "target": runner.TARGET, "draft": runner.DRAFT or None}
     builds = stock = None
+    if m1:
+        if not runner.MODEL_SUFFIX or runner.MODEL_SUFFIX != D.MODEL_SUFFIX:
+            print(f"--m1 checks Phase M's environment, BENCH_MODEL_SUFFIX={D.MODEL_SUFFIX}")
+            return 1
+        h1 = True
     if i1:
         if not runner.STREAM:
             print("--i1 checks Phase I's environment, BENCH_STREAM=on")
@@ -100,6 +113,12 @@ def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool 
             # -nostream read by the report's rule
             base, build = h1_arm(D.split_stream(arm)[0] if i1 else arm, builds, stock)
             man = {**man, "server_bin": builds[build]["server"]}
+            if m1:
+                # Phase M: -mtp1207 by the report's rule, and the file it names
+                stem, new = D.split_model(arm)
+                base, build = h1_arm(stem, builds, stock)
+                man = {**man, "server_bin": builds[build]["server"],
+                       "target": runner.ALT_MODEL if new else runner.TARGET}
         got, want = runner.arm_server_cmd(arm), D.argv_of(man, base)
         if g1_ctx is not None:
             want = g1_argv(want, g1_ctx)
@@ -125,7 +144,7 @@ def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool 
 if __name__ == "__main__":
     args = sys.argv[1:]
     ctx = None
-    h1 = i1 = False
+    h1 = i1 = m1 = False
     if args[:1] == ["--g1-ctx"]:
         if len(args) < 2 or args[1] not in G_CTXS:
             sys.exit(f"--g1-ctx takes one of {', '.join(G_CTXS)}")
@@ -134,6 +153,8 @@ if __name__ == "__main__":
         h1, args = True, args[1:]
     elif args[:1] == ["--i1"]:
         i1, args = True, args[1:]
+    elif args[:1] == ["--m1"]:
+        m1, args = True, args[1:]
     if len(args) != 1:
-        sys.exit("usage: python3 bench/d_argv_check.py [--g1-ctx N | --h1 | --i1] ARM[,ARM...]")
-    sys.exit(main([a for a in args[0].split(",") if a], ctx, h1, i1))
+        sys.exit("usage: python3 bench/d_argv_check.py [--g1-ctx N | --h1 | --i1 | --m1] ARM[,ARM...]")
+    sys.exit(main([a for a in args[0].split(",") if a], ctx, h1, i1, m1))
