@@ -554,9 +554,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"and {listed([k[x][('claim', 3)] for x in three])} on those three kinds."),
         para("Described, not judged: the old file's baseline and depths 1 and 2 are Phase H's arms, and against "
              f"Phase H's run of each they ran at {vs_h['baseline-pr33778'][0]}, {vs_h['spec-mtpe-n1-pr33778'][0]} "
-             f"and {vs_h['spec-mtpe-n2-pr33778'][0]}, each 95 % interval containing 1; depths 1 and 2 round to "
-             f"Phase H's {pred['2'][1].replace(', ', ' and ')}."),
-        para(f"Predictions {listed(hits)} hit.",
+             f"and {vs_h['spec-mtpe-n2-pr33778'][0]}, each 95 % interval containing 1."),
+        para(f"Predictions {listed(hits)} hit; in prediction 2, the old file's depths 1 and 2 round to Phase H's "
+             f"{pred['2'][1].replace(', ', ' and ')}.",
              f"Prediction 3 missed because depth 1's ratio rounds to {p3[0][1]}, not the {g['p3'][0]} predicted; "
              "depths 2 and 3 were in their ranges.",
              "Prediction 6 missed because depth 3 was not shown faster than depth 2.",
@@ -567,8 +567,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"at depth 2 against the old file at depth 2 was {sw['ratio']} ({sw_lv} %: {sw['lo']} to {sw['hi']}), "
              "not shown slower.",
              "Requests of 65,536 tokens or more, and phases with thinking off or requests in flight, stay on the "
-             f"{f['depth1'][0]} file at depth {f['depth1'][1]}, because at depth 1 the new head was shown slower on "
-             "these prompts; long prompts, thinking off and requests in flight were not measured.",
+             f"{f['depth1'][0]} file at depth {f['depth1'][1]}, because at depth 1 the new head was shown slower, "
+             "with the guard on the old file's side, on these prompts; long prompts, thinking off and requests in flight were not measured.",
              "Phase I's registration is to be revised, before any Phase I data, to run on the new file.",
              "Both files are kept on disk."),
         para("These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
@@ -643,7 +643,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "each in Phase G, and 100 prompts from dolly, GSM8K and HumanEval in Phases H and M; responses up to 512 "
         "tokens, thinking on, greedy decoding.", initial="- ", indent="  ")
     out["README.md, not covered: sessions"] = para(
-        "Each comparison ran in one session; only Phase A was repeated, as A2, a day later. Phase M's old-file arms "
+        "Each phase's comparisons ran in one session; only Phase A was repeated, as A2, a day later. Phase M's old-file arms "
         "against Phase H's run of them compare two sessions.", initial="- ", indent="  ")
     out["README.md, the GPU row"] = (
         "| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); +100 MHz graphics and +800 "

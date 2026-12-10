@@ -629,12 +629,12 @@ maths, and 0.9781, 0.9801 and 0.9589 on those three kinds.
 
 Described, not judged: the old file's baseline and depths 1 and 2 are Phase
 H's arms, and against Phase H's run of each they ran at 0.9999, 0.9994 and
-0.9999, each 95 % interval containing 1; depths 1 and 2 round to Phase H's
-1.30 and 1.39.
+0.9999, each 95 % interval containing 1.
 
-Predictions 1, 2, 4, 5 and 8 hit. Prediction 3 missed because depth 1's ratio
-rounds to 1.28, not the 1.29 predicted; depths 2 and 3 were in their ranges.
-Prediction 6 missed because depth 3 was not shown faster than depth 2.
+Predictions 1, 2, 4, 5 and 8 hit; in prediction 2, the old file's depths 1 and
+2 round to Phase H's 1.30 and 1.39. Prediction 3 missed because depth 1's
+ratio rounds to 1.28, not the 1.29 predicted; depths 2 and 3 were in their
+ranges. Prediction 6 missed because depth 3 was not shown faster than depth 2.
 Prediction 7 missed because the share accepting position 1 fell by 0.028,
 within the 0.03 by which the account holds there, where the smoke test had
 given a fall of 0.077; the account held at all three positions.
@@ -644,10 +644,10 @@ thinking on, on prompts below 65,536 tokens, on the #33778 build: the new file
 at depth 2 against the old file at depth 2 was 1.0348 (95 %: 1.0282 to
 1.0413), not shown slower. Requests of 65,536 tokens or more, and phases with
 thinking off or requests in flight, stay on the old file at depth 1, because
-at depth 1 the new head was shown slower on these prompts; long prompts,
-thinking off and requests in flight were not measured. Phase I's registration
-is to be revised, before any Phase I data, to run on the new file. Both files
-are kept on disk.
+at depth 1 the new head was shown slower, with the guard on the old file's
+side, on these prompts; long prompts, thinking off and requests in flight were
+not measured. Phase I's registration is to be revised, before any Phase I
+data, to run on the new file. Both files are kept on disk.
 
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and
@@ -720,9 +720,9 @@ offsets.
   dolly, GSM8K and HumanEval in Phases H and M; responses up to 512 tokens,
   thinking on, greedy decoding.
 - Mostly one request at a time; Phase D measured four and eight in flight.
-- Each comparison ran in one session; only Phase A was repeated, as A2, a day
-  later. Phase M's old-file arms against Phase H's run of them compare two
-  sessions.
+- Each phase's comparisons ran in one session; only Phase A was repeated, as
+  A2, a day later. Phase M's old-file arms against Phase H's run of them
+  compare two sessions.
 - Long prompts only in Phase G: four novels and four sets of llama.cpp source
   files, up to 113,659 tokens, with MTP at depths 1 and 2 and an f16 K/V
   cache. Phase B filled the cache to 131,072 tokens with llama-bench's random

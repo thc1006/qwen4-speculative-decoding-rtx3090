@@ -938,11 +938,25 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(readme_m_section(text), "\n" + self.t["README.md, the Phase M section"] + "\n")
 
     def test_every_other_readme_part_is_the_scripts_once(self):
+        # whole, not inside a longer one: a paragraph stands between blank lines, a bullet ends where
+        # the next bullet or a blank line starts, and a table row is its own line; so a line joined
+        # before or after a part, in the same paragraph or bullet, fails here
         text = (ROOT / "README.md").read_bytes().decode("utf-8")
+        kinds = {"paragraph": 0, "bullet": 0, "row": 0}
         for name, block in self.t.items():
-            if name.startswith("README.md, ") and name != "README.md, the Phase M section":
-                with self.subTest(part=name):
+            if not name.startswith("README.md, ") or name == "README.md, the Phase M section":
+                continue
+            with self.subTest(part=name):
+                if block.startswith("| "):
+                    kinds["row"] += 1
                     self.assertEqual(text.count("\n" + block + "\n"), 1)
+                elif block.startswith("- "):
+                    kinds["bullet"] += 1
+                    self.assertEqual(len(re.findall(r"\n" + re.escape(block) + r"\n(?:- |\n)", text)), 1)
+                else:
+                    kinds["paragraph"] += 1
+                    self.assertEqual(text.count("\n\n" + block + "\n\n"), 1)
+        self.assertEqual(kinds, {"paragraph": 4, "bullet": 6, "row": 3})
 
     def test_the_xid_paragraph_is_the_scripts(self):
         text = (ROOT / "docs" / "xid_findings.md").read_bytes().decode("utf-8")
@@ -957,7 +971,7 @@ class TheTexts(unittest.TestCase):
         for block in self.t.values():
             text = text.replace("\n" + block + "\n", "\n\n")
         for marker in ("Phase M", " and M", "[M](", "mtp1207", "MTP weights", "MTP layer", "9bf17588",
-                       "10,000", "2026-12-11", "m1_2026"):
+                       "10,000", "2026-12-11", "m1_2026", "new head", "old head", "new file", "new weights"):
             with self.subTest(marker=marker):
                 self.assertNotIn(marker, text)
 
