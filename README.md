@@ -17,14 +17,15 @@ Every phase was written down and committed before it ran, in
 
 **The card is overclocked.** A service on this host adds 100 MHz to the
 graphics clock and 800 MT/s to the memory transfer rate at every boot, and
-every phase up to F ran in that state. Phases G and H and the zeroed half of
-one diagnostic replay, in [the crashes](#the-crashes), ran with both offsets
-at 0, the card's stock clocks. Compare the numbers of Phases L1 to F with each
-other, not with Phase G's or H's or with a card at stock clocks
+every phase up to F ran in that state. Phases G, H and M and the zeroed half
+of one diagnostic replay, in [the crashes](#the-crashes), ran with both
+offsets at 0, the card's stock clocks. Compare the numbers of Phases L1 to F
+with each other, not with those of Phases G, H and M or with a card at stock
+clocks
 ([erratum](PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)).
 
-**Status, 2026-12-09:** phases L1 to L3, A, its replication A2, B, D, E, F,
-G and H have run. Phases G and H ran at stock clocks.
+**Status, 2026-12-11:** phases L1 to L3, A, its replication A2, B, D, E, F, G,
+H and M have run. Phases G, H and M ran at stock clocks.
 
 ## What it found
 
@@ -68,6 +69,17 @@ G and H have run. Phases G and H ran at stock clocks.
   #33778 at depth 2 for one request at a time, with thinking on, on prompts
   below 65,536 tokens. Measured at stock clocks.
   [H](#h-33778-and-the-draft-depth-on-new-prompts)
+- **Qwen's MTP weights of 2026-12-07 made MTP faster at depths 2 and 3 and
+  slower at depth 1, and depth 2 stays.** With the new MTP layer, decoding ran
+  1.4338 times as fast as without speculation at depth 2 and 1.4523 at depth
+  3, against 1.3857 and 1.3016 with the old one. Against each file's own
+  baseline, the new head ran at 1.0348 and 1.1157 times the old head's rate at
+  those depths and at 0.9868 at depth 1. Phase A's rule chose depth 2, not
+  shown more than 2 % slower than depth 3, which had the highest estimate.
+  Later phases use the new file at depth 2 for one request at a time; the
+  depth-1 settings stay on the old file. Whether depths 3 and 4 are slower
+  than 2, as a post about the new weights said, was not settled. Measured at
+  stock clocks. [M](#m-the-mtp-head-of-2026-12-07)
 - **At long context, an f16 K/V cache decoded faster than q8_0 in this
   build.** With 131,072 tokens in the cache, decoding kept 0.80 of its
   empty-cache rate with f16 and 0.48 with q8_0. At that length f16 peaked at
@@ -80,14 +92,14 @@ G and H have run. Phases G and H ran at stock clocks.
   reads, and varied by 0.4 %. On a host with more free memory the gap may
   shrink; that was not measured. [L2](#l2-where-the-n-gram-table-is-read-from)
 - **In the llama-server phases up to F, 18 to 36 % of runs crashed, all with
-  the card overclocked; at stock clocks a replay and Phases G and H produced
-  no crash.** Each crash came
-  with an Xid 109 while a prompt was being processed, the signature of a GPU
-  hang that a replay of prompts alone reproduced, and the server exited. In a
-  later replay, 44 of 821 prompt requests crashed with the clock offsets and
-  none of 9,147 with both offsets at 0, although the card ran hotter without
-  them. Phases G and H, at stock clocks, had no crash in 576 and 3,600
-  requests. [Crashes](#the-crashes)
+  the card overclocked; at stock clocks a replay and Phases G, H and M
+  produced no crash.** Each crash came with an Xid 109 while a prompt was
+  being processed, the signature of a GPU hang that a replay of prompts alone
+  reproduced, and the server exited. In a later replay, 44 of 821 prompt
+  requests crashed with the clock offsets and none of 9,147 with both offsets
+  at 0, although the card ran hotter without them. Phases G, H and M, at stock
+  clocks, had no crash in 576, 3,600 and 10,000 requests.
+  [Crashes](#the-crashes)
 
 ## Phases
 
@@ -103,6 +115,7 @@ G and H have run. Phases G and H ran at stock clocks.
 | [F](#f-cuda-graphs-and-truncated-mtp-drafts) | Where does a truncated draft lose its time? | No registered verdict (crashes). Described: about 5 ms extra for each step that rebuilt the graph; how that time splits is partly unmeasured. |
 | [G](#g-mtp-at-long-context) | Does MTP's gain change with the length of the prompt? | Not shown to. At 113,664 tokens MTP decoded 1.31 times as fast as no speculation at depth 1 and 1.36 at depth 2; depth 1 stays for requests of 65,536 tokens or more. |
 | [H](#h-33778-and-the-draft-depth-on-new-prompts) | Does #33778 change MTP, and which depth should later phases use? | #33778 multiplied MTP's ratio to no speculation by 1.0116 at depth 2; at depth 1, no change shown. Depth 2 chosen on both builds; later phases use #33778 at depth 2 for one request at a time, with thinking on, on prompts below 65,536 tokens. |
+| [M](#m-the-mtp-head-of-2026-12-07) | Do Qwen's MTP weights of 2026-12-07 change MTP, and at which depth? | New head against old: 0.9868 at depth 1, 1.0348 at depth 2, 1.1157 at depth 3. Depth 2 chosen, not shown more than 2 % slower than depth 3; later phases use the new file at depth 2 for one request at a time, the depth-1 settings the old file at depth 1. |
 
 <a id="phase-l1"></a><a id="l1-results"></a>
 
@@ -511,10 +524,12 @@ of per-request ratios, described, not judged), depth 1 was below depth 2 on seve
 the stock build and on nine on the #33778 build, most on code and maths.
 
 Later phases use the #33778 build at depth 2 for one request at a time, with
-thinking on, on prompts below 65,536 tokens. Requests of 65,536 tokens or
-more keep Phase G's depth 1, and phases with thinking off or requests in
-flight keep depth 1, as Phase E decided; those depths were chosen on the
-stock build, and run here on the #33778 build.
+thinking on, on prompts below 65,536 tokens. Requests of 65,536 tokens or more
+keep Phase G's depth 1, and phases with thinking off or requests in flight
+keep depth 1, as Phase E decided; those depths were chosen on the stock build,
+and run here on the #33778 build. Phase M kept depth 2 and moved it to Qwen's
+MTP weights of 2026-12-07; the depth-1 settings stay on the earlier ones
+([M](#m-the-mtp-head-of-2026-12-07)).
 
 Two limits were described after the results. MTP's gain was smaller at the
 prompts whose responses ran to the 512-token cap than at those that stopped
@@ -534,6 +549,111 @@ caveats](PREREGISTRATION.md#phase-h-results-2026-12-09),
 [report](analysis/h_report_h1_20261209_021336.md),
 [described](analysis/h_more_h1_20261209_021336.md),
 [raw data](results/h1_20261209_021336).
+
+### M: the MTP head of 2026-12-07
+
+On 2026-12-07 Qwen published new weights for Qwen4-35B-A3B's MTP layer, and
+unsloth published new GGUF files. Only the MTP layer differs. The new first
+file of UD-IQ4_XS was built here from the old one: the bytes that hold the
+layer's 30 tensors, and no other tensor, were replaced by the same range
+fetched at unsloth's new revision, and the header is the same at both
+revisions. The built file's sha256 is the one Hugging Face records for the new
+revision's file, so the new file is the old one outside the MTP layer, byte
+for byte ([record](docs/weights/UD-IQ4_XS-mtp1207.mtp_verify.json)). Phase M
+ran both files on the #33778 build with Phase H's server, requests and 100
+prompts: the old file without speculation and at depths 1 to 3, the new file
+without speculation and at depths 1 to 5, in ten blocks. It ran at stock
+clocks.
+
+| depth | old file against no speculation | new file against no speculation | new head against old (98.33 %) | tokens a step, old file | tokens a step, new file |
+|---|---|---|---|---|---|
+| 1 | 1.3021 | 1.2849 | 0.9868 (0.9819 to 0.9917) | 1.815 | 1.793 |
+| 2 | 1.3857 | 1.4338 | 1.0348 (1.0267 to 1.0428) | 2.278 | 2.368 |
+| 3 | 1.3016 | 1.4523 | 1.1157 (1.1030 to 1.1286) | 2.466 | 2.785 |
+| 4 | not run | 1.4399 | not run | not run | 3.085 |
+| 5 | not run | 1.3938 | not run | not run | 3.303 |
+
+Each file's ratios are to its own baseline. The old file's ratios and the
+tokens a step are described, not judged; each of the new file's depths was
+faster than no speculation, its 99 % interval above 1.01. The new head against
+the old divides each new MTP arm's ratio to its baseline by the old arm's at
+the same depth, prompt by prompt and block by block.
+
+All 10,000 requests counted, and none crashed. Without speculation the two
+files' ratio was 1.0003, its 90 % interval, 0.9994 to 1.0012, within 0.99 to
+1.01, and the two baselines gave the same text for every prompt in every
+block, so the known negative held. At depth 1 the new head ran at 0.9868 of
+the old head's rate, 1.3 % slower, and was shown slower; at depths 2 and 3 it
+ran at 1.0348 and 1.1157 times it and was shown faster.
+
+Described, not judged: the new head's drafts were accepted less often than the
+old head's at the first draft position and more often at every later one, at
+each depth run with both heads, and the two heads gave the same text in all
+3,000 request pairs.
+
+Depth 3 had the highest estimate against no speculation, 1.4523, and depth 2
+ran at 0.9873 of it. Phase A's rule takes the smallest depth not shown more
+than 2 % slower than the one with the highest estimate. Depth 2's one-sided
+upper bound against depth 3, 1.0026, is above 0.98, so depth 2 is not shown
+more than 2 % slower and the rule chose it. Depth 1, at 0.8848 of depth 3, was
+shown more than 2 % slower; depths 4 and 5, at 0.9915 and 0.9597, were not
+shown more than 2 % slower either.
+
+A post about the new weights, shared without a link, said that with them depth
+2 is "the sweet spot" and that "3 or 4 are slower". On this card that is not
+settled. Against depth 2, depth 3 ran at 1.0129, depth 4 at 1.0042 and depth 5
+at 0.9721, and none was shown faster or slower (98.33 %: 0.9963 to 1.0297,
+0.9785 to 1.0306 and 0.9398 to 1.0055); depth 2 did not have the highest
+estimate.
+
+unsloth's notes for the new files put the gain at draft positions 2 and 3: on
+one B200 with UD-Q4_K_XL and three draft tokens, the share of steps accepting
+positions 1, 2 and 3 went from 0.87, 0.49 and 0.16 to 0.85, 0.68 and 0.54.
+Here at depth 3 it went from 0.804, 0.469 and 0.193 to 0.776, 0.574 and 0.432:
+down 0.028 at position 1 and up 0.105 and 0.239 at positions 2 and 3, so
+unsloth's account held as registered (position 1 within 0.03 either way,
+positions 2 and 3 up by more than 0.03). These are means over requests of each
+request's shares; unsloth's figures may be pooled over steps.
+
+Both comparisons, with the post and with unsloth, rest on one RTX 3090 with
+UD-IQ4_XS, Phase H's 100 prompts, responses of up to 512 tokens, greedy
+decoding with thinking on, and one session.
+
+By kind of prompt (geometric means of per-request ratios, described, not
+judged), the new file's rate against no speculation on code and maths rose at
+every depth from 1 to 5, from 1.3819 and 1.3715 at depth 1 to 1.9254 and
+1.8574 at depth 5. On brainstorming, creative writing and general questions it
+was highest at depth 2, 1.2562, 1.2619 and 1.2657, and fell to 1.0978, 1.0936
+and 1.1066 at depth 5. Depth 3 over depth 2 was 1.1032 on code and 1.0748 on
+maths, and 0.9781, 0.9801 and 0.9589 on those three kinds.
+
+Described, not judged: the old file's baseline and depths 1 and 2 are Phase
+H's arms, and against Phase H's run of each they ran at 0.9999, 0.9994 and
+0.9999, each 95 % interval containing 1.
+
+Predictions 1, 2, 4, 5 and 8 hit; in prediction 2, the old file's depths 1 and
+2 round to Phase H's 1.30 and 1.39. Prediction 3 missed because depth 1's
+ratio rounds to 1.28, not the 1.29 predicted; depths 2 and 3 were in their
+ranges. Prediction 6 missed because depth 3 was not shown faster than depth 2.
+Prediction 7 missed because the share accepting position 1 fell by 0.028,
+within the 0.03 by which the account holds there, where the smoke test had
+given a fall of 0.077; the account held at all three positions.
+
+Later phases use the new file at depth 2, for one request at a time, with
+thinking on, on prompts below 65,536 tokens, on the #33778 build: the new file
+at depth 2 against the old file at depth 2 was 1.0348 (95 %: 1.0282 to
+1.0413), not shown slower. Requests of 65,536 tokens or more, and phases with
+thinking off or requests in flight, stay on the old file at depth 1, because
+at depth 1 the new head was shown slower, with the guard on the old file's
+side, on these prompts; long prompts, thinking off and requests in flight were
+not measured. Phase I's registration is to be revised, before any Phase I
+data, to run on the new file. Both files are kept on disk.
+
+These rates were measured at stock clocks, so they are not comparable with
+Phases A to F. [Verdicts and
+caveats](PREREGISTRATION.md#phase-m-results-2026-12-11),
+[report](analysis/m_report_m1_20261210_164550.md), [raw
+data](results/m1_20261210_164550).
 
 ## The crashes
 
@@ -580,21 +700,29 @@ arm with the offsets, and only one prompt, b4 at 113,664 (18 requests), was
 processed in part as 150 to 340 tokens at once, the range in which the
 replayed crashes came; its lack of crashes does not show that the offsets
 caused them ([findings](docs/xid_findings.md#the-clock-offsets-2026-12-08)).
+
 Phase H, also at stock clocks and the default `-ub`, had no crash in 3,600
 requests on short prompts, 612 of them on the 17 prompts processed in part as
-150 to 340 tokens at once; it ran no arm with the offsets either.
+150 to 340 tokens at once; it ran no arm with the offsets either. Phase M, on
+the same prompts, at stock clocks and the default `-ub`, had no crash in
+10,000 requests, 1,700 of them on those 17 prompts, and ran no arm with the
+offsets.
 
 ## What these results do not cover
 
-- One card on one host, overclocked as described above in every phase but G
-  and H.
+- One card on one host, overclocked as described above in every phase but G, H
+  and M.
 - One llama.cpp commit (`a274a3948`), on its own and, from Phase H, with
-  #33778 cherry-picked; one quantisation (UD-IQ4_XS).
+  #33778 cherry-picked; one quantisation (UD-IQ4_XS), from Phase M also with
+  the MTP layer of 2026-12-07.
 - MT-Bench's 40 first turns, short English prompts, in Phases A and D to F,
   eight documents with one question each in Phase G, and 100 prompts from
-  dolly, GSM8K and HumanEval in Phase H; responses up to 512 tokens, thinking
-  on, greedy decoding.
+  dolly, GSM8K and HumanEval in Phases H and M; responses up to 512 tokens,
+  thinking on, greedy decoding.
 - Mostly one request at a time; Phase D measured four and eight in flight.
+- Each phase's comparisons ran in one session; only Phase A was repeated, as
+  A2, a day later. Phase M's old-file arms against Phase H's run of them
+  compare two sessions.
 - Long prompts only in Phase G: four novels and four sets of llama.cpp source
   files, up to 113,659 tokens, with MTP at depths 1 and 2 and an f16 K/V
   cache. Phase B filled the cache to 131,072 tokens with llama-bench's random
@@ -615,10 +743,10 @@ of memory is reported as that.
 
 | part | detail |
 |---|---|
-| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); +100 MHz graphics and +800 MT/s memory offsets in every phase but G and H, which ran at stock clocks |
+| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); +100 MHz graphics and +800 MT/s memory offsets in every phase but G, H and M, which ran at stock clocks |
 | Host | KVM guest, 12 vCPUs of an i9-13900, 31 GiB RAM, Debian 13 |
 | llama.cpp | [`a274a3948`](https://github.com/ggml-org/llama.cpp/commit/a274a3948fa5c917d54a3f28fe8af74bca513688), CUDA 13.3, sm_86, built by [`build_llamacpp.sh`](build_llamacpp.sh); from Phase H also a274a3948 with #33778's merge commit `0a069810e` cherry-picked, whose `--version` prints commit `5ad48a079` ([record](docs/builds/a274a3948-pr33778.PROVENANCE.txt)) |
-| Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision `85a51187`, UD-IQ4_XS, checked by [`fetch_quant.sh`](fetch_quant.sh) |
+| Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision `85a51187`, UD-IQ4_XS, checked by [`fetch_quant.sh`](fetch_quant.sh); from Phase M also the first file of revision `9bf17588`, whose MTP layer is Qwen's of 2026-12-07, built from the old file and the new revision's MTP layer and checked against the sha256 Hugging Face records ([record](docs/weights/UD-IQ4_XS-mtp1207.mtp_verify.json)) |
 
 UD-IQ4_XS is two files. The first, 20.5 GB, goes on the card. The second,
 11.5 GB, is the per-layer n-gram table (`per_layer_token_embd`), which

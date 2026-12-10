@@ -12,6 +12,13 @@ new model file's sha256, the hang's sentence) stand once each; no sentence
 pairs a limit with a number of seconds. The new file's byte range, header and
 sha256 as the section gives them are the record's
 (docs/weights/UD-IQ4_XS-mtp1207.mtp_verify.json).
+
+The results (`### Phase M results, `) and the README's Phase M parts are held
+to the run's committed report, analysis/m_report_m1_20261210_164550.md, which
+analysis/m_report.py must reproduce byte for byte: every decimal in them is one
+the report prints or the registration states, or one these tests derive from
+the run's files; the tables are the report's row by row; and each sentence that
+carries a figure, a direction or a verdict is built here from the report.
 """
 from __future__ import annotations
 
@@ -31,6 +38,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import m_predictions as MP  # noqa: E402
+import m_results as MR  # noqa: E402
 
 OUTPUT = ROOT / "analysis" / "m_predictions_output.md"
 PROVENANCE = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
@@ -38,6 +46,14 @@ PROMPTS = ROOT / "bench" / "prompts" / "h_prompts.jsonl"
 RECORD = ROOT / "docs" / "weights" / "UD-IQ4_XS-mtp1207.mtp_verify.json"
 NEW_FILE = "models/UD-IQ4_XS-mtp1207/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 RESULTS = "### Phase M results, "
+# the run, its load pilot and the report analysis/m_report.py wrote of it
+RUN = ROOT / "results" / "m1_20261210_164550"
+PILOT = ROOT / "results" / "pilot" / "mload_20261210_161733"
+REPORT = ROOT / "analysis" / "m_report_m1_20261210_164550.md"
+CHAIN_REPORT = ROOT / "results" / "chain_m_20261210" / "chain_m1_20261210_164520" / "m_report.md"
+PIECES = ROOT / "analysis" / "h_prompts_pieces.md"
+README_HEADING = "### M: the MTP head of 2026-12-07"
+README_ANCHOR = "(#m-the-mtp-head-of-2026-12-07)"
 DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
 # bench/run_d.sh's check of a section's addenda (`### ` parts), as it reads Phase H's
 ADDENDUM = re.compile(r"limit[^.]*[0-9]+ s\b|[0-9]+ s\b[^.]*limit|a hang: [0-9]|unanswered within [0-9]", re.I)
@@ -65,6 +81,12 @@ def registration_part() -> str:
     s = phase_m_section()
     i = s.find("\n" + RESULTS)
     return s if i < 0 else s[:i]
+
+
+def results_part() -> str:
+    s = phase_m_section()
+    i = s.find("\n" + RESULTS)
+    return "" if i < 0 else s[i:]
 
 
 def registration_units() -> list[str]:
@@ -411,7 +433,9 @@ class TheRegistration(unittest.TestCase):
         self.assertIsNone(ADDENDUM.search(adds))
 
     def test_the_section_fits_78_columns(self):
-        self.assertEqual([x for x in phase_m_section().splitlines() if len(x) > 78], [])
+        # the registration whole; in the results, every line but a table's rows
+        self.assertEqual([x for x in registration_part().splitlines() if len(x) > 78], [])
+        self.assertEqual([x for x in results_part().splitlines() if len(x) > 78 and not x.startswith("| ")], [])
 
     def test_the_arms_seed_and_run_are_the_scripts(self):
         reg = joined(registration_part())
@@ -489,8 +513,8 @@ class TheRegistration(unittest.TestCase):
         self.assertTrue(joined(para).endswith(joined(prec)))
 
     def test_the_section_is_the_scripts(self):
-        # the whole section, heading to end, as `analysis/m_predictions.py --section` prints it: an
-        # insertion, deletion, rewrap or word change anywhere in it fails here
+        # the registration, heading to its results, as `analysis/m_predictions.py --section` prints
+        # it: an insertion, deletion, rewrap or word change anywhere in it fails here
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "m_predictions.py"), "--section"], cwd=ROOT,
                            capture_output=True, timeout=300,
                            env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
@@ -499,6 +523,8 @@ class TheRegistration(unittest.TestCase):
         # bytes decoded, not read_text: universal newlines would read a CRLF line as LF
         text = (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
         mine = text[text.index("\n## Phase M:") + 1:]
+        # the registration, up to its results
+        mine = mine[:mine.index("\n" + RESULTS)] if "\n" + RESULTS in mine else mine
         if mine != out:
             diff = "\n".join(difflib.unified_diff(out.splitlines(), mine.splitlines(), "the script's",
                                                   "PREREGISTRATION.md", lineterm="", n=1))
@@ -534,6 +560,500 @@ class TheRegistration(unittest.TestCase):
     def test_the_provenance_is_the_one_registered(self):
         sha = hashlib.sha256(PROVENANCE.read_bytes()).hexdigest()
         self.assertIn(f"`docs/builds/a274a3948-pr33778.PROVENANCE.txt` (sha256 {sha})", joined(phase_m_section()))
+
+
+# ---- the results ---------------------------------------------------------------------
+def report() -> str:
+    return REPORT.read_text(encoding="utf-8")
+
+
+def report_facts(rep: str | None = None) -> dict:
+    """The figures the results and the README quote, as the report prints them."""
+    rep = report() if rep is None else rep
+    f: dict = {}
+    m = re.search(r"^# Phase M, \S+: (\d+) of (\d+) requests counted$", rep, re.M)
+    f["counted"] = (int(m.group(1)), int(m.group(2)))
+    f["crash_lines"] = re.findall(r"^- \S+ against \S+: (\d+) own crashes against the baseline's (\d+);.*: "
+                                  r"(not failing|failing)$",
+                                  rep[rep.index("### The crash rule"):rep.index("## The families")], re.M)
+    f["xid"] = re.search(r"^Every Xid line in kernel\.log: (\d+)$", rep, re.M).group(1)
+    m = re.search(r"rate ([0-9.]+) \(([0-9.]+) to ([0-9.]+), 90 %.*?; text holds \((\d+) prompts judged, (\d+) "
+                  r"differing in every block\); (\w+)$", rep, re.M)
+    f["kn"] = m.groups()
+    fam = rep[rep.index("## The families"):rep.index("### The choice")]
+    rows = []
+    for r in fam.splitlines():
+        c = r.split(" | ")
+        if r.startswith("| ") and len(c) == 8 and c[4] != "ratio" and not c[4].startswith("-"):
+            lo, hi = DECIMAL.findall(c[5])[:2]
+            rows.append({"family": c[0][2:], "comparison": c[1], "ratio": c[4], "lo": lo, "hi": hi,
+                         "level": re.search(r"\(([0-9.]+) %\)", c[5]).group(1), "verdict": c[7].rstrip(" |")})
+    f["rows"] = rows
+    by = {}
+    for r in rows:
+        d = [int(x) for x in re.findall(r"(?:-n|depth )(\d)", r["comparison"])]
+        by[(r["family"], tuple(d))] = r
+    f["by"] = by
+    m = re.search(r"^- the reference: depth (\d); near it: (.*); chosen: depth (\d); the new file's setting: "
+                  r"depth (\d)$", rep, re.M)
+    f["reference"], f["chosen"], f["setting"] = int(m.group(1)), int(m.group(3)), int(m.group(4))
+    f["near"] = [int(x) for x in re.findall(r"depth (\d)", m.group(2))]
+    f["claim"] = re.search(r"^### The post's claim: (not settled|holds|fails)", rep, re.M).group(1)
+    f["unsloth"] = re.search(r"position 1 ([-+][0-9.]+) \((\w+)\), position 2 ([-+][0-9.]+) \((\w+)\), position 3 "
+                             r"([-+][0-9.]+) \((\w+)\)", rep).groups()
+    acc = {}
+    for m in re.finditer(r"^- (\S+): acceptance by draft position (.*) over (\d+) requests; tokens a step "
+                         r"([0-9.]+), step cost ([0-9.]+)$", rep, re.M):
+        acc[m.group(1)] = {"pos": re.findall(r"position \d ([0-9.]+)", m.group(2)), "tps": m.group(4),
+                           "cost": m.group(5)}
+    f["acc"] = acc
+    f["old"] = dict(re.findall(r"^- (spec-mtpe-n\d-pr33778) against baseline-pr33778: ([0-9.]+) \(", rep, re.M))
+    f["vs_h"] = re.findall(r"^- (\S+) against Phase H's run of it: ([0-9.]+) \(([0-9.]+) to ([0-9.]+), 95 %\)$",
+                           rep, re.M)
+    f["texts"] = re.findall(r"^- texts at depth (\d), \S+ against \S+: (\d+) of (\d+) pairs differ", rep, re.M)
+    f["baseline_texts"] = re.search(r"^- the baselines' texts: (\d+) prompts judged, (\d+) short of \d+ blocks, "
+                                    r"(\d+) differing in every block; differing in some blocks only: (.*)$", rep,
+                                    re.M).groups()
+    kinds = {}
+    for m in re.finditer(r"^  - (\w+): (.*)$", rep, re.M):
+        kinds[m.group(1)] = {
+            **{("pos", int(n)): v for n, v in re.findall(
+                r"positive control spec-mtpe-n(\d)-pr33778-mtp1207 against baseline-pr33778-mtp1207 ([0-9.]+)",
+                m.group(2))},
+            **{("claim", int(n)): v for n, v in re.findall(
+                r"post's claim spec-mtpe-n(\d)-pr33778-mtp1207 against spec-mtpe-n2-pr33778-mtp1207 ([0-9.]+)",
+                m.group(2))}}
+    f["kinds"] = kinds
+    pre = rep[rep.index("## Predictions"):rep.index("## Described")]
+    f["predictions"] = [(m.group(1), m.group(2), m.group(3) or "")
+                        for m in re.finditer(r"^- (\d)\. .*: (hit|miss|not scored)(?: \((.*)\))?$", pre, re.M)]
+    dec = rep[rep.index("## Decision"):rep.index("## Predictions")]
+    f["later"] = re.search(r"^- later phases: the (new|old) file, depth (\d); the setting applies to (.*)$", dec,
+                           re.M).groups()
+    f["depth1"] = re.search(r"^- the depth-1 settings: the (new|old) file, depth (\d)$", dec, re.M).groups()
+    return f
+
+
+def readme() -> str:
+    return (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def readme_m_section(text: str) -> str:
+    """The README's Phase M subsection: from its heading to the next heading of level 2 or 3."""
+    start = text.index("\n" + README_HEADING)
+    ends = [i for i in (text.find("\n## ", start + 1), text.find("\n### ", start + 1)) if i > 0]
+    return text[start:min(ends)]
+
+
+def readme_m_bullet(text: str) -> str:
+    """The bullet of "What it found" that links Phase M's subsection."""
+    found = text[text.index("\n## What it found"):text.index("\n## Phases")]
+    got = [b for b in found.split("\n- ") if README_ANCHOR in b]
+    assert len(got) == 1, got
+    return got[0]
+
+
+def readme_m_row(text: str) -> str:
+    """Phase M's row of the table of phases."""
+    got = [x for x in text.splitlines() if x.startswith(f"| [M]{README_ANCHOR} |")]
+    assert len(got) == 1, got
+    return got[0]
+
+
+def no_digit_commas(s: str) -> str:
+    return re.sub(r"(?<=\d),(?=\d{3})", "", s)
+
+
+def square_times() -> dict:
+    """The run's times as its files record them: the driver's start (the directory's name), the
+    square's start (env.txt), its end (sq1/RUN_COMPLETE.json) and RUN_COMPLETE."""
+    from datetime import datetime
+    env = (RUN / "env.txt").read_text(encoding="utf-8")
+    start = datetime.fromisoformat(re.search(r"^date: (\S+)$", env, re.M).group(1))
+    done = json.loads((RUN / "sq1" / "RUN_COMPLETE.json").read_text(encoding="utf-8"))["completed_at"]
+    end = datetime.strptime(done, "%Y-%m-%dT%H:%M:%S%z")
+    rc = datetime.fromisoformat((RUN / "RUN_COMPLETE").read_text(encoding="utf-8").strip())
+    driver = datetime.strptime(RUN.name.split("_", 1)[1], "%Y%m%d_%H%M%S")
+    secs = int((end - start).total_seconds())
+    return {"driver": driver, "start": start, "end": end, "rc": rc, "secs": secs, "hours": f"{secs / 3600:.1f}"}
+
+
+def piece_prompts() -> set[str]:
+    """Phase H's prompts processed in a piece of 150 to 340 tokens (analysis/h_prompts_pieces.md)."""
+    tags = set()
+    for m in re.finditer(r"^\| (\S+) \| \d+ \| ([0-9, ]+) \|$", PIECES.read_text(encoding="utf-8"), re.M):
+        if any(150 <= int(x) <= 340 for x in m.group(2).split(", ")):
+            tags.add(m.group(1))
+    return tags
+
+
+def predicted_ratio_1() -> str:
+    """The registration's depth-1 prediction (prediction 3), read where analysis/m_report.py reads it."""
+    return re.search(r"point estimates rounded to two decimals: depth 1 ([0-9.]+),",
+                     joined(registration_part())).group(1)
+
+
+class TheResults(unittest.TestCase):
+    """Phase M's results in PREREGISTRATION.md, held to the run's committed report."""
+
+    def test_the_committed_report_is_the_scripts(self):
+        # bytes on both sides, and the chain's copy, written as the run ended, is the same file
+        p = subprocess.run([sys.executable, str(ROOT / "analysis" / "m_report.py"), str(RUN.relative_to(ROOT))],
+                           cwd=ROOT, capture_output=True, timeout=600,
+                           env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
+        self.assertEqual(p.stdout, REPORT.read_bytes())
+        self.assertEqual(CHAIN_REPORT.read_bytes(), REPORT.read_bytes())
+
+    def test_the_two_parts_are_the_whole_section(self):
+        self.assertTrue(results_part().startswith("\n" + RESULTS))
+        self.assertEqual(registration_part() + results_part(), phase_m_section())
+        self.assertEqual(results_part().count(RESULTS), 1)
+
+    def test_every_decimal_in_phase_ms_results_is_one_the_report_prints_or_the_registration_states(self):
+        # the square's length in hours is derived from the run's files (test_the_squares_times_are_the_runs)
+        res = joined(results_part())
+        tm = square_times()
+        derived = f"({tm['secs']:,} s, or {tm['hours']} h,"
+        self.assertIn(derived, res)
+        known = set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
+        missing = sorted(set(DECIMAL.findall(res.replace(derived, ""))) - known)
+        self.assertEqual(missing, [])
+
+    def test_the_squares_times_are_the_runs(self):
+        tm = square_times()
+        res = joined(results_part())
+        cost = re.search(r"\*\*Cost\.\*\* [0-9,]+ requests: ([0-9.]+) to ([0-9.]+) h before",
+                         joined(registration_part()))
+        self.assertIn(f"The driver started at {tm['driver']:%H:%M} on {tm['driver']:%Y-%m-%d}, the square ran from "
+                      f"{tm['start']:%H:%M:%S} to {tm['end']:%H:%M:%S} the next day ({tm['secs']:,} s, or "
+                      f"{tm['hours']} h, against the {cost.group(1)} to {cost.group(2)} h of \"Cost\",", res)
+        self.assertEqual((tm["end"] - tm["start"]).days, 0)
+        self.assertEqual((tm["end"].date() - tm["start"].date()).days, 1)
+        self.assertIn(f"the driver wrote `RUN_COMPLETE` at {tm['rc']:%H:%M:%S}.", res)
+        self.assertIn(f"Run `results/{RUN.name}`, on main at ", res)
+        self.assertIn(f"after the load pilot `results/pilot/{PILOT.name}` on the same commit", res)
+        self.assertTrue((RUN / "m_control_check.txt").read_text(encoding="utf-8").startswith("pass "))
+        self.assertIn(f"Report: `analysis/{REPORT.name}`", res)
+
+    def test_the_results_tables_are_the_reports_row_by_row(self):
+        # membership in the report's decimals does not catch a figure moved to another row
+        f = report_facts()
+        res = results_part()
+        tab = res[res.index("**The families**"):res.index("The known negative held")]
+        got = []
+        for r in tab.splitlines():
+            c = r.split(" | ")
+            if r.startswith("| ") and len(c) == 5 and c[2] != "ratio" and not c[2].startswith("-"):
+                got.append((c[0][2:], [int(x) for x in re.findall(r"(?:-n|depth )(\d)", c[1])], c[2],
+                            DECIMAL.findall(c[3]), c[4].rstrip(" |").split(";")[0]))
+        want = [("known negative", [], f["kn"][0], [f["kn"][1], f["kn"][2]], "within 0.99 to 1.01")]
+        want += [(r["family"], [int(x) for x in re.findall(r"(?:-n|depth )(\d)", r["comparison"])], r["ratio"],
+                  [r["lo"], r["hi"]], r["verdict"].split(";")[0]) for r in f["rows"]]
+        self.assertEqual(len(want), 17)
+        self.assertEqual(got, want)
+        self.assertIn("| within 0.99 to 1.01; text holds |", tab)
+        self.assertEqual(f["kn"][5], "holds")
+        # the head at depth 1 blocks the move in the report, and in the table
+        self.assertIn("blocks the depth-1 move", f["by"][("head", (1,))]["verdict"])
+        self.assertIn("| slower; blocks the depth-1 move |", tab)
+        ptab = res[res.index("**Predictions.**"):res.index("Prediction 3 missed at depth 1 alone")]
+        got_p = [(m.group(1), m.group(2), no_digit_commas(m.group(3) or ""))
+                 for m in re.finditer(r"^\| (\d)\. .* \| (hit|miss|not scored)(?:: (.*))? \|$", ptab, re.M)]
+        self.assertEqual(len(f["predictions"]), 10)
+        self.assertEqual(got_p, f["predictions"])
+
+    def test_the_levels_are_the_reports(self):
+        f = report_facts()
+        lv = {r["family"]: r["level"] for r in f["rows"]}
+        res = joined(results_part())
+        self.assertIn(f"90 % interval for the known negative, {lv['positive control'][:-3]} % for the positive "
+                      f"control, {lv['head']} % for the head and the post's claim, {lv['choice']} % for the choice, "
+                      f"whose upper end is the registered one-sided 98.75 % bound, and {lv['switch'][:-3]} % for "
+                      "the switch", res)
+        self.assertEqual(lv["head"], lv["post's claim"])
+        self.assertEqual((lv["positive control"][-3:], lv["switch"][-3:]), (".00", ".00"))
+
+    def test_the_results_sentences_are_the_reports(self):
+        f = report_facts()
+        res = joined(results_part())
+        acc = f["acc"]
+        o = {n: acc[f"spec-mtpe-n{n}-pr33778"] for n in (1, 2, 3)}
+        n_ = {n: acc[f"spec-mtpe-n{n}-pr33778-mtp1207"] for n in (1, 2, 3, 4, 5)}
+        k = f["kinds"]
+        self.assertIn(f"{f['counted'][0]:,} of {f['counted'][1]:,} requests counted", res)
+        self.assertEqual(f["counted"], (10000, 10000))
+        self.assertEqual({(a, b, v) for a, b, v in f["crash_lines"]}, {("0", "0", "not failing")})
+        self.assertEqual(len(f["crash_lines"]), 8)
+        self.assertEqual(f["xid"], "0")
+        self.assertIn(f"At depth 1, {n_[1]['pos'][0]} against the old head's {o[1]['pos'][0]}; at depth 2, "
+                      f"{n_[2]['pos'][0]} and {n_[2]['pos'][1]} against {o[2]['pos'][0]} and {o[2]['pos'][1]}; at "
+                      f"depth 3, {n_[3]['pos'][0]}, {n_[3]['pos'][1]} and {n_[3]['pos'][2]} against "
+                      f"{o[3]['pos'][0]}, {o[3]['pos'][1]} and {o[3]['pos'][2]}.", res)
+        self.assertIn("tokens a step were " + ", ".join(n_[d]["tps"] for d in (1, 2, 3, 4)) + f" and {n_[5]['tps']} "
+                      f"at depths 1 to 5; on the old file, {o[1]['tps']}, {o[2]['tps']} and {o[3]['tps']} at depths "
+                      "1 to 3.", res)
+        self.assertIn(f"were {o[1]['cost']} and {n_[1]['cost']} at depth 1, {o[2]['cost']} and {n_[2]['cost']} at "
+                      f"depth 2, and {o[3]['cost']} and {n_[3]['cost']} at depth 3.", res)
+        self.assertIn(f"The old file's MTP arms ran at {f['old']['spec-mtpe-n1-pr33778']}, "
+                      f"{f['old']['spec-mtpe-n2-pr33778']} and {f['old']['spec-mtpe-n3-pr33778']} of its baseline",
+                      res)
+        h = {a: x for a, x, _, _ in f["vs_h"]}
+        self.assertIn(f"{h['baseline-pr33778']} for the baseline, {h['spec-mtpe-n1-pr33778']} at depth 1 and "
+                      f"{h['spec-mtpe-n2-pr33778']} at depth 2, each 95 % interval containing 1", res)
+        self.assertTrue(all(float(lo) <= 1 <= float(hi) for _, _, lo, hi in f["vs_h"]))
+        self.assertIn(f"from {k['code'][('pos', 1)]} and {k['math'][('pos', 1)]} at depth 1 to "
+                      f"{k['code'][('pos', 5)]} and {k['math'][('pos', 5)]} at depth 5; on brainstorming, creative "
+                      f"writing and general questions it was highest at depth 2, {k['brainstorming'][('pos', 2)]}, "
+                      f"{k['creative_writing'][('pos', 2)]} and {k['general_qa'][('pos', 2)]}, and fell to "
+                      f"{k['brainstorming'][('pos', 5)]}, {k['creative_writing'][('pos', 5)]} and "
+                      f"{k['general_qa'][('pos', 5)]} at depth 5.", res)
+        d1 = re.search(r"depth 1 ([0-9.]+)", dict((n, r) for n, _, r in f["predictions"])["3"]).group(1)
+        self.assertIn(f"Prediction 3 missed at depth 1 alone: its ratio, "
+                      f"{f['by'][('positive control', (1,))]['ratio']}, rounds to {d1}, below the "
+                      f"{predicted_ratio_1()} predicted", res)
+
+    def test_the_directions_the_results_and_the_readme_state_are_the_reports(self):
+        f = report_facts()
+        acc, k = f["acc"], f["kinds"]
+        for d in (1, 2, 3):
+            o, n = acc[f"spec-mtpe-n{d}-pr33778"]["pos"], acc[f"spec-mtpe-n{d}-pr33778-mtp1207"]["pos"]
+            self.assertLess(float(n[0]), float(o[0]), d)
+            for j in range(1, d):
+                self.assertGreater(float(n[j]), float(o[j]), (d, j))
+        for kind in ("code", "math"):
+            v = [float(k[kind][("pos", d)]) for d in range(1, 6)]
+            self.assertEqual(v, sorted(v), kind)
+            self.assertEqual(len(set(v)), 5, kind)
+        for kind in ("brainstorming", "creative_writing", "general_qa"):
+            v = [float(k[kind][("pos", d)]) for d in range(1, 6)]
+            self.assertEqual(max(v), v[1], kind)
+            self.assertEqual(v[1:], sorted(v[1:], reverse=True), kind)
+        # the old file's own baseline and both texts: the same text for every prompt in every block
+        self.assertEqual(f["baseline_texts"], ("100", "0", "0", "none"))
+        self.assertEqual([(a, b) for _, a, b in f["texts"]], [("0", "1000")] * 3)
+        # the account held at each position; the claim is not settled, depth 2 not the highest estimate
+        self.assertEqual(f["unsloth"][1::2], ("holds", "holds", "holds"))
+        self.assertEqual(f["claim"], "not settled")
+        self.assertNotEqual(f["reference"], 2)
+        self.assertEqual([f["by"][("post's claim", (n, 2))]["verdict"] for n in (3, 4, 5)],
+                         ["not shown either way"] * 3)
+        # the choice: depth 1 more than 2 % slower, the others near, the smallest near chosen
+        self.assertEqual(f["near"], [2, 3, 4, 5])
+        self.assertEqual((f["chosen"], f["setting"]), (2, 2))
+        self.assertLess(float(f["by"][("choice", (1, 3))]["hi"]), 0.98)
+        self.assertGreaterEqual(float(f["by"][("choice", (2, 3))]["hi"]), 0.98)
+
+    def test_the_17_prompts_and_the_pilots_requests_are_the_runs(self):
+        tags = piece_prompts()
+        self.assertEqual(len(tags), 17)
+        self.assertIn(f"{len(tags)} are processed in a piece of 150 to 340 tokens",
+                      PIECES.read_text(encoding="utf-8"))
+        n = 0
+        for rec in sorted((RUN / "sq1").glob("*__rep*.json")):
+            r = json.loads(rec.read_text(encoding="utf-8"))
+            n += sum(1 for row in r["rows"] if row.get("tag") in tags)
+        self.assertEqual(n, 1700)
+        res, text = joined(results_part()), joined(readme())
+        xid = joined((ROOT / "docs" / "xid_findings.md").read_text(encoding="utf-8"))
+        self.assertIn(f"The {len(tags)} prompts processed in a piece of 150 to 340 tokens were answered in all "
+                      f"{n:,} of their requests.", res)
+        self.assertIn(f"10,000 requests, {n:,} of them on those {len(tags)} prompts", text)
+        self.assertIn(f"The {len(tags)} prompts processed in a piece of 150 to 340 tokens had {n:,} requests in "
+                      "the run, all answered.", xid)
+        pilot = json.loads((PILOT / "m_control.json").read_text(encoding="utf-8"))["counts"]
+        self.assertEqual({len(c["crashes"]) for c in pilot.values()}, {0})
+        self.assertIn(f"load pilot ({sum(c['answered'] for c in pilot.values())} requests) or its run "
+                      f"({report_facts()['counted'][0]:,} requests)", xid)
+        for d in (RUN, PILOT):
+            self.assertEqual((d / "kernel.log").read_text(encoding="utf-8").strip(), "-- No entries --")
+
+
+class TheReadme(unittest.TestCase):
+    """The README's Phase M parts: its subsection, its bullet and its row, held to the report."""
+
+    def test_every_decimal_in_the_readmes_phase_m_parts_is_one_the_report_prints_or_the_registration_states(self):
+        text = readme()
+        parts = joined(" ".join((readme_m_section(text), readme_m_bullet(text), readme_m_row(text))))
+        f = report_facts()
+        # the one derived figure: the head at depth 1 as a per cent slower
+        pct = f"{f['by'][('head', (1,))]['ratio']} of the old head's rate, " \
+              f"{(1 - float(f['by'][('head', (1,))]['ratio'])) * 100:.1f} % slower"
+        self.assertIn(pct, parts)
+        known = set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
+        missing = sorted(set(DECIMAL.findall(parts.replace(pct, ""))) - known)
+        self.assertEqual(missing, [])
+
+    def test_the_readme_section_stops_at_the_next_subsection(self):
+        t = f"x\n### H: h\n\nh\n{README_HEADING}\n\nin M\n### N: n\n\nin N\n## Next\n\nlast\n"
+        self.assertEqual(readme_m_section(t), f"\n{README_HEADING}\n\nin M")
+        self.assertEqual(readme_m_section(t.replace("### N: n\n\nin N\n", "")), f"\n{README_HEADING}\n\nin M")
+
+    def test_the_readme_table_is_the_reports(self):
+        f = report_facts()
+        acc = f["acc"]
+        sec = readme_m_section(readme())
+        rows = [x for x in sec.splitlines() if re.match(r"^\| \d \|", x)]
+        want = []
+        for d in range(1, 6):
+            old = f"spec-mtpe-n{d}-pr33778"
+            h = f["by"].get(("head", (d,)))
+            want.append(" | ".join([
+                f"| {d}", f["old"].get(old, "not run"), f["by"][("positive control", (d,))]["ratio"],
+                f"{h['ratio']} ({h['lo']} to {h['hi']})" if h else "not run",
+                acc[old]["tps"] if old in acc else "not run", acc[f"spec-mtpe-n{d}-pr33778-mtp1207"]["tps"]]) + " |")
+        self.assertEqual(rows, want)
+        self.assertIn(f"| new head against old ({f['by'][('head', (1,))]['level']} %) |", sec)
+        # each new depth faster and eligible: the 99 % lower bound above 1.01
+        self.assertEqual({f["by"][("positive control", (d,))]["verdict"] for d in range(1, 6)},
+                         {"faster; eligible"})
+        self.assertIn(f"faster than no speculation, its {f['by'][('positive control', (1,))]['level'][:-3]} % "
+                      "interval above 1.01", joined(sec))
+
+
+class TheTexts(unittest.TestCase):
+    """analysis/m_results.py prints every part of the documents that states Phase M's results; each
+    committed part is that text byte for byte, in its place, and no other part names Phase M."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.t = MR.texts(RUN)
+
+    def test_the_script_runs_and_prints_each_text(self):
+        p = subprocess.run([sys.executable, str(ROOT / "analysis" / "m_results.py"), str(RUN.relative_to(ROOT))],
+                           cwd=ROOT, capture_output=True, timeout=300,
+                           env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
+        out = p.stdout.decode("utf-8")
+        self.assertEqual(out, "".join(f"<!-- {k} -->\n{v}\n\n" for k, v in self.t.items()))
+
+    def test_the_results_subsection_is_the_scripts(self):
+        # bytes decoded, not read_text: universal newlines would read a CRLF line as LF
+        text = (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
+        mine = text[text.index("\n" + RESULTS):]
+        self.assertEqual(mine, "\n" + self.t["PREREGISTRATION.md, the results"] + "\n")
+
+    def test_the_readme_section_is_the_scripts(self):
+        text = (ROOT / "README.md").read_bytes().decode("utf-8")
+        self.assertEqual(readme_m_section(text), "\n" + self.t["README.md, the Phase M section"] + "\n")
+
+    def test_every_other_readme_part_is_the_scripts_once(self):
+        # whole, not inside a longer one: a paragraph stands between blank lines, a bullet ends where
+        # the next bullet or a blank line starts, and a table row is its own line; so a line joined
+        # before or after a part, in the same paragraph or bullet, fails here
+        text = (ROOT / "README.md").read_bytes().decode("utf-8")
+        kinds = {"paragraph": 0, "bullet": 0, "row": 0}
+        for name, block in self.t.items():
+            if not name.startswith("README.md, ") or name == "README.md, the Phase M section":
+                continue
+            with self.subTest(part=name):
+                if block.startswith("| "):
+                    kinds["row"] += 1
+                    self.assertEqual(text.count("\n" + block + "\n"), 1)
+                elif block.startswith("- "):
+                    kinds["bullet"] += 1
+                    self.assertEqual(len(re.findall(r"\n" + re.escape(block) + r"\n(?:- |\n)", text)), 1)
+                else:
+                    kinds["paragraph"] += 1
+                    self.assertEqual(text.count("\n\n" + block + "\n\n"), 1)
+        self.assertEqual(kinds, {"paragraph": 4, "bullet": 6, "row": 3})
+
+    def test_the_xid_paragraph_is_the_scripts(self):
+        text = (ROOT / "docs" / "xid_findings.md").read_bytes().decode("utf-8")
+        block = self.t["docs/xid_findings.md, Phase M"]
+        self.assertTrue(text.endswith("\n\n" + block + "\n"))
+        self.assertEqual(text.count("Phase M"), block.count("Phase M"))
+
+    def test_no_other_readme_part_names_phase_m(self):
+        # what the script does not print cannot name Phase M, its file or its figures: a sentence
+        # added outside the printed parts fails here
+        text = (ROOT / "README.md").read_bytes().decode("utf-8")
+        for block in self.t.values():
+            text = text.replace("\n" + block + "\n", "\n\n")
+        for marker in ("Phase M", " and M", "[M](", "mtp1207", "MTP weights", "MTP layer", "9bf17588",
+                       "10,000", "2026-12-11", "m1_2026", "new head", "old head", "new file", "new weights"):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, text)
+
+    def test_the_section_and_the_results_are_whole(self):
+        # each printed part starts and ends where its neighbours do: no paragraph of the section, the
+        # results or the README is left outside the parts compared
+        res = results_part()
+        self.assertTrue(res.endswith("\n") and not res.endswith("\n\n"))
+        sec = readme_m_section(readme())
+        self.assertTrue(sec.startswith("\n" + README_HEADING + "\n"))
+        after = readme()[readme().index(sec) + len(sec):]
+        self.assertTrue(after.startswith("\n## The crashes\n"))
+
+
+class TheTextsRefuse(unittest.TestCase):
+    """analysis/m_results.py stops, and prints nothing, when the report's figures do not fit its
+    words: each direction, order and verdict word it prints is checked."""
+
+    def refused(self, old: str, new: str, why: str) -> None:
+        rep = report()
+        self.assertEqual(rep.count(old), 1, old)
+        with self.assertRaises(SystemExit) as e:
+            MR.texts(RUN, rep.replace(old, new))
+        self.assertIn(why, str(e.exception))
+
+    def test_the_head_at_depth_1_not_shown_slower(self):
+        self.refused("| 47.8 | slower; r 0.0001, k 1.0003; blocks the depth-1 move |",
+                     "| 47.8 | not shown either way; r 0.0001, k 1.0003 |", "the head at depth 1 is not shown slower")
+
+    def test_the_head_at_depth_3_not_faster(self):
+        self.refused("| head | depth 3 | 100 | 10 | 1.1157 |", "| head | depth 3 | 100 | 10 | 0.9157 |",
+                     "head at depth 3")
+
+    def test_the_posts_claim_settled(self):
+        self.refused("### The post's claim: not settled", "### The post's claim: fails", "the post's claim")
+
+    def test_a_claim_row_with_a_verdict(self):
+        self.refused("| 100.3 | not shown either way |", "| 100.3 | slower |", "the post's claim")
+
+    def test_a_choice_row_with_another_verdict(self):
+        self.refused("| 99.9 | near |", "| 99.9 | more than 2 % slower |", "the choice's verdicts")
+
+    def test_code_not_rising_at_every_depth(self):
+        self.refused("against baseline-pr33778-mtp1207 1.8880;", "against baseline-pr33778-mtp1207 1.9880;",
+                     "code does not rise at every depth")
+
+    def test_a_chat_kind_not_highest_at_depth_2(self):
+        self.refused("against baseline-pr33778-mtp1207 1.2287;", "against baseline-pr33778-mtp1207 1.2787;",
+                     "brainstorming is not highest at depth 2")
+
+    def test_the_first_position_accepted_more_often(self):
+        self.refused("acceptance by draft position position 1 0.776,", "acceptance by draft position position 1 0.876,",
+                     "acceptance by position at depth 3")
+
+    def test_unsloths_account_failing(self):
+        self.refused("position 1 -0.028 (holds)", "position 1 -0.028 (fails)", "unsloth's account")
+
+    def test_a_prediction_scored_otherwise(self):
+        self.refused("depth 3 is shown faster than depth 2: miss", "depth 3 is shown faster than depth 2: hit",
+                     "the predictions scored")
+
+    def test_the_known_negative_failing(self):
+        self.refused("0 differing in every block); holds", "0 differing in every block); rate fails",
+                     "the known negative did not hold")
+
+    def test_the_depth_1_settings_on_the_new_file(self):
+        self.refused("- the depth-1 settings: the old file, depth 1", "- the depth-1 settings: the new file, depth 1",
+                     "the decision")
+
+    def test_phase_hs_run_outside_the_interval(self):
+        self.refused("against Phase H's run of it: 0.9994 (0.9983 to 1.0005, 95 %)",
+                     "against Phase H's run of it: 0.9994 (0.9983 to 0.9995, 95 %)", "against Phase H")
+
+    def test_a_crash(self):
+        self.refused("- spec-mtpe-n3-pr33778 against baseline-pr33778: 0 own crashes",
+                     "- spec-mtpe-n3-pr33778 against baseline-pr33778: 1 own crashes", "an arm crashed")
+
+    def test_a_wrapped_line_that_reads_as_a_list(self):
+        with self.assertRaises(SystemExit) as e:
+            MR.para("x " * 39 + "1. y")
+        self.assertIn("a wrapped line reads as Markdown", str(e.exception))
+        self.assertEqual(MR.para("x " * 39 + "#33778 y").split("\n")[1], "#33778 y")
 
 
 if __name__ == "__main__":
