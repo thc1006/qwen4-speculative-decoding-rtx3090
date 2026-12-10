@@ -4915,37 +4915,42 @@ speculation. Then, one rule in order, with the new setting's arm X and
 - otherwise: the new file with its setting, unless the switch shows it slower
   than the old file at depth 2 or is not judged; then the old file at depth 2.
 
-The guard. A baselines' offset confined to the main model's forward pass is
-cancelled in a difference in differences only for the part of a step spent
-there, so up to r(N) = max(0, 1 - 1 / c(N)) times |log k| of it can remain in
-a comparison at depth N, with k the known negative's estimate and c(N) the new
-file's depth-N arm's mean tokens a step over its counted requests of kept
-prompts, divided by the positive control's point estimate at depth N. With k
-below 1 the remainder can only favour the new file, and with k above 1 only
-the old one. A conclusion that favours the file the remainder could favour is
-drawn from the interval moved by r(N) away from that file; every other
-conclusion from the interval as estimated. So, with k below 1, the head is
-shown faster only if its lower end less r(N) is above 1, and the switch, and
-the head at depth 1 for the move of the depth-1 settings, count as not shown
-slower only if the upper end less r(N) is not below 1; with k above 1, the
-head is shown slower, the switch shows the new file slower, and the head at
-depth 1 blocks the move, only if the upper end plus r(N) is below 1. This
-holds whether the known negative's rate part passes or fails. With the
-planning step costs r is 0.14 % at depth 1, 0.20 % at depth 2 and 0.23 % at
-depth 3 for k of 0.995, and 0.31 %, 0.43 % and 0.52 % for 0.989.
+The guard. Under this model, an offset between the baselines that lies only in
+the main model's forward pass, a difference in differences cancels it only for
+the part of a step spent there, and |log(1/c + k (1 - 1/c))| of it remains,
+with k the known negative's estimate and c the step cost of the arm whose file
+carries the offset: the arm's mean tokens a step over its counted requests of
+kept prompts, divided by its point estimate against its own file's baseline (c
+taken as 1, and the remainder as 0, for an arm without speculation). k cannot
+tell which file's pass carries an offset, so r is the larger of the two arms'
+remainders: at depth N for the head, the two depth-N arms; for the switch, the
+new setting's arm and `spec-mtpe-n2-pr33778`. Under this model the remainder
+can only favour the new file when k is below 1, and only the old one when k is
+above 1. The head's verdicts take r on that side: with k below 1 the head is
+shown faster only if its lower end less r is above 1, and with k above 1 it is
+shown slower only if its upper end plus r is below 1; its other verdicts come
+from the interval as estimated. The two decisions take r on the old file's
+side whatever k is: the switch shows the new file slower, and the head at
+depth 1 blocks the move of the depth-1 settings, when the interval's upper end
+less r is below 1. A decision moves later phases, and taking r on the
+remainder's side alone would let k above 1 move the depth-1 settings to a new
+file truly at 0.9933 at depth 1 with probability up to 0.487. This holds
+whether the known negative's rate part passes or fails. With the planning step
+costs r is 0.14 % at depth 1, 0.20 % at depth 2 and 0.23 % at depth 3 for k of
+0.995, and 0.31 %, 0.43 % and 0.51 % for 0.989.
 
 Requests of 65,536 tokens or more keep Phase G's depth 1, and phases with
 thinking off or requests in flight keep depth 1, as Phase E decided. They move
 to the new file only if the later phases' setting is on the new file, the head
-at depth 1 is judged and not shown slower with the guard, and
-`spec-mtpe-n1-pr33778-mtp1207` does not fail the crash rule. Otherwise they
-stay on the old file at depth 1, unless `spec-mtpe-n1-pr33778` fails the crash
-rule; then they run without speculation until a registered rerun, even if the
-new file's depth 1 passed: the head at depth 1 is then not judged, and the
-move needs it. Both files are kept on disk. The README says which file each
-setting runs on and why. The setting applies to one request at a time, with
-thinking on, on prompts below 65,536 tokens, on the #33778 build, measured at
-stock clocks.
+at depth 1 is judged and not shown slower with the guard, as the guard
+paragraph defines for the move, and `spec-mtpe-n1-pr33778-mtp1207` does not
+fail the crash rule. Otherwise they stay on the old file at depth 1, unless
+`spec-mtpe-n1-pr33778` fails the crash rule; then they run without speculation
+until a registered rerun, even if the new file's depth 1 passed: the head at
+depth 1 is then not judged, and the move needs it. Both files are kept on
+disk. The README says which file each setting runs on and why. The setting
+applies to one request at a time, with thinking on, on prompts below 65,536
+tokens, on the #33778 build, measured at stock clocks.
 
 **What the outcome changes next.** Phase I's registration will be revised,
 before any Phase I data and in a commit of its own, to run on the file chosen
@@ -5013,21 +5018,24 @@ the fastest by about 2 %, so depth 2 is chosen only because it is not shown
 more than 2 % slower, at 0.9695 the estimate below which it would be; U puts
 depth 3 well clear, and in the smoke test the new head's depth 3 ran at 1.063
 of its depth 2's rate, against 1.021 in S. If this run's depth 3 over depth 2
-is like the smoke test's, prediction 5 fails. The guard costs most when none
-of an offset is in the main model's pass, so that it moves an interval that
-needed no moving; at |log k| equal to that at 1.000, 0.995, 0.992, 0.989, and
-with k below 1 (above 1 the figures mirror): with the head at depth 2 at the
-smoke test's tokens a step, 1.0081, the switch shows the new file slower with
-probability 0.000, 0.000, 0.000, 0.000, where arm against arm it would be
-0.000, 0.000, 0.277 at 1.000, 0.995, 0.989; depth 2 and depth 3 are shown
-faster (prediction 4) with probability 1.000, 1.000, 1.000, 1.000 and 1.000,
-1.000, 1.000, 1.000 in S, and 1.000, 1.000, 1.000, 1.000 and 1.000, 1.000,
-1.000, 1.000 at the smoke test's difference in differences; with the head at
-depth 1 at 0.9933, the depth-1 settings stay on the old file with probability
-0.986, 0.999, 1.000, 1.000. A true head of 1.000 with the whole remainder in
+is like the smoke test's, prediction 5 fails. Under the guard's model, with
+|log k| equal to that at 1.000, 0.995, 0.992, 0.989, k below 1 and none of the
+offset in the main model's pass (where the guard costs most): with the head at
+depth 2 at the smoke test's tokens a step, 1.0081, the switch shows the new
+file slower with probability 0.000, 0.000, 0.000, 0.000, where arm against arm
+it would be 0.000, 0.000, 0.277 at 1.000, 0.995, 0.989; depth 2 and depth 3
+are shown faster (prediction 4) with probability 1.000, 1.000, 1.000, 1.000
+and 1.000, 1.000, 1.000, 1.000 in S, and 1.000, 1.000, 1.000, 1.000 and 1.000,
+1.000, 1.000, 1.000 at the smoke test's difference in differences; with the
+head at depth 1 at 0.9933, the depth-1 settings stay on the old file with
+probability 0.986, 0.999, 1.000, 1.000. With k above 1 and none of the offset
+in the pass, the depth-1 settings stay on the old file with probability 0.986,
+0.999, 1.000, 1.000 and the switch shows the new file slower with probability
+0.000, 0.000, 0.000, 0.000. A true head of 1.000 with the whole remainder in
 its estimate is shown faster with probability 0.007, 0.007, 0.007 at depths 1
-to 3 with the guard, against 0.391, 0.339, 0.089 without it at k of 0.989.
-Predictions 4 and 7 rest on two smoke-test prompts.
+to 3 with the guard, against 0.388, 0.337, 0.088 without it at k of 0.989
+(above 1, the same for shown slower). Predictions 4 and 7 rest on two
+smoke-test prompts.
 
 Scoring. Prediction 2's old arms, prediction 4's texts and prediction 7 rest
 on figures outside the families: they are scored on their stated point
