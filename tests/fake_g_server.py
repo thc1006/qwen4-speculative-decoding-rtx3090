@@ -52,6 +52,17 @@ CONF (JSON):
   max_tokens    tokens generated (default: the request's max_tokens)
   build         the startup line's `build N (commit)` (default 12992 (a274a3948),
                 the stock build's)
+  m_lines       Phase M: the lines its harness reads besides these, as the #33778
+                server writes them: `load_model: loading model '<-m>'`, an MTP
+                arm's `creating MTP draft context against the target model
+                '<-m>'` (`draft_model`: another path in it, `draft_lines`: how
+                many), and per request in an MTP arm `draft acceptance = ...`
+                and `acc per pos = (...)` for its task, the shares by position
+                `acc_per_pos` ({"<depth>": [...]}, default 0.8 x 0.6^(k-1)),
+                a rule's `do: "accpos"` giving its own `acc` (a list, or
+                "none" for no line, "twice" for two, "other_task" for the
+                previous task's number); the lifetime `#acc rate/pos` line
+                then carries other values than any request's
   stream        Phase I: a request with `"stream": true` is answered as the
                 #33778 server streams it (tests/fake_stream.py), chunked, with
                 timings only when it asked for `timings_per_token` and the
@@ -159,6 +170,8 @@ class Server:
                  f"with GNU 14.2.0 for Linux x86_64")
         self.log(f"cmn  common_param:   - CUDA0   : NVIDIA GeForce RTX 3090 ({c.get('cuda_total_mib', 24123)} MiB, "
                  f"23843 MiB free)")
+        if c.get("m_lines"):
+            self.log(f"srv    load_model: loading model '{self.model}'")
         self.log(f"llama_model_loader: loaded meta data with 70 key-value pairs and 912 tensors from {self.model} "
                  f"(version GGUF V3 (latest))")
         if c.get("degrade_outside"):
@@ -173,6 +186,10 @@ class Server:
                      f"K ({kt}):   85.00 MiB, V ({kt}):   85.00 MiB")
             self.log(f"llama_kv_cache: size =   42.50 MiB ( {self.ctx} cells,  {layers} layers,  1/1 seqs), "
                      f"K ({kt}):   42.50 MiB, V ({kt}):    0.00 MiB")
+        if self.mtp and c.get("m_lines"):
+            for _ in range(c.get("draft_lines", 1)):
+                self.log(f"common_speculative_init_result: creating MTP draft context against the target model "
+                         f"'{c.get('draft_model', self.model)}'")
         if self.mtp:
             self.log("spec common_specu: adding speculative implementation 'draft-mtp'")
             self.log(f"spec common_specu: - n_max={self.depth}, n_min=1, p_min=0.00, n_embd=8192, backend_sampling=1")
@@ -342,9 +359,23 @@ def make_handler(sv: Server):
                 st[4] += g * sv.depth
                 st[5] += a
                 timings.update(draft_n=g * sv.depth, draft_n_accepted=a)
+                if c.get("m_lines"):
+                    q = (c.get("acc_per_pos") or {}).get(str(sv.depth)) or \
+                        [round(0.8 * 0.6 ** k, 3) for k in range(sv.depth)]
+                    acc = rule.get("acc") if do == "accpos" else q
+                    lines = 0 if acc == "none" else 2 if acc == "twice" else 1
+                    t = task - 1 if acc == "other_task" else task
+                    if not isinstance(acc, list):
+                        acc = q
+                    sv.log(f"slot print_timing: id  0 | task {t} | draft acceptance = {a / max(1, g * sv.depth):.5f} "
+                           f"(  {a} accepted /   {g * sv.depth} generated), mean len =  1.80")
+                    for _ in range(lines):
+                        sv.log(f"slot print_timing: id  0 | task {t} |      acc per pos = "
+                               f"({', '.join(f'{x:.3f}' for x in acc)})")
                 sv.log(f"spec common_specu: statistics        draft-mtp: #calls(b,g,a) = {st[0]:4d} {st[1]:6d} "
                        f"{st[2]:6d}, #gen drafts = {st[3]:6d}, #acc drafts = {st[5]:6d}, #gen tokens = {st[4]:6d}, "
-                       f"#acc tokens = {st[5]:6d}, #mean acc len = 1.80, #acc rate/pos = (0.800), "
+                       f"#acc tokens = {st[5]:6d}, #mean acc len = 1.80, #acc rate/pos = "
+                       f"({', '.join(['0.111'] * sv.depth) if c.get('m_lines') else '0.800'}), "
                        f"dur(b,g,a) = 0.007, 82.188, 0.262 ms")
             sv.log(f"slot      release: id  0 | task {task} | stop processing: n_tokens = {n + m}, truncated = 0")
             timings["prompt_n"] = n - rule.get("short", 100) if do == "reuse" else n
