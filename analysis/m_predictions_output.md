@@ -26,7 +26,7 @@ Written by `analysis/m_predictions.py`. A derivation, not evidence; every input 
 | new-n3 | code | 184.34 | 2.733 | 0.770, 0.545, 0.417 | no | 196 | yes |
 
 New over old at each depth, geometric means over the two prompts: depth 1 rate 0.9873, tokens a step 0.9933; depth 2 rate 1.0065, tokens a step 1.0081; depth 3 rate 1.1076, tokens a step 1.1156; the two baselines' rates 0.9887. Acceptance by position, the mean over the two requests (old / new): depth 1 0.736 / 0.724; depth 2 0.768 / 0.697, 0.351 / 0.440; depth 3 0.808 / 0.730, 0.405 / 0.510, 0.137 / 0.378.
-At each depth the two heads' texts are the same for both prompts; the drafts differ (the counts above), the accepted text does not.
+At each depth the two heads' texts are the same for both prompts; the drafts differ (the counts above), the accepted text does not. Acceptance by position is the unweighted mean over a server's requests of each request's `acc per pos` line, the share of its steps that accepted each position, not the server's lifetime `#acc rate/pos` line.
 
 ## unsloth's figures
 
@@ -94,10 +94,13 @@ The registered design: 10 arms, one 10 x 10 Williams square, 10 blocks, 10,000 r
 | depth 3 against the new baseline | 99 % | APC (scaled) | 3.77 % | 3.77 % | 5.01 % |
 | depth 4 against the new baseline | 99 % | APC (scaled) | 4.12 % | 4.12 % | 5.48 % |
 | depth 5 against the new baseline | 99 % | APC4 (scaled, for depth 5) | 4.12 % | 4.12 % | 5.48 % |
-| the head at depth 1 | 98.33 % | E1 | 0.34 % | 0.37 % | 0.46 % |
-| the head at depth 2 | 98.33 % | E2 | 0.52 % | 0.54 % | 0.70 % |
-| the head at depth 3 | 98.33 % | A23 (scaled) | 1.16 % | 1.17 % | 1.57 % |
-| the head at depth 3, lower stand-in | 98.33 % | E2 | 0.52 % | 0.54 % | 0.70 % |
+| the head at depth 1, difference in differences | 98.33 % | E1 + K | 0.35 % | 0.39 % | 0.47 % |
+| the head at depth 2, difference in differences | 98.33 % | E2 + K | 0.52 % | 0.55 % | 0.71 % |
+| the head at depth 3, difference in differences | 98.33 % | A23 (scaled) + K | 1.17 % | 1.18 % | 1.57 % |
+| the head at depth 3, difference in differences, lower stand-in | 98.33 % | E2 + K | 0.52 % | 0.55 % | 0.71 % |
+| the head at depth 1, arm against arm (described) | 98.33 % | E1 | 0.34 % | 0.37 % | 0.46 % |
+| the head at depth 2, arm against arm (described) | 98.33 % | E2 | 0.52 % | 0.54 % | 0.70 % |
+| the head at depth 3, arm against arm (described) | 98.33 % | A23 (scaled) | 1.16 % | 1.17 % | 1.57 % |
 | depth 1 against depth 2 (choice, two-sided level whose upper end is the one-sided bound) | 97.5 % | CH | 1.48 % | 1.49 % | 2.04 % |
 | depth 2 against depth 3 (choice, two-sided level whose upper end is the one-sided bound) | 97.5 % | A23 (scaled) | 1.09 % | 1.10 % | 1.49 % |
 | depth 3 against depth 4 (choice, two-sided level whose upper end is the one-sided bound) | 97.5 % | A34 (scaled) | 1.02 % | 1.05 % | 1.40 % |
@@ -113,6 +116,8 @@ The registered design: 10 arms, one 10 x 10 Williams square, 10 blocks, 10,000 r
 | the switch, the new head at depth 3 against the old at depth 2 | 95 % | A23 (scaled) | 0.95 % | 0.95 % | 1.35 % |
 
 A depth is shown more than 2 % slower than the reference when its estimate is below about 0.9657 (depth 1 against 2), 0.9695 (depth 2 against 3), 0.9701 (depth 3 against 4), 0.9701 (depth 4 against 5): its one-sided 98.75 % upper bound below 0.98, Phase A's one-sided 95 % with Bonferroni over the other 4 depths.
+
+The known negative's rate part holds (its 90 % interval within 0.99 to 1.01) with probability 1.000 if the true ratio is 1.000, 1.000 if the true ratio is 0.995, 0.000 if the true ratio is 0.989, at B = 10 with K's terms. A file-level offset inside the margin would leave the head's difference in differences unchanged, since it divides each file's MTP arm by the same file's baseline.
 
 ## What each scenario gives
 
@@ -136,15 +141,25 @@ unsloth: the gain comes from draft tokens 2 and 3; the first draft's share moved
 | U | 0.804 to 0.786 | -0.018 | 0.473 to 0.656 | +0.183 | 0.138 to 0.465 | +0.327 |
 | S | 0.804 to 0.727 | -0.077 | 0.473 to 0.596 | +0.123 | 0.138 to 0.381 | +0.243 |
 
+## Depth 3 over depth 2 on the new head
+
+In the smoke test the new head at depth 3 ran at 1.063 of its rate at depth 2 (geometric mean of the two prompts, a proof and a code task, the kinds on which Phase A's and Phase H's MTP gains were largest); the model on Phase H's prompts gives 1.043 (U-low), 1.043 (U-high), 1.021 (S-low), 1.021 (S-high). If this run's depth 3 over depth 2 is like the smoke test's, depth 2 is shown more than 2 % slower and prediction 5 fails.
+
 ## Predictions, as registered
 
-The outcomes registered are those of S, the factors the smoke test measured on this card and file; U's, from another card and file, are given beside them. Ranges are of point estimates rounded to two decimals, half up (analysis/d_report.py's round2), over all four scenarios and, for the head, T. Depths 4 and 5 are not predicted: no source has measured the new head at positions 4 and 5, and their ratios above are modelled only.
+The outcomes registered are those of S, the factors the smoke test measured on this card and file; U's, from another card and file, are given beside them. Ranges are of point estimates rounded to two decimals, half up (analysis/d_report.py's round2), over all four scenarios and, for the head, T. The numbered list is the registration's text, word for word.
 
-1. The known negative holds: the two baselines' 90 % interval lies inside 0.99 to 1.01 (half-width about 0.05 %), and their texts are the same in all 1,000 pairs. In the smoke test the new baseline ran at 0.9887 of the old one's rate, geometric mean of two requests, with the same text.
-2. Every new MTP arm at depths 1 to 3 is faster than the new baseline and eligible; old depth 1 and old depth 2 round to 1.30 and 1.39 over the old baseline, as in Phase H, and old depth 3 to 1.29 (modelled).
-3. Ratios to the new baseline: depth 1 1.29; depth 2 1.41 to 1.49; depth 3 1.44 to 1.55; depths 4 and 5 not predicted (modelled: depth 4 1.35 to 1.57; depth 5 1.24 to 1.54).
-4. The head, new over old, arm against arm: depth 1 0.99, slower; depth 2 1.01 to 1.07, faster; depth 3 1.12 to 1.20, faster. Probability of the verdict: depth 1 U-low 1.000, U-high 1.000, S-low 0.999, S-high 0.999; depth 2 U-low 1.000, U-high 1.000, S-low 1.000, S-high 1.000; depth 3 U-low 1.000, U-high 1.000, S-low 1.000, S-high 1.000. At each depth the two heads' texts are the same in every pair.
-5. Phase A's rule on the new head chooses depth 2, with probability 0.983 (S-low), 0.983 (S-high); with U's factors it chooses depth 3 (0.993, U-low), depth 3 (1.000, U-high). The reference, the fastest depth, is depth 3 in S, with depths 4 and 5 at their modelled ratios.
-6. The post's claim (depth 2 the fastest, deeper depths slower) fails: depth 3 against depth 2 faster (probability of faster 1.000 (U-low), 1.000 (U-high), 0.976 (S-low), 0.976 (S-high)); depths 4 and 5 against depth 2 not predicted (modelled probability of slower, depth 4 / depth 5: 0.894 / 1.000 (U-low), 0.000 / 0.000 (U-high), 1.000 / 1.000 (S-low), 0.000 / 0.952 (S-high)).
-7. unsloth's account at depth 3 fails at position 1 (-0.077), holds at position 2 (+0.123), holds at position 3 (+0.243); with U's factors it holds at position 1 (-0.018), holds at position 2 (+0.183), holds at position 3 (+0.327).
-8. The switch does not show the new head slower (probability of slower 0.000 (U-low), 0.000 (U-high), 0.000 (S-low), 0.000 (S-high)), so later phases use the new file at depth 2.
+1. The known negative holds: its 90 % interval lies within 0.99 to 1.01, and no prompt's two baselines differ in text in every block. At ten blocks it holds on rate with probability 1.000 if the true ratio is 1.000, 1.000 at 0.995 and 0.000 at 0.989.
+2. Every new MTP arm at depths 1 to 3 is faster than the new baseline and eligible. The old arms at depths 1 and 2 round to 1.30 and 1.39 over the old baseline, as in Phase H (scored on the point estimates).
+3. Ratios to the new baseline, point estimates rounded to two decimals: depth 1 1.29, depth 2 1.41 to 1.49, depth 3 1.44 to 1.55. Depths 4 and 5 are not predicted (modelled: 1.35 to 1.57 and 1.24 to 1.54).
+4. The head, Phase H's difference in differences: at depth 1 it rounds to 0.99 and is shown slower; at depth 2 it rounds to 1.01 to 1.07 and at depth 3 to 1.12 to 1.20, each shown faster. At each depth the two heads' texts are the same in every pair (scored on the count).
+5. Phase A's rule on the new head chooses depth 2 (scored on the depth chosen; the reference is reported, not scored). S gives it with probability 0.983, with depth 3 the reference; U gives depth 3.
+6. The post's claim fails: depth 3 is shown faster than depth 2 (probability 0.976 in S, 1.000 in U). Depths 4 and 5 against depth 2 are not predicted.
+7. unsloth's account at depth 3 fails at position 1 (S: -0.077) and holds at positions 2 and 3 (+0.123 and +0.243), scored on the shares' point estimates; U's factors give -0.018, +0.183 and +0.327, where it holds at all three.
+8. The switch does not show the new file slower, so later phases use the new file at depth 2; the head at depth 1 is shown slower, so the settings at depth 1 stay on the old file.
+
+Probabilities of the head's verdicts, by scenario: depth 1 U-low 1.000, U-high 1.000, S-low 0.999, S-high 0.999; depth 2 U-low 1.000, U-high 1.000, S-low 1.000, S-high 1.000; depth 3 U-low 1.000, U-high 1.000, S-low 1.000, S-high 1.000. The switch shows the new file slower with probability 0.000 (U-low), 0.000 (U-high), 0.000 (S-low), 0.000 (S-high).
+
+## Precision, as registered
+
+At ten blocks: the known negative's 90 % half-width is 0.05 %; the positive control's 99 % half-widths are 1.40 %, 2.91 % and 3.77 % at depths 1 to 3, and 4.12 % at depths 4 and 5; the head's 98.33 % half-widths, as a difference in differences, are 0.35 %, 0.52 % and 1.17 % at depths 1 to 3 (0.52 % at depth 3 with the lower stand-in), detecting effects of 0.47 %, 0.71 % and 1.57 % with probability 0.80, against 0.34 %, 0.52 % and 1.16 % arm against arm; the switch's 95 % half-width is 0.42 % at depth 2 and 0.95 % at depth 3; the post's claim's 98.33 % half-widths are 1.16 % at depth 3 and 1.35 % at depths 4 and 5. A depth is shown more than 2 % slower than the reference when its estimate is below about 0.9657 (depth 1 against 2), 0.9695 (depth 2 against 3) and 0.9701 (depth 3 against 4, and depth 4 against 5).

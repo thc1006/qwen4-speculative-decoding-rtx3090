@@ -323,6 +323,20 @@ def p_shown(mu: float, c: dict, P: int, B: int, level: float) -> tuple[float, fl
     return IP.phi((-t * s - mu) / s), IP.phi((mu - t * s) / s)
 
 
+def added(*cs: dict) -> dict:
+    """Terms of a difference of independent contrasts: each component the sum, negatives as 0."""
+    return {k: sum(max(c[k], 0.0) for c in cs) for k in ("sp", "sb", "se")}
+
+
+def p_known_negative(mu: float, c: dict, P: int, B: int) -> float:
+    """How likely the known negative's blocks-only interval at KN_LEVEL lies within 1 -/+ EQUIV
+    when the true log ratio is mu, the estimate normal with the blocks-only error."""
+    s = math.sqrt((max(c["sb"], 0.0) + max(c["se"], 0.0) / P) / B)
+    t = A.t_quantile(1 - (1 - KN_LEVEL) / 2, B - 1)
+    lo, hi = math.log(1 - EQUIV) + t * s, math.log(1 + EQUIV) - t * s
+    return max(0.0, IP.phi((hi - mu) / s) - IP.phi((lo - mu) / s))
+
+
 def p_eligible(mu: float, c: dict, P: int, B: int) -> float:
     s, df = HP.plan(c, P, B)
     t = A.t_quantile(1 - (1 - PC_LEVEL) / 2, df)
@@ -392,7 +406,11 @@ def main() -> int:
     same_depth = all(smoke[f"old-n{n}"][p]["text"] == smoke[f"new-n{n}"][p]["text"] for n in (1, 2, 3)
                      for p in SMOKE_PROMPTS)
     print(f"At each depth the two heads' texts are {'the same' if same_depth else 'not all the same'} for both "
-          "prompts; the drafts differ (the counts above), the accepted text does not.")
+          "prompts; the drafts differ (the counts above), the accepted text does not. Acceptance by position is "
+          "the unweighted mean over a server's requests of each request's `acc per pos` line, the share of its "
+          "steps that accepted each position, not the server's lifetime `#acc rate/pos` line.")
+    sm_32 = math.exp(st.mean(math.log(smoke["new-n3"][p]["tok_s"] / smoke["new-n2"][p]["tok_s"])
+                             for p in SMOKE_PROMPTS))
 
     # ---- unsloth
     print("\n## unsloth's figures\n")
@@ -510,8 +528,14 @@ def main() -> int:
     def pc(n: int) -> dict:
         return terms[f"PC{n}"] if n in (1, 2) else sc[f"APC{min(n, 4)}"]
 
-    def head_terms(n: int) -> dict:
+    def arm_terms(n: int) -> dict:
+        """The head arm against arm (described): E1, E2, and at depth 3 A23 (scaled)."""
         return terms[f"E{n}"] if n in (1, 2) else pair(2, 3)
+
+    def head_terms(n: int) -> dict:
+        """The head as registered, Phase H's difference in differences: the arms' terms plus the
+        two baselines' (K), as analysis/h_predictions.py adds them."""
+        return added(arm_terms(n), terms["K"])
 
     # ---- the design and its cost
     print("\n## The design and its cost\n")
@@ -578,8 +602,13 @@ def main() -> int:
         prow(f"depth {n} against the new baseline", PC_LEVEL,
              "PC" if n < 3 else ("APC (scaled)" if n < 5 else "APC4 (scaled, for depth 5)"), pc(n))
     for n in HEAD_DEPTHS:
-        prow(f"the head at depth {n}", HEAD_LEVEL, f"E{n}" if n < 3 else "A23 (scaled)", head_terms(n))
-    prow("the head at depth 3, lower stand-in", HEAD_LEVEL, "E2", terms["E2"])
+        prow(f"the head at depth {n}, difference in differences", HEAD_LEVEL,
+             (f"E{n}" if n < 3 else "A23 (scaled)") + " + K", head_terms(n))
+    prow("the head at depth 3, difference in differences, lower stand-in", HEAD_LEVEL, "E2 + K",
+         added(terms["E2"], terms["K"]))
+    for n in HEAD_DEPTHS:
+        prow(f"the head at depth {n}, arm against arm (described)", HEAD_LEVEL,
+             f"E{n}" if n < 3 else "A23 (scaled)", arm_terms(n))
     for x, y in ((1, 2), (2, 3), (3, 4), (4, 5), (2, 4), (2, 5), (3, 5), (1, 3)):
         prow(f"depth {x} against depth {y} (choice, two-sided level whose upper end is the one-sided bound)",
              CHOICE_TWO_SIDED, pair_key(x, y), pair(x, y))
@@ -592,6 +621,14 @@ def main() -> int:
           + ", ".join(f"{NEAR * math.exp(-o):.4f} (depth {x} against {y})" for (x, y), o in off.items())
           + f": its one-sided {level(CHOICE_ONE_SIDED)} % upper bound below {NEAR}, Phase A's one-sided 95 % with "
           f"Bonferroni over the other {len(DEPTHS) - 1} depths.")
+
+    kn_true = (1.000, 0.995, 0.989)
+    kn_p = {x: p_known_negative(math.log(x), terms["K"], P, B) for x in kn_true}
+    print(f"\nThe known negative's rate part holds (its {level(KN_LEVEL)} % interval within {1 - EQUIV:.2f} to "
+          f"{1 + EQUIV:.2f}) with probability "
+          + ", ".join(f"{kn_p[x]:.3f} if the true ratio is {x:.3f}" for x in kn_true)
+          + f", at B = {B} with K's terms. A file-level offset inside the margin would leave the head's "
+          "difference in differences unchanged, since it divides each file's MTP arm by the same file's baseline.")
 
     # ---- what the model gives
     print("\n## What each scenario gives\n")
@@ -639,66 +676,119 @@ def main() -> int:
         print(f"| {k} | " + " | ".join(f"{q_old[3][i]:.3f} to {q_old[3][i] * fac[i]:.3f} | {story[k][i]:+.3f}"
                                      for i in range(3)) + " |")
 
+    # ---- the smoke test against the model at depths 2 and 3
+    print("\n## Depth 3 over depth 2 on the new head\n")
+    m32 = {k: model[k][3][0] / model[k][2][0] for k in scen}
+    print(f"In the smoke test the new head at depth 3 ran at {sm_32:.3f} of its rate at depth 2 (geometric mean "
+          "of the two prompts, a proof and a code task, the kinds on which Phase A's and Phase H's MTP gains "
+          "were largest); the model on Phase H's prompts gives " + ", ".join(f"{m32[k]:.3f} ({k})" for k in scen)
+          + ". If this run's depth 3 over depth 2 is like the smoke test's, depth 2 is shown more than 2 % slower "
+          "and prediction 5 fails.")
+
     # ---- predictions
     print("\n## Predictions, as registered\n")
     r2 = D.round2
     s_keys = [k for k in scen if k.startswith(f"{REGISTERED}-")]
+    words = {8: "eight", 10: "ten"}
 
     def agreed(f):
         """The outcome both of the registered source's scenarios give, else None."""
         got = {f(k) for k in s_keys}
-        return got.pop() if len(got) == 1 else None
+        if len(got) != 1:
+            raise SystemExit(f"{REGISTERED}'s scenarios disagree on a registered outcome: {sorted(map(str, got))}")
+        return got.pop()
 
     def verdict(ps: tuple[float, float]) -> str:
         return "slower" if ps[0] > 0.5 else "faster" if ps[1] > 0.5 else "neither shown"
+
+    def rng(n, f) -> str:
+        return span(r2(min(f(k, n) for k in scen)), r2(max(f(k, n) for k in scen)))
     print(f"The outcomes registered are those of {REGISTERED}, the factors the smoke test measured on this card "
           "and file; U's, from another card and file, are given beside them. Ranges are of point estimates "
           "rounded to two decimals, half up (analysis/d_report.py's round2), over all four scenarios and, for "
-          "the head, T. Depths 4 and 5 are not predicted: no source has measured the new head at positions 4 "
-          "and 5, and their ratios above are modelled only.\n")
+          "the head, T. The numbered list is the registration's text, word for word.\n")
     h_pc = {n: IP.h_estimate(rows, OLD[n], OLD_BASE, order, blocks, H.POS_LEVEL)["m"] for n in (1, 2)}
-    print(f"1. The known negative holds: the two baselines' 90 % interval lies inside {1 - EQUIV:.2f} to "
-          f"{1 + EQUIV:.2f} (half-width about "
-          f"{HP.pct(HP.blocks_only_half_width(terms['K'], P, B, KN_LEVEL))}), and their texts are the same in all "
-          f"{P * B:,} pairs. In the smoke test the new baseline ran at {sm_base:.4f} of the old one's rate, "
-          "geometric mean of two requests, with the same text.")
-    print(f"2. Every new MTP arm at depths 1 to 3 is faster than the new baseline and eligible; old depth 1 and "
-          f"old depth 2 round to {r2(math.exp(h_pc[1]))} and {r2(math.exp(h_pc[2]))} over the old baseline, as "
-          f"in Phase H, and old depth 3 to {r2(old_ratio[3])} (modelled).")
-    print("3. Ratios to the new baseline: " + "; ".join(
-        f"depth {n} {span(r2(min(model[k][n][0] for k in scen)), r2(max(model[k][n][0] for k in scen)))}"
-        for n in MEASURED) + "; depths 4 and 5 not predicted (modelled: " + "; ".join(
-        f"depth {n} {span(r2(min(model[k][n][0] for k in scen)), r2(max(model[k][n][0] for k in scen)))}"
-        for n in DEPTHS if n not in MEASURED) + ").")
     hv = {n: agreed(lambda k, n=n: verdict(outcome[k][3][n])) for n in HEAD_DEPTHS}
-    print("4. The head, new over old, arm against arm: " + "; ".join(
-        f"depth {n} {span(r2(head[n][0]), r2(head[n][-1]))}, {hv[n]}" for n in HEAD_DEPTHS)
-        + ". Probability of the verdict: "
-        + "; ".join(f"depth {n} " + ", ".join(
-            f"{k} {outcome[k][3][n][0 if hv[n] == 'slower' else 1]:.3f}" for k in scen) for n in HEAD_DEPTHS)
-        + ". At each depth the two heads' texts are the same in every pair.")
     d_pick = agreed(lambda k: pick[k])
-    print(f"5. Phase A's rule on the new head chooses depth {d_pick}, with probability "
-          + ", ".join(f"{outcome[k][2][d_pick]:.3f} ({k})" for k in s_keys) + "; with U's factors it chooses "
-          + ", ".join(f"depth {pick[k]} ({outcome[k][2][pick[k]]:.3f}, {k})" for k in scen if k not in s_keys)
-          + ". The reference, the fastest depth, is depth "
-          + str(agreed(lambda k: outcome[k][1])) + f" in {REGISTERED}, with depths 4 and 5 at their modelled "
-          "ratios.")
+    d_ref = agreed(lambda k: outcome[k][1])
+    u_pick = sorted({pick[k] for k in scen if k not in s_keys})
     v3 = agreed(lambda k: verdict(outcome[k][4][3]))
-    claim = "fails" if v3 == "faster" else "is not settled"
-    print(f"6. The post's claim (depth 2 the fastest, deeper depths slower) {claim}: "
-          f"depth 3 against depth 2 {v3} (probability of faster "
-          + ", ".join(f"{outcome[k][4][3][1]:.3f} ({k})" for k in scen) + "); depths 4 and 5 against depth 2 "
-          "not predicted (modelled probability of slower, depth 4 / depth 5: "
-          + ", ".join(f"{outcome[k][4][4][0]:.3f} / {outcome[k][4][5][0]:.3f} ({k})" for k in scen) + ").")
     ok = {k: (abs(story[k][0]) <= STORY_TOL, story[k][1] > STORY_TOL, story[k][2] > STORY_TOL) for k in story}
+    if ok[REGISTERED][1:] != (True, True) or ok["U"] != (True, True, True):
+        raise SystemExit("unsloth's account no longer has the outcomes prediction 7's wording states")
+    p_ch = {k: outcome[k][2][d_pick] for k in s_keys}
+    p3f = {k: outcome[k][4][3][1] for k in scen}
+    us = [k for k in scen if k not in s_keys]
+    preds = [
+        f"1. The known negative holds: its {level(KN_LEVEL)} % interval lies within {1 - EQUIV:.2f} to "
+        f"{1 + EQUIV:.2f}, and no prompt's two baselines differ in text in every block. At {words[B]} blocks it "
+        f"holds on rate with probability {kn_p[1.000]:.3f} if the true ratio is 1.000, {kn_p[0.995]:.3f} at 0.995 "
+        f"and {kn_p[0.989]:.3f} at 0.989.",
+        "2. Every new MTP arm at depths 1 to 3 is faster than the new baseline and eligible. The old arms at "
+        f"depths 1 and 2 round to {r2(math.exp(h_pc[1]))} and {r2(math.exp(h_pc[2]))} over the old baseline, as "
+        "in Phase H (scored on the point estimates).",
+        "3. Ratios to the new baseline, point estimates rounded to two decimals: "
+        + ", ".join(f"depth {n} {rng(n, lambda k, n: model[k][n][0])}" for n in MEASURED)
+        + ". Depths 4 and 5 are not predicted (modelled: "
+        + " and ".join(rng(n, lambda k, n: model[k][n][0]) for n in DEPTHS if n not in MEASURED) + ").",
+        f"4. The head, Phase H's difference in differences: at depth 1 it rounds to "
+        f"{span(r2(head[1][0]), r2(head[1][-1]))} and is shown {hv[1]}; at depth 2 it rounds to "
+        f"{span(r2(head[2][0]), r2(head[2][-1]))} and at depth 3 to {span(r2(head[3][0]), r2(head[3][-1]))}, "
+        + ("each shown faster" if hv[2] == hv[3] == "faster" else f"shown {hv[2]} and {hv[3]}")
+        + ". At each depth the two heads' texts are the same in every pair (scored on the count).",
+        f"5. Phase A's rule on the new head chooses depth {d_pick} (scored on the depth chosen; the reference is "
+        f"reported, not scored). {REGISTERED} gives it with probability {min(p_ch.values()):.3f}, with depth "
+        f"{d_ref} the reference; U gives depth {' or '.join(map(str, u_pick))}.",
+        f"6. The post's claim {'fails' if v3 == 'faster' else 'is not settled'}: depth 3 is shown {v3} than "
+        f"depth 2 (probability {min(p3f[k] for k in s_keys):.3f} in {REGISTERED}, {min(p3f[k] for k in us):.3f} "
+        "in U). Depths 4 and 5 against depth 2 are not predicted.",
+        f"7. unsloth's account at depth 3 {'fails' if not ok[REGISTERED][0] else 'holds'} at position 1 "
+        f"({REGISTERED}: {story[REGISTERED][0]:+.3f}) and holds at positions 2 and 3 "
+        f"({story[REGISTERED][1]:+.3f} and {story[REGISTERED][2]:+.3f}), scored on the shares' point estimates; "
+        f"U's factors give {story['U'][0]:+.3f}, {story['U'][1]:+.3f} and {story['U'][2]:+.3f}, where it holds "
+        "at all three.",
+        f"8. The switch does not show the new file slower, so later phases use the new file at depth {d_pick}; "
+        + ("the head at depth 1 is shown slower, so the settings at depth 1 stay on the old file."
+           if hv[1] == "slower" else "the head at depth 1 is not shown slower, so the settings at depth 1 move "
+           "to the new file."),
+    ]
+    if any(sw[k] > 0.5 for k in scen):
+        raise SystemExit("the switch no longer has the outcome prediction 8's wording states")
+    for x in preds:
+        print(x)
+    print("\nProbabilities of the head's verdicts, by scenario: "
+          + "; ".join(f"depth {n} " + ", ".join(f"{k} {outcome[k][3][n][0 if hv[n] == 'slower' else 1]:.3f}"
+                                               for k in scen) for n in HEAD_DEPTHS)
+          + ". The switch shows the new file slower with probability "
+          + ", ".join(f"{sw[k]:.3f} ({k})" for k in scen) + ".")
 
-    def told(k):
-        return ", ".join(f"{'holds' if h else 'fails'} at position {i + 1} ({story[k][i]:+.3f})"
-                         for i, h in enumerate(ok[k]))
-    print(f"7. unsloth's account at depth 3 {told(REGISTERED)}; with U's factors it {told('U')}.")
-    print("8. The switch does not show the new head slower (probability of slower "
-          + ", ".join(f"{sw[k]:.3f} ({k})" for k in scen) + f"), so later phases use the new file at depth {d_pick}.")
+    # ---- the precision sentence the registration quotes
+    print("\n## Precision, as registered\n")
+    hw = lambda c, lvl: HP.pct(HP.half_width(c, P, B, lvl))  # noqa: E731
+    md = lambda c, lvl: HP.pct(HP.mde(c, P, B, lvl))  # noqa: E731
+    pcs = [hw(pc(n), PC_LEVEL) for n in DEPTHS]
+    if pcs[3] != pcs[4]:
+        raise SystemExit("depths 4 and 5 no longer share the positive control's half-width")
+    cls = [hw(pair(2, n), CLAIM_LEVEL) for n in CLAIM_DEPTHS]
+    if cls[1] != cls[2]:
+        raise SystemExit("depths 4 and 5 no longer share the post's claim's half-width")
+    print(f"At {words[B]} blocks: the known negative's {level(KN_LEVEL)} % half-width is "
+          f"{HP.pct(HP.blocks_only_half_width(terms['K'], P, B, KN_LEVEL))}; the positive control's "
+          f"{level(PC_LEVEL)} % half-widths are {pcs[0]}, {pcs[1]} and {pcs[2]} at depths 1 to 3, and {pcs[3]} at "
+          f"depths 4 and 5; the head's {level(HEAD_LEVEL)} % half-widths, as a difference in differences, are "
+          + ", ".join(hw(head_terms(n), HEAD_LEVEL) for n in (1, 2)) + f" and {hw(head_terms(3), HEAD_LEVEL)} at "
+          f"depths 1 to 3 ({hw(added(terms['E2'], terms['K']), HEAD_LEVEL)} at depth 3 with the lower stand-in), "
+          "detecting effects of " + ", ".join(md(head_terms(n), HEAD_LEVEL) for n in (1, 2))
+          + f" and {md(head_terms(3), HEAD_LEVEL)} with probability {HP.POWER:.2f}, against "
+          + ", ".join(hw(arm_terms(n), HEAD_LEVEL) for n in (1, 2)) + f" and {hw(arm_terms(3), HEAD_LEVEL)} arm "
+          f"against arm; the switch's {level(SWITCH_LEVEL)} % half-width is {hw(terms['E2'], SWITCH_LEVEL)} at "
+          f"depth 2 and {hw(pair(2, 3), SWITCH_LEVEL)} at depth 3; the post's claim's {level(CLAIM_LEVEL)} % "
+          f"half-widths are {cls[0]} at depth 3 and {cls[1]} at depths 4 and 5. A depth is shown more than 2 % "
+          f"slower than the reference when its estimate is below about {NEAR * math.exp(-off[(1, 2)]):.4f} (depth "
+          f"1 against 2), {NEAR * math.exp(-off[(2, 3)]):.4f} (depth 2 against 3) and "
+          f"{NEAR * math.exp(-off[(3, 4)]):.4f} (depth 3 against 4, and depth 4 against 5).")
+    if f"{off[(3, 4)]:.6f}" != f"{off[(4, 5)]:.6f}":
+        raise SystemExit("depth 4 against 5 no longer shares depth 3 against 4's threshold")
     return 0
 
 
