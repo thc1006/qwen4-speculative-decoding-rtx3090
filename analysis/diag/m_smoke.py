@@ -8,7 +8,9 @@ baseline texts are the same, and how the draft counts compare.
 
     python3 m_smoke.py OUT_DIR
 
-Run on 2026-12-10; its rows.json and the eight server logs are in results/pilot/msmoke_20261210/.
+Run on 2026-12-10, when this file was named l_smoke.py and wrote into a directory named
+lsmoke_20261210; both were renamed with the phase, and the code and its output are otherwise as
+they were. Its rows.json and the eight server logs are in results/pilot/msmoke_20261210/.
 """
 from __future__ import annotations
 
