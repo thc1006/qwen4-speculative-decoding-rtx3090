@@ -4821,12 +4821,9 @@ part, as Phase H's decision did.
   switch give no verdicts, and the decision is the one taken without verdicts
   (Decision); the comparisons within the new file (the positive control, the
   choice and the post's claim) are still judged. If the rate part fails alone,
-  the head and the switch are still judged, since each divides a file's MTP
-  arm by the same file's baseline, which cancels the offset but for the part
-  of a step spent drafting (at most 0.31 % at depth 1 for an offset of 0.989,
-  below); the settings at depth 1 then stay on the old file, since their move
-  turns on the head at depth 1, which that remainder could decide, and the
-  offset is reported.
+  nothing is withheld: the head is judged as above, and the switch and the
+  move of the depth-1 settings are judged with the guard (Decision), as they
+  are when the rate part holds; the offset is reported.
 - **Positive control and eligibility:** each `spec-mtpe-nN-pr33778-mtp1207`
   against `baseline-pr33778-mtp1207`, 99 % (Bonferroni over five depths). An
   arm is faster when the interval lies above 1; a depth is eligible when its
@@ -4867,16 +4864,17 @@ part, as Phase H's decision did.
   `spec-mtpe-n2-pr33778`, Phase H's setting, as a difference in differences
   like the head's: the setting's arm over `baseline-pr33778-mtp1207` against
   `spec-mtpe-n2-pr33778` over `baseline-pr33778`, 95 %; the new file is shown
-  slower when the interval lies below 1. When the setting is no speculation
-  its arm is the new baseline, so the switch compares no speculation with the
-  old file's depth 2. An offset between the baselines cannot come from the
-  files, which are the same outside a layer the baselines do not run. Arm
-  against arm, with the head at depth 2 at the smoke test's tokens a step,
-  1.0081, baselines at true ratios 1.000, 0.995, 0.989 would show the new file
-  slower with probability 0.000, 0.000, 0.277; as a difference in differences,
-  with what remains of the offset taken against the new file, at most 0.000 at
-  each of these offsets. The depth compared was chosen with this run's data,
-  which favours the new file; the switch asks only whether it is shown slower.
+  slower when the interval, moved by the guard (Decision), lies below 1. When
+  the setting is no speculation its arm is the new baseline, so the switch
+  compares no speculation with the old file's depth 2. An offset between the
+  baselines cannot come from the files, which are the same outside a layer the
+  baselines do not run. Arm against arm, with the head at depth 2 at the smoke
+  test's tokens a step, 1.0081, baselines at true ratios 1.000, 0.995, 0.989
+  would show the new file slower with probability 0.000, 0.000, 0.277; as a
+  difference in differences, with what remains of the offset taken against the
+  new file and before the guard, at most 0.000 at each of these offsets. The
+  depth compared was chosen with this run's data, which favours the new file;
+  the switch asks only whether it is shown slower.
 
 **unsloth's account** is scored at depth 3, unsloth's three draft tokens, from
 the share of steps accepting each draft position: Phase H's reading, the
@@ -4916,17 +4914,26 @@ speculation. Then, one rule in order, with the new setting's arm X and
 - otherwise: the new file with its setting, unless the switch shows it slower
   than the old file at depth 2 or is not judged; then the old file at depth 2.
 
+The guard. A baselines' offset confined to the main model's forward pass is
+cancelled in a difference in differences only for the part of a step spent
+there, so the switch and the move of the depth-1 settings below are judged
+with the interval's upper end moved toward the old file by (1 - 1 / c) times
+the absolute log of the known negative's estimate, c the step cost of the
+depth compared, in this run: the new file's arm's tokens a step over its ratio
+to its baseline. This holds whether the known negative's rate part passes or
+fails. With the planning step costs the move is 0.14 % at depth 1 and 0.20 %
+at depth 2 for an estimate of 0.995, and 0.31 % and 0.43 % for 0.989.
+
 Requests of 65,536 tokens or more keep Phase G's depth 1, and phases with
 thinking off or requests in flight keep depth 1, as Phase E decided. They move
-to the new file only if the later phases' setting is on the new file, the
-known negative's rate part holds, the head at depth 1 is judged and not shown
-slower, and `spec-mtpe-n1-pr33778-mtp1207` does not fail the crash rule.
-Otherwise they stay on the old file at depth 1, unless `spec-mtpe-n1-pr33778`
-fails the crash rule; then they run without speculation until a registered
-rerun. Both files are kept on disk. The README says which file each setting
-runs on and why. The setting applies to one request at a time, with thinking
-on, on prompts below 65,536 tokens, on the #33778 build, measured at stock
-clocks.
+to the new file only if the later phases' setting is on the new file, the head
+at depth 1 is judged and not shown slower with the guard, and
+`spec-mtpe-n1-pr33778-mtp1207` does not fail the crash rule. Otherwise they
+stay on the old file at depth 1, unless `spec-mtpe-n1-pr33778` fails the crash
+rule; then they run without speculation until a registered rerun. Both files
+are kept on disk. The README says which file each setting runs on and why. The
+setting applies to one request at a time, with thinking on, on prompts below
+65,536 tokens, on the #33778 build, measured at stock clocks.
 
 **What the outcome changes next.** Phase I's registration will be revised,
 before any Phase I data and in a commit of its own, to run on the file chosen
@@ -4983,9 +4990,10 @@ them.
    positions 2 and 3 (+0.123 and +0.243), scored on the shares' point
    estimates; U's factors give -0.018, +0.183 and +0.327, where it holds at
    all three.
-8. The switch does not show the new file slower, so later phases use the new
-   file at depth 2. Whether the settings at depth 1 move to the new file is
-   not predicted, since it turns on the head at depth 1 (prediction 4).
+8. The switch does not show the new file slower (scored on the switch alone),
+   so later phases use the new file at the depth the rule chooses. Whether the
+   settings at depth 1 move to the new file is not predicted, since it turns
+   on the head at depth 1 (prediction 4).
 
 Prediction 1 may fail: in the smoke test the new baseline ran at 0.9887 of the
 old one's rate, for a reason not known. Prediction 5 may fail: in S depth 3 is
@@ -4993,13 +5001,16 @@ the fastest by about 2 %, so depth 2 is chosen only because it is not shown
 more than 2 % slower, at 0.9695 the estimate below which it would be; U puts
 depth 3 well clear, and in the smoke test the new head's depth 3 ran at 1.063
 of its depth 2's rate, against 1.021 in S. If this run's depth 3 over depth 2
-is like the smoke test's, prediction 5 fails. Prediction 8 does not turn on
-the baselines' offset: as a difference in differences the switch shows the new
-file slower with probability at most 0.000 at each of the true baseline ratios
-1.000, 0.995, 0.989, with the head at depth 2 at the smoke test's tokens a
-step and what remains of the offset taken against the new file, where arm
-against arm it would be 0.000, 0.000, 0.277. Predictions 4 and 7 rest on two
-smoke-test prompts.
+is like the smoke test's, prediction 5 fails. Prediction 8 turns little on the
+baselines' offset: with the head at depth 2 at the smoke test's tokens a step,
+1.0081, the switch with the guard shows the new file slower with probability
+0.000, 0.000, 0.002, 0.042 at known negatives of 1.000, 0.995, 0.992, 0.989
+even with what remains of the offset against the new file, where arm against
+arm it would be 0.000, 0.000, 0.277 at 1.000, 0.995, 0.989. With the head at
+depth 1 at 0.9933, the guard keeps the depth-1 settings on the old file with
+probability 0.986, 0.986, 0.986, 0.986 at the same estimates even with the
+remainder in the new file's favour. Predictions 4 and 7 rest on two smoke-test
+prompts.
 
 Scoring. Prediction 2's old arms, prediction 4's texts and prediction 7 rest
 on figures outside the families: they are scored on their stated point
