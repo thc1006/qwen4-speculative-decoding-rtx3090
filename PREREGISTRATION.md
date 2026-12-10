@@ -4821,9 +4821,9 @@ part, as Phase H's decision did.
   switch give no verdicts, and the decision is the one taken without verdicts
   (Decision); the comparisons within the new file (the positive control, the
   choice and the post's claim) are still judged. If the rate part fails alone,
-  nothing is withheld: the head is judged as above, and the switch and the
-  move of the depth-1 settings are judged with the guard (Decision), as they
-  are when the rate part holds; the offset is reported.
+  nothing is withheld: the head, the switch and the move of the depth-1
+  settings are each judged with the guard (Decision), as they are when the
+  rate part holds; the offset is reported.
 - **Positive control and eligibility:** each `spec-mtpe-nN-pr33778-mtp1207`
   against `baseline-pr33778-mtp1207`, 99 % (Bonferroni over five depths). An
   arm is faster when the interval lies above 1; a depth is eligible when its
@@ -4832,17 +4832,18 @@ part, as Phase H's decision did.
   and block, the log ratio of `spec-mtpe-nN-pr33778-mtp1207` to
   `baseline-pr33778-mtp1207` less that of `spec-mtpe-nN-pr33778` to
   `baseline-pr33778`, decode rate, for N = 1, 2 and 3, 98.33 % (Bonferroni
-  over three depths): faster, slower, or not shown either way. The known
-  negative's margin, 1 %, is about the size of the effect predicted at depth
-  1, so a file-level offset the known negative passes could alone decide a
-  verdict arm against arm; the difference in differences largely cancels such
-  an offset (one confined to the main model's forward pass cancels only in
-  part, since an MTP step also spends time drafting), and also the order in
-  which the square runs the two files' arms. Arm against arm is described.
-  Whether the two heads' texts are the same at each depth is described, not
-  required: in the smoke test they were, at depths 1 to 3. If texts differ,
-  nothing is withheld, since each arm's rate is measured on its own text, as
-  in every phase since A; the count of differing pairs, their first differing
+  over three depths), with the guard (Decision): faster, slower, or not shown
+  either way; the interval as estimated is described. The known negative's
+  margin, 1 %, is about the size of the effect predicted at depth 1, so a
+  file-level offset the known negative passes could alone decide a verdict arm
+  against arm; the difference in differences largely cancels such an offset
+  (one confined to the main model's forward pass cancels only in part, since
+  an MTP step also spends time drafting), and also the order in which the
+  square runs the two files' arms. Arm against arm is described. Whether the
+  two heads' texts are the same at each depth is described, not required: in
+  the smoke test they were, at depths 1 to 3. If texts differ, nothing is
+  withheld, since each arm's rate is measured on its own text, as in every
+  phase since A; the count of differing pairs, their first differing
   characters and the head over the prompts whose texts were the same in every
   block are reported.
 - **The choice:** Phase A's rule among the new file's depths 1 to 5. The
@@ -4916,13 +4917,22 @@ speculation. Then, one rule in order, with the new setting's arm X and
 
 The guard. A baselines' offset confined to the main model's forward pass is
 cancelled in a difference in differences only for the part of a step spent
-there, so the switch and the move of the depth-1 settings below are judged
-with the interval's upper end moved toward the old file by (1 - 1 / c) times
-the absolute log of the known negative's estimate, c the step cost of the
-depth compared, in this run: the new file's arm's tokens a step over its ratio
-to its baseline. This holds whether the known negative's rate part passes or
-fails. With the planning step costs the move is 0.14 % at depth 1 and 0.20 %
-at depth 2 for an estimate of 0.995, and 0.31 % and 0.43 % for 0.989.
+there, so up to r(N) = max(0, 1 - 1 / c(N)) times |log k| of it can remain in
+a comparison at depth N, with k the known negative's estimate and c(N) the new
+file's depth-N arm's mean tokens a step over its counted requests of kept
+prompts, divided by the positive control's point estimate at depth N. With k
+below 1 the remainder can only favour the new file, and with k above 1 only
+the old one. A conclusion that favours the file the remainder could favour is
+drawn from the interval moved by r(N) away from that file; every other
+conclusion from the interval as estimated. So, with k below 1, the head is
+shown faster only if its lower end less r(N) is above 1, and the switch, and
+the head at depth 1 for the move of the depth-1 settings, count as not shown
+slower only if the upper end less r(N) is not below 1; with k above 1, the
+head is shown slower, the switch shows the new file slower, and the head at
+depth 1 blocks the move, only if the upper end plus r(N) is below 1. This
+holds whether the known negative's rate part passes or fails. With the
+planning step costs r is 0.14 % at depth 1, 0.20 % at depth 2 and 0.23 % at
+depth 3 for k of 0.995, and 0.31 %, 0.43 % and 0.52 % for 0.989.
 
 Requests of 65,536 tokens or more keep Phase G's depth 1, and phases with
 thinking off or requests in flight keep depth 1, as Phase E decided. They move
@@ -4930,10 +4940,12 @@ to the new file only if the later phases' setting is on the new file, the head
 at depth 1 is judged and not shown slower with the guard, and
 `spec-mtpe-n1-pr33778-mtp1207` does not fail the crash rule. Otherwise they
 stay on the old file at depth 1, unless `spec-mtpe-n1-pr33778` fails the crash
-rule; then they run without speculation until a registered rerun. Both files
-are kept on disk. The README says which file each setting runs on and why. The
-setting applies to one request at a time, with thinking on, on prompts below
-65,536 tokens, on the #33778 build, measured at stock clocks.
+rule; then they run without speculation until a registered rerun, even if the
+new file's depth 1 passed: the head at depth 1 is then not judged, and the
+move needs it. Both files are kept on disk. The README says which file each
+setting runs on and why. The setting applies to one request at a time, with
+thinking on, on prompts below 65,536 tokens, on the #33778 build, measured at
+stock clocks.
 
 **What the outcome changes next.** Phase I's registration will be revised,
 before any Phase I data and in a commit of its own, to run on the file chosen
@@ -5001,16 +5013,21 @@ the fastest by about 2 %, so depth 2 is chosen only because it is not shown
 more than 2 % slower, at 0.9695 the estimate below which it would be; U puts
 depth 3 well clear, and in the smoke test the new head's depth 3 ran at 1.063
 of its depth 2's rate, against 1.021 in S. If this run's depth 3 over depth 2
-is like the smoke test's, prediction 5 fails. Prediction 8 turns little on the
-baselines' offset: with the head at depth 2 at the smoke test's tokens a step,
-1.0081, the switch with the guard shows the new file slower with probability
-0.000, 0.000, 0.002, 0.042 at known negatives of 1.000, 0.995, 0.992, 0.989
-even with what remains of the offset against the new file, where arm against
-arm it would be 0.000, 0.000, 0.277 at 1.000, 0.995, 0.989. With the head at
-depth 1 at 0.9933, the guard keeps the depth-1 settings on the old file with
-probability 0.986, 0.986, 0.986, 0.986 at the same estimates even with the
-remainder in the new file's favour. Predictions 4 and 7 rest on two smoke-test
-prompts.
+is like the smoke test's, prediction 5 fails. The guard costs most when none
+of an offset is in the main model's pass, so that it moves an interval that
+needed no moving; at |log k| equal to that at 1.000, 0.995, 0.992, 0.989, and
+with k below 1 (above 1 the figures mirror): with the head at depth 2 at the
+smoke test's tokens a step, 1.0081, the switch shows the new file slower with
+probability 0.000, 0.000, 0.000, 0.000, where arm against arm it would be
+0.000, 0.000, 0.277 at 1.000, 0.995, 0.989; depth 2 and depth 3 are shown
+faster (prediction 4) with probability 1.000, 1.000, 1.000, 1.000 and 1.000,
+1.000, 1.000, 1.000 in S, and 1.000, 1.000, 1.000, 1.000 and 1.000, 1.000,
+1.000, 1.000 at the smoke test's difference in differences; with the head at
+depth 1 at 0.9933, the depth-1 settings stay on the old file with probability
+0.986, 0.999, 1.000, 1.000. A true head of 1.000 with the whole remainder in
+its estimate is shown faster with probability 0.007, 0.007, 0.007 at depths 1
+to 3 with the guard, against 0.391, 0.339, 0.089 without it at k of 0.989.
+Predictions 4 and 7 rest on two smoke-test prompts.
 
 Scoring. Prediction 2's old arms, prediction 4's texts and prediction 7 rest
 on figures outside the families: they are scored on their stated point
