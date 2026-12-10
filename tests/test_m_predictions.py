@@ -372,7 +372,13 @@ class TheRegistration(unittest.TestCase):
         p2 = r["path"].replace("-00001-of-", "-00002-of-")
         old2, new2 = (r["listing"][rev][p2] for rev in (r["old_rev"], r["new_rev"]))
         self.assertEqual(old2, new2)
-        self.assertTrue(all(r["record_checks"].values()), r["record_checks"])
+        # recomputed from the listing, not read from the record's own checks
+        p1 = r["path"]
+        size1 = int(size.replace(",", ""))
+        self.assertEqual(r["listing"][r["old_rev"]][p1], {"size": size1, "oid": r["old_oid"]})
+        self.assertEqual(r["listing"][r["new_rev"]][p1], {"size": size1, "oid": r["new_oid"]})
+        self.assertNotEqual(r["old_oid"], r["new_oid"])
+        self.assertEqual(r["new_oid"], r["built_sha256"])
         self.assertEqual((r["shard2_link"]["same_inode"], r["shard2_link"]["size"]), (True, new2["size"]))
         self.assertIn(f"Hugging Face's listing gives that revision's second file the same size and sha256 as the "
                       f"old revision's, {new2['size']:,} bytes, sha256 {new2['oid']}, and the new directory holds "
@@ -419,7 +425,7 @@ class TheRegistration(unittest.TestCase):
         self.assertIn("Bonferroni over the other four depths", reg)
         self.assertIn(f"against `spec-mtpe-n2-pr33778-mtp1207`, {lv(MP.CLAIM_LEVEL)} % (Bonferroni over three)",
                       reg)
-        self.assertIn(f"Phase H's setting, {lv(MP.SWITCH_LEVEL)} %", reg)
+        self.assertIn(f"`spec-mtpe-n2-pr33778` over `baseline-pr33778`, {lv(MP.SWITCH_LEVEL)} %", reg)
         self.assertEqual((len(MP.DEPTHS), len(MP.HEAD_DEPTHS), len(MP.CLAIM_DEPTHS)), (5, 3, 3))
 
     def test_depths_4_and_5_are_not_predicted(self):
@@ -464,6 +470,18 @@ class TheRegistration(unittest.TestCase):
         self.assertIn(" " + joined(prec) + " ", " " + joined(reg) + " ")
         para = re.search(r"\*\*Size and precision\.\*\*.*?(?=\n\n)", reg, re.S).group(0)
         self.assertTrue(joined(para).endswith(joined(prec)))
+
+    def test_the_rules_are_the_outputs_word_for_word(self):
+        # each rule the review found could be deleted with every other test green: printed by the
+        # script, quoted by the registration, compared whole
+        out = OUTPUT.read_text(encoding="utf-8")
+        part = re.search(r"^## The registration's rules, word for word\n\n(.*?)(?=^## )", out, re.M | re.S).group(1)
+        rules = dict(re.findall(r"^### (.+?)\n\n(.*?)\n\n", part, re.M | re.S))
+        self.assertEqual(sorted(rules), ["decision", "head", "known negative", "may fail", "scoring", "switch"])
+        reg = " " + joined(registration_part()) + " "
+        for name, text in rules.items():
+            with self.subTest(rule=name):
+                self.assertIn(" " + joined(text) + " ", reg)
 
     def test_the_provenance_is_the_one_registered(self):
         sha = hashlib.sha256(PROVENANCE.read_bytes()).hexdigest()
