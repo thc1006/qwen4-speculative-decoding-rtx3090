@@ -4917,27 +4917,29 @@ speculation. Then, one rule in order, with the new setting's arm X and
 
 The guard. Under this model, an offset between the baselines that lies only in
 the main model's forward pass, a difference in differences cancels it only for
-the part of a step spent there, and |log(1/c + k (1 - 1/c))| of it remains,
-with k the known negative's estimate and c the step cost of the arm whose file
-carries the offset: the arm's mean tokens a step over its counted requests of
-kept prompts, divided by its point estimate against its own file's baseline (c
-taken as 1, and the remainder as 0, for an arm without speculation). k cannot
-tell which file's pass carries an offset, so r is the larger of the two arms'
-remainders: at depth N for the head, the two depth-N arms; for the switch, the
-new setting's arm and `spec-mtpe-n2-pr33778`. Under this model the remainder
-can only favour the new file when k is below 1, and only the old one when k is
-above 1. The head's verdicts take r on that side: with k below 1 the head is
-shown faster only if its lower end less r is above 1, and with k above 1 it is
-shown slower only if its upper end plus r is below 1; its other verdicts come
-from the interval as estimated. The two decisions take r on the old file's
-side whatever k is: the switch shows the new file slower, and the head at
-depth 1 blocks the move of the depth-1 settings, when the interval's upper end
-less r is below 1. A decision moves later phases, and taking r on the
-remainder's side alone would let k above 1 move the depth-1 settings to a new
-file truly at 0.9933 at depth 1 with probability up to 0.487. This holds
-whether the known negative's rate part passes or fails. With the planning step
-costs r is 0.14 % at depth 1, 0.20 % at depth 2 and 0.23 % at depth 3 for k of
-0.995, and 0.31 %, 0.43 % and 0.51 % for 0.989.
+the part of a step spent there. With k the known negative's estimate (the new
+baseline over the old), |log(1/c + k (1 - 1/c))| of it remains if the old
+file's pass carries it, c the old arm's step cost, and |log(1/c + (1 - 1/c) /
+k)| if the new file's does, c the new arm's. An arm's step cost is its mean
+tokens a step over its counted requests of kept prompts, divided by its point
+estimate against its own file's baseline; an arm without speculation keeps
+none of an offset. k cannot tell which file's pass carries an offset, so r is
+the larger of the two: for the head at depth N, with the two depth-N arms; for
+the switch, with `spec-mtpe-n2-pr33778` as the old arm and the new setting's
+arm as the new. Under this model the remainder can only favour the new file
+when k is below 1, and only the old one when k is above 1. The head's verdicts
+take r on that side: with k below 1 the head is shown faster only if its lower
+end less r is above 1, and with k above 1 it is shown slower only if its upper
+end plus r is below 1; its other verdicts come from the interval as estimated.
+The two decisions take r on the old file's side whatever k is: the switch
+shows the new file slower, and the head at depth 1 blocks the move of the
+depth-1 settings, when the interval's upper end less r is below 1. A decision
+moves later phases, and taking r on the remainder's side alone would let k
+above 1 move the depth-1 settings to a new file truly at 0.9933 at depth 1
+with probability 0.487 at k of 1/0.989. This holds whether the known
+negative's rate part passes or fails. With the planning step costs r is 0.14 %
+at depth 1, 0.20 % at depth 2 and 0.23 % at depth 3 for k of 0.995, and
+0.31 %, 0.43 % and 0.52 % for 0.989.
 
 Requests of 65,536 tokens or more keep Phase G's depth 1, and phases with
 thinking off or requests in flight keep depth 1, as Phase E decided. They move
@@ -5031,11 +5033,13 @@ head at depth 1 at 0.9933, the depth-1 settings stay on the old file with
 probability 0.986, 0.999, 1.000, 1.000. With k above 1 and none of the offset
 in the pass, the depth-1 settings stay on the old file with probability 0.986,
 0.999, 1.000, 1.000 and the switch shows the new file slower with probability
-0.000, 0.000, 0.000, 0.000. A true head of 1.000 with the whole remainder in
-its estimate is shown faster with probability 0.007, 0.007, 0.007 at depths 1
-to 3 with the guard, against 0.388, 0.337, 0.088 without it at k of 0.989
-(above 1, the same for shown slower). Predictions 4 and 7 rest on two
-smoke-test prompts.
+0.000, 0.000, 0.000, 0.000; with the whole of it in the pass, against the new
+file, 0.986, 1.000, 1.000, 1.000 and 0.000, 0.000, 0.002, 0.044. A true head
+of 1.000 with the whole remainder in its estimate is shown faster with
+probability 0.007, 0.007, 0.007 at depths 1 to 3 with the guard, against
+0.395, 0.342, 0.089 without it at k of 0.989; with k at 1/0.989 it is shown
+slower with probability 0.007, 0.007, 0.007 with the guard and 0.395, 0.342,
+0.089 without it. Predictions 4 and 7 rest on two smoke-test prompts.
 
 Scoring. Prediction 2's old arms, prediction 4's texts and prediction 7 rest
 on figures outside the families: they are scored on their stated point
