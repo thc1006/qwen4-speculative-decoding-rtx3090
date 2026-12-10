@@ -120,7 +120,8 @@ class TheOutput(unittest.TestCase):
                            capture_output=True, text=True, timeout=300,
                            env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(p.stdout, OUTPUT.read_text(encoding="utf-8"))
+        # bytes decoded, not read_text: universal newlines would read a CRLF line as LF
+        self.assertEqual(p.stdout, OUTPUT.read_bytes().decode("utf-8"))
 
     def test_it_refuses_results_git_does_not_track(self):
         # each directory it reads, in turn, and only that one
