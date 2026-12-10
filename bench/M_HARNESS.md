@@ -75,11 +75,16 @@ the real section gives the registered values (`TheRegistration`).
   report and the control require (`test_one_file_named_twice_is_hashed_once`,
   `test_a_second_split_that_is_a_copy_is_refused`,
   `test_the_registered_files_pass_and_the_record_line`). The three distinct
-  files are hashed in parallel threads. sha256 ran at about 2.4 GB/s a thread on a
-  13th-generation Core i9 with SHA extensions; the 52.5 GB (20.5, 20.5 and
-  11.5 GB) then take about 9 s from the page cache and about 18 s from a disk
-  reading 3 GB/s, longer from a slower one. Each file's time is printed and
-  kept in env.txt.
+  files are hashed in parallel threads, after the load average and the quiet
+  host are checked and before the preflight's tests: the threads' reads put
+  them in the load, and the check of a load below 1.0 would otherwise refuse
+  every pilot and run (`TheDriverRunsM1.test_the_hash_runs_after_the_load_and_quiet_host_checks`).
+  The bench host has 31 GB of memory, so most of the 52.5 GB (20.5, 20.5 and
+  11.5 GB) is read from disk: at about 1.3 GB/s, the rate read from Phase H's
+  host.log, the driver's hash takes 20 to 40 s. The runner hashes the files
+  again at the start and at the end of each invocation (the old file's splits
+  and the new first split, the second split once by its inode), about 80 s an
+  invocation. Each file's time is printed and kept in env.txt.
 - The runner (`BENCH_ALT_MODEL`, `BENCH_MODEL_SUFFIX`, Phase M's alone: h100,
   not streamed, 512 tokens, no logprobs, `cache_prompt` false, every arm on
   the #33778 build, the second file a split whose files exist and is not

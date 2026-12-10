@@ -583,26 +583,6 @@ for f in "$M" "$M2"; do
     || die "$f has no sha256 record from fetch_quant.sh matching the registered $want_sha"
   [ "$(stat -L -c %s "$f" 2>/dev/null)" = "$want_size" ] || die "$f is not the registered $want_size bytes"
 done
-# Phase M: both model files hashed whole against the registered sha256 before any
-# server starts, the old file's splits against "Host and build", the new first split
-# against Phase M's section, and the new directory's second split a hard link to the
-# old one (bench/m_models.py; nothing cached, each file's time printed)
-if [ "$MZ" = 1 ]; then
-  M_ARGS=()
-  M_NEW2=${M_NEW/00001-of-00002/00002-of-00002}
-  for f in "$M" "$M2"; do
-    part=${f##*UD-IQ4_XS}
-    mreg=$(grep -E "^\s*- \`${part}\` [0-9,]+ bytes, \`[0-9a-f]{64}\`" PREREGISTRATION.md | head -1)
-    M_ARGS+=(--file "$f" "$(echo "$mreg" | grep -oE '[0-9a-f]{64}')" "$(echo "$mreg" | grep -oE '[0-9,]+ bytes' | tr -d ', bytes')")
-  done
-  # the new directory's second split: the old one's sha256 and size, and the same file (one inode)
-  M_ARGS+=(--file "$M_NEW2" "${M_ARGS[6]}" "${M_ARGS[7]}")
-  [ "$(cut -d' ' -f1 "$M_NEW.sha256ok" 2>/dev/null)" = "$M_NEW_SHA" ] \
-    || die "$M_NEW has no check file from bench/fetch_mtp1207.py matching the registered $M_NEW_SHA"
-  M_ARGS+=(--file "$M_NEW" "$M_NEW_SHA" "$M_NEW_BYTES" --link "$M_NEW2" "$M2")
-  python3 bench/m_models.py "${M_ARGS[@]}" > "$PRE/m_models_check.txt" 2>&1 \
-    || die "the model files are not the registered ones: $(grep REFUSED "$PRE/m_models_check.txt" | tr '\n' ' ')"
-fi
 if [ "$RUN" = d1 ] || [ "$PILOT" = load ]; then
   [ -n "$DRAFT_SHA" ] && [ -n "$DRAFT_BYTES" ] || die "bench/fetch_drafter.sh pins no hash or size"
   [ "$(cut -d' ' -f1 "$DRAFT.sha256ok" 2>/dev/null)" = "$DRAFT_SHA" ] \
@@ -622,6 +602,28 @@ ss -ltn "sport = :$BENCH_PORT" | grep -q LISTEN && die "port $BENCH_PORT is in u
 # their command lines go to this console only, never to a file
 quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /dev/null)
 [ $? = 0 ] || die "the host is not quiet, outside this driver: $(echo "$quiet" | sed 's/$/;/' | tr '\n' ' ')"
+# Phase M: both model files hashed whole against the registered sha256 before any
+# server starts, the old file's splits against "Host and build", the new first split
+# against Phase M's section, and the new directory's second split a hard link to the
+# old one (bench/m_models.py; nothing cached, each file's time printed). After the
+# load average and the quiet host are read: the hash's three threads, reading 52.5 GB
+# mostly from disk on a 31 GB host, raise the load past the 1.0 that check refuses
+if [ "$MZ" = 1 ]; then
+  M_ARGS=()
+  M_NEW2=${M_NEW/00001-of-00002/00002-of-00002}
+  for f in "$M" "$M2"; do
+    part=${f##*UD-IQ4_XS}
+    mreg=$(grep -E "^\s*- \`${part}\` [0-9,]+ bytes, \`[0-9a-f]{64}\`" PREREGISTRATION.md | head -1)
+    M_ARGS+=(--file "$f" "$(echo "$mreg" | grep -oE '[0-9a-f]{64}')" "$(echo "$mreg" | grep -oE '[0-9,]+ bytes' | tr -d ', bytes')")
+  done
+  # the new directory's second split: the old one's sha256 and size, and the same file (one inode)
+  M_ARGS+=(--file "$M_NEW2" "${M_ARGS[6]}" "${M_ARGS[7]}")
+  [ "$(cut -d' ' -f1 "$M_NEW.sha256ok" 2>/dev/null)" = "$M_NEW_SHA" ] \
+    || die "$M_NEW has no check file from bench/fetch_mtp1207.py matching the registered $M_NEW_SHA"
+  M_ARGS+=(--file "$M_NEW" "$M_NEW_SHA" "$M_NEW_BYTES" --link "$M_NEW2" "$M2")
+  python3 bench/m_models.py "${M_ARGS[@]}" > "$PRE/m_models_check.txt" 2>&1 \
+    || die "the model files are not the registered ones: $(grep REFUSED "$PRE/m_models_check.txt" | tr '\n' ' ')"
+fi
 # a refusal prints the suite's output to the console and names the tests that
 # failed (the preflight directory is removed on a refusal); a passing suite's
 # output is kept with the run. On 2026-12-07 one failure that seven reruns did

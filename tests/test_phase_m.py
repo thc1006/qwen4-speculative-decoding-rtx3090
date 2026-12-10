@@ -1769,6 +1769,8 @@ class ThePilotControl(unittest.TestCase):
 # ---------------------------------------------------------------- the driver --
 M_CASES = '''  bench/m_models.py) echo "m_models $*" >> "@STATE@/mmodels.log"
     [ -e "@STATE@/mmodels_fail" ] && { echo "REFUSED: x has sha256 y, not the registered z"; exit 1; }
+    # the hash's threads raise the load, as three threads reading 52.5 GB from disk do
+    [ -e "@STATE@/mmodels_load" ] && echo "1.85 1.20 0.90 3/1 1" > "@STATE@/../loadavg"
     echo "sha256 ok: x"; echo "checked: 4 files, 3 distinct, 30.0 s"; exit 0 ;;
   bench/m_control.py) echo "m_control $*" >> "@STATE@/mcontrol.log"
     [ -e "@STATE@/mcontrol_fail" ] && { echo "the pilot stopped"; exit 1; }; echo "control passes"; exit 0 ;;
@@ -1950,6 +1952,22 @@ class TheDriverRunsM1(unittest.TestCase):
         p, out = self.drive(k)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("mload_20000102_000000", (k.state / "mcontrol.log").read_text())
+
+    def test_the_hash_runs_after_the_load_and_quiet_host_checks(self):
+        # the hash's own load must not be what the load check reads: the stub raises it to 1.85
+        for env in ({}, {"D_RUN": None, "D_PILOT": "load-m1"}):
+            with self.subTest(env=env):
+                k = MDKit()
+                (k.state / "mmodels_load").write_text("")
+                p, out = self.drive(k, **env)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertTrue((k.state / "mmodels.log").exists())
+        src = (ROOT / "bench" / "run_d.sh").read_text()
+        at = [src.index(x) for x in ("awk -v l=\"$load\" 'BEGIN{exit !(l < 1.0)}'",
+                                     'quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$',
+                                     'python3 bench/m_models.py "${M_ARGS[@]}"',
+                                     "python3 -m unittest discover -q -s tests -t . > \"$PRE/preflight_tests.txt\"")]
+        self.assertEqual(at, sorted(at))
 
     def test_both_files_are_checked_before_anything(self):
         def unlink_check(k):
