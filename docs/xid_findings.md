@@ -148,3 +148,11 @@ requests), and the kernel logs of both hold no Xid line (PREREGISTRATION.md,
 150 to 340 tokens; their 612 requests in the run were all answered. As with
 Phase G, this does not show that the offsets caused the earlier crashes: no
 arm of Phase H ran with the offsets.
+
+Phase M, at stock clocks and the default `-ub`, on Phase H's server and
+prompts, had no crash in its load pilot (20 requests) or its run (10,000
+requests), and the kernel logs of both hold no Xid line (PREREGISTRATION.md,
+"Phase M results, 2026-12-11"). The 17 prompts processed in a piece of 150 to
+340 tokens had 1,700 requests in the run, all answered. As with Phases G and
+H, this does not show that the offsets caused the earlier crashes: no arm of
+Phase M ran with the offsets.
