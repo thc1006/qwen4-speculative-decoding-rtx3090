@@ -69,10 +69,13 @@ the real section gives the registered values (`TheRegistration`).
   (`TheModelCheck.test_a_file_rewritten_with_its_size_and_times_kept_is_found`).
   The old splits are checked against "Host and build", the new first split
   against Phase M's section, and the new directory's second split must be a
-  hard link to the old one (one device and inode), so it is hashed once
-  (`test_one_file_named_twice_is_hashed_once`,
-  `test_a_second_split_that_is_a_copy_is_refused`). The three distinct files
-  are hashed in parallel threads. sha256 ran at about 2.4 GB/s a thread on a
+  hard link to the old one (one device and inode); it is passed as a file of
+  its own with the old second split's sha256 and size and hashed once by its
+  inode, so env.txt records `checked: 4 files, 3 distinct`, the line the
+  report and the control require (`test_one_file_named_twice_is_hashed_once`,
+  `test_a_second_split_that_is_a_copy_is_refused`,
+  `test_the_registered_files_pass_and_the_record_line`). The three distinct
+  files are hashed in parallel threads. sha256 ran at about 2.4 GB/s a thread on a
   13th-generation Core i9 with SHA extensions; the 52.5 GB (20.5, 20.5 and
   11.5 GB) then take about 9 s from the page cache and about 18 s from a disk
   reading 3 GB/s, longer from a slower one. Each file's time is printed and
