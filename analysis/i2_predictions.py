@@ -829,7 +829,9 @@ def figures() -> str:
         "true}` and `\"timings_per_token\": true`; the non-streamed arm sends the same body with `\"stream\": "
         "false` and without `stream_options`. On the new file in Phase M, the baseline and depths 1 to 3 reached "
         f"the 512-token cap at all {PL} prompts of the long set in every block, and depth 4 at {at_cap[ARM[4]]}.",
-        "**Windows.** Window 1 is tokens 1 to 512 of a response, window 2 tokens 513 to 1,024, window 3 tokens "
+        "**Windows.** This paragraph replaces \"Windows\" above, and the standing first paragraph of "
+        "\"Analysis\" reads its \"by window as above\" as this one. Window 1 is tokens 1 to 512 of a response, "
+        "window 2 tokens 513 to 1,024, window 3 tokens "
         "1,025 to 2,048. Only chunks that carry `timings` place a window. A window's end is the last such chunk "
         "with the same `predicted_ms` as the first one whose `predicted_n` reaches 512 (1,024): the end of the "
         "step that generated the window's last token, as far as the stream shows it. Window 3 ends at the final "
