@@ -430,8 +430,11 @@ class TheRevision(unittest.TestCase):
     def setUpClass(cls):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "i2_predictions.py"), "--section"], cwd=ROOT,
                            capture_output=True, timeout=300, env=ENV)
-        assert p.returncode == 0, p.stderr.decode("utf-8", "replace")
-        cls.sec = p.stdout.decode("utf-8")
+        cls.rc, cls.err, cls.sec = p.returncode, p.stderr.decode("utf-8", "replace"), p.stdout.decode("utf-8")
+
+    def setUp(self):
+        # a script that stops fails each test by assertion, not as an error of the class
+        self.assertEqual(self.rc, 0, self.err)
 
     def test_the_revision_is_the_scripts(self):
         # heading to the end of Phase I's section: an insertion, deletion, rewrap, joined or split

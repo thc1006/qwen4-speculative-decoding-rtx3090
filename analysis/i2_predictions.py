@@ -363,7 +363,7 @@ def figures() -> str:
     B = BLOCKS
     if B % 2:
         raise SystemExit("an odd number of arms takes two blocks for each")
-    words = {4: "four", 5: "five", 6: "six", 10: "ten"}
+    words = {3: "three", 4: "four", 5: "five", 6: "six", 10: "ten"}
 
     print("# Phase I on the new file: predictions and planning figures\n")
     print("Written by `analysis/i2_predictions.py`. A derivation, not evidence; every input is named where it "
