@@ -4642,9 +4642,10 @@ use the new file at depth 2, and its "What the outcome changes next" said that
 Phase I's registration would be revised to run on the new file, before any
 Phase I data and in a commit of its own; this is that revision. The text above
 stays as it was written. Where this revision replaces a part of it, the part
-is named, and for the run this revision holds; the 2026-12-09 revision's
-reading of a stream stands. Every planning figure below is printed by
-`analysis/i2_predictions.py`, whose output is
+is named, and for the run this revision holds. Of the 2026-12-09 revision, the
+item on prediction 4 is replaced by prediction 4 below, and the other items,
+the reading of a stream among them, stand. Every planning figure below is
+printed by `analysis/i2_predictions.py`, whose output is
 `analysis/i2_predictions_output.md`, and `python3 analysis/i2_predictions.py
 --section` prints this subsection whole.
 
@@ -4702,6 +4703,16 @@ non-streamed bodies. On the new file in Phase M, the baseline and depths 1 to
 3 reached the 512-token cap at all 51 prompts of the long set in every block,
 and depth 4 at 49.
 
+**Streaming and the known negative** (changes to the paragraph above). On the
+new file the tokens sent a second are not most at depth 2: in Phase M, at the
+512-token cap, depth 3 ran at 1.4523 of the baseline's rate and depth 2 at
+1.4338. The known negative stays the depth-2 server, Phase M's setting, so it
+shows that streaming and the reader cost the depth-2 arm less than 1 % of its
+whole-response rate, not the arm that sends the most tokens a second; a cost
+that rises with the tokens sent a second would be larger at depth 3. Every
+other comparison sets streamed arms against each other or against Phase M, in
+place of Phase H.
+
 **Rules** (changes to "Rules" above). Each MTP arm,
 `spec-mtpe-nN-pr33778-mtp1207` for N = 1 to 4 and
 `spec-mtpe-n2-pr33778-mtp1207-nostream`, is tested in the crash rule against
@@ -4733,8 +4744,12 @@ comparisons, none across families, as in Phases H and M:
   alternatives within a set. An alternative passes when depth 2 is shown so
   against it on both sets. Depth 2 is left only for an alternative that
   passes; if none passes, depth 2 stays. If two or more pass, the choice is
-  the one whose smaller estimate over the two sets (depth d over depth 2) is
-  the higher, and a tie at four decimals goes to the smaller depth.
+  the smallest of them, unless a larger one is more than 2 % faster than it by
+  point estimates: each alternative is taken at its smaller estimate over the
+  two sets (depth d over depth 2), and a larger one replaces the choice when
+  the choice's smaller estimate over the larger one's lies below 0.98, the
+  alternatives taken in order of depth. This choice among alternatives that
+  pass is not tested, and the README says so.
 - **Question 2, the windows:** as above, at depths 1 to 4 and windows 2 and 3,
   `spec-mtpe-nN-pr33778-mtp1207` against `baseline-pr33778-mtp1207`, 99.38 %
   (Bonferroni over eight).
@@ -4765,11 +4780,16 @@ depth 2 on both. Every alternative that passes has been shown more than 2 %
 faster than depth 2 on both sets, so choosing among two or more changes
 nothing in that error; the smaller of an alternative's two estimates takes
 each at the set less favourable to it, as the rule asks both sets to agree.
-The other choice considered, the higher estimate over the 100 prompts, would
-let the 100 prompts decide alone, where a prompt whose responses stop early
-weighs as much as one whose responses run on, which is what the long set was
-added against. A tie goes to the smaller depth, as Phase A's rule prefers the
-smaller depth.
+Among them the smallest is kept unless a larger one is more than 2 % faster,
+as Phase A's rule keeps the smaller depth unless the larger is shown more than
+2 % faster; here no test separates the alternatives, so the 2 % is read on
+point estimates, and a difference smaller than the rule's own margin does not
+move the depth. Two other choices were considered: the higher estimate over
+the 100 prompts, which would let the 100 prompts decide alone, where a prompt
+whose responses stop early weighs as much as one whose responses run on, which
+is what the long set was added against; and the higher of the smaller
+estimates, which would take the larger depth for any difference, however
+small, with nothing tested between them.
 
 **Decision** (replacing "Decision" above). No decision is taken, and Phase M's
 setting, the new file at depth 2, stays, if no verdicts are computed, if the
@@ -4783,29 +4803,33 @@ otherwise the smallest eligible depth, otherwise no speculation. A comparison
 with an arm that fails the crash rule is not judged; an alternative whose arm
 fails it, or that is not judged on a set, does not pass; a depth not judged,
 or whose arm fails the crash rule, is not eligible; a failure of either
-depth-2 arm leaves the known negative not judged, and no decision is taken.
-The README says which case it was and why.
+depth-2 arm leaves the known negative not judged, and no decision is taken. If
+the setting is depth 1, later phases run depth 1 on the old file, as Phase M
+decided for the depth-1 settings, since the new head was shown slower there;
+this run does not measure the old file, and the README says so. The README
+says which case it was and why.
 
 The setting applies to one request at a time, with thinking on, on prompts
-below 65,536 tokens, on the #33778 build and the new file; responses past
-2,048 tokens were not measured. Requests of 65,536 tokens or more, and phases
-with thinking off or requests in flight, keep what Phase M decided for them,
-the old file at depth 1; this run changes nothing there. Questions 2 and 3
-change nothing; the README reports them beside the decision.
+below 65,536 tokens, on the #33778 build and the new file, or the old file at
+depth 1; responses past 2,048 tokens were not measured. Requests of 65,536
+tokens or more, and phases with thinking off or requests in flight, keep what
+Phase M decided for them, the old file at depth 1; this run changes nothing
+there. Questions 2 and 3 change nothing; the README reports them beside the
+decision.
 
 Described, not judged, besides those above: each depth's rate and tokens a
 step by window, and every comparison of question 1 by window and by kind.
 
-**Predictions** (replacing "Predictions" above). From
-`analysis/i2_predictions.py`, a derivation and not evidence. Phase M's
-requests on the new file are carried past 512 tokens block by block as above:
-a response Phase M cut at the cap runs to 2,048 tokens, and one that stopped
-before it is the same response; past 512 tokens (a) each arm keeps its own
-rate on that prompt, (b) every MTP arm decodes at depth 1's rate, the deeper
-drafts' margin gone, or (c) every MTP arm decodes at the baseline's rate,
-MTP's gain gone. Every token past 512 also takes longer as the K/V cache grows
-(Phase B: 0.8730 of the rate at 16,384 tokens of context), as above. Phase M's
-terms by prompt and block stand for this run's.
+**Predictions** (replacing "Predictions" above, its list and the two
+paragraphs after it). From `analysis/i2_predictions.py`, a derivation and not
+evidence. Phase M's requests on the new file are carried past 512 tokens block
+by block as above: a response Phase M cut at the cap runs to 2,048 tokens, and
+one that stopped before it is the same response; past 512 tokens (a) each arm
+keeps its own rate on that prompt, (b) every MTP arm decodes at depth 1's
+rate, the deeper drafts' margin gone, or (c) every MTP arm decodes at the
+baseline's rate, MTP's gain gone. Every token past 512 also takes longer as
+the K/V cache grows (Phase B: 0.8730 of the rate at 16,384 tokens of context),
+as above. Phase M's terms by prompt and block stand for this run's.
 
 1. The known negative holds: its 90 % interval lies within 0.99 to 1.01.
 2. Each of the four streamed MTP arms is faster than the baseline over whole
@@ -4819,18 +4843,31 @@ terms by prompt and block stand for this run's.
    set, so no alternative passes and the depth stays at 2 (scored on the six
    verdicts).
 5. MTP's gain in windows 2 and 3 against window 1 rounds to 0.99 to 1.01 at
-   each of depths 1 to 4, and no change is shown either way.
+   each of depths 1 to 4 (scored on the point estimates). Whether a change is
+   shown is not predicted: with the lower stand-in for question 2's terms the
+   end of the model's range farther from 1 would be shown at depth 2 window 3,
+   depth 3 window 2, depth 3 window 3, depth 4 window 2 and depth 4 window 3,
+   and with the upper stand-in at none.
 6. On window 1, depths 1 to 4 over the baseline round to 1.28, 1.43, 1.45,
    1.44, as in Phase M; Phase M's verdicts recur; for no depth is window 1
    shown to differ from Phase M.
 
-Under the model, depth 2 is left with probability at most 0.000 in scenario a,
-0.000 in scenario b, 0.000 in scenario c, the sum over the three alternatives
-of the chance that one passes on both sets; on either set alone no alternative
-is shown with probability above 0.086 in any scenario. Question 1 is therefore
-expected to leave depth 2 where it is, and the run's main yield is question 2
-and the rates of responses that run to 2,048 tokens, which no phase has
-measured.
+Under the model, depth 2 is left with probability below 0.001 in each scenario
+(at most the sum over the three alternatives of the chance that one passes on
+both sets); on either set alone no alternative is shown with probability above
+0.086 in any scenario. None of the scenarios lets a deeper draft gain past 512
+tokens, and the low chance follows from that: in scenario a, depth 2 is left
+for an alternative only if that alternative's tokens past 512 run faster than
+its own Phase M rate by about 44.7 % over the 100 prompts and 18.3 % over the
+long set at depth 1; 5.5 % over the 100 prompts and 7.4 % over the long set at
+depth 3; 10.4 % over the 100 prompts and 13.5 % over the long set at depth 4.
+Question 1 is therefore expected to leave depth 2 where it is; what the run
+measures that no phase has is question 2 and the rates of responses that run
+to 2,048 tokens. Where the model's change in a window lies within question 2's
+half-width, question 2 may show nothing either way even if the model is right.
+Prediction 6 may fail, most likely at depths 3 and 4: here the step that
+generates token 512 may add up to the depth's tokens to window 1, while Phase
+M's server shortened its drafts near the cap.
 
 What is known of the position in a response. The load pilot on the old file
 sent `dolly10712_creative_writing`, in the long set, and each streamed arm's
@@ -4842,14 +4879,16 @@ pilot's first 512 tokens as Phase H's, tokens 513 to 2,048 ran at 1.692 and
 (described). Not checked: that the pilot's first 512 tokens were Phase H's
 text, since the pilot keeps a sha256 of the whole text only, and the rate,
 since it keeps no time; it is one prompt and one request an arm, on the old
-file. Phase H's lower gain at the cap was between prompts, not within a
-response: none of its requests was streamed, each arm's response to a prompt
-had the same length in every block, and `spec-mtpe-n2-pr33778` over
-`baseline-pr33778`, geometric means of per-request ratios, was 1.3146 over the
-53 prompts at which both reached the cap and 1.4778 over the 44 at which both
-stopped before it. On the new file in Phase M, MTP's gain at depths 1 to 4 was
-1.2518, 1.3560, 1.3399, 1.3100 over the long set and 1.3203, 1.5195, 1.5793,
-1.5887 over the other 49 prompts, again between prompts. The model's windows
+file. Phase H's lower gain at the cap was measured between prompts:
+`spec-mtpe-n2-pr33778` over `baseline-pr33778`, geometric means of per-request
+ratios, was 1.3146 over the 53 prompts at which both reached the cap and
+1.4778 over the 44 at which both stopped before it. None of its requests was
+streamed, so it holds no rate within a response, and the prompts that reached
+the cap are also those whose responses ran longest; how much of the difference
+is the kind of prompt and how much the position in a response is what question
+2 asks. On the new file Phase M measured the same between prompts: MTP's gain
+at depths 1 to 4 was 1.2518, 1.3560, 1.3399, 1.3100 over the long set and
+1.3203, 1.5195, 1.5793, 1.5887 over the other 49 prompts. The model's windows
 (prediction 5) take the cache's growth alone.
 
 A prediction is not scored when a comparison it uses is not judged or gives no
@@ -4879,27 +4918,31 @@ at depth 2, 0.33 % to 10.13 % at depth 3 and 0.31 % to 12.70 % at depth 4.
 **Cost** (replacing "Cost" above). 3,600 requests: 8.35 h (scenario a) to
 9.72 h (c) if every response Phase M cut runs to 2,048 tokens, and 2.83 h if
 none runs past 512, from Phase M's rates and Phase H's 18.1 s an arm-run and
-0.116 s a request beyond decoding. The pilot, crashes and retries add to it,
-and so may loading the file from disk: Phase M's square ran 8.1 h against an
-estimate of 7.67 to 7.97 h that left it out. No crash is planned for: Phase
-M's 10,000 requests had none.
+0.116 s a request beyond decoding: up to about 10 h. The pilot, crashes and
+retries add to it, and so may loading the file from disk: Phase M's square ran
+8.1 h against an estimate of 7.67 to 7.97 h that left it out. No crash is
+planned for: Phase M's 10,000 requests had none.
 
 **Load pilot** (replacing "Load pilot" above). Before the run,
 `D_PILOT=load-i1`, with the offsets at 0, starts each of the six arms once
 with the run's argv and request bodies, warms it up and sends the first two
-prompts, the first of them in the long set. Its check is the one above, for
-these arms, and, as Phase M's pilot checked, that each server's log names the
-new file and each MTP server creates its draft context against it. The pilot
-`results/pilot/iload_20261210_001039` ran the old file and the four arms
-registered before this revision, so it does not let this run start: a new
-pilot on the new file is required. The run accepts a pilot of its own commit,
-or of an ancestor whose tree differs from the run's in this file alone.
+prompts, the first of them in the long set. Its check is that of the "Load
+pilot" registered above, for these arms, and, as Phase M's pilot checked, that
+each server's log names the new file and each MTP server creates its draft
+context against it. The pilot `results/pilot/iload_20261210_001039` ran the
+old file and the four arms registered before this revision, so it does not let
+this run start: a new pilot on the new file is required. The run accepts a
+pilot of its own commit, or of an ancestor whose tree differs from the run's
+in this file alone.
 
-**What the harness must change.** Beyond "What the harness must do" above:
+**What the harness must change** (changes to "What the harness must do" above:
+the items below replace its first item and, in its last, "with Phase H's run
+read for question 3"; its other items stand). Written out in
+`bench/I_HARNESS.md` before any of them, as the first harness was:
 
 - run the six arms in one 6 x 6 Williams square of six blocks shuffled with
   seed 20261222, each with `-m` naming the new file and Phase M's argv at its
-  depth, the two depth-2 arms with the same argv;
+  depth, the two depth-2 arms with the same argv, and `LOAD_I1` the same arms;
 - `bench/retest_runner.py` resolving `-mtp1207` and `-nostream` together under
   Phase I's settings, `-nostream` outermost, an arm's file and its stream read
   from its name;
@@ -4909,13 +4952,17 @@ or of an ancestor whose tree differs from the run's in this file alone.
 - refuse a request whose server log does not name the new file;
 - `bench/d_argv_check.py --i1` and `analysis/d_report.py`'s `RUNS["i1"]` for
   the six arms, the new file, the six blocks and the seed;
-- `bench/i_control.py` for the six arms, with Phase M's checks of the file,
-  refusing a pilot on the old file;
-- `analysis/i_report.py`: this revision's families, levels, rule, decision,
-  predictions and described items, question 3 read against
-  `results/m1_20261210_164550`, the crash rule against
-  `baseline-pr33778-mtp1207`, the registered numbers read from this revision's
-  sentences, and each new guard with a mutation the suite kills.
+- `bench/i_control.py` for the six arms, with Phase M's checks of the file:
+  each server's log names it and each MTP server's draft context
+  (`mtp_draft_model`) is it; a pilot on the old file refused;
+- `analysis/i_report.py`: this revision's families, levels, rule, decision
+  with its file, predictions and described items; four of the six blocks a
+  prompt, in place of three of four; no verdicts from a run whose model file's
+  sha256 differs from the one above or whose server log, or MTP draft context,
+  names another file; question 3 read against `results/m1_20261210_164550` in
+  place of Phase H's run; the crash rule against `baseline-pr33778-mtp1207`;
+  the registered numbers read from this revision's sentences; and each new
+  guard with a mutation the suite kills.
 
 **Not in this phase** (replacing the list above). The old file; the stock
 build; depths above 4; thinking off; requests in flight; long prompts;
