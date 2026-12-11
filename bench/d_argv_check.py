@@ -126,6 +126,11 @@ def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool 
     bad = 0
     for arm in arms:
         base = arm
+        # a name the runner does not resolve is no arm: a difference, not a KeyError
+        if runner.parse_arm(arm) is None:
+            bad += 1
+            print(f"{arm}: not an arm the runner knows")
+            continue
         if h1:
             # the binary from the record and the name, never from the runner's own choice; Phase I's
             # -nostream and -mtp1207 read by the report's rule, the file the name's
