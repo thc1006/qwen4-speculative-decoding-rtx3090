@@ -30,6 +30,8 @@ OUTPUT = ROOT / "analysis" / "i_predictions_output.md"
 PROVENANCE = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
 PROMPTS = ROOT / "bench" / "prompts" / "h_prompts.jsonl"
 RESULTS = "### Phase I results, "
+REVISED = "### Revision, 2026-12-12, "
+WEIGHTS = ROOT / "docs" / "weights" / "UD-IQ4_XS-mtp1207.mtp_verify.json"
 DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
 
 
@@ -41,10 +43,13 @@ def phase_i_section() -> str:
 
 
 def registration_part() -> str:
-    """Phase I's section before its results."""
+    """Phase I's section before its results and before the revision of 2026-12-12, whose figures
+    analysis/i2_predictions.py prints (tests/test_i2_predictions.py)."""
     s = phase_i_section()
-    i = s.find("\n" + RESULTS)
-    return s if i < 0 else s[:i]
+    for mark in (RESULTS, REVISED):
+        i = s.find("\n" + mark)
+        s = s if i < 0 else s[:i]
+    return s
 
 
 def joined(text: str) -> str:
@@ -164,7 +169,8 @@ class TheRegistration(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_every_identifier_in_phase_i_is_in_a_committed_file(self):
-        prov = PROVENANCE.read_text(encoding="utf-8")
+        # the new model file's sha256, which the revision of 2026-12-12 names, is its record's
+        prov = PROVENANCE.read_text(encoding="utf-8") + WEIGHTS.read_text(encoding="utf-8")
         hashed = {hashlib.sha256(PROVENANCE.read_bytes()).hexdigest(),
                   hashlib.sha256(PROMPTS.read_bytes()).hexdigest()}
         ids = set(re.findall(r"\b[0-9a-f]{40}\b|\b[0-9a-f]{64}\b", phase_i_section()))
