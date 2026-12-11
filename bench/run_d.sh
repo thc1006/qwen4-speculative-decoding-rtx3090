@@ -36,10 +36,11 @@
 #        commit, or of an ancestor whose tree differs from this one's in PREREGISTRATION.md alone
 #        (the newest results/pilot/hload_*, or the one H_PILOT names)
 #   D_PILOT=load-i1 bash bench/run_d.sh     -> results/pilot/iload_<stamp>/i1: Phase I's load
-#        pilot, its four arms on the #33778 build, three of them streamed, sent the first two of
+#        pilot as its revision of 2026-12-12 registers it, its six arms on the #33778 build and
+#        the new model file, five of them streamed, sent the first two of
 #        bench/prompts/h_prompts.jsonl at 2,048 tokens with both clock offsets at 0; then
 #        python3 bench/i_control.py on it
-#   D_RUN=i1 bash bench/run_d.sh            -> results/i1_<stamp>/...: four arms, four blocks, two
+#   D_RUN=i1 bash bench/run_d.sh            -> results/i1_<stamp>/...: six arms, six blocks, two
 #        retry rounds by request, with both clock offsets at 0 for the whole invocation; it
 #        refuses to start without a passing control from a load pilot of this commit, or of an
 #        ancestor whose tree differs from this one's in PREREGISTRATION.md alone (the newest
@@ -107,9 +108,9 @@ case $RUN in
   h1) SEED=20261216
       ARMS=baseline,spec-mtpe-n1,spec-mtpe-n2,baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778
       REPEATS=6 ;;
-  i1) SEED=20261217
-      ARMS=baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778,spec-mtpe-n2-pr33778-nostream
-      REPEATS=4 ;;
+  i1) SEED=20261222
+      ARMS=baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n4-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207-nostream
+      REPEATS=6 ;;
   m1) SEED=20261220
       ARMS=baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778,spec-mtpe-n3-pr33778,baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n4-pr33778-mtp1207,spec-mtpe-n5-pr33778-mtp1207
       REPEATS=10 ;;
@@ -120,8 +121,8 @@ esac
 LOAD_G1=baseline,spec-mtpe-n1,spec-mtpe-n2
 # Phase H's load pilot: its six arms, h1's
 LOAD_H1=baseline,spec-mtpe-n1,spec-mtpe-n2,baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778
-# Phase I's load pilot: its four arms, i1's
-LOAD_I1=baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778,spec-mtpe-n2-pr33778-nostream
+# Phase I's load pilot: its six arms, i1's (the revision of 2026-12-12)
+LOAD_I1=baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n4-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207-nostream
 # Phase M's load pilot: its ten arms, m1's
 LOAD_M1=baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778,spec-mtpe-n3-pr33778,baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n4-pr33778-mtp1207,spec-mtpe-n5-pr33778-mtp1207
 # Phase G (g1 and load-g1): the long prompts at G_CTX, f16 K/V, request-level
@@ -194,13 +195,17 @@ fi
 # Phase M (m1 and load-m1) is Phase H's on the #33778 build alone, an arm ending
 # with -mtp1207 loading the new model file, whose path and sha256 are read from
 # Phase M's section alone by the same rules (bench/M_HARNESS.md, item 2).
+# Phase I's revision of 2026-12-12 runs every arm on that file, its path, sha256
+# and size read from Phase I's section alone as m1 reads Phase M's (NZ: a phase
+# on the new file; bench/I_HARNESS.md, R3).
 HZ=0
 IZ=0
 MZ=0
+NZ=0
 PH=
 if [ "$RUN" = h1 ] || [ "$PILOT" = load-h1 ]; then PH=H; fi
-if [ "$RUN" = i1 ] || [ "$PILOT" = load-i1 ]; then PH=I; IZ=1; fi
-if [ "$RUN" = m1 ] || [ "$PILOT" = load-m1 ]; then PH=M; MZ=1; fi
+if [ "$RUN" = i1 ] || [ "$PILOT" = load-i1 ]; then PH=I; IZ=1; NZ=1; fi
+if [ "$RUN" = m1 ] || [ "$PILOT" = load-m1 ]; then PH=M; MZ=1; NZ=1; fi
 if [ -n "$PH" ]; then
   ZERO=1
   HZ=1
@@ -247,11 +252,12 @@ if [ -n "$PH" ]; then
            BENCH_BUILD_RECORD_SHA="$HREC_SHA")
   # Phase I: 2,048 tokens, the requests streamed but the -nostream arm's (bench/retest_runner.py)
   [ "$IZ" = 1 ] && RUN_ENV+=(BENCH_MAX_TOKENS=2048 BENCH_STREAM=on BENCH_NOSTREAM_SUFFIX=-nostream)
-  if [ "$MZ" = 1 ]; then
-    # "`models/UD-IQ4_XS-mtp1207/<file>`, sha256 `<hex>`, <N> bytes" (Phase M, "The two files"), exactly once
+  if [ "$NZ" = 1 ]; then
+    # "`models/UD-IQ4_XS-mtp1207/<file>`, sha256 `<hex>`, <N> bytes" (Phase M, "The two files";
+    # Phase I's revision, "The file"), exactly once
     m_new=$(echo "$HREG" | grep -oE '`models/UD-IQ4_XS-mtp1207/[A-Za-z0-9_.-]+-00001-of-00002\.gguf`, sha256 `[0-9a-f]{64}`, [0-9,]+ bytes')
     [ "$(echo "$m_new" | grep -c .)" = 1 ] \
-      || { echo "REFUSED: Phase M's section gives the new model file's path, sha256 and size $(echo "$m_new" | grep -c .) times, not once" >&2; exit 2; }
+      || { echo "REFUSED: Phase $PH's section gives the new model file's path, sha256 and size $(echo "$m_new" | grep -c .) times, not once" >&2; exit 2; }
     M_NEW_REL=$(echo "$m_new" | cut -d'`' -f2)
     M_NEW_SHA=$(echo "$m_new" | grep -oE '[0-9a-f]{64}')
     M_NEW_BYTES=$(echo "$m_new" | grep -oE '[0-9,]+ bytes$' | tr -d ', bytes')
@@ -602,13 +608,13 @@ ss -ltn "sport = :$BENCH_PORT" | grep -q LISTEN && die "port $BENCH_PORT is in u
 # their command lines go to this console only, never to a file
 quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /dev/null)
 [ $? = 0 ] || die "the host is not quiet, outside this driver: $(echo "$quiet" | sed 's/$/;/' | tr '\n' ' ')"
-# Phase M: both model files hashed whole against the registered sha256 before any
-# server starts, the old file's splits against "Host and build", the new first split
-# against Phase M's section, and the new directory's second split a hard link to the
-# old one (bench/m_models.py; nothing cached, each file's time printed). After the
-# load average and the quiet host are read: the hash's three threads, reading 52.5 GB
-# mostly from disk on a 31 GB host, raise the load past the 1.0 that check refuses
-if [ "$MZ" = 1 ]; then
+# Phases M and I (its revision): both model files hashed whole against the registered
+# sha256 before any server starts, the old file's splits against "Host and build", the
+# new first split against the phase's section, and the new directory's second split a
+# hard link to the old one (bench/m_models.py; nothing cached, each file's time printed).
+# After the load average and the quiet host are read: the hash's three threads, reading
+# 52.5 GB mostly from disk on a 31 GB host, raise the load past the 1.0 that check refuses
+if [ "$NZ" = 1 ]; then
   M_ARGS=()
   M_NEW2=${M_NEW/00001-of-00002/00002-of-00002}
   for f in "$M" "$M2"; do
@@ -855,7 +861,7 @@ fi
   [ "$RUN" = h1 ] && echo "positive control: $(head -1 "$OUT/h_control_check.txt")"
   [ "$RUN" = i1 ] && echo "positive control: $(head -1 "$OUT/i_control_check.txt")"
   [ "$RUN" = m1 ] && echo "positive control: $(head -1 "$OUT/m_control_check.txt")"
-  if [ "$MZ" = 1 ]; then
+  if [ "$NZ" = 1 ]; then
     echo "new model file: $M_NEW_REL sha256 $M_NEW_SHA ($M_NEW_BYTES bytes)"
     sed 's/^/model check: /' "$OUT/m_models_check.txt"
   fi
