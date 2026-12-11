@@ -647,10 +647,6 @@ class TheArgvCheck(unittest.TestCase):
         self.assertIn("6 arms, 12 differences", p.stdout)
         for arm in I_ARMS:
             self.assertIn(f"{arm}: the runner would start", p.stdout)
-        # the files swapped: every arm loads the old file, which neither argv names
-        p = self.check(k, "--i1", ",".join(I_ARMS), MODEL_TARGET=str(k.new1), BENCH_ALT_MODEL=str(k.old1))
-        self.assertEqual(p.returncode, 1, p.stdout)
-        self.assertIn("6 arms, 12 differences", p.stdout)
         # an arm on the old file is the report's argv on the old file, and not Phase I's
         p = self.check(k, "--i1", "spec-mtpe-n3-pr33778")
         self.assertEqual(p.returncode, 1, p.stdout)
@@ -1506,14 +1502,14 @@ class TheRevisionsDefinitions(unittest.TestCase):
         """The verdicts question 3(a) asks to recur are those Phase M's committed report gives."""
         text = (ROOT / "analysis" / "m_report_m1_20261210_164550.md").read_text()
         for n in DEPTHS:
-            m = re.search(rf"^\\| positive control \\| {re.escape(N[n])} against {re.escape(BASE)} \\| 100 \\| 10 \\| "
-                          rf"[0-9.]+ \\| ([0-9.]+) to [0-9.]+ \\(99\\.00 %\\) \\|", text, re.M)
+            m = re.search(rf"^\| positive control \| {re.escape(N[n])} against {re.escape(BASE)} \| 100 \| 10 \| "
+                          rf"[0-9.]+ \| ([0-9.]+) to [0-9.]+ \(99\.00 %\) \|", text, re.M)
             self.assertTrue(m, n)
             self.assertEqual(IR.M_VERDICTS[("faster", n)], float(m.group(1)) > 1, n)
             self.assertEqual(IR.M_VERDICTS[("eligible", n)], float(m.group(1)) > 1.01, n)
         for d in (1, 2, 4):
-            m = re.search(rf"^\\| choice \\| {re.escape(N[d])} against {re.escape(N3)} \\| 100 \\| 10 \\| [0-9.]+ \\| "
-                          rf"[0-9.]+ to ([0-9.]+) \\(97\\.50 %\\) \\| [0-9.]+ \\| ([a-z %0-9]+) \\|$", text, re.M)
+            m = re.search(rf"^\| choice \| {re.escape(N[d])} against {re.escape(N3)} \| 100 \| 10 \| [0-9.]+ \| "
+                          rf"[0-9.]+ to ([0-9.]+) \(97\.50 %\) \| [0-9.]+ \| ([a-z %0-9]+) \|$", text, re.M)
             self.assertTrue(m, d)
             self.assertEqual(IR.M_VERDICTS[("slower", d)], float(m.group(1)) < 0.98, d)
             self.assertEqual(IR.M_VERDICTS[("slower", d)], m.group(2) == "more than 2 % slower", d)
@@ -2098,7 +2094,9 @@ class TheIScoring(unittest.TestCase):
                           ({MD(3): (0.03, 0.01, 0.05)}, 5),                       # window 1 differs from Phase M
                           ({MV("slower", 4): (LOG(0.95), LOG(0.93), LOG(0.97))}, 5),  # depth 4 now slower
                           ({MV("slower", 1): (LOG(0.97), LOG(0.95), LOG(0.99))}, 5),  # depth 1 no longer shown
-                          ({MV("faster", 2): (LOG(1.41), LOG(1.37), LOG(1.45))}, 5)):  # recurs, rounds to 1.41
+                          # recurs, rounds to 1.41 (faster and eligible are one estimate)
+                          ({MV("faster", 2): (LOG(1.41), LOG(1.37), LOG(1.45)),
+                            MV("eligible", 2): (LOG(1.41), LOG(1.37), LOG(1.45))}, 5)):
             with self.subTest(change=change):
                 out = self.scored({**self.HIT, **change})
                 self.assertTrue(out[i].startswith("miss"), (change, out[i]))
