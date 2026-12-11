@@ -760,8 +760,10 @@ class TheRevision(unittest.TestCase):
     def test_the_seed_is_new(self):
         # no earlier phase's seed, in the registration or the drivers' table
         others = set(re.findall(r"\bseed (2026\d{4})\b", joined(prereg()[:prereg().index(I2.HEADING)])))
-        others |= {str(v["seed"]) for v in D.RUNS.values()}
+        # the drivers' table, i1 aside: the harness gives i1 the revision's seed
+        others |= {str(v["seed"]) for k, v in D.RUNS.items() if k != "i1"}
         self.assertNotIn(str(I2.SEED), others)
+        self.assertEqual(D.RUNS["i1"]["seed"], I2.SEED)
         self.assertEqual(re.findall(r"\bseed (2026\d{4})\b", joined(revision())), [str(I2.SEED)] * 2)
 
 

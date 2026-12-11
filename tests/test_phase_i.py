@@ -747,7 +747,7 @@ class TheReportReadsTheNames(unittest.TestCase):
     def test_d_report_leaves_i1_to_its_own_report(self):
         t = TG.scratch()
         (t / "sq1").mkdir()
-        (t / "sq1" / "manifest.json").write_text(json.dumps({"schedule_seed": 20261217}))
+        (t / "sq1" / "manifest.json").write_text(json.dumps({"schedule_seed": 20261222}))
         res, problems = D.load(t)
         self.assertIsNone(res)
         self.assertIn("which analysis/i_report.py reads", problems[0])
