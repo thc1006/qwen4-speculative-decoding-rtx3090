@@ -142,9 +142,11 @@ class TheNames(unittest.TestCase):
                          ({"BENCH_LOGPROBS": "on"}, "BENCH_STREAM=on sends no logprobs"),
                          ({"BENCH_CACHE_PROMPT": "default"}, "BENCH_CACHE_PROMPT=off, not default"),
                          ({"BENCH_IGNORE_EOS": "on"}, "no hard cap"),
-                         ({"BENCH_ARMS": "baseline-mtp1207"}, "baseline-mtp1207 would run on the stock build"),
+                         ({"BENCH_ARMS": "baseline-mtp1207"},
+                          "BENCH_STREAM=on runs the #33778 build alone: baseline-mtp1207 would run on the stock build"),
                          ({"BENCH_ARMS": f"{N2},spec-mtpe-n1-mtp1207,{NOSTREAM}"},
-                          "spec-mtpe-n1-mtp1207 would run on the stock build"),
+                          "BENCH_STREAM=on runs the #33778 build alone: spec-mtpe-n1-mtp1207 would run on the stock "
+                          "build"),
                          ({"BENCH_ARMS": f"{N2},spec-mtpe-n3-pr33778,{NOSTREAM}"},
                           "spec-mtpe-n3-pr33778 would load MODEL_TARGET")):
             with self.subTest(env=env):
@@ -663,6 +665,29 @@ class TheArgvCheck(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout)
         self.assertIn("--i1 checks Phase I's environment, BENCH_STREAM=on and BENCH_MODEL_SUFFIX=-mtp1207", p.stdout)
 
+    def test_depths_3_and_4_are_held_to_phase_hs_depth_2_argv(self):
+        """bench/d_argv_check.py's `phase_h_argv` asks the report for Phase H's depth-2 arm at depths
+        3 and 4, and for the arm's own at depths 1 and 2 and the baseline."""
+        A = TH._load(ROOT / "bench" / "d_argv_check.py", "d_argv_check_t")
+
+        class StubD:
+            asked: list = []
+            STOCK_BUILD = D.STOCK_BUILD
+            is_mtp, depth = staticmethod(D.is_mtp), staticmethod(D.depth)
+
+            @classmethod
+            def argv_of(cls, man, arm):
+                cls.asked.append((arm, man["target"]))
+                return ["-m", man["target"], "--spec-draft-n-max", "2"]
+        for base, want in (("baseline", "baseline-pr33778"), ("spec-mtpe-n1", "spec-mtpe-n1-pr33778"),
+                           ("spec-mtpe-n2", "spec-mtpe-n2-pr33778"), ("spec-mtpe-n3", "spec-mtpe-n2-pr33778"),
+                           ("spec-mtpe-n4", "spec-mtpe-n2-pr33778")):
+            StubD.asked = []
+            got = A.phase_h_argv(StubD, {"target": "/o"}, base, "pr33778", "/n")
+            self.assertEqual(StubD.asked, [(want, "/n")], base)
+            depth = D.depth(base) if D.is_mtp(base) else 2
+            self.assertEqual(got, ["-m", "/n", "--spec-draft-n-max", str(max(depth, 2))], base)
+
     def test_phase_hs_argv_at_each_depth_with_only_the_file_and_the_depth_changed(self):
         """Phase H's committed h1 argv of its #33778 arms, at depth 2 for depths 3 and 4: each arm's
         argv as the runner starts it differs in -m and --spec-draft-n-max alone."""
@@ -701,8 +726,11 @@ class TheReportReadsTheNames(unittest.TestCase):
         self.assertEqual(D.READ_ELSEWHERE.get("i1"), "analysis/i_report.py")
         man = {"server_bin": {"stock": "/stock/llama-server", "pr33778": "/pr/llama-server"}, "target": "/o/m.gguf",
                "alt_target": "/n/m.gguf"}
-        for arm in I_ARMS:
+        for i, arm in enumerate(I_ARMS):
             with self.subTest(arm=arm):
+                # the name read by the test itself first, so that a wrong reading fails here
+                want = "baseline" if i == 0 else f"spec-mtpe-n{2 if i == 5 else i}"
+                self.assertEqual(D.split_build(arm), (want, "pr33778"))
                 depth = D.depth(arm) if D.is_mtp(arm) else 0
                 self.assertEqual(D.build_of(arm), "pr33778")
                 self.assertEqual(D.stem(arm), f"spec-mtpe-n{depth}" if depth else "baseline")
@@ -1943,6 +1971,15 @@ class TheIDecision(unittest.TestCase):
                 "up to 2,048 tokens. Among them the choice is Phase A's on point estimates: each taken at its smaller "
                 "estimate over the two sets (depth 3 1.0500, depth 4 1.0200), the reference depth 3, and depth 3 the "
                 "smallest depth at least 0.98 of it. This choice among alternatives that pass is not tested."))
+
+    def test_the_reference_moves_the_choice(self):
+        # depth 1 at 1.15 and 1.03, depth 4 at 1.10 and 1.06: the reference is depth 4, and depth 1, at 1.03,
+        # is more than 2 % below its 1.06; taking the larger estimate, or the 100 prompts alone, would make depth 1
+        # the reference and the choice
+        d = decide({**passes(1, -LOG(1.15), -LOG(1.03)), **passes(4, -LOG(1.10), -LOG(1.06))})
+        self.assertEqual((d["setting"], d["q1"]["ref"], d["q1"]["chosen"]), (4, 4, 4))
+        self.assertIn("(depth 1 1.0300, depth 4 1.0600), the reference depth 4, and depth 4 the smallest depth at "
+                      "least 0.98 of it.", d["readme"][0])
 
     def test_among_two_passing_the_smallest_within_2_percent_of_the_reference(self):
         # depth 4 the reference at 1.07; depth 3 at 0.981 of it is chosen, at 0.979 of it not; and depth 1 the same
