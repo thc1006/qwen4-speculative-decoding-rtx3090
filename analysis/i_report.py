@@ -966,12 +966,19 @@ def decision(comps: list[dict], failing: set, gated: bool, kn: str) -> dict:
     chosen = q1["chosen"]
     # question 1
     unjudged = [(d, s) for d in ALTS for s in SETS if not by[("choice", (d, s))]["judged"]]
-    if not q1["passing"]:
-        line = ("Question 1: depth 2 was not shown more than 2 % slower than depth 1, 3 or 4 on both sets with "
+    one = [(d, s) for d in ALTS for s in SETS if q1["shown"][(d, s)]]
+    if not q1["passing"] and not one:
+        line = ("Question 1: depth 2 was not shown more than 2 % slower than depth 1, 3 or 4 on either set with "
                 "responses of up to 2,048 tokens, so no alternative passes and depth 2 stays.")
+    elif not q1["passing"]:
+        other = {"all": "long", "long": "all"}
+        line = ("Question 1: depth 2 was shown more than 2 % slower than " + "; and than ".join(
+            f"depth {d} on {SET_NAME[s]} but not on {SET_NAME[other[s]]}" for d, s in one)
+            + ", with responses of up to 2,048 tokens; no alternative was shown so on both sets, so none passes and "
+              "depth 2 stays.")
     elif len(q1["passing"]) == 1:
         line = (f"Question 1: depth 2 was shown more than 2 % slower than depth {chosen} on both sets with responses of "
-                f"up to 2,048 tokens, so depth {chosen} passes and is chosen.")
+                f"up to 2,048 tokens, so depth {chosen} passes and is the depth question 1 gives.")
     else:
         line = (f"Question 1: depth 2 was shown more than 2 % slower than {depths_named(q1['passing'])} on both sets "
                 f"with responses of up to 2,048 tokens. Among them the choice is Phase A's on point estimates: each "
@@ -1383,16 +1390,24 @@ def reading(run_dir: Path, data: dict) -> int:
     print("\n## Question 1")
     dec = decision(comps, failing, gated, kn)
     q1 = dec["q1"]
-    for d in ALTS:
-        print(f"- depth {d}: " + "; ".join(
-            f"{SET_NAME[s]} {'shown' if q1['shown'][(d, s)] else 'not shown'}"
-            + (f" (depth {d} over depth 2 {q1['est'][(d, s)]:.4f})" if (d, s) in q1["est"] else "") for s in SETS)
-            + ("; passes" if d in q1["passing"] else "; does not pass"))
-    if q1["passing"]:
-        print(f"- passing: {depths_named(q1['passing'])}; the reference depth {q1['ref']}; chosen depth {q1['chosen']} "
-              f"(the choice among alternatives that pass is not tested)")
+    by = by_key(comps)
+    if gated or kn != "holds":
+        # no verdict but the known negative's: question 1 has no outcome to print
+        print(f"- not judged: {dec['why']}")
     else:
-        print("- no alternative passes: depth 2")
+        for d in ALTS:
+            parts = []
+            for s in SETS:
+                c = by[("choice", (d, s))]
+                parts.append(f"{SET_NAME[s]} not judged ({c['why']})" if not c["judged"] else
+                             f"{SET_NAME[s]} {'shown' if q1['shown'][(d, s)] else 'not shown'} (depth {d} over depth 2 "
+                             f"{q1['est'][(d, s)]:.4f})")
+            print(f"- depth {d}: " + "; ".join(parts) + ("; passes" if d in q1["passing"] else "; does not pass"))
+        if q1["passing"]:
+            print(f"- passing: {depths_named(q1['passing'])}; the reference depth {q1['ref']}; chosen depth "
+                  f"{q1['chosen']} (the choice among alternatives that pass is not tested)")
+        else:
+            print("- no alternative passes: depth 2")
 
     print("\n## Decision")
     if not dec["taken"]:
