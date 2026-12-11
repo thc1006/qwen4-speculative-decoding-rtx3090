@@ -469,6 +469,8 @@ moved to the new code) that its test kills by an assertion.
 - R4, a server that names another file: the runner's `check_identity` under
   the model suffix (`TheIdentity` of `tests.test_phase_m`, unchanged), the
   report's `server_problem` and `other_file`;
+  `TheStream.test_a_streamed_server_on_another_file_is_not_counted` (the
+  runner's check under streaming, at depths 1 and 4 and the non-streamed arm);
   `TheRequestsThatCount.test_a_server_whose_log_names_another_file_does_not_count_and_withholds_every_verdict`
   (every arm at a middle block, the model and the draft context, a baseline's
   draft context, an idle server).
