@@ -389,6 +389,15 @@ class TheRule(unittest.TestCase):
                      | {(4, s): 1.03 for s in I2.SETS})
         self.assertEqual(I2.rule(both_sets(1, 3, 4), e), 1)
 
+    def test_the_reference_is_the_highest_smaller_estimate(self):
+        # unequal sets: depth 3 ahead on one set only, depth 4 even; the reference is depth 4 and depth 3's
+        # smaller estimate, 1.03, is 0.972 of it, so depth 4 whichever set holds depth 3's lead
+        for high in I2.SETS:
+            low = "long" if high == "all" else "all"
+            e = self.est(e={(3, high): 1.10, (3, low): 1.03, (4, "all"): 1.06, (4, "long"): 1.06})
+            with self.subTest(depth_3_ahead_on=high):
+                self.assertEqual(I2.rule(both_sets(3, 4), e), 4)
+
     def test_just_beyond_2_percent_the_larger_depth(self):
         # the larger ahead by 2.05 %: the smaller is 0.9799 of it, more than 2 % slower
         for a, b in self.PAIRS:
@@ -577,8 +586,11 @@ class TheVerdictsFit(unittest.TestCase):
                 stops(self, I2.figures, "where the text says neither was")
 
     def test_depth_5_not_the_slowest(self):
-        with edited(I2.M_REPORT, lambda t: t.replace("| 100 | 10 | 1.3938 |", "| 100 | 10 | 1.4500 |")):
-            stops(self, I2.figures, "depth 5 is not the slowest")
+        # above depth 2 alone (1.4338), above depths 2 and 4 (1.4399) and below depth 3 (1.4523), and above all
+        for value in ("1.4350", "1.4450", "1.4600"):
+            with self.subTest(value=value), edited(
+                    I2.M_REPORT, lambda t: t.replace("| 100 | 10 | 1.3938 |", f"| 100 | 10 | {value} |")):
+                stops(self, I2.figures, "depth 5 is not the slowest")
 
     def test_depth_3_not_faster_than_depth_2(self):
         with edited(I2.M_REPORT, lambda t: t.replace("| 100 | 10 | 1.4523 |", "| 100 | 10 | 1.4300 |")):
@@ -679,6 +691,8 @@ class TheRevision(unittest.TestCase):
         s = phase_i_section()
         earlier = joined(s[:s.index(I2.HEADING)])
         rev = joined(revision())
+        self.assertEqual(len(I2.STANDING), 9)
+        self.assertEqual(sum(1 for x, _ in I2.STANDING if x), 8)
         for label, first in I2.STANDING:
             with self.subTest(part=first):
                 self.assertEqual(earlier.count(joined(first)), 1)
