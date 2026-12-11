@@ -291,6 +291,21 @@ class TheStream(unittest.TestCase):
         self.assertRegex(text, r'"steps": \[\[1,0\.001,0,0,[0-9.]+\],\[')
         self.assertEqual(json.loads(text), k.record(N2))
 
+    def test_a_streamed_server_on_another_file_is_not_counted(self):
+        """R4: under streaming, an MTP server whose draft context is created against another file
+        answers no request that counts, at each depth; the baseline's server, on the new file, does."""
+        for arm in (N1, N4, NOSTREAM):
+            with self.subTest(arm=arm):
+                k = IKit(conf={"max_tokens": 60})
+                k.set_conf(draft_model=str(k.old1))
+                p = k.run(BENCH_ARMS=f"{BASE},{arm}", BENCH_ONLY_TAGS=",".join(k.tags(2)))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                failed = json.loads((k.out / "RUN_FAILED.json").read_text())
+                self.assertTrue(any(x.startswith(arm) and "creates the MTP draft context against" in x
+                                    for x in failed["problems"]), failed["problems"])
+                self.assertFalse(any(x.startswith(f"{BASE} ") for x in failed["problems"]), failed["problems"])
+                self.assertEqual(k.alive_fakes(), [])
+
     def test_pings_before_the_response_are_skipped(self):
         k = IKit(conf={"max_tokens": 100})
         tags = k.tags(2)

@@ -8110,6 +8110,16 @@ MUTATIONS += [
      '            "client_cpus": I.CLIENT_CPUS, "model_suffix": D.MODEL_SUFFIX,\n            "arm_target": {a: man.get("alt_target") for a in ARMS}}',
      '            "client_cpus": I.CLIENT_CPUS, "model_suffix": D.MODEL_SUFFIX}',
      'tests.test_phase_i.TheIPilotControl.test_the_manifest_is_the_registered_pilots'),
+    ("R4 a streamed MTP server's draft context is not checked",
+     'bench/retest_runner.py',
+     '            if not isinstance(draft, str) or os.path.realpath(draft) != os.path.realpath(want_model):',
+     '            if False:',
+     'tests.test_phase_i.TheStream.test_a_streamed_server_on_another_file_is_not_counted'),
+    ('R4 the identity check reads no draft context under streaming',
+     'bench/retest_runner.py',
+     '    if MODEL_SUFFIX and (ident.get("model_path") or healthy):',
+     '    if MODEL_SUFFIX and not STREAM and (ident.get("model_path") or healthy):',
+     'tests.test_phase_i.TheStream.test_a_streamed_server_on_another_file_is_not_counted'),
 ]
 
 
