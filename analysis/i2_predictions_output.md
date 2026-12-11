@@ -14,7 +14,7 @@ Written by `analysis/i2_predictions.py`. A derivation, not evidence; every input
 | `spec-mtpe-n3-pr33778-mtp1207` | 55 | 51 | 2.551 |
 | `spec-mtpe-n4-pr33778-mtp1207` | 53 | 49 | 2.790 |
 
-From `analysis/m_report_m1_20261210_164550.md`: the positive control (99 %) depth 1 1.2849 (1.2663 to 1.3038, faster; eligible); depth 2 1.4338 (1.3903 to 1.4787, faster; eligible); depth 3 1.4523 (1.3899 to 1.5175, faster; eligible); depth 4 1.4399 (1.3645 to 1.5194, faster; eligible); against depth 3, the reference, depth 1 0.8848 (more than 2 % slower); depth 2 0.9873 (near); depth 4 0.9915 (near); against depth 2, depth 3 1.0129 (not shown either way); depth 4 1.0042 (not shown either way); depth 5 0.9721 (not shown either way); over the 49 prompts at which every request reached 512 tokens, depth 3 over depth 2 0.9887 (not judged). The old file's arms against Phase H's run of them: `baseline-pr33778` 0.9999, `spec-mtpe-n1-pr33778` 0.9994, `spec-mtpe-n2-pr33778` 0.9999. Depth 5 against the baseline 1.3938. Phase M chose depth 2 with depths 2, 3, 4 and 5 near depth 3; 10,000 of 10,000 requests counted, and none of the 8 lines of its crash rule has a crash.
+From `analysis/m_report_m1_20261210_164550.md`: the positive control (99 %) depth 1 1.2849 (1.2663 to 1.3038, faster; eligible); depth 2 1.4338 (1.3903 to 1.4787, faster; eligible); depth 3 1.4523 (1.3899 to 1.5175, faster; eligible); depth 4 1.4399 (1.3645 to 1.5194, faster; eligible); against depth 3, the reference, depth 1 0.8848 (more than 2 % slower); depth 2 0.9873 (near); depth 4 0.9915 (near); against depth 2, depth 3 1.0129 (not shown either way); depth 4 1.0042 (not shown either way); depth 5 0.9721 (not shown either way); over the 49 prompts at which every request reached 512 tokens, depth 3 over depth 2 0.9887 (not judged). The old file's arms against Phase H's run of them: `baseline-pr33778` 0.9999, `spec-mtpe-n1-pr33778` 0.9994, `spec-mtpe-n2-pr33778` 0.9999. Depth 5 against the baseline 1.3938, against depth 3 0.9597 (near); the head at depth 1 0.9868 (slower); later phases on the new file at depth 2, the depth-1 settings on the old file at depth 1; the two heads' texts at depth 2 differ in 0 of 1,000 pairs. Phase M chose depth 2 with depths 2, 3, 4 and 5 near depth 3; 10,000 of 10,000 requests counted, and none of the 8 lines of its crash rule has a crash.
 
 Two sessions of the same arms moved by at most 0.06 %. Phase M's square ran 8.1 h against its estimate of 7.67 to 7.97 h.
 
@@ -122,6 +122,7 @@ Each probability below 0.001 is printed so in the revision. None of the scenario
 | depths 3 and 4 on both, depth 4's smaller estimate 1 % higher | 1.00 / 1.00 | shown 1.06 / shown 1.03 | shown 1.05 / shown 1.04 | 3 |
 | depths 3 and 4 on both, depth 4's smaller estimate 3 % higher | 1.00 / 1.00 | shown 1.06 / shown 1.03 | shown 1.07 / shown 1.06 | 4 |
 | depths 1 and 3 on both, equal smaller estimates | shown 1.04 / shown 1.03 | shown 1.05 / shown 1.03 | 1.00 / 1.00 | 1 |
+| depths 1, 3 and 4 on both at 1.03, 1.04 and 1.06: depth 4 the reference, depth 3 within 2 % of it | shown 1.03 / shown 1.03 | shown 1.04 / shown 1.04 | shown 1.06 / shown 1.06 | 3 |
 
 ## The window comparison under the K/V model
 
@@ -167,9 +168,9 @@ The registered design is planned at up to about 10 h before the pilot, crashes a
 2. Each of the four streamed MTP arms is faster than the baseline over whole responses and eligible.
 3. Over whole responses, point estimates rounded to two decimals: over the baseline, depth 1 1.17 to 1.28, depth 2 1.25 to 1.43, depth 3 1.28 to 1.45, depth 4 1.29 to 1.44; depth 2 over depth 1, 3 and 4, 1.07 to 1.12, 0.98 to 0.99, 0.97 to 1.00 over the 100 prompts and 1.02 to 1.08, 1.00 to 1.01, 1.00 to 1.03 over the long set.
 4. Depth 2 is not shown more than 2 % slower than depth 1, 3 or 4 on either set, so no alternative passes and the depth stays at 2 (scored on the six verdicts).
-5. MTP's gain in windows 2 and 3 against window 1 rounds to 0.99 to 1.01 at each of depths 1 to 4 (scored on the point estimates). Whether a change is shown is not predicted: with the lower stand-in for question 2's terms the end of the model's range farther from 1 would be shown at depth 2 window 3, depth 3 window 2, depth 3 window 3, depth 4 window 2 and depth 4 window 3, and with the upper stand-in at none.
+5. MTP's gain in windows 2 and 3 against window 1 rounds to 0.99 to 1.01 at each of depths 1 to 4 (scored on the point estimates). Whether a change is shown is not predicted: with the lower stand-in for question 2's terms, over the long set's 51 prompts, the end of the model's range farther from 1 would be shown at depth 2 window 3, depth 3 window 2, depth 3 window 3, depth 4 window 2 and depth 4 window 3, and with the upper stand-in at none.
 6. On window 1, depths 1 to 4 over the baseline round to 1.28, 1.43, 1.45, 1.44, as in Phase M; Phase M's verdicts recur; for no depth is window 1 shown to differ from Phase M.
 
 ## The revision's units
 
-41 units; `--section` prints them wrapped at 78 columns.
+47 units; `--section` prints them wrapped at 78 columns.
