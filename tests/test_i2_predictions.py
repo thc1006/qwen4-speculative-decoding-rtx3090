@@ -313,6 +313,10 @@ def shown_on(*pairs):
     return {p: True for p in pairs}
 
 
+def both_sets(*alts):
+    return {(d, s): True for d in alts for s in I2.SETS}
+
+
 class TheRule(unittest.TestCase):
     """Question 1's rule over each alternative, each set and both directions."""
 
@@ -342,45 +346,45 @@ class TheRule(unittest.TestCase):
                     with self.subTest(on_all=a, on_long=b):
                         self.assertEqual(I2.rule(shown_on((a, "all"), (b, "long")), self.est()), 2)
 
-    def test_among_passing_the_higher_smaller_estimate(self):
-        # each pair, each order: the one whose smaller estimate is higher wins, whichever set holds it
-        for a in I2.ALTS:
-            for b in I2.ALTS:
-                if a == b:
-                    continue
-                sh = shown_on((a, "all"), (a, "long"), (b, "all"), (b, "long"))
-                for low in I2.SETS:
-                    hi_ = "long" if low == "all" else "all"
-                    # a: higher on its better set, lower on its worse; b: even
-                    e = self.est(e={(a, low): 1.030, (a, hi_): 1.090, (b, "all"): 1.040, (b, "long"): 1.040})
-                    with self.subTest(a=a, b=b, a_low_on=low):
-                        self.assertEqual(I2.rule(sh, e), b)
-                    e = self.est(e={(a, low): 1.050, (a, hi_): 1.060, (b, "all"): 1.040, (b, "long"): 1.070})
-                    with self.subTest(a=a, b=b, a_low_on=low, flipped=True):
-                        self.assertEqual(I2.rule(sh, e), a)
+    PAIRS = ((1, 3), (1, 4), (3, 4))
+
+    def test_the_smaller_depth_unless_the_larger_is_more_than_2_percent_faster(self):
+        # each pair, the larger one's smaller estimate on either set, 1 % and 3 % above the smaller's
+        for a, b in self.PAIRS:
+            for low in I2.SETS:
+                hi_ = "long" if low == "all" else "all"
+                for lead, want in ((1.01, a), (1.03, b)):
+                    e = self.est(e={(a, "all"): 1.04, (a, "long"): 1.04,
+                                    (b, low): 1.04 * lead, (b, hi_): 1.04 * lead + 0.05})
+                    with self.subTest(pair=(a, b), larger_low_on=low, lead=lead):
+                        self.assertEqual(I2.rule(both_sets(a, b), e), want)
+
+    def test_at_exactly_2_percent_the_smaller_depth_stays(self):
+        for a, b in self.PAIRS:
+            e = self.est(e={(a, "all"): 0.98, (a, "long"): 0.98, (b, "all"): 1.0, (b, "long"): 1.0})
+            with self.subTest(pair=(a, b)):
+                self.assertEqual(I2.rule(both_sets(a, b), e), a)
+
+    def test_equal_estimates_keep_the_smaller_depth(self):
+        for a, b in self.PAIRS:
+            e = self.est(e={(a, "all"): 1.05, (a, "long"): 1.03, (b, "all"): 1.06, (b, "long"): 1.03})
+            with self.subTest(pair=(a, b)):
+                self.assertEqual(I2.rule(both_sets(a, b), e), a)
 
     def test_not_the_higher_estimate_over_the_100_prompts(self):
-        # the choice considered and not taken
-        sh = shown_on((1, "all"), (1, "long"), (3, "all"), (3, "long"))
-        e = self.est(e={(1, "all"): 1.08, (1, "long"): 1.025, (3, "all"): 1.04, (3, "long"): 1.04})
-        self.assertEqual(I2.rule(sh, e), 3)
+        # the choice considered and not taken: depth 3 far ahead on the 100 prompts alone
+        e = self.est(e={(1, "all"): 1.03, (1, "long"): 1.03, (3, "all"): 1.08, (3, "long"): 1.02})
+        self.assertEqual(I2.rule(both_sets(1, 3), e), 1)
 
-    def test_a_tie_goes_to_the_smaller_depth(self):
-        for a, b in ((1, 3), (1, 4), (3, 4)):
-            sh = shown_on((a, "all"), (a, "long"), (b, "all"), (b, "long"))
-            e = self.est(e={(a, "all"): 1.05, (a, "long"): 1.03001, (b, "all"): 1.06, (b, "long"): 1.03004})
-            with self.subTest(pair=(a, b)):
-                self.assertEqual(I2.rule(sh, e), a)
-            e = self.est(e={(b, "all"): 1.05, (b, "long"): 1.03001, (a, "all"): 1.06, (a, "long"): 1.03004})
-            with self.subTest(pair=(a, b), swapped=True):
-                self.assertEqual(I2.rule(sh, e), a)
-
-    def test_three_passing(self):
-        sh = shown_on(*((d, s) for d in I2.ALTS for s in I2.SETS))
-        for win in I2.ALTS:
-            e = self.est(e={(d, s): (1.06 if d == win else 1.04) for d in I2.ALTS for s in I2.SETS})
-            with self.subTest(winner=win):
-                self.assertEqual(I2.rule(sh, e), win)
+    def test_in_order_of_depth_against_the_current_choice(self):
+        # three pass: depth 3 replaces depth 1, and depth 4, only 1 % ahead of depth 3, does not
+        e = self.est(e={(1, s): 1.03 for s in I2.SETS} | {(3, s): 1.06 for s in I2.SETS}
+                     | {(4, s): 1.07 for s in I2.SETS})
+        self.assertEqual(I2.rule(both_sets(1, 3, 4), e), 3)
+        # depth 3 does not replace depth 1, and depth 4 does, against depth 1
+        e = self.est(e={(1, s): 1.03 for s in I2.SETS} | {(3, s): 1.04 for s in I2.SETS}
+                     | {(4, s): 1.06 for s in I2.SETS})
+        self.assertEqual(I2.rule(both_sets(1, 3, 4), e), 4)
 
 
 class TheDecision(unittest.TestCase):
@@ -391,38 +395,198 @@ class TheDecision(unittest.TestCase):
             with self.subTest(gated=gated, positive_control=pc):
                 self.assertIsNone(I2.setting(gated, pc, set(), 3, self.ALL))
                 for arm in (I2.ARM[2], I2.NOSTREAM):
-                    self.assertEqual(I2.setting(gated, pc, {arm}, 3, self.ALL), 0)
+                    self.assertEqual(I2.setting(gated, pc, {arm}, 3, self.ALL), (0, None))
                 for arm in (I2.ARM[1], I2.ARM[3], I2.ARM[4], I2.BASE):
                     self.assertIsNone(I2.setting(gated, pc, {arm}, 3, self.ALL))
 
-    def test_the_chosen_depth_when_eligible(self):
-        for d in (1, 2, 3, 4):
+    def test_the_chosen_depth_when_eligible_and_its_file(self):
+        for d, f in ((1, "old"), (2, "new"), (3, "new"), (4, "new")):
             with self.subTest(depth=d):
-                self.assertEqual(I2.setting(False, True, set(), d, self.ALL), d)
+                self.assertEqual(I2.setting(False, True, set(), d, self.ALL), (d, f))
 
     def test_an_ineligible_choice_falls_to_depth_2_then_the_smallest(self):
         for d in I2.ALTS:
             with self.subTest(depth=d):
-                self.assertEqual(I2.setting(False, True, set(), d, dict(self.ALL) | {d: False}), 2)
+                self.assertEqual(I2.setting(False, True, set(), d, dict(self.ALL) | {d: False}), (2, "new"))
                 el = {n: n not in (d, 2) for n in I2.DEPTHS}
-                self.assertEqual(I2.setting(False, True, set(), d, el), min(n for n in I2.DEPTHS if el[n]))
-        self.assertEqual(I2.setting(False, True, set(), 2, {1: False, 2: False, 3: True, 4: True}), 3)
-        self.assertEqual(I2.setting(False, True, set(), 3, {n: False for n in I2.DEPTHS}), 0)
+                m = min(n for n in I2.DEPTHS if el[n])
+                self.assertEqual(I2.setting(False, True, set(), d, el), (m, "old" if m == 1 else "new"))
+        self.assertEqual(I2.setting(False, True, set(), 2, {1: False, 2: False, 3: True, 4: True}), (3, "new"))
+        self.assertEqual(I2.setting(False, True, set(), 3, {1: True, 2: False, 3: False, 4: True}), (1, "old"))
+        self.assertEqual(I2.setting(False, True, set(), 3, {n: False for n in I2.DEPTHS}), (0, None))
 
     def test_an_arm_failing_the_crash_rule_is_not_eligible(self):
         for d in I2.ALTS:
             with self.subTest(depth=d):
-                self.assertEqual(I2.setting(False, True, {I2.ARM[d]}, d, self.ALL), 2)
+                self.assertEqual(I2.setting(False, True, {I2.ARM[d]}, d, self.ALL), (2, "new"))
         for arms in ({I2.ARM[1]}, {I2.ARM[1], I2.ARM[4]}):
             with self.subTest(failing=arms):
-                self.assertEqual(I2.setting(False, True, arms, 2, {1: True, 2: False, 3: True, 4: True}), 3)
+                self.assertEqual(I2.setting(False, True, arms, 2, {1: True, 2: False, 3: True, 4: True}),
+                                 (3, "new"))
 
     def test_a_depth_2_arm_failing_takes_no_decision_and_no_speculation(self):
         # the known negative is then not judged, whatever the caller says
         for arm in (I2.ARM[2], I2.NOSTREAM):
             for chosen in (1, 2, 3, 4):
                 with self.subTest(arm=arm, chosen=chosen):
-                    self.assertEqual(I2.setting(False, True, {arm}, chosen, self.ALL), 0)
+                    self.assertEqual(I2.setting(False, True, {arm}, chosen, self.ALL), (0, None))
+
+
+class TheConstants(unittest.TestCase):
+    def test_every_design_has_the_blocks_the_square_needs(self):
+        # the runner's Williams square: a block for each arm, two when the number of arms is odd
+        for name, (arms, nb) in I2.OPTIONS.items():
+            with self.subTest(design=name):
+                self.assertEqual(nb, len(arms) * (2 if len(arms) % 2 else 1))
+        self.assertEqual(I2.BLOCKS, len(I2.ARMS))
+        self.assertEqual(len(I2.ARMS) % 2, 0)
+        self.assertEqual(I2.OPTIONS["six arms (registered)"], (tuple(a if a != I2.NOSTREAM else I2.ARM[2]
+                                                                     for a in I2.ARMS), I2.BLOCKS))
+
+
+def long_list() -> list[str]:
+    return re.findall(r"`([^`]+)`", re.search(r"^Its prompts, in the prompt file's order: (.*)\.$",
+                                              I2.read("analysis/i_predictions_output.md"), re.M).group(1))
+
+
+def report_row(family: str, arm: str, verdict: str):
+    """An edit of Phase M's report giving `arm`'s `family` row another verdict."""
+    def edit(t):
+        pat = re.compile(rf"^(\| {re.escape(family)} \| {re.escape(arm)} against .*\| )([^|]+?)( \|)$", re.M)
+        assert len(pat.findall(t)) == 1, (family, arm)
+        return pat.sub(lambda m: m.group(1) + verdict + m.group(3), t)
+    return edit
+
+
+class TheReadsRefuse(unittest.TestCase):
+    """Each read of an input stops when the input lacks what it reads."""
+
+    def test_a_pattern_no_line_matches(self):
+        stops(self, lambda: I2.grab(I2.M_REPORT, r"^no such line$"), "no line matches")
+
+    def test_not_three_arms_against_phase_hs_run(self):
+        def edit(t):
+            return re.sub(r"^- baseline-pr33778 against Phase H's run of it: .*\n", "", t, flags=re.M)
+        with edited(I2.M_REPORT, edit):
+            stops(self, I2.m_figures, "not three arms against Phase H's run")
+
+    def test_no_square_time_in_phase_ms_results(self):
+        with edited("PREREGISTRATION.md", lambda t: t.replace("of \"Cost\", which leave", "of \"Kost\", which leave")):
+            stops(self, I2.m_square_time, "give no square time")
+
+    def test_phase_ms_prompts_not_phase_hs_order(self):
+        real = I2.IP.load_h1
+
+        def swapped():
+            rows, order, blocks, kind, data = real()
+            return rows, order[1:] + order[:1], blocks, kind, data
+        with mock.patch.object(I2.IP, "load_h1", swapped):
+            stops(self, I2.figures, "not Phase H's, in the same order")
+
+    def test_no_list_of_the_long_set(self):
+        with edited("analysis/i_predictions_output.md", lambda t: t.replace("Its prompts, in the", "Prompts, in the")):
+            stops(self, I2.figures, "no list of the long set")
+
+    def test_a_long_set_too_small(self):
+        ls = long_list()
+
+        def cut(t):
+            return t.replace(", ".join(f"`{x}`" for x in ls), ", ".join(f"`{x}`" for x in ls[:I2.Q2_MIN - 1]))
+        with edited("analysis/i_predictions_output.md", cut):
+            stops(self, I2.figures, "the long set is not")
+
+    def test_a_long_set_prompt_not_in_phase_h(self):
+        ls = long_list()
+
+        def bad(t):
+            return t.replace(f"`{ls[-1]}`.", "`no_such_prompt`.")
+        with edited("analysis/i_predictions_output.md", bad):
+            stops(self, I2.figures, "the long set is not")
+
+    def test_a_streamed_row_of_phase_h(self):
+        real = I2.IP.load_h1
+
+        def streamed():
+            rows, order, blocks, kind, data = real()
+            rows = dict(rows)
+            key = next(iter(rows))
+            rows[key] = dict(rows[key], steps=[])
+            return rows, order, blocks, kind, data
+        with mock.patch.object(I2.IP, "load_h1", streamed):
+            stops(self, I2.figures, "Phase H's lower gain at the cap")
+
+    def test_a_depth_5_row_missing(self):
+        with edited(I2.M_REPORT, lambda t: t.replace(f"| positive control | {I2.MP.NEW[5]} against", "| x | y")):
+            stops(self, I2.m_figures, "no positive control row for")
+
+    def test_another_depth_chosen_or_near(self):
+        for old, new, why in (("chosen: depth 2;", "chosen: depth 4;", "the depth chosen is not"),
+                              ("near it: depth 2, depth 3, depth 4, depth 5;", "near it: depth 3;",
+                               "the depths near the reference")):
+            with self.subTest(change=new), edited(I2.M_REPORT, lambda t: t.replace(old, new)):
+                stops(self, I2.m_figures, why)
+
+    def test_not_every_request_counted(self):
+        with edited(I2.M_REPORT, lambda t: t.replace(": 10000 of 10000 requests", ": 9990 of 10000 requests")):
+            stops(self, I2.m_figures, "not every one")
+
+    def test_a_crash_in_the_crash_rule(self):
+        zero = ": 0 own crashes against the baseline's 0;"
+        for which, old, new in (("own", zero, ": 1 own crashes against the baseline's 0;"),
+                                ("baseline's", zero, ": 0 own crashes against the baseline's 2;")):
+            with self.subTest(which=which), edited(I2.M_REPORT, lambda t: t.replace(old, new, 1)):
+                stops(self, I2.m_figures, "a crash in the crash rule's lines")
+        line = r"^- spec-mtpe-n5-pr33778-mtp1207 against baseline-pr33778-mtp1207: 0 own.*\n"
+        with edited(I2.M_REPORT, lambda t: re.sub(line, "", t, flags=re.M)):
+            stops(self, I2.m_figures, "not eight")
+
+
+class TheVerdictsFit(unittest.TestCase):
+    """figures() stops when Phase M's report states a verdict the revision's words do not."""
+
+    def test_a_depth_not_faster_and_eligible(self):
+        for n in I2.DEPTHS:
+            with self.subTest(depth=n), edited(I2.M_REPORT, report_row("positive control", I2.ARM[n], "faster")):
+                stops(self, I2.figures, "not faster and eligible")
+
+    def test_depth_1_not_more_than_2_percent_slower(self):
+        with edited(I2.M_REPORT, report_row("choice", I2.ARM[1], "near")):
+            stops(self, I2.figures, "depth 1 not more than 2 % slower")
+
+    def test_depth_2_or_4_not_near(self):
+        for n in (2, 4):
+            with self.subTest(depth=n), edited(I2.M_REPORT, report_row("choice", I2.ARM[n], "more than 2 % slower")):
+                stops(self, I2.figures, "not near depth 3")
+
+    def test_depth_3_or_4_shown_against_depth_2(self):
+        for n in (3, 4):
+            with self.subTest(depth=n), edited(I2.M_REPORT, report_row("post's claim", I2.MP.NEW[n], "faster")):
+                stops(self, I2.figures, "where the text says neither was")
+
+    def test_depth_5_not_the_slowest(self):
+        with edited(I2.M_REPORT, lambda t: t.replace("| 100 | 10 | 1.3938 |", "| 100 | 10 | 1.4500 |")):
+            stops(self, I2.figures, "depth 5 is not the slowest")
+
+    def test_depth_3_not_faster_than_depth_2(self):
+        with edited(I2.M_REPORT, lambda t: t.replace("| 100 | 10 | 1.4523 |", "| 100 | 10 | 1.4300 |")):
+            stops(self, I2.figures, "depth 3 is not faster against the baseline")
+
+    def test_window_changes_shown_with_the_upper_stand_in(self):
+        real = I2.IP.doubled
+        with mock.patch.object(I2.IP, "doubled", lambda c, prompt=True: real(c, False)):
+            stops(self, I2.figures, "with the upper stand-in")
+
+    def test_no_window_change_shown_with_the_lower_stand_in(self):
+        real = I2.IP.doubled
+        with mock.patch.object(I2.IP, "doubled", lambda c, prompt=True: real(c, True)):
+            stops(self, I2.figures, "with the lower stand-in no window change")
+
+    def test_a_speed_up_out_of_range(self):
+        for target in (2.0, 0.1):
+            with self.subTest(target=target):
+                rows, order, blocks, _ = I2.load_m1()
+                stops(self, lambda: I2.needed(rows, 3, order[:30], blocks, I2.IP.kv_slope()[1], target),
+                      "is not between")
 
 
 class TheRevision(unittest.TestCase):
@@ -464,9 +628,11 @@ class TheRevision(unittest.TestCase):
 
     def test_the_predictions_are_the_outputs_word_for_word(self):
         out = OUTPUT.read_text(encoding="utf-8")
-        listed = re.search(r"^## Predictions, as registered\n\n(1\. .*?)\n\n", out, re.M | re.S).group(1)
-        mine = re.search(r"^(1\. The known negative holds.*?)\n\nUnder the model", revision(), re.M | re.S).group(1)
-        self.assertEqual(joined(mine), joined(listed))
+        listed = re.search(r"^## Predictions, as registered\n\n(1\. .*?)\n\n", out, re.M | re.S)
+        mine = re.search(r"^(1\. The known negative holds.*?)\n\nUnder the model", revision(), re.M | re.S)
+        self.assertIsNotNone(listed)
+        self.assertIsNotNone(mine)
+        self.assertEqual(joined(mine.group(1)), joined(listed.group(1)))
 
     def test_the_new_file_is_the_records(self):
         r = json.loads(RECORD.read_text(encoding="utf-8"))
