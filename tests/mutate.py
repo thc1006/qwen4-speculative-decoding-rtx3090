@@ -8120,6 +8120,11 @@ MUTATIONS += [
      '    if MODEL_SUFFIX and (ident.get("model_path") or healthy):',
      '    if MODEL_SUFFIX and not STREAM and (ident.get("model_path") or healthy):',
      'tests.test_phase_i.TheStream.test_a_streamed_server_on_another_file_is_not_counted'),
+    ("MS the report of Phase M's run no longer notes a runner changed since",
+     'analysis/m_report.py',
+     '    if man.get("runner_sha256") != hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest():\n        notes.append("the runner that ran is not byte-identical to bench/retest_runner.py in this tree")',
+     '    if False:\n        notes.append("the runner that ran is not byte-identical to bench/retest_runner.py in this tree")',
+     'tests.test_m_predictions.TheResults.test_the_committed_report_is_the_scripts'),
 ]
 
 

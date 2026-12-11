@@ -702,7 +702,19 @@ class TheResults(unittest.TestCase):
                            cwd=ROOT, capture_output=True, timeout=600,
                            env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
         self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
-        self.assertEqual(p.stdout, REPORT.read_bytes())
+        # the one line a later runner adds: the report notes that the runner in this tree is not the one
+        # that ran (Phase I's revision changed it after the run), exactly once and only then; every other
+        # byte is the committed report's
+        out = p.stdout
+        note = b"- the runner that ran is not byte-identical to bench/retest_runner.py in this tree\n"
+        ran = json.loads((RUN / "sq1" / "manifest.json").read_text())["runner_sha256"]
+        if ran != hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest():
+            self.assertEqual(out.count(note), 1)
+            self.assertTrue(out.startswith(REPORT.read_bytes().split(b"\n", 1)[0] + b"\n" + note))
+            out = out.replace(note, b"", 1)
+        else:
+            self.assertNotIn(note, out)
+        self.assertEqual(out, REPORT.read_bytes())
         self.assertEqual(CHAIN_REPORT.read_bytes(), REPORT.read_bytes())
 
     def test_the_two_parts_are_the_whole_section(self):
