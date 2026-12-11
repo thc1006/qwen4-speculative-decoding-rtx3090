@@ -702,8 +702,49 @@ class TheResults(unittest.TestCase):
                            cwd=ROOT, capture_output=True, timeout=600,
                            env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
         self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
-        self.assertEqual(p.stdout, REPORT.read_bytes())
+        # the one line a later runner adds: the report notes that the runner in this tree is not the one
+        # that ran (Phase I's revision changed it after the run), exactly once and only then; every other
+        # byte is the committed report's
+        out = p.stdout
+        note = b"- the runner that ran is not byte-identical to bench/retest_runner.py in this tree\n"
+        ran = json.loads((RUN / "sq1" / "manifest.json").read_text())["runner_sha256"]
+        if ran != hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest():
+            self.assertEqual(out.count(note), 1)
+            self.assertTrue(out.startswith(REPORT.read_bytes().split(b"\n", 1)[0] + b"\n" + note))
+            out = out.replace(note, b"", 1)
+        else:
+            self.assertNotIn(note, out)
+        self.assertEqual(out, REPORT.read_bytes())
         self.assertEqual(CHAIN_REPORT.read_bytes(), REPORT.read_bytes())
+
+    def test_a_run_whose_runner_is_this_trees_has_no_note(self):
+        """The run's records with its manifest's runner_sha256 set to this tree's runner: the report is the
+        committed one byte for byte, and notes nothing about the runner."""
+        import os
+        import shutil
+        import tempfile
+        top = Path(tempfile.mkdtemp(prefix="qwen4-mrun-"))
+        try:
+            d = top / RUN.name
+            d.mkdir()
+            for x in RUN.iterdir():
+                if x.name != "sq1":
+                    os.symlink(x, d / x.name)
+            (d / "sq1").mkdir()
+            for x in (RUN / "sq1").iterdir():
+                if x.name != "manifest.json":
+                    os.symlink(x, d / "sq1" / x.name)
+            man = json.loads((RUN / "sq1" / "manifest.json").read_text())
+            man["runner_sha256"] = hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest()
+            (d / "sq1" / "manifest.json").write_text(json.dumps(man))
+            p = subprocess.run([sys.executable, str(ROOT / "analysis" / "m_report.py"), str(d)], cwd=ROOT,
+                               capture_output=True, timeout=600,
+                               env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
+            self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
+            self.assertNotIn(b"the runner that ran is not byte-identical", p.stdout)
+            self.assertEqual(p.stdout, REPORT.read_bytes())
+        finally:
+            shutil.rmtree(top, ignore_errors=True)
 
     def test_the_two_parts_are_the_whole_section(self):
         self.assertTrue(results_part().startswith("\n" + RESULTS))

@@ -1250,18 +1250,19 @@ if STREAM:
 # Phase M (bench/M_HARNESS.md, item 3): a second model file. An arm whose name ends
 # with BENCH_MODEL_SUFFIX loads BENCH_ALT_MODEL (`-m`), every other arm MODEL_TARGET,
 # with the same argv otherwise, so the two files share one invocation and one
-# balanced square. The suffix is the outermost of the six,
-# `<base>[HARDCAP][-c<N>][PIN][BIN][NOSTREAM][MODEL]`, resolved first. Phase M's
-# alone (BENCH_PROMPTS=h100, not streamed; `m_problems` holds the rest).
+# balanced square. Phase M's and Phase I's revision's alone (BENCH_PROMPTS=h100;
+# `m_problems` holds the rest, `i_problems` Phase I's). Phase I's revision streams
+# (bench/I_HARNESS.md, R2): its -nostream is the outermost of the six suffixes,
+# `<base>[HARDCAP][-c<N>][PIN][BIN][MODEL][NOSTREAM]`, resolved first, and the model
+# suffix next; without streaming the model suffix is the outermost.
 ALT_MODEL = os.environ.get("BENCH_ALT_MODEL", "").strip()
 MODEL_SUFFIX = os.environ.get("BENCH_MODEL_SUFFIX", "").strip()
 if bool(ALT_MODEL) != bool(MODEL_SUFFIX):
     sys.exit("BENCH_ALT_MODEL and BENCH_MODEL_SUFFIX go together: one names the second model file, "
              "the other the arms that load it")
 if MODEL_SUFFIX:
-    if PROMPT_SET_NAME != "h100" or STREAM:
-        sys.exit(f"BENCH_MODEL_SUFFIX is Phase M's (BENCH_PROMPTS=h100, not streamed), not "
-                 f"{PROMPT_SET_NAME}'s{' streamed' if STREAM else ''}")
+    if PROMPT_SET_NAME != "h100":
+        sys.exit(f"BENCH_MODEL_SUFFIX is Phase M's and Phase I's (BENCH_PROMPTS=h100), not {PROMPT_SET_NAME}'s")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", MODEL_SUFFIX) or MODEL_SUFFIX in (".", ".."):
         sys.exit(f"BENCH_MODEL_SUFFIX={MODEL_SUFFIX!r} is not a name an arm may have; it becomes part of a "
                  f"treatment identity and of a filename")
@@ -1269,22 +1270,22 @@ if MODEL_SUFFIX:
         sys.exit(f"BENCH_MODEL_SUFFIX={MODEL_SUFFIX!r} ends like the concurrency suffix -c<N>, so an arm "
                  f"name would read two ways")
     for _n, _s in (("BENCH_HARDCAP_SUFFIX", HARDCAP_SUFFIX), ("BENCH_PIN_SUFFIX", PIN_SUFFIX),
-                   ("BENCH_BIN_SUFFIX", BIN_SUFFIX)):
+                   ("BENCH_BIN_SUFFIX", BIN_SUFFIX), ("BENCH_NOSTREAM_SUFFIX", NOSTREAM_SUFFIX)):
         if _s and (_s.endswith(MODEL_SUFFIX) or MODEL_SUFFIX.endswith(_s)):
             sys.exit(f"{_n}={_s!r} and BENCH_MODEL_SUFFIX={MODEL_SUFFIX!r}: one ends with the other, so an "
                      f"arm name would read two ways")
 
 
 def parse_arm(arm: str) -> dict | None:
-    """`parse_stream_arm`, and under BENCH_MODEL_SUFFIX `alt_model`: whether the arm
-    loads BENCH_ALT_MODEL, the suffix resolved first, a real arm winning as at every
-    step. Without BENCH_MODEL_SUFFIX the dict is as it was, so a manifest's
-    `arm_names` is unchanged for every run before Phase M."""
-    if MODEL_SUFFIX and arm not in ARMS and arm.endswith(MODEL_SUFFIX) and len(arm) > len(MODEL_SUFFIX):
-        p = parse_stream_arm(arm[:-len(MODEL_SUFFIX)])
-        return None if p is None else {**p, "alt_model": True}
-    p = parse_stream_arm(arm)
-    return {**p, "alt_model": False} if p is not None and MODEL_SUFFIX else p
+    """`parse_model_arm`, and under BENCH_STREAM=on `streamed`: false for an arm
+    whose name ends with BENCH_NOSTREAM_SUFFIX, resolved first, a real arm
+    winning as at every step. Without BENCH_STREAM the dict is as it was, so a
+    manifest's `arm_names` is unchanged for every run before Phase I."""
+    if NOSTREAM_SUFFIX and arm not in ARMS and arm.endswith(NOSTREAM_SUFFIX) and len(arm) > len(NOSTREAM_SUFFIX):
+        p = parse_model_arm(arm[:-len(NOSTREAM_SUFFIX)])
+        return None if p is None else {**p, "streamed": False}
+    p = parse_model_arm(arm)
+    return {**p, "streamed": True} if p is not None and STREAM else p
 
 
 def arm_target(arm: str) -> str:
@@ -1294,16 +1295,16 @@ def arm_target(arm: str) -> str:
     return ALT_MODEL if p and p.get("alt_model") else TARGET
 
 
-def parse_stream_arm(arm: str) -> dict | None:
-    """`parse_bin_arm`, and under BENCH_STREAM=on `streamed`: false for an arm
-    whose name ends with BENCH_NOSTREAM_SUFFIX, resolved first, a real arm
-    winning as at every step. Without BENCH_STREAM the dict is as it was, so a
-    manifest's `arm_names` is unchanged for every run before Phase I."""
-    if NOSTREAM_SUFFIX and arm not in ARMS and arm.endswith(NOSTREAM_SUFFIX) and len(arm) > len(NOSTREAM_SUFFIX):
-        p = parse_bin_arm(arm[:-len(NOSTREAM_SUFFIX)])
-        return None if p is None else {**p, "streamed": False}
+def parse_model_arm(arm: str) -> dict | None:
+    """`parse_bin_arm`, and under BENCH_MODEL_SUFFIX `alt_model`: whether the arm
+    loads BENCH_ALT_MODEL, the suffix resolved before the build's, a real arm
+    winning as at every step. Without BENCH_MODEL_SUFFIX the dict is as it was, so
+    a manifest's `arm_names` is unchanged for every run before Phase M."""
+    if MODEL_SUFFIX and arm not in ARMS and arm.endswith(MODEL_SUFFIX) and len(arm) > len(MODEL_SUFFIX):
+        p = parse_bin_arm(arm[:-len(MODEL_SUFFIX)])
+        return None if p is None else {**p, "alt_model": True}
     p = parse_bin_arm(arm)
-    return {**p, "streamed": True} if p is not None and STREAM else p
+    return {**p, "alt_model": False} if p is not None and MODEL_SUFFIX else p
 
 
 def parse_bin_arm(arm: str) -> dict | None:
@@ -4424,6 +4425,11 @@ def i_problems(arms: list[str]) -> list[str]:
     stock = sorted(a for a in arms if parse_arm(a) and not arm_is_alt_bin(a))
     if stock:
         out.append(f"BENCH_STREAM=on runs the #33778 build alone: {', '.join(stock)} would run on the stock build")
+    # the revision of 2026-12-12: every arm loads the new file (bench/I_HARNESS.md, R2)
+    old_file = sorted(a for a in arms if MODEL_SUFFIX and parse_arm(a) and not parse_arm(a).get("alt_model"))
+    if old_file:
+        out.append(f"BENCH_STREAM=on with BENCH_MODEL_SUFFIX runs the new file alone: {', '.join(old_file)} would "
+                   f"load MODEL_TARGET")
     return out
 
 
@@ -4434,7 +4440,8 @@ def m_problems(arms: list[str]) -> list[str]:
     if not MODEL_SUFFIX:
         return []
     out = []
-    if MAX_TOKENS != 512:
+    # Phase I's revision streams at 2,048 tokens, which i_problems holds it to
+    if MAX_TOKENS != 512 and not STREAM:
         out.append(f"BENCH_MODEL_SUFFIX is Phase M's, whose requests send max_tokens 512, not "
                    f"BENCH_MAX_TOKENS={MAX_TOKENS}")
     if LOGPROBS:

@@ -21,10 +21,15 @@ them from the record whose sha256 the driver gives the runner
 (BENCH_BUILD_RECORD_SHA). A suffixed arm on the stock binary, or the reverse,
 differs here.
 
-With --i1 (Phase I, run i1 and its load pilot) it is --h1's check under
-BENCH_STREAM=on, the arm's `-nostream` stripped first by analysis/d_report.py
-(`split_stream`), never by the runner: the depth-2 arm whose requests are not
-streamed must start with the depth-2 arm's argv on the #33778 build's binary.
+With --i1 (Phase I's revision of 2026-12-12, run i1 and its load pilot) it is
+--h1's check under BENCH_STREAM=on and BENCH_MODEL_SUFFIX, the arm's `-nostream`
+and then its `-mtp1207` stripped first by analysis/d_report.py (`split_stream`,
+`split_model`), never by the runner: every arm must start with its base arm's
+argv on the #33778 build's binary, `-m` naming BENCH_ALT_MODEL, the depth-2 arm
+whose requests are not streamed with the depth-2 arm's. Each arm's argv must
+also be Phase H's argv of its arm at its depth on the #33778 build, at depths 3
+and 4 Phase H's depth-2 argv, with only `-m` and `--spec-draft-n-max` changed
+(bench/I_HARNESS.md, R5).
 
 With --m1 (Phase M, run m1 and its load pilot) it is --h1's check under
 BENCH_MODEL_SUFFIX, the arm's `-mtp1207` stripped first by analysis/d_report.py
@@ -77,6 +82,19 @@ def h1_arm(arm: str, builds: dict, stock: str) -> tuple[str, str]:
     return arm, stock
 
 
+def phase_h_argv(D, man: dict, base: str, build: str, model: str) -> list[str]:
+    """Phase I's revision: Phase H's argv of an arm at its depth on its build (Phase H ran
+    depths 1 and 2; depths 3 and 4 take depth 2's), with `-m` naming the new file and
+    `--spec-draft-n-max` the arm's depth; nothing else changed."""
+    depth = D.depth(base) if D.is_mtp(base) else 0
+    h_base = base if depth <= 2 else "spec-mtpe-n2"
+    out = D.argv_of({**man, "target": model}, h_base + ("" if build == D.STOCK_BUILD else f"-{build}"))
+    if depth > 2:
+        i = out.index("--spec-draft-n-max")
+        out[i + 1] = str(depth)
+    return out
+
+
 def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool = False,
          m1: bool = False) -> int:
     runner = _load(ROOT / "bench" / "retest_runner.py", "retest_runner")
@@ -90,8 +108,8 @@ def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool 
             return 1
         h1 = True
     if i1:
-        if not runner.STREAM:
-            print("--i1 checks Phase I's environment, BENCH_STREAM=on")
+        if not runner.STREAM or runner.MODEL_SUFFIX != D.MODEL_SUFFIX:
+            print(f"--i1 checks Phase I's environment, BENCH_STREAM=on and BENCH_MODEL_SUFFIX={D.MODEL_SUFFIX}")
             return 1
         h1 = True
     if h1:
@@ -108,11 +126,19 @@ def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool 
     bad = 0
     for arm in arms:
         base = arm
+        # a name the runner does not resolve is no arm: a difference, not a KeyError
+        if runner.parse_arm(arm) is None:
+            bad += 1
+            print(f"{arm}: not an arm the runner knows")
+            continue
         if h1:
             # the binary from the record and the name, never from the runner's own choice; Phase I's
-            # -nostream read by the report's rule
-            base, build = h1_arm(D.split_stream(arm)[0] if i1 else arm, builds, stock)
+            # -nostream and -mtp1207 read by the report's rule, the file the name's
+            stem, new = D.split_model(D.split_stream(arm)[0] if i1 else arm)
+            base, build = h1_arm(stem if i1 else arm, builds, stock)
             man = {**man, "server_bin": builds[build]["server"]}
+            if i1:
+                man = {**man, "target": runner.ALT_MODEL if new else runner.TARGET}
             if m1:
                 # Phase M: -mtp1207 by the report's rule, and the file it names
                 stem, new = D.split_model(arm)
@@ -129,6 +155,12 @@ def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool 
         if got != want:
             bad += 1
             print(f"{arm}: the runner would start\n  {got}\nand the report requires\n  {want}")
+        if i1:
+            h = phase_h_argv(D, man, base, build, runner.ALT_MODEL)
+            if got != h:
+                bad += 1
+                print(f"{arm}: the runner would start\n  {got}\nand Phase H's argv at its depth, -m the new "
+                      f"file, is\n  {h}")
         # Phase F: the server's environment beyond the runner's own, its arm's
         got_env, want_env = runner.arm_env_of(arm), D.env_of(base)
         if got_env != want_env:

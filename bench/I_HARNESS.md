@@ -365,3 +365,162 @@ test and mutation in `tests/test_phase_i.py`, `tests/test_i_stream.py` and
   none; a moved crash weighs no tokens only when its row counts some, and a
   row that counts none takes its prompt's count from the arm's answered
   requests, else other arms', as Phase H counts a crash of unknown count.
+
+## The revision of 2026-12-12: the new file, depths 1 to 4
+
+PREREGISTRATION.md's Phase I, "Revision, 2026-12-12, before any Phase I data:
+new file, depths 3 and 4", replaces the design above but for the parts it names
+as standing; its "What the harness must do" is the list below, written before
+any of it is changed. Phase I's planning definitions are
+`analysis/i2_predictions.py`'s and are imported, not restated: the arm names,
+the levels, the rule over three alternatives and two sets (`rule`), the
+decision with its file (`setting`), four of six blocks (`MIN_BLOCKS`).
+Everything else above (the stream's reader, the bodies, the hang and answered
+rules, the broken streams and moved crashes, the pilot rows without time)
+stands and is not changed. Phases A to H and M start, request and report as
+they did; a test pins each.
+
+R1. **The six arms** (`bench/run_d.sh` i1 and `LOAD_I1`,
+    `analysis/d_report.py`'s `RUNS["i1"]`): `baseline-pr33778-mtp1207`,
+    `spec-mtpe-nN-pr33778-mtp1207` for N = 1 to 4, and
+    `spec-mtpe-n2-pr33778-mtp1207-nostream`; seed 20261222, six blocks, one
+    6 x 6 Williams square; the load pilot the same six arms.
+R2. **Both suffixes in one name** (`bench/retest_runner.py`): under
+    `BENCH_STREAM=on` the runner takes `BENCH_MODEL_SUFFIX` and
+    `BENCH_ALT_MODEL` as well, `-nostream` outermost,
+    `<base>[HARDCAP][-c<N>][PIN][BIN][MODEL][NOSTREAM]`; an arm's file
+    (`arm_target`) and its stream (`arm_is_streamed`) come from its name. With
+    both, every arm must load the new file (`i_problems`), and the requests
+    send 2,048 tokens (Phase M's 512 holds only without streaming). Phase M's
+    names (no `-nostream`) and the earlier Phase I names (no `-mtp1207`)
+    resolve as before.
+R3. **The driver** (`bench/run_d.sh`): i1 and load-i1 read the new file's
+    path, sha256 and size from Phase I's section, once, as m1 reads them from
+    Phase M's; the runner gets `BENCH_ALT_MODEL` and
+    `BENCH_MODEL_SUFFIX=-mtp1207`; both files are hashed by
+    `bench/m_models.py` after the load average and the quiet host are read
+    and before the preflight's tests and any server, as for m1; env.txt
+    records the new file's line and the check's lines.
+R4. **A server that names another file**: the runner's identity check
+    refuses a request whose server log does not name its arm's file or whose
+    MTP draft context is not created against it (Phase M's, now under
+    streaming too); the report's server check does the same, and any server
+    log or draft context naming another file withholds every verdict.
+R5. **The argv** (`bench/d_argv_check.py --i1`): Phase I's environment with
+    the model suffix; each arm's argv is the report's (`-nostream` and
+    `-mtp1207` stripped by `analysis/d_report.py`, `-m` the new file), and
+    equals Phase H's argv of the arm at its depth, at depths 3 and 4 Phase
+    H's depth-2 argv, except `-m` and `--spec-draft-n-max`.
+R6. **Names in the report** (`analysis/d_report.py`): `split_build` strips
+    `-nostream` before `-mtp1207`, and `argv_of` reads the file from the name
+    without `-nostream`.
+R7. **The control** (`bench/i_control.py`): the six arms, the manifest with
+    the model suffix and each arm's file, env.txt's model lines, each
+    server's log naming the new file and each MTP server's draft context
+    against it, a baseline creating none; a pilot on the old file (no model
+    suffix, or the four arms registered before the revision), such as
+    `results/pilot/iload_20261210_001039`, refused, with the reason.
+R8. **The report** (`analysis/i_report.py`): the six arms, six blocks, seed
+    20261222, four of six blocks a prompt; the known negative (90 %); the
+    positive control and eligibility at depths 1 to 4 (98.75 %); question 1
+    for alternatives 1, 3 and 4 on the 100 prompts and the long set
+    (two-sided 96.67 %, the one-sided 98.33 % upper bound of depth 2 against
+    depth d below 0.98), an alternative passing on both sets, the choice
+    among those that pass by `rule`; question 2 at depths 1 to 4 and windows
+    2 and 3 (99.38 %); question 3 against Phase M's run
+    `results/m1_20261210_164550` ((a) Phase M's verdicts at its levels on
+    window 1, (b) the difference from its ten blocks, 98.75 %); each MTP
+    arm's crash rule against `baseline-pr33778-mtp1207`; no verdicts from a
+    run whose model file is not the registered one or whose server log or
+    draft context names another file; the decision by `setting`, depth 1 on
+    the old file; the README's reasons; the six predictions with the numbers
+    read from the revision's sentences; the described items.
+R9. **Mutations** in `tests/mutate.py` for every new guard, among them the
+    rule's reference, the 0.98 bound, the two-set agreement, the depth-1
+    file, the old pilot's refusal and the hash's place after the load and
+    quiet-host checks.
+
+### Where each item of the revision is, and what guards it
+
+Tests are in `tests/test_phase_i.py` unless named otherwise; every guard has a
+mutation in `tests/mutate.py` (the `R1` to `R8` entries, and the `I` entries
+moved to the new code) that its test kills by an assertion.
+
+- R1, the six arms: `bench/run_d.sh` (`i1)`, `LOAD_I1`) and
+  `analysis/d_report.py` (`RUNS["i1"]`); `TheDriverRunsI1.test_the_mode_names`,
+  `TheDriverZeroesTheOffsetsForI1` (the runner's arms, seed and blocks for the
+  square, the retries and the pilot), `TheReportReadsTheNames`.
+- R2, both suffixes: `bench/retest_runner.py`'s `parse_arm` (`-nostream`) over
+  `parse_model_arm` (`-mtp1207`) over `parse_bin_arm`, `i_problems` (every arm
+  on the new file), `m_problems` (512 tokens only without streaming);
+  `TheNames` (each arm's file, stream, binary and depth, the old file refused
+  at every depth, the suffixes in the other order no arm, Phase H's and Phase
+  M's names as before), `TheBodies` (six bodies, each server's `-m`; Phase H's
+  and Phase M's bodies unchanged), and `tests.test_phase_m`'s suffix test.
+- R3, the driver: `NZ` (a phase on the new file) reads the file's statement
+  from Phase I's section and passes `BENCH_ALT_MODEL` and
+  `BENCH_MODEL_SUFFIX`; the hash block runs for i1 and load-i1 after the load
+  average and the quiet host, before the preflight's tests, the argv check and
+  the control; `TheDriverRunsI1.test_the_hash_runs_after_the_load_and_quiet_host_checks`,
+  `test_both_files_are_checked_before_anything`,
+  `test_the_new_file_is_read_once_from_phase_is_section` (twice, none,
+  another sha256, Phase M's section not read for i1), and the zeroing tests
+  (the hash's arguments and env.txt's lines).
+- R4, a server that names another file: the runner's `check_identity` under
+  the model suffix (`TheIdentity` of `tests.test_phase_m`, unchanged), the
+  report's `server_problem` and `other_file`;
+  `TheStream.test_a_streamed_server_on_another_file_is_not_counted` (the
+  runner's check under streaming, at depths 1 and 4 and the non-streamed arm);
+  `TheRequestsThatCount.test_a_server_whose_log_names_another_file_does_not_count_and_withholds_every_verdict`
+  (every arm at a middle block, the model and the draft context, a baseline's
+  draft context, an idle server).
+- R5, the argv: `bench/d_argv_check.py --i1` and `phase_h_argv`;
+  `TheArgvCheck` (the six arms pass, the binaries swapped differ, an arm
+  on the old file differs from Phase H's argv on the new file, the committed
+  h1 argv at each depth with only `-m` and `--spec-draft-n-max` changed;
+  `test_depths_3_and_4_are_held_to_phase_hs_depth_2_argv`).
+- R6, names in the report: `split_build`, `loads_new_file`, `argv_of`;
+  `TheReportReadsTheNames`.
+- R7, the control: `bench/i_control.py` (`old_file_problem`, the manifest's
+  `model_suffix` and `arm_target`, `model_problems`, env.txt's model lines,
+  each server's file answered or not); `TheIPilotControl` (each check broken in
+  every arm, `test_a_pilot_on_the_old_file_is_refused` on the committed
+  `results/pilot/iload_20261210_001039`).
+- R8, the report: `analysis/i_report.py`; `TheRevisionsDefinitions` (arms,
+  blocks, levels, and Phase M's verdicts held to its committed report),
+  `TheReportEstimator` (each family's estimator and level, the thresholds at
+  the limit and one past it, planted effects found both ways), `TheIDecision`
+  (every branch of the rule and the decision with the README's words exactly,
+  the reference, the 0.98 bound just inside and just past it, the two sets),
+  `TheIScoring` (each prediction hit, missed alone and not scored, the
+  numbers read from the revision), `TheICrashRule`, `TheIGates` (each gate,
+  the model files material for prediction 1), `TheIRetries`.
+- Earlier phases: `tests.test_phase_m`'s `EarlierRunsAreUnchanged` (h1 and the
+  old Phase I pilot start with their recorded argv and names) and
+  `TheBodies.test_phase_ms_body_is_phase_hs`; Phase M's committed report is
+  regenerated byte for byte by `tests.test_m_predictions`.
+
+### Decisions where the revision left room
+
+- The driver hashes the four paths m1 hashes (three distinct files): the old
+  first split as well, since the runner still names it `MODEL_TARGET` and
+  records its hash in every manifest, which the report compares.
+- The old pilot is refused by what its manifest records (no model suffix, or
+  the four arms registered before the revision), not by its directory's name,
+  so a copy of it under another name is refused too.
+- A server log or draft context that names another file makes its requests
+  not count and withholds every verdict; a server that never reached the
+  loader names nothing and withholds nothing.
+- Question 3(a)'s verdicts are the revision's sentence; a test reads them from
+  Phase M's committed report. "Faster" and "eligible" at a depth are one
+  estimate at 99 %, as in Phase M.
+- Question 3(b) needs a prompt in four of this run's six blocks and four of
+  Phase M's ten (Phase M's own threshold).
+- A depth whose arm fails the crash rule is not eligible because its
+  comparison with the baseline is not judged; the README gives that reason.
+- Prediction 4 is scored on the six verdicts of question 1, prediction 5 on
+  the eight point estimates only, as the revision says.
+- The runner still accepts the earlier Phase I environment (streaming without
+  the model suffix), so that the committed pilot's argv and names reproduce;
+  the driver always gives the suffix, and `d_argv_check.py --i1` refuses an
+  environment without it.

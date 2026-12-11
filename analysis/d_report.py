@@ -186,11 +186,13 @@ RUNS = {
     "h1": {"seed": 20261216, "think": "on", "hardcap": None, "level": None, "repeats": 6,
            "arms": ["baseline", "spec-mtpe-n1", "spec-mtpe-n2", "baseline-pr33778", "spec-mtpe-n1-pr33778",
                     "spec-mtpe-n2-pr33778"]},
-    # Phase I: one 4 x 4 Williams square on the #33778 build, the last arm the depth-2
-    # server with its requests not streamed; read by analysis/i_report.py
-    "i1": {"seed": 20261217, "think": "on", "hardcap": None, "level": None, "repeats": 4,
-           "arms": ["baseline-pr33778", "spec-mtpe-n1-pr33778", "spec-mtpe-n2-pr33778",
-                    "spec-mtpe-n2-pr33778-nostream"]},
+    # Phase I as its revision of 2026-12-12 registers it: one 6 x 6 Williams square on the
+    # #33778 build and the new model file, the last arm the depth-2 server with its requests
+    # not streamed; read by analysis/i_report.py
+    "i1": {"seed": 20261222, "think": "on", "hardcap": None, "level": None, "repeats": 6,
+           "arms": ["baseline-pr33778-mtp1207", "spec-mtpe-n1-pr33778-mtp1207", "spec-mtpe-n2-pr33778-mtp1207",
+                    "spec-mtpe-n3-pr33778-mtp1207", "spec-mtpe-n4-pr33778-mtp1207",
+                    "spec-mtpe-n2-pr33778-mtp1207-nostream"]},
     # Phase M: one 10 x 10 Williams square on the #33778 build, the arms ending with
     # -mtp1207 on the new model file; read by analysis/m_report.py
     "m1": {"seed": 20261220, "think": "on", "hardcap": None, "level": None, "repeats": 10,
@@ -295,8 +297,8 @@ def split_stream(arm: str) -> tuple[str, bool]:
 
 
 # Phase M: an arm on the new model file carries `-mtp1207` after every other suffix
-# (bench/retest_runner.py's BENCH_MODEL_SUFFIX, outermost); its server is its name's
-# without it, with `-m` naming the new file
+# (bench/retest_runner.py's BENCH_MODEL_SUFFIX, outermost but for Phase I's -nostream);
+# its server is its name's without it, with `-m` naming the new file
 MODEL_SUFFIX = "-mtp1207"
 
 
@@ -308,12 +310,19 @@ def split_model(arm: str) -> tuple[str, bool]:
     return arm, False
 
 
+def loads_new_file(arm: str) -> bool:
+    """Whether an arm's server loads the new model file: `-mtp1207` read after Phase I's
+    `-nostream`, the outermost suffix, is taken off."""
+    return split_model(split_stream(arm)[0])[1]
+
+
 def split_build(arm: str) -> tuple[str, str]:
     """(the name without Phase H's build suffix, the build it runs on): `-pr33778`
     is stripped and names its build; any other name runs on the stock build.
-    Phase I's `-nostream` and Phase M's `-mtp1207`, outside it, are stripped first."""
-    arm = split_model(arm)[0]
+    Phase I's `-nostream` and Phase M's `-mtp1207`, outside it, are stripped first,
+    `-nostream` the outermost (Phase I's revision: `spec-mtpe-n2-pr33778-mtp1207-nostream`)."""
     arm = split_stream(arm)[0]
+    arm = split_model(arm)[0]
     for sfx, b in BUILD_SUFFIXES.items():
         if arm.endswith(sfx) and len(arm) > len(sfx):
             return arm[:-len(sfx)], b
@@ -409,8 +418,9 @@ def argv_of(man: dict, arm: str) -> list[str]:
     sb = man.get("server_bin")
     if isinstance(sb, dict):
         sb = sb.get(build_of(arm))
-    # Phase M: an arm ending with -mtp1207 loads the manifest's second file
-    model = man.get("alt_target") if split_model(arm)[1] else man.get("target")
+    # Phase M: an arm ending with -mtp1207 loads the manifest's second file; Phase I's
+    # -nostream, outside it, is stripped first
+    model = man.get("alt_target") if loads_new_file(arm) else man.get("target")
     return (["taskset", "-c", "0-7", sb, "-m", model,
              "--host", "127.0.0.1", "--port", str(PORT), "-t", "8", "-tb", "8"]
             + slots + common + flags)

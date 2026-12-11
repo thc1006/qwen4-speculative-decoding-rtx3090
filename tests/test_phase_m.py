@@ -131,9 +131,11 @@ class TheNames(unittest.TestCase):
                          ({"BENCH_ALT_MODEL": None}, "BENCH_ALT_MODEL and BENCH_MODEL_SUFFIX go together"),
                          ({"BENCH_PROMPTS": "mtbench40", "BENCH_REQUEST_LIMITS": None, "BENCH_PROMPT_FILE_SHA": None,
                            "BENCH_ALT_SERVER_BIN": None, "BENCH_BIN_SUFFIX": None, "BENCH_BUILD_RECORD_SHA": None},
-                          "BENCH_MODEL_SUFFIX is Phase M's (BENCH_PROMPTS=h100, not streamed), not mtbench40's"),
-                         ({"BENCH_STREAM": "on", "BENCH_MAX_TOKENS": "2048"},
-                          "BENCH_MODEL_SUFFIX is Phase M's (BENCH_PROMPTS=h100, not streamed), not h100's streamed"),
+                          "BENCH_MODEL_SUFFIX is Phase M's and Phase I's (BENCH_PROMPTS=h100), not mtbench40's"),
+                         # streamed, an arm on the old file is Phase I's revision's to refuse
+                         ({"BENCH_STREAM": "on", "BENCH_MAX_TOKENS": "2048", "BENCH_NOSTREAM_SUFFIX": "-nostream"},
+                          f"BENCH_STREAM=on with BENCH_MODEL_SUFFIX runs the new file alone: {OB} would load "
+                          f"MODEL_TARGET"),
                          ({"BENCH_MODEL_SUFFIX": "-c4"}, "ends like the concurrency suffix"),
                          ({"BENCH_MODEL_SUFFIX": "-x/y"}, "not a name an arm may have"),
                          ({"BENCH_MODEL_SUFFIX": "-pr33778"}, "one ends with the other"),
@@ -330,7 +332,8 @@ class TheReportReadsTheNames(unittest.TestCase):
 
     def test_every_earlier_arm_reads_as_before(self):
         for run, r in D.RUNS.items():
-            if run == "m1":
+            # Phase I's revision runs the new file too (tests.test_phase_i reads its names)
+            if run in ("m1", "i1"):
                 continue
             for arm in r["arms"]:
                 with self.subTest(run=run, arm=arm):
@@ -348,13 +351,14 @@ class TheReportReadsTheNames(unittest.TestCase):
 
 
 class EarlierRunsAreUnchanged(unittest.TestCase):
-    """Phases A to I: each committed run's servers start with their recorded argv under the
+    """Phases A to M: each committed run's servers start with their recorded argv under the
     run's own environment, their names resolve as their manifests recorded, and a run of
     Phase H's settings writes the fields it wrote, none of Phase M's."""
 
     def test_h1_and_is_pilot_start_with_their_recorded_argv(self):
         for run, sub, more in (("h1_20261209_021336", "sq1", {}),
-                               ("pilot/iload_20261210_001039", "i1", {"BENCH_LOAD_PILOT": "on"})):
+                               ("pilot/iload_20261210_001039", "i1", {"BENCH_LOAD_PILOT": "on"}),
+                               ("m1_20261210_164550", "sq1", {})):
             with self.subTest(run=run):
                 env = {**TG.phase_env(run), **more}
                 m = TG.load_root_runner(env)
