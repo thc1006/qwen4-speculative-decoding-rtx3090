@@ -351,13 +351,14 @@ class TheReportReadsTheNames(unittest.TestCase):
 
 
 class EarlierRunsAreUnchanged(unittest.TestCase):
-    """Phases A to I: each committed run's servers start with their recorded argv under the
+    """Phases A to M: each committed run's servers start with their recorded argv under the
     run's own environment, their names resolve as their manifests recorded, and a run of
     Phase H's settings writes the fields it wrote, none of Phase M's."""
 
     def test_h1_and_is_pilot_start_with_their_recorded_argv(self):
         for run, sub, more in (("h1_20261209_021336", "sq1", {}),
-                               ("pilot/iload_20261210_001039", "i1", {"BENCH_LOAD_PILOT": "on"})):
+                               ("pilot/iload_20261210_001039", "i1", {"BENCH_LOAD_PILOT": "on"}),
+                               ("m1_20261210_164550", "sq1", {})):
             with self.subTest(run=run):
                 env = {**TG.phase_env(run), **more}
                 m = TG.load_root_runner(env)
