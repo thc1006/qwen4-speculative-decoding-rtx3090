@@ -1,5 +1,8 @@
-"""Phase I's reading, as PREREGISTRATION.md fixes it (Phase I, "Windows" to
-"Predictions"; bench/I_HARNESS.md, item 18).
+"""Phase I's reading, as PREREGISTRATION.md fixes it in Phase I's revision of
+2026-12-12 ("Revision, 2026-12-12, before any Phase I data: new file, depths 3 and
+4"; bench/I_HARNESS.md, item 18 and R8), with the parts of the earlier text the
+revision names as standing ("What a streamed response carries", the first two
+items of "Rules", the first paragraph of "Analysis", "Described, not judged").
 
     python3 analysis/i_report.py results/i1_<stamp>
     python3 analysis/i_report.py --retries N results/i1_<stamp>
@@ -9,35 +12,42 @@
         the prompt file's order. An arm-run whose round-N directory exists has
         run that round and is not listed again.
 
-One 4 x 4 Williams square on the #33778 build: `baseline-pr33778`,
-`spec-mtpe-n1-pr33778` and `spec-mtpe-n2-pr33778`, whose requests are streamed,
-and `spec-mtpe-n2-pr33778-nostream`, the depth-2 server with its requests not
-streamed. Each arm-run sends Phase H's 100 prompts at up to 2,048 tokens.
+One 6 x 6 Williams square on the #33778 build and the new model file:
+`baseline-pr33778-mtp1207` and `spec-mtpe-nN-pr33778-mtp1207` for N = 1 to 4,
+whose requests are streamed, and `spec-mtpe-n2-pr33778-mtp1207-nostream`, the
+depth-2 server with its requests not streamed. Each arm-run sends Phase H's 100
+prompts at up to 2,048 tokens. The planning definitions are
+analysis/i2_predictions.py's, imported here: the arm names, the levels, the rule
+of question 1 (`rule`) and the decision with its file (`setting`).
 
-A request counts as in Phase H (analysis/h_report.py's server and row checks)
-and, when streamed, only if its stream was read to `data: [DONE]` with no
-breach of the registration's "Rules" (bench/i_stream.py), its final timings the
-row's. The whole-response rate is the final timings' `predicted_n /
-predicted_ms`; the windows are placed again here from the steps the runner
-recorded, by bench/i_stream.py. The estimator is analysis/g_report.py's with
-prompts as the units: three of the four blocks a prompt, at most ten of the 100
-prompts and five of the long set's 51 left out or short, and a window
-comparison judged with at least 20 prompts. A prompt is left out of every
-comparison when a counted request for it has fewer than 32 tokens or ends other
-than by length or stop.
+A request counts as in Phase H (analysis/h_report.py's server and row checks),
+when its server's log names the new file and an MTP server creates its draft
+context against it, and, when streamed, only if its stream was read to `data:
+[DONE]` with no breach of the registration's "Rules" (bench/i_stream.py), its
+final timings the row's. The whole-response rate is the final timings'
+`predicted_n / predicted_ms`; the windows are placed again here from the steps
+the runner recorded, by bench/i_stream.py. The estimator is
+analysis/g_report.py's with prompts as the units: four of the six blocks a
+prompt, at most ten of the 100 prompts and five of the long set's 51 left out or
+short, and a window comparison judged with at least 20 prompts. A prompt is left
+out of every comparison when a counted request for it has fewer than 32 tokens
+or ends other than by length or stop.
 
 The long set is computed from Phase H's run (results/h1_20261209_021336) as
 analysis/i_predictions.py computes it, and must be the list
 analysis/i_predictions_output.md prints. Families, Bonferroni within each: the
-known negative (`spec-mtpe-n2-pr33778` against its non-streamed twin, blocks
-only, 90 %, within 0.99 to 1.01); the positive control (97.5 %, eligible above
-1.01); question 1 (depth 1 against depth 2 over the 100 prompts and over the
-long set, two-sided 90 %, upper bound against 0.98, both needed); question 2
-(depths 1 and 2 at windows 2 and 3, 98.75 %); question 3 (window 1: Phase H's
-three verdicts at Phase H's levels, and the difference from Phase H's six
-blocks, 97.5 %). Without the known negative holding, no verdict but its own.
-Each MTP arm's crash rule is analysis/g_report.py's against the baseline; a
-comparison with an arm that fails it is not judged.
+known negative (the depth-2 arm against its non-streamed twin, blocks only, 90 %,
+within 0.99 to 1.01); the positive control at depths 1 to 4 (98.75 %, eligible
+above 1.01); question 1 (depth 2 against each of depths 1, 3 and 4 on the 100
+prompts and on the long set, the one-sided 98.33 % upper bound against 0.98, an
+alternative passing on both sets); question 2 (depths 1 to 4 at windows 2 and 3,
+99.38 %); question 3 (window 1 against Phase M's run, results/m1_20261210_164550:
+Phase M's verdicts at Phase M's levels, and the difference from its ten blocks,
+98.75 %). Without the known negative holding, no verdict but its own. Each MTP
+arm's crash rule is analysis/g_report.py's against the baseline; a comparison
+with an arm that fails it is not judged. No verdict either from a run whose
+model file is not the registered one or whose server log or draft context names
+another file.
 
 The report never stops on a run it cannot judge: it prints "No verdicts: ..."
 with the reasons, and exits 1.
@@ -60,6 +70,9 @@ import d_report as D  # noqa: E402
 import g_more as GM  # noqa: E402
 import g_report as G  # noqa: E402
 import h_report as H  # noqa: E402
+import i2_predictions as I2  # noqa: E402
+import m_predictions as MP  # noqa: E402
+import m_report as M  # noqa: E402
 
 
 def _bench(name: str):
@@ -76,41 +89,57 @@ RUN = "i1"
 SEED = D.RUNS[RUN]["seed"]
 ARMS = tuple(D.RUNS[RUN]["arms"])
 REPEATS = D.RUNS[RUN]["repeats"]
+assert (ARMS, SEED, REPEATS) == (I2.ARMS, I2.SEED, I2.BLOCKS)
 ALT = H.ALT
-BASE = H.BASE[ALT]
-N1, N2 = H.MTP[ALT]
-NOSTREAM = f"{N2}{D.NOSTREAM_SUFFIX}"
-assert ARMS == (BASE, N1, N2, NOSTREAM)
-MTP = (N1, N2, NOSTREAM)
-STREAMED = (BASE, N1, N2)
-DEPTH = {BASE: 0, N1: 1, N2: 2, NOSTREAM: 2}
+BASE = I2.BASE                       # baseline-pr33778-mtp1207
+ARM = dict(I2.ARM)                   # {depth: spec-mtpe-nN-pr33778-mtp1207}
+NOSTREAM = I2.NOSTREAM               # the depth-2 server, requests not streamed
+DEPTHS = I2.DEPTHS                   # 1 to 4
+ALTS = I2.ALTS                       # the alternatives to depth 2: 1, 3 and 4
+SETS = I2.SETS                       # "all" (the 100 prompts) and "long"
+SETTING = I2.SETTING                 # Phase M's setting, depth 2
+N2 = ARM[SETTING]
+MTP = (*ARM.values(), NOSTREAM)
+STREAMED = (BASE, *ARM.values())
+DEPTH = {BASE: 0, **{ARM[n]: n for n in DEPTHS}, NOSTREAM: SETTING}
+# Phase H's #33778 arms, whose run defines the long set ("Prompts", which stands)
+H_BASE = H.BASE[ALT]
+H_N1, H_N2 = H.MTP[ALT]
 PROMPT_REL = H.PROMPT_REL
 PROMPT_FILE = H.PROMPT_FILE
 ROUNDS = G.ROUNDS
 MIN_TOKENS = A.MIN_TOKENS            # a request counts with at least 32 tokens, ended by length or stop
-MAX_TOKENS = 2048
-MIN_BLOCKS = 3                       # of four, for a prompt kept in a comparison
+MAX_TOKENS = I2.CAP                  # 2048
+MIN_BLOCKS = I2.MIN_BLOCKS           # four of the six, for a prompt kept in a comparison
 MAX_OUT = 10                         # prompts a judged comparison over the 100 may lose
 MAX_OUT_LONG = 5                     # of the long set's
-MIN_WINDOW = 20                      # prompts a window comparison needs
-ALPHA = 0.05
-KN_LEVEL = 0.90                      # the known negative: Phase A's noise floor, blocks only
+MIN_WINDOW = I2.Q2_MIN               # prompts a window comparison needs
+ALPHA = I2.ALPHA
+KN_LEVEL = I2.KN_LEVEL               # the known negative: Phase A's noise floor, blocks only
 KN_LO, KN_HI = H.KN_LO, H.KN_HI
-POS_LEVEL = 1 - ALPHA / 2            # two MTP arms against the baseline
-CHOICE_LEVEL = 0.90                  # two-sided: Phase A's one-sided 95 % bounds with two depths
-Q2_LEVEL = 1 - ALPHA / 4             # two depths x two later windows
-Q3_LEVEL = 1 - ALPHA / 2             # two ratios against Phase H
-H_POS_LEVEL = H.POS_LEVEL            # Phase H's levels, for its verdicts: 98.75 %
-H_CHOICE_LEVEL = H.CHOICE_LEVEL      # two-sided 95 %, one-sided 97.5 %
-WORTH_IT = A.WORTH_IT                # log 1.01: eligibility
-NEAR_BEST = A.NEAR_BEST              # log 0.98: the choice
+POS_LEVEL = I2.PC_LEVEL              # four MTP arms against the baseline: 98.75 %
+CHOICE_LEVEL = I2.CHOICE_TWO_SIDED   # two-sided 96.67 %: one-sided 98.33 % bounds, three alternatives
+Q2_LEVEL = I2.Q2_LEVEL               # four depths x two later windows: 99.38 %
+Q3_LEVEL = I2.Q3_LEVEL               # four ratios against Phase M: 98.75 %
+M_POS_LEVEL = MP.PC_LEVEL            # Phase M's levels, for its verdicts: 99 %
+M_CHOICE_LEVEL = MP.CHOICE_TWO_SIDED  # two-sided 97.5 %, one-sided 98.75 %
+WORTH_IT = math.log(I2.WORTH)        # log 1.01: eligibility
+NEAR_BEST = math.log(I2.NEAR)        # log 0.98: more than 2 % slower below it
+M_REF = 3                            # Phase M's reference, depth 3
+# Phase M's verdicts on window 1, as the revision states them (question 3(a)): each depth
+# faster and eligible, and against depth 3 depth 1 more than 2 % slower and depths 2 and 4 not
+M_VERDICTS = {**{("faster", n): True for n in DEPTHS}, **{("eligible", n): True for n in DEPTHS},
+              ("slower", 1): True, ("slower", 2): False, ("slower", 4): False}
 COLLAPSE = D.COLLAPSE
 CPUS = G.CPUS
 CLIENT_CPUS = [8, 9, 10]
 RUN_H = "results/h1_20261209_021336"
+RUN_M = I2.RUN_M
 LONG_LIST = "analysis/i_predictions_output.md"
 WINDOW_LAST = dict(IS.WINDOWS)
-SHOWN = "depth 1 more than 2 % slower"
+SHOWN = "depth 2 more than 2 % slower"
+NOT_SHOWN = "not shown more than 2 % slower"
+SET_NAME = {"all": "the 100 prompts", "long": "the long set"}
 # what every request adds to Phase H's body ("Requests")
 REQUEST_BODY = {"streamed": {"stream": True, "stream_options": {"include_usage": True}, "timings_per_token": True},
                 "not_streamed": {"stream": False, "timings_per_token": True}}
@@ -151,22 +180,62 @@ def registered_limit() -> int | None:
     return int(said[0]) if len(said) == 1 else None
 
 
+def revision() -> str:
+    """The revision of 2026-12-12, from its heading to the end of Phase I's section, its lines
+    joined; "" when the section holds it other than once."""
+    sec = phase_i_section(D.read_text(ROOT / "PREREGISTRATION.md") or "")
+    if sec.count(I2.HEADING) != 1:
+        return ""
+    return HB.joined(sec[sec.index(I2.HEADING):])
+
+
+def registered_new_file() -> tuple[str, str, int] | None:
+    """(path, sha256, bytes) of the new file's first split, as bench/run_d.sh reads it from
+    Phase I's section: once."""
+    got = M.NEW_FILE.findall(section())
+    return (got[0][0], got[0][1], int(got[0][2].replace(",", ""))) if len(got) == 1 else None
+
+
+def registered_new_files() -> dict:
+    """{(directory, file name): sha256} the new file's splits must hash to: its first split's
+    registered sha256 (Phase I's section), and the old revision's second split's (one inode)."""
+    new = registered_new_file()
+    reg = D.registered_target()
+    if new is None or len(reg) != 2:
+        return {}
+    d, name = Path(new[0]).parent.name, Path(new[0]).name
+    out = {(d, name): new[1]}
+    for k, (_, sha) in reg.items():
+        if k != name:
+            out[(d, k)] = sha
+    return out
+
+
 def registered_ranges() -> dict:
-    """Predictions 3, 5 and 6's numbers, read from the registration's text."""
-    reg = section()
+    """The predictions' numbers and statements, read from the revision's sentences."""
+    reg = revision()
     out = {}
-    m = re.search(r"depth 1 over the baseline ([0-9.]+) to ([0-9.]+), depth 2 over the baseline ([0-9.]+) to "
-                  r"([0-9.]+), depth 1 over depth 2 ([0-9.]+) to ([0-9.]+) over the 100 prompts and ([0-9.]+) to "
-                  r"([0-9.]+) over the long set", reg)
+    num = r"([0-9]+\.[0-9]+)"
+    m = re.search(rf"over the baseline, depth 1 {num} to {num}, depth 2 {num} to {num}, depth 3 {num} to {num}, "
+                  rf"depth 4 {num} to {num}; depth 2 over depth 1, 3 and 4, {num} to {num}, {num} to {num}, {num} to "
+                  rf"{num} over the 100 prompts and {num} to {num}, {num} to {num}, {num} to {num} over the long set",
+                  reg)
     if m:
         v = [float(x) for x in m.groups()]
-        out[3] = {"pos " + N1: (v[0], v[1]), "pos " + N2: (v[2], v[3]), "all": (v[4], v[5]), "long": (v[6], v[7])}
-    m = re.search(r"MTP's gain in windows 2 and 3 over window 1 rounds to ([0-9.]+) to ([0-9.]+) at each depth", reg)
+        out[3] = {**{("positive", n): (v[2 * i], v[2 * i + 1]) for i, n in enumerate(DEPTHS)},
+                  **{("choice", (d, "all")): (v[8 + 2 * i], v[9 + 2 * i]) for i, d in enumerate(ALTS)},
+                  **{("choice", (d, "long")): (v[14 + 2 * i], v[15 + 2 * i]) for i, d in enumerate(ALTS)}}
+    if "Depth 2 is not shown more than 2 % slower than depth 1, 3 or 4 on either set, so no alternative passes " \
+       "and the depth stays at 2 (scored on the six verdicts)." in reg:
+        out[4] = True
+    m = re.search(rf"MTP's gain in windows 2 and 3 against window 1 rounds to {num} to {num} at each of depths 1 to 4 "
+                  rf"\(scored on the point estimates\)", reg)
     if m:
         out[5] = (float(m.group(1)), float(m.group(2)))
-    m = re.search(rf"On window 1, `{N2}` over `{BASE}` rounds to ([0-9.]+) and `{N1}` over `{N2}` to ([0-9.]+)", reg)
+    m = re.search(rf"On window 1, depths 1 to 4 over the baseline round to {num}, {num}, {num}, {num}, as in Phase M; "
+                  rf"Phase M's verdicts recur; for no depth is window 1 shown to differ from Phase M\.", reg)
     if m:
-        out[6] = (float(m.group(1)), float(m.group(2)))
+        out[6] = {n: float(x) for n, x in zip(DEPTHS, m.groups())}
     return out
 
 
@@ -207,7 +276,7 @@ def long_set(order: list[str]) -> tuple[list[str], str | None]:
     rows, _ = phase_h()
     got = [t for t in order
            if all((rows.get((a, b, t)) or {}).get("predicted_n") == H.MAX_TOKENS
-                  for a in (BASE, N1, N2) for b in range(H.REPEATS))]
+                  for a in (H_BASE, H_N1, H_N2) for b in range(H.REPEATS))]
     listed = listed_long_set()
     if listed is None:
         return got, f"{LONG_LIST} lists no long set"
@@ -215,6 +284,55 @@ def long_set(order: list[str]) -> tuple[list[str], str | None]:
         return got, (f"the long set computed from {RUN_H} ({len(got)} prompts) is not the {len(listed)} "
                      f"{LONG_LIST} lists")
     return got, None
+
+
+# ---- Phase M's run, question 3's reference ------------------------------------------
+_PHASE_M: dict = {}
+
+
+def phase_m() -> tuple[dict, set]:
+    """Phase M's counted rows {(arm, block, tag): row} and its prompts left out, read once
+    with analysis/m_report.py's loader: its new file's arms carry this run's names."""
+    if "rows" not in _PHASE_M:
+        data = M.load(ROOT / RUN_M)
+        tab = M.table(data["attempts"])
+        _PHASE_M["rows"] = {k: a["row"] for k, a in tab.items()}
+        _PHASE_M["out"] = M.left_out(tab)
+    return _PHASE_M["rows"], _PHASE_M["out"]
+
+
+# ---- one server, one request ---------------------------------------------------------
+def server_problem(srv: dict, arm: str, man: dict, want: dict | None, mapped0) -> str | None:
+    """Why a server's answered requests do not count, or None: Phase H's checks of a counted
+    request's server on the #33778 build, and the new file (the manifest's `alt_target`)
+    named by its log as the model it loads and, in an MTP arm, as the file its draft
+    context is created against; a baseline creates none."""
+    why = H.server_problem(srv, arm, man, want, mapped0)
+    if why:
+        return why
+    ident = srv.get("server_identity") or {}
+    f = man.get("alt_target")
+    if not M.same_path(ident.get("model_path"), f):
+        return f"its server log names the model {ident.get('model_path')!r}, not the new file {f!r}"
+    draft = ident.get("mtp_draft_model")
+    if D.is_mtp(arm):
+        if not M.same_path(draft, f):
+            return f"its log creates the MTP draft context against {draft!r}, not the new file {f!r}"
+    elif draft:
+        return f"a baseline whose log creates an MTP draft context, against {draft!r}"
+    return None
+
+
+def other_file(srv: dict, man: dict) -> str | None:
+    """What a server's log names other than the new file, the model it loads or its MTP draft
+    context, answered or not; None when it names nothing else. A server that never reached
+    the loader names nothing."""
+    ident = srv.get("server_identity") or {}
+    f = man.get("alt_target")
+    for what, got in (("the model", ident.get("model_path")), ("its MTP draft context", ident.get("mtp_draft_model"))):
+        if got and not M.same_path(got, f):
+            return f"{what} {got!r}"
+    return None
 
 
 # ---- one request ---------------------------------------------------------------------
@@ -261,7 +379,8 @@ def manifest_problems(man: dict, where: str, order: list[str], arms: list[str], 
                  "request_limits": {"all": limit} if limit is not None else "a registered limit",
                  "max_tokens": MAX_TOKENS, "stream": True, "nostream_suffix": D.NOSTREAM_SUFFIX,
                  "arm_streamed": {a: a != NOSTREAM for a in arms}, "request_body": REQUEST_BODY,
-                 "client_cpus": CLIENT_CPUS})
+                 "client_cpus": CLIENT_CPUS, "model_suffix": D.MODEL_SUFFIX,
+                 "arm_target": {a: man.get("alt_target") for a in arms}})
     if square:
         want.update({"schedule_seed": SEED, "order_mode": "williams", "repeats": REPEATS, "only_tags": None,
                      "block": None, "n_prompts": len(order)})
@@ -273,16 +392,35 @@ def manifest_problems(man: dict, where: str, order: list[str], arms: list[str], 
         out.append(f"{where} manifest server_bin is {man.get('server_bin')!r}, not one binary for each of {H.BUILDS}")
     if not square and not (man.get("only_tags") and all(t in order for t in man["only_tags"])):
         out.append(f"{where} manifest only_tags is {man.get('only_tags')!r}, not tags of the registered list")
-    if Path(man.get("target") or "").name != A.TARGET_NAME:
+    gate = man.get("crash_gate")
+    if not (isinstance(gate, list) and gate[:3] == ["bash", "bench/gpu_state.sh", "--expect-zeroed"]
+            and len(gate) == 4 and gate[3] == man.get("offsets_zeroed")):
+        out.append(f"{where} crash gate is {gate!r}, not the zeroed check against the clocks recorded at the zeroing")
+    return out
+
+
+def model_problems(man: dict, where: str) -> list[str]:
+    """Where a manifest's model files are not the registered ones: the old file's splits
+    (the registration's host section), which the runner hashes as MODEL_TARGET, and the new
+    file at the path Phase I's section gives with its splits' sha256."""
+    out = []
+    if Path(man.get("target") or "").name != A.TARGET_NAME or Path(man.get("target") or "").parent.name != "UD-IQ4_XS":
         out.append(f"{where} target is {man.get('target')!r}")
     reg = D.registered_target()
     got = {Path(x.get("path") or "").name: x.get("sha256") for x in man.get("target_files") or []}
     if not reg or got != {k: v[1] for k, v in reg.items()}:
         out.append(f"{where} target files hash to {got}, the registration {({k: v[1] for k, v in reg.items()})}")
-    gate = man.get("crash_gate")
-    if not (isinstance(gate, list) and gate[:3] == ["bash", "bench/gpu_state.sh", "--expect-zeroed"]
-            and len(gate) == 4 and gate[3] == man.get("offsets_zeroed")):
-        out.append(f"{where} crash gate is {gate!r}, not the zeroed check against the clocks recorded at the zeroing")
+    new = registered_new_file()
+    alt = man.get("alt_target") or ""
+    if new is None:
+        out.append("Phase I's section gives the new model file's path, sha256 and size other than once")
+    elif Path(alt).parts[-2:] != Path(new[0]).parts[-2:]:
+        out.append(f"{where} alt_target is {alt!r}, not the registered {new[0]}")
+    want = registered_new_files()
+    got = {(Path(x.get("path") or "").parent.name, Path(x.get("path") or "").name): x.get("sha256")
+           for x in man.get("alt_target_files") or []}
+    if not want or got != want:
+        out.append(f"{where} the new file's splits hash to {got}, the registration {want}")
     return out
 
 
@@ -309,6 +447,7 @@ def load(run_dir: Path) -> dict:
         problems.append("Phase I's section gives no single request limit")
     problems += manifest_problems(man, "sq1", order, list(ARMS), limit, square=True)
     material += H.material_problems(man, "sq1", want, tree, reg_prompt, reg_record)
+    material += model_problems(man, "sq1")
     if man.get("runner_sha256") != hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest():
         notes.append("the runner that ran is not byte-identical to bench/retest_runner.py in this tree")
     records = {}
@@ -323,9 +462,10 @@ def load(run_dir: Path) -> dict:
                     rman = D.read_json(f.parent / "manifest.json") or {}
                     problems += manifest_problems(rman, f.parent.name, order, [arm], limit, square=False, block=b)
                     material += H.material_problems(rman, f.parent.name, want, tree, reg_prompt, reg_record)
-                    if (rman.get("target_sha256"), rman.get("target_files")) != \
-                            (man.get("target_sha256"), man.get("target_files")):
-                        problems.append(f"{f.parent.name} hashed another target than sq1 did")
+                    material += model_problems(rman, f.parent.name)
+                    keys = ("target_sha256", "target_files", "alt_target", "alt_target_files")
+                    if [rman.get(x) for x in keys] != [man.get(x) for x in keys]:
+                        problems.append(f"{f.parent.name} hashed other model files than sq1 did")
                     if rman.get("offsets_zeroed") != man.get("offsets_zeroed"):
                         problems.append(f"{f.parent.name} ran against other zeroed clocks than sq1")
                 if isinstance(res, dict):
@@ -348,7 +488,12 @@ def load(run_dir: Path) -> dict:
     attempts = []
     for (rnd, arm, b), res in records.items():
         servers = {s.get("instance"): s for s in res.get("servers") or []}
-        why_srv = {k: H.server_problem(s, arm, man, want, mapped0) for k, s in servers.items()}
+        why_srv = {k: server_problem(s, arm, man, want, mapped0) for k, s in servers.items()}
+        # a server log or draft context naming another file: no verdicts ("Rules")
+        for k, s in servers.items():
+            other = other_file(s, man)
+            if other:
+                material.append(f"{rnd} {arm} rep{b} instance {k}: its server log names {other}, not the new file")
         for r in res.get("rows") or []:
             k = r.get("server_instance")
             why = (f"no record of its server instance {k}" if k not in servers else why_srv[k]) \
@@ -539,6 +684,14 @@ class Data:
             return x - y if x is not None and y is not None else None
         return self.build(f, self.order)
 
+    def wk(self, arm, ref, w):
+        """arm against ref in window w, over the pairs in which both responses reached it
+        (described: question 1 by window)."""
+        def f(p, b):
+            x, y = self.lw(arm, b, p, w), self.lw(ref, b, p, w)
+            return x - y if x is not None and y is not None else None
+        return self.build(f, self.order)
+
     def q2(self, arm, w):
         """Question 2: the log ratio of arm to the baseline in window w less the same
         in window 1, over the pairs in which both responses reached window w."""
@@ -550,7 +703,7 @@ class Data:
 
 
 def estimate(vals: dict, level: float, gone, units, max_out: int | None = None, min_units: int | None = None) -> dict:
-    """g_report's estimator over prompts: three blocks a prompt; judged with at most
+    """g_report's estimator over prompts: four blocks a prompt; judged with at most
     `max_out` of the units left out or short, or with at least `min_units` kept."""
     units = tuple(units)
     need = min_units if min_units is not None else len(units) - max_out
@@ -572,50 +725,52 @@ def known_negative_est(vals: dict, gone, units, max_out: int = MAX_OUT) -> dict:
     return est
 
 
-def h_values(arm: str, ref: str, order: list[str]) -> tuple[dict, set]:
-    """Phase H's per (prompt, block) log ratio of arm to ref, and its prompts left out."""
-    rows, out = phase_h()
+def m_values(arm: str, ref: str, order: list[str]) -> tuple[dict, set]:
+    """Phase M's per (prompt, block) log ratio of arm to ref, and its prompts left out."""
+    rows, out = phase_m()
     vals = {}
     for p in order:
-        for b in range(H.REPEATS):
+        for b in range(M.REPEATS):
             x, y = rows.get((arm, b, p)), rows.get((ref, b, p))
             if x and y:
                 vals[(p, b)] = D.rate(x) - D.rate(y)
     return vals, out
 
 
-def session_diff(vals_i: dict, gone_i, vals_h: dict, out_h: set, order: list[str], level: float) -> dict:
-    """Question 3(b): per prompt, this run's mean over its blocks less Phase H's mean
-    over its six, averaged over the prompts kept in both, with a prompt term and each
-    run's block term and Welch-Satterthwaite degrees of freedom."""
+def session_diff(vals_i: dict, gone_i, vals_r: dict, out_r: set, order: list[str], level: float,
+                 min_blocks_r: int = M.MIN_BLOCKS) -> dict:
+    """Question 3(b): per prompt, this run's mean over its blocks less the reference run's mean
+    over its own (Phase M's ten), averaged over the prompts kept in both, with a prompt term and
+    each run's block term and Welch-Satterthwaite degrees of freedom. A prompt needs four of
+    this run's blocks and `min_blocks_r` of the reference run's."""
     per_i: dict = {}
-    per_h: dict = {}
+    per_r: dict = {}
     for (p, b), v in vals_i.items():
         per_i.setdefault(p, {})[b] = v
-    for (p, b), v in vals_h.items():
-        per_h.setdefault(p, {})[b] = v
-    gone = [p for p in order if p in set(gone_i) or p in out_h]
+    for (p, b), v in vals_r.items():
+        per_r.setdefault(p, {})[b] = v
+    gone = [p for p in order if p in set(gone_i) or p in out_r]
     short = [p for p in order if p not in gone and (len(per_i.get(p, {})) < MIN_BLOCKS
-                                                     or len(per_h.get(p, {})) < H.MIN_BLOCKS)]
+                                                     or len(per_r.get(p, {})) < min_blocks_r)]
     kept = [p for p in order if p not in gone and p not in short]
     est = {"docs": kept, "gone": gone, "short": short, "judged": len(kept) >= len(order) - MAX_OUT,
            "m": None, "lo": None, "hi": None, "se": None, "df": None, "level": level}
     bi = sorted({b for p in kept for b in per_i[p]})
-    bh = sorted({b for p in kept for b in per_h[p]})
-    if len(kept) < 2 or len(bi) < 2 or len(bh) < 2:
+    br = sorted({b for p in kept for b in per_r[p]})
+    if len(kept) < 2 or len(bi) < 2 or len(br) < 2:
         est["judged"] = False
         return est
-    dp = [st.mean(per_i[p].values()) - st.mean(per_h[p].values()) for p in kept]
+    dp = [st.mean(per_i[p].values()) - st.mean(per_r[p].values()) for p in kept]
     pbi = [st.mean([per_i[p][b] for p in kept if b in per_i[p]]) for b in bi]
-    pbh = [st.mean([per_h[p][b] for p in kept if b in per_h[p]]) for b in bh]
+    pbr = [st.mean([per_r[p][b] for p in kept if b in per_r[p]]) for b in br]
     P = len(kept)
-    vp, vbi, vbh = st.variance(dp) / P, st.variance(pbi) / len(bi), st.variance(pbh) / len(bh)
-    se = math.sqrt(vp + vbi + vbh)
-    den = vp ** 2 / (P - 1) + vbi ** 2 / (len(bi) - 1) + vbh ** 2 / (len(bh) - 1)
+    vp, vbi, vbr = st.variance(dp) / P, st.variance(pbi) / len(bi), st.variance(pbr) / len(br)
+    se = math.sqrt(vp + vbi + vbr)
+    den = vp ** 2 / (P - 1) + vbi ** 2 / (len(bi) - 1) + vbr ** 2 / (len(br) - 1)
     df = se ** 4 / den if den > 0 else P - 1
     m = st.mean(dp)
     lo, hi = A.interval(m, se, df, level)
-    est.update(m=m, se=se, df=df, lo=lo, hi=hi, blocks=len(bi), blocks_h=len(bh))
+    est.update(m=m, se=se, df=df, lo=lo, hi=hi, blocks=len(bi), blocks_ref=len(br))
     return est
 
 
@@ -628,34 +783,43 @@ def comparisons(data: Data, long: list[str] | None) -> list[dict]:
         out.append({"family": family, "key": key, "arm": label, "arms": arms, "est": est})
     vals, gone = data.d(N2, NOSTREAM)
     add("known negative", "kn", f"{N2} against {NOSTREAM}", (N2, NOSTREAM), known_negative_est(vals, gone, o))
-    for arm in (N1, N2):
-        vals, gone = data.d(arm, BASE)
-        add("positive", arm, f"{arm} against {BASE}", (arm, BASE), estimate(vals, POS_LEVEL, gone, o, MAX_OUT))
-    vals, gone = data.d(N1, N2)
-    add("choice", "all", f"{N1} against {N2}, the 100 prompts", (N1, N2), estimate(vals, CHOICE_LEVEL, gone, o, MAX_OUT))
-    if long:
-        vals, gone = data.d(N1, N2, long)
-        e = estimate(vals, CHOICE_LEVEL, gone, long, MAX_OUT_LONG)
-    else:
-        e = estimate({}, CHOICE_LEVEL, [], [], min_units=1)
-    add("choice", "long", f"{N1} against {N2}, the long set", (N1, N2), e)
-    for arm in (N1, N2):
+    for n in DEPTHS:
+        vals, gone = data.d(ARM[n], BASE)
+        add("positive", n, f"{ARM[n]} against {BASE}", (ARM[n], BASE), estimate(vals, POS_LEVEL, gone, o, MAX_OUT))
+    # question 1: depth 2 against each alternative, on each set
+    for d in ALTS:
+        for s in SETS:
+            if s == "all":
+                vals, gone = data.d(N2, ARM[d])
+                e = estimate(vals, CHOICE_LEVEL, gone, o, MAX_OUT)
+            elif long:
+                vals, gone = data.d(N2, ARM[d], long)
+                e = estimate(vals, CHOICE_LEVEL, gone, long, MAX_OUT_LONG)
+            else:
+                e = estimate({}, CHOICE_LEVEL, [], [], min_units=1)
+            add("choice", (d, s), f"{N2} against {ARM[d]}, {SET_NAME[s]}", (N2, ARM[d]), e)
+    for n in DEPTHS:
         for w in (2, 3):
-            vals, gone = data.q2(arm, w)
-            add("window", (arm, w), f"{arm} against {BASE}, window {w} over window 1", (arm, BASE),
+            vals, gone = data.q2(ARM[n], w)
+            add("window", (n, w), f"{ARM[n]} against {BASE}, window {w} over window 1", (ARM[n], BASE),
                 estimate(vals, Q2_LEVEL, gone, o, min_units=MIN_WINDOW))
-    vals, gone = data.w1(N2, BASE)
-    e = estimate(vals, H_POS_LEVEL, gone, o, MAX_OUT)
-    add("phase h verdict", "faster", f"window 1, {N2} against {BASE}: faster", (N2, BASE), e)
-    add("phase h verdict", "eligible", f"window 1, {N2} against {BASE}: eligible", (N2, BASE), e)
-    vals, gone = data.w1(N1, N2)
-    add("phase h verdict", "slower", f"window 1, {N1} against {N2}: depth 1 more than 2 % slower", (N1, N2),
-        estimate(vals, H_CHOICE_LEVEL, gone, o, MAX_OUT))
-    for arm, ref in ((N2, BASE), (N1, N2)):
-        vals, gone = data.w1(arm, ref)
-        vh, outh = h_values(arm, ref, o)
-        add("phase h difference", (arm, ref), f"window 1, {arm} against {ref}, this run over Phase H", (arm, ref),
-            session_diff(vals, gone, vh, outh, o, Q3_LEVEL))
+    # question 3(a): Phase M's verdicts at Phase M's levels, on window 1
+    for n in DEPTHS:
+        vals, gone = data.w1(ARM[n], BASE)
+        e = estimate(vals, M_POS_LEVEL, gone, o, MAX_OUT)
+        add("phase m verdict", ("faster", n), f"window 1, {ARM[n]} against {BASE}: faster", (ARM[n], BASE), e)
+        add("phase m verdict", ("eligible", n), f"window 1, {ARM[n]} against {BASE}: eligible", (ARM[n], BASE), e)
+    for d in (1, 2, 4):
+        vals, gone = data.w1(ARM[d], ARM[M_REF])
+        add("phase m verdict", ("slower", d),
+            f"window 1, {ARM[d]} against {ARM[M_REF]}: {'' if M_VERDICTS[('slower', d)] else 'not '}more than 2 % "
+            f"slower", (ARM[d], ARM[M_REF]), estimate(vals, M_CHOICE_LEVEL, gone, o, MAX_OUT))
+    # question 3(b): the difference from Phase M's ten blocks
+    for n in DEPTHS:
+        vals, gone = data.w1(ARM[n], BASE)
+        vm, outm = m_values(ARM[n], BASE, o)
+        add("phase m difference", n, f"window 1, {ARM[n]} against {BASE}, this run over Phase M", (ARM[n], BASE),
+            session_diff(vals, gone, vm, outm, o, Q3_LEVEL))
     return out
 
 
@@ -666,14 +830,15 @@ def verdict(c: dict) -> str:
     if fam == "positive":
         return "faster" if e["lo"] > 0 else "not shown faster"
     if fam == "choice":
-        return SHOWN if e["hi"] < NEAR_BEST else "not shown more than 2 % slower"
+        return SHOWN if e["hi"] < NEAR_BEST else NOT_SHOWN
     if fam == "window":
         return "falls" if e["hi"] < 0 else "rises" if e["lo"] > 0 else "neither shown"
-    if fam == "phase h verdict":
-        hit = {"faster": e["lo"] > 0, "eligible": e["lo"] > WORTH_IT, "slower": e["hi"] < NEAR_BEST}[c["key"]]
-        return "recurs" if hit else "does not recur"
-    if fam == "phase h difference":
-        return "differs from Phase H" if e["lo"] > 0 or e["hi"] < 0 else "no difference shown"
+    if fam == "phase m verdict":
+        kind = c["key"][0]
+        hit = {"faster": e["lo"] > 0, "eligible": e["lo"] > WORTH_IT, "slower": e["hi"] < NEAR_BEST}[kind]
+        return "recurs" if hit == M_VERDICTS[c["key"]] else "does not recur"
+    if fam == "phase m difference":
+        return "differs from Phase M" if e["lo"] > 0 or e["hi"] < 0 else "no difference shown"
     raise ValueError(fam)
 
 
@@ -724,68 +889,120 @@ def crash_counts_as(c: dict, arm: str) -> str | None:
     return G.crash_counts_as(c, G.BASE if arm == BASE else arm)
 
 
-# ---- the decision -------------------------------------------------------------------
+# ---- question 1 and the decision ----------------------------------------------------
 def by_key(comps: list[dict]) -> dict:
     return {(c["family"], c["key"]): c for c in comps}
 
 
-def decision(comps: list[dict], failing: set, gated: bool, kn: str) -> dict:
-    """The registered decision: the depth later phases use, and what the README says."""
+def question_1(comps: list[dict]) -> dict:
+    """analysis/i2_predictions.py's rule on this run's verdicts: an alternative passes when
+    depth 2 is shown more than 2 % slower than it on both sets (a comparison not judged, or
+    with an arm failing the crash rule, shows nothing); among two or more, Phase A's form on
+    point estimates. `est` holds depth d over depth 2 on each judged set."""
     by = by_key(comps)
-    out = {"taken": False, "setting": "depth 2", "why": "", "readme": []}
-    faster = any(by[("positive", a)]["judged"] and by[("positive", a)]["verdict"] == "faster" for a in (N1, N2))
-    if gated or kn != "holds" or not faster:
+    shown, est = {}, {}
+    for d in ALTS:
+        for s in SETS:
+            c = by[("choice", (d, s))]
+            shown[(d, s)] = bool(c["judged"] and c["verdict"] == SHOWN)
+            if c["judged"] and c["est"]["m"] is not None:
+                est[(d, s)] = math.exp(-c["est"]["m"])
+    passing = [d for d in ALTS if all(shown[(d, s)] for s in SETS)]
+    worst = {d: min(est[(d, s)] for s in SETS) for d in passing}
+    ref = max(passing, key=lambda d: worst[d]) if passing else None
+    return {"shown": shown, "est": est, "passing": passing, "worst": worst, "ref": ref,
+            "chosen": I2.rule(shown, est)}
+
+
+def not_eligible(by: dict, n: int) -> str | None:
+    """Why depth n is not eligible, or None. A depth whose arm fails the crash rule is not judged
+    against the baseline (`judge`), and so not eligible."""
+    arm = ARM[n]
+    c = by[("positive", n)]
+    if not c["judged"]:
+        return f"{arm} against the baseline was not judged ({c['why']})"
+    if not c["est"]["lo"] > WORTH_IT:
+        return f"{arm}'s lower bound against the baseline, {G.ratio(c['est']['lo'])}, is not above 1.01"
+    return None
+
+
+def depths_named(ds) -> str:
+    ds = list(ds)
+    return f"depth {ds[0]}" if len(ds) == 1 else "depths " + ", ".join(str(d) for d in ds[:-1]) + f" and {ds[-1]}"
+
+
+def setting_name(depth: int) -> str:
+    return "no speculation" if depth == 0 else "the old file at depth 1" if depth == 1 else \
+        f"the new file at depth {depth}"
+
+
+def decision(comps: list[dict], failing: set, gated: bool, kn: str) -> dict:
+    """The registered decision (analysis/i2_predictions.py's `setting`): the depth and file
+    later phases use, and what the README says."""
+    by = by_key(comps)
+    out = {"taken": False, "setting": None, "file": None, "why": "", "readme": [], "q1": None}
+    faster = any(by[("positive", n)]["judged"] and by[("positive", n)]["verdict"] == "faster" for n in DEPTHS)
+    eligible = {n: not_eligible(by, n) is None for n in DEPTHS}
+    q1 = question_1(comps)
+    out["q1"] = q1
+    got = I2.setting(gated or kn != "holds", faster, failing, q1["chosen"], eligible)
+    bad2 = [a for a in (N2, NOSTREAM) if a in failing]
+    if gated or kn != "holds" or not faster or bad2:
         out["why"] = ("no verdicts in this run" if gated else
                       f"the known negative {'fails' if kn == 'fails' else 'is not judged'}" if kn != "holds" else
-                      f"neither {N1} nor {N2} is shown faster than no speculation over whole responses")
-        bad = [a for a in (N2, NOSTREAM) if a in failing]
-        if bad:
-            out["setting"] = "no speculation"
-            out["readme"].append(f"Later phases run without speculation until a registered rerun: {', '.join(bad)} "
+                      "no streamed MTP arm is shown faster than no speculation over whole responses")
+        if bad2:
+            out["setting"] = 0
+            out["readme"].append(f"Later phases run without speculation until a registered rerun: {', '.join(bad2)} "
                                  f"failed the crash rule in Phase I, and no decision was taken ({out['why']}).")
         else:
-            out["readme"].append(f"No decision was taken ({out['why']}): Phase H's setting, the #33778 build at "
-                                 f"depth 2, stays.")
+            out["readme"].append(f"No decision was taken ({out['why']}): Phase M's setting, the new file at depth 2, "
+                                 f"stays.")
+        assert got == ((0, None) if bad2 else None)
         return out
     out["taken"] = True
-    ch = [by[("choice", "all")], by[("choice", "long")]]
-    shown = all(c["judged"] and c["verdict"] == SHOWN for c in ch)
-
-    def not_eligible(arm):
-        c = by[("positive", arm)]
-        if arm in failing:
-            return f"{arm} failed the crash rule"
-        if not c["judged"]:
-            return f"{arm} against the baseline was not judged ({c['why']})"
-        if not c["est"]["lo"] > WORTH_IT:
-            return f"{arm}'s lower bound against the baseline, {G.ratio(c['est']['lo'])}, is not above 1.01"
-        return None
-    e1, e2 = not_eligible(N1), not_eligible(N2)
-    if shown:
-        out["setting"] = "depth 2" if e2 is None else "depth 1" if e1 is None else "no speculation"
+    depth, f = got
+    out["setting"], out["file"] = depth, f
+    chosen = q1["chosen"]
+    # question 1
+    unjudged = [(d, s) for d in ALTS for s in SETS if not by[("choice", (d, s))]["judged"]]
+    if not q1["passing"]:
+        line = ("Question 1: depth 2 was not shown more than 2 % slower than depth 1, 3 or 4 on both sets with "
+                "responses of up to 2,048 tokens, so no alternative passes and depth 2 stays.")
+    elif len(q1["passing"]) == 1:
+        line = (f"Question 1: depth 2 was shown more than 2 % slower than depth {chosen} on both sets with responses of "
+                f"up to 2,048 tokens, so depth {chosen} passes and is chosen.")
     else:
-        out["setting"] = "depth 1" if e1 is None else "depth 2" if e2 is None else "no speculation"
-    if out["setting"] == "depth 1" and not shown:
-        unjudged = [c for c in ch if not c["judged"]]
-        if unjudged:
-            out["readme"].append("Depth 1: question 1 could not be judged on " + " and ".join(
-                f"{'the 100 prompts' if c['key'] == 'all' else 'the long set'} ({c['why']})" for c in unjudged)
-                + ", and was read as not shown, so Phase A's rule keeps the smaller depth.")
-        else:
-            out["readme"].append("Depth 1: depth 1 was not shown more than 2 % slower than depth 2 on both sets "
-                                 "with responses of up to 2,048 tokens, so Phase A's rule gives depth 1.")
-    elif out["setting"] == "depth 1":
-        out["readme"].append(f"Depth 1: depth 1 was shown more than 2 % slower than depth 2 on both sets, but depth 2 "
-                             f"was not eligible ({e2}) and depth 1 was.")
-    elif out["setting"] == "depth 2" and shown:
-        out["readme"].append("Depth 2: depth 1 was shown more than 2 % slower than depth 2 on both sets.")
-    elif out["setting"] == "depth 2":
-        out["readme"].append(f"Depth 2: depth 1 was not eligible ({e1}).")
-    else:
-        bad = [a for a in (N1, N2) if a in failing]
-        why = (["MTP was not shown more than 1 % faster on these prompts, with responses of up to 2,048 tokens, "
-                "on this host"] if len(bad) < 2 else []) + ([f"{', '.join(bad)} failed the crash rule"] if bad else [])
+        line = (f"Question 1: depth 2 was shown more than 2 % slower than {depths_named(q1['passing'])} on both sets "
+                f"with responses of up to 2,048 tokens. Among them the choice is Phase A's on point estimates: each "
+                f"taken at its smaller estimate over the two sets ("
+                + ", ".join(f"depth {d} {q1['worst'][d]:.4f}" for d in q1["passing"])
+                + f"), the reference depth {q1['ref']}, and depth {chosen} the smallest depth at least 0.98 of it. "
+                  f"This choice among alternatives that pass is not tested.")
+    if unjudged:
+        line += (" Not judged, and read as not passing: " + "; ".join(
+            f"depth 2 against depth {d} on {SET_NAME[s]} ({by[('choice', (d, s))]['why']})" for d, s in unjudged) + ".")
+    out["readme"].append(line)
+    # eligibility
+    if depth == 0:
+        bad = [ARM[n] for n in DEPTHS if ARM[n] in failing]
+        why = (["MTP was not shown more than 1 % faster at any depth on these prompts, with responses of up to 2,048 "
+                "tokens, on this host"] if len(bad) < len(DEPTHS) else []) + \
+            ([f"{', '.join(bad)} failed the crash rule"] if bad else [])
         out["readme"].append(f"No speculation: {'; '.join(why)}.")
+    elif depth == chosen:
+        out["readme"].append(f"Depth {depth}: the depth question 1 gives, and it is eligible.")
+    elif depth == SETTING:
+        out["readme"].append(f"Depth 2: depth {chosen}, which question 1 gives, is not eligible "
+                             f"({not_eligible(by, chosen)}), and depth 2 is.")
+    else:
+        why = f"depth {chosen}, which question 1 gives, is not eligible ({not_eligible(by, chosen)})"
+        if chosen != SETTING:
+            why += f", nor is depth 2 ({not_eligible(by, SETTING)})"
+        out["readme"].append(f"Depth {depth}: {why}; depth {depth} is the smallest eligible depth.")
+    if depth == 1:
+        out["readme"].append("Depth 1 runs on the old file, as Phase M decided for the depth-1 settings, since the new "
+                             "head was shown slower there; this run does not measure the old file.")
     return out
 
 
@@ -794,8 +1011,8 @@ def predictions(comps: list[dict], failing: set, gated: bool, kn: str, material:
     """Each registered prediction scored: (statement, outcome). A prediction is not
     scored when a comparison it uses has no verdict or an arm it involves fails the
     crash rule; in a run without verdicts prediction 1 alone is scored, on the
-    known negative's interval, when it was judged and the run's prompt file and
-    build are the registered ones."""
+    known negative's interval, when it was judged and the run's prompt file, build
+    and model file are the registered ones."""
     by = by_key(comps)
     rng = registered_ranges()
     out = []
@@ -808,8 +1025,8 @@ def predictions(comps: list[dict], failing: set, gated: bool, kn: str, material:
     elif e["judged"] and not material and not set(kc["arms"]) & failing:
         res = "hit" if e["lo"] >= KN_LO and e["hi"] <= KN_HI else "miss"
     else:
-        res = ("not scored: no verdicts in this run, and the run's prompt file or build is not the registered one"
-               if e["judged"] and material else
+        res = ("not scored: no verdicts in this run, and the run's prompt file, build or model file is not the "
+               "registered one" if e["judged"] and material else
                "not scored: the known negative is not judged")
     if e["m"] is not None and res.startswith(("hit", "miss")):
         res += f" ({G.ratio(e['m'])}, {G.ratio(e['lo'])} to {G.ratio(e['hi'])})"
@@ -826,57 +1043,59 @@ def predictions(comps: list[dict], failing: set, gated: bool, kn: str, material:
 
     def r2(c):
         return D.round2(math.exp(c["est"]["m"]))
-    pos = [by[("positive", a)] for a in (N1, N2)]
-    out.append(scored("2. both MTP arms faster than the baseline over whole responses, and both eligible", pos,
-                      lambda c: c["verdict"] == "faster" and c["est"]["lo"] > WORTH_IT))
-    ch = [by[("choice", "all")], by[("choice", "long")]]
+    pos = [by[("positive", n)] for n in DEPTHS]
+    out.append(scored("2. each of the four streamed MTP arms faster than the baseline over whole responses, and "
+                      "eligible", pos, lambda c: c["verdict"] == "faster" and c["est"]["lo"] > WORTH_IT))
+    ch = [by[("choice", (d, s))] for s in SETS for d in ALTS]
     r3 = rng.get(3)
     if r3 is None:
         out.append(("3. the point estimates over whole responses", "not scored: the registration's ranges not read"))
     else:
         cs = pos + ch
-        keys = ["pos " + N1, "pos " + N2, "all", "long"]
         name, res = scored("3. over whole responses, rounded to two decimals: " + ", ".join(
-            f"{c['arm']} {r3[k][0]:.2f} to {r3[k][1]:.2f}" for c, k in zip(cs, keys)), cs,
-            lambda c: D.rounds_within(math.exp(c["est"]["m"]), r3[keys[cs.index(c)]]))
+            f"{c['arm']} {r3[(c['family'], c['key'])][0]:.2f} to {r3[(c['family'], c['key'])][1]:.2f}" for c in cs),
+            cs, lambda c: D.rounds_within(math.exp(c["est"]["m"]), r3[(c["family"], c["key"])]))
         if res in ("hit", "miss"):
             res += " (" + ", ".join(f"{c['arm']} {r2(c)}" for c in cs) + ")"
         out.append((name, res))
-    name, res = scored("4. the choice shows depth 1 more than 2 % slower over the 100 prompts and not over the long "
-                       "set, so the two-set rule gives depth 1", ch,
-                       lambda c: (c["verdict"] == SHOWN) == (c["key"] == "all"))
-    if res in ("hit", "miss"):
-        res += f" ({ch[0]['verdict']}; {ch[1]['verdict']})"
-    out.append((name, res))
-    win = [by[("window", (a, w))] for a in (N1, N2) for w in (2, 3)]
+    if not rng.get(4):
+        out.append(("4. depth 2 not shown more than 2 % slower than depth 1, 3 or 4 on either set",
+                    "not scored: the registration's statement not read"))
+    else:
+        name, res = scored("4. depth 2 not shown more than 2 % slower than depth 1, 3 or 4 on either set, so no "
+                           "alternative passes and the depth stays at 2", ch, lambda c: c["verdict"] == NOT_SHOWN)
+        if res in ("hit", "miss"):
+            res += " (" + "; ".join(f"{c['arm']}: {c['verdict']}" for c in ch) + ")"
+        out.append((name, res))
+    win = [by[("window", (n, w))] for n in DEPTHS for w in (2, 3)]
     r5 = rng.get(5)
     if r5 is None:
-        out.append(("5. MTP's gain in windows 2 and 3 over window 1", "not scored: the registration's range not read"))
+        out.append(("5. MTP's gain in windows 2 and 3 against window 1", "not scored: the registration's range not read"))
     else:
-        name, res = scored(f"5. MTP's gain in windows 2 and 3 over window 1 rounds to {r5[0]:.2f} to {r5[1]:.2f} at "
-                           f"each depth, and no change is shown either way", win,
-                           lambda c: D.rounds_within(math.exp(c["est"]["m"]), r5) and c["verdict"] == "neither shown")
+        name, res = scored(f"5. MTP's gain in windows 2 and 3 against window 1 rounds to {r5[0]:.2f} to {r5[1]:.2f} at "
+                           f"each of depths 1 to 4 (the point estimates)", win,
+                           lambda c: D.rounds_within(math.exp(c["est"]["m"]), r5))
         if res in ("hit", "miss"):
-            res += " (" + ", ".join(f"{c['arm']} {r2(c)}, {c['verdict']}" for c in win) + ")"
+            res += " (" + ", ".join(f"depth {c['key'][0]} window {c['key'][1]} {r2(c)}" for c in win) + ")"
         out.append((name, res))
     r6 = rng.get(6)
-    q3 = [by[("phase h verdict", k)] for k in ("faster", "eligible", "slower")]
-    q3b = [by[("phase h difference", (N2, BASE))], by[("phase h difference", (N1, N2))]]
+    q3 = [c for c in comps if c["family"] == "phase m verdict"]
+    q3b = [by[("phase m difference", n)] for n in DEPTHS]
     if r6 is None:
-        out.append(("6. window 1 against Phase H", "not scored: the registration's numbers not read"))
+        out.append(("6. window 1 against Phase M", "not scored: the registration's numbers not read"))
     else:
-        want = {q3[0]["arm"]: r6[0], q3[2]["arm"]: r6[1]}
-
         def ok6(c):
-            if c["family"] == "phase h verdict":
-                return c["verdict"] == "recurs" and (c["arm"] not in want
-                                                     or D.round2(math.exp(c["est"]["m"])) == D.round2(want[c["arm"]]))
+            if c["family"] == "phase m verdict":
+                k = c["key"]
+                return c["verdict"] == "recurs" and (k[0] != "faster" or r2(c) == D.round2(r6[k[1]]))
             return c["verdict"] == "no difference shown"
-        name, res = scored(f"6. on window 1, {N2} over {BASE} rounds to {r6[0]:.2f} and {N1} over {N2} to "
-                           f"{r6[1]:.2f}; Phase H's three verdicts recur; neither ratio is shown to differ from Phase H",
+        name, res = scored("6. on window 1, depths 1 to 4 over the baseline round to "
+                           + ", ".join(f"{r6[n]:.2f}" for n in DEPTHS)
+                           + "; Phase M's verdicts recur; for no depth is window 1 shown to differ from Phase M",
                            q3 + q3b, ok6)
         if res in ("hit", "miss"):
-            res += (f" ({r2(q3[0])}, {r2(q3[2])}; " + ", ".join(c["verdict"] for c in q3 + q3b) + ")")
+            res += (" (" + ", ".join(str(r2(by[("phase m verdict", ("faster", n))])) for n in DEPTHS) + "; "
+                    + ", ".join(c["verdict"] for c in q3 + q3b) + ")")
         out.append((name, res))
     return out
 
@@ -917,6 +1136,11 @@ def gates(run_dir: Path, data: dict) -> list[str]:
                                 rf"{len(H.BUILDS)} builds, 0 differences$", env, re.M):
         why.append("env.txt does not record every file of both builds with its record's sha256")
         data["material"].append("the builds' files are not recorded as the record's")
+    new = registered_new_file()
+    if new is None or not re.search(rf"^new model file: {re.escape(new[0])} sha256 {new[1]} \({new[2]} bytes\)$",
+                                    env, re.M) or not re.search(r"^model check: checked: 4 files, 3 distinct", env, re.M):
+        why.append("env.txt does not record both model files hashed against their registered sha256")
+        data["material"].append("the model files are not recorded as checked against the registration")
     if not (run_dir / "gpu_state_after.txt").exists():
         why.append("the clock-state check at the end of the run is not recorded")
     for f in ("OFFSETS_NOT_RESTORED", "STOPPED.txt"):
@@ -987,7 +1211,7 @@ def described(run_dir: Path, data: dict, tab: dict, out: set, comps: list[dict],
                          f"tok/s, tokens a step {GM.fmt(mean(x['tokens_a_step'] for x in xs))}")
         print(f"- {arm}: " + "; ".join(parts))
     # the ratios weighted by tokens
-    for arm, ref in ((N1, BASE), (N2, BASE), (N1, N2), (N2, NOSTREAM)):
+    for arm, ref in (*((ARM[n], BASE) for n in DEPTHS), *((N2, ARM[d]) for d in ALTS), (N2, NOSTREAM)):
         keys = [(b, t) for (a, b, t) in tab if a == arm and (ref, b, t) in tab and t not in out]
 
         def tot_rate(x):
@@ -997,6 +1221,14 @@ def described(run_dir: Path, data: dict, tab: dict, out: set, comps: list[dict],
         ra, rb = tot_rate(arm), tot_rate(ref)
         print(f"- weighted by tokens, {arm} against {ref}: {GM.fmt(ra / rb if ra and rb else None, '.4f')} over "
               f"{len(keys)} request pairs")
+    # every comparison of question 1 by window, over the pairs that reached it
+    for d in ALTS:
+        parts = []
+        for w, _ in IS.WINDOWS:
+            vals, _ = gd.wk(N2, ARM[d], w)
+            vals = {k: v for k, v in vals.items() if k[0] not in out}
+            parts.append(f"window {w} {G.ratio(mean(vals.values()))} over {len(vals)} request pairs")
+        print(f"- question 1 by window, {N2} against {ARM[d]}: " + "; ".join(parts))
     # lengths
     for arm in ARMS:
         rows = [a["row"] for a in tab.values() if a["arm"] == arm]
@@ -1058,12 +1290,15 @@ def described(run_dir: Path, data: dict, tab: dict, out: set, comps: list[dict],
 
 
 def comparison_values(gd: Data, long) -> list[dict]:
-    """Each comparison's per (prompt, block) values, in `comparisons`' order (Phase H's
-    run left out of the differences)."""
-    out = [gd.d(N2, NOSTREAM)[0], gd.d(N1, BASE)[0], gd.d(N2, BASE)[0], gd.d(N1, N2)[0],
-           gd.d(N1, N2, long or [])[0]]
-    out += [gd.q2(a, w)[0] for a in (N1, N2) for w in (2, 3)]
-    out += [gd.w1(N2, BASE)[0], gd.w1(N2, BASE)[0], gd.w1(N1, N2)[0], gd.w1(N2, BASE)[0], gd.w1(N1, N2)[0]]
+    """Each comparison's per (prompt, block) values, in `comparisons`' order (Phase M's run left
+    out of the differences)."""
+    out = [gd.d(N2, NOSTREAM)[0]]
+    out += [gd.d(ARM[n], BASE)[0] for n in DEPTHS]
+    out += [gd.d(N2, ARM[d], None if s == "all" else (long or []))[0] for d in ALTS for s in SETS]
+    out += [gd.q2(ARM[n], w)[0] for n in DEPTHS for w in (2, 3)]
+    out += [gd.w1(ARM[n], BASE)[0] for n in DEPTHS for _ in ("faster", "eligible")]
+    out += [gd.w1(ARM[d], ARM[M_REF])[0] for d in (1, 2, 4)]
+    out += [gd.w1(ARM[n], BASE)[0] for n in DEPTHS]
     return out
 
 
@@ -1145,19 +1380,32 @@ def reading(run_dir: Path, data: dict) -> int:
         print(f"\nThe known negative {'fails' if kn == 'fails' else 'is not judged'}: no comparison but it gives a "
               f"verdict.")
 
-    print("\n## Decision")
+    print("\n## Question 1")
     dec = decision(comps, failing, gated, kn)
-    if not dec["taken"]:
-        print(f"- no decision ({dec['why']}): " + ("later phases run without speculation"
-                                                   if dec["setting"] == "no speculation"
-                                                   else "Phase H's setting, the #33778 build at depth 2, stays"))
+    q1 = dec["q1"]
+    for d in ALTS:
+        print(f"- depth {d}: " + "; ".join(
+            f"{SET_NAME[s]} {'shown' if q1['shown'][(d, s)] else 'not shown'}"
+            + (f" (depth {d} over depth 2 {q1['est'][(d, s)]:.4f})" if (d, s) in q1["est"] else "") for s in SETS)
+            + ("; passes" if d in q1["passing"] else "; does not pass"))
+    if q1["passing"]:
+        print(f"- passing: {depths_named(q1['passing'])}; the reference depth {q1['ref']}; chosen depth {q1['chosen']} "
+              f"(the choice among alternatives that pass is not tested)")
     else:
-        print(f"- later phases: the #33778 build, {dec['setting']}; the setting applies to one request at a time, "
-              f"with thinking on, on prompts below 65,536 tokens; responses past 2,048 tokens were not measured")
+        print("- no alternative passes: depth 2")
+
+    print("\n## Decision")
+    if not dec["taken"]:
+        print(f"- no decision ({dec['why']}): " + ("later phases run without speculation until a registered rerun"
+                                                   if dec["setting"] == 0
+                                                   else "Phase M's setting, the new file at depth 2, stays"))
+    else:
+        print(f"- later phases: the #33778 build, {setting_name(dec['setting'])}; the setting applies to one request at "
+              f"a time, with thinking on, on prompts below 65,536 tokens; responses past 2,048 tokens were not measured")
     for line in dec["readme"]:
         print(f"- the README says: {line}")
-    print("- requests of 65,536 tokens or more keep Phase G's depth 1, and phases with thinking off or requests in "
-          "flight keep depth 1; questions 2 and 3 change nothing")
+    print("- requests of 65,536 tokens or more, and phases with thinking off or requests in flight, keep what Phase M "
+          "decided for them, the old file at depth 1; this run changes nothing there; questions 2 and 3 change nothing")
     print("- measured with the card at stock clocks (both offsets at 0)")
 
     print("\n## Predictions")

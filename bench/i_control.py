@@ -9,15 +9,19 @@
         tree differs in PREREGISTRATION.md alone (analysis/g_report.py's
         `pilot_commit_problems`)
 
-PREREGISTRATION.md, Phase I, "Load pilot". The pilot (bench/run_d.sh
-D_PILOT=load-i1) starts each of the four arms once with the run's argv and
-request bodies, with both clock offsets at 0, warms it up and sends the first
-two prompts of bench/prompts/h_prompts.jsonl, the first of them in the long
-set. The registered checks, Phase H's control's (bench/h_control.py) on the
-#33778 build: each server's commit, the libraries' sha256, the MTP arms' logged
-`n_max`, `n_min`, `p_min` and `backend_sampling`, a baseline that drafts
-nothing, peak memory at least 512 MiB under the 24,123 MiB CUDA reports, and
-stock clocks; and Phase I's: each streamed request meets "Rules" (the runner
+PREREGISTRATION.md, Phase I, "Load pilot" as the revision of 2026-12-12 restates
+it. The pilot (bench/run_d.sh D_PILOT=load-i1) starts each of the six arms once
+on the new model file with the run's argv and request bodies, with both clock
+offsets at 0, warms it up and sends the first two prompts of
+bench/prompts/h_prompts.jsonl, the first of them in the long set. The registered
+checks, Phase H's control's (bench/h_control.py) on the #33778 build: each
+server's commit, the libraries' sha256, the MTP arms' logged `n_max`, `n_min`,
+`p_min` and `backend_sampling`, a baseline that drafts nothing, peak memory at
+least 512 MiB under the 24,123 MiB CUDA reports, and stock clocks; Phase M's
+checks of the file: both files hashed against their registered sha256 (env.txt),
+the manifest's files, each server's log naming the new file as the model it
+loads and each MTP server's draft context created against it, answered or not,
+a baseline creating none; and Phase I's: each streamed request meets "Rules" (the runner
 checked its stream as it read it: its closing events in order, the fields of
 every chunk with `timings`, no counter falling, only the registered chunks
 without `timings`, the final `predicted_n` equal to the usage's
@@ -26,6 +30,10 @@ response reaches. The pilot keeps counts and the checks' outcomes, not the
 timings (bench/retest_runner.py's I_PILOT_ROW). Recorded, not checked: whether
 the streamed and non-streamed depth-2 responses have the same text, the
 windows reached and the ends placed late.
+
+A pilot on the old file, such as results/pilot/iload_20261210_001039 (the four
+arms registered before the revision), is refused: the revision requires a new
+pilot on the new file.
 """
 from __future__ import annotations
 
@@ -42,6 +50,7 @@ import d_report as D  # noqa: E402
 import g_report as G  # noqa: E402
 import h_report as H  # noqa: E402
 import i_report as I  # noqa: E402
+import m_report as M  # noqa: E402
 
 
 def _bench(name: str):
@@ -76,6 +85,19 @@ def read_json(p: Path):
     return GC.read_json(p)
 
 
+def old_file_problem(man) -> str | None:
+    """Why the pilot ran the design registered before the revision of 2026-12-12, or None: no
+    model suffix (every arm on the old file), or the four arms registered then."""
+    if not isinstance(man, dict):
+        return None
+    arms = sorted(man.get("arms") or {})
+    old = sorted(D.RUNS["h1"]["arms"][3:] + [f"{D.RUNS['h1']['arms'][5]}{D.NOSTREAM_SUFFIX}"])
+    if man.get("model_suffix") != D.MODEL_SUFFIX or arms == old:
+        return (f"{SUB}/manifest.json is a pilot on the old file (model suffix {man.get('model_suffix')!r}, arms "
+                f"{arms}): Phase I's revision of 2026-12-12 needs a pilot of its six arms on the new file")
+    return None
+
+
 def manifest_problem(man, want: dict | None, tree: str | None) -> str | None:
     """Why the pilot's manifest is not the registered pilot, or None."""
     if not isinstance(man, dict):
@@ -89,7 +111,8 @@ def manifest_problem(man, want: dict | None, tree: str | None) -> str | None:
             "build_record": {"path": H.HB.RECORD_REL, "sha256": I.registered_record_sha()},
             "build_expect": want, "build_tree": tree, "stream": True, "nostream_suffix": D.NOSTREAM_SUFFIX,
             "arm_streamed": {a: a != I.NOSTREAM for a in ARMS}, "request_body": I.REQUEST_BODY,
-            "client_cpus": I.CLIENT_CPUS}
+            "client_cpus": I.CLIENT_CPUS, "model_suffix": D.MODEL_SUFFIX,
+            "arm_target": {a: man.get("alt_target") for a in ARMS}}
     bad = {k: man.get(k) for k, v in need.items() if man.get(k) != v}
     if bad:
         return f"{SUB}/manifest.json is not the registered pilot: {sorted(bad)}"
@@ -141,6 +164,10 @@ def control(pilot: Path) -> dict:
         why.append("env.txt does not record a Phase I load pilot (pilot: load-i1)")
     if not git:
         why.append("env.txt records no commit")
+    new = I.registered_new_file()
+    if new is None or not re.search(rf"^new model file: {re.escape(new[0])} sha256 {new[1]} \({new[2]} bytes\)$",
+                                    env, re.M) or not re.search(r"^model check: checked: 4 files, 3 distinct", env, re.M):
+        why.append("env.txt does not record both model files hashed against their registered sha256")
     if not (pilot / "RUN_COMPLETE").exists():
         why.append("the driver did not write RUN_COMPLETE")
     if (pilot / "STOPPED.txt").exists():
@@ -160,10 +187,14 @@ def control(pilot: Path) -> dict:
     if builds is None:
         why.append(bwhy)
     man = read_json(sub / "manifest.json")
+    old = old_file_problem(man)
+    if old:
+        why.append(old)
     p = manifest_problem(man, want, tree)
     if p:
         why.append(p)
     man = man if isinstance(man, dict) else {}
+    why += I.model_problems(man, f"{SUB}/manifest.json:")
     if want is not None and man.get("server_lib_sha256") != {b: want[b]["lib_sha256"] for b in H.BUILDS}:
         why.append(f"{SUB}/manifest.json: the libraries beside the two binaries are not the record's")
     order, _ = H.prompt_meta()
@@ -194,14 +225,28 @@ def control(pilot: Path) -> dict:
         lost = sorted({str(x.get("server_instance")) for x in rows if x.get("server_instance") not in servers})
         if lost:
             why.append(f"{arm}: requests answered by server instance {', '.join(lost)}, which the record does not list")
+        f = man.get("alt_target")
         for k, s in servers.items():
-            got = (s.get("server_identity") or {}).get("commit") or ""
+            ident = s.get("server_identity") or {}
+            got = ident.get("commit") or ""
             if any(x.get("server_instance") == k for x in rows):
-                p = H.server_problem(s, arm, man, want, mapped0)
+                # each server that answered: the run's checks of a counted request's server, the file's among them
+                p = I.server_problem(s, arm, man, want, mapped0)
                 if p:
                     why.append(f"{arm} instance {k}: {p}")
-            elif got and want is not None and not want[ALT]["commit"].startswith(got):
-                why.append(f"{arm} instance {k}: its server log names commit {got!r}, not the {ALT} build's")
+            else:
+                if got and want is not None and not want[ALT]["commit"].startswith(got):
+                    why.append(f"{arm} instance {k}: its server log names commit {got!r}, not the {ALT} build's")
+                # every server that loaded a model names the new file, answered or not
+                if ident.get("model_path") and not M.same_path(ident["model_path"], f):
+                    why.append(f"{arm} instance {k}: its server log names the model {ident['model_path']!r}, not the "
+                               f"new file {f!r}")
+                draft = ident.get("mtp_draft_model")
+                if ident.get("model_path") and D.is_mtp(arm) and not M.same_path(draft, f):
+                    why.append(f"{arm} instance {k}: its log creates the MTP draft context against {draft!r}, not the "
+                               f"new file {f!r}")
+                elif not D.is_mtp(arm) and draft:
+                    why.append(f"{arm} instance {k}: a baseline whose log creates an MTP draft context")
             facts = s.get("server_log_facts") if isinstance(s.get("server_log_facts"), dict) else {}
             if D.is_mtp(arm) and facts.get("spec_params"):
                 need = {**D.PARAMS[D.stem(arm)], "backend_sampling": 1}
