@@ -27,6 +27,8 @@ Inputs:
   response that ran to 2,048.
 - Phase B's report through analysis/i_predictions.py (the K/V cache), and the
   new file's record, docs/weights/UD-IQ4_XS-mtp1207.mtp_verify.json.
+- PREREGISTRATION.md's Phase M results, for the square's time against its
+  estimate.
 
 In a git work tree the script refuses a run directory that holds a file git
 does not track or a tracked file that was modified. Python 3 standard library
@@ -80,7 +82,7 @@ CHOICE_ONE_SIDED = 1 - ALPHA / len(ALTS)                 # Phase A's one-sided 9
 CHOICE_TWO_SIDED = 1 - 2 * ALPHA / len(ALTS)
 Q2_LEVEL = 1 - ALPHA / (len(ARM) * 2)                    # four depths x two later windows
 Q3_LEVEL = 1 - ALPHA / len(ARM)                          # four ratios, each against Phase M
-NEAR = IP.NEAR                                           # 0.98
+NEAR = IP.NEAR                                           # 0.98: more than 2 % slower below it
 WORTH = MP.WORTH                                         # 1.01
 EQUIV = IP.EQUIV                                         # 0.01
 Q2_MIN = IP.Q2_MIN                                       # 20
@@ -89,8 +91,8 @@ SCENARIOS = {
     "b": "past 512 tokens every MTP arm decodes at depth 1's rate (the deeper drafts' margin gone, MTP's gain kept)",
     "c": "past 512 tokens every MTP arm decodes at the baseline's rate (MTP's gain gone)",
 }
-# the designs the user chose among, 2026-12-11: (arms, blocks); the square needs a block for each
-# arm, two when the number of arms is odd
+# the designs considered on 2026-12-11: (arms, blocks); the square needs a block for each arm, two
+# when the number of arms is odd (tests/test_i2_predictions.py holds each to it)
 OPTIONS = {
     "four arms without the baseline": ((ARM[1], ARM[2], ARM[3], ARM[2]), 4),
     "five arms (no depth 4)": ((BASE, ARM[1], ARM[2], ARM[3], ARM[2]), 10),
@@ -159,17 +161,34 @@ def m_figures() -> dict:
     for n in (3, 4, 5):
         if ("post's claim", MP.NEW[n], ARM[2]) not in fam:
             raise SystemExit(f"{M_REPORT}: no post's claim row for {MP.NEW[n]}")
-    m = grab(M_REPORT, r"^- the reference: depth (\d); near it: .*; chosen: depth (\d); the new file's setting: "
+    if ("positive control", MP.NEW[5], BASE) not in fam:
+        raise SystemExit(f"{M_REPORT}: no positive control row for {MP.NEW[5]}")
+    m = grab(M_REPORT, r"^- the reference: depth (\d); near it: (.*); chosen: depth (\d); the new file's setting: "
                        r"depth (\d)$")
-    if (int(m.group(1)), int(m.group(3))) != (3, SETTING):
+    if (int(m.group(1)), int(m.group(4))) != (3, SETTING):
         raise SystemExit(f"{M_REPORT}: the reference is not depth 3 or the setting not depth {SETTING}")
+    if int(m.group(3)) != SETTING:
+        raise SystemExit(f"{M_REPORT}: the depth chosen is not depth {SETTING}")
+    if [int(x) for x in re.findall(r"depth (\d)", m.group(2))] != [2, 3, 4, 5]:
+        raise SystemExit(f"{M_REPORT}: the depths near the reference are not 2, 3, 4 and 5")
+    req = grab(M_REPORT, r"^# Phase M, \S+: (\d+) of (\d+) requests counted$")
+    counted, total = int(req.group(1)), int(req.group(2))
+    if counted != total:
+        raise SystemExit(f"{M_REPORT}: {counted} of {total} requests counted, not every one")
+    crashes = [(int(a), int(b)) for a, b in re.findall(
+        r"^- \S+ against \S+: (\d+) own crashes against the baseline's (\d+);", text, re.M)]
+    if len(crashes) != 8:
+        raise SystemExit(f"{M_REPORT}: {len(crashes)} lines of the crash rule, not eight")
+    if any(a or b for a, b in crashes):
+        raise SystemExit(f"{M_REPORT}: a crash in the crash rule's lines")
     cap = grab(M_REPORT, r"^- over only the prompts whose every request reached 512 tokens: \d+ requests, (\d+) "
                          r"prompts left out; .*post's claim " + re.escape(ARM[3]) + " against " + re.escape(ARM[2])
                + r" ([0-9.]+) not judged")
     vs_h = {a: x for a, x in re.findall(r"^- (\S+) against Phase H's run of it: ([0-9.]+) \(", text, re.M)}
     if len(vs_h) != 3:
         raise SystemExit(f"{M_REPORT}: not three arms against Phase H's run")
-    return {"fam": fam, "cap_out": int(cap.group(1)), "cap_32": cap.group(2), "vs_h": vs_h}
+    return {"fam": fam, "cap_out": int(cap.group(1)), "cap_32": cap.group(2), "vs_h": vs_h, "total": total,
+            "crash_lines": len(crashes)}
 
 
 def m_square_time() -> tuple[str, str, str]:
@@ -214,9 +233,11 @@ def pilot_steps(hrows: dict, long_set: list) -> dict:
 
 
 # ------------------------------------------------------------- the model ----
-def modelled(rows: dict, arm: str, blk: int, tag: str, sc: str, k: float, length: int = CAP) -> tuple[int, float]:
+def modelled(rows: dict, arm: str, blk: int, tag: str, sc: str, k: float, length: int = CAP,
+             fast: tuple | None = None) -> tuple[int, float]:
     """(tokens, decode ms) of `arm`'s response in this run under scenario `sc`: a response Phase M
-    cut at the cap runs to `length` tokens; one that stopped before it is the same response."""
+    cut at the cap runs to `length` tokens; one that stopped before it is the same response.
+    `fast` (arm, f): that arm's tokens past the cap run f times as fast as the scenario has them."""
     r = rows[(arm, blk, tag)]
     n, ms = r["predicted_n"], r["predicted_ms"]
     if n < CAP_M or length == CAP_M:
@@ -227,15 +248,29 @@ def modelled(rows: dict, arm: str, blk: int, tag: str, sc: str, k: float, length
     if sc == "c" and arm != BASE:
         src = BASE
     s = rows[(src, blk, tag)]
-    per = s["predicted_ms"] / s["predicted_n"]
+    per = s["predicted_ms"] / s["predicted_n"] / (fast[1] if fast and fast[0] == arm else 1.0)
     return length, ms + (length - CAP_M) * per * IP.kv_factor(k, r["usage_prompt_tokens"], CAP_M + 1, length)
 
 
-def model_estimate(rows, a, b, prompts, blocks, sc, k) -> float:
+def model_estimate(rows, a, b, prompts, blocks, sc, k, fast=None) -> float:
     def lr(arm, blk, t):
-        n, ms = modelled(rows, arm, blk, t, sc, k)
+        n, ms = modelled(rows, arm, blk, t, sc, k, fast=fast)
         return math.log(n / ms)
     return math.exp(st.mean(st.mean(lr(a, blk, t) - lr(b, blk, t) for blk in blocks) for t in prompts))
+
+
+def needed(rows, d: int, prompts, blocks, k: float, target: float) -> float:
+    """How many times its own rate (scenario a) depth d's tokens past the cap would have to run for
+    depth 2 over depth d to fall to `target`."""
+    def ratio(f):
+        return model_estimate(rows, ARM[SETTING], ARM[d], prompts, blocks, "a", k, fast=(ARM[d], f))
+    lo, hi = 1.0, 4.0
+    if ratio(lo) <= target or ratio(hi) > target:
+        raise SystemExit(f"depth {d}: the speed-up that reaches {target:.4f} is not between {lo} and {hi}")
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if ratio(mid) > target else (lo, mid)
+    return (lo + hi) / 2
 
 
 def arm_run_s(rows, arm, order, blocks, sc, k, arm_over, req_over, length=CAP) -> float:
@@ -256,29 +291,37 @@ def geo_pairs(rows, a, b, blocks, prompts) -> float:
 def rule(shown: dict, est: dict) -> int:
     """Question 1. shown[(d, s)]: depth 2 shown more than 2 % slower than alternative d on set s
     ("all", "long"); est[(d, s)]: the estimate of depth d over depth 2 there. Depth 2 is left only
-    for an alternative shown so on both sets; among two or more, the one whose smaller estimate
-    over the two sets is the higher, a tie at four decimals to the smaller depth."""
+    for an alternative shown so on both sets. Among two or more, by point estimates, untested: the
+    smallest, unless a larger one is more than 2 % faster than it, the alternatives taken in order of
+    depth, each by its smaller estimate over the two sets."""
     passing = [d for d in ALTS if all(shown.get((d, s), False) for s in SETS)]
     if not passing:
         return SETTING
-    worst = {d: round(min(est[(d, s)] for s in SETS), 4) for d in passing}
-    return max(passing, key=lambda d: (worst[d], -d))
+    worst = {d: min(est[(d, s)] for s in SETS) for d in passing}
+    choice = passing[0]
+    for d in passing[1:]:
+        if worst[choice] / worst[d] < NEAR:
+            choice = d
+    return choice
 
 
-def setting(gated: bool, pc_any: bool, failing: set, chosen: int, eligible: dict) -> int | None:
-    """The decision: None when none is taken (Phase M's setting stays), 0 for no speculation.
+def setting(gated: bool, pc_any: bool, failing: set, chosen: int, eligible: dict) -> tuple | None:
+    """The decision as (depth, file): None when none is taken (Phase M's setting stays), (0, None) for
+    no speculation, and depth 1 on the old file, where Phase M left the depth-1 settings.
     `gated`: no verdicts, or the known negative failed or was not judged; `pc_any`: some MTP arm
     shown faster than the baseline; `failing`: the arms that fail the crash rule; `chosen`: the
     rule's depth with failing arms taken out; `eligible[n]` with failing arms taken out. A depth-2 arm
     that fails leaves the known negative not judged, so it gates the decision whatever `gated` says."""
     if gated or not pc_any or ARM[2] in failing or NOSTREAM in failing:
-        return 0 if ARM[2] in failing or NOSTREAM in failing else None
+        return (0, None) if ARM[2] in failing or NOSTREAM in failing else None
     ok = {n: eligible.get(n, False) and ARM[n] not in failing for n in DEPTHS}
     if ok.get(chosen):
-        return chosen
-    if ok[SETTING]:
-        return SETTING
-    return min((n for n in DEPTHS if ok[n]), default=0)
+        depth = chosen
+    elif ok[SETTING]:
+        depth = SETTING
+    else:
+        depth = min((n for n in DEPTHS if ok[n]), default=0)
+    return (0, None) if depth == 0 else (depth, "old" if depth == 1 else "new")
 
 
 # ------------------------------------------------------------ the text ----
@@ -322,6 +365,10 @@ def listed(xs) -> str:
     return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
 
 
+def prob(p: float) -> str:
+    return "below 0.001" if p < 0.001 else f"{p:.3f}"
+
+
 def r2(x: float) -> str:
     return str(D.round2(x))
 
@@ -361,9 +408,7 @@ def figures() -> str:
     pil = pilot_steps(hrows, long_set)
     m_hours = m_square_time()
     B = BLOCKS
-    if B % 2:
-        raise SystemExit("an odd number of arms takes two blocks for each")
-    words = {3: "three", 4: "four", 5: "five", 6: "six", 10: "ten"}
+    words = {3: "three", 4: "four", 5: "five", 6: "six", 8: "eight", 10: "ten"}
 
     print("# Phase I on the new file: predictions and planning figures\n")
     print("Written by `analysis/i2_predictions.py`. A derivation, not evidence; every input is named where it "
@@ -389,13 +434,29 @@ def figures() -> str:
     pcm = {n: fam[("positive control", ARM[n], BASE)] for n in DEPTHS}
     chm = {n: fam[("choice", ARM[n], ARM[3])] for n in (1, 2, 4)}
     clm = {n: fam[("post's claim", MP.NEW[n], ARM[2])] for n in (3, 4, 5)}
+    pc5 = fam[("positive control", MP.NEW[5], BASE)]
+    # the words below state these of Phase M's verdicts; stop when the report says otherwise
+    if any(pcm[n][3] != "faster; eligible" for n in DEPTHS):
+        raise SystemExit("Phase M's report: a depth of 1 to 4 not faster and eligible, as question 3(a) says")
+    if chm[1][3] != "more than 2 % slower":
+        raise SystemExit("Phase M's report: depth 1 not more than 2 % slower than depth 3, as question 3(a) says")
+    if not chm[2][3] == chm[4][3] == "near":
+        raise SystemExit("Phase M's report: depth 2 or 4 not near depth 3, as question 3(a) says")
+    if not clm[3][3] == clm[4][3] == "not shown either way":
+        raise SystemExit("Phase M's report: depth 3 or 4 against depth 2 shown, where the text says neither was")
+    if not float(pc5[0]) < min(float(pcm[n][0]) for n in (2, 3, 4)):
+        raise SystemExit("Phase M's report: depth 5 is not the slowest of depths 2 to 5")
+    if not float(pcm[3][0]) > float(pcm[2][0]):
+        raise SystemExit("Phase M's report: depth 3 is not faster against the baseline than depth 2")
     print("\nFrom `" + M_REPORT + "`: the positive control (99 %) " + "; ".join(
         f"depth {n} {pcm[n][0]} ({pcm[n][1]} to {pcm[n][2]}, {pcm[n][3]})" for n in DEPTHS)
         + "; against depth 3, the reference, " + "; ".join(f"depth {n} {chm[n][0]} ({chm[n][3]})" for n in (1, 2, 4))
         + "; against depth 2, " + "; ".join(f"depth {n} {clm[n][0]} ({clm[n][3]})" for n in (3, 4, 5))
         + f"; over the {P - mf['cap_out']} prompts at which every request reached 512 tokens, depth 3 over depth "
         f"2 {mf['cap_32']} (not judged). The old file's arms against Phase H's run of them: "
-        + ", ".join(f"`{a}` {x}" for a, x in mf["vs_h"].items()) + ".")
+        + ", ".join(f"`{a}` {x}" for a, x in mf["vs_h"].items()) + f". Depth 5 against the baseline {pc5[0]}. "
+        f"Phase M chose depth {SETTING} with depths 2, 3, 4 and 5 near depth 3; {mf['total']:,} of {mf['total']:,} "
+        f"requests counted, and none of the {mf['crash_lines']} lines of its crash rule has a crash.")
     moved = max(abs(math.log(float(x))) for x in mf["vs_h"].values())
     print(f"\nTwo sessions of the same arms moved by at most {100 * (math.exp(moved) - 1):.2f} %. Phase M's "
           f"square ran {m_hours[0]} h against its estimate of {m_hours[1]} to {m_hours[2]} h.")
@@ -523,6 +584,17 @@ def figures() -> str:
     if not stays:
         raise SystemExit("the model no longer keeps depth 2; the predictions' words do not fit")
     p_any_set = max(max(v) for v in p_set.values())
+    print("\nEach probability below 0.001 is printed so in the revision. None of the scenarios lets a deeper draft "
+          "gain past 512 tokens. In scenario a, the factor by which an alternative's tokens past 512 would have to "
+          "run faster than its own Phase M rate for depth 2 over it to reach the threshold:\n")
+    print("| alternative | the 100 prompts | the long set |")
+    print("|---|---|---|")
+    fast = {}
+    for d in ALTS:
+        for s, ps in (("all", order), ("long", long_set)):
+            fast[(d, s)] = needed(rows, d, ps, blocks, k, thr[(d, s)])
+        print(f"| {d} | {fast[(d, 'all')]:.4f} ({100 * (fast[(d, 'all')] - 1):.1f} %) | "
+              f"{fast[(d, 'long')]:.4f} ({100 * (fast[(d, 'long')] - 1):.1f} %) |")
 
     print("\n## The rule on patterns of verdicts\n")
     print("`rule` in this script, the reference for `analysis/i_report.py`: each row's verdicts (depth 2 shown more "
@@ -536,9 +608,12 @@ def figures() -> str:
         ("depth 3 on the long set alone", {(3, "long"): True}, {}),
         ("depth 1 on the 100 prompts, depth 3 on the long set", {(1, "all"): True, (3, "long"): True}, {}),
         ("depth 3 on both", {(3, "all"): True, (3, "long"): True}, {}),
-        ("depths 3 and 4 on both, depth 4's smaller estimate higher",
+        ("depths 3 and 4 on both, depth 4's smaller estimate 1 % higher",
          {(3, s): True for s in SETS} | {(4, s): True for s in SETS},
          {(3, "all"): 1.06, (3, "long"): 1.03, (4, "all"): 1.05, (4, "long"): 1.04}),
+        ("depths 3 and 4 on both, depth 4's smaller estimate 3 % higher",
+         {(3, s): True for s in SETS} | {(4, s): True for s in SETS},
+         {(3, "all"): 1.06, (3, "long"): 1.03, (4, "all"): 1.07, (4, "long"): 1.06}),
         ("depths 1 and 3 on both, equal smaller estimates",
          {(1, s): True for s in SETS} | {(3, s): True for s in SETS},
          {(1, "all"): 1.04, (1, "long"): 1.03, (3, "all"): 1.05, (3, "long"): 1.03}),
@@ -558,13 +633,14 @@ def figures() -> str:
           "once for the step.\n")
     print("| depth | tokens a step | gain, window 1 | window 2 over 1 | window 3 over 1 |")
     print("|---|---|---|---|---|")
-    q2 = []
+    q2, q2_cells = [], {}
     for n in DEPTHS:
         tau = tokens_a_step(rows, ARM[n], long_set, blocks)
         kd = [k * (pt_l + mm) for mm in mids]
         w = [(IP.window_gain(tau, gl[n], kd[0], kd[i], n + 1), IP.window_gain(tau, gl[n], kd[0], kd[i], 1))
              for i in (1, 2)]
         q2 += [x for pair in w for x in pair]
+        q2_cells[n] = w
         print(f"| {n} | {tau:.3f} | {gl[n]:.4f} | " + " | ".join(f"{a:.4f} to {b:.4f}" for a, b in w) + " |")
 
     # ---- precision
@@ -576,6 +652,18 @@ def figures() -> str:
     q3u = [HP.pct(IP.session_half_width(terms[("pc", n)], P, B, len(blocks), Q3_LEVEL, False)) for n in DEPTHS]
     q2w = {(n, p, up): HP.pct(HP.half_width(IP.doubled(terms[("pcl", n)], up), p, B, Q2_LEVEL))
            for n in DEPTHS for p in (Q2_MIN, PL) for up in (True, False)}
+    # would the model's change be shown? the end of its range farther from 1 against each stand-in's
+    # half-width, over the long set's prompts
+    q2_raw = {(n, up): HP.half_width(IP.doubled(terms[("pcl", n)], up), PL, B, Q2_LEVEL)
+              for n in DEPTHS for up in (True, False)}
+    shown_q2 = {up: [(n, w + 2) for n in DEPTHS for w in (0, 1)
+                     if max(abs(math.log(x)) for x in q2_cells[n][w]) > q2_raw[(n, up)]] for up in (True, False)}
+    if shown_q2[True]:
+        raise SystemExit("with the upper stand-in the model's change in a window would be shown; prediction 5's "
+                         "words do not fit")
+    if not shown_q2[False]:
+        raise SystemExit("with the lower stand-in no window change of the model would be shown; prediction 5's "
+                         "words do not fit")
     print(f"- the known negative's {lv(KN_LEVEL)} % half-width, blocks only: {kn} (KN), {kk} (K)")
     print(f"- the positive control's {lv(PC_LEVEL)} % half-widths, depths 1 to 4: " + ", ".join(pcs))
     print(f"- question 3's {lv(Q3_LEVEL)} % half-widths against Phase M's {len(blocks)} blocks, depths 1 to 4: "
@@ -583,6 +671,9 @@ def figures() -> str:
     print(f"- question 2's {lv(Q2_LEVEL)} % half-widths, lower to upper stand-in: " + "; ".join(
         f"depth {n} {q2w[(n, Q2_MIN, False)]} to {q2w[(n, Q2_MIN, True)]} with {Q2_MIN} prompts and "
         f"{q2w[(n, PL, False)]} to {q2w[(n, PL, True)]} with {PL}" for n in DEPTHS))
+    print(f"- the model's change in a window (its range's end farther from 1) beyond question 2's half-width with "
+          f"{PL} prompts: with the lower stand-in at " + listed(f"depth {n} window {w}" for n, w in shown_q2[False])
+          + "; with the upper stand-in at none")
 
     # ---- cost
     print("\n## Cost\n")
@@ -593,8 +684,6 @@ def figures() -> str:
     print("|---|---|---|---|---|---|---|")
     cost = {}
     for name, (arms, nb) in OPTIONS.items():
-        if (len(arms) % 2 == 0 and nb != len(arms)) or (len(arms) % 2 and nb != 2 * len(arms)):
-            raise SystemExit(f"{name}: not the blocks the runner's square needs")
         v = {sc: nb * sum(arm_run_s(rows, a, order, blocks, "a" if sc == "lower" else sc, k, arm_over, req_over,
                                     CAP_M if sc == "lower" else CAP) for a in arms) / 3600
              for sc in ("lower", "a", "b", "c")}
@@ -602,6 +691,8 @@ def figures() -> str:
         print(f"| {name} | {len(arms)} x {nb} | {len(arms) * nb * P:,} | " + " | ".join(
             f"{v[sc]:.2f}" for sc in ("lower", "a", "b", "c")) + " |")
     reg = cost["six arms (registered)"]
+    up_to = math.ceil(reg["c"])
+    print(f"\nThe registered design is planned at up to about {up_to} h before the pilot, crashes and retries.")
 
     print("\n## Levels and thresholds\n")
     print(f"- known negative {lv(KN_LEVEL)} %, within {1 - EQUIV:.2f} to {1 + EQUIV:.2f}")
@@ -625,7 +716,9 @@ def figures() -> str:
         "4. Depth 2 is not shown more than 2 % slower than depth 1, 3 or 4 on either set, so no alternative "
         "passes and the depth stays at 2 (scored on the six verdicts).",
         f"5. MTP's gain in windows 2 and 3 against window 1 rounds to {span(min(q2), max(q2))} at each of depths 1 "
-        "to 4, and no change is shown either way.",
+        "to 4 (scored on the point estimates). Whether a change is shown is not predicted: with the lower "
+        "stand-in for question 2's terms the end of the model's range farther from 1 would be shown at "
+        + listed(f"depth {n} window {w}" for n, w in shown_q2[False]) + ", and with the upper stand-in at none.",
         "6. On window 1, depths 1 to 4 over the baseline round to " + ", ".join(
             r2(float(pcm[n][0])) for n in DEPTHS) + ", as in Phase M; Phase M's verdicts recur; for no depth is "
         "window 1 shown to differ from Phase M.",
@@ -642,7 +735,8 @@ def figures() -> str:
         "depth 2, and its \"What the outcome changes next\" said that Phase I's registration would be revised to "
         "run on the new file, before any Phase I data and in a commit of its own; this is that revision. The "
         "text above stays as it was written. Where this revision replaces a part of it, the part is named, and "
-        "for the run this revision holds; the 2026-12-09 revision's reading of a stream stands. Every planning "
+        "for the run this revision holds. Of the 2026-12-09 revision, the item on prediction 4 is replaced by "
+        "prediction 4 below, and the other items, the reading of a stream among them, stand. Every planning "
         "figure below is printed by `analysis/i2_predictions.py`, whose output is "
         "`analysis/i2_predictions_output.md`, and `python3 analysis/i2_predictions.py --section` prints this "
         "subsection whole.",
@@ -682,6 +776,13 @@ def figures() -> str:
         f"of {PL}, `max_tokens` {CAP} and the streamed and non-streamed bodies. On the new file in Phase M, the "
         f"baseline and depths 1 to 3 reached the 512-token cap at all {PL} prompts of the long set in every block, "
         f"and depth 4 at {at_cap[ARM[4]]}.",
+        "**Streaming and the known negative** (changes to the paragraph above). On the new file the tokens sent "
+        "a second are not most at depth 2: in Phase M, at the 512-token cap, depth 3 ran at "
+        f"{pcm[3][0]} of the baseline's rate and depth 2 at {pcm[2][0]}. The known negative stays the depth-2 "
+        "server, Phase M's setting, so it shows that streaming and the reader cost the depth-2 arm less than 1 % "
+        "of its whole-response rate, not the arm that sends the most tokens a second; a cost that rises with the "
+        "tokens sent a second would be larger at depth 3. Every other comparison sets streamed arms against each "
+        "other or against Phase M, in place of Phase H.",
         f"**Rules** (changes to \"Rules\" above). Each MTP arm, `spec-mtpe-nN-pr33778{MP.SUFFIX}` for N = 1 to 4 "
         f"and `{NOSTREAM}`, is tested in the "
         f"crash rule against `{BASE}`. A comparison needs, for each prompt kept, {words[MIN_BLOCKS]} of the "
@@ -704,18 +805,24 @@ def figures() -> str:
         f"that ratio (the upper end of the two-sided {lv(CHOICE_TWO_SIDED)} % interval) lies below {NEAR}: Phase "
         "A's one-sided 95 %, Bonferroni over the three alternatives within a set. An alternative passes when depth "
         "2 is shown so against it on both sets. Depth 2 is left only for an alternative that passes; if none "
-        "passes, depth 2 stays. If two or more pass, the choice is the one whose smaller estimate over the two "
-        "sets (depth d over depth 2) is the higher, and a tie at four decimals goes to the smaller depth.",
+        "passes, depth 2 stays. If two or more pass, the choice is the smallest of them, unless a larger one is "
+        "more than 2 % faster than it by point estimates: each alternative is taken at its smaller estimate over "
+        "the two sets (depth d over depth 2), and a larger one replaces the choice when the choice's smaller "
+        f"estimate over the larger one's lies below {NEAR}, the alternatives taken in order of depth. This choice "
+        "among alternatives that pass is not "
+        "tested, and the README says so.",
         f"- **Question 2, the windows:** as above, at depths 1 to 4 and windows 2 and 3, "
         f"`spec-mtpe-nN-pr33778{MP.SUFFIX}` against `{BASE}`, {lv(Q2_LEVEL)} % (Bonferroni over eight).",
         f"- **Question 3, window 1 against Phase M:** over the 100 prompts, window 1, each "
         f"`spec-mtpe-nN-pr33778{MP.SUFFIX}` over `{BASE}` for N = 1 to 4, against Phase M's run of the same arms "
-        f"(`{RUN_M}`: not streamed, the 512-token cap, ten blocks), in place of Phase H's. (a) Phase M's verdicts "
+        f"(`{RUN_M}`: not streamed, the 512-token cap, {words[len(blocks)]} blocks), in place of Phase H's. (a) "
+        "Phase M's verdicts "
         f"at Phase M's levels: each depth faster than no speculation and eligible ({lv(MP.PC_LEVEL)} %), and "
         "against depth 3, Phase M's reference, depth 1 shown more than 2 % slower and depths 2 and 4 not "
         f"(one-sided {lv(MP.CHOICE_ONE_SIDED)} % upper bound against {NEAR}); each recurs or does not. (b) The "
-        "difference of this run's window 1 from Phase M, as above with Phase M's ten blocks in place of Phase "
-        f"H's six, {lv(Q3_LEVEL)} % (Bonferroni over four): window 1 differs from Phase M, or no difference is "
+        f"difference of this run's window 1 from Phase M, as above with Phase M's {words[len(blocks)]} blocks in "
+        f"place of Phase H's {words[len(hblocks)]}, {lv(Q3_LEVEL)} % (Bonferroni over four): window 1 differs "
+        "from Phase M, or no difference is "
         "shown. A difference has the three sources named above, with Phase M's shorter drafts near its cap in "
         "place of Phase H's.",
         "Why the rule is so. Leaving depth 2 is the union, over the three alternatives, of an intersection over "
@@ -728,10 +835,14 @@ def figures() -> str:
         "other leave no depth shown faster than depth 2 on both. Every alternative that passes has been shown more "
         "than 2 % faster than depth 2 on both sets, so choosing among two or more changes nothing in that error; "
         "the smaller of an alternative's two estimates takes each at the set less favourable to it, as the rule "
-        "asks both sets to agree. The other choice considered, the higher estimate over the 100 prompts, would "
-        "let the 100 prompts decide alone, where a prompt whose responses stop early weighs as much as one whose "
-        "responses run on, which is what the long set was added against. A tie goes to the smaller depth, as "
-        "Phase A's rule prefers the smaller depth.",
+        "asks both sets to agree. Among them the smallest is kept unless a larger one is more than 2 % faster, "
+        "as Phase A's rule keeps the smaller depth unless the larger is shown more than 2 % faster; here no test "
+        "separates the alternatives, so the 2 % is read on point estimates, and a difference smaller than the "
+        "rule's own margin does not move the depth. Two other choices were considered: the higher estimate over "
+        "the 100 prompts, which would let the 100 prompts decide alone, where a prompt whose responses stop early "
+        "weighs as much as one whose responses run on, which is what the long set was added against; and the "
+        "higher of the smaller estimates, which would take the larger depth for any difference, however small, "
+        "with nothing tested between them.",
         "**Decision** (replacing \"Decision\" above). No decision is taken, and Phase M's setting, the new file at "
         "depth 2, stays, if no verdicts are computed, if the known negative fails or is not judged, or if no "
         "streamed MTP arm is shown faster than no speculation over whole responses; then, if "
@@ -741,15 +852,19 @@ def figures() -> str:
         "no speculation. A comparison with an arm that fails the crash rule is not judged; an alternative whose "
         "arm fails it, or that is not judged on a set, does not pass; a depth not judged, or whose arm fails the "
         "crash rule, is not eligible; a failure of either depth-2 arm leaves the known negative not judged, and "
-        "no decision is taken. The README says which case it was and why.",
+        "no decision is taken. If the setting is depth 1, later phases run depth 1 on the old file, as Phase M "
+        "decided for the depth-1 settings, since the new head was shown slower there; this run does not measure "
+        "the old file, and the README says so. The README says which case it was and why.",
         "The setting applies to one request at a time, with thinking on, on prompts below 65,536 tokens, on the "
-        "#33778 build and the new file; responses past 2,048 tokens were not measured. Requests of 65,536 tokens "
+        "#33778 build and the new file, or the old file at depth 1; responses past 2,048 tokens were not "
+        "measured. Requests of 65,536 tokens "
         "or more, and phases with thinking off or requests in flight, keep what Phase M decided for them, the old "
         "file at depth 1; this run changes nothing there. Questions 2 and 3 change nothing; the README reports "
         "them beside the decision.",
         "Described, not judged, besides those above: each depth's rate and tokens a step by window, and every "
         "comparison of question 1 by window and by kind.",
-        "**Predictions** (replacing \"Predictions\" above). From `analysis/i2_predictions.py`, a derivation and "
+        "**Predictions** (replacing \"Predictions\" above, its list and the two paragraphs after it). From "
+        "`analysis/i2_predictions.py`, a derivation and "
         "not evidence. Phase M's requests on the new file are carried past 512 tokens block by block as above: a "
         "response Phase M cut at the cap runs to 2,048 tokens, and one that stopped before it is the same "
         "response; past 512 tokens (a) each arm keeps its own rate on that prompt, (b) every MTP arm decodes at "
@@ -758,28 +873,40 @@ def figures() -> str:
         "of the rate at 16,384 tokens of context), as above. Phase M's terms by prompt and block stand for this "
         "run's.",
         *preds,
-        "Under the model, depth 2 is left with probability at most " + ", ".join(
-            f"{p_left[sc]:.3f} in scenario {sc}" for sc in SCENARIOS) + ", the sum over the three alternatives of "
-        "the chance that one passes on both sets; on either set alone no alternative is shown with probability "
-        f"above {p_any_set:.3f} in any scenario. Question 1 is therefore expected to leave depth 2 where it is, "
-        "and the run's main yield is question 2 and the rates of responses that run to 2,048 tokens, which no "
-        "phase has measured.",
+        "Under the model, depth 2 is left with probability " + (
+            f"{prob(max(p_left.values()))} in each scenario" if len({prob(p) for p in p_left.values()}) == 1
+            else ", ".join(f"{prob(p_left[sc])} in scenario {sc}" for sc in SCENARIOS))
+        + " (at most the sum over the three alternatives of the chance that one passes on both sets); on either "
+        f"set alone no alternative is shown with probability above {p_any_set:.3f} in any scenario. None of the "
+        "scenarios lets a deeper draft gain past 512 tokens, and the low chance follows from that: in scenario "
+        "a, depth 2 is left for an alternative only if that alternative's tokens past 512 run faster than its "
+        "own Phase M rate by about " + "; ".join(
+            f"{100 * (fast[(d, 'all')] - 1):.1f} % over the 100 prompts and {100 * (fast[(d, 'long')] - 1):.1f} % "
+            f"over the long set at depth {d}" for d in ALTS) + ". Question 1 is therefore expected to leave depth 2 "
+        "where it is; what the run measures that no phase has is question 2 and the rates of responses that run "
+        "to 2,048 tokens. Where the model's change in a window lies within question 2's half-width, question 2 "
+        "may show nothing either way even if the model is right. Prediction 6 may fail, most likely at depths 3 "
+        "and 4: here the step that generates token 512 may add up to the depth's tokens to window 1, while "
+        "Phase M's server shortened its drafts near the cap.",
         f"What is known of the position in a response. The load pilot on the old file sent `{tag}`, in the long "
         f"set, and each streamed arm's response ran to 2,048 tokens. Its tokens a step over the whole response "
         f"were {pil[1][2]:.3f} at depth 1 and {pil[2][2]:.3f} at depth 2, against {pil[1][1]:.3f} and "
-        f"{pil[2][1]:.3f} over the same prompt's first 512 tokens in Phase H, the same in all six blocks; taking "
+        f"{pil[2][1]:.3f} over the same prompt's first 512 tokens in Phase H, the same in all "
+        f"{words[len(hblocks)]} blocks; taking "
         f"the pilot's first 512 tokens as Phase H's, tokens 513 to 2,048 ran at {pil[1][3]:.3f} and "
         f"{pil[2][3]:.3f}, so tokens a step did not fall after token 512 in this one response (described). Not "
         "checked: that the pilot's first 512 tokens were Phase H's text, since the pilot keeps a sha256 of the "
         "whole text only, and the rate, since it keeps no time; it is one prompt and one request an arm, on the "
-        "old file. Phase H's lower gain at the cap was between prompts, not within a response: none of its "
-        "requests was streamed, each arm's response to a prompt had the same length in every block, and "
-        f"`{h2}` over `{hb}`, geometric means of per-request ratios, was {g_cap:.4f} over the {len(both_cap)} "
-        "prompts at which both reached the cap and "
-        f"{g_below:.4f} over the {len(both_below)} at which both stopped before it. On the new file in Phase M, "
-        "MTP's gain at depths 1 to 4 was " + ", ".join(f"{gl[n]:.4f}" for n in DEPTHS) + " over the long set and "
-        + ", ".join(f"{go[n]:.4f}" for n in DEPTHS) + f" over the other {len(others)} prompts, again between "
-        "prompts. The model's windows (prediction 5) take the cache's growth alone.",
+        "old file. Phase H's lower gain at the cap was measured between prompts: `"
+        f"{h2}` over `{hb}`, geometric means of per-request ratios, was {g_cap:.4f} over the {len(both_cap)} "
+        f"prompts at which both reached the cap and {g_below:.4f} over the {len(both_below)} at which both "
+        "stopped before it. None of its requests was streamed, so it holds no rate within a response, and the "
+        "prompts that reached the cap are also those whose responses ran longest; how much of the difference is "
+        "the kind of prompt and how much the position in a response is what question 2 asks. On the new file "
+        "Phase M measured the same between prompts: MTP's gain at depths 1 to 4 was " + ", ".join(
+            f"{gl[n]:.4f}" for n in DEPTHS) + " over the long set and " + ", ".join(f"{go[n]:.4f}" for n in DEPTHS)
+        + f" over the other {len(others)} prompts. The model's windows (prediction 5) take the cache's growth "
+        "alone.",
         "A prediction is not scored when a comparison it uses is not judged or gives no verdict, or when it "
         "involves an arm that fails the crash rule, with one exception: in a run without verdicts prediction 1 "
         "alone is scored, on the known negative's interval, when the known negative was judged and the run's "
@@ -804,21 +931,24 @@ def figures() -> str:
         f"**Cost** (replacing \"Cost\" above). {len(ARMS) * B * P:,} requests: {reg['a']:.2f} h (scenario a) to "
         f"{reg['c']:.2f} h (c) if every response Phase M cut runs to 2,048 tokens, and {reg['lower']:.2f} h if "
         f"none runs past 512, from Phase M's rates and Phase H's {arm_over:.1f} s an arm-run and {req_over:.3f} s "
-        "a request beyond decoding. The pilot, crashes and retries add to it, and so may loading the file from "
-        f"disk: Phase M's square ran {m_hours[0]} h against an estimate of {m_hours[1]} to {m_hours[2]} h that "
-        "left it out. No crash is planned for: Phase M's 10,000 requests had none.",
+        f"a request beyond decoding: up to about {up_to} h. The pilot, crashes and retries add to it, and so may "
+        f"loading the file from disk: Phase M's square ran {m_hours[0]} h against an estimate of {m_hours[1]} to "
+        f"{m_hours[2]} h that left it out. No crash is planned for: Phase M's {mf['total']:,} requests had none.",
         f"**Load pilot** (replacing \"Load pilot\" above). Before the run, `D_PILOT=load-i1`, with the offsets at "
         f"0, starts each of the {words[len(ARMS)]} arms once with the run's argv and request bodies, warms it up "
-        "and sends the first two prompts, the first of them in the long set. Its check is the one above, for "
-        "these arms, and, as Phase M's pilot checked, that each server's log names the new file and each MTP "
+        "and sends the first two prompts, the first of them in the long set. Its check is that of the \"Load "
+        "pilot\" registered above, for these arms, and, as Phase M's pilot checked, that each server's log names "
+        "the new file and each MTP "
         f"server creates its draft context against it. The pilot `{PILOT_OLD}` ran the old file and the four "
         "arms registered before this revision, so it does not let this run start: a new pilot on the new file is "
         "required. The run accepts a pilot of its own commit, or of an ancestor whose tree differs from the run's "
         "in this file alone.",
-        "**What the harness must change.** Beyond \"What the harness must do\" above:",
+        "**What the harness must change** (changes to \"What the harness must do\" above: the items below "
+        "replace its first item and, in its last, \"with Phase H's run read for question 3\"; its other items "
+        "stand). Written out in `bench/I_HARNESS.md` before any of them, as the first harness was:",
         f"- run the {words[len(ARMS)]} arms in one {len(ARMS)} x {len(ARMS)} Williams square of {words[B]} blocks "
         f"shuffled with seed {SEED}, each with `-m` naming the new file and Phase M's argv at its depth, the two "
-        "depth-2 arms with the same argv;",
+        "depth-2 arms with the same argv, and `LOAD_I1` the same arms;",
         "- `bench/retest_runner.py` resolving `-mtp1207` and `-nostream` together under Phase I's settings, "
         "`-nostream` outermost, an arm's file and its stream read from its name;",
         "- with `D_RUN=i1` and `D_PILOT=load-i1`, read the new file's path, sha256 and size from this section "
@@ -827,11 +957,14 @@ def figures() -> str:
         "- refuse a request whose server log does not name the new file;",
         "- `bench/d_argv_check.py --i1` and `analysis/d_report.py`'s `RUNS[\"i1\"]` for the six arms, the new "
         "file, the six blocks and the seed;",
-        "- `bench/i_control.py` for the six arms, with Phase M's checks of the file, refusing a pilot on the old "
-        "file;",
-        f"- `analysis/i_report.py`: this revision's families, levels, rule, decision, predictions and described "
-        f"items, question 3 read against `{RUN_M}`, the crash rule against `{BASE}`, the registered numbers read "
-        "from this revision's sentences, and each new guard with a mutation the suite kills.",
+        "- `bench/i_control.py` for the six arms, with Phase M's checks of the file: each server's log names it "
+        "and each MTP server's draft context (`mtp_draft_model`) is it; a pilot on the old file refused;",
+        f"- `analysis/i_report.py`: this revision's families, levels, rule, decision with its file, predictions "
+        f"and described items; {words[MIN_BLOCKS]} of the {words[B]} blocks a prompt, in place of three of four; "
+        "no verdicts from a run whose model file's sha256 differs from the one above or whose server log, or MTP "
+        f"draft context, names another file; question 3 read against `{RUN_M}` in place of Phase H's run; the "
+        f"crash rule against `{BASE}`; the registered numbers read from this revision's sentences; and each new "
+        "guard with a mutation the suite kills.",
         "**Not in this phase** (replacing the list above). The old file; the stock build; depths above 4; thinking "
         "off; requests in flight; long prompts; responses past 2,048 tokens; streaming's cost on the baseline, "
         "which the known negative does not measure; the card with its clock offsets.",
