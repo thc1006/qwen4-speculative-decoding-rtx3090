@@ -187,8 +187,8 @@ class TheInputs(unittest.TestCase):
             with self.subTest(family="positive control", arm=arm), edited(
                     I2.M_REPORT, lambda t: t.replace(f"| positive control | {arm} against", "| kontrol | x against")):
                 stops(self, I2.m_figures, "no positive control row")
-        for n in (1, 2, 4):
-            arm = I2.ARM[n]
+        for n in (1, 2, 4, 5):
+            arm = I2.MP.NEW[n]
             with self.subTest(family="choice", arm=arm), edited(
                     I2.M_REPORT, lambda t: t.replace(f"| choice | {arm} against", "| choise | x against")):
                 stops(self, I2.m_figures, "no choice row")
@@ -215,8 +215,7 @@ class TheInputs(unittest.TestCase):
 
     def test_the_pilot_must_hold_one_long_response_an_arm(self):
         hrows, _, _, _, _ = I2.IP.load_h1()
-        long_set = re.findall(r"`([^`]+)`", re.search(r"^Its prompts, in the prompt file's order: (.*)\.$",
-                                                      I2.read("analysis/i_predictions_output.md"), re.M).group(1))
+        long_set = long_list()
         runs(lambda: I2.pilot_steps(hrows, long_set))
         for arm in (I2.IP.N1, I2.IP.N2):
             rel = f"{I2.PILOT_OLD}/i1/{arm}__rep0.json"
@@ -281,8 +280,7 @@ class TheTextFits(unittest.TestCase):
     def test_the_long_set_at_the_cap_otherwise(self):
         real = I2.load_m1
         rows0, order, *_ = real()
-        long_set = re.findall(r"`([^`]+)`", re.search(r"^Its prompts, in the prompt file's order: (.*)\.$",
-                                                      I2.read("analysis/i_predictions_output.md"), re.M).group(1))
+        long_set = long_list()
         for arm in (I2.BASE, *I2.ARM.values()):
             def lr(arm=arm):
                 rows, o, blocks, data = real()
@@ -376,15 +374,27 @@ class TheRule(unittest.TestCase):
         e = self.est(e={(1, "all"): 1.03, (1, "long"): 1.03, (3, "all"): 1.08, (3, "long"): 1.02})
         self.assertEqual(I2.rule(both_sets(1, 3), e), 1)
 
-    def test_in_order_of_depth_against_the_current_choice(self):
-        # three pass: depth 3 replaces depth 1, and depth 4, only 1 % ahead of depth 3, does not
-        e = self.est(e={(1, s): 1.03 for s in I2.SETS} | {(3, s): 1.06 for s in I2.SETS}
-                     | {(4, s): 1.07 for s in I2.SETS})
-        self.assertEqual(I2.rule(both_sets(1, 3, 4), e), 3)
-        # depth 3 does not replace depth 1, and depth 4 does, against depth 1
+    def test_phase_as_form_the_fastest_is_the_reference(self):
+        # three pass at 1.03, 1.04 and 1.06: depth 4 is the reference and depth 3, at 0.981 of it, is near,
+        # so depth 3 (a pairwise reading in order of depth would give depth 4)
         e = self.est(e={(1, s): 1.03 for s in I2.SETS} | {(3, s): 1.04 for s in I2.SETS}
                      | {(4, s): 1.06 for s in I2.SETS})
+        self.assertEqual(I2.rule(both_sets(1, 3, 4), e), 3)
+        # at 1.03, 1.035 and 1.06 neither smaller depth is near the reference: depth 4
+        e = self.est(e={(1, s): 1.03 for s in I2.SETS} | {(3, s): 1.035 for s in I2.SETS}
+                     | {(4, s): 1.06 for s in I2.SETS})
         self.assertEqual(I2.rule(both_sets(1, 3, 4), e), 4)
+        # the reference in the middle: depth 3 at 1.06, depth 1 at 1.045 near it, depth 4 at 1.03
+        e = self.est(e={(1, s): 1.045 for s in I2.SETS} | {(3, s): 1.06 for s in I2.SETS}
+                     | {(4, s): 1.03 for s in I2.SETS})
+        self.assertEqual(I2.rule(both_sets(1, 3, 4), e), 1)
+
+    def test_just_beyond_2_percent_the_larger_depth(self):
+        # the larger ahead by 2.05 %: the smaller is 0.9799 of it, more than 2 % slower
+        for a, b in self.PAIRS:
+            e = self.est(e={(a, "all"): 1.0, (a, "long"): 1.0, (b, "all"): 1.0205, (b, "long"): 1.0205})
+            with self.subTest(pair=(a, b)):
+                self.assertEqual(I2.rule(both_sets(a, b), e), b)
 
 
 class TheDecision(unittest.TestCase):
@@ -445,8 +455,11 @@ class TheConstants(unittest.TestCase):
 
 
 def long_list() -> list[str]:
-    return re.findall(r"`([^`]+)`", re.search(r"^Its prompts, in the prompt file's order: (.*)\.$",
-                                              I2.read("analysis/i_predictions_output.md"), re.M).group(1))
+    m = re.search(r"^Its prompts, in the prompt file's order: (.*)\.$", I2.read("analysis/i_predictions_output.md"),
+                  re.M)
+    # an assertion, so that an output without the list fails a test rather than erring
+    assert m is not None, "analysis/i_predictions_output.md lists no long set"
+    return re.findall(r"`([^`]+)`", m.group(1))
 
 
 def report_row(family: str, arm: str, verdict: str):
@@ -571,6 +584,45 @@ class TheVerdictsFit(unittest.TestCase):
         with edited(I2.M_REPORT, lambda t: t.replace("| 100 | 10 | 1.4523 |", "| 100 | 10 | 1.4300 |")):
             stops(self, I2.figures, "depth 3 is not faster against the baseline")
 
+    def test_depth_5_not_near_depth_3(self):
+        with edited(I2.M_REPORT, report_row("choice", I2.MP.NEW[5], "more than 2 % slower")):
+            stops(self, I2.figures, "depth 5 not near depth 3")
+
+    def test_a_level_other_than_the_cited(self):
+        for family, arm, level, why in (("positive control", I2.ARM[3], "98.75", "not at the 99 %"),
+                                        ("choice", I2.ARM[2], "95.00", "not at the two-sided level")):
+            def edit(t, family=family, arm=arm, level=level):
+                pat = re.compile(rf"^(\| {re.escape(family)} \| {re.escape(arm)} against .*?\()([0-9.]+)( %\))", re.M)
+                self.assertEqual(len(pat.findall(t)), 1)
+                return pat.sub(lambda m: m.group(1) + level + m.group(3), t)
+            with self.subTest(family=family), edited(I2.M_REPORT, edit):
+                stops(self, I2.figures, why)
+
+    def test_the_head_at_depth_1_not_shown_slower(self):
+        for verdict in ("not shown either way", "faster"):
+            with self.subTest(verdict=verdict), edited(
+                    I2.M_REPORT, lambda t: t.replace("| 47.8 | slower; r 0.0001", f"| 47.8 | {verdict}; r 0.0001")):
+                stops(self, I2.figures, "the head at depth 1 not shown slower")
+
+    def test_later_phases_elsewhere(self):
+        for old, new in (("- later phases: the new file, depth 2;", "- later phases: the old file, depth 2;"),
+                         ("- later phases: the new file, depth 2;", "- later phases: the new file, depth 3;")):
+            with self.subTest(new=new), edited(I2.M_REPORT, lambda t: t.replace(old, new)):
+                stops(self, I2.figures, "later phases not on the new file")
+
+    def test_the_depth_1_settings_elsewhere(self):
+        for new in ("- the depth-1 settings: the new file, depth 1", "- the depth-1 settings: the old file, depth 2"):
+            with self.subTest(new=new), edited(
+                    I2.M_REPORT, lambda t: t.replace("- the depth-1 settings: the old file, depth 1", new)):
+                stops(self, I2.figures, "the depth-1 settings not on the old file")
+
+    def test_the_heads_texts_at_depth_2_differ(self):
+        def edit(t):
+            return re.sub(r"^(- texts at depth 2, \S+ against \S+: )0( of 1000 pairs differ;)", r"\g<1>3\2", t,
+                          flags=re.M)
+        with edited(I2.M_REPORT, edit):
+            stops(self, I2.figures, "texts at depth 2 differ")
+
     def test_window_changes_shown_with_the_upper_stand_in(self):
         real = I2.IP.doubled
         with mock.patch.object(I2.IP, "doubled", lambda c, prompt=True: real(c, False)):
@@ -621,6 +673,18 @@ class TheRevision(unittest.TestCase):
         s = phase_i_section()
         earlier = s[:s.index(I2.HEADING)]
         self.assertEqual(hashlib.sha256(earlier.encode("utf-8")).hexdigest(), EARLIER_SHA)
+
+    def test_every_standing_part_is_there_once_and_named(self):
+        # each part the revision says stands is in the earlier text exactly once, and the revision names it
+        s = phase_i_section()
+        earlier = joined(s[:s.index(I2.HEADING)])
+        rev = joined(revision())
+        for label, first in I2.STANDING:
+            with self.subTest(part=first):
+                self.assertEqual(earlier.count(joined(first)), 1)
+                if label:
+                    self.assertIn(label, rev)
+        self.assertIn("which stand as written: " + "; ".join(x for x, _ in I2.STANDING if x)[:40], rev)
 
     def test_every_decimal_in_the_revision_is_one_the_output_prints(self):
         out = set(DECIMAL.findall(OUTPUT.read_text(encoding="utf-8")))
