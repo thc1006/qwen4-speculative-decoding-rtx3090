@@ -475,9 +475,10 @@ moved to the new code) that its test kills by an assertion.
   (every arm at a middle block, the model and the draft context, a baseline's
   draft context, an idle server).
 - R5, the argv: `bench/d_argv_check.py --i1` and `phase_h_argv`;
-  `TheArgvCheck` (the six arms pass, binaries or files swapped differ, an arm
+  `TheArgvCheck` (the six arms pass, the binaries swapped differ, an arm
   on the old file differs from Phase H's argv on the new file, the committed
-  h1 argv at each depth with only `-m` and `--spec-draft-n-max` changed).
+  h1 argv at each depth with only `-m` and `--spec-draft-n-max` changed;
+  `test_depths_3_and_4_are_held_to_phase_hs_depth_2_argv`).
 - R6, names in the report: `split_build`, `loads_new_file`, `argv_of`;
   `TheReportReadsTheNames`.
 - R7, the control: `bench/i_control.py` (`old_file_problem`, the manifest's
