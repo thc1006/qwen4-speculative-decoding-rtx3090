@@ -365,3 +365,77 @@ test and mutation in `tests/test_phase_i.py`, `tests/test_i_stream.py` and
   none; a moved crash weighs no tokens only when its row counts some, and a
   row that counts none takes its prompt's count from the arm's answered
   requests, else other arms', as Phase H counts a crash of unknown count.
+
+## The revision of 2026-12-12: the new file, depths 1 to 4
+
+PREREGISTRATION.md's Phase I, "Revision, 2026-12-12, before any Phase I data:
+new file, depths 3 and 4", replaces the design above but for the parts it names
+as standing; its "What the harness must do" is the list below, written before
+any of it is changed. Phase I's planning definitions are
+`analysis/i2_predictions.py`'s and are imported, not restated: the arm names,
+the levels, the rule over three alternatives and two sets (`rule`), the
+decision with its file (`setting`), four of six blocks (`MIN_BLOCKS`).
+Everything else above (the stream's reader, the bodies, the hang and answered
+rules, the broken streams and moved crashes, the pilot rows without time)
+stands and is not changed. Phases A to H and M start, request and report as
+they did; a test pins each.
+
+R1. **The six arms** (`bench/run_d.sh` i1 and `LOAD_I1`,
+    `analysis/d_report.py`'s `RUNS["i1"]`): `baseline-pr33778-mtp1207`,
+    `spec-mtpe-nN-pr33778-mtp1207` for N = 1 to 4, and
+    `spec-mtpe-n2-pr33778-mtp1207-nostream`; seed 20261222, six blocks, one
+    6 x 6 Williams square; the load pilot the same six arms.
+R2. **Both suffixes in one name** (`bench/retest_runner.py`): under
+    `BENCH_STREAM=on` the runner takes `BENCH_MODEL_SUFFIX` and
+    `BENCH_ALT_MODEL` as well, `-nostream` outermost,
+    `<base>[HARDCAP][-c<N>][PIN][BIN][MODEL][NOSTREAM]`; an arm's file
+    (`arm_target`) and its stream (`arm_is_streamed`) come from its name. With
+    both, every arm must load the new file (`i_problems`), and the requests
+    send 2,048 tokens (Phase M's 512 holds only without streaming). Phase M's
+    names (no `-nostream`) and the earlier Phase I names (no `-mtp1207`)
+    resolve as before.
+R3. **The driver** (`bench/run_d.sh`): i1 and load-i1 read the new file's
+    path, sha256 and size from Phase I's section, once, as m1 reads them from
+    Phase M's; the runner gets `BENCH_ALT_MODEL` and
+    `BENCH_MODEL_SUFFIX=-mtp1207`; both files are hashed by
+    `bench/m_models.py` after the load average and the quiet host are read
+    and before the preflight's tests and any server, as for m1; env.txt
+    records the new file's line and the check's lines.
+R4. **A server that names another file**: the runner's identity check
+    refuses a request whose server log does not name its arm's file or whose
+    MTP draft context is not created against it (Phase M's, now under
+    streaming too); the report's server check does the same, and any server
+    log or draft context naming another file withholds every verdict.
+R5. **The argv** (`bench/d_argv_check.py --i1`): Phase I's environment with
+    the model suffix; each arm's argv is the report's (`-nostream` and
+    `-mtp1207` stripped by `analysis/d_report.py`, `-m` the new file), and
+    equals Phase H's argv of the arm at its depth, at depths 3 and 4 Phase
+    H's depth-2 argv, except `-m` and `--spec-draft-n-max`.
+R6. **Names in the report** (`analysis/d_report.py`): `split_build` strips
+    `-nostream` before `-mtp1207`, and `argv_of` reads the file from the name
+    without `-nostream`.
+R7. **The control** (`bench/i_control.py`): the six arms, the manifest with
+    the model suffix and each arm's file, env.txt's model lines, each
+    server's log naming the new file and each MTP server's draft context
+    against it, a baseline creating none; a pilot on the old file (no model
+    suffix, or the four arms registered before the revision), such as
+    `results/pilot/iload_20261210_001039`, refused, with the reason.
+R8. **The report** (`analysis/i_report.py`): the six arms, six blocks, seed
+    20261222, four of six blocks a prompt; the known negative (90 %); the
+    positive control and eligibility at depths 1 to 4 (98.75 %); question 1
+    for alternatives 1, 3 and 4 on the 100 prompts and the long set
+    (two-sided 96.67 %, the one-sided 98.33 % upper bound of depth 2 against
+    depth d below 0.98), an alternative passing on both sets, the choice
+    among those that pass by `rule`; question 2 at depths 1 to 4 and windows
+    2 and 3 (99.38 %); question 3 against Phase M's run
+    `results/m1_20261210_164550` ((a) Phase M's verdicts at its levels on
+    window 1, (b) the difference from its ten blocks, 98.75 %); each MTP
+    arm's crash rule against `baseline-pr33778-mtp1207`; no verdicts from a
+    run whose model file is not the registered one or whose server log or
+    draft context names another file; the decision by `setting`, depth 1 on
+    the old file; the README's reasons; the six predictions with the numbers
+    read from the revision's sentences; the described items.
+R9. **Mutations** in `tests/mutate.py` for every new guard, among them the
+    rule's reference, the 0.98 bound, the two-set agreement, the depth-1
+    file, the old pilot's refusal and the hash's place after the load and
+    quiet-host checks.
