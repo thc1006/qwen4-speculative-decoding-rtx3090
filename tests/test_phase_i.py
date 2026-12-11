@@ -669,6 +669,11 @@ class TheArgvCheck(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout)
         self.assertIn("1 arms, 1 differences", p.stdout)
         self.assertIn("and Phase H's argv at its depth, -m the new file, is", p.stdout)
+        # a name the runner does not resolve is a difference, not a crash
+        p = self.check(k, "--i1", f"{BASE},spec-mtpe-n2-pr33778-nostream-mtp1207")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("spec-mtpe-n2-pr33778-nostream-mtp1207: not an arm the runner knows", p.stdout)
+        self.assertIn("2 arms, 1 differences", p.stdout)
         # --h1 reads the -nostream arm as a stock arm: the check needs --i1
         p = self.check(k, "--h1", NOSTREAM)
         self.assertEqual(p.returncode, 1, p.stdout)
@@ -1925,8 +1930,18 @@ def passes(d, m_all=LOG(0.95), m_long=LOG(0.95)):
     return {CH(d, "all"): (m_all, m_all - 0.02, LOG(0.979)), CH(d, "long"): (m_long, m_long - 0.02, LOG(0.979))}
 
 
-Q1_NONE = ("Question 1: depth 2 was not shown more than 2 % slower than depth 1, 3 or 4 on both sets with responses of "
-           "up to 2,048 tokens, so no alternative passes and depth 2 stays.")
+Q1_NONE = ("Question 1: depth 2 was not shown more than 2 % slower than depth 1, 3 or 4 on either set with responses "
+           "of up to 2,048 tokens, so no alternative passes and depth 2 stays.")
+SET_NAME = {"all": "the 100 prompts", "long": "the long set"}
+OTHER = {"all": "long", "long": "all"}
+
+
+def q1_one_set(*pairs) -> str:
+    """The README's question 1 when depth 2 was shown slower than alternatives on one set each."""
+    return ("Question 1: depth 2 was shown more than 2 % slower than " + "; and than ".join(
+        f"depth {d} on {SET_NAME[s]} but not on {SET_NAME[OTHER[s]]}" for d, s in pairs)
+        + ", with responses of up to 2,048 tokens; no alternative was shown so on both sets, so none passes and depth 2 "
+          "stays.")
 DEPTH1_FILE = ("Depth 1 runs on the old file, as Phase M decided for the depth-1 settings, since the new head was "
                "shown slower there; this run does not measure the old file.")
 
@@ -1945,7 +1960,7 @@ class TheIDecision(unittest.TestCase):
                 d = decide(passes(alt))
                 self.assertEqual((d["setting"], d["file"]), (alt, "old" if alt == 1 else "new"))
                 want = [f"Question 1: depth 2 was shown more than 2 % slower than depth {alt} on both sets with "
-                        f"responses of up to 2,048 tokens, so depth {alt} passes and is chosen.",
+                        f"responses of up to 2,048 tokens, so depth {alt} passes and is the depth question 1 gives.",
                         f"Depth {alt}: the depth question 1 gives, and it is eligible."]
                 self.assertEqual(d["readme"], want + ([DEPTH1_FILE] if alt == 1 else []))
 
@@ -1954,12 +1969,13 @@ class TheIDecision(unittest.TestCase):
             for s in SETS:
                 with self.subTest(alt=alt, set=s):
                     d = decide({CH(alt, s): SHOWN_EST})
-                    self.assertEqual((d["setting"], d["readme"][0]), (2, Q1_NONE))
+                    self.assertEqual((d["setting"], d["readme"][0]), (2, q1_one_set((alt, s))))
                     self.assertEqual(d["q1"]["passing"], [])
         # one alternative shown on each set is not one shown on both
         for a, b in ((1, 3), (3, 4), (4, 1)):
             d = decide({CH(a, "all"): SHOWN_EST, CH(b, "long"): SHOWN_EST})
             self.assertEqual(d["setting"], 2, (a, b))
+            self.assertEqual(d["readme"][0], q1_one_set(*sorted([(a, "all"), (b, "long")])))
 
     def test_an_alternative_not_judged_on_a_set_or_failing_does_not_pass(self):
         for alt in ALTS:
@@ -1968,7 +1984,7 @@ class TheIDecision(unittest.TestCase):
                 self.assertEqual(d["setting"], 2, (alt, s))
                 self.assertIn(f"Not judged, and read as not passing: depth 2 against depth {alt} on "
                               f"{'the 100 prompts' if s == 'all' else 'the long set'} (80 prompts kept", d["readme"][0])
-                self.assertTrue(d["readme"][0].startswith(Q1_NONE), d["readme"][0])
+                self.assertTrue(d["readme"][0].startswith(q1_one_set((alt, OTHER[s]))), d["readme"][0])
             d = decide(passes(alt), failing={N[alt]})
             self.assertEqual(d["setting"], 2, alt)
             self.assertIn(f"({N[alt]} failing the crash rule)", d["readme"][0])
@@ -2013,6 +2029,9 @@ class TheIDecision(unittest.TestCase):
     def test_a_chosen_depth_not_eligible_falls_to_depth_2_then_the_smallest_eligible(self):
         d = decide({**passes(3), PC(3): NOT_ELIGIBLE})
         self.assertEqual((d["setting"], d["file"]), (2, "new"))
+        self.assertEqual(d["readme"][0], "Question 1: depth 2 was shown more than 2 % slower than depth 3 on both sets "
+                                         "with responses of up to 2,048 tokens, so depth 3 passes and is the depth "
+                                         "question 1 gives.")
         self.assertEqual(d["readme"][1], f"Depth 2: depth 3, which question 1 gives, is not eligible ({N3}'s lower "
                                          f"bound against the baseline, 1.0050, is not above 1.01), and depth 2 is.")
         d = decide({**passes(4), PC(4): NOT_ELIGIBLE, PC(2): NOT_ELIGIBLE})
@@ -2070,6 +2089,32 @@ class TheIDecision(unittest.TestCase):
                 why = "no verdicts in this run" if gated else "the known negative is not judged"
                 self.assertEqual(d["readme"], [f"Later phases run without speculation until a registered rerun: {arm} "
                                                f"failed the crash rule in Phase I, and no decision was taken ({why})."])
+
+    def test_question_1_has_no_outcome_without_verdicts(self):
+        """Depths 3 and 4 about 10 % faster than depth 2 at every prompt, so that both would pass: with a gate
+        refusing, or the known negative failing, the section says only that question 1 is not judged."""
+        fast = {N3: LOG(1.10) + m_shift_to(N3, N2), N4: LOG(1.11) + m_shift_to(N4, N2)}
+        run = IRun(shift=fast)
+        rc, text = run.report()
+        self.assertIn("- passing: depths 3 and 4;", text)          # the input passes when judged
+        gated = IRun(shift=fast)
+        (gated.dir / "RUN_COMPLETE").unlink()
+        for why, run in (("no verdicts in this run", gated),
+                         ("the known negative fails", IRun(shift={**fast, NOSTREAM: LOG(1.03)}))):
+            rc, text = run.report()
+            sec = text[text.index("## Question 1"):text.index("## Decision")]
+            self.assertEqual(sec, f"## Question 1\n- not judged: {why}\n\n", why)
+        # judged, a comparison not judged says why
+        run = IRun(shift=fast)
+        for p in LONG[:6]:
+            for b in (0, 2, 5):
+                run.drop(N3, b, p)
+        rc, text = run.report()
+        self.assertEqual(rc, 0, text)
+        self.assertIn("- depth 3: the 100 prompts shown (depth 3 over depth 2 1.", text)
+        self.assertIn("; the long set not judged (45 prompts kept (0 left out, 6 short of 4 blocks or of the pairs it "
+                      "needs)); does not pass\n", text)
+        self.assertNotIn("not shown (depth 3 over depth 2", text)
 
     def test_the_report_prints_the_decision_and_question_1(self):
         run = IRun()
