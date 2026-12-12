@@ -8553,7 +8553,7 @@ MUTATIONS += [
 # Phase J's registration: what the unmerged draft of 2026-12-09 for the old file guarded and this one did
 # not (the draft's J1 to J55, carried to analysis/j2_predictions.py): the planning script's checks narrowed to
 # one document, level, index, field or directory; k and the window; Phase G's report behind the figures; the
-# readers of earlier phases left as they were
+# readers of earlier phases left as they were; and the section's model figures as the output's cells
 MUTATIONS += [
     ("J2-98 the length check skips the last document", _J2P,
      '           for a in G.ARMS for p in DOCS for lv in LEVELS):\n',
@@ -8619,6 +8619,29 @@ MUTATIONS += [
      '- `-00001-of-00002.gguf` 20,516,282,464 bytes, '
      '`9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832`\n',
      _J2T + 'TheSection.test_the_readers_of_earlier_phases_take_what_they_took_without_it'),
+    ("J2-113 the section's scenario-b ratio at 65,536 is taken at 113,664", _J2P,
+     "new at depth 2 is {mod[(O1, NEW[2], G.MID)]['b']:.4f} and",
+     "new at depth 2 is {mod[(O1, NEW[2], TOP)]['b']:.4f} and",
+     _J2T + 'TheSectionAndTheOutput.test_the_scenarios_figures_after_the_predictions_are_the_outputs'),
+    ("J2-114 the section's chance for scenario c is taken with the documents drawn anew", _J2P,
+     "f\"depth 2 passes with probability {prob(v['p_pass'][('c', NEW[2])])} \"",
+     "f\"depth 2 passes with probability {prob(v['p_anew'][('c', NEW[2])])} \"",
+     _J2T + 'TheSectionAndTheOutput.test_the_scenarios_figures_after_the_predictions_are_the_outputs'),
+    ("J2-115 the section's ratio shown with probability 0.80 is taken at 65,536", _J2P,
+     'f"true ratio is {need_c[(NEW[2], TOP)]:.4f} or below.',
+     'f"true ratio is {need_c[(NEW[2], G.MID)]:.4f} or below.',
+     _J2T + 'TheSectionAndTheOutput.test_the_scenarios_figures_after_the_predictions_are_the_outputs'),
+    ("J2-116 the section's thresholds for depth 3 are swapped between the levels", _J2P,
+     'below {thr[(NEW[3], G.MID)]:.4f} and "\n        f"{thr[(NEW[3], TOP)]:.4f}.',
+     'below {thr[(NEW[3], TOP)]:.4f} and "\n        f"{thr[(NEW[3], G.MID)]:.4f}.',
+     _J2T + 'TheSectionAndTheOutput.test_size_and_precision_are_the_outputs'),
+    ("J2-117 the section's positive-control half-widths are swapped between the levels", _J2P,
+     'f"{HP.pct(pch[(x, G.MID)])} and {HP.pct(pch[(x, TOP)])} for {name(x)}"',
+     'f"{HP.pct(pch[(x, TOP)])} and {HP.pct(pch[(x, G.MID)])} for {name(x)}"',
+     _J2T + 'TheSectionAndTheOutput.test_size_and_precision_are_the_outputs'),
+    ("J2-118 the section puts a quarter of a book response after its end, the lengths about half", _J2P,
+     "about half of a book response's \"", "about a quarter of a book response's \"",
+     _J2T + 'TheSectionAndTheOutput.test_ignore_eos_would_put_about_half_of_a_book_response_after_its_end'),
 ]
 
 

@@ -979,5 +979,113 @@ class TheSection(unittest.TestCase):
         self.assertEqual(re.findall(r"\bseed (2026\d{4})\b", joined(section())), [str(J2.SEED)] * 2)
 
 
+def cells(line: str) -> list[str]:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+class TheSectionAndTheOutput(unittest.TestCase):
+    """The model's figures the section states are the output's own cells, both printed by one run of the
+    script: a figure the section takes from another scenario, level, column or table stands out, though both
+    texts print it and every decimal of the section is still one the output prints."""
+
+    @classmethod
+    def setUpClass(cls):
+        buf = io.StringIO()
+        cls.err, cls.sec = None, ""
+        try:
+            with contextlib.redirect_stdout(buf):
+                cls.sec = J2.figures()
+        except BaseException as e:
+            cls.err = repr(e)
+        cls.out = buf.getvalue()
+
+    def setUp(self):
+        # a script that stops fails each test by assertion, not as an error of the class
+        self.assertIsNone(self.err)
+
+    def rows(self, n: int) -> list[list[str]]:
+        """The output's table rows of n cells."""
+        return [cells(x) for x in self.out.splitlines()
+                if x.startswith("| ") and len(cells(x)) == n]
+
+    def chance(self, cell: str) -> str:
+        """The words `prob` gives a chance the output prints to three decimals; 0.999 and 0.001 would be
+        either of two."""
+        self.assertNotIn(cell, ("0.999", "0.001"))
+        return J2.prob(float(cell))
+
+    def test_the_scenarios_figures_after_the_predictions_are_the_outputs(self):
+        lv = {MID: "65,536", TOP: "113,664"}
+        d2 = J2.name(N2)
+        ratio = {(c[0], sc): c[2 + i] for c in self.rows(7) if c[1] == f"{J2.name(J2.O1)} over {d2}"
+                 for i, sc in enumerate(J2.SCENARIOS)}
+        # (documents drawn anew, Phase G's documents): the chance that depth 2 passes at both levels
+        both = {c[0]: (c[2].split(" / ")[2], c[3].split(" / ")[2]) for c in self.rows(5)
+                if c[0] in J2.SCENARIOS and c[1] == d2}
+        need = {c[1]: c[5] for c in self.rows(6) if c[0] == d2}
+        a = re.search(r"^In a, the smaller estimates over the old file at depth 1: depth 2 ([0-9.]+), depth 3 "
+                      r"([0-9.]+), ([0-9.]+) of depth 2's; depth 3 would be chosen only above \1 / 0\.98 = "
+                      r"([0-9.]+)\.$", self.out, re.M)
+        self.assertEqual((len(ratio), sorted(both), len(need)), (10, sorted(J2.SCENARIOS), 2))
+        self.assertIsNotNone(a)
+        want = (f"With either kept the old file at depth 1 over the new at depth 2 is {ratio[(lv[MID], 'b')]} and "
+                f"{ratio[(lv[TOP], 'b')]} or below (scenario b), and depth 2 passes with probability "
+                f"{self.chance(both['b'][1])} ({both['b'][0]} with the documents drawn anew); with both gone (c) it "
+                f"is {ratio[(lv[MID], 'c')]} and {ratio[(lv[TOP], 'c')]}, Phase G's own choice, and depth 2 passes "
+                f"with probability {self.chance(both['c'][1])} ({both['c'][0]}); at 113,664 it is shown with "
+                f"probability 0.80 only when the true ratio is {need[lv[TOP]]} or below. On Phase M's prompts (e) "
+                f"removing the new head alone, #33778's effect kept, gives {ratio[(lv[MID], 'e')]} and "
+                f"{ratio[(lv[TOP], 'e')]}, and depth 2 passes with probability {self.chance(both['e'][1])}. In a "
+                f"both candidates pass; depth 2's smaller estimate over the old file at depth 1, {a.group(1)}, is "
+                f"the higher, so it is the reference and, the smaller depth, the rule's choice; depth 3's, "
+                f"{a.group(2)}, is {a.group(3)} of it, and depth 3 would be chosen only above {a.group(1)} / 0.98 = "
+                f"{a.group(4)}.")
+        self.assertIn(want, joined(self.sec))
+
+    def test_size_and_precision_are_the_outputs(self):
+        sec = joined(self.sec)
+        thr = {(c[0], c[1]): c[3] for c in self.rows(6) if c[0] in (J2.name(N2), J2.name(N3))}
+        self.assertIn(f"shown more than 2 % slower than the new file at depth 2 when its estimate is below about "
+                      f"{thr[(J2.name(N2), '65,536')]} at 65,536 and {thr[(J2.name(N2), '113,664')]} at 113,664, and "
+                      f"than the new file at depth 3 below {thr[(J2.name(N3), '65,536')]} and "
+                      f"{thr[(J2.name(N3), '113,664')]}.", sec)
+        pc = re.search(r"^- the positive control's 99\.17 % half-widths, (.*) at 65,536 and 113,664; eligible at a "
+                       r"level when the estimate is above about (.*)$", self.out, re.M)
+        self.assertIsNotNone(pc)
+        hw = {x: (a, b) for x, a, b in re.findall(r"(the \w+ file at depth \d) ([0-9.]+) % and ([0-9.]+) %", pc.group(1))}
+        el = {x: (a, b) for x, a, b in re.findall(r"(the \w+ file at depth \d) ([0-9.]+) and ([0-9.]+)", pc.group(2))}
+        names = [J2.name(x) for x in J2.SETTINGS]
+        self.assertEqual((sorted(hw), sorted(el)), (sorted(names), sorted(names)))
+        self.assertIn("The positive control's 99.17 % half-widths are "
+                      + "; ".join(f"{hw[x][0]} % and {hw[x][1]} % for {x}" for x in names)
+                      + ", and a setting is eligible when its estimates are above about "
+                      + "; ".join(f"{el[x][0]} and {el[x][1]} ({x})" for x in names) + ".", sec)
+        kn = re.search(r"^- the known negative's 90 % half-width, blocks only, over the 16 cells: ([0-9.]+) %$",
+                       self.out, re.M)
+        q2 = re.search(r"^- question 2's 97\.5 % half-width ([0-9.]+) %, detecting ([0-9.]+) % with probability "
+                       r"0\.80$", self.out, re.M)
+        q2p = re.search(r"^Question 2 shows the new file at depth 1 slower at a level with probability ([0-9.]+) if "
+                        r"its true ratio there is Phase M's head at depth 1, ([0-9.]+)\.$", self.out, re.M)
+        f3 = re.search(r"the old file at depth 1 against the new at 3 over the same against the new at 2, planning "
+                       r"variance ([0-9.]+) times;", self.out)
+        for m in (kn, q2, q2p, f3):
+            self.assertIsNotNone(m)
+        self.assertIn(f"The known negative's 90 % half-width is {kn.group(1)} %,", sec)
+        self.assertIn(f"Question 2's 97.5 % half-width is {q2.group(1)} %, detecting {q2.group(2)} % with "
+                      f"probability 0.80, and it shows the new file at depth 1 slower with probability "
+                      f"{q2p.group(1)} at a level whose true ratio is Phase M's {q2p.group(2)};", sec)
+        self.assertIn(f"multiplied by {f3.group(1)}, the ratio of Phase M's planning variances", sec)
+
+    def test_ignore_eos_would_put_about_half_of_a_book_response_after_its_end(self):
+        # "Why the window" says so without a figure; from Phase G's lengths at the two levels it is 51.6 %
+        rows, blocks, _ = J2.load_g1()
+        after = [(J2.GEN - rows[(a, b, p, lv)]["predicted_n"]) / J2.GEN
+                 for a in J2.G.ARMS for b in blocks for p in J2.DOCS if p[0] == "b" for lv in J2.LEVELS]
+        self.assertEqual(len(after), 3 * 6 * 4 * 2)
+        self.assertTrue(0.4 <= sum(after) / len(after) <= 0.6, sum(after) / len(after))
+        self.assertIn("`ignore_eos` would run every response to 512 tokens, about half of a book response's tokens "
+                      "after its natural end", joined(self.sec))
+
+
 if __name__ == "__main__":
     unittest.main()
