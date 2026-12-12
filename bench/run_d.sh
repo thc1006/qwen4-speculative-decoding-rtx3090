@@ -125,8 +125,8 @@ case $RUN in
       ARMS=baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778,spec-mtpe-n3-pr33778,baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n4-pr33778-mtp1207,spec-mtpe-n5-pr33778-mtp1207
       REPEATS=10 ;;
   j1) SEED=20261223
-      REPEATS=6
-      ARMS=baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207-nostream ;;
+      ARMS=baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207-nostream
+      REPEATS=6 ;;
   "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1, f1, g1, h1, i1, m1 or j1" >&2; exit 2; } ;;
   *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1 or j1" >&2; exit 2 ;;
 esac

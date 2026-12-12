@@ -452,7 +452,7 @@ class TheArgvCheck(unittest.TestCase):
                 self.assertEqual(D.build_of(arm), "pr33778")
                 self.assertEqual(D.split_stream(arm)[1], arm != NOSTREAM)
         src = (ROOT / "bench" / "run_d.sh").read_text()
-        self.assertIn(f"  j1) SEED=20261223\n      REPEATS=6\n      ARMS={','.join(J_ARMS)} ;;", src)
+        self.assertIn(f"  j1) SEED=20261223\n      ARMS={','.join(J_ARMS)}\n      REPEATS=6 ;;", src)
         self.assertIn(f"LOAD_J1={','.join(J_ARMS)}\n", src)
         sec = JR.HB.joined(JR.phase_j_section((ROOT / "PREREGISTRATION.md").read_text()))
         self.assertIn("Six, in one 6 x 6 Williams square, six blocks, row order shuffled with seed 20261223", sec)

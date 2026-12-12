@@ -333,8 +333,9 @@ class TheReportReadsTheNames(unittest.TestCase):
 
     def test_every_earlier_arm_reads_as_before(self):
         for run, r in D.RUNS.items():
-            # Phase I's revision runs the new file too (tests.test_phase_i reads its names)
-            if run in ("m1", "i1"):
+            # Phase I's revision and Phase J run the new file too (tests.test_phase_i and
+            # tests.test_phase_j read their names)
+            if run in ("m1", "i1", "j1"):
                 continue
             for arm in r["arms"]:
                 with self.subTest(run=run, arm=arm):
