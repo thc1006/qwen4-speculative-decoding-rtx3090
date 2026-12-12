@@ -309,6 +309,20 @@ def simulate(mod: dict, se_q: dict, thr: dict, which: int, rho: dict) -> dict:
     return out
 
 
+def row_problem(row: dict, pp: dict, sc: str) -> str | None:
+    """What is wrong with a scenario's chances of each setting, or None: each between 0 and, for a candidate,
+    its chance to pass, and the three, which exclude each other, summing to at most 1."""
+    eps = 1e-9
+    for x, v in row.items():
+        if v < -eps:
+            return f"the chance of {name(x)} is below 0"
+        if x != O1 and v > pp[(sc, x)] + eps:
+            return f"the rule gives {name(x)} more often than it passes"
+    if sum(row.values()) > 1 + eps:
+        return "the chances of the settings sum to more than 1"
+    return None
+
+
 def g_cost_line() -> str:
     """The hours of Phase G's cost line, from the addendum that recorded its pilot at -c 114688."""
     m = re.search(r"a block at [0-9.]+ min and the six blocks at ([0-9.]+) h, before crashes", " ".join(read(PREREG).split()))
@@ -850,11 +864,14 @@ def figures() -> str:
           f"depth 2 at {TOP:,} lies {HP.pct(HP.half_width(t[('CH2', TOP)], P, B, CHOICE_TWO_SIDED))} and "
           f"{HP.pct(HP.half_width(t[('CH2', TOP)], P, 12, CHOICE_TWO_SIDED))} above its estimate.")
 
-    def p_shown(x, lv, sc, conditional, cs=0.0):
+    def z_shown(x, lv, sc, conditional, cs=0.0):
         s, q, sd_c = se_q[(x, lv)]
         gap = math.log(NEAR) - q * s - math.log(mod[(O1, x, lv)][sc])
         sd = math.sqrt(sd_c ** 2 + 2 * cs ** 2 / P) if conditional else s
-        return IP.phi(gap / sd)
+        return gap / sd
+
+    def p_shown(x, lv, sc, conditional, cs=0.0):
+        return IP.phi(z_shown(x, lv, sc, conditional, cs))
 
     print(f"\nHow likely each candidate is to pass (the old file at depth 1 shown more than 2 % slower at both "
           f"levels), at {B} blocks, if a scenario's ratios are the true ones. The bound is the one the run "
@@ -911,28 +928,35 @@ def figures() -> str:
         raise SystemExit("a derived correlation is not between 0 and 1")
     sim_c = simulate(mod, se_q, thr, 2, rho_cond)
     sim_a = simulate(mod, se_q, thr, 0, {lv: rho_anew for lv in LEVELS})
-    p_rule, p_rule_anew = {}, {}
-    for out_, sim, pp in ((p_rule, sim_c, p_pass), (p_rule_anew, sim_a, p_anew)):
+    p_rule, p_rule_anew, p_both = {}, {}, {}
+    for out_, sim, pp, cond, rho in ((p_rule, sim_c, p_pass, True, rho_cond),
+                                     (p_rule_anew, sim_a, p_anew, False, {lv: rho_anew for lv in LEVELS})):
         for sc in SCENARIOS:
-            # a candidate is the rule's when it passes, less the draws in which both pass and the rule takes the other
-            out_[(sc, NEW[2])] = pp[(sc, NEW[2])] - sim[(sc, "both", NEW[3])]
-            # a difference below 0, here or for the old file at depth 1 below, is the simulation's error against
-            # the analytic chances and is taken as 0
-            out_[(sc, NEW[3])] = max(pp[(sc, NEW[3])] - sim[(sc, "both", NEW[2])], 0.0)
-            out_[(sc, O1)] = max(1 - out_[(sc, NEW[2])] - out_[(sc, NEW[3])], 0.0)
-            if not out_[(sc, NEW[2])] <= pp[(sc, NEW[2])]:
-                raise SystemExit(f"{sc}: the rule gives depth 2 more often than depth 2 passes")
-    print(f"\nHow likely the rule is to give each setting: each candidate's chance to pass (above), less the share, "
-          f"by simulation ({SIM_N:,} draws, seed {SIM_SEED}), of draws in which both pass and the rule takes the "
-          "other; the four estimates of the old file at depth 1 over a candidate are drawn about the scenario's "
-          "ratios with each spread, independent between the levels and correlated as above between the two "
-          "candidates; a difference below 0, the simulation's error against the analytic chances, is taken as "
-          "0. Phase G's documents / drawn anew:\n")
+            # both pass: at each level the two candidates' bivariate normal, the levels independent
+            both = math.prod(IP.phi2(z_shown(NEW[2], lv, sc, cond), z_shown(NEW[3], lv, sc, cond), rho[lv])
+                             for lv in LEVELS)
+            p_both[(sc, cond)] = both
+            # of the draws in which both pass, the share the rule gives depth 3 (simulated); the rest depth 2
+            n_both = sim[(sc, "both", NEW[2])] + sim[(sc, "both", NEW[3])]
+            f3 = sim[(sc, "both", NEW[3])] / n_both if n_both else 0.0
+            out_[(sc, NEW[2])] = pp[(sc, NEW[2])] - both * f3
+            out_[(sc, NEW[3])] = pp[(sc, NEW[3])] - both * (1 - f3)
+            out_[(sc, O1)] = 1 - pp[(sc, NEW[2])] - pp[(sc, NEW[3])] + both
+            bad = row_problem({x: out_[(sc, x)] for x in SETTINGS}, pp, sc)
+            if bad:
+                raise SystemExit(f"{sc}: {bad}")
+    print("\nHow likely question 1 and the rule are to give each setting, every comparison judged, every arm "
+          "eligible and none failing the crash rule: the chance that both candidates pass, the product over the "
+          "levels of the two candidates' bivariate normal with the correlation above, is split between them by "
+          f"the share the rule gives each in the draws of a simulation ({SIM_N:,} draws, seed {SIM_SEED}) in which "
+          "both pass; a candidate is the rule's when it passes alone or is so given, and the old file at depth 1 "
+          "when neither passes. The three exclude each other and sum to 1. Phase G's documents / drawn anew:\n")
     print("| scenario | " + " | ".join(name(x) for x in SETTINGS) + " |")
     print("|---|" + "---|" * len(SETTINGS))
     for sc in SCENARIOS:
-        print(f"| {sc} | " + " | ".join(f"{p_rule[(sc, x)]:.3f} / {p_rule_anew[(sc, x)]:.3f}" for x in SETTINGS)
-              + " |")
+        # within the guard's 1e-9 of 0, the numerical integral's error, printed as 0
+        print(f"| {sc} | " + " | ".join(f"{max(p_rule[(sc, x)], 0.0):.3f} / {max(p_rule_anew[(sc, x)], 0.0):.3f}"
+                                        for x in SETTINGS) + " |")
     a_ratio = (min(1 / mod[(O1, NEW[3], lv)]["a"] for lv in LEVELS)
                / min(1 / mod[(O1, NEW[2], lv)]["a"] for lv in LEVELS))
     a_small = {x: min(1 / mod[(O1, x, lv)]["a"] for lv in LEVELS) for x in CANDIDATES}

@@ -398,15 +398,26 @@ class TheTextFits(unittest.TestCase):
             stops(self, J2.figures, "is not below the new file at depth 2")
 
     def test_a_model_that_does_not_give_depth_2(self):
-        # the rule's simulated outcome no longer depth 2, almost surely, in a, b and d
+        # the rule's chance of depth 2 no longer near 1 in a, b or d: in a and d by giving depth 3 every draw
+        # in which both pass; in b, where depth 3 never passes, by depth 2's rate 3 % lower there alone
         real = J2.simulate
-        for sc in ("a", "b", "d"):
+        for sc in ("a", "d"):
             def simulate(mod, se_q, thr, which, rho, sc=sc):
                 p = dict(real(mod, se_q, thr, which, rho))
-                p[(sc, "both", J2.NEW[3])] = 0.1
+                p[(sc, "both", J2.NEW[2])], p[(sc, "both", J2.NEW[3])] = 0.0, 1.0
                 return p
             with self.subTest(scenario=sc), mock.patch.object(J2, "simulate", simulate):
                 stops(self, J2.figures, "prediction 4's words do not fit")
+        real_sh = J2.shifts
+
+        def shifts(rows, k, blocks, gain, e, h, sc):
+            sh = dict(real_sh(rows, k, blocks, gain, e, h, sc))
+            if sc == "b":
+                for lv in J2.LEVELS:
+                    sh[(J2.NEW[2], lv)] -= 0.03
+            return sh
+        with self.subTest(scenario="b"), mock.patch.object(J2, "shifts", shifts):
+            stops(self, J2.figures, "prediction 4's words do not fit")
 
     def test_a_model_that_gives_depth_2_where_both_gains_are_gone(self):
         # the rule on the scenarios' point ratios gives depth 2 in every scenario, the simulation as it was
@@ -425,15 +436,18 @@ class TheTextFits(unittest.TestCase):
             with self.subTest(new_3=change), gains_with(new_3=change):
                 stops(self, J2.figures, "in a depth 3 does not pass")
 
-    def test_the_rule_giving_depth_2_more_often_than_it_passes(self):
-        real = J2.simulate
+    def test_a_row_of_the_rules_chances_otherwise(self):
+        pp = {("a", N2): 1.0, ("a", N3): 0.9}
+        self.assertIsNone(J2.row_problem({J2.O1: 0.0, N2: 0.99, N3: 0.01}, pp, "a"))
+        for row, why in (({J2.O1: 0.0, N2: 1.0, N3: 0.003}, "sum to more than 1"),
+                         ({J2.O1: -0.01, N2: 1.0, N3: 0.0}, "below 0"),
+                         ({J2.O1: 0.0, N2: 0.05, N3: 0.95}, "more often than it passes")):
+            with self.subTest(row=row):
+                self.assertIn(why, J2.row_problem(row, pp, "a") or "")
 
-        def simulate(*a):
-            p = dict(real(*a))
-            p[("c", "both", J2.NEW[3])] = -0.1
-            return p
-        with mock.patch.object(J2, "simulate", simulate):
-            stops(self, J2.figures, "more often than depth 2 passes")
+    def test_a_chance_of_both_passing_above_either_stops_it(self):
+        with mock.patch.object(J2.IP, "phi2", lambda a, b, rho, n=4000: 1.0):
+            stops(self, J2.figures, "below 0")
 
     def test_a_correlation_out_of_range(self):
         for v in (1.2, -0.1):

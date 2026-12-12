@@ -170,11 +170,11 @@ The rule on the scenarios' ratios taken as the estimates: a, the new file at dep
 
 The two candidates' estimates at a level share the old file at depth 1's requests. From Phase M's terms of the old file at depth 1 against the new at 2 and at 3 and of the new at 2 against 3, planned at 8 documents and 6 blocks, their correlation is 0.876 with the documents drawn anew (0.878 from the document term alone) and 0.101 from this run's block and residual terms; with Phase G's documents the scenario reads both candidates on Phase G's same depth-2 requests, so Phase G's half of the spread is shared whole, giving 0.551 at 65,536 and 0.551 at 113,664.
 
-How likely the rule is to give each setting: each candidate's chance to pass (above), less the share, by simulation (20,000 draws, seed 20261223), of draws in which both pass and the rule takes the other; the four estimates of the old file at depth 1 over a candidate are drawn about the scenario's ratios with each spread, independent between the levels and correlated as above between the two candidates; a difference below 0, the simulation's error against the analytic chances, is taken as 0. Phase G's documents / drawn anew:
+How likely question 1 and the rule are to give each setting, every comparison judged, every arm eligible and none failing the crash rule: the chance that both candidates pass, the product over the levels of the two candidates' bivariate normal with the correlation above, is split between them by the share the rule gives each in the draws of a simulation (20,000 draws, seed 20261223) in which both pass; a candidate is the rule's when it passes alone or is so given, and the old file at depth 1 when neither passes. The three exclude each other and sum to 1. Phase G's documents / drawn anew:
 
 | scenario | the old file at depth 1 | the new file at depth 2 | the new file at depth 3 |
 |---|---|---|---|
-| a | 0.000 / 0.000 | 1.000 / 1.000 | 0.000 / 0.003 |
+| a | 0.000 / 0.000 | 1.000 / 1.000 | 0.000 / 0.000 |
 | b | 0.000 / 0.145 | 1.000 / 0.855 | 0.000 / 0.000 |
 | c | 0.903 / 0.701 | 0.097 / 0.299 | 0.000 / 0.000 |
 | d | 0.000 / 0.002 | 1.000 / 0.998 | 0.000 / 0.000 |
