@@ -54,7 +54,17 @@
 #        refuses to start without a passing control from a load pilot of this commit, or of an
 #        ancestor whose tree differs from this one's in PREREGISTRATION.md alone (the newest
 #        results/pilot/mload_*, or the one M_PILOT names)
-#   For g1, load-g1, h1, load-h1, i1, load-i1, m1 and load-m1 the driver sets both clock offsets to 0 once every check has
+#   D_PILOT=load-j1 bash bench/run_d.sh     -> results/pilot/jload_<stamp>/j1: Phase J's load
+#        pilot, its six arms on the #33778 build and the two model files, five of them
+#        streamed, sent b1 at 65,536, b1 and c1 at the top level and b1 at 65,536 again, at
+#        -c 114688 (or 106496 under an addendum's `J_FALLBACK=106496`) with both clock offsets
+#        at 0; then python3 bench/j_control.py on it
+#   D_RUN=j1 bash bench/run_d.sh            -> results/j1_<stamp>/...: six arms, six blocks, two
+#        retry rounds by request, at the addendum's `J_CTX`, with both clock offsets at 0 for
+#        the whole invocation; it refuses to start without a passing control from a load pilot
+#        of this commit, or of an ancestor whose tree differs from this one's in
+#        PREREGISTRATION.md alone (the newest results/pilot/jload_*, or the one J_PILOT names)
+#   For g1, load-g1, h1, load-h1, i1, load-i1, m1, load-m1, j1 and load-j1 the driver sets both clock offsets to 0 once every check has
 #   passed and puts them back on every way out but SIGKILL (bench/run_replay.sh's
 #   --zero-offsets procedure, copied below); every other run never assigns them.
 # Stop it with TERM; the cleanup stops the runner, its server and the samplers.
@@ -82,8 +92,8 @@ DRAFT_BYTES=$(sed -n 's/^SIZE=//p' bench/fetch_drafter.sh)
 STAMP=$(date +%Y%m%d_%H%M%S)
 PILOT=${D_PILOT:-0}
 RUN=${D_RUN:-}
-case $PILOT in 0|load|load-e1|load-f1) ;; load-g1|load-h1|load-i1) ;; load-m1) ;;
-  *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1 or load-m1" >&2; exit 2 ;; esac
+case $PILOT in 0|load|load-e1|load-f1) ;; load-g1|load-h1|load-i1) ;; load-m1|load-j1) ;;
+  *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1, load-m1 or load-j1" >&2; exit 2 ;; esac
 # The registered runs: arms, seed, blocks, and what the whole invocation sets.
 RUN_ENV=()
 REPEATS=8
@@ -114,8 +124,11 @@ case $RUN in
   m1) SEED=20261220
       ARMS=baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778,spec-mtpe-n3-pr33778,baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n4-pr33778-mtp1207,spec-mtpe-n5-pr33778-mtp1207
       REPEATS=10 ;;
-  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1, f1, g1, h1, i1 or m1" >&2; exit 2; } ;;
-  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1, nor g1, h1, i1 or m1" >&2; exit 2 ;;
+  j1) SEED=20261223
+      REPEATS=6
+      ARMS=baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207-nostream ;;
+  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1, f1, g1, h1, i1, m1 or j1" >&2; exit 2; } ;;
+  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1 or j1" >&2; exit 2 ;;
 esac
 # Phase G's load pilot: its three arms
 LOAD_G1=baseline,spec-mtpe-n1,spec-mtpe-n2
@@ -123,6 +136,8 @@ LOAD_G1=baseline,spec-mtpe-n1,spec-mtpe-n2
 LOAD_H1=baseline,spec-mtpe-n1,spec-mtpe-n2,baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778
 # Phase I's load pilot: its six arms, i1's (the revision of 2026-12-12)
 LOAD_I1=baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n4-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207-nostream
+# Phase J's load pilot: its six arms, j1's
+LOAD_J1=baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207-nostream
 # Phase M's load pilot: its ten arms, m1's
 LOAD_M1=baseline-pr33778,spec-mtpe-n1-pr33778,spec-mtpe-n2-pr33778,spec-mtpe-n3-pr33778,baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n4-pr33778-mtp1207,spec-mtpe-n5-pr33778-mtp1207
 # Phase G (g1 and load-g1): the long prompts at G_CTX, f16 K/V, request-level
@@ -166,7 +181,7 @@ if [ "$RUN" = g1 ] || [ "$PILOT" = load-g1 ]; then
     # would be passed over for the registration's own sentence: refused instead
     GADD=$(echo "$GSEC" | awk '/^### / {on = 1} on' | tr '\n' ' ' | sed 's/  */ /g')
     # (a here-string, not a pipe: grep -q's early exit would fail echo, and pipefail the test)
-    if grep -qiE 'limit[^.]*[0-9]+ s\b|[0-9]+ s\b[^.]*limit|a hang: [0-9]' <<< "$GADD"; then
+    if grep -qiE 'limit[^.]*[0-9]+ s(econds?)?\b|[0-9]+ s(econds?)?\b[^.]*limit|a hang: [0-9]' <<< "$GADD"; then
       echo "REFUSED: an addendum to Phase G gives request limits in seconds, but not as a backticked \`BENCH_REQUEST_LIMITS=1024:S,16384:S,65536:S,$G_TOP:S\` line, the one form bench/run_d.sh reads" >&2
       exit 2
     fi
@@ -225,7 +240,7 @@ if [ -n "$PH" ]; then
     # form would be passed over for the registration's own sentence: refused instead. Only
     # the addenda: the registered sentence itself reads as a limit in seconds.
     HADD=$(echo "$HSEC" | awk '/^### / {on = 1} on' | tr '\n' ' ' | sed 's/  */ /g')
-    if grep -qiE 'limit[^.]*[0-9]+ s\b|[0-9]+ s\b[^.]*limit|a hang: [0-9]|unanswered within [0-9]' <<< "$HADD"; then
+    if grep -qiE 'limit[^.]*[0-9]+ s(econds?)?\b|[0-9]+ s(econds?)?\b[^.]*limit|a hang: [0-9]|unanswered within [0-9]' <<< "$HADD"; then
       echo "REFUSED: an addendum to Phase $PH gives a request limit in seconds, but not as a backticked \`BENCH_REQUEST_LIMITS=all:S\` line, the one form bench/run_d.sh reads" >&2
       exit 2
     fi
@@ -265,6 +280,126 @@ if [ -n "$PH" ]; then
     RUN_ENV+=(BENCH_ALT_MODEL="$M_NEW" BENCH_MODEL_SUFFIX=-mtp1207)
   fi
 fi
+# Phase J (j1 and load-j1): Phase G's long prompts at 65,536 and the top level, streamed
+# but the -nostream arm's, on the #33778 build and two model files, with both clock offsets
+# at 0 (bench/J_HARNESS.md, item 6). Every value is read from Phase J's section alone, from
+# its `## Phase J:` heading to the next `## ` heading, its addenda (its `### ` parts)
+# included, each exactly once: the two manifests' sha256, the builds' record's, the hang's
+# limits and each model file's path, sha256 and size; and the addenda's `J_CTX`,
+# `J_MANIFEST_SHA256`, `J_REQUEST_LIMITS` and `J_FALLBACK` lines, each alone on its line.
+# analysis/j_report.py's `registered()` reads them by the same rules, and a test holds the two
+# together.
+JZ=0
+if [ "$RUN" = j1 ] || [ "$PILOT" = load-j1 ]; then
+  JZ=1
+  HZ=1
+  NZ=1
+  ZERO=1
+  JSEC=$(awk '/^## Phase J:/ {on = 1; print; next} on && /^## / {exit} on' PREREGISTRATION.md)
+  [ -n "$JSEC" ] || { echo "REFUSED: PREREGISTRATION.md has no \`## Phase J:\` section" >&2; exit 2; }
+  JREG=$(echo "$JSEC" | tr '\n' ' ' | sed 's/  */ /g')
+  # j_once VAR WHAT PATTERN: the pattern's one match in the section, or a refusal
+  j_once() {
+    local got n
+    got=$(echo "$JREG" | grep -oE "$3")
+    n=$(echo "$got" | grep -c .)
+    [ "$n" = 1 ] || { echo "REFUSED: Phase J's section gives $2 $n times, not once" >&2; exit 2; }
+    printf -v "$1" '%s' "$got"
+  }
+  j_once JM114 "the prompts' manifest at -c 114688" '`bench/g_prompts_manifest_114688\.json`, sha256 `[0-9a-f]{64}`'
+  j_once JM106 "the prompts' manifest at -c 106496" '`bench/g_prompts_manifest_106496\.json`, sha256 `[0-9a-f]{64}`'
+  j_once JREC "the builds' record's sha256" '`docs/builds/a274a3948-pr33778\.PROVENANCE\.txt` \(sha256 [0-9a-f]{64}\)'
+  j_once JHANG "the hang's limits" 'is a hang: [0-9]+ s at 65,536 and [0-9]+ s at 113,664\.'
+  M_REL=${M#"$ROOT"/}
+  M2_REL=${M2#"$ROOT"/}
+  j_once JOLD "the old model file's path, sha256 and size" "\`${M_REL//./\\.}\`, sha256 \`[0-9a-f]{64}\`, [0-9,]+ bytes"
+  j_once JSECOND "the second file's path, sha256 and size" "\`${M2_REL//./\\.}\`, sha256 \`[0-9a-f]{64}\`, [0-9,]+ bytes"
+  j_once JNEW "the new model file's path, sha256 and size" \
+    '`models/UD-IQ4_XS-mtp1207/[A-Za-z0-9_.-]+-00001-of-00002\.gguf`, sha256 `[0-9a-f]{64}`, [0-9,]+ bytes'
+  JM114=$(echo "$JM114" | grep -oE '[0-9a-f]{64}')
+  JM106=$(echo "$JM106" | grep -oE '[0-9a-f]{64}')
+  HREC_SHA=$(echo "$JREC" | grep -oE '[0-9a-f]{64}')
+  read -r JH1 JH2 < <(echo "$JHANG" | grep -oE '[0-9]+ s at' | grep -oE '^[0-9]+' | tr '\n' ' ')
+  J_OLD_SHA=$(echo "$JOLD" | grep -oE '[0-9a-f]{64}')
+  J_OLD_BYTES=$(echo "$JOLD" | grep -oE '[0-9,]+ bytes$' | tr -d ', bytes')
+  J_SECOND_SHA=$(echo "$JSECOND" | grep -oE '[0-9a-f]{64}')
+  J_SECOND_BYTES=$(echo "$JSECOND" | grep -oE '[0-9,]+ bytes$' | tr -d ', bytes')
+  M_NEW_REL=$(echo "$JNEW" | cut -d'`' -f2)
+  M_NEW_SHA=$(echo "$JNEW" | grep -oE '[0-9a-f]{64}')
+  M_NEW_BYTES=$(echo "$JNEW" | grep -oE '[0-9,]+ bytes$' | tr -d ', bytes')
+  M_NEW=$ROOT/$M_NEW_REL
+  # the old file and the second file are Phase M's, "Host and build"'s: the hash below passes
+  # bench/m_models.py those, which are therefore Phase J's section's
+  for x in "$M_REL $J_OLD_SHA $J_OLD_BYTES" "$M2_REL $J_SECOND_SHA $J_SECOND_BYTES"; do
+    read -r rel sha bytes <<< "$x"
+    hreg=$(grep -E "^\s*- \`${rel##*UD-IQ4_XS}\` [0-9,]+ bytes, \`[0-9a-f]{64}\`" PREREGISTRATION.md | head -1)
+    [ "$(echo "$hreg" | grep -oE '[0-9a-f]{64}')" = "$sha" ] && [ "$(echo "$hreg" | grep -oE '[0-9,]+ bytes' | tr -d ', bytes')" = "$bytes" ] \
+      || { echo "REFUSED: Phase J's section gives $rel sha256 $sha and $bytes bytes, not the registered file's (\"Host and build\")" >&2; exit 2; }
+  done
+  # the addenda: each form alone on its line, every mention of the four names one of them
+  JADD=$(echo "$JSEC" | awk '/^### / {on = 1} on')
+  J_FORMS='^[[:space:]]*`J_(CTX|MANIFEST_SHA256|REQUEST_LIMITS|FALLBACK)=[^`]*`[[:space:]]*$'
+  for v in J_CTX J_MANIFEST_SHA256 J_REQUEST_LIMITS J_FALLBACK; do
+    named=$(grep -oE "\b$v\b" <<< "$JADD" | wc -l)
+    lines=$(grep -cE "^[[:space:]]*\`$v=[^\`]*\`[[:space:]]*\$" <<< "$JADD")
+    [ "$named" = "$lines" ] \
+      || { echo "REFUSED: an addendum to Phase J names $v $named times, $lines of them alone on a line as a backticked \`$v=...\`, the one form read" >&2; exit 2; }
+    [ "$lines" -le 1 ] || { echo "REFUSED: the addenda to Phase J give $v $lines times, not once" >&2; exit 2; }
+  done
+  JC=$(grep -E '^[[:space:]]*`J_CTX=' <<< "$JADD" | grep -oE '=[^`]*' | tr -d '=')
+  JMS=$(grep -E '^[[:space:]]*`J_MANIFEST_SHA256=' <<< "$JADD" | grep -oE '=[^`]*' | tr -d '=')
+  JL=$(grep -E '^[[:space:]]*`J_REQUEST_LIMITS=' <<< "$JADD" | grep -oE '=[^`]*' | sed 's/^=//')
+  JF=$(grep -E '^[[:space:]]*`J_FALLBACK=' <<< "$JADD" | grep -oE '=[^`]*' | tr -d '=')
+  # the guard: with the form lines left out, no sentence gives a limit in seconds, the hang's
+  # words with a number, or a context as a backticked `-c N`
+  JREST=$(grep -vE "$J_FORMS" <<< "$JADD" | tr '\n' ' ' | sed 's/  */ /g')
+  if grep -qiE 'limit[^.]*[0-9]+ s(econds?)?\b|[0-9]+ s(econds?)?\b[^.]*limit|a hang: [0-9]|unanswered within [0-9]|`-c [0-9]+`' <<< "$JREST"; then
+    echo "REFUSED: an addendum to Phase J gives a limit in seconds or a context other than in the backticked forms \`J_CTX=C\`, \`J_MANIFEST_SHA256=H\`, \`J_REQUEST_LIMITS=65536:A,T:B\` and \`J_FALLBACK=106496\`, alone on their lines" >&2
+    exit 2
+  fi
+  # the forms against each other and against the section
+  [ -z "$JF" ] || [ "$JF" = 106496 ] || { echo "REFUSED: \`J_FALLBACK=$JF\`: the fallback is 106496" >&2; exit 2; }
+  if [[ -n $JC && -z $JMS || -z $JC && -n $JMS ]]; then
+    echo "REFUSED: an addendum to Phase J gives \`J_CTX\` and \`J_MANIFEST_SHA256\` together, or neither" >&2; exit 2
+  fi
+  if [ -n "$JC" ]; then
+    case $JC in 114688) want=$JM114 ;; 106496) want=$JM106 ;;
+      *) echo "REFUSED: \`J_CTX=$JC\` is not 114688 or 106496" >&2; exit 2 ;; esac
+    [ "$JMS" = "$want" ] || { echo "REFUSED: \`J_MANIFEST_SHA256=$JMS\` is not the sha256 Phase J's section gives the manifest at -c $JC" >&2; exit 2; }
+    if [ "$JC" = 106496 ] && [ -z "$JF" ]; then
+      echo "REFUSED: \`J_CTX=106496\` without \`J_FALLBACK=106496\`: the run is held to 106,496 only after a pilot at 114,688 failed the margin" >&2; exit 2
+    fi
+    if [ "$JC" = 114688 ] && [ -n "$JF" ]; then
+      echo "REFUSED: \`J_CTX=114688\` with \`J_FALLBACK=106496\`: the forms disagree" >&2; exit 2
+    fi
+  fi
+  [ -z "$JL" ] || [ -n "$JC" ] || { echo "REFUSED: \`J_REQUEST_LIMITS\` without \`J_CTX\`: its top level is the context's" >&2; exit 2; }
+  if [ "$RUN" = j1 ]; then
+    [ -n "$JC" ] || { echo "REFUSED: D_RUN=j1 needs the pilot's addendum: \`J_CTX=C\` and \`J_MANIFEST_SHA256=H\`, each alone on its line" >&2; exit 2; }
+    J_CTX=$JC
+  elif [ -n "$JF" ]; then
+    J_CTX=106496
+  else
+    J_CTX=114688
+  fi
+  J_TOP=$((J_CTX - 1024))
+  if [ "$J_CTX" = 114688 ]; then JMAN_SHA=$JM114; else JMAN_SHA=$JM106; fi
+  if [ -n "$JL" ]; then
+    [[ $JL =~ ^65536:[1-9][0-9]*,$J_TOP:[1-9][0-9]*$ ]] \
+      || { echo "REFUSED: \`J_REQUEST_LIMITS=$JL\` is not 65536:A,$J_TOP:B in whole seconds of at least 1" >&2; exit 2; }
+    J_LIMITS=$JL
+  else
+    [[ ${JH1:-} =~ ^[1-9][0-9]*$ && ${JH2:-} =~ ^[1-9][0-9]*$ ]] \
+      || { echo "REFUSED: Phase J's hang limits are not whole seconds ('${JH1:-}', '${JH2:-}')" >&2; exit 2; }
+    J_LIMITS="65536:$JH1,$J_TOP:$JH2"
+  fi
+  H_ALT=$(python3 bench/h_builds.py --record-sha "$HREC_SHA" get pr33778 server 2>&1) \
+    || { echo "REFUSED: bench/h_builds.py: $H_ALT" >&2; exit 2; }
+  RUN_ENV=(BENCH_PROMPTS=longctx BENCH_CTX="$J_CTX" BENCH_KV=f16 BENCH_RESUME=on BENCH_REQUEST_LIMITS="$J_LIMITS"
+           BENCH_PROMPT_MANIFEST_SHA="$JMAN_SHA" BENCH_ALT_SERVER_BIN="$H_ALT" BENCH_BIN_SUFFIX=-pr33778
+           BENCH_BUILD_RECORD_SHA="$HREC_SHA" BENCH_STREAM=on BENCH_NOSTREAM_SUFFIX=-nostream
+           BENCH_ALT_MODEL="$M_NEW" BENCH_MODEL_SUFFIX=-mtp1207)
+fi
 # the load pilot: the drafter, MTP depths 7 and 8, the n-gram types, four and
 # eight in flight with thinking on; depth 4 free and capped with thinking off
 LOAD_ON=spec-ext-n4,spec-mtpe-n7,spec-mtpe-n8,ngram-cache,ngram-mod-n24,ngram-map-k4v-m8,baseline-c4,spec-mtpe-n2-c4,baseline-c8,spec-mtpe-n2-c8,spec-mtpe-n1-c8
@@ -275,11 +410,11 @@ LOAD_E1=spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,spec-mtpe-n4-p30,spec-mtpe-n8
 LOAD_F1=baseline,spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,baseline-g0,spec-mtpe-n1-g0,spec-mtpe-n2-g0,spec-mtpe-n2-p30-g0,spec-mtpe-n2-r0,spec-mtpe-n2-p30-r0
 case $PILOT in
   0) OUT=$ROOT/results/${RUN}_$STAMP ;;
-  load|load-e1|load-f1|load-g1|load-h1|load-i1|load-m1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
+  load|load-e1|load-f1|load-g1|load-h1|load-i1|load-m1|load-j1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
         case $PILOT in load) OUT=$ROOT/results/pilot/dload_$STAMP ;; load-e1) OUT=$ROOT/results/pilot/eload_$STAMP ;;
                        load-f1) OUT=$ROOT/results/pilot/fload_$STAMP ;; load-g1) OUT=$ROOT/results/pilot/gload_$STAMP ;;
                        load-h1) OUT=$ROOT/results/pilot/hload_$STAMP ;; load-i1) OUT=$ROOT/results/pilot/iload_$STAMP ;;
-                       load-m1) OUT=$ROOT/results/pilot/mload_$STAMP ;; esac ;;
+                       load-m1) OUT=$ROOT/results/pilot/mload_$STAMP ;; load-j1) OUT=$ROOT/results/pilot/jload_$STAMP ;; esac ;;
 esac
 # a directory that exists holds another run's files; nothing is written into it
 [ -e "$OUT" ] && { echo "REFUSED: $OUT exists" >&2; exit 2; }
@@ -646,7 +781,12 @@ python3 -m unittest discover -q -s tests -t . > "$PRE/preflight_tests.txt" 2>&1 
 # manifest below the top level
 # Phase H's prompts the same way: chosen again from the three sources the operator
 # placed in bench/h_build/sources/ (gitignored) and compared with the committed file
-if [ "$HZ" = 1 ]; then
+if [ "$JZ" = 1 ]; then
+  # Phase J: Phase G's prompts at its context, the fallback's with their own manifest and files
+  J_CHECK="python3 bench/g_prompts.py check --offline --ctx $J_CTX"
+  $J_CHECK > "$PRE/g_prompts_check.txt" 2>&1 \
+    || die "$J_CHECK fails: $(tail -5 "$PRE/g_prompts_check.txt" | tr '\n' ' ')"
+elif [ "$HZ" = 1 ]; then
   python3 bench/h_prompts.py check --offline > "$PRE/h_prompts_check.txt" 2>&1 \
     || die "python3 bench/h_prompts.py check --offline fails: $(tail -5 "$PRE/h_prompts_check.txt" | tr '\n' ' ')"
 elif [ "$ZERO" = 1 ]; then
@@ -657,7 +797,12 @@ elif [ "$ZERO" = 1 ]; then
 fi
 # every arm's argv as the runner would start it, from this environment, against
 # what analysis/d_report.py requires of a counted arm-run; nothing is started
-if [ "$MZ" = 1 ]; then
+if [ "$JZ" = 1 ]; then
+  # j1's: Phase G's argv at J_CTX on the #33778 binary, -m each arm's file, depth 3 Phase G's depth 2's
+  if [ "$PILOT" = load-j1 ]; then J_ARMS=$LOAD_J1; else J_ARMS=$ARMS; fi
+  python3 bench/d_argv_check.py --j1 "$J_CTX" "$J_ARMS" > "$PRE/argv_check.txt" 2>&1 \
+    || die "an arm's server argv is not the one Phase J registers: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
+elif [ "$MZ" = 1 ]; then
   # m1's: h1's check, the -mtp1207 arm read by analysis/d_report.py's rule, -m its file
   if [ "$PILOT" = load-m1 ]; then M_ARMS=$LOAD_M1; else M_ARMS=$ARMS; fi
   python3 bench/d_argv_check.py --m1 "$M_ARMS" > "$PRE/argv_check.txt" 2>&1 \
@@ -769,6 +914,28 @@ if [ "$RUN" = m1 ]; then
   python3 bench/m_control.py --require "$MPILOT" --commit "$m_head" > "$PRE/m_control_check.txt" 2>&1 \
     || die "the load pilot's control does not let Phase M run: $(tr '\n' ' ' < "$PRE/m_control_check.txt")"
 fi
+# and Phase J only after its own: the newest results/pilot/jload_*, or the one J_PILOT names
+# (bench/j_control.py --require), by g1's rule for the pilot's commit, at the addendum's J_CTX.
+# Under `J_FALLBACK=106496` (a pilot and a run alike) a pilot at 114,688 of this commit, or of
+# an ancestor differing in PREREGISTRATION.md alone, failed the memory margin and no other check
+JPILOT=
+if [ "$JZ" = 1 ] && [ -n "$JF" ]; then
+  j_head=$(git rev-parse HEAD 2>/dev/null) || die "not a git checkout: the failed pilot's commit cannot be compared"
+  [ -z "$(git status --porcelain --untracked-files=no)" ] \
+    || die "tracked files are modified: the failed pilot's commit would not describe this tree"
+  mapfile -t J_FAILED < <(ls -d "$ROOT"/results/pilot/jload_* 2>/dev/null | sort)
+  python3 bench/j_control.py --fallback "$j_head" "${J_FAILED[@]}" > "$PRE/j_fallback_check.txt" 2>&1 \
+    || die "\`J_FALLBACK=106496\` needs a pilot at 114,688 that failed the memory margin and no other check: $(tr '\n' ' ' < "$PRE/j_fallback_check.txt")"
+fi
+if [ "$RUN" = j1 ]; then
+  JPILOT=${J_PILOT:-$(ls -d "$ROOT"/results/pilot/jload_* 2>/dev/null | sort | tail -1)}
+  [ -n "$JPILOT" ] || die "no Phase J load pilot: run D_PILOT=load-j1 and bench/j_control.py on it first"
+  j_head=$(git rev-parse HEAD 2>/dev/null) || die "not a git checkout: the control's commit cannot be compared"
+  [ -z "$(git status --porcelain --untracked-files=no)" ] \
+    || die "tracked files are modified: the control's commit would not describe this tree"
+  python3 bench/j_control.py --require "$JPILOT" --commit "$j_head" --ctx "$J_CTX" > "$PRE/j_control_check.txt" 2>&1 \
+    || die "the load pilot's control does not let Phase J run: $(tr '\n' ' ' < "$PRE/j_control_check.txt")"
+fi
 ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("idleCompaction"))' 2>/dev/null)
 [ "$ic" = False ] || die "the operator's Claude Code settings do not turn idle compaction off ($ic)"
 sudo -n true 2>/dev/null || die "sudo -n fails: the kernel log could not be read at the end"
@@ -861,13 +1028,17 @@ fi
   [ "$RUN" = h1 ] && echo "positive control: $(head -1 "$OUT/h_control_check.txt")"
   [ "$RUN" = i1 ] && echo "positive control: $(head -1 "$OUT/i_control_check.txt")"
   [ "$RUN" = m1 ] && echo "positive control: $(head -1 "$OUT/m_control_check.txt")"
+  [ "$RUN" = j1 ] && echo "positive control: $(head -1 "$OUT/j_control_check.txt")"
+  [ "$JZ" = 1 ] && [ -n "$JF" ] && echo "fallback: $(head -1 "$OUT/j_fallback_check.txt")"
   if [ "$NZ" = 1 ]; then
     echo "new model file: $M_NEW_REL sha256 $M_NEW_SHA ($M_NEW_BYTES bytes)"
     sed 's/^/model check: /' "$OUT/m_models_check.txt"
   fi
   if [ "$ZERO" = 1 ]; then
     echo "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then ${ZEROED/,/, } MHz)"
-    if [ "$HZ" = 1 ]; then
+    if [ "$JZ" = 1 ]; then
+      echo "J_CTX: $J_CTX  request limits: $J_LIMITS  prompts' manifest sha256: $JMAN_SHA"
+    elif [ "$HZ" = 1 ]; then
       echo "request limit: all:$H_LIMIT  prompt file sha256: $HPROMPT_SHA"
     else
       echo "G_CTX: $G_CTX  request limits: $G_LIMITS  prompts' manifest sha256: $GMAN_SHA"
@@ -997,6 +1168,20 @@ m_retry_round() {
   done 3< "$OUT/retries_$n.txt"
 }
 
+# j_retry_round N PREFIX: Phase J's, by request as g1's, from analysis/j_report.py, the tags
+# Phase G's at 65,536 and the top level
+j_retry_round() {
+  local n=$1 prefix=$2 arm rep tags
+  python3 analysis/j_report.py --retries "$n" "$OUT" > "$OUT/retries_$n.txt" 2> "$OUT/retries_$n.err" \
+    || die "no retries chosen by request ($n): $(tr '\n' ' ' < "$OUT/retries_$n.err"; tr '\n' ' ' < "$OUT/retries_$n.txt")"
+  while read -r -u 3 arm rep tags; do
+    [[ ,$ARMS, == *",$arm,"* && $rep =~ ^[0-9]+$
+       && $tags =~ ^g_[bc][1-4]_(65536|$J_TOP)(,g_[bc][1-4]_(65536|$J_TOP))*$ ]] \
+      || die "retries_$n.txt holds a line that is not ARM BLOCK TAGS of this j1 run: '$arm $rep $tags'"
+    run_square "${prefix}_${arm}_rep${rep}" BENCH_ARMS="$arm" BENCH_ORDER=cyclic BENCH_REPEATS=1 BENCH_BLOCK="$rep" BENCH_ONLY_TAGS="$tags"
+  done 3< "$OUT/retries_$n.txt"
+}
+
 # every retry the lists named ran, into its own directory, and finished
 retries_ran() {
   local n prefix arm rep d
@@ -1031,6 +1216,12 @@ elif [ "$RUN" = i1 ]; then
   i_retry_round 1 retry
   i_retry_round 2 retry2
   retries_ran
+elif [ "$RUN" = j1 ]; then
+  # Phase J: the same, its retries by request from analysis/j_report.py
+  run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS="$REPEATS" BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"
+  j_retry_round 1 retry
+  j_retry_round 2 retry2
+  retries_ran
 elif [ "$RUN" = m1 ]; then
   # Phase M: the same, its retries by request from analysis/m_report.py
   run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS="$REPEATS" BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"
@@ -1054,6 +1245,8 @@ case $PILOT in
     run_square i1 BENCH_ARMS="$LOAD_I1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
   load-m1)
     run_square m1 BENCH_ARMS="$LOAD_M1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
+  load-j1)
+    run_square j1 BENCH_ARMS="$LOAD_J1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on BENCH_PILOT_SET=j1 ;;
   load-f1)
     # -lv 5 and the two debug variables for this pilot alone (retest_runner.py,
     # BENCH_GRAPH_DEBUG); they replace the run's -lv 4 in the runner's environment

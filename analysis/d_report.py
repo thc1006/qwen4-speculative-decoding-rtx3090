@@ -200,10 +200,18 @@ RUNS = {
                     "baseline-pr33778-mtp1207", "spec-mtpe-n1-pr33778-mtp1207", "spec-mtpe-n2-pr33778-mtp1207",
                     "spec-mtpe-n3-pr33778-mtp1207", "spec-mtpe-n4-pr33778-mtp1207",
                     "spec-mtpe-n5-pr33778-mtp1207"]},
+    # Phase J: one 6 x 6 Williams square on the #33778 build at long context, the old file at
+    # depth 1 (`spec-mtpe-n1-pr33778`) against the new file at depths 1 to 3, the last arm the
+    # new file's depth-2 server with its requests not streamed; read by analysis/j_report.py
+    "j1": {"seed": 20261223, "think": "on", "hardcap": None, "level": None, "repeats": 6,
+           "arms": ["baseline-pr33778-mtp1207", "spec-mtpe-n1-pr33778", "spec-mtpe-n1-pr33778-mtp1207",
+                    "spec-mtpe-n2-pr33778-mtp1207", "spec-mtpe-n3-pr33778-mtp1207",
+                    "spec-mtpe-n2-pr33778-mtp1207-nostream"]},
 }
 # the runs another report reads: their seed is registered here, their reading is not
 READ_ELSEWHERE = {"h1": "analysis/h_report.py", "i1": "analysis/i_report.py"}
 READ_ELSEWHERE["m1"] = "analysis/m_report.py"
+READ_ELSEWHERE["j1"] = "analysis/j_report.py"
 # the registered levels are rounded in the text; the exact ones are Bonferroni
 # over the run's comparisons: six in D1, six in D2, eight in D3
 N_COMPARISONS = {"d1": 6, "d2": 6, "d3": 8}

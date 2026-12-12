@@ -283,6 +283,47 @@ def windows(steps_: list[list], final_n: int | None) -> list[dict]:
     return out
 
 
+# Phase J: the shortest window a pilot checks, and the window's first token
+J_MIN_K = 32
+
+
+def window_end(steps_: list[list], k, final_n) -> dict:
+    """Phase J's window of a response, its first k tokens (registration, Phase J, "The
+    window"): its end placed as window 1's, with k in place of 512, at the first step end
+    whose predicted_n reaches k, the end of the step that generated token k as far as the
+    stream shows it; a response of k tokens read whole, at its final timings. The rate is
+    predicted_n / predicted_ms there, in tokens a second; `late_by` is how far past token k
+    the end falls. Not reached when the response is shorter than k."""
+    x = {"k": k, "reached": False, "placed": False, "whole": False, "end": None, "late_by": None, "rate": None,
+         "tokens_a_step": None}
+    if not steps_ or not isinstance(final_n, int) or not isinstance(k, int) or k < 1 or final_n < k:
+        return x
+    x["reached"] = True
+    if final_n == k:
+        x["whole"] = True
+        end = steps_[-1]
+    else:
+        end = next((s for s in steps_ if s[0] >= k), None)
+    if end is None:
+        return x
+    x["end"] = list(end)
+    x["late_by"] = end[0] - k
+    if end[0] > 0 and end[1] > 0:
+        x["placed"] = True
+        x["rate"] = 1000.0 * end[0] / end[1]
+        dn, dacc = end[0] - 1, end[3]
+        x["tokens_a_step"] = dn / (dn - dacc) if dn - dacc > 0 else None
+    return x
+
+
+def unplaced(steps_: list[list], final_n, lo: int = J_MIN_K) -> list[int]:
+    """Phase J's pilot: every window length from `lo` to the response's own whose end
+    cannot be placed (empty for a stream every window of which can be read)."""
+    if not isinstance(final_n, int):
+        return [lo]
+    return [k for k in range(lo, final_n + 1) if not window_end(steps_, k, final_n)["placed"]]
+
+
 def text(ev: dict) -> tuple[str, str]:
     """(reasoning, answer) rebuilt from the deltas."""
     r, c = [], []

@@ -131,7 +131,8 @@ class TheNames(unittest.TestCase):
                          ({"BENCH_ALT_MODEL": None}, "BENCH_ALT_MODEL and BENCH_MODEL_SUFFIX go together"),
                          ({"BENCH_PROMPTS": "mtbench40", "BENCH_REQUEST_LIMITS": None, "BENCH_PROMPT_FILE_SHA": None,
                            "BENCH_ALT_SERVER_BIN": None, "BENCH_BIN_SUFFIX": None, "BENCH_BUILD_RECORD_SHA": None},
-                          "BENCH_MODEL_SUFFIX is Phase M's and Phase I's (BENCH_PROMPTS=h100), not mtbench40's"),
+                          "BENCH_MODEL_SUFFIX is Phase M's and Phase I's (BENCH_PROMPTS=h100) and Phase J's (longctx, "
+                          "streamed), not mtbench40's"),
                          # streamed, an arm on the old file is Phase I's revision's to refuse
                          ({"BENCH_STREAM": "on", "BENCH_MAX_TOKENS": "2048", "BENCH_NOSTREAM_SUFFIX": "-nostream"},
                           f"BENCH_STREAM=on with BENCH_MODEL_SUFFIX runs the new file alone: {OB} would load "
@@ -2031,7 +2032,7 @@ class TheDriverRunsM1(unittest.TestCase):
         p, out = self.drive(k, D_PILOT="load-m1")
         self.refused(k, p, out, "D_PILOT=load-m1 is a pilot of its own; unset D_RUN")
         p, out = self.drive(k, D_RUN="m2")
-        self.refused(k, p, out, "D_RUN=m2 is not d1, d2, d3, e1 or f1, nor g1, h1, i1 or m1")
+        self.refused(k, p, out, "D_RUN=m2 is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1 or j1")
         src = (ROOT / "bench" / "run_d.sh").read_text()
         self.assertIn(f"  m1) SEED=20261220\n      ARMS={','.join(M_ARMS)}\n      REPEATS=10 ;;", src)
         self.assertIn(f"LOAD_M1={','.join(M_ARMS)}\n", src)

@@ -7,6 +7,7 @@ environment the runner gives its server against the one Phase F registers.
     python3 bench/d_argv_check.py --h1 ARM[,ARM...]
     python3 bench/d_argv_check.py --i1 ARM[,ARM...]
     python3 bench/d_argv_check.py --m1 ARM[,ARM...]
+    python3 bench/d_argv_check.py --j1 N ARM[,ARM...]
 
 With --g1-ctx (Phase G, run g1 and its load pilot) the argv required is the
 report's with `-c N -ctk f16 -ctv f16` in place of `-c 16384 -ctk q8_0 -ctv
@@ -37,6 +38,16 @@ BENCH_MODEL_SUFFIX, the arm's `-mtp1207` stripped first by analysis/d_report.py
 base arm's argv on the #33778 build's binary, `-m` naming BENCH_ALT_MODEL, and
 every other arm with `-m` naming MODEL_TARGET.
 
+With --j1 N (Phase J, run j1 and its load pilot, N 114688 or 106496) it is --g1-ctx
+N's check of Phase G's argv on the #33778 build's binary, under BENCH_PROMPTS=longctx,
+BENCH_STREAM=on and BENCH_MODEL_SUFFIX: each arm's `-nostream` and then its
+`-mtp1207` stripped first by analysis/d_report.py, `-m` naming BENCH_ALT_MODEL for a
+name with `-mtp1207` and MODEL_TARGET for the old file's arm, the depth-2 arm whose
+requests are not streamed with the depth-2 arm's argv. Each MTP arm's argv must also
+be Phase G's arm at its depth, at depth 3 Phase G's depth-2 argv with
+`--spec-draft-n-max` 3, with `-m` its file and the #33778 binary (bench/J_HARNESS.md,
+item 9).
+
 Run by bench/run_d.sh with its own environment, so the runner reads exactly
 the settings the run will use; nothing is started. A difference here would
 otherwise void every arm-run of the run, hours later.
@@ -59,6 +70,8 @@ def _load(path: Path, name: str):
 
 # Phase G's contexts, and the flags that would set a batch or ubatch size
 G_CTXS = ("131072", "122880", "114688")
+# Phase J's contexts: Phase G's last fallback, and the next step of 8,192 cells below it
+J_CTXS = ("114688", "106496")
 UB_FLAGS = ("-ub", "--ubatch-size", "-b", "--batch-size")
 
 
@@ -95,13 +108,40 @@ def phase_h_argv(D, man: dict, base: str, build: str, model: str) -> list[str]:
     return out
 
 
+def phase_g_argv(D, man: dict, base: str, ctx: str) -> list[str]:
+    """Phase J: Phase G's argv of an arm at its depth (Phase G ran depths 1 and 2; depth 3
+    takes depth 2's) with `--spec-draft-n-max` the arm's depth, on the manifest's binary and
+    model; nothing else changed."""
+    depth = D.depth(base) if D.is_mtp(base) else 0
+    out = g1_argv(D.argv_of(man, base if depth <= 2 else "spec-mtpe-n2"), ctx)
+    if depth >= 3:
+        out[out.index("--spec-draft-n-max") + 1] = str(depth)
+    return out
+
+
 def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool = False,
-         m1: bool = False) -> int:
+         m1: bool = False, j1: bool = False) -> int:
     runner = _load(ROOT / "bench" / "retest_runner.py", "retest_runner")
     sys.path.insert(0, str(ROOT / "analysis"))
     import d_report as D  # noqa: E402
     man = {"server_bin": runner.SERVER, "target": runner.TARGET, "draft": runner.DRAFT or None}
     builds = stock = None
+    if j1:
+        if not (runner.J_LONG and runner.MODEL_SUFFIX == D.MODEL_SUFFIX
+                and runner.NOSTREAM_SUFFIX == D.NOSTREAM_SUFFIX):
+            print(f"--j1 checks Phase J's environment, BENCH_PROMPTS=longctx, BENCH_STREAM=on, BENCH_NOSTREAM_SUFFIX="
+                  f"{D.NOSTREAM_SUFFIX} and BENCH_MODEL_SUFFIX={D.MODEL_SUFFIX}")
+            return 1
+        if runner.CTX != g1_ctx:
+            print(f"--j1 {g1_ctx}: the runner's context is {runner.CTX}")
+            return 1
+        hb = _load(ROOT / "bench" / "h_builds.py", "h_builds")
+        try:
+            builds = hb.read_record(runner.H_RECORD_SHA or None)
+        except hb.RecordError as e:
+            print(f"bench/h_builds.py refuses the builds' record: {e}")
+            return 1
+        stock = hb.STOCK
     if m1:
         if not runner.MODEL_SUFFIX or runner.MODEL_SUFFIX != D.MODEL_SUFFIX:
             print(f"--m1 checks Phase M's environment, BENCH_MODEL_SUFFIX={D.MODEL_SUFFIX}")
@@ -131,6 +171,11 @@ def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool 
             bad += 1
             print(f"{arm}: not an arm the runner knows")
             continue
+        if j1:
+            # the binary from the record and the name, the file from the name, by the report's rule
+            stem, new = D.split_model(D.split_stream(arm)[0])
+            base, build = h1_arm(stem, builds, stock)
+            man = {**man, "server_bin": builds[build]["server"], "target": runner.ALT_MODEL if new else runner.TARGET}
         if h1:
             # the binary from the record and the name, never from the runner's own choice; Phase I's
             # -nostream and -mtp1207 read by the report's rule, the file the name's
@@ -155,6 +200,11 @@ def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool 
         if got != want:
             bad += 1
             print(f"{arm}: the runner would start\n  {got}\nand the report requires\n  {want}")
+        if j1:
+            g = phase_g_argv(D, man, base, g1_ctx)
+            if got != g:
+                bad += 1
+                print(f"{arm}: the runner would start\n  {got}\nand Phase G's argv at its depth, -m its file, is\n  {g}")
         if i1:
             h = phase_h_argv(D, man, base, build, runner.ALT_MODEL)
             if got != h:
@@ -176,8 +226,12 @@ def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool 
 if __name__ == "__main__":
     args = sys.argv[1:]
     ctx = None
-    h1 = i1 = m1 = False
-    if args[:1] == ["--g1-ctx"]:
+    h1 = i1 = m1 = j1 = False
+    if args[:1] == ["--j1"]:
+        if len(args) < 2 or args[1] not in J_CTXS:
+            sys.exit(f"--j1 takes one of {', '.join(J_CTXS)}")
+        ctx, j1, args = args[1], True, args[2:]
+    elif args[:1] == ["--g1-ctx"]:
         if len(args) < 2 or args[1] not in G_CTXS:
             sys.exit(f"--g1-ctx takes one of {', '.join(G_CTXS)}")
         ctx, args = args[1], args[2:]
@@ -188,5 +242,5 @@ if __name__ == "__main__":
     elif args[:1] == ["--m1"]:
         m1, args = True, args[1:]
     if len(args) != 1:
-        sys.exit("usage: python3 bench/d_argv_check.py [--g1-ctx N | --h1 | --i1 | --m1] ARM[,ARM...]")
-    sys.exit(main([a for a in args[0].split(",") if a], ctx, h1, i1, m1))
+        sys.exit("usage: python3 bench/d_argv_check.py [--g1-ctx N | --h1 | --i1 | --m1 | --j1 N] ARM[,ARM...]")
+    sys.exit(main([a for a in args[0].split(",") if a], ctx, h1, i1, m1, j1))
