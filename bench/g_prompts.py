@@ -505,7 +505,9 @@ def server_batches(n: int, user_start: int, n_batch: int = N_BATCH,
             pos += 1
             if pos == user_start:
                 break
-            if any(n == pos + o for o in offsets):
+            # n - pos in offsets, not any(... for o in offsets): a generator expression made
+            # once per token here is where CPython 3.13.5 crashed (docs/python_segfault.md)
+            if n - pos in offsets:
                 break
         out.append(pos - start)
     return out
