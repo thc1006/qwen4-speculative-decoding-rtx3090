@@ -573,6 +573,17 @@ def _mtbench40() -> list[tuple[str, str, str]]:
 # bench/g_build/prompts_<ctx>/.
 G_TOP = {"131072": 130048, "122880": 121856, "114688": 113664}
 G_CTX_REGISTERED = "131072"
+# Phase J (PREREGISTRATION.md, Phase J; bench/J_HARNESS.md, item 2): Phase G's long
+# prompts at 65,536 and the top level alone, streamed but the -nostream arm's, on the
+# #33778 build and two model files. BENCH_STREAM=on with BENCH_PROMPTS=longctx is Phase
+# J's and no other phase's; it is read here, before the prompts are built. Its contexts
+# are 114,688 and the memory fallback's 106,496, each with its own manifest and files.
+J_LONG = (os.environ.get("BENCH_PROMPTS", "v1").strip().lower() == "longctx"
+          and _env_bool("BENCH_STREAM", False))
+J_TOP = {"114688": 113664, "106496": 105472}
+J_LEVELS_LOW = (65536,)
+if J_LONG:
+    G_TOP = dict(J_TOP)
 
 
 def g_manifest_name(ctx: str) -> str:
@@ -596,6 +607,8 @@ G_MANIFEST_SHA = ""
 # every tag of the registered list, before BENCH_ONLY_TAGS narrows it
 G_ALL_TAGS: list[str] = []
 G_PILOT_SET = os.environ.get("BENCH_PILOT_SET", "").strip().lower()
+# the load pilot's list a longctx run sends: Phase G's, or Phase J's
+PILOT_SET_OF = "j1" if J_LONG else "g1"
 G_ONLY_TAGS = [t.strip() for t in os.environ.get("BENCH_ONLY_TAGS", "").split(",") if t.strip()]
 
 
@@ -687,6 +700,8 @@ def _longctx() -> list[tuple[str, str, str]]:
     man = json.loads(raw)
     G_MANIFEST = man
     levels = [*G_LOW_LEVELS, G_TOP[CTX]]
+    # Phase J: Phase G's order with the requests at 1,024 and 16,384 left out
+    kept = [*J_LEVELS_LOW, G_TOP[CTX]] if J_LONG else levels
     # every prompt file built must be the manifest's, byte for byte
     pdir = here / "g_build" / g_prompts_dirname(CTX)
     by_file = {p["file"]: p for p in man["prompts"]}
@@ -702,6 +717,8 @@ def _longctx() -> list[tuple[str, str, str]]:
     for (short, doc_id), r in zip(g_doc_order(sources), G_WILLIAMS_ROWS):
         for li in rows[r]:
             level = levels[li]
+            if level not in kept:
+                continue
             p = next((x for x in man["prompts"] if x["doc"] == doc_id and x["length"] == level), None)
             if p is None:
                 sys.exit(f"{mname} has no prompt for {doc_id} at {level}")
@@ -717,16 +734,21 @@ def _longctx() -> list[tuple[str, str, str]]:
             out.append((tag, body["system"], body["user"]))
     G_ALL_TAGS[:] = [t for t, _, _ in out]
     if G_PILOT_SET:
-        if G_PILOT_SET != "g1":
-            sys.exit(f"BENCH_PILOT_SET={G_PILOT_SET!r} is not g1")
+        if G_PILOT_SET != PILOT_SET_OF:
+            sys.exit(f"BENCH_PILOT_SET={G_PILOT_SET!r} is not {PILOT_SET_OF}")
         if G_ONLY_TAGS:
             sys.exit("BENCH_PILOT_SET and BENCH_ONLY_TAGS are never combined")
         by_tag = {t: (t, s, u) for t, s, u in out}
         top = G_TOP[CTX]
-        want_tags = ["g_b1_1024", "g_b1_16384", "g_b1_65536", f"g_b1_{top}", f"g_c1_{top}", f"g_b2_{top}"]
+        if J_LONG:
+            # Phase J's load pilot: b1 at 65,536, b1 and c1 at the top level, b1 at 65,536 again
+            want_tags, again = ["g_b1_65536", f"g_b1_{top}", f"g_c1_{top}"], "g_b1_65536"
+        else:
+            want_tags = ["g_b1_1024", "g_b1_16384", "g_b1_65536", f"g_b1_{top}", f"g_c1_{top}", f"g_b2_{top}"]
+            again = "g_b1_16384"
         out = [by_tag[t] for t in want_tags]
-        G_META["g_b1_16384_r2"] = dict(G_META["g_b1_16384"])
-        out.append(("g_b1_16384_r2", by_tag["g_b1_16384"][1], by_tag["g_b1_16384"][2]))
+        G_META[f"{again}_r2"] = dict(G_META[again])
+        out.append((f"{again}_r2", by_tag[again][1], by_tag[again][2]))
     elif G_ONLY_TAGS:
         bad = [t for t in G_ONLY_TAGS if t not in G_ALL_TAGS]
         if bad:
@@ -841,7 +863,7 @@ _LIMITS_RAW = os.environ.get("BENCH_REQUEST_LIMITS", "").strip()
 REQUEST_LIMITS: dict[int, int] | None = None
 if PROMPT_SET_NAME == "longctx":
     if _LIMITS_RAW:
-        REQUEST_LIMITS = parse_request_limits(_LIMITS_RAW, [*G_LOW_LEVELS, G_TOP[CTX]])
+        REQUEST_LIMITS = parse_request_limits(_LIMITS_RAW, [*(J_LEVELS_LOW if J_LONG else G_LOW_LEVELS), G_TOP[CTX]])
     for _m in G_META.values():
         _m["limit_s"] = REQUEST_LIMITS[_m["level"]] if REQUEST_LIMITS else REQUEST_TIMEOUT_DEFAULT
 elif PROMPT_SET_NAME == "h100":
@@ -1224,8 +1246,9 @@ NOSTREAM_SUFFIX = os.environ.get("BENCH_NOSTREAM_SUFFIX", "").strip()
 # how long a stream that broke waits for its server to exit before it is read as
 # a stream broken on a live server (`stream_server_gone`)
 STREAM_EXIT_WAIT_S = _env_int("BENCH_STREAM_EXIT_WAIT_S", 5, 0, 60)
-if STREAM and PROMPT_SET_NAME != "h100":
-    sys.exit(f"BENCH_STREAM=on is Phase I's (BENCH_PROMPTS=h100), not {PROMPT_SET_NAME}'s")
+# Phase J streams Phase G's long prompts (J_LONG, above)
+if STREAM and PROMPT_SET_NAME not in ("h100", "longctx"):
+    sys.exit(f"BENCH_STREAM=on is Phase I's (BENCH_PROMPTS=h100) and Phase J's (longctx), not {PROMPT_SET_NAME}'s")
 if NOSTREAM_SUFFIX:
     if not STREAM:
         sys.exit("BENCH_NOSTREAM_SUFFIX names the arms whose requests are not streamed: it needs BENCH_STREAM=on")
@@ -1261,8 +1284,9 @@ if bool(ALT_MODEL) != bool(MODEL_SUFFIX):
     sys.exit("BENCH_ALT_MODEL and BENCH_MODEL_SUFFIX go together: one names the second model file, "
              "the other the arms that load it")
 if MODEL_SUFFIX:
-    if PROMPT_SET_NAME != "h100":
-        sys.exit(f"BENCH_MODEL_SUFFIX is Phase M's and Phase I's (BENCH_PROMPTS=h100), not {PROMPT_SET_NAME}'s")
+    if PROMPT_SET_NAME != "h100" and not J_LONG:
+        sys.exit(f"BENCH_MODEL_SUFFIX is Phase M's and Phase I's (BENCH_PROMPTS=h100) and Phase J's (longctx, "
+                 f"streamed), not {PROMPT_SET_NAME}'s")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", MODEL_SUFFIX) or MODEL_SUFFIX in (".", ".."):
         sys.exit(f"BENCH_MODEL_SUFFIX={MODEL_SUFFIX!r} is not a name an arm may have; it becomes part of a "
                  f"treatment identity and of a filename")
@@ -1528,7 +1552,11 @@ H_BUILDS: dict = {}
 H_EXPECT: dict = {}
 H_STOCK_BUILD = H_ALT_BUILD = H_RECORD_REL = ""
 H_RECORD_SHA = os.environ.get("BENCH_BUILD_RECORD_SHA", "").strip().lower()
-if PROMPT_SET_NAME == "h100":
+# Phase J runs the #33778 build alone, its binaries held to the same record
+if PROMPT_SET_NAME == "h100" or J_LONG:
+    if J_LONG and os.environ.get("BENCH_PROMPT_FILE_SHA", "").strip():
+        sys.exit("BENCH_PROMPT_FILE_SHA is Phase H's (BENCH_PROMPTS=h100), not Phase J's: its prompts are "
+                 "Phase G's manifest's")
     if not BIN_SUFFIX:
         sys.exit("BENCH_PROMPTS=h100 runs two builds: it needs BENCH_ALT_SERVER_BIN and BENCH_BIN_SUFFIX")
     if not re.fullmatch(r"[0-9a-f]{64}", H_RECORD_SHA):
@@ -2472,7 +2500,8 @@ def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_D
     Phase I (BENCH_STREAM=on): every request asks for `timings_per_token`, and a
     streamed one (`stream`) for the stream and its usage, read by `chat_stream`;
     the non-streamed arm's body is the streamed one's with `stream` false and no
-    `stream_options`. Without BENCH_STREAM the body is every earlier run's."""
+    `stream_options`; Phase J's (J_LONG) is Phase G's, with no `timings_per_token`.
+    Without BENCH_STREAM the body is every earlier run's."""
     turns = user if isinstance(user, list) else [{"role": "user", "content": user}]
     body = {
         "model": "retest",
@@ -2488,7 +2517,9 @@ def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_D
         if stream:
             body["stream"] = True
             body["stream_options"] = {"include_usage": True}
-        body["timings_per_token"] = True
+        # Phase J's request that is not streamed sends Phase G's body unchanged
+        if stream or not J_LONG:
+            body["timings_per_token"] = True
     # token ids arrive through logprobs on this endpoint - see module docstring.
     # At a274a3948 a request with logprobs makes the server rank the whole
     # vocabulary for every generated token, inside predicted_ms, so a timed run
@@ -4154,6 +4185,13 @@ def g_pilot_row(r: dict) -> dict:
     out["drafted_any"] = bool(r.get("draft_n"))
     if STREAM:
         out.update(i_pilot_fields(r))
+    if J_LONG:
+        # Phase J: the window lengths, from 32 tokens to the response's own, whose end could not be
+        # placed in its stream (empty when every one can), nothing timed
+        s = r.get("stream") if isinstance(r.get("stream"), dict) else None
+        final = ((s or {}).get("closing") or {}).get("timings")
+        n = final.get("predicted_n") if isinstance(final, dict) else None
+        out["j_unplaced"] = I_STREAM.unplaced(s.get("steps") or [], n) if s is not None else None
     if MODEL_SUFFIX:
         # Phase M: whether the two files' baselines, and the two heads at each depth, give the
         # same text is recorded from the pilot; a hash of the text, nothing timed
@@ -4315,6 +4353,7 @@ def arm_problems(arms: list[str]) -> list[str]:
     out += h_problems(arms)
     out += i_problems(arms)
     out += m_problems(arms)
+    out += j_problems(arms)
     return out
 
 
@@ -4362,8 +4401,8 @@ def g_problems(arms: list[str]) -> list[str]:
                    f"`bash bench/gpu_state.sh --expect-zeroed GMAX,MMAX`, not {' '.join(CRASH_GATE)!r}")
     if DRIVER_PID is None:
         out.append("BENCH_PROMPTS=longctx needs BENCH_DRIVER_PID, the driver that restores the offsets")
-    if LOAD_PILOT and G_PILOT_SET != "g1":
-        out.append("a load pilot of BENCH_PROMPTS=longctx sends BENCH_PILOT_SET=g1's list")
+    if LOAD_PILOT and G_PILOT_SET != PILOT_SET_OF:
+        out.append(f"a load pilot of BENCH_PROMPTS=longctx sends BENCH_PILOT_SET={PILOT_SET_OF}'s list")
     if G_PILOT_SET and not LOAD_PILOT:
         out.append("BENCH_PILOT_SET is the load pilot's list: it needs BENCH_LOAD_PILOT=on")
     return out
@@ -4408,7 +4447,7 @@ def h_problems(arms: list[str]) -> list[str]:
 def i_problems(arms: list[str]) -> list[str]:
     """Phase I's settings (bench/I_HARNESS.md, item 8): h100's at 2,048 tokens, every
     arm on the alternate build, the requests streamed but the -nostream arm's."""
-    if not STREAM:
+    if not STREAM or PROMPT_SET_NAME != "h100":
         return []
     out = []
     if MAX_TOKENS != 2048:
@@ -4430,6 +4469,49 @@ def i_problems(arms: list[str]) -> list[str]:
     if old_file:
         out.append(f"BENCH_STREAM=on with BENCH_MODEL_SUFFIX runs the new file alone: {', '.join(old_file)} would "
                    f"load MODEL_TARGET")
+    return out
+
+
+def j_problems(arms: list[str]) -> list[str]:
+    """Phase J's settings (bench/J_HARNESS.md, item 2): Phase G's long prompts at 512
+    tokens, thinking on, no logprobs and cache_prompt false, streamed but the -nostream
+    arm's, every arm on the #33778 build, an arm ending with -mtp1207 on the new file and
+    every other on the old one, whose second splits are one file (the same inode), and
+    each binary the record's."""
+    if not J_LONG:
+        return []
+    out = []
+    if MAX_TOKENS != 512:
+        out.append(f"Phase J's requests send max_tokens 512, not BENCH_MAX_TOKENS={MAX_TOKENS}")
+    if LOGPROBS:
+        out.append("Phase J sends no logprobs: BENCH_LOGPROBS=off")
+    if CACHE_PROMPT != "off":
+        out.append(f"Phase J sends cache_prompt false: BENCH_CACHE_PROMPT=off, not {CACHE_PROMPT}")
+    if IGNORE_EOS or HARDCAP_SUFFIX:
+        out.append("Phase J: a response ends when the model stops or at 512 tokens, no hard cap")
+    if THINK != "on":
+        out.append("Phase J sends no chat_template_kwargs: thinking at the template's default, BENCH_THINK=on")
+    if NOSTREAM_SUFFIX != "-nostream":
+        out.append(f"Phase J: the arm whose requests are not streamed ends with -nostream, not "
+                   f"BENCH_NOSTREAM_SUFFIX={NOSTREAM_SUFFIX!r}")
+    if MODEL_SUFFIX != "-mtp1207":
+        out.append(f"Phase J: an arm on the new file ends with -mtp1207, not BENCH_MODEL_SUFFIX={MODEL_SUFFIX!r}")
+    stock_arms = sorted(a for a in arms if parse_arm(a) and not arm_is_alt_bin(a))
+    if stock_arms:
+        out.append(f"Phase J runs the #33778 build alone: {', '.join(stock_arms)} would run on the stock build")
+    for var, path, bld in (("LLAMA_SERVER_BIN", SERVER, H_STOCK_BUILD), ("BENCH_ALT_SERVER_BIN", ALT_SERVER, H_ALT_BUILD)):
+        if os.path.realpath(path) != os.path.realpath(H_EXPECT[bld]["server"]):
+            out.append(f"{var}={path} is not the {bld} build's llama-server, {H_EXPECT[bld]['server']} "
+                       f"(bench/h_builds.py)")
+    # the new file's directory holds the old file's second split as a hard link: one inode
+    try:
+        old2, new2 = target_files(TARGET)[1:], target_files(ALT_MODEL)[1:]
+        same = len(old2) == len(new2) == 1 and os.path.samefile(old2[0], new2[0])
+    except (SystemExit, OSError, IndexError):
+        same = False
+    if not same:
+        out.append("Phase J: the new file's second split is not the old file's second split (one device and "
+                   "inode), the hard link its arms open")
     return out
 
 
@@ -4778,7 +4860,8 @@ def main() -> None:
             "peak_interval_s": PEAK_INTERVAL_S if LOAD_PILOT else None}
            if PROMPT_SET_NAME == "longctx" or RESUME else {}),
         # Phase H: the prompt file, each arm's binary and build, and what each build must be
-        **({"prompt_file": H_PROMPT_FILE, "prompt_file_sha256": H_FILE_SHA, "bin_suffix": BIN_SUFFIX,
+        **({"prompt_file": H_PROMPT_FILE, "prompt_file_sha256": H_FILE_SHA} if PROMPT_SET_NAME == "h100" else {}),
+        **({"bin_suffix": BIN_SUFFIX,
             "arm_build": {a: arm_build(a) for a in arms}, "arm_server_bin": {a: arm_server_bin(a) for a in arms},
             "build_record": {"path": H_RECORD_REL, "sha256": H_RECORD_SHA},
             "build_expect": {b: {"commit": x["commit"], "server_sha256": x["server_sha256"],
@@ -4794,7 +4877,8 @@ def main() -> None:
             "arm_streamed": {a: arm_is_streamed(a) for a in arms},
             "request_body": {"streamed": {"stream": True, "stream_options": {"include_usage": True},
                                           "timings_per_token": True},
-                             "not_streamed": {"stream": False, "timings_per_token": True}},
+                             "not_streamed": {"stream": False} if J_LONG else {"stream": False,
+                                                                              "timings_per_token": True}},
             "stream_exit_wait_s": STREAM_EXIT_WAIT_S,
             "client_cpus": sorted(os.sched_getaffinity(0))}
            if STREAM else {}),

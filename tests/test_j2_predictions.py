@@ -11,6 +11,7 @@ and the decision over every candidate, level and direction.
 from __future__ import annotations
 
 import contextlib
+import datetime
 import difflib
 import hashlib
 import io
@@ -28,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import d_report as D  # noqa: E402
 import j2_predictions as J2  # noqa: E402
+import j_report as JR  # noqa: E402
 
 OUTPUT = ROOT / "analysis" / "j2_predictions_output.md"
 BUILD_RECORD = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
@@ -50,6 +52,28 @@ def section() -> str:
     rest = text[i + 1:]
     j = rest.find("\n## ", 1)
     return rest if j < 0 else rest[:j]
+
+
+# a Markdown heading, and a dated addendum's, the date right after `### ` (the pilot's addendum, "The pilot's
+# addendum"); a wrapped line of the script's text may start with "#33778", which is no heading
+HEADING = re.compile(r"#{1,6}( |$)")
+ADDENDUM_HEADING = re.compile(r"### (\d{4}-\d\d-\d\d)\b")
+
+
+def dated(line: str) -> bool:
+    m = ADDENDUM_HEADING.match(line)
+    if not m:
+        return False
+    try:
+        datetime.date.fromisoformat(m.group(1))
+    except ValueError:
+        return False
+    return True
+
+
+def unformed(text: str) -> str:
+    """The text with an addendum's form lines left out, as bench/run_d.sh's guard reads it."""
+    return "\n".join(x for x in text.splitlines() if not JR.FORM_LINE.match(x))
 
 
 def joined(text: str) -> str:
@@ -724,9 +748,16 @@ class TheSection(unittest.TestCase):
         self.assertEqual(self.rc, 0, self.err)
 
     def test_the_section_is_the_scripts(self):
-        # heading to the end of the section: an insertion, deletion, rewrap, joined or split paragraph, or
-        # word change anywhere in it fails here
-        mine = section()
+        # heading to the end of the script's text: an insertion, deletion, rewrap, joined or split paragraph,
+        # or word change anywhere in it fails here; after it, dated `### ` addenda alone, which the tests below
+        # read as bench/run_d.sh reads them
+        mine = section()[:len(self.sec)]
+        rest = section()[len(self.sec):]
+        if rest:
+            self.assertTrue(rest.startswith("\n### "), rest[:60])
+            heads = [x for x in rest.splitlines() if HEADING.match(x)]
+            self.assertTrue(heads and dated(heads[0]), heads[:1])
+            self.assertEqual([x for x in heads if not dated(x)], [])
         if mine != self.sec:
             diff = "\n".join(difflib.unified_diff(self.sec.splitlines(), mine.splitlines(), "the script's",
                                                   "PREREGISTRATION.md", lineterm="", n=1))
@@ -741,7 +772,7 @@ class TheSection(unittest.TestCase):
         before = text[:i]
         self.assertGreater(before.rfind("\n## Phase M:"), before.rfind("\n## Phase I:"))
         self.assertEqual(before.rfind("\n## "), before.rfind("\n## Phase M:"))
-        after = text[i + 1 + len(self.sec):]
+        after = text[i + 1 + len(section()):]
         # nothing after it: the next phase widens this to its own heading, as Phase M's test was for this one
         self.assertEqual(after, "", after[:40])
 
@@ -773,7 +804,7 @@ class TheSection(unittest.TestCase):
                          [("180", "300")])
         self.assertEqual({k: v for k, v in J2.G.registered_limits(TOP).items() if k in J2.LEVELS},
                          {MID: 180, TOP: 300})
-        pairs = [s.strip() for s in sentences(section())
+        pairs = [s.strip() for s in sentences(unformed(section()))
                  if re.search(r"limit", s, re.I) and re.search(r"[0-9]+ s\b", s)]
         self.assertEqual(len(pairs), 2, pairs)
         self.assertTrue(pairs[0].startswith("- A request unanswered within its level's limit while its server "
@@ -806,20 +837,26 @@ class TheSection(unittest.TestCase):
     def test_no_addendum_gives_a_limit_in_seconds_or_a_context(self):
         # bench/run_d.sh's check of an addendum, applied to Phase J's "### " parts; the main text's pilot
         # sentence ("a request's limit is 900 s") is not an addendum's
-        adds = joined("".join(re.findall(r"^### .*?(?=^### |\Z)", section(), re.M | re.S)))
+        adds = joined(unformed("".join(re.findall(r"^### .*?(?=^### |\Z)", section(), re.M | re.S))))
         self.assertIsNone(re.search(r"limit[^.]*[0-9]+ s(econds?)?\b|[0-9]+ s(econds?)?\b[^.]*limit|a hang: [0-9]|"
                                     r"unanswered within [0-9]", adds, re.I))
         self.assertIsNone(re.search(r"`-c [0-9]+`", adds))
 
     def test_the_addendum_forms_appear_once(self):
-        sec = joined(section())
+        # in the script's text: an addendum gives its own forms, which the test above reads
+        sec = joined(section()[:len(self.sec)])
         for form in ("`J_CTX=C`", "`J_MANIFEST_SHA256=H`", "`J_REQUEST_LIMITS=65536:A,T:B`", "`J_FALLBACK=106496`"):
             with self.subTest(form=form):
                 self.assertEqual(sec.count(form), 1)
         self.assertNotIn("BENCH_REQUEST_LIMITS", sec)
 
     def test_the_section_fits_78_columns(self):
-        self.assertEqual([x for x in section().splitlines()[1:] if len(x) > 78], [])
+        # an addendum's form lines stand alone on their lines, whatever their length
+        self.assertEqual([x for x in section().splitlines()[1:] if len(x) > 78 and not JR.FORM_LINE.match(x)], [])
+
+    def test_the_addenda_are_read_as_the_driver_reads_them(self):
+        # each form once, alone on its line, the guard, and the forms against each other and the section
+        self.assertEqual(JR.registered(prereg())["problems"], [])
 
     def test_the_arms_and_levels_are_the_scripts(self):
         sec = joined(section())
@@ -838,7 +875,9 @@ class TheSection(unittest.TestCase):
     def test_the_seed_is_new(self):
         text = prereg()
         others = set(re.findall(r"\bseed (2026\d{4})\b", joined(text[:text.index(J2.HEADING)])))
-        others |= {str(v["seed"]) for v in D.RUNS.values()}
+        # every run but Phase J's own, which its harness registers under j1
+        others |= {str(v["seed"]) for r, v in D.RUNS.items() if r != "j1"}
+        self.assertEqual(D.RUNS["j1"]["seed"], J2.SEED)
         self.assertNotIn(str(J2.SEED), others)
         self.assertEqual(re.findall(r"\bseed (2026\d{4})\b", joined(section())), [str(J2.SEED)] * 2)
 

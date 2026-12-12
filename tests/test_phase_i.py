@@ -127,7 +127,7 @@ class TheNames(unittest.TestCase):
         k = IKit()
         for env, why in (({"BENCH_PROMPTS": "mtbench40", "BENCH_REQUEST_LIMITS": None, "BENCH_PROMPT_FILE_SHA": None,
                            "BENCH_ALT_SERVER_BIN": None, "BENCH_BIN_SUFFIX": None, "BENCH_BUILD_RECORD_SHA": None},
-                          "BENCH_STREAM=on is Phase I's (BENCH_PROMPTS=h100), not mtbench40's"),
+                          "BENCH_STREAM=on is Phase I's (BENCH_PROMPTS=h100) and Phase J's (longctx), not mtbench40's"),
                          ({"BENCH_STREAM": None}, "BENCH_NOSTREAM_SUFFIX names the arms whose requests are not "
                                                   "streamed: it needs BENCH_STREAM=on"),
                          ({"BENCH_NOSTREAM_SUFFIX": "-c4"}, "ends like the concurrency suffix"),
@@ -775,8 +775,8 @@ class TheReportReadsTheNames(unittest.TestCase):
 
     def test_every_earlier_run_reads_as_before(self):
         for run, R in D.RUNS.items():
-            # i1's names are this test's subject; m1's are tests.test_phase_m's
-            if run in ("i1", "m1"):
+            # i1's names are this test's subject; m1's are tests.test_phase_m's, j1's tests.test_phase_j's
+            if run in ("i1", "m1", "j1"):
                 continue
             for arm in R["arms"]:
                 self.assertEqual(D.split_stream(arm), (arm, True), (run, arm))
@@ -999,9 +999,9 @@ class TheDriverRunsI1(unittest.TestCase):
         p, out = self.drive(k, D_PILOT="load-i1")
         self.refused(k, p, out, "D_PILOT=load-i1 is a pilot of its own; unset D_RUN")
         p, out = self.drive(k, D_RUN="i2")
-        self.refused(k, p, out, "D_RUN=i2 is not d1, d2, d3, e1 or f1, nor g1, h1, i1 or m1")
+        self.refused(k, p, out, "D_RUN=i2 is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1 or j1")
         p, out = self.drive(k, D_RUN=None, D_PILOT="load-i2")
-        self.refused(k, p, out, "D_PILOT=load-i2 is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1 or load-m1")
+        self.refused(k, p, out, "D_PILOT=load-i2 is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1, load-m1 or load-j1")
         src = (ROOT / "bench" / "run_d.sh").read_text()
         self.assertIn(f"  i1) SEED=20261222\n      ARMS={','.join(I_ARMS)}\n      REPEATS=6 ;;", src)
         self.assertIn(f"LOAD_I1={','.join(I_ARMS)}\n", src)
