@@ -717,7 +717,8 @@ class Data:
         if not a or (p, lv) not in self.k:
             return None
         w = window_of(a["row"], self.k[(p, lv)][0] - self.gap)
-        return math.log(w["rate"]) if w["placed"] else None
+        # tokens a millisecond, as d_report.rate reads a whole response
+        return math.log(w["rate"] / 1000.0) if w["placed"] else None
 
     def d(self, arm, ref, lv, whole=False):
         """arm against ref at one level, per (document, block)."""
@@ -884,6 +885,16 @@ def decision(comps: list[dict], failing: set, gated: bool, kn: str, top: int) ->
     es = {(x, JP.TOP if lv == top else lv): v for (x, lv), v in est.items()}
     el = {(x, JP.TOP if lv == top else lv): v for (x, lv), v in eligible.items()}
     s = JP.setting(g, pc_any, set(failing), sh, es, el)
+    # whether the unknowns leave more than one setting: `setting` gives "none" for that when the old
+    # file at depth 1 fails the crash rule, as it does for a decision; read again with that arm's
+    # failure put as its outcomes (nothing passes question 1, it is not eligible), it gives None
+    open_ = not g and pc_any and NEW[2] not in failing and NOSTREAM not in failing
+    if O1 in failing:
+        sh2 = {key: False for key in sh}
+        el2 = {**el, **{(O1, lv): False for lv in JP.LEVELS}}
+        undecided = open_ and JP.setting(False, True, set(failing) - {O1}, sh2, es, el2) is None
+    else:
+        undecided = open_ and s is None
     unknown = sorted({lv for (x, lv), v in shown.items() if v is None and x not in failing and O1 not in failing}
                      | {lv for (x, lv), v in eligible.items() if v is None and x not in failing})
     passing = [x for x in CANDIDATES if x not in failing and O1 not in failing
@@ -896,10 +907,12 @@ def decision(comps: list[dict], failing: set, gated: bool, kn: str, top: int) ->
         why = "a depth-2 arm of the new file fails the crash rule, so the known negative is not judged"
     elif not pc_any:
         why = "none of the three settings is shown faster than no speculation at either level"
-    elif s is None or (s == "none" and O1 in failing and unknown):
+    elif undecided:
         why = "the comparisons it needs are not all judged, and their outcomes give more than one setting"
     else:
         why = None
+    if not undecided:
+        unknown = []
     return {"setting": s, "why": why, "passing": passing, "unknown": unknown, "pc_any": pc_any,
             "chosen": JP.rule(sh, es) if len(passing) == 2 and None not in es.values() else
             (passing[0] if passing else O1)}
@@ -935,12 +948,12 @@ def readme(dec: dict, comps: list[dict], failing: set, attempts: list[dict], top
                        "prompts of this length on this host.")
     else:
         out.append(lead + f"the old file at depth 1 stays; the run gave no decision: {dec['why']}.")
-        if dec["unknown"]:
-            out.append("The setting was not measured at "
-                       + " and ".join(f"{lv:,}" for lv in dec["unknown"]) + " tokens, the level not judged.")
         if kn == "fails":
             out.append("The next step is a registered revision that reads the arms without streaming, over whole "
                        "responses, Phase G's estimand.")
+    if dec["unknown"]:
+        out.append("The setting was not measured at " + " and ".join(f"{lv:,}" for lv in dec["unknown"])
+                   + " tokens, " + ("the level" if len(dec["unknown"]) == 1 else "the levels") + " not judged.")
     arm = s if s in SETTINGS else O1
     kp, np_ = p_crashes(attempts, arm)
     kb, nb = p_crashes(attempts, BASE)

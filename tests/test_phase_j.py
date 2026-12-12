@@ -1136,6 +1136,11 @@ class ThePilotControl(unittest.TestCase):
         self.assertTrue((d / "pp.json").exists())
         rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha, "--ctx", CTX)
         self.assertEqual((rc, out.strip()), (0, f"pass {d} pilot commit {self.kit.sha} run commit {self.kit.sha}"))
+        # an addendum's limits the pilot's prompt times do not need
+        rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha, "--ctx", CTX, ctx=CTX,
+                                limits={MID: 240, TOP: 300}, addendum_limits=True)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("the addendum gives `J_REQUEST_LIMITS`, and no level's longest prompt time", out)
         rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha, "--ctx", FB_CTX)
         self.assertEqual(rc, 1, out)
         self.assertIn(f"the pilot ran at -c {CTX}, this run at -c {FB_CTX}", out)
@@ -1212,6 +1217,777 @@ class TheLimitsAgainstThePilot(unittest.TestCase):
         # at the fallback, the top level's limit is the hang's 113,664 one
         self.assertEqual(P(self.v(10.0, 99.0, FB_TOP), self.reg(ctx=FB_CTX), FB_CTX), [])
         self.assertIn("at 105,472", P(self.v(10.0, 101.0, FB_TOP), self.reg(ctx=FB_CTX), FB_CTX)[0])
+
+
+# ---------------------------------------------------------------- the report --
+DOCS = JP.DOCS
+G_TAG = JR.G.tag_of
+EFFECT = {BASE: 0.0, O1: LOG(1.31), N1: LOG(1.30), N2: LOG(1.40), N3: LOG(1.38), NOSTREAM: LOG(1.40)}
+
+
+def mk_row(n: int, rate: float, slow: tuple | None = None, streamed: bool = True, finish=None, text="t") -> dict:
+    """A counted row of n tokens at `rate` tokens a second, one step a token; `slow` = (m, r) runs
+    its first m tokens at r instead."""
+    steps, ms = [], 0.0
+    for i in range(1, n + 1):
+        ms += 1000.0 / (slow[1] if slow and i <= slow[0] else rate)
+        steps.append([i, round(ms, 6), 0, 0, round(ms, 6)])
+    t = {"prompt_n": 100, "prompt_ms": 30000.0, "predicted_n": n, "predicted_ms": steps[-1][1]}
+    row = {"predicted_n": n, "predicted_ms": steps[-1][1], "timings": t, "usage": {"prompt_tokens": 100},
+           "finish_reason": finish or ("length" if n == 512 else "stop"), "content": text, "reasoning_content": "",
+           "streamed": streamed, "draft_n": 0, "draft_n_accepted": 0}
+    if streamed:
+        row["stream"] = {"steps": steps, "closing": {"timings": t}, "tokens_without_chunk": 0, "answered": True,
+                         "problems": []}
+    return row
+
+
+def mk_tab(effects=None, sd=0.003, n=None, drop=(), seed=5, slow=None, top=TOP, rnd="sq1") -> dict:
+    """{(arm, block, tag): attempt} over six blocks, eight documents and two levels: each request's
+    rate e^(log 20 + effect + noise), n(arm, p, lv) tokens."""
+    effects = {**EFFECT, **(effects or {})}
+    r = __import__("random").Random(seed)
+    out = {}
+    for b in range(6):
+        for p in DOCS:
+            for lv in (MID, top):
+                for arm in J_ARMS:
+                    if (arm, b, p, lv) in drop:
+                        continue
+                    e = effects[arm](b, p, lv) if callable(effects[arm]) else effects[arm]
+                    rate = math.exp(LOG(20) + e + r.gauss(0, sd))
+                    nn = n(arm, b, p, lv) if n else 512
+                    row = mk_row(nn, rate, slow(arm, b, p, lv) if slow else None, streamed=arm != NOSTREAM)
+                    out[(arm, b, G_TAG(p, lv))] = {"round": rnd, "arm": arm, "block": b, "tag": G_TAG(p, lv),
+                                                   "doc": p, "level": lv, "row": row, "instance": 2,
+                                                   "since_ready_s": 100.0, "ok": True, "answered": True,
+                                                   "crash": None, "attempt": 1, "tokens": 100}
+    return out
+
+
+def read(tab, failing=frozenset(), gated=False, top=TOP, whole=False, gap=0):
+    out = JR.left_out(tab)
+    k = JR.k_of(tab, (MID, top))
+    d = JR.Data(tab, out, top, k, gap=gap)
+    comps = JR.comparisons(d, whole)
+    kn = JR.judge(comps, set(failing), gated)
+    dec = JR.decision(comps, set(failing), gated, kn, top)
+    return d, comps, kn, dec
+
+
+def by(comps):
+    return {(c["family"], c["arm"], c["level"]): c for c in comps}
+
+
+class TheWindowReading(unittest.TestCase):
+    """Item 12: k(p, L) for each cell, and each streamed request read over its first k tokens."""
+
+    def test_k_is_the_fewest_tokens_of_the_five_streamed_arms(self):
+        def n(arm, b, p, lv):
+            if (p, lv) == ("b2", TOP):
+                return {N3: 300, O1: 300, NOSTREAM: 40}.get(arm, 400) if b == 4 else 450
+            if (p, lv) == ("c3", MID):
+                return 100 if (arm, b) == (BASE, 1) else 512
+            return 512
+        tab = mk_tab(n=n)
+        k = JR.k_of(tab, (MID, TOP))
+        self.assertEqual(k[("b2", TOP)], (300, [O1, N3]))
+        self.assertEqual(k[("c3", MID)], (100, [BASE]))
+        self.assertEqual(k[("b1", MID)], (512, J_ARMS[:5]))
+        # the non-streamed arm's 40 tokens are not k's
+        tab = mk_tab(n=lambda a, b, p, lv: 40 if a == NOSTREAM else 512)
+        self.assertEqual({v[0] for v in JR.k_of(tab, (MID, TOP)).values()}, {512})
+        # a cell no streamed arm answered has no k
+        tab = mk_tab(drop={(a, b, "b3", MID) for a in STREAMED for b in range(6)})
+        self.assertNotIn(("b3", MID), JR.k_of(tab, (MID, TOP)))
+
+    def test_each_request_is_read_over_its_first_k_tokens(self):
+        # every arm's first 100 tokens at 10 tokens a second, the rest at its own rate; one baseline
+        # request of 100 tokens sets k = 100 for its cell
+        def n(arm, b, p, lv):
+            return 100 if (arm, b, p, lv) == (BASE, 2, "b1", MID) else 512
+        tab = mk_tab(n=n, slow=lambda a, b, p, lv: (100, 10.0), sd=0.0)
+        d = JR.Data(tab, JR.left_out(tab), TOP, JR.k_of(tab, (MID, TOP)))
+        for arm in STREAMED:
+            for b in (0, 3, 5):
+                with self.subTest(arm=arm, b=b):
+                    self.assertAlmostEqual(d.window(arm, b, "b1", MID), LOG(10.0 / 1000), places=6)
+                    self.assertGreater(d.whole(arm, b, "b1", MID), LOG(10.0 / 1000) + 0.5)
+                    # another cell keeps k = 512: its window is the whole response
+                    self.assertAlmostEqual(d.window(arm, b, "c2", TOP), d.whole(arm, b, "c2", TOP), places=9)
+        # over the window the arms tie in that cell; whole, they differ
+        vals, _ = d.d(N2, BASE, MID)
+        self.assertAlmostEqual(vals[("b1", 0)], 0.0, places=9)
+        vals, _ = d.d(N2, BASE, MID, whole=True)
+        self.assertGreater(vals[("b1", 0)], 0.1)
+
+    def test_the_end_falls_at_the_step_reaching_k(self):
+        tab = mk_tab(sd=0.0)
+        a = tab[(N3, 1, G_TAG("c1", MID))]
+        steps = [[1, 50.0, 0, 0, 50.0], [4, 120.0, 3, 2, 120.0], [9, 300.0, 9, 6, 300.0], [512, 9000.0, 600, 400, 9000.0]]
+        a["row"]["stream"]["steps"] = steps
+        d = JR.Data(tab, set(), TOP, {**JR.k_of(tab, (MID, TOP)), ("c1", MID): (5, [N3])})
+        self.assertAlmostEqual(d.window(N3, 1, "c1", MID), LOG(9 / 300.0))
+        d = JR.Data(tab, set(), TOP, {**JR.k_of(tab, (MID, TOP)), ("c1", MID): (4, [N3])})
+        self.assertAlmostEqual(d.window(N3, 1, "c1", MID), LOG(4 / 120.0))
+
+    def test_the_sensitivity_windows_end_16_tokens_earlier_and_leave_out_cells_below_32(self):
+        def n(arm, b, p, lv):
+            return {("b1", MID): 47, ("b2", MID): 48}.get((p, lv), 512)
+        tab = mk_tab(n=n, sd=0.0, slow=lambda a, b, p, lv: (32, 5.0))
+        k = JR.k_of(tab, (MID, TOP))
+        d0 = JR.Data(tab, JR.left_out(tab), TOP, k)
+        d16 = JR.Data(tab, JR.left_out(tab), TOP, k, gap=16)
+        self.assertNotIn(("b1", MID), d0.out)
+        self.assertIn(("b1", MID), d16.out)             # 47 - 16 = 31, below 32
+        self.assertNotIn(("b2", MID), d16.out)          # 48 - 16 = 32
+        self.assertAlmostEqual(d16.window(BASE, 0, "b2", MID), LOG(5.0 / 1000), places=6)
+        self.assertGreater(d0.window(BASE, 0, "b2", MID), LOG(5.0 / 1000) + 0.05)
+        self.assertAlmostEqual(d16.window(BASE, 0, "c1", TOP), LOG(496 / (32 * 200.0 + 464 * 50.0)), places=4)
+
+
+class TheFamilies(unittest.TestCase):
+    """Item 12: the four families, their levels and verdicts, and what judges a level."""
+
+    def test_a_clean_run_is_judged_throughout_at_the_registered_levels(self):
+        d, comps, kn, dec = read(mk_tab())
+        self.assertEqual(kn, "holds")
+        b = by(comps)
+        self.assertEqual([c["family"] for c in comps], ["known negative"] + ["positive"] * 6 + ["question 1"] * 4
+                         + ["question 2"] * 2)
+        for c in comps:
+            self.assertTrue(c["judged"], c)
+        self.assertAlmostEqual(comps[0]["est"]["level"], 0.90)
+        for lv in (MID, TOP):
+            for x in JP.SETTINGS:
+                self.assertAlmostEqual(b[("positive", x, lv)]["est"]["level"], 1 - 0.05 / 6)
+                self.assertEqual(b[("positive", x, lv)]["verdict"], "faster; eligible")
+            self.assertAlmostEqual(b[("question 1", N2, lv)]["est"]["level"], 0.95)
+            self.assertEqual(b[("question 1", N2, lv)]["verdict"], JR.SHOWN)
+            self.assertEqual(b[("question 1", N3, lv)]["verdict"], JR.SHOWN)
+            self.assertAlmostEqual(b[("question 2", N1, lv)]["est"]["level"], 0.975)
+            self.assertEqual(b[("question 2", N1, lv)]["verdict"], "slower")
+            self.assertAlmostEqual(math.exp(b[("question 1", N2, lv)]["est"]["m"]), 1.31 / 1.40, places=2)
+        self.assertEqual(dec["setting"], N2)
+
+    def test_each_verdicts_bound(self):
+        mk = lambda f, m, lo, hi: {"family": f, "est": {"m": m, "lo": lo, "hi": hi}}     # noqa: E731
+        V = JR.verdict
+        self.assertEqual(V(mk("known negative", 0, LOG(0.9901), LOG(1.0099))), "holds")
+        self.assertEqual(V(mk("known negative", 0, LOG(0.9899), LOG(1.0099))), "fails")
+        self.assertEqual(V(mk("known negative", 0, LOG(0.9901), LOG(1.0101))), "fails")
+        self.assertEqual(V(mk("positive", 0, LOG(1.0101), 1)), "faster; eligible")
+        self.assertEqual(V(mk("positive", 0, LOG(1.0099), 1)), "faster; not eligible")
+        self.assertEqual(V(mk("positive", 0, -1e-9, 1)), "not shown faster")
+        self.assertEqual(V(mk("question 1", 0, -1, LOG(0.9799))), JR.SHOWN)
+        self.assertEqual(V(mk("question 1", 0, -1, LOG(0.9801))), JR.NOT_SHOWN)
+        self.assertEqual(V(mk("question 2", 0, 1e-9, 1)), "faster")
+        self.assertEqual(V(mk("question 2", 0, -1, -1e-9)), "slower")
+        self.assertEqual(V(mk("question 2", 0, -1e-9, 1e-9)), "not shown either way")
+
+    def test_two_documents_out_at_a_level_are_judged_and_three_are_not(self):
+        for n_out, judged in ((2, True), (3, False)):
+            for lv in (MID, TOP):
+                with self.subTest(n_out=n_out, lv=lv):
+                    bad = DOCS[1:1 + n_out]
+                    tab = mk_tab(n=lambda a, b, p, l: 31 if (p in bad and l == lv and (a, b) == (N1, 3)) else 512)
+                    d, comps, kn, dec = read(tab)
+                    for c in comps[1:]:
+                        self.assertEqual(c["judged"], judged if c["level"] == lv else True, c["why"])
+                        if c["level"] == lv:
+                            self.assertEqual(sorted(c["est"]["gone"]), sorted(bad))
+        # ended other than by length or stop
+        tab = mk_tab()
+        tab[(N1, 3, G_TAG("c4", TOP))]["row"]["finish_reason"] = "error"
+        self.assertIn(("c4", TOP), JR.left_out(tab))
+
+    def test_a_document_needs_four_blocks_of_both_arms(self):
+        for nb, short in ((2, True), (3, True), (4, False)):
+            with self.subTest(blocks_dropped=6 - nb):
+                drop = {(O1, b, "b4", TOP) for b in range(nb, 6)}
+                d, comps, kn, dec = read(mk_tab(drop=drop))
+                c = by(comps)[("question 1", N2, TOP)]
+                self.assertEqual("b4" in c["est"]["short"], short)
+                self.assertEqual(c["est"]["docs"], [p for p in DOCS if not (short and p == "b4")])
+
+    def test_the_known_negative_counts_blocks_with_both_arms_at_every_cell_kept(self):
+        for nb, judged in ((3, False), (4, True)):
+            with self.subTest(blocks=nb):
+                drop = {(NOSTREAM, b, "c2", MID) for b in range(nb, 6)}
+                d, comps, kn, dec = read(mk_tab(drop=drop))
+                self.assertEqual(comps[0]["est"]["blocks"], list(range(nb)))
+                self.assertEqual(kn, "holds" if judged else "not judged")
+                self.assertEqual(dec["setting"], N2 if judged else None)
+                for c in comps[1:]:
+                    self.assertEqual(c["judged"], judged)
+        # a cell left out of every comparison does not spoil a block
+        tab = mk_tab(drop={(NOSTREAM, b, "c2", MID) for b in range(6)} | {(N2, b, "c2", MID) for b in range(6)})
+        for b in range(6):
+            tab[(BASE, b, G_TAG("c2", MID))]["row"]["predicted_n"] = 20
+        d, comps, kn, dec = read(tab)
+        self.assertEqual((comps[0]["est"]["cells"], comps[0]["est"]["blocks"]), (15, list(range(6))))
+        self.assertEqual(kn, "holds")
+
+    def test_the_known_negative_is_blocks_only_and_its_failure_withholds_every_other_verdict(self):
+        tab = mk_tab(effects={NOSTREAM: LOG(1.40 / 1.02)})
+        d, comps, kn, dec = read(tab)
+        self.assertEqual(kn, "fails")
+        self.assertAlmostEqual(math.exp(comps[0]["est"]["m"]), 1.02, places=2)
+        self.assertEqual(comps[0]["est"]["df"], 5)
+        for c in comps[1:]:
+            self.assertEqual((c["judged"], c["why"]), (False, "the known negative fails"))
+        self.assertIsNone(dec["setting"])
+        self.assertEqual(dec["why"], "the known negative fails")
+        # its interval is the blocks' alone
+        pb = comps[0]["est"]["pb"]
+        lo, hi = AR_interval(st_mean(pb), st_sd(pb) / math.sqrt(6), 5, 0.90)
+        self.assertAlmostEqual(comps[0]["est"]["lo"], lo)
+        self.assertAlmostEqual(comps[0]["est"]["hi"], hi)
+
+    def test_an_arm_failing_the_crash_rule_is_not_judged(self):
+        for arm in (O1, N1, N2, N3, NOSTREAM):
+            with self.subTest(arm=arm):
+                d, comps, kn, dec = read(mk_tab(), failing={arm})
+                for c in comps:
+                    if c["family"] == "known negative" or kn == "holds":
+                        self.assertEqual(c["judged"], arm not in c["arms"], (c["family"], c["arm"]))
+                self.assertEqual(kn, "not judged" if arm in (N2, NOSTREAM) else "holds")
+
+
+def AR_interval(m, se, df, level):
+    return JR.A.interval(m, se, df, level)
+
+
+def st_mean(xs):
+    return sum(xs) / len(xs)
+
+
+def st_sd(xs):
+    m = st_mean(xs)
+    return math.sqrt(sum((x - m) ** 2 for x in xs) / (len(xs) - 1))
+
+
+def comp(family, arm, lv, m, lo, hi, judged=True):
+    arms = {"positive": (arm,), "question 1": (O1, arm), "question 2": (N1, O1)}[family]
+    return {"family": family, "arm": arm, "arms": arms, "level": lv,
+            "est": {"m": m, "lo": lo, "hi": hi, "judged": judged, "docs": DOCS if judged else DOCS[:5],
+                    "gone": [] if judged else list(DOCS[5:]), "short": [], "level": 0.95}}
+
+
+SHOWN_E = (LOG(0.93), LOG(0.92), LOG(0.95))       # the old file at depth 1 more than 2 % slower
+NOT_SHOWN_E = (LOG(0.99), LOG(0.97), LOG(1.01))
+ELIG = (LOG(1.3), LOG(1.25), LOG(1.35))
+NOT_ELIG = (LOG(1.02), LOG(1.005), LOG(1.04))
+NOT_FASTER = (0.0, -0.01, 0.01)
+
+
+def fake_comps(q1=None, pc=None, unjudged=(), kn=(0.0, -0.001, 0.001)):
+    """Comparisons whose estimates the test sets: q1[(x, lv)] and pc[(x, lv)] as (m, lo, hi); every
+    key in `unjudged` short of documents."""
+    q1 = {**{(x, lv): SHOWN_E for x in (N2, N3) for lv in (MID, TOP)}, **(q1 or {})}
+    pc = {**{(x, lv): ELIG for x in JP.SETTINGS for lv in (MID, TOP)}, **(pc or {})}
+    out = [{"family": "known negative", "arm": N2, "arms": (N2, NOSTREAM), "level": None,
+            "est": {"m": kn[0], "lo": kn[1], "hi": kn[2], "judged": True, "blocks": list(range(6)), "level": 0.9}}]
+    for x in JP.SETTINGS:
+        for lv in (MID, TOP):
+            out.append(comp("positive", x, lv, *pc[(x, lv)], judged=("positive", x, lv) not in unjudged))
+    for x in (N2, N3):
+        for lv in (MID, TOP):
+            out.append(comp("question 1", x, lv, *q1[(x, lv)], judged=("question 1", x, lv) not in unjudged))
+    for lv in (MID, TOP):
+        out.append(comp("question 2", N1, lv, 0.0, -0.01, 0.01))
+    return out
+
+
+def decide(q1=None, pc=None, unjudged=(), failing=(), gated=False, kn=(0.0, -0.001, 0.001)):
+    cs = fake_comps(q1, pc, unjudged, kn)
+    state = JR.judge(cs, set(failing), gated)
+    return JR.decision(cs, set(failing), gated, state, TOP), cs, state
+
+
+class TheDecision(unittest.TestCase):
+    """Item 12: the decision as `setting` in analysis/j2_predictions.py gives it, its unknowns, and the
+    README's sentences."""
+
+    def test_question_1_and_phase_as_form_between_two_that_pass(self):
+        # both pass, depth 2's smaller estimate the higher: the reference and the smaller depth
+        dec, _, _ = decide(q1={(N3, MID): (LOG(0.94), LOG(0.93), LOG(0.95))})
+        self.assertEqual((dec["setting"], dec["passing"], dec["chosen"]), (N2, [N2, N3], N2))
+        # depth 3's smaller estimate more than 2 % above depth 2's: depth 3
+        dec, _, _ = decide(q1={(N3, MID): (LOG(0.90), LOG(0.89), LOG(0.91)), (N3, TOP): (LOG(0.90), LOG(0.89),
+                                                                                            LOG(0.91))})
+        self.assertEqual(dec["setting"], N3)
+        # depth 3 the higher by less than 2 %: depth 2 still
+        dec, _, _ = decide(q1={(N3, MID): (LOG(0.92), LOG(0.91), LOG(0.93)), (N3, TOP): (LOG(0.92), LOG(0.91),
+                                                                                            LOG(0.93))})
+        self.assertEqual(dec["setting"], N2)
+        # one passes at both levels
+        for x in (N2, N3):
+            other = N3 if x == N2 else N2
+            with self.subTest(x=x):
+                dec, _, _ = decide(q1={(other, TOP): NOT_SHOWN_E})
+                self.assertEqual((dec["setting"], dec["passing"]), (x, [x]))
+        # shown at one level alone is no pass; none passes: the old file at depth 1 stays
+        dec, _, _ = decide(q1={(N2, TOP): NOT_SHOWN_E, (N3, MID): NOT_SHOWN_E})
+        self.assertEqual((dec["setting"], dec["passing"], dec["why"]), (O1, [], None))
+
+    def test_the_fallback_in_its_order(self):
+        cases = [({(N2, TOP): NOT_ELIG}, {}, N3),                                    # chosen not eligible: the other
+                 ({(N2, TOP): NOT_ELIG}, {(N3, MID): NOT_SHOWN_E}, O1),              # none other passed: O1
+                 ({(N2, TOP): NOT_ELIG, (O1, MID): NOT_ELIG}, {(N3, MID): NOT_SHOWN_E}, N3),
+                 ({(N2, TOP): NOT_ELIG, (O1, MID): NOT_ELIG, (N3, MID): NOT_ELIG}, {(N3, MID): NOT_SHOWN_E}, "none"),
+                 ({(O1, TOP): NOT_ELIG}, {(N2, MID): NOT_SHOWN_E, (N3, MID): NOT_SHOWN_E}, N2)]
+        for pc, q1, want in cases:
+            with self.subTest(pc=pc, q1=q1):
+                dec, _, _ = decide(q1=q1, pc=pc)
+                self.assertEqual(dec["setting"], want)
+
+    def test_no_decision_and_its_reasons(self):
+        dec, _, _ = decide(gated=True)
+        self.assertEqual((dec["setting"], dec["why"]), (None, "no verdicts in this run"))
+        dec, _, st_ = decide(kn=(LOG(1.02), LOG(1.015), LOG(1.025)))
+        self.assertEqual((dec["setting"], dec["why"], st_), (None, "the known negative fails", "fails"))
+        dec, _, _ = decide(pc={(x, lv): NOT_FASTER for x in JP.SETTINGS for lv in (MID, TOP)})
+        self.assertEqual((dec["setting"], dec["why"]),
+                         (None, "none of the three settings is shown faster than no speculation at either level"))
+        # a setting faster at one level is enough for the positive control
+        pc = {(x, lv): NOT_FASTER for x in JP.SETTINGS for lv in (MID, TOP)}
+        pc[(N3, TOP)] = ELIG
+        dec, _, _ = decide(pc=pc)
+        self.assertIsNotNone(dec["setting"])
+        for arm in (N2, NOSTREAM):
+            dec, _, _ = decide(failing={arm})
+            self.assertEqual(dec["setting"], None, arm)
+            self.assertIn("known negative", dec["why"])
+            dec, _, _ = decide(failing={arm, O1})
+            self.assertEqual(dec["setting"], "none", arm)
+
+    def test_the_old_file_at_depth_1_failing_the_crash_rule(self):
+        # question 1 has nothing to compare: no candidate passes; the smaller eligible depth
+        dec, _, _ = decide(failing={O1})
+        self.assertEqual((dec["setting"], dec["passing"]), (N2, []))
+        dec, _, _ = decide(failing={O1}, pc={(N2, MID): NOT_ELIG})
+        self.assertEqual(dec["setting"], N3)
+        dec, _, _ = decide(failing={O1}, pc={(N2, MID): NOT_ELIG, (N3, TOP): NOT_ELIG})
+        self.assertEqual((dec["setting"], dec["why"]), ("none", None))
+        # an eligibility unknown that decides it: no decision, these requests without speculation
+        dec, _, _ = decide(failing={O1}, unjudged={("positive", N2, TOP)})
+        self.assertEqual((dec["setting"], dec["unknown"]), ("none", [TOP]))
+        self.assertIn("not all judged", dec["why"])
+        dec, _, _ = decide(failing={O1}, kn=(LOG(1.02), LOG(1.015), LOG(1.025)))
+        self.assertEqual(dec["setting"], "none")
+
+    def test_unknowns_decide_when_every_outcome_agrees(self):
+        # depth 2 shown at 65,536, unknown at the top level, depth 3 not shown: depth 2 or the old file
+        dec, _, _ = decide(q1={(N3, MID): NOT_SHOWN_E}, unjudged={("question 1", N2, TOP)})
+        self.assertEqual((dec["setting"], dec["unknown"]), (None, [TOP]))
+        # depth 2 not shown at 65,536: whatever the top level shows, it does not pass
+        dec, _, _ = decide(q1={(N2, MID): NOT_SHOWN_E, (N3, MID): NOT_SHOWN_E},
+                           unjudged={("question 1", N2, TOP)})
+        self.assertEqual((dec["setting"], dec["unknown"], dec["why"]), (O1, [], None))
+        # both pass but an estimate is unknown: either may be chosen
+        dec, _, _ = decide(unjudged={("question 1", N3, TOP)})
+        self.assertIsNone(dec["setting"])
+        # the chosen one's eligibility unknown at a level: no decision; known not eligible elsewhere: decided
+        dec, _, _ = decide(unjudged={("positive", N2, MID)})
+        self.assertIsNone(dec["setting"])
+        dec, _, _ = decide(pc={(N2, TOP): NOT_ELIG}, unjudged={("positive", N2, MID)})
+        self.assertEqual(dec["setting"], N3)
+        # the unknown level is named
+        dec, _, _ = decide(q1={(N3, MID): NOT_SHOWN_E}, unjudged={("question 1", N2, MID)})
+        self.assertEqual(dec["unknown"], [MID])
+
+    def test_the_readme_says_which_case_it_was(self):
+        tab = mk_tab()
+        att = [a for a in tab.values()]
+
+        def lines(**kw):
+            dec, cs, st_ = decide(**kw)
+            return JR.readme(dec, cs, set(kw.get("failing", ())), att, TOP, st_)
+        common = ("The setting was measured at stock clocks, at 65,536 tokens and at the top level the run was held "
+                  "to, 113,664, with responses of up to 512 tokens; it rests on the decode rate alone, and Phase G "
+                  "found MTP, counting the prompt's time, took longer per generated token than no speculation at "
+                  "65,536 and 113,664 tokens.")
+        x = lines()
+        self.assertIn("the setting moves from the old file at depth 1 to the new file at depth 2", x[0])
+        self.assertIn("Depths 2 and 3 both passed; the choice between them, Phase A's form on point estimates, was "
+                      "not tested.", x)
+        self.assertIn(common, x)
+        self.assertIn("P crashes per attempt: 0 of 96 for the new file at depth 2, 0 of 96 without speculation.", x)
+        x = lines(q1={(N3, TOP): NOT_SHOWN_E})
+        self.assertNotIn("Depths 2 and 3 both passed; the choice between them, Phase A's form on point estimates, "
+                         "was not tested.", x)
+        x = lines(q1={(N2, TOP): NOT_SHOWN_E, (N3, TOP): NOT_SHOWN_E})
+        self.assertIn("the old file at depth 1 stays: the new file was not shown more than 2 % faster at both levels "
+                      "at depth 2 or 3.", x[0])
+        x = lines(failing={O1}, pc={(N2, MID): NOT_ELIG, (N3, MID): NOT_ELIG})
+        self.assertIn(f"these requests run without speculation until a registered rerun: {O1} failed the crash "
+                      f"rule.", x[0])
+        x = lines(pc={(x_, lv): NOT_ELIG for x_ in JP.SETTINGS for lv in (MID, TOP)})
+        self.assertIn("these requests run without speculation: MTP was not shown more than 1 % faster on prompts of "
+                      "this length on this host.", x[0])
+        x = lines(q1={(N3, MID): NOT_SHOWN_E}, unjudged={("question 1", N2, TOP)})
+        self.assertIn("the old file at depth 1 stays; the run gave no decision", x[0])
+        self.assertIn("The setting was not measured at 113,664 tokens, the level not judged.", x)
+        x = lines(kn=(LOG(1.02), LOG(1.015), LOG(1.025)))
+        self.assertIn("The next step is a registered revision that reads the arms without streaming, over whole "
+                      "responses, Phase G's estimand.", x)
+        self.assertNotIn("The setting was not measured", " ".join(x))
+
+
+class TheCrashRule(unittest.TestCase):
+    """Phase G's crash rule, each MTP arm against the baseline."""
+
+    def att(self, arm, tokens, crash=None):
+        return {"arm": arm, "tokens": tokens, "crash": crash, "round": "sq1", "block": 0, "tag": "g_b1_65536",
+                "attempt": 1, "answered": crash is None, "instance": 1}
+
+    def test_each_mtp_arm_against_the_baseline(self):
+        cr = {"kernel_log_read": True, "xid_codes": [109], "n4_checkpoint": True}       # class D
+        for arm in JR.MTP:
+            with self.subTest(arm=arm):
+                atts = [self.att(BASE, 1000)] * 10 + [self.att(arm, 1000)] * 5 + [self.att(arm, 1000, cr)] * 5
+                v = JR.crash_rule(atts)
+                self.assertEqual((v[arm]["own"], v[arm]["base"]), (5, 0))
+                self.assertTrue(v[arm]["failing"])
+                for other in JR.MTP:
+                    if other != arm:
+                        self.assertFalse(v[other]["failing"])
+        p_ = {"kernel_log_read": True, "xid_codes": [109], "n4_checkpoint": False}       # class P: not the arm's
+        v = JR.crash_rule([self.att(BASE, 1000)] * 5 + [self.att(N3, 1000, p_)] * 9)
+        self.assertEqual((v[N3]["own"], v[N3]["failing"]), (0, False))
+        self.assertEqual(JR.p_crashes([self.att(N3, 1000, p_)] * 2 + [self.att(N3, 1)], N3), (2, 3))
+        # a kernel log not read: O in an MTP arm, left out in the baseline
+        un = {"kernel_log_read": False}
+        v = JR.crash_rule([self.att(BASE, 1000, un)] * 3 + [self.att(O1, 1000, un)] * 3)
+        self.assertEqual((v[O1]["own"], v[O1]["base"]), (3, 0))
+
+
+class TheScoring(unittest.TestCase):
+    """Item 12: the predictions, scored at the run's top level as registered."""
+
+    def score(self, tab, failing=frozenset(), gated=False, material=(), fallback=False, top=TOP):
+        d, comps, kn, dec = read(tab, failing, gated, top=top)
+        return dict(JR.predictions(d, comps, set(failing), gated, kn, dec, list(material), fallback))
+
+    def test_the_ranges_are_the_registrations(self):
+        r = JR.registered_ranges()
+        self.assertEqual(r[(O1, BASE, 0)], (1.30, 1.32))
+        self.assertEqual(r[(N3, BASE, 1)], (1.23, 1.41))
+        self.assertEqual(r[(O1, N3, 1)], (0.92, 1.05))
+        self.assertEqual(r["p5"], (0.99, 1.00))
+        self.assertEqual(len(r), 15)
+        sec = JR.phase_j_section((ROOT / "PREREGISTRATION.md").read_text())
+        self.assertEqual(JR.registered_ranges(sec.replace("1.30 to 1.32", "1.30 to 1.33")
+                                              .replace("## Phase J:", "## Phase J:", 1))[(O1, BASE, 0)], (1.30, 1.33))
+        self.assertEqual(JR.registered_ranges("## Phase J: x\n\nnothing\n"), {})
+
+    def test_every_prediction_hit_and_missed(self):
+        hit = mk_tab(effects={O1: LOG(1.31), N1: LOG(1.30), N2: LOG(1.40), N3: LOG(1.36), NOSTREAM: LOG(1.40)})
+        s = self.score(hit)
+        self.assertEqual([v.split(" ")[0] for v in s.values()], ["hit"] * 5, s)
+        miss = mk_tab(effects={O1: LOG(1.38), N1: LOG(1.10), N2: LOG(1.40), N3: LOG(1.30),
+                               NOSTREAM: LOG(1.40 / 1.0)})
+        s = self.score(miss)
+        got = {k.split(".")[0]: v.split(" ")[0] for k, v in s.items()}
+        self.assertEqual(got, {"1": "hit", "2": "hit", "3": "miss", "4": "miss", "5": "miss"}, s)
+        s = self.score(mk_tab(effects={O1: LOG(1.0)}))
+        self.assertTrue(next(v for k, v in s.items() if k.startswith("2.")).startswith("miss"))
+
+    def test_without_verdicts_prediction_1_alone_is_scored(self):
+        s = self.score(mk_tab(), gated=True)
+        vals = list(s.values())
+        self.assertTrue(vals[0].startswith("hit"), vals[0])
+        self.assertEqual(vals[1:], ["not scored: no verdicts in this run"] * 4)
+        s = self.score(mk_tab(), gated=True, material=["a model file is not the registered one"])
+        self.assertEqual(list(s.values())[0], "not scored: the run's prompts, build or files are not the registered ones")
+        s = self.score(mk_tab(effects={NOSTREAM: LOG(1.40 / 1.03)}))
+        vals = list(s.values())
+        self.assertTrue(vals[0].startswith("miss"), vals[0])
+        self.assertEqual(vals[1:], ["not scored: the known negative does not hold, so no other verdict"] * 4)
+
+    def test_an_arm_failing_or_a_comparison_not_judged_is_not_scored(self):
+        s = self.score(mk_tab(), failing={N3})
+        self.assertEqual(next(v for k, v in s.items() if k.startswith("3.")), "not scored: an arm failing the crash rule")
+        self.assertTrue(next(v for k, v in s.items() if k.startswith("5.")).startswith("hit"))
+        s = self.score(mk_tab(), failing={O1})
+        self.assertEqual(next(v for k, v in s.items() if k.startswith("4.")), "not scored: an arm failing the crash rule")
+
+    def test_at_the_fallback_3_and_5_are_scored_at_65536_alone(self):
+        tab = mk_tab(top=FB_TOP, effects={O1: lambda b, p, lv: LOG(1.31 if lv == MID else 2.0)})
+        s = self.score(tab, fallback=True, top=FB_TOP)
+        k3 = next(k for k in s if k.startswith("3."))
+        self.assertTrue(k3.endswith("(at 65,536 alone)"))
+        self.assertNotIn("105,472", s[k3])
+        self.assertTrue(s[k3].startswith("hit"), s[k3])
+        s = self.score(tab, fallback=False, top=FB_TOP)
+        self.assertTrue(next(v for k, v in s.items() if k.startswith("3.")).startswith("miss"))
+
+
+class TheRegistration(unittest.TestCase):
+    """Item 6: analysis/j_report.py's `registered()` reads Phase J's section as bench/run_d.sh does."""
+
+    REG = (ROOT / "PREREGISTRATION.md").read_text()
+
+    def with_add(self, *lines):
+        return add_to_phase_j(self.REG, addendum(*lines))
+
+    def test_the_committed_section(self):
+        r = JR.registered()
+        self.assertEqual(r["problems"], [])
+        self.assertEqual(r["manifest"], REAL_J_MAN)
+        self.assertEqual(r["record"], TH.REAL_RECORD_SHA)
+        self.assertEqual(r["hang"], (180, 300))
+        self.assertEqual({k: v[0] for k, v in r["files"].items()},
+                         {"old": f"models/UD-IQ4_XS/{TM.OLD_NAME}", "second": f"models/UD-IQ4_XS/{TM.OLD2_NAME}",
+                          "new": f"models/UD-IQ4_XS-mtp1207/{TM.OLD_NAME}"})
+        self.assertEqual((r["ctx"], r["limits"], r["fallback"]), (None, None, False))
+        reg = D.registered_target()
+        self.assertEqual(r["files"]["old"][1:], (reg[TM.OLD_NAME][1], reg[TM.OLD_NAME][0]))
+        self.assertEqual(r["files"]["second"][1:], (reg[TM.OLD2_NAME][1], reg[TM.OLD2_NAME][0]))
+
+    def test_the_addendum_read_and_refused_as_the_driver_does(self):
+        s114, s106 = REAL_J_MAN[CTX], REAL_J_MAN[FB_CTX]
+        r = JR.registered(self.with_add(f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={s114}`"))
+        self.assertEqual((r["problems"], r["ctx"], r["limits"], r["manifest_sha"]),
+                         ([], CTX, {MID: 180, TOP: 300}, s114))
+        r = JR.registered(self.with_add(f"`J_CTX={FB_CTX}`", f"`J_MANIFEST_SHA256={s106}`", "`J_FALLBACK=106496`",
+                                        f"`J_REQUEST_LIMITS=65536:240,{FB_TOP}:360`"))
+        self.assertEqual((r["problems"], r["ctx"], r["limits"], r["fallback"]),
+                         ([], FB_CTX, {MID: 240, FB_TOP: 360}, True))
+        self.assertEqual(JR.hang_limits(r, FB_CTX), {MID: 240, FB_TOP: 360})
+        self.assertEqual(JR.hang_limits(JR.registered(), FB_CTX), {MID: 180, FB_TOP: 300})
+        bad = [((f"`J_CTX={CTX}`",), "together, or neither"),
+               ((f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={s106}`"), "is not the sha256 Phase J's section gives"),
+               ((f"`J_CTX={FB_CTX}`", f"`J_MANIFEST_SHA256={s106}`"), "`J_CTX=106496` without `J_FALLBACK=106496`"),
+               ((f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={s114}`", "`J_FALLBACK=106496`"), "the forms disagree"),
+               (("`J_FALLBACK=98304`",), "the fallback is 106496"),
+               ((f"`J_CTX={CTX}`", f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={s114}`"), "give J_CTX 2 times"),
+               ((f"J_CTX={CTX}", f"`J_MANIFEST_SHA256={s114}`"), "names J_CTX 1 times, 0 of them alone"),
+               ((f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={s114}`", f"`J_REQUEST_LIMITS=65536:0,{TOP}:9`"),
+                "in whole seconds of at least 1"),
+               (("`J_REQUEST_LIMITS=65536:200,113664:400`",), "without `J_CTX`"),
+               ((f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={s114}`", "The limit is now 200 seconds."),
+                "gives a limit in seconds"),
+               ((f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={s114}`", "Held to `-c 106496`."), "gives a limit in seconds")]
+        for lines, why in bad:
+            with self.subTest(lines=lines):
+                r = JR.registered(self.with_add(*lines))
+                self.assertTrue(any(why in x for x in r["problems"]), r["problems"])
+        sec = JR.phase_j_section(self.REG)
+        for what, old, new in (("the hang's limits", "300 s at 113,664.", "300 s at 113,664 or so."),
+                               ("the builds' record's sha256", TH.REAL_RECORD_SHA, "none")):
+            with self.subTest(what=what):
+                self.assertEqual(sec.count(old), 1, old)
+                r = JR.registered(self.REG.replace(sec, sec.replace(old, new)))
+                self.assertIn(f"Phase J's section gives {what} 0 times, not once", r["problems"])
+
+    def test_the_report_and_the_driver_refuse_the_same_addenda(self):
+        s114 = None
+        for lines in ((), ("`J_CTX=114688`",), ("The limit is 200 seconds.",), ("`J_FALLBACK=106496`",),
+                      ("`J_REQUEST_LIMITS=65536:200,113664:400`",)):
+            with self.subTest(lines=lines):
+                k = JDKit(add=None)
+                s114 = k.jsha[CTX]
+                full = (f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={s114}`") if lines in ((), ("The limit is 200 seconds.",),
+                                                                                    ("`J_REQUEST_LIMITS=65536:200,113664:400`",)) else ()
+                k.add(*full, *lines)
+                p = TG.TheDriverZeroesTheOffsets.drive(self, k, D_RUN=None, D_PILOT="load-j1")[0]
+                r = JR.registered((k.repo / "PREREGISTRATION.md").read_text())
+                self.assertEqual(p.returncode != 0, bool(r["problems"]), (p.stderr, r["problems"]))
+
+    limit = 240
+
+
+class TheReport(unittest.TestCase):
+    """Items 11 and 12: a run the runner wrote against the fake server, read end to end."""
+
+    @classmethod
+    def setUpClass(cls):
+        k = cls.k = JKit()
+        cls.p = k.run(BENCH_ARMS=",".join(J_ARMS), BENCH_ORDER="williams", BENCH_REPEATS="6",
+                      BENCH_SCHEDULE_SEED="20261223", BENCH_REQUEST_LIMITS=f"65536:180,{TOP}:300",
+                      BENCH_PIN_CPUS=None, timeout=900)
+        cls.run_dir = k.t / "results" / "j1_20261223_000000"
+        cls.run_dir.mkdir(parents=True)
+        shutil.move(str(k.out), str(cls.run_dir / "sq1"))
+        TG.write_prompts(k.repo, FB_CTX)
+        cls.reg = kit_reg(k, ctx=CTX, manifest_sha=k.jsha, limits={MID: 180, TOP: 300})
+        cls.argv = {a: json.loads((cls.run_dir / "sq1" / f"{a}__rep0.json").read_text())["servers"][0]["argv"]
+                    for a in J_ARMS}
+        cls.cpus = {s.get("cpus_allowed") for a in J_ARMS
+                    for s in json.loads((cls.run_dir / "sq1" / f"{a}__rep0.json").read_text())["servers"]}
+
+    def copy(self) -> Path:
+        d = TG.scratch() / "results" / self.run_dir.name
+        shutil.copytree(self.run_dir, d)
+        return d
+
+    def patched(self):
+        import contextlib
+        from unittest import mock
+        s = contextlib.ExitStack()
+        s.enter_context(mock.patch.object(JR, "j_argv", lambda man, arm, ctx: self.argv[arm]))
+        s.enter_context(mock.patch.object(JR, "g_depth_argv", lambda man, arm, ctx: self.argv[arm]))
+        s.enter_context(mock.patch.object(JR, "CPUS", tuple(self.cpus)))
+        s.enter_context(mock.patch.object(JR, "read_builds", lambda r: (self.k.builds, None)))
+        s.enter_context(mock.patch.object(JR, "manifest_path", lambda ctx: self.k.repo / "bench" /
+                                          f"g_prompts_manifest_{ctx}.json"))
+        s.enter_context(mock.patch.object(JR, "prompt_dir", lambda ctx: self.k.repo / "bench" / "g_build" /
+                                          f"prompts_{ctx}"))
+        return s
+
+    def edit(self, d: Path, arm: str, b: int, fn, rnd: str = "sq1") -> None:
+        f = JR.G.record_path(d, rnd, arm, b)
+        r = json.loads(f.read_text())
+        fn(r)
+        f.write_text(json.dumps(r))
+
+    def load(self, d: Path) -> dict:
+        with self.patched():
+            return JR.load(d, self.reg)
+
+    def test_every_request_counts_and_the_manifest_is_the_runs(self):
+        self.assertEqual(self.p.returncode, 0, self.p.stdout[-2000:] + self.p.stderr[-2000:])
+        data = self.load(self.run_dir)
+        self.assertEqual(len(data["attempts"]), 576)
+        self.assertEqual([a["why"] for a in data["attempts"] if not a["ok"]], [])
+        # what the kit cannot be: its port, its client's and server's vCPUs
+        kit_only = [x for x in data["problems"] if not re.search(r"manifest (port|client_cpus|pin_cpus|threads) is", x)]
+        self.assertEqual(kit_only, [])
+        self.assertEqual(data["material"], [])
+
+    def test_a_server_or_request_that_breaks_a_rule_does_not_count(self):
+        cases = [
+            (O1, lambda r: r["servers"][0]["server_identity"].update(model_path=str(self.k.new1)),
+             "its server log names the model", True),
+            (N3, lambda r: r["servers"][0]["server_identity"].update(mtp_draft_model=str(self.k.old1)),
+             "its log creates the MTP draft context against", True),
+            (BASE, lambda r: r["servers"][0]["server_identity"].update(mtp_draft_model=str(self.k.new1)),
+             "a baseline whose log creates an MTP draft context", False),
+            (BASE, lambda r: r["servers"][0]["server_identity"].update(mtp_draft_model=str(self.k.old1)),
+             "a baseline whose log creates an MTP draft context", True),
+            (N2, lambda r: r["servers"][0]["server_identity"].update(commit="0000000"), "its server log names commit",
+             False),
+            (N1, lambda r: r["servers"][0]["server_log_facts"].update(n_ctx_slot=106496), "n_ctx_slot 106496", False),
+            (N2, lambda r: r["rows"][5].update(batch_starts_ok=False), "its batch starts", False),
+            (N2, lambda r: r["rows"][5].update(degrade_lines=1), "a `Drafts may degrade` line inside it", False),
+            (N3, lambda r: r["rows"][7]["stream"].update(problems=["no `data: [DONE]`"]),
+             "its stream breaks the registration's rules", False),
+            (NOSTREAM, lambda r: r["rows"][7].update(streamed=True), "a request of the non-streamed arm that was "
+                                                                     "streamed", False),
+            (BASE, lambda r: r["rows"][2]["timings"].update(prompt_n=5), "prompt_n 5", False)]
+        for arm, fn, why, material in cases:
+            with self.subTest(why=why):
+                d = self.copy()
+                self.edit(d, arm, 3, fn)
+                data = self.load(d)
+                bad = [a for a in data["attempts"] if not a["ok"]]
+                self.assertTrue(bad and all(why in a["why"] and a["arm"] == arm and a["block"] == 3 for a in bad),
+                                [a["why"] for a in bad][:3])
+                self.assertEqual(any(why.split(" against")[0] in x or "names the model" in x or "draft context" in x
+                                     for x in data["material"]), material, data["material"])
+
+    def test_the_manifest_and_the_files(self):
+        for fn, why in ((lambda m: m.update(stream=False), "sq1 manifest stream is False"),
+                        (lambda m: m["request_body"]["not_streamed"].update(timings_per_token=True),
+                         "sq1 manifest request_body"),
+                        (lambda m: m.update(schedule_seed=1), "sq1 manifest schedule_seed is 1"),
+                        (lambda m: m["arm_target"].update({O1: m["alt_target"]}), "sq1 manifest arm_target"),
+                        (lambda m: m["target_files"][0].update(sha256="0" * 64), "the old file's splits hash to"),
+                        (lambda m: m["alt_target_files"][0].update(sha256="0" * 64), "the new file's splits hash to"),
+                        (lambda m: m.update(prompt_manifest_sha256="0" * 64), "prompt_manifest_sha256"),
+                        (lambda m: m.update(ctx=FB_CTX), "the square ran at -c 106496")):
+            with self.subTest(why=why):
+                d = self.copy()
+                p_ = d / "sq1" / "manifest.json"
+                m = json.loads(p_.read_text())
+                fn(m)
+                p_.write_text(json.dumps(m))
+                try:
+                    data = self.load(d)
+                except SystemExit as e:
+                    self.fail(str(e))
+                self.assertTrue(any(why in x for x in data["problems"]), data["problems"])
+
+    def test_retries_by_request_in_phase_gs_order(self):
+        d = self.copy()
+        self.edit(d, N3, 4, lambda r: r.update(rows=[x for x in r["rows"] if x["tag"] not in
+                                                     ("g_c4_65536", "g_b1_113664", "g_b3_65536")]))
+        self.edit(d, BASE, 0, lambda r: r["rows"][9].update(degrade_lines=2))
+        with self.patched():
+            got = JR.retries(d, 1)
+        tags0 = j_tags()
+        self.assertEqual(got, [(BASE, 0, [tags0[9]]), (N3, 4, [t for t in tags0 if t in
+                                                               ("g_c4_65536", "g_b1_113664", "g_b3_65536")])])
+        (d / f"retry_{N3}_rep4").mkdir()
+        with self.patched():
+            self.assertEqual(JR.retries(d, 1), [(BASE, 0, [tags0[9]])])
+
+    def test_the_reading_with_every_gate_open_gives_verdicts(self):
+        d = self.copy()
+        # each request's rate set by its arm's planning effect, a little noise by request; a streamed
+        # request's steps scaled to it
+        r = __import__("random").Random(11)
+        for arm in J_ARMS:
+            for b in range(6):
+                def scale(rec, arm=arm):
+                    for row in rec["rows"]:
+                        ms = row["predicted_n"] * 1000.0 / (20.0 * math.exp(EFFECT[arm] + r.gauss(0, 0.002)))
+                        f = ms / row["predicted_ms"]
+                        row["predicted_ms"] = row["timings"]["predicted_ms"] = ms
+                        if "stream" in row:
+                            for s_ in row["stream"]["steps"]:
+                                s_[1] *= f
+                            row["stream"]["steps"][-1][1] = ms
+                            row["stream"]["closing"]["timings"]["predicted_ms"] = ms
+                self.edit(d, arm, b, scale)
+        k = self.k
+        builds = k.builds
+        new = self.reg["files"]["new"]
+        lib = TH.HB.expected_lib_hashes(builds["pr33778"])
+        (d / "env.txt").write_text(
+            "date: 2026-12-23T10:00:00+08:00\nrun: j1  seed: 20261223  arms: x\n"
+            "pilot: 0  client cpus: 8-10  sampler cpu: 11\n"
+            f"positive control: pass results/pilot/jload_x pilot commit {'ab' * 20} run commit {'ab' * 20}\n"
+            f"#33778 clone: {k.clone}  HEAD {k.head}  tree {k.tree}  status: clean\n"
+            f"builds' record: {TH.RECORD_REL} sha256 {k.rec_sha}; 30 files of 2 builds, 0 differences\n"
+            f"new model file: {new[0]} sha256 {new[1]} ({new[2]} bytes)\n"
+            "model check: checked: 4 files, 3 distinct, 30.0 s\n"
+            f"J_CTX: {CTX}  request limits: 65536:180,{TOP}:300  prompts' manifest sha256: {k.jsha}\n"
+            "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then 2130, 9751 MHz)\n"
+            f"crash gate and every check of the card in the run: {' '.join(TG.ZGATE)}\n"
+            f"git: {'ab' * 20} 0 modified tracked files\n")
+        (d / "RUN_COMPLETE").write_text("x\n")
+        (d / "gpu_state_after.txt").write_text(TG.ZEROED_STATE)
+        del lib
+        man = d / "sq1" / "manifest.json"
+        m = json.loads(man.read_text())
+        m.update(port=18131, client_cpus=[8, 9, 10], pin_cpus="0-7", threads=8, crash_gate=TG.ZGATE,
+                 offsets_zeroed="2130,9751")
+        man.write_text(json.dumps(m))
+        with self.patched():
+            data = JR.load(d, self.reg)
+            self.assertEqual(JR.gates(d, data), [])
+            buf = io_StringIO()
+            import contextlib
+            with contextlib.redirect_stdout(buf):
+                rc = JR.reading(d, data)
+        text = buf.getvalue()
+        self.assertEqual(rc, 0, text[:3000])
+        self.assertNotIn("No verdicts", text)
+        self.assertIn("| known negative | spec-mtpe-n2-pr33778-mtp1207 against spec-mtpe-n2-pr33778-mtp1207-nostream "
+                      "| 16 cells |", text)
+        self.assertIn("| holds |", text)
+        self.assertIn("Setting for requests of 65,536 tokens or more: the new file at depth 2.", text)
+        self.assertIn("- 4. the rule gives the new file at depth 2: hit", text)
+        self.assertIn("- windows ending at k - 16: no verdict reversed", text)
+        self.assertIn("### k(p, L) and the arm that set it", text)
+
+
+def io_StringIO():
+    import io
+    return io.StringIO()
 
 
 if __name__ == "__main__":
