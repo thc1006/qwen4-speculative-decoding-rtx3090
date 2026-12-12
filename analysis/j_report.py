@@ -922,7 +922,8 @@ def decision(comps: list[dict], failing: set, gated: bool, kn: str, top: int) ->
         v = [eligible[(x, lv)] for lv in (MID, top)]
         elig[x] = False if x in failing or False in v else (True if all(v) else None)
     return {"setting": s, "why": why, "passing": passing, "unknown": unknown, "pc_any": pc_any, "elig": elig,
-            "q1_open": sorted({lv for (x, lv), v in shown.items() if v is None}),
+            "q1_open": sorted({lv for (x, lv), v in shown.items()
+                               if v is None and x not in failing and O1 not in failing}),
             "chosen": JP.rule(sh, es) if len(passing) == 2 and None not in es.values() else
             (passing[0] if passing else O1)}
 
@@ -941,17 +942,20 @@ def readme(dec: dict, comps: list[dict], failing: set, attempts: list[dict], top
     moves = ("Every setting with thinking on and one request at a time runs on the new file; the old file stays on "
              "disk for thinking off and requests in flight, which keep the old file at depth 1 as Phase M decided.")
 
+    # a candidate that failed the crash rule neither passed nor was eligible: said, not read as not judged
+    cfail = "".join(f"; {SETTING_NAME[x]} failed the crash rule" for x in CANDIDATES if x in failing)
+
     def q1_path() -> str:
         """How question 1 ended, in words, for a setting not taken on its own pass."""
         if O1 in failing:
             return f"{O1} failed the crash rule, so question 1 compared nothing"
         if passing:
             names = " and ".join(SETTING_NAME[x] for x in passing)
-            return f"{names} passed question 1 but {'was' if len(passing) == 1 else 'were'} not eligible"
+            return f"{names} passed question 1 but {'was' if len(passing) == 1 else 'were'} not eligible" + cfail
         open_ = dec.get("q1_open") or []
         return ("question 1 did not show the old file at depth 1 more than 2 % slower than the new file at both "
                 "levels at depth 2 or 3" + (" (not judged at " + " and ".join(f"{lv:,}" for lv in open_) + ")"
-                                            if open_ else ""))
+                                            if open_ else "") + cfail)
     if dec["why"] is not None:
         # no decision: the old file at depth 1 stays, or, failing the crash rule, no speculation until a rerun
         if O1 in failing:
@@ -983,12 +987,13 @@ def readme(dec: dict, comps: list[dict], failing: set, attempts: list[dict], top
             open_ = dec.get("q1_open") or []
             out.append(lead + "the old file at depth 1 stays: the new file was not shown more than 2 % faster at "
                        "both levels at depth 2 or 3" + (" (question 1 not judged at " + " and ".join(
-                           f"{lv:,}" for lv in open_) + ")" if open_ else "") + ".")
+                           f"{lv:,}" for lv in open_) + ")" if open_ else "") + cfail + ".")
     elif s == "none":
         bad = sorted(failing, key=ARMS.index)
         if O1 in failing:
-            out.append(lead + f"these requests run without speculation until a registered rerun: {O1} failed the "
-                       f"crash rule" + ("" if bad == [O1] else f" (failing it: {', '.join(bad)})") + ".")
+            out.append(lead + f"these requests run without speculation: {O1} failed the crash rule and neither depth "
+                       f"of the new file was eligible" + ("" if bad == [O1] else f" (failing it: {', '.join(bad)})")
+                       + ".")
         else:
             out.append(lead + "these requests run without speculation: MTP was not shown more than 1 % faster on "
                        "prompts of this length on this host" + (f" ({', '.join(bad)} failed the crash rule)"
@@ -1381,6 +1386,21 @@ def described(data: dict, tab: dict, out: set, comps: list[dict], gd: Data, k: d
     return lines
 
 
+def decision_lines(dec: dict, failing: set) -> list[str]:
+    """The report's lines of the decision: the setting, or no decision and what holds meanwhile, and the
+    untested choice when it made the setting."""
+    s = dec["setting"]
+    if dec["why"] is None:
+        out = [f"Setting for requests of 65,536 tokens or more: {SETTING_NAME.get(s, s)}."]
+    else:
+        stays = ("these requests run without speculation until a registered rerun, the old file at depth 1 failing "
+                 "the crash rule" if O1 in failing else "the old file at depth 1 stays")
+        out = [f"Setting for requests of 65,536 tokens or more: no decision ({dec['why']}); {stays}."]
+    if len(dec["passing"]) == 2 and dec["why"] is None and s == dec["chosen"]:
+        out.append("Both candidates pass; the choice between them is Phase A's form on point estimates, untested.")
+    return out
+
+
 def reading(run_dir: Path, data: dict) -> int:
     attempts = data["attempts"]
     tab = table(attempts)
@@ -1418,15 +1438,7 @@ def reading(run_dir: Path, data: dict) -> int:
     lines.append("")
     lines.append("## Decision")
     lines.append("")
-    s = dec["setting"]
-    if dec["why"] is None:
-        lines.append(f"Setting for requests of 65,536 tokens or more: {SETTING_NAME.get(s, s)}.")
-    else:
-        stays = ("these requests run without speculation until a registered rerun, the old file at depth 1 failing "
-                 "the crash rule" if O1 in failing else "the old file at depth 1 stays")
-        lines.append(f"Setting for requests of 65,536 tokens or more: no decision ({dec['why']}); {stays}.")
-    if len(dec["passing"]) == 2:
-        lines.append("Both candidates pass; the choice between them is Phase A's form on point estimates, untested.")
+    lines += decision_lines(dec, failing)
     lines.append("")
     lines.append("README:")
     lines.append("")

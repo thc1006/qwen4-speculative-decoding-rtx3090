@@ -442,6 +442,20 @@ class TheArgvCheck(unittest.TestCase):
                            text=True, env=k.env(BENCH_PIN_CPUS="0-7", BENCH_THREADS="8", BENCH_PORT="18131"))
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("--j1 checks Phase J's environment, BENCH_PROMPTS=longctx, BENCH_STREAM=on", p.stdout)
+        # each condition broken alone: Phase I's streamed h100 (not longctx), another model suffix, another
+        # non-streamed suffix
+        import tests.test_phase_i as TI   # noqa: PLC0415 - its kit alone: no server here
+        cases = [(TI.IKit(), {}), (JKit(), {"BENCH_MODEL_SUFFIX": "-new"}),
+                 (JKit(), {"BENCH_NOSTREAM_SUFFIX": "-ns"})]
+        for kit, env in cases:
+            for f in ("bench/d_argv_check.py", "analysis/d_report.py"):
+                shutil.copy(ROOT / f, kit.repo / f)
+            with self.subTest(env=env or "h100"):
+                p = subprocess.run([PY, "bench/d_argv_check.py", "--j1", CTX, "baseline"], cwd=kit.repo,
+                                   capture_output=True, text=True,
+                                   env=kit.env(BENCH_PIN_CPUS="0-7", BENCH_THREADS="8", BENCH_PORT="18131", **env))
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("--j1 checks Phase J's environment", p.stdout)
 
     def test_depth_3_is_phase_gs_depth_2_argv_with_n_max_3(self):
         AC = TH._load(ROOT / "bench" / "d_argv_check.py", "d_argv_check_j")
@@ -532,7 +546,7 @@ def without_j_addenda(reg: str) -> str:
 
 
 def addendum(*lines: str) -> str:
-    return "\n### Addendum, 2026-12-14: the load pilot\n\nThe pilot passed.\n\n" + "\n".join(lines) + "\n"
+    return "\n### 2026-12-14: the load pilot\n\nThe pilot passed.\n\n" + "\n".join(lines) + "\n"
 
 
 class JDKit(TM.MDKit):
@@ -753,6 +767,12 @@ class TheDriverRunsJ1(unittest.TestCase):
                                                "hang: 0 s at 65,536 and 300 s at 113,664.", 1))
                 p, out = self.drive(k, **env)
                 self.refused(k, p, out, "Phase J's hang limits are not whole seconds ('0', '300')")
+        # each limit checked on its own
+        k = JDKit()
+        k.edit_reg(lambda r: r.replace("hang: 180 s at 65,536 and 300 s at 113,664.",
+                                       "hang: 180 s at 65,536 and 0 s at 113,664.", 1))
+        p, out = self.drive(k)
+        self.refused(k, p, out, "Phase J's hang limits are not whole seconds ('180', '0')")
 
     def test_the_hash_runs_after_the_load_and_quiet_host_checks(self):
         for env in ({}, {"D_RUN": None, "D_PILOT": "load-j1"}):
@@ -1694,10 +1714,52 @@ class TheDecision(unittest.TestCase):
         # no speculation names every arm failing the crash rule
         dec, x = self.readme(failing={O1, N3}, pc={(N2, MID): NOT_ELIG})
         self.assertEqual(dec["setting"], "none")
-        self.assertIn(f"{O1} failed the crash rule (failing it: {O1}, {N3}).", x)
+        self.assertIn(f"these requests run without speculation: {O1} failed the crash rule and neither depth of the "
+                      f"new file was eligible (failing it: {O1}, {N3}).", x)
+        self.assertNotIn("until a registered rerun", x)
         dec, x = self.readme(failing={N1}, pc={(x_, MID): NOT_ELIG for x_ in JP.SETTINGS})
         self.assertIn(f"MTP was not shown more than 1 % faster on prompts of this length on this host ({N1} failed "
                       f"the crash rule).", x)
+
+    def test_a_candidate_failing_the_crash_rule_is_said_and_not_read_as_not_judged(self):
+        # the old file stays: depth 2 not shown at 65,536, depth 3 failing the crash rule
+        dec, x = self.readme(q1={(N2, MID): NOT_SHOWN_E}, failing={N3})
+        self.assertEqual((dec["setting"], dec["q1_open"]), (O1, []))
+        self.assertIn("the old file at depth 1 stays: the new file was not shown more than 2 % faster at both levels "
+                      "at depth 2 or 3; the new file at depth 3 failed the crash rule.", x)
+        self.assertNotIn("not judged", x)
+        # by eligibility: the old file not eligible, depth 2 the smaller eligible depth
+        dec, x = self.readme(q1={(N2, MID): NOT_SHOWN_E}, failing={N3}, pc={(O1, MID): NOT_ELIG})
+        self.assertEqual(dec["setting"], N2)
+        self.assertIn("at both levels at depth 2 or 3; the new file at depth 3 failed the crash rule; the old file at "
+                      "depth 1 was not eligible; the new file at depth 2 is the smaller eligible depth", x)
+        self.assertNotIn("not judged", x)
+        # one passing and not eligible, the old file staying
+        dec, x = self.readme(q1={(N3, MID): NOT_SHOWN_E}, pc={(N2, MID): NOT_ELIG})
+        self.assertEqual((dec["setting"], dec["passing"]), (O1, [N2]))
+        self.assertIn("the old file at depth 1 stays: the new file at depth 2 passed question 1 but was not eligible, "
+                      "and the old file at depth 1 is eligible.", x)
+        self.assertNotIn("was not shown more than 2 % faster", x)
+        # the old file stays with question 1 not judged at a level that cannot change it
+        dec, x = self.readme(q1={(N2, MID): NOT_SHOWN_E, (N3, MID): NOT_SHOWN_E}, unjudged={("question 1", N2, TOP)})
+        self.assertEqual((dec["setting"], dec["q1_open"]), (O1, [TOP]))
+        self.assertIn("at both levels at depth 2 or 3 (question 1 not judged at 113,664).", x)
+
+    def test_the_reports_decision_lines(self):
+        L = JR.decision_lines
+        dec, _, _ = decide(gated=True, failing={O1})
+        self.assertEqual(L(dec, {O1}), ["Setting for requests of 65,536 tokens or more: no decision (no verdicts in "
+                                        "this run); these requests run without speculation until a registered "
+                                        "rerun, the old file at depth 1 failing the crash rule."])
+        dec, _, _ = decide(gated=True)
+        self.assertEqual(L(dec, set()), ["Setting for requests of 65,536 tokens or more: no decision (no verdicts in "
+                                         "this run); the old file at depth 1 stays."])
+        untested = "Both candidates pass; the choice between them is Phase A's form on point estimates, untested."
+        dec, _, _ = decide()
+        self.assertEqual(L(dec, set()), ["Setting for requests of 65,536 tokens or more: the new file at depth 2.",
+                                         untested])
+        dec, _, _ = decide(pc={(N2, MID): NOT_ELIG})
+        self.assertEqual(L(dec, set()), ["Setting for requests of 65,536 tokens or more: the new file at depth 3."])
 
     def test_without_a_decision_no_clocks_and_no_setting(self):
         clocks = "The setting was measured at stock clocks"
@@ -1740,8 +1802,8 @@ class TheDecision(unittest.TestCase):
         self.assertIn("the old file at depth 1 stays: the new file was not shown more than 2 % faster at both levels "
                       "at depth 2 or 3.", x[0])
         x = lines(failing={O1}, pc={(N2, MID): NOT_ELIG, (N3, MID): NOT_ELIG})
-        self.assertIn(f"these requests run without speculation until a registered rerun: {O1} failed the crash "
-                      f"rule.", x[0])
+        self.assertIn(f"these requests run without speculation: {O1} failed the crash rule and neither depth of the "
+                      f"new file was eligible.", x[0])
         x = lines(pc={(x_, lv): NOT_ELIG for x_ in JP.SETTINGS for lv in (MID, TOP)})
         self.assertIn("these requests run without speculation: MTP was not shown more than 1 % faster on prompts of "
                       "this length on this host.", x[0])
@@ -2178,6 +2240,22 @@ class TheAddendumEndToEnd(unittest.TestCase):
         self.assertEqual(failed, [])
         self.assertGreater(n, 10)
         self.assertEqual((JR.registered(ok)["problems"], JR.registered(ok)["ctx"]), ([], CTX))
+        # the fallback's line alone before the second pilot, the fallback's run, and new limits with the
+        # prompt time that needed them
+        sha106 = REAL_J_MAN[FB_CTX]
+        for lines, ctx, limits in ((("`J_FALLBACK=106496`",), None, None),
+                                   ((f"`J_CTX={FB_CTX}`", f"`J_MANIFEST_SHA256={sha106}`", "`J_FALLBACK=106496`"),
+                                    FB_CTX, {MID: 180, FB_TOP: 300}),
+                                   ((f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={sha}`",
+                                     f"`J_REQUEST_LIMITS=65536:180,{TOP}:390`",
+                                     "The longest prompt time at 113,664 was 131 s, above a third of 300 s."),
+                                    CTX, {MID: 180, TOP: 390})):
+            with self.subTest(lines=lines):
+                text = add_to_phase_j(self.REG, addendum(*lines))
+                failed, _ = self.j2_checks(text)
+                self.assertEqual(failed, [])
+                r = JR.registered(text)
+                self.assertEqual((r["problems"], r["ctx"], r["limits"]), ([], ctx, limits))
         for lines, why in (((f"`J_CTX={CTX}`", f"`J_CTX={FB_CTX}`", f"`J_MANIFEST_SHA256={sha}`"),
                             "the addenda to Phase J give J_CTX 2 times, not once"),
                            ((f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={'1' * 64}`"),
@@ -2190,7 +2268,9 @@ class TheAddendumEndToEnd(unittest.TestCase):
                 self.assertIn("test_the_addenda_are_read_as_the_driver_reads_them", failed)
                 self.assertTrue(any(why in x for x in JR.registered(bad)["problems"]))
         # an addendum without a date, or text after it that is not an addendum, is not the script's
-        for tail in ("\n### Addendum: the load pilot\n\nThe pilot passed.\n", "\nThe pilot passed.\n"):
+        for tail in ("\n### Addendum: the load pilot\n\nThe pilot passed.\n",
+                     "\n### Addendum, 2026-12-14: the load pilot\n\nThe pilot passed.\n",
+                     "\n### 2026-13-40: the load pilot\n\nThe pilot passed.\n", "\nThe pilot passed.\n"):
             with self.subTest(tail=tail):
                 failed, _ = self.j2_checks(self.REG + tail)
                 self.assertIn("test_the_section_is_the_scripts", failed)

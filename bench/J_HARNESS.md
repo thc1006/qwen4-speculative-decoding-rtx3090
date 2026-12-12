@@ -210,7 +210,8 @@ crash charged once (Phase I's `sent_once`). Tests: `TheReport`,
 
 ## 13. The pilot's addendum in the registration
 
-The dated `### ` addenda go after the script's text in Phase J's section.
+The dated `### ` addenda go after the script's text in Phase J's section, each
+heading the date right after `### ` (`### 2026-12-14: the load pilot`).
 `tests/test_j2_predictions.py` compares the section with `analysis/j2_predictions.py
 --section` from its heading to the end of the script's text, requires anything
 after it to be dated `### ` addenda, reads them as `bench/run_d.sh` does
@@ -222,7 +223,14 @@ kits take a committed addendum off before adding their own. Tests:
 checks, the report and the driver; two contexts, a wrong sha256, a limit in
 seconds in prose refused by each, an undated one or text after the script's not
 an addendum, and `J_FALLBACK=106496` without a pilot that failed the margin
-refused by the driver).
+refused by the driver; the fallback's line alone, the fallback's run and new limits with
+the prompt time that needed them accepted by each).
+
+Two things no test reads: an addendum must not carry a commit's 40-hex sha256 or sha
+(`test_every_identifier_in_phase_j_is_in_a_committed_file` refuses an identifier no
+committed file holds), so it names the pilot's directory instead; and prose in an
+addendum that changes a rule without a form line or the guard's words is caught only
+by a person reading it.
 
 ## 14. Earlier phases unchanged
 
