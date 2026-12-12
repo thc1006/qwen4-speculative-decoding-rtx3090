@@ -382,6 +382,13 @@ class TheWindow(unittest.TestCase):
         w = IS.window_end(st_, 61, 60)
         self.assertEqual((w["reached"], w["placed"], w["rate"]), (False, False, None))
 
+    def test_the_rate_is_the_counters_not_the_receive_times(self):
+        st_ = [[n, ms, 0, 0, ms + 5000.0] for n, ms in ((1, 10.0), (3, 30.0), (6, 60.0), (60, 900.0))]
+        for k, end in ((5, (6, 60.0)), (60, (60, 900.0))):
+            with self.subTest(k=k):
+                w = IS.window_end(st_, k, 60)
+                self.assertAlmostEqual(w["rate"], 1000.0 * end[0] / end[1])
+
     def test_unplaced_lengths(self):
         self.assertEqual(IS.unplaced(self.STEPS, 60), [])
         bad = steps_of([(1, 10.0), (40, 0.0), (60, 900.0)])
@@ -428,6 +435,13 @@ class TheArgvCheck(unittest.TestCase):
         p = self.check(k, "--j1", "131072", BASE)
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("--j1 takes one of 114688, 106496", p.stderr)
+
+    def test_outside_phase_js_environment_it_refuses(self):
+        k = TG.GKit(ctx=CTX)
+        p = subprocess.run([PY, "bench/d_argv_check.py", "--j1", CTX, "baseline"], cwd=k.repo, capture_output=True,
+                           text=True, env=k.env(BENCH_PIN_CPUS="0-7", BENCH_THREADS="8", BENCH_PORT="18131"))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("--j1 checks Phase J's environment, BENCH_PROMPTS=longctx, BENCH_STREAM=on", p.stdout)
 
     def test_depth_3_is_phase_gs_depth_2_argv_with_n_max_3(self):
         AC = TH._load(ROOT / "bench" / "d_argv_check.py", "d_argv_check_j")
@@ -510,6 +524,13 @@ def add_to_phase_j(reg: str, text: str) -> str:
     return head.rstrip("\n") + "\n" + text + ("\n" + tail if tail else "\n")
 
 
+def without_j_addenda(reg: str) -> str:
+    """The registration with Phase J's dated addenda taken off: a kit adds its own."""
+    sec = JR.phase_j_section(reg)
+    add = JR.addenda(sec)
+    return reg if not add else reg.replace(sec, sec[:len(sec) - len(add)].rstrip("\n") + "\n")
+
+
 def addendum(*lines: str) -> str:
     return "\n### Addendum, 2026-12-14: the load pilot\n\nThe pilot passed.\n\n" + "\n".join(lines) + "\n"
 
@@ -526,7 +547,7 @@ class JDKit(TM.MDKit):
         self.jsha = {}
         for ctx in (CTX, FB_CTX):
             self.jsha[ctx], _ = TG.write_prompts(repo, ctx)
-        reg = (repo / "PREREGISTRATION.md").read_text()
+        reg = without_j_addenda((repo / "PREREGISTRATION.md").read_text())
         sec = JR.phase_j_section(reg)
         new = sec.replace(TH.REAL_RECORD_SHA, self.rec_sha)
         for ctx, real in REAL_J_MAN.items():
@@ -708,6 +729,30 @@ class TheDriverRunsJ1(unittest.TestCase):
         p, out = self.drive(k)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("jload_20000102_000000", (k.state / "jcontrol.log").read_text())
+
+    def test_a_modified_tracked_file_is_refused_before_each_pilot_check(self):
+        k = JDKit()
+        with open(k.repo / "bench" / "vram_temp.py", "a") as f:
+            f.write("# changed\n")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "tracked files are modified: the control's commit would not describe this tree")
+        k = JDKit(add=FB_CTX)
+        with open(k.repo / "bench" / "vram_temp.py", "a") as f:
+            f.write("# changed\n")
+        for env in ({}, {"D_RUN": None, "D_PILOT": "load-j1"}):
+            with self.subTest(env=env):
+                p, out = self.drive(k, **env)
+                self.refused(k, p, out, "tracked files are modified: the failed pilot's commit would not describe "
+                                        "this tree")
+
+    def test_the_hangs_limits_are_whole_seconds_of_at_least_1(self):
+        for env in ({}, {"D_RUN": None, "D_PILOT": "load-j1"}):
+            with self.subTest(env=env):
+                k = JDKit()
+                k.edit_reg(lambda r: r.replace("hang: 180 s at 65,536 and 300 s at 113,664.",
+                                               "hang: 0 s at 65,536 and 300 s at 113,664.", 1))
+                p, out = self.drive(k, **env)
+                self.refused(k, p, out, "Phase J's hang limits are not whole seconds ('0', '300')")
 
     def test_the_hash_runs_after_the_load_and_quiet_host_checks(self):
         for env in ({}, {"D_RUN": None, "D_PILOT": "load-j1"}):
@@ -1290,9 +1335,12 @@ class TheWindowReading(unittest.TestCase):
                 return {N3: 300, O1: 300, NOSTREAM: 40}.get(arm, 400) if b == 4 else 450
             if (p, lv) == ("c3", MID):
                 return 100 if (arm, b) == (BASE, 1) else 512
+            if (p, lv) == ("c4", TOP):
+                return 200 if (arm, b) == (N3, 5) else 512      # the last block, document and level
             return 512
         tab = mk_tab(n=n)
         k = JR.k_of(tab, (MID, TOP))
+        self.assertEqual(k[("c4", TOP)], (200, [N3]))
         self.assertEqual(k[("b2", TOP)], (300, [O1, N3]))
         self.assertEqual(k[("c3", MID)], (100, [BASE]))
         self.assertEqual(k[("b1", MID)], (512, J_ARMS[:5]))
@@ -1605,6 +1653,69 @@ class TheDecision(unittest.TestCase):
         dec, _, _ = decide(q1={(N3, MID): NOT_SHOWN_E}, unjudged={("question 1", N2, MID)})
         self.assertEqual(dec["unknown"], [MID])
 
+    def readme(self, **kw):
+        dec, cs, st_ = decide(**kw)
+        return dec, " ".join(JR.readme(dec, cs, set(kw.get("failing", ())), list(mk_tab().values()), TOP, st_))
+
+    def test_the_readme_names_the_path_a_setting_came_by(self):
+        moved = "the old file at depth 1 was shown more than 2 % slower than it at both levels"
+        # A: depth 2 passes and is not eligible, depth 3 does not pass and is, the old file is not
+        dec, x = self.readme(q1={(N3, MID): NOT_SHOWN_E}, pc={(N2, TOP): NOT_ELIG, (O1, MID): NOT_ELIG})
+        self.assertEqual(dec["setting"], N3)
+        self.assertNotIn(moved, x)
+        self.assertIn("to the new file at depth 3 by eligibility: the new file at depth 2 passed question 1 but was "
+                      "not eligible; the old file at depth 1 was not eligible; the new file at depth 3 is the smaller "
+                      "eligible depth of the new file.", x)
+        # B: both pass and neither is eligible; the old file is, and stays
+        dec, x = self.readme(pc={(N2, MID): NOT_ELIG, (N3, MID): NOT_ELIG})
+        self.assertEqual(dec["setting"], O1)
+        self.assertIn("the old file at depth 1 stays: the new file at depth 2 and the new file at depth 3 passed "
+                      "question 1 but were not eligible, and the old file at depth 1 is eligible.", x)
+        self.assertNotIn("was not shown more than 2 % faster", x)
+        # C: the old file fails the crash rule; depth 2 by eligibility, question 1 not judged
+        dec, x = self.readme(failing={O1})
+        self.assertEqual(dec["setting"], N2)
+        self.assertNotIn(moved, x)
+        self.assertIn(f"{O1} failed the crash rule, so question 1 compared nothing; the new file at depth 2 is the "
+                      f"smaller eligible depth", x)
+        # D: depth 2 shown at 65,536 and not judged at the top; depth 2 whatever the unknown
+        dec, x = self.readme(q1={(N3, MID): NOT_SHOWN_E}, unjudged={("question 1", N2, TOP)},
+                             pc={(O1, MID): NOT_ELIG, (N3, MID): NOT_ELIG})
+        self.assertEqual((dec["setting"], dec["why"]), (N2, None))
+        self.assertNotIn(moved, x)
+        self.assertIn("(not judged at 113,664); the old file at depth 1 was not eligible", x)
+        # both pass, the chosen one not eligible: the other, by the fallback, not by an untested choice
+        dec, x = self.readme(pc={(N2, MID): NOT_ELIG})
+        self.assertEqual(dec["setting"], N3)
+        self.assertIn(moved, x)
+        self.assertNotIn("was not tested", x)
+        self.assertIn("Phase A's form chose the new file at depth 2, which was not eligible, so the setting is the "
+                      "other.", x)
+        # no speculation names every arm failing the crash rule
+        dec, x = self.readme(failing={O1, N3}, pc={(N2, MID): NOT_ELIG})
+        self.assertEqual(dec["setting"], "none")
+        self.assertIn(f"{O1} failed the crash rule (failing it: {O1}, {N3}).", x)
+        dec, x = self.readme(failing={N1}, pc={(x_, MID): NOT_ELIG for x_ in JP.SETTINGS})
+        self.assertIn(f"MTP was not shown more than 1 % faster on prompts of this length on this host ({N1} failed "
+                      f"the crash rule).", x)
+
+    def test_without_a_decision_no_clocks_and_no_setting(self):
+        clocks = "The setting was measured at stock clocks"
+        for kw in ({"gated": True}, {"kn": (LOG(1.02), LOG(1.015), LOG(1.025))},
+                   {"pc": {(x_, lv): NOT_FASTER for x_ in JP.SETTINGS for lv in (MID, TOP)}}):
+            with self.subTest(kw=kw):
+                dec, x = self.readme(**kw)
+                self.assertIsNotNone(dec["why"])
+                self.assertNotIn(clocks, x)
+        dec, x = self.readme()
+        self.assertIn(clocks, x)
+        # a gated run whose old file at depth 1 fails the crash rule takes no decision
+        dec, x = self.readme(gated=True, failing={O1})
+        self.assertEqual(dec["why"], "no verdicts in this run")
+        self.assertIn(f"no decision was taken (no verdicts in this run), and with {O1} failing the crash rule these "
+                      f"requests run without speculation until a registered rerun.", x)
+        self.assertNotIn("MTP was not shown", x)
+
     def test_the_readme_says_which_case_it_was(self):
         tab = mk_tab()
         att = [a for a in tab.values()]
@@ -1714,6 +1825,25 @@ class TheScoring(unittest.TestCase):
         self.assertTrue(vals[0].startswith("miss"), vals[0])
         self.assertEqual(vals[1:], ["not scored: the known negative does not hold, so no other verdict"] * 4)
 
+    def pred(self, s: dict, n: str) -> str:
+        return next(v for k, v in s.items() if k.startswith(f"{n}."))
+
+    def test_each_prediction_reads_every_level_and_pair(self):
+        # 2: the old file at depth 1 not eligible at the top level alone
+        s = self.score(mk_tab(effects={O1: lambda b, p, lv: LOG(1.31 if lv == MID else 1.005)}))
+        self.assertTrue(self.pred(s, "2").startswith("miss"), s)
+        # 3: the last pair alone out of range, the new file at depth 1 over the old at 0.98
+        s = self.score(mk_tab(effects={N1: LOG(1.31 * 0.98)}))
+        self.assertTrue(self.pred(s, "3").startswith("miss"), s)
+        self.assertIn(f"{N1} over {O1} at 113,664 0.98", self.pred(s, "3"))
+        # 5: 0.99 at 65,536 and 0.98 at the top level
+        s = self.score(mk_tab(effects={N1: lambda b, p, lv: LOG(1.31 * (0.99 if lv == MID else 0.98))}))
+        self.assertTrue(self.pred(s, "5").startswith("miss (0.99, 0.98)"), s)
+        # 1: an arm of the known negative failing the crash rule
+        for arm in (N2, NOSTREAM):
+            s = self.score(mk_tab(), failing={arm})
+            self.assertEqual(self.pred(s, "1"), "not scored: an arm failing the crash rule", arm)
+
     def test_an_arm_failing_or_a_comparison_not_judged_is_not_scored(self):
         s = self.score(mk_tab(), failing={N3})
         self.assertEqual(next(v for k, v in s.items() if k.startswith("3.")), "not scored: an arm failing the crash rule")
@@ -1735,13 +1865,13 @@ class TheScoring(unittest.TestCase):
 class TheRegistration(unittest.TestCase):
     """Item 6: analysis/j_report.py's `registered()` reads Phase J's section as bench/run_d.sh does."""
 
-    REG = (ROOT / "PREREGISTRATION.md").read_text()
+    REG = without_j_addenda((ROOT / "PREREGISTRATION.md").read_text())
 
     def with_add(self, *lines):
         return add_to_phase_j(self.REG, addendum(*lines))
 
     def test_the_committed_section(self):
-        r = JR.registered()
+        r = JR.registered(self.REG)
         self.assertEqual(r["problems"], [])
         self.assertEqual(r["manifest"], REAL_J_MAN)
         self.assertEqual(r["record"], TH.REAL_RECORD_SHA)
@@ -1886,7 +2016,8 @@ class TheReport(unittest.TestCase):
              "its stream breaks the registration's rules", False),
             (NOSTREAM, lambda r: r["rows"][7].update(streamed=True), "a request of the non-streamed arm that was "
                                                                      "streamed", False),
-            (BASE, lambda r: r["rows"][2]["timings"].update(prompt_n=5), "prompt_n 5", False)]
+            (BASE, lambda r: r["rows"][2]["timings"].update(prompt_n=5), "prompt_n 5", False),
+            (N1, lambda r: r["rows"][4].update(predicted_n=7), "its predicted_n is not its stream's final one", False)]
         for arm, fn, why, material in cases:
             with self.subTest(why=why):
                 d = self.copy()
@@ -1991,13 +2122,111 @@ class TheReport(unittest.TestCase):
         self.assertIn("| holds |", text)
         self.assertIn("Setting for requests of 65,536 tokens or more: the new file at depth 2.", text)
         self.assertIn("- 4. the rule gives the new file at depth 2: hit", text)
-        self.assertIn("- windows ending at k - 16: no verdict reversed", text)
+        # the fake server's responses are 40 tokens long: every window of k - 16 ends below 32 tokens
+        self.assertIn("- windows ending at k - 16 (the known negative is the main reading's): positive "
+                      f"{O1} at 65536: not reached;", text)
+        self.assertNotIn("known negative spec-mtpe-n2-pr33778-mtp1207 at None: not reached", text)
         self.assertIn("### k(p, L) and the arm that set it", text)
+        self.assertIn("The setting was measured at stock clocks", text)
+        # a modified tracked file, or the run's verdicts' gates in env.txt, closes them
+        env = (d / "env.txt").read_text()
+        (d / "env.txt").write_text(env.replace(" 0 modified tracked files", " 3 modified tracked files"))
+        with self.patched():
+            data = JR.load(d, self.reg)
+            self.assertIn("env.txt does not record the run's commit with 0 modified tracked files", JR.gates(d, data))
+            buf = io_StringIO()
+            import contextlib
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(JR.reading(d, data), 1)
+        text = buf.getvalue()
+        self.assertIn("- windows ending at k - 16: no verdicts in this run", text)
+        self.assertNotIn("no verdict reversed", text)
+        self.assertNotIn("The setting was measured at stock clocks", text)
+        self.assertIn("Setting for requests of 65,536 tokens or more: no decision (no verdicts in this run); the old "
+                      "file at depth 1 stays.", text)
 
 
 def io_StringIO():
     import io
     return io.StringIO()
+
+
+class TheAddendumEndToEnd(unittest.TestCase):
+    """Item 0 of the review: the pilot's dated addendum after the script's text, read by
+    tests.test_j2_predictions' checks, analysis/j_report.py and bench/run_d.sh alike."""
+
+    limit = 240
+    RUN = "j1"
+    drive = TG.TheDriverZeroesTheOffsets.drive
+    REG = without_j_addenda((ROOT / "PREREGISTRATION.md").read_text())
+
+    def j2_checks(self, text: str) -> tuple[list[str], int]:
+        """tests.test_j2_predictions.TheSection run on `text` as PREREGISTRATION.md: (failed tests, run)."""
+        import io
+        from unittest import mock
+        import tests.test_j2_predictions as TJ2
+        res = unittest.TestResult()
+        with mock.patch.object(TJ2, "prereg", lambda: text):
+            unittest.TestLoader().loadTestsFromTestCase(TJ2.TheSection).run(res)
+        del io
+        return sorted(t.id().rsplit(".", 1)[1] for t, _ in res.failures + res.errors), res.testsRun
+
+    def test_a_valid_addendum_is_read_and_invalid_ones_are_refused(self):
+        sha = REAL_J_MAN[CTX]
+        ok = add_to_phase_j(self.REG, addendum(f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={sha}`"))
+        failed, n = self.j2_checks(ok)
+        self.assertEqual(failed, [])
+        self.assertGreater(n, 10)
+        self.assertEqual((JR.registered(ok)["problems"], JR.registered(ok)["ctx"]), ([], CTX))
+        for lines, why in (((f"`J_CTX={CTX}`", f"`J_CTX={FB_CTX}`", f"`J_MANIFEST_SHA256={sha}`"),
+                            "the addenda to Phase J give J_CTX 2 times, not once"),
+                           ((f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={'1' * 64}`"),
+                            "is not the sha256 Phase J's section gives the manifest at -c 114688"),
+                           ((f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={sha}`", "The limit at 65,536 is 240 seconds."),
+                            "gives a limit in seconds")):
+            with self.subTest(lines=lines):
+                bad = add_to_phase_j(self.REG, addendum(*lines))
+                failed, _ = self.j2_checks(bad)
+                self.assertIn("test_the_addenda_are_read_as_the_driver_reads_them", failed)
+                self.assertTrue(any(why in x for x in JR.registered(bad)["problems"]))
+        # an addendum without a date, or text after it that is not an addendum, is not the script's
+        for tail in ("\n### Addendum: the load pilot\n\nThe pilot passed.\n", "\nThe pilot passed.\n"):
+            with self.subTest(tail=tail):
+                failed, _ = self.j2_checks(self.REG + tail)
+                self.assertIn("test_the_section_is_the_scripts", failed)
+
+    def test_the_driver_reads_the_same_addenda(self):
+        k = JDKit(add=None)
+        k.add(f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={k.jsha[CTX]}`")
+        for env in ({}, {"D_RUN": None, "D_PILOT": "load-j1"}):
+            with self.subTest(env=env):
+                p, out = self.drive(k, **env)
+                self.assertEqual(p.returncode, 0, p.stderr)
+        for lines, why in (((f"`J_CTX={CTX}`", f"`J_CTX={FB_CTX}`", "`J_MANIFEST_SHA256=@`"),
+                            "the addenda to Phase J give J_CTX 2 times, not once"),
+                           ((f"`J_CTX={CTX}`", f"`J_MANIFEST_SHA256={'1' * 64}`"),
+                            "is not the sha256 Phase J's section gives the manifest at -c 114688"),
+                           ((f"`J_CTX={CTX}`", "`J_MANIFEST_SHA256=@`", "The limit at 65,536 is 240 seconds."),
+                            "an addendum to Phase J gives a limit in seconds")):
+            with self.subTest(lines=lines):
+                k = JDKit(add=None)
+                k.add(*[x.replace("@", k.jsha[CTX]) for x in lines])
+                p, out = self.drive(k)
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn(why, p.stderr)
+        # the fallback's line without a pilot that failed the margin
+        k = JDKit(add=FB_CTX)
+        (k.state / "jfallback_fail").write_text("")
+        p, out = self.drive(k)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("`J_FALLBACK=106496` needs a pilot at 114,688 that failed the memory margin", p.stderr)
+
+    def test_the_kits_take_off_a_committed_addendum(self):
+        reg = (ROOT / "PREREGISTRATION.md").read_text()
+        with_one = add_to_phase_j(without_j_addenda(reg), addendum(f"`J_CTX={CTX}`",
+                                                                  f"`J_MANIFEST_SHA256={REAL_J_MAN[CTX]}`"))
+        self.assertEqual(without_j_addenda(with_one), without_j_addenda(reg))
+        self.assertNotIn("J_CTX=", without_j_addenda(with_one).split("**Not in this phase.**")[1])
 
 
 if __name__ == "__main__":

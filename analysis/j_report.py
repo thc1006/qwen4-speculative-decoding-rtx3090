@@ -419,6 +419,8 @@ def row_problem(row: dict, arm: str, meta: dict) -> str | None:
     final = (s.get("closing") or {}).get("timings")
     if row.get("timings") != final:
         return "its final timings are not its stream's"
+    if row.get("predicted_n") != (final or {}).get("predicted_n"):
+        return "its predicted_n is not its stream's final one"
     steps = s.get("steps")
     if not (isinstance(steps, list) and steps and isinstance(final, dict)
             and steps[-1][:2] == [final.get("predicted_n"), final.get("predicted_ms")]):
@@ -913,7 +915,14 @@ def decision(comps: list[dict], failing: set, gated: bool, kn: str, top: int) ->
         why = None
     if not undecided:
         unknown = []
-    return {"setting": s, "why": why, "passing": passing, "unknown": unknown, "pc_any": pc_any,
+    # each setting's eligibility over the two levels, as `setting` reads it: False when it fails the
+    # crash rule or is not eligible at a level, True at both, None when a level is not judged
+    elig = {}
+    for x in SETTINGS:
+        v = [eligible[(x, lv)] for lv in (MID, top)]
+        elig[x] = False if x in failing or False in v else (True if all(v) else None)
+    return {"setting": s, "why": why, "passing": passing, "unknown": unknown, "pc_any": pc_any, "elig": elig,
+            "q1_open": sorted({lv for (x, lv), v in shown.items() if v is None}),
             "chosen": JP.rule(sh, es) if len(passing) == 2 and None not in es.values() else
             (passing[0] if passing else O1)}
 
@@ -928,29 +937,62 @@ def readme(dec: dict, comps: list[dict], failing: set, attempts: list[dict], top
     s = dec["setting"]
     out = []
     lead = "For one request at a time whose requests reach 65,536 tokens or more, thinking on, "
-    if s in CANDIDATES:
-        out.append(lead + f"the setting moves from the old file at depth 1 to {SETTING_NAME[s]}: the old file at "
-                   f"depth 1 was shown more than 2 % slower than it at both levels. Every setting with thinking on "
-                   f"and one request at a time runs on the new file; the old file stays on disk for thinking off "
-                   f"and requests in flight, which keep the old file at depth 1 as Phase M decided.")
-        if len(dec["passing"]) == 2:
-            out.append("Depths 2 and 3 both passed; the choice between them, Phase A's form on point estimates, "
-                       "was not tested.")
-    elif s == O1:
-        out.append(lead + "the old file at depth 1 stays: the new file was not shown more than 2 % faster at both "
-                   "levels at depth 2 or 3.")
-    elif s == "none":
+    passing, elig = dec["passing"], dec.get("elig") or {}
+    moves = ("Every setting with thinking on and one request at a time runs on the new file; the old file stays on "
+             "disk for thinking off and requests in flight, which keep the old file at depth 1 as Phase M decided.")
+
+    def q1_path() -> str:
+        """How question 1 ended, in words, for a setting not taken on its own pass."""
         if O1 in failing:
-            out.append(lead + f"these requests run without speculation until a registered rerun: {O1} failed the "
-                       f"crash rule.")
+            return f"{O1} failed the crash rule, so question 1 compared nothing"
+        if passing:
+            names = " and ".join(SETTING_NAME[x] for x in passing)
+            return f"{names} passed question 1 but {'was' if len(passing) == 1 else 'were'} not eligible"
+        open_ = dec.get("q1_open") or []
+        return ("question 1 did not show the old file at depth 1 more than 2 % slower than the new file at both "
+                "levels at depth 2 or 3" + (" (not judged at " + " and ".join(f"{lv:,}" for lv in open_) + ")"
+                                            if open_ else ""))
+    if dec["why"] is not None:
+        # no decision: the old file at depth 1 stays, or, failing the crash rule, no speculation until a rerun
+        if O1 in failing:
+            out.append(lead + f"no decision was taken ({dec['why']}), and with {O1} failing the crash rule these "
+                       f"requests run without speculation until a registered rerun.")
         else:
-            out.append(lead + "these requests run without speculation: MTP was not shown more than 1 % faster on "
-                       "prompts of this length on this host.")
-    else:
-        out.append(lead + f"the old file at depth 1 stays; the run gave no decision: {dec['why']}.")
+            out.append(lead + f"the old file at depth 1 stays; the run gave no decision: {dec['why']}.")
         if kn == "fails":
             out.append("The next step is a registered revision that reads the arms without streaming, over whole "
                        "responses, Phase G's estimand.")
+    elif s in CANDIDATES and s in passing:
+        out.append(lead + f"the setting moves from the old file at depth 1 to {SETTING_NAME[s]}: the old file at "
+                   f"depth 1 was shown more than 2 % slower than it at both levels. " + moves)
+        if len(passing) == 2 and s == dec["chosen"]:
+            out.append("Depths 2 and 3 both passed; the choice between them, Phase A's form on point estimates, "
+                       "was not tested.")
+        elif len(passing) == 2:
+            out.append(f"Depths 2 and 3 both passed; Phase A's form chose {SETTING_NAME[dec['chosen']]}, which was "
+                       f"not eligible, so the setting is the other.")
+    elif s in CANDIDATES:
+        why_not = [] if O1 in failing or elig.get(O1) else ["the old file at depth 1 was not eligible"]
+        out.append(lead + f"the setting moves from the old file at depth 1 to {SETTING_NAME[s]} by eligibility: "
+                   + "; ".join([q1_path(), *why_not]) + f"; {SETTING_NAME[s]} is the smaller eligible depth of the "
+                   f"new file. " + moves)
+    elif s == O1:
+        if passing:
+            out.append(lead + f"the old file at depth 1 stays: {q1_path()}, and the old file at depth 1 is eligible.")
+        else:
+            open_ = dec.get("q1_open") or []
+            out.append(lead + "the old file at depth 1 stays: the new file was not shown more than 2 % faster at "
+                       "both levels at depth 2 or 3" + (" (question 1 not judged at " + " and ".join(
+                           f"{lv:,}" for lv in open_) + ")" if open_ else "") + ".")
+    elif s == "none":
+        bad = sorted(failing, key=ARMS.index)
+        if O1 in failing:
+            out.append(lead + f"these requests run without speculation until a registered rerun: {O1} failed the "
+                       f"crash rule" + ("" if bad == [O1] else f" (failing it: {', '.join(bad)})") + ".")
+        else:
+            out.append(lead + "these requests run without speculation: MTP was not shown more than 1 % faster on "
+                       "prompts of this length on this host" + (f" ({', '.join(bad)} failed the crash rule)"
+                                                                if bad else "") + ".")
     if dec["unknown"]:
         out.append("The setting was not measured at " + " and ".join(f"{lv:,}" for lv in dec["unknown"])
                    + " tokens, " + ("the level" if len(dec["unknown"]) == 1 else "the levels") + " not judged.")
@@ -958,10 +1000,12 @@ def readme(dec: dict, comps: list[dict], failing: set, attempts: list[dict], top
     kp, np_ = p_crashes(attempts, arm)
     kb, nb = p_crashes(attempts, BASE)
     out.append(f"P crashes per attempt: {kp} of {np_} for {SETTING_NAME[arm]}, {kb} of {nb} without speculation.")
-    out.append(f"The setting was measured at stock clocks, at 65,536 tokens and at the top level the run was held "
-               f"to, {top:,}, with responses of up to 512 tokens; it rests on the decode rate alone, and Phase G "
-               f"found MTP, counting the prompt's time, took longer per generated token than no speculation at "
-               f"65,536 and 113,664 tokens.")
+    if dec["why"] is None:
+        # a decision taken: the run's verdicts stand, its clocks among its gates
+        out.append(f"The setting was measured at stock clocks, at 65,536 tokens and at the top level the run was "
+                   f"held to, {top:,}, with responses of up to 512 tokens; it rests on the decode rate alone, and "
+                   f"Phase G found MTP, counting the prompt's time, took longer per generated token than no "
+                   f"speculation at 65,536 and 113,664 tokens.")
     q2 = [by.get(("question 2", NEW[1], lv)) for lv in (MID, top)]
     if all(c and c["judged"] for c in q2):
         out.append("Question 2, beside the decision, changes nothing: the new file at depth 1 against the old at "
@@ -1117,6 +1161,8 @@ def gates(run_dir: Path, data: dict) -> list[str]:
         why.append(f"env.txt names run {m.group(1) if m else None!r}, not {RUN}")
     pc = re.search(r"^positive control: pass \S+ pilot commit ([0-9a-f]{40}) run commit ([0-9a-f]{40})$", env, re.M)
     git = re.search(r"^git: ([0-9a-f]{40}) ", env, re.M)
+    if not re.search(r"^git: [0-9a-f]{40} 0 modified tracked files$", env, re.M):
+        why.append("env.txt does not record the run's commit with 0 modified tracked files")
     if not pc:
         why.append("env.txt records no passing control from a Phase J load pilot")
     elif not (git and git.group(1) == pc.group(2)):
@@ -1373,9 +1419,12 @@ def reading(run_dir: Path, data: dict) -> int:
     lines.append("## Decision")
     lines.append("")
     s = dec["setting"]
-    lines.append(f"Setting for requests of 65,536 tokens or more: "
-                 f"{SETTING_NAME.get(s, s) if s is not None else 'no decision; the old file at depth 1 stays'}"
-                 + (f" ({dec['why']})" if dec["why"] else "") + ".")
+    if dec["why"] is None:
+        lines.append(f"Setting for requests of 65,536 tokens or more: {SETTING_NAME.get(s, s)}.")
+    else:
+        stays = ("these requests run without speculation until a registered rerun, the old file at depth 1 failing "
+                 "the crash rule" if O1 in failing else "the old file at depth 1 stays")
+        lines.append(f"Setting for requests of 65,536 tokens or more: no decision ({dec['why']}); {stays}.")
     if len(dec["passing"]) == 2:
         lines.append("Both candidates pass; the choice between them is Phase A's form on point estimates, untested.")
     lines.append("")
@@ -1391,10 +1440,18 @@ def reading(run_dir: Path, data: dict) -> int:
     lines.append("## Sensitivity readings")
     lines.append("")
     for name, (sd, whole) in sensitivity(tab, out, top, k).items():
+        if gated:
+            lines.append(f"- {name}: no verdicts in this run")
+            continue
         other = comparisons(sd, whole)
+        if sd.gap:
+            # registered for the positive control and questions 1 and 2: the known negative, over whole
+            # responses, is the main reading's
+            other[0] = dict(comps[0])
+            name += " (the known negative is the main reading's)"
         judge(other, failing, gated)
-        rev = [f"{c['family']} {c['arm']} at {c['level']}: {res}" for c, res in G.compare(comps, other)
-               if res.startswith("reverses")]
+        got = [(c, res) for c, res in G.compare(comps, other) if res != "same"]
+        rev = [f"{c['family']} {c['arm']} at {c['level']}: {res}" for c, res in got]
         lines.append(f"- {name}: {'; '.join(rev) if rev else 'no verdict reversed'}")
     lines.append("")
     lines.append("## Described, not judged")

@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import d_report as D  # noqa: E402
 import j2_predictions as J2  # noqa: E402
+import j_report as JR  # noqa: E402
 
 OUTPUT = ROOT / "analysis" / "j2_predictions_output.md"
 BUILD_RECORD = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
@@ -50,6 +51,10 @@ def section() -> str:
     rest = text[i + 1:]
     j = rest.find("\n## ", 1)
     return rest if j < 0 else rest[:j]
+
+
+# a dated addendum's heading, after the script's text (the pilot's addendum, "The pilot's addendum")
+ADDENDUM_HEADING = re.compile(r"^### .*\b\d{4}-\d\d-\d\d\b")
 
 
 def joined(text: str) -> str:
@@ -724,9 +729,15 @@ class TheSection(unittest.TestCase):
         self.assertEqual(self.rc, 0, self.err)
 
     def test_the_section_is_the_scripts(self):
-        # heading to the end of the section: an insertion, deletion, rewrap, joined or split paragraph, or
-        # word change anywhere in it fails here
-        mine = section()
+        # heading to the end of the script's text: an insertion, deletion, rewrap, joined or split paragraph,
+        # or word change anywhere in it fails here; after it, dated `### ` addenda alone, which the tests below
+        # read as bench/run_d.sh reads them
+        mine = section()[:len(self.sec)]
+        rest = section()[len(self.sec):]
+        if rest:
+            self.assertTrue(rest.startswith("\n### "), rest[:60])
+            heads = [x for x in rest.splitlines() if x.startswith("#")]
+            self.assertEqual([x for x in heads if not ADDENDUM_HEADING.match(x)], [])
         if mine != self.sec:
             diff = "\n".join(difflib.unified_diff(self.sec.splitlines(), mine.splitlines(), "the script's",
                                                   "PREREGISTRATION.md", lineterm="", n=1))
@@ -741,7 +752,7 @@ class TheSection(unittest.TestCase):
         before = text[:i]
         self.assertGreater(before.rfind("\n## Phase M:"), before.rfind("\n## Phase I:"))
         self.assertEqual(before.rfind("\n## "), before.rfind("\n## Phase M:"))
-        after = text[i + 1 + len(self.sec):]
+        after = text[i + 1 + len(section()):]
         # nothing after it: the next phase widens this to its own heading, as Phase M's test was for this one
         self.assertEqual(after, "", after[:40])
 
@@ -819,7 +830,12 @@ class TheSection(unittest.TestCase):
         self.assertNotIn("BENCH_REQUEST_LIMITS", sec)
 
     def test_the_section_fits_78_columns(self):
-        self.assertEqual([x for x in section().splitlines()[1:] if len(x) > 78], [])
+        # an addendum's form lines stand alone on their lines, whatever their length
+        self.assertEqual([x for x in section().splitlines()[1:] if len(x) > 78 and not JR.FORM_LINE.match(x)], [])
+
+    def test_the_addenda_are_read_as_the_driver_reads_them(self):
+        # each form once, alone on its line, the guard, and the forms against each other and the section
+        self.assertEqual(JR.registered(prereg())["problems"], [])
 
     def test_the_arms_and_levels_are_the_scripts(self):
         sec = joined(section())

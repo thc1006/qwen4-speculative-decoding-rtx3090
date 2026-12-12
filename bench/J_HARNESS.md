@@ -191,8 +191,16 @@ crash charged once (Phase I's `sent_once`). Tests: `TheReport`,
   95 % against 0.98, a candidate passing at both levels; question 2 at 97.5 %.
 - The decision as `setting` gives it, `rule` and its defaults, unknowns
   three-valued, an undecided setting told from a decided "none" when the old
-  file at depth 1 fails the crash rule; the README's sentences for each case
-  (`TheDecision`).
+  file at depth 1 fails the crash rule; the README's sentences for each case,
+  each naming the path the setting came by: a candidate's own pass, the
+  fallback by eligibility (who did not pass, who was not eligible, who failed
+  the crash rule, question 1's level not judged), the old file staying, no
+  speculation with every failing arm named, or no decision; without a
+  decision no stock-clocks sentence (`TheDecision`).
+- Without verdicts the sensitivity readings say so; with them, each reading
+  names every verdict it reverses or does not reach; the k - 16 reading keeps
+  the main reading's known negative, registered over whole responses
+  (`TheReport.test_the_reading_with_every_gate_open_gives_verdicts`).
 - The predictions scored at the run's top level, the ranges read from the
   section, prediction 1 alone without verdicts, predictions 3 and 5 at 65,536
   alone under the fallback (`TheScoring`).
@@ -200,7 +208,23 @@ crash charged once (Phase I's `sent_once`). Tests: `TheReport`,
   cells below 32 out, Phase G's other three) and which verdict each reverses;
   the described items.
 
-## 13. Earlier phases unchanged
+## 13. The pilot's addendum in the registration
+
+The dated `### ` addenda go after the script's text in Phase J's section.
+`tests/test_j2_predictions.py` compares the section with `analysis/j2_predictions.py
+--section` from its heading to the end of the script's text, requires anything
+after it to be dated `### ` addenda, reads them as `bench/run_d.sh` does
+(`registered()`'s problems empty) and keeps its census of decimals over the
+whole section, the addenda included (the section states no rule for them), and
+its 78 columns but for the form lines, which stand alone on their lines. The
+kits take a committed addendum off before adding their own. Tests:
+`TheAddendumEndToEnd` (a valid addendum accepted by tests.test_j2_predictions'
+checks, the report and the driver; two contexts, a wrong sha256, a limit in
+seconds in prose refused by each, an undated one or text after the script's not
+an addendum, and `J_FALLBACK=106496` without a pilot that failed the margin
+refused by the driver).
+
+## 14. Earlier phases unchanged
 
 Phase G's requests, manifest and pilot list, Phase I's non-streamed body and
 manifest, and Phase H's and M's names and bodies, as they were
@@ -232,3 +256,15 @@ own tests.
   level the hang's item. The decode term of Phase G's rule is not checked: the
   pilot keeps no decode time.
 - The README's sentences are the report's own wording of "What follows".
+- The gates require env.txt's `git: SHA 0 modified tracked files`, beside the
+  driver's own refusal of a modified tree before each pilot check.
+
+## Risks noted, not changed
+
+- A stream that breaks waits `BENCH_STREAM_EXIT_WAIT_S` (5 s) for its server
+  to exit before it is read as broken on a live server (Phase I's handling,
+  which Phase J's "Rules" take as it is). At long context a server still
+  writing a core after a prefill cut may outlast 5 s; the next request then
+  meets a dying server, which the runner reads as that crash's, or, with no
+  status line by its limit, as a hang that stops the run. The registration
+  does not allow another wait, so none is set.
