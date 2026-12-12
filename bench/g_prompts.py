@@ -12,8 +12,9 @@
     python3 bench/g_prompts.py llamacheck  tokenize every built prompt with llama.cpp's own
                                            tokenizer (bench/g_tokenize.cpp, vocabulary only)
                                            and compare id for id
-    --ctx 122880 or --ctx 114688 (build, check, manifest, llamacheck): the memory
-    fallback's prompts, whose top level is 121,856 or 113,664, in their own manifest
+    --ctx 122880, 114688 or 106496 (build, check, manifest, llamacheck): the memory
+    fallback's prompts, whose top level is 121,856, 113,664 or 105,472 (Phase J's
+    fallback), in their own manifest
     (bench/g_prompts_manifest_<ctx>.json) and directory (bench/g_build/prompts_<ctx>/);
     the default, 131072, is the registered set above
     --offline never touches the network: the books must be in bench/g_build/sources/
@@ -38,10 +39,10 @@ token. A prompt of L = 130048 leaves 1024 tokens of a 131072 context.
 
 The memory fallback (PREREGISTRATION.md, Phase G, "Prompts" and "Load pilot
 and positive control") runs every arm at -c 122880 with a top level of 121,856,
-then at -c 114688 with 113,664. Its prompts are built by this script with that
-length in place of 130,048: the 24 prompts at the three lower levels are the
-registered manifest's, entry for entry, and `check`, `build` and `manifest`
-with --ctx compare them with it. Each context's manifest and prompt files are
+then at -c 114688 with 113,664; Phase J's at -c 106496 with 105,472. Its
+prompts are built by this script with that length in place of 130,048: the 24
+prompts at the three lower levels are the registered manifest's, entry for
+entry, and `check`, `build` and `manifest` with --ctx compare them with it. Each context's manifest and prompt files are
 its own, so the registered manifest stays as it is.
 
 Tokens are counted with the target model's own tokenizer, read from the GGUF
@@ -96,7 +97,7 @@ LENGTHS = (1024, 16384, 65536, 130048)
 CTX = 131072  # the -c of LENGTHS's top level, the registered one
 # the memory fallback: -c and its top level, 1,024 under it; the levels below
 # the top are LENGTHS's
-FALLBACK_TOPS = {122880: 121856, 114688: 113664}
+FALLBACK_TOPS = {122880: 121856, 114688: 113664, 106496: 105472}
 N_BATCH = 2048
 N_UBATCH = 512
 # checkpoint_offsets at a274a3948: {4 + n_ubatch, 4}

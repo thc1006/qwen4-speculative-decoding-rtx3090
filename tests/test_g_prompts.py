@@ -488,14 +488,16 @@ class TheCommittedManifestKeepsItsRules(unittest.TestCase):
 
 class TheFallbackContextsHaveTheirOwnFiles(unittest.TestCase):
     """The memory fallback (PREREGISTRATION.md, Phase G): -c 122880 with a top
-    level of 121,856, then -c 114688 with 113,664, each with a manifest and
-    prompt files of its own, the registered ones left as they are."""
+    level of 121,856, then -c 114688 with 113,664, and Phase J's -c 106496 with
+    105,472, each with a manifest and prompt files of its own, the registered
+    ones left as they are."""
 
     def test_the_levels_and_files_of_each_context(self):
+        self.assertEqual(G.FALLBACK_TOPS, {122880: 121856, 114688: 113664, 106496: 105472})
         self.assertEqual(G.lengths_for(131072), G.LENGTHS)
         self.assertEqual(G.manifest_path(131072), G.MANIFEST)
         self.assertEqual(G.prompts_dir(131072), G.BUILD / "prompts")
-        for ctx, top in ((122880, 121856), (114688, 113664)):
+        for ctx, top in ((122880, 121856), (114688, 113664), (106496, 105472)):
             self.assertEqual(G.lengths_for(ctx), (1024, 16384, 65536, top))
             self.assertEqual(top, ctx - 1024)
             self.assertEqual(G.manifest_path(ctx), ROOT / "bench" / f"g_prompts_manifest_{ctx}.json")
