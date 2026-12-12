@@ -5916,12 +5916,20 @@ cb2791b91d8e790857fedbbc6a841d125e950688bf8b3e1f4c3537d41e9edf48), its commit
 7e0431bce466f98658f06a81b64d7fea40fdebcf, which the driver checks with the
 clone's status, the libraries' sha256 and the binary's version line, as for
 Phase H; every arm-run's server log must name commit 5ad48a079. The two files
-are Phase M's ("The two files"): `spec-mtpe-n1-pr33778` loads the old file and
-every other arm the new file, each by `-m`, with the second file both share.
-The two files are the same outside the MTP layer, which a server without MTP
-does not evaluate; in Phase M their baselines ran at 1.0003 of each other
-(90 %: 0.9994 to 1.0012) with the same text at every prompt, so one baseline,
-on the new file, serves every arm. The stock build is not run.
+are Phase M's ("The two files"): `spec-mtpe-n1-pr33778` loads the old file,
+`models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, sha256
+`513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c`,
+20,516,282,464 bytes, and every other arm the new file,
+`models/UD-IQ4_XS-mtp1207/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, sha256
+`9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832`,
+20,516,282,464 bytes, each by `-m`, and both load the second file,
+`models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf`, sha256
+`419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4`,
+11,520,258,240 bytes, which the new file's directory holds as a hard link to
+the old one's. The two files are the same outside the MTP layer, which a
+server without MTP does not evaluate; in Phase M their baselines ran at 1.0003
+of each other (90 %: 0.9994 to 1.0012) with the same text at every prompt, so
+one baseline, on the new file, serves every arm. The stock build is not run.
 
 **Arms.** Six, in one 6 x 6 Williams square, six blocks, row order shuffled
 with seed 20261223, which no earlier phase or draft uses:
@@ -6127,31 +6135,44 @@ comparison not judged is not shown faster); then the old file at depth 1
 stays, unless `spec-mtpe-n1-pr33778` fails the crash rule, and then these
 requests run without speculation until a registered rerun. Otherwise, with D
 the arm question 1 chooses, or the old file at depth 1 when none passes: D if
-it is eligible, otherwise the old file at depth 1 if it is eligible, otherwise
-the new file at the smaller eligible depth, otherwise no speculation. A
-comparison with an arm that fails the crash rule is not judged; a candidate
-whose arm fails it, or that is not judged at a level, does not pass; an arm
-not judged at a level, or that fails the crash rule, is not eligible; a
-failure of `spec-mtpe-n2-pr33778-mtp1207` or
+it is eligible, otherwise the other candidate if it passed question 1 and is
+eligible, otherwise the old file at depth 1 if it is eligible, otherwise the
+new file at the smaller eligible depth, otherwise no speculation. An arm that
+fails the crash rule neither passes nor is eligible, and its comparisons are
+not judged; a failure of `spec-mtpe-n2-pr33778-mtp1207` or
 `spec-mtpe-n2-pr33778-mtp1207-nostream` leaves the known negative not judged,
-and no decision is taken.
+and no decision is taken. A comparison the rule needs that is not judged for
+another reason, its level short of documents, is read as unknown, as in Phase
+G: a decision is taken when every outcome the unknown comparisons could have
+gives the same setting; otherwise none is taken, the old file at depth 1
+stays, and the README says that the setting was not measured at the level not
+judged. Two candidates that both pass with an estimate not judged leave either
+one possible. `setting` in `analysis/j2_predictions.py` applies this rule.
 
 What follows. If the setting moves to the new file, every setting with
 thinking on and one request at a time runs on the new file; the old file is
 still kept on disk for thinking off and requests in flight, which keep the old
 file at depth 1 as Phase M decided. If the old file at depth 1 stays, nothing
 changes, and the README says that the new file was not shown more than 2 %
-faster at both levels at depth 2 or 3, or why the run gave no decision. The
-README states which case it was, with the P crashes per attempt of the setting
-and of no speculation, that the setting was measured at stock clocks with the
-top level the run was held to and responses of up to 512 tokens, that it rests
-on the decode rate alone, and that Phase G found MTP, counting the prompt's
-time, took longer per generated token than no speculation at 65,536 and
-113,664 tokens. In Phase G MTP's prompt took about as long at depth 1 as at
-depth 2, 34,567 and 34,535 ms at 113,664 against 31,472 without speculation,
-and the two files' MTP layers have the same tensors' shapes, so the prompt's
-time is not expected to order the settings; the report describes it. Question
-2 changes nothing; the README reports it beside the decision.
+faster at both levels at depth 2 or 3, or why the run gave no decision. If the
+setting is no speculation, the README says that MTP was not shown more than
+1 % faster on prompts of this length on this host, or names the arm that
+failed the crash rule. The README states which case it was, with the P crashes
+per attempt of the setting and of no speculation, that the setting was
+measured at stock clocks with the top level the run was held to and responses
+of up to 512 tokens, that it rests on the decode rate alone, and that Phase G
+found MTP, counting the prompt's time, took longer per generated token than no
+speculation at 65,536 and 113,664 tokens. In Phase G MTP's prompt took about
+as long at depth 1 as at depth 2, 34,567 and 34,535 ms at 113,664 against
+31,472 without speculation, and the two files' MTP layers have the same
+tensors' shapes, so the prompt's time is not expected to order the settings;
+the report describes it. Question 2 changes nothing; the README reports it
+beside the decision. If it shows the new file at depth 1 faster than the old
+at both levels, nothing moves on this run, and whether the depth-1 settings
+move to the new file is left to a phase registered for it. If the known
+negative fails, no decision is taken, and the next step is a registered
+revision that reads the arms without streaming, over whole responses, Phase
+G's estimand, before anything else changes.
 
 **Sensitivity readings,** each reported beside the families; no decision rests
 on them, and the report says which verdict any of them reverses: every family
@@ -6175,19 +6196,27 @@ tokens a step by level; prompt processing time by arm and level; clocks and
 power in decode windows; crashes by arm and class; every Xid line.
 
 **Predictions.** From `analysis/j2_predictions.py`, a derivation and not
-evidence; the numbered list below is printed there word for word. Phase M's
-gains on short prompts are carried to each level with Phase G's change of the
-same depth's gain from 1,024 tokens to that level, depth 3's carried on
-linearly in the depth in logs, and applied to Phase G's requests over the
-window, under two scenarios: (a) each arm keeps its own gain over its file's
-baseline on short prompts (Phase M), changed from 1,024 tokens to the level as
-Phase G's arm of the same depth changed; (b) the new head's change against the
-old head is gone at long context: an arm of the new file at depth N takes the
-old file's gain at depth N in Phase M, changed as in a. Phase G ran the stock
-build and the old file, and the change with the level is assumed the same on
-the #33778 build and either file. How likely an outcome is takes each estimate
-as normal about the scenario's ratio with only this run's and Phase G's block
-and residual terms, since this run reruns Phase G's documents, the two levels
+evidence; the numbered list below is printed there word for word. Each arm is
+read on its Phase G counterpart's requests over the window (no speculation on
+Phase G's baseline, depth 1 on its depth 1, depths 2 and 3 on its depth 2),
+each request's rate moved by what a scenario keeps, under five scenarios: (a)
+Phase G's ratios on these documents, each depth's times Phase H's #33778
+effect at that depth and, on the new file, Phase M's head effect at that
+depth; (b) as a, with the new head's effect gone at long context; (c) as b,
+with #33778's effects gone too: Phase G's ratios as measured on the stock
+build; (d) each arm's gain over its file's baseline on Phase M's short
+prompts, changed from 1,024 tokens to the level as Phase G's arm of the same
+depth changed; (e) as d, with the new head's change gone. Scenarios a to c
+rest on Phase G's own measurements of these documents at these levels; d and e
+on Phase M's prompts, another set. Depth 3, which Phase G did not run, is
+depth 2 on the same build and file times Phase M's depth 3 over depth 2 on
+that file, with Phase G's change of the gain from 1,024 tokens carried on from
+depths 1 and 2 to depth 3 linearly in logs; so #33778's effect at depth 3,
+which no run has measured, is taken as depth 2's. The change with the level,
+measured on the stock build and the old file, is assumed the same on the
+#33778 build and either file. How likely an outcome is takes each estimate as
+normal about the scenario's ratio with only this run's and Phase G's block and
+residual terms, since this run reruns Phase G's documents, the two levels
 independent and a cell-by-session term taken as 0; the output also gives the
 probabilities with the documents drawn anew and with an assumed
 cell-by-session term.
@@ -6195,31 +6224,35 @@ cell-by-session term.
 1. The known negative holds: its 90 % interval lies within 0.99 to 1.01.
 2. The old file at depth 1 and the new file at depths 2 and 3 are each faster
    than no speculation at both levels, and each is eligible.
-3. Point estimates over the window, rounded to two decimals, over the two
-   scenarios: over no speculation, the old file at depth 1 1.30 and 1.29; the
-   new file at depth 1 1.28 to 1.30 and 1.27 to 1.29; the new file at depth 2
-   1.36 to 1.41 and 1.34 to 1.39; the new file at depth 3 1.27 to 1.41 and
-   1.23 to 1.37 at 65,536 and 113,664; the old file at depth 1 over the new at
-   depth 2 0.92 to 0.95 and 0.93 to 0.96, and over the new at depth 3 0.92 to
-   1.02 and 0.94 to 1.05; the new file at depth 1 over the old 0.99 to 1.00
-   and 0.99 to 1.00.
+3. Point estimates over the window, rounded to two decimals, over the five
+   scenarios: over no speculation, the old file at depth 1 1.30 to 1.32 and
+   1.29 to 1.31; the new file at depth 1 1.28 to 1.32 and 1.27 to 1.31; the
+   new file at depth 2 1.36 to 1.45 and 1.34 to 1.43; the new file at depth 3
+   1.27 to 1.41 and 1.23 to 1.37 at 65,536 and 113,664; the old file at depth
+   1 over the new at depth 2 0.90 to 0.95 and 0.91 to 0.96, and over the new
+   at depth 3 0.92 to 1.02 and 0.94 to 1.05; the new file at depth 1 over the
+   old 0.99 to 1.00 and 0.99 to 1.00.
 4. The old file at depth 1 is shown more than 2 % slower than the new file at
    depth 2 at both levels, and the rule gives the new file at depth 2 for
    requests of 65,536 tokens or more (scored on the setting). The model gives
-   depth 2 a pass with probability above 0.999 in scenario a and 0.064 in b;
-   whether depth 3 passes is not predicted (probability 0.760 in a and below
-   0.001 in b).
+   depth 2 a pass with probability above 0.999 in a, above 0.999 in b, 0.097
+   in c, above 0.999 in d, 0.064 in e; whether depth 3 passes is not predicted
+   (probability 0.002 in a, below 0.001 in b, below 0.001 in c, 0.760 in d,
+   below 0.001 in e).
 5. The new file at depth 1 over the old rounds to 0.99 to 1.00 at each level;
    whether it is shown slower is not predicted: in scenario a its distance
    from 1 lies within question 2's half-width.
 
-Prediction 4 turns on whether the new head's gain at depth 2 holds at long
-context. In scenario b the old file at depth 1 over the new at depth 2 would
-be 0.9501 and 0.9616, near Phase G's own choice, and at 113,664 it is shown
-with probability 0.80 only when the true ratio is 0.9546 or below. Depth 3's
-change with the level is extrapolated, not measured: Phase G's depth 2 lost
-more of its gain than depth 1 from 1,024 tokens to 113,664, and the model
-carries that on to depth 3.
+Prediction 4 turns on whether both the new head's gain and #33778's gain at
+depth 2 vanish at long context. With either kept the old file at depth 1 over
+the new at depth 2 is 0.9352 and 0.9467 or below on these documents (scenario
+b), and depth 2 passes with probability above 0.999 (0.855 with the documents
+drawn anew); with both gone (c) it is 0.9493 and 0.9609, Phase G's own choice,
+and depth 2 passes with probability 0.097 (0.299); at 113,664 it is shown with
+probability 0.80 only when the true ratio is 0.9546 or below. Depth 3's change
+with the level is extrapolated, not measured: Phase G's depth 2 lost more of
+its gain than depth 1 from 1,024 tokens to 113,664, and the model carries that
+on to depth 3.
 
 A prediction is not scored when a comparison it uses is not judged or gives no
 verdict, or when it involves an arm that fails the crash rule, with one
@@ -6243,10 +6276,12 @@ above about 1.0352 and 1.0464 (the old file at depth 1); 1.0541 and 1.0591
 (the new file at depth 2); 1.0734 and 1.0806 (the new file at depth 3). The
 known negative's 90 % half-width is 0.26 %, with twice the block and residual
 terms of Phase G's depth-2 arm as its stand-in. Question 2's 97.5 % half-width
-is 1.57 %, detecting 2.08 % with probability 0.80, with Phase M's terms of the
-two heads at depth 1 as its stand-in. The document term carries almost all of
-each MTP comparison's error, so more precision about documents like these
-would need more documents, not blocks; rerunning these eight gives none.
+is 1.57 %, detecting 2.08 % with probability 0.80, and it shows the new file
+at depth 1 slower with probability 0.34 at a level whose true ratio is Phase
+M's 0.9868; its stand-in is Phase M's terms of the two heads at depth 1. The
+document term carries almost all of each MTP comparison's error, so more
+precision about documents like these would need more documents, not blocks;
+rerunning these eight gives none.
 
 **Cost.** From Phase G's measured times, its run's request wall times at the
 two levels and 19.3 s an arm-run beyond its requests, each arm at its Phase G
@@ -6296,15 +6331,16 @@ and no allocation failure in any server's log.
 margin, every arm moves to a context of 106,496 tokens with a top level of
 105,472, the next step of 8,192 cells below Phase G's, and a new load pilot
 follows there. Its prompts are built by `bench/g_prompts.py` with 105,472 in
-place of the top level, offline, from the sources archived outside the
-repository; the manifest `bench/g_prompts_manifest_106496.json`, sha256
-`aefc3ff1ee51dc12d5758adde1bac461d28f08d778721e45b976e069c61e0502`, was built
-so before this text, and its 24 prompts below the top level are those of Phase
-G's manifest at 114,688, entry for entry. At 105,472 the prompts hold 105,287
-to 105,471 tokens with thinking on; one, book-daniel-deronda's, has a partial
-piece of 299 tokens, in the range of 150 to 340 named under Phase G's "The Xid
-109 hang". Phase G's three pilots fell by 250 MiB with MTP for each 8,192
-cells of context; carried on, the MTP arms would peak near 23,153 MiB at
+place of the top level (`--ctx 106496`), offline, from the sources archived
+outside the repository; the manifest `bench/g_prompts_manifest_106496.json`,
+sha256 `aefc3ff1ee51dc12d5758adde1bac461d28f08d778721e45b976e069c61e0502`, was
+built so before this text, the script's `check --offline` at that context
+rebuilds it byte for byte, and its 24 prompts below the top level are those of
+Phase G's manifest at 114,688, entry for entry. At 105,472 the prompts hold
+105,287 to 105,471 tokens with thinking on; one, book-daniel-deronda's, has a
+partial piece of 299 tokens, in the range of 150 to 340 named under Phase G's
+"The Xid 109 hang". Phase G's three pilots fell by 250 MiB with MTP for each
+8,192 cells of context; carried on, the MTP arms would peak near 23,153 MiB at
 106,496, 458 under the limit. The pilot there must show what the first pilot
 must, the margin among it, under the same rules. The run uses the first
 context whose pilot passes, 114,688 or 106,496; if both pilots fail the
@@ -6320,13 +6356,18 @@ limit changes by Phase G's rule under "Hang", and the addendum gives the two
 levels' limits on a line of their own as `J_REQUEST_LIMITS=65536:A,T:B`, alone
 on its line, T the top level in plain digits (C less 1024) and A and B whole
 seconds of at least 1; otherwise it gives none, and the limits of the hang's
-item hold. As the driver's guard reads it, with the form lines left out, no
-sentence of an addendum holds "limit" and a number of seconds, and no addendum
-gives a context as a backticked `-c N`. A failed check other than the margin,
-a hang, a load failure and a level with no answered request is a fault of the
-harness, the build or a file: it is repaired and the pilot run again, and the
-pilot changes nothing else. The run accepts a pilot of its own commit, or of
-an ancestor whose tree differs from the run's in this file alone.
+item hold. `D_PILOT=load-j1` runs at a context of 114,688 tokens unless an
+addendum holds the line `J_FALLBACK=106496`, alone on its line, which an
+addendum gives only when it records a pilot at 114,688 that failed the memory
+margin and no other check; then it runs at 106,496. As the driver's guard
+reads an addendum, with the form lines left out, no sentence holds "limit" and
+a number of seconds in either order, "a hang: " or "unanswered within "
+followed by a number, or a context as a backticked `-c N`. A failed check
+other than the margin, a hang, a load failure and a level with no answered
+request is a fault of the harness, the build or a file: it is repaired and the
+pilot run again, and the pilot changes nothing else. The run accepts a pilot
+of its own commit, or of an ancestor whose tree differs from the run's in this
+file alone.
 
 **What the harness must do.** Written out in `bench/J_HARNESS.md`:
 
@@ -6354,22 +6395,22 @@ an ancestor whose tree differs from the run's in this file alone.
   `data: [DONE]`; the headers, sent before the prompt is processed, and a ping
   are not an answer;
 - `D_RUN=j1` and `D_PILOT=load-j1` beside g1, m1 and i1: zero and restore the
-  clock offsets as for Phase G, check the build as for Phase H and both files
-  against their sha256 as for Phase M, and read the manifests' sha256, the
-  record's sha256, the limits and the addendum's `J_CTX`, `J_MANIFEST_SHA256`
-  and `J_REQUEST_LIMITS` lines from this section alone, from its `## Phase J:`
-  heading to the next `## ` heading, its addenda included, refusing an
-  addendum whose forms disagree with each other or with this section, or that,
-  with its form lines left out, holds "limit" and a number of seconds in one
-  sentence or a backticked `-c N`; the addendum's limits, when given, take
-  precedence over the hang's item, and the runner and the report take the
-  context and the top level from `J_CTX`;
+  clock offsets as for Phase G, check the build as for Phase H and the three
+  model files against their sha256 and sizes as for Phase M, and read from
+  this section alone, from its `## Phase J:` heading to the next `## `
+  heading, its addenda included, each of these exactly once or refuse the run:
+  the two manifests' forms (`` `path`, sha256 `hex` ``), the build record's
+  (`` `path` (sha256 hex) ``), the hang item's "is a hang: N s at 65,536 and M
+  s at 113,664.", and each model file's (`` `path`, sha256 `hex`, N bytes ``);
+  and the addenda's `J_CTX`, `J_MANIFEST_SHA256`, `J_REQUEST_LIMITS` and
+  `J_FALLBACK` lines, refusing an addendum whose forms disagree with each
+  other or with this section, or that the guard above catches; the addendum's
+  limits, when given, take precedence over the hang's item, and the runner and
+  the report take the context and the top level from `J_CTX`;
 - refuse a request whose server log does not name its arm's file, or whose MTP
   draft context names another;
 - the pilot's checks above, kept without timings, the memory margin among
-  them; the fallback: `bench/g_prompts.py` taking 106,496 with its top level
-  105,472 beside Phase G's two, so that its `check --offline` rebuilds the
-  committed manifest byte for byte;
+  them;
 - `bench/d_argv_check.py` and `analysis/d_report.py`'s `RUNS["j1"]` for the
   six arms, the two files, the six blocks and the seed;
 - the report: k(p, L) for each cell, the window rates, the families, the rule

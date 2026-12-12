@@ -19,6 +19,8 @@ Each arm-run's order: Phase G's 32 requests with those at 1,024 and 16,384 left 
 
 The longest prompt leaves 1,029 cells of -c 114,688 for the response.
 
+The model files (`docs/weights/UD-IQ4_XS-mtp1207.mtp_verify.json`, each checked against Phase M's section): `models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, sha256 `513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c`, 20,516,282,464 bytes; `models/UD-IQ4_XS-mtp1207/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, sha256 `9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832`, 20,516,282,464 bytes; `models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf`, sha256 `419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4`, 11,520,258,240 bytes.
+
 ## How many tokens the responses produce at long context
 
 Tokens each Phase G arm generated, the same in every block, and k, the fewest of the three: the length every response reaches, over which the run reads each arm's rate.
@@ -84,29 +86,34 @@ Phase G (`results/g1_20261208_110258`, the stock build, the old file): each dept
 | 65,536 | 0.9959 | 0.9850 | 0.9742 |
 | 113,664 | 0.9902 | 0.9677 | 0.9457 |
 
-Two scenarios:
+Phase H's #33778 effect (`analysis/h_report_h1_20261209_021336.md`), on short prompts: depth 1 0.9966, depth 2 1.0116.
 
-- a: each arm keeps its own gain over its file's baseline on short prompts (Phase M), changed from 1,024 tokens to the level as Phase G's arm of the same depth changed
-- b: the new head's change against the old head is gone at long context: an arm of the new file at depth N takes the old file's gain at depth N in Phase M, changed as in a
+Five scenarios:
+
+- a: Phase G's ratios on these documents, each depth's times Phase H's #33778 effect at that depth and, on the new file, Phase M's head effect at that depth
+- b: as a, with the new head's effect gone at long context
+- c: as b, with #33778's effects gone too: Phase G's ratios as measured on the stock build
+- d: each arm's gain over its file's baseline on Phase M's short prompts, changed from 1,024 tokens to the level as Phase G's arm of the same depth changed
+- e: as d, with the new head's change gone
 
 The scenarios' ratios over the window on Phase G's requests (each arm read on its Phase G counterpart's requests: `baseline` for no speculation, `spec-mtpe-n1` at depth 1, `spec-mtpe-n2` at depths 2 and 3):
 
-| level | comparison | a | b |
-|---|---|---|---|
-| 65,536 | the old file at depth 1 over no speculation | 1.2967 | 1.2967 |
-| 65,536 | the new file at depth 1 over no speculation | 1.2797 | 1.2967 |
-| 65,536 | the new file at depth 2 over no speculation | 1.4123 | 1.3648 |
-| 65,536 | the new file at depth 3 over no speculation | 1.4148 | 1.2680 |
-| 65,536 | the old file at depth 1 over the new file at depth 2 | 0.9182 | 0.9501 |
-| 65,536 | the old file at depth 1 over the new file at depth 3 | 0.9166 | 1.0226 |
-| 65,536 | the new file at depth 1 over the old file at depth 1 | 0.9868 | 1.0000 |
-| 113,664 | the old file at depth 1 over no speculation | 1.2894 | 1.2894 |
-| 113,664 | the new file at depth 1 over no speculation | 1.2724 | 1.2894 |
-| 113,664 | the new file at depth 2 over no speculation | 1.3875 | 1.3409 |
-| 113,664 | the new file at depth 3 over no speculation | 1.3735 | 1.2310 |
-| 113,664 | the old file at depth 1 over the new file at depth 2 | 0.9293 | 0.9616 |
-| 113,664 | the old file at depth 1 over the new file at depth 3 | 0.9388 | 1.0474 |
-| 113,664 | the new file at depth 1 over the old file at depth 1 | 0.9868 | 1.0000 |
+| level | comparison | a | b | c | d | e |
+|---|---|---|---|---|---|---|
+| 65,536 | the old file at depth 1 over no speculation | 1.3136 | 1.3136 | 1.3181 | 1.2967 | 1.2967 |
+| 65,536 | the new file at depth 1 over no speculation | 1.2963 | 1.3136 | 1.3181 | 1.2797 | 1.2967 |
+| 65,536 | the new file at depth 2 over no speculation | 1.4534 | 1.4046 | 1.3885 | 1.4123 | 1.3648 |
+| 65,536 | the new file at depth 3 over no speculation | 1.4071 | 1.3050 | 1.2900 | 1.4148 | 1.2680 |
+| 65,536 | the old file at depth 1 over the new file at depth 2 | 0.9038 | 0.9352 | 0.9493 | 0.9182 | 0.9501 |
+| 65,536 | the old file at depth 1 over the new file at depth 3 | 0.9336 | 1.0066 | 1.0218 | 0.9166 | 1.0226 |
+| 65,536 | the new file at depth 1 over the old file at depth 1 | 0.9868 | 1.0000 | 1.0000 | 0.9868 | 1.0000 |
+| 113,664 | the old file at depth 1 over no speculation | 1.3063 | 1.3063 | 1.3108 | 1.2894 | 1.2894 |
+| 113,664 | the new file at depth 1 over no speculation | 1.2891 | 1.3063 | 1.3108 | 1.2724 | 1.2894 |
+| 113,664 | the new file at depth 2 over no speculation | 1.4279 | 1.3799 | 1.3641 | 1.3875 | 1.3409 |
+| 113,664 | the new file at depth 3 over no speculation | 1.3659 | 1.2668 | 1.2523 | 1.3735 | 1.2310 |
+| 113,664 | the old file at depth 1 over the new file at depth 2 | 0.9149 | 0.9467 | 0.9609 | 0.9293 | 0.9616 |
+| 113,664 | the old file at depth 1 over the new file at depth 3 | 0.9563 | 1.0312 | 1.0467 | 0.9388 | 1.0474 |
+| 113,664 | the new file at depth 1 over the old file at depth 1 | 0.9868 | 1.0000 | 1.0000 | 0.9868 | 1.0000 |
 
 ## Planning variances
 
@@ -148,12 +155,20 @@ How likely each candidate is to pass (the old file at depth 1 shown more than 2 
 
 | scenario | candidate | anew: 65,536 / 113,664 / both | Phase G's documents: 65,536 / 113,664 / both | both, cell-by-session 1 % |
 |---|---|---|---|---|
-| a | the new file at depth 2 | 1.000 / 0.998 / 0.998 | 1.000 / 1.000 / 1.000 | 1.000 |
-| a | the new file at depth 3 | 0.977 / 0.585 / 0.571 | 1.000 / 0.760 / 0.760 | 0.693 |
-| b | the new file at depth 2 | 0.839 / 0.323 / 0.271 | 1.000 / 0.064 / 0.064 | 0.203 |
+| a | the new file at depth 2 | 1.000 / 1.000 / 1.000 | 1.000 / 1.000 / 1.000 | 1.000 |
+| a | the new file at depth 3 | 0.788 / 0.189 / 0.149 | 1.000 / 0.002 / 0.002 | 0.018 |
+| b | the new file at depth 2 | 0.996 / 0.858 / 0.855 | 1.000 / 1.000 / 1.000 | 0.969 |
 | b | the new file at depth 3 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 |
+| c | the new file at depth 2 | 0.860 / 0.347 / 0.299 | 1.000 / 0.097 / 0.097 | 0.240 |
+| c | the new file at depth 3 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 |
+| d | the new file at depth 2 | 1.000 / 0.998 / 0.998 | 1.000 / 1.000 / 1.000 | 1.000 |
+| d | the new file at depth 3 | 0.977 / 0.585 / 0.571 | 1.000 / 0.760 / 0.760 | 0.693 |
+| e | the new file at depth 2 | 0.839 / 0.323 / 0.271 | 1.000 / 0.064 / 0.064 | 0.203 |
+| e | the new file at depth 3 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 |
 
-The rule on the scenarios' ratios taken as the estimates: a, the new file at depth 2; b, the old file at depth 1.
+The rule on the scenarios' ratios taken as the estimates: a, the new file at depth 2; b, the new file at depth 2; c, the old file at depth 1; d, the new file at depth 2; e, the old file at depth 1.
+
+Question 2 shows the new file at depth 1 slower at a level with probability 0.34 if its true ratio there is Phase M's head at depth 1, 0.9868.
 
 ## The rule on patterns of verdicts
 
@@ -230,8 +245,8 @@ The registered design (c): 6 arms, one 6 x 6 Williams square, 6 blocks, 576 requ
 
 1. The known negative holds: its 90 % interval lies within 0.99 to 1.01.
 2. The old file at depth 1 and the new file at depths 2 and 3 are each faster than no speculation at both levels, and each is eligible.
-3. Point estimates over the window, rounded to two decimals, over the two scenarios: over no speculation, the old file at depth 1 1.30 and 1.29; the new file at depth 1 1.28 to 1.30 and 1.27 to 1.29; the new file at depth 2 1.36 to 1.41 and 1.34 to 1.39; the new file at depth 3 1.27 to 1.41 and 1.23 to 1.37 at 65,536 and 113,664; the old file at depth 1 over the new at depth 2 0.92 to 0.95 and 0.93 to 0.96, and over the new at depth 3 0.92 to 1.02 and 0.94 to 1.05; the new file at depth 1 over the old 0.99 to 1.00 and 0.99 to 1.00.
-4. The old file at depth 1 is shown more than 2 % slower than the new file at depth 2 at both levels, and the rule gives the new file at depth 2 for requests of 65,536 tokens or more (scored on the setting). The model gives depth 2 a pass with probability above 0.999 in scenario a and 0.064 in b; whether depth 3 passes is not predicted (probability 0.760 in a and below 0.001 in b).
+3. Point estimates over the window, rounded to two decimals, over the five scenarios: over no speculation, the old file at depth 1 1.30 to 1.32 and 1.29 to 1.31; the new file at depth 1 1.28 to 1.32 and 1.27 to 1.31; the new file at depth 2 1.36 to 1.45 and 1.34 to 1.43; the new file at depth 3 1.27 to 1.41 and 1.23 to 1.37 at 65,536 and 113,664; the old file at depth 1 over the new at depth 2 0.90 to 0.95 and 0.91 to 0.96, and over the new at depth 3 0.92 to 1.02 and 0.94 to 1.05; the new file at depth 1 over the old 0.99 to 1.00 and 0.99 to 1.00.
+4. The old file at depth 1 is shown more than 2 % slower than the new file at depth 2 at both levels, and the rule gives the new file at depth 2 for requests of 65,536 tokens or more (scored on the setting). The model gives depth 2 a pass with probability above 0.999 in a, above 0.999 in b, 0.097 in c, above 0.999 in d, 0.064 in e; whether depth 3 passes is not predicted (probability 0.002 in a, below 0.001 in b, below 0.001 in c, 0.760 in d, below 0.001 in e).
 5. The new file at depth 1 over the old rounds to 0.99 to 1.00 at each level; whether it is shown slower is not predicted: in scenario a its distance from 1 lies within question 2's half-width.
 
 36 blocks of text; `--section` prints them wrapped at 78 columns.
