@@ -170,6 +170,14 @@ class PhaseGsRun(unittest.TestCase):
                 with self.subTest(arm=arm, level=lv), doctor_g(edit):
                     stops(self, J2.load_g1, "differs between blocks")
 
+    def test_a_block_missing_from_every_arm_stops_it(self):
+        # every request of the last block gone: no arm misses a request of the blocks left
+        def edit(tab):
+            for key in [k_ for k_ in tab if k_[1] == J2.G.REPEATS - 1]:
+                tab.pop(key)
+        with doctor_g(edit):
+            stops(self, J2.load_g1, "the figures need every request")
+
     def test_another_context_stops_it(self):
         real = J2.G.load
 
@@ -190,6 +198,13 @@ class PhaseMsRun(unittest.TestCase):
                 key = (arm, blk, order[len(order) // 2])
                 with self.subTest(arm=arm, block=blk), doctor_m(lambda tab, key=key: tab.pop(key)):
                     stops(self, J2.load_m1, "the figures need every request")
+
+    def test_a_block_missing_from_every_arm_stops_it(self):
+        def edit(tab):
+            for key in [k_ for k_ in tab if k_[1] == J2.MR.REPEATS - 1]:
+                tab.pop(key)
+        with doctor_m(edit):
+            stops(self, J2.load_m1, "the figures need every request")
 
     def test_a_prompt_left_out_stops_it(self):
         with mock.patch.object(J2.MR, "left_out", lambda tab: {"some_prompt"}):
@@ -237,6 +252,57 @@ class TheInputs(unittest.TestCase):
             low["n_tokens"]["on"] += 1
         with self.fallback(edit):
             stops(self, J2.figures, "its prompts below the top level are not")
+
+    def test_telemetry_without_memory_samples(self):
+        tmp = tempfile.TemporaryDirectory(prefix="qwen4-j2-")
+        self.addCleanup(tmp.cleanup)
+        (Path(tmp.name) / "telemetry.csv").write_text("timestamp, memory.used [MiB]\n2026, [N/A]\n", encoding="utf-8")
+        stops(self, lambda: J2.telemetry_peak(tmp.name), "no memory.used samples")
+
+    def record(self, edit):
+        r = json.loads((ROOT / J2.WEIGHTS).read_text(encoding="utf-8"))
+        edit(r)
+        real = J2.read
+        return mock.patch.object(J2, "read", lambda rel: json.dumps(r) if rel == J2.WEIGHTS else real(rel))
+
+    def test_a_files_record_otherwise(self):
+        def no_link(r):
+            r["shard2_link"]["same_inode"] = False
+
+        def other_size(r):
+            r["listing"][r["new_rev"]][r["shard2_link"]["old"]]["size"] += 1
+
+        def other_oid(r):
+            r["old_oid"] = "0" * 64
+        for edit, why in ((no_link, "the record does not show"), (other_size, "the listings do not give"),
+                          (other_oid, "the listings do not give")):
+            with self.subTest(edit=edit.__name__), self.record(edit):
+                stops(self, J2.model_files, why)
+
+    def test_phase_ms_section_otherwise(self):
+        real = J2.read
+        for old, new, why in (("11,520,258,240 bytes", "11,520,258,241 bytes", "Phase M's section does not give"),
+                              ("`models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`",
+                               "`models/UD-IQ4_XS/other.gguf`", "does not name the two first files")):
+            def read(rel, old=old, new=new):
+                t = real(rel)
+                if rel != J2.PREREG:
+                    return t
+                i = t.index("\n## Phase M:")
+                return t[:i] + t[i:].replace(old, new)
+            with self.subTest(change=old), mock.patch.object(J2, "read", read):
+                stops(self, J2.model_files, why)
+        self.assertEqual([f[0] for f in J2.model_files()],
+                         ["models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+                          "models/UD-IQ4_XS-mtp1207/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+                          "models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"])
+
+    def test_phase_gs_cost_line_otherwise(self):
+        real = J2.read
+        with mock.patch.object(J2, "read", lambda rel: real(rel).replace("and the six blocks at 3.30 h",
+                                                                         "and six blocks at 3.30 h")):
+            stops(self, J2.g_cost_line, "gives no cost line")
+        self.assertEqual(J2.g_cost_line(), "3.30")
 
     def test_a_pilot_record_without_a_peak(self):
         tmp = tempfile.TemporaryDirectory(prefix="qwen4-j2-")
@@ -293,12 +359,13 @@ class TheTextFits(unittest.TestCase):
 
     def test_depth_2s_margin_not_shrinking(self):
         real = J2.g_estimate
-
-        def g_estimate(rows, a, b, lv, blocks):
-            v = real(rows, a, b, lv, blocks)
-            return v + 0.05 if (a, b, lv) == (J2.G_N2, J2.G_N1, TOP) else v
-        with mock.patch.object(J2, "g_estimate", g_estimate):
-            stops(self, J2.figures, "does not shrink")
+        # larger at 113,664 than at 65,536, or at 65,536 than at 1,024
+        for lv, d in ((TOP, 0.05), (J2.LOW, -0.05)):
+            def g_estimate(rows, a, b, lv_, blocks, lv=lv, d=d):
+                v = real(rows, a, b, lv_, blocks)
+                return v + d if (a, b, lv_) == (J2.G_N2, J2.G_N1, lv) else v
+            with self.subTest(level=lv), mock.patch.object(J2, "g_estimate", g_estimate):
+                stops(self, J2.figures, "does not shrink")
 
     def test_phase_ms_head_otherwise(self):
         for change in ({"new_1": 0.02}, {"new_2": -0.05}, {"new_3": -0.10}):
@@ -311,6 +378,10 @@ class TheTextFits(unittest.TestCase):
 
     def test_a_model_that_does_not_give_depth_2(self):
         with gains_with(new_3=0.2):
+            stops(self, J2.figures, "prediction 4's words do not fit")
+
+    def test_a_model_that_gives_depth_2_where_both_gains_are_gone(self):
+        with mock.patch.object(J2, "rule", lambda shown, est: J2.NEW[2]):
             stops(self, J2.figures, "prediction 4's words do not fit")
 
     def test_the_two_files_peaking_apart(self):
@@ -330,6 +401,10 @@ class TheTextFits(unittest.TestCase):
         arms, _, loses = J2.OPTIONS["a"]
         with mock.patch.dict(J2.OPTIONS, {"a": (arms, 4, loses)}):
             stops(self, J2.figures, "not cheaper than five arms")
+        # 10 h or more, though still cheaper than five arms
+        reg, _, rl = J2.OPTIONS["c"]
+        with mock.patch.dict(J2.OPTIONS, {"a": (arms, 30, loses), "c": (reg, 18, rl)}):
+            stops(self, J2.figures, "not under 10 h")
 
     def test_a_wrapped_line_that_reads_as_markdown(self):
         for lead in ("- ", "1. ", "# ", "| ", "> "):
@@ -411,35 +486,107 @@ class TheRule(unittest.TestCase):
 
 
 class TheDecision(unittest.TestCase):
-    ALL = {x: True for x in J2.SETTINGS}
+    """The decision with every comparison judged, with crash-rule failures, and with comparisons not judged,
+    each read as unknown: a setting only when every outcome they could have gives the same one."""
+
+    def q1(self, passing=(), unknown=()):
+        """Question 1's verdicts: True at both levels for each candidate in `passing`, None at the cells in
+        `unknown`, False elsewhere."""
+        sh = {(x, lv): x in passing for x in J2.CANDIDATES for lv in J2.LEVELS}
+        sh.update({c: None for c in unknown})
+        return sh
+
+    def est(self, **kw):
+        e = {(x, lv): 1.08 for x in J2.CANDIDATES for lv in J2.LEVELS}
+        e.update(kw)
+        return e
+
+    def elig(self, yes=J2.SETTINGS, unknown=()):
+        """Eligibility at each level: True for the arms in `yes`, None at the cells in `unknown`, False else."""
+        el = {(x, lv): x in yes for x in J2.SETTINGS for lv in J2.LEVELS}
+        el.update({c: None for c in unknown})
+        return el
+
+    def decide(self, failing=(), q1=None, est=None, elig=None, gated=False, pc=True):
+        return J2.setting(gated, pc, set(failing), self.q1() if q1 is None else q1,
+                          self.est() if est is None else est, self.elig() if elig is None else elig)
 
     def test_no_decision_without_verdicts_or_a_positive_control(self):
         for gated, pc in ((True, True), (False, False), (True, False)):
             with self.subTest(gated=gated, pc=pc):
-                self.assertIsNone(J2.setting(gated, pc, set(), N2, self.ALL))
-                self.assertEqual(J2.setting(gated, pc, {J2.O1}, N2, self.ALL), "none")
+                self.assertIsNone(self.decide(gated=gated, pc=pc, q1=self.q1((N2,))))
+                self.assertEqual(self.decide(failing={J2.O1}, gated=gated, pc=pc), "none")
 
-    def test_the_chosen_arm_when_eligible(self):
-        for x in J2.SETTINGS:
-            with self.subTest(chosen=x):
-                self.assertEqual(J2.setting(False, True, set(), x, self.ALL), x)
+    def test_the_rules_arm_when_eligible(self):
+        self.assertEqual(self.decide(), J2.O1)
+        for x in J2.CANDIDATES:
+            with self.subTest(passes=x):
+                self.assertEqual(self.decide(q1=self.q1((x,))), x)
 
-    def test_an_ineligible_choice_falls_to_the_old_file_then_the_smaller_depth(self):
-        self.assertEqual(J2.setting(False, True, set(), N3, {J2.O1: True, N2: True, N3: False}), J2.O1)
-        self.assertEqual(J2.setting(False, True, set(), N3, {J2.O1: False, N2: True, N3: False}), N2)
-        self.assertEqual(J2.setting(False, True, set(), N2, {J2.O1: False, N2: False, N3: True}), N3)
-        self.assertEqual(J2.setting(False, True, set(), N2, {}), "none")
+    def test_an_ineligible_choice_falls_to_the_other_passing_candidate_then_the_old_file(self):
+        both = self.q1(J2.CANDIDATES)
+        for chosen, other in ((N2, N3), (N3, N2)):
+            e = self.est(**{}) if chosen == N2 else {(x, lv): (1.20 if x == N3 else 1.08)
+                                                     for x in J2.CANDIDATES for lv in J2.LEVELS}
+            with self.subTest(chosen=chosen):
+                self.assertEqual(self.decide(q1=both, est=e), chosen)
+                self.assertEqual(self.decide(q1=both, est=e, elig=self.elig((J2.O1, other))), other)
+                self.assertEqual(self.decide(q1=both, est=e, elig=self.elig((J2.O1,))), J2.O1)
+        # one candidate passes and is not eligible: the old file at depth 1, then the other candidate
+        self.assertEqual(self.decide(q1=self.q1((N3,)), elig=self.elig((J2.O1, N2))), J2.O1)
+        self.assertEqual(self.decide(q1=self.q1((N3,)), elig=self.elig((N2,))), N2)
+        self.assertEqual(self.decide(q1=self.q1((N2,)), elig=self.elig((N3,))), N3)
+        self.assertEqual(self.decide(q1=self.q1((N2,)), elig=self.elig(())), "none")
 
-    def test_an_arm_failing_the_crash_rule_is_not_eligible(self):
-        self.assertEqual(J2.setting(False, True, {N3}, N3, self.ALL), J2.O1)
-        self.assertEqual(J2.setting(False, True, {J2.O1}, J2.O1, self.ALL), N2)
-        self.assertEqual(J2.setting(False, True, {J2.O1, N3}, J2.O1, {J2.O1: True, N3: True}), "none")
+    def test_an_arm_failing_the_crash_rule_neither_passes_nor_is_eligible(self):
+        self.assertEqual(self.decide(failing={N3}, q1=self.q1((N3,))), J2.O1)
+        self.assertEqual(self.decide(failing={J2.O1}), N2)
+        self.assertEqual(self.decide(failing={J2.O1, N3}, elig=self.elig((J2.O1, N3))), "none")
 
     def test_a_depth_2_arm_failing_takes_no_decision(self):
         for arm in (N2, J2.NOSTREAM):
             with self.subTest(arm=arm):
-                self.assertIsNone(J2.setting(False, True, {arm}, N3, self.ALL))
-                self.assertEqual(J2.setting(False, True, {arm, J2.O1}, N3, self.ALL), "none")
+                self.assertIsNone(self.decide(failing={arm}, q1=self.q1((N3,))))
+                self.assertEqual(self.decide(failing={arm, J2.O1}, q1=self.q1((N3,))), "none")
+
+    def test_a_comparison_not_judged_that_could_change_the_setting_takes_no_decision(self):
+        # the baseline short at the top level: every arm's eligibility unknown there
+        for lv in J2.LEVELS:
+            unk = [(x, lv) for x in J2.SETTINGS]
+            with self.subTest(eligibility_unknown_at=lv):
+                self.assertIsNone(self.decide(elig=self.elig(unknown=unk)))
+                self.assertIsNone(self.decide(q1=self.q1((N2,)), elig=self.elig(unknown=unk)))
+        # the old file at depth 1 short at a level: question 1 unknown there for both candidates
+        for x in J2.CANDIDATES:
+            for lv in J2.LEVELS:
+                other = TOP if lv == MID else MID
+                q = self.q1()
+                q[(x, other)] = True
+                q[(x, lv)] = None
+                with self.subTest(candidate=x, unknown_at=lv):
+                    self.assertIsNone(self.decide(q1=q))
+
+    def test_a_comparison_not_judged_that_cannot_change_the_setting_is_decided(self):
+        # a candidate not shown at its other level cannot pass whatever the unknown cell is
+        for x in J2.CANDIDATES:
+            for lv in J2.LEVELS:
+                with self.subTest(candidate=x, unknown_at=lv):
+                    self.assertEqual(self.decide(q1=self.q1(unknown=[(x, lv)])), J2.O1)
+        # the passing candidate eligible: another arm's eligibility unknown changes nothing
+        for arm in (J2.O1, N3):
+            for lv in J2.LEVELS:
+                with self.subTest(eligibility_unknown=arm, at=lv):
+                    self.assertEqual(self.decide(q1=self.q1((N2,)), elig=self.elig(unknown=[(arm, lv)])), N2)
+        # an arm failing the crash rule: its unknown cells are no outcome at all
+        self.assertEqual(self.decide(failing={N3}, q1=self.q1(unknown=[(N3, MID)])), J2.O1)
+
+    def test_two_passing_candidates_with_an_estimate_not_judged(self):
+        # either could be chosen: the same setting only if both lead to it
+        e = self.est()
+        e[(N3, TOP)] = None
+        both = self.q1(J2.CANDIDATES)
+        self.assertIsNone(self.decide(q1=both, est=e))
+        self.assertEqual(self.decide(q1=both, est=e, elig=self.elig((N2,))), N2)
 
 
 class TheConstants(unittest.TestCase):
@@ -489,7 +636,8 @@ class TheSection(unittest.TestCase):
         self.assertGreater(before.rfind("\n## Phase M:"), before.rfind("\n## Phase I:"))
         self.assertEqual(before.rfind("\n## "), before.rfind("\n## Phase M:"))
         after = text[i + 1 + len(self.sec):]
-        self.assertTrue(after == "" or after.startswith("\n## "), after[:40])
+        # nothing after it: the next phase widens this to its own heading, as Phase M's test was for this one
+        self.assertEqual(after, "", after[:40])
 
     def test_every_decimal_in_the_section_is_one_the_output_prints(self):
         out = set(DECIMAL.findall(OUTPUT.read_text(encoding="utf-8")))
@@ -526,9 +674,40 @@ class TheSection(unittest.TestCase):
                                             "lives is a hang: 180 s"), pairs[0])
         self.assertIn("a request's limit is 900 s", pairs[1])
 
+    def test_each_model_file_is_stated_once_as_the_record_gives_it(self):
+        sec = joined(section())
+        r = json.loads((ROOT / J2.WEIGHTS).read_text(encoding="utf-8"))
+        first, second = Path(r["path"]).name, Path(r["shard2_link"]["old"]).name
+        want = [(f"models/UD-IQ4_XS/{first}", r["old_oid"], r["listing"][r["old_rev"]][r["path"]]["size"]),
+                (f"models/UD-IQ4_XS-mtp1207/{first}", r["new_oid"], r["listing"][r["new_rev"]][r["path"]]["size"]),
+                (f"models/UD-IQ4_XS/{second}", r["listing"][r["old_rev"]][r["shard2_link"]["old"]]["oid"],
+                 r["shard2_link"]["size"])]
+        got = re.findall(r"`(models/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.gguf)`, sha256 `([0-9a-f]{64})`, ([0-9,]+) bytes", sec)
+        self.assertEqual([(p, h, int(n.replace(",", ""))) for p, h, n in got], want)
+        # bench/run_d.sh's pattern for the new file, as it reads Phase M's and Phase I's: once
+        self.assertEqual(len(re.findall(r"`models/UD-IQ4_XS-mtp1207/[A-Za-z0-9_.-]+-00001-of-00002\.gguf`, sha256 "
+                                        r"`[0-9a-f]{64}`, [0-9,]+ bytes", sec)), 1)
+
+    def test_every_identifier_in_phase_j_is_in_a_committed_file(self):
+        held = "".join((ROOT / rel).read_text(encoding="utf-8") for rel in (
+            "docs/builds/a274a3948-pr33778.PROVENANCE.txt", J2.WEIGHTS, "PROVENANCE.txt"))
+        hashed = {hashlib.sha256((ROOT / rel).read_bytes()).hexdigest() for rel in (
+            "docs/builds/a274a3948-pr33778.PROVENANCE.txt", J2.MANIFEST, J2.FALLBACK_MANIFEST)}
+        ids = set(re.findall(r"\b[0-9a-f]{40}\b|\b[0-9a-f]{64}\b", section()))
+        self.assertGreaterEqual(len(ids), 8)
+        self.assertEqual(sorted(i for i in ids if i not in held and i not in hashed), [])
+
+    def test_no_addendum_gives_a_limit_in_seconds_or_a_context(self):
+        # bench/run_d.sh's check of an addendum, applied to Phase J's "### " parts; the main text's pilot
+        # sentence ("a request's limit is 900 s") is not an addendum's
+        adds = joined("".join(re.findall(r"^### .*?(?=^### |\Z)", section(), re.M | re.S)))
+        self.assertIsNone(re.search(r"limit[^.]*[0-9]+ s\b|[0-9]+ s\b[^.]*limit|a hang: [0-9]|unanswered within "
+                                    r"[0-9]", adds, re.I))
+        self.assertIsNone(re.search(r"`-c [0-9]+`", adds))
+
     def test_the_addendum_forms_appear_once(self):
         sec = joined(section())
-        for form in ("`J_CTX=C`", "`J_MANIFEST_SHA256=H`", "`J_REQUEST_LIMITS=65536:A,T:B`"):
+        for form in ("`J_CTX=C`", "`J_MANIFEST_SHA256=H`", "`J_REQUEST_LIMITS=65536:A,T:B`", "`J_FALLBACK=106496`"):
             with self.subTest(form=form):
                 self.assertEqual(sec.count(form), 1)
         self.assertNotIn("BENCH_REQUEST_LIMITS", sec)

@@ -972,8 +972,10 @@ class TheTexts(unittest.TestCase):
     def test_the_results_subsection_is_the_scripts(self):
         # bytes decoded, not read_text: universal newlines would read a CRLF line as LF
         text = (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
-        # up to Phase J's section, which follows Phase M's
-        mine = text[text.index("\n" + RESULTS):text.index("\n## Phase J:")]
+        # up to Phase J's section, which follows Phase M's; a heading missing fails here, not as an error
+        i, j = text.find("\n" + RESULTS), text.find("\n## Phase J:")
+        self.assertTrue(0 <= i < j, (i, j))
+        mine = text[i:j]
         self.assertEqual(mine, "\n" + self.t["PREREGISTRATION.md, the results"] + "\n")
 
     def test_the_readme_section_is_the_scripts(self):
