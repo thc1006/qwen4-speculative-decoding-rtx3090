@@ -919,5 +919,300 @@ class TheSharedGuard(unittest.TestCase):
                 self.assertTrue(add or ph == "J")
 
 
+# --------------------------------------------------------------- the control --
+JC = TH._load(ROOT / "bench" / "j_control.py", "j_control_t")
+
+
+def kit_reg(k: "JKit", **over) -> dict:
+    """registered()'s values with the kit's record, manifests and model files."""
+    name, name2 = TM.OLD_NAME, TM.OLD2_NAME
+    reg = {"problems": [], "manifest": {CTX: k.jsha if k.jctx == CTX else None, FB_CTX: k.jsha if k.jctx == FB_CTX
+                                        else None},
+           "record": k.rec_sha, "hang": (180, 300),
+           "files": {"old": (f"models/UD-IQ4_XS/{name}", TM.sha_of(k.old1), k.old1.stat().st_size),
+                     "second": (f"models/UD-IQ4_XS/{name2}", TM.sha_of(k.old2), k.old2.stat().st_size),
+                     "new": (f"models/UD-IQ4_XS-mtp1207/{name}", TM.sha_of(k.new1), k.new1.stat().st_size)},
+           "ctx": None, "manifest_sha": None, "limits": None, "addendum_limits": False, "fallback": False}
+    reg.update(over)
+    return reg
+
+
+class JPilotKit:
+    """A Phase J load pilot as bench/run_d.sh leaves it: j1/ written by the runner against the fake
+    #33778 build on the two kit files (BENCH_LOAD_PILOT=on, BENCH_PILOT_SET=j1, the six arms), and
+    the driver's files around it."""
+
+    def __init__(self, peak: int | None = 23000, ctx: str = CTX):
+        self.k = JKit(ctx=ctx)
+        self.proc = self.k.run(BENCH_LOAD_PILOT="on", BENCH_PILOT_SET="j1", BENCH_ARMS=",".join(J_ARMS))
+        assert self.proc.returncode == 0, self.proc.stdout + self.proc.stderr
+        self.dir = self.k.t / "results" / "pilot" / "jload_20261223_000000"
+        self.dir.mkdir(parents=True)
+        shutil.move(str(self.k.out), str(self.dir / "j1"))
+        self.sha = "ab" * 20
+        self.reg = kit_reg(self.k)
+        new = self.reg["files"]["new"]
+        (self.dir / "env.txt").write_text(
+            "date: 2026-12-23T10:00:00+08:00\nrun: none  seed: none  arms: none\n"
+            "pilot: load-j1  client cpus: 8-10  sampler cpu: 11\n"
+            f"new model file: {new[0]} sha256 {new[1]} ({new[2]} bytes)\n"
+            "model check: checked: 4 files, 3 distinct, 30.0 s\n"
+            "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then 2130, 9751 MHz)\n"
+            f"crash gate and every check of the card in the run: {' '.join(TG.ZGATE)}\n"
+            f"git: {self.sha} 0 modified tracked files\n")
+        (self.dir / "offsets.txt").write_text(TG.OFFSETS_TXT)
+        for f in ("gpu_state_zeroed.txt", "gpu_state_after.txt"):
+            (self.dir / f).write_text(TG.ZEROED_STATE)
+        (self.dir / "RUN_COMPLETE").write_text("2026-12-23T10:00:00+08:00\n")
+        self.argv = {}
+        for arm in J_ARMS:
+            f = self.dir / "j1" / f"{arm}__rep0.json"
+            r = json.loads(f.read_text())
+            if peak is not None:
+                r["load_pilot"]["peak_mib"] = peak
+            f.write_text(json.dumps(r))
+            self.argv[arm] = r["servers"][0]["argv"]
+        self.cpus = {s.get("cpus_allowed") for a in J_ARMS for s in self.record(a)["servers"]} - {None}
+
+    def record(self, arm: str, d: Path | None = None) -> dict:
+        return json.loads(((d or self.dir) / "j1" / f"{arm}__rep0.json").read_text())
+
+    def copy(self) -> Path:
+        d = TG.scratch() / "results" / "pilot" / self.dir.name
+        shutil.copytree(self.dir, d, symlinks=True)
+        return d
+
+    def edit(self, d: Path, arm: str, fn) -> None:
+        r = self.record(arm, d)
+        fn(r)
+        (d / "j1" / f"{arm}__rep0.json").write_text(json.dumps(r))
+
+    def patched(self, **reg):
+        """The kit's servers are not at the registered path, port or vCPUs, and its builds' record,
+        manifests and model files are the kit's: those, and only those, are the kit's."""
+        import contextlib
+        from unittest import mock
+        s = contextlib.ExitStack()
+        s.enter_context(mock.patch.object(JR, "j_argv", lambda man, arm, ctx: self.argv.get(arm)))
+        s.enter_context(mock.patch.object(JR, "g_depth_argv", lambda man, arm, ctx: self.argv.get(arm)))
+        s.enter_context(mock.patch.object(JR, "CPUS", tuple(self.cpus)))
+        s.enter_context(mock.patch.object(JR, "read_builds", lambda r: (self.k.builds, None)))
+        s.enter_context(mock.patch.object(JR, "registered", lambda text=None: {**self.reg, **reg}))
+        return s
+
+    def control(self, d: Path | None = None) -> dict:
+        with self.patched():
+            return JC.control(d or self.dir)
+
+    def main(self, *argv: str, **reg) -> tuple[int, str]:
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with self.patched(**reg), contextlib.redirect_stdout(buf):
+            rc = JC.main(list(argv))
+        return rc, buf.getvalue()
+
+
+def man_edit(fn):
+    def f(d):
+        p = d / "j1" / "manifest.json"
+        m = json.loads(p.read_text())
+        fn(m)
+        p.write_text(json.dumps(m))
+    return f
+
+
+class ThePilotControl(unittest.TestCase):
+    """Item 10: bench/j_control.py on a pilot the runner wrote, each registered check both ways."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.kit = JPilotKit()
+
+    def fails(self, edit, why: str, margin: bool = False) -> dict:
+        d = self.kit.copy()
+        edit(d)
+        v = self.kit.control(d)
+        self.assertEqual(v["verdict"], "fail", why)
+        self.assertTrue(any(why in x for x in v["reasons"]), (why, v["reasons"]))
+        self.assertEqual(any(why in x for x in v["margin"]), margin, (why, v["margin"]))
+        return v
+
+    def test_the_clean_pilot_passes_and_records_the_texts(self):
+        v = self.kit.control()
+        self.assertEqual(v["verdict"], "pass", v["reasons"])
+        self.assertEqual(v["margin"], [])
+        tags = JC.pilot_tags(TOP)
+        self.assertEqual(tags, ["g_b1_65536", f"g_b1_{TOP}", f"g_c1_{TOP}", "g_b1_65536_r2"])
+        # the fake server streams another text than it answers whole: recorded, not checked
+        self.assertEqual(v["same_text"], {"depth 1, the two files": {t: True for t in tags},
+                                          "depth 2, streamed or not": {t: False for t in tags}})
+        self.assertEqual(sorted(v["counts"]), sorted(J_ARMS))
+        self.assertEqual(sorted(v["pp"][BASE]), sorted([str(MID), str(TOP)]))
+        self.assertEqual(len(v["pp"][BASE][str(MID)]), 2)
+        self.assertEqual(self.kit.k.alive_fakes(), [])
+
+    def test_each_server_names_its_arms_file_and_its_draft_context(self):
+        for arm in J_ARMS:
+            other = str(self.kit.k.new1 if arm == O1 else self.kit.k.old1)
+            with self.subTest(arm=arm):
+                self.fails(lambda d: self.kit.edit(d, arm, lambda r: r["servers"][0]["server_identity"].update(
+                    model_path=other)), f"{arm} instance 1: its server log names the model")
+                why = (f"{arm} instance 1: its log creates the MTP draft context against" if D.is_mtp(arm)
+                       else f"{arm} instance 1: a baseline whose log creates an MTP draft context")
+                self.fails(lambda d: self.kit.edit(d, arm, lambda r: r["servers"][0]["server_identity"].update(
+                    mtp_draft_model=other)), why)
+
+    def test_a_server_that_answered_nothing_names_its_file_too(self):
+        for arm, other in ((O1, self.kit.k.new1), (N3, self.kit.k.old1)):
+            with self.subTest(arm=arm):
+                def extra(r, other=other):
+                    s = dict(r["servers"][0], instance=2)
+                    s["server_identity"] = dict(s["server_identity"], model_path=str(other))
+                    r["servers"].append(s)
+                self.fails(lambda d: self.kit.edit(d, arm, extra), f"{arm} instance 2: its server log names the model")
+
+    def test_the_manifest_and_the_files_are_the_registered_ones(self):
+        self.fails(man_edit(lambda m: m.update(stream=False)), "manifest.json is not the registered pilot: ['stream']")
+        self.fails(man_edit(lambda m: m["request_body"]["not_streamed"].update(timings_per_token=True)),
+                   "['request_body']")
+        self.fails(man_edit(lambda m: m.update(pilot_set="g1")), "['pilot_set']")
+        self.fails(man_edit(lambda m: m["arm_target"].update({O1: m["alt_target"]})), "['arm_target']")
+        self.fails(man_edit(lambda m: m.update(prompt_file="bench/prompts/h_prompts.jsonl")), "['prompt_file']")
+        self.fails(man_edit(lambda m: m["alt_target_files"][0].update(sha256="0" * 64)), "the new file's splits hash to")
+        self.fails(man_edit(lambda m: m["target_files"][1].update(sha256="0" * 64)), "the old file's splits hash to")
+        self.fails(lambda d: (d / "env.txt").write_text((d / "env.txt").read_text().replace("new model file", "x")),
+                   "env.txt does not record the three model files hashed against their registered sha256")
+        self.fails(lambda d: (d / "env.txt").write_text((d / "env.txt").read_text().replace("load-j1", "load-g1")),
+                   "env.txt does not record a Phase J load pilot (pilot: load-j1)")
+
+    def test_each_stream_and_window(self):
+        for arm in STREAMED:
+            with self.subTest(arm=arm):
+                self.fails(lambda d: self.kit.edit(d, arm, lambda r: r["rows"][2].update(j_unplaced=[32, 33])),
+                           f"{arm} g_c1_{TOP}: a window's end cannot be placed at 2 lengths from 32 tokens to its own")
+                self.fails(lambda d: self.kit.edit(d, arm, lambda r: r["rows"][1].update(stream_ok=False)),
+                           f"{arm} g_b1_{TOP}: its stream breaks the registration's rules")
+                self.fails(lambda d: self.kit.edit(d, arm, lambda r: r["rows"][1].update(streamed=False)),
+                           f"{arm} g_b1_{TOP}: a request of a streamed arm was not streamed")
+        self.fails(lambda d: self.kit.edit(d, NOSTREAM, lambda r: r["rows"][1].update(streamed=True)),
+                   f"{NOSTREAM} g_b1_{TOP}: a request of the non-streamed arm was streamed")
+
+    def test_the_memory_margin_is_its_own_reason(self):
+        for arm in (BASE, O1, N3):
+            with self.subTest(arm=arm):
+                v = self.fails(lambda d: self.kit.edit(d, arm, lambda r: r["load_pilot"].update(peak_mib=23700)),
+                               f"{arm}: peak 23700 MiB, not at least 512 MiB under", margin=True)
+                self.assertEqual(v["reasons"], v["margin"])
+
+        def oom(d):
+            log = d / "j1" / "server_logs" / f"{N2}__rep0__s1.log"
+            log.write_text(log.read_text() + "ggml_backend_cuda_buffer_type_alloc_buffer: allocating: out of memory\n")
+        v = self.fails(oom, f"{N2} instance 1: its log shows an allocation failure, a failed memory margin", margin=True)
+        self.assertEqual(v["reasons"], v["margin"])
+
+    def test_phase_g_and_hs_checks_carry_over(self):
+        self.fails(lambda d: self.kit.edit(d, N2, lambda r: r["servers"][0]["server_log_facts"]["spec_params"]
+                                           .update(n_max="3")), f"{N2} instance 1: its log shows parameters")
+        self.fails(lambda d: self.kit.edit(d, BASE, lambda r: r["rows"][0].update(drafted_any=True)),
+                   f"{BASE}: a baseline whose request drafted tokens")
+        self.fails(lambda d: self.kit.edit(d, O1, lambda r: r["rows"][1].update(predicted_ms=1000.0)),
+                   f"{O1} g_b1_{TOP}: the row keeps ['predicted_ms']")
+        self.fails(lambda d: self.kit.edit(d, N1, lambda r: r["rows"][3].update(prompt_n=100)),
+                   f"{N1} g_b1_65536_r2: prompt_n 100")
+        self.fails(lambda d: self.kit.edit(d, N3, lambda r: r["rows"][2].update(batch_starts=[0])),
+                   f"{N3} g_c1_{TOP}: batch starts [0], not")
+        self.fails(lambda d: self.kit.edit(d, N2, lambda r: r.update(rows=[x for x in r["rows"]
+                                                                           if not x["tag"].endswith(str(TOP))])),
+                   f"{N2}: no request answered at {TOP:,}")
+        self.fails(lambda d: (d / "j1" / "HANG.json").write_text("{}"),
+                   "a request went unanswered within the load pilot's 900 s")
+
+    def test_require_takes_its_own_commit_and_context(self):
+        d = self.kit.copy()
+        rc, out = self.kit.main(str(d))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("the same text, depth 1, the two files (recorded, not checked):", out)
+        self.assertTrue((d / "pp.json").exists())
+        rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha, "--ctx", CTX)
+        self.assertEqual((rc, out.strip()), (0, f"pass {d} pilot commit {self.kit.sha} run commit {self.kit.sha}"))
+        rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha, "--ctx", FB_CTX)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(f"the pilot ran at -c {CTX}, this run at -c {FB_CTX}", out)
+        self.kit.edit(d, N1, lambda r: r["load_pilot"].update(peak_mib=24000))
+        rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha, "--ctx", CTX)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("j_control.json is not what the records give now", out)
+        d = self.kit.copy()
+        rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha, "--ctx", CTX)
+        self.assertIn("has no j_control.json", out)
+
+    def test_the_fallbacks_precondition(self):
+        def saved(edit=None):
+            d = self.kit.copy()
+            if edit:
+                edit(d)
+            self.assertIn(self.kit.main(str(d))[0], (0, 1))
+            return d
+        margin = saved(lambda d: self.kit.edit(d, N3, lambda r: r["load_pilot"].update(peak_mib=23700)))
+        rc, out = self.kit.main("--fallback", self.kit.sha, str(margin))
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out.startswith(f"pass {margin} at -c 114688 failed the memory margin alone"), out)
+        for edit, why in ((None, "did not fail the memory margin"),
+                          (lambda d: (self.kit.edit(d, N3, lambda r: r["load_pilot"].update(peak_mib=23700)),
+                                      self.kit.edit(d, N2, lambda r: r["rows"][0].update(prompt_n=1))),
+                           "failed other checks than the memory margin"),
+                          (lambda d: (self.kit.edit(d, N3, lambda r: r["load_pilot"].update(peak_mib=23700)),
+                                      (d / "env.txt").write_text((d / "env.txt").read_text().replace(
+                                          " 0 modified", " 2 modified"))), "ran with 2 modified tracked files")):
+            with self.subTest(why=why):
+                d = saved(edit)
+                rc, out = self.kit.main("--fallback", self.kit.sha, str(d))
+                self.assertEqual(rc, 1, out)
+                self.assertIn(why, out)
+        rc, out = self.kit.main("--fallback", self.kit.sha)
+        self.assertEqual((rc, out.strip()), (1, "refused: no load pilot at -c 114688"))
+        # a pilot at 106496 is no pilot at 114688
+        d = saved(man_edit(lambda m: m.update(ctx=FB_CTX)))
+        rc, out = self.kit.main("--fallback", self.kit.sha, str(d))
+        self.assertEqual((rc, out.strip()), (1, "refused: no load pilot at -c 114688"))
+        # a saved verdict the records do not give now
+        d = saved(lambda d: self.kit.edit(d, N3, lambda r: r["load_pilot"].update(peak_mib=23700)))
+        self.kit.edit(d, N3, lambda r: r["load_pilot"].update(peak_mib=23800))
+        rc, out = self.kit.main("--fallback", self.kit.sha, str(d))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("j_control.json is missing or not what the records give now", out)
+
+
+class TheLimitsAgainstThePilot(unittest.TestCase):
+    """Item 10: the addendum's limits against the pilot's prompt times."""
+
+    def v(self, mid: float, top: float, t: int = TOP) -> dict:
+        return {"pp": {BASE: {str(MID): [mid / 2, mid], str(t): [top]}, N2: {str(MID): [1.0], str(t): [1.0]}}}
+
+    def reg(self, limits=None, ctx=CTX) -> dict:
+        return {"hang": (180, 300), "ctx": ctx, "limits": limits, "addendum_limits": limits is not None}
+
+    def test_each_case(self):
+        P = JC.limit_problems
+        self.assertEqual(P(self.v(59.9, 99.9), self.reg(), CTX), [])
+        self.assertEqual(P(self.v(60.0, 100.0), self.reg(), CTX), [])
+        self.assertIn("exceeds a third of its limit, and the addendum gives no `J_REQUEST_LIMITS`",
+                      P(self.v(60.1, 50.0), self.reg(), CTX)[0])
+        self.assertIn("at 113,664", P(self.v(10.0, 100.5), self.reg(), CTX)[0])
+        self.assertEqual(P(self.v(70.0, 50.0), self.reg({MID: 240, TOP: 300}), CTX), [])
+        self.assertEqual(P(self.v(10.0, 130.0), self.reg({MID: 180, TOP: 420}), CTX), [])
+        self.assertIn("not whole minutes of at least three times", P(self.v(70.0, 50.0), self.reg({MID: 250, TOP: 300}),
+                                                                     CTX)[0])
+        self.assertIn("not whole minutes of at least three times", P(self.v(70.0, 50.0), self.reg({MID: 180, TOP: 300}),
+                                                                     CTX)[0])
+        self.assertIn("whose limit stays the hang's 300 s", P(self.v(70.0, 50.0), self.reg({MID: 240, TOP: 360}),
+                                                               CTX)[0])
+        self.assertIn("no level's longest prompt time", P(self.v(10.0, 10.0), self.reg({MID: 240, TOP: 300}), CTX)[0])
+        # at the fallback, the top level's limit is the hang's 113,664 one
+        self.assertEqual(P(self.v(10.0, 99.0, FB_TOP), self.reg(ctx=FB_CTX), FB_CTX), [])
+        self.assertIn("at 105,472", P(self.v(10.0, 101.0, FB_TOP), self.reg(ctx=FB_CTX), FB_CTX)[0])
+
+
 if __name__ == "__main__":
     unittest.main()
