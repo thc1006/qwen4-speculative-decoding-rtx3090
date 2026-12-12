@@ -124,7 +124,7 @@ class TheNames(unittest.TestCase):
         k = JKit()
         for env, why in (({"BENCH_MAX_TOKENS": "2048"}, "Phase J's requests send max_tokens 512, not BENCH_MAX_TOKENS=2048"),
                          ({"BENCH_LOGPROBS": "on"}, "Phase J sends no logprobs"),
-                         ({"BENCH_CACHE_PROMPT": "default"}, "BENCH_CACHE_PROMPT=off, not default"),
+                         ({"BENCH_CACHE_PROMPT": "default"}, "Phase J sends cache_prompt false: BENCH_CACHE_PROMPT=off"),
                          ({"BENCH_IGNORE_EOS": "on"}, "Phase J: a response ends when the model stops"),
                          ({"BENCH_THINK": "off"}, "thinking at the template's default, BENCH_THINK=on"),
                          ({"BENCH_NOSTREAM_SUFFIX": "-ns", "BENCH_ARMS": f"{N2}-ns"},
@@ -444,7 +444,7 @@ class TheArgvCheck(unittest.TestCase):
     def test_d_report_registers_j1_and_reads_it_elsewhere(self):
         r = D.RUNS["j1"]
         self.assertEqual((r["seed"], r["repeats"], r["arms"], r["think"]), (JP.SEED, JP.BLOCKS, J_ARMS, "on"))
-        self.assertEqual(D.READ_ELSEWHERE["j1"], "analysis/j_report.py")
+        self.assertEqual(D.READ_ELSEWHERE.get("j1"), "analysis/j_report.py")
         self.assertEqual(D.SEED_RUN[20261223], "j1")
         for arm in J_ARMS:
             with self.subTest(arm=arm):
@@ -853,7 +853,8 @@ class TheDriverRunsJ1(unittest.TestCase):
         e = k.runner_env("j1")
         self.assertEqual((e["BENCH_CTX"], e["BENCH_REQUEST_LIMITS"], e["BENCH_PROMPT_MANIFEST_SHA"]),
                          (FB_CTX, f"65536:180,{FB_TOP}:300", k.jsha[FB_CTX]))
-        self.assertEqual((k.state / "jcontrol.log").read_text(),
+        jlog = k.state / "jcontrol.log"
+        self.assertEqual(jlog.read_text() if jlog.exists() else "",
                          f"j_control bench/j_control.py --fallback {k.head_sha()} "
                          f"{k.repo}/results/pilot/jload_20000101_000000\n")
         self.assertIn("fallback: pass", (out / "env.txt").read_text())
@@ -864,8 +865,9 @@ class TheDriverRunsJ1(unittest.TestCase):
         p, out = self.drive(k)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(k.runner_env("sq1")["BENCH_CTX"], FB_CTX)
-        self.assertIn(f"--ctx {FB_CTX}", (k.state / "jcontrol.log").read_text())
-        self.assertIn(f"--fallback {k.head_sha()}", (k.state / "jcontrol.log").read_text())
+        jlog = k.state / "jcontrol.log"
+        self.assertIn(f"--ctx {FB_CTX}", jlog.read_text() if jlog.exists() else "")
+        self.assertIn(f"--fallback {k.head_sha()}", jlog.read_text() if jlog.exists() else "")
         # without the precondition neither runs
         for env in ({}, {"D_RUN": None, "D_PILOT": "load-j1"}):
             with self.subTest(env=env):
@@ -1199,24 +1201,24 @@ class TheLimitsAgainstThePilot(unittest.TestCase):
         return {"hang": (180, 300), "ctx": ctx, "limits": limits, "addendum_limits": limits is not None}
 
     def test_each_case(self):
-        P = JC.limit_problems
-        self.assertEqual(P(self.v(59.9, 99.9), self.reg(), CTX), [])
-        self.assertEqual(P(self.v(60.0, 100.0), self.reg(), CTX), [])
+        def P(*a):
+            return " | ".join(JC.limit_problems(*a))
+        self.assertEqual(P(self.v(59.9, 99.9), self.reg(), CTX), "")
+        self.assertEqual(P(self.v(60.0, 100.0), self.reg(), CTX), "")
         self.assertIn("exceeds a third of its limit, and the addendum gives no `J_REQUEST_LIMITS`",
-                      P(self.v(60.1, 50.0), self.reg(), CTX)[0])
-        self.assertIn("at 113,664", P(self.v(10.0, 100.5), self.reg(), CTX)[0])
-        self.assertEqual(P(self.v(70.0, 50.0), self.reg({MID: 240, TOP: 300}), CTX), [])
-        self.assertEqual(P(self.v(10.0, 130.0), self.reg({MID: 180, TOP: 420}), CTX), [])
+                      P(self.v(60.1, 50.0), self.reg(), CTX))
+        self.assertIn("at 113,664", P(self.v(10.0, 100.5), self.reg(), CTX))
+        self.assertEqual(P(self.v(70.0, 50.0), self.reg({MID: 240, TOP: 300}), CTX), "")
+        self.assertEqual(P(self.v(10.0, 130.0), self.reg({MID: 180, TOP: 420}), CTX), "")
         self.assertIn("not whole minutes of at least three times", P(self.v(70.0, 50.0), self.reg({MID: 250, TOP: 300}),
-                                                                     CTX)[0])
+                                                                     CTX))
         self.assertIn("not whole minutes of at least three times", P(self.v(70.0, 50.0), self.reg({MID: 180, TOP: 300}),
-                                                                     CTX)[0])
-        self.assertIn("whose limit stays the hang's 300 s", P(self.v(70.0, 50.0), self.reg({MID: 240, TOP: 360}),
-                                                               CTX)[0])
-        self.assertIn("no level's longest prompt time", P(self.v(10.0, 10.0), self.reg({MID: 240, TOP: 300}), CTX)[0])
+                                                                     CTX))
+        self.assertIn("whose limit stays the hang's 300 s", P(self.v(70.0, 50.0), self.reg({MID: 240, TOP: 360}), CTX))
+        self.assertIn("no level's longest prompt time", P(self.v(10.0, 10.0), self.reg({MID: 240, TOP: 300}), CTX))
         # at the fallback, the top level's limit is the hang's 113,664 one
-        self.assertEqual(P(self.v(10.0, 99.0, FB_TOP), self.reg(ctx=FB_CTX), FB_CTX), [])
-        self.assertIn("at 105,472", P(self.v(10.0, 101.0, FB_TOP), self.reg(ctx=FB_CTX), FB_CTX)[0])
+        self.assertEqual(P(self.v(10.0, 99.0, FB_TOP), self.reg(ctx=FB_CTX), FB_CTX), "")
+        self.assertIn("at 105,472", P(self.v(10.0, 101.0, FB_TOP), self.reg(ctx=FB_CTX), FB_CTX))
 
 
 # ---------------------------------------------------------------- the report --
@@ -1547,6 +1549,12 @@ class TheDecision(unittest.TestCase):
         self.assertEqual((dec["setting"], dec["why"]), (None, "no verdicts in this run"))
         dec, _, st_ = decide(kn=(LOG(1.02), LOG(1.015), LOG(1.025)))
         self.assertEqual((dec["setting"], dec["why"], st_), (None, "the known negative fails", "fails"))
+        # the known negative's state alone gates the decision, whatever the other comparisons show
+        cs = fake_comps()
+        JR.judge(cs, set(), False)
+        for state in ("fails", "not judged"):
+            self.assertIsNone(JR.decision(cs, set(), False, state, TOP)["setting"], state)
+        self.assertEqual(JR.decision(cs, set(), False, "holds", TOP)["setting"], N2)
         dec, _, _ = decide(pc={(x, lv): NOT_FASTER for x in JP.SETTINGS for lv in (MID, TOP)})
         self.assertEqual((dec["setting"], dec["why"]),
                          (None, "none of the three settings is shown faster than no speculation at either level"))
@@ -1774,6 +1782,8 @@ class TheRegistration(unittest.TestCase):
             with self.subTest(lines=lines):
                 r = JR.registered(self.with_add(*lines))
                 self.assertTrue(any(why in x for x in r["problems"]), r["problems"])
+        r = JR.registered(self.with_add("A request is a hang: 200 s at 65,536 and 400 s at 113,664."))
+        self.assertIn("Phase J's section gives the hang's limits 2 times, not once", r["problems"])
         sec = JR.phase_j_section(self.REG)
         for what, old, new in (("the hang's limits", "300 s at 113,664.", "300 s at 113,664 or so."),
                                ("the builds' record's sha256", TH.REAL_RECORD_SHA, "none")):

@@ -838,7 +838,9 @@ class TheSection(unittest.TestCase):
     def test_the_seed_is_new(self):
         text = prereg()
         others = set(re.findall(r"\bseed (2026\d{4})\b", joined(text[:text.index(J2.HEADING)])))
-        others |= {str(v["seed"]) for v in D.RUNS.values()}
+        # every run but Phase J's own, which its harness registers under j1
+        others |= {str(v["seed"]) for r, v in D.RUNS.items() if r != "j1"}
+        self.assertEqual(D.RUNS["j1"]["seed"], J2.SEED)
         self.assertNotIn(str(J2.SEED), others)
         self.assertEqual(re.findall(r"\bseed (2026\d{4})\b", joined(section())), [str(J2.SEED)] * 2)
 
