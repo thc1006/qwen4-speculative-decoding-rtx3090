@@ -1,7 +1,7 @@
 """Phase M's results as the documents state them.
 
 Prints PREREGISTRATION.md's "### Phase M results" subsection, the README's
-Phase M section and every other README part that names Phase M, and
+Phase M section and every other README part that names Phase M alone, and
 docs/xid_findings.md's Phase M paragraph, from three sources: the run's
 committed report (analysis/m_report_<run>.md, which analysis/m_report.py
 reproduces byte for byte from the run's directory), the run's own files, and
@@ -577,18 +577,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     ]
     out["README.md, the Phase M section"] = "\n\n".join(sec)
 
-    # -- the README's other parts that name Phase M
-    out["README.md, the clocks"] = para(
-        "**The card is overclocked.** A service on this host adds 100 MHz to the graphics clock and 800 MT/s to the "
-        "memory transfer rate at every boot, and every phase up to F ran in that state.",
-        "Phases G, H and M and the zeroed half of one diagnostic replay, in [the crashes](#the-crashes), ran with "
-        "both offsets at 0, the card's stock clocks.",
-        "Compare the numbers of Phases L1 to F with each other, not with those of Phases G, H and M or with a card "
-        "at stock clocks "
-        "([erratum](PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)).")
-    out["README.md, the status"] = para(
-        f"**Status, {DATE}:** phases L1 to L3, A, its replication A2, B, D, E, F, G, H and M have run.",
-        "Phases G, H and M ran at stock clocks.")
+    # -- the README's other parts that name Phase M alone; those that list it with Phase I, the
+    # clocks, the status, the crashes, Phase H's setting and what the results do not cover, are
+    # analysis/i_results.py's
     out["README.md, what it found"] = para(
         "**Qwen's MTP weights of 2026-12-07 made MTP faster at depths 2 and 3 and slower at depth 1, and depth 2 "
         "stays.**",
@@ -603,51 +594,15 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"settings stay on the {f['depth1'][0]} file.",
         f"Whether depths 3 and 4 are slower than 2, as a post about the new weights said, was {f['claim']}.",
         f"Measured at stock clocks. [M]({ANCHOR})", initial="- ", indent="  ")
-    out["README.md, the crashes in what it found"] = para(
-        "**In the llama-server phases up to F, 18 to 36 % of runs crashed, all with the card overclocked; at stock "
-        "clocks a replay and Phases G, H and M produced no crash.**",
-        "Each crash came with an Xid 109 while a prompt was being processed, the signature of a GPU hang that a "
-        "replay of prompts alone reproduced, and the server exited.",
-        "In a later replay, 44 of 821 prompt requests crashed with the clock offsets and none of 9,147 with both "
-        "offsets at 0, although the card ran hotter without them.",
-        f"Phases G, H and M, at stock clocks, had no crash in 576, 3,600 and {total:,} requests. "
-        "[Crashes](#the-crashes)", initial="- ", indent="  ")
     out["README.md, the row of phases"] = (
         f"| [M]({ANCHOR}) | Do Qwen's MTP weights of 2026-12-07 change MTP, and at which depth? | New head against "
         f"old: {head[1]['ratio']} at depth 1, {head[2]['ratio']} at depth 2, {head[3]['ratio']} at depth 3. Depth "
         f"{f['chosen']} chosen, not shown more than 2 % slower than depth {ref}; later phases use the "
         f"{f['later'][0]} file at depth {f['later'][1]} for one request at a time, the depth-1 settings the "
         f"{f['depth1'][0]} file at depth {f['depth1'][1]}. |")
-    out["README.md, Phase H's setting"] = para(
-        "Later phases use the #33778 build at depth 2 for one request at a time, with thinking on, on prompts below "
-        "65,536 tokens.",
-        "Requests of 65,536 tokens or more keep Phase G's depth 1, and phases with thinking off or requests in "
-        "flight keep depth 1, as Phase E decided; those depths were chosen on the stock build, and run here on the "
-        "#33778 build.",
-        f"Phase M kept depth {f['setting']} and moved it to Qwen's MTP weights of 2026-12-07; the depth-1 settings "
-        f"stay on the earlier ones ([M]({ANCHOR})).")
-    out["README.md, the crashes"] = para(
-        "Phase H, also at stock clocks and the default `-ub`, had no crash in 3,600 requests on short prompts, 612 "
-        "of them on the 17 prompts processed in part as 150 to 340 tokens at once; it ran no arm with the offsets "
-        "either.",
-        f"Phase M, on the same prompts, at stock clocks and the default `-ub`, had no crash in {total:,} requests, "
-        f"{tm['piece_requests']:,} of them on those {tm['piece_prompts']} prompts, and ran no arm with the offsets.")
-    out["README.md, not covered: clocks"] = para(
-        "One card on one host, overclocked as described above in every phase but G, H and M.",
-        initial="- ", indent="  ")
     out["README.md, not covered: build and weights"] = para(
         "One llama.cpp commit (`a274a3948`), on its own and, from Phase H, with #33778 cherry-picked; one "
         "quantisation (UD-IQ4_XS), from Phase M also with the MTP layer of 2026-12-07.", initial="- ", indent="  ")
-    out["README.md, not covered: prompts"] = para(
-        "MT-Bench's 40 first turns, short English prompts, in Phases A and D to F, eight documents with one question "
-        "each in Phase G, and 100 prompts from dolly, GSM8K and HumanEval in Phases H and M; responses up to 512 "
-        "tokens, thinking on, greedy decoding.", initial="- ", indent="  ")
-    out["README.md, not covered: sessions"] = para(
-        "Each phase's comparisons ran in one session; only Phase A was repeated, as A2, a day later. Phase M's old-file arms "
-        "against Phase H's run of them compare two sessions.", initial="- ", indent="  ")
-    out["README.md, the GPU row"] = (
-        "| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); +100 MHz graphics and +800 "
-        "MT/s memory offsets in every phase but G, H and M, which ran at stock clocks |")
     out["README.md, the weights row"] = (
         "| Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision "
         "`85a51187`, UD-IQ4_XS, checked by [`fetch_quant.sh`](fetch_quant.sh); from Phase M also the first file of "

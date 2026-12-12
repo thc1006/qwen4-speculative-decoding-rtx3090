@@ -38,6 +38,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import m_predictions as MP  # noqa: E402
+import i_results as IR  # noqa: E402
 import m_results as MR  # noqa: E402
 
 OUTPUT = ROOT / "analysis" / "m_predictions_output.md"
@@ -998,19 +999,24 @@ class TheTexts(unittest.TestCase):
                 else:
                     kinds["paragraph"] += 1
                     self.assertEqual(text.count("\n\n" + block + "\n\n"), 1)
-        self.assertEqual(kinds, {"paragraph": 4, "bullet": 6, "row": 3})
+        # the parts that list Phase M with Phase I are analysis/i_results.py's (tests/test_i_results.py)
+        self.assertEqual(kinds, {"paragraph": 0, "bullet": 2, "row": 2})
 
     def test_the_xid_paragraph_is_the_scripts(self):
+        # a paragraph of its own, followed by a later phase's or at the end
         text = (ROOT / "docs" / "xid_findings.md").read_bytes().decode("utf-8")
         block = self.t["docs/xid_findings.md, Phase M"]
-        self.assertTrue(text.endswith("\n\n" + block + "\n"))
+        self.assertEqual(text.count("\n\n" + block + "\n"), 1)
+        self.assertTrue("\n\n" + block + "\n\n" in text or text.endswith("\n\n" + block + "\n"))
         self.assertEqual(text.count("Phase M"), block.count("Phase M"))
 
     def test_no_other_readme_part_names_phase_m(self):
         # what the script does not print cannot name Phase M, its file or its figures: a sentence
-        # added outside the printed parts fails here
+        # added outside the printed parts fails here. The parts that list Phase M with Phase I, and
+        # Phase I's section, which compares with Phase M, are analysis/i_results.py's, held to it
+        # byte for byte by tests/test_i_results.py
         text = (ROOT / "README.md").read_bytes().decode("utf-8")
-        for block in self.t.values():
+        for block in list(self.t.values()) + list(IR.texts(ROOT / "results" / "i1_20261212_075103").values()):
             text = text.replace("\n" + block + "\n", "\n\n")
         for marker in ("Phase M", " and M", "[M](", "mtp1207", "MTP weights", "MTP layer", "9bf17588",
                        "10,000", "2026-12-11", "m1_2026", "new head", "old head", "new file", "new weights"):
@@ -1025,7 +1031,7 @@ class TheTexts(unittest.TestCase):
         sec = readme_m_section(readme())
         self.assertTrue(sec.startswith("\n" + README_HEADING + "\n"))
         after = readme()[readme().index(sec) + len(sec):]
-        self.assertTrue(after.startswith("\n## The crashes\n"))
+        self.assertTrue(after.startswith("\n" + IR.README_HEADING + "\n"))
 
 
 class TheTextsRefuse(unittest.TestCase):
