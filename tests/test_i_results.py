@@ -243,6 +243,10 @@ class TheResults(unittest.TestCase):
             first, rest = REPORT.read_bytes().split(b"\n", 1)
             self.assertEqual(out, first + b"\n- the runner that ran is not byte-identical to bench/retest_runner.py in "
                              b"this tree\n" + rest)
+            # and the runner in this tree named as the one that ran: no line added, whichever runner ran
+            man["runner_sha256"] = hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest()
+            (d / "sq1" / "manifest.json").write_text(json.dumps(man))
+            self.assertEqual(self.report_of(d), REPORT.read_bytes())
         finally:
             shutil.rmtree(top, ignore_errors=True)
 

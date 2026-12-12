@@ -8726,7 +8726,7 @@ MUTATIONS += [
     ("IS45 the report of Phase I's run notes a runner change whatever the runner", 'analysis/i_report.py',
      '    if man.get("runner_sha256") != hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest():\n        notes.append("the runner that ran',
      '    if True:\n        notes.append("the runner that ran',
-     _ITR + 'test_the_committed_report_is_the_scripts'),
+     _ITR + 'test_a_run_whose_runner_is_another_is_noted_and_otherwise_the_same'),
     # analysis/i_results.py: each check of a direction, order or verdict put back to nothing
     ("IS46 the known negative is printed as held unchecked", _IRS,
      '    need(kn["verdict"] == "within 0.99 to 1.01",', '    need(True or kn["verdict"] == "within 0.99 to 1.01",',
