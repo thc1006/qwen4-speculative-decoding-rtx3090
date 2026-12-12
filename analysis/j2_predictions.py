@@ -769,7 +769,6 @@ def figures() -> str:
 
     # ---- memory
     pg, pm = peaks(PILOT_G), peaks(PILOT_M)
-    tracked_only(RUN_G)
     tmax, tn = telemetry_peak(RUN_G)
     allowed = total - MARGIN_MIB
     print(f"\n## Memory at -c {int(CTX):,}\n")

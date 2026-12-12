@@ -315,13 +315,15 @@ class TheTextFits(unittest.TestCase):
 
     def test_the_two_files_peaking_apart(self):
         real = J2.peaks
-        for arm, d in ((N1, 2), (J2.BASE, -2), (N3, -4)):
-            def peaks(rel, arm=arm, d=d):
+        # one file's arm moved, or depth 3 below depth 2 on both files alike
+        for arms, d in (((N1,), 2), ((J2.BASE,), -2), ((N3,), -4), ((N3, J2.MP.OLD[3]), -4)):
+            def peaks(rel, arms=arms, d=d):
                 p = dict(real(rel))
                 if rel == J2.PILOT_M:
-                    p[arm] += d
+                    for arm in arms:
+                        p[arm] += d
                 return p
-            with self.subTest(arm=arm), mock.patch.object(J2, "peaks", peaks):
+            with self.subTest(arms=arms), mock.patch.object(J2, "peaks", peaks):
                 stops(self, J2.figures, "the two files' peaks differ")
 
     def test_the_registered_design_dearer(self):
