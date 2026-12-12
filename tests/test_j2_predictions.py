@@ -1,0 +1,560 @@
+"""Phase J's planning script (analysis/j2_predictions.py) and the section it prints.
+
+The script's output is committed as analysis/j2_predictions_output.md, and its
+`--section` prints PREREGISTRATION.md's "## Phase J:" section whole: these tests
+run it again and compare both byte for byte, paragraph boundaries included;
+check each of its guards; hold the section to the rules the earlier sections are
+held to (every decimal one the output prints, the parts a driver reads once
+each, no other sentence pairing a limit with seconds); and run question 1's rule
+and the decision over every candidate, level and direction.
+"""
+from __future__ import annotations
+
+import contextlib
+import difflib
+import hashlib
+import io
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "analysis"))
+import d_report as D  # noqa: E402
+import j2_predictions as J2  # noqa: E402
+
+OUTPUT = ROOT / "analysis" / "j2_predictions_output.md"
+BUILD_RECORD = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
+DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
+ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
+N1, N2, N3 = J2.NEW[1], J2.NEW[2], J2.NEW[3]
+MID, TOP = J2.LEVELS
+
+
+def prereg() -> str:
+    # bytes decoded, not read_text: universal newlines would read a CRLF line as LF
+    return (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
+
+
+def section() -> str:
+    """Phase J's section as it stands: from its heading to the blank line before the next `## `, or the end."""
+    text = prereg()
+    i = text.find("\n" + J2.HEADING + "\n")
+    assert i >= 0, "PREREGISTRATION.md has no Phase J section with the script's heading"
+    rest = text[i + 1:]
+    j = rest.find("\n## ", 1)
+    return rest if j < 0 else rest[:j]
+
+
+def joined(text: str) -> str:
+    return " ".join(text.split())
+
+
+def sentences(text: str) -> list[str]:
+    return [s for s in re.split(r"\.(?=\s|$)", joined(text)) if s.strip()]
+
+
+def stops(test: unittest.TestCase, fn, why: str | None = None) -> None:
+    """fn must stop with SystemExit; a crash elsewhere reads as this check failing, not as an error."""
+    caught = None
+    with contextlib.redirect_stdout(io.StringIO()):
+        try:
+            fn()
+        except BaseException as e:
+            caught = e
+    test.assertIsInstance(caught, SystemExit, repr(caught))
+    if why:
+        test.assertIn(why, str(caught))
+
+
+def runs(fn) -> None:
+    with contextlib.redirect_stdout(io.StringIO()):
+        fn()
+
+
+def doctor_g(edit):
+    """Phase G's table with `edit` applied to a copy of it."""
+    real = J2.G.table
+
+    def doctored(attempts, *a, **k):
+        tab = {key: dict(v, row=dict(v["row"])) for key, v in real(attempts, *a, **k).items()}
+        edit(tab)
+        return tab
+    return mock.patch.object(J2.G, "table", doctored)
+
+
+def doctor_m(edit):
+    real = J2.MR.table
+
+    def doctored(attempts, *a, **k):
+        tab = {key: dict(v, row=dict(v["row"])) for key, v in real(attempts, *a, **k).items()}
+        edit(tab)
+        return tab
+    return mock.patch.object(J2.MR, "table", doctored)
+
+
+def gains_with(**change):
+    """m_gains with the named (file_depth=log change) entries moved."""
+    real = J2.m_gains
+
+    def moved(*a, **k):
+        g = dict(real(*a, **k))
+        for key, d in change.items():
+            f, n = key.split("_")
+            g[(f, int(n))] += d
+        return g
+    return mock.patch.object(J2, "m_gains", moved)
+
+
+class TheOutput(unittest.TestCase):
+    def test_the_committed_output_is_the_scripts(self):
+        p = subprocess.run([sys.executable, str(ROOT / "analysis" / "j2_predictions.py")], cwd=ROOT,
+                           capture_output=True, timeout=300, env=ENV)
+        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
+        self.assertEqual(p.stdout.decode("utf-8"), OUTPUT.read_bytes().decode("utf-8"))
+
+    def test_it_refuses_results_git_does_not_track(self):
+        # each directory it reads, alone
+        for rel, fn in ((J2.RUN_G, J2.load_g1), (J2.RUN_M, J2.load_m1), (J2.PILOT_G, J2.figures),
+                        (J2.PILOT_M, J2.figures)):
+            with self.subTest(dir=rel), mock.patch.object(
+                    J2, "untracked_or_modified", lambda r, rel=rel: [f"{r}/extra.json"] if r == rel else []):
+                stops(self, fn, f"{rel}: holds files git does not track")
+
+    def test_a_loader_problem_in_phase_ms_run_stops_it(self):
+        real = J2.MR.load
+
+        def load(run):
+            d = real(run)
+            d["problems"] = ["a planted problem"]
+            return d
+        with mock.patch.object(J2.MR, "load", load):
+            stops(self, J2.load_m1, "its loader reports problems")
+
+
+class PhaseGsRun(unittest.TestCase):
+    """load_g1's checks of Phase G's run, at each level the figures use and in every arm."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rows, cls.blocks, cls.data = J2.load_g1()
+
+    def test_a_missing_request_stops_it(self):
+        for arm in J2.G.ARMS:
+            for lv in (J2.LOW, *J2.LEVELS):
+                for doc, blk in (("b1", 0), ("c4", 5)):
+                    key = (arm, blk, J2.G.tag_of(doc, lv))
+                    with self.subTest(arm=arm, level=lv, doc=doc), doctor_g(lambda tab, key=key: tab.pop(key)):
+                        stops(self, J2.load_g1, "the figures need every request")
+
+    def test_a_cell_left_out_stops_it(self):
+        for lv in (J2.LOW, *J2.LEVELS):
+            with self.subTest(level=lv), mock.patch.object(J2.G, "left_out", lambda tab, lv=lv: {("c2", lv)}):
+                stops(self, J2.load_g1, "cells left out")
+        # a cell at a level the figures do not use is not a reason to stop
+        with mock.patch.object(J2.G, "left_out", lambda tab: {("c2", 16384)}):
+            runs(J2.load_g1)
+
+    def test_a_length_that_differs_between_blocks_stops_it(self):
+        for arm in J2.G.ARMS:
+            for lv in J2.LEVELS:
+                key = (arm, 3, J2.G.tag_of("b2", lv))
+
+                def edit(tab, key=key):
+                    tab[key]["row"]["predicted_n"] += 1
+                with self.subTest(arm=arm, level=lv), doctor_g(edit):
+                    stops(self, J2.load_g1, "differs between blocks")
+
+    def test_another_context_stops_it(self):
+        real = J2.G.load
+
+        def load(run):
+            d = real(run)
+            d["ctx"] = "122880"
+            return d
+        with mock.patch.object(J2.G, "load", load):
+            stops(self, J2.load_g1, "not 114688")
+
+
+class PhaseMsRun(unittest.TestCase):
+    def test_a_missing_request_stops_it(self):
+        rows, order, blocks, _ = J2.load_m1()
+        used = (J2.MP.OLD_BASE, J2.BASE, *(J2.MP.OLD[n] for n in (1, 2, 3)), *J2.NEW.values())
+        for arm in used:
+            for blk in (0, 9):
+                key = (arm, blk, order[len(order) // 2])
+                with self.subTest(arm=arm, block=blk), doctor_m(lambda tab, key=key: tab.pop(key)):
+                    stops(self, J2.load_m1, "the figures need every request")
+
+    def test_a_prompt_left_out_stops_it(self):
+        with mock.patch.object(J2.MR, "left_out", lambda tab: {"some_prompt"}):
+            stops(self, J2.load_m1, "prompts left out")
+
+
+class TheInputs(unittest.TestCase):
+    def test_a_pattern_no_line_matches(self):
+        stops(self, lambda: J2.grab(J2.M_REPORT, r"^no such line$"), "no line matches")
+
+    def test_phase_ms_known_negative_line_otherwise(self):
+        real = J2.read
+
+        def read(rel):
+            t = real(rel)
+            return t.replace("within 0.99 to 1.01; text holds", "within 0.99 to 1.01; text fails") \
+                if rel == J2.M_REPORT else t
+        with mock.patch.object(J2, "read", read):
+            stops(self, J2.m_known_negative, "no line matches")
+        self.assertEqual(J2.m_known_negative(), ("1.0003", "0.9994", "1.0012"))
+
+    def test_no_hang_limits_stops_it(self):
+        for got in (None, {65536: 180}):
+            with self.subTest(limits=got), mock.patch.object(J2.G, "registered_limits", lambda top, got=got: got):
+                stops(self, J2.figures, "gives no hang limits")
+
+    def fallback(self, edit):
+        man = json.loads((ROOT / J2.FALLBACK_MANIFEST).read_bytes())
+        edit(man)
+        tmp = tempfile.TemporaryDirectory(prefix="qwen4-j2-")
+        self.addCleanup(tmp.cleanup)
+        p = Path(tmp.name) / "manifest.json"
+        p.write_text(json.dumps(man), encoding="utf-8")
+        return mock.patch.object(J2, "FALLBACK_MANIFEST", str(p))
+
+    def test_a_fallback_manifest_with_other_levels(self):
+        def edit(man):
+            man["lengths"][-1] = 97280
+        with self.fallback(edit):
+            stops(self, J2.figures, "levels")
+
+    def test_a_fallback_manifest_whose_lower_prompts_differ(self):
+        def edit(man):
+            low = next(x for x in man["prompts"] if x["length"] == 65536)
+            low["n_tokens"]["on"] += 1
+        with self.fallback(edit):
+            stops(self, J2.figures, "its prompts below the top level are not")
+
+    def test_a_pilot_record_without_a_peak(self):
+        tmp = tempfile.TemporaryDirectory(prefix="qwen4-j2-")
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name) / "m1"
+        d.mkdir()
+        (d / "arm__rep0.json").write_text(json.dumps({"arm": "arm", "load_pilot": {}}), encoding="utf-8")
+        with mock.patch.object(J2, "untracked_or_modified", lambda r: []):
+            stops(self, lambda: J2.peaks(tmp.name), "no load_pilot.peak_mib")
+        (d / "arm__rep0.json").unlink()
+        with mock.patch.object(J2, "untracked_or_modified", lambda r: []):
+            stops(self, lambda: J2.peaks(tmp.name), "no load pilot records")
+
+
+class TheTextFits(unittest.TestCase):
+    """figures() stops when Phase G's or Phase M's data no longer fit the words it prints."""
+
+    def test_a_code_response_below_the_cap(self):
+        def edit(tab):
+            for (a, b, t), v in tab.items():
+                if t == J2.G.tag_of("c3", MID):
+                    v["row"]["predicted_n"] = 500
+        with doctor_g(edit):
+            stops(self, J2.figures, "Phase G's lengths are not what the text says")
+
+    def test_a_book_response_at_the_cap(self):
+        def edit(tab):
+            for (a, b, t), v in tab.items():
+                if t == J2.G.tag_of("b2", TOP):
+                    v["row"]["predicted_n"] = J2.GEN
+        with doctor_g(edit):
+            stops(self, J2.figures, "Phase G's lengths are not what the text says")
+
+    def test_mtps_prompt_time_otherwise(self):
+        # depth 1's prompt 5 % slower than depth 2's, or no slower than the baseline's, at either level
+        for lv in J2.LEVELS:
+            for arm, f in ((J2.G_N1, 1.05), (J2.G_BASE, 1.12)):
+                def edit(tab, lv=lv, arm=arm, f=f):
+                    for (a, b, t), v in tab.items():
+                        if a == arm and t.endswith(f"_{lv}"):
+                            v["row"]["prompt_ms"] *= f
+                with self.subTest(level=lv, arm=arm), doctor_g(edit):
+                    stops(self, J2.figures, "MTP's prompt time differs")
+
+    def test_the_capped_cells_would_keep_enough_documents(self):
+        with mock.patch.object(J2, "MAX_DOCS_OUT", 5):
+            stops(self, J2.figures, "would keep enough documents")
+
+    def test_phase_gs_choice_otherwise(self):
+        # shown at both levels, and at neither
+        for near in (0.99, 0.96):
+            with self.subTest(near=near), mock.patch.object(J2, "NEAR", near):
+                stops(self, J2.figures, "Phase G's choice is not shown")
+
+    def test_depth_2s_margin_not_shrinking(self):
+        real = J2.g_estimate
+
+        def g_estimate(rows, a, b, lv, blocks):
+            v = real(rows, a, b, lv, blocks)
+            return v + 0.05 if (a, b, lv) == (J2.G_N2, J2.G_N1, TOP) else v
+        with mock.patch.object(J2, "g_estimate", g_estimate):
+            stops(self, J2.figures, "does not shrink")
+
+    def test_phase_ms_head_otherwise(self):
+        for change in ({"new_1": 0.02}, {"new_2": -0.05}, {"new_3": -0.10}):
+            with self.subTest(change=change), gains_with(**change):
+                stops(self, J2.figures, "Phase M's head is not slower")
+
+    def test_a_scenario_with_the_old_file_at_depth_1_not_below(self):
+        with gains_with(old_2=-0.12, new_2=-0.05):
+            stops(self, J2.figures, "is not below the new file at depth 2")
+
+    def test_a_model_that_does_not_give_depth_2(self):
+        with gains_with(new_3=0.2):
+            stops(self, J2.figures, "prediction 4's words do not fit")
+
+    def test_the_two_files_peaking_apart(self):
+        real = J2.peaks
+        for arm, d in ((N1, 2), (J2.BASE, -2), (N3, -4)):
+            def peaks(rel, arm=arm, d=d):
+                p = dict(real(rel))
+                if rel == J2.PILOT_M:
+                    p[arm] += d
+                return p
+            with self.subTest(arm=arm), mock.patch.object(J2, "peaks", peaks):
+                stops(self, J2.figures, "the two files' peaks differ")
+
+    def test_the_registered_design_dearer(self):
+        arms, _, loses = J2.OPTIONS["a"]
+        with mock.patch.dict(J2.OPTIONS, {"a": (arms, 4, loses)}):
+            stops(self, J2.figures, "not cheaper than five arms")
+
+    def test_a_wrapped_line_that_reads_as_markdown(self):
+        for lead in ("- ", "1. ", "# ", "| ", "> "):
+            unit = "x" * 77 + " " + lead + "more words"
+            with self.subTest(lead=lead):
+                stops(self, lambda: J2.wrap(unit), "reads as Markdown")
+        self.assertEqual(J2.wrap("a 5 % b"), "a 5 % b")
+
+
+def at(*pairs):
+    return {p: True for p in pairs}
+
+
+class TheRule(unittest.TestCase):
+    """Question 1's rule over each candidate, each level and both directions."""
+
+    def est(self, e=None):
+        out = {(x, lv): 1.0 for x in J2.CANDIDATES for lv in J2.LEVELS}
+        out.update(e or {})
+        return out
+
+    def test_nothing_shown_keeps_the_old_file_at_depth_1(self):
+        self.assertEqual(J2.rule({}, self.est()), J2.O1)
+
+    def test_one_level_alone_keeps_the_old_file_at_depth_1(self):
+        for x in J2.CANDIDATES:
+            for lv in J2.LEVELS:
+                with self.subTest(candidate=x, level=lv):
+                    self.assertEqual(J2.rule(at((x, lv)), self.est({(x, lv): 1.08})), J2.O1)
+
+    def test_both_levels_leave_for_that_candidate(self):
+        for x in J2.CANDIDATES:
+            with self.subTest(candidate=x):
+                self.assertEqual(J2.rule(at((x, MID), (x, TOP)), self.est()), x)
+
+    def test_one_candidate_at_each_level_keeps_the_old_file(self):
+        for a, b in ((N2, N3), (N3, N2)):
+            with self.subTest(at_mid=a):
+                self.assertEqual(J2.rule(at((a, MID), (b, TOP)), self.est()), J2.O1)
+
+    def test_the_smaller_depth_unless_the_larger_is_more_than_2_percent_faster(self):
+        both = at(*((x, lv) for x in J2.CANDIDATES for lv in J2.LEVELS))
+        # depth 3 faster by 1 %: depth 2; by 3 %: depth 3; depth 2 the faster: depth 2
+        self.assertEqual(J2.rule(both, self.est({(N2, MID): 1.06, (N2, TOP): 1.06, (N3, MID): 1.0706,
+                                                 (N3, TOP): 1.0706})), N2)
+        self.assertEqual(J2.rule(both, self.est({(N2, MID): 1.06, (N2, TOP): 1.06, (N3, MID): 1.0918,
+                                                 (N3, TOP): 1.0918})), N3)
+        self.assertEqual(J2.rule(both, self.est({(N2, MID): 1.10, (N2, TOP): 1.10, (N3, MID): 1.06,
+                                                 (N3, TOP): 1.06})), N2)
+
+    def test_at_exactly_2_percent_the_smaller_depth_stays(self):
+        both = at(*((x, lv) for x in J2.CANDIDATES for lv in J2.LEVELS))
+        self.assertEqual(J2.rule(both, self.est({(N2, MID): 0.98, (N2, TOP): 0.98, (N3, MID): 1.0,
+                                                 (N3, TOP): 1.0})), N2)
+
+    def test_just_beyond_2_percent_the_larger_depth(self):
+        both = at(*((x, lv) for x in J2.CANDIDATES for lv in J2.LEVELS))
+        self.assertEqual(J2.rule(both, self.est({(N2, MID): 0.9795, (N2, TOP): 0.9795, (N3, MID): 1.0,
+                                                 (N3, TOP): 1.0})), N3)
+
+    def test_each_candidate_is_taken_at_its_smaller_estimate(self):
+        # depth 3 the higher at 65,536 by far, but lower at 113,664: its smaller estimate decides
+        both = at(*((x, lv) for x in J2.CANDIDATES for lv in J2.LEVELS))
+        for lo_at in J2.LEVELS:
+            hi_at = TOP if lo_at == MID else MID
+            e = {(N2, MID): 1.06, (N2, TOP): 1.06, (N3, hi_at): 1.20, (N3, lo_at): 1.05}
+            with self.subTest(depth_3_low_at=lo_at):
+                self.assertEqual(J2.rule(both, self.est(e)), N2)
+            e = {(N3, MID): 1.10, (N3, TOP): 1.10, (N2, hi_at): 1.20, (N2, lo_at): 1.05}
+            with self.subTest(depth_2_low_at=lo_at):
+                self.assertEqual(J2.rule(both, self.est(e)), N3)
+
+    def test_the_reference_is_the_higher_smaller_estimate(self):
+        # depth 2 the reference: depth 3 near it is not chosen over it; a passing depth 3 alone is
+        both = at(*((x, lv) for x in J2.CANDIDATES for lv in J2.LEVELS))
+        self.assertEqual(J2.rule(both, self.est({(N2, MID): 1.12, (N2, TOP): 1.12, (N3, MID): 1.05,
+                                                 (N3, TOP): 1.05})), N2)
+        self.assertEqual(J2.rule(at((N3, MID), (N3, TOP)), self.est({(N2, MID): 1.12, (N2, TOP): 1.12})), N3)
+
+
+class TheDecision(unittest.TestCase):
+    ALL = {x: True for x in J2.SETTINGS}
+
+    def test_no_decision_without_verdicts_or_a_positive_control(self):
+        for gated, pc in ((True, True), (False, False), (True, False)):
+            with self.subTest(gated=gated, pc=pc):
+                self.assertIsNone(J2.setting(gated, pc, set(), N2, self.ALL))
+                self.assertEqual(J2.setting(gated, pc, {J2.O1}, N2, self.ALL), "none")
+
+    def test_the_chosen_arm_when_eligible(self):
+        for x in J2.SETTINGS:
+            with self.subTest(chosen=x):
+                self.assertEqual(J2.setting(False, True, set(), x, self.ALL), x)
+
+    def test_an_ineligible_choice_falls_to_the_old_file_then_the_smaller_depth(self):
+        self.assertEqual(J2.setting(False, True, set(), N3, {J2.O1: True, N2: True, N3: False}), J2.O1)
+        self.assertEqual(J2.setting(False, True, set(), N3, {J2.O1: False, N2: True, N3: False}), N2)
+        self.assertEqual(J2.setting(False, True, set(), N2, {J2.O1: False, N2: False, N3: True}), N3)
+        self.assertEqual(J2.setting(False, True, set(), N2, {}), "none")
+
+    def test_an_arm_failing_the_crash_rule_is_not_eligible(self):
+        self.assertEqual(J2.setting(False, True, {N3}, N3, self.ALL), J2.O1)
+        self.assertEqual(J2.setting(False, True, {J2.O1}, J2.O1, self.ALL), N2)
+        self.assertEqual(J2.setting(False, True, {J2.O1, N3}, J2.O1, {J2.O1: True, N3: True}), "none")
+
+    def test_a_depth_2_arm_failing_takes_no_decision(self):
+        for arm in (N2, J2.NOSTREAM):
+            with self.subTest(arm=arm):
+                self.assertIsNone(J2.setting(False, True, {arm}, N3, self.ALL))
+                self.assertEqual(J2.setting(False, True, {arm, J2.O1}, N3, self.ALL), "none")
+
+
+class TheConstants(unittest.TestCase):
+    def test_every_design_has_the_blocks_the_square_needs(self):
+        for key, (arms, nb, _) in J2.OPTIONS.items():
+            with self.subTest(design=key):
+                need = len(arms) if len(arms) % 2 == 0 else 2 * len(arms)
+                self.assertEqual(nb % need, 0)
+                self.assertEqual(len(set(arms)), len(arms))
+        self.assertEqual(J2.OPTIONS[J2.REGISTERED][:2], (J2.ARMS, J2.BLOCKS))
+
+    def test_the_levels(self):
+        lv = J2.lv_pct
+        self.assertEqual((lv(J2.KN_LEVEL), lv(J2.PC_LEVEL), lv(J2.CHOICE_ONE_SIDED), lv(J2.CHOICE_TWO_SIDED),
+                          lv(J2.Q2_LEVEL)), ("90", "99.17", "97.5", "95", "97.5"))
+        self.assertEqual(J2.SETTINGS, (J2.O1, N2, N3))
+        self.assertEqual(J2.ARMS, (J2.BASE, J2.O1, N1, N2, N3, J2.NOSTREAM))
+
+
+class TheSection(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        p = subprocess.run([sys.executable, str(ROOT / "analysis" / "j2_predictions.py"), "--section"], cwd=ROOT,
+                           capture_output=True, timeout=300, env=ENV)
+        cls.rc, cls.err, cls.sec = p.returncode, p.stderr.decode("utf-8", "replace"), p.stdout.decode("utf-8")
+
+    def setUp(self):
+        # a script that stops fails each test by assertion, not as an error of the class
+        self.assertEqual(self.rc, 0, self.err)
+
+    def test_the_section_is_the_scripts(self):
+        # heading to the end of the section: an insertion, deletion, rewrap, joined or split paragraph, or
+        # word change anywhere in it fails here
+        mine = section()
+        if mine != self.sec:
+            diff = "\n".join(difflib.unified_diff(self.sec.splitlines(), mine.splitlines(), "the script's",
+                                                  "PREREGISTRATION.md", lineterm="", n=1))
+            self.fail("Phase J's section is not the script's:\n" + diff)
+
+    def test_the_section_follows_phase_m_and_stands_apart(self):
+        text = prereg()
+        i = text.index("\n" + J2.HEADING + "\n")
+        self.assertEqual(text[i - 1:i + 1], "\n\n")
+        self.assertNotEqual(text[i - 2:i - 1], "\n")
+        self.assertEqual(text.count("\n## Phase J:"), 1)
+        before = text[:i]
+        self.assertGreater(before.rfind("\n## Phase M:"), before.rfind("\n## Phase I:"))
+        self.assertEqual(before.rfind("\n## "), before.rfind("\n## Phase M:"))
+        after = text[i + 1 + len(self.sec):]
+        self.assertTrue(after == "" or after.startswith("\n## "), after[:40])
+
+    def test_every_decimal_in_the_section_is_one_the_output_prints(self):
+        out = set(DECIMAL.findall(OUTPUT.read_text(encoding="utf-8")))
+        self.assertEqual(sorted(set(DECIMAL.findall(section())) - out), [])
+
+    def test_the_predictions_are_the_outputs_word_for_word(self):
+        out = OUTPUT.read_text(encoding="utf-8")
+        listed = re.search(r"^## Predictions, as registered\n\n(1\. .*?)\n\n", out, re.M | re.S)
+        mine = re.search(r"^(1\. The known negative holds.*?)\n\nPrediction 4 turns on", section(), re.M | re.S)
+        self.assertIsNotNone(listed)
+        self.assertIsNotNone(mine)
+        self.assertEqual(joined(mine.group(1)), joined(listed.group(1)))
+        self.assertEqual(len(re.findall(r"^\d\. ", mine.group(1), re.M)), 5)
+
+    def test_the_manifests_and_the_build_record_are_the_files(self):
+        sec = joined(section())
+        for rel in (J2.MANIFEST, J2.FALLBACK_MANIFEST):
+            sha = hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()
+            with self.subTest(manifest=rel):
+                self.assertEqual(re.findall(rf"`{re.escape(rel)}`, sha256 `([0-9a-f]{{64}})`", sec), [sha])
+        rec = hashlib.sha256(BUILD_RECORD.read_bytes()).hexdigest()
+        self.assertEqual(re.findall(r"PROVENANCE\.txt` \(sha256 ([0-9a-f]{64})\)", sec), [rec])
+
+    def test_the_hang_is_stated_once_and_no_other_sentence_pairs_a_limit_with_seconds(self):
+        sec = joined(section())
+        self.assertEqual(re.findall(r"is a hang: (\d+) s at 65,536 and (\d+) s at 113,664\.", sec),
+                         [("180", "300")])
+        self.assertEqual({k: v for k, v in J2.G.registered_limits(TOP).items() if k in J2.LEVELS},
+                         {MID: 180, TOP: 300})
+        pairs = [s.strip() for s in sentences(section())
+                 if re.search(r"limit", s, re.I) and re.search(r"[0-9]+ s\b", s)]
+        self.assertEqual(len(pairs), 2, pairs)
+        self.assertTrue(pairs[0].startswith("- A request unanswered within its level's limit while its server "
+                                            "lives is a hang: 180 s"), pairs[0])
+        self.assertIn("a request's limit is 900 s", pairs[1])
+
+    def test_the_addendum_forms_appear_once(self):
+        sec = joined(section())
+        for form in ("`J_CTX=C`", "`J_MANIFEST_SHA256=H`", "`J_REQUEST_LIMITS=65536:A,T:B`"):
+            with self.subTest(form=form):
+                self.assertEqual(sec.count(form), 1)
+        self.assertNotIn("BENCH_REQUEST_LIMITS", sec)
+
+    def test_the_section_fits_78_columns(self):
+        self.assertEqual([x for x in section().splitlines()[1:] if len(x) > 78], [])
+
+    def test_the_arms_and_levels_are_the_scripts(self):
+        sec = joined(section())
+        self.assertIn(f"Six, in one 6 x 6 Williams square, six blocks, row order shuffled with seed {J2.SEED}", sec)
+        for arm in J2.ARMS:
+            with self.subTest(arm=arm):
+                self.assertIn(f"`{arm}`", sec)
+        lv = J2.lv_pct
+        self.assertIn(f"over the window, {lv(J2.PC_LEVEL)} % (Bonferroni over the six)", sec)
+        self.assertIn(f"one-sided {lv(J2.CHOICE_ONE_SIDED)} % upper bound of that ratio (the upper end of the "
+                      f"two-sided {lv(J2.CHOICE_TWO_SIDED)} % interval) lies below 0.98", sec)
+        self.assertIn(f"{lv(J2.Q2_LEVEL)} % (Bonferroni over the two levels)", sec)
+        self.assertIn("four of the six blocks in which every request it uses counted", sec)
+        self.assertIn("`max_tokens` 512", sec)
+
+    def test_the_seed_is_new(self):
+        text = prereg()
+        others = set(re.findall(r"\bseed (2026\d{4})\b", joined(text[:text.index(J2.HEADING)])))
+        others |= {str(v["seed"]) for v in D.RUNS.values()}
+        self.assertNotIn(str(J2.SEED), others)
+        self.assertEqual(re.findall(r"\bseed (2026\d{4})\b", joined(section())), [str(J2.SEED)] * 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
