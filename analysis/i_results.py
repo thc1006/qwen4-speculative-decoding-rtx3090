@@ -706,7 +706,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         para(q1_line,
              f"Most responses stopped well before 2,048 tokens: only {min(n1024)} to {max(n1024)} of each arm's "
              f"{r['prompts'] * r['blocks']} reached 1,024 tokens, and {min(n2048)} to {max(n2048)} reached 2,048.",
-             f"Its one-sided upper bounds against depths 1, 3 and 4 were "
+             f"Depth 2's one-sided upper bounds against depths 1, 3 and 4 were "
              f"{listed([ch[(d, 'all')]['hi'] for d in ALTS])} over the 100 prompts and "
              f"{listed([ch[(d, 'long')]['hi'] for d in ALTS])} over the long set, each above {q1_bound}.",
              f"Depth {best} had the highest estimate against no speculation, {pos[best]['ratio']}, and depth 2 ran at "

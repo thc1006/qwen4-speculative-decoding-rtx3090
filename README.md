@@ -696,8 +696,8 @@ its 98.75 % interval above 1.01; the tokens a step are described, not judged.
 Question 1: depth 2 was not shown more than 2 % slower than depth 1, 3 or 4 on
 either set with responses of up to 2,048 tokens, so no alternative passes and
 depth 2 stays. Most responses stopped well before 2,048 tokens: only 156 to
-168 of each arm's 600 reached 1,024 tokens, and 36 to 60 reached 2,048. Its
-one-sided upper bounds against depths 1, 3 and 4 were 1.1339, 1.0023 and
+168 of each arm's 600 reached 1,024 tokens, and 36 to 60 reached 2,048. Depth
+2's one-sided upper bounds against depths 1, 3 and 4 were 1.1339, 1.0023 and
 1.0211 over the 100 prompts and 1.1087, 1.0314 and 1.0740 over the long set,
 each above 0.98. Depth 3 had the highest estimate against no speculation,
 1.4550, and depth 2 ran at 0.9892 of it; over the long set depth 2's estimate
