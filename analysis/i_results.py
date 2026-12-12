@@ -30,6 +30,8 @@ import textwrap
 from datetime import datetime
 from pathlib import Path
 
+import m_results as MR
+
 ROOT = Path(__file__).resolve().parents[1]
 DATE = "2026-12-12"
 RESULTS = "### Phase I results, "
@@ -38,12 +40,15 @@ README_HEADING = "### I: MTP depth on responses of up to 2,048 tokens"
 ANCHOR = "#i-mtp-depth-on-responses-of-up-to-2048-tokens"
 M_ANCHOR = "#m-the-mtp-head-of-2026-12-07"
 M_REPORT = ROOT / "analysis" / "m_report_m1_20261210_164550.md"
+M_RUN = ROOT / "results" / "m1_20261210_164550"
 PIECES = ROOT / "analysis" / "h_prompts_pieces.md"
 DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
 WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten",
          11: "eleven"}
-KIND = {"code": "code", "math": "maths", "brainstorming": "brainstorming", "creative_writing": "creative writing",
-        "general_qa": "general questions"}
+KIND = {"brainstorming": "brainstorming", "classification": "classification", "closed_qa": "closed questions",
+        "code": "code", "creative_writing": "creative writing", "general_qa": "general questions",
+        "information_extraction": "information extraction", "math": "maths", "open_qa": "open questions",
+        "summarization": "summarisation"}
 BASE = "baseline-pr33778-mtp1207"
 NOSTREAM = "spec-mtpe-n2-pr33778-mtp1207-nostream"
 DEPTHS = (1, 2, 3, 4)
@@ -221,13 +226,17 @@ def facts(rep: str) -> dict:
 
 
 def m_facts() -> dict:
-    """Phase M's two figures the README's shared parts quote: its requests counted and its setting."""
+    """Phase M's figures the README's shared parts quote: its requests counted, its setting, and the
+    requests on the prompts processed in a piece of 150 to 340 tokens, as analysis/m_results.py
+    reads them from its run."""
     rep = M_REPORT.read_text(encoding="utf-8")
     m = re.search(r"^# Phase M, \S+: (\d+) of (\d+) requests counted$", rep, re.M)
     need(m is not None and m.group(1) == m.group(2), "Phase M's report did not count every request")
     s = re.search(r"^- the reference: depth \d; .*; chosen: depth (\d); the new file's setting: depth (\d)$", rep, re.M)
     need(s is not None and s.group(1) == s.group(2), "Phase M's report gives no setting")
-    return {"total": int(m.group(1)), "setting": int(s.group(2))}
+    mr = MR.run_facts(M_RUN)
+    return {"total": int(m.group(1)), "setting": int(s.group(2)), "piece_prompts": mr["piece_prompts"],
+            "piece_requests": mr["piece_requests"]}
 
 
 # ---- the registration and the run --------------------------------------------------------
@@ -439,13 +448,33 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     for d in (3, 4):
         need(float(q1w[d][1][0]) < 1 < min(float(q1w[d][2][0]), float(q1w[d][3][0])), f"depth {d} by window")
     need(float(q1w[1][1][0]) > max(float(q1w[1][2][0]), float(q1w[1][3][0])) > 1, "depth 1 by window")
-    for kd in ("code", "math"):
+    # every kind, grouped by the depth at which its rate against no speculation is highest; those
+    # highest at the deepest depth are said to rise at every depth, and depth 2 over depth 3 is above
+    # 1 exactly for the kinds highest at depth 2 or below
+    need(sorted(k) == sorted(KIND), "the kinds are not the ten the text names")
+    groups: dict = {}
+    for kd in sorted(k):
         v = [float(k[kd][("pos", n)]) for n in DEPTHS]
-        need(all(a < b for a, b in zip(v, v[1:])) and float(k[kd][("q1", 3)]) < 1, f"{kd} does not rise at every depth")
-    three = ("brainstorming", "creative_writing", "general_qa")
-    for kd in three:
-        v = [float(k[kd][("pos", n)]) for n in DEPTHS]
-        need(max(v) == v[1] and float(k[kd][("q1", 3)]) > 1, f"{kd} is not highest at depth 2")
+        need(len(set(v)) == len(DEPTHS), f"{kd}: two depths tie")
+        b = DEPTHS[v.index(max(v))]
+        need(b != DEPTHS[0], f"{kd} is highest at depth 1")
+        if b == DEPTHS[-1]:
+            need(all(a < c for a, c in zip(v, v[1:])), f"{kd} is highest at depth 4 without rising at every depth")
+        need((float(k[kd][("q1", 3)]) > 1) == (b <= 2),
+             f"{kd}: the depth it is highest at and depth 2 over depth 3 disagree")
+        groups.setdefault(b, []).append(kd)
+    need(sorted(groups) == [2, 3, 4], "the kinds do not fall into the three groups the text names")
+
+    def by_kind(q1: bool) -> str:
+        """The kinds rising at every depth, then those highest at depth 2 and at depth 3."""
+        def tail(g):
+            return f", and depth 2 over depth 3 was {listed([k[x][('q1', 3)] for x in g])}" if q1 else ""
+        g4, g2, g3 = groups[4], groups[2], groups[3]
+        return (f"on {listed([KIND[x] for x in g4])} the rate against no speculation rose at every depth from 1 to "
+                f"4, from {listed([k[x][('pos', 1)] for x in g4])} at depth 1 to "
+                f"{listed([k[x][('pos', 4)] for x in g4])} at depth 4{tail(g4)}; on {listed([KIND[x] for x in g2])} "
+                f"it was highest at depth 2, {listed([k[x][('pos', 2)] for x in g2])}{tail(g2)}; and on "
+                f"{listed([KIND[x] for x in g3])} at depth 3, {listed([k[x][('pos', 3)] for x in g3])}{tail(g3)}")
     lt = f["late"]
     need(sorted(lt) == sorted(streamed) and all(lt[a][1] == lt[a][3] == 0 for a in streamed if a != BASE)
          and lt[BASE][3] == 0 and lt[BASE][1] > 0, "the window ends placed late")
@@ -465,6 +494,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     tm = r
     hours = f"{tm['secs'] / 3600:.1f}"
     need(float(g["cost"][3]) < tm["secs"] / 3600 < float(g["cost"][1]), "the square's length against \"Cost\"")
+    # "far fewer ran to 2,048 than it took": at the baseline and depths 1 to 3 "Cost" took at least every
+    # response to the long set's prompts in every block to run to 2,048
+    need(max(n2048) * 2 < f["long"] * r["blocks"], "the responses that ran to 2,048 tokens are not far fewer")
     w2n = [wd[(n, 2)]["prompts"] for n in DEPTHS]
     w3n = [wd[(n, 3)]["prompts"] for n in DEPTHS]
     pcs = [pos[n]["ratio"] for n in DEPTHS]
@@ -536,7 +568,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"{tm['rc']:%H:%M:%S}.",
              f"Report: `analysis/{report.name}` (`analysis/i_report.py`, which reproduces it byte for byte from the "
              "run's directory).", "The run gives verdicts."),
-        para("The square was shorter than \"Cost\" because far fewer responses ran past 512 tokens than it took: of "
+        para("The square was shorter than \"Cost\" because far fewer responses ran to 2,048 tokens than it took: of "
              f"each arm's {r['prompts'] * r['blocks']} responses, {min(n1024)} to {max(n1024)} reached 1,024 tokens "
              f"and {min(n2048)} to {max(n2048)} reached 2,048, while \"Cost\" took every response Phase M cut at 512 "
              "tokens to run on to 2,048, and on the new file Phase M had cut every response to the long set's "
@@ -636,13 +668,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"{listed([f['weighted'][(arm(2), arm(d))] for d in ALTS])} of depths 1, 3 and 4, and streamed at "
              f"{f['weighted'][(arm(2), NOSTREAM)]} of not streamed.",
              f"Of each arm's responses, {min(cut)} to {max(cut)} reached 2,048 tokens with no answer text.",
-             "By kind of prompt (geometric means of per-request ratios), on code and maths the rate against no "
-             "speculation rose at every depth from 1 to 4, from "
-             f"{k['code'][('pos', 1)]} and {k['math'][('pos', 1)]} at depth 1 to {k['code'][('pos', 4)]} and "
-             f"{k['math'][('pos', 4)]} at depth 4, and depth 2 over depth 3 was {k['code'][('q1', 3)]} and "
-             f"{k['math'][('q1', 3)]}; on {listed([KIND[x] for x in three])} it was highest at depth 2, "
-             f"{listed([k[x][('pos', 2)] for x in three])}, and depth 2 over depth 3 was "
-             f"{listed([k[x][('q1', 3)] for x in three])}.",
+             f"By kind of prompt (geometric means of per-request ratios), {by_kind(True)}.",
              f"Of the window ends, {lt[BASE][1]} of the baseline's {lt[BASE][2]} in window 1 were placed late, and "
              "none at any depth with MTP; in the median request of every streamed arm the client's span between "
              f"the first and last step ends was the server's ({f['receive'][BASE]}).",
@@ -678,6 +704,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"Over whole responses each depth was faster than no speculation, its {pc_lv} % interval above 1.01; "
              "the tokens a step are described, not judged."),
         para(q1_line,
+             f"Most responses stopped well before 2,048 tokens: only {min(n1024)} to {max(n1024)} of each arm's "
+             f"{r['prompts'] * r['blocks']} reached 1,024 tokens, and {min(n2048)} to {max(n2048)} reached 2,048.",
              f"Its one-sided upper bounds against depths 1, 3 and 4 were "
              f"{listed([ch[(d, 'all')]['hi'] for d in ALTS])} over the 100 prompts and "
              f"{listed([ch[(d, 'long')]['hi'] for d in ALTS])} over the long set, each above {q1_bound}.",
@@ -711,12 +739,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"{min(n1024)} to {max(n1024)} and {min(n2048)} to {max(n2048)} of each arm's "
              f"{r['prompts'] * r['blocks']} that ran that far, so the change is confounded with the kind of prompt, "
              "as the registration says."),
-        para("By kind of prompt (geometric means of per-request ratios, described, not judged), on code and maths "
-             "MTP's rate against no speculation rose at every depth from 1 to 4, from "
-             f"{k['code'][('pos', 1)]} and {k['math'][('pos', 1)]} at depth 1 to {k['code'][('pos', 4)]} and "
-             f"{k['math'][('pos', 4)]} at depth 4.",
-             f"On {listed([KIND[x] for x in three])} it was highest at depth 2, "
-             f"{listed([k[x][('pos', 2)] for x in three])}."),
+        para(f"By kind of prompt (geometric means of per-request ratios, described, not judged), {by_kind(False)}."),
         para("Weighted by tokens (described, not judged), depths 1 to 4 ran at "
              f"{listed([f['weighted'][(arm(n), BASE)] for n in DEPTHS])} of no speculation.",
              f"In decode windows the card drew {pw[BASE][1]} W without speculation and {min(mtp_w)} to "
@@ -756,7 +779,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"Over whole responses, decoding ran {listed(pcs)} times as fast as without speculation at depths 1 to 4, "
         f"and depth 2 was not shown more than 2 % slower than depth 1, 3 or 4 on Phase H's {r['prompts']} prompts or "
         f"on the {f['long']} at which every response of Phase H's #33778 build had run to 512 tokens, so it "
-        "stays.",
+        f"stays, though only {min(n1024)} to {max(n1024)} of each arm's {r['prompts'] * r['blocks']} responses "
+        "reached 1,024 tokens.",
         f"In tokens 513 to 1,024, at {min(w2n)} to {max(w2n)} prompts, MTP's gain was not shown to change at any "
         "depth; too few responses ran to 2,048 tokens to judge tokens 1,025 to 2,048.",
         f"Later phases keep the {f['later'][1]} file at depth {f['later'][2]} for one request at a time.",
@@ -789,7 +813,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "of them on the 17 prompts processed in part as 150 to 340 tokens at once; it ran no arm with the offsets "
         "either.",
         f"Phase M, on the same prompts, at stock clocks and the default `-ub`, had no crash in {mf['total']:,} "
-        "requests, 1,700 of them on those 17 prompts, and ran no arm with the offsets.",
+        f"requests, {mf['piece_requests']:,} of them on those {mf['piece_prompts']} prompts, and ran no arm with "
+        "the offsets.",
         f"Phase I, on the same prompts with responses of up to 2,048 tokens, at stock clocks and the default `-ub`, "
         f"had no crash in {total:,} requests, {tm['piece_requests']:,} of them on those {tm['piece_prompts']} "
         "prompts, and ran no arm with the offsets.")

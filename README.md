@@ -85,7 +85,8 @@ H, M and I have run. Phases G, H, M and I ran at stock clocks.
   decoding ran 1.2868, 1.4392, 1.4550 and 1.4393 times as fast as without
   speculation at depths 1 to 4, and depth 2 was not shown more than 2 % slower
   than depth 1, 3 or 4 on Phase H's 100 prompts or on the 51 at which every
-  response of Phase H's #33778 build had run to 512 tokens, so it stays. In
+  response of Phase H's #33778 build had run to 512 tokens, so it stays,
+  though only 156 to 168 of each arm's 600 responses reached 1,024 tokens. In
   tokens 513 to 1,024, at 21 to 24 prompts, MTP's gain was not shown to change
   at any depth; too few responses ran to 2,048 tokens to judge tokens 1,025 to
   2,048. Later phases keep the new file at depth 2 for one request at a time.
@@ -694,12 +695,14 @@ its 98.75 % interval above 1.01; the tokens a step are described, not judged.
 
 Question 1: depth 2 was not shown more than 2 % slower than depth 1, 3 or 4 on
 either set with responses of up to 2,048 tokens, so no alternative passes and
-depth 2 stays. Its one-sided upper bounds against depths 1, 3 and 4 were
-1.1339, 1.0023 and 1.0211 over the 100 prompts and 1.1087, 1.0314 and 1.0740
-over the long set, each above 0.98. Depth 3 had the highest estimate against
-no speculation, 1.4550, and depth 2 ran at 0.9892 of it; over the long set
-depth 2's estimate was above each alternative's. Depth 2: the depth question 1
-gives, and it is eligible.
+depth 2 stays. Most responses stopped well before 2,048 tokens: only 156 to
+168 of each arm's 600 reached 1,024 tokens, and 36 to 60 reached 2,048. Its
+one-sided upper bounds against depths 1, 3 and 4 were 1.1339, 1.0023 and
+1.0211 over the 100 prompts and 1.1087, 1.0314 and 1.0740 over the long set,
+each above 0.98. Depth 3 had the highest estimate against no speculation,
+1.4550, and depth 2 ran at 0.9892 of it; over the long set depth 2's estimate
+was above each alternative's. Depth 2: the depth question 1 gives, and it is
+eligible.
 
 In window 2 MTP's gain over no speculation, against the same responses' window
 1, was 0.9951, 1.0007, 0.9902 and 0.9854 at depths 1 to 4, over the 21 to 24
@@ -729,10 +732,12 @@ different requests: window 1 holds every response, windows 2 and 3 only the
 confounded with the kind of prompt, as the registration says.
 
 By kind of prompt (geometric means of per-request ratios, described, not
-judged), on code and maths MTP's rate against no speculation rose at every
-depth from 1 to 4, from 1.3763 and 1.3731 at depth 1 to 1.8702 and 1.8214 at
-depth 4. On brainstorming, creative writing and general questions it was
-highest at depth 2, 1.2686, 1.2725 and 1.2961.
+judged), on closed questions, code, maths and summarisation the rate against
+no speculation rose at every depth from 1 to 4, from 1.3144, 1.3763, 1.3731
+and 1.2956 at depth 1 to 1.5819, 1.8702, 1.8214 and 1.5301 at depth 4; on
+brainstorming, classification, creative writing and general questions it was
+highest at depth 2, 1.2686, 1.4347, 1.2725 and 1.2961; and on information
+extraction and open questions at depth 3, 1.5450 and 1.3886.
 
 Weighted by tokens (described, not judged), depths 1 to 4 ran at 1.2555,
 1.3605, 1.3473 and 1.2954 of no speculation. In decode windows the card drew

@@ -43,6 +43,13 @@ README_HEADING = "### I: MTP depth on responses of up to 2,048 tokens"
 README_ANCHOR = "(#i-mtp-depth-on-responses-of-up-to-2048-tokens)"
 DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
 ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
+# a list of phases that ends with I: "Phases G, H, M and I", "Phases H to I"
+PHASES_WITH_I = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+I\b")
+# four-decimal figures of Phase I's report that the README states for other phases
+ELSEWHERE = ("0.8200", "0.9988", "0.9996", "1.0003", "1.3698")
+# sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`)
+README_OUTSIDE_SHA = "2b61e075724f762de4e13844e3b18c2c433c9c0d047ec9b7141219dbfc098c63"
+XID_OUTSIDE_SHA = "4cd68772d21c475137a6a6bef485e68f6c1897e3bf5c4f3ffaff8c0cd2198b9a"
 BASE = "baseline-pr33778-mtp1207"
 NOSTREAM = "spec-mtpe-n2-pr33778-mtp1207-nostream"
 DEPTHS = (1, 2, 3, 4)
@@ -85,6 +92,13 @@ def revision_part() -> str:
 
 def joined(text: str) -> str:
     return " ".join(text.split())
+
+
+def outside(text: str, i_texts: dict) -> str:
+    """`text` with every part analysis/i_results.py and analysis/m_results.py print taken out."""
+    for block in list(i_texts.values()) + list(MR.texts(M_RUN).values()):
+        text = text.replace("\n" + block + "\n", "\n\n")
+    return text
 
 
 def report() -> str:
@@ -275,6 +289,16 @@ class TheResults(unittest.TestCase):
                       f"{max(b)} reached 2,048, while \"Cost\" took every response Phase M cut at 512 tokens to run "
                       "on to 2,048", joined(results_part()))
         self.assertEqual((min(a), max(a), min(b), max(b)), (156, 168, 36, 60))
+        # the reason is the responses that ran to 2,048, not those past 512: about as many passed 512
+        # as Phase M cut there; "Cost" took at least the long set's 51 prompts in all six blocks to run
+        # to 2,048 at the baseline and depths 1 to 3, and every arm's count is far below that
+        res = joined(results_part())
+        self.assertIn("The square was shorter than \"Cost\" because far fewer responses ran to 2,048 tokens than it "
+                      "took:", res)
+        self.assertNotIn("ran past 512 tokens than it took", res)
+        self.assertLess(max(b) * 2, 51 * 6)
+        self.assertIn("On the new file in Phase M, the baseline and depths 1 to 3 reached the 512-token cap at all 51 "
+                      "prompts of the long set in every block", revision_part())
 
     def test_the_results_tables_are_the_reports_row_by_row(self):
         # membership in the report's decimals does not catch a figure moved to another row
@@ -341,16 +365,23 @@ class TheResults(unittest.TestCase):
                       f"{wt[f'{arm(2)} against {arm(1)}']}, {wt[f'{arm(2)} against {arm(3)}']} and "
                       f"{wt[f'{arm(2)} against {arm(4)}']} of depths 1, 3 and 4, and streamed at "
                       f"{wt[f'{arm(2)} against {NOSTREAM}']} of not streamed", res)
-        pc = {n: kind(k, f"{arm(n)} against {BASE}") for k in ("code",) for n in DEPTHS}
-        pm = {n: kind("math", f"{arm(n)} against {BASE}") for n in DEPTHS}
-        self.assertIn(f"from {pc[1]} and {pm[1]} at depth 1 to {pc[4]} and {pm[4]} at depth 4, and depth 2 over depth "
-                      f"3 was {kind('code', f'{arm(2)} against {arm(3)}, the 100 prompts')} and "
-                      f"{kind('math', f'{arm(2)} against {arm(3)}, the 100 prompts')}", res)
-        three = ("brainstorming", "creative_writing", "general_qa")
-        self.assertIn("it was highest at depth 2, " + ", ".join(kind(k, f"{arm(2)} against {BASE}") for k in three[:2])
-                      + f" and {kind(three[2], f'{arm(2)} against {BASE}')}, and depth 2 over depth 3 was "
-                      + ", ".join(kind(k, f"{arm(2)} against {arm(3)}, the 100 prompts") for k in three[:2])
-                      + f" and {kind(three[2], f'{arm(2)} against {arm(3)}, the 100 prompts')}", res)
+        def pos(k, n):
+            return kind(k, f"{arm(n)} against {BASE}")
+
+        def q3(k):
+            return kind(k, f"{arm(2)} against {arm(3)}, the 100 prompts")
+        rise = ("closed_qa", "code", "math", "summarization")
+        two = ("brainstorming", "classification", "creative_writing", "general_qa")
+        three = ("information_extraction", "open_qa")
+        self.assertIn("on closed questions, code, maths and summarisation the rate against no speculation rose at "
+                      f"every depth from 1 to 4, from {', '.join(pos(k, 1) for k in rise[:3])} and {pos(rise[3], 1)} "
+                      f"at depth 1 to {', '.join(pos(k, 4) for k in rise[:3])} and {pos(rise[3], 4)} at depth 4, and "
+                      f"depth 2 over depth 3 was {', '.join(q3(k) for k in rise[:3])} and {q3(rise[3])}; on "
+                      "brainstorming, classification, creative writing and general questions it was highest at depth "
+                      f"2, {', '.join(pos(k, 2) for k in two[:3])} and {pos(two[3], 2)}, and depth 2 over depth 3 was "
+                      f"{', '.join(q3(k) for k in two[:3])} and {q3(two[3])}; and on information extraction and open "
+                      f"questions at depth 3, {pos(three[0], 3)} and {pos(three[1], 3)}, and depth 2 over depth 3 was "
+                      f"{q3(three[0])} and {q3(three[1])}.", res)
         kn = row("known negative", f"{arm(2)} against {NOSTREAM}")
         self.assertIn(f"the depth-2 server's 90 % interval, {kn['lo']} to {kn['hi']}, lies within 0.99 to 1.01", res)
         long_ = described(r"^- the known negative over the long set: ([0-9.]+) \(([0-9.]+) to ([0-9.]+), 90 %\)")
@@ -404,13 +435,23 @@ class TheResults(unittest.TestCase):
             self.assertLess(float(q[d][1]), 1)
             self.assertGreater(min(float(q[d][2]), float(q[d][3])), 1)
         self.assertGreater(float(q[1][1]), max(float(q[1][2]), float(q[1][3])))
-        for k in ("code", "math"):
+        # every one of the ten kinds in the group the texts put it in
+        kinds = re.findall(r"^  - (\w+): ", report(), re.M)
+        self.assertEqual(len(kinds), 10)
+        for k in kinds:
             v = [float(kind(k, f"{arm(n)} against {BASE}")) for n in DEPTHS]
-            self.assertEqual(v, sorted(v), k)
+            q = float(kind(k, f"{arm(2)} against {arm(3)}, the 100 prompts"))
             self.assertEqual(len(set(v)), 4, k)
-        for k in ("brainstorming", "creative_writing", "general_qa"):
-            v = [float(kind(k, f"{arm(n)} against {BASE}")) for n in DEPTHS]
-            self.assertEqual(max(v), v[1], k)
+            if k in ("closed_qa", "code", "math", "summarization"):
+                self.assertEqual(v, sorted(v), k)
+                self.assertLess(q, 1, k)
+            elif k in ("brainstorming", "classification", "creative_writing", "general_qa"):
+                self.assertEqual(max(v), v[1], k)
+                self.assertGreater(q, 1, k)
+            else:
+                self.assertIn(k, ("information_extraction", "open_qa"))
+                self.assertEqual(max(v), v[2], k)
+                self.assertLess(q, 1, k)
         # question 1: depth 2 not shown slower anywhere; over the long set its estimate above each
         for s in ("the 100 prompts", "the long set"):
             for d in ALTS:
@@ -570,13 +611,29 @@ class TheTexts(unittest.TestCase):
     def test_no_other_readme_part_names_phase_i(self):
         # what the scripts do not print cannot name Phase I, its run or its figures: a sentence added
         # outside the printed parts fails here
-        text = readme()
-        for block in list(self.t.values()) + list(MR.texts(M_RUN).values()):
-            text = text.replace("\n" + block + "\n", "\n\n")
-        for marker in ("Phase I", "M and I", "[I](", "i1_2026", "2026-12-12", "2,048", "window 2",
+        text = outside(readme(), self.t)
+        for marker in ("Phase I", "M and I", "[I](", "(#i-", "i1_2026", "2026-12-12", "2,048", "window 2",
                        "window 3", "long set", "streamed", "3.091"):
             with self.subTest(marker=marker):
                 self.assertNotIn(marker, text)
+        self.assertIsNone(PHASES_WITH_I.search(text))
+        # no four-decimal figure of the report, but five that stand in the text for other phases
+        figs = {x for x in DECIMAL.findall(report()) if len(x.split(".")[1]) == 4}
+        self.assertEqual(sorted(x for x in figs if x in text), sorted(ELSEWHERE))
+
+    def test_the_readme_outside_the_printed_parts_is_frozen(self):
+        # an unmarked sentence added or changed anywhere outside Phase M's and Phase I's printed parts
+        # fails here, until this digest is updated on purpose
+        text = outside(readme(), self.t)
+        self.assertEqual(hashlib.sha256(text.encode("utf-8")).hexdigest(), README_OUTSIDE_SHA)
+
+    def test_the_xid_findings_name_phase_i_once_and_are_frozen_outside_it(self):
+        text = outside((ROOT / "docs" / "xid_findings.md").read_bytes().decode("utf-8"), self.t)
+        for marker in ("Phase I", "M and I", "[I](", "(#i-", "i1_2026", "2026-12-12", "2,048"):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, text)
+        self.assertIsNone(PHASES_WITH_I.search(text))
+        self.assertEqual(hashlib.sha256(text.encode("utf-8")).hexdigest(), XID_OUTSIDE_SHA)
 
     def test_the_section_and_the_results_are_whole(self):
         # each printed part starts and ends where its neighbours do
@@ -650,13 +707,13 @@ class TheTextsRefuse(unittest.TestCase):
     def test_depth_1_gaining_ground_after_window_1(self):
         self.refused([("window 2 1.0598 over 150", "window 2 1.1598 over 150")], "depth 1 by window")
 
-    def test_code_not_rising_at_every_depth(self):
-        self.refused([("against baseline-pr33778-mtp1207 1.8702;", "against baseline-pr33778-mtp1207 1.7702;")],
-                     "code does not rise at every depth")
+    def test_a_kind_highest_at_depth_4_without_rising(self):
+        self.refused([("against baseline-pr33778-mtp1207 1.5510;", "against baseline-pr33778-mtp1207 1.4510;")],
+                     "closed_qa is highest at depth 4 without rising at every depth")
 
     def test_a_chat_kind_not_highest_at_depth_2(self):
         self.refused([("against baseline-pr33778-mtp1207 1.2445;", "against baseline-pr33778-mtp1207 1.2945;")],
-                     "brainstorming is not highest at depth 2")
+                     "brainstorming: the depth it is highest at and depth 2 over depth 3 disagree")
 
     def test_a_prediction_scored_otherwise(self):
         self.refused([("so no alternative passes and the depth stays at 2: hit (",
@@ -703,6 +760,12 @@ class TheTextsRefuse(unittest.TestCase):
     def test_the_two_depth_2_arms_texts_differing(self):
         self.refused([("identical text in 600 of 600 request pairs", "identical text in 599 of 600 request pairs")],
                      "the two depth-2 arms' texts differ")
+
+    def test_far_fewer_not_far_fewer(self):
+        # as many responses ran to 2,048 at one arm as "Cost" took at least: "far fewer" does not hold
+        self.refused([("162 reached 1,024 tokens, 60 reached 2,048,", "162 reached 1,024 tokens, 160 reached 2,048,"),
+                      ("window 3 60 requests,", "window 3 160 requests,")],
+                     "the responses that ran to 2,048 tokens are not far fewer")
 
     def test_a_square_longer_than_cost(self):
         real = IR.run_facts

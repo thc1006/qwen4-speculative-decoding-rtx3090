@@ -5075,7 +5075,7 @@ and the driver wrote `RUN_COMPLETE` at 13:27:07. Report:
 `analysis/i_report_i1_20261212_075103.md` (`analysis/i_report.py`, which
 reproduces it byte for byte from the run's directory). The run gives verdicts.
 
-The square was shorter than "Cost" because far fewer responses ran past 512
+The square was shorter than "Cost" because far fewer responses ran to 2,048
 tokens than it took: of each arm's 600 responses, 156 to 168 reached 1,024
 tokens and 36 to 60 reached 2,048, while "Cost" took every response Phase M
 cut at 512 tokens to run on to 2,048, and on the new file Phase M had cut
@@ -5229,17 +5229,20 @@ over prompts), depths 1 to 4 ran at 1.2555, 1.3605, 1.3473 and 1.2954 of no
 speculation, depth 2 at 1.0836, 1.0098 and 1.0502 of depths 1, 3 and 4, and
 streamed at 0.9991 of not streamed. Of each arm's responses, 12 to 24 reached
 2,048 tokens with no answer text. By kind of prompt (geometric means of
-per-request ratios), on code and maths the rate against no speculation rose at
-every depth from 1 to 4, from 1.3763 and 1.3731 at depth 1 to 1.8702 and
-1.8214 at depth 4, and depth 2 over depth 3 was 0.9220 and 0.9324; on
-brainstorming, creative writing and general questions it was highest at depth
-2, 1.2686, 1.2725 and 1.2961, and depth 2 over depth 3 was 1.0194, 1.0459 and
-1.0315. Of the window ends, 6 of the baseline's 318 in window 1 were placed
-late, and none at any depth with MTP; in the median request of every streamed
-arm the client's span between the first and last step ends was the server's
-(1.0000). In decode windows the card ran at a mean SM clock of 1,920 to 1,921
-MHz in every arm, at 352 W without speculation and at 359 to 385 W with it,
-the power cap reached in 56 to 303 of an MTP arm's samples.
+per-request ratios), on closed questions, code, maths and summarisation the
+rate against no speculation rose at every depth from 1 to 4, from 1.3144,
+1.3763, 1.3731 and 1.2956 at depth 1 to 1.5819, 1.8702, 1.8214 and 1.5301 at
+depth 4, and depth 2 over depth 3 was 0.9722, 0.9220, 0.9324 and 0.9771; on
+brainstorming, classification, creative writing and general questions it was
+highest at depth 2, 1.2686, 1.4347, 1.2725 and 1.2961, and depth 2 over depth
+3 was 1.0194, 1.0314, 1.0459 and 1.0315; and on information extraction and
+open questions at depth 3, 1.5450 and 1.3886, and depth 2 over depth 3 was
+0.9684 and 0.9997. Of the window ends, 6 of the baseline's 318 in window 1
+were placed late, and none at any depth with MTP; in the median request of
+every streamed arm the client's span between the first and last step ends was
+the server's (1.0000). In decode windows the card ran at a mean SM clock of
+1,920 to 1,921 MHz in every arm, at 352 W without speculation and at 359 to
+385 W with it, the power cap reached in 56 to 303 of an MTP arm's samples.
 
 ## Phase M: the MTP head of 2026-12-07 against the earlier one
 
