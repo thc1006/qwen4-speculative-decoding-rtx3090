@@ -6139,15 +6139,18 @@ it is eligible, otherwise the other candidate if it passed question 1 and is
 eligible, otherwise the old file at depth 1 if it is eligible, otherwise the
 new file at the smaller eligible depth, otherwise no speculation. An arm that
 fails the crash rule neither passes nor is eligible, and its comparisons are
-not judged; a failure of `spec-mtpe-n2-pr33778-mtp1207` or
-`spec-mtpe-n2-pr33778-mtp1207-nostream` leaves the known negative not judged,
-and no decision is taken. A comparison the rule needs that is not judged for
-another reason, its level short of documents, is read as unknown, as in Phase
-G: a decision is taken when every outcome the unknown comparisons could have
-gives the same setting; otherwise none is taken, the old file at depth 1
-stays, and the README says that the setting was not measured at the level not
-judged. Two candidates that both pass with an estimate not judged leave either
-one possible. `setting` in `analysis/j2_predictions.py` applies this rule.
+not judged; with the old file at depth 1 failing it, question 1 has nothing to
+compare and no candidate passes; a failure of `spec-mtpe-n2-pr33778-mtp1207`
+or `spec-mtpe-n2-pr33778-mtp1207-nostream` leaves the known negative not
+judged, and no decision is taken. A comparison the rule needs that is not
+judged for another reason, its level short of documents, is read as unknown,
+as in Phase G: a decision is taken when every outcome the unknown comparisons
+could have gives the same setting; otherwise none is taken and the old file at
+depth 1 stays, unless it fails the crash rule, when these requests run without
+speculation until a registered rerun, and the README says that the setting was
+not measured at the level not judged. Two candidates that both pass with an
+estimate not judged leave either one possible. `setting` in
+`analysis/j2_predictions.py` applies this rule.
 
 What follows. If the setting moves to the new file, every setting with
 thinking on and one request at a time runs on the new file; the old file is
@@ -6228,31 +6231,38 @@ cell-by-session term.
    scenarios: over no speculation, the old file at depth 1 1.30 to 1.32 and
    1.29 to 1.31; the new file at depth 1 1.28 to 1.32 and 1.27 to 1.31; the
    new file at depth 2 1.36 to 1.45 and 1.34 to 1.43; the new file at depth 3
-   1.27 to 1.41 and 1.23 to 1.37 at 65,536 and 113,664; the old file at depth
+   1.27 to 1.46 and 1.23 to 1.41 at 65,536 and 113,664; the old file at depth
    1 over the new at depth 2 0.90 to 0.95 and 0.91 to 0.96, and over the new
-   at depth 3 0.92 to 1.02 and 0.94 to 1.05; the new file at depth 1 over the
+   at depth 3 0.90 to 1.02 and 0.92 to 1.05; the new file at depth 1 over the
    old 0.99 to 1.00 and 0.99 to 1.00.
 4. The old file at depth 1 is shown more than 2 % slower than the new file at
    depth 2 at both levels, and the rule gives the new file at depth 2 for
    requests of 65,536 tokens or more (scored on the setting). The model gives
    depth 2 a pass with probability above 0.999 in a, above 0.999 in b, 0.097
-   in c, above 0.999 in d, 0.064 in e; whether depth 3 passes is not predicted
-   (probability 0.002 in a, below 0.001 in b, below 0.001 in c, 0.760 in d,
-   below 0.001 in e).
+   in c, above 0.999 in d, 0.064 in e, and the rule depth 2 with probability
+   above 0.999 in a, above 0.999 in b, 0.102 in c, above 0.999 in d, 0.067 in
+   e (by simulation, 0.989, 0.856, 0.306, 0.987, 0.270 with the documents
+   drawn anew); whether depth 3 passes is not predicted (probability above
+   0.999 in a, below 0.001 in b, below 0.001 in c, 0.760 in d, below 0.001 in
+   e).
 5. The new file at depth 1 over the old rounds to 0.99 to 1.00 at each level;
    whether it is shown slower is not predicted: in scenario a its distance
    from 1 lies within question 2's half-width.
 
-Prediction 4 turns on whether both the new head's gain and #33778's gain at
-depth 2 vanish at long context. With either kept the old file at depth 1 over
-the new at depth 2 is 0.9352 and 0.9467 or below on these documents (scenario
-b), and depth 2 passes with probability above 0.999 (0.855 with the documents
-drawn anew); with both gone (c) it is 0.9493 and 0.9609, Phase G's own choice,
-and depth 2 passes with probability 0.097 (0.299); at 113,664 it is shown with
-probability 0.80 only when the true ratio is 0.9546 or below. Depth 3's change
-with the level is extrapolated, not measured: Phase G's depth 2 lost more of
-its gain than depth 1 from 1,024 tokens to 113,664, and the model carries that
-on to depth 3.
+On these eight documents (scenarios a to c), prediction 4 turns on whether
+both the new head's gain and #33778's gain at depth 2 vanish at long context.
+With either kept the old file at depth 1 over the new at depth 2 is 0.9352 and
+0.9467 or below (scenario b), and depth 2 passes with probability above 0.999
+(0.855 with the documents drawn anew); with both gone (c) it is 0.9493 and
+0.9609, Phase G's own choice, and depth 2 passes with probability 0.097
+(0.299); at 113,664 it is shown with probability 0.80 only when the true ratio
+is 0.9546 or below. On Phase M's prompts (e) removing the new head alone,
+#33778's effect kept, gives 0.9501 and 0.9616, and depth 2 passes with
+probability 0.064. In a both candidates pass, and the rule gives depth 2
+because depth 3's smaller estimate, 1.0820 over the old file at depth 1, is
+0.9899 of depth 2's, above 0.98. Depth 3's change with the level is
+extrapolated, not measured: Phase G's depth 2 lost more of its gain than depth
+1 from 1,024 tokens to 113,664, and the model carries that on to depth 3.
 
 A prediction is not scored when a comparison it uses is not judged or gives no
 verdict, or when it involves an arm that fails the crash rule, with one
@@ -6361,13 +6371,13 @@ addendum holds the line `J_FALLBACK=106496`, alone on its line, which an
 addendum gives only when it records a pilot at 114,688 that failed the memory
 margin and no other check; then it runs at 106,496. As the driver's guard
 reads an addendum, with the form lines left out, no sentence holds "limit" and
-a number of seconds in either order, "a hang: " or "unanswered within "
-followed by a number, or a context as a backticked `-c N`. A failed check
-other than the margin, a hang, a load failure and a level with no answered
-request is a fault of the harness, the build or a file: it is repaired and the
-pilot run again, and the pilot changes nothing else. The run accepts a pilot
-of its own commit, or of an ancestor whose tree differs from the run's in this
-file alone.
+a number of seconds ("s", "second" or "seconds") in either order, "a hang: "
+or "unanswered within " followed by a number, or a context as a backticked `-c
+N`. A failed check other than the margin, a hang, a load failure and a level
+with no answered request is a fault of the harness, the build or a file: it is
+repaired and the pilot run again, and the pilot changes nothing else. The run
+accepts a pilot of its own commit, or of an ancestor whose tree differs from
+the run's in this file alone.
 
 **What the harness must do.** Written out in `bench/J_HARNESS.md`:
 
@@ -6408,16 +6418,21 @@ file alone.
   limits, when given, take precedence over the hang's item, and the runner and
   the report take the context and the top level from `J_CTX`;
 - refuse a request whose server log does not name its arm's file, or whose MTP
-  draft context names another;
+  draft context names another, and refuse a pilot or a run unless the new
+  file's directory holds the second file as the same inode as the old file's,
+  the hard link the new file's arms open;
+- `bench/run_d.sh`'s guard of an addendum widened to the form above: a number
+  of seconds written as "s", "second" or "seconds" (`s(econds?)?\b`, where it
+  now reads `s\b`);
 - the pilot's checks above, kept without timings, the memory margin among
   them;
 - `bench/d_argv_check.py` and `analysis/d_report.py`'s `RUNS["j1"]` for the
   six arms, the two files, the six blocks and the seed;
-- the report: k(p, L) for each cell, the window rates, the families, the rule
-  as `rule` in `analysis/j2_predictions.py` gives it, the decision with its
-  defaults, the predictions as scored at the run's top level, the sensitivity
-  readings and the described items; and each new guard with a mutation the
-  suite kills.
+- the report: k(p, L) for each cell, the window rates, the families, the
+  decision as `setting` in `analysis/j2_predictions.py` gives it, with
+  question 1's rule as `rule` there and its defaults, the predictions as
+  scored at the run's top level, the sensitivity readings and the described
+  items; and each new guard with a mutation the suite kills.
 
 **Not in this phase.** The stock build; the old file at depths 2 and 3; depths
 above 3; the levels of 1,024 and 16,384 tokens; contexts above 114,688 tokens

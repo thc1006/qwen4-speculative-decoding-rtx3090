@@ -50,6 +50,7 @@ import io
 import itertools
 import json
 import math
+import random
 import re
 import statistics as st
 import sys
@@ -113,6 +114,9 @@ WORTH = 1.01
 EQUIV = 0.01
 END_GAP = 16                               # the sensitivity reading's window ends at k - 16
 FAR = 0.75                                 # a cell's k far below its median length, described
+SIM_N = 20000                              # draws of the rule's outcome under a scenario
+SIM_SEED = 20261223
+SIM_RHO = 0.5                              # the two candidates' comparisons share the old file's requests
 CS_SD = 0.01                               # an assumed cell-by-session spread, for the stress column
 MARGIN_MIB = GP.MARGIN_MIB                 # 512
 HANG_PIECES = GP.HANG_CHUNKS               # pieces of 150 to 340 tokens hung in the replay, with the offsets
@@ -278,6 +282,27 @@ def cuda_total() -> int:
     return int(grab(GP.A_LOG, r"CUDA0   : NVIDIA GeForce RTX 3090 \((\d+) MiB").group(1))
 
 
+def simulate(mod: dict, se_q: dict, thr: dict, which: int) -> dict:
+    """{(scenario, arm): the share of draws in which question 1 and the rule give the arm}; `which` picks the
+    spread: 2 Phase G's documents (block and residual terms), 0 documents drawn anew (the planning error)."""
+    rng = random.Random(SIM_SEED)
+    out = {}
+    for sc in SCENARIOS:
+        n = {x: 0 for x in SETTINGS}
+        for _ in range(SIM_N):
+            shown, est = {}, {}
+            for lv in LEVELS:
+                z0 = rng.gauss(0, 1)
+                for x in CANDIDATES:
+                    z = SIM_RHO ** 0.5 * z0 + (1 - SIM_RHO) ** 0.5 * rng.gauss(0, 1)
+                    v = mod[(O1, x, lv)][sc] * math.exp(z * se_q[(x, lv)][which])
+                    shown[(x, lv)] = v < thr[(x, lv)]
+                    est[(x, lv)] = 1 / v
+            n[rule(shown, est)] += 1
+        out.update({(sc, x): n[x] / SIM_N for x in SETTINGS})
+    return out
+
+
 def g_cost_line() -> str:
     """The hours of Phase G's cost line, from the addendum that recorded its pilot at -c 114688."""
     m = re.search(r"a block at [0-9.]+ min and the six blocks at ([0-9.]+) h, before crashes", " ".join(read(PREREG).split()))
@@ -402,7 +427,9 @@ def shifts(rows, k: dict, blocks, gain: dict, e: dict, h: dict, sc: str) -> dict
                     v = (h[n] if build else 0.0) + (gain[("new", n)] - gain[("old", n)] if head and f == "new" else 0.0)
                 else:
                     src = "new" if head else "old"
-                    v = (h[2] if build else 0.0) + gain[(src, 3)] - gain[(src, 2)] + e[(3, lv)] - e[(2, lv)]
+                    # Phase G's requests are the old file's depth 2: the same file's depth 2 (the head, in a),
+                    # then that file's depth 3 over its depth 2
+                    v = (h[2] if build else 0.0) + gain[(src, 3)] - gain[("old", 2)] + e[(3, lv)] - e[(2, lv)]
             else:
                 src = f if sc == "d" else "old"
                 g = st.mean(st.mean(lrate(arm, b, p, lv) - lrate(BASE, b, p, lv) for b in blocks) for p in DOCS)
@@ -458,7 +485,9 @@ def setting(gated: bool, pc_any: bool, failing: set, shown: dict, est: dict, eli
     fails leaves the known negative not judged, so it gates the decision whatever `gated` says."""
     if gated or not pc_any or NEW[2] in failing or NOSTREAM in failing:
         return "none" if O1 in failing else None
-    cells = [(x, lv) for x in CANDIDATES for lv in LEVELS if x not in failing and shown.get((x, lv)) is None]
+    # with the old file at depth 1 failing, question 1 has nothing to compare: no candidate passes
+    cells = [(x, lv) for x in CANDIDATES for lv in LEVELS
+             if x not in failing and O1 not in failing and shown.get((x, lv)) is None]
     elig = {}
     for x in SETTINGS:
         v = [eligible.get((x, lv)) for lv in LEVELS]
@@ -466,7 +495,7 @@ def setting(gated: bool, pc_any: bool, failing: set, shown: dict, est: dict, eli
     open_arms = [x for x in SETTINGS if elig[x] is None]
     got = set()
     for q in itertools.product((True, False), repeat=len(cells)):
-        sh = {key: (False if key[0] in failing else shown.get(key)) for key in shown}
+        sh = {key: (False if key[0] in failing or O1 in failing else shown.get(key)) for key in shown}
         sh.update(dict(zip(cells, q)))
         passing = [x for x in CANDIDATES if all(sh.get((x, lv)) for lv in LEVELS)]
         if len(passing) == 2 and any(est.get((x, lv)) is None for x in passing for lv in LEVELS):
@@ -477,7 +506,7 @@ def setting(gated: bool, pc_any: bool, failing: set, shown: dict, est: dict, eli
             for o in itertools.product((True, False), repeat=len(open_arms)):
                 ok = {**elig, **dict(zip(open_arms, o))}
                 got.add(fallback(c, passing, ok))
-    return got.pop() if len(got) == 1 else None
+    return got.pop() if len(got) == 1 else ("none" if O1 in failing else None)
 
 
 # ------------------------------------------------------------ the text ----
@@ -846,7 +875,25 @@ def figures() -> str:
                          {(x, lv): 1 / mod[(O1, x, lv)][sc] for x in CANDIDATES for lv in LEVELS}) for sc in SCENARIOS}
     print("\nThe rule on the scenarios' ratios taken as the estimates: " + "; ".join(
         f"{sc}, {name(at_model[sc])}" for sc in SCENARIOS) + ".")
-    sure = [sc for sc in SCENARIOS if at_model[sc] == NEW[2] and p_pass[(sc, NEW[2])] > 0.95]
+    p_rule, p_rule_anew = simulate(mod, se_q, thr, 2), simulate(mod, se_q, thr, 0)
+    print(f"\nHow likely the rule is to give each setting, by simulation ({SIM_N:,} draws, seed {SIM_SEED}): the "
+          "four estimates of the old file at depth 1 over a candidate drawn about the scenario's ratios with Phase "
+          "G's documents' spread or with the documents drawn anew (above), independent between the levels and "
+          f"correlated {SIM_RHO} between the two candidates at a level, which share the old file's requests; "
+          "question 1 and the rule then read them as the run would. Phase G's documents / drawn anew:\n")
+    print("| scenario | " + " | ".join(name(x) for x in SETTINGS) + " |")
+    print("|---|" + "---|" * len(SETTINGS))
+    for sc in SCENARIOS:
+        print(f"| {sc} | " + " | ".join(f"{p_rule[(sc, x)]:.3f} / {p_rule_anew[(sc, x)]:.3f}" for x in SETTINGS)
+              + " |")
+    a_ratio = (min(1 / mod[(O1, NEW[3], lv)]["a"] for lv in LEVELS)
+               / min(1 / mod[(O1, NEW[2], lv)]["a"] for lv in LEVELS))
+    print(f"\nIn a, depth 3's smaller estimate over depth 2's: {a_ratio:.4f}; depth 3's: "
+          f"{min(1 / mod[(O1, NEW[3], lv)]['a'] for lv in LEVELS):.4f}.")
+    if not (NEAR <= a_ratio < 1 and p_pass[("a", NEW[3])] > 0.95):
+        raise SystemExit("in a depth 3 does not pass, or its smaller estimate is not within 2 % below depth 2's; "
+                         "the text says it is")
+    sure = [sc for sc in SCENARIOS if at_model[sc] == NEW[2] and p_rule[(sc, NEW[2])] > 0.95]
     if sure != ["a", "b", "d"] or any(at_model[sc] != O1 for sc in ("c", "e")):
         raise SystemExit("the model no longer gives the new file at depth 2 almost surely in a, b and d and the old "
                          "file at depth 1 in c and e; prediction 4's words do not fit")
@@ -1027,8 +1074,11 @@ def figures() -> str:
         "4. The old file at depth 1 is shown more than 2 % slower than the new file at depth 2 at both levels, and "
         "the rule gives the new file at depth 2 for requests of 65,536 tokens or more (scored on the setting). "
         "The model gives depth 2 a pass with probability " + ", ".join(
-            f"{prob(p_pass[(sc, NEW[2])])} in {sc}" for sc in SCENARIOS) + "; whether depth 3 passes is not "
-        "predicted (probability " + ", ".join(f"{prob(p_pass[(sc, NEW[3])])} in {sc}" for sc in SCENARIOS) + ").",
+            f"{prob(p_pass[(sc, NEW[2])])} in {sc}" for sc in SCENARIOS) + ", and the rule depth 2 with probability "
+        + ", ".join(f"{prob(p_rule[(sc, NEW[2])])} in {sc}" for sc in SCENARIOS) + " (by simulation, "
+        + ", ".join(f"{p_rule_anew[(sc, NEW[2])]:.3f}" for sc in SCENARIOS) + " with the documents drawn anew); "
+        "whether depth 3 passes is not predicted (probability "
+        + ", ".join(f"{prob(p_pass[(sc, NEW[3])])} in {sc}" for sc in SCENARIOS) + ").",
         f"5. The new file at depth 1 over the old rounds to {span(min(q2_mod.values()), max(q2_mod.values()))} at "
         f"each level; {q2_words}.",
     ]
@@ -1244,12 +1294,14 @@ def section(v: dict) -> str:
         "the arm question 1 chooses, or the old file at depth 1 when none passes: D if it is eligible, otherwise "
         "the other candidate if it passed question 1 and is eligible, otherwise the old file at depth 1 if it is "
         "eligible, otherwise the new file at the smaller eligible depth, otherwise no speculation. An arm that "
-        "fails the crash rule neither passes nor is eligible, and its comparisons are not judged; a failure of "
+        "fails the crash rule neither passes nor is eligible, and its comparisons are not judged; with the old "
+        "file at depth 1 failing it, question 1 has nothing to compare and no candidate passes; a failure of "
         f"`{NEW[2]}` or `{NOSTREAM}` leaves the known negative not judged, and no decision is taken. A comparison "
         "the rule needs that is not judged for another reason, its level short of documents, is read as unknown, "
         "as in Phase G: a decision is taken when every outcome the unknown comparisons could have gives the same "
-        "setting; otherwise none is taken, the old file at depth 1 stays, and the README says that the setting "
-        "was not measured at the level not judged. Two candidates that both pass with an estimate not judged "
+        "setting; otherwise none is taken and the old file at depth 1 stays, unless it fails the crash rule, "
+        "when these requests run without speculation until a registered rerun, and the README says that the "
+        "setting was not measured at the level not judged. Two candidates that both pass with an estimate not judged "
         "leave either one possible. `setting` in `analysis/j2_predictions.py` applies this rule.",
         "What follows. If the setting moves to the new file, every setting with thinking on and one request at a "
         "time runs on the new file; the old file is still kept on disk for thinking off and requests in flight, "
@@ -1301,15 +1353,20 @@ def section(v: dict) -> str:
         "cell-by-session term taken as 0; the output also gives the probabilities with the documents drawn anew "
         "and with an assumed cell-by-session term.",
         *preds,
-        f"Prediction 4 turns on whether both the new head's gain and #33778's gain at depth 2 vanish at long "
-        f"context. With either kept the old file at depth 1 over the new at depth 2 is "
-        f"{mod[(O1, NEW[2], G.MID)]['b']:.4f} and {mod[(O1, NEW[2], TOP)]['b']:.4f} or below on these documents "
+        f"On these eight documents (scenarios a to c), prediction 4 turns on whether both the new head's gain "
+        f"and #33778's gain at depth 2 vanish at long context. With either kept the old file at depth 1 over the "
+        f"new at depth 2 is {mod[(O1, NEW[2], G.MID)]['b']:.4f} and {mod[(O1, NEW[2], TOP)]['b']:.4f} or below "
         f"(scenario b), and depth 2 passes with probability {prob(v['p_pass'][('b', NEW[2])])} "
         f"({v['p_anew'][('b', NEW[2])]:.3f} with the documents drawn anew); with both gone (c) it is "
         f"{mod[(O1, NEW[2], G.MID)]['c']:.4f} and {mod[(O1, NEW[2], TOP)]['c']:.4f}, Phase G's own choice, and "
         f"depth 2 passes with probability {prob(v['p_pass'][('c', NEW[2])])} "
         f"({v['p_anew'][('c', NEW[2])]:.3f}); at 113,664 it is shown with probability {HP.POWER:.2f} only when the "
-        f"true ratio is {need_c[(NEW[2], TOP)]:.4f} or below. Depth 3's change "
+        f"true ratio is {need_c[(NEW[2], TOP)]:.4f} or below. On Phase M's prompts (e) removing the new head "
+        f"alone, #33778's effect kept, gives {mod[(O1, NEW[2], G.MID)]['e']:.4f} and "
+        f"{mod[(O1, NEW[2], TOP)]['e']:.4f}, and depth 2 passes with probability "
+        f"{prob(v['p_pass'][('e', NEW[2])])}. In a both candidates pass, and the rule gives depth 2 because depth "
+        f"3's smaller estimate, {min(1 / mod[(O1, NEW[3], lv)]['a'] for lv in LEVELS):.4f} over the old file at "
+        f"depth 1, is {v['a_ratio']:.4f} of depth 2's, above {NEAR}. Depth 3's change "
         "with the level is extrapolated, not measured: Phase G's depth 2 lost more of its gain than depth 1 from "
         "1,024 tokens to 113,664, and the model carries that on to depth 3.",
         "A prediction is not scored when a comparison it uses is not judged or gives no verdict, or when it "
@@ -1395,7 +1452,7 @@ def section(v: dict) -> str:
         "114,688 tokens unless an addendum holds the line `J_FALLBACK=106496`, alone on its line, which an "
         "addendum gives only when it records a pilot at 114,688 that failed the memory margin and no other check; "
         f"then it runs at {FALLBACK_CTX:,}. As the driver's guard reads an addendum, with the form lines left out, "
-        "no sentence holds \"limit\" and a number of seconds in either order, \"a hang: \" or \"unanswered within "
+        "no sentence holds \"limit\" and a number of seconds (\"s\", \"second\" or \"seconds\") in either order, \"a hang: \" or \"unanswered within "
         "\" followed by a number, or a context as a backticked `-c N`. A failed check other than the margin, a hang, a load failure and "
         "a level with no answered request is a fault of the harness, the build or a file: it is repaired and the "
         "pilot run again, and the pilot changes nothing else. The run accepts a pilot of its own commit, or of an "
@@ -1427,12 +1484,15 @@ def section(v: dict) -> str:
         "addendum's limits, when given, take precedence over the hang's item, and the runner and the report take "
         "the context and the top level from `J_CTX`;",
         "- refuse a request whose server log does not name its arm's file, or whose MTP draft context names "
-        "another;",
+        "another, and refuse a pilot or a run unless the new file's directory holds the second file as the same "
+        "inode as the old file's, the hard link the new file's arms open;",
+        "- `bench/run_d.sh`'s guard of an addendum widened to the form above: a number of seconds written as "
+        "\"s\", \"second\" or \"seconds\" (`s(econds?)?\\b`, where it now reads `s\\b`);",
         "- the pilot's checks above, kept without timings, the memory margin among them;",
         "- `bench/d_argv_check.py` and `analysis/d_report.py`'s `RUNS[\"j1\"]` for the six arms, the two files, "
         "the six blocks and the seed;",
-        "- the report: k(p, L) for each cell, the window rates, the families, the rule as `rule` in "
-        "`analysis/j2_predictions.py` gives it, the decision with its defaults, the predictions as scored at the "
+        "- the report: k(p, L) for each cell, the window rates, the families, the decision as `setting` in "
+        "`analysis/j2_predictions.py` gives it, with question 1's rule as `rule` there and its defaults, the predictions as scored at the "
         "run's top level, the sensitivity readings and the described items; and each new guard with a mutation "
         "the suite kills.",
         "**Not in this phase.** The stock build; the old file at depths 2 and 3; depths above 3; the levels of "
