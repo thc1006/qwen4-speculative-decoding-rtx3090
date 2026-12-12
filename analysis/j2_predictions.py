@@ -116,7 +116,6 @@ END_GAP = 16                               # the sensitivity reading's window en
 FAR = 0.75                                 # a cell's k far below its median length, described
 SIM_N = 20000                              # draws of the rule's outcome under a scenario
 SIM_SEED = 20261223
-SIM_RHO = 0.5                              # the two candidates' comparisons share the old file's requests
 CS_SD = 0.01                               # an assumed cell-by-session spread, for the stress column
 MARGIN_MIB = GP.MARGIN_MIB                 # 512
 HANG_PIECES = GP.HANG_CHUNKS               # pieces of 150 to 340 tokens hung in the replay, with the offsets
@@ -282,9 +281,15 @@ def cuda_total() -> int:
     return int(grab(GP.A_LOG, r"CUDA0   : NVIDIA GeForce RTX 3090 \((\d+) MiB").group(1))
 
 
-def simulate(mod: dict, se_q: dict, thr: dict, which: int) -> dict:
-    """{(scenario, arm): the share of draws in which question 1 and the rule give the arm}; `which` picks the
-    spread: 2 Phase G's documents (block and residual terms), 0 documents drawn anew (the planning error)."""
+def corr_of(a: float, b: float, c: float) -> float:
+    """The correlation of x - y and x - z from the variances of x - y (a), x - z (b) and y - z (c)."""
+    return (a + b - c) / (2 * math.sqrt(a * b))
+
+
+def simulate(mod: dict, se_q: dict, thr: dict, which: int, rho: dict) -> dict:
+    """{(scenario, "both", arm): the share of draws in which both candidates pass and the rule gives the arm};
+    `which` picks the spread: 2 Phase G's documents (block and residual terms), 0 documents drawn anew (the
+    planning error); rho[level] the two candidates' correlation at that level."""
     rng = random.Random(SIM_SEED)
     out = {}
     for sc in SCENARIOS:
@@ -294,12 +299,13 @@ def simulate(mod: dict, se_q: dict, thr: dict, which: int) -> dict:
             for lv in LEVELS:
                 z0 = rng.gauss(0, 1)
                 for x in CANDIDATES:
-                    z = SIM_RHO ** 0.5 * z0 + (1 - SIM_RHO) ** 0.5 * rng.gauss(0, 1)
+                    z = rho[lv] ** 0.5 * z0 + (1 - rho[lv]) ** 0.5 * rng.gauss(0, 1)
                     v = mod[(O1, x, lv)][sc] * math.exp(z * se_q[(x, lv)][which])
                     shown[(x, lv)] = v < thr[(x, lv)]
                     est[(x, lv)] = 1 / v
-            n[rule(shown, est)] += 1
-        out.update({(sc, x): n[x] / SIM_N for x in SETTINGS})
+            if all(shown.values()):
+                n[rule(shown, est)] += 1
+        out.update({(sc, "both", x): n[x] / SIM_N for x in CANDIDATES})
     return out
 
 
@@ -875,12 +881,53 @@ def figures() -> str:
                          {(x, lv): 1 / mod[(O1, x, lv)][sc] for x in CANDIDATES for lv in LEVELS}) for sc in SCENARIOS}
     print("\nThe rule on the scenarios' ratios taken as the estimates: " + "; ".join(
         f"{sc}, {name(at_model[sc])}" for sc in SCENARIOS) + ".")
-    p_rule, p_rule_anew = simulate(mod, se_q, thr, 2), simulate(mod, se_q, thr, 0)
-    print(f"\nHow likely the rule is to give each setting, by simulation ({SIM_N:,} draws, seed {SIM_SEED}): the "
-          "four estimates of the old file at depth 1 over a candidate drawn about the scenario's ratios with Phase "
-          "G's documents' spread or with the documents drawn anew (above), independent between the levels and "
-          f"correlated {SIM_RHO} between the two candidates at a level, which share the old file's requests; "
-          "question 1 and the rule then read them as the run would. Phase G's documents / drawn anew:\n")
+    # the two candidates' correlation at a level, from Phase M's terms of the three contrasts among the old
+    # file at depth 1 and the new file at depths 2 and 3 (planned at this run's documents and blocks)
+    m_23 = m_terms(mrows, NEW[2], NEW[3], morder, mblocks)
+    pv = {key: plan_var(c, P, B) for key, c in (("12", m_ch2), ("13", m_ch3), ("23", m_23))}
+    rho_anew = corr_of(pv["12"], pv["13"], pv["23"])
+    dv = {key: max(c["sp"], 0.0) for key, c in (("12", m_ch2), ("13", m_ch3), ("23", m_23))}
+    rho_doc = corr_of(dv["12"], dv["13"], dv["23"])
+    rv = {key: (max(c["sb"], 0.0) + max(c["se"], 0.0) / P) / B for key, c in (("12", m_ch2), ("13", m_ch3),
+                                                                             ("23", m_23))}
+    rho_run = corr_of(rv["12"], rv["13"], rv["23"])
+    rho_cond = {}
+    for lv in LEVELS:
+        r = {}
+        for x, key in ((NEW[2], "CH2"), (NEW[3], "CH3")):
+            c = t[(key, lv)]
+            u = max(c["sb"], 0.0) + max(c["se"], 0.0) / P
+            r[x] = (u / B, u / BG)                     # this run's part, Phase G's part
+        cov = rho_run * math.sqrt(r[NEW[2]][0] * r[NEW[3]][0]) + math.sqrt(r[NEW[2]][1] * r[NEW[3]][1])
+        rho_cond[lv] = cov / (se_q[(NEW[2], lv)][2] * se_q[(NEW[3], lv)][2])
+    print(f"\nThe two candidates' estimates at a level share the old file at depth 1's requests. From Phase M's "
+          f"terms of the old file at depth 1 against the new at 2 and at 3 and of the new at 2 against 3, planned "
+          f"at {P} documents and {B} blocks, their correlation is {rho_anew:.3f} with the documents drawn anew "
+          f"({rho_doc:.3f} from the document term alone) and {rho_run:.3f} from this run's block and residual "
+          "terms; with Phase G's documents the scenario reads both candidates on Phase G's same depth-2 requests, "
+          "so Phase G's half of the spread is shared whole, giving " + " and ".join(
+              f"{rho_cond[lv]:.3f} at {lv:,}" for lv in LEVELS) + ".")
+    if not all(0 < r < 1 for r in (rho_anew, rho_run, *rho_cond.values())):
+        raise SystemExit("a derived correlation is not between 0 and 1")
+    sim_c = simulate(mod, se_q, thr, 2, rho_cond)
+    sim_a = simulate(mod, se_q, thr, 0, {lv: rho_anew for lv in LEVELS})
+    p_rule, p_rule_anew = {}, {}
+    for out_, sim, pp in ((p_rule, sim_c, p_pass), (p_rule_anew, sim_a, p_anew)):
+        for sc in SCENARIOS:
+            # a candidate is the rule's when it passes, less the draws in which both pass and the rule takes the other
+            out_[(sc, NEW[2])] = pp[(sc, NEW[2])] - sim[(sc, "both", NEW[3])]
+            # a difference below 0, here or for the old file at depth 1 below, is the simulation's error against
+            # the analytic chances and is taken as 0
+            out_[(sc, NEW[3])] = max(pp[(sc, NEW[3])] - sim[(sc, "both", NEW[2])], 0.0)
+            out_[(sc, O1)] = max(1 - out_[(sc, NEW[2])] - out_[(sc, NEW[3])], 0.0)
+            if not out_[(sc, NEW[2])] <= pp[(sc, NEW[2])]:
+                raise SystemExit(f"{sc}: the rule gives depth 2 more often than depth 2 passes")
+    print(f"\nHow likely the rule is to give each setting: each candidate's chance to pass (above), less the share, "
+          f"by simulation ({SIM_N:,} draws, seed {SIM_SEED}), of draws in which both pass and the rule takes the "
+          "other; the four estimates of the old file at depth 1 over a candidate are drawn about the scenario's "
+          "ratios with each spread, independent between the levels and correlated as above between the two "
+          "candidates; a difference below 0, the simulation's error against the analytic chances, is taken as "
+          "0. Phase G's documents / drawn anew:\n")
     print("| scenario | " + " | ".join(name(x) for x in SETTINGS) + " |")
     print("|---|" + "---|" * len(SETTINGS))
     for sc in SCENARIOS:
@@ -888,11 +935,13 @@ def figures() -> str:
               + " |")
     a_ratio = (min(1 / mod[(O1, NEW[3], lv)]["a"] for lv in LEVELS)
                / min(1 / mod[(O1, NEW[2], lv)]["a"] for lv in LEVELS))
-    print(f"\nIn a, depth 3's smaller estimate over depth 2's: {a_ratio:.4f}; depth 3's: "
-          f"{min(1 / mod[(O1, NEW[3], lv)]['a'] for lv in LEVELS):.4f}.")
-    if not (NEAR <= a_ratio < 1 and p_pass[("a", NEW[3])] > 0.95):
-        raise SystemExit("in a depth 3 does not pass, or its smaller estimate is not within 2 % below depth 2's; "
-                         "the text says it is")
+    a_small = {x: min(1 / mod[(O1, x, lv)]["a"] for lv in LEVELS) for x in CANDIDATES}
+    print(f"\nIn a, the smaller estimates over the old file at depth 1: depth 2 {a_small[NEW[2]]:.4f}, depth 3 "
+          f"{a_small[NEW[3]]:.4f}, {a_ratio:.4f} of depth 2's; depth 3 would be chosen only above "
+          f"{a_small[NEW[2]]:.4f} / {NEAR} = {a_small[NEW[2]] / NEAR:.4f}.")
+    if not (a_ratio < 1 and p_pass[("a", NEW[3])] > 0.95):
+        raise SystemExit("in a depth 3 does not pass, or its smaller estimate is not below depth 2's; the text "
+                         "says it is")
     sure = [sc for sc in SCENARIOS if at_model[sc] == NEW[2] and p_rule[(sc, NEW[2])] > 0.95]
     if sure != ["a", "b", "d"] or any(at_model[sc] != O1 for sc in ("c", "e")):
         raise SystemExit("the model no longer gives the new file at depth 2 almost surely in a, b and d and the old "
@@ -1321,7 +1370,8 @@ def section(v: dict) -> str:
         "than the old at both levels, nothing moves on this run, and whether the depth-1 settings move to the new "
         "file is left to a phase registered for it. If the known negative fails, no decision is taken, and the "
         "next step is a registered revision that reads the arms without streaming, over whole responses, Phase "
-        "G's estimand, before anything else changes.",
+        "G's estimand, before anything else changes, except as above when the old file at depth 1 fails the "
+        "crash rule.",
         "**Sensitivity readings,** each reported beside the families; no decision rests on them, and the report "
         "says which verdict any of them reverses: every family over whole responses, Phase G's estimand; the "
         f"positive control and questions 1 and 2 over windows that end at k(p, L) - {END_GAP}, a cell whose "
@@ -1364,9 +1414,11 @@ def section(v: dict) -> str:
         f"true ratio is {need_c[(NEW[2], TOP)]:.4f} or below. On Phase M's prompts (e) removing the new head "
         f"alone, #33778's effect kept, gives {mod[(O1, NEW[2], G.MID)]['e']:.4f} and "
         f"{mod[(O1, NEW[2], TOP)]['e']:.4f}, and depth 2 passes with probability "
-        f"{prob(v['p_pass'][('e', NEW[2])])}. In a both candidates pass, and the rule gives depth 2 because depth "
-        f"3's smaller estimate, {min(1 / mod[(O1, NEW[3], lv)]['a'] for lv in LEVELS):.4f} over the old file at "
-        f"depth 1, is {v['a_ratio']:.4f} of depth 2's, above {NEAR}. Depth 3's change "
+        f"{prob(v['p_pass'][('e', NEW[2])])}. In a both candidates pass; depth 2's smaller estimate over the old "
+        f"file at depth 1, {v['a_small'][NEW[2]]:.4f}, is the higher, so it is the reference and, the smaller "
+        f"depth, the rule's choice; depth 3's, {v['a_small'][NEW[3]]:.4f}, is {v['a_ratio']:.4f} of it, and depth "
+        f"3 would be chosen only above {v['a_small'][NEW[2]]:.4f} / {NEAR} = "
+        f"{v['a_small'][NEW[2]] / NEAR:.4f}. Depth 3's change "
         "with the level is extrapolated, not measured: Phase G's depth 2 lost more of its gain than depth 1 from "
         "1,024 tokens to 113,664, and the model carries that on to depth 3.",
         "A prediction is not scored when a comparison it uses is not judged or gives no verdict, or when it "

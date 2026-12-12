@@ -6175,7 +6175,8 @@ at both levels, nothing moves on this run, and whether the depth-1 settings
 move to the new file is left to a phase registered for it. If the known
 negative fails, no decision is taken, and the next step is a registered
 revision that reads the arms without streaming, over whole responses, Phase
-G's estimand, before anything else changes.
+G's estimand, before anything else changes, except as above when the old file
+at depth 1 fails the crash rule.
 
 **Sensitivity readings,** each reported beside the families; no decision rests
 on them, and the report says which verdict any of them reverses: every family
@@ -6240,8 +6241,8 @@ cell-by-session term.
    requests of 65,536 tokens or more (scored on the setting). The model gives
    depth 2 a pass with probability above 0.999 in a, above 0.999 in b, 0.097
    in c, above 0.999 in d, 0.064 in e, and the rule depth 2 with probability
-   above 0.999 in a, above 0.999 in b, 0.102 in c, above 0.999 in d, 0.067 in
-   e (by simulation, 0.989, 0.856, 0.306, 0.987, 0.270 with the documents
+   above 0.999 in a, above 0.999 in b, 0.097 in c, above 0.999 in d, 0.064 in
+   e (by simulation, 1.000, 0.855, 0.299, 0.998, 0.271 with the documents
    drawn anew); whether depth 3 passes is not predicted (probability above
    0.999 in a, below 0.001 in b, below 0.001 in c, 0.760 in d, below 0.001 in
    e).
@@ -6258,11 +6259,13 @@ With either kept the old file at depth 1 over the new at depth 2 is 0.9352 and
 (0.299); at 113,664 it is shown with probability 0.80 only when the true ratio
 is 0.9546 or below. On Phase M's prompts (e) removing the new head alone,
 #33778's effect kept, gives 0.9501 and 0.9616, and depth 2 passes with
-probability 0.064. In a both candidates pass, and the rule gives depth 2
-because depth 3's smaller estimate, 1.0820 over the old file at depth 1, is
-0.9899 of depth 2's, above 0.98. Depth 3's change with the level is
-extrapolated, not measured: Phase G's depth 2 lost more of its gain than depth
-1 from 1,024 tokens to 113,664, and the model carries that on to depth 3.
+probability 0.064. In a both candidates pass; depth 2's smaller estimate over
+the old file at depth 1, 1.0931, is the higher, so it is the reference and,
+the smaller depth, the rule's choice; depth 3's, 1.0820, is 0.9899 of it, and
+depth 3 would be chosen only above 1.0931 / 0.98 = 1.1154. Depth 3's change
+with the level is extrapolated, not measured: Phase G's depth 2 lost more of
+its gain than depth 1 from 1,024 tokens to 113,664, and the model carries that
+on to depth 3.
 
 A prediction is not scored when a comparison it uses is not judged or gives no
 verdict, or when it involves an arm that fails the crash rule, with one

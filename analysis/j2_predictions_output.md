@@ -168,17 +168,19 @@ How likely each candidate is to pass (the old file at depth 1 shown more than 2 
 
 The rule on the scenarios' ratios taken as the estimates: a, the new file at depth 2; b, the new file at depth 2; c, the old file at depth 1; d, the new file at depth 2; e, the old file at depth 1.
 
-How likely the rule is to give each setting, by simulation (20,000 draws, seed 20261223): the four estimates of the old file at depth 1 over a candidate drawn about the scenario's ratios with Phase G's documents' spread or with the documents drawn anew (above), independent between the levels and correlated 0.5 between the two candidates at a level, which share the old file's requests; question 1 and the rule then read them as the run would. Phase G's documents / drawn anew:
+The two candidates' estimates at a level share the old file at depth 1's requests. From Phase M's terms of the old file at depth 1 against the new at 2 and at 3 and of the new at 2 against 3, planned at 8 documents and 6 blocks, their correlation is 0.876 with the documents drawn anew (0.878 from the document term alone) and 0.101 from this run's block and residual terms; with Phase G's documents the scenario reads both candidates on Phase G's same depth-2 requests, so Phase G's half of the spread is shared whole, giving 0.551 at 65,536 and 0.551 at 113,664.
+
+How likely the rule is to give each setting: each candidate's chance to pass (above), less the share, by simulation (20,000 draws, seed 20261223), of draws in which both pass and the rule takes the other; the four estimates of the old file at depth 1 over a candidate are drawn about the scenario's ratios with each spread, independent between the levels and correlated as above between the two candidates; a difference below 0, the simulation's error against the analytic chances, is taken as 0. Phase G's documents / drawn anew:
 
 | scenario | the old file at depth 1 | the new file at depth 2 | the new file at depth 3 |
 |---|---|---|---|
-| a | 0.000 / 0.000 | 1.000 / 0.989 | 0.000 / 0.011 |
-| b | 0.000 / 0.144 | 1.000 / 0.856 | 0.000 / 0.000 |
-| c | 0.898 / 0.694 | 0.102 / 0.306 | 0.000 / 0.000 |
-| d | 0.000 / 0.002 | 1.000 / 0.987 | 0.000 / 0.010 |
-| e | 0.933 / 0.730 | 0.067 / 0.270 | 0.000 / 0.000 |
+| a | 0.000 / 0.000 | 1.000 / 1.000 | 0.000 / 0.003 |
+| b | 0.000 / 0.145 | 1.000 / 0.855 | 0.000 / 0.000 |
+| c | 0.903 / 0.701 | 0.097 / 0.299 | 0.000 / 0.000 |
+| d | 0.000 / 0.002 | 1.000 / 0.998 | 0.000 / 0.000 |
+| e | 0.936 / 0.729 | 0.064 / 0.271 | 0.000 / 0.000 |
 
-In a, depth 3's smaller estimate over depth 2's: 0.9899; depth 3's: 1.0820.
+In a, the smaller estimates over the old file at depth 1: depth 2 1.0931, depth 3 1.0820, 0.9899 of depth 2's; depth 3 would be chosen only above 1.0931 / 0.98 = 1.1154.
 
 Question 2 shows the new file at depth 1 slower at a level with probability 0.34 if its true ratio there is Phase M's head at depth 1, 0.9868.
 
@@ -258,7 +260,7 @@ The registered design (c): 6 arms, one 6 x 6 Williams square, 6 blocks, 576 requ
 1. The known negative holds: its 90 % interval lies within 0.99 to 1.01.
 2. The old file at depth 1 and the new file at depths 2 and 3 are each faster than no speculation at both levels, and each is eligible.
 3. Point estimates over the window, rounded to two decimals, over the five scenarios: over no speculation, the old file at depth 1 1.30 to 1.32 and 1.29 to 1.31; the new file at depth 1 1.28 to 1.32 and 1.27 to 1.31; the new file at depth 2 1.36 to 1.45 and 1.34 to 1.43; the new file at depth 3 1.27 to 1.46 and 1.23 to 1.41 at 65,536 and 113,664; the old file at depth 1 over the new at depth 2 0.90 to 0.95 and 0.91 to 0.96, and over the new at depth 3 0.90 to 1.02 and 0.92 to 1.05; the new file at depth 1 over the old 0.99 to 1.00 and 0.99 to 1.00.
-4. The old file at depth 1 is shown more than 2 % slower than the new file at depth 2 at both levels, and the rule gives the new file at depth 2 for requests of 65,536 tokens or more (scored on the setting). The model gives depth 2 a pass with probability above 0.999 in a, above 0.999 in b, 0.097 in c, above 0.999 in d, 0.064 in e, and the rule depth 2 with probability above 0.999 in a, above 0.999 in b, 0.102 in c, above 0.999 in d, 0.067 in e (by simulation, 0.989, 0.856, 0.306, 0.987, 0.270 with the documents drawn anew); whether depth 3 passes is not predicted (probability above 0.999 in a, below 0.001 in b, below 0.001 in c, 0.760 in d, below 0.001 in e).
+4. The old file at depth 1 is shown more than 2 % slower than the new file at depth 2 at both levels, and the rule gives the new file at depth 2 for requests of 65,536 tokens or more (scored on the setting). The model gives depth 2 a pass with probability above 0.999 in a, above 0.999 in b, 0.097 in c, above 0.999 in d, 0.064 in e, and the rule depth 2 with probability above 0.999 in a, above 0.999 in b, 0.097 in c, above 0.999 in d, 0.064 in e (by simulation, 1.000, 0.855, 0.299, 0.998, 0.271 with the documents drawn anew); whether depth 3 passes is not predicted (probability above 0.999 in a, below 0.001 in b, below 0.001 in c, 0.760 in d, below 0.001 in e).
 5. The new file at depth 1 over the old rounds to 0.99 to 1.00 at each level; whether it is shown slower is not predicted: in scenario a its distance from 1 lies within question 2's half-width.
 
 36 blocks of text; `--section` prints them wrapped at 78 columns.
