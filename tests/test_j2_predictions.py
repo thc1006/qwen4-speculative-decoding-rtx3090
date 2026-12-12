@@ -120,12 +120,20 @@ class TheOutput(unittest.TestCase):
         self.assertEqual(p.stdout.decode("utf-8"), OUTPUT.read_bytes().decode("utf-8"))
 
     def test_it_refuses_results_git_does_not_track(self):
-        # each directory it reads, alone
-        for rel, fn in ((J2.RUN_G, J2.load_g1), (J2.RUN_M, J2.load_m1), (J2.PILOT_G, J2.figures),
-                        (J2.PILOT_M, J2.figures)):
+        # each directory it reads, alone: Phase G's run and Phase M's, Phase M's load pilot, and Phase G's three
+        # load pilots, its last for the memory margin and all three for the fallback's figures
+        dirs = [(J2.RUN_G, J2.load_g1), (J2.RUN_M, J2.load_m1), (J2.PILOT_M, J2.figures),
+                *((rel, J2.figures) for rel in J2.PILOTS_G.values())]
+        self.assertEqual(len({rel for rel, _ in dirs}), 6)
+        self.assertIn(J2.PILOT_G, {rel for rel, _ in dirs})
+        for rel, fn in dirs:
             with self.subTest(dir=rel), mock.patch.object(
                     J2, "untracked_or_modified", lambda r, rel=rel: [f"{r}/extra.json"] if r == rel else []):
                 stops(self, fn, f"{rel}: holds files git does not track")
+        # and Phase H's run, which it reads through Phase I's loader and that loader's own check
+        with self.subTest(dir=J2.IP.RUN_H), mock.patch.object(
+                J2.IP, "untracked_or_modified", lambda r: [f"{r}/extra.json"] if r == J2.IP.RUN_H else []):
+            stops(self, J2.figures, f"{J2.IP.RUN_H}: holds files git does not track")
 
     def test_a_loader_problem_in_phase_ms_run_stops_it(self):
         real = J2.MR.load
@@ -162,14 +170,16 @@ class PhaseGsRun(unittest.TestCase):
             runs(J2.load_g1)
 
     def test_a_length_that_differs_between_blocks_stops_it(self):
+        # every arm, both levels and every document, in an early, a middle and a late block
         for arm in J2.G.ARMS:
             for lv in J2.LEVELS:
-                key = (arm, 3, J2.G.tag_of("b2", lv))
+                for i, doc in enumerate(J2.DOCS):
+                    key = (arm, (0, 3, 5)[i % 3], J2.G.tag_of(doc, lv))
 
-                def edit(tab, key=key):
-                    tab[key]["row"]["predicted_n"] += 1
-                with self.subTest(arm=arm, level=lv), doctor_g(edit):
-                    stops(self, J2.load_g1, "differs between blocks")
+                    def edit(tab, key=key):
+                        tab[key]["row"]["predicted_n"] += 1
+                    with self.subTest(arm=arm, level=lv, doc=doc), doctor_g(edit):
+                        stops(self, J2.load_g1, "differs between blocks")
 
     def test_a_block_missing_from_every_arm_stops_it(self):
         # every request of the last block gone: no arm misses a request of the blocks left
@@ -228,7 +238,9 @@ class TheInputs(unittest.TestCase):
         self.assertEqual(J2.m_known_negative(), ("1.0003", "0.9994", "1.0012"))
 
     def test_no_hang_limits_stops_it(self):
-        for got in (None, {65536: 180}):
+        # none, and each of the two levels missing in turn
+        for got in (None, {65536: 180}, {113664: 300}, {1024: 120, 16384: 120, 65536: 180},
+                    {1024: 120, 16384: 120, 113664: 300}):
             with self.subTest(limits=got), mock.patch.object(J2.G, "registered_limits", lambda top, got=got: got):
                 stops(self, J2.figures, "gives no hang limits")
 
@@ -242,17 +254,31 @@ class TheInputs(unittest.TestCase):
         return mock.patch.object(J2, "FALLBACK_MANIFEST", str(p))
 
     def test_a_fallback_manifest_with_other_levels(self):
-        def edit(man):
-            man["lengths"][-1] = 97280
-        with self.fallback(edit):
-            stops(self, J2.figures, "levels")
+        # each of the four levels in turn, a fifth level, the top level missing
+        edits = {f"level {i} as {v}": (lambda man, i=i, v=v: man["lengths"].__setitem__(i, v))
+                 for i, v in ((0, 1000), (1, 16383), (2, 65535), (3, 97280))}
+        edits["a fifth level"] = lambda man: man["lengths"].append(113664)
+        edits["the top level missing"] = lambda man: man["lengths"].pop()
+        for what, edit in edits.items():
+            with self.subTest(edit=what), self.fallback(edit):
+                stops(self, J2.figures, "levels")
 
     def test_a_fallback_manifest_whose_lower_prompts_differ(self):
-        def edit(man):
-            low = next(x for x in man["prompts"] if x["length"] == 65536)
-            low["n_tokens"]["on"] += 1
-        with self.fallback(edit):
-            stops(self, J2.figures, "its prompts below the top level are not")
+        # each document once, the levels below the top in turn and a different field each time: the prompts
+        # are the manifest at -c 114688's entry for entry, not at one level or in one field
+        docs = sorted({x["doc"] for x in json.loads((ROOT / J2.FALLBACK_MANIFEST).read_bytes())["prompts"]})
+        self.assertEqual(len(docs), len(J2.DOCS))
+        fields = (("n_tokens", "on"), ("start_char",), ("file_sha256",), ("user_sha256",))
+        for i, doc in enumerate(docs):
+            lv, path = J2.G.LOW[i % len(J2.G.LOW)], fields[i % len(fields)]
+
+            def edit(man, doc=doc, lv=lv, path=path):
+                x = next(x for x in man["prompts"] if x["doc"] == doc and x["length"] == lv)
+                for key in path[:-1]:
+                    x = x[key]
+                x[path[-1]] = x[path[-1]] + 1 if isinstance(x[path[-1]], int) else "0" * len(x[path[-1]])
+            with self.subTest(doc=doc, level=lv, field=".".join(path)), self.fallback(edit):
+                stops(self, J2.figures, "its prompts below the top level are not")
 
     def test_telemetry_without_memory_samples(self):
         tmp = tempfile.TemporaryDirectory(prefix="qwen4-j2-")

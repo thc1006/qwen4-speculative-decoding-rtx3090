@@ -8550,6 +8550,44 @@ MUTATIONS += [
      _MTX + 'test_the_section_and_the_results_are_whole'),
 ]
 
+# Phase J's registration: what the unmerged draft of 2026-12-09 for the old file guarded and this one did
+# not (the draft's J1 to J55, carried to analysis/j2_predictions.py): the planning script's checks narrowed to
+# one document, level, index, field or directory
+MUTATIONS += [
+    ("J2-98 the length check skips the last document", _J2P,
+     '           for a in G.ARMS for p in DOCS for lv in LEVELS):\n',
+     '           for a in G.ARMS for p in DOCS[:-1] for lv in LEVELS):\n',
+     _J2T + 'PhaseGsRun.test_a_length_that_differs_between_blocks_stops_it'),
+    ("J2-99 the hang-limit check skips 65,536", _J2P,
+     '    if not limits or any(lv not in limits for lv in LEVELS):\n',
+     '    if not limits or any(lv not in limits for lv in LEVELS[1:]):\n',
+     _J2T + 'TheInputs.test_no_hang_limits_stops_it'),
+    ("J2-100 the fallback's level check reads its top level alone", _J2P,
+     '    if fb.get("lengths") != [*G.LOW, FALLBACK_TOP]:\n',
+     '    if (fb.get("lengths") or [None])[-1:] != [FALLBACK_TOP]:\n',
+     _J2T + 'TheInputs.test_a_fallback_manifest_with_other_levels'),
+    ("J2-101 the fallback's lower prompts compared at 1,024 and 16,384 alone", _J2P,
+     ('    low = {(x["doc"], x["length"]): x for x in man["prompts"] if x["length"] in G.LOW}\n',
+      '    if {(x["doc"], x["length"]): x for x in fb["prompts"] if x["length"] in G.LOW} != low:\n'),
+     ('    low = {(x["doc"], x["length"]): x for x in man["prompts"] if x["length"] in G.LOW[:2]}\n',
+      '    if {(x["doc"], x["length"]): x for x in fb["prompts"] if x["length"] in G.LOW[:2]} != low:\n'),
+     _J2T + 'TheInputs.test_a_fallback_manifest_whose_lower_prompts_differ'),
+    ("J2-102 the fallback's lower prompts compared by their files' sha256 alone", _J2P,
+     ('    low = {(x["doc"], x["length"]): x for x in man["prompts"] if x["length"] in G.LOW}\n',
+      '    if {(x["doc"], x["length"]): x for x in fb["prompts"] if x["length"] in G.LOW} != low:\n'),
+     ('    low = {(x["doc"], x["length"]): x["file_sha256"] for x in man["prompts"] if x["length"] in G.LOW}\n',
+      '    if {(x["doc"], x["length"]): x["file_sha256"] for x in fb["prompts"] if x["length"] in G.LOW} != low:\n'),
+     _J2T + 'TheInputs.test_a_fallback_manifest_whose_lower_prompts_differ'),
+    ("J2-103 Phase G's two other load pilots are read without the tracked check", _J2P,
+     '    tracked_only(rel)\n    out = {}\n',
+     '    if rel in (PILOT_G, PILOT_M):\n        tracked_only(rel)\n    out = {}\n',
+     _J2T + 'TheOutput.test_it_refuses_results_git_does_not_track'),
+    ("J2-104 Phase H's run, read through Phase I's loader, without its tracked check",
+     'analysis/i_predictions.py',
+     '    if bad:\n', '    if False:\n',
+     _J2T + 'TheOutput.test_it_refuses_results_git_does_not_track'),
+]
+
 
 # Phase I's results (PREREGISTRATION.md, "Phase I results"; the README's Phase I
 # section and the parts that list Phase I; docs/xid_findings.md): each figure, row
