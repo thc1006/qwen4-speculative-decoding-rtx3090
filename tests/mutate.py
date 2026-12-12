@@ -8552,7 +8552,8 @@ MUTATIONS += [
 
 # Phase J's registration: what the unmerged draft of 2026-12-09 for the old file guarded and this one did
 # not (the draft's J1 to J55, carried to analysis/j2_predictions.py): the planning script's checks narrowed to
-# one document, level, index, field or directory; k and the window; Phase G's report behind the figures
+# one document, level, index, field or directory; k and the window; Phase G's report behind the figures; the
+# readers of earlier phases left as they were
 MUTATIONS += [
     ("J2-98 the length check skips the last document", _J2P,
      '           for a in G.ARMS for p in DOCS for lv in LEVELS):\n',
@@ -8605,6 +8606,19 @@ MUTATIONS += [
      'for p in DOCS for x in blocks}, 0.95, min_blocks=BG, units=DOCS) for lv in LEVELS}',
      'for p in DOCS for x in blocks}, 0.96, min_blocks=BG, units=DOCS) for lv in LEVELS}',
      _J2T + 'TheSection.test_the_why_quotes_phase_gs_report'),
+    ("J2-111 a line of Phase J names `-c 114688` beside a sha256, Phase G's reader's form",
+     'PREREGISTRATION.md',
+     'tokens (`-c 114688`, or the memory fallback below) and f16 K/V for the target\n',
+     'tokens (`-c 114688`, `cb2791b91d8e790857fedbbc6a841d125e950688bf8b3e1f4c3537d41e9edf48`, or the memory '
+     'fallback below) and f16 K/V for the target\n',
+     _J2T + 'TheSection.test_the_readers_of_earlier_phases_take_what_they_took_without_it'),
+    ("J2-112 a line of Phase J in the host section's form for a split file",
+     'PREREGISTRATION.md',
+     'one baseline, on the new file, serves every arm. The stock build is not run.\n',
+     'one baseline, on the new file, serves every arm. The stock build is not run.\n'
+     '- `-00001-of-00002.gguf` 20,516,282,464 bytes, '
+     '`9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832`\n',
+     _J2T + 'TheSection.test_the_readers_of_earlier_phases_take_what_they_took_without_it'),
 ]
 
 

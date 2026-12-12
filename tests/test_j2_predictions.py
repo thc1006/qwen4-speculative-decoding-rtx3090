@@ -26,7 +26,10 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
+sys.path.insert(0, str(ROOT / "bench"))
 import d_report as D  # noqa: E402
+import h_builds as HB  # noqa: E402
+import i_report as IR  # noqa: E402
 import j2_predictions as J2  # noqa: E402
 
 OUTPUT = ROOT / "analysis" / "j2_predictions_output.md"
@@ -889,6 +892,48 @@ class TheSection(unittest.TestCase):
             with self.subTest(form=form):
                 self.assertEqual(sec.count(form), 1)
         self.assertNotIn("BENCH_REQUEST_LIMITS", sec)
+
+    def test_the_readers_of_earlier_phases_take_what_they_took_without_it(self):
+        # each reader of an earlier phase's registered values, given the registration with Phase J's section
+        # and without it: the same value, and the file's own where it names a file. Two scan the whole file:
+        # Phase G's manifest at -c 122880 or 114688, from any line naming `-c N` beside a backticked sha256
+        # (bench/run_d.sh's grep), and the target's split files, from every host-section bullet
+        text = prereg()
+        sec = section()
+        without = text.replace(sec, "", 1)
+        self.assertNotIn(J2.HEADING, without)
+        real = D.read_text
+
+        def readers(reg):
+            with mock.patch.object(D, "read_text", lambda p: reg if Path(p).name == "PREREGISTRATION.md" else real(p)):
+                return {**{f"Phase G's manifest at -c {c}": J2.G.registered_manifest_sha(c) for c in J2.G.TOPS},
+                        "Phase G's limits": J2.G.registered_limits(TOP),
+                        "Phase G's retention range": J2.G.registered_retention_range(),
+                        "the target's files": D.registered_target(),
+                        "Phase H's build record": HB.registered_record_sha(reg),
+                        "Phase M's build record": J2.MR.registered_record_sha(),
+                        "Phase M's prompts": J2.MR.registered_prompt_sha(),
+                        "Phase M's limit": J2.MR.registered_limit(),
+                        "Phase M's new file": J2.MR.registered_new_file(),
+                        "Phase I's build record": IR.registered_record_sha(),
+                        "Phase I's prompts": IR.registered_prompt_sha(),
+                        "Phase I's limit": IR.registered_limit(),
+                        "Phase I's new file": IR.registered_new_file()}
+        got, before = readers(text), readers(without)
+        for what, v in before.items():
+            with self.subTest(reader=what):
+                self.assertTrue(v)
+                self.assertEqual(got[what], v)
+        for c in J2.G.TOPS:
+            self.assertEqual(got[f"Phase G's manifest at -c {c}"],
+                             hashlib.sha256(J2.G.manifest_path(c).read_bytes()).hexdigest())
+        self.assertEqual(got["Phase H's build record"], hashlib.sha256(BUILD_RECORD.read_bytes()).hexdigest())
+        # as bench/run_d.sh reads lines: none of Phase J's names `-c N` beside a backticked sha256, and none is
+        # a host-section bullet of a split file
+        for line in sec.splitlines():
+            with self.subTest(line=line):
+                self.assertFalse(re.search(r"`-c [0-9]+`", line) and re.search(r"`[0-9a-f]{64}`", line))
+                self.assertIsNone(re.match(r"\s*- `-[0-9]{5}-of-[0-9]{5}\.gguf` [0-9,]+ bytes, `[0-9a-f]{64}`", line))
 
     def test_the_why_quotes_phase_gs_report(self):
         # Phase G's choice rows, the bound at 113,664 the upper end of the 95 % interval, and depth 2's margin
