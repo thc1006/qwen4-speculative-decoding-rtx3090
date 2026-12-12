@@ -5063,6 +5063,187 @@ above 4; thinking off; requests in flight; long prompts; responses past 2,048
 tokens; streaming's cost on the baseline, which the known negative does not
 measure; the card with its clock offsets.
 
+### Phase I results, 2026-12-12
+
+Run `results/i1_20261212_075103`, on main at 574d16b, after the load pilot
+`results/pilot/iload_20261212_072020` on the same commit and the new file,
+which the driver's control accepted (`i_control_check.txt`). The driver
+started at 07:51 on 2026-12-12, the square ran from 08:15:59 to 13:27:05
+(18,666 s, or 5.2 h, against the 8.35 to 9.72 h of "Cost" if every response
+Phase M cut at 512 tokens ran on to 2,048, and 2.83 h if none ran past 512),
+and the driver wrote `RUN_COMPLETE` at 13:27:07. Report:
+`analysis/i_report_i1_20261212_075103.md` (`analysis/i_report.py`, which
+reproduces it byte for byte from the run's directory). The run gives verdicts.
+
+The square was shorter than "Cost" because far fewer responses ran to 2,048
+tokens than it took: of each arm's 600 responses, 156 to 168 reached 1,024
+tokens and 36 to 60 reached 2,048, while "Cost" took every response Phase M
+cut at 512 tokens to run on to 2,048, and on the new file Phase M had cut
+every response to the long set's 51 prompts at the baseline and depths 1 to 3.
+
+Before the square the driver checked the old file's two splits and the new
+first split against their sha256, and found the new directory's second split
+to be the old one's file (`m_models_check.txt`). The card ran at stock clocks
+throughout. The driver read the offsets as 100 and 800, set both to 0, read
+back 0 and 0, recorded maximum clocks of 2,130 and 9,751 MHz and passed
+`bench/gpu_state.sh --expect-zeroed 2130,9751`; at the end it restored +100
+and +800, read them back and passed `--expect` (`offsets.txt`).
+
+**Requests and crashes.** 3,600 of 3,600 requests counted: six arms, six
+blocks, 100 prompts. Every request counted at its first attempt, so both retry
+rounds had nothing to send, and no prompt was left out by the 32-token or
+ending rule. No server crashed and nothing hung: no P, D or O crash in any
+arm, and `kernel.log` holds no Xid line ("-- No entries --"). The crash rule
+finds none of the five MTP arms failing (each 0 own crashes against its
+baseline's 0, p 1.0000). The 17 prompts processed in a piece of 150 to 340
+tokens were answered in all 612 of their requests.
+
+**The families** (ratios over whole responses but in questions 2 and 3; six
+blocks in every row; 90 % interval for the known negative, 98.75 % for the
+positive control, 96.67 % for question 1, whose upper end is the registered
+one-sided 98.33 % bound, 99.38 % for question 2, Phase M's 99 % and 97.50 %
+for question 3(a), and 98.75 % for question 3(b); "prompts" counts those
+kept):
+
+| family | comparison | prompts | ratio | interval | verdict |
+|---|---|---|---|---|---|
+| known negative | depth 2 streamed against not streamed | 100 | 0.9989 | 0.9981 to 0.9996 | within 0.99 to 1.01 |
+| positive control | depth 1 against no speculation | 100 | 1.2868 | 1.2699 to 1.3040 | faster; eligible |
+| positive control | depth 2 against no speculation | 100 | 1.4392 | 1.3999 to 1.4796 | faster; eligible |
+| positive control | depth 3 against no speculation | 100 | 1.4550 | 1.3980 to 1.5142 | faster; eligible |
+| positive control | depth 4 against no speculation | 100 | 1.4393 | 1.3691 to 1.5131 | faster; eligible |
+| question 1 | depth 2 against depth 1, the 100 prompts | 100 | 1.1184 | 1.1032 to 1.1339 | not shown more than 2 % slower |
+| question 1 | depth 2 against depth 1, the long set | 51 | 1.0872 | 1.0661 to 1.1087 | not shown more than 2 % slower |
+| question 1 | depth 2 against depth 3, the 100 prompts | 100 | 0.9892 | 0.9762 to 1.0023 | not shown more than 2 % slower |
+| question 1 | depth 2 against depth 3, the long set | 51 | 1.0145 | 0.9979 to 1.0314 | not shown more than 2 % slower |
+| question 1 | depth 2 against depth 4, the 100 prompts | 100 | 0.9999 | 0.9792 to 1.0211 | not shown more than 2 % slower |
+| question 1 | depth 2 against depth 4, the long set | 51 | 1.0432 | 1.0133 to 1.0740 | not shown more than 2 % slower |
+| question 2 | depth 1, window 2 over window 1 | 23 | 0.9951 | 0.9783 to 1.0122 | neither shown |
+| question 2 | depth 1, window 3 over window 1 | 8 | 0.9899 | 0.9520 to 1.0292 | not judged: 8 prompts, fewer than 20 |
+| question 2 | depth 2, window 2 over window 1 | 24 | 1.0007 | 0.9628 to 1.0401 | neither shown |
+| question 2 | depth 2, window 3 over window 1 | 6 | 1.0207 | 0.9833 to 1.0596 | not judged: 6 prompts, fewer than 20 |
+| question 2 | depth 3, window 2 over window 1 | 21 | 0.9902 | 0.9262 to 1.0586 | neither shown |
+| question 2 | depth 3, window 3 over window 1 | 6 | 1.0092 | 0.8703 to 1.1703 | not judged: 6 prompts, fewer than 20 |
+| question 2 | depth 4, window 2 over window 1 | 23 | 0.9854 | 0.9159 to 1.0602 | neither shown |
+| question 2 | depth 4, window 3 over window 1 | 6 | 1.0215 | 0.9230 to 1.1306 | not judged: 6 prompts, fewer than 20 |
+| question 3(a) | window 1, depth 1 against no speculation: faster | 100 | 1.2869 | 1.2685 to 1.3057 | recurs |
+| question 3(a) | window 1, depth 1 against no speculation: eligible | 100 | 1.2869 | 1.2685 to 1.3057 | recurs |
+| question 3(a) | window 1, depth 2 against no speculation: faster | 100 | 1.4384 | 1.3950 to 1.4832 | recurs |
+| question 3(a) | window 1, depth 2 against no speculation: eligible | 100 | 1.4384 | 1.3950 to 1.4832 | recurs |
+| question 3(a) | window 1, depth 3 against no speculation: faster | 100 | 1.4551 | 1.3926 to 1.5203 | recurs |
+| question 3(a) | window 1, depth 3 against no speculation: eligible | 100 | 1.4551 | 1.3926 to 1.5203 | recurs |
+| question 3(a) | window 1, depth 4 against no speculation: faster | 100 | 1.4450 | 1.3698 to 1.5244 | recurs |
+| question 3(a) | window 1, depth 4 against no speculation: eligible | 100 | 1.4450 | 1.3698 to 1.5244 | recurs |
+| question 3(a) | window 1, depth 1 against depth 3: more than 2 % slower | 100 | 0.8845 | 0.8610 to 0.9085 | recurs |
+| question 3(a) | window 1, depth 2 against depth 3: not more than 2 % slower | 100 | 0.9886 | 0.9735 to 1.0039 | recurs |
+| question 3(a) | window 1, depth 4 against depth 3: not more than 2 % slower | 100 | 0.9931 | 0.9762 to 1.0102 | recurs |
+| question 3(b) | window 1, depth 1 against no speculation, this run over Phase M | 100 | 1.0016 | 0.9987 to 1.0044 | no difference shown |
+| question 3(b) | window 1, depth 2 against no speculation, this run over Phase M | 100 | 1.0032 | 1.0000 to 1.0065 | no difference shown |
+| question 3(b) | window 1, depth 3 against no speculation, this run over Phase M | 100 | 1.0019 | 1.0002 to 1.0037 | differs from Phase M |
+| question 3(b) | window 1, depth 4 against no speculation, this run over Phase M | 100 | 1.0036 | 1.0007 to 1.0065 | differs from Phase M |
+
+The known negative held: streamed against not streamed, the depth-2 server's
+90 % interval, 0.9981 to 0.9996, lies within 0.99 to 1.01, and the two depth-2
+arms gave the same text in all 600 request pairs (described, not judged). Each
+streamed MTP arm was faster than no speculation over whole responses, and each
+depth eligible, its lower bound above 1.01.
+
+**Question 1.** Depth 2 was not shown more than 2 % slower than depth 1, 3 or
+4 on either set: the upper ends of its intervals against them were 1.1339,
+1.0023 and 1.0211 over the 100 prompts and 1.1087, 1.0314 and 1.0740 over the
+long set, each above 0.98. No alternative passes, and question 1 leaves depth
+2 where it is. Over the 100 prompts depth 3 had the highest estimate against
+no speculation, 1.4550, and depth 2 ran at 0.9892 of it; over the long set
+depth 2's estimate was above each alternative's, at 1.0872, 1.0145 and 1.0432
+of depths 1, 3 and 4.
+
+**Question 2.** In window 2, tokens 513 to 1,024, MTP's gain over no
+speculation against window 1 was 0.9951, 1.0007, 0.9902 and 0.9854 at depths 1
+to 4, over 23, 24, 21 and 23 prompts, and at no depth was a fall or a rise
+shown. Window 3, tokens 1,025 to 2,048, was not judged at any depth: 8, 6, 6
+and 6 prompts had pairs that reached 2,048 tokens in at least four of the six
+blocks, fewer than the 20 a window comparison needs. Question 2 is therefore
+answered only up to 1,024 tokens, and only on the prompts whose responses ran
+that long, which is what Phase H's prompts give.
+
+**Question 3.** On window 1, all eleven of Phase M's verdicts recur: each
+depth faster than no speculation and eligible, and against depth 3, Phase M's
+reference, depth 1 more than 2 % slower and depths 2 and 4 not. Against Phase
+M's run, window 1 differs at depths 3 and 4, at 1.0019 and 1.0036 of Phase M's
+ratio, and no difference is shown at depths 1 and 2, at 1.0016 and 1.0032. The
+registration expected a difference most likely at depths 3 and 4, where the
+step that generates token 512 may add up to the depth's tokens to window 1
+while Phase M's server shortened its drafts near the cap; the session and
+streaming are its other two sources, and the design does not separate them.
+
+**Decision.** The known negative held and every streamed MTP arm was shown
+faster than no speculation, so the rule applies, and neither depth-2 arm fails
+the crash rule. No alternative passes question 1, so D is depth 2, and depth 2
+is eligible: later phases keep the new file at depth 2, for one request at a
+time, with thinking on, on prompts below 65,536 tokens, on the #33778 build;
+responses past 2,048 tokens were not measured. Requests of 65,536 tokens or
+more, and phases with thinking off or requests in flight, keep what Phase M
+decided for them, the old file at depth 1; this run changes nothing there.
+Questions 2 and 3 change nothing. The decision was measured with the card at
+stock clocks.
+
+**Predictions.**
+
+| prediction | result |
+|---|---|
+| 1. the known negative's 90 % interval within 0.99 to 1.01 | hit: 0.9989, 0.9981 to 0.9996 |
+| 2. each of the four streamed MTP arms faster than the baseline over whole responses, and eligible | hit |
+| 3. over whole responses, rounded to two decimals: over the baseline, depth 1 1.17 to 1.28, depth 2 1.25 to 1.43, depth 3 1.28 to 1.45, depth 4 1.29 to 1.44; depth 2 over depth 1, 3 and 4, 1.07 to 1.12, 0.98 to 0.99, 0.97 to 1.00 over the 100 prompts and 1.02 to 1.08, 1.00 to 1.01, 1.00 to 1.03 over the long set | miss: 1.29, 1.44, 1.45, 1.44; 1.12, 0.99, 1.00; 1.09, 1.01, 1.04 |
+| 4. depth 2 not shown more than 2 % slower than depth 1, 3 or 4 on either set, so no alternative passes and the depth stays at 2 | hit |
+| 5. MTP's gain in windows 2 and 3 against window 1 rounds to 0.99 to 1.01 at each of depths 1 to 4 | not scored: window 3 not judged at any depth |
+| 6. on window 1, depths 1 to 4 over the baseline round to 1.28, 1.43, 1.45 and 1.44, as in Phase M; Phase M's verdicts recur; for no depth is window 1 shown to differ from Phase M | miss: 1.29, 1.44, 1.46, 1.45; all eleven verdicts recur; depths 3 and 4 differ from Phase M |
+
+Prediction 3 missed at four of its ten figures, each 0.01 above its range:
+depth 1 over the baseline at 1.29 (1.17 to 1.28), depth 2 over the baseline at
+1.44 (1.25 to 1.43), depth 2 over depth 1 on the long set at 1.09 (1.02 to
+1.08) and depth 2 over depth 4 on the long set at 1.04 (1.00 to 1.03); the
+other six were in their ranges. Prediction 6 missed in two ways: each depth's
+window-1 ratio, 1.2869, 1.4384, 1.4551 and 1.4450, rounded to 1.29, 1.44, 1.46
+and 1.45, 0.01 above the 1.28, 1.43, 1.45 and 1.44 predicted from Phase M, and
+window 1 differed from Phase M at depths 3 and 4; Phase M's verdicts recurred.
+Prediction 5 was not scored, since window 3 was not judged at any depth.
+
+**Described, not judged.** The known negative over the long set was 0.9992 (90
+%: 0.9983 to 1.0000), and over the 36 request pairs that reached 2,048 tokens
+0.9991 (0.9984 to 0.9998). By window, tokens a step and rates fell after
+window 1 at every depth, and more at the deeper depths: tokens a step in
+windows 1, 2 and 3 were 1.794, 1.691 and 1.697 at depth 1, 2.371, 2.085 and
+2.108 at depth 2, 2.788, 2.399 and 2.470 at depth 3 and 3.091, 2.551 and 2.449
+at depth 4, and the median rates 158.9, 148.5 and 146.9 tok/s at depth 1,
+178.3, 157.6 and 156.4 tok/s at depth 2, 177.6, 152.9 and 155.0 tok/s at depth
+3 and 177.8, 145.9 and 141.3 tok/s at depth 4, against 123.0, 121.8 and 120.6
+without speculation. Window 1 holds every response and windows 2 and 3 only
+those that ran that far (156 to 168 and 36 to 60 of each arm's 600), so these
+compare different requests and are confounded with the kind of prompt, as the
+registration says of differences between prompts. Between requests in the same
+way, depth 2 against depths 3 and 4 was 0.9886 and 0.9954 in window 1, 1.0400
+and 1.0791 in window 2 and 1.0268 and 1.0918 in window 3, and against depth 1
+1.1177, 1.0598 and 1.0684: the deeper depths lost ground to depth 2 after
+window 1. Weighted by tokens (each arm's tokens over its decode time, summed
+over prompts), depths 1 to 4 ran at 1.2555, 1.3605, 1.3473 and 1.2954 of no
+speculation, depth 2 at 1.0836, 1.0098 and 1.0502 of depths 1, 3 and 4, and
+streamed at 0.9991 of not streamed. Of each arm's responses, 12 to 24 reached
+2,048 tokens with no answer text. By kind of prompt (geometric means of
+per-request ratios), on closed questions, code, maths and summarisation the
+rate against no speculation rose at every depth from 1 to 4, from 1.3144,
+1.3763, 1.3731 and 1.2956 at depth 1 to 1.5819, 1.8702, 1.8214 and 1.5301 at
+depth 4, and depth 2 over depth 3 was 0.9722, 0.9220, 0.9324 and 0.9771; on
+brainstorming, classification, creative writing and general questions it was
+highest at depth 2, 1.2686, 1.4347, 1.2725 and 1.2961, and depth 2 over depth
+3 was 1.0194, 1.0314, 1.0459 and 1.0315; and on information extraction and
+open questions at depth 3, 1.5450 and 1.3886, and depth 2 over depth 3 was
+0.9684 and 0.9997. Of the window ends, 6 of the baseline's 318 in window 1
+were placed late, and none at any depth with MTP; in the median request of
+every streamed arm the client's span between the first and last step ends was
+the server's (1.0000). In decode windows the card ran at a mean SM clock of
+1,920 to 1,921 MHz in every arm, at 352 W without speculation and at 359 to
+385 W with it, the power cap reached in 56 to 303 of an MTP arm's samples.
+
 ## Phase M: the MTP head of 2026-12-07 against the earlier one
 
 Registered 2026-12-10, after Phase H's results and Phase I's registration, and

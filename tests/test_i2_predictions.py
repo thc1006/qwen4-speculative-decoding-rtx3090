@@ -37,6 +37,7 @@ ADDENDUM = re.compile(r"limit[^.]*[0-9]+ s\b|[0-9]+ s\b[^.]*limit|a hang: [0-9]|
 # sha256 of Phase I's section from its heading to this revision, as main held it at 2a62027
 EARLIER_SHA = "5298a590f73dc3f649c8701c2c60880e2300987a5b5b38ade4912aa53ec520f2"
 ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
+RESULTS = "### Phase I results, "
 
 
 def prereg() -> str:
@@ -51,10 +52,14 @@ def phase_i_section() -> str:
 
 
 def revision() -> str:
-    """The revision as it stands: from its heading to the blank line before the next `## `."""
+    """The revision as it stands: from its heading to the blank line before Phase I's results, or
+    before the next `## ` when there are none."""
     s = phase_i_section()
     i = s.find("\n" + I2.HEADING + "\n")
     assert i >= 0, "Phase I has no revision with the script's heading"
+    j = s.find("\n" + RESULTS)
+    if j >= 0:
+        return s[i + 1:j]
     return s[i + 1:-1] if s.endswith("\n\n") else s[i + 1:]
 
 
@@ -665,8 +670,8 @@ class TheRevision(unittest.TestCase):
         self.assertEqual(self.rc, 0, self.err)
 
     def test_the_revision_is_the_scripts(self):
-        # heading to the end of Phase I's section: an insertion, deletion, rewrap, joined or split
-        # paragraph, or word change anywhere in it fails here
+        # heading to Phase I's results: an insertion, deletion, rewrap, joined or split paragraph, or
+        # word change anywhere in it fails here
         mine = revision()
         if mine != self.sec:
             diff = "\n".join(difflib.unified_diff(self.sec.splitlines(), mine.splitlines(), "the script's",
@@ -678,8 +683,9 @@ class TheRevision(unittest.TestCase):
         i = text.index("\n" + I2.HEADING + "\n")
         self.assertEqual(text[i - 1:i + 1], "\n\n")
         self.assertEqual(text.count(I2.HEADING), 1)
+        # the results follow it, or Phase M's section when there are none
         after = text[i + 1 + len(self.sec):]
-        self.assertTrue(after.startswith("\n## Phase M:"), after[:40])
+        self.assertTrue(after.startswith("\n" + RESULTS) or after.startswith("\n## Phase M:"), after[:40])
 
     def test_the_earlier_text_stands_as_written(self):
         s = phase_i_section()
