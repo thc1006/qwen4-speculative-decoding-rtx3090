@@ -176,6 +176,36 @@ class TheServerSplitIsTheUpdateSlotsLoop(unittest.TestCase):
                     tail = G.last_batch_tail(n, u)
                     self.assertEqual(parts, [u] + ([tail] if tail != G.N_UBATCH else []) + [4])
 
+    def test_the_loop_is_the_one_it_replaced(self):
+        # server_batches tested `any(n == pos + o for o in offsets)` before this change; the reference
+        # below keeps that test as a plain loop, over every n up to a few batches and the edge cases
+        def reference(n, user_start, n_batch=G.N_BATCH, n_ubatch=G.N_UBATCH):
+            offsets = [min(n_batch, o) for o in (4 + n_ubatch, 4)]
+            out, pos = [], 0
+            while pos < n:
+                start = pos
+                while pos < n and pos - start < n_batch:
+                    pos += 1
+                    if pos == user_start:
+                        break
+                    hit = False
+                    for o in offsets:
+                        if n == pos + o:
+                            hit = True
+                    if hit:
+                        break
+                out.append(pos - start)
+            return out
+        for u in (0, 1, 24, 30, 600):
+            for n in list(range(1, 3 * G.N_BATCH + 40)) + [65536, 105472, 113664]:
+                with self.subTest(n=n, u=u):
+                    self.assertEqual(G.server_batches(n, u), reference(n, u))
+        for n_batch, n_ubatch in ((128, 128), (512, 128), (4, 4), (2, 512)):
+            for n in range(1, 700):
+                with self.subTest(n=n, n_batch=n_batch, n_ubatch=n_ubatch):
+                    self.assertEqual(G.server_batches(n, 24, n_batch, n_ubatch),
+                                     reference(n, 24, n_batch, n_ubatch))
+
     def test_ubatches(self):
         self.assertEqual(G.ubatches([24, 2048, 1300, 512, 4]), [24, 512, 512, 512, 512, 512, 512, 276, 512, 4])
 
