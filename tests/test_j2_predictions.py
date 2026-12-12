@@ -31,6 +31,7 @@ import j2_predictions as J2  # noqa: E402
 
 OUTPUT = ROOT / "analysis" / "j2_predictions_output.md"
 BUILD_RECORD = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
+G_REPORT = ROOT / "analysis" / "g_report_g1_20261208_110258.md"
 DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
 ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 N1, N2, N3 = J2.NEW[1], J2.NEW[2], J2.NEW[3]
@@ -110,6 +111,14 @@ def gains_with(**change):
             g[(f, int(n))] += d
         return g
     return mock.patch.object(J2, "m_gains", moved)
+
+
+def g_reported(fam: str, label: str, lv: int) -> tuple[str, str, str]:
+    """(ratio, lower, upper) of a row of Phase G's committed report, as it prints them."""
+    m = re.search(rf"^\| {fam} \| {re.escape(label)} \| {lv:,} \| 8 \| 6 \| ([0-9.]+) \| ([0-9.]+) to ([0-9.]+) \(",
+                  G_REPORT.read_text(encoding="utf-8"), re.M)
+    assert m, f"Phase G's report has no {fam} row for {label} at {lv:,}"
+    return m.groups()
 
 
 class TheOutput(unittest.TestCase):
@@ -530,6 +539,43 @@ class TheModel(unittest.TestCase):
                     want = math.exp(gain[(src, 3)] - gain[(src, 2)] + e[(3, lv)] - e[(2, lv)])
                     self.assertAlmostEqual(got, want, places=12)
 
+    def test_phase_gs_estimates_are_its_reports(self):
+        # the estimates the model starts from: Phase G's committed report's decision rows at the two levels and
+        # its positive rows at 1,024, to the four decimals it prints
+        rows, blocks, _ = J2.load_g1()
+        for fam, levels in (("decision", J2.LEVELS), ("positive", (J2.LOW,))):
+            for arm in (J2.G_N1, J2.G_N2):
+                for lv in levels:
+                    with self.subTest(family=fam, arm=arm, level=lv):
+                        self.assertEqual(f"{math.exp(J2.g_estimate(rows, arm, J2.G_BASE, lv, blocks)):.4f}",
+                                         g_reported(fam, arm, lv)[0])
+
+    def test_the_window_is_the_shortest_response_and_reads_it_whole(self):
+        rows, blocks, _ = J2.load_g1()
+        k = J2.k_of(rows, blocks)
+        for lv in J2.LEVELS:
+            for p in J2.DOCS:
+                with self.subTest(level=lv, doc=p):
+                    self.assertEqual(k[(p, lv)], min(rows[(a, b, p, lv)]["predicted_n"]
+                                                     for a in J2.G.ARMS for b in blocks))
+                    for a in J2.G.ARMS:
+                        r = rows[(a, 0, p, lv)]
+                        n, ms = r["predicted_n"], r["predicted_ms"]
+                        # a response of k tokens is read whole; over fewer, k tokens in the time of tokens 2 to
+                        # k, its decode time taken as even over tokens 2 to n (the first token's is the prompt's)
+                        self.assertEqual(J2.window_lrate(r, n), D.rate(r))
+                        self.assertAlmostEqual(J2.window_lrate(r, 32), math.log(32 / (ms * 31 / (n - 1))), places=12)
+                        self.assertGreater(J2.window_lrate(r, 32), D.rate(r))
+        # whichever arm gives the shortest response, in whichever block, sets k
+        for i, arm in enumerate(J2.G.ARMS):
+            for lv in J2.LEVELS:
+                for j, doc in enumerate(J2.DOCS):
+                    key = (arm, blocks[(i + 2 * j) % len(blocks)], doc, lv)
+                    short = dict(rows)
+                    short[key] = dict(rows[key], predicted_n=40)
+                    with self.subTest(shortest=key):
+                        self.assertEqual(J2.k_of(short, blocks)[(doc, lv)], 40)
+
 
 class TheRule(unittest.TestCase):
     """Question 1's rule over each candidate, each level and both directions."""
@@ -843,6 +889,25 @@ class TheSection(unittest.TestCase):
             with self.subTest(form=form):
                 self.assertEqual(sec.count(form), 1)
         self.assertNotIn("BENCH_REQUEST_LIMITS", sec)
+
+    def test_the_why_quotes_phase_gs_report(self):
+        # Phase G's choice rows, the bound at 113,664 the upper end of the 95 % interval, and depth 2's margin
+        # over depth 1 from the estimates the model starts from (TheModel holds those to the report)
+        ch = {lv: g_reported("choice", f"{J2.G_N1} against {J2.G_N2}", lv) for lv in J2.LEVELS}
+        why = joined(self.sec)
+        m = re.search(r"depth 1 over depth 2 was ([0-9.]+) at 65,536 tokens and ([0-9.]+) at 113,664, and at "
+                      r"113,664 its one-sided 97\.5 % upper bound, ([0-9.]+), was not below 0\.98", why)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.groups(), (ch[MID][0], ch[TOP][0], ch[TOP][2]))
+        rows, blocks, _ = J2.load_g1()
+
+        def est(a, lv):
+            return J2.g_estimate(rows, a, J2.G_BASE, lv, blocks)
+        m = re.search(r"depth 2's margin over depth 1 fell from ([0-9.]+) at 1,024 tokens to ([0-9.]+) at 113,664",
+                      why)
+        self.assertIsNotNone(m)
+        self.assertEqual(list(m.groups()),
+                         [f"{math.exp(est(J2.G_N2, lv) - est(J2.G_N1, lv)):.4f}" for lv in (J2.LOW, TOP)])
 
     def test_the_section_fits_78_columns(self):
         self.assertEqual([x for x in section().splitlines()[1:] if len(x) > 78], [])

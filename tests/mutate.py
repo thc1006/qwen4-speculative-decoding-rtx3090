@@ -8552,7 +8552,7 @@ MUTATIONS += [
 
 # Phase J's registration: what the unmerged draft of 2026-12-09 for the old file guarded and this one did
 # not (the draft's J1 to J55, carried to analysis/j2_predictions.py): the planning script's checks narrowed to
-# one document, level, index, field or directory
+# one document, level, index, field or directory; k and the window; Phase G's report behind the figures
 MUTATIONS += [
     ("J2-98 the length check skips the last document", _J2P,
      '           for a in G.ARMS for p in DOCS for lv in LEVELS):\n',
@@ -8586,6 +8586,25 @@ MUTATIONS += [
      'analysis/i_predictions.py',
      '    if bad:\n', '    if False:\n',
      _J2T + 'TheOutput.test_it_refuses_results_git_does_not_track'),
+    ("J2-105 k is read from the first arm alone", _J2P,
+     'for a in G.ARMS for b in blocks)\n', 'for a in G.ARMS[:1] for b in blocks)\n',
+     _J2T + 'TheModel.test_the_window_is_the_shortest_response_and_reads_it_whole'),
+    ("J2-106 k is read from the first block alone", _J2P,
+     'for a in G.ARMS for b in blocks)\n', 'for a in G.ARMS for b in blocks[:1])\n',
+     _J2T + 'TheModel.test_the_window_is_the_shortest_response_and_reads_it_whole'),
+    ("J2-107 k is the longest response, not the shortest", _J2P,
+     '    return {(p, lv): min(', '    return {(p, lv): max(',
+     _J2T + 'TheModel.test_the_window_is_the_shortest_response_and_reads_it_whole'),
+    ("J2-108 the window counts the first token's time as the response's", _J2P,
+     '    return math.log(k * (n - 1) / ((k - 1) * ms))\n', '    return math.log(k / ms)\n',
+     _J2T + 'TheModel.test_the_window_is_the_shortest_response_and_reads_it_whole'),
+    ("J2-109 Phase G's estimate is read over five of its six blocks", _J2P,
+     'for k in blocks) for p in DOCS)\n', 'for k in blocks[1:]) for p in DOCS)\n',
+     _J2T + 'TheModel.test_phase_gs_estimates_are_its_reports'),
+    ("J2-110 Phase G's choice is read at a 96 % interval", _J2P,
+     'for p in DOCS for x in blocks}, 0.95, min_blocks=BG, units=DOCS) for lv in LEVELS}',
+     'for p in DOCS for x in blocks}, 0.96, min_blocks=BG, units=DOCS) for lv in LEVELS}',
+     _J2T + 'TheSection.test_the_why_quotes_phase_gs_report'),
 ]
 
 
