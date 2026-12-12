@@ -15,6 +15,7 @@ import difflib
 import hashlib
 import io
 import json
+import math
 import re
 import subprocess
 import sys
@@ -274,14 +275,31 @@ class TheInputs(unittest.TestCase):
 
         def other_oid(r):
             r["old_oid"] = "0" * 64
-        for edit, why in ((no_link, "the record does not show"), (other_size, "the listings do not give"),
+        def no_header(r):
+            r["header_identical"] = False
+
+        def other_build(r):
+            r["built_sha256"] = "0" * 64
+        for edit, why in ((no_link, "the record does not show"), (no_header, "the record does not show"),
+                          (other_build, "the record does not show"), (other_size, "the listings do not give"),
                           (other_oid, "the listings do not give")):
             with self.subTest(edit=edit.__name__), self.record(edit):
                 stops(self, J2.model_files, why)
 
     def test_phase_ms_section_otherwise(self):
         real = J2.read
+        newf = "`models/UD-IQ4_XS-mtp1207/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, sha256\n"
         for old, new, why in (("11,520,258,240 bytes", "11,520,258,241 bytes", "Phase M's section does not give"),
+                              # the new file's line alone: its size, then its sha256, as Phase M states them
+                              (newf + "`9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832`,\n"
+                               "20,516,282,464 bytes", newf + "`9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832`,\n"
+                               "20,516,282,465 bytes", "does not name the two first files"),
+                              # its sha256: given nowhere else in Phase M's section
+                              (newf + "`9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832`",
+                               newf + "`9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1833`",
+                               "Phase M's section does not give"),
+                              # the line's form, its sha256 and size still there
+                              (newf, newf.replace("`, sha256", "` (sha256"), "does not name the two first files"),
                               ("`models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`",
                                "`models/UD-IQ4_XS/other.gguf`", "does not name the two first files")):
             def read(rel, old=old, new=new):
@@ -303,6 +321,9 @@ class TheInputs(unittest.TestCase):
                                                                          "and six blocks at 3.30 h")):
             stops(self, J2.g_cost_line, "gives no cost line")
         self.assertEqual(J2.g_cost_line(), "3.30")
+        with mock.patch.object(J2, "read", lambda rel: real(rel).replace("and the six blocks at 3.30 h",
+                                                                         "and the six blocks at 3.31 h")):
+            self.assertEqual(J2.g_cost_line(), "3.31")
 
     def test_a_pilot_record_without_a_peak(self):
         tmp = tempfile.TemporaryDirectory(prefix="qwen4-j2-")
@@ -377,12 +398,30 @@ class TheTextFits(unittest.TestCase):
             stops(self, J2.figures, "is not below the new file at depth 2")
 
     def test_a_model_that_does_not_give_depth_2(self):
-        with gains_with(new_3=0.2):
-            stops(self, J2.figures, "prediction 4's words do not fit")
+        # the rule's simulated outcome no longer depth 2, almost surely, in a, b and d
+        real = J2.simulate
+        for sc in ("a", "b", "d"):
+            def simulate(mod, se_q, thr, which, sc=sc):
+                p = dict(real(mod, se_q, thr, which))
+                p[(sc, J2.NEW[2])] = 0.9
+                return p
+            with self.subTest(scenario=sc), mock.patch.object(J2, "simulate", simulate):
+                stops(self, J2.figures, "prediction 4's words do not fit")
 
     def test_a_model_that_gives_depth_2_where_both_gains_are_gone(self):
-        with mock.patch.object(J2, "rule", lambda shown, est: J2.NEW[2]):
+        # the rule on the scenarios' point ratios gives depth 2 in every scenario, the simulation as it was
+        real_rule, real_sim = J2.rule, J2.simulate
+
+        def simulate(*a):
+            with mock.patch.object(J2, "rule", real_rule):
+                return real_sim(*a)
+        with mock.patch.object(J2, "rule", lambda shown, est: J2.NEW[2]), \
+                mock.patch.object(J2, "simulate", simulate):
             stops(self, J2.figures, "prediction 4's words do not fit")
+
+    def test_depth_3_in_a_not_passing_near_depth_2(self):
+        with gains_with(new_3=-0.05):
+            stops(self, J2.figures, "in a depth 3 does not pass")
 
     def test_the_two_files_peaking_apart(self):
         real = J2.peaks
@@ -416,6 +455,23 @@ class TheTextFits(unittest.TestCase):
 
 def at(*pairs):
     return {p: True for p in pairs}
+
+
+class TheModel(unittest.TestCase):
+    def test_depth_3_over_depth_2_is_the_files_own_in_each_scenario_on_phase_gs_documents(self):
+        # the new file at depth 3 over the new file at depth 2 is the source file's Phase M ratio of depth 3 to
+        # depth 2, times Phase G's change carried on: new in a, old in b and c
+        rows, blocks, _ = J2.load_g1()
+        mrows, order, mblocks, _ = J2.load_m1()
+        k = J2.k_of(rows, blocks)
+        gain, e, h = J2.m_gains(mrows, order, mblocks), J2.changes(rows, blocks), J2.h_effects()
+        for sc, src in (("a", "new"), ("b", "old"), ("c", "old")):
+            sh = J2.shifts(rows, k, blocks, gain, e, h, sc)
+            for lv in J2.LEVELS:
+                with self.subTest(scenario=sc, level=lv):
+                    got = J2.model_ratio(rows, k, blocks, N3, N2, lv, sh)
+                    want = math.exp(gain[(src, 3)] - gain[(src, 2)] + e[(3, lv)] - e[(2, lv)])
+                    self.assertAlmostEqual(got, want, places=12)
 
 
 class TheRule(unittest.TestCase):
@@ -543,6 +599,25 @@ class TheDecision(unittest.TestCase):
         self.assertEqual(self.decide(failing={J2.O1}), N2)
         self.assertEqual(self.decide(failing={J2.O1, N3}, elig=self.elig((J2.O1, N3))), "none")
 
+    def test_an_arm_not_eligible_at_one_level_is_not_eligible(self):
+        for lv in J2.LEVELS:
+            el = self.elig()
+            el[(N2, lv)] = False
+            with self.subTest(level=lv):
+                self.assertEqual(self.decide(q1=self.q1((N2,)), elig=el), J2.O1)
+
+    def test_the_old_file_failing_with_question_1_unknown(self):
+        # nothing to compare: no candidate passes, and the fallback gives the new file at depth 2
+        unk = [(x, lv) for x in J2.CANDIDATES for lv in J2.LEVELS]
+        e = {key: None for key in unk}
+        self.assertEqual(self.decide(failing={J2.O1}, q1=self.q1(unknown=unk), est=e), N2)
+        # a candidate shown against the failing old file does not pass either
+        self.assertEqual(self.decide(failing={J2.O1}, q1=self.q1((N3,))), N2)
+        # and with every setting's eligibility unknown too: no speculation, not the failing old file
+        self.assertEqual(self.decide(failing={J2.O1}, q1=self.q1(unknown=unk), est=e,
+                                     elig=self.elig(unknown=[(x, lv) for x in J2.CANDIDATES for lv in J2.LEVELS])),
+                         "none")
+
     def test_a_depth_2_arm_failing_takes_no_decision(self):
         for arm in (N2, J2.NOSTREAM):
             with self.subTest(arm=arm):
@@ -646,7 +721,7 @@ class TheSection(unittest.TestCase):
     def test_the_predictions_are_the_outputs_word_for_word(self):
         out = OUTPUT.read_text(encoding="utf-8")
         listed = re.search(r"^## Predictions, as registered\n\n(1\. .*?)\n\n", out, re.M | re.S)
-        mine = re.search(r"^(1\. The known negative holds.*?)\n\nPrediction 4 turns on", section(), re.M | re.S)
+        mine = re.search(r"^(1\. The known negative holds.*?)\n\nOn these eight documents", section(), re.M | re.S)
         self.assertIsNotNone(listed)
         self.assertIsNotNone(mine)
         self.assertEqual(joined(mine.group(1)), joined(listed.group(1)))
@@ -701,8 +776,8 @@ class TheSection(unittest.TestCase):
         # bench/run_d.sh's check of an addendum, applied to Phase J's "### " parts; the main text's pilot
         # sentence ("a request's limit is 900 s") is not an addendum's
         adds = joined("".join(re.findall(r"^### .*?(?=^### |\Z)", section(), re.M | re.S)))
-        self.assertIsNone(re.search(r"limit[^.]*[0-9]+ s\b|[0-9]+ s\b[^.]*limit|a hang: [0-9]|unanswered within "
-                                    r"[0-9]", adds, re.I))
+        self.assertIsNone(re.search(r"limit[^.]*[0-9]+ s(econds?)?\b|[0-9]+ s(econds?)?\b[^.]*limit|a hang: [0-9]|"
+                                    r"unanswered within [0-9]", adds, re.I))
         self.assertIsNone(re.search(r"`-c [0-9]+`", adds))
 
     def test_the_addendum_forms_appear_once(self):
