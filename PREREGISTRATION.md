@@ -6442,3 +6442,13 @@ above 3; the levels of 1,024 and 16,384 tokens; contexts above 114,688 tokens
 and below 106,496; responses past 512 tokens, and `ignore_eos`; documents
 other than Phase G's eight; thinking off; requests in flight; the card with
 its clock offsets.
+
+### 2026-12-13: the load pilot at 114,688 tokens
+
+The load pilot `results/pilot/jload_20261213_045949`, on main at the merge of
+Phase J's harness, passed every check at a context of 114,688 tokens, the
+memory margin among them. At each level the longest prompt time was under a
+third of its hang limit, so the hang item's limits hold.
+
+`J_CTX=114688`
+`J_MANIFEST_SHA256=b1981537e38a28e5c5e7bad220ca62019a6a6f49ee77b31db901f4026c2f0e34`
