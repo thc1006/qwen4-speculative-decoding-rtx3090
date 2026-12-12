@@ -401,9 +401,9 @@ class TheTextFits(unittest.TestCase):
         # the rule's simulated outcome no longer depth 2, almost surely, in a, b and d
         real = J2.simulate
         for sc in ("a", "b", "d"):
-            def simulate(mod, se_q, thr, which, sc=sc):
-                p = dict(real(mod, se_q, thr, which))
-                p[(sc, J2.NEW[2])] = 0.9
+            def simulate(mod, se_q, thr, which, rho, sc=sc):
+                p = dict(real(mod, se_q, thr, which, rho))
+                p[(sc, "both", J2.NEW[3])] = 0.1
                 return p
             with self.subTest(scenario=sc), mock.patch.object(J2, "simulate", simulate):
                 stops(self, J2.figures, "prediction 4's words do not fit")
@@ -419,9 +419,26 @@ class TheTextFits(unittest.TestCase):
                 mock.patch.object(J2, "simulate", simulate):
             stops(self, J2.figures, "prediction 4's words do not fit")
 
-    def test_depth_3_in_a_not_passing_near_depth_2(self):
-        with gains_with(new_3=-0.05):
-            stops(self, J2.figures, "in a depth 3 does not pass")
+    def test_depth_3_in_a_not_passing_below_depth_2(self):
+        # each condition alone: depth 3 below depth 2 but not passing; depth 3 passing but above depth 2
+        for change in (-0.05, 0.03):
+            with self.subTest(new_3=change), gains_with(new_3=change):
+                stops(self, J2.figures, "in a depth 3 does not pass")
+
+    def test_the_rule_giving_depth_2_more_often_than_it_passes(self):
+        real = J2.simulate
+
+        def simulate(*a):
+            p = dict(real(*a))
+            p[("c", "both", J2.NEW[3])] = -0.1
+            return p
+        with mock.patch.object(J2, "simulate", simulate):
+            stops(self, J2.figures, "more often than depth 2 passes")
+
+    def test_a_correlation_out_of_range(self):
+        for v in (1.2, -0.1):
+            with self.subTest(value=v), mock.patch.object(J2, "corr_of", lambda a, b, c, v=v: v):
+                stops(self, J2.figures, "a derived correlation is not between 0 and 1")
 
     def test_the_two_files_peaking_apart(self):
         real = J2.peaks
@@ -458,14 +475,14 @@ def at(*pairs):
 
 
 class TheModel(unittest.TestCase):
-    def test_depth_3_over_depth_2_is_the_files_own_in_each_scenario_on_phase_gs_documents(self):
+    def test_depth_3_over_depth_2_is_the_files_own_in_each_scenario(self):
         # the new file at depth 3 over the new file at depth 2 is the source file's Phase M ratio of depth 3 to
-        # depth 2, times Phase G's change carried on: new in a, old in b and c
+        # depth 2, times Phase G's change carried on: new in a and d, old in b, c and e
         rows, blocks, _ = J2.load_g1()
         mrows, order, mblocks, _ = J2.load_m1()
         k = J2.k_of(rows, blocks)
         gain, e, h = J2.m_gains(mrows, order, mblocks), J2.changes(rows, blocks), J2.h_effects()
-        for sc, src in (("a", "new"), ("b", "old"), ("c", "old")):
+        for sc, src in (("a", "new"), ("b", "old"), ("c", "old"), ("d", "new"), ("e", "old")):
             sh = J2.shifts(rows, k, blocks, gain, e, h, sc)
             for lv in J2.LEVELS:
                 with self.subTest(scenario=sc, level=lv):
