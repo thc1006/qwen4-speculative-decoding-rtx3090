@@ -455,8 +455,9 @@ class TheResults(unittest.TestCase):
         pilot = json.loads((PILOT / "i_control.json").read_text(encoding="utf-8"))["counts"]
         self.assertEqual({len(c["crashes"]) for c in pilot.values()}, {0})
         self.assertEqual(len(pilot), 6)
-        self.assertIn(f"load pilot ({sum(c['answered'] for c in pilot.values())} requests) or its run (3,600 "
-                      "requests)", xid)
+        # Phase H's paragraph has the same counts, so the sentence is read with Phase I's own words
+        self.assertIn(f"up to 2,048 tokens, had no crash in its load pilot ({sum(c['answered'] for c in pilot.values())} "
+                      "requests) or its run (3,600 requests)", xid)
         for d in (RUN, PILOT):
             self.assertEqual((d / "kernel.log").read_text(encoding="utf-8").strip(), "-- No entries --")
 

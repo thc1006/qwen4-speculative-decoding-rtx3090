@@ -40,7 +40,8 @@ M_ANCHOR = "#m-the-mtp-head-of-2026-12-07"
 M_REPORT = ROOT / "analysis" / "m_report_m1_20261210_164550.md"
 PIECES = ROOT / "analysis" / "h_prompts_pieces.md"
 DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
-WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 8: "eight", 10: "ten", 11: "eleven"}
+WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten",
+         11: "eleven"}
 KIND = {"code": "code", "math": "maths", "brainstorming": "brainstorming", "creative_writing": "creative writing",
         "general_qa": "general questions"}
 BASE = "baseline-pr33778-mtp1207"
