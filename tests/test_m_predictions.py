@@ -971,7 +971,8 @@ class TheTexts(unittest.TestCase):
     def test_the_results_subsection_is_the_scripts(self):
         # bytes decoded, not read_text: universal newlines would read a CRLF line as LF
         text = (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
-        mine = text[text.index("\n" + RESULTS):]
+        # up to Phase J's section, which follows Phase M's
+        mine = text[text.index("\n" + RESULTS):text.index("\n## Phase J:")]
         self.assertEqual(mine, "\n" + self.t["PREREGISTRATION.md, the results"] + "\n")
 
     def test_the_readme_section_is_the_scripts(self):
@@ -1020,7 +1021,7 @@ class TheTexts(unittest.TestCase):
         # each printed part starts and ends where its neighbours do: no paragraph of the section, the
         # results or the README is left outside the parts compared
         res = results_part()
-        self.assertTrue(res.endswith("\n") and not res.endswith("\n\n"))
+        self.assertTrue(res.endswith("\n\n") and not res.endswith("\n\n\n"))
         sec = readme_m_section(readme())
         self.assertTrue(sec.startswith("\n" + README_HEADING + "\n"))
         after = readme()[readme().index(sec) + len(sec):]
