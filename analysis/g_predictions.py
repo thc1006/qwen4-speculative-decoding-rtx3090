@@ -390,7 +390,7 @@ def manifest_for(ctx: int) -> str:
 def logged_batches(logs: list[Path], records: list[Path]) -> str:
     """What the tracked server logs show of the batches: the longest logged prompt
     (`task.n_tokens`) and, once one is long enough to show the split at n - CKPT[0],
-    how many tracked request records that carry `batch_starts_ok` (Phase G's)
+    how many tracked request records of Phase G's arms that carry `batch_starts_ok`
     logged the batch starts computed from the source."""
     longest = max((int(x) for p in logs
                    for x in re.findall(r"task\.n_tokens = (\d+)", p.read_text(encoding="utf-8", errors="replace"))),
@@ -412,7 +412,12 @@ def logged_batches(logs: list[Path], records: list[Path]) -> str:
             continue
         # a run that checks batch starts records a bool; Phase H's h100, which has no
         # manifest to check them against, records None, and is not counted
-        rows += [r for r in json.loads(text).get("rows", [])
+        rec = json.loads(text)
+        # Phase G's arms alone: Phase J's, on the #33778 build and Phase G's prompts, check them too,
+        # and a later phase's records leave this line, part of Phase G's plan, as it was
+        if rec.get("arm") not in ARMS:
+            continue
+        rows += [r for r in rec.get("rows", [])
                  if isinstance(r.get("batch_starts_ok"), bool) and r.get("batch_starts") is not None]
     if not rows:
         return f"{head}, {shows}. No tracked request record compares its logged batch starts with the computed ones."

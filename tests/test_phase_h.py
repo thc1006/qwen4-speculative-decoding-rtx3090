@@ -1210,15 +1210,16 @@ class TheRunnerRecordsNoTokenChecksForH100(unittest.TestCase):
 
 
 class PhaseGsPredictionsIgnoreH100Records(unittest.TestCase):
-    """analysis/g_predictions.py counts the batch starts of the runs that check them:
-    h100's rows, whose batch_starts_ok is None, leave its three outputs byte-identical."""
+    """analysis/g_predictions.py counts the batch starts of the runs that check them, Phase G's arms
+    alone: h100's rows, whose batch_starts_ok is None, and Phase J's, on arms of its own, leave its
+    three outputs byte-identical."""
 
-    def outputs(self, extra_rows: list[dict]) -> dict:
-        gp = _load(ROOT / "analysis" / "g_predictions.py", f"g_predictions_h100_{len(extra_rows)}")
+    def outputs(self, extra_rows: list[dict], arm: str = "baseline") -> dict:
+        gp = _load(ROOT / "analysis" / "g_predictions.py", f"g_predictions_h100_{len(extra_rows)}_{arm}")
         t = TG.scratch()
         rec = t / "h1_x" / "sq1" / "baseline__rep0.json"
         rec.parent.mkdir(parents=True)
-        rec.write_text(json.dumps({"rows": extra_rows}))
+        rec.write_text(json.dumps({"arm": arm, "rows": extra_rows}))
         log = t / "h1_x" / "sq1" / "server_logs" / "baseline__rep0__s1.log"
         log.parent.mkdir()
         log.write_text("task.n_tokens = 120\n" * 3)
@@ -1251,6 +1252,9 @@ class PhaseGsPredictionsIgnoreH100Records(unittest.TestCase):
         moved = self.outputs(rows)
         self.assertNotEqual(moved["g_predictions_output_122880.md"],
                             (ROOT / "analysis" / "g_predictions_output_122880.md").read_text())
+        # the same rows on an arm of Phase J's, which checks batch starts on Phase G's prompts too: not counted
+        for name, text in self.outputs(rows, arm="baseline-pr33778-mtp1207").items():
+            self.assertEqual(text, (ROOT / "analysis" / name).read_text(), name)
 
 
 class TheReportReadsTheBuildSuffix(unittest.TestCase):

@@ -9179,6 +9179,10 @@ MUTATIONS += [
      '# Phase I, i1_20261212_075103: 3600 of 3600 requests counted\n',
      '# Phase I, i1_20261212_075103: 3599 of 3600 requests counted\n',
      _ITX + 'test_the_readme_section_is_the_scripts'),
+    ("JS89 g_predictions counts Phase J's batch starts in Phase G's plan", 'analysis/g_predictions.py',
+     '        if rec.get("arm") not in ARMS:\n            continue\n', '',
+     'tests.test_phase_h.PhaseGsPredictionsIgnoreH100Records.'
+     'test_the_three_outputs_stay_byte_identical_with_h100_records_present'),
     ("JS88 a changed report of Phase M fails its texts' tests instead of ending the run",
      'analysis/m_report_m1_20261210_164550.md',
      '# Phase M, m1_20261210_164550: 10000 of 10000 requests counted\n',
