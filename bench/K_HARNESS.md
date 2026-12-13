@@ -3,7 +3,7 @@
 PREREGISTRATION.md's Phase K ("What the harness must do", and the rules before
 it) item by item: where it is implemented and which test guards it. Tests are
 in `tests/test_phase_k.py`; every guard has a mutation in `tests/mutate.py`
-(the `KH-1` to `KH-86` entries) that its test kills by an assertion.
+(the `KH-1` to `KH-108` entries) that its test kills by an assertion.
 
 Phase K is Phase M's harness on the #33778 build and the new file alone, at
 five board power limits. What it reuses unchanged: the builds' record and its
@@ -13,8 +13,9 @@ check, the retry rounds by request, and `analysis/m_report.py`'s and
 `analysis/h_report.py`'s server and row checks. The plan is
 `analysis/k2_predictions.py`'s, imported and never typed: the arms, the limits,
 the schedule (its seed, its draws and its rule), the request count, the
-tolerance, the floor's 30 s, the P8 wait, the 0.5 s poll and 15 s wait of a
-change, field 186's 0.1 s, the 0.25 s and 2 s gaps, and the settling's 1 C,
+tolerance, the floor's 30 s, the P8 wait, the 0.5 s poll, 15 s wait and three
+tries of a change, the sampler's 1 s record, the pilot's two prompts, the
+settling's two restarts, field 186's 0.1 s, the 0.25 s and 2 s gaps, and the settling's 1 C,
 120 s and 300 s. The tests read the schedule from it too, so a redraw changes
 no test.
 
@@ -89,6 +90,11 @@ first file and its check file removed (KH-86).
   readings and the time they took to agree; the time of the change
   (CLOCK_MONOTONIC as the agreeing try's set began) printed for the settling
   (`ThePower`; KH-5 to KH-9).
+- The driver's `k_set` passes `--driver $$`: before each try's set command
+  `k_power.py` checks that its driver lives, and once it is gone runs no more
+  sets (exit 4), so a set left running by a driver killed mid-change cannot
+  follow the sampler's restore (`TheOrphanedSet`; KH-89, KH-90). `k_set` also
+  checks the samplers before a change.
 - `k_power.py set W --run DIR` refuses (exit 2, nothing set) while a
   llama-server whose environment holds `BENCH_OUT` under DIR is alive; with
   `--restore` (the EXIT trap, which has stopped them) such a server may exist
@@ -128,7 +134,11 @@ the offsets came back (`k_restore`); then `bench/gpu_state.sh --expect --limit
 420` once. `POWER_NOT_RESTORED` when the limit did not read back or `--expect`
 names `power_limit_w` or `enforced_power_limit_w`; `OFFSETS_NOT_RESTORED`
 (appended to one the offsets' restore wrote) when it names anything else, names
-nothing or does not finish; each holds the command to run by hand. Then the
+nothing or does not finish (exit 124, or 137 after `timeout -k`); each holds the
+command to run by hand. `POWER_NOT_RESTORED` is written before the restore
+begins and removed only once it read back, so a restore that hangs or is
+killed leaves the marker (`test_an_expect_after_the_restore_that_hangs_names_nothing_or_names_another_item`;
+KH-93 to KH-96). Then the
 runner, its servers, the 1 s and 5 s samplers and the energy sampler last; the
 kernel log; the locks; then, if either file was written, `RUN_COMPLETE`
 removed and exit 3. Tests: a normal end, a refusal, INT, TERM, HUP, PIPE, a
@@ -152,8 +162,16 @@ use; a reading NVML refuses left empty and named in `errors.txt`),
 `marks.csv`, `errors.txt` and `sampler.json`. The counter is read only at a
 mark: field 186, then the counter, with CLOCK_MONOTONIC around the counter's
 read; then the mark is confirmed (`TheSampler`; KH-20 to KH-22). It checks its
-driver once a second as the runner does; finding it gone it sets 420 W and
-waits for all three readings (`k_power.set_and_wait`, whatever NVML does),
+driver once a second as the runner does; finding it gone it first ends every
+`k_power.py set` of this run's directory that is not a restore (found in
+/proc by argv position: argv[1] `k_power.py`, argv[2] `set`, the value after
+`--run` this directory) and what each started, and waits for them; continues
+and terminates this run's runner and servers (any process whose environment
+holds `BENCH_OUT` under the run's directory), so none stays stopped holding the
+card's memory; then sets 420 W and waits for all three readings
+(`k_power.set_and_wait`, whatever NVML does), reads them once more a little
+later and sets 420 W again if they changed (`TheOrphanedSet`; KH-87, KH-88,
+KH-91, KH-92);
 writes `SAMPLER_RESTORED` or `POWER_NOT_RESTORED` with the command for the
 clock offsets by hand (it never sets them) and exits; SIGTERM only exits
 (KH-23 to KH-26; the SIGKILL of a real driver process end to end, and of the
@@ -181,7 +199,10 @@ driver itself in `test_a_driver_killed_outright_leaves_the_sampler_to_set_420_w`
   the counter rose, no crash and every request answered at its first attempt
   on the server of the first mark, field 186 with no gap above 0.25 s, the 1 s
   record over the whole arm-run with no gap above 2 s and every enforced limit
-  the block's, and every runner's reading of the limit the block's. Each
+  the block's, and every runner's reading of the limit the block's; after a
+  crash the second read is held to the last server's stop, and an arm-run that
+  crashed with no server at its end is not named for its stop (its crash
+  already leaves it without energy; `TheCrashInThePilot`; KH-98, KH-99). Each
   window also holds the heat: the 1 s rows with the software power cap (0x4),
   software and hardware thermal slowdown (0x20, 0x40) and the hardware power
   brake (0x80), the temperature, the fan, the P-states and the clocks; and the
@@ -208,15 +229,31 @@ rule, at its cap, through a dip and recovery across the server's start, after
 a crash, a server that does not start, a prompt that crashes every time, a
 failed gate, a hang (`TheSettling`, `TheSettlingsRule`; KH-30 to KH-38).
 
+- The arm-run itself (`armrun_problems`, used by `window` and by `load`): its
+  span runs from its first server's start to its last server's stop; the
+  runner read the limit before that start and after that stop, every reading
+  the block's in all three readings; the 1 s record over the span alone (a
+  change of the limit just after it takes nothing from it) has no gap above
+  2 s and gives the block's limit as enforced in every row. An arm-run that
+  fails these counts for nothing: `load` marks each of its attempts not
+  counted, so the retry rounds send them again (`TheArmRunsCount`; KH-97,
+  KH-100 to KH-104).
+- A reading of the limit other than the block's, before a server starts or
+  after one stops, stops the run at once (`LIMIT_CHANGED.json`, exit 3), not at
+  the next block's check (`TheRunnerStopsOnAWrongLimit`; KH-105).
+
 ## 9. The stall watch, the floors, the pilot's control
 
 - While a runner runs, the driver reads the last line of `sampler/state.csv`
   once a second and stops the run when it has not changed for 2 s or the
   sampler is gone (`test_a_stalled_or_gone_sampler_stops_the_run`; KH-74,
   KH-75).
-- The floors: no server alive, P8 waited for (60 s at most), then two marks
-  30 s apart (`floor1__start`, `floor1__end`), before the warm-up and after
-  the last block.
+- The floors: no server alive, P8 waited for (60 s at most) and whether it
+  was reached recorded in `floor_marks.txt` (KH-107), then two marks 30 s apart
+  (`floor1__start`, `floor1__end`), before the warm-up and after the last
+  block. The energy sampler is stopped last in the EXIT trap, after the
+  restore, so its record ends at 420 W (KH-108). A retry after a change
+  settles as a block does (KH-106).
 - `bench/k_control.py --mechanism`, in the pilot's EXIT trap after the
   restore: every change agreed in all three readings, the limits set in
   descending order, the restore read back, `--expect --limit 420` passed after

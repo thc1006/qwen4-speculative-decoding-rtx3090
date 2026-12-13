@@ -76,7 +76,7 @@ MARGIN_MIB = GC.MARGIN_MIB
 CUDA_TOTAL_MIB = GC.CUDA_TOTAL_MIB
 VERDICT = "k_control.json"
 MECHANISM = "k_mechanism.json"
-PILOT_PROMPTS = 2
+PILOT_PROMPTS = K2.PILOT_PROMPTS
 ROW_KEYS = MC.ROW_KEYS
 # a crash leaves its arm-run without a window and is no fault of the mechanism
 CRASH_WHY = "the arm-run had a crash"

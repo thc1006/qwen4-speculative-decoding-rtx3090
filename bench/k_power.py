@@ -1,7 +1,7 @@
 """Phase K: the board's power limit, set, waited for and read (bench/K_HARNESS.md,
 items 3 and 4).
 
-    python3 bench/k_power.py set W --run DIR [--label L] [--restore]
+    python3 bench/k_power.py set W --run DIR [--label L] [--restore] [--driver PID]
         sets W with `sudo -n -k nvidia-smi -i 0 -pl W` and reads `power.limit`,
         `enforced.power.limit` and NVML's enforced limit every LIMIT_POLL_S
         seconds until all three read W, for up to LIMIT_WAIT_S seconds a try,
@@ -10,7 +10,11 @@ items 3 and 4).
         this run is alive: a process named llama-server whose environment holds
         BENCH_OUT under DIR. With --restore (the driver's EXIT trap, which has
         stopped them) such a server may exist when every one is stopped (state
-        T). Exit 0 when the three agree, 1 when they never did.
+        T). With --driver, the driver (bench/run_d.sh) must be alive before each
+        try's set command: once it is gone the set stops (exit 4), so that a
+        set left running after its driver was killed cannot follow the
+        sampler's restore (bench/k_sampler.py). Exit 0 when the three agree,
+        1 when they never did.
     python3 bench/k_power.py read W --run DIR --label L
         the three readings once, into DIR/power.txt; exit 0 when all three read W
     python3 bench/k_power.py preflight
@@ -58,7 +62,7 @@ LIMIT_POLL_S = K2.LIMIT_POLL_S
 P8_WAIT_S = K2.P8_WAIT_S
 HOME_W = K2.REF
 LIMITS = K2.LIMITS
-TRIES = 3                      # the section: "three tries in all"
+TRIES = K2.LIMIT_TRIES
 P8 = 8
 STOPPED = ("T", "t")           # /proc/PID/stat states of a stopped process
 POWER_TXT = "power.txt"
@@ -100,13 +104,31 @@ def line(label: str, what: str, attempt, rc, r: dict, ok: bool, took: float, pol
             f"NVML enforced {nv}\t{'read back' if ok else 'not read back'} after {took:.2f} s ({polls} reads)")
 
 
+def driver_gone(pid: int, proc: Path = Path("/proc")) -> bool:
+    """bench/retest_runner.py's `check_driver`: gone when the pid does not exist or is a zombie."""
+    try:
+        os.kill(pid, 0)
+        st = (proc / str(pid) / "stat").read_text()
+        return st[st.rindex(")") + 2] == "Z"
+    except ProcessLookupError:
+        return True
+    except (PermissionError, OSError, ValueError):
+        return False
+
+
 def set_and_wait(w: int, card, label: str, log: list, run=subprocess.run, clock=time.monotonic, sleep=time.sleep,
-                 wait_s: float = LIMIT_WAIT_S, poll_s: float = LIMIT_POLL_S, tries: int = TRIES) -> dict:
+                 wait_s: float = LIMIT_WAIT_S, poll_s: float = LIMIT_POLL_S, tries: int = TRIES,
+                 alive=None) -> dict:
     """Set w and poll the three readings until all read w, for up to wait_s a try, `tries` tries.
     Each try is a line in `log`. {"ok", "tries", "seconds", "reads", "t_set"}: the try that agreed,
     how long its readings took to agree from the end of the set command, and the clock as that
-    try's set command began (the time of the change)."""
+    try's set command began (the time of the change). With `alive`, a callable, no try's set command
+    runs once it returns False: {"ok": False, "driver_gone": True}."""
     for attempt in range(1, tries + 1):
+        if alive is not None and not alive():
+            log.append(f"{now_iso()}\t{label}\tset {w} W\ttry {attempt}\tnot run: the driver is gone")
+            return {"ok": False, "tries": attempt - 1, "seconds": None, "reads": None, "t_set": None,
+                    "driver_gone": True}
         t_set = clock()
         try:
             rc = run(list(SET) + [str(w)], capture_output=True, text=True, timeout=60).returncode
@@ -146,6 +168,79 @@ def run_servers(run_dir: Path, proc: Path = Path("/proc")) -> list[tuple[int, st
         if any(x.startswith(want) or x.startswith(want_raw) for x in env):
             out.append((int(d.name), stat[stat.rindex(")") + 2]))
     return out
+
+
+def run_sets(run_dir: Path, proc: Path = Path("/proc")) -> list[int]:
+    """The pids of every `k_power.py set` of this run's directory that is not a restore, read from
+    /proc/PID/cmdline by position (argv[1] ends with k_power.py, argv[2] is `set`, the value after
+    `--run` is this directory), never by a pattern over the whole command line."""
+    want = os.path.realpath(run_dir)
+    out = []
+    for d in proc.iterdir():
+        if not d.name.isdigit() or int(d.name) == os.getpid():
+            continue
+        try:
+            argv = (d / "cmdline").read_bytes().decode(errors="replace").split("\0")
+        except OSError:
+            continue
+        if len(argv) < 3 or not argv[1].endswith("k_power.py") or argv[2] != "set" or "--restore" in argv:
+            continue
+        if "--run" in argv[3:] and argv.index("--run") + 1 < len(argv) \
+                and os.path.realpath(argv[argv.index("--run") + 1]) == want:
+            out.append(int(d.name))
+    return out
+
+
+def descendants(pid: int, proc: Path = Path("/proc")) -> list[int]:
+    """pid's children, their children, and so on, read from /proc/PID/stat."""
+    kids: dict[int, list[int]] = {}
+    for d in proc.iterdir():
+        if d.name.isdigit():
+            try:
+                st = (d / "stat").read_text()
+                kids.setdefault(int(st[st.rindex(")") + 2:].split()[1]), []).append(int(d.name))
+            except (OSError, ValueError, IndexError):
+                continue
+    out, todo = [], [pid]
+    while todo:
+        for k in kids.get(todo.pop(), []):
+            out.append(k)
+            todo.append(k)
+    return out
+
+
+def end_sets(run_dir: Path, log: list, wait_s: float = 30.0, sleep=time.sleep) -> list[int]:
+    """Stop every set of this run's directory (`run_sets`) and what it started (its sudo, whose
+    nvidia-smi sudo stops on the signal it relays), SIGTERM first and SIGKILL after wait_s, and wait
+    for them to be gone; the pids, each recorded in `log`."""
+    pids = run_sets(run_dir)
+    every = sorted({x for p in pids for x in [p, *descendants(p)]})
+    for sig in (15, 9):
+        for x in every:
+            try:
+                os.kill(x, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+        t = 0.0
+        while t < wait_s and any(running(x) for x in every):
+            sleep(0.1)
+            t += 0.1
+        if not any(running(x) for x in every):
+            break
+    if pids:
+        left = [x for x in every if running(x)]
+        log.append(f"{now_iso()}\tsampler\tended the sets of this run left running: pids {every}, "
+                   + (f"still running: {left}" if left else "all gone"))
+    return every
+
+
+def running(pid: int) -> bool:
+    """The pid exists and is not a zombie."""
+    try:
+        st = Path(f"/proc/{pid}/stat").read_text()
+        return st[st.rindex(")") + 2] != "Z"
+    except (OSError, ValueError):
+        return False
 
 
 def write_log(run_dir: Path, lines: list) -> None:
@@ -217,6 +312,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--run")
     ap.add_argument("--label", default="")
     ap.add_argument("--restore", action="store_true")
+    ap.add_argument("--driver", type=int)
     a = ap.parse_args(argv)
     if a.action in ("set", "read") and (a.watts not in LIMITS or not a.run):
         print(f"REFUSED: {a.action} needs one of {', '.join(map(str, LIMITS))} W and --run", file=sys.stderr)
@@ -249,7 +345,12 @@ def main(argv: list[str]) -> int:
             if alive:
                 log.append(f"{now_iso()}\t{a.label}\tthe restore, with this run's servers stopped: "
                            + ", ".join(f"pid {p} state {s}" for p, s in alive))
-            res = set_and_wait(a.watts, card, a.label, log)
+            alive = None if a.driver is None else (lambda: not driver_gone(a.driver))
+            res = set_and_wait(a.watts, card, a.label, log, alive=alive)
+            if res.get("driver_gone"):
+                write_log(run_dir, log)
+                print(f"STOPPED: the driver (pid {a.driver}) is gone; {a.watts} W was not set again", file=sys.stderr)
+                return 4
             write_log(run_dir, log)
             print(f"{'read back' if res['ok'] else 'NOT read back'}: {a.watts} W"
                   + (f" in try {res['tries']} after {res['seconds']:.2f} s" if res["ok"] else f" in {TRIES} tries"))

@@ -63,7 +63,7 @@ import k_nvml  # noqa: E402
 import k_power  # noqa: E402
 
 FIELD_S = K2.FIELD_S
-STATE_S = 1.0                  # "once a second"
+STATE_S = float(K2.STATE_S)
 HOME_W = K2.REF
 SAMPLER = "sampler"
 FIELD_HEAD = "t_before,t_after,mw,nvml_us,changed,mark"
@@ -93,6 +93,21 @@ def driver_gone(pid: int, proc: Path = Path("/proc")) -> bool:
         return True
     except (PermissionError, OSError, ValueError):
         return False
+
+
+def bench_processes(run_dir: Path, proc: Path = Path("/proc")) -> list[int]:
+    """Every process whose environment holds BENCH_OUT under run_dir: this run's runner and servers."""
+    wants = {f"BENCH_OUT={os.path.realpath(run_dir)}/".encode(), f"BENCH_OUT={run_dir}/".encode()}
+    out = []
+    for d in proc.iterdir():
+        if d.name.isdigit() and int(d.name) != os.getpid():
+            try:
+                env = (d / "environ").read_bytes().split(b"\0")
+            except OSError:
+                continue
+            if any(x.startswith(w) for x in env for w in wants):
+                out.append(int(d.name))
+    return out
 
 
 def advance(due: float, step: float, now: float) -> float:
@@ -262,8 +277,32 @@ class Sampler:
         except Exception as e:  # noqa: BLE001
             lines.append(f"{now_iso()}\tsampler\tthis run's servers could not be read: {e}")
         try:
+            # a set the driver left running (killed mid-change) would follow this restore: ended first
+            k_power.end_sets(self.run_dir, lines, sleep=self.sleep)
+        except Exception as e:  # noqa: BLE001
+            lines.append(f"{now_iso()}\tsampler\tthe sets of this run could not be ended: {e}")
+        try:
+            # this run's runner and servers, which the driver's EXIT trap may have stopped (SIGSTOP)
+            # and can no longer end: continued and told to end, so none holds the card's memory
+            for pid in bench_processes(self.run_dir):
+                for sig in (signal.SIGCONT, signal.SIGTERM):
+                    try:
+                        os.kill(pid, sig)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+        except Exception as e:  # noqa: BLE001
+            lines.append(f"{now_iso()}\tsampler\tthis run's runner and servers could not be signalled: {e}")
+        try:
             kw = {**({"run": self.run_cmd} if self.run_cmd is not None else {}), **self.power_kw}
             res = k_power.set_and_wait(HOME_W, self.card, "sampler restore", lines, sleep=self.sleep, **kw)
+            if res.get("ok"):
+                # read once more, a little later: a set that ran on regardless would show here
+                self.sleep(2 * kw.get("poll_s", k_power.LIMIT_POLL_S))
+                again = k_power.reads(HOME_W, self.card, kw.get("run", k_power.subprocess.run))
+                lines.append(k_power.line("sampler confirm", f"read {HOME_W} W", "-", "-", again, again["ok"], 0.0, 1))
+                if not again["ok"]:
+                    res = k_power.set_and_wait(HOME_W, self.card, "sampler restore again", lines, sleep=self.sleep,
+                                               **kw)
         except BaseException as e:  # noqa: BLE001 - whatever failed, the record below is written
             lines.append(f"{now_iso()}\tsampler\tthe restore failed: {type(e).__name__}: {e}")
         self.restored = bool(res.get("ok"))

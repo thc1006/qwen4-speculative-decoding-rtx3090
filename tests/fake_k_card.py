@@ -9,6 +9,7 @@ state directory written in for @STATE@, or reads FAKE_CARD_STATE. As a script:
     python3 tests/fake_k_card.py set W         the limit set (sudo nvidia-smi -pl W)
     python3 tests/fake_k_card.py enforced      the enforced limit, read once, in W
     python3 tests/fake_k_card.py sampler ARGS  bench/k_sampler.py on this card
+    python3 tests/fake_k_card.py power ARGS    bench/k_power.py on this card
 
 The state, each a file in the state directory, absent for the default:
 
@@ -171,12 +172,17 @@ def main(argv: list[str]) -> int:
     if argv == ["enforced"]:
         print(f"{enforced_w():.2f}")
         return 0
+    if argv[:1] == ["power"]:
+        sys.modules["k_nvml"] = sys.modules[__name__]
+        sys.path.insert(0, str(ROOT / "bench"))
+        import k_power
+        return k_power.main(argv[1:])
     if argv[:1] == ["sampler"]:
         sys.modules["k_nvml"] = sys.modules[__name__]
         sys.path.insert(0, str(ROOT / "bench"))
         import k_sampler
         return k_sampler.main(argv[1:])
-    print("usage: fake_k_card.py set W | enforced | sampler ARGS", file=sys.stderr)
+    print("usage: fake_k_card.py set W | enforced | sampler ARGS | power ARGS", file=sys.stderr)
     return 2
 
 

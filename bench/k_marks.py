@@ -15,10 +15,11 @@ A label is used once: a second request with a label already requested is
 refused here, so an arm-run never reads the counter twice for one end.
 
 When no process holds the FIFO open for reading (the sampler is gone) the
-write fails at once and the mark is not confirmed. A mark confirmed late, after
-MARK_WAIT_S, is still recorded by the sampler; whether its window has an energy
-figure is decided by the clock readings (analysis/k_report.py), never by
-whether the runner waited for it.
+write fails at once and the mark is not confirmed. A mark not confirmed within
+MARK_WAIT_S leaves its arm-run without an energy figure (analysis/k_report.py's
+`window`), even when the sampler reads it later: that later read is still
+recorded, and its clock readings are checked against the window's rule too.
+MARK_WAIT_S is the harness's own bound, not a registered number.
 """
 from __future__ import annotations
 

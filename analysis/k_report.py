@@ -33,11 +33,16 @@ when it does not (`window`):
   limit, the server on which the card settled; a crash while it settled is the
   settling's, recorded with it, and ends no window);
 - field 186 was read across the window with no gap above GAP_S (0.25 s);
-- the sampler's 1 s record covers the whole arm-run, from before its first
-  server started to after its last stopped, with no gap above STALL_S (2 s),
-  every row with the enforced limit, and every enforced limit the block's;
-- every reading of the limit the runner made (before each server started,
-  after each stopped) read the block's limit in all three readings.
+- the sampler's 1 s record covers the whole arm-run, from its first server's
+  start to its last server's stop, with no gap above STALL_S (2 s), every row
+  with the enforced limit, and every enforced limit the block's;
+- the runner read the limit before the first server started and after the last
+  stopped, and every reading it made (before each server started, after each
+  stopped) read the block's limit in all three readings.
+
+The last two (`armrun_problems`) also take the arm-run's requests out of the
+count, whatever its energy, so that the retry rounds send them again
+(`armrun_checks`, in `load`).
 
 Whether the readings agree within the tolerance, and whether the arm-run's
 requests count, are the report's, not the window's.
@@ -286,6 +291,7 @@ def load(run_dir: Path) -> dict:
                              "attempt": c.get("attempt"), "instance": c.get("server_instance"),
                              "since_ready_s": c.get("since_ready_s"), "answered": False, "row": None, "crash": c,
                              "ok": False, "why": "crashed"})
+    armrun_checks(attempts, records, sampler(run_dir), notes)
     H.attempt_tokens(attempts, notes)
     return {"order": order, "meta": meta, "problems": problems, "notes": notes, "attempts": attempts,
             "records": records, "builds": builds}
@@ -395,8 +401,9 @@ def window(kside: dict, smp: dict, limit: int) -> dict:
     starts = [s for s in kside.get("starts") or [] if inst is None or (s.get("instance") or 0) > inst]
     if not reqs:
         why.append("no request was sent")
-    if inst is None or any(not r.get("answered") or r.get("attempt") != 1 or r.get("instance") != inst for r in reqs) \
-            or any(s.get("why") != "end" for s in stops) or starts:
+    crashed = inst is None or any(not r.get("answered") or r.get("attempt") != 1 or r.get("instance") != inst
+                                  for r in reqs) or any(s.get("why") != "end" for s in stops) or bool(starts)
+    if crashed:
         why.append("the arm-run had a crash, or a request not answered at its first attempt on the server of its "
                    "first mark")
     s0 = reads["start"][0] if len(reads["start"]) == 1 else None
@@ -404,12 +411,15 @@ def window(kside: dict, smp: dict, limit: int) -> dict:
     if s0 and s1 and None not in (s0["t_after"], s1["t_before"]) and reqs:
         first_send = min(r["t_send"] for r in reqs)
         last_recv = max(r["t_recv"] for r in reqs)
-        stop = next((s["t"] for s in stops if s.get("why") == "end"), None)
+        # the stop the second read must precede: the end of the server alive when it was taken, the
+        # window's own or, after a crash, the last one's; an arm-run that crashed with no server left
+        # at its end has none, and has no energy for its crash already
+        stop = next((s["t"] for s in reversed(kside.get("stops") or []) if s.get("why") == "end"), None)
         if not s0["t_after"] < first_send:
             why.append("the first read ended after the first request was sent")
         if not s1["t_before"] > last_recv:
             why.append("the second read began before the last response came")
-        if stop is None or not s1["t_before"] < stop:
+        if (stop is None and not crashed) or (stop is not None and not s1["t_before"] < stop):
             why.append("the second read began after the server was told to stop")
         lo, hi = (s0["t_before"] + s0["t_after"]) / 2, (s1["t_before"] + s1["t_after"]) / 2
         between = sorted(lb for lb, xs in smp["marks"].items() for x in xs
@@ -428,28 +438,69 @@ def window(kside: dict, smp: dict, limit: int) -> dict:
         if out.get("counter_j") and e_f:
             out["log_counter_over_field"] = math.log(out["counter_j"] / e_f)
         out["heat"] = heat(smp["state"], lo, hi)
-    # the 1 s record over the whole arm-run: from before its first server started to after its last stopped
-    rd = kside.get("limit_reads") or []
-    if rd:
-        a0, a1 = min(x["t"] for x in rd), max(x["t"] for x in rd)
-        rows = [s for s in smp["state"] if a0 - STALL_S <= s["t"] <= a1 + STALL_S]
-        pts = [a0] + [s["t"] for s in rows if a0 <= s["t"] <= a1] + [a1]
-        sgap = max((b - a for a, b in zip(pts, pts[1:])), default=None)
-        out["state_gap_s"] = sgap
-        if not rows or sgap is None or sgap > STALL_S:
-            why.append(f"the sampler's 1 s record has a gap of {sgap if sgap is None else round(sgap, 3)} s over the "
-                       f"arm-run, over {STALL_S} s, or no row")
-        bad = sorted({s.get("enforced_mw") for s in rows
-                      if s.get("enforced_mw") is None or round(s["enforced_mw"] / 1000) != limit}, key=str)
-        if bad:
-            why.append(f"the sampler read the enforced limit as {bad} mW during the arm-run, not {limit} W")
-    else:
-        why.append("no reading of the limit was recorded around the arm-run")
-    if any(not x.get("ok") for x in rd):
-        why.append("a reading of the limit around the arm-run was not the block's limit in all three readings")
+    if kside.get("limit") != limit:
+        why.append(f"the runner's record names {kside.get('limit')} W, not the block's {limit} W")
+    sgap, problems = armrun_problems(kside, smp, limit)
+    out["state_gap_s"] = sgap
+    why += problems
     out["why"] = why
     out["energy"] = not why
     return out
+
+
+def armrun_problems(kside: dict, smp: dict, limit: int) -> tuple:
+    """(the 1 s record's longest gap, the reasons) an arm-run counts for nothing, its rates as well
+    as its energy: the arm-run runs from its first server's start to its last server's stop; the
+    runner read the limit before that start and after that stop, and every reading it made read the
+    block's limit in all three readings; the sampler's 1 s record covers the span with no gap above
+    STALL_S, holds a row in it, and every row in it gives the block's limit as enforced."""
+    why = []
+    rd = kside.get("limit_reads") or []
+    starts = [x["t"] for x in kside.get("starts") or [] if isinstance(x.get("t"), (int, float))]
+    stops = [x["t"] for x in kside.get("stops") or [] if isinstance(x.get("t"), (int, float))]
+    if not starts or not stops:
+        return None, ["no server start or stop was recorded for the arm-run"]
+    a0, a1 = min(starts), max(stops)
+    if not any(x["t"] <= a0 for x in rd):
+        why.append("the limit was not read before the arm-run's first server started")
+    if not any(x["t"] >= a1 for x in rd):
+        why.append("the limit was not read after the arm-run's last server stopped")
+    if any(not x.get("ok") for x in rd):
+        why.append("a reading of the limit around the arm-run was not the block's limit in all three readings")
+    rows = [s for s in smp["state"] if a0 <= s["t"] <= a1]
+    pts = [a0] + [s["t"] for s in rows] + [a1]
+    sgap = max(b - a for a, b in zip(pts, pts[1:]))
+    # an empty record over an arm-run longer than STALL_S is a gap of its whole length
+    if sgap > STALL_S:
+        why.append(f"the sampler's 1 s record has a gap of {round(sgap, 3)} s over the arm-run, over {STALL_S} s")
+    bad = sorted({s.get("enforced_mw") for s in rows
+                  if s.get("enforced_mw") is None or round(s["enforced_mw"] / 1000) != limit}, key=str)
+    if bad:
+        why.append(f"the sampler read the enforced limit as {bad} mW during the arm-run, not {limit} W")
+    return sgap, why
+
+
+def armrun_checks(attempts: list[dict], records: dict, smp: dict, notes: list) -> None:
+    """The registration's "an arm-run counts only if every reading equals its block's limit" and "an
+    arm-run with an empty or broken record counting for nothing", applied to its requests: every
+    attempt of an arm-run whose `armrun_problems` names a reason, or whose runner kept no record of
+    its window, is not counted, so that the retry rounds send it again."""
+    why_of = {}
+    for (rnd, arm, b), res in records.items():
+        kside = D.read_json(Path(res["_dir"]) / "k" / f"{arm}__rep0.json")
+        lim = limit_of(b)
+        if not isinstance(kside, dict):
+            why_of[(rnd, arm, b)] = "the runner kept no record of the arm-run's limit and window"
+        else:
+            problems = armrun_problems(kside, smp, lim)[1]
+            if problems:
+                why_of[(rnd, arm, b)] = "the arm-run's limit or 1 s record: " + "; ".join(problems)
+    for a in attempts:
+        why = why_of.get((a["round"], a["arm"], a["block"]))
+        if why and a["ok"]:
+            a["ok"], a["why"] = False, why
+    for k, why in sorted(why_of.items()):
+        notes.append(f"{k[0]} {k[1]} block {k[2]}: {why}")
 
 
 def windows(run_dir: Path, dirs=None) -> list[dict]:

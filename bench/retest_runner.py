@@ -3974,6 +3974,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                 check_driver()
                 if kr is not None:
                     kr["limit_reads"].append(k_limit_read(f"{OUT.name} {arm} rep{rep} s{k} before its start"))
+                    k_limit_stop(kr, res, results)
                     kr["starts"].append({"instance": k, "t": time.monotonic()})
                 proc = start_server(extra, log_path, args_of_arm=extra, cpus=arm_cpus(arm),
                                     n_parallel=None, arm_env=arm_env_of(arm), server_bin=arm_server_bin(arm),
@@ -4093,6 +4094,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
             proc = None
             if kr is not None:
                 kr["limit_reads"].append(k_limit_read(f"{OUT.name} {arm} rep{rep} s{k} after its stop"))
+                k_limit_stop(kr, res, results)
             lp = OUT / inst["server_log"]
             text = lp.read_text(errors="replace") if lp.is_file() else ""
             klog, kerr, xl = wait_xid_lines(pid, inst["t_start_unix"])
@@ -4228,6 +4230,8 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
     res["gpu_after"] = nvidia_smi()
     res["vram_temp_after"] = vram_temp()
     res["server_pids"] = [s.get("server_pid") for s in res["servers"]]
+    if kr is not None:
+        k_limit_stop(kr, res, results)
     return res
 
 
@@ -4507,6 +4511,19 @@ def k_limit_read(label: str) -> dict:
     return {"label": label, "t": t, "ok": rc == 0, "returncode": rc, "line": text}
 
 
+def k_limit_stop(kr: dict, res: dict, results: list) -> None:
+    """A reading of the limit that is not the block's in all three readings stops the run at once
+    (LIMIT_CHANGED.json, exit 3): a limit changed under the run (the boot service's 450 W, a hand)
+    is not left to the next block's check. The window's record is written first."""
+    bad = [x for x in kr["limit_reads"] if not x.get("ok")]
+    if not bad:
+        return
+    k_write(kr)
+    print(f"    [{kr['arm']} rep{kr['repeat']} {'LIMIT':13s}] {bad[0]['label']}: {bad[0]['line']}", flush=True)
+    _g_stop_run(res, "LIMIT_CHANGED.json", {"arm": kr["arm"], "repeat": kr["repeat"], "block": BLOCK,
+                                            "limit": K_LIMIT, "reads": bad}, 3, results)
+
+
 def k_label(arm: str, rep: int, end: str) -> str:
     return f"{OUT.name}__{arm}__rep{rep}__{end}"
 
@@ -4613,6 +4630,7 @@ def k_settle_crash(arm: str, rep: int, k: int, proc, inst: dict, mem_before, pha
     kr["stops"].append({"instance": k, "t": time.monotonic(), "why": f"settling {phase}"})
     inst["teardown"] = _g_stop(proc, mem_before)
     kr["limit_reads"].append(k_limit_read(f"{OUT.name} {arm} rep{rep} s{k} after its stop"))
+    k_limit_stop(kr, res, results)
     klog, kerr, xl = wait_xid_lines(pid, inst["t_start_unix"])
     codes = sorted({int(G_XID.search(x).group(1)) for x in xl}) if xl is not None else None
     entry = {"limit": K_LIMIT, "arm": arm, "repeat": rep, "block": BLOCK, "instance": k, "server_pid": pid,

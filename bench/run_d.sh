@@ -696,9 +696,13 @@ restore_offsets() {
 K_MANUAL_POWER="sudo -k nvidia-smi -i 0 -pl 420 && bash $ROOT/bench/gpu_state.sh --expect --limit 420"
 k_restore() {
   local out rc named other
-  out=$(timeout 300 python3 bench/k_power.py set 420 --run "$OUT" --label restore --restore 2>&1); rc=$?
+  # written first and removed only once the limit reads back: a restore that hangs or is killed
+  # leaves the marker, never a directory that reads as restored
+  printf '%s\n%s\n  %s\n' "the restore of 420 W began and did not finish" "The card may be left capped. By hand:" \
+    "$K_MANUAL_POWER" > "$OUT/POWER_NOT_RESTORED"
+  out=$(timeout -k 10 300 python3 bench/k_power.py set 420 --run "$OUT" --label restore --restore 2>&1); rc=$?
   [ "$rc" = 0 ] || POWER_FAILED="the limit did not read back as 420 W in power.limit, enforced.power.limit and NVML's enforced limit (bench/k_power.py exited $rc: $(echo "$out" | tr '\n' ' '))"
-  timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh --expect --limit 420 > "$OUT/gpu_state_after_restore.txt" 2>&1; rc=$?
+  timeout -k 10 "$OBS_TIMEOUT" bash bench/gpu_state.sh --expect --limit 420 > "$OUT/gpu_state_after_restore.txt" 2>&1; rc=$?
   if [ "$rc" = 0 ]; then
     offsets_record "bench/gpu_state.sh --expect --limit 420 passed after the restore"
   else
@@ -709,12 +713,13 @@ k_restore() {
     fi
     # every item but the two readings of the limit, or an --expect that did not finish or named nothing
     other=$(tr ';' '\n' <<< "$named" | sed 's/^ *//' | grep -vE '^(enforced_)?power_limit_w=' | grep . | tr '\n' ';')
-    if [ "$rc" = 124 ] || [ -z "$named" ] || [ -n "$other" ]; then
-      OFFSETS_FAILED="${OFFSETS_FAILED:+$OFFSETS_FAILED; }bench/gpu_state.sh --expect --limit 420 after the restore: $([ "$rc" = 124 ] && echo "did not finish within $OBS_TIMEOUT s" || echo "exit $rc, ${other:-nothing named}")"
+    if [ "$rc" = 124 ] || [ "$rc" = 137 ] || [ -z "$named" ] || [ -n "$other" ]; then
+      OFFSETS_FAILED="${OFFSETS_FAILED:+$OFFSETS_FAILED; }bench/gpu_state.sh --expect --limit 420 after the restore: $({ [ "$rc" = 124 ] || [ "$rc" = 137 ]; } && echo "did not finish within $OBS_TIMEOUT s" || echo "exit $rc, ${other:-nothing named}")"
       printf '%s\n%s\n  %s\n' "$OFFSETS_FAILED" "Every later run on this card is refused until what that names is set back and this passes:" \
         "$MANUAL_RESTORE" >> "$OUT/OFFSETS_NOT_RESTORED"
     fi
   fi
+  rm -f "$OUT/POWER_NOT_RESTORED"
   if [ -n "$POWER_FAILED" ]; then
     printf '%s\n%s\n  %s\n' "$POWER_FAILED" "The card may be left capped. By hand:" "$K_MANUAL_POWER" > "$OUT/POWER_NOT_RESTORED"
     {
@@ -749,6 +754,8 @@ cleanup() {
   if [ "$ARMED" = 1 ] && [ "$hold" = 1 ]; then for p in $(run_servers); do kill -STOP "$p" 2>/dev/null; done; fi
   restore_offsets
   [ "$ARMED" = 1 ] && [ "$KZ" = 1 ] && k_restore
+  local k_rows
+  k_rows=$(wc -l < "$OUT/sampler/state.csv" 2>/dev/null || echo 0)
   if [ "$ARMED" = 1 ]; then
     [ -e "$PIDS/runner" ] && stop runner
     # only a server this run started: it inherited BENCH_OUT under $OUT
@@ -760,8 +767,12 @@ cleanup() {
     done
     [ -e "$PIDS/host" ] && stop host
     [ -e "$PIDS/tele" ] && stop tele
-    # Phase K: the energy sampler last, so that its record shows the restored limit
-    [ -e "$PIDS/ksampler" ] && stop ksampler
+    # Phase K: the energy sampler last, so that its record shows the restored limit: a row written
+    # after the restore is waited for (3 s at most), then it is stopped
+    if [ -e "$PIDS/ksampler" ]; then
+      for i in $(seq 1 30); do [ "$(wc -l < "$OUT/sampler/state.csv" 2>/dev/null || echo 0)" -gt "$k_rows" ] && break; sleep 0.1; done
+      stop ksampler
+    fi
     # every observation here is bounded: a cleanup that hangs keeps the locks
     timeout "$OBS_TIMEOUT" sudo -n journalctl -k --since "$T_START" --no-pager -o short-iso > "$OUT/kernel.log" 2>&1 \
       || echo "KERNEL LOG UNAVAILABLE" > "$OUT/kernel.log"
@@ -1188,7 +1199,8 @@ k_state() {
 k_set() {
   local out rc
   [ -z "$(run_servers)" ] || die "setting $1 W ($2): a llama-server of this run is alive; the limit is set only with none"
-  out=$(timeout 300 python3 bench/k_power.py set "$1" --run "$OUT" --label "$2" 2>&1); rc=$?
+  samplers_alive "before setting $1 W ($2)"
+  out=$(timeout -k 10 300 python3 bench/k_power.py set "$1" --run "$OUT" --label "$2" --driver $$ 2>&1); rc=$?
   [ "$rc" = 0 ] || die "the power limit did not read back as $1 W in power.limit, enforced.power.limit and NVML's enforced limit ($2): $(echo "$out" | tr '\n' ' ')"
   K_CHANGED_AT=$(sed -n 's/^t_set=//p' <<< "$out")
   [[ $K_CHANGED_AT =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "bench/k_power.py gave no time for the change to $1 W ($2): $(echo "$out" | tr '\n' ' ')"
@@ -1199,7 +1211,13 @@ k_set() {
 k_floor() {
   local m
   [ -z "$(run_servers)" ] || die "the floor window $1: a llama-server of this run is alive"
-  timeout 300 python3 bench/k_power.py wait-p8 --run "$OUT" --label "floor$1" > /dev/null 2>&1
+  # the floor is the bare card's at P8: whether it was, recorded beside its marks (a floor not at P8
+  # is described as such, not taken as the floor)
+  if timeout -k 10 300 python3 bench/k_power.py wait-p8 --run "$OUT" --label "floor$1" > /dev/null 2>&1; then
+    echo "floor$1: at P8" >> "$OUT/floor_marks.txt"
+  else
+    echo "floor$1: not at P8 within the wait" >> "$OUT/floor_marks.txt"
+  fi
   for m in start end; do
     python3 bench/k_marks.py "$OUT/sampler" "floor$1__$m" >> "$OUT/floor_marks.txt" 2>&1 \
       || echo "floor$1__$m: not confirmed" >> "$OUT/floor_marks.txt"
@@ -1321,6 +1339,8 @@ run_square() {
   if [ "$rc" = 5 ] || [ -f "$OUT/$dir/LOAD_STOPPED.json" ]; then
     die "load failure: $dir: four attempts of a request crashed, a load failure among them (exit $rc): $(tr '\n' ' ' < "$OUT/$dir/LOAD_STOPPED.json" 2>/dev/null)"
   fi
+  [ -f "$OUT/$dir/LIMIT_CHANGED.json" ] \
+    && die "$dir: the runner read the limit other than its block's: $(tr '\n' ' ' < "$OUT/$dir/LIMIT_CHANGED.json")"
   [ "$rc" = 3 ] && die "$dir: the runner stopped the run (exit 3)"
   # A crashed arm-run makes the runner write RUN_FAILED.json; the analysis counts
   # what is valid and lists the rest. Neither marker means it did not finish.
