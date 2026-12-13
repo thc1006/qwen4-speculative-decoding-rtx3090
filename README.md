@@ -554,15 +554,15 @@ the stock build and on nine on the #33778 build, most on code and maths.
 
 Later phases use the #33778 build at depth 2 for one request at a time, with
 thinking on, on prompts below 65,536 tokens. Requests of 65,536 tokens or more
-keep Phase G's depth 1, and phases with thinking off or requests in flight
-keep depth 1, as Phase E decided; those depths were chosen on the stock build,
-and run here on the #33778 build. Phase M kept depth 2 and moved it to Qwen's
-MTP weights of 2026-12-07; the depth-1 settings stay on the earlier ones
-([M](#m-the-mtp-head-of-2026-12-07)). Phase I kept depth 2 with responses of
-up to 2,048 tokens ([I](#i-mtp-depth-on-responses-of-up-to-2048-tokens)).
-Phase J moved requests of 65,536 tokens or more to depth 2 on Qwen's MTP
-weights of 2026-12-07; thinking off and requests in flight keep depth 1 on the
-earlier ones
+kept Phase G's depth 1 until Phase J, and phases with thinking off or requests
+in flight keep depth 1, as Phase E decided; those depths were chosen on the
+stock build, and run here on the #33778 build. Phase M kept depth 2 and moved
+it to Qwen's MTP weights of 2026-12-07; the depth-1 settings stay on the
+earlier ones ([M](#m-the-mtp-head-of-2026-12-07)). Phase I kept depth 2 with
+responses of up to 2,048 tokens
+([I](#i-mtp-depth-on-responses-of-up-to-2048-tokens)). Phase J moved requests
+of 65,536 tokens or more to depth 2 on Qwen's MTP weights of 2026-12-07;
+thinking off and requests in flight keep depth 1 on the earlier ones
 ([J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)).
 
 Two limits were described after the results. MTP's gain was smaller at the
@@ -795,9 +795,10 @@ Phase J ran Phase G's eight documents at 65,536 and 113,664 tokens on the
 at depth 1 and the new file at depths 1, 2 and 3, one request at a time, with
 thinking on and responses of up to 512 tokens, in six blocks, and the new file
 at depth 2 a second time without streaming, as the known negative. Each
-response was read over its first k tokens, the fewest any streamed arm
-generated for that prompt, so every arm is compared over the same number of
-tokens. It ran at stock clocks.
+streamed response was read over its first k tokens, the fewest any streamed
+arm generated for that prompt, so the streamed arms are compared over the same
+number of tokens; the known negative compares whole responses. It ran at stock
+clocks.
 
 | setting | against no speculation, 65,536 (99.17 %) | against no speculation, 113,664 (99.17 %) | the old file at depth 1 against it, 65,536 (95 %) | the old file at depth 1 against it, 113,664 (95 %) | tokens a step, 65,536 and 113,664 |
 |---|---|---|---|---|---|

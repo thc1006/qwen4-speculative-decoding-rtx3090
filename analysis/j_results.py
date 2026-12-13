@@ -682,8 +682,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              "server and requests: no speculation, the old file at depth 1 and the new file at depths 1, 2 and 3, "
              f"one request at a time, with thinking on and responses of up to 512 tokens, in {WORDS[r['blocks']]} "
              "blocks, and the new file at depth 2 a second time without streaming, as the known negative.",
-             "Each response was read over its first k tokens, the fewest any streamed arm generated for that prompt, "
-             "so every arm is compared over the same number of tokens.", "It ran at stock clocks."),
+             "Each streamed response was read over its first k tokens, the fewest any streamed arm generated for "
+             "that prompt, so the streamed arms are compared over the same number of tokens; the known negative "
+             "compares whole responses.", "It ran at stock clocks."),
         table,
         para(f"All {total} requests counted, and none crashed.",
              f"Streamed against not streamed, the new file at depth 2 ran at {kn['ratio']}, its 90 % interval, "
@@ -794,9 +795,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     out["README.md, Phase H's setting"] = para(
         "Later phases use the #33778 build at depth 2 for one request at a time, with thinking on, on prompts below "
         "65,536 tokens.",
-        "Requests of 65,536 tokens or more keep Phase G's depth 1, and phases with thinking off or requests in "
-        "flight keep depth 1, as Phase E decided; those depths were chosen on the stock build, and run here on the "
-        "#33778 build.",
+        "Requests of 65,536 tokens or more kept Phase G's depth 1 until Phase J, and phases with thinking off or "
+        "requests in flight keep depth 1, as Phase E decided; those depths were chosen on the stock build, and run "
+        "here on the #33778 build.",
         f"Phase M kept depth {mf['setting']} and moved it to Qwen's MTP weights of 2026-12-07; the depth-1 settings "
         f"stay on the earlier ones ([M]({M_ANCHOR})).",
         f"Phase I kept depth 2 with responses of up to 2,048 tokens ([I]({I_ANCHOR})).",
