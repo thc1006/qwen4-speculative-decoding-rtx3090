@@ -896,7 +896,7 @@ DRIVER_PID = int(DRIVER_PID_RAW) if DRIVER_PID_RAW else None
 # CLOCK_MONOTONIC; the enforced limit read through bench/k_power.py before each server starts and
 # after it stops, into BENCH_K_RUN's power.txt; and, with BENCH_K_SETTLE_FROM (CLOCK_MONOTONIC of
 # the limit's change), the invocation's first arm-run settles the card first, by BENCH_K_SETTLE's
-# rule, `C,SPAN,CAP,GAP` (analysis/k2_predictions.py's numbers, which the driver passes). All of
+# rule, `C,SPAN,CAP,GAP,RESTARTS` (analysis/k2_predictions.py's numbers, which the driver passes). All of
 # it goes to OUT/k/<arm>__rep<r>.json beside the arm-run's record, which it leaves as it was.
 K_LIMIT = _env_int("BENCH_K_LIMIT", 0, 100, 450) if os.environ.get("BENCH_K_LIMIT", "").strip() else None
 K_SAMPLER = os.environ.get("BENCH_K_SAMPLER", "").strip()
@@ -904,7 +904,7 @@ K_RUN = os.environ.get("BENCH_K_RUN", "").strip()
 K_SETTLE_FROM_RAW = os.environ.get("BENCH_K_SETTLE_FROM", "").strip()
 K_SETTLE_RAW = os.environ.get("BENCH_K_SETTLE", "").strip()
 K_SETTLE_FROM: float | None = None
-K_SETTLE: tuple[float, float, float, float] | None = None
+K_SETTLE: tuple[float, float, float, float, float] | None = None
 if K_LIMIT is None:
     for _name in ("BENCH_K_SAMPLER", "BENCH_K_RUN", "BENCH_K_SETTLE_FROM", "BENCH_K_SETTLE"):
         if os.environ.get(_name, "").strip():
@@ -915,9 +915,9 @@ else:
             sys.exit(f"BENCH_K_SETTLE_FROM={K_SETTLE_FROM_RAW!r} is not a CLOCK_MONOTONIC time in seconds")
         K_SETTLE_FROM = float(K_SETTLE_FROM_RAW)
     if K_SETTLE_RAW:
-        _m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?),([0-9]+),([0-9]+),([0-9]+(?:\.[0-9]+)?)", K_SETTLE_RAW)
+        _m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?),([0-9]+),([0-9]+),([0-9]+(?:\.[0-9]+)?),([0-9])", K_SETTLE_RAW)
         if not _m or not 0 < float(_m.group(2)) <= float(_m.group(3)):
-            sys.exit(f"BENCH_K_SETTLE={K_SETTLE_RAW!r} is not C,SPAN,CAP,GAP with 0 < SPAN <= CAP")
+            sys.exit(f"BENCH_K_SETTLE={K_SETTLE_RAW!r} is not C,SPAN,CAP,GAP,RESTARTS with 0 < SPAN <= CAP")
         K_SETTLE = tuple(float(x) for x in _m.groups())
     if (K_SETTLE_FROM is None) != (K_SETTLE is None):
         sys.exit("BENCH_K_SETTLE_FROM and BENCH_K_SETTLE go together: the change's time and the rule")
@@ -4544,7 +4544,7 @@ def k_settled(temps: list[tuple[float, float]], now: float, first: float | None,
     request was sent (`first`), the sampler's 1 s record covers them with no gap above GAP (its
     first row within GAP of the span's start, its last within GAP of now), and the most and the
     least of its temperatures over them differ by at most C. (settled, what was read)."""
-    c_max, span, _, gap = rule
+    c_max, span, _, gap, _ = rule
     win = [(t, c) for t, c in temps if now - span <= t <= now]
     covered = (bool(win) and win[0][0] - (now - span) <= gap and now - win[-1][0] <= gap
                and all(b[0] - a[0] <= gap for a, b in zip(win, win[1:])))
@@ -4599,8 +4599,6 @@ def k_settle(arm: str, rep: int, k: int, hardcap: bool, streamed: bool) -> tuple
     return rec, None
 
 
-K_SETTLE_CRASHES = 3        # a third crash while the card settles stops the run (two restarts a block)
-
 
 def k_settle_crash(arm: str, rep: int, k: int, proc, inst: dict, mem_before, phase: str, err, kr: dict,
                    res: dict, results: list) -> None:
@@ -4608,8 +4606,9 @@ def k_settle_crash(arm: str, rep: int, k: int, proc, inst: dict, mem_before, pha
     limit, arm and class in the window's record, outside the crash rule and outside the arm-run's
     crashes; the server stopped, its kernel log read, the block's crash gate run (a failure stops
     the run, as after any crash); the caller then starts a server again, warms it up and settles
-    again, at most twice: the third stops the run as Phase M's load failure does (LOAD_STOPPED.json,
-    exit 5)."""
+    again, at most RESTARTS times (BENCH_K_SETTLE's last number, analysis/k2_predictions.py's
+    SETTLE_RESTARTS): the crash after them stops the run as Phase M's load failure does
+    (LOAD_STOPPED.json, exit 5)."""
     pid, rc = proc.pid, proc.poll()
     kr["stops"].append({"instance": k, "t": time.monotonic(), "why": f"settling {phase}"})
     inst["teardown"] = _g_stop(proc, mem_before)
@@ -4637,7 +4636,7 @@ def k_settle_crash(arm: str, rep: int, k: int, proc, inst: dict, mem_before, pha
                                       f"{' '.join(CRASH_GATE)} failed, so the run stopped"],
                          "stopped_by_crash_gate": True, "observed_arm_runs": len(results) + 1,
                          "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, 3, results)
-    if len(kr["settling_crashes"]) >= K_SETTLE_CRASHES:
+    if len(kr["settling_crashes"]) > K_SETTLE[4]:
         _g_stop_run(res, "LOAD_STOPPED.json",
                     {"arm": arm, "repeat": rep, "block": BLOCK, "limit": K_LIMIT, "tag": "__settling__",
                      "attempts": [{"attempt": i + 1, **{x: c.get(x) for x in ("instance", "phase", "class", "error")}}

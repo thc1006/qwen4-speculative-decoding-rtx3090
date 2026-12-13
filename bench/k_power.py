@@ -43,12 +43,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
+sys.path.insert(0, str(ROOT / "analysis" / "diag"))
 sys.path.insert(0, str(ROOT / "bench"))
 import k2_predictions as K2  # noqa: E402
 import k_nvml  # noqa: E402
+import nvml_energy_reads as PROBE  # noqa: E402
 
-# one command string for the preflight, every set and every restore (the driver's, the sampler's)
-SET = ("sudo", "-n", "-k", "nvidia-smi", "-i", "0", "-pl")
+# one command string for the preflight, every set and every restore (the driver's, the sampler's),
+# the probe's own (its preflight, its run and its watchdog)
+SET = PROBE.SET_CMD
 READ = ("nvidia-smi", "-i", "0", "--query-gpu=power.limit,enforced.power.limit", "--format=csv,noheader,nounits")
 LIMIT_WAIT_S = K2.LIMIT_WAIT_S
 LIMIT_POLL_S = K2.LIMIT_POLL_S

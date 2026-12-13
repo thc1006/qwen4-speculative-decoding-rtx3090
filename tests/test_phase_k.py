@@ -322,8 +322,9 @@ class ThePower(unittest.TestCase):
         want = ["sudo", "-n", "-k", "nvidia-smi", "-i", "0", "-pl", "420"]
         self.assertEqual(calls, [want, want])
         self.assertEqual(list(KPW.SET) + ["420"], want)
-        # the sampler's restore runs the same command string
+        # the sampler's restore runs the same command string, the probe's
         self.assertIs(KS.k_power.SET, KPW.SET)
+        self.assertEqual(KPW.SET, KPW.PROBE.SET_CMD)
 
     def test_the_preflight_sets_420_w_only_where_all_three_read_it(self):
         c = Card()
@@ -755,7 +756,8 @@ class ThePlan(unittest.TestCase):
         self.assertEqual((b[0][2], b[-1][2]), (420, 420))
         c = KP.constants()
         self.assertEqual((c["SEED"], c["ARMS"], c["LIMITS"]), (K2.SEED, ",".join(ARMS), ",".join(map(str, LIMITS))))
-        self.assertEqual(c["SETTLE"], f"{K2.SETTLE_C},{K2.SETTLE_SPAN_S},{K2.SETTLE_CAP_S},{K2.STALL_S}")
+        self.assertEqual(c["SETTLE"], f"{K2.SETTLE_C},{K2.SETTLE_SPAN_S},{K2.SETTLE_CAP_S},{K2.STALL_S},"
+                                      f"{K2.SETTLE_RESTARTS}")
         src = (ROOT / "bench" / "run_d.sh").read_text()
         self.assertIn(f"  k1) SEED={K2.SEED}\n      ARMS={','.join(ARMS)}\n      REPEATS={len(b)} ;;", src)
 
@@ -961,6 +963,8 @@ class KKit(TM.MKit):
 
     def stop_sampler(self) -> None:
         if self.sampler is not None:
+            # field 186 read on past the last mark, as the run's sampler reads on past an arm-run
+            time.sleep(0.5)
             self.sampler.terminate()
             self.sampler.wait(30)
             self.sampler = None
@@ -1057,7 +1061,7 @@ class TheSettling(unittest.TestCase):
     crash there is the settling's, and it starts again on a new server, at most twice; a third
     stops the run as a load failure; a hang stops the run."""
 
-    RULE = "1,3,6,1.5"
+    RULE = f"1,3,6,1.5,{K2.SETTLE_RESTARTS}"
 
     def settle(self, k: KKit, **env) -> subprocess.CompletedProcess:
         k.start_sampler()
@@ -1134,12 +1138,13 @@ class TheSettling(unittest.TestCase):
         p = self.settle(k, BENCH_ARMS=BASE, BENCH_ONLY_TAGS=first)
         self.assertEqual(p.returncode, 5, p.stdout + p.stderr)
         stopped = json.loads((k.out / "LOAD_STOPPED.json").read_text())
-        self.assertEqual((stopped["tag"], len(stopped["attempts"])), ("__settling__", 3))
+        n = K2.SETTLE_RESTARTS + 1
+        self.assertEqual((stopped["tag"], len(stopped["attempts"])), ("__settling__", n))
         ks = k.kside(BASE)
-        self.assertEqual([c["instance"] for c in ks["settling_crashes"]], [1, 2, 3])
+        self.assertEqual([c["instance"] for c in ks["settling_crashes"]], list(range(1, n + 1)))
         self.assertTrue(all((c.get("crash_gate") or {}).get("returncode") == 0 for c in ks["settling_crashes"]))
         self.assertNotIn("start", ks["marks"])
-        self.assertEqual(k.servers_started(), 3)
+        self.assertEqual(k.servers_started(), n)
 
     def test_a_failed_gate_after_a_settling_crash_or_a_hang_stops_the_run(self):
         k = KKit()
@@ -1176,11 +1181,12 @@ class TheRunnersRefusals(unittest.TestCase):
                          ({"BENCH_DRIVER_PID": None}, "needs BENCH_DRIVER_PID"),
                          ({"BENCH_K_SAMPLER": str(k.t)}, "is not a running sampler's directory"),
                          ({"BENCH_K_RUN": str(k.t / "none")}, "is not the run's directory"),
-                         ({"BENCH_LOAD_PILOT": "on", "BENCH_K_SETTLE_FROM": "1.0", "BENCH_K_SETTLE": "1,2,5,2"},
+                         ({"BENCH_LOAD_PILOT": "on", "BENCH_K_SETTLE_FROM": "1.0", "BENCH_K_SETTLE": "1,2,5,2,2"},
                           "the load pilot does not settle the card")):
             with self.subTest(why=why):
                 self.assertTrue(any(why in x for x in self.problems(k, **env)), self.problems(k, **env))
-        for env in ({"BENCH_K_SETTLE_FROM": "1.0"}, {"BENCH_K_SETTLE": "1,2,5,2"}, {"BENCH_K_SETTLE": "1,9,5,2"},
+        for env in ({"BENCH_K_SETTLE_FROM": "1.0"}, {"BENCH_K_SETTLE": "1,2,5,2,2"}, {"BENCH_K_SETTLE": "1,9,5,2,2"},
+                    {"BENCH_K_SETTLE_FROM": "1.0", "BENCH_K_SETTLE": "1,2,5,2"},
                     {"BENCH_K_LIMIT": None}):
             with self.subTest(env=env), self.assertRaises(SystemExit):
                 k.load(**env)
@@ -1211,7 +1217,7 @@ class TheSettlingsRule(unittest.TestCase):
         (k.rundir / "sampler").mkdir()
         os.mkfifo(k.rundir / "sampler" / KM.FIFO)
         m = k.load()
-        rule = (K2.SETTLE_C, K2.SETTLE_SPAN_S, K2.SETTLE_CAP_S, K2.STALL_S)
+        rule = (K2.SETTLE_C, K2.SETTLE_SPAN_S, K2.SETTLE_CAP_S, K2.STALL_S, K2.SETTLE_RESTARTS)
         first = 1000.0
         # 75 C under load, a dip to 64 C while the server starts and warms up, back to 75 C 40 s after
         # the first settling request, steady after
@@ -1264,8 +1270,10 @@ class KDKit(TM.MDKit):
         assert sec.count(TH.REAL_RECORD_SHA) == 1
         (repo / "PREREGISTRATION.md").write_text(reg.replace(sec, sec.replace(TH.REAL_RECORD_SHA, self.rec_sha)))
         for f in [*(ROOT / "analysis").glob("*.py"), ROOT / "analysis" / "k2_predictions_output.md",
+                  ROOT / "analysis" / "diag" / "nvml_energy_reads.py",
                   *(ROOT / "bench").glob("k_*.py"), ROOT / "bench" / "g_control.py", ROOT / "bench" / "h_control.py",
                   ROOT / "bench" / "m_control.py"]:
+            (repo / f.relative_to(ROOT)).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(f, repo / f.relative_to(ROOT))
         self.fakecard = repo / "bench" / "k_nvml.py"
         self.fakecard.write_text(FAKE.read_text().replace("@STATE@", str(self.state)))
@@ -1394,7 +1402,7 @@ class TheDriverRunsK1(unittest.TestCase):
                     changes.append(lim)
                     self.assertRegex(e.get("BENCH_K_SETTLE_FROM", ""), r"^[0-9]+\.[0-9]+$")
                     self.assertEqual(e.get("BENCH_K_SETTLE"), f"{K2.SETTLE_C},{K2.SETTLE_SPAN_S},{K2.SETTLE_CAP_S},"
-                                                              f"{K2.STALL_S}")
+                                                              f"{K2.STALL_S},{K2.SETTLE_RESTARTS}")
                 else:
                     self.assertNotIn("BENCH_K_SETTLE_FROM", e)
                 self.assertTrue((out / f"gpu_state_block{b}.txt").exists())

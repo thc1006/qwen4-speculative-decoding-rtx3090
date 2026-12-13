@@ -80,7 +80,7 @@ first file and its check file removed (KH-86).
 
 - One command string for the preflight, every set and every restore, the
   driver's and the sampler's alike: `sudo -n -k nvidia-smi -i 0 -pl W`
-  (`k_power.SET`; KH-13).
+  (`k_power.SET`, imported from the probe's `SET_CMD`; KH-13).
 - `set_and_wait`: the set, then `power.limit` and `enforced.power.limit`
   (`nvidia-smi -i 0 --query-gpu=power.limit,enforced.power.limit`) and NVML's
   enforced limit (`nvmlDeviceGetEnforcedPowerLimit`) read every 0.5 s until all
@@ -190,7 +190,8 @@ driver itself in `test_a_driver_killed_outright_leaves_the_sampler_to_set_420_w`
 ## 8. The settling, in the runner
 
 After a change (`BENCH_K_SETTLE_FROM`, the change's time, and
-`BENCH_K_SETTLE`, `C,SPAN,CAP,GAP` from the plan), the invocation's first
+`BENCH_K_SETTLE`, `C,SPAN,CAP,GAP,RESTARTS` from the plan, RESTARTS its
+`SETTLE_RESTARTS`), the invocation's first
 arm-run's server, started and warmed up, is sent Phase H's prompts in the
 file's order, one at a time, kept apart from the arm-run's, until the highest
 less the lowest of the 1 s temperatures over the last 120 s is at most 1 C,
@@ -199,9 +200,10 @@ above 2 s, or 300 s after that request; the rule is checked between requests,
 so the first mark follows the request in flight. A crash while it settles
 (the server's start, its warm-up or a settling request) is recorded with its
 limit, arm and class, outside the arm-run's crashes; the block's crash gate
-runs; the server starts again, warms up and settles from the beginning, at
-most twice: a third crash stops the run as a load failure (`LOAD_STOPPED.json`,
-exit 5). A hang stops the run (`HANG.json`, tag `__settling__`). Tests: at its
+runs; the server starts again, warms up and settles from the beginning, its
+span and cap counted from the new attempt's first request, at most RESTARTS
+(two) times: the next crash stops the run as a load failure
+(`LOAD_STOPPED.json`, exit 5). A hang stops the run (`HANG.json`, tag `__settling__`). Tests: at its
 rule, at its cap, through a dip and recovery across the server's start, after
 a crash, a server that does not start, a prompt that crashes every time, a
 failed gate, a hang (`TheSettling`, `TheSettlingsRule`; KH-30 to KH-38).

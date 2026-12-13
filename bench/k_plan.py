@@ -68,9 +68,9 @@ def constants() -> dict:
     return {"SEED": K2.SEED, "ARMS": ",".join(K2.ARMS), "BASE": K2.BASE,
             "LIMITS": ",".join(map(str, K2.LIMITS)), "REF": K2.REF,
             "FLOOR_S": K2.FLOOR_S, "P8_WAIT_S": K2.P8_WAIT_S, "STALL_S": K2.STALL_S,
-            # the settling's rule as the runner takes it (BENCH_K_SETTLE): C, SPAN, CAP, and the
-            # longest gap the 1 s record may hold over the span
-            "SETTLE": f"{K2.SETTLE_C},{K2.SETTLE_SPAN_S},{K2.SETTLE_CAP_S},{K2.STALL_S}",
+            # the settling's rule as the runner takes it (BENCH_K_SETTLE): C, SPAN, CAP, the longest gap
+            # the 1 s record may hold over the span, and the restarts after a crash a block allows
+            "SETTLE": f"{K2.SETTLE_C},{K2.SETTLE_SPAN_S},{K2.SETTLE_CAP_S},{K2.STALL_S},{K2.SETTLE_RESTARTS}",
             "BLOCKS": len(K2.schedule())}
 
 
