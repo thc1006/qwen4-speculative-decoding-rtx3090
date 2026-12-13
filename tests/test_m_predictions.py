@@ -960,7 +960,15 @@ class TheTexts(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.t = MR.texts(RUN)
+        # analysis/m_results.py's checks stop it with SystemExit, which unittest does not catch in a class's setup: it
+        # would end the whole run, every later module unrun; it is kept here and fails each test instead
+        try:
+            cls.t, cls.stopped = MR.texts(RUN), None
+        except SystemExit as e:
+            cls.t, cls.stopped = {}, str(e)
+
+    def setUp(self):
+        self.assertIsNone(self.stopped, self.stopped)
 
     def test_the_script_runs_and_prints_each_text(self):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "m_results.py"), str(RUN.relative_to(ROOT))],

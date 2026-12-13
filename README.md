@@ -95,15 +95,16 @@ H, M, I and J have run. Phases G, H, M, I and J ran at stock clocks.
   [I](#i-mtp-depth-on-responses-of-up-to-2048-tokens)
 - **At 65,536 and 113,664 tokens the new MTP weights at depth 2 beat the old
   ones at depth 1, and requests of 65,536 tokens or more move to them.** On
-  Phase G's eight documents, decoding ran 1.4546 and 1.4549 times as fast as
-  without speculation with the new file at depth 2 and 1.3131 and 1.3055 with
-  the old file at depth 1, which ran at 0.9027 and 0.8973 of the new file at
-  depth 2 and was shown more than 2 % slower than it at both lengths, and than
-  depth 3. Phase A's form on point estimates, not tested, chose depth 2 over
-  depth 3. At depth 1 the new head was not shown faster or slower than the old
-  one at either length. Requests of 65,536 tokens or more now use the new file
-  at depth 2; thinking off and requests in flight stay on the old file at
-  depth 1. Measured at stock clocks.
+  Phase G's eight documents, each response read over its first k tokens, the
+  fewest any streamed arm generated for that prompt, decoding ran 1.4546 and
+  1.4549 times as fast as without speculation with the new file at depth 2 and
+  1.3131 and 1.3055 with the old file at depth 1, which ran at 0.9027 and
+  0.8973 of the new file at depth 2 and was shown more than 2 % slower than it
+  at both lengths, and than depth 3. Phase A's form on point estimates, not
+  tested, chose depth 2 over depth 3. At depth 1 the new head was not shown
+  faster or slower than the old one at either length. Requests of 65,536
+  tokens or more now use the new file at depth 2; thinking off and requests in
+  flight stay on the old file at depth 1. Measured at stock clocks.
   [J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)
 - **At long context, an f16 K/V cache decoded faster than q8_0 in this
   build.** With 131,072 tokens in the cache, decoding kept 0.80 of its
@@ -680,8 +681,11 @@ at depth 2 against the old file at depth 2 was 1.0348 (95 %: 1.0282 to
 thinking off or requests in flight, stay on the old file at depth 1, because
 at depth 1 the new head was shown slower, with the guard on the old file's
 side, on these prompts; long prompts, thinking off and requests in flight were
-not measured. Phase I's registration is to be revised, before any Phase I
-data, to run on the new file. Both files are kept on disk.
+not measured. Phase J later moved requests of 65,536 tokens or more to the new
+file at depth 2
+([J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)). Phase
+I's registration is to be revised, before any Phase I data, to run on the new
+file. Both files are kept on disk.
 
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and
@@ -775,8 +779,10 @@ Later phases keep the new file at depth 2, for one request at a time, with
 thinking on, on prompts below 65,536 tokens, on the #33778 build; responses
 past 2,048 tokens were not measured. Requests of 65,536 tokens or more, and
 phases with thinking off or requests in flight, stay on the old file at depth
-1, as Phase M decided; this run did not measure them. Questions 2 and 3 change
-nothing.
+1, as Phase M decided; this run did not measure them. Phase J later moved
+requests of 65,536 tokens or more to the new file at depth 2
+([J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)).
+Questions 2 and 3 change nothing.
 
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and
@@ -858,7 +864,8 @@ and 3, which ran faster against no speculation, and the old file at depth 1
 slower against them, than the five scenarios gave; the scenarios take the
 change with the prompt's length from Phase G's run of the old file on the
 stock build. There, over whole responses, depth 2 fell from 1.3884 at 65,536
-tokens to 1.3641 at 113,664; here the new file at depth 2 did not.
+tokens to 1.3641 at 113,664; here, over whole responses, the new file at depth
+2 fell from 1.4497 to 1.4487 (described, not judged).
 
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and

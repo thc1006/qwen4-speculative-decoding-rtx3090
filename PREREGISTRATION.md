@@ -6574,7 +6574,8 @@ depth 1 slower against them, than the five scenarios gave. The scenarios take
 the change of MTP's gain with the prompt's length from Phase G's run of the
 old file on the stock build, and carry it on to depth 3, which Phase G did not
 run. There, over whole responses, depth 2 fell from 1.3884 at 65,536 to 1.3641
-at 113,664; here the new file at depth 2 did not, at 1.4546 and 1.4549.
+at 113,664; here, over whole responses (the first sensitivity reading,
+described, not judged), the new file at depth 2 fell from 1.4497 to 1.4487.
 Predictions 1, 2, 4 and 5 hit.
 
 **Sensitivity readings.** None of the five reversed a verdict: every family

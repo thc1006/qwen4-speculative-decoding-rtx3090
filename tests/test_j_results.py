@@ -200,6 +200,16 @@ def piece_tags() -> dict:
     return out
 
 
+def whole_n2() -> dict:
+    """The new file at depth 2 against no speculation over whole responses at the two levels, Phase G's
+    estimand, as analysis/j_report.py's first sensitivity reading computes it and does not print."""
+    data = JR.load(RUN)
+    tab = JR.table(data["attempts"])
+    d = JR.Data(tab, JR.left_out(tab), 113664, JR.k_of(tab, (65536, 113664)))
+    return {f"{c['level']:,}": JR.ratio(c["est"]["m"]) for c in JR.comparisons(d, whole=True)
+            if c["family"] == "positive" and c["arm"] == N2}
+
+
 def p3_figures() -> list[tuple]:
     got = re.search(r"^- 3\. .*: miss \((.*)\)$", report(), re.M).group(1)
     return re.findall(r"(\S+) over (\S+) at ([0-9,]+) ([0-9.]+)", got)
@@ -272,7 +282,7 @@ class TheResults(unittest.TestCase):
         self.assertIn(derived, res)
         res = res.replace(derived, "")
         known = (set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
-                 | set(g_depth2().values()) | m_figures())
+                 | set(g_depth2().values()) | m_figures() | set(whole_n2().values()))
         self.assertEqual(sorted(set(DECIMAL.findall(res)) - known), [])
 
     def test_the_squares_times_are_the_runs(self):
@@ -436,13 +446,17 @@ class TheResults(unittest.TestCase):
                       "ranges.", res)
         self.assertIn("Each miss lies on the same side: the new file at depths 2 and 3 ran faster against no "
                       "speculation, and the old file at depth 1 slower against them, than the five scenarios gave.", res)
-        # the reason given: Phase G's depth 2 fell from 65,536 to 113,664, the new file's here did not
-        g = g_depth2()
-        n2 = [row("positive", f"{N2} against {BASE}", lv)["ratio"] for lv in LEVELS]
+        # Phase G's depth 2 and the new file's here, each over whole responses, Phase G's estimand: both
+        # fell from 65,536 to 113,664
+        g, w = g_depth2(), whole_n2()
         self.assertGreater(float(g["65,536"]), float(g["113,664"]))
-        self.assertGreaterEqual(float(n2[1]), float(n2[0]))
+        self.assertGreater(float(w["65,536"]), float(w["113,664"]))
+        self.assertEqual(w, {"65,536": "1.4497", "113,664": "1.4487"})
         self.assertIn(f"There, over whole responses, depth 2 fell from {g['65,536']} at 65,536 to {g['113,664']} at "
-                      f"113,664; here the new file at depth 2 did not, at {n2[0]} and {n2[1]}.", res)
+                      f"113,664; here, over whole responses (the first sensitivity reading, described, not judged), "
+                      f"the new file at depth 2 fell from {w['65,536']} to {w['113,664']}.", res)
+        self.assertIn(f"here, over whole responses, the new file at depth 2 fell from {w['65,536']} to "
+                      f"{w['113,664']} (described, not judged).", joined(readme_j_section(readme())))
         reg = joined(registration_part())
         self.assertIn("Depth 3's change with the level is extrapolated, not measured", reg)
         self.assertIn("Scenarios a to c rest on Phase G's own measurements of these documents at these levels", reg)
@@ -530,7 +544,7 @@ class TheReadme(unittest.TestCase):
         text = readme()
         parts = joined(" ".join((readme_j_section(text), readme_j_bullet(text), readme_j_row(text))))
         known = (set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
-                 | set(g_depth2().values()) | m_figures())
+                 | set(g_depth2().values()) | m_figures() | set(whole_n2().values()))
         self.assertEqual(sorted(set(DECIMAL.findall(parts)) - known), [])
 
     def test_the_readme_section_stops_at_the_next_subsection(self):
@@ -577,7 +591,15 @@ class TheTexts(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.t = JRS.texts(RUN)
+        # analysis/j_results.py's checks stop it with SystemExit, which unittest does not catch in a class's setup: it
+        # would end the whole run, every later module unrun; it is kept here and fails each test instead
+        try:
+            cls.t, cls.stopped = JRS.texts(RUN), None
+        except SystemExit as e:
+            cls.t, cls.stopped = {}, str(e)
+
+    def setUp(self):
+        self.assertIsNone(self.stopped, self.stopped)
 
     def test_the_script_runs_and_prints_each_text(self):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "j_results.py"), str(RUN.relative_to(ROOT))],
@@ -636,6 +658,23 @@ class TheTexts(unittest.TestCase):
                                                                                      "prompts"] + "\n\n## How"), 1)
         self.assertEqual(text.count(t["README.md, the clocks"] + "\n\n" + t["README.md, the status"]
                                     + "\n\n## What it found\n"), 1)
+
+    def test_phase_ms_and_phase_is_paragraphs_on_later_phases_carry_phase_js_move(self):
+        # each says, once, where Phase J moved requests of 65,536 tokens or more, in j_results.py's words,
+        # after its own sentence on them; no other part of those sections names Phase J
+        s = JRS.moved()
+        self.assertEqual(s, "Phase J later moved requests of 65,536 tokens or more to the new file at depth 2 "
+                            f"([J]{README_ANCHOR}).")
+        text = readme()
+        for mod, run, key, before in ((MR, M_RUN, "README.md, the Phase M section", "requests in flight were not "
+                                       "measured. "), (IR, I_RUN, "README.md, the Phase I section", "this run did not "
+                                                       "measure them. ")):
+            with self.subTest(section=key):
+                sec = joined(mod.texts(run)[key])
+                self.assertEqual(sec.count(s), 1)
+                self.assertEqual(sec.count(before + s), 1)
+                self.assertEqual(sec.count("Phase J"), 1)
+                self.assertEqual(text.count("\n" + mod.texts(run)[key] + "\n"), 1)
 
     def test_the_xid_paragraph_is_the_scripts(self):
         text = (ROOT / "docs" / "xid_findings.md").read_bytes().decode("utf-8")
@@ -730,9 +769,9 @@ class TheTextsRefuse(unittest.TestCase):
                        "| 0.9931 | 0.9782 to 0.9982 (97.50 %) | slower |")],
                      "question 2 showed the new file at depth 1 faster or slower")
 
-    def test_the_new_files_depth_2_falling_with_the_level(self):
-        self.refused([("| 1.4549 | 1.3546 to 1.5626", "| 1.4449 | 1.3546 to 1.5626")],
-                     "Phase G's depth 2 did not fall from 65,536 to 113,664, or the new file's did")
+    def test_the_new_files_depth_2_not_falling_over_whole_responses(self):
+        self.refused_run({"whole_n2": {65536: "1.4487", 113664: "1.4497"}},
+                         "over whole responses, Phase G's depth 2 or the new file's did not fall")
 
     def test_a_crash(self):
         self.refused([("- spec-mtpe-n3-pr33778-mtp1207: 0 own crashes", "- spec-mtpe-n3-pr33778-mtp1207: 1 own crashes")],
@@ -827,7 +866,14 @@ class TheTextsRefuse(unittest.TestCase):
         with mock.patch.object(JRS, "g_facts", lambda: {65536: "1.3641", 113664: "1.3884"}):
             with self.assertRaises(SystemExit) as e:
                 JRS.texts(RUN)
-        self.assertIn("Phase G's depth 2 did not fall", str(e.exception))
+        self.assertIn("over whole responses, Phase G's depth 2 or the new file's did not fall", str(e.exception))
+
+    def test_the_later_phases_sentence_on_another_setting(self):
+        rep = report()
+        self.assertEqual(rep.count("more: the new file at depth 2.\n"), 1)
+        with self.assertRaises(SystemExit) as e:
+            JRS.moved(rep.replace("more: the new file at depth 2.\n", "more: the new file at depth 3.\n"))
+        self.assertIn("Phase J's report does not move these requests", str(e.exception))
 
     def test_a_wrapped_line_that_reads_as_a_list(self):
         with self.assertRaises(SystemExit) as e:

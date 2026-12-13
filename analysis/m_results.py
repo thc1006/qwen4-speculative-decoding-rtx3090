@@ -236,6 +236,14 @@ def run_facts(run: Path) -> dict:
     return r
 
 
+def later_j() -> str:
+    """analysis/j_results.py's sentence on where Phase J moved requests of 65,536 tokens or more, which
+    this section's paragraph on later phases carries; imported here, where it is used, since
+    j_results imports this module."""
+    import j_results
+    return j_results.moved()
+
+
 # ---- the texts ---------------------------------------------------------------------------
 def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     """{where: text} for every part of the documents that states Phase M's results; `rep` stands
@@ -569,6 +577,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              "Requests of 65,536 tokens or more, and phases with thinking off or requests in flight, stay on the "
              f"{f['depth1'][0]} file at depth {f['depth1'][1]}, because at depth 1 the new head was shown slower, "
              "with the guard on the old file's side, on these prompts; long prompts, thinking off and requests in flight were not measured.",
+             later_j(),
              "Phase I's registration is to be revised, before any Phase I data, to run on the new file.",
              "Both files are kept on disk."),
         para("These rates were measured at stock clocks, so they are not comparable with Phases A to F.",

@@ -50,6 +50,7 @@ M_REPORT = ROOT / "analysis" / "m_report_m1_20261210_164550.md"
 I_REPORT = ROOT / "analysis" / "i_report_i1_20261212_075103.md"
 I_RUN = ROOT / "results" / "i1_20261212_075103"
 G_REPORT = ROOT / "analysis" / "g_report_g1_20261208_110258.md"
+J_RUN = ROOT / "results" / "j1_20261213_055404"
 DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
 WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten",
          11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen"}
@@ -226,6 +227,18 @@ def g_facts() -> dict:
     return got
 
 
+def moved(rep: str | None = None) -> str:
+    """The sentence Phase M's and Phase I's README paragraphs on later phases carry (analysis/m_results.py
+    and analysis/i_results.py print it there): where Phase J moved requests of 65,536 tokens or more, as its
+    committed report decides."""
+    rep = (ROOT / "analysis" / f"j_report_{J_RUN.name}.md").read_text(encoding="utf-8") if rep is None else rep
+    m = re.search(r"^Setting for requests of 65,536 tokens or more: (.*)\.$", rep, re.M)
+    need(m is not None and m.group(1) == NAME[N2], "Phase J's report does not move these requests to the new file at "
+                                                   "depth 2")
+    return (f"Phase J later moved requests of 65,536 tokens or more to the new file at depth {JR.DEPTH[N2]} "
+            f"([J]({ANCHOR})).")
+
+
 # ---- the registration and the run --------------------------------------------------------
 def registration() -> str:
     """Phase J's section of PREREGISTRATION.md before its results, its addenda included."""
@@ -351,6 +364,11 @@ def run_facts(run: Path) -> dict:
     for rec in sorted((run / "sq1").glob("*__rep*.json")):
         n += sum(1 for row in json.loads(rec.read_text(encoding="utf-8"))["rows"] if row.get("tag") in piece)
     r["piece_requests"] = n
+    # the new file at depth 2 against no speculation over whole responses, Phase G's estimand: the
+    # report's first sensitivity reading, which it does not print by figure
+    d = JR.Data(tab, r["left_out"], JR.TOPS[r["manifest_ctx"]], JR.k_of(tab, (MID, JR.TOPS[r["manifest_ctx"]])))
+    r["whole_n2"] = {c["level"]: JR.ratio(c["est"]["m"]) for c in JR.comparisons(d, whole=True)
+                     if c["family"] == "positive" and c["arm"] == N2}
     return r
 
 
@@ -397,9 +415,6 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     pos = {(a, lv): row("positive", a, BASE, lv) for a in SETTINGS for lv in LV}
     need(all(p["verdict"] == "faster; eligible" and float(p["lo"]) > 1.01 for p in pos.values()),
          "a setting not faster and eligible at both levels")
-
-    def pos_ratio(a: str, lv: int) -> str:
-        return pos[(a, lv)]["ratio"]
     q1 = {(b, lv): row("question 1", O1, b, lv) for b in CANDIDATES for lv in LV}
     bound = g["q1"][2]
     need(all(c["verdict"] == JR.SHOWN and float(c["hi"]) < float(bound) for c in q1.values()),
@@ -410,9 +425,10 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     need(small[N3] > small[N2] >= JR.JP.NEAR * small[N3], "Phase A's form does not give depth 2 with depth 3 the "
                                                            "reference")
     need(f["setting"] == NAME[N2] and f["both_pass"], "the decision")
-    # Phase G's depth 2 lost gain from 65,536 to 113,664; the new file's depth 2 here did not
-    need(float(gf[MID]) > float(gf[top]) and float(pos_ratio(N2, top)) >= float(pos_ratio(N2, MID)),
-         "Phase G's depth 2 did not fall from 65,536 to 113,664, or the new file's did")
+    # over whole responses, Phase G's depth 2 and the new file's here each lost gain from 65,536 to 113,664
+    wh = r["whole_n2"]
+    need(sorted(wh) == [MID, top] and float(gf[MID]) > float(gf[top]) and float(wh[MID]) > float(wh[top]),
+         "over whole responses, Phase G's depth 2 or the new file's did not fall from 65,536 to 113,664")
     q2 = {lv: row("question 2", N1, O1, lv) for lv in LV}
     need(all(c["verdict"] == "not shown either way" and float(c["lo"]) < 1 < float(c["hi"]) for c in q2.values()),
          "question 2 showed the new file at depth 1 faster or slower")
@@ -624,8 +640,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              "and the old file at depth 1 slower against them, than the five scenarios gave.",
              "The scenarios take the change of MTP's gain with the prompt's length from Phase G's run of the old "
              "file on the stock build, and carry it on to depth 3, which Phase G did not run.",
-             f"There, over whole responses, depth 2 fell from {gf[MID]} at {mid_s} to {gf[top]} at {top_s}; here the "
-             f"new file at depth 2 did not, at {listed(pair(N2, BASE, 'positive'))}.",
+             f"There, over whole responses, depth 2 fell from {gf[MID]} at {mid_s} to {gf[top]} at {top_s}; here, "
+             f"over whole responses (the first sensitivity reading, described, not judged), the new file at depth 2 "
+             f"fell from {wh[MID]} to {wh[top]}.",
              f"Predictions {listed(hits)} hit."),
         para(f"**Sensitivity readings.** None of the {WORDS[len(f['sens'])]} reversed a verdict: every family over "
              f"whole responses, windows that end {JR.END_GAP} tokens earlier, and leaving out the cells holding a "
@@ -724,7 +741,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              "and the old file at depth 1 slower against them, than the five scenarios gave; the scenarios take the "
              "change with the prompt's length from Phase G's run of the old file on the stock build.",
              f"There, over whole responses, depth 2 fell from {gf[MID]} at {mid_s} tokens to {gf[top]} at {top_s}; "
-             "here the new file at depth 2 did not."),
+             f"here, over whole responses, the new file at depth 2 fell from {wh[MID]} to {wh[top]} (described, not "
+             "judged)."),
         para("These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
              f"[Verdicts and caveats](PREREGISTRATION.md#phase-j-results-{DATE}),",
              f"[report](analysis/{report.name}),", f"[raw data](results/{run.name})."),
@@ -756,7 +774,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     out["README.md, what it found"] = para(
         "**At 65,536 and 113,664 tokens the new MTP weights at depth 2 beat the old ones at depth 1, and requests of "
         "65,536 tokens or more move to them.**",
-        f"On Phase G's eight documents, decoding ran {listed(pair(N2, BASE, 'positive'))} times as fast as without "
+        "On Phase G's eight documents, each response read over its first k tokens, the fewest any streamed arm "
+        f"generated for that prompt, decoding ran {listed(pair(N2, BASE, 'positive'))} times as fast as without "
         f"speculation with the new file at depth 2 and {listed(pair(O1, BASE, 'positive'))} with the old file at "
         f"depth 1, which ran at {listed(pair(O1, N2, 'question 1'))} of the new file at depth 2 and was shown more "
         "than 2 % slower than it at both lengths, and than depth 3.",
