@@ -200,6 +200,12 @@ def piece_tags() -> dict:
     return out
 
 
+def history(*commits: str) -> bool:
+    """Whether git can read every one of these commits in this tree."""
+    return all(subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", f"{c}^{{commit}}"],
+                              capture_output=True).returncode == 0 for c in commits)
+
+
 def whole_n2() -> dict:
     """The new file at depth 2 against no speculation over whole responses at the two levels, Phase G's
     estimand, as analysis/j_report.py's first sensitivity reading computes it and does not print."""
@@ -225,25 +231,52 @@ def p3_ranges() -> list[tuple]:
 class TheResults(unittest.TestCase):
     """Phase J's results in PREREGISTRATION.md, held to the run's committed report."""
 
-    def report_in_process(self, pdir: Path) -> str:
-        with mock.patch.object(JR, "prompt_dir", lambda ctx: pdir):
+    def report_in_process(self, pdir: Path | None = None) -> str:
+        """The report read here, with the prompt directory `pdir` when given, and with the pilot's commit
+        taken as an ancestor of the run's whose tree differs in PREREGISTRATION.md alone: what git shows
+        in a clone (test_the_pilots_commit_is_an_ancestor_of_the_runs), and cannot in a tree without
+        history, such as a mirror of the tracked files."""
+        with contextlib.ExitStack() as st_:
+            if pdir is not None:
+                st_.enter_context(mock.patch.object(JR, "prompt_dir", lambda ctx: pdir))
+            st_.enter_context(mock.patch.object(JR.G, "pilot_commit_problems", lambda pilot, head, repo=None: []))
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 rc = JR.reading(RUN, JR.load(RUN))
         self.assertEqual(rc, 0)
         return out.getvalue()
 
+    def test_the_pilots_commit_is_an_ancestor_of_the_runs(self):
+        # in a clone that holds both commits; a tree without them (a mirror, a shallow clone) cannot say
+        ctl = (RUN / "j_control_check.txt").read_text(encoding="utf-8").split()
+        pilot, head = ctl[4], ctl[7]
+        if not history(pilot, head):
+            self.skipTest("this tree holds no git history of the pilot's and the run's commits")
+        self.assertEqual(JR.G.pilot_commit_problems(pilot, head, ROOT), [])
+
     def test_the_committed_report_is_the_scripts(self):
         # bytes on both sides, and the chain's copy, written as the run ended, is the same file; in a
         # tree without the prompt files, which are not committed, the report adds one note at its end,
-        # exactly once and only then
+        # exactly once and only then; in a tree without the two commits' history it gives no verdicts,
+        # for that reason alone, and read with the pilot's commit taken as git shows it in a clone, it is
+        # the committed report
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "j_report.py"), str(RUN.relative_to(ROOT))],
                            cwd=ROOT, capture_output=True, timeout=600, env=ENV)
-        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
         want = REPORT.read_bytes()
         if not JR.prompt_dir("114688").is_dir():
             want = want[:-1] + NOTE.encode("utf-8")
-        self.assertEqual(p.stdout, want)
+        ctl = (RUN / "j_control_check.txt").read_text(encoding="utf-8").split()
+        if history(ctl[4], ctl[7]):
+            self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
+            self.assertEqual(p.stdout, want)
+        else:
+            self.assertEqual(p.returncode, 1, p.stderr.decode("utf-8", "replace"))
+            first, rest = p.stdout.split(b"\n", 1)
+            self.assertEqual(first, want.split(b"\n", 1)[0])
+            self.assertTrue(rest.startswith(f"\nNo verdicts: env.txt's control: the pilot ran on commit {ctl[4]}, "
+                                            f"which is not an ancestor of the run's {ctl[7]}".encode()), rest[:300])
+            self.assertEqual(rest.split(b"\n")[1].count(b"; "), 0, rest[:300])
+        self.assertEqual(self.report_in_process().encode("utf-8"), want)
         self.assertEqual(CHAIN_REPORT.read_bytes(), REPORT.read_bytes())
 
     def test_the_report_with_and_without_the_prompt_files(self):
