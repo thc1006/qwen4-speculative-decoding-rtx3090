@@ -8446,8 +8446,13 @@ MUTATIONS += [
      _J2T + 'TheSection.test_each_model_file_is_stated_once_as_the_record_gives_it'),
     ("J2-72 the section's build tree typed wrong",
      'PREREGISTRATION.md',
-     '7e0431bce466f98658f06a81b64d7fea40fdebcf, which the driver checks with the',
-     '7e0431bce466f98658f06a81b64d7fea40fdebce, which the driver checks with the',
+     # Phase K's section opens its paragraph with the same lines, so the anchor runs to Phase J's own words
+     "7e0431bce466f98658f06a81b64d7fea40fdebcf, which the driver checks with the\nclone's status, the libraries' "
+     "sha256 and the binary's version line, as for\nPhase H; every arm-run's server log must name commit "
+     "5ad48a079. The two files\n",
+     "7e0431bce466f98658f06a81b64d7fea40fdebce, which the driver checks with the\nclone's status, the libraries' "
+     "sha256 and the binary's version line, as for\nPhase H; every arm-run's server log must name commit "
+     "5ad48a079. The two files\n",
      _J2T + 'TheSection.test_every_identifier_in_phase_j_is_in_a_committed_file'),
     ("J2-73 an addendum pairs a limit with seconds",
      'PREREGISTRATION.md',
