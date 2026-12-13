@@ -111,7 +111,8 @@ STALL_S = 2                                # the sampler silent this long stops 
 # SETTLE_SPAN_S, at least SETTLE_SPAN_S and at most SETTLE_CAP_S after the change
 SETTLE_C = 1
 SETTLE_SPAN_S = 120
-SETTLE_CAP_S = 300
+SETTLE_CAP_S = 300                         # from each settling attempt's first request
+SETTLE_RESTARTS = 2                        # crashes during a block's settling before a third stops the run
 SETTLE_SPAN_SUGGESTED_S = 60               # the shorter span, read on the probe for comparison
 SERVER_GAP_S = 60                          # Phase M's arm-runs this close follow each other directly
 NVML_H = "`nvml.h` of the CUDA 13.3 toolkit"
@@ -600,6 +601,18 @@ def check_schedule(sched) -> None:
     bad += direction_problems(sched)
     if bad:
         raise SystemExit("the schedule is not balanced: " + "; ".join(bad))
+
+
+def settled_firsts(sched) -> dict:
+    """{limit: the arms that run first in a block entered by a change}: the arm-runs that run on the
+    server the card settled with, at every limit."""
+    out = {lim: [] for lim in LIMITS}
+    prev = REF
+    for _, _, lim, o in sched:
+        if lim != prev:
+            out[lim].append(o[0])
+        prev = lim
+    return out
 
 
 def changes(sched) -> int:
@@ -1206,6 +1219,9 @@ def figures() -> str:
     for blk, p_, lim, o in sched:
         print(f"| {blk} | {p_} | {lim} | " + ", ".join(f"`{a}`" for a in o) + " |")
     firsts = firsts_after_changes(sched)
+    settled = settled_firsts(sched)
+    print("\nThe arm-runs that run on the settled server, first in a block entered by a change: " + "; ".join(
+        f"{lim} W {listed(name(a) for a in v)}" for lim, v in settled.items()) + ".")
     print("\nThe arms first in a block entered by a step down and by a step up: " + "; ".join(
         f"{lim} W down {listed(name(a) for a in v['down'])}"
         + (f", up {listed(name(a) for a in v['up'])}" if v["up"] else ", entered by no step up")
@@ -1453,6 +1469,7 @@ def section(v: dict) -> str:
     per_s = WORDS[round(1 / FIELD_S)]
     others_d, others_l = WORDS[len(DEPTHS) - 1], WORDS[len(LIMITS) - 1]
     phase_a_lv = f"{100 * (1 - ALPHA):.0f} %"
+    settled = v["settled"]
     arms_list = listed(f"`{a}`" for a in ARMS)
     settle_lim = [s_ for _, s_ in settle]
     lag_set = list(dict.fromkeys((w, round(a), round(b)) for w, a, b in lag))
@@ -1638,11 +1655,13 @@ def section(v: dict) -> str:
         f"The arm first in a block after a change runs right after the card has settled (below), so it follows "
         "a cooling after a step down and a warming after a step up. The draw is held to one more rule: at the "
         f"{WORDS[len(CAPPED)]} limits below 420 W the pairs of arms first after a step down all differ, and each "
-        "arm is first after a step down exactly twice there. The rule was set after the first draw, the schedule "
-        "of this section as first reviewed (commit 6e65710), had been seen to put no speculation and depth 3 "
-        "first after every step down at 350, 280 and 250 W, and before any Phase K data; drawing again from the seed's own stream "
-        f"until a draw meets a rule changes only how the schedule was reached. Draw {draws} was the first that "
-        "met it. The draw, which `draw_schedule` and `direction_problems` in `analysis/k2_predictions.py` "
+        "arm is first after a step down exactly twice there. It was set in two steps, both before any Phase K "
+        "data. The first draw, the schedule of this section as first reviewed (commit 6e65710), put no "
+        "speculation and depth 3 first after every step down at 350, 280 and 250 W; a rule over those three "
+        "limits, each arm first after a step down there once or twice, was then set (commit 0852877), and draw "
+        "6 was the first to meet it. On review it was widened to the four limits, each arm exactly twice "
+        "(commit 2838132). Drawing again from the seed's own stream until a draw meets a rule changes only how "
+        f"the schedule was reached. Draw {draws} was the first that met the wider rule. The draw, which `draw_schedule` and `direction_problems` in `analysis/k2_predictions.py` "
         f"carry out: the runner's base rows over the arms in the order listed above, first row 0, "
         f"{', '.join(str(x) for x in GP.williams(na)[0][1:])}, each next row the previous one plus one modulo "
         f"{na}; one generator, Python's `random.Random({SEED})`; a draw shuffles a copy of the base rows with "
@@ -1663,21 +1682,31 @@ def section(v: dict) -> str:
         "sent Phase H's prompts in the file's order, its responses not analysed, until the 1 s temperatures over "
         f"the last {SETTLE_SPAN_S} s lie within {SETTLE_C} C of each other, highest less lowest, those "
         f"{SETTLE_SPAN_S} s all after the settling's first request; the settling stops at that point or "
-        f"{SETTLE_CAP_S} s after the change, whichever comes first. The arm-run's first mark is sent after the "
+        f"{SETTLE_CAP_S} s after its first request, whichever comes first. The arm-run's first mark is sent after the "
         "settling request in flight has returned. The settling's length and its temperatures are recorded, and "
         "a block whose settling stopped at its cap is described with it. The span lies after the server's start "
         "and warm-up because those cool the card and its first requests warm it again: between Phase M's "
         f"adjacent arm-runs, a median of {v['srv_gap']:.1f} s apart, the card cooled by {v['srv_lo']} to "
-        f"{v['srv_hi']} C, and compared at its two ends alone, such a dip and its recovery could read as settled. The probe's load ran on through each change, so "
+        f"{v['srv_hi']} C, from its temperature at the end of the first arm-run to its lowest within the gap and "
+        "the minute after, and compared at its two ends alone, such a dip and its recovery could read as settled. The probe's load ran on through each change, so "
         f"its times by this rule, " + " and ".join(f"{x[2]:.0f} s" for x in settling)
         + ", do not test that. The span is " f"{SETTLE_SPAN_S} s, not {SETTLE_SPAN_SUGGESTED_S} s: over "
         f"{SETTLE_SPAN_SUGGESTED_S} s the probe would have settled after "
         + " and ".join(f"{x[2]:.0f} s" for x in settling_short) + ", while its temperature still fell.",
         "A crash or a hang while the card settles is recorded and reported by limit, arm and class, outside the "
         "crash rule and outside any arm-run. A hang stops the run, as in Phase M. After a crash the driver runs "
-        "the block's crash gate, starts the server again, warms it up and settles from the beginning; an "
-        "arm-run's first mark is sent only after one whole settling that nothing interrupted.",
-        "**The limit.** Set only between arm-runs, with no server of the run alive: the driver runs `sudo -n "
+        "the block's crash gate, starts the server again, warms it up and settles from the beginning: the span "
+        "and the cap both count from the new attempt's first request, so the arm-run never starts on a server "
+        f"just restarted. A block's settling starts again after a crash at most {WORDS[SETTLE_RESTARTS]} times; a "
+        "third crash during it stops the run, as a load failure stops Phase M's. An arm-run's first mark is sent "
+        "only after one whole settling that nothing interrupted.",
+        "So in a block entered by a change the first arm-run runs on the server the card settled with, and the "
+        "block's other arm-runs each follow a server's stop and start. At 420 and 220 W that position falls on "
+        f"two arms alone ({listed(name(a) for a in sorted(set(settled[REF]), key=ARMS.index))} at 420 W, "
+        f"{listed(name(a) for a in sorted(set(settled[LIMITS[-1]]), key=ARMS.index))} at {LIMITS[-1]} W), and "
+        "at the other limits on each arm once. The described reading of questions 1 and 3 without each block's "
+        "first arm-run covers it.",
+        "**The limit.** Set only between arm-runs, with no server of the run alive: the driver runs `sudo -n -k "
         "nvidia-smi -i 0 -pl W` and then reads `power.limit`, `enforced.power.limit` and NVML's enforced limit "
         f"until all three read W. It reads them every {LIMIT_POLL_S} s for up to {LIMIT_WAIT_S} s a try, three "
         "tries in all, and stops the run when they never agree. The wait is needed: in the probe's first run "
@@ -1910,10 +1939,12 @@ def section(v: dict) -> str:
         "alone, from its `## Phase K:` heading to the next `## ` heading, each exactly once or the run refused.",
         "- Check the new file and its second file in the new file's directory against their sha256 and sizes, "
         "without requiring the old first file or its directory.",
-        "- A preflight check that `sudo -n` runs nvidia-smi without a password whatever sudo has cached: "
-        "`sudo -n -k nvidia-smi -i 0 --query-gpu=power.limit --format=csv,noheader` exits 0 with a number, as "
-        "the probe does (-k ignores the cache without clearing it; `sudo -l` would not show this, since whether "
-        "listing asks for a password follows sudoers' listpw), reading and changing nothing in sudoers.",
+        "- One command that sets the limit, `sudo -n -k nvidia-smi -i 0 -pl W`, the same string in the "
+        "preflight, the run, the restore and the sampler (-k ignores sudo's cached credentials without "
+        "clearing them). The preflight runs it with W = 420 once all three readings show 420 W, which changes "
+        "nothing and shows that sudo runs exactly that command without a password, as the probe does: a sudoers "
+        "rule matches the arguments too, and `sudo -l` would not show it, since whether listing asks for a "
+        "password follows sudoers' listpw. Nothing in sudoers is read or changed.",
         "- A function that sets the limit only when no server of this run is alive (the EXIT trap's restore, "
         "with the servers stopped, the one exception) and waits until `power.limit`, `enforced.power.limit` and "
         "NVML's enforced limit all read it, as above, at every change and at the restore, recording each "
@@ -1926,8 +1957,9 @@ def section(v: dict) -> str:
         "Phase H's prompts until the rule above holds over a span after the settling's first request or its cap "
         "is reached, the requests kept apart from the arm-run's, the first mark sent after the request in "
         "flight returns, and the settling's length, temperatures and whether it reached its cap recorded with "
-        "the block; a crash during it gated, the server restarted and the settling begun again, a hang stopping "
-        "the run, each recorded by limit, arm and class outside the crash rule.",
+        "the block; a crash during it gated, the server restarted and the settling begun again with its span and "
+        f"cap counted from the new first request, at most {WORDS[SETTLE_RESTARTS]} times a block, a third crash "
+        "and a hang each stopping the run, each recorded by limit, arm and class outside the crash rule.",
         "- The EXIT trap's order above: the offsets' restore reading back the offsets alone, the limit restored "
         "and waited for whether or not they came back, one `--expect` after both, `POWER_NOT_RESTORED` for the "
         "limit and `OFFSETS_NOT_RESTORED` for anything else `--expect` names or for an `--expect` that does not "
@@ -1971,7 +2003,8 @@ def section(v: dict) -> str:
         "ending with the card back at 420 W; the offsets restored while the card is still capped, without "
         "`OFFSETS_NOT_RESTORED`; the limit restored after a failed offset restore; `bench/gpu_state.sh` at every "
         "limit, with the enforced value lagging; the settling at its rule, at its cap, through a dip and recovery "
-        "across the server's start, and after a crash during it; the marks (two "
+        "across the server's start, after a crash during it, and with a prompt that crashes every time it is sent "
+        "(the run stopped at the third crash); the marks (two "
         "counter reads an arm-run, none between, each confirmed, the second before the server stops), a mark "
         "not confirmed, and windows whose ends break the rule on CLOCK_MONOTONIC; the sampler's sample times, "
         "a stalled sampler, and its restore of 420 W when its driver dies; a field value of each type and one "
