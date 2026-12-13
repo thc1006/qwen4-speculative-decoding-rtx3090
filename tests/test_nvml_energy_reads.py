@@ -95,6 +95,8 @@ class FakeProbe(P.Probe):
     WARM = 0.1
     DECODE_WAIT = 10.0
     BUSY_RUN = 2
+    LIMIT_WAIT = 0.3
+    LIMIT_POLL = 0.01
 
     def __init__(self, out, tmp, **kw):
         super().__init__(out, locks=[Path(tmp) / "a.lock", Path(tmp) / "b.lock"])
@@ -102,7 +104,10 @@ class FakeProbe(P.Probe):
         self.sets, self.reads_ok, self.expect = [], kw.get("reads_ok", lambda w: True), kw.get("expect", (0, "", ""))
         self.load_life = kw.get("load_life", 120)
         self.read_off = kw.get("read_off")      # a limit at which nvidia-smi alone reads 5 W more
-        self.watch_cmds = [["true"], ["echo", "420.00, 420.00"]]
+        self.nvml_off = kw.get("nvml_off")      # one at which NVML's enforced limit alone does
+        # the enforced limit keeps its old value for this many reads after each change
+        self.lag, self.lag_left, self.enforced_w = kw.get("lag", 0), 0, 420
+        self.watch_cmds = kw.get("watch_cmds", [["true"], ["echo", "420.00, 420.00"], 0.3, 0.01])
         self.fake = None
         for k in ("LIMITS", "ROUNDS"):
             if k in kw:
@@ -118,13 +123,23 @@ class FakeProbe(P.Probe):
     def set_limit_cmd(self, w):
         self.sets.append(w)
         if self.reads_ok(w):
-            self.limit = w
-            if self.fake is not None:
-                self.fake.enforced = w * 1000
+            if not self.lag:
+                self.enforced_w = w
+            self.limit, self.lag_left = w, self.lag
+            self.follow()
         return 0
 
+    def follow(self):
+        if self.fake is not None:
+            self.fake.enforced = (self.enforced_w + (5 if self.limit == self.nvml_off else 0)) * 1000
+
     def read_limits(self):
-        return float(self.limit), float(self.limit) + (5 if self.limit == self.read_off else 0)
+        if self.lag_left:
+            self.lag_left -= 1
+        else:
+            self.enforced_w = self.limit
+        self.follow()
+        return float(self.limit), float(self.enforced_w) + (5 if self.limit == self.read_off else 0)
 
     def gpu_state(self):
         return self.expect if self.load is not None else (0, "power_limit_w=420.00", "")
@@ -209,18 +224,51 @@ class LoadedProbe(unittest.TestCase):
         finally:
             signal.signal(signal.SIGHUP, before)
 
+    def test_an_enforced_limit_that_lags_is_waited_for_and_its_time_recorded(self):
+        p, rc = self.run_probe(lag=3, ROUNDS=1)
+        self.assertEqual(rc, 0)
+        self.assertEqual(p.sets, [280, 220, 420])
+        self.assertEqual([(w, a, n) for w, a, _, n in p.settled], [(280, 1, 4), (220, 1, 4), (420, 1, 4)])
+        self.assertTrue(all(t >= 3 * p.LIMIT_POLL for *_, t, _ in p.settled))
+        self.assertIn("read back after", (self.out / "power.txt").read_text())
+        self.assertIn("| 280 | 1 |", (self.out / "report.md").read_text())
+        self.assertEqual([w["limit"] for w in p.windows], [420] * 3 + [280] * 3 + [220] * 3)
+        # an enforced limit that never follows stops it after three tries; it still reads
+        # 420 W, so the restore reads back at once
+        self.tearDown()
+        self.setUp()
+        p, rc = self.run_probe(lag=10 ** 6, ROUNDS=1)
+        self.assertEqual((rc, p.sets, p.markers), (1, [280, 280, 280, 420], []))
+        self.assertIn("did not read back as 280 W", p.stopped)
+        self.assertEqual([a for _, a, _, _ in p.settled], [None, 1])
+
+    def test_the_watchdog_waits_for_the_enforced_limit_too(self):
+        count = Path(self.tmp) / "reads"
+        read = [sys.executable, "-c", "import pathlib; p = pathlib.Path(%r); n = int(p.read_text() or 0) "
+                "if p.exists() else 0; p.write_text(str(n + 1)); print('420.00, 280.00' if n < 2 "
+                "else '420.00, 420.00')" % str(count)]
+        p, rc = self.run_probe(reads_ok=lambda w: w != 420, ROUNDS=1, LIMITS=(420, 280),
+                               watch_cmds=[["true"], read, 5, 0.01])
+        self.assertEqual(rc, 3)
+        text = (self.out / "WATCHDOG_RESTORED").read_text()
+        self.assertIn("try 1:", text)
+        self.assertIn("(3 reads)", text)
+        self.assertNotIn("try 2:", text)
+
     def test_a_limit_that_does_not_read_back_stops_it(self):
         p, rc = self.run_probe(reads_ok=lambda w: w != 220, ROUNDS=1)
         self.assertEqual(rc, 1)
         self.assertEqual(p.sets, [280, 220, 220, 220, 420])
         self.assertEqual([w["limit"] for w in p.windows], [420] * 3 + [280] * 3)
         self.assertIn("did not read back as 220 W", p.stopped)
-        # NVML reads it right and nvidia-smi does not: that stops it too
-        self.tearDown()
-        self.setUp()
-        p, rc = self.run_probe(read_off=220, ROUNDS=1)
-        self.assertEqual((rc, p.sets), (1, [280, 220, 220, 220, 420]))
-        self.assertIn("did not read back as 220 W", p.stopped)
+        # NVML reads it right and nvidia-smi does not, or the other way: either stops it too
+        for kw in ({"read_off": 220}, {"nvml_off": 220}):
+            with self.subTest(**kw):
+                self.tearDown()
+                self.setUp()
+                p, rc = self.run_probe(ROUNDS=1, **kw)
+                self.assertEqual((rc, p.sets), (1, [280, 220, 220, 220, 420]))
+                self.assertIn("did not read back as 220 W", p.stopped)
 
     def test_a_restore_that_does_not_read_back_marks_it_and_the_watchdog_tries(self):
         p, rc = self.run_probe(reads_ok=lambda w: w != 420, ROUNDS=1)

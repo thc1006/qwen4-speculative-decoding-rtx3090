@@ -31,20 +31,21 @@ after repetition, pinned to vCPUs 0-7 with eight threads and the n-gram table
 read into process memory, as Phases L2 and L3 ran it; the probe itself runs on
 vCPU 11. After the load first decodes and WARM_S more seconds, it sets each of
 LIMITS_W in turn, the first being 420 W as found, the others with `sudo -n
-nvidia-smi -i 0 -pl W` while the load runs, reads back `power.limit` and
-`enforced.power.limit` (up to three tries; a mismatch stops the probe), waits
-SETTLE_S seconds, and runs LOADED_ROUNDS rounds of the windows in
-LOADED_ORDER, the second round in reverse order, with LOADED_REST_S seconds
-between windows. All through, it reads field 186 every FIELD_S seconds,
-nvmlDeviceGetPowerUsage (reported to be a 1 s average on consumer Ampere
-cards) every REF_S seconds, and the card's state every STATE_S seconds; it
-reads the counter only at each window's two ends. Each reading is timed at the
-midpoint of the two monotonic clock readings around its call. A window's three
-figures are the counter's rise; the trapezoid integral of field 186 over the
-window, its ends interpolated from the samples either side; and the mean of
-the 1 s power samples inside the window times its length. One 60 s window a
-round reads no field 186 inside it, to see whether those reads cost the
-counter anything under load.
+nvidia-smi -i 0 -pl W` while the load runs, reads back `power.limit`,
+`enforced.power.limit` and NVML's enforced limit every LIMIT_POLL_S seconds
+until all three read W, for up to LIMIT_WAIT_S seconds a try (up to three
+tries; a mismatch stops the probe), waits SETTLE_S seconds, and runs
+LOADED_ROUNDS rounds of the windows in LOADED_ORDER, the second round in
+reverse order, with LOADED_REST_S seconds between windows. All through, it
+reads field 186 every FIELD_S seconds, nvmlDeviceGetPowerUsage (reported to be
+a 1 s average on consumer Ampere cards) every REF_S seconds, and the card's
+state every STATE_S seconds; it reads the counter only at each window's two
+ends. Each reading is timed at the midpoint of the two monotonic clock
+readings around its call. A window's three figures are the counter's rise; the
+trapezoid integral of field 186 over the window, its ends interpolated from
+the samples either side; and the mean of the 1 s power samples inside the
+window times its length. One 60 s window a round reads no field 186 inside it,
+to see whether those reads cost the counter anything under load.
 
 The loaded mode refuses to start unless the card is idle at P8 with no compute
 process and under 1,000 MiB in use, no llama-server, llama-bench or llama-cli
@@ -54,25 +55,25 @@ which it leaves as it is), the model file's check file gives the registered
 sha256, and llama-bench's version line names commit 5ad48a079. It takes the
 GPU locks every driver in `bench/` takes. On every way out but SIGKILL it, in
 this order: ignores INT, TERM, HUP and PIPE; stops the load; sets 420 W and
-reads back both limits, up to three tries; then runs `bench/gpu_state.sh
---expect` once. If the limit does not read back as 420 W, or `--expect` names
-the limit, it writes POWER_NOT_RESTORED; if `--expect` names anything else or
-does not finish, OFFSETS_NOT_RESTORED with the items named; each holds the
-command to run by hand, and the probe then exits 3. A watchdog process waits,
-without polling, on a pipe only the probe holds open: if the probe dies
-without saying it restored the card, the watchdog sets 420 W, reads it back
-and writes what it did into the output directory. The load gets SIGKILL when
-the probe dies (PR_SET_PDEATHSIG).
+reads it back the same way; then runs `bench/gpu_state.sh --expect` once. If
+the limit does not read back as 420 W, or `--expect` names the limit, it
+writes POWER_NOT_RESTORED; if `--expect` names anything else or does not
+finish, OFFSETS_NOT_RESTORED with the items named; each holds the command to
+run by hand, and the probe then exits 3. A watchdog process waits, without
+polling, on a pipe only the probe holds open: if the probe dies without saying
+it restored the card, the watchdog sets 420 W, reads it back the same way and
+writes what it did into the output directory. The load gets SIGKILL when the
+probe dies (PR_SET_PDEATHSIG).
 
 It writes, in DIR: report.md (the card's name, uuid, VBIOS, driver, NVML
 version and power limits; the clock state; the load's version line and argv;
 every window; a summary), windows.csv, samples.csv (every reading, with NVML's
 own timestamp for field 186), state.csv (each second's enforced limit,
 P-state, SM clock, temperature, clock event reasons, utilization and memory),
-power.txt (each limit set and read back, with its time), load.out and
-load.err, and PROBE_COMPLETE when every window ran and the card was restored.
-No host name or address is written. Python 3 standard library and
-libnvidia-ml.so.1 only.
+power.txt (each limit set and read back, with its time and how long the
+enforced limit took to follow), load.out and load.err, and PROBE_COMPLETE when
+every window ran and the card was restored. No host name or address is
+written. Python 3 standard library and libnvidia-ml.so.1 only.
 """
 from __future__ import annotations
 
@@ -113,6 +114,13 @@ MODEL_SHA = "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832"
 BUILD_COMMIT = "5ad48a079"
 LIMITS_W = (420, 280, 220)
 HOME_W = 420
+# After `-pl`, `power.limit` reads the new value at once and the enforced limit some time
+# later: on 2026-12-13 three read-backs within the same second still read the old enforced
+# limit, going down to 280 W and back up to 420 W (the stopped run kept in
+# analysis/diag/nvml_energy_reads_loaded_stopped_20261213). So every change polls all three
+# readings every LIMIT_POLL_S seconds for up to LIMIT_WAIT_S before a try counts as failed.
+LIMIT_WAIT_S = 15.0
+LIMIT_POLL_S = 0.5
 # (seconds, field 186 read inside the window); the second round runs it reversed
 LOADED_ORDER = ((1, True), (10, True), (300, True), (1, True), (60, True), (1, True),
                 (10, True), (60, False), (1, True), (60, True), (10, True), (1, True))
@@ -140,21 +148,32 @@ READ_CMD = ("nvidia-smi", "-i", "0", "--query-gpu=power.limit,enforced.power.lim
 # Run by the loaded mode as its own process, stdin the read end of a pipe whose
 # write end only the probe holds: it blocks until the probe writes "done" and
 # closes it, or dies. argv: the output directory, then a JSON list of the
-# command that sets the limit and the one that reads it back.
+# command that sets the limit, the one that reads it back, the seconds to wait
+# for both readings to agree and the seconds between reads.
 WATCHDOG = r"""
 import json, subprocess, sys, time
 if sys.stdin.buffer.read() == b"done":
     raise SystemExit(0)
-out, (set_cmd, read_cmd) = sys.argv[1], json.loads(sys.argv[2])
+out, (set_cmd, read_cmd, wait_s, poll_s) = sys.argv[1], json.loads(sys.argv[2])
 lines, ok = [], False
 for attempt in (1, 2, 3):
     try:
         r = subprocess.run(set_cmd, capture_output=True, text=True, timeout=60)
-        q = subprocess.run(read_cmd, capture_output=True, text=True, timeout=60)
-        got = [x.strip() for x in q.stdout.strip().split(",")]
-        lines.append(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} try {attempt}: set rc {r.returncode}, read {got}")
-        if r.returncode == 0 and len(got) == 2 and all(round(float(x)) == 420 for x in got):
-            ok = True
+        t0, polls = time.monotonic(), 0
+        while True:
+            q = subprocess.run(read_cmd, capture_output=True, text=True, timeout=60)
+            polls += 1
+            got = [x.strip() for x in q.stdout.strip().split(",")]
+            try:
+                ok = r.returncode == 0 and len(got) == 2 and all(round(float(x)) == 420 for x in got)
+            except ValueError:
+                ok = False
+            if ok or time.monotonic() - t0 >= wait_s:
+                break
+            time.sleep(poll_s)
+        lines.append(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} try {attempt}: set rc {r.returncode}, read {got} "
+                     f"after {time.monotonic() - t0:.2f} s ({polls} reads)")
+        if ok:
             break
     except Exception as e:  # noqa: BLE001 - whatever failed is written down
         lines.append(f"try {attempt}: {e!r}")
@@ -531,6 +550,8 @@ class Probe:
     WARM = WARM_S
     DECODE_WAIT = DECODE_WAIT_S
     BUSY_RUN = BUSY_RUN_S
+    LIMIT_WAIT = LIMIT_WAIT_S
+    LIMIT_POLL = LIMIT_POLL_S
 
     def __init__(self, out: Path, bench: Path = BENCH, model: Path = MODEL, locks=LOCKS):
         self.out, self.bench, self.model = Path(out), Path(bench), Path(model)
@@ -539,7 +560,7 @@ class Probe:
             lk = Path(lk)
             if lk.parent.is_dir() and all(os.path.realpath(lk) != os.path.realpath(k) for k in self.locks):
                 self.locks.append(lk)
-        self.taken, self.windows, self.power_log, self.markers = [], [], [], []
+        self.taken, self.windows, self.power_log, self.markers, self.settled = [], [], [], [], []
         self.header, self.stopped, self.completed = {}, None, False
         self.load = self.watchdog = self.rec = self.nv = None
         self.load_err = self.load_out = None
@@ -615,7 +636,7 @@ class Probe:
         return [str(self.bench), "-m", str(self.model), *LOAD_ARGS]
 
     def watchdog_cmds(self):
-        return [list(SET_CMD) + [str(HOME_W)], list(READ_CMD)]
+        return [list(SET_CMD) + [str(HOME_W)], list(READ_CMD), self.LIMIT_WAIT, self.LIMIT_POLL]
 
     def start_watchdog(self):
         r, w = os.pipe()
@@ -631,22 +652,41 @@ class Probe:
             pass
 
     # ---- the limit ---------------------------------------------------------
+    def limit_reads(self, w: int):
+        """(all three readings are w, nvidia-smi's two, NVML's enforced limit in mW or None)."""
+        got = self.read_limits()
+        try:
+            enf = self.nv.enforced_mw() if self.nv is not None else None
+        except (SystemExit, OSError) as e:      # NVML failed: nvidia-smi's two readings decide
+            enf = None
+            self.power_log.append(f"NVML enforced limit unreadable: {e}")
+        ok = got is not None and all(round(x) == w for x in got) and (enf is None or round(enf / 1000) == w)
+        return ok, got, enf
+
     def set_limit(self, w: int) -> bool:
-        """Set w and read back both limits, up to three tries; every try goes in power.txt."""
+        """Set w, then read back power.limit, enforced.power.limit and NVML's enforced limit every
+        LIMIT_POLL seconds until all three read w, for up to LIMIT_WAIT seconds; up to three
+        tries. Each try goes in power.txt with how long the readings took to agree, and each
+        change in self.settled."""
         for attempt in (1, 2, 3):
             rc = self.set_limit_cmd(w)
-            got = self.read_limits()
-            try:
-                enf = self.nv.enforced_mw() if self.nv is not None else None
-            except (SystemExit, OSError) as e:      # NVML failed: nvidia-smi's two readings decide
-                enf = None
-                self.power_log.append(f"NVML enforced limit unreadable: {e}")
+            t0, polls = time.monotonic(), 0
+            while True:
+                ok, got, enf = self.limit_reads(w)
+                polls += 1
+                ok = ok and rc == 0
+                if ok or time.monotonic() - t0 >= self.LIMIT_WAIT:
+                    break
+                time.sleep(self.LIMIT_POLL)
+            took = time.monotonic() - t0
             self.power_log.append(f"{dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')}\tset {w} W\t"
                                   f"try {attempt}\trc {rc}\tpower.limit, enforced.power.limit {got}\t"
-                                  f"NVML enforced {enf} mW")
-            if rc == 0 and got is not None and all(round(x) == w for x in got) and \
-                    (enf is None or round(enf / 1000) == w):
+                                  f"NVML enforced {enf} mW\t{'read back' if ok else 'not read back'} after "
+                                  f"{took:.2f} s ({polls} reads)")
+            if ok:
+                self.settled.append((w, attempt, took, polls))
                 return True
+        self.settled.append((w, None, None, None))
         return False
 
     # ---- the run -----------------------------------------------------------
@@ -768,7 +808,8 @@ class Probe:
                 f.close()
         hand = "By hand: sudo nvidia-smi -i 0 -pl 420, then bash bench/gpu_state.sh --expect\n"
         if not self.set_limit(HOME_W):
-            self.mark("POWER_NOT_RESTORED", "The limit did not read back as 420 W after three tries.\n" + hand)
+            self.mark("POWER_NOT_RESTORED", f"The limit did not read back as 420 W in three tries of "
+                      f"{self.LIMIT_WAIT:g} s each.\n" + hand)
         rc, so, se = self.gpu_state()
         self.power_log.append(f"{dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')}\t"
                               f"bench/gpu_state.sh --expect\trc {rc}\t{se.strip()}")
@@ -921,6 +962,10 @@ class Probe:
         left = sum(not w["steady"] for w in self.windows)
         L += ["", f"Windows set aside: {left} of {len(self.windows)}.", "", "## The limit, set and read back", ""]
         L += [f"    {x}" for x in self.power_log]
+        L += ["", "Each change, from `-pl` until power.limit, enforced.power.limit and NVML's enforced "
+              f"limit all read it (read every {self.LIMIT_POLL:g} s, for up to {self.LIMIT_WAIT:g} s a try):", "",
+              "| to, W | try | seconds | reads |", "|---|---|---|---|"]
+        L += [f"| {w} | {a if a else 'failed'} | {fmt(t)} | {n if n else '-'} |" for w, a, t, n in self.settled]
         return "\n".join(L) + "\n"
 
     @staticmethod
