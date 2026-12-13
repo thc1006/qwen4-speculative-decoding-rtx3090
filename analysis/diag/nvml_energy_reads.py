@@ -45,25 +45,31 @@ readings around its call. A window's three figures are the counter's rise; the
 trapezoid integral of field 186 over the window, its ends interpolated from
 the samples either side; and the mean of the 1 s power samples inside the
 window times its length. One 60 s window a round reads no field 186 inside it,
-to see whether those reads cost the counter anything under load.
+to see whether those reads cost the counter anything under load. Its committed
+run, analysis/diag/nvml_energy_reads_loaded, was made at commit 442a3c6,
+before field 186 was read by its valueType and before the check of sudo below
+was narrowed to nvidia-smi; its field-186 values agree with
+nvmlDeviceGetPowerUsage in its report (the field 186 / 1 s power column),
+which a value read as the wrong type would not.
 
 The loaded mode refuses to start unless the card is idle at P8 with no compute
 process and under 1,000 MiB in use, no llama-server, llama-bench or llama-cli
-runs, the load average is under 1.0, `sudo -n` works, the limit reads 420 W
-both ways, `bench/gpu_state.sh --expect` passes (the clock state as booted,
-which it leaves as it is), the model file's check file gives the registered
-sha256, and llama-bench's version line names commit 5ad48a079. It takes the
-GPU locks every driver in `bench/` takes. On every way out but SIGKILL it, in
-this order: ignores INT, TERM, HUP and PIPE; stops the load; sets 420 W and
-reads it back the same way; then runs `bench/gpu_state.sh --expect` once. If
-the limit does not read back as 420 W, or `--expect` names the limit, it
-writes POWER_NOT_RESTORED; if `--expect` names anything else or does not
-finish, OFFSETS_NOT_RESTORED with the items named; each holds the command to
-run by hand, and the probe then exits 3. A watchdog process waits, without
-polling, on a pipe only the probe holds open: if the probe dies without saying
-it restored the card, the watchdog sets 420 W, reads it back the same way and
-writes what it did into the output directory. The load gets SIGKILL when the
-probe dies (PR_SET_PDEATHSIG).
+runs, the load average is under 1.0, `sudo -n -k -l nvidia-smi` passes
+(nvidia-smi may run without a password, whatever sudo has cached), the limit
+reads 420 W both ways, `bench/gpu_state.sh --expect` passes (the clock state
+as booted, which it leaves as it is), the model file's check file gives the
+registered sha256, and llama-bench's version line names commit 5ad48a079. It
+takes the GPU locks every driver in `bench/` takes. On every way out but
+SIGKILL it, in this order: ignores INT, TERM, HUP and PIPE; stops the load;
+sets 420 W and reads it back the same way; then runs `bench/gpu_state.sh
+--expect` once. If the limit does not read back as 420 W, or `--expect` names
+the limit, it writes POWER_NOT_RESTORED; if `--expect` names anything else or
+does not finish, OFFSETS_NOT_RESTORED with the items named; each holds the
+command to run by hand, and the probe then exits 3. A watchdog process waits,
+without polling, on a pipe only the probe holds open: if the probe dies
+without saying it restored the card, the watchdog sets 420 W, reads it back
+the same way and writes what it did into the output directory. The load gets
+SIGKILL when the probe dies (PR_SET_PDEATHSIG).
 
 It writes, in DIR: report.md (the card's name, uuid, VBIOS, driver, NVML
 version and power limits; the clock state; the load's version line and argv;
@@ -85,6 +91,7 @@ import datetime as dt
 import json
 import math
 import os
+import shutil
 import signal
 import statistics as st
 import subprocess
@@ -192,6 +199,20 @@ class FieldValue(ctypes.Structure):
                 ("value", ctypes.c_ulonglong)]
 
 
+# nvml.h's nvmlValueType_t: the bits of nvmlValue_t each integer type uses, and whether it is signed
+VALUE_TYPES = {1: (32, False), 2: (64, False), 3: (64, False), 4: (64, True), 5: (32, True), 6: (16, False)}
+
+
+def field_value(value_type: int, raw: int) -> int:
+    """A field's integer value from the union's 64 bits, as its valueType says; SystemExit for a double
+    or a type nvml.h does not list."""
+    if value_type not in VALUE_TYPES:
+        raise SystemExit(f"field 186: valueType {value_type}, not an integer type this probe reads")
+    bits, signed = VALUE_TYPES[value_type]
+    v = raw & ((1 << bits) - 1)
+    return v - (1 << bits) if signed and v >> (bits - 1) else v
+
+
 class Utilization(ctypes.Structure):
     _fields_ = [("gpu", ctypes.c_uint), ("memory", ctypes.c_uint)]
 
@@ -227,11 +248,12 @@ class Nvml:
         return self._u.value
 
     def field(self):
-        """(mW, NVML's timestamp of the value in microseconds)."""
+        """(mW, NVML's timestamp of the query in microseconds). The value is read as its valueType says
+        (nvml.h, nvmlValueType_t); a type that is not an integer is refused, not misread."""
         fv = FieldValue(fieldId=FIELD_POWER_INSTANT)
         self.ok(self.nv.nvmlDeviceGetFieldValues(self.h, 1, ctypes.byref(fv)), "field values")
         self.ok(fv.nvmlReturn, "field 186")
-        return fv.value & 0xFFFFFFFF, fv.timestamp
+        return field_value(fv.valueType, fv.value), fv.timestamp
 
     def field_mw(self):
         return self.field()[0]
@@ -594,8 +616,11 @@ class Probe:
     def host_checks(self):
         """Refusals that read the host, not the card: sudo, the load average, other llama
         processes, the build and the model file. Returns the lines the report records."""
-        if self.run(["sudo", "-n", "true"]).returncode != 0:
-            raise SystemExit("REFUSED: sudo -n is needed to set the power limit")
+        # -k: the cached credentials are ignored, not cleared, so this passes only where the sudoers
+        # policy lets nvidia-smi run without a password; nothing in sudoers is read or changed
+        smi = shutil.which("nvidia-smi") or "nvidia-smi"
+        if self.run(["sudo", "-n", "-k", "-l", smi]).returncode != 0:
+            raise SystemExit("REFUSED: sudo -n is needed to set the power limit, without a password for nvidia-smi")
         load = float(Path("/proc/loadavg").read_text().split()[0])
         if load >= 1.0:
             raise SystemExit(f"REFUSED: the load average is {load}")

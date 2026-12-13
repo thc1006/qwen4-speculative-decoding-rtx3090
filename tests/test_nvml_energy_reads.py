@@ -335,6 +335,40 @@ class LoadedProbe(unittest.TestCase):
                 self.assertFalse(any((Path(self.tmp) / n).exists() for n in ("a.lock", "b.lock")))
 
 
+class TheChecks(unittest.TestCase):
+    def test_a_field_value_is_read_as_its_type_says(self):
+        # each integer type nvml.h lists, from a union whose other bytes are set
+        raw = (0xDEADBEEF << 32) | 300000
+        self.assertEqual(P.field_value(1, raw), 300000)
+        self.assertEqual(P.field_value(6, raw), 300000 & 0xFFFF)
+        self.assertEqual(P.field_value(3, raw), raw)
+        self.assertEqual(P.field_value(2, raw), raw)
+        self.assertEqual(P.field_value(5, 0xFFFFFFFF), -1)
+        self.assertEqual(P.field_value(4, (1 << 64) - 2), -2)
+        # a double, or a type nvml.h does not list, is refused
+        for vt in (0, 7, 99):
+            with self.subTest(value_type=vt), self.assertRaises(SystemExit):
+                P.field_value(vt, raw)
+
+    def test_sudo_is_checked_for_nvidia_smi_without_the_cache(self):
+        calls = []
+
+        class Done:
+            def __init__(self, rc):
+                self.returncode, self.stdout, self.stderr = rc, "", ""
+        p = P.Probe(Path("/nonexistent/out"), locks=[])
+
+        def run(argv, timeout=60):
+            calls.append(list(argv))
+            return Done(1 if argv[:2] == ["sudo", "-n"] else 0)
+        p.run = run
+        with self.assertRaises(SystemExit) as e:
+            p.host_checks()
+        self.assertIn("without a password for nvidia-smi", str(e.exception))
+        self.assertEqual(calls[0][:4], ["sudo", "-n", "-k", "-l"])
+        self.assertTrue(calls[0][4].endswith("nvidia-smi"))
+
+
 class Arithmetic(unittest.TestCase):
     def test_the_trapezoid_interpolates_its_ends(self):
         s = [(0.0, 100.0), (1.0, 200.0), (2.0, 200.0)]
