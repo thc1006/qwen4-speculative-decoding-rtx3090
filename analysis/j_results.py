@@ -407,7 +407,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
          "a crash or Xid line")
     need(len(r["piece"]) == 1 and r["piece_requests"] == r["arms"] * r["blocks"],
          "the prompts processed in a piece of 150 to 340 tokens are not one, answered in every request")
-    (ptag, (pdoc, plv, ppiece)), = r["piece"].items()
+    _, (pdoc, plv, ppiece) = sorted(r["piece"].items())[0]
     kn = row("known negative", N2, NOSTREAM, "16 cells")
     need(kn["verdict"] == "holds" and float(kn["lo"]) > 0.99 and float(kn["hi"]) < 1.01, "the known negative did not hold")
     need(f["same"].get((N2, NOSTREAM)) == f["same"].get((O1, N1)) == (r["blocks"] * r["prompts"],) * 2,

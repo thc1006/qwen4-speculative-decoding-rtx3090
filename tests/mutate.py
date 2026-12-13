@@ -7507,7 +7507,7 @@ MUTATIONS += [
      _JTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("MS70 a line joined before the clocks paragraph", 'README.md',
      '\n**The card is overclocked.**', '\nDepth 3 is the best depth.\n**The card is overclocked.**',
-     _ITX + 'test_every_other_readme_part_is_the_scripts_once'),
+     _JTX + 'test_every_other_readme_part_is_the_scripts_once'),
     # analysis/m_results.py: each check of a direction, order or verdict put back to nothing
     ("MS52 the head at depth 1 is printed slower whatever the report says", _MRS,
      '    need(float(head[1]["ratio"]) < 1 and', '    need(True or float(head[1]["ratio"]) < 1 and',
