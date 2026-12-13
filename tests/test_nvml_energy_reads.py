@@ -102,6 +102,7 @@ class FakeProbe(P.Probe):
         super().__init__(out, locks=[Path(tmp) / "a.lock", Path(tmp) / "b.lock"])
         self.limit = 420
         self.sets, self.reads_ok, self.expect = [], kw.get("reads_ok", lambda w: True), kw.get("expect", (0, "", ""))
+        self.checks, self.check_rc, self.check_moves = [], kw.get("check_rc", 0), kw.get("check_moves")
         self.load_life = kw.get("load_life", 120)
         self.read_off = kw.get("read_off")      # a limit at which nvidia-smi alone reads 5 W more
         self.nvml_off = kw.get("nvml_off")      # one at which NVML's enforced limit alone does
@@ -121,6 +122,14 @@ class FakeProbe(P.Probe):
         return {"bench": "version: fake (commit 5ad48a079)", "model_check": "fake"}
 
     def set_limit_cmd(self, w):
+        if self.load is None and not self.out.exists():
+            # the preflight's check: the set command at the limit the card has
+            self.checks.append(w)
+            if self.check_rc:
+                return self.check_rc
+            if self.check_moves:
+                self.limit = self.check_moves
+            return 0
         self.sets.append(w)
         if self.reads_ok(w):
             if not self.lag:
@@ -350,30 +359,31 @@ class TheChecks(unittest.TestCase):
             with self.subTest(value_type=vt), self.assertRaises(SystemExit):
                 P.field_value(vt, raw)
 
-    def test_sudo_is_checked_for_nvidia_smi_without_the_cache(self):
-        calls = []
+    def test_the_set_command_is_checked_before_anything_and_is_the_runs_own(self):
+        # one command string for the check, the run, the restore and the watchdog, the cache ignored
+        self.assertEqual(P.SET_CMD, ("sudo", "-n", "-k", "nvidia-smi", "-i", "0", "-pl"))
+        p = P.Probe(Path("/nonexistent/out"), locks=[])
+        self.assertEqual(p.watchdog_cmds()[0], list(P.SET_CMD) + ["420"])
+        seen = []
 
         class Done:
-            def __init__(self, rc):
-                self.returncode, self.stdout, self.stderr = rc, "", ""
-        # sudo runs nvidia-smi itself, read only, the cache ignored; a refusal, an rc of 0 without a number
-        # and a number each decide it
-        for rc, out, refused in ((1, "", True), (0, "", True), (0, "Password required", True), (0, "420.00 W", False)):
-            calls.clear()
-            p = P.Probe(Path("/nonexistent/out"), locks=[])
-
-            def run(argv, timeout=60, rc=rc, out=out):
-                calls.append(list(argv))
-                d = Done(rc if argv[:2] == ["sudo", "-n"] else 0)
-                d.stdout = out if argv[:2] == ["sudo", "-n"] else ""
-                return d
-            p.run = run
-            with self.subTest(rc=rc, out=out), self.assertRaises(SystemExit) as e:
-                p.host_checks()
-            self.assertEqual("without a password for nvidia-smi" in str(e.exception), refused)
-            self.assertEqual(calls[0][:3], ["sudo", "-n", "-k"])
-            self.assertTrue(calls[0][3].endswith("nvidia-smi"))
-            self.assertEqual(calls[0][4:], ["-i", "0", "--query-gpu=power.limit", "--format=csv,noheader"])
+            returncode, stdout, stderr = 0, "", ""
+        p.run = lambda argv, timeout=60: seen.append(list(argv)) or Done()
+        p.set_limit_cmd(280)
+        self.assertEqual(seen, [list(P.SET_CMD) + ["280"]])
+        import tempfile
+        for kw, why in (({"check_rc": 1}, "does not run without a password"), ({"check_moves": 450}, "the limit reads")):
+            with self.subTest(**kw), tempfile.TemporaryDirectory() as tmp:
+                fp = FakeProbe(Path(tmp) / "out", tmp, **kw)
+                with self.assertRaises(SystemExit) as e:
+                    fp.main()
+                self.assertIn(why, str(e.exception))
+                self.assertEqual((fp.checks, fp.sets), ([420], []))
+                self.assertFalse(fp.out.exists())
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = FakeProbe(Path(tmp) / "out", tmp, LIMITS=(420,), ROUNDS=1)
+            self.assertEqual(fp.main(), 0)
+            self.assertEqual(fp.checks, [420])
 
 
 class Arithmetic(unittest.TestCase):
