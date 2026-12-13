@@ -394,12 +394,14 @@ class TheArithmetic(unittest.TestCase):
         self.assertAlmostEqual(K.integral(ss, ts, -1.0, 0.0), 100)
 
     def test_the_known_negatives_odds_take_both_tails(self):
-        c = {"sb": 1e-6, "se": 1e-5}
+        # a block term large enough that both tails carry weight, and the band uneven in logs
+        c = {"sb": 5e-5, "se": 1e-5}
         hw, p = K.kn_hold(c, 100)
         sd = math.sqrt(2 * c["sb"] + 2 * c["se"] / 100)
         hi, lo = math.log(1.01) - hw, math.log(0.99) + hw
         self.assertAlmostEqual(p, K.phi(hi / sd) - K.phi(lo / sd))
-        self.assertLess(p, 1.0)
+        self.assertLess(p, 0.9)
+        self.assertNotAlmostEqual(p, 2 * K.phi(hi / sd) - 1, places=4)
 
     def test_the_energy_model_scales_the_decode_share_alone(self):
         pl = runs(K.Plan)
