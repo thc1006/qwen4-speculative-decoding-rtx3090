@@ -54,10 +54,11 @@ which a value read as the wrong type would not.
 
 The loaded mode refuses to start unless the card is idle at P8 with no compute
 process and under 1,000 MiB in use, no llama-server, llama-bench or llama-cli
-runs, the load average is under 1.0, `sudo -n -k -l nvidia-smi` passes
-(nvidia-smi may run without a password, whatever sudo has cached), the limit
-reads 420 W both ways, `bench/gpu_state.sh --expect` passes (the clock state
-as booted, which it leaves as it is), the model file's check file gives the
+runs, the load average is under 1.0, `sudo -n -k nvidia-smi -i 0
+--query-gpu=power.limit --format=csv,noheader` gives a number (nvidia-smi runs
+through sudo without a password, whatever sudo has cached), the limit reads
+420 W both ways, `bench/gpu_state.sh --expect` passes (the clock state as
+booted, which it leaves as it is), the model file's check file gives the
 registered sha256, and llama-bench's version line names commit 5ad48a079. It
 takes the GPU locks every driver in `bench/` takes. On every way out but
 SIGKILL it, in this order: ignores INT, TERM, HUP and PIPE; stops the load;
@@ -91,6 +92,7 @@ import datetime as dt
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import statistics as st
@@ -616,10 +618,12 @@ class Probe:
     def host_checks(self):
         """Refusals that read the host, not the card: sudo, the load average, other llama
         processes, the build and the model file. Returns the lines the report records."""
-        # -k: the cached credentials are ignored, not cleared, so this passes only where the sudoers
-        # policy lets nvidia-smi run without a password; nothing in sudoers is read or changed
+        # nvidia-smi itself, read only, through sudo with the cached credentials ignored (-k, which does
+        # not clear them): it passes only where the sudoers policy runs nvidia-smi without a password.
+        # `sudo -l` would not show that: whether listing asks for a password follows sudoers' listpw
         smi = shutil.which("nvidia-smi") or "nvidia-smi"
-        if self.run(["sudo", "-n", "-k", "-l", smi]).returncode != 0:
+        r = self.run(["sudo", "-n", "-k", smi, "-i", "0", "--query-gpu=power.limit", "--format=csv,noheader"])
+        if r.returncode != 0 or not re.fullmatch(r"[0-9]+(\.[0-9]+)? W", r.stdout.strip()):
             raise SystemExit("REFUSED: sudo -n is needed to set the power limit, without a password for nvidia-smi")
         load = float(Path("/proc/loadavg").read_text().split()[0])
         if load >= 1.0:
