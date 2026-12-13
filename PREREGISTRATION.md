@@ -6452,3 +6452,159 @@ third of its hang limit, so the hang item's limits hold.
 
 `J_CTX=114688`
 `J_MANIFEST_SHA256=b1981537e38a28e5c5e7bad220ca62019a6a6f49ee77b31db901f4026c2f0e34`
+
+### Phase J results, 2026-12-13
+
+Run `results/j1_20261213_055404`, on main at def447b, after the load pilot
+`results/pilot/jload_20261213_045949` on 19a0b7f, an ancestor whose tree
+differs from the run's in this file alone, which the driver's control accepted
+(`j_control_check.txt`). The driver started at 05:54 on 2026-12-13, the square
+ran from 06:24:53 to 11:18:42 (17,629 s, or 4.9 h, against the 4.89 h of
+"Cost" before the pilot, crashes and retries), and the driver wrote
+`RUN_COMPLETE` at 11:18:43. Report: `analysis/j_report_j1_20261213_055404.md`
+(`analysis/j_report.py`, which reproduces it byte for byte from the run's
+directory and the prompt files; in a tree without them, which are not
+committed, it adds a note that it could not compare them with the manifest).
+The run gives verdicts.
+
+The load pilot ran at a context of 114,688 tokens and passed every check: the
+arms peaked at 22,183 MiB without speculation and 23,401 to 23,405 MiB with
+MTP, against the 23,611 MiB allowed, and none of its 24 requests crashed. Its
+longest prompt took 19 s at 65,536 tokens and 35 s at 113,664 (`pp.json`).
+
+Before the square the driver checked the old file's two splits and the new
+first split against their sha256, found the new directory's second split to be
+the old one's file (`m_models_check.txt`), and rebuilt the manifest's 32
+prompts offline with no difference (`g_prompts_check.txt`). The card ran at
+stock clocks throughout. The driver read the offsets as 100 and 800, set both
+to 0, read back 0 and 0, recorded maximum clocks of 2,130 and 9,751 MHz and
+passed `bench/gpu_state.sh --expect-zeroed 2130,9751`; at the end it restored
++100 and +800, read them back and passed `--expect` (`offsets.txt`).
+
+**Requests and crashes.** 576 of 576 requests counted: six arms, six blocks,
+16 prompts. Every request counted at its first attempt, so both retry rounds
+had nothing to send, and no cell was left out by the 32-token or ending rule.
+No server crashed and nothing hung: no P, D or O crash in any arm, and
+`kernel.log` holds no Xid line ("-- No entries --"). The crash rule finds none
+of the five MTP arms failing (each 0 own crashes against its baseline's 0, p
+1.0). The 36 requests on b4 at 113,664, the one prompt processed in part as
+150 to 340 tokens at once (248 tokens), were all answered.
+
+**The families** (ratios over the window, but for the known negative, over
+whole responses; six blocks in every row; 90 % interval for the known
+negative, 99.17 % for the positive control, 95 % for question 1, whose upper
+end is the registered one-sided 97.5 % bound, and 97.50 % for question 2):
+
+| family | comparison | level | ratio | interval | verdict |
+|---|---|---|---|---|---|
+| known negative | the new file at depth 2, streamed against not streamed | 16 cells | 1.0000 | 0.9983 to 1.0018 | holds |
+| positive control | the old file at depth 1 against no speculation | 65,536 | 1.3131 | 1.2789 to 1.3482 | faster; eligible |
+| positive control | the old file at depth 1 against no speculation | 113,664 | 1.3055 | 1.2592 to 1.3536 | faster; eligible |
+| positive control | the new file at depth 2 against no speculation | 65,536 | 1.4546 | 1.3939 to 1.5179 | faster; eligible |
+| positive control | the new file at depth 2 against no speculation | 113,664 | 1.4549 | 1.3546 to 1.5626 | faster; eligible |
+| positive control | the new file at depth 3 against no speculation | 65,536 | 1.4778 | 1.3684 to 1.5960 | faster; eligible |
+| positive control | the new file at depth 3 against no speculation | 113,664 | 1.4697 | 1.3530 to 1.5964 | faster; eligible |
+| question 1 | the old file at depth 1 against the new file at depth 2 | 65,536 | 0.9027 | 0.8736 to 0.9328 | the old file at depth 1 more than 2 % slower |
+| question 1 | the old file at depth 1 against the new file at depth 2 | 113,664 | 0.8973 | 0.8654 to 0.9305 | the old file at depth 1 more than 2 % slower |
+| question 1 | the old file at depth 1 against the new file at depth 3 | 65,536 | 0.8885 | 0.8520 to 0.9266 | the old file at depth 1 more than 2 % slower |
+| question 1 | the old file at depth 1 against the new file at depth 3 | 113,664 | 0.8883 | 0.8524 to 0.9258 | the old file at depth 1 more than 2 % slower |
+| question 2 | the new file at depth 1 against the old file at depth 1 | 65,536 | 1.0015 | 0.9811 to 1.0224 | not shown either way |
+| question 2 | the new file at depth 1 against the old file at depth 1 | 113,664 | 0.9931 | 0.9782 to 1.0082 | not shown either way |
+
+The known negative held: streamed against not streamed, the new file's depth-2
+server ran at 1.0000, its 90 % interval, 0.9983 to 1.0018, within 0.99 to
+1.01, and the two depth-2 arms gave the same text in all 96 request pairs
+(described, not judged). The old file at depth 1 and the new file at depths 2
+and 3 were each faster than no speculation at both levels, and each is
+eligible, its lower bound above 1.01 at both.
+
+**Question 1.** The old file at depth 1 was shown more than 2 % slower than
+the new file at depth 2, at 0.9027 and 0.8973 at 65,536 and 113,664 tokens,
+and than the new file at depth 3, at 0.8885 and 0.8883: the upper ends of its
+intervals, 0.9328 and 0.9305 against depth 2 and 0.9266 and 0.9258 against
+depth 3, each lie below 0.98. Both candidates pass. Phase A's form on point
+estimates takes each at its smaller estimate over the two levels, the
+candidate over the old file at depth 1: depth 3's was the higher, so it is the
+reference, and depth 2's was at least 0.98 of it, so the form gives depth 2,
+the smaller depth. This choice between two candidates that pass is not tested.
+
+**Question 2.** The new file at depth 1 against the old file at depth 1 was
+not shown faster or slower at either level: 1.0015 (97.50 %: 0.9811 to 1.0224)
+at 65,536 and 0.9931 (0.9782 to 1.0082) at 113,664. On Phase M's short prompts
+the new head at depth 1 was shown slower, at 0.9868 of the old head's rate;
+the registration gave question 2 a probability of 0.34 of showing the new file
+slower at a level whose true ratio is that one. Question 2 changes nothing.
+
+**Decision.** The known negative held and each of the three settings was shown
+faster than no speculation, so the rule applies, and no arm fails the crash
+rule. Question 1 gives the new file at depth 2, which is eligible, so for
+later phases with one request at a time whose requests reach 65,536 tokens or
+more, with thinking on, the setting moves from the old file at depth 1 to the
+new file at depth 2, on the #33778 build. As "What follows" registers, every
+setting with thinking on and one request at a time then runs on the new file;
+the old file stays on disk for thinking off and requests in flight, which keep
+the old file at depth 1 as Phase M decided and which this run did not measure.
+The P crashes per attempt were 0 of 96 for the new file at depth 2 and 0 of 96
+without speculation. The setting was measured at stock clocks, at 65,536
+tokens and at 113,664, the top level the run was held to, with responses of up
+to 512 tokens; it rests on the decode rate alone, and Phase G found MTP,
+counting the prompt's time, took longer per generated token than no
+speculation at 65,536 and 113,664 tokens.
+
+**Predictions.**
+
+| prediction | result |
+|---|---|
+| 1. the known negative's 90 % interval within 0.99 to 1.01 | hit: 0.9983 to 1.0018 |
+| 2. the old file at depth 1 and the new file at depths 2 and 3 each faster than no speculation at both levels, and each eligible | hit |
+| 3. point estimates over the window, rounded to two decimals, in the ranges the five scenarios give | miss: 1.31, 1.31; 1.32, 1.30; 1.45, 1.45; 1.48, 1.47; 0.90, 0.90; 0.89, 0.89; 1.00, 0.99 |
+| 4. the old file at depth 1 shown more than 2 % slower than the new file at depth 2 at both levels, and the rule giving the new file at depth 2 | hit: the new file at depth 2 |
+| 5. at each level, the new file at depth 1 over the old rounding to 0.99 to 1.00 | hit: 1.00, 0.99 |
+
+Prediction 3 missed at six of its fourteen figures: the new file at depth 2
+over no speculation at 113,664 at 1.45 (1.34 to 1.43), the new file at depth 3
+over no speculation at 65,536 at 1.48 (1.27 to 1.46), the new file at depth 3
+over no speculation at 113,664 at 1.47 (1.23 to 1.41), the old file at depth 1
+over the new at depth 2 at 113,664 at 0.90 (0.91 to 0.96), the old file at
+depth 1 over the new at depth 3 at 65,536 at 0.89 (0.90 to 1.02) and the old
+file at depth 1 over the new at depth 3 at 113,664 at 0.89 (0.92 to 1.05); the
+other eight were in their ranges. Each miss lies on the same side: the new
+file at depths 2 and 3 ran faster against no speculation, and the old file at
+depth 1 slower against them, than the five scenarios gave. The scenarios take
+the change of MTP's gain with the prompt's length from Phase G's run of the
+old file on the stock build, and carry it on to depth 3, which Phase G did not
+run. There, over whole responses, depth 2 fell from 1.3884 at 65,536 to 1.3641
+at 113,664; here the new file at depth 2 did not, at 1.4546 and 1.4549.
+Predictions 1, 2, 4 and 5 hit.
+
+**Sensitivity readings.** None of the five reversed a verdict: every family
+over whole responses, windows that end 16 tokens earlier, and leaving out the
+cells holding a repetition loop, the requests sent within 60 s of their server
+becoming ready and those answered in a retry round.
+
+**Described, not judged.** The window's k was 512 at every code cell and 75 to
+365 tokens at the book cells, against Phase G's 75 to 365; it was below Phase
+G's at four book cells, b1 at 113,664 (158 against 162), b2 at 113,664 (258
+against 288), b3 at 65,536 (219 against 249) and b4 at 65,536 (232 against
+266), and at no cell below 0.75 of the median length of its responses. No
+window end was placed more than the depth past token k and every window was
+placed; 2,424 tokens of the counted streamed requests had no chunk of their
+own. Against no speculation the new file at depth 1 ran at 1.3151 and 1.2965
+at 65,536 and 113,664, and Phase A's rule among the new file's depths 1 to 3
+gave depth 2 at both levels, depth 3 having the highest estimate. The two
+depth-1 arms gave the same text in all 96 request pairs. Against Phase G's
+runs, on the stock build and in another session, the baseline ran at 0.9996
+and 0.9985 and the old file at depth 1 at 0.9969 and 0.9936 over whole
+responses. Acceptance by draft position, the mean share of steps accepting at
+least that many drafted tokens, was at 65,536 and 113,664: for the old file at
+depth 1, 0.836 and 0.837; for the new file at depth 1, 0.836 and 0.821; for
+the new file at depth 2, positions 1 and 2, 0.795 and 0.603, and 0.802 and
+0.618; for the new file at depth 3, positions 1 to 3, 0.804, 0.587 and 0.439,
+and 0.795, 0.590 and 0.457. Tokens a step at the two levels were 1.824 and
+1.824 for the old file at depth 1, 1.821 and 1.808 for the new file at depth
+1, 2.389 and 2.380 for the new file at depth 2 and 2.770 and 2.797 for the new
+file at depth 3. A prompt took 17.7 and 31.5 s on average without speculation
+at 65,536 and 113,664 tokens, and 19.3 and 34.5 to 34.6 s with MTP. In decode
+windows the card ran at a mean SM clock of 1,908 to 1,916 MHz in every arm, at
+357 and 360 W without speculation and 364 to 385 W with MTP, the power cap
+reached in 25 to 34 of the 110 to 178 samples of an arm at a level.

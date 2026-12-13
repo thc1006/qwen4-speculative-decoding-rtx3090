@@ -1,20 +1,20 @@
 """Phase I's results as the documents state them.
 
 Prints PREREGISTRATION.md's "### Phase I results" subsection, the README's
-Phase I section and every other README part that names Phase I, and
+Phase I section and every other README part that names Phase I alone, and
 docs/xid_findings.md's Phase I paragraph, from three sources: the run's
 committed report (analysis/i_report_<run>.md, which analysis/i_report.py
 reproduces byte for byte from the run's directory), the run's own files, and
 Phase I's registration (its section of PREREGISTRATION.md before the results).
-Phase M's committed report gives the two figures of Phase M that the README's
-shared parts quote. Every figure comes from them, and so does every direction
-and verdict word: where a sentence's shape assumes a direction, an order or a
-verdict, the script checks the figures against it and stops when they do not
-fit, rather than print a sentence the data do not support.
+Every figure comes from them, and so does every direction and verdict word:
+where a sentence's shape assumes a direction, an order or a verdict, the script
+checks the figures against it and stops when they do not fit, rather than print
+a sentence the data do not support.
 
 The README parts that list the phases run at stock clocks, or their crashes,
-name Phase I with the earlier phases; this script prints them, and
-analysis/m_results.py prints the parts that name Phase M alone.
+name Phase I with the earlier phases and Phase J; analysis/j_results.py prints
+them, this script the parts that name Phase I alone, and analysis/m_results.py
+those that name Phase M alone.
 
 tests/test_i_results.py holds each committed text to this output byte for
 byte.
@@ -38,7 +38,6 @@ RESULTS = "### Phase I results, "
 REVISION = "### Revision, 2026-12-12, "
 README_HEADING = "### I: MTP depth on responses of up to 2,048 tokens"
 ANCHOR = "#i-mtp-depth-on-responses-of-up-to-2048-tokens"
-M_ANCHOR = "#m-the-mtp-head-of-2026-12-07"
 M_REPORT = ROOT / "analysis" / "m_report_m1_20261210_164550.md"
 M_RUN = ROOT / "results" / "m1_20261210_164550"
 PIECES = ROOT / "analysis" / "h_prompts_pieces.md"
@@ -226,9 +225,9 @@ def facts(rep: str) -> dict:
 
 
 def m_facts() -> dict:
-    """Phase M's figures the README's shared parts quote: its requests counted, its setting, and the
-    requests on the prompts processed in a piece of 150 to 340 tokens, as analysis/m_results.py
-    reads them from its run."""
+    """Phase M's figures the README's shared parts quote, which analysis/j_results.py prints: its
+    requests counted, its setting, and the requests on the prompts processed in a piece of 150 to
+    340 tokens, as analysis/m_results.py reads them from its run."""
     rep = M_REPORT.read_text(encoding="utf-8")
     m = re.search(r"^# Phase M, \S+: (\d+) of (\d+) requests counted$", rep, re.M)
     need(m is not None and m.group(1) == m.group(2), "Phase M's report did not count every request")
@@ -344,7 +343,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     report = ROOT / "analysis" / f"i_report_{run.name}.md"
     need(report.is_file(), f"no committed report {report.name}")
     rep = report.read_text(encoding="utf-8") if rep is None else rep
-    f, g, r, mf = facts(rep), reg_facts(registration()), run_facts(run), m_facts()
+    f, g, r = facts(rep), reg_facts(registration()), run_facts(run)
     by, k, win, q1w = f["by"], f["kinds"], f["win"], f["q1w"]
     need(f["run"] == run.name, "the report is of another run")
     out: dict[str, str] = {}
@@ -761,18 +760,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     ]
     out["README.md, the Phase I section"] = "\n\n".join(sec)
 
-    # -- the README's other parts that name Phase I
-    out["README.md, the clocks"] = para(
-        "**The card is overclocked.** A service on this host adds 100 MHz to the graphics clock and 800 MT/s to the "
-        "memory transfer rate at every boot, and every phase up to F ran in that state.",
-        "Phases G, H, M and I and the zeroed half of one diagnostic replay, in [the crashes](#the-crashes), ran with "
-        "both offsets at 0, the card's stock clocks.",
-        "Compare the numbers of Phases L1 to F with each other, not with those of Phases G, H, M and I or with a "
-        "card at stock clocks "
-        "([erratum](PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)).")
-    out["README.md, the status"] = para(
-        f"**Status, {DATE}:** phases L1 to L3, A, its replication A2, B, D, E, F, G, H, M and I have run.",
-        "Phases G, H, M and I ran at stock clocks.")
+    # -- the README's other parts that name Phase I alone; those that list it with Phase J, the
+    # clocks, the status, the crashes, Phase H's setting and what the results do not cover, are
+    # analysis/j_results.py's
     out["README.md, what it found"] = para(
         "**On responses of up to 2,048 tokens depth 2 held, and how MTP's gain runs past 512 tokens was answered "
         "only up to 1,024.**",
@@ -785,53 +775,11 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "depth; too few responses ran to 2,048 tokens to judge tokens 1,025 to 2,048.",
         f"Later phases keep the {f['later'][1]} file at depth {f['later'][2]} for one request at a time.",
         f"Measured at stock clocks. [I]({ANCHOR})", initial="- ", indent="  ")
-    out["README.md, the crashes in what it found"] = para(
-        "**In the llama-server phases up to F, 18 to 36 % of runs crashed, all with the card overclocked; at stock "
-        "clocks a replay and Phases G, H, M and I produced no crash.**",
-        "Each crash came with an Xid 109 while a prompt was being processed, the signature of a GPU hang that a "
-        "replay of prompts alone reproduced, and the server exited.",
-        "In a later replay, 44 of 821 prompt requests crashed with the clock offsets and none of 9,147 with both "
-        "offsets at 0, although the card ran hotter without them.",
-        f"Phases G, H, M and I, at stock clocks, had no crash in 576, 3,600, {mf['total']:,} and {total:,} "
-        "requests. [Crashes](#the-crashes)", initial="- ", indent="  ")
     out["README.md, the row of phases"] = (
         f"| [I]({ANCHOR}) | Does depth 2 hold when responses run to 2,048 tokens, and does MTP's gain change past 512 "
         f"tokens? | Depth 2 holds: not shown more than 2 % slower than depth 1, 3 or 4 on either set. Tokens 513 to "
         f"1,024: no change shown at {min(w2n)} to {max(w2n)} prompts; tokens 1,025 to 2,048 not judged ({min(w3n)} "
         f"to {max(w3n)} prompts). |")
-    out["README.md, Phase H's setting"] = para(
-        "Later phases use the #33778 build at depth 2 for one request at a time, with thinking on, on prompts below "
-        "65,536 tokens.",
-        "Requests of 65,536 tokens or more keep Phase G's depth 1, and phases with thinking off or requests in "
-        "flight keep depth 1, as Phase E decided; those depths were chosen on the stock build, and run here on the "
-        "#33778 build.",
-        f"Phase M kept depth {mf['setting']} and moved it to Qwen's MTP weights of 2026-12-07; the depth-1 settings "
-        f"stay on the earlier ones ([M]({M_ANCHOR})).",
-        f"Phase I kept depth {f['later'][2]} with responses of up to 2,048 tokens ([I]({ANCHOR})).")
-    out["README.md, the crashes"] = para(
-        "Phase H, also at stock clocks and the default `-ub`, had no crash in 3,600 requests on short prompts, 612 "
-        "of them on the 17 prompts processed in part as 150 to 340 tokens at once; it ran no arm with the offsets "
-        "either.",
-        f"Phase M, on the same prompts, at stock clocks and the default `-ub`, had no crash in {mf['total']:,} "
-        f"requests, {mf['piece_requests']:,} of them on those {mf['piece_prompts']} prompts, and ran no arm with "
-        "the offsets.",
-        f"Phase I, on the same prompts with responses of up to 2,048 tokens, at stock clocks and the default `-ub`, "
-        f"had no crash in {total:,} requests, {tm['piece_requests']:,} of them on those {tm['piece_prompts']} "
-        "prompts, and ran no arm with the offsets.")
-    out["README.md, not covered: clocks"] = para(
-        "One card on one host, overclocked as described above in every phase but G, H, M and I.",
-        initial="- ", indent="  ")
-    out["README.md, not covered: prompts"] = para(
-        "MT-Bench's 40 first turns, short English prompts, in Phases A and D to F, eight documents with one question "
-        "each in Phase G, and 100 prompts from dolly, GSM8K and HumanEval in Phases H, M and I; responses up to 512 "
-        "tokens, and up to 2,048 in Phase I, thinking on, greedy decoding.", initial="- ", indent="  ")
-    out["README.md, not covered: sessions"] = para(
-        "Each phase's comparisons ran in one session; only Phase A was repeated, as A2, a day later. Phase M's "
-        "old-file arms against Phase H's run of them, and Phase I's first 512 tokens against Phase M's run, compare "
-        "two sessions.", initial="- ", indent="  ")
-    out["README.md, the GPU row"] = (
-        "| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); +100 MHz graphics and +800 "
-        "MT/s memory offsets in every phase but G, H, M and I, which ran at stock clocks |")
 
     # -- docs/xid_findings.md
     out["docs/xid_findings.md, Phase I"] = para(

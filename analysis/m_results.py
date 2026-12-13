@@ -577,9 +577,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     ]
     out["README.md, the Phase M section"] = "\n\n".join(sec)
 
-    # -- the README's other parts that name Phase M alone; those that list it with Phase I, the
-    # clocks, the status, the crashes, Phase H's setting and what the results do not cover, are
-    # analysis/i_results.py's
+    # -- the README's other parts that name Phase M alone; those that list it with Phases I and J,
+    # the clocks, the status, the crashes, Phase H's setting and what the results do not cover, are
+    # analysis/j_results.py's
     out["README.md, what it found"] = para(
         "**Qwen's MTP weights of 2026-12-07 made MTP faster at depths 2 and 3 and slower at depth 1, and depth 2 "
         "stays.**",
