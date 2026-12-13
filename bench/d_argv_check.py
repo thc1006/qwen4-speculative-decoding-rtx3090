@@ -8,6 +8,7 @@ environment the runner gives its server against the one Phase F registers.
     python3 bench/d_argv_check.py --i1 ARM[,ARM...]
     python3 bench/d_argv_check.py --m1 ARM[,ARM...]
     python3 bench/d_argv_check.py --j1 N ARM[,ARM...]
+    python3 bench/d_argv_check.py --k1 ARM[,ARM...]
 
 With --g1-ctx (Phase G, run g1 and its load pilot) the argv required is the
 report's with `-c N -ctk f16 -ctv f16` in place of `-c 16384 -ctk q8_0 -ctv
@@ -48,6 +49,13 @@ be Phase G's arm at its depth, at depth 3 Phase G's depth-2 argv with
 `--spec-draft-n-max` 3, with `-m` its file and the #33778 binary (bench/J_HARNESS.md,
 item 9).
 
+With --k1 (Phase K, run k1 and its load pilot) it is --m1's check on the new file
+alone: the arms must be analysis/d_report.py's RUNS["k1"] arms, every one ending
+with `-mtp1207`, MODEL_TARGET and BENCH_ALT_MODEL naming the same file, and each
+arm's argv must also be Phase H's argv of its arm at its depth on the #33778 build,
+at depth 3 Phase H's depth-2 argv with `--spec-draft-n-max` 3, `-m` the new file,
+as --i1 checks it (bench/K_HARNESS.md, item 1).
+
 Run by bench/run_d.sh with its own environment, so the runner reads exactly
 the settings the run will use; nothing is started. A difference here would
 otherwise void every arm-run of the run, hours later.
@@ -55,6 +63,7 @@ otherwise void every arm-run of the run, hours later.
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -120,7 +129,7 @@ def phase_g_argv(D, man: dict, base: str, ctx: str) -> list[str]:
 
 
 def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool = False,
-         m1: bool = False, j1: bool = False) -> int:
+         m1: bool = False, j1: bool = False, k1: bool = False) -> int:
     runner = _load(ROOT / "bench" / "retest_runner.py", "retest_runner")
     sys.path.insert(0, str(ROOT / "analysis"))
     import d_report as D  # noqa: E402
@@ -142,6 +151,14 @@ def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool 
             print(f"bench/h_builds.py refuses the builds' record: {e}")
             return 1
         stock = hb.STOCK
+    if k1:
+        if sorted(arms) != sorted(D.RUNS["k1"]["arms"]):
+            print(f"--k1 checks Phase K's four arms {D.RUNS['k1']['arms']}, not {arms}")
+            return 1
+        if not runner.MODEL_SUFFIX or os.path.realpath(runner.TARGET) != os.path.realpath(runner.ALT_MODEL):
+            print("--k1 checks Phase K's environment: MODEL_TARGET and BENCH_ALT_MODEL both the new file")
+            return 1
+        m1 = True
     if m1:
         if not runner.MODEL_SUFFIX or runner.MODEL_SUFFIX != D.MODEL_SUFFIX:
             print(f"--m1 checks Phase M's environment, BENCH_MODEL_SUFFIX={D.MODEL_SUFFIX}")
@@ -205,7 +222,7 @@ def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool 
             if got != g:
                 bad += 1
                 print(f"{arm}: the runner would start\n  {got}\nand Phase G's argv at its depth, -m its file, is\n  {g}")
-        if i1:
+        if i1 or k1:
             h = phase_h_argv(D, man, base, build, runner.ALT_MODEL)
             if got != h:
                 bad += 1
@@ -226,7 +243,7 @@ def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool 
 if __name__ == "__main__":
     args = sys.argv[1:]
     ctx = None
-    h1 = i1 = m1 = j1 = False
+    h1 = i1 = m1 = j1 = k1 = False
     if args[:1] == ["--j1"]:
         if len(args) < 2 or args[1] not in J_CTXS:
             sys.exit(f"--j1 takes one of {', '.join(J_CTXS)}")
@@ -241,6 +258,8 @@ if __name__ == "__main__":
         i1, args = True, args[1:]
     elif args[:1] == ["--m1"]:
         m1, args = True, args[1:]
+    elif args[:1] == ["--k1"]:
+        k1, args = True, args[1:]
     if len(args) != 1:
-        sys.exit("usage: python3 bench/d_argv_check.py [--g1-ctx N | --h1 | --i1 | --m1 | --j1 N] ARM[,ARM...]")
-    sys.exit(main([a for a in args[0].split(",") if a], ctx, h1, i1, m1, j1))
+        sys.exit("usage: python3 bench/d_argv_check.py [--g1-ctx N | --h1 | --i1 | --m1 | --j1 N | --k1] ARM[,ARM...]")
+    sys.exit(main([a for a in args[0].split(",") if a], ctx, h1, i1, m1, j1, k1))

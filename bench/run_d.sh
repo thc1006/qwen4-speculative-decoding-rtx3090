@@ -64,7 +64,19 @@
 #        the whole invocation; it refuses to start without a passing control from a load pilot
 #        of this commit, or of an ancestor whose tree differs from this one's in
 #        PREREGISTRATION.md alone (the newest results/pilot/jload_*, or the one J_PILOT names)
-#   For g1, load-g1, h1, load-h1, i1, load-i1, m1, load-m1, j1 and load-j1 the driver sets both clock offsets to 0 once every check has
+#   D_PILOT=load-k1 bash bench/run_d.sh     -> results/pilot/kload_<stamp>/k1_<W>: Phase K's load
+#        pilot, its four arms on the new file at each of the five power limits in descending
+#        order, the first two prompts each, with the energy sampler and the counter's marks;
+#        it keeps counts and the checks' outcomes (k_mechanism.json), not the traces; then
+#        python3 bench/k_control.py on it
+#   D_RUN=k1 bash bench/run_d.sh            -> results/k1_<stamp>/...: four arms, 20 blocks of one
+#        limit each (one runner invocation a block, the limit set and waited for before it, the
+#        card settled after each change), a warm-up arm-run and two floor windows, two retry
+#        rounds by request at each request's limit, with both clock offsets at 0 for the whole
+#        invocation; it refuses to start without a passing control from a load pilot of this
+#        commit, or of an ancestor whose tree differs from this one's in PREREGISTRATION.md alone
+#        (the newest results/pilot/kload_*, or the one K_PILOT names). bench/K_HARNESS.md.
+#   For g1, load-g1, h1, load-h1, i1, load-i1, m1, load-m1, j1, load-j1, k1 and load-k1 the driver sets both clock offsets to 0 once every check has
 #   passed and puts them back on every way out but SIGKILL (bench/run_replay.sh's
 #   --zero-offsets procedure, copied below); every other run never assigns them.
 # Stop it with TERM; the cleanup stops the runner, its server and the samplers.
@@ -92,8 +104,8 @@ DRAFT_BYTES=$(sed -n 's/^SIZE=//p' bench/fetch_drafter.sh)
 STAMP=$(date +%Y%m%d_%H%M%S)
 PILOT=${D_PILOT:-0}
 RUN=${D_RUN:-}
-case $PILOT in 0|load|load-e1|load-f1) ;; load-g1|load-h1|load-i1) ;; load-m1|load-j1) ;;
-  *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1, load-m1 or load-j1" >&2; exit 2 ;; esac
+case $PILOT in 0|load|load-e1|load-f1) ;; load-g1|load-h1|load-i1) ;; load-m1|load-j1|load-k1) ;;
+  *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1, load-m1, load-j1 or load-k1" >&2; exit 2 ;; esac
 # The registered runs: arms, seed, blocks, and what the whole invocation sets.
 RUN_ENV=()
 REPEATS=8
@@ -127,8 +139,13 @@ case $RUN in
   j1) SEED=20261223
       ARMS=baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207-nostream
       REPEATS=6 ;;
-  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1, f1, g1, h1, i1, m1 or j1" >&2; exit 2; } ;;
-  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1 or j1" >&2; exit 2 ;;
+  # Phase K: one block a runner invocation, so no square of the runner's; the seed, the arms and
+  # the blocks are held to analysis/k2_predictions.py's by bench/k_plan.py below
+  k1) SEED=20261224
+      ARMS=baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207
+      REPEATS=20 ;;
+  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1, f1, g1, h1, i1, m1, j1 or k1" >&2; exit 2; } ;;
+  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1, j1 or k1" >&2; exit 2 ;;
 esac
 # Phase G's load pilot: its three arms
 LOAD_G1=baseline,spec-mtpe-n1,spec-mtpe-n2
@@ -213,14 +230,19 @@ fi
 # Phase I's revision of 2026-12-12 runs every arm on that file, its path, sha256
 # and size read from Phase I's section alone as m1 reads Phase M's (NZ: a phase
 # on the new file; bench/I_HARNESS.md, R3).
+# Phase K (k1 and load-k1) is Phase M's server and requests on the new file alone, read from
+# Phase K's section alone by the same rules, its second file's path, sha256 and size too, and
+# its addenda held by a guard narrowed to request limits and the hang (bench/K_HARNESS.md, item 1).
 HZ=0
 IZ=0
 MZ=0
 NZ=0
+KZ=0
 PH=
 if [ "$RUN" = h1 ] || [ "$PILOT" = load-h1 ]; then PH=H; fi
 if [ "$RUN" = i1 ] || [ "$PILOT" = load-i1 ]; then PH=I; IZ=1; NZ=1; fi
 if [ "$RUN" = m1 ] || [ "$PILOT" = load-m1 ]; then PH=M; MZ=1; NZ=1; fi
+if [ "$RUN" = k1 ] || [ "$PILOT" = load-k1 ]; then PH=K; KZ=1; NZ=1; fi
 if [ -n "$PH" ]; then
   ZERO=1
   HZ=1
@@ -240,7 +262,17 @@ if [ -n "$PH" ]; then
     # form would be passed over for the registration's own sentence: refused instead. Only
     # the addenda: the registered sentence itself reads as a limit in seconds.
     HADD=$(echo "$HSEC" | awk '/^### / {on = 1} on' | tr '\n' ' ' | sed 's/  */ /g')
-    if grep -qiE 'limit[^.]*[0-9]+ s(econds?)?\b|[0-9]+ s(econds?)?\b[^.]*limit|a hang: [0-9]|unanswered within [0-9]' <<< "$HADD"; then
+    if [ "$PH" = K ]; then
+      # Phase K's addenda name power limits and the seconds a limit's change is waited for, which
+      # the guard above would refuse: Phase K's refuses a number of seconds ("s", "second" or
+      # "seconds") only in a sentence that also holds one of the words of a request's limit
+      KHANG=$(sed 's/\. /.\n/g' <<< "$HADD" | grep -E '[0-9] (s|seconds?)([^A-Za-z]|$)' \
+        | grep -iE '(^|[^a-z])(request|hang|unanswered|time out|timed out|timeout|give up|wait)')
+      if [ -n "$KHANG" ]; then
+        echo "REFUSED: an addendum to Phase K gives a number of seconds in a sentence about a request's limit or the hang, but not as a backticked \`BENCH_REQUEST_LIMITS=all:S\` line, the one form bench/run_d.sh reads: $(head -1 <<< "$KHANG")" >&2
+        exit 2
+      fi
+    elif grep -qiE 'limit[^.]*[0-9]+ s(econds?)?\b|[0-9]+ s(econds?)?\b[^.]*limit|a hang: [0-9]|unanswered within [0-9]' <<< "$HADD"; then
       echo "REFUSED: an addendum to Phase $PH gives a request limit in seconds, but not as a backticked \`BENCH_REQUEST_LIMITS=all:S\` line, the one form bench/run_d.sh reads" >&2
       exit 2
     fi
@@ -278,6 +310,19 @@ if [ -n "$PH" ]; then
     M_NEW_BYTES=$(echo "$m_new" | grep -oE '[0-9,]+ bytes$' | tr -d ', bytes')
     M_NEW=$ROOT/$M_NEW_REL
     RUN_ENV+=(BENCH_ALT_MODEL="$M_NEW" BENCH_MODEL_SUFFIX=-mtp1207)
+  fi
+  if [ "$KZ" = 1 ]; then
+    # Phase K: the new file's second file, in the new file's directory, exactly once; the runner
+    # loads the new file alone, MODEL_TARGET included (the old first file is neither needed nor read)
+    M_NEW2=${M_NEW/00001-of-00002/00002-of-00002}
+    k_second=$(echo "$HREG" | grep -oE '`models/UD-IQ4_XS-mtp1207/[A-Za-z0-9_.-]+-00002-of-00002\.gguf`, sha256 `[0-9a-f]{64}`, [0-9,]+ bytes')
+    [ "$(echo "$k_second" | grep -c .)" = 1 ] \
+      || { echo "REFUSED: Phase K's section gives the second file's path, sha256 and size $(echo "$k_second" | grep -c .) times, not once" >&2; exit 2; }
+    [ "$ROOT/$(echo "$k_second" | cut -d'`' -f2)" = "$M_NEW2" ] \
+      || { echo "REFUSED: Phase K's section names the second file $(echo "$k_second" | cut -d'`' -f2), not the new file's own second split" >&2; exit 2; }
+    K_SECOND_SHA=$(echo "$k_second" | grep -oE '[0-9a-f]{64}')
+    K_SECOND_BYTES=$(echo "$k_second" | grep -oE '[0-9,]+ bytes$' | tr -d ', bytes')
+    RUN_ENV+=(MODEL_TARGET="$M_NEW")
   fi
 fi
 # Phase J (j1 and load-j1): Phase G's long prompts at 65,536 and the top level, streamed
@@ -400,6 +445,27 @@ if [ "$RUN" = j1 ] || [ "$PILOT" = load-j1 ]; then
            BENCH_BUILD_RECORD_SHA="$HREC_SHA" BENCH_STREAM=on BENCH_NOSTREAM_SUFFIX=-nostream
            BENCH_ALT_MODEL="$M_NEW" BENCH_MODEL_SUFFIX=-mtp1207)
 fi
+# Phase K's plan: the arms, the seed, the limits, the blocks and the waits, from
+# analysis/k2_predictions.py through bench/k_plan.py, which checks the blocks against
+# analysis/k2_predictions_output.md's table and analysis/d_report.py's RUNS["k1"]; k1's typed
+# seed and arms above must be the same. Every check of the card in Phase K reads the enforced
+# limit too (bench/gpu_state.sh --limit), at 420 W until a block's limit is set.
+if [ "$KZ" = 1 ]; then
+  ZERO=1
+  KPLAN=$(python3 bench/k_plan.py constants 2>&1) || { echo "REFUSED: bench/k_plan.py: $KPLAN" >&2; exit 2; }
+  KBLOCKS=$(python3 bench/k_plan.py blocks 2>&1) || { echo "REFUSED: bench/k_plan.py: $KBLOCKS" >&2; exit 2; }
+  kp() { sed -n "s/^$1=//p" <<< "$KPLAN"; }
+  K_ARMS=$(kp ARMS) K_BASE=$(kp BASE) K_REF=$(kp REF) K_FLOOR_S=$(kp FLOOR_S) K_P8_WAIT_S=$(kp P8_WAIT_S)
+  K_STALL_S=$(kp STALL_S) K_SETTLE=$(kp SETTLE)
+  read -r -a K_LIMITS <<< "$(kp LIMITS | tr ',' ' ')"
+  if [ "$RUN" = k1 ]; then
+    [ "$SEED" = "$(kp SEED)" ] && [ "$ARMS" = "$K_ARMS" ] && [ "$REPEATS" = "$(kp BLOCKS)" ] \
+      || { echo "REFUSED: k1's seed, arms and blocks here are not analysis/k2_predictions.py's ($(kp SEED), $K_ARMS, $(kp BLOCKS))" >&2; exit 2; }
+  fi
+  [ "$K_REF" = 420 ] && [ "${K_LIMITS[0]}" = "$K_REF" ] \
+    || { echo "REFUSED: Phase K's plan does not start at 420 W: $(kp LIMITS)" >&2; exit 2; }
+  LOAD_K1=$K_ARMS
+fi
 # the load pilot: the drafter, MTP depths 7 and 8, the n-gram types, four and
 # eight in flight with thinking on; depth 4 free and capped with thinking off
 LOAD_ON=spec-ext-n4,spec-mtpe-n7,spec-mtpe-n8,ngram-cache,ngram-mod-n24,ngram-map-k4v-m8,baseline-c4,spec-mtpe-n2-c4,baseline-c8,spec-mtpe-n2-c8,spec-mtpe-n1-c8
@@ -410,11 +476,12 @@ LOAD_E1=spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,spec-mtpe-n4-p30,spec-mtpe-n8
 LOAD_F1=baseline,spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,baseline-g0,spec-mtpe-n1-g0,spec-mtpe-n2-g0,spec-mtpe-n2-p30-g0,spec-mtpe-n2-r0,spec-mtpe-n2-p30-r0
 case $PILOT in
   0) OUT=$ROOT/results/${RUN}_$STAMP ;;
-  load|load-e1|load-f1|load-g1|load-h1|load-i1|load-m1|load-j1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
+  load|load-e1|load-f1|load-g1|load-h1|load-i1|load-m1|load-j1|load-k1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
         case $PILOT in load) OUT=$ROOT/results/pilot/dload_$STAMP ;; load-e1) OUT=$ROOT/results/pilot/eload_$STAMP ;;
                        load-f1) OUT=$ROOT/results/pilot/fload_$STAMP ;; load-g1) OUT=$ROOT/results/pilot/gload_$STAMP ;;
                        load-h1) OUT=$ROOT/results/pilot/hload_$STAMP ;; load-i1) OUT=$ROOT/results/pilot/iload_$STAMP ;;
-                       load-m1) OUT=$ROOT/results/pilot/mload_$STAMP ;; load-j1) OUT=$ROOT/results/pilot/jload_$STAMP ;; esac ;;
+                       load-m1) OUT=$ROOT/results/pilot/mload_$STAMP ;; load-j1) OUT=$ROOT/results/pilot/jload_$STAMP ;;
+                       load-k1) OUT=$ROOT/results/pilot/kload_$STAMP ;; esac ;;
 esac
 # a directory that exists holds another run's files; nothing is written into it
 [ -e "$OUT" ] && { echo "REFUSED: $OUT exists" >&2; exit 2; }
@@ -548,6 +615,8 @@ NVS_CORE='[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels'
 NVS_MEM='[gpu:0]/GPUMemoryTransferRateOffsetAllPerformanceLevels'
 OFFSETS_SET=0
 OFFSETS_FAILED=
+# Phase K: why the limit's restore, or the card's state after it, failed (k_restore)
+POWER_FAILED=
 ZEROED=
 # what every check of the card expects: the offsets as booted, or, once they
 # are zeroed, 0 and 0 with the maximum clocks recorded then
@@ -588,7 +657,9 @@ restore_offsets() {
   if [ "$rc" = 0 ] && [ "$now" = "$BOOT_CORE $BOOT_MEM" ]; then
     OFFSETS_SET=0
     offsets_record "restored: nvidia-settings -a $BOOT_CORE, $BOOT_MEM exited 0 and read back '$now'"
-    if timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh --expect > "$OUT/gpu_state_after_restore.txt" 2>&1; then
+    # Phase K: the offsets read back alone here; the one --expect comes after the limit's restore (k_restore)
+    if [ "$KZ" = 1 ]; then :
+    elif timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh --expect > "$OUT/gpu_state_after_restore.txt" 2>&1; then
       offsets_record "bench/gpu_state.sh --expect passed after the restore"
     else
       OFFSETS_FAILED="bench/gpu_state.sh --expect failed after the restore: $(tr '\n' ' ' < "$OUT/gpu_state_after_restore.txt")"
@@ -616,6 +687,44 @@ restore_offsets() {
     } >&2
   fi
 }
+# Phase K's restore of the limit, in the EXIT trap after the offsets' (whether or not they came
+# back), with this run's servers stopped: 420 W set and waited for in all three readings
+# (bench/k_power.py set --restore), then bench/gpu_state.sh --expect --limit 420 once, which needs
+# the offsets as booted, the booted maximum clocks, the fan's state and 420 W read both ways.
+# POWER_NOT_RESTORED when the limit does not read back or --expect names it; OFFSETS_NOT_RESTORED
+# when --expect names anything else or does not finish; each holds the command to run by hand.
+K_MANUAL_POWER="sudo nvidia-smi -i 0 -pl 420 && bash $ROOT/bench/gpu_state.sh --expect --limit 420"
+k_restore() {
+  local out rc named other
+  out=$(timeout 300 python3 bench/k_power.py set 420 --run "$OUT" --label restore --restore 2>&1); rc=$?
+  [ "$rc" = 0 ] || POWER_FAILED="the limit did not read back as 420 W in power.limit, enforced.power.limit and NVML's enforced limit (bench/k_power.py exited $rc: $(echo "$out" | tr '\n' ' '))"
+  timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh --expect --limit 420 > "$OUT/gpu_state_after_restore.txt" 2>&1; rc=$?
+  if [ "$rc" = 0 ]; then
+    offsets_record "bench/gpu_state.sh --expect --limit 420 passed after the restore"
+  else
+    named=$(grep -m1 '^not as expected: ' "$OUT/gpu_state_after_restore.txt" | sed 's/^not as expected: //')
+    offsets_record "bench/gpu_state.sh --expect --limit 420 after the restore: exit $rc: ${named:-nothing named}"
+    if [[ $named == *power_limit_w=* ]]; then
+      POWER_FAILED="${POWER_FAILED:+$POWER_FAILED; }bench/gpu_state.sh --expect --limit 420 names the limit: $named"
+    fi
+    # every item but the two readings of the limit, or an --expect that did not finish or named nothing
+    other=$(tr ';' '\n' <<< "$named" | sed 's/^ *//' | grep -vE '^(enforced_)?power_limit_w=' | grep . | tr '\n' ';')
+    if [ "$rc" = 124 ] || [ -z "$named" ] || [ -n "$other" ]; then
+      OFFSETS_FAILED="${OFFSETS_FAILED:+$OFFSETS_FAILED; }bench/gpu_state.sh --expect --limit 420 after the restore: $([ "$rc" = 124 ] && echo "did not finish within $OBS_TIMEOUT s" || echo "exit $rc, ${other:-nothing named}")"
+      printf '%s\n%s\n  %s\n' "$OFFSETS_FAILED" "Every later run on this card is refused until what that names is set back and this passes:" \
+        "$MANUAL_RESTORE" >> "$OUT/OFFSETS_NOT_RESTORED"
+    fi
+  fi
+  if [ -n "$POWER_FAILED" ]; then
+    printf '%s\n%s\n  %s\n' "$POWER_FAILED" "The card may be left capped. By hand:" "$K_MANUAL_POWER" > "$OUT/POWER_NOT_RESTORED"
+    {
+      echo "################################################################################"
+      echo "WARNING: the power limit was NOT restored to 420 W: $POWER_FAILED"
+      echo "WARNING: by hand: $K_MANUAL_POWER"
+      echo "################################################################################"
+    } >&2
+  fi
+}
 T_START=$(date '+%Y-%m-%d %H:%M:%S')
 ARMED=0   # set once the preflight passes; before that the cleanup removes only the locks and its records
 # a load pilot's files all carry the run's start as their time: the time each
@@ -633,9 +742,13 @@ cleanup() {
   # more, and its server, in a session of its own, so it prefills nothing more
   # once the offsets are back; then the offsets, before anything else; then
   # their TERM
-  [ "$ARMED" = 1 ] && [ "$OFFSETS_SET" = 1 ] && [ -s "$PIDS/runner" ] && pkill -STOP -s "$(cat "$PIDS/runner")" 2>/dev/null
-  if [ "$ARMED" = 1 ] && [ "$OFFSETS_SET" = 1 ]; then for p in $(run_servers); do kill -STOP "$p" 2>/dev/null; done; fi
+  # Phase K: the same for the limit, which is set back after the offsets, whether or not they came back
+  local hold=$OFFSETS_SET
+  [ "$KZ" = 1 ] && hold=1
+  [ "$ARMED" = 1 ] && [ "$hold" = 1 ] && [ -s "$PIDS/runner" ] && pkill -STOP -s "$(cat "$PIDS/runner")" 2>/dev/null
+  if [ "$ARMED" = 1 ] && [ "$hold" = 1 ]; then for p in $(run_servers); do kill -STOP "$p" 2>/dev/null; done; fi
   restore_offsets
+  [ "$ARMED" = 1 ] && [ "$KZ" = 1 ] && k_restore
   if [ "$ARMED" = 1 ]; then
     [ -e "$PIDS/runner" ] && stop runner
     # only a server this run started: it inherited BENCH_OUT under $OUT
@@ -647,6 +760,8 @@ cleanup() {
     done
     [ -e "$PIDS/host" ] && stop host
     [ -e "$PIDS/tele" ] && stop tele
+    # Phase K: the energy sampler last, so that its record shows the restored limit
+    [ -e "$PIDS/ksampler" ] && stop ksampler
     # every observation here is bounded: a cleanup that hangs keeps the locks
     timeout "$OBS_TIMEOUT" sudo -n journalctl -k --since "$T_START" --no-pager -o short-iso > "$OUT/kernel.log" 2>&1 \
       || echo "KERNEL LOG UNAVAILABLE" > "$OUT/kernel.log"
@@ -657,12 +772,20 @@ cleanup() {
     timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ --end "$OUT/ps_start.txt" "$OUT/ps_end.txt" \
       > "$OUT/HOST_ACTIVITY.txt" 2>&1
     [ $? -le 1 ] || echo "the check of the host's activity at the end did not complete" >> "$OUT/HOST_ACTIVITY.txt"
-    timeout "$OBS_TIMEOUT" sudo -n nvidia-smi -i 0 -pl 420 >/dev/null 2>&1
+    # Phase K set it back and checked it (k_restore)
+    [ "$KZ" = 1 ] || timeout "$OBS_TIMEOUT" sudo -n nvidia-smi -i 0 -pl 420 >/dev/null 2>&1
+    # Phase K's load pilot: the mechanism's checks read from the traces, kept as counts and outcomes
+    # (k_mechanism.json); then the traces and every timed record go (bench/k_control.py)
+    if [ "$PILOT" = load-k1 ]; then
+      timeout 600 python3 bench/k_control.py --mechanism "$OUT" > "$OUT/k_mechanism.txt" 2>&1 \
+        || echo "bench/k_control.py --mechanism exited $?" >> "$OUT/k_mechanism.txt"
+      rm -rf "$OUT/sampler" "$OUT"/k1_*/k "$OUT/power.txt" "$OUT/sampler.console"
+    fi
     pilot_flatten
   fi
   rm -rf "$PRE"
   for T in "${TAKEN[@]}"; do rm -f "$T"; done
-  if [ -n "$OFFSETS_FAILED" ]; then
+  if [ -n "$OFFSETS_FAILED" ] || [ -n "$POWER_FAILED" ]; then
     rm -f "$OUT/RUN_COMPLETE"
     exit 3
   fi
@@ -713,8 +836,10 @@ if [ "$HZ" = 1 ]; then
     || die "a file of the two builds is not its record's: $(tr '\n' ' ' < "$PRE/h_builds_check.txt")"
 fi
 # each split against the size and sha256 the registration lists for it
-# (PREREGISTRATION.md, "Host and build"), not only against its own record
+# (PREREGISTRATION.md, "Host and build"), not only against its own record; Phase K
+# neither needs nor reads the old first file, and checks the new file's two below
 for f in "$M" "$M2"; do
+  [ "$KZ" = 1 ] && continue
   part=${f##*UD-IQ4_XS}
   reg=$(grep -E "^\s*- \`${part}\` [0-9,]+ bytes, \`[0-9a-f]{64}\`" PREREGISTRATION.md | head -1)
   want_sha=$(echo "$reg" | grep -oE '[0-9a-f]{64}')
@@ -749,7 +874,15 @@ quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /d
 # hard link to the old one (bench/m_models.py; nothing cached, each file's time printed).
 # After the load average and the quiet host are read: the hash's three threads, reading
 # 52.5 GB mostly from disk on a 31 GB host, raise the load past the 1.0 that check refuses
-if [ "$NZ" = 1 ]; then
+if [ "$KZ" = 1 ]; then
+  # Phase K: the new file and its second file, each against the sha256 and size Phase K's section
+  # gives, hashed whole; the old first file is not required
+  [ "$(cut -d' ' -f1 "$M_NEW.sha256ok" 2>/dev/null)" = "$M_NEW_SHA" ] \
+    || die "$M_NEW has no check file from bench/fetch_mtp1207.py matching the registered $M_NEW_SHA"
+  M_ARGS=(--file "$M_NEW" "$M_NEW_SHA" "$M_NEW_BYTES" --file "$M_NEW2" "$K_SECOND_SHA" "$K_SECOND_BYTES")
+  python3 bench/m_models.py "${M_ARGS[@]}" > "$PRE/m_models_check.txt" 2>&1 \
+    || die "the model files are not the registered ones: $(grep REFUSED "$PRE/m_models_check.txt" | tr '\n' ' ')"
+elif [ "$NZ" = 1 ]; then
   M_ARGS=()
   M_NEW2=${M_NEW/00001-of-00002/00002-of-00002}
   for f in "$M" "$M2"; do
@@ -797,7 +930,12 @@ elif [ "$ZERO" = 1 ]; then
 fi
 # every arm's argv as the runner would start it, from this environment, against
 # what analysis/d_report.py requires of a counted arm-run; nothing is started
-if [ "$JZ" = 1 ]; then
+if [ "$KZ" = 1 ]; then
+  # k1's: m1's check on the new file alone, the four arms, depth 3 Phase H's depth-2 argv with
+  # --spec-draft-n-max 3
+  python3 bench/d_argv_check.py --k1 "$LOAD_K1" > "$PRE/argv_check.txt" 2>&1 \
+    || die "an arm's server argv is not the one Phase K registers: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
+elif [ "$JZ" = 1 ]; then
   # j1's: Phase G's argv at J_CTX on the #33778 binary, -m each arm's file, depth 3 Phase G's depth 2's
   if [ "$PILOT" = load-j1 ]; then J_ARMS=$LOAD_J1; else J_ARMS=$ARMS; fi
   python3 bench/d_argv_check.py --j1 "$J_CTX" "$J_ARMS" > "$PRE/argv_check.txt" 2>&1 \
@@ -936,6 +1074,26 @@ if [ "$RUN" = j1 ]; then
   python3 bench/j_control.py --require "$JPILOT" --commit "$j_head" --ctx "$J_CTX" > "$PRE/j_control_check.txt" 2>&1 \
     || die "the load pilot's control does not let Phase J run: $(tr '\n' ' ' < "$PRE/j_control_check.txt")"
 fi
+# and Phase K only after its own: the newest results/pilot/kload_*, or the one K_PILOT names
+# (bench/k_control.py --require), by g1's rule for the pilot's commit
+KPILOT=
+if [ "$RUN" = k1 ]; then
+  KPILOT=${K_PILOT:-$(ls -d "$ROOT"/results/pilot/kload_* 2>/dev/null | sort | tail -1)}
+  [ -n "$KPILOT" ] || die "no Phase K load pilot: run D_PILOT=load-k1 and bench/k_control.py on it first"
+  k_head=$(git rev-parse HEAD 2>/dev/null) || die "not a git checkout: the control's commit cannot be compared"
+  [ -z "$(git status --porcelain --untracked-files=no)" ] \
+    || die "tracked files are modified: the control's commit would not describe this tree"
+  python3 bench/k_control.py --require "$KPILOT" --commit "$k_head" > "$PRE/k_control_check.txt" 2>&1 \
+    || die "the load pilot's control does not let Phase K run: $(tr '\n' ' ' < "$PRE/k_control_check.txt")"
+fi
+# Phase K: sudo runs nvidia-smi without a password whatever it has cached, the limit reads 420 W
+# in power.limit, enforced.power.limit and NVML's enforced limit, and NVML's range holds every
+# registered limit (bench/k_power.py preflight; nothing is set)
+if [ "$KZ" = 1 ]; then
+  kpre=$(timeout "$OBS_TIMEOUT" python3 bench/k_power.py preflight 2>&1) \
+    || die "the power limit cannot be set and read as Phase K needs: $(echo "$kpre" | tr '\n' ' ')"
+  STATE_EXPECT=(--expect --limit "$K_REF")
+fi
 ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("idleCompaction"))' 2>/dev/null)
 [ "$ic" = False ] || die "the operator's Claude Code settings do not turn idle compaction off ($ic)"
 sudo -n true 2>/dev/null || die "sudo -n fails: the kernel log could not be read at the end"
@@ -985,6 +1143,8 @@ if [ "$ZERO" = 1 ]; then
   ZEROED=$zg,$zm
   offsets_record "maximum clocks nvidia-smi reports with the offsets at 0: graphics $zg MHz, memory $zm MHz"
   STATE_EXPECT=(--expect-zeroed "$ZEROED")
+  # Phase K: every check reads the enforced limit too, at the block's limit (k_state)
+  [ "$KZ" = 1 ] && STATE_EXPECT+=(--limit "$K_REF")
   STATE_DESC="the zeroed one recorded at the start (offsets 0, 0; maximum clocks $zg, $zm)"
   expect_state "$OUT/gpu_state_zeroed.txt" "after the offsets were zeroed"
   offsets_record "bench/gpu_state.sh ${STATE_EXPECT[*]} passed"
@@ -1007,6 +1167,68 @@ if [ "$PILOT" = 0 ]; then
   sleep 2
   [ -s "$OUT/telemetry.csv" ] || die "the GPU sampler wrote nothing"
   [ -s "$OUT/host.log" ] || die "the host sampler wrote nothing"
+fi
+
+# ---- Phase K: the limit, the energy sampler and the marks (bench/K_HARNESS.md, items 3 to 7)
+K_CUR=${K_REF:-420}
+K_CHANGED_AT=
+K_ENV=()
+# k_state W: every check of the card, and the runner's crash gate, at W, the enforced limit read
+k_state() {
+  STATE_EXPECT=(--expect-zeroed "$ZEROED" --limit "$1")
+  STATE_DESC="the zeroed one recorded at the start (offsets 0, 0; maximum clocks ${ZEROED/,/, }) at $1 W, read as power.limit and as the enforced limit"
+  GATE="bash bench/gpu_state.sh ${STATE_EXPECT[*]}"
+  ZERO_ENV=(BENCH_CRASH_GATE="$GATE" BENCH_DRIVER_PID=$$)
+}
+# k_set W LABEL: W set only with no server of this run alive, and waited for until power.limit,
+# enforced.power.limit and NVML's enforced limit all read it (bench/k_power.py, power.txt); a
+# limit that never reads back stops the run. K_CHANGED_AT is CLOCK_MONOTONIC as the set began.
+k_set() {
+  local out rc
+  [ -z "$(run_servers)" ] || die "setting $1 W ($2): a llama-server of this run is alive; the limit is set only with none"
+  out=$(timeout 300 python3 bench/k_power.py set "$1" --run "$OUT" --label "$2" 2>&1); rc=$?
+  [ "$rc" = 0 ] || die "the power limit did not read back as $1 W in power.limit, enforced.power.limit and NVML's enforced limit ($2): $(echo "$out" | tr '\n' ' ')"
+  K_CHANGED_AT=$(sed -n 's/^t_set=//p' <<< "$out")
+  [[ $K_CHANGED_AT =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "bench/k_power.py gave no time for the change to $1 W ($2): $(echo "$out" | tr '\n' ' ')"
+  K_CUR=$1
+  k_state "$1"
+}
+# k_floor N: the floor's window, no server alive, after waiting for P8: two marks FLOOR_S apart
+k_floor() {
+  local m
+  [ -z "$(run_servers)" ] || die "the floor window $1: a llama-server of this run is alive"
+  timeout 300 python3 bench/k_power.py wait-p8 --run "$OUT" --label "floor$1" > /dev/null 2>&1
+  for m in start end; do
+    python3 bench/k_marks.py "$OUT/sampler" "floor$1__$m" >> "$OUT/floor_marks.txt" 2>&1 \
+      || echo "floor$1__$m: not confirmed" >> "$OUT/floor_marks.txt"
+    [ "$m" = start ] && sleep "$K_FLOOR_S"
+  done
+}
+# k_watch: while the runner runs, the energy sampler alive and its 1 s record growing; no line for
+# STALL_S seconds, or the sampler gone, stops the run
+k_watch() {
+  local last= now since
+  since=${EPOCHREALTIME/./}
+  while alive runner; do
+    alive ksampler || die "the energy sampler is gone"
+    now=$(tail -n 1 "$OUT/sampler/state.csv" 2>/dev/null)
+    if [ "$now" != "$last" ]; then
+      last=$now since=${EPOCHREALTIME/./}
+    elif (( ${EPOCHREALTIME/./} - since > K_STALL_S * 1000000 )); then
+      die "the energy sampler wrote no line of its 1 s record for $K_STALL_S s"
+    fi
+    sleep 1
+  done
+}
+if [ "$KZ" = 1 ]; then
+  k_state "$K_REF"
+  # on vCPU 11 beside the 1 s and 5 s samplers, at normal priority: field 186 is read every 0.1 s
+  spawn ksampler taskset -c "$TELE_CPU" python3 bench/k_sampler.py --run "$OUT" --driver $$ \
+    >> "$OUT/sampler.console" 2>&1 || die "the energy sampler did not start"
+  for i in $(seq 1 100); do [ "$(wc -l < "$OUT/sampler/state.csv" 2>/dev/null || echo 0)" -ge 2 ] && break; sleep 0.1; done
+  [ "$(wc -l < "$OUT/sampler/state.csv" 2>/dev/null || echo 0)" -ge 2 ] \
+    || die "the energy sampler wrote no line of its 1 s record: $(tr '\n' ' ' < "$OUT/sampler.console")"
+  K_ENV=(BENCH_K_SAMPLER="$OUT/sampler" BENCH_K_RUN="$OUT")
 fi
 
 {
@@ -1032,7 +1254,14 @@ fi
   [ "$JZ" = 1 ] && [ -n "$JF" ] && echo "fallback: $(head -1 "$OUT/j_fallback_check.txt")"
   if [ "$NZ" = 1 ]; then
     echo "new model file: $M_NEW_REL sha256 $M_NEW_SHA ($M_NEW_BYTES bytes)"
+    [ "$KZ" = 1 ] && echo "its second file: ${M_NEW2#"$ROOT"/} sha256 $K_SECOND_SHA ($K_SECOND_BYTES bytes)"
     sed 's/^/model check: /' "$OUT/m_models_check.txt"
+  fi
+  [ "$RUN" = k1 ] && echo "positive control: $(head -1 "$OUT/k_control_check.txt")"
+  if [ "$KZ" = 1 ]; then
+    echo "Phase K plan: $(tr '\n' ' ' <<< "$KPLAN")"
+    echo "Phase K power preflight: sudo -n -k nvidia-smi -i 0 --query-gpu=power.limit passed; 420 W in power.limit, enforced.power.limit and NVML"
+    echo "energy sampler: bench/k_sampler.py on vCPU $TELE_CPU, pid $(cat "$PIDS/ksampler")"
   fi
   if [ "$ZERO" = 1 ]; then
     echo "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then ${ZEROED/,/, } MHz)"
@@ -1060,6 +1289,7 @@ fi
 
 # samplers: a run whose 1 s or 5 s sampler died has no record of its conditions
 samplers_alive() {
+  if [ "$KZ" = 1 ]; then alive ksampler || die "the energy sampler died ($1)"; fi
   [ "$PILOT" != 0 ] && return 0
   alive tele || die "the GPU sampler died ($1)"
   alive host || die "the host sampler died ($1)"
@@ -1072,6 +1302,8 @@ run_square() {
   spawn runner env -i "${RUNNER_ENV[@]}" BENCH_OUT="$OUT/$dir" "$@" \
     "${ZERO_ENV[@]}" taskset -c "$CLIENT_CPUS" python3 bench/retest_runner.py > "$OUT/$dir.console" 2>&1 \
     || die "the runner did not start"
+  # Phase K: the energy sampler watched while the runner runs
+  [ "$KZ" = 1 ] && k_watch
   wait "${WAITPID[runner]}"; local rc=$?
   unset "WAITPID[runner]"; rm -f "$PIDS/runner"
   echo "[$(date +%T)] $dir exited $rc"
@@ -1182,6 +1414,68 @@ j_retry_round() {
   done 3< "$OUT/retries_$n.txt"
 }
 
+# k_retry_round N PREFIX: Phase K's, by request as h1's, from analysis/k_report.py, each at its
+# block's limit: set and waited for, the card checked and, after a change, settled, before its
+# runner invocation starts
+k_retry_round() {
+  local n=$1 prefix=$2 arm rep tags lim settle
+  python3 analysis/k_report.py --retries "$n" "$OUT" > "$OUT/retries_$n.txt" 2> "$OUT/retries_$n.err" \
+    || die "no retries chosen by request ($n): $(tr '\n' ' ' < "$OUT/retries_$n.err"; tr '\n' ' ' < "$OUT/retries_$n.txt")"
+  while read -r -u 3 arm rep tags; do
+    [[ ,$ARMS, == *",$arm,"* && $rep =~ ^[0-9]+$
+       && $tags =~ ^(dolly|gsm|he)[0-9]+_[a-z_]+(,(dolly|gsm|he)[0-9]+_[a-z_]+)*$ ]] \
+      || die "retries_$n.txt holds a line that is not ARM BLOCK TAGS of this k1 run: '$arm $rep $tags'"
+    lim=$(awk -v b="$rep" '$1 == b {print $3}' <<< "$KBLOCKS")
+    [ -n "$lim" ] || die "retries_$n.txt names block $rep, which this k1 run does not have"
+    settle=()
+    if [ "$lim" != "$K_CUR" ]; then
+      k_set "$lim" "${prefix}_${arm}_rep${rep}"
+      settle=(BENCH_K_SETTLE_FROM="$K_CHANGED_AT" BENCH_K_SETTLE="$K_SETTLE")
+    fi
+    expect_state "$OUT/gpu_state_${prefix}_${arm}_rep${rep}.txt" "before ${prefix}_${arm}_rep${rep} at $lim W"
+    run_square "${prefix}_${arm}_rep${rep}" BENCH_ARMS="$arm" BENCH_ORDER=cyclic BENCH_REPEATS=1 BENCH_BLOCK="$rep" \
+      BENCH_ONLY_TAGS="$tags" BENCH_K_LIMIT="$lim" "${settle[@]}" "${K_ENV[@]}"
+  done 3< "$OUT/retries_$n.txt"
+}
+
+# k_run: Phase K's run (D_RUN=k1)
+k_run() {
+  local b p lim order settle
+  k_floor 1
+  # the warm-up arm-run at 420 W over the 100 prompts, not analysed
+  run_square warmup BENCH_ARMS="$K_BASE" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_BLOCK=0 BENCH_K_LIMIT="$K_CUR" \
+    "${K_ENV[@]}"
+  while read -r -u 3 b p lim order; do
+    settle=()
+    if [ "$lim" != "$K_CUR" ]; then
+      k_set "$lim" "block$b"
+      settle=(BENCH_K_SETTLE_FROM="$K_CHANGED_AT" BENCH_K_SETTLE="$K_SETTLE")
+    fi
+    # stock clocks and the block's limit, both readings, at every block, with no server alive
+    expect_state "$OUT/gpu_state_block$b.txt" "block $b (pass $p) at $lim W, before its runner"
+    run_square "$(printf 'b%02d' "$b")" BENCH_ARMS="$order" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_BLOCK="$b" \
+      BENCH_K_LIMIT="$lim" "${settle[@]}" "${K_ENV[@]}"
+  done 3<<< "$KBLOCKS"
+  k_floor 2
+  k_retry_round 1 retry
+  k_retry_round 2 retry2
+  retries_ran
+  [ "$K_CUR" = "$K_REF" ] || k_set "$K_REF" end
+}
+
+# k_pilot: Phase K's load pilot (D_PILOT=load-k1): at each limit in descending order the four arms
+# once each, the first two prompts, with the marks and no settling; 420 W at the end
+k_pilot() {
+  local lim
+  for lim in "${K_LIMITS[@]}"; do
+    [ "$lim" = "$K_CUR" ] || k_set "$lim" "pilot_$lim"
+    expect_state "$OUT/gpu_state_pilot_$lim.txt" "the load pilot at $lim W, before its runner"
+    run_square "k1_$lim" BENCH_ARMS="$LOAD_K1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on \
+      BENCH_K_LIMIT="$lim" "${K_ENV[@]}"
+  done
+  [ "$K_CUR" = "$K_REF" ] || k_set "$K_REF" pilot_end
+}
+
 # every retry the lists named ran, into its own directory, and finished
 retries_ran() {
   local n prefix arm rep d
@@ -1222,6 +1516,10 @@ elif [ "$RUN" = j1 ]; then
   j_retry_round 1 retry
   j_retry_round 2 retry2
   retries_ran
+elif [ "$RUN" = k1 ]; then
+  # Phase K: the floor, the warm-up, the blocks one invocation each at their limit, the floor
+  # again, and two retry rounds by request at each request's limit
+  k_run
 elif [ "$RUN" = m1 ]; then
   # Phase M: the same, its retries by request from analysis/m_report.py
   run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS="$REPEATS" BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"
@@ -1247,6 +1545,8 @@ case $PILOT in
     run_square m1 BENCH_ARMS="$LOAD_M1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
   load-j1)
     run_square j1 BENCH_ARMS="$LOAD_J1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on BENCH_PILOT_SET=j1 ;;
+  load-k1)
+    k_pilot ;;
   load-f1)
     # -lv 5 and the two debug variables for this pilot alone (retest_runner.py,
     # BENCH_GRAPH_DEBUG); they replace the run's -lv 4 in the runner's environment

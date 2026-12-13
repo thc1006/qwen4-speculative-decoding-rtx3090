@@ -1,0 +1,1506 @@
+"""Phase K's harness (bench/K_HARNESS.md): bench/gpu_state.sh --limit, bench/k_power.py,
+bench/k_marks.py, bench/k_sampler.py, bench/k_plan.py, bench/k_control.py, bench/retest_runner.py
+under BENCH_K_LIMIT, bench/d_argv_check.py --k1, analysis/k_report.py's windows and retries,
+and bench/run_d.sh with D_RUN=k1 and D_PILOT=load-k1.
+
+Nothing here touches the card, NVML, sudo or nvidia-smi: tests/fake_k_card.py is the card
+(bench/k_nvml.py's interface over files in a state directory), and the fake `sudo` and
+`nvidia-smi` below read and write the same files, with an enforced limit that can lag a
+change by some reads or never follow it, and each reading that can read 5 W off alone.
+tests/fake_g_server.py stands in for llama-server. Tests over limits or arms loop over all
+five or all four.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import tests.test_phase_g as TG
+import tests.test_phase_h as TH
+import tests.test_phase_m as TM
+import tests.test_prefill_replay as TR
+
+ROOT = Path(__file__).resolve().parents[1]
+PY = TG.PY
+FAKE = ROOT / "tests" / "fake_k_card.py"
+sys.path.insert(0, str(ROOT / "analysis"))
+sys.path.insert(0, str(ROOT / "bench"))
+sys.path.insert(0, str(ROOT / "tests"))
+import d_report as D  # noqa: E402
+import fake_k_card as FC  # noqa: E402
+import k2_predictions as K2  # noqa: E402
+import k_control as KC  # noqa: E402
+import k_marks as KM  # noqa: E402
+import k_nvml as KN  # noqa: E402
+import k_plan as KP  # noqa: E402
+import k_power as KPW  # noqa: E402
+import k_report as KR  # noqa: E402
+import k_sampler as KS  # noqa: E402
+
+ARMS = list(K2.ARMS)
+LIMITS = list(K2.LIMITS)
+CAPPED = list(K2.CAPPED)
+BASE = K2.BASE
+ZG = "2120,9751"
+
+
+def gate(lim: int, zg: str = ZG) -> str:
+    return f"bash bench/gpu_state.sh --expect-zeroed {zg} --limit {lim}"
+
+
+# ---- the fake sudo and nvidia-smi ---------------------------------------------------
+# sudo: `-n -k nvidia-smi ...` is the read-only preflight query, run as the fake nvidia-smi
+# (`sudo_fails` refuses it); `nvidia-smi -i 0 -pl W` sets the fake card's limit (`pl_fails`:
+# it exits 1). Each set is appended to order.log, as each offsets' assignment is, so a test
+# reads their order.
+K_SUDO = TR.SUDO_STUB.replace('''case "$1" in
+  true) exit 0 ;;
+''', '''case "$1" in
+  true) exit 0 ;;
+  -k) shift; [ "$1" = nvidia-smi ] || exit 1
+      [ -e "@STATE@/sudo_fails" ] && { echo "sudo: a password is required" >&2; exit 1; }
+      echo "-k $*" >> "@STATE@/sudo_k.log"; shift; exec "@BIN@/nvidia-smi" "$@" ;;
+''', 1).replace('''    case "$*" in
+      *-rgc*)''', '''    case "$*" in
+      *-pl\\ *) [ -e "@STATE@/pl_fails" ] && exit 1
+              echo "pl ${@: -1}" >> "@STATE@/order.log"
+              "@PY@" "@FAKECARD@" set "${@: -1}" || exit 1 ;;
+      *-rgc*)''', 1)
+assert K_SUDO.count("@FAKECARD@") == 1 and K_SUDO.count("sudo_fails") == 1
+K_NVS = TR.NVS_STUB.replace('''        echo "$kind $2" >> "$S/nvs_assign.log"
+''', '''        echo "$kind $2" >> "$S/nvs_assign.log"
+        echo "$kind $2" >> "$S/order.log"
+''', 1)
+assert K_NVS != TR.NVS_STUB
+K_NVSMI = r'''#!/bin/bash
+S="@STATE@"
+pl=$(cat "$S/power_limit" 2>/dev/null || echo 420.00)
+[ -e "$S/pl_off_${pl%.*}" ] && pl="$(( ${pl%.*} + 5 )).00"
+epl() { local e; e=$("@PY@" "@FAKECARD@" enforced); [ -e "$S/smi_off_${e%.*}" ] && e="$(( ${e%.*} + 5 )).00"; echo "$e"; }
+echo "$*" >> "$S/nvsmi.log"
+case "$*" in
+  *-l\ *|*-l) echo "timestamp, index, memory.used [MiB], utilization.gpu [%], clocks.current.graphics [MHz], clocks.current.sm [MHz], power.draw [W], temperature.gpu, pstate, clocks_event_reasons.active"
+       while :; do echo "$(date '+%Y/%m/%d %T.000'), 0, 17 MiB, 0 %, 210 MHz, 210 MHz, 30.00 W, 41, P8, 0x1"; sleep 1; done ;;
+  *query-compute-apps*) exit 0 ;;
+  *clocks.max.graphics,clocks.max.memory*)
+       if [ "$(cat "$S/offsets" 2>/dev/null)" = "0 0" ]; then m=$(cat "$S/zeroed_max" 2>/dev/null || echo "2120, 9751")
+       else m="2220, 10151"; fi
+       case "$*" in *enforced.power.limit*) echo "$m, $pl, $(epl)" ;; *power.limit*) echo "$m, $pl" ;; *) echo "$m" ;; esac ;;
+  *query-gpu=power.limit,enforced.power.limit*) echo "$pl, $(epl)" ;;
+  *query-gpu=power.limit*) echo "$pl" ;;
+  *) exit 1 ;;
+esac
+'''
+
+
+def write_stubs(bindir: Path, state: Path, fakecard: Path, repo: Path) -> None:
+    for name, text in (("sudo", K_SUDO), ("nvidia-settings", K_NVS), ("nvidia-smi", K_NVSMI)):
+        (bindir / name).write_text(text.replace("@STATE@", str(state)).replace("@BIN@", str(bindir))
+                                   .replace("@REPO@", str(repo)).replace("@PY@", PY)
+                                   .replace("@FAKECARD@", str(fakecard)))
+        (bindir / name).chmod(0o755)
+
+
+class Card:
+    """A scratch directory with the fake card's state and the stubs on PATH."""
+
+    def __init__(self):
+        self.t = TG.scratch()
+        self.state = self.t / "state"
+        self.state.mkdir()
+        self.bin = self.t / "bin"
+        self.bin.mkdir()
+        write_stubs(self.bin, self.state, FAKE, self.t)
+
+    def env(self, **kw) -> dict:
+        e = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.t), "FAKE_CARD_STATE": str(self.state),
+             "PYTHONDONTWRITEBYTECODE": "1", **kw}
+        return {k: v for k, v in e.items() if v is not None}
+
+    def put(self, **files) -> None:
+        for k, v in files.items():
+            (self.state / k).write_text(f"{v}\n")
+
+    def get(self, name: str) -> str:
+        f = self.state / name
+        return f.read_text().strip() if f.exists() else ""
+
+    @contextlib.contextmanager
+    def active(self):
+        with mock.patch.dict(os.environ, {"FAKE_CARD_STATE": str(self.state)}):
+            yield FC.Card()
+
+
+# ---- bench/gpu_state.sh --limit --------------------------------------------------------
+class TheGpuState(unittest.TestCase):
+    """Item 5: the limit expected, default 420 W, the enforced limit read beside power.limit and
+    named when it differs; without --limit, what every earlier phase's check read and expected."""
+
+    def state(self, c: Card, *args) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", str(ROOT / "bench" / "gpu_state.sh"), *args], env=c.env(),
+                              capture_output=True, text=True, timeout=60)
+
+    def test_every_limit_read_both_ways(self):
+        c = Card()
+        c.put(offsets="0 0")
+        for lim in LIMITS:
+            with self.subTest(lim=lim):
+                c.put(power_limit=f"{lim}.00", enforced=f"{lim}.00", lag_left=0)
+                p = self.state(c, "--expect-zeroed", ZG, "--limit", str(lim))
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertIn(f"power_limit_w={lim}.00\nenforced_power_limit_w={lim}.00\n", p.stdout)
+                # another limit expected than the card's names both readings
+                other = 420 if lim != 420 else 220
+                p = self.state(c, "--expect-zeroed", ZG, "--limit", str(other))
+                self.assertEqual(p.returncode, 1)
+                self.assertIn(f"power_limit_w={lim} (want {other}); enforced_power_limit_w={lim} (want {other})",
+                              p.stderr)
+        c.put(offsets="100 800", power_limit="420.00", enforced="420.00")
+        p = self.state(c, "--expect", "--limit", "420")
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_an_enforced_limit_that_lags_is_named_alone(self):
+        c = Card()
+        c.put(offsets="0 0")
+        for lim in CAPPED:
+            with self.subTest(lim=lim):
+                c.put(power_limit=f"{lim}.00", enforced="420.00", lag_left=50)
+                p = self.state(c, "--expect-zeroed", ZG, "--limit", str(lim))
+                self.assertEqual(p.returncode, 1)
+                self.assertIn(f"not as expected: enforced_power_limit_w=420 (want {lim})", p.stderr)
+                self.assertNotIn("power_limit_w=", p.stderr.replace("enforced_power_limit_w", ""))
+                # and power.limit alone, off by 5 W
+                c.put(enforced=f"{lim}.00", lag_left=0)
+                (c.state / f"pl_off_{lim}").write_text("")
+                p = self.state(c, "--expect-zeroed", ZG, "--limit", str(lim))
+                (c.state / f"pl_off_{lim}").unlink()
+                self.assertEqual(p.returncode, 1)
+                self.assertIn(f"not as expected: power_limit_w={lim + 5} (want {lim})", p.stderr)
+
+    def test_without_the_limit_the_check_is_every_earlier_phases(self):
+        c = Card()
+        # the enforced limit lags and nothing reads it: the six lines, and 420 by power.limit alone
+        c.put(power_limit="420.00", enforced="280.00", lag_left=50)
+        p = self.state(c, "--expect")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([x.split("=")[0] for x in p.stdout.splitlines()],
+                         ["graphics_clock_offset", "memory_transfer_rate_offset", "fan_control_state",
+                          "clocks_max_graphics_mhz", "clocks_max_memory_mhz", "power_limit_w"])
+        self.assertNotIn("enforced", (c.state / "nvsmi.log").read_text())
+        c.put(power_limit="350.00")
+        p = self.state(c, "--expect")
+        self.assertIn("not as expected: power_limit_w=350 (want 420)", p.stderr)
+        # --limit 420 reads the lagging enforced value
+        c.put(power_limit="420.00")
+        p = self.state(c, "--expect", "--limit", "420")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("enforced_power_limit_w=280 (want 420)", p.stderr)
+
+    def test_a_limit_that_is_not_a_number_or_trailing_words_are_refused(self):
+        c = Card()
+        for args in (["--limit"], ["--limit", "x"], ["--expect", "--limit", "0"], ["--expect", "--limit", "420", "x"],
+                     ["--expect", "x"], ["--expect-zeroed", ZG, "--limit"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.state(c, *args).returncode, 2)
+
+
+# ---- bench/k_power.py ------------------------------------------------------------------
+class FakeRun:
+    """subprocess.run for bench/k_power.py, over a Card's state: the set and nvidia-smi's read."""
+
+    def __init__(self, c: Card, rc: int = 0):
+        self.c, self.rc, self.calls = c, rc, []
+
+    def __call__(self, argv, **kw):
+        self.calls.append(list(argv))
+        with mock.patch.dict(os.environ, {"FAKE_CARD_STATE": str(self.c.state)}):
+            if argv[:6] == list(KPW.SET):
+                FC.set_limit(int(argv[6]))
+                return subprocess.CompletedProcess(argv, self.rc, "", "")
+            if argv == list(KPW.READ):
+                p = subprocess.run(["bash", str(self.c.bin / "nvidia-smi"), *argv[1:]], env=self.c.env(),
+                                   capture_output=True, text=True, timeout=30)
+                return subprocess.CompletedProcess(argv, p.returncode, p.stdout, p.stderr)
+        raise AssertionError(f"unexpected command {argv}")
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+class ThePower(unittest.TestCase):
+    """Items 3 and 7: the set, the wait for all three readings, and the sudo check."""
+
+    def wait(self, c: Card, w: int, rc: int = 0, card="fake"):
+        clk = Clock()
+        log: list[str] = []
+        with mock.patch.dict(os.environ, {"FAKE_CARD_STATE": str(c.state)}):
+            res = KPW.set_and_wait(w, FC.Card() if card == "fake" else card, "t", log, run=FakeRun(c, rc),
+                                   clock=clk, sleep=clk.sleep)
+        return res, log
+
+    def test_an_enforced_limit_that_lags_is_waited_for_at_every_limit(self):
+        for lim in CAPPED + [420]:
+            with self.subTest(lim=lim):
+                c = Card()
+                c.put(power_limit="300.00", enforced="300.00", lag=3)
+                res, log = self.wait(c, lim)
+                self.assertTrue(res["ok"], log)
+                # each poll reads the enforced limit twice (nvidia-smi and NVML): two polls lag
+                self.assertEqual((res["tries"], res["reads"]), (1, 3), log)
+                self.assertAlmostEqual(res["seconds"], 2 * KPW.LIMIT_POLL_S)
+                self.assertEqual(res["t_set"], 1000.0)
+                self.assertEqual(len(log), 1)
+                self.assertIn(f"\tset {lim} W\ttry 1\trc 0\tpower.limit, enforced.power.limit {lim}.00, {lim}.00\t"
+                              f"NVML enforced {lim * 1000} mW\tread back after", log[0])
+
+    def test_one_that_never_follows_fails_after_three_tries_of_the_wait(self):
+        for lim in CAPPED:
+            with self.subTest(lim=lim):
+                c = Card()
+                c.put(power_limit="420.00", enforced="420.00")
+                (c.state / f"never_{lim}").write_text("")
+                res, log = self.wait(c, lim)
+                self.assertFalse(res["ok"])
+                self.assertEqual(len(log), KPW.TRIES)
+                self.assertTrue(all("not read back after" in x for x in log), log)
+                polls = int(KPW.LIMIT_WAIT_S / KPW.LIMIT_POLL_S) + 1
+                self.assertTrue(all(f"({polls} reads)" in x for x in log), log)
+
+    def test_each_reading_alone_off_is_not_read_back(self):
+        for lim in CAPPED:
+            for flag in ("pl_off", "smi_off", "nvml_off"):
+                with self.subTest(lim=lim, flag=flag):
+                    c = Card()
+                    (c.state / f"{flag}_{lim}").write_text("")
+                    res, log = self.wait(c, lim)
+                    self.assertFalse(res["ok"], log)
+                    with mock.patch.dict(os.environ, {"FAKE_CARD_STATE": str(c.state)}):
+                        r = KPW.reads(lim, FC.Card(), FakeRun(c))
+                    self.assertFalse(r["ok"])
+
+    def test_nvml_unreadable_or_a_failed_set_is_not_read_back(self):
+        c = Card()
+        c.put(nvml_fail_enforced="")
+        res, log = self.wait(c, 350)
+        self.assertFalse(res["ok"])
+        self.assertIn("NVML enforced unreadable (NvmlError", log[0])
+        res, log = self.wait(Card(), 350, card=None)
+        self.assertFalse(res["ok"])
+        self.assertIn("NVML enforced unreadable (NVML not initialised)", log[0])
+        res, log = self.wait(Card(), 350, rc=1)
+        self.assertFalse(res["ok"])
+        self.assertIn("\trc 1\t", log[0])
+
+    def test_the_sudo_check_is_a_read_only_query_without_the_cache(self):
+        calls = []
+        for rc, out, ok in ((0, "420.00 W\n", True), (0, "420.00\n", True), (1, "", False), (0, "", False),
+                            (0, "[N/A]\n", False)):
+            with self.subTest(rc=rc, out=out):
+                def run(argv, **kw):
+                    calls.append(list(argv))
+                    return subprocess.CompletedProcess(argv, rc, out, "")
+                self.assertEqual(KPW.sudo_check(run) is None, ok)
+        self.assertEqual(calls[0], ["sudo", "-n", "-k", "nvidia-smi", "-i", "0", "--query-gpu=power.limit",
+                                    "--format=csv,noheader"])
+        self.assertTrue(all("-l" not in x for x in calls))
+
+    def test_the_preflight(self):
+        c = Card()
+        with mock.patch.dict(os.environ, {"FAKE_CARD_STATE": str(c.state)}):
+            sudo = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "420.00 W\n", ""))
+
+            def run(argv, **kw):
+                return sudo(argv) if argv[0] == "sudo" else FakeRun(c)(argv)
+            self.assertEqual(KPW.preflight(FC.Card(), run), [])
+            c.put(power_limit="450.00", enforced="450.00")
+            self.assertTrue(any("not 420 W in all three" in x for x in KPW.preflight(FC.Card(), run)))
+            c.put(power_limit="420.00", enforced="420.00")
+            card = FC.Card()
+            card.limits_mw = lambda: (420000, 250000, 450000)
+            self.assertTrue(any("do not hold 220 to 420 W" in x for x in KPW.preflight(card, run)))
+
+    def test_the_set_is_refused_while_a_server_of_the_run_lives(self):
+        c = Card()
+        run = c.t / "run"
+        run.mkdir()
+        for alive, restore, refused in (([(7, "S")], False, True), ([(7, "R")], True, True), ([(7, "T")], True, False),
+                                        ([(7, "T")], False, True), ([], False, False)):
+            with self.subTest(alive=alive, restore=restore):
+                setter = mock.Mock(return_value={"ok": True, "tries": 1, "seconds": 0.1, "reads": 1, "t_set": 5.0})
+                with mock.patch.object(KPW, "run_servers", return_value=alive), \
+                        mock.patch.object(KPW, "set_and_wait", setter), \
+                        mock.patch.object(KPW.k_nvml, "open_card", return_value=(None, "fake")), \
+                        contextlib.redirect_stdout(open(os.devnull, "w")), \
+                        contextlib.redirect_stderr(open(os.devnull, "w")):
+                    rc = KPW.main(["set", "350", "--run", str(run), "--label", "x", *(["--restore"] if restore else [])])
+                self.assertEqual((rc, setter.called), (2, False) if refused else (0, True))
+        self.assertIn("refused: a server of this run is alive", (run / "power.txt").read_text())
+
+    def test_this_runs_servers_are_found_by_their_environment(self):
+        t = TG.scratch()
+        proc = t / "proc"
+        for pid, comm, out, state in ((11, "llama-server", t / "run" / "b01", "S"),
+                                      (12, "llama-server", t / "other" / "b01", "S"),
+                                      (13, "python3", t / "run" / "b01", "S"),
+                                      (14, "llama-server", t / "run" / "b02", "T")):
+            d = proc / str(pid)
+            d.mkdir(parents=True)
+            (d / "comm").write_text(comm + "\n")
+            (d / "environ").write_bytes(f"A=1\0BENCH_OUT={out}\0".encode())
+            (d / "stat").write_text(f"{pid} (x) {state} 1 1\n")
+        self.assertEqual(sorted(KPW.run_servers(t / "run", proc)), [(11, "S"), (14, "T")])
+
+    def test_p8_is_waited_for(self):
+        c = Card()
+        clk = Clock()
+        log: list[str] = []
+        with mock.patch.dict(os.environ, {"FAKE_CARD_STATE": str(c.state)}):
+            c.put(pstate=2)
+            self.assertFalse(KPW.wait_p8(FC.Card(), "f", log, clock=clk, sleep=clk.sleep, wait_s=5))
+            c.put(pstate=8)
+            self.assertTrue(KPW.wait_p8(FC.Card(), "f", log, clock=clk, sleep=clk.sleep, wait_s=5))
+        self.assertIn("P2 after 5.00 s", log[0])
+        self.assertIn("at P8", log[1])
+
+
+# ---- bench/k_nvml.py --------------------------------------------------------------------
+class FieldLib:
+    """A fake libnvidia-ml: init, the handle and nvmlDeviceGetFieldValues with a valueType."""
+
+    def __init__(self, value_type: int, raw: int):
+        self.value_type, self.raw = value_type, raw
+        self.nvmlErrorString = lambda rc: b"fake"
+
+    def nvmlInit_v2(self):
+        return 0
+
+    def nvmlDeviceGetHandleByIndex_v2(self, i, h):
+        return 0
+
+    def nvmlDeviceGetFieldValues(self, h, n, fv):
+        v = fv._obj
+        v.valueType, v.nvmlReturn, v.value, v.timestamp = self.value_type, 0, self.raw, 123
+        return 0
+
+
+class TheField(unittest.TestCase):
+    def test_a_field_value_of_each_integer_type_and_one_refused(self):
+        raw = (0xDEADBEEF << 32) | 300000
+        for vt, want in ((1, 300000), (2, raw), (3, raw), (4, raw - (1 << 64)), (5, 300000), (6, 300000 & 0xFFFF)):
+            with self.subTest(vt=vt):
+                self.assertEqual(KN.Card(FieldLib(vt, raw)).field(), (want, 123))
+        for vt in (0, 7, 99):
+            with self.subTest(vt=vt), self.assertRaises(KN.NvmlError):
+                KN.Card(FieldLib(vt, raw)).field()
+
+    def test_an_nvml_error_is_an_exception_not_an_exit(self):
+        lib = FieldLib(1, 1)
+        lib.nvmlInit_v2 = lambda: 9
+        with self.assertRaises(KN.NvmlError):
+            KN.Card(lib)
+
+
+# ---- bench/k_marks.py ---------------------------------------------------------------------
+class TheMarks(unittest.TestCase):
+    def test_a_mark_with_no_sampler_reading_is_not_confirmed_at_once(self):
+        d = TG.scratch()
+        os.mkfifo(d / KM.FIFO)
+        t0 = time.monotonic()
+        r = KM.send(d, "x__start", wait_s=5)
+        self.assertFalse(r["confirmed"])
+        self.assertIn("the sampler is not reading its FIFO (ENXIO)", r["why"])
+        self.assertLess(time.monotonic() - t0, 2)
+
+    def test_a_label_is_used_once_and_must_be_a_name(self):
+        d = TG.scratch()
+        os.mkfifo(d / KM.FIFO)
+        # a reader that holds the FIFO and never confirms
+        fd = os.open(d / KM.FIFO, os.O_RDWR | os.O_NONBLOCK)
+        try:
+            r = KM.send(d, "a__start", wait_s=0.2)
+            self.assertEqual(r["why"], "not confirmed within 0.2 s")
+            self.assertIn("was requested before", KM.send(d, "a__start", wait_s=0.2)["why"])
+            for bad in ("a/b", "..", "", "a b"):
+                self.assertIn("is not a name", KM.send(d, bad)["why"])
+        finally:
+            os.close(fd)
+
+
+# ---- bench/k_sampler.py --------------------------------------------------------------------
+def lines(p: Path) -> list[list[str]]:
+    return [x.split(",") for x in p.read_text().splitlines()[1:]] if p.exists() else []
+
+
+class TheSampler(unittest.TestCase):
+    """Item 6: field 186 on a monotonic schedule with its change marked, the 1 s record, the marks,
+    the driver's death and the restore, an NVML error, SIGTERM."""
+
+    def run_sampler(self, c: Card, seconds: float, driver: int | None = None, marks=(), **kw):
+        run = c.t / "run"
+        run.mkdir(exist_ok=True)
+        with mock.patch.dict(os.environ, {"FAKE_CARD_STATE": str(c.state)}):
+            s = KS.Sampler(run, driver or os.getpid(), FC.Card(), **kw)
+            got = {}
+
+            def loop():
+                got["rc"] = s.loop()
+            th = threading.Thread(target=loop)
+            th.start()
+            time.sleep(0.3)
+            for m in marks:
+                got[m] = KM.send(run / "sampler", m, wait_s=3)
+            time.sleep(seconds)
+            s.stopping = True
+            th.join(30)
+            s.close()
+        return s, run / "sampler", got
+
+    def test_field_186_every_tenth_of_a_second_its_changes_the_state_and_the_marks(self):
+        c = Card()
+        s, d, got = self.run_sampler(c, 1.6, marks=("w__start", "w__end"))
+        self.assertEqual(got["rc"], 0)
+        f = lines(d / "field186.csv")
+        mid = [(float(x[0]) + float(x[1])) / 2 for x in f if not x[5]]
+        steps = sorted(b - a for a, b in zip(mid, mid[1:]))
+        self.assertGreater(len(mid), 12)
+        self.assertAlmostEqual(steps[len(steps) // 2], K2.FIELD_S, delta=0.02)
+        self.assertTrue(all(float(x[0]) <= float(x[1]) and x[3].isdigit() for x in f))
+        self.assertGreaterEqual(sum(x[4] == "1" for x in f), 2)
+        # the value changes every 0.5 s: a change marked exactly where the value differs from the read before
+        vals = [x[2] for x in f]
+        self.assertEqual([x[4] for x in f[1:]], ["1" if a != b else "0" for a, b in zip(vals, vals[1:])])
+        st = lines(d / "state.csv")
+        self.assertGreaterEqual(len(st), 2)
+        self.assertTrue(all(len(x) == 11 and all(v != "" for v in x) for x in st), st)
+        self.assertEqual([x[2] for x in st], ["420000"] * len(st))
+        mk = lines(d / "marks.csv")
+        self.assertEqual([x[0] for x in mk], ["w__start", "w__end"])
+        for x, m in zip(mk, ("w__start", "w__end")):
+            self.assertLess(float(x[1]), float(x[2]))
+            self.assertTrue(got[m]["confirmed"])
+            self.assertEqual((round(got[m]["t_before"], 6), got[m]["energy_mj"]), (float(x[1]), int(x[3])))
+            # beside a field-186 sample taken for it
+            self.assertEqual(sum(1 for y in f if y[5] == m), 1)
+        self.assertGreater(int(mk[1][3]), int(mk[0][3]))
+
+    def test_an_nvml_error_is_recorded_and_sampling_goes_on(self):
+        c = Card()
+        c.put(nvml_fail_field="")
+        _, d, _ = self.run_sampler(c, 1.2)
+        self.assertEqual(lines(d / "field186.csv"), [])
+        self.assertIn("field 186\tNvmlError", (d / "errors.txt").read_text())
+        self.assertGreaterEqual(len(lines(d / "state.csv")), 1)
+        c = Card()
+        c.put(field_type=0)
+        _, d, _ = self.run_sampler(c, 0.6)
+        self.assertEqual(lines(d / "field186.csv"), [])
+        self.assertIn("valueType 0", (d / "errors.txt").read_text())
+        c = Card()
+        c.put(nvml_fail_energy="")
+        _, d, got = self.run_sampler(c, 0.3, marks=("e__start",))
+        self.assertFalse(got["e__start"]["confirmed"])
+        self.assertIn("could not read the counter", got["e__start"]["why"])
+
+    def gone_driver(self) -> int:
+        p = subprocess.Popen([PY, "-c", "pass"])
+        p.wait()
+        return p.pid
+
+    def test_a_driver_gone_has_420_w_set_and_waited_for_and_the_offsets_command_written(self):
+        for lim in CAPPED:
+            with self.subTest(lim=lim):
+                c = Card()
+                c.put(power_limit=f"{lim}.00", enforced=f"{lim}.00", lag=2)
+                run = FakeRun(c)
+                s, d, got = self.run_sampler(c, 3.0, driver=self.gone_driver(), run=run,
+                                             power_kw={"wait_s": 2, "poll_s": 0.01})
+                self.assertEqual(got["rc"], 0)
+                self.assertTrue(s.restored)
+                self.assertEqual((c.get("power_limit"), c.get("enforced")), ("420.00", "420.00"))
+                text = (d.parent / "SAMPLER_RESTORED").read_text()
+                self.assertIn(KS.OFFSETS_BY_HAND, text)
+                self.assertIn("nvidia-settings -c :0 -a '[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels=100'", text)
+                self.assertIn("\tset 420 W\ttry 1\t", (d.parent / "power.txt").read_text())
+                self.assertFalse((d.parent / "POWER_NOT_RESTORED").exists())
+                self.assertEqual([x[:6] for x in run.calls if x[0] == "sudo"], [list(KPW.SET)])
+
+    def test_an_nvml_error_in_the_restore_does_not_stop_it(self):
+        c = Card()
+        c.put(power_limit="250.00", enforced="250.00")
+        run = FakeRun(c)
+        # NVML answers while the sampler samples, and fails from the restore on
+        orig = KPW.set_and_wait
+
+        def failing(*a, **kw):
+            c.put(nvml_fail="")
+            return orig(*a, **kw)
+        with mock.patch.object(KS.k_power, "set_and_wait", failing):
+            s, d, got = self.run_sampler(c, 2.5, driver=self.gone_driver(), run=run,
+                                         power_kw={"wait_s": 0.2, "poll_s": 0.01})
+        self.assertEqual(got["rc"], 3)
+        self.assertEqual(c.get("power_limit"), "420.00")
+        self.assertEqual(sum(1 for x in run.calls if x[0] == "sudo"), KPW.TRIES)
+        text = (d.parent / "POWER_NOT_RESTORED").read_text()
+        self.assertIn("NVML enforced unreadable", text)
+        self.assertIn(KS.LIMIT_BY_HAND, text)
+        self.assertIn(KS.OFFSETS_BY_HAND, text)
+
+    def test_sigkill_of_the_driver_and_sigterm_end_to_end(self):
+        c = Card()
+        c.put(power_limit="280.00", enforced="280.00", lag=1)
+        for sig in (signal.SIGKILL, signal.SIGTERM):
+            with self.subTest(sig=sig):
+                run = c.t / f"run_{sig.name}"
+                run.mkdir()
+                drv = subprocess.Popen([PY, "-c", "import time; time.sleep(60)"])
+                smp = subprocess.Popen([PY, str(FAKE), "sampler", "--run", str(run), "--driver", str(drv.pid)],
+                                       env=c.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                       start_new_session=True)
+                try:
+                    self.assertTrue(TG.wait_until(lambda: len(lines(run / "sampler" / "state.csv")) >= 1, 20))
+                    (drv if sig == signal.SIGKILL else smp).send_signal(sig)
+                    rc = smp.wait(60)
+                finally:
+                    for p in (drv, smp):
+                        with contextlib.suppress(ProcessLookupError):
+                            p.kill()
+                        p.wait()
+                if sig == signal.SIGKILL:
+                    self.assertEqual(rc, 0, smp.stderr.read())
+                    self.assertEqual((c.get("power_limit"), c.get("enforced")), ("420.00", "420.00"))
+                    self.assertIn(KS.OFFSETS_BY_HAND, (run / "SAMPLER_RESTORED").read_text())
+                    c.put(power_limit="280.00", enforced="280.00")
+                    (run / "SAMPLER_RESTORED").unlink()
+                else:
+                    self.assertEqual(rc, 0, smp.stderr.read())
+                    self.assertEqual(c.get("power_limit"), "280.00")
+                    self.assertFalse((run / "SAMPLER_RESTORED").exists())
+                    self.assertFalse((run / "POWER_NOT_RESTORED").exists())
+
+
+# ---- analysis/k_report.py: the windows ------------------------------------------------------
+def synthetic(limit: int = 350, label: str = "b02", arm: str = BASE, t0: float = 100.0, n: int = 4) -> tuple:
+    """(the runner's record of a window, the sampler's record) for a clean arm-run of n requests."""
+    reqs = [{"tag": f"he{i}_x", "attempt": 1, "instance": 1, "t_send": t0 + 10 + 2 * i, "t_recv": t0 + 11 + 2 * i,
+             "answered": True} for i in range(n)]
+    end_t = t0 + 10 + 2 * n
+    kside = {"arm": arm, "repeat": 0, "block": 2, "limit": limit, "dir": label, "window_instance": 1,
+             "marks": {"start": {"confirmed": True}, "end": {"confirmed": True}}, "requests": reqs,
+             "starts": [{"instance": 1, "t": t0}], "stops": [{"instance": 1, "t": end_t + 1, "why": "end"}],
+             "limit_reads": [{"t": t0 - 0.5, "ok": True}, {"t": end_t + 3, "ok": True}]}
+    lab = f"{label}__{arm}__rep0__"
+    marks = {lab + "start": [{"t_before": t0 + 9.0, "t_after": t0 + 9.001, "mj": 1_000_000, "error": None}],
+             lab + "end": [{"t_before": end_t + 0.5, "t_after": end_t + 0.501, "mj": 1_000_000 + 300 * 1000 *
+                            (end_t + 0.5 - t0 - 9.0), "error": None}]}
+    field = [(t0 - 1 + 0.1 * i, 300.0, i % 5 == 0, "") for i in range(int((end_t + 4 - t0) * 10))]
+    state = [{"t": t0 - 1 + i, "enforced_mw": limit * 1000.0, "reasons": float(K2.SW_THERMAL | K2.SW_POWER_CAP),
+              "temp_c": 70.0, "fan_pct": 60.0, "sm_mhz": 1800.0, "mem_mhz": 9501.0, "pstate": 2.0}
+             for i in range(int(end_t + 6 - t0))]
+    return kside, {"field": field, "state": state, "marks": marks}
+
+
+class TheWindows(unittest.TestCase):
+    """Item 3: a window has an energy figure only when its ends meet the rule on CLOCK_MONOTONIC,
+    and the rest of the module's list holds."""
+
+    def test_a_clean_window_at_every_limit(self):
+        for lim in LIMITS:
+            for arm in ARMS:
+                with self.subTest(lim=lim, arm=arm):
+                    k, smp = synthetic(lim, arm=arm)
+                    w = KR.window(k, smp, lim)
+                    self.assertEqual(w["why"], [])
+                    self.assertTrue(w["energy"])
+                    self.assertAlmostEqual(w["counter_j"], w["field_j"], delta=1)
+                    self.assertLess(abs(w["log_counter_over_field"]), 0.01)
+                    h = w["heat"]
+                    self.assertEqual((h["sw_thermal"], h["sw_power_cap"], h["hw_thermal"], h["hw_power_brake"]),
+                                     (h["rows"], h["rows"], 0, 0))
+                    self.assertEqual(h["pstates"], [2])
+                    self.assertGreater(w["field_changes"], 10)
+
+    def broken(self, change, why: str) -> None:
+        k, smp = synthetic()
+        lab = "b02__" + BASE + "__rep0__"
+        change(k, smp, lab)
+        w = KR.window(k, smp, 350)
+        self.assertFalse(w["energy"])
+        self.assertTrue(any(why in x for x in w["why"]), w["why"])
+
+    def test_each_end_that_breaks_the_rule(self):
+        def late_first(k, smp, lab):
+            smp["marks"][lab + "start"][0]["t_after"] = k["requests"][0]["t_send"] + 0.01
+
+        def early_second(k, smp, lab):
+            smp["marks"][lab + "end"][0]["t_before"] = k["requests"][-1]["t_recv"] - 0.01
+
+        def after_stop(k, smp, lab):
+            smp["marks"][lab + "end"][0]["t_before"] = k["stops"][0]["t"] + 0.01
+
+        def second_missing(k, smp, lab):
+            del smp["marks"][lab + "end"]
+
+        def not_confirmed(k, smp, lab):
+            k["marks"]["end"] = {"confirmed": False, "why": "not confirmed within 5 s"}
+
+        def read_twice(k, smp, lab):
+            smp["marks"][lab + "start"].append(dict(smp["marks"][lab + "start"][0]))
+
+        def between(k, smp, lab):
+            smp["marks"]["floor1__start"] = [{"t_before": k["requests"][1]["t_send"], "t_after": 0, "mj": 1,
+                                              "error": None}]
+
+        def no_rise(k, smp, lab):
+            smp["marks"][lab + "end"][0]["mj"] = smp["marks"][lab + "start"][0]["mj"]
+
+        def unreadable(k, smp, lab):
+            smp["marks"][lab + "start"][0].update(mj=None, error="NvmlError: x")
+
+        def crash(k, smp, lab):
+            k["stops"].insert(0, {"instance": 1, "t": 105.0, "why": "request"})
+
+        def second_attempt(k, smp, lab):
+            k["requests"][1]["attempt"] = 2
+
+        def field_gap(k, smp, lab):
+            smp["field"] = [x for x in smp["field"] if not 112 < x[0] < 112.4]
+
+        def state_gap(k, smp, lab):
+            smp["state"] = [x for x in smp["state"] if not 105 < x["t"] < 108]
+
+        def no_state(k, smp, lab):
+            smp["state"] = []
+
+        def enforced_off(k, smp, lab):
+            smp["state"][5]["enforced_mw"] = 420000.0
+
+        def enforced_empty(k, smp, lab):
+            smp["state"][5]["enforced_mw"] = None
+
+        def limit_read(k, smp, lab):
+            k["limit_reads"][1]["ok"] = False
+
+        for fn, why in ((late_first, "the first read ended after the first request was sent"),
+                        (early_second, "the second read began before the last response came"),
+                        (after_stop, "the second read began after the server was told to stop"),
+                        (second_missing, "read 0 times at the end mark"),
+                        (not_confirmed, "the end mark was not confirmed in time"),
+                        (read_twice, "read 2 times at the start mark"),
+                        (between, "read inside the window for another mark"),
+                        (no_rise, "the counter did not rise"),
+                        (unreadable, "could not be read at the start mark"),
+                        (crash, "the arm-run had a crash"), (second_attempt, "the arm-run had a crash"),
+                        (field_gap, "field 186 has a gap of"), (state_gap, "1 s record has a gap of"),
+                        (no_state, "or no row"), (enforced_off, "read the enforced limit as [420000.0] mW"),
+                        (enforced_empty, "read the enforced limit as [None] mW"),
+                        (limit_read, "a reading of the limit around the arm-run was not")):
+            with self.subTest(why=why):
+                self.broken(fn, why)
+
+    def test_a_crash_while_the_card_settled_ends_no_window(self):
+        k, smp = synthetic()
+        # the settling's server crashed and its second one is the window's
+        k["window_instance"] = 2
+        k["starts"] = [{"instance": 1, "t": 99.0}, {"instance": 2, "t": 99.5}]
+        k["stops"].insert(0, {"instance": 1, "t": 99.2, "why": "settling request"})
+        for r in k["requests"]:
+            r["instance"] = 2
+        k["stops"][-1]["instance"] = 2
+        self.assertEqual(KR.window(k, smp, 350)["why"], [])
+        k["requests"][0]["instance"] = 1
+        self.assertIn(KC.CRASH_WHY, KR.window(k, smp, 350)["why"][0])
+
+
+# ---- bench/k_plan.py, bench/d_argv_check.py --k1, analysis/k_report.py's retries -------------
+class ThePlan(unittest.TestCase):
+    """Item 1: the schedule and the prompt list against the planning output's."""
+
+    def test_the_blocks_are_the_outputs_table_and_the_registered_run(self):
+        b = KP.blocks()
+        self.assertEqual([(x, p, lim, tuple(o)) for x, p, lim, o in b],
+                         [(x, p, lim, tuple(o)) for x, p, lim, o in K2.schedule()])
+        self.assertEqual(len(b), D.RUNS["k1"]["repeats"])
+        self.assertEqual({lim for _, _, lim, _ in b}, set(LIMITS))
+        self.assertEqual((b[0][2], b[-1][2]), (420, 420))
+        c = KP.constants()
+        self.assertEqual((c["SEED"], c["ARMS"], c["LIMITS"]), (K2.SEED, ",".join(ARMS), ",".join(map(str, LIMITS))))
+        self.assertEqual(c["SETTLE"], f"{K2.SETTLE_C},{K2.SETTLE_SPAN_S},{K2.SETTLE_CAP_S},{K2.STALL_S}")
+        src = (ROOT / "bench" / "run_d.sh").read_text()
+        self.assertIn(f"  k1) SEED={K2.SEED}\n      ARMS={','.join(ARMS)}\n      REPEATS={len(b)} ;;", src)
+
+    def test_a_table_or_a_registered_run_that_differs_is_refused(self):
+        text = KP.OUTPUT.read_text()
+        row = next(x for x in text.splitlines() if x.startswith("| 2 | 1 | "))
+        bad = text.replace(row, row.replace("| 2 | 1 | 350 |", "| 2 | 1 | 280 |"))
+        with mock.patch.object(KP, "OUTPUT", TG.scratch() / "o.md"):
+            KP.OUTPUT.write_text(bad)
+            with self.assertRaises(SystemExit) as e:
+                KP.blocks()
+            self.assertIn("is not k2_predictions_output.md's table", str(e.exception).replace("o.md", "k2_predictions_output.md"))
+        for key, val in (("seed", 1), ("arms", ARMS[::-1]), ("repeats", 19)):
+            with self.subTest(key=key), mock.patch.dict(D.RUNS, {"k1": {**D.RUNS["k1"], key: val}}):
+                with self.assertRaises(SystemExit):
+                    KP.blocks()
+        # every prompt the settling and the runs send is the file's, in its order
+        self.assertEqual(KR.registered_prompt_sha(), TH.sha256_bytes((ROOT / KR.PROMPT_REL).read_bytes()))
+
+
+class TheRetries(unittest.TestCase):
+    def test_by_request_in_the_files_order_at_their_blocks(self):
+        order = [f"he{i}_x" for i in range(5)]
+        sched = KR.schedule()
+        att = []
+        for b, _, _, row in sched:
+            for a in row:
+                for t in order:
+                    ok = not ((a, b, t) in {(ARMS[1], 3, "he1_x"), (ARMS[1], 3, "he3_x"), (BASE, 12, "he0_x")})
+                    att.append({"round": "sq1", "arm": a, "block": b, "tag": t, "ok": ok, "answered": ok,
+                                "attempt": 1, "why": "" if ok else "crashed"})
+        run = TG.scratch()
+        with mock.patch.object(KR, "load", return_value={"attempts": att, "order": order}):
+            self.assertEqual(KR.retries(run, 1), [(ARMS[1], 3, ["he1_x", "he3_x"]), (BASE, 12, ["he0_x"])])
+            (run / f"retry_{BASE}_rep12").mkdir()
+            self.assertEqual(KR.retries(run, 1), [(ARMS[1], 3, ["he1_x", "he3_x"])])
+
+
+class TheArgvCheck(unittest.TestCase):
+    """bench/d_argv_check.py --k1: the four arms on the new file alone."""
+
+    def check(self, k, arms, **env):
+        return subprocess.run([PY, str(k.repo / "bench" / "d_argv_check.py"), "--k1", arms], cwd=k.repo,
+                              env=k.env(**{"MODEL_TARGET": str(k.new1), "BENCH_PORT": "18131", "BENCH_PIN_CPUS": "0-7",
+                                           "BENCH_THREADS": "8", **env}),
+                              capture_output=True, text=True, timeout=120)
+
+    def test_the_four_arms_pass_and_other_lists_or_files_are_refused(self):
+        k = TM.MKit()
+        shutil.copy(ROOT / "bench" / "h_builds.py", k.repo / "bench" / "h_builds.py")
+        p = self.check(k, ",".join(ARMS))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("4 arms, 0 differences", p.stdout)
+        for arms in (",".join(ARMS[:3]), ",".join(ARMS + ["spec-mtpe-n4-pr33778-mtp1207"])):
+            p = self.check(k, arms)
+            self.assertEqual(p.returncode, 1)
+            self.assertIn("--k1 checks Phase K's four arms", p.stdout)
+        p = self.check(k, ",".join(ARMS), MODEL_TARGET=str(k.old1))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("MODEL_TARGET and BENCH_ALT_MODEL both the new file", p.stdout)
+        # depth 3 must be Phase H's depth-2 argv with --spec-draft-n-max 3
+        src = (k.repo / "bench" / "retest_runner.py").read_text()
+        bad = src.replace("def _mtpe(nmax: int, nmin: int = 1) -> list[str]:",
+                          "def _mtpe(nmax: int, nmin: int = 1) -> list[str]:\n    nmax = 2 if nmax == 3 else nmax", 1)
+        self.assertNotEqual(bad, src)
+        (k.repo / "bench" / "retest_runner.py").write_text(bad)
+        p = self.check(k, ",".join(ARMS))
+        self.assertEqual(p.returncode, 1, p.stdout)
+
+
+# ---- bench/k_control.py --mechanism ---------------------------------------------------------
+def write_pilot(root: Path) -> Path:
+    """A pilot directory whose mechanism holds: every limit's four windows, power.txt, the restore."""
+    pilot = root / "kload_20000101_000000"
+    smp = pilot / "sampler"
+    smp.mkdir(parents=True)
+    field, state, marks = ["t_before,t_after,mw,nvml_us,changed,mark"], [KS.STATE_HEAD], [KS.MARKS_HEAD]
+    t = 100.0
+    plines = []
+    for i, lim in enumerate(LIMITS):
+        if i:
+            plines.append(f"2000-01-01T00:00:00+00:00\tpilot_{lim}\tset {lim} W\ttry 1\trc 0\tpower.limit, "
+                          f"enforced.power.limit {lim}.00, {lim}.00\tNVML enforced {lim * 1000} mW\tread back after "
+                          f"0.50 s (2 reads)")
+        for arm in ARMS:
+            k, s = synthetic(lim, label=f"k1_{lim}", arm=arm, t0=t, n=2)
+            d = pilot / f"k1_{lim}" / "k"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"{arm}__rep0.json").write_text(json.dumps(k))
+            for tm, w, ch, _ in s["field"]:
+                field.append(f"{tm:.6f},{tm:.6f},{int(w * 1000)},1,{int(ch)},")
+            for r in s["state"]:
+                state.append(f"{r['t']:.6f},{lim * 1000},{int(r['enforced_mw'])},1800,1800,9501,70,60,2,36,5")
+            for lab, xs in s["marks"].items():
+                x = xs[0]
+                marks.append(f"{lab},{x['t_before']:.6f},{x['t_after']:.6f},{int(x['mj'])},300000,{x['t_before']},")
+            t += 40
+    plines.append("2000-01-01T00:00:00+00:00\tpilot_end\tset 420 W\ttry 1\trc 0\tpower.limit, enforced.power.limit "
+                  "420.00, 420.00\tNVML enforced 420000 mW\tread back after 0.50 s (2 reads)")
+    plines.append(plines[-1].replace("pilot_end", "restore"))
+    (smp / "field186.csv").write_text("\n".join(field) + "\n")
+    (smp / "state.csv").write_text("\n".join(state) + "\n")
+    (smp / "marks.csv").write_text("\n".join(marks) + "\n")
+    (pilot / "power.txt").write_text("\n".join(plines) + "\n")
+    (pilot / "gpu_state_after_restore.txt").write_text("power_limit_w=420.00\nenforced_power_limit_w=420.00\n")
+    (pilot / "offsets.txt").write_text("bench/gpu_state.sh --expect --limit 420 passed after the restore\n")
+    return pilot
+
+
+class ThePilotsMechanism(unittest.TestCase):
+    """Item 9: the load pilot's checks of the mechanism, kept as counts and outcomes."""
+
+    def test_a_clean_pilot_passes_and_keeps_no_time(self):
+        pilot = write_pilot(TG.scratch())
+        v = KC.mechanism(pilot)
+        self.assertEqual(v["reasons"], [])
+        self.assertEqual(v["counts"]["arm_runs"], len(LIMITS) * len(ARMS))
+        self.assertEqual(v["counts"]["windows"], len(LIMITS) * len(ARMS))
+        self.assertEqual(v["counts"]["counter_reads"], 2 * len(LIMITS) * len(ARMS))
+        self.assertEqual(len(v["counter_over_field_pct"]), len(LIMITS) * len(ARMS))
+        self.assertNotIn("t_before", json.dumps(v))
+
+    def test_each_failure_of_the_mechanism(self):
+        def edit(name, old, new):
+            def f(p):
+                q = p / name
+                q.write_text(q.read_text().replace(old, new, 1))
+            return f
+
+        def unlink(name):
+            return lambda p: (p / name).unlink()
+        lim = CAPPED[1]
+        for fn, why in ((edit("power.txt", f"pilot_{lim}\tset {lim} W\ttry 1\trc 0\tpower.limit, enforced.power.limit "
+                                           f"{lim}.00, {lim}.00\tNVML enforced {lim * 1000} mW\tread back",
+                              f"pilot_{lim}\tset {lim} W\ttry 3\trc 0\tpower.limit, enforced.power.limit {lim}.00, "
+                              f"420.00\tNVML enforced {lim * 1000} mW\tnot read back"), "never agreed"),
+                        (edit("power.txt", "\trestore\tset 420 W", "\tx\tset 420 W"), "the EXIT trap's restore"),
+                        (edit("gpu_state_after_restore.txt", "enforced_power_limit_w=420.00", "x"), "did not pass"),
+                        (lambda p: (p / "SAMPLER_RESTORED").write_text(""), "the pilot wrote SAMPLER_RESTORED"),
+                        (unlink(f"k1_{lim}/k/{BASE}__rep0.json"), "the runner kept no record of its window"),
+                        (edit("sampler/marks.csv", f"k1_{lim}__{BASE}__rep0__end,", "x__end,"), "read # times at the end mark"),
+                        (edit("sampler/state.csv", f",{lim * 1000},{lim * 1000},", f",{lim * 1000},420000,"),
+                         "read the enforced limit as"),
+                        (lambda p: (p / "sampler" / "field186.csv").write_text("t_before\n"), "the sampler's record is empty")):
+            with self.subTest(why=why):
+                pilot = write_pilot(TG.scratch())
+                fn(pilot)
+                v = KC.mechanism(pilot)
+                self.assertEqual(v["verdict"], "fail")
+                self.assertTrue(any(why in x for x in v["reasons"]), v["reasons"])
+                self.assertFalse(any(re.search(r"\d\.\d", x) for x in v["reasons"] if "window" in x), v["reasons"])
+
+    def test_the_control_refuses_kept_traces_and_a_failed_mechanism(self):
+        pilot = write_pilot(TG.scratch())
+        (pilot / KC.MECHANISM).write_text(json.dumps(KC.mechanism(pilot)))
+        why = KC.control(pilot)["reasons"]
+        self.assertTrue(any("kept traces or timed records" in x for x in why))
+        self.assertFalse(any("mechanism's checks did not pass" in x for x in why))
+        shutil.rmtree(pilot / "sampler")
+        (pilot / "power.txt").unlink()
+        for lim in LIMITS:
+            shutil.rmtree(pilot / f"k1_{lim}" / "k")
+        (pilot / KC.MECHANISM).write_text(json.dumps({"verdict": "fail", "reasons": ["x"]}))
+        why = KC.control(pilot)["reasons"]
+        self.assertFalse(any("kept traces" in x for x in why))
+        self.assertIn("the mechanism's checks did not pass: x", why)
+
+
+# ---- bench/retest_runner.py under BENCH_K_LIMIT -------------------------------------------------
+K_POWER_STUB = """import pathlib, sys
+S = pathlib.Path("@STATE@")
+with open(S / "kpower.log", "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+print("read " + sys.argv[2] + " W")
+sys.exit(1 if (S / "kpower_fail").exists() else 0)
+"""
+RZG = "2130,9751"          # the runner kits' zeroed clocks (tests.test_phase_g's GATE)
+
+
+class KKit(TM.MKit):
+    """tests.test_phase_m.MKit with Phase K's: the new file alone, bench/k_marks.py, a stub of
+    bench/k_power.py that logs each read, and the real sampler on a fake card at the block's limit."""
+
+    def __init__(self, conf: dict | None = None, limit: int = 350):
+        super().__init__(conf)
+        shutil.copy(ROOT / "bench" / "k_marks.py", self.repo / "bench" / "k_marks.py")
+        (self.repo / "bench" / "k_power.py").write_text(K_POWER_STUB.replace("@STATE@", str(self.state)))
+        self.limit = limit
+        self.card = Card()
+        self.card.put(power_limit=f"{limit}.00", enforced=f"{limit}.00")
+        self.rundir = self.t / "run"
+        self.rundir.mkdir()
+        self.sampler = None
+
+    def start_sampler(self) -> None:
+        self.sampler = subprocess.Popen([PY, str(FAKE), "sampler", "--run", str(self.rundir), "--driver",
+                                         str(os.getpid())], env=self.card.env(), stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL, start_new_session=True)
+        assert TG.wait_until(lambda: len(lines(self.rundir / "sampler" / "state.csv")) >= 1, 20)
+
+    def stop_sampler(self) -> None:
+        if self.sampler is not None:
+            self.sampler.terminate()
+            self.sampler.wait(30)
+            self.sampler = None
+
+    def env(self, **env) -> dict:
+        return super().env(**{"MODEL_TARGET": str(self.new1), "BENCH_ALT_MODEL": str(self.new1),
+                              "BENCH_K_LIMIT": str(self.limit), "BENCH_K_SAMPLER": str(self.rundir / "sampler"),
+                              "BENCH_K_RUN": str(self.rundir), "BENCH_CRASH_GATE": gate(self.limit, RZG), **env})
+
+    def kside(self, arm: str) -> dict:
+        return json.loads((self.out / "k" / f"{arm}__rep0.json").read_text())
+
+    def window(self, arm: str) -> dict:
+        return KR.window(self.kside(arm), KR.sampler(self.rundir), self.limit)
+
+
+class TheRunnersWindows(unittest.TestCase):
+    """Items 3 and 7: two marks an arm-run around its requests, the times on CLOCK_MONOTONIC, the
+    limit read before each server starts and after it stops, the arm-run's record unchanged."""
+
+    def run_k(self, k: KKit, sampler: bool = True, **env) -> subprocess.CompletedProcess:
+        if sampler:
+            k.start_sampler()
+        else:
+            (k.rundir / "sampler").mkdir()
+            os.mkfifo(k.rundir / "sampler" / KM.FIFO)
+        try:
+            return k.run(**env)
+        finally:
+            k.stop_sampler()
+
+    def test_each_arm_runs_window_and_its_limit_at_every_arm(self):
+        k = KKit()
+        tags = k.tags(2)
+        p = self.run_k(k, BENCH_ARMS=",".join(ARMS), BENCH_ONLY_TAGS=",".join(tags))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue((k.out / "RUN_COMPLETE.json").exists())
+        man = json.loads((k.out / "manifest.json").read_text())
+        self.assertEqual((man["k"]["limit"], man["k"]["settle_from"], man["target"], man["alt_target"]),
+                         (350, None, str(k.new1), str(k.new1)))
+        smp = KR.sampler(k.rundir)
+        log = (k.state / "kpower.log").read_text().splitlines()
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                ks = k.kside(arm)
+                w = k.window(arm)
+                self.assertEqual(w["why"], [])
+                self.assertTrue(w["energy"])
+                self.assertEqual(ks["window_instance"], 1)
+                self.assertEqual([r["tag"] for r in ks["requests"]], tags)
+                lab = f"out__{arm}__rep0__"
+                self.assertEqual(sorted(x for x in smp["marks"] if x.startswith(lab)), [lab + "end", lab + "start"])
+                s0, s1 = smp["marks"][lab + "start"][0], smp["marks"][lab + "end"][0]
+                self.assertLess(s0["t_after"], ks["requests"][0]["t_send"])
+                self.assertGreater(s1["t_before"], ks["requests"][-1]["t_recv"])
+                self.assertLess(s1["t_before"], ks["stops"][-1]["t"])
+                self.assertEqual([x["label"] for x in ks["limit_reads"]],
+                                 [f"out {arm} rep0 s1 before its start", f"out {arm} rep0 s1 after its stop"])
+                self.assertIn(f"read 350 --run {k.rundir} --label out {arm} rep0 s1 before its start", log)
+                self.assertLess(ks["limit_reads"][0]["t"], ks["starts"][0]["t"])
+                self.assertGreater(ks["limit_reads"][1]["t"], ks["stops"][-1]["t"])
+                # the record is the one every run writes
+                r = k.record(arm)
+                self.assertTrue(all("t_send" not in x and "k" not in x for x in r["rows"]))
+                self.assertNotIn("k", r)
+        self.assertEqual(sum(len(v) for v in smp["marks"].values()), 2 * len(ARMS))
+
+    def test_marks_not_confirmed_keep_the_rates_and_give_no_energy(self):
+        k = KKit()
+        p = self.run_k(k, sampler=False, BENCH_ARMS=BASE, BENCH_ONLY_TAGS=k.tags(1)[0])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue((k.out / "RUN_COMPLETE.json").exists())
+        self.assertEqual(len(k.record(BASE)["rows"]), 1)
+        ks = k.kside(BASE)
+        self.assertFalse(ks["marks"]["start"]["confirmed"])
+        w = k.window(BASE)
+        self.assertFalse(w["energy"])
+        self.assertIn("the start mark was not confirmed in time: the sampler is not reading its FIFO (ENXIO)", w["why"])
+
+    def test_a_limit_read_that_fails_leaves_no_energy(self):
+        k = KKit()
+        (k.state / "kpower_fail").write_text("")
+        p = self.run_k(k, BENCH_ARMS=BASE, BENCH_ONLY_TAGS=k.tags(1)[0])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        w = k.window(BASE)
+        self.assertIn("a reading of the limit around the arm-run was not the block's limit in all three readings",
+                      w["why"])
+
+
+class TheSettling(unittest.TestCase):
+    """Item 2: after a change, the first arm-run's warmed-up server sent Phase H's prompts until the
+    temperature moved by at most C over the last SPAN seconds, all after the first settling request,
+    or CAP seconds after the change; the first mark after the last settling request returned. A
+    crash there is the settling's, and it starts again on a new server; a hang stops the run."""
+
+    RULE = "1,2,5,2"
+
+    def settle(self, k: KKit, **env) -> subprocess.CompletedProcess:
+        k.start_sampler()
+        try:
+            return k.run(BENCH_K_SETTLE_FROM=f"{time.monotonic():.6f}", BENCH_K_SETTLE=self.RULE, **env)
+        finally:
+            k.stop_sampler()
+
+    def test_at_its_rule_and_only_the_first_arm_run(self):
+        k = KKit()
+        p = self.settle(k, BENCH_ARMS=f"{ARMS[3]},{BASE}", BENCH_ONLY_TAGS=k.tags(1)[0])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        ks = k.kside(ARMS[3])
+        st = ks["settling"]
+        self.assertTrue(st["settled"] and not st["capped"], st)
+        self.assertGreaterEqual(len(st["rows"]), 1)
+        self.assertEqual(st["rows"][0]["tag"], k.tags(1)[0])
+        self.assertLess(st["ended_after_s"], 5)
+        self.assertTrue(st["last"]["after_first_request"])
+        smp = KR.sampler(k.rundir)
+        s0 = smp["marks"][f"out__{ARMS[3]}__rep0__start"][0]
+        self.assertGreater(s0["t_before"], st["rows"][-1]["t_recv"])
+        self.assertGreaterEqual(s0["t_before"], st["first_request"] + 2)
+        self.assertTrue(k.window(ARMS[3])["energy"], k.window(ARMS[3])["why"])
+        self.assertIsNone(k.kside(BASE)["settling"])
+        self.assertEqual(k.kside(BASE)["settlings"], [])
+
+    def test_at_its_cap(self):
+        k = KKit()
+        k.card.put(temps="rising")
+        p = self.settle(k, BENCH_ARMS=BASE, BENCH_ONLY_TAGS=k.tags(1)[0])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        st = k.kside(BASE)["settling"]
+        self.assertTrue(st["capped"] and not st["settled"], st)
+        self.assertGreaterEqual(st["ended_after_s"], 5)
+
+    def test_a_crash_while_it_settles_is_the_settlings_and_it_starts_again(self):
+        k = KKit()
+        first = k.tags(1)[0]
+        k.set_conf(rules=[{"match": k.user(first), "times": 1, "do": "crash"}])
+        p = self.settle(k, BENCH_ARMS=BASE, BENCH_ONLY_TAGS=first)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        ks = k.kside(BASE)
+        (c,) = ks["settling_crashes"]
+        self.assertEqual((c["limit"], c["arm"], c["instance"], c["phase"]), (350, BASE, 1, "request"))
+        self.assertIn(c["class"], ("P", "D", "O"))
+        self.assertEqual(c["crash_gate"]["returncode"], 0)
+        self.assertEqual(len(ks["settlings"]), 2)
+        self.assertTrue(ks["settling"]["settled"])
+        self.assertEqual(ks["window_instance"], 2)
+        r = k.record(BASE)
+        self.assertEqual(r["crashed"], [])
+        self.assertEqual([(x["tag"], x["attempt"], x["server_instance"]) for x in r["rows"]], [(first, 1, 2)])
+        self.assertTrue(k.window(BASE)["energy"], k.window(BASE)["why"])
+
+    def test_a_failed_gate_after_a_settling_crash_or_a_hang_stops_the_run(self):
+        k = KKit()
+        first = k.tags(1)[0]
+        k.set_conf(rules=[{"match": k.user(first), "times": 1, "do": "crash"}])
+        (k.state / "gate_fail").write_text("")
+        p = self.settle(k, BENCH_ARMS=BASE, BENCH_ONLY_TAGS=first)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertTrue((k.out / "CRASH_GATE_FAILED").exists())
+        k = KKit()
+        k.set_conf(rules=[{"match": k.user(first), "times": 1, "do": "hang"}])
+        p = self.settle(k, BENCH_ARMS=BASE, BENCH_ONLY_TAGS=first, BENCH_REQUEST_LIMITS="all:3")
+        self.assertEqual(p.returncode, 4, p.stdout + p.stderr)
+        self.assertEqual(json.loads((k.out / "HANG.json").read_text())["tag"], "__settling__")
+        self.assertEqual(len(k.kside(BASE)["settlings"]), 1)
+
+
+class TheRunnersRefusals(unittest.TestCase):
+    """k_problems: Phase K's settings, and every earlier run as it was."""
+
+    def problems(self, k: KKit, **env) -> list[str]:
+        (k.rundir / "sampler").mkdir(exist_ok=True)
+        if not (k.rundir / "sampler" / KM.FIFO).exists():
+            os.mkfifo(k.rundir / "sampler" / KM.FIFO)
+        m = k.load(**env)
+        return m.arm_problems(ARMS)
+
+    def test_each_setting(self):
+        k = KKit()
+        self.assertEqual(self.problems(k), [])
+        for env, why in (({"BENCH_CRASH_GATE": TG.GATE}, "the crash gate must be"),
+                         ({"BENCH_CRASH_GATE": gate(280, RZG)}, "the crash gate must be"),
+                         ({"MODEL_TARGET": str(k.old1)}, "BENCH_ALT_MODEL and MODEL_TARGET both name it"),
+                         ({"BENCH_DRIVER_PID": None}, "needs BENCH_DRIVER_PID"),
+                         ({"BENCH_K_SAMPLER": str(k.t)}, "is not a running sampler's directory"),
+                         ({"BENCH_K_RUN": str(k.t / "none")}, "is not the run's directory"),
+                         ({"BENCH_LOAD_PILOT": "on", "BENCH_K_SETTLE_FROM": "1.0", "BENCH_K_SETTLE": "1,2,5,2"},
+                          "the load pilot does not settle the card")):
+            with self.subTest(why=why):
+                self.assertTrue(any(why in x for x in self.problems(k, **env)), self.problems(k, **env))
+        for env in ({"BENCH_K_SETTLE_FROM": "1.0"}, {"BENCH_K_SETTLE": "1,2,5,2"}, {"BENCH_K_SETTLE": "1,9,5,2"},
+                    {"BENCH_K_LIMIT": None}):
+            with self.subTest(env=env), self.assertRaises(SystemExit):
+                k.load(**env)
+
+    def test_every_earlier_run_is_as_it_was(self):
+        k = KKit()
+        m = k.load(BENCH_K_LIMIT=None, BENCH_K_SAMPLER=None, BENCH_K_RUN=None, BENCH_CRASH_GATE=TG.GATE,
+                   MODEL_TARGET=str(k.old1))
+        self.assertEqual(m.zeroed_gate_clocks(TG.GATE.split()), RZG)
+        self.assertIsNone(m.zeroed_gate_clocks(gate(350, RZG).split()))
+        self.assertEqual(m.k_problems(ARMS), [])
+        m = k.load(BENCH_K_LIMIT=None, BENCH_K_SAMPLER=None, BENCH_K_RUN=None, BENCH_CRASH_GATE=TG.GATE)
+        self.assertTrue(any("is MODEL_TARGET itself" in x for x in m.m_problems(ARMS)))
+        m = TM.MKit()
+        p = m.run(BENCH_ARMS=TM.NB, BENCH_ONLY_TAGS=m.tags(1)[0])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse((m.out / "k").exists())
+        self.assertNotIn("k", json.loads((m.out / "manifest.json").read_text()))
+
+
+# ---- bench/run_d.sh with D_RUN=k1 and D_PILOT=load-k1 -----------------------------------------
+K_CASES = """  bench/k_control.py) echo "k_control $*" >> "@STATE@/kcontrol.log"
+    [ "$2" = --mechanism ] || [ "$1" = --mechanism ] && { echo mechanism > "$3/k_mechanism.json" 2>/dev/null; exit 0; }
+    [ -e "@STATE@/kcontrol_fail" ] && { echo "the pilot stopped"; exit 1; }; echo "control passes"; exit 0 ;;
+  analysis/k_report.py) echo "k_report $*" >> "@STATE@/kreport.log"; cat "@STATE@/retries_$3" 2>/dev/null; exit 0 ;;
+"""
+K_PY_STUB = TM.M_PY_STUB.replace("  analysis/d_report.py)", K_CASES + "  analysis/d_report.py)", 1)
+assert K_PY_STUB != TM.M_PY_STUB
+ORPHAN = """  orphan) setsid "@STATE@/../fakebin/llama-server" orphan < /dev/null > /dev/null 2>&1 &
+          for i in $(seq 1 50); do [ -s "@STATE@/orphan_pid" ] && break; sleep 0.1; done
+          echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
+"""
+
+
+class KDKit(TM.MDKit):
+    """tests.test_phase_m.MDKit with Phase K's: the record's sha256 replaced in Phase K's section
+    too, bench/k_*.py and analysis/ copied, bench/k_nvml.py the fake card, the fake sudo and
+    nvidia-smi, the floor's 30 s and the limit's 15 s wait shortened, and stubs of the control
+    and the report."""
+
+    def __init__(self):
+        super().__init__()
+        repo = self.repo
+        reg = (repo / "PREREGISTRATION.md").read_text()
+        sec = KR.phase_k_section(reg)
+        assert sec.count(TH.REAL_RECORD_SHA) == 1
+        (repo / "PREREGISTRATION.md").write_text(reg.replace(sec, sec.replace(TH.REAL_RECORD_SHA, self.rec_sha)))
+        for f in [*(ROOT / "analysis").glob("*.py"), ROOT / "analysis" / "k2_predictions_output.md",
+                  *(ROOT / "bench").glob("k_*.py"), ROOT / "bench" / "g_control.py", ROOT / "bench" / "h_control.py",
+                  ROOT / "bench" / "m_control.py"]:
+            shutil.copy(f, repo / f.relative_to(ROOT))
+        self.fakecard = repo / "bench" / "k_nvml.py"
+        self.fakecard.write_text(FAKE.read_text().replace("@STATE@", str(self.state)))
+        for rel, old, new in (("bench/run_d.sh", "K_FLOOR_S=$(kp FLOOR_S)", "K_FLOOR_S=0.2"),
+                              ("bench/k_power.py", "LIMIT_WAIT_S = K2.LIMIT_WAIT_S", "LIMIT_WAIT_S = 1.0"),
+                              ("bench/k_power.py", "LIMIT_POLL_S = K2.LIMIT_POLL_S", "LIMIT_POLL_S = 0.1")):
+            f = repo / rel
+            text = f.read_text()
+            assert text.count(old) == 1, (rel, old)
+            f.write_text(text.replace(old, new))
+        write_stubs(self.bin, self.state, self.fakecard, repo)
+        (self.bin / "python3").write_text(K_PY_STUB.replace("@STATE@", str(self.state)))
+        TG.stubs_shadow(self.bin, ("sudo", "nvidia-smi", "nvidia-settings", "python3", "git"))
+        runner = self.t / "fake_runner.sh"
+        text = runner.read_text()
+        runner.write_text(text.replace("  sleep) ", ORPHAN.replace("@STATE@", str(self.state)) + "  sleep) ", 1))
+        fb = self.t / "fakebin"
+        fb.mkdir()
+        (fb / "llama-server").write_text(TG.FAKE_SERVER.replace("@STATE@", str(self.state)))
+        (fb / "llama-server").chmod(0o755)
+        (repo / "results" / "pilot" / "kload_20000101_000000").mkdir(parents=True)
+        self.commit("phase k")
+
+    def card(self, **files) -> None:
+        for k, v in files.items():
+            (self.state / k).write_text(f"{v}\n")
+
+    def get(self, name: str) -> str:
+        f = self.state / name
+        return f.read_text().strip() if f.exists() else ""
+
+    def order(self) -> list[str]:
+        f = self.state / "order.log"
+        return f.read_text().splitlines() if f.exists() else []
+
+    def sets(self) -> list[int]:
+        return [int(x.split()[1]) for x in self.order() if x.startswith("pl ")]
+
+
+def k_samplers(k: KDKit) -> list[int]:
+    """The kit's energy samplers still running, found by /proc (never by name)."""
+    out = []
+    for d in Path("/proc").iterdir():
+        if d.name.isdigit():
+            with contextlib.suppress(OSError):
+                c = (d / "cmdline").read_bytes()
+                if b"k_sampler.py" in c and str(k.repo).encode() in c:
+                    out.append(int(d.name))
+    return out
+
+
+def blocks():
+    return [(b, lim, order) for b, _, lim, order in K2.schedule()]
+
+
+class TheDriverRunsK1(unittest.TestCase):
+    """Items 1 to 8: bench/run_d.sh with D_RUN=k1 and D_PILOT=load-k1."""
+
+    limit = 600
+    RUN = "k1"
+
+    def drive(self, k, **kw):
+        try:
+            return TG.TheDriverZeroesTheOffsets.drive(self, k, **kw)
+        finally:
+            for pid in k_samplers(k):
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+
+    def when_running(self, k, then):
+        def go(proc):
+            TG.wait_until(lambda: (k.state / "runner_running").exists(), 300)
+            then(proc)
+        return go
+
+    def restored(self, k, p, out):
+        self.assertEqual((k.get("power_limit"), k.get("enforced")), ("420.00", "420.00"))
+        self.assertFalse((out / "POWER_NOT_RESTORED").exists())
+        self.assertFalse((out / "OFFSETS_NOT_RESTORED").exists())
+        self.assertEqual(k.offsets(), "100 800")
+        rec = (out / "offsets.txt").read_text()
+        self.assertIn("restored: nvidia-settings -a 100, 800 exited 0 and read back '100 800'", rec)
+        self.assertIn("bench/gpu_state.sh --expect --limit 420 passed after the restore", rec)
+        st = (out / "gpu_state_after_restore.txt").read_text()
+        self.assertIn("power_limit_w=420.00\nenforced_power_limit_w=420.00\n", st)
+        self.assertIn("\trestore\tset 420 W\ttry 1\trc 0\t", (out / "power.txt").read_text())
+        # the offsets first, then the limit, whatever it was
+        o = k.order()
+        self.assertLess(max(i for i, x in enumerate(o) if x.startswith("restore ")), len(o) - 1 - o[::-1].index("pl 420"))
+        self.assertEqual(k_samplers(k), [])
+        self.assertFalse((k.repo / ".gpu-in-use.lock").exists())
+
+    def refused(self, k, p, out, text):
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn(text, p.stderr)
+        self.assertIsNone(out)
+        self.assertEqual((k.assigns(), k.sets()), ([], []))
+        self.assertEqual(k.runs_log(), "")
+
+    def test_k1_runs_every_block_at_its_limit_settles_after_each_change_and_ends_at_420_w(self):
+        k = KDKit()
+        k.card(lag=2)
+        t1, t2 = k.tags(2) if hasattr(k, "tags") else [json.loads(x)["tag"] for x in
+                                                         (k.repo / "bench" / "prompts" / "h_prompts.jsonl")
+                                                         .read_text().splitlines()[:2]]
+        p, out = self.drive(k, retries={"1": f"{ARMS[1]} 3 {t1}\n{BASE} 20 {t2}\n", "2": ""})
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertTrue((out / "RUN_COMPLETE").exists())
+        dirs = [x.split()[0] for x in k.runs_log().splitlines()]
+        self.assertEqual(dirs, ["warmup"] + [f"b{b:02d}" for b, _, _ in blocks()]
+                         + [f"retry_{ARMS[1]}_rep3", f"retry_{BASE}_rep20"])
+        e = k.runner_env("warmup")
+        self.assertEqual((e["BENCH_ARMS"], e["BENCH_K_LIMIT"], e["BENCH_BLOCK"], e.get("BENCH_K_SETTLE_FROM")),
+                         (BASE, "420", "0", None))
+        prev, changes = 420, []
+        for b, lim, order in blocks():
+            with self.subTest(block=b):
+                e = k.runner_env(f"b{b:02d}")
+                self.assertEqual((e["BENCH_ARMS"], e["BENCH_K_LIMIT"], e["BENCH_BLOCK"], e["BENCH_REPEATS"],
+                                  e["BENCH_ORDER"]), (",".join(order), str(lim), str(b), "1", "cyclic"))
+                self.assertEqual(e["BENCH_CRASH_GATE"], gate(lim))
+                self.assertEqual((e["BENCH_K_SAMPLER"], e["BENCH_K_RUN"]), (str(out / "sampler"), str(out)))
+                self.assertEqual((e["MODEL_TARGET"], e["BENCH_ALT_MODEL"]), (str(k.new), str(k.new)))
+                self.assertRegex(e["BENCH_DRIVER_PID"], r"^[0-9]+$")
+                if lim != prev:
+                    changes.append(lim)
+                    self.assertRegex(e.get("BENCH_K_SETTLE_FROM", ""), r"^[0-9]+\.[0-9]+$")
+                    self.assertEqual(e.get("BENCH_K_SETTLE"), f"{K2.SETTLE_C},{K2.SETTLE_SPAN_S},{K2.SETTLE_CAP_S},"
+                                                              f"{K2.STALL_S}")
+                else:
+                    self.assertNotIn("BENCH_K_SETTLE_FROM", e)
+                st = (out / f"gpu_state_block{b}.txt").read_text()
+                self.assertIn(f"power_limit_w={lim}.00\nenforced_power_limit_w={lim}.00\n", st)
+                self.assertIn("graphics_clock_offset=0\n", st)
+                prev = lim
+        self.assertEqual(len(changes), K2.changes(K2.schedule()))
+        # the retries at their blocks' limits, each after its change settled, and 420 W at the end
+        r3, r20 = k.runner_env(f"retry_{ARMS[1]}_rep3"), k.runner_env(f"retry_{BASE}_rep20")
+        lim3 = KR.limit_of(3)
+        self.assertEqual((r3["BENCH_K_LIMIT"], r3["BENCH_ONLY_TAGS"], r3["BENCH_CRASH_GATE"]), (str(lim3), t1, gate(lim3)))
+        self.assertIn("BENCH_K_SETTLE_FROM", r3)
+        self.assertEqual((r20["BENCH_K_LIMIT"], r20["BENCH_ONLY_TAGS"]), ("420", t2))
+        self.assertIn("BENCH_K_SETTLE_FROM", r20)
+        self.assertEqual(k.sets(), changes + [lim3, 420, 420])
+        pw = (out / "power.txt").read_text()
+        # every change waited for its lagging enforced limit: two reads of the enforced limit a poll
+        self.assertEqual(pw.count("\tset "), len(changes) + 3)
+        self.assertNotIn("not read back", pw)
+        self.assertEqual(len(re.findall(r"read back after [0-9.]+ s \(2 reads\)", pw)), len(changes) + 2)
+        fl = (out / "floor_marks.txt").read_text()
+        self.assertEqual(fl.count('"confirmed": true'), 4, fl)
+        marks = [x.split(",")[0] for x in (out / "sampler" / "marks.csv").read_text().splitlines()[1:]]
+        self.assertEqual(marks, ["floor1__start", "floor1__end", "floor2__start", "floor2__end"])
+        self.assertEqual(pw.count("\tfloor1\twait for P8\tat P8"), 1)
+        self.assertIn("energy sampler: bench/k_sampler.py on vCPU 11", (out / "env.txt").read_text())
+        self.assertIn(f"--require {k.repo}/results/pilot/kload_20000101_000000", k.get("kcontrol.log"))
+        self.assertIn("4 arms, 0 differences", (out / "argv_check.txt").read_text())
+        self.assertIn(f"gpu_state.sh --expect-zeroed {ZG} --limit 420", (out / "env.txt").read_text())
+        self.restored(k, p, out)
+
+    def test_every_way_out_restores_420_w_after_the_offsets(self):
+        sig = {"INT": signal.SIGINT, "TERM": signal.SIGTERM, "HUP": signal.SIGHUP, "PIPE": signal.SIGPIPE}
+        cases = [(f"signal {n}", {"b02": "sleep"}, self.when_running, s, 128 + s) for n, s in sig.items()]
+        cases += [("a failed crash gate in block 2", {"b02": "gatefail"}, None, None, 2),
+                  ("a hang in block 2", {"b02": "hang4"}, None, None, 2),
+                  ("no end marker in block 2", {"b02": "neither"}, None, None, 2),
+                  ("a failed crash gate in the first capped block after a 420 W block", {"b12": "gatefail"}, None,
+                   None, 2)]
+        for name, modes, start, s, rc in cases:
+            with self.subTest(name=name):
+                k = KDKit()
+                on = start(k, lambda proc, s=s: proc.send_signal(s)) if start else None
+                p, out = self.drive(k, modes=modes, on_start=on)
+                self.assertEqual(p.returncode, rc, p.stderr)
+                self.assertFalse((out / "RUN_COMPLETE").exists())
+                self.assertIn(next(iter(modes)), k.runs_log())
+                self.restored(k, p, out)
+
+    def test_a_driver_killed_outright_leaves_the_sampler_to_set_420_w(self):
+        k = KDKit()
+        (k.state / "mode_b02").write_text("sleep")
+        p = None
+        try:
+            p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(D_RUN="k1"), 300,
+                               self.when_running(k, lambda proc: proc.kill()))
+            self.assertIsNotNone(p)
+            self.assertEqual(p.returncode, -signal.SIGKILL)
+            out = k.runs()[0]
+            self.assertTrue(TG.wait_until(lambda: (out / "SAMPLER_RESTORED").exists(), 60))
+            self.assertTrue(TG.wait_until(lambda: k_samplers(k) == [], 30))
+        finally:
+            # what the killed driver left: its runner's session and its 1 s and 5 s samplers
+            for run in k.runs():
+                for pidf in (run / ".pids").glob("*"):
+                    with contextlib.suppress(ValueError, ProcessLookupError, OSError):
+                        os.killpg(int(pidf.read_text()), signal.SIGKILL)
+            for pid in TR.samplers(k.repo / "results") + k_samplers(k):
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+        self.assertEqual((k.get("power_limit"), k.get("enforced")), ("420.00", "420.00"))
+        text = (out / "SAMPLER_RESTORED").read_text()
+        self.assertIn(KS.OFFSETS_BY_HAND, text)
+        self.assertEqual(k.offsets(), "0 0")     # the sampler never sets the offsets
+        self.assertEqual(k.sets(), [K2.schedule()[1][2], 420])
+
+    def test_a_limit_not_restored_writes_power_not_restored_and_exits_3(self):
+        k = KDKit()
+        # the enforced limit follows the change to 350 W and never the restore's to 420 W
+        k.card(never_420="")
+        p, out = self.drive(k, modes={"b02": "neither"})
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn("WARNING: the power limit was NOT restored to 420 W", p.stderr)
+        text = (out / "POWER_NOT_RESTORED").read_text()
+        self.assertIn("sudo nvidia-smi -i 0 -pl 420 && bash", text)
+        self.assertIn("names the limit: enforced_power_limit_w=350 (want 420)", text)
+        self.assertFalse((out / "OFFSETS_NOT_RESTORED").exists())
+        self.assertFalse((out / "RUN_COMPLETE").exists())
+        self.assertEqual(k.offsets(), "100 800")
+
+    def test_a_limit_that_never_follows_stops_the_run_before_its_block(self):
+        lim = K2.schedule()[1][2]
+        k = KDKit()
+        k.card(**{f"never_{lim}": ""})
+        p, out = self.drive(k)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn(f"the power limit did not read back as {lim} W", (out / "STOPPED.txt").read_text())
+        self.assertNotIn("b02", k.runs_log())
+        self.assertEqual(k.sets(), [lim] * KPW.TRIES + [420])
+        self.restored(k, p, out)
+
+    def test_the_limit_is_restored_after_a_failed_offsets_restore(self):
+        k = KDKit()
+        k.card(nvs_restore_fails="")
+        p, out = self.drive(k, modes={"b02": "sleep"}, on_start=self.when_running(k, lambda pr: pr.terminate()))
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertTrue((out / "OFFSETS_NOT_RESTORED").exists())
+        self.assertFalse((out / "POWER_NOT_RESTORED").exists())
+        self.assertEqual((k.get("power_limit"), k.get("enforced")), ("420.00", "420.00"))
+        self.assertIn("graphics_clock_offset=0 (want 100)", (out / "OFFSETS_NOT_RESTORED").read_text())
+
+    def test_a_stalled_or_gone_sampler_stops_the_run(self):
+        for sig, why in ((signal.SIGSTOP, "the energy sampler wrote no line of its 1 s record for 2 s"),
+                         (signal.SIGKILL, "the energy sampler is gone")):
+            with self.subTest(why=why):
+                k = KDKit()
+
+                def then(proc, sig=sig, k=k):
+                    out = TG.wait_until(lambda: k.runs(), 5) and k.runs()[0]
+                    os.kill(int((out / ".pids" / "ksampler").read_text()), sig)
+                p, out = self.drive(k, modes={"b02": "sleep"}, on_start=self.when_running(k, then))
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn(why, (out / "STOPPED.txt").read_text())
+                self.assertEqual((k.get("power_limit"), k.get("enforced")), ("420.00", "420.00"))
+                self.assertFalse((out / "POWER_NOT_RESTORED").exists())
+
+    def test_the_limit_is_not_set_while_a_server_of_the_run_lives(self):
+        k = KDKit()
+        p, out = self.drive(k, modes={"b01": "orphan"})
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("a llama-server of this run is alive; the limit is set only with none",
+                      (out / "STOPPED.txt").read_text())
+        self.assertNotIn("b02", k.runs_log())
+        self.assertNotIn(K2.schedule()[1][2], k.sets())
+        self.restored(k, p, out)
+
+    def test_the_preflight_refuses_before_anything_is_set(self):
+        k = KDKit()
+        k.card(sudo_fails="")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "nvidia-smi may not run under sudo without a password")
+        k = KDKit()
+        k.card(power_limit="420.00", enforced="280.00", never_420="")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "the power limit cannot be set and read as Phase K needs")
+        k = KDKit()
+        (k.state / "kcontrol_fail").write_text("")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "the load pilot's control does not let Phase K run: the pilot stopped")
+
+    def test_the_addenda_guard_is_narrowed_to_a_requests_limit_and_the_hang(self):
+        for text, refused in (("A request unanswered within 150 s while its server lives is a hang.", True),
+                              ("Requests time out after 90 s.", True), ("The hang is now 200 seconds.", True),
+                              ("The runner waits 10 s for a mark.", True), ("Each request gives up after 60 s.", True),
+                              ("A timeout of 30 s applies.", True),
+                              ("After a change of the limit the card settles for 300 s at most.", False),
+                              ("The enforced limit is read every 0.5 s for up to 15 s a try at 250 W.", False)):
+            with self.subTest(text=text):
+                k = KDKit()
+                k.card(sudo_fails="")
+                k.edit_reg(lambda r: r.rstrip("\n") + f"\n\n### Addendum to Phase K\n\n{text}\n")
+                p, out = self.drive(k)
+                why = ("an addendum to Phase K gives a number of seconds in a sentence about a request's limit"
+                       if refused else "nvidia-smi may not run under sudo without a password")
+                self.refused(k, p, out, why)
+
+    def test_the_pilot_at_each_limit_descending_keeps_no_trace(self):
+        k = KDKit()
+        p, out = self.drive(k, D_RUN=None, D_PILOT="load-k1")
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertTrue(out.name.startswith("kload_"))
+        self.assertEqual([x.split()[0] for x in k.runs_log().splitlines()], [f"k1_{lim}" for lim in LIMITS])
+        for lim in LIMITS:
+            e = k.runner_env(f"k1_{lim}")
+            self.assertEqual((e["BENCH_ARMS"], e["BENCH_K_LIMIT"], e["BENCH_LOAD_PILOT"], e["BENCH_CRASH_GATE"]),
+                             (",".join(ARMS), str(lim), "on", gate(lim)))
+            self.assertNotIn("BENCH_K_SETTLE_FROM", e)
+        self.assertEqual(k.sets(), CAPPED + [420, 420])
+        self.assertIn(f"k_control bench/k_control.py --mechanism {out}", k.get("kcontrol.log"))
+        for gone in ("sampler", "power.txt", "sampler.console"):
+            self.assertFalse((out / gone).exists(), gone)
+        self.assertTrue((out / "RUN_COMPLETE").exists())
+        self.assertEqual((k.get("power_limit"), k.get("enforced")), ("420.00", "420.00"))
+        self.assertEqual(k.offsets(), "100 800")
+
+
+if __name__ == "__main__":
+    unittest.main()
