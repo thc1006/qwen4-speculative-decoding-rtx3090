@@ -199,6 +199,16 @@ class LoadedProbe(unittest.TestCase):
         self.assertEqual(p.sets[-1], 420)
         self.assertNotEqual(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
 
+    def test_a_signal_the_caller_ignores_stays_ignored(self):
+        before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        try:
+            threading.Timer(1.2, lambda: os.kill(os.getpid(), signal.SIGHUP)).start()
+            p, rc = self.run_probe(LIMITS=(420,), ROUNDS=1)
+            self.assertEqual((rc, p.stopped), (0, None))
+            self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+        finally:
+            signal.signal(signal.SIGHUP, before)
+
     def test_a_limit_that_does_not_read_back_stops_it(self):
         p, rc = self.run_probe(reads_ok=lambda w: w != 220, ROUNDS=1)
         self.assertEqual(rc, 1)

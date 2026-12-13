@@ -798,7 +798,9 @@ class Probe:
     def main(self) -> int:
         def stop(signum, _frame):
             raise Stop(f"signal {signal.Signals(signum).name}")
-        old = {s: signal.signal(s, stop) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+        # a signal the caller ignores (nohup's HUP, a background job's INT) stays ignored
+        old = {s: signal.signal(s, stop) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+               if signal.getsignal(s) is not signal.SIG_IGN}
         try:
             try:
                 self.preflight()            # nothing set yet; it releases its locks on any failure
