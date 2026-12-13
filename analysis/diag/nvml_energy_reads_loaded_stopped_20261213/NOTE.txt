@@ -1,0 +1,21 @@
+A stopped run of `analysis/diag/nvml_energy_reads.py --loaded` at commit
+c7b2153, kept as the record of how the enforced power limit lags a change.
+
+It ran from 11:46:05 to 12:07:13 (+08:00) on 2026-12-13 and ended with exit
+status 3 after both rounds at 420 W. When it set 280 W, `power.limit` read 280
+at once, but `enforced.power.limit` and NVML's enforced limit still read 420;
+the script read back three times within the same second, so it stopped. Its
+restore then set 420 W and read `power.limit` 420 and the enforced limit 280,
+again three times within the same second, and wrote POWER_NOT_RESTORED.
+`bench/gpu_state.sh --expect`, which reads `power.limit` and not the enforced
+limit, then passed (power.txt). After the script ended, the watchdog set 420 W
+and read 420 for both (WATCHDOG_RESTORED). The operator checked the card after
+the run, by hand and with no record in this directory: P8, `power.limit` and
+`enforced.power.limit` both 420 W, no compute process and no llama process.
+The marker was a false alarm: the read-back came before the enforced limit
+followed the change, and the card did not stay limited. The script now waits
+for all three readings (see LIMIT_WAIT_S in the script); the rerun writes to
+`analysis/diag/nvml_energy_reads_loaded/`.
+
+The 24 windows at 420 W ran in full and are valid as far as they go; report.md
+and windows.csv hold them.

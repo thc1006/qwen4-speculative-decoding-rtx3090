@@ -72,7 +72,9 @@ def prereg() -> str:
 def phase_j_section() -> str:
     m = re.search(r"^## Phase J:.*?(?=^## |\Z)", prereg(), re.M | re.S)
     assert m, "PREREGISTRATION.md has no `## Phase J:` section"
-    return m.group(0)
+    # up to Phase K's heading: the one blank line before it separates the sections and is not Phase J's
+    s = m.group(0)
+    return s[:-1] if m.end() < len(prereg()) and s.endswith("\n\n") else s
 
 
 def registration_part() -> str:
@@ -641,9 +643,9 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(p.stdout.decode("utf-8"), "".join(f"<!-- {k} -->\n{v}\n\n" for k, v in self.t.items()))
 
     def test_the_results_subsection_is_the_scripts(self):
-        # from its heading to the end of Phase J's section, the last in the file
+        # from its heading to the end of Phase J's section, which Phase K's section follows
         self.assertEqual(results_part(), "\n" + self.t["PREREGISTRATION.md, the results"] + "\n")
-        self.assertTrue(prereg().endswith(results_part()))
+        self.assertEqual(prereg().count(results_part() + "\n## Phase K: "), 1)
 
     def test_the_readme_section_is_the_scripts(self):
         self.assertEqual(readme_j_section(readme()), "\n" + self.t["README.md, the Phase J section"] + "\n")

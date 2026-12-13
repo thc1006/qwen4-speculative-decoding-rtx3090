@@ -6609,3 +6609,725 @@ at 65,536 and 113,664 tokens, and 19.3 and 34.5 to 34.6 s with MTP. In decode
 windows the card ran at a mean SM clock of 1,908 to 1,916 MHz in every arm, at
 357 and 360 W without speculation and 364 to 385 W with MTP, the power cap
 reached in 25 to 34 of the 110 to 178 samples of an arm at a level.
+
+## Phase K: the power limit, decode rate and board energy, on the new file
+
+Registered 2026-12-13, after the results of Phases M and I and Phase J's load
+pilot, and before any Phase K data: no Phase K run, smoke test or pilot had
+taken place when this was first committed, and no power limit other than 420 W
+had been set on this card at stock clocks in this repository. The loaded probe
+below set 280 and 220 W under llama-bench, with the clock offsets as booted,
+for this text. An earlier draft of this phase, written for the old file and
+Phase H's arms and never merged, is replaced by this text; its instruments,
+its restore and its idle probe are kept. The harness is written after this
+text; what it must do is listed under "What the harness must do" and is set
+out in full in `bench/K_HARNESS.md` before any of it is written. Every
+planning figure below is printed by `analysis/k2_predictions.py`, whose output
+is `analysis/k2_predictions_output.md`, and `python3
+analysis/k2_predictions.py --section` prints this section whole. Any later
+revision is listed at the end of this section with what had run by then.
+
+**Why.** Every phase so far ran at a power limit of 420 W except L1's power
+block, which lowered it to 350, 280 and 220 W under llama-bench, with the
+clock offsets, two invocations at each, and found that tg128 at 220 W kept
+0.853 of its rate at 420 W. In Phase M's decode windows the new file drew
+352.1 W without speculation and 358.7, 371.2 and 380.4 W at depths 1, 2 and 3,
+under 420 W, and the power-cap reason was set in 3.9 to 5.3 % of the samples
+in them; in Phase I's decode windows, with streamed responses of up to 2,048
+tokens, the same four arms drew 352 W, 359 W, 373 W and 384 W. MTP's gain in
+rate comes with more power, and the energy per token is the power over the
+rate, so a cap could change both MTP's gain and which depth costs the least
+energy. Over Phase M's arm-runs, on the 1 s trace, depths 1, 2 and 3 took
+0.8129, 0.7706 and 0.7930 of no speculation's energy per generated token at
+420 W. Nothing in this repository has measured energy at a lower limit.
+
+**Questions.** On the #33778 build and the new file, one request at a time,
+thinking on, not streamed, at stock clocks, on Phase H's 100 prompts with
+responses of up to 512 tokens, at board power limits of 420, 350, 280, 250 and
+220 W:
+
+1. At each limit, the decode rate and the board energy per generated token of
+   depths 1, 2 and 3 against no speculation and against each other.
+2. At each limit, which depth is best on energy per token and which on rate,
+   each by Phase A's rule.
+3. How each arm's rate and energy per token change with the limit against its
+   own at 420 W; the highest limit at which its rate is shown lower than at
+   420 W; and the limit of least energy per token by Phase A's rule over the
+   limits.
+
+None of the answers changes a setting of later phases (Decision); what follows
+each outcome is stated there.
+
+**Arms and limits.** Four arms, all on the new file: no speculation and depths
+1, 2 and 3. Phase M ran exactly these four on this file and gives every
+planning figure below; depth 2 is later phases' setting (Phases M and I),
+depth 3 Phase M's fastest depth on short prompts, and depth 1 the smallest;
+four arms make one 4 x 4 Williams square at each limit. The old file is not in
+this phase. Its remaining settings, thinking off and requests in flight, are
+not what this phase measures, and the harness does not need its first file,
+which may be deleted later and fetched again. The limits: 420 W, this card's
+setting in every phase; 350, 280 and 220 W, the limits L1 ran below it; and
+250 W, between L1's 280 and 220 W. 220 W is the lowest L1 ran, and nothing
+below it is run. The loaded probe read the card's range from NVML as 100 to
+450 W, with a default of 420 W.
+
+**What is measured, and what is not.** The board's energy only. This phase
+reads nothing but the card: the CPU, the memory and the rest of the host are
+not measured, and the model's n-gram table (`per_layer_token_embd`), read on
+the CPU for every token, costs energy this phase does not see. The board's
+power is read two ways, through NVML in a sampler the driver starts; Phase M's
+1 s `nvidia-smi` trace and 5 s host sampler run as before, and neither reads
+the counter:
+
+- the energy counter (`nvmlDeviceGetTotalEnergyConsumption`, millijoules since
+  the driver loaded), read only at the two ends of a window;
+- field 186 (`NVML_FI_DEV_POWER_INSTANT`), read every 0.1 s, and its trapezoid
+  integral over the same window.
+
+`nvml.h` of the CUDA 13.3 toolkit says that on Ampere (except GA100)
+`nvmlDeviceGetPowerUsage`, which is `power.draw`, returns power averaged over
+1 s; it gives an accuracy for that reading, within 5 % of the draw, only for
+Fermi and Kepler, and none for the counter. The earlier draft's probe tested
+the counter on the idle card only
+(`analysis/diag/nvml_energy_reads_output.txt`). So this text rests on a probe
+under load, `analysis/diag/nvml_energy_reads_loaded/`
+(`analysis/diag/nvml_energy_reads.py --loaded`, commit 442a3c6): the #33778
+build's llama-bench decoding on the new file, at 420, 280 and 220 W with the
+clock offsets as booted (not this phase's stock clocks), 72 windows of 1, 10,
+60 and 300 s, each reading both ways and `nvmlDeviceGetPowerUsage` every
+0.25 s. The counter over the field-186 integral, the largest distance of the
+log ratio from 0 over the three caps: 7.58 % over 1 s windows, 0.81 % over
+10 s, 0.15 % over 60 s and 0.07 % over 300 s. In the 60 s windows without
+field-186 reads the counter over the 1 s power was 99.93 % (median), as in
+those that read it (99.93 %): reading field 186 ten times a second did not
+move the counter.
+
+Field 186 is not read as fresh ten times a second. In the probe 26,236 of
+32,796 consecutive reads repeated the one before, and 6,538 of the 6,559
+intervals between changes of its value lay within 0.05 s of 0.5 s: on this
+card and driver it changes every 0.5 s. NVML's timestamp of a read lay 0.4 to
+1.1 ms before the middle of the call, the time of the query, not of the
+measurement, so the sampler records each read's own time and which reads
+changed the value. The 1 s windows' largest distance, 7.58 %, is one window,
+the probe's last (220 W), in which the counter's rise was 107.88 % of the
+field-186 integral and 107.93 % of the 1 s power, two readings that agreed
+with each other; its cause is not known. Without it the largest distance over
+1 s is 2.62 %, the SD 0.78 % and the median -1.18 %, and moving field 186 by
+0.2 s either way changes those windows by at most 0.30 %.
+
+Three choices follow. Windows last minutes: one window is an arm-run of 100
+requests, 4.09 to 5.51 min at 420 W in Phase M, longer under a cap; a request
+lasts seconds, where the two readings parted by up to 0.81 % and 7.58 %, so a
+request's energy is described only. The two readings are registered side by
+side, with a tolerance fixed from the probe: twice the largest distance over
+its windows of 60 s or more (0.152 %), rounded up to 0.1 %, that is 0.4 %.
+Whether that holds for this phase's load, at stock clocks, at 350 and 250 W,
+which the probe did not run, and with the gaps between requests, is first
+tested in the run (prediction 3); what follows when it does not is under
+Decision. And the verdicts are on ratios between arms at the same limit, or of
+an arm with itself across limits: no external meter is used and NVML gives no
+accuracy for this card, and a ratio cancels an error proportional to the power
+that does not vary with the load or the limit. An across-limit ratio rests on
+that last condition, which nothing here tests.
+
+Reading the counter loses energy. On the idle card one read lost at most
+1.96 J, or 60.6 ms of the card's power; two reads a window cost the window
+with the least energy here (62.1 kJ) 0.006 % of it, or the shortest window
+(`spec-mtpe-n3-pr33778-mtp1207` at 420 W) 0.049 %, both under the tolerance.
+
+**Metrics.**
+
+- Rate: `predicted_n / predicted_ms` per request, as in Phase A.
+- Energy per token, a window: an arm-run's energy over the tokens its requests
+  generated (the sum of their `predicted_n`), read two ways, the counter's
+  rise between its two reads and the field-186 integral over the same span.
+  The first read is taken before the arm-run's first request after its
+  warm-up, the second after its last response and before its server is
+  stopped; each is beside a field-186 sample and timed, as a sample is, at the
+  midpoint of the clock readings around the call; the span holds prefill,
+  decoding, the client's gaps and the card's power between requests, and not
+  the server's start, warm-up or teardown.
+- The window's ends: the runner and the sampler share CLOCK_MONOTONIC. The
+  runner records each request's send and the receipt of its response on it,
+  and the sampler the clock before and after each read of the counter. A
+  window has an energy figure only if the first read ended before the first
+  request was sent, and the second began after the last response came and
+  before the server was told to stop. Each read is a mark the runner sends and
+  waits for the sampler to confirm, the second before the server is stopped; a
+  mark not confirmed in time leaves the arm-run without an energy figure and
+  keeps its rates.
+- A window also has a figure only when its arm-run ran without a crash, every
+  request counted at its first attempt, and the field-186 reads run across it
+  with no gap above 0.25 s.
+- Agreement: a window counts for energy when |log(counter / integral)| is at
+  most 0.4 %; a window outside it gives no energy figure, its rates still
+  count, and the report gives its readings.
+- Described only: each request's decode-window energy, the integral of field
+  186 over the `predicted_ms` before its response's end, placed on the wall
+  clock as Phase M's report placed it on the 1 s trace, over its
+  `predicted_n`, and the same with the window's ends moved one update of field
+  186, 0.5 s, either way; and the floor, the mean of field 186 over 30 s with
+  no server and the card at P8, before the warm-up arm-run and after the last
+  block, with every energy figure less the floor times its span beside it.
+  Phase M's trace gives 32.0 W before its first server. The floor is the bare
+  card's, not its power between requests, so a figure less the floor is not
+  the energy a request adds.
+
+**Heat.** Each window's record holds the clock event reasons read once a
+second, among them software thermal slowdown (0x20), hardware thermal slowdown
+(0x40) and the hardware power brake (0x80), with the temperature and the fan's
+speed, and the report gives them by arm and limit. Thermal slowdown is part of
+the condition at a limit: a window that had it is reported, not left out. In
+Phase M's decode windows at 420 W, blocks 1 to 9, 50 of 9,391 samples had
+software thermal slowdown, none hardware slowdown or the power brake, and the
+card reached 84 C.
+
+**Build and file.** The #33778 build alone, as Phase H registered it: its
+record is `docs/builds/a274a3948-pr33778.PROVENANCE.txt` (sha256
+cb2791b91d8e790857fedbbc6a841d125e950688bf8b3e1f4c3537d41e9edf48), its commit
+5ad48a0798b5a832a1b480b0031ab4efa3784f65 and its tree
+7e0431bce466f98658f06a81b64d7fea40fdebcf, which the driver checks with the
+clone's status, the libraries' sha256 and the binary's version line, as for
+Phase H; every arm-run's server log must name commit 5ad48a079. Every arm
+loads the new file of Phase M ("The two files"),
+`models/UD-IQ4_XS-mtp1207/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`, sha256
+`9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832`,
+20,516,282,464 bytes, by `-m`, with its second file in the same directory,
+`models/UD-IQ4_XS-mtp1207/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf`, sha256
+`419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4`,
+11,520,258,240 bytes, the old revision's second file, which that directory
+holds as a hard link. The stock build and the old first file are not used.
+
+**Arms and server.** `baseline-pr33778-mtp1207`,
+`spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207` and
+`spec-mtpe-n3-pr33778-mtp1207`, at each limit in one 4 x 4 Williams square
+over the four passes, its rows' order drawn with seed 20261224, which no
+earlier phase or draft uses (Schedule). The server is Phase M's: Phase A's
+argv with Phase E's flags, q8_0 K/V, `-c 16384`, one slot, the default `-ub`,
+each arm's argv that of Phase M's arm of the same name; depth 3 is Phase H's
+depth-2 argv with `--spec-draft-n-max` 3. An arm's argv is the same at every
+limit: the limit is the board's, not the server's. The requests are Phase H's:
+temperature 0, seed 42, thinking at the template's default, `max_tokens` 512,
+no `logprobs`, `cache_prompt` false, not streamed, one at a time after a
+warm-up. Driver `bench/run_d.sh` with `D_RUN=k1`; report
+`analysis/k_report.py`.
+
+**Prompts.** `bench/prompts/h_prompts.jsonl`, sha256
+`dd35b1ef2d325a3a9289d19b78c52b6e508d57673f9b997abeb7af1ed8b32a04`, Phase H's
+100 prompts, sent in the file's order with Phase H's system message. Responses
+stop at 512 tokens for three reasons: the 420 W arm-runs then repeat Phase M's
+requests on these arms and sit beside them; longer responses would lengthen
+every arm-run and leave fewer passes in the budget; and a response's energy
+per token depends on its length, through the share of prefill and the size of
+the K/V cache. Phase I found the tokens a step falling past 512 tokens, so
+these figures do not stand for longer responses.
+
+**Stock clocks.** Both clock offsets at 0 for the load pilot and the run, as
+in Phases G to J, set, read back, checked and restored as Phase G's "Clock
+state" says.
+
+**Schedule.** 20 blocks in four passes, alternately descending (420, 350, 280,
+250, 220 W) and ascending. A block holds the four arms' arm-runs at one limit,
+one server each. At each limit the four arms run in the rows of the runner's
+4 x 4 Williams square (`bench/retest_runner.py`, `williams_square`), one row a
+pass, the rows' order drawn with the seed above for each limit in descending
+order; `analysis/k2_predictions_output.md` lists the blocks. Every limit's
+mean block is 10.5, the run's middle, so a drift linear in time cancels in
+each limit's mean; at each limit every arm takes every position in its block
+once and follows every other arm once; 420 W stands first and last.
+
+The arm first in a block after a change runs right after the card has settled
+(below), so it follows a cooling after a step down and a warming after a step
+up. The draw is held to one more rule: at the four limits below 420 W the
+pairs of arms first after a step down all differ, and each arm is first after
+a step down exactly twice there. It was set in two steps, both before any
+Phase K data. The first draw, the schedule of this section as first reviewed
+(commit 6e65710), put no speculation and depth 3 first after every step down
+at 350, 280 and 250 W; a rule over those three limits, each arm first after a
+step down there once or twice, was then set (commit 0852877), and draw 6 was
+the first to meet it. On review it was widened to the four limits, each arm
+exactly twice (commit 2838132). Drawing again from the seed's own stream until
+a draw meets a rule changes only how the schedule was reached. Draw 30 was the
+first that met the wider rule. The draw, which `draw_schedule` and
+`direction_problems` in `analysis/k2_predictions.py` carry out: the runner's
+base rows over the arms in the order listed above, first row 0, 3, 1, 2, each
+next row the previous one plus one modulo 4; one generator, Python's
+`random.Random(20261224)`; a draw shuffles a copy of the base rows with its
+`shuffle` for each limit in turn, 420, 350, 280, 250, 220 W; pass p takes the
+limit's row (p - 1) modulo 4; a draw that breaks the rule is followed by the
+next draw from the same generator.
+
+Before block 1 the driver runs one warm-up arm-run, `baseline-pr33778-mtp1207`
+at 420 W over the 100 prompts, about 5.8 min, whose requests are not analysed.
+Phase M's first arm-run, `spec-mtpe-n1-pr33778-mtp1207`, started from a card
+at 41 C, and the card's first 1 s sample within 2 C of its working temperature
+(81 C) came 3.9 min after decoding began; the planning figures use Phase M's
+blocks 1 to 9 for that reason.
+
+**Settling after a change.** 16 blocks start at a limit other than the block
+before's. In the probe the card's temperature and clocks moved for minutes
+after a change: after setting 280 W from 420 W it went from 81 C at the last
+sample before to 78 C at the first after, 1.6 s later, then to 72 C and from
+1830 to 1845 MHz in 205 s, and stood at 72 C 300 s after; after setting 220 W
+from 280 W it went from 72 C at the last sample before to 71 C at the first
+after, 1.2 s later, then to 65 C and from 1575 to 1620 MHz in 196 s, and stood
+at 65 C 300 s after. So after each change and its read-back the block's first
+arm's server is started, warmed up and sent Phase H's prompts in the file's
+order, its responses not analysed, until the 1 s temperatures over the last
+120 s lie within 1 C of each other, highest less lowest, those 120 s all after
+the settling's first request; the settling stops at that point or 300 s after
+its first request, whichever comes first. The arm-run's first mark is sent
+after the settling request in flight has returned. The settling's length and
+its temperatures are recorded, and a block whose settling stopped at its cap
+is described with it. The span lies after the server's start and warm-up
+because those cool the card and its first requests warm it again: between
+Phase M's adjacent arm-runs, a median of 17.5 s apart, the card cooled by 11
+to 14 C, from its temperature at the end of the first arm-run to its lowest
+within the gap and the minute after, and compared at its two ends alone, such
+a dip and its recovery could read as settled. The probe's load ran on through
+each change, so its times by this rule, 205 s and 196 s, do not test that. The
+span is 120 s, not 60 s: over 60 s the probe would have settled after 72 s and
+103 s, while its temperature still fell.
+
+A crash or a hang while the card settles is recorded and reported by limit,
+arm and class, outside the crash rule and outside any arm-run. A hang stops
+the run, as in Phase M. After a crash the driver runs the block's crash gate,
+starts the server again, warms it up and settles from the beginning: the span
+and the cap both count from the new attempt's first request, so the arm-run
+never starts on a server just restarted. A block's settling starts again after
+a crash at most two times; a third crash during it stops the run, as a load
+failure stops Phase M's. An arm-run's first mark is sent only after one whole
+settling that nothing interrupted.
+
+So in a block entered by a change the first arm-run runs on the server the
+card settled with, and the block's other arm-runs each follow a server's stop
+and start. At 420 and 220 W that position falls on two arms alone (no
+speculation and depth 3 at 420 W, no speculation and depth 2 at 220 W), and at
+the other limits on each arm once. The described reading of questions 1 and 3
+without each block's first arm-run covers it.
+
+**The limit.** Set only between arm-runs, with no server of the run alive: the
+driver runs `sudo -n -k nvidia-smi -i 0 -pl W` and then reads `power.limit`,
+`enforced.power.limit` and NVML's enforced limit until all three read W. It
+reads them every 0.5 s for up to 15 s a try, three tries in all, and stops the
+run when they never agree. The wait is needed: in the probe's first run
+`power.limit` read the new value at once while the enforced value still read
+the old one (280 and 420 after setting 280 W; 420 and 280 after setting 420 W,
+three reads each within one second). In its second run every change agreed
+within 0.54 s. Then, still with no server alive, the driver runs
+`bench/gpu_state.sh --expect-zeroed GMAX,MMAX` with the block's limit, which
+reads the enforced value too, so that stock clocks are checked at every block.
+The runner reads the enforced value again before each arm-run's server starts
+and after it stops, and the sampler records it once a second; an arm-run
+counts only if every reading equals its block's limit. The driver records each
+setting, each read and the time it took in `power.txt`. `bench/gpu_state.sh
+--expect` reads `power.limit` and not the enforced value, and in the probe's
+first run it passed while the enforced value still read 280 W; every check in
+this phase reads both.
+
+**Defaults.** Left as found: no locked clocks and no application clocks, the
+fan under the driver's control, persistence mode as found. The boot service
+sets 450 W at every boot (`HOST_CHANGES.log`), and every driver in `bench/`
+refuses to start unless the limit is 420 W; every one but `bench/run_b.sh`
+sets 420 W again at its end. Besides the offsets, the limit is the only
+setting Phase K changes.
+
+**Rules.** Phase M's "Rules" apply, with its resume, retry rounds by request,
+crash classes P, D and O and crash rule, each MTP arm tested against no
+speculation, with these changes:
+
+- A request's server must name the #33778 build's commit, have its libraries
+  and name the new file as the model it loads, and an MTP server must create
+  its draft context against it, as in Phase M.
+- A request unanswered within 120 s while its server lives is a hang, the same
+  rule as Phase M's. Taken to 220 W at beta = 1, the longest request of Phase
+  M's blocks 1 to 9 would take 7.2 s.
+- Each retry runs at its request's limit, set, waited for and checked as above
+  before its runner invocation starts, with no server alive, and after the
+  same settling.
+- After a crash the crash gate is `bench/gpu_state.sh --expect-zeroed` with
+  the block's limit, which reads the enforced value; a failure stops the run,
+  as in Phase G.
+- The crash rule applies at each limit: an MTP arm fails it at a limit when
+  its D and O crashes there, against no speculation's there, give a one-sided
+  exact binomial p below 0.05, weighted by prompt tokens as in Phase G. A
+  failing arm's comparisons at that limit are not judged and its predictions
+  there are not scored. Crashes are reported by limit and class whatever the
+  rule finds. Phases M and I ran at stock clocks with no Xid line; no cap
+  below 420 W has run at stock clocks.
+- A prompt is left out of every rate comparison if any counted request for it
+  fails Phase A's 32-token or ending rule. A rate comparison needs, for each
+  prompt kept, three of the four passes in which all of its requests counted;
+  with more than ten of the 100 prompts left out or short of passes it is not
+  judged. An energy comparison needs three passes in which every window it
+  uses has a figure; a limit with fewer is not judged for it.
+
+No verdict is computed from a run without `RUN_COMPLETE`, a pilot, a schedule
+or a retry's manifest that differs from the registered one, a prompt file
+whose sha256 differs from the one above, a build whose tree or libraries
+differ from its record, a model file whose sha256 differs from the one above
+or a server log or draft context that names another file, or a run that wrote
+`OFFSETS_NOT_RESTORED` or `POWER_NOT_RESTORED`.
+
+**Analysis.** A comparison within a limit is Phase M's estimator for the rate:
+the log ratio of two arms' requests for a prompt in one pass, averaged over
+the passes where both counted and then over prompts, with Phase A's prompt and
+block terms and Welch-Satterthwaite degrees of freedom. For the energy per
+token it is the log ratio of two windows in one pass, averaged over the
+passes, with a t interval over them, passes less one degrees of freedom: two
+arms at a limit, or one arm at two limits. Across limits, an arm at a limit is
+paired with itself at 420 W, or at the other limit, in the same pass. Every
+energy verdict, question 2's choice on energy and question 3's limit of least
+energy among them, is computed from the counter and from the integral; it
+stands when both readings give it, and when they differ there is no verdict,
+which the report states. Families, Bonferroni within each, none across them:
+
+- **Known negative:** for each arm, its rate in block 20 (420 W) over its rate
+  in block 1 (420 W), per prompt, a 90 % t interval over prompts, which must
+  lie within 0.99 to 1.01 for every arm (no correction: it holds only if all
+  four do). It shows that the session's drift and one pair of arm-runs come to
+  less than 1 %. If it fails for any arm, question 3 gives no verdicts and its
+  estimates are reported; questions 1 and 2 compare arm-runs within a block
+  and stand. The two ends' energy per token is described with its interval and
+  gates nothing.
+- **Question 1:** each of the six pairs at each limit, 99.83 % for the rate
+  and the same for the energy per token, each family over its 30 comparisons:
+  higher, lower, or not shown.
+- **Question 2:** at each limit, Phase A's rule over depths 1 to 3, once on
+  the rate and once on the energy per token. The reference is the depth with
+  the best estimate, the highest rate or the least energy; a depth is near it
+  unless it is shown more than 2 % worse, its ratio to the reference having a
+  one-sided 97.5 % bound (Phase A's 95 %, Bonferroni over the two others) past
+  0.98, an upper bound below 0.98 for the rate and a lower bound above 1 /
+  0.98 for the energy; the choice is the smallest near depth. The rule is
+  applied at each limit alone, as a choice with no correction across the
+  limits. `phase_a` in `analysis/k2_predictions.py` applies it.
+- **Question 3:** each arm at each limit below 420 W over itself at 420 W,
+  99.69 % for the rate and the same for the energy per token, each over its 16
+  comparisons: lower, higher, or not shown. The highest limit at which an
+  arm's rate is shown lower is reported; whether a limit is shown depends on
+  the arm's precision, which differs between the arms (Size and precision), so
+  the arms are not compared on it. The limit of least energy is Phase A's rule
+  over the five limits: the reference is the limit of least energy per token,
+  a limit is near it unless its energy over the reference's has a one-sided
+  98.75 % lower bound (Phase A's 95 %, Bonferroni over the four others) above
+  1 / 0.98, and the choice is the highest near limit, the one that costs the
+  least rate. `highest_shown` and `least_energy_limit` there apply them.
+- **The readings:** described, not judged: each window's counter over its
+  integral, their mean and range by limit and arm, and the windows outside the
+  tolerance.
+
+Two controls are described and not judged: whether each arm's text, reasoning
+and answer, at a limit equals its text at 420 W in the same pass, which shows
+that the limit changes the speed and the power and not the computation
+(prediction 2; in Phase M each arm's text in blocks 2 to 9 was its block-1
+text in 800 of 800 pairs); and whether each capped window's mean field-186
+power lies at or below its limit. Described as well: every energy figure less
+the floor; questions 1 and 3 without each block's first arm-run, which runs
+right after the settling; each block's settling; power, SM and memory clocks,
+temperature, the fan and the clock event reasons in decode windows, by arm and
+limit; acceptance and tokens a step by arm and limit; crashes by limit, arm
+and class; every Xid line.
+
+**Decision.** None. Later phases keep 420 W, stock clocks, the #33778 build,
+the new file and the depth Phases M and I set; their comparisons with Phases G
+to J rest on 420 W. Every outcome below leaves the settings as they are, and
+the README reports it:
+
+- Depth 2 best on both the rate and the energy at every limit: the README says
+  that depth 2 holds under these caps too.
+- Another depth best at some limit, on either, 420 W included, where Phases M
+  and I chose depth 2: the README reports it with the limit; a later phase
+  that runs under a cap, or that revisits the depth, registers its choice from
+  it.
+- Question 2 not decided at a limit, by the crash rule, by more than ten
+  prompts left out, by fewer than three passes of energy figures or by
+  readings that disagree: the README says why.
+- A limit below 420 W whose energy per token is shown lower while its rate is
+  not shown more than 2 % lower (the rate's lower bound at question 3's level
+  above 0.98): the README reports the trade-off. Running later phases at that
+  limit would need a phase registered for it, since every comparison so far
+  rests on 420 W.
+- An arm failing the crash rule at a reduced limit: the README reports it with
+  the crashes; nothing else follows here.
+- Windows whose readings differ by more than the tolerance: their energy
+  figures are left out, and a comparison left with fewer than three passes is
+  not judged. If the windows of a limit fail it in more than one pass, the
+  next step is a registered revision with an external meter before energy is
+  read again at that limit.
+- The known negative failing: question 3 gives no verdicts, and the next step
+  is a registered rerun of the across-limit comparisons before anything else
+  reads them.
+
+**Predictions.** From `analysis/k2_predictions.py`, a derivation and not
+evidence; the numbered list below is printed there word for word. Its model
+takes each arm's decode-window power at 420 W in Phase M (P0) and L1's power
+block: below P0 a cap L leaves the arm x = kappa L / P0 of that power, where
+kappa, 0.992, is the share of the limit L1's capped invocations drew; the rate
+falls to x ** beta and the decode windows' energy per token to x ** (1 - beta)
+of their values at 420 W, with beta 0.272 to 0.604 from L1's two rounds at
+220 W (0.437 from their means), the rest of a window's energy taken as
+unchanged. Beta comes from 220 W and not 280 W because at 280 W the cap left x
+= 0.878 and 0.888, a small log x against tg128's 4.1 % between rounds at an
+unbound limit. L1 ran llama-bench on the old file with the offsets, and 250 W
+lies between its limits. A direction is predicted where the model makes the
+verdict at least 0.8 likely at every beta, each estimate's standard error
+drawn as a t interval estimates it, se times the root of a chi-square over its
+degrees of freedom, in the probabilities and in the simulations alike;
+`analysis/k2_predictions_output.md` gives each probability.
+
+1. The known negative holds for every arm.
+2. At every limit below 420 W each arm's text, reasoning and answer, equals
+   its text at 420 W in the same pass in at least 98 % of its (prompt, pass)
+   pairs.
+3. Every window's two readings agree within the tolerance, 0.4 %.
+4. Question 1: depth 1 against no speculation, faster at every limit and less
+   energy per token at every limit; depth 2 against no speculation, faster at
+   every limit and less energy per token at every limit; depth 3 against no
+   speculation, faster at every limit and less energy per token at every
+   limit; depth 2 against depth 1, faster at every limit and less energy per
+   token at every limit; depth 3 against depth 1, faster at every limit and
+   less energy per token at every limit below 420 W; depth 3 against depth 2,
+   more energy per token at 420 W. No other direction is predicted.
+5. Question 2: Phase A's form gives depth 2 on the rate at every limit and on
+   the energy per token at every limit.
+6. Question 3: the rate of no speculation, depth 1 and depth 2 is lower than
+   at 420 W at 280, 250 and 220 W; the rate of depth 3 is lower than at 420 W
+   at every limit below 420 W; the energy per token of no speculation, depth 1
+   and depth 2 is lower than at 420 W at 280, 250 and 220 W; the energy per
+   token of depth 3 is lower than at 420 W at every limit below 420 W.
+7. The highest limit at which the rate is shown lower than at 420 W is 350 W
+   for depth 3; it is not predicted for no speculation, depth 1 and depth 2.
+   The limit of least energy per token by Phase A's form over the limits is
+   220 W for every arm.
+
+Predictions 4 to 7 rest on a model fitted to two llama-bench invocations at
+one limit with the offsets. The model has no turn within these limits: it puts
+every arm's least energy per token at the lowest, 220 W, so a limit of least
+energy above it refutes it. Under the model the depths' rate ratios to each
+other are the same at every limit at which both are capped, since each keeps
+its own share of its power, and depth 3, which draws the most, loses the most;
+their energy ratios move a little, as the rest of a window's energy weighs
+differently (depth 1 over no speculation 0.8049 at 350 W and 0.8078 at 220 W
+at the middle beta). Prediction 7's highest limit shown lower is predicted
+only where the model gives that limit, and no other, at least 0.8 likely at
+every beta, by simulation. Prediction 2 is scored on the counts of (prompt,
+pass) pairs in which both requests counted, and prediction 3 on every window
+with both readings, whatever the families give. Any other prediction is not
+scored when a comparison it uses is not judged or gives no verdict, or when it
+involves an arm that fails the crash rule at that limit, with one exception:
+in a run without verdicts prediction 1 alone is scored, on the known
+negative's intervals, when the known negative was judged and the run's prompt
+file, build and file are the registered ones.
+
+**Size and precision.** Phase M's terms by prompt and block, over its blocks 1
+to 9, stand for this run's; the energy terms come from its 1 s trace over each
+arm-run, `power.draw`, which the probe put within 0.15 % of the counter over
+windows of 60 s or more. With 100 prompts and four passes, question 1's
+half-widths are, for the rate, 1.82 % (depth 1 over no speculation), 3.81 %
+(depth 2 over no speculation), 5.41 % (depth 3 over no speculation), 2.35 %
+(depth 2 over depth 1), 3.83 % (depth 3 over depth 1), 2.23 % (depth 3 over
+depth 2); and for the energy per token, with three degrees of freedom (t
+10.87), 4.99 %, 4.35 %, 4.05 %, 3.30 %, 3.08 %, 1.79 % in the same order.
+Question 3's are, for the rate, 0.31 %, 1.28 %, 1.58 %, 0.40 %, and for the
+energy, 4.30 %, 3.98 %, 2.83 %, 2.23 % (no speculation and depths 1, 2 and 3),
+the rate with a prompt term of beta high times the log SD of each arm's decode
+power over prompts. The known negative's 90 % half-widths are 0.06 %, 0.10 %,
+0.11 %, 0.10 %, and it holds with nothing drifting with probability 1.000,
+0.991, 0.959, 1.000. Energy per token is read per window, so its error has as
+many degrees of freedom as passes less one: question 1's energy widths are
+wide, and the depths' differences in energy are shown only where they are
+large.
+
+**Cost.** 20 blocks, 80 arm-runs, 8,000 requests, a warm-up arm-run, two floor
+windows and 16 settlings: with each settling as long as the probe's longest by
+the rule, 205 s, 8.23 h at the model's middle beta and 9.34 h at beta = 1, the
+pessimistic case; with every settling at its cap, 9.76 h at beta = 1. That is
+over the 9 h first aimed for and within the budget of 10 h, and nothing is cut
+for it. A block takes 19.4 min at 420 W and 23.9 min at 220 W at the middle
+beta, before settling. Eight passes, two squares at each limit, would take
+19.37 h with every settling at its cap. The rule: whole squares at each limit,
+the most passes within 10 h at beta = 1 with every settling at its cap. The
+load pilot, crashes and retries add to it. No crash is planned for: Phase M's
+10,000 requests and Phase I's 3,600 had none at stock clocks, but no cap below
+420 W has run at stock clocks.
+
+**Load pilot.** Before the run, `D_PILOT=load-k1`, with the offsets at 0. At
+each of the five limits, in descending order and with no server alive, the
+driver sets the limit, waits for it and checks the clocks as above, then
+starts each of the four arms once with the run's argv, warms it up and sends
+the first two of the 100 prompts, with the sampler and the counter's marks as
+in the run; at the end it restores 420 W. The pilot does not settle the card.
+A check then confirms what Phase M's control confirmed (each server's commit,
+the libraries' sha256, the model file named in each server's log and each MTP
+draft context, the MTP arms' logged `n_max`, `n_min`, `p_min` and
+`backend_sampling`, a baseline that drafts nothing, peak memory at least
+512 MiB under the 24,123 MiB CUDA reports, and stock clocks). It also confirms
+the mechanism of the energy readings: every change of the limit agreed in all
+three readings; the enforced value read each block's limit before and after
+each arm-run and in every record of the sampler; the counter was read exactly
+twice an arm-run, never between, and rose by a positive amount; both marks
+were confirmed and the window's ends met the rule on CLOCK_MONOTONIC above;
+and the card ended at 420 W with both readings and `bench/gpu_state.sh
+--expect` passing. And it confirms that field 186 was read across each arm-run
+with no gap above 0.25 s. A pilot arm-run lasts seconds, where the probe's two
+readings parted by up to several per cent, so the pilot's ratio of the two
+readings is described and gates nothing; the 0.4 % tolerance applies to the
+run's windows alone. The pilot keeps counts and the checks' outcomes, not the
+traces or timings, so that nothing from which a decode rate could be derived
+is kept. A crash at a limit in the pilot is recorded and changes nothing else.
+A failed check is a fault of the harness or the build: it is repaired and the
+pilot run again; the pilot changes nothing else. The run accepts a pilot of
+its own commit, or of an ancestor whose tree differs from the run's in this
+file alone.
+
+**Restore.** On every way out but SIGKILL the driver's EXIT trap, in this
+order: ignores INT, TERM, HUP and PIPE; stops the runner's session and this
+run's servers where they are (SIGSTOP); sets the clock offsets back to 100 and
+800 and reads back the offsets alone, up to three tries; sets the limit back
+to 420 W and waits for it as above, three tries, whether or not the offsets
+came back; and only then runs `bench/gpu_state.sh --expect` once, which
+requires both offsets as booted, the booted maximum clocks, the fan's state
+and 420 W, read as power.limit and as the enforced value. The limit's setter
+refuses while a server of the run is alive, with one exception: this restore,
+while the servers are stopped. If the limit does not read back as 420 W in all
+three readings, or `--expect` fails on the limit, the driver writes
+`POWER_NOT_RESTORED`. If the offsets do not read back, or `--expect` fails on
+anything else or does not finish, it writes `OFFSETS_NOT_RESTORED` with the
+items `--expect` named. Both are written if both apply, and each holds the
+command to run by hand. Then it ends the runner, its servers and the samplers,
+the sampler last so that its record shows 420 W again, reads the kernel log
+and releases the locks; only then, if either file was written, it removes
+`RUN_COMPLETE` and exits 3. The restore needs no flag: every run that passed
+its preflight sets 420 W in its EXIT trap and waits for it, whatever limit it
+last set. A restart of the boot service during the run applies 450 W and the
+offsets again: the sampler records the change, the arm-run under way does not
+count, the next check of the card fails and stops the run, and the restore
+then sets 420 W. A reboot ends the run with its driver and brings back 450 W,
+which the next driver's preflight refuses. A driver killed outright, SIGKILL
+included, cannot restore: the sampler checks its driver as the runner does
+(`BENCH_DRIVER_PID` and the process's state in `/proc`); finding it gone, it
+sets 420 W, waits for it as above, and writes in the run's directory what it
+did and the command that sets the clock offsets back by hand, which it does
+not set itself, then exits, so that the card is not left capped on a host
+other people use. An NVML error does not stop the sampler before that restore.
+A SIGTERM from the driver's own cleanup changes no limit. A limit set back by
+hand is recorded in `HOST_CHANGES.log`. `bench/gpu_state.sh` takes the limit
+it expects, 420 W unless told otherwise, and reads the enforced value beside
+`power.limit`.
+
+**What the harness must do.** Written out in `bench/K_HARNESS.md`:
+
+- `D_RUN=k1` and `D_PILOT=load-k1` in `bench/run_d.sh` beside m1, i1 and j1:
+  the four arms on the #33778 build and the new file, Phase M's server and
+  requests, the 100 prompts, the schedule (20261224, four passes, the blocks
+  and orders) checked against `analysis/k2_predictions_output.md`'s, a warm-up
+  arm-run, the settling after each change, one runner invocation per block
+  with the limit set before it, and retry rounds by request at each request's
+  limit; the prompt file's and the record's sha256, the new file's form (``
+  `path`, sha256 `hex`, N bytes ``) and the hang read from this section alone,
+  from its `## Phase K:` heading to the next `## ` heading, each exactly once
+  or the run refused.
+- Check the new file and its second file in the new file's directory against
+  their sha256 and sizes, without requiring the old first file or its
+  directory.
+- One command that sets the limit, `sudo -n -k nvidia-smi -i 0 -pl W`, the
+  same string in the preflight, the run, the restore and the sampler (-k
+  ignores sudo's cached credentials without clearing them). The preflight runs
+  it with W = 420 once all three readings show 420 W, which changes nothing
+  and shows that sudo runs exactly that command without a password, as the
+  probe does: a sudoers rule matches the arguments too, and `sudo -l` would
+  not show it, since whether listing asks for a password follows sudoers'
+  listpw. Nothing in sudoers is read or changed.
+- A function that sets the limit only when no server of this run is alive (the
+  EXIT trap's restore, with the servers stopped, the one exception) and waits
+  until `power.limit`, `enforced.power.limit` and NVML's enforced limit all
+  read it, as above, at every change and at the restore, recording each
+  reading and the wait in `power.txt`, stops the run when they do not agree,
+  and at every change runs `bench/gpu_state.sh --expect-zeroed` with the
+  block's limit before any server starts.
+- `bench/gpu_state.sh` taking the expected limit, defaulting to 420 W, reading
+  `enforced.power.limit` beside `power.limit` and naming either when it
+  differs, with every in-run check and crash gate given the block's limit.
+- The settling: after each change, the block's first arm's server, started and
+  warmed up, sent Phase H's prompts until the rule above holds over a span
+  after the settling's first request or its cap is reached, the requests kept
+  apart from the arm-run's, the first mark sent after the request in flight
+  returns, and the settling's length, temperatures and whether it reached its
+  cap recorded with the block; a crash during it gated, the server restarted
+  and the settling begun again with its span and cap counted from the new
+  first request, at most two times a block, a third crash and a hang each
+  stopping the run, each recorded by limit, arm and class outside the crash
+  rule.
+- The EXIT trap's order above: the offsets' restore reading back the offsets
+  alone, the limit restored and waited for whether or not they came back, one
+  `--expect` after both, `POWER_NOT_RESTORED` for the limit and
+  `OFFSETS_NOT_RESTORED` for anything else `--expect` names or for an
+  `--expect` that does not finish, the exit after the cleanup.
+- A sampler in Python with ctypes on `libnvidia-ml.so.1`, on vCPU 11, as
+  `analysis/diag/nvml_energy_reads.py` reads the card, field 186 read as its
+  valueType says: field 186 every 0.1 s on a monotonic schedule, timed at the
+  midpoint of the clock readings around the call, with NVML's own timestamp
+  kept beside it and each change of the value marked. Once a second it records
+  the set and enforced values of the cap, the SM and memory clocks, the
+  temperature, the fan's speed, the performance state, the clock event reasons
+  and the memory in use. It reads the energy counter only when a mark arrives,
+  at once and beside a field-186 sample, records CLOCK_MONOTONIC before and
+  after the read with the mark's label, and confirms the mark; line by line
+  into the run's directory. It checks its driver as the runner does; when the
+  driver is gone it sets 420 W, waits for it, records both and the manual
+  command for the clock offsets, and exits, an NVML error not ending it first;
+  on a SIGTERM it only exits.
+- The sampler's 1 s record covering each whole arm-run with no gap over 2 s,
+  an arm-run with an empty or broken record counting for nothing; the driver,
+  while it waits for the runner, reads the record's last line once a second
+  and stops the run when no line has come for 2 s, or the sampler's process is
+  gone.
+- The runner: each request's send and response times on CLOCK_MONOTONIC; the
+  two marks around each arm-run's span, each waited for a bounded time, the
+  second before the server is stopped; an arm-run whose mark was not confirmed
+  in time kept for its rates and left without energy; the marks, their times
+  and the enforced value before and after each arm-run in the arm-run's
+  record; the driver writing the marks for the floor windows, after waiting
+  for P8.
+- A guard on this section's addenda narrowed to request limits and the hang:
+  Phase M's guard would refuse any addendum that names a power limit beside a
+  number of seconds. It refuses a number of seconds in a sentence of an
+  addendum that also holds "request", "hang", "unanswered", "time out", "timed
+  out", "timeout", "give up" or "wait", the seconds written as "s", "second"
+  or "seconds".
+- `bench/d_argv_check.py` and `analysis/d_report.py`'s `RUNS["k1"]` for the
+  four arms, the new file, the 20 blocks and the seed.
+- The report, `analysis/k_report.py`, with the metrics, families, rules,
+  controls, described figures and predictions above, the heat by window and
+  limit and each block's settling among them, which reproduces its output byte
+  for byte from the run's directory.
+- Tests with a fake `nvidia-smi` and a fake NVML that never touch the card: an
+  enforced value that lags a change by some reads (waited for) and one that
+  never follows (the run stopped); a limit read back otherwise by
+  `power.limit` alone, by the enforced value alone and by NVML alone; the set
+  refused while a server lives; the restore on every way out (a normal end, a
+  refusal, INT, TERM, HUP, PIPE, a failed crash gate, a hang, SIGKILL of the
+  driver) and `POWER_NOT_RESTORED` when it fails; an NVML error in the
+  sampler's own restore; a crash in block 2 and one in the first capped block
+  after a 420 W block, each ending with the card back at 420 W; the offsets
+  restored while the card is still capped, without `OFFSETS_NOT_RESTORED`; the
+  limit restored after a failed offset restore; `bench/gpu_state.sh` at every
+  limit, with the enforced value lagging; the settling at its rule, at its
+  cap, through a dip and recovery across the server's start, after a crash
+  during it, and with a prompt that crashes every time it is sent (the run
+  stopped at the third crash); the marks (two counter reads an arm-run, none
+  between, each confirmed, the second before the server stops), a mark not
+  confirmed, and windows whose ends break the rule on CLOCK_MONOTONIC; the
+  sampler's sample times, a stalled sampler, and its restore of 420 W when its
+  driver dies; a field value of each type and one refused; the sudo check; the
+  schedule and the prompt list against the output's; every existing run's argv
+  and requests unchanged. Tests over limits or arms loop over all five or all
+  four, and each new guard has a mutation in `tests/mutate.py` that the suite
+  kills.
+
+**Not in this phase.** The stock build; the old file; depths above 3; thinking
+off; requests in flight; long prompts; responses past 512 tokens; streaming;
+limits above 420 W and below 220 W; the clock offsets; locked clocks; the
+energy of the CPU, the memory and the host; an external power meter, and so
+the sensor's own calibration.
