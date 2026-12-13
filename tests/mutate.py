@@ -10285,7 +10285,7 @@ MUTATIONS += [
      '    if [ "$KZ" = 1 ]; then :\n    elif timeout', '    if false; then :\n    elif timeout',
      f'{T}.TheDriverRunsK1.test_every_way_out_restores_420_w_after_the_offsets'),
     ("KH-74 the sampler is not watched while the runner runs", 'bench/run_d.sh',
-     '  [ "$KZ" = 1 ] && k_watch', '  :',
+     '  [ "${KZ:-0}" = 1 ] && k_watch', '  :',
      f'{T}.TheDriverRunsK1.test_a_stalled_or_gone_sampler_stops_the_run'),
     ("KH-75 a sampler gone is not seen", 'bench/run_d.sh',
      '    alive ksampler || die "the energy sampler is gone"', '    true',

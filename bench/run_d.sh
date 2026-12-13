@@ -1305,7 +1305,7 @@ run_square() {
     "${ZERO_ENV[@]}" taskset -c "$CLIENT_CPUS" python3 bench/retest_runner.py > "$OUT/$dir.console" 2>&1 \
     || die "the runner did not start"
   # Phase K: the energy sampler watched while the runner runs
-  [ "$KZ" = 1 ] && k_watch
+  [ "${KZ:-0}" = 1 ] && k_watch
   wait "${WAITPID[runner]}"; local rc=$?
   unset "WAITPID[runner]"; rm -f "$PIDS/runner"
   echo "[$(date +%T)] $dir exited $rc"
