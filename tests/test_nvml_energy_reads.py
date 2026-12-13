@@ -356,17 +356,24 @@ class TheChecks(unittest.TestCase):
         class Done:
             def __init__(self, rc):
                 self.returncode, self.stdout, self.stderr = rc, "", ""
-        p = P.Probe(Path("/nonexistent/out"), locks=[])
+        # sudo runs nvidia-smi itself, read only, the cache ignored; a refusal, an rc of 0 without a number
+        # and a number each decide it
+        for rc, out, refused in ((1, "", True), (0, "", True), (0, "Password required", True), (0, "420.00 W", False)):
+            calls.clear()
+            p = P.Probe(Path("/nonexistent/out"), locks=[])
 
-        def run(argv, timeout=60):
-            calls.append(list(argv))
-            return Done(1 if argv[:2] == ["sudo", "-n"] else 0)
-        p.run = run
-        with self.assertRaises(SystemExit) as e:
-            p.host_checks()
-        self.assertIn("without a password for nvidia-smi", str(e.exception))
-        self.assertEqual(calls[0][:4], ["sudo", "-n", "-k", "-l"])
-        self.assertTrue(calls[0][4].endswith("nvidia-smi"))
+            def run(argv, timeout=60, rc=rc, out=out):
+                calls.append(list(argv))
+                d = Done(rc if argv[:2] == ["sudo", "-n"] else 0)
+                d.stdout = out if argv[:2] == ["sudo", "-n"] else ""
+                return d
+            p.run = run
+            with self.subTest(rc=rc, out=out), self.assertRaises(SystemExit) as e:
+                p.host_checks()
+            self.assertEqual("without a password for nvidia-smi" in str(e.exception), refused)
+            self.assertEqual(calls[0][:3], ["sudo", "-n", "-k"])
+            self.assertTrue(calls[0][3].endswith("nvidia-smi"))
+            self.assertEqual(calls[0][4:], ["-i", "0", "--query-gpu=power.limit", "--format=csv,noheader"])
 
 
 class Arithmetic(unittest.TestCase):

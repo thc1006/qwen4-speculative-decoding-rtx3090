@@ -45,6 +45,8 @@ Phase I's report (`analysis/i_report_i1_20261212_075103.md`, responses of up to 
 
 Phase M's decode windows, blocks 1 to 9, the 1 s trace's clock event reasons: samples with software thermal slowdown (0x20), hardware thermal slowdown (0x40) and the hardware power brake (0x80), and the highest temperature: `baseline-pr33778-mtp1207` 0, 0 and 0 of 2887, 83 C; `spec-mtpe-n1-pr33778-mtp1207` 25, 0 and 0 of 2288, 84 C; `spec-mtpe-n2-pr33778-mtp1207` 5, 0 and 0 of 2115, 83 C; `spec-mtpe-n3-pr33778-mtp1207` 20, 0 and 0 of 2101, 83 C. Over the four arms, 0.53 % of the samples had software thermal slowdown.
 
+Between Phase M's adjacent arm-runs (all ten arms, a gap of at most 60 s), while one server stopped and the next started and warmed up, a median of 17.5 s, the card's 1 s temperature fell by 11 to 14 C (median 13 C) from the end of the first arm-run to its lowest within the gap and the minute after, over 99 such gaps.
+
 In Phase M each arm's text (reasoning and answer, as Phase A reads it) in blocks 2 to 9 against its text in block 1, the same prompt: `baseline-pr33778-mtp1207` 800 of 800 the same; `spec-mtpe-n1-pr33778-mtp1207` 800 of 800 the same; `spec-mtpe-n2-pr33778-mtp1207` 800 of 800 the same; `spec-mtpe-n3-pr33778-mtp1207` 800 of 800 the same.
 
 ## Inputs from Phase L1's power block
@@ -104,7 +106,7 @@ The counter over the 1 s power, the largest distance of the log ratio over the w
 
 Field 186 in the probe: 26,236 of 32,796 consecutive reads repeated the one before; its value changed 6,560 times, 6,538 of the 6,559 intervals between changes within 0.05 s of 0.5 s (median 0.500 s). NVML's timestamp of a read lay 0.4 to 1.1 ms before the midpoint of the call: it is the time of the query, not of the measurement. Over the 1 s windows the largest distance, 7.58 %, is one window, the probe's last (220 W): the counter 107.88 % of the field-186 integral and 107.93 % of the 1 s power. Without it the largest is 2.62 %, the SD 0.78 % (with it 1.81 %), the median -1.18 %. Field 186's times moved by -0.5 s, -0.2 s, +0.2 s, +0.5 s move those other 1 s ratios by at most 2.61 %, 0.30 %, 0.26 %, 0.38 % respectively.
 
-After each change of the limit in the probe, the time until the temperature had moved by at most 1 C over the last 120 s, the temperature and SM clock then, and the temperature 300 s after the change: 420 to 280 W 202 s, 78 to 72 C, 1830 to 1845 MHz, 72 C; 280 to 220 W 196 s, 71 to 65 C, 1575 to 1620 MHz, 65 C. With a span of 60 s: 420 to 280 W 72 s, 78 to 74 C; 280 to 220 W 103 s, 71 to 66 C, after which the temperature still fell.
+After each change of the limit in the probe (its reads of nvmlDeviceGetPowerUsage every 0.25 s): the last temperature before the change and the first after, the seconds between, the time until the 1 s temperatures over the last 120 s lay within 1 C of each other, the temperature and SM clock then, and the temperature 300 s after the change: 420 to 280 W 81 to 78 C in 1.6 s, settled after 205 s at 72 C, 1830 to 1845 MHz, 72 C; 280 to 220 W 72 to 71 C in 1.2 s, settled after 196 s at 65 C, 1575 to 1620 MHz, 65 C. With a span of 60 s: 420 to 280 W 72 s, 78 to 74 C; 280 to 220 W 103 s, 71 to 66 C, after which the temperature still fell.
 
 The tolerance between the two readings of a window: the largest |log(counter / field 186)| over the probe's windows of 60 s or more, 0.152 %, times 2, rounded up to 0.1 %: 0.4 %.
 
@@ -116,32 +118,32 @@ The idle probe (`analysis/diag/nvml_energy_reads_output.txt`) puts at most 1.96 
 
 ## The schedule
 
-4 passes, alternately descending and ascending; at each limit the rows of a 4 x 4 Williams square, one a pass, in an order drawn with seed 20261224, drawn again from the same generator until the arms first after a change meet the rule: draw 6 was the first that did. 16 blocks start after a change of the limit.
+4 passes, alternately descending and ascending; at each limit the rows of a 4 x 4 Williams square, one a pass, in an order drawn with seed 20261224, drawn again from the same generator until the arms first after a change meet the rule: draw 30 was the first that did. 16 blocks start after a change of the limit.
 
 | block | pass | limit, W | arms in order |
 |---|---|---|---|
-| 1 | 1 | 420 | `baseline-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207` |
+| 1 | 1 | 420 | `spec-mtpe-n1-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207` |
 | 2 | 1 | 350 | `spec-mtpe-n1-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207` |
 | 3 | 1 | 280 | `baseline-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207` |
-| 4 | 1 | 250 | `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207` |
-| 5 | 1 | 220 | `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `baseline-pr33778-mtp1207` |
-| 6 | 2 | 220 | `baseline-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207` |
-| 7 | 2 | 250 | `spec-mtpe-n1-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207` |
-| 8 | 2 | 280 | `spec-mtpe-n1-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207` |
+| 4 | 1 | 250 | `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `baseline-pr33778-mtp1207` |
+| 5 | 1 | 220 | `baseline-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207` |
+| 6 | 2 | 220 | `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207` |
+| 7 | 2 | 250 | `baseline-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207` |
+| 8 | 2 | 280 | `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `baseline-pr33778-mtp1207` |
 | 9 | 2 | 350 | `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `baseline-pr33778-mtp1207` |
-| 10 | 2 | 420 | `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207` |
+| 10 | 2 | 420 | `baseline-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207` |
 | 11 | 3 | 420 | `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `baseline-pr33778-mtp1207` |
 | 12 | 3 | 350 | `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207` |
-| 13 | 3 | 280 | `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `baseline-pr33778-mtp1207` |
-| 14 | 3 | 250 | `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `baseline-pr33778-mtp1207` |
-| 15 | 3 | 220 | `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207` |
+| 13 | 3 | 280 | `spec-mtpe-n1-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207` |
+| 14 | 3 | 250 | `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207` |
+| 15 | 3 | 220 | `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `baseline-pr33778-mtp1207` |
 | 16 | 4 | 220 | `spec-mtpe-n1-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207` |
-| 17 | 4 | 250 | `baseline-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207` |
+| 17 | 4 | 250 | `spec-mtpe-n1-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207` |
 | 18 | 4 | 280 | `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207` |
 | 19 | 4 | 350 | `baseline-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207` |
-| 20 | 4 | 420 | `spec-mtpe-n1-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207` |
+| 20 | 4 | 420 | `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207` |
 
-The arms first in a block entered by a step down and by a step up: 350 W down depth 1 and depth 3, up depth 2 and no speculation; 280 W down no speculation and depth 2, up depth 1 and depth 3; 250 W down depth 3 and depth 2, up depth 1 and no speculation.
+The arms first in a block entered by a step down and by a step up: 350 W down depth 1 and depth 3, up depth 2 and no speculation; 280 W down no speculation and depth 1, up depth 2 and depth 3; 250 W down depth 2 and depth 3, up no speculation and depth 1; 220 W down no speculation and depth 2, entered by no step up.
 
 ## Precision
 
@@ -247,17 +249,17 @@ Question 3, each arm at a limit against itself at 420 W, lower (rate / energy):
 | `spec-mtpe-n2-pr33778-mtp1207` | 0.622 / 0.493 | 1.000 / 1.000 | 1.000 / 1.000 | 1.000 / 1.000 |
 | `spec-mtpe-n3-pr33778-mtp1207` | 1.000 / 0.925 | 1.000 / 1.000 | 1.000 / 1.000 | 1.000 / 1.000 |
 
-Question 2, the share of draws in which Phase A's form gives depth 2 (the least over the betas), 20,000 draws: 420 W rate 0.999, energy 1.000; 350 W rate 1.000, energy 1.000; 280 W rate 1.000, energy 1.000; 250 W rate 1.000, energy 1.000; 220 W rate 1.000, energy 1.000.
+Question 2, the share of draws in which Phase A's form gives depth 2 (the least over the betas), 20,000 draws: 420 W rate 0.998, energy 1.000; 350 W rate 1.000, energy 1.000; 280 W rate 1.000, energy 1.000; 250 W rate 1.000, energy 1.000; 220 W rate 1.000, energy 1.000.
 
-The least-energy limit by Phase A's form over limits is 220 W with probability (the least over the betas): `baseline-pr33778-mtp1207` 0.947; `spec-mtpe-n1-pr33778-mtp1207` 0.973; `spec-mtpe-n2-pr33778-mtp1207` 1.000; `spec-mtpe-n3-pr33778-mtp1207` 1.000.
+The least-energy limit by Phase A's form over limits is 220 W with probability (the least over the betas): `baseline-pr33778-mtp1207` 0.848; `spec-mtpe-n1-pr33778-mtp1207` 0.880; `spec-mtpe-n2-pr33778-mtp1207` 0.987; `spec-mtpe-n3-pr33778-mtp1207` 0.999.
 
 Question 3, the highest limit at which the rate is shown lower than at 420 W, by simulation, 20,000 draws a beta, the share at beta low / mid / high:
 
 | arm | 350 W | 280 W | 250 W | 220 W | none |
 |---|---|---|---|---|---|
-| `baseline-pr33778-mtp1207` | 0.443 / 1.000 / 1.000 | 0.557 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 |
-| `spec-mtpe-n1-pr33778-mtp1207` | 0.002 / 0.649 / 1.000 | 0.998 / 0.351 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 |
-| `spec-mtpe-n2-pr33778-mtp1207` | 0.583 / 1.000 / 1.000 | 0.417 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 |
+| `baseline-pr33778-mtp1207` | 0.551 / 0.982 / 1.000 | 0.449 / 0.018 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 |
+| `spec-mtpe-n1-pr33778-mtp1207` | 0.246 / 0.642 / 0.922 | 0.754 / 0.358 / 0.078 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 |
+| `spec-mtpe-n2-pr33778-mtp1207` | 0.621 / 0.971 / 1.000 | 0.379 / 0.029 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 |
 | `spec-mtpe-n3-pr33778-mtp1207` | 1.000 / 1.000 / 1.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 |
 
 ## Cost
@@ -274,15 +276,15 @@ Minutes an arm-run and a block at each limit, beta mid / high / 1:
 
 From Phase M's run: an arm-run took 18.0 s beyond its requests and a request 0.118 s beyond its decode. Below 420 W both a request's decode and that overhead are divided by the model's rate ratio; the arm-run's overhead is not.
 
-Hours, with no settling, with 202 s of it after each change (the probe's longest by the rule) and with 300 s (its cap):
+Hours, with no settling, with 205 s of it after each change (the probe's longest by the rule) and with 300 s (its cap):
 
 | passes | settling | beta low | beta mid | beta high | beta = 1 |
 |---|---|---|---|---|---|
 | 4 | none | 7.03 | 7.31 | 7.62 | 8.43 |
-| 4 | probe | 7.93 | 8.21 | 8.52 | 9.33 |
+| 4 | probe | 7.95 | 8.23 | 8.53 | 9.34 |
 | 4 | cap | 8.37 | 8.65 | 8.95 | 9.76 |
 | 8 | none | 13.92 | 14.48 | 15.09 | 16.71 |
-| 8 | probe | 15.72 | 16.28 | 16.88 | 18.50 |
+| 8 | probe | 15.74 | 16.30 | 16.91 | 18.53 |
 | 8 | cap | 16.58 | 17.14 | 17.75 | 19.37 |
 
 The rule: whole Williams squares at each limit, the most passes within 10 h at beta = 1 with settling at its cap; 4 passes, 20 blocks, 80 arm-runs, 8,000 requests. The longest request of Phase M's blocks 1 to 9, taken to 220 W at beta = 1, would take 7.2 s (`spec-mtpe-n3-pr33778-mtp1207`), 16.7 times within the 120 s after which a request is a hang.
@@ -301,4 +303,4 @@ Phase A's threshold 0.98; the longest gap between field-186 samples a window may
 6. Question 3: the rate of no speculation, depth 1 and depth 2 is lower than at 420 W at 280, 250 and 220 W; the rate of depth 3 is lower than at 420 W at every limit below 420 W; the energy per token of no speculation, depth 1 and depth 2 is lower than at 420 W at 280, 250 and 220 W; the energy per token of depth 3 is lower than at 420 W at every limit below 420 W.
 7. The highest limit at which the rate is shown lower than at 420 W is 350 W for depth 3; it is not predicted for no speculation, depth 1 and depth 2. The limit of least energy per token by Phase A's form over the limits is 220 W for every arm.
 
-44 blocks of text; `--section` prints them wrapped at 78 columns.
+45 blocks of text; `--section` prints them wrapped at 78 columns.

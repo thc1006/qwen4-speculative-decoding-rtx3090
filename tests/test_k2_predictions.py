@@ -279,7 +279,7 @@ class TheProbes(unittest.TestCase):
     def test_the_settling_rule_on_the_probe_and_on_a_made_trace(self):
         got = K.probe_settling()
         self.assertEqual([(a, b) for a, b, *_ in got], [(420, 280), (280, 220)])
-        self.assertEqual([round(x[2]) for x in got], [202, 196])
+        self.assertEqual([round(x[2]) for x in got], [205, 196])
         self.assertEqual([round(x[2]) for x in K.probe_settling(60)], [72, 103])
         # a card cooling 1 C every 30 s for 240 s, then flat: settled at the first second at least 120 s after
         # the change whose temperature is within 1 C of the one 120 s before
@@ -287,6 +287,9 @@ class TheProbes(unittest.TestCase):
                  "temp_c": str(80 - min(max(i - 10, 0), 240) // 30), "sm_mhz": "1800"} for i in range(0, 700)]
         t = K.probe_settling(120, rows)[0][2]
         self.assertEqual(t, 330.0)       # 72 C from 250 s on, 73 C at 220 s: within 1 C at 340 s, 330 s after
+        # a dip and its recovery: the two ends of a span across it agree, the spread over it does not
+        dip = [dict(r, temp_c="74" if 15 <= int(r["t"]) <= 45 else "80") for r in rows]
+        self.assertEqual(K.probe_settling(120, dip)[0][2], 156.0)
         flat = [dict(r, temp_c=str(80 - max(int(r["t"]) - 10, 0))) for r in rows]
         stops(self, lambda: K.probe_settling(120, flat), "never settled")
 
@@ -297,6 +300,19 @@ class TheProbes(unittest.TestCase):
         self.assertEqual(sum(t[0] for t in th.values()), 9391)
         self.assertEqual(max(t[4] for t in th.values()), 84.0)
         self.assertEqual({a: n for a, n in K.m_text_same(pl).items()}, {a: (800, 800) for a in K.ARMS})
+        gap, lo, mid, hi, n = K.m_server_change(pl)
+        self.assertAlmostEqual(gap, 17.5, delta=0.1)
+        self.assertEqual((lo, mid, hi, n), (11, 13, 14, 99))
+        # the last block's arm-runs moved 100 s later: the gap before them is no longer two adjacent arm-runs
+        real = K.GM.windows
+        last = max(b for _, b, _ in pl.tab)
+
+        def later(tab, records):
+            w = real(tab, records)
+            return {k: (((dw[0] + 100, dw[1] + 100), (pre[0] + 100, pre[1] + 100)) if k[1] == last else (dw, pre))
+                    for k, (dw, pre) in w.items()}
+        with mock.patch.object(K.GM, "windows", later):
+            self.assertEqual(K.m_server_change(pl)[4], 98)
 
     def test_an_idle_probe_short_of_its_summary_stops_it(self):
         text = (ROOT / K.PROBE_IDLE).read_text(encoding="utf-8")
@@ -361,13 +377,15 @@ class TheSchedule(unittest.TestCase):
         except SystemExit as e:
             self.fail(f"no draw meets the rule: {e}")
         self.assertGreater(draws, 1)
-        self.assertIn(f"draw {draws} was the first that did", joined(section()))
+        self.assertIn(f"Draw {draws} was the first that met it", joined(section()))
         f = K.firsts_after_changes(sched)
-        self.assertEqual(sorted(f), [250, 280, 350])
+        self.assertEqual(sorted(f), [220, 250, 280, 350])
         for lim, v in f.items():
             with self.subTest(limit=lim):
-                self.assertEqual((len(v["down"]), len(v["up"])), (2, 2))
-                self.assertEqual(set(v["down"]) | set(v["up"]), set(K.ARMS))
+                self.assertEqual((len(v["down"]), len(v["up"])), (2, 0 if lim == K.LIMITS[-1] else 2))
+                if v["up"]:
+                    self.assertEqual(set(v["down"]) | set(v["up"]), set(K.ARMS))
+        self.assertEqual(sorted(a for v in f.values() for a in v["down"]), sorted(K.ARMS * 2))
         self.assertEqual(K.changes(sched), 16)
 
     def test_the_rule_counts_how_often_each_arm_is_first_after_a_step_down(self):
@@ -486,6 +504,30 @@ class TheArithmetic(unittest.TestCase):
         self.assertAlmostEqual(K.p_shown(m, se, q, df), hits / 40000, delta=0.01)
         self.assertLess(K.p_shown(m, se, q, df), K.p_shown(m, se, q))
 
+    def test_every_simulation_draws_each_bound_with_an_estimated_error(self):
+        # each bound's standard error is a fresh draw, se times sqrt(chi2(df) / df), in all three simulations
+        pl = runs(K.Plan)
+        import random
+        rng = random.Random(4)
+        x = [K.estimated(rng, 1.0, 3) ** 2 for _ in range(40000)]
+        self.assertAlmostEqual(sum(x) / len(x), 1.0, delta=0.03)
+        self.assertAlmostEqual(sum((v - 1) ** 2 for v in x) / len(x), 2 / 3, delta=0.08)
+        real = K.estimated
+        for fn, args, per_draw in ((K.simulate_rule, (pl, K.REF, pl.beta_pool, "energy"), 3),
+                                   (K.simulate_turn, (pl, K.BASE, pl.beta_pool), len(K.CAPPED)),
+                                   (K.simulate_least, (pl, K.BASE, pl.beta_pool), 10)):
+            calls = []
+
+            def counted(rng, se, df):
+                calls.append(df)
+                return real(rng, se, df)
+            with self.subTest(simulation=fn.__name__), mock.patch.object(K, "estimated", counted), \
+                    mock.patch.object(K, "SIM_N", 50):
+                fn(*args, random.Random(1))
+                self.assertEqual(len(calls), 50 * per_draw)
+        # with the error drawn, the lowest limit is the least-energy one for no speculation less often
+        self.assertLess(K.simulate_least(pl, K.BASE, pl.b_hi, random.Random(5)), 0.9)
+
     def test_the_turn_in_the_rate_by_simulation(self):
         pl = runs(K.Plan)
         import random
@@ -493,12 +535,13 @@ class TheArithmetic(unittest.TestCase):
         self.assertAlmostEqual(sum(t.values()), 1.0)
         self.assertGreater(t.get(350, 0), 0.99)
         # 350 W is the highest capped limit: its share is the chance that it alone is shown lower, which the
-        # normal gives directly when the estimate has the planning error, its 420 W half shared
+        # t probability gives directly when the estimate has the planning error, its 420 W half shared, and
+        # each draw's standard error is drawn as estimated
         for b_ in pl.betas:
             t = K.simulate_turn(pl, K.BASE, b_, random.Random(3))
             se, df = pl.across_rate(K.BASE, b_)
             q = K.A.t_quantile(1 - (1 - K.Q3_LEVEL) / 2, df)
-            want = K.p_shown(math.log(pl.rate_f(K.BASE, 350, b_)), se, q)
+            want = K.p_shown(math.log(pl.rate_f(K.BASE, 350, b_)), se, q, df)
             with self.subTest(beta=b_):
                 self.assertAlmostEqual(t.get(350, 0.0), want, delta=0.015)
 
@@ -641,8 +684,12 @@ class TheSection(unittest.TestCase):
         self.assertIn(f"one-sided {100 * K.Q3_ONE_SIDED:.2f} % lower bound (Phase A's 95 %, Bonferroni over the four "
                       "others)", sec)
         self.assertIn(f"shown more than {100 * (1 - K.NEAR):.0f} % worse", sec)
-        self.assertIn(f"at most {K.SETTLE_C} C over the last {K.SETTLE_SPAN_S} s, at least {K.SETTLE_SPAN_S} s and at "
-                      f"most {K.SETTLE_CAP_S} s after the change", sec)
+        self.assertIn(f"until the 1 s temperatures over the last {K.SETTLE_SPAN_S} s lie within {K.SETTLE_C} C of each "
+                      f"other, highest less lowest, those {K.SETTLE_SPAN_S} s all after the settling's first request; the "
+                      f"settling stops at that point or {K.SETTLE_CAP_S} s after the change", sec)
+        self.assertIn(f"lay within {K.F186_PERIOD_TOL_S} s of {K.F186_PERIOD_S} s: on this card and driver it changes "
+                      f"every {K.F186_PERIOD_S} s", sec)
+        self.assertIn(f"moving field 186 by {K.F186_SHIFT_SAID} s either way", sec)
         self.assertIn(f"no gap above {K.GAP_S} s", sec)
         self.assertIn(f"no line has come for {K.STALL_S} s", sec)
 
@@ -656,6 +703,8 @@ class TheSection(unittest.TestCase):
         self.assertEqual((K.TOL_FROM_S, K.TOL_FACTOR, K.TOL_STEP), (60, 2, 0.001))
         self.assertEqual((K.FIELD_S, K.GAP_S, K.STALL_S, K.LIMIT_POLL_S, K.LIMIT_WAIT_S), (0.1, 0.25, 2, 0.5, 15))
         self.assertEqual((K.MIN_PASSES, K.MAX_OUT, K.BUDGET_H, K.AIM_H), (3, 10, 10.0, 9.0))
+        self.assertEqual((K.F186_PERIOD_S, K.F186_PERIOD_TOL_S, K.F186_SHIFTS, K.F186_SHIFT_SAID, K.SERVER_GAP_S),
+                         (0.5, 0.05, (-0.5, -0.2, 0.2, 0.5), 0.2, 60))
         self.assertAlmostEqual(K.Q1_LEVEL, 1 - 0.05 / 30)
         self.assertAlmostEqual(K.Q2_ONE_SIDED, 0.975)
         self.assertAlmostEqual(K.Q3_LEVEL, 1 - 0.05 / 16)
@@ -673,7 +722,9 @@ class TheSection(unittest.TestCase):
         sec = joined(section())
         harness = sec[sec.index("**What the harness must do.**"):sec.index("**Not in this phase.**")]
         for item in ("each request's send and response times on CLOCK_MONOTONIC",
-                     "records CLOCK_MONOTONIC before and after the read", "--expect-zeroed", "valueType", "`sudo -n -k -l nvidia-smi`",
+                     "records CLOCK_MONOTONIC before and after the read", "--expect-zeroed", "valueType",
+                     "`sudo -n -k nvidia-smi -i 0 --query-gpu=power.limit --format=csv,noheader` exits 0 with a number",
+                     "a crash during it gated, the server restarted and the settling begun again",
                      "an NVML error not ending it first", "the fan's speed", "The settling:", "SIGKILL of the driver"):
             with self.subTest(item=item):
                 self.assertIn(item, harness)
@@ -687,7 +738,9 @@ class TheSection(unittest.TestCase):
         others |= set(re.findall(r"\b(2026\d{4})\b", (ROOT / "tests" / "mutate.py").read_text(encoding="utf-8")))
         self.assertNotIn(str(K.SEED), others)
         self.assertEqual(re.findall(r"\bseed (2026\d{4})\b", joined(section())), [str(K.SEED)])
-        self.assertEqual(joined(section()).count(str(K.SEED)), 2)
+        # the Arms paragraph, the draw written out (`random.Random(seed)`) and the harness's schedule item
+        self.assertEqual(joined(section()).count(str(K.SEED)), 3)
+        self.assertIn(f"Python's `random.Random({K.SEED})`", joined(section()))
 
 
 if __name__ == "__main__":
