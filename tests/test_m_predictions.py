@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import m_predictions as MP  # noqa: E402
 import i_results as IR  # noqa: E402
+import j_results as JRS  # noqa: E402
 import m_results as MR  # noqa: E402
 
 OUTPUT = ROOT / "analysis" / "m_predictions_output.md"
@@ -959,7 +960,15 @@ class TheTexts(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.t = MR.texts(RUN)
+        # analysis/m_results.py's checks stop it with SystemExit, which unittest does not catch in a class's setup: it
+        # would end the whole run, every later module unrun; it is kept here and fails each test instead
+        try:
+            cls.t, cls.stopped = MR.texts(RUN), None
+        except SystemExit as e:
+            cls.t, cls.stopped = {}, str(e)
+
+    def setUp(self):
+        self.assertIsNone(self.stopped, self.stopped)
 
     def test_the_script_runs_and_prints_each_text(self):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "m_results.py"), str(RUN.relative_to(ROOT))],
@@ -1001,7 +1010,7 @@ class TheTexts(unittest.TestCase):
                 else:
                     kinds["paragraph"] += 1
                     self.assertEqual(text.count("\n\n" + block + "\n\n"), 1)
-        # the parts that list Phase M with Phase I are analysis/i_results.py's (tests/test_i_results.py)
+        # the parts that list Phase M with Phases I and J are analysis/j_results.py's (tests/test_j_results.py)
         self.assertEqual(kinds, {"paragraph": 0, "bullet": 2, "row": 2})
 
     def test_the_xid_paragraph_is_the_scripts(self):
@@ -1014,11 +1023,13 @@ class TheTexts(unittest.TestCase):
 
     def test_no_other_readme_part_names_phase_m(self):
         # what the script does not print cannot name Phase M, its file or its figures: a sentence
-        # added outside the printed parts fails here. The parts that list Phase M with Phase I, and
-        # Phase I's section, which compares with Phase M, are analysis/i_results.py's, held to it
-        # byte for byte by tests/test_i_results.py
+        # added outside the printed parts fails here. Phase I's section, which compares with Phase M, is
+        # analysis/i_results.py's, and the parts that list Phase M with Phases I and J, and Phase J's,
+        # which compare with Phase M, are analysis/j_results.py's, each held to its script byte for byte
+        # by tests/test_i_results.py and tests/test_j_results.py
         text = (ROOT / "README.md").read_bytes().decode("utf-8")
-        for block in list(self.t.values()) + list(IR.texts(ROOT / "results" / "i1_20261212_075103").values()):
+        for block in (list(self.t.values()) + list(IR.texts(ROOT / "results" / "i1_20261212_075103").values())
+                      + list(JRS.texts(ROOT / "results" / "j1_20261213_055404").values())):
             text = text.replace("\n" + block + "\n", "\n\n")
         for marker in ("Phase M", " and M", "[M](", "mtp1207", "MTP weights", "MTP layer", "9bf17588",
                        "10,000", "2026-12-11", "m1_2026", "new head", "old head", "new file", "new weights"):

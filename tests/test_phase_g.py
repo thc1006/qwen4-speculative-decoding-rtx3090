@@ -2247,7 +2247,7 @@ class TheDriverRunsG1(unittest.TestCase):
         short.write_text("task.n_tokens = 448\n")
         long_.write_text("task.n_tokens = 448\ntask.n_tokens = 113659\n")
         rec = t / "baseline__rep0.json"
-        rec.write_text(json.dumps({"rows": [
+        rec.write_text(json.dumps({"arm": "baseline", "rows": [
             {"batch_starts": [0, 24], "batch_starts_ok": True, "expected_tokens": 1000},
             {"batch_starts": [0, 24, 2072], "batch_starts_ok": True, "expected_tokens": 16000},
             {"batch_starts": [0, 24, 2072], "batch_starts_ok": False, "expected_tokens": 65000},
@@ -2266,6 +2266,11 @@ class TheDriverRunsG1(unittest.TestCase):
         self.assertIn("2 of 3 requests logged the batch starts read from the source, 1 of the 2 with more than "
                       "2588 tokens among them", s)
         self.assertNotIn("no logged prompt", s)
+        # the same rows on an arm of another phase's, such as Phase J's on Phase G's prompts: not counted
+        other = t / "baseline-pr33778-mtp1207__rep0.json"
+        other.write_text(json.dumps(dict(json.loads(rec.read_text()), arm="baseline-pr33778-mtp1207")))
+        s = gp.logged_batches([short, long_], [other, old])
+        self.assertIn("No tracked request record compares its logged batch starts with the computed ones.", s)
         # between the two thresholds: the split only; no record, no count
         mid = t / "mid.log"
         mid.write_text("task.n_tokens = 1000\n")

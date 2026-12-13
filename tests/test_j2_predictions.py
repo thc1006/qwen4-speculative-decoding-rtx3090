@@ -37,6 +37,7 @@ DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
 ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 N1, N2, N3 = J2.NEW[1], J2.NEW[2], J2.NEW[3]
 MID, TOP = J2.LEVELS
+RESULTS = "### Phase J results, "
 
 
 def prereg() -> str:
@@ -52,6 +53,13 @@ def section() -> str:
     rest = text[i + 1:]
     j = rest.find("\n## ", 1)
     return rest if j < 0 else rest[:j]
+
+
+def registration() -> str:
+    """Phase J's section up to its results, its addenda included; the whole section when there are none."""
+    s = section()
+    i = s.find("\n" + RESULTS)
+    return s if i < 0 else s[:i]
 
 
 # a Markdown heading, and a dated addendum's, the date right after `### ` (the pilot's addendum, "The pilot's
@@ -750,9 +758,10 @@ class TheSection(unittest.TestCase):
     def test_the_section_is_the_scripts(self):
         # heading to the end of the script's text: an insertion, deletion, rewrap, joined or split paragraph,
         # or word change anywhere in it fails here; after it, dated `### ` addenda alone, which the tests below
-        # read as bench/run_d.sh reads them
-        mine = section()[:len(self.sec)]
-        rest = section()[len(self.sec):]
+        # read as bench/run_d.sh reads them, and then the results, the section's last part
+        # (tests/test_j_results.py)
+        mine = registration()[:len(self.sec)]
+        rest = registration()[len(self.sec):]
         if rest:
             self.assertTrue(rest.startswith("\n### "), rest[:60])
             heads = [x for x in rest.splitlines() if HEADING.match(x)]
@@ -776,9 +785,21 @@ class TheSection(unittest.TestCase):
         # nothing after it: the next phase widens this to its own heading, as Phase M's test was for this one
         self.assertEqual(after, "", after[:40])
 
+    def test_the_results_are_the_sections_last_part(self):
+        # one results subsection, after every addendum, and nothing after it but the section's end
+        s, reg = section(), registration()
+        self.assertEqual(s.count("\n" + RESULTS), 1 if reg != s else 0)
+        self.assertTrue(s.startswith(reg))
+        res = s[len(reg):]
+        if res:
+            self.assertTrue(res.startswith("\n" + RESULTS), res[:60])
+            self.assertEqual([x for x in res.splitlines() if HEADING.match(x)], [res.splitlines()[1]])
+            self.assertTrue(reg.endswith("\n") and not reg.endswith("\n\n"))
+
     def test_every_decimal_in_the_section_is_one_the_output_prints(self):
+        # up to the results, whose decimals are the run's (tests/test_j_results.py)
         out = set(DECIMAL.findall(OUTPUT.read_text(encoding="utf-8")))
-        self.assertEqual(sorted(set(DECIMAL.findall(section())) - out), [])
+        self.assertEqual(sorted(set(DECIMAL.findall(registration())) - out), [])
 
     def test_the_predictions_are_the_outputs_word_for_word(self):
         out = OUTPUT.read_text(encoding="utf-8")
@@ -851,8 +872,10 @@ class TheSection(unittest.TestCase):
         self.assertNotIn("BENCH_REQUEST_LIMITS", sec)
 
     def test_the_section_fits_78_columns(self):
-        # an addendum's form lines stand alone on their lines, whatever their length
-        self.assertEqual([x for x in section().splitlines()[1:] if len(x) > 78 and not JR.FORM_LINE.match(x)], [])
+        # an addendum's form lines stand alone on their lines, whatever their length; the results' tables are
+        # held by tests/test_j_results.py
+        self.assertEqual([x for x in registration().splitlines()[1:] if len(x) > 78 and not JR.FORM_LINE.match(x)],
+                         [])
 
     def test_the_addenda_are_read_as_the_driver_reads_them(self):
         # each form once, alone on its line, the guard, and the forms against each other and the section
