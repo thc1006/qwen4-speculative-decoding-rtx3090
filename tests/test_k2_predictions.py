@@ -261,6 +261,43 @@ class TheProbes(unittest.TestCase):
         with mock.patch.object(K, "read", lambda rel: "nothing"):
             stops(self, K.probe_settle, "does not show")
 
+    def test_field_186_changes_every_half_second_and_the_ratios_recompute(self):
+        f = K.probe_field186()
+        self.assertEqual((f["reads"], f["same"], f["changes"], f["near"]), (32797, 26236, 6560, 6538))
+        self.assertLess(f["lag_ms"][1], 0)
+        self.assertGreater(f["lag_ms"][0], -2)
+        self.assertEqual(f["last"][0], "220")
+        self.assertAlmostEqual(f["rest_far"], 0.02616, places=4)
+        # the windows' ratios recomputed from samples.csv are the report's; a change in them stops it
+        real = K.window_ratios
+
+        def off(*a, **k):
+            return [None if x is None else x * 1.0001 for x in real(*a, **k)]
+        with mock.patch.object(K, "window_ratios", off):
+            stops(self, K.probe_field186, "do not recompute")
+
+    def test_the_settling_rule_on_the_probe_and_on_a_made_trace(self):
+        got = K.probe_settling()
+        self.assertEqual([(a, b) for a, b, *_ in got], [(420, 280), (280, 220)])
+        self.assertEqual([round(x[2]) for x in got], [202, 196])
+        self.assertEqual([round(x[2]) for x in K.probe_settling(60)], [72, 103])
+        # a card cooling 1 C every 30 s for 240 s, then flat: settled at the first second at least 120 s after
+        # the change whose temperature is within 1 C of the one 120 s before
+        rows = [{"t": str(i), "target_w": "420" if i < 10 else "280",
+                 "temp_c": str(80 - min(max(i - 10, 0), 240) // 30), "sm_mhz": "1800"} for i in range(0, 700)]
+        t = K.probe_settling(120, rows)[0][2]
+        self.assertEqual(t, 330.0)       # 72 C from 250 s on, 73 C at 220 s: within 1 C at 340 s, 330 s after
+        flat = [dict(r, temp_c=str(80 - max(int(r["t"]) - 10, 0))) for r in rows]
+        stops(self, lambda: K.probe_settling(120, flat), "never settled")
+
+    def test_phase_ms_heat_and_texts(self):
+        pl = runs(K.Plan)
+        th = K.m_thermal(pl)
+        self.assertEqual(sum(t[1] for t in th.values()), 50)
+        self.assertEqual(sum(t[0] for t in th.values()), 9391)
+        self.assertEqual(max(t[4] for t in th.values()), 84.0)
+        self.assertEqual({a: n for a, n in K.m_text_same(pl).items()}, {a: (800, 800) for a in K.ARMS})
+
     def test_an_idle_probe_short_of_its_summary_stops_it(self):
         text = (ROOT / K.PROBE_IDLE).read_text(encoding="utf-8")
         rows = [x for x in text.splitlines() if x.startswith("| the two ends only |")]
@@ -315,6 +352,36 @@ class TheSchedule(unittest.TestCase):
             with self.subTest(passes=passes):
                 stops(self, lambda: K.schedule(passes), "whole Williams squares")
         K.check_schedule(K.schedule(8))
+
+    def test_the_first_draw_puts_the_same_arms_first_after_every_step_down_and_is_refused(self):
+        first = K.ordered(K.draw_rows(K.random.Random(K.SEED)), K.PASSES)
+        stops(self, lambda: K.check_schedule(first), "after a step down the same pair of arms runs first")
+        try:
+            sched, draws = K.draw_schedule()
+        except SystemExit as e:
+            self.fail(f"no draw meets the rule: {e}")
+        self.assertGreater(draws, 1)
+        self.assertIn(f"draw {draws} was the first that did", joined(section()))
+        f = K.firsts_after_changes(sched)
+        self.assertEqual(sorted(f), [250, 280, 350])
+        for lim, v in f.items():
+            with self.subTest(limit=lim):
+                self.assertEqual((len(v["down"]), len(v["up"])), (2, 2))
+                self.assertEqual(set(v["down"]) | set(v["up"]), set(K.ARMS))
+        self.assertEqual(K.changes(sched), 16)
+
+    def test_the_rule_counts_how_often_each_arm_is_first_after_a_step_down(self):
+        # draws whose pairs all differ but leave an arm first after no step down, or after three
+        rng = K.random.Random(1)
+        found = None
+        for _ in range(5000):
+            s_ = K.ordered(K.draw_rows(rng), K.PASSES)
+            bad = K.direction_problems(s_)
+            if bad and not any("same pair" in b for b in bad):
+                found = s_
+                break
+        self.assertIsNotNone(found)
+        stops(self, lambda: K.check_schedule(found), "runs first after a step down")
 
     def test_the_seed_draws_the_rows(self):
         self.assertNotEqual([o for *_, o in K.schedule(seed=K.SEED)], [o for *_, o in K.schedule(seed=K.SEED + 1)])
@@ -402,6 +469,38 @@ class TheArithmetic(unittest.TestCase):
         self.assertAlmostEqual(p, K.phi(hi / sd) - K.phi(lo / sd))
         self.assertLess(p, 0.9)
         self.assertNotAlmostEqual(p, 2 * K.phi(hi / sd) - 1, places=4)
+
+    def test_the_chi_square_and_the_t_probability(self):
+        self.assertAlmostEqual(K.chi2_cdf(1, 1), 0.682689, places=5)
+        self.assertAlmostEqual(K.chi2_cdf(3, 3), 0.608375, places=5)
+        self.assertAlmostEqual(K.chi2_quantile(0.5, 3), 2.365974, places=4)
+        # with df the estimated error varies; by simulation the shown share of a 3-df interval
+        import random
+        rng = random.Random(7)
+        m, se, q, df = math.log(1.029), 0.0016, 10.87, 3
+        hits = 0
+        for _ in range(40000):
+            est = rng.gauss(m, se)
+            s_hat = se * math.sqrt(sum(rng.gauss(0, 1) ** 2 for _ in range(df)) / df)
+            hits += est - q * s_hat > 0
+        self.assertAlmostEqual(K.p_shown(m, se, q, df), hits / 40000, delta=0.01)
+        self.assertLess(K.p_shown(m, se, q, df), K.p_shown(m, se, q))
+
+    def test_the_turn_in_the_rate_by_simulation(self):
+        pl = runs(K.Plan)
+        import random
+        t = K.simulate_turn(pl, K.NEW[3], pl.beta_pool, random.Random(3))
+        self.assertAlmostEqual(sum(t.values()), 1.0)
+        self.assertGreater(t.get(350, 0), 0.99)
+        # 350 W is the highest capped limit: its share is the chance that it alone is shown lower, which the
+        # normal gives directly when the estimate has the planning error, its 420 W half shared
+        for b_ in pl.betas:
+            t = K.simulate_turn(pl, K.BASE, b_, random.Random(3))
+            se, df = pl.across_rate(K.BASE, b_)
+            q = K.A.t_quantile(1 - (1 - K.Q3_LEVEL) / 2, df)
+            want = K.p_shown(math.log(pl.rate_f(K.BASE, 350, b_)), se, q)
+            with self.subTest(beta=b_):
+                self.assertAlmostEqual(t.get(350, 0.0), want, delta=0.015)
 
     def test_the_energy_model_scales_the_decode_share_alone(self):
         pl = runs(K.Plan)
@@ -532,7 +631,52 @@ class TheSection(unittest.TestCase):
         self.assertEqual(re.findall(r"\|log\(counter / integral\)\| is at most ([0-9.]+) %", sec),
                          [f"{100 * tol:.1f}"])
         self.assertIn("`max_tokens` 512", sec)
-        self.assertIn("160 W is not run", sec)
+        self.assertIn("220 W is the lowest L1 ran, and nothing below it is run", sec)
+        # every level, band and count the section states, from the constants
+        self.assertIn(f"a {100 * K.KN_LEVEL:.0f} % t interval over prompts, which must lie within "
+                      f"{1 - K.EQUIV:.2f} to {1 + K.EQUIV:.2f} for every arm", sec)
+        self.assertIn(f"The known negative's {100 * K.KN_LEVEL:.0f} % half-widths", sec)
+        self.assertIn(f"each family over its {len(K.PAIRS) * len(K.LIMITS)} comparisons", sec)
+        self.assertIn(f"each over its {len(K.ARMS) * len(K.CAPPED)} comparisons", sec)
+        self.assertIn(f"one-sided {100 * K.Q3_ONE_SIDED:.2f} % lower bound (Phase A's 95 %, Bonferroni over the four "
+                      "others)", sec)
+        self.assertIn(f"shown more than {100 * (1 - K.NEAR):.0f} % worse", sec)
+        self.assertIn(f"at most {K.SETTLE_C} C over the last {K.SETTLE_SPAN_S} s, at least {K.SETTLE_SPAN_S} s and at "
+                      f"most {K.SETTLE_CAP_S} s after the change", sec)
+        self.assertIn(f"no gap above {K.GAP_S} s", sec)
+        self.assertIn(f"no line has come for {K.STALL_S} s", sec)
+
+    def test_the_registered_constants(self):
+        # what the section registers, pinned here, so that changing one and regenerating both outputs fails
+        self.assertEqual((K.ALPHA, K.KN_LEVEL, K.EQUIV, K.NEAR, K.TEXT_SAME, K.VERDICT_P),
+                         (0.05, 0.90, 0.01, 0.98, 0.98, 0.8))
+        self.assertEqual((K.LIMITS, K.PASSES, K.SEED, K.HANG_S, K.CAP), ((420, 350, 280, 250, 220), 4, 20261224,
+                                                                          120, 512))
+        self.assertEqual((K.SETTLE_C, K.SETTLE_SPAN_S, K.SETTLE_CAP_S), (1, 120, 300))
+        self.assertEqual((K.TOL_FROM_S, K.TOL_FACTOR, K.TOL_STEP), (60, 2, 0.001))
+        self.assertEqual((K.FIELD_S, K.GAP_S, K.STALL_S, K.LIMIT_POLL_S, K.LIMIT_WAIT_S), (0.1, 0.25, 2, 0.5, 15))
+        self.assertEqual((K.MIN_PASSES, K.MAX_OUT, K.BUDGET_H, K.AIM_H), (3, 10, 10.0, 9.0))
+        self.assertAlmostEqual(K.Q1_LEVEL, 1 - 0.05 / 30)
+        self.assertAlmostEqual(K.Q2_ONE_SIDED, 0.975)
+        self.assertAlmostEqual(K.Q3_LEVEL, 1 - 0.05 / 16)
+        self.assertAlmostEqual(K.Q3_ONE_SIDED, 0.9875)
+
+    def test_the_sources_are_ones_this_repository_holds_or_names(self):
+        # no claim left on a source the section does not name exactly
+        sec = joined(section())
+        for gone in ("community", "HotCarbon", "arXiv", "sweet spot", "about 5 %", "lower by little"):
+            with self.subTest(text=gone):
+                self.assertNotIn(gone, sec)
+        self.assertIn("`nvml.h` of the CUDA 13.3 toolkit says that on Ampere (except GA100)", sec)
+
+    def test_the_harness_list_holds_the_reviews_items(self):
+        sec = joined(section())
+        harness = sec[sec.index("**What the harness must do.**"):sec.index("**Not in this phase.**")]
+        for item in ("each request's send and response times on CLOCK_MONOTONIC",
+                     "records CLOCK_MONOTONIC before and after the read", "--expect-zeroed", "valueType", "`sudo -n -k -l nvidia-smi`",
+                     "an NVML error not ending it first", "the fan's speed", "The settling:", "SIGKILL of the driver"):
+            with self.subTest(item=item):
+                self.assertIn(item, harness)
 
     def test_the_seed_is_new(self):
         text = prereg()
