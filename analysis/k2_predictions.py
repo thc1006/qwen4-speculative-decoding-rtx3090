@@ -101,6 +101,10 @@ LIMIT_POLL_S = 0.5
 MIN_PASSES = 3                             # of four, for a prompt or a window pair kept
 MAX_OUT = 10                               # prompts of 100 left out before a comparison is not judged
 FIELD_S = 0.1                              # the sampler reads field 186 this often
+F186_PERIOD_S = 0.5                        # field 186 changed this often in the loaded probe
+F186_PERIOD_TOL_S = 0.05                   # an interval between changes within this of the period
+F186_SHIFTS = (-0.5, -0.2, 0.2, 0.5)       # field 186's times moved by these, the 1 s windows reread
+F186_SHIFT_SAID = 0.2                      # the shift the section quotes
 GAP_S = 0.25                               # the longest gap between field-186 samples a window may hold
 STALL_S = 2                                # the sampler silent this long stops the run
 # after a change of the limit: settled when the temperature moved by at most SETTLE_C over the last
@@ -109,6 +113,7 @@ SETTLE_C = 1
 SETTLE_SPAN_S = 120
 SETTLE_CAP_S = 300
 SETTLE_SPAN_SUGGESTED_S = 60               # the shorter span, read on the probe for comparison
+SERVER_GAP_S = 60                          # Phase M's arm-runs this close follow each other directly
 NVML_H = "`nvml.h` of the CUDA 13.3 toolkit"
 # clock event reasons read by bit (nvml.h): the software power cap, software and hardware thermal
 # slowdown, the hardware power brake
@@ -373,7 +378,7 @@ def probe_field186() -> dict:
     same = sum(a[1] == b[1] for a, b in zip(field, field[1:]))
     chg = [field[i + 1][0] for i in range(len(field) - 1) if field[i + 1][1] != field[i][1]]
     gaps = [b - a for a, b in zip(chg, chg[1:])]
-    near = sum(abs(g - 0.5) <= 0.05 for g in gaps)
+    near = sum(abs(g - F186_PERIOD_S) <= F186_PERIOD_TOL_S for g in gaps)
     lag = [x[2] for x in field]
     base = window_ratios(field, counter, wins)
     recomputed = max(abs(r - float(w["c_f"])) for r, w in zip(base, wins) if r is not None)
@@ -383,7 +388,7 @@ def probe_field186() -> dict:
     last = max(ones, key=lambda i: int(wins[i]["seq"]))
     rest = [math.log(base[i] / 100) for i in ones if i != last]
     moved = {}
-    for sh in (-0.5, -0.2, 0.2, 0.5):
+    for sh in F186_SHIFTS:
         v = window_ratios(field, counter, wins, sh)
         moved[sh] = max(abs(math.log(v[i] / base[i])) for i in ones if i != last and v[i] is not None)
     return {"reads": len(field), "same": same, "changes": len(chg), "gaps": len(gaps), "near": near,
@@ -395,10 +400,13 @@ def probe_field186() -> dict:
 
 
 def probe_settling(span: float = SETTLE_SPAN_S, rs: list | None = None) -> list[tuple]:
-    """[(from W, to W, seconds until settled, temperature at the change and then, SM MHz at the change
-    and then, the temperature SETTLE_CAP_S after the change)] for each change in the loaded probe's 1 s
-    state: settled at the first second at least `span` after the change at which the temperature
-    moved by at most SETTLE_C over the last `span`."""
+    """[(from W, to W, seconds until settled, temperature at the first sample after the change and
+    then, SM MHz then and then, the temperature SETTLE_CAP_S after the change, the last temperature
+    before the change, the seconds between that sample and the first after)] for each change in the
+    loaded probe's 1 s state: settled at the first sample at least `span` after the change at which the
+    1 s temperatures over the last `span` lie within SETTLE_C of each other, max less min. The probe's
+    load ran on through the change, so the span starts at the change; in the run it starts at the
+    settling's first request."""
     if rs is None:
         with open(ROOT / PROBE / "state.csv", encoding="utf-8") as f:
             rs = list(csv.DictReader(f))
@@ -412,13 +420,14 @@ def probe_settling(span: float = SETTLE_SPAN_S, rs: list | None = None) -> list[
             if t[j] - t[i] < span:
                 continue
             k = bisect.bisect_left(t, t[j] - span)
-            if abs(int(rs[j]["temp_c"]) - int(rs[k]["temp_c"])) <= SETTLE_C:
+            seen = [int(r["temp_c"]) for r in rs[k:j + 1]]
+            if max(seen) - min(seen) <= SETTLE_C:
                 break
         else:
             raise SystemExit(f"{PROBE}/state.csv: the change to {b} W never settled")
         c = bisect.bisect_left(t, t[i] + SETTLE_CAP_S)
         out.append((a, b, t[j] - t[i], int(rs[i]["temp_c"]), int(rs[j]["temp_c"]), int(rs[i]["sm_mhz"]),
-                    int(rs[j]["sm_mhz"]), int(rs[c]["temp_c"])))
+                    int(rs[j]["sm_mhz"]), int(rs[c]["temp_c"]), int(rs[i - 1]["temp_c"]), t[i] - t[i - 1]))
     if not out:
         raise SystemExit(f"{PROBE}/state.csv: no change of the limit")
     return out
@@ -453,6 +462,31 @@ def m_thermal(pl) -> dict:
         out[a] = (len(ss), sum(bool(r[1] & SW_THERMAL) for r in ss), sum(bool(r[1] & HW_THERMAL) for r in ss),
                   sum(bool(r[1] & HW_POWER_BRAKE) for r in ss), max(r[2] for r in ss))
     return out
+
+
+def m_server_change(pl) -> tuple[float, int, int, int, int]:
+    """(the median gap in seconds, the least, median and most fall in C, the gaps read) between Phase M's adjacent
+    arm-runs, all ten arms, a gap of at most SERVER_GAP_S: one server stopped and the next started and
+    warmed up. The fall is the 1 s temperature at the end of the first arm-run less the lowest within
+    the gap and the minute after it."""
+    win = GM.windows(pl.tab, pl.data["records"])
+    spans: dict = {}
+    for (a, b, _), (dw, pre) in win.items():
+        lo, hi = spans.get((a, b), (math.inf, -math.inf))
+        spans[(a, b)] = (min(lo, pre[1]), max(hi, dw[1]))
+    order = sorted(spans.values())
+    gaps, falls = [], []
+    for (_, h0), (l1, _) in zip(order, order[1:]):
+        if l1 - h0 > SERVER_GAP_S:
+            continue
+        i, j = bisect.bisect_left(pl.ts, h0), bisect.bisect_right(pl.ts, l1 + 60)
+        if i == 0 or j <= i:
+            continue
+        gaps.append(l1 - h0)
+        falls.append(pl.samples[i - 1]["temp"] - min(x["temp"] for x in pl.samples[i:j]))
+    if not gaps:
+        raise SystemExit(f"{RUN_M}: no adjacent arm-runs")
+    return st.median(gaps), int(min(falls)), int(st.median(falls)), int(max(falls)), len(gaps)
 
 
 def m_text_same(pl) -> dict:
@@ -493,8 +527,9 @@ def draw_rows(rng: random.Random) -> dict:
 def draw_schedule(passes: int = PASSES, seed: int = SEED):
     """(the schedule, the draws it took). The rows' order is drawn from one generator seeded with
     `seed`, all limits at a time, and drawn again from the same generator until the schedule meets
-    `direction_problems`'s rule; the first draw that meets it is the schedule. The rule was stated
-    before any draw was made."""
+    `direction_problems`'s rule; the first draw that meets it is the schedule. The rule was set after
+    the first draw, the schedule the registration of 6e65710 used, had been seen to put the same pair
+    first after every step down, and before any Phase K data."""
     if passes % len(ARMS) or passes < len(ARMS):
         raise SystemExit(f"{passes} passes: each limit needs whole Williams squares of {len(ARMS)} rows")
     rng = random.Random(seed)
@@ -510,10 +545,10 @@ def schedule(passes: int = PASSES, seed: int = SEED):
 
 
 def firsts_after_changes(sched) -> dict:
-    """{limit: {"down": [...], "up": [...]}}: at each limit between the highest and the lowest, the arm
-    that runs first in each block entered by a step down and by a step up. Block 1 follows the warm-up
-    at 420 W and is entered by no change."""
-    out = {lim: {"down": [], "up": []} for lim in LIMITS[1:-1]}
+    """{limit: {"down": [...], "up": [...]}}: at each limit below the highest, the arm that runs first
+    in each block entered by a step down and by a step up (the lowest is entered by no step up). Block 1
+    follows the warm-up at 420 W and is entered by no change."""
+    out = {lim: {"down": [], "up": []} for lim in CAPPED}
     prev = REF
     for _, _, lim, o in sched:
         if lim in out and lim != prev:
@@ -523,11 +558,10 @@ def firsts_after_changes(sched) -> dict:
 
 
 def direction_problems(sched) -> list[str]:
-    """The arm first after a change runs while the card is still settling, cooling after a step down
-    and warming after a step up. At the limits between the highest and the lowest the pairs of arms
-    first after a step down must all differ, and every arm must be first after a step down at those
-    limits at least once and at most twice, so that no arm takes the same side of the transient at
-    every limit."""
+    """The arm first after a change runs right after the card has settled, which follows a step down
+    by cooling and a step up by warming. At the four limits below the highest the pairs of arms first
+    after a step down must all differ, and every arm must be first after a step down there exactly
+    twice a square, so that no arm takes the same side of a change at every limit."""
     f = firsts_after_changes(sched)
     bad = []
     pairs = [frozenset(v["down"]) for v in f.values()]     # the arms, whatever how often
@@ -537,8 +571,8 @@ def direction_problems(sched) -> list[str]:
     m = max(1, len(sched) // (len(LIMITS) * len(ARMS)))        # squares at each limit
     for a in ARMS:
         k = sum(v["down"].count(a) for v in f.values())
-        if not m <= k <= 2 * m:
-            bad.append(f"{a} runs first after a step down {k} times")
+        if k != 2 * m:
+            bad.append(f"{a} runs first after a step down {k} times, not {2 * m}")
     return bad
 
 
@@ -852,11 +886,16 @@ class Plan:
         return (blocks_s + self.warmup_s() + 2 * (P8_WAIT_S + FLOOR_S) + n * settle_s) / 3600
 
 
+def estimated(rng: random.Random, se: float, df: float) -> float:
+    """A draw of the standard error a t interval estimates: se times sqrt(chi2(df) / df)."""
+    return se * math.sqrt(rng.gammavariate(df / 2, 2) / df)
+
+
 def simulate_rule(pl: Plan, lim: int, b_: float, metric: str, rng: random.Random) -> dict:
     """{depth arm: share of SIM_N draws in which Phase A's form chooses it} at lim under beta b_.
     Depth 2 over depth 1 and depth 3 over depth 2 are drawn independently, each normal about the
     model's log ratio with its planning standard error, and depth 3 over depth 1 is their sum; each
-    pair's one-sided bound takes that pair's planning standard error and t quantile."""
+    pair's one-sided bound takes that pair's t quantile times a draw of its estimated standard error."""
     n1, n2, n3 = DEPTHS
     model = pl.rate_m if metric == "rate" else pl.energy_m
     se_of = pl.rate_se if metric == "rate" else pl.energy_se
@@ -865,17 +904,18 @@ def simulate_rule(pl: Plan, lim: int, b_: float, metric: str, rng: random.Random
     q = {}
     for a, c in ((n2, n1), (n3, n1), (n3, n2)):
         se, df = se_of(a, c)
-        q[(a, c)] = (se, A.t_quantile(Q2_ONE_SIDED, df))
+        q[(a, c)] = (se, A.t_quantile(Q2_ONE_SIDED, df), df)
     sign = -1 if metric == "energy" else 1         # an upper bound for the rate, a lower one for energy
     count = {a: 0 for a in DEPTHS}
     for _ in range(SIM_N):
         d21, d32 = rng.gauss(m21, s21), rng.gauss(m32, s32)
         est = {n1: 0.0, n2: d21, n3: d21 + d32}
         bound = {}
-        for (a, c), (se, qq) in q.items():
+        for (a, c), (se, qq, df) in q.items():
             d = est[a] - est[c]
-            bound[(a, c)] = d + sign * qq * se
-            bound[(c, a)] = -d + sign * qq * se
+            se_hat = estimated(rng, se, df)
+            bound[(a, c)] = d + sign * qq * se_hat
+            bound[(c, a)] = -d + sign * qq * se_hat
         count[phase_a(est, bound, metric == "energy")] += 1
     return {a: n / SIM_N for a, n in count.items()}
 
@@ -884,14 +924,15 @@ def simulate_turn(pl: Plan, a: str, b_: float, rng: random.Random) -> dict:
     """{limit or None: share of SIM_N draws in which it is the highest limit at which the arm's rate is
     shown lower than at 420 W}. Each capped limit's estimate is normal about the model's log ratio with
     the planning standard error, half of whose variance is its 420 W arm-run's, shared by all four
-    limits of a pass; the interval is question 3's."""
+    limits of a pass; the interval is question 3's, its standard error drawn as estimated."""
     se, df = pl.across_rate(a, b_)
     q = A.t_quantile(1 - (1 - Q3_LEVEL) / 2, df)
     mean = {lim: math.log(pl.rate_f(a, lim, b_)) for lim in CAPPED}
     count: dict = {}
     for _ in range(SIM_N):
         c = rng.gauss(0, se / math.sqrt(2))
-        lower = {lim: mean[lim] + rng.gauss(0, se / math.sqrt(2)) - c + q * se < 0 for lim in CAPPED}
+        lower = {lim: mean[lim] + rng.gauss(0, se / math.sqrt(2)) - c + q * estimated(rng, se, df) < 0
+                 for lim in CAPPED}
         turn = highest_shown(lower)
         count[turn] = count.get(turn, 0) + 1
     return {k: n / SIM_N for k, n in count.items()}
@@ -901,14 +942,15 @@ def simulate_least(pl: Plan, a: str, b_: float, rng: random.Random) -> float:
     """The share of SIM_N draws in which Phase A's form over the limits gives the lowest limit as the
     limit of least energy per token. Each limit's log energy per token is drawn alone, so that a
     difference of two has the planning error of a ratio of two windows over the passes; the bound is
-    one-sided at question 3's energy level."""
+    one-sided at question 3's energy level, each pair's standard error drawn as estimated."""
     es, edf = pl.across_energy(a)
     q = A.t_quantile(Q3_ONE_SIDED, edf)
     mean = {lim: math.log(pl.energy_f(a, lim, b_)) for lim in LIMITS}
     hit = 0
     for _ in range(SIM_N):
         est = {lim: rng.gauss(mean[lim], es / math.sqrt(2)) for lim in LIMITS}
-        bound = {(x, y): est[x] - est[y] - q * es for x in LIMITS for y in LIMITS if x != y}
+        se_hat = {frozenset((x, y)): estimated(rng, es, edf) for x in LIMITS for y in LIMITS if x < y}
+        bound = {(x, y): est[x] - est[y] - q * se_hat[frozenset((x, y))] for x in LIMITS for y in LIMITS if x != y}
         hit += least_energy_limit(est, bound) == LIMITS[-1]
     return hit / SIM_N
 
@@ -953,11 +995,13 @@ def figures() -> str:
     P = len(order)
     rng = random.Random(SIM_SEED)
     f186 = probe_field186()
+    probe_ref_s = float(grab(f"{PROBE}/report.md", r"nvmlDeviceGetPowerUsage every ([0-9.]+) s").group(1))
     settling = probe_settling()
     settling_short = probe_settling(SETTLE_SPAN_SUGGESTED_S)
     settle_s = max(x[2] for x in settling)
     thermal = m_thermal(pl)
     text_same = m_text_same(pl)
+    srv_gap, srv_lo, srv_mid, srv_hi, srv_n = m_server_change(pl)
     hours = {(n, b_, k): pl.hours(n, b_, {"none": 0.0, "probe": settle_s, "cap": SETTLE_CAP_S}[k])
              for n in PASS_OPTIONS for b_ in (*pl.betas, 1.0) for k in ("none", "probe", "cap")}
     if hours[(PASSES, 1.0, "cap")] > BUDGET_H:
@@ -1041,6 +1085,10 @@ def figures() -> str:
               f"`{a}` {t[1]}, {t[2]} and {t[3]} of {t[0]}, {t[4]:.0f} C" for a, t in thermal.items())
           + f". Over the four arms, {100 * sum(t[1] for t in thermal.values()) / sum(t[0] for t in thermal.values()):.2f} % "
           "of the samples had software thermal slowdown.")
+    print(f"\nBetween Phase M's adjacent arm-runs (all ten arms, a gap of at most {SERVER_GAP_S} s), while one "
+          f"server stopped and the next started and warmed up, a median of {srv_gap:.1f} s, the card's 1 s "
+          f"temperature fell by {srv_lo} to {srv_hi} C (median {srv_mid} C) from the end of the first arm-run to "
+          f"its lowest within the gap and the minute after, over {srv_n} such gaps.")
     print("\nIn Phase M each arm's text (reasoning and answer, as Phase A reads it) in blocks 2 to 9 against its "
           "text in block 1, the same prompt: " + "; ".join(f"`{a}` {n[1]} of {n[0]} the same" for a, n in text_same.items())
           + ".")
@@ -1106,7 +1154,7 @@ def figures() -> str:
           f"{TOL_FROM_S} s or more, with or without field-186 reads: {100 * far_u:.2f} %.")
     print(f"\nField 186 in the probe: {f186['same']:,} of {f186['reads'] - 1:,} consecutive reads repeated the one "
           f"before; its value changed {f186['changes']:,} times, {f186['near']:,} of the {f186['gaps']:,} intervals "
-          f"between changes within 0.05 s of 0.5 s (median {f186['gap_median']:.3f} s). NVML's timestamp of a read lay "
+          f"between changes within {F186_PERIOD_TOL_S} s of {F186_PERIOD_S} s (median {f186['gap_median']:.3f} s). NVML's timestamp of a read lay "
           f"{-f186['lag_ms'][1]:.1f} to {-f186['lag_ms'][0]:.1f} ms before the midpoint of the call: it is the time "
           "of the query, not of the measurement. Over the 1 s windows the largest distance, "
           f"{100 * pfar[('all', 1)]:.2f} %, is one window, the probe's last ({f186['last'][0]} W): the counter "
@@ -1115,10 +1163,12 @@ def figures() -> str:
           f"{100 * f186['all_sd']:.2f} %), the median {100 * f186['rest_median']:.2f} %. Field 186's times moved by "
           + ", ".join(f"{sh:+.1f} s" for sh in f186['moved']) + " move those other 1 s ratios by at most "
           + ", ".join(f"{100 * x:.2f} %" for x in f186['moved'].values()) + " respectively.")
-    print(f"\nAfter each change of the limit in the probe, the time until the temperature had moved by at most "
-          f"{SETTLE_C} C over the last {SETTLE_SPAN_S} s, the temperature and SM clock then, and the temperature "
-          f"{SETTLE_CAP_S} s after the change: " + "; ".join(
-              f"{a} to {b} W {t:.0f} s, {t0} to {t1} C, {m0} to {m1} MHz, {tc} C" for a, b, t, t0, t1, m0, m1, tc in settling)
+    print(f"\nAfter each change of the limit in the probe (its reads of nvmlDeviceGetPowerUsage every "
+          f"{probe_ref_s} s): the last temperature before the change and the first after, the seconds between, "
+          f"the time until the 1 s temperatures over the last {SETTLE_SPAN_S} s lay within {SETTLE_C} C of each "
+          f"other, the temperature and SM clock then, and the temperature {SETTLE_CAP_S} s after the change: "
+          + "; ".join(f"{a} to {b} W {tb} to {t0} C in {gap:.1f} s, settled after {t:.0f} s at {t1} C, {m0} to {m1} "
+                      f"MHz, {tc} C" for a, b, t, t0, t1, m0, m1, tc, tb, gap in settling)
           + f". With a span of {SETTLE_SPAN_SUGGESTED_S} s: " + "; ".join(
               f"{a} to {b} W {t:.0f} s, {t0} to {t1} C" for a, b, t, t0, t1, *_ in settling_short)
           + ", after which the temperature still fell.")
@@ -1157,7 +1207,8 @@ def figures() -> str:
         print(f"| {blk} | {p_} | {lim} | " + ", ".join(f"`{a}`" for a in o) + " |")
     firsts = firsts_after_changes(sched)
     print("\nThe arms first in a block entered by a step down and by a step up: " + "; ".join(
-        f"{lim} W down {listed(name(a) for a in v['down'])}, up {listed(name(a) for a in v['up'])}"
+        f"{lim} W down {listed(name(a) for a in v['down'])}"
+        + (f", up {listed(name(a) for a in v['up'])}" if v["up"] else ", entered by no step up")
         for lim, v in firsts.items()) + ".")
 
     # ---- precision
@@ -1397,6 +1448,11 @@ def section(v: dict) -> str:
     thermal, text_same, n_changes, mod_e = v["thermal"], v["text_same"], v["n_changes"], v["mod_e"]
     n1, n2, n3 = DEPTHS
     na = len(ARMS)
+    ws = v["ws"]
+    probe_lims = sorted({w["limit"] for w in ws}, reverse=True)
+    per_s = WORDS[round(1 / FIELD_S)]
+    others_d, others_l = WORDS[len(DEPTHS) - 1], WORDS[len(LIMITS) - 1]
+    phase_a_lv = f"{100 * (1 - ALPHA):.0f} %"
     arms_list = listed(f"`{a}`" for a in ARMS)
     settle_lim = [s_ for _, s_ in settle]
     lag_set = list(dict.fromkeys((w, round(a), round(b)) for w, a, b in lag))
@@ -1474,26 +1530,26 @@ def section(v: dict) -> str:
         "and Kepler, and none for the counter. The earlier draft's probe tested the counter on the idle card "
         f"only (`{PROBE_IDLE}`). So this text rests on a probe under load, `{PROBE}/` "
         f"(`analysis/diag/nvml_energy_reads.py --loaded`, commit {ph['commit']}): the #33778 build's llama-bench "
-        "decoding on the new file, at 420, 280 and 220 W with the clock offsets as booted (not this phase's stock "
-        "clocks), 72 windows of 1, 10, 60 and 300 s, each reading both ways and `nvmlDeviceGetPowerUsage` four "
-        "times a second. The counter over the field-186 integral, the largest distance of the log ratio from 0 "
-        f"over the three caps: {pfmt('all', 1)} over 1 s windows, {pfmt('all', 10)} over 10 s, {pfmt('all', 60)} "
+        f"decoding on the new file, at {listed(str(x) for x in probe_lims)} W with the clock offsets as booted (not "
+        f"this phase's stock clocks), {len(ws)} windows of {listed(str(x) for x in PROBE_LENGTHS)} s, each reading "
+        f"both ways and `nvmlDeviceGetPowerUsage` every {v['probe_ref_s']} s. The counter over the field-186 "
+        f"integral, the largest distance of the log ratio from 0 over the {WORDS[len(probe_lims)]} caps: "
+        f"{pfmt('all', 1)} over 1 s windows, {pfmt('all', 10)} over 10 s, {pfmt('all', 60)} "
         f"over 60 s and {pfmt('all', 300)} over 300 s. In the 60 s windows without field-186 reads the counter "
         f"over the 1 s power was {st.median(nof):.2f} % (median), as in those that read it ({st.median(wf60):.2f} "
-        "%): reading field 186 ten times a second did not move the counter.",
-        f"Field 186 is not read as fresh ten times a second. In the probe {f186['same']:,} of "
+        f"%): reading field 186 {per_s} times a second did not move the counter.",
+        f"Field 186 is not read as fresh {per_s} times a second. In the probe {f186['same']:,} of "
         f"{f186['reads'] - 1:,} consecutive reads repeated the one before, and {f186['near']:,} of the "
-        f"{f186['gaps']:,} intervals between changes of its value lay within 0.05 s of 0.5 s: on this card and "
-        f"driver it changes every 0.5 s. NVML's timestamp of a read lay {-f186['lag_ms'][1]:.1f} to "
+        f"{f186['gaps']:,} intervals between changes of its value lay within {F186_PERIOD_TOL_S} s of "
+        f"{F186_PERIOD_S} s: on this card and driver it changes every {F186_PERIOD_S} s. NVML's timestamp of a read lay {-f186['lag_ms'][1]:.1f} to "
         f"{-f186['lag_ms'][0]:.1f} ms before the middle of the call, the time of the query, not of the "
         "measurement, so the sampler records each read's own time and which reads changed the value. The 1 s "
         f"windows' largest distance, {pfmt('all', 1)}, is one window, the probe's last ({f186['last'][0]} W), in "
         f"which the counter's rise was {f186['last'][1]:.2f} % of the field-186 integral and {f186['last'][2]:.2f} % "
         "of the 1 s power, two readings that agreed with each other; its cause is not known. Without it the largest "
         f"distance over 1 s is {100 * f186['rest_far']:.2f} %, the SD {100 * f186['rest_sd']:.2f} % and the "
-        f"median {100 * f186['rest_median']:.2f} %, and moving field 186 by {abs(list(f186['moved'])[1]):.1f} s "
-        f"either way changes those windows by at most "
-        f"{100 * max(f186['moved'][-0.2], f186['moved'][0.2]):.2f} %.",
+        f"median {100 * f186['rest_median']:.2f} %, and moving field 186 by {F186_SHIFT_SAID} s either way changes "
+        f"those windows by at most {100 * max(f186['moved'][-F186_SHIFT_SAID], f186['moved'][F186_SHIFT_SAID]):.2f} %.",
         "Three choices follow. Windows last minutes: one window is an arm-run of 100 requests, "
         f"{min(t['min'] for t in m_tab.values()):.2f} to {max(t['min'] for t in m_tab.values()):.2f} min at "
         "420 W in Phase M, longer under a cap; a request lasts seconds, where the two readings parted by up to "
@@ -1533,7 +1589,7 @@ def section(v: dict) -> str:
         "- Described only: each request's decode-window energy, the integral of field 186 over the "
         "`predicted_ms` before its response's end, placed on the wall clock as Phase M's report placed it on the "
         "1 s trace, over its `predicted_n`, and the same with the window's ends moved one update of field 186, "
-        f"0.5 s, either way; and the floor, the mean of field 186 over {FLOOR_S} s with no server and the card at "
+        f"{F186_PERIOD_S} s, either way; and the floor, the mean of field 186 over {FLOOR_S} s with no server and the card at "
         "P8, before the warm-up arm-run and after the last block, with every energy figure less the floor times "
         f"its span beside it. Phase M's trace gives {st.mean(floor):.1f} W before its first server. The floor is "
         "the bare card's, not its power between requests, so a figure less the floor is not the energy a request "
@@ -1579,11 +1635,20 @@ def section(v: dict) -> str:
         f"{(len(sched) + 1) / 2:.1f}, the run's middle, so a drift linear in time cancels in each limit's mean; "
         "at each limit every arm takes every position in its block once and follows every other arm once; "
         "420 W stands first and last.",
-        f"The arm first in a block after a change runs while the card still settles (below). So the draw is "
-        "held to one more rule, stated before any draw was made: at 350, 280 and 250 W the pairs of arms first "
-        "after a step down all differ, and each arm is first after a step down there once or twice. The rows' "
-        "order for all limits is drawn from one generator with the seed and drawn again from the same generator "
-        f"until a draw meets the rule; draw {draws} was the first that did.",
+        f"The arm first in a block after a change runs right after the card has settled (below), so it follows "
+        "a cooling after a step down and a warming after a step up. The draw is held to one more rule: at the "
+        f"{WORDS[len(CAPPED)]} limits below 420 W the pairs of arms first after a step down all differ, and each "
+        "arm is first after a step down exactly twice there. The rule was set after the first draw, the schedule "
+        "of this section as first reviewed (commit 6e65710), had been seen to put no speculation and depth 3 "
+        "first after every step down at 350, 280 and 250 W, and before any Phase K data; drawing again from the seed's own stream "
+        f"until a draw meets a rule changes only how the schedule was reached. Draw {draws} was the first that "
+        "met it. The draw, which `draw_schedule` and `direction_problems` in `analysis/k2_predictions.py` "
+        f"carry out: the runner's base rows over the arms in the order listed above, first row 0, "
+        f"{', '.join(str(x) for x in GP.williams(na)[0][1:])}, each next row the previous one plus one modulo "
+        f"{na}; one generator, Python's `random.Random({SEED})`; a draw shuffles a copy of the base rows with "
+        f"its `shuffle` for each limit in turn, {', '.join(str(x) for x in LIMITS)} W; pass p takes the limit's "
+        f"row (p - 1) modulo {na}; a draw that breaks the rule is followed by the next draw from the same "
+        "generator.",
         f"Before block 1 the driver runs one warm-up arm-run, `{BASE}` at 420 W over the 100 prompts, about "
         f"{pl.warmup_s() / 60:.1f} min, whose requests are not analysed. Phase M's first arm-run, `{pl.first}`, "
         f"started from a card at {pl.samples[0]['temp']:.0f} C, and the card's first 1 s sample within "
@@ -1591,16 +1656,27 @@ def section(v: dict) -> str:
         "the planning figures use Phase M's blocks 1 to 9 for that reason.",
         f"**Settling after a change.** {n_changes} blocks start at a limit other than the block before's. In the "
         "probe the card's temperature and clocks moved for minutes after a change: "
-        + "; ".join(f"after setting {b} W from {a} W it went from {t0} to {t1} C and {m0} to {m1} MHz in "
-                    f"{t:.0f} s and stood at {tc} C {SETTLE_CAP_S} s after" for a, b, t, t0, t1, m0, m1, tc in settling)
-        + ". So after each change and its read-back the block's first arm's server, after its warm-up, is sent "
-        "Phase H's prompts in the file's order, its responses not analysed, until the 1 s sampler's temperature "
-        f"has moved by at most {SETTLE_C} C over the last {SETTLE_SPAN_S} s, at least {SETTLE_SPAN_S} s and at most "
-        f"{SETTLE_CAP_S} s after the change; then the arm-run's first mark is sent. The settling's length and its "
-        "temperatures are recorded, and a block whose settling stopped at its cap is described with it. The span "
-        f"is {SETTLE_SPAN_S} s, not {SETTLE_SPAN_SUGGESTED_S} s: over {SETTLE_SPAN_SUGGESTED_S} s the probe would "
-        "have settled after " + " and ".join(f"{x[2]:.0f} s" for x in settling_short)
-        + ", while its temperature still fell.",
+        + "; ".join(f"after setting {b} W from {a} W it went from {tb} C at the last sample before to {t0} C at "
+                    f"the first after, {gap:.1f} s later, then to {t1} C and from {m0} to {m1} MHz in {t:.0f} s, and "
+                    f"stood at {tc} C {SETTLE_CAP_S} s after" for a, b, t, t0, t1, m0, m1, tc, tb, gap in settling)
+        + ". So after each change and its read-back the block's first arm's server is started, warmed up and "
+        "sent Phase H's prompts in the file's order, its responses not analysed, until the 1 s temperatures over "
+        f"the last {SETTLE_SPAN_S} s lie within {SETTLE_C} C of each other, highest less lowest, those "
+        f"{SETTLE_SPAN_S} s all after the settling's first request; the settling stops at that point or "
+        f"{SETTLE_CAP_S} s after the change, whichever comes first. The arm-run's first mark is sent after the "
+        "settling request in flight has returned. The settling's length and its temperatures are recorded, and "
+        "a block whose settling stopped at its cap is described with it. The span lies after the server's start "
+        "and warm-up because those cool the card and its first requests warm it again: between Phase M's "
+        f"adjacent arm-runs, a median of {v['srv_gap']:.1f} s apart, the card cooled by {v['srv_lo']} to "
+        f"{v['srv_hi']} C, and compared at its two ends alone, such a dip and its recovery could read as settled. The probe's load ran on through each change, so "
+        f"its times by this rule, " + " and ".join(f"{x[2]:.0f} s" for x in settling)
+        + ", do not test that. The span is " f"{SETTLE_SPAN_S} s, not {SETTLE_SPAN_SUGGESTED_S} s: over "
+        f"{SETTLE_SPAN_SUGGESTED_S} s the probe would have settled after "
+        + " and ".join(f"{x[2]:.0f} s" for x in settling_short) + ", while its temperature still fell.",
+        "A crash or a hang while the card settles is recorded and reported by limit, arm and class, outside the "
+        "crash rule and outside any arm-run. A hang stops the run, as in Phase M. After a crash the driver runs "
+        "the block's crash gate, starts the server again, warms it up and settles from the beginning; an "
+        "arm-run's first mark is sent only after one whole settling that nothing interrupted.",
         "**The limit.** Set only between arm-runs, with no server of the run alive: the driver runs `sudo -n "
         "nvidia-smi -i 0 -pl W` and then reads `power.limit`, `enforced.power.limit` and NVML's enforced limit "
         f"until all three read W. It reads them every {LIMIT_POLL_S} s for up to {LIMIT_WAIT_S} s a try, three "
@@ -1668,7 +1744,8 @@ def section(v: dict) -> str:
         f"- **Question 2:** at each limit, Phase A's rule over depths 1 to 3, once on the rate and once on the "
         "energy per token. The reference is the depth with the best estimate, the highest rate or the least "
         f"energy; a depth is near it unless it is shown more than {worse} worse, its ratio to the reference "
-        f"having a one-sided {100 * Q2_ONE_SIDED:.1f} % bound (Phase A's 95 %, Bonferroni over the two others) "
+        f"having a one-sided {100 * Q2_ONE_SIDED:.1f} % bound (Phase A's {phase_a_lv}, Bonferroni over the "
+        f"{others_d} others) "
         f"past {NEAR}, an upper bound below {NEAR} for the rate and a lower bound above 1 / {NEAR} for the "
         "energy; the choice is the smallest near depth. The rule is applied at each limit alone, as a choice "
         "with no correction across the limits. `phase_a` in `analysis/k2_predictions.py` applies it.",
@@ -1676,9 +1753,11 @@ def section(v: dict) -> str:
         f"the rate and the same for the energy per token, each over its {n_q3} comparisons: lower, higher, or not "
         "shown. The highest limit at which an arm's rate is shown lower is reported; whether a limit is shown "
         "depends on the arm's precision, which differs between the arms (Size and precision), so the arms are "
-        "not compared on it. The limit of least energy is Phase A's rule over the five limits: the reference is "
+        f"not compared on it. The limit of least energy is Phase A's rule over the {WORDS[len(LIMITS)]} limits: "
+        "the reference is "
         f"the limit of least energy per token, a limit is near it unless its energy over the reference's has a "
-        f"one-sided {100 * Q3_ONE_SIDED:.2f} % lower bound (Phase A's 95 %, Bonferroni over the four others) above "
+        f"one-sided {100 * Q3_ONE_SIDED:.2f} % lower bound (Phase A's {phase_a_lv}, Bonferroni over the {others_l} "
+        f"others) above "
         f"1 / {NEAR}, and the choice is the highest near limit, the one that costs the least rate. "
         "`highest_shown` and `least_energy_limit` there apply them.",
         "- **The readings:** described, not judged: each window's counter over its integral, their mean and "
@@ -1699,8 +1778,9 @@ def section(v: dict) -> str:
         "- Another depth best at some limit, on either, 420 W included, where Phases M and I chose depth 2: the "
         "README reports it with the limit; a later phase that runs under a cap, or that revisits the depth, "
         "registers its choice from it.",
-        "- Question 2 not decided at a limit, by the crash rule, by more than ten prompts left out, by fewer than "
-        "three passes of energy figures or by readings that disagree: the README says why.",
+        f"- Question 2 not decided at a limit, by the crash rule, by more than {WORDS[MAX_OUT]} prompts left out, "
+        f"by fewer than {WORDS[MIN_PASSES]} passes of energy figures or by readings that disagree: the README says "
+        "why.",
         f"- A limit below 420 W whose energy per token is shown lower while its rate is not shown more than "
         f"{worse} lower (the rate's lower bound at question 3's level above {NEAR}): the README reports the "
         "trade-off. Running later phases at that limit would need a phase registered for it, since every "
@@ -1708,7 +1788,7 @@ def section(v: dict) -> str:
         "- An arm failing the crash rule at a reduced limit: the README reports it with the crashes; nothing "
         "else follows here.",
         "- Windows whose readings differ by more than the tolerance: their energy figures are left out, and a "
-        "comparison left with fewer than three passes is not judged. If the windows of a limit fail it in more "
+        f"comparison left with fewer than {WORDS[MIN_PASSES]} passes is not judged. If the windows of a limit fail it in more "
         "than one pass, the next step is a registered revision with an external meter before energy is read "
         "again at that limit.",
         "- The known negative failing: question 3 gives no verdicts, and the next step is a registered rerun of "
@@ -1723,7 +1803,9 @@ def section(v: dict) -> str:
         f"at 280 W the cap left x = {v['x280'][1]:.3f} and {v['x280'][2]:.3f}, a small log x against tg128's "
         f"{100 * v['l1_spread']:.1f} % between rounds at an unbound limit. L1 ran llama-bench on the old file with "
         "the offsets, and 250 W lies between its limits. A direction is predicted where the model makes the "
-        f"verdict at least {VERDICT_P} likely at every beta, the estimated standard error taken as a t interval's; "
+        f"verdict at least {VERDICT_P} likely at every beta, each estimate's standard error drawn as a t "
+        "interval estimates it, se times the root of a chi-square over its degrees of freedom, in the "
+        "probabilities and in the simulations alike; "
         "`analysis/k2_predictions_output.md` gives each probability.",
         *preds,
         "Predictions 4 to 7 rest on a model fitted to two llama-bench invocations at one limit with the offsets. "
@@ -1764,14 +1846,15 @@ def section(v: dict) -> str:
         f"by the rule, {settle_s:.0f} s, {h[(pl.beta_pool, 'probe')]} h at the model's middle beta and "
         f"{h[(1.0, 'probe')]} h at beta = 1, the pessimistic case; with every settling at its cap, "
         f"{h[(1.0, 'cap')]} h at beta = 1. That is over the {AIM_H:.0f} h first aimed for and within the "
-        f"{BUDGET_H:.0f} h allowed for this phase, and nothing is cut for it. A block takes "
+        f"budget of {BUDGET_H:.0f} h, and nothing is cut for it. A block takes "
         f"{blk_min[REF]:.1f} min at 420 W and {blk_min[LIMITS[-1]]:.1f} min at {LIMITS[-1]} W at the middle beta, "
         f"before settling. Eight passes, two squares at each limit, would take {h8} h with every settling at its "
         f"cap. The rule: whole squares at each limit, the most passes within {BUDGET_H:.0f} h at beta = 1 with "
         "every settling at its cap. The load pilot, crashes and retries add to it. No crash is planned for: "
         "Phase M's 10,000 requests and Phase I's 3,600 had none at stock clocks, but no cap below 420 W has run "
         "at stock clocks.",
-        "**Load pilot.** Before the run, `D_PILOT=load-k1`, with the offsets at 0. At each of the five limits, "
+        f"**Load pilot.** Before the run, `D_PILOT=load-k1`, with the offsets at 0. At each of the "
+        f"{WORDS[len(LIMITS)]} limits, "
         "in descending order and with no server alive, the driver sets the limit, waits for it and checks the "
         "clocks as above, then starts each of the four arms once with the run's argv, warms it up and sends the "
         "first two of the 100 prompts, with the sampler and the counter's marks as in the run; at the end it "
@@ -1827,8 +1910,10 @@ def section(v: dict) -> str:
         "alone, from its `## Phase K:` heading to the next `## ` heading, each exactly once or the run refused.",
         "- Check the new file and its second file in the new file's directory against their sha256 and sizes, "
         "without requiring the old first file or its directory.",
-        "- A preflight check that `sudo -n` runs nvidia-smi without a password whatever sudo has cached (`sudo "
-        "-n -k -l nvidia-smi`, as the probe does), which reads and changes nothing in the sudoers policy.",
+        "- A preflight check that `sudo -n` runs nvidia-smi without a password whatever sudo has cached: "
+        "`sudo -n -k nvidia-smi -i 0 --query-gpu=power.limit --format=csv,noheader` exits 0 with a number, as "
+        "the probe does (-k ignores the cache without clearing it; `sudo -l` would not show this, since whether "
+        "listing asks for a password follows sudoers' listpw), reading and changing nothing in sudoers.",
         "- A function that sets the limit only when no server of this run is alive (the EXIT trap's restore, "
         "with the servers stopped, the one exception) and waits until `power.limit`, `enforced.power.limit` and "
         "NVML's enforced limit all read it, as above, at every change and at the restore, recording each "
@@ -1837,9 +1922,12 @@ def section(v: dict) -> str:
         "- `bench/gpu_state.sh` taking the expected limit, defaulting to 420 W, reading `enforced.power.limit` "
         "beside `power.limit` and naming either when it differs, with every in-run check and crash gate given the "
         "block's limit.",
-        "- The settling: after each change, the block's first arm's server, warmed up, sent Phase H's prompts "
-        "until the rule above holds or its cap is reached, the requests kept apart from the arm-run's, and the "
-        "settling's length, temperatures and whether it reached its cap recorded with the block.",
+        "- The settling: after each change, the block's first arm's server, started and warmed up, sent "
+        "Phase H's prompts until the rule above holds over a span after the settling's first request or its cap "
+        "is reached, the requests kept apart from the arm-run's, the first mark sent after the request in "
+        "flight returns, and the settling's length, temperatures and whether it reached its cap recorded with "
+        "the block; a crash during it gated, the server restarted and the settling begun again, a hang stopping "
+        "the run, each recorded by limit, arm and class outside the crash rule.",
         "- The EXIT trap's order above: the offsets' restore reading back the offsets alone, the limit restored "
         "and waited for whether or not they came back, one `--expect` after both, `POWER_NOT_RESTORED` for the "
         "limit and `OFFSETS_NOT_RESTORED` for anything else `--expect` names or for an `--expect` that does not "
@@ -1882,7 +1970,8 @@ def section(v: dict) -> str:
         "sampler's own restore; a crash in block 2 and one in the first capped block after a 420 W block, each "
         "ending with the card back at 420 W; the offsets restored while the card is still capped, without "
         "`OFFSETS_NOT_RESTORED`; the limit restored after a failed offset restore; `bench/gpu_state.sh` at every "
-        "limit, with the enforced value lagging; the settling at its rule and at its cap; the marks (two "
+        "limit, with the enforced value lagging; the settling at its rule, at its cap, through a dip and recovery "
+        "across the server's start, and after a crash during it; the marks (two "
         "counter reads an arm-run, none between, each confirmed, the second before the server stops), a mark "
         "not confirmed, and windows whose ends break the rule on CLOCK_MONOTONIC; the sampler's sample times, "
         "a stalled sampler, and its restore of 420 W when its driver dies; a field value of each type and one "

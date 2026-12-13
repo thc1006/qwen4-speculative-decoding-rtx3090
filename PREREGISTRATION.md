@@ -6694,8 +6694,8 @@ under load, `analysis/diag/nvml_energy_reads_loaded/`
 (`analysis/diag/nvml_energy_reads.py --loaded`, commit 442a3c6): the #33778
 build's llama-bench decoding on the new file, at 420, 280 and 220 W with the
 clock offsets as booted (not this phase's stock clocks), 72 windows of 1, 10,
-60 and 300 s, each reading both ways and `nvmlDeviceGetPowerUsage` four times
-a second. The counter over the field-186 integral, the largest distance of the
+60 and 300 s, each reading both ways and `nvmlDeviceGetPowerUsage` every
+0.25 s. The counter over the field-186 integral, the largest distance of the
 log ratio from 0 over the three caps: 7.58 % over 1 s windows, 0.81 % over
 10 s, 0.15 % over 60 s and 0.07 % over 300 s. In the 60 s windows without
 field-186 reads the counter over the 1 s power was 99.93 % (median), as in
@@ -6836,13 +6836,23 @@ mean block is 10.5, the run's middle, so a drift linear in time cancels in
 each limit's mean; at each limit every arm takes every position in its block
 once and follows every other arm once; 420 W stands first and last.
 
-The arm first in a block after a change runs while the card still settles
-(below). So the draw is held to one more rule, stated before any draw was
-made: at 350, 280 and 250 W the pairs of arms first after a step down all
-differ, and each arm is first after a step down there once or twice. The rows'
-order for all limits is drawn from one generator with the seed and drawn again
-from the same generator until a draw meets the rule; draw 6 was the first that
-did.
+The arm first in a block after a change runs right after the card has settled
+(below), so it follows a cooling after a step down and a warming after a step
+up. The draw is held to one more rule: at the four limits below 420 W the
+pairs of arms first after a step down all differ, and each arm is first after
+a step down exactly twice there. The rule was set after the first draw, the
+schedule of this section as first reviewed (commit 6e65710), had been seen to
+put no speculation and depth 3 first after every step down at 350, 280 and
+250 W, and before any Phase K data; drawing again from the seed's own stream
+until a draw meets a rule changes only how the schedule was reached. Draw 30
+was the first that met it. The draw, which `draw_schedule` and
+`direction_problems` in `analysis/k2_predictions.py` carry out: the runner's
+base rows over the arms in the order listed above, first row 0, 3, 1, 2, each
+next row the previous one plus one modulo 4; one generator, Python's
+`random.Random(20261224)`; a draw shuffles a copy of the base rows with its
+`shuffle` for each limit in turn, 420, 350, 280, 250, 220 W; pass p takes the
+limit's row (p - 1) modulo 4; a draw that breaks the rule is followed by the
+next draw from the same generator.
 
 Before block 1 the driver runs one warm-up arm-run, `baseline-pr33778-mtp1207`
 at 420 W over the 100 prompts, about 5.8 min, whose requests are not analysed.
@@ -6853,17 +6863,34 @@ blocks 1 to 9 for that reason.
 
 **Settling after a change.** 16 blocks start at a limit other than the block
 before's. In the probe the card's temperature and clocks moved for minutes
-after a change: after setting 280 W from 420 W it went from 78 to 72 C and
-1830 to 1845 MHz in 202 s and stood at 72 C 300 s after; after setting 220 W
-from 280 W it went from 71 to 65 C and 1575 to 1620 MHz in 196 s and stood at
-65 C 300 s after. So after each change and its read-back the block's first
-arm's server, after its warm-up, is sent Phase H's prompts in the file's
-order, its responses not analysed, until the 1 s sampler's temperature has
-moved by at most 1 C over the last 120 s, at least 120 s and at most 300 s
-after the change; then the arm-run's first mark is sent. The settling's length
-and its temperatures are recorded, and a block whose settling stopped at its
-cap is described with it. The span is 120 s, not 60 s: over 60 s the probe
-would have settled after 72 s and 103 s, while its temperature still fell.
+after a change: after setting 280 W from 420 W it went from 81 C at the last
+sample before to 78 C at the first after, 1.6 s later, then to 72 C and from
+1830 to 1845 MHz in 205 s, and stood at 72 C 300 s after; after setting 220 W
+from 280 W it went from 72 C at the last sample before to 71 C at the first
+after, 1.2 s later, then to 65 C and from 1575 to 1620 MHz in 196 s, and stood
+at 65 C 300 s after. So after each change and its read-back the block's first
+arm's server is started, warmed up and sent Phase H's prompts in the file's
+order, its responses not analysed, until the 1 s temperatures over the last
+120 s lie within 1 C of each other, highest less lowest, those 120 s all after
+the settling's first request; the settling stops at that point or 300 s after
+the change, whichever comes first. The arm-run's first mark is sent after the
+settling request in flight has returned. The settling's length and its
+temperatures are recorded, and a block whose settling stopped at its cap is
+described with it. The span lies after the server's start and warm-up because
+those cool the card and its first requests warm it again: between Phase M's
+adjacent arm-runs, a median of 17.5 s apart, the card cooled by 11 to 14 C,
+and compared at its two ends alone, such a dip and its recovery could read as
+settled. The probe's load ran on through each change, so its times by this
+rule, 205 s and 196 s, do not test that. The span is 120 s, not 60 s: over
+60 s the probe would have settled after 72 s and 103 s, while its temperature
+still fell.
+
+A crash or a hang while the card settles is recorded and reported by limit,
+arm and class, outside the crash rule and outside any arm-run. A hang stops
+the run, as in Phase M. After a crash the driver runs the block's crash gate,
+starts the server again, warms it up and settles from the beginning; an
+arm-run's first mark is sent only after one whole settling that nothing
+interrupted.
 
 **The limit.** Set only between arm-runs, with no server of the run alive: the
 driver runs `sudo -n nvidia-smi -i 0 -pl W` and then reads `power.limit`,
@@ -7030,8 +7057,10 @@ unchanged. Beta comes from 220 W and not 280 W because at 280 W the cap left x
 = 0.878 and 0.888, a small log x against tg128's 4.1 % between rounds at an
 unbound limit. L1 ran llama-bench on the old file with the offsets, and 250 W
 lies between its limits. A direction is predicted where the model makes the
-verdict at least 0.8 likely at every beta, the estimated standard error taken
-as a t interval's; `analysis/k2_predictions_output.md` gives each probability.
+verdict at least 0.8 likely at every beta, each estimate's standard error
+drawn as a t interval estimates it, se times the root of a chi-square over its
+degrees of freedom, in the probabilities and in the simulations alike;
+`analysis/k2_predictions_output.md` gives each probability.
 
 1. The known negative holds for every arm.
 2. At every limit below 420 W each arm's text, reasoning and answer, equals
@@ -7098,16 +7127,16 @@ large.
 
 **Cost.** 20 blocks, 80 arm-runs, 8,000 requests, a warm-up arm-run, two floor
 windows and 16 settlings: with each settling as long as the probe's longest by
-the rule, 202 s, 8.21 h at the model's middle beta and 9.33 h at beta = 1, the
+the rule, 205 s, 8.23 h at the model's middle beta and 9.34 h at beta = 1, the
 pessimistic case; with every settling at its cap, 9.76 h at beta = 1. That is
-over the 9 h first aimed for and within the 10 h allowed for this phase, and
-nothing is cut for it. A block takes 19.4 min at 420 W and 23.9 min at 220 W
-at the middle beta, before settling. Eight passes, two squares at each limit,
-would take 19.37 h with every settling at its cap. The rule: whole squares at
-each limit, the most passes within 10 h at beta = 1 with every settling at its
-cap. The load pilot, crashes and retries add to it. No crash is planned for:
-Phase M's 10,000 requests and Phase I's 3,600 had none at stock clocks, but no
-cap below 420 W has run at stock clocks.
+over the 9 h first aimed for and within the budget of 10 h, and nothing is cut
+for it. A block takes 19.4 min at 420 W and 23.9 min at 220 W at the middle
+beta, before settling. Eight passes, two squares at each limit, would take
+19.37 h with every settling at its cap. The rule: whole squares at each limit,
+the most passes within 10 h at beta = 1 with every settling at its cap. The
+load pilot, crashes and retries add to it. No crash is planned for: Phase M's
+10,000 requests and Phase I's 3,600 had none at stock clocks, but no cap below
+420 W has run at stock clocks.
 
 **Load pilot.** Before the run, `D_PILOT=load-k1`, with the offsets at 0. At
 each of the five limits, in descending order and with no server alive, the
@@ -7189,8 +7218,11 @@ it expects, 420 W unless told otherwise, and reads the enforced value beside
   their sha256 and sizes, without requiring the old first file or its
   directory.
 - A preflight check that `sudo -n` runs nvidia-smi without a password whatever
-  sudo has cached (`sudo -n -k -l nvidia-smi`, as the probe does), which reads
-  and changes nothing in the sudoers policy.
+  sudo has cached: `sudo -n -k nvidia-smi -i 0 --query-gpu=power.limit
+  --format=csv,noheader` exits 0 with a number, as the probe does (-k ignores
+  the cache without clearing it; `sudo -l` would not show this, since whether
+  listing asks for a password follows sudoers' listpw), reading and changing
+  nothing in sudoers.
 - A function that sets the limit only when no server of this run is alive (the
   EXIT trap's restore, with the servers stopped, the one exception) and waits
   until `power.limit`, `enforced.power.limit` and NVML's enforced limit all
@@ -7201,10 +7233,14 @@ it expects, 420 W unless told otherwise, and reads the enforced value beside
 - `bench/gpu_state.sh` taking the expected limit, defaulting to 420 W, reading
   `enforced.power.limit` beside `power.limit` and naming either when it
   differs, with every in-run check and crash gate given the block's limit.
-- The settling: after each change, the block's first arm's server, warmed up,
-  sent Phase H's prompts until the rule above holds or its cap is reached, the
-  requests kept apart from the arm-run's, and the settling's length,
-  temperatures and whether it reached its cap recorded with the block.
+- The settling: after each change, the block's first arm's server, started and
+  warmed up, sent Phase H's prompts until the rule above holds over a span
+  after the settling's first request or its cap is reached, the requests kept
+  apart from the arm-run's, the first mark sent after the request in flight
+  returns, and the settling's length, temperatures and whether it reached its
+  cap recorded with the block; a crash during it gated, the server restarted
+  and the settling begun again, a hang stopping the run, each recorded by
+  limit, arm and class outside the crash rule.
 - The EXIT trap's order above: the offsets' restore reading back the offsets
   alone, the limit restored and waited for whether or not they came back, one
   `--expect` after both, `POWER_NOT_RESTORED` for the limit and
@@ -7259,13 +7295,14 @@ it expects, 420 W unless told otherwise, and reads the enforced value beside
   after a 420 W block, each ending with the card back at 420 W; the offsets
   restored while the card is still capped, without `OFFSETS_NOT_RESTORED`; the
   limit restored after a failed offset restore; `bench/gpu_state.sh` at every
-  limit, with the enforced value lagging; the settling at its rule and at its
-  cap; the marks (two counter reads an arm-run, none between, each confirmed,
-  the second before the server stops), a mark not confirmed, and windows whose
-  ends break the rule on CLOCK_MONOTONIC; the sampler's sample times, a
-  stalled sampler, and its restore of 420 W when its driver dies; a field
-  value of each type and one refused; the sudo check; the schedule and the
-  prompt list against the output's; every existing run's argv and requests
+  limit, with the enforced value lagging; the settling at its rule, at its
+  cap, through a dip and recovery across the server's start, and after a crash
+  during it; the marks (two counter reads an arm-run, none between, each
+  confirmed, the second before the server stops), a mark not confirmed, and
+  windows whose ends break the rule on CLOCK_MONOTONIC; the sampler's sample
+  times, a stalled sampler, and its restore of 420 W when its driver dies; a
+  field value of each type and one refused; the sudo check; the schedule and
+  the prompt list against the output's; every existing run's argv and requests
   unchanged. Tests over limits or arms loop over all five or all four, and
   each new guard has a mutation in `tests/mutate.py` that the suite kills.
 
