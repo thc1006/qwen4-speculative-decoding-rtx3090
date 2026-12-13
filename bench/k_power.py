@@ -65,6 +65,8 @@ LIMITS = K2.LIMITS
 TRIES = K2.LIMIT_TRIES
 P8 = 8
 STOPPED = ("T", "t")           # /proc/PID/stat states of a stopped process
+STUCK = ("D",)                 # in an uninterruptible call: SIGSTOP takes hold when it returns
+RESTORE_WAIT_S = 30.0          # how long the restore rereads servers that are not yet stopped
 POWER_TXT = "power.txt"
 
 
@@ -243,6 +245,25 @@ def running(pid: int) -> bool:
         return False
 
 
+def restorable(run_dir: Path, alive: list, label: str, log: list, sleep=time.sleep, clock=time.monotonic,
+               wait_s: float = RESTORE_WAIT_S, read=None) -> list:
+    """The restore's servers, read again every second for up to wait_s while any is neither stopped
+    (T) nor stuck in an uninterruptible call (D), which SIGSTOP reaches only once the call returns.
+    Servers still in D then are recorded, and the restore sets the limit all the same: a server that
+    cannot run cannot draw past the limit it is given. Returns the last reading."""
+    read = read or (lambda: run_servers(run_dir))
+    t0 = clock()
+    while any(s not in STOPPED for _, s in alive) and clock() - t0 < wait_s:
+        sleep(1.0)
+        alive = read()
+    stuck = [(p, s) for p, s in alive if s in STUCK]
+    if stuck:
+        log.append(f"{now_iso()}\t{label}\tservers of this run still in an uninterruptible call after "
+                   f"{clock() - t0:.0f} s, the limit set all the same: "
+                   + ", ".join(f"pid {p} state {s}" for p, s in stuck))
+    return alive
+
+
 def write_log(run_dir: Path, lines: list) -> None:
     with open(run_dir / POWER_TXT, "a", encoding="utf-8") as f:
         for x in lines:
@@ -335,7 +356,9 @@ def main(argv: list[str]) -> int:
             log.append(f"{now_iso()}\t{a.label}\tNVML unavailable: {why}")
         if a.action == "set":
             alive = run_servers(run_dir)
-            if alive and not (a.restore and all(s in STOPPED for _, s in alive)):
+            if alive and a.restore:
+                alive = restorable(run_dir, alive, a.label, log)
+            if alive and not (a.restore and all(s in STOPPED + STUCK for _, s in alive)):
                 log.append(f"{now_iso()}\t{a.label}\tset {a.watts} W refused: a server of this run is alive "
                            f"({', '.join(f'pid {p} state {s}' for p, s in alive)})")
                 write_log(run_dir, log)
@@ -343,7 +366,7 @@ def main(argv: list[str]) -> int:
                       file=sys.stderr)
                 return 2
             if alive:
-                log.append(f"{now_iso()}\t{a.label}\tthe restore, with this run's servers stopped: "
+                log.append(f"{now_iso()}\t{a.label}\tthe restore, with this run's servers stopped or stuck: "
                            + ", ".join(f"pid {p} state {s}" for p, s in alive))
             alive = None if a.driver is None else (lambda: not driver_gone(a.driver))
             res = set_and_wait(a.watts, card, a.label, log, alive=alive)
@@ -363,7 +386,8 @@ def main(argv: list[str]) -> int:
             log.append(line(a.label, f"read {a.watts} W", "-", "-", r, r["ok"], 0.0, 1))
             write_log(run_dir, log)
             print(log[-1].split("\t", 2)[2])
-            return 0 if r["ok"] else 1
+            # 3: a reading that could not be made (nvidia-smi's or NVML's), 1: one that is not W
+            return 0 if r["ok"] else 3 if r["smi"] is None or r["nvml_mw"] is None else 1
         ok = card is not None and wait_p8(card, a.label, log)
         write_log(run_dir, log)
         return 0 if ok else 1

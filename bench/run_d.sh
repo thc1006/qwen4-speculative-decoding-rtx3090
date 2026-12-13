@@ -617,6 +617,8 @@ OFFSETS_SET=0
 OFFSETS_FAILED=
 # Phase K: why the limit's restore, or the card's state after it, failed (k_restore)
 POWER_FAILED=
+# Phase K: the restore's set was refused while a server of the run was neither stopped nor stuck (k_restore)
+K_RESTORE_REFUSED=0
 ZEROED=
 # what every check of the card expects: the offsets as booted, or, once they
 # are zeroed, 0 and 0 with the maximum clocks recorded then
@@ -630,11 +632,11 @@ offsets_record() {
 }
 # "CORE MEM" as nvidia-settings reads them now; less when it cannot
 offsets_now() {
-  timeout "$OBS_TIMEOUT" sudo -n env DISPLAY=:0 nvidia-settings -t -q "$NVS_CORE" -q "$NVS_MEM" 2>/dev/null \
+  timeout -k 10 "$OBS_TIMEOUT" sudo -n env DISPLAY=:0 nvidia-settings -t -q "$NVS_CORE" -q "$NVS_MEM" 2>/dev/null \
     | grep -E '^-?[0-9]+$' | head -2 | tr '\n' ' ' | sed 's/ $//'
 }
 set_offsets() {
-  timeout "$OBS_TIMEOUT" sudo -n env DISPLAY=:0 nvidia-settings -c :0 -a "$NVS_CORE=$1" -a "$NVS_MEM=$2" 2>&1
+  timeout -k 10 "$OBS_TIMEOUT" sudo -n env DISPLAY=:0 nvidia-settings -c :0 -a "$NVS_CORE=$1" -a "$NVS_MEM=$2" 2>&1
 }
 MANUAL_RESTORE="sudo env DISPLAY=:0 nvidia-settings -c :0 -a '$NVS_CORE=$BOOT_CORE' -a '$NVS_MEM=$BOOT_MEM' && bash $ROOT/bench/gpu_state.sh --expect"
 # three tries of the set and its read-back, then the card's state; a failure
@@ -701,6 +703,8 @@ k_restore() {
   printf '%s\n%s\n  %s\n' "the restore of 420 W began and did not finish" "The card may be left capped. By hand:" \
     "$K_MANUAL_POWER" > "$OUT/POWER_NOT_RESTORED"
   out=$(timeout -k 10 300 python3 bench/k_power.py set 420 --run "$OUT" --label restore --restore 2>&1); rc=$?
+  K_RESTORE_REFUSED=0
+  [ "$rc" = 2 ] && K_RESTORE_REFUSED=1
   [ "$rc" = 0 ] || POWER_FAILED="the limit did not read back as 420 W in power.limit, enforced.power.limit and NVML's enforced limit (bench/k_power.py exited $rc: $(echo "$out" | tr '\n' ' '))"
   timeout -k 10 "$OBS_TIMEOUT" bash bench/gpu_state.sh --expect --limit 420 > "$OUT/gpu_state_after_restore.txt" 2>&1; rc=$?
   if [ "$rc" = 0 ]; then
@@ -743,6 +747,12 @@ cleanup() {
   # ^C), the first WARNING line would kill the cleanup before the locks, the
   # samplers, the kernel log and the power limit
   trap '' INT TERM HUP PIPE
+  # Phase K: the marker first, before anything else the trap does; the limit's restore replaces or
+  # removes it, so a trap held up anywhere before (a hung nvidia-settings) leaves it
+  if [ "$ARMED" = 1 ] && [ "$KZ" = 1 ]; then
+    printf '%s\n%s\n  %s\n' "the restore of 420 W began and did not finish" "The card may be left capped. By hand:" \
+      "$K_MANUAL_POWER" > "$OUT/POWER_NOT_RESTORED"
+  fi
   # zeroed offsets: the runner stopped where it is first, so it sends nothing
   # more, and its server, in a session of its own, so it prefills nothing more
   # once the offsets are back; then the offsets, before anything else; then
@@ -765,6 +775,13 @@ cleanup() {
         kill -TERM "$p" 2>/dev/null; kill -CONT "$p" 2>/dev/null; sleep 10; kill -KILL "$p" 2>/dev/null
       fi
     done
+    # Phase K: a restore refused for a server of the run that was neither stopped nor stuck runs
+    # again now that the servers are gone
+    if [ "$KZ" = 1 ] && [ "$K_RESTORE_REFUSED" = 1 ]; then
+      offsets_record "the limit's restore was refused for a server of the run; again, with the servers ended"
+      POWER_FAILED=
+      k_restore
+    fi
     [ -e "$PIDS/host" ] && stop host
     [ -e "$PIDS/tele" ] && stop tele
     # Phase K: the energy sampler last, so that its record shows the restored limit: a row written

@@ -10084,10 +10084,10 @@ MUTATIONS += [
      '            ok = r["ok"] and rc == 0', '            ok = r["ok"]',
      f'{T}.ThePower.test_nvml_unreadable_or_a_failed_set_is_not_read_back'),
     ("KH-10 the limit is set while a server of the run lives", 'bench/k_power.py',
-     '            if alive and not (a.restore and all(s in STOPPED for _, s in alive)):', '            if False:',
+     '            if alive and not (a.restore and all(s in STOPPED + STUCK for _, s in alive)):', '            if False:',
      f'{T}.ThePower.test_the_set_is_refused_while_a_server_of_the_run_lives'),
     ("KH-11 the restore sets the limit while a server of the run runs", 'bench/k_power.py',
-     '            if alive and not (a.restore and all(s in STOPPED for _, s in alive)):',
+     '            if alive and not (a.restore and all(s in STOPPED + STUCK for _, s in alive)):',
      '            if alive and not a.restore:',
      f'{T}.ThePower.test_the_set_is_refused_while_a_server_of_the_run_lives'),
     ("KH-12 the run's servers are found by name alone", 'bench/k_power.py',
@@ -10410,7 +10410,7 @@ MUTATIONS += [
      '    if kside.get("limit") != limit:', '    if False:',
      f'{T}.TheArmRunsCount.test_the_limit_read_before_the_start_and_after_the_stop'),
     ("KH-105 a wrong limit reading is left to the next block", 'bench/retest_runner.py',
-     '    bad = [x for x in kr["limit_reads"] if not x.get("ok")]', '    bad = []',
+     '    bad = [x for x in kr["limit_reads"] if x.get("returncode") != 0]', '    bad = []',
      f'{T}.TheRunnerStopsOnAWrongLimit'),
     ("KH-106 a retry after a change is not settled", 'bench/run_d.sh',
      '      k_set "$lim" "${prefix}_${arm}_rep${rep}"\n      settle=(BENCH_K_SETTLE_FROM="$K_CHANGED_AT" BENCH_K_SETTLE="$K_SETTLE")',
@@ -10428,6 +10428,61 @@ MUTATIONS += [
      ('  [ -e "$PIDS/ksampler" ] && stop ksampler\n  restore_offsets\n  [ "$ARMED" = 1 ] && [ "$KZ" = 1 ] && k_restore\n',
       ''),
      f'{T}.TheDriverRunsK1.test_every_way_out_restores_420_w_after_the_offsets'),
+]
+
+
+# Phase K's harness after the second review: each fix put back
+MUTATIONS += [
+    ("KH-109 no marker before the limit's restore", 'bench/run_d.sh',
+     ('''  if [ "$ARMED" = 1 ] && [ "$KZ" = 1 ]; then
+    printf '%s\\n%s\\n  %s\\n' "the restore of 420 W began and did not finish" "The card may be left capped. By hand:" \\
+      "$K_MANUAL_POWER" > "$OUT/POWER_NOT_RESTORED"
+  fi
+''', '''  printf '%s\\n%s\\n  %s\\n' "the restore of 420 W began and did not finish" "The card may be left capped. By hand:" \\
+    "$K_MANUAL_POWER" > "$OUT/POWER_NOT_RESTORED"
+'''),
+     ('', ''),
+     f'{T}.TheTrapKilledMidRestore'),
+    ("KH-110 the sampler terminates the stopped runner and server without continuing them", 'bench/k_sampler.py',
+     '                for sig in (signal.SIGCONT, signal.SIGTERM):', '                for sig in (signal.SIGTERM,):',
+     f'{T}.TheTrapKilledMidRestore'),
+    ("KH-111 k_set does not check the samplers", 'bench/run_d.sh',
+     '  samplers_alive "before setting $1 W ($2)"\n', '',
+     f'{T}.TheSetChecksTheSamplers'),
+    ("KH-112 the restore does not read the servers again", 'bench/k_power.py',
+     '    while any(s not in STOPPED for _, s in alive) and clock() - t0 < wait_s:', '    while False:',
+     f'{T}.TheRestoreWithAStuckServer.test_a_server_in_d_then_stopped_and_one_that_stays_in_d'),
+    ("KH-113 a server stuck in D refuses the restore", 'bench/k_power.py',
+     '            if alive and not (a.restore and all(s in STOPPED + STUCK for _, s in alive)):',
+     '            if alive and not (a.restore and all(s in STOPPED for _, s in alive)):',
+     f'{T}.TheRestoreWithAStuckServer.test_a_server_in_d_then_stopped_and_one_that_stays_in_d'),
+    ("KH-114 a refused restore is not run again once the servers are ended", 'bench/run_d.sh',
+     '    if [ "$KZ" = 1 ] && [ "$K_RESTORE_REFUSED" = 1 ]; then', '    if false; then',
+     f'{T}.TheRestoreWithAStuckServer.test_the_drivers_restore_runs_again_once_the_servers_are_ended'),
+    ("KH-115 a refusal of the restore is not told from a failure", 'bench/run_d.sh',
+     '  [ "$rc" = 2 ] && K_RESTORE_REFUSED=1\n', '',
+     f'{T}.TheRestoreWithAStuckServer.test_the_drivers_restore_runs_again_once_the_servers_are_ended'),
+    ("KH-116 a reading that could not be made is not made again", 'bench/retest_runner.py',
+     '        if rc in (0, 1):\n            break', '        if True:\n            break',
+     f'{T}.TheUnmadeReads'),
+    ("KH-117 a reading made only on a later try counts", 'bench/retest_runner.py',
+     '    return {"label": label, "t": t, "ok": rc == 0 and not failed,', '    return {"label": label, "t": t, "ok": rc == 0,',
+     f'{T}.TheUnmadeReads'),
+    ("KH-118 k_power.py's read gives the same exit for a reading not made", 'bench/k_power.py',
+     '            return 0 if r["ok"] else 3 if r["smi"] is None or r["nvml_mw"] is None else 1',
+     '            return 0 if r["ok"] else 1',
+     f'{T}.ThePower.test_a_read_that_could_not_be_made_exits_3'),
+    ("KH-119 windows() takes the record's own limit", 'analysis/k_report.py',
+     '                w = window(kside, smp, limit_of(kside.get("block")))', '                w = window(kside, smp, kside.get("limit"))',
+     f'{T}.TheWindowsByTheSchedule'),
+    ("KH-120 windows() takes a record in another directory", 'analysis/k_report.py',
+     '                if kside.get("dir") != Path(d).name:', '                if False:',
+     f'{T}.TheWindowsByTheSchedule'),
+    ("KH-121 the limit is not read after the arm-run's last server stopped", 'bench/retest_runner.py',
+     '''                if kr is not None:
+                    kr["limit_reads"].append(k_limit_read(f"{OUT.name} {arm} rep{rep} s{inst['instance']} "
+                                                          f"after its stop"))''', '',
+     f'{T}.TheRunnersWindows.test_each_arm_runs_window_and_its_limit_at_every_arm'),
 ]
 
 

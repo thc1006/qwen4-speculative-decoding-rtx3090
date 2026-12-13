@@ -512,7 +512,14 @@ def windows(run_dir: Path, dirs=None) -> list[dict]:
         for f in sorted((Path(d) / "k").glob("*__rep*.json")):
             kside = D.read_json(f)
             if isinstance(kside, dict):
-                out.append({"dir": Path(d).name, **window(kside, smp, kside.get("limit"))})
+                # the block's limit from the schedule, never the record's own; the record's directory
+                # must be the one it lies in
+                w = window(kside, smp, limit_of(kside.get("block")))
+                if kside.get("dir") != Path(d).name:
+                    w["why"].append(f"the runner's record names the directory {kside.get('dir')!r}, not "
+                                    f"{Path(d).name!r}")
+                    w["energy"] = False
+                out.append({"dir": Path(d).name, **w})
     return out
 
 

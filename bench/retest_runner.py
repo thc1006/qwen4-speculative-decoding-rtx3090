@@ -4498,24 +4498,39 @@ def k_marks():
     return K_MARKS_MOD
 
 
+K_READ_TRIES = 3            # a reading that could not be made is made again, at most this often
+
+
 def k_limit_read(label: str) -> dict:
-    """The three readings of the limit once, through bench/k_power.py, into the run's power.txt:
-    {"label", "t", "ok", "returncode", "line"}; t is CLOCK_MONOTONIC before the read."""
-    t = time.monotonic()
-    try:
-        r = subprocess.run([*K_POWER, "read", str(K_LIMIT), "--run", K_RUN, "--label", label],
-                           capture_output=True, text=True, timeout=120)
-        rc, text = r.returncode, (r.stdout + r.stderr).strip()
-    except Exception as e:  # noqa: BLE001 - a read that cannot run is a read that failed
-        rc, text = None, f"{type(e).__name__}: {e}"
-    return {"label": label, "t": t, "ok": rc == 0, "returncode": rc, "line": text}
+    """The three readings of the limit, through bench/k_power.py, into the run's power.txt:
+    {"label", "t", "ok", "returncode", "line", "failed_reads"}; t is CLOCK_MONOTONIC before the read.
+    A reading that could not be made (k_power.py's exit 3, a timeout, a command that did not run) is
+    made again a second later, K_READ_TRIES times in all; a reading of another limit (exit 1) is not.
+    The failed reads are kept: an arm-run with one does not count (analysis/k_report.py)."""
+    failed = []
+    for _ in range(K_READ_TRIES):
+        t = time.monotonic()
+        try:
+            r = subprocess.run([*K_POWER, "read", str(K_LIMIT), "--run", K_RUN, "--label", label],
+                               capture_output=True, text=True, timeout=120)
+            rc, text = r.returncode, (r.stdout + r.stderr).strip()
+        except Exception as e:  # noqa: BLE001 - a read that cannot run is a read that failed
+            rc, text = None, f"{type(e).__name__}: {e}"
+        if rc in (0, 1):
+            break
+        failed.append({"t": t, "returncode": rc, "line": text})
+        time.sleep(1.0)
+    return {"label": label, "t": t, "ok": rc == 0 and not failed, "returncode": rc, "line": text,
+            "failed_reads": failed}
 
 
 def k_limit_stop(kr: dict, res: dict, results: list) -> None:
     """A reading of the limit that is not the block's in all three readings stops the run at once
     (LIMIT_CHANGED.json, exit 3): a limit changed under the run (the boot service's 450 W, a hand)
     is not left to the next block's check. The window's record is written first."""
-    bad = [x for x in kr["limit_reads"] if not x.get("ok")]
+    # a reading of another limit, or one that could not be made after its tries; a reading made on
+    # a later try leaves the arm-run without its count, and the run goes on
+    bad = [x for x in kr["limit_reads"] if x.get("returncode") != 0]
     if not bad:
         return
     k_write(kr)
