@@ -143,6 +143,8 @@ The idle probe (`analysis/diag/nvml_energy_reads_output.txt`) puts at most 1.96 
 | 19 | 4 | 350 | `baseline-pr33778-mtp1207`, `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207` |
 | 20 | 4 | 420 | `spec-mtpe-n3-pr33778-mtp1207`, `spec-mtpe-n2-pr33778-mtp1207`, `baseline-pr33778-mtp1207`, `spec-mtpe-n1-pr33778-mtp1207` |
 
+The arm-runs that run on the settled server, first in a block entered by a change: 420 W no speculation and depth 3; 350 W depth 1, depth 2, depth 3 and no speculation; 280 W no speculation, depth 2, depth 1 and depth 3; 250 W depth 2, no speculation, depth 3 and depth 1; 220 W no speculation and depth 2.
+
 The arms first in a block entered by a step down and by a step up: 350 W down depth 1 and depth 3, up depth 2 and no speculation; 280 W down no speculation and depth 1, up depth 2 and depth 3; 250 W down depth 2 and depth 3, up no speculation and depth 1; 220 W down no speculation and depth 2, entered by no step up.
 
 ## Precision
@@ -303,4 +305,4 @@ Phase A's threshold 0.98; the longest gap between field-186 samples a window may
 6. Question 3: the rate of no speculation, depth 1 and depth 2 is lower than at 420 W at 280, 250 and 220 W; the rate of depth 3 is lower than at 420 W at every limit below 420 W; the energy per token of no speculation, depth 1 and depth 2 is lower than at 420 W at 280, 250 and 220 W; the energy per token of depth 3 is lower than at 420 W at every limit below 420 W.
 7. The highest limit at which the rate is shown lower than at 420 W is 350 W for depth 3; it is not predicted for no speculation, depth 1 and depth 2. The limit of least energy per token by Phase A's form over the limits is 220 W for every arm.
 
-45 blocks of text; `--section` prints them wrapped at 78 columns.
+46 blocks of text; `--section` prints them wrapped at 78 columns.

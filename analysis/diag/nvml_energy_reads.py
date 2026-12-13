@@ -54,10 +54,10 @@ which a value read as the wrong type would not.
 
 The loaded mode refuses to start unless the card is idle at P8 with no compute
 process and under 1,000 MiB in use, no llama-server, llama-bench or llama-cli
-runs, the load average is under 1.0, `sudo -n -k nvidia-smi -i 0
---query-gpu=power.limit --format=csv,noheader` gives a number (nvidia-smi runs
-through sudo without a password, whatever sudo has cached), the limit reads
-420 W both ways, `bench/gpu_state.sh --expect` passes (the clock state as
+runs, the load average is under 1.0, the limit reads 420 W both ways and `sudo
+-n -k nvidia-smi -i 0 -pl 420`, the command that sets the limit in the run and
+the restore, runs and leaves it there (it runs without a password, whatever
+sudo has cached), `bench/gpu_state.sh --expect` passes (the clock state as
 booted, which it leaves as it is), the model file's check file gives the
 registered sha256, and llama-bench's version line names commit 5ad48a079. It
 takes the GPU locks every driver in `bench/` takes. On every way out but
@@ -92,8 +92,6 @@ import datetime as dt
 import json
 import math
 import os
-import re
-import shutil
 import signal
 import statistics as st
 import subprocess
@@ -151,7 +149,10 @@ LOCKS = (ROOT / ".gpu-in-use.lock", HOME / ".gpu-in-use.lock",
          HOME / "dev/qwen4-speculative-decoding-rtx3090/.gpu-in-use.lock",
          HOME / "dev/qwen3.6-speculative-decoding-rtx3090/.gpu-in-use.lock")
 LOAD_NAMES = {"llama-server", "llama-bench", "llama-cli"}
-SET_CMD = ("sudo", "-n", "nvidia-smi", "-i", "0", "-pl")
+# the one command that sets the limit, in the preflight's check, the run, the restore and the watchdog
+# alike: -k ignores sudo's cached credentials without clearing them, so it runs only where the sudoers
+# policy lets this command run without a password (a rule matches its arguments as well)
+SET_CMD = ("sudo", "-n", "-k", "nvidia-smi", "-i", "0", "-pl")
 READ_CMD = ("nvidia-smi", "-i", "0", "--query-gpu=power.limit,enforced.power.limit", "--format=csv,noheader,nounits")
 
 # Run by the loaded mode as its own process, stdin the read end of a pipe whose
@@ -618,13 +619,6 @@ class Probe:
     def host_checks(self):
         """Refusals that read the host, not the card: sudo, the load average, other llama
         processes, the build and the model file. Returns the lines the report records."""
-        # nvidia-smi itself, read only, through sudo with the cached credentials ignored (-k, which does
-        # not clear them): it passes only where the sudoers policy runs nvidia-smi without a password.
-        # `sudo -l` would not show that: whether listing asks for a password follows sudoers' listpw
-        smi = shutil.which("nvidia-smi") or "nvidia-smi"
-        r = self.run(["sudo", "-n", "-k", smi, "-i", "0", "--query-gpu=power.limit", "--format=csv,noheader"])
-        if r.returncode != 0 or not re.fullmatch(r"[0-9]+(\.[0-9]+)? W", r.stdout.strip()):
-            raise SystemExit("REFUSED: sudo -n is needed to set the power limit, without a password for nvidia-smi")
         load = float(Path("/proc/loadavg").read_text().split()[0])
         if load >= 1.0:
             raise SystemExit(f"REFUSED: the load average is {load}")
@@ -749,6 +743,14 @@ class Probe:
             got = self.read_limits()
             if got is None or any(round(x) != HOME_W for x in got) or round(nv.enforced_mw() / 1000) != HOME_W:
                 raise SystemExit(f"REFUSED: the limit reads {got} (NVML enforced {nv.enforced_mw()} mW), not 420 W")
+            # the very command the run and the restore use, at the limit the card already has: it changes
+            # nothing and shows that sudo runs it without a password (`sudo -l` would not: whether listing
+            # asks for one follows sudoers' listpw)
+            if self.set_limit_cmd(HOME_W) != 0:
+                raise SystemExit(f"REFUSED: `{' '.join(SET_CMD)} {HOME_W}` does not run without a password")
+            got = self.read_limits()
+            if got is None or any(round(x) != HOME_W for x in got):
+                raise SystemExit(f"REFUSED: after `{' '.join(SET_CMD)} {HOME_W}` the limit reads {got}")
             dflt, lo, hi = nv.limits_mw()
             if lo > min(self.LIMITS) * 1000 or hi < max(self.LIMITS) * 1000:
                 raise SystemExit(f"REFUSED: the card takes limits from {lo} to {hi} mW")

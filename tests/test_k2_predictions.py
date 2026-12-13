@@ -377,7 +377,12 @@ class TheSchedule(unittest.TestCase):
         except SystemExit as e:
             self.fail(f"no draw meets the rule: {e}")
         self.assertGreater(draws, 1)
-        self.assertIn(f"Draw {draws} was the first that met it", joined(section()))
+        self.assertIn(f"Draw {draws} was the first that met the wider rule", joined(section()))
+        # the history in two steps, each commit named
+        for part in ("(commit 6e65710)", "(commit 0852877), and draw 6 was the first to meet it",
+                     "each arm exactly twice (commit 2838132)"):
+            with self.subTest(history=part):
+                self.assertIn(part, joined(section()))
         f = K.firsts_after_changes(sched)
         self.assertEqual(sorted(f), [220, 250, 280, 350])
         for lim, v in f.items():
@@ -387,6 +392,17 @@ class TheSchedule(unittest.TestCase):
                     self.assertEqual(set(v["down"]) | set(v["up"]), set(K.ARMS))
         self.assertEqual(sorted(a for v in f.values() for a in v["down"]), sorted(K.ARMS * 2))
         self.assertEqual(K.changes(sched), 16)
+
+    def test_the_settled_server_runs_each_blocks_first_arm(self):
+        f = K.settled_firsts(K.schedule())
+        self.assertEqual({lim: sorted(v) for lim, v in f.items() if lim in (420, 220)},
+                         {420: sorted([K.BASE, N3]), 220: sorted([K.BASE, N2])})
+        for lim in (350, 280, 250):
+            with self.subTest(limit=lim):
+                self.assertEqual(sorted(f[lim]), sorted(K.ARMS))
+        self.assertEqual(sum(len(v) for v in f.values()), K.changes(K.schedule()))
+        sec = joined(section())
+        self.assertIn("(no speculation and depth 3 at 420 W, no speculation and depth 2 at 220 W)", sec)
 
     def test_the_rule_counts_how_often_each_arm_is_first_after_a_step_down(self):
         # draws whose pairs all differ but leave an arm first after no step down, or after three
@@ -686,10 +702,14 @@ class TheSection(unittest.TestCase):
         self.assertIn(f"shown more than {100 * (1 - K.NEAR):.0f} % worse", sec)
         self.assertIn(f"until the 1 s temperatures over the last {K.SETTLE_SPAN_S} s lie within {K.SETTLE_C} C of each "
                       f"other, highest less lowest, those {K.SETTLE_SPAN_S} s all after the settling's first request; the "
-                      f"settling stops at that point or {K.SETTLE_CAP_S} s after the change", sec)
+                      f"settling stops at that point or {K.SETTLE_CAP_S} s after its first request", sec)
         self.assertIn(f"lay within {K.F186_PERIOD_TOL_S} s of {K.F186_PERIOD_S} s: on this card and driver it changes "
                       f"every {K.F186_PERIOD_S} s", sec)
         self.assertIn(f"moving field 186 by {K.F186_SHIFT_SAID} s either way", sec)
+        self.assertIn(f"{K.SETTLE_CAP_S} s after its first request, whichever comes first", sec)
+        self.assertIn("the span and the cap both count from the new attempt's first request", sec)
+        self.assertIn(f"after a crash at most {K.WORDS[K.SETTLE_RESTARTS]} times; a third crash during it stops the run",
+                      sec)
         self.assertIn(f"no gap above {K.GAP_S} s", sec)
         self.assertIn(f"no line has come for {K.STALL_S} s", sec)
 
@@ -699,7 +719,7 @@ class TheSection(unittest.TestCase):
                          (0.05, 0.90, 0.01, 0.98, 0.98, 0.8))
         self.assertEqual((K.LIMITS, K.PASSES, K.SEED, K.HANG_S, K.CAP), ((420, 350, 280, 250, 220), 4, 20261224,
                                                                           120, 512))
-        self.assertEqual((K.SETTLE_C, K.SETTLE_SPAN_S, K.SETTLE_CAP_S), (1, 120, 300))
+        self.assertEqual((K.SETTLE_C, K.SETTLE_SPAN_S, K.SETTLE_CAP_S, K.SETTLE_RESTARTS), (1, 120, 300, 2))
         self.assertEqual((K.TOL_FROM_S, K.TOL_FACTOR, K.TOL_STEP), (60, 2, 0.001))
         self.assertEqual((K.FIELD_S, K.GAP_S, K.STALL_S, K.LIMIT_POLL_S, K.LIMIT_WAIT_S), (0.1, 0.25, 2, 0.5, 15))
         self.assertEqual((K.MIN_PASSES, K.MAX_OUT, K.BUDGET_H, K.AIM_H), (3, 10, 10.0, 9.0))
@@ -723,7 +743,10 @@ class TheSection(unittest.TestCase):
         harness = sec[sec.index("**What the harness must do.**"):sec.index("**Not in this phase.**")]
         for item in ("each request's send and response times on CLOCK_MONOTONIC",
                      "records CLOCK_MONOTONIC before and after the read", "--expect-zeroed", "valueType",
-                     "`sudo -n -k nvidia-smi -i 0 --query-gpu=power.limit --format=csv,noheader` exits 0 with a number",
+                     "One command that sets the limit, `sudo -n -k nvidia-smi -i 0 -pl W`, the same string in the "
+                     "preflight, the run, the restore and the sampler",
+                     f"at most {K.WORDS[K.SETTLE_RESTARTS]} times a block, a third crash and a hang each stopping the run",
+                     "with a prompt that crashes every time it is sent",
                      "a crash during it gated, the server restarted and the settling begun again",
                      "an NVML error not ending it first", "the fan's speed", "The settling:", "SIGKILL of the driver"):
             with self.subTest(item=item):
