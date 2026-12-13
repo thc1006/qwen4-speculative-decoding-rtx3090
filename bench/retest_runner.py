@@ -4558,7 +4558,8 @@ def k_settle(arm: str, rep: int, k: int, hardcap: bool, streamed: bool) -> tuple
     """After a change of the limit, before the first mark, on the warmed-up server: Phase H's prompts
     in the file's order, one at a time, their responses kept apart and not analysed, until the rule
     holds (checked between requests, so a request in flight always returns first) or CAP seconds
-    have passed since the change. (the settling's record, the error that ended it or None)."""
+    have passed since this settling's first request (each attempt after a crash its own). (the
+    settling's record, the error that ended it or None)."""
     rule, since = K_SETTLE, K_SETTLE_FROM
     state = Path(K_SAMPLER) / "state.csv"
     rec = {"from": since, "rule": list(rule), "instance": k, "rows": [], "settled": False, "capped": False,
@@ -4571,8 +4572,9 @@ def k_settle(arm: str, rep: int, k: int, hardcap: bool, streamed: bool) -> tuple
     while True:
         now = time.monotonic()
         ok, seen = k_settled(k_temps(state, since), now, rec["first_request"], rule)
-        if ok or now - since >= rule[2]:
-            rec.update(settled=ok, capped=not ok, ended_after_s=now - since, last=seen)
+        if ok or (rec["first_request"] is not None and now - rec["first_request"] >= rule[2]):
+            rec.update(settled=ok, capped=not ok, ended_after_s=now - since, last=seen,
+                       ended_after_first_s=None if rec["first_request"] is None else now - rec["first_request"])
             break
         tag, sysmsg, usermsg = H_ALL_PROMPTS[j % len(H_ALL_PROMPTS)]
         t_send = time.monotonic()
@@ -4597,7 +4599,7 @@ def k_settle(arm: str, rep: int, k: int, hardcap: bool, streamed: bool) -> tuple
     return rec, None
 
 
-K_SETTLE_CRASHES = 5        # the settling's crashes at one block's first arm before the run stops
+K_SETTLE_CRASHES = 3        # a third crash while the card settles stops the run (two restarts a block)
 
 
 def k_settle_crash(arm: str, rep: int, k: int, proc, inst: dict, mem_before, phase: str, err, kr: dict,
@@ -4606,7 +4608,8 @@ def k_settle_crash(arm: str, rep: int, k: int, proc, inst: dict, mem_before, pha
     limit, arm and class in the window's record, outside the crash rule and outside the arm-run's
     crashes; the server stopped, its kernel log read, the block's crash gate run (a failure stops
     the run, as after any crash); the caller then starts a server again, warms it up and settles
-    again. The run stops at K_SETTLE_CRASHES of them."""
+    again, at most twice: the third stops the run as Phase M's load failure does (LOAD_STOPPED.json,
+    exit 5)."""
     pid, rc = proc.pid, proc.poll()
     kr["stops"].append({"instance": k, "t": time.monotonic(), "why": f"settling {phase}"})
     inst["teardown"] = _g_stop(proc, mem_before)
@@ -4635,10 +4638,10 @@ def k_settle_crash(arm: str, rep: int, k: int, proc, inst: dict, mem_before, pha
                          "stopped_by_crash_gate": True, "observed_arm_runs": len(results) + 1,
                          "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, 3, results)
     if len(kr["settling_crashes"]) >= K_SETTLE_CRASHES:
-        _g_stop_run(res, "SETTLING_STOPPED.json",
-                    {"arm": arm, "repeat": rep, "block": BLOCK, "limit": K_LIMIT,
-                     "crashes": [{x: c.get(x) for x in ("instance", "phase", "class", "error")}
-                                 for c in kr["settling_crashes"]]}, 3, results)
+        _g_stop_run(res, "LOAD_STOPPED.json",
+                    {"arm": arm, "repeat": rep, "block": BLOCK, "limit": K_LIMIT, "tag": "__settling__",
+                     "attempts": [{"attempt": i + 1, **{x: c.get(x) for x in ("instance", "phase", "class", "error")}}
+                                  for i, c in enumerate(kr["settling_crashes"])]}, 5, results)
 
 
 def k_write(kr: dict) -> None:

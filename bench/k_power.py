@@ -2,7 +2,7 @@
 items 3 and 4).
 
     python3 bench/k_power.py set W --run DIR [--label L] [--restore]
-        sets W with `sudo -n nvidia-smi -i 0 -pl W` and reads `power.limit`,
+        sets W with `sudo -n -k nvidia-smi -i 0 -pl W` and reads `power.limit`,
         `enforced.power.limit` and NVML's enforced limit every LIMIT_POLL_S
         seconds until all three read W, for up to LIMIT_WAIT_S seconds a try,
         TRIES tries; every try and the time the readings took to agree go to
@@ -14,13 +14,13 @@ items 3 and 4).
     python3 bench/k_power.py read W --run DIR --label L
         the three readings once, into DIR/power.txt; exit 0 when all three read W
     python3 bench/k_power.py preflight
-        refuses unless `sudo -n -k nvidia-smi -i 0 --query-gpu=power.limit
-        --format=csv,noheader` exits 0 and prints a number (nvidia-smi runs under
-        sudo without a password whatever sudo has cached: -k ignores the cache,
-        and the query reads and sets nothing; `sudo -n -l` is not used, since a
-        `listpw` setting lets it pass where the command itself would ask), the
-        three readings are 420 W, and NVML's constraints admit every registered
-        limit
+        refuses unless the three readings are 420 W, NVML's constraints admit
+        every registered limit, and then the very command every set and every
+        restore runs, `sudo -n -k nvidia-smi -i 0 -pl 420`, exits 0: with the
+        limit already 420 W it changes nothing, and -k ignores sudo's cached
+        credentials (without clearing them), so it passes only where the sudoers
+        policy lets that command run without a password (`sudo -n -l` is not
+        used: whether listing asks for a password follows sudoers' listpw)
     python3 bench/k_power.py wait-p8 --run DIR --label L
         waits up to P8_WAIT_S seconds for the card at P8 (NVML), into power.txt;
         exit 0 at P8
@@ -36,7 +36,6 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import os
-import re
 import subprocess
 import sys
 import time
@@ -48,7 +47,8 @@ sys.path.insert(0, str(ROOT / "bench"))
 import k2_predictions as K2  # noqa: E402
 import k_nvml  # noqa: E402
 
-SET = ("sudo", "-n", "nvidia-smi", "-i", "0", "-pl")
+# one command string for the preflight, every set and every restore (the driver's, the sampler's)
+SET = ("sudo", "-n", "-k", "nvidia-smi", "-i", "0", "-pl")
 READ = ("nvidia-smi", "-i", "0", "--query-gpu=power.limit,enforced.power.limit", "--format=csv,noheader,nounits")
 LIMIT_WAIT_S = K2.LIMIT_WAIT_S
 LIMIT_POLL_S = K2.LIMIT_POLL_S
@@ -151,31 +151,24 @@ def write_log(run_dir: Path, lines: list) -> None:
             f.write(x + "\n")
 
 
-SUDO_QUERY = ("sudo", "-n", "-k", "nvidia-smi", "-i", "0", "--query-gpu=power.limit", "--format=csv,noheader")
-NUMBER = re.compile(r"\s*[0-9]+(\.[0-9]+)?( W)?\s*")
-
-
 def sudo_check(run=subprocess.run) -> str | None:
-    """Why `sudo -n` cannot run nvidia-smi without a password whatever sudo has cached, or None:
-    a read-only query run under sudo, -k ignoring the cached credentials, must exit 0 and print a
-    number. Nothing in the sudoers policy is read by this process or changed."""
-    cmd = " ".join(SUDO_QUERY)
+    """Why the set's own command, `sudo -n -k nvidia-smi -i 0 -pl 420`, cannot run without a password
+    whatever sudo has cached, or None. Run only with the limit read as 420 W in all three readings,
+    so that it changes nothing. Nothing in the sudoers policy is read by this process or changed."""
+    argv = list(SET) + [str(HOME_W)]
+    cmd = " ".join(argv)
     try:
-        r = run(list(SUDO_QUERY), capture_output=True, text=True, timeout=60)
+        r = run(argv, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as e:
         return f"{cmd} did not run: {e}"
     if r.returncode != 0:
         return f"{cmd} exited {r.returncode}: nvidia-smi may not run under sudo without a password"
-    if not NUMBER.fullmatch(r.stdout.strip().splitlines()[0] if r.stdout.strip() else ""):
-        return f"{cmd} printed {r.stdout.strip()!r}, not a number"
     return None
 
 
 def preflight(card, run=subprocess.run) -> list[str]:
+    """The three readings at 420 W, NVML's range, and only then the set's command at 420 W."""
     why = []
-    s = sudo_check(run)
-    if s:
-        why.append(s)
     r = reads(HOME_W, card, run)
     if not r["ok"]:
         why.append(f"the limit reads {r['smi']} (nvidia-smi) and {r['nvml_mw']} mW (NVML enforced"
@@ -188,6 +181,10 @@ def preflight(card, run=subprocess.run) -> list[str]:
                            f"{max(LIMITS)} W")
         except Exception as e:  # noqa: BLE001
             why.append(f"NVML's limit constraints are unreadable: {e}")
+    if not why:
+        s = sudo_check(run)
+        if s:
+            why.append(s)
     return why
 
 

@@ -76,7 +76,7 @@ NVS_CORE = "[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels"
 NVS_MEM = "[gpu:0]/GPUMemoryTransferRateOffsetAllPerformanceLevels"
 OFFSETS_BY_HAND = (f"sudo env DISPLAY=:0 nvidia-settings -c :0 -a '{NVS_CORE}=100' -a '{NVS_MEM}=800' "
                    f"&& bash bench/gpu_state.sh --expect --limit {HOME_W}")
-LIMIT_BY_HAND = f"sudo nvidia-smi -i 0 -pl {HOME_W}"
+LIMIT_BY_HAND = f"sudo -k nvidia-smi -i 0 -pl {HOME_W}"
 
 
 def now_iso() -> str:

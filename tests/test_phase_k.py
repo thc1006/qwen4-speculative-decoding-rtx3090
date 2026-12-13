@@ -60,24 +60,25 @@ def gate(lim: int, zg: str = ZG) -> str:
 
 
 # ---- the fake sudo and nvidia-smi ---------------------------------------------------
-# sudo: `-n -k nvidia-smi ...` is the read-only preflight query, run as the fake nvidia-smi
-# (`sudo_fails` refuses it); `nvidia-smi -i 0 -pl W` sets the fake card's limit (`pl_fails`:
-# it exits 1). Each set is appended to order.log, as each offsets' assignment is, so a test
-# reads their order.
+# sudo: `-n -k nvidia-smi -i 0 -pl W`, the one command string of the preflight, every set and
+# every restore, sets the fake card's limit (`sudo_fails`: no password; `pl_fails`: it exits 1);
+# any other `-n -k nvidia-smi ...` runs the fake nvidia-smi. Each set is appended to order.log,
+# as each offsets' assignment is, so a test reads their order.
 K_SUDO = TR.SUDO_STUB.replace('''case "$1" in
   true) exit 0 ;;
 ''', '''case "$1" in
   true) exit 0 ;;
   -k) shift; [ "$1" = nvidia-smi ] || exit 1
       [ -e "@STATE@/sudo_fails" ] && { echo "sudo: a password is required" >&2; exit 1; }
-      echo "-k $*" >> "@STATE@/sudo_k.log"; shift; exec "@BIN@/nvidia-smi" "$@" ;;
-''', 1).replace('''    case "$*" in
-      *-rgc*)''', '''    case "$*" in
-      *-pl\\ *) [ -e "@STATE@/pl_fails" ] && exit 1
-              echo "pl ${@: -1}" >> "@STATE@/order.log"
-              "@PY@" "@FAKECARD@" set "${@: -1}" || exit 1 ;;
-      *-rgc*)''', 1)
-assert K_SUDO.count("@FAKECARD@") == 1 and K_SUDO.count("sudo_fails") == 1
+      echo "-k $*" >> "@STATE@/sudo_k.log"; shift
+      case "$*" in
+        *-pl\\ *) [ -e "@STATE@/pl_fails" ] && exit 1
+                echo "pl ${@: -1}" >> "@STATE@/order.log"
+                exec "@PY@" "@FAKECARD@" set "${@: -1}" ;;
+      esac
+      exec "@BIN@/nvidia-smi" "$@" ;;
+''', 1)
+assert K_SUDO.count("@FAKECARD@") == 1 and K_SUDO.count("sudo_fails") == 1 and K_SUDO.count("pl_fails") == 1
 K_NVS = TR.NVS_STUB.replace('''        echo "$kind $2" >> "$S/nvs_assign.log"
 ''', '''        echo "$kind $2" >> "$S/nvs_assign.log"
         echo "$kind $2" >> "$S/order.log"
@@ -225,8 +226,8 @@ class FakeRun:
     def __call__(self, argv, **kw):
         self.calls.append(list(argv))
         with mock.patch.dict(os.environ, {"FAKE_CARD_STATE": str(self.c.state)}):
-            if argv[:6] == list(KPW.SET):
-                FC.set_limit(int(argv[6]))
+            if argv[:len(KPW.SET)] == list(KPW.SET) and len(argv) == len(KPW.SET) + 1:
+                FC.set_limit(int(argv[-1]))
                 return subprocess.CompletedProcess(argv, self.rc, "", "")
             if argv == list(KPW.READ):
                 p = subprocess.run(["bash", str(self.c.bin / "nvidia-smi"), *argv[1:]], env=self.c.env(),
@@ -310,33 +311,37 @@ class ThePower(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertIn("\trc 1\t", log[0])
 
-    def test_the_sudo_check_is_a_read_only_query_without_the_cache(self):
+    def test_the_sudo_check_is_the_sets_own_command_at_420_w_without_the_cache(self):
         calls = []
-        for rc, out, ok in ((0, "420.00 W\n", True), (0, "420.00\n", True), (1, "", False), (0, "", False),
-                            (0, "[N/A]\n", False)):
-            with self.subTest(rc=rc, out=out):
+        for rc, ok in ((0, True), (1, False)):
+            with self.subTest(rc=rc):
                 def run(argv, **kw):
                     calls.append(list(argv))
-                    return subprocess.CompletedProcess(argv, rc, out, "")
+                    return subprocess.CompletedProcess(argv, rc, "", "")
                 self.assertEqual(KPW.sudo_check(run) is None, ok)
-        self.assertEqual(calls[0], ["sudo", "-n", "-k", "nvidia-smi", "-i", "0", "--query-gpu=power.limit",
-                                    "--format=csv,noheader"])
-        self.assertTrue(all("-l" not in x for x in calls))
+        want = ["sudo", "-n", "-k", "nvidia-smi", "-i", "0", "-pl", "420"]
+        self.assertEqual(calls, [want, want])
+        self.assertEqual(list(KPW.SET) + ["420"], want)
+        # the sampler's restore runs the same command string
+        self.assertIs(KS.k_power.SET, KPW.SET)
 
-    def test_the_preflight(self):
+    def test_the_preflight_sets_420_w_only_where_all_three_read_it(self):
         c = Card()
         with mock.patch.dict(os.environ, {"FAKE_CARD_STATE": str(c.state)}):
-            sudo = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "420.00 W\n", ""))
-
-            def run(argv, **kw):
-                return sudo(argv) if argv[0] == "sudo" else FakeRun(c)(argv)
+            run = FakeRun(c)
             self.assertEqual(KPW.preflight(FC.Card(), run), [])
-            c.put(power_limit="450.00", enforced="450.00")
-            self.assertTrue(any("not 420 W in all three" in x for x in KPW.preflight(FC.Card(), run)))
-            c.put(power_limit="420.00", enforced="420.00")
+            self.assertEqual([x for x in run.calls if x[0] == "sudo"], [list(KPW.SET) + ["420"]])
+            for flag in ("pl_off_420", "smi_off_420", "nvml_off_420"):
+                with self.subTest(flag=flag):
+                    c.put(**{flag: ""})
+                    run = FakeRun(c)
+                    self.assertTrue(any("not 420 W in all three" in x for x in KPW.preflight(FC.Card(), run)))
+                    self.assertEqual([x for x in run.calls if x[0] == "sudo"], [])
+                    (c.state / flag).unlink()
+            self.assertTrue(any("may not run under sudo" in x for x in KPW.preflight(FC.Card(), FakeRun(c, rc=1))))
             card = FC.Card()
             card.limits_mw = lambda: (420000, 250000, 450000)
-            self.assertTrue(any("do not hold 220 to 420 W" in x for x in KPW.preflight(card, run)))
+            self.assertTrue(any("do not hold 220 to 420 W" in x for x in KPW.preflight(card, FakeRun(c))))
 
     def test_the_set_is_refused_while_a_server_of_the_run_lives(self):
         c = Card()
@@ -409,14 +414,23 @@ class TheField(unittest.TestCase):
             with self.subTest(vt=vt):
                 self.assertEqual(KN.Card(FieldLib(vt, raw)).field(), (want, 123))
         for vt in (0, 7, 99):
-            with self.subTest(vt=vt), self.assertRaises(KN.NvmlError):
-                KN.Card(FieldLib(vt, raw)).field()
+            with self.subTest(vt=vt):
+                try:
+                    KN.Card(FieldLib(vt, raw)).field()
+                    got = None
+                except BaseException as e:  # noqa: BLE001 - an exit is not the error asked for
+                    got = e
+                self.assertIsInstance(got, KN.NvmlError)
 
     def test_an_nvml_error_is_an_exception_not_an_exit(self):
         lib = FieldLib(1, 1)
         lib.nvmlInit_v2 = lambda: 9
-        with self.assertRaises(KN.NvmlError):
+        try:
             KN.Card(lib)
+            got = None
+        except BaseException as e:  # noqa: BLE001
+            got = e
+        self.assertIsInstance(got, KN.NvmlError)
 
 
 # ---- bench/k_marks.py ---------------------------------------------------------------------
@@ -541,22 +555,20 @@ class TheSampler(unittest.TestCase):
                 self.assertIn("nvidia-settings -c :0 -a '[gpu:0]/GPUGraphicsClockOffsetAllPerformanceLevels=100'", text)
                 self.assertIn("\tset 420 W\ttry 1\t", (d.parent / "power.txt").read_text())
                 self.assertFalse((d.parent / "POWER_NOT_RESTORED").exists())
-                self.assertEqual([x[:6] for x in run.calls if x[0] == "sudo"], [list(KPW.SET)])
+                self.assertEqual([x for x in run.calls if x[0] == "sudo"], [list(KPW.SET) + ["420"]])
 
     def test_an_nvml_error_in_the_restore_does_not_stop_it(self):
         c = Card()
         c.put(power_limit="250.00", enforced="250.00")
         run = FakeRun(c)
-        # NVML answers while the sampler samples, and fails from the restore on
-        orig = KPW.set_and_wait
-
+        # NVML answers while the sampler samples, and fails from the restore's first step on
         def failing(*a, **kw):
             c.put(nvml_fail="")
-            return orig(*a, **kw)
-        with mock.patch.object(KS.k_power, "set_and_wait", failing):
+            return []
+        with mock.patch.object(KS.k_power, "run_servers", failing):
             s, d, got = self.run_sampler(c, 2.5, driver=self.gone_driver(), run=run,
                                          power_kw={"wait_s": 0.2, "poll_s": 0.01})
-        self.assertEqual(got["rc"], 3)
+        self.assertEqual(got.get("rc"), 3)
         self.assertEqual(c.get("power_limit"), "420.00")
         self.assertEqual(sum(1 for x in run.calls if x[0] == "sudo"), KPW.TRIES)
         text = (d.parent / "POWER_NOT_RESTORED").read_text()
@@ -727,7 +739,7 @@ class TheWindows(unittest.TestCase):
         k["stops"][-1]["instance"] = 2
         self.assertEqual(KR.window(k, smp, 350)["why"], [])
         k["requests"][0]["instance"] = 1
-        self.assertIn(KC.CRASH_WHY, KR.window(k, smp, 350)["why"][0])
+        self.assertTrue(any(KC.CRASH_WHY in x for x in KR.window(k, smp, 350)["why"]))
 
 
 # ---- bench/k_plan.py, bench/d_argv_check.py --k1, analysis/k_report.py's retries -------------
@@ -883,6 +895,9 @@ class ThePilotsMechanism(unittest.TestCase):
                         (edit("power.txt", "\trestore\tset 420 W", "\tx\tset 420 W"), "the EXIT trap's restore"),
                         (edit("gpu_state_after_restore.txt", "enforced_power_limit_w=420.00", "x"), "did not pass"),
                         (lambda p: (p / "SAMPLER_RESTORED").write_text(""), "the pilot wrote SAMPLER_RESTORED"),
+                        (edit("power.txt", f"\tpilot_{CAPPED[0]}\tset {CAPPED[0]} W", f"\tpilot_{CAPPED[0]}\tset "
+                                                                                       f"{CAPPED[1]} W"),
+                         "not each limit below 420 W in descending order"),
                         (unlink(f"k1_{lim}/k/{BASE}__rep0.json"), "the runner kept no record of its window"),
                         (edit("sampler/marks.csv", f"k1_{lim}__{BASE}__rep0__end,", "x__end,"), "read # times at the end mark"),
                         (edit("sampler/state.csv", f",{lim * 1000},{lim * 1000},", f",{lim * 1000},420000,"),
@@ -894,7 +909,7 @@ class ThePilotsMechanism(unittest.TestCase):
                 v = KC.mechanism(pilot)
                 self.assertEqual(v["verdict"], "fail")
                 self.assertTrue(any(why in x for x in v["reasons"]), v["reasons"])
-                self.assertFalse(any(re.search(r"\d\.\d", x) for x in v["reasons"] if "window" in x), v["reasons"])
+                self.assertFalse(any(re.search(r"\d\.\d", x) for x in v["reasons"] if x.startswith("k1_")), v["reasons"])
 
     def test_the_control_refuses_kept_traces_and_a_failed_mechanism(self):
         pilot = write_pilot(TG.scratch())
@@ -1038,10 +1053,11 @@ class TheRunnersWindows(unittest.TestCase):
 class TheSettling(unittest.TestCase):
     """Item 2: after a change, the first arm-run's warmed-up server sent Phase H's prompts until the
     temperature moved by at most C over the last SPAN seconds, all after the first settling request,
-    or CAP seconds after the change; the first mark after the last settling request returned. A
-    crash there is the settling's, and it starts again on a new server; a hang stops the run."""
+    or CAP seconds after that request; the first mark after the last settling request returned. A
+    crash there is the settling's, and it starts again on a new server, at most twice; a third
+    stops the run as a load failure; a hang stops the run."""
 
-    RULE = "1,2,5,2"
+    RULE = "1,3,6,1.5"
 
     def settle(self, k: KKit, **env) -> subprocess.CompletedProcess:
         k.start_sampler()
@@ -1059,12 +1075,12 @@ class TheSettling(unittest.TestCase):
         self.assertTrue(st["settled"] and not st["capped"], st)
         self.assertGreaterEqual(len(st["rows"]), 1)
         self.assertEqual(st["rows"][0]["tag"], k.tags(1)[0])
-        self.assertLess(st["ended_after_s"], 5)
+        self.assertLess(st["ended_after_s"], 6)
         self.assertTrue(st["last"]["after_first_request"])
         smp = KR.sampler(k.rundir)
         s0 = smp["marks"][f"out__{ARMS[3]}__rep0__start"][0]
         self.assertGreater(s0["t_before"], st["rows"][-1]["t_recv"])
-        self.assertGreaterEqual(s0["t_before"], st["first_request"] + 2)
+        self.assertGreaterEqual(s0["t_before"], st["first_request"] + 3)
         self.assertTrue(k.window(ARMS[3])["energy"], k.window(ARMS[3])["why"])
         self.assertIsNone(k.kside(BASE)["settling"])
         self.assertEqual(k.kside(BASE)["settlings"], [])
@@ -1076,7 +1092,10 @@ class TheSettling(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         st = k.kside(BASE)["settling"]
         self.assertTrue(st["capped"] and not st["settled"], st)
-        self.assertGreaterEqual(st["ended_after_s"], 5)
+        # the cap counts from the settling's first request, not from the change
+        self.assertGreaterEqual(st["ended_after_first_s"], 6)
+        self.assertLess(st["ended_after_first_s"], 7)
+        self.assertGreater(st["ended_after_s"] - st["ended_after_first_s"], 0.3)
 
     def test_a_crash_while_it_settles_is_the_settlings_and_it_starts_again(self):
         k = KKit()
@@ -1085,10 +1104,11 @@ class TheSettling(unittest.TestCase):
         p = self.settle(k, BENCH_ARMS=BASE, BENCH_ONLY_TAGS=first)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         ks = k.kside(BASE)
-        (c,) = ks["settling_crashes"]
+        self.assertEqual(len(ks["settling_crashes"]), 1, ks["settling_crashes"])
+        c = ks["settling_crashes"][0]
         self.assertEqual((c["limit"], c["arm"], c["instance"], c["phase"]), (350, BASE, 1, "request"))
         self.assertIn(c["class"], ("P", "D", "O"))
-        self.assertEqual(c["crash_gate"]["returncode"], 0)
+        self.assertEqual((c.get("crash_gate") or {}).get("returncode"), 0)
         self.assertEqual(len(ks["settlings"]), 2)
         self.assertTrue(ks["settling"]["settled"])
         self.assertEqual(ks["window_instance"], 2)
@@ -1096,6 +1116,30 @@ class TheSettling(unittest.TestCase):
         self.assertEqual(r["crashed"], [])
         self.assertEqual([(x["tag"], x["attempt"], x["server_instance"]) for x in r["rows"]], [(first, 1, 2)])
         self.assertTrue(k.window(BASE)["energy"], k.window(BASE)["why"])
+
+    def test_a_server_that_does_not_start_while_it_settles_is_the_settlings_crash(self):
+        k = KKit()
+        k.set_conf(starts={"1": "exit"})
+        p = self.settle(k, BENCH_ARMS=BASE, BENCH_ONLY_TAGS=k.tags(1)[0])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        ks = k.kside(BASE)
+        self.assertEqual([(c["instance"], c["phase"]) for c in ks["settling_crashes"]], [(1, "startup")])
+        self.assertEqual(k.record(BASE)["crashed"], [])
+        self.assertEqual(ks["window_instance"], 2)
+
+    def test_a_prompt_that_crashes_every_time_stops_the_run_at_the_third_crash(self):
+        k = KKit()
+        first = k.tags(1)[0]
+        k.set_conf(rules=[{"match": k.user(first), "times": 100, "do": "crash"}])
+        p = self.settle(k, BENCH_ARMS=BASE, BENCH_ONLY_TAGS=first)
+        self.assertEqual(p.returncode, 5, p.stdout + p.stderr)
+        stopped = json.loads((k.out / "LOAD_STOPPED.json").read_text())
+        self.assertEqual((stopped["tag"], len(stopped["attempts"])), ("__settling__", 3))
+        ks = k.kside(BASE)
+        self.assertEqual([c["instance"] for c in ks["settling_crashes"]], [1, 2, 3])
+        self.assertTrue(all((c.get("crash_gate") or {}).get("returncode") == 0 for c in ks["settling_crashes"]))
+        self.assertNotIn("start", ks["marks"])
+        self.assertEqual(k.servers_started(), 3)
 
     def test_a_failed_gate_after_a_settling_crash_or_a_hang_stops_the_run(self):
         k = KKit()
@@ -1126,8 +1170,8 @@ class TheRunnersRefusals(unittest.TestCase):
     def test_each_setting(self):
         k = KKit()
         self.assertEqual(self.problems(k), [])
-        for env, why in (({"BENCH_CRASH_GATE": TG.GATE}, "the crash gate must be"),
-                         ({"BENCH_CRASH_GATE": gate(280, RZG)}, "the crash gate must be"),
+        for env, why in (({"BENCH_CRASH_GATE": TG.GATE}, "BENCH_K_LIMIT=350: the crash gate must be"),
+                         ({"BENCH_CRASH_GATE": gate(280, RZG)}, "BENCH_K_LIMIT=350: the crash gate must be"),
                          ({"MODEL_TARGET": str(k.old1)}, "BENCH_ALT_MODEL and MODEL_TARGET both name it"),
                          ({"BENCH_DRIVER_PID": None}, "needs BENCH_DRIVER_PID"),
                          ({"BENCH_K_SAMPLER": str(k.t)}, "is not a running sampler's directory"),
@@ -1155,6 +1199,41 @@ class TheRunnersRefusals(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertFalse((m.out / "k").exists())
         self.assertNotIn("k", json.loads((m.out / "manifest.json").read_text()))
+
+
+class TheSettlingsRule(unittest.TestCase):
+    """k_settled: the highest less the lowest of the 1 s temperatures over the last SPAN seconds, all
+    after the settling's first request; a dip and recovery across the server's start never reads as
+    settled, as its two ends alone would."""
+
+    def test_a_dip_and_recovery_across_the_servers_start(self):
+        k = KKit()
+        (k.rundir / "sampler").mkdir()
+        os.mkfifo(k.rundir / "sampler" / KM.FIFO)
+        m = k.load()
+        rule = (K2.SETTLE_C, K2.SETTLE_SPAN_S, K2.SETTLE_CAP_S, K2.STALL_S)
+        first = 1000.0
+        # 75 C under load, a dip to 64 C while the server starts and warms up, back to 75 C 40 s after
+        # the first settling request, steady after
+        temps = [(t, 75.0 if t < first - 30 else 64.0 + 11 * min(1.0, max(0.0, (t - first) / 40)))
+                 for t in range(int(first) - 200, int(first) + 400)]
+        temps = [(float(t), c) for t, c in temps]
+        ends = first - 30 + rule[1]                   # a span whose two ends read the same, 75 C and 75 C
+        self.assertFalse(m.k_settled(temps, ends, first, rule)[0])
+        self.assertFalse(m.k_settled(temps, first + rule[1] - 1, first, rule)[0])
+        # steady throughout, and still not settled before SPAN seconds after the first request
+        flat = [(float(t), 70.0) for t in range(int(first) - 200, int(first) + 400)]
+        self.assertFalse(m.k_settled(flat, first + rule[1] - 10, first, rule)[0])
+        self.assertTrue(m.k_settled(flat, first + rule[1], first, rule)[0])
+        ok, seen = m.k_settled(temps, first + 40 + rule[1], first, rule)
+        self.assertTrue(ok, seen)
+        # one second more than C over the span is not settled; C itself is
+        for moved, want in ((rule[0], True), (rule[0] + 1, False)):
+            flat = [(float(t), 70.0 + (moved if t == 1100 else 0)) for t in range(900, 1300)]
+            self.assertEqual(m.k_settled(flat, 1150.0, 1000.0, rule)[0], want)
+        # a gap in the record over the span is not settled
+        holes = [(float(t), 70.0) for t in range(900, 1300) if not 1100 < t < 1104]
+        self.assertFalse(m.k_settled(holes, 1150.0, 1000.0, rule)[0])
 
 
 # ---- bench/run_d.sh with D_RUN=k1 and D_PILOT=load-k1 -----------------------------------------
@@ -1318,6 +1397,7 @@ class TheDriverRunsK1(unittest.TestCase):
                                                               f"{K2.STALL_S}")
                 else:
                     self.assertNotIn("BENCH_K_SETTLE_FROM", e)
+                self.assertTrue((out / f"gpu_state_block{b}.txt").exists())
                 st = (out / f"gpu_state_block{b}.txt").read_text()
                 self.assertIn(f"power_limit_w={lim}.00\nenforced_power_limit_w={lim}.00\n", st)
                 self.assertIn("graphics_clock_offset=0\n", st)
@@ -1330,7 +1410,7 @@ class TheDriverRunsK1(unittest.TestCase):
         self.assertIn("BENCH_K_SETTLE_FROM", r3)
         self.assertEqual((r20["BENCH_K_LIMIT"], r20["BENCH_ONLY_TAGS"]), ("420", t2))
         self.assertIn("BENCH_K_SETTLE_FROM", r20)
-        self.assertEqual(k.sets(), changes + [lim3, 420, 420])
+        self.assertEqual(k.sets(), [420] + changes + [lim3, 420, 420])
         pw = (out / "power.txt").read_text()
         # every change waited for its lagging enforced limit: two reads of the enforced limit a poll
         self.assertEqual(pw.count("\tset "), len(changes) + 3)
@@ -1390,7 +1470,7 @@ class TheDriverRunsK1(unittest.TestCase):
         text = (out / "SAMPLER_RESTORED").read_text()
         self.assertIn(KS.OFFSETS_BY_HAND, text)
         self.assertEqual(k.offsets(), "0 0")     # the sampler never sets the offsets
-        self.assertEqual(k.sets(), [K2.schedule()[1][2], 420])
+        self.assertEqual(k.sets(), [420, K2.schedule()[1][2], 420])
 
     def test_a_limit_not_restored_writes_power_not_restored_and_exits_3(self):
         k = KDKit()
@@ -1400,7 +1480,7 @@ class TheDriverRunsK1(unittest.TestCase):
         self.assertEqual(p.returncode, 3, p.stderr)
         self.assertIn("WARNING: the power limit was NOT restored to 420 W", p.stderr)
         text = (out / "POWER_NOT_RESTORED").read_text()
-        self.assertIn("sudo nvidia-smi -i 0 -pl 420 && bash", text)
+        self.assertIn("sudo -k nvidia-smi -i 0 -pl 420 && bash", text)
         self.assertIn("names the limit: enforced_power_limit_w=350 (want 420)", text)
         self.assertFalse((out / "OFFSETS_NOT_RESTORED").exists())
         self.assertFalse((out / "RUN_COMPLETE").exists())
@@ -1414,7 +1494,7 @@ class TheDriverRunsK1(unittest.TestCase):
         self.assertEqual(p.returncode, 2, p.stderr)
         self.assertIn(f"the power limit did not read back as {lim} W", (out / "STOPPED.txt").read_text())
         self.assertNotIn("b02", k.runs_log())
-        self.assertEqual(k.sets(), [lim] * KPW.TRIES + [420])
+        self.assertEqual(k.sets(), [420] + [lim] * KPW.TRIES + [420])
         self.restored(k, p, out)
 
     def test_the_limit_is_restored_after_a_failed_offsets_restore(self):
@@ -1432,6 +1512,8 @@ class TheDriverRunsK1(unittest.TestCase):
                          (signal.SIGKILL, "the energy sampler is gone")):
             with self.subTest(why=why):
                 k = KDKit()
+                # without the watch the driver would wait on the sleeping runner: a failure, not a timeout
+                self.limit = 90
 
                 def then(proc, sig=sig, k=k):
                     out = TG.wait_until(lambda: k.runs(), 5) and k.runs()[0]
@@ -1465,6 +1547,13 @@ class TheDriverRunsK1(unittest.TestCase):
         (k.state / "kcontrol_fail").write_text("")
         p, out = self.drive(k)
         self.refused(k, p, out, "the load pilot's control does not let Phase K run: the pilot stopped")
+        # the seed typed in the driver must be the planning script's
+        k = KDKit()
+        f = k.repo / "bench" / "run_d.sh"
+        f.write_text(f.read_text().replace(f"  k1) SEED={K2.SEED}\n", f"  k1) SEED={K2.SEED + 1}\n"))
+        k.commit("another seed")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "k1's seed, arms and blocks here are not analysis/k2_predictions.py's")
 
     def test_the_addenda_guard_is_narrowed_to_a_requests_limit_and_the_hang(self):
         for text, refused in (("A request unanswered within 150 s while its server lives is a hang.", True),
@@ -1484,6 +1573,10 @@ class TheDriverRunsK1(unittest.TestCase):
 
     def test_the_pilot_at_each_limit_descending_keeps_no_trace(self):
         k = KDKit()
+        # Phase K needs neither the old first file nor its check file
+        old = k.repo / "models" / "UD-IQ4_XS" / TM.OLD_NAME
+        old.unlink()
+        Path(f"{old}.sha256ok").unlink()
         p, out = self.drive(k, D_RUN=None, D_PILOT="load-k1")
         self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
         self.assertTrue(out.name.startswith("kload_"))
@@ -1493,7 +1586,7 @@ class TheDriverRunsK1(unittest.TestCase):
             self.assertEqual((e["BENCH_ARMS"], e["BENCH_K_LIMIT"], e["BENCH_LOAD_PILOT"], e["BENCH_CRASH_GATE"]),
                              (",".join(ARMS), str(lim), "on", gate(lim)))
             self.assertNotIn("BENCH_K_SETTLE_FROM", e)
-        self.assertEqual(k.sets(), CAPPED + [420, 420])
+        self.assertEqual(k.sets(), [420] + CAPPED + [420, 420])
         self.assertIn(f"k_control bench/k_control.py --mechanism {out}", k.get("kcontrol.log"))
         for gone in ("sampler", "power.txt", "sampler.console"):
             self.assertFalse((out / gone).exists(), gone)

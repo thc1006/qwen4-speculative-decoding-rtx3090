@@ -693,7 +693,7 @@ restore_offsets() {
 # the offsets as booted, the booted maximum clocks, the fan's state and 420 W read both ways.
 # POWER_NOT_RESTORED when the limit does not read back or --expect names it; OFFSETS_NOT_RESTORED
 # when --expect names anything else or does not finish; each holds the command to run by hand.
-K_MANUAL_POWER="sudo nvidia-smi -i 0 -pl 420 && bash $ROOT/bench/gpu_state.sh --expect --limit 420"
+K_MANUAL_POWER="sudo -k nvidia-smi -i 0 -pl 420 && bash $ROOT/bench/gpu_state.sh --expect --limit 420"
 k_restore() {
   local out rc named other
   out=$(timeout 300 python3 bench/k_power.py set 420 --run "$OUT" --label restore --restore 2>&1); rc=$?
@@ -1086,9 +1086,10 @@ if [ "$RUN" = k1 ]; then
   python3 bench/k_control.py --require "$KPILOT" --commit "$k_head" > "$PRE/k_control_check.txt" 2>&1 \
     || die "the load pilot's control does not let Phase K run: $(tr '\n' ' ' < "$PRE/k_control_check.txt")"
 fi
-# Phase K: sudo runs nvidia-smi without a password whatever it has cached, the limit reads 420 W
-# in power.limit, enforced.power.limit and NVML's enforced limit, and NVML's range holds every
-# registered limit (bench/k_power.py preflight; nothing is set)
+# Phase K: the limit reads 420 W in power.limit, enforced.power.limit and NVML's enforced limit,
+# NVML's range holds every registered limit, and then the very command every set and restore
+# runs, `sudo -n -k nvidia-smi -i 0 -pl 420`, runs without a password (bench/k_power.py preflight;
+# at 420 W it changes nothing)
 if [ "$KZ" = 1 ]; then
   kpre=$(timeout "$OBS_TIMEOUT" python3 bench/k_power.py preflight 2>&1) \
     || die "the power limit cannot be set and read as Phase K needs: $(echo "$kpre" | tr '\n' ' ')"
@@ -1180,7 +1181,8 @@ k_state() {
   GATE="bash bench/gpu_state.sh ${STATE_EXPECT[*]}"
   ZERO_ENV=(BENCH_CRASH_GATE="$GATE" BENCH_DRIVER_PID=$$)
 }
-# k_set W LABEL: W set only with no server of this run alive, and waited for until power.limit,
+# k_set W LABEL: W set (`sudo -n -k nvidia-smi -i 0 -pl W`, bench/k_power.py's one command string)
+# only with no server of this run alive, and waited for until power.limit,
 # enforced.power.limit and NVML's enforced limit all read it (bench/k_power.py, power.txt); a
 # limit that never reads back stops the run. K_CHANGED_AT is CLOCK_MONOTONIC as the set began.
 k_set() {
@@ -1260,7 +1262,7 @@ fi
   [ "$RUN" = k1 ] && echo "positive control: $(head -1 "$OUT/k_control_check.txt")"
   if [ "$KZ" = 1 ]; then
     echo "Phase K plan: $(tr '\n' ' ' <<< "$KPLAN")"
-    echo "Phase K power preflight: sudo -n -k nvidia-smi -i 0 --query-gpu=power.limit passed; 420 W in power.limit, enforced.power.limit and NVML"
+    echo "Phase K power preflight: 420 W in power.limit, enforced.power.limit and NVML; sudo -n -k nvidia-smi -i 0 -pl 420 passed"
     echo "energy sampler: bench/k_sampler.py on vCPU $TELE_CPU, pid $(cat "$PIDS/ksampler")"
   fi
   if [ "$ZERO" = 1 ]; then
