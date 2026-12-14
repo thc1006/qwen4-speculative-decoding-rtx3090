@@ -84,6 +84,8 @@ assert K_SUDO.count("@FAKECARD@") == 1 and K_SUDO.count("sudo_fails") == 1 and K
 K_NVS = TR.NVS_STUB.replace('''        echo "$kind $2" >> "$S/nvs_assign.log"
 ''', '''        echo "$kind $2" >> "$S/nvs_assign.log"
         echo "$kind $2" >> "$S/order.log"
+        # the offsets' restore that hangs
+        [ "$kind" = restore ] && [ -e "$S/nvs_restore_hangs" ] && { touch "$S/nvs_restore_hanging"; sleep 60; }
 ''', 1)
 assert K_NVS != TR.NVS_STUB
 K_NVSMI = r'''#!/bin/bash
@@ -1055,6 +1057,16 @@ class TheRunnersWindows(unittest.TestCase):
                 self.assertNotIn("k", r)
         self.assertEqual(sum(len(v) for v in smp["marks"].values()), 2 * len(ARMS))
 
+    def test_a_crash_reads_the_limit_after_its_servers_stop(self):
+        k = KKit()
+        first = k.tags(1)[0]
+        k.set_conf(rules=[{"match": k.user(first), "times": 1, "do": "crash"}])
+        p = self.run_k(k, BENCH_ARMS=BASE, BENCH_ONLY_TAGS=first)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        labels = [x["label"] for x in k.kside(BASE)["limit_reads"]]
+        self.assertEqual(labels, [f"out {BASE} rep0 s1 before its start", f"out {BASE} rep0 s1 after its stop",
+                                  f"out {BASE} rep0 s2 before its start", f"out {BASE} rep0 s2 after its stop"])
+
     def test_marks_not_confirmed_keep_the_rates_and_give_no_energy(self):
         k = KKit()
         p = self.run_k(k, sampler=False, BENCH_ARMS=BASE, BENCH_ONLY_TAGS=k.tags(1)[0])
@@ -1127,6 +1139,8 @@ class TheSettling(unittest.TestCase):
         self.assertEqual((c["limit"], c["arm"], c["instance"], c["phase"]), (350, BASE, 1, "request"))
         self.assertIn(c["class"], ("P", "D", "O"))
         self.assertEqual((c.get("crash_gate") or {}).get("returncode"), 0)
+        # the limit read after the settling's server stopped, before the next one started
+        self.assertIn(f"out {BASE} rep0 s1 after its stop", [x["label"] for x in ks["limit_reads"]])
         self.assertEqual(len(ks["settlings"]), 2)
         self.assertTrue(ks["settling"]["settled"])
         self.assertEqual(ks["window_instance"], 2)
@@ -1985,6 +1999,35 @@ samplers_alive() { die "the energy sampler died ($1)"; }
 run_servers() { :; }
 k_state() { :; }
 """
+
+
+class TheTrapKilledInTheOffsetsRestore(unittest.TestCase):
+    """The marker at the EXIT trap's start: the driver killed while the offsets' restore hangs, before
+    the limit's restore began, leaves POWER_NOT_RESTORED."""
+
+    def test_the_marker_is_there_before_the_offsets_restore(self):
+        k = KDKit()
+        (k.state / "mode_b02").write_text("sleep")
+
+        def go(proc):
+            TG.wait_until(lambda: (k.state / "runner_running").exists(), 300)
+            (k.state / "nvs_restore_hangs").write_text("")
+            proc.send_signal(signal.SIGTERM)
+            TG.wait_until(lambda: (k.state / "nvs_restore_hanging").exists(), 60)
+            proc.kill()
+        try:
+            p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(D_RUN="k1"), 300, go)
+            self.assertIsNotNone(p)
+            self.assertEqual(p.returncode, -signal.SIGKILL)
+            out = k.runs()[0]
+            # the limit's restore never began: the marker is the trap's own
+            self.assertNotIn("\trestore\tset 420 W", (out / "power.txt").read_text())
+            self.assertTrue((out / "POWER_NOT_RESTORED").exists())
+            self.assertIn("the restore of 420 W began and did not finish", (out / "POWER_NOT_RESTORED").read_text())
+            # the sampler sets 420 W all the same, and says so beside it
+            self.assertTrue(TG.wait_until(lambda: (out / "SAMPLER_RESTORED").exists(), 60))
+        finally:
+            kill_kit(k)
 
 
 class TheSetChecksTheSamplers(unittest.TestCase):

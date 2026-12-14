@@ -10435,16 +10435,14 @@ MUTATIONS += [
 
 # Phase K's harness after the second review: each fix put back
 MUTATIONS += [
-    ("KH-109 no marker before the limit's restore", 'bench/run_d.sh',
-     ('''  if [ "$ARMED" = 1 ] && [ "$KZ" = 1 ]; then
+    ("KH-109 no marker at the EXIT trap's start", 'bench/run_d.sh',
+     '''  if [ "$ARMED" = 1 ] && [ "$KZ" = 1 ]; then
     printf '%s\\n%s\\n  %s\\n' "the restore of 420 W began and did not finish" "The card may be left capped. By hand:" \\
       "$K_MANUAL_POWER" > "$OUT/POWER_NOT_RESTORED"
   fi
-''', '''  printf '%s\\n%s\\n  %s\\n' "the restore of 420 W began and did not finish" "The card may be left capped. By hand:" \\
-    "$K_MANUAL_POWER" > "$OUT/POWER_NOT_RESTORED"
-'''),
-     ('', ''),
-     f'{T}.TheTrapKilledMidRestore'),
+''',
+     '',
+     f'{T}.TheTrapKilledInTheOffsetsRestore'),
     ("KH-110 the sampler terminates the stopped runner and server without continuing them", 'bench/k_sampler.py',
      '                for sig in (signal.SIGCONT, signal.SIGTERM):', '                for sig in (signal.SIGTERM,):',
      f'{T}.TheTrapKilledMidRestore'),
@@ -10485,6 +10483,25 @@ MUTATIONS += [
                     kr["limit_reads"].append(k_limit_read(f"{OUT.name} {arm} rep{rep} s{inst['instance']} "
                                                           f"after its stop"))''', '',
      f'{T}.TheRunnersWindows.test_each_arm_runs_window_and_its_limit_at_every_arm'),
+]
+
+
+# Phase K's harness after the third review
+MUTATIONS += [
+    ("KH-122 the limit is not read after a crashed server stopped", 'bench/retest_runner.py',
+     '''                kr["limit_reads"].append(k_limit_read(f"{OUT.name} {arm} rep{rep} s{k} after its stop"))
+                k_limit_stop(kr, res, results)
+            lp = OUT / inst["server_log"]''',
+     '''                k_limit_stop(kr, res, results)
+            lp = OUT / inst["server_log"]''',
+     f'{T}.TheRunnersWindows.test_a_crash_reads_the_limit_after_its_servers_stop'),
+    ("KH-123 the limit is not read after the settling's crashed server stopped", 'bench/retest_runner.py',
+     '''    kr["limit_reads"].append(k_limit_read(f"{OUT.name} {arm} rep{rep} s{k} after its stop"))
+    k_limit_stop(kr, res, results)
+    klog, kerr, xl = wait_xid_lines(pid, inst["t_start_unix"])''',
+     '''    k_limit_stop(kr, res, results)
+    klog, kerr, xl = wait_xid_lines(pid, inst["t_start_unix"])''',
+     f'{T}.TheSettling.test_a_crash_while_it_settles_is_the_settlings_and_it_starts_again'),
 ]
 
 

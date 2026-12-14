@@ -3,7 +3,7 @@
 PREREGISTRATION.md's Phase K ("What the harness must do", and the rules before
 it) item by item: where it is implemented and which test guards it. Tests are
 in `tests/test_phase_k.py`; every guard has a mutation in `tests/mutate.py`
-(the `KH-1` to `KH-121` entries) that its test kills by an assertion.
+(the `KH-1` to `KH-123` entries) that its test kills by an assertion.
 
 Phase K is Phase M's harness on the #33778 build and the new file alone, at
 five board power limits. What it reuses unchanged: the builds' record and its
@@ -144,11 +144,16 @@ names `power_limit_w` or `enforced_power_limit_w`; `OFFSETS_NOT_RESTORED`
 nothing or does not finish (exit 124, or 137 after `timeout -k`); each holds the
 command to run by hand (`test_an_expect_after_the_restore_that_hangs_names_nothing_or_names_another_item`;
 KH-93 to KH-96). `POWER_NOT_RESTORED` ("the restore of 420 W began and did
-not finish") is written first, at the trap's start, and again as the restore
-begins, and removed only once the limit read back, so a trap held up anywhere
-or killed leaves it (`TheTrapKilledMidRestore`, the driver killed while the
-restore's set hangs; KH-109). The offsets' set and read are bounded with
-`timeout -k` too. Then the
+not finish") is written first, at the trap's start, before the offsets'
+restore, and removed only once the limit read back, so a trap held up anywhere
+or killed leaves it (`TheTrapKilledInTheOffsetsRestore`, the driver killed
+while the offsets' restore hangs; `TheTrapKilledMidRestore`, while the limit's
+set hangs; KH-109). The offsets' set and read are bounded with `timeout -k`
+too. When a run's directory holds both that marker and `SAMPLER_RESTORED` (the
+driver was killed during its trap and the sampler restored the card), the
+sampler's file and `power.txt`, which record the readings after its restore,
+decide whether the card ended at 420 W; the marker says only that the trap's
+own restore did not finish. Then the
 runner, its servers, the 1 s and 5 s samplers and the energy sampler last; the
 kernel log; the locks; then, if either file was written, `RUN_COMPLETE`
 removed and exit 3. Tests: a normal end, a refusal, INT, TERM, HUP, PIPE, a
@@ -257,7 +262,9 @@ failed gate, a hang (`TheSettling`, `TheSettlingsRule`; KH-30 to KH-38).
   (`K_READ_TRIES` in the runner, the harness's own number); made on a later
   try, the run goes on and the arm-run does not count; never made, the run
   stops (`TheUnmadeReads`, `test_a_read_that_could_not_be_made_exits_3`;
-  KH-116 to KH-118). The runner's read after each stop is guarded by KH-121.
+  KH-116 to KH-118). The runner's read after each stop is guarded by KH-121,
+  after a crashed server's stop by KH-122 and after the settling's crashed
+  server's stop by KH-123.
 - `windows()` holds each record to its block's limit from the schedule, never
   the record's own, and to the directory it lies in (`TheWindowsByTheSchedule`;
   KH-119, KH-120).

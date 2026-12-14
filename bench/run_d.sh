@@ -698,10 +698,8 @@ restore_offsets() {
 K_MANUAL_POWER="sudo -k nvidia-smi -i 0 -pl 420 && bash $ROOT/bench/gpu_state.sh --expect --limit 420"
 k_restore() {
   local out rc named other
-  # written first and removed only once the limit reads back: a restore that hangs or is killed
-  # leaves the marker, never a directory that reads as restored
-  printf '%s\n%s\n  %s\n' "the restore of 420 W began and did not finish" "The card may be left capped. By hand:" \
-    "$K_MANUAL_POWER" > "$OUT/POWER_NOT_RESTORED"
+  # the EXIT trap wrote POWER_NOT_RESTORED at its start (or the first restore wrote its failure);
+  # it is removed only once the limit reads back, so a restore that hangs or is killed leaves it
   out=$(timeout -k 10 300 python3 bench/k_power.py set 420 --run "$OUT" --label restore --restore 2>&1); rc=$?
   K_RESTORE_REFUSED=0
   [ "$rc" = 2 ] && K_RESTORE_REFUSED=1
@@ -781,6 +779,7 @@ cleanup() {
       offsets_record "the limit's restore was refused for a server of the run; again, with the servers ended"
       POWER_FAILED=
       k_restore
+      k_rows=$(wc -l < "$OUT/sampler/state.csv" 2>/dev/null || echo 0)
     fi
     [ -e "$PIDS/host" ] && stop host
     [ -e "$PIDS/tele" ] && stop tele
