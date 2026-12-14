@@ -107,6 +107,22 @@ def report() -> str:
     return REPORT.read_text(encoding="utf-8")
 
 
+RUNNER_NOTE = "- the runner that ran is not byte-identical to bench/retest_runner.py in this tree\n"
+
+
+def as_the_runs_runner(text: str) -> str:
+    """The report as the runner that ran gives it. When the runner in this tree is another (Phase K's
+    harness changed it after this run), the report notes that once among its notes, and the note is
+    taken out here; with the same runner it must give no such note."""
+    ran = json.loads((RUN / "sq1" / "manifest.json").read_text())["runner_sha256"]
+    if ran == hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest():
+        assert RUNNER_NOTE not in text, "the report notes another runner than the one that ran"
+        return text
+    assert text.count(RUNNER_NOTE) == 1, "the report does not note the runner in this tree once"
+    alone = "\n## Notes\n\n" + RUNNER_NOTE
+    return text[:-len(alone)] if text.endswith(alone) else text.replace(RUNNER_NOTE, "", 1)
+
+
 def readme() -> str:
     return (ROOT / "README.md").read_bytes().decode("utf-8")
 
@@ -270,7 +286,7 @@ class TheResults(unittest.TestCase):
         ctl = (RUN / "j_control_check.txt").read_text(encoding="utf-8").split()
         if history(ctl[4], ctl[7]):
             self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
-            self.assertEqual(p.stdout, want)
+            self.assertEqual(as_the_runs_runner(p.stdout.decode("utf-8")).encode("utf-8"), want)
         else:
             self.assertEqual(p.returncode, 1, p.stderr.decode("utf-8", "replace"))
             first, rest = p.stdout.split(b"\n", 1)
@@ -278,15 +294,15 @@ class TheResults(unittest.TestCase):
             self.assertTrue(rest.startswith(f"\nNo verdicts: env.txt's control: the pilot ran on commit {ctl[4]}, "
                                             f"which is not an ancestor of the run's {ctl[7]}".encode()), rest[:300])
             self.assertEqual(rest.split(b"\n")[1].count(b"; "), 0, rest[:300])
-        self.assertEqual(self.report_in_process().encode("utf-8"), want)
+        self.assertEqual(as_the_runs_runner(self.report_in_process()).encode("utf-8"), want)
         self.assertEqual(CHAIN_REPORT.read_bytes(), REPORT.read_bytes())
 
     def test_the_report_with_and_without_the_prompt_files(self):
         # with a prompt directory that holds nothing to compare, the committed report; without one, the
         # committed report and the note, whichever tree this is
         with tempfile.TemporaryDirectory(prefix="qwen4-jres-") as d:
-            self.assertEqual(self.report_in_process(Path(d)), report())
-            out = self.report_in_process(Path(d) / "prompts_114688")
+            self.assertEqual(as_the_runs_runner(self.report_in_process(Path(d))), report())
+            out = as_the_runs_runner(self.report_in_process(Path(d) / "prompts_114688"))
         self.assertEqual(out, report()[:-1] + NOTE)
         self.assertEqual(out.count("## Notes"), 1)
 
