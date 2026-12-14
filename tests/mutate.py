@@ -10401,7 +10401,7 @@ MUTATIONS += [
      '        if why and a["ok"]:', '        if False:',
      f'{T}.TheArmRunsCount.test_an_arm_run_that_fails_them_counts_for_nothing'),
     ("KH-101 load() counts arm-runs whatever their limit", 'analysis/k_report.py',
-     '    armrun_checks(attempts, records, sampler(run_dir), notes)\n', '',
+     '    armrun_checks(attempts, records, smp, notes)\n', '',
      f'{T}.TheArmRunsCount.test_an_arm_run_that_fails_them_counts_for_nothing'),
     ("KH-102 no read of the limit after the last stop is asked for", 'analysis/k_report.py',
      '    if not any(x["t"] >= a1 for x in rd):', '    if False:',
