@@ -88,6 +88,8 @@ class KRun:
         self.crashes = {}                               # (arm, block, tag) -> crash fields
         self.edits = {}                                 # (arm, block, tag) -> row fields
         self.floor_marks = "floor1: at P8\nfloor2: at P8\n"
+        self.holes = set()                              # mark labels with 3 s of field 186 cut around them
+        self.no_field = set()                           # mark labels read with no field-186 sample beside
 
     # ---- the records ------------------------------------------------------------------------
     def manifest(self, b: int, arms: list[str], lim: int) -> dict:
@@ -202,6 +204,10 @@ class KRun:
                 t += SLOT
             prev = lim
         t = self.floor(2, t, field, state, marks)
+        for lab, a, _, _ in marks:
+            if lab in self.holes:
+                # from 2.95 s before the mark to 0.05 s after it: the reads either side are 3.1 s apart
+                field = [(x, w) for x, w in field if not a - 2.95 <= x <= a + 0.05]
         smp = self.dir / "sampler"
         smp.mkdir()
         (smp / "field186.csv").write_text("t_before,t_after,mw,nvml_us,changed,mark\n" + "".join(
@@ -211,7 +217,8 @@ class KRun:
             f"{x:.6f},{lim * 1000},{lim * 1000},1800,1800,9501,{70 + (420 - lim) // 50},60,{ps},"
             f"{4 if lim < 420 else 0},20000\n" for x, lim, ps in state))
         (smp / "marks.csv").write_text("label,t_before,t_after,energy_mj,field_mw,field_t_mid,error\n" + "".join(
-            f"{lab},{a:.6f},{b:.6f},{int(e)},300000,{a:.6f},\n" for lab, a, b, e in marks))
+            f"{lab},{a:.6f},{b:.6f},{int(e)},{'' if lab in self.no_field else 300000},"
+            f"{'' if lab in self.no_field else f'{a - 0.002:.6f}'},\n" for lab, a, b, e in marks))
         (self.dir / "floor_marks.txt").write_text(self.floor_marks)
         self.gates()
         return self.dir
@@ -545,6 +552,49 @@ class TheRequestsCount(unittest.TestCase):
         self.assertIn((KR.block_dir(b), N1, w["why"]), KR.without_figure(r["wins"]))
         clean_r = clean()
         self.assertEqual(set(clean_r["rd"].fig) - set(r["rd"].fig), {(N1, b)})
+
+
+class TheMarksField(unittest.TestCase):
+    """Field 186 around a mark: a 3 s hole around a window's or a floor's first mark (its own field
+    sample gone with it) leaves no figure, though the integral's ends, interpolated inside the hole,
+    are 0.1 s from the next read; and a counter read with no field-186 sample beside it leaves none."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.b = KR.schedule()[2][0]
+        cls.arm = KR.schedule()[2][3][1]
+        cls.lab = f"{KR.block_dir(cls.b)}__{cls.arm}__rep0__start"
+
+    def window(self, r):
+        return next(w for w in r["wins"] if w["dir"] == KR.block_dir(self.b) and w["arm"] == self.arm)
+
+    def test_a_hole_around_a_mark(self):
+        run = KRun()
+        run.holes = {self.lab, "floor2__start"}
+        r = run.read()
+        w = self.window(r)
+        self.assertFalse(w["energy"])
+        self.assertIn("field 186 has a gap of 3.1 s in the window, over 0.25 s", w["why"])
+        self.assertAlmostEqual(w["field_gap_s"], 3.1, places=5)
+        self.assertNotIn((self.arm, self.b), r["rd"].fig)
+        fl = KR.floors(r["data"]["sampler"], "floor1: at P8\nfloor2: at P8\n")
+        self.assertIsNone(fl[2][0])
+        self.assertEqual(fl[2][1], ["field 186 has a gap of 3.1 s, over 0.25 s"])
+        self.assertEqual(fl[1][1], [])
+
+    def test_no_field_sample_beside_a_counter_read(self):
+        run = KRun()
+        run.no_field = {self.lab, "floor1__end"}
+        r = run.read()
+        w = self.window(r)
+        self.assertFalse(w["energy"])
+        self.assertEqual(w["why"], ["the counter at the start mark was not read beside a field-186 sample"])
+        fl = KR.floors(r["data"]["sampler"], "floor1: at P8\nfloor2: at P8\n")
+        self.assertEqual(fl[1], (None, ["a mark's counter was not read beside a field-186 sample"]))
+        self.assertEqual(fl[2][1], [])
+        self.assertTrue(KR.beside_field({"field_mw": 300000.0, "field_t_mid": 9.95, "t_before": 10.0}))
+        self.assertFalse(KR.beside_field({"field_mw": 300000.0, "field_t_mid": 9.85, "t_before": 10.0}))
+        self.assertFalse(KR.beside_field({"field_mw": 300000.0, "field_t_mid": 10.0, "t_before": 10.0}))
 
 
 class TheOtherWindows(unittest.TestCase):

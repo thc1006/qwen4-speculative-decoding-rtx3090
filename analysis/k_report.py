@@ -51,7 +51,8 @@ A window has an energy figure only when every one of these holds, each named
 when it does not (`window`):
 
 - both marks were read and confirmed by the sampler (its marks.csv), with the
-  arm-run's label, the counter readable at both;
+  arm-run's label, the counter readable at both, each read beside a field-186
+  sample (read just before it, within FIELD_S);
 - the first read's CLOCK_MONOTONIC after-time precedes the first request's send,
   and the second read's before-time follows the last response's receipt and
   precedes the time the server was told to stop;
@@ -61,7 +62,9 @@ when it does not (`window`):
   attempt, on the server its first mark was taken on (after a change of the
   limit, the server on which the card settled; a crash while it settled is the
   settling's, recorded with it, and ends no window);
-- field 186 was read across the window with no gap above GAP_S (0.25 s);
+- field 186 was read across the window with no gap above GAP_S (0.25 s), from
+  the last read before its first mark to the first after its second (a hole
+  around a mark counts in full, not from an end interpolated inside it);
 - the sampler's 1 s record covers the whole arm-run, from its first server's
   start to its last server's stop, with no gap above STALL_S (2 s), every row
   with the enforced limit, and every enforced limit the block's;
@@ -107,6 +110,7 @@ assert ARMS == K2.ARMS and SEED == K2.SEED
 ALT = H.ALT
 ROUNDS = G.ROUNDS                     # the blocks first (as "sq1"), then two retry rounds
 GAP_S = K2.GAP_S
+FIELD_S = K2.FIELD_S
 STALL_S = K2.STALL_S
 SW_POWER_CAP, SW_THERMAL, HW_THERMAL, HW_POWER_BRAKE = K2.SW_POWER_CAP, K2.SW_THERMAL, K2.HW_THERMAL, K2.HW_POWER_BRAKE
 MAX_TOKENS = K2.CAP
@@ -391,6 +395,7 @@ def sampler(run_dir: Path) -> dict:
     for r in read_rows(d / "marks.csv"):
         marks.setdefault(r.get("label") or "", []).append(
             {"t_before": num(r.get("t_before")), "t_after": num(r.get("t_after")), "mj": num(r.get("energy_mj")),
+             "field_mw": num(r.get("field_mw")), "field_t_mid": num(r.get("field_t_mid")),
              "error": r.get("error") or None})
     return {"field": field, "state": state, "marks": marks}
 
@@ -421,6 +426,23 @@ def heat_rows(rows: list[dict]) -> dict:
     return out
 
 
+def beside_field(read: dict) -> bool:
+    """A counter read beside a field-186 sample: the sampler read field 186 just before the counter,
+    within FIELD_S of it (bench/k_sampler.py's `mark`)."""
+    fm, ft, tb = read.get("field_mw"), read.get("field_t_mid"), read.get("t_before")
+    return fm is not None and ft is not None and tb is not None and ft < tb and tb - ft <= FIELD_S
+
+
+_FIELD: list = []
+
+
+def field_of(smp: dict) -> "Field":
+    """`Field` of the sampler's field-186 list, built once for the list it is given."""
+    if not _FIELD or _FIELD[0] is not smp["field"]:
+        _FIELD[:] = [smp["field"], Field(smp["field"])]
+    return _FIELD[1]
+
+
 def window(kside: dict, smp: dict, limit: int) -> dict:
     """One arm-run's energy window from the runner's record of it (OUT/k/<arm>__rep<r>.json) and the
     sampler's record; see the module's docstring for the rules."""
@@ -433,6 +455,8 @@ def window(kside: dict, smp: dict, limit: int) -> dict:
             why.append(f"the counter was read {len(reads[e])} times at the {e} mark, not once")
         elif reads[e][0]["error"] or reads[e][0]["mj"] is None:
             why.append(f"the counter could not be read at the {e} mark: {reads[e][0]['error']}")
+        if len(reads[e]) == 1 and not beside_field(reads[e][0]):
+            why.append(f"the counter at the {e} mark was not read beside a field-186 sample")
         rm = (kside.get("marks") or {}).get(e) or {}
         if not rm.get("confirmed"):
             why.append(f"the {e} mark was not confirmed in time: {rm.get('why') or 'not sent'}")
@@ -471,7 +495,9 @@ def window(kside: dict, smp: dict, limit: int) -> dict:
             out["counter_j"] = (s1["mj"] - s0["mj"]) / 1000
             if out["counter_j"] <= 0:
                 why.append(f"the counter did not rise ({out['counter_j']} J)")
-        e_f, gap = P.trapezoid([(t, w) for t, w, _, _ in smp["field"]], lo, hi)
+        f = field_of(smp)
+        e_f, _ = f.trapezoid(lo, hi)
+        gap = f.gap(lo, hi)
         out.update(field_j=e_f, field_gap_s=gap, span_s=hi - lo, field_changes=len(field_changes(smp["field"], lo, hi)))
         if e_f is None or gap is None or gap > GAP_S:
             why.append(f"field 186 has a gap of {gap if gap is None else round(gap, 3)} s in the window, "
@@ -1145,7 +1171,11 @@ def floors(smp: dict, marks_text: str) -> dict:
             continue
         (a,), (b,) = reads
         lo, hi = (a["t_before"] + a["t_after"]) / 2, (b["t_before"] + b["t_after"]) / 2
-        e, gap = P.trapezoid([(t, w) for t, w, _, _ in smp["field"]], lo, hi)
+        if not all(beside_field(x) for x in (a, b)):
+            why.append("a mark's counter was not read beside a field-186 sample")
+        f = field_of(smp)
+        e, _ = f.trapezoid(lo, hi)
+        gap = f.gap(lo, hi)
         if e is None or gap is None or gap > GAP_S or hi <= lo:
             why.append(f"field 186 has a gap of {gap if gap is None else round(gap, 3)} s, over {GAP_S} s")
         rows = [s for s in smp["state"] if lo <= s["t"] <= hi]
