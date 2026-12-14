@@ -44,6 +44,8 @@ CLONE = MAIN / "llama.cpp"
 SIBLING = Path.home() / "dev/qwen3.6-speculative-decoding-rtx3090"
 RUNNER = ROOT / "bench" / "retest_runner.py"
 DRAFT_SEEDS = {"20261218", "20261219"}
+# the llama.cpp clone is a partial one: never let a read of it fetch
+NO_FETCH = dict(os.environ, GIT_NO_LAZY_FETCH="1")
 Q36 = {d: N.arm("qwen36", d) for d in (0, 2, 3)}
 Q4 = {d: N.arm("qwen4", d) for d in (0, 2, 3)}
 
@@ -109,7 +111,8 @@ def load_runner():
 def clone_has(commit: str) -> bool:
     if not (CLONE / ".git").exists():
         return False
-    p = subprocess.run(["git", "-C", str(CLONE), "cat-file", "-t", commit], capture_output=True, text=True)
+    p = subprocess.run(["git", "-C", str(CLONE), "cat-file", "-t", commit], capture_output=True, text=True,
+                       env=NO_FETCH)
     return p.returncode == 0 and p.stdout.strip() == "commit"
 
 
@@ -301,6 +304,87 @@ class TheProbabilities(unittest.TestCase):
         self.assertLess(a, b)
 
 
+class TheGrading(unittest.TestCase):
+    def test_gsm8k_numbers(self):
+        self.assertEqual(N.gsm8k_numbers("to 11{,}500 bottles, or 7,300; -2.5 and .5"), [11500, 7300, -2.5, 0.5])
+        self.assertEqual(N.gsm8k_numbers(""), [])
+        self.assertEqual(N.gsm8k_numbers(None), [])
+
+    def test_the_two_readings(self):
+        cases = [("The answer is 26.", "26", True, True),
+                 ("They need $26 more to reach their goal of $200.", "26", False, True),
+                 ("**7,300** bottles (from 4,200 to 11{,}500)", "7300", False, True),
+                 ("The answer is 7,300", "7300", True, True),
+                 ("The answer is 27.", "26", False, False),
+                 ("It is 126.", "26", False, False),
+                 ("", "26", False, False), ("no number", "26", False, False),
+                 ("-3", "-3", True, True), ("2.50", "2.5", True, True)]
+        for text, ans, strict, lenient in cases:
+            with self.subTest(text=text):
+                self.assertEqual((N.gsm8k_strict(text, ans), N.gsm8k_lenient(text, ans)), (strict, lenient))
+
+    def test_python_blocks(self):
+        text = "a\n```python\ndef f():\n    return 1\n```\nb\n```\n>>> f()\n```\n```python\nprint(f())\n```\n```python\nopen"
+        self.assertEqual(N.python_blocks(text), ["def f():\n    return 1", "print(f())"])
+        self.assertEqual(N.python_blocks("```py\nx\n```"), [])
+        self.assertEqual(N.python_blocks("```python\nx = 1"), [])
+        self.assertEqual(N.python_blocks(None), [])
+
+    def test_the_code_graded(self):
+        task = "from typing import List\n\n\ndef f(x: List[int]) -> int:\n    \"\"\"doc\"\"\"\n"
+        sol = "def f(x):\n    return 1"
+        # a solution followed by a usage block: the solution, after the task's imports
+        got = N.humaneval_code(f"```python\n{sol}\n```\nUsage:\n```python\nprint(f([1]))\n```", "f", task)
+        self.assertEqual(got, "from typing import List\n" + sol + "\n")
+        # two solutions: the last one
+        got = N.humaneval_code(f"```python\ndef f(x):\n    return 0\n```\n```python\n{sol}\n```", "f", task)
+        self.assertEqual(got, "from typing import List\n" + sol + "\n")
+        # a body alone: appended to the task's prompt
+        self.assertEqual(N.humaneval_code("```python\n    return 1\n```", "f", task), task + "    return 1\n")
+        # another function's def is no def of the entry point
+        self.assertEqual(N.humaneval_code("```python\ndef f2(x):\n    return 1\n```", "f", task),
+                         task + "def f2(x):\n    return 1\n")
+        # a doctest in a block without the label, and nothing else: no Python block
+        self.assertIsNone(N.humaneval_code("```\n>>> f([1])\n1\n```", "f", task))
+        self.assertIsNone(N.humaneval_code("no code", "f", task))
+
+    def test_phase_is_responses_under_each_rule(self):
+        sec = joined(section())
+        self.assertIn("the strict reading passes 8, 7 and 7 of 10 (no speculation, depths 2 and 3) and the lenient "
+                      "one 10, 10 and 10", sec)
+        self.assertIn("it defines the entry point in 4, 4 and 2 of 10 responses", sec)
+        self.assertIn("while some block defines it in 10, 10 and 10", sec)
+        rows, order, blocks, _ = runs(N.load_i1)
+        ans = json.loads((ROOT / N.ANSWERS).read_text())
+        self.assertEqual((len(ans["gsm8k"]), len(ans["humaneval"])), (10, 10))
+        for d, want in ((0, (8, 10, 4, 10)), (2, (7, 10, 4, 10)), (3, (7, 10, 2, 10))):
+            c = {t: rows[(N.I_ARM[d], 0, t)].get("content") or "" for t in order}
+            got = (sum(N.gsm8k_strict(c[t], a) for t, a in ans["gsm8k"].items()),
+                   sum(N.gsm8k_lenient(c[t], a) for t, a in ans["gsm8k"].items()),
+                   sum(bool(N.python_blocks(c[t])) and N.defines(N.python_blocks(c[t])[-1], e)
+                       for t, e in ans["humaneval"].items()),
+                   sum(N.defines(N.humaneval_code(c[t], e, "") or "", e) for t, e in ans["humaneval"].items()))
+            with self.subTest(depth=d):
+                self.assertEqual(got, want)
+
+    def test_answers_for_other_prompts_stop_it(self):
+        real = N.read
+        r = json.loads(real(N.ANSWERS))
+        for key in ("gsm8k", "humaneval"):
+            bad = json.loads(json.dumps(r))
+            bad[key].pop(sorted(bad[key])[0])
+            with self.subTest(key=key), mock.patch.object(
+                    N, "read", lambda rel, bad=bad: json.dumps(bad) if rel == N.ANSWERS else real(rel)):
+                stops(self, N.figures, "not the ten math and the ten code prompts")
+
+    @unittest.skipUnless((MAIN / "bench/h_build/sources/gsm8k_test.jsonl").exists(), "the pinned sources are not cached")
+    def test_the_answers_are_the_pinned_sources(self):
+        p = subprocess.run([sys.executable, str(ROOT / N.ANSWERS_SCRIPT)], cwd=ROOT, capture_output=True, text=True,
+                           timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout, (ROOT / N.ANSWERS).read_text())
+
+
 class TheArgv(unittest.TestCase):
     def test_phase_is_argv_and_qwen36s(self):
         _, _, _, data = runs(N.load_i1)
@@ -345,7 +429,7 @@ class TheArgv(unittest.TestCase):
     def test_the_build_holds_every_flag_and_both_mtp_graphs(self):
         def show(rel):
             p = subprocess.run(["git", "-C", str(CLONE), "show", f"{N.BUILD_COMMIT}:{rel}"], capture_output=True,
-                               text=True, timeout=60)
+                               text=True, timeout=60, env=NO_FETCH)
             self.assertEqual(p.returncode, 0, p.stderr)
             return p.stdout
         args = show("common/arg.cpp")
@@ -366,7 +450,7 @@ class TheArgv(unittest.TestCase):
         self.assertEqual(vocab[N.VOCAB_LINES[1] - 1].strip(), "clean_spaces = false;")
         self.assertIn(N.D2T_LOG, show("src/models/qwen35moe.cpp"))
         p = subprocess.run(["git", "-C", str(CLONE), "merge-base", "--is-ancestor",
-                            "0a069810e605f3d5486bfea489164dba46647614", N.BUILD_COMMIT])
+                            "0a069810e605f3d5486bfea489164dba46647614", N.BUILD_COMMIT], env=NO_FETCH)
         self.assertEqual(p.returncode, 0, "the build does not hold #33778")
 
 
@@ -671,15 +755,18 @@ class TheSection(unittest.TestCase):
         self.assertIn(f"with more than {N.MAX_OUT} of the 100 prompts left out or short of blocks it is not judged",
                       sec)
         self.assertIn(f"at most {100 * N.KN_SHARE:.0f} % of those judged", sec)
-        self.assertIn(f"in a process group of its own killed with SIGKILL at {N.GRADE_TIMEOUT_S} s", sec)
+        self.assertIn(f"the namespace's first process is killed at {N.GRADE_TIMEOUT_S} s", sec)
         self.assertIn(f"peak memory at least {N.MARGIN_MIB} MiB under the {N.CUDA_MIB:,} MiB CUDA reports", sec)
         self.assertIn("a Qwen3.6 arm runs its Qwen4 counterpart's without `-ot per_layer_token_embd=CPU`", sec)
         self.assertIn(f"\"{N.EFFORT}\"", sec)
         self.assertIn(f"Upstream llama.cpp at commit {N.BUILD_COMMIT} ({N.BUILD_DATE})", sec)
-        self.assertIn(f"in `{N.SANDBOX}`, with `$HOME` and the repository's path covered by an empty tmpfs", sec)
-        self.assertIn(f"under limits of {N.RLIMIT_AS_GIB} GiB of address space, {N.RLIMIT_NPROC} processes and "
-                      f"{N.RLIMIT_FSIZE_MIB} MiB a file written", sec)
-        self.assertIn(f"its last match of `{N.GSM8K_NUMBER}`, commas removed", sec)
+        self.assertIn(f"in `{N.SANDBOX}`, where `/` is remounted read-only (a bind remount), `$HOME`, `/tmp`, "
+                      "`/dev/shm` and `/run/user/<uid>` are each covered by a read-only empty tmpfs", sec)
+        self.assertIn(f"the working directory is a writable tmpfs of {N.SANDBOX_WORK_MIB} MiB", sec)
+        self.assertIn(f"under limits, set inside the namespace, of {N.RLIMIT_AS_GIB} GiB of address space, "
+                      f"{N.RLIMIT_NPROC} processes and {N.RLIMIT_FSIZE_MIB} MiB a file written", sec)
+        self.assertIn(f"its numbers are the matches of `{N.GSM8K_NUMBER}`, commas removed", sec)
+        self.assertIn("neither alone is called correct", sec)
         self.assertIn(f"no Qwen3.6 server's log holds \"{N.D2T_LOG}\"", sec)
         self.assertIn(f"accepts at least {N.PILOT_ACCEPT_SHARE} times Qwen4's share", sec)
         self.assertIn(f"`{N.VOCAB_FILE}` {N.VOCAB_LINES[0]} to {N.VOCAB_LINES[1]} at its commit", sec)
@@ -699,7 +786,10 @@ class TheSection(unittest.TestCase):
         self.assertAlmostEqual(N.Q4_LEVEL, 0.95)
         self.assertEqual(N.Q4_FLAG, ["-ot", "per_layer_token_embd=CPU"])
         self.assertEqual((N.PILOT_ACCEPT_SHARE, N.SANDBOX, N.RLIMIT_AS_GIB, N.RLIMIT_NPROC, N.RLIMIT_FSIZE_MIB),
-                         (0.5, "unshare -r -n -m", 2, 64, 16))
+                         (0.5, "unshare -r -n -m -p -f --kill-child --mount-proc", 2, 64, 16))
+        self.assertEqual((N.SANDBOX_COVERED, N.SANDBOX_WORK_MIB, N.LATEX_COMMA),
+                         (("$HOME", "/tmp", "/dev/shm", "/run/user/<uid>"), 64, "{,}"))
+        self.assertEqual((N.PY_OPEN, N.PY_CLOSE), (r"^```python\s*$", r"^```\s*$"))
         self.assertEqual((N.VOCAB_FILE, N.VOCAB_LINES, N.IGNORE_MERGES_LINE), ("src/llama-vocab.cpp", (2609, 2616), 2615))
         self.assertEqual(N.GSM8K_NUMBER, r"-?[\d,]*\.?\d+")
         self.assertEqual(N.D2T_LOG, "QWEN MTP using d2t draft-vocab trim")
@@ -722,7 +812,7 @@ class TheSection(unittest.TestCase):
                     for r, b in ((irows, iblocks), (mrows, mblocks)))
         g = sorted(N.gain(x[0]) for x in N.SIBLING_MTP2)
         spread = N.gain("+26.7 %") / N.gain("+17.3 %")
-        q36 = (g[0] * pp[0] / spread, g[-1] * pp[1] * spread)
+        q36 = (g[0] / spread, g[-1] * pp[1] * spread)
         self.assertIn(f"depth 2 rounds to {N.span(*rng[2])} and depth 3 to {N.span(*rng[3])}", sec)
         self.assertIn(f"3. Qwen4's setting is not predicted: depth 2 over depth 3 rounds to "
                       f"{N.span(e23[0] / w23, e23[1] * w23)}.", sec)
@@ -762,9 +852,11 @@ class TheSection(unittest.TestCase):
         harness = sec[sec.index("**What the harness must do.**"):sec.index("**Not in this phase.**")]
         for item in (f"Build {N.BUILD_COMMIT} with Phase H's build steps", "dated addendum",
                      "`D_RUN=n1` and `D_PILOT=load-n1`", f"`{N.SUFFIX36}`", "drops `-ot per_layer_token_embd=CPU`",
-                     "the first chunk with answer text", "the last chunk with reasoning text", "`bench/i_stream.py`",
-                     "`/apply-template`", "a write to `$HOME` fails", "a read of the repository fails",
-                     "a fork bomb is stopped", "no process survives the time limit",
+                     "the first answer chunk", "the last chunk with reasoning text", "`bench/i_stream.py`",
+                     "`/apply-template`", "writes to `$HOME` and to `/tmp` fail", "a read of the repository fails",
+                     f"a fork bomb is stopped within {N.RLIMIT_NPROC} processes", "an ordinary child can be created",
+                     "a child that calls `setsid` does not survive the time limit", "a solution followed by a usage block",
+                     "a doctest in a block without the label", "as \"Analysis\" defines it",
                      "`analysis/n_report.py`", "applying `choose`", "loop over all six arms",
                      "each exactly once or the run refused"):
             with self.subTest(item=item):
@@ -804,6 +896,27 @@ class TheSiblingsFigures(unittest.TestCase):
         for k, (g, rel, n, ctx, col) in N.SIBLING_OTHER.items():
             with self.subTest(figure=k, file=rel, line=n):
                 self.placed(g, rel, n, ctx, col)
+
+    def test_the_prompts_are_not_read_from_the_v1_result(self):
+        g, rel, n, ctx, col = N.SIBLING_OTHER["prompts"]
+        self.assertEqual((rel, ctx), ("v4_audit_2026_08_25/README.md", "Runs P and R"))
+        with self.assertRaises(AssertionError):
+            self.placed(g, rel, n, "## The result", col)
+        with self.assertRaises(AssertionError):
+            self.placed("ten committed prompts", "README.md", 91, "Runs P and R", None)
+
+    def test_each_manifest_holds_what_is_quoted(self):
+        for run, d, key, val in N.SIBLING_MANIFESTS:
+            with self.subTest(run=run, dir=d, key=key):
+                self.assertIn(f"_{run}_", d)
+                m = json.loads("\n".join(self.lines(f"{N.SIBLING_DATA}/{d}/manifest.json")))
+                if isinstance(val, str) and key == "nvidia_smi":
+                    self.assertIn(val, m[key])
+                else:
+                    self.assertEqual(m[key], val)
+        self.assertEqual({r for r, *_ in N.SIBLING_MANIFESTS}, {"M1", "Q", "O2"})
+        for run in ("M1", "Q", "O2"):
+            self.assertTrue(any(r == run and k == "nvidia_smi" for r, _, k, _ in N.SIBLING_MANIFESTS))
 
     def test_a_wrong_line_run_or_column_is_seen(self):
         g, rel, n, _, ctx, col = N.SIBLING_MTP2[1]            # +22.1 %, run M1's column

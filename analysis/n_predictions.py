@@ -111,8 +111,15 @@ VOCAB_FILE, VOCAB_LINES, IGNORE_MERGES_LINE = "src/llama-vocab.cpp", (2609, 2616
 D2T_LOG = "QWEN MTP using d2t draft-vocab trim"   # what qwen35moe.cpp logs when it trims the draft vocabulary
 PILOT_ACCEPT_SHARE = 0.5     # of Qwen4's acceptance over the pilot's prompts in Phase I, at the same depth
 GSM8K_NUMBER = r"-?[\d,]*\.?\d+"                 # the last match in the answer text, commas removed
-SANDBOX = "unshare -r -n -m"                     # a user, network and mount namespace of its own
+LATEX_COMMA = "{,}"                              # LaTeX's thousands comma, read as a comma
+PY_OPEN, PY_CLOSE = r"^```python\s*$", r"^```\s*$"  # a fenced Python block's first and last line
+# a user, network, mount and PID namespace of its own, its first process a child that dies with unshare
+SANDBOX = "unshare -r -n -m -p -f --kill-child --mount-proc"
+SANDBOX_COVERED = ("$HOME", "/tmp", "/dev/shm", "/run/user/<uid>")   # each under a read-only empty tmpfs
+SANDBOX_WORK_MIB = 64
 RLIMIT_AS_GIB, RLIMIT_NPROC, RLIMIT_FSIZE_MIB = 2, 64, 16
+ANSWERS = "docs/prompts/n_answers.json"
+ANSWERS_SCRIPT = "analysis/diag/n_answers.py"
 README = "README.md"
 CAP_M = MP.CAP                                 # 512, Phase M's
 SEED = 20261225
@@ -159,6 +166,7 @@ SIBLING_OTHER = {     # name: (figure, file, line, context, column)
     "span_lo": ("+17.3 %", "README.md", 62, "DFlash", None),   # DFlash at depth 2, twelve times in a day
     "span_hi": ("+26.7 %", "README.md", 62, "DFlash", None),
     "base_low": ("103.3", "v4_audit_2026_08_25/README.md", 845, "Run M", "aggregate"),   # prompt included
+    "n2": ("spec-mtp-n2", "v4_audit_2026_08_25/README.md", 841, "Run M", None),
     "n1": ("spec-mtp-n1", "v4_audit_2026_08_25/README.md", 843, "Run M", None),
     "n4": ("spec-mtp-n4", "v4_audit_2026_08_25/README.md", 844, "Run M", None),
     "n8": ("spec-mtp-n8", "v4_audit_2026_08_25/README.md", 846, "Run M", None),
@@ -167,11 +175,24 @@ SIBLING_OTHER = {     # name: (figure, file, line, context, column)
     "dflash2": ("+26.3 %", "README.md", 157, "run O2", "change"),
     "draft_best": ("65.5 %", "ERRATA.md", 659, "A10", None),
     "cap": ("300", "README.md", 40, "thinking-on", None),
-    "prompts": ("ten committed prompts", "README.md", 91, "The result", None),
+    "prompts": ("the same ten prompts", "v4_audit_2026_08_25/README.md", 1087, "Runs P and R", None),
     "build": ("3737e4137", "README.md", 18, "controlled tier", None),
-    "watts": ("350 W", "v4_audit_2026_08_25/README.md", 327, "Thermals and drift", None),
-    "watts2": ("350 W", "v4_audit_2026_08_25/README.md", 807, "Thermals across the 2026-08-26 runs", None),
 }
+# what each run's own manifest.json records, under v4_audit_2026_08_25/data: (run, directory, key, value); the
+# card's line ends with its power limit, its default and its maximum
+SIBLING_WATTS = "350.00 W, 350.00 W, 350.00 W"
+SIBLING_MANIFESTS = (
+    ("M1", "matrix_M1_20260826_075816", "nvidia_smi", SIBLING_WATTS),
+    ("M1", "matrix_M1_20260826_075816", "max_tokens", 300),
+    ("Q", "matrix_Q_q8_20260826_110747", "nvidia_smi", SIBLING_WATTS),
+    ("Q", "matrix_Q_q8_20260826_110747", "prompt_set", "v1"),
+    ("Q", "matrix_Q_q8_20260826_110747", "n_prompts", 10),
+    ("Q", "matrix_Q_q4km_20260826_110747", "nvidia_smi", SIBLING_WATTS),
+    ("Q", "matrix_Q_q4km_20260826_110747", "n_prompts", 10),
+    ("O2", "matrix_O2_latin_20260826_153711", "nvidia_smi", SIBLING_WATTS),
+    ("O2", "matrix_O2_latin_20260826_153711", "n_prompts", 10),
+)
+SIBLING_DATA = "v4_audit_2026_08_25/data"
 
 untracked_or_modified = HP.untracked_or_modified
 read, grab = J2.read, J2.grab
@@ -422,6 +443,62 @@ def kn_holds(states: dict) -> bool | None:
     return judged.count("differs") <= KN_SHARE * len(judged)
 
 
+def gsm8k_numbers(content: str) -> list[float]:
+    """Every match of GSM8K_NUMBER in the answer text, LaTeX's `{,}` read as a comma, commas removed."""
+    out = []
+    for x in re.findall(GSM8K_NUMBER, (content or "").replace(LATEX_COMMA, ",")):
+        try:
+            out.append(float(x.replace(",", "")))
+        except ValueError:
+            pass
+    return out
+
+
+def gsm8k_strict(content: str, answer: str) -> bool:
+    """The strict reading: the answer text's last number is the dataset's answer."""
+    n = gsm8k_numbers(content)
+    return bool(n) and n[-1] == float(answer)
+
+
+def gsm8k_lenient(content: str, answer: str) -> bool:
+    """The lenient reading: the dataset's answer is among the answer text's numbers."""
+    return float(answer) in gsm8k_numbers(content)
+
+
+def python_blocks(content: str) -> list[str]:
+    """The fenced Python blocks of the answer text: from a line PY_OPEN to the next line PY_CLOSE. A block
+    never closed does not count, nor does a fence without the `python` label."""
+    out, cur = [], None
+    for line in (content or "").split("\n"):
+        if cur is None:
+            if re.match(PY_OPEN, line):
+                cur = []
+        elif re.match(PY_CLOSE, line):
+            out.append("\n".join(cur))
+            cur = None
+        else:
+            cur.append(line)
+    return out
+
+
+def defines(block: str, entry: str) -> bool:
+    return re.search(rf"^\s*def {re.escape(entry)}\(", block, re.M) is not None
+
+
+def humaneval_code(content: str, entry: str, task_prompt: str) -> str | None:
+    """The code a response is graded on, before the task's test: the last Python block that defines the entry
+    point, after the task prompt's import lines; if no block defines it, the last Python block appended to the
+    task prompt; None without a Python block."""
+    blocks = python_blocks(content)
+    if not blocks:
+        return None
+    with_def = [b for b in blocks if defines(b, entry)]
+    if with_def:
+        imports = [x for x in task_prompt.split("\n") if re.match(r"(import|from) \S", x)]
+        return "\n".join(imports + [with_def[-1]]) + "\n"
+    return task_prompt + blocks[-1] + "\n"
+
+
 def in_range(est: float, lo: float, hi: float) -> bool:
     """A range prediction: the point estimate rounded to two decimals, half up, within the rounded range."""
     return D.round2(lo) <= D.round2(est) <= D.round2(hi)
@@ -589,8 +666,9 @@ def figures() -> str:
     tk = q4["tokenizer"]
     print(f"\nThe tokenizers: {tk['model']}, {tk['tokens']:,} tokens and {tk['merges']:,} merges in both, the "
           f"token lists' sha256 {tk['tokens_sha256']} and the merges' {tk['merges_sha256']} the same; the "
-          f"pre-tokenizers are named {q36['tokenizer']['pre']} and {tk['pre']}, which the #33778 build maps to one "
-          "type (`src/llama-vocab.cpp` 2582 to 2587).")
+          f"pre-tokenizers are named {q36['tokenizer']['pre']} and {tk['pre']}, which this phase's build maps to "
+          f"one type (`{VOCAB_FILE}` {VOCAB_LINES[0]} to {VOCAB_LINES[1]} at {BUILD_COMMIT[:9]}), setting "
+          f"`ignore_merges` for the second alone (line {IGNORE_MERGES_LINE}).")
 
     # ---- Phase I's servers
     ia, im, i3 = (argv_of(idata, I_ARM[d]) for d in (0, 2, 3))
@@ -651,6 +729,30 @@ def figures() -> str:
           + "; ".join(f"depth {d} {v['acc_all'][d]:.3f} over every request and {v['pilot_acc'][d]:.3f} over the first "
                       f"{PILOT_PROMPTS} prompts, {PILOT_ACCEPT_SHARE} of which is {PILOT_ACCEPT_SHARE * v['pilot_acc'][d]:.3f}"
                       for d in DEPTHS) + ".")
+    ans = json.loads(read(ANSWERS))
+    if (sorted(ans["gsm8k"]) != sorted(t for t in order if meta[t]["kind"] == "math")
+            or sorted(ans["humaneval"]) != sorted(t for t in order if meta[t]["kind"] == "code")):
+        raise SystemExit(f"{ANSWERS}: not the ten math and the ten code prompts")
+    v["grade"], v["disagree"] = {}, {}
+    for d in (0, *DEPTHS):
+        c = {t: irows[(I_ARM[d], iblocks[0], t)].get("content") or "" for t in (*ans["gsm8k"], *ans["humaneval"])}
+        strict = [t for t, a in ans["gsm8k"].items() if gsm8k_strict(c[t], a)]
+        le = [t for t, a in ans["gsm8k"].items() if gsm8k_lenient(c[t], a)]
+        blocks_ = {t: python_blocks(c[t]) for t in ans["humaneval"]}
+        last = sum(bool(b) and defines(b[-1], ans["humaneval"][t]) for t, b in blocks_.items())
+        some = sum(any(defines(x, ans["humaneval"][t]) for x in b) for t, b in blocks_.items())
+        other = sum(len(re.findall(r"^```", c[t], re.M)) - 2 * len(blocks_[t]) for t in ans["humaneval"])
+        v["grade"][d] = {"strict": len(strict), "lenient": len(le), "last": last, "some": some, "other": other}
+        v["disagree"][d] = sorted(set(le) ^ set(strict))
+    print(f"\nPhase I's responses under the grading's readings (`{ANSWERS}`, written by `{ANSWERS_SCRIPT}`; each "
+          "arm's text was the same in every block). No code is run here.\n")
+    print("| arm | GSM8K strict, of 10 | GSM8K lenient | the readings disagree at | HumanEval: the last Python "
+          "block defines the entry point, of 10 | some Python block does | fences outside Python blocks |")
+    print("|---|---|---|---|---|---|---|")
+    for d in (0, *DEPTHS):
+        g = v["grade"][d]
+        print(f"| {I_ARM[d]} | {g['strict']} | {g['lenient']} | {', '.join(v['disagree'][d])} | {g['last']} | "
+              f"{g['some']} | {g['other']} |")
     print(f"\nDepth 2 over depth 3 in Phase I: {v['est_23_i']:.4f}. The pooled ratio weighs each prompt by its "
           "decode time and the per-prompt estimate weighs each prompt alike; in both runs the pooled one is "
           "the lower.")
@@ -680,18 +782,18 @@ def figures() -> str:
     spread = gain(SIBLING_OTHER["span_hi"][0]) / gain(SIBLING_OTHER["span_lo"][0])
     v.update(sg_lo=sg[0], sg_hi=sg[-1], sg_n=len(sg), spread=spread)
     v["pp_ratio"] = sorted((v["est_i"][2] / v["pool_i"][2], v["est_m"][2] / v["pool_m"][2]))
-    v["q36_lo"] = sg[0] * v["pp_ratio"][0] / spread
+    v["q36_lo"] = sg[0] / spread
     v["q36_hi"] = sg[-1] * v["pp_ratio"][1] * spread
     print(f"\nIts {len(sg)} measurements of Qwen3.6's MTP at depth 2 against no speculation, pooled decode rates, "
           f"run from {sg[0]:.3f} to {sg[-1]:.3f}, on Qwen3.6-35B-A3B UD-Q4_K_XL with a head exported and quantised "
           f"apart (Q8_0 or Q4_K_M), build {SIBLING_OTHER['build'][0]}, every response cut at "
-          f"{SIBLING_OTHER['cap'][0]} tokens, ten prompts, {SIBLING_OTHER['watts'][0]}, on another RTX 3090 and "
+          f"{SIBLING_OTHER['cap'][0]} tokens, ten prompts, a power limit of {SIBLING_WATTS.split(',')[0]} in each "
+          f"run's manifest ({listed(sorted({r for r, *_ in SIBLING_MANIFESTS}))}), on another RTX 3090 and "
           f"host. Its DFlash at depth 2 measured twelve times in a day spanned {SIBLING_OTHER['span_lo'][0]} to "
           f"{SIBLING_OTHER['span_hi'][0]}, a factor of {spread:.4f}. Here, at depth 2 on the new file, the "
           f"per-prompt estimate over the pooled ratio was {v['pp_ratio'][1]:.4f} in Phase I and "
-          f"{v['pp_ratio'][0]:.4f} in Phase M. The range in per-prompt terms, its low end times the smaller of "
-          f"those and its high end times the larger, widened by the spread on each side: {v['q36_lo']:.4f} to "
-          f"{v['q36_hi']:.4f}.")
+          f"{v['pp_ratio'][0]:.4f} in Phase M, measured for Qwen4 alone. The range's high end times the larger of "
+          f"those, its low end as it is, both widened by the spread: {v['q36_lo']:.4f} to {v['q36_hi']:.4f}.")
 
     # ---- Qwen4's ranges, widened by the build change
     widen = {2: max(v["head"][2], v["h33778"]), 3: v["head"][3]}
@@ -804,7 +906,8 @@ def figures() -> str:
     # ---- probabilities, each at both ends of its range; a direction or setting is predicted only where it
     # is at least VERDICT_P likely at both
     print("\n## Probabilities\n")
-    print(f"Each at both ends of its range, the estimated error drawn as a t interval's is, {BLOCKS} blocks.\n")
+    print(f"Each at both ends of its range, {BLOCKS} blocks; the standard error an interval uses is itself an "
+          "estimate, and is drawn as one.\n")
     pr = {}
     for d in DEPTHS:
         pr[("q4", d)] = [p_above(math.log(x), pc[d], P, BLOCKS, Q2_LEVEL, WORTH) for x in v["q4_rng"][d]]
@@ -874,6 +977,7 @@ def section(v: dict, preds: list[str]) -> str:
     ups = "; ".join(f"{c} ({pr}), which {what}" for c, pr, what in UPSTREAM)
     eq_i, eq_m = v["equal_base"][("i", 2)], v["equal_base"][("m", 2)]
     jb, j2 = v["j_pp"][I_ARM[0]], v["j_pp"][I_ARM[2]]
+    g = v["grade"]
     units = [
         HEADING,
         "Registered 2026-12-15, after the results of Phases M, I and J and before Phase K's were added to this "
@@ -961,7 +1065,7 @@ def section(v: dict, preds: list[str]) -> str:
         "differs. Driver `bench/run_d.sh` with `D_RUN=n1`; report `analysis/n_report.py`.",
         "Why depths 2 and 3. Depth 2 is Qwen4's setting (Phases M and I), and depth 3 was the highest estimate "
         "in both, not shown faster than depth 2. For Qwen3.6, the qwen3.6 repository measured depths 1, 2, 4 and "
-        f"8 ({sib['n1'][1]} {sib['n1'][2]} to {sib['n8'][2]}) and found depth 2 the fastest of them, depth 4 "
+        f"8 ({sib['n2'][1]} {sib['n2'][2]} to {sib['n8'][2]}) and found depth 2 the fastest of them, depth 4 "
         f"at {sib['n4_q'][0]} in its replication ({sib['n4_q'][1]} {sib['n4_q'][2]}); it did not run depth 3, "
         "which this phase does. Why MTP for Qwen3.6, and not the speculation that repository found "
         f"fastest, DFlash at depth 2 ({sib['dflash2'][0]}, {sib['dflash2'][1]} {sib['dflash2'][2]}): DFlash needs "
@@ -1052,27 +1156,44 @@ def section(v: dict, preds: list[str]) -> str:
         "stripped, after the last reasoning chunk; none if there is no such chunk) and to its last reasoning "
         "chunk, and its whole time; each model's prompt tokens; because Q1 and Q3 compare responses of different "
         "lengths, each such comparison over the first k tokens of both responses, k the fewer either generated "
-        "for that prompt, read from the steps, beside each model's response lengths; the responses "
-        "that ended with answer text, by arm and kind; for the ten GSM8K prompts, whether the response's last "
-        "number equals the dataset's answer (after `####`), and for the ten HumanEval prompts, whether the "
-        "response's code passes the dataset's tests, and for these twenty the time per correct response; the "
+        "for that prompt, each response read up to the end of the first step that reaches k, as Phase I places a "
+        "window's end, beside each model's response lengths; the responses "
+        "that ended with answer text, by arm and kind; for the ten GSM8K prompts, the response's answer under "
+        "two readings, and for the ten HumanEval prompts, whether the response's code passes the dataset's "
+        "tests (below), and the time per correct response under each reading; the "
         "share of prompts whose text is the same at each depth as without speculation, within each model; "
         "acceptance by draft position and tokens a step; peak memory on the card; each Qwen4 arm's rate against "
         "Phase I's arm of the same depth, per prompt, a change of build and session together; the files' bits "
         "per weight; every comparison by kind and over the prompts whose every response ended; clocks and power "
         "in decode windows; crashes by arm and class; every Xid line.",
         "The grading reads the sources `bench/prompts/H_PROMPTS_SOURCE.txt` pins, each checked against its "
-        "sha256 and each prompt's line against its `source_line_sha256` before use. GSM8K: the answer text "
-        f"alone, not the reasoning; its last match of `{GSM8K_NUMBER}`, commas removed, compared as a number "
-        "with the number after `####`; a response without answer text, or without a number in it, is wrong. "
-        "HumanEval: the last fenced Python block of the answer text; if it holds no `def` of the task's entry "
-        "point, it is appended to the task's prompt, and if it does, the import lines of the task's prompt are "
-        "put before it; then come the task's test and a call of its `check` on the entry point; a response "
-        "without such a block fails. The code runs after the run, never during it, one response at a time: in "
-        f"`{SANDBOX}`, with `$HOME` and the repository's path covered by an empty tmpfs and `/` remounted "
-        f"read-only, in an empty temporary directory, under limits of {RLIMIT_AS_GIB} GiB of address space, "
-        f"{RLIMIT_NPROC} processes and {RLIMIT_FSIZE_MIB} MiB a file written, in a process group of its own "
-        f"killed with SIGKILL at {GRADE_TIMEOUT_S} s; it passes when it exits with 0 in that time.",
+        f"sha256 and each prompt's line against its `source_line_sha256` before use; `{ANSWERS}` "
+        f"(`{ANSWERS_SCRIPT}`) holds the ten answers and the ten entry points. GSM8K: the answer text alone, not "
+        f"the reasoning, with LaTeX's `{LATEX_COMMA}` read as a comma; its numbers are the matches of "
+        f"`{GSM8K_NUMBER}`, commas removed, compared as numbers with the number after `####`. Two mechanical "
+        "readings are reported as bounds, and neither alone is called correct: strict, the last number is the "
+        "answer; lenient, the answer is among the numbers. A response without answer text fails both. Every "
+        "pair of arm and prompt at which the two disagree is listed with the last 200 characters of its answer "
+        f"text. On Phase I's responses the strict reading passes {g[0]['strict']}, {g[2]['strict']} and "
+        f"{g[3]['strict']} of 10 (no speculation, depths 2 and 3) and the lenient one {g[0]['lenient']}, "
+        f"{g[2]['lenient']} and {g[3]['lenient']}: a right answer followed by a check or a remark fails the "
+        "strict reading, and differently by arm. HumanEval: a fenced Python block opens with a line "
+        "` ```python ` and closes with a line ` ``` `; a block never closed does not count, nor a fence without "
+        "the label. The code graded is the last such block of the answer text that holds a `def` of the task's "
+        "entry point, after the import lines of the task's prompt; only if no block holds one, the last such "
+        "block appended to the task's prompt; then come the task's test and a call of its `check` on the entry "
+        "point; a response without such a block fails. The last block alone would not do: in Phase I it "
+        f"defines the entry point in {g[0]['last']}, {g[2]['last']} and {g[3]['last']} of 10 responses, the "
+        f"others ending with an example or a test, while some block defines it in {g[0]['some']}, "
+        f"{g[2]['some']} and {g[3]['some']}. `gsm8k_strict`, `gsm8k_lenient` and `humaneval_code` in "
+        "`analysis/n_predictions.py` apply these rules. The code runs after the run, never during it, one "
+        f"response at a time: in `{SANDBOX}`, where `/` is remounted read-only (a bind remount), "
+        f"{listed(f'`{x}`' for x in SANDBOX_COVERED)} are each covered by a read-only empty tmpfs, the "
+        "repository's path too if it still exists after that, and the working directory is a writable tmpfs of "
+        f"{SANDBOX_WORK_MIB} MiB; under limits, set inside the namespace, of {RLIMIT_AS_GIB} GiB of address "
+        f"space, {RLIMIT_NPROC} processes and {RLIMIT_FSIZE_MIB} MiB a file written; the namespace's first "
+        f"process is killed at {GRADE_TIMEOUT_S} s, and every process in it dies with it. It passes when it "
+        "exits with 0 in that time.",
         "**Decision.** None. Later phases keep Qwen4's file and the #33778 build, with MTP at depth 2 for one "
         "request at a time, as Phases M and I set them. Every outcome below leaves the settings as they are, and "
         "the README reports it:",
@@ -1099,9 +1220,12 @@ def section(v: dict, preds: list[str]) -> str:
         f"gain at depth 2 from the qwen3.6 repository's {WORDS[v['sg_n']]} measurements: {srcs}. They are pooled "
         "decode rates, where this phase's verdicts are per-prompt estimates, which at depth 2 on Qwen4 ran "
         f"{v['pp_ratio'][1]:.4f} times the pooled ratio in Phase I and {v['pp_ratio'][0]:.4f} in Phase M; the "
-        "range's ends are moved by those. They ran on Qwen3.6's UD-Q4_K_XL file with a head exported and "
-        f"quantised apart, at {sib['watts'][0]} ({sib['watts'][1]} {sib['watts'][2]} and {sib['watts2'][2]}), on "
-        f"build {sib['build'][0]}, on its {sib['prompts'][0]} ({sib['prompts'][1]} {sib['prompts'][2]}) with "
+        "range's high end is moved by the larger; its low end is left as it is, since that ratio was never "
+        "measured for Qwen3.6 and moving it would narrow the range. They ran on Qwen3.6's UD-Q4_K_XL file with a "
+        f"head exported and quantised apart, at a power limit of {SIBLING_WATTS.split(',')[0]} (each run's own "
+        f"`manifest.json` under `{SIBLING_DATA}`, runs {listed(sorted({r for r, *_ in SIBLING_MANIFESTS}))}), on "
+        f"build {sib['build'][0]}, on {sib['prompts'][0]} ({sib['prompts'][1]} {sib['prompts'][2]}; run Q's "
+        "manifests give its prompt set as v1, of 10) with "
         f"every response cut at {sib['cap'][0]} tokens ({sib['cap'][1]} {sib['cap'][2]}), on another host. The "
         "range is then widened on each side by the spread that repository found in its DFlash at depth 2 "
         f"measured twelve times in a day, {sib['span_lo'][0]} to {sib['span_hi'][0]} ({sib['span_lo'][1]} "
@@ -1114,8 +1238,8 @@ def section(v: dict, preds: list[str]) -> str:
         "Prediction 1 is scored on the counts, whatever the families give. Any other prediction is not scored "
         "when a comparison it uses is not judged or gives no verdict, or when it involves an arm that fails the "
         "crash rule; a range is scored on the point estimate rounded to two decimals, and a direction or a "
-        "setting on the verdict. With the stand-ins below, at the low and high ends of each range, the estimated "
-        f"error drawn as a t interval's is: Qwen4's depth 2 is more than {worth} faster with probability "
+        "setting on the verdict. With the stand-ins below, at the low and high ends of each range, and with the "
+        f"standard error an interval uses drawn as the estimate it is: Qwen4's depth 2 is more than {worth} faster with probability "
         f"{prob(v['pr'][('q4', 2)][0])} and {prob(v['pr'][('q4', 2)][1])}, depth 3 with "
         f"{prob(v['pr'][('q4', 3)][0])} and {prob(v['pr'][('q4', 3)][1])}, Qwen3.6's depth 2 with "
         f"{prob(v['pr'][('q36', 2)][0])} and {prob(v['pr'][('q36', 2)][1])}; Qwen4's setting is depth 2 with "
@@ -1188,16 +1312,20 @@ def section(v: dict, preds: list[str]) -> str:
         "- Each file checked against its sha256 and size before a pilot or run (`bench/m_models.py`), Qwen4's "
         "two files as Phase K checks them, Qwen3.6's against this section's; a request refused whose server log "
         "does not name its arm's file and architecture, or whose MTP server's draft context names another file.",
-        "- For each streamed request, kept with its row: the client's receive time of the first chunk with "
-        "answer text and of the last chunk with reasoning text, beside the steps it keeps already (whose first "
-        "gives the first token's time; `bench/i_stream.py` reads each chunk's receive time and channel); the "
-        "load pilot keeps none of them.",
-        "- The grading, after the run and apart from it, as \"Analysis\" states it: the pinned GSM8K and "
-        "HumanEval files fetched once and checked against their sha256, each prompt's source line against its "
-        "`source_line_sha256`; the grader's results kept beside the report. Its tests cover each rule: an answer "
-        "with commas, a negative and a decimal number, a number in the reasoning alone, no answer text, a block "
-        "with the entry point's `def` and one without, no block, a block after another; and the sandbox: a write "
-        "to `$HOME` fails, a read of the repository fails, a fork bomb is stopped, and no process survives the "
+        "- For each streamed request, kept with its row and recorded as the stream is read, since the steps "
+        "hold no channel: the client's receive time of the first answer chunk, as \"Analysis\" defines it, and of "
+        "the last chunk with reasoning text, beside the steps it keeps already (whose first gives the first "
+        "token's time; `bench/i_stream.py` reads each chunk's receive time and channel); the load pilot keeps "
+        "none of them.",
+        "- The grading, after the run and apart from it, as \"Analysis\" states it, applying the rules of "
+        "`analysis/n_predictions.py`: the pinned GSM8K and HumanEval files fetched once and checked against "
+        "their sha256, each prompt's source line against its `source_line_sha256`; the grader's results kept "
+        "beside the report. Its tests cover each rule: an answer with commas, with LaTeX's comma, a negative and "
+        "a decimal number, an answer followed by a check, a number in the reasoning alone, no answer text; a "
+        "solution followed by a usage block, a doctest in a block without the label, a block never closed, no "
+        "block, and no block with the entry point's `def`; and the sandbox: writes to `$HOME` and to `/tmp` "
+        f"fail, a read of the repository fails, a fork bomb is stopped within {RLIMIT_NPROC} processes, an "
+        "ordinary child can be created, a connection fails, and a child that calls `setsid` does not survive the "
         "time limit.",
         "- The load pilot's checks above, the rendered prompts read with `/apply-template`.",
         "- The report, `analysis/n_report.py`, with the families, rules, decision, predictions and the "
