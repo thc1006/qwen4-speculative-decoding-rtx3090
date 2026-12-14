@@ -300,8 +300,54 @@ failed gate, a hang (`TheSettling`, `TheSettlingsRule`; KH-30 to KH-38).
 the same arms, seed and number of blocks; `constants`; `limit B` (`ThePlan`;
 KH-62, KH-63).
 
-## Not written yet
+## The harness's own numbers, and what the run costs beyond the registration
 
-`analysis/k_report.py` holds the loader, the retries and the windows; the
-report itself (the families, the rules on rates and energy, the controls, the
-described figures and the predictions) is to come, before any run is read.
+- The settling's rule is checked between requests, so that the request in
+  flight always returns first: a settling stopped by its cap ends up to one
+  request's length past 300 s after its first request.
+- Numbers the registration does not give, the harness's own: a mark is waited
+  for 5 s (`bench/k_marks.py`, MARK_WAIT_S); a reading of the limit that could
+  not be made (exit 3) is made again a second later, three times in all (the
+  runner's K_READ_TRIES); the restore rereads the run's servers every second
+  for up to 30 s while any is neither stopped nor in an uninterruptible call,
+  and sets the limit after that whatever they are in (`bench/k_power.py`,
+  RESTORE_WAIT_S).
+- The runner hashes the model file whole at the start of each invocation
+  (`target_files`, and the alternative file's when it is another) and again
+  at its end (`hash_target_files`), as every phase's runner does: under
+  Phase K that is the new file's two splits, 32 GB, at both ends of each of
+  the 20 blocks and of each retry. The card is idle with no server alive
+  while the file is read, so it cools before each block's first arm-run.
+  After a change of the limit the settling follows and takes the card back
+  to its working temperature; a block entered with no change of the limit
+  starts after that idle time with no settling.
+
+## The report: `analysis/k_report.py`
+
+`python3 analysis/k_report.py results/k1_<stamp>` prints the report, the same
+bytes from the same directory, exit 0 with verdicts and 1 without. Every
+level, count and threshold is `analysis/k2_predictions.py`'s; the agreement's
+0.4 % is its `tolerance` of the probe's windows. Tests in
+`tests/test_k_report.py` build synthetic run directories (`KRun`: the 20
+blocks' records and window records, the sampler's three records, the floors
+and the driver's files) whose answers are known, and check:
+
+- a clean run: every family judged, each question's verdicts, question 2's and
+  question 3's choices, and the committed report of that run,
+  `tests/fixtures/k_report_synthetic.md`, byte for byte;
+- the readings: windows outside the tolerance leave a comparison with too few
+  passes, and its rates still count; within it they count; readings that give
+  different verdicts give none;
+- the known negative failing for one arm: question 3 gives no verdicts and
+  questions 1 and 2 stand;
+- the crash rule: one depth's D crashes at one limit fail it there alone, and
+  its comparisons and question 2 at that limit are not judged;
+- question 2 on the energy and the limit of least energy at a limit other than
+  220 W;
+- a run without RUN_COMPLETE, or with POWER_NOT_RESTORED or
+  OFFSETS_NOT_RESTORED, gives no verdicts and scores prediction 1 alone;
+- the registered predictions read as data from the section, and each scored
+  hit and missed.
+
+Each of the report's guards has a mutation in `tests/mutate.py` (the `KR-`
+entries).
