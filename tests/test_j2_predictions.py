@@ -27,12 +27,16 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
+sys.path.insert(0, str(ROOT / "bench"))
 import d_report as D  # noqa: E402
+import h_builds as HB  # noqa: E402
+import i_report as IR  # noqa: E402
 import j2_predictions as J2  # noqa: E402
 import j_report as JR  # noqa: E402
 
 OUTPUT = ROOT / "analysis" / "j2_predictions_output.md"
 BUILD_RECORD = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
+G_REPORT = ROOT / "analysis" / "g_report_g1_20261208_110258.md"
 DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
 ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 N1, N2, N3 = J2.NEW[1], J2.NEW[2], J2.NEW[3]
@@ -144,6 +148,14 @@ def gains_with(**change):
     return mock.patch.object(J2, "m_gains", moved)
 
 
+def g_reported(fam: str, label: str, lv: int) -> tuple[str, str, str]:
+    """(ratio, lower, upper) of a row of Phase G's committed report, as it prints them."""
+    m = re.search(rf"^\| {fam} \| {re.escape(label)} \| {lv:,} \| 8 \| 6 \| ([0-9.]+) \| ([0-9.]+) to ([0-9.]+) \(",
+                  G_REPORT.read_text(encoding="utf-8"), re.M)
+    assert m, f"Phase G's report has no {fam} row for {label} at {lv:,}"
+    return m.groups()
+
+
 class TheOutput(unittest.TestCase):
     def test_the_committed_output_is_the_scripts(self):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "j2_predictions.py")], cwd=ROOT,
@@ -152,12 +164,20 @@ class TheOutput(unittest.TestCase):
         self.assertEqual(p.stdout.decode("utf-8"), OUTPUT.read_bytes().decode("utf-8"))
 
     def test_it_refuses_results_git_does_not_track(self):
-        # each directory it reads, alone
-        for rel, fn in ((J2.RUN_G, J2.load_g1), (J2.RUN_M, J2.load_m1), (J2.PILOT_G, J2.figures),
-                        (J2.PILOT_M, J2.figures)):
+        # each directory it reads, alone: Phase G's run and Phase M's, Phase M's load pilot, and Phase G's three
+        # load pilots, its last for the memory margin and all three for the fallback's figures
+        dirs = [(J2.RUN_G, J2.load_g1), (J2.RUN_M, J2.load_m1), (J2.PILOT_M, J2.figures),
+                *((rel, J2.figures) for rel in J2.PILOTS_G.values())]
+        self.assertEqual(len({rel for rel, _ in dirs}), 6)
+        self.assertIn(J2.PILOT_G, {rel for rel, _ in dirs})
+        for rel, fn in dirs:
             with self.subTest(dir=rel), mock.patch.object(
                     J2, "untracked_or_modified", lambda r, rel=rel: [f"{r}/extra.json"] if r == rel else []):
                 stops(self, fn, f"{rel}: holds files git does not track")
+        # and Phase H's run, which it reads through Phase I's loader and that loader's own check
+        with self.subTest(dir=J2.IP.RUN_H), mock.patch.object(
+                J2.IP, "untracked_or_modified", lambda r: [f"{r}/extra.json"] if r == J2.IP.RUN_H else []):
+            stops(self, J2.figures, f"{J2.IP.RUN_H}: holds files git does not track")
 
     def test_a_loader_problem_in_phase_ms_run_stops_it(self):
         real = J2.MR.load
@@ -194,14 +214,16 @@ class PhaseGsRun(unittest.TestCase):
             runs(J2.load_g1)
 
     def test_a_length_that_differs_between_blocks_stops_it(self):
+        # every arm, both levels and every document, in an early, a middle and a late block
         for arm in J2.G.ARMS:
             for lv in J2.LEVELS:
-                key = (arm, 3, J2.G.tag_of("b2", lv))
+                for i, doc in enumerate(J2.DOCS):
+                    key = (arm, (0, 3, 5)[i % 3], J2.G.tag_of(doc, lv))
 
-                def edit(tab, key=key):
-                    tab[key]["row"]["predicted_n"] += 1
-                with self.subTest(arm=arm, level=lv), doctor_g(edit):
-                    stops(self, J2.load_g1, "differs between blocks")
+                    def edit(tab, key=key):
+                        tab[key]["row"]["predicted_n"] += 1
+                    with self.subTest(arm=arm, level=lv, doc=doc), doctor_g(edit):
+                        stops(self, J2.load_g1, "differs between blocks")
 
     def test_a_block_missing_from_every_arm_stops_it(self):
         # every request of the last block gone: no arm misses a request of the blocks left
@@ -260,7 +282,9 @@ class TheInputs(unittest.TestCase):
         self.assertEqual(J2.m_known_negative(), ("1.0003", "0.9994", "1.0012"))
 
     def test_no_hang_limits_stops_it(self):
-        for got in (None, {65536: 180}):
+        # none, and each of the two levels missing in turn
+        for got in (None, {65536: 180}, {113664: 300}, {1024: 120, 16384: 120, 65536: 180},
+                    {1024: 120, 16384: 120, 113664: 300}):
             with self.subTest(limits=got), mock.patch.object(J2.G, "registered_limits", lambda top, got=got: got):
                 stops(self, J2.figures, "gives no hang limits")
 
@@ -274,17 +298,31 @@ class TheInputs(unittest.TestCase):
         return mock.patch.object(J2, "FALLBACK_MANIFEST", str(p))
 
     def test_a_fallback_manifest_with_other_levels(self):
-        def edit(man):
-            man["lengths"][-1] = 97280
-        with self.fallback(edit):
-            stops(self, J2.figures, "levels")
+        # each of the four levels in turn, a fifth level, the top level missing
+        edits = {f"level {i} as {v}": (lambda man, i=i, v=v: man["lengths"].__setitem__(i, v))
+                 for i, v in ((0, 1000), (1, 16383), (2, 65535), (3, 97280))}
+        edits["a fifth level"] = lambda man: man["lengths"].append(113664)
+        edits["the top level missing"] = lambda man: man["lengths"].pop()
+        for what, edit in edits.items():
+            with self.subTest(edit=what), self.fallback(edit):
+                stops(self, J2.figures, "levels")
 
     def test_a_fallback_manifest_whose_lower_prompts_differ(self):
-        def edit(man):
-            low = next(x for x in man["prompts"] if x["length"] == 65536)
-            low["n_tokens"]["on"] += 1
-        with self.fallback(edit):
-            stops(self, J2.figures, "its prompts below the top level are not")
+        # each document once, the levels below the top in turn and a different field each time: the prompts
+        # are the manifest at -c 114688's entry for entry, not at one level or in one field
+        docs = sorted({x["doc"] for x in json.loads((ROOT / J2.FALLBACK_MANIFEST).read_bytes())["prompts"]})
+        self.assertEqual(len(docs), len(J2.DOCS))
+        fields = (("n_tokens", "on"), ("start_char",), ("file_sha256",), ("user_sha256",))
+        for i, doc in enumerate(docs):
+            lv, path = J2.G.LOW[i % len(J2.G.LOW)], fields[i % len(fields)]
+
+            def edit(man, doc=doc, lv=lv, path=path):
+                x = next(x for x in man["prompts"] if x["doc"] == doc and x["length"] == lv)
+                for key in path[:-1]:
+                    x = x[key]
+                x[path[-1]] = x[path[-1]] + 1 if isinstance(x[path[-1]], int) else "0" * len(x[path[-1]])
+            with self.subTest(doc=doc, level=lv, field=".".join(path)), self.fallback(edit):
+                stops(self, J2.figures, "its prompts below the top level are not")
 
     def test_telemetry_without_memory_samples(self):
         tmp = tempfile.TemporaryDirectory(prefix="qwen4-j2-")
@@ -535,6 +573,43 @@ class TheModel(unittest.TestCase):
                     got = J2.model_ratio(rows, k, blocks, N3, N2, lv, sh)
                     want = math.exp(gain[(src, 3)] - gain[(src, 2)] + e[(3, lv)] - e[(2, lv)])
                     self.assertAlmostEqual(got, want, places=12)
+
+    def test_phase_gs_estimates_are_its_reports(self):
+        # the estimates the model starts from: Phase G's committed report's decision rows at the two levels and
+        # its positive rows at 1,024, to the four decimals it prints
+        rows, blocks, _ = J2.load_g1()
+        for fam, levels in (("decision", J2.LEVELS), ("positive", (J2.LOW,))):
+            for arm in (J2.G_N1, J2.G_N2):
+                for lv in levels:
+                    with self.subTest(family=fam, arm=arm, level=lv):
+                        self.assertEqual(f"{math.exp(J2.g_estimate(rows, arm, J2.G_BASE, lv, blocks)):.4f}",
+                                         g_reported(fam, arm, lv)[0])
+
+    def test_the_window_is_the_shortest_response_and_reads_it_whole(self):
+        rows, blocks, _ = J2.load_g1()
+        k = J2.k_of(rows, blocks)
+        for lv in J2.LEVELS:
+            for p in J2.DOCS:
+                with self.subTest(level=lv, doc=p):
+                    self.assertEqual(k[(p, lv)], min(rows[(a, b, p, lv)]["predicted_n"]
+                                                     for a in J2.G.ARMS for b in blocks))
+                    for a in J2.G.ARMS:
+                        r = rows[(a, 0, p, lv)]
+                        n, ms = r["predicted_n"], r["predicted_ms"]
+                        # a response of k tokens is read whole; over fewer, k tokens in the time of tokens 2 to
+                        # k, its decode time taken as even over tokens 2 to n (the first token's is the prompt's)
+                        self.assertEqual(J2.window_lrate(r, n), D.rate(r))
+                        self.assertAlmostEqual(J2.window_lrate(r, 32), math.log(32 / (ms * 31 / (n - 1))), places=12)
+                        self.assertGreater(J2.window_lrate(r, 32), D.rate(r))
+        # whichever arm gives the shortest response, in whichever block, sets k
+        for i, arm in enumerate(J2.G.ARMS):
+            for lv in J2.LEVELS:
+                for j, doc in enumerate(J2.DOCS):
+                    key = (arm, blocks[(i + 2 * j) % len(blocks)], doc, lv)
+                    short = dict(rows)
+                    short[key] = dict(rows[key], predicted_n=40)
+                    with self.subTest(shortest=key):
+                        self.assertEqual(J2.k_of(short, blocks)[(doc, lv)], 40)
 
 
 class TheRule(unittest.TestCase):
@@ -871,6 +946,67 @@ class TheSection(unittest.TestCase):
                 self.assertEqual(sec.count(form), 1)
         self.assertNotIn("BENCH_REQUEST_LIMITS", sec)
 
+    def test_the_readers_of_earlier_phases_take_what_they_took_without_it(self):
+        # each reader of an earlier phase's registered values, given the registration with Phase J's section
+        # and without it: the same value, and the file's own where it names a file. Two scan the whole file:
+        # Phase G's manifest at -c 122880 or 114688, from any line naming `-c N` beside a backticked sha256
+        # (bench/run_d.sh's grep), and the target's split files, from every host-section bullet
+        text = prereg()
+        sec = section()
+        without = text.replace(sec, "", 1)
+        self.assertNotIn(J2.HEADING, without)
+        real = D.read_text
+
+        def readers(reg):
+            with mock.patch.object(D, "read_text", lambda p: reg if Path(p).name == "PREREGISTRATION.md" else real(p)):
+                return {**{f"Phase G's manifest at -c {c}": J2.G.registered_manifest_sha(c) for c in J2.G.TOPS},
+                        "Phase G's limits": J2.G.registered_limits(TOP),
+                        "Phase G's retention range": J2.G.registered_retention_range(),
+                        "the target's files": D.registered_target(),
+                        "Phase H's build record": HB.registered_record_sha(reg),
+                        "Phase M's build record": J2.MR.registered_record_sha(),
+                        "Phase M's prompts": J2.MR.registered_prompt_sha(),
+                        "Phase M's limit": J2.MR.registered_limit(),
+                        "Phase M's new file": J2.MR.registered_new_file(),
+                        "Phase I's build record": IR.registered_record_sha(),
+                        "Phase I's prompts": IR.registered_prompt_sha(),
+                        "Phase I's limit": IR.registered_limit(),
+                        "Phase I's new file": IR.registered_new_file()}
+        got, before = readers(text), readers(without)
+        for what, v in before.items():
+            with self.subTest(reader=what):
+                self.assertTrue(v)
+                self.assertEqual(got[what], v)
+        for c in J2.G.TOPS:
+            self.assertEqual(got[f"Phase G's manifest at -c {c}"],
+                             hashlib.sha256(J2.G.manifest_path(c).read_bytes()).hexdigest())
+        self.assertEqual(got["Phase H's build record"], hashlib.sha256(BUILD_RECORD.read_bytes()).hexdigest())
+        # as bench/run_d.sh reads lines: none of Phase J's names `-c N` beside a backticked sha256, and none is
+        # a host-section bullet of a split file
+        for line in sec.splitlines():
+            with self.subTest(line=line):
+                self.assertFalse(re.search(r"`-c [0-9]+`", line) and re.search(r"`[0-9a-f]{64}`", line))
+                self.assertIsNone(re.match(r"\s*- `-[0-9]{5}-of-[0-9]{5}\.gguf` [0-9,]+ bytes, `[0-9a-f]{64}`", line))
+
+    def test_the_why_quotes_phase_gs_report(self):
+        # Phase G's choice rows, the bound at 113,664 the upper end of the 95 % interval, and depth 2's margin
+        # over depth 1 from the estimates the model starts from (TheModel holds those to the report)
+        ch = {lv: g_reported("choice", f"{J2.G_N1} against {J2.G_N2}", lv) for lv in J2.LEVELS}
+        why = joined(self.sec)
+        m = re.search(r"depth 1 over depth 2 was ([0-9.]+) at 65,536 tokens and ([0-9.]+) at 113,664, and at "
+                      r"113,664 its one-sided 97\.5 % upper bound, ([0-9.]+), was not below 0\.98", why)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.groups(), (ch[MID][0], ch[TOP][0], ch[TOP][2]))
+        rows, blocks, _ = J2.load_g1()
+
+        def est(a, lv):
+            return J2.g_estimate(rows, a, J2.G_BASE, lv, blocks)
+        m = re.search(r"depth 2's margin over depth 1 fell from ([0-9.]+) at 1,024 tokens to ([0-9.]+) at 113,664",
+                      why)
+        self.assertIsNotNone(m)
+        self.assertEqual(list(m.groups()),
+                         [f"{math.exp(est(J2.G_N2, lv) - est(J2.G_N1, lv)):.4f}" for lv in (J2.LOW, TOP)])
+
     def test_the_section_fits_78_columns(self):
         # an addendum's form lines stand alone on their lines, whatever their length; the results' tables are
         # held by tests/test_j_results.py
@@ -903,6 +1039,114 @@ class TheSection(unittest.TestCase):
         self.assertEqual(D.RUNS["j1"]["seed"], J2.SEED)
         self.assertNotIn(str(J2.SEED), others)
         self.assertEqual(re.findall(r"\bseed (2026\d{4})\b", joined(section())), [str(J2.SEED)] * 2)
+
+
+def cells(line: str) -> list[str]:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+class TheSectionAndTheOutput(unittest.TestCase):
+    """The model's figures the section states are the output's own cells, both printed by one run of the
+    script: a figure the section takes from another scenario, level, column or table stands out, though both
+    texts print it and every decimal of the section is still one the output prints."""
+
+    @classmethod
+    def setUpClass(cls):
+        buf = io.StringIO()
+        cls.err, cls.sec = None, ""
+        try:
+            with contextlib.redirect_stdout(buf):
+                cls.sec = J2.figures()
+        except BaseException as e:
+            cls.err = repr(e)
+        cls.out = buf.getvalue()
+
+    def setUp(self):
+        # a script that stops fails each test by assertion, not as an error of the class
+        self.assertIsNone(self.err)
+
+    def rows(self, n: int) -> list[list[str]]:
+        """The output's table rows of n cells."""
+        return [cells(x) for x in self.out.splitlines()
+                if x.startswith("| ") and len(cells(x)) == n]
+
+    def chance(self, cell: str) -> str:
+        """The words `prob` gives a chance the output prints to three decimals; 0.999 and 0.001 would be
+        either of two."""
+        self.assertNotIn(cell, ("0.999", "0.001"))
+        return J2.prob(float(cell))
+
+    def test_the_scenarios_figures_after_the_predictions_are_the_outputs(self):
+        lv = {MID: "65,536", TOP: "113,664"}
+        d2 = J2.name(N2)
+        ratio = {(c[0], sc): c[2 + i] for c in self.rows(7) if c[1] == f"{J2.name(J2.O1)} over {d2}"
+                 for i, sc in enumerate(J2.SCENARIOS)}
+        # (documents drawn anew, Phase G's documents): the chance that depth 2 passes at both levels
+        both = {c[0]: (c[2].split(" / ")[2], c[3].split(" / ")[2]) for c in self.rows(5)
+                if c[0] in J2.SCENARIOS and c[1] == d2}
+        need = {c[1]: c[5] for c in self.rows(6) if c[0] == d2}
+        a = re.search(r"^In a, the smaller estimates over the old file at depth 1: depth 2 ([0-9.]+), depth 3 "
+                      r"([0-9.]+), ([0-9.]+) of depth 2's; depth 3 would be chosen only above \1 / 0\.98 = "
+                      r"([0-9.]+)\.$", self.out, re.M)
+        self.assertEqual((len(ratio), sorted(both), len(need)), (10, sorted(J2.SCENARIOS), 2))
+        self.assertIsNotNone(a)
+        want = (f"With either kept the old file at depth 1 over the new at depth 2 is {ratio[(lv[MID], 'b')]} and "
+                f"{ratio[(lv[TOP], 'b')]} or below (scenario b), and depth 2 passes with probability "
+                f"{self.chance(both['b'][1])} ({both['b'][0]} with the documents drawn anew); with both gone (c) it "
+                f"is {ratio[(lv[MID], 'c')]} and {ratio[(lv[TOP], 'c')]}, Phase G's own choice, and depth 2 passes "
+                f"with probability {self.chance(both['c'][1])} ({both['c'][0]}); at 113,664 it is shown with "
+                f"probability 0.80 only when the true ratio is {need[lv[TOP]]} or below. On Phase M's prompts (e) "
+                f"removing the new head alone, #33778's effect kept, gives {ratio[(lv[MID], 'e')]} and "
+                f"{ratio[(lv[TOP], 'e')]}, and depth 2 passes with probability {self.chance(both['e'][1])}. In a "
+                f"both candidates pass; depth 2's smaller estimate over the old file at depth 1, {a.group(1)}, is "
+                f"the higher, so it is the reference and, the smaller depth, the rule's choice; depth 3's, "
+                f"{a.group(2)}, is {a.group(3)} of it, and depth 3 would be chosen only above {a.group(1)} / 0.98 = "
+                f"{a.group(4)}.")
+        self.assertIn(want, joined(self.sec))
+
+    def test_size_and_precision_are_the_outputs(self):
+        sec = joined(self.sec)
+        thr = {(c[0], c[1]): c[3] for c in self.rows(6) if c[0] in (J2.name(N2), J2.name(N3))}
+        self.assertIn(f"shown more than 2 % slower than the new file at depth 2 when its estimate is below about "
+                      f"{thr[(J2.name(N2), '65,536')]} at 65,536 and {thr[(J2.name(N2), '113,664')]} at 113,664, and "
+                      f"than the new file at depth 3 below {thr[(J2.name(N3), '65,536')]} and "
+                      f"{thr[(J2.name(N3), '113,664')]}.", sec)
+        pc = re.search(r"^- the positive control's 99\.17 % half-widths, (.*) at 65,536 and 113,664; eligible at a "
+                       r"level when the estimate is above about (.*)$", self.out, re.M)
+        self.assertIsNotNone(pc)
+        hw = {x: (a, b) for x, a, b in re.findall(r"(the \w+ file at depth \d) ([0-9.]+) % and ([0-9.]+) %", pc.group(1))}
+        el = {x: (a, b) for x, a, b in re.findall(r"(the \w+ file at depth \d) ([0-9.]+) and ([0-9.]+)", pc.group(2))}
+        names = [J2.name(x) for x in J2.SETTINGS]
+        self.assertEqual((sorted(hw), sorted(el)), (sorted(names), sorted(names)))
+        self.assertIn("The positive control's 99.17 % half-widths are "
+                      + "; ".join(f"{hw[x][0]} % and {hw[x][1]} % for {x}" for x in names)
+                      + ", and a setting is eligible when its estimates are above about "
+                      + "; ".join(f"{el[x][0]} and {el[x][1]} ({x})" for x in names) + ".", sec)
+        kn = re.search(r"^- the known negative's 90 % half-width, blocks only, over the 16 cells: ([0-9.]+) %$",
+                       self.out, re.M)
+        q2 = re.search(r"^- question 2's 97\.5 % half-width ([0-9.]+) %, detecting ([0-9.]+) % with probability "
+                       r"0\.80$", self.out, re.M)
+        q2p = re.search(r"^Question 2 shows the new file at depth 1 slower at a level with probability ([0-9.]+) if "
+                        r"its true ratio there is Phase M's head at depth 1, ([0-9.]+)\.$", self.out, re.M)
+        f3 = re.search(r"the old file at depth 1 against the new at 3 over the same against the new at 2, planning "
+                       r"variance ([0-9.]+) times;", self.out)
+        for m in (kn, q2, q2p, f3):
+            self.assertIsNotNone(m)
+        self.assertIn(f"The known negative's 90 % half-width is {kn.group(1)} %,", sec)
+        self.assertIn(f"Question 2's 97.5 % half-width is {q2.group(1)} %, detecting {q2.group(2)} % with "
+                      f"probability 0.80, and it shows the new file at depth 1 slower with probability "
+                      f"{q2p.group(1)} at a level whose true ratio is Phase M's {q2p.group(2)};", sec)
+        self.assertIn(f"multiplied by {f3.group(1)}, the ratio of Phase M's planning variances", sec)
+
+    def test_ignore_eos_would_put_about_half_of_a_book_response_after_its_end(self):
+        # "Why the window" says so without a figure; from Phase G's lengths at the two levels it is 51.6 %
+        rows, blocks, _ = J2.load_g1()
+        after = [(J2.GEN - rows[(a, b, p, lv)]["predicted_n"]) / J2.GEN
+                 for a in J2.G.ARMS for b in blocks for p in J2.DOCS if p[0] == "b" for lv in J2.LEVELS]
+        self.assertEqual(len(after), 3 * 6 * 4 * 2)
+        self.assertTrue(0.4 <= sum(after) / len(after) <= 0.6, sum(after) / len(after))
+        self.assertIn("`ignore_eos` would run every response to 512 tokens, about half of a book response's tokens "
+                      "after its natural end", joined(self.sec))
 
 
 if __name__ == "__main__":
