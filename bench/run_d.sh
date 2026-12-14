@@ -905,11 +905,13 @@ quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /d
 if [ "$KZ" = 1 ]; then
   # Phase K: the new file and its second file, each against the sha256 and size Phase K's section
   # gives, hashed whole; the old first file is not required
-  [ "$(cut -d' ' -f1 "$M_NEW.sha256ok" 2>/dev/null)" = "$M_NEW_SHA" ] \
-    || die "$M_NEW has no check file from bench/fetch_mtp1207.py matching the registered $M_NEW_SHA"
+  if [ "$(cut -d' ' -f1 "$M_NEW.sha256ok" 2>/dev/null)" != "$M_NEW_SHA" ]; then
+    die "$M_NEW has no check file from bench/fetch_mtp1207.py matching the registered $M_NEW_SHA"
+  fi
   M_ARGS=(--file "$M_NEW" "$M_NEW_SHA" "$M_NEW_BYTES" --file "$M_NEW2" "$K_SECOND_SHA" "$K_SECOND_BYTES")
-  python3 bench/m_models.py "${M_ARGS[@]}" > "$PRE/m_models_check.txt" 2>&1 \
-    || die "the model files are not the registered ones: $(grep REFUSED "$PRE/m_models_check.txt" | tr '\n' ' ')"
+  if ! python3 bench/m_models.py "${M_ARGS[@]}" > "$PRE/m_models_check.txt" 2>&1; then
+    die "the model files are not the registered ones: $(grep REFUSED "$PRE/m_models_check.txt" | tr '\n' ' ')"
+  fi
 elif [ "$NZ" = 1 ]; then
   M_ARGS=()
   M_NEW2=${M_NEW/00001-of-00002/00002-of-00002}

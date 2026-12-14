@@ -1723,18 +1723,33 @@ class TheDriverRunsK1(unittest.TestCase):
                   ("a failed crash gate in the first capped block after a 420 W block",
                    {f"b{next(b for b, lim, _ in blocks() if b > 2 and lim != 420 and KR.limit_of(b - 1) == 420):02d}":
                     "gatefail"}, None, None, 2)]
+        lim2 = KR.limit_of(2)
+
+        def capped_row(k):
+            rows = [x.split(",") for run in k.runs() if (run / "sampler" / "state.csv").exists()
+                    for x in (run / "sampler" / "state.csv").read_text().splitlines()[1:]]
+            return any(r[1:3] == [str(lim2 * 1000)] * 2 for r in rows)
+
         for name, modes, start, s, rc in cases:
             with self.subTest(name=name):
                 k = KDKit()
-                on = start(k, lambda proc, s=s: proc.send_signal(s)) if start else None
+
+                def sig_when_capped(proc, s=s, k=k):
+                    # the sampler's record shows block 2's limit before the signal
+                    TG.wait_until(lambda: capped_row(k), 30)
+                    proc.send_signal(s)
+                on = start(k, sig_when_capped) if start else None
                 p, out = self.drive(k, modes=modes, on_start=on)
                 self.assertEqual(p.returncode, rc, p.stderr)
                 self.assertFalse((out / "RUN_COMPLETE").exists())
                 self.assertIn(next(iter(modes)), k.runs_log())
                 self.restored(k, p, out)
-                # the energy sampler stopped last: its record ends at 420 W, both ways
-                last = (out / "sampler" / "state.csv").read_text().splitlines()[-1].split(",")
-                self.assertEqual(last[1:3], ["420000", "420000"], name)
+                if start:
+                    # the energy sampler stopped last: its record, which showed the reduced limit, ends
+                    # at 420 W, both ways
+                    self.assertTrue(capped_row(k))
+                    last = (out / "sampler" / "state.csv").read_text().splitlines()[-1].split(",")
+                    self.assertEqual(last[1:3], ["420000", "420000"], name)
 
     def test_a_driver_killed_outright_leaves_the_sampler_to_set_420_w(self):
         k = KDKit()
@@ -1843,13 +1858,18 @@ class TheDriverRunsK1(unittest.TestCase):
 
     def test_the_limit_is_not_set_while_a_server_of_the_run_lives(self):
         k = KDKit()
-        p, out = self.drive(k, modes={"b01": "orphan"})
-        self.assertEqual(p.returncode, 2, p.stderr)
-        self.assertIn("a llama-server of this run is alive; the limit is set only with none",
-                      (out / "STOPPED.txt").read_text())
-        self.assertNotIn("b02", k.runs_log())
-        self.assertNotIn(K2.schedule()[1][2], k.sets())
-        self.restored(k, p, out)
+        try:
+            p, out = self.drive(k, modes={"b01": "orphan"})
+            self.assertEqual(p.returncode, 2, p.stderr)
+            self.assertIn("a llama-server of this run is alive; the limit is set only with none",
+                          (out / "STOPPED.txt").read_text())
+            self.assertNotIn("b02", k.runs_log())
+            self.assertNotIn(K2.schedule()[1][2], k.sets())
+            self.restored(k, p, out)
+        finally:
+            # the kit's pgrep answers for its own fake server alone, so the driver's cleanup never
+            # finds this one by name: ended here
+            kill_kit(k)
 
     def test_the_preflight_refuses_before_anything_is_set(self):
         k = KDKit()

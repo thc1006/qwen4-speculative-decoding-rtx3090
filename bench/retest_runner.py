@@ -4018,7 +4018,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                     if serr is not None:
                         if _is_timeout(serr) and proc.poll() is None:
                             # a hang stops the run, as one in an arm-run does
-                            hung, proc = proc, None
+                            proc, hung = None, proc
                             k_write(kr)
                             g_hang(res, results, arm, rep, "__settling__", attempt, k, hung, inst, inst_rows,
                                    limit, timeout, time.perf_counter(), mem_before)
@@ -4470,10 +4470,12 @@ def k_problems(arms: list[str]) -> list[str]:
     off = sorted(a for a in arms if parse_arm(a) and not (parse_arm(a) or {}).get("alt_model"))
     if off:
         out.append(f"BENCH_K_LIMIT runs the new file alone: {', '.join(off)} would not load it")
-    if zeroed_gate_clocks(CRASH_GATE) is None:
+    gate_ok = zeroed_gate_clocks(CRASH_GATE) is not None
+    if not gate_ok:
         out.append(f"BENCH_K_LIMIT={K_LIMIT}: the crash gate must be `bash bench/gpu_state.sh --expect-zeroed "
                    f"GMAX,MMAX --limit {K_LIMIT}`, not {' '.join(CRASH_GATE)!r}")
-    if DRIVER_PID is None:
+    driver_ok = DRIVER_PID is not None
+    if not driver_ok:
         out.append("BENCH_K_LIMIT needs BENCH_DRIVER_PID, the driver that restores the limit")
     if not K_SAMPLER or not (Path(K_SAMPLER) / "marks.fifo").exists():
         out.append(f"BENCH_K_SAMPLER={K_SAMPLER!r} is not a running sampler's directory (no marks.fifo)")
