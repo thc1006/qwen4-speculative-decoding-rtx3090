@@ -4,7 +4,8 @@ scores, on synthetic run directories whose answers are known in both directions.
 `KRun` writes a run directory as bench/run_d.sh, the runner and the sampler leave it: the 20
 blocks' manifests and records (100 requests an arm-run, every server the #33778 build's on the
 new file), each arm-run's window record (OUT/k), the sampler's field-186, 1 s and mark records
-with each window's counter and integral, the floors and the driver's files. The rate of each
+with each window's counter and integral, the floors at P8, the warm-up's window and the driver's
+files. The rate of each
 request and the board's power over each window are the test's: a function of the arm, the limit,
 the pass and the prompt. Nothing here reads a real run.
 
@@ -19,6 +20,7 @@ import io
 import json
 import math
 import random
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -60,8 +62,10 @@ P0 = {BASE: 340.0, N1: 359.0, N2: 371.0, N3: 380.0}       # no speculation is no
 
 
 def default_rate(arm, lim, p, tag, rng):
+    """A request's log rate: about 10,000 tokens a second, so that its decode window, 512 tokens,
+    fits in the 0.08 s between its send and its response on the synthetic clock."""
     x = min(1.0, 0.992 * lim / P0[arm])
-    return 4.0 + GAIN[arm] + 0.437 * math.log(x) + rng.gauss(0, 0.01)
+    return 9.2 + GAIN[arm] + 0.437 * math.log(x) + rng.gauss(0, 0.01)
 
 
 def default_watts(arm, lim, p, rng):
@@ -82,6 +86,7 @@ class KRun:
         self.recs, self.ksides, self.mans = {}, {}, {}
         self.crashes = {}                               # (arm, block, tag) -> crash fields
         self.edits = {}                                 # (arm, block, tag) -> row fields
+        self.floor_marks = "floor1: at P8\nfloor2: at P8\n"
 
     # ---- the records ------------------------------------------------------------------------
     def manifest(self, b: int, arms: list[str], lim: int) -> dict:
@@ -107,6 +112,7 @@ class KRun:
                     "alt_target_files": [{"path": f"{NEW_DIR}/{n}", "sha256": s} for n, (_, s, _) in files.items()],
                     "model_suffix": "-mtp1207", "arm_target": {a: new for a in arms},
                     "order_mode": "cyclic", "repeats": 1, "block": b, "only_tags": None, "n_prompts": len(ORDER),
+                    "schedule": [list(arms)],
                     "k": {"limit": lim, "settle_from": None},
                     "runner_sha256": hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest()})
         return man
@@ -142,7 +148,8 @@ class KRun:
         field, state, marks = [], [], []
         t = 1000.0
         # floor 1, 30 s at P8
-        t = self.floor(1, t, field, marks)
+        t = self.floor(1, t, field, state, marks)
+        t = self.warmup(t, field, state, marks)
         prev = K2.REF
         energy = 1.0e9
         for b, p, lim, order in KR.schedule():
@@ -190,30 +197,55 @@ class KRun:
                     tt = t0 + k / 10
                     field.append((tt, w if t0 - 0.5 <= tt <= t0 + 11.5 else IDLE_W))
                 for k in range(int(SLOT)):
-                    state.append((t0 + k, lim))
+                    state.append((t0 + k, lim, 2))
                 t += SLOT
             prev = lim
-        t = self.floor(2, t, field, marks)
+        t = self.floor(2, t, field, state, marks)
         smp = self.dir / "sampler"
         smp.mkdir()
         (smp / "field186.csv").write_text("t_before,t_after,mw,nvml_us,changed,mark\n" + "".join(
             f"{x:.6f},{x:.6f},{int(w * 1000)},1,0,\n" for x, w in field))
         (smp / "state.csv").write_text("t,limit_mw,enforced_mw,gr_mhz,sm_mhz,mem_mhz,temp_c,fan_pct,pstate,reasons,"
                                        "mem_used_mib\n" + "".join(
-            f"{x:.6f},{lim * 1000},{lim * 1000},1800,1800,9501,{70 + (420 - lim) // 50},60,2,"
-            f"{4 if lim < 420 else 0},20000\n" for x, lim in state))
+            f"{x:.6f},{lim * 1000},{lim * 1000},1800,1800,9501,{70 + (420 - lim) // 50},60,{ps},"
+            f"{4 if lim < 420 else 0},20000\n" for x, lim, ps in state))
         (smp / "marks.csv").write_text("label,t_before,t_after,energy_mj,field_mw,field_t_mid,error\n" + "".join(
             f"{lab},{a:.6f},{b:.6f},{int(e)},300000,{a:.6f},\n" for lab, a, b, e in marks))
-        (self.dir / "floor_marks.txt").write_text("floor1: at P8\nfloor2: at P8\n")
+        (self.dir / "floor_marks.txt").write_text(self.floor_marks)
         self.gates()
         return self.dir
 
-    def floor(self, k: int, t: float, field: list, marks: list) -> float:
+    def floor(self, k: int, t: float, field: list, state: list, marks: list) -> float:
         for i in range(int((K2.FLOOR_S + 4) * 10)):
             field.append((t + i / 10, 32.0))
+        for i in range(int(K2.FLOOR_S + 4)):
+            state.append((t + i, K2.REF, 8))
         marks += [(f"floor{k}__start", t + 1, t + 1.001, 0), (f"floor{k}__end", t + 1 + K2.FLOOR_S,
                                                                t + 1.001 + K2.FLOOR_S, 0)]
         return t + K2.FLOOR_S + 4
+
+    def warmup(self, t: float, field: list, state: list, marks: list) -> float:
+        """The warm-up arm-run, block 0 at 420 W in warmup/, with its window record and marks: a
+        window the report must not read as a block's."""
+        d = self.dir / "warmup"
+        (d / "k").mkdir(parents=True)
+        lab = f"warmup__{BASE}__rep0__"
+        marks += [(lab + "start", t + 1.0, t + 1.001, 5.0e8), (lab + "end", t + 1.0 + SPAN, t + 1.001 + SPAN,
+                                                               5.0e8 + 400.0 * SPAN * 1000)]
+        kside = {"arm": BASE, "repeat": 0, "block": 0, "limit": K2.REF, "dir": "warmup", "window_instance": 1,
+                 "marks": {"start": {"confirmed": True}, "end": {"confirmed": True}},
+                 "requests": [{"tag": ORDER[0], "attempt": 1, "instance": 1, "t_send": t + 1.1, "t_recv": t + 1.2,
+                               "answered": True}],
+                 "starts": [{"instance": 1, "t": t}], "stops": [{"instance": 1, "t": t + 10.5, "why": "end"}],
+                 "limit_reads": [{"label": "before", "t": t - 0.5, "ok": True, "returncode": 0},
+                                 {"label": "after", "t": t + 11.0, "ok": True, "returncode": 0}],
+                 "settling": None, "settlings": [], "settling_crashes": []}
+        (d / "k" / f"{BASE}__rep0.json").write_text(json.dumps(kside))
+        for k in range(int(SLOT * 10)):
+            field.append((t + k / 10, 400.0))
+        for k in range(int(SLOT)):
+            state.append((t + k, K2.REF, 2))
+        return t + SLOT
 
     def gates(self) -> None:
         (self.dir / "RUN_COMPLETE").write_text("x\n")
@@ -435,6 +467,202 @@ class TheKnownNegative(unittest.TestCase):
         self.assertEqual(r["cs"][("q1", N1, BASE, 350)]["verdict_rate"], "higher")
         self.assertIsNotNone(r["ch"][350]["rate"])
 
+    def test_it_reads_the_interval_not_the_estimate(self):
+        # a drift of 0.9 %: the estimate lies inside 0.99 to 1.01, its upper bound does not
+        r = KRun(rate=lambda arm, lim, p, tag, rng: default_rate(arm, lim, p, tag, rng)
+                 + (0.009 if (arm == N2 and p == K2.PASSES and lim == 420) else 0.0)).read()
+        e = r["kn"][N2]
+        self.assertLess(e["m"], math.log(1 + K2.EQUIV))
+        self.assertGreater(e["hi"], math.log(1 + K2.EQUIV))
+        self.assertFalse(e["holds"])
+        self.assertEqual(r["kn_s"], "fails")
+
+
+class TheCrashRuleByHand(unittest.TestCase):
+    """The crash rule on attempts written out: no speculation's own crashes offset a depth's, and the
+    weight is prompt tokens, not requests."""
+
+    D_CRASH = {"kernel_log_read": True, "xid_codes": [109], "n4_checkpoint": True}
+
+    def attempts(self, own: int, base: int, own_tokens: int = 100) -> list[dict]:
+        b = KR.block_of(280, 1)
+        out = [{"arm": a, "block": b, "tokens": tok, "crash": None}
+               for a, tok in ((N3, own_tokens), (BASE, 100)) for _ in range(100)]
+        out += [{"arm": N3, "block": b, "tokens": own_tokens, "crash": dict(self.D_CRASH)} for _ in range(own)]
+        out += [{"arm": BASE, "block": b, "tokens": 100, "crash": dict(self.D_CRASH)} for _ in range(base)]
+        return out
+
+    def test_no_speculations_crashes_offset_a_depths(self):
+        self.assertEqual(KR.M.crash_counts_as(self.D_CRASH, N3), "D")
+        x = KR.crash_rule(self.attempts(12, 12))[(N3, 280)]
+        self.assertEqual((x["own"], x["base"]), (12, 12))
+        self.assertAlmostEqual(x["p"], 0.5775, places=3)
+        self.assertFalse(x["failing"])
+        x = KR.crash_rule(self.attempts(12, 0))[(N3, 280)]
+        self.assertTrue(x["failing"])
+
+    def test_the_weight_is_prompt_tokens(self):
+        x = KR.crash_rule(self.attempts(5, 0))[(N3, 280)]
+        self.assertAlmostEqual(x["p"], 0.5 ** 5)
+        self.assertTrue(x["failing"])
+        # the same five crashes with twice the tokens sent: (2 / 3) ** 5, about 0.13
+        x = KR.crash_rule(self.attempts(5, 0, own_tokens=200))[(N3, 280)]
+        self.assertAlmostEqual(x["p"], (2 / 3) ** 5)
+        self.assertFalse(x["failing"])
+
+
+class TheRequestsCount(unittest.TestCase):
+    """A window has an energy figure only when every request of its arm-run counted at its first
+    attempt: one request answered but not counted (a degraded draft) takes the figure away, and the
+    other 99 requests' rates still count."""
+
+    def test_one_uncounted_request_takes_the_figure_and_not_the_rates(self):
+        run = KRun()
+        b = KR.block_of(350, 2)
+        run.edits[(N1, b, ORDER[5])] = {"degrade_lines": 1}
+        r = run.read()
+        self.assertNotIn((N1, b), r["rd"].fig)
+        self.assertEqual(len(r["rd"].fig), 79)
+        w = next(w for w in r["wins"] if w["dir"] == KR.block_dir(b) and w["arm"] == N1)
+        self.assertFalse(w["energy"])
+        self.assertIn("1 of its requests did not count at their first attempt (100 attempts)", w["why"])
+        self.assertIsNone(r["rd"].lr(N1, b, ORDER[5]))
+        self.assertEqual(sum(r["rd"].lr(N1, b, t) is not None for t in ORDER), 99)
+        self.assertIn((KR.block_dir(b), N1, w["why"]), KR.without_figure(r["wins"]))
+        clean_r = clean()
+        self.assertEqual(set(clean_r["rd"].fig) - set(r["rd"].fig), {(N1, b)})
+
+
+class TheOtherWindows(unittest.TestCase):
+    """The warm-up's window (built by KRun) and a retry's are not a block's: a retry's few requests'
+    energy would stand for the block's arm-run, divided by its 100 requests' tokens."""
+
+    def test_they_are_not_read(self):
+        r = clean()
+        warm = [w for w in r["wins"] if w["dir"] == "warmup"]
+        self.assertEqual(len(warm), 1)
+        b = KR.block_of(280, 3)
+        own = next(w for w in r["wins"] if w["dir"] == KR.block_dir(b) and w["arm"] == N1)
+        retry = dict(copy.deepcopy(own), dir=f"retry_{N1}_rep{b}", counter_j=own["counter_j"] * 3,
+                     field_j=own["field_j"] * 3, why=[], energy=True)
+        wins = copy.deepcopy(r["wins"]) + [retry]
+        rd = KR.Reading(r["data"], wins)
+        self.assertEqual(rd.fig, r["rd"].fig)
+        self.assertEqual(rd.ratio, r["rd"].ratio)
+        self.assertEqual(KR.over_limit(wins), [])
+        self.assertEqual(KR.without_figure(wins), [])
+        self.assertFalse(KR.block_window(warm[0]))
+        self.assertTrue(KR.block_window(own))
+
+
+class TheFloors(unittest.TestCase):
+    """A floor counts at P8 alone, with both marks confirmed and read once without error, no gap in
+    field 186 and every 1 s row at P8; otherwise it is described with its reasons."""
+
+    def floors(self, text=None, smp=None):
+        r = clean()
+        return KR.floors(smp or r["data"]["sampler"], text if text is not None else "floor1: at P8\nfloor2: at P8\n")
+
+    def test_each_condition(self):
+        self.assertEqual({k: (round(v, 6), w) for k, (v, w) in self.floors().items()}, {1: (32.0, []), 2: (32.0, [])})
+        fl = self.floors("floor1: not at P8 within the wait\nfloor2: at P8\n")
+        self.assertEqual(fl[1], (None, ["the card was not recorded at P8"]))
+        self.assertIsNotNone(fl[2][0])
+        fl = self.floors("floor1: at P8\nfloor2: at P8\nfloor2__end: not confirmed\n")
+        self.assertEqual(fl[2], (None, ["a mark was not confirmed"]))
+        smp = copy.deepcopy(clean()["data"]["sampler"])
+        smp["marks"]["floor1__start"][0]["error"] = "NVML_ERROR_UNKNOWN"
+        self.assertEqual(self.floors(smp=smp)[1], (None, ["a mark was not read once without error"]))
+        smp = copy.deepcopy(clean()["data"]["sampler"])
+        lo = smp["marks"]["floor2__start"][0]["t_after"]
+        smp["field"] = [f for f in smp["field"] if not lo + 5 <= f[0] <= lo + 6]
+        self.assertEqual(self.floors(smp=smp)[2][0], None)
+        self.assertIn("field 186 has a gap", self.floors(smp=smp)[2][1][0])
+        smp = copy.deepcopy(clean()["data"]["sampler"])
+        lo = smp["marks"]["floor1__start"][0]["t_after"]
+        for s in smp["state"]:
+            if lo + 3 <= s["t"] <= lo + 4:
+                s["pstate"] = 2.0
+        self.assertEqual(self.floors(smp=smp)[1], (None, ["its 1 s rows do not all give P-state 8"]))
+
+
+class TheRequestWindows(unittest.TestCase):
+    def test_the_field_reads_as_nvml_energy_reads_does(self):
+        smp = clean()["data"]["sampler"]
+        f = KR.Field(smp["field"])
+        pts = [(t, w) for t, w, _, _ in smp["field"]]
+        for t0, t1 in ((1040.03, 1040.09), (1100.0, 1112.5), (900.0, 1001.0), (1200.11, 1200.11 + 0.05)):
+            self.assertEqual(f.trapezoid(t0, t1), KR.P.trapezoid(pts, t0, t1))
+
+    def test_a_gap_in_field_186_leaves_a_request_out(self):
+        r = clean()
+        per = KR.request_energies(r["data"], r["data"]["sampler"])
+        b = KR.block_of(350, 1)
+        rec_dir = Path(r["data"]["records"][("sq1", N2, b)]["_dir"])
+        t0 = json.loads((rec_dir / "k" / f"{N2}__rep0.json").read_text())["starts"][0]["t"]
+        smp = dict(r["data"]["sampler"])
+        smp["field"] = [f for f in smp["field"] if not t0 + 3 <= f[0] <= t0 + 6]
+        holed = KR.request_energies(r["data"], smp)
+        lost = {k for k in per if k not in holed}
+        self.assertTrue(lost)
+        self.assertEqual({(a, bb) for a, bb, _ in lost}, {(N2, b)})
+        self.assertLess(len(lost), 100)
+
+    def test_less_the_floor_and_the_decode_windows_power(self):
+        r = clean()
+        per = KR.request_energies(r["data"], r["data"]["sampler"])
+        key = next(k for k in sorted(per) if k[0] == N1 and KR.limit_of(k[1]) == 350)
+        e, span, n = per[key]
+        self.assertAlmostEqual(e / span, default_watts(N1, 350, 1, random.Random(0)), delta=3.0)
+        raw, less = KR.request_energy(per), KR.request_energy(per, 32.0)
+        vals = [(e - 32.0 * s) / n for k, (e, s, n) in per.items() if k[0] == N1 and KR.limit_of(k[1]) == 350]
+        self.assertAlmostEqual(less[(N1, 350)], sum(vals) / len(vals))
+        self.assertLess(less[(N1, 350)], raw[(N1, 350)])
+        dh = KR.decode_heat(r["data"], r["data"]["sampler"])
+        self.assertAlmostEqual(dh[(N1, 350)]["power_w"], 0.992 * 350, delta=3.0)
+        self.assertAlmostEqual(dh[(BASE, 420)]["power_w"], 340.0, delta=3.0)
+
+
+class TheNearRules(unittest.TestCase):
+    """Phase A's rule from its near side. Depth 2's rate over depth 3's: 0.99 at 420 and 350 W (near),
+    0.979 at 280 and 250 W (the estimate past 0.98, its one-sided 97.5 % bound not: near), 0.96 at
+    220 W (far at 97.5 %, near at question 1's level); passes alternate 0.8 % either way so that the
+    bounds are wide. And question 3's limit of least energy: depth 1's energy at 250 W 4 % above
+    220 W's with its windows' power 1 % noisy, past 1 / 0.98 as an estimate and not as a bound,
+    so 250 W, the higher near limit, is chosen."""
+
+    R = {420: 0.99, 350: 0.99, 280: 0.979, 250: 0.979, 220: 0.96}
+
+    @classmethod
+    def setUpClass(cls):
+        def rate(arm, lim, p, tag, rng):
+            if arm == N2:
+                return default_rate(N3, lim, p, tag, rng) + math.log(cls.R[lim]) + (0.008 if p % 2 else -0.008)
+            return default_rate(arm, lim, p, tag, rng)
+
+        def watts(arm, lim, p, rng):
+            if arm == N1 and lim in (220, 250):
+                w = 0.992 * 220 * (1.04 if lim == 250 else 1.0)
+                return w * (1 + rng.gauss(0, 0.01))
+            return default_watts(arm, lim, p, rng)
+        cls.r = KRun(rate=rate, watts=watts).read()
+
+    def test_question_2_near_and_far(self):
+        ch = self.r["ch"]
+        self.assertEqual({lim: ch[lim]["rate"] for lim in K2.LIMITS},
+                         {420: N2, 350: N2, 280: N2, 250: N2, 220: N3})
+
+    def test_question_3_least_energy_takes_the_higher_near_limit(self):
+        e = self.r["cs"][("q3", N1, N1, 250)]["energy"]["counter"]
+        x = KR.Reading(self.r["data"], self.r["wins"]).energy_ratio(N1, 250, N1, 220, G1S, "counter")
+        self.assertGreater(x["m"], -math.log(K2.NEAR))
+        self.assertLess(x["lo"], -math.log(K2.NEAR))
+        self.assertIsNotNone(e["m"])
+        self.assertEqual(self.r["bd"][N1]["least"], 250)
+
+
+G1S = KR.G.one_sided(K2.Q3_ONE_SIDED)
+
 
 class TheCrashRule(unittest.TestCase):
     def test_a_depths_crashes_at_one_limit_fail_it_there_alone(self):
@@ -534,26 +762,41 @@ class TheGates(unittest.TestCase):
 
 
 class TheGateCases(unittest.TestCase):
-    """The env.txt gates, each on one built run: the run is read again with one line changed."""
+    """Every gate, each on one built run read once: an env.txt line changed, a file added or taken
+    away, the control's commit check given a problem, the run under a pilot directory. Each case is
+    checked against the unchanged run, which passes."""
 
     @classmethod
     def setUpClass(cls):
         cls.krun = KRun()
         cls.krun.build()
         cls.env = (cls.krun.dir / "env.txt").read_text()
+        with mock.patch.object(KR.G, "pilot_commit_problems", lambda pilot, head, repo=None: []):
+            cls.data = KR.load(cls.krun.dir)
+
+    def setUp(self):
+        self.made = []
 
     def tearDown(self):
         (self.krun.dir / "env.txt").write_text(self.env)
+        for f in reversed(self.made):
+            if f.is_dir():
+                shutil.rmtree(f)
+            elif f.exists():
+                f.unlink()
+
+    def gates_of(self, run_dir: Path | None = None, problems: tuple = ()) -> tuple[list, list]:
+        data = dict(self.data, material=[])
+        with mock.patch.object(KR.G, "pilot_commit_problems", lambda pilot, head, repo=None: list(problems)):
+            return KR.gates(run_dir or self.krun.dir, data), data["material"]
 
     def gates_with(self, old: str, new: str) -> tuple[list, list]:
         self.assertEqual(self.env.count(old), 1, old)
         (self.krun.dir / "env.txt").write_text(self.env.replace(old, new))
-        with mock.patch.object(KR.G, "pilot_commit_problems", lambda pilot, head, repo=None: []):
-            data = KR.load(self.krun.dir)
-            return KR.gates(self.krun.dir, data), data["material"]
+        return self.gates_of()
 
     def test_the_unchanged_run_passes(self):
-        self.assertEqual(self.gates_with("pilot: 0 ", "pilot: 0 "), ([], []))
+        self.assertEqual(self.gates_of(), ([], []))
 
     def test_each_line_is_a_gate(self):
         sha = "ab" * 20
@@ -563,12 +806,79 @@ class TheGateCases(unittest.TestCase):
                 (f"run commit {sha}", f"run commit {'cd' * 20}", "control was required at commit", False),
                 ("positive control: pass", "positive control: fail", "records no passing control", False),
                 ("--limit 420\n", "--limit 350\n", "does not record the offsets zeroed", False),
+                ("offsets_zeroed: yes ", "offsets_zeroed: no ", "does not record the offsets zeroed", False),
+                ("new model file: ", "new model files: ", "the new file", True),
                 ("model check: checked: 2 files, 2 distinct", "model check: checked: 1 files", "the new file", True),
                 ("status: clean", "status: 1 modified", "the #33778 clone at the record's tree", True)):
             with self.subTest(old=old):
                 why, mat = self.gates_with(old, new)
                 self.assertTrue(any(words in w for w in why), why)
                 self.assertEqual(bool(mat), material, mat)
+
+    def test_the_pilots_commit_problems_are_gates(self):
+        why, _ = self.gates_of(problems=("the pilot's commit is not an ancestor of the run's",))
+        self.assertEqual(why, ["env.txt's control: the pilot's commit is not an ancestor of the run's"])
+
+    def test_a_run_under_a_pilot_directory_gives_no_verdicts(self):
+        words = "env.txt does not record a run that is not a pilot"
+        for parent, said in (("pilot", True), ("other", False)):
+            d = self.krun.t / "results" / parent / "k1_20261220_000000"
+            d.mkdir(parents=True)
+            self.made.append(d.parent)
+            for f in ("env.txt", "RUN_COMPLETE", "gpu_state_after.txt"):
+                shutil.copy(self.krun.dir / f, d / f)
+            why, _ = self.gates_of(d)
+            self.assertEqual(words in why, said, why)
+
+    def test_the_runs_files_are_gates(self):
+        for f, words in (("STOPPED.txt", "the run has STOPPED.txt"),
+                         ("OFFSETS_NOT_RESTORED", "the run has OFFSETS_NOT_RESTORED"),
+                         ("POWER_NOT_RESTORED", "the run has POWER_NOT_RESTORED")):
+            with self.subTest(f=f):
+                (self.krun.dir / f).write_text("x\n")
+                self.made.append(self.krun.dir / f)
+                self.assertEqual(self.gates_of()[0], [words])
+                (self.krun.dir / f).unlink()
+        for f in ("HANG.json", "DRIVER_GONE.json", "LOAD_STOPPED.json", "LIMIT_CHANGED.json"):
+            with self.subTest(f=f):
+                p = self.krun.dir / "b07" / f
+                p.write_text("{}\n")
+                self.made.append(p)
+                self.assertEqual(self.gates_of()[0], [f"b07 has {f}"])
+                p.unlink()
+        after = self.krun.dir / "gpu_state_after.txt"
+        kept = after.read_text()
+        after.unlink()
+        try:
+            self.assertEqual(self.gates_of()[0], ["the clock-state check at the end of the run is not recorded"])
+        finally:
+            after.write_text(kept)
+        self.assertEqual(self.gates_of(), ([], []))
+
+    def test_a_missing_block_directory_is_a_gate(self):
+        d = self.krun.dir / "b07"
+        d.rename(self.krun.dir / "b07.gone")
+        try:
+            self.assertEqual(self.gates_of()[0], ["the run has no directory for b07"])
+        finally:
+            (self.krun.dir / "b07.gone").rename(d)
+        self.assertEqual(self.gates_of(), ([], []))
+
+
+class TheReadingFails(unittest.TestCase):
+    def test_a_failed_reading_exits_3_with_nothing_on_stdout(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch.object(KR, "load", side_effect=KeyError("rows")):
+            rc = KR.main([str(TG.scratch())])
+        self.assertEqual(rc, KR.CRASHED)
+        self.assertEqual(KR.CRASHED, 3)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("KeyError", err.getvalue())
+
+    def test_the_crash_rules_threshold_is_phase_gs(self):
+        self.assertEqual(K2.CRASH_P, KR.G.CRASH_P)
+        self.assertEqual(KR.CRASH_P, KR.G.CRASH_P)
 
 
 class ThePredictions(unittest.TestCase):
@@ -605,6 +915,11 @@ class ThePredictions(unittest.TestCase):
         got2 = {n: s for n, s, _ in KR.score(preds, r["kn"], r["kn_s"], bad, r["rd"].ratio, r["cs"], r["ch"], r["bd"],
                                              False, [])}
         self.assertEqual(got2[2], "hit")
+        # with no pair in which both requests counted, prediction 2 is not scored, not missed
+        none = {k: (0, 0) for k in texts}
+        got2 = {n: s for n, s, _ in KR.score(preds, r["kn"], r["kn_s"], none, r["rd"].ratio, r["cs"], r["ch"],
+                                             r["bd"], False, [])}
+        self.assertEqual(got2[2], "not scored")
         # a window outside the tolerance misses prediction 3
         ratios = dict(r["rd"].ratio)
         k = next(iter(ratios))

@@ -77,6 +77,7 @@ Whether the readings agree within the tolerance is the report's (`Reading`).
 """
 from __future__ import annotations
 
+import bisect
 import csv
 import hashlib
 import json
@@ -402,7 +403,11 @@ def field_changes(field: list, lo: float, hi: float) -> list[float]:
 def heat(state: list[dict], lo: float, hi: float) -> dict:
     """Over the 1 s rows in [lo, hi]: the share of rows with each clock event reason the section
     names, the temperature, the fan, the P-states, and the SM and memory clocks."""
-    rows = [s for s in state if lo <= s["t"] <= hi]
+    return heat_rows([s for s in state if lo <= s["t"] <= hi])
+
+
+def heat_rows(rows: list[dict]) -> dict:
+    """`heat` of the given 1 s rows."""
     out = {"rows": len(rows)}
     if not rows:
         return out
@@ -577,7 +582,8 @@ KN_LEVEL, EQUIV, NEAR, TEXT_SAME = K2.KN_LEVEL, K2.EQUIV, K2.NEAR, K2.TEXT_SAME
 FLOOR_S = K2.FLOOR_S
 SENS_PASSES = 2                       # the sensitivity drops two passes of four from most comparisons: see
                                       # `reading`; it is described from two, the fewest an interval needs
-F186_SHIFT = 0.5                      # "the window's ends moved one update of field 186, 0.5 s"
+F186_SHIFT = K2.F186_PERIOD_S         # a request's window's ends moved one update of field 186
+CRASH_P = K2.CRASH_P
 READINGS = ("counter", "field")
 CRASHED = 3                           # main's exit when the reading itself failed: not 0, 1 or usage's 2
 _TOL = None
@@ -659,6 +665,7 @@ class Reading:
         self.records = data["records"]
         self.fig = {}
         self.ratio = {}
+        self.reads = {}
         tol = tolerance()
         uncounted = first_attempts_uncounted(data)
         for w in wins:
@@ -668,12 +675,17 @@ class Reading:
             if why and w.get("energy"):
                 w["why"].append(why)
                 w["energy"] = False
+            # the readings of every block window whose counter rose and whose integral exists, with
+            # an energy figure or not: the readings table, the windows outside the tolerance,
+            # prediction 3 and the outcome of a limit failing it in more than one pass read them
+            lr = w.get("log_counter_over_field")
+            if lr is not None and (w.get("counter_j") or 0) > 0:
+                self.ratio[(w["arm"], w["block"])] = lr
+                self.reads[(w["arm"], w["block"])] = (w["counter_j"], w["field_j"])
             if not w.get("energy"):
                 continue
             rec = self.records.get(("sq1", w["arm"], w["block"])) or {}
             tokens = sum(r.get("predicted_n") or 0 for r in rec.get("rows") or [])
-            lr = w.get("log_counter_over_field")
-            self.ratio[(w["arm"], w["block"])] = lr
             if tokens > 0 and lr is not None and abs(lr) <= tol:
                 self.fig[(w["arm"], w["block"])] = {"counter": w["counter_j"] / tokens, "field": w["field_j"] / tokens,
                                                     "span": w["span_s"], "tokens": tokens,
@@ -760,10 +772,10 @@ def crash_rule(attempts: list[dict]) -> dict:
             p = G.GP.own_cause_p(k, t, kb, tb) if (k + kb == 0 or t + tb > 0) else None
             readable = sum(1 for x in own[arm] if x["crash"].get("kernel_log_read"))
             p_read = G.GP.own_cause_p(readable, t, kb, tb) if (readable + kb == 0 or t + tb > 0) else None
-            failing = p is not None and p < G.CRASH_P
+            failing = p is not None and p < CRASH_P
             out[(arm, lim)] = {"own": k, "base": kb, "tokens": t, "base_tokens": tb, "p": p,
                                "failing": failing, "unreadable": k - readable,
-                               "rests_on_unreadable": failing and not (p_read is not None and p_read < G.CRASH_P)}
+                               "rests_on_unreadable": failing and not (p_read is not None and p_read < CRASH_P)}
     return out
 
 
@@ -777,7 +789,7 @@ def known_negative(rd: Reading) -> dict:
                 if t not in rd.out and rd.lr(arm, last, t) is not None and rd.lr(arm, first, t) is not None]
         e = interval(vals, KN_LEVEL)
         e["judged"] = e["n"] >= len(rd.order) - MAX_OUT and e["m"] is not None
-        e["holds"] = e["judged"] and e["lo"] > math.log(1 - EQUIV) and e["hi"] < math.log(1 + EQUIV)
+        e["holds"] = e["judged"] and e["lo"] >= math.log(1 - EQUIV) and e["hi"] <= math.log(1 + EQUIV)
         out[arm] = e
     return out
 
@@ -817,6 +829,15 @@ def _comp(family, rd, a, la, c, lc, level, failing, gated) -> dict:
             "energy_why": ewhy, "no_verdict": why}
 
 
+def not_judged(ests: list[dict]) -> str:
+    """The registered reason a rate comparison is not judged: more than MAX_OUT prompts left out
+    by the 32-token and ending rule, or, with fewer out, prompts short of MIN_PASSES passes."""
+    bad = [e for e in ests if not e["judged"]]
+    if any(len(e.get("gone") or []) > MAX_OUT for e in bad):
+        return f"more than {MAX_OUT} prompts left out"
+    return f"fewer than {MIN_PASSES} passes for more than {MAX_OUT} prompts"
+
+
 def choice(rd: Reading, lim: int, failing: set, gated: bool) -> dict:
     """Question 2 at a limit, by Phase A's rule (`phase_a`): on the rate and, from each reading, on
     the energy per token; the energy's choice stands when both readings give it."""
@@ -834,7 +855,7 @@ def choice(rd: Reading, lim: int, failing: set, gated: bool) -> dict:
         out["rate"] = K2.phase_a({a: e["m"] for a, e in est.items()}, {k: e["hi"] for k, e in pair.items()}, False)
         out["rate_why"] = ""
     else:
-        out["rate"], out["rate_why"] = None, "a comparison it needs is not judged"
+        out["rate"], out["rate_why"] = None, not_judged([*est.values(), *pair.values()])
     picks = {}
     for x in READINGS:
         est_e = {a: rd.energy_ratio(a, lim, BASE, lim, level, x) for a in DEPTHS}
@@ -866,7 +887,7 @@ def bends(rd: Reading, cs: dict, failing: set, gated: bool, kn: str) -> dict:
             highest = K2.highest_shown({x["la"]: direction(x["rate"]) == "lower" for x in q3})
             hwhy = ""
         else:
-            highest, hwhy = "not judged", "a comparison it needs is not judged"
+            highest, hwhy = "not judged", not_judged([x["rate"] for x in q3])
         picks = {}
         for x in READINGS:
             est = {REF_W: 0.0}
@@ -920,6 +941,14 @@ def text_same(rd: Reading) -> dict:
                         same += A.text(x["row"]) == A.text(y["row"])
             out[(a, lim)] = (n, same)
     return out
+
+
+def outside(rd: "Reading") -> list[tuple]:
+    """(block, arm, counter J, field-186 J, log ratio) for each block window whose two readings differ
+    by more than the tolerance, in block and arm order."""
+    tol = tolerance()
+    return [(b, a, *rd.reads[(a, b)], x) for (a, b), x in sorted(rd.ratio.items(), key=lambda kv: (kv[0][1], kv[0][0]))
+            if abs(x) > tol]
 
 
 def without_figure(wins: list[dict]) -> list[tuple]:
@@ -1020,10 +1049,15 @@ def score(preds: dict, kn: dict, kn_s: str, texts: dict, ratios: dict, cs: dict,
         for n in range(2, 8):
             out.append((n, "not scored", "no verdicts in this run"))
         return out
-    short = [(a, lim) for (a, lim), (n, same) in texts.items() if n == 0 or same / n < TEXT_SAME]
-    out.append((2, "missed" if short else "hit", "every arm and limit at least "
-                f"{100 * TEXT_SAME:.0f} %" if not short else
-                "below at " + ", ".join(f"{name(a)} {lim} W" for a, lim in short)))
+    short = [(a, lim) for (a, lim), (n, same) in texts.items() if n > 0 and same / n < TEXT_SAME]
+    empty = [(a, lim) for (a, lim), (n, _) in texts.items() if n == 0]
+    if short:
+        out.append((2, "missed", "below at " + ", ".join(f"{name(a)} {lim} W" for a, lim in short)))
+    elif len(empty) == len(texts):
+        out.append((2, "not scored", "no (prompt, pass) pair in which both requests counted"))
+    else:
+        out.append((2, "hit", f"every arm and limit with a pair at least {100 * TEXT_SAME:.0f} %"
+                    + ("" if not empty else "; no pair at " + ", ".join(f"{name(a)} {lim} W" for a, lim in empty))))
     tol = tolerance()
     outside = sorted(k for k, v in ratios.items() if v is not None and abs(v) > tol)
     seen = sum(1 for v in ratios.values() if v is not None)
@@ -1121,12 +1155,30 @@ def floors(smp: dict, marks_text: str) -> dict:
     return out
 
 
-def request_energies(data: dict, smp: dict, shift: float = 0.0) -> dict:
-    """(arm, block, tag) -> each counted request's decode-window energy per token: field 186
-    integrated over the `predicted_ms` before its response came, its ends moved by `shift` seconds;
-    none where field 186 has a gap over GAP_S in it."""
-    pts = [(t, w) for t, w, _, _ in smp["field"]]
-    out: dict = {}
+class Field:
+    """Field 186's (time, W) points and their times, read once, so that the 8,000 requests' windows
+    cost a bisection each; `trapezoid` is nvml_energy_reads.trapezoid's, which lists the times on
+    every call."""
+
+    def __init__(self, field: list):
+        self.pts = [(t, w) for t, w, _, _ in field]
+        self.ts = [p[0] for p in self.pts]
+
+    def trapezoid(self, t0: float, t1: float):
+        w0, w1 = P.at(self.pts, self.ts, t0), P.at(self.pts, self.ts, t1)
+        if w0 is None or w1 is None:
+            return None, None
+        inside = self.pts[bisect.bisect_right(self.ts, t0):bisect.bisect_left(self.ts, t1)]
+        pts = [(t0, w0)] + inside + [(t1, w1)]
+        gap = max(b[0] - a[0] for a, b in zip(pts, pts[1:]))
+        return sum((wa + wb) / 2 * (tb - ta) for (ta, wa), (tb, wb) in zip(pts, pts[1:])), gap
+
+
+def decode_windows(data: dict) -> list[tuple]:
+    """(arm, block, tag, start, end, tokens) for each request of a block's arm-run counted in that
+    arm-run: its decode window, the `predicted_ms` before its response came (the runner's t_recv,
+    on the sampler's clock)."""
+    out = []
     tab = G.table(data["attempts"], ROUNDS)
     for (rnd, arm, b), rec in sorted(data["records"].items()):
         if rnd != "sq1":
@@ -1138,19 +1190,57 @@ def request_energies(data: dict, smp: dict, shift: float = 0.0) -> dict:
             if a is None or a["round"] != "sq1" or recv.get((t, a["attempt"])) is None:
                 continue
             r = a["row"]
-            hi = recv[(t, a["attempt"])] + shift
-            e, gap = P.trapezoid(pts, hi - r["predicted_ms"] / 1000, hi)
-            if e is not None and gap is not None and gap <= GAP_S and r.get("predicted_n"):
-                out[(arm, b, t)] = e / r["predicted_n"]
+            if r.get("predicted_ms") and r.get("predicted_n"):
+                hi = recv[(t, a["attempt"])]
+                out.append((arm, b, t, hi - r["predicted_ms"] / 1000, hi, r["predicted_n"]))
     return out
 
 
-def request_energy(per: dict) -> dict:
-    """(arm, limit) -> the mean of `request_energies` over the limit's requests."""
+def request_energies(data: dict, smp: dict, shift: float = 0.0) -> dict:
+    """(arm, block, tag) -> (joules, seconds, tokens) of each counted request's decode window: field
+    186 integrated over it, its ends moved by `shift` seconds; none where field 186 has a gap over
+    GAP_S in it."""
+    f = Field(smp["field"])
+    out: dict = {}
+    for arm, b, t, lo, hi, n in decode_windows(data):
+        e, gap = f.trapezoid(lo + shift, hi + shift)
+        if e is not None and gap is not None and gap <= GAP_S:
+            out[(arm, b, t)] = (e, hi - lo, n)
+    return out
+
+
+def request_energy(per: dict, floor: float | None = None) -> dict:
+    """(arm, limit) -> the mean over the limit's requests of each request's energy per token, or,
+    with `floor`, of its energy less the floor times its decode window, per token."""
     acc: dict = {}
-    for (arm, b, _), v in sorted(per.items()):
-        acc.setdefault((arm, limit_of(b)), []).append(v)
+    for (arm, b, _), (e, span, n) in sorted(per.items()):
+        acc.setdefault((arm, limit_of(b)), []).append((e - (floor or 0.0) * span) / n)
     return {k: st.mean(v) for k, v in acc.items()}
+
+
+def decode_heat(data: dict, smp: dict) -> dict:
+    """(arm, limit) -> the board in the decode windows of the limit's counted requests: field 186's
+    mean power over them (their energy over their length) and `heat` of the 1 s rows inside them."""
+    f = Field(smp["field"])
+    ts = [s["t"] for s in smp["state"]]            # sorted by `sampler`
+    ej: dict = {}
+    rows: dict = {}
+    for arm, b, t, lo, hi, n in decode_windows(data):
+        key = (arm, limit_of(b))
+        e, gap = f.trapezoid(lo, hi)
+        if e is not None and gap is not None and gap <= GAP_S:
+            x = ej.setdefault(key, [0.0, 0.0])
+            x[0] += e
+            x[1] += hi - lo
+        for s in smp["state"][bisect.bisect_left(ts, lo):bisect.bisect_right(ts, hi)]:
+            rows.setdefault(key, {})[s["t"]] = s
+    out = {}
+    for key in set(ej) | set(rows):
+        h = heat_rows(list((rows.get(key) or {}).values()))
+        e, span = ej.get(key, (0.0, 0.0))
+        h["power_w"] = e / span if span else None
+        out[key] = h
+    return out
 
 
 def ends_energy(rd: "Reading", per: dict) -> dict:
@@ -1164,8 +1254,8 @@ def ends_energy(rd: "Reading", per: dict) -> dict:
         for r in READINGS:
             e0, e1 = rd.energy(arm, first, r), rd.energy(arm, last, r)
             x[r] = None if e0 is None or e1 is None else e1 / e0
-        vals = [math.log(per[(arm, last, t)] / per[(arm, first, t)]) for t in rd.order
-                if per.get((arm, last, t)) and per.get((arm, first, t))]
+        jt = {(b, t): e / n for (a, b, t), (e, _, n) in per.items() if a == arm and b in (first, last) and e > 0}
+        vals = [math.log(jt[(last, t)] / jt[(first, t)]) for t in rd.order if (last, t) in jt and (first, t) in jt]
         x["requests"] = interval(vals, KN_LEVEL)
         out[arm] = x
     return out
@@ -1435,6 +1525,12 @@ def reading(run_dir: Path, data: dict) -> int:
             far = sum(1 for x in v if abs(x) > tol)
             L.append(f"| {lim} | {name(a)} | {len(v)} | {pct(st.mean(v)) if v else '-'} | "
                      f"{pct(min(v)) if v else '-'} | {pct(max(v)) if v else '-'} | {far} |")
+    far = outside(rd)
+    L += ["", f"Windows whose readings differ by more than {100 * tol:.1f} %, left without an energy figure: "
+          f"{len(far)}."]
+    for b, a, cj, fj, x in far:
+        L.append(f"- {block_dir(b)} {name(a)} at {limit_of(b)} W: counter {cj:.1f} J, field 186 {fj:.1f} J, "
+                 f"counter over field {math.exp(x):.4f}")
     nofig = without_figure(wins)
     L += ["", f"Windows without an energy figure: {len(nofig)}."]
     for d, arm, reasons in nofig:
@@ -1451,22 +1547,41 @@ def reading(run_dir: Path, data: dict) -> int:
                       for k, (v, w) in fl.items()) + "."]
     taken = [v for v, _ in fl.values() if v is not None]
     floor = st.mean(taken) if taken else None
-    L += ["", "Energy per token by limit and arm, the counter's, the field's, and the field's less the floor "
-          "times the window's span (mean over windows with a figure):", "",
-          "| limit, W | arm | counter, J/token | field 186, J/token | less the floor, J/token | request decode "
-          "window, J/token | moved -0.5 s | moved +0.5 s |", "|---|---|---|---|---|---|---|---|"]
+    L += ["", "Energy per token by limit and arm, in J/token, each beside itself less the floor times its span: "
+          "the windows' counter and field 186 (mean over windows with a figure), and the requests' decode "
+          f"windows from field 186, as read and with their ends moved {F186_SHIFT} s earlier and later (mean "
+          "over requests):", "",
+          "| limit, W | arm | counter | less floor | field 186 | less floor | requests | less floor | "
+          f"-{F186_SHIFT} s | less floor | +{F186_SHIFT} s | less floor |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     req = {s: request_energy(v) for s, v in per.items()}
+    req_less = {s: request_energy(v, floor) if floor is not None else {} for s, v in per.items()}
     for lim in LIMITS:
         for a in ARMS:
             fs = [rd.fig[(a, block_of(lim, p))] for p in range(1, PASSES + 1) if (a, block_of(lim, p)) in rd.fig]
-            less = [(f["field_j"] - floor * f["span"]) / f["tokens"] for f in fs] if floor is not None else []
-            L.append(f"| {lim} | {name(a)} | {_m(f['counter'] for f in fs)} | {_m(f['field'] for f in fs)} | "
-                     f"{_m(less)} | {_f(req[0.0].get((a, lim)))} | {_f(req[-F186_SHIFT].get((a, lim)))} | "
-                     f"{_f(req[F186_SHIFT].get((a, lim)))} |")
+            less_c = [(f["counter_j"] - floor * f["span"]) / f["tokens"] for f in fs] if floor is not None else []
+            less_f = [(f["field_j"] - floor * f["span"]) / f["tokens"] for f in fs] if floor is not None else []
+            cells = [_m(f["counter"] for f in fs), _m(less_c), _m(f["field"] for f in fs), _m(less_f)]
+            for s in (0.0, -F186_SHIFT, F186_SHIFT):
+                cells += [_f(req[s].get((a, lim))), _f(req_less[s].get((a, lim)))]
+            L.append(f"| {lim} | {name(a)} | " + " | ".join(cells) + " |")
+    dh = decode_heat(data, data["sampler"])
+    L += ["", "The board in the requests' decode windows, by limit and arm (field 186's mean power over them; "
+          "the 1 s rows inside them, reasons as rows set):", "",
+          "| limit, W | arm | power, W | rows | power cap | SW thermal | HW thermal | HW power brake | C mean | C max | "
+          "fan % | SM MHz | memory MHz |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for lim in LIMITS:
+        for a in ARMS:
+            h = dh.get((a, lim)) or {"rows": 0}
+            power = "-" if h.get("power_w") is None else f"{h['power_w']:.1f}"
+            L.append(f"| {lim} | {name(a)} | {power} | " + heat_cells([h]) + " |")
     sens = Reading(data, wins, skip_first=True, min_passes=SENS_PASSES)
     scs = comparisons(sens, failing, gated, kn_s)
+    t1 = A.t_quantile(1 - (1 - Q1_LEVEL) / 2, 1)
     L += ["", f"Questions 1 and 3 without each block's first arm-run, described, at the same levels, from "
-          f"{SENS_PASSES} passes or more:", "",
+          f"{SENS_PASSES} passes or more. In the registered schedule each arm is first in one block at each "
+          f"limit, so every pair of question 1 keeps two passes of four; with two passes an energy interval "
+          f"has one degree of freedom (t of {t1:.0f} at question 1's level) and says nothing, and the estimates "
+          f"are what this describes:", "",
           "| comparison | rate ratio [interval] | passes | energy ratio, counter | energy ratio, field 186 | passes |",
           "|---|---|---|---|---|---|"]
     L += described_rows(scs, "q1") + described_rows(scs, "q3")
@@ -1477,24 +1592,17 @@ def reading(run_dir: Path, data: dict) -> int:
         L.append(f"- block {s['block']} at {s['limit']} W, {name(s['arm'])}: {s['attempts']} attempt(s), crashes "
                  f"{s['crashes'] or 'none'}, {how} after {after} s, {s['requests']} requests, temperatures over the "
                  f"last span {s['temps']}")
-    L += ["", "Heat in the windows, by limit and arm (1 s rows; reasons as rows set):", "",
-          "| limit, W | arm | rows | power cap | SW thermal | HW thermal | HW power brake | C mean | C max | fan % | "
-          "SM MHz | memory MHz |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    L += ["", "The board in the windows, mark to mark, by limit and arm (field 186's mean power over them; the 1 s "
+          "rows inside them, reasons as rows set):", "",
+          "| limit, W | arm | power, W | rows | power cap | SW thermal | HW thermal | HW power brake | C mean | C max | "
+          "fan % | SM MHz | memory MHz |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for lim in LIMITS:
         for a in ARMS:
-            hs = [w["heat"] for w in wins if block_window(w) and w["arm"] == a
-                  and w["limit"] == lim and w.get("heat") and w["heat"].get("rows")]
-            n = sum(h["rows"] for h in hs)
-
-            def tot(k):
-                return sum(h.get(k, 0) for h in hs)
-
-            def mean_of(k, f="mean"):
-                v = [h[k][f] for h in hs if h.get(k)]
-                return "-" if not v else f"{(max(v) if f == 'max' else st.mean(v)):.1f}"
-            L.append(f"| {lim} | {name(a)} | {n} | {tot('sw_power_cap')} | {tot('sw_thermal')} | {tot('hw_thermal')} | "
-                     f"{tot('hw_power_brake')} | {mean_of('temp_c')} | {mean_of('temp_c', 'max')} | {mean_of('fan_pct')} | "
-                     f"{mean_of('sm_mhz')} | {mean_of('mem_mhz')} |")
+            ws = [w for w in wins if block_window(w) and w["arm"] == a and w["limit"] == lim]
+            fj = [(w["field_j"], w["span_s"]) for w in ws if w.get("field_j") and w.get("span_s")]
+            power = "-" if not fj else f"{sum(e for e, _ in fj) / sum(s for _, s in fj):.1f}"
+            hs = [w["heat"] for w in ws if w.get("heat") and w["heat"].get("rows")]
+            L.append(f"| {lim} | {name(a)} | {power} | " + heat_cells(hs) + " |")
     acc = acceptance(rd)
     L += ["", "Acceptance and tokens a step, by limit and arm:", "", "| limit, W | arm | accepted / drafted | tokens a step |",
           "|---|---|---|---|"]
@@ -1530,6 +1638,22 @@ def reading(run_dir: Path, data: dict) -> int:
         L += ["", "## Notes", ""] + [f"- {x}" for x in data["notes"]]
     sys.stdout.write("\n".join(L) + "\n")
     return 1 if gated else 0
+
+
+def heat_cells(hs: list[dict]) -> str:
+    """The heat table's cells over several `heat` results: rows and the rows each reason was set
+    in, summed; the temperature's mean of means and its highest; the fan's and clocks' mean of means."""
+    hs = [h for h in hs if h.get("rows")]
+
+    def tot(k):
+        return sum(h.get(k, 0) for h in hs)
+
+    def mean_of(k, f="mean"):
+        v = [h[k][f] for h in hs if h.get(k)]
+        return "-" if not v else f"{(max(v) if f == 'max' else st.mean(v)):.1f}"
+    return " | ".join(str(x) for x in (tot("rows"), tot("sw_power_cap"), tot("sw_thermal"), tot("hw_thermal"),
+                                       tot("hw_power_brake"), mean_of("temp_c"), mean_of("temp_c", "max"),
+                                       mean_of("fan_pct"), mean_of("sm_mhz"), mean_of("mem_mhz")))
 
 
 def _m(xs) -> str:
