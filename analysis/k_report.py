@@ -4,7 +4,8 @@ and what the harness reads before it (bench/K_HARNESS.md, items 8 and 9).
     python3 analysis/k_report.py results/k1_<stamp>
         the report, printed; exit 0 with verdicts, 1 without ("No verdicts: ..."
         with the reasons, and prediction 1 alone scored where the registration
-        says so). It is the same bytes from the same run directory.
+        says so). It is the same bytes from the same run directory. A
+        reading that fails exits 3 with nothing on stdout.
     python3 analysis/k_report.py --retries N results/k1_<stamp>
         the requests bench/run_d.sh sends again in retry round N (1 after the
         blocks, 2 after the first round): one line per arm-run, `ARM BLOCK
@@ -207,7 +208,10 @@ def manifest_problems(man: dict, where: str, order: list[str], arms: list[str], 
                  "request_limits": {"all": limit} if limit is not None else "a registered limit",
                  "max_tokens": MAX_TOKENS, "model_suffix": D.MODEL_SUFFIX,
                  "arm_target": {a: man.get("alt_target") for a in arms},
-                 "order_mode": "cyclic", "repeats": 1, "block": block})
+                 "order_mode": "cyclic", "repeats": 1, "block": block,
+                 # the block's registered order (a retry's one arm): `arms` above is a mapping and
+                 # compares equal in any order
+                 "schedule": [list(arms)]})
     if not retry:
         want["only_tags"] = None
     out = [f"{where} manifest {k} is {man.get(k)!r}, the registration {v!r}" for k, v in want.items()
@@ -575,6 +579,7 @@ SENS_PASSES = 2                       # the sensitivity drops two passes of four
                                       # `reading`; it is described from two, the fewest an interval needs
 F186_SHIFT = 0.5                      # "the window's ends moved one update of field 186, 0.5 s"
 READINGS = ("counter", "field")
+CRASHED = 3                           # main's exit when the reading itself failed: not 0, 1 or usage's 2
 _TOL = None
 
 
@@ -619,6 +624,29 @@ def direction(e: dict | None) -> str | None:
     return "higher" if e["lo"] > 0 else "lower" if e["hi"] < 0 else "not shown"
 
 
+def block_window(w: dict) -> bool:
+    """A window of a block's arm-run (bNN): not the warm-up's, not a retry's. A retry's window holds a
+    few requests and would stand for the block's arm-run, divided by its 100 requests' tokens."""
+    return bool(re.fullmatch(r"b\d\d", w.get("dir") or ""))
+
+
+def first_attempts_uncounted(data: dict) -> dict:
+    """(arm, block) -> why its window has no energy figure although `window` gave it one: every request
+    of a block's arm-run must count at its first attempt (a request answered but not counted, a
+    degraded draft or a server not the registered one, is sent again in a retry)."""
+    by: dict = {}
+    for a in data["attempts"]:
+        if a["round"] == "sq1":
+            by.setdefault((a["arm"], a["block"]), []).append(a)
+    out = {}
+    for k, xs in by.items():
+        ok = {a["tag"] for a in xs if a["attempt"] == 1 and a["ok"]}
+        if len(xs) != len(data["order"]) or ok != set(data["order"]):
+            out[k] = (f"{len(data['order']) - len(ok)} of its requests did not count at their first attempt "
+                      f"({len(xs)} attempts)")
+    return out
+
+
 class Reading:
     """The counted requests and the energy figures of a run, as the comparisons read them."""
 
@@ -632,8 +660,15 @@ class Reading:
         self.fig = {}
         self.ratio = {}
         tol = tolerance()
+        uncounted = first_attempts_uncounted(data)
         for w in wins:
-            if not re.fullmatch(r"b\d\d", w.get("dir") or "") or not w.get("energy"):
+            if not block_window(w):
+                continue
+            why = uncounted.get((w["arm"], w["block"]))
+            if why and w.get("energy"):
+                w["why"].append(why)
+                w["energy"] = False
+            if not w.get("energy"):
                 continue
             rec = self.records.get(("sq1", w["arm"], w["block"])) or {}
             tokens = sum(r.get("predicted_n") or 0 for r in rec.get("rows") or [])
@@ -887,9 +922,20 @@ def text_same(rd: Reading) -> dict:
     return out
 
 
+def without_figure(wins: list[dict]) -> list[tuple]:
+    """(dir, arm, reasons) for each block's arm-run with no energy figure, its window's reasons or,
+    where the runner kept no record of its window, that."""
+    out = [(w["dir"], w["arm"], w["why"]) for w in wins if block_window(w) and not w["energy"]]
+    for b, _, _, order in schedule():
+        for arm in order:
+            if not any(w["dir"] == block_dir(b) and w["arm"] == arm for w in wins):
+                out.append((block_dir(b), arm, ["the runner kept no record of its window"]))
+    return sorted(out, key=lambda x: (x[0], ARMS.index(x[1]) if x[1] in ARMS else len(ARMS)))
+
+
 def over_limit(wins: list[dict]) -> list[tuple]:
     """The capped windows whose mean field-186 power lies above their limit: (dir, arm, limit)."""
-    return [(w["dir"], w["arm"], w["limit"]) for w in wins if re.fullmatch(r"b\d\d", w["dir"]) and w.get("field_j")
+    return [(w["dir"], w["arm"], w["limit"]) for w in wins if block_window(w) and w.get("field_j")
             and w.get("span_s") and w["limit"] in CAPPED and w["field_j"] / w["span_s"] > w["limit"]]
 
 
@@ -1045,23 +1091,40 @@ def _tally(n: int, hits: int, misses: list, unscored: int) -> tuple[int, str, st
 
 
 # ---- what the report describes -----------------------------------------------------------------
-def floors(smp: dict) -> dict:
-    """The floor's windows: the mean of field 186 between each floor's two marks."""
+def floors(smp: dict, marks_text: str) -> dict:
+    """k -> (the floor in W or None, why not): the mean of field 186 between floor k's two marks.
+    A floor counts only when the driver recorded the card at P8 for it and both marks confirmed
+    (floor_marks.txt; a floor not at P8 is described as such, not taken as the floor), each mark
+    was read once without error, field 186 has no gap over GAP_S between them, and every 1 s row
+    between them gives P-state 8."""
     out = {}
     for k in (1, 2):
-        a, b = smp["marks"].get(f"floor{k}__start"), smp["marks"].get(f"floor{k}__end")
-        if not a or not b:
-            out[k] = None
+        why = []
+        if not re.search(rf"^floor{k}: at P8$", marks_text, re.M):
+            why.append("the card was not recorded at P8")
+        if re.search(rf"^floor{k}__(start|end): not confirmed", marks_text, re.M):
+            why.append("a mark was not confirmed")
+        reads = [smp["marks"].get(f"floor{k}__{e}") or [] for e in ("start", "end")]
+        if any(len(r) != 1 or r[0]["error"] or None in (r[0]["t_before"], r[0]["t_after"]) for r in reads):
+            why.append("a mark was not read once without error")
+            out[k] = (None, why)
             continue
-        lo, hi = (a[0]["t_before"] + a[0]["t_after"]) / 2, (b[0]["t_before"] + b[0]["t_after"]) / 2
-        e, _ = P.trapezoid([(t, w) for t, w, _, _ in smp["field"]], lo, hi)
-        out[k] = None if e is None or hi <= lo else e / (hi - lo)
+        (a,), (b,) = reads
+        lo, hi = (a["t_before"] + a["t_after"]) / 2, (b["t_before"] + b["t_after"]) / 2
+        e, gap = P.trapezoid([(t, w) for t, w, _, _ in smp["field"]], lo, hi)
+        if e is None or gap is None or gap > GAP_S or hi <= lo:
+            why.append(f"field 186 has a gap of {gap if gap is None else round(gap, 3)} s, over {GAP_S} s")
+        rows = [s for s in smp["state"] if lo <= s["t"] <= hi]
+        if not rows or any(s.get("pstate") != 8 for s in rows):
+            why.append("its 1 s rows do not all give P-state 8")
+        out[k] = (None if why else e / (hi - lo), why)
     return out
 
 
 def request_energies(data: dict, smp: dict, shift: float = 0.0) -> dict:
     """(arm, block, tag) -> each counted request's decode-window energy per token: field 186
-    integrated over the `predicted_ms` before its response came, its ends moved by `shift` seconds."""
+    integrated over the `predicted_ms` before its response came, its ends moved by `shift` seconds;
+    none where field 186 has a gap over GAP_S in it."""
     pts = [(t, w) for t, w, _, _ in smp["field"]]
     out: dict = {}
     tab = G.table(data["attempts"], ROUNDS)
@@ -1076,8 +1139,8 @@ def request_energies(data: dict, smp: dict, shift: float = 0.0) -> dict:
                 continue
             r = a["row"]
             hi = recv[(t, a["attempt"])] + shift
-            e, _ = P.trapezoid(pts, hi - r["predicted_ms"] / 1000, hi)
-            if e is not None and r.get("predicted_n"):
+            e, gap = P.trapezoid(pts, hi - r["predicted_ms"] / 1000, hi)
+            if e is not None and gap is not None and gap <= GAP_S and r.get("predicted_n"):
                 out[(arm, b, t)] = e / r["predicted_n"]
     return out
 
@@ -1230,6 +1293,9 @@ def gates(run_dir: Path, data: dict) -> list[str]:
     for pat in ("HANG.json", "DRIVER_GONE.json", "LOAD_STOPPED.json", "LIMIT_CHANGED.json"):
         for f in sorted(run_dir.glob(f"*/{pat}")):
             why.append(f"{f.parent.name} has {f.name}")
+    gone = [block_dir(b) for b, _, _, _ in schedule() if not (run_dir / block_dir(b)).is_dir()]
+    if gone:
+        why.append(f"the run has no directory for {', '.join(gone)}")
     return why
 
 
@@ -1369,20 +1435,22 @@ def reading(run_dir: Path, data: dict) -> int:
             far = sum(1 for x in v if abs(x) > tol)
             L.append(f"| {lim} | {name(a)} | {len(v)} | {pct(st.mean(v)) if v else '-'} | "
                      f"{pct(min(v)) if v else '-'} | {pct(max(v)) if v else '-'} | {far} |")
-    nofig = [w for w in wins if re.fullmatch(r"b\d\d", w["dir"]) and not w["energy"]]
+    nofig = without_figure(wins)
     L += ["", f"Windows without an energy figure: {len(nofig)}."]
-    for w in nofig:
-        L.append(f"- {w['dir']} {name(w['arm'])}: {'; '.join(w['why'])}")
+    for d, arm, reasons in nofig:
+        L.append(f"- {d} {name(arm)}: {'; '.join(reasons)}")
     texts = text_same(rd)
     L += ["", "## Controls (described)", "", "The same text at a limit as at 420 W in the same pass:", ""]
     for (a, lim), (n, same) in sorted(texts.items(), key=lambda kv: (ARMS.index(kv[0][0]), -kv[0][1])):
         L.append(f"- {name(a)} at {lim} W: {same} of {n}")
     over = over_limit(wins)
     L += ["", f"Capped windows whose mean field-186 power exceeds their limit: {len(over)}."]
-    fl = floors(data["sampler"])
+    fl = floors(data["sampler"], D.read_text(run_dir / "floor_marks.txt") or "")
     L += ["", "## Described", "", "The floor, field 186's mean over 30 s at P8 with no server: "
-          + ", ".join(f"floor {k} " + ("-" if v is None else f"{v:.1f} W") for k, v in fl.items()) + "."]
-    floor = st.mean([v for v in fl.values() if v is not None]) if any(v is not None for v in fl.values()) else None
+          + ", ".join(f"floor {k} " + ("- (" + "; ".join(w) + ")" if v is None else f"{v:.1f} W")
+                      for k, (v, w) in fl.items()) + "."]
+    taken = [v for v, _ in fl.values() if v is not None]
+    floor = st.mean(taken) if taken else None
     L += ["", "Energy per token by limit and arm, the counter's, the field's, and the field's less the floor "
           "times the window's span (mean over windows with a figure):", "",
           "| limit, W | arm | counter, J/token | field 186, J/token | less the floor, J/token | request decode "
@@ -1414,7 +1482,7 @@ def reading(run_dir: Path, data: dict) -> int:
           "SM MHz | memory MHz |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for lim in LIMITS:
         for a in ARMS:
-            hs = [w["heat"] for w in wins if re.fullmatch(r"b\d\d", w["dir"]) and w["arm"] == a
+            hs = [w["heat"] for w in wins if block_window(w) and w["arm"] == a
                   and w["limit"] == lim and w.get("heat") and w["heat"].get("rows")]
             n = sum(h["rows"] for h in hs)
 
@@ -1487,7 +1555,13 @@ def main(argv: list[str]) -> int:
         return 0
     if len(argv) == 1 and not argv[0].startswith("-"):
         run_dir = Path(argv[0])
-        return reading(run_dir, load(run_dir))
+        # a failure of the reading itself is no reading: it exits CRASHED and prints nothing on
+        # stdout, so that it cannot be read as a run without verdicts
+        try:
+            return reading(run_dir, load(run_dir))
+        except Exception as e:      # noqa: BLE001
+            print(f"k_report.py could not read {run_dir}: {type(e).__name__}: {e}", file=sys.stderr)
+            return CRASHED
     print("usage: k_report.py RUN_DIR | --retries 1|2 RUN_DIR | --windows RUN_DIR", file=sys.stderr)
     return 2
 
