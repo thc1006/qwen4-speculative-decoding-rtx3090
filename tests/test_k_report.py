@@ -349,6 +349,27 @@ class TheCleanRun(unittest.TestCase):
             self.assertAlmostEqual(ends[a]["counter"], 1.0, delta=0.02)
             self.assertEqual(ends[a]["requests"]["n"], 100)
 
+    def test_the_sensitivity_leaves_out_each_blocks_first_arm_run(self):
+        r = clean()
+        sens = KR.Reading(r["data"], r["wins"], skip_first=True, min_passes=KR.SENS_PASSES)
+        for b, _, _, order in KR.schedule():
+            self.assertIsNone(sens.lr(order[0], b, ORDER[0]))
+            self.assertIsNone(sens.energy(order[0], b, "counter"))
+            for a in order[1:]:
+                self.assertIsNotNone(sens.lr(a, b, ORDER[0]))
+                self.assertIsNotNone(sens.energy(a, b, "field"))
+        cs = KR.comparisons(sens, set(), False, "holds")
+        short = 0
+        for a, c in K2.PAIRS:
+            for lim in K2.LIMITS:
+                keep = [p for p in range(1, K2.PASSES + 1) if KR.first_arm(KR.block_of(lim, p)) not in (a, c)]
+                x = cs[("q1", a, c, lim)]
+                self.assertEqual(x["energy"]["counter"]["n"], len(keep), (a, c, lim))
+                self.assertEqual(x["rate"].get("blocks"), len(keep) if len(keep) >= 2 else None, (a, c, lim))
+                short += len(keep) < K2.MIN_PASSES
+        # every pair of question 1 loses two passes of four: an arm is first in one block a limit
+        self.assertEqual(short, 30)
+
     def test_the_committed_report_is_the_scripts(self):
         rc, out = KRun().report()
         self.assertEqual(rc, 0, out[:400])

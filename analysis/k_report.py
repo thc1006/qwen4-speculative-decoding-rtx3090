@@ -571,6 +571,8 @@ Q1_LEVEL, Q3_LEVEL = K2.Q1_LEVEL, K2.Q3_LEVEL
 Q2_ONE_SIDED, Q3_ONE_SIDED = K2.Q2_ONE_SIDED, K2.Q3_ONE_SIDED
 KN_LEVEL, EQUIV, NEAR, TEXT_SAME = K2.KN_LEVEL, K2.EQUIV, K2.NEAR, K2.TEXT_SAME
 FLOOR_S = K2.FLOOR_S
+SENS_PASSES = 2                       # the sensitivity drops two passes of four from most comparisons: see
+                                      # `reading`; it is described from two, the fewest an interval needs
 F186_SHIFT = 0.5                      # "the window's ends moved one update of field 186, 0.5 s"
 READINGS = ("counter", "field")
 _TOL = None
@@ -620,11 +622,12 @@ def direction(e: dict | None) -> str | None:
 class Reading:
     """The counted requests and the energy figures of a run, as the comparisons read them."""
 
-    def __init__(self, data: dict, wins: list[dict], skip_first: bool = False):
+    def __init__(self, data: dict, wins: list[dict], skip_first: bool = False, min_passes: int = MIN_PASSES):
         self.tab = G.table(data["attempts"], ROUNDS)
         self.out = H.left_out(self.tab)
         self.order = data["order"]
         self.skip_first = skip_first
+        self.min_passes = min_passes
         self.records = data["records"]
         self.fig = {}
         self.ratio = {}
@@ -669,19 +672,19 @@ class Reading:
                 x, y = self.lr(a, ba, t), self.lr(c, bc, t)
                 if x is not None and y is not None:
                     vals[(t, p)] = x - y
-        return G.estimate(vals, level, sorted(self.out), min_blocks=MIN_PASSES, min_docs=len(self.order) - MAX_OUT,
+        return G.estimate(vals, level, sorted(self.out), min_blocks=self.min_passes, min_docs=len(self.order) - MAX_OUT,
                           units=tuple(self.order))
 
     def energy_ratio(self, a: str, la: int, c: str, lc: int, level: float, reading: str) -> dict:
         """The log ratio of two windows' energy per token in one pass, averaged over the passes with
-        a t interval, passes less one degrees of freedom; judged with MIN_PASSES passes."""
+        a t interval, passes less one degrees of freedom; judged with `min_passes` passes."""
         vals = []
         for p in range(1, PASSES + 1):
             x, y = self.energy(a, block_of(la, p), reading), self.energy(c, block_of(lc, p), reading)
             if x is not None and y is not None:
                 vals.append(math.log(x) - math.log(y))
         out = interval(vals, level)
-        out["judged"] = out["n"] >= MIN_PASSES and out["m"] is not None
+        out["judged"] = out["n"] >= self.min_passes and out["m"] is not None
         return out
 
 
@@ -1267,6 +1270,20 @@ def comp_rows(cs: dict, family: str) -> list[str]:
     return out
 
 
+def described_rows(cs: dict, family: str) -> list[str]:
+    """The estimates of `comp_rows`, with no verdicts."""
+    out = []
+    for key in sorted((k for k in cs if k[0] == family),
+                      key=lambda k: (ARMS.index(k[1]), ARMS.index(k[2]), -k[3])):
+        x = cs[key]
+        what = (f"{name(x['a'])} against {name(x['c'])} at {x['la']} W" if family == "q1"
+                else f"{name(x['a'])} at {x['la']} W against 420 W")
+        r, ec, ef = x["rate"], x["energy"]["counter"], x["energy"]["field"]
+        out.append(f"| {what} | {ratio_ci(r) if r['judged'] else '-'} | {r.get('blocks', 0) if r['judged'] else '-'} | "
+                   f"{ratio_ci(ec) if ec['judged'] else '-'} | {ratio_ci(ef) if ef['judged'] else '-'} | {ec['n']} |")
+    return out
+
+
 def reading(run_dir: Path, data: dict) -> int:
     """The report: every registered verdict, the controls, what is described, the predictions'
     scores. Exit 0 with verdicts, 1 without."""
@@ -1378,12 +1395,13 @@ def reading(run_dir: Path, data: dict) -> int:
             L.append(f"| {lim} | {name(a)} | {_m(f['counter'] for f in fs)} | {_m(f['field'] for f in fs)} | "
                      f"{_m(less)} | {_f(req[0.0].get((a, lim)))} | {_f(req[-F186_SHIFT].get((a, lim)))} | "
                      f"{_f(req[F186_SHIFT].get((a, lim)))} |")
-    sens = Reading(data, wins, skip_first=True)
+    sens = Reading(data, wins, skip_first=True, min_passes=SENS_PASSES)
     scs = comparisons(sens, failing, gated, kn_s)
-    L += ["", "Questions 1 and 3 without each block's first arm-run (described):", "",
-          "| comparison | rate ratio [interval] | rate | energy ratio, counter | energy ratio, field 186 | passes | "
-          "energy per token |", "|---|---|---|---|---|---|---|"]
-    L += comp_rows(scs, "q1") + comp_rows(scs, "q3")
+    L += ["", f"Questions 1 and 3 without each block's first arm-run, described, at the same levels, from "
+          f"{SENS_PASSES} passes or more:", "",
+          "| comparison | rate ratio [interval] | passes | energy ratio, counter | energy ratio, field 186 | passes |",
+          "|---|---|---|---|---|---|"]
+    L += described_rows(scs, "q1") + described_rows(scs, "q3")
     L += ["", "Each block's settling:", ""]
     for s in settling(data):
         how = "settled" if s["settled"] else "stopped at its cap" if s["capped"] else "ended"

@@ -333,21 +333,32 @@ blocks' records and window records, the sampler's three records, the floors
 and the driver's files) whose answers are known, and check:
 
 - a clean run: every family judged, each question's verdicts, question 2's and
-  question 3's choices, and the committed report of that run,
+  question 3's choices, the outcomes, the two ends' energy, the sensitivity's
+  left-out arm-runs, and the committed report of that run,
   `tests/fixtures/k_report_synthetic.md`, byte for byte;
 - the readings: windows outside the tolerance leave a comparison with too few
-  passes, and its rates still count; within it they count; readings that give
-  different verdicts give none;
+  passes, and its rates still count, and the outcome of a limit failing in
+  more than one pass is stated; within it they count; readings that give
+  different verdicts, or different choices, give none;
 - the known negative failing for one arm: question 3 gives no verdicts and
   questions 1 and 2 stand;
 - the crash rule: one depth's D crashes at one limit fail it there alone, and
-  its comparisons and question 2 at that limit are not judged;
+  its comparisons and question 2 at that limit are not judged; a failure that
+  rests on unreadable kernel logs is said to;
 - question 2 on the energy and the limit of least energy at a limit other than
   220 W;
+- the two controls, the text and the capped power, each shown both ways;
 - a run without RUN_COMPLETE, or with POWER_NOT_RESTORED or
-  OFFSETS_NOT_RESTORED, gives no verdicts and scores prediction 1 alone;
+  OFFSETS_NOT_RESTORED, gives no verdicts and scores prediction 1 alone; each
+  env.txt line the gates read, changed, gives no verdicts, and the model and
+  clone lines count as material for prediction 1;
 - the registered predictions read as data from the section, and each scored
-  hit and missed.
+  hit, missed and not scored.
+
+The sensitivity without each block's first arm-run is described from two
+passes, not the families' three: in the registered schedule each arm is first
+in one block at each limit, so every pair of question 1 keeps two passes of
+four without them.
 
 Each of the report's guards has a mutation in `tests/mutate.py` (the `KR-`
 entries).
