@@ -20,6 +20,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -142,6 +143,12 @@ class TheOutput(unittest.TestCase):
         with mock.patch.object(N, "section", more), mock.patch.object(sys, "argv", ["n_predictions.py"]):
             stops(self, N.main, "9.8765")
 
+    def test_a_placeholder_left_in_the_text_stops_it(self):
+        stops(self, lambda: N.render(["A sentence with {CAP:,} in it."]), "placeholder")
+        stops(self, lambda: N.render(["ok", "and {v['x']}"]), "placeholder")
+        self.assertEqual(N.render(['`"stream_options": {"include_usage": true}`']),
+                         '`"stream_options": {"include_usage": true}`\n')
+
     def test_a_report_without_the_line_it_reads_stops_it(self):
         real = N.read
         for rel in (N.H_REPORT, N.M_REPORT, N.J_REPORT):
@@ -254,6 +261,46 @@ class TheRuns(unittest.TestCase):
         self.assertEqual(eq, [6, 6])
 
 
+class ThePilotsShares(unittest.TestCase):
+    def test_the_shares_are_phase_is_over_the_pilots_prompts(self):
+        rows, order, blocks, _ = runs(N.load_i1)
+        sec = joined(section())
+        got = []
+        for d in N.DEPTHS:
+            rs = [rows[(N.I_ARM[d], b, t)] for b in blocks for t in order[:N.PILOT_PROMPTS]]
+            acc = sum(r["draft_n_accepted"] for r in rs) / sum(r["draft_n"] for r in rs)
+            got.append(f"{N.PILOT_ACCEPT_SHARE * acc:.3f} at depth {d}")
+            # over every prompt it would be another share
+            al = [rows[(N.I_ARM[d], b, t)] for b in blocks for t in order]
+            self.assertNotEqual(f"{acc:.3f}", f"{sum(r['draft_n_accepted'] for r in al) / sum(r['draft_n'] for r in al):.3f}")
+        self.assertIn(" and ".join(got), sec)
+
+
+class TheProbabilities(unittest.TestCase):
+    def test_the_estimated_error_widens_what_a_fixed_one_would_give(self):
+        _, order, _, _ = runs(N.load_i1)
+        rows, _, blocks, _ = runs(N.load_i1)
+        c = N.IP.components(rows, N.I_ARM[2], N.I_ARM[0], order, blocks)
+        s, df = N.HP.plan(c, len(order), N.BLOCKS)
+        t = N.A.t_quantile(1 - (1 - N.Q2_LEVEL) / 2, df)
+        mu = math.log(N.WORTH) + t * s           # the lower end at WORTH with a fixed error: 0.5
+        fixed = N.IP.phi((mu - math.log(N.WORTH) - t * s) / s)
+        self.assertAlmostEqual(fixed, 0.5)
+        drawn = N.p_above(mu, c, len(order), N.BLOCKS, N.Q2_LEVEL, N.WORTH)
+        self.assertNotAlmostEqual(drawn, fixed, places=3)
+        self.assertGreater(N.p_above(mu + 5 * s, c, len(order), N.BLOCKS, N.Q2_LEVEL, N.WORTH), 0.999)
+        self.assertLess(N.p_above(mu - 5 * s, c, len(order), N.BLOCKS, N.Q2_LEVEL, N.WORTH), 0.001)
+
+    def test_near_is_the_one_sided_bound_at_098(self):
+        rows, order, blocks, _ = runs(N.load_i1)
+        c = N.IP.components(rows, N.I_ARM[2], N.I_ARM[3], order, blocks)
+        P = len(order)
+        self.assertGreater(N.p_near(math.log(1.0), c, P, N.BLOCKS), 0.999)
+        self.assertLess(N.p_near(math.log(0.94), c, P, N.BLOCKS), 0.001)
+        a, b = (N.p_near(math.log(x), c, P, N.BLOCKS) for x in (0.965, 0.975))
+        self.assertLess(a, b)
+
+
 class TheArgv(unittest.TestCase):
     def test_phase_is_argv_and_qwen36s(self):
         _, _, _, data = runs(N.load_i1)
@@ -314,6 +361,10 @@ class TheArgv(unittest.TestCase):
         self.assertIn('tokenizer_pre == "qwen35"', vocab[2608])
         self.assertIn('tokenizer_pre == "qwen4"', vocab[2612])
         self.assertEqual([vocab[2609].strip(), vocab[2613].strip()], ["pre_type = LLAMA_VOCAB_PRE_TYPE_QWEN35;"] * 2)
+        self.assertEqual(vocab[N.IGNORE_MERGES_LINE - 1].strip(), "ignore_merges = true;")
+        self.assertNotIn("ignore_merges", "".join(vocab[N.VOCAB_LINES[0] - 1:N.IGNORE_MERGES_LINE - 2]))
+        self.assertEqual(vocab[N.VOCAB_LINES[1] - 1].strip(), "clean_spaces = false;")
+        self.assertIn(N.D2T_LOG, show("src/models/qwen35moe.cpp"))
         p = subprocess.run(["git", "-C", str(CLONE), "merge-base", "--is-ancestor",
                             "0a069810e605f3d5486bfea489164dba46647614", N.BUILD_COMMIT])
         self.assertEqual(p.returncode, 0, "the build does not hold #33778")
@@ -620,11 +671,19 @@ class TheSection(unittest.TestCase):
         self.assertIn(f"with more than {N.MAX_OUT} of the 100 prompts left out or short of blocks it is not judged",
                       sec)
         self.assertIn(f"at most {100 * N.KN_SHARE:.0f} % of those judged", sec)
-        self.assertIn(f"with a time limit of {N.GRADE_TIMEOUT_S} s", sec)
+        self.assertIn(f"in a process group of its own killed with SIGKILL at {N.GRADE_TIMEOUT_S} s", sec)
         self.assertIn(f"peak memory at least {N.MARGIN_MIB} MiB under the {N.CUDA_MIB:,} MiB CUDA reports", sec)
         self.assertIn("a Qwen3.6 arm runs its Qwen4 counterpart's without `-ot per_layer_token_embd=CPU`", sec)
         self.assertIn(f"\"{N.EFFORT}\"", sec)
         self.assertIn(f"Upstream llama.cpp at commit {N.BUILD_COMMIT} ({N.BUILD_DATE})", sec)
+        self.assertIn(f"in `{N.SANDBOX}`, with `$HOME` and the repository's path covered by an empty tmpfs", sec)
+        self.assertIn(f"under limits of {N.RLIMIT_AS_GIB} GiB of address space, {N.RLIMIT_NPROC} processes and "
+                      f"{N.RLIMIT_FSIZE_MIB} MiB a file written", sec)
+        self.assertIn(f"its last match of `{N.GSM8K_NUMBER}`, commas removed", sec)
+        self.assertIn(f"no Qwen3.6 server's log holds \"{N.D2T_LOG}\"", sec)
+        self.assertIn(f"accepts at least {N.PILOT_ACCEPT_SHARE} times Qwen4's share", sec)
+        self.assertIn(f"`{N.VOCAB_FILE}` {N.VOCAB_LINES[0]} to {N.VOCAB_LINES[1]} at its commit", sec)
+        self.assertIn(f"`ignore_merges` (line {N.IGNORE_MERGES_LINE})", sec)
 
     def test_the_registered_constants(self):
         self.assertEqual((N.ALPHA, N.WORTH, N.NEAR, N.MIN_SHARE, N.MAX_OUT, N.KN_SHARE, N.HANG_S, N.CAP, N.DEPTHS),
@@ -639,6 +698,11 @@ class TheSection(unittest.TestCase):
         self.assertAlmostEqual(N.Q3_LEVEL, 0.95)
         self.assertAlmostEqual(N.Q4_LEVEL, 0.95)
         self.assertEqual(N.Q4_FLAG, ["-ot", "per_layer_token_embd=CPU"])
+        self.assertEqual((N.PILOT_ACCEPT_SHARE, N.SANDBOX, N.RLIMIT_AS_GIB, N.RLIMIT_NPROC, N.RLIMIT_FSIZE_MIB),
+                         (0.5, "unshare -r -n -m", 2, 64, 16))
+        self.assertEqual((N.VOCAB_FILE, N.VOCAB_LINES, N.IGNORE_MERGES_LINE), ("src/llama-vocab.cpp", (2609, 2616), 2615))
+        self.assertEqual(N.GSM8K_NUMBER, r"-?[\d,]*\.?\d+")
+        self.assertEqual(N.D2T_LOG, "QWEN MTP using d2t draft-vocab trim")
 
     def test_the_predictions_ranges_are_the_scripts(self):
         sec = joined(section())
@@ -651,15 +715,39 @@ class TheSection(unittest.TestCase):
             e = sorted((N.estimate(irows, N.I_ARM[d], N.I_ARM[0], order, iblocks),
                         N.estimate(mrows, N.I_ARM[d], N.I_ARM[0], order, mblocks)))
             rng[d] = (e[0] / head[d], e[1] * head[d])
+        e23 = sorted((N.estimate(irows, N.I_ARM[2], N.I_ARM[3], order, iblocks),
+                      N.estimate(mrows, N.I_ARM[2], N.I_ARM[3], order, mblocks)))
+        w23 = head[3] / head[2]
+        pp = sorted(N.estimate(r, N.I_ARM[2], N.I_ARM[0], order, b) / N.pooled(r, N.I_ARM[2], N.I_ARM[0], order, b)
+                    for r, b in ((irows, iblocks), (mrows, mblocks)))
         g = sorted(N.gain(x[0]) for x in N.SIBLING_MTP2)
         spread = N.gain("+26.7 %") / N.gain("+17.3 %")
-        q36 = (g[0] / spread, g[-1] * spread)
-        self.assertIn(f"depth 2 rounding to {N.span(*rng[2])} and depth 3 to {N.span(*rng[3])}", sec)
-        self.assertIn(f"rounding to {N.span(*q36)}. Depth 3 and Qwen3.6's setting are not predicted", sec)
+        q36 = (g[0] * pp[0] / spread, g[-1] * pp[1] * spread)
+        self.assertIn(f"depth 2 rounds to {N.span(*rng[2])} and depth 3 to {N.span(*rng[3])}", sec)
+        self.assertIn(f"3. Qwen4's setting is not predicted: depth 2 over depth 3 rounds to "
+                      f"{N.span(e23[0] / w23, e23[1] * w23)}.", sec)
+        self.assertIn(f"rounding to {N.span(*q36)}.", sec)
         self.assertIn(f"Qwen4's gain over Qwen3.6's rounds to {N.span(rng[2][0] / q36[1], rng[2][1] / q36[0])}; its "
                       "direction is not predicted", sec)
-        self.assertIn("3. Qwen4's setting by Phase A's rule is depth 2.", sec)
-        self.assertIn("6. Q1 and Q3: no direction is predicted.", sec)
+        self.assertIn("6. Q1 and Q3: no direction is predicted, nor Qwen3.6's gain at depth 3 or its setting.", sec)
+
+    def test_each_prediction_is_printed_as_its_probabilities_allow(self):
+        base = {"q4_rng": {2: (1.3, 1.5), 3: (1.3, 1.6)}, "rng23": (0.92, 1.07), "q36_lo": 1.16, "q36_hi": 1.45,
+                "q4d_rng": (0.95, 1.29)}
+        keys = (("q4", 2), ("q4", 3), "choice", ("q36", 2), "q4d")
+        for k in keys:
+            for val in (True, False):
+                ok = {x: (val if x == k else True) for x in keys}
+                with self.subTest(key=k, ok=val):
+                    text = "\n".join(N.predictions(dict(base, ok=ok)))
+                    if k in (("q4", 2), ("q4", 3)):
+                        self.assertEqual("each more than 1 % faster" in text, val)
+                    elif k == "choice":
+                        self.assertEqual("setting by Phase A's rule is depth 2" in text, val)
+                    elif k == ("q36", 2):
+                        self.assertEqual("depth 2 is more than 1 % faster than no speculation, rounding" in text, val)
+                    else:
+                        self.assertEqual("and is shown larger" in text, val)
 
     def test_the_seed_is_new(self):
         text = prereg()
@@ -675,7 +763,8 @@ class TheSection(unittest.TestCase):
         for item in (f"Build {N.BUILD_COMMIT} with Phase H's build steps", "dated addendum",
                      "`D_RUN=n1` and `D_PILOT=load-n1`", f"`{N.SUFFIX36}`", "drops `-ot per_layer_token_embd=CPU`",
                      "the first chunk with answer text", "the last chunk with reasoning text", "`bench/i_stream.py`",
-                     "`/apply-template`", "in a process with no network", "in an empty temporary directory",
+                     "`/apply-template`", "a write to `$HOME` fails", "a read of the repository fails",
+                     "a fork bomb is stopped", "no process survives the time limit",
                      "`analysis/n_report.py`", "applying `choose`", "loop over all six arms",
                      "each exactly once or the run refused"):
             with self.subTest(item=item):
@@ -686,25 +775,42 @@ class TheSection(unittest.TestCase):
 class TheSiblingsFigures(unittest.TestCase):
     """Each figure quoted from the qwen3.6 repository is on the line named, at the commit named."""
 
-    def line(self, rel: str, n: int) -> str:
+    def lines(self, rel: str) -> list[str]:
         p = subprocess.run(["git", "-C", str(SIBLING), "show", f"{N.SIBLING_COMMIT}:{rel}"], capture_output=True,
                            text=True, timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
-        return p.stdout.splitlines()[n - 1].replace("\u2212", "-")
+        return [x.replace("\u2212", "-") for x in p.stdout.splitlines()]
 
-    def test_each_figure_is_on_its_line(self):
-        for g, rel, n, _ in N.SIBLING_MTP2:
+    def placed(self, figure: str, rel: str, n: int, context: str, column: str | None) -> None:
+        """The figure on line n, `context` between the nearest heading above it and the line, and, with a
+        column, the figure in the cell under the header cell that names it."""
+        ls = self.lines(rel)
+        self.assertIn(figure, ls[n - 1])
+        top = max(k for k in range(n) if ls[k].startswith("#"))
+        self.assertIn(context, "\n".join(ls[top:n]))
+        if column:
+            head = max(k for k in range(top, n) if ls[k].lstrip("> ").startswith("| arm"))
+            cells = [c.strip() for c in ls[head].lstrip("> ").split("|")]
+            row = [c.strip() for c in ls[n - 1].lstrip("> ").split("|")]
+            at = [k for k, c in enumerate(cells) if column in c]
+            self.assertEqual(len(at), 1, cells)
+            self.assertIn(figure, row[at[0]])
+
+    def test_each_figure_is_on_its_line_under_its_run(self):
+        for g, rel, n, _, ctx, col in N.SIBLING_MTP2:
             with self.subTest(figure=g, file=rel, line=n):
-                line = self.line(rel, n)
-                self.assertIn("spec-mtp-n2", line)
-                self.assertIn(g, line)
-        for k, (g, rel, n) in N.SIBLING_OTHER.items():
+                self.assertIn("spec-mtp-n2", self.lines(rel)[n - 1])
+                self.placed(g, rel, n, ctx, col)
+        for k, (g, rel, n, ctx, col) in N.SIBLING_OTHER.items():
             with self.subTest(figure=k, file=rel, line=n):
-                self.assertIn(g, self.line(rel, n))
+                self.placed(g, rel, n, ctx, col)
 
-    def test_a_wrong_line_is_seen(self):
-        for g, rel, n, _ in N.SIBLING_MTP2[:1]:
-            self.assertNotIn(g, self.line(rel, n + 2))
+    def test_a_wrong_line_run_or_column_is_seen(self):
+        g, rel, n, _, ctx, col = N.SIBLING_MTP2[1]            # +22.1 %, run M1's column
+        for args in ((g, rel, n + 2, ctx, col), (g, rel, n, "Run M —", col), (g, rel, n, ctx, "5 repeats (run Q)")):
+            with self.subTest(args=args):
+                with self.assertRaises(AssertionError):
+                    self.placed(*args)
 
 
 if __name__ == "__main__":

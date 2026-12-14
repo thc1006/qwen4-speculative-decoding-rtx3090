@@ -7427,9 +7427,13 @@ Q8_0 and its routed experts in Q3_K and Q4_K; Qwen4's holds 30 in BF16, F32
 and Q5_K, its routed experts and `nextn.eh_proj` in Q5_K. Qwen4 also has
 hyper-connection weights and per-layer embeddings (4.51 bits per weight),
 whose token table it reads on the CPU for every token; Qwen3.6 has neither.
-The two tokenizers are one: the same 248,320 tokens and 247,587 merges, and
-pre-tokenizers this build maps to one type (`src/llama-vocab.cpp` 2609 to 2614
-at its commit), so a token is the same unit in both rates.
+The two vocabularies are one: the same 248,320 tokens and 247,587 merges, and
+pre-tokenizers this build maps to one type (`src/llama-vocab.cpp` 2609 to 2616
+at its commit), so a generated token is the same unit in both rates. They do
+not tokenise alike: for Qwen4 alone the build sets `ignore_merges` (line
+2615), so the same prompt may come to a different number of tokens, and
+Qwen4's template adds its own system turn; each model's prompt tokens are
+described.
 
 What the files allow concluding: which of these two files decodes faster on
 this host, build and workload, and how much MTP gains on each. Not: which
@@ -7457,8 +7461,8 @@ report `analysis/n_report.py`.
 
 Why depths 2 and 3. Depth 2 is Qwen4's setting (Phases M and I), and depth 3
 was the highest estimate in both, not shown faster than depth 2. For Qwen3.6,
-the qwen3.6 repository measured depths 1, 2 and 4
-(v4_audit_2026_08_25/README.md 843 to 844) and found depth 2 the fastest of
+the qwen3.6 repository measured depths 1, 2, 4 and 8
+(v4_audit_2026_08_25/README.md 843 to 846) and found depth 2 the fastest of
 them, depth 4 at +2.0 % in its replication (v4_audit_2026_08_25/README.md
 1173); it did not run depth 3, which this phase does. Why MTP for Qwen3.6, and
 not the speculation that repository found fastest, DFlash at depth 2 (+26.3 %,
@@ -7490,10 +7494,13 @@ request body: temperature 0, seed 42, thinking at the template's default, no
 `"stream_options": {"include_usage": true}` and `"timings_per_token": true`,
 one request at a time after a warm-up. Phase I's "What a streamed response
 carries" and its first two rules, the hang and when a streamed request counts,
-apply as written. Why 2,048 tokens: at 512 the responses of 47 and 44 of Phase
-M's 100 prompts ended with answer text (no speculation and depth 2), at 2,048
-92 and 94 of Phase I's, the same in every block of each run, so that the time
-to the answer and the share of responses that end can be read.
+apply as written. They describe the #33778 build's format, and the server's
+files that write it have changed since; if the pilot finds this build's format
+other than that, a dated revision says so before the reader changes. Why 2,048
+tokens: at 512 the responses of 47 and 44 of Phase M's 100 prompts ended with
+answer text (no speculation and depth 2), at 2,048 92 and 94 of Phase I's, the
+same in every block of each run, so that the time to the answer and the share
+of responses that end can be read.
 
 **Schedule.** One 6 x 6 Williams square, six blocks: the runner's rows over
 the arms in the order listed above (`bench/retest_runner.py`,
@@ -7560,7 +7567,8 @@ Bonferroni within each, none across them:
   or not shown. Qwen4 is faster than Qwen3.6 both without speculation and at
   their settings when Q1 and Q3 both show it faster, and slower at both when
   both show it slower, an intersection-union reading that needs no correction
-  for the two.
+  for the two. Each model's setting is chosen on this run's data, which
+  favours the arm chosen; Q3 is read with that in mind.
 - **Q4:** when both settings are MTP depths, per prompt and block, the log
   ratio of Qwen4's setting's arm to its no speculation less the same for
   Qwen3.6, over the blocks in which all four requests counted, 95 %: Qwen4's
@@ -7575,25 +7583,40 @@ Described, not judged: each comparison over pooled rates, each arm's tokens
 over its decode time summed over its requests, beside the per-prompt estimate,
 since the two differ (depth 2 over no speculation, Phase I 1.4392 per prompt
 and 1.3605 pooled; Phase M 1.4338 and 1.3930); the time from sending a request
-to its first streamed token (from its steps), to its first answer chunk and to
-its last reasoning chunk, and its whole time; the responses that ended with
-answer text, by arm and kind; for the ten GSM8K prompts, whether the
-response's last number equals the dataset's answer (after `####`), and for the
-ten HumanEval prompts, whether the response's code passes the dataset's tests,
-and for these twenty the time per correct response; the share of prompts whose
-text is the same at each depth as without speculation, within each model;
-acceptance by draft position and tokens a step; peak memory on the card; each
-Qwen4 arm's rate against Phase I's arm of the same depth, per prompt, a change
-of build and session together; the files' bits per weight; every comparison by
-kind and over the prompts whose every response ended; clocks and power in
-decode windows; crashes by arm and class; every Xid line.
+to its first streamed token (from its steps), to its first answer chunk (the
+first chunk whose answer text is not empty once whitespace is stripped, after
+the last reasoning chunk; none if there is no such chunk) and to its last
+reasoning chunk, and its whole time; each model's prompt tokens; because Q1
+and Q3 compare responses of different lengths, each such comparison over the
+first k tokens of both responses, k the fewer either generated for that
+prompt, read from the steps, beside each model's response lengths; the
+responses that ended with answer text, by arm and kind; for the ten GSM8K
+prompts, whether the response's last number equals the dataset's answer (after
+`####`), and for the ten HumanEval prompts, whether the response's code passes
+the dataset's tests, and for these twenty the time per correct response; the
+share of prompts whose text is the same at each depth as without speculation,
+within each model; acceptance by draft position and tokens a step; peak memory
+on the card; each Qwen4 arm's rate against Phase I's arm of the same depth,
+per prompt, a change of build and session together; the files' bits per
+weight; every comparison by kind and over the prompts whose every response
+ended; clocks and power in decode windows; crashes by arm and class; every Xid
+line.
 
 The grading reads the sources `bench/prompts/H_PROMPTS_SOURCE.txt` pins, each
 checked against its sha256 and each prompt's line against its
-`source_line_sha256` before use. The code runs after the run, never during it,
-one response at a time in a separate Python process with no network (a new
-network namespace), in an empty temporary directory, with a time limit of
-10 s; a response without a code block fails.
+`source_line_sha256` before use. GSM8K: the answer text alone, not the
+reasoning; its last match of `-?[\d,]*\.?\d+`, commas removed, compared as a
+number with the number after `####`; a response without answer text, or
+without a number in it, is wrong. HumanEval: the last fenced Python block of
+the answer text; if it holds no `def` of the task's entry point, it is
+appended to the task's prompt, and if it does, the import lines of the task's
+prompt are put before it; then come the task's test and a call of its `check`
+on the entry point; a response without such a block fails. The code runs after
+the run, never during it, one response at a time: in `unshare -r -n -m`, with
+`$HOME` and the repository's path covered by an empty tmpfs and `/` remounted
+read-only, in an empty temporary directory, under limits of 2 GiB of address
+space, 64 processes and 16 MiB a file written, in a process group of its own
+killed with SIGKILL at 10 s; it passes when it exits with 0 in that time.
 
 **Decision.** None. Later phases keep Qwen4's file and the #33778 build, with
 MTP at depth 2 for one request at a time, as Phases M and I set them. Every
@@ -7618,48 +7641,57 @@ outcome below leaves the settings as they are, and the README reports it:
 evidence; the numbered list below is printed there word for word. Qwen4's from
 Phases M and I on the #33778 build: depth 2 over no speculation 1.4338 at 512
 tokens and 1.4392 at 2,048, depth 3 1.4523 and 1.4550, and depth 2 over depth
-3 0.9892 in Phase I. The build changes, so each range is widened on each side
-by the largest change in that depth's ratio one change has made here: at depth
-2 1.0348 and at depth 3 1.1157, Phase M's new head
+3 0.9873 and 0.9892. The build changes, so each range is widened on each side
+by the largest change one change has made here in that ratio: at depth 2
+1.0348 and at depth 3 1.1157, Phase M's new head
 (`analysis/m_report_m1_20261210_164550.md`), larger than #33778's 1.0116 at
-depth 2 (`analysis/h_report_h1_20261209_021336.md`). Qwen3.6's gain at depth 2
-from the qwen3.6 repository's five measurements: +22.7 % (README.md 158, run
-O2, Q8_0 head); +22.1 % (v4_audit_2026_08_25/README.md 1170, run M1, Q8_0
-head, three repeats); +21.6 % (v4_audit_2026_08_25/README.md 1170, run Q, Q8_0
-head, five repeats); +26.6 % (v4_audit_2026_08_25/README.md 1171, run M4,
-Q4_K_M head, three repeats); +27.0 % (v4_audit_2026_08_25/README.md 1171, run
-Q, Q4_K_M head, five repeats); pooled decode rates on Qwen3.6's UD-Q4_K_XL
-file with a head exported and quantised apart, at 350.00 W (BENCHMARK_ENV.md
-153), on build 3737e4137, on ten prompts with every response cut at 300 tokens
-(README.md 40), on another host. Their range is widened on each side by the
-spread that repository found in one configuration measured twelve times in a
-day, +17.3 % to +26.7 % (README.md 62), and still holds none of the other
-differences: the host, the build, the file, the head's precision, the cap and
-the prompts. It is a guess at the size, wide on purpose, and a firmer one at
-the direction. Nothing has measured Qwen3.6 at depth 3 or either model without
-speculation on this build, so Q1 and Q3 have no prediction.
+depth 2 (`analysis/h_report_h1_20261209_021336.md`), and for depth 2 over
+depth 3 the new head's 1.0782. Qwen3.6's gain at depth 2 from the qwen3.6
+repository's five measurements: +22.7 % (README.md 158, run O2, Q8_0 head);
++22.1 % (v4_audit_2026_08_25/README.md 1170, run M1, Q8_0 head, three
+repeats); +21.6 % (v4_audit_2026_08_25/README.md 1170, run Q, Q8_0 head, five
+repeats); +26.6 % (v4_audit_2026_08_25/README.md 1171, run M4, Q4_K_M head,
+three repeats); +27.0 % (v4_audit_2026_08_25/README.md 1171, run Q, Q4_K_M
+head, five repeats). They are pooled decode rates, where this phase's verdicts
+are per-prompt estimates, which at depth 2 on Qwen4 ran 1.0579 times the
+pooled ratio in Phase I and 1.0293 in Phase M; the range's ends are moved by
+those. They ran on Qwen3.6's UD-Q4_K_XL file with a head exported and
+quantised apart, at 350 W (v4_audit_2026_08_25/README.md 327 and 807), on
+build 3737e4137, on its ten committed prompts (README.md 91) with every
+response cut at 300 tokens (README.md 40), on another host. The range is then
+widened on each side by the spread that repository found in its DFlash at
+depth 2 measured twelve times in a day, +17.3 % to +26.7 % (README.md 62), and
+still holds none of the other differences: the host, the build, the file, the
+head's precision, the cap, the prompts and the estimator beyond the shift
+above. It is a guess at the size, wide on purpose. A direction or a setting is
+predicted only where the stand-ins below make it at least 0.8 likely at both
+ends of its range. Nothing has measured Qwen3.6 at depth 3 or either model
+without speculation on this build, so Q1 and Q3 have no prediction.
 
 1. The known negative holds: no arm's text for a prompt differs between blocks
    beyond the share allowed.
-2. Q2, Qwen4: depths 2 and 3 are each faster than no speculation and more than
-   1 % faster, depth 2 rounding to 1.39 to 1.49 and depth 3 to 1.30 to 1.62.
-3. Qwen4's setting by Phase A's rule is depth 2.
-4. Q2, Qwen3.6: depth 2 is faster than no speculation and more than 1 %
-   faster, rounding to 1.13 to 1.37. Depth 3 and Qwen3.6's setting are not
-   predicted.
+2. Q2, Qwen4: depths 2 and 3 are each more than 1 % faster than no
+   speculation, depth 2 rounds to 1.39 to 1.49 and depth 3 to 1.30 to 1.62.
+3. Qwen4's setting is not predicted: depth 2 over depth 3 rounds to 0.92 to
+   1.07.
+4. Q2, Qwen3.6: depth 2 is more than 1 % faster than no speculation, rounding
+   to 1.16 to 1.45.
 5. Q4, if both settings are depth 2: Qwen4's gain over Qwen3.6's rounds to
-   1.01 to 1.32; its direction is not predicted.
-6. Q1 and Q3: no direction is predicted.
+   0.95 to 1.29; its direction is not predicted.
+6. Q1 and Q3: no direction is predicted, nor Qwen3.6's gain at depth 3 or its
+   setting.
 
 Prediction 1 is scored on the counts, whatever the families give. Any other
 prediction is not scored when a comparison it uses is not judged or gives no
 verdict, or when it involves an arm that fails the crash rule; a range is
 scored on the point estimate rounded to two decimals, and a direction or a
-setting on the verdict. With the stand-ins below and each ratio at the low end
-of its range, Qwen4's depths 2 and 3 are shown more than 1 % faster with
-probability above 0.999 and above 0.999, Qwen3.6's depth 2 with above 0.999;
-with depth 2 over depth 3 at Phase I's ratio, Qwen4's setting is depth 2 with
-probability above 0.999.
+setting on the verdict. With the stand-ins below, at the low and high ends of
+each range, the estimated error drawn as a t interval's is: Qwen4's depth 2 is
+more than 1 % faster with probability above 0.999 and above 0.999, depth 3
+with above 0.999 and above 0.999, Qwen3.6's depth 2 with above 0.999 and above
+0.999; Qwen4's setting is depth 2 with below 0.001 and above 0.999; and with
+both settings at depth 2 Qwen4's gain is shown larger with below 0.001 and
+above 0.999.
 
 **Size and precision.** No Qwen3.6 request has run on this host, so each
 model's depth against its baseline takes Phase I's terms by prompt and block
@@ -7681,12 +7713,14 @@ its arms are bounded: low, as long as Qwen4's of the same setting; middle,
 Qwen4's lengths at the qwen3.6 repository's lowest rate, 103.3 tok/s with
 prompt processing included (v4_audit_2026_08_25/README.md 845), and at the MTP
 depths that rate times the low end of Qwen3.6's range; high, every response to
-2,048 tokens at those rates. The run takes 5.31 h low, 6.12 h middle and
-11.98 h high. The high bound is past the 8 h aimed for, and holds only if
+2,048 tokens at those rates. The run takes 5.31 h low, 6.06 h middle and
+11.82 h high. The high bound is past the 8 h aimed for, and holds only if
 Qwen3.6 runs every response to the cap at the lowest rate its repository
 measured, prompt processing included, on a larger file. The model file changes
-19 times between consecutive arm-runs; loading a file not in the page cache
-adds to an arm-run's start and is not in these figures. The build, the pilot,
+19 times between consecutive arm-runs. The two models' files hold 50.2 GB
+together and the host 31 GiB of memory, so the page cache cannot hold both,
+and a server whose file the arm-run before did not load reads it from disk,
+which adds to its start and is not in these figures. The build, the pilot,
 crashes and retries add to it. No crash is planned for: Phases M and I had
 none in 10,000 and 3,600 requests at stock clocks, but neither model has run
 on this build here.
@@ -7700,17 +7734,25 @@ drafts nothing, peak memory at least 512 MiB under the 24,123 MiB CUDA
 reports, stock clocks, and every streamed request read as Phase I's rules
 require), and that each server's log names its arm's file and the architecture
 of its header, each MTP server creates its draft context against its arm's
-file and drafts, no Qwen3.6 server places a tensor by `-ot`, the prompt each
-server renders for the first prompt (`/apply-template`) ends with the opening
-its header's template gives, and each response carries reasoning text. The
-pilot keeps counts and the checks' outcomes, and each server's time from its
-start to ready, not the timings of a request, so that nothing from which a
-decode rate could be derived is kept. A failed check is a fault of the
-harness, the build or the files: it is repaired and the pilot run again. If
-either file does not load or an MTP server creates no draft context on this
-build, this phase does not run as registered: a revision is registered before
-any Phase N data. The run accepts a pilot of its own commit, or of an ancestor
-whose tree differs from the run's in this file alone.
+file, no Qwen3.6 server places a tensor by `-ot`, the prompt each server
+renders for the first prompt (`/apply-template`) ends with the opening its
+header's template gives, and each response carries reasoning text. And that
+MTP works, not only drafts: over its two prompts each MTP arm accepts at least
+0.5 times Qwen4's share of drafted tokens accepted over the same prompts in
+Phase I at its depth, 0.256 at depth 2 and 0.203 at depth 3 (Qwen4's 0.513 and
+0.406; the qwen3.6 repository's Qwen3.6 accepted 78.4 % at depth 2, README.md
+158), and no Qwen3.6 server's log holds "QWEN MTP using d2t draft-vocab trim".
+The pilot also records the Qwen4 server's resident memory and the host's
+available memory. It keeps counts and the checks' outcomes, and each server's
+time from its start to ready, not the timings of a request, so that nothing
+from which a decode rate could be derived is kept. A failed check is a fault
+of the harness, the build or the files: it is repaired and the pilot run
+again. If either file does not load, an MTP server creates no draft context,
+an MTP arm accepts less than that share, or a Qwen3.6 server trims its draft
+vocabulary on this build, this phase does not run as registered: a dated
+revision is registered before any Phase N data. The run accepts a pilot of its
+own commit, or of an ancestor whose tree differs from the run's in this file
+alone.
 
 **What the harness must do.** Beyond what Phase I's harness does:
 
@@ -7740,12 +7782,15 @@ whose tree differs from the run's in this file alone.
   beside the steps it keeps already (whose first gives the first token's time;
   `bench/i_stream.py` reads each chunk's receive time and channel); the load
   pilot keeps none of them.
-- The grading, after the run and apart from it: the pinned GSM8K and HumanEval
-  files fetched once and checked against their sha256, each prompt's source
-  line against its `source_line_sha256`, and the HumanEval checks run as
-  "Described" states, in a process with no network, in an empty temporary
-  directory, with the time limit; the grader's results kept beside the report
-  and its code tested on known passing and failing responses.
+- The grading, after the run and apart from it, as "Analysis" states it: the
+  pinned GSM8K and HumanEval files fetched once and checked against their
+  sha256, each prompt's source line against its `source_line_sha256`; the
+  grader's results kept beside the report. Its tests cover each rule: an
+  answer with commas, a negative and a decimal number, a number in the
+  reasoning alone, no answer text, a block with the entry point's `def` and
+  one without, no block, a block after another; and the sandbox: a write to
+  `$HOME` fails, a read of the repository fails, a fork bomb is stopped, and
+  no process survives the time limit.
 - The load pilot's checks above, the rendered prompts read with
   `/apply-template`.
 - The report, `analysis/n_report.py`, with the families, rules, decision,

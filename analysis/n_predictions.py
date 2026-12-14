@@ -57,6 +57,7 @@ import h_predictions as HP  # noqa: E402
 import i_predictions as IP  # noqa: E402
 import i_report as IR  # noqa: E402
 import j2_predictions as J2  # noqa: E402
+import k2_predictions as K2  # noqa: E402
 import m_predictions as MP  # noqa: E402
 import m_report as MR  # noqa: E402
 
@@ -106,6 +107,13 @@ Q4_FLAG = ["-ot", "per_layer_token_embd=CPU"]                  # Qwen4's per-lay
 EFFORT = "Reasoning effort is set to high."                    # the system turn Qwen4's template writes
 
 CAP = 2048
+VOCAB_FILE, VOCAB_LINES, IGNORE_MERGES_LINE = "src/llama-vocab.cpp", (2609, 2616), 2615   # at BUILD_COMMIT
+D2T_LOG = "QWEN MTP using d2t draft-vocab trim"   # what qwen35moe.cpp logs when it trims the draft vocabulary
+PILOT_ACCEPT_SHARE = 0.5     # of Qwen4's acceptance over the pilot's prompts in Phase I, at the same depth
+GSM8K_NUMBER = r"-?[\d,]*\.?\d+"                 # the last match in the answer text, commas removed
+SANDBOX = "unshare -r -n -m"                     # a user, network and mount namespace of its own
+RLIMIT_AS_GIB, RLIMIT_NPROC, RLIMIT_FSIZE_MIB = 2, 64, 16
+README = "README.md"
 CAP_M = MP.CAP                                 # 512, Phase M's
 SEED = 20261225
 BLOCKS = len(ARMS)                             # one 6 x 6 Williams square
@@ -134,25 +142,35 @@ WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 8: "eight", 10: "
 # The qwen3.6 repository at SIBLING_COMMIT: (figure, file, line, what). Copied from that commit.
 SIBLING_REPO = "github.com/thc1006/qwen3.6-speculative-decoding-rtx3090"
 SIBLING_COMMIT = "869c5ea784961a1c8a76bda0f51a7ac1d36660c1"
+# Each figure: (figure, file, line, what, context, column). `context` stands between the nearest heading
+# above the line and the line itself, naming the run or the subject; `column`, when given, heads the table
+# column the figure sits in. tests/test_n_predictions.py checks all three against the commit.
 SIBLING_MTP2 = (      # Qwen3.6's MTP at depth 2 over no speculation, pooled decode rates
-    ("+22.7 %", "README.md", 158, "run O2, Q8_0 head"),
-    ("+22.1 %", "v4_audit_2026_08_25/README.md", 1170, "run M1, Q8_0 head, three repeats"),
-    ("+21.6 %", "v4_audit_2026_08_25/README.md", 1170, "run Q, Q8_0 head, five repeats"),
-    ("+26.6 %", "v4_audit_2026_08_25/README.md", 1171, "run M4, Q4_K_M head, three repeats"),
-    ("+27.0 %", "v4_audit_2026_08_25/README.md", 1171, "run Q, Q4_K_M head, five repeats"),
+    ("+22.7 %", "README.md", 158, "run O2, Q8_0 head", "run O2", "change"),
+    ("+22.1 %", "v4_audit_2026_08_25/README.md", 1170, "run M1, Q8_0 head, three repeats", "Run Q",
+     "3 repeats (M1 / M4)"),
+    ("+21.6 %", "v4_audit_2026_08_25/README.md", 1170, "run Q, Q8_0 head, five repeats", "Run Q", "5 repeats (run Q)"),
+    ("+26.6 %", "v4_audit_2026_08_25/README.md", 1171, "run M4, Q4_K_M head, three repeats", "Run Q",
+     "3 repeats (M1 / M4)"),
+    ("+27.0 %", "v4_audit_2026_08_25/README.md", 1171, "run Q, Q4_K_M head, five repeats", "Run Q",
+     "5 repeats (run Q)"),
 )
-SIBLING_OTHER = {
-    "span_lo": ("+17.3 %", "README.md", 62),           # one configuration measured twelve times in a day
-    "span_hi": ("+26.7 %", "README.md", 62),
-    "base_low": ("103.3", "v4_audit_2026_08_25/README.md", 845),   # run M1's aggregate rate, prompt included
-    "n1": ("spec-mtp-n1", "v4_audit_2026_08_25/README.md", 843),
-    "n4": ("spec-mtp-n4", "v4_audit_2026_08_25/README.md", 844),
-    "n4_q": ("+2.0 %", "v4_audit_2026_08_25/README.md", 1173),     # depth 4, Q8_0 head, run Q's five repeats
-    "dflash2": ("+26.3 %", "README.md", 157),
-    "draft_best": ("65.5 %", "ERRATA.md", 659),
-    "cap": ("300", "README.md", 40),
-    "build": ("3737e4137", "README.md", 18),
-    "watts": ("350.00 W", "BENCHMARK_ENV.md", 153),
+SIBLING_OTHER = {     # name: (figure, file, line, context, column)
+    "span_lo": ("+17.3 %", "README.md", 62, "DFlash", None),   # DFlash at depth 2, twelve times in a day
+    "span_hi": ("+26.7 %", "README.md", 62, "DFlash", None),
+    "base_low": ("103.3", "v4_audit_2026_08_25/README.md", 845, "Run M", "aggregate"),   # prompt included
+    "n1": ("spec-mtp-n1", "v4_audit_2026_08_25/README.md", 843, "Run M", None),
+    "n4": ("spec-mtp-n4", "v4_audit_2026_08_25/README.md", 844, "Run M", None),
+    "n8": ("spec-mtp-n8", "v4_audit_2026_08_25/README.md", 846, "Run M", None),
+    "n4_q": ("+2.0 %", "v4_audit_2026_08_25/README.md", 1173, "Run Q", "5 repeats (run Q)"),
+    "acc2": ("78.4 %", "README.md", 158, "run O2", "acceptance"),
+    "dflash2": ("+26.3 %", "README.md", 157, "run O2", "change"),
+    "draft_best": ("65.5 %", "ERRATA.md", 659, "A10", None),
+    "cap": ("300", "README.md", 40, "thinking-on", None),
+    "prompts": ("ten committed prompts", "README.md", 91, "The result", None),
+    "build": ("3737e4137", "README.md", 18, "controlled tier", None),
+    "watts": ("350 W", "v4_audit_2026_08_25/README.md", 327, "Thermals and drift", None),
+    "watts2": ("350 W", "v4_audit_2026_08_25/README.md", 807, "Thermals across the 2026-08-26 runs", None),
 }
 
 untracked_or_modified = HP.untracked_or_modified
@@ -414,23 +432,32 @@ def doubled(c: dict) -> dict:
     return {**c, **{k: 2 * max(c[k], 0.0) for k in ("sp", "sb", "se")}}
 
 
-def p_shown(mu: float, c: dict, P: int, B: int, level: float) -> tuple[float, float]:
-    """(P shown below 1, P shown above 1) at `level`, the estimate normal about mu with the planning error."""
-    return MP.p_shown(mu, c, P, B, level)
+def _beyond(mu: float, c: dict, P: int, B: int, t_of, edge: float, above: bool) -> float:
+    """The probability that the estimate less (above) or plus (not above) t times its estimated standard error
+    lies beyond log `edge`: the estimate normal about mu with the planning error s, and the estimated error s
+    times the root of a chi-square over its Welch-Satterthwaite degrees of freedom, as a t interval's is,
+    integrated over CHI_STEPS equal steps of its probability (analysis/k2_predictions.py's chi2_quantile)."""
+    s_, df = HP.plan(c, P, B)
+    t = t_of(df)
+    total = 0.0
+    for k in range(K2.CHI_STEPS):
+        r = math.sqrt(K2.chi2_quantile((k + 0.5) / K2.CHI_STEPS, df) / df)
+        if above:
+            total += IP.phi((mu - t * s_ * r - math.log(edge)) / s_)
+        else:
+            total += 1 - IP.phi((math.log(edge) - t * s_ * r - mu) / s_)
+    return total / K2.CHI_STEPS
 
 
-def p_worth(mu: float, c: dict, P: int, B: int, level: float) -> float:
-    """P the interval at `level` lies above WORTH."""
-    s, df = HP.plan(c, P, B)
-    t = A.t_quantile(1 - (1 - level) / 2, df)
-    return IP.phi((mu - math.log(WORTH) - t * s) / s)
+def p_above(mu: float, c: dict, P: int, B: int, level: float, edge: float = 1.0) -> float:
+    """P a two-sided interval at `level` lies above `edge`: 1 for "faster", WORTH for eligible."""
+    return _beyond(mu, c, P, B, lambda df: A.t_quantile(1 - (1 - level) / 2, df), edge, True)
 
 
 def p_near(mu: float, c: dict, P: int, B: int) -> float:
-    """P depth 2 is not shown more than 2 % slower than depth 3 when its true log ratio to depth 3 is mu."""
-    s, df = HP.plan(c, P, B)
-    t = A.t_quantile(CHOICE_ONE_SIDED, df)
-    return 1 - IP.phi((math.log(NEAR) - t * s - mu) / s)
+    """P depth 2 is not shown more than 2 % slower than depth 3 when its true log ratio to depth 3 is mu: its
+    one-sided upper bound at CHOICE_ONE_SIDED at NEAR or above."""
+    return _beyond(mu, c, P, B, lambda df: A.t_quantile(CHOICE_ONE_SIDED, df), NEAR, False)
 
 
 # ------------------------------------------------------------ the text ----
@@ -466,6 +493,9 @@ def wrap(unit: str) -> str:
 
 
 def render(units: list[str]) -> str:
+    left = [u[:40] for u in units if re.search(r"\{[A-Za-z_]", u)]
+    if left:
+        raise SystemExit(f"a placeholder was left unfilled in the section: {left[0]!r}")
     out = ""
     for i, u in enumerate(units):
         if i:
@@ -606,11 +636,21 @@ def figures() -> str:
     v["pool_i"] = {d: pooled(irows, I_ARM[d], I_ARM[0], order, iblocks) for d in DEPTHS}
     v["pool_m"] = {d: pooled(mrows, I_ARM[d], I_ARM[0], order, mblocks) for d in DEPTHS}
     v["est_23_i"] = estimate(irows, I_ARM[2], I_ARM[3], order, iblocks)
+    v["pilot_acc"] = {}
+    for d in DEPTHS:
+        rs = [irows[(I_ARM[d], b, t)] for b in iblocks for t in order[:PILOT_PROMPTS]]
+        v["pilot_acc"][d] = sum(r["draft_n_accepted"] for r in rs) / sum(r["draft_n"] for r in rs)
+    v["acc_all"] = {d: sum(irows[(I_ARM[d], b, t)]["draft_n_accepted"] for b in iblocks for t in order)
+                    / sum(irows[(I_ARM[d], b, t)]["draft_n"] for b in iblocks for t in order) for d in DEPTHS}
     for d in DEPTHS:
         print(f"\nDepth {d} over no speculation, Phase H's estimator (the mean of per-request log ratios, a "
               f"geometric mean over prompts): {v['est_i'][d]:.4f} in Phase I and {v['est_m'][d]:.4f} in Phase M. "
               f"Pooled, each arm's tokens over its decode time summed over every request: {v['pool_i'][d]:.4f} and "
               f"{v['pool_m'][d]:.4f}.")
+    print("\nAcceptance, drafted tokens accepted over drafted, in Phase I: "
+          + "; ".join(f"depth {d} {v['acc_all'][d]:.3f} over every request and {v['pilot_acc'][d]:.3f} over the first "
+                      f"{PILOT_PROMPTS} prompts, {PILOT_ACCEPT_SHARE} of which is {PILOT_ACCEPT_SHARE * v['pilot_acc'][d]:.3f}"
+                      for d in DEPTHS) + ".")
     print(f"\nDepth 2 over depth 3 in Phase I: {v['est_23_i']:.4f}. The pooled ratio weighs each prompt by its "
           "decode time and the per-prompt estimate weighs each prompt alike; in both runs the pooled one is "
           "the lower.")
@@ -632,32 +672,42 @@ def figures() -> str:
     print(f"\n## The qwen3.6 repository's figures ({SIBLING_REPO} at {SIBLING_COMMIT})\n")
     print("| figure | file | line | what |")
     print("|---|---|---|---|")
-    for g, f, ln, what in SIBLING_MTP2:
+    for g, f, ln, what, *_ in SIBLING_MTP2:
         print(f"| MTP depth 2 {g} | {f} | {ln} | {what} |")
-    for k, (g, f, ln) in SIBLING_OTHER.items():
+    for k, (g, f, ln, *_) in SIBLING_OTHER.items():
         print(f"| {k} {g} | {f} | {ln} | |")
     sg = sorted(gain(g) for g, *_ in SIBLING_MTP2)
     spread = gain(SIBLING_OTHER["span_hi"][0]) / gain(SIBLING_OTHER["span_lo"][0])
     v.update(sg_lo=sg[0], sg_hi=sg[-1], sg_n=len(sg), spread=spread)
-    v["q36_lo"], v["q36_hi"] = sg[0] / spread, sg[-1] * spread
+    v["pp_ratio"] = sorted((v["est_i"][2] / v["pool_i"][2], v["est_m"][2] / v["pool_m"][2]))
+    v["q36_lo"] = sg[0] * v["pp_ratio"][0] / spread
+    v["q36_hi"] = sg[-1] * v["pp_ratio"][1] * spread
     print(f"\nIts {len(sg)} measurements of Qwen3.6's MTP at depth 2 against no speculation, pooled decode rates, "
           f"run from {sg[0]:.3f} to {sg[-1]:.3f}, on Qwen3.6-35B-A3B UD-Q4_K_XL with a head exported and quantised "
           f"apart (Q8_0 or Q4_K_M), build {SIBLING_OTHER['build'][0]}, every response cut at "
           f"{SIBLING_OTHER['cap'][0]} tokens, ten prompts, {SIBLING_OTHER['watts'][0]}, on another RTX 3090 and "
-          f"host. One configuration measured twelve times in a day spanned {SIBLING_OTHER['span_lo'][0]} to "
-          f"{SIBLING_OTHER['span_hi'][0]}, a factor of {spread:.4f}; the range widened by it on each side runs "
-          f"from {v['q36_lo']:.4f} to {v['q36_hi']:.4f}.")
+          f"host. Its DFlash at depth 2 measured twelve times in a day spanned {SIBLING_OTHER['span_lo'][0]} to "
+          f"{SIBLING_OTHER['span_hi'][0]}, a factor of {spread:.4f}. Here, at depth 2 on the new file, the "
+          f"per-prompt estimate over the pooled ratio was {v['pp_ratio'][1]:.4f} in Phase I and "
+          f"{v['pp_ratio'][0]:.4f} in Phase M. The range in per-prompt terms, its low end times the smaller of "
+          f"those and its high end times the larger, widened by the spread on each side: {v['q36_lo']:.4f} to "
+          f"{v['q36_hi']:.4f}.")
 
     # ---- Qwen4's ranges, widened by the build change
     widen = {2: max(v["head"][2], v["h33778"]), 3: v["head"][3]}
     v["widen"] = widen
     v["q4_rng"] = {d: (min(v["est_i"][d], v["est_m"][d]) / widen[d], max(v["est_i"][d], v["est_m"][d]) * widen[d])
                    for d in DEPTHS}
+    v["est_23_m"] = estimate(mrows, I_ARM[2], I_ARM[3], order, mblocks)
+    v["widen23"] = max(v["head"][3] / v["head"][2], v["head"][2] / v["head"][3])
+    v["rng23"] = (min(v["est_23_i"], v["est_23_m"]) / v["widen23"], max(v["est_23_i"], v["est_23_m"]) * v["widen23"])
     print("\n## Qwen4's ranges on the new build\n")
     print("Each depth's ratio to no speculation in Phases M and I, widened on each side by the largest change "
           "in that depth's ratio one change has made here (the new head, Phase M, or #33778, Phase H): "
           + "; ".join(f"depth {d} by {widen[d]:.4f}, {v['q4_rng'][d][0]:.4f} to {v['q4_rng'][d][1]:.4f}"
-                      for d in DEPTHS) + ".")
+                      for d in DEPTHS) + f". Depth 2 over depth 3, {v['est_23_m']:.4f} in Phase M and "
+          f"{v['est_23_i']:.4f} in Phase I, widened by the new head's shift of that ratio, {v['widen23']:.4f}: "
+          f"{v['rng23'][0]:.4f} to {v['rng23'][1]:.4f}.")
 
     # ---- variances
     pc = {d: IP.components(irows, I_ARM[d], I_ARM[0], order, iblocks) for d in DEPTHS}
@@ -709,6 +759,9 @@ def figures() -> str:
     print(f"\nThe model file changes {v['switches']} times between consecutive arm-runs over the six blocks.")
 
     over, _, _ = J2.overhead(RUN_I, irows, idata)
+    rec = json.loads(read(WEIGHTS))
+    v["files_gb"] = (q36["bytes"] + q4["bytes"] + rec["shard2_link"]["size"]) / 1e9
+    v["ram_gib"] = int(grab(README, r"^\| Host \| .*?, (\d+) GiB RAM,").group(1))
     t = {}
     for d in (0, *DEPTHS):
         rs = [irows[(I_ARM[d], b, tg)] for b in iblocks for tg in order]
@@ -740,36 +793,38 @@ def figures() -> str:
     print("|---|---|---|")
     for k, x in bounds.items():
         print(f"| {k} | {x:.1f} | {v['run_h'][k]:.2f} |")
+    print(f"\nThe two models' files hold {v['files_gb']:.1f} GB together; the host has {v['ram_gib']} GiB of "
+          f"memory (`{README}`).")
     print(f"\nA second square would take as long again, {2 * v['run_h']['low']:.2f} h even at the low bound, past "
           f"the {BUDGET_H:.0f} h aimed for, so one square is registered. Loading a file not in the page cache "
           "adds to an arm-run's start and is not in these figures.")
     if 2 * v["run_h"]["low"] <= BUDGET_H:
         raise SystemExit("a second square fits the budget at the low bound: the design is not the registered one")
 
-    # ---- probabilities
+    # ---- probabilities, each at both ends of its range; a direction or setting is predicted only where it
+    # is at least VERDICT_P likely at both
     print("\n## Probabilities\n")
+    print(f"Each at both ends of its range, the estimated error drawn as a t interval's is, {BLOCKS} blocks.\n")
     pr = {}
     for d in DEPTHS:
-        lo = v["q4_rng"][d][0]
-        pr[("q4", d)] = (p_shown(math.log(lo), pc[d], P, BLOCKS, Q2_LEVEL)[1],
-                         p_worth(math.log(lo), pc[d], P, BLOCKS, Q2_LEVEL))
-    pr[("q36", 2)] = (p_shown(math.log(v["q36_lo"]), pc[2], P, BLOCKS, Q2_LEVEL)[1],
-                      p_worth(math.log(v["q36_lo"]), pc[2], P, BLOCKS, Q2_LEVEL))
-    pr["choice"] = p_near(math.log(v["est_23_i"]), d23, P, BLOCKS)
+        pr[("q4", d)] = [p_above(math.log(x), pc[d], P, BLOCKS, Q2_LEVEL, WORTH) for x in v["q4_rng"][d]]
+    pr[("q36", 2)] = [p_above(math.log(x), pc[2], P, BLOCKS, Q2_LEVEL, WORTH) for x in (v["q36_lo"], v["q36_hi"])]
+    pr["choice"] = [p_near(math.log(x), d23, P, BLOCKS) for x in v["rng23"]]
     v["q4d_rng"] = (v["q4_rng"][2][0] / v["q36_hi"], v["q4_rng"][2][1] / v["q36_lo"])
-    pr["q4d"] = p_shown(math.log(v["q4d_rng"][0]), dd, P, BLOCKS, Q4_LEVEL)[1]
+    pr["q4d"] = [p_above(math.log(x), dd, P, BLOCKS, Q4_LEVEL) for x in v["q4d_rng"]]
     v["pr"] = pr
+    v["ok"] = {k: min(x) >= VERDICT_P for k, x in pr.items()}
     for d in DEPTHS:
-        print(f"Qwen4 at depth {d}, at the low end of its range, {v['q4_rng'][d][0]:.4f}: shown faster with "
-              f"probability {prob(pr[('q4', d)][0])}, more than {100 * (WORTH - 1):.0f} % faster (the lower end "
-              f"above {WORTH}) with {prob(pr[('q4', d)][1])}.")
-    print(f"Qwen3.6 at depth 2, at {v['q36_lo']:.4f}: {prob(pr[('q36', 2)][0])} and {prob(pr[('q36', 2)][1])}.")
-    print(f"Qwen4's choice: with depth 2 over depth 3 at Phase I's {v['est_23_i']:.4f}, depth 2 is not shown more "
-          f"than 2 % slower, and is chosen, with probability {prob(pr['choice'])}.")
-    print(f"Q4 with both settings at depth 2: the ratio of the gains from {v['q4d_rng'][0]:.4f} to "
-          f"{v['q4d_rng'][1]:.4f}; at the low end shown above 1 with probability {prob(pr['q4d'])}, so no "
-          f"direction is predicted unless that is at least {VERDICT_P}.")
-    v["q4d_dir"] = pr["q4d"] >= VERDICT_P
+        print(f"Qwen4 at depth {d}, {v['q4_rng'][d][0]:.4f} to {v['q4_rng'][d][1]:.4f}: more than "
+              f"{100 * (WORTH - 1):.0f} % faster (the lower end above {WORTH}) with probability "
+              f"{prob(pr[('q4', d)][0])} and {prob(pr[('q4', d)][1])}.")
+    print(f"Qwen3.6 at depth 2, {v['q36_lo']:.4f} to {v['q36_hi']:.4f}: {prob(pr[('q36', 2)][0])} and "
+          f"{prob(pr[('q36', 2)][1])}.")
+    print(f"Qwen4's choice, depth 2 over depth 3 from {v['rng23'][0]:.4f} to {v['rng23'][1]:.4f}: depth 2 not shown "
+          f"more than 2 % slower, and chosen, with probability {prob(pr['choice'][0])} and {prob(pr['choice'][1])}.")
+    print(f"Q4 with both settings at depth 2, the ratio of the gains from {v['q4d_rng'][0]:.4f} to "
+          f"{v['q4d_rng'][1]:.4f}: shown above 1 with probability {prob(pr['q4d'][0])} and {prob(pr['q4d'][1])}.")
+    print(f"\nA direction or a setting is predicted only where it is at least {VERDICT_P} likely at both ends.")
     preds = predictions(v)
     print("\n## Predictions, as registered\n")
     print("\n".join(preds))
@@ -777,19 +832,25 @@ def figures() -> str:
 
 
 def predictions(v: dict) -> list[str]:
+    """The registered list: each range always, each direction or setting only where `v["ok"]` holds it."""
     worth = f"{100 * (WORTH - 1):.0f} %"
-    r = v["q4_rng"]
+    r, ok = v["q4_rng"], v["ok"]
+    q4 = (f"depths 2 and 3 are each more than {worth} faster than no speculation, depth 2"
+          if ok[("q4", 2)] and ok[("q4", 3)] else "whether depths 2 and 3 are more than "
+          f"{worth} faster than no speculation is not predicted; depth 2")
     return [
         "1. The known negative holds: no arm's text for a prompt differs between blocks beyond the share "
         "allowed.",
-        f"2. Q2, Qwen4: depths 2 and 3 are each faster than no speculation and more than {worth} faster, depth 2 "
-        f"rounding to {span(*r[2])} and depth 3 to {span(*r[3])}.",
-        "3. Qwen4's setting by Phase A's rule is depth 2.",
-        f"4. Q2, Qwen3.6: depth 2 is faster than no speculation and more than {worth} faster, rounding to "
-        f"{span(v['q36_lo'], v['q36_hi'])}. Depth 3 and Qwen3.6's setting are not predicted.",
+        f"2. Q2, Qwen4: {q4} rounds to {span(*r[2])} and depth 3 to {span(*r[3])}.",
+        "3. Qwen4's setting by Phase A's rule is depth 2." if ok["choice"] else
+        f"3. Qwen4's setting is not predicted: depth 2 over depth 3 rounds to {span(*v['rng23'])}.",
+        f"4. Q2, Qwen3.6: depth 2 is more than {worth} faster than no speculation, rounding to "
+        f"{span(v['q36_lo'], v['q36_hi'])}." if ok[("q36", 2)] else
+        f"4. Q2, Qwen3.6: depth 2 over no speculation rounds to {span(v['q36_lo'], v['q36_hi'])}; whether it is "
+        f"more than {worth} faster is not predicted.",
         f"5. Q4, if both settings are depth 2: Qwen4's gain over Qwen3.6's rounds to {span(*v['q4d_rng'])}"
-        + (", and is shown larger." if v["q4d_dir"] else "; its direction is not predicted."),
-        "6. Q1 and Q3: no direction is predicted.",
+        + (", and is shown larger." if ok["q4d"] else "; its direction is not predicted."),
+        "6. Q1 and Q3: no direction is predicted, nor Qwen3.6's gain at depth 3 or its setting.",
     ]
 
 
@@ -801,7 +862,7 @@ def section(v: dict, preds: list[str]) -> str:
               f"`{rec['listing'][rec['old_rev']][rec['shard2_link']['old']]['oid']}` and size "
               f"{rec['shard2_link']['size']:,} bytes")
     sib = SIBLING_OTHER
-    srcs = "; ".join(f"{g} ({f} {ln}, {what})" for g, f, ln, what in SIBLING_MTP2)
+    srcs = "; ".join(f"{g} ({f} {ln}, {what})" for g, f, ln, what, *_ in SIBLING_MTP2)
     t, hw, rh, bp = v["t"], v["hw"], v["run_h"], v["bpw"]
     end = v["ended"]
     mt36, mt4 = v["mtp_types"]["qwen36"], v["mtp_types"]["qwen4"]
@@ -879,10 +940,12 @@ def section(v: dict, preds: list[str]) -> str:
         f"Q3_K and Q4_K; Qwen4's holds {len(q4['mtp_layer'])} in {listed(mt4)}, its routed experts and "
         "`nextn.eh_proj` in Q5_K. Qwen4 also has hyper-connection weights and per-layer embeddings "
         f"({bp[('qwen4', 'per-layer embeddings')]:.2f} bits per weight), whose token table it reads on the CPU "
-        "for every token; Qwen3.6 has neither. The two tokenizers are one: the same "
+        "for every token; Qwen3.6 has neither. The two vocabularies are one: the same "
         f"{q4['tokenizer']['tokens']:,} tokens and {q4['tokenizer']['merges']:,} merges, and pre-tokenizers this "
-        "build maps to one type (`src/llama-vocab.cpp` 2609 to 2614 at its commit), so a token is the same unit "
-        "in both rates.",
+        f"build maps to one type (`{VOCAB_FILE}` {VOCAB_LINES[0]} to {VOCAB_LINES[1]} at its commit), so a "
+        "generated token is the same unit in both rates. They do not tokenise alike: for Qwen4 alone the build "
+        f"sets `ignore_merges` (line {IGNORE_MERGES_LINE}), so the same prompt may come to a different number of "
+        "tokens, and Qwen4's template adds its own system turn; each model's prompt tokens are described.",
         "What the files allow concluding: which of these two files decodes faster on this host, build and "
         "workload, and how much MTP gains on each. Not: which model is faster at equal quantisation, since "
         "Qwen3.6's file spends fewer bits on its routed experts and more on its attention; nor anything about "
@@ -897,8 +960,8 @@ def section(v: dict, preds: list[str]) -> str:
         "per-layer token table and names no tensor of Qwen3.6, with `-m` naming Qwen3.6's file; nothing else "
         "differs. Driver `bench/run_d.sh` with `D_RUN=n1`; report `analysis/n_report.py`.",
         "Why depths 2 and 3. Depth 2 is Qwen4's setting (Phases M and I), and depth 3 was the highest estimate "
-        "in both, not shown faster than depth 2. For Qwen3.6, the qwen3.6 repository measured depths 1, 2 and 4 "
-        f"({sib['n1'][1]} {sib['n1'][2]} to {sib['n4'][2]}) and found depth 2 the fastest of them, depth 4 "
+        "in both, not shown faster than depth 2. For Qwen3.6, the qwen3.6 repository measured depths 1, 2, 4 and "
+        f"8 ({sib['n1'][1]} {sib['n1'][2]} to {sib['n8'][2]}) and found depth 2 the fastest of them, depth 4 "
         f"at {sib['n4_q'][0]} in its replication ({sib['n4_q'][1]} {sib['n4_q'][2]}); it did not run depth 3, "
         "which this phase does. Why MTP for Qwen3.6, and not the speculation that repository found "
         f"fastest, DFlash at depth 2 ({sib['dflash2'][0]}, {sib['dflash2'][1]} {sib['dflash2'][2]}): DFlash needs "
@@ -919,7 +982,9 @@ def section(v: dict, preds: list[str]) -> str:
         f"the template's default, no `logprobs`, `cache_prompt` false, `max_tokens` {CAP}, `\"stream\": true`, "
         "`\"stream_options\": {\"include_usage\": true}` and `\"timings_per_token\": true`, one request at a time "
         "after a warm-up. Phase I's \"What a streamed response carries\" and its first two rules, the hang and "
-        f"when a streamed request counts, apply as written. Why {CAP:,} tokens: at {CAP_M} the responses of "
+        "when a streamed request counts, apply as written. They describe the #33778 build's format, and the "
+        "server's files that write it have changed since; if the pilot finds this build's format other than "
+        f"that, a dated revision says so before the reader changes. Why {CAP:,} tokens: at {CAP_M} the responses of "
         f"{end[('m', 0)]} and {end[('m', 2)]} of Phase M's {P} prompts ended with answer text (no speculation "
         f"and depth 2), at {CAP:,} {end[('i', 0)]} and {end[('i', 2)]} of Phase I's, the same in every block of "
         "each run, so that the time to the answer and the share of responses that end can be read.",
@@ -971,7 +1036,8 @@ def section(v: dict, preds: list[str]) -> str:
         f"- **Q3:** Qwen4's setting's arm against Qwen3.6's, {lv(Q3_LEVEL)} %: Qwen4 faster, slower, or not "
         "shown. Qwen4 is faster than Qwen3.6 both without speculation and at their settings when Q1 and Q3 both "
         "show it faster, and slower at both when both show it slower, an intersection-union reading that needs "
-        "no correction for the two.",
+        "no correction for the two. Each model's setting is chosen on this run's data, which favours the arm "
+        "chosen; Q3 is read with that in mind.",
         "- **Q4:** when both settings are MTP depths, per prompt and block, the log ratio of Qwen4's setting's arm "
         "to its no speculation less the same for Qwen3.6, over the blocks in which all four requests counted, "
         f"{lv(Q4_LEVEL)} %: Qwen4's gain larger, smaller, or not shown. Not judged when either setting is no "
@@ -982,7 +1048,11 @@ def section(v: dict, preds: list[str]) -> str:
         "over its requests, beside the per-prompt estimate, since the two differ (depth 2 over no speculation, "
         f"Phase I {v['est_i'][2]:.4f} per prompt and {v['pool_i'][2]:.4f} pooled; Phase M {v['est_m'][2]:.4f} "
         f"and {v['pool_m'][2]:.4f}); the time from sending a request to its first streamed token (from its "
-        "steps), to its first answer chunk and to its last reasoning chunk, and its whole time; the responses "
+        "steps), to its first answer chunk (the first chunk whose answer text is not empty once whitespace is "
+        "stripped, after the last reasoning chunk; none if there is no such chunk) and to its last reasoning "
+        "chunk, and its whole time; each model's prompt tokens; because Q1 and Q3 compare responses of different "
+        "lengths, each such comparison over the first k tokens of both responses, k the fewer either generated "
+        "for that prompt, read from the steps, beside each model's response lengths; the responses "
         "that ended with answer text, by arm and kind; for the ten GSM8K prompts, whether the response's last "
         "number equals the dataset's answer (after `####`), and for the ten HumanEval prompts, whether the "
         "response's code passes the dataset's tests, and for these twenty the time per correct response; the "
@@ -992,10 +1062,17 @@ def section(v: dict, preds: list[str]) -> str:
         "per weight; every comparison by kind and over the prompts whose every response ended; clocks and power "
         "in decode windows; crashes by arm and class; every Xid line.",
         "The grading reads the sources `bench/prompts/H_PROMPTS_SOURCE.txt` pins, each checked against its "
-        "sha256 and each prompt's line against its `source_line_sha256` before use. The code runs after the run, "
-        "never during it, one response at a time in a separate Python process with no network (a new network "
-        f"namespace), in an empty temporary directory, with a time limit of {GRADE_TIMEOUT_S} s; a response "
-        "without a code block fails.",
+        "sha256 and each prompt's line against its `source_line_sha256` before use. GSM8K: the answer text "
+        f"alone, not the reasoning; its last match of `{GSM8K_NUMBER}`, commas removed, compared as a number "
+        "with the number after `####`; a response without answer text, or without a number in it, is wrong. "
+        "HumanEval: the last fenced Python block of the answer text; if it holds no `def` of the task's entry "
+        "point, it is appended to the task's prompt, and if it does, the import lines of the task's prompt are "
+        "put before it; then come the task's test and a call of its `check` on the entry point; a response "
+        "without such a block fails. The code runs after the run, never during it, one response at a time: in "
+        f"`{SANDBOX}`, with `$HOME` and the repository's path covered by an empty tmpfs and `/` remounted "
+        f"read-only, in an empty temporary directory, under limits of {RLIMIT_AS_GIB} GiB of address space, "
+        f"{RLIMIT_NPROC} processes and {RLIMIT_FSIZE_MIB} MiB a file written, in a process group of its own "
+        f"killed with SIGKILL at {GRADE_TIMEOUT_S} s; it passes when it exits with 0 in that time.",
         "**Decision.** None. Later phases keep Qwen4's file and the #33778 build, with MTP at depth 2 for one "
         "request at a time, as Phases M and I set them. Every outcome below leaves the settings as they are, and "
         "the README reports it:",
@@ -1014,29 +1091,36 @@ def section(v: dict, preds: list[str]) -> str:
         "**Predictions.** From `analysis/n_predictions.py`, a derivation and not evidence; the numbered list "
         "below is printed there word for word. Qwen4's from Phases M and I on the #33778 build: depth 2 over no "
         f"speculation {v['est_m'][2]:.4f} at {CAP_M} tokens and {v['est_i'][2]:.4f} at {CAP:,}, depth 3 "
-        f"{v['est_m'][3]:.4f} and {v['est_i'][3]:.4f}, and depth 2 over depth 3 {v['est_23_i']:.4f} in Phase I. "
-        "The build changes, so each range is widened on each side by the largest change in that depth's ratio "
-        f"one change has made here: at depth 2 {v['widen'][2]:.4f} and at depth 3 {v['widen'][3]:.4f}, Phase M's "
-        f"new head (`{M_REPORT}`), larger than #33778's {v['h33778']:.4f} at depth 2 (`{H_REPORT}`). Qwen3.6's "
-        f"gain at depth 2 from the qwen3.6 repository's {WORDS[v['sg_n']]} measurements: {srcs}; pooled decode "
-        "rates on Qwen3.6's UD-Q4_K_XL file with a head exported and quantised apart, at "
-        f"{sib['watts'][0]} ({sib['watts'][1]} {sib['watts'][2]}), on build {sib['build'][0]}, on ten prompts with "
-        f"every response cut at {sib['cap'][0]} tokens ({sib['cap'][1]} {sib['cap'][2]}), on another host. Their "
-        "range is widened on each side by the spread that repository found in one configuration measured twelve "
-        f"times in a day, {sib['span_lo'][0]} to {sib['span_hi'][0]} ({sib['span_lo'][1]} {sib['span_lo'][2]}), "
-        "and still holds none of the other differences: the host, the build, the file, the head's precision, the "
-        "cap and the prompts. It is a guess at the size, wide on purpose, and a firmer one at the direction. "
-        "Nothing has measured Qwen3.6 at depth 3 or either model without speculation on this build, so Q1 and Q3 "
-        "have no prediction.",
+        f"{v['est_m'][3]:.4f} and {v['est_i'][3]:.4f}, and depth 2 over depth 3 {v['est_23_m']:.4f} and "
+        f"{v['est_23_i']:.4f}. The build changes, so each range is widened on each side by the largest change "
+        f"one change has made here in that ratio: at depth 2 {v['widen'][2]:.4f} and at depth 3 "
+        f"{v['widen'][3]:.4f}, Phase M's new head (`{M_REPORT}`), larger than #33778's {v['h33778']:.4f} at "
+        f"depth 2 (`{H_REPORT}`), and for depth 2 over depth 3 the new head's {v['widen23']:.4f}. Qwen3.6's "
+        f"gain at depth 2 from the qwen3.6 repository's {WORDS[v['sg_n']]} measurements: {srcs}. They are pooled "
+        "decode rates, where this phase's verdicts are per-prompt estimates, which at depth 2 on Qwen4 ran "
+        f"{v['pp_ratio'][1]:.4f} times the pooled ratio in Phase I and {v['pp_ratio'][0]:.4f} in Phase M; the "
+        "range's ends are moved by those. They ran on Qwen3.6's UD-Q4_K_XL file with a head exported and "
+        f"quantised apart, at {sib['watts'][0]} ({sib['watts'][1]} {sib['watts'][2]} and {sib['watts2'][2]}), on "
+        f"build {sib['build'][0]}, on its {sib['prompts'][0]} ({sib['prompts'][1]} {sib['prompts'][2]}) with "
+        f"every response cut at {sib['cap'][0]} tokens ({sib['cap'][1]} {sib['cap'][2]}), on another host. The "
+        "range is then widened on each side by the spread that repository found in its DFlash at depth 2 "
+        f"measured twelve times in a day, {sib['span_lo'][0]} to {sib['span_hi'][0]} ({sib['span_lo'][1]} "
+        f"{sib['span_lo'][2]}), and still holds none of the other differences: the host, the build, the file, the "
+        "head's precision, the cap, the prompts and the estimator beyond the shift above. It is a guess at the "
+        "size, wide on purpose. A direction or a setting is predicted only where the stand-ins below make it at "
+        f"least {VERDICT_P} likely at both ends of its range. Nothing has measured Qwen3.6 at depth 3 or either "
+        "model without speculation on this build, so Q1 and Q3 have no prediction.",
         *preds,
         "Prediction 1 is scored on the counts, whatever the families give. Any other prediction is not scored "
         "when a comparison it uses is not judged or gives no verdict, or when it involves an arm that fails the "
         "crash rule; a range is scored on the point estimate rounded to two decimals, and a direction or a "
-        "setting on the verdict. With the stand-ins below and each ratio at the low end of its range, "
-        f"Qwen4's depths 2 and 3 are shown more than {worth} faster with probability "
-        f"{prob(v['pr'][('q4', 2)][1])} and {prob(v['pr'][('q4', 3)][1])}, Qwen3.6's depth 2 with "
-        f"{prob(v['pr'][('q36', 2)][1])}; with depth 2 over depth 3 at Phase I's ratio, Qwen4's setting is "
-        f"depth 2 with probability {prob(v['pr']['choice'])}.",
+        "setting on the verdict. With the stand-ins below, at the low and high ends of each range, the estimated "
+        f"error drawn as a t interval's is: Qwen4's depth 2 is more than {worth} faster with probability "
+        f"{prob(v['pr'][('q4', 2)][0])} and {prob(v['pr'][('q4', 2)][1])}, depth 3 with "
+        f"{prob(v['pr'][('q4', 3)][0])} and {prob(v['pr'][('q4', 3)][1])}, Qwen3.6's depth 2 with "
+        f"{prob(v['pr'][('q36', 2)][0])} and {prob(v['pr'][('q36', 2)][1])}; Qwen4's setting is depth 2 with "
+        f"{prob(v['pr']['choice'][0])} and {prob(v['pr']['choice'][1])}; and with both settings at depth 2 "
+        f"Qwen4's gain is shown larger with {prob(v['pr']['q4d'][0])} and {prob(v['pr']['q4d'][1])}.",
         "**Size and precision.** No Qwen3.6 request has run on this host, so each model's depth against its "
         "baseline takes Phase I's terms by prompt and block for that depth on the new file, its choice Phase I's "
         "depth 2 against depth 3, a comparison of the two models Phase I's depth 2 against no speculation (two "
@@ -1060,8 +1144,10 @@ def section(v: dict, preds: list[str]) -> str:
         f"{rh['middle']:.2f} h middle and {rh['high']:.2f} h high. The high bound is past the "
         f"{BUDGET_H:.0f} h aimed for, and holds only if Qwen3.6 runs every response to the cap at the lowest "
         "rate its repository measured, prompt processing included, on a larger file. The model file changes "
-        f"{v['switches']} times between consecutive arm-runs; loading a file not in the page cache adds to an "
-        "arm-run's start and is not in these figures. The build, the pilot, crashes and retries add to it. No "
+        f"{v['switches']} times between consecutive arm-runs. The two models' files hold {v['files_gb']:.1f} GB "
+        f"together and the host {v['ram_gib']} GiB of memory, so the page cache cannot hold both, and a server "
+        "whose file the arm-run before did not load reads it from disk, which adds to its start and is not in "
+        "these figures. The build, the pilot, crashes and retries add to it. No "
         f"crash is planned for: Phases M and I had none in {v['n_req'][0]:,} and {v['n_req'][1]:,} requests at "
         "stock clocks, but neither model has run on this build here.",
         "**Load pilot.** Before the run, `D_PILOT=load-n1`, with the offsets at 0, starts each of the six arms "
@@ -1071,14 +1157,21 @@ def section(v: dict, preds: list[str]) -> str:
         f"nothing, peak memory at least {MARGIN_MIB} MiB under the {CUDA_MIB:,} MiB CUDA reports, stock clocks, "
         "and every streamed request read as Phase I's rules require), and that each server's log names its "
         "arm's file and the architecture of its header, each MTP server creates its draft context against its "
-        "arm's file and drafts, no Qwen3.6 server places a tensor by `-ot`, the prompt each server renders for "
-        "the first prompt (`/apply-template`) ends with the opening its header's template gives, and each "
-        "response carries reasoning text. The pilot keeps counts and the checks' outcomes, and each server's "
-        "time from its start to ready, not the timings of a request, so that nothing from which a decode rate "
-        "could be derived is kept. A failed check is a fault of the harness, the build or the files: it is "
-        "repaired and the pilot run again. If either file does not load or an MTP server creates no draft "
-        "context on this build, this phase does not run as registered: a revision is registered before any "
-        "Phase N data. The run accepts a pilot of its own commit, or of an ancestor whose tree differs from the "
+        "arm's file, no Qwen3.6 server places a tensor by `-ot`, the prompt each server renders for the first "
+        "prompt (`/apply-template`) ends with the opening its header's template gives, and each response "
+        "carries reasoning text. And that MTP works, not only drafts: over its "
+        f"{WORDS[PILOT_PROMPTS]} prompts each MTP arm accepts at least {PILOT_ACCEPT_SHARE} times Qwen4's share "
+        f"of drafted tokens accepted over the same prompts in Phase I at its depth, "
+        + listed(f"{PILOT_ACCEPT_SHARE * v['pilot_acc'][d]:.3f} at depth {d}" for d in DEPTHS)
+        + f" (Qwen4's {listed(f'{v['pilot_acc'][d]:.3f}' for d in DEPTHS)}; the qwen3.6 repository's "
+        f"Qwen3.6 accepted {sib['acc2'][0]} at depth 2, {sib['acc2'][1]} {sib['acc2'][2]}), and no Qwen3.6 "
+        f"server's log holds \"{D2T_LOG}\". The pilot also records the Qwen4 server's resident memory and the "
+        "host's available memory. It keeps counts and the checks' outcomes, and each server's time from its "
+        "start to ready, not the timings of a request, so that nothing from which a decode rate could be derived "
+        "is kept. A failed check is a fault of the harness, the build or the files: it is repaired and the pilot "
+        "run again. If either file does not load, an MTP server creates no draft context, an MTP arm accepts "
+        "less than that share, or a Qwen3.6 server trims its draft vocabulary on this build, this phase does "
+        "not run as registered: a dated revision is registered before any Phase N data. The run accepts a pilot of its own commit, or of an ancestor whose tree differs from the "
         "run's in this file alone.",
         "**What the harness must do.** Beyond what Phase I's harness does:",
         f"- Build {BUILD_COMMIT} with Phase H's build steps and checks, write `{BUILD_RECORD}`, and check the "
@@ -1099,11 +1192,13 @@ def section(v: dict, preds: list[str]) -> str:
         "answer text and of the last chunk with reasoning text, beside the steps it keeps already (whose first "
         "gives the first token's time; `bench/i_stream.py` reads each chunk's receive time and channel); the "
         "load pilot keeps none of them.",
-        "- The grading, after the run and apart from it: the pinned GSM8K and HumanEval files fetched once and "
-        "checked against their sha256, each prompt's source line against its `source_line_sha256`, and the "
-        "HumanEval checks run as \"Described\" states, in a process with no network, in an empty temporary "
-        "directory, with the time limit; the grader's results kept beside the report and its code tested on "
-        "known passing and failing responses.",
+        "- The grading, after the run and apart from it, as \"Analysis\" states it: the pinned GSM8K and "
+        "HumanEval files fetched once and checked against their sha256, each prompt's source line against its "
+        "`source_line_sha256`; the grader's results kept beside the report. Its tests cover each rule: an answer "
+        "with commas, a negative and a decimal number, a number in the reasoning alone, no answer text, a block "
+        "with the entry point's `def` and one without, no block, a block after another; and the sandbox: a write "
+        "to `$HOME` fails, a read of the repository fails, a fork bomb is stopped, and no process survives the "
+        "time limit.",
         "- The load pilot's checks above, the rendered prompts read with `/apply-template`.",
         "- The report, `analysis/n_report.py`, with the families, rules, decision, predictions and the "
         "described figures, the pooled ratios beside the per-prompt ones, applying `choose` and the other rules "

@@ -52,6 +52,8 @@ Depth 2 over no speculation, Phase H's estimator (the mean of per-request log ra
 
 Depth 3 over no speculation, Phase H's estimator (the mean of per-request log ratios, a geometric mean over prompts): 1.4550 in Phase I and 1.4523 in Phase M. Pooled, each arm's tokens over its decode time summed over every request: 1.3473 and 1.3896.
 
+Acceptance, drafted tokens accepted over drafted, in Phase I: depth 2 0.602 over every request and 0.513 over the first 2 prompts, 0.5 of which is 0.256; depth 3 0.504 over every request and 0.406 over the first 2 prompts, 0.5 of which is 0.203.
+
 Depth 2 over depth 3 in Phase I: 0.9892. The pooled ratio weighs each prompt by its decode time and the per-prompt estimate weighs each prompt alike; in both runs the pooled one is the lower.
 
 ## Earlier effects of one change on MTP's gain, and Phase J's prompt processing
@@ -73,18 +75,22 @@ Phase J's prompt processing, mean over counted requests (`analysis/j_report_j1_2
 | base_low 103.3 | v4_audit_2026_08_25/README.md | 845 | |
 | n1 spec-mtp-n1 | v4_audit_2026_08_25/README.md | 843 | |
 | n4 spec-mtp-n4 | v4_audit_2026_08_25/README.md | 844 | |
+| n8 spec-mtp-n8 | v4_audit_2026_08_25/README.md | 846 | |
 | n4_q +2.0 % | v4_audit_2026_08_25/README.md | 1173 | |
+| acc2 78.4 % | README.md | 158 | |
 | dflash2 +26.3 % | README.md | 157 | |
 | draft_best 65.5 % | ERRATA.md | 659 | |
 | cap 300 | README.md | 40 | |
+| prompts ten committed prompts | README.md | 91 | |
 | build 3737e4137 | README.md | 18 | |
-| watts 350.00 W | BENCHMARK_ENV.md | 153 | |
+| watts 350 W | v4_audit_2026_08_25/README.md | 327 | |
+| watts2 350 W | v4_audit_2026_08_25/README.md | 807 | |
 
-Its 5 measurements of Qwen3.6's MTP at depth 2 against no speculation, pooled decode rates, run from 1.216 to 1.270, on Qwen3.6-35B-A3B UD-Q4_K_XL with a head exported and quantised apart (Q8_0 or Q4_K_M), build 3737e4137, every response cut at 300 tokens, ten prompts, 350.00 W, on another RTX 3090 and host. One configuration measured twelve times in a day spanned +17.3 % to +26.7 %, a factor of 1.0801; the range widened by it on each side runs from 1.1258 to 1.3718.
+Its 5 measurements of Qwen3.6's MTP at depth 2 against no speculation, pooled decode rates, run from 1.216 to 1.270, on Qwen3.6-35B-A3B UD-Q4_K_XL with a head exported and quantised apart (Q8_0 or Q4_K_M), build 3737e4137, every response cut at 300 tokens, ten prompts, 350 W, on another RTX 3090 and host. Its DFlash at depth 2 measured twelve times in a day spanned +17.3 % to +26.7 %, a factor of 1.0801. Here, at depth 2 on the new file, the per-prompt estimate over the pooled ratio was 1.0579 in Phase I and 1.0293 in Phase M. The range in per-prompt terms, its low end times the smaller of those and its high end times the larger, widened by the spread on each side: 1.1588 to 1.4511.
 
 ## Qwen4's ranges on the new build
 
-Each depth's ratio to no speculation in Phases M and I, widened on each side by the largest change in that depth's ratio one change has made here (the new head, Phase M, or #33778, Phase H): depth 2 by 1.0348, 1.3856 to 1.4893; depth 3 by 1.1157, 1.3017 to 1.6233.
+Each depth's ratio to no speculation in Phases M and I, widened on each side by the largest change in that depth's ratio one change has made here (the new head, Phase M, or #33778, Phase H): depth 2 by 1.0348, 1.3856 to 1.4893; depth 3 by 1.1157, 1.3017 to 1.6233. Depth 2 over depth 3, 0.9873 in Phase M and 0.9892 in Phase I, widened by the new head's shift of that ratio, 1.0782: 0.9157 to 1.0665.
 
 ## Planning variances
 
@@ -129,29 +135,35 @@ The model file changes 19 times between consecutive arm-runs over the six blocks
 
 ## Cost
 
-From `results/i1_20261212_075103`: an arm-run took 19.1 s beyond its requests. On average a request of no speculation took 6.11 s and generated 734 tokens, an arm-run 10.5 min; at depth 2 4.59 s, 743 tokens, 8.0 min; at depth 3 4.65 s, 745 tokens, 8.1 min. Nothing has measured Qwen3.6's file here. Its arms are bounded three ways: low, as long and as fast as Qwen4's arm of the same setting on the #33778 build; middle, as long as those, at the qwen3.6 repository's lowest rate without speculation, 103.3 tok/s (run M1's aggregate, prompt processing included, on a larger file of Qwen3.6), and with MTP at that rate times the low end of Qwen3.6's range, 1.1258; high, every response running to 2,048 tokens at those rates: 12.3, 11.2 and 11.2 min an arm-run in the middle and 33.5, 29.9 and 29.9 min high.
+From `results/i1_20261212_075103`: an arm-run took 19.1 s beyond its requests. On average a request of no speculation took 6.11 s and generated 734 tokens, an arm-run 10.5 min; at depth 2 4.59 s, 743 tokens, 8.0 min; at depth 3 4.65 s, 745 tokens, 8.1 min. Nothing has measured Qwen3.6's file here. Its arms are bounded three ways: low, as long and as fast as Qwen4's arm of the same setting on the #33778 build; middle, as long as those, at the qwen3.6 repository's lowest rate without speculation, 103.3 tok/s (run M1's aggregate, prompt processing included, on a larger file of Qwen3.6), and with MTP at that rate times the low end of Qwen3.6's range, 1.1588; high, every response running to 2,048 tokens at those rates: 12.3, 10.9 and 10.9 min an arm-run in the middle and 33.5, 29.0 and 29.0 min high.
 
 | bound | a block, min | six blocks, h |
 |---|---|---|
 | low | 53.1 | 5.31 |
-| middle | 61.2 | 6.12 |
-| high | 119.8 | 11.98 |
+| middle | 60.6 | 6.06 |
+| high | 118.2 | 11.82 |
+
+The two models' files hold 50.2 GB together; the host has 31 GiB of memory (`README.md`).
 
 A second square would take as long again, 10.62 h even at the low bound, past the 8 h aimed for, so one square is registered. Loading a file not in the page cache adds to an arm-run's start and is not in these figures.
 
 ## Probabilities
 
-Qwen4 at depth 2, at the low end of its range, 1.3856: shown faster with probability above 0.999, more than 1 % faster (the lower end above 1.01) with above 0.999.
-Qwen4 at depth 3, at the low end of its range, 1.3017: shown faster with probability above 0.999, more than 1 % faster (the lower end above 1.01) with above 0.999.
-Qwen3.6 at depth 2, at 1.1258: above 0.999 and above 0.999.
-Qwen4's choice: with depth 2 over depth 3 at Phase I's 0.9892, depth 2 is not shown more than 2 % slower, and is chosen, with probability above 0.999.
-Q4 with both settings at depth 2: the ratio of the gains from 1.0101 to 1.3229; at the low end shown above 1 with probability 0.091, so no direction is predicted unless that is at least 0.8.
+Each at both ends of its range, the estimated error drawn as a t interval's is, 6 blocks.
+
+Qwen4 at depth 2, 1.3856 to 1.4893: more than 1 % faster (the lower end above 1.01) with probability above 0.999 and above 0.999.
+Qwen4 at depth 3, 1.3017 to 1.6233: more than 1 % faster (the lower end above 1.01) with probability above 0.999 and above 0.999.
+Qwen3.6 at depth 2, 1.1588 to 1.4511: above 0.999 and above 0.999.
+Qwen4's choice, depth 2 over depth 3 from 0.9157 to 1.0665: depth 2 not shown more than 2 % slower, and chosen, with probability below 0.001 and above 0.999.
+Q4 with both settings at depth 2, the ratio of the gains from 0.9548 to 1.2852: shown above 1 with probability below 0.001 and above 0.999.
+
+A direction or a setting is predicted only where it is at least 0.8 likely at both ends.
 
 ## Predictions, as registered
 
 1. The known negative holds: no arm's text for a prompt differs between blocks beyond the share allowed.
-2. Q2, Qwen4: depths 2 and 3 are each faster than no speculation and more than 1 % faster, depth 2 rounding to 1.39 to 1.49 and depth 3 to 1.30 to 1.62.
-3. Qwen4's setting by Phase A's rule is depth 2.
-4. Q2, Qwen3.6: depth 2 is faster than no speculation and more than 1 % faster, rounding to 1.13 to 1.37. Depth 3 and Qwen3.6's setting are not predicted.
-5. Q4, if both settings are depth 2: Qwen4's gain over Qwen3.6's rounds to 1.01 to 1.32; its direction is not predicted.
-6. Q1 and Q3: no direction is predicted.
+2. Q2, Qwen4: depths 2 and 3 are each more than 1 % faster than no speculation, depth 2 rounds to 1.39 to 1.49 and depth 3 to 1.30 to 1.62.
+3. Qwen4's setting is not predicted: depth 2 over depth 3 rounds to 0.92 to 1.07.
+4. Q2, Qwen3.6: depth 2 is more than 1 % faster than no speculation, rounding to 1.16 to 1.45.
+5. Q4, if both settings are depth 2: Qwen4's gain over Qwen3.6's rounds to 0.95 to 1.29; its direction is not predicted.
+6. Q1 and Q3: no direction is predicted, nor Qwen3.6's gain at depth 3 or its setting.
