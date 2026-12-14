@@ -1173,6 +1173,15 @@ class Field:
         gap = max(b[0] - a[0] for a, b in zip(pts, pts[1:]))
         return sum((wa + wb) / 2 * (tb - ta) for (ta, wa), (tb, wb) in zip(pts, pts[1:])), gap
 
+    def gap(self, t0: float, t1: float):
+        """The longest interval between field 186's samples from the last at or before t0 to the
+        first at or after t1, or None without one on each side. `trapezoid`'s gap counts from its
+        interpolated ends, so a window of 50 ms inside a hole of seconds reads as no gap."""
+        i, j = bisect.bisect_right(self.ts, t0) - 1, bisect.bisect_left(self.ts, t1)
+        if i < 0 or j >= len(self.ts):
+            return None
+        return max((self.ts[k + 1] - self.ts[k] for k in range(i, j)), default=0.0)
+
 
 def decode_windows(data: dict) -> list[tuple]:
     """(arm, block, tag, start, end, tokens) for each request of a block's arm-run counted in that
@@ -1203,7 +1212,8 @@ def request_energies(data: dict, smp: dict, shift: float = 0.0) -> dict:
     f = Field(smp["field"])
     out: dict = {}
     for arm, b, t, lo, hi, n in decode_windows(data):
-        e, gap = f.trapezoid(lo + shift, hi + shift)
+        e, _ = f.trapezoid(lo + shift, hi + shift)
+        gap = f.gap(lo + shift, hi + shift)
         if e is not None and gap is not None and gap <= GAP_S:
             out[(arm, b, t)] = (e, hi - lo, n)
     return out
@@ -1227,7 +1237,8 @@ def decode_heat(data: dict, smp: dict) -> dict:
     rows: dict = {}
     for arm, b, t, lo, hi, n in decode_windows(data):
         key = (arm, limit_of(b))
-        e, gap = f.trapezoid(lo, hi)
+        e, _ = f.trapezoid(lo, hi)
+        gap = f.gap(lo, hi)
         if e is not None and gap is not None and gap <= GAP_S:
             x = ej.setdefault(key, [0.0, 0.0])
             x[0] += e

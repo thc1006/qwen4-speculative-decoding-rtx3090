@@ -75,14 +75,15 @@ def default_watts(arm, lim, p, rng):
 class KRun:
     """A k1 run directory. rate(arm, lim, pass, tag, rng) is a request's log rate; watts(arm, lim,
     pass, rng) the board's power over an arm-run's window; ratio(arm, lim, pass) the counter's rise
-    over the field-186 integral (1 by default)."""
+    over the field-186 integral (1.003 by default, within the tolerance, so that the report's
+    counter and field-186 columns differ)."""
 
     def __init__(self, rate=default_rate, watts=default_watts, ratio=None, seed=7):
         self.t = TG.scratch()
         self.dir = self.t / "results" / "k1_20261220_000000"
         self.dir.mkdir(parents=True)
         self.rng = random.Random(seed)
-        self.rate, self.watts, self.ratio = rate, watts, ratio or (lambda arm, lim, p: 1.0)
+        self.rate, self.watts, self.ratio = rate, watts, ratio or (lambda arm, lim, p: 1.003)
         self.recs, self.ksides, self.mans = {}, {}, {}
         self.crashes = {}                               # (arm, block, tag) -> crash fields
         self.edits = {}                                 # (arm, block, tag) -> row fields
@@ -450,6 +451,13 @@ class TheReadings(unittest.TestCase):
                          (None, f"fewer than {K2.MIN_PASSES} passes with an energy figure"))
 
 
+    def test_question_2_undecided_gives_the_registered_reason(self):
+        out = [{"judged": True}, {"judged": False, "gone": [f"t{i}" for i in range(K2.MAX_OUT + 1)]}]
+        self.assertEqual(KR.not_judged(out), "more than 10 prompts left out")
+        short = [{"judged": False, "gone": ["t1"], "short": [f"t{i}" for i in range(20)]}]
+        self.assertEqual(KR.not_judged(short), "fewer than 3 passes for more than 10 prompts")
+
+
 class TheKnownNegative(unittest.TestCase):
     def test_a_drift_past_1_percent_fails_it_and_question_3_gives_no_verdicts(self):
         last = KR.schedule()[-1][0]
@@ -631,9 +639,9 @@ class TheRequestWindows(unittest.TestCase):
 class TheNearRules(unittest.TestCase):
     """Phase A's rule from its near side. Depth 2's rate over depth 3's: 0.99 at 420 and 350 W (near),
     0.979 at 280 and 250 W (the estimate past 0.98, its one-sided 97.5 % bound not: near), 0.96 at
-    220 W (far at 97.5 %, near at question 1's level); passes alternate 0.8 % either way so that the
-    bounds are wide. And question 3's limit of least energy: depth 1's energy at 250 W 4 % above
-    220 W's with its windows' power 1 % noisy, past 1 / 0.98 as an estimate and not as a bound,
+    220 W (far at 97.5 %, near at question 1's level); passes 1 and 4 0.8 % up and 2 and 3 0.8 %
+    down, so that the bounds are wide and the known negative holds. And question 3's limit of least energy: depth 1's energy at 250 W 4 % above
+    220 W's, 2 % either way by pass, past 1 / 0.98 as an estimate and not as a bound,
     so 250 W, the higher near limit, is chosen."""
 
     R = {420: 0.99, 350: 0.99, 280: 0.979, 250: 0.979, 220: 0.96}
@@ -642,13 +650,15 @@ class TheNearRules(unittest.TestCase):
     def setUpClass(cls):
         def rate(arm, lim, p, tag, rng):
             if arm == N2:
-                return default_rate(N3, lim, p, tag, rng) + math.log(cls.R[lim]) + (0.008 if p % 2 else -0.008)
+                # passes 1 and 4 alike, so that the known negative (block 20 over block 1) holds
+                return default_rate(N3, lim, p, tag, rng) + math.log(cls.R[lim]) + (0.008 if p in (1, 4) else -0.008)
             return default_rate(arm, lim, p, tag, rng)
 
         def watts(arm, lim, p, rng):
             if arm == N1 and lim in (220, 250):
-                w = 0.992 * 220 * (1.04 if lim == 250 else 1.0)
-                return w * (1 + rng.gauss(0, 0.01))
+                # passes alternate 2 % either way at 250 W, so that the bound is wide and the
+                # estimate is not
+                return 0.992 * 220 * (1.04 * (1.02 if p % 2 else 0.98) if lim == 250 else 1.0)
             return default_watts(arm, lim, p, rng)
         cls.r = KRun(rate=rate, watts=watts).read()
 
