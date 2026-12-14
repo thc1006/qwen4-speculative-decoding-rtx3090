@@ -957,9 +957,9 @@ class TheDriverRunsH1(unittest.TestCase):
         p, out = self.drive(k, D_PILOT="load-h1")
         self.refused(k, p, out, "D_PILOT=load-h1 is a pilot of its own; unset D_RUN")
         p, out = self.drive(k, D_RUN="h2")
-        self.refused(k, p, out, "D_RUN=h2 is not d1, d2, d3, e1 or f1, nor g1, h1, i1 or m1")
+        self.refused(k, p, out, "D_RUN=h2 is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1, j1 or k1")
         p, out = self.drive(k, D_RUN=None, D_PILOT="load-h2")
-        self.refused(k, p, out, "D_PILOT=load-h2 is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1 or load-m1")
+        self.refused(k, p, out, "D_PILOT=load-h2 is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1, load-m1, load-j1 or load-k1")
         src = (ROOT / "bench" / "run_d.sh").read_text()
         self.assertIn(f"  h1) SEED=20261216\n      ARMS={','.join(H1_ARMS)}\n      REPEATS=6 ;;", src)
         self.assertIn(f"LOAD_H1={','.join(H1_ARMS)}\n", src)
@@ -1210,15 +1210,16 @@ class TheRunnerRecordsNoTokenChecksForH100(unittest.TestCase):
 
 
 class PhaseGsPredictionsIgnoreH100Records(unittest.TestCase):
-    """analysis/g_predictions.py counts the batch starts of the runs that check them:
-    h100's rows, whose batch_starts_ok is None, leave its three outputs byte-identical."""
+    """analysis/g_predictions.py counts the batch starts of the runs that check them, Phase G's arms
+    alone: h100's rows, whose batch_starts_ok is None, and Phase J's, on arms of its own, leave its
+    three outputs byte-identical."""
 
-    def outputs(self, extra_rows: list[dict]) -> dict:
-        gp = _load(ROOT / "analysis" / "g_predictions.py", f"g_predictions_h100_{len(extra_rows)}")
+    def outputs(self, extra_rows: list[dict], arm: str = "baseline") -> dict:
+        gp = _load(ROOT / "analysis" / "g_predictions.py", f"g_predictions_h100_{len(extra_rows)}_{arm}")
         t = TG.scratch()
         rec = t / "h1_x" / "sq1" / "baseline__rep0.json"
         rec.parent.mkdir(parents=True)
-        rec.write_text(json.dumps({"rows": extra_rows}))
+        rec.write_text(json.dumps({"arm": arm, "rows": extra_rows}))
         log = t / "h1_x" / "sq1" / "server_logs" / "baseline__rep0__s1.log"
         log.parent.mkdir()
         log.write_text("task.n_tokens = 120\n" * 3)
@@ -1251,6 +1252,9 @@ class PhaseGsPredictionsIgnoreH100Records(unittest.TestCase):
         moved = self.outputs(rows)
         self.assertNotEqual(moved["g_predictions_output_122880.md"],
                             (ROOT / "analysis" / "g_predictions_output_122880.md").read_text())
+        # the same rows on an arm of Phase J's, which checks batch starts on Phase G's prompts too: not counted
+        for name, text in self.outputs(rows, arm="baseline-pr33778-mtp1207").items():
+            self.assertEqual(text, (ROOT / "analysis" / name).read_text(), name)
 
 
 class TheReportReadsTheBuildSuffix(unittest.TestCase):

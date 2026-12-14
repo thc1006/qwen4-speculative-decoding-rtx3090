@@ -573,6 +573,17 @@ def _mtbench40() -> list[tuple[str, str, str]]:
 # bench/g_build/prompts_<ctx>/.
 G_TOP = {"131072": 130048, "122880": 121856, "114688": 113664}
 G_CTX_REGISTERED = "131072"
+# Phase J (PREREGISTRATION.md, Phase J; bench/J_HARNESS.md, item 2): Phase G's long
+# prompts at 65,536 and the top level alone, streamed but the -nostream arm's, on the
+# #33778 build and two model files. BENCH_STREAM=on with BENCH_PROMPTS=longctx is Phase
+# J's and no other phase's; it is read here, before the prompts are built. Its contexts
+# are 114,688 and the memory fallback's 106,496, each with its own manifest and files.
+J_LONG = (os.environ.get("BENCH_PROMPTS", "v1").strip().lower() == "longctx"
+          and _env_bool("BENCH_STREAM", False))
+J_TOP = {"114688": 113664, "106496": 105472}
+J_LEVELS_LOW = (65536,)
+if J_LONG:
+    G_TOP = dict(J_TOP)
 
 
 def g_manifest_name(ctx: str) -> str:
@@ -596,6 +607,8 @@ G_MANIFEST_SHA = ""
 # every tag of the registered list, before BENCH_ONLY_TAGS narrows it
 G_ALL_TAGS: list[str] = []
 G_PILOT_SET = os.environ.get("BENCH_PILOT_SET", "").strip().lower()
+# the load pilot's list a longctx run sends: Phase G's, or Phase J's
+PILOT_SET_OF = "j1" if J_LONG else "g1"
 G_ONLY_TAGS = [t.strip() for t in os.environ.get("BENCH_ONLY_TAGS", "").split(",") if t.strip()]
 
 
@@ -687,6 +700,8 @@ def _longctx() -> list[tuple[str, str, str]]:
     man = json.loads(raw)
     G_MANIFEST = man
     levels = [*G_LOW_LEVELS, G_TOP[CTX]]
+    # Phase J: Phase G's order with the requests at 1,024 and 16,384 left out
+    kept = [*J_LEVELS_LOW, G_TOP[CTX]] if J_LONG else levels
     # every prompt file built must be the manifest's, byte for byte
     pdir = here / "g_build" / g_prompts_dirname(CTX)
     by_file = {p["file"]: p for p in man["prompts"]}
@@ -702,6 +717,8 @@ def _longctx() -> list[tuple[str, str, str]]:
     for (short, doc_id), r in zip(g_doc_order(sources), G_WILLIAMS_ROWS):
         for li in rows[r]:
             level = levels[li]
+            if level not in kept:
+                continue
             p = next((x for x in man["prompts"] if x["doc"] == doc_id and x["length"] == level), None)
             if p is None:
                 sys.exit(f"{mname} has no prompt for {doc_id} at {level}")
@@ -717,16 +734,21 @@ def _longctx() -> list[tuple[str, str, str]]:
             out.append((tag, body["system"], body["user"]))
     G_ALL_TAGS[:] = [t for t, _, _ in out]
     if G_PILOT_SET:
-        if G_PILOT_SET != "g1":
-            sys.exit(f"BENCH_PILOT_SET={G_PILOT_SET!r} is not g1")
+        if G_PILOT_SET != PILOT_SET_OF:
+            sys.exit(f"BENCH_PILOT_SET={G_PILOT_SET!r} is not {PILOT_SET_OF}")
         if G_ONLY_TAGS:
             sys.exit("BENCH_PILOT_SET and BENCH_ONLY_TAGS are never combined")
         by_tag = {t: (t, s, u) for t, s, u in out}
         top = G_TOP[CTX]
-        want_tags = ["g_b1_1024", "g_b1_16384", "g_b1_65536", f"g_b1_{top}", f"g_c1_{top}", f"g_b2_{top}"]
+        if J_LONG:
+            # Phase J's load pilot: b1 at 65,536, b1 and c1 at the top level, b1 at 65,536 again
+            want_tags, again = ["g_b1_65536", f"g_b1_{top}", f"g_c1_{top}"], "g_b1_65536"
+        else:
+            want_tags = ["g_b1_1024", "g_b1_16384", "g_b1_65536", f"g_b1_{top}", f"g_c1_{top}", f"g_b2_{top}"]
+            again = "g_b1_16384"
         out = [by_tag[t] for t in want_tags]
-        G_META["g_b1_16384_r2"] = dict(G_META["g_b1_16384"])
-        out.append(("g_b1_16384_r2", by_tag["g_b1_16384"][1], by_tag["g_b1_16384"][2]))
+        G_META[f"{again}_r2"] = dict(G_META[again])
+        out.append((f"{again}_r2", by_tag[again][1], by_tag[again][2]))
     elif G_ONLY_TAGS:
         bad = [t for t in G_ONLY_TAGS if t not in G_ALL_TAGS]
         if bad:
@@ -743,6 +765,7 @@ def _longctx() -> list[tuple[str, str, str]]:
 # are, in the file's order, under its tag.
 H_PROMPT_FILE = "bench/prompts/h_prompts.jsonl"
 H_FILE_SHA = ""
+H_ALL_PROMPTS: list[tuple[str, str, str]] = []
 
 
 def _h100() -> list[tuple[str, str, str]]:
@@ -781,6 +804,8 @@ def _h100() -> list[tuple[str, str, str]]:
         G_META[tag] = {"kind": rec.get("kind")}
         out.append((tag, system, user))
     G_ALL_TAGS[:] = [t for t, _, _ in out]
+    # Phase K's settling sends the whole file in its order, whatever BENCH_ONLY_TAGS names
+    H_ALL_PROMPTS[:] = out
     if G_PILOT_SET:
         sys.exit("BENCH_PILOT_SET is Phase G's list; a load pilot of BENCH_PROMPTS=h100 sends the first two prompts")
     if G_ONLY_TAGS:
@@ -841,7 +866,7 @@ _LIMITS_RAW = os.environ.get("BENCH_REQUEST_LIMITS", "").strip()
 REQUEST_LIMITS: dict[int, int] | None = None
 if PROMPT_SET_NAME == "longctx":
     if _LIMITS_RAW:
-        REQUEST_LIMITS = parse_request_limits(_LIMITS_RAW, [*G_LOW_LEVELS, G_TOP[CTX]])
+        REQUEST_LIMITS = parse_request_limits(_LIMITS_RAW, [*(J_LEVELS_LOW if J_LONG else G_LOW_LEVELS), G_TOP[CTX]])
     for _m in G_META.values():
         _m["limit_s"] = REQUEST_LIMITS[_m["level"]] if REQUEST_LIMITS else REQUEST_TIMEOUT_DEFAULT
 elif PROMPT_SET_NAME == "h100":
@@ -864,6 +889,40 @@ DRIVER_PID_RAW = os.environ.get("BENCH_DRIVER_PID", "").strip()
 if DRIVER_PID_RAW and not re.fullmatch(r"[1-9][0-9]*", DRIVER_PID_RAW):
     sys.exit(f"BENCH_DRIVER_PID={DRIVER_PID_RAW!r} is not a pid")
 DRIVER_PID = int(DRIVER_PID_RAW) if DRIVER_PID_RAW else None
+# Phase K (bench/K_HARNESS.md, item 7): the block's power limit, which turns the rest on. Each
+# arm-run's energy window is two marks sent to bench/k_sampler.py (BENCH_K_SAMPLER, its directory),
+# the first after the warm-up (and the settling) and before the first request, the second after
+# the last response and before the server is told to stop; each request's send and receipt on
+# CLOCK_MONOTONIC; the enforced limit read through bench/k_power.py before each server starts and
+# after it stops, into BENCH_K_RUN's power.txt; and, with BENCH_K_SETTLE_FROM (CLOCK_MONOTONIC of
+# the limit's change), the invocation's first arm-run settles the card first, by BENCH_K_SETTLE's
+# rule, `C,SPAN,CAP,GAP,RESTARTS` (analysis/k2_predictions.py's numbers, which the driver passes). All of
+# it goes to OUT/k/<arm>__rep<r>.json beside the arm-run's record, which it leaves as it was.
+K_LIMIT = _env_int("BENCH_K_LIMIT", 0, 100, 450) if os.environ.get("BENCH_K_LIMIT", "").strip() else None
+K_SAMPLER = os.environ.get("BENCH_K_SAMPLER", "").strip()
+K_RUN = os.environ.get("BENCH_K_RUN", "").strip()
+K_SETTLE_FROM_RAW = os.environ.get("BENCH_K_SETTLE_FROM", "").strip()
+K_SETTLE_RAW = os.environ.get("BENCH_K_SETTLE", "").strip()
+K_SETTLE_FROM: float | None = None
+K_SETTLE: tuple[float, float, float, float, float] | None = None
+if K_LIMIT is None:
+    for _name in ("BENCH_K_SAMPLER", "BENCH_K_RUN", "BENCH_K_SETTLE_FROM", "BENCH_K_SETTLE"):
+        if os.environ.get(_name, "").strip():
+            sys.exit(f"{_name} is Phase K's: it needs BENCH_K_LIMIT")
+else:
+    if K_SETTLE_FROM_RAW:
+        if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", K_SETTLE_FROM_RAW):
+            sys.exit(f"BENCH_K_SETTLE_FROM={K_SETTLE_FROM_RAW!r} is not a CLOCK_MONOTONIC time in seconds")
+        K_SETTLE_FROM = float(K_SETTLE_FROM_RAW)
+    if K_SETTLE_RAW:
+        _m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?),([0-9]+),([0-9]+),([0-9]+(?:\.[0-9]+)?),([0-9])", K_SETTLE_RAW)
+        if not _m or not 0 < float(_m.group(2)) <= float(_m.group(3)):
+            sys.exit(f"BENCH_K_SETTLE={K_SETTLE_RAW!r} is not C,SPAN,CAP,GAP,RESTARTS with 0 < SPAN <= CAP")
+        K_SETTLE = tuple(float(x) for x in _m.groups())
+    if (K_SETTLE_FROM is None) != (K_SETTLE is None):
+        sys.exit("BENCH_K_SETTLE_FROM and BENCH_K_SETTLE go together: the change's time and the rule")
+K_SETTLE_PENDING = K_SETTLE_FROM is not None
+K_MARKS_MOD = None
 # how a crash's kernel log is read, after its server is stopped; {since} is the
 # server's start, in Unix seconds
 KERNEL_LOG_CMD = (os.environ.get("BENCH_KERNEL_LOG_CMD", "").strip()
@@ -1224,8 +1283,9 @@ NOSTREAM_SUFFIX = os.environ.get("BENCH_NOSTREAM_SUFFIX", "").strip()
 # how long a stream that broke waits for its server to exit before it is read as
 # a stream broken on a live server (`stream_server_gone`)
 STREAM_EXIT_WAIT_S = _env_int("BENCH_STREAM_EXIT_WAIT_S", 5, 0, 60)
-if STREAM and PROMPT_SET_NAME != "h100":
-    sys.exit(f"BENCH_STREAM=on is Phase I's (BENCH_PROMPTS=h100), not {PROMPT_SET_NAME}'s")
+# Phase J streams Phase G's long prompts (J_LONG, above)
+if STREAM and PROMPT_SET_NAME not in ("h100", "longctx"):
+    sys.exit(f"BENCH_STREAM=on is Phase I's (BENCH_PROMPTS=h100) and Phase J's (longctx), not {PROMPT_SET_NAME}'s")
 if NOSTREAM_SUFFIX:
     if not STREAM:
         sys.exit("BENCH_NOSTREAM_SUFFIX names the arms whose requests are not streamed: it needs BENCH_STREAM=on")
@@ -1261,8 +1321,9 @@ if bool(ALT_MODEL) != bool(MODEL_SUFFIX):
     sys.exit("BENCH_ALT_MODEL and BENCH_MODEL_SUFFIX go together: one names the second model file, "
              "the other the arms that load it")
 if MODEL_SUFFIX:
-    if PROMPT_SET_NAME != "h100":
-        sys.exit(f"BENCH_MODEL_SUFFIX is Phase M's and Phase I's (BENCH_PROMPTS=h100), not {PROMPT_SET_NAME}'s")
+    if PROMPT_SET_NAME != "h100" and not J_LONG:
+        sys.exit(f"BENCH_MODEL_SUFFIX is Phase M's and Phase I's (BENCH_PROMPTS=h100) and Phase J's (longctx, "
+                 f"streamed), not {PROMPT_SET_NAME}'s")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", MODEL_SUFFIX) or MODEL_SUFFIX in (".", ".."):
         sys.exit(f"BENCH_MODEL_SUFFIX={MODEL_SUFFIX!r} is not a name an arm may have; it becomes part of a "
                  f"treatment identity and of a filename")
@@ -1528,7 +1589,11 @@ H_BUILDS: dict = {}
 H_EXPECT: dict = {}
 H_STOCK_BUILD = H_ALT_BUILD = H_RECORD_REL = ""
 H_RECORD_SHA = os.environ.get("BENCH_BUILD_RECORD_SHA", "").strip().lower()
-if PROMPT_SET_NAME == "h100":
+# Phase J runs the #33778 build alone, its binaries held to the same record
+if PROMPT_SET_NAME == "h100" or J_LONG:
+    if J_LONG and os.environ.get("BENCH_PROMPT_FILE_SHA", "").strip():
+        sys.exit("BENCH_PROMPT_FILE_SHA is Phase H's (BENCH_PROMPTS=h100), not Phase J's: its prompts are "
+                 "Phase G's manifest's")
     if not BIN_SUFFIX:
         sys.exit("BENCH_PROMPTS=h100 runs two builds: it needs BENCH_ALT_SERVER_BIN and BENCH_BIN_SUFFIX")
     if not re.fullmatch(r"[0-9a-f]{64}", H_RECORD_SHA):
@@ -2472,7 +2537,8 @@ def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_D
     Phase I (BENCH_STREAM=on): every request asks for `timings_per_token`, and a
     streamed one (`stream`) for the stream and its usage, read by `chat_stream`;
     the non-streamed arm's body is the streamed one's with `stream` false and no
-    `stream_options`. Without BENCH_STREAM the body is every earlier run's."""
+    `stream_options`; Phase J's (J_LONG) is Phase G's, with no `timings_per_token`.
+    Without BENCH_STREAM the body is every earlier run's."""
     turns = user if isinstance(user, list) else [{"role": "user", "content": user}]
     body = {
         "model": "retest",
@@ -2488,7 +2554,9 @@ def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_D
         if stream:
             body["stream"] = True
             body["stream_options"] = {"include_usage": True}
-        body["timings_per_token"] = True
+        # Phase J's request that is not streamed sends Phase G's body unchanged
+        if stream or not J_LONG:
+            body["timings_per_token"] = True
     # token ids arrive through logprobs on this endpoint - see module docstring.
     # At a274a3948 a request with logprobs makes the server rank the whole
     # vocabulary for every generated token, inside predicted_ms, so a timed run
@@ -3857,6 +3925,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
     pilot (LOAD_STOPPED.json, exit 5). A request unanswered within its limit
     while its server is alive is a hang (HANG.json, exit 4).
     """
+    global K_SETTLE_PENDING
     extra = ARMS[arm_base(arm)]
     hardcap = arm_is_hardcap(arm)
     # Phase I: this arm's requests streamed (its warm-up's too), read by `chat_stream`
@@ -3870,6 +3939,13 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                  "cpus_requested": arm_cpus(arm) or None, "threads": int(THREADS) if THREADS else None,
                  "gpu_before": nvidia_smi(), "vram_temp_before": vram_temp(),
                  "servers": [], "crashed": [], "rows": [], "left_for_retry": [], "unanswered": []}
+    # Phase K: the arm-run's window, its limit's readings and its settling, kept beside the record
+    kr = ({"arm": arm, "repeat": rep, "block": BLOCK, "limit": K_LIMIT, "dir": OUT.name, "limit_reads": [],
+           "marks": {}, "requests": [], "starts": [], "stops": [], "settling": None, "settlings": [],
+           "settling_crashes": [], "window_instance": None}
+          if K_LIMIT is not None else None)
+    # Phase K: this arm-run settles the card first (the invocation's first, after a change)
+    settling = kr is not None and K_SETTLE_PENDING
     mem_peak = PeakMemory().start() if LOAD_PILOT else None
     t_arm0 = time.perf_counter()
     crashes_of: dict[str, list[dict]] = {}
@@ -3896,6 +3972,10 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                 inst = {"instance": k, "server_log": str(log_path.relative_to(OUT)), "t_start_unix": time.time()}
                 res["servers"].append(inst)
                 check_driver()
+                if kr is not None:
+                    kr["limit_reads"].append(k_limit_read(f"{OUT.name} {arm} rep{rep} s{k} before its start"))
+                    k_limit_stop(kr, res, results)
+                    kr["starts"].append({"instance": k, "t": time.monotonic()})
                 proc = start_server(extra, log_path, args_of_arm=extra, cpus=arm_cpus(arm),
                                     n_parallel=None, arm_env=arm_env_of(arm), server_bin=arm_server_bin(arm),
                                     model=arm_target(arm))
@@ -3929,6 +4009,27 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                             g_hang(res, results, arm, rep, "__warmup__", attempt, k, hung, inst, inst_rows,
                                    REQUEST_TIMEOUT_DEFAULT, REQUEST_TIMEOUT_DEFAULT, t_wu0, mem_before)
                         phase, err = "warmup", e
+            if phase is None and kr is not None and "start" not in kr["marks"]:
+                # Phase K: after a change of the limit the invocation's first arm-run settles the card
+                # on its warmed-up server; then the window's first mark, before the first request
+                if settling:
+                    srec, serr = k_settle(arm, rep, k, hardcap, streamed)
+                    kr["settlings"].append(srec)
+                    if serr is not None:
+                        if _is_timeout(serr) and proc.poll() is None:
+                            # a hang stops the run, as one in an arm-run does
+                            proc, hung = None, proc
+                            k_write(kr)
+                            g_hang(res, results, arm, rep, "__settling__", attempt, k, hung, inst, inst_rows,
+                                   limit, timeout, time.perf_counter(), mem_before)
+                        # a crash: the settling starts again on a new server, warmed up
+                        k_settle_crash(arm, rep, k, proc, inst, mem_before, "request", serr, kr, res, results)
+                        proc = inst = None
+                        continue
+                    settling = K_SETTLE_PENDING = False
+                    kr["settling"] = srec
+                kr["window_instance"] = k
+                kr["marks"]["start"] = k_mark(arm, rep, "start")
             if phase is None:
                 # Phase I: the log's parts before this request, so that its own part is known
                 pb = parts.count() if STREAM and parts is not None else None
@@ -3937,6 +4038,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                 t_req0 = time.perf_counter()
                 since_ready = t_req0 - inst["ready_perf"]
                 sent = True
+                k_send = time.monotonic()
                 try:
                     r = chat(sysmsg, usermsg, hardcap=hardcap, timeout=timeout, stream=streamed)
                 except StreamBroken as e:
@@ -3956,6 +4058,9 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                         g_hang(res, results, arm, rep, tag, attempt, k, hung, inst, inst_rows, limit, timeout,
                                t_req0, mem_before)
                     phase, err = "request", e
+                if kr is not None:
+                    kr["requests"].append({"tag": tag, "attempt": attempt, "instance": k, "t_send": k_send,
+                                           "t_recv": time.monotonic(), "answered": phase is None})
                 if phase is None:
                     r.update(tag=tag, doc=meta.get("doc"), level=meta.get("level"), limit_s=limit,
                              within_limit=r["wall_ms"] / 1000.0 <= limit, attempt=attempt,
@@ -3974,12 +4079,22 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                         _report(arm, rep, r)
                     i += 1
                     continue
+            if settling and phase in ("startup", "warmup"):
+                # Phase K: before one complete settling a crash is the settling's, not the arm-run's
+                k_settle_crash(arm, rep, k, proc, inst, mem_before, phase, err, kr, res, results)
+                proc = inst = None
+                continue
             # a crash: the server stopped, its log and kernel log read, the gate run
             t_crash = time.perf_counter()
             pid = proc.pid
             rc = proc.poll()
+            if kr is not None:
+                kr["stops"].append({"instance": k, "t": time.monotonic(), "why": phase})
             inst["teardown"] = _g_stop(proc, mem_before)
             proc = None
+            if kr is not None:
+                kr["limit_reads"].append(k_limit_read(f"{OUT.name} {arm} rep{rep} s{k} after its stop"))
+                k_limit_stop(kr, res, results)
             lp = OUT / inst["server_log"]
             text = lp.read_text(errors="replace") if lp.is_file() else ""
             klog, kerr, xl = wait_xid_lines(pid, inst["t_start_unix"])
@@ -4080,13 +4195,21 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                 print(f"    [{arm} rep{rep}] {len(res['crashed'])} crashes: {len(rest)} requests left for retry",
                       flush=True)
                 break
+        # Phase K: the window's second mark, after the last response, before the server is told to stop
+        if kr is not None and "start" in kr["marks"]:
+            kr["marks"]["end"] = k_mark(arm, rep, "end")
         ended = True
     finally:
         held = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
         try:
             if proc is not None:
+                if kr is not None:
+                    kr["stops"].append({"instance": inst["instance"], "t": time.monotonic(), "why": "end"})
                 inst["teardown"] = stop_server(proc, baseline_mib=mem_before)
                 proc = None
+                if kr is not None:
+                    kr["limit_reads"].append(k_limit_read(f"{OUT.name} {arm} rep{rep} s{inst['instance']} "
+                                                          f"after its stop"))
             # a pilot stopped mid-instance (DriverGone, TERM): its server is
             # stopped and its log loses the timing lines all the same
             if LOAD_PILOT and not ended and inst is not None and "server_log_sha256" not in inst:
@@ -4096,6 +4219,9 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
             if mem_peak is not None:
                 res["load_pilot"] = {**mem_peak.stop(), "arm_run_s": time.perf_counter() - t_arm0,
                                      "peak_interval_s": PEAK_INTERVAL_S}
+            if kr is not None:
+                kr["completed"] = ended
+                k_write(kr)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, held)
     if inst is not None:
@@ -4104,6 +4230,8 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
     res["gpu_after"] = nvidia_smi()
     res["vram_temp_after"] = vram_temp()
     res["server_pids"] = [s.get("server_pid") for s in res["servers"]]
+    if kr is not None:
+        k_limit_stop(kr, res, results)
     return res
 
 
@@ -4154,6 +4282,13 @@ def g_pilot_row(r: dict) -> dict:
     out["drafted_any"] = bool(r.get("draft_n"))
     if STREAM:
         out.update(i_pilot_fields(r))
+    if J_LONG:
+        # Phase J: the window lengths, from 32 tokens to the response's own, whose end could not be
+        # placed in its stream (empty when every one can), nothing timed
+        s = r.get("stream") if isinstance(r.get("stream"), dict) else None
+        final = ((s or {}).get("closing") or {}).get("timings")
+        n = final.get("predicted_n") if isinstance(final, dict) else None
+        out["j_unplaced"] = I_STREAM.unplaced(s.get("steps") or [], n) if s is not None else None
     if MODEL_SUFFIX:
         # Phase M: whether the two files' baselines, and the two heads at each depth, give the
         # same text is recorded from the pilot; a hash of the text, nothing timed
@@ -4315,7 +4450,238 @@ def arm_problems(arms: list[str]) -> list[str]:
     out += h_problems(arms)
     out += i_problems(arms)
     out += m_problems(arms)
+    out += j_problems(arms)
+    out += k_problems(arms)
     return out
+
+
+def k_problems(arms: list[str]) -> list[str]:
+    """Phase K's settings (bench/K_HARNESS.md, item 7): Phase M's requests on the new file alone,
+    not streamed, one at a time, under the zeroed crash gate with the block's limit, a driver,
+    the sampler's directory and the run's."""
+    if K_LIMIT is None:
+        return []
+    out = []
+    if PROMPT_SET_NAME != "h100" or STREAM or not RESUME or CONCURRENCY != 1:
+        out.append("BENCH_K_LIMIT runs Phase M's requests: BENCH_PROMPTS=h100, BENCH_RESUME=on, not streamed, "
+                   "one at a time")
+    if not MODEL_SUFFIX or os.path.realpath(ALT_MODEL) != os.path.realpath(TARGET):
+        out.append("BENCH_K_LIMIT runs the new file alone: BENCH_ALT_MODEL and MODEL_TARGET both name it")
+    off = sorted(a for a in arms if parse_arm(a) and not (parse_arm(a) or {}).get("alt_model"))
+    if off:
+        out.append(f"BENCH_K_LIMIT runs the new file alone: {', '.join(off)} would not load it")
+    gate_ok = zeroed_gate_clocks(CRASH_GATE) is not None
+    if not gate_ok:
+        out.append(f"BENCH_K_LIMIT={K_LIMIT}: the crash gate must be `bash bench/gpu_state.sh --expect-zeroed "
+                   f"GMAX,MMAX --limit {K_LIMIT}`, not {' '.join(CRASH_GATE)!r}")
+    driver_ok = DRIVER_PID is not None
+    if not driver_ok:
+        out.append("BENCH_K_LIMIT needs BENCH_DRIVER_PID, the driver that restores the limit")
+    if not K_SAMPLER or not (Path(K_SAMPLER) / "marks.fifo").exists():
+        out.append(f"BENCH_K_SAMPLER={K_SAMPLER!r} is not a running sampler's directory (no marks.fifo)")
+    if not K_RUN or not Path(K_RUN).is_dir():
+        out.append(f"BENCH_K_RUN={K_RUN!r} is not the run's directory")
+    if K_SETTLE_FROM is not None and LOAD_PILOT:
+        out.append("the load pilot does not settle the card: BENCH_K_SETTLE_FROM with BENCH_LOAD_PILOT=on")
+    return out
+
+
+# ---- Phase K: the limit, the marks and the settling ---------------------------------------
+K_POWER = ["python3", "bench/k_power.py"]
+
+
+def k_marks():
+    """bench/k_marks.py, loaded once, beside this file."""
+    global K_MARKS_MOD
+    if K_MARKS_MOD is None:
+        spec = importlib.util.spec_from_file_location("k_marks", Path(__file__).resolve().parent / "k_marks.py")
+        K_MARKS_MOD = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(K_MARKS_MOD)
+    return K_MARKS_MOD
+
+
+K_READ_TRIES = 3            # a reading that could not be made is made again, at most this often
+
+
+def k_limit_read(label: str) -> dict:
+    """The three readings of the limit, through bench/k_power.py, into the run's power.txt:
+    {"label", "t", "ok", "returncode", "line", "failed_reads"}; t is CLOCK_MONOTONIC before the read.
+    A reading that could not be made (k_power.py's exit 3, a timeout, a command that did not run) is
+    made again a second later, K_READ_TRIES times in all; a reading of another limit (exit 1) is not.
+    The failed reads are kept: an arm-run with one does not count (analysis/k_report.py)."""
+    failed = []
+    for _ in range(K_READ_TRIES):
+        t = time.monotonic()
+        try:
+            r = subprocess.run([*K_POWER, "read", str(K_LIMIT), "--run", K_RUN, "--label", label],
+                               capture_output=True, text=True, timeout=120)
+            rc, text = r.returncode, (r.stdout + r.stderr).strip()
+        except Exception as e:  # noqa: BLE001 - a read that cannot run is a read that failed
+            rc, text = None, f"{type(e).__name__}: {e}"
+        if rc in (0, 1):
+            break
+        failed.append({"t": t, "returncode": rc, "line": text})
+        time.sleep(1.0)
+    return {"label": label, "t": t, "ok": rc == 0 and not failed, "returncode": rc, "line": text,
+            "failed_reads": failed}
+
+
+def k_limit_stop(kr: dict, res: dict, results: list) -> None:
+    """A reading of the limit that is not the block's in all three readings stops the run at once
+    (LIMIT_CHANGED.json, exit 3): a limit changed under the run (the boot service's 450 W, a hand)
+    is not left to the next block's check. The window's record is written first."""
+    # a reading of another limit, or one that could not be made after its tries; a reading made on
+    # a later try leaves the arm-run without its count, and the run goes on
+    bad = [x for x in kr["limit_reads"] if x.get("returncode") != 0]
+    if not bad:
+        return
+    k_write(kr)
+    print(f"    [{kr['arm']} rep{kr['repeat']} {'LIMIT':13s}] {bad[0]['label']}: {bad[0]['line']}", flush=True)
+    _g_stop_run(res, "LIMIT_CHANGED.json", {"arm": kr["arm"], "repeat": kr["repeat"], "block": BLOCK,
+                                            "limit": K_LIMIT, "reads": bad}, 3, results)
+
+
+def k_label(arm: str, rep: int, end: str) -> str:
+    return f"{OUT.name}__{arm}__rep{rep}__{end}"
+
+
+def k_mark(arm: str, rep: int, end: str) -> dict:
+    r = k_marks().send(K_SAMPLER, k_label(arm, rep, end))
+    print(f"    [{arm} rep{rep} {'MARK ' + end:13s}] {'confirmed' if r['confirmed'] else r['why']}", flush=True)
+    return r
+
+
+def k_temps(path: Path, lo: float) -> list[tuple[float, float]]:
+    """(t, temperature) of every row of the sampler's state.csv at or after lo with a temperature."""
+    out = []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    head = lines[0].split(",") if lines else []
+    if "t" not in head or "temp_c" not in head:
+        return out
+    it, ic = head.index("t"), head.index("temp_c")
+    for ln in lines[1:]:
+        f = ln.split(",")
+        try:
+            t, c = float(f[it]), float(f[ic])
+        except (IndexError, ValueError):
+            continue
+        if t >= lo:
+            out.append((t, c))
+    return out
+
+
+def k_settled(temps: list[tuple[float, float]], now: float, first: float | None, rule) -> tuple[bool, dict]:
+    """The settling's rule at `now`: the last SPAN seconds lie wholly after the settling's first
+    request was sent (`first`), the sampler's 1 s record covers them with no gap above GAP (its
+    first row within GAP of the span's start, its last within GAP of now), and the most and the
+    least of its temperatures over them differ by at most C. (settled, what was read)."""
+    c_max, span, _, gap, _ = rule
+    win = [(t, c) for t, c in temps if now - span <= t <= now]
+    covered = (bool(win) and win[0][0] - (now - span) <= gap and now - win[-1][0] <= gap
+               and all(b[0] - a[0] <= gap for a, b in zip(win, win[1:])))
+    moved = (max(c for _, c in win) - min(c for _, c in win)) if win else None
+    after = first is not None and now - span >= first
+    ok = after and covered and moved is not None and moved <= c_max
+    return ok, {"rows": len(win), "covered": covered, "moved_c": moved, "after_first_request": after}
+
+
+def k_settle(arm: str, rep: int, k: int, hardcap: bool, streamed: bool) -> tuple[dict, BaseException | None]:
+    """After a change of the limit, before the first mark, on the warmed-up server: Phase H's prompts
+    in the file's order, one at a time, their responses kept apart and not analysed, until the rule
+    holds (checked between requests, so a request in flight always returns first) or CAP seconds
+    have passed since this settling's first request (each attempt after a crash its own). (the
+    settling's record, the error that ended it or None)."""
+    rule, since = K_SETTLE, K_SETTLE_FROM
+    state = Path(K_SAMPLER) / "state.csv"
+    rec = {"from": since, "rule": list(rule), "instance": k, "rows": [], "settled": False, "capped": False,
+           "error": None, "first_request": None}
+    start = time.monotonic()
+    rec["started_after_s"] = start - since
+    first = k_temps(state, since)
+    rec["temp_at_change"] = first[0][1] if first else None
+    j = 0
+    while True:
+        now = time.monotonic()
+        ok, seen = k_settled(k_temps(state, since), now, rec["first_request"], rule)
+        if ok or (rec["first_request"] is not None and now - rec["first_request"] >= rule[2]):
+            rec.update(settled=ok, capped=not ok, ended_after_s=now - since, last=seen,
+                       ended_after_first_s=None if rec["first_request"] is None else now - rec["first_request"])
+            break
+        tag, sysmsg, usermsg = H_ALL_PROMPTS[j % len(H_ALL_PROMPTS)]
+        t_send = time.monotonic()
+        if rec["first_request"] is None:
+            rec["first_request"] = t_send
+        try:
+            r = chat(sysmsg, usermsg, hardcap=hardcap, timeout=G_META.get(tag, {}).get("limit_s",
+                                                                                       REQUEST_TIMEOUT_DEFAULT),
+                     stream=streamed)
+        except Exception as e:  # noqa: BLE001 - its caller decides: a hang, or a crash at the first request
+            rec.update(error=f"{type(e).__name__}: {e}", error_tag=tag, ended_after_s=time.monotonic() - since)
+            return rec, e
+        rec["rows"].append({"tag": tag, "predicted_n": r.get("predicted_n"), "finish_reason": r.get("finish_reason"),
+                            "t_send": t_send, "t_recv": time.monotonic()})
+        j += 1
+    temps = k_temps(state, since)
+    rec["temp_at_end"] = temps[-1][1] if temps else None
+    win = [c for t, c in temps if t >= time.monotonic() - rule[1]]
+    rec["temp_span_c"] = [min(win), max(win)] if win else None
+    print(f"    [{arm} rep{rep} s{k} {'SETTLING':13s}] {len(rec['rows'])} requests, "
+          f"{'settled' if rec['settled'] else 'stopped at its cap'} after {rec['ended_after_s']:.0f} s", flush=True)
+    return rec, None
+
+
+
+def k_settle_crash(arm: str, rep: int, k: int, proc, inst: dict, mem_before, phase: str, err, kr: dict,
+                   res: dict, results: list) -> None:
+    """A crash while the card settles (its server's start, its warm-up or a settling request): kept by
+    limit, arm and class in the window's record, outside the crash rule and outside the arm-run's
+    crashes; the server stopped, its kernel log read, the block's crash gate run (a failure stops
+    the run, as after any crash); the caller then starts a server again, warms it up and settles
+    again, at most RESTARTS times (BENCH_K_SETTLE's last number, analysis/k2_predictions.py's
+    SETTLE_RESTARTS): the crash after them stops the run as Phase M's load failure does
+    (LOAD_STOPPED.json, exit 5)."""
+    pid, rc = proc.pid, proc.poll()
+    kr["stops"].append({"instance": k, "t": time.monotonic(), "why": f"settling {phase}"})
+    inst["teardown"] = _g_stop(proc, mem_before)
+    kr["limit_reads"].append(k_limit_read(f"{OUT.name} {arm} rep{rep} s{k} after its stop"))
+    k_limit_stop(kr, res, results)
+    klog, kerr, xl = wait_xid_lines(pid, inst["t_start_unix"])
+    codes = sorted({int(G_XID.search(x).group(1)) for x in xl}) if xl is not None else None
+    entry = {"limit": K_LIMIT, "arm": arm, "repeat": rep, "block": BLOCK, "instance": k, "server_pid": pid,
+             "phase": phase, "error": f"{type(err).__name__}: {err}", "returncode": rc,
+             "class": crash_class(codes, False), "xid_lines": xl, "xid_codes": codes,
+             "kernel_log_read": klog is not None, "kernel_log_error": kerr}
+    kr["settling_crashes"].append(entry)
+    print(f"    [{arm} rep{rep} s{k} {'SETTLING':13s}] CRASH ({phase}, class {entry['class']}): "
+          f"{type(err).__name__}", flush=True)
+    inst["wall_offset_end"] = _wall_offset()
+    _g_finish_instance(arm, rep, inst, [])
+    k_write(kr)
+    if CRASH_GATE:
+        gate = _g_gate(arm, rep, k)
+        entry["crash_gate"] = gate
+        k_write(kr)
+        if gate.get("returncode") != 0:
+            (OUT / "CRASH_GATE_FAILED").write_text(f"{arm} rep{rep} s{k} (settling)\n")
+            _g_stop_run(res, "RUN_FAILED.json",
+                        {"problems": [f"after {arm} rep{rep} instance {k} crashed while the card settled, "
+                                      f"{' '.join(CRASH_GATE)} failed, so the run stopped"],
+                         "stopped_by_crash_gate": True, "observed_arm_runs": len(results) + 1,
+                         "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, 3, results)
+    if len(kr["settling_crashes"]) > K_SETTLE[4]:
+        _g_stop_run(res, "LOAD_STOPPED.json",
+                    {"arm": arm, "repeat": rep, "block": BLOCK, "limit": K_LIMIT, "tag": "__settling__",
+                     "attempts": [{"attempt": i + 1, **{x: c.get(x) for x in ("instance", "phase", "class", "error")}}
+                                  for i, c in enumerate(kr["settling_crashes"])]}, 5, results)
+
+
+def k_write(kr: dict) -> None:
+    d = OUT / "k"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{kr['arm']}__rep{kr['repeat']}.json").write_text(json.dumps(kr, indent=2) + "\n")
 
 
 # the flags that set llama-server's batch or ubatch size, in any spelling
@@ -4326,9 +4692,12 @@ ZEROED_GATE = re.compile(r"[0-9]{3,5},[0-9]{3,5}")
 
 def zeroed_gate_clocks(gate: list[str]) -> str | None:
     """GMAX,MMAX when the crash gate is `bash bench/gpu_state.sh --expect-zeroed
-    GMAX,MMAX`, exactly; None for any other gate."""
-    if len(gate) == 4 and gate[:3] == ["bash", "bench/gpu_state.sh", "--expect-zeroed"] \
-            and ZEROED_GATE.fullmatch(gate[3]):
+    GMAX,MMAX`, exactly, or, under BENCH_K_LIMIT, the same with `--limit` and that
+    limit after it (Phase K: the gate reads the enforced limit too); None for any
+    other gate."""
+    tail = [] if K_LIMIT is None else ["--limit", str(K_LIMIT)]
+    if len(gate) == 4 + len(tail) and gate[:3] == ["bash", "bench/gpu_state.sh", "--expect-zeroed"] \
+            and ZEROED_GATE.fullmatch(gate[3]) and gate[4:] == tail:
         return gate[3]
     return None
 
@@ -4362,8 +4731,8 @@ def g_problems(arms: list[str]) -> list[str]:
                    f"`bash bench/gpu_state.sh --expect-zeroed GMAX,MMAX`, not {' '.join(CRASH_GATE)!r}")
     if DRIVER_PID is None:
         out.append("BENCH_PROMPTS=longctx needs BENCH_DRIVER_PID, the driver that restores the offsets")
-    if LOAD_PILOT and G_PILOT_SET != "g1":
-        out.append("a load pilot of BENCH_PROMPTS=longctx sends BENCH_PILOT_SET=g1's list")
+    if LOAD_PILOT and G_PILOT_SET != PILOT_SET_OF:
+        out.append(f"a load pilot of BENCH_PROMPTS=longctx sends BENCH_PILOT_SET={PILOT_SET_OF}'s list")
     if G_PILOT_SET and not LOAD_PILOT:
         out.append("BENCH_PILOT_SET is the load pilot's list: it needs BENCH_LOAD_PILOT=on")
     return out
@@ -4408,7 +4777,7 @@ def h_problems(arms: list[str]) -> list[str]:
 def i_problems(arms: list[str]) -> list[str]:
     """Phase I's settings (bench/I_HARNESS.md, item 8): h100's at 2,048 tokens, every
     arm on the alternate build, the requests streamed but the -nostream arm's."""
-    if not STREAM:
+    if not STREAM or PROMPT_SET_NAME != "h100":
         return []
     out = []
     if MAX_TOKENS != 2048:
@@ -4430,6 +4799,49 @@ def i_problems(arms: list[str]) -> list[str]:
     if old_file:
         out.append(f"BENCH_STREAM=on with BENCH_MODEL_SUFFIX runs the new file alone: {', '.join(old_file)} would "
                    f"load MODEL_TARGET")
+    return out
+
+
+def j_problems(arms: list[str]) -> list[str]:
+    """Phase J's settings (bench/J_HARNESS.md, item 2): Phase G's long prompts at 512
+    tokens, thinking on, no logprobs and cache_prompt false, streamed but the -nostream
+    arm's, every arm on the #33778 build, an arm ending with -mtp1207 on the new file and
+    every other on the old one, whose second splits are one file (the same inode), and
+    each binary the record's."""
+    if not J_LONG:
+        return []
+    out = []
+    if MAX_TOKENS != 512:
+        out.append(f"Phase J's requests send max_tokens 512, not BENCH_MAX_TOKENS={MAX_TOKENS}")
+    if LOGPROBS:
+        out.append("Phase J sends no logprobs: BENCH_LOGPROBS=off")
+    if CACHE_PROMPT != "off":
+        out.append(f"Phase J sends cache_prompt false: BENCH_CACHE_PROMPT=off, not {CACHE_PROMPT}")
+    if IGNORE_EOS or HARDCAP_SUFFIX:
+        out.append("Phase J: a response ends when the model stops or at 512 tokens, no hard cap")
+    if THINK != "on":
+        out.append("Phase J sends no chat_template_kwargs: thinking at the template's default, BENCH_THINK=on")
+    if NOSTREAM_SUFFIX != "-nostream":
+        out.append(f"Phase J: the arm whose requests are not streamed ends with -nostream, not "
+                   f"BENCH_NOSTREAM_SUFFIX={NOSTREAM_SUFFIX!r}")
+    if MODEL_SUFFIX != "-mtp1207":
+        out.append(f"Phase J: an arm on the new file ends with -mtp1207, not BENCH_MODEL_SUFFIX={MODEL_SUFFIX!r}")
+    stock_arms = sorted(a for a in arms if parse_arm(a) and not arm_is_alt_bin(a))
+    if stock_arms:
+        out.append(f"Phase J runs the #33778 build alone: {', '.join(stock_arms)} would run on the stock build")
+    for var, path, bld in (("LLAMA_SERVER_BIN", SERVER, H_STOCK_BUILD), ("BENCH_ALT_SERVER_BIN", ALT_SERVER, H_ALT_BUILD)):
+        if os.path.realpath(path) != os.path.realpath(H_EXPECT[bld]["server"]):
+            out.append(f"{var}={path} is not the {bld} build's llama-server, {H_EXPECT[bld]['server']} "
+                       f"(bench/h_builds.py)")
+    # the new file's directory holds the old file's second split as a hard link: one inode
+    try:
+        old2, new2 = target_files(TARGET)[1:], target_files(ALT_MODEL)[1:]
+        same = len(old2) == len(new2) == 1 and os.path.samefile(old2[0], new2[0])
+    except (SystemExit, OSError, IndexError):
+        same = False
+    if not same:
+        out.append("Phase J: the new file's second split is not the old file's second split (one device and "
+                   "inode), the hard link its arms open")
     return out
 
 
@@ -4457,7 +4869,8 @@ def m_problems(arms: list[str]) -> list[str]:
                    f"build")
     if not re.search(r"-00001-of-\d{5}\.gguf$", ALT_MODEL):
         out.append(f"BENCH_ALT_MODEL={ALT_MODEL!r} is not the first file of a split GGUF")
-    elif os.path.realpath(ALT_MODEL) == os.path.realpath(TARGET):
+    elif os.path.realpath(ALT_MODEL) == os.path.realpath(TARGET) and K_LIMIT is None:
+        # Phase K runs the new file alone and needs no other: MODEL_TARGET names it too (k_problems)
         out.append(f"BENCH_ALT_MODEL={ALT_MODEL!r} is MODEL_TARGET itself")
     else:
         m = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", ALT_MODEL)
@@ -4778,7 +5191,8 @@ def main() -> None:
             "peak_interval_s": PEAK_INTERVAL_S if LOAD_PILOT else None}
            if PROMPT_SET_NAME == "longctx" or RESUME else {}),
         # Phase H: the prompt file, each arm's binary and build, and what each build must be
-        **({"prompt_file": H_PROMPT_FILE, "prompt_file_sha256": H_FILE_SHA, "bin_suffix": BIN_SUFFIX,
+        **({"prompt_file": H_PROMPT_FILE, "prompt_file_sha256": H_FILE_SHA} if PROMPT_SET_NAME == "h100" else {}),
+        **({"bin_suffix": BIN_SUFFIX,
             "arm_build": {a: arm_build(a) for a in arms}, "arm_server_bin": {a: arm_server_bin(a) for a in arms},
             "build_record": {"path": H_RECORD_REL, "sha256": H_RECORD_SHA},
             "build_expect": {b: {"commit": x["commit"], "server_sha256": x["server_sha256"],
@@ -4794,10 +5208,15 @@ def main() -> None:
             "arm_streamed": {a: arm_is_streamed(a) for a in arms},
             "request_body": {"streamed": {"stream": True, "stream_options": {"include_usage": True},
                                           "timings_per_token": True},
-                             "not_streamed": {"stream": False, "timings_per_token": True}},
+                             "not_streamed": {"stream": False} if J_LONG else {"stream": False,
+                                                                              "timings_per_token": True}},
             "stream_exit_wait_s": STREAM_EXIT_WAIT_S,
             "client_cpus": sorted(os.sched_getaffinity(0))}
            if STREAM else {}),
+        # Phase K: the block's limit, the sampler's directory, and the settling's change and rule
+        **({"k": {"limit": K_LIMIT, "sampler": K_SAMPLER, "run": K_RUN, "settle_from": K_SETTLE_FROM,
+                  "settle": list(K_SETTLE) if K_SETTLE else None, "mark_wait_s": k_marks().MARK_WAIT_S}}
+           if K_LIMIT is not None else {}),
         "fit_target": FIT_TARGET or None,
         "ordering": {
             "latin": "cyclic rotation, validated position-balanced before the run",

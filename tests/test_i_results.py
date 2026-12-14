@@ -30,6 +30,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import i_results as IR  # noqa: E402
+import j_results as JRS  # noqa: E402
 import m_results as MR  # noqa: E402
 
 RESULTS = "### Phase I results, "
@@ -38,6 +39,7 @@ PILOT = ROOT / "results" / "pilot" / "iload_20261212_072020"
 REPORT = ROOT / "analysis" / "i_report_i1_20261212_075103.md"
 CHAIN_REPORT = ROOT / "results" / "chain_i_20261212" / "chain_i1_20261212_075003" / "i_report.md"
 M_RUN = ROOT / "results" / "m1_20261210_164550"
+J_RUN = ROOT / "results" / "j1_20261213_055404"
 PIECES = ROOT / "analysis" / "h_prompts_pieces.md"
 README_HEADING = "### I: MTP depth on responses of up to 2,048 tokens"
 README_ANCHOR = "(#i-mtp-depth-on-responses-of-up-to-2048-tokens)"
@@ -47,9 +49,11 @@ ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 PHASES_WITH_I = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+I\b")
 # four-decimal figures of Phase I's report that the README states for other phases
 ELSEWHERE = ("0.8200", "0.9988", "0.9996", "1.0003", "1.3698")
-# sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`)
-README_OUTSIDE_SHA = "2b61e075724f762de4e13844e3b18c2c433c9c0d047ec9b7141219dbfc098c63"
-XID_OUTSIDE_SHA = "4cd68772d21c475137a6a6bef485e68f6c1897e3bf5c4f3ffaff8c0cd2198b9a"
+# sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`); updated
+# with Phase J's results, whose printed parts took in Phase G's bullet, row and setting and the bullet on
+# long prompts, which named Phase G alone until then
+README_OUTSIDE_SHA = "1264357b89bf162e41be545a6113deead8d796e1178f7ecf482f75d00e7ee153"
+XID_OUTSIDE_SHA = "49d5b0839bbe15fd5e23ff003a679467b9a769df6aaac94e054ab224d8a4ad78"
 BASE = "baseline-pr33778-mtp1207"
 NOSTREAM = "spec-mtpe-n2-pr33778-mtp1207-nostream"
 DEPTHS = (1, 2, 3, 4)
@@ -95,8 +99,9 @@ def joined(text: str) -> str:
 
 
 def outside(text: str, i_texts: dict) -> str:
-    """`text` with every part analysis/i_results.py and analysis/m_results.py print taken out."""
-    for block in list(i_texts.values()) + list(MR.texts(M_RUN).values()):
+    """`text` with every part analysis/i_results.py, analysis/m_results.py and analysis/j_results.py
+    print taken out."""
+    for block in list(i_texts.values()) + list(MR.texts(M_RUN).values()) + list(JRS.texts(J_RUN).values()):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 
@@ -243,6 +248,10 @@ class TheResults(unittest.TestCase):
             first, rest = REPORT.read_bytes().split(b"\n", 1)
             self.assertEqual(out, first + b"\n- the runner that ran is not byte-identical to bench/retest_runner.py in "
                              b"this tree\n" + rest)
+            # and the runner in this tree named as the one that ran: no line added, whichever runner ran
+            man["runner_sha256"] = hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest()
+            (d / "sq1" / "manifest.json").write_text(json.dumps(man))
+            self.assertEqual(self.report_of(d), REPORT.read_bytes())
         finally:
             shutil.rmtree(top, ignore_errors=True)
 
@@ -554,7 +563,15 @@ class TheTexts(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.t = IR.texts(RUN)
+        # analysis/i_results.py's checks stop it with SystemExit, which unittest does not catch in a class's setup: it
+        # would end the whole run, every later module unrun; it is kept here and fails each test instead
+        try:
+            cls.t, cls.stopped = IR.texts(RUN), None
+        except SystemExit as e:
+            cls.t, cls.stopped = {}, str(e)
+
+    def setUp(self):
+        self.assertIsNone(self.stopped, self.stopped)
 
     def test_the_script_runs_and_prints_each_text(self):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "i_results.py"), str(RUN.relative_to(ROOT))],
@@ -590,7 +607,8 @@ class TheTexts(unittest.TestCase):
                 else:
                     kinds["paragraph"] += 1
                     self.assertEqual(text.count("\n\n" + block + "\n\n"), 1)
-        self.assertEqual(kinds, {"paragraph": 4, "bullet": 5, "row": 2})
+        # the parts that list Phase I with Phase J are analysis/j_results.py's (tests/test_j_results.py)
+        self.assertEqual(kinds, {"paragraph": 0, "bullet": 1, "row": 1})
 
     def test_each_part_stands_after_the_one_it_follows(self):
         # Phase I's bullet and row follow Phase M's, and its section follows Phase M's
@@ -603,9 +621,11 @@ class TheTexts(unittest.TestCase):
                                                                                           "section"] + "\n\n"), 1)
 
     def test_the_xid_paragraph_is_the_scripts(self):
+        # a paragraph of its own, followed by a later phase's or at the end
         text = (ROOT / "docs" / "xid_findings.md").read_bytes().decode("utf-8")
         block = self.t["docs/xid_findings.md, Phase I"]
-        self.assertTrue(text.endswith("\n\n" + block + "\n"))
+        self.assertEqual(text.count("\n\n" + block + "\n"), 1)
+        self.assertTrue("\n\n" + block + "\n\n" in text or text.endswith("\n\n" + block + "\n"))
         self.assertEqual(text.count("Phase I"), block.count("Phase I"))
 
     def test_no_other_readme_part_names_phase_i(self):
@@ -622,8 +642,8 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(sorted(x for x in figs if x in text), sorted(ELSEWHERE))
 
     def test_the_readme_outside_the_printed_parts_is_frozen(self):
-        # an unmarked sentence added or changed anywhere outside Phase M's and Phase I's printed parts
-        # fails here, until this digest is updated on purpose
+        # an unmarked sentence added or changed anywhere outside Phase M's, Phase I's and Phase J's
+        # printed parts fails here, until this digest is updated on purpose
         text = outside(readme(), self.t)
         self.assertEqual(hashlib.sha256(text.encode("utf-8")).hexdigest(), README_OUTSIDE_SHA)
 
@@ -643,7 +663,8 @@ class TheTexts(unittest.TestCase):
         sec = readme_i_section(readme())
         self.assertTrue(sec.startswith("\n" + README_HEADING + "\n"))
         after = readme()[readme().index(sec) + len(sec):]
-        self.assertTrue(after.startswith("\n## The crashes\n"))
+        # Phase J's section follows Phase I's
+        self.assertTrue(after.startswith("\n" + JRS.README_HEADING + "\n"))
 
 
 class TheTextsRefuse(unittest.TestCase):
