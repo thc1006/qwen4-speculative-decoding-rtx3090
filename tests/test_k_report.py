@@ -485,18 +485,21 @@ class TheCrashRuleByHand(unittest.TestCase):
     D_CRASH = {"kernel_log_read": True, "xid_codes": [109], "n4_checkpoint": True}
 
     def attempts(self, own: int, base: int, own_tokens: int = 100) -> list[dict]:
+        """100 requests an arm at 280 W, `own` of depth 3's and `base` of no speculation's crashed;
+        each of depth 3's sent `own_tokens` prompt tokens, each of no speculation's 100."""
         b = KR.block_of(280, 1)
-        out = [{"arm": a, "block": b, "tokens": tok, "crash": None}
-               for a, tok in ((N3, own_tokens), (BASE, 100)) for _ in range(100)]
-        out += [{"arm": N3, "block": b, "tokens": own_tokens, "crash": dict(self.D_CRASH)} for _ in range(own)]
-        out += [{"arm": BASE, "block": b, "tokens": 100, "crash": dict(self.D_CRASH)} for _ in range(base)]
+        out = []
+        for arm, k, tok in ((N3, own, own_tokens), (BASE, base, 100)):
+            out += [{"arm": arm, "block": b, "tokens": tok, "crash": dict(self.D_CRASH) if i < k else None}
+                    for i in range(100)]
         return out
 
     def test_no_speculations_crashes_offset_a_depths(self):
         self.assertEqual(KR.M.crash_counts_as(self.D_CRASH, N3), "D")
         x = KR.crash_rule(self.attempts(12, 12))[(N3, 280)]
         self.assertEqual((x["own"], x["base"]), (12, 12))
-        self.assertAlmostEqual(x["p"], 0.5775, places=3)
+        # P(X >= 12) for X ~ Binomial(24, 1/2): (1 + C(24, 12) / 2 ** 24) / 2
+        self.assertAlmostEqual(x["p"], (1 + math.comb(24, 12) / 2 ** 24) / 2)
         self.assertFalse(x["failing"])
         x = KR.crash_rule(self.attempts(12, 0))[(N3, 280)]
         self.assertTrue(x["failing"])
@@ -591,7 +594,9 @@ class TheRequestWindows(unittest.TestCase):
         smp = clean()["data"]["sampler"]
         f = KR.Field(smp["field"])
         pts = [(t, w) for t, w, _, _ in smp["field"]]
-        for t0, t1 in ((1040.03, 1040.09), (1100.0, 1112.5), (900.0, 1001.0), (1200.11, 1200.11 + 0.05)):
+        # the third window runs from the floor's 32 W into the warm-up's 400 W
+        for t0, t1 in ((1040.03, 1040.09), (1100.0, 1112.5), (1033.5, 1034.5), (900.0, 1001.0),
+                       (1200.11, 1200.11 + 0.05)):
             self.assertEqual(f.trapezoid(t0, t1), KR.P.trapezoid(pts, t0, t1))
 
     def test_a_gap_in_field_186_leaves_a_request_out(self):

@@ -325,12 +325,66 @@ KH-62, KH-63).
 ## The report: `analysis/k_report.py`
 
 `python3 analysis/k_report.py results/k1_<stamp>` prints the report, the same
-bytes from the same directory, exit 0 with verdicts and 1 without. Every
-level, count and threshold is `analysis/k2_predictions.py`'s; the agreement's
-0.4 % is its `tolerance` of the probe's windows. Tests in
-`tests/test_k_report.py` build synthetic run directories (`KRun`: the 20
-blocks' records and window records, the sampler's three records, the floors
-and the driver's files) whose answers are known, and check:
+bytes from the same directory, exit 0 with verdicts and 1 without; a reading
+that fails exits 3 with nothing on stdout, so that it cannot read as a run
+without verdicts. Every level, count and threshold is
+`analysis/k2_predictions.py`'s (the crash rule's 0.05 as its `CRASH_P`, equal
+to Phase G's); the agreement's 0.4 % is its `tolerance` of the probe's
+windows.
+
+What the report reads beyond the section's words, each a reading of the
+registration:
+
+- A window has an energy figure only when every request of its block's
+  arm-run counted at its first attempt, not only was answered there: a request
+  answered but not counted (a degraded draft, a server not the registered one)
+  is sent again in a retry, and its window then no longer covers the arm-run's
+  counted requests alone.
+- Only the blocks' windows (`bNN`) are read: the warm-up's is not a block's,
+  and a retry's covers a few requests, whose energy would otherwise stand for
+  the block's arm-run over its 100 requests' tokens.
+- A block whose directory is missing is a gate; an arm-run whose window record
+  is missing is listed among the windows without an energy figure.
+- The manifest's schedule is compared with the block's registered order (the
+  arms' mapping compares equal in any order).
+- A floor is taken only when `floor_marks.txt` records the card at P8 for it
+  and both its marks confirmed, each mark was read once without error, field
+  186 has no gap over 0.25 s between them, and every 1 s row between them
+  gives P-state 8; otherwise it is described with its reasons and not taken.
+- Every window whose counter rose and whose field-186 integral exists gives its
+  two readings, an energy figure or not: the readings table, the list of
+  windows outside the tolerance (each with its counter, integral and ratio),
+  prediction 3 and the outcome of a limit failing in more than one pass read
+  them.
+- Every energy figure stands beside itself less the floor times its span: the
+  windows' counter and integral, and each request's decode window from field
+  186, as read and with its ends moved one update of field 186 earlier and
+  later. A request's window with a gap over 0.25 s in field 186 gives no
+  figure.
+- The board in decode windows (power, clocks, temperature, fan and clock event
+  reasons) is read over each counted request's window, the `predicted_ms`
+  before its response came, by arm and limit, beside the same over the
+  windows mark to mark.
+- The two ends of the known negative on energy: each reading's ratio of the
+  last block's window to the first's, and the requests' decode-window energy
+  per token, last over first per prompt, with a 90 % interval over prompts
+  (one window at each end gives no interval of its own).
+- The trade-off's "rate not shown more than 2 % lower" is the lower bound of
+  question 3's two-sided 99.69 % interval above 0.98.
+- The sensitivity without each block's first arm-run is described from two
+  passes, not the families' three, with estimates and intervals and no
+  verdicts: in the registered schedule each arm is first in one block at each
+  limit, so every pair of question 1 keeps two passes of four. With two passes
+  an energy interval has one degree of freedom and says nothing; the estimates
+  are what it describes.
+- Prediction 2 with no (prompt, pass) pair in which both requests counted is
+  not scored; question 2 not decided gives the registered reason (more than
+  ten prompts left out, or fewer than three passes for more than ten).
+
+Tests in `tests/test_k_report.py` build synthetic run directories (`KRun`: the
+20 blocks' records and window records, the sampler's three records, the floors
+at P8, the warm-up's window and the driver's files) whose answers are known,
+and check:
 
 - a clean run: every family judged, each question's verdicts, question 2's and
   question 3's choices, the outcomes, the two ends' energy, the sensitivity's
@@ -340,25 +394,34 @@ and the driver's files) whose answers are known, and check:
   passes, and its rates still count, and the outcome of a limit failing in
   more than one pass is stated; within it they count; readings that give
   different verdicts, or different choices, give none;
-- the known negative failing for one arm: question 3 gives no verdicts and
-  questions 1 and 2 stand;
+- one request not counted at its first attempt takes its window's figure and
+  leaves the other 99 requests' rates; the warm-up's window and a retry's are
+  not read;
+- the floors, each condition shown failing; the requests' windows read as
+  `nvml_energy_reads` reads them, a gap leaving a request out, the floor
+  subtracted, and the decode windows' power;
+- the known negative failing for one arm, and failing on its interval with
+  its estimate inside: question 3 gives no verdicts and questions 1 and 2
+  stand;
 - the crash rule: one depth's D crashes at one limit fail it there alone, and
   its comparisons and question 2 at that limit are not judged; a failure that
-  rests on unreadable kernel logs is said to;
-- question 2 on the energy and the limit of least energy at a limit other than
-  220 W;
+  rests on unreadable kernel logs is said to; no speculation's crashes offset
+  a depth's, and the weight is prompt tokens, not requests;
+- Phase A's rule from its near side: question 2 with a depth near on its
+  bound though not on its estimate, and far at 97.5 % though near at question
+  1's level; question 3's limit of least energy taking the higher near limit;
+  question 2 on the energy and the limit of least energy at a limit other
+  than 220 W;
 - the two controls, the text and the capped power, each shown both ways;
-- a run without RUN_COMPLETE, or with POWER_NOT_RESTORED or
-  OFFSETS_NOT_RESTORED, gives no verdicts and scores prediction 1 alone; each
-  env.txt line the gates read, changed, gives no verdicts, and the model and
-  clone lines count as material for prediction 1;
+- every gate, each shown with the unchanged run passing: each env.txt line
+  the gates read, the control's commit check, a run under a pilot directory,
+  RUN_COMPLETE, STOPPED.txt, OFFSETS_NOT_RESTORED, POWER_NOT_RESTORED, the
+  end's clock-state check, each block's HANG.json, DRIVER_GONE.json,
+  LOAD_STOPPED.json and LIMIT_CHANGED.json, and a missing block directory; the
+  model and clone lines count as material for prediction 1; a run without
+  verdicts scores prediction 1 alone; a failed reading exits 3;
 - the registered predictions read as data from the section, and each scored
   hit, missed and not scored.
 
-The sensitivity without each block's first arm-run is described from two
-passes, not the families' three: in the registered schedule each arm is first
-in one block at each limit, so every pair of question 1 keeps two passes of
-four without them.
-
 Each of the report's guards has a mutation in `tests/mutate.py` (the `KR-`
-entries).
+entries), each killed by its test's assertion.
