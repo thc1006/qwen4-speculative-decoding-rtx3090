@@ -415,15 +415,18 @@ class TheReadings(unittest.TestCase):
 
     def test_windows_outside_the_tolerance_leave_too_few_passes(self):
         tol = KR.tolerance()
-        # depth 1's counter reads 1.5 tolerances high at 350 W in three passes of four
-        bad = {(N1, 350, p) for p in (1, 2, 3)}
+        # depth 1's counter reads 1.5 tolerances high at 350 W in two passes of four: two passes left,
+        # enough for an interval and short of the three a comparison needs
+        bad = {(N1, 350, p) for p in (1, 2)}
         r = KRun(ratio=lambda arm, lim, p: math.exp(1.5 * tol) if (arm, lim, p) in bad else 1.0).read()
         x = r["cs"][("q1", N1, BASE, 350)]
-        self.assertEqual(x["energy"]["counter"]["n"], 1)
+        self.assertEqual(x["energy"]["counter"]["n"], 2)
+        self.assertIsNotNone(x["energy"]["counter"]["m"])
+        self.assertFalse(x["energy"]["counter"]["judged"])
         self.assertIsNone(x["verdict_energy"])
         self.assertEqual(x["verdict_rate"], "higher")          # its rates still count
-        self.assertEqual(sum(1 for (a, b), v in r["rd"].ratio.items() if abs(v) > tol), 3)
-        self.assertIn("The windows at 350 W differ by more than the tolerance in passes 1, 2, 3: the next step is a "
+        self.assertEqual(sum(1 for (a, b), v in r["rd"].ratio.items() if abs(v) > tol), 2)
+        self.assertIn("The windows at 350 W differ by more than the tolerance in passes 1, 2: the next step is a "
                       "registered revision with an external meter before energy is read again at that limit.",
                       outcomes(r))
         # within the tolerance, the same windows count
