@@ -379,7 +379,11 @@ registration:
   are what it describes.
 - Prediction 2 with no (prompt, pass) pair in which both requests counted is
   not scored; question 2 not decided gives the registered reason (more than
-  ten prompts left out, or fewer than three passes for more than ten).
+  ten prompts left out, or more than ten left out or short of three passes
+  together, with both counts).
+- A window's and a floor's field-186 gap is read from the last read before
+  the first mark to the first after the second, and each counter read must
+  have a field-186 read just before it, within 0.1 s, as the sampler takes it.
 
 Tests in `tests/test_k_report.py` build synthetic run directories (`KRun`: the
 20 blocks' records and window records, the sampler's three records, the floors
@@ -400,18 +404,28 @@ and check:
 - the floors, each condition shown failing; the requests' windows read as
   `nvml_energy_reads` reads them, a gap leaving a request out, the floor
   subtracted, and the decode windows' power;
-- the known negative failing for one arm, and failing on its interval with
-  its estimate inside: question 3 gives no verdicts and questions 1 and 2
-  stand;
+- the known negative failing for one arm, upward and downward, and failing on
+  its interval with its estimate inside: question 3 gives no verdicts and
+  questions 1 and 2 stand;
 - the crash rule: one depth's D crashes at one limit fail it there alone, and
   its comparisons and question 2 at that limit are not judged; a failure that
   rests on unreadable kernel logs is said to; no speculation's crashes offset
   a depth's, and the weight is prompt tokens, not requests;
-- Phase A's rule from its near side: question 2 with a depth near on its
-  bound though not on its estimate, and far at 97.5 % though near at question
-  1's level; question 3's limit of least energy taking the higher near limit;
+- Phase A's rule from both sides: question 2 on the rate with a depth near on
+  its bound though not on its estimate, and far at one-sided 97.5 % though
+  near at a looser level; question 2 on the energy taking the smallest near
+  depth; question 3's limit of least energy taking the higher near limit, and
+  a limit far on its one-sided 98.75 % bound though near at a looser level;
   question 2 on the energy and the limit of least energy at a limit other
   than 220 W;
+- a trade-off needs the rate's lower bound above 0.98, not its estimate;
+- eleven prompts left out by the 32-token rule: no rate comparison judged,
+  question 2 undecided for that reason, the known negative not judged and
+  prediction 1 not scored; ten: all as usual;
+- a hole in field 186 around a window's or a floor's mark, and a counter read
+  with no field-186 sample beside it, leave no figure;
+- the requests' windows moved 0.5 s either way read the synthetic power's
+  slope;
 - the two controls, the text and the capped power, each shown both ways;
 - every gate, each shown with the unchanged run passing: each env.txt line
   the gates read, the control's commit check, a run under a pilot directory,

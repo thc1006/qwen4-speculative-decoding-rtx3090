@@ -856,12 +856,16 @@ def _comp(family, rd, a, la, c, lc, level, failing, gated) -> dict:
 
 
 def not_judged(ests: list[dict]) -> str:
-    """The registered reason a rate comparison is not judged: more than MAX_OUT prompts left out
-    by the 32-token and ending rule, or, with fewer out, prompts short of MIN_PASSES passes."""
+    """The registered reason a rate comparison is not judged, from the comparison with the most
+    prompts lost: more than MAX_OUT prompts left out by the 32-token and ending rule, or more than
+    MAX_OUT left out and short of MIN_PASSES passes together, with both counts."""
     bad = [e for e in ests if not e["judged"]]
-    if any(len(e.get("gone") or []) > MAX_OUT for e in bad):
-        return f"more than {MAX_OUT} prompts left out"
-    return f"fewer than {MIN_PASSES} passes for more than {MAX_OUT} prompts"
+    worst = max(bad, key=lambda e: (len(e.get("gone") or []) + len(e.get("short") or []),
+                                    len(e.get("gone") or [])))
+    g, sh = len(worst.get("gone") or []), len(worst.get("short") or [])
+    if g > MAX_OUT:
+        return f"more than {MAX_OUT} prompts left out ({g})"
+    return f"more than {MAX_OUT} prompts left out or short of passes ({g} left out, {sh} short of {MIN_PASSES} passes)"
 
 
 def choice(rd: Reading, lim: int, failing: set, gated: bool) -> dict:

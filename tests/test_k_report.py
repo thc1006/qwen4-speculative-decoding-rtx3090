@@ -49,6 +49,7 @@ SLOT = 12.0                                    # seconds an arm-run takes on the
 SPAN = 9.0                                     # its window, mark to mark
 TOKENS = 512
 IDLE_W = 30.0
+SLOPE = 0.01                                   # the power's rise a second within an arm-run
 
 
 def gate(lim: int) -> list[str]:
@@ -198,7 +199,10 @@ class KRun:
                 (d / "k" / f"{arm}__rep0.json").write_text(json.dumps(kside))
                 for k in range(int(SLOT * 10)):
                     tt = t0 + k / 10
-                    field.append((tt, w if t0 - 0.5 <= tt <= t0 + 11.5 else IDLE_W))
+                    # a slope of SLOPE a second about the window's middle: the integral over the
+                    # window is w times its span, and a request's window moved 0.5 s reads more or less
+                    field.append((tt, w * (1 + SLOPE * (tt - (t0 + 1.0 + SPAN / 2)))
+                                  if t0 - 0.5 <= tt <= t0 + 11.5 else IDLE_W))
                 for k in range(int(SLOT)):
                     state.append((t0 + k, lim, 2))
                 t += SLOT
@@ -463,9 +467,10 @@ class TheReadings(unittest.TestCase):
 
     def test_question_2_undecided_gives_the_registered_reason(self):
         out = [{"judged": True}, {"judged": False, "gone": [f"t{i}" for i in range(K2.MAX_OUT + 1)]}]
-        self.assertEqual(KR.not_judged(out), "more than 10 prompts left out")
-        short = [{"judged": False, "gone": ["t1"], "short": [f"t{i}" for i in range(20)]}]
-        self.assertEqual(KR.not_judged(short), "fewer than 3 passes for more than 10 prompts")
+        self.assertEqual(KR.not_judged(out), "more than 10 prompts left out (11)")
+        both = [{"judged": False, "gone": [f"g{i}" for i in range(6)], "short": [f"s{i}" for i in range(6)]}]
+        self.assertEqual(KR.not_judged(both), "more than 10 prompts left out or short of passes (6 left out, 6 "
+                                              "short of 3 passes)")
 
 
 class TheKnownNegative(unittest.TestCase):
@@ -494,6 +499,54 @@ class TheKnownNegative(unittest.TestCase):
         self.assertGreater(e["hi"], math.log(1 + K2.EQUIV))
         self.assertFalse(e["holds"])
         self.assertEqual(r["kn_s"], "fails")
+
+
+    def test_a_drift_down_fails_it_too(self):
+        r = KRun(rate=lambda arm, lim, p, tag, rng: default_rate(arm, lim, p, tag, rng)
+                 - (0.02 if (arm == N1 and p == K2.PASSES and lim == 420) else 0.0)).read()
+        e = r["kn"][N1]
+        self.assertLess(e["lo"], math.log(1 - K2.EQUIV))
+        self.assertGreater(e["hi"], math.log(1 - K2.EQUIV) - 0.05)
+        self.assertFalse(e["holds"])
+        self.assertEqual(r["kn_s"], "fails")
+        for lim in K2.CAPPED:
+            self.assertIsNone(r["cs"][("q3", N1, N1, lim)]["verdict_rate"])
+            self.assertEqual(r["cs"][("q3", N1, N1, lim)]["no_verdict"], "the known negative fails")
+
+
+class TheLeftOutPrompts(unittest.TestCase):
+    """The 32-token rule: a prompt whose counted request generated fewer than 32 tokens is out of
+    every comparison. Eleven out: no rate comparison is judged, question 2 is undecided for that
+    reason, the known negative is not judged and prediction 1 is not scored. Ten out: all as usual."""
+
+    @staticmethod
+    def short_run(n: int) -> dict:
+        run = KRun()
+        b = KR.block_of(350, 2)
+        for tag in ORDER[:n]:
+            run.edits[(N1, b, tag)] = {
+                "predicted_n": 20, "finish_reason": "stop",
+                "timings": {"prompt_n": 100, "prompt_ms": 50.0, "predicted_n": 20, "draft_n": 40,
+                            "draft_n_accepted": 20},
+                "usage": {"prompt_tokens": 100, "completion_tokens": 20}}
+        return run.read()
+
+    def test_eleven_out_and_ten_out(self):
+        r = self.short_run(K2.MAX_OUT + 1)
+        self.assertEqual(len(r["rd"].out), K2.MAX_OUT + 1)
+        self.assertFalse(any(x["rate"]["judged"] for x in r["cs"].values()))
+        self.assertEqual(r["ch"][350]["rate"], None)
+        self.assertEqual(r["ch"][350]["rate_why"], "more than 10 prompts left out (11)")
+        self.assertEqual(r["kn_s"], "not judged")
+        self.assertEqual({e["n"] for e in r["kn"].values()}, {len(ORDER) - K2.MAX_OUT - 1})
+        got = KR.score(KR.registered_predictions(), r["kn"], r["kn_s"], KR.text_same(r["rd"]), r["rd"].ratio,
+                       r["cs"], r["ch"], r["bd"], False, [])
+        self.assertEqual(got[0], (1, "not scored", "the known negative not judged"))
+        r = self.short_run(K2.MAX_OUT)
+        self.assertEqual(len(r["rd"].out), K2.MAX_OUT)
+        self.assertTrue(all(x["rate"]["judged"] for x in r["cs"].values()))
+        self.assertEqual(r["kn_s"], "holds")
+        self.assertIsNotNone(r["ch"][350]["rate"])
 
 
 class TheCrashRuleByHand(unittest.TestCase):
@@ -679,7 +732,15 @@ class TheRequestWindows(unittest.TestCase):
         per = KR.request_energies(r["data"], r["data"]["sampler"])
         key = next(k for k in sorted(per) if k[0] == N1 and KR.limit_of(k[1]) == 350)
         e, span, n = per[key]
-        self.assertAlmostEqual(e / span, default_watts(N1, 350, 1, random.Random(0)), delta=3.0)
+        # the request's power: the arm-run's, within the slope's 6 % either way
+        self.assertAlmostEqual(e / span, 0.992 * 350, delta=0.06 * 0.992 * 350)
+        # its window moved 0.5 s later reads SLOPE * 0.5 more of the power, on average over the requests
+        later = KR.request_energy(KR.request_energies(r["data"], r["data"]["sampler"], KR.F186_SHIFT))
+        earlier = KR.request_energy(KR.request_energies(r["data"], r["data"]["sampler"], -KR.F186_SHIFT))
+        raw0 = KR.request_energy(per)
+        for k in ((N1, 350), (BASE, 420)):
+            self.assertAlmostEqual(later[k] / raw0[k] - 1, SLOPE * 0.5, delta=0.0005)
+            self.assertAlmostEqual(1 - earlier[k] / raw0[k], SLOPE * 0.5, delta=0.0005)
         raw, less = KR.request_energy(per), KR.request_energy(per, 32.0)
         vals = [(e - 32.0 * s) / n for k, (e, s, n) in per.items() if k[0] == N1 and KR.limit_of(k[1]) == 350]
         self.assertAlmostEqual(less[(N1, 350)], sum(vals) / len(vals))
@@ -690,43 +751,79 @@ class TheRequestWindows(unittest.TestCase):
 
 
 class TheNearRules(unittest.TestCase):
-    """Phase A's rule from its near side. Depth 2's rate over depth 3's: 0.99 at 420 and 350 W (near),
-    0.979 at 280 and 250 W (the estimate past 0.98, its one-sided 97.5 % bound not: near), 0.96 at
-    220 W (far at 97.5 %, near at question 1's level); passes 1 and 4 0.8 % up and 2 and 3 0.8 %
-    down, so that the bounds are wide and the known negative holds. And question 3's limit of least energy: depth 1's energy at 250 W 4 % above
-    220 W's, 2 % either way by pass, past 1 / 0.98 as an estimate and not as a bound,
-    so 250 W, the higher near limit, is chosen."""
+    """Phase A's rule from both sides, in one run. Passes 1 and 4 are moved one way and 2 and 3 the
+    other, so that bounds are wide and the known negative (block 20 over block 1) holds.
 
-    R = {420: 0.99, 350: 0.99, 280: 0.979, 250: 0.979, 220: 0.96}
+    - Question 2 on the rate: depth 2's rate over depth 3's is 0.99 at 420 and 350 W (near), 0.979
+      at 280 and 250 W (the estimate past 0.98, its one-sided 97.5 % bound not: near), 0.9635 at
+      220 W (its 97.5 % bound below 0.98: far; a two-sided 97.5 % bound would be above it), each
+      0.8 % either way by pass.
+    - Question 2 on the energy at 350 W: depth 2 the least, depth 1 2.5 % above it, 2 % either way
+      by pass (its lower bound below 1 / 0.98: near, so depth 1), depth 3 10 % above (far).
+    - Question 3's limit of least energy: depth 1's energy at 250 W 4 % above 220 W's, 2 % either
+      way by pass, past 1 / 0.98 as an estimate and not as a bound, so 250 W, the higher near limit;
+      depth 2's 7.7 % above, its one-sided 98.75 % bound past 1 / 0.98 (a looser level would not
+      be), so 220 W.
+    - The trade-off: no speculation at 350 W draws 10 % less than at 420 W, and its rate is 0.982
+      of 420 W's, 0.8 % either way by pass: energy shown lower, the rate's estimate within 2 % and
+      its lower bound not, so no trade-off."""
+
+    R = {420: 0.99, 350: 0.99, 280: 0.979, 250: 0.979, 220: 0.9635}
 
     @classmethod
     def setUpClass(cls):
+        def swing(p, x):
+            return x if p in (1, 4) else -x
+
         def rate(arm, lim, p, tag, rng):
             if arm == N2:
-                # passes 1 and 4 alike, so that the known negative (block 20 over block 1) holds
-                return default_rate(N3, lim, p, tag, rng) + math.log(cls.R[lim]) + (0.008 if p in (1, 4) else -0.008)
+                return default_rate(N3, lim, p, tag, rng) + math.log(cls.R[lim]) + swing(p, 0.008)
+            if arm == BASE and lim == 350:
+                return default_rate(BASE, 420, p, tag, rng) + math.log(0.982) + swing(p, 0.008)
             return default_rate(arm, lim, p, tag, rng)
 
         def watts(arm, lim, p, rng):
-            if arm == N1 and lim in (220, 250):
-                # passes alternate 2 % either way at 250 W, so that the bound is wide and the
-                # estimate is not
-                return 0.992 * 220 * (1.04 * (1.02 if p % 2 else 0.98) if lim == 250 else 1.0)
+            if arm in (N1, N2) and lim in (220, 250):
+                up = 1.04 if arm == N1 else 1.077
+                return 0.992 * 220 * (up * (1 + swing(p, 0.02)) if lim == 250 else 1.0)
+            if lim == 350 and arm != BASE:
+                return 0.992 * 350 * {N2: 1.0, N1: 1.025 * (1 + swing(p, 0.02)), N3: 1.10}[arm]
+            if arm == BASE and lim == 350:
+                return 0.9 * default_watts(BASE, 420, p, rng)
             return default_watts(arm, lim, p, rng)
         cls.r = KRun(rate=rate, watts=watts).read()
 
     def test_question_2_near_and_far(self):
         ch = self.r["ch"]
+        self.assertEqual(self.r["kn_s"], "holds")
         self.assertEqual({lim: ch[lim]["rate"] for lim in K2.LIMITS},
                          {420: N2, 350: N2, 280: N2, 250: N2, 220: N3})
 
+    def test_question_2_on_the_energy_takes_the_smallest_near_depth(self):
+        rd = self.r["rd"]
+        lv = KR.G.one_sided(K2.Q2_ONE_SIDED)
+        x = rd.energy_ratio(N1, 350, N2, 350, lv, "counter")
+        self.assertGreater(x["m"], -math.log(K2.NEAR))
+        self.assertLess(x["lo"], -math.log(K2.NEAR))
+        self.assertEqual(self.r["ch"][350]["energy"], N1)
+
     def test_question_3_least_energy_takes_the_higher_near_limit(self):
         e = self.r["cs"][("q3", N1, N1, 250)]["energy"]["counter"]
-        x = KR.Reading(self.r["data"], self.r["wins"]).energy_ratio(N1, 250, N1, 220, G1S, "counter")
+        x = self.r["rd"].energy_ratio(N1, 250, N1, 220, G1S, "counter")
         self.assertGreater(x["m"], -math.log(K2.NEAR))
         self.assertLess(x["lo"], -math.log(K2.NEAR))
         self.assertIsNotNone(e["m"])
         self.assertEqual(self.r["bd"][N1]["least"], 250)
+        y = self.r["rd"].energy_ratio(N2, 250, N2, 220, G1S, "counter")
+        self.assertGreater(y["lo"], -math.log(K2.NEAR))
+        self.assertEqual(self.r["bd"][N2]["least"], 220)
+
+    def test_a_trade_off_needs_the_rates_bound(self):
+        x = self.r["cs"][("q3", BASE, BASE, 350)]
+        self.assertEqual(x["verdict_energy"], "lower")
+        self.assertGreater(x["rate"]["m"], math.log(K2.NEAR))
+        self.assertLess(x["rate"]["lo"], math.log(K2.NEAR))
+        self.assertNotIn((BASE, 350), KR.trade_offs(self.r["cs"]))
 
 
 G1S = KR.G.one_sided(K2.Q3_ONE_SIDED)
