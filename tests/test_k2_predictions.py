@@ -604,8 +604,8 @@ class TheSection(unittest.TestCase):
         before = text[:i]
         self.assertEqual(before.rfind("\n## "), before.rfind("\n## Phase J:"))
         after = text[i + 1 + len(section()):]
-        # nothing after it: the next phase widens this to its own heading, as this phase did Phase J's
-        self.assertEqual(after, "", after[:40])
+        # Phase N's section after it, from its own heading: tests/test_n_predictions.py holds the rest
+        self.assertTrue(after.startswith("\n## Phase N: "), after[:40])
 
     def test_every_decimal_in_the_section_is_one_the_output_prints(self):
         out = set(DECIMAL.findall(OUTPUT.read_text(encoding="utf-8")))
