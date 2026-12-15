@@ -943,20 +943,23 @@ and running them at a lower limit would need a phase registered for it.
 
 The energy figures are NVML's, the card's own counter and its power field,
 with no external meter: they are read as ratios between arms and limits within
-this run, and the joules are not calibrated. One session, on this card, at
-stock clocks, with 420 W the card's default limit; the board's energy alone,
-not the CPU's, the memory's or the host's. One of the 80 windows, depth 1 at
-350 W in one pass, had its counter 1.0045 of its integral and was left out, so
-that arm's comparisons at 350 W rest on three passes. Described, not judged:
-in decode windows the card drew 353.4, 356.3, 369.4 and 382.9 W at 420 W for
-no speculation and depths 1, 2 and 3, and within 2 % of each lower limit; its
-mean SM clock was 1919.4 to 1920.9 MHz at 420 W and 1518.7 to 1618.4 MHz at
-220 W; each arm's text at a lower limit was its text at 420 W in every pair;
-and the share of drafted tokens accepted did not change with the limit.
+this run, and the joules are not calibrated. One session, on this card with
+driver 610.43.02, at stock clocks, with 420 W the card's default limit; the
+board's energy alone, not the CPU's, the memory's or the host's. One of the 80
+windows, depth 1 at 350 W in one pass, had its counter 1.0045 of its integral
+and was left out, so that arm's comparisons at 350 W rest on three passes.
+Described, not judged: in decode windows the card drew 353.4, 356.3, 369.4 and
+382.9 W at 420 W for no speculation and depths 1, 2 and 3, and within 2 % of
+each lower limit; its mean SM clock was 1919.4 to 1920.9 MHz at 420 W and
+1518.7 to 1618.4 MHz at 220 W; each arm's text at a lower limit was its text
+at 420 W in every pair; and the share of drafted tokens accepted did not
+change with the limit.
 
 Predictions 1, 2, 5, 6 and 7 hit. Prediction 3 missed on the one window
 outside 0.4 %, and prediction 4 on one direction of 50: depth 2 was predicted
-to take less energy per token than depth 1 at 420 W, which was not shown.
+to take less energy per token than depth 1 at 420 W, which was not shown; 48
+hit, and one, depth 3 against depth 2 at 420 W, was not scored, the readings
+differing there.
 
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and

@@ -231,6 +231,26 @@ class TheResults(unittest.TestCase):
         reg = KR.registered_predictions()
         self.assertEqual((len(reg["q1"]), len(reg["q2"]), len(reg["q3"])), (26, 10, 13))
 
+    def test_the_driver_does_not_refuse_the_section_with_its_results(self):
+        # bench/run_d.sh's own lines: every `### ` part of Phase K's section is an addendum to it, and a
+        # sentence there with a number of seconds and a word of a request's limit refuses every k1 run
+        src = (ROOT / "bench" / "run_d.sh").read_text(encoding="utf-8")
+        awk = "HADD=$(echo \"$HSEC\" | awk '/^### / {on = 1} on' | tr '\\n' ' ' | sed 's/  */ /g')"
+        m = re.search(r"      KHANG=\$\(sed .*?\n        \| grep -iE '[^\n]*'\)\n", src, re.S)
+        self.assertIn(awk, src)
+        self.assertIsNotNone(m)
+
+        def khang(sec: str) -> str:
+            p = subprocess.run(["bash", "-c", f"HSEC=$(cat)\n{awk}\n{m.group(0)}printf '%s' \"$KHANG\""],
+                               input=sec.encode("utf-8"), capture_output=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
+            return p.stdout.decode("utf-8")
+        self.assertEqual(khang(phase_k_section()), "")
+        # the rule sees a sentence of the results that pairs seconds with a request
+        bad = phase_k_section().replace("**Limits.** ", "**Limits.** Each request waited 30 s. ")
+        self.assertNotEqual(bad, phase_k_section())
+        self.assertIn("Each request waited 30 s.", khang(bad))
+
     def test_every_decimal_in_phase_ks_results_is_one_the_report_prints_or_the_registration_states(self):
         self.assertEqual(sorted(set(DECIMAL.findall(joined(results_part()))) - known()), [])
 
@@ -251,6 +271,7 @@ class TheResults(unittest.TestCase):
         peak = max(c["peak_mib"] for v in pc["counts"].values() for c in v.values())
         ratios = pc["counter_over_field_pct"].values()
         self.assertEqual((n, pc["mechanism"]["changes"], pc["mechanism"]["windows"]), (40, 6, 20))
+        self.assertIn("\nNVIDIA GeForce RTX 3090, 610.43.02, 420.00 W\n", (RUN / "env.txt").read_text(encoding="utf-8"))
         self.assertIn(f"{n} requests answered, two an arm at each of the five limits, none crashed, the memory peaked "
                       f"at {peak:,} MiB, each of its 6 changes of the limit was read back, and its 20 windows each had "
                       f"both marks. Over its windows of a few seconds the counter read {min(ratios):.2f} to "
@@ -479,7 +500,7 @@ class TheResults(unittest.TestCase):
                       "and the joules are not calibrated.",
                       "**Controls, described.**",
                       "The two ends' energy per token, described and gating nothing:",
-                      "**Limits.** One session, on this card, at stock clocks, with 420 W the card's default limit; the "
+                      "**Limits.** One session, on this card with driver 610.43.02, at stock clocks, with 420 W the card's default limit; the "
                       "board's energy alone, not the CPU's, the memory's or the host's.",
                       "**What follows.** No decision follows from this phase: later phases keep 420 W, stock clocks, "
                       "the #33778 build, the new file and the depth Phases M and I set."):
@@ -516,8 +537,11 @@ class TheReadme(unittest.TestCase):
         sec = joined(readme_k_section(readme()))
         for words in ("The energy figures are NVML's, the card's own counter and its power field, with no external "
                       "meter: they are read as ratios between arms and limits within this run, and the joules are not "
-                      "calibrated.", "One session, on this card, at stock clocks, with 420 W the card's default limit;",
+                      "calibrated.", "One session, on this card with driver 610.43.02, at stock clocks, with 420 W the card's default limit;",
                       "It was registered to change no setting.", "No decision follows: later phases keep 420 W,",
+                      "prediction 4 on one direction of 50: depth 2 was predicted to take less energy per token than "
+                      "depth 1 at 420 W, which was not shown; 48 hit, and one, depth 3 against depth 2 at 420 W, was not "
+                      "scored, the readings differing there.",
                       "Described, not judged:"):
             self.assertEqual(sec.count(words), 1, words)
         bullet = joined(readme_k_bullet(readme()))

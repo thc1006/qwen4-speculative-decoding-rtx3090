@@ -680,7 +680,8 @@ class TheSection(unittest.TestCase):
         self.assertEqual(pairs, [])
 
     def test_no_addendum_gives_a_request_limit_or_a_hang(self):
-        adds = joined("".join(re.findall(r"^### .*?(?=^### |\Z)", registration(), re.M | re.S)))
+        # the results too: bench/run_d.sh reads every `### ` part of the section, and refuses the run
+        adds = joined("".join(re.findall(r"^### .*?(?=^### |\Z)", section(), re.M | re.S)))
         for s in sentences(adds):
             if re.search(r"[0-9]+ s(econds?)?\b", s):
                 with self.subTest(sentence=s[:60]):

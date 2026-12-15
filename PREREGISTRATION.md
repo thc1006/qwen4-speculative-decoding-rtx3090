@@ -7533,7 +7533,7 @@ between arms and limits within this run, and the joules are not calibrated. By
 the counter, no speculation took 2.9720 J a token at 420 W and 2.0501 at
 220 W, and depth 2 2.2675 and 1.5150. The floor, field 186's mean over 30 s at
 P8 with no server, was 32.8 W before the warm-up and 35.7 W after the last
-block; the report gives every energy figure beside itself less the floor times
+block. The report gives every energy figure beside itself less the floor times
 its span, and each request's decode window as read and with its ends moved
 half a second either way. In the requests' decode windows the card drew 353.4,
 356.3, 369.4 and 382.9 W at 420 W for no speculation and depths 1, 2 and 3,
@@ -7555,9 +7555,10 @@ of its rate at 420 W; L1's llama-bench, on the old file with the clock
 offsets, had kept 0.853: another tool and another session, not a comparison
 this phase makes.
 
-**Limits.** One session, on this card, at stock clocks, with 420 W the card's
-default limit; the board's energy alone, not the CPU's, the memory's or the
-host's. The sensor's calibration is not checked, as "Not in this phase" says.
-Energy per token is read per window, so an energy comparison has three degrees
-of freedom or two. Nothing ran below 220 W or above 420 W, with thinking off,
-with requests in flight, on long prompts or on the old file.
+**Limits.** One session, on this card with driver 610.43.02, at stock clocks,
+with 420 W the card's default limit; the board's energy alone, not the CPU's,
+the memory's or the host's. The sensor's calibration is not checked, as "Not
+in this phase" says. Energy per token is read per window, so an energy
+comparison has three degrees of freedom or two. Nothing ran below 220 W or
+above 420 W, with thinking off, with requests in flight, on long prompts or on
+the old file.

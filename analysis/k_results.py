@@ -252,6 +252,9 @@ def run_facts(run: Path) -> dict:
     """The run's own files; read once for a run (the texts do not change what this returns)."""
     r: dict = {}
     env = (run / "env.txt").read_text(encoding="utf-8")
+    m = re.search(r"^NVIDIA GeForce RTX 3090, ([0-9.]+), 420\.00 W$", env, re.M)
+    need(m is not None, "env.txt does not give the card, its driver and 420 W")
+    r["nvidia"] = m.group(1)
     r["start"] = datetime.fromisoformat(re.search(r"^date: (\S+)$", env, re.M).group(1))
     r["commit"] = re.search(r"^git: ([0-9a-f]{40}) 0 modified tracked files$", env, re.M).group(1)
     sched = KR.schedule()
@@ -549,7 +552,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     low_en_f = span([q3[(a, LOW)]["ef"][0] for a in ARMS])
     caveat = ("The energy figures are NVML's, the card's own counter and its power field, with no external meter: "
               "they are read as ratios between arms and limits within this run, and the joules are not calibrated.")
-    scope = ("One session, on this card, at stock clocks, with 420 W the card's default limit; the board's energy "
+    scope = (f"One session, on this card with driver {tm['nvidia']}, at stock clocks, with 420 W the card's default limit; the board's energy "
              "alone, not the CPU's, the memory's or the host's.")
 
     # -- PREREGISTRATION.md, the results subsection
@@ -675,7 +678,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"By the counter, no speculation took {en[(REF, BASE)][0]} J a token at {REF} W and "
              f"{en[(LOW, BASE)][0]} at {LOW} W, and depth 2 {en[(REF, N2)][0]} and {en[(LOW, N2)][0]}.",
              f"The floor, field 186's mean over 30 s at P8 with no server, was {f['floors'][0]} W before the warm-up "
-             f"and {f['floors'][1]} W after the last block; the report gives every energy figure beside itself less "
+             f"and {f['floors'][1]} W after the last block.",
+             "The report gives every energy figure beside itself less "
              "the floor times its span, and each request's decode window as read and with its ends moved half a second "
              "either way.",
              f"In the requests' decode windows the card drew {listed(p420)} W at {REF} W for no speculation and "
@@ -767,7 +771,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         para(f"Predictions {listed([str(n) for n in hits])} hit.",
              f"Prediction 3 missed on the one window outside {lv['tol']} %, and prediction 4 on one direction of "
              f"{int(hit4) + 2}: depth 2 was predicted to take less energy per token than depth 1 at {REF} W, "
-             "which was not shown."),
+             f"which was not shown; {hit4} hit, and one, depth 3 against depth 2 at {REF} W, was not scored, the "
+             "readings differing there."),
         para("These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
              f"[Verdicts and caveats](PREREGISTRATION.md#phase-k-results-{DATE}),",
              f"[report](analysis/{report.name}),", f"[raw data](results/{run.name})."),
