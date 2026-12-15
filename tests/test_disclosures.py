@@ -74,11 +74,27 @@ class TheTexts(unittest.TestCase):
         self.assertIn("\n" + self.t["README.md, the text and the reasoning"] + "\n- **At long context, an f16", found)
         nc = section(text, "## What these results do not cover")
         tail = "\n".join(self.t[f"README.md, not covered: {k}"] for k in
-                         ("length", "the prompt cache", "shared prompts", "retried runs"))
+                         ("length", "the prompt cache", "shared prompts", "retried runs", "upstream", "other settings",
+                                                         "figures"))
         self.assertTrue(nc.endswith("\n" + tail + "\n"), nc[-300:])
         how = section(text, "## How the measurements are made")
-        self.assertTrue(how.endswith("\n\n" + self.t["README.md, the server"] + "\n\n"
-                                     + self.t["README.md, estimator and intervals"] + "\n"))
+        self.assertEqual(how, "\n## How the measurements are made\n\n" + "\n\n".join(
+            self.t[f"README.md, {k}"] for k in ("how: the registrations", "the order", "how: the manifests", "the server",
+                                                 "estimator and intervals")) + "\n")
+        top = text[:text.index("\n**The card is overclocked.**")]
+        self.assertTrue(top.endswith("\n\n" + self.t["README.md, the registrations"] + "\n"))
+        other = section(text, "## Other measurements")
+        self.assertIn("so not comparable with the numbers here.\n" + self.t["README.md, other: MTP elsewhere"]
+                      + "\n- [qwen3.6-speculative", other)
+
+    def test_phase_as_rule_is_the_reports(self):
+        rep = (ROOT / "analysis" / "a_report_a_20261205_144004.md").read_text(encoding="utf-8")
+        est, reg, unc = DS.a_rule()
+        self.assertIn(f"- spec-mtpe-n1 against the highest mean (spec-mtpe-n2): {est:.4f}, one-sided upper bound "
+                      f"{reg:.4f}\n", rep)
+        self.assertLess(unc, 0.98)
+        sec = readme()[readme().index("\n### A: "):readme().index("\n### B: ")]
+        self.assertIn("\n\n" + self.t["README.md, Phase A's rule"] + "\n\nA2 repeated the phase", sec)
 
     def test_the_per_prompt_figures_are_the_reports(self):
         m = (ROOT / "analysis" / "m_report_m1_20261210_164550.md").read_text(encoding="utf-8")
@@ -128,6 +144,30 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(set(srv), set(DS.PHASES))
         self.assertEqual({v[1] for ph in ("G", "J") for v in srv[ph]}, {"f16"})
         self.assertEqual({v[0] for ph in ("G", "J") for v in srv[ph]}, {"114688"})
+
+    def test_the_order_record_is_the_history(self):
+        # needs a full clone: the record is what `analysis/disclosures.py --record` reads from the history
+        shallow = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
+                                 capture_output=True, text=True)
+        if shallow.returncode != 0 or shallow.stdout.strip() != "false":
+            sys.stderr.write("\nSKIPPED LOUDLY: docs/registration_order.json is not checked against the history: "
+                             "this is not a full clone\n")
+            self.skipTest("not a full clone: the registration record is not checked against the history")
+        rec = DS.order_record()
+        self.assertEqual(DS.registration_order()["rows"], rec["rows"])
+        self.assertEqual(DS.manifests_against_history(), rec["manifests"])
+        self.assertEqual(rec["repository_created"], "2026-12-04T16:52:35Z")
+
+    def test_the_first_merge_may_be_the_change_itself(self):
+        # a history in which the last change is GitHub's own merge, and a later merge holds it too
+        hist = {("rev-list", "--ancestry-path", "--merges", "c1..HEAD"): "m2\n",
+                ("show", "-s", "--format=%cn|%cI", "c1"): "GitHub|2026-12-06T17:27:53+08:00\n",
+                ("show", "-s", "--format=%cn|%cI", "m2"): "GitHub|2026-12-07T05:04:02+08:00\n"}
+        with mock.patch.object(DS, "_git", lambda *a: hist[a]):
+            self.assertEqual(DS.first_merge("c1")[0], "c1")
+        hist[("show", "-s", "--format=%cn|%cI", "c1")] = "thc1006|2026-12-06T17:27:53+08:00\n"
+        with mock.patch.object(DS, "_git", lambda *a: hist[a]):
+            self.assertEqual(DS.first_merge("c1")[0], "m2")
 
     def test_the_keys_name_the_block(self):
         # (arm, block, prompt): without the block, the blocks of one arm would collapse into one row
@@ -213,6 +253,20 @@ class TheTextsRefuse(unittest.TestCase):
         srv = dict(DS.server())
         srv["H"] = [("32768", "q8_0", "q8_0", "8", "0-7", "none", "1")]
         self.refused("server", srv, "the servers' settings are not the ones the text lists")
+
+    def test_a_late_phase_merged_after_its_run(self):
+        rec = json.loads(json.dumps(DS.order_record()))
+        d = next(r for r in rec["rows"] if r["phase"] == "D")
+        d["merged"][1] = "2026-12-07T05:04:02+08:00"
+        self.refused("order_record", rec, "the phases merged on GitHub after their runs are not L1 to B")
+
+    def test_an_early_phase_merged_before_its_run(self):
+        rec = json.loads(json.dumps(DS.order_record()))
+        rec["rows"][4]["merged"][1] = "2026-12-05T19:00:00+08:00"
+        self.refused("order_record", rec, "the phases merged on GitHub after their runs are not L1 to B")
+
+    def test_phase_as_depth_1_not_near_at_the_registered_level(self):
+        self.refused("a_rule", (0.9646, 0.9790, 0.9786), "Phase A's depth 1 is not near depth 2")
 
     def test_a_wrapped_line_that_reads_as_a_list(self):
         with self.assertRaises(SystemExit):

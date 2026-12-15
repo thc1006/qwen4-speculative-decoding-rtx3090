@@ -14,6 +14,12 @@ RTX 3090 under llama.cpp, and of the settings that change it:
 
 Every phase was written down and committed before it ran, in
 [PREREGISTRATION.md](PREREGISTRATION.md); this page summarises the results.
+For Phases L1 to B the evidence of that order is the commits' own times, set
+on the author's machine, 1 to 261 seconds before each run: the GitHub
+repository was created 12 minutes after L1 started, and these registrations
+reached GitHub after their runs had begun. From Phase D on, each registration,
+with every change made to it before the run, was merged on GitHub before the
+run started ([the order](#the-order-of-registrations-and-runs)).
 
 **The card is overclocked.** A service on this host adds 100 MHz to the
 graphics clock and 800 MT/s to the memory transfer rate at every boot, and
@@ -29,20 +35,21 @@ H, M, I, J and K have run. Phases G, H, M, I, J and K ran at stock clocks.
 
 ## What it found
 
-- **MTP speculative decoding was faster at draft depths 1 to 4.** On
-  MT-Bench's first turns, decoding ran 1.31 times as fast as without
-  speculation at depth 1, 1.35 at depth 2, 1.25 at depth 3 and 1.14 at depth 4.
-  A replication a day later agreed within 0.001. Phase A chose depth 1: the
-  rule fixed before the run picks the smallest depth not shown more than 2 %
-  slower than the fastest, and depth 1 passed by a narrow margin. Depth 2 was
-  faster in every session that measured both, and Phase H, on new prompts,
-  chose it for one request at a time, with thinking on, on prompts below
-  65,536 tokens. [A](#a-mtp-speculative-decoding-by-draft-depth)
-- **Long MTP drafts and the other kinds of speculation were slower than none,
-  or no faster.** MTP at depths 7 and 8 ran at 0.88 and 0.84 of the rate
-  without speculation, `ngram-cache` at 0.73 and Qwen3.5-0.8B as a separate
-  draft model at 0.51. `ngram-mod` was 0.5 % slower and `ngram-map-k4v` within
-  2 % of none. [D](#d-qwen36s-speculation-conditions-run-on-qwen4)
+- **With MTP speculative decoding, responses decoded faster at draft depths 1
+  to 4.** On MT-Bench's first turns, decoding ran 1.31 times as fast as
+  without speculation at depth 1, 1.35 at depth 2, 1.25 at depth 3 and 1.14 at
+  depth 4. A replication a day later agreed within 0.001. Phase A chose depth
+  1: the rule fixed before the run picks the smallest depth not shown more
+  than 2 % slower than the fastest, and depth 1 passed by a narrow margin.
+  Depth 2 was faster in every session that measured both, and Phase H, on new
+  prompts, chose it for one request at a time, with thinking on, on prompts
+  below 65,536 tokens. [A](#a-mtp-speculative-decoding-by-draft-depth)
+- **Long MTP drafts and the other kinds of speculation tested here were slower
+  than none, or no faster.** MTP at depths 7 and 8 ran at 0.88 and 0.84 of the
+  rate without speculation, `ngram-cache` at 0.73 and Qwen3.5-0.8B as a
+  separate draft model at 0.51. `ngram-mod` was 0.5 % slower and
+  `ngram-map-k4v` within 2 % of none.
+  [D](#d-qwen36s-speculation-conditions-run-on-qwen4)
 - **Cutting MTP drafts short with `--spec-draft-p-min` did not help.** Every
   truncated setting was slower than depth 1 without truncation, by 6 to 32 %.
       A truncated draft changes length from step to step. At depth 2 with
@@ -113,10 +120,10 @@ H, M, I, J and K have run. Phases G, H, M, I, J and K ran at stock clocks.
   generated token at every limit, and the rule fixed before the run gave depth
   2 on both at every limit. At 220 W the arms kept 0.8843 to 0.9003 of their
   rate at 420 W and took 0.6487 to 0.6898 of their energy per token; at 350 W
-  depths 2 and 3 took less energy per token with their rate not shown more
-  than 2 % lower. The energy is NVML's reading of the board alone, with no
-  external meter, in one session; no setting changes. Measured at stock
-  clocks. [K](#k-the-power-limit-decode-rate-and-board-energy)
+  depths 2 and 3 took less energy per token, their rate shown less than 2 %
+  lower. The energy is NVML's reading of the board alone, with no external
+  meter, in one session; no setting changes. Measured at stock clocks.
+  [K](#k-the-power-limit-decode-rate-and-board-energy)
 - **MTP changed the generated text, and most of the text generated was
   reasoning.** With greedy decoding and thinking on, MTP's response was the
   same text as no speculation's in 3 % of request pairs at depth 1 and 6 % at
@@ -145,11 +152,11 @@ H, M, I, J and K have run. Phases G, H, M, I, J and K ran at stock clocks.
   tg128 ran at 134.13 tok/s against 118.19 with llama.cpp's default on-demand
   reads, and varied by 0.4 %. On a host with more free memory the gap may
   shrink; that was not measured. [L2](#l2-where-the-n-gram-table-is-read-from)
-- **In the llama-server phases up to F, 18 to 36 % of runs crashed, all with
-  the card overclocked; at stock clocks a replay and Phases G, H, M, I, J and
-  K produced no crash.** Each crash came with an Xid 109 while a prompt was
-  being processed, the signature of a GPU hang that a replay of prompts alone
-  reproduced, and the server exited. In a later replay, 44 of 821 prompt
+- **In the llama-server phases up to F, all run with the card overclocked, 18
+  to 36 % of runs crashed; at stock clocks a replay and Phases G, H, M, I, J
+  and K produced no crash.** Each crash came with an Xid 109 while a prompt
+  was being processed, the signature of a GPU hang that a replay of prompts
+  alone reproduced, and the server exited. In a later replay, 44 of 821 prompt
   requests crashed with the clock offsets and none of 9,147 with both offsets
   at 0, although the card ran hotter without them. Phases G, H, M, I, J and K,
   at stock clocks, had no crash in 576, 3,600, 10,000, 3,600, 576 and 8,000
@@ -338,10 +345,17 @@ at depth 4. Counting prompt processing, the time per generated
 token fell to 0.781 of no speculation's at depth 1 and 0.753 at depth 2.
 Speculation changed the generated text, so each rate is over its own response.
 
-The rule fixed before the run takes the smallest depth not shown more than
-2 % slower than the fastest. It chose depth 1, by a narrow margin: depth 1 ran
-at 0.965 of depth 2, and its one-sided upper bound, 0.983, was just above the
-0.98 the rule needs. A2 repeated the phase a day later on the same build and
+The rule fixed before the run takes the smallest depth not shown more than 2 %
+slower than the fastest, on a one-sided upper bound at 98.33 % (95 %,
+Bonferroni over the three other depths). It chose depth 1, by a narrow margin:
+depth 1 ran at 0.965 of depth 2, and its upper bound, 0.983, was just above
+the 0.98 the rule needs. At one-sided 95 % without the correction the bound
+would have been 0.9786, and the rule would have chosen depth 2. The rule
+limits how often a depth is wrongly called more than 2 % slower, not how often
+one that is slower is kept; Phase E compared its settings with this depth 1,
+and Phase G kept it for long prompts.
+
+A2 repeated the phase a day later on the same build and
 gave ratios within 0.001 of these and the same choice. Phase E measured depth 2
 at 1.0355 times depth 1. Phase H, on 100 other prompts and at stock clocks,
 chose depth 2 for one request at a time, with thinking on, on
@@ -388,9 +402,9 @@ CUDA reports, so a setting that adds anything on the card there may not fit.
 At 65,536 and 131,072 tokens the gap includes a clock difference: during tg128
 the power limit held q8_0's clock 2 and 5 % below its clock with an empty
 cache, while f16's clock stayed at its empty-cache 2,040 MHz. The result is
-for this build; an open llama.cpp pull request,
-[#33682](https://github.com/ggml-org/llama.cpp/pull/33682), gives q8_0 the
-kernel f16 already uses. Three of 63 runs crashed; repeated, they ran cleanly.
+for this build; a llama.cpp pull request merged on 2026-12-07, after this
+build, [#33682](https://github.com/ggml-org/llama.cpp/pull/33682), gives q8_0
+the kernel f16 already uses. Three of 63 runs crashed; repeated, they ran cleanly.
 [Verdicts and caveats](PREREGISTRATION.md#phase-b-results-2026-12-05),
 [report](analysis/b_report_b_20261205_191636.md).
 
@@ -668,7 +682,10 @@ A post about the new weights, shared without a link, said that with them depth
 settled. Against depth 2, depth 3 ran at 1.0129, depth 4 at 1.0042 and depth 5
 at 0.9721, and none was shown faster or slower (98.33 %: 0.9963 to 1.0297,
 0.9785 to 1.0306 and 0.9398 to 1.0055); depth 2 did not have the highest
-estimate.
+estimate. unsloth's [page for the
+model](https://unsloth.ai/docs/models/qwen4), last updated 2026-12-08, says
+"Draft depth 2 is the recommended default" and "Depth 3 and 4 were slower than
+depth 2".
 
 unsloth's notes for the new files put the gain at draft positions 2 and 3: on
 one B200 with UD-Q4_K_XL and three draft tokens, the share of steps accepting
@@ -927,15 +944,17 @@ token ratio by the counter; 99.83 % intervals in the report):
 | 220 W | 1.2829, 0.7982 | 1.4155, 0.7390 | 1.4275, 0.7446 |
 
 All 8,000 requests counted, and none crashed. Each arm's rate in the last
-block against the first, both at 420 W, stayed within 1 % (0.9976 to 1.0041),
-so the known negative held. At every limit every depth was faster than no
-speculation and took less energy per token, depths 2 and 3 were faster than
-depth 1, and depth 3 against depth 2 was not shown faster or slower. Depths 2
-and 3 took less energy per token than depth 1 at every limit below 420 W; at
-420 W that was not shown. Depth 3 against depth 2 on energy was not shown
-either way below 420 W, and at 420 W the two readings disagreed, so there is
-no verdict. The rule fixed before the run gave depth 2 on the rate and on the
-energy per token at every limit: depth 2 holds under these caps too.
+block against the first, both at 420 W, stayed within 1 %, each 90 % interval
+within 0.99 to 1.01 (estimates 0.9976 to 1.0041), so the known negative held.
+At every limit every depth was faster than no speculation and took less energy
+per token, depths 2 and 3 were faster than depth 1, and depth 3 against depth
+2 was not shown faster or slower. Depths 2 and 3 took less energy per token
+than depth 1 at every limit below 420 W; at 420 W that was not shown. Depth 3
+against depth 2 on energy was not shown either way below 420 W, and at 420 W
+the two readings disagreed, so there is no verdict. The rule fixed before the
+run (question 2, one-sided 97.5 % at each limit, not corrected over the
+limits) gave depth 2 on the rate and on the energy per token at every limit:
+depth 2 holds under these caps too.
 
 Each arm against itself at 420 W in the same pass (the rate ratio, then the
 energy per token ratio by the counter; 99.69 % intervals in the report):
@@ -948,15 +967,16 @@ energy per token ratio by the counter; 99.69 % intervals in the report):
 | 220 W | 0.9003, 0.6898 | 0.8977, 0.6863 | 0.8873, 0.6682 | 0.8843, 0.6487 |
 
 The rate was shown lower than at 420 W from 280 W down for no speculation and
-depths 1 and 2, and already at 350 W for depth 3, which draws the most. The
-energy per token was shown lower from 280 W down for every arm, and at 350 W
-for depths 2 and 3. At 220 W the arms kept 0.8843 to 0.9003 of their rate and
-took 0.6487 to 0.6898 of their energy per token by the counter. The limit of
-least energy per token was 220 W, the lowest limit run, for every arm. At
-350 W depths 2 and 3 took less energy per token than at 420 W (0.9399 and
-0.9103) while their rate was not shown more than 2 % lower (0.9947 and 0.9910,
-lower bounds 0.9867 and 0.9872). No decision follows: later phases keep 420 W,
-and running them at a lower limit would need a phase registered for it.
+depths 1 and 2, and from 350 W down for depth 3. The energy per token was
+shown lower from 280 W down for every arm, and at 350 W for depths 2 and 3. At
+220 W the arms kept 0.8843 to 0.9003 of their rate and took 0.6487 to 0.6898
+of their energy per token by the counter. The limit of least energy per token
+was 220 W, the lowest limit run, for every arm. At 350 W depths 2 and 3 took
+less energy per token than at 420 W (0.9399 and 0.9103) while their rate was
+shown less than 2 % lower (0.9947 and 0.9910, lower bounds 0.9867 and 0.9872);
+depth 2's rate was not shown lower and depth 3's was. No decision follows:
+later phases keep 420 W, and running them at a lower limit would need a phase
+registered for it.
 
 The energy figures are NVML's, the card's own counter and its power field,
 with no external meter: they are read as ratios between arms and limits within
@@ -1053,7 +1073,9 @@ offsets.
 - Energy only in Phase K, and only the board's: read from NVML's counter and
   power field with no external meter, so its figures are ratios within one
   session, not calibrated joules, and the CPU, the memory and the rest of the
-  host are not in them. No limit below 220 W was run.
+  host are not in them. A ratio across limits rests on the counter's error not
+  changing with the limit, which nothing here tests. No limit below 220 W was
+  run.
 - One llama.cpp commit (`a274a3948`), on its own and, from Phase H, with
   #33778 cherry-picked; one quantisation (UD-IQ4_XS), from Phase M also with
   the MTP layer of 2026-12-07.
@@ -1109,17 +1131,82 @@ offsets.
   differed from their setting's most common text for the prompt, and none of
   26,352 at stock clocks in Phases G to K. The prompt sets differ, so this
   does not attribute the difference to the offsets.
+- What llama.cpp has found or changed since this build. Issue
+  [#25618](https://github.com/ggml-org/llama.cpp/issues/25618) (open) reports
+  that greedy output with speculation differs from greedy output without it on
+  quantised models; a comment of 2026-10-27 traces it on CUDA to the
+  matrix-vector kernel summing in another order for one token than for a
+  verification batch, and to flash attention running another kernel. Pull
+  request [#32081](https://github.com/ggml-org/llama.cpp/pull/32081), an
+  opt-in batch-invariant mode, is open, a draft. Issue
+  [#34210](https://github.com/ggml-org/llama.cpp/issues/34210) (open,
+  2026-12-09) reports that MTP's output depends on whether the server has
+  already answered a request; every measured request here came after the
+  server's warm-up. Pull request
+  [#33702](https://github.com/ggml-org/llama.cpp/pull/33702), merged on
+  2026-12-05 and not in either build here, says that with MTP on
+  Qwen4-35B-A3B's prompt processing is 9 to 10 % slower and shortens it; Phase
+  G's and Phase J's end-to-end results were reached without it. Issue
+  [#33673](https://github.com/ggml-org/llama.cpp/issues/33673) (open) reports
+  an illegal memory access with MTP at depth 2 or more and two slots; the
+  crashes here had another signature, an Xid 109 while a prompt was processed,
+  with one slot, and also without speculation.
+- Thinking off on the new file, and other drafters. The depth chosen holds for
+  one request at a time, thinking on, greedy decoding and the prompts named
+  above; thinking off was measured only with the old file on the registered
+  build (Phase D2), and DFlash2 drafters, which pull request
+  [#33695](https://github.com/ggml-org/llama.cpp/pull/33695) (open) adds for
+  Qwen4-35B-A3B, were not tested.
+- Figures at stock clocks. The figures show Phases L2, L3, A and B only, all
+  run with the clock offsets; in Phase A's, "chosen" marks Phase A's choice of
+  depth 1, which Phase H replaced with depth 2 for one request at a time with
+  thinking on.
 
 ## How the measurements are made
 
 Each phase is written into [PREREGISTRATION.md](PREREGISTRATION.md) and
 committed before it runs: the conditions, their order, the analysis, and a
 numeric prediction for each question. The commit history shows what was fixed
-before the data existed. A result a phase did not predict is reported as an
-observation. Conditions run in rounds whose order alternates, cycles or is
-drawn at random, so that drift over a session (temperature, page cache,
-clocks) falls on every condition alike. A condition that crashes or runs out
-of memory is reported as that.
+before each run, with the limits the table below states. A result a phase did
+not predict is reported as an observation. Conditions run in rounds whose
+order alternates, cycles or is drawn at random, so that drift over a session
+(temperature, page cache, clocks) falls on every condition alike. A condition
+that crashes or runs out of memory is reported as that.
+
+<a id="the-order-of-registrations-and-runs"></a>
+**The order of registrations and runs** (the host's local time, UTC+8; the run
+starts are the run directories' names, the merges GitHub's own commits, the
+other times the author's machine's; `analysis/disclosures.py --record` reads
+them from a full clone into
+[`docs/registration_order.json`](docs/registration_order.json)):
+
+| phase | registration first committed | last change before the run | run started | first merged on GitHub |
+|---|---|---|---|---|
+| L1 | `ebdf562de` 12-05 00:40:20 | `ebdf562de` 12-05 00:40:20 | 12-05 00:40:21 | `3a013ddfd` 12-05 02:07:43 |
+| L2 | `1de290f94` 12-05 01:28:54 | `1de290f94` 12-05 01:28:54 | 12-05 01:29:03 | `e5cef0571` 12-05 02:07:58 |
+| L3 | `262f47d15` 12-05 02:26:40 | `21b2d6581` 12-05 02:59:53 | 12-05 02:59:55 | `1886142e6` 12-05 13:06:02 |
+| A | `ea2eecd27` 12-05 14:12:18 | `04c05cc5f` 12-05 14:39:59 | 12-05 14:40:04 | `64fbf9eee` 12-05 19:08:59 |
+| B | `538b3e89e` 12-05 19:12:15 | `538b3e89e` 12-05 19:12:15 | 12-05 19:16:36 | `7eeb8cd7e` 12-05 20:55:12 |
+| D | `0e167c13e` 12-06 03:15:11 | `c60056df6` 12-06 17:27:53 | 12-06 19:15:59 | `c60056df6` 12-06 17:27:53 |
+| E | `b9c66adbc` 12-07 05:04:19 | `2427e83a0` 12-07 06:36:14 | 12-07 06:55:52 | `8af399bfd` 12-07 06:36:24 |
+| F | `b467190f7` 12-07 15:02:10 | `aea60d1b5` 12-07 15:32:30 | 12-07 16:32:36 | `70706dc56` 12-07 16:23:28 |
+| G | `3e8538dd1` 12-08 00:09:00 | `2912d238a` 12-08 11:02:36 | 12-08 11:02:58 | `5bab64383` 12-08 11:02:43 |
+| H | `b436b8d8c` 12-08 17:17:50 | `266a4e69f` 12-09 01:37:33 | 12-09 02:13:36 | `497855022` 12-09 01:40:46 |
+| M | `9463a0e4b` 12-10 09:08:04 | `898aec324` 12-10 13:09:56 | 12-10 16:45:50 | `9f7d7319e` 12-10 13:40:45 |
+| I | `1d67f43dd` 12-09 15:52:33 | `3d396a592` 12-12 04:19:09 | 12-12 07:51:03 | `5c2b2d455` 12-12 04:53:31 |
+| J | `097ab6d4a` 12-12 15:41:38 | `1c8cae46b` 12-13 05:52:55 | 12-13 05:54:04 | `def447bf4` 12-13 05:53:15 |
+| K | `aad7f3f01` 12-13 13:57:33 | `537ef4ff9` 12-13 23:43:08 | 12-14 15:52:30 | `57240e477` 12-14 05:03:56 |
+
+Phase A's registration was revised after its pilot and before its run, so a
+change made before a run can still follow what a pilot showed; each addendum,
+revision and erratum in PREREGISTRATION.md carries its date in its heading.
+
+Each of the 13 llama-server runs' manifests records the harness commit it ran
+from and `dirty: True`. The flag is `git status --porcelain` not empty, which
+a file git does not track sets as much as a changed one, so it does not by
+itself say a tracked file differed; in 13 of the 13 the runner's recorded
+sha256 is that of `bench/retest_runner.py` at the recorded commit (in the
+record above).
 
 **Server.** Each setting ran its own llama-server, pinned to vCPUs 0 to 7 with
 8 threads, every layer on the card, flash attention on, the n-gram table
@@ -1180,6 +1267,26 @@ llama.cpp reads on the CPU, from the file mapping or from process memory.
   CUDA 12.6 ([cpuchip/qwen4-3090](https://github.com/cpuchip/qwen4-3090)), with
   Q4_K_M, the table read lazily through the mapping, an f16 cache and another
   build and host, so not comparable with the numbers here.
+- MTP on Qwen4-35B-A3B elsewhere, each with other settings, files and builds.
+  On one RTX 3090, [cpuchip/qwen4-3090](https://github.com/cpuchip/qwen4-3090)
+  measured MTP with thinking on at temperature 1.0 at 1.30, 1.29 and 1.17
+  times the rate without speculation at `--spec-draft-n-max` 1, 2 and 3, and
+  at n-max 3 a lower total rate than without speculation from two streams in
+  flight up. On one RTX 3090,
+  [InsiderLLM](https://insiderllm.com/guides/qwen-4-35b-a3b-rtx-3090-3060/)
+  (updated 2026-12-11) measured the MTP weights of 2026-12-07 at n-max 2 with
+  UD-Q4_K_M at temperature 0, over three rounds of one short and one long
+  prompt, at 0.98 and 1.12 times the rate without MTP. unsloth's [page for the
+  model](https://unsloth.ai/docs/models/qwen4) (last updated 2026-12-08)
+  recommends draft depth 2 and says depths 3 and 4 were slower than depth 2.
+  In the model repository's discussion
+  [#66](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/discussions/66)
+  (opened 2026-12-07) a user reported 130 tok/s on an RTX 3090 with two draft
+  tokens and no change from the new MTP layer; in
+  [#82](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/discussions/82)
+  (opened 2026-12-10) a user reported the old and the new MTP layer giving
+  byte-identical output at temperature 0 on eight prompts, as the two heads
+  did here.
 - [qwen3.6-speculative-decoding-rtx3090](https://github.com/thc1006/qwen3.6-speculative-decoding-rtx3090)
   and [qwen3.8-speculative-decoding-rtx3090](https://github.com/thc1006/qwen3.8-speculative-decoding-rtx3090),
   earlier work on Qwen3.6-35B-A3B and Qwen3.8-27B. Each used its own build,

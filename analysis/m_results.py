@@ -540,7 +540,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"Against depth 2, depth 3 ran at {cl[3]['ratio']}, depth 4 at {cl[4]['ratio']} and depth 5 at "
              f"{cl[5]['ratio']}, and none was shown faster or slower ({claim_lv} %: "
              f"{cl[3]['lo']} to {cl[3]['hi']}, {cl[4]['lo']} to {cl[4]['hi']} and {cl[5]['lo']} to {cl[5]['hi']}); "
-             "depth 2 did not have the highest estimate."),
+             "depth 2 did not have the highest estimate.",
+             "unsloth's [page for the model](https://unsloth.ai/docs/models/qwen4), last updated 2026-12-08, says "
+             "\"Draft depth 2 is the recommended default\" and \"Depth 3 and 4 were slower than depth 2\"."),
         para("unsloth's notes for the new files put the gain at draft positions 2 and 3: on one B200 with "
              "UD-Q4_K_XL and three draft tokens, the share of steps accepting positions 1, 2 and 3 went from "
              f"{listed(list(g['unsloth'][:3]))} to {listed(list(g['unsloth'][3:]))}.",

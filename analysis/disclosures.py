@@ -29,9 +29,12 @@ import math
 import random
 import re
 import statistics
+import subprocess
+import urllib.request
 import sys
 import textwrap
 from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -516,6 +519,232 @@ def best_depth_by_kind() -> dict:
     return out
 
 
+# ---- the order of registrations and runs ---------------------------------------------------
+RECORD = ROOT / "docs" / "registration_order.json"
+HOST_TZ = timezone(timedelta(hours=8))  # the run directories' stamps are the host's local time, UTC+8
+REPO_API = "https://api.github.com/repos/thc1006/qwen4-speculative-decoding-rtx3090"
+# phase -> the first run directory of the phase (its stamp is when the driver started)
+RUN_OF = {"L1": "l1_20261205_004021", "L2": "l2_20261205_012903", "L3": "l3_20261205_025955",
+          "A": "a_20261205_144004", "B": "b_20261205_191636", "D": "d1_20261206_191559",
+          "E": "e1_20261207_065552", "F": "f1_20261207_163236", "G": "g1_20261208_110258",
+          "H": "h1_20261209_021336", "M": "m1_20261210_164550", "I": "i1_20261212_075103",
+          "J": "j1_20261213_055404", "K": "k1_20261214_155230"}
+
+
+def _git(*a: str) -> str:
+    return subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, text=True, check=True).stdout
+
+
+def _when(c: str) -> datetime:
+    return datetime.fromisoformat(_git("show", "-s", "--format=%cI", c).strip())
+
+
+def _stamp(run: str) -> datetime:
+    return datetime.strptime(run.split("_", 1)[1], "%Y%m%d_%H%M%S").replace(tzinfo=HOST_TZ)
+
+
+def first_merge(c: str) -> tuple[str, datetime] | None:
+    """The earliest merge committed by GitHub that holds commit c: c itself when it is one."""
+    merge = None
+    for m in [c] + _git("rev-list", "--ancestry-path", "--merges", f"{c}..HEAD").split():
+        cn, cd = _git("show", "-s", "--format=%cn|%cI", m).strip().split("|")
+        if cn == "GitHub" and (merge is None or datetime.fromisoformat(cd) < merge[1]):
+            merge = (m, datetime.fromisoformat(cd))
+    return merge
+
+
+def registration_order() -> dict:
+    """From the repository's history (a full clone): for each phase, the commit that first put its `## Phase`
+    heading into PREREGISTRATION.md, the last commit before the run that changed PREREGISTRATION.md, and the
+    first merge committed by GitHub that holds that last commit; with the run's start from its directory's
+    name. Committer dates other than GitHub's are set on the author's machine."""
+    need(_git("rev-parse", "--is-shallow-repository").strip() == "false", "the history is shallow")
+    heads = [x for x in _git("show", "HEAD:PREREGISTRATION.md").splitlines() if x.startswith("## Phase ")]
+    edits = [(c, datetime.fromisoformat(d)) for c, d in
+             (x.split() for x in _git("log", "--format=%H %cI", "--", "PREREGISTRATION.md").splitlines())]
+    rows_ = []
+    for ph, run in RUN_OF.items():
+        head = next(h for h in heads if h.startswith(f"## Phase {ph}:"))
+        first = next(c for c in _git("log", "--reverse", "--format=%H", "-S", head, "--",
+                                     "PREREGISTRATION.md").split()
+                     if head in _git("show", f"{c}:PREREGISTRATION.md"))
+        start = _stamp(run)
+        last = max(((c, d) for c, d in edits if d < start), key=lambda x: x[1])
+        merge = first_merge(last[0])
+        rows_.append({"phase": ph, "run": run, "registered": [first[:9], _when(first).isoformat()],
+                      "last_change": [last[0][:9], last[1].isoformat()],
+                      "merged": [merge[0][:9], merge[1].isoformat()], "start": start.isoformat()})
+    return {"rows": rows_}
+
+
+def manifests_against_history() -> list[dict]:
+    """Each run's first manifest: the harness commit and dirty flag it records, and whether its runner's
+    sha256 is that of bench/retest_runner.py at that commit (from the history)."""
+    import hashlib
+    out = []
+    for ph in [x for x in PHASES if x != "K"] + ["K"]:
+        d = RES / PHASES[ph]["run"] / ("b01" if ph == "K" else "sq1")
+        m = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+        h = m["harness_tree_sha"]
+        blob = subprocess.run(["git", "-C", str(ROOT), "show", f"{h['sha']}:bench/retest_runner.py"],
+                              capture_output=True, check=True).stdout
+        out.append({"run": PHASES[ph]["run"], "commit": h["sha"][:9], "dirty": h["dirty"],
+                    "runner_matches": hashlib.sha256(blob).hexdigest() == m["runner_sha256"]})
+    return out
+
+
+def write_record() -> None:
+    rec = registration_order()
+    rec["manifests"] = manifests_against_history()
+    with urllib.request.urlopen(REPO_API, timeout=30) as r:
+        rec["repository_created"] = json.load(r)["created_at"]
+    RECORD.write_text(json.dumps(rec, indent=1) + "\n", encoding="utf-8")
+
+
+def _hm(iso: str) -> str:
+    return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(HOST_TZ).strftime("%m-%d %H:%M")
+
+# upstream, as `gh api repos/ggml-org/llama.cpp/issues/<n>` gave it on 2026-12-15: (state, created, merged)
+UPSTREAM = {25618: ("open", "2026-07-13", None), 32081: ("open, a draft", "2026-11-11", None),
+            34210: ("open", "2026-12-09", None), 33673: ("open", "2026-12-04", None),
+            33702: ("merged", "2026-12-04", "2026-12-05"), 33695: ("open", "2026-12-04", None),
+            33682: ("merged", "2026-12-04", "2026-12-07")}
+LL = "https://github.com/ggml-org/llama.cpp"
+# outside measurements, as each page read on 2026-12-15 gives them
+CPUCHIP = ("https://github.com/cpuchip/qwen4-3090", ("1.30", "1.29", "1.17"), "1.0")
+INSIDER = ("https://insiderllm.com/guides/qwen-4-35b-a3b-rtx-3090-3060/", "2026-12-11", ("0.98", "1.12"))
+UNSLOTH = ("https://unsloth.ai/docs/models/qwen4", "2026-12-08")
+HF = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/discussions"
+HF_OPENED = {66: "2026-12-07", 82: "2026-12-10"}
+
+
+def link(n: int) -> str:
+    kind = "issues" if n in (25618, 34210, 33673) else "pull"
+    return f"[#{n}]({LL}/{kind}/{n})"
+
+
+def order_record() -> dict:
+    return json.loads(RECORD.read_text(encoding="utf-8"))
+
+
+def order_texts() -> dict[str, str]:
+    rec = order_record()
+    rows_ = rec["rows"]
+    late = [r["phase"] for r in rows_ if r["merged"][1] >= r["start"]]
+    early = [r["phase"] for r in rows_ if r["merged"][1] < r["start"]]
+    need(late == ["L1", "L2", "L3", "A", "B"] and early == [r["phase"] for r in rows_][5:],
+         "the phases merged on GitHub after their runs are not L1 to B")
+    created = datetime.fromisoformat(rec["repository_created"].replace("Z", "+00:00"))
+    l1 = datetime.fromisoformat(rows_[0]["start"])
+    mins = int((created - l1).total_seconds() // 60)
+    need(created > l1, "the repository was created before L1 started")
+    gaps = [int((datetime.fromisoformat(r["start"]) - datetime.fromisoformat(r["last_change"][1])).total_seconds())
+            for r in rows_ if r["phase"] in late]
+    out = {}
+    out["README.md, the registrations"] = para(
+        "Every phase was written down and committed before it ran, in [PREREGISTRATION.md](PREREGISTRATION.md); "
+        "this page summarises the results.",
+        f"For Phases {late[0]} to {late[-1]} the evidence of that order is the commits' own times, set on the "
+        f"author's machine, {min(gaps)} to {max(gaps)} seconds before each run: the GitHub repository was created "
+        f"{mins} minutes after L1 started, and these registrations reached GitHub after their runs had begun.",
+        f"From Phase {early[0]} on, each registration, with every change made to it before the run, was merged on "
+        "GitHub before the run started ([the order](#the-order-of-registrations-and-runs)).")
+    tab = ["| phase | registration first committed | last change before the run | run started | first merged on "
+           "GitHub |", "|---|---|---|---|---|"]
+    for r in rows_:
+        f = lambda x: datetime.fromisoformat(x).astimezone(HOST_TZ).strftime("%m-%d %H:%M:%S")
+        tab.append(f"| {r['phase']} | `{r['registered'][0]}` {f(r['registered'][1])} | `{r['last_change'][0]}` "
+                   f"{f(r['last_change'][1])} | {f(r['start'])} | `{r['merged'][0]}` {f(r['merged'][1])} |")
+    out["README.md, the order"] = "\n\n".join([
+        '<a id="the-order-of-registrations-and-runs"></a>' + "\n" + para(
+            "**The order of registrations and runs** (the host's local time, UTC+8; the run starts are the run "
+            "directories' names, the merges GitHub's own commits, the other times the author's machine's; "
+            "`analysis/disclosures.py --record` reads them from a full clone into "
+            "[`docs/registration_order.json`](docs/registration_order.json)):"),
+        "\n".join(tab),
+        para("Phase A's registration was revised after its pilot and before its run, so a change made before a "
+             "run can still follow what a pilot showed; each addendum, revision and erratum in PREREGISTRATION.md "
+             "carries its date in its heading.")])
+    man = rec["manifests"]
+    need(all(m["dirty"] for m in man), "a run's manifest records a clean checkout")
+    out["README.md, how: the manifests"] = para(
+        f"Each of the {len(man)} llama-server runs' manifests records the harness commit it ran from and "
+        "`dirty: True`. The flag is `git status --porcelain` not empty, which a file git does not track sets as "
+        "much as a changed one, so it does not by itself say a tracked file differed; in "
+        f"{sum(m['runner_matches'] for m in man)} of the {len(man)} the runner's recorded sha256 is that of "
+        "`bench/retest_runner.py` at the recorded commit (in the record above).")
+    out["README.md, how: the registrations"] = para(
+        "Each phase is written into [PREREGISTRATION.md](PREREGISTRATION.md) and committed before it runs: the "
+        "conditions, their order, the analysis, and a numeric prediction for each question.",
+        "The commit history shows what was fixed before each run, with the limits the table below states.",
+        "A result a phase did not predict is reported as an observation.",
+        "Conditions run in rounds whose order alternates, cycles or is drawn at random, so that drift over a "
+        "session (temperature, page cache, clocks) falls on every condition alike.",
+        "A condition that crashes or runs out of memory is reported as that.")
+    return out
+
+
+def outside_texts() -> dict[str, str]:
+    u = UPSTREAM
+    out = {}
+    out["README.md, not covered: upstream"] = para(
+        "What llama.cpp has found or changed since this build.",
+        f"Issue {link(25618)} ({u[25618][0]}) reports that greedy output with speculation differs from greedy "
+        "output without it on quantised models; a comment of 2026-10-27 traces it on CUDA to the matrix-vector "
+        "kernel summing in another order for one token than for a verification batch, and to flash attention "
+        f"running another kernel. Pull request {link(32081)}, an opt-in batch-invariant mode, is {u[32081][0]}.",
+        f"Issue {link(34210)} ({u[34210][0]}, {u[34210][1]}) reports that MTP's output depends on whether the server "
+        "has already answered a request; every measured request here came after the server's warm-up.",
+        f"Pull request {link(33702)}, merged on {u[33702][2]} and not in either build here, says that with MTP on "
+        "Qwen4-35B-A3B's prompt processing is 9 to 10 % slower and shortens it; Phase G's and Phase J's "
+        "end-to-end results were reached without it.",
+        f"Issue {link(33673)} ({u[33673][0]}) reports an illegal memory access with MTP at depth 2 or more and "
+        "two slots; the crashes here had another signature, an Xid 109 while a prompt was processed, with one "
+        "slot, and also without speculation.",
+        initial="- ", indent="  ")
+    out["README.md, not covered: other settings"] = para(
+        "Thinking off on the new file, and other drafters. The depth chosen holds for one request at a time, "
+        "thinking on, greedy decoding and the prompts named above; thinking off was measured only with the old "
+        f"file on the registered build (Phase D2), and DFlash2 drafters, which pull request {link(33695)} "
+        f"({u[33695][0]}) adds for Qwen4-35B-A3B, were not tested.",
+        initial="- ", indent="  ")
+    cu, (c1, c2, c3), temp = CPUCHIP
+    iu, idate, (s_, l_) = INSIDER
+    out["README.md, other: MTP elsewhere"] = para(
+        "MTP on Qwen4-35B-A3B elsewhere, each with other settings, files and builds.",
+        f"On one RTX 3090, [cpuchip/qwen4-3090]({cu}) measured MTP with thinking on at temperature {temp} at {c1}, "
+        f"{c2} and {c3} times the rate without speculation at `--spec-draft-n-max` 1, 2 and 3, and at n-max 3 a "
+        "lower total rate than without speculation from two streams in flight up.",
+        f"On one RTX 3090, [InsiderLLM]({iu}) (updated {idate}) measured the MTP weights of 2026-12-07 at n-max 2 "
+        f"with UD-Q4_K_M at temperature 0, over three rounds of one short and one long prompt, at {s_} and {l_} "
+        "times the rate without MTP.",
+        f"unsloth's [page for the model]({UNSLOTH[0]}) (last updated {UNSLOTH[1]}) recommends draft depth 2 and "
+        "says depths 3 and 4 were slower than depth 2.",
+        f"In the model repository's discussion [#66]({HF}/66) (opened {HF_OPENED[66]}) a user reported 130 tok/s "
+        f"on an RTX 3090 with two draft tokens and no change from the new MTP layer; in [#82]({HF}/82) (opened "
+        f"{HF_OPENED[82]}) a user reported the old and the new MTP layer giving byte-identical output at "
+        "temperature 0 on eight prompts, as the two heads did here.",
+        initial="- ", indent="  ")
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def a_rule() -> tuple[float, float, float]:
+    """Phase A, depth 1 against depth 2 (the highest estimate): the estimate, its one-sided upper bound at the
+    registered level (95 %, Bonferroni over the three other depths) and at 95 % without the correction, by
+    analysis/a_report.py's own interval."""
+    import a_report as AR
+    ix, _, blocks, prompts = phase_ix("A")
+    d = {(p, b): lrate(x) - lrate(bs[0]) for p, b, x, bs in pairs(ix, mtp(1, "A"), [mtp(2, "A")], prompts, blocks)}
+    ps = sorted({p for p, _ in d}, key=str)
+    bl = sorted({b for _, b in d})
+    pp = [statistics.fmean([d[(p, b)] for b in bl if (p, b) in d]) for p in ps]
+    pb = [statistics.fmean([d[(p, b)] for p in ps if (p, b) in d]) for b in bl]
+    m, se, df = AR.combined(pp, pb)
+    return (math.exp(m), math.exp(AR.interval(m, se, df, 1 - 2 * AR.ALPHA / 3)[1]),
+            math.exp(AR.interval(m, se, df, 1 - 2 * AR.ALPHA)[1]))
+
+
 def report_ratios(name: str, arms: tuple[str, ...]) -> list[str]:
     """The ratio column of a committed report's table rows for these arms, in that order."""
     rep = (ROOT / "analysis" / name).read_text(encoding="utf-8")
@@ -692,6 +921,25 @@ def texts() -> dict[str, str]:
         f"text for the prompt, and none of {rt['stock'][1]:,} at stock clocks in Phases G to K. The prompt sets "
         "differ, so this does not attribute the difference to the offsets.",
         initial="- ", indent="  ")
+    est_a, reg_a, unc_a = a_rule()
+    need(reg_a >= 0.98 > unc_a, "Phase A's depth 1 is not near depth 2 at the registered level and slower without it")
+    out["README.md, Phase A's rule"] = para(
+        "The rule fixed before the run takes the smallest depth not shown more than 2 % slower than the fastest, "
+        "on a one-sided upper bound at 98.33 % (95 %, Bonferroni over the three other depths).",
+        f"It chose depth 1, by a narrow margin: depth 1 ran at {est_a:.3f} of depth 2, and its upper bound, "
+        f"{reg_a:.3f}, was just above the 0.98 the rule needs.",
+        f"At one-sided 95 % without the correction the bound would have been {f4(unc_a)}, and the rule would have "
+        "chosen depth 2.",
+        "The rule limits how often a depth is wrongly called more than 2 % slower, not how often one that is "
+        "slower is kept; Phase E compared its settings with this depth 1, and Phase G kept it for long prompts.")
+    figs = sorted({f.name.split("_")[1].upper() for f in (ROOT / "analysis").glob("plot_*.png")})
+    need(figs == ["A", "B", "L2", "L3"], "the README's figures are of other phases")
+    out["README.md, not covered: figures"] = para(
+        f"Figures at stock clocks. The figures show Phases {listed(figs[2:] + figs[:2])} only, all run with the "
+        "clock offsets; in Phase A's, \"chosen\" marks Phase A's choice of depth 1, which Phase H replaced with "
+        "depth 2 for one request at a time with thinking on.", initial="- ", indent="  ")
+    out.update(order_texts())
+    out.update(outside_texts())
     need(set(srv) == set(PHASES), "a phase without its server's command line")
     short = ("16384", "q8_0", "q8_0", "8", "0-7", "none", "1")
     long_ = ("114688", "f16", "f16", "8", "0-7", "none", "1")
@@ -712,8 +960,11 @@ def texts() -> dict[str, str]:
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["--record"]:
+        write_record()
+        return 0
     if argv:
-        raise SystemExit("usage: disclosures.py")
+        raise SystemExit("usage: disclosures.py [--record]")
     for name, t in texts().items():
         print(f"<!-- {name} -->\n{t}\n")
     return 0
