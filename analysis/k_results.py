@@ -463,6 +463,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     need(p[3][1] == f"{windows - 1} of {windows} windows within {lv['tol']} %", "prediction 3's count")
     m4 = re.fullmatch(r"(\d+) hit, 1 missed, 1 not scored: depth 2 against depth 1 at 420 W, energy not shown", p[4][1])
     need(m4 is not None, "prediction 4 missed other than on depth 2's energy against depth 1's at 420 W")
+    hit4 = m4.group(1) if m4 else "0"
     need(all(re.fullmatch(r"\d+ hit, 0 missed, 0 not scored", p[n][1]) for n in (5, 6, 7)), "predictions 5 to 7")
     # the described
     need(sorted(f["energy"]) == sorted((lim, a) for lim in LIMITS for a in ARMS) == sorted(f["decode"])
@@ -664,7 +665,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"{1 + float(lv['tol']) / 100:.4f}.",
              f"Prediction 4 missed on one of its directions: depth 2 was predicted to take less energy per token than "
              f"depth 1 at {REF} W, and that was not shown ({q1[(N2, N1, REF)]['ec'][0]} by the counter, "
-             f"{q1[(N2, N1, REF)]['ec'][1]} to {q1[(N2, N1, REF)]['ec'][2]}); {m4.group(1)} of its directions hit, and "
+             f"{q1[(N2, N1, REF)]['ec'][1]} to {q1[(N2, N1, REF)]['ec'][2]}); {hit4} of its directions hit, and "
              "one, depth 3 taking more "
              f"than depth 2 at {REF} W, is not scored, the readings differing there.",
              f"Predictions {listed([str(n) for n in hits])} hit.",
@@ -765,7 +766,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"text at {REF} W in every pair; and the share of drafted tokens accepted did not change with the limit."),
         para(f"Predictions {listed([str(n) for n in hits])} hit.",
              f"Prediction 3 missed on the one window outside {lv['tol']} %, and prediction 4 on one direction of "
-             f"{int(m4.group(1)) + 2}: depth 2 was predicted to take less energy per token than depth 1 at {REF} W, "
+             f"{int(hit4) + 2}: depth 2 was predicted to take less energy per token than depth 1 at {REF} W, "
              "which was not shown."),
         para("These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
              f"[Verdicts and caveats](PREREGISTRATION.md#phase-k-results-{DATE}),",

@@ -803,6 +803,13 @@ class TheTextsRefuse(unittest.TestCase):
                        "| no speculation at 220 W against 420 W | 0.8403 [0.8394, 0.8413] | slower |")],
                      "no speculation at 220 W kept less of its rate than L1's tg128")
 
+    def test_a_floor_that_is_not_an_idle_cards(self):
+        self.refused([("floor 1 32.8 W, floor 2 35.7 W.", "floor 1 52.8 W, floor 2 35.7 W.")], "a floor above 50 W")
+
+    def test_prediction_3_counting_other_windows(self):
+        self.refused([("3. missed: 79 of 80 windows within 0.4 %", "3. missed: 78 of 80 windows within 0.4 %")],
+                     "prediction 3's count")
+
     def test_not_every_request_counted(self):
         self.refused_run({"counted": 7999}, "not every request counted at its first attempt")
         self.refused_run({"first": 7999}, "not every request counted at its first attempt")
