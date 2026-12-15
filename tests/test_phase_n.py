@@ -15,6 +15,7 @@ import io
 import json
 import re
 import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -938,6 +939,374 @@ class TheNPilotControl(unittest.TestCase):
             self.assertIn("the pilot ran with 2 modified tracked files", out)
         self.assertEqual(self.kit.main("--require", str(d))[0], 2)
         self.assertEqual(self.kit.main()[0], 2)
+
+
+# ---------------------------------------------------------------- the driver --
+N_CASES = '''  bench/n_control.py) echo "n_control $*" >> "@STATE@/ncontrol.log"
+    [ -e "@STATE@/ncontrol_fail" ] && { echo "the pilot stopped"; exit 1; }; echo "control passes"; exit 0 ;;
+  analysis/n_report.py) echo "n_report $*" >> "@STATE@/nreport.log"; cat "@STATE@/retries_$3" 2>/dev/null; exit 0 ;;
+'''
+N_PY_STUB = TI.I_PY_STUB.replace("  analysis/d_report.py)", N_CASES + "  analysis/d_report.py)", 1)
+assert N_PY_STUB != TI.I_PY_STUB
+# git as the driver runs it: a fake clone cannot have the registered commit as its HEAD, so the
+# build's clone's HEAD and tree are the kit's files; every other call is git's own
+N_GIT_STUB = '''#!/bin/bash
+echo "${GIT_OPTIONAL_LOCKS:-unset} ${GIT_NO_LAZY_FETCH:-unset} $*" >> "@STATE@/git.log"
+if [ "$1" = -C ] && [ "$2" = "@CLONE@" ] && [ "$3" = rev-parse ]; then
+  case "$4" in HEAD) cat "@STATE@/n_head"; exit 0 ;; "HEAD^{tree}") cat "@STATE@/n_tree"; exit 0 ;; esac
+fi
+exec /usr/bin/git "$@"
+'''
+VERSION = '#!/bin/bash\necho "version: 1.1.1-dev (build 13296, commit {c}) built with GNU 14.2.0"\n'
+
+
+class NDKit(TI.IDKit):
+    """tests.test_phase_i.IDKit with Phase N's: the fake build in a clone of its own with its record
+    committed and named by a dated addendum in Phase N's section, Qwen3.6's file sparse at its
+    registered size, the plan's modules, the stubs of the control and the report, and a pilot."""
+
+    def __init__(self, addendum: bool = True):
+        super().__init__()
+        repo = self.repo
+        for d in ("analysis", "bench"):
+            for f in (ROOT / d).glob("*.py"):
+                if not (repo / d / f.name).exists():
+                    shutil.copy(f, repo / d / f.name)
+        shutil.copy(ROOT / "analysis" / "n_predictions_output.md", repo / "analysis" / "n_predictions_output.md")
+        shutil.copytree(ROOT / "docs" / "weights", repo / "docs" / "weights", dirs_exist_ok=True)
+        self.q36 = repo / FILES["qwen36"]["path"]
+        self.q36.parent.mkdir(parents=True)
+        with open(self.q36, "wb") as fh:
+            fh.truncate(FILES["qwen36"]["bytes"])
+        self.nclone = self.t / "up" / "llama.cpp"
+        self.nclone.mkdir(parents=True)
+        g = ["git", "-C", str(self.nclone), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run([*g, "init", "-q"], check=True)
+        (self.nclone / ".gitignore").write_text("build/\n")
+        subprocess.run([*g, "add", "-A"], check=True)
+        subprocess.run([*g, "commit", "-qm", "upstream"], check=True)
+        self.nbin = self.nclone / "build" / "bin"
+        TH.make_bin(self.nbin, NB.BUILD, VERSION.format(c=NP.BUILD_COMMIT[:9]))
+        (self.state / "n_head").write_text(NP.BUILD_COMMIT + "\n")
+        (self.state / "n_tree").write_text(REAL_TREE + "\n")
+        (self.bin / "python3").write_text(N_PY_STUB.replace("@STATE@", str(self.state)))
+        (self.bin / "git").write_text(N_GIT_STUB.replace("@STATE@", str(self.state)).replace("@CLONE@", str(self.nclone)))
+        (repo / "results" / "pilot" / "nload_20000101_000000").mkdir(parents=True)
+        self.write_record(addendum=addendum)
+
+    def write_record(self, addendum: bool = True, tree: str = REAL_TREE, **kw) -> None:
+        raw = record_text(self.nclone, tree=tree, **kw).encode()
+        (self.repo / NB.RECORD_REL).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / NB.RECORD_REL).write_bytes(raw)
+        self.nrec_sha = hashlib.sha256(raw).hexdigest()
+        if addendum:
+            reg = (self.repo / "PREREGISTRATION.md").read_text()
+            reg = re.sub(r"\n### 2026-12-15: the build\n.*?\n(?=\n## |\Z)", "", reg, flags=re.S)
+            (self.repo / "PREREGISTRATION.md").write_text(with_addendum(reg, self.nrec_sha, tree))
+        self.commit("phase n")
+
+
+class TheDriverZeroesTheOffsetsForN1(TG.TheDriverZeroesTheOffsets):
+    """tests.test_phase_g's cases of the zeroing that name no run's own settings, for n1 and load-n1
+    (each of theirs for g1 is replaced below by n1's)."""
+
+    RUN, PILOT, PILOT_DIR = "n1", "load-n1", "n1"
+
+    def kit(self) -> NDKit:
+        return NDKit()
+
+    test_g1_is_zeroed_its_gate_is_the_zeroed_check_and_the_offsets_are_restored = None
+    test_a_retry_line_that_is_not_arm_block_tags_of_this_run_stops_the_run = None
+    test_a_pilots_hang_reaches_stopped_txt_and_the_console_without_its_times = None
+    test_no_other_run_assigns_the_offsets = None
+
+    def test_n1_is_zeroed_runs_the_six_arms_on_one_build_and_the_offsets_are_restored(self):
+        k = NDKit()
+        (k.state / "zeroed_max").write_text("2105, 9501\n")
+        t1, t2 = [json.loads(x)["tag"] for x in (k.repo / "bench" / "prompts" / "h_prompts.jsonl")
+                  .read_text().splitlines()[:2]]
+        p, out = self.drive(k, retries={"1": f"{Q36[2]} 5 {t1},{t2}\n", "2": ""})
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertTrue((out / "RUN_COMPLETE").exists())
+        self.assertTrue(out.name.startswith("n1_"))
+        self.assertEqual(k.assigns(), TG.SET + TG.RESTORE)
+        self.restored(k, p, out)
+        server = str(k.nbin / "llama-server")
+        for d in ("sq1", f"retry_{Q36[2]}_rep5"):
+            e = k.runner_env(d)
+            for kv in ("BENCH_CRASH_GATE=bash bench/gpu_state.sh --expect-zeroed 2105,9501", "BENCH_PROMPTS=h100",
+                       "BENCH_CTX=16384", "BENCH_RESUME=on", "BENCH_REQUEST_LIMITS=all:120",
+                       f"BENCH_PROMPT_FILE_SHA={k.file_sha}", f"BENCH_BUILD_RECORD_SHA={k.nrec_sha}",
+                       f"BENCH_ALT_SERVER_BIN={server}", f"LLAMA_SERVER_BIN={server}", f"BENCH_BIN_SUFFIX={NB.SUFFIX}",
+                       "BENCH_MAX_TOKENS=2048", "BENCH_STREAM=on", f"BENCH_ALT_MODEL={k.new}", f"MODEL_TARGET={k.new}",
+                       f"BENCH_MODEL_SUFFIX={NP.SUFFIX4}", "BENCH_N_BUILD=on", f"BENCH_ALT_MODEL2={k.q36}",
+                       f"BENCH_MODEL2_SUFFIX={NP.SUFFIX36}", f"BENCH_MODEL2_DROP={' '.join(NP.Q4_FLAG)}",
+                       "BENCH_MODEL_ARCH=qwen4exp", "BENCH_MODEL2_ARCH=qwen35moe", f"BENCH_D2T_LOG={NP.D2T_LOG}",
+                       "BENCH_LOGPROBS=off", "BENCH_CACHE_PROMPT=off"):
+                key, _, v = kv.partition("=")
+                self.assertEqual(e.get(key), v, (d, key))
+        sq = k.runner_env("sq1")
+        self.assertEqual((sq["BENCH_ARMS"], sq["BENCH_REPEATS"], sq["BENCH_ORDER"], sq["BENCH_SCHEDULE_SEED"]),
+                         (",".join(ARMS), "6", "williams", str(NP.SEED)))
+        rt = k.runner_env(f"retry_{Q36[2]}_rep5")
+        self.assertEqual(tuple(rt.get(x) for x in ("BENCH_ARMS", "BENCH_REPEATS", "BENCH_ORDER", "BENCH_ONLY_TAGS",
+                                                   "BENCH_BLOCK")), (Q36[2], "1", "cyclic", f"{t1},{t2}", "5"))
+        self.assertEqual((k.state / "nreport.log").read_text().split("\n")[:2],
+                         [f"n_report analysis/n_report.py --retries 1 {out}",
+                          f"n_report analysis/n_report.py --retries 2 {out}"])
+        for other in ("hreport.log", "greport.log", "hcontrol.log", "gcontrol.log", "mreport.log", "mcontrol.log",
+                      "ireport.log", "icontrol.log"):
+            self.assertFalse((k.state / other).exists(), other)
+        q4, q36 = FILES["qwen4"], FILES["qwen36"]
+        second = [x for x in PLAN.files() if x[0] == "qwen4-second"][0]
+        self.assertEqual((k.state / "mmodels.log").read_text().split(),
+                         ["m_models", "bench/m_models.py", "--file", str(k.new), q4["sha256"], str(q4["bytes"]),
+                          "--file", str(k.new.parent / TM.OLD2_NAME), second[2], str(second[3]),
+                          "--file", str(k.q36), q36["sha256"], str(q36["bytes"])])
+        self.assertIn(f"--require {k.repo}/results/pilot/nload_20000101_000000 --commit ",
+                      (k.state / "ncontrol.log").read_text())
+        envtxt = (out / "env.txt").read_text()
+        self.assertIn(f"build's clone: {k.nclone}  HEAD {NP.BUILD_COMMIT}  tree {REAL_TREE}  status: clean", envtxt)
+        self.assertIn(f"build's record: {NB.RECORD_REL} sha256 {k.nrec_sha}; {len(TH.NAMES)} files of 1 build, 0 differences", envtxt)
+        self.assertIn("llama-server (the stock build, which no arm of Phase N runs): version: 1 ", envtxt)
+        self.assertNotRegex(envtxt, r"(?m)^llama-server: ")
+        self.assertIn(f"llama-server (Phase N's build, {server}): version: 1.1.1-dev (build 13296, commit "
+                      f"{NP.BUILD_COMMIT[:9]})", envtxt)
+        self.assertIn("positive control: control passes", envtxt)
+        self.assertIn(f"run: n1  seed: {NP.SEED}", envtxt)
+        self.assertIn(f"new model file: {q4['path']} sha256 {q4['sha256']} ({q4['bytes']} bytes)\n", envtxt)
+        self.assertIn(f"Qwen3.6's file: {q36['path']} sha256 {q36['sha256']} ({q36['bytes']} bytes)\n", envtxt)
+        self.assertIn(f"its second file: {second[1]} sha256 {second[2]} ({second[3]} bytes)\n", envtxt)
+        self.assertIn("6 arms, 0 differences", (out / "argv_check.txt").read_text())
+        self.assertEqual((out / "n_blocks.txt").read_text().splitlines(),
+                         [f"{i} {','.join(r)}" for i, r in enumerate(NP.schedule(), 1)])
+        # the build's clone is read with git's two variables set
+        log = [x for x in (k.state / "git.log").read_text().splitlines() if f"-C {k.nclone}" in x]
+        self.assertEqual(len(log), 3, log)
+        self.assertTrue(all(x.startswith("0 1 ") for x in log), log)
+
+    def test_the_load_pilot_runs_each_arm_once_and_its_record_has_no_clock_time(self):
+        k = NDKit()
+        p, out = self.drive(k, D_RUN=None, D_PILOT="load-n1")
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertTrue(out.name.startswith("nload_"))
+        self.assertEqual(k.assigns(), TG.SET + TG.RESTORE)
+        self.restored(k, p, out)
+        e = k.runner_env("n1")
+        for kv in (f"BENCH_ARMS={','.join(ARMS)}", "BENCH_REPEATS=1", "BENCH_ORDER=cyclic", "BENCH_LOAD_PILOT=on",
+                   "BENCH_PROMPTS=h100", "BENCH_RESUME=on", f"BENCH_BIN_SUFFIX={NB.SUFFIX}", "BENCH_MAX_TOKENS=2048",
+                   "BENCH_STREAM=on", f"BENCH_ALT_MODEL={k.new}", "BENCH_N_BUILD=on", f"BENCH_ALT_MODEL2={k.q36}",
+                   f"BENCH_MODEL_SUFFIX={NP.SUFFIX4}", "BENCH_CRASH_GATE=bash bench/gpu_state.sh --expect-zeroed 2120,9751"):
+            key, _, v = kv.partition("=")
+            self.assertEqual(e.get(key), v, key)
+        self.assertFalse((out / "telemetry.csv").exists())
+        self.assertFalse((k.state / "ncontrol.log").exists())
+        envtxt = (out / "env.txt").read_text()
+        self.assertRegex(envtxt, r"(?m)^pilot: load-n1 ")
+        self.assertIn("model check: checked: ", envtxt)
+        self.assertIn("6 arms, 0 differences", (out / "argv_check.txt").read_text())
+        rec = (out / "offsets.txt").read_text()
+        self.assertIn("read back '0 0'", rec)
+        self.assertNotRegex(rec, r"\d\d:\d\d:\d\d")
+
+    def test_a_retry_line_that_is_not_arm_block_tags_of_n1_stops_the_run(self):
+        k0 = NDKit()
+        t1 = json.loads((k0.repo / "bench" / "prompts" / "h_prompts.jsonl").read_text().splitlines()[0])["tag"]
+        for line in (f"spec-mtpe-n2 2 {t1}", f"baseline{NB.SUFFIX} 2 {t1}", f"{TI.N2} 2 {t1}", f"{Q4[1]} x {t1}",
+                     f"{Q4[1]} 2 {t1};touch_x", f"{Q36[1]} 2 g_b1_1024", f"{Q36[1]} 2"):
+            k = NDKit()
+            p, out = self.drive(k, retries={"1": line + "\n", "2": ""})
+            why = f"retries_1.txt holds a line that is not ARM BLOCK TAGS of this n1 run: '{line}"
+            self.assertEqual(p.returncode, 2, (line, p.stderr))
+            self.assertIn(why, (out / "STOPPED.txt").read_text(), line)
+            self.assertNotIn("retry", k.runs_log(), line)
+            self.restored(k, p, out)
+        p, out = self.drive(k0, retries={"1": f"{Q36[0]} 3 {t1}\n", "2": f"{Q4[2]} 0 {t1}\n"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"retry_{Q36[0]}_rep3 complete", k0.runs_log())
+        self.assertIn(f"retry2_{Q4[2]}_rep0 complete", k0.runs_log())
+
+
+class TheDriverRunsN1(unittest.TestCase):
+    """bench/run_d.sh D_RUN=n1 and D_PILOT=load-n1: what it refuses, for the run and for the pilot."""
+
+    limit = 240
+    RUN = "n1"
+    drive = TG.TheDriverZeroesTheOffsets.drive
+    BOTH = ({}, {"D_RUN": None, "D_PILOT": "load-n1"})
+
+    def refused(self, k, p, out, text):
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn(text, p.stderr)
+        self.assertIsNone(out)
+        self.assertEqual(k.assigns(), [])
+        self.assertEqual(k.runs_log(), "")
+
+    def each(self, setup, why, kit=None):
+        for env in self.BOTH:
+            with self.subTest(why=why, env=env):
+                k = (kit or NDKit)()
+                setup(k)
+                p, out = self.drive(k, **env)
+                self.refused(k, p, out, why)
+
+    def test_the_mode_names(self):
+        k = NDKit()
+        p, out = self.drive(k, D_PILOT="load-n1")
+        self.refused(k, p, out, "D_PILOT=load-n1 is a pilot of its own; unset D_RUN")
+        p, out = self.drive(k, D_RUN="n2")
+        self.refused(k, p, out, "D_RUN=n2 is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1, j1, k1 or n1")
+        p, out = self.drive(k, D_RUN=None, D_PILOT="load-n2")
+        self.refused(k, p, out, "D_PILOT=load-n2 is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1, "
+                                "load-m1, load-j1, load-k1 or load-n1")
+        src = (ROOT / "bench" / "run_d.sh").read_text()
+        self.assertIn(f"  n1) SEED={NP.SEED}\n      ARMS={','.join(ARMS)}\n      REPEATS={NP.BLOCKS} ;;", src)
+
+    def test_the_seed_the_arms_and_the_blocks_are_n_predictions(self):
+        for old, new in ((f"n1) SEED={NP.SEED}", "n1) SEED=20261226"),
+                         (f"ARMS={','.join(ARMS)}\n      REPEATS=6", f"ARMS={','.join(ARMS[::-1])}\n      REPEATS=6"),
+                         (f"ARMS={','.join(ARMS)}\n      REPEATS=6", f"ARMS={','.join(ARMS)}\n      REPEATS=5")):
+            def setup(k):
+                f = k.repo / "bench" / "run_d.sh"
+                src = f.read_text()
+                self.assertEqual(src.count(old), 1)
+                f.write_text(src.replace(old, new))
+                k.commit("another plan")
+            with self.subTest(new=new):
+                k = NDKit()
+                setup(k)
+                p, out = self.drive(k)
+                self.refused(k, p, out, "n1's seed, arms and blocks here are not analysis/n_predictions.py's")
+
+    def test_without_the_dated_addendum_nothing_runs(self):
+        self.each(lambda k: None, "Phase N's dated addendum with the build's record's sha256 and tree is needed",
+                  kit=lambda: NDKit(addendum=False))
+
+    def test_the_record_must_be_the_registered_one(self):
+        def other(k):
+            f = k.repo / NB.RECORD_REL
+            f.write_text(f.read_text() + "\n")
+            k.commit("another record")
+        self.each(other, "bench/n_builds.py: ")
+
+    def test_the_build_must_be_its_records(self):
+        def version(k):
+            (k.nbin / "llama-server").write_text(VERSION.format(c="abcdef012"))
+            k.write_record()
+
+        def lib(k):
+            (k.nbin / "libllama.so.1.1.1").write_text("another library\n")
+
+        def dirty(k):
+            (k.nclone / "new.cpp").write_text("// not the commit's\n")
+        for setup, why in (
+                (lambda k: (k.state / "n_head").write_text("ab" * 20 + "\n"),
+                 f"the build's clone's HEAD is {'ab' * 20}, not the record's {NP.BUILD_COMMIT}"),
+                (lambda k: (k.state / "n_tree").write_text("cd" * 20 + "\n"),
+                 f"the build's clone's tree is {'cd' * 20}, not the registered {REAL_TREE}"),
+                (dirty, "the build's clone has modified or untracked files: ?? new.cpp"),
+                (version, f"Phase N's llama-server is not commit {NP.BUILD_COMMIT[:9]}: version: 1.1.1-dev (build 13296, "
+                          f"commit abcdef012)"),
+                (lib, "a file of Phase N's build is not its record's: ")):
+            self.each(setup, why)
+        # a record whose tree is not the addendum's is refused when it is read
+        k = NDKit()
+        reg = (k.repo / "PREREGISTRATION.md").read_text()
+        (k.repo / "PREREGISTRATION.md").write_text(reg.replace(f"the build's tree is `{REAL_TREE}`",
+                                                               f"the build's tree is `{'ef' * 20}`"))
+        k.commit("another tree")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "bench/n_builds.py: ")
+
+    def test_the_three_files_are_checked_before_anything(self):
+        def unlink_check(k):
+            Path(f"{k.new}.sha256ok").unlink()
+        self.each(lambda k: (k.state / "mmodels_fail").write_text(""),
+                  "the model files are not the registered ones: REFUSED: x has sha256 y, not the registered z")
+        self.each(unlink_check, f"has no check file from bench/fetch_mtp1207.py matching the registered "
+                                f"{FILES['qwen4']['sha256']}")
+
+    def test_each_file_is_given_once_in_the_section_and_is_the_recorded_one(self):
+        q36 = FILES["qwen36"]
+        line = f"`{q36['path']}`, sha256 `{q36['sha256']}`, {q36['bytes']:,} bytes"
+
+        def twice(k):
+            reg = (k.repo / "PREREGISTRATION.md").read_text()
+            self.assertEqual(PLAN.section(reg).count(line), 1)
+            m = re.search(r"^### 2026-12-15: the build$", reg, re.M)
+            (k.repo / "PREREGISTRATION.md").write_text(reg[:m.end()] + f"\n\nAgain: {line}.\n" + reg[m.end():])
+            k.commit("twice")
+
+        def other(k):
+            f = k.repo / NP.FILES
+            f.write_text(f.read_text().replace(q36["sha256"], "0" * 64))
+            k.commit("another file recorded")
+        self.each(twice, "2 times, not once")
+        self.each(other, f"not {NP.FILES}'s")
+
+    def test_the_argv_and_the_blocks_are_checked(self):
+        def argv(k):
+            reg = (k.repo / "PREREGISTRATION.md").read_text()
+            old = "and at depth 3 the same with `--spec-draft-n-max 3`"
+            self.assertEqual(re.sub(r"\s+", " ", PLAN.section(reg)).count(old), 1)
+            new = re.sub(r"and\s+at\s+depth\s+3\s+the\s+same\s+with\s+`--spec-draft-n-max\s+3`",
+                         "and at depth 3 the same with `--spec-draft-n-max 4`", reg, count=1)
+            self.assertNotEqual(new, reg)
+            (k.repo / "PREREGISTRATION.md").write_text(new)
+            k.commit("another argv")
+
+        def table(k):
+            f = k.repo / "analysis" / "n_predictions_output.md"
+            rows = [x for x in f.read_text().splitlines() if re.match(r"^\| 1 \| ", x)]
+            self.assertEqual(len(rows), 1)
+            f.write_text(f.read_text().replace(rows[0], rows[0].replace(ARMS[0], "@").replace(ARMS[1], ARMS[0])
+                                               .replace("@", ARMS[1])))
+            k.commit("another table")
+        self.each(argv, "an arm's server argv is not the one Phase N registers: refused: Phase N's section states its "
+                        "servers' argv 0 times, not once")
+        self.each(table, "is not n_predictions_output.md's table of blocks")
+
+    def test_n1_needs_a_passing_control_of_this_clean_commit(self):
+        k = NDKit()
+        (k.state / "ncontrol_fail").write_text("")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "the load pilot's control does not let Phase N run: the pilot stopped")
+        k = NDKit()
+        (k.repo / "results" / "pilot" / "nload_20000101_000000").rmdir()
+        p, out = self.drive(k)
+        self.refused(k, p, out, "no Phase N load pilot")
+        k = NDKit()
+        f = k.repo / "bench" / "g_sources.json"
+        f.write_text(f.read_text() + " ")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "tracked files are modified")
+        # the pilot N_PILOT names, else the newest; never Phase I's
+        k = NDKit()
+        (k.repo / "results" / "pilot" / "nload_20000102_000000").mkdir()
+        (k.repo / "results" / "pilot" / "iload_20000103_000000").mkdir()
+        p, out = self.drive(k)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("nload_20000102_000000", (k.state / "ncontrol.log").read_text())
+        k = NDKit()
+        p, out = self.drive(k, N_PILOT=str(k.repo / "results" / "pilot" / "nload_20000101_000000"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("nload_20000101_000000", (k.state / "ncontrol.log").read_text())
+        # the pilot itself needs no control
+        k = NDKit()
+        (k.state / "ncontrol_fail").write_text("")
+        p, out = self.drive(k, D_RUN=None, D_PILOT="load-n1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_every_variable_the_runner_needs_passes_the_drivers_list(self):
+        # the driver starts the runner with a list of what may pass: Phase N's names carry a digit
+        k = NDKit()
+        p, out = self.drive(k, D_RUN=None, D_PILOT="load-n1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        e = k.runner_env("n1")
+        for key in ("BENCH_ALT_MODEL2", "BENCH_MODEL2_SUFFIX", "BENCH_MODEL2_DROP", "BENCH_MODEL2_ARCH",
+                    "BENCH_MODEL_ARCH", "BENCH_D2T_LOG", "BENCH_N_BUILD"):
+            self.assertIn(key, e)
+        self.assertNotIn("GLIBC_TUNABLES", e)
 
 
 if __name__ == "__main__":

@@ -586,7 +586,7 @@ ZERO_ENV=()
 RUNNER_ENV=(PATH="$PATH" HOME="$HOME")
 for v in LANG LC_ALL TZ USER; do [ -n "${!v+x}" ] && RUNNER_ENV+=("$v=${!v}"); done
 while IFS= read -r kv; do RUNNER_ENV+=("$kv"); done \
-  < <(env | grep -E '^(BENCH_[A-Z_]+|MODEL_[A-Z_]+|LLAMA_SERVER_BIN|PYTHONDONTWRITEBYTECODE)=')
+  < <(env | grep -E '^(BENCH_[A-Z0-9_]+|MODEL_[A-Z_]+|LLAMA_SERVER_BIN|PYTHONDONTWRITEBYTECODE)=')
 # how long one observation may take: a clock check, the kernel log, ps
 OBS_TIMEOUT=60
 
@@ -1387,7 +1387,11 @@ fi
 
 {
   echo "date: $(date -Iseconds)"; echo "host: $(hostname)"; uname -a
-  echo "llama-server: $ver" | tr '\n' ' '; echo
+  if [ "$QZ" = 1 ]; then
+    echo "llama-server (the stock build, which no arm of Phase N runs): $ver" | tr '\n' ' '; echo
+  else
+    echo "llama-server: $ver" | tr '\n' ' '; echo
+  fi
   if [ "$QZ" = 1 ]; then
     echo "llama-server (Phase N's build, $H_ALT): $hver" | tr '\n' ' '; echo
     echo "build's clone: $H_CLONE  HEAD $hhead  tree $htree  status: clean"
