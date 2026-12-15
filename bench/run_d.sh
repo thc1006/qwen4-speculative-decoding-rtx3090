@@ -104,8 +104,8 @@ DRAFT_BYTES=$(sed -n 's/^SIZE=//p' bench/fetch_drafter.sh)
 STAMP=$(date +%Y%m%d_%H%M%S)
 PILOT=${D_PILOT:-0}
 RUN=${D_RUN:-}
-case $PILOT in 0|load|load-e1|load-f1) ;; load-g1|load-h1|load-i1) ;; load-m1|load-j1|load-k1) ;;
-  *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1, load-m1, load-j1 or load-k1" >&2; exit 2 ;; esac
+case $PILOT in 0|load|load-e1|load-f1) ;; load-g1|load-h1|load-i1) ;; load-m1|load-j1|load-k1) ;; load-n1) ;;
+  *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1, load-m1, load-j1, load-k1 or load-n1" >&2; exit 2 ;; esac
 # The registered runs: arms, seed, blocks, and what the whole invocation sets.
 RUN_ENV=()
 REPEATS=8
@@ -144,8 +144,13 @@ case $RUN in
   k1) SEED=20261224
       ARMS=baseline-pr33778-mtp1207,spec-mtpe-n1-pr33778-mtp1207,spec-mtpe-n2-pr33778-mtp1207,spec-mtpe-n3-pr33778-mtp1207
       REPEATS=20 ;;
-  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1, f1, g1, h1, i1, m1, j1 or k1" >&2; exit 2; } ;;
-  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1, j1 or k1" >&2; exit 2 ;;
+  # Phase N: one 6 x 6 Williams square over two model families on one upstream build; the seed, the
+  # arms and the blocks are held to analysis/n_predictions.py's by bench/n_plan.py below
+  n1) SEED=20261225
+      ARMS=baseline-u4897f07-qwen36,spec-mtpe-n2-u4897f07-qwen36,spec-mtpe-n3-u4897f07-qwen36,baseline-u4897f07-mtp1207,spec-mtpe-n2-u4897f07-mtp1207,spec-mtpe-n3-u4897f07-mtp1207
+      REPEATS=6 ;;
+  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1, f1, g1, h1, i1, m1, j1, k1 or n1" >&2; exit 2; } ;;
+  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1, j1, k1 or n1" >&2; exit 2 ;;
 esac
 # Phase G's load pilot: its three arms
 LOAD_G1=baseline,spec-mtpe-n1,spec-mtpe-n2
@@ -233,12 +238,20 @@ fi
 # Phase K (k1 and load-k1) is Phase M's server and requests on the new file alone, read from
 # Phase K's section alone by the same rules, its second file's path, sha256 and size too, and
 # its addenda held by a guard narrowed to request limits and the hang (bench/K_HARNESS.md, item 1).
+# Phase N (n1 and load-n1) is Phase I's server and requests, streamed at 2,048 tokens, on one
+# upstream build and two model files: Qwen4's new file and Qwen3.6's. Every value is read from
+# Phase N's section alone by the same rules: the hang, the prompt file's sha256, each file's
+# path, sha256 and size, and, from its dated addendum, the build's record's sha256 and the
+# build's tree (bench/n_builds.py); the arms, the seed and the blocks from
+# analysis/n_predictions.py through bench/n_plan.py (bench/N_HARNESS.md, item 2).
 HZ=0
 IZ=0
 MZ=0
 NZ=0
 KZ=0
+QZ=0
 PH=
+if [ "$RUN" = n1 ] || [ "$PILOT" = load-n1 ]; then PH=N; IZ=1; NZ=1; QZ=1; fi
 if [ "$RUN" = h1 ] || [ "$PILOT" = load-h1 ]; then PH=H; fi
 if [ "$RUN" = i1 ] || [ "$PILOT" = load-i1 ]; then PH=I; IZ=1; NZ=1; fi
 if [ "$RUN" = m1 ] || [ "$PILOT" = load-m1 ]; then PH=M; MZ=1; NZ=1; fi
@@ -289,13 +302,39 @@ if [ -n "$PH" ]; then
     || { echo "REFUSED: Phase $PH's section gives the prompt file's sha256 $(echo "$HPROMPT_SHA" | grep -c .) times, not once" >&2; exit 2; }
   # "`docs/builds/a274a3948-pr33778.PROVENANCE.txt` (sha256 <hex>)" (Phase H, "The two builds";
   # Phase I, "Build"), exactly once
+  H_BIN_SUFFIX=-pr33778
+  if [ "$QZ" = 1 ]; then
+    # Phase N: its own build's record, `docs/builds/4897f0762-upstream.PROVENANCE.txt` (sha256 <hex>),
+    # and the build's tree, each exactly once in the section, which only its dated addendum gives
+    # (bench/n_builds.py `registered`); the plan, from analysis/n_predictions.py
+    NPLAN=$(python3 bench/n_plan.py constants 2>&1) || { echo "REFUSED: bench/n_plan.py: $NPLAN" >&2; exit 2; }
+    np() { sed -n "s/^$1=//p" <<< "$NPLAN"; }
+    NFILES=$(python3 bench/n_plan.py files 2>&1) || { echo "REFUSED: bench/n_plan.py: $NFILES" >&2; exit 2; }
+    N_RECORD=$(np BUILD_RECORD)
+    N_REG=$(python3 bench/n_builds.py registered 2>&1) \
+      || { echo "REFUSED: bench/n_builds.py: $N_REG; Phase N's dated addendum with the build's record's sha256 and tree is needed" >&2; exit 2; }
+    read -r HREC_SHA N_TREE <<< "$N_REG"
+    [[ $HREC_SHA =~ ^[0-9a-f]{64}$ && $N_TREE =~ ^[0-9a-f]{40}$ ]] \
+      || { echo "REFUSED: bench/n_builds.py registered gave '$N_REG', not a sha256 and a tree" >&2; exit 2; }
+    H_ALT=$(python3 bench/n_builds.py --record-sha "$HREC_SHA" get server 2>&1) \
+      || { echo "REFUSED: bench/n_builds.py: $H_ALT" >&2; exit 2; }
+    H_BIN_SUFFIX=$(np BIN_SUFFIX)
+    [ "$(np HANG_S)" = "$H_LIMIT" ] \
+      || { echo "REFUSED: Phase N's section gives the hang as $H_LIMIT s, analysis/n_predictions.py as $(np HANG_S)" >&2; exit 2; }
+    if [ "$RUN" = n1 ]; then
+      [ "$SEED" = "$(np SEED)" ] && [ "$ARMS" = "$(np ARMS)" ] && [ "$REPEATS" = "$(np BLOCKS)" ] \
+        || { echo "REFUSED: n1's seed, arms and blocks here are not analysis/n_predictions.py's ($(np SEED), $(np ARMS), $(np BLOCKS))" >&2; exit 2; }
+    fi
+    LOAD_N1=$(np ARMS)
+  else
   HREC_SHA=$(echo "$HREG" | grep -oE '`docs/builds/a274a3948-pr33778\.PROVENANCE\.txt` \(sha256 [0-9a-f]{64}\)' | grep -oE '[0-9a-f]{64}')
   [ "$(echo "$HREC_SHA" | grep -c .)" = 1 ] \
     || { echo "REFUSED: Phase $PH's section gives the builds' record's sha256 $(echo "$HREC_SHA" | grep -c .) times, not once" >&2; exit 2; }
   H_ALT=$(python3 bench/h_builds.py --record-sha "$HREC_SHA" get pr33778 server 2>&1) \
     || { echo "REFUSED: bench/h_builds.py: $H_ALT" >&2; exit 2; }
+  fi
   RUN_ENV=(BENCH_PROMPTS=h100 BENCH_RESUME=on BENCH_REQUEST_LIMITS="all:$H_LIMIT"
-           BENCH_PROMPT_FILE_SHA="$HPROMPT_SHA" BENCH_ALT_SERVER_BIN="$H_ALT" BENCH_BIN_SUFFIX=-pr33778
+           BENCH_PROMPT_FILE_SHA="$HPROMPT_SHA" BENCH_ALT_SERVER_BIN="$H_ALT" BENCH_BIN_SUFFIX="$H_BIN_SUFFIX"
            BENCH_BUILD_RECORD_SHA="$HREC_SHA")
   # Phase I: 2,048 tokens, the requests streamed but the -nostream arm's (bench/retest_runner.py)
   [ "$IZ" = 1 ] && RUN_ENV+=(BENCH_MAX_TOKENS=2048 BENCH_STREAM=on BENCH_NOSTREAM_SUFFIX=-nostream)
@@ -323,6 +362,29 @@ if [ -n "$PH" ]; then
     K_SECOND_SHA=$(echo "$k_second" | grep -oE '[0-9a-f]{64}')
     K_SECOND_BYTES=$(echo "$k_second" | grep -oE '[0-9,]+ bytes$' | tr -d ', bytes')
     RUN_ENV+=(MODEL_TARGET="$M_NEW")
+  fi
+  if [ "$QZ" = 1 ]; then
+    # Phase N: Qwen3.6's file, "`models/qwen36-mtp/<file>`, sha256 `<hex>`, <N> bytes", exactly once,
+    # and Qwen4's second file, each as bench/n_plan.py reads them from the section and holds them to
+    # docs/weights/n_files.json; the runner loads Qwen4's file as MODEL_TARGET and as the -mtp1207
+    # arms' file, on the one build's binary
+    n_q36=$(echo "$HREG" | grep -oE '`models/qwen36-mtp/[A-Za-z0-9_.-]+\.gguf`, sha256 `[0-9a-f]{64}`, [0-9,]+ bytes')
+    [ "$(echo "$n_q36" | grep -c .)" = 1 ] \
+      || { echo "REFUSED: Phase N's section gives Qwen3.6's file's path, sha256 and size $(echo "$n_q36" | grep -c .) times, not once" >&2; exit 2; }
+    N_Q36_REL=$(echo "$n_q36" | cut -d'`' -f2)
+    N_Q36_SHA=$(echo "$n_q36" | grep -oE '[0-9a-f]{64}')
+    N_Q36_BYTES=$(echo "$n_q36" | grep -oE '[0-9,]+ bytes$' | tr -d ', bytes')
+    N_Q36=$ROOT/$N_Q36_REL
+    [ "$(awk '$1 == "qwen36" {print $2, $3, $4}' <<< "$NFILES")" = "$N_Q36_REL $N_Q36_SHA $N_Q36_BYTES" ] \
+      && [ "$(awk '$1 == "qwen4" {print $2, $3, $4}' <<< "$NFILES")" = "$M_NEW_REL $M_NEW_SHA $M_NEW_BYTES" ] \
+      || { echo "REFUSED: the two models' files as the driver reads them from Phase N's section are not bench/n_plan.py's" >&2; exit 2; }
+    M_NEW2=${M_NEW/00001-of-00002/00002-of-00002}
+    read -r K_SECOND_REL K_SECOND_SHA K_SECOND_BYTES <<< "$(awk '$1 == "qwen4-second" {print $2, $3, $4}' <<< "$NFILES")"
+    [ "$ROOT/$K_SECOND_REL" = "$M_NEW2" ] \
+      || { echo "REFUSED: Phase N's section names the second file $K_SECOND_REL, not Qwen4's file's own second split" >&2; exit 2; }
+    RUN_ENV+=(MODEL_TARGET="$M_NEW" LLAMA_SERVER_BIN="$H_ALT" BENCH_N_BUILD=on BENCH_ALT_MODEL2="$N_Q36"
+              BENCH_MODEL2_SUFFIX="$(np MODEL2_SUFFIX)" BENCH_MODEL2_DROP="$(np MODEL2_DROP)"
+              BENCH_MODEL_ARCH="$(np MODEL_ARCH)" BENCH_MODEL2_ARCH="$(np MODEL2_ARCH)" BENCH_D2T_LOG="$(np D2T_LOG)")
   fi
 fi
 # Phase J (j1 and load-j1): Phase G's long prompts at 65,536 and the top level, streamed
@@ -476,12 +538,12 @@ LOAD_E1=spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,spec-mtpe-n4-p30,spec-mtpe-n8
 LOAD_F1=baseline,spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,baseline-g0,spec-mtpe-n1-g0,spec-mtpe-n2-g0,spec-mtpe-n2-p30-g0,spec-mtpe-n2-r0,spec-mtpe-n2-p30-r0
 case $PILOT in
   0) OUT=$ROOT/results/${RUN}_$STAMP ;;
-  load|load-e1|load-f1|load-g1|load-h1|load-i1|load-m1|load-j1|load-k1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
+  load|load-e1|load-f1|load-g1|load-h1|load-i1|load-m1|load-j1|load-k1|load-n1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
         case $PILOT in load) OUT=$ROOT/results/pilot/dload_$STAMP ;; load-e1) OUT=$ROOT/results/pilot/eload_$STAMP ;;
                        load-f1) OUT=$ROOT/results/pilot/fload_$STAMP ;; load-g1) OUT=$ROOT/results/pilot/gload_$STAMP ;;
                        load-h1) OUT=$ROOT/results/pilot/hload_$STAMP ;; load-i1) OUT=$ROOT/results/pilot/iload_$STAMP ;;
                        load-m1) OUT=$ROOT/results/pilot/mload_$STAMP ;; load-j1) OUT=$ROOT/results/pilot/jload_$STAMP ;;
-                       load-k1) OUT=$ROOT/results/pilot/kload_$STAMP ;; esac ;;
+                       load-k1) OUT=$ROOT/results/pilot/kload_$STAMP ;; load-n1) OUT=$ROOT/results/pilot/nload_$STAMP ;; esac ;;
 esac
 # a directory that exists holds another run's files; nothing is written into it
 [ -e "$OUT" ] && { echo "REFUSED: $OUT exists" >&2; exit 2; }
@@ -837,7 +899,30 @@ case "$ver" in *"commit $PIN"*) ;; *) die "llama-server is not commit $PIN: $ver
 # Phase H: both builds, each as its record says (bench/H_HARNESS.md, item 10). The
 # #33778 clone reads the main clone's objects through its alternates, and that clone
 # is a partial clone of GitHub's: neither git command may write there or fetch.
-if [ "$HZ" = 1 ]; then
+if [ "$QZ" = 1 ]; then
+  # Phase N: the one build, as its record says (bench/N_HARNESS.md, item 1): the binary's version
+  # line, the clone's commit and tree with nothing modified, and every file against its sha256
+  nb() { python3 bench/n_builds.py --record-sha "$HREC_SHA" "$@"; }
+  H_VC=$(nb get version_commit 2>&1) || die "bench/n_builds.py: $H_VC"
+  H_COMMIT=$(nb get commit 2>&1) || die "bench/n_builds.py: $H_COMMIT"
+  H_CLONE=$(nb get clone 2>&1) || die "bench/n_builds.py: $H_CLONE"
+  H_TREE=$(nb get tree 2>&1) || die "bench/n_builds.py: $H_TREE"
+  [ "$H_TREE" = "$N_TREE" ] || die "the record's tree is $H_TREE, not the registered $N_TREE"
+  [ "$H_COMMIT" = "$(np BUILD_COMMIT)" ] || die "the record's commit is $H_COMMIT, not the registered $(np BUILD_COMMIT)"
+  hver=$("$H_ALT" --version 2>&1)
+  case "$hver" in *"commit $H_VC"*) ;; *) die "Phase N's llama-server is not commit $H_VC: $hver" ;; esac
+  htree=$(GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 git -C "$H_CLONE" rev-parse 'HEAD^{tree}' 2>&1) \
+    || die "git rev-parse in the build's clone $H_CLONE failed: $htree"
+  [ "$htree" = "$H_TREE" ] || die "the build's clone's tree is $htree, not the registered $H_TREE"
+  hhead=$(GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 git -C "$H_CLONE" rev-parse HEAD 2>&1) \
+    || die "git rev-parse in the build's clone $H_CLONE failed: $hhead"
+  [ "$hhead" = "$H_COMMIT" ] || die "the build's clone's HEAD is $hhead, not the record's $H_COMMIT"
+  hstat=$(GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 git -C "$H_CLONE" status --porcelain 2>&1) \
+    || die "git status in the build's clone $H_CLONE failed: $(echo "$hstat" | tr '\n' ' ')"
+  [ -z "$hstat" ] || die "the build's clone has modified or untracked files: $(echo "$hstat" | head -5 | tr '\n' ' ')"
+  nb check-files > "$PRE/n_builds_check.txt" 2>&1 \
+    || die "a file of Phase N's build is not its record's: $(tr '\n' ' ' < "$PRE/n_builds_check.txt")"
+elif [ "$HZ" = 1 ]; then
   hb() { python3 bench/h_builds.py --record-sha "$HREC_SHA" "$@"; }
   # the stock binary is this checkout's (bench/h_builds.py's stock directory); the runner and
   # bench/d_argv_check.py hold each arm's binary to it. Its version names PIN, checked above.
@@ -867,6 +952,7 @@ fi
 # neither needs nor reads the old first file, and checks the new file's two below
 for f in "$M" "$M2"; do
   [ "$KZ" = 1 ] && continue
+  [ "$QZ" = 1 ] && continue
   part=${f##*UD-IQ4_XS}
   reg=$(grep -E "^\s*- \`${part}\` [0-9,]+ bytes, \`[0-9a-f]{64}\`" PREREGISTRATION.md | head -1)
   want_sha=$(echo "$reg" | grep -oE '[0-9a-f]{64}')
@@ -901,7 +987,18 @@ quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /d
 # hard link to the old one (bench/m_models.py; nothing cached, each file's time printed).
 # After the load average and the quiet host are read: the hash's three threads, reading
 # 52.5 GB mostly from disk on a 31 GB host, raise the load past the 1.0 that check refuses
-if [ "$KZ" = 1 ]; then
+if [ "$QZ" = 1 ]; then
+  # Phase N: Qwen4's file and its second file as Phase K checks them, and Qwen3.6's file, each
+  # against the sha256 and size Phase N's section gives, hashed whole (bench/N_HARNESS.md, item 2)
+  if [ "$(cut -d' ' -f1 "$M_NEW.sha256ok" 2>/dev/null)" != "$M_NEW_SHA" ]; then
+    die "$M_NEW has no check file from bench/fetch_mtp1207.py matching the registered $M_NEW_SHA"
+  fi
+  M_ARGS=(--file "$M_NEW" "$M_NEW_SHA" "$M_NEW_BYTES" --file "$M_NEW2" "$K_SECOND_SHA" "$K_SECOND_BYTES"
+          --file "$N_Q36" "$N_Q36_SHA" "$N_Q36_BYTES")
+  if ! python3 bench/m_models.py "${M_ARGS[@]}" > "$PRE/m_models_check.txt" 2>&1; then
+    die "the model files are not the registered ones: $(grep REFUSED "$PRE/m_models_check.txt" | tr '\n' ' ')"
+  fi
+elif [ "$KZ" = 1 ]; then
   # Phase K: the new file and its second file, each against the sha256 and size Phase K's section
   # gives, hashed whole; the old first file is not required
   if [ "$(cut -d' ' -f1 "$M_NEW.sha256ok" 2>/dev/null)" != "$M_NEW_SHA" ]; then
@@ -959,7 +1056,14 @@ elif [ "$ZERO" = 1 ]; then
 fi
 # every arm's argv as the runner would start it, from this environment, against
 # what analysis/d_report.py requires of a counted arm-run; nothing is started
-if [ "$KZ" = 1 ]; then
+if [ "$QZ" = 1 ]; then
+  # n1's: the six arms, each one's argv the report's and the one Phase N's section states, -m its
+  # own model's file, every flag one the build's --help lists
+  python3 bench/d_argv_check.py --n1 "$LOAD_N1" > "$PRE/argv_check.txt" 2>&1 \
+    || die "an arm's server argv is not the one Phase N registers: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
+  python3 bench/n_plan.py blocks > "$PRE/n_blocks.txt" 2>&1 \
+    || die "Phase N's blocks are not the registered ones: $(tr '\n' ' ' < "$PRE/n_blocks.txt")"
+elif [ "$KZ" = 1 ]; then
   # k1's: m1's check on the new file alone, the four arms, depth 3 Phase H's depth-2 argv with
   # --spec-draft-n-max 3
   python3 bench/d_argv_check.py --k1 "$LOAD_K1" > "$PRE/argv_check.txt" 2>&1 \
@@ -1068,6 +1172,18 @@ if [ "$RUN" = i1 ]; then
     || die "tracked files are modified: the control's commit would not describe this tree"
   python3 bench/i_control.py --require "$IPILOT" --commit "$i_head" > "$PRE/i_control_check.txt" 2>&1 \
     || die "the load pilot's control does not let Phase I run: $(tr '\n' ' ' < "$PRE/i_control_check.txt")"
+fi
+# and Phase N only after its own: the newest results/pilot/nload_*, or the one
+# N_PILOT names (bench/n_control.py --require), by g1's rule for the pilot's commit
+NPILOT=
+if [ "$RUN" = n1 ]; then
+  NPILOT=${N_PILOT:-$(ls -d "$ROOT"/results/pilot/nload_* 2>/dev/null | sort | tail -1)}
+  [ -n "$NPILOT" ] || die "no Phase N load pilot: run D_PILOT=load-n1 and bench/n_control.py on it first"
+  n_head=$(git rev-parse HEAD 2>/dev/null) || die "not a git checkout: the control's commit cannot be compared"
+  [ -z "$(git status --porcelain --untracked-files=no)" ] \
+    || die "tracked files are modified: the control's commit would not describe this tree"
+  python3 bench/n_control.py --require "$NPILOT" --commit "$n_head" > "$PRE/n_control_check.txt" 2>&1 \
+    || die "the load pilot's control does not let Phase N run: $(tr '\n' ' ' < "$PRE/n_control_check.txt")"
 fi
 # and Phase M only after its own: the newest results/pilot/mload_*, or the one
 # M_PILOT names (bench/m_control.py --require), by g1's rule for the pilot's commit
@@ -1272,7 +1388,13 @@ fi
 {
   echo "date: $(date -Iseconds)"; echo "host: $(hostname)"; uname -a
   echo "llama-server: $ver" | tr '\n' ' '; echo
-  if [ "$HZ" = 1 ]; then
+  if [ "$QZ" = 1 ]; then
+    echo "llama-server (Phase N's build, $H_ALT): $hver" | tr '\n' ' '; echo
+    echo "build's clone: $H_CLONE  HEAD $hhead  tree $htree  status: clean"
+    echo "build's record: $N_RECORD sha256 $HREC_SHA; $(tail -1 "$OUT/n_builds_check.txt")"
+    echo "Phase N plan: $(tr '\n' ' ' <<< "$NPLAN")"
+    echo "Qwen3.6's file: $N_Q36_REL sha256 $N_Q36_SHA ($N_Q36_BYTES bytes)"
+  elif [ "$HZ" = 1 ]; then
     echo "llama-server (#33778, $H_ALT): $hver" | tr '\n' ' '; echo
     echo "#33778 clone: $H_CLONE  HEAD $hhead  tree $htree  status: clean"
     echo "builds' record: docs/builds/a274a3948-pr33778.PROVENANCE.txt sha256 $HREC_SHA; $(tail -1 "$OUT/h_builds_check.txt")"
@@ -1292,10 +1414,11 @@ fi
   [ "$JZ" = 1 ] && [ -n "$JF" ] && echo "fallback: $(head -1 "$OUT/j_fallback_check.txt")"
   if [ "$NZ" = 1 ]; then
     echo "new model file: $M_NEW_REL sha256 $M_NEW_SHA ($M_NEW_BYTES bytes)"
-    [ "$KZ" = 1 ] && echo "its second file: ${M_NEW2#"$ROOT"/} sha256 $K_SECOND_SHA ($K_SECOND_BYTES bytes)"
+    { [ "$KZ" = 1 ] || [ "$QZ" = 1 ]; } && echo "its second file: ${M_NEW2#"$ROOT"/} sha256 $K_SECOND_SHA ($K_SECOND_BYTES bytes)"
     sed 's/^/model check: /' "$OUT/m_models_check.txt"
   fi
   [ "$RUN" = k1 ] && echo "positive control: $(head -1 "$OUT/k_control_check.txt")"
+  [ "$RUN" = n1 ] && echo "positive control: $(head -1 "$OUT/n_control_check.txt")"
   if [ "$KZ" = 1 ]; then
     echo "Phase K plan: $(tr '\n' ' ' <<< "$KPLAN")"
     echo "Phase K power preflight: 420 W in power.limit, enforced.power.limit and NVML; sudo -n -k nvidia-smi -i 0 -pl 420 passed"
@@ -1427,6 +1550,19 @@ i_retry_round() {
   done 3< "$OUT/retries_$n.txt"
 }
 
+# n_retry_round N PREFIX: Phase N's, by request as i1's, from analysis/n_report.py
+n_retry_round() {
+  local n=$1 prefix=$2 arm rep tags
+  python3 analysis/n_report.py --retries "$n" "$OUT" > "$OUT/retries_$n.txt" 2> "$OUT/retries_$n.err" \
+    || die "no retries chosen by request ($n): $(tr '\n' ' ' < "$OUT/retries_$n.err"; tr '\n' ' ' < "$OUT/retries_$n.txt")"
+  while read -r -u 3 arm rep tags; do
+    [[ ,$ARMS, == *",$arm,"* && $rep =~ ^[0-9]+$
+       && $tags =~ ^(dolly|gsm|he)[0-9]+_[a-z_]+(,(dolly|gsm|he)[0-9]+_[a-z_]+)*$ ]] \
+      || die "retries_$n.txt holds a line that is not ARM BLOCK TAGS of this n1 run: '$arm $rep $tags'"
+    run_square "${prefix}_${arm}_rep${rep}" BENCH_ARMS="$arm" BENCH_ORDER=cyclic BENCH_REPEATS=1 BENCH_BLOCK="$rep" BENCH_ONLY_TAGS="$tags"
+  done 3< "$OUT/retries_$n.txt"
+}
+
 # m_retry_round N PREFIX: Phase M's, by request as h1's, from analysis/m_report.py
 m_retry_round() {
   local n=$1 prefix=$2 arm rep tags
@@ -1550,6 +1686,12 @@ elif [ "$RUN" = i1 ]; then
   i_retry_round 1 retry
   i_retry_round 2 retry2
   retries_ran
+elif [ "$RUN" = n1 ]; then
+  # Phase N: the same, its retries by request from analysis/n_report.py
+  run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS="$REPEATS" BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"
+  n_retry_round 1 retry
+  n_retry_round 2 retry2
+  retries_ran
 elif [ "$RUN" = j1 ]; then
   # Phase J: the same, its retries by request from analysis/j_report.py
   run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS="$REPEATS" BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"
@@ -1583,6 +1725,8 @@ case $PILOT in
     run_square i1 BENCH_ARMS="$LOAD_I1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
   load-m1)
     run_square m1 BENCH_ARMS="$LOAD_M1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
+  load-n1)
+    run_square n1 BENCH_ARMS="$LOAD_N1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
   load-j1)
     run_square j1 BENCH_ARMS="$LOAD_J1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on BENCH_PILOT_SET=j1 ;;
   load-k1)
