@@ -8133,3 +8133,14 @@ is read as registered.
   depths 2 and 3. A crash is handled by the registered crash rule and reported
   with this reference. Phase K ran 8,000 requests on the #33778 build at stock
   clocks, 4,000 of them at depths 2 and 3, without a crash.
+
+### 2026-12-15: the build's record
+
+Written before any Phase N data, as "What the harness must do" asks: no Phase
+N load pilot or run has started. The build at the registered commit was made
+with Phase H's build steps and checks in a clone of its own, and its record is
+`docs/builds/4897f0762-upstream.PROVENANCE.txt`
+(sha256 2674f0d7b44dbaf58757d7f196173618cb3c27bed2e227acb30935f27f4196cf);
+the build's tree is `84301b517f7b03da49a688e79d21281444578d5e`. The driver
+reads both from here, each exactly once. No verdict, level, arm, schedule,
+rule or prediction above changes.

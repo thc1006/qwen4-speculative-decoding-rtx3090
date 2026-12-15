@@ -79,8 +79,15 @@ def record_text(clone: Path, commit: str = NP.BUILD_COMMIT, tree: str = REAL_TRE
     return "\n".join(lines)
 
 
+def without_build_addendum(text: str) -> str:
+    """The registration without the build's dated addendum (`### 2026-12-15: the build's record`), so a
+    test can give the record of a fake build of its own."""
+    return re.sub(r"\n### 2026-12-15: the build's record\n.*?(?=\n### |\n## |\Z)", "", text, flags=re.S)
+
+
 def with_addendum(text: str, sha: str, tree: str) -> str:
-    """PREREGISTRATION.md with a dated addendum at the end of Phase N's section."""
+    """PREREGISTRATION.md with the build's addendum replaced by a test's own, at the end of Phase N's section."""
+    text = without_build_addendum(text)
     m = re.search(r"^## Phase N:.*?(?=^## |\Z)", text, re.M | re.S)
     assert m
     add = ADDENDUM.format(rel=NB.RECORD_REL, sha=sha, tree=tree)
@@ -221,7 +228,8 @@ class TheBuildsRecord(unittest.TestCase):
     def test_the_registration_must_give_the_records_sha256_and_the_tree_once(self):
         # the registration without the two sentences, whether or not its addendum is merged yet
         text = (ROOT / NP.PREREG).read_text(encoding="utf-8")
-        text = NB.REGISTERED_TREE.sub("the tree is elsewhere", NB.REGISTERED.sub("the record", text))
+        text = without_build_addendum(text)
+        self.assertEqual(NB.REGISTERED.findall(" ".join(text.split())), [])
         with self.assertRaises(NB.RecordError) as e:
             NB.registered(text)
         self.assertIn("gives the build record's sha256 0 times, not once", str(e.exception))
@@ -1596,10 +1604,10 @@ class NDKit(TI.IDKit):
         (self.repo / NB.RECORD_REL).parent.mkdir(parents=True, exist_ok=True)
         (self.repo / NB.RECORD_REL).write_bytes(raw)
         self.nrec_sha = hashlib.sha256(raw).hexdigest()
-        if addendum:
-            reg = (self.repo / "PREREGISTRATION.md").read_text()
-            reg = re.sub(r"\n### 2026-12-15: the build\n.*?\n(?=\n## |\Z)", "", reg, flags=re.S)
-            (self.repo / "PREREGISTRATION.md").write_text(with_addendum(reg, self.nrec_sha, tree))
+        reg = (self.repo / "PREREGISTRATION.md").read_text()
+        reg = re.sub(r"\n### 2026-12-15: the build\n.*?\n(?=\n## |\Z)", "", reg, flags=re.S)
+        (self.repo / "PREREGISTRATION.md").write_text(with_addendum(reg, self.nrec_sha, tree) if addendum
+                                                      else without_build_addendum(reg))
         self.commit("phase n")
 
 
