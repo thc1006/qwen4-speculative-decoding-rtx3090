@@ -9,6 +9,7 @@ environment the runner gives its server against the one Phase F registers.
     python3 bench/d_argv_check.py --m1 ARM[,ARM...]
     python3 bench/d_argv_check.py --j1 N ARM[,ARM...]
     python3 bench/d_argv_check.py --k1 ARM[,ARM...]
+    python3 bench/d_argv_check.py --n1 ARM[,ARM...]
 
 With --g1-ctx (Phase G, run g1 and its load pilot) the argv required is the
 report's with `-c N -ctk f16 -ctv f16` in place of `-c 16384 -ctk q8_0 -ctv
@@ -56,6 +57,18 @@ arm's argv must also be Phase H's argv of its arm at its depth on the #33778 bui
 at depth 3 Phase H's depth-2 argv with `--spec-draft-n-max` 3, `-m` the new file,
 as --i1 checks it (bench/K_HARNESS.md, item 1).
 
+With --n1 (Phase N, run n1 and its load pilot) the arms must be
+analysis/n_predictions.py's six, on bench/n_builds.py's one build under
+BENCH_N_BUILD=on, BENCH_STREAM=on and the two model suffixes. Each arm's argv
+must be the report's (`argv_of`), with `-m` its own model's file; its flags
+after the binary, without `-m`, `--host` and `--port`, must be the argv Phase
+N's section states under "Arms", read from the section: Phase I's Qwen4 argv,
+at depth 2 the flags it adds, at depth 3 the same with `--spec-draft-n-max 3`,
+and for a Qwen3.6 arm its Qwen4 counterpart's without
+`-ot per_layer_token_embd=CPU`; and every flag must be one the build's
+`llama-server --help` lists, as its record keeps them (bench/N_HARNESS.md,
+items 1 and 2).
+
 Run by bench/run_d.sh with its own environment, so the runner reads exactly
 the settings the run will use; nothing is started. A difference here would
 otherwise void every arm-run of the run, hours later.
@@ -64,6 +77,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -126,6 +140,92 @@ def phase_g_argv(D, man: dict, base: str, ctx: str) -> list[str]:
     if depth >= 3:
         out[out.index("--spec-draft-n-max") + 1] = str(depth)
     return out
+
+
+def registered_n_argv(NP, text: str) -> dict:
+    """{arm: its flags after the binary, without -m, --host and --port} as Phase N's section states
+    them under "Arms": the Qwen4 baseline's argv, the flags depth 2 adds, depth 3 the same with
+    `--spec-draft-n-max 3`, and a Qwen3.6 arm its Qwen4 counterpart's without NP.Q4_FLAG."""
+    import re
+    m = re.search(r"^## Phase N:.*?(?=^## |\Z)", text, re.M | re.S)
+    sec = re.sub(r"\s+", " ", m.group(0)) if m else ""
+    got = re.findall(r"Phase I's Qwen4 servers ran `(-t [^`]+)`, at depth 2 adding `(--spec-draft-n-max 2 [^`]+)`, "
+                     r"and at depth 3 the same with `--spec-draft-n-max 3`", sec)
+    if len(got) != 1:
+        raise ValueError(f"Phase N's section states its servers' argv {len(got)} times, not once")
+    base, add = got[0][0].split(), got[0][1].split()
+    out = {}
+    for model in NP.MODELS:
+        for depth in (0, *NP.DEPTHS):
+            argv = base + (NP.depth_argv(add, depth) if depth else [])
+            out[NP.arm(model, depth)] = NP.qwen36_argv(argv) if model == "qwen36" else argv
+    return out
+
+
+def main_n1(arms: list[str]) -> int:
+    runner = _load(ROOT / "bench" / "retest_runner.py", "retest_runner")
+    sys.path.insert(0, str(ROOT / "analysis"))
+    sys.path.insert(0, str(ROOT / "bench"))
+    import d_report as D  # noqa: E402
+    import n_builds as NB  # noqa: E402
+    import n_predictions as NP  # noqa: E402
+    if sorted(arms) != sorted(NP.ARMS):
+        print(f"--n1 checks Phase N's six arms {list(NP.ARMS)}, not {arms}")
+        return 1
+    if not (runner.N_BUILD and runner.STREAM and runner.PROMPT_SET_NAME == "h100"
+            and runner.MODEL_SUFFIX == NP.SUFFIX4 and runner.MODEL2_SUFFIX == NP.SUFFIX36
+            and runner.MODEL2_DROP == NP.Q4_FLAG and runner.BIN_SUFFIX == NB.SUFFIX):
+        print(f"--n1 checks Phase N's environment: BENCH_N_BUILD=on, BENCH_PROMPTS=h100, BENCH_STREAM=on, "
+              f"BENCH_BIN_SUFFIX={NB.SUFFIX}, BENCH_MODEL_SUFFIX={NP.SUFFIX4}, BENCH_MODEL2_SUFFIX={NP.SUFFIX36} and "
+              f"BENCH_MODEL2_DROP={' '.join(NP.Q4_FLAG)!r}")
+        return 1
+    try:
+        build = NB.read_record(runner.H_RECORD_SHA or None)
+        registered = registered_n_argv(NP, (ROOT / NP.PREREG).read_text(encoding="utf-8"))
+    except (NB.RecordError, ValueError) as e:
+        print(f"refused: {e}")
+        return 1
+    man = {"server_bin": {NB.BUILD: build["server"]}, "target": runner.TARGET, "alt_target": runner.ALT_MODEL,
+           "alt_target2": runner.ALT_MODEL2, "draft": None}
+    bad = 0
+    for arm in arms:
+        if runner.parse_arm(arm) is None:
+            bad += 1
+            print(f"{arm}: not an arm the runner knows")
+            continue
+        got, want = runner.arm_server_cmd(arm), D.argv_of(man, arm)
+        if got != want:
+            bad += 1
+            print(f"{arm}: the runner would start\n  {got}\nand the report requires\n  {want}")
+        own = runner.ALT_MODEL2 if arm.endswith(NP.SUFFIX36) else runner.ALT_MODEL
+        if got.count("-m") != 1 or got[got.index("-m") + 1] != own:
+            bad += 1
+            print(f"{arm}: the runner would not give -m its model's file, {own}")
+        # after the binary, without -m, --host and --port: the argv the section states
+        i = got.index(build["server"]) + 1 if build["server"] in got else 0
+        flags, k = [], i
+        while k < len(got):
+            if got[k] in ("-m", "--host", "--port"):
+                k += 2
+                continue
+            flags.append(got[k])
+            k += 1
+        if flags != registered[arm]:
+            bad += 1
+            print(f"{arm}: the runner would start, after its binary,\n  {flags}\nand Phase N's section states\n  "
+                  f"{registered[arm]}")
+        for p in NB.flag_problems(build, [x for x in got[i:] if re.fullmatch(r"--?[A-Za-z][A-Za-z0-9-]*", x)]):
+            bad += 1
+            print(f"{arm}: {p}")
+        got_env, want_env = runner.arm_env_of(arm), D.env_of(arm)
+        if got_env != want_env:
+            bad += 1
+            print(f"{arm}: the runner would give its server {got_env} and the report requires {want_env}")
+    if runner.PORT != D.PORT:
+        bad += 1
+        print(f"the runner's port is {runner.PORT}, the report's {D.PORT}")
+    print(f"{len(arms)} arms, {bad} differences")
+    return 1 if bad else 0
 
 
 def main(arms: list[str], g1_ctx: str | None = None, h1: bool = False, i1: bool = False,
@@ -244,6 +344,10 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     ctx = None
     h1 = i1 = m1 = j1 = k1 = False
+    if args[:1] == ["--n1"]:
+        if len(args) != 2:
+            sys.exit("usage: python3 bench/d_argv_check.py --n1 ARM[,ARM...]")
+        sys.exit(main_n1([a for a in args[1].split(",") if a]))
     if args[:1] == ["--j1"]:
         if len(args) < 2 or args[1] not in J_CTXS:
             sys.exit(f"--j1 takes one of {', '.join(J_CTXS)}")
