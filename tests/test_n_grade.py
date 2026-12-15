@@ -153,6 +153,28 @@ class TheSources(unittest.TestCase):
         self.rec["gsm8k"]["gsm9_math"] = "1"
         self.refused("the prompt file's graded prompts are not")
 
+    def refused_cleanly(self, why: str):
+        try:
+            got = NG.tasks_from(self.raw, self.rec, self.rows, self.pins)
+            self.fail(f"read: {sorted(got)}")
+        except NG.GradeError as e:
+            self.assertIn(why, str(e))
+        except Exception as e:  # noqa: BLE001 - any other failure is not the refusal
+            self.fail(f"{type(e).__name__}: {e}")
+
+    def test_a_source_line_that_does_not_exist_or_gives_no_number(self):
+        self.rows[1]["source_id"] = 99
+        self.refused_cleanly("gsm1_math: the gsm8k source has no line 99")
+        self.rows[1]["source_id"] = -1
+        self.refused_cleanly("gsm1_math: the gsm8k source has no line -1")
+        self.setUp()
+        g = [json.dumps({"question": "q0", "answer": "work\n#### 5"}).encode(),
+             json.dumps({"question": "q1", "answer": "work alone"}).encode()]
+        self.raw["gsm8k"] = b"\n".join(g) + b"\n"
+        self.pins["gsm8k"] = self.rec["sources"]["gsm8k"] = hashlib.sha256(self.raw["gsm8k"]).hexdigest()
+        self.rows[1]["source_line_sha256"] = hashlib.sha256(g[1]).hexdigest()
+        self.refused_cleanly("gsm1_math: its source line gives no number after ####")
+
     def test_the_committed_record_names_ten_and_ten(self):
         rec = json.loads((ROOT / NP.ANSWERS).read_text())
         self.assertEqual((len(rec["gsm8k"]), len(rec["humaneval"])), (10, 10))
@@ -201,8 +223,14 @@ class TheSandbox(unittest.TestCase):
         self.assertFalse(NG.passes({"rc": 0, "timed_out": True}))
 
     def test_writes_to_home_and_tmp_fail_and_the_working_directory_takes_one(self):
+        run_user = f"/run/user/{os.getuid()}"
+        outside = [Path(d) / "probe" for d in (HOME, "/tmp", "/dev/shm", "/var/tmp", run_user)]
+        for f in outside:
+            self.assertFalse(f.exists(), f)
+            # a sandbox with a defect put in may write one: it is removed whatever the test finds
+            self.addCleanup(lambda f=f: f.unlink(missing_ok=True))
         code = ("import os\n"
-                f"for d in ({HOME!r}, '/tmp', '/dev/shm', '/'):\n"
+                f"for d in ({HOME!r}, '/tmp', '/dev/shm', '/var/tmp', {run_user!r}, '/'):\n"
                 "    try:\n"
                 "        open(os.path.join(d, 'probe'), 'w').close(); print('WROTE', d)\n"
                 "    except OSError as e:\n"
@@ -210,16 +238,31 @@ class TheSandbox(unittest.TestCase):
                 "open('probe', 'w').write('x'); print('cwd', os.getcwd(), os.listdir('.'))\n")
         res = self.run_code(code)
         self.assertTrue(NG.passes(res), res)
-        self.assertEqual(res["stdout"].splitlines(), [f"refused {HOME}", "refused /tmp", "refused /dev/shm", "refused /",
+        self.assertEqual(res["stdout"].splitlines(), [f"refused {HOME}", "refused /tmp", "refused /dev/shm",
+                                                      "refused /var/tmp", f"refused {run_user}", "refused /",
                                                       "cwd /mnt ['probe']"])
-        self.assertFalse((Path(HOME) / "probe").exists())
-        self.assertFalse(Path("/tmp/probe").exists())
+        for f in outside:
+            self.assertFalse(f.exists(), f)
 
     def test_a_file_past_the_size_limit_is_refused(self):
         res = self.run_code("open('big', 'wb').write(b'x' * (17 * 1024 * 1024))\n")
         self.assertFalse(NG.passes(res))
         res = self.run_code("open('small', 'wb').write(b'x' * (15 * 1024 * 1024))\n")
         self.assertTrue(NG.passes(res), res)
+
+    def test_memory_past_the_address_space_limit_is_refused(self):
+        res = self.run_code("x = bytearray(3 * 1024 ** 3)\nprint(len(x))\n")
+        self.assertFalse(NG.passes(res))
+        self.assertIn("MemoryError", res["stderr"])
+        res = self.run_code("x = bytearray(64 * 1024 ** 2)\nprint(len(x))\n")
+        self.assertTrue(NG.passes(res), res)
+
+    def test_a_repository_outside_home_is_covered_too(self):
+        script = NG.sandbox_script(Path("/opt/some repo"))
+        self.assertIn("if [ -e '/opt/some repo' ]; then mount -t tmpfs -o ro,size=4k,mode=0555 tmpfs '/opt/some repo'; fi",
+                      script)
+        self.assertIn(f"if [ -e {ROOT} ]; then mount -t tmpfs -o ro,size=4k,mode=0555 tmpfs {ROOT}; fi",
+                      NG.sandbox_script())
 
     def test_the_repository_cannot_be_read(self):
         code = ("import os\n"
@@ -306,7 +349,25 @@ class TheSandbox(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout), (NG.SETUP_FAILED, b""))
 
     def test_the_self_test_holds(self):
+        import contextlib
+        import io
         self.assertEqual(NG.sandbox_problems(), [])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(NG.main(["--self-test"]), 0)
+        self.assertEqual(out.getvalue(), "the sandbox holds\n")
+        # a sandbox whose probe fails is not the registered one, and nothing is graded in it
+        failing = {"rc": 1, "timed_out": False, "stdout": "wrote to /tmp\n", "stderr": ""}
+        with unittest.mock.patch.object(NG, "run_sandboxed", lambda code: failing):
+            got = NG.sandbox_problems()
+            self.assertEqual(len(got), 1)
+            self.assertIn("the sandbox is not the registered one: rc 1, wrote to /tmp", got[0])
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                    unittest.mock.patch.object(NG, "tasks", lambda: {}):
+                self.assertEqual(NG.main(["--self-test"]), 1)
+                self.assertEqual(NG.main(["/nonexistent/run"]), 2)
+            self.assertIn("refused: the sandbox is not the registered one", err.getvalue())
 
 
 class TheGrading(unittest.TestCase):

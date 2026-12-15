@@ -1005,6 +1005,71 @@ class TheNPilotControl(unittest.TestCase):
                            f"{arm} {self.kit.record(arm)['rows'][1]['tag']}: not answered within")
                 self.fails(lambda d, a=arm: (d / "n1" / f"{a}__rep0.json").unlink(), f"{arm}: no record")
 
+    def test_the_checks_of_the_card_the_logs_and_the_attempts(self):
+        for arm in ARMS:
+            t1, t2 = [x["tag"] for x in self.kit.record(arm)["rows"]]
+
+            def log(fn, a=arm):
+                def f(d):
+                    p = self.kit.log(d, a)
+                    p.write_text(fn(p.read_text()))
+                return f
+
+            def crashes(n, cls_codes, answered, a=arm, t=t2):
+                def f(r):
+                    r["crashed"] = [{"tag": t, "attempt": i + 1, "kernel_log_read": True, "xid_codes": cls_codes,
+                                     "class": NR.G.crash_class(cls_codes, False), "error": "x", "phase": "request",
+                                     "crash_gate": {"argv": r["crash_gate"]}}
+                                    for i in range(n)]
+                    if not answered:
+                        r["rows"] = [x for x in r["rows"] if x["tag"] != t]
+                        r["unanswered"] = [t]
+                return lambda d: self.kit.edit(d, a, f)
+            with self.subTest(arm=arm):
+                self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: r.update(rows=[])),
+                           f"{arm}: answered no request, so its server's checks were never made")
+                self.fails(self.rows(arm, lambda x: x.update(server_instance=7)),
+                           f"{arm}: requests answered by server instance 7, which the record does not list")
+                self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: r.update(crashed=[
+                    {"tag": t1, "attempt": 1, "alloc_failure": True}])),
+                    f"{arm}: a crash with an allocation failure, a failed memory margin")
+                self.fails(log(lambda x: x.replace("(24123 MiB", "(24000 MiB")),
+                           f"{arm}: its server logs give CUDA's total as 24000 MiB, not the registered 24123")
+                self.fails(log(lambda x: x.replace("(24123 MiB", "(no total")),
+                           f"{arm}: its server logs give CUDA's total as [], not one value")
+                self.fails(log(lambda x: x + "spec common_specu: Drafts may degrade: the draft context missed\n"),
+                           f"{arm} instance 1: its log shows `Drafts may degrade`")
+                self.fails(log(lambda x: x + "ggml_backend_cuda_buffer_type_alloc_buffer: failed to allocate\n"),
+                           f"{arm} instance 1: its log shows an allocation failure")
+                self.fails(lambda d, a=arm: self.kit.log(d, a).unlink(),
+                           f"{arm} instance 1: its server log cannot be read")
+                self.fails(self.rows(arm, lambda x: x.update(degrade_lines=1)),
+                           f"{arm} {t1}: `Drafts may degrade` lines inside it: 1")
+                # four attempts: answered on none after four P or O crashes is listed, not a failure;
+                # three, or a D crash among them, or an answer after four, fails
+                d = self.kit.copy()
+                crashes(4, [109], False)(d)
+                v = self.kit.control(d)
+                self.assertEqual((v["verdict"], [(x["arm"], x["tag"]) for x in v["excepted"]]), ("pass", [(arm, t2)]),
+                                 v["reasons"])
+                self.assertEqual([x["class"] for x in v["excepted"][0]["attempts"]], ["P"] * 4)
+                self.fails(crashes(3, [109], False), f"{arm} {t2}: not answered within 4 attempts")
+                self.fails(crashes(4, [109], True), f"{arm} {t2}: answered after 4 crashes, more than 4 attempts")
+
+                def with_d(dd, a=arm):
+                    crashes(4, [109], False)(dd)
+                    self.kit.edit(dd, a, lambda r: r["crashed"][2].update(n4_checkpoint=True))
+                self.fails(with_d, f"{arm} {t2}: not answered within 4 attempts")
+        self.fails(lambda d: (d / "offsets.txt").unlink(), "the pilot has no offsets.txt")
+        with mock.patch.object(NR, "read_build", lambda: (None, None, "the build's record: gone")):
+            with mock.patch.object(NR, "registered_files", lambda: self.kit.reg), \
+                    mock.patch.object(NR.H, "h_argv", lambda man, arm: self.kit.argv.get(arm)):
+                v = NC.control(self.kit.dir)
+        self.assertIn("the build's record: gone", v["reasons"])
+        with self.kit.patched(), mock.patch.object(NR, "registered_files", lambda: None):
+            v = NC.control(self.kit.dir)
+        self.assertIn("Phase N's section gives a model file's path, sha256 and size other than once", v["reasons"])
+
     def test_the_drivers_records(self):
         def env(a, b):
             return lambda d: (d / "env.txt").write_text((d / "env.txt").read_text().replace(a, b))
@@ -1770,9 +1835,11 @@ class TheDriverRunsN1(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("nload_20000102_000000", (k.state / "ncontrol.log").read_text())
         k = NDKit()
+        (k.repo / "results" / "pilot" / "nload_20000102_000000").mkdir()
         p, out = self.drive(k, N_PILOT=str(k.repo / "results" / "pilot" / "nload_20000101_000000"))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("nload_20000101_000000", (k.state / "ncontrol.log").read_text())
+        self.assertNotIn("nload_20000102_000000", (k.state / "ncontrol.log").read_text())
         # the pilot itself needs no control
         k = NDKit()
         (k.state / "ncontrol_fail").write_text("")
