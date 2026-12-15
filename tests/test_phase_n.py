@@ -273,6 +273,17 @@ def prepared_addendum() -> str:
     return m.group(1)
 
 
+SANDBOX_HEAD = "### 2026-12-15: the grader's sandbox"
+
+
+def sandbox_addendum() -> str:
+    """The sandbox's addendum as the registration holds it, from its heading to the next heading."""
+    text = (ROOT / NP.PREREG).read_text(encoding="utf-8")
+    m = re.search(r"^" + re.escape(SANDBOX_HEAD) + r"\n.*?(?=^#{2,3} |\Z)", text, re.M | re.S)
+    assert m, "the registration has no addendum on the sandbox"
+    return m.group(0).rstrip("\n") + "\n"
+
+
 class TheBuildsAddendum(unittest.TestCase):
     """The addendum bench/N_HARNESS.md prepares gives the committed record's sha256 and the record's tree
     in the forms bench/n_builds.py reads, by the registration's rules for an addendum; once the
@@ -294,7 +305,11 @@ class TheBuildsAddendum(unittest.TestCase):
         self.assertEqual((b["commit"], b["tree"], b["files"]), (NP.BUILD_COMMIT, REAL_TREE, NB.parse_record(REAL_RECORD)["files"]))
 
     def test_the_house_rules_for_an_addendum(self):
-        add = prepared_addendum()
+        for add in (prepared_addendum(), sandbox_addendum()):
+            with self.subTest(head=add.splitlines()[0]):
+                self.house_rules(add)
+
+    def house_rules(self, add: str):
         self.assertRegex(add.splitlines()[0], r"^### \d{4}-\d\d-\d\d: \S")
         self.assertEqual([x for x in add.splitlines() if len(x) > 78], [])
         self.assertEqual(re.findall(r"(?<![A-Za-z0-9.])\d+\.\d+", add), [])
@@ -744,7 +759,9 @@ class NPilotKit:
     def patched(self):
         """The kit's servers are not at the registered path and port, nor pinned to vCPUs 0-7, its
         client not on 8 to 10, and its build's record and model files are the kit's: those, and only
-        those, are the kit's in the checks."""
+        those, are the kit's in the checks. Phase I's shares are read first, from Phase I's own records,
+        which the patches below would change."""
+        NC.phase_i_shares()
         s = contextlib.ExitStack()
         s.enter_context(mock.patch.object(NR, "registered_files", lambda: self.reg))
         s.enter_context(mock.patch.object(NR.H, "h_argv", lambda man, arm: self.argv.get(arm)))
@@ -817,6 +834,12 @@ class TheNPilotControl(unittest.TestCase):
         with mock.patch.object(NR, "section", lambda: sec + sec):
             self.assertIsNone(NC.registered_shares())
         with mock.patch.object(NC.NP, "PILOT_ACCEPT_SHARE", 0.6):
+            self.assertIsNone(NC.registered_shares())
+        # the values are the factor of Phase I's own shares over the pilot's prompts, as n_predictions computes them
+        self.assertEqual(NC.phase_i_shares(), {2: 0.256, 3: 0.203})
+        with mock.patch.object(NR, "section", lambda: sec.replace("0.256 at depth 2", "0.255 at depth 2")):
+            self.assertIsNone(NC.registered_shares())
+        with mock.patch.object(NR, "section", lambda: sec.replace("0.203 at depth 3", "0.204 at depth 3")):
             self.assertIsNone(NC.registered_shares())
         with mock.patch.object(NC, "registered_shares", lambda: None):
             v = self.kit.control()
@@ -1108,12 +1131,14 @@ class TheNPilotControl(unittest.TestCase):
                            f"{arm} {t1}: `Drafts may degrade` lines inside it: 1")
                 # four attempts: answered on none after four P or O crashes is listed, not a failure;
                 # three, or a D crash among them, or an answer after four, fails
+                # in an MTP arm the excused prompt leaves its acceptance unmeasured, which fails the pilot
                 d = self.kit.copy()
                 crashes(4, [109], False)(d)
                 v = self.kit.control(d)
-                self.assertEqual((v["verdict"], [(x["arm"], x["tag"]) for x in v["excepted"]]), ("pass", [(arm, t2)]),
-                                 v["reasons"])
+                self.assertEqual([(x["arm"], x["tag"]) for x in v["excepted"]], [(arm, t2)])
                 self.assertEqual([x["class"] for x in v["excepted"][0]["attempts"]], ["P"] * 4)
+                self.assertEqual(v["reasons"], [f"{arm}: acceptance not measured on both prompts (answered {[t1]})"]
+                                 if D.is_mtp(arm) else [])
                 self.fails(crashes(3, [109], False), f"{arm} {t2}: not answered within 4 attempts")
                 self.fails(crashes(4, [109], True), f"{arm} {t2}: answered after 4 crashes, more than 4 attempts")
 
@@ -1914,8 +1939,12 @@ class TheDriverRunsN1(unittest.TestCase):
                     k = NDKit()
                     p, out = self.drive(k, modes={sub: mode}, **env)
                     self.assertEqual(p.returncode, 2, p.stderr)
-                    self.assertIn(f"no warm-up: {sub}: a measured request was about to reach a server that had "
-                                  f"completed no warm-up", (out / "STOPPED.txt").read_text())
+                    stopped = (out / "STOPPED.txt").read_text()
+                    # exit 6 alone is also the runner's when its driver is gone: NO_WARMUP.json decides
+                    self.assertEqual(f"no warm-up: {sub}: a measured request was about to reach a server that had "
+                                     f"completed no warm-up" in stopped, mode != "rc6", stopped)
+                    if mode == "rc6":
+                        self.assertIn(f"{sub} wrote neither RUN_COMPLETE.json nor RUN_FAILED.json (exit 6)", stopped)
                     self.assertFalse((out / "RUN_COMPLETE").exists())
                     self.assertEqual(k.offsets(), "100 800")
 

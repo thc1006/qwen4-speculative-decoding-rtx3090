@@ -3,7 +3,7 @@
 PREREGISTRATION.md's Phase N ("What the harness must do", the load pilot and
 the rules before them) item by item: where it is implemented and which test
 guards it. Tests are in `tests/test_phase_n.py` and `tests/test_n_grade.py`;
-every guard has a mutation in `tests/mutate.py` (the `NH-1` to `NH-238`
+every guard has a mutation in `tests/mutate.py` (the `NH-1` to `NH-255`
 entries) that its test kills by an assertion.
 
 Phase N is Phase I's harness (the streamed requests, the reader, the resume by
@@ -38,10 +38,10 @@ of its own, with a record in `bench/n_builds.py`'s format.
   every file with the record; `flag_problems` every argv flag with `--help`.
   Tests: `TheBuildsRecord`, `TheBuildsAddendum`; NH-1 to NH-11.
 
-### The build's addendum, prepared (the coordinator's to merge)
+### The build's addendum
 
-To be added at the end of Phase N's section, after the addendum of
-2026-12-15 on a step's cost. The two values are command output:
+In PREREGISTRATION.md at the end of Phase N's section, after the addendum of
+2026-12-15 on a step's cost (merged here from phase-n-addendum). The two values are command output:
 `sha256sum docs/builds/4897f0762-upstream.PROVENANCE.txt` at commit 6a94771
 (the file is unchanged since), and `git rev-parse 'HEAD^{tree}'` in the
 build's clone, which is the record's `tree:` line.
@@ -68,11 +68,25 @@ record's sha256, that addendum's text is this one and the values the committed
 record's. The block has whole numbers only, fits 78 columns, and no sentence
 of it reads as a request's limit (bench/run_d.sh's addenda rule).
 
-One existing test needs a change when the addendum is merged:
-`tests/test_n_predictions.py` `TheSection.test_the_parts_a_driver_reads_stand_once`
-requires that the whole section names no `PROVENANCE.txt` (sha256 ...)`; its
-own comment says the generated part is meant, so it should read
-`section()[:len(self.sec)]` (the script's output) for that one assertion.
+Three tests of `tests/test_n_predictions.py` changed with it:
+`TheSection.test_the_parts_a_driver_reads_stand_once` requires no record's
+sha256 in the generated part (`section()[:len(self.sec)]`, as its comment
+meant) and at most one in the section;
+`test_every_identifier_in_phase_n_is_in_a_committed_file_or_the_script` holds
+the record file and its sha256 too, and expects 9 identifiers, not 7 (the
+record's sha256 and the build's tree); and `test_the_seed_is_new` leaves
+`RUNS["n1"]`, Phase N's own seed, out of the other runs' seeds.
+
+### The sandbox's addendum
+
+`### 2026-12-15: the grader's sandbox`, after the build's, in
+PREREGISTRATION.md: the command line with `-i`, every mount remounted
+read-only, `/run` and `/dev/mqueue` covered, the script kept as the
+namespace's first process, the sandbox's failures stopping the grading, the
+grades written whole or not at all, and a program passing only when it prints
+the grader's value after its check returns (item 6). Its house rules are
+checked with the build's (`TheBuildsAddendum.test_the_house_rules_for_an_addendum`)
+and its command line by `tests/test_n_grade.py`.
 
 ## 2. The driver: `bench/run_d.sh` `D_RUN=n1` and `D_PILOT=load-n1`
 
@@ -100,13 +114,13 @@ own comment says the generated part is meant, so it should read
 - The runner's environment is a list of names that may pass; Phase N's
   variables carry a digit (`BENCH_ALT_MODEL2`), which the list did not let
   through. It now takes `BENCH_[A-Z0-9_]+`.
-- A runner that stops on a missing warm-up (exit 6, `NO_WARMUP.json`) stops
-  the run or the pilot.
+- A runner that stops on a missing warm-up stops the run or the pilot; the
+  driver reads `NO_WARMUP.json`, not the exit status, since the runner also
+  exits 6 when it finds its driver gone.
 - `env.txt` records the build's line, clone, record and check, the plan, the
   three files, and labels the stock build's version line as one no arm runs.
 - Tests: `TheDriverZeroesTheOffsetsForN1` (Phase G's zeroing cases for n1 and
-  load-n1, and n1's and load-n1's own), `TheDriverRunsN1`; NH-52 to NH-54
-  (the warm-up stop) and NH-178 to NH-208.
+  load-n1, and n1's and load-n1's own), `TheDriverRunsN1`; NH-175 to NH-207.
 
 ## 3. The runner: `bench/retest_runner.py`, `bench/i_stream.py`
 
@@ -162,8 +176,8 @@ own comment says the generated part is meant, so it should read
   memory and the host's available memory, and the last 64 characters of the
   prompt `/apply-template` renders for the first prompt; `n_ready_s`.
 - Tests: `TheNames`, `TheIdentity`, `TheArgvCheck`, `TheWarmUp`,
-  `TheChannelTimes`, `TheRowsKeepTheChannelTimes`; NH-23 to NH-51 and NH-56
-  to NH-75, the plan's (`ThePlan`) NH-12 to NH-22.
+  `TheChannelTimes`, `TheRowsKeepTheChannelTimes`; NH-23 to NH-51 and NH-53
+  to NH-72, the plan's (`ThePlan`) NH-12 to NH-22.
 
 ## 4. The pilot's control: `bench/n_control.py`
 
@@ -183,7 +197,11 @@ Phase I's control (`bench/i_control.py`) for six arms, and:
   and its log counts a draft step;
 - each MTP arm accepts at least its depth's share over the two prompts, the
   shares (0.256, 0.203) read from the section's one sentence, which must give
-  n_predictions' `PILOT_ACCEPT_SHARE` as the factor;
+  n_predictions' `PILOT_ACCEPT_SHARE` as the factor and, as values, that factor
+  of Qwen4's share over the same prompts in Phase I's committed run, computed
+  as n_predictions computes it (`phase_i_shares`); an MTP arm with either
+  prompt unanswered (excused by Phase G's rule) fails, its acceptance not
+  measured on both prompts;
 - peak memory at least 512 MiB under CUDA's 24123 MiB, stock clocks
   (`g_control.zeroed_problems`), the logs' allocation failures and `Drafts may
   degrade`, the attempts by Phase G's rule (four P or O crashes listed, not a
@@ -193,7 +211,7 @@ Phase I's control (`bench/i_control.py`) for six arms, and:
 
 `--require PILOT --commit SHA` reads the control again and requires the saved
 `n_control.json` to equal it. Tests: `TheNPilotControl` (every check in every
-arm, both ways); NH-76 to NH-145.
+arm, both ways); NH-73 to NH-142, NH-208 and NH-209.
 
 ## 5. The loader: `analysis/n_report.py`
 
@@ -202,18 +220,45 @@ Phase I's row rules, `server_problem` above, the manifest against the
 registered run, the material (prompt file, record, build, three files).
 `step_counts_missing`: a counted MTP request without the step counts is noted.
 The report itself is not written. Tests: `TheLoader` (a square the runner
-wrote: six arms, six blocks, two prompts each); NH-55 and NH-146 to NH-177.
+wrote: six arms, six blocks, two prompts each); NH-52 and NH-143 to NH-174.
 
 ## 6. The grader: `analysis/n_grade.py`
 
 After the run (refused without `RUN_COMPLETE`), with the sandbox checked
-first (`--self-test`). The sandbox: `unshare -r -n -m -p -f --kill-child
---mount-proc`, a 64 MiB tmpfs on `/mnt` mounted before anything is covered,
-`/` remounted read-only, read-only empty tmpfs over `$HOME`, `/tmp`,
-`/dev/shm`, `/run/user/<uid>` and the repository, `prlimit` on address space,
-processes and file size, the program on `python3 -I`'s standard input as the
-namespace's first process; a failed setup step exits 97. Tests: every rule
-the section lists, with harmless programs of the tests' own; NH-209 to NH-238.
+first (`--self-test`), as the sandbox's addendum revises it:
+
+- `unshare -r -n -m -p -i -f --kill-child --mount-proc sh -c <script>`; the
+  script stays the namespace's first process and runs the interpreter as its
+  child under `prlimit` (2 GiB address space, 64 processes, 16 MiB a file),
+  the program on `python3 -I`'s standard input.
+- Every mount of /proc/self/mountinfo remounted read-only keeping its own
+  flags (a user namespace may not clear `nosuid`, `nodev`, `noexec`), the
+  namespace's own /proc aside; then a 64 MiB tmpfs on `/mnt`; then read-only
+  empty tmpfs over `$HOME`, `/tmp`, `/dev/shm`, `/dev/mqueue`, `/run` (its
+  host sockets and `/run/lock` with it) and the repository.
+- The setup writes a nonce on a pipe of the grader's before the program
+  runs. No nonce, status 97, `unshare` failing, or a process of the PID
+  namespace left 10 s after the kill raise GradeError; the grading stops and
+  writes nothing. At the time limit the namespace's first process (found as
+  `unshare`'s child) and `unshare` are killed.
+- A program passes when it exits 0 in time and its last output line is a
+  nonce the grader prints after `check(entry)` returns.
+- The grades go to `RUN_DIR/n_grade.json` through a temporary file renamed
+  when every response is graded. The report, when written, must refuse an
+  empty or missing one.
+- `sandbox_problems` (the self-test) runs a probe that, without writing
+  outside its working directory, checks every mount and the usual writable
+  places with `os.access`, the host sockets under `/run`, a TCP connection,
+  the IPC and PID namespaces against the host's, its parent being PID 1 and
+  the repository; and a program that cancels its parent-death signal and
+  leaves a `setsid` child must still be stopped at the time limit.
+- Tests: every rule the section lists, and each of the above, with harmless
+  programs of the tests' own; NH-210 to NH-255.
+
+The kill of the namespace's first process at the time limit has no mutation:
+`--kill-child` sends SIGKILL to the script when `unshare` is killed, and the
+script, not the program, is that process now, so removing the explicit kill
+changes nothing observable.
 
 ## What the registration left unclear, and what the harness chose
 

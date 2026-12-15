@@ -1,6 +1,8 @@
 """Phase N's grading of the GSM8K and HumanEval responses (bench/N_HARNESS.md, item 5).
 
-    python3 analysis/n_grade.py RUN_DIR > analysis/n_grade_<run>.json
+    python3 analysis/n_grade.py RUN_DIR
+        writes RUN_DIR/n_grade.json (a temporary file renamed once every
+        response is graded; nothing on a refusal)
     python3 analysis/n_grade.py --self-test
 
 After the run and apart from it, never during it. It reads every response of
@@ -18,24 +20,37 @@ refuses one whose sha256 is not the pinned one; each prompt's source line is
 checked against its `source_line_sha256` before use, and the answers and entry
 points against docs/prompts/n_answers.json.
 
-The sandbox. A HumanEval program runs one at a time in
+The sandbox, as the dated addendum of 2026-12-15 on the sandbox revises it.
+A HumanEval program runs one at a time in
 
-    unshare -r -n -m -p -f --kill-child --mount-proc sh -c <the script below>
+    unshare -r -n -m -p -i -f --kill-child --mount-proc sh -c <the script below>
 
 with the program on the interpreter's standard input (`python3 -I -`), since no
-file outside the sandbox can be read. The script, as the namespace's first
-process: mounts a writable tmpfs of 64 MiB on WORK (`/mnt`, which exists before
-`/tmp` is covered); remounts `/` read-only (a bind remount); covers `$HOME`,
-`/tmp`, `/dev/shm` and `/run/user/<uid>` each with a read-only empty tmpfs, and
-the repository's path too if it still exists after that; changes to WORK; and
-execs `prlimit` with 2 GiB of address space, 64 processes and 16 MiB a file
-written, which execs the interpreter, so the limits are set inside the
-namespace and the interpreter is the namespace's first process. A step of the
-script that fails stops it with status 97, which is not a pass: nothing runs in
-a sandbox that is not the registered one. At GRADE_TIMEOUT_S seconds `unshare`
-is killed, `--kill-child` kills the namespace's first process, and every
-process in a PID namespace dies with its first. A program passes when it exits
-with 0 within that time.
+file outside the sandbox can be read. The script is the namespace's first
+process and stays so: it remounts every mount of /proc/self/mountinfo
+read-only, keeping each one's own flags (a bind remount; the namespace's own
+/proc aside), not `/` alone, so no separate mount (`/run/lock`, `/dev/mqueue`)
+stays writable; mounts a writable tmpfs of 64 MiB on WORK (`/mnt`, which exists
+before anything is covered); covers `$HOME`, `/tmp`, `/dev/shm`, `/dev/mqueue`
+and the whole of `/run` (its host sockets with it) each with a read-only empty
+tmpfs, and the repository's path too if it still exists after that; changes to
+WORK; writes the setup's nonce on a pipe of the grader's; and runs `prlimit`
+with 2 GiB of address space, 64 processes and 16 MiB a file written, which
+execs the interpreter as its child, and exits with its status. `-i` gives the
+namespace its own System V IPC. A step that fails stops the script with
+status 97 before the nonce is written.
+
+What the grader reads as the sandbox's failure, not the program's: no setup
+nonce, status 97, `unshare` failing, or a process left in the namespace after
+the time limit. Each raises GradeError and the grading stops with no output.
+At GRADE_TIMEOUT_S seconds the namespace's first process (found as `unshare`'s
+child) and `unshare` are killed with SIGKILL, which kills every process in the
+PID namespace whatever it did to its own parent-death signal, and the grader
+waits until no process of that namespace remains.
+
+A program passes when it exits with 0 within that time and its last line of
+output is the grader's pass nonce, printed by the program after `check` on the
+entry point returns: a program that exits early with status 0 does not pass.
 
 Python 3 standard library only.
 """
@@ -47,6 +62,7 @@ import importlib.util
 import json
 import os
 import re
+import secrets
 import shlex
 import signal
 import subprocess
@@ -134,88 +150,181 @@ def gsm8k(content: str | None, answer: str) -> dict:
             "tail": text[-200:]}
 
 
-def program(content: str | None, task: dict) -> str | None:
+def program(content: str | None, task: dict, nonce: str = "") -> str | None:
     """The program a HumanEval response is graded on: the code `humaneval_code` gives, the task's test,
-    and a call of its `check` on the entry point; None when the response has no Python block."""
+    a call of its `check` on the entry point, and then the pass nonce printed; None when the response
+    has no Python block."""
     code = NP.humaneval_code(content or "", task["entry"], task["prompt"])
     if code is None:
         return None
-    return code + "\n" + task["test"] + "\n" + f"check({task['entry']})\n"
+    return (code + "\n" + task["test"] + "\n" + f"check({task['entry']})\n"
+            + f"print({nonce!r}, flush=True)\n")
 
 
 # ---- the sandbox ---------------------------------------------------------------------
-def sandbox_script(repo: Path = ROOT) -> str:
-    """The namespace's first process, as the module's docstring says; a failing step exits SETUP_FAILED."""
+# the registered command line, with `-i` added by the addendum of 2026-12-15 on the sandbox
+SANDBOX = NP.SANDBOX.replace(" -p ", " -p -i ")
+# the namespace's own /proc, which --mount-proc mounted, and what lies under it
+OWN_PROC = "/proc"
+
+
+def covered_paths(repo: Path = ROOT) -> list[str]:
     home = os.environ.get("HOME") or str(Path.home())
-    covered = [home, "/tmp", "/dev/shm", f"/run/user/{os.getuid()}"]
+    return [home, "/tmp", "/dev/shm", "/dev/mqueue", "/run"]
+
+
+def sandbox_script(repo: Path = ROOT, fd: int = 3, setup_nonce: str = "") -> str:
+    """The namespace's first process, as the module's docstring says; a failing step exits SETUP_FAILED."""
     q = shlex.quote
-    steps = [f"mount -t tmpfs -o size={NP.SANDBOX_WORK_MIB}m,mode=0700 tmpfs {q(WORK)}",
-             "mount -o remount,bind,ro /"]
-    for d in covered:
+    remount = (
+        "M=$(awk '{{print $5, $6}}' /proc/self/mountinfo) || exit {f}\n"
+        "printf '%s\\n' \"$M\" | while read -r mp opts; do\n"
+        "  mp=$(printf '%b' \"$mp\")\n"
+        "  case \"$mp\" in {proc}|{proc}/*) continue ;; esac\n"
+        "  o=$(printf '%s\\n' \"$opts\" | tr ',' '\\n' | grep -vx 'rw\\|ro' | paste -sd, -)\n"
+        "  mount -o \"remount,bind,ro${{o:+,$o}}\" \"$mp\" || exit {f}\n"
+        "done || exit {f}\n").format(f=SETUP_FAILED, proc=OWN_PROC)
+    steps = [f"mount -t tmpfs -o size={NP.SANDBOX_WORK_MIB}m,mode=0700 tmpfs {q(WORK)}"]
+    for d in covered_paths(repo):
         # a path that does not exist on this host has nothing to cover
         steps.append(f"if [ -d {q(d)} ]; then mount -t tmpfs -o ro,size=4k,mode=0555 tmpfs {q(d)}; fi")
     steps.append(f"if [ -e {q(str(repo))} ]; then mount -t tmpfs -o ro,size=4k,mode=0555 tmpfs {q(str(repo))}; fi")
     steps.append(f"cd {q(WORK)}")
+    steps.append(f"printf '%s\\n' {q(setup_nonce)} >&{fd}")
     body = " || exit {0}\n".format(SETUP_FAILED).join(steps) + f" || exit {SETUP_FAILED}\n"
-    return (body + f"exec prlimit --as={AS_BYTES} --nproc={NP.RLIMIT_NPROC} --fsize={FSIZE_BYTES} -- "
-            f"python3 -I - || exit {SETUP_FAILED}\n")
+    return (remount + body + f"exec {fd}>&-\n"
+            f"prlimit --as={AS_BYTES} --nproc={NP.RLIMIT_NPROC} --fsize={FSIZE_BYTES} -- python3 -I -\n"
+            "exit $?\n")
 
 
-def sandbox_argv(repo: Path = ROOT) -> list[str]:
-    return [*NP.SANDBOX.split(), "sh", "-c", sandbox_script(repo)]
+def sandbox_argv(repo: Path = ROOT, fd: int = 3, setup_nonce: str = "") -> list[str]:
+    return [*SANDBOX.split(), "sh", "-c", sandbox_script(repo, fd, setup_nonce)]
+
+
+def ns_of(pid) -> str | None:
+    try:
+        return os.readlink(f"/proc/{pid}/ns/pid")
+    except OSError:
+        return None
+
+
+def pids_in(ns: str) -> list[int]:
+    """Host processes whose PID namespace is `ns`, read from /proc/PID/ns/pid, never by command line."""
+    return [int(p) for p in os.listdir("/proc") if p.isdigit() and ns_of(p) == ns]
+
+
+def children(pid: int) -> list[int]:
+    try:
+        return [int(x) for x in Path(f"/proc/{pid}/task/{pid}/children").read_text().split()]
+    except OSError:
+        return []
+
+
+NS_WAIT_S = 10
 
 
 def run_sandboxed(code: str, timeout_s: float = NP.GRADE_TIMEOUT_S, repo: Path = ROOT) -> dict:
-    """Run `code` in the sandbox: {"rc", "timed_out", "seconds", "stdout", "stderr"}. At the timeout
-    `unshare` is killed, and with it the namespace's first process and every process in the namespace."""
+    """Run `code` in the sandbox: {"rc", "timed_out", "seconds", "stdout", "stderr"}. GradeError when the
+    sandbox itself failed: no setup nonce, status 97, or a process of its namespace left after the kill."""
     t0 = time.monotonic()
-    p = subprocess.Popen(sandbox_argv(repo), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         start_new_session=True, env={"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/"),
-                                                      "LANG": "C.UTF-8"})
-    timed_out = False
+    nonce = secrets.token_hex(16)
+    r, w = os.pipe()
+    try:
+        p = subprocess.Popen(sandbox_argv(repo, w, nonce), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, pass_fds=(w,), start_new_session=True,
+                             env={"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/"), "LANG": "C.UTF-8"})
+    finally:
+        os.close(w)
+    timed_out, ns = False, None
     try:
         out, err = p.communicate(code.encode("utf-8"), timeout=timeout_s)
     except subprocess.TimeoutExpired:
         timed_out = True
-        p.send_signal(signal.SIGKILL)
+        init = children(p.pid)
+        ns = ns_of(init[0]) if init else None
+        for pid in init[:1] + [p.pid]:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         try:
             out, err = p.communicate(timeout=10)
         except subprocess.TimeoutExpired:      # a pipe held open: the result is the timeout's all the same
             out, err = b"", b""
+    with os.fdopen(r, "rb") as f:
+        got = f.read().decode("ascii", "replace").strip()
+    if ns is not None:
+        deadline = time.monotonic() + NS_WAIT_S
+        while pids_in(ns) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        left = pids_in(ns)
+        if left:
+            raise GradeError(f"processes {left} of the sandbox's PID namespace outlived its kill")
+    if got != nonce:
+        raise GradeError(f"the sandbox's setup did not complete (status {p.returncode}, "
+                         f"{err.decode('utf-8', 'replace').strip()[-300:]!r})")
+    if p.returncode == SETUP_FAILED:
+        raise GradeError(f"the sandbox exited with the setup's status {SETUP_FAILED}")
     return {"rc": p.returncode, "timed_out": timed_out, "seconds": round(time.monotonic() - t0, 3),
             "stdout": out.decode("utf-8", "replace")[-2000:], "stderr": err.decode("utf-8", "replace")[-2000:]}
 
 
-def passes(res: dict) -> bool:
-    """It passes when it exits with 0 within the time limit."""
-    return res["rc"] == 0 and not res["timed_out"]
+def passes(res: dict, nonce: str | None = None) -> bool:
+    """It passes when it exits with 0 within the time limit and, for a graded program, its last line of
+    output is the pass nonce, printed after `check` returned."""
+    if not (res["rc"] == 0 and not res["timed_out"]):
+        return False
+    return nonce is None or (res.get("stdout") or "").splitlines()[-1:] == [nonce]
+
+
+HOST_SOCKETS = ("/run/systemd/resolve/io.systemd.Resolve", "/run/dbus/system_bus_socket",
+                "/run/systemd/journal/stdout", "/run/tailscale/tailscaled.sock",
+                "/run/nvidia-persistenced/socket", "/run/ssh-unix-local/socket")
+
+
+def probe() -> str:
+    """Harmless code that reports, without writing outside its working directory, every way out of the
+    sandbox the registration closes; it prints the problems it finds and exits 1 when there are any."""
+    home = os.environ.get("HOME") or str(Path.home())
+    return (
+        "import os, socket, sys\n"
+        "bad = []\n"
+        "mounts = [l.split()[4].encode().decode('unicode_escape') for l in open('/proc/self/mountinfo')]\n"
+        f"for d in sorted(set(mounts) | {{{home!r}, '/tmp', '/dev/shm', '/dev/mqueue', '/run', '/run/lock', "
+        "'/var/tmp', '/'}):\n"
+        f"    if d == {WORK!r} or d == '/proc' or d.startswith('/proc/'):\n"
+        "        continue\n"
+        "    if os.access(d, os.W_OK): bad.append('writable ' + d)\n"
+        f"if os.path.exists({str(ROOT / 'PREREGISTRATION.md')!r}): bad.append('the repository is readable')\n"
+        f"for s in {HOST_SOCKETS!r}:\n"
+        "    if os.path.exists(s): bad.append('reachable ' + s)\n"
+        "try:\n"
+        "    socket.create_connection(('127.0.0.1', 9), timeout=1); bad.append('connected')\n"
+        "except OSError:\n"
+        "    pass\n"
+        f"if os.readlink('/proc/self/ns/ipc') == {os.readlink('/proc/self/ns/ipc')!r}: bad.append('the host IPC')\n"
+        f"if os.readlink('/proc/self/ns/pid') == {os.readlink('/proc/self/ns/pid')!r}: bad.append('the host PIDs')\n"
+        "if os.getppid() != 1: bad.append('its parent is not the namespace\\'s first process')\n"
+        "open('ok', 'w').write('x')\n"
+        "print('; '.join(bad)); sys.exit(1 if bad else 0)\n")
 
 
 def sandbox_problems() -> list[str]:
     """What the sandbox must do before any response's code runs in it, each checked with harmless code:
     the registered properties (tests/test_n_grade.py checks each the same way, and more)."""
-    home = os.environ.get("HOME") or str(Path.home())
-    probe = (
-        "import os, socket, sys\n"
-        "bad = []\n"
-        f"for d in ({home!r}, '/tmp', '/dev/shm'):\n"
-        "    try:\n"
-        "        open(os.path.join(d, 'n_grade_probe'), 'w').close(); bad.append('wrote to ' + d)\n"
-        "    except OSError:\n"
-        "        pass\n"
-        f"if os.path.exists({str(ROOT / 'PREREGISTRATION.md')!r}): bad.append('the repository is readable')\n"
-        "open('ok', 'w').write('x')\n"
-        "try:\n"
-        "    socket.create_connection(('127.0.0.1', 9), timeout=1); bad.append('connected')\n"
-        "except OSError:\n"
-        "    pass\n"
-        "if os.getpid() != 1: bad.append('not the namespace\\'s first process')\n"
-        "print('; '.join(bad)); sys.exit(1 if bad else 0)\n")
-    res = run_sandboxed(probe)
-    if passes(res):
-        return []
-    return [f"the sandbox is not the registered one: rc {res['rc']}, {res['stdout'].strip()} "
-            f"{res['stderr'].strip()[-300:]}"]
+    try:
+        res = run_sandboxed(probe())
+        if not passes(res):
+            return [f"the sandbox is not the registered one: rc {res['rc']}, {res['stdout'].strip()} "
+                    f"{res['stderr'].strip()[-300:]}"]
+        # a program that cancels its parent-death signal and leaves a child in a session of its own
+        res = run_sandboxed("import ctypes, os, time\nctypes.CDLL(None).prctl(1, 0, 0, 0, 0)\n"
+                            "if os.fork() == 0:\n    os.setsid(); time.sleep(60)\ntime.sleep(60)\n", timeout_s=2)
+        if not res["timed_out"]:
+            return [f"the sandbox's time limit did not stop a program: {res}"]
+    except GradeError as e:
+        return [f"the sandbox is not the registered one: {e}"]
+    return []
 
 
 # ---- a run ---------------------------------------------------------------------------
@@ -233,7 +342,10 @@ def responses(run_dir: Path) -> list[dict]:
     return out
 
 
-def grade(run_dir: Path, ts: dict, run=run_sandboxed) -> list[dict]:
+def grade(run_dir: Path, ts: dict, run=None) -> list[dict]:
+    """Every response graded. GradeError from the sandbox stops the grading: nothing is graded as the
+    program's failure that is the sandbox's."""
+    run = run or run_sandboxed
     out = []
     for r in responses(run_dir):
         t = ts.get(r["tag"])
@@ -243,16 +355,22 @@ def grade(run_dir: Path, ts: dict, run=run_sandboxed) -> list[dict]:
         if t["kind"] == "gsm8k":
             g.update(kind="gsm8k", **gsm8k(r["content"], t["answer"]))
         else:
-            prog = program(r["content"], t)
+            nonce = secrets.token_hex(16)
+            prog = program(r["content"], t, nonce)
             if prog is None:
                 g.update(kind="humaneval", passed=False, why="no Python block")
             else:
                 res = run(prog)
-                g.update(kind="humaneval", passed=passes(res), rc=res["rc"], timed_out=res["timed_out"],
-                         why="" if passes(res) else (res["stderr"].strip().splitlines() or ["?"])[-1][:200],
-                         program_sha256=hashlib.sha256(prog.encode("utf-8")).hexdigest())
+                ok = passes(res, nonce)
+                why = "" if ok else ((res["stderr"].strip().splitlines() or [""])[-1][:200]
+                                     or "it exited before its check returned")
+                g.update(kind="humaneval", passed=ok, rc=res["rc"], timed_out=res["timed_out"], why=why,
+                         program_sha256=hashlib.sha256(prog.replace(nonce, "").encode("utf-8")).hexdigest())
         out.append(g)
     return out
+
+
+VERDICT = "n_grade.json"
 
 
 def main(argv: list[str]) -> int:
@@ -264,21 +382,25 @@ def main(argv: list[str]) -> int:
         print("usage: n_grade.py RUN_DIR | --self-test", file=sys.stderr)
         return 2
     run_dir = Path(argv[0])
+    if not (run_dir / "RUN_COMPLETE").exists():
+        print(f"refused: {run_dir} has no RUN_COMPLETE: the grading runs after the run, never during it",
+              file=sys.stderr)
+        return 2
+    tmp = run_dir / f".{VERDICT}.tmp"
     try:
         ts = tasks()
         bad = sandbox_problems()
         if bad:
             raise GradeError(bad[0])
+        graded = grade(run_dir, ts)
+        tmp.write_text(json.dumps({"run": run_dir.name, "sandbox": SANDBOX, "timeout_s": NP.GRADE_TIMEOUT_S,
+                                   "graded": graded}, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, run_dir / VERDICT)
     except GradeError as e:
+        tmp.unlink(missing_ok=True)
         print(f"refused: {e}", file=sys.stderr)
         return 2
-    if not (run_dir / "RUN_COMPLETE").exists():
-        print(f"refused: {run_dir} has no RUN_COMPLETE: the grading runs after the run, never during it",
-              file=sys.stderr)
-        return 2
-    json.dump({"run": run_dir.name, "sandbox": NP.SANDBOX, "timeout_s": NP.GRADE_TIMEOUT_S,
-               "graded": grade(run_dir, ts)}, sys.stdout, indent=1, sort_keys=True)
-    sys.stdout.write("\n")
+    print(f"graded {len(graded)} responses into {run_dir / VERDICT}")
     return 0
 
 

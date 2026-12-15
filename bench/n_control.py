@@ -44,6 +44,7 @@ could be derived: a row that keeps a timing fails the control.
 """
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import re
@@ -92,13 +93,33 @@ def read_json(p: Path):
     return GC.read_json(p)
 
 
+@functools.lru_cache(maxsize=1)
+def phase_i_shares() -> dict:
+    """{depth: PILOT_ACCEPT_SHARE times Qwen4's share of drafted tokens accepted over the pilot's prompts
+    in Phase I at that depth, rounded as the section prints it}: analysis/n_predictions.py's computation
+    from Phase I's committed run."""
+    irows, order, iblocks, _ = NP.load_i1()
+    out = {}
+    for d in NP.DEPTHS:
+        rs = [irows[(NP.I_ARM[d], b, t)] for b in iblocks for t in order[:NP.PILOT_PROMPTS]]
+        acc = sum(r["draft_n_accepted"] for r in rs) / sum(r["draft_n"] for r in rs)
+        out[d] = float(f"{NP.PILOT_ACCEPT_SHARE * acc:.3f}")
+    return out
+
+
 def registered_shares() -> dict | None:
     """{depth: the least share of drafted tokens an MTP arm must accept over the pilot's prompts},
-    read from Phase N's section, its one sentence; None when it is not there once."""
+    read from Phase N's section, its one sentence; None when it is not there once, or its factor is not
+    n_predictions' PILOT_ACCEPT_SHARE, or its values are not that factor of Phase I's shares."""
     got = SHARE.findall(NR.section())
     if len(got) != 1 or float(got[0][0]) != NP.PILOT_ACCEPT_SHARE:
         return None
-    return {2: float(got[0][1]), 3: float(got[0][2])}
+    shares = {2: float(got[0][1]), 3: float(got[0][2])}
+    try:
+        phase_i = phase_i_shares()
+    except SystemExit:
+        return None
+    return shares if shares == phase_i else None
 
 
 def manifest_problem(man, want: dict | None, tree: str | None, reg_record: str | None) -> str | None:
@@ -319,7 +340,12 @@ def control(pilot: Path) -> dict:
         drafted = sum(x.get("draft_n") or 0 for x in rows)
         accepted = sum(x.get("draft_n_accepted") or 0 for x in rows)
         share = accepted / drafted if drafted else None
-        if D.is_mtp(arm) and shares is not None and len(rows) == len(tags):
+        if D.is_mtp(arm) and shares is not None and sorted(x.get("tag") for x in rows) != sorted(tags):
+            # the registration's share is over the two prompts: a prompt excused under Phase G's rule
+            # leaves it unmeasured, which fails the pilot
+            why.append(f"{arm}: acceptance not measured on both prompts (answered "
+                       f"{sorted(str(x.get('tag')) for x in rows)})")
+        elif D.is_mtp(arm) and shares is not None:
             least = shares[D.depth(arm)]
             if share is None or share < least:
                 why.append(f"{arm}: over its {len(rows)} prompts it accepted {accepted} of {drafted} drafted tokens, "

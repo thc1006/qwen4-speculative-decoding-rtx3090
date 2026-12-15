@@ -1474,7 +1474,8 @@ run_square() {
     die "load failure: $dir: four attempts of a request crashed, a load failure among them (exit $rc): $(tr '\n' ' ' < "$OUT/$dir/LOAD_STOPPED.json" 2>/dev/null)"
   fi
   # Phase N: a measured request about to reach a server that had completed no warm-up
-  if [ "$rc" = 6 ] || [ -f "$OUT/$dir/NO_WARMUP.json" ]; then
+  # (exit 6 is also the runner's when it finds its driver gone: the file decides)
+  if [ -f "$OUT/$dir/NO_WARMUP.json" ]; then
     die "no warm-up: $dir: a measured request was about to reach a server that had completed no warm-up (exit $rc): $(tr '\n' ' ' < "$OUT/$dir/NO_WARMUP.json" 2>/dev/null)"
   fi
   [ -f "$OUT/$dir/LIMIT_CHANGED.json" ] \

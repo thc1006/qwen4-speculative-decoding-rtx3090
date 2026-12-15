@@ -73,8 +73,9 @@ class HumanEvalCode(unittest.TestCase):
 
     def test_a_solution_followed_by_a_usage_block_grades_the_solution(self):
         text = "Here it is:\n" + block(self.GOOD) + "Usage:\n" + block("print(add(1, 2))")
-        prog = NG.program(text, TASK)
-        self.assertEqual(prog, "import math\n" + self.GOOD + "\n\n" + TASK["test"] + "\ncheck(add)\n")
+        prog = NG.program(text, TASK, "N0NCE")
+        self.assertEqual(prog, "import math\n" + self.GOOD + "\n\n" + TASK["test"] + "\ncheck(add)\n"
+                         "print('N0NCE', flush=True)\n")
         self.assertNotIn("print(add(1, 2))", prog)
 
     def test_a_doctest_in_a_block_without_the_label_does_not_count(self):
@@ -91,7 +92,8 @@ class HumanEvalCode(unittest.TestCase):
 
     def test_no_block_with_the_entry_points_def_appends_the_last_block_to_the_prompt(self):
         text = block("x = 1") + block("    return a + b")
-        self.assertEqual(NG.program(text, TASK), TASK["prompt"] + "    return a + b\n\n" + TASK["test"] + "\ncheck(add)\n")
+        self.assertEqual(NG.program(text, TASK, "N0NCE"), TASK["prompt"] + "    return a + b\n\n" + TASK["test"]
+                         + "\ncheck(add)\nprint('N0NCE', flush=True)\n")
 
     def test_the_last_block_that_defines_the_entry_point_is_the_one_graded(self):
         text = block("def add(a, b):\n    return 0") + block(self.GOOD) + block("def other():\n    pass")
@@ -200,15 +202,22 @@ class TheSandbox(unittest.TestCase):
 
     def test_the_command_and_the_limits_are_the_registered_ones(self):
         argv = NG.sandbox_argv()
-        self.assertEqual(argv[:8], ["unshare", "-r", "-n", "-m", "-p", "-f", "--kill-child", "--mount-proc"])
-        self.assertEqual(" ".join(argv[:8]), NP.SANDBOX)
+        # the registered command line with `-i`, as the addendum of 2026-12-15 on the sandbox states it
+        self.assertEqual(argv[:9], ["unshare", "-r", "-n", "-m", "-p", "-i", "-f", "--kill-child", "--mount-proc"])
+        self.assertEqual(NP.SANDBOX, "unshare -r -n -m -p -f --kill-child --mount-proc")
+        reg = " ".join((ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8").split())
+        self.assertEqual(reg.count(f"`{NG.SANDBOX} sh -c <script>`"), 1)
         script = argv[-1]
-        self.assertIn("mount -o remount,bind,ro /", script)
+        self.assertIn("awk '{print $5, $6}' /proc/self/mountinfo", script)
+        self.assertIn('mount -o "remount,bind,ro${o:+,$o}" "$mp" || exit 97', script)
         self.assertIn(f"mount -t tmpfs -o size={NP.SANDBOX_WORK_MIB}m,mode=0700 tmpfs /mnt", script)
-        for d in (HOME, "/tmp", "/dev/shm", f"/run/user/{os.getuid()}"):
+        for d in (HOME, "/tmp", "/dev/shm", "/dev/mqueue", "/run"):
             self.assertIn(f"mount -t tmpfs -o ro,size=4k,mode=0555 tmpfs {d};", script)
-        self.assertIn(f"prlimit --as={2 * 1024 ** 3} --nproc=64 --fsize={16 * 1024 ** 2} -- python3 -I -", script)
-        # the working tmpfs is mounted before /tmp is covered
+        self.assertIn(f"prlimit --as={2 * 1024 ** 3} --nproc=64 --fsize={16 * 1024 ** 2} -- python3 -I -\n"
+                      "exit $?\n", script)
+        self.assertNotIn("exec prlimit", script)
+        # every mount read-only first, then the working tmpfs, before anything is covered
+        self.assertLess(script.index("remount,bind,ro"), script.index("tmpfs /mnt"))
         self.assertLess(script.index("tmpfs /mnt"), script.index("tmpfs /tmp;"))
         self.assertEqual(NP.GRADE_TIMEOUT_S, 10)
 
@@ -308,23 +317,50 @@ class TheSandbox(unittest.TestCase):
         self.assertTrue(NG.passes(res), res)
         self.assertEqual(res["stdout"], "refused\nrefused\n")
 
-    def test_the_program_is_the_namespaces_first_process(self):
-        res = self.run_code("import os\nprint(os.getpid(), os.getuid())\n")
-        self.assertEqual(res["stdout"], "1 0\n")
+    def test_the_programs_parent_is_the_namespaces_first_process(self):
+        res = self.run_code("import os\nprint(os.getppid(), os.getpid() != 1, os.getuid())\n")
+        self.assertEqual(res["stdout"], "1 True 0\n")
+
+    def test_no_separate_mount_is_writable_and_no_host_socket_is_reachable(self):
+        code = ("import os\n"
+                "mounts = [l.split()[4].encode().decode('unicode_escape') for l in open('/proc/self/mountinfo')]\n"
+                "w = [d for d in sorted(set(mounts) | {'/run/lock', '/dev/mqueue', '/var/tmp', '/run/screen'}) if "
+                "d != '/mnt' and not (d == '/proc' or d.startswith('/proc/')) and os.access(d, os.W_OK)]\n"
+                f"s = [x for x in {NG.HOST_SOCKETS!r} if os.path.exists(x)]\n"
+                "print(w, s, os.path.exists('/run/user'))\n")
+        res = self.run_code(code)
+        self.assertTrue(NG.passes(res), res)
+        self.assertEqual(res["stdout"], "[] [] False\n")
+        # the same checks see what they are for, on this host
+        self.assertTrue(os.access(HOME, os.W_OK))
+        self.assertTrue([x for x in NG.HOST_SOCKETS if os.path.exists(x)] or not Path("/run").is_dir())
+
+    def test_the_ipc_namespace_is_its_own(self):
+        res = self.run_code("import os\nprint(os.readlink('/proc/self/ns/ipc'))\n")
+        self.assertTrue(NG.passes(res), res)
+        ipc = res["stdout"].strip()
+        self.assertRegex(ipc, r"^ipc:\[\d+\]$")
+        self.assertNotEqual(ipc, os.readlink("/proc/self/ns/ipc"))
 
     def test_a_child_that_calls_setsid_does_not_survive_the_time_limit(self):
         # the child leaves the session and the process group and sleeps past the limit; the program
         # prints its PID namespace, by which the host's processes are then looked for
-        code = ("import os, sys, time\n"
+        # the program cancels its parent-death signal too, as code under test can
+        code = ("import ctypes, os, sys, time\n"
+                "ctypes.CDLL(None).prctl(1, 0, 0, 0, 0)\n"
                 "print(os.readlink('/proc/self/ns/pid'), flush=True)\n"
                 "if os.fork() == 0:\n"
                 "    os.setsid()\n"
+                "    ctypes.CDLL(None).prctl(1, 0, 0, 0, 0)\n"
                 "    if os.fork() == 0:\n"
                 "        time.sleep(60)\n"
                 "    os._exit(0)\n"
                 "time.sleep(60)\n")
         t0 = time.monotonic()
-        res = self.run_code(code, timeout_s=2)
+        try:
+            res = self.run_code(code, timeout_s=2)
+        except NG.GradeError as e:
+            self.fail(f"the sandbox failed: {e}")
         self.assertTrue(res["timed_out"])
         self.assertFalse(NG.passes(res))
         self.assertLess(time.monotonic() - t0, 20)
@@ -335,18 +371,42 @@ class TheSandbox(unittest.TestCase):
         while pids_in(ns) and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertEqual(pids_in(ns), [])
+        self.assertEqual(NG.pids_in(ns), [])
         # the detector sees a namespace's processes: this process is in its own
         self.assertIn(os.getpid(), pids_in(ns_of_pid(os.getpid())))
 
-    def test_a_setup_step_that_fails_is_not_a_pass(self):
+    def test_a_setup_step_that_fails_is_the_sandboxs_failure(self):
         script = NG.sandbox_script()
-        self.assertEqual(script.count(f"|| exit {NG.SETUP_FAILED}"), script.count("\n"))
-        import subprocess
-        bad = script.replace("mount -o remount,bind,ro /", "mount -o remount,bind,ro /no/such/dir")
-        self.assertNotEqual(bad, script)
-        p = subprocess.run([*NP.SANDBOX.split(), "sh", "-c", bad], input=b"print('ran')\n", capture_output=True,
-                           timeout=30)
-        self.assertEqual((p.returncode, p.stdout), (NG.SETUP_FAILED, b""))
+        lines = script.splitlines()
+        # every step but the last three (closing the pipe, the program, its status) stops the setup
+        self.assertEqual([x for x in lines[5:-3] if not x.endswith(f"|| exit {NG.SETUP_FAILED}")], [])
+        self.assertTrue(lines[0].endswith(f"|| exit {NG.SETUP_FAILED}"))
+        for old, new in (('"$mp" || exit', '"/no/such/$mp" || exit'), ("tmpfs /mnt", "tmpfs /no/such/mnt")):
+            with self.subTest(old=old):
+                real = NG.sandbox_script
+                with unittest.mock.patch.object(NG, "sandbox_script", lambda *a: real(*a).replace(old, new)):
+                    with self.assertRaises(NG.GradeError) as e:
+                        self.run_code("print('ran')\n")
+                self.assertIn("the sandbox's setup did not complete (status 97", str(e.exception))
+
+    def test_unshare_failing_is_the_sandboxs_failure(self):
+        with unittest.mock.patch.object(NG, "SANDBOX", "unshare --no-such-option"):
+            with self.assertRaises(NG.GradeError) as e:
+                self.run_code("print('ran')\n")
+        self.assertIn("the sandbox's setup did not complete", str(e.exception))
+        # status 97 after a nonce is the setup's too
+        real = NG.sandbox_script
+        with unittest.mock.patch.object(NG, "sandbox_script", lambda *a: real(*a).replace("exit $?", "exit 97")):
+            with self.assertRaises(NG.GradeError) as e:
+                self.run_code("print('ran')\n")
+        self.assertIn("the sandbox exited with the setup's status 97", str(e.exception))
+
+    def test_a_process_left_in_the_namespace_is_the_sandboxs_failure(self):
+        with unittest.mock.patch.object(NG, "pids_in", lambda ns: [4242]), \
+                unittest.mock.patch.object(NG, "NS_WAIT_S", 0.2):
+            with self.assertRaises(NG.GradeError) as e:
+                self.run_code("import time\ntime.sleep(30)\n", timeout_s=1)
+        self.assertIn("processes [4242] of the sandbox's PID namespace outlived its kill", str(e.exception))
 
     def test_the_self_test_holds(self):
         import contextlib
@@ -363,11 +423,32 @@ class TheSandbox(unittest.TestCase):
             self.assertEqual(len(got), 1)
             self.assertIn("the sandbox is not the registered one: rc 1, wrote to /tmp", got[0])
             out, err = io.StringIO(), io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                    unittest.mock.patch.object(NG, "tasks", lambda: {}):
-                self.assertEqual(NG.main(["--self-test"]), 1)
-                self.assertEqual(NG.main(["/nonexistent/run"]), 2)
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix="qwen4-ngrade-") as d:
+                (Path(d) / "RUN_COMPLETE").write_text("x\n")
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                        unittest.mock.patch.object(NG, "tasks", lambda: {}):
+                    self.assertEqual(NG.main(["--self-test"]), 1)
+                    self.assertEqual(NG.main([d]), 2)
+                self.assertEqual(sorted(os.listdir(d)), ["RUN_COMPLETE"])
             self.assertIn("refused: the sandbox is not the registered one", err.getvalue())
+        # a time limit that does not stop a program is not the sandbox either
+        held = {"rc": 0, "timed_out": False, "stdout": "\n", "stderr": ""}
+        with unittest.mock.patch.object(NG, "run_sandboxed", lambda code, timeout_s=None: held):
+            self.assertIn("the sandbox's time limit did not stop a program", NG.sandbox_problems()[0])
+        # the probe sees each way out it is for: run on the host, it finds them
+        import subprocess
+        p = subprocess.run([sys.executable, "-I", "-"], input=NG.probe().encode(), capture_output=True, timeout=30,
+                           cwd=tempfile.mkdtemp(prefix="qwen4-ngrade-probe-"))
+        found = p.stdout.decode()
+        self.assertEqual(p.returncode, 1, found)
+        for x in ("writable /tmp", "the repository is readable", "the host IPC", "the host PIDs",
+                  "its parent is not the namespace's first process"):
+            self.assertIn(x, found)
+        # a host socket, and a separate mount the user can write to, which only the mount table names
+        self.assertIn("reachable /run/", found)
+        if Path(f"/run/user/{os.getuid()}").is_dir():
+            self.assertIn(f"writable /run/user/{os.getuid()}", found)
 
 
 class TheGrading(unittest.TestCase):
@@ -394,6 +475,65 @@ class TheGrading(unittest.TestCase):
         self.assertEqual((by[(1, "he0_code", 1)]["passed"], by[(1, "he0_code", 1)]["why"]), (False, "no Python block"))
         self.assertFalse(by[(1, "he0_code", 2)]["passed"])
         self.assertIn("AssertionError", by[(1, "he0_code", 2)]["why"])
+
+    def test_a_program_that_exits_before_its_check_returns_does_not_pass(self):
+        import tempfile
+        early = {"exit": "import sys\nsys.exit(0)",
+                 "unittest": "import unittest\nif __name__ == '__main__':\n    unittest.main()",
+                 "os._exit": "import os\nos._exit(0)"}
+        with tempfile.TemporaryDirectory(prefix="qwen4-ngrade-") as d:
+            run = Path(d) / "n1_x"
+            (run / "sq1").mkdir(parents=True)
+            rows = [{"tag": "he0_code", "attempt": i + 1,
+                     "content": block("def add(a, b):\n    return a + b\n\n" + code)} for i, code in enumerate(early.values())]
+            rows.append({"tag": "he0_code", "attempt": 9, "content": block("def add(a, b):\n    return a + b")})
+            (run / "sq1" / "arm__rep0.json").write_text(json.dumps({"arm": "arm", "repeat": 0, "rows": rows}))
+            got = {g["attempt"]: g for g in NG.grade(run, {"he0_code": TASK})}
+        for i, name in enumerate(early):
+            with self.subTest(name=name):
+                # sys.exit(0) and os._exit(0) exit 0; unittest.main() with no tests exits 0 or, from
+                # Python 3.12, 5: either way it does not pass
+                self.assertFalse(got[i + 1]["passed"], got[i + 1])
+                if name != "unittest":
+                    self.assertEqual((got[i + 1]["rc"], got[i + 1]["why"]), (0, "it exited before its check returned"))
+        self.assertTrue(got[9]["passed"], got[9])
+        # the pass nonce must be the last line: printed earlier, or another, does not pass
+        self.assertFalse(NG.passes({"rc": 0, "timed_out": False, "stdout": "abc\nx\n"}, "abc"))
+        self.assertFalse(NG.passes({"rc": 0, "timed_out": False, "stdout": "abd\n"}, "abc"))
+        self.assertTrue(NG.passes({"rc": 0, "timed_out": False, "stdout": "x\nabc\n"}, "abc"))
+        self.assertFalse(NG.passes({"rc": 1, "timed_out": False, "stdout": "abc\n"}, "abc"))
+        prog = NG.program(block("def add(a, b):\n    return a + b"), TASK, "N0NCE")
+        self.assertTrue(prog.endswith("check(add)\nprint('N0NCE', flush=True)\n"), prog[-80:])
+
+    def test_the_grades_are_written_whole_or_not_at_all(self):
+        import contextlib
+        import io
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="qwen4-ngrade-") as d:
+            run = Path(d)
+            (run / "RUN_COMPLETE").write_text("x\n")
+            (run / "sq1").mkdir()
+            (run / "sq1" / "arm__rep0.json").write_text(json.dumps({"arm": "arm", "repeat": 0, "rows": [
+                {"tag": "gsm1_math", "attempt": 1, "content": "7300"},
+                {"tag": "he0_code", "attempt": 1, "content": block("def add(a, b):\n    return a + b")}]}))
+            ts = {"gsm1_math": {"kind": "gsm8k", "answer": "7300"}, "he0_code": TASK}
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), unittest.mock.patch.object(NG, "tasks", lambda: ts):
+                self.assertEqual(NG.main([d]), 0)
+            got = json.loads((run / NG.VERDICT).read_text())
+            self.assertEqual((got["sandbox"], len(got["graded"])), (NG.SANDBOX, 2))
+            self.assertEqual(sorted(os.listdir(d)), ["RUN_COMPLETE", NG.VERDICT, "sq1"])
+            (run / NG.VERDICT).unlink()
+
+            def broken(code, timeout_s=None):
+                raise NG.GradeError("the sandbox's setup did not complete")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), unittest.mock.patch.object(NG, "tasks", lambda: ts), \
+                    unittest.mock.patch.object(NG, "sandbox_problems", lambda: []), \
+                    unittest.mock.patch.object(NG, "run_sandboxed", broken):
+                self.assertEqual(NG.main([d]), 2)
+            self.assertIn("refused: the sandbox's setup did not complete", err.getvalue())
+            self.assertEqual(sorted(os.listdir(d)), ["RUN_COMPLETE", "sq1"])
 
     def test_a_run_without_run_complete_is_not_graded(self):
         import contextlib

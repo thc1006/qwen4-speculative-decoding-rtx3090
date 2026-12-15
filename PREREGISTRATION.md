@@ -8144,3 +8144,37 @@ with Phase H's build steps and checks in a clone of its own, and its record is
 the build's tree is `84301b517f7b03da49a688e79d21281444578d5e`. The driver
 reads both from here, each exactly once. No verdict, level, arm, schedule,
 rule or prediction above changes.
+
+### 2026-12-15: the grader's sandbox
+
+Written before any Phase N data: no Phase N load pilot or run has started,
+and the grader runs only after the run. It changes the sandbox and when a
+HumanEval program passes, and nothing else. No verdict, level, arm, schedule,
+rule or prediction above changes.
+
+A review of the harness found that the registered sandbox let code under test
+out in three ways. A program that cancels its parent-death signal outlived
+the kill of `unshare`, since it was the namespace's first process. The
+read-only remount of `/` did not reach separate mounts (`/run/lock`,
+`/dev/mqueue`), the host's sockets under `/run` stayed reachable, and the
+namespace shared the host's System V IPC. And a sandbox that failed to start
+was graded as the program's failure.
+
+The sandbox is now
+`unshare -r -n -m -p -i -f --kill-child --mount-proc sh -c <script>`,
+with `-i` for an IPC namespace of its own. The script stays the namespace's
+first process, with the interpreter as its child: it remounts every mount
+read-only, keeping each mount's own flags, then mounts the working tmpfs on
+`/mnt` and covers `$HOME`, `/tmp`, `/dev/shm`, `/dev/mqueue` and the whole of
+`/run` each with a read-only empty tmpfs. At the time limit the namespace's
+first process is killed, and the grader confirms that no process of the PID
+namespace remains. A sandbox that does not report its setup complete, exits
+with the setup's status, or leaves a process behind stops the grading with no
+grades written; the grades are written to a temporary file renamed only once
+every response is graded. The limits are unchanged.
+
+A program passes when it exits with 0 within the time limit and its last line
+of output is a value the grader generates for it, printed after `check` on
+the entry point returns. A program that exits with 0 before its check runs,
+as `sys.exit(0)` or `unittest.main()` under `if __name__ == "__main__":` do,
+does not pass.
