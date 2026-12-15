@@ -1337,6 +1337,52 @@ if MODEL_SUFFIX:
                      f"arm name would read two ways")
 
 
+# Phase N (bench/N_HARNESS.md, item 2): a second model family in the run. An arm whose
+# name ends with BENCH_MODEL2_SUFFIX loads BENCH_ALT_MODEL2 (`-m`) and runs its
+# counterpart's argv without BENCH_MODEL2_DROP's flag and value, the placement of a tensor
+# the second model does not have; nothing else differs. With BENCH_N_BUILD=on every arm
+# runs on the one build bench/n_builds.py's record names, and each server's log must name
+# its arm's file's architecture (BENCH_MODEL_ARCH, BENCH_MODEL2_ARCH).
+N_BUILD = os.environ.get("BENCH_N_BUILD", "").strip().lower()
+if N_BUILD not in ("", "on", "off"):
+    sys.exit(f"BENCH_N_BUILD={N_BUILD!r} is not on or off")
+N_BUILD = N_BUILD == "on"
+D2T_LOG = os.environ.get("BENCH_D2T_LOG", "")
+if D2T_LOG and not N_BUILD:
+    sys.exit("BENCH_D2T_LOG is Phase N's: it needs BENCH_N_BUILD=on")
+ALT_MODEL2 = os.environ.get("BENCH_ALT_MODEL2", "").strip()
+MODEL2_SUFFIX = os.environ.get("BENCH_MODEL2_SUFFIX", "").strip()
+MODEL2_DROP = shlex.split(os.environ.get("BENCH_MODEL2_DROP", ""))
+MODEL_ARCH = os.environ.get("BENCH_MODEL_ARCH", "").strip()
+MODEL2_ARCH = os.environ.get("BENCH_MODEL2_ARCH", "").strip()
+if bool(ALT_MODEL2) != bool(MODEL2_SUFFIX):
+    sys.exit("BENCH_ALT_MODEL2 and BENCH_MODEL2_SUFFIX go together: one names the second model's file, "
+             "the other the arms that load it")
+if MODEL2_SUFFIX:
+    if not (N_BUILD and MODEL_SUFFIX):
+        sys.exit("BENCH_MODEL2_SUFFIX is Phase N's: it needs BENCH_N_BUILD=on and BENCH_MODEL_SUFFIX")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", MODEL2_SUFFIX) or MODEL2_SUFFIX in (".", ".."):
+        sys.exit(f"BENCH_MODEL2_SUFFIX={MODEL2_SUFFIX!r} is not a name an arm may have")
+    if re.search(r"-c[0-9]+$", MODEL2_SUFFIX):
+        sys.exit(f"BENCH_MODEL2_SUFFIX={MODEL2_SUFFIX!r} ends like the concurrency suffix -c<N>, so an arm "
+                 f"name would read two ways")
+    for _n, _s in (("BENCH_HARDCAP_SUFFIX", HARDCAP_SUFFIX), ("BENCH_PIN_SUFFIX", PIN_SUFFIX),
+                   ("BENCH_BIN_SUFFIX", BIN_SUFFIX), ("BENCH_NOSTREAM_SUFFIX", NOSTREAM_SUFFIX),
+                   ("BENCH_MODEL_SUFFIX", MODEL_SUFFIX)):
+        if _s and (_s.endswith(MODEL2_SUFFIX) or MODEL2_SUFFIX.endswith(_s)):
+            sys.exit(f"{_n}={_s!r} and BENCH_MODEL2_SUFFIX={MODEL2_SUFFIX!r}: one ends with the other, so an "
+                     f"arm name would read two ways")
+    if len(MODEL2_DROP) != 2 or not MODEL2_DROP[0].startswith("-"):
+        sys.exit(f"BENCH_MODEL2_DROP={' '.join(MODEL2_DROP)!r} is not one flag and its value")
+    if not (MODEL_ARCH and MODEL2_ARCH):
+        sys.exit("BENCH_MODEL2_SUFFIX needs BENCH_MODEL_ARCH and BENCH_MODEL2_ARCH, each file's architecture")
+elif MODEL2_DROP or MODEL2_ARCH or MODEL_ARCH:
+    sys.exit("BENCH_MODEL2_DROP, BENCH_MODEL_ARCH and BENCH_MODEL2_ARCH are Phase N's: they need "
+             "BENCH_MODEL2_SUFFIX")
+if N_BUILD and not MODEL2_SUFFIX:
+    sys.exit("BENCH_N_BUILD=on is Phase N's: it needs BENCH_MODEL2_SUFFIX and BENCH_ALT_MODEL2")
+
+
 def parse_arm(arm: str) -> dict | None:
     """`parse_model_arm`, and under BENCH_STREAM=on `streamed`: false for an arm
     whose name ends with BENCH_NOSTREAM_SUFFIX, resolved first, a real arm
@@ -1353,7 +1399,22 @@ def arm_target(arm: str) -> str:
     """The model file this arm's server loads (`-m`): BENCH_ALT_MODEL for a name
     with BENCH_MODEL_SUFFIX, MODEL_TARGET for any other."""
     p = parse_arm(arm)
+    if p and p.get("model2"):
+        return ALT_MODEL2
     return ALT_MODEL if p and p.get("alt_model") else TARGET
+
+
+def arm_is_model2(arm: str) -> bool:
+    """True when the name carries BENCH_MODEL2_SUFFIX: Phase N's second model."""
+    p = parse_arm(arm)
+    return bool(p and p.get("model2"))
+
+
+def arm_arch(arm: str) -> str | None:
+    """Phase N: the architecture the arm's file's header gives, or None outside Phase N."""
+    if not MODEL2_SUFFIX:
+        return None
+    return MODEL2_ARCH if arm_is_model2(arm) else MODEL_ARCH
 
 
 def parse_model_arm(arm: str) -> dict | None:
@@ -1361,11 +1422,15 @@ def parse_model_arm(arm: str) -> dict | None:
     loads BENCH_ALT_MODEL, the suffix resolved before the build's, a real arm
     winning as at every step. Without BENCH_MODEL_SUFFIX the dict is as it was, so
     a manifest's `arm_names` is unchanged for every run before Phase M."""
+    if MODEL2_SUFFIX and arm not in ARMS and arm.endswith(MODEL2_SUFFIX) and len(arm) > len(MODEL2_SUFFIX):
+        p = parse_bin_arm(arm[:-len(MODEL2_SUFFIX)])
+        return None if p is None else {**p, "alt_model": False, "model2": True}
+    two = {"model2": False} if MODEL2_SUFFIX else {}
     if MODEL_SUFFIX and arm not in ARMS and arm.endswith(MODEL_SUFFIX) and len(arm) > len(MODEL_SUFFIX):
         p = parse_bin_arm(arm[:-len(MODEL_SUFFIX)])
-        return None if p is None else {**p, "alt_model": True}
+        return None if p is None else {**p, "alt_model": True, **two}
     p = parse_bin_arm(arm)
-    return {**p, "alt_model": False} if p is not None and MODEL_SUFFIX else p
+    return {**p, "alt_model": False, **two} if p is not None and MODEL_SUFFIX else p
 
 
 def parse_bin_arm(arm: str) -> dict | None:
@@ -1605,18 +1670,34 @@ if PROMPT_SET_NAME == "h100" or J_LONG:
     _hb_spec = importlib.util.spec_from_file_location("h_builds", Path(__file__).resolve().parent / "h_builds.py")
     _hb = importlib.util.module_from_spec(_hb_spec)
     _hb_spec.loader.exec_module(_hb)
-    try:
-        H_BUILDS = _hb.read_record(H_RECORD_SHA, Path(__file__).resolve().parents[1])
-    except _hb.RecordError as e:
-        sys.exit(f"bench/h_builds.py refuses the builds' record: {e}")
-    H_STOCK_BUILD, H_RECORD_REL = _hb.STOCK, _hb.RECORD_REL
-    _alt = [b for b in _hb.BUILDS if b != _hb.STOCK]
-    if len(_alt) != 1 or BIN_SUFFIX != f"-{_alt[0]}":
-        sys.exit(f"BENCH_BIN_SUFFIX={BIN_SUFFIX!r} is not '-' and the name of the record's other build, {_alt}")
-    H_ALT_BUILD = _alt[0]
+    if N_BUILD:
+        # Phase N: one build, bench/n_builds.py's record; the two names of Phase H's builds are
+        # both its name, so LLAMA_SERVER_BIN and BENCH_ALT_SERVER_BIN must both be its server
+        _nb_spec = importlib.util.spec_from_file_location("n_builds", Path(__file__).resolve().parent / "n_builds.py")
+        _nb = importlib.util.module_from_spec(_nb_spec)
+        _nb_spec.loader.exec_module(_nb)
+        try:
+            _n_build = _nb.read_record(H_RECORD_SHA, Path(__file__).resolve().parents[1])
+        except _nb.RecordError as e:
+            sys.exit(f"bench/n_builds.py refuses the build's record: {e}")
+        if BIN_SUFFIX != _nb.SUFFIX:
+            sys.exit(f"BENCH_BIN_SUFFIX={BIN_SUFFIX!r} is not the build's, {_nb.SUFFIX!r} (bench/n_builds.py)")
+        H_STOCK_BUILD = H_ALT_BUILD = _nb.BUILD
+        H_RECORD_REL = _nb.RECORD_REL
+        H_BUILDS = {_nb.BUILD: _n_build}
+    else:
+        try:
+            H_BUILDS = _hb.read_record(H_RECORD_SHA, Path(__file__).resolve().parents[1])
+        except _hb.RecordError as e:
+            sys.exit(f"bench/h_builds.py refuses the builds' record: {e}")
+        H_STOCK_BUILD, H_RECORD_REL = _hb.STOCK, _hb.RECORD_REL
+        _alt = [b for b in _hb.BUILDS if b != _hb.STOCK]
+        if len(_alt) != 1 or BIN_SUFFIX != f"-{_alt[0]}":
+            sys.exit(f"BENCH_BIN_SUFFIX={BIN_SUFFIX!r} is not '-' and the name of the record's other build, {_alt}")
+        H_ALT_BUILD = _alt[0]
     H_EXPECT = {b: {"commit": H_BUILDS[b]["commit"], "server": H_BUILDS[b]["server"],
                     "server_sha256": H_BUILDS[b]["files"]["llama-server"],
-                    "lib_sha256": _hb.expected_lib_hashes(H_BUILDS[b])} for b in _hb.BUILDS}
+                    "lib_sha256": _hb.expected_lib_hashes(H_BUILDS[b])} for b in H_BUILDS}
 else:
     for _name, _v in (("BENCH_ALT_SERVER_BIN", ALT_SERVER), ("BENCH_BIN_SUFFIX", BIN_SUFFIX),
                       ("BENCH_BUILD_RECORD_SHA", H_RECORD_SHA),
@@ -1677,7 +1758,12 @@ def check_identity(arm: str, rep: int, ident: dict, libs: dict,
     # created against it; a baseline creates none
     seen_identity = []
     want_model = arm_target(str(arm))
-    want_name = "BENCH_ALT_MODEL" if want_model != TARGET else "MODEL_TARGET"
+    want_name = ("BENCH_ALT_MODEL2" if arm_is_model2(str(arm)) else
+                 "BENCH_ALT_MODEL" if want_model != TARGET else "MODEL_TARGET")
+    # Phase N: the architecture the log names is the one the arm's file's header gives
+    want_arch = arm_arch(str(arm))
+    if want_arch and (ident.get("arch") or healthy) and ident.get("arch") != want_arch:
+        bad.append(f"{who}: its log names the architecture {ident.get('arch')!r}, not its file's {want_arch!r}")
     for src, got in (("startup log", ident.get("model_path")),
                      ("/props", (ident.get("props") or {}).get("model_path"))):
         if got:
@@ -2118,6 +2204,47 @@ def server_identity(log_path: Path) -> dict:
     return out
 
 
+def n_warmup_problem(inst: dict) -> str | None:
+    """Phase N (bench/N_HARNESS.md, item 3): why a server may not be sent a measured request, or
+    None. With `draft-mtp` at the registered commit a request's output depends on whether its
+    server has already served a request (llama.cpp issue 34210: a pending hidden row is not
+    reset), so every measured request follows a completed warm-up on its own server."""
+    w = inst.get("warmup")
+    if not (isinstance(w, dict) and w.get("ok") is True):
+        return f"server instance {inst.get('instance')} has completed no warm-up request ({w!r})"
+    return None
+
+
+def n_pilot_facts(pid: int) -> dict:
+    """Phase N's load pilot (bench/N_HARNESS.md, item 4), read once a server has answered its
+    warm-up: the server's resident memory and the host's available memory, in MiB, and the end
+    of the prompt the server renders for the first prompt (`/apply-template`), which the control
+    compares with the opening the file's own template gives. Nothing timed."""
+    out: dict = {"rss_mib": None, "host_available_mib": None, "rendered_tail": None, "error": None}
+    try:
+        m = re.search(r"^VmRSS:\s+(\d+) kB", Path(f"/proc/{pid}/status").read_text(), re.M)
+        out["rss_mib"] = int(m.group(1)) // 1024 if m else None
+        m = re.search(r"^MemAvailable:\s+(\d+) kB", Path("/proc/meminfo").read_text(), re.M)
+        out["host_available_mib"] = int(m.group(1)) // 1024 if m else None
+    except OSError as e:
+        out["error"] = f"{type(e).__name__}: {e}"
+    _, sysmsg, usermsg = PROMPTS[0]
+    body = json.dumps({"messages": [{"role": "system", "content": sysmsg},
+                                    {"role": "user", "content": usermsg}]}).encode()
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{PORT}/apply-template", data=body,
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            prompt = json.loads(r.read().decode()).get("prompt")
+        out["rendered_tail"] = prompt[-N_RENDERED_TAIL:] if isinstance(prompt, str) else None
+        out["rendered_chars"] = len(prompt) if isinstance(prompt, str) else None
+    except Exception as e:  # noqa: BLE001 - recorded; the control refuses a pilot without it
+        out["error"] = f"{type(e).__name__}: {e}"
+    return out
+
+
+# how much of a rendered prompt's end the pilot keeps: more than either template's opening
+N_RENDERED_TAIL = 64
 M_DRAFT_CONTEXT = re.compile(r"creating MTP draft context against the target model '([^'\n]+)'")
 
 
@@ -2212,6 +2339,13 @@ def server_cmd(extra: list[str], args_of_arm: list[str] | None = None, cpus: str
     # process. The thread count is explicit whenever the cpu set is, because
     # llama.cpp otherwise sizes its pool from the affinity mask and the two would
     # move together.
+    if MODEL2_SUFFIX and model == ALT_MODEL2:
+        # Phase N: the second model runs its counterpart's argv without this one flag and its value
+        at = [i for i in range(len(common) - 1) if common[i:i + 2] == MODEL2_DROP]
+        if len(at) != 1:
+            raise ValueError(f"the server's argv holds {' '.join(MODEL2_DROP)} {len(at)} times, not once: "
+                             f"BENCH_MODEL2_DROP names the flag the second model's arms run without")
+        del common[at[0]:at[0] + 2]
     cmd = (["taskset", "-c", cpus] if cpus else []) + [
         binary, "-m", model, "--host", "127.0.0.1", "--port", str(PORT)]
     if THREADS:
@@ -2701,6 +2835,9 @@ def chat_stream(body: dict, timeout: float) -> dict:
     wall_ms = (time.perf_counter() - t0) * 1000
     rec = I_STREAM.read(lines)
     row = stream_row(rec, t0, wall_ms)
+    if N_BUILD and not LOAD_PILOT:
+        # Phase N: the receive times of the last reasoning chunk and of the first answer chunk
+        row["stream"].update(I_STREAM.channel_times(I_STREAM.read_events(lines)))
     # an error event ends the stream, and says why it ended
     if rec["error"] is not None:
         why = f"an error event: {json.dumps(rec['error'])[:400]}"
@@ -3260,6 +3397,8 @@ def server_log_facts(text: str, spec_type: str | None) -> dict:
         # one `initializing` line per server; more than one is not this server
         "n_slots": int(slots[0][0]) if len(slots) == 1 else None,
         "n_ctx_slot": int(slots[0][1]) if len(slots) == 1 else None,
+        # Phase N: whether the server trimmed its draft vocabulary (BENCH_D2T_LOG's line)
+        **({"d2t_trim": D2T_LOG in text} if D2T_LOG else {}),
     }
 
 
@@ -3682,7 +3821,10 @@ G_PILOT_ROW = LOAD_PILOT_ROW + ("doc", "level", "prompt_n", "usage_prompt_tokens
 # an instance's record in a load pilot: nothing timed
 G_PILOT_SERVER = ("instance", "server_pid", "argv", "server_log", "server_identity", "server_lib_sha256",
                   "server_mapped", "server_loaded_commit", "server_env", "cpus_allowed", "warmup",
-                  "server_log_facts", "ctx_facts", "server_log_sha256", "server_log_lines_scrubbed")
+                  "server_log_facts", "ctx_facts", "server_log_sha256", "server_log_lines_scrubbed",
+                  # Phase N's pilot alone has these (bench/N_HARNESS.md, item 4): the registration
+                  # keeps each server's time from its start to ready
+                  "n_pilot", "n_ready_s")
 G_PILOT_CRASH_DROP = ("t_request_s", "since_ready_s")
 # the load pilot's memory sampler takes a reading every this many seconds
 PEAK_INTERVAL_S = 0.5
@@ -3984,6 +4126,8 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                 res["argv"] = res["argv"] or proc._cmd             # type: ignore[attr-defined]
                 try:
                     inst["ready_s"] = wait_health(PORT, proc=proc)
+                    if N_BUILD and LOAD_PILOT:
+                        inst["n_ready_s"] = inst["ready_s"]
                     inst["ready_perf"] = time.perf_counter()
                     inst["wall_offset"] = _wall_offset()
                     props = server_props(PORT)
@@ -4000,6 +4144,8 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                         chat("You are concise.", "Warm up with a few sentences about the weather.",
                              hardcap=hardcap, timeout=REQUEST_TIMEOUT_DEFAULT, stream=streamed)
                         inst["warmup"] = {"ok": True}
+                        if N_BUILD and LOAD_PILOT:
+                            inst["n_pilot"] = n_pilot_facts(proc.pid)
                     except Exception as e:  # noqa: BLE001
                         inst["warmup"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
                         # a warm-up unanswered while its server lives is a hang too
@@ -4030,6 +4176,15 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                     kr["settling"] = srec
                 kr["window_instance"] = k
                 kr["marks"]["start"] = k_mark(arm, rep, "start")
+            if phase is None and N_BUILD:
+                # Phase N: no measured request reaches a server that has not completed its warm-up
+                why = n_warmup_problem(inst)
+                if why:
+                    stopped, proc = proc, None
+                    inst["teardown"] = _g_stop(stopped, mem_before)
+                    _g_finish_instance(arm, rep, inst, inst_rows)
+                    _g_stop_run(res, "NO_WARMUP.json", {"arm": arm, "repeat": rep, "block": BLOCK, "tag": tag,
+                                                        "attempt": attempt, "instance": k, "why": why}, 6, results)
             if phase is None:
                 # Phase I: the log's parts before this request, so that its own part is known
                 pb = parts.count() if STREAM and parts is not None else None
@@ -4452,6 +4607,41 @@ def arm_problems(arms: list[str]) -> list[str]:
     out += m_problems(arms)
     out += j_problems(arms)
     out += k_problems(arms)
+    out += n_problems(arms)
+    return out
+
+
+def n_problems(arms: list[str]) -> list[str]:
+    """Phase N's settings (bench/N_HARNESS.md, item 2): Phase I's requests on one build and two
+    model families, every arm on the build's binary and on one of the two files."""
+    if not N_BUILD:
+        return []
+    out = []
+    if not STREAM or PROMPT_SET_NAME != "h100":
+        out.append("BENCH_N_BUILD=on is Phase N's: BENCH_PROMPTS=h100 and BENCH_STREAM=on")
+    if not RESUME:
+        out.append("BENCH_N_BUILD=on needs BENCH_RESUME=on: the runner that warms up every server before its "
+                   "first measured request and keeps a crash's kernel log")
+    if os.path.realpath(SERVER) != os.path.realpath(ALT_SERVER):
+        out.append(f"BENCH_N_BUILD=on runs one build: LLAMA_SERVER_BIN={SERVER} is not BENCH_ALT_SERVER_BIN")
+    if os.path.realpath(ALT_MODEL) != os.path.realpath(TARGET):
+        out.append("BENCH_N_BUILD=on: MODEL_TARGET and BENCH_ALT_MODEL both name the first model's file")
+    if not os.path.isfile(ALT_MODEL2):
+        out.append(f"BENCH_ALT_MODEL2={ALT_MODEL2!r} is not a file")
+    elif os.path.realpath(ALT_MODEL2) == os.path.realpath(ALT_MODEL):
+        out.append("BENCH_ALT_MODEL2 is BENCH_ALT_MODEL itself")
+    neither = sorted(a for a in arms if parse_arm(a) and not (parse_arm(a).get("alt_model") or arm_is_model2(a)))
+    if neither:
+        out.append(f"BENCH_N_BUILD=on: every arm ends with {MODEL_SUFFIX} or {MODEL2_SUFFIX}, not "
+                   f"{', '.join(neither)}")
+    unstreamed = sorted(a for a in arms if parse_arm(a) and not arm_is_streamed(a))
+    if unstreamed:
+        out.append(f"BENCH_N_BUILD=on streams every arm: {', '.join(unstreamed)} would not be")
+    if sum(1 for i in range(len(COMMON_ARGS) - 1) if COMMON_ARGS[i:i + 2] == MODEL2_DROP) != 1:
+        out.append(f"the common argv does not hold {' '.join(MODEL2_DROP)} once, which the second model's arms "
+                   f"run without")
+    if not D2T_LOG:
+        out.append("BENCH_N_BUILD=on needs BENCH_D2T_LOG, the line a server logs when it trims its draft vocabulary")
     return out
 
 
@@ -4795,7 +4985,8 @@ def i_problems(arms: list[str]) -> list[str]:
     if stock:
         out.append(f"BENCH_STREAM=on runs the #33778 build alone: {', '.join(stock)} would run on the stock build")
     # the revision of 2026-12-12: every arm loads the new file (bench/I_HARNESS.md, R2)
-    old_file = sorted(a for a in arms if MODEL_SUFFIX and parse_arm(a) and not parse_arm(a).get("alt_model"))
+    old_file = sorted(a for a in arms if MODEL_SUFFIX and parse_arm(a) and not parse_arm(a).get("alt_model")
+                      and not arm_is_model2(a))
     if old_file:
         out.append(f"BENCH_STREAM=on with BENCH_MODEL_SUFFIX runs the new file alone: {', '.join(old_file)} would "
                    f"load MODEL_TARGET")
@@ -4869,7 +5060,7 @@ def m_problems(arms: list[str]) -> list[str]:
                    f"build")
     if not re.search(r"-00001-of-\d{5}\.gguf$", ALT_MODEL):
         out.append(f"BENCH_ALT_MODEL={ALT_MODEL!r} is not the first file of a split GGUF")
-    elif os.path.realpath(ALT_MODEL) == os.path.realpath(TARGET) and K_LIMIT is None:
+    elif os.path.realpath(ALT_MODEL) == os.path.realpath(TARGET) and K_LIMIT is None and not N_BUILD:
         # Phase K runs the new file alone and needs no other: MODEL_TARGET names it too (k_problems)
         out.append(f"BENCH_ALT_MODEL={ALT_MODEL!r} is MODEL_TARGET itself")
     else:
@@ -5203,6 +5394,11 @@ def main() -> None:
         **({"model_suffix": MODEL_SUFFIX, "alt_target": ALT_MODEL, "alt_target_files": ALT_FILES_AT_START,
             "arm_target": {a: arm_target(a) for a in arms}}
            if MODEL_SUFFIX else {}),
+        # Phase N: the second model's file, what its arms run without, and each file's architecture
+        **({"n_build": True, "model2_suffix": MODEL2_SUFFIX, "alt_target2": ALT_MODEL2,
+            "alt_target2_files": [{"path": ALT_MODEL2, "sha256": sha256(ALT_MODEL2)}],
+            "model2_drop": MODEL2_DROP, "arm_arch": {a: arm_arch(a) for a in arms}, "d2t_log": D2T_LOG}
+           if N_BUILD else {}),
         # Phase I: which arms stream, what every request adds, and where the client ran
         **({"stream": True, "nostream_suffix": NOSTREAM_SUFFIX or None,
             "arm_streamed": {a: arm_is_streamed(a) for a in arms},
@@ -5348,6 +5544,12 @@ def main() -> None:
             after["alt_target_files"] = files_hashed_once(target_files(ALT_MODEL), files_after)
         except (SystemExit, OSError) as e:
             after["alt_target_files"] = [{"error": str(e)}]
+    if N_BUILD:
+        # Phase N: the second model's file, hashed at the end as at the start
+        try:
+            after["alt_target2_files"] = [{"path": ALT_MODEL2, "sha256": sha256(ALT_MODEL2)}]
+        except (SystemExit, OSError) as e:
+            after["alt_target2_files"] = [{"error": str(e)}]
     model_moved = moved_models(manifest, after)
     problems = (validate_resume_run if RESUME else validate_run)(OUT, arms, REPEATS, results)
     if model_moved:
