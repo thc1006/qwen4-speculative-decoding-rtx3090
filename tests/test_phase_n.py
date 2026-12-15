@@ -568,6 +568,30 @@ class TheArgvCheck(unittest.TestCase):
         self.assertIn("refused: Phase N's section states its servers' argv 0 times, not once", p.stdout)
 
 
+class TheReportReadsTheNames(unittest.TestCase):
+    """analysis/d_report.py: n1's names, each arm's build, model and file, and n1 left to its own report."""
+
+    def test_each_arm_splits_into_its_build_model_and_depth(self):
+        man = {"server_bin": {NB.BUILD: "/s"}, "target": "/q4", "alt_target": "/q4", "alt_target2": "/q36", "draft": None}
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                argv = D.argv_of(man, arm)
+                self.assertEqual(argv[argv.index("-m") + 1], "/q36" if arm in Q36 else "/q4")
+                self.assertEqual(D.loads_model2(arm), arm in Q36)
+                self.assertEqual("-ot" in argv, arm in Q4)
+                self.assertEqual(D.is_mtp(arm), arm in MTP)
+                if arm in MTP:
+                    self.assertEqual(D.depth(arm), int(arm.split("-n")[1][0]))
+
+    def test_d_report_leaves_n1_to_its_own_report(self):
+        t = TG.scratch()
+        (t / "sq1").mkdir()
+        (t / "sq1" / "manifest.json").write_text(json.dumps({"schedule_seed": NP.SEED}))
+        res, problems = D.load(t)
+        self.assertIsNone(res)
+        self.assertIn("analysis/n_report.py", problems[0])
+
+
 class TheIdentity(unittest.TestCase):
     """A server must name its arm's file, the architecture of its header and, with MTP, the file
     its draft context is created against."""

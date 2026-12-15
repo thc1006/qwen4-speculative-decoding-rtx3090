@@ -334,8 +334,9 @@ class TheReportReadsTheNames(unittest.TestCase):
     def test_every_earlier_arm_reads_as_before(self):
         for run, r in D.RUNS.items():
             # Phase I's revision, Phase J and Phase K run the new file too (tests.test_phase_i,
-            # tests.test_phase_j and tests.test_phase_k read their names)
-            if run in ("m1", "i1", "j1", "k1"):
+            # tests.test_phase_j and tests.test_phase_k read their names), and Phase N's two files
+            # (tests.test_phase_n)
+            if run in ("m1", "i1", "j1", "k1", "n1"):
                 continue
             for arm in r["arms"]:
                 with self.subTest(run=run, arm=arm):
@@ -2033,7 +2034,7 @@ class TheDriverRunsM1(unittest.TestCase):
         p, out = self.drive(k, D_PILOT="load-m1")
         self.refused(k, p, out, "D_PILOT=load-m1 is a pilot of its own; unset D_RUN")
         p, out = self.drive(k, D_RUN="m2")
-        self.refused(k, p, out, "D_RUN=m2 is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1, j1 or k1")
+        self.refused(k, p, out, "D_RUN=m2 is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1, j1, k1 or n1")
         src = (ROOT / "bench" / "run_d.sh").read_text()
         self.assertIn(f"  m1) SEED=20261220\n      ARMS={','.join(M_ARMS)}\n      REPEATS=10 ;;", src)
         self.assertIn(f"LOAD_M1={','.join(M_ARMS)}\n", src)
