@@ -117,6 +117,13 @@ def write_stubs(bindir: Path, state: Path, fakecard: Path, repo: Path) -> None:
         (bindir / name).chmod(0o755)
 
 
+def add_to_phase_k(reg: str, text: str) -> str:
+    """The registration with `text` at the end of Phase K's section, before the next section's heading."""
+    m = re.search(r"^## Phase K:.*?(?=^## |\Z)", reg, re.M | re.S)
+    head, tail = reg[:m.end()], reg[m.end():]
+    return head.rstrip("\n") + "\n" + text + ("\n" + tail if tail else "\n")
+
+
 class Card:
     """A scratch directory with the fake card's state and the stubs on PATH."""
 
@@ -1919,7 +1926,7 @@ class TheDriverRunsK1(unittest.TestCase):
             with self.subTest(text=text):
                 k = KDKit()
                 k.card(sudo_fails="")
-                k.edit_reg(lambda r: r.rstrip("\n") + f"\n\n### Addendum to Phase K\n\n{text}\n")
+                k.edit_reg(lambda r: add_to_phase_k(r, f"\n### Addendum to Phase K\n\n{text}\n"))
                 p, out = self.drive(k)
                 why = ("an addendum to Phase K gives a number of seconds in a sentence about a request's limit"
                        if refused else "nvidia-smi may not run under sudo without a password")
