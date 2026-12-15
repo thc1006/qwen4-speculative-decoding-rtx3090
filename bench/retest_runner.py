@@ -1337,6 +1337,49 @@ if MODEL_SUFFIX:
                      f"arm name would read two ways")
 
 
+# Phase N (bench/N_HARNESS.md, item 2): a second model family in the run. An arm whose
+# name ends with BENCH_MODEL2_SUFFIX loads BENCH_ALT_MODEL2 (`-m`) and runs its
+# counterpart's argv without BENCH_MODEL2_DROP's flag and value, the placement of a tensor
+# the second model does not have; nothing else differs. With BENCH_N_BUILD=on every arm
+# runs on the one build bench/n_builds.py's record names, and each server's log must name
+# its arm's file's architecture (BENCH_MODEL_ARCH, BENCH_MODEL2_ARCH).
+N_BUILD = os.environ.get("BENCH_N_BUILD", "").strip().lower()
+if N_BUILD not in ("", "on", "off"):
+    sys.exit(f"BENCH_N_BUILD={N_BUILD!r} is not on or off")
+N_BUILD = N_BUILD == "on"
+ALT_MODEL2 = os.environ.get("BENCH_ALT_MODEL2", "").strip()
+MODEL2_SUFFIX = os.environ.get("BENCH_MODEL2_SUFFIX", "").strip()
+MODEL2_DROP = shlex.split(os.environ.get("BENCH_MODEL2_DROP", ""))
+MODEL_ARCH = os.environ.get("BENCH_MODEL_ARCH", "").strip()
+MODEL2_ARCH = os.environ.get("BENCH_MODEL2_ARCH", "").strip()
+if bool(ALT_MODEL2) != bool(MODEL2_SUFFIX):
+    sys.exit("BENCH_ALT_MODEL2 and BENCH_MODEL2_SUFFIX go together: one names the second model's file, "
+             "the other the arms that load it")
+if MODEL2_SUFFIX:
+    if not (N_BUILD and MODEL_SUFFIX):
+        sys.exit("BENCH_MODEL2_SUFFIX is Phase N's: it needs BENCH_N_BUILD=on and BENCH_MODEL_SUFFIX")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", MODEL2_SUFFIX) or MODEL2_SUFFIX in (".", ".."):
+        sys.exit(f"BENCH_MODEL2_SUFFIX={MODEL2_SUFFIX!r} is not a name an arm may have")
+    if re.search(r"-c[0-9]+$", MODEL2_SUFFIX):
+        sys.exit(f"BENCH_MODEL2_SUFFIX={MODEL2_SUFFIX!r} ends like the concurrency suffix -c<N>, so an arm "
+                 f"name would read two ways")
+    for _n, _s in (("BENCH_HARDCAP_SUFFIX", HARDCAP_SUFFIX), ("BENCH_PIN_SUFFIX", PIN_SUFFIX),
+                   ("BENCH_BIN_SUFFIX", BIN_SUFFIX), ("BENCH_NOSTREAM_SUFFIX", NOSTREAM_SUFFIX),
+                   ("BENCH_MODEL_SUFFIX", MODEL_SUFFIX)):
+        if _s and (_s.endswith(MODEL2_SUFFIX) or MODEL2_SUFFIX.endswith(_s)):
+            sys.exit(f"{_n}={_s!r} and BENCH_MODEL2_SUFFIX={MODEL2_SUFFIX!r}: one ends with the other, so an "
+                     f"arm name would read two ways")
+    if len(MODEL2_DROP) != 2 or not MODEL2_DROP[0].startswith("-"):
+        sys.exit(f"BENCH_MODEL2_DROP={' '.join(MODEL2_DROP)!r} is not one flag and its value")
+    if not (MODEL_ARCH and MODEL2_ARCH):
+        sys.exit("BENCH_MODEL2_SUFFIX needs BENCH_MODEL_ARCH and BENCH_MODEL2_ARCH, each file's architecture")
+elif MODEL2_DROP or MODEL2_ARCH or MODEL_ARCH:
+    sys.exit("BENCH_MODEL2_DROP, BENCH_MODEL_ARCH and BENCH_MODEL2_ARCH are Phase N's: they need "
+             "BENCH_MODEL2_SUFFIX")
+if N_BUILD and not MODEL2_SUFFIX:
+    sys.exit("BENCH_N_BUILD=on is Phase N's: it needs BENCH_MODEL2_SUFFIX and BENCH_ALT_MODEL2")
+
+
 def parse_arm(arm: str) -> dict | None:
     """`parse_model_arm`, and under BENCH_STREAM=on `streamed`: false for an arm
     whose name ends with BENCH_NOSTREAM_SUFFIX, resolved first, a real arm
@@ -1353,7 +1396,22 @@ def arm_target(arm: str) -> str:
     """The model file this arm's server loads (`-m`): BENCH_ALT_MODEL for a name
     with BENCH_MODEL_SUFFIX, MODEL_TARGET for any other."""
     p = parse_arm(arm)
+    if p and p.get("model2"):
+        return ALT_MODEL2
     return ALT_MODEL if p and p.get("alt_model") else TARGET
+
+
+def arm_is_model2(arm: str) -> bool:
+    """True when the name carries BENCH_MODEL2_SUFFIX: Phase N's second model."""
+    p = parse_arm(arm)
+    return bool(p and p.get("model2"))
+
+
+def arm_arch(arm: str) -> str | None:
+    """Phase N: the architecture the arm's file's header gives, or None outside Phase N."""
+    if not MODEL2_SUFFIX:
+        return None
+    return MODEL2_ARCH if arm_is_model2(arm) else MODEL_ARCH
 
 
 def parse_model_arm(arm: str) -> dict | None:
@@ -1361,11 +1419,15 @@ def parse_model_arm(arm: str) -> dict | None:
     loads BENCH_ALT_MODEL, the suffix resolved before the build's, a real arm
     winning as at every step. Without BENCH_MODEL_SUFFIX the dict is as it was, so
     a manifest's `arm_names` is unchanged for every run before Phase M."""
+    if MODEL2_SUFFIX and arm not in ARMS and arm.endswith(MODEL2_SUFFIX) and len(arm) > len(MODEL2_SUFFIX):
+        p = parse_bin_arm(arm[:-len(MODEL2_SUFFIX)])
+        return None if p is None else {**p, "alt_model": False, "model2": True}
+    two = {"model2": False} if MODEL2_SUFFIX else {}
     if MODEL_SUFFIX and arm not in ARMS and arm.endswith(MODEL_SUFFIX) and len(arm) > len(MODEL_SUFFIX):
         p = parse_bin_arm(arm[:-len(MODEL_SUFFIX)])
-        return None if p is None else {**p, "alt_model": True}
+        return None if p is None else {**p, "alt_model": True, **two}
     p = parse_bin_arm(arm)
-    return {**p, "alt_model": False} if p is not None and MODEL_SUFFIX else p
+    return {**p, "alt_model": False, **two} if p is not None and MODEL_SUFFIX else p
 
 
 def parse_bin_arm(arm: str) -> dict | None:
@@ -1605,18 +1667,34 @@ if PROMPT_SET_NAME == "h100" or J_LONG:
     _hb_spec = importlib.util.spec_from_file_location("h_builds", Path(__file__).resolve().parent / "h_builds.py")
     _hb = importlib.util.module_from_spec(_hb_spec)
     _hb_spec.loader.exec_module(_hb)
-    try:
-        H_BUILDS = _hb.read_record(H_RECORD_SHA, Path(__file__).resolve().parents[1])
-    except _hb.RecordError as e:
-        sys.exit(f"bench/h_builds.py refuses the builds' record: {e}")
-    H_STOCK_BUILD, H_RECORD_REL = _hb.STOCK, _hb.RECORD_REL
-    _alt = [b for b in _hb.BUILDS if b != _hb.STOCK]
-    if len(_alt) != 1 or BIN_SUFFIX != f"-{_alt[0]}":
-        sys.exit(f"BENCH_BIN_SUFFIX={BIN_SUFFIX!r} is not '-' and the name of the record's other build, {_alt}")
-    H_ALT_BUILD = _alt[0]
+    if N_BUILD:
+        # Phase N: one build, bench/n_builds.py's record; the two names of Phase H's builds are
+        # both its name, so LLAMA_SERVER_BIN and BENCH_ALT_SERVER_BIN must both be its server
+        _nb_spec = importlib.util.spec_from_file_location("n_builds", Path(__file__).resolve().parent / "n_builds.py")
+        _nb = importlib.util.module_from_spec(_nb_spec)
+        _nb_spec.loader.exec_module(_nb)
+        try:
+            _n_build = _nb.read_record(H_RECORD_SHA, Path(__file__).resolve().parents[1])
+        except _nb.RecordError as e:
+            sys.exit(f"bench/n_builds.py refuses the build's record: {e}")
+        if BIN_SUFFIX != _nb.SUFFIX:
+            sys.exit(f"BENCH_BIN_SUFFIX={BIN_SUFFIX!r} is not the build's, {_nb.SUFFIX!r} (bench/n_builds.py)")
+        H_STOCK_BUILD = H_ALT_BUILD = _nb.BUILD
+        H_RECORD_REL = _nb.RECORD_REL
+        H_BUILDS = {_nb.BUILD: _n_build}
+    else:
+        try:
+            H_BUILDS = _hb.read_record(H_RECORD_SHA, Path(__file__).resolve().parents[1])
+        except _hb.RecordError as e:
+            sys.exit(f"bench/h_builds.py refuses the builds' record: {e}")
+        H_STOCK_BUILD, H_RECORD_REL = _hb.STOCK, _hb.RECORD_REL
+        _alt = [b for b in _hb.BUILDS if b != _hb.STOCK]
+        if len(_alt) != 1 or BIN_SUFFIX != f"-{_alt[0]}":
+            sys.exit(f"BENCH_BIN_SUFFIX={BIN_SUFFIX!r} is not '-' and the name of the record's other build, {_alt}")
+        H_ALT_BUILD = _alt[0]
     H_EXPECT = {b: {"commit": H_BUILDS[b]["commit"], "server": H_BUILDS[b]["server"],
                     "server_sha256": H_BUILDS[b]["files"]["llama-server"],
-                    "lib_sha256": _hb.expected_lib_hashes(H_BUILDS[b])} for b in _hb.BUILDS}
+                    "lib_sha256": _hb.expected_lib_hashes(H_BUILDS[b])} for b in H_BUILDS}
 else:
     for _name, _v in (("BENCH_ALT_SERVER_BIN", ALT_SERVER), ("BENCH_BIN_SUFFIX", BIN_SUFFIX),
                       ("BENCH_BUILD_RECORD_SHA", H_RECORD_SHA),
@@ -1677,7 +1755,12 @@ def check_identity(arm: str, rep: int, ident: dict, libs: dict,
     # created against it; a baseline creates none
     seen_identity = []
     want_model = arm_target(str(arm))
-    want_name = "BENCH_ALT_MODEL" if want_model != TARGET else "MODEL_TARGET"
+    want_name = ("BENCH_ALT_MODEL2" if arm_is_model2(str(arm)) else
+                 "BENCH_ALT_MODEL" if want_model != TARGET else "MODEL_TARGET")
+    # Phase N: the architecture the log names is the one the arm's file's header gives
+    want_arch = arm_arch(str(arm))
+    if want_arch and (ident.get("arch") or healthy) and ident.get("arch") != want_arch:
+        bad.append(f"{who}: its log names the architecture {ident.get('arch')!r}, not its file's {want_arch!r}")
     for src, got in (("startup log", ident.get("model_path")),
                      ("/props", (ident.get("props") or {}).get("model_path"))):
         if got:
@@ -2212,6 +2295,13 @@ def server_cmd(extra: list[str], args_of_arm: list[str] | None = None, cpus: str
     # process. The thread count is explicit whenever the cpu set is, because
     # llama.cpp otherwise sizes its pool from the affinity mask and the two would
     # move together.
+    if MODEL2_SUFFIX and model == ALT_MODEL2:
+        # Phase N: the second model runs its counterpart's argv without this one flag and its value
+        at = [i for i in range(len(common) - 1) if common[i:i + 2] == MODEL2_DROP]
+        if len(at) != 1:
+            raise ValueError(f"the server's argv holds {' '.join(MODEL2_DROP)} {len(at)} times, not once: "
+                             f"BENCH_MODEL2_DROP names the flag the second model's arms run without")
+        del common[at[0]:at[0] + 2]
     cmd = (["taskset", "-c", cpus] if cpus else []) + [
         binary, "-m", model, "--host", "127.0.0.1", "--port", str(PORT)]
     if THREADS:
