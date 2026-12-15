@@ -345,6 +345,16 @@ def manifest_problems(man: dict, where: str, order: list[str], arms: list[str], 
     return out
 
 
+def as_run(builds: dict, man: dict) -> dict:
+    """The builds with the stock build's directory the run recorded (its manifest's `server_bin`), not the one
+    bench/h_builds.py places under this checkout: the two are the same only when the checkout stands where the
+    run's did, and the servers' mapped objects are read against the directory they were loaded from."""
+    sb = man.get("server_bin") if isinstance(man.get("server_bin"), dict) else {}
+    if not isinstance(sb.get(STOCK), str):
+        return builds
+    return {**builds, STOCK: {**builds[STOCK], "bindir": str(Path(sb[STOCK]).parent)}}
+
+
 def outside(sig: dict, builds: dict) -> dict:
     """What a server mapped outside both builds' directories."""
     dirs = tuple(str(Path(builds[b]["bindir"])) + "/" for b in BUILDS)
@@ -409,6 +419,8 @@ def load(run_dir: Path) -> dict:
     if hashlib.sha256(PROMPT_FILE.read_bytes()).hexdigest() != reg_prompt:
         material.append(f"{PROMPT_REL} in this tree is not the registered file")
     builds, why = read_builds()
+    if builds is not None:
+        builds = as_run(builds, man)
     want = expected(builds) if builds is not None else None
     tree = builds[ALT].get("tree") if builds is not None else None
     if builds is None:

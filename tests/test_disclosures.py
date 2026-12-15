@@ -80,12 +80,17 @@ class TheTexts(unittest.TestCase):
         nc = section(text, "## What these results do not cover")
         tail = "\n".join(self.t[f"README.md, not covered: {k}"] for k in
                          ("length", "the prompt cache", "shared prompts", "retried runs", "upstream", "other settings",
-                                                         "figures"))
+                                                         "figures", "virtual machine"))
         self.assertTrue(nc.endswith("\n" + tail + "\n"), nc[-300:])
         how = section(text, "## How the measurements are made")
         self.assertEqual(how, "\n## How the measurements are made\n\n" + "\n\n".join(
             self.t[f"README.md, {k}"] for k in ("how: the registrations", "the order", "how: the manifests", "the server",
                                                  "estimator and intervals")) + "\n")
+        rec = section(text, "## How to recompute")
+        self.assertEqual(rec, "\n" + self.t["README.md, how to recompute"] + "\n")
+        self.assertTrue(text[text.index(rec) + len(rec):].startswith("\n## Host, build and weights\n"))
+        host = section(text, "## Host, build and weights")
+        self.assertIn("\n" + self.t["README.md, the environment rows"] + "\n\nUD-IQ4_XS is two files.", host)
         top = text[:text.index("\n**The card is overclocked.**")]
         self.assertTrue(top.endswith("\n\n" + self.t["README.md, the registrations"] + "\n"))
         other = section(text, "## Other measurements")

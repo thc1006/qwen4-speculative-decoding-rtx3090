@@ -593,7 +593,24 @@ def manifests_against_history() -> list[dict]:
     return out
 
 
+PAIR = re.compile(r"^(?:positive )?control: pass \S+ pilot commit ([0-9a-f]{40}) run commit ([0-9a-f]{40})$", re.M)
+
+
+def pilot_ancestry() -> dict:
+    """Every committed run's pilot and run commits (env.txt), with what analysis/g_report.py's
+    pilot_commit_problems gives for them from this full clone."""
+    import g_report as G
+    need(_git("rev-parse", "--is-shallow-repository").strip() == "false", "the history is shallow")
+    out = {}
+    for env in sorted(RES.glob("*/env.txt")):
+        for pilot, head in PAIR.findall(env.read_text(encoding="utf-8")):
+            out[f"{pilot} {head}"] = G.pilot_commit_problems(pilot, head, ROOT)
+    return out
+
+
 def write_record() -> None:
+    (ROOT / "docs" / "pilot_ancestry.json").write_text(json.dumps(pilot_ancestry(), indent=1) + "\n",
+                                                        encoding="utf-8")
     rec = registration_order()
     rec["manifests"] = manifests_against_history()
     with urllib.request.urlopen(REPO_API, timeout=30) as r:
@@ -861,6 +878,129 @@ def errata() -> str:
     return "\n\n".join(sec)
 
 
+# ---- how to recompute -----------------------------------------------------------------------
+# (committed report, the command that writes it, run from the repository's root); tests/test_reports.py
+# regenerates each and compares it byte for byte
+REPORTS = [
+    ("analysis/l1_report_l1_20261205_004021.md", "analysis/l1_report.py results/l1_20261205_004021"),
+    ("analysis/l2_report_l2_20261205_012903.md", "analysis/l2_report.py results/l2_20261205_012903"),
+    ("analysis/l3_report_l3_20261205_025955.md", "analysis/l3_report.py results/l3_20261205_025955"),
+    ("analysis/l3_dips_l3_20261205_025955.md", "analysis/l3_dips.py results/l3_20261205_025955"),
+    ("analysis/a_report_a_20261205_144004.md", "analysis/a_report.py results/a_20261205_144004"),
+    ("analysis/a_report_a2_20261206_172812.md",
+     "analysis/a_report.py results/a2_20261206_172812 results/a_20261205_144004"),
+    ("analysis/a_extra_a_20261205_144004.md", "analysis/a_extra.py results/a_20261205_144004"),
+    ("analysis/a_more_a_20261205_144004.md", "analysis/a_more.py results/a_20261205_144004"),
+    ("analysis/a_predictions_output.md", "analysis/a_predictions.py"),
+    ("analysis/b_report_b_20261205_191636.md", "analysis/b_report.py results/b_20261205_191636"),
+    ("analysis/b_extra_b_20261205_191636.md", "analysis/b_extra.py results/b_20261205_191636"),
+    ("analysis/d_report_d1_20261206_191559.md", "analysis/d_report.py results/d1_20261206_191559"),
+    ("analysis/d_report_d2_20261206_230950.md", "analysis/d_report.py results/d2_20261206_230950"),
+    ("analysis/d_report_d3_20261207_020901.md", "analysis/d_report.py results/d3_20261207_020901"),
+    ("analysis/d_report_e1_20261207_065552.md", "analysis/d_report.py results/e1_20261207_065552"),
+    ("analysis/d_report_f1_20261207_163236.md", "analysis/d_report.py results/f1_20261207_163236"),
+    ("analysis/crash_summary_20261207.md",
+     "analysis/crash_summary.py analysis/a_report_a_20261205_144004.md analysis/a_report_a2_20261206_172812.md "
+     "analysis/d_report_d1_20261206_191559.md analysis/d_report_d2_20261206_230950.md "
+     "analysis/d_report_d3_20261207_020901.md analysis/d_report_e1_20261207_065552.md "
+     "analysis/d_report_f1_20261207_163236.md"),
+    ("analysis/e_more_e1_20261207_065552.md", "analysis/e_more.py results/e1_20261207_065552"),
+    ("analysis/f_precision_e1_20261207_065552.md", "analysis/f_precision.py results/e1_20261207_065552"),
+    ("analysis/f_predictions_e1_20261207_065552.md", "analysis/f_predictions.py results/e1_20261207_065552"),
+    ("analysis/f_reuse_e1_20261207_065552.md", "analysis/f_reuse.py results/e1_20261207_065552"),
+    ("analysis/g_predictions_output.md", "analysis/g_predictions.py"),
+    ("analysis/g_predictions_output_122880.md", "analysis/g_predictions.py --ctx 122880"),
+    ("analysis/g_predictions_output_114688.md", "analysis/g_predictions.py --ctx 114688"),
+    ("analysis/g_report_g1_20261208_110258.md", "analysis/g_report.py results/g1_20261208_110258"),
+    ("analysis/g_more_g1_20261208_110258.md", "analysis/g_more.py results/g1_20261208_110258"),
+    ("analysis/h_predictions_output.md", "analysis/h_predictions.py"),
+    ("analysis/h_report_h1_20261209_021336.md", "analysis/h_report.py results/h1_20261209_021336"),
+    ("analysis/h_more_h1_20261209_021336.md", "analysis/h_more.py results/h1_20261209_021336"),
+    ("analysis/m_predictions_output.md", "analysis/m_predictions.py"),
+    ("analysis/m_report_m1_20261210_164550.md", "analysis/m_report.py results/m1_20261210_164550"),
+    ("analysis/i_predictions_output.md", "analysis/i_predictions.py"),
+    ("analysis/i2_predictions_output.md", "analysis/i2_predictions.py"),
+    ("analysis/i_report_i1_20261212_075103.md", "analysis/i_report.py results/i1_20261212_075103"),
+    ("analysis/j2_predictions_output.md", "analysis/j2_predictions.py"),
+    ("analysis/j_report_j1_20261213_055404.md", "analysis/j_report.py results/j1_20261213_055404"),
+    ("analysis/k2_predictions_output.md", "analysis/k2_predictions.py"),
+    ("analysis/k_report_k1_20261214_155230.md", "analysis/k_report.py results/k1_20261214_155230"),
+    ("analysis/n_predictions_output.md", "analysis/n_predictions.py"),
+]
+
+
+def recompute_texts() -> dict[str, str]:
+    out = {}
+    lines = ["| report | command |", "|---|---|"]
+    for rep, cmd in REPORTS:
+        lines.append(f"| [`{Path(rep).name}`]({rep}) | `python3 {cmd}` |")
+    out["README.md, how to recompute"] = "\n\n".join([
+        "## How to recompute",
+        para("Clone the whole history, not a shallow copy or an archive: the reports of Phases G and J check that "
+             "each load pilot's commit is an ancestor of its run's, and without the history they read the answers "
+             "recorded in [`docs/pilot_ancestry.json`](docs/pilot_ancestry.json) and say so when a pair is not "
+             "there; the order of registrations and runs is checked against the history only in a full clone."),
+        para("The analysis and the tests use the standard library alone and run here with Python 3.13, except "
+             "`analysis/plot.py` and `analysis/e_predictions.py`, which need the packages in "
+             "[`requirements.txt`](requirements.txt). Each "
+             "committed report is its script's output from the run's committed files, and `tests/test_reports.py` "
+             "regenerates every one from any directory and compares it byte for byte. A report notes when "
+             "`bench/retest_runner.py` in the tree is not the one the run used; those note lines are expected "
+             "for runs older than the tree."),
+        "\n".join(lines),
+        para("Phases G and J read prompt files that `bench/g_prompts.py` builds into `bench/g_build`, which git does "
+             "not track, from four books, llama.cpp source files at the pinned commit and the model's tokenizer. "
+             "The books are kept as fixed copies in `bench/g_sources/`, gzipped, the bytes whose sha256 "
+             "`bench/g_sources.json` pins: unpack them into `bench/g_build/sources/` and build with `--offline`, "
+             "and Gutenberg's own copies, which may change, are not needed. Without those prompt files the G and J "
+             "reports note that they could not compare them, and `tests/test_reports.py` says so and skips them."),
+        para("Running a phase again needs what the repository does not hold: the llama.cpp builds "
+             "(`build_llamacpp.sh`, and `bench/build_pr33778.sh` for the #33778 tree, checked by its tree id), "
+             "the weights (`fetch_quant.sh`), an RTX 3090 with the NVIDIA driver, passwordless `sudo` for the "
+             "kernel log and the clocks, an X server on display :0 for `nvidia-settings`, and, for the drivers' "
+             "start checks, a settings file in the operator's home directory (`bench/run_a.sh` lines 132 and 133 "
+             "and the same check in `bench/run_b.sh`, `bench/run_d.sh` and `bench/run_replay.sh`); the drivers "
+             "stop when any is missing. The full mutation run's verdict line is kept in "
+             "[`tests/MUTATION_RUN.txt`](tests/MUTATION_RUN.txt)."),
+    ])
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def environment() -> dict:
+    """Every run's env.txt: the kernel line, the stock server's compiler and the CPUs the client and sampler
+    were pinned to (the server's are its command line's taskset)."""
+    out = {"kernel": set(), "compiler": set(), "client": set()}
+    for ph in PHASES:
+        env = (RES / PHASES[ph]["run"] / "env.txt").read_text(encoding="utf-8")
+        m = re.search(r"^Linux \S+ (\S+) .*?(Debian [0-9.+~a-z-]+)", env, re.M)
+        out["kernel"].add(m.group(1) if m else None)
+        c = re.search(r"^llama-server: version: .* built with (GNU [0-9.]+) for", env, re.M)
+        out["compiler"].add(c.group(1) if c else None)
+        p = re.search(r"client cpus: (\S+)\s+sampler cpu: (\S+)", env)
+        out["client"].add(p.groups() if p else None)
+    return out
+
+
+def environment_texts() -> dict[str, str]:
+    env = environment()
+    need(len(env["kernel"]) == 1 and None not in env["kernel"] and len(env["compiler"]) == 1
+         and None not in env["compiler"] and env["client"] == {("8-10", "11")},
+         "the runs' kernels, compilers or pinned CPUs are not one each")
+    (kernel,), (cc,) = env["kernel"], env["compiler"]
+    out = {}
+    out["README.md, the environment rows"] = "\n".join([
+        f"| Kernel | Linux {kernel}, the same in every llama-server phase's `env.txt` |",
+        f"| Compiler | {cc} (`llama-server --version`) |",
+        "| CPU pinning | llama-server on vCPUs 0 to 7 with 8 threads, the client on 8 to 10, the 1 s sampler on 11 |",
+        "| Not recorded | how the guest's 12 vCPUs map to the i9-13900's performance and efficiency cores, and how the "
+        "card is passed to the guest |"])
+    out["README.md, not covered: virtual machine"] = para(
+        "Bare metal. Every measurement ran in a virtual machine (a KVM guest with 12 vCPUs); how the host "
+        "scheduled the vCPUs, and which cores they ran on, was not recorded.", initial="- ", indent="  ")
+    return out
+
+
 def report_ratios(name: str, arms: tuple[str, ...]) -> list[str]:
     """The ratio column of a committed report's table rows for these arms, in that order."""
     rep = (ROOT / "analysis" / name).read_text(encoding="utf-8")
@@ -1055,6 +1195,8 @@ def texts() -> dict[str, str]:
         "clock offsets; in Phase A's, \"chosen\" marks Phase A's choice of depth 1, which Phase H replaced with "
         "depth 2 for one request at a time with thinking on.", initial="- ", indent="  ")
     out["PREREGISTRATION.md, errata"] = errata()
+    out.update(recompute_texts())
+    out.update(environment_texts())
     out.update(order_texts())
     out.update(outside_texts())
     need(set(srv) == set(PHASES), "a phase without its server's command line")

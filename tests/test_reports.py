@@ -1,0 +1,186 @@
+"""Every committed report is its script's output, from this tree and from a copy of it at another path.
+
+analysis/disclosures.py's REPORTS lists each committed report with the command that writes it, the
+README's "How to recompute" prints the same list, and this module runs each command and compares its
+output with the committed file byte for byte. Two differences are expected and taken out, each only where
+its cause holds:
+
+- a run whose runner (its manifest's runner_sha256) is not bench/retest_runner.py in this tree gets one
+  note saying so, which the report committed when the two were the same does not have;
+- Phases G and J read the prompt files bench/g_prompts.py builds into bench/g_build, which git does not
+  track; without them their reports cannot be compared, and those tests say so loudly and skip.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "analysis"))
+sys.path.insert(0, str(ROOT / "tests"))
+import disclosures as DS  # noqa: E402
+
+ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
+RUNNER_NOTE = b"- the runner that ran is not byte-identical to bench/retest_runner.py in this tree\n"
+NEEDS_G_BUILD = ("g_report_", "g_more_", "j_report_")
+
+
+def run_of(cmd: str) -> Path | None:
+    m = re.search(r"\bresults/([a-z0-9]+_\d{8}_\d{6})\b", cmd)
+    return ROOT / "results" / m.group(1) if m else None
+
+
+def runner_differs(run: Path | None) -> bool:
+    if run is None:
+        return False
+    man = run / "sq1" / "manifest.json"
+    if not man.exists():
+        man = run / "b01" / "manifest.json"
+    if not man.exists():
+        return False
+    ran = json.loads(man.read_text(encoding="utf-8")).get("runner_sha256")
+    return ran != hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest()
+
+
+def as_committed(out: bytes, committed: bytes, run: Path | None) -> bytes:
+    """`out` with the runner note taken out when the run's runner is not this tree's and the committed
+    report, written when it was, has none."""
+    # a script that does not read the run's manifest gives no note at all
+    if RUNNER_NOTE in out and RUNNER_NOTE not in committed and runner_differs(run):
+        assert out.count(RUNNER_NOTE) == 1, "the report notes the runner in this tree more than once"
+        alone = b"\n## Notes\n\n" + RUNNER_NOTE
+        return out[:-len(alone)] if out.endswith(alone) else out.replace(RUNNER_NOTE, b"", 1)
+    return out
+
+
+def regenerate(rep: str, cmd: str, root: Path) -> bytes:
+    p = subprocess.run([sys.executable, "-B", *cmd.split()], cwd=root, capture_output=True, timeout=900, env=ENV)
+    assert p.returncode in (0, 1), p.stderr.decode("utf-8", "replace")[-400:]
+    return p.stdout
+
+
+class EveryReportIsItsScripts(unittest.TestCase):
+
+    def test_the_list_is_every_committed_report(self):
+        listed = {r for r, _ in DS.REPORTS}
+        on_disk = {str(p.relative_to(ROOT)) for p in (ROOT / "analysis").glob("*.md")
+                   if re.search(r"_(report|more|extra|dips|precision|predictions|reuse)_|crash_summary_|"
+                                r"_predictions_output", p.name)}
+        self.assertEqual(sorted(on_disk - listed), [])
+        self.assertEqual(sorted(listed - on_disk), [])
+
+    def test_each_report_is_its_scripts_output(self):
+        have_g_build = (ROOT / "bench" / "g_build" / "prompts_114688").exists()
+        for rep, cmd in DS.REPORTS:
+            with self.subTest(report=rep):
+                if rep.split("/")[-1].startswith(NEEDS_G_BUILD) and not have_g_build:
+                    sys.stderr.write(f"\nSKIPPED LOUDLY: {rep} needs bench/g_build (bench/g_prompts.py build), "
+                                     "which this tree does not have\n")
+                    continue
+                committed = (ROOT / rep).read_bytes()
+                out = regenerate(rep, cmd, ROOT)
+                self.assertEqual(as_committed(out, committed, run_of(cmd)), committed)
+
+    def test_the_h_report_is_the_same_from_another_path(self):
+        # bench/h_builds.py places the stock build under the checkout; the report reads the directory the
+        # run recorded, so a checkout elsewhere gives the committed report too
+        rep, cmd = next((r, c) for r, c in DS.REPORTS if "h_report_" in r)
+        with tempfile.TemporaryDirectory(prefix="elsewhere-") as d:
+            other = Path(d) / "a" / "checkout"
+            # the tree as it stands, without the history and what .gitignore keeps out of it
+            skip = {".git", "models", "llama.cpp", "__pycache__", "g_build", "h_build"}
+            shutil.copytree(ROOT, other, symlinks=True, ignore=lambda _d, names: [n for n in names if n in skip])
+            committed = (ROOT / rep).read_bytes()
+            out = regenerate(rep, cmd, other)
+            shutil.rmtree(other, ignore_errors=True)
+        self.assertNotIn(b"No verdicts", out)
+        self.assertEqual(as_committed(out, committed, run_of(cmd)), committed)
+
+
+class TheHistoryIsNotNeeded(unittest.TestCase):
+    """analysis/g_report.py reads the committed runs' ancestry from docs/pilot_ancestry.json when git cannot
+    answer, and says what is missing when the record has no answer."""
+
+    def test_the_record_is_what_the_history_gives(self):
+        shallow = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
+                                 capture_output=True, text=True)
+        if shallow.returncode != 0 or shallow.stdout.strip() != "false":
+            sys.stderr.write("\nSKIPPED LOUDLY: docs/pilot_ancestry.json is not checked against the history: this "
+                             "is not a full clone\n")
+            self.skipTest("not a full clone")
+        self.assertEqual(DS.pilot_ancestry(), json.loads((ROOT / "docs" / "pilot_ancestry.json").read_text()))
+
+    def test_without_history_the_record_answers(self):
+        import g_report as G
+        rec = G.recorded_ancestry()
+        self.assertGreaterEqual(len(rec), 2)
+        with tempfile.TemporaryDirectory(prefix="nogit-") as d:
+            for pair, want in rec.items():
+                pilot, head = pair.split()
+                self.assertEqual(G.pilot_commit_problems(pilot, head, Path(d)), want)
+            # G's and J's pairs are not the same commit: they are the ones that need the history
+            self.assertTrue(any(a != b for a, b in (k.split() for k in rec)))
+            got = G.pilot_commit_problems("1" * 40, "2" * 40, Path(d))
+        self.assertEqual(len(got), 1)
+        self.assertIn("needs a full clone", got[0])
+
+
+class TheFilesBesideTheReports(unittest.TestCase):
+
+    def test_the_book_copies_are_the_pinned_bytes(self):
+        import gzip
+        docs = json.loads((ROOT / "bench" / "g_sources.json").read_text(encoding="utf-8"))["documents"]
+        books = [x for x in docs if x["kind"] == "book"]
+        self.assertEqual(len(books), 4)
+        for b in books:
+            with self.subTest(book=b["id"]):
+                raw = gzip.decompress((ROOT / "bench" / "g_sources" / (b["url"].rsplit("/", 1)[1] + ".gz")).read_bytes())
+                self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()), (b["bytes"], b["sha256"]))
+                self.assertIn(b"Project Gutenberg License", raw)
+
+    def test_the_build_script_pins_the_records_objects(self):
+        rec = (ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt").read_text(encoding="utf-8")
+        sh = (ROOT / "bench" / "build_pr33778.sh").read_text(encoding="utf-8")
+        base = re.search(r"^base commit:\s+([0-9a-f]{40})", rec, re.M).group(1)
+        pick = re.search(r"^picked commit:\s+([0-9a-f]{40})", rec, re.M).group(1)
+        tree = re.search(r"^result HEAD tree:\s+([0-9a-f]{40})", rec, re.M).group(1)
+        self.assertIn(f"\nBASE={base}\n", sh)
+        self.assertIn(f"\nPICK={pick}\n", sh)
+        self.assertIn(f"\nTREE={tree}\n", sh)
+        self.assertIn('git cherry-pick -n "$PICK"', sh)
+        self.assertIn('got=$(git write-tree)\nif [ "$got" != "$TREE" ]; then', sh)
+
+    def test_the_tokenizer_port_carries_llamacpps_notice(self):
+        src = (ROOT / "bench" / "g_prompts.py").read_text(encoding="utf-8")
+        lic = (ROOT / "LICENSES" / "llama.cpp-MIT.txt").read_text(encoding="utf-8")
+        self.assertTrue(lic.startswith("MIT License\n\nCopyright (c) 2023-2026 The ggml authors\n"))
+        self.assertIn("Permission is hereby granted, free of charge", lic)
+        i = src.index("# tokenizer: llama.cpp's BPE")
+        self.assertIn("MIT License", src[i:i + 400])
+        self.assertIn("LICENSES/llama.cpp-MIT.txt", src[i:i + 400])
+
+
+class TheRunnerNote(unittest.TestCase):
+
+    def test_the_note_is_taken_out_only_once_and_only_when_the_runner_differs(self):
+        run = ROOT / "results" / "h1_20261209_021336"
+        self.assertTrue(runner_differs(run))
+        body = b"# r\n\nx\n"
+        self.assertEqual(as_committed(body + b"\n## Notes\n\n" + RUNNER_NOTE, body, run), body)
+        self.assertEqual(as_committed(body, body, run), body)
+        # without a run whose runner differs the note stays, and the comparison fails on it
+        noted = body.replace(b"x\n", b"x\n" + RUNNER_NOTE)
+        self.assertEqual(as_committed(noted, body, None), noted)
+        with self.assertRaises(AssertionError):
+            as_committed(noted + RUNNER_NOTE, body, run)
+
+
+if __name__ == "__main__":
+    unittest.main()

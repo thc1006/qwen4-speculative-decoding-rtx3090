@@ -931,6 +931,17 @@ PILOT_TO_RUN = ("PREREGISTRATION.md",)
 GIT_ROOT = ROOT
 
 
+ANCESTRY_REL = "docs/pilot_ancestry.json"
+
+
+def recorded_ancestry() -> dict:
+    """{"<pilot> <head>": [problems]}, as pilot_commit_problems gave them from a full clone."""
+    try:
+        return json.loads((ROOT / ANCESTRY_REL).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def pilot_commit_problems(pilot: str | None, head: str | None, repo: Path | None = None) -> list[str]:
     """Why a load pilot of commit `pilot` does not let a run at `head` go: none
     when they are the same, or when `pilot` is an ancestor of `head` and the two
@@ -942,6 +953,15 @@ def pilot_commit_problems(pilot: str | None, head: str | None, repo: Path | None
         return []
     git = ["git", "-C", str(repo or GIT_ROOT)]
     anc = subprocess.run([*git, "merge-base", "--is-ancestor", pilot, head], capture_output=True, text=True)
+    if anc.returncode not in (0, 1):
+        # git cannot answer: a shallow clone, an archive, or a commit this clone does not hold. The committed
+        # runs' answers were read from a full clone into ANCESTRY (analysis/disclosures.py --record)
+        got = recorded_ancestry().get(f"{pilot} {head}")
+        if got is not None:
+            return list(got)
+        return [f"git cannot tell whether the pilot's commit {pilot} is an ancestor of the run's {head} "
+                f"({anc.stderr.strip() or anc.returncode}), and {ANCESTRY_REL} has no answer for the pair: this "
+                "check needs a full clone of the repository"]
     if anc.returncode != 0:
         return [f"the pilot ran on commit {pilot}, which is not an ancestor of the run's {head}"
                 + (f" ({anc.stderr.strip()})" if anc.stderr.strip() else "")]

@@ -1167,6 +1167,9 @@ offsets.
   run with the clock offsets; in Phase A's, "chosen" marks Phase A's choice of
   depth 1, which Phase H replaced with depth 2 for one request at a time with
   thinking on.
+- Bare metal. Every measurement ran in a virtual machine (a KVM guest with 12
+  vCPUs); how the host scheduled the vCPUs, and which cores they ran on, was
+  not recorded.
 
 ## How the measurements are made
 
@@ -1254,6 +1257,86 @@ would be far narrower. Each phase corrects its intervals for the comparisons
 within one question (Bonferroni within a family) and not across questions or
 phases, which is why the levels the README gives differ.
 
+## How to recompute
+
+Clone the whole history, not a shallow copy or an archive: the reports of
+Phases G and J check that each load pilot's commit is an ancestor of its
+run's, and without the history they read the answers recorded in
+[`docs/pilot_ancestry.json`](docs/pilot_ancestry.json) and say so when a pair
+is not there; the order of registrations and runs is checked against the
+history only in a full clone.
+
+The analysis and the tests use the standard library alone and run here with
+Python 3.13, except `analysis/plot.py` and `analysis/e_predictions.py`, which
+need the packages in [`requirements.txt`](requirements.txt). Each committed
+report is its script's output from the run's committed files, and
+`tests/test_reports.py` regenerates every one from any directory and compares
+it byte for byte. A report notes when `bench/retest_runner.py` in the tree is
+not the one the run used; those note lines are expected for runs older than
+the tree.
+
+| report | command |
+|---|---|
+| [`l1_report_l1_20261205_004021.md`](analysis/l1_report_l1_20261205_004021.md) | `python3 analysis/l1_report.py results/l1_20261205_004021` |
+| [`l2_report_l2_20261205_012903.md`](analysis/l2_report_l2_20261205_012903.md) | `python3 analysis/l2_report.py results/l2_20261205_012903` |
+| [`l3_report_l3_20261205_025955.md`](analysis/l3_report_l3_20261205_025955.md) | `python3 analysis/l3_report.py results/l3_20261205_025955` |
+| [`l3_dips_l3_20261205_025955.md`](analysis/l3_dips_l3_20261205_025955.md) | `python3 analysis/l3_dips.py results/l3_20261205_025955` |
+| [`a_report_a_20261205_144004.md`](analysis/a_report_a_20261205_144004.md) | `python3 analysis/a_report.py results/a_20261205_144004` |
+| [`a_report_a2_20261206_172812.md`](analysis/a_report_a2_20261206_172812.md) | `python3 analysis/a_report.py results/a2_20261206_172812 results/a_20261205_144004` |
+| [`a_extra_a_20261205_144004.md`](analysis/a_extra_a_20261205_144004.md) | `python3 analysis/a_extra.py results/a_20261205_144004` |
+| [`a_more_a_20261205_144004.md`](analysis/a_more_a_20261205_144004.md) | `python3 analysis/a_more.py results/a_20261205_144004` |
+| [`a_predictions_output.md`](analysis/a_predictions_output.md) | `python3 analysis/a_predictions.py` |
+| [`b_report_b_20261205_191636.md`](analysis/b_report_b_20261205_191636.md) | `python3 analysis/b_report.py results/b_20261205_191636` |
+| [`b_extra_b_20261205_191636.md`](analysis/b_extra_b_20261205_191636.md) | `python3 analysis/b_extra.py results/b_20261205_191636` |
+| [`d_report_d1_20261206_191559.md`](analysis/d_report_d1_20261206_191559.md) | `python3 analysis/d_report.py results/d1_20261206_191559` |
+| [`d_report_d2_20261206_230950.md`](analysis/d_report_d2_20261206_230950.md) | `python3 analysis/d_report.py results/d2_20261206_230950` |
+| [`d_report_d3_20261207_020901.md`](analysis/d_report_d3_20261207_020901.md) | `python3 analysis/d_report.py results/d3_20261207_020901` |
+| [`d_report_e1_20261207_065552.md`](analysis/d_report_e1_20261207_065552.md) | `python3 analysis/d_report.py results/e1_20261207_065552` |
+| [`d_report_f1_20261207_163236.md`](analysis/d_report_f1_20261207_163236.md) | `python3 analysis/d_report.py results/f1_20261207_163236` |
+| [`crash_summary_20261207.md`](analysis/crash_summary_20261207.md) | `python3 analysis/crash_summary.py analysis/a_report_a_20261205_144004.md analysis/a_report_a2_20261206_172812.md analysis/d_report_d1_20261206_191559.md analysis/d_report_d2_20261206_230950.md analysis/d_report_d3_20261207_020901.md analysis/d_report_e1_20261207_065552.md analysis/d_report_f1_20261207_163236.md` |
+| [`e_more_e1_20261207_065552.md`](analysis/e_more_e1_20261207_065552.md) | `python3 analysis/e_more.py results/e1_20261207_065552` |
+| [`f_precision_e1_20261207_065552.md`](analysis/f_precision_e1_20261207_065552.md) | `python3 analysis/f_precision.py results/e1_20261207_065552` |
+| [`f_predictions_e1_20261207_065552.md`](analysis/f_predictions_e1_20261207_065552.md) | `python3 analysis/f_predictions.py results/e1_20261207_065552` |
+| [`f_reuse_e1_20261207_065552.md`](analysis/f_reuse_e1_20261207_065552.md) | `python3 analysis/f_reuse.py results/e1_20261207_065552` |
+| [`g_predictions_output.md`](analysis/g_predictions_output.md) | `python3 analysis/g_predictions.py` |
+| [`g_predictions_output_122880.md`](analysis/g_predictions_output_122880.md) | `python3 analysis/g_predictions.py --ctx 122880` |
+| [`g_predictions_output_114688.md`](analysis/g_predictions_output_114688.md) | `python3 analysis/g_predictions.py --ctx 114688` |
+| [`g_report_g1_20261208_110258.md`](analysis/g_report_g1_20261208_110258.md) | `python3 analysis/g_report.py results/g1_20261208_110258` |
+| [`g_more_g1_20261208_110258.md`](analysis/g_more_g1_20261208_110258.md) | `python3 analysis/g_more.py results/g1_20261208_110258` |
+| [`h_predictions_output.md`](analysis/h_predictions_output.md) | `python3 analysis/h_predictions.py` |
+| [`h_report_h1_20261209_021336.md`](analysis/h_report_h1_20261209_021336.md) | `python3 analysis/h_report.py results/h1_20261209_021336` |
+| [`h_more_h1_20261209_021336.md`](analysis/h_more_h1_20261209_021336.md) | `python3 analysis/h_more.py results/h1_20261209_021336` |
+| [`m_predictions_output.md`](analysis/m_predictions_output.md) | `python3 analysis/m_predictions.py` |
+| [`m_report_m1_20261210_164550.md`](analysis/m_report_m1_20261210_164550.md) | `python3 analysis/m_report.py results/m1_20261210_164550` |
+| [`i_predictions_output.md`](analysis/i_predictions_output.md) | `python3 analysis/i_predictions.py` |
+| [`i2_predictions_output.md`](analysis/i2_predictions_output.md) | `python3 analysis/i2_predictions.py` |
+| [`i_report_i1_20261212_075103.md`](analysis/i_report_i1_20261212_075103.md) | `python3 analysis/i_report.py results/i1_20261212_075103` |
+| [`j2_predictions_output.md`](analysis/j2_predictions_output.md) | `python3 analysis/j2_predictions.py` |
+| [`j_report_j1_20261213_055404.md`](analysis/j_report_j1_20261213_055404.md) | `python3 analysis/j_report.py results/j1_20261213_055404` |
+| [`k2_predictions_output.md`](analysis/k2_predictions_output.md) | `python3 analysis/k2_predictions.py` |
+| [`k_report_k1_20261214_155230.md`](analysis/k_report_k1_20261214_155230.md) | `python3 analysis/k_report.py results/k1_20261214_155230` |
+| [`n_predictions_output.md`](analysis/n_predictions_output.md) | `python3 analysis/n_predictions.py` |
+
+Phases G and J read prompt files that `bench/g_prompts.py` builds into
+`bench/g_build`, which git does not track, from four books, llama.cpp source
+files at the pinned commit and the model's tokenizer. The books are kept as
+fixed copies in `bench/g_sources/`, gzipped, the bytes whose sha256
+`bench/g_sources.json` pins: unpack them into `bench/g_build/sources/` and
+build with `--offline`, and Gutenberg's own copies, which may change, are not
+needed. Without those prompt files the G and J reports note that they could
+not compare them, and `tests/test_reports.py` says so and skips them.
+
+Running a phase again needs what the repository does not hold: the llama.cpp
+builds (`build_llamacpp.sh`, and `bench/build_pr33778.sh` for the #33778 tree,
+checked by its tree id), the weights (`fetch_quant.sh`), an RTX 3090 with the
+NVIDIA driver, passwordless `sudo` for the kernel log and the clocks, an X
+server on display :0 for `nvidia-settings`, and, for the drivers' start
+checks, a settings file in the operator's home directory (`bench/run_a.sh`
+lines 132 and 133 and the same check in `bench/run_b.sh`, `bench/run_d.sh` and
+`bench/run_replay.sh`); the drivers stop when any is missing. The full
+mutation run's verdict line is kept in
+[`tests/MUTATION_RUN.txt`](tests/MUTATION_RUN.txt).
+
 ## Host, build and weights
 
 | part | detail |
@@ -1262,6 +1345,10 @@ phases, which is why the levels the README gives differ.
 | Host | KVM guest, 12 vCPUs of an i9-13900, 31 GiB RAM, Debian 13 |
 | llama.cpp | [`a274a3948`](https://github.com/ggml-org/llama.cpp/commit/a274a3948fa5c917d54a3f28fe8af74bca513688), CUDA 13.3, sm_86, built by [`build_llamacpp.sh`](build_llamacpp.sh); from Phase H also a274a3948 with #33778's merge commit `0a069810e` cherry-picked, whose `--version` prints commit `5ad48a079` ([record](docs/builds/a274a3948-pr33778.PROVENANCE.txt)) |
 | Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision `85a51187`, UD-IQ4_XS, checked by [`fetch_quant.sh`](fetch_quant.sh); from Phase M also the first file of revision `9bf17588`, whose MTP layer is Qwen's of 2026-12-07, built from the old file and the new revision's MTP layer and checked against the sha256 Hugging Face records ([record](docs/weights/UD-IQ4_XS-mtp1207.mtp_verify.json)) |
+| Kernel | Linux 6.12.111+deb13-amd64, the same in every llama-server phase's `env.txt` |
+| Compiler | GNU 14.2.0 (`llama-server --version`) |
+| CPU pinning | llama-server on vCPUs 0 to 7 with 8 threads, the client on 8 to 10, the 1 s sampler on 11 |
+| Not recorded | how the guest's 12 vCPUs map to the i9-13900's performance and efficiency cores, and how the card is passed to the guest |
 
 UD-IQ4_XS is two files. The first, 20.5 GB, goes on the card. The second,
 11.5 GB, is the per-layer n-gram table (`per_layer_token_embd`), which
@@ -1301,7 +1388,10 @@ llama.cpp reads on the CPU, from the file mapping or from process memory.
 ## Licence
 
 Code: MIT ([LICENSE](LICENSE)). Measurement data: CC0 1.0
-([DATA_LICENSE](DATA_LICENSE)). MT-Bench's question file in `bench/prompts/`:
+([DATA_LICENSE](DATA_LICENSE)). The tokenizer port in `bench/g_prompts.py` follows
+llama.cpp's code: MIT, The ggml authors ([notice](LICENSES/llama.cpp-MIT.txt)).
+The books in `bench/g_sources/` are Project Gutenberg eBooks, with their
+licence in each file. MT-Bench's question file in `bench/prompts/`:
 Apache-2.0, from FastChat ([source note](bench/prompts/MT_BENCH_SOURCE.txt)).
 Phase H's prompts in `bench/prompts/h_prompts.jsonl`: CC BY-SA 3.0 for the
 lines from databricks-dolly-15k, MIT for those from GSM8K and HumanEval

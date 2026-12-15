@@ -11659,6 +11659,16 @@ MUTATIONS += [
     ("the errata stand inside Phase K's section",
      'PREREGISTRATION.md', '\n\n## Errata of 2026-12-15, to Phases H, I and J\n', '\n\n### Errata of 2026-12-15, to Phases H, I and J\n',
      _DST + 'TheTexts.test_the_errata_are_a_section_of_their_own_before_phase_l1'),
+    ("the H report reads the stock build under this checkout, not where the run recorded it",
+     'analysis/h_report.py', '        builds = as_run(builds, man)\n', '        builds = builds\n',
+     'tests.test_reports.EveryReportIsItsScripts.test_the_h_report_is_the_same_from_another_path'),
+    ("without history the pilot's ancestry is not read from the record",
+     'analysis/g_report.py', '        got = recorded_ancestry().get(f"{pilot} {head}")\n', '        got = None\n',
+     'tests.test_reports.TheHistoryIsNotNeeded.test_without_history_the_record_answers'),
+    ("the H report's run-time directory is the #33778 build's, not the stock build's",
+     'analysis/h_report.py', '    return {**builds, STOCK: {**builds[STOCK], "bindir": str(Path(sb[STOCK]).parent)}}\n',
+     '    return {**builds, ALT: {**builds[ALT], "bindir": str(Path(sb[STOCK]).parent)}}\n',
+     'tests.test_reports.EveryReportIsItsScripts.test_the_h_report_is_the_same_from_another_path'),
 ]
 
 def tracked() -> list[str]:
