@@ -941,6 +941,205 @@ class TheNPilotControl(unittest.TestCase):
         self.assertEqual(self.kit.main()[0], 2)
 
 
+# ---------------------------------------------------------------- the loader --
+class NRunKit:
+    """A square the runner wrote against the fake build's server: the six arms in the registered
+    square's order, six blocks, the first two prompts of each arm-run, as results/n1_x/sq1."""
+
+    KIT_ONLY = ("threads", "pin_cpus", "port", "only_tags", "n_prompts")      # the kit's, not the registered run's
+
+    def __init__(self):
+        self.k = k = NKit(conf={"max_tokens": 64})
+        self.tags = k.tags(2)
+        self.proc = k.run(BENCH_ARMS=",".join(ARMS), BENCH_ONLY_TAGS=",".join(self.tags), BENCH_ORDER="williams",
+                          BENCH_REPEATS=str(NP.BLOCKS), BENCH_SCHEDULE_SEED=str(NP.SEED),
+                          BENCH_REQUEST_LIMITS="all:120", timeout=600)
+        self.dir = k.t / "results" / "n1_20261217_000000"
+        self.dir.mkdir(parents=True)
+        shutil.move(str(k.out), str(self.dir / "sq1"))
+        self.man = json.loads((self.dir / "sq1" / "manifest.json").read_text())
+        recs = {a: self.record(a, 0) for a in ARMS}
+        self.argv = {a: r["servers"][0]["argv"] for a, r in recs.items()}
+        self.cpus = {s.get("cpus_allowed") for r in recs.values() for s in r["servers"]}
+        self.reg = {"qwen4": (FILES["qwen4"]["path"], TM.sha_of(k.new1), k.new1.stat().st_size),
+                    "qwen36": (FILES["qwen36"]["path"], TM.sha_of(k.q36), k.q36.stat().st_size),
+                    "qwen4-second": (FILES["qwen4"]["path"].replace("00001-of", "00002-of"), TM.sha_of(k.new2),
+                                     k.new2.stat().st_size)}
+
+    def record(self, arm: str, b: int, d: Path | None = None, sub: str = "sq1") -> dict:
+        return json.loads(((d or self.dir) / sub / f"{arm}__rep{b}.json").read_text())
+
+    def copy(self) -> Path:
+        d = TG.scratch() / "results" / self.dir.name
+        shutil.copytree(self.dir, d, symlinks=True)
+        return d
+
+    def edit(self, d: Path, arm: str, b: int, fn) -> None:
+        r = self.record(arm, b, d)
+        fn(r)
+        (d / "sq1" / f"{arm}__rep{b}.json").write_text(json.dumps(r))
+
+    def edit_man(self, d: Path, **kw) -> None:
+        f = d / "sq1" / "manifest.json"
+        m = json.loads(f.read_text())
+        m.update(kw)
+        f.write_text(json.dumps(m))
+
+    def patched(self):
+        s = contextlib.ExitStack()
+        s.enter_context(mock.patch.object(NR, "registered_files", lambda: self.reg))
+        s.enter_context(mock.patch.object(NR.H, "h_argv", lambda man, arm: self.argv.get(arm)))
+        s.enter_context(mock.patch.object(NR.H, "CPUS", tuple(self.cpus)))
+        s.enter_context(mock.patch.object(NR, "CLIENT_CPUS", self.man["client_cpus"]))
+        s.enter_context(mock.patch.object(NR, "read_build", lambda: (self.k.nbuild, self.k.nrec_sha, None)))
+        return s
+
+    def load(self, d: Path | None = None) -> dict:
+        with self.patched():
+            return NR.load(d or self.dir)
+
+    def retries(self, n: int, d: Path | None = None):
+        with self.patched():
+            return NR.retries(d or self.dir, n)
+
+
+class TheLoader(unittest.TestCase):
+    """analysis/n_report.py: which requests count, and which are sent again."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.kit = NRunKit()
+
+    def other_problems(self, data: dict) -> list[str]:
+        """The run's problems that are not the kit's own five fields."""
+        mine = tuple(f"sq1 manifest {x} is " for x in NRunKit.KIT_ONLY)
+        return [x for x in data["problems"] if not x.startswith(mine)]
+
+    def test_the_clean_square_counts_every_request_in_every_arm(self):
+        self.assertEqual(self.kit.proc.returncode, 0, self.kit.proc.stdout[-800:] + self.kit.proc.stderr[-800:])
+        d = self.kit.load()
+        self.assertEqual(self.other_problems(d), [])
+        self.assertEqual(len(d["problems"]), len(NRunKit.KIT_ONLY), d["problems"])
+        self.assertEqual((d["material"], d["notes"]), ([], []))
+        self.assertEqual(self.kit.man["schedule"], [list(r) for r in NP.schedule()])
+        self.assertEqual(len(d["attempts"]), 6 * 6 * 2)
+        self.assertTrue(all(a["ok"] for a in d["attempts"]), {a["why"] for a in d["attempts"]})
+        tab = NR.table(d["attempts"])
+        for arm in ARMS:
+            for b in range(NP.BLOCKS):
+                for t in self.kit.tags:
+                    self.assertIn((arm, b, t), tab)
+                    row = tab[(arm, b, t)]["row"]
+                    self.assertIn("first_answer_ms", row["stream"])
+                    self.assertIn("last_reasoning_ms", row["stream"])
+
+    def test_the_retries_are_each_arm_runs_requests_without_a_counted_attempt(self):
+        d = self.kit.load()
+        rest = [t for t in d["order"] if t not in self.kit.tags]
+        got = self.kit.retries(1)
+        self.assertEqual(got, [(arm, b, rest) for b in range(NP.BLOCKS) for arm in ARMS])
+        for arm in ARMS:
+            f, arch = (str(self.kit.k.new1), "qwen4exp") if arm in Q36 else (str(self.kit.k.q36), "qwen35moe")
+            edits = [("stream", lambda r: r["rows"][0]["stream"].update(problems=["chunk 9 carries no timings"])),
+                     ("unanswered", lambda r: r["rows"][0]["stream"].update(answered=False)),
+                     ("not streamed", lambda r: r["rows"][0].update(streamed=False)),
+                     ("file", lambda r: r["servers"][0]["server_identity"].update(model_path=f)),
+                     ("arch", lambda r: r["servers"][0]["server_identity"].update(arch=arch)),
+                     ("commit", lambda r: r["servers"][0]["server_identity"].update(commit="abcdef012")),
+                     ("argv", lambda r: r["servers"][0]["argv"].append("--flash-attn"))]
+            # the draft context: another file's in an MTP arm, any at all in a baseline
+            edits.append(("draft", lambda r: r["servers"][0]["server_identity"].update(mtp_draft_model=f)))
+            if D.is_mtp(arm):
+                edits.append(("no draft", lambda r: r["servers"][0]["server_identity"].update(mtp_draft_model=None)))
+            for name, fn in edits:
+                with self.subTest(arm=arm, edit=name):
+                    c = self.kit.copy()
+                    self.kit.edit(c, arm, 3, fn)
+                    got = dict(((a, b), t) for a, b, t in self.kit.retries(1, c))
+                    first = self.kit.record(arm, 3)["rows"][0]["tag"]
+                    lost = [first] if name in ("stream", "unanswered", "not streamed") else self.kit.tags
+                    self.assertEqual(got[(arm, 3)], [t for t in d["order"] if t in lost or t in rest])
+                    self.assertEqual(got[(arm, 2)], rest)
+                    self.assertEqual(len(got), 36)
+
+    def test_a_round_that_ran_is_not_listed_again(self):
+        c = self.kit.copy()
+        (c / f"retry_{ARMS[4]}_rep2").mkdir()
+        got = [(a, b) for a, b, _ in self.kit.retries(1, c)]
+        self.assertEqual(len(got), 35)
+        self.assertNotIn((ARMS[4], 2), got)
+        self.assertEqual(len(self.kit.retries(2, c)), 36)
+        buf = io.StringIO()
+        with self.kit.patched(), contextlib.redirect_stdout(buf):
+            self.assertEqual(NR.main(["--retries", "1", str(self.kit.dir)]), 0)
+        lines = buf.getvalue().splitlines()
+        self.assertEqual(len(lines), 36)
+        self.assertRegex(lines[0], rf"^{re.escape(ARMS[0])} 0 [a-z0-9_]+(,[a-z0-9_]+){{97}}$")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(NR.main(["--retries", "3", str(self.kit.dir)]), 2)
+            self.assertEqual(NR.main([str(self.kit.dir)]), 2)
+
+    def test_one_reason_across_the_square_is_the_runs_and_stops_the_retries(self):
+        c = self.kit.copy()
+        for arm in ARMS:
+            for b in range(NP.BLOCKS):
+                self.kit.edit(c, arm, b, lambda r: [x["stream"].update(problems=["chunk 9 carries no timings"])
+                                                    for x in r["rows"]])
+        with self.assertRaises(SystemExit) as e:
+            self.kit.retries(1, c)
+        self.assertIn("it is the run's, and retries would repeat it", str(e.exception))
+
+    def test_a_manifest_that_is_not_the_registered_run(self):
+        for kw, why in (({"n_build": False}, "sq1 manifest n_build is False"),
+                        ({"model2_suffix": "-q"}, "sq1 manifest model2_suffix is '-q'"),
+                        ({"model2_drop": []}, "sq1 manifest model2_drop is []"),
+                        ({"d2t_log": "x"}, "sq1 manifest d2t_log is 'x'"),
+                        ({"max_tokens": 1024}, "sq1 manifest max_tokens is 1024"),
+                        ({"schedule_seed": 1}, "sq1 manifest schedule_seed is 1"),
+                        ({"schedule": [list(r) for r in NP.schedule()][::-1]}, "sq1 manifest schedule is "),
+                        ({"stream": False}, "sq1 manifest stream is False"),
+                        ({"kv": "f16"}, "sq1 manifest kv is 'f16'"),
+                        ({"arm_arch": {}}, "sq1 manifest arm_arch is {}"),
+                        ({"bin_suffix": "-pr33778"}, "sq1 manifest bin_suffix is '-pr33778'"),
+                        ({"server_bin": {NB.BUILD: "/x", "stock": "/y"}}, "not the one binary of u4897f07"),
+                        ({"crash_gate": ["bash", "bench/gpu_state.sh", "--expect"]}, "sq1 crash gate is ")):
+            with self.subTest(kw=kw):
+                c = self.kit.copy()
+                self.kit.edit_man(c, **kw)
+                got = self.other_problems(self.kit.load(c))
+                self.assertTrue(any(why in x for x in got), (why, got))
+        for kw, why in (({"prompt_file_sha256": "0" * 64}, "sq1 ran the prompt file of sha256"),
+                        ({"build_record": {"path": NB.RECORD_REL, "sha256": "0" * 64}}, "sq1 read the build's record"),
+                        ({"build_tree": "0" * 40}, "sq1 names the build's tree"),
+                        ({"server_sha256": {NB.BUILD: "0" * 64}}, "sq1 hashed llama-server as"),
+                        ({"server_lib_sha256": {}}, "sq1 hashed other libraries than the record's"),
+                        ({"build_expect": {}}, "sq1 held its servers to another build than the record's"),
+                        ({"alt_target2_files": []}, "sq1 alt_target2_files hash to {}"),
+                        ({"alt_target2": "/r/models/other/x.gguf"}, "sq1 alt_target2 is '/r/models/other/x.gguf'"),
+                        ({"alt_target_files": []}, "sq1 alt_target_files hash to {}"),
+                        ({"target": "/r/models/UD-IQ4_XS/" + Q4_NAME}, "sq1 target is ")):
+            with self.subTest(kw=kw):
+                c = self.kit.copy()
+                self.kit.edit_man(c, **kw)
+                got = self.kit.load(c)["material"]
+                self.assertTrue(any(why in x for x in got), (why, got))
+
+    def test_a_server_that_names_another_file_is_material_answered_or_not(self):
+        for arm in ARMS:
+            f = str(self.kit.k.new1 if arm in Q36 else self.kit.k.q36)
+            with self.subTest(arm=arm):
+                c = self.kit.copy()
+                self.kit.edit(c, arm, 1, lambda r: r["servers"][0]["server_identity"].update(model_path=f))
+                got = self.kit.load(c)["material"]
+                self.assertEqual(got, [f"sq1 {arm} rep1 instance 1: its server log names the model {f!r}, not its arm's "
+                                       f"file"])
+
+    def test_a_missing_square_is_refused(self):
+        with self.assertRaises(SystemExit) as e:
+            NR.load(self.kit.k.t / "nothing")
+        self.assertIn("sq1/manifest.json is missing or not JSON", str(e.exception))
+
+
 # ---------------------------------------------------------------- the driver --
 N_CASES = '''  bench/n_control.py) echo "n_control $*" >> "@STATE@/ncontrol.log"
     [ -e "@STATE@/ncontrol_fail" ] && { echo "the pilot stopped"; exit 1; }; echo "control passes"; exit 0 ;;
