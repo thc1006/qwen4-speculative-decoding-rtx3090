@@ -1,0 +1,944 @@
+"""Phase N's harness (bench/N_HARNESS.md): bench/n_builds.py, bench/n_plan.py, the runner's
+second model family and one build, the stream's channel times, bench/d_argv_check.py --n1,
+bench/n_control.py and analysis/n_report.py's loader and retries.
+
+No GPU and no real llama-server: the runner starts tests/fake_g_server.py behind a wrapper in a
+copy of the repository, as tests.test_phase_i does, on fake model files of a few bytes and a
+fake build's record in bench/n_builds.py's format. Every test that concerns the arms loops over
+all six.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import re
+import shutil
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import tests.test_phase_g as TG
+import tests.test_phase_h as TH
+import tests.test_phase_i as TI
+import tests.test_phase_m as TM
+
+ROOT = Path(__file__).resolve().parents[1]
+PY = TG.PY
+sys.path.insert(0, str(ROOT / "analysis"))
+sys.path.insert(0, str(ROOT / "bench"))
+import d_report as D  # noqa: E402
+import n_builds as NB  # noqa: E402
+import n_plan as PLAN  # noqa: E402
+import n_predictions as NP  # noqa: E402
+import n_report as NR  # noqa: E402
+
+NC = TH._load(ROOT / "bench" / "n_control.py", "n_control_t")
+AC = TH._load(ROOT / "bench" / "d_argv_check.py", "d_argv_check_n_t")
+IS = TH._load(ROOT / "bench" / "i_stream.py", "i_stream_n_t")
+
+ARMS = list(NP.ARMS)
+Q36 = [a for a in ARMS if a.endswith(NP.SUFFIX36)]
+Q4 = [a for a in ARMS if a.endswith(NP.SUFFIX4)]
+MTP = [a for a in ARMS if D.is_mtp(a)]
+FILES = NP.files()
+Q36_NAME = Path(FILES["qwen36"]["path"]).name
+Q4_NAME = Path(FILES["qwen4"]["path"]).name
+REAL_RECORD = (ROOT / NB.RECORD_REL).read_text(encoding="utf-8")
+REAL_TREE = re.search(r"^tree:\s+([0-9a-f]{40})", REAL_RECORD, re.M).group(1)
+ADDENDUM = ("### 2026-12-15: the build\n\nThe build's record is `{rel}` (sha256 {sha}), and the build's tree is "
+            "`{tree}`.\n")
+
+
+def tearDownModule():
+    TG.tearDownModule()
+
+
+def record_text(clone: Path, commit: str = NP.BUILD_COMMIT, tree: str = REAL_TREE, runpath: Path | None = None,
+                version: str | None = None, flags: str | None = None) -> str:
+    """A record in bench/n_builds.py's format for the fake build under `clone`/build/bin."""
+    bindir = clone / "build" / "bin"
+    lines = ["PROVENANCE: a fake build for tests/test_phase_n.py", "", "== Source tree ==", f"directory: {clone}",
+             f"commit:  {commit}  the registered commit", f"tree:    {tree}", "", "== Version ==",
+             f"version:  version: 1.1.1-dev (build 13296, commit {version or commit[:9]})", "",
+             "== Linked libraries (ldd) ==", f"RUNPATH: {runpath or bindir}:", "",
+             "== sha256 (files, symlinks resolved) ==", "  file                                     sha256"]
+    for n in sorted([*TH.NAMES, *TH.LINKS]):
+        if n in TH.LINKS:
+            lines.append(f"  {n:40s} -> {TH.LINKS[n]}")
+        else:
+            lines.append(f"  {n:40s} {hashlib.sha256((bindir / n).read_bytes()).hexdigest()}")
+    real_flags = re.search(r"^== Flags .*?\n(.*?)(?=^== |\Z)", REAL_RECORD, re.M | re.S).group(1)
+    if flags is not None:
+        real_flags = flags
+    lines += ["", "== Flags (every option llama-server --help lists, in its order) ==", real_flags.rstrip("\n"),
+              "", "== Main clone untouched ==", ""]
+    return "\n".join(lines)
+
+
+def with_addendum(text: str, sha: str, tree: str) -> str:
+    """PREREGISTRATION.md with a dated addendum at the end of Phase N's section."""
+    m = re.search(r"^## Phase N:.*?(?=^## |\Z)", text, re.M | re.S)
+    assert m
+    add = ADDENDUM.format(rel=NB.RECORD_REL, sha=sha, tree=tree)
+    return text[:m.end()].rstrip("\n") + "\n\n" + add + ("\n" + text[m.end():] if text[m.end():] else "")
+
+
+class NKit(TI.IKit):
+    """tests.test_phase_i.IKit with Phase N's: one fake build in bench/n_builds.py's format, whose
+    llama-server is the fake server naming the registered commit, Qwen4's fake file and Qwen3.6's,
+    each with its architecture and its template's opening, and a PREREGISTRATION.md whose Phase N
+    section ends with the addendum that names the fake record."""
+
+    def __init__(self, conf: dict | None = None):
+        base = {"build": f"13296 ({NP.BUILD_COMMIT[:9]})",
+                "arch_of": {Q4_NAME: FILES["qwen4"]["architecture"], Q36_NAME: FILES["qwen36"]["architecture"]},
+                "opening_of": {Q4_NAME: FILES["qwen4"]["generation_opening"],
+                               Q36_NAME: FILES["qwen36"]["generation_opening"]}}
+        super().__init__({**base, **(conf or {})})
+        for d in ("analysis", "bench"):
+            for f in (ROOT / d).glob("*.py"):
+                if not (self.repo / d / f.name).exists():
+                    shutil.copy(f, self.repo / d / f.name)
+        for f in (NP.FILES, "analysis/n_predictions_output.md"):
+            (self.repo / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / f, self.repo / f)
+        self.q36 = self.repo / FILES["qwen36"]["path"]
+        self.q36.parent.mkdir(parents=True, exist_ok=True)
+        self.q36.write_bytes(b"GGUF the other model\n")
+        assert self.new1.name == Q4_NAME
+        self.nclone = self.t / "up" / "llama.cpp"
+        self.nbin = self.nclone / "build" / "bin"
+        TH.make_bin(self.nbin, NB.BUILD, TH.wrapper(self.t / "conf.json"))
+        self.nserver = self.nbin / "llama-server"
+        self.write_record()
+
+    def write_record(self, **kw) -> None:
+        raw = record_text(self.nclone, **kw).encode()
+        (self.repo / NB.RECORD_REL).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / NB.RECORD_REL).write_bytes(raw)
+        self.nrec_sha = hashlib.sha256(raw).hexdigest()
+        self.tree = kw.get("tree", REAL_TREE)
+        (self.repo / "PREREGISTRATION.md").write_text(
+            with_addendum((ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8"), self.nrec_sha, self.tree),
+            encoding="utf-8")
+        self.nbuild = NB.read_record(self.nrec_sha, self.repo)
+
+    def env(self, **env) -> dict:
+        return super().env(**{"LLAMA_SERVER_BIN": str(self.nserver), "BENCH_ALT_SERVER_BIN": str(self.nserver),
+                              "BENCH_BIN_SUFFIX": NB.SUFFIX, "BENCH_BUILD_RECORD_SHA": self.nrec_sha,
+                              "MODEL_TARGET": str(self.new1), "BENCH_ALT_MODEL": str(self.new1),
+                              "BENCH_MODEL_SUFFIX": NP.SUFFIX4, "BENCH_N_BUILD": "on",
+                              "BENCH_ALT_MODEL2": str(self.q36), "BENCH_MODEL2_SUFFIX": NP.SUFFIX36,
+                              "BENCH_MODEL2_DROP": " ".join(NP.Q4_FLAG),
+                              "BENCH_MODEL_ARCH": FILES["qwen4"]["architecture"],
+                              "BENCH_MODEL2_ARCH": FILES["qwen36"]["architecture"], "BENCH_D2T_LOG": NP.D2T_LOG,
+                              "BENCH_ARMS": NP.arm("qwen4", 0), **env})
+
+    def man(self) -> dict:
+        return {"server_bin": {NB.BUILD: str(self.nserver)}, "target": str(self.new1), "alt_target": str(self.new1),
+                "alt_target2": str(self.q36), "draft": None}
+
+    def refused(self, test: unittest.TestCase, why: str, **env) -> None:
+        """The runner must refuse to load under this environment, by SystemExit and for this reason."""
+        caught = None
+        try:
+            self.load(**env)
+        except SystemExit as e:
+            caught = str(e)
+        test.assertIsNotNone(caught, f"the runner loaded under {env}")
+        test.assertIn(why, caught)
+
+
+_KIT = None
+_MOD = None
+
+
+def kit() -> NKit:
+    global _KIT
+    if _KIT is None:
+        _KIT = NKit()
+    return _KIT
+
+
+def module():
+    """One loaded runner of a plain kit, for the pure functions."""
+    global _MOD
+    if _MOD is None:
+        _MOD = kit().load()
+    return _MOD
+
+
+# ---------------------------------------------------------------- the build --
+class TheBuildsRecord(unittest.TestCase):
+    """bench/n_builds.py: the record's fields, its pin in the registration, its files and flags."""
+
+    def parse(self, **kw):
+        k = kit()
+        return NB.parse_record(record_text(k.nclone, **kw), kw.get("want_tree"))
+
+    def test_the_committed_record_reads_and_names_the_registered_commit(self):
+        b = NB.parse_record(REAL_RECORD, REAL_TREE)
+        self.assertEqual((b["commit"], b["version_commit"], b["tree"]), (NP.BUILD_COMMIT, NP.BUILD_COMMIT[:9], REAL_TREE))
+        self.assertEqual(b["server"], b["bindir"] + "/llama-server")
+        self.assertEqual((len(b["files"]), len(b["links"])), (15, 14))
+        self.assertEqual(NB.RECORD_REL, NP.BUILD_RECORD)
+        self.assertEqual((NB.BUILD, NB.SUFFIX), (NP.BUILD_TAG, "-" + NP.BUILD_TAG))
+        # every flag of every arm's registered argv is one its --help lists
+        reg = AC.registered_n_argv(NP, (ROOT / NP.PREREG).read_text(encoding="utf-8"))
+        for arm in ARMS:
+            flags = [x for x in reg[arm] if re.fullmatch(r"--?[A-Za-z][A-Za-z0-9-]*", x)] + ["-m", "--host", "--port"]
+            self.assertEqual(NB.flag_problems(b, flags), [], arm)
+        self.assertEqual(NB.flag_problems(b, ["--no-such-flag"]), [f"{NB.BUILD}: llama-server --help does not list "
+                                                                    f"--no-such-flag"])
+
+    def test_a_record_of_another_commit_tree_or_directory_is_refused(self):
+        k = kit()
+        for kw, why in (({"commit": "ab" * 20}, "not the registered"),
+                        ({"version": "abcdef012"}, "version line names commit abcdef012"),
+                        ({"runpath": k.t / "elsewhere"}, "is not its directory's build/bin"),
+                        ({"flags": ""}, None)):
+            with self.subTest(kw=kw):
+                if why is None:
+                    self.assertEqual(NB.parse_record(record_text(k.nclone, **kw))["flags"], [])
+                    continue
+                with self.assertRaises(NB.RecordError) as e:
+                    NB.parse_record(record_text(k.nclone, **kw))
+                self.assertIn(why, str(e.exception))
+        with self.assertRaises(NB.RecordError) as e:
+            NB.parse_record(record_text(k.nclone), "cd" * 20)
+        self.assertIn("not the registered", str(e.exception))
+        self.assertEqual(NB.parse_record(record_text(k.nclone), REAL_TREE)["tree"], REAL_TREE)
+        bad = record_text(k.nclone).replace("== sha256 (files, symlinks resolved) ==\n",
+                                            "== sha256 (files, symlinks resolved) ==\n  odd line here now\n")
+        with self.assertRaises(NB.RecordError) as e:
+            NB.parse_record(bad)
+        self.assertIn("is not NAME HEX or NAME -> TARGET", str(e.exception))
+
+    def test_the_registration_must_give_the_records_sha256_and_the_tree_once(self):
+        text = (ROOT / NP.PREREG).read_text(encoding="utf-8")
+        with self.assertRaises(NB.RecordError) as e:
+            NB.registered(re.sub(r"^### 2026-12-15: the build.*", "", text, flags=re.M | re.S) if "(sha256 " in
+                          NB.phase_n_section(text) else text)
+        self.assertIn("0 times, not once", str(e.exception))
+        sha, tree = "12" * 32, "34" * 20
+        once = with_addendum(text, sha, tree) if "the build's tree is `" not in NB.phase_n_section(text) else text
+        if once is not text:
+            self.assertEqual(NB.registered(once), (sha, tree))
+            twice = with_addendum(once, "56" * 32, tree)
+            with self.assertRaises(NB.RecordError) as e:
+                NB.registered(twice)
+            self.assertIn("2 times, not once", str(e.exception))
+
+    def test_a_record_of_another_sha256_is_refused_and_its_files_are_checked(self):
+        k = kit()
+        self.assertEqual(NB.read_record(None, k.repo), k.nbuild)
+        with self.assertRaises(NB.RecordError) as e:
+            NB.read_record("0" * 64, k.repo)
+        self.assertIn("not the registered", str(e.exception))
+        self.assertEqual(NB.file_problems(k.nbuild), [])
+        k2 = NKit()
+        (k2.nbin / "libllama.so.1.1.1").write_text("another library\n")
+        got = NB.file_problems(k2.nbuild)
+        self.assertEqual(len(got), 1)
+        self.assertIn("libllama.so.1.1.1 has sha256", got[0])
+
+
+# ----------------------------------------------------------------- the plan --
+class ThePlan(unittest.TestCase):
+    """bench/n_plan.py: the blocks, the constants and the files, each held to its source."""
+
+    def test_the_blocks_are_the_registered_square(self):
+        got = PLAN.blocks()
+        self.assertEqual(got, [list(r) for r in NP.schedule()])
+        self.assertEqual((len(got), {len(r) for r in got}), (6, {6}))
+        self.assertEqual(sorted(got[0]), sorted(ARMS))
+        self.assertEqual(NP.balance_problems(got), [])
+        text = PLAN.OUTPUT.read_text(encoding="utf-8")
+        self.assertEqual(PLAN.output_blocks(text), got)
+        # a table whose rows are in another order is refused
+        rows = [x for x in text.splitlines() if re.match(r"^\| \d \| ", x)]
+        swapped = text.replace(rows[0], "@").replace(rows[1], rows[0].replace("| 1 |", "| 2 |")).replace(
+            "@", rows[1].replace("| 2 |", "| 1 |"))
+        with mock.patch.object(Path, "read_text", lambda self, **kw: swapped):
+            with self.assertRaises(SystemExit) as e:
+                PLAN.blocks()
+        self.assertIn("is not n_predictions_output.md's table of blocks", str(e.exception))
+
+    def test_d_reports_names_are_held_to_n_predictions(self):
+        self.assertEqual(PLAN.names_problems(), [])
+        for attr, other in (("N_BUILD", "u0000000"), ("MODEL2_SUFFIX", "-qwen35"), ("MODEL_SUFFIX", "-mtp"),
+                            ("MODEL2_DROP", ["-ot", "x=CPU"])):
+            with self.subTest(attr=attr), mock.patch.object(D, attr, other):
+                self.assertEqual(len(PLAN.names_problems()), 1)
+                with self.assertRaises(SystemExit):
+                    PLAN.blocks()
+        for key, other in (("seed", 1), ("arms", ARMS[::-1]), ("repeats", 5)):
+            with self.subTest(key=key), mock.patch.dict(D.RUNS[PLAN.RUN], {key: other}):
+                self.assertEqual(len(PLAN.names_problems()), 1)
+
+    def test_the_constants_are_n_predictions(self):
+        c = PLAN.constants()
+        self.assertEqual((c["SEED"], c["ARMS"], c["BLOCKS"]), (NP.SEED, ",".join(ARMS), 6))
+        self.assertEqual((c["MODEL_SUFFIX"], c["MODEL2_SUFFIX"], c["BIN_SUFFIX"]), (NP.SUFFIX4, NP.SUFFIX36, NB.SUFFIX))
+        self.assertEqual(c["MODEL2_DROP"].split(), NP.Q4_FLAG)
+        self.assertEqual((c["MODEL_ARCH"], c["MODEL2_ARCH"]), ("qwen4exp", "qwen35moe"))
+        self.assertEqual((c["D2T_LOG"], c["CAP"], c["HANG_S"]), (NP.D2T_LOG, 2048, 120))
+
+    def test_the_files_are_read_from_the_section_each_once(self):
+        got = {m: (p, s, n) for m, p, s, n in PLAN.files()}
+        self.assertEqual(sorted(got), ["qwen36", "qwen4", "qwen4-second"])
+        for m in ("qwen36", "qwen4"):
+            self.assertEqual(got[m], (FILES[m]["path"], FILES[m]["sha256"], FILES[m]["bytes"]))
+        self.assertEqual(got["qwen4-second"][0], FILES["qwen4"]["path"].replace("00001-of", "00002-of"))
+        text = (ROOT / NP.PREREG).read_text(encoding="utf-8")
+        line = f"`{FILES['qwen36']['path']}`, sha256 `{FILES['qwen36']['sha256']}`, 18,209,036,576 bytes"
+        self.assertEqual(PLAN.section(text).count(line), 1)
+        with self.assertRaises(SystemExit) as e:
+            PLAN.files(text + f"\n\n### 2026-12-16: again\n\n{line}.\n")
+        self.assertIn("2 times, not once", str(e.exception))
+        other = text.replace(FILES["qwen36"]["sha256"], "0" * 64)
+        with self.assertRaises(SystemExit) as e:
+            PLAN.files(other)
+        self.assertIn("not docs/weights/n_files.json's", str(e.exception))
+        # a section that follows Phase N's is not read
+        after = text + f"\n## Phase O: another\n\n{line}.\n"
+        self.assertEqual(len(PLAN.files(after)), 3)
+
+
+# ---------------------------------------------------------------- the names --
+class TheNames(unittest.TestCase):
+    """The runner under Phase N's environment: each arm's build, file, architecture and argv."""
+
+    def test_each_arm_runs_on_the_build_and_loads_its_models_file(self):
+        m, k = module(), kit()
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                p = m.parse_arm(arm)
+                self.assertIsNotNone(p)
+                self.assertTrue(p["alt_bin"])
+                self.assertEqual((p["model2"], p["alt_model"]), (arm in Q36, arm in Q4))
+                self.assertEqual(m.arm_server_bin(arm), str(k.nserver))
+                self.assertEqual(m.arm_build(arm), NB.BUILD)
+                self.assertEqual(m.arm_target(arm), str(k.q36 if arm in Q36 else k.new1))
+                self.assertEqual(m.arm_arch(arm), FILES["qwen36" if arm in Q36 else "qwen4"]["architecture"])
+                self.assertTrue(m.arm_is_streamed(arm))
+                self.assertEqual(m.arm_is_model2(arm), arm in Q36)
+        self.assertIsNone(m.parse_arm("baseline-u4897f07-qwen35"))
+        self.assertEqual(m.n_problems(ARMS), [])
+        self.assertEqual(m.arm_problems(ARMS), [])
+
+    def test_each_arms_argv_is_the_reports_and_the_sections(self):
+        k = kit()
+        m = k.load(BENCH_PIN_CPUS="0-7", BENCH_THREADS="8", BENCH_PORT="18131")
+        reg = AC.registered_n_argv(NP, (ROOT / NP.PREREG).read_text(encoding="utf-8"))
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                got = m.arm_server_cmd(arm)
+                self.assertEqual(got, D.argv_of(k.man(), arm))
+                own = str(k.q36 if arm in Q36 else k.new1)
+                self.assertEqual(got[got.index("-m") + 1], own)
+                i = got.index(str(k.nserver)) + 1
+                rest = [x for j, x in enumerate(got[i:]) if x not in ("-m", "--host", "--port")
+                        and got[i:][j - 1] not in ("-m", "--host", "--port")]
+                self.assertEqual(rest, reg[arm])
+                self.assertEqual("-ot" in got, arm in Q4)
+        # a Qwen3.6 arm's argv is its Qwen4 counterpart's without the one flag and its value, -m aside
+        for a36, a4 in zip(Q36, Q4):
+            x, y = m.arm_server_cmd(a36), m.arm_server_cmd(a4)
+            i = y.index("-ot")
+            self.assertEqual(y[i:i + 2], NP.Q4_FLAG)
+            y = y[:i] + y[i + 2:]
+            y[y.index("-m") + 1] = x[x.index("-m") + 1]
+            self.assertEqual(x, y)
+
+    def test_the_sections_argv_is_the_one_its_arms_paragraph_states(self):
+        reg = AC.registered_n_argv(NP, (ROOT / NP.PREREG).read_text(encoding="utf-8"))
+        self.assertEqual(sorted(reg), sorted(ARMS))
+        self.assertEqual(reg[NP.arm("qwen4", 3)][-6:], ["--spec-draft-n-max", "3", "--spec-draft-n-min", "1",
+                                                        "--spec-type", "draft-mtp"])
+        self.assertNotIn("--spec-type", reg[NP.arm("qwen36", 0)])
+        with self.assertRaises(ValueError):
+            AC.registered_n_argv(NP, "## Phase N: x\n\nno argv here\n")
+
+    def test_settings_that_are_not_phase_ns_are_refused(self):
+        k = kit()
+        k.refused(self, "BENCH_MODEL2_SUFFIX is Phase N's", BENCH_N_BUILD=None, BENCH_D2T_LOG=None)
+        k.refused(self, "BENCH_N_BUILD=on is Phase N's: it needs BENCH_MODEL2_SUFFIX", BENCH_ALT_MODEL2=None,
+                  BENCH_MODEL2_SUFFIX=None, BENCH_MODEL2_DROP=None, BENCH_MODEL_ARCH=None, BENCH_MODEL2_ARCH=None)
+        k.refused(self, "go together", BENCH_ALT_MODEL2=None)
+        k.refused(self, "is not one flag and its value", BENCH_MODEL2_DROP="-ot")
+        k.refused(self, "needs BENCH_MODEL_ARCH and BENCH_MODEL2_ARCH", BENCH_MODEL2_ARCH=None)
+        k.refused(self, "one ends with the other", BENCH_MODEL2_SUFFIX="-x" + NP.SUFFIX4)
+        k.refused(self, "is not on or off", BENCH_N_BUILD="yes")
+        k.refused(self, "is not the build's", BENCH_BIN_SUFFIX="-pr33778")
+        k.refused(self, "bench/n_builds.py refuses the build's record", BENCH_BUILD_RECORD_SHA="0" * 64)
+        k.refused(self, "BENCH_D2T_LOG is Phase N's", BENCH_N_BUILD=None, BENCH_ALT_MODEL2=None,
+                  BENCH_MODEL2_SUFFIX=None, BENCH_MODEL2_DROP=None, BENCH_MODEL_ARCH=None, BENCH_MODEL2_ARCH=None)
+
+    def test_the_settings_checks(self):
+        k = kit()
+        for env, why, arms in (
+                ({"LLAMA_SERVER_BIN": str(k.server)}, "runs one build", ARMS),
+                ({"MODEL_TARGET": str(k.old1)}, "both name the first model's file", ARMS),
+                ({"BENCH_ALT_MODEL2": str(k.t / "missing.gguf")}, "is not a file", ARMS),
+                ({"BENCH_ALT_MODEL2": str(k.new1)}, "is BENCH_ALT_MODEL itself", ARMS),
+                ({"BENCH_D2T_LOG": None}, "needs BENCH_D2T_LOG", ARMS),
+                ({"BENCH_MODEL2_DROP": "-ot nothing=CPU"}, "does not hold -ot nothing=CPU once", ARMS),
+                ({}, "every arm ends with", ARMS + ["baseline" + NB.SUFFIX]),
+                ({}, "streams every arm", ARMS + [ARMS[0] + "-nostream"])):
+            with self.subTest(why=why):
+                got = k.load(**env).n_problems(arms)
+                self.assertEqual(len([x for x in got if why in x]), 1, got)
+        self.assertEqual(k.load().n_problems(ARMS), [])
+
+    def test_an_argv_without_the_flag_to_drop_is_refused(self):
+        m = module()
+        with mock.patch.object(m, "MODEL2_DROP", ["-ot", "other=CPU"]):
+            with self.assertRaises(ValueError) as e:
+                m.arm_server_cmd(Q36[0])
+        self.assertIn("0 times, not once", str(e.exception))
+        self.assertIn("-ot", m.arm_server_cmd(Q4[0]))
+
+
+class TheIdentity(unittest.TestCase):
+    """A server must name its arm's file, the architecture of its header and, with MTP, the file
+    its draft context is created against."""
+
+    def ident(self, arm: str, **kw) -> dict:
+        k = kit()
+        f = str(k.q36 if arm in Q36 else k.new1)
+        base = {"commit": NP.BUILD_COMMIT[:9], "model_path": f, "props": {"model_path": f},
+                "arch": FILES["qwen36" if arm in Q36 else "qwen4"]["architecture"],
+                "mtp_draft_model": f if D.is_mtp(arm) else None}
+        return {**base, **kw}
+
+    def problems(self, arm: str, **kw) -> list[str]:
+        m = module()
+        with mock.patch.object(m, "_LIB_BASELINES", {}):
+            return m.check_identity(arm, 0, self.ident(arm, **kw), NB.expected_lib_hashes(kit().nbuild))
+
+    def test_each_arms_own_server_passes_and_anothers_does_not(self):
+        k = kit()
+        for arm in ARMS:
+            other_arch = FILES["qwen4" if arm in Q36 else "qwen36"]["architecture"]
+            other_file = str(k.new1 if arm in Q36 else k.q36)
+            with self.subTest(arm=arm):
+                self.assertEqual(self.problems(arm), [])
+                got = self.problems(arm, arch=other_arch)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn(f"names the architecture {other_arch!r}, not its file's", got[0])
+                self.assertEqual(len(self.problems(arm, arch=None)), 1)
+                got = self.problems(arm, model_path=other_file, props={"model_path": other_file})
+                self.assertEqual(len([x for x in got if "says the target is" in x]), 2, got)
+                self.assertIn("BENCH_ALT_MODEL2" if arm in Q36 else "MODEL_TARGET", got[0])
+                got = self.problems(arm, commit="abcdef012")
+                self.assertEqual(len([x for x in got if "server reports commit" in x]), 1, got)
+                if D.is_mtp(arm):
+                    got = self.problems(arm, mtp_draft_model=other_file)
+                    self.assertEqual(len([x for x in got if "creates the MTP draft context against" in x]), 1, got)
+                else:
+                    got = self.problems(arm, mtp_draft_model=other_file)
+                    self.assertEqual(len([x for x in got if "a server without MTP creates" in x]), 1, got)
+
+    def test_the_log_names_the_architecture(self):
+        k = NKit()
+        p = k.run(BENCH_ARMS=f"{Q36[1]},{Q4[0]}", BENCH_ONLY_TAGS=None, BENCH_LOAD_PILOT="on",
+                  BENCH_REQUEST_LIMITS=None)
+        self.assertEqual(p.returncode, 0, p.stdout[-800:] + p.stderr[-800:])
+        for arm in (Q36[1], Q4[0]):
+            s = k.record(arm, 0)["servers"][0]
+            self.assertEqual(s["server_identity"]["arch"], FILES["qwen36" if arm in Q36 else "qwen4"]["architecture"])
+            self.assertEqual(s["server_identity"]["model_path"], str(k.q36 if arm in Q36 else k.new1))
+
+
+# -------------------------------------------------------------- the stream --
+def chunk(t: float, **delta) -> tuple[dict, float]:
+    return {"choices": [{"delta": delta, "finish_reason": None}]}, t
+
+
+class TheChannelTimes(unittest.TestCase):
+    """The first answer chunk is the first whose answer text is not empty once whitespace is stripped,
+    after the last reasoning chunk; none if there is no such chunk."""
+
+    def times(self, *chunks) -> tuple:
+        got = IS.channel_times({"chunks": list(chunks)})
+        self.assertEqual(sorted(got), ["first_answer_ms", "last_reasoning_ms"])
+        return got["last_reasoning_ms"], got["first_answer_ms"]
+
+    def test_reasoning_then_an_answer(self):
+        self.assertEqual(self.times(chunk(1, role="assistant", content=None), chunk(2, reasoning_content="a"),
+                                    chunk(3, reasoning_content="b"), chunk(4, content="\n\n"), chunk(5, content="The"),
+                                    chunk(6, content=" end")), (3, 5))
+
+    def test_an_answer_of_whitespace_alone_is_none(self):
+        self.assertEqual(self.times(chunk(2, reasoning_content="a"), chunk(4, content="\n"), chunk(5, content="  ")),
+                         (2, None))
+
+    def test_no_reasoning_and_no_answer(self):
+        self.assertEqual(self.times(chunk(2, content="x"), chunk(3, content="y")), (None, 2))
+        self.assertEqual(self.times(chunk(2, reasoning_content="a")), (2, None))
+        self.assertEqual(self.times(), (None, None))
+
+    def test_answer_text_before_the_last_reasoning_chunk_is_not_the_answers_first(self):
+        self.assertEqual(self.times(chunk(1, reasoning_content="a"), chunk(2, content="early"),
+                                    chunk(3, reasoning_content="b"), chunk(4, content="late")), (3, 4))
+        self.assertEqual(self.times(chunk(1, reasoning_content="a"), chunk(2, content="early"),
+                                    chunk(3, reasoning_content="b")), (3, None))
+
+    def test_an_empty_reasoning_delta_is_no_reasoning_chunk(self):
+        self.assertEqual(self.times(chunk(1, reasoning_content="a"), chunk(2, content="x"),
+                                    chunk(3, reasoning_content="")), (1, 2))
+
+    def test_the_closing_chunks_are_not_read(self):
+        fin = ({"choices": [{"delta": {}, "finish_reason": "stop"}]}, 9.0)
+        use = ({"choices": [], "usage": {}}, 10.0)
+        self.assertEqual(self.times(chunk(1, reasoning_content="a"), chunk(2, content="x"), fin, use), (1, 2))
+
+
+class TheRowsKeepTheChannelTimes(unittest.TestCase):
+    """A run's streamed rows keep the two times with their stream; a pilot's keep neither."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.k = NKit()
+        tags = cls.k.tags(2)
+        cls.tags = tags
+        cls.p = cls.k.run(BENCH_ARMS=f"{Q36[0]},{Q4[1]}", BENCH_ONLY_TAGS=",".join(tags))
+
+    def test_a_runs_rows(self):
+        self.assertEqual(self.p.returncode, 0, self.p.stdout[-800:] + self.p.stderr[-800:])
+        for arm in (Q36[0], Q4[1]):
+            for t in self.tags:
+                s = self.k.row(arm, t)["stream"]
+                with self.subTest(arm=arm, tag=t):
+                    self.assertIsInstance(s["last_reasoning_ms"], float)
+                    self.assertIsInstance(s["first_answer_ms"], float)
+                    self.assertLessEqual(s["last_reasoning_ms"], s["first_answer_ms"])
+                    self.assertLessEqual(s["first_answer_ms"], s["steps"][-1][4])
+        man = json.loads((self.k.out / "manifest.json").read_text())
+        self.assertEqual((man["n_build"], man["model2_suffix"], man["model2_drop"], man["d2t_log"]),
+                         (True, NP.SUFFIX36, NP.Q4_FLAG, NP.D2T_LOG))
+        self.assertEqual(man["arm_arch"], {Q36[0]: "qwen35moe", Q4[1]: "qwen4exp"})
+        self.assertEqual(man["alt_target2_files"], [{"path": str(self.k.q36), "sha256": TM.sha_of(self.k.q36)}])
+        self.assertEqual(man["arm_target"], {Q36[0]: str(self.k.q36), Q4[1]: str(self.k.new1)})
+        self.assertEqual(sorted(man["server_bin"]), [NB.BUILD])
+        self.assertEqual(man["build_record"], {"path": NB.RECORD_REL, "sha256": self.k.nrec_sha})
+        self.assertEqual(man["build_tree"], self.k.tree)
+        done = json.loads((self.k.out / "RUN_COMPLETE.json").read_text())
+        self.assertEqual(done["model_sha256_after"]["alt_target2_files"], man["alt_target2_files"])
+
+
+# ---------------------------------------------------------------- the pilot --
+class NPilotKit:
+    """A Phase N load pilot as bench/run_d.sh leaves it: n1/ written by the runner against the fake
+    build's server (BENCH_LOAD_PILOT=on, the six arms), and the driver's env.txt, offsets.txt,
+    state files and RUN_COMPLETE around it."""
+
+    def __init__(self, peak: int | None = 23000, conf: dict | None = None):
+        self.k = NKit(conf={"max_tokens": 1100, **(conf or {})})
+        self.proc = self.k.run(BENCH_LOAD_PILOT="on", BENCH_ARMS=",".join(ARMS), BENCH_REQUEST_LIMITS=None)
+        self.dir = self.k.t / "results" / "pilot" / "nload_20261217_000000"
+        self.dir.mkdir(parents=True)
+        shutil.move(str(self.k.out), str(self.dir / "n1"))
+        self.sub = self.dir / "n1"
+        self.sha = "ab" * 20
+        k = self.k
+        self.reg = {"qwen4": (FILES["qwen4"]["path"], TM.sha_of(k.new1), k.new1.stat().st_size),
+                    "qwen36": (FILES["qwen36"]["path"], TM.sha_of(k.q36), k.q36.stat().st_size),
+                    "qwen4-second": (FILES["qwen4"]["path"].replace("00001-of", "00002-of"), TM.sha_of(k.new2),
+                                     k.new2.stat().st_size)}
+        q4, q36 = self.reg["qwen4"], self.reg["qwen36"]
+        (self.dir / "env.txt").write_text(
+            "date: 2026-12-17T10:00:00+08:00\nrun: none  seed: none  arms: none\n"
+            "pilot: load-n1  client cpus: 8-10  sampler cpu: 11\n"
+            f"new model file: {q4[0]} sha256 {q4[1]} ({q4[2]} bytes)\n"
+            f"Qwen3.6's file: {q36[0]} sha256 {q36[1]} ({q36[2]} bytes)\n"
+            "model check: checked: 3 files, 3 distinct, 30.0 s\n"
+            "offsets_zeroed: yes (graphics 0, memory transfer rate 0; maximum clocks then 2130, 9751 MHz)\n"
+            f"crash gate and every check of the card in the run: {' '.join(TG.ZGATE)}\n"
+            f"git: {self.sha} 0 modified tracked files\n")
+        (self.dir / "offsets.txt").write_text(TG.OFFSETS_TXT)
+        for f in ("gpu_state_zeroed.txt", "gpu_state_after.txt"):
+            (self.dir / f).write_text(TG.ZEROED_STATE)
+        (self.dir / "RUN_COMPLETE").write_text("2026-12-17T10:00:00+08:00\n")
+        self.argv = {}
+        for arm in ARMS:
+            f = self.sub / f"{arm}__rep0.json"
+            if not f.exists():
+                continue
+            r = json.loads(f.read_text())
+            if peak is not None:
+                r["load_pilot"]["peak_mib"] = peak
+            f.write_text(json.dumps(r))
+            self.argv[arm] = next((s["argv"] for s in r["servers"] if s.get("argv")), None)
+        self.cpus = {s.get("cpus_allowed") for a in self.argv for s in self.record(a)["servers"]} - {None}
+        self.client = json.loads((self.sub / "manifest.json").read_text())["client_cpus"]
+
+    def record(self, arm: str, d: Path | None = None) -> dict:
+        return json.loads(((d or self.dir) / "n1" / f"{arm}__rep0.json").read_text())
+
+    def copy(self) -> Path:
+        d = TG.scratch() / "results" / "pilot" / self.dir.name
+        shutil.copytree(self.dir, d, symlinks=True)
+        return d
+
+    def edit(self, d: Path, arm: str, fn) -> None:
+        r = self.record(arm, d)
+        fn(r)
+        (d / "n1" / f"{arm}__rep0.json").write_text(json.dumps(r))
+
+    def log(self, d: Path, arm: str) -> Path:
+        return d / "n1" / self.record(arm, d)["servers"][0]["server_log"]
+
+    def patched(self):
+        """The kit's servers are not at the registered path and port, nor pinned to vCPUs 0-7, its
+        client not on 8 to 10, and its build's record and model files are the kit's: those, and only
+        those, are the kit's in the checks."""
+        s = contextlib.ExitStack()
+        s.enter_context(mock.patch.object(NR, "registered_files", lambda: self.reg))
+        s.enter_context(mock.patch.object(NR.H, "h_argv", lambda man, arm: self.argv.get(arm)))
+        s.enter_context(mock.patch.object(NR.H, "CPUS", tuple(self.cpus)))
+        s.enter_context(mock.patch.object(NR, "CLIENT_CPUS", self.client))
+        s.enter_context(mock.patch.object(NR, "read_build", lambda: (self.k.nbuild, self.k.nrec_sha, None)))
+        return s
+
+    def control(self, d: Path | None = None) -> dict:
+        with self.patched():
+            return NC.control(d or self.dir)
+
+    def main(self, *argv: str) -> tuple[int, str]:
+        buf = io.StringIO()
+        with self.patched(), contextlib.redirect_stdout(buf):
+            rc = NC.main(list(argv))
+        return rc, buf.getvalue()
+
+
+class TheNPilotControl(unittest.TestCase):
+    """bench/n_control.py on a pilot the runner wrote: each registered check both ways, in every arm."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.kit = NPilotKit()
+
+    def fails(self, edit, why: str) -> None:
+        d = self.kit.copy()
+        edit(d)
+        v = self.kit.control(d)
+        self.assertEqual(v["verdict"], "fail", why)
+        self.assertTrue(any(why in x for x in v["reasons"]), (why, v["reasons"]))
+
+    def srv(self, arm, fn):
+        return lambda d: self.kit.edit(d, arm, lambda r: fn(r["servers"][0]))
+
+    def rows(self, arm, fn):
+        return lambda d: self.kit.edit(d, arm, lambda r: [fn(x) for x in r["rows"]])
+
+    def other(self, arm: str) -> tuple[str, str]:
+        k = self.kit.k
+        m = "qwen4" if arm in Q36 else "qwen36"
+        return str(k.new1 if arm in Q36 else k.q36), FILES[m]["architecture"]
+
+    def test_the_clean_pilot_passes_and_records_memory_and_start_times(self):
+        self.assertEqual(self.kit.proc.returncode, 0, self.kit.proc.stdout + self.kit.proc.stderr)
+        v = self.kit.control()
+        self.assertEqual((v["verdict"], v["reasons"]), ("pass", []))
+        self.assertEqual(list(v["counts"]), ARMS)
+        self.assertEqual(v["shares"], {2: 0.256, 3: 0.203})
+        for arm in ARMS:
+            c = v["counts"][arm]
+            self.assertEqual((c["answered"], c["instances"], c["peak_mib"]), (2, 1, 23000), arm)
+            self.assertEqual(len(c["memory"]), 1, arm)
+            m = c["memory"][0]
+            self.assertIsInstance(m["rss_mib"], int, arm)
+            self.assertIsInstance(m["host_available_mib"], int, arm)
+            self.assertGreater(m["ready_s"], 0, arm)
+            self.assertEqual(c["drafted"] > 0, D.is_mtp(arm), arm)
+            for x in self.kit.record(arm)["rows"]:
+                self.assertEqual(sorted(k for k in x if k not in NC.ROW_KEYS), [], arm)
+                self.assertNotIn("stream", x)
+
+    def test_the_shares_are_the_sections_and_half_of_phase_is(self):
+        self.assertEqual(NC.registered_shares(), {2: 0.256, 3: 0.203})
+        self.assertEqual(NP.PILOT_ACCEPT_SHARE, 0.5)
+        sec = NR.section()
+        with mock.patch.object(NR, "section", lambda: sec.replace("0.256 at depth 2", "0.2 at depth 2 ")):
+            self.assertIsNone(NC.registered_shares())
+        with mock.patch.object(NR, "section", lambda: sec + sec):
+            self.assertIsNone(NC.registered_shares())
+        with mock.patch.object(NC.NP, "PILOT_ACCEPT_SHARE", 0.6):
+            self.assertIsNone(NC.registered_shares())
+        with mock.patch.object(NC, "registered_shares", lambda: None):
+            v = self.kit.control()
+        self.assertIn("Phase N's section does not give the share of drafted tokens an MTP arm must accept, once",
+                      v["reasons"])
+
+    def test_an_mtp_arm_that_accepts_less_than_its_depths_share_fails(self):
+        for arm in MTP:
+            least = {2: 0.256, 3: 0.203}[D.depth(arm)]
+            drafted = sum(x["draft_n"] for x in self.kit.record(arm)["rows"])
+            just = -(-int(least * 1000) * drafted // 1000)            # the least count that reaches the share
+            with self.subTest(arm=arm):
+                self.assertGreaterEqual(just / drafted, least)
+                self.assertLess((just - 1) / drafted, least)
+
+                def put(n, r):
+                    r["rows"][0]["draft_n_accepted"], r["rows"][1]["draft_n_accepted"] = n, 0
+                self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: put(just - 1, r)),
+                           f"{arm}: over its 2 prompts it accepted {just - 1} of {drafted} drafted tokens, less than "
+                           f"the registered share {least}")
+                d = self.kit.copy()
+                self.kit.edit(d, arm, lambda r: put(just, r))
+                self.assertEqual(self.kit.control(d)["reasons"], [])
+                self.fails(self.rows(arm, lambda x: x.update(draft_n=0, draft_n_accepted=0)),
+                           f"{arm}: over its 2 prompts it accepted 0 of 0 drafted tokens")
+        # depth 3's share would not pass depth 2
+        a2 = NP.arm("qwen36", 2)
+        drafted = sum(x["draft_n"] for x in self.kit.record(a2)["rows"])
+        n = int(0.21 * drafted)
+        self.fails(lambda d: self.kit.edit(d, a2, lambda r: (r["rows"][0].update(draft_n_accepted=n),
+                                                             r["rows"][1].update(draft_n_accepted=0))),
+                   f"{a2}: over its 2 prompts it accepted {n} of {drafted}")
+
+    def test_a_qwen36_server_that_trims_its_draft_vocabulary_fails(self):
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                def add(d, a=arm):
+                    f = self.kit.log(d, a)
+                    f.write_text(f.read_text() + f"load_tensors: {NP.D2T_LOG}\n")
+                if arm in Q36:
+                    self.fails(add, f"{arm} instance 1: its log holds \"{NP.D2T_LOG}\"")
+                    self.fails(self.srv(arm, lambda s: s["server_log_facts"].update(d2t_trim=True)),
+                               f"{arm} instance 1: its log's facts do not say that it did not trim its draft "
+                               f"vocabulary (True)")
+                    self.fails(self.srv(arm, lambda s: s["server_log_facts"].pop("d2t_trim")),
+                               f"{arm} instance 1: its log's facts do not say")
+                else:
+                    d = self.kit.copy()
+                    add(d)
+                    self.kit.edit(d, arm, lambda r: r["servers"][0]["server_log_facts"].update(d2t_trim=True))
+                    self.assertEqual(self.kit.control(d)["reasons"], [])
+
+    def test_the_runner_reads_the_trim_line_from_the_log(self):
+        k = NPilotKit(conf={"d2t_line": NP.D2T_LOG, "d2t_models": [Q36_NAME]})
+        v = k.control()
+        got = {a: k.record(a)["servers"][0]["server_log_facts"]["d2t_trim"] for a in ARMS}
+        self.assertEqual(got, {a: a in Q36 and D.is_mtp(a) for a in ARMS})
+        for arm in Q36[1:]:
+            self.assertIn(f"{arm} instance 1: its log holds \"{NP.D2T_LOG}\"", v["reasons"])
+        self.assertEqual(len(v["reasons"]), 4, v["reasons"])
+
+    def test_each_server_names_its_arms_file_architecture_and_draft_context(self):
+        for arm in ARMS:
+            f, arch = self.other(arm)
+            with self.subTest(arm=arm):
+                self.fails(self.srv(arm, lambda s: s["server_identity"].update(model_path=f)),
+                           f"{arm} instance 1: its server loaded {f!r}")
+                self.fails(self.srv(arm, lambda s: s["server_identity"].update(arch=arch)),
+                           f"{arm} instance 1: its server log names the architecture {arch!r}, not its file's")
+                # the same name in another directory, as Qwen4's earlier file has, is another file
+                own = self.kit.record(arm)["servers"][0]["server_identity"]["model_path"]
+                twin = str(Path(own).parent.parent / "elsewhere" / Path(own).name)
+                self.fails(self.srv(arm, lambda s: s["server_identity"].update(model_path=twin)),
+                           f"{arm} instance 1: its server log names the model {twin!r}, not its arm's file")
+                self.fails(self.srv(arm, lambda s: s["server_identity"].update(arch=None)),
+                           f"{arm} instance 1: its server log names the architecture None")
+                if D.is_mtp(arm):
+                    self.fails(self.srv(arm, lambda s: s["server_identity"].update(mtp_draft_model=f)),
+                               f"{arm} instance 1: its log creates the MTP draft context against {f!r}")
+                    self.fails(self.srv(arm, lambda s: s["server_identity"].update(mtp_draft_model=None)),
+                               f"{arm} instance 1: its log creates the MTP draft context against None")
+                else:
+                    self.fails(self.srv(arm, lambda s: s["server_identity"].update(mtp_draft_model=f)),
+                               f"{arm} instance 1: a baseline whose log creates an MTP draft context")
+                self.fails(self.srv(arm, lambda s: s["server_identity"].update(commit="abcdef012")),
+                           f"{arm} instance 1:")
+
+    def test_a_server_that_answered_nothing_still_names_its_arms_file(self):
+        for arm in ARMS:
+            f, arch = self.other(arm)
+
+            def extra(r, **ident):
+                s = json.loads(json.dumps(r["servers"][0]))
+                s["instance"] = 2
+                s["server_identity"].update(ident)
+                r["servers"].append(s)
+            with self.subTest(arm=arm):
+                d = self.kit.copy()
+                self.kit.edit(d, arm, extra)
+                self.assertEqual(self.kit.control(d)["reasons"], [])
+                self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: extra(r, model_path=f)),
+                           f"{arm} instance 2: its server log names the model {f!r}, not its arm's file")
+                self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: extra(r, arch=arch)),
+                           f"{arm} instance 2: its server log names the architecture {arch!r}")
+                self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: extra(r, commit="abcdef012")),
+                           f"{arm} instance 2: its server log names commit 'abcdef012', not the build's")
+                if D.is_mtp(arm):
+                    self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: extra(r, mtp_draft_model=None)),
+                               f"{arm} instance 2: its log creates the MTP draft context against None")
+
+    def test_no_qwen36_server_places_a_tensor(self):
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                argv = self.kit.record(arm)["servers"][0]["argv"]
+                self.assertEqual("-ot" in argv, arm in Q4)
+                if arm in Q36:
+                    for flag in ("-ot", "--override-tensor"):
+                        def put(d, a=arm, flag=flag):
+                            self.kit.edit(d, a, lambda r: r["servers"][0]["argv"].extend([flag, "x=CPU"]))
+                        self.fails(put, f"{arm} instance 1: a Qwen3.6 server that places a tensor by -ot")
+                else:
+                    def drop(d, a=arm):
+                        def f(r):
+                            av = r["servers"][0]["argv"]
+                            i = av.index("-ot")
+                            del av[i:i + 2]
+                        self.kit.edit(d, a, f)
+                    self.fails(drop, f"{arm} instance 1:")
+
+    def test_the_rendered_prompt_ends_with_the_templates_opening(self):
+        for arm in ARMS:
+            m = "qwen36" if arm in Q36 else "qwen4"
+            opening = FILES[m]["generation_opening"]
+            with self.subTest(arm=arm):
+                self.assertTrue(self.kit.record(arm)["servers"][0]["n_pilot"]["rendered_tail"].endswith(opening))
+                self.fails(self.srv(arm, lambda s: s["n_pilot"].update(rendered_tail="<|im_start|>assistant\n")),
+                           f"{arm} instance 1: the prompt it renders for the first prompt ends with")
+                self.fails(self.srv(arm, lambda s: s["n_pilot"].update(rendered_tail=None)),
+                           f"{arm} instance 1: the prompt it renders for the first prompt ends with")
+                self.fails(self.srv(arm, lambda s: s["n_pilot"].update(rendered_tail=opening + " ")),
+                           f"{arm} instance 1: the prompt it renders for the first prompt ends with")
+                self.fails(self.srv(arm, lambda s: s.pop("n_pilot")),
+                           f"{arm} instance 1: the prompt it renders for the first prompt ends with")
+        # Qwen3.6's opening ends with a newline that Qwen4's does not have: one is not the other
+        self.assertNotEqual(FILES["qwen36"]["generation_opening"], FILES["qwen4"]["generation_opening"])
+        a36 = Q36[0]
+        self.fails(self.srv(a36, lambda s: s["n_pilot"].update(rendered_tail="x" + FILES["qwen4"]["generation_opening"])),
+                   f"{a36} instance 1: the prompt it renders")
+
+    def test_memory_and_the_start_time_are_recorded(self):
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                self.fails(self.srv(arm, lambda s: s["n_pilot"].update(rss_mib=None)),
+                           f"{arm} instance 1: its resident memory and the host's available memory are not recorded")
+                self.fails(self.srv(arm, lambda s: s["n_pilot"].update(host_available_mib=None)),
+                           f"{arm} instance 1: its resident memory and the host's available memory are not recorded")
+                self.fails(self.srv(arm, lambda s: s.pop("n_ready_s")),
+                           f"{arm} instance 1: its time from start to ready is not recorded")
+
+    def test_each_response_carries_reasoning_text(self):
+        for arm in ARMS:
+            tag = self.kit.record(arm)["rows"][1]["tag"]
+            with self.subTest(arm=arm):
+                for v in (0, None):
+                    self.fails(lambda d, a=arm, v=v: self.kit.edit(d, a, lambda r: r["rows"][1].update(n_reasoning_chars=v)),
+                               f"{arm} {tag}: its response carries no reasoning text")
+
+    def test_the_parameters_the_baseline_and_the_margin(self):
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                if D.is_mtp(arm):
+                    for key in ("n_max", "n_min", "p_min", "backend_sampling"):
+                        self.fails(self.srv(arm, lambda s: s["server_log_facts"]["spec_params"].update({key: "7"})),
+                                   f"{arm} instance 1:")
+                else:
+                    self.fails(self.rows(arm, lambda x: x.update(draft_n=4)),
+                               f"{arm}: a baseline whose request drafted tokens")
+                    self.fails(self.srv(arm, lambda s: s["server_log_facts"].update(spec_lines=3)),
+                               f"{arm} instance 1:")
+                top = NP.CUDA_MIB - NP.MARGIN_MIB
+                self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: r["load_pilot"].update(peak_mib=top + 1)),
+                           f"{arm}: peak {top + 1} MiB, not at least 512 MiB under the 24123 MiB CUDA reports")
+                d = self.kit.copy()
+                self.kit.edit(d, arm, lambda r: r["load_pilot"].update(peak_mib=top))
+                self.assertEqual(self.kit.control(d)["reasons"], [])
+                self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: r["load_pilot"].update(peak_mib=None)),
+                           f"{arm}: peak None MiB")
+
+    def test_the_stream_the_kept_keys_and_the_prompts(self):
+        for arm in ARMS:
+            tag = self.kit.record(arm)["rows"][0]["tag"]
+            with self.subTest(arm=arm):
+                def one(fn, a=arm):
+                    return lambda d: self.kit.edit(d, a, lambda r: fn(r["rows"][0]))
+                self.fails(one(lambda x: x.update(stream_ok=False)),
+                           f"{arm} {tag}: its stream breaks the registration's rules")
+                self.fails(one(lambda x: x.update(streamed=False)),
+                           f"{arm} {tag}: a request of a streamed arm was not streamed")
+                self.fails(one(lambda x: x.update(predicted_ms=12.5)), f"{arm} {tag}: the row keeps ['predicted_ms']")
+                self.fails(one(lambda x: x.update(stream={"first_answer_ms": 3.0})),
+                           f"{arm} {tag}: the row keeps ['stream']")
+                self.fails(one(lambda x: x.update(tag="another")), f"{arm}: another is not a request of the pilot's list")
+                self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: r["rows"].pop()),
+                           f"{arm} {self.kit.record(arm)['rows'][1]['tag']}: not answered within")
+                self.fails(lambda d, a=arm: (d / "n1" / f"{a}__rep0.json").unlink(), f"{arm}: no record")
+
+    def test_the_drivers_records(self):
+        def env(a, b):
+            return lambda d: (d / "env.txt").write_text((d / "env.txt").read_text().replace(a, b))
+        self.fails(env("pilot: load-n1 ", "pilot: load-i1 "), "env.txt does not record a Phase N load pilot")
+        self.fails(env("Qwen3.6's file: ", "Qwen3.5's file: "), "env.txt does not record the three model files")
+        self.fails(env("checked: 3 files", "checked: 2 files"), "env.txt does not record the three model files")
+        self.fails(env("git: ", "got: "), "env.txt records no commit")
+        self.fails(lambda d: (d / "RUN_COMPLETE").unlink(), "the driver did not write RUN_COMPLETE")
+        self.fails(lambda d: (d / "STOPPED.txt").write_text("a hang\n"), "the pilot was stopped: a hang")
+        for f in ("LOAD_STOPPED.json", "HANG.json", "DRIVER_GONE.json", "CRASH_GATE_FAILED"):
+            self.fails(lambda d, f=f: (d / "n1" / f).write_text("{}"), f"({f})")
+        self.fails(lambda d: (d / "n1" / "RUN_COMPLETE.json").unlink(), "the runner wrote neither")
+
+        def man(**kw):
+            def f(d):
+                p = d / "n1" / "manifest.json"
+                m = json.loads(p.read_text())
+                m.update(kw)
+                p.write_text(json.dumps(m))
+            return f
+        for kw, key in (({"n_build": False}, "n_build"), ({"d2t_log": "another line"}, "d2t_log"),
+                        ({"model2_drop": []}, "model2_drop"), ({"model2_suffix": "-q"}, "model2_suffix"),
+                        ({"max_tokens": 1024}, "max_tokens"), ({"load_pilot": False}, "load_pilot"),
+                        ({"stream": False}, "stream"), ({"build_tree": "0" * 40}, "build_tree"),
+                        ({"arm_arch": {}}, "arm_arch"), ({"kv": "f16"}, "kv")):
+            self.fails(man(**kw), f"n1/manifest.json is not the registered pilot: ['{key}']")
+        self.fails(man(alt_target2_files=[]), "n1/manifest.json: alt_target2_files hash to {}")
+        self.fails(man(server_lib_sha256={}), "n1/manifest.json: the libraries beside the binary are not the record's")
+
+    def test_require_reads_the_control_again(self):
+        d = self.kit.copy()
+        rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha)
+        self.assertEqual(rc, 1)
+        self.assertIn("has no n_control.json: run bench/n_control.py on it", out)
+        rc, out = self.kit.main(str(d))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Phase N load pilot, nload_20261217_000000: pass", out)
+        self.assertEqual(json.loads((d / "n_control.json").read_text())["verdict"], "pass")
+        with mock.patch.object(NC.G, "pilot_commit_problems", lambda a, b: [] if a == b else [f"{a} is not {b}"]):
+            rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha)
+            self.assertEqual((rc, out.split()[0]), (0, "pass"), out)
+            rc, out = self.kit.main("--require", str(d), "--commit", "cd" * 20)
+            self.assertEqual(rc, 1)
+            self.assertIn("refused: " + "ab" * 20 + " is not " + "cd" * 20, out)
+            self.kit.edit(d, Q36[1], lambda r: r["rows"][0].update(n_reasoning_chars=0))
+            rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha)
+            self.assertEqual(rc, 1)
+            self.assertIn("n_control.json is not what the records give now", out)
+            self.assertIn("the control fails: ", out)
+            rc, out = self.kit.main(str(d))
+            self.assertEqual(rc, 1)
+            self.assertIn("- fails: ", out)
+            rc, out = self.kit.main("--require", str(d), "--commit", self.kit.sha)
+            self.assertEqual(rc, 1)
+            self.assertNotIn("is not what the records give now", out)
+            d2 = self.kit.copy()
+            (d2 / "env.txt").write_text((d2 / "env.txt").read_text().replace(" 0 modified", " 2 modified"))
+            self.kit.main(str(d2))
+            rc, out = self.kit.main("--require", str(d2), "--commit", self.kit.sha)
+            self.assertEqual(rc, 1)
+            self.assertIn("the pilot ran with 2 modified tracked files", out)
+        self.assertEqual(self.kit.main("--require", str(d))[0], 2)
+        self.assertEqual(self.kit.main()[0], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

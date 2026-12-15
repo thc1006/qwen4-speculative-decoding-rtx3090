@@ -52,6 +52,10 @@ CONF (JSON):
   max_tokens    tokens generated (default: the request's max_tokens)
   build         the startup line's `build N (commit)` (default 12992 (a274a3948),
                 the stock build's)
+  arch_of       Phase N: {a model file's name: the architecture its loader line names}
+  opening_of    Phase N: {a model file's name: what the prompt /apply-template renders ends with};
+                without it /apply-template answers 404
+  d2t_line, d2t_models  Phase N: a line an MTP server logs when its model's name is listed
   m_lines       Phase M: the lines its harness reads besides these, as the #33778
                 server writes them: `load_model: loading model '<-m>'`, an MTP
                 arm's `creating MTP draft context against the target model
@@ -174,6 +178,14 @@ class Server:
             self.log(f"srv    load_model: loading model '{self.model}'")
         self.log(f"llama_model_loader: loaded meta data with 70 key-value pairs and 912 tensors from {self.model} "
                  f"(version GGUF V3 (latest))")
+        # Phase N: the architecture of the file loaded, by the file's name, and the line a server logs
+        # when it trims its draft vocabulary
+        arch = (c.get("arch_of") or {}).get(Path(self.model).name)
+        if arch:
+            self.log(f"llama_model_loader: - kv   0:                       general.architecture str              = "
+                     f"{arch}")
+        if self.mtp and c.get("d2t_line") and Path(self.model).name in (c.get("d2t_models") or []):
+            self.log(f"load_tensors: {c['d2t_line']}")
         if c.get("degrade_outside"):
             self.log("spec common_specu: Drafts may degrade: the draft context missed prompt positions")
         ubl = c.get("n_ubatch_log", self.ub)
@@ -264,6 +276,11 @@ def make_handler(sv: Server):
             b = json.loads(self.rfile.read(n) or b"{}")
             if self.path == "/v1/chat/completions":
                 self.chat(b)
+            elif self.path == "/apply-template" and (sv.conf.get("opening_of") or {}).get(Path(sv.model).name) is not None:
+                # Phase N: the prompt this server renders, ending with its file's template's opening
+                msgs = b.get("messages") or []
+                body = "".join(f"<|im_start|>{m.get('role')}\n{m.get('content')}<|im_end|>\n" for m in msgs)
+                self.reply(200, {"prompt": body + sv.conf["opening_of"][Path(sv.model).name]})
             else:
                 self.reply(404, {"error": "no"})
 
