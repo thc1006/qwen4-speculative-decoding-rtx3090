@@ -30,6 +30,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
+import disclosures as DS  # noqa: E402
 import i_results as IR  # noqa: E402
 import j_report as JR  # noqa: E402
 import j_results as JRS  # noqa: E402
@@ -59,7 +60,7 @@ PHASES_WITH_J = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+J\b")
 ELSEWHERE = ("0.9996", "1.3536")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py freezes
-README_OUTSIDE_SHA = "04612a50f9e747a99c226392647e5a167ab912f075c67d63084e86d890460d5a"
+README_OUTSIDE_SHA = "d9a841f7aec76236d63ad34bb1735b42b37490370dbc1c9d781f746880f6fd65"
 XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
 BASE, O1, NOSTREAM = JR.BASE, JR.O1, JR.NOSTREAM
 N1, N2, N3 = JR.NEW[1], JR.NEW[2], JR.NEW[3]
@@ -100,7 +101,7 @@ def outside(text: str) -> str:
     """`text` with every part analysis/i_results.py, analysis/m_results.py, analysis/j_results.py and
     analysis/k_results.py print taken out."""
     for block in (list(IR.texts(I_RUN).values()) + list(MR.texts(M_RUN).values())
-                  + list(JRS.texts(RUN).values()) + list(KRS.texts(K_RUN).values())):
+                  + list(JRS.texts(RUN).values()) + list(KRS.texts(K_RUN).values()) + list(DS.texts().values())):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 
@@ -709,7 +710,8 @@ class TheTexts(unittest.TestCase):
         h = text[text.index("\n### H: "):text.index("\n### M: ")]
         self.assertEqual(h.count("\n\n" + t["README.md, Phase H's setting"] + "\n\n"), 1)
         self.assertEqual(text.count(t["README.md, not covered: sessions"] + "\n" + t["README.md, not covered: long "
-                                                                                     "prompts"] + "\n\n## How"), 1)
+                                                                                     "prompts"] + "\n"
+                                    + DS.texts()["README.md, not covered: length"] + "\n"), 1)
 
     def test_phase_ms_and_phase_is_paragraphs_on_later_phases_carry_phase_js_move(self):
         # each says, once, where Phase J moved requests of 65,536 tokens or more, in j_results.py's words,

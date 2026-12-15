@@ -117,6 +117,23 @@ H, M, I, J and K have run. Phases G, H, M, I, J and K ran at stock clocks.
   than 2 % lower. The energy is NVML's reading of the board alone, with no
   external meter, in one session; no setting changes. Measured at stock
   clocks. [K](#k-the-power-limit-decode-rate-and-board-energy)
+- **MTP changed the generated text, and most of the text generated was
+  reasoning.** With greedy decoding and thinking on, MTP's response was the
+  same text as no speculation's in 3 % of request pairs at depth 1 and 6 % at
+  depth 2 in Phases H, M, I and K, 5 to 10 % in Phase A and none of 96 in
+  Phase J. Each depth gave its own text: on Phase M's 100 prompts no two
+  depths gave the same text for more than 6, but depths 4 and 5, which gave it
+  for all 100; the two MTP heads gave the same text at each depth. So the
+  rates compare different responses, and the quality of the text was not
+  scored. With responses of up to 512 tokens, 53 to 56 % of each setting's
+  responses in Phases H, M and K and 60 to 65 % in Phase A ran to the cap, and
+  21 to 25 % and 35 to 42 % ended without an answer; reasoning was 62 to 66 %
+  and 74 to 76 % of the characters generated. In Phase I, with up to 2,048
+  tokens, 6 to 10 % ran to the cap and 2 to 4 % ended without an answer. With
+  thinking off, in Phase D2, MTP ran at 1.3081, 1.3645 and 1.1401 times the
+  rate without speculation at depths 1, 2 and 4, against Phase A's 1.3058,
+  1.3536 and 1.1366 with thinking on. [Not
+  covered](#what-these-results-do-not-cover)
 - **At long context, an f16 K/V cache decoded faster than q8_0 in this
   build.** With 131,072 tokens in the cache, decoding kept 0.80 of its
   empty-cache rate with f16 and 0.48 with q8_0. At that length f16 peaked at
@@ -1055,6 +1072,43 @@ offsets.
   and 2 in Phase G and, in Phase J, the old file at depth 1 and the new file
   at depths 1 to 3. Phase B filled the cache to 131,072 tokens with
   llama-bench's random tokens.
+- Responses of one length. Within a response MTP was fastest at the start: in
+  Phase I, over the same responses of 512 tokens or more, tokens 257 to 512
+  ran at 0.9702, 0.9306, 0.9260 and 0.8998 of the rate over tokens 2 to 64 at
+  depths 1 to 4, and at 1.0001 without speculation. So a setting whose
+  responses stop sooner, or a set of prompts with shorter responses, shows a
+  larger gain: in Phase M, on the prompts at which every response of a depth
+  and of no speculation ran to 512 tokens, the new file ran at 1.2518, 1.3552,
+  1.3386, 1.3023 and 1.2417 times the rate without speculation at depths 1 to
+  5, and on the other prompts at 1.3203, 1.5279, 1.5863, 1.5920 and 1.5644.
+  Phases M and K do not separate the position in a response from the kind of
+  prompt.
+- Requests that share a prompt prefix. Every server ran with the prompt cache
+  off (`--no-cache-prompt`) and no request reused a cached prompt, so every
+  request processed its whole prompt. On those terms, in Phase J the new file
+  at depth 2 took 21.68 s a request on average at 65,536 tokens against
+  21.15 s without speculation, and 37.19 s against 35.27 s at 113,664: MTP
+  made the prompt 1.09 and 1.10 times as long, and its faster decoding makes
+  up for that only in responses of about 580 and 1,050 tokens or more, which
+  were not run.
+- Other prompts. Phase A2 ran Phase A's 40 prompts again, and their per-prompt
+  ratios correlate at 0.9998 over the 160 pairs of depth and prompt, so A2
+  repeats the timing, not the prompts. Phases H, M, I and K ran the same 100
+  prompts and Phases G and J the same eight documents; no set was held out to
+  test a depth chosen on them, and the choice follows the mix: on Phase M's
+  prompts code and maths ran fastest at depth 5 and brainstorming, creative
+  writing and general questions at depth 2.
+- Runs that crashed and ran again. In Phases A to F an arm-run that crashed
+  was discarded whole and run again after the last block: 123 of 432
+  speculative arm-runs and 25 of 143 without speculation crashed, and 3 of
+  Phase A's 33 complete cells and 20 of Phase F's 86 were answered by such a
+  run. The prompts a crashed arm-run had answered ran at 0.9945 to 1.0008 of
+  its rerun's rate on the same prompts, by phase; a cell with no complete
+  arm-run was left out. With the clock offsets a setting did not always repeat
+  its own text: 67 of 14,800 requests in Phases A to F, one at a time,
+  differed from their setting's most common text for the prompt, and none of
+  26,352 at stock clocks in Phases G to K. The prompt sets differ, so this
+  does not attribute the difference to the offsets.
 
 ## How the measurements are made
 
@@ -1066,6 +1120,46 @@ observation. Conditions run in rounds whose order alternates, cycles or is
 drawn at random, so that drift over a session (temperature, page cache,
 clocks) falls on every condition alike. A condition that crashes or runs out
 of memory is reported as that.
+
+**Server.** Each setting ran its own llama-server, pinned to vCPUs 0 to 7 with
+8 threads, every layer on the card, flash attention on, the n-gram table
+copied into process memory (`--load-mode none`), one slot, the prompt cache
+off (`--no-cache-prompt`) and the K/V cache in q8_0 with a context of 16,384
+tokens; in Phases G and J the K/V cache was f16 and the context 114,688
+tokens, and in Phase D3 the settings with 4 and 8 requests in flight had 4 and
+8 slots over 65,536 and 131,072 tokens. These are the command lines each
+arm-run's file records. The requests, from `bench/retest_runner.py`, used
+temperature 0 and seed 42 and the chat template's default for thinking, unless
+a phase turned thinking off; each server answered a short warm-up, one request
+for each request in flight, before its measured ones.
+
+**Estimator.** The rate compared is llama-server's decode rate over each
+response: the tokens it generated over its decode time, prompt processing left
+out. A ratio between two settings, such as "1.4338 times as fast", is the
+geometric mean over prompts of each prompt's mean, over blocks, of the ratio
+of the two settings' rates in the same block, so every prompt weighs the same
+whatever the length of its responses. Pooled instead, as all tokens generated
+over all decode time, every MTP figure is lower, and more so at the deeper
+depths: in Phase M, the new file ran at 1.2701, 1.3930, 1.3896, 1.3589 and
+1.2978 times the rate without speculation at depths 1 to 5, against the
+1.2849, 1.4338, 1.4523, 1.4399 and 1.3938 of the per-prompt measure, and in
+Phase I at 1.2555, 1.3605, 1.3473 and 1.2954 at depths 1 to 4, against 1.2868,
+1.4392, 1.4550 and 1.4393. Pooled, depth 4 in Phase M ran at 0.9755 of depth 2
+(95 % bootstrap over prompts: 0.9534 to 0.9971), where the per-prompt figure,
+1.0042, separated neither; depth 2 has the highest pooled figure in both
+phases, so the depth chosen is the same by either measure. The registrations
+fixed the per-prompt measure, and the README quotes it unless it says
+"weighted by tokens".
+
+**Intervals.** An interval comes from two terms: how the ratio varies between
+prompts, read as a sample of prompts like them, and how it varies between
+blocks. In each of the 31 comparisons of an MTP depth with no speculation in
+Phases H, M, I and K (each power limit apart), the prompt term was at least
+92 % of the squared standard error, so "not shown" says the ratio could differ
+on other prompts of the kind, and with the prompts held fixed an interval
+would be far narrower. Each phase corrects its intervals for the comparisons
+within one question (Bonferroni within a family) and not across questions or
+phases, which is why the levels the README gives differ.
 
 ## Host, build and weights
 

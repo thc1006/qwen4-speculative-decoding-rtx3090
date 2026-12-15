@@ -1,0 +1,224 @@
+"""The README parts analysis/disclosures.py prints: the estimator and the intervals, the text and the
+reasoning, and what the results do not cover.
+
+Each committed part is the script's output byte for byte and stands once, where it belongs. The figures
+the script computes from the runs are recomputed here by a second route where one exists: the per-prompt
+figures are the committed reports', the pooled figures and the text counts are summed here from the rows,
+and the crash counts are the runs' files. The script stops, printing nothing, when the figures do not fit
+a sentence's words; each such check has a test here.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "analysis"))
+import disclosures as DS  # noqa: E402
+
+ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
+NEW = "-pr33778-mtp1207"
+
+
+def readme() -> str:
+    return (ROOT / "README.md").read_bytes().decode("utf-8")
+
+
+def section(text: str, heading: str) -> str:
+    i = text.index("\n" + heading + "\n")
+    j = text.find("\n## ", i + 1)
+    return text[i:j if j > 0 else len(text)]
+
+
+def json_rows(run: str, arm: str) -> list[dict]:
+    """The rows of an arm's complete arm-runs, read here apart from the script (Phases H, M and I had no
+    crash, so every arm-run is its first)."""
+    out = []
+    for f in sorted((ROOT / "results" / run / "sq1").glob(f"{arm}__rep*.json")):
+        d = json.loads(f.read_text(encoding="utf-8"))
+        assert d["arm"] == arm and not d.get("crashed"), f
+        for r in d["rows"]:
+            out.append((int(re.search(r"__rep(\d+)\.json$", f.name).group(1)), r))
+    return out
+
+
+class TheTexts(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            cls.t, cls.stopped = DS.texts(), None
+        except SystemExit as e:
+            cls.t, cls.stopped = {}, str(e)
+
+    def setUp(self):
+        self.assertIsNone(self.stopped, self.stopped)
+
+    def test_the_script_runs_and_prints_each_text(self):
+        p = subprocess.run([sys.executable, str(ROOT / "analysis" / "disclosures.py")], cwd=ROOT,
+                           capture_output=True, timeout=600, env=ENV)
+        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace")[-400:])
+        self.assertEqual(p.stdout.decode("utf-8"), "".join(f"<!-- {k} -->\n{v}\n\n" for k, v in self.t.items()))
+
+    def test_each_part_stands_once_where_it_belongs(self):
+        text = readme()
+        for name, block in self.t.items():
+            with self.subTest(part=name):
+                self.assertEqual(text.count(block), 1)
+        found = text[text.index("\n## What it found\n"):text.index("\n## Phases\n")]
+        self.assertIn("\n" + self.t["README.md, the text and the reasoning"] + "\n- **At long context, an f16", found)
+        nc = section(text, "## What these results do not cover")
+        tail = "\n".join(self.t[f"README.md, not covered: {k}"] for k in
+                         ("length", "the prompt cache", "shared prompts", "retried runs"))
+        self.assertTrue(nc.endswith("\n" + tail + "\n"), nc[-300:])
+        how = section(text, "## How the measurements are made")
+        self.assertTrue(how.endswith("\n\n" + self.t["README.md, the server"] + "\n\n"
+                                     + self.t["README.md, estimator and intervals"] + "\n"))
+
+    def test_the_per_prompt_figures_are_the_reports(self):
+        m = (ROOT / "analysis" / "m_report_m1_20261210_164550.md").read_text(encoding="utf-8")
+        i = (ROOT / "analysis" / "i_report_i1_20261212_075103.md").read_text(encoding="utf-8")
+        est = DS.estimators()
+        for n, (g, _) in est["M"].items():
+            self.assertIn(f"| spec-mtpe-n{n}{NEW} against baseline{NEW} | 100 | 10 | {g:.4f} |", m)
+        got = [f"{est['I'][n][0]:.4f}" for n in (1, 2, 3, 4)]
+        self.assertEqual(got, ["1.2868", "1.4392", "1.4550", "1.4393"])
+        for x in got:
+            self.assertIn(x, i)
+
+    def test_the_pooled_figures_are_the_rows_sums(self):
+        # tokens over decode time, summed here over every (prompt, block) pair both counted in
+        for run, ph, n in (("m1_20261210_164550", "M", 2), ("m1_20261210_164550", "M", 5),
+                           ("i1_20261212_075103", "I", 4)):
+            a = {(b, r["tag"]): r for b, r in json_rows(run, f"spec-mtpe-n{n}{NEW}")}
+            z = {(b, r["tag"]): r for b, r in json_rows(run, f"baseline{NEW}")}
+            ok = [k for k in a if k in z and all(DS.counts(x[k]) for x in (a, z))]
+            want = (sum(a[k]["predicted_n"] for k in ok) / sum(a[k]["predicted_ms"] for k in ok)) / \
+                (sum(z[k]["predicted_n"] for k in ok) / sum(z[k]["predicted_ms"] for k in ok))
+            self.assertAlmostEqual(DS.estimators()[ph][n][1], want, places=12)
+
+    def test_the_text_counts_are_the_rows(self):
+        run = "m1_20261210_164550"
+        for arm, base in ((f"spec-mtpe-n2{NEW}", f"baseline{NEW}"), (f"spec-mtpe-n4{NEW}", f"spec-mtpe-n5{NEW}")):
+            a = {(b, r["tag"]): r for b, r in json_rows(run, arm)}
+            z = {(b, r["tag"]): r for b, r in json_rows(run, base)}
+            same = sum((a[k]["reasoning_content"], a[k]["content"]) == (z[k]["reasoning_content"], z[k]["content"])
+                       for k in a)
+            self.assertEqual(DS.same_text("M", arm, base), (same, len(a)))
+        # reasoning and answer are compared apart: an answer moved into the reasoning is a different text
+        self.assertNotEqual(DS.text({"reasoning_content": "ab", "content": ""}),
+                            DS.text({"reasoning_content": "a", "content": "b"}))
+
+    def test_the_crash_counts_are_the_files(self):
+        cr = DS.crashes()
+        a = ROOT / "results" / "a_20261205_144004"
+        retried = sorted(p.name for p in a.iterdir() if p.is_dir() and p.name.startswith("retry"))
+        self.assertGreaterEqual(len(retried), cr["A"]["retried"])
+        self.assertEqual((cr["A"]["cells"], cr["F"]["cells"]), (36, 100))
+        self.assertEqual(sum(c["spec"] for c in cr.values()) + sum(c["base"] for c in cr.values()),
+                         sum(len(c["tried"]) for ph in DS.OFFSETS for c in DS.cells(ph).values()))
+
+    def test_every_server_ran_without_the_prompt_cache(self):
+        srv = DS.server()
+        self.assertEqual(set(srv), set(DS.PHASES))
+        self.assertEqual({v[1] for ph in ("G", "J") for v in srv[ph]}, {"f16"})
+        self.assertEqual({v[0] for ph in ("G", "J") for v in srv[ph]}, {"114688"})
+
+    def test_the_keys_name_the_block(self):
+        # (arm, block, prompt): without the block, the blocks of one arm would collapse into one row
+        rows = DS.rows("M")
+        self.assertEqual(len(DS.index(rows)), len(rows))
+        with self.assertRaises(SystemExit):
+            DS.index(rows[:2] + rows[:1])
+
+
+class TheTextsRefuse(unittest.TestCase):
+    """analysis/disclosures.py stops when the figures do not fit its words."""
+
+    def refused(self, name: str, value, why: str) -> None:
+        with mock.patch.object(DS, name, lambda *a, **k: value):
+            with self.assertRaises(SystemExit) as e:
+                DS.texts()
+        self.assertIn(why, str(e.exception))
+
+    def test_a_pooled_figure_above_the_per_prompt_one(self):
+        e = dict(DS.estimators())
+        e["M"] = {**e["M"], 3: (1.4523, 1.46)}
+        self.refused("estimators", e, "pooled figure at depth 3 is not below")
+
+    def test_another_depth_highest_pooled(self):
+        e = dict(DS.estimators())
+        e["I"] = {**e["I"], 3: (1.4550, 1.37)}
+        self.refused("estimators", e, "pooled figures do not put depth 2 highest")
+
+    def test_depth_4_not_shown_below_depth_2(self):
+        e = dict(DS.estimators())
+        e["M4/2"] = (1.0042, 0.9755, 0.9534, 1.0010)
+        self.refused("estimators", e, "pooled depth 4 against depth 2")
+
+    def test_the_heads_giving_different_texts(self):
+        d = dict(DS.depth_text())
+        d[("spec-mtpe-n2-pr33778", f"spec-mtpe-n2{NEW}")] = 99
+        self.refused("depth_text", d, "the two heads' texts differ")
+
+    def test_depths_4_and_5_differing(self):
+        d = dict(DS.depth_text())
+        d[(f"spec-mtpe-n4{NEW}", f"spec-mtpe-n5{NEW}")] = 98
+        self.refused("depth_text", d, "depths 4 and 5")
+
+    def test_a_rate_by_position_not_falling_with_depth(self):
+        p = dict(DS.positions())
+        p[f"spec-mtpe-n3{NEW}"] = (0.95, 330)
+        self.refused("positions", p, "rate by position")
+
+    def test_the_capped_prompts_gaining_more(self):
+        c = dict(DS.capped_split())
+        c[2] = (1.6, 1.5279, 53)
+        self.refused("capped_split", c, "capped prompts")
+
+    def test_mtp_not_slower_end_to_end(self):
+        e = dict(DS.end_to_end())
+        lv = min(e)
+        e[lv] = (22.0, 21.68, 582.0, 1.09)
+        self.refused("end_to_end", e, "not slower end to end")
+
+    def test_another_fastest_depth_by_kind(self):
+        b = dict(DS.best_depth_by_kind())
+        b["code"] = 4
+        self.refused("best_depth_by_kind", b, "fastest depth by kind")
+
+    def test_a_setting_at_stock_clocks_not_repeating_its_text(self):
+        self.refused("repeat_text", {"offsets": [67, 14800], "stock": [1, 26352]}, "did not repeat its own text")
+
+    def test_a_server_with_the_prompt_cache(self):
+        c = {k: dict(v) for k, v in DS.cells("G").items()}
+        k0 = next(iter(c))
+        c[k0]["res"] = {**c[k0]["res"], "argv": [a for a in c[k0]["res"]["argv"] if a != "--no-cache-prompt"]}
+        real = DS.cells.__wrapped__
+        with mock.patch.object(DS, "cells", lambda ph: c if ph == "G" else real(ph)):
+            DS.server.cache_clear()
+            try:
+                with self.assertRaises(SystemExit) as e:
+                    DS.server()
+            finally:
+                DS.server.cache_clear()
+        self.assertIn("prompt cache on", str(e.exception))
+
+    def test_another_servers_settings(self):
+        srv = dict(DS.server())
+        srv["H"] = [("32768", "q8_0", "q8_0", "8", "0-7", "none", "1")]
+        self.refused("server", srv, "the servers' settings are not the ones the text lists")
+
+    def test_a_wrapped_line_that_reads_as_a_list(self):
+        with self.assertRaises(SystemExit):
+            DS.para("x " * 39 + "2. y")
+        self.assertEqual(DS.para("x " * 38 + "92 % y").split("\n")[1], "92 % y")
+
+
+if __name__ == "__main__":
+    unittest.main()

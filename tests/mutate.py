@@ -11596,6 +11596,44 @@ MUTATIONS += [
      'tests.test_phase_k.TheDriverRunsK1.test_the_addenda_guard_is_narrowed_to_a_requests_limit_and_the_hang'),
 ]
 
+# analysis/disclosures.py: the README's estimator, intervals, text, server and limits
+_DS = 'analysis/disclosures.py'
+_DST = 'tests.test_disclosures.'
+MUTATIONS += [
+    ("the pooled figure divides the arm's tokens by the baseline's time",
+     _DS, '    return (an / ams) / (bn / bms)\n', '    return (an / bms) / (bn / bms)\n',
+     _DST + 'TheTexts.test_the_pooled_figures_are_the_rows_sums'),
+    ("the per-prompt figure takes each prompt's first block instead of its mean over blocks",
+     _DS, '    return math.exp(sum(sum(v) / len(v) for v in pp.values()) / len(pp))\n',
+     '    return math.exp(sum(v[0] for v in pp.values()) / len(pp))\n',
+     _DST + 'TheTexts.test_the_per_prompt_figures_are_the_reports'),
+    ("the text joins reasoning and answer without a separator",
+     _DS, '    return (r.get("reasoning_content") or "") + "\\x00" + (r.get("content") or "")\n',
+     '    return (r.get("reasoning_content") or "") + (r.get("content") or "")\n',
+     _DST + 'TheTexts.test_the_text_counts_are_the_rows'),
+    ("a row's key leaves out the block",
+     _DS, '        k = (r["_arm"], r["_block"], pkey(r))\n', '        k = (r["_arm"], pkey(r))\n',
+     _DST + 'TheTexts.test_the_script_runs_and_prints_each_text'),
+    ("a pooled figure above the per-prompt one is printed",
+     _DS, '            need(p < g, f"Phase {ph}\'s pooled figure', '            need(True or p < g, f"Phase {ph}\'s pooled figure',
+     _DST + 'TheTextsRefuse.test_a_pooled_figure_above_the_per_prompt_one'),
+    ("a server with the prompt cache on is let through",
+     _DS, '            need("--no-cache-prompt" in argv,', '            need(True,',
+     _DST + 'TheTextsRefuse.test_a_server_with_the_prompt_cache'),
+    ("the late window of the rate by position starts at 128",
+     _DS, '        for a, b in ((1, 64), (256, 512)):\n', '        for a, b in ((1, 64), (128, 512)):\n',
+     _DST + 'TheTexts.test_each_part_stands_once_where_it_belongs'),
+    ("the settings of the short-prompt phases are not checked",
+     _DS, '         and all(srv[ph] == [short] for ph in PHASES if ph not in ("G", "J", "D3")),\n', '         ,\n',
+     _DST + 'TheTextsRefuse.test_another_servers_settings'),
+    ("the heads' texts are not checked",
+     _DS, '    need(heads == [100, 100, 100], "the two heads\' texts differ at some depth")\n', '',
+     _DST + 'TheTextsRefuse.test_the_heads_giving_different_texts'),
+    ("the fastest depth by kind is not checked",
+     _DS, '    need([bk[k] for k in ("code", "math")] == [5, 5]', '    need(True or [bk[k] for k in ("code", "math")] == [5, 5]',
+     _DST + 'TheTextsRefuse.test_another_fastest_depth_by_kind'),
+]
+
 def tracked() -> list[str]:
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
                          text=True, check=True).stdout
