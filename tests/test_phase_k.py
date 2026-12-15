@@ -643,6 +643,9 @@ def synthetic(limit: int = 350, label: str = "b02", arm: str = BASE, t0: float =
     marks = {lab + "start": [{"t_before": t0 + 9.0, "t_after": t0 + 9.001, "mj": 1_000_000, "error": None}],
              lab + "end": [{"t_before": end_t + 0.5, "t_after": end_t + 0.501, "mj": 1_000_000 + 300 * 1000 *
                             (end_t + 0.5 - t0 - 9.0), "error": None}]}
+    # each mark as bench/k_sampler.py's `mark` takes it: field 186 read just before the counter
+    for xs in marks.values():
+        xs[0].update(field_mw=300000.0, field_t_mid=xs[0]["t_before"] - 0.001)
     field = [(t0 - 1 + 0.1 * i, 300.0, i % 5 == 0, "") for i in range(int((end_t + 4 - t0) * 10))]
     state = [{"t": t0 - 1 + i, "enforced_mw": limit * 1000.0, "reasons": float(K2.SW_THERMAL | K2.SW_POWER_CAP),
               "temp_c": 70.0, "fan_pct": 60.0, "sm_mhz": 1800.0, "mem_mhz": 9501.0, "pstate": 2.0}
@@ -872,7 +875,7 @@ def write_pilot(root: Path) -> Path:
                 state.append(f"{r['t']:.6f},{lim * 1000},{int(r['enforced_mw'])},1800,1800,9501,70,60,2,36,5")
             for lab, xs in s["marks"].items():
                 x = xs[0]
-                marks.append(f"{lab},{x['t_before']:.6f},{x['t_after']:.6f},{int(x['mj'])},300000,{x['t_before']},")
+                marks.append(f"{lab},{x['t_before']:.6f},{x['t_after']:.6f},{int(x['mj'])},{int(x['field_mw'])},{x['field_t_mid']:.6f},")
             t += 40
     plines.append("2000-01-01T00:00:00+00:00\tpilot_end\tset 420 W\ttry 1\trc 0\tpower.limit, enforced.power.limit "
                   "420.00, 420.00\tNVML enforced 420000 mW\tread back after 0.50 s (2 reads)")
@@ -2137,7 +2140,9 @@ class TheWindowsByTheSchedule(unittest.TestCase):
             KS.STATE_HEAD + "\n" + "".join(f"{r['t']:.6f},0,{int(r['enforced_mw'])},0,0,0,70,60,2,0,5\n"
                                            for r in smp["state"]))
         (run / "sampler" / "marks.csv").write_text(
-            KS.MARKS_HEAD + "\n" + "".join(f"{lb},{x['t_before']:.6f},{x['t_after']:.6f},{int(x['mj'])},300000,0,\n"
+            KS.MARKS_HEAD + "\n" + "".join(f"{lb},{x['t_before']:.6f},{x['t_after']:.6f},{int(x['mj'])},"
+                                           f"{'' if x.get('field_mw') is None else int(x['field_mw'])},"
+                                           f"{'' if x.get('field_t_mid') is None else format(x['field_t_mid'], '.6f')},\n"
                                            for lb, xs in smp["marks"].items() for x in xs))
         (run / d / "k").mkdir(parents=True)
         (run / d / "k" / f"{kside['arm']}__rep0.json").write_text(json.dumps(kside))
