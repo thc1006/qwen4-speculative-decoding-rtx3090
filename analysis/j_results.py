@@ -13,12 +13,14 @@ shape assumes a direction, an order or a verdict, the script checks the figures
 against it and stops when they do not fit, rather than print a sentence the
 data do not support.
 
-The README parts that list the phases run at stock clocks, their crashes, what
-the results do not cover, and the parts that say what later phases use for
-requests of 65,536 tokens or more (Phase G's finding, its row and its setting,
-and Phase H's setting) name Phase J with the earlier phases; this script prints
-them. analysis/i_results.py prints the parts that name Phase I alone, and
-analysis/m_results.py those that name Phase M alone.
+The README parts that say what later phases use for requests of 65,536 tokens
+or more (Phase G's finding, its row and its setting, and Phase H's setting),
+and what the results do not cover of sessions and long prompts, name Phase J
+with the earlier phases; this script prints them. The parts that list the
+phases run at stock clocks, their crashes and the card's row name Phase K too,
+and analysis/k_results.py prints them. analysis/i_results.py prints the parts
+that name Phase I alone, and analysis/m_results.py those that name Phase M
+alone.
 
 tests/test_j_results.py holds each committed text to this output byte for
 byte.
@@ -379,7 +381,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     report = ROOT / "analysis" / f"j_report_{run.name}.md"
     need(report.is_file(), f"no committed report {report.name}")
     rep = report.read_text(encoding="utf-8") if rep is None else rep
-    f, g, r, mf, ifs, gf = facts(rep), reg_facts(registration()), run_facts(run), m_facts(), i_facts(), g_facts()
+    f, g, r, mf, gf = facts(rep), reg_facts(registration()), run_facts(run), m_facts(), g_facts()
     by = f["by"]
     need(f["run"] == run.name, "the report is of another run")
     out: dict[str, str] = {}
@@ -749,19 +751,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     ]
     out["README.md, the Phase J section"] = "\n\n".join(sec)
 
-    # -- the README's other parts that name Phase J
-    stock = "G, H, M, I and J"
-    out["README.md, the clocks"] = para(
-        "**The card is overclocked.** A service on this host adds 100 MHz to the graphics clock and 800 MT/s to the "
-        "memory transfer rate at every boot, and every phase up to F ran in that state.",
-        f"Phases {stock} and the zeroed half of one diagnostic replay, in [the crashes](#the-crashes), ran with "
-        "both offsets at 0, the card's stock clocks.",
-        f"Compare the numbers of Phases L1 to F with each other, not with those of Phases {stock} or with a "
-        "card at stock clocks "
-        "([erratum](PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)).")
-    out["README.md, the status"] = para(
-        f"**Status, {DATE}:** phases L1 to L3, A, its replication A2, B, D, E, F, G, H, M, I and J have run.",
-        f"Phases {stock} ran at stock clocks.")
+    # -- the README's other parts that name Phase J without Phase K; those that list both, the clocks,
+    # the status, the crashes, the card's row and what the results do not cover of clocks and prompts,
+    # are analysis/k_results.py's
     out["README.md, Phase G's finding"] = para(
         "**MTP's decode gain was not shown to change on prompts of up to 113,664 tokens.**",
         "At 65,536 and 113,664 tokens, decoding ran 1.32 and 1.31 times as fast as without speculation at depth 1, "
@@ -784,15 +776,6 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"Requests of 65,536 tokens or more now use the new file at depth {JR.DEPTH[N2]}; thinking off and requests "
         f"in flight stay on the old file at depth 1. Measured at stock clocks. [J]({ANCHOR})",
         initial="- ", indent="  ")
-    out["README.md, the crashes in what it found"] = para(
-        "**In the llama-server phases up to F, 18 to 36 % of runs crashed, all with the card overclocked; at stock "
-        f"clocks a replay and Phases {stock} produced no crash.**",
-        "Each crash came with an Xid 109 while a prompt was being processed, the signature of a GPU hang that a "
-        "replay of prompts alone reproduced, and the server exited.",
-        "In a later replay, 44 of 821 prompt requests crashed with the clock offsets and none of 9,147 with both "
-        "offsets at 0, although the card ran hotter without them.",
-        f"Phases {stock}, at stock clocks, had no crash in 576, 3,600, {mf['total']:,}, {ifs['total']:,} and "
-        f"{total} requests. [Crashes](#the-crashes)", initial="- ", indent="  ")
     out["README.md, Phase G's row"] = (
         f"| [G]({G_ANCHOR}) | Does MTP's gain change with the length of the prompt? | Not shown to. At 113,664 tokens "
         "MTP decoded 1.31 times as fast as no speculation at depth 1 and 1.36 at depth 2; depth 1 stayed for requests "
@@ -822,26 +805,6 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"Phase I kept depth 2 with responses of up to 2,048 tokens ([I]({I_ANCHOR})).",
         f"Phase J moved requests of 65,536 tokens or more to depth {JR.DEPTH[N2]} on Qwen's MTP weights of "
         f"2026-12-07; thinking off and requests in flight keep depth 1 on the earlier ones ([J]({ANCHOR})).")
-    out["README.md, the crashes"] = para(
-        "Phase H, also at stock clocks and the default `-ub`, had no crash in 3,600 requests on short prompts, 612 "
-        "of them on the 17 prompts processed in part as 150 to 340 tokens at once; it ran no arm with the offsets "
-        "either.",
-        f"Phase M, on the same prompts, at stock clocks and the default `-ub`, had no crash in {mf['total']:,} "
-        f"requests, {mf['piece_requests']:,} of them on those {mf['piece_prompts']} prompts, and ran no arm with "
-        "the offsets.",
-        f"Phase I, on the same prompts with responses of up to 2,048 tokens, at stock clocks and the default `-ub`, "
-        f"had no crash in {ifs['total']:,} requests, {ifs['piece_requests']:,} of them on those "
-        f"{ifs['piece_prompts']} prompts, and ran no arm with the offsets.",
-        f"Phase J, on Phase G's documents at {mid_s} and {top_s} tokens, at stock clocks and the default `-ub`, had "
-        f"no crash in {total} requests, {tm['piece_requests']} of them on {pdoc} at {plv:,}, the one prompt "
-        "processed in part as 150 to 340 tokens at once, and ran no arm with the offsets.")
-    out["README.md, not covered: clocks"] = para(
-        f"One card on one host, overclocked as described above in every phase but {stock}.",
-        initial="- ", indent="  ")
-    out["README.md, not covered: prompts"] = para(
-        "MT-Bench's 40 first turns, short English prompts, in Phases A and D to F, eight documents with one question "
-        "each in Phases G and J, and 100 prompts from dolly, GSM8K and HumanEval in Phases H, M and I; responses up "
-        "to 512 tokens, and up to 2,048 in Phase I, thinking on, greedy decoding.", initial="- ", indent="  ")
     out["README.md, not covered: sessions"] = para(
         "Each phase's comparisons ran in one session; only Phase A was repeated, as A2, a day later. Phase M's "
         "old-file arms against Phase H's run of them, Phase I's first 512 tokens against Phase M's run, and Phase "
@@ -852,10 +815,6 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "tokens, with an f16 K/V cache, MTP at depths 1 and 2 in Phase G and, in Phase J, the old file at depth 1 "
         "and the new file at depths 1 to 3. Phase B filled the cache to 131,072 tokens with llama-bench's random "
         "tokens.", initial="- ", indent="  ")
-    out["README.md, the GPU row"] = (
-        "| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); +100 MHz graphics and +800 "
-        f"MT/s memory offsets in every phase but {stock}, which ran at stock clocks |")
-
     # -- docs/xid_findings.md
     out["docs/xid_findings.md, Phase J"] = para(
         f"Phase J, at stock clocks and the default `-ub`, on Phase G's server on the #33778 build and its "
