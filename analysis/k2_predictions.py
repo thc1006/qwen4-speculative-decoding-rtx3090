@@ -103,6 +103,7 @@ STATE_S = 1                                # the sampler's state record, "once a
 PILOT_PROMPTS = 2                          # the load pilot's requests an arm, "the first two of the 100 prompts"
 MIN_PASSES = 3                             # of four, for a prompt or a window pair kept
 MAX_OUT = 10                               # prompts of 100 left out before a comparison is not judged
+CRASH_P = 0.05                             # Phase G's crash rule: an MTP arm fails it below this p
 FIELD_S = 0.1                              # the sampler reads field 186 this often
 F186_PERIOD_S = 0.5                        # field 186 changed this often in the loaded probe
 F186_PERIOD_TOL_S = 0.05                   # an interval between changes within this of the period

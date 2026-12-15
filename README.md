@@ -17,15 +17,15 @@ Every phase was written down and committed before it ran, in
 
 **The card is overclocked.** A service on this host adds 100 MHz to the
 graphics clock and 800 MT/s to the memory transfer rate at every boot, and
-every phase up to F ran in that state. Phases G, H, M, I and J and the zeroed
-half of one diagnostic replay, in [the crashes](#the-crashes), ran with both
-offsets at 0, the card's stock clocks. Compare the numbers of Phases L1 to F
-with each other, not with those of Phases G, H, M, I and J or with a card at
-stock clocks
+every phase up to F ran in that state. Phases G, H, M, I, J and K and the
+zeroed half of one diagnostic replay, in [the crashes](#the-crashes), ran with
+both offsets at 0, the card's stock clocks. Compare the numbers of Phases L1
+to F with each other, not with those of Phases G, H, M, I, J and K or with a
+card at stock clocks
 ([erratum](PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)).
 
-**Status, 2026-12-13:** phases L1 to L3, A, its replication A2, B, D, E, F, G,
-H, M, I and J have run. Phases G, H, M, I and J ran at stock clocks.
+**Status, 2026-12-15:** phases L1 to L3, A, its replication A2, B, D, E, F, G,
+H, M, I, J and K have run. Phases G, H, M, I, J and K ran at stock clocks.
 
 ## What it found
 
@@ -106,6 +106,17 @@ H, M, I and J have run. Phases G, H, M, I and J ran at stock clocks.
   tokens or more now use the new file at depth 2; thinking off and requests in
   flight stay on the old file at depth 1. Measured at stock clocks.
   [J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)
+- **Under power limits from 420 down to 220 W depth 2 stayed the choice; from
+  280 W down every arm ran slower and took less board energy per token.** On
+  Phase H's prompts with the new file, at 420, 350, 280, 250 and 220 W, every
+  MTP depth was faster than no speculation and took less board energy per
+  generated token at every limit, and the rule fixed before the run gave depth
+  2 on both at every limit. At 220 W the arms kept 0.8843 to 0.9003 of their
+  rate at 420 W and took 0.6487 to 0.6898 of their energy per token; at 350 W
+  depths 2 and 3 took less energy per token with their rate not shown more
+  than 2 % lower. The energy is NVML's reading of the board alone, with no
+  external meter, in one session; no setting changes. Measured at stock
+  clocks. [K](#k-the-power-limit-decode-rate-and-board-energy)
 - **At long context, an f16 K/V cache decoded faster than q8_0 in this
   build.** With 131,072 tokens in the cache, decoding kept 0.80 of its
   empty-cache rate with f16 and 0.48 with q8_0. At that length f16 peaked at
@@ -118,14 +129,14 @@ H, M, I and J have run. Phases G, H, M, I and J ran at stock clocks.
   reads, and varied by 0.4 %. On a host with more free memory the gap may
   shrink; that was not measured. [L2](#l2-where-the-n-gram-table-is-read-from)
 - **In the llama-server phases up to F, 18 to 36 % of runs crashed, all with
-  the card overclocked; at stock clocks a replay and Phases G, H, M, I and J
-  produced no crash.** Each crash came with an Xid 109 while a prompt was
+  the card overclocked; at stock clocks a replay and Phases G, H, M, I, J and
+  K produced no crash.** Each crash came with an Xid 109 while a prompt was
   being processed, the signature of a GPU hang that a replay of prompts alone
   reproduced, and the server exited. In a later replay, 44 of 821 prompt
   requests crashed with the clock offsets and none of 9,147 with both offsets
-  at 0, although the card ran hotter without them. Phases G, H, M, I and J, at
-  stock clocks, had no crash in 576, 3,600, 10,000, 3,600 and 576 requests.
-  [Crashes](#the-crashes)
+  at 0, although the card ran hotter without them. Phases G, H, M, I, J and K,
+  at stock clocks, had no crash in 576, 3,600, 10,000, 3,600, 576 and 8,000
+  requests. [Crashes](#the-crashes)
 
 ## Phases
 
@@ -144,6 +155,7 @@ H, M, I and J have run. Phases G, H, M, I and J ran at stock clocks.
 | [M](#m-the-mtp-head-of-2026-12-07) | Do Qwen's MTP weights of 2026-12-07 change MTP, and at which depth? | New head against old: 0.9868 at depth 1, 1.0348 at depth 2, 1.1157 at depth 3. Depth 2 chosen, not shown more than 2 % slower than depth 3; later phases use the new file at depth 2 for one request at a time, the depth-1 settings the old file at depth 1. |
 | [I](#i-mtp-depth-on-responses-of-up-to-2048-tokens) | Does depth 2 hold when responses run to 2,048 tokens, and does MTP's gain change past 512 tokens? | Depth 2 holds: not shown more than 2 % slower than depth 1, 3 or 4 on either set. Tokens 513 to 1,024: no change shown at 21 to 24 prompts; tokens 1,025 to 2,048 not judged (6 to 8 prompts). |
 | [J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new file at depth 2 or 3? | Yes, to the new file at depth 2: the old file at depth 1 was shown more than 2 % slower than depths 2 and 3 at 65,536 and 113,664 tokens (0.9027 and 0.8973 of depth 2); Phase A's form, untested, gave depth 2. At depth 1 the new head was not shown faster or slower. |
+| [K](#k-the-power-limit-decode-rate-and-board-energy) | How do the decode rate and the board's energy per token change with the power limit, and does depth 2 hold under a cap? | Depth 2 holds on the rate and on the energy at 420, 350, 280, 250 and 220 W. At 220 W the arms kept 0.8843 to 0.9003 of their rate at 420 W and took 0.6487 to 0.6898 of their energy per token (NVML's readings, ratios only). No setting changes. |
 
 <a id="phase-l1"></a><a id="l1-results"></a>
 
@@ -873,6 +885,88 @@ caveats](PREREGISTRATION.md#phase-j-results-2026-12-13),
 [report](analysis/j_report_j1_20261213_055404.md), [raw
 data](results/j1_20261213_055404).
 
+### K: the power limit, decode rate and board energy
+
+Every phase before this one ran at the card's default power limit, 420 W, but
+for L1's power block. Phase K ran no speculation and MTP at depths 1, 2 and 3,
+on the new file and the #33778 build, at limits of 420, 350, 280, 250 and
+220 W: Phase H's 100 prompts, one request at a time, thinking on, responses of
+up to 512 tokens, in twenty blocks, four at each limit. It read the decode
+rate and the board's energy per generated token, the energy of each arm's 100
+requests from NVML's energy counter and from the integral of its power field,
+and gave a verdict on energy only where the two readings gave the same one; a
+window whose readings differed by more than 0.4 % was left out. It ran at
+stock clocks. It was registered to change no setting.
+
+Against no speculation at the same limit (the rate ratio, then the energy per
+token ratio by the counter; 99.83 % intervals in the report):
+
+| limit | depth 1, rate and energy | depth 2, rate and energy | depth 3, rate and energy |
+|---|---|---|---|
+| 420 W | 1.2867, 0.8023 | 1.4363, 0.7630 | 1.4534, 0.7918 |
+| 350 W | 1.2837, 0.7953 | 1.4300, 0.7329 | 1.4418, 0.7367 |
+| 280 W | 1.2824, 0.7982 | 1.4198, 0.7366 | 1.4321, 0.7415 |
+| 250 W | 1.2853, 0.7967 | 1.4199, 0.7368 | 1.4312, 0.7424 |
+| 220 W | 1.2829, 0.7982 | 1.4155, 0.7390 | 1.4275, 0.7446 |
+
+All 8,000 requests counted, and none crashed. Each arm's rate in the last
+block against the first, both at 420 W, stayed within 1 % (0.9976 to 1.0041),
+so the known negative held. At every limit every depth was faster than no
+speculation and took less energy per token, depths 2 and 3 were faster than
+depth 1, and depth 3 against depth 2 was not shown faster or slower. Depths 2
+and 3 took less energy per token than depth 1 at every limit below 420 W; at
+420 W that was not shown. Depth 3 against depth 2 on energy was not shown
+either way below 420 W, and at 420 W the two readings disagreed, so there is
+no verdict. The rule fixed before the run gave depth 2 on the rate and on the
+energy per token at every limit: depth 2 holds under these caps too.
+
+Each arm against itself at 420 W in the same pass (the rate ratio, then the
+energy per token ratio by the counter; 99.69 % intervals in the report):
+
+| limit | no speculation, rate and energy | depth 1, rate and energy | depth 2, rate and energy | depth 3, rate and energy |
+|---|---|---|---|---|
+| 350 W | 0.9990, 0.9784 | 0.9967, 0.9709 | 0.9947, 0.9399 | 0.9910, 0.9103 |
+| 280 W | 0.9725, 0.8110 | 0.9693, 0.8068 | 0.9614, 0.7830 | 0.9583, 0.7595 |
+| 250 W | 0.9430, 0.7474 | 0.9420, 0.7421 | 0.9323, 0.7218 | 0.9286, 0.7008 |
+| 220 W | 0.9003, 0.6898 | 0.8977, 0.6863 | 0.8873, 0.6682 | 0.8843, 0.6487 |
+
+The rate was shown lower than at 420 W from 280 W down for no speculation and
+depths 1 and 2, and already at 350 W for depth 3, which draws the most. The
+energy per token was shown lower from 280 W down for every arm, and at 350 W
+for depths 2 and 3. At 220 W the arms kept 0.8843 to 0.9003 of their rate and
+took 0.6487 to 0.6898 of their energy per token by the counter. The limit of
+least energy per token was 220 W, the lowest limit run, for every arm. At
+350 W depths 2 and 3 took less energy per token than at 420 W (0.9399 and
+0.9103) while their rate was not shown more than 2 % lower (0.9947 and 0.9910,
+lower bounds 0.9867 and 0.9872). No decision follows: later phases keep 420 W,
+and running them at a lower limit would need a phase registered for it.
+
+The energy figures are NVML's, the card's own counter and its power field,
+with no external meter: they are read as ratios between arms and limits within
+this run, and the joules are not calibrated. One session, on this card with
+driver 610.43.02, at stock clocks, with 420 W the card's default limit; the
+board's energy alone, not the CPU's, the memory's or the host's. One of the 80
+windows, depth 1 at 350 W in one pass, had its counter 1.0045 of its integral
+and was left out, so that arm's comparisons at 350 W rest on three passes.
+Described, not judged: in decode windows the card drew 353.4, 356.3, 369.4 and
+382.9 W at 420 W for no speculation and depths 1, 2 and 3, and within 2 % of
+each lower limit; its mean SM clock was 1919.4 to 1920.9 MHz at 420 W and
+1518.7 to 1618.4 MHz at 220 W; each arm's text at a lower limit was its text
+at 420 W in every pair; and the share of drafted tokens accepted did not
+change with the limit.
+
+Predictions 1, 2, 5, 6 and 7 hit. Prediction 3 missed on the one window
+outside 0.4 %, and prediction 4 on one direction of 50: depth 2 was predicted
+to take less energy per token than depth 1 at 420 W, which was not shown; 48
+hit, and one, depth 3 against depth 2 at 420 W, was not scored, the readings
+differing there.
+
+These rates were measured at stock clocks, so they are not comparable with
+Phases A to F. [Verdicts and
+caveats](PREREGISTRATION.md#phase-k-results-2026-12-15),
+[report](analysis/k_report_k1_20261214_155230.md), [raw
+data](results/k1_20261214_155230).
+
 ## The crashes
 
 In Phases A, A2, D and E, 18 to 26 % of runs (one setting over the 40 prompts
@@ -930,18 +1024,25 @@ them on those 17 prompts, and ran no arm with the offsets. Phase J, on Phase
 G's documents at 65,536 and 113,664 tokens, at stock clocks and the default
 `-ub`, had no crash in 576 requests, 36 of them on b4 at 113,664, the one
 prompt processed in part as 150 to 340 tokens at once, and ran no arm with the
+offsets. Phase K, on Phase H's prompts at power limits of 420 to 220 W, at
+stock clocks and the default `-ub`, had no crash in 8,000 requests, 1,360 of
+them on Phase H's 17 prompts with such a piece, and ran no arm with the
 offsets.
 
 ## What these results do not cover
 
 - One card on one host, overclocked as described above in every phase but G,
-  H, M, I and J.
+  H, M, I, J and K.
+- Energy only in Phase K, and only the board's: read from NVML's counter and
+  power field with no external meter, so its figures are ratios within one
+  session, not calibrated joules, and the CPU, the memory and the rest of the
+  host are not in them. No limit below 220 W was run.
 - One llama.cpp commit (`a274a3948`), on its own and, from Phase H, with
   #33778 cherry-picked; one quantisation (UD-IQ4_XS), from Phase M also with
   the MTP layer of 2026-12-07.
 - MT-Bench's 40 first turns, short English prompts, in Phases A and D to F,
   eight documents with one question each in Phases G and J, and 100 prompts
-  from dolly, GSM8K and HumanEval in Phases H, M and I; responses up to 512
+  from dolly, GSM8K and HumanEval in Phases H, M, I and K; responses up to 512
   tokens, and up to 2,048 in Phase I, thinking on, greedy decoding.
 - Mostly one request at a time; Phase D measured four and eight in flight.
 - Each phase's comparisons ran in one session; only Phase A was repeated, as
@@ -970,7 +1071,7 @@ of memory is reported as that.
 
 | part | detail |
 |---|---|
-| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default); +100 MHz graphics and +800 MT/s memory offsets in every phase but G, H, M, I and J, which ran at stock clocks |
+| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W (the card's default), which L1's power block and Phase K lowered to as little as 220 W; +100 MHz graphics and +800 MT/s memory offsets in every phase but G, H, M, I, J and K, which ran at stock clocks |
 | Host | KVM guest, 12 vCPUs of an i9-13900, 31 GiB RAM, Debian 13 |
 | llama.cpp | [`a274a3948`](https://github.com/ggml-org/llama.cpp/commit/a274a3948fa5c917d54a3f28fe8af74bca513688), CUDA 13.3, sm_86, built by [`build_llamacpp.sh`](build_llamacpp.sh); from Phase H also a274a3948 with #33778's merge commit `0a069810e` cherry-picked, whose `--version` prints commit `5ad48a079` ([record](docs/builds/a274a3948-pr33778.PROVENANCE.txt)) |
 | Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision `85a51187`, UD-IQ4_XS, checked by [`fetch_quant.sh`](fetch_quant.sh); from Phase M also the first file of revision `9bf17588`, whose MTP layer is Qwen's of 2026-12-07, built from the old file and the new revision's MTP layer and checked against the sha256 Hugging Face records ([record](docs/weights/UD-IQ4_XS-mtp1207.mtp_verify.json)) |

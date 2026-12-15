@@ -855,7 +855,8 @@ class TheSection(unittest.TestCase):
                      "the first answer chunk", "the last chunk with reasoning text", "`bench/i_stream.py`",
                      "`/apply-template`", "writes to `$HOME` and to `/tmp` fail", "a read of the repository fails",
                      f"a fork bomb is stopped within {N.RLIMIT_NPROC} processes", "an ordinary child can be created",
-                     "a child that calls `setsid` does not survive the time limit", "a solution followed by a usage block",
+                     "a child that calls `setsid` does not survive the time limit", "such as `/mnt`", "(`python3 -I`)",
+                     "by the PID namespace or by a pid file, never by command line", "a solution followed by a usage block",
                      "a doctest in a block without the label", "as \"Analysis\" defines it",
                      "`analysis/n_report.py`", "applying `choose`", "loop over all six arms",
                      "each exactly once or the run refused"):

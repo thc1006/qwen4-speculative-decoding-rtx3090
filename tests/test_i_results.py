@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import i_results as IR  # noqa: E402
 import j_results as JRS  # noqa: E402
+import k_results as KRS  # noqa: E402
 import m_results as MR  # noqa: E402
 
 RESULTS = "### Phase I results, "
@@ -52,8 +53,8 @@ ELSEWHERE = ("0.8200", "0.9988", "0.9996", "1.0003", "1.3698")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`); updated
 # with Phase J's results, whose printed parts took in Phase G's bullet, row and setting and the bullet on
 # long prompts, which named Phase G alone until then
-README_OUTSIDE_SHA = "1264357b89bf162e41be545a6113deead8d796e1178f7ecf482f75d00e7ee153"
-XID_OUTSIDE_SHA = "49d5b0839bbe15fd5e23ff003a679467b9a769df6aaac94e054ab224d8a4ad78"
+README_OUTSIDE_SHA = "04612a50f9e747a99c226392647e5a167ab912f075c67d63084e86d890460d5a"
+XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
 BASE = "baseline-pr33778-mtp1207"
 NOSTREAM = "spec-mtpe-n2-pr33778-mtp1207-nostream"
 DEPTHS = (1, 2, 3, 4)
@@ -101,7 +102,8 @@ def joined(text: str) -> str:
 def outside(text: str, i_texts: dict) -> str:
     """`text` with every part analysis/i_results.py, analysis/m_results.py and analysis/j_results.py
     print taken out."""
-    for block in list(i_texts.values()) + list(MR.texts(M_RUN).values()) + list(JRS.texts(J_RUN).values()):
+    for block in (list(i_texts.values()) + list(MR.texts(M_RUN).values()) + list(JRS.texts(J_RUN).values())
+                  + list(KRS.texts(ROOT / "results" / "k1_20261214_155230").values())):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 

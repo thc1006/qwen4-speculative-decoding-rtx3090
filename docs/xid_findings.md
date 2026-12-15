@@ -173,3 +173,13 @@ one prompt with a partial piece of 150 to 340 tokens, b4 at 113,664 (248
 tokens), had 36 requests in the run, all answered. As with Phases G, H, M and
 I, this does not show that the offsets caused the earlier crashes: no arm of
 Phase J ran with the offsets.
+
+Phase K, at stock clocks and the default `-ub`, on the #33778 build with the
+new file and Phase H's prompts, at power limits of 420, 350, 280, 250 and
+220 W, had no crash in its load pilot (40 requests) or its run (8,000
+requests, and those sent while the card settled after each change of the
+limit), and the kernel logs of both hold no Xid line (PREREGISTRATION.md,
+"Phase K results, 2026-12-15"). The 17 prompts processed in a piece of 150 to
+340 tokens had 1,360 requests in the run, all answered. As with Phases G, H,
+M, I and J, this does not show that the offsets caused the earlier crashes: no
+arm of Phase K ran with the offsets.

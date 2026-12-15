@@ -1327,6 +1327,11 @@ def section(v: dict, preds: list[str]) -> str:
         f"fail, a read of the repository fails, a fork bomb is stopped within {RLIMIT_NPROC} processes, an "
         "ordinary child can be created, a connection fails, and a child that calls `setsid` does not survive the "
         "time limit.",
+        "- In the sandbox: the writable working tmpfs is mounted on a directory that exists before `/tmp` is "
+        "covered, such as `/mnt`, or on one created before then; the code under test is passed in on the "
+        "interpreter's command line or its standard input (`python3 -I`), since no file outside the sandbox can "
+        "be read; and the test that no process survives the time limit finds processes by the PID namespace or "
+        "by a pid file, never by command line.",
         "- The load pilot's checks above, the rendered prompts read with `/apply-template`.",
         "- The report, `analysis/n_report.py`, with the families, rules, decision, predictions and the "
         "described figures, the pooled ratios beside the per-prompt ones, applying `choose` and the other rules "
