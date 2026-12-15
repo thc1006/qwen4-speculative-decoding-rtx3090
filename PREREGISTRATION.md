@@ -8115,3 +8115,115 @@ quantisation; depths other than 2 and 3; DFlash and external draft models; the
 #33778 build; thinking off; requests in flight; long prompts; responses past
 2,048 tokens; the power limit; the clock offsets; the quality of the text
 beyond the described grading.
+
+### 2026-12-15: a step's tokens and cost, described, and three upstream issues
+
+Written after this section was merged and before any Phase N data: no Phase N
+load pilot or run has started, and this repository tracks no `results/n1_*` or
+`results/pilot/nload_*` directory. It adds one described quantity and the
+upstream context a reader needs. No verdict, level, arm, schedule, rule or
+prediction above changes.
+
+**A step's tokens and its cost (described, not judged).** For each model and
+depth, over the arm's counted requests of kept prompts: the mean tokens a
+verification step, the sum over requests of `predicted_n` less one over the
+sum of `log_draft_calls`; and the cost of a step, the sum of `predicted_ms`
+over the sum of `log_draft_calls`, divided by the same model's time per token
+without speculation, the sum of `predicted_ms` over the sum of `predicted_n`
+of its baseline arm. `log_draft_calls` is the count of draft calls the runner
+already reads for each request from the statistics line of its server's log
+(`log_request_counts` in `bench/retest_runner.py`); `log_accept_calls`, the
+calls whose draft was not empty, is reported beside it. A step is counted
+there, not derived from `predicted_n` and `draft_n_accepted`. The two counts
+are close and not the same: in Phase I's 3,000 MTP requests the logged draft
+calls equal `predicted_n` less one less `draft_n_accepted` in 1,998 and differ
+from it by one in the others, with how the response ended. The first token of
+a response comes from the prompt's pass and belongs to no step. The first
+figure over the second is the arm's pooled ratio to no speculation, up to that
+first token, so a difference between the two models' MTP gains can be read as
+a difference in tokens a step, which acceptance sets, and in the cost of a
+step. This is the relation the author's Qwen3.8 study used, the speed-up as
+the mean tokens a step over the step's cost (`docs/COST_MODEL.md` and section
+4 of `docs/UPSTREAM_CONTRIBUTIONS.md` in
+thc1006/qwen3.8-speculative-decoding-rtx3090, at commit 705dc2242). If this
+build's log does not give the counts for a request, the two figures are not
+reported for its arm and the report says so. No verdict rests on them, and Q4
+is read as registered.
+
+**Upstream issues.** In ggml-org/llama.cpp, each read with `gh api` on
+2026-12-15:
+
+- #25618, open since 2026-07-13: under greedy sampling the output with
+  speculative decoding differs from the output without it on quantised
+  targets. A maintainer's comment of 2026-10-27 there puts the cause on CUDA
+  at the target running different kernels for one token than for a
+  verification batch of several. "At temperature 0 MTP changes the text" in
+  "Analysis" is this known behaviour.
+- #34210, open since 2026-12-09, with pull request #34213 open and not merged,
+  so not in build 4897f076: with `draft-mtp` a request's output depends on
+  whether its server has already served a request, because a hidden row kept
+  for the next draft is not reset; its reporter found every later output the
+  same whatever ran between. In `bench/retest_runner.py` every server started
+  for an arm-run, one started again after a crash included, answers a warm-up
+  request before any measured request, which is what "after a warm-up" in
+  "Prompts and requests" means; each server's record holds the warm-up's
+  outcome, and all 36 servers of Phase I's square recorded it as answered. So
+  every measured request of Phase N, in the square or in a retry round, goes
+  to a server that has served a request, and the known negative and the
+  described comparisons of texts are made within that state. Nothing here
+  measures a server's first request.
+- #33673, open since 2026-12-04: an illegal memory access under CUDA with
+  `draft-mtp` at depth 2 or more on qwen4exp, reported with two slots and, in
+  its comments, by others with one. Phase N runs one request at a time at
+  depths 2 and 3. A crash is handled by the registered crash rule and reported
+  with this reference. Phase K ran 8,000 requests on the #33778 build at stock
+  clocks, 4,000 of them at depths 2 and 3, without a crash.
+
+### 2026-12-15: the build's record
+
+Written before any Phase N data, as "What the harness must do" asks: no Phase
+N load pilot or run has started. The build at the registered commit was made
+with Phase H's build steps and checks in a clone of its own, and its record is
+`docs/builds/4897f0762-upstream.PROVENANCE.txt`
+(sha256 2674f0d7b44dbaf58757d7f196173618cb3c27bed2e227acb30935f27f4196cf);
+the build's tree is `84301b517f7b03da49a688e79d21281444578d5e`. The driver
+reads both from here, each exactly once. No verdict, level, arm, schedule,
+rule or prediction above changes.
+
+### 2026-12-15: the grader's sandbox
+
+Written before any Phase N data: no Phase N load pilot or run has started,
+and the grader runs only after the run. No verdict, level, arm, schedule or
+prediction above changes, and no rule but the grading's sandbox and its pass
+rule, which follow.
+
+A review of the harness found that the registered sandbox let code under test
+out in three ways. A program that cancels its parent-death signal outlived
+the kill of `unshare`, since it was the namespace's first process. The
+read-only remount of `/` did not reach separate mounts (`/run/lock`,
+`/dev/mqueue`), the host's sockets under `/run` stayed reachable, and the
+namespace shared the host's System V IPC. And a sandbox that failed to start
+was graded as the program's failure.
+
+The sandbox is now `unshare -r -n -m -p -i -f --kill-child --mount-proc sh -c
+<script>`, with `-i` for an IPC namespace of its own. The script stays the
+namespace's first process, with the interpreter as its child: it remounts
+every mount read-only, keeping each mount's own flags, then mounts the working
+tmpfs on `/mnt` and covers `$HOME`, `/tmp`, `/dev/shm`, `/dev/mqueue` and the
+whole of `/run` each with a read-only empty tmpfs. At the time limit the
+namespace's first process is killed, and the grader confirms that no process
+of the PID namespace remains. A sandbox that does not report its setup
+complete, which it does once the limits are in force and just before the
+interpreter starts, or leaves a process behind stops the grading with no
+grades written; the grades are written to a temporary file renamed only once
+every response is graded. The grader reads the program's standard output and
+error as they come and keeps the last 64 KiB of each, so a program that floods
+its output cannot fill the grader's memory. The limits are unchanged.
+
+A program passes when it exits with 0 within the time limit and its last line
+of output is a value the grader generates for it, printed after `check` on
+the entry point returns. A program that exits with 0 before its check runs,
+as `sys.exit(0)` or `unittest.main()` under `if __name__ == "__main__":` do,
+does not pass. The value is a constant in the program's own text, which the
+code under test can read: it stops a program that exits early by accident, not
+one written to pass without its check.

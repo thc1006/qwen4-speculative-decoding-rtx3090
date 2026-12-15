@@ -74,6 +74,12 @@ def _h_builds():
 _HB = _h_builds()
 STOCK_BUILD = _HB.STOCK if _HB else None
 BUILD_SUFFIXES = {f"-{b}": b for b in _HB.BUILDS if b != _HB.STOCK} if _HB else {}
+# Phase N: every arm runs on one upstream build, named after `-<build>` as Phase H's are; bench/n_plan.py
+# holds this name, the second model's suffix below and RUNS["n1"] to analysis/n_predictions.py's,
+# which imports this module and so cannot be imported here
+N_BUILD = "u4897f07"
+if _HB:
+    BUILD_SUFFIXES[f"-{N_BUILD}"] = N_BUILD
 SPEC_START_LINE = "statistics <type>: #calls(b,g,a) = ... (common/speculative.cpp:3749)"
 COMMIT = A.COMMIT
 MIN_BLOCKS = 4
@@ -213,12 +219,19 @@ RUNS = {
     "k1": {"seed": 20261224, "think": "on", "hardcap": None, "level": None, "repeats": 20,
            "arms": ["baseline-pr33778-mtp1207", "spec-mtpe-n1-pr33778-mtp1207", "spec-mtpe-n2-pr33778-mtp1207",
                     "spec-mtpe-n3-pr33778-mtp1207"]},
+    # Phase N: one 6 x 6 Williams square on the upstream build, three arms on Qwen3.6's file and
+    # three on Qwen4's; read by analysis/n_report.py, held to analysis/n_predictions.py by bench/n_plan.py
+    "n1": {"seed": 20261225, "think": "on", "hardcap": None, "level": None, "repeats": 6,
+           "arms": ["baseline-u4897f07-qwen36", "spec-mtpe-n2-u4897f07-qwen36", "spec-mtpe-n3-u4897f07-qwen36",
+                    "baseline-u4897f07-mtp1207", "spec-mtpe-n2-u4897f07-mtp1207",
+                    "spec-mtpe-n3-u4897f07-mtp1207"]},
 }
 # the runs another report reads: their seed is registered here, their reading is not
 READ_ELSEWHERE = {"h1": "analysis/h_report.py", "i1": "analysis/i_report.py"}
 READ_ELSEWHERE["m1"] = "analysis/m_report.py"
 READ_ELSEWHERE["j1"] = "analysis/j_report.py"
 READ_ELSEWHERE["k1"] = "analysis/k_report.py"
+READ_ELSEWHERE["n1"] = "analysis/n_report.py"
 # the registered levels are rounded in the text; the exact ones are Bonferroni
 # over the run's comparisons: six in D1, six in D2, eight in D3
 N_COMPARISONS = {"d1": 6, "d2": 6, "d3": 8}
@@ -325,6 +338,19 @@ def split_model(arm: str) -> tuple[str, bool]:
     return arm, False
 
 
+# Phase N: an arm on Qwen3.6's file carries `-qwen36` where Phase M's carry `-mtp1207`; its server is
+# its `-mtp1207` counterpart's without MODEL2_DROP, the placement of a tensor Qwen3.6 does not have,
+# with `-m` naming the manifest's `alt_target2`
+MODEL2_SUFFIX = "-qwen36"
+MODEL2_DROP = ["-ot", "per_layer_token_embd=CPU"]
+
+
+def loads_model2(arm: str) -> bool:
+    """Whether an arm's server loads Phase N's second model, Qwen3.6's file."""
+    arm = split_stream(arm)[0]
+    return arm.endswith(MODEL2_SUFFIX) and len(arm) > len(MODEL2_SUFFIX)
+
+
 def loads_new_file(arm: str) -> bool:
     """Whether an arm's server loads the new model file: `-mtp1207` read after Phase I's
     `-nostream`, the outermost suffix, is taken off."""
@@ -337,6 +363,8 @@ def split_build(arm: str) -> tuple[str, str]:
     Phase I's `-nostream` and Phase M's `-mtp1207`, outside it, are stripped first,
     `-nostream` the outermost (Phase I's revision: `spec-mtpe-n2-pr33778-mtp1207-nostream`)."""
     arm = split_stream(arm)[0]
+    if loads_model2(arm):
+        arm = arm[:-len(MODEL2_SUFFIX)]
     arm = split_model(arm)[0]
     for sfx, b in BUILD_SUFFIXES.items():
         if arm.endswith(sfx) and len(arm) > len(sfx):
@@ -436,6 +464,11 @@ def argv_of(man: dict, arm: str) -> list[str]:
     # Phase M: an arm ending with -mtp1207 loads the manifest's second file; Phase I's
     # -nostream, outside it, is stripped first
     model = man.get("alt_target") if loads_new_file(arm) else man.get("target")
+    if loads_model2(arm):
+        # Phase N: Qwen3.6's file, and its counterpart's argv without the one flag and its value
+        model = man.get("alt_target2")
+        i = next(i for i in range(len(common) - 1) if common[i:i + 2] == MODEL2_DROP)
+        del common[i:i + 2]
     return (["taskset", "-c", "0-7", sb, "-m", model,
              "--host", "127.0.0.1", "--port", str(PORT), "-t", "8", "-tb", "8"]
             + slots + common + flags)

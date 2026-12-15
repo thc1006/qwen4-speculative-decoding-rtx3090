@@ -696,8 +696,9 @@ class TheSection(unittest.TestCase):
         self.assertEqual(re.findall(r"`bench/prompts/h_prompts\.jsonl`, sha256 `([0-9a-f]{64})`", sec), [sha])
         self.assertEqual(re.findall(r"A request unanswered within (\d+) s while its server lives is a hang", sec),
                          [str(N.HANG_S)])
-        # no build record's sha256 in the generated part: the addendum gives the new one
-        self.assertEqual(re.findall(r"PROVENANCE\.txt` \(sha256", sec), [])
+        # no build record's sha256 in the generated part: the dated addendum gives the new one, once
+        self.assertEqual(re.findall(r"PROVENANCE\.txt` \(sha256", joined(section()[:len(self.sec)])), [])
+        self.assertLessEqual(len(re.findall(r"PROVENANCE\.txt` \(sha256", sec)), 1)
         self.assertIn(f"`{N.BUILD_RECORD}`", sec)
         got = re.findall(r"`(models/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.gguf)`, sha256 `([0-9a-f]{64})`, ([0-9,]+) bytes",
                          sec)
@@ -719,11 +720,12 @@ class TheSection(unittest.TestCase):
 
     def test_every_identifier_in_phase_n_is_in_a_committed_file_or_the_script(self):
         held = "".join((ROOT / rel).read_text(encoding="utf-8") for rel in (
-            "docs/builds/a274a3948-pr33778.PROVENANCE.txt", N.WEIGHTS, N.FILES, "PROVENANCE.txt"))
-        hashed = {hashlib.sha256((ROOT / N.PROMPTS).read_bytes()).hexdigest()}
+            "docs/builds/a274a3948-pr33778.PROVENANCE.txt", N.WEIGHTS, N.FILES, "PROVENANCE.txt", N.BUILD_RECORD))
+        hashed = {hashlib.sha256((ROOT / rel).read_bytes()).hexdigest() for rel in (N.PROMPTS, N.BUILD_RECORD)}
         ids = set(re.findall(r"\b[0-9a-f]{40}\b|\b[0-9a-f]{64}\b", section()))
-        # the two commits, the Qwen3.6 file's sha256 and revision, Qwen4's two files' and the prompt file's
-        self.assertEqual(len(ids), 7)
+        # the two commits, the Qwen3.6 file's sha256 and revision, Qwen4's two files' and the prompt file's;
+        # and, from the build's addendum, the record's sha256 and the build's tree
+        self.assertEqual(len(ids), 9)
         named = {N.SIBLING_COMMIT, N.BUILD_COMMIT}
         self.assertEqual(sorted(i for i in ids if i not in held and i not in hashed and i not in named), [])
         self.assertTrue(named <= ids)
@@ -842,7 +844,9 @@ class TheSection(unittest.TestCase):
     def test_the_seed_is_new(self):
         text = prereg()
         others = set(re.findall(r"\bseed (2026\d{4})\b", joined(text[:text.index(N.HEADING)])))
-        others |= {str(v["seed"]) for v in D.RUNS.values()}
+        # every other run's seed; n1's own, in analysis/d_report.py, is this phase's
+        others |= {str(v["seed"]) for k, v in D.RUNS.items() if k != "n1"}
+        self.assertEqual(D.RUNS["n1"]["seed"], N.SEED)
         others |= DRAFT_SEEDS
         self.assertNotIn(str(N.SEED), others)
         self.assertNotIn(f"Random({N.SEED})", text[:text.index(N.HEADING)])

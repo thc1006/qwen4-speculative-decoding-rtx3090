@@ -338,6 +338,27 @@ def text(ev: dict) -> tuple[str, str]:
     return "".join(r), "".join(c)
 
 
+def channel_times(ev: dict) -> dict:
+    """Phase N (bench/N_HARNESS.md, item 3): the receive time, in ms since the request was sent, of
+    the last chunk with reasoning text and of the first answer chunk: the first chunk whose answer
+    text is not empty once whitespace is stripped, after the last reasoning chunk; None for either
+    when there is no such chunk. A chunk's channel is in the chunk, not in the steps, so these are
+    read as the stream is, and kept with the request's row."""
+    last_r = first_a = None
+    i_r = -1
+    diffs = [(i, o, t) for i, (o, t) in enumerate(ev["chunks"]) if kind(o) in ("role", "diff")]
+    for i, o, t in diffs:
+        r = o["choices"][0]["delta"].get("reasoning_content")
+        if isinstance(r, str) and r != "":
+            i_r, last_r = i, t
+    for i, o, t in diffs:
+        c = o["choices"][0]["delta"].get("content")
+        if i > i_r and isinstance(c, str) and c.strip() != "":
+            first_a = t
+            break
+    return {"last_reasoning_ms": last_r, "first_answer_ms": first_a}
+
+
 def read(lines) -> dict:
     """Everything the runner records of one streamed response."""
     ev = read_events(lines)
