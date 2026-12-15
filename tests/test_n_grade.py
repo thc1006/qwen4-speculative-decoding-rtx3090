@@ -126,7 +126,10 @@ class TheSources(unittest.TestCase):
         self.assertIn(why, str(e.exception))
 
     def test_the_tasks(self):
-        t = NG.tasks_from(self.raw, self.rec, self.rows, self.pins)
+        try:
+            t = NG.tasks_from(self.raw, self.rec, self.rows, self.pins)
+        except NG.GradeError as e:
+            self.fail(f"the sources were refused: {e}")
         self.assertEqual(t["gsm1_math"], {"kind": "gsm8k", "answer": "7300"})
         self.assertEqual(t["he0_code"], TASK)
         self.assertEqual(sorted(t), ["gsm1_math", "he0_code"])
@@ -351,6 +354,12 @@ class TheSandbox(unittest.TestCase):
         res = self.run_code(code)
         self.assertTrue(NG.passes(res), res)
         self.assertEqual(res["stdout"], "[] [] False\n")
+        # every mount read-only, by its own options, not only by what this user may write
+        res = self.run_code("for l in open('/proc/self/mountinfo'):\n    f = l.split()\n"
+                            "    if f[4] != '/mnt' and not f[4].startswith('/proc') and 'ro' not in f[5].split(','):\n"
+                            "        print(f[4], f[5])\n")
+        self.assertTrue(NG.passes(res), res)
+        self.assertEqual(res["stdout"], "")
         # the same checks see what they are for, on this host
         self.assertTrue(os.access(HOME, os.W_OK))
         self.assertTrue([x for x in NG.HOST_SOCKETS if os.path.exists(x)] or not Path("/run").is_dir())
@@ -452,7 +461,7 @@ class TheSandbox(unittest.TestCase):
         self.assertEqual(out.getvalue(), "the sandbox holds\n")
         # a sandbox whose probe fails is not the registered one, and nothing is graded in it
         failing = {"rc": 1, "timed_out": False, "stdout": "wrote to /tmp\n", "stderr": ""}
-        with unittest.mock.patch.object(NG, "run_sandboxed", lambda code: failing):
+        with unittest.mock.patch.object(NG, "run_sandboxed", lambda code, timeout_s=None: failing):
             got = NG.sandbox_problems()
             self.assertEqual(len(got), 1)
             self.assertIn("the sandbox is not the registered one: rc 1, wrote to /tmp", got[0])
@@ -469,12 +478,14 @@ class TheSandbox(unittest.TestCase):
         # a time limit that does not stop a program is not the sandbox either
         held = {"rc": 0, "timed_out": False, "stdout": "\n", "stderr": ""}
         with unittest.mock.patch.object(NG, "run_sandboxed", lambda code, timeout_s=None: held):
-            self.assertIn("the sandbox's time limit did not stop a program", NG.sandbox_problems()[0])
+            got = NG.sandbox_problems()
+        self.assertTrue(got and "the sandbox's time limit did not stop a program" in got[0], got)
         # and one that keeps a flooded output whole is not the sandbox either
         answers = iter([held, {**held, "timed_out": True},
                         {"rc": 0, "timed_out": False, "stdout": "x" * (NG.OUTPUT_CAP + 1), "stderr": ""}])
-        with unittest.mock.patch.object(NG, "run_sandboxed", lambda code, timeout_s=None: next(answers)):
-            self.assertIn("the sandbox kept 65537 characters of a flooded output", NG.sandbox_problems()[0])
+        with unittest.mock.patch.object(NG, "run_sandboxed", lambda code, timeout_s=None: next(answers, held)):
+            got = NG.sandbox_problems()
+        self.assertTrue(got and "the sandbox kept 65537 characters of a flooded output" in got[0], got)
         # the probe sees each way out it is for: run on the host, it finds them
         import subprocess
         p = subprocess.run([sys.executable, "-I", "-"], input=NG.probe().encode(), capture_output=True, timeout=30,

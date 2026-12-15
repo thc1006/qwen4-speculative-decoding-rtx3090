@@ -246,7 +246,11 @@ class TheBuildsRecord(unittest.TestCase):
             NB.registered(once.replace(f"the build's tree is `{tree}`", "x"))
         self.assertIn("gives the build's tree 0 times, not once", str(e.exception))
         # a sentence after Phase N's section is not Phase N's
-        self.assertEqual(NB.registered(once + f"\n## Phase O: next\n\nthe build's tree is `{'78' * 20}`\n"), (sha, tree))
+        try:
+            got = NB.registered(once + f"\n## Phase O: next\n\nthe build's tree is `{'78' * 20}`\n")
+        except NB.RecordError as e:
+            self.fail(f"a later section's sentence was read as Phase N's: {e}")
+        self.assertEqual(got, (sha, tree))
 
     def test_a_record_of_another_sha256_is_refused_and_its_files_are_checked(self):
         k = kit()
@@ -817,12 +821,24 @@ class TheNPilotControl(unittest.TestCase):
     def fails(self, edit, why: str) -> None:
         d = self.kit.copy()
         edit(d)
-        v = self.kit.control(d)
+        try:
+            v = self.kit.control(d)
+        except Exception as e:  # noqa: BLE001 - a control that crashes has not refused the pilot
+            self.fail(f"the control crashed instead of failing ({why}): {type(e).__name__}: {e}")
         self.assertEqual(v["verdict"], "fail", why)
         self.assertTrue(any(why in x for x in v["reasons"]), (why, v["reasons"]))
 
     def srv(self, arm, fn):
         return lambda d: self.kit.edit(d, arm, lambda r: fn(r["servers"][0]))
+
+    def idle(self, arm, fn):
+        """A second server instance of the arm that answered nothing, a copy of the first, changed by fn."""
+        def edit(r):
+            s = json.loads(json.dumps(r["servers"][0]))
+            s["instance"] = 2
+            fn(s)
+            r["servers"].append(s)
+        return lambda d: self.kit.edit(d, arm, edit)
 
     def rows(self, arm, fn):
         return lambda d: self.kit.edit(d, arm, lambda r: [fn(x) for x in r["rows"]])
@@ -1088,12 +1104,17 @@ class TheNPilotControl(unittest.TestCase):
                 if D.is_mtp(arm):
                     for key in ("n_max", "n_min", "p_min", "backend_sampling"):
                         self.fails(self.srv(arm, lambda s: s["server_log_facts"]["spec_params"].update({key: "7"})),
-                                   f"{arm} instance 1:")
+                                   f"{arm} instance 1: its log shows parameters {{'{key}': '7'}}, not the registered")
+                        # a server that answered nothing is read by the control alone
+                        self.fails(self.idle(arm, lambda s: s["server_log_facts"]["spec_params"].update({key: "7"})),
+                                   f"{arm} instance 2: its log shows parameters {{'{key}': '7'}}, not the registered")
                 else:
                     self.fails(self.rows(arm, lambda x: x.update(draft_n=4)),
                                f"{arm}: a baseline whose request drafted tokens")
                     self.fails(self.srv(arm, lambda s: s["server_log_facts"].update(spec_lines=3)),
-                               f"{arm} instance 1:")
+                               f"{arm} instance 1: a baseline whose log shows speculation lines")
+                    self.fails(self.idle(arm, lambda s: s["server_log_facts"].update(spec_lines=3)),
+                               f"{arm} instance 2: a baseline whose log shows speculation lines")
                 top = NP.CUDA_MIB - NP.MARGIN_MIB
                 self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: r["load_pilot"].update(peak_mib=top + 1)),
                            f"{arm}: peak {top + 1} MiB, not at least 512 MiB under the 24123 MiB CUDA reports")
@@ -1186,7 +1207,9 @@ class TheNPilotControl(unittest.TestCase):
         self.assertIn("the build's record: gone", v["reasons"])
         with self.kit.patched(), mock.patch.object(NR, "registered_files", lambda: None):
             v = NC.control(self.kit.dir)
-        self.assertIn("Phase N's section gives a model file's path, sha256 and size other than once", v["reasons"])
+        # the control's own check of env.txt's files and the manifest's (n_report's model_problems), each
+        self.assertEqual(v["reasons"].count("Phase N's section gives a model file's path, sha256 and size other than "
+                                            "once"), 2, v["reasons"])
 
     def test_the_drivers_records(self):
         def env(a, b):
@@ -1531,9 +1554,13 @@ class TheLoader(unittest.TestCase):
         lines = buf.getvalue().splitlines()
         self.assertEqual(len(lines), 36)
         self.assertRegex(lines[0], rf"^{re.escape(ARMS[0])} 0 [a-z0-9_]+(,[a-z0-9_]+){{97}}$")
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(NR.main(["--retries", "3", str(self.kit.dir)]), 2)
-            self.assertEqual(NR.main([str(self.kit.dir)]), 2)
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            for argv in (["--retries", "3", str(self.kit.dir)], ["--retries", "0", str(self.kit.dir)], [str(self.kit.dir)]):
+                try:
+                    rc = NR.main(argv)
+                except (Exception, SystemExit) as e:  # noqa: BLE001 - a crash or a stop is not the usage refusal
+                    self.fail(f"{argv}: {type(e).__name__}: {e}")
+                self.assertEqual(rc, 2, argv)
 
     def test_one_reason_across_the_square_is_the_runs_and_stops_the_retries(self):
         c = self.kit.copy()
@@ -1550,7 +1577,7 @@ class TheLoader(unittest.TestCase):
                         ({"model2_suffix": "-q"}, "sq1 manifest model2_suffix is '-q'"),
                         ({"model2_drop": []}, "sq1 manifest model2_drop is []"),
                         ({"d2t_log": "x"}, "sq1 manifest d2t_log is 'x'"),
-                        ({"max_tokens": 1024}, "sq1 manifest max_tokens is 1024"),
+                        ({"max_tokens": 1024}, "sq1 manifest max_tokens is 1024, the registration 2048"),
                         ({"schedule_seed": 1}, "sq1 manifest schedule_seed is 1"),
                         ({"schedule": [list(r) for r in NP.schedule()][::-1]}, "sq1 manifest schedule is "),
                         ({"stream": False}, "sq1 manifest stream is False"),
@@ -1591,9 +1618,13 @@ class TheLoader(unittest.TestCase):
                                        f"file"])
 
     def test_a_missing_square_is_refused(self):
-        with self.assertRaises(SystemExit) as e:
+        try:
             NR.load(self.kit.k.t / "nothing")
-        self.assertIn("sq1/manifest.json is missing or not JSON", str(e.exception))
+            self.fail("a run without a square was read")
+        except SystemExit as e:
+            self.assertIn("sq1/manifest.json is missing or not JSON", str(e))
+        except Exception as e:  # noqa: BLE001 - a crash is not the refusal
+            self.fail(f"{type(e).__name__}: {e}")
 
 
 # ---------------------------------------------------------------- the driver --
