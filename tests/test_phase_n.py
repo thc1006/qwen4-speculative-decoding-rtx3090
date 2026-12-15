@@ -254,6 +254,59 @@ class TheBuildsRecord(unittest.TestCase):
         self.assertIn("libllama.so.1.1.1 has sha256", got[0])
 
 
+ADDENDUM_HEAD = "### 2026-12-15: the build's record"
+
+
+def prepared_addendum() -> str:
+    """The build's addendum as bench/N_HARNESS.md prepares it: the fenced block that starts with its heading."""
+    doc = (ROOT / "bench" / "N_HARNESS.md").read_text(encoding="utf-8")
+    m = re.search(r"^```\n(" + re.escape(ADDENDUM_HEAD) + r"\n.*?)^```$", doc, re.M | re.S)
+    assert m, "bench/N_HARNESS.md holds no prepared addendum"
+    return m.group(1)
+
+
+class TheBuildsAddendum(unittest.TestCase):
+    """The addendum bench/N_HARNESS.md prepares gives the committed record's sha256 and the record's tree
+    in the forms bench/n_builds.py reads, by the registration's rules for an addendum; once the
+    registration holds one, it is that text."""
+
+    def test_the_prepared_text_registers_the_committed_record(self):
+        add = prepared_addendum()
+        text = (ROOT / NP.PREREG).read_text(encoding="utf-8")
+        if ADDENDUM_HEAD not in text:
+            m = re.search(r"^## Phase N:.*?(?=^## |\Z)", text, re.M | re.S)
+            text = text[:m.end()].rstrip("\n") + "\n\n" + add + text[m.end():]
+        sha = hashlib.sha256((ROOT / NB.RECORD_REL).read_bytes()).hexdigest()
+        self.assertEqual(NB.registered(text), (sha, REAL_TREE))
+        root = TG.scratch()
+        (root / NB.RECORD_REL).parent.mkdir(parents=True)
+        shutil.copy(ROOT / NB.RECORD_REL, root / NB.RECORD_REL)
+        (root / "PREREGISTRATION.md").write_text(text, encoding="utf-8")
+        b = NB.read_record(None, root)
+        self.assertEqual((b["commit"], b["tree"], b["files"]), (NP.BUILD_COMMIT, REAL_TREE, NB.parse_record(REAL_RECORD)["files"]))
+
+    def test_the_house_rules_for_an_addendum(self):
+        add = prepared_addendum()
+        self.assertRegex(add.splitlines()[0], r"^### \d{4}-\d\d-\d\d: \S")
+        self.assertEqual([x for x in add.splitlines() if len(x) > 78], [])
+        self.assertEqual(re.findall(r"(?<![A-Za-z0-9.])\d+\.\d+", add), [])
+        flat = " ".join(add.split())
+        self.assertIsNone(re.search(r"limit[^.]*[0-9]+ s(econds?)?\b|[0-9]+ s(econds?)?\b[^.]*limit", flat, re.I))
+        self.assertNotIn(".gguf", add)
+        self.assertIn("No verdict, level, arm, schedule, rule or prediction above changes.", flat)
+
+    def test_a_merged_addendum_is_the_prepared_one(self):
+        text = (ROOT / NP.PREREG).read_text(encoding="utf-8")
+        sec = NB.phase_n_section(text)
+        if "PROVENANCE.txt` (sha256" not in " ".join(sec.split()):
+            self.assertNotIn(ADDENDUM_HEAD, sec)
+            return
+        self.assertEqual(sec.count(ADDENDUM_HEAD + "\n"), 1)
+        self.assertIn(prepared_addendum(), sec)
+        sha = hashlib.sha256((ROOT / NB.RECORD_REL).read_bytes()).hexdigest()
+        self.assertEqual(NB.registered(text), (sha, REAL_TREE))
+
+
 # ----------------------------------------------------------------- the plan --
 class ThePlan(unittest.TestCase):
     """bench/n_plan.py: the blocks, the constants and the files, each held to its source."""
