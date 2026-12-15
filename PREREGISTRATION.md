@@ -24,6 +24,51 @@ What was seen before this was written: one smoke run (`smoke.sh`, 2026-12-05
 an MTP request (`--spec-draft-n-max 1`) accepted 119 of 135 drafted tokens and
 its text left the baseline's at character 288.
 
+## Errata of 2026-12-15, to Phases H, I and J
+
+Three errata found by a review of the committed results; none changes a
+registered verdict. `analysis/disclosures.py` prints the figures below from
+the runs, and `tests/test_disclosures.py` holds this section to its output.
+
+### Erratum to Phase I's results: what the windows compare, 2026-12-15
+
+Phase I's results say, among what was described and not judged, that "the
+deeper depths lost ground to depth 2 after window 1". The figures behind it
+compare different prompts: window 1 holds every response, window 2 only those
+that reached 1,024 tokens. On the 21 prompts at which depths 2 and 3 both
+reached 1,024 tokens in every block, depth 2 against depth 3 was 1.0385 in
+window 1 and 1.0400 in window 2, a change of 1.0014 (95 %: 0.9652 to 1.0390),
+and depth 2's tokens a step in those responses went from 2.106 to 2.077 (the
+windows of `bench/i_stream.py`). So the change between windows quoted there is
+one of prompts, not shown to be one of the position in a response.
+
+### Erratum to the #33778 build record's note, 2026-12-15
+
+Phase H's registration says that the repository copy of the #33778 build
+record has its second line redacted, the local path of the script that wrote
+it and the host name left out. The unredacted file, with the sha256 the copy
+cites, was committed in `b436b8d`, which is in this repository's history, and
+the host name stands in other committed files, among them the kernel log lines
+the reports quote. The copy leaves the line out of the file; it does not keep
+it out of the repository.
+
+### Erratum to Phase J: tokens a step and 0.9081, 2026-12-15
+
+Phase J's tokens a step are each level's tokens over its steps, pooled over
+the level's requests: the sum of n - 1 over the sum of n - 1 less the accepted
+tokens, over whole responses. At 65,536 and 113,664 tokens that gives the old
+file at depth 1 1.824, 1.824; the new file at depth 1 1.821, 1.808; the new
+file at depth 2 2.389, 2.380; the new file at depth 3 2.770, 2.797, the
+figures the results and the README give. Phase H's registration defines tokens
+a step per request, (n - 1) / (n - 1 - accepted), and Phase J's did not say
+which; averaged over requests that way the figures are the old file at depth 1
+1.835, 1.837; the new file at depth 1 1.839, 1.820; the new file at depth 2
+2.399, 2.425; the new file at depth 3 2.830, 2.841. Phase J's registration and
+the README also give 0.9081 for the old file at depth 1 against the new file
+at depth 2 on Phase M's prompts: that is each arm's ratio to its own file's
+baseline, divided; the two arms compared directly, prompt by prompt and block
+by block, give 0.9079.
+
 ## Phase L1: baseline decode on host A, no speculation
 
 Instrument: `llama-bench` from the build above, `-o jsonl`. Every invocation uses

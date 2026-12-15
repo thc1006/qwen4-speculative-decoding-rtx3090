@@ -799,7 +799,11 @@ depth, and more at the deeper depths. At depth 2, tokens a step went from
 1.0400 and 1.0791 in window 2 and 1.0268 and 1.0918 in window 3. These compare
 different requests: window 1 holds every response, windows 2 and 3 only the
 156 to 168 and 36 to 60 of each arm's 600 that ran that far, so the change is
-confounded with the kind of prompt, as the registration says.
+confounded with the kind of prompt, as the registration says. On the 21
+prompts at which depths 2 and 3 both reached 1,024 tokens in every block,
+depth 2 against depth 3 was 1.0385 in window 1 and 1.0400 in window 2, a
+change of 1.0014 (95 %: 0.9652 to 1.0390)
+([erratum](PREREGISTRATION.md#erratum-to-phase-is-results-what-the-windows-compare-2026-12-15)).
 
 By kind of prompt (geometric means of per-request ratios, described, not
 judged), on closed questions, code, maths and summarisation the rate against
@@ -841,7 +845,9 @@ data](results/i1_20261212_075103).
 Phase G kept MTP at depth 1 for requests of 65,536 tokens or more, and Phase M
 kept these requests on the old file, because on short prompts the new MTP head
 was shown slower than the old at depth 1, at 0.9868 of its rate. On short
-prompts the old file at depth 1 had run at 0.9081 of the new file at depth 2.
+prompts the old file at depth 1 had run at 0.9079 of the new file at depth 2,
+the two compared directly (0.9081 as each file's ratio to its own baseline;
+[erratum](PREREGISTRATION.md#erratum-to-phase-j-tokens-a-step-and-09081-2026-12-15)).
 Phase J ran Phase G's eight documents at 65,536 and 113,664 tokens on the
 #33778 build with Phase G's server and requests: no speculation, the old file
 at depth 1 and the new file at depths 1, 2 and 3, one request at a time, with
@@ -852,7 +858,7 @@ arm generated for that prompt, so the streamed arms are compared over the same
 number of tokens; the known negative compares whole responses. It ran at stock
 clocks.
 
-| setting | against no speculation, 65,536 (99.17 %) | against no speculation, 113,664 (99.17 %) | the old file at depth 1 against it, 65,536 (95 %) | the old file at depth 1 against it, 113,664 (95 %) | tokens a step, 65,536 and 113,664 |
+| setting | against no speculation, 65,536 (99.17 %) | against no speculation, 113,664 (99.17 %) | the old file at depth 1 against it, 65,536 (95 %) | the old file at depth 1 against it, 113,664 (95 %) | tokens a step, pooled, 65,536 and 113,664 |
 |---|---|---|---|---|---|
 | old file, depth 1 | 1.3131 | 1.3055 | not compared | not compared | 1.824, 1.824 |
 | new file, depth 1 | 1.3151 | 1.2965 | not compared | not compared | 1.821, 1.808 |

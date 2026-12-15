@@ -336,7 +336,8 @@ class TheResults(unittest.TestCase):
         self.assertIn(derived, res)
         res = res.replace(derived, "")
         known = (set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
-                 | set(g_depth2().values()) | m_figures() | set(whole_n2().values()))
+                 | set(g_depth2().values()) | m_figures() | set(whole_n2().values())
+                 | set(DECIMAL.findall(DS.errata())))
         self.assertEqual(sorted(set(DECIMAL.findall(res)) - known), [])
 
     def test_the_squares_times_are_the_runs(self):
@@ -598,7 +599,8 @@ class TheReadme(unittest.TestCase):
         text = readme()
         parts = joined(" ".join((readme_j_section(text), readme_j_bullet(text), readme_j_row(text))))
         known = (set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
-                 | set(g_depth2().values()) | m_figures() | set(whole_n2().values()))
+                 | set(g_depth2().values()) | m_figures() | set(whole_n2().values())
+                 | set(DECIMAL.findall(DS.errata())))
         self.assertEqual(sorted(set(DECIMAL.findall(parts)) - known), [])
 
     def test_the_readme_section_stops_at_the_next_subsection(self):

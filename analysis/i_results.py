@@ -30,6 +30,7 @@ import textwrap
 from datetime import datetime
 from pathlib import Path
 
+import disclosures as DS
 import m_results as MR
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -685,6 +686,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
                       + ([f"{ch[(n, s)]['ratio']} ({ch[(n, s)]['lo']} to {ch[(n, s)]['hi']})" for s in ("all", "long")]
                          if n != 2 else ["not compared", "not compared"])
                       + [", ".join(win[arm(n)][w]["tps"] for w in (1, 2, 3))]) + " |" for n in DEPTHS])
+    iw = DS.i_within()
     sec = [
         README_HEADING,
         para("Phases H and M cut every response at 512 tokens.",
@@ -737,7 +739,11 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              "These compare different requests: window 1 holds every response, windows 2 and 3 only the "
              f"{min(n1024)} to {max(n1024)} and {min(n2048)} to {max(n2048)} of each arm's "
              f"{r['prompts'] * r['blocks']} that ran that far, so the change is confounded with the kind of prompt, "
-             "as the registration says."),
+             "as the registration says.",
+             f"On the {iw['prompts']} prompts at which depths 2 and 3 both reached 1,024 tokens in every block, "
+             f"depth 2 against depth 3 was {DS.f4(iw['w1'][0])} in window 1 and {DS.f4(iw['w2'][0])} in window 2, a "
+             f"change of {DS.f4(iw['change'][0])} (95 %: {DS.f4(iw['change'][1])} to {DS.f4(iw['change'][2])}) "
+             f"([erratum](PREREGISTRATION.md#erratum-to-phase-is-results-what-the-windows-compare-{DS.ERRATA_DATE}))."),
         para(f"By kind of prompt (geometric means of per-request ratios, described, not judged), {by_kind(False)}."),
         para("Weighted by tokens (described, not judged), depths 1 to 4 ran at "
              f"{listed([f['weighted'][(arm(n), BASE)] for n in DEPTHS])} of no speculation.",

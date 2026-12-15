@@ -11645,6 +11645,20 @@ MUTATIONS += [
     ("Phase A's registered bound is not checked against the rule",
      _DS, '    need(reg_a >= 0.98 > unc_a,', '    need(True or reg_a >= 0.98 > unc_a,',
      _DST + "TheTextsRefuse.test_phase_as_depth_1_not_near_at_the_registered_level"),
+    ("Phase I's change between windows adds window 1's ratio instead of dividing by it",
+     _DS, '                     - math.log(w[(a,) + k][0]["rate"] / w[(b,) + k][0]["rate"]))):\n',
+     '                     + math.log(w[(a,) + k][0]["rate"] / w[(b,) + k][0]["rate"]))):\n',
+     _DST + 'TheTexts.test_the_errata_figures_are_their_second_routes'),
+    ("Phase J's tokens a step counted with n in place of n - 1",
+     _DS, '            out[(arm, lv)] = (sum(r["predicted_n"] - 1 for r in rs) / sum(steps),',
+     '            out[(arm, lv)] = (sum(r["predicted_n"] for r in rs) / sum(steps),',
+     _DST + 'TheTexts.test_the_errata_figures_are_their_second_routes'),
+    ("the within-prompt change is not checked",
+     _DS, '    need(w1[1] > 1 and w2[1] > 1 and ch[1] < 1 < ch[2],', '    need(True or w1[1] > 1 and w2[1] > 1 and ch[1] < 1 < ch[2],',
+     _DST + 'TheTextsRefuse.test_a_within_prompt_change_shown'),
+    ("the errata stand inside Phase K's section",
+     'PREREGISTRATION.md', '\n\n## Errata of 2026-12-15, to Phases H, I and J\n', '\n\n### Errata of 2026-12-15, to Phases H, I and J\n',
+     _DST + 'TheTexts.test_the_errata_are_a_section_of_their_own_before_phase_l1'),
 ]
 
 def tracked() -> list[str]:

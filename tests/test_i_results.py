@@ -525,7 +525,9 @@ class TheReadme(unittest.TestCase):
         text = readme()
         parts = joined(" ".join((readme_i_section(text), readme_i_bullet(text), readme_i_row(text))))
         parts = parts.replace("rounded 0.01 above their ranges", "").replace(", 0.01 above Phase M's at", "")
-        known = set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
+        # and the within-prompt figures of the erratum analysis/disclosures.py prints
+        known = (set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
+                 | set(DECIMAL.findall(DS.errata())))
         self.assertEqual(sorted(set(DECIMAL.findall(parts)) - known), [])
 
     def test_the_readme_section_stops_at_the_next_subsection(self):

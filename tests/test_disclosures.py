@@ -29,6 +29,10 @@ def readme() -> str:
     return (ROOT / "README.md").read_bytes().decode("utf-8")
 
 
+def prereg() -> str:
+    return (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
+
+
 def section(text: str, heading: str) -> str:
     i = text.index("\n" + heading + "\n")
     j = text.find("\n## ", i + 1)
@@ -69,7 +73,8 @@ class TheTexts(unittest.TestCase):
         text = readme()
         for name, block in self.t.items():
             with self.subTest(part=name):
-                self.assertEqual(text.count(block), 1)
+                where = text if name.startswith("README.md, ") else prereg()
+                self.assertEqual(where.count(block), 1)
         found = text[text.index("\n## What it found\n"):text.index("\n## Phases\n")]
         self.assertIn("\n" + self.t["README.md, the text and the reasoning"] + "\n- **At long context, an f16", found)
         nc = section(text, "## What these results do not cover")
@@ -86,6 +91,38 @@ class TheTexts(unittest.TestCase):
         other = section(text, "## Other measurements")
         self.assertIn("so not comparable with the numbers here.\n" + self.t["README.md, other: MTP elsewhere"]
                       + "\n- [qwen3.6-speculative", other)
+
+    def test_the_errata_are_a_section_of_their_own_before_phase_l1(self):
+        # before the first phase, so that no phase's section, which drivers and tests read from its heading to
+        # the next `## `, holds them, and Phase N's stays last, after Phase K's
+        text = prereg()
+        block = self.t["PREREGISTRATION.md, errata"]
+        self.assertEqual(text.count("\n\n" + block + "\n\n## Phase L1: "), 1)
+        self.assertEqual(re.findall(r"^## (?!Phase )(.*)$", text, re.M),
+                         ["Host and build (host A)", block.splitlines()[0][3:]])
+
+    def test_the_errata_figures_are_their_second_routes(self):
+        iw = DS.i_within()
+        self.assertEqual([f"{iw[k][0]:.4f}" for k in ("w1", "w2", "change")], ["1.0385", "1.0400", "1.0014"])
+        # the README's Phase I section gives window 2 between requests as 1.0400 too: the same figure by
+        # another selection, so it is the prompts that change, not the position
+        jt = DS.j_tokens_a_step()
+        j = (ROOT / "README.md").read_text(encoding="utf-8")
+        for (arm, lv), (pooled, _) in jt.items():
+            self.assertIn(f"{pooled:.3f}", j)
+        direct, own = DS.m_old1_new2()
+        self.assertEqual((f"{direct:.4f}", f"{own:.4f}"), ("0.9079", "0.9081"))
+        # the unredacted build record is the commit the erratum names, with the sha256 the copy cites
+        rec = (ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt").read_text(encoding="utf-8")
+        cited = re.search(r"the unredacted file's sha256 is ([0-9a-f]{64})", rec).group(1)
+        self.assertIn("`b436b8d`", self.t["PREREGISTRATION.md, errata"])
+        got = subprocess.run(["git", "-C", str(ROOT), "show", "b436b8d:docs/builds/a274a3948-pr33778.PROVENANCE.txt"],
+                             capture_output=True)
+        if got.returncode != 0:
+            sys.stderr.write("\nSKIPPED LOUDLY: b436b8d is not in this clone's history\n")
+            return
+        import hashlib
+        self.assertEqual(hashlib.sha256(got.stdout).hexdigest(), cited)
 
     def test_phase_as_rule_is_the_reports(self):
         rep = (ROOT / "analysis" / "a_report_a_20261205_144004.md").read_text(encoding="utf-8")
@@ -267,6 +304,14 @@ class TheTextsRefuse(unittest.TestCase):
 
     def test_phase_as_depth_1_not_near_at_the_registered_level(self):
         self.refused("a_rule", (0.9646, 0.9790, 0.9786), "Phase A's depth 1 is not near depth 2")
+
+    def test_a_within_prompt_change_shown(self):
+        iw = dict(DS.i_within())
+        iw["change"] = (1.04, 1.01, 1.07)
+        self.refused("i_within", iw, "Phase I's within-prompt change is shown")
+
+    def test_the_two_readings_of_tokens_a_step_agreeing(self):
+        self.refused("j_tokens_a_step", {("a", 65536): (1.824, 1.824)}, "two readings of tokens a step agree")
 
     def test_a_wrapped_line_that_reads_as_a_list(self):
         with self.assertRaises(SystemExit):

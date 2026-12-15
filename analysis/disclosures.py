@@ -745,6 +745,122 @@ def a_rule() -> tuple[float, float, float]:
             math.exp(AR.interval(m, se, df, 1 - 2 * AR.ALPHA)[1]))
 
 
+@functools.lru_cache(maxsize=None)
+def i_within() -> dict:
+    """Phase I, depth 2 against depth 3 on the prompts at which both reached 1,024 tokens in every block: the
+    ratio in window 1, in window 2 and their change (window 2 over window 1), each with its 95 % interval by
+    analysis/a_report.py's estimator; and depth 2's tokens a step in windows 1 and 2 over the same responses.
+    The windows are bench/i_stream.py's."""
+    import a_report as AR
+    sys.path.insert(0, str(ROOT / "bench"))
+    import i_stream as IS
+    ix, _, blocks, prompts = phase_ix("I")
+    a, b = mtp(2, "I"), mtp(3, "I")
+    w = {}
+    for k in ((a, bl, p) for bl in blocks for p in prompts):
+        for arm in (a, b):
+            r = ix[(arm, k[1], k[2])]
+            w[(arm, k[1], k[2])] = IS.windows(r["stream"]["steps"], r["predicted_n"])
+    ps = [p for p in prompts if all(w[(x, bl, p)][1]["placed"] for x in (a, b) for bl in blocks)]
+    out = {"prompts": len(ps)}
+    for name, f in (("w1", lambda k: math.log(w[(a,) + k][0]["rate"] / w[(b,) + k][0]["rate"])),
+                    ("w2", lambda k: math.log(w[(a,) + k][1]["rate"] / w[(b,) + k][1]["rate"])),
+                    ("change", lambda k: math.log(w[(a,) + k][1]["rate"] / w[(b,) + k][1]["rate"])
+                     - math.log(w[(a,) + k][0]["rate"] / w[(b,) + k][0]["rate"]))):
+        pp = [statistics.fmean([f((bl, p)) for bl in blocks]) for p in ps]
+        pb = [statistics.fmean([f((bl, p)) for p in ps]) for bl in blocks]
+        m, se, df = AR.combined(pp, pb)
+        lo, hi = AR.interval(m, se, df, 0.95)
+        out[name] = (math.exp(m), math.exp(lo), math.exp(hi))
+    out["tps"] = tuple(statistics.fmean([w[(a, bl, p)][i]["tokens_a_step"] for bl in blocks for p in ps]) for i in (0, 1))
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def j_tokens_a_step() -> dict:
+    """Phase J, each MTP arm and level, over whole responses: tokens a step pooled over the level's requests,
+    sum(n - 1) / sum(n - 1 - accepted), and the mean over requests of each request's own ratio."""
+    out = {}
+    for arm in sorted({r["_arm"] for r in rows("J")}):
+        if is_baseline(arm) or "nostream" in arm:
+            continue
+        for lv in sorted({int(r["level"]) for r in rows("J")}):
+            rs = [r for r in rows("J") if r["_arm"] == arm and int(r["level"]) == lv]
+            steps = [r["predicted_n"] - 1 - r["draft_n_accepted"] for r in rs]
+            out[(arm, lv)] = (sum(r["predicted_n"] - 1 for r in rs) / sum(steps),
+                              statistics.fmean((r["predicted_n"] - 1) / st for r, st in zip(rs, steps)))
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def m_old1_new2() -> tuple[float, float]:
+    """Phase M: the old file at depth 1 against the new file at depth 2, the arms compared directly, and each
+    arm's ratio to its own file's baseline divided, prompt by prompt and block by block."""
+    ix, _, blocks, prompts = phase_ix("M")
+    o1, n2 = "spec-mtpe-n1-pr33778", mtp(2, "M")
+    direct = geo(ix, o1, [n2], prompts, blocks)
+    d = []
+    for p in prompts:
+        v = [lrate(ix[(o1, b, p)]) - lrate(ix[("baseline-pr33778", b, p)])
+             - lrate(ix[(n2, b, p)]) + lrate(ix[(f"baseline{NEW}", b, p)]) for b in blocks]
+        d.append(statistics.fmean(v))
+    return direct, math.exp(statistics.fmean(d))
+
+
+ERRATA_DATE = "2026-12-15"
+
+
+def errata() -> str:
+    """PREREGISTRATION.md's errata of ERRATA_DATE, a section of its own before Phase L1's."""
+    iw = i_within()
+    w1, w2, ch = iw["w1"], iw["w2"], iw["change"]
+    need(w1[1] > 1 and w2[1] > 1 and ch[1] < 1 < ch[2], "Phase I's within-prompt change is shown, or depth 2 is not "
+         "faster than depth 3 in both windows on those prompts")
+    t1, t2 = iw["tps"]
+    jt = j_tokens_a_step()
+    need(all(m != pl for pl, m in jt.values()), "Phase J's two readings of tokens a step agree")
+    order = [("spec-mtpe-n1-pr33778", "the old file at depth 1"), (mtp(1, "J"), "the new file at depth 1"),
+             (mtp(2, "J"), "the new file at depth 2"), (mtp(3, "J"), "the new file at depth 3")]
+    levels = sorted({lv for _, lv in jt})
+    pooled = "; ".join(f"{name} {', '.join(f'{jt[(a, lv)][0]:.3f}' for lv in levels)}" for a, name in order)
+    means = "; ".join(f"{name} {', '.join(f'{jt[(a, lv)][1]:.3f}' for lv in levels)}" for a, name in order)
+    direct, own = m_old1_new2()
+    need(f"{own:.4f}" == "0.9081" and f"{direct:.4f}" != f"{own:.4f}", "Phase M's 0.9081 is not the ratio of the "
+         "two arms' own ratios, or equals the direct one")
+    sec = [f"## Errata of {ERRATA_DATE}, to Phases H, I and J",
+           para("Three errata found by a review of the committed results; none changes a registered verdict. "
+                "`analysis/disclosures.py` prints the figures below from the runs, and "
+                "`tests/test_disclosures.py` holds this section to its output."),
+           f"### Erratum to Phase I's results: what the windows compare, {ERRATA_DATE}",
+           para("Phase I's results say, among what was described and not judged, that \"the deeper depths lost "
+                "ground to depth 2 after window 1\". The figures behind it compare different prompts: window 1 "
+                "holds every response, window 2 only those that reached 1,024 tokens.",
+                f"On the {iw['prompts']} prompts at which depths 2 and 3 both reached 1,024 tokens in every block, "
+                f"depth 2 against depth 3 was {f4(w1[0])} in window 1 and {f4(w2[0])} in window 2, a change of "
+                f"{f4(ch[0])} (95 %: {f4(ch[1])} to {f4(ch[2])}), and depth 2's tokens a step in those responses "
+                f"went from {t1:.3f} to {t2:.3f} (the windows of `bench/i_stream.py`).",
+                "So the change between windows quoted there is one of prompts, not shown to be one of the position "
+                "in a response."),
+           f"### Erratum to the #33778 build record's note, {ERRATA_DATE}",
+           para("Phase H's registration says that the repository copy of the #33778 build record has its second "
+                "line redacted, the local path of the script that wrote it and the host name left out.",
+                "The unredacted file, with the sha256 the copy cites, was committed in `b436b8d`, which is in this "
+                "repository's history, and the host name stands in other committed files, among them the kernel "
+                "log lines the reports quote. The copy leaves the line out of the file; it does not keep it out of "
+                "the repository."),
+           f"### Erratum to Phase J: tokens a step and 0.9081, {ERRATA_DATE}",
+           para("Phase J's tokens a step are each level's tokens over its steps, pooled over the level's requests: "
+                "the sum of n - 1 over the sum of n - 1 less the accepted tokens, over whole responses.",
+                f"At {levels[0]:,} and {levels[1]:,} tokens that gives {pooled}, the figures the results and the "
+                "README give.",
+                "Phase H's registration defines tokens a step per request, (n - 1) / (n - 1 - accepted), and "
+                f"Phase J's did not say which; averaged over requests that way the figures are {means}.",
+                "Phase J's registration and the README also give 0.9081 for the old file at depth 1 against the "
+                "new file at depth 2 on Phase M's prompts: that is each arm's ratio to its own file's baseline, "
+                f"divided; the two arms compared directly, prompt by prompt and block by block, give {f4(direct)}.")]
+    return "\n\n".join(sec)
+
+
 def report_ratios(name: str, arms: tuple[str, ...]) -> list[str]:
     """The ratio column of a committed report's table rows for these arms, in that order."""
     rep = (ROOT / "analysis" / name).read_text(encoding="utf-8")
@@ -938,6 +1054,7 @@ def texts() -> dict[str, str]:
         f"Figures at stock clocks. The figures show Phases {listed(figs[2:] + figs[:2])} only, all run with the "
         "clock offsets; in Phase A's, \"chosen\" marks Phase A's choice of depth 1, which Phase H replaced with "
         "depth 2 for one request at a time with thinking on.", initial="- ", indent="  ")
+    out["PREREGISTRATION.md, errata"] = errata()
     out.update(order_texts())
     out.update(outside_texts())
     need(set(srv) == set(PHASES), "a phase without its server's command line")

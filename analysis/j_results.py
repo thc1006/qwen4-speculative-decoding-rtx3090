@@ -36,6 +36,7 @@ import textwrap
 from datetime import datetime
 from pathlib import Path
 
+import disclosures as DS
 import i_results as IR
 import j_report as JR
 import m_results as MR
@@ -689,14 +690,17 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     table = "\n".join(
         [f"| setting | against no speculation, {mid_s} ({lv_pc} %) | against no speculation, {top_s} ({lv_pc} %) | the "
          f"old file at depth 1 against it, {mid_s} ({lv_q1} %) | the old file at depth 1 against it, {top_s} "
-         f"({lv_q1} %) | tokens a step, {mid_s} and {top_s} |", "|---|---|---|---|---|---|"]
+         f"({lv_q1} %) | tokens a step, pooled, {mid_s} and {top_s} |", "|---|---|---|---|---|---|"]
         + [f"| {label} | " + " | ".join(cells(a)) + " |" for a, label in ROWS])
+    direct, _ = DS.m_old1_new2()
     sec = [
         README_HEADING,
         para("Phase G kept MTP at depth 1 for requests of 65,536 tokens or more, and Phase M kept these requests "
              "on the old file, because on short prompts the new MTP head was shown slower than the old at depth 1, "
              f"at {mf['head1']} of its rate.",
-             f"On short prompts the old file at depth 1 had run at {g['short']} of the new file at depth 2.",
+             f"On short prompts the old file at depth 1 had run at {DS.f4(direct)} of the new file at depth 2, the "
+             f"two compared directly ({g['short']} as each file's ratio to its own baseline; "
+             f"[erratum](PREREGISTRATION.md#erratum-to-phase-j-tokens-a-step-and-09081-{DS.ERRATA_DATE})).",
              f"Phase J ran Phase G's eight documents at {mid_s} and {top_s} tokens on the #33778 build with Phase G's "
              "server and requests: no speculation, the old file at depth 1 and the new file at depths 1, 2 and 3, "
              f"one request at a time, with thinking on and responses of up to 512 tokens, in {WORDS[r['blocks']]} "
