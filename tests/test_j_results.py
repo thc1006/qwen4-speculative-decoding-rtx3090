@@ -33,6 +33,7 @@ sys.path.insert(0, str(ROOT / "analysis"))
 import i_results as IR  # noqa: E402
 import j_report as JR  # noqa: E402
 import j_results as JRS  # noqa: E402
+import k_results as KRS  # noqa: E402
 import m_results as MR  # noqa: E402
 
 RESULTS = "### Phase J results, "
@@ -41,6 +42,7 @@ PILOT = ROOT / "results" / "pilot" / "jload_20261213_045949"
 REPORT = ROOT / "analysis" / "j_report_j1_20261213_055404.md"
 CHAIN_REPORT = ROOT / "results" / "chain_j_20261213" / "chain_j1_20261213_055334" / "j_report.md"
 I_RUN = ROOT / "results" / "i1_20261212_075103"
+K_RUN = ROOT / "results" / "k1_20261214_155230"
 M_RUN = ROOT / "results" / "m1_20261210_164550"
 G_REPORT = ROOT / "analysis" / "g_report_g1_20261208_110258.md"
 M_REPORT = ROOT / "analysis" / "m_report_m1_20261210_164550.md"
@@ -57,8 +59,8 @@ PHASES_WITH_J = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+J\b")
 ELSEWHERE = ("0.9996", "1.3536")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py freezes
-README_OUTSIDE_SHA = "1264357b89bf162e41be545a6113deead8d796e1178f7ecf482f75d00e7ee153"
-XID_OUTSIDE_SHA = "49d5b0839bbe15fd5e23ff003a679467b9a769df6aaac94e054ab224d8a4ad78"
+README_OUTSIDE_SHA = "04612a50f9e747a99c226392647e5a167ab912f075c67d63084e86d890460d5a"
+XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
 BASE, O1, NOSTREAM = JR.BASE, JR.O1, JR.NOSTREAM
 N1, N2, N3 = JR.NEW[1], JR.NEW[2], JR.NEW[3]
 LEVELS = ("65,536", "113,664")
@@ -95,10 +97,10 @@ def joined(text: str) -> str:
 
 
 def outside(text: str) -> str:
-    """`text` with every part analysis/i_results.py, analysis/m_results.py and analysis/j_results.py
-    print taken out."""
+    """`text` with every part analysis/i_results.py, analysis/m_results.py, analysis/j_results.py and
+    analysis/k_results.py print taken out."""
     for block in (list(IR.texts(I_RUN).values()) + list(MR.texts(M_RUN).values())
-                  + list(JRS.texts(RUN).values())):
+                  + list(JRS.texts(RUN).values()) + list(KRS.texts(K_RUN).values())):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 
@@ -685,7 +687,8 @@ class TheTexts(unittest.TestCase):
                 else:
                     kinds["paragraph"] += 1
                     self.assertEqual(text.count("\n\n" + block + "\n\n"), 1)
-        self.assertEqual(kinds, {"paragraph": 5, "bullet": 7, "row": 3})
+        # the parts that list Phase J with Phase K are analysis/k_results.py's (tests/test_k_results.py)
+        self.assertEqual(kinds, {"paragraph": 2, "bullet": 4, "row": 2})
 
     def test_each_part_stands_where_it_belongs(self):
         # Phase J's bullet, row and section follow Phase I's; Phase G's bullet, row and setting stand in
@@ -697,7 +700,7 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(text.count(it["README.md, the row of phases"] + "\n" + t["README.md, the row of phases"]
                                     + "\n"), 1)
         self.assertEqual(text.count(it["README.md, the Phase I section"] + "\n\n" + t["README.md, the Phase J section"]
-                                    + "\n\n## The crashes\n"), 1)
+                                    + "\n\n" + KRS.README_HEADING + "\n"), 1)
         self.assertEqual(text.count("\n" + t["README.md, Phase G's finding"] + "\n- **llama.cpp pull request #33778"),
                          1)
         self.assertEqual(text.count("\n" + t["README.md, Phase G's row"] + "\n| [H](#h-33778"), 1)
@@ -707,8 +710,6 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(h.count("\n\n" + t["README.md, Phase H's setting"] + "\n\n"), 1)
         self.assertEqual(text.count(t["README.md, not covered: sessions"] + "\n" + t["README.md, not covered: long "
                                                                                      "prompts"] + "\n\n## How"), 1)
-        self.assertEqual(text.count(t["README.md, the clocks"] + "\n\n" + t["README.md, the status"]
-                                    + "\n\n## What it found\n"), 1)
 
     def test_phase_ms_and_phase_is_paragraphs_on_later_phases_carry_phase_js_move(self):
         # each says, once, where Phase J moved requests of 65,536 tokens or more, in j_results.py's words,
@@ -730,7 +731,8 @@ class TheTexts(unittest.TestCase):
     def test_the_xid_paragraph_is_the_scripts(self):
         text = (ROOT / "docs" / "xid_findings.md").read_bytes().decode("utf-8")
         block = self.t["docs/xid_findings.md, Phase J"]
-        self.assertTrue(text.endswith("\n\n" + block + "\n"))
+        # a paragraph of its own, followed by Phase K's
+        self.assertEqual(text.count("\n\n" + block + "\n\n"), 1)
         self.assertEqual(text.count("Phase J"), block.count("Phase J"))
 
     def test_no_other_readme_part_names_phase_j(self):
@@ -769,7 +771,8 @@ class TheTexts(unittest.TestCase):
         sec = readme_j_section(readme())
         self.assertTrue(sec.startswith("\n" + README_HEADING + "\n"))
         after = readme()[readme().index(sec) + len(sec):]
-        self.assertTrue(after.startswith("\n## The crashes\n"))
+        # Phase K's section follows Phase J's
+        self.assertTrue(after.startswith("\n" + KRS.README_HEADING + "\n"))
 
 
 class TheTextsRefuse(unittest.TestCase):

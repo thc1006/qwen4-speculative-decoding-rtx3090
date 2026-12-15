@@ -7331,3 +7331,233 @@ off; requests in flight; long prompts; responses past 512 tokens; streaming;
 limits above 420 W and below 220 W; the clock offsets; locked clocks; the
 energy of the CPU, the memory and the host; an external power meter, and so
 the sensor's own calibration.
+
+### Phase K results, 2026-12-15
+
+Run `results/k1_20261214_155230`, on main at eb8787c, after the load pilot
+`results/pilot/kload_20261214_102906` on the same commit, which the driver's
+control accepted (`k_control_check.txt`). The driver started at 15:52 on
+2026-12-14; the blocks ran from 16:32:59 that day to 00:48:28 on 2026-12-15
+(29,729 seconds, or 8.3 h, against the 8.23 to 9.76 h of "Cost"), and the
+driver wrote `RUN_COMPLETE` at 00:49:01. Report:
+`analysis/k_report_k1_20261214_155230.md` (`analysis/k_report.py`, which
+reproduces it byte for byte from the run's directory). The run gives verdicts.
+
+The load pilot passed its control (`k_control.json`): 40 requests answered,
+two an arm at each of the five limits, none crashed, the memory peaked at
+20,257 MiB, each of its 6 changes of the limit was read back, and its 20
+windows each had both marks. Over its windows of a few seconds the counter
+read 97.50 to 104.24 % of the field-186 integral, described, gating nothing,
+as registered.
+
+Before the blocks the driver hashed the new file's two splits against their
+registered sha256 (`m_models_check.txt`), found the prompt file the registered
+one (`h_prompts_check.txt`) and the builds without a difference from their
+record (`h_builds_check.txt`). The card ran at stock clocks throughout. The
+driver read the offsets as 100 and 800, set both to 0, read back 0 and 0,
+recorded maximum clocks of 2,130 and 9,751 MHz and passed `bench/gpu_state.sh
+--expect-zeroed 2130,9751 --limit 420`; at the end it restored +100 and +800,
+read them back and passed `--expect --limit 420` (`offsets.txt`). The power
+limit was changed sixteen times, before the blocks that begin at another limit
+than the one before, each change read back, and was set to 420 W and read back
+at the end (`power.txt`).
+
+**Requests and crashes.** 8,000 of 8,000 requests counted: four arms, twenty
+blocks, 100 prompts. Every one counted at its first attempt, so both retry
+rounds had nothing to send, and no prompt was left out by the 32-token or
+ending rule. No server crashed and nothing hung, in the blocks or while the
+card settled: no P, D or O crash in any arm at any limit, and `kernel.log`
+holds no Xid line ("-- No entries --"). The crash rule finds none of the three
+MTP arms failing at any of the five limits (each 0 own crashes against no
+speculation's 0).
+
+**Known negative.** It holds: each arm's rate in block 20 over its rate in
+block 1, both at 420 W, per prompt, with its 90 % interval within 0.99 to
+1.01:
+
+| arm | prompts | block 20 over block 1 | 90 % interval | within 0.99 to 1.01 |
+|---|---|---|---|---|
+| no speculation | 100 | 1.0003 | 0.9996 to 1.0010 | yes |
+| depth 1 | 100 | 0.9976 | 0.9967 to 0.9985 | yes |
+| depth 2 | 100 | 1.0041 | 1.0031 to 1.0051 | yes |
+| depth 3 | 100 | 1.0009 | 1.0001 to 1.0018 | yes |
+
+So question 3 gives verdicts. The two ends' energy per token, described and
+gating nothing: the last block's window over the first's was 0.9930 to 1.0162
+by the counter and 0.9917 to 1.0155 by field 186 across the four arms.
+
+**Question 1** (each pair at each limit; 99.83 % intervals; the rate over
+prompts and passes, the energy per token over passes, from the counter and
+from the field-186 integral, a verdict on energy standing only when both
+readings give it):
+
+| comparison | rate | interval | rate verdict | energy, counter | energy, field 186 | passes | energy verdict |
+|---|---|---|---|---|---|---|---|
+| depth 1 against no speculation at 420 W | 1.2867 | 1.2638 to 1.3099 | faster | 0.8023 (0.7582 to 0.8489) | 0.8029 (0.7566 to 0.8520) | 4 | less energy per token |
+| depth 1 against no speculation at 350 W | 1.2837 | 1.2607 to 1.3072 | faster | 0.7953 (0.7490 to 0.8445) | 0.7968 (0.7583 to 0.8374) | 3 | less energy per token |
+| depth 1 against no speculation at 280 W | 1.2824 | 1.2593 to 1.3059 | faster | 0.7982 (0.7901 to 0.8064) | 0.7985 (0.7872 to 0.8101) | 4 | less energy per token |
+| depth 1 against no speculation at 250 W | 1.2853 | 1.2615 to 1.3095 | faster | 0.7967 (0.7846 to 0.8090) | 0.7966 (0.7778 to 0.8160) | 4 | less energy per token |
+| depth 1 against no speculation at 220 W | 1.2829 | 1.2590 to 1.3073 | faster | 0.7982 (0.7841 to 0.8125) | 0.7983 (0.7871 to 0.8096) | 4 | less energy per token |
+| depth 2 against no speculation at 420 W | 1.4363 | 1.3830 to 1.4916 | faster | 0.7630 (0.7329 to 0.7943) | 0.7620 (0.7301 to 0.7953) | 4 | less energy per token |
+| depth 2 against no speculation at 350 W | 1.4300 | 1.3763 to 1.4858 | faster | 0.7329 (0.7283 to 0.7376) | 0.7314 (0.7238 to 0.7392) | 4 | less energy per token |
+| depth 2 against no speculation at 280 W | 1.4198 | 1.3664 to 1.4753 | faster | 0.7366 (0.7308 to 0.7424) | 0.7371 (0.7309 to 0.7433) | 4 | less energy per token |
+| depth 2 against no speculation at 250 W | 1.4199 | 1.3659 to 1.4760 | faster | 0.7368 (0.7246 to 0.7492) | 0.7371 (0.7206 to 0.7539) | 4 | less energy per token |
+| depth 2 against no speculation at 220 W | 1.4155 | 1.3616 to 1.4714 | faster | 0.7390 (0.7301 to 0.7480) | 0.7390 (0.7251 to 0.7533) | 4 | less energy per token |
+| depth 2 against depth 1 at 420 W | 1.1163 | 1.0905 to 1.1426 | faster | 0.9510 (0.8927 to 1.0130) | 0.9491 (0.8818 to 1.0215) | 4 | not shown |
+| depth 2 against depth 1 at 350 W | 1.1140 | 1.0882 to 1.1403 | faster | 0.9212 (0.8803 to 0.9640) | 0.9179 (0.9022 to 0.9338) | 3 | less energy per token |
+| depth 2 against depth 1 at 280 W | 1.1071 | 1.0815 to 1.1333 | faster | 0.9228 (0.9136 to 0.9322) | 0.9230 (0.9063 to 0.9401) | 4 | less energy per token |
+| depth 2 against depth 1 at 250 W | 1.1048 | 1.0787 to 1.1314 | faster | 0.9249 (0.9099 to 0.9401) | 0.9252 (0.9116 to 0.9390) | 4 | less energy per token |
+| depth 2 against depth 1 at 220 W | 1.1033 | 1.0769 to 1.1304 | faster | 0.9259 (0.9088 to 0.9433) | 0.9258 (0.9027 to 0.9495) | 4 | less energy per token |
+| depth 3 against no speculation at 420 W | 1.4534 | 1.3770 to 1.5340 | faster | 0.7918 (0.7687 to 0.8156) | 0.7927 (0.7626 to 0.8239) | 4 | less energy per token |
+| depth 3 against no speculation at 350 W | 1.4418 | 1.3650 to 1.5229 | faster | 0.7367 (0.7299 to 0.7434) | 0.7370 (0.7235 to 0.7507) | 4 | less energy per token |
+| depth 3 against no speculation at 280 W | 1.4321 | 1.3556 to 1.5129 | faster | 0.7415 (0.7349 to 0.7482) | 0.7422 (0.7318 to 0.7527) | 4 | less energy per token |
+| depth 3 against no speculation at 250 W | 1.4312 | 1.3545 to 1.5122 | faster | 0.7424 (0.7347 to 0.7503) | 0.7419 (0.7296 to 0.7545) | 4 | less energy per token |
+| depth 3 against no speculation at 220 W | 1.4275 | 1.3508 to 1.5086 | faster | 0.7446 (0.7379 to 0.7514) | 0.7451 (0.7364 to 0.7538) | 4 | less energy per token |
+| depth 3 against depth 1 at 420 W | 1.1296 | 1.0873 to 1.1735 | faster | 0.9869 (0.9361 to 1.0404) | 0.9873 (0.9294 to 1.0488) | 4 | not shown |
+| depth 3 against depth 1 at 350 W | 1.1231 | 1.0803 to 1.1677 | faster | 0.9265 (0.8773 to 0.9785) | 0.9250 (0.9137 to 0.9364) | 3 | less energy per token |
+| depth 3 against depth 1 at 280 W | 1.1168 | 1.0741 to 1.1611 | faster | 0.9290 (0.9273 to 0.9306) | 0.9295 (0.9212 to 0.9378) | 4 | less energy per token |
+| depth 3 against depth 1 at 250 W | 1.1135 | 1.0709 to 1.1578 | faster | 0.9319 (0.9255 to 0.9384) | 0.9313 (0.9209 to 0.9418) | 4 | less energy per token |
+| depth 3 against depth 1 at 220 W | 1.1127 | 1.0692 to 1.1580 | faster | 0.9329 (0.9104 to 0.9561) | 0.9333 (0.9131 to 0.9540) | 4 | less energy per token |
+| depth 3 against depth 2 at 420 W | 1.0119 | 0.9901 to 1.0342 | not shown | 1.0378 (1.0037 to 1.0730) | 1.0402 (0.9988 to 1.0833) | 4 | the readings differ (counter higher, field 186 not shown) |
+| depth 3 against depth 2 at 350 W | 1.0082 | 0.9861 to 1.0309 | not shown | 1.0051 (0.9944 to 1.0158) | 1.0076 (0.9997 to 1.0156) | 4 | not shown |
+| depth 3 against depth 2 at 280 W | 1.0087 | 0.9866 to 1.0313 | not shown | 1.0066 (0.9972 to 1.0161) | 1.0070 (0.9924 to 1.0217) | 4 | not shown |
+| depth 3 against depth 2 at 250 W | 1.0079 | 0.9854 to 1.0310 | not shown | 1.0076 (0.9901 to 1.0255) | 1.0066 (0.9859 to 1.0277) | 4 | not shown |
+| depth 3 against depth 2 at 220 W | 1.0085 | 0.9863 to 1.0312 | not shown | 1.0076 (0.9973 to 1.0180) | 1.0081 (0.9982 to 1.0182) | 4 | not shown |
+
+On the rate, every depth was faster than no speculation at every limit: depth
+1 at 1.2824 to 1.2867 of its rate, depth 2 at 1.4155 to 1.4363 and depth 3 at
+1.4275 to 1.4534. Depths 2 and 3 were faster than depth 1 at every limit, at
+1.1033 to 1.1163 and 1.1127 to 1.1296. Depth 3 against depth 2 was not shown
+faster or slower at any limit (1.0079 to 1.0119).
+
+On the energy per token, every depth took less than no speculation at every
+limit: by the counter, depth 1 0.7953 to 0.8023 of it, depth 2 0.7329 to
+0.7630 and depth 3 0.7367 to 0.7918. Depths 2 and 3 took less than depth 1 at
+every limit below 420 W (0.9212 to 0.9259 and 0.9265 to 0.9329); at 420 W
+neither was shown either way (0.9510 and 0.9869). Depth 3 against depth 2 was
+not shown either way below 420 W (1.0051 to 1.0076); at 420 W the two readings
+differ, the counter's interval above 1, 1.0037 to 1.0730 around 1.0378, and
+the integral's across it, 0.9988 to 1.0833 around 1.0402, so there is no
+verdict.
+
+**Question 2.** Phase A's rule gives depth 2 on the rate and on the energy per
+token at each of the five limits, from each reading.
+
+**Question 3** (each arm at each limit below 420 W against itself at 420 W in
+the same pass; 99.69 % intervals):
+
+| comparison | rate | interval | rate verdict | energy, counter | energy, field 186 | passes | energy verdict |
+|---|---|---|---|---|---|---|---|
+| no speculation at 350 W against 420 W | 0.9990 | 0.9926 to 1.0055 | not shown | 0.9784 (0.9475 to 1.0103) | 0.9783 (0.9474 to 1.0102) | 4 | not shown |
+| no speculation at 280 W against 420 W | 0.9725 | 0.9709 to 0.9742 | slower | 0.8110 (0.7901 to 0.8324) | 0.8106 (0.7893 to 0.8326) | 4 | less energy per token |
+| no speculation at 250 W against 420 W | 0.9430 | 0.9346 to 0.9514 | slower | 0.7474 (0.7334 to 0.7616) | 0.7478 (0.7394 to 0.7564) | 4 | less energy per token |
+| no speculation at 220 W against 420 W | 0.9003 | 0.8994 to 0.9013 | slower | 0.6898 (0.6721 to 0.7080) | 0.6896 (0.6746 to 0.7049) | 4 | less energy per token |
+| depth 1 at 350 W against 420 W | 0.9967 | 0.9849 to 1.0087 | not shown | 0.9709 (0.8462 to 1.1139) | 0.9717 (0.8531 to 1.1069) | 3 | not shown |
+| depth 1 at 280 W against 420 W | 0.9693 | 0.9593 to 0.9794 | slower | 0.8068 (0.7750 to 0.8400) | 0.8062 (0.7699 to 0.8443) | 4 | less energy per token |
+| depth 1 at 250 W against 420 W | 0.9420 | 0.9411 to 0.9428 | slower | 0.7421 (0.7187 to 0.7664) | 0.7420 (0.7111 to 0.7742) | 4 | less energy per token |
+| depth 1 at 220 W against 420 W | 0.8977 | 0.8804 to 0.9153 | slower | 0.6863 (0.6594 to 0.7142) | 0.6856 (0.6573 to 0.7152) | 4 | less energy per token |
+| depth 2 at 350 W against 420 W | 0.9947 | 0.9867 to 1.0027 | not shown | 0.9399 (0.9246 to 0.9555) | 0.9391 (0.9206 to 0.9579) | 4 | less energy per token |
+| depth 2 at 280 W against 420 W | 0.9614 | 0.9555 to 0.9672 | slower | 0.7830 (0.7662 to 0.8001) | 0.7841 (0.7620 to 0.8069) | 4 | less energy per token |
+| depth 2 at 250 W against 420 W | 0.9323 | 0.9288 to 0.9358 | slower | 0.7218 (0.7078 to 0.7360) | 0.7233 (0.7123 to 0.7345) | 4 | less energy per token |
+| depth 2 at 220 W against 420 W | 0.8873 | 0.8808 to 0.8939 | slower | 0.6682 (0.6495 to 0.6873) | 0.6688 (0.6457 to 0.6927) | 4 | less energy per token |
+| depth 3 at 350 W against 420 W | 0.9910 | 0.9872 to 0.9949 | slower | 0.9103 (0.8994 to 0.9213) | 0.9096 (0.8990 to 0.9203) | 4 | less energy per token |
+| depth 3 at 280 W against 420 W | 0.9583 | 0.9505 to 0.9661 | slower | 0.7595 (0.7499 to 0.7692) | 0.7590 (0.7465 to 0.7718) | 4 | less energy per token |
+| depth 3 at 250 W against 420 W | 0.9286 | 0.9240 to 0.9331 | slower | 0.7008 (0.6904 to 0.7113) | 0.7000 (0.6852 to 0.7151) | 4 | less energy per token |
+| depth 3 at 220 W against 420 W | 0.8843 | 0.8791 to 0.8895 | slower | 0.6487 (0.6403 to 0.6573) | 0.6482 (0.6385 to 0.6580) | 4 | less energy per token |
+
+On the rate, no speculation and depths 1 and 2 were shown slower than at 420 W
+at 280, 250 and 220 W, and not shown either way at 350 W; depth 3 was shown
+slower at every limit below 420 W. So the highest limit at which the rate is
+shown lower is 280 W for no speculation and depths 1 and 2, and 350 W for
+depth 3; as registered, the arms are not compared on it, since it depends on
+each arm's precision. At 220 W the arms kept 0.8843 to 0.9003 of their rate at
+420 W.
+
+On the energy per token, every arm took less than at 420 W at 280, 250 and
+220 W; at 350 W depths 2 and 3 took less (0.9399 and 0.9103 by the counter),
+and no speculation and depth 1 were not shown either way. At 220 W the arms
+took 0.6487 to 0.6898 of their energy per token at 420 W by the counter and
+0.6482 to 0.6896 by field 186. The limit of least energy per token, by Phase
+A's rule over the limits, is 220 W for every arm, the lowest limit run, from
+each reading.
+
+**What follows.** No decision follows from this phase: later phases keep
+420 W, stock clocks, the #33778 build, the new file and the depth Phases M and
+I set. Of the outcomes "Decision" lists, two apply. Depth 2 is the choice on
+both the rate and the energy per token at every limit, so depth 2 holds under
+these caps too. And there is a trade-off at 350 W for depth 2 and depth 3: the
+energy per token shown lower than at 420 W while the rate is not shown more
+than 2 % lower, its lower bound at question 3's level above 0.98 (0.9867 and
+0.9872). Running later phases at that limit would need a phase registered for
+it, since every comparison so far rests on 420 W. No arm fails the crash rule,
+the known negative holds, and question 2 is decided at every limit.
+
+**The readings.** 79 of the 80 windows have their counter within 0.4 % of
+their field-186 integral. One does not: depth 1 at 350 W in block 9, counter
+92597.9 J against 92184.7 J, a ratio of 1.0045. Its energy figure is left out,
+so the three comparisons of depth 1 at that limit in question 1 and depth 1's
+in question 3 rest on three passes, the fewest a comparison is judged on. No
+limit has windows outside the tolerance in more than one pass, so the
+registered revision with an external meter is not called for. By limit and
+arm, the mean difference of the counter from the integral ran from -0.14 to
++0.19 %.
+
+**Controls, described.** Each arm's text at every limit below 420 W was its
+text at 420 W in the same pass in all 400 (prompt, pass) pairs. No capped
+window's mean field-186 power lay above its limit.
+
+**Predictions.**
+
+| prediction | result |
+|---|---|
+| 1. the known negative holds for every arm | hit |
+| 2. each arm's text at every limit below 420 W equals its text at 420 W in the same pass in at least 98 % of its pairs | hit: 400 of 400 pairs for every arm at every limit |
+| 3. every window's two readings agree within 0.4 % | missed: 79 of 80 windows within 0.4 % |
+| 4. question 1's directions | missed: 48 hit, 1 missed, 1 not scored: depth 2 against depth 1 at 420 W, energy not shown |
+| 5. question 2 gives depth 2 on the rate and on the energy per token at every limit | hit: 10 hit, 0 missed, 0 not scored |
+| 6. question 3's directions | hit: 26 hit, 0 missed, 0 not scored |
+| 7. the highest limit with the rate shown lower is 350 W for depth 3; the limit of least energy per token is 220 W for every arm | hit: 5 hit, 0 missed, 0 not scored |
+
+Prediction 3 missed on the one window outside the tolerance, by 1.0045 against
+a bound of 1.0040. Prediction 4 missed on one of its directions: depth 2 was
+predicted to take less energy per token than depth 1 at 420 W, and that was
+not shown (0.9510 by the counter, 0.8927 to 1.0130); 48 of its directions hit,
+and one, depth 3 taking more than depth 2 at 420 W, is not scored, the
+readings differing there. Predictions 1, 2, 5, 6 and 7 hit. The model had put
+every arm's least energy at the lowest limit, and that is what the run gives;
+it says nothing about limits below 220 W.
+
+**Described, not judged.** The energy figures are NVML's, the card's own
+counter and its power field, with no external meter: they are read as ratios
+between arms and limits within this run, and the joules are not calibrated. By
+the counter, no speculation took 2.9720 J a token at 420 W and 2.0501 at
+220 W, and depth 2 2.2675 and 1.5150. The floor, field 186's mean over 30 s at
+P8 with no server, was 32.8 W before the warm-up and 35.7 W after the last
+block; the report gives every energy figure beside itself less the floor times
+its span, and each request's decode window as read and with its ends moved
+half a second either way. In the requests' decode windows the card drew 353.4,
+356.3, 369.4 and 382.9 W at 420 W for no speculation and depths 1, 2 and 3,
+against Phase M's 352.1, 358.7, 371.2 and 380.4, with the power-cap reason set
+in 40 to 55 of an arm's 931 to 1,262 one-second samples; under each lower
+limit every arm drew within 2 % of the limit, 344.2 to 345.3 W at 350, 278.4
+to 278.6 W at 280, 248.8 to 249.2 W at 250 and 219.2 to 219.3 W at 220. The
+mean SM clock was 1919.4 to 1920.9 MHz at 420 W and 1518.7 to 1618.4 MHz at
+220 W, the lower the deeper the arm; the mean temperature 79.4 to 80.6 C at
+420 W and 65.2 to 65.9 C at 220 W; no thermal or power-brake reason was set.
+Each depth's share of drafted tokens accepted was the same at every limit:
+0.7653 at depth 1, 0.6375 at depth 2 and 0.5367 at depth 3. Of the sixteen
+settlings after a change of the limit, five stopped at their cap and the
+others settled by the rule; none crashed. Without each block's first arm-run
+every pair of question 1 keeps two passes of four; the rate estimates moved by
+at most 0.0030 in question 1 and 0.0019 in question 3, and with two passes the
+energy intervals say nothing. Without speculation the rate at 220 W was 0.9003
+of its rate at 420 W; L1's llama-bench, on the old file with the clock
+offsets, had kept 0.853: another tool and another session, not a comparison
+this phase makes.
+
+**Limits.** One session, on this card, at stock clocks, with 420 W the card's
+default limit; the board's energy alone, not the CPU's, the memory's or the
+host's. The sensor's calibration is not checked, as "Not in this phase" says.
+Energy per token is read per window, so an energy comparison has three degrees
+of freedom or two. Nothing ran below 220 W or above 420 W, with thinking off,
+with requests in flight, on long prompts or on the old file.

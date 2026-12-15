@@ -60,6 +60,17 @@ def section() -> str:
     return rest if j < 0 else rest[:j]
 
 
+RESULTS = "### Phase K results, "
+
+
+def registration() -> str:
+    """Phase K's section up to its results, its addenda included; the whole section when there are none.
+    The results' figures are the run's, held by tests/test_k_results.py."""
+    s = section()
+    i = s.find("\n" + RESULTS)
+    return s if i < 0 else s[:i]
+
+
 def dated(line: str) -> bool:
     m = ADDENDUM_HEADING.match(line)
     if not m:
@@ -583,8 +594,8 @@ class TheSection(unittest.TestCase):
 
     def test_the_section_is_the_scripts(self):
         # heading to the end of the script's text; after it, dated `### ` addenda alone
-        mine = section()[:len(self.sec)]
-        rest = section()[len(self.sec):]
+        mine = registration()[:len(self.sec)]
+        rest = registration()[len(self.sec):]
         if rest:
             self.assertTrue(rest.startswith("\n### "), rest[:60])
             heads = [x for x in rest.splitlines() if HEADING.match(x)]
@@ -604,12 +615,16 @@ class TheSection(unittest.TestCase):
         before = text[:i]
         self.assertEqual(before.rfind("\n## "), before.rfind("\n## Phase J:"))
         after = text[i + 1 + len(section()):]
+        # the results are the section's last part, once, and nothing follows the section
+        res = section()[len(registration()):]
+        self.assertEqual(section().count("\n" + RESULTS), 1 if res else 0)
         # nothing after it: the next phase widens this to its own heading, as this phase did Phase J's
         self.assertEqual(after, "", after[:40])
 
     def test_every_decimal_in_the_section_is_one_the_output_prints(self):
         out = set(DECIMAL.findall(OUTPUT.read_text(encoding="utf-8")))
-        self.assertEqual(sorted(set(DECIMAL.findall(section())) - out), [])
+        # up to the results, whose decimals are the run's (tests/test_k_results.py)
+        self.assertEqual(sorted(set(DECIMAL.findall(registration())) - out), [])
 
     def test_the_predictions_are_the_outputs_word_for_word(self):
         out = OUTPUT.read_text(encoding="utf-8")
@@ -665,7 +680,7 @@ class TheSection(unittest.TestCase):
         self.assertEqual(pairs, [])
 
     def test_no_addendum_gives_a_request_limit_or_a_hang(self):
-        adds = joined("".join(re.findall(r"^### .*?(?=^### |\Z)", section(), re.M | re.S)))
+        adds = joined("".join(re.findall(r"^### .*?(?=^### |\Z)", registration(), re.M | re.S)))
         for s in sentences(adds):
             if re.search(r"[0-9]+ s(econds?)?\b", s):
                 with self.subTest(sentence=s[:60]):
@@ -673,7 +688,8 @@ class TheSection(unittest.TestCase):
                                                 s, re.I))
 
     def test_the_section_fits_78_columns(self):
-        self.assertEqual([x for x in section().splitlines()[1:] if len(x) > 78], [])
+        # the results' tables are held by tests/test_k_results.py
+        self.assertEqual([x for x in registration().splitlines()[1:] if len(x) > 78], [])
 
     def test_the_arms_limits_levels_and_tolerance_are_the_scripts(self):
         sec = joined(section())
