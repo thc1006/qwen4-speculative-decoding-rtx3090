@@ -1347,6 +1347,9 @@ N_BUILD = os.environ.get("BENCH_N_BUILD", "").strip().lower()
 if N_BUILD not in ("", "on", "off"):
     sys.exit(f"BENCH_N_BUILD={N_BUILD!r} is not on or off")
 N_BUILD = N_BUILD == "on"
+D2T_LOG = os.environ.get("BENCH_D2T_LOG", "")
+if D2T_LOG and not N_BUILD:
+    sys.exit("BENCH_D2T_LOG is Phase N's: it needs BENCH_N_BUILD=on")
 ALT_MODEL2 = os.environ.get("BENCH_ALT_MODEL2", "").strip()
 MODEL2_SUFFIX = os.environ.get("BENCH_MODEL2_SUFFIX", "").strip()
 MODEL2_DROP = shlex.split(os.environ.get("BENCH_MODEL2_DROP", ""))
@@ -2201,6 +2204,36 @@ def server_identity(log_path: Path) -> dict:
     return out
 
 
+def n_pilot_facts(pid: int) -> dict:
+    """Phase N's load pilot (bench/N_HARNESS.md, item 4), read once a server has answered its
+    warm-up: the server's resident memory and the host's available memory, in MiB, and the end
+    of the prompt the server renders for the first prompt (`/apply-template`), which the control
+    compares with the opening the file's own template gives. Nothing timed."""
+    out: dict = {"rss_mib": None, "host_available_mib": None, "rendered_tail": None, "error": None}
+    try:
+        m = re.search(r"^VmRSS:\s+(\d+) kB", Path(f"/proc/{pid}/status").read_text(), re.M)
+        out["rss_mib"] = int(m.group(1)) // 1024 if m else None
+        m = re.search(r"^MemAvailable:\s+(\d+) kB", Path("/proc/meminfo").read_text(), re.M)
+        out["host_available_mib"] = int(m.group(1)) // 1024 if m else None
+    except OSError as e:
+        out["error"] = f"{type(e).__name__}: {e}"
+    _, sysmsg, usermsg = PROMPTS[0]
+    body = json.dumps({"messages": [{"role": "system", "content": sysmsg},
+                                    {"role": "user", "content": usermsg}]}).encode()
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{PORT}/apply-template", data=body,
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            prompt = json.loads(r.read().decode()).get("prompt")
+        out["rendered_tail"] = prompt[-N_RENDERED_TAIL:] if isinstance(prompt, str) else None
+        out["rendered_chars"] = len(prompt) if isinstance(prompt, str) else None
+    except Exception as e:  # noqa: BLE001 - recorded; the control refuses a pilot without it
+        out["error"] = f"{type(e).__name__}: {e}"
+    return out
+
+
+# how much of a rendered prompt's end the pilot keeps: more than either template's opening
+N_RENDERED_TAIL = 64
 M_DRAFT_CONTEXT = re.compile(r"creating MTP draft context against the target model '([^'\n]+)'")
 
 
@@ -2791,6 +2824,9 @@ def chat_stream(body: dict, timeout: float) -> dict:
     wall_ms = (time.perf_counter() - t0) * 1000
     rec = I_STREAM.read(lines)
     row = stream_row(rec, t0, wall_ms)
+    if N_BUILD and not LOAD_PILOT:
+        # Phase N: the receive times of the last reasoning chunk and of the first answer chunk
+        row["stream"].update(I_STREAM.channel_times(I_STREAM.read_events(lines)))
     # an error event ends the stream, and says why it ended
     if rec["error"] is not None:
         why = f"an error event: {json.dumps(rec['error'])[:400]}"
@@ -3350,6 +3386,8 @@ def server_log_facts(text: str, spec_type: str | None) -> dict:
         # one `initializing` line per server; more than one is not this server
         "n_slots": int(slots[0][0]) if len(slots) == 1 else None,
         "n_ctx_slot": int(slots[0][1]) if len(slots) == 1 else None,
+        # Phase N: whether the server trimmed its draft vocabulary (BENCH_D2T_LOG's line)
+        **({"d2t_trim": D2T_LOG in text} if D2T_LOG else {}),
     }
 
 
@@ -3772,7 +3810,10 @@ G_PILOT_ROW = LOAD_PILOT_ROW + ("doc", "level", "prompt_n", "usage_prompt_tokens
 # an instance's record in a load pilot: nothing timed
 G_PILOT_SERVER = ("instance", "server_pid", "argv", "server_log", "server_identity", "server_lib_sha256",
                   "server_mapped", "server_loaded_commit", "server_env", "cpus_allowed", "warmup",
-                  "server_log_facts", "ctx_facts", "server_log_sha256", "server_log_lines_scrubbed")
+                  "server_log_facts", "ctx_facts", "server_log_sha256", "server_log_lines_scrubbed",
+                  # Phase N's pilot alone has these (bench/N_HARNESS.md, item 4): the registration
+                  # keeps each server's time from its start to ready
+                  "n_pilot", "n_ready_s")
 G_PILOT_CRASH_DROP = ("t_request_s", "since_ready_s")
 # the load pilot's memory sampler takes a reading every this many seconds
 PEAK_INTERVAL_S = 0.5
@@ -4074,6 +4115,8 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                 res["argv"] = res["argv"] or proc._cmd             # type: ignore[attr-defined]
                 try:
                     inst["ready_s"] = wait_health(PORT, proc=proc)
+                    if N_BUILD and LOAD_PILOT:
+                        inst["n_ready_s"] = inst["ready_s"]
                     inst["ready_perf"] = time.perf_counter()
                     inst["wall_offset"] = _wall_offset()
                     props = server_props(PORT)
@@ -4090,6 +4133,8 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                         chat("You are concise.", "Warm up with a few sentences about the weather.",
                              hardcap=hardcap, timeout=REQUEST_TIMEOUT_DEFAULT, stream=streamed)
                         inst["warmup"] = {"ok": True}
+                        if N_BUILD and LOAD_PILOT:
+                            inst["n_pilot"] = n_pilot_facts(proc.pid)
                     except Exception as e:  # noqa: BLE001
                         inst["warmup"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
                         # a warm-up unanswered while its server lives is a hang too
@@ -4542,6 +4587,38 @@ def arm_problems(arms: list[str]) -> list[str]:
     out += m_problems(arms)
     out += j_problems(arms)
     out += k_problems(arms)
+    out += n_problems(arms)
+    return out
+
+
+def n_problems(arms: list[str]) -> list[str]:
+    """Phase N's settings (bench/N_HARNESS.md, item 2): Phase I's requests on one build and two
+    model families, every arm on the build's binary and on one of the two files."""
+    if not N_BUILD:
+        return []
+    out = []
+    if not STREAM or PROMPT_SET_NAME != "h100":
+        out.append("BENCH_N_BUILD=on is Phase N's: BENCH_PROMPTS=h100 and BENCH_STREAM=on")
+    if os.path.realpath(SERVER) != os.path.realpath(ALT_SERVER):
+        out.append(f"BENCH_N_BUILD=on runs one build: LLAMA_SERVER_BIN={SERVER} is not BENCH_ALT_SERVER_BIN")
+    if os.path.realpath(ALT_MODEL) != os.path.realpath(TARGET):
+        out.append("BENCH_N_BUILD=on: MODEL_TARGET and BENCH_ALT_MODEL both name the first model's file")
+    if not os.path.isfile(ALT_MODEL2):
+        out.append(f"BENCH_ALT_MODEL2={ALT_MODEL2!r} is not a file")
+    elif os.path.realpath(ALT_MODEL2) == os.path.realpath(ALT_MODEL):
+        out.append("BENCH_ALT_MODEL2 is BENCH_ALT_MODEL itself")
+    neither = sorted(a for a in arms if parse_arm(a) and not (parse_arm(a).get("alt_model") or arm_is_model2(a)))
+    if neither:
+        out.append(f"BENCH_N_BUILD=on: every arm ends with {MODEL_SUFFIX} or {MODEL2_SUFFIX}, not "
+                   f"{', '.join(neither)}")
+    unstreamed = sorted(a for a in arms if parse_arm(a) and not arm_is_streamed(a))
+    if unstreamed:
+        out.append(f"BENCH_N_BUILD=on streams every arm: {', '.join(unstreamed)} would not be")
+    if sum(1 for i in range(len(COMMON_ARGS) - 1) if COMMON_ARGS[i:i + 2] == MODEL2_DROP) != 1:
+        out.append(f"the common argv does not hold {' '.join(MODEL2_DROP)} once, which the second model's arms "
+                   f"run without")
+    if not D2T_LOG:
+        out.append("BENCH_N_BUILD=on needs BENCH_D2T_LOG, the line a server logs when it trims its draft vocabulary")
     return out
 
 
@@ -4885,7 +4962,8 @@ def i_problems(arms: list[str]) -> list[str]:
     if stock:
         out.append(f"BENCH_STREAM=on runs the #33778 build alone: {', '.join(stock)} would run on the stock build")
     # the revision of 2026-12-12: every arm loads the new file (bench/I_HARNESS.md, R2)
-    old_file = sorted(a for a in arms if MODEL_SUFFIX and parse_arm(a) and not parse_arm(a).get("alt_model"))
+    old_file = sorted(a for a in arms if MODEL_SUFFIX and parse_arm(a) and not parse_arm(a).get("alt_model")
+                      and not arm_is_model2(a))
     if old_file:
         out.append(f"BENCH_STREAM=on with BENCH_MODEL_SUFFIX runs the new file alone: {', '.join(old_file)} would "
                    f"load MODEL_TARGET")
@@ -4959,7 +5037,7 @@ def m_problems(arms: list[str]) -> list[str]:
                    f"build")
     if not re.search(r"-00001-of-\d{5}\.gguf$", ALT_MODEL):
         out.append(f"BENCH_ALT_MODEL={ALT_MODEL!r} is not the first file of a split GGUF")
-    elif os.path.realpath(ALT_MODEL) == os.path.realpath(TARGET) and K_LIMIT is None:
+    elif os.path.realpath(ALT_MODEL) == os.path.realpath(TARGET) and K_LIMIT is None and not N_BUILD:
         # Phase K runs the new file alone and needs no other: MODEL_TARGET names it too (k_problems)
         out.append(f"BENCH_ALT_MODEL={ALT_MODEL!r} is MODEL_TARGET itself")
     else:
@@ -5293,6 +5371,11 @@ def main() -> None:
         **({"model_suffix": MODEL_SUFFIX, "alt_target": ALT_MODEL, "alt_target_files": ALT_FILES_AT_START,
             "arm_target": {a: arm_target(a) for a in arms}}
            if MODEL_SUFFIX else {}),
+        # Phase N: the second model's file, what its arms run without, and each file's architecture
+        **({"n_build": True, "model2_suffix": MODEL2_SUFFIX, "alt_target2": ALT_MODEL2,
+            "alt_target2_files": [{"path": ALT_MODEL2, "sha256": sha256(ALT_MODEL2)}],
+            "model2_drop": MODEL2_DROP, "arm_arch": {a: arm_arch(a) for a in arms}, "d2t_log": D2T_LOG}
+           if N_BUILD else {}),
         # Phase I: which arms stream, what every request adds, and where the client ran
         **({"stream": True, "nostream_suffix": NOSTREAM_SUFFIX or None,
             "arm_streamed": {a: arm_is_streamed(a) for a in arms},
@@ -5438,6 +5521,12 @@ def main() -> None:
             after["alt_target_files"] = files_hashed_once(target_files(ALT_MODEL), files_after)
         except (SystemExit, OSError) as e:
             after["alt_target_files"] = [{"error": str(e)}]
+    if N_BUILD:
+        # Phase N: the second model's file, hashed at the end as at the start
+        try:
+            after["alt_target2_files"] = [{"path": ALT_MODEL2, "sha256": sha256(ALT_MODEL2)}]
+        except (SystemExit, OSError) as e:
+            after["alt_target2_files"] = [{"error": str(e)}]
     model_moved = moved_models(manifest, after)
     problems = (validate_resume_run if RESUME else validate_run)(OUT, arms, REPEATS, results)
     if model_moved:
