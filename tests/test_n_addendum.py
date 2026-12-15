@@ -57,6 +57,26 @@ def addendum() -> str:
     return rest if j < 0 else rest[:j + 1]
 
 
+def phase_n_paths(paths) -> list:
+    """The paths among these that lie in a Phase N pilot or run directory (NO_DATA's patterns)."""
+    return [p for p in paths if re.match(r"results/(n1_|pilot/nload_)", p)]
+
+
+def data_started(d: Path):
+    """A pilot or run directory's start, from its env.txt's first line `date: <ISO time with offset>`, as epoch seconds."""
+    try:
+        first = (d / "env.txt").read_text().split("\n", 1)[0]
+    except OSError:
+        return None
+    m = re.fullmatch(r"date: (\S+)", first)
+    if not m:
+        return None
+    try:
+        return int(datetime.datetime.fromisoformat(m.group(1)).timestamp())
+    except ValueError:
+        return None
+
+
 def joined(text: str) -> str:
     return " ".join(text.split())
 
@@ -105,18 +125,54 @@ class WhereItStands(unittest.TestCase):
         self.assertIn("No verdict rests on them, and Q4 is read as registered.", add)
 
     def test_no_phase_n_data_exists(self):
-        # true when the addendum was written; the commits that add the pilot and the run replace this
-        found = [str(p.relative_to(ROOT)) for pat in NO_DATA for p in ROOT.glob(pat)]
-        self.assertEqual(found, [])
-        if (ROOT / ".git").exists():
-            p = subprocess.run(["git", "ls-files", "--", *NO_DATA], cwd=ROOT, capture_output=True, text=True)
-            self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertEqual(p.stdout, "")
-        # the patterns are the addendum's own, and they would see such a directory
+        # The addendum was written before any Phase N data: the commit that added it tracks no Phase N
+        # pilot or run, and every Phase N pilot or run directory, tracked or not, started after that
+        # commit (its env.txt's dated first line). It reads the addendum's commit, not the working tree,
+        # so a pilot run since does not refuse the run that needs it.
         for pat in NO_DATA:
             self.assertIn(f"`{pat}`", addendum())
         self.assertTrue(list(ROOT.glob("results/i1_*")) and list(ROOT.glob("results/pilot/iload_*")))
+        if not (ROOT / ".git").exists():
+            self.skipTest("no git history here: the addendum's commit cannot be read")
+        log = subprocess.run(["git", "log", "--format=%H %ct", "--reverse", "-S", HEADING, "--",
+                              "PREREGISTRATION.md"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(log.returncode, 0, log.stderr)
+        first = log.stdout.split("\n", 1)[0].split()
+        if not first:
+            self.skipTest("the history here does not reach the commit that added the addendum")
+        sha, added = first[0], int(first[1])
+        tree = subprocess.run(["git", "ls-tree", "-r", "--name-only", sha, "--", "results"], cwd=ROOT,
+                              capture_output=True, text=True)
+        self.assertEqual(tree.returncode, 0, tree.stderr)
+        self.assertEqual(phase_n_paths(tree.stdout.splitlines()), [])
+        for d in sorted({p for pat in NO_DATA for p in ROOT.glob(pat)}):
+            started = data_started(d)
+            self.assertIsNotNone(started, f"{d.relative_to(ROOT)} has no dated env.txt")
+            self.assertGreater(started, added, f"{d.relative_to(ROOT)} started before the addendum's commit {sha[:9]}")
 
+
+class TheDataCheck(unittest.TestCase):
+    """The helpers test_no_phase_n_data_exists rests on, both ways."""
+
+    def test_only_phase_n_directories_count(self):
+        self.assertEqual(phase_n_paths(["results/pilot/nload_20261215_182733/env.txt", "results/n1_20261216_010000/a",
+                                        "results/i1_20261212_075103/env.txt", "results/pilot/kload_20261214_102906/x",
+                                        "results/n1x/a"]),
+                         ["results/pilot/nload_20261215_182733/env.txt", "results/n1_20261216_010000/a"])
+
+    def test_a_directory_starts_at_its_env_files_dated_first_line(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            self.assertIsNone(data_started(d))
+            (d / "env.txt").write_text("host: x\ndate: 2026-12-15T19:23:27+08:00\n")
+            self.assertIsNone(data_started(d))
+            (d / "env.txt").write_text("date: 2026-12-15T19:23:27+08:00\nhost: x\n")
+            self.assertEqual(data_started(d), 1797333807)
+            (d / "env.txt").write_text("date: 2026-12-15T11:23:27+00:00\n")
+            self.assertEqual(data_started(d), 1797333807)
+            (d / "env.txt").write_text("date: not a time\n")
+            self.assertIsNone(data_started(d))
 
 class TheHouseRules(unittest.TestCase):
     def test_it_carries_whole_numbers_only(self):
