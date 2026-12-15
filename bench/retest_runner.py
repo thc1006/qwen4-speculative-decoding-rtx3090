@@ -2204,6 +2204,17 @@ def server_identity(log_path: Path) -> dict:
     return out
 
 
+def n_warmup_problem(inst: dict) -> str | None:
+    """Phase N (bench/N_HARNESS.md, item 3): why a server may not be sent a measured request, or
+    None. With `draft-mtp` at the registered commit a request's output depends on whether its
+    server has already served a request (llama.cpp issue 34210: a pending hidden row is not
+    reset), so every measured request follows a completed warm-up on its own server."""
+    w = inst.get("warmup")
+    if not (isinstance(w, dict) and w.get("ok") is True):
+        return f"server instance {inst.get('instance')} has completed no warm-up request ({w!r})"
+    return None
+
+
 def n_pilot_facts(pid: int) -> dict:
     """Phase N's load pilot (bench/N_HARNESS.md, item 4), read once a server has answered its
     warm-up: the server's resident memory and the host's available memory, in MiB, and the end
@@ -4165,6 +4176,15 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                     kr["settling"] = srec
                 kr["window_instance"] = k
                 kr["marks"]["start"] = k_mark(arm, rep, "start")
+            if phase is None and N_BUILD:
+                # Phase N: no measured request reaches a server that has not completed its warm-up
+                why = n_warmup_problem(inst)
+                if why:
+                    stopped, proc = proc, None
+                    inst["teardown"] = _g_stop(stopped, mem_before)
+                    _g_finish_instance(arm, rep, inst, inst_rows)
+                    _g_stop_run(res, "NO_WARMUP.json", {"arm": arm, "repeat": rep, "block": BLOCK, "tag": tag,
+                                                        "attempt": attempt, "instance": k, "why": why}, 6, results)
             if phase is None:
                 # Phase I: the log's parts before this request, so that its own part is known
                 pb = parts.count() if STREAM and parts is not None else None
@@ -4599,6 +4619,9 @@ def n_problems(arms: list[str]) -> list[str]:
     out = []
     if not STREAM or PROMPT_SET_NAME != "h100":
         out.append("BENCH_N_BUILD=on is Phase N's: BENCH_PROMPTS=h100 and BENCH_STREAM=on")
+    if not RESUME:
+        out.append("BENCH_N_BUILD=on needs BENCH_RESUME=on: the runner that warms up every server before its "
+                   "first measured request and keeps a crash's kernel log")
     if os.path.realpath(SERVER) != os.path.realpath(ALT_SERVER):
         out.append(f"BENCH_N_BUILD=on runs one build: LLAMA_SERVER_BIN={SERVER} is not BENCH_ALT_SERVER_BIN")
     if os.path.realpath(ALT_MODEL) != os.path.realpath(TARGET):

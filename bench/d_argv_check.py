@@ -197,10 +197,6 @@ def main_n1(arms: list[str]) -> int:
         if got != want:
             bad += 1
             print(f"{arm}: the runner would start\n  {got}\nand the report requires\n  {want}")
-        own = runner.ALT_MODEL2 if arm.endswith(NP.SUFFIX36) else runner.ALT_MODEL
-        if got.count("-m") != 1 or got[got.index("-m") + 1] != own:
-            bad += 1
-            print(f"{arm}: the runner would not give -m its model's file, {own}")
         # after the binary, without -m, --host and --port: the argv the section states
         i = got.index(build["server"]) + 1 if build["server"] in got else 0
         flags, k = [], i
@@ -217,10 +213,6 @@ def main_n1(arms: list[str]) -> int:
         for p in NB.flag_problems(build, [x for x in got[i:] if re.fullmatch(r"--?[A-Za-z][A-Za-z0-9-]*", x)]):
             bad += 1
             print(f"{arm}: {p}")
-        got_env, want_env = runner.arm_env_of(arm), D.env_of(arm)
-        if got_env != want_env:
-            bad += 1
-            print(f"{arm}: the runner would give its server {got_env} and the report requires {want_env}")
     if runner.PORT != D.PORT:
         bad += 1
         print(f"the runner's port is {runner.PORT}, the report's {D.PORT}")

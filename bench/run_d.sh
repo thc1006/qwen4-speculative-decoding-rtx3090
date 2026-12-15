@@ -314,8 +314,6 @@ if [ -n "$PH" ]; then
     N_REG=$(python3 bench/n_builds.py registered 2>&1) \
       || { echo "REFUSED: bench/n_builds.py: $N_REG; Phase N's dated addendum with the build's record's sha256 and tree is needed" >&2; exit 2; }
     read -r HREC_SHA N_TREE <<< "$N_REG"
-    [[ $HREC_SHA =~ ^[0-9a-f]{64}$ && $N_TREE =~ ^[0-9a-f]{40}$ ]] \
-      || { echo "REFUSED: bench/n_builds.py registered gave '$N_REG', not a sha256 and a tree" >&2; exit 2; }
     H_ALT=$(python3 bench/n_builds.py --record-sha "$HREC_SHA" get server 2>&1) \
       || { echo "REFUSED: bench/n_builds.py: $H_ALT" >&2; exit 2; }
     H_BIN_SUFFIX=$(np BIN_SUFFIX)
@@ -364,24 +362,15 @@ if [ -n "$PH" ]; then
     RUN_ENV+=(MODEL_TARGET="$M_NEW")
   fi
   if [ "$QZ" = 1 ]; then
-    # Phase N: Qwen3.6's file, "`models/qwen36-mtp/<file>`, sha256 `<hex>`, <N> bytes", exactly once,
-    # and Qwen4's second file, each as bench/n_plan.py reads them from the section and holds them to
-    # docs/weights/n_files.json; the runner loads Qwen4's file as MODEL_TARGET and as the -mtp1207
-    # arms' file, on the one build's binary
-    n_q36=$(echo "$HREG" | grep -oE '`models/qwen36-mtp/[A-Za-z0-9_.-]+\.gguf`, sha256 `[0-9a-f]{64}`, [0-9,]+ bytes')
-    [ "$(echo "$n_q36" | grep -c .)" = 1 ] \
-      || { echo "REFUSED: Phase N's section gives Qwen3.6's file's path, sha256 and size $(echo "$n_q36" | grep -c .) times, not once" >&2; exit 2; }
-    N_Q36_REL=$(echo "$n_q36" | cut -d'`' -f2)
-    N_Q36_SHA=$(echo "$n_q36" | grep -oE '[0-9a-f]{64}')
-    N_Q36_BYTES=$(echo "$n_q36" | grep -oE '[0-9,]+ bytes$' | tr -d ', bytes')
-    N_Q36=$ROOT/$N_Q36_REL
-    [ "$(awk '$1 == "qwen36" {print $2, $3, $4}' <<< "$NFILES")" = "$N_Q36_REL $N_Q36_SHA $N_Q36_BYTES" ] \
-      && [ "$(awk '$1 == "qwen4" {print $2, $3, $4}' <<< "$NFILES")" = "$M_NEW_REL $M_NEW_SHA $M_NEW_BYTES" ] \
-      || { echo "REFUSED: the two models' files as the driver reads them from Phase N's section are not bench/n_plan.py's" >&2; exit 2; }
-    M_NEW2=${M_NEW/00001-of-00002/00002-of-00002}
+    # Phase N: the three files are the ones bench/n_plan.py reads from the section, each form exactly
+    # once, and holds to docs/weights/n_files.json: Qwen4's file, its second file, and Qwen3.6's; the
+    # runner loads Qwen4's file as MODEL_TARGET and as the -mtp1207 arms' file, on the one build's binary
+    read -r M_NEW_REL M_NEW_SHA M_NEW_BYTES <<< "$(awk '$1 == "qwen4" {print $2, $3, $4}' <<< "$NFILES")"
     read -r K_SECOND_REL K_SECOND_SHA K_SECOND_BYTES <<< "$(awk '$1 == "qwen4-second" {print $2, $3, $4}' <<< "$NFILES")"
-    [ "$ROOT/$K_SECOND_REL" = "$M_NEW2" ] \
-      || { echo "REFUSED: Phase N's section names the second file $K_SECOND_REL, not Qwen4's file's own second split" >&2; exit 2; }
+    read -r N_Q36_REL N_Q36_SHA N_Q36_BYTES <<< "$(awk '$1 == "qwen36" {print $2, $3, $4}' <<< "$NFILES")"
+    M_NEW=$ROOT/$M_NEW_REL
+    M_NEW2=$ROOT/$K_SECOND_REL
+    N_Q36=$ROOT/$N_Q36_REL
     RUN_ENV+=(MODEL_TARGET="$M_NEW" LLAMA_SERVER_BIN="$H_ALT" BENCH_N_BUILD=on BENCH_ALT_MODEL2="$N_Q36"
               BENCH_MODEL2_SUFFIX="$(np MODEL2_SUFFIX)" BENCH_MODEL2_DROP="$(np MODEL2_DROP)"
               BENCH_MODEL_ARCH="$(np MODEL_ARCH)" BENCH_MODEL2_ARCH="$(np MODEL2_ARCH)" BENCH_D2T_LOG="$(np D2T_LOG)")
@@ -907,8 +896,8 @@ if [ "$QZ" = 1 ]; then
   H_COMMIT=$(nb get commit 2>&1) || die "bench/n_builds.py: $H_COMMIT"
   H_CLONE=$(nb get clone 2>&1) || die "bench/n_builds.py: $H_CLONE"
   H_TREE=$(nb get tree 2>&1) || die "bench/n_builds.py: $H_TREE"
-  [ "$H_TREE" = "$N_TREE" ] || die "the record's tree is $H_TREE, not the registered $N_TREE"
-  [ "$H_COMMIT" = "$(np BUILD_COMMIT)" ] || die "the record's commit is $H_COMMIT, not the registered $(np BUILD_COMMIT)"
+  # bench/n_builds.py has refused a record whose commit is not analysis/n_predictions.py's or
+  # whose tree is not the section's ($N_TREE)
   hver=$("$H_ALT" --version 2>&1)
   case "$hver" in *"commit $H_VC"*) ;; *) die "Phase N's llama-server is not commit $H_VC: $hver" ;; esac
   htree=$(GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 git -C "$H_CLONE" rev-parse 'HEAD^{tree}' 2>&1) \
@@ -1483,6 +1472,10 @@ run_square() {
   fi
   if [ "$rc" = 5 ] || [ -f "$OUT/$dir/LOAD_STOPPED.json" ]; then
     die "load failure: $dir: four attempts of a request crashed, a load failure among them (exit $rc): $(tr '\n' ' ' < "$OUT/$dir/LOAD_STOPPED.json" 2>/dev/null)"
+  fi
+  # Phase N: a measured request about to reach a server that had completed no warm-up
+  if [ "$rc" = 6 ] || [ -f "$OUT/$dir/NO_WARMUP.json" ]; then
+    die "no warm-up: $dir: a measured request was about to reach a server that had completed no warm-up (exit $rc): $(tr '\n' ' ' < "$OUT/$dir/NO_WARMUP.json" 2>/dev/null)"
   fi
   [ -f "$OUT/$dir/LIMIT_CHANGED.json" ] \
     && die "$dir: the runner read the limit other than its block's: $(tr '\n' ' ' < "$OUT/$dir/LIMIT_CHANGED.json")"

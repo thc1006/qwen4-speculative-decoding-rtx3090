@@ -25,6 +25,13 @@ two prompts of bench/prompts/h_prompts.jsonl. The registered checks:
 - the prompt each server renders for the first prompt (`/apply-template`) ends
   with the opening its header's template gives (docs/weights/n_files.json,
   `generation_opening`), and each response carries reasoning text;
+- every server completed its warm-up request before its first prompt (with
+  draft-mtp at this commit a request's output depends on whether its server has
+  served one, llama.cpp issue 34210), which `server_problem` of
+  analysis/n_report.py checks of each server that answered; and each MTP arm's
+  row keeps the log's step counts (draft calls, accept calls, drafts, tokens
+  drafted and accepted), in both model families, which the report's described
+  cost of a verification step needs;
 - MTP works, not only drafts: over its two prompts each MTP arm accepts at least
   the share of drafted tokens the section gives for its depth, read from the
   section; and no Qwen3.6 server's log holds the line a server logs when it
@@ -303,6 +310,12 @@ def control(pilot: Path) -> dict:
             why += stream_problems(arm, x)
             if not x.get("n_reasoning_chars"):
                 why.append(f"{arm} {t}: its response carries no reasoning text")
+            lacks = NR.step_counts_missing(x, arm)
+            if lacks:
+                why.append(f"{arm} {t}: its row lacks the log's step counts {lacks}: the server's statistics lines "
+                           f"did not pair with its requests")
+            elif D.is_mtp(arm) and not x["log_draft_calls"] > 0:
+                why.append(f"{arm} {t}: the log counts no draft step for it")
         drafted = sum(x.get("draft_n") or 0 for x in rows)
         accepted = sum(x.get("draft_n_accepted") or 0 for x in rows)
         share = accepted / drafted if drafted else None

@@ -219,19 +219,26 @@ class TheBuildsRecord(unittest.TestCase):
         self.assertIn("is not NAME HEX or NAME -> TARGET", str(e.exception))
 
     def test_the_registration_must_give_the_records_sha256_and_the_tree_once(self):
+        # the registration without the two sentences, whether or not its addendum is merged yet
         text = (ROOT / NP.PREREG).read_text(encoding="utf-8")
+        text = NB.REGISTERED_TREE.sub("the tree is elsewhere", NB.REGISTERED.sub("the record", text))
         with self.assertRaises(NB.RecordError) as e:
-            NB.registered(re.sub(r"^### 2026-12-15: the build.*", "", text, flags=re.M | re.S) if "(sha256 " in
-                          NB.phase_n_section(text) else text)
-        self.assertIn("0 times, not once", str(e.exception))
+            NB.registered(text)
+        self.assertIn("gives the build record's sha256 0 times, not once", str(e.exception))
         sha, tree = "12" * 32, "34" * 20
-        once = with_addendum(text, sha, tree) if "the build's tree is `" not in NB.phase_n_section(text) else text
-        if once is not text:
-            self.assertEqual(NB.registered(once), (sha, tree))
-            twice = with_addendum(once, "56" * 32, tree)
-            with self.assertRaises(NB.RecordError) as e:
-                NB.registered(twice)
-            self.assertIn("2 times, not once", str(e.exception))
+        once = with_addendum(text, sha, tree)
+        self.assertEqual(NB.registered(once), (sha, tree))
+        with self.assertRaises(NB.RecordError) as e:
+            NB.registered(with_addendum(once, "56" * 32, tree).replace(f"the build's tree is `{tree}`", "x", 1))
+        self.assertIn("gives the build record's sha256 2 times, not once", str(e.exception))
+        with self.assertRaises(NB.RecordError) as e:
+            NB.registered(once + f"\nAnd the build's tree is `{'78' * 20}`.\n")
+        self.assertIn("gives the build's tree 2 times, not once", str(e.exception))
+        with self.assertRaises(NB.RecordError) as e:
+            NB.registered(once.replace(f"the build's tree is `{tree}`", "x"))
+        self.assertIn("gives the build's tree 0 times, not once", str(e.exception))
+        # a sentence after Phase N's section is not Phase N's
+        self.assertEqual(NB.registered(once + f"\n## Phase O: next\n\nthe build's tree is `{'78' * 20}`\n"), (sha, tree))
 
     def test_a_record_of_another_sha256_is_refused_and_its_files_are_checked(self):
         k = kit()
@@ -306,7 +313,14 @@ class ThePlan(unittest.TestCase):
         self.assertIn("not docs/weights/n_files.json's", str(e.exception))
         # a section that follows Phase N's is not read
         after = text + f"\n## Phase O: another\n\n{line}.\n"
-        self.assertEqual(len(PLAN.files(after)), 3)
+        try:
+            self.assertEqual(len(PLAN.files(after)), 3)
+        except SystemExit as e:
+            self.fail(f"a later section's text was read as Phase N's: {e}")
+        with mock.patch.object(PLAN.NP, "BLOCKS", 5):
+            with self.assertRaises(SystemExit) as e:
+                PLAN.blocks()
+        self.assertIn("the square has 6 blocks, not 5", str(e.exception))
 
 
 # ---------------------------------------------------------------- the names --
@@ -361,8 +375,15 @@ class TheNames(unittest.TestCase):
         self.assertEqual(reg[NP.arm("qwen4", 3)][-6:], ["--spec-draft-n-max", "3", "--spec-draft-n-min", "1",
                                                         "--spec-type", "draft-mtp"])
         self.assertNotIn("--spec-type", reg[NP.arm("qwen36", 0)])
-        with self.assertRaises(ValueError):
-            AC.registered_n_argv(NP, "## Phase N: x\n\nno argv here\n")
+        text = (ROOT / NP.PREREG).read_text(encoding="utf-8")
+        for other, count in (("## Phase N: x\n\nno argv here\n", 0), (text + "\n" + NB.phase_n_section(text)[3:], 2)):
+            try:
+                got = AC.registered_n_argv(NP, other)
+                self.fail(f"an argv stated {count} times was read: {sorted(got)}")
+            except ValueError as e:
+                self.assertIn(f"states its servers' argv {count} times, not once", str(e))
+            except Exception as e:  # noqa: BLE001 - any other failure is not the refusal
+                self.fail(f"{type(e).__name__}: {e}")
 
     def test_settings_that_are_not_phase_ns_are_refused(self):
         k = kit()
@@ -376,6 +397,7 @@ class TheNames(unittest.TestCase):
         k.refused(self, "is not on or off", BENCH_N_BUILD="yes")
         k.refused(self, "is not the build's", BENCH_BIN_SUFFIX="-pr33778")
         k.refused(self, "bench/n_builds.py refuses the build's record", BENCH_BUILD_RECORD_SHA="0" * 64)
+        k.refused(self, "are Phase N's: they need BENCH_MODEL2_SUFFIX", BENCH_ALT_MODEL2=None, BENCH_MODEL2_SUFFIX=None)
         k.refused(self, "BENCH_D2T_LOG is Phase N's", BENCH_N_BUILD=None, BENCH_ALT_MODEL2=None,
                   BENCH_MODEL2_SUFFIX=None, BENCH_MODEL2_DROP=None, BENCH_MODEL_ARCH=None, BENCH_MODEL2_ARCH=None)
 
@@ -387,6 +409,7 @@ class TheNames(unittest.TestCase):
                 ({"BENCH_ALT_MODEL2": str(k.t / "missing.gguf")}, "is not a file", ARMS),
                 ({"BENCH_ALT_MODEL2": str(k.new1)}, "is BENCH_ALT_MODEL itself", ARMS),
                 ({"BENCH_D2T_LOG": None}, "needs BENCH_D2T_LOG", ARMS),
+                ({"BENCH_RESUME": "off"}, "needs BENCH_RESUME=on", ARMS),
                 ({"BENCH_MODEL2_DROP": "-ot nothing=CPU"}, "does not hold -ot nothing=CPU once", ARMS),
                 ({}, "every arm ends with", ARMS + ["baseline" + NB.SUFFIX]),
                 ({}, "streams every arm", ARMS + [ARMS[0] + "-nostream"])):
@@ -398,10 +421,73 @@ class TheNames(unittest.TestCase):
     def test_an_argv_without_the_flag_to_drop_is_refused(self):
         m = module()
         with mock.patch.object(m, "MODEL2_DROP", ["-ot", "other=CPU"]):
-            with self.assertRaises(ValueError) as e:
-                m.arm_server_cmd(Q36[0])
-        self.assertIn("0 times, not once", str(e.exception))
+            try:
+                got = m.arm_server_cmd(Q36[0])
+                self.fail(f"an argv without the flag was accepted: {got}")
+            except ValueError as e:
+                self.assertIn("0 times, not once", str(e))
+            except Exception as e:  # noqa: BLE001 - any other failure is not the refusal
+                self.fail(f"{type(e).__name__}: {e}")
         self.assertIn("-ot", m.arm_server_cmd(Q4[0]))
+
+
+class TheArgvCheck(unittest.TestCase):
+    """bench/d_argv_check.py --n1: the runner's argv of each arm is the report's and the section's."""
+
+    def check(self, k, *args, **env) -> subprocess.CompletedProcess:
+        return subprocess.run([PY, str(k.repo / "bench" / "d_argv_check.py"), *args], cwd=k.repo,
+                              env=k.env(**{"BENCH_PIN_CPUS": "0-7", "BENCH_THREADS": "8", "BENCH_PORT": "18131",
+                                           **env}), capture_output=True, text=True, timeout=120)
+
+    def test_the_six_arms_pass_and_each_difference_is_counted(self):
+        k = NKit()
+        p = self.check(k, "--n1", ",".join(ARMS))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("6 arms, 0 differences", p.stdout)
+        p = self.check(k, "--n1", ",".join(ARMS[:5]))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("--n1 checks Phase N's six arms", p.stdout)
+        p = self.check(k, "--n1", ",".join(ARMS), BENCH_MODEL2_DROP="-ot other=CPU")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("--n1 checks Phase N's environment", p.stdout)
+        # another thread count: every arm's argv is neither the report's nor the section's
+        p = self.check(k, "--n1", ",".join(ARMS), BENCH_THREADS="7")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("6 arms, 12 differences", p.stdout)
+        for arm in ARMS:
+            self.assertIn(f"{arm}: the runner would start\n", p.stdout)
+            self.assertIn(f"{arm}: the runner would start, after its binary,", p.stdout)
+        p = self.check(k, "--n1", ",".join(ARMS), BENCH_PORT="18199")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("the runner's port is 18199, the report's 18131", p.stdout)
+
+    def test_an_argv_the_section_does_not_state_and_a_flag_the_build_does_not_list(self):
+        k = NKit()
+        f = k.repo / "PREREGISTRATION.md"
+        reg = f.read_text()
+        new = re.sub(r"(at depth 2 adding\s+`--spec-draft-n-max 2\s+--spec-draft-n-min) 1", r"\1 2", reg, count=1)
+        self.assertNotEqual(new, reg)
+        f.write_text(new)
+        p = self.check(k, "--n1", ",".join(ARMS))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("6 arms, 4 differences", p.stdout)
+        for arm in MTP:
+            self.assertIn(f"{arm}: the runner would start, after its binary,", p.stdout)
+        k = NKit()
+        flags = "\n".join(x for x in re.search(r"^== Flags .*?\n(.*?)(?=^== |\Z)", REAL_RECORD, re.M | re.S)
+                          .group(1).splitlines() if "--spec-type" not in x)
+        k.write_record(flags=flags)
+        p = self.check(k, "--n1", ",".join(ARMS), BENCH_BUILD_RECORD_SHA=k.nrec_sha)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("6 arms, 4 differences", p.stdout)
+        for arm in MTP:
+            self.assertIn(f"{arm}: {NB.BUILD}: llama-server --help does not list --spec-type", p.stdout)
+        k = NKit()
+        f = k.repo / "PREREGISTRATION.md"
+        f.write_text(re.sub(r"Phase I's Qwen4 servers ran", "Phase I's servers ran", f.read_text(), count=1))
+        p = self.check(k, "--n1", ",".join(ARMS))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("refused: Phase N's section states its servers' argv 0 times, not once", p.stdout)
 
 
 class TheIdentity(unittest.TestCase):
@@ -515,8 +601,8 @@ class TheRowsKeepTheChannelTimes(unittest.TestCase):
             for t in self.tags:
                 s = self.k.row(arm, t)["stream"]
                 with self.subTest(arm=arm, tag=t):
-                    self.assertIsInstance(s["last_reasoning_ms"], float)
-                    self.assertIsInstance(s["first_answer_ms"], float)
+                    self.assertIsInstance(s.get("last_reasoning_ms"), float)
+                    self.assertIsInstance(s.get("first_answer_ms"), float)
                     self.assertLessEqual(s["last_reasoning_ms"], s["first_answer_ms"])
                     self.assertLessEqual(s["first_answer_ms"], s["steps"][-1][4])
         man = json.loads((self.k.out / "manifest.json").read_text())
@@ -538,9 +624,9 @@ class NPilotKit:
     build's server (BENCH_LOAD_PILOT=on, the six arms), and the driver's env.txt, offsets.txt,
     state files and RUN_COMPLETE around it."""
 
-    def __init__(self, peak: int | None = 23000, conf: dict | None = None):
+    def __init__(self, peak: int | None = 23000, conf: dict | None = None, arms: list[str] | None = None):
         self.k = NKit(conf={"max_tokens": 1100, **(conf or {})})
-        self.proc = self.k.run(BENCH_LOAD_PILOT="on", BENCH_ARMS=",".join(ARMS), BENCH_REQUEST_LIMITS=None)
+        self.proc = self.k.run(BENCH_LOAD_PILOT="on", BENCH_ARMS=",".join(arms or ARMS), BENCH_REQUEST_LIMITS=None)
         self.dir = self.k.t / "results" / "pilot" / "nload_20261217_000000"
         self.dir.mkdir(parents=True)
         shutil.move(str(self.k.out), str(self.dir / "n1"))
@@ -829,6 +915,49 @@ class TheNPilotControl(unittest.TestCase):
                 self.fails(self.srv(arm, lambda s: s.pop("n_ready_s")),
                            f"{arm} instance 1: its time from start to ready is not recorded")
 
+    def test_every_server_completed_its_warm_up(self):
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                self.assertEqual(self.kit.record(arm)["servers"][0]["warmup"], {"ok": True})
+                for w in ({"ok": False, "error": "x"}, None):
+                    self.fails(self.srv(arm, lambda s: s.update(warmup=w)),
+                               f"{arm} instance 1: its server completed no warm-up request before it")
+
+    def test_each_mtp_row_keeps_the_logs_step_counts_in_both_families(self):
+        self.assertEqual({a.endswith(NP.SUFFIX36) for a in MTP}, {True, False})
+        for arm in ARMS:
+            rows = self.kit.record(arm)["rows"]
+            tag = rows[0]["tag"]
+            with self.subTest(arm=arm):
+                if not D.is_mtp(arm):
+                    self.assertTrue(all(x.get(c) is None for x in rows for c in NR.STEP_COUNTS))
+                    continue
+                for c in NR.STEP_COUNTS:
+                    self.assertTrue(all(isinstance(x[c], int) for x in rows), (arm, c))
+                    self.fails(lambda d, a=arm, c=c: self.kit.edit(d, a, lambda r: r["rows"][0].pop(c)),
+                               f"{arm} {tag}: its row lacks the log's step counts ['{c}']")
+                    self.fails(lambda d, a=arm, c=c: self.kit.edit(d, a, lambda r: r["rows"][0].update({c: None})),
+                               f"{arm} {tag}: its row lacks the log's step counts ['{c}']")
+                self.assertTrue(all(x["log_draft_calls"] > 0 for x in rows))
+                self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: r["rows"][0].update(log_draft_calls=0)),
+                           f"{arm} {tag}: the log counts no draft step for it")
+
+    def test_a_crash_at_depth_3_answered_again_passes_and_is_listed_with_its_class(self):
+        tag2 = json.loads((ROOT / "bench" / "prompts" / "h_prompts.jsonl").read_text().splitlines()[1])
+        for first in (Q4[2], Q36[1]):
+            with self.subTest(arm=first):
+                kit = NPilotKit(conf={"rules": [{"match": tag2["user"], "times": 1, "do": "crash", "xid": [31]}]},
+                                arms=[first] + [a for a in ARMS if a != first])
+                self.assertEqual(kit.proc.returncode, 0, kit.proc.stdout[-800:] + kit.proc.stderr[-800:])
+                v = kit.control()
+                self.assertEqual((v["verdict"], v["reasons"]), ("pass", []))
+                c = v["counts"][first]
+                self.assertEqual((c["answered"], c["instances"], len(c["crashes"])), (2, 2, 1))
+                self.assertEqual((c["crashes"][0]["tag"], c["crashes"][0]["attempt"]), (tag2["tag"], 1))
+                self.assertIn(c["crashes"][0]["class"], ("P", "D", "O"))
+                self.assertEqual(kit.record(first)["crashed"][0]["xid_codes"], [31])
+                self.assertEqual(sum(len(x["crashes"]) for x in v["counts"].values()), 1)
+
     def test_each_response_carries_reasoning_text(self):
         for arm in ARMS:
             tag = self.kit.record(arm)["rows"][1]["tag"]
@@ -941,6 +1070,128 @@ class TheNPilotControl(unittest.TestCase):
         self.assertEqual(self.kit.main()[0], 2)
 
 
+# -------------------------------------------------------------- the warm-up --
+# the runner with a defect put in: a warm-up that was answered is recorded as not completed
+NO_WARMUP = ("import sys\nsys.argv = ['@RUNNER@']\nsrc = open('@RUNNER@').read()\n"
+             "old = 'inst[\"warmup\"] = {\"ok\": True}'\nassert src.count(old) == 1\n"
+             "exec(compile(src.replace(old, 'inst[\"warmup\"] = {\"ok\": False}'), '@RUNNER@', 'exec'), "
+             "{'__name__': '__main__', '__file__': '@RUNNER@'})\n")
+WARM_UP = "Warm up with a few sentences about the weather."
+
+
+def users(k) -> list[str]:
+    """The user text of every request the fake servers received, in order."""
+    f = k.state / "bodies.jsonl"
+    out = []
+    for x in f.read_text().splitlines() if f.exists() else []:
+        b = json.loads(x)
+        b = b.get("body", b)
+        out.append(next(m["content"] for m in b["messages"] if m["role"] == "user"))
+    return out
+
+
+class TheWarmUp(unittest.TestCase):
+    """With draft-mtp at the registered commit a request's output depends on whether its server has
+    served a request (llama.cpp issue 34210): no measured request without a completed warm-up."""
+
+    def test_the_rule(self):
+        m = module()
+        self.assertIsNone(m.n_warmup_problem({"instance": 1, "warmup": {"ok": True}}))
+        for w in ({}, {"warmup": None}, {"warmup": {"ok": False, "error": "x"}}, {"warmup": {"ok": 1}},
+                  {"warmup": {}}, {"warmup": True}):
+            with self.subTest(w=w):
+                self.assertIn("server instance 3 has completed no warm-up request",
+                              m.n_warmup_problem({"instance": 3, **w}) or "")
+
+    def test_every_measured_request_follows_its_servers_warm_up_in_every_arm(self):
+        k = NKit(conf={"max_tokens": 64})
+        tags = k.tags(2)
+        p = k.run(BENCH_ARMS=",".join(ARMS), BENCH_ONLY_TAGS=",".join(tags))
+        self.assertEqual(p.returncode, 0, p.stdout[-800:] + p.stderr[-800:])
+        self.assertEqual(users(k), [WARM_UP, k.user(tags[0]), k.user(tags[1])] * 6)
+        for arm in ARMS:
+            r = k.record(arm, 0)
+            self.assertEqual([s["warmup"] for s in r["servers"]], [{"ok": True}], arm)
+        self.assertFalse((k.out / "NO_WARMUP.json").exists())
+
+    def test_a_server_without_a_completed_warm_up_is_sent_no_measured_request(self):
+        for pilot in (False, True):
+            for arm in ARMS:
+                with self.subTest(arm=arm, pilot=pilot):
+                    k = NKit(conf={"max_tokens": 64})
+                    env = {"BENCH_LOAD_PILOT": "on", "BENCH_REQUEST_LIMITS": None} if pilot else \
+                        {"BENCH_ONLY_TAGS": ",".join(k.tags(2))}
+                    p = k.run(wrapper=NO_WARMUP, BENCH_ARMS=arm, **env)
+                    self.assertEqual(p.returncode, 6, p.stdout[-800:] + p.stderr[-800:])
+                    self.assertEqual(users(k), [WARM_UP])
+                    stop = json.loads((k.out / "NO_WARMUP.json").read_text())
+                    self.assertEqual((stop["arm"], stop["tag"], stop["instance"]), (arm, k.tags(1)[0], 1))
+                    self.assertIn("has completed no warm-up request", stop["why"])
+                    self.assertEqual(k.record(arm, 0)["rows"], [])
+                    self.assertFalse((k.out / "RUN_COMPLETE.json").exists())
+
+    def test_after_a_crash_the_new_server_is_warmed_up_before_the_request_is_sent_again(self):
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                k = NKit(conf={"max_tokens": 64})
+                t1, t2 = k.tags(2)
+                k.set_conf(rules=[k.rule(t2, "crash")])
+                p = k.run(BENCH_ARMS=arm, BENCH_ONLY_TAGS=f"{t1},{t2}")
+                self.assertEqual(p.returncode, 0, p.stdout[-800:] + p.stderr[-800:])
+                self.assertEqual(users(k), [WARM_UP, k.user(t1), k.user(t2), WARM_UP, k.user(t2)])
+                r = k.record(arm, 0)
+                self.assertEqual([(s["instance"], s["warmup"]) for s in r["servers"]],
+                                 [(1, {"ok": True}), (2, {"ok": True})])
+                self.assertEqual([(x["tag"], x["server_instance"]) for x in r["rows"]], [(t1, 1), (t2, 2)])
+
+
+class TheCrashes(unittest.TestCase):
+    """A crash with draft-mtp at depth 2 or 3 (llama.cpp issue 33673 reports an illegal memory access
+    there on qwen4exp) is the run's crash as Phase M registers it: the kernel log's Xid lines kept,
+    the class from them, the request sent again on a new server, in either model family."""
+
+    def crash(self, arm: str, pilot: bool, **rule):
+        k = NKit(conf={"max_tokens": 64})
+        t1, t2 = k.tags(2)
+        k.set_conf(rules=[k.rule(t2, "crash", **rule)])
+        env = {"BENCH_LOAD_PILOT": "on", "BENCH_REQUEST_LIMITS": None} if pilot else {"BENCH_ONLY_TAGS": f"{t1},{t2}"}
+        p = k.run(BENCH_ARMS=arm, **env)
+        return k, p, t2
+
+    def test_a_crash_in_a_run_keeps_its_xid_lines_and_class_in_every_arm(self):
+        G = NR.G
+        for arm in ARMS:
+            for rule, codes in (({"xid": [31, 109]}, [31, 109]), ({"n4": True, "xid": [109]}, [109]),
+                                ({"xid": []}, [])):
+                with self.subTest(arm=arm, rule=rule):
+                    k, p, t2 = self.crash(arm, False, **rule)
+                    self.assertEqual(p.returncode, 0, p.stdout[-800:] + p.stderr[-800:])
+                    r = k.record(arm, 0)
+                    self.assertEqual(len(r["crashed"]), 1)
+                    c = r["crashed"][0]
+                    self.assertEqual((c["tag"], c["attempt"], c["server_instance"], c["kernel_log_read"]),
+                                     (t2, 1, 1, True))
+                    self.assertEqual(c["xid_codes"], codes)
+                    self.assertEqual(len(c["xid_lines"]), len(codes))
+                    for code, line in zip(codes, c["xid_lines"]):
+                        self.assertIn(f"NVRM: Xid (PCI:0000:01:00): {code}, pid={c['server_pid']}", line)
+                    self.assertEqual(c["class"], G.crash_class(codes, bool(rule.get("n4"))))
+                    self.assertIn(c["class"], ("P", "D", "O"))
+                    row = k.row(arm, t2)
+                    self.assertEqual((row["attempt"], row["server_instance"]), (2, 2))
+                    self.assertTrue((k.out / f"crash_gate_{arm}__rep0__s1.txt").exists())
+
+    def test_a_crash_in_the_pilot_is_recorded_and_the_prompt_answered_again(self):
+        for arm in MTP:
+            with self.subTest(arm=arm):
+                k, p, t2 = self.crash(arm, True, xid=[31])
+                self.assertEqual(p.returncode, 0, p.stdout[-800:] + p.stderr[-800:])
+                r = k.record(arm, 0)
+                self.assertEqual([(c["tag"], c["attempt"], c["xid_codes"]) for c in r["crashed"]], [(t2, 1, [31])])
+                self.assertEqual(sorted(x["tag"] for x in r["rows"]), sorted(k.tags(2)))
+                self.assertEqual([s["warmup"] for s in r["servers"]], [{"ok": True}, {"ok": True}])
+
+
 # ---------------------------------------------------------------- the loader --
 class NRunKit:
     """A square the runner wrote against the fake build's server: the six arms in the registered
@@ -1046,7 +1297,9 @@ class TheLoader(unittest.TestCase):
                      ("file", lambda r: r["servers"][0]["server_identity"].update(model_path=f)),
                      ("arch", lambda r: r["servers"][0]["server_identity"].update(arch=arch)),
                      ("commit", lambda r: r["servers"][0]["server_identity"].update(commit="abcdef012")),
-                     ("argv", lambda r: r["servers"][0]["argv"].append("--flash-attn"))]
+                     ("argv", lambda r: r["servers"][0]["argv"].append("--flash-attn")),
+                     ("warm-up failed", lambda r: r["servers"][0].update(warmup={"ok": False, "error": "x"})),
+                     ("no warm-up", lambda r: r["servers"][0].pop("warmup"))]
             # the draft context: another file's in an MTP arm, any at all in a baseline
             edits.append(("draft", lambda r: r["servers"][0]["server_identity"].update(mtp_draft_model=f)))
             if D.is_mtp(arm):
@@ -1061,6 +1314,26 @@ class TheLoader(unittest.TestCase):
                     self.assertEqual(got[(arm, 3)], [t for t in d["order"] if t in lost or t in rest])
                     self.assertEqual(got[(arm, 2)], rest)
                     self.assertEqual(len(got), 36)
+
+    def test_each_mtp_arms_rows_keep_the_logs_step_counts_and_a_row_without_them_is_noted(self):
+        for arm in ARMS:
+            rows = [x for b in range(NP.BLOCKS) for x in self.kit.record(arm, b)["rows"]]
+            with self.subTest(arm=arm):
+                self.assertEqual(len(rows), 12)
+                if not D.is_mtp(arm):
+                    self.assertEqual(NR.step_counts_missing(rows[0], arm), [])
+                    continue
+                for c in NR.STEP_COUNTS:
+                    self.assertTrue(all(isinstance(x.get(c), int) for x in rows), (arm, c))
+                self.assertTrue(all(x["log_draft_calls"] > 0 and x["log_drafted"] > 0 for x in rows))
+                self.assertEqual(NR.step_counts_missing(dict(rows[0], log_accept_calls=None), arm), ["log_accept_calls"])
+                self.assertEqual(NR.step_counts_missing(dict(rows[0], log_drafted=True), arm), ["log_drafted"])
+                c = self.kit.copy()
+                tag = self.kit.record(arm, 4)["rows"][1]["tag"]
+                self.kit.edit(c, arm, 4, lambda r: r["rows"][1].pop("log_gen_drafts"))
+                self.assertEqual(self.kit.load(c)["notes"],
+                                 [f"sq1 {arm} rep4 {tag}: a counted request without the log's step counts "
+                                  f"['log_gen_drafts']"])
 
     def test_a_round_that_ran_is_not_listed_again(self):
         c = self.kit.copy()
@@ -1152,7 +1425,7 @@ assert N_PY_STUB != TI.I_PY_STUB
 N_GIT_STUB = '''#!/bin/bash
 echo "${GIT_OPTIONAL_LOCKS:-unset} ${GIT_NO_LAZY_FETCH:-unset} $*" >> "@STATE@/git.log"
 if [ "$1" = -C ] && [ "$2" = "@CLONE@" ] && [ "$3" = rev-parse ]; then
-  case "$4" in HEAD) cat "@STATE@/n_head"; exit 0 ;; "HEAD^{tree}") cat "@STATE@/n_tree"; exit 0 ;; esac
+  case "$4" in HEAD) cat "@STATE@/n_head" || exit 128; exit 0 ;; "HEAD^{tree}") cat "@STATE@/n_tree" || exit 128; exit 0 ;; esac
 fi
 exec /usr/bin/git "$@"
 '''
@@ -1191,6 +1464,13 @@ class NDKit(TI.IDKit):
         (self.bin / "python3").write_text(N_PY_STUB.replace("@STATE@", str(self.state)))
         (self.bin / "git").write_text(N_GIT_STUB.replace("@STATE@", str(self.state)).replace("@CLONE@", str(self.nclone)))
         (repo / "results" / "pilot" / "nload_20000101_000000").mkdir(parents=True)
+        fr = self.t / "fake_runner.sh"
+        old = "  rc4) exit 4 ;;\n"
+        assert fr.read_text().count(old) == 1
+        fr.write_text(fr.read_text().replace(old, old + '''  nowarm) echo '{"why": "instance 1"}' > "$BENCH_OUT/NO_WARMUP.json"; exit 6 ;;
+  rc6) exit 6 ;;
+  nowarmfile) echo '{"why": "instance 1"}' > "$BENCH_OUT/NO_WARMUP.json"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
+'''))
         self.write_record(addendum=addendum)
 
     def write_record(self, addendum: bool = True, tree: str = REAL_TREE, **kw) -> None:
@@ -1404,6 +1684,9 @@ class TheDriverRunsN1(unittest.TestCase):
                 (lambda k: (k.state / "n_tree").write_text("cd" * 20 + "\n"),
                  f"the build's clone's tree is {'cd' * 20}, not the registered {REAL_TREE}"),
                 (dirty, "the build's clone has modified or untracked files: ?? new.cpp"),
+                (lambda k: (k.state / "n_head").unlink(), "git rev-parse in the build's clone"),
+                (lambda k: (k.state / "n_tree").unlink(), "git rev-parse in the build's clone"),
+                (lambda k: shutil.rmtree(k.nclone / ".git"), "git status in the build's clone"),
                 (version, f"Phase N's llama-server is not commit {NP.BUILD_COMMIT[:9]}: version: 1.1.1-dev (build 13296, "
                           f"commit abcdef012)"),
                 (lib, "a file of Phase N's build is not its record's: ")):
@@ -1495,6 +1778,27 @@ class TheDriverRunsN1(unittest.TestCase):
         (k.state / "ncontrol_fail").write_text("")
         p, out = self.drive(k, D_RUN=None, D_PILOT="load-n1")
         self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_missing_warm_up_stops_the_run_and_the_pilot(self):
+        for env, sub in (({}, "sq1"), ({"D_RUN": None, "D_PILOT": "load-n1"}, "n1")):
+            for mode in ("nowarm", "rc6", "nowarmfile"):
+                with self.subTest(env=env, mode=mode):
+                    k = NDKit()
+                    p, out = self.drive(k, modes={sub: mode}, **env)
+                    self.assertEqual(p.returncode, 2, p.stderr)
+                    self.assertIn(f"no warm-up: {sub}: a measured request was about to reach a server that had "
+                                  f"completed no warm-up", (out / "STOPPED.txt").read_text())
+                    self.assertFalse((out / "RUN_COMPLETE").exists())
+                    self.assertEqual(k.offsets(), "100 800")
+
+    def test_the_hang_is_n_predictions(self):
+        def other(k):
+            f = k.repo / "analysis" / "n_predictions.py"
+            src = f.read_text()
+            self.assertEqual(len(re.findall(r"^HANG_S = 120\b", src, re.M)), 1)
+            f.write_text(re.sub(r"^HANG_S = 120\b", "HANG_S = 121", src, flags=re.M))
+            k.commit("another hang")
+        self.each(other, "Phase N's section gives the hang as 120 s, analysis/n_predictions.py as 121")
 
     def test_every_variable_the_runner_needs_passes_the_drivers_list(self):
         # the driver starts the runner with a list of what may pass: Phase N's names carry a digit

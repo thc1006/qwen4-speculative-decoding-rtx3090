@@ -9,7 +9,7 @@ never typed here (bench/N_HARNESS.md, item 2).
         analysis/n_predictions_output.md, row for row, and that
         analysis/d_report.py names the same arms, seed, build and suffixes
     python3 bench/n_plan.py constants
-        `NAME=VALUE` lines for the driver: the seed, the arms, the build's
+        `NAME=VALUE` lines for the driver, unchecked (`blocks` is the check): the seed, the arms, the build's
         suffix, the two model suffixes, the flag and value a Qwen3.6 arm runs
         without, each file's architecture (docs/weights/n_files.json), the line
         a server logs when it trims its draft vocabulary, and the cap
@@ -136,7 +136,6 @@ def main(argv: list[str]) -> int:
             print(f"{i} {','.join(order)}")
         return 0
     if argv == ["constants"]:
-        blocks()
         for k, v in constants().items():
             print(f"{k}={v}")
         return 0

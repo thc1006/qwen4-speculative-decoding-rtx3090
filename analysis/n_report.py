@@ -21,7 +21,10 @@ its stream's) and Phase N's changes to them: its server names the build's
 commit, has the build's libraries, ran the argv "Arms" registers for its arm,
 and names its arm's file as the model it loads, with the architecture that
 file's header gives (docs/weights/n_files.json); an MTP server creates its
-draft context against its arm's file, and a baseline creates none.
+draft context against its arm's file, and a baseline creates none; and its
+server completed its warm-up request before it. A counted request of an MTP arm
+whose row lacks the log's step counts is listed in the notes: the report's
+described cost of a verification step is computed from them.
 
 No verdict is computed, when the report is written, from a run whose manifest
 differs from the registered one; `load` lists those problems, the prompt file's,
@@ -127,11 +130,16 @@ def server_problem(srv: dict, arm: str, man: dict, want: dict | None, mapped0) -
     request's server on this build (commit, libraries, mapped objects, the registered argv, the
     MTP parameters), and its arm's file named by its log as the model it loads, with the
     architecture that file's header gives, and, in an MTP arm, as the file its draft context is
-    created against; a baseline creates none."""
+    created against; a baseline creates none. And its server completed a warm-up request first:
+    with draft-mtp at this commit a request's output depends on whether its server has served one
+    (llama.cpp issue 34210)."""
     f = arm_file(man, arm)
     why = H.server_problem(srv, arm, dict(man, target=f), want, mapped0)
     if why:
         return why
+    w = srv.get("warmup")
+    if not (isinstance(w, dict) and w.get("ok") is True):
+        return f"its server completed no warm-up request before it ({w!r})"
     ident = srv.get("server_identity") or {}
     if not M.same_path(ident.get("model_path"), f):
         return f"its server log names the model {ident.get('model_path')!r}, not its arm's file {f!r}"
@@ -155,6 +163,18 @@ def other_file(srv: dict, man: dict, arm: str) -> str | None:
         if got and not M.same_path(got, f):
             return f"{what} {got!r}"
     return None
+
+
+STEP_COUNTS = ("log_draft_calls", "log_accept_calls", "log_gen_drafts", "log_drafted", "log_accepted")
+
+
+def step_counts_missing(row: dict, arm: str) -> list[str]:
+    """The log's per-request step counts an MTP arm's row lacks (the draft calls, the accept calls, the
+    drafts, the tokens drafted and accepted: the server's statistics line after the request minus the
+    one before); a baseline's row has none to keep."""
+    if not D.is_mtp(arm):
+        return []
+    return [k for k in STEP_COUNTS if not (isinstance(row.get(k), int) and not isinstance(row.get(k), bool))]
 
 
 def row_problem(row: dict, arm: str, meta: dict) -> str | None:
@@ -318,6 +338,10 @@ def load(run_dir: Path) -> dict:
             k = r.get("server_instance")
             why = (f"no record of its server instance {k}" if k not in servers else why_srv[k]) \
                 or row_problem(r, arm, meta)
+            lacks = step_counts_missing(r, arm)
+            if lacks and why is None:
+                notes.append(f"{rnd} {arm} rep{b} {r.get('tag')}: a counted request without the log's step counts "
+                             f"{lacks}")
             attempts.append({"round": rnd, "arm": arm, "block": b, "tag": r.get("tag"),
                              "kind": (meta.get(r.get("tag")) or {}).get("kind"), "level": None,
                              "attempt": r.get("attempt"), "instance": k, "since_ready_s": r.get("since_ready_s"),
