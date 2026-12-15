@@ -54,7 +54,7 @@ ELSEWHERE = ("0.8200", "0.9988", "0.9996", "1.0003", "1.3698")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`); updated
 # with Phase J's results, whose printed parts took in Phase G's bullet, row and setting and the bullet on
 # long prompts, which named Phase G alone until then
-README_OUTSIDE_SHA = "d966d77e40d09e3c5fc874c07e5bc374ab4e048f9b8c7db66a815f92e452d7e5"
+README_OUTSIDE_SHA = "f6581c8230b009fe4303daaf23cc2df974d335f7a4cd709b282e32ad5d0d4d95"
 XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
 BASE = "baseline-pr33778-mtp1207"
 NOSTREAM = "spec-mtpe-n2-pr33778-mtp1207-nostream"
@@ -84,10 +84,22 @@ def registration_part() -> str:
     return s if i < 0 else s[:i]
 
 
+def errata_part() -> str:
+    """The errata added after the results (analysis/disclosures.py prints them; tests/test_disclosures.py
+    holds them to it)."""
+    s = phase_i_section()
+    e = s.find("\n### Erratum")
+    return "" if e < 0 else s[e + 1:]
+
+
 def results_part() -> str:
+    """From the results' heading to the section's end, or to the errata added after the results."""
     s = phase_i_section()
     i = s.find("\n" + RESULTS)
-    return "" if i < 0 else s[i:]
+    if i < 0:
+        return ""
+    e = s.find("\n### Erratum", i)
+    return s[i:] if e < 0 else s[i:e + 1]
 
 
 def revision_part() -> str:
@@ -260,7 +272,7 @@ class TheResults(unittest.TestCase):
 
     def test_the_two_parts_are_the_whole_section(self):
         self.assertTrue(results_part().startswith("\n" + RESULTS))
-        self.assertEqual(registration_part() + results_part(), phase_i_section())
+        self.assertEqual(registration_part() + results_part() + errata_part(), phase_i_section())
         self.assertEqual(results_part().count(RESULTS), 1)
         self.assertEqual(prereg().count(RESULTS), 1)
 
@@ -527,7 +539,7 @@ class TheReadme(unittest.TestCase):
         parts = parts.replace("rounded 0.01 above their ranges", "").replace(", 0.01 above Phase M's at", "")
         # and the within-prompt figures of the erratum analysis/disclosures.py prints
         known = (set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
-                 | set(DECIMAL.findall(DS.errata())))
+                 | set(DECIMAL.findall(" ".join(DS.errata().values()))) | set(DECIMAL.findall(DS.lent())))
         self.assertEqual(sorted(set(DECIMAL.findall(parts)) - known), [])
 
     def test_the_readme_section_stops_at_the_next_subsection(self):
@@ -587,7 +599,8 @@ class TheTexts(unittest.TestCase):
     def test_the_results_subsection_is_the_scripts(self):
         # from its heading to Phase M's section, which follows Phase I's
         text = prereg()
-        mine = text[text.index("\n" + RESULTS):text.index("\n## Phase M:")]
+        # up to the errata added after the results, which tests/test_disclosures.py holds
+        mine = text[text.index("\n" + RESULTS):text.index("\n### Erratum to Phase I's results")]
         self.assertEqual(mine, "\n" + self.t["PREREGISTRATION.md, the results"] + "\n")
 
     def test_the_readme_section_is_the_scripts(self):

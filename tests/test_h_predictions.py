@@ -58,10 +58,22 @@ def registration_part() -> str:
     return s if i < 0 else s[:i]
 
 
+def errata_part() -> str:
+    """The errata added after the results (analysis/disclosures.py prints them; tests/test_disclosures.py
+    holds them to it)."""
+    s = phase_h_section()
+    e = s.find("\n### Erratum")
+    return "" if e < 0 else s[e + 1:]
+
+
 def results_part() -> str:
+    """From the results' heading to the section's end, or to the errata added after the results."""
     s = phase_h_section()
     i = s.find("\n" + RESULTS)
-    return "" if i < 0 else s[i:]
+    if i < 0:
+        return ""
+    e = s.find("\n### Erratum", i)
+    return s[i:] if e < 0 else s[i:e + 1]
 
 
 def registered_results() -> str:
@@ -472,7 +484,7 @@ class TheRegistration(unittest.TestCase):
 
     def test_the_two_parts_are_the_whole_section(self):
         self.assertTrue(results_part())
-        self.assertEqual(registration_part() + results_part(), phase_h_section())
+        self.assertEqual(registration_part() + results_part() + errata_part(), phase_h_section())
 
     def test_the_results_tables_are_the_reports_row_by_row(self):
         # membership in the report's decimals does not catch a figure moved to

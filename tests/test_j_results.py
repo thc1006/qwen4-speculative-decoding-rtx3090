@@ -60,7 +60,7 @@ PHASES_WITH_J = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+J\b")
 ELSEWHERE = ("0.9996", "1.3536")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py freezes
-README_OUTSIDE_SHA = "d966d77e40d09e3c5fc874c07e5bc374ab4e048f9b8c7db66a815f92e452d7e5"
+README_OUTSIDE_SHA = "f6581c8230b009fe4303daaf23cc2df974d335f7a4cd709b282e32ad5d0d4d95"
 XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
 BASE, O1, NOSTREAM = JR.BASE, JR.O1, JR.NOSTREAM
 N1, N2, N3 = JR.NEW[1], JR.NEW[2], JR.NEW[3]
@@ -87,10 +87,23 @@ def registration_part() -> str:
     return s if i < 0 else s[:i]
 
 
+def errata_part() -> str:
+    """The errata added after the results (analysis/disclosures.py prints them; tests/test_disclosures.py
+    holds them to it)."""
+    s = phase_j_section()
+    e = s.find("\n### Erratum")
+    return "" if e < 0 else s[e + 0:]
+
+
 def results_part() -> str:
+    """From the results' heading to the section's end, or to the errata added after the results."""
     s = phase_j_section()
     i = s.find("\n" + RESULTS)
-    return "" if i < 0 else s[i:]
+    if i < 0:
+        return ""
+    # the section's last blank line separates it from the next; before the errata it is theirs
+    e = s.find("\n### Erratum", i)
+    return s[i:] if e < 0 else s[i:e]
 
 
 def joined(text: str) -> str:
@@ -311,7 +324,7 @@ class TheResults(unittest.TestCase):
 
     def test_the_two_parts_are_the_whole_section(self):
         self.assertTrue(results_part().startswith("\n" + RESULTS))
-        self.assertEqual(registration_part() + results_part(), phase_j_section())
+        self.assertEqual(registration_part() + results_part() + errata_part(), phase_j_section())
         self.assertEqual(results_part().count(RESULTS), 1)
         self.assertEqual(prereg().count(RESULTS), 1)
 
@@ -337,7 +350,7 @@ class TheResults(unittest.TestCase):
         res = res.replace(derived, "")
         known = (set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
                  | set(g_depth2().values()) | m_figures() | set(whole_n2().values())
-                 | set(DECIMAL.findall(DS.errata())))
+                 | set(DECIMAL.findall(" ".join(DS.errata().values()))) | set(DECIMAL.findall(DS.lent())))
         self.assertEqual(sorted(set(DECIMAL.findall(res)) - known), [])
 
     def test_the_squares_times_are_the_runs(self):
@@ -600,7 +613,7 @@ class TheReadme(unittest.TestCase):
         parts = joined(" ".join((readme_j_section(text), readme_j_bullet(text), readme_j_row(text))))
         known = (set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
                  | set(g_depth2().values()) | m_figures() | set(whole_n2().values())
-                 | set(DECIMAL.findall(DS.errata())))
+                 | set(DECIMAL.findall(" ".join(DS.errata().values()))) | set(DECIMAL.findall(DS.lent())))
         self.assertEqual(sorted(set(DECIMAL.findall(parts)) - known), [])
 
     def test_the_readme_section_stops_at_the_next_subsection(self):
@@ -666,7 +679,7 @@ class TheTexts(unittest.TestCase):
     def test_the_results_subsection_is_the_scripts(self):
         # from its heading to the end of Phase J's section, which Phase K's section follows
         self.assertEqual(results_part(), "\n" + self.t["PREREGISTRATION.md, the results"] + "\n")
-        self.assertEqual(prereg().count(results_part() + "\n## Phase K: "), 1)
+        self.assertEqual(prereg().count(results_part() + errata_part() + "\n## Phase K: "), 1)
 
     def test_the_readme_section_is_the_scripts(self):
         self.assertEqual(readme_j_section(readme()), "\n" + self.t["README.md, the Phase J section"] + "\n")

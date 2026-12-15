@@ -38,6 +38,7 @@ import textwrap
 from datetime import datetime
 from pathlib import Path
 
+import disclosures as DS
 import j_results as JRS
 import k2_predictions as K2
 import k_report as KR
@@ -719,6 +720,11 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         ["| limit | no speculation, rate and energy | depth 1, rate and energy | depth 2, rate and energy | depth 3, "
          "rate and energy |", "|---|---|---|---|---|"]
         + [f"| {lim} W | " + " | ".join(cell(q3[(a, lim)]) for a in ARMS) + " |" for lim in CAPPED])
+    ke = DS.k_energy()
+    need(ke["pick"] == {"counter": N1, "field": N1} and all(v < 1 / K2.NEAR for v in ke["lo"].values())
+         and ke["counter_rank"] in (2, 3) and ke["field_rank"] == 1 and ke["same"] and ke["move"] < 0.001
+         and (ke["arm"], ke["limit"]) == (oa, olim),
+         "question 2 corrected over the limits, or the window left out, is not as the text says")
     sec = [
         README_HEADING,
         para(f"Every phase before this one ran at the card's default power limit, {REF} W, but for L1's power "
@@ -746,7 +752,10 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              "readings disagreed, so there is no verdict.",
              f"The rule fixed before the run (question 2, one-sided {lv['q2']} % at each limit, not corrected over "
              "the limits) gave depth 2 on the rate and on the energy per token at every limit: depth 2 holds under "
-             "these caps too."),
+             "these caps too.",
+             f"Corrected over the {len(LIMITS)} limits, one-sided {ke['level'] * 100:.1f} %, depth 1's lower bound "
+             f"against depth 2 on energy at {REF} W would be {ke['lo']['counter']:.4f} by the counter and "
+             f"{ke['lo']['field']:.4f} by field 186, both below 1 / 0.98, and the rule would give depth 1 there."),
         para(f"Each arm against itself at {REF} W in the same pass (the rate ratio, then the energy per token ratio "
              f"by the counter; {lv['q3']} % intervals in the report):"),
         t2,
@@ -766,6 +775,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         para(caveat, scope,
              f"One of the {windows} windows, {NAME[oa]} at {olim} W in one pass, had its counter {oratio} of its "
              f"integral and was left out, so that arm's comparisons at {olim} W rest on three passes.",
+             f"Its counter reading was one of the middle two of that arm's {WORDS[ke['passes']]} at {olim} W and its "
+             f"field-186 reading the lowest; kept, it would move the {WORDS[ke['n']]} counter estimates it enters by "
+             f"at most {ke['move']:.4f}, and no verdict would change.",
              f"Described, not judged: in decode windows the card drew {listed(p420)} W at {REF} W for no "
              f"speculation and depths 1, 2 and 3, and within 2 % of each lower limit; its mean SM clock was "
              f"{span([dec[(REF, a)]['sm'] for a in ARMS])} MHz at {REF} W and "

@@ -76,6 +76,11 @@ class TheTexts(unittest.TestCase):
                 where = text if name.startswith("README.md, ") else prereg()
                 self.assertEqual(where.count(block), 1)
         found = text[text.index("\n## What it found\n"):text.index("\n## Phases\n")]
+        self.assertTrue(found.startswith("\n## What it found\n\n" + self.t["README.md, the estimator in what it found"]
+                                         + "\n\n- **"))
+        h = text[text.index("\n### H: "):text.index("\n### M: ")]
+        self.assertIn("most on code and maths.\n\n" + self.t["README.md, Phase A's and H's levels"] + "\n\nLater phases",
+                      h)
         self.assertIn("\n" + self.t["README.md, the text and the reasoning"] + "\n- **At long context, an f16", found)
         nc = section(text, "## What these results do not cover")
         tail = "\n".join(self.t[f"README.md, not covered: {k}"] for k in
@@ -97,18 +102,25 @@ class TheTexts(unittest.TestCase):
         self.assertIn("so not comparable with the numbers here.\n" + self.t["README.md, other: MTP elsewhere"]
                       + "\n- [qwen3.6-speculative", other)
 
-    def test_the_errata_are_a_section_of_their_own_before_phase_l1(self):
-        # before the first phase, so that no phase's section, which drivers and tests read from its heading to
-        # the next `## `, holds them, and Phase N's stays last, after Phase K's
+    def test_each_erratum_stands_after_the_results_of_the_phase_it_corrects(self):
+        # at the end of that phase's section, as the file's earlier errata stand after what they correct, so
+        # that Phase N's section stays last, after Phase K's
         text = prereg()
-        block = self.t["PREREGISTRATION.md, errata"]
-        self.assertEqual(text.count("\n\n" + block + "\n\n## Phase L1: "), 1)
-        self.assertEqual(re.findall(r"^## (?!Phase )(.*)$", text, re.M),
-                         ["Host and build (host A)", block.splitlines()[0][3:]])
+        for ph, nxt in (("H", "I"), ("I", "M"), ("J", "K")):
+            with self.subTest(phase=ph):
+                block = self.t[f"PREREGISTRATION.md, erratum to Phase {ph}"]
+                self.assertEqual(text.count("\n\n" + block + "\n\n## Phase " + nxt + ": "), 1)
+                sec = text[text.index(f"\n## Phase {ph}: "):text.index(f"\n## Phase {nxt}: ")]
+                self.assertLess(sec.index(f"\n### Phase {ph} results, "), sec.index(block))
+        self.assertEqual(re.findall(r"^## (?!Phase )(.*)$", text, re.M), ["Host and build (host A)"])
 
     def test_the_errata_figures_are_their_second_routes(self):
-        iw = DS.i_within()
+        iw, iw4 = DS.i_within(3), DS.i_within(4)
         self.assertEqual([f"{iw[k][0]:.4f}" for k in ("w1", "w2", "change")], ["1.0385", "1.0400", "1.0014"])
+        self.assertEqual([f"{iw4[k][0]:.4f}" for k in ("w1", "w2", "change")], ["1.0485", "1.0791", "1.0292"])
+        # the README's Phase I section gives these between requests as 1.0400 and 1.0791 too: the same figure
+        # by another selection
+        self.assertEqual([f"{x:.4f}" for x, _ in DS.i_tps_same().values()], ["0.9909", "0.9932", "0.9800", "0.9793"])
         # the README's Phase I section gives window 2 between requests as 1.0400 too: the same figure by
         # another selection, so it is the prompts that change, not the position
         jt = DS.j_tokens_a_step()
@@ -120,7 +132,7 @@ class TheTexts(unittest.TestCase):
         # the unredacted build record is the commit the erratum names, with the sha256 the copy cites
         rec = (ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt").read_text(encoding="utf-8")
         cited = re.search(r"the unredacted file's sha256 is ([0-9a-f]{64})", rec).group(1)
-        self.assertIn("`b436b8d`", self.t["PREREGISTRATION.md, errata"])
+        self.assertIn("`b436b8d`", self.t["PREREGISTRATION.md, erratum to Phase H"])
         got = subprocess.run(["git", "-C", str(ROOT), "show", "b436b8d:docs/builds/a274a3948-pr33778.PROVENANCE.txt"],
                              capture_output=True)
         if got.returncode != 0:
@@ -131,7 +143,7 @@ class TheTexts(unittest.TestCase):
 
     def test_phase_as_rule_is_the_reports(self):
         rep = (ROOT / "analysis" / "a_report_a_20261205_144004.md").read_text(encoding="utf-8")
-        est, reg, unc = DS.a_rule()
+        est, reg, unc, _ = DS.a_rule()
         self.assertIn(f"- spec-mtpe-n1 against the highest mean (spec-mtpe-n2): {est:.4f}, one-sided upper bound "
                       f"{reg:.4f}\n", rep)
         self.assertLess(unc, 0.98)
@@ -308,7 +320,7 @@ class TheTextsRefuse(unittest.TestCase):
         self.refused("order_record", rec, "the phases merged on GitHub after their runs are not L1 to B")
 
     def test_phase_as_depth_1_not_near_at_the_registered_level(self):
-        self.refused("a_rule", (0.9646, 0.9790, 0.9786), "Phase A's depth 1 is not near depth 2")
+        self.refused("a_rule", (0.9646, 0.9790, 0.9786, 0.9814), "Phase A's depth 1 is not near depth 2")
 
     def test_a_within_prompt_change_shown(self):
         iw = dict(DS.i_within())
@@ -317,6 +329,17 @@ class TheTextsRefuse(unittest.TestCase):
 
     def test_the_two_readings_of_tokens_a_step_agreeing(self):
         self.refused("j_tokens_a_step", {("a", 65536): (1.824, 1.824)}, "two readings of tokens a step agree")
+
+    def test_a_reasoning_effort_other_than_high(self):
+        eff = dict(DS.efforts())
+        eff["G"] = {"high", "low"}
+        self.refused("efforts", eff, "reasoning effort is not high")
+
+    def test_phase_as_bound_below_098_at_phase_hs_level(self):
+        self.refused("a_rule", (0.9646, 0.9830, 0.9786, 0.9790), "Phase A's bound at Phase H's level")
+
+    def test_a_share_rounds_halves_up(self):
+        self.assertEqual((DS.pct(0.425), DS.pct(0.415), DS.pct(0.6449)), ("43", "42", "64"))
 
     def test_a_wrapped_line_that_reads_as_a_list(self):
         with self.assertRaises(SystemExit):

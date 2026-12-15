@@ -52,7 +52,7 @@ ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 PHASES_WITH_K = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+K\b")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py and tests/test_j_results.py freeze
-README_OUTSIDE_SHA = "d966d77e40d09e3c5fc874c07e5bc374ab4e048f9b8c7db66a815f92e452d7e5"
+README_OUTSIDE_SHA = "f6581c8230b009fe4303daaf23cc2df974d335f7a4cd709b282e32ad5d0d4d95"
 XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
 # four-decimal figures of Phase K's report that the README states for other phases
 ELSEWHERE = ("0.7329", "0.8326", "0.9273", "0.9432", "0.9796", "0.9949", "0.9966", "0.9988", "0.9996", "1.0003",
@@ -514,7 +514,8 @@ class TheReadme(unittest.TestCase):
     def test_every_decimal_in_the_readmes_phase_k_parts_is_one_the_report_prints_or_the_registration_states(self):
         text = readme()
         parts = joined(" ".join((readme_k_section(text), readme_k_bullet(text), readme_k_row(text))))
-        self.assertEqual(sorted(set(DECIMAL.findall(parts)) - known()), [])
+        # and the figures analysis/disclosures.py computes from the run for the section
+        self.assertEqual(sorted(set(DECIMAL.findall(parts)) - known() - set(DECIMAL.findall(DS.lent()))), [])
 
     def test_the_readme_section_stops_at_the_next_subsection(self):
         t = f"x\n### J: j\n\nj\n{README_HEADING}\n\nin K\n### N: n\n\nin N\n## Next\n\nlast\n"
@@ -852,6 +853,15 @@ class TheTextsRefuse(unittest.TestCase):
     def test_a_report_of_another_run(self):
         self.refused([("board energy (k1_20261214_155230)", "board energy (k1_20261214_155231)")],
                      "the report is of another run")
+
+    def test_question_2_corrected_giving_depth_2_or_the_window_moving_a_verdict(self):
+        real = DS.k_energy()
+        for change in ({"pick": {"counter": K2.NEW[2], "field": K2.NEW[1]}}, {"same": False}, {"move": 0.002},
+                       {"field_rank": 2}):
+            with self.subTest(change=change), mock.patch.object(DS, "k_energy", lambda: {**real, **change}):
+                with self.assertRaises(SystemExit) as e:
+                    KRS.texts(RUN)
+                self.assertIn("question 2 corrected over the limits, or the window left out", str(e.exception))
 
     def test_a_wrapped_line_that_reads_as_a_list(self):
         with self.assertRaises(SystemExit) as e:

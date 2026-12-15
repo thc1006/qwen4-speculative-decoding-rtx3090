@@ -926,7 +926,8 @@ class TheReadme(unittest.TestCase):
               f"{(1 - float(f['by'][('head', (1,))]['ratio'])) * 100:.1f} % slower"
         self.assertIn(pct, parts)
         known = set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
-        missing = sorted(set(DECIMAL.findall(parts.replace(pct, ""))) - known)
+        # and the figures analysis/disclosures.py computes from the runs for the section
+        missing = sorted(set(DECIMAL.findall(parts.replace(pct, ""))) - known - set(DECIMAL.findall(DS.lent())))
         self.assertEqual(missing, [])
 
     def test_the_readme_section_stops_at_the_next_subsection(self):

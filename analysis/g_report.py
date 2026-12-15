@@ -959,6 +959,10 @@ def pilot_commit_problems(pilot: str | None, head: str | None, repo: Path | None
         got = recorded_ancestry().get(f"{pilot} {head}")
         if got is not None:
             return list(got)
+        full = subprocess.run([*git, "rev-parse", "--is-shallow-repository"], capture_output=True, text=True)
+        if full.returncode == 0 and full.stdout.strip() == "false":
+            return [f"git does not know the pilot's commit {pilot} or the run's {head} "
+                    f"({anc.stderr.strip() or anc.returncode}), and {ANCESTRY_REL} has no answer for the pair"]
         return [f"git cannot tell whether the pilot's commit {pilot} is an ancestor of the run's {head} "
                 f"({anc.stderr.strip() or anc.returncode}), and {ANCESTRY_REL} has no answer for the pair: this "
                 "check needs a full clone of the repository"]

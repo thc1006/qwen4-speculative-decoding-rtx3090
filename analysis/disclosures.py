@@ -98,7 +98,9 @@ def f4(x: float) -> str:
 
 
 def pct(x: float) -> str:
-    return f"{100 * x:.0f}"
+    """A share in whole per cent, halves rounded up (Python's format rounds 42.5 to 42)."""
+    from decimal import ROUND_HALF_UP, Decimal
+    return str(Decimal(repr(100 * x)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 # ---- the runs ------------------------------------------------------------------------------
@@ -621,11 +623,13 @@ def write_record() -> None:
 def _hm(iso: str) -> str:
     return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(HOST_TZ).strftime("%m-%d %H:%M")
 
-# upstream, as `gh api repos/ggml-org/llama.cpp/issues/<n>` gave it on 2026-12-15: (state, created, merged)
+# upstream, as `gh api repos/ggml-org/llama.cpp/issues/<n>` gave it on 2026-12-15: (state, created, merged), the
+# dates in UTC+8, the README's convention (the API gives UTC: #34210 2026-12-09T16:23:56Z, #33682 merged
+# 2026-12-07T17:48:38Z)
 UPSTREAM = {25618: ("open", "2026-07-13", None), 32081: ("open, a draft", "2026-11-11", None),
-            34210: ("open", "2026-12-09", None), 33673: ("open", "2026-12-04", None),
+            34210: ("open", "2026-12-10", None), 33673: ("open", "2026-12-04", None),
             33702: ("merged", "2026-12-04", "2026-12-05"), 33695: ("open", "2026-12-04", None),
-            33682: ("merged", "2026-12-04", "2026-12-07")}
+            33682: ("merged", "2026-12-04", "2026-12-08")}
 LL = "https://github.com/ggml-org/llama.cpp"
 # outside measurements, as each page read on 2026-12-15 gives them
 CPUCHIP = ("https://github.com/cpuchip/qwen4-3090", ("1.30", "1.29", "1.17"), "1.0")
@@ -666,8 +670,8 @@ def order_texts() -> dict[str, str]:
         f"{mins} minutes after L1 started, and these registrations reached GitHub after their runs had begun.",
         f"From Phase {early[0]} on, each registration, with every change made to it before the run, was merged on "
         "GitHub before the run started ([the order](#the-order-of-registrations-and-runs)).")
-    tab = ["| phase | registration first committed | last change before the run | run started | first merged on "
-           "GitHub |", "|---|---|---|---|---|"]
+    tab = ["| phase | registration first committed | last change before the run | run started | first GitHub merge "
+           "holding the last change |", "|---|---|---|---|---|"]
     for r in rows_:
         f = lambda x: datetime.fromisoformat(x).astimezone(HOST_TZ).strftime("%m-%d %H:%M:%S")
         tab.append(f"| {r['phase']} | `{r['registered'][0]}` {f(r['registered'][1])} | `{r['last_change'][0]}` "
@@ -759,25 +763,29 @@ def a_rule() -> tuple[float, float, float]:
     pb = [statistics.fmean([d[(p, b)] for p in ps if (p, b) in d]) for b in bl]
     m, se, df = AR.combined(pp, pb)
     return (math.exp(m), math.exp(AR.interval(m, se, df, 1 - 2 * AR.ALPHA / 3)[1]),
-            math.exp(AR.interval(m, se, df, 1 - 2 * AR.ALPHA)[1]))
+            math.exp(AR.interval(m, se, df, 1 - 2 * AR.ALPHA)[1]), math.exp(AR.interval(m, se, df, 1 - AR.ALPHA)[1]))
 
 
 @functools.lru_cache(maxsize=None)
-def i_within() -> dict:
-    """Phase I, depth 2 against depth 3 on the prompts at which both reached 1,024 tokens in every block: the
-    ratio in window 1, in window 2 and their change (window 2 over window 1), each with its 95 % interval by
-    analysis/a_report.py's estimator; and depth 2's tokens a step in windows 1 and 2 over the same responses.
-    The windows are bench/i_stream.py's."""
-    import a_report as AR
+def i_windows() -> dict:
+    """Phase I: each streamed request's windows, bench/i_stream.py's, by (arm, block, prompt)."""
     sys.path.insert(0, str(ROOT / "bench"))
     import i_stream as IS
-    ix, _, blocks, prompts = phase_ix("I")
-    a, b = mtp(2, "I"), mtp(3, "I")
-    w = {}
-    for k in ((a, bl, p) for bl in blocks for p in prompts):
-        for arm in (a, b):
-            r = ix[(arm, k[1], k[2])]
-            w[(arm, k[1], k[2])] = IS.windows(r["stream"]["steps"], r["predicted_n"])
+    ix, arms, blocks, prompts = phase_ix("I")
+    return {(a, b, p): IS.windows(ix[(a, b, p)]["stream"]["steps"], ix[(a, b, p)]["predicted_n"])
+            for a in arms if "nostream" not in a for b in blocks for p in prompts}
+
+
+@functools.lru_cache(maxsize=None)
+def i_within(depth: int = 3) -> dict:
+    """Phase I, depth 2 against `depth` on the prompts at which both reached 1,024 tokens in every block: the
+    ratio in window 1, in window 2 and their change (window 2 over window 1), each with its 95 % interval by
+    analysis/a_report.py's estimator; and depth 2's tokens a step in windows 1 and 2, the mean over those
+    requests."""
+    import a_report as AR
+    _, _, blocks, prompts = phase_ix("I")
+    w = i_windows()
+    a, b = mtp(2, "I"), mtp(depth, "I")
     ps = [p for p in prompts if all(w[(x, bl, p)][1]["placed"] for x in (a, b) for bl in blocks)]
     out = {"prompts": len(ps)}
     for name, f in (("w1", lambda k: math.log(w[(a,) + k][0]["rate"] / w[(b,) + k][0]["rate"])),
@@ -790,6 +798,26 @@ def i_within() -> dict:
         lo, hi = AR.interval(m, se, df, 0.95)
         out[name] = (math.exp(m), math.exp(lo), math.exp(hi))
     out["tps"] = tuple(statistics.fmean([w[(a, bl, p)][i]["tokens_a_step"] for bl in blocks for p in ps]) for i in (0, 1))
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def i_tps_same() -> dict:
+    """Phase I, each depth: its tokens a step in window 2 over window 1 within the same responses, those of
+    the prompts question 2 judged (the depth and no speculation both reached 1,024 tokens in at least four of
+    the six blocks), the mean over those requests in each window."""
+    _, _, blocks, prompts = phase_ix("I")
+    w = i_windows()
+    base = f"baseline{NEW}"
+    out = {}
+    for n in (1, 2, 3, 4):
+        a = mtp(n, "I")
+        keep = [(bl, p) for p in prompts
+                for bls in [[bl for bl in blocks if w[(a, bl, p)][1]["placed"] and w[(base, bl, p)][1]["placed"]]]
+                if len(bls) >= 4 for bl in bls]
+        t1 = statistics.fmean(w[(a, bl, p)][0]["tokens_a_step"] for bl, p in keep)
+        t2 = statistics.fmean(w[(a, bl, p)][1]["tokens_a_step"] for bl, p in keep)
+        out[n] = (t2 / t1, len({p for _, p in keep}))
     return out
 
 
@@ -824,16 +852,74 @@ def m_old1_new2() -> tuple[float, float]:
     return direct, math.exp(statistics.fmean(d))
 
 
+@functools.lru_cache(maxsize=None)
+def k_energy() -> dict:
+    """Phase K, from analysis/k_report.py's own reading of the run: question 2 on the energy at 420 W with the
+    one-sided level corrected over the five limits (depth 1's lower bound against depth 2 by each reading,
+    and the depth the rule gives), and the window left out for its readings' disagreement: where its counter
+    and field-186 readings stand among its arm's four passes at that limit, and how far keeping it moves the
+    counter estimates of the comparisons it enters, with their verdicts."""
+    from unittest import mock
+    import g_report as G
+    import k2_predictions as K2
+    import k_report as KR
+    run = RES / PHASES["K"]["run"]
+    data = KR.load(run)
+    wins = KR.windows(run, sorted(p for p in run.iterdir() if p.is_dir() and (p / "k").is_dir()))
+    rd = KR.Reading(data, [dict(w) for w in wins])
+    lv = G.one_sided(1 - (1 - K2.Q2_ONE_SIDED) / len(K2.LIMITS))
+    d1, d2, d3 = KR.DEPTHS
+    out = {"level": 1 - (1 - K2.Q2_ONE_SIDED) / len(K2.LIMITS), "lo": {}, "pick": {}}
+    for x in KR.READINGS:
+        est = {a: rd.energy_ratio(a, K2.REF, KR.BASE, K2.REF, lv, x) for a in KR.DEPTHS}
+        pair = {(a, b): rd.energy_ratio(a, K2.REF, b, K2.REF, lv, x) for a in KR.DEPTHS for b in KR.DEPTHS if a != b}
+        out["lo"][x] = math.exp(pair[(d1, d2)]["lo"])
+        out["pick"][x] = K2.phase_a({a: e["m"] for a, e in est.items()}, {k: e["lo"] for k, e in pair.items()}, True)
+    left = [k for k in rd.ratio if k not in rd.fig]
+    need(len(left) == 1, "not one window left out")
+    arm, blk = left[0]
+    lim = KR.limit_of(blk)
+    with mock.patch.object(KR, "tolerance", lambda: float("inf")):
+        keep = KR.Reading(data, [dict(w) for w in wins])
+    passes = [KR.block_of(lim, q) for q in range(1, K2.PASSES + 1)]
+    for x in KR.READINGS:
+        vals = sorted(keep.fig[(arm, b)][x] for b in passes)
+        out[x + "_rank"] = vals.index(keep.fig[(arm, blk)][x]) + 1
+    moves, same = [], True
+    comps = [(d1, lim, KR.BASE, lim, K2.Q1_LEVEL), (d2, lim, d1, lim, K2.Q1_LEVEL), (d3, lim, d1, lim, K2.Q1_LEVEL),
+             (d1, lim, d1, K2.REF, K2.Q3_LEVEL)]
+    for a, la, c, lc, level in comps:
+        r0, r1 = rd.energy_ratio(a, la, c, lc, level, "counter"), keep.energy_ratio(a, la, c, lc, level, "counter")
+        moves.append(abs(math.exp(r1["m"]) - math.exp(r0["m"])))
+        same = same and KR.direction(r0) == KR.direction(r1)
+    out.update(arm=arm, limit=lim, n=len(comps), move=max(moves), same=same, passes=len(passes))
+    return out
+
+
+
+def lent() -> str:
+    """The figures analysis/i_results.py, j_results.py, k_results.py and m_results.py take from this script, as
+    they print them: the README censuses of those phases admit these besides their reports' own."""
+    e2e = end_to_end()
+    ke = k_energy()
+    w42 = estimators()["M4/2"]
+    return " ".join([*(f4(x) for x, _ in i_tps_same().values()),
+                     *(f"{x:.2f}" for v in e2e.values() for x in v[:2]),
+                     f"{ke['level'] * 100:.1f}", *(f"{x:.4f}" for x in ke["lo"].values()), f"{ke['move']:.4f}",
+                     *(f4(x) for x in w42[1:])])
+
+
 ERRATA_DATE = "2026-12-15"
 
 
-def errata() -> str:
-    """PREREGISTRATION.md's errata of ERRATA_DATE, a section of its own before Phase L1's."""
-    iw = i_within()
-    w1, w2, ch = iw["w1"], iw["w2"], iw["change"]
-    need(w1[1] > 1 and w2[1] > 1 and ch[1] < 1 < ch[2], "Phase I's within-prompt change is shown, or depth 2 is not "
-         "faster than depth 3 in both windows on those prompts")
-    t1, t2 = iw["tps"]
+def errata() -> dict[str, str]:
+    """The errata of ERRATA_DATE, each placed at the end of the section of the phase it corrects, after that
+    phase's results, as the file's earlier errata stand after the parts they correct."""
+    iw3, iw4 = i_within(3), i_within(4)
+    for iw in (iw3, iw4):
+        w1, w2, ch = iw["w1"], iw["w2"], iw["change"]
+        need(w1[1] > 1 and w2[1] > 1 and ch[1] < 1 < ch[2], "Phase I's within-prompt change is shown, or depth 2 "
+             "is not faster than depths 3 and 4 in both windows on those prompts")
     jt = j_tokens_a_step()
     need(all(m != pl for pl, m in jt.values()), "Phase J's two readings of tokens a step agree")
     order = [("spec-mtpe-n1-pr33778", "the old file at depth 1"), (mtp(1, "J"), "the new file at depth 1"),
@@ -844,38 +930,44 @@ def errata() -> str:
     direct, own = m_old1_new2()
     need(f"{own:.4f}" == "0.9081" and f"{direct:.4f}" != f"{own:.4f}", "Phase M's 0.9081 is not the ratio of the "
          "two arms' own ratios, or equals the direct one")
-    sec = [f"## Errata of {ERRATA_DATE}, to Phases H, I and J",
-           para("Three errata found by a review of the committed results; none changes a registered verdict. "
-                "`analysis/disclosures.py` prints the figures below from the runs, and "
-                "`tests/test_disclosures.py` holds this section to its output."),
-           f"### Erratum to Phase I's results: what the windows compare, {ERRATA_DATE}",
-           para("Phase I's results say, among what was described and not judged, that \"the deeper depths lost "
-                "ground to depth 2 after window 1\". The figures behind it compare different prompts: window 1 "
-                "holds every response, window 2 only those that reached 1,024 tokens.",
-                f"On the {iw['prompts']} prompts at which depths 2 and 3 both reached 1,024 tokens in every block, "
-                f"depth 2 against depth 3 was {f4(w1[0])} in window 1 and {f4(w2[0])} in window 2, a change of "
-                f"{f4(ch[0])} (95 %: {f4(ch[1])} to {f4(ch[2])}), and depth 2's tokens a step in those responses "
-                f"went from {t1:.3f} to {t2:.3f} (the windows of `bench/i_stream.py`).",
-                "So the change between windows quoted there is one of prompts, not shown to be one of the position "
-                "in a response."),
-           f"### Erratum to the #33778 build record's note, {ERRATA_DATE}",
-           para("Phase H's registration says that the repository copy of the #33778 build record has its second "
-                "line redacted, the local path of the script that wrote it and the host name left out.",
-                "The unredacted file, with the sha256 the copy cites, was committed in `b436b8d`, which is in this "
-                "repository's history, and the host name stands in other committed files, among them the kernel "
-                "log lines the reports quote. The copy leaves the line out of the file; it does not keep it out of "
-                "the repository."),
-           f"### Erratum to Phase J: tokens a step and 0.9081, {ERRATA_DATE}",
-           para("Phase J's tokens a step are each level's tokens over its steps, pooled over the level's requests: "
-                "the sum of n - 1 over the sum of n - 1 less the accepted tokens, over whole responses.",
-                f"At {levels[0]:,} and {levels[1]:,} tokens that gives {pooled}, the figures the results and the "
-                "README give.",
-                "Phase H's registration defines tokens a step per request, (n - 1) / (n - 1 - accepted), and "
-                f"Phase J's did not say which; averaged over requests that way the figures are {means}.",
-                "Phase J's registration and the README also give 0.9081 for the old file at depth 1 against the "
-                "new file at depth 2 on Phase M's prompts: that is each arm's ratio to its own file's baseline, "
-                f"divided; the two arms compared directly, prompt by prompt and block by block, give {f4(direct)}.")]
-    return "\n\n".join(sec)
+    tail = "No verdict changes; `analysis/disclosures.py` prints these figures from the run."
+
+    def within(iw: dict, d: int) -> str:
+        w1, w2, ch = iw["w1"], iw["w2"], iw["change"]
+        return (f"on the {iw['prompts']} prompts at which depths 2 and {d} both reached 1,024 tokens in every "
+                f"block, depth 2 against depth {d} was {f4(w1[0])} in window 1 and {f4(w2[0])} in window 2, a change "
+                f"of {f4(ch[0])} (95 %: {f4(ch[1])} to {f4(ch[2])})")
+    out = {}
+    out["PREREGISTRATION.md, erratum to Phase I"] = "\n\n".join([
+        f"### Erratum to Phase I's results: what the windows compare, {ERRATA_DATE}",
+        para("The results above say, among what was described and not judged, that \"the deeper depths lost "
+             "ground to depth 2 after window 1\". The figures behind it compare different prompts: window 1 holds "
+             "every response, window 2 only those that reached 1,024 tokens.",
+             f"Within the same prompts, {within(iw3, 3)}, and {within(iw4, 4)}; neither change was shown.",
+             f"Depth 2's tokens a step in the first of those sets of responses went from {iw3['tps'][0]:.3f} to "
+             f"{iw3['tps'][1]:.3f}, the mean over requests (the windows of `bench/i_stream.py`).",
+             "So the change between windows quoted there is one of prompts, not shown to be one of the position "
+             "in a response.", tail)])
+    out["PREREGISTRATION.md, erratum to Phase H"] = "\n\n".join([
+        f"### Erratum to the #33778 build record's note, {ERRATA_DATE}",
+        para("Phase H's registration above says that the repository copy of the #33778 build record has its second "
+             "line redacted, the local path of the script that wrote it and the host name left out.",
+             "The unredacted file, with the sha256 the copy cites, was committed in `b436b8d`, which is in this "
+             "repository's history, and the host name stands in other committed files, among them the kernel log "
+             "lines the reports quote. The copy leaves the line out of the file; it does not keep it out of the "
+             "repository.")])
+    out["PREREGISTRATION.md, erratum to Phase J"] = "\n\n".join([
+        f"### Erratum to Phase J: tokens a step and 0.9081, {ERRATA_DATE}",
+        para("Phase J's tokens a step are each level's tokens over its steps, pooled over the level's requests: the "
+             "sum of n - 1 over the sum of n - 1 less the accepted tokens, over whole responses.",
+             f"At {levels[0]:,} and {levels[1]:,} tokens that gives {pooled}, the figures the results above and the "
+             "README give.",
+             "Phase H's registration defines tokens a step per request, (n - 1) / (n - 1 - accepted), and Phase J's "
+             f"did not say which; averaged over requests that way the figures are {means}.",
+             "Phase J's registration and the README also give 0.9081 for the old file at depth 1 against the new "
+             "file at depth 2 on Phase M's prompts: that is each arm's ratio to its own file's baseline, divided; "
+             f"the two arms compared directly, prompt by prompt and block by block, give {f4(direct)}.", tail)])
+    return out
 
 
 # ---- how to recompute -----------------------------------------------------------------------
@@ -941,8 +1033,9 @@ def recompute_texts() -> dict[str, str]:
              "recorded in [`docs/pilot_ancestry.json`](docs/pilot_ancestry.json) and say so when a pair is not "
              "there; the order of registrations and runs is checked against the history only in a full clone."),
         para("The analysis and the tests use the standard library alone and run here with Python 3.13, except "
-             "`analysis/plot.py` and `analysis/e_predictions.py`, which need the packages in "
-             "[`requirements.txt`](requirements.txt). Each "
+             "`analysis/plot.py`, `analysis/e_predictions.py` and `analysis/g_more.py`, which need the packages in "
+             "[`requirements.txt`](requirements.txt); `analysis/g_more.py` also reads the model's first GGUF file "
+             "and the llama.cpp clone's gguf-py. Each "
              "committed report is its script's output from the run's committed files, and `tests/test_reports.py` "
              "regenerates every one from any directory and compares it byte for byte. A report notes when "
              "`bench/retest_runner.py` in the tree is not the one the run used; those note lines are expected "
@@ -953,15 +1046,19 @@ def recompute_texts() -> dict[str, str]:
              "The books are kept as fixed copies in `bench/g_sources/`, gzipped, the bytes whose sha256 "
              "`bench/g_sources.json` pins: unpack them into `bench/g_build/sources/` and build with `--offline`, "
              "and Gutenberg's own copies, which may change, are not needed. Without those prompt files the G and J "
-             "reports note that they could not compare them, and `tests/test_reports.py` says so and skips them."),
+             "reports note that they could not compare them, and `tests/test_reports.py` compares them without "
+             "those note lines; it skips `analysis/g_more.py`, and says why, when what that script reads is "
+             "missing."),
         para("Running a phase again needs what the repository does not hold: the llama.cpp builds "
              "(`build_llamacpp.sh`, and `bench/build_pr33778.sh` for the #33778 tree, checked by its tree id), "
              "the weights (`fetch_quant.sh`), an RTX 3090 with the NVIDIA driver, passwordless `sudo` for the "
              "kernel log and the clocks, an X server on display :0 for `nvidia-settings`, and, for the drivers' "
              "start checks, a settings file in the operator's home directory (`bench/run_a.sh` lines 132 and 133 "
              "and the same check in `bench/run_b.sh`, `bench/run_d.sh` and `bench/run_replay.sh`); the drivers "
-             "stop when any is missing. The full mutation run's verdict line is kept in "
-             "[`tests/MUTATION_RUN.txt`](tests/MUTATION_RUN.txt)."),
+             "stop when any is missing." + (
+                 " The verdict line of the last full mutation run, with its commit and date, is kept in "
+                 "[`tests/MUTATION_RUN.txt`](tests/MUTATION_RUN.txt)."
+                 if (ROOT / "tests" / "MUTATION_RUN.txt").exists() else "")),
     ])
     return out
 
@@ -1029,6 +1126,19 @@ def server() -> dict:
     return {ph: sorted(v, key=str) for ph, v in seen.items()}
 
 
+@functools.lru_cache(maxsize=None)
+def efforts() -> dict:
+    """Each phase: the reasoning efforts its server logs' example chat format names."""
+    out = {}
+    for ph in PHASES:
+        got = set()
+        for f in (RES / PHASES[ph]["run"]).rglob("*.log"):
+            if "server_logs" in f.parts:
+                got |= set(re.findall(r"Reasoning effort is set to (\w+)\.", f.read_text(encoding="utf-8", errors="replace")))
+        out[ph] = got
+    return out
+
+
 def _span_pct(xs) -> str:
     lo, hi = pct(min(xs)), pct(max(xs))
     return f"{lo} %" if lo == hi else f"{lo} to {hi} %"
@@ -1056,13 +1166,14 @@ def texts() -> dict[str, str]:
              "\"1.4338 times as fast\", is the geometric mean over prompts of each prompt's mean, over blocks, of "
              "the ratio of the two settings' rates in the same block, so every prompt weighs the same whatever the "
              "length of its responses.",
-             "Pooled instead, as all tokens generated over all decode time, every MTP figure is lower, and more so "
-             f"at the deeper depths: in Phase M, the new file ran at {m_p} times the rate without speculation at "
+             "Weighted by tokens instead, as all tokens generated over all decode time, every MTP figure in Phases "
+             f"M and I is lower, and more so at the deeper depths: in Phase M, the new file ran at {m_p} times the rate without speculation at "
              f"depths 1 to 5, against the {m_g} of the per-prompt measure, and in Phase I at {i_p} at depths 1 to 4, "
              f"against {i_g}.",
-             f"Pooled, depth 4 in Phase M ran at {f4(p42)} of depth 2 (95 % bootstrap over prompts: {f4(lo42)} to "
+             f"Weighted by tokens, depth 4 in Phase M ran at {f4(p42)} of depth 2 (95 % bootstrap over prompts: {f4(lo42)} to "
              f"{f4(hi42)}), where the per-prompt figure, {f4(g42)}, separated neither; depth 2 has the highest "
-             "pooled figure in both phases, so the depth chosen is the same by either measure. The registrations "
+             "figure weighted by tokens in both phases, so the depth chosen is the same by either measure. The "
+             "registrations "
              "fixed the per-prompt measure, and the README quotes it unless it says \"weighted by tokens\"."),
         para("**Intervals.** An interval comes from two terms: how the ratio varies between prompts, read as a "
              "sample of prompts like them, and how it varies between blocks.",
@@ -1177,7 +1288,7 @@ def texts() -> dict[str, str]:
         f"text for the prompt, and none of {rt['stock'][1]:,} at stock clocks in Phases G to K. The prompt sets "
         "differ, so this does not attribute the difference to the offsets.",
         initial="- ", indent="  ")
-    est_a, reg_a, unc_a = a_rule()
+    est_a, reg_a, unc_a, h_a = a_rule()
     need(reg_a >= 0.98 > unc_a, "Phase A's depth 1 is not near depth 2 at the registered level and slower without it")
     out["README.md, Phase A's rule"] = para(
         "The rule fixed before the run takes the smallest depth not shown more than 2 % slower than the fastest, "
@@ -1194,12 +1305,26 @@ def texts() -> dict[str, str]:
         f"Figures at stock clocks. The figures show Phases {listed(figs[2:] + figs[:2])} only, all run with the "
         "clock offsets; in Phase A's, \"chosen\" marks Phase A's choice of depth 1, which Phase H replaced with "
         "depth 2 for one request at a time with thinking on.", initial="- ", indent="  ")
-    out["PREREGISTRATION.md, errata"] = errata()
+    out.update(errata())
+    hrep = (ROOT / "analysis" / "h_report_h1_20261209_021336.md").read_text(encoding="utf-8")
+    hm = re.search(r"^\| choice \| spec-mtpe-n1 against spec-mtpe-n2 \| 100 \| \d+ \| ([0-9.]+) \| [0-9.]+ to "
+                   r"([0-9.]+) \(([0-9.]+) %\)", hrep, re.M)
+    need(hm is not None and hm.group(3) == "95.00" and h_a >= 0.98, "Phase H's choice row, or Phase A's bound at "
+         "Phase H's level, is not as the text says")
+    out["README.md, Phase A's and H's levels"] = para(
+        f"The two bounds are at different levels: Phase A's, {reg_a:.3f}, is one-sided 98.33 % (Bonferroni over "
+        f"three depths), and Phase H's, {hm.group(2)}, one-sided 97.5 %. At one-sided 97.5 % Phase A's bound "
+        f"would be {f4(h_a)}, still above 0.98.")
+    out["README.md, the estimator in what it found"] = para(
+        "Every ratio below is a mean over prompts, each prompt weighing the same; weighted by tokens, the MTP "
+        "figures of Phases M and I are lower ([estimator](#how-the-measurements-are-made)).")
     out.update(recompute_texts())
     out.update(environment_texts())
     out.update(order_texts())
     out.update(outside_texts())
     need(set(srv) == set(PHASES), "a phase without its server's command line")
+    eff = efforts()
+    need(all(eff[ph] == {"high"} for ph in PHASES), f"the server logs' reasoning effort is not high in every phase: {eff}")
     short = ("16384", "q8_0", "q8_0", "8", "0-7", "none", "1")
     long_ = ("114688", "f16", "f16", "8", "0-7", "none", "1")
     flight = {("65536", "q8_0", "q8_0", "8", "0-7", "none", "4"), ("131072", "q8_0", "q8_0", "8", "0-7", "none", "8")}
@@ -1213,7 +1338,8 @@ def texts() -> dict[str, str]:
         "tokens; in Phases G and J the K/V cache was f16 and the context 114,688 tokens, and in Phase D3 the "
         "settings with 4 and 8 requests in flight had 4 and 8 slots over 65,536 and 131,072 tokens. These are the "
         "command lines each arm-run's file records. The requests, from `bench/retest_runner.py`, used temperature "
-        "0 and seed 42 and the chat template's default for thinking, unless a phase turned thinking off; each "
+        "0 and seed 42 and the chat template's default for thinking, which sets the reasoning effort to high (\"Reasoning "
+        "effort is set to high.\" in each server log's example format), unless a phase turned thinking off; each "
         "server answered a short warm-up, one request for each request in flight, before its measured ones.")
     return out
 

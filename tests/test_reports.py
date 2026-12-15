@@ -8,7 +8,11 @@ its cause holds:
 - a run whose runner (its manifest's runner_sha256) is not bench/retest_runner.py in this tree gets one
   note saying so, which the report committed when the two were the same does not have;
 - Phases G and J read the prompt files bench/g_prompts.py builds into bench/g_build, which git does not
-  track; without them their reports cannot be compared, and those tests say so loudly and skip.
+  track; without them their reports say, one note line for each, that they could not compare them, and
+  those lines are taken out.
+
+analysis/g_more.py also tokenizes the prompts: it needs bench/g_build, the model's first GGUF file, the
+llama.cpp clone's gguf-py and numpy and jinja2; without them its test is skipped, with the reason.
 """
 from __future__ import annotations
 
@@ -29,7 +33,23 @@ import disclosures as DS  # noqa: E402
 
 ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 RUNNER_NOTE = b"- the runner that ran is not byte-identical to bench/retest_runner.py in this tree\n"
-NEEDS_G_BUILD = ("g_report_", "g_more_", "j_report_")
+G_BUILD_NOTE = re.compile(rb"^- bench/g_build/\S+ is not in this tree: the prompt files were not compared with the "
+                          rb"manifest's sha256\n", re.M)
+
+
+def g_more_missing() -> str | None:
+    """Why analysis/g_more.py cannot read the prompts here, or None."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("g_prompts_for_test", ROOT / "bench" / "g_prompts.py")
+    gp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gp)
+    need = {"bench/g_build/prompts_114688": (ROOT / "bench" / "g_build" / "prompts_114688").exists(),
+            str(gp.default_gguf()): gp.default_gguf().exists(),
+            "gguf-py in the llama.cpp clone": (gp.default_llama_cpp() / "gguf-py").exists(),
+            "numpy": importlib.util.find_spec("numpy") is not None,
+            "jinja2": importlib.util.find_spec("jinja2") is not None}
+    gone = [k for k, ok in need.items() if not ok]
+    return f"analysis/g_more.py needs {', '.join(gone)}" if gone else None
 
 
 def run_of(cmd: str) -> Path | None:
@@ -51,7 +71,12 @@ def runner_differs(run: Path | None) -> bool:
 
 def as_committed(out: bytes, committed: bytes, run: Path | None) -> bytes:
     """`out` with the runner note taken out when the run's runner is not this tree's and the committed
-    report, written when it was, has none."""
+    report, written when it was, has none; and the notes on prompt files this tree has not built, when
+    bench/g_build is missing and the committed report, written where it was built, has none."""
+    if not (ROOT / "bench" / "g_build").exists() and not G_BUILD_NOTE.search(committed):
+        out = G_BUILD_NOTE.sub(b"", out)
+        if out.endswith(b"\n## Notes\n\n"):
+            out = out[:-len(b"\n## Notes\n\n")]
     # a script that does not read the run's manifest gives no note at all
     if RUNNER_NOTE in out and RUNNER_NOTE not in committed and runner_differs(run):
         assert out.count(RUNNER_NOTE) == 1, "the report notes the runner in this tree more than once"
@@ -77,16 +102,28 @@ class EveryReportIsItsScripts(unittest.TestCase):
         self.assertEqual(sorted(listed - on_disk), [])
 
     def test_each_report_is_its_scripts_output(self):
-        have_g_build = (ROOT / "bench" / "g_build" / "prompts_114688").exists()
         for rep, cmd in DS.REPORTS:
+            if "/g_more_" in rep:
+                continue
             with self.subTest(report=rep):
-                if rep.split("/")[-1].startswith(NEEDS_G_BUILD) and not have_g_build:
-                    sys.stderr.write(f"\nSKIPPED LOUDLY: {rep} needs bench/g_build (bench/g_prompts.py build), "
-                                     "which this tree does not have\n")
-                    continue
                 committed = (ROOT / rep).read_bytes()
                 out = regenerate(rep, cmd, ROOT)
                 self.assertEqual(as_committed(out, committed, run_of(cmd)), committed)
+
+    def test_g_more_is_its_scripts_output(self):
+        why = g_more_missing()
+        if why:
+            self.skipTest(why)
+        rep, cmd = next((r, c) for r, c in DS.REPORTS if "/g_more_" in r)
+        committed = (ROOT / rep).read_bytes()
+        self.assertEqual(as_committed(regenerate(rep, cmd, ROOT), committed, run_of(cmd)), committed)
+
+    def test_every_relative_link_in_the_readme_resolves(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        links = re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", text) + re.findall(r'(?:src|srcset|href)="([^"#:]+)"', text)
+        local = sorted({x for x in links if "://" not in x and not x.startswith("mailto:")})
+        self.assertGreater(len(local), 40)
+        self.assertEqual([x for x in local if not (ROOT / x).exists()], [])
 
     def test_the_h_report_is_the_same_from_another_path(self):
         # bench/h_builds.py places the stock build under the checkout; the report reads the directory the
@@ -130,6 +167,20 @@ class TheHistoryIsNotNeeded(unittest.TestCase):
             got = G.pilot_commit_problems("1" * 40, "2" * 40, Path(d))
         self.assertEqual(len(got), 1)
         self.assertIn("needs a full clone", got[0])
+
+
+class TheUnknownCommit(unittest.TestCase):
+
+    def test_with_the_whole_history_an_unknown_commit_is_named_so(self):
+        import g_report as G
+        shallow = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
+                                 capture_output=True, text=True)
+        if shallow.returncode != 0 or shallow.stdout.strip() != "false":
+            self.skipTest("not a full clone")
+        got = G.pilot_commit_problems("1" * 40, "2" * 40, ROOT)
+        self.assertEqual(len(got), 1)
+        self.assertIn("git does not know", got[0])
+        self.assertNotIn("full clone", got[0])
 
 
 class TheFilesBesideTheReports(unittest.TestCase):
