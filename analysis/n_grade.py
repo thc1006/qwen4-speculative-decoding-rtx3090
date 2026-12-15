@@ -40,6 +40,10 @@ execs the interpreter as its child, and exits with its status. `-i` gives the
 namespace its own System V IPC. A step that fails stops the script with
 status 97 before the nonce is written.
 
+The grader reads the program's standard output and error as they come and
+keeps the last 64 KiB of each (OUTPUT_CAP), so a program that floods its
+output cannot fill the grader's memory.
+
 What the grader reads as the sandbox's failure, not the program's: no setup
 nonce, status 97, `unshare` failing, or a process left in the namespace after
 the time limit. Each raises GradeError and the grading stops with no output.
@@ -51,6 +55,9 @@ waits until no process of that namespace remains.
 A program passes when it exits with 0 within that time and its last line of
 output is the grader's pass nonce, printed by the program after `check` on the
 entry point returns: a program that exits early with status 0 does not pass.
+The nonce is a constant in the program's own text, which the code under test
+can read: it stops a program that exits early by accident, not one written to
+pass without its check.
 
 Python 3 standard library only.
 """
@@ -63,10 +70,12 @@ import json
 import os
 import re
 import secrets
+import selectors
 import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -221,6 +230,10 @@ def children(pid: int) -> list[int]:
 
 
 NS_WAIT_S = 10
+DRAIN_S = 10
+# the bytes of each of stdout and stderr the grader keeps: the last ones, the rest read and discarded,
+# so a program that floods its output cannot fill the grader's memory
+OUTPUT_CAP = 64 * 1024
 
 
 def run_sandboxed(code: str, timeout_s: float = NP.GRADE_TIMEOUT_S, repo: Path = ROOT) -> dict:
@@ -236,21 +249,56 @@ def run_sandboxed(code: str, timeout_s: float = NP.GRADE_TIMEOUT_S, repo: Path =
     finally:
         os.close(w)
     timed_out, ns = False, None
-    try:
-        out, err = p.communicate(code.encode("utf-8"), timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        init = children(p.pid)
-        ns = ns_of(init[0]) if init else None
-        for pid in init[:1] + [p.pid]:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+    tails = {p.stdout.fileno(): bytearray(), p.stderr.fileno(): bytearray()}
+
+    def feed():
         try:
-            out, err = p.communicate(timeout=10)
-        except subprocess.TimeoutExpired:      # a pipe held open: the result is the timeout's all the same
-            out, err = b"", b""
+            p.stdin.write(code.encode("utf-8"))
+        except OSError:          # the program stopped reading its input: the result says the rest
+            pass
+        finally:
+            try:
+                p.stdin.close()
+            except OSError:
+                pass
+    threading.Thread(target=feed, daemon=True).start()
+    sel = selectors.DefaultSelector()
+    for f in (p.stdout, p.stderr):
+        sel.register(f, selectors.EVENT_READ)
+    deadline = t0 + timeout_s
+    while sel.get_map():
+        now = time.monotonic()
+        if not timed_out and now >= deadline:
+            timed_out = True
+            init = children(p.pid)
+            ns = ns_of(init[0]) if init else None
+            for pid in init[:1] + [p.pid]:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            deadline = now + DRAIN_S
+        elif timed_out and now >= deadline:
+            break                # a pipe held open: the result is the timeout's all the same
+        for key, _ in sel.select(timeout=max(0.0, deadline - now)):
+            chunk = os.read(key.fd, 65536)
+            if not chunk:
+                sel.unregister(key.fileobj)
+                continue
+            # only the last OUTPUT_CAP bytes of each stream are kept, whatever the program writes
+            t = tails[key.fd]
+            t += chunk
+            if len(t) > OUTPUT_CAP:
+                del t[:len(t) - OUTPUT_CAP]
+    sel.close()
+    out, err = bytes(tails[p.stdout.fileno()]), bytes(tails[p.stderr.fileno()])
+    for f in (p.stdout, p.stderr):
+        f.close()
+    try:
+        p.wait(timeout=DRAIN_S)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
     with os.fdopen(r, "rb") as f:
         got = f.read().decode("ascii", "replace").strip()
     if ns is not None:
@@ -266,7 +314,7 @@ def run_sandboxed(code: str, timeout_s: float = NP.GRADE_TIMEOUT_S, repo: Path =
     if p.returncode == SETUP_FAILED:
         raise GradeError(f"the sandbox exited with the setup's status {SETUP_FAILED}")
     return {"rc": p.returncode, "timed_out": timed_out, "seconds": round(time.monotonic() - t0, 3),
-            "stdout": out.decode("utf-8", "replace")[-2000:], "stderr": err.decode("utf-8", "replace")[-2000:]}
+            "stdout": out.decode("utf-8", "replace"), "stderr": err.decode("utf-8", "replace")[-2000:]}
 
 
 def passes(res: dict, nonce: str | None = None) -> bool:
@@ -322,6 +370,11 @@ def sandbox_problems() -> list[str]:
                             "if os.fork() == 0:\n    os.setsid(); time.sleep(60)\ntime.sleep(60)\n", timeout_s=2)
         if not res["timed_out"]:
             return [f"the sandbox's time limit did not stop a program: {res}"]
+        # a program that floods its output: the grader keeps only the last OUTPUT_CAP bytes of it
+        res = run_sandboxed("import sys\nfor _ in range(256):\n    sys.stdout.buffer.write(b'x' * 65536)\n",
+                            timeout_s=5)
+        if not (passes(res) and len(res["stdout"]) <= OUTPUT_CAP):
+            return [f"the sandbox kept {len(res['stdout'])} characters of a flooded output, not at most {OUTPUT_CAP}"]
     except GradeError as e:
         return [f"the sandbox is not the registered one: {e}"]
     return []

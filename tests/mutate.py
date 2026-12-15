@@ -2981,6 +2981,14 @@ MUTATIONS = [
      '        if t is None:\n            continue\n        g = {k: r[k]',
      "        if t is None:\n            t = {'kind': 'gsm8k', 'answer': '0'}\n        g = {k: r[k]",
      'tests.test_n_grade.TheGrading.test_a_runs_responses_are_graded_each_once'),
+    ('NH-256 a flooded output is kept whole', 'analysis/n_grade.py',
+     '            if len(t) > OUTPUT_CAP:\n                del t[:len(t) - OUTPUT_CAP]',
+     '            if False:\n                del t[:len(t) - OUTPUT_CAP]',
+     'tests.test_n_grade.TheSandbox.test_a_flooded_output_keeps_the_graders_memory_bounded'),
+    ('NH-257 the self-test does not try a flooded output', 'analysis/n_grade.py',
+     '        if not (passes(res) and len(res["stdout"]) <= OUTPUT_CAP):',
+     '        if False:',
+     'tests.test_n_grade.TheSandbox.test_the_self_test_holds'),
 ]
 
 # Phase F (PREREGISTRATION.md, Phase F): every rule of the harness, each put back

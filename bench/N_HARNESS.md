@@ -3,7 +3,7 @@
 PREREGISTRATION.md's Phase N ("What the harness must do", the load pilot and
 the rules before them) item by item: where it is implemented and which test
 guards it. Tests are in `tests/test_phase_n.py` and `tests/test_n_grade.py`;
-every guard has a mutation in `tests/mutate.py` (the `NH-1` to `NH-255`
+every guard has a mutation in `tests/mutate.py` (the `NH-1` to `NH-257`
 entries) that its test kills by an assertion.
 
 Phase N is Phase I's harness (the streamed requests, the reader, the resume by
@@ -241,8 +241,15 @@ first (`--self-test`), as the sandbox's addendum revises it:
   namespace left 10 s after the kill raise GradeError; the grading stops and
   writes nothing. At the time limit the namespace's first process (found as
   `unshare`'s child) and `unshare` are killed.
+- Standard output and error are read as they come (a selector, the program
+  fed from a thread), and only the last 64 KiB of each is kept
+  (`OUTPUT_CAP`): a program that floods its output cannot fill the grader's
+  memory (a test runs the grader in a process of its own against 200 MiB
+  of output and holds its peak resident memory under 100 MiB).
 - A program passes when it exits 0 in time and its last output line is a
-  nonce the grader prints after `check(entry)` returns.
+  nonce the grader prints after `check(entry)` returns. The nonce is a
+  constant in the program's text, which code under test can read: it stops an
+  accidental early exit, not code written to pass without its check.
 - The grades go to `RUN_DIR/n_grade.json` through a temporary file renamed
   when every response is graded. The report, when written, must refuse an
   empty or missing one.
@@ -251,9 +258,10 @@ first (`--self-test`), as the sandbox's addendum revises it:
   places with `os.access`, the host sockets under `/run`, a TCP connection,
   the IPC and PID namespaces against the host's, its parent being PID 1 and
   the repository; and a program that cancels its parent-death signal and
-  leaves a `setsid` child must still be stopped at the time limit.
+  leaves a `setsid` child must still be stopped at the time limit, and a
+  flooded output must come back cut to the cap.
 - Tests: every rule the section lists, and each of the above, with harmless
-  programs of the tests' own; NH-210 to NH-255.
+  programs of the tests' own; NH-210 to NH-255, NH-256 and NH-257.
 
 The kill of the namespace's first process at the time limit has no mutation:
 `--kill-child` sends SIGKILL to the script when `unshare` is killed, and the

@@ -253,6 +253,26 @@ class TheSandbox(unittest.TestCase):
         for f in outside:
             self.assertFalse(f.exists(), f)
 
+    def test_a_flooded_output_keeps_the_graders_memory_bounded(self):
+        # the grader in a process of its own: its peak resident memory is its own, the sandbox's apart.
+        # 200 MiB written, then the program sleeps past the time limit; kept whole that is past 200 MiB
+        import subprocess
+        prog = ("import sys, time\nb = b'x' * 65536\nfor _ in range(3200):\n    sys.stdout.buffer.write(b)\n"
+                "    sys.stderr.buffer.write(b)\nsys.stdout.flush()\ntime.sleep(60)\n")
+        drv = (f"import sys, json\nsys.path.insert(0, {str(ROOT / 'analysis')!r})\nimport n_grade as G\n"
+               f"r = G.run_sandboxed({prog!r}, timeout_s=4)\n"
+               "hwm = [int(l.split()[1]) for l in open('/proc/self/status') if l.startswith('VmHWM:')][0]\n"
+               "print(json.dumps({'hwm_kib': hwm, 'timed_out': r['timed_out'], 'passes': G.passes(r),\n"
+               "                  'out': len(r['stdout']), 'err': len(r['stderr'])}))\n")
+        p = subprocess.run([sys.executable, "-c", drv], capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr[-800:])
+        got = json.loads(p.stdout)
+        self.assertEqual((got["timed_out"], got["passes"]), (True, False), got)
+        self.assertLessEqual(got["out"], NG.OUTPUT_CAP)
+        self.assertLessEqual(got["err"], 2000)
+        self.assertLess(got["hwm_kib"], 100 * 1024, got)
+        self.assertEqual(NG.OUTPUT_CAP, 64 * 1024)
+
     def test_a_file_past_the_size_limit_is_refused(self):
         res = self.run_code("open('big', 'wb').write(b'x' * (17 * 1024 * 1024))\n")
         self.assertFalse(NG.passes(res))
@@ -436,6 +456,11 @@ class TheSandbox(unittest.TestCase):
         held = {"rc": 0, "timed_out": False, "stdout": "\n", "stderr": ""}
         with unittest.mock.patch.object(NG, "run_sandboxed", lambda code, timeout_s=None: held):
             self.assertIn("the sandbox's time limit did not stop a program", NG.sandbox_problems()[0])
+        # and one that keeps a flooded output whole is not the sandbox either
+        answers = iter([held, {**held, "timed_out": True},
+                        {"rc": 0, "timed_out": False, "stdout": "x" * (NG.OUTPUT_CAP + 1), "stderr": ""}])
+        with unittest.mock.patch.object(NG, "run_sandboxed", lambda code, timeout_s=None: next(answers)):
+            self.assertIn("the sandbox kept 65537 characters of a flooded output", NG.sandbox_problems()[0])
         # the probe sees each way out it is for: run on the host, it finds them
         import subprocess
         p = subprocess.run([sys.executable, "-I", "-"], input=NG.probe().encode(), capture_output=True, timeout=30,

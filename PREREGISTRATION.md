@@ -8171,10 +8171,14 @@ first process is killed, and the grader confirms that no process of the PID
 namespace remains. A sandbox that does not report its setup complete, exits
 with the setup's status, or leaves a process behind stops the grading with no
 grades written; the grades are written to a temporary file renamed only once
-every response is graded. The limits are unchanged.
+every response is graded. The grader reads the program's standard output and
+error as they come and keeps the last 64 KiB of each, so a program that floods
+its output cannot fill the grader's memory. The limits are unchanged.
 
 A program passes when it exits with 0 within the time limit and its last line
 of output is a value the grader generates for it, printed after `check` on
 the entry point returns. A program that exits with 0 before its check runs,
 as `sys.exit(0)` or `unittest.main()` under `if __name__ == "__main__":` do,
-does not pass.
+does not pass. The value is a constant in the program's own text, which the
+code under test can read: it stops a program that exits early by accident, not
+one written to pass without its check.
