@@ -316,7 +316,9 @@ class TheBuildsAddendum(unittest.TestCase):
         flat = " ".join(add.split())
         self.assertIsNone(re.search(r"limit[^.]*[0-9]+ s(econds?)?\b|[0-9]+ s(econds?)?\b[^.]*limit", flat, re.I))
         self.assertNotIn(".gguf", add)
-        self.assertIn("No verdict, level, arm, schedule, rule or prediction above changes.", flat)
+        self.assertTrue("No verdict, level, arm, schedule, rule or prediction above changes." in flat
+                        or "No verdict, level, arm, schedule or prediction above changes, and no rule but the "
+                           "grading's sandbox and its pass rule, which follow." in flat, flat[:300])
 
     def test_a_merged_addendum_is_the_prepared_one(self):
         text = (ROOT / NP.PREREG).read_text(encoding="utf-8")
@@ -841,10 +843,16 @@ class TheNPilotControl(unittest.TestCase):
             self.assertIsNone(NC.registered_shares())
         with mock.patch.object(NR, "section", lambda: sec.replace("0.203 at depth 3", "0.204 at depth 3")):
             self.assertIsNone(NC.registered_shares())
-        with mock.patch.object(NC, "registered_shares", lambda: None):
-            v = self.kit.control()
-        self.assertIn("Phase N's section does not give the share of drafted tokens an MTP arm must accept, once",
-                      v["reasons"])
+        for text, why in ((sec + sec, "Phase N's section does not give the share of drafted tokens an MTP arm must "
+                                      "accept, once"),
+                          (sec.replace("0.256 at depth 2", "0.255 at depth 2"),
+                           "Phase N's section's thresholds 0.255 and 0.203 are not 0.5 times Phase I's acceptance over "
+                           "the pilot's prompts, 0.256 and 0.203"),
+                          (sec.replace("at least 0.5 times Qwen4's share", "at least 0.6 times Qwen4's share"),
+                           "Phase N's section gives the pilot's factor as 0.6, not analysis/n_predictions.py's 0.5")):
+            with self.subTest(why=why), mock.patch.object(NR, "section", lambda text=text: text):
+                v = self.kit.control()
+                self.assertIn(why, v["reasons"])
 
     def test_an_mtp_arm_that_accepts_less_than_its_depths_share_fails(self):
         for arm in MTP:

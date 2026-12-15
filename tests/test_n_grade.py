@@ -213,8 +213,8 @@ class TheSandbox(unittest.TestCase):
         self.assertIn(f"mount -t tmpfs -o size={NP.SANDBOX_WORK_MIB}m,mode=0700 tmpfs /mnt", script)
         for d in (HOME, "/tmp", "/dev/shm", "/dev/mqueue", "/run"):
             self.assertIn(f"mount -t tmpfs -o ro,size=4k,mode=0555 tmpfs {d};", script)
-        self.assertIn(f"prlimit --as={2 * 1024 ** 3} --nproc=64 --fsize={16 * 1024 ** 2} -- python3 -I -\n"
-                      "exit $?\n", script)
+        self.assertIn(f"prlimit --as={2 * 1024 ** 3} --nproc=64 --fsize={16 * 1024 ** 2} -- sh -c ", script)
+        self.assertTrue(script.endswith("exec python3 -I -'\nexit $?\n"), script[-120:])
         self.assertNotIn("exec prlimit", script)
         # every mount read-only first, then the working tmpfs, before anything is covered
         self.assertLess(script.index("remount,bind,ro"), script.index("tmpfs /mnt"))
@@ -398,8 +398,12 @@ class TheSandbox(unittest.TestCase):
     def test_a_setup_step_that_fails_is_the_sandboxs_failure(self):
         script = NG.sandbox_script()
         lines = script.splitlines()
-        # every step but the last three (closing the pipe, the program, its status) stops the setup
-        self.assertEqual([x for x in lines[5:-3] if not x.endswith(f"|| exit {NG.SETUP_FAILED}")], [])
+        # every step but the last two (the program under its limits, its status) stops the setup
+        self.assertEqual([x for x in lines[5:-2] if not x.endswith(f"|| exit {NG.SETUP_FAILED}")], [])
+        # the setup's nonce is written by prlimit's child, once the limits are in force, just before the interpreter
+        self.assertTrue(lines[-2].startswith("prlimit --as="), lines[-2])
+        self.assertTrue(lines[-2].endswith(">&3; exec 3>&-; exec python3 -I -'"), lines[-2])
+        self.assertIn(" -- sh -c 'printf ", lines[-2])
         self.assertTrue(lines[0].endswith(f"|| exit {NG.SETUP_FAILED}"))
         for old, new in (('"$mp" || exit', '"/no/such/$mp" || exit'), ("tmpfs /mnt", "tmpfs /no/such/mnt")):
             with self.subTest(old=old):
@@ -414,12 +418,22 @@ class TheSandbox(unittest.TestCase):
             with self.assertRaises(NG.GradeError) as e:
                 self.run_code("print('ran')\n")
         self.assertIn("the sandbox's setup did not complete", str(e.exception))
-        # status 97 after a nonce is the setup's too
+        # prlimit failing writes no nonce: the sandbox's failure, not the program's
         real = NG.sandbox_script
-        with unittest.mock.patch.object(NG, "sandbox_script", lambda *a: real(*a).replace("exit $?", "exit 97")):
+        with unittest.mock.patch.object(NG, "sandbox_script", lambda *a: real(*a).replace("prlimit --as=",
+                                                                                         "prlimit --no-such-limit --as=")):
             with self.assertRaises(NG.GradeError) as e:
                 self.run_code("print('ran')\n")
-        self.assertIn("the sandbox exited with the setup's status 97", str(e.exception))
+        self.assertIn("the sandbox's setup did not complete (status 1", str(e.exception))
+
+    def test_a_program_that_exits_97_is_graded_not_passed(self):
+        # after the nonce every status is the program's, the setup's 97 too
+        try:
+            res = self.run_code("import sys\nprint('ran')\nsys.exit(97)\n")
+        except NG.GradeError as e:
+            self.fail(f"a program's own status 97 was read as the sandbox's failure: {e}")
+        self.assertEqual((res["rc"], res["stdout"], res["timed_out"]), (97, "ran\n", False))
+        self.assertFalse(NG.passes(res))
 
     def test_a_process_left_in_the_namespace_is_the_sandboxs_failure(self):
         with unittest.mock.patch.object(NG, "pids_in", lambda ns: [4242]), \

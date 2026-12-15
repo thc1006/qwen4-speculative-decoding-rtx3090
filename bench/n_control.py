@@ -107,6 +107,22 @@ def phase_i_shares() -> dict:
     return out
 
 
+def shares_problem() -> str:
+    """Why `registered_shares` gives None, for the control's reason."""
+    got = SHARE.findall(NR.section())
+    if len(got) != 1:
+        return "Phase N's section does not give the share of drafted tokens an MTP arm must accept, once"
+    if float(got[0][0]) != NP.PILOT_ACCEPT_SHARE:
+        return (f"Phase N's section gives the pilot's factor as {got[0][0]}, not analysis/n_predictions.py's "
+                f"{NP.PILOT_ACCEPT_SHARE}")
+    try:
+        phase_i = phase_i_shares()
+    except SystemExit as e:
+        return f"Phase I's acceptance over the pilot's prompts cannot be read: {e}"
+    return (f"Phase N's section's thresholds {got[0][1]} and {got[0][2]} are not {NP.PILOT_ACCEPT_SHARE} times "
+            f"Phase I's acceptance over the pilot's prompts, {phase_i[2]} and {phase_i[3]}")
+
+
 def registered_shares() -> dict | None:
     """{depth: the least share of drafted tokens an MTP arm must accept over the pilot's prompts},
     read from Phase N's section, its one sentence; None when it is not there once, or its factor is not
@@ -195,7 +211,7 @@ def control(pilot: Path) -> dict:
         why.append(f"{SUB}/manifest.json: the libraries beside the binary are not the record's")
     shares = registered_shares()
     if shares is None:
-        why.append("Phase N's section does not give the share of drafted tokens an MTP arm must accept, once")
+        why.append(shares_problem())
     order, _ = H.prompt_meta()
     tags = order[:PILOT_PROMPTS]
     files = NP.files()

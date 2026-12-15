@@ -34,19 +34,20 @@ stays writable; mounts a writable tmpfs of 64 MiB on WORK (`/mnt`, which exists
 before anything is covered); covers `$HOME`, `/tmp`, `/dev/shm`, `/dev/mqueue`
 and the whole of `/run` (its host sockets with it) each with a read-only empty
 tmpfs, and the repository's path too if it still exists after that; changes to
-WORK; writes the setup's nonce on a pipe of the grader's; and runs `prlimit`
-with 2 GiB of address space, 64 processes and 16 MiB a file written, which
-execs the interpreter as its child, and exits with its status. `-i` gives the
-namespace its own System V IPC. A step that fails stops the script with
-status 97 before the nonce is written.
+WORK; and runs `prlimit` with 2 GiB of address space, 64 processes and 16 MiB
+a file written, whose child, once the limits are in force, writes the setup's
+nonce on a pipe of the grader's and execs the interpreter; the script exits
+with its status. `-i` gives the namespace its own System V IPC. A step that
+fails stops the script with status 97, before the nonce is written.
 
 The grader reads the program's standard output and error as they come and
 keeps the last 64 KiB of each (OUTPUT_CAP), so a program that floods its
 output cannot fill the grader's memory.
 
 What the grader reads as the sandbox's failure, not the program's: no setup
-nonce, status 97, `unshare` failing, or a process left in the namespace after
-the time limit. Each raises GradeError and the grading stops with no output.
+nonce (a step that failed, `prlimit` or `unshare` failing), or a process left
+in the namespace after the time limit. After the nonce any status, 97
+included, is the program's. Each raises GradeError and the grading stops with no output.
 At GRADE_TIMEOUT_S seconds the namespace's first process (found as `unshare`'s
 child) and `unshare` are killed with SIGKILL, which kills every process in the
 PID namespace whatever it did to its own parent-death signal, and the grader
@@ -199,10 +200,11 @@ def sandbox_script(repo: Path = ROOT, fd: int = 3, setup_nonce: str = "") -> str
         steps.append(f"if [ -d {q(d)} ]; then mount -t tmpfs -o ro,size=4k,mode=0555 tmpfs {q(d)}; fi")
     steps.append(f"if [ -e {q(str(repo))} ]; then mount -t tmpfs -o ro,size=4k,mode=0555 tmpfs {q(str(repo))}; fi")
     steps.append(f"cd {q(WORK)}")
-    steps.append(f"printf '%s\\n' {q(setup_nonce)} >&{fd}")
     body = " || exit {0}\n".format(SETUP_FAILED).join(steps) + f" || exit {SETUP_FAILED}\n"
-    return (remount + body + f"exec {fd}>&-\n"
-            f"prlimit --as={AS_BYTES} --nproc={NP.RLIMIT_NPROC} --fsize={FSIZE_BYTES} -- python3 -I -\n"
+    # the nonce once the limits are in force, just before the interpreter: after it every status is the program's
+    inner = f"printf '%s\\n' {q(setup_nonce)} >&{fd}; exec {fd}>&-; exec python3 -I -"
+    return (remount + body +
+            f"prlimit --as={AS_BYTES} --nproc={NP.RLIMIT_NPROC} --fsize={FSIZE_BYTES} -- sh -c {q(inner)}\n"
             "exit $?\n")
 
 
@@ -238,7 +240,8 @@ OUTPUT_CAP = 64 * 1024
 
 def run_sandboxed(code: str, timeout_s: float = NP.GRADE_TIMEOUT_S, repo: Path = ROOT) -> dict:
     """Run `code` in the sandbox: {"rc", "timed_out", "seconds", "stdout", "stderr"}. GradeError when the
-    sandbox itself failed: no setup nonce, status 97, or a process of its namespace left after the kill."""
+    sandbox itself failed: no setup nonce, or a process of its namespace left after the kill. The nonce is
+    written once the limits are in force, just before the interpreter: after it any status is the program's."""
     t0 = time.monotonic()
     nonce = secrets.token_hex(16)
     r, w = os.pipe()
@@ -311,8 +314,6 @@ def run_sandboxed(code: str, timeout_s: float = NP.GRADE_TIMEOUT_S, repo: Path =
     if got != nonce:
         raise GradeError(f"the sandbox's setup did not complete (status {p.returncode}, "
                          f"{err.decode('utf-8', 'replace').strip()[-300:]!r})")
-    if p.returncode == SETUP_FAILED:
-        raise GradeError(f"the sandbox exited with the setup's status {SETUP_FAILED}")
     return {"rc": p.returncode, "timed_out": timed_out, "seconds": round(time.monotonic() - t0, 3),
             "stdout": out.decode("utf-8", "replace"), "stderr": err.decode("utf-8", "replace")[-2000:]}
 

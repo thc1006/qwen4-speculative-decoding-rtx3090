@@ -3,7 +3,7 @@
 PREREGISTRATION.md's Phase N ("What the harness must do", the load pilot and
 the rules before them) item by item: where it is implemented and which test
 guards it. Tests are in `tests/test_phase_n.py` and `tests/test_n_grade.py`;
-every guard has a mutation in `tests/mutate.py` (the `NH-1` to `NH-257`
+every guard has a mutation in `tests/mutate.py` (the `NH-1` to `NH-259`
 entries) that its test kills by an assertion.
 
 Phase N is Phase I's harness (the streamed requests, the reader, the resume by
@@ -201,7 +201,8 @@ Phase I's control (`bench/i_control.py`) for six arms, and:
   of Qwen4's share over the same prompts in Phase I's committed run, computed
   as n_predictions computes it (`phase_i_shares`); an MTP arm with either
   prompt unanswered (excused by Phase G's rule) fails, its acceptance not
-  measured on both prompts;
+  measured on both prompts; a refused share names why (not once, another
+  factor, or thresholds that are not the factor of Phase I's own);
 - peak memory at least 512 MiB under CUDA's 24123 MiB, stock clocks
   (`g_control.zeroed_problems`), the logs' allocation failures and `Drafts may
   degrade`, the attempts by Phase G's rule (four P or O crashes listed, not a
@@ -211,7 +212,7 @@ Phase I's control (`bench/i_control.py`) for six arms, and:
 
 `--require PILOT --commit SHA` reads the control again and requires the saved
 `n_control.json` to equal it. Tests: `TheNPilotControl` (every check in every
-arm, both ways); NH-73 to NH-142, NH-208 and NH-209.
+arm, both ways); NH-73 to NH-142, NH-208, NH-209 and NH-259.
 
 ## 5. The loader: `analysis/n_report.py`
 
@@ -236,11 +237,13 @@ first (`--self-test`), as the sandbox's addendum revises it:
   namespace's own /proc aside; then a 64 MiB tmpfs on `/mnt`; then read-only
   empty tmpfs over `$HOME`, `/tmp`, `/dev/shm`, `/dev/mqueue`, `/run` (its
   host sockets and `/run/lock` with it) and the repository.
-- The setup writes a nonce on a pipe of the grader's before the program
-  runs. No nonce, status 97, `unshare` failing, or a process of the PID
-  namespace left 10 s after the kill raise GradeError; the grading stops and
-  writes nothing. At the time limit the namespace's first process (found as
-  `unshare`'s child) and `unshare` are killed.
+- Once the limits are in force, `prlimit`'s child writes the setup's nonce on
+  a pipe of the grader's and execs the interpreter. No nonce (a setup step,
+  `prlimit` or `unshare` failing), or a process of the PID namespace left
+  10 s after the kill, raises GradeError; the grading stops and writes
+  nothing. After the nonce every status, 97 included, is the program's. At
+  the time limit the namespace's first process (found as `unshare`'s child)
+  and `unshare` are killed.
 - Standard output and error are read as they come (a selector, the program
   fed from a thread), and only the last 64 KiB of each is kept
   (`OUTPUT_CAP`): a program that floods its output cannot fill the grader's
@@ -261,7 +264,7 @@ first (`--self-test`), as the sandbox's addendum revises it:
   leaves a `setsid` child must still be stopped at the time limit, and a
   flooded output must come back cut to the cap.
 - Tests: every rule the section lists, and each of the above, with harmless
-  programs of the tests' own; NH-210 to NH-255, NH-256 and NH-257.
+  programs of the tests' own; NH-210 to NH-258.
 
 The kill of the namespace's first process at the time limit has no mutation:
 `--kill-child` sends SIGKILL to the script when `unshare` is killed, and the
