@@ -37,6 +37,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
+import disclosures as DS  # noqa: E402
 import m_predictions as MP  # noqa: E402
 import i_results as IR  # noqa: E402
 import j_results as JRS  # noqa: E402
@@ -925,7 +926,8 @@ class TheReadme(unittest.TestCase):
               f"{(1 - float(f['by'][('head', (1,))]['ratio'])) * 100:.1f} % slower"
         self.assertIn(pct, parts)
         known = set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
-        missing = sorted(set(DECIMAL.findall(parts.replace(pct, ""))) - known)
+        # and the figures analysis/disclosures.py computes from the runs for the section
+        missing = sorted(set(DECIMAL.findall(parts.replace(pct, ""))) - known - set(DECIMAL.findall(DS.lent())))
         self.assertEqual(missing, [])
 
     def test_the_readme_section_stops_at_the_next_subsection(self):
@@ -1031,7 +1033,8 @@ class TheTexts(unittest.TestCase):
         text = (ROOT / "README.md").read_bytes().decode("utf-8")
         for block in (list(self.t.values()) + list(IR.texts(ROOT / "results" / "i1_20261212_075103").values())
                       + list(JRS.texts(ROOT / "results" / "j1_20261213_055404").values())
-                      + list(KRS.texts(ROOT / "results" / "k1_20261214_155230").values())):
+                      + list(KRS.texts(ROOT / "results" / "k1_20261214_155230").values())
+                      + list(DS.texts().values())):
             text = text.replace("\n" + block + "\n", "\n\n")
         for marker in ("Phase M", " and M", "[M](", "mtp1207", "MTP weights", "MTP layer", "9bf17588",
                        "10,000", "2026-12-11", "m1_2026", "new head", "old head", "new file", "new weights"):

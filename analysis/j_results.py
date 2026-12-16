@@ -36,6 +36,7 @@ import textwrap
 from datetime import datetime
 from pathlib import Path
 
+import disclosures as DS
 import i_results as IR
 import j_report as JR
 import m_results as MR
@@ -689,14 +690,17 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     table = "\n".join(
         [f"| setting | against no speculation, {mid_s} ({lv_pc} %) | against no speculation, {top_s} ({lv_pc} %) | the "
          f"old file at depth 1 against it, {mid_s} ({lv_q1} %) | the old file at depth 1 against it, {top_s} "
-         f"({lv_q1} %) | tokens a step, {mid_s} and {top_s} |", "|---|---|---|---|---|---|"]
+         f"({lv_q1} %) | tokens a step, pooled, {mid_s} and {top_s} |", "|---|---|---|---|---|---|"]
         + [f"| {label} | " + " | ".join(cells(a)) + " |" for a, label in ROWS])
+    direct, _ = DS.m_old1_new2()
     sec = [
         README_HEADING,
         para("Phase G kept MTP at depth 1 for requests of 65,536 tokens or more, and Phase M kept these requests "
              "on the old file, because on short prompts the new MTP head was shown slower than the old at depth 1, "
              f"at {mf['head1']} of its rate.",
-             f"On short prompts the old file at depth 1 had run at {g['short']} of the new file at depth 2.",
+             f"On short prompts the old file at depth 1 had run at {DS.f4(direct)} of the new file at depth 2, the "
+             f"two compared directly ({g['short']} as each file's ratio to its own baseline; "
+             f"[erratum](PREREGISTRATION.md#erratum-to-phase-j-tokens-a-step-and-09081-{DS.ERRATA_DATE})).",
              f"Phase J ran Phase G's eight documents at {mid_s} and {top_s} tokens on the #33778 build with Phase G's "
              "server and requests: no speculation, the old file at depth 1 and the new file at depths 1, 2 and 3, "
              f"one request at a time, with thinking on and responses of up to 512 tokens, in {WORDS[r['blocks']]} "
@@ -763,6 +767,10 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "Counting prompt processing, which MTP made 1.09 to 1.10 times as long, a request of 65,536 or 113,664 "
         "tokens with a response of at most 512 tokens took longer per generated token with MTP than without, on "
         f"average. Measured at stock clocks. [G]({G_ANCHOR})", initial="- ", indent="  ")
+    e2e = DS.end_to_end()
+    mid, top = sorted(e2e)
+    e2e_mid, e2e_top = e2e[mid], e2e[top]
+    need(e2e_mid[1] > e2e_mid[0] and e2e_top[1] > e2e_top[0], "the new file at depth 2 is not slower end to end")
     out["README.md, what it found"] = para(
         "**At 65,536 and 113,664 tokens the new MTP weights at depth 2 beat the old ones at depth 1, and requests of "
         "65,536 tokens or more move to them.**",
@@ -774,7 +782,10 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "Phase A's form on point estimates, not tested, chose depth 2 over depth 3.",
         "At depth 1 the new head was not shown faster or slower than the old one at either length.",
         f"Requests of 65,536 tokens or more now use the new file at depth {JR.DEPTH[N2]}; thinking off and requests "
-        f"in flight stay on the old file at depth 1. Measured at stock clocks. [J]({ANCHOR})",
+        f"in flight stay on the old file at depth 1.",
+        "With the prompt cache off and responses of at most 512 tokens, these requests still took longer end to "
+        f"end with MTP, {e2e_mid[1]:.2f} against {e2e_mid[0]:.2f} s at {mid:,} tokens and {e2e_top[1]:.2f} against "
+        f"{e2e_top[0]:.2f} s at {top:,}. Measured at stock clocks. [J]({ANCHOR})",
         initial="- ", indent="  ")
     out["README.md, Phase G's row"] = (
         f"| [G]({G_ANCHOR}) | Does MTP's gain change with the length of the prompt? | Not shown to. At 113,664 tokens "

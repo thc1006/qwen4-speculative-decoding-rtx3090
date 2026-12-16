@@ -868,7 +868,9 @@ class TheSection(unittest.TestCase):
         res = s[len(reg):]
         if res:
             self.assertTrue(res.startswith("\n" + RESULTS), res[:60])
-            self.assertEqual([x for x in res.splitlines() if HEADING.match(x)], [res.splitlines()[1]])
+            # an erratum added after the results is the only other subsection (tests/test_disclosures.py)
+            self.assertEqual([x for x in res.splitlines() if HEADING.match(x) and not x.startswith("### Erratum")],
+                             [res.splitlines()[1]])
             self.assertTrue(reg.endswith("\n") and not reg.endswith("\n\n"))
 
     def test_every_decimal_in_the_section_is_one_the_output_prints(self):

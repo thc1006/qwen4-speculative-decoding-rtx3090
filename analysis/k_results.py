@@ -38,6 +38,7 @@ import textwrap
 from datetime import datetime
 from pathlib import Path
 
+import disclosures as DS
 import j_results as JRS
 import k2_predictions as K2
 import k_report as KR
@@ -719,6 +720,11 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         ["| limit | no speculation, rate and energy | depth 1, rate and energy | depth 2, rate and energy | depth 3, "
          "rate and energy |", "|---|---|---|---|---|"]
         + [f"| {lim} W | " + " | ".join(cell(q3[(a, lim)]) for a in ARMS) + " |" for lim in CAPPED])
+    ke = DS.k_energy()
+    need(ke["pick"] == {"counter": N1, "field": N1} and all(v < 1 / K2.NEAR for v in ke["lo"].values())
+         and ke["counter_rank"] in (2, 3) and ke["field_rank"] == 1 and ke["same"] and ke["move"] < 0.001
+         and (ke["arm"], ke["limit"]) == (oa, olim),
+         "question 2 corrected over the limits, or the window left out, is not as the text says")
     sec = [
         README_HEADING,
         para(f"Every phase before this one ran at the card's default power limit, {REF} W, but for L1's power "
@@ -735,34 +741,43 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"counter; {lv['q1']} % intervals in the report):"),
         t1,
         para(f"All {total:,} requests counted, and none crashed.",
-             f"Each arm's rate in the last block against the first, both at {REF} W, stayed within 1 % "
-             f"({span([kn[a]['ratio'] for a in ARMS])}), so the known negative held.",
+             f"Each arm's rate in the last block against the first, both at {REF} W, stayed within 1 %, each "
+             f"{lv['kn']} % interval within {lv['kn_lo']} to {lv['kn_hi']} (estimates "
+             f"{span([kn[a]['ratio'] for a in ARMS])}), so the known negative held.",
              "At every limit every depth was faster than no speculation and took less energy per token, depths 2 "
              "and 3 were faster than depth 1, and depth 3 against depth 2 was not shown faster or slower.",
              f"Depths 2 and 3 took less energy per token than depth 1 at every limit below {REF} W; at {REF} W that "
              "was not shown.",
              f"Depth 3 against depth 2 on energy was not shown either way below {REF} W, and at {REF} W the two "
              "readings disagreed, so there is no verdict.",
-             "The rule fixed before the run gave depth 2 on the rate and on the energy per token at every limit: "
-             "depth 2 holds under these caps too."),
+             f"The rule fixed before the run (question 2, one-sided {lv['q2']} % at each limit, not corrected over "
+             "the limits) gave depth 2 on the rate and on the energy per token at every limit: depth 2 holds under "
+             "these caps too.",
+             f"Corrected over the {len(LIMITS)} limits, one-sided {ke['level'] * 100:.1f} %, depth 1's lower bound "
+             f"against depth 2 on energy at {REF} W would be {ke['lo']['counter']:.4f} by the counter and "
+             f"{ke['lo']['field']:.4f} by field 186, both below 1 / 0.98, and the rule would give depth 1 there."),
         para(f"Each arm against itself at {REF} W in the same pass (the rate ratio, then the energy per token ratio "
              f"by the counter; {lv['q3']} % intervals in the report):"),
         t2,
         para(f"The rate was shown lower than at {REF} W from {rest[0]} W down for no speculation and depths 1 and "
-             f"2, and already at {top} W for depth 3, which draws the most.",
+             f"2, and from {top} W down for depth 3.",
              f"The energy per token was shown lower from {rest[0]} W down for every arm, and at {top} W for depths 2 "
              "and 3.",
              f"At {LOW} W the arms kept {low_rates} of their rate and took {low_en} of their energy per token by the "
              "counter.",
              f"The limit of least energy per token was {LOW} W, the lowest limit run, for every arm.",
              f"At {top} W depths 2 and 3 took less energy per token than at {REF} W "
-             f"({listed([q3[k]['ec'][0] for k in f['trade']])}) while their rate was not shown more than 2 % lower "
-             f"({listed([q3[k]['rate'] for k in f['trade']])}, lower bounds {listed([q3[k]['lo'] for k in f['trade']])}).",
+             f"({listed([q3[k]['ec'][0] for k in f['trade']])}) while their rate was shown less than 2 % lower "
+             f"({listed([q3[k]['rate'] for k in f['trade']])}, lower bounds {listed([q3[k]['lo'] for k in f['trade']])}); "
+             f"depth 2's rate was not shown lower and depth 3's was.",
              f"No decision follows: later phases keep {REF} W, and running them at a lower limit would need a phase "
              "registered for it."),
         para(caveat, scope,
              f"One of the {windows} windows, {NAME[oa]} at {olim} W in one pass, had its counter {oratio} of its "
              f"integral and was left out, so that arm's comparisons at {olim} W rest on three passes.",
+             f"Its counter reading was one of the middle two of that arm's {WORDS[ke['passes']]} at {olim} W and its "
+             f"field-186 reading the lowest; kept, it would move the {WORDS[ke['n']]} counter estimates it enters by "
+             f"at most {ke['move']:.4f}, and no verdict would change.",
              f"Described, not judged: in decode windows the card drew {listed(p420)} W at {REF} W for no "
              f"speculation and depths 1, 2 and 3, and within 2 % of each lower limit; its mean SM clock was "
              f"{span([dec[(REF, a)]['sm'] for a in ARMS])} MHz at {REF} W and "
@@ -798,12 +813,12 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "took less board energy per generated token at every limit, and the rule fixed before the run gave depth 2 "
         "on both at every limit.",
         f"At {LOW} W the arms kept {low_rates} of their rate at {REF} W and took {low_en} of their energy per token; "
-        f"at {top} W depths 2 and 3 took less energy per token with their rate not shown more than 2 % lower.",
+        f"at {top} W depths 2 and 3 took less energy per token, their rate shown less than 2 % lower.",
         "The energy is NVML's reading of the board alone, with no external meter, in one session; no setting "
         f"changes. Measured at stock clocks. [K]({ANCHOR})", initial="- ", indent="  ")
     mf, ifs = o["m"], o["i"]
     out["README.md, the crashes in what it found"] = para(
-        "**In the llama-server phases up to F, 18 to 36 % of runs crashed, all with the card overclocked; at stock "
+        "**In the llama-server phases up to F, all run with the card overclocked, 18 to 36 % of runs crashed; at stock "
         f"clocks a replay and Phases {STOCK} produced no crash.**",
         "Each crash came with an Xid 109 while a prompt was being processed, the signature of a GPU hang that a "
         "replay of prompts alone reproduced, and the server exited.",
@@ -839,7 +854,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     out["README.md, not covered: energy"] = para(
         "Energy only in Phase K, and only the board's: read from NVML's counter and power field with no external "
         "meter, so its figures are ratios within one session, not calibrated joules, and the CPU, the memory and "
-        f"the rest of the host are not in them. No limit below {LOW} W was run.", initial="- ", indent="  ")
+        f"the rest of the host are not in them. A ratio across limits rests on the counter's error not changing "
+        f"with the limit, which nothing here tests. No limit below {LOW} W was run.", initial="- ", indent="  ")
     out["README.md, not covered: prompts"] = para(
         "MT-Bench's 40 first turns, short English prompts, in Phases A and D to F, eight documents with one question "
         "each in Phases G and J, and 100 prompts from dolly, GSM8K and HumanEval in Phases H, M, I and K; responses "

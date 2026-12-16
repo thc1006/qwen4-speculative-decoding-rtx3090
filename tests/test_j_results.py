@@ -30,6 +30,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
+import disclosures as DS  # noqa: E402
 import i_results as IR  # noqa: E402
 import j_report as JR  # noqa: E402
 import j_results as JRS  # noqa: E402
@@ -59,7 +60,7 @@ PHASES_WITH_J = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+J\b")
 ELSEWHERE = ("0.9996", "1.3536")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py freezes
-README_OUTSIDE_SHA = "04612a50f9e747a99c226392647e5a167ab912f075c67d63084e86d890460d5a"
+README_OUTSIDE_SHA = "f6581c8230b009fe4303daaf23cc2df974d335f7a4cd709b282e32ad5d0d4d95"
 XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
 BASE, O1, NOSTREAM = JR.BASE, JR.O1, JR.NOSTREAM
 N1, N2, N3 = JR.NEW[1], JR.NEW[2], JR.NEW[3]
@@ -86,10 +87,23 @@ def registration_part() -> str:
     return s if i < 0 else s[:i]
 
 
+def errata_part() -> str:
+    """The errata added after the results (analysis/disclosures.py prints them; tests/test_disclosures.py
+    holds them to it)."""
+    s = phase_j_section()
+    e = s.find("\n### Erratum")
+    return "" if e < 0 else s[e + 0:]
+
+
 def results_part() -> str:
+    """From the results' heading to the section's end, or to the errata added after the results."""
     s = phase_j_section()
     i = s.find("\n" + RESULTS)
-    return "" if i < 0 else s[i:]
+    if i < 0:
+        return ""
+    # the section's last blank line separates it from the next; before the errata it is theirs
+    e = s.find("\n### Erratum", i)
+    return s[i:] if e < 0 else s[i:e]
 
 
 def joined(text: str) -> str:
@@ -100,7 +114,7 @@ def outside(text: str) -> str:
     """`text` with every part analysis/i_results.py, analysis/m_results.py, analysis/j_results.py and
     analysis/k_results.py print taken out."""
     for block in (list(IR.texts(I_RUN).values()) + list(MR.texts(M_RUN).values())
-                  + list(JRS.texts(RUN).values()) + list(KRS.texts(K_RUN).values())):
+                  + list(JRS.texts(RUN).values()) + list(KRS.texts(K_RUN).values()) + list(DS.texts().values())):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 
@@ -277,25 +291,16 @@ class TheResults(unittest.TestCase):
     def test_the_committed_report_is_the_scripts(self):
         # bytes on both sides, and the chain's copy, written as the run ended, is the same file; in a
         # tree without the prompt files, which are not committed, the report adds one note at its end,
-        # exactly once and only then; in a tree without the two commits' history it gives no verdicts,
-        # for that reason alone, and read with the pilot's commit taken as git shows it in a clone, it is
-        # the committed report
+        # exactly once and only then; in a tree without the two commits' history the pilot's ancestry is
+        # read from docs/pilot_ancestry.json (analysis/g_report.py), so the report is the committed one there
+        # too
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "j_report.py"), str(RUN.relative_to(ROOT))],
                            cwd=ROOT, capture_output=True, timeout=600, env=ENV)
         want = REPORT.read_bytes()
         if not JR.prompt_dir("114688").is_dir():
             want = want[:-1] + NOTE.encode("utf-8")
-        ctl = (RUN / "j_control_check.txt").read_text(encoding="utf-8").split()
-        if history(ctl[4], ctl[7]):
-            self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
-            self.assertEqual(as_the_runs_runner(p.stdout.decode("utf-8")).encode("utf-8"), want)
-        else:
-            self.assertEqual(p.returncode, 1, p.stderr.decode("utf-8", "replace"))
-            first, rest = p.stdout.split(b"\n", 1)
-            self.assertEqual(first, want.split(b"\n", 1)[0])
-            self.assertTrue(rest.startswith(f"\nNo verdicts: env.txt's control: the pilot ran on commit {ctl[4]}, "
-                                            f"which is not an ancestor of the run's {ctl[7]}".encode()), rest[:300])
-            self.assertEqual(rest.split(b"\n")[1].count(b"; "), 0, rest[:300])
+        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
+        self.assertEqual(as_the_runs_runner(p.stdout.decode("utf-8")).encode("utf-8"), want)
         self.assertEqual(as_the_runs_runner(self.report_in_process()).encode("utf-8"), want)
         self.assertEqual(CHAIN_REPORT.read_bytes(), REPORT.read_bytes())
 
@@ -310,7 +315,7 @@ class TheResults(unittest.TestCase):
 
     def test_the_two_parts_are_the_whole_section(self):
         self.assertTrue(results_part().startswith("\n" + RESULTS))
-        self.assertEqual(registration_part() + results_part(), phase_j_section())
+        self.assertEqual(registration_part() + results_part() + errata_part(), phase_j_section())
         self.assertEqual(results_part().count(RESULTS), 1)
         self.assertEqual(prereg().count(RESULTS), 1)
 
@@ -335,7 +340,8 @@ class TheResults(unittest.TestCase):
         self.assertIn(derived, res)
         res = res.replace(derived, "")
         known = (set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
-                 | set(g_depth2().values()) | m_figures() | set(whole_n2().values()))
+                 | set(g_depth2().values()) | m_figures() | set(whole_n2().values())
+                 | set(DECIMAL.findall(" ".join(DS.errata().values()))) | set(DECIMAL.findall(DS.lent())))
         self.assertEqual(sorted(set(DECIMAL.findall(res)) - known), [])
 
     def test_the_squares_times_are_the_runs(self):
@@ -597,7 +603,8 @@ class TheReadme(unittest.TestCase):
         text = readme()
         parts = joined(" ".join((readme_j_section(text), readme_j_bullet(text), readme_j_row(text))))
         known = (set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
-                 | set(g_depth2().values()) | m_figures() | set(whole_n2().values()))
+                 | set(g_depth2().values()) | m_figures() | set(whole_n2().values())
+                 | set(DECIMAL.findall(" ".join(DS.errata().values()))) | set(DECIMAL.findall(DS.lent())))
         self.assertEqual(sorted(set(DECIMAL.findall(parts)) - known), [])
 
     def test_the_readme_section_stops_at_the_next_subsection(self):
@@ -663,7 +670,7 @@ class TheTexts(unittest.TestCase):
     def test_the_results_subsection_is_the_scripts(self):
         # from its heading to the end of Phase J's section, which Phase K's section follows
         self.assertEqual(results_part(), "\n" + self.t["PREREGISTRATION.md, the results"] + "\n")
-        self.assertEqual(prereg().count(results_part() + "\n## Phase K: "), 1)
+        self.assertEqual(prereg().count(results_part() + errata_part() + "\n## Phase K: "), 1)
 
     def test_the_readme_section_is_the_scripts(self):
         self.assertEqual(readme_j_section(readme()), "\n" + self.t["README.md, the Phase J section"] + "\n")
@@ -709,7 +716,8 @@ class TheTexts(unittest.TestCase):
         h = text[text.index("\n### H: "):text.index("\n### M: ")]
         self.assertEqual(h.count("\n\n" + t["README.md, Phase H's setting"] + "\n\n"), 1)
         self.assertEqual(text.count(t["README.md, not covered: sessions"] + "\n" + t["README.md, not covered: long "
-                                                                                     "prompts"] + "\n\n## How"), 1)
+                                                                                     "prompts"] + "\n"
+                                    + DS.texts()["README.md, not covered: length"] + "\n"), 1)
 
     def test_phase_ms_and_phase_is_paragraphs_on_later_phases_carry_phase_js_move(self):
         # each says, once, where Phase J moved requests of 65,536 tokens or more, in j_results.py's words,

@@ -159,6 +159,11 @@ def prompts_dir(ctx: int) -> Path:
 
 # --------------------------------------------------------------------------
 # tokenizer: llama.cpp's BPE for tokenizer.ggml.pre = qwen4, ported
+#
+# This part follows llama.cpp's code (src/llama-vocab.cpp, src/unicode.cpp and
+# src/unicode-data.cpp at a274a3948), which is under the MIT License:
+# Copyright (c) 2023-2026 The ggml authors. The licence's full text is in
+# LICENSES/llama.cpp-MIT.txt.
 
 # llama.cpp's \s (src/unicode-data.cpp, unicode_set_whitespace)
 WHITESPACE = frozenset(map(chr, (
