@@ -264,7 +264,7 @@ prompts each); NH-52 and NH-143 to NH-174.
   standard output).
 - Tests: `tests/test_n_report.py`, built requests for the families, gates
   and predictions both ways, and a square the runner wrote, its rates
-  rewritten, for the report whole and its bytes read twice; NR-1 to NR-70.
+  rewritten, for the report whole and its bytes read twice, its retry rounds and a committed fixture (`tests/fixtures/n_report_run`, written by `tests/make_n_report_fixture.py`) compared byte for byte under other hash seeds; NR-1 to NR-71.
 
 ## 6. The grader: `analysis/n_grade.py`
 

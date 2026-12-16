@@ -12904,6 +12904,9 @@ MUTATIONS += [
     ("NR-70 a grade does not name the answer text it graded", 'analysis/n_grade.py',
      'g["content_sha256"] = hashlib.sha256((r["content"] or "").encode("utf-8")).hexdigest()', 'pass',
      'tests.test_n_grade.TheGrading.test_a_runs_responses_are_graded_each_once'),
+    ("NR-71 a square record whose repeat is not its block is read", _NRP,
+     '                    if rnd == "sq1" and res.get("repeat") != b:', '                    if False:',
+     _NRT + 'TheReport.test_a_square_record_whose_repeat_is_not_its_block_is_refused'),
 ]
 
 

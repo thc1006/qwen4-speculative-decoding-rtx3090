@@ -660,6 +660,36 @@ def rewrite_rates(run_dir: Path, factor) -> None:
         f.write_text(json.dumps(rec))
 
 
+FIXTURE_DIR = ROOT / "tests" / "fixtures" / "n_report_run" / "n1_20261217_000000"
+FIXTURE_PATCHES = ROOT / "tests" / "fixtures" / "n_report_patches.json"
+FIXTURE_REPORT = ROOT / "tests" / "fixtures" / "n_report_synthetic.md"
+
+
+@contextlib.contextmanager
+def fixture_patches(p: dict):
+    """What the fixture's square is not of the registered run: the kit's build, files, argv and vCPUs, its two
+    prompts, every gate passed, Phase I's run not read (tests.test_phase_n's NRunKit.patched and more)."""
+    meta = {t: META[t] for t in p["tags"]}
+    with contextlib.ExitStack() as s:
+        s.enter_context(mock.patch.object(NR, "registered_files", lambda: {k: tuple(v) for k, v in p["reg"].items()}))
+        s.enter_context(mock.patch.object(NR.H, "h_argv", lambda man, arm: p["argv"].get(arm)))
+        s.enter_context(mock.patch.object(NR.H, "CPUS", tuple(p["cpus"])))
+        s.enter_context(mock.patch.object(NR, "CLIENT_CPUS", p["client_cpus"]))
+        s.enter_context(mock.patch.object(NR, "read_build", lambda: (p["build"], p["rec_sha"], None)))
+        s.enter_context(mock.patch.object(NR, "phase_i_rows",
+                                          mock.Mock(side_effect=SystemExit("Phase I's run is not the fixture's"))))
+        s.enter_context(mock.patch.object(NR.H, "prompt_meta", lambda *a, **k: (list(p["tags"]), meta)))
+        s.enter_context(mock.patch.object(NR, "gates", lambda run_dir, data: []))
+        yield
+
+
+def fixture_main(run_dir) -> int:
+    """n_report.py's main() on a copy of the fixture's run directory, under the fixture's patches."""
+    p = json.loads(FIXTURE_PATCHES.read_text(encoding="utf-8"))
+    with fixture_patches(p):
+        return NR.main([str(run_dir)])
+
+
 class TheReport(unittest.TestCase):
     """The whole report on a square in the real layout."""
 
@@ -774,6 +804,96 @@ class TheReport(unittest.TestCase):
                 else:
                     self.assertNotIn("The grades were refused", out)
                     self.assertIn(f"- {B4}: GSM8K strict 12 and lenient 12 of 12", out)
+
+    def test_a_square_record_whose_repeat_is_not_its_block_is_refused(self):
+        d = self.kit.copy()
+        f = d / "sq1" / f"{B36}__rep2.json"
+        r = json.loads(f.read_text())
+        self.assertEqual(r["repeat"], 2)
+        r["repeat"] = 4
+        f.write_text(json.dumps(r))
+        with self.kit.patched():
+            data = NR.load(d)
+        self.assertIn(f"sq1/{B36}__rep2.json records repeat 4, not 2", data["problems"])
+        with self.kit.patched():
+            self.assertEqual([x for x in NR.load(self.kit.dir)["problems"] if "records repeat" in x], [])
+
+    def test_the_retry_rounds_replace_an_attempt_that_did_not_count(self):
+        d = self.kit.copy()
+        t1, t2 = self.kit.tags
+        man = json.loads((d / "sq1" / "manifest.json").read_text())
+
+        def sq1(arm, b):
+            return d / "sq1" / f"{arm}__rep{b}.json"
+
+        def broken(row):
+            row = json.loads(json.dumps(row))
+            row["stream"]["answered"] = False
+            return row
+
+        def retry(rnd, arm, b, tag, row, attempt, block=None):
+            rec = json.loads(sq1(arm, b).read_text())
+            sub = d / f"{rnd}_{arm}_rep{b}"
+            sub.mkdir()
+            (sub / "manifest.json").write_text(json.dumps({**man, "order_mode": "cyclic", "repeats": 1, "block": b,
+                                                           "only_tags": [tag]}))
+            rec.update(rows=[dict(row, attempt=attempt)], block=b if block is None else block, repeat=0, crashed=[])
+            (sub / f"{arm}__rep0.json").write_text(json.dumps(rec))
+
+        def first(arm, b, tag):
+            rec = json.loads(sq1(arm, b).read_text())
+            row = next(x for x in rec["rows"] if x["tag"] == tag)
+            rec["rows"] = [broken(x) if x["tag"] == tag else x for x in rec["rows"]]
+            sq1(arm, b).write_text(json.dumps(rec))
+            return row
+        # A36(2) block 3: counted in the first retry round; B4 block 1: in the second, its first retry broken too
+        good = first(A36(2), 3, t1)
+        retry("retry", A36(2), 3, t1, good, 2)
+        good = first(B4, 1, t2)
+        retry("retry", B4, 1, t2, broken(good), 2)
+        retry("retry2", B4, 1, t2, good, 3)
+        # a retry record of another block than its directory's
+        retry("retry", A4(3), 5, t1, json.loads(sq1(A4(3), 5).read_text())["rows"][0], 2, block=4)
+        with self.kit.patched():
+            data = NR.load(d)
+        tab = NR.table(data["attempts"])
+        self.assertEqual((tab[(A36(2), 3, t1)]["round"], tab[(A36(2), 3, t1)]["attempt"]), ("retry", 2))
+        self.assertEqual((tab[(B4, 1, t2)]["round"], tab[(B4, 1, t2)]["attempt"]), ("retry2", 3))
+        self.assertEqual(tab[(A4(3), 5, t1)]["round"], "sq1")
+        whys = {(a["round"], a["arm"], a["block"], a["tag"], a["attempt"]): a["why"] for a in data["attempts"]}
+        self.assertIn("its stream was not answered", whys[("sq1", A36(2), 3, t1, 1)])
+        self.assertIn("its stream was not answered", whys[("retry", B4, 1, t2, 2)])
+        self.assertEqual(whys[("retry2", B4, 1, t2, 3)], "")
+        self.assertIn(f"retry_{A4(3)}_rep5/{A4(3)}__rep0.json records block 4, not 5", data["problems"])
+        self.assertEqual([x for x in data["problems"] if "hashed other model files than sq1" in x], [])
+        # the grades of the counted attempts, matched by their round's directory
+        g = {"graded": [{"dir": f"retry_{A36(2)}_rep3", "arm": A36(2), "block": 3, "tag": t1, "attempt": 2, "k": "r"},
+                        {"dir": f"retry2_{B4}_rep1", "arm": B4, "block": 1, "tag": t2, "attempt": 3, "k": "r2"},
+                        {"dir": "sq1", "arm": A36(2), "block": 3, "tag": t1, "attempt": 1, "k": "first"}]}
+        got = NR.counted_grades(g, tab)
+        self.assertEqual({k: v["k"] for k, v in got.items()}, {(A36(2), 3, t1): "r", (B4, 1, t2): "r2"})
+
+    def test_the_committed_fixture_is_the_reports_under_any_hash_seed(self):
+        """tests/fixtures/n_report_run (a square the runner wrote, its rates rewritten, with its grades;
+        tests/make_n_report_fixture.py) gives tests/fixtures/n_report_synthetic.md byte for byte, here and in a
+        process of its own under another PYTHONHASHSEED."""
+        import os
+        import subprocess
+        d = TG.scratch() / FIXTURE_DIR.name
+        shutil.copytree(FIXTURE_DIR, d)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = fixture_main(d)
+        self.assertEqual((rc, err.getvalue()), (0, ""))
+        want = FIXTURE_REPORT.read_text(encoding="utf-8")
+        self.assertEqual(out.getvalue(), want)
+        code = (f"import sys; sys.path.insert(0, {str(ROOT)!r}); import tests.test_n_report as T; "
+                f"sys.exit(T.fixture_main(sys.argv[1]))")
+        for seed in ("0", "4242"):
+            p = subprocess.run([sys.executable, "-c", code, str(d)], cwd=ROOT, capture_output=True, text=True,
+                               timeout=600, env={**os.environ, "PYTHONHASHSEED": seed})
+            self.assertEqual(p.returncode, 0, p.stderr[-2000:])
+            self.assertEqual(p.stdout, want, seed)
 
     def test_a_crash_of_the_report_is_its_own_status(self):
         out, err = io.StringIO(), io.StringIO()

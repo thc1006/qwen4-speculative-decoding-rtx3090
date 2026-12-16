@@ -333,6 +333,9 @@ def load(run_dir: Path) -> dict:
                         res["crashed"] = []
                     if rnd != "sq1" and res.get("block") != b:
                         problems.append(f"{f.parent.name}/{f.name} records block {res.get('block')!r}, not {b}")
+                    # a square's record holds its block in "repeat", which analysis/n_grade.py keys its grades on
+                    if rnd == "sq1" and res.get("repeat") != b:
+                        problems.append(f"{f.parent.name}/{f.name} records repeat {res.get('repeat')!r}, not {b}")
                     res["_dir"] = str(f.parent)
                     records[(rnd, arm, b)] = res
                 elif rnd == "sq1" or f.parent.exists():
