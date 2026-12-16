@@ -177,6 +177,10 @@ class TheResults(unittest.TestCase):
                       "routed experts 3.78 bits per weight in Qwen3.6's file and 4.33 in Qwen4's",
                       "Q1 0.7547 (per prompt 0.7583)", "Qwen3.6 at depths 2 and 3 in 4 and 3 of 100 prompts",
                       "Described; what it does to the rates is not measured.", "No end-to-end time is judged.",
+                      "The settings were chosen on this run's data, which favours the arm chosen; Q3 is read with "
+                      "that in mind.",
+                      "The third pilot, the next to send requests after the removal, logged no NVRM line; no other "
+                      "test of the cause was made.",
                       "None, as registered"):
             with self.subTest(words=words):
                 self.assertIn(words, res)
@@ -201,6 +205,29 @@ class TheReadme(unittest.TestCase):
 
     def test_every_decimal_in_the_readmes_phase_n_parts_is_one_the_report_prints_or_the_registration_states(self):
         self.assertEqual(sorted(set(DECIMAL.findall(joined(readme_committed()))) - known()), [])
+
+    def test_the_row_and_the_section_say_what_the_rates_are_over(self):
+        text = readme()
+        row = [x for x in text.splitlines() if x.startswith(f"| [N]{README_ANCHOR} |")][0]
+        med = {a: int(t) for a, t in re.findall(r"^- (\S+): \d+ counted requests; tokens median (\d+),", report(), re.M)}
+        m36 = [v for a, v in med.items() if a.endswith(NP.SUFFIX36)]
+        m4 = [v for a, v in med.items() if a.endswith(NP.SUFFIX4)]
+        for words in ("Qwen4's file decodes slower: 0.7583 of Qwen3.6's decode rate without speculation and 0.7223",
+                      f"each over its own responses (median {min(m36):,} to {max(m36):,} tokens for Qwen3.6, "
+                      f"{min(m4):,} to {max(m4):,} for Qwen4)", "Qwen4's MTP gain is smaller (0.9525)",
+                      "These files, this host and build; no setting changes."):
+            with self.subTest(words=words):
+                self.assertIn(words, row)
+        self.assertIn("Prediction 5, Qwen4's gain over Qwen3.6's of 0.95 to 1.32, hit at the edge of its range "
+                      "(0.9525 rounds to 0.95).", joined(readme_n_section(text)))
+
+    def test_the_scratch_figures_are_the_chain_logs(self):
+        used = []
+        for d in ("chain_npilot_20261215_192856", "chain_npilot_20261215_215338", "chain_n1_20261216_103002"):
+            log = (CHAIN / d / "chain.log").read_text(encoding="utf-8")
+            used.append(re.search(r"\] memory \(start\): .*?/tmp used (\d+) MiB$", log, re.M).group(1))
+        self.assertNotIn("memory (start)", (CHAIN / "chain_npilot_20261215_182633" / "chain.log").read_text(encoding="utf-8"))
+        self.assertIn(f"with {used[0]}, {used[1]} and {used[2]} MiB in use when they started.", joined(results_part()))
 
     def test_the_section_fits_78_columns_and_the_row_names_its_anchor(self):
         t = NRS.texts(RUN)
@@ -383,9 +410,17 @@ class TheTextsRefuse(unittest.TestCase):
         def change(r):
             ch = dict(r["chain"])
             k = "chain_npilot_20261215_192856"
-            ch[k] = ch[k][:3] + (False,)
+            ch[k] = ch[k][:3] + (False,) + ch[k][4:]
             return {**r, "chain": ch}
         self.refused_run(change, "the chains' commits and ends")
+
+    def test_a_scratch_directory_full(self):
+        def change(r):
+            ch = dict(r["chain"])
+            k = "chain_npilot_20261215_215338"
+            ch[k] = ch[k][:4] + (14000,)
+            return {**r, "chain": ch}
+        self.refused_run(change, "a scratch file system of under 1 GiB")
 
     def test_a_pilot_with_nvrm_lines(self):
         self.refused_run(lambda r: {**r, "nvrm": {**r["nvrm"], NRS.PILOT: 1}}, "the pilots' kernel logs")

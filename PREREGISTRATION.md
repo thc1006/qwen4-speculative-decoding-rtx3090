@@ -8198,14 +8198,18 @@ Three pilot chains ran before it. The first, on 303fdc8 from 18:26:33 on
 2026-12-15, wrote `results/pilot/nload_20261215_182733`, which passed its
 control; its `kernel.log` holds 3 NVRM lines, each a `NV_ERR_NO_MEMORY`
 failure. At the time about 14 GB of agents' copies of the repository were in
-the scratch directory, a tmpfs held in the host's memory. The pilot is kept as
-the record of those lines, and the chains after it log the host's available
-memory. The second, on the same commit, stopped at the driver's preflight
-before any request: a test of the runner's suite failed because the first
-pilot's directory existed in the working tree (fixed in PR #60). The third, on
-the run's commit, wrote `results/pilot/nload_20261215_215608`, the pilot the
-run names; its `kernel.log` holds 0 NVRM lines. The chain scripts and their
-logs are in `results/chain_n_20261215`.
+the scratch directory, a tmpfs held in the host's memory. The second, on the
+same commit, stopped at the driver's preflight before any request: a test of
+the runner's suite failed because the first pilot's directory existed in the
+working tree (fixed in PR #60). The third, on the run's commit, wrote
+`results/pilot/nload_20261215_215608`, the pilot the run names; its
+`kernel.log` holds 0 NVRM lines. The copies had been removed before the second
+chain: it, the third and the run's chain logged `/tmp`, which holds the
+scratch directory, with 498, 499 and 499 MiB in use when they started. The
+third pilot, the next to send requests after the removal, logged no NVRM line;
+no other test of the cause was made. The first pilot is kept as the record of
+those lines. The chain scripts and their logs are in
+`results/chain_n_20261215`.
 
 **Requests and crashes.** 3,600 of 3,600 requests counted: six arms, six
 blocks, 100 prompts, each at its first attempt, so both retry rounds had
@@ -8232,7 +8236,8 @@ depth 2.
 **Q3.** Qwen4 at depth 2 against Qwen3.6 at depth 2: 0.7223 (0.7124 to
 0.7323), 95 %: Qwen4's file is slower. With Q1 that reads, as registered, as
 Qwen4's file slower than Qwen3.6's both without speculation and at their
-settings, on this host and build. The settings were chosen on this run's data.
+settings, on this host and build. The settings were chosen on this run's data,
+which favours the arm chosen; Q3 is read with that in mind.
 
 **Q4.** Qwen4's gain at depth 2 over Qwen3.6's: 0.9525 (0.9399 to 0.9653),
 95 %: Qwen4's gain is smaller. It compares these two files' MTP layers, which

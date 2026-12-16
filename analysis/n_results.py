@@ -161,7 +161,9 @@ def run_facts(run: Path) -> dict:
         need(m is not None, f"{d.name}'s chain log has no start line")
         done = re.search(r"\] done \((?:pilot|n1) rc=(\d+)\)$", log.rstrip("\n"))
         need(done is not None, f"{d.name}'s chain log has no end line")
-        r["chain"][d.name] = (m.group(1), m.group(2), int(done.group(1)), "REFUSED: the runner's tests do not pass" in log)
+        used = re.search(r"\] memory \(start\): .*?/tmp used (\d+) MiB$", log, re.M)
+        r["chain"][d.name] = (m.group(1), m.group(2), int(done.group(1)), "REFUSED: the runner's tests do not pass" in log,
+                              int(used.group(1)) if used else None)
     r["nvrm"] = {p: sum("NVRM" in x for x in (ROOT / p / "kernel.log").read_text(encoding="utf-8").splitlines())
                  for p in (FIRST_PILOT, PILOT)}
     r["oom"] = sum("NVRM" in x and "Out of memory" in x
@@ -255,6 +257,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     need(c_run[1] == c_pilot[1] == r["commit"] and c_first[1] == c_refused[1] != r["commit"]
          and (c_first[2], c_refused[2], c_pilot[2], c_run[2]) == (0, 1, 0, 0) and c_refused[3]
          and not (c_first[3] or c_pilot[3] or c_run[3]), "the chains' commits and ends are not as the text says")
+    tmp = [c[4] for c in (c_refused, c_pilot, c_run)]
+    need(c_first[4] is None and all(x is not None and x < 1024 for x in tmp),
+         "the chains after the first do not log a scratch file system of under 1 GiB")
     need(r["nvrm"][PILOT] == 0 and r["nvrm"][FIRST_PILOT] == r["oom"] > 0, "the pilots' kernel logs are not as the text says")
 
     out: dict[str, str] = {}
@@ -274,11 +279,14 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"Three pilot chains ran before it. The first, on {c_first[1][:7]} from {c_first[0][11:]} on",
         f"{c_first[0][:10]}, wrote `{FIRST_PILOT}`, which passed its control; its `kernel.log` holds",
         f"{r['nvrm'][FIRST_PILOT]} NVRM lines, each a `NV_ERR_NO_MEMORY` failure. At the time about 14 GB of agents'",
-        "copies of the repository were in the scratch directory, a tmpfs held in the host's memory. The pilot is",
-        "kept as the record of those lines, and the chains after it log the host's available memory. The second,",
-        "on the same commit, stopped at the driver's preflight before any request: a test of the runner's suite",
-        "failed because the first pilot's directory existed in the working tree (fixed in PR #60). The third, on the run's commit,",
-        f"wrote `{PILOT}`, the pilot the run names; its `kernel.log` holds {r['nvrm'][PILOT]} NVRM lines. The chain",
+        "copies of the repository were in the scratch directory, a tmpfs held in the host's memory. The second, on",
+        "the same commit, stopped at the driver's preflight before any request: a test of the runner's suite failed",
+        "because the first pilot's directory existed in the working tree (fixed in PR #60). The third, on the run's",
+        f"commit, wrote `{PILOT}`, the pilot the run names; its `kernel.log` holds {r['nvrm'][PILOT]} NVRM lines. The",
+        "copies had been removed before the second chain: it, the third and the run's chain logged `/tmp`, which",
+        f"holds the scratch directory, with {listed(str(x) for x in tmp)} MiB in use when they started. The third",
+        "pilot, the next to send requests after the removal, logged no NVRM line; no other test of the cause was",
+        "made. The first pilot is kept as the record of those lines. The chain",
         f"scripts and their logs are in `{CHAIN}`."))
     res.append(para(
         f"**Requests and crashes.** {n(int(counted))} of {n(int(total))} requests counted: six arms, six blocks,",
@@ -301,7 +309,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     res.append(para(
         f"**Q3.** Qwen4 at depth 2 against Qwen3.6 at depth 2: {interval(q3)}, 95 %: Qwen4's file is slower.",
         "With Q1 that reads, as registered, as Qwen4's file slower than Qwen3.6's both without speculation and at",
-        "their settings, on this host and build. The settings were chosen on this run's data."))
+        "their settings, on this host and build. The settings were chosen on this run's data, which favours the",
+        "arm chosen; Q3 is read with that in mind."))
     res.append(para(
         f"**Q4.** Qwen4's gain at depth 2 over Qwen3.6's: {interval(q4)}, 95 %: Qwen4's gain is smaller. It",
         "compares these two files' MTP layers, which unsloth quantised differently, not the two models' heads at",
@@ -393,7 +402,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"written wrong. Qwen3.6's MTP arms ran at the power cap in {n(pw[a2_36][0])} of {n(pw[a2_36][1])} and",
         f"{n(pw[a3_36][0])} of {n(pw[a3_36][1])} decode samples, Qwen4's in {pw[a2_4][0]} of {n(pw[a2_4][1])} and",
         f"{pw[a3_4][0]} of {n(pw[a3_4][1])} (described). Prediction 4, Qwen3.6's gain at depth 2 of {r4[0]} to {r4[1]},",
-        f"was wrong ({p4[0]}). No setting changes."))
+        f"was wrong ({p4[0]}). Prediction 5, Qwen4's gain over Qwen3.6's of {r5[0]} to {r5[1]}, hit at the edge of",
+        f"its range ({q4['m']} rounds to {low5}). No setting changes."))
     sec.append(para(
         "These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
         f"[Verdicts and caveats](PREREGISTRATION.md#phase-n-results-{DATE}),",
@@ -401,8 +411,11 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     out["README.md, the Phase N section"] = "\n\n".join(sec)
     out["README.md, the row of phases"] = (
         f"| [N]({ANCHOR}) | How does Qwen4's file compare with Qwen3.6's, each without speculation and with MTP, on "
-        f"one build? | Qwen4's file is slower: {q1['m']} of Qwen3.6's rate without speculation and {q3['m']} at "
-        f"depth 2, both models' setting; Qwen4's MTP gain is smaller ({q4['m']}). These files, this host and build; "
+        f"one build? | Qwen4's file decodes slower: {q1['m']} of Qwen3.6's decode rate without speculation and "
+        f"{q3['m']} at depth 2, both models' setting, each over its own responses (median "
+        f"{n(min(x['tokens'] for x in l36))} to {n(max(x['tokens'] for x in l36))} tokens for Qwen3.6, "
+        f"{n(min(x['tokens'] for x in l4))} to {n(max(x['tokens'] for x in l4))} for Qwen4); Qwen4's MTP gain is "
+        f"smaller ({q4['m']}). These files, this host and build; "
         f"no setting changes. |")
     out["README.md, what it found"] = para(
         "- **Qwen4's file decoded slower than Qwen3.6's, on one upstream build.** Without speculation",
