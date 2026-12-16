@@ -215,9 +215,12 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     p = f["preds"]
     need(p["1"].startswith("correct: 0 of 600") and "within 1.39 to 1.49: correct" in p["2"]
          and "within 1.30 to 1.62: correct" in p["2"] and p["3"].endswith("within 0.92 to 1.07: correct")
-         and p["4"].endswith("outside 1.13 to 1.45: wrong") and p["5"].endswith("within 0.95 to 1.32: correct")
+         and re.search(r"outside [0-9.]+ to [0-9.]+: wrong$", p["4"]) and re.search(r"within [0-9.]+ to [0-9.]+: correct$", p["5"])
          and p["6"].startswith("nothing to score"), "the predictions are not scored as the text says")
-    low5 = Decimal("0.95")
+    # the registered ranges, as the report quotes them
+    r4 = re.search(r"outside ([0-9.]+) to ([0-9.]+): wrong$", p["4"]).groups()
+    r5 = re.search(r"within ([0-9.]+) to ([0-9.]+): correct$", p["5"]).groups()
+    low5 = Decimal(r5[0])
     edge = low5 - Decimal("0.005")                   # the lowest estimate that rounds to the range's low end
     need(Decimal(q4["m"]) >= edge and Decimal(q4["m"]) - edge < Decimal("0.01"), "prediction 5 is not near its edge")
     # lengths: Qwen3.6's responses longer at every depth; first-k in Q1's and Q3's direction
@@ -320,8 +323,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     res.append(para(
         "**Predictions.** 1, the known negative holds: correct. 2, Qwen4's depths 2 and 3 more than 1 % faster",
         f"and in their ranges: correct. 3, Qwen4's depth 2 over depth 3 in its range: correct ({ch4['m']}). 4,",
-        f"Qwen3.6's depth 2 rounding to 1.13 to 1.45: wrong, {p4[0]} rounds to {p4[1]}; it is more than 1 % faster, as",
-        f"predicted. 5, Q4 with both settings at depth 2 rounding to 0.95 to 1.32: correct, {q4['m']} rounds to",
+        f"Qwen3.6's depth 2 rounding to {r4[0]} to {r4[1]}: wrong, {p4[0]} rounds to {p4[1]}; it is more than 1 % faster, as",
+        f"predicted. 5, Q4 with both settings at depth 2 rounding to {r5[0]} to {r5[1]}: correct, {q4['m']} rounds to",
         f"{low5}, the range's low end, which every estimate from {edge} up reaches: near the edge. 6: nothing to",
         "score."))
     pooled = [f["pooled"][k] for k in (f"{B4} against {B36}", f"{a2_36} against {B36}", f"{a2_4} against {B4}",
@@ -389,7 +392,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"{listed(str(g[a][3]) for a in (B36, a2_36, a3_36))} of 60, against Qwen4's 60 of 60: the cap, not code",
         f"written wrong. Qwen3.6's MTP arms ran at the power cap in {n(pw[a2_36][0])} of {n(pw[a2_36][1])} and",
         f"{n(pw[a3_36][0])} of {n(pw[a3_36][1])} decode samples, Qwen4's in {pw[a2_4][0]} of {n(pw[a2_4][1])} and",
-        f"{pw[a3_4][0]} of {n(pw[a3_4][1])} (described). Prediction 4, Qwen3.6's gain at depth 2 of 1.13 to 1.45,",
+        f"{pw[a3_4][0]} of {n(pw[a3_4][1])} (described). Prediction 4, Qwen3.6's gain at depth 2 of {r4[0]} to {r4[1]},",
         f"was wrong ({p4[0]}). No setting changes."))
     sec.append(para(
         "These rates were measured at stock clocks, so they are not comparable with Phases A to F.",

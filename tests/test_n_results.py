@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
@@ -78,8 +79,9 @@ def readme_n_section(text: str) -> str:
 
 def derived() -> set:
     """Decimals the texts carry that neither the report nor the registration prints: the lowest estimate
-    that rounds to prediction 5's low end."""
-    return {"0.945"}
+    that rounds to prediction 5's low end, half a unit of its last place below it."""
+    low = re.search(r"^- 5, Q4 .*?, within ([0-9.]+) to [0-9.]+: ", report(), re.M).group(1)
+    return {str(Decimal(low) - Decimal("0.005"))}
 
 
 def known() -> set:
@@ -88,6 +90,16 @@ def known() -> set:
 
 def readme_parts(t: dict) -> str:
     return "\n".join(v for k, v in t.items() if k.startswith("README.md, "))
+
+
+def readme_committed() -> str:
+    """The README's Phase N parts as committed: its section, its row of phases and its finding."""
+    text = readme()
+    row = [x for x in text.splitlines() if x.startswith(f"| [N]{README_ANCHOR} |")]
+    found = text[text.index("\n## What it found"):text.index("\n## Phases")]
+    bullet = [b for b in found.split("\n- ") if f"[N]{README_ANCHOR}" in b]
+    assert len(row) == 1 and len(bullet) == 1, (row, bullet)
+    return "\n".join([readme_n_section(text), row[0], bullet[0]])
 
 
 class TheRun(unittest.TestCase):
@@ -169,6 +181,17 @@ class TheResults(unittest.TestCase):
             with self.subTest(words=words):
                 self.assertIn(words, res)
 
+    def test_the_ranges_of_predictions_4_and_5_are_the_registrations(self):
+        reg = NR.registered_predictions()
+        lo4, hi4 = (f"{x:.2f}" for x in reg["q36"])
+        lo5, hi5 = (f"{x:.2f}" for x in reg["gain"])
+        res = joined(results_part())
+        self.assertIn(f"4, Qwen3.6's depth 2 rounding to {lo4} to {hi4}: wrong,", res)
+        self.assertIn(f"5, Q4 with both settings at depth 2 rounding to {lo5} to {hi5}: correct,", res)
+        self.assertIn(f"rounds to {lo5}, the range's low end, which every estimate from 0.945 up", res)
+        self.assertIn(f"Prediction 4, Qwen3.6's gain at depth 2 of {lo4} to {hi4}, was wrong",
+                      joined(readme_n_section(readme())))
+
     def test_no_host_name_address_or_scratch_path(self):
         text = results_part() + readme_parts(NRS.texts(RUN))
         self.assertIsNone(re.search(r"debian|\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b|/tmp/|/home/", text))
@@ -177,7 +200,7 @@ class TheResults(unittest.TestCase):
 class TheReadme(unittest.TestCase):
 
     def test_every_decimal_in_the_readmes_phase_n_parts_is_one_the_report_prints_or_the_registration_states(self):
-        self.assertEqual(sorted(set(DECIMAL.findall(joined(readme_parts(NRS.texts(RUN))))) - known()), [])
+        self.assertEqual(sorted(set(DECIMAL.findall(joined(readme_committed()))) - known()), [])
 
     def test_the_section_fits_78_columns_and_the_row_names_its_anchor(self):
         t = NRS.texts(RUN)
@@ -310,6 +333,8 @@ class TheTextsRefuse(unittest.TestCase):
                      "a comparison lost a prompt or block")
 
     def test_a_prediction_scored_otherwise(self):
+        # first a prediction whose range the texts do not read, so the check alone stops the script
+        self.refused([("within 0.92 to 1.07: correct", "within 0.92 to 1.07: wrong")], "the predictions are not scored")
         self.refused([("outside 1.13 to 1.45: wrong", "outside 1.13 to 1.45: correct")], "the predictions are not scored")
         self.refused([("within 0.95 to 1.32: correct", "within 0.95 to 1.32: wrong")], "the predictions are not scored")
 
