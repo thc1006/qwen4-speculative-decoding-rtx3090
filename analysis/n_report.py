@@ -747,7 +747,7 @@ def gates(run_dir: Path, data: dict) -> list[str]:
         for f in sorted(run_dir.glob(f"*/{name}")):
             why.append(f"{f.parent.name} has {f.name}")
     common = common_reason(data["attempts"])
-    if common:
+    if common:  # one reason across the square: the run's, not a request's
         why.append(f"{common[1]} of {common[2]} first attempts answered do not count for one reason, "
                    f"'{common[0]}' (Phase D's \"Stopped runs\", per request)")
     return why
@@ -966,7 +966,10 @@ def described(run_dir: Path, data: dict, gd: Data, fam: dict, grades: dict | Non
                 same += all(NP.text(x) == NP.text(y) for x, y in pairs)
             print(f"- {a}: the same text as {base} in every block in {same} of {seen} prompts")
     print("\n### Every comparison by kind, and over the prompts whose every response ended")
-    ended_all = [t for t in o if t not in out and all(NP.ended(a["row"]) for a in tab.values() if a["tag"] == t)]
+    by_tag: dict = {}
+    for a in tab.values():
+        by_tag.setdefault(a["tag"], []).append(a["row"])
+    ended_all = [t for t in o if t not in out and by_tag.get(t) and all(NP.ended(r) for r in by_tag[t])]
     for c in fam["comps"]:
         parts = [f"{k} {ratio(mean(v for (p, _), v in c['vals'].items() if meta[p].get('kind') == k))}"
                  for k in kinds]
