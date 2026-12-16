@@ -827,7 +827,7 @@ def grades_problem(g: dict, tab: dict, meta: dict) -> str | None:
     if missing:
         a, b, t = missing[0]
         return f"{GRADES} grades {len(need) - len(missing)} of the {len(need)} counted graded requests, not {a} rep{b} {t}"
-    other = [k for k in need if cg[k].get("content_sha256") != content_sha256(tab[k]["row"])]
+    other = [k for k in need if cg.get(k, {}).get("content_sha256") != content_sha256(tab[k]["row"])]
     if other:
         a, b, t = other[0]
         return (f"{GRADES}: {len(other)} grades are of another answer text than their counted request's, the first "

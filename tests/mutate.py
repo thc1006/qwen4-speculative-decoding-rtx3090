@@ -12888,7 +12888,7 @@ MUTATIONS += [
     ("NR-64 a counted graded request without its grade is accepted", _NRP, '    if missing:', '    if False:',
      _NRT + 'TheGrades.test_every_counted_graded_request_needs_its_grade_of_its_own_text'),
     ("NR-65 a grade of another answer text is accepted", _NRP,
-     'other = [k for k in need if cg[k].get("content_sha256") != content_sha256(tab[k]["row"])]', 'other = []',
+     'other = [k for k in need if cg.get(k, {}).get("content_sha256") != content_sha256(tab[k]["row"])]', 'other = []',
      _NRT + 'TheGrades.test_every_counted_graded_request_needs_its_grade_of_its_own_text'),
     ("NR-66 the grades are not held to the run's counted requests", _NRP,
      '        grades_why = grades_problem(grades, tab, data["meta"])', '        grades_why = None',
