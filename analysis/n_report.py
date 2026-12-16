@@ -42,7 +42,9 @@ the build's and the model files' apart (`material`).
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import math
 import re
@@ -470,7 +472,9 @@ class Data:
 
     def first_k(self, arm, ref):
         """arm against ref over the first k tokens of both responses, k the fewer either generated, each read up
-        to the end of the first step that reaches k (bench/i_stream.py's `window_end`)."""
+        to the end of the first step that reaches k (bench/i_stream.py's `window_end`). k is taken per (prompt,
+        block), the two requests of one block; when the known negative holds each arm's response has the same
+        length in every block, and k is the registration's, one per prompt."""
         def at(r, k):
             s = (r.get("stream") or {}).get("steps")
             x = IS.window_end(s, k, r.get("predicted_n")) if isinstance(s, list) else None
@@ -654,22 +658,26 @@ def range_score(c: dict, lo: float, hi: float) -> str:
             f"{'correct' if ok else 'wrong'}")
 
 
-def predictions(fam: dict, kn: dict, gated: bool) -> list[tuple[str, str]]:
-    """Each registered prediction scored as the section says: prediction 1 on the counts, any other not scored
-    when a comparison it uses is not judged or gives no verdict, a range on the point estimate rounded to two
-    decimals, a direction on the verdict."""
+def predictions(fam: dict, kn: dict, gated: bool, material: list[str] | None = None) -> list[tuple[str, str]]:
+    """Each registered prediction scored as the section says: prediction 1 on the counts, whatever the families
+    give, in a run without verdicts too when its prompt file, build and model files are the registered ones (as
+    earlier phases score it); any other not scored when a comparison it uses is not judged or gives no verdict,
+    a range on the point estimate rounded to two decimals, a direction on the verdict."""
     reg = registered_predictions()
     if reg is None:
         return [("the predictions", "not scored: the registration's numbered list does not read, each line once")]
-    if gated:
-        return [("the predictions", "not scored: no verdicts in this run")]
     out = []
-    if kn["holds"] is None:
+    if gated and material:
+        out.append(("1, the known negative holds", f"not scored: {material[0]}"))
+    elif kn["holds"] is None:
         out.append(("1, the known negative holds", "not scored: the known negative is not judged"))
     else:
         out.append(("1, the known negative holds",
                     f"{'correct' if kn['holds'] else 'wrong'}: {len(kn['differing'])} of {kn['judged']} judged pairs "
                     f"of arm and prompt differ, at most {NP.KN_SHARE * kn['judged']:.2f} allowed"))
+    if gated:
+        out.append(("2 to 6", "not scored: no verdicts in this run"))
+        return out
 
     def depth(m, d, lo, hi):
         c = fam["q2"][(m, d)]
@@ -713,6 +721,8 @@ def gates(run_dir: Path, data: dict) -> list[str]:
     pc = re.search(r"^positive control: pass \S*/nload_\d{8}_\d{6} pilot commit ([0-9a-f]{40}) run commit "
                    r"([0-9a-f]{40})$", env, re.M)
     git = re.search(r"^git: ([0-9a-f]{40}) ", env, re.M)
+    if not re.search(r"^git: [0-9a-f]{40} 0 modified tracked files$", env, re.M):
+        why.append("env.txt does not record the run's commit with no tracked file modified")
     if not pc:
         why.append("env.txt records no passing control from a Phase N load pilot")
     elif not (git and git.group(1) == pc.group(2)):
@@ -773,7 +783,45 @@ def read_grades(run_dir: Path) -> tuple[dict | None, str | None]:
         return None, f"{GRADES} grades run {g.get('run')!r}, not {run_dir.name}"
     if not g["graded"]:
         return None, f"{GRADES} grades no response"
+    bad = [x for x in g["graded"] if not complete(x)]
+    if bad:
+        return None, (f"{GRADES} holds {len(bad)} grades without a whole key (dir, arm, block, tag and attempt, "
+                      f"the block a number), the first {json.dumps({k: bad[0].get(k) for k in KEY} if isinstance(bad[0], dict) else bad[0])}")
     return g, None
+
+
+KEY = ("dir", "arm", "block", "tag", "attempt")
+GRADED_KINDS = ("math", "code")          # the prompt list's kinds the grader grades: GSM8K and HumanEval
+
+
+def is_int(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def complete(x) -> bool:
+    return (isinstance(x, dict) and all(isinstance(x.get(k), str) and x[k] for k in ("dir", "arm", "tag"))
+            and is_int(x.get("block")) and is_int(x.get("attempt")))
+
+
+def content_sha256(row: dict) -> str:
+    return hashlib.sha256((row.get("content") or "").encode("utf-8")).hexdigest()
+
+
+def grades_problem(g: dict, tab: dict, meta: dict) -> str | None:
+    """Why grades read whole are still not this run's: a counted request of a graded prompt without its grade,
+    or a grade whose content_sha256 is not its counted request's answer text."""
+    cg = counted_grades(g, tab)
+    need = [k for k in sorted(tab) if (meta.get(k[2]) or {}).get("kind") in GRADED_KINDS]
+    missing = [k for k in need if k not in cg]
+    if missing:
+        a, b, t = missing[0]
+        return f"{GRADES} grades {len(need) - len(missing)} of the {len(need)} counted graded requests, not {a} rep{b} {t}"
+    other = [k for k in need if cg[k].get("content_sha256") != content_sha256(tab[k]["row"])]
+    if other:
+        a, b, t = other[0]
+        return (f"{GRADES}: {len(other)} grades are of another answer text than their counted request's, the first "
+                f"{a} rep{b} {t}")
+    return None
 
 
 def round_of(d: str) -> str | None:
@@ -897,8 +945,11 @@ def described(run_dir: Path, data: dict, gd: Data, fam: dict, grades: dict | Non
     print("\n## Described, not judged")
     print("\n### Pooled beside per prompt (each arm's tokens over its decode time summed over the comparison's pairs)")
     for c in fam["comps"]:
+        # over the (prompt, block) pairs the estimate keeps, so that both sit on the same prompts
+        kept = set(c["est"]["docs"])
+        keys = sorted(k for k in c["vals"] if k[0] in kept)
         print(f"- {c['label']}: per prompt {ratio(c['est']['m'])}, pooled "
-              f"{D.fmt(pooled(gd, c['arms'], sorted(c['vals'])), '.4f')} over {len(c['vals'])} request pairs")
+              f"{D.fmt(pooled(gd, c['arms'], keys), '.4f')} over {len(keys)} request pairs")
     print("\n### Over the first k tokens of both responses (k the fewer either generated)")
     for c in (fam["q1"], fam["q3"]):
         vals, gone = gd.first_k(*c["arms"])
@@ -1080,9 +1131,13 @@ def analyse(run_dir: Path, data: dict) -> dict:
     gated = bool(why)
     fam = families(gd, failing, gated, kn["state"])
     grades, grades_why = read_grades(run_dir)
+    if grades is not None:
+        grades_why = grades_problem(grades, tab, data["meta"])
+        if grades_why:
+            grades = None
     return {"tab": tab, "out": out, "gd": gd, "why": why, "rule": rule, "failing": failing, "kn": kn,
-            "gated": gated, "fam": fam, "preds": predictions(fam, kn, gated), "grades": grades,
-            "grades_why": grades_why}
+            "gated": gated, "fam": fam, "preds": predictions(fam, kn, gated, data.get("material")),
+            "grades": grades, "grades_why": grades_why}
 
 
 def reading(run_dir: Path, data: dict) -> int:
@@ -1148,6 +1203,11 @@ def reading(run_dir: Path, data: dict) -> int:
         print(f"- {NP.NAME[m]}: eligible depths {', '.join(map(str, el)) or 'none'}; the choice "
               f"{fam['choice'][m]['verdict'] or 'not judged'}; setting {setting_name(fam['setting'][m])}")
     print(f"- Q1 and Q3 together: {fam['both'] or 'no statement about both'}")
+    print("- Q3 is read with this in mind: each model's setting is chosen on this run's data, which favours the arm "
+          "chosen")
+    print("- Q4 is read with this in mind: the depths compared were chosen on this run's data, which favours each "
+          "model's gain; it compares these two files' MTP layers, which unsloth quantised differently, not the two "
+          "models' heads at equal precision")
     print("\n## Decision (none: every outcome leaves later phases' settings as they are)")
     for line in decision_lines(fam, kn["state"], R["failing"], R["gated"]):
         print(f"- the README says: {line}")
@@ -1173,17 +1233,29 @@ def main(argv: list[str]) -> int:
         return 2
     run_dir = Path(argv[0])
     try:
-        try:
-            data = load(run_dir)
-        except SystemExit as e:
-            print(f"\nNo verdicts: {e}.")
-            return 1
-        return reading(run_dir, data)
+        data = load(run_dir)
+    except SystemExit as e:
+        # the loader's refusal: a run it cannot read, no verdicts
+        print(f"\nNo verdicts: {e}.")
+        return 1
     except Exception:  # noqa: BLE001 - a crash is the report's, never a result: its own status
-        sys.stdout.flush()
-        traceback.print_exc(file=sys.stderr)
-        print(f"n_report.py crashed: exit {CRASHED}, not a report", file=sys.stderr)
-        return CRASHED
+        return crashed()
+    # the whole report is written to a buffer and printed only once it is complete: a crash, or a SystemExit
+    # from anything it reads after the loader, leaves nothing on standard output and exits CRASHED
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            rc = reading(run_dir, data)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return crashed()
+    sys.stdout.write(buf.getvalue())
+    return rc
+
+
+def crashed() -> int:
+    traceback.print_exc(file=sys.stderr)
+    print(f"n_report.py crashed: exit {CRASHED}, not a report", file=sys.stderr)
+    return CRASHED
 
 
 if __name__ == "__main__":

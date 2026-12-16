@@ -520,6 +520,10 @@ class TheGrading(unittest.TestCase):
             got = NG.grade(run, ts)
         self.assertEqual(len(got), 4)
         by = {(g["block"], g["tag"], g["attempt"]): g for g in got}
+        # each grade names the answer text it graded
+        self.assertEqual(by[(0, "gsm1_math", 1)].get("content_sha256"),
+                         hashlib.sha256("It is 7,300. Check: 73.".encode("utf-8")).hexdigest())
+        self.assertEqual(by[(1, "he0_code", 1)].get("content_sha256"), hashlib.sha256(b"no code").hexdigest())
         self.assertEqual((by[(0, "gsm1_math", 1)]["strict"], by[(0, "gsm1_math", 1)]["lenient"]), (False, True))
         self.assertTrue(by[(0, "he0_code", 1)]["passed"])
         self.assertEqual((by[(1, "he0_code", 1)]["passed"], by[(1, "he0_code", 1)]["why"]), (False, "no Python block"))

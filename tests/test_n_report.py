@@ -24,6 +24,7 @@ import tests.test_phase_n as TN
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
+import a_report as A  # noqa: E402
 import h_report as H  # noqa: E402
 import n_builds as NB  # noqa: E402
 import n_predictions as NP  # noqa: E402
@@ -53,17 +54,22 @@ def noise(arm: str, i: int, b: int) -> float:
 
 
 def make_tab(eff: dict | None = None, alt: dict | None = None, order=ORDER, skip=None, text=None, tokens=None,
-             finish=None) -> dict:
-    """Counted requests for every arm, block and prompt: log rate noise + eff[arm] + alt[arm] times +1 for an
-    even prompt and -1 for an odd one (an effect whose mean over 100 prompts is 0)."""
+             finish=None, quiet: bool = False) -> dict:
+    """Counted requests for every arm, block and prompt: log rate noise + a prompt term of each arm's own +
+    eff[arm] + alt[arm] times +1 for an even prompt and -1 for an odd one (an effect whose mean over 100 prompts
+    is 0). `quiet`: no noise and no prompt term, so that an interval's width is the alternation's alone."""
     eff, alt = eff or {}, alt or {}
+    # each residue of (i * 7 + c) % 5 occurs 20 times over 100 prompts: the prompt term's mean is 0
+    nz = (lambda arm, i, b: 0.0) if quiet else noise
+    term = (lambda arm, i: 0.0) if quiet else (lambda arm, i: 0.002 * (((i * 7 + IDX[arm] * 2) % 5) - 2))
     tab = {}
     for i, t in enumerate(order):
         for b in range(NR.REPEATS):
             for arm in ARMS:
                 if skip and skip(arm, b, t):
                     continue
-                lr = noise(arm, i, b) + eff.get(arm, 0.0) + alt.get(arm, 0.0) * (1 if i % 2 == 0 else -1) + 0.001 * i
+                lr = (nz(arm, i, b) + term(arm, i) + eff.get(arm, 0.0) + alt.get(arm, 0.0) * (1 if i % 2 == 0 else -1)
+                      + 0.001 * i)
                 n = tokens(arm, b, t) if tokens else 1000
                 ms = n / math.exp(lr)
                 rr, cc = text(arm, b, t) if text else ("thinking", "the answer")
@@ -102,6 +108,46 @@ class TheQuestions(unittest.TestCase):
                 self.assertEqual(c["level"], NP.Q1_LEVEL)
                 self.assertEqual(c["arms"], (B4, B36))
 
+    # A quiet table whose one comparison alternates by +s and -s about mu over the 100 prompts and is the same in
+    # every block: the per-prompt means are mu +- s, their sample variance 100 s^2 / 99, so the standard error is
+    # s / sqrt(99) with 99 degrees of freedom (the block term is 0). With s = 0.0478, se = 0.0048041; t at 0.975
+    # and 99 df is 1.9842, at 0.9875 2.2760, at 0.99375 2.5442.
+    S = 0.0478
+
+    def test_the_choice_at_its_level_one_sided_97_5(self):
+        """depth 2 over depth 3 about 0.97: its one-sided 97.5 % upper bound, log 0.97 + 1.9842 se, is 0.9793,
+        below 0.98, so depth 3 is the setting; at one-sided 98.75 %, log 0.97 + 2.2760 se, it would be 0.9807,
+        above 0.98, and the setting depth 2."""
+        for m in NP.MODELS:
+            with self.subTest(model=m):
+                a2, a3 = NP.arm(m, 2), NP.arm(m, 3)
+                f = fam_of(make_tab({a3: BIG, a2: BIG + math.log(0.97)}, {a2: self.S}, quiet=True))
+                c = f["choice"][m]
+                self.assertEqual(c["arms"], (a2, a3))
+                self.assertAlmostEqual(math.exp(c["est"]["m"]), 0.97, places=6)
+                self.assertAlmostEqual(c["est"]["df"], 99, places=3)
+                self.assertAlmostEqual(math.exp(c["est"]["hi"]), 0.9793, places=4)
+                self.assertEqual(c["verdict"], "depth 2 more than 2 % slower")
+                self.assertEqual(f["setting"][m], 3)
+                _, hi = A.interval(c["est"]["m"], c["est"]["se"], c["est"]["df"], NP.CHOICE_ONE_SIDED)
+                self.assertAlmostEqual(math.exp(hi), 0.9807, places=3)
+                self.assertGreater(math.exp(hi), NP.NEAR)
+
+    def test_q2_eligibility_at_its_level_98_75(self):
+        """depth 2 over no speculation exp(0.0208): at 98.75 % its lower end, 0.0208 - 2.5442 se, is 1.0086, not
+        above 1.01: faster and not eligible; at 95 %, 0.0208 - 1.9842 se, it would be 1.0113, eligible."""
+        for m in NP.MODELS:
+            with self.subTest(model=m):
+                a2 = NP.arm(m, 2)
+                f = fam_of(make_tab({a2: 0.0208}, {a2: self.S}, quiet=True))
+                c = f["q2"][(m, 2)]
+                self.assertEqual(c["verdict"], "faster")
+                self.assertAlmostEqual(math.exp(c["est"]["lo"]), 1.0086, places=3)
+                self.assertFalse(f["eligible"][m][2])
+                self.assertEqual(f["setting"][m], 0)
+                lo, _ = A.interval(c["est"]["m"], c["est"]["se"], c["est"]["df"], NP.Q1_LEVEL)
+                self.assertGreater(math.exp(lo), NP.WORTH)
+
     def test_q2_each_model_and_depth_each_way(self):
         for m, a in (("qwen4", A4), ("qwen36", A36)):
             for d in NP.DEPTHS:
@@ -115,6 +161,11 @@ class TheQuestions(unittest.TestCase):
                         self.assertEqual(c["verdict"], want)
                         self.assertEqual(c["level"], NP.Q2_LEVEL)
                         self.assertEqual(f["eligible"][m][d], elig, (m, d, math.exp(c["est"]["lo"])))
+                        if g == SMALL:
+                            # faster and not eligible: its lower end between 1 and 1.01, its estimate above 1.01
+                            self.assertGreater(math.exp(c["est"]["lo"]), 1.0)
+                            self.assertLess(math.exp(c["est"]["lo"]), NP.WORTH)
+                            self.assertGreater(math.exp(c["est"]["m"]), NP.WORTH)
         self.assertAlmostEqual(NP.Q2_LEVEL, 0.9875)
 
     def test_each_models_setting_by_phase_as_rule(self):
@@ -297,11 +348,11 @@ class ThePredictions(unittest.TestCase):
         with mock.patch.object(NR, "section", lambda: sec + " " + line):
             self.assertIsNone(NR.registered_predictions())
 
-    def scored(self, eff, alt=None, gated=False, kn_state=None, tab=None):
+    def scored(self, eff, alt=None, gated=False, kn_state=None, tab=None, material=None):
         tab = tab or make_tab(eff, alt)
         kn = NR.known_negative(tab, ORDER)
         f = fam_of(tab, gated=gated, kn=kn_state or kn["state"])
-        return dict(NR.predictions(f, kn, gated)), f
+        return dict(NR.predictions(f, kn, gated, material)), f
 
     def test_each_prediction_scored_both_ways(self):
         ok = gains({2: math.log(1.44), 3: math.log(1.40)}, {2: math.log(1.20), 3: math.log(1.10)})
@@ -327,8 +378,19 @@ class ThePredictions(unittest.TestCase):
                          "not scored: the settings are not both depth 2 (Qwen4 MTP at depth 3, Qwen3.6 no speculation)")
 
     def test_not_scored_without_verdicts(self):
+        # a run without verdicts: prediction 1 is scored on the counts, whatever the families give, when the
+        # prompt file, the build and the model files are the registered ones; the others are not scored
         p, _ = self.scored(gains(), gated=True)
-        self.assertEqual(p, {"the predictions": "not scored: no verdicts in this run"})
+        self.assertEqual(p, {"1, the known negative holds": "correct: 0 of 600 judged pairs of arm and prompt differ, "
+                                                            "at most 6.00 allowed",
+                             "2 to 6": "not scored: no verdicts in this run"})
+        p, _ = self.scored(gains(), gated=True, material=["sq1 ran the prompt file of sha256 '0', the registration 'x'"])
+        self.assertEqual(p, {"1, the known negative holds": "not scored: sq1 ran the prompt file of sha256 '0', the "
+                                                            "registration 'x'",
+                             "2 to 6": "not scored: no verdicts in this run"})
+        tab = make_tab(skip=lambda a, b, t: a == B36 and t in ORDER[:11] and b in (0, 1))
+        p, _ = self.scored(None, tab=tab, gated=True)
+        self.assertEqual(p["1, the known negative holds"], "not scored: the known negative is not judged")
         tab = make_tab(gains({2: BIG, 3: BIG}, {2: BIG, 3: BIG}),
                        text=lambda a, b, t: ("thinking", f"answer {b}") if t in ORDER[:7] and a == B4
                        else ("thinking", "the answer"))
@@ -416,6 +478,8 @@ class TheGates(unittest.TestCase):
             (lambda: self.env("checked: 3 files", "checked: 2 files"),
              "env.txt does not record the three model files hashed against their registered sha256"),
             (lambda: (self.d / "gpu_state_after.txt").unlink(), "the clock-state check at the end of the run is not recorded"),
+            (lambda: self.env(" 0 modified tracked files", " 2 modified tracked files"),
+             "env.txt does not record the run's commit with no tracked file modified"),
             (lambda: (self.d / "STOPPED.txt").write_text("x"), "the run has STOPPED.txt"),
             (lambda: (self.d / "OFFSETS_NOT_RESTORED").write_text("x"), "the run has OFFSETS_NOT_RESTORED"),
         ]
@@ -478,6 +542,43 @@ class TheGrades(unittest.TestCase):
         self.put(json.dumps(g))
         got, w = NR.read_grades(self.d)
         self.assertEqual((got, w), (g, None))
+
+    def test_grades_without_a_whole_key_are_refused(self):
+        # a square record's block null, as analysis/n_grade.py wrote it before it read the block from "repeat"
+        base = {"dir": "sq1", "arm": B4, "block": 0, "tag": ORDER[0], "attempt": 1}
+        for k, v in (("block", None), ("block", "0"), ("block", True), ("attempt", None), ("dir", ""), ("arm", None),
+                     ("tag", 3)):
+            with self.subTest(key=k, value=v):
+                self.put(json.dumps({"run": self.d.name, "graded": [base, {**base, k: v}]}))
+                got, w = NR.read_grades(self.d)
+                self.assertIsNone(got)
+                self.assertIn("n_grade.json holds 1 grades without a whole key", w)
+        self.put(json.dumps({"run": self.d.name, "graded": [base]}))
+        self.assertEqual(NR.read_grades(self.d)[1], None)
+
+    def test_every_counted_graded_request_needs_its_grade_of_its_own_text(self):
+        kinds = {t: (META[t] or {}).get("kind") for t in ORDER}
+        math_t = next(t for t in ORDER if kinds[t] == "math")
+        code_t = next(t for t in ORDER if kinds[t] == "code")
+        other_t = next(t for t in ORDER if kinds[t] not in NR.GRADED_KINDS)
+        tab = {}
+        for t in (math_t, code_t, other_t):
+            tab[(B4, 0, t)] = {"round": "sq1", "arm": B4, "block": 0, "tag": t, "attempt": 1,
+                               "row": {"content": f"the answer to {t}"}}
+
+        def grade(t, text=None):
+            return {"dir": "sq1", "arm": B4, "block": 0, "tag": t, "attempt": 1,
+                    "content_sha256": NR.content_sha256({"content": text or f"the answer to {t}"})}
+        g = {"graded": [grade(math_t), grade(code_t)]}
+        self.assertIsNone(NR.grades_problem(g, tab, META))
+        g = {"graded": [grade(math_t)]}
+        self.assertEqual(NR.grades_problem(g, tab, META),
+                         f"n_grade.json grades 1 of the 2 counted graded requests, not {B4} rep0 {code_t}")
+        g = {"graded": [grade(math_t), grade(code_t, "another answer")]}
+        self.assertEqual(NR.grades_problem(g, tab, META),
+                         f"n_grade.json: 1 grades are of another answer text than their counted request's, the first "
+                         f"{B4} rep0 {code_t}")
+        self.assertEqual(set(NR.GRADED_KINDS), {"math", "code"})
 
     def test_a_grade_is_matched_to_its_counted_request(self):
         t = ORDER[0]
@@ -625,6 +726,53 @@ class TheReport(unittest.TestCase):
                 rc, out2, _ = self.run_report(d, order=tags)
                 self.assertEqual(rc, 0)
                 self.assertNotIn("The grades were refused", out2)
+
+    def test_a_crash_after_the_families_are_printed_leaves_nothing_on_standard_output(self):
+        for exc in (KeyError("steps"), SystemExit("docs/weights/n_files.json: the architectures are x and y")):
+            with self.subTest(exc=type(exc).__name__):
+                with mock.patch.object(NR, "described", mock.Mock(side_effect=exc)):
+                    try:
+                        rc, out, err = self.run_report(self.kit.dir, order=self.kit.tags)
+                    except SystemExit as e:
+                        self.fail(f"main() let a SystemExit out: {e}")
+                self.assertEqual(rc, NR.CRASHED)
+                self.assertEqual(out, "")
+                self.assertIn("n_report.py crashed: exit 3, not a report", err)
+                self.assertIn(type(exc).__name__, err)
+
+    def test_grades_that_are_not_the_runs_whole_are_refused(self):
+        tags = self.kit.tags
+        d = self.kit.copy()
+        kinds = tuple(sorted({META[t]["kind"] for t in tags}))
+        recs = {}
+        for f in sorted((d / "sq1").glob("*__rep*.json")):
+            r = json.loads(f.read_text())
+            recs[(r["arm"], r["repeat"])] = r
+
+        def grade(arm, b, t, block="b"):
+            r = recs[(arm, b)]
+            row = next(x for x in r["rows"] if x["tag"] == t)
+            return {"dir": "sq1", "arm": arm, "block": b if block == "b" else block, "tag": t,
+                    "attempt": row["attempt"], "kind": "gsm8k", "strict": True, "lenient": True,
+                    "content_sha256": NR.content_sha256(row)}
+        every = [grade(a, b, t) for (a, b) in sorted(recs) for t in tags]
+        self.assertEqual(len(every), 72)
+        for graded, rc_want, why in (
+                (every, 0, None),
+                (every[:-1], 1, "n_grade.json grades 71 of the 72 counted graded requests"),
+                ([dict(x, block=None) if x["dir"] == "sq1" else x for x in every], 1,
+                 "n_grade.json holds 72 grades without a whole key")):
+            with self.subTest(why=why):
+                (d / NR.GRADES).write_text(json.dumps({"run": d.name, "graded": graded}))
+                with mock.patch.object(NR, "GRADED_KINDS", kinds):
+                    rc, out, err = self.run_report(d, order=tags)
+                self.assertEqual(err, "")
+                self.assertEqual(rc, rc_want)
+                if why:
+                    self.assertIn(f"\nThe grades were refused: {why}", out)
+                else:
+                    self.assertNotIn("The grades were refused", out)
+                    self.assertIn(f"- {B4}: GSM8K strict 12 and lenient 12 of 12", out)
 
     def test_a_crash_of_the_report_is_its_own_status(self):
         out, err = io.StringIO(), io.StringIO()

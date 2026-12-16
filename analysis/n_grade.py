@@ -408,6 +408,8 @@ def grade(run_dir: Path, ts: dict, run=None) -> list[dict]:
         if t is None:
             continue
         g = {k: r[k] for k in ("dir", "arm", "block", "tag", "attempt")}
+        # the answer text graded, so that the report can tell a grade of this response from another's
+        g["content_sha256"] = hashlib.sha256((r["content"] or "").encode("utf-8")).hexdigest()
         if t["kind"] == "gsm8k":
             g.update(kind="gsm8k", **gsm8k(r["content"], t["answer"]))
         else:

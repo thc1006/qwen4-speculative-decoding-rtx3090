@@ -250,14 +250,21 @@ prompts each); NH-52 and NH-143 to NH-174.
   tokens a step and step cost, each depth's text against no speculation,
   every comparison by kind and over the prompts whose every response ended,
   each Qwen4 arm against Phase I's of the same depth, the grades from
-  `RUN_DIR/n_grade.json` (refused when missing, empty, not JSON or another
-  run's), the files' bits per weight, clocks, power and peak memory in decode
-  windows, crashes by arm and class, every Xid line.
-- Exit 0 with every gate passed and the grades read, 1 with a gate failed or
-  the grades refused, 2 for usage, 3 when the report itself crashed.
+  `RUN_DIR/n_grade.json` (refused when missing, empty, not JSON, another
+  run's, a grade without a whole key, a counted GSM8K or HumanEval request
+  without its grade, or a grade whose `content_sha256` is not its counted
+  request's answer text), the files' bits per weight, clocks, power and peak
+  memory in decode windows, crashes by arm and class, every Xid line.
+- Prediction 1 is scored in a run without verdicts too, when its material
+  (prompt file, build, model files) is the registered one.
+- The report is built in a buffer and printed only when it is complete.
+  Exit 0 with every gate passed and the grades read, 1 with a gate failed, the
+  loader refusing the run, or the grades refused, 2 for usage, 3 when the
+  report itself crashed or raised SystemExit after the loader (nothing on
+  standard output).
 - Tests: `tests/test_n_report.py`, built requests for the families, gates
   and predictions both ways, and a square the runner wrote, its rates
-  rewritten, for the report whole and its bytes read twice; NR-1 to NR-57.
+  rewritten, for the report whole and its bytes read twice; NR-1 to NR-70.
 
 ## 6. The grader: `analysis/n_grade.py`
 
