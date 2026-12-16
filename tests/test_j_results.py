@@ -291,25 +291,16 @@ class TheResults(unittest.TestCase):
     def test_the_committed_report_is_the_scripts(self):
         # bytes on both sides, and the chain's copy, written as the run ended, is the same file; in a
         # tree without the prompt files, which are not committed, the report adds one note at its end,
-        # exactly once and only then; in a tree without the two commits' history it gives no verdicts,
-        # for that reason alone, and read with the pilot's commit taken as git shows it in a clone, it is
-        # the committed report
+        # exactly once and only then; in a tree without the two commits' history the pilot's ancestry is
+        # read from docs/pilot_ancestry.json (analysis/g_report.py), so the report is the committed one there
+        # too
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "j_report.py"), str(RUN.relative_to(ROOT))],
                            cwd=ROOT, capture_output=True, timeout=600, env=ENV)
         want = REPORT.read_bytes()
         if not JR.prompt_dir("114688").is_dir():
             want = want[:-1] + NOTE.encode("utf-8")
-        ctl = (RUN / "j_control_check.txt").read_text(encoding="utf-8").split()
-        if history(ctl[4], ctl[7]):
-            self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
-            self.assertEqual(as_the_runs_runner(p.stdout.decode("utf-8")).encode("utf-8"), want)
-        else:
-            self.assertEqual(p.returncode, 1, p.stderr.decode("utf-8", "replace"))
-            first, rest = p.stdout.split(b"\n", 1)
-            self.assertEqual(first, want.split(b"\n", 1)[0])
-            self.assertTrue(rest.startswith(f"\nNo verdicts: env.txt's control: the pilot ran on commit {ctl[4]}, "
-                                            f"which is not an ancestor of the run's {ctl[7]}".encode()), rest[:300])
-            self.assertEqual(rest.split(b"\n")[1].count(b"; "), 0, rest[:300])
+        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
+        self.assertEqual(as_the_runs_runner(p.stdout.decode("utf-8")).encode("utf-8"), want)
         self.assertEqual(as_the_runs_runner(self.report_in_process()).encode("utf-8"), want)
         self.assertEqual(CHAIN_REPORT.read_bytes(), REPORT.read_bytes())
 

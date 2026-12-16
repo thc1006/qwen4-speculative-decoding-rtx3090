@@ -962,7 +962,7 @@ def pilot_commit_problems(pilot: str | None, head: str | None, repo: Path | None
             got = recorded_ancestry().get(f"{pilot} {head}")
             if got is not None:
                 return list(got)
-            return [f"git cannot tell whether the pilot's commit {pilot} is an ancestor of the run's {head} "
+            return [f"the pilot ran on commit {pilot}, which git cannot show is an ancestor of the run's {head} "
                     f"({anc.stderr.strip() or anc.returncode}), and {ANCESTRY_REL} has no answer for the pair: "
                     "this check needs a full clone of the repository"]
     if anc.returncode != 0:
