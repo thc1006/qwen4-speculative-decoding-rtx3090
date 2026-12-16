@@ -281,6 +281,11 @@ def model_problems(man: dict, where: str) -> list[str]:
     return out
 
 
+def runner_sha256() -> str:
+    """bench/retest_runner.py's sha256 in this tree, which a run's manifest records as the runner that ran."""
+    return hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest()
+
+
 def load(run_dir: Path) -> dict:
     """Every attempt of every request, each marked counted or not, with the run's problems;
     SystemExit when the square's manifest cannot be read."""
@@ -306,7 +311,7 @@ def load(run_dir: Path) -> dict:
     problems += manifest_problems(man, "sq1", order, list(ARMS), limit, square=True)
     material += material_problems(man, "sq1", want, tree, reg_prompt, reg_record)
     material += model_problems(man, "sq1")
-    if man.get("runner_sha256") != hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest():
+    if man.get("runner_sha256") != runner_sha256():
         notes.append("the runner that ran is not byte-identical to bench/retest_runner.py in this tree")
     records = {}
     keys = ("target_sha256", "target_files", "alt_target", "alt_target_files", "alt_target2", "alt_target2_files")
@@ -741,16 +746,19 @@ def gates(run_dir: Path, data: dict) -> list[str]:
     b = data.get("build")
     if not b or not re.search(rf"^build's clone: \S+  HEAD {b['commit']}  tree {b['tree']}  status: clean$", env, re.M):
         why.append("env.txt does not record the build's clone at the record's commit and tree with no file modified")
+        data["material"].append("env.txt does not record the build's clone at the record's commit and tree with no file modified")
     _, rec, _ = read_build()
     if not rec or not re.search(rf"^build's record: {re.escape(NB.RECORD_REL)} sha256 {rec}; \d+ files of 1 build, "
                                 rf"0 differences$", env, re.M):
         why.append("env.txt does not record every file of the build with its record's sha256")
+        data["material"].append("env.txt does not record every file of the build with its record's sha256")
     reg = registered_files()
     lines = {"qwen4": "new model file", "qwen36": "Qwen3.6's file", "qwen4-second": "its second file"}
     if reg is None or any(not re.search(rf"^{re.escape(lines[k])}: {re.escape(reg[k][0])} sha256 {reg[k][1]} "
                                         rf"\({reg[k][2]} bytes\)$", env, re.M) for k in lines) \
             or not re.search(r"^model check: checked: 3 files, 3 distinct", env, re.M):
         why.append("env.txt does not record the three model files hashed against their registered sha256")
+        data["material"].append("env.txt does not record the three model files hashed against their registered sha256")
     if not (run_dir / "gpu_state_after.txt").exists():
         why.append("the clock-state check at the end of the run is not recorded")
     for f in ("OFFSETS_NOT_RESTORED", "STOPPED.txt"):

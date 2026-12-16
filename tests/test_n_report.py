@@ -13,6 +13,7 @@ import contextlib
 import io
 import json
 import math
+import re
 import shutil
 import sys
 import unittest
@@ -431,7 +432,8 @@ class TheGates(unittest.TestCase):
         (self.d / "env.txt").write_text(env_text(self.build, self.rec, self.reg))
         for f in ("RUN_COMPLETE", "gpu_state_after.txt"):
             (self.d / f).write_text("x\n")
-        self.data = {"problems": [], "man": {"offsets_zeroed": "2130,9751"}, "build": self.build, "attempts": []}
+        self.data = {"problems": [], "man": {"offsets_zeroed": "2130,9751"}, "build": self.build, "attempts": [],
+                     "material": []}
 
     def gates(self, commit_problems=()):
         with mock.patch.object(NR.G, "pilot_commit_problems", lambda a, b: list(commit_problems)):
@@ -505,6 +507,33 @@ class TheGates(unittest.TestCase):
         shutil.copytree(self.d, d)
         self.d = d
         self.assertEqual(self.gates(), ["env.txt does not record a run that is not a pilot"])
+
+    def test_the_builds_and_the_model_files_lines_are_material(self):
+        """A run gated only because env.txt does not record the build's clone clean, its files the record's or the
+        three model files checked is gated on its material: prediction 1 is not scored either."""
+        tab = make_tab()
+        kn = NR.known_negative(tab, ORDER)
+        f = fam_of(tab, gated=True)
+        for old, new, why in (
+                ("  status: clean", "  status: modified",
+                 "env.txt does not record the build's clone at the record's commit and tree with no file modified"),
+                ("0 differences", "1 differences", "env.txt does not record every file of the build with its record's sha256"),
+                ("checked: 3 files", "checked: 2 files",
+                 "env.txt does not record the three model files hashed against their registered sha256")):
+            with self.subTest(why=why):
+                self.setUp()
+                self.env(old, new)
+                self.assertEqual(self.gates(), [why])
+                self.assertEqual(self.data["material"], [why])
+                p = dict(NR.predictions(f, kn, True, self.data["material"]))
+                self.assertEqual(p["1, the known negative holds"], f"not scored: {why}")
+        # a gate that is not the material's leaves prediction 1 scored
+        self.setUp()
+        self.env("run: n1 ", "run: i1 ")
+        self.assertEqual(len(self.gates()), 1)
+        self.assertEqual(self.data["material"], [])
+        p = dict(NR.predictions(f, kn, True, self.data["material"]))
+        self.assertTrue(p["1, the known negative holds"].startswith("correct: 0 of 600"))
 
     def test_one_reason_across_the_square_is_a_gate(self):
         with mock.patch.object(NR, "common_reason", lambda attempts: ("its stream broke", 90, 100)):
@@ -680,6 +709,8 @@ def fixture_patches(p: dict):
                                           mock.Mock(side_effect=SystemExit("Phase I's run is not the fixture's"))))
         s.enter_context(mock.patch.object(NR.H, "prompt_meta", lambda *a, **k: (list(p["tags"]), meta)))
         s.enter_context(mock.patch.object(NR, "gates", lambda run_dir, data: []))
+        # the runner that wrote the fixture: a later change to bench/retest_runner.py is not the fixture's
+        s.enter_context(mock.patch.object(NR, "runner_sha256", lambda: p["runner_sha256"]))
         yield
 
 
@@ -748,7 +779,8 @@ class TheReport(unittest.TestCase):
                 self.assertTrue(line.endswith(f" | {want} |"), line)
                 self.assertIn("## The known negative\n- holds: 0 of 12 judged pairs", out)
                 for m in NP.MODELS:
-                    # the fake server's depth 3 steps are shorter than its depth 2's: about 0.77 depth 2 over depth 3
+                    # the fake server's depth 3 steps are shorter than its depth 2's: a 64-token response takes
+                    # 280.9385 ms at depth 2 and 217.501 ms at depth 3, depth 2 over depth 3 0.7742
                     self.assertIn(f"- {NP.NAME[m]}: eligible depths 2, 3; the choice depth 2 more than 2 % slower; "
                                   f"setting MTP at depth 3", out)
                 self.assertIn(f"- Q1 and Q3 together: {want}", out)
@@ -836,7 +868,9 @@ class TheReport(unittest.TestCase):
             rec = json.loads(sq1(arm, b).read_text())
             sub = d / f"{rnd}_{arm}_rep{b}"
             sub.mkdir()
-            (sub / "manifest.json").write_text(json.dumps({**man, "order_mode": "cyclic", "repeats": 1, "block": b,
+            # as bench/run_d.sh's n_retry_round runs it: the one arm, one repeat, cyclic, its block and its tags
+            one = {k: ({arm: v[arm]} if isinstance(v, dict) and set(v) == set(ARMS) else v) for k, v in man.items()}
+            (sub / "manifest.json").write_text(json.dumps({**one, "order_mode": "cyclic", "repeats": 1, "block": b,
                                                            "only_tags": [tag]}))
             rec.update(rows=[dict(row, attempt=attempt)], block=b if block is None else block, repeat=0, crashed=[])
             (sub / f"{arm}__rep0.json").write_text(json.dumps(rec))
@@ -849,7 +883,7 @@ class TheReport(unittest.TestCase):
             return row
         # A36(2) block 3: counted in the first retry round; B4 block 1: in the second, its first retry broken too
         good = first(A36(2), 3, t1)
-        retry("retry", A36(2), 3, t1, good, 2)
+        retry("retry", A36(2), 3, t1, good, 1)          # a retry invocation numbers its attempts from 1
         good = first(B4, 1, t2)
         retry("retry", B4, 1, t2, broken(good), 2)
         retry("retry2", B4, 1, t2, good, 3)
@@ -858,7 +892,7 @@ class TheReport(unittest.TestCase):
         with self.kit.patched():
             data = NR.load(d)
         tab = NR.table(data["attempts"])
-        self.assertEqual((tab[(A36(2), 3, t1)]["round"], tab[(A36(2), 3, t1)]["attempt"]), ("retry", 2))
+        self.assertEqual((tab[(A36(2), 3, t1)]["round"], tab[(A36(2), 3, t1)]["attempt"]), ("retry", 1))
         self.assertEqual((tab[(B4, 1, t2)]["round"], tab[(B4, 1, t2)]["attempt"]), ("retry2", 3))
         self.assertEqual(tab[(A4(3), 5, t1)]["round"], "sq1")
         whys = {(a["round"], a["arm"], a["block"], a["tag"], a["attempt"]): a["why"] for a in data["attempts"]}
@@ -867,8 +901,14 @@ class TheReport(unittest.TestCase):
         self.assertEqual(whys[("retry2", B4, 1, t2, 3)], "")
         self.assertIn(f"retry_{A4(3)}_rep5/{A4(3)}__rep0.json records block 4, not 5", data["problems"])
         self.assertEqual([x for x in data["problems"] if "hashed other model files than sq1" in x], [])
+        # the retry's manifest in n_retry_round's shape: nothing but the kit's own fields differs from the registration
+        sub = f"retry_{A36(2)}_rep3"
+        mine = sorted(re.match(rf"{sub} manifest (\S+) is", x).group(1) for x in data["problems"]
+                      if x.startswith(f"{sub} manifest "))
+        self.assertEqual([k for k in mine if k not in ("threads", "pin_cpus", "port")], [], mine)
+        self.assertEqual([x for x in data["problems"] if x.startswith(f"{sub} ") and " manifest " not in x], [])
         # the grades of the counted attempts, matched by their round's directory
-        g = {"graded": [{"dir": f"retry_{A36(2)}_rep3", "arm": A36(2), "block": 3, "tag": t1, "attempt": 2, "k": "r"},
+        g = {"graded": [{"dir": f"retry_{A36(2)}_rep3", "arm": A36(2), "block": 3, "tag": t1, "attempt": 1, "k": "r"},
                         {"dir": f"retry2_{B4}_rep1", "arm": B4, "block": 1, "tag": t2, "attempt": 3, "k": "r2"},
                         {"dir": "sq1", "arm": A36(2), "block": 3, "tag": t1, "attempt": 1, "k": "first"}]}
         got = NR.counted_grades(g, tab)
