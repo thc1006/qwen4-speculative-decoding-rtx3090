@@ -220,8 +220,51 @@ What decides whether a request counts and what the retry rounds send again:
 Phase I's row rules, `server_problem` above, the manifest against the
 registered run, the material (prompt file, record, build, three files).
 `step_counts_missing`: a counted MTP request without the step counts is noted.
-The report itself is not written. Tests: `TheLoader` (a square the runner
-wrote: six arms, six blocks, two prompts each); NH-52 and NH-143 to NH-174.
+Tests: `TheLoader` (a square the runner wrote: six arms, six blocks, two
+prompts each); NH-52 and NH-143 to NH-174.
+
+## 5b. The report: `analysis/n_report.py RUN_DIR`
+
+- The gates ("Rules", the paragraph after the list): the loader's problems,
+  `RUN_COMPLETE`, a run that is not a pilot and is n1, a passing control of a
+  Phase N load pilot required at the run's commit, the offsets zeroed and
+  every check of the card the zeroed one, the build's clone at the record's
+  commit and tree with nothing modified, every build file its record's, the
+  three model files hashed against the section, the final clock check, no
+  stop, hang, driver gone, missing warm-up or load stop, and no one reason
+  across the square (`gates`).
+- The known negative: `kn_pair` per arm and prompt over its counted blocks'
+  text, reasoning and answer, `kn_holds` over the six arms; when it fails or
+  is not judged, no other verdict (`known_negative`, `families`).
+- Q1, Q2 at 98.75 %, the choice (one-sided 97.5 % bound, `choose`), Q3 on the
+  two settings' arms and Q4 on the four, each with Phase H's estimator, five
+  of six blocks a prompt, at most ten prompts lost; an arm failing the crash
+  rule (each MTP arm against its own model's baseline) judged in nothing
+  (`families`, `crash_rule`).
+- The predictions, their ranges read from the registration's numbered list
+  each once, scored as registered (`predictions`).
+- Described: pooled beside per prompt, Q1 and Q3 over the first k tokens,
+  each arm's lengths, prompt tokens, times to the first streamed token, the
+  last reasoning chunk and the first answer chunk, responses that ended by
+  kind, acceptance and acceptance by draft position, the first addendum's
+  tokens a step and step cost, each depth's text against no speculation,
+  every comparison by kind and over the prompts whose every response ended,
+  each Qwen4 arm against Phase I's of the same depth, the grades from
+  `RUN_DIR/n_grade.json` (refused when missing, empty, not JSON, another
+  run's, a grade without a whole key, a counted GSM8K or HumanEval request
+  without its grade, or a grade whose `content_sha256` is not its counted
+  request's answer text), the files' bits per weight, clocks, power and peak
+  memory in decode windows, crashes by arm and class, every Xid line.
+- Prediction 1 is scored in a run without verdicts too, when its material
+  (prompt file, build, model files) is the registered one.
+- The report is built in a buffer and printed only when it is complete.
+  Exit 0 with every gate passed and the grades read, 1 with a gate failed, the
+  loader refusing the run, or the grades refused, 2 for usage, 3 when the
+  report itself crashed or raised SystemExit after the loader (nothing on
+  standard output).
+- Tests: `tests/test_n_report.py`, built requests for the families, gates
+  and predictions both ways, and a square the runner wrote, its rates
+  rewritten, for the report whole and its bytes read twice, its retry rounds and a committed fixture (`tests/fixtures/n_report_run`, written by `tests/make_n_report_fixture.py`) compared byte for byte under other hash seeds; NR-1 to NR-71.
 
 ## 6. The grader: `analysis/n_grade.py`
 

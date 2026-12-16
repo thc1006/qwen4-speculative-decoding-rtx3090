@@ -391,7 +391,9 @@ def responses(run_dir: Path) -> list[dict]:
         except (OSError, ValueError):
             continue
         for row in d.get("rows") or []:
-            out.append({"dir": rec.parent.name, "arm": d.get("arm"), "block": d.get("block", d.get("repeat")),
+            # the square's records hold "block": null and their block in "repeat"; a retry's, its block
+            block = d.get("block") if d.get("block") is not None else d.get("repeat")
+            out.append({"dir": rec.parent.name, "arm": d.get("arm"), "block": block,
                         "tag": row.get("tag"), "attempt": row.get("attempt"), "content": row.get("content")})
     return out
 
@@ -406,6 +408,8 @@ def grade(run_dir: Path, ts: dict, run=None) -> list[dict]:
         if t is None:
             continue
         g = {k: r[k] for k in ("dir", "arm", "block", "tag", "attempt")}
+        # the answer text graded, so that the report can tell a grade of this response from another's
+        g["content_sha256"] = hashlib.sha256((r["content"] or "").encode("utf-8")).hexdigest()
         if t["kind"] == "gsm8k":
             g.update(kind="gsm8k", **gsm8k(r["content"], t["answer"]))
         else:
