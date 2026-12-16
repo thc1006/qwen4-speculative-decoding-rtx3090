@@ -171,15 +171,19 @@ class TheHistoryIsNotNeeded(unittest.TestCase):
 
 class TheUnknownCommit(unittest.TestCase):
 
-    def test_with_the_whole_history_an_unknown_commit_is_named_so(self):
+    def test_with_the_whole_history_an_unknown_commit_is_refused_as_before(self):
+        # a repository of its own with its whole history, so that this holds in any copy of the tree too
         import g_report as G
-        shallow = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
-                                 capture_output=True, text=True)
-        if shallow.returncode != 0 or shallow.stdout.strip() != "false":
-            self.skipTest("not a full clone")
-        got = G.pilot_commit_problems("1" * 40, "2" * 40, ROOT)
+        with tempfile.TemporaryDirectory(prefix="fullgit-") as d:
+            env = {**ENV, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+            for cmd in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q",
+                                         "--allow-empty",
+                                         "-m", "x"]):
+                subprocess.run(["git", "-C", d, *cmd], check=True, capture_output=True, env=env)
+            got = G.pilot_commit_problems("1" * 40, "2" * 40, Path(d))
+        # refused as before the record existed: the pilot's commit is not an ancestor of the run's
         self.assertEqual(len(got), 1)
-        self.assertIn("git does not know", got[0])
+        self.assertIn(f"the pilot ran on commit {'1' * 40}, which is not an ancestor", got[0])
         self.assertNotIn("full clone", got[0])
 
 

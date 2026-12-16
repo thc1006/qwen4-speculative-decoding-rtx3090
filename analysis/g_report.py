@@ -954,18 +954,17 @@ def pilot_commit_problems(pilot: str | None, head: str | None, repo: Path | None
     git = ["git", "-C", str(repo or GIT_ROOT)]
     anc = subprocess.run([*git, "merge-base", "--is-ancestor", pilot, head], capture_output=True, text=True)
     if anc.returncode not in (0, 1):
-        # git cannot answer: a shallow clone, an archive, or a commit this clone does not hold. The committed
-        # runs' answers were read from a full clone into ANCESTRY (analysis/disclosures.py --record)
-        got = recorded_ancestry().get(f"{pilot} {head}")
-        if got is not None:
-            return list(got)
+        # git cannot answer. With the whole history that is an unknown commit, which the rule below refuses as
+        # it always has; in a shallow clone or an archive the committed runs' answers, read from a full clone
+        # into ANCESTRY (analysis/disclosures.py --record), stand in for git's
         full = subprocess.run([*git, "rev-parse", "--is-shallow-repository"], capture_output=True, text=True)
-        if full.returncode == 0 and full.stdout.strip() == "false":
-            return [f"git does not know the pilot's commit {pilot} or the run's {head} "
-                    f"({anc.stderr.strip() or anc.returncode}), and {ANCESTRY_REL} has no answer for the pair"]
-        return [f"git cannot tell whether the pilot's commit {pilot} is an ancestor of the run's {head} "
-                f"({anc.stderr.strip() or anc.returncode}), and {ANCESTRY_REL} has no answer for the pair: this "
-                "check needs a full clone of the repository"]
+        if not (full.returncode == 0 and full.stdout.strip() == "false"):
+            got = recorded_ancestry().get(f"{pilot} {head}")
+            if got is not None:
+                return list(got)
+            return [f"git cannot tell whether the pilot's commit {pilot} is an ancestor of the run's {head} "
+                    f"({anc.stderr.strip() or anc.returncode}), and {ANCESTRY_REL} has no answer for the pair: "
+                    "this check needs a full clone of the repository"]
     if anc.returncode != 0:
         return [f"the pilot ran on commit {pilot}, which is not an ancestor of the run's {head}"
                 + (f" ({anc.stderr.strip()})" if anc.stderr.strip() else "")]
