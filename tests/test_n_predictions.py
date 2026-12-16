@@ -54,14 +54,20 @@ def prereg() -> str:
     return (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
 
 
+RESULTS = "### Phase N results, "
+
+
 def section() -> str:
-    """Phase N's section as it stands: from its heading to the blank line before the next `## `, or the end."""
+    """Phase N's section as it stands: from its heading to the blank line before the next `## `, or the end,
+    and up to its results; the results' figures are the run's, held by tests/test_n_results.py."""
     text = prereg()
     i = text.find("\n" + N.HEADING + "\n")
     assert i >= 0, "PREREGISTRATION.md has no Phase N section with the script's heading"
     rest = text[i + 1:]
     j = rest.find("\n## ", 1)
-    return rest if j < 0 else rest[:j]
+    rest = rest if j < 0 else rest[:j]
+    k = rest.find("\n" + RESULTS)
+    return rest if k < 0 else rest[:k]
 
 
 def dated(line: str) -> bool:
@@ -674,8 +680,10 @@ class TheSection(unittest.TestCase):
         before = text[:i]
         self.assertEqual(before.rfind("\n## "), before.rfind("\n## Phase K:"))
         after = text[i + 1 + len(section()):]
-        # nothing after it: the next phase widens this to its own heading, as this phase did Phase K's
-        self.assertEqual(after, "", after[:40])
+        # nothing after it but its results: the next phase widens this to its own heading, as this phase did
+        # Phase K's
+        self.assertTrue(after.startswith("\n" + RESULTS), after[:40])
+        self.assertNotIn("\n## ", after)
 
     def test_every_decimal_in_the_section_is_one_the_output_prints(self):
         out = set(DECIMAL.findall(OUTPUT.read_text(encoding="utf-8")))

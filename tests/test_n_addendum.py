@@ -39,12 +39,18 @@ def prereg() -> str:
     return (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
 
 
+RESULTS = "### Phase N results, "
+
+
 def section() -> str:
-    """Phase N's section: from its heading to the next `## ` heading, or the end."""
+    """Phase N's section: from its heading to the next `## ` heading, or the end, and up to its results;
+    the results' figures are the run's, held by tests/test_n_results.py."""
     text = prereg()
     rest = text[text.index("\n" + N.HEADING + "\n") + 1:]
     j = rest.find("\n## ", 1)
-    return rest if j < 0 else rest[:j]
+    rest = rest if j < 0 else rest[:j]
+    k = rest.find("\n" + RESULTS)
+    return rest if k < 0 else rest[:k]
 
 
 def addendum() -> str:

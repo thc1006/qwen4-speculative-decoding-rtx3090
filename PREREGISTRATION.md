@@ -8182,3 +8182,115 @@ as `sys.exit(0)` or `unittest.main()` under `if __name__ == "__main__":` do,
 does not pass. The value is a constant in the program's own text, which the
 code under test can read: it stops a program that exits early by accident, not
 one written to pass without its check.
+
+### Phase N results, 2026-12-16
+
+Run `results/n1_20261216_103002`, on main at e53d2cd, after the load pilot
+`results/pilot/nload_20261215_215608` on the same commit, which the driver's
+control accepted (`n_control_check.txt`). The driver wrote env.txt at 11:25:30
+on 2026-12-16 and `RUN_COMPLETE` at 17:10:45; its chain started it at
+10:30:02. Report: `analysis/n_report_n1_20261216_103002.md`
+(`analysis/n_report.py`, which reproduces it byte for byte from the run's
+directory); grades: the run's `n_grade.json` (`analysis/n_grade.py`, after the
+run). The run gives verdicts.
+
+Three pilot chains ran before it. The first, on 303fdc8 from 18:26:33 on
+2026-12-15, wrote `results/pilot/nload_20261215_182733`, which passed its
+control; its `kernel.log` holds 3 NVRM lines, each a `NV_ERR_NO_MEMORY`
+failure. At the time about 14 GB of agents' copies of the repository were in
+the scratch directory, a tmpfs held in the host's memory. The pilot is kept as
+the record of those lines, and the chains after it log the host's available
+memory. The second, on the same commit, stopped at the driver's preflight
+before any request: a test of the runner's suite failed because the first
+pilot's directory existed in the working tree (fixed in PR #60). The third, on
+the run's commit, wrote `results/pilot/nload_20261215_215608`, the pilot the
+run names; its `kernel.log` holds 0 NVRM lines. The chain scripts and their
+logs are in `results/chain_n_20261215`.
+
+**Requests and crashes.** 3,600 of 3,600 requests counted: six arms, six
+blocks, 100 prompts, each at its first attempt, so both retry rounds had
+nothing to send, and no prompt was left out by the 32-token or ending rule. No
+server crashed and nothing hung: no P, D or O crash in any arm, and
+`kernel.log` holds no Xid line. The crash rule finds none of the four MTP arms
+failing (each 0 own crashes against its own baseline's 0).
+
+**Known negative.** It holds: of the 600 pairs of arm and prompt, each judged
+on its six blocks, none had a text, reasoning or answer that differed between
+blocks.
+
+**Q1.** Qwen4 without speculation against Qwen3.6 without speculation: 0.7583
+(0.7567 to 0.7599), 95 %: Qwen4's file is slower.
+
+**Q2** (98.75 %). Against its own model's no speculation: Qwen3.6 at depth 2
+1.5361 (1.5117 to 1.5609), at depth 3 1.5638 (1.5249 to 1.6037); Qwen4 at
+depth 2 1.4631 (1.4235 to 1.5040), at depth 3 1.4595 (1.4021 to 1.5193). Every
+depth is faster and eligible. Depth 2 over depth 3, its upper bound one-sided
+97.5 %: Qwen3.6 0.9823 (0.9738 to 0.9908), Qwen4 1.0025 (0.9896 to 1.0155);
+neither is shown more than 2 % slower, so by Phase A's rule both settings are
+depth 2.
+
+**Q3.** Qwen4 at depth 2 against Qwen3.6 at depth 2: 0.7223 (0.7124 to
+0.7323), 95 %: Qwen4's file is slower. With Q1 that reads, as registered, as
+Qwen4's file slower than Qwen3.6's both without speculation and at their
+settings, on this host and build. The settings were chosen on this run's data.
+
+**Q4.** Qwen4's gain at depth 2 over Qwen3.6's: 0.9525 (0.9399 to 0.9653),
+95 %: Qwen4's gain is smaller. It compares these two files' MTP layers, which
+unsloth quantised differently, not the two models' heads at equal precision.
+The two gains are over responses of different lengths, and a response's first
+token belongs to no step, so it weighs more in a short response's rate than in
+a long one's.
+
+**What Q1 and Q3 compare.** Each is a decode rate over each model's own
+responses, which differ in text and length. Median response length: 1,246,
+1,268 and 1,436 tokens for Qwen3.6 without speculation and at depths 2 and 3,
+624, 639 and 590 for Qwen4; 156, 144 and 162 of each Qwen3.6 arm's 600
+responses reached 2,048 tokens, 36, 54 and 42 of Qwen4's. Over the first k
+tokens of both responses, k the fewer either generated (described): Q1 0.7565,
+Q3 0.7178, the same direction. Qwen3.6's file decodes each token faster here,
+and its responses are longer. Of each arm's 600 responses, Qwen3.6's had no
+answer chunk in 90, 72 and 78, Qwen4's in 18, 24 and 12. No end-to-end time is
+judged. The two files spend their bits differently: routed experts 3.78 bits
+per weight in Qwen3.6's file and 4.33 in Qwen4's, attention and linear
+attention 8.59 and 6.85, the MTP layer 4.02 and 5.53; Q1 and Q3 are statements
+about these files, not about the two models at equal quantisation.
+
+**Predictions.** 1, the known negative holds: correct. 2, Qwen4's depths 2 and
+3 more than 1 % faster and in their ranges: correct. 3, Qwen4's depth 2 over
+depth 3 in its range: correct (1.0025). 4, Qwen3.6's depth 2 rounding to 1.13
+to 1.45: wrong, 1.5361 rounds to 1.54; it is more than 1 % faster, as
+predicted. 5, Q4 with both settings at depth 2 rounding to 0.95 to 1.32:
+correct, 0.9525 rounds to 0.95, the range's low end, which every estimate from
+0.945 up reaches: near the edge. 6: nothing to score.
+
+**Described, not judged.** Pooled beside per prompt, each arm's tokens over
+its decode time summed: Q1 0.7547 (per prompt 0.7583), Qwen3.6's depth 2
+1.5101 (1.5361), Qwen4's depth 2 1.3854 (1.4631), Q3 0.6923 (0.7223). The same
+text as without speculation in every block: Qwen3.6 at depths 2 and 3 in 4 and
+3 of 100 prompts, Qwen4 in 5 and 5. Drafted tokens accepted: Qwen3.6 0.7721
+and 0.6775, Qwen4 0.6040 and 0.5009; tokens a verification step (the first
+addendum): Qwen3.6 2.5438 and 3.0320, Qwen4 2.2072 and 2.5018, a step costing
+1.6859, 1.9957, 1.5954 and 1.8600 times its model's time per token without
+speculation.
+
+**The grades.** HumanEval: Qwen3.6 passed 6, 6 and 12 of 60 without
+speculation and at depths 2 and 3, Qwen4 60, 60 and 60. Every one of Qwen3.6's
+54, 54 and 48 failures is a response cut at the cap of 2,048 tokens with no
+answer text, so the grader found no Python block: it is the cap, not code
+written wrong. Of the 60 code responses, 54, 54 and 54 of Qwen3.6's reached
+the cap, 0, 0 and 6 of Qwen4's, and every one of Qwen4's passed. GSM8K,
+strict: Qwen3.6 60, 60 and 48 of 60, Qwen4 48, 48 and 36; lenient: Qwen3.6 60,
+60 and 48, Qwen4 60, 60 and 60. Qwen3.6's 12 misses at depth 3 are responses
+cut at the cap with no answer text.
+
+**The power cap.** Decode samples with the software power cap among the card's
+clock event reasons: Qwen3.6's MTP arms 2,952 of 2,967 and 3,114 of 3,115, its
+baseline 91 of 4,664; Qwen4's arms 81 of 3,626, 151 of 2,579 and 872 of 2,712.
+Described; what it does to the rates is not measured.
+
+**Against Phase I.** Each Qwen4 arm's rate against Phase I's arm of the same
+depth, per prompt, a change of build and session together (described): 1.0319
+without speculation, 1.0491 at depth 2, 1.0351 at depth 3.
+
+**Decision.** None, as registered: every outcome leaves later phases' settings
+as they are.

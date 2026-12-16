@@ -117,6 +117,11 @@ H, M, I, J and K have run. Phases G, H, M, I, J and K ran at stock clocks.
   than 2 % lower. The energy is NVML's reading of the board alone, with no
   external meter, in one session; no setting changes. Measured at stock
   clocks. [K](#k-the-power-limit-decode-rate-and-board-energy)
+- **Qwen4's file decoded slower than Qwen3.6's, on one upstream build.**
+  Without speculation 0.7583 of Qwen3.6's rate, at depth 2, both models'
+  setting, 0.7223; Qwen4's MTP gain was 0.9525 of Qwen3.6's. The files
+  quantise differently and Qwen3.6's responses ran longer; no setting changes.
+  [N](#n-qwen4-against-qwen36-on-one-build)
 - **At long context, an f16 K/V cache decoded faster than q8_0 in this
   build.** With 131,072 tokens in the cache, decoding kept 0.80 of its
   empty-cache rate with f16 and 0.48 with q8_0. At that length f16 peaked at
@@ -156,6 +161,7 @@ H, M, I, J and K have run. Phases G, H, M, I, J and K ran at stock clocks.
 | [I](#i-mtp-depth-on-responses-of-up-to-2048-tokens) | Does depth 2 hold when responses run to 2,048 tokens, and does MTP's gain change past 512 tokens? | Depth 2 holds: not shown more than 2 % slower than depth 1, 3 or 4 on either set. Tokens 513 to 1,024: no change shown at 21 to 24 prompts; tokens 1,025 to 2,048 not judged (6 to 8 prompts). |
 | [J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new file at depth 2 or 3? | Yes, to the new file at depth 2: the old file at depth 1 was shown more than 2 % slower than depths 2 and 3 at 65,536 and 113,664 tokens (0.9027 and 0.8973 of depth 2); Phase A's form, untested, gave depth 2. At depth 1 the new head was not shown faster or slower. |
 | [K](#k-the-power-limit-decode-rate-and-board-energy) | How do the decode rate and the board's energy per token change with the power limit, and does depth 2 hold under a cap? | Depth 2 holds on the rate and on the energy at 420, 350, 280, 250 and 220 W. At 220 W the arms kept 0.8843 to 0.9003 of their rate at 420 W and took 0.6487 to 0.6898 of their energy per token (NVML's readings, ratios only). No setting changes. |
+| [N](#n-qwen4-against-qwen36-on-one-build) | How does Qwen4's file compare with Qwen3.6's, each without speculation and with MTP, on one build? | Qwen4's file is slower: 0.7583 of Qwen3.6's rate without speculation and 0.7223 at depth 2, both models' setting; Qwen4's MTP gain is smaller (0.9525). These files, this host and build; no setting changes. |
 
 <a id="phase-l1"></a><a id="l1-results"></a>
 
@@ -966,6 +972,43 @@ Phases A to F. [Verdicts and
 caveats](PREREGISTRATION.md#phase-k-results-2026-12-15),
 [report](analysis/k_report_k1_20261214_155230.md), [raw
 data](results/k1_20261214_155230).
+
+### N: Qwen4 against Qwen3.6 on one build
+
+Every phase before this one measured Qwen4 alone. Phase N ran Qwen4's file and
+Qwen3.6's, both unsloth's UD-IQ4_XS with the MTP layer inside, each without
+speculation and with MTP at depths 2 and 3, on upstream llama.cpp at
+4897f0762: Phase H's 100 prompts, one request at a time, thinking on,
+streamed, responses of up to 2,048 tokens, six blocks, at stock clocks and
+420 W. It was registered to change no setting.
+
+All 3,600 requests counted, none crashed, and the known negative held. Qwen4's
+file decoded at 0.7583 of Qwen3.6's rate without speculation (Q1) and 0.7223
+at their settings, both depth 2 (Q3): slower at both. MTP's gain over the same
+model without speculation was 1.5361 and 1.5638 for Qwen3.6 at depths 2 and 3,
+1.4631 and 1.4595 for Qwen4; Qwen4's gain over Qwen3.6's at depth 2 was
+0.9525, smaller (Q4). Pooled over tokens instead of per prompt: Q1 0.7547, Q3
+0.6923, the gains at depth 2 1.5101 and 1.3854.
+
+These are statements about these two files on this host and build: Qwen3.6's
+file spends fewer bits on its routed experts (3.78 against 4.33 bits per
+weight) and more on its attention. And each rate is over the model's own
+responses: Qwen3.6's ran a median of 1,246, 1,268 and 1,436 tokens, Qwen4's
+624, 639 and 590 tokens. Over the first k tokens of both, Q1 is 0.7565 and Q3
+0.7178. Qwen3.6 decodes each token faster here, and its responses are longer.
+
+Qwen3.6's code responses were cut at 2,048 tokens with no answer in 54, 54 and
+48 of 60, so it passed HumanEval in 6, 6 and 12 of 60, against Qwen4's 60 of
+60: the cap, not code written wrong. Qwen3.6's MTP arms ran at the power cap
+in 2,952 of 2,967 and 3,114 of 3,115 decode samples, Qwen4's in 151 of 2,579
+and 872 of 2,712 (described). Prediction 4, Qwen3.6's gain at depth 2 of 1.13
+to 1.45, was wrong (1.5361). No setting changes.
+
+These rates were measured at stock clocks, so they are not comparable with
+Phases A to F. [Verdicts and
+caveats](PREREGISTRATION.md#phase-n-results-2026-12-16),
+[report](analysis/n_report_n1_20261216_103002.md), [raw
+data](results/n1_20261216_103002).
 
 ## The crashes
 

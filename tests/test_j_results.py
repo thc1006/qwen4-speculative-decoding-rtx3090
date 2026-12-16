@@ -35,6 +35,7 @@ import j_report as JR  # noqa: E402
 import j_results as JRS  # noqa: E402
 import k_results as KRS  # noqa: E402
 import m_results as MR  # noqa: E402
+import n_results as NRS  # noqa: E402
 
 RESULTS = "### Phase J results, "
 RUN = ROOT / "results" / "j1_20261213_055404"
@@ -59,7 +60,7 @@ PHASES_WITH_J = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+J\b")
 ELSEWHERE = ("0.9996", "1.3536")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py freezes
-README_OUTSIDE_SHA = "04612a50f9e747a99c226392647e5a167ab912f075c67d63084e86d890460d5a"
+README_OUTSIDE_SHA = "aec4dfa7c48f17c16b285c1d7e000455b317af9b8ff08a59f69a1da907d2b1af"
 XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
 BASE, O1, NOSTREAM = JR.BASE, JR.O1, JR.NOSTREAM
 N1, N2, N3 = JR.NEW[1], JR.NEW[2], JR.NEW[3]
@@ -100,7 +101,8 @@ def outside(text: str) -> str:
     """`text` with every part analysis/i_results.py, analysis/m_results.py, analysis/j_results.py and
     analysis/k_results.py print taken out."""
     for block in (list(IR.texts(I_RUN).values()) + list(MR.texts(M_RUN).values())
-                  + list(JRS.texts(RUN).values()) + list(KRS.texts(K_RUN).values())):
+                  + list(JRS.texts(RUN).values()) + list(KRS.texts(K_RUN).values())
+                  + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 

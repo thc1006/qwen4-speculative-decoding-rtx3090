@@ -34,6 +34,7 @@ import k2_predictions as K2  # noqa: E402
 import k_report as KR  # noqa: E402
 import k_results as KRS  # noqa: E402
 import m_results as MR  # noqa: E402
+import n_results as NRS  # noqa: E402
 
 RESULTS = "### Phase K results, "
 RUN = ROOT / "results" / "k1_20261214_155230"
@@ -51,7 +52,7 @@ ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 PHASES_WITH_K = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+K\b")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py and tests/test_j_results.py freeze
-README_OUTSIDE_SHA = "04612a50f9e747a99c226392647e5a167ab912f075c67d63084e86d890460d5a"
+README_OUTSIDE_SHA = "aec4dfa7c48f17c16b285c1d7e000455b317af9b8ff08a59f69a1da907d2b1af"
 XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
 # four-decimal figures of Phase K's report that the README states for other phases
 ELSEWHERE = ("0.7329", "0.8326", "0.9273", "0.9432", "0.9796", "0.9949", "0.9966", "0.9988", "0.9996", "1.0003",
@@ -96,7 +97,8 @@ def joined(text: str) -> str:
 def outside(text: str) -> str:
     """`text` with every part the four results scripts print taken out."""
     for block in (list(IR.texts(I_RUN).values()) + list(MR.texts(M_RUN).values())
-                  + list(JRS.texts(J_RUN).values()) + list(KRS.texts(RUN).values())):
+                  + list(JRS.texts(J_RUN).values()) + list(KRS.texts(RUN).values())
+                  + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 
@@ -604,7 +606,7 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(text.count(jt["README.md, the row of phases"] + "\n" + t["README.md, the row of phases"]
                                     + "\n"), 1)
         self.assertEqual(text.count(jt["README.md, the Phase J section"] + "\n\n" + t["README.md, the Phase K section"]
-                                    + "\n\n## The crashes\n"), 1)
+                                    + "\n\n" + NRS.README_HEADING + "\n"), 1)
         self.assertEqual(text.count(t["README.md, the clocks"] + "\n\n" + t["README.md, the status"]
                                     + "\n\n## What it found\n"), 1)
         self.assertEqual(text.count("\n## What these results do not cover\n\n" + t["README.md, not covered: clocks"]
@@ -651,7 +653,7 @@ class TheTexts(unittest.TestCase):
         sec = readme_k_section(readme())
         self.assertTrue(sec.startswith("\n" + README_HEADING + "\n"))
         after = readme()[readme().index(sec) + len(sec):]
-        self.assertTrue(after.startswith("\n## The crashes\n"))
+        self.assertTrue(after.startswith("\n" + NRS.README_HEADING + "\n"))
 
 
 class TheTextsRefuse(unittest.TestCase):
