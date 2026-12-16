@@ -34,6 +34,7 @@ import i_results as IR  # noqa: E402
 import j_results as JRS  # noqa: E402
 import k_results as KRS  # noqa: E402
 import m_results as MR  # noqa: E402
+import n_results as NRS  # noqa: E402
 
 RESULTS = "### Phase I results, "
 RUN = ROOT / "results" / "i1_20261212_075103"
@@ -54,7 +55,7 @@ ELSEWHERE = ("0.8200", "0.9988", "0.9996", "1.0003", "1.3698")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`); updated
 # with Phase J's results, whose printed parts took in Phase G's bullet, row and setting and the bullet on
 # long prompts, which named Phase G alone until then
-README_OUTSIDE_SHA = "f6581c8230b009fe4303daaf23cc2df974d335f7a4cd709b282e32ad5d0d4d95"
+README_OUTSIDE_SHA = "e176a8537af71a1bddab595f64e8babfa4d36d714b5379ab2f223a0baf72502f"
 XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
 BASE = "baseline-pr33778-mtp1207"
 NOSTREAM = "spec-mtpe-n2-pr33778-mtp1207-nostream"
@@ -116,7 +117,8 @@ def outside(text: str, i_texts: dict) -> str:
     """`text` with every part analysis/i_results.py, analysis/m_results.py and analysis/j_results.py
     print taken out."""
     for block in (list(i_texts.values()) + list(MR.texts(M_RUN).values()) + list(JRS.texts(J_RUN).values())
-                  + list(KRS.texts(ROOT / "results" / "k1_20261214_155230").values()) + list(DS.texts().values())):
+                  + list(KRS.texts(ROOT / "results" / "k1_20261214_155230").values())
+                  + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values()) + list(DS.texts().values())):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 

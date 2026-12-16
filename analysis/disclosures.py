@@ -598,21 +598,32 @@ def manifests_against_history() -> list[dict]:
 PAIR = re.compile(r"^(?:positive )?control: pass \S+ pilot commit ([0-9a-f]{40}) run commit ([0-9a-f]{40})$", re.M)
 
 
+def committed_envs() -> list[Path]:
+    """results/<run>/env.txt for every run directory git tracks, in path order."""
+    out = _git("ls-files", "-z", "--", ":(glob)results/*/env.txt")
+    return sorted(ROOT / p for p in out.split("\0") if p)
+
+
 def pilot_ancestry() -> dict:
     """Every committed run's pilot and run commits (env.txt), with what analysis/g_report.py's
-    pilot_commit_problems gives for them from this full clone."""
+    pilot_commit_problems gives for them from this full clone. The runs are the env.txt files git tracks
+    directly under results/: a run directory left in the working tree and not committed does not count."""
     import g_report as G
     need(_git("rev-parse", "--is-shallow-repository").strip() == "false", "the history is shallow")
     out = {}
-    for env in sorted(RES.glob("*/env.txt")):
+    for env in committed_envs():
         for pilot, head in PAIR.findall(env.read_text(encoding="utf-8")):
             out[f"{pilot} {head}"] = G.pilot_commit_problems(pilot, head, ROOT)
     return out
 
 
-def write_record() -> None:
+def write_ancestry() -> None:
     (ROOT / "docs" / "pilot_ancestry.json").write_text(json.dumps(pilot_ancestry(), indent=1) + "\n",
                                                         encoding="utf-8")
+
+
+def write_record() -> None:
+    write_ancestry()
     rec = registration_order()
     rec["manifests"] = manifests_against_history()
     with urllib.request.urlopen(REPO_API, timeout=30) as r:
@@ -1018,6 +1029,7 @@ REPORTS = [
     ("analysis/k2_predictions_output.md", "analysis/k2_predictions.py"),
     ("analysis/k_report_k1_20261214_155230.md", "analysis/k_report.py results/k1_20261214_155230"),
     ("analysis/n_predictions_output.md", "analysis/n_predictions.py"),
+    ("analysis/n_report_n1_20261216_103002.md", "analysis/n_report.py results/n1_20261216_103002"),
 ]
 
 
@@ -1348,8 +1360,11 @@ def main(argv: list[str]) -> int:
     if argv == ["--record"]:
         write_record()
         return 0
+    if argv == ["--ancestry"]:
+        write_ancestry()
+        return 0
     if argv:
-        raise SystemExit("usage: disclosures.py [--record]")
+        raise SystemExit("usage: disclosures.py [--record | --ancestry]")
     for name, t in texts().items():
         print(f"<!-- {name} -->\n{t}\n")
     return 0

@@ -231,6 +231,63 @@ class TheTexts(unittest.TestCase):
             DS.index(rows[:2] + rows[:1])
 
 
+class TheTreeAsCommitted(unittest.TestCase):
+    """What the disclosures read is the committed tree, and what a build leaves is not committed."""
+
+    def test_the_ancestry_reads_the_runs_git_tracks(self):
+        if not (ROOT / ".git").exists():
+            sys.stderr.write("\nSKIPPED LOUDLY: not a clone, so git cannot say which runs are committed\n")
+            self.skipTest("not a clone")
+        tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", ":(glob)results/*/env.txt"],
+                                 capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual(DS.committed_envs(), sorted(ROOT / p for p in tracked))
+        self.assertIn(ROOT / "results" / "n1_20261216_103002" / "env.txt", DS.committed_envs())
+        # a pilot's env.txt is a level down, and the ancestry pairs are the runs' only
+        self.assertFalse(any(p.parent.parent.name == "pilot" for p in DS.committed_envs()))
+
+    def test_a_run_directory_not_committed_does_not_count(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            g = ["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            subprocess.run([*g, "init", "-q"], check=True)
+            for run in ("a1_x", "b1_y", "pilot/c_z"):
+                (repo / "results" / run).mkdir(parents=True)
+                (repo / "results" / run / "env.txt").write_text("x\n", encoding="utf-8")
+            subprocess.run([*g, "add", "results/a1_x/env.txt", "results/pilot/c_z/env.txt"], check=True)
+            subprocess.run([*g, "commit", "-qm", "one run"], check=True)
+            with mock.patch.object(DS, "ROOT", repo):
+                got = DS.committed_envs()
+        # b1_y is in the working tree and not committed; the pilot's is a level down
+        self.assertEqual(got, [repo / "results" / "a1_x" / "env.txt"])
+
+    def test_the_ancestry_is_of_the_committed_runs_alone(self):
+        from unittest import mock
+        with mock.patch.object(DS, "committed_envs", lambda: []), \
+                mock.patch.object(DS, "_git", lambda *a: "false\n"):
+            self.assertEqual(DS.pilot_ancestry(), {})
+
+    def test_the_ancestry_record_holds_phase_ns_run(self):
+        rec = json.loads((ROOT / "docs" / "pilot_ancestry.json").read_text(encoding="utf-8"))
+        env = (ROOT / "results" / "n1_20261216_103002" / "env.txt").read_text(encoding="utf-8")
+        (pilot, head), = DS.PAIR.findall(env)
+        self.assertIn(f"{pilot} {head}", rec)
+        self.assertEqual(rec[f"{pilot} {head}"], [])
+        # the committed runs: in a copy of the tree that is not a clone, every run directory there is one
+        envs = DS.committed_envs() if (ROOT / ".git").exists() else sorted((ROOT / "results").glob("*/env.txt"))
+        self.assertEqual(len(rec), len([e for e in envs if DS.PAIR.search(e.read_text(encoding="utf-8"))]))
+
+    def test_the_pr33778_builds_default_directory_is_ignored(self):
+        src = (ROOT / "bench" / "build_pr33778.sh").read_text(encoding="utf-8")
+        dest = re.search(r"^DEST=\$\{1:-([^}]+)\}$", src, re.M).group(1)
+        # read here, not with git check-ignore: the tests run in copies of the tree that are not clones
+        lines = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+        self.assertFalse(dest.startswith("/"))
+        self.assertIn(dest.split("/")[0] + "/", lines)
+        # and the scripts' directory is not
+        self.assertNotIn("bench/", lines)
+
 class TheTextsRefuse(unittest.TestCase):
     """analysis/disclosures.py stops when the figures do not fit its words."""
 
