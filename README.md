@@ -1364,7 +1364,9 @@ NVIDIA driver, passwordless `sudo` for the kernel log and the clocks, an X
 server on display :0 for `nvidia-settings`, and, for the drivers' start
 checks, a settings file in the operator's home directory (`bench/run_a.sh`
 lines 132 and 133 and the same check in `bench/run_b.sh`, `bench/run_d.sh` and
-`bench/run_replay.sh`); the drivers stop when any is missing.
+`bench/run_replay.sh`); the drivers stop when any is missing. The verdict line
+of the last full mutation run, with its commit and date, is kept in
+[`tests/MUTATION_RUN.txt`](tests/MUTATION_RUN.txt).
 
 ## Host, build and weights
 
