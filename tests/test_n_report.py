@@ -693,7 +693,8 @@ class TheReport(unittest.TestCase):
         self.assertIn("the driver did not write RUN_COMPLETE", out)
         for x in NR.MTP_ARMS:
             self.assertIn(f"- {x} against {NR.BASE[NR.MODEL[x]]}: 0 own crashes", out)
-        self.assertIn("- the predictions: not scored: no verdicts in this run", out)
+        self.assertIn("- 2 to 6: not scored: no verdicts in this run", out)
+        self.assertIn("- 1, the known negative holds: ", out)
         self.assertIn("### Each Qwen4 arm against Phase I's arm of the same depth", out)
         self.assertIn("- not computed: Phase I's run is not the kit's", out)
         self.assertIn("- refused: n_grade.json is missing", out)
