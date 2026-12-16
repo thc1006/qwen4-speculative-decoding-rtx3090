@@ -748,8 +748,9 @@ class TheReport(unittest.TestCase):
                 self.assertTrue(line.endswith(f" | {want} |"), line)
                 self.assertIn("## The known negative\n- holds: 0 of 12 judged pairs", out)
                 for m in NP.MODELS:
-                    self.assertIn(f"- {NP.NAME[m]}: eligible depths 2, 3; the choice not shown more than 2 % slower; "
-                                  f"setting MTP at depth 2", out)
+                    # the fake server's depth 3 steps are shorter than its depth 2's: about 0.77 depth 2 over depth 3
+                    self.assertIn(f"- {NP.NAME[m]}: eligible depths 2, 3; the choice depth 2 more than 2 % slower; "
+                                  f"setting MTP at depth 3", out)
                 self.assertIn(f"- Q1 and Q3 together: {want}", out)
                 (d / NR.GRADES).write_text(json.dumps({"run": d.name, "graded": [
                     {"dir": "sq1", "arm": B4, "block": 0, "tag": tags[0], "attempt": 1, "kind": "gsm8k",

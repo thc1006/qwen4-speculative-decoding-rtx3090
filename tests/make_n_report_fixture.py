@@ -42,6 +42,15 @@ def main() -> int:
                            "attempt": row["attempt"], "kind": "gsm8k", "strict": True, "lenient": False,
                            "tail": (row.get("content") or "")[-200:], "content_sha256": T.NR.content_sha256(row)})
     (d / T.NR.GRADES).write_text(json.dumps({"run": d.name, "graded": graded}, indent=1, sort_keys=True) + "\n")
+    # kept small: the runner's summary of every record, which the report does not read, and the server logs,
+    # which only the acceptance by draft position reads (the fake server writes no `acc per pos` lines)
+    (d / "sq1" / "all_results.json").unlink()
+    shutil.rmtree(d / "sq1" / "server_logs")
+    # no host name in a committed file: the manifest's, which the report does not read
+    f = d / "sq1" / "manifest.json"
+    man = json.loads(f.read_text())
+    man["host"] = "the test host"
+    f.write_text(json.dumps(man, indent=2) + "\n")
     patches = {"reg": {k: list(v) for k, v in kit.reg.items()}, "argv": kit.argv, "cpus": sorted(kit.cpus),
                "client_cpus": kit.man["client_cpus"], "build": kit.k.nbuild, "rec_sha": kit.k.nrec_sha,
                "tags": list(kit.tags)}

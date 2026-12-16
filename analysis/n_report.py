@@ -1114,7 +1114,7 @@ def decision_lines(fam: dict, kn: str, failing: set, gated: bool) -> list[str]:
         f"depth {d} {ratio(fam['q2'][('qwen36', d)]['est']['m'])} ({fam['q2'][('qwen36', d)]['verdict'] or 'not judged'})"
         for d in NP.DEPTHS) + f"; its setting {setting_name(s['qwen36'])}")
     q4 = fam["q4"]
-    out.append(f"Q4, a statement about these files' MTP layers: "
+    out.append("Q4, a statement about these files' MTP layers: "
                + (f"Qwen4's gain {q4['verdict']} ({ratio(q4['est']['m'])})" if q4["judged"] else
                   f"not judged ({q4['why']})"))
     for a in sorted(failing):
