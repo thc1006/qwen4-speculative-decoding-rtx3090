@@ -29,6 +29,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
+import disclosures as DS  # noqa: E402
 import i_results as IR  # noqa: E402
 import j_results as JRS  # noqa: E402
 import k_results as KRS  # noqa: E402
@@ -54,7 +55,7 @@ ELSEWHERE = ("0.8200", "0.9988", "0.9996", "1.0003", "1.3698")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`); updated
 # with Phase J's results, whose printed parts took in Phase G's bullet, row and setting and the bullet on
 # long prompts, which named Phase G alone until then
-README_OUTSIDE_SHA = "aec4dfa7c48f17c16b285c1d7e000455b317af9b8ff08a59f69a1da907d2b1af"
+README_OUTSIDE_SHA = "e176a8537af71a1bddab595f64e8babfa4d36d714b5379ab2f223a0baf72502f"
 XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
 BASE = "baseline-pr33778-mtp1207"
 NOSTREAM = "spec-mtpe-n2-pr33778-mtp1207-nostream"
@@ -84,10 +85,22 @@ def registration_part() -> str:
     return s if i < 0 else s[:i]
 
 
+def errata_part() -> str:
+    """The errata added after the results (analysis/disclosures.py prints them; tests/test_disclosures.py
+    holds them to it)."""
+    s = phase_i_section()
+    e = s.find("\n### Erratum")
+    return "" if e < 0 else s[e + 1:]
+
+
 def results_part() -> str:
+    """From the results' heading to the section's end, or to the errata added after the results."""
     s = phase_i_section()
     i = s.find("\n" + RESULTS)
-    return "" if i < 0 else s[i:]
+    if i < 0:
+        return ""
+    e = s.find("\n### Erratum", i)
+    return s[i:] if e < 0 else s[i:e + 1]
 
 
 def revision_part() -> str:
@@ -105,7 +118,7 @@ def outside(text: str, i_texts: dict) -> str:
     print taken out."""
     for block in (list(i_texts.values()) + list(MR.texts(M_RUN).values()) + list(JRS.texts(J_RUN).values())
                   + list(KRS.texts(ROOT / "results" / "k1_20261214_155230").values())
-                  + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())):
+                  + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values()) + list(DS.texts().values())):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 
@@ -261,7 +274,7 @@ class TheResults(unittest.TestCase):
 
     def test_the_two_parts_are_the_whole_section(self):
         self.assertTrue(results_part().startswith("\n" + RESULTS))
-        self.assertEqual(registration_part() + results_part(), phase_i_section())
+        self.assertEqual(registration_part() + results_part() + errata_part(), phase_i_section())
         self.assertEqual(results_part().count(RESULTS), 1)
         self.assertEqual(prereg().count(RESULTS), 1)
 
@@ -526,7 +539,9 @@ class TheReadme(unittest.TestCase):
         text = readme()
         parts = joined(" ".join((readme_i_section(text), readme_i_bullet(text), readme_i_row(text))))
         parts = parts.replace("rounded 0.01 above their ranges", "").replace(", 0.01 above Phase M's at", "")
-        known = set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
+        # and the within-prompt figures of the erratum analysis/disclosures.py prints
+        known = (set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part()))
+                 | set(DECIMAL.findall(" ".join(DS.errata().values()))) | set(DECIMAL.findall(DS.lent())))
         self.assertEqual(sorted(set(DECIMAL.findall(parts)) - known), [])
 
     def test_the_readme_section_stops_at_the_next_subsection(self):
@@ -586,7 +601,8 @@ class TheTexts(unittest.TestCase):
     def test_the_results_subsection_is_the_scripts(self):
         # from its heading to Phase M's section, which follows Phase I's
         text = prereg()
-        mine = text[text.index("\n" + RESULTS):text.index("\n## Phase M:")]
+        # up to the errata added after the results, which tests/test_disclosures.py holds
+        mine = text[text.index("\n" + RESULTS):text.index("\n### Erratum to Phase I's results")]
         self.assertEqual(mine, "\n" + self.t["PREREGISTRATION.md, the results"] + "\n")
 
     def test_the_readme_section_is_the_scripts(self):

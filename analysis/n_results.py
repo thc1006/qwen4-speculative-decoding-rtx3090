@@ -21,6 +21,7 @@ tests/test_n_results.py holds each committed text to this output byte for byte.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -30,6 +31,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
+sys.path.insert(0, str(ROOT / "bench"))
+import n_builds as NB  # noqa: E402
 import n_predictions as NP  # noqa: E402
 
 DATE = "2026-12-16"
@@ -39,6 +42,8 @@ ANCHOR = "#n-qwen4-against-qwen36-on-one-build"
 FIRST_PILOT = "results/pilot/nload_20261215_182733"
 PILOT = "results/pilot/nload_20261215_215608"
 CHAIN = "results/chain_n_20261215"
+ERRATUM = "### Erratum to Phase N's build record, "
+ERRATUM_DATE = "2026-12-17"
 UNIT = re.compile(r"(\d) (W|MHz|ms|s|h|%|MiB|GB|tokens\b)")
 B36, B4 = NP.arm("qwen36", 0), NP.arm("qwen4", 0)
 NAME = {NP.arm(m, d): (NP.NAME[m] + (" without speculation" if d == 0 else f" at depth {d}"))
@@ -373,6 +378,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     res.append(para(
         "**Decision.** None, as registered: every outcome leaves later phases' settings as they are."))
     out["PREREGISTRATION.md, the results"] = "\n\n".join(res)
+    out["PREREGISTRATION.md, erratum to Phase N"] = erratum()
 
     sec = [README_HEADING]
     sec.append(para(
@@ -423,6 +429,29 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"{q4['m']} of Qwen3.6's. The files quantise differently and Qwen3.6's responses ran longer; no setting",
         f"changes. [N]({ANCHOR})", indent="  ")
     return out
+
+
+def erratum(record: bytes | None = None) -> str:
+    """The dated erratum after the results: line 2 of the build record names where the script that wrote it
+    was. Checked here: line 2 is that sentence, the path is outside the repository and the record is the one
+    the registration's sha256 names. `record` stands in for the record's bytes (the tests' doctored ones)."""
+    record = (ROOT / NB.RECORD_REL).read_bytes() if record is None else record
+    lines = record.decode("utf-8").split("\n")
+    m = re.fullmatch(r"Written by (/\S+) from command output on (\S+)\.", lines[1])
+    need(m is not None, "line 2 of the build record does not name the script that wrote it")
+    path = Path(m.group(1) if m else "/")
+    # no git here: the tests run in copies of the tree that are not clones
+    need(not path.is_relative_to(ROOT) and not (ROOT / path.name).exists() and not any(ROOT.glob(f"*/{path.name}")),
+         "the script line 2 names is in the repository")
+    reg, _ = NB.registered((ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8"))
+    need(hashlib.sha256(record).hexdigest() == reg, "the build record is not the one the registration names")
+    return "\n\n".join([ERRATUM + ERRATUM_DATE, para(
+        f"Line 2 of `{NB.RECORD_REL}` names the local path of the script that wrote the record,",
+        f"`{path.name}`, a script in a temporary scratch directory and not in the repository. The path says where",
+        "that script was when it ran; it is unrelated to the build's content, and the",
+        "record's other lines, from the commands' output, do not depend on it. The file stays as it is: the",
+        "dated addendum to this section gives its sha256, and the driver checked the file against it before",
+        "the load pilot and the run, so a changed byte would no longer be the record they checked.")])
 
 
 def main(argv: list[str]) -> int:

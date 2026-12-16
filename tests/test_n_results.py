@@ -22,6 +22,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import k_results as KRS  # noqa: E402
+sys.path.insert(0, str(ROOT / "bench"))
+import n_builds as NB  # noqa: E402
 import n_predictions as NP  # noqa: E402
 import n_report as NR  # noqa: E402
 import n_results as NRS  # noqa: E402
@@ -64,7 +66,12 @@ def registration_part() -> str:
 
 def results_part() -> str:
     s = phase_n_section()
-    return s[s.index("\n" + RESULTS):]
+    return s[s.index("\n" + RESULTS):s.index("\n" + NRS.ERRATUM)]
+
+
+def erratum_part() -> str:
+    s = phase_n_section()
+    return s[s.index("\n" + NRS.ERRATUM):]
 
 
 def joined(text: str) -> str:
@@ -142,9 +149,10 @@ class TheRun(unittest.TestCase):
 class TheResults(unittest.TestCase):
     """Phase N's results in PREREGISTRATION.md, held to the run's committed report."""
 
-    def test_the_results_end_the_section(self):
+    def test_the_results_and_the_erratum_end_the_section(self):
         self.assertEqual(prereg().count(RESULTS), 1)
-        self.assertEqual(registration_part() + results_part(), phase_n_section())
+        self.assertEqual(prereg().count(NRS.ERRATUM), 1)
+        self.assertEqual(registration_part() + results_part() + erratum_part(), phase_n_section())
         self.assertNotIn("\n## ", results_part())
         self.assertTrue(prereg().endswith("\n") and not prereg().endswith("\n\n"))
 
@@ -260,6 +268,14 @@ class TheTexts(unittest.TestCase):
     def test_the_results_subsection_is_the_scripts(self):
         self.assertEqual(results_part(), "\n" + self.t["PREREGISTRATION.md, the results"] + "\n")
 
+    def test_the_erratum_is_the_scripts_and_follows_the_results(self):
+        self.assertEqual(erratum_part(), "\n" + self.t["PREREGISTRATION.md, erratum to Phase N"] + "\n")
+        self.assertTrue(erratum_part().startswith("\n" + NRS.ERRATUM + NRS.ERRATUM_DATE + "\n\n"))
+        # the erratum names the script, never the path, and the driver still reads the record's sha256 once
+        self.assertNotIn("/tmp/", erratum_part())
+        reg, _ = NB.registered(prereg())
+        self.assertEqual(reg, hashlib.sha256((ROOT / NB.RECORD_REL).read_bytes()).hexdigest())
+
     def test_the_readme_section_is_the_scripts(self):
         self.assertEqual(readme_n_section(readme()), "\n" + self.t["README.md, the Phase N section"] + "\n")
 
@@ -270,7 +286,7 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(text.count(kt["README.md, what it found"] + "\n" + t["README.md, what it found"] + "\n- "), 1)
         self.assertEqual(text.count(kt["README.md, the Phase K section"] + "\n\n" + t["README.md, the Phase N section"]
                                     + "\n\n## The crashes\n"), 1)
-        self.assertEqual(len(t), 4)
+        self.assertEqual(len(t), 5)
 
     def test_no_other_readme_part_names_phase_n(self):
         text = readme()
@@ -425,6 +441,28 @@ class TheTextsRefuse(unittest.TestCase):
     def test_a_pilot_with_nvrm_lines(self):
         self.refused_run(lambda r: {**r, "nvrm": {**r["nvrm"], NRS.PILOT: 1}}, "the pilots' kernel logs")
         self.refused_run(lambda r: {**r, "oom": 2}, "the pilots' kernel logs")
+
+    def erratum_refused(self, line2: str, why: str) -> None:
+        real = (ROOT / NB.RECORD_REL).read_text(encoding="utf-8").split("\n")
+        with self.assertRaises(SystemExit) as e:
+            NRS.erratum("\n".join(real[:1] + [line2] + real[2:]).encode("utf-8"))
+        self.assertIn(why, str(e.exception))
+
+    def test_the_unchanged_record_gives_the_erratum(self):
+        self.assertEqual(NRS.erratum((ROOT / NB.RECORD_REL).read_bytes()), NRS.erratum())
+
+    def test_the_erratum_refuses_another_line_2(self):
+        self.erratum_refused("Written by hand.", "line 2 of the build record does not name the script")
+
+    def test_the_erratum_refuses_a_script_in_the_repository(self):
+        self.erratum_refused(f"Written by {ROOT}/x/n_provenance.sh from command output on x.",
+                             "the script line 2 names is in the repository")
+        self.erratum_refused("Written by /elsewhere/n_builds.py from command output on x.",
+                             "the script line 2 names is in the repository")
+
+    def test_the_erratum_refuses_another_record(self):
+        self.erratum_refused("Written by /elsewhere/other.sh from command output on y.",
+                             "the build record is not the one the registration names")
 
     def test_a_wrapped_line_that_reads_as_a_list(self):
         with self.assertRaises(SystemExit) as e:

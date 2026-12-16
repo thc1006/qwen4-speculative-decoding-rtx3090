@@ -25,6 +25,8 @@ import textwrap
 from datetime import datetime
 from pathlib import Path
 
+import disclosures as DS
+
 ROOT = Path(__file__).resolve().parents[1]
 DATE = "2026-12-11"
 RESULTS = "### Phase M results, "
@@ -498,6 +500,10 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
                        f"{head[d]['ratio']} ({head[d]['lo']} to {head[d]['hi']})" if d in head else "not run",
                        acc[f"spec-mtpe-n{d}-pr33778"]["tps"] if d <= 3 else "not run", new_tps[d - 1]]) + " |"
            for d in range(1, 6)])
+    w42 = DS.estimators()["M4/2"]
+    wt = DS.estimators()["M"]
+    need(w42[3] < 1 and max(wt, key=lambda n: wt[n][1]) == 2, "weighted by tokens, depth 4 is not shown below depth 2, "
+         "or depth 2 does not have the highest figure")
     sec = [
         README_HEADING,
         para("On 2026-12-07 Qwen published new weights for Qwen4-35B-A3B's MTP layer, and unsloth published new GGUF "
@@ -540,7 +546,12 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"Against depth 2, depth 3 ran at {cl[3]['ratio']}, depth 4 at {cl[4]['ratio']} and depth 5 at "
              f"{cl[5]['ratio']}, and none was shown faster or slower ({claim_lv} %: "
              f"{cl[3]['lo']} to {cl[3]['hi']}, {cl[4]['lo']} to {cl[4]['hi']} and {cl[5]['lo']} to {cl[5]['hi']}); "
-             "depth 2 did not have the highest estimate."),
+             "depth 2 did not have the highest estimate.",
+             f"Weighted by tokens, depth 4 ran at {DS.f4(w42[1])} of depth 2 (95 % bootstrap over prompts: "
+             f"{DS.f4(w42[2])} to {DS.f4(w42[3])}) and depth 2 had the highest figure "
+             "([estimator](#how-the-measurements-are-made)).",
+             "unsloth's [page for the model](https://unsloth.ai/docs/models/qwen4), last updated 2026-12-08, says "
+             "\"Draft depth 2 is the recommended default\" and \"Depth 3 and 4 were slower than depth 2\"."),
         para("unsloth's notes for the new files put the gain at draft positions 2 and 3: on one B200 with "
              "UD-Q4_K_XL and three draft tokens, the share of steps accepting positions 1, 2 and 3 went from "
              f"{listed(list(g['unsloth'][:3]))} to {listed(list(g['unsloth'][3:]))}.",

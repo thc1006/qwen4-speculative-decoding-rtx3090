@@ -30,6 +30,7 @@ import textwrap
 from datetime import datetime
 from pathlib import Path
 
+import disclosures as DS
 import m_results as MR
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,8 +73,9 @@ def joined(text: str) -> str:
 def para(*sentences: str, initial: str = "", indent: str = "") -> str:
     """Sentences joined and wrapped at 78 columns; no line may start what Markdown reads as a list,
     heading, table row or quote."""
+    # "\x00" holds a number and its unit on one line; it is printed as a space
     text = textwrap.fill(" ".join(sentences), 78, initial_indent=initial, subsequent_indent=indent,
-                         break_long_words=False, break_on_hyphens=False)
+                         break_long_words=False, break_on_hyphens=False).replace("\x00", " ")
     for line in text.split("\n")[1:]:
         s = line[len(indent):]
         need(not re.match(r"(- |\* |\+ |\d+[.)] |#{1,6} |\||>)", s), f"a wrapped line reads as Markdown: {s[:30]!r}")
@@ -375,6 +377,10 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     need(best == 3 and float(ch[(3, "all")]["ratio"]) < 1 and all(float(ch[(d, "long")]["ratio"]) > 1 for d in ALTS),
          "the estimates of question 1")
     wd = {(n, w): by[("window", (n, w))] for n in DEPTHS for w in (2, 3)}
+    # the fall a window-2 interval does not exclude, in whole per cent, halves rounded up
+    fall = {n: int((1 - float(wd[(n, 2)]["lo"])) * 100 + 0.5) for n in DEPTHS}
+    need(len({wd[(n, 2)]["level"] for n in DEPTHS}) == 1 and fall[3] > 5 and fall[4] > 5,
+         "question 2's window-2 intervals are not at one level, or exclude a fall of 5 % at depth 3 or 4")
     need(all(wd[(n, 2)]["verdict"] == "neither shown" and wd[(n, 2)]["prompts"] >= g["min_window"] for n in DEPTHS),
          "window 2 shown to change, or not judged")
     for n in DEPTHS:
@@ -685,6 +691,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
                       + ([f"{ch[(n, s)]['ratio']} ({ch[(n, s)]['lo']} to {ch[(n, s)]['hi']})" for s in ("all", "long")]
                          if n != 2 else ["not compared", "not compared"])
                       + [", ".join(win[arm(n)][w]["tps"] for w in (1, 2, 3))]) + " |" for n in DEPTHS])
+    iw, iw4 = DS.i_within(3), DS.i_within(4)
+    tsame = DS.i_tps_same()
     sec = [
         README_HEADING,
         para("Phases H and M cut every response at 512 tokens.",
@@ -714,7 +722,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         para(f"In window 2 MTP's gain over no speculation, against the same responses' window 1, was "
              f"{listed([wd[(n, 2)]['ratio'] for n in DEPTHS])} at depths 1 to 4, over the "
              f"{min(w2n)} to {max(w2n)} prompts whose responses reached 1,024 tokens in enough blocks, and no fall "
-             "or rise was shown at any depth.",
+             f"or rise was shown at any depth ({wd[(1, 2)]['level']}\x00%: "
+             f"{listed([wd[(n, 2)]['lo'] + ' to ' + wd[(n, 2)]['hi'] for n in DEPTHS])}).",
+             f"At depths 3 and 4 those intervals do not exclude a fall of {fall[3]} and {fall[4]} %.",
              f"Window 3 could not be judged: {min(w3n)} to {max(w3n)} prompts reached 2,048 tokens in enough "
              f"blocks, and a window needs {g['min_window']}.",
              "So the question of how MTP's gain runs past 512 tokens was answered only up to 1,024 tokens, and only "
@@ -737,7 +747,16 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              "These compare different requests: window 1 holds every response, windows 2 and 3 only the "
              f"{min(n1024)} to {max(n1024)} and {min(n2048)} to {max(n2048)} of each arm's "
              f"{r['prompts'] * r['blocks']} that ran that far, so the change is confounded with the kind of prompt, "
-             "as the registration says."),
+             "as the registration says.",
+             f"On the {iw['prompts']} prompts at which depths 2 and 3 both reached 1,024 tokens in every block, "
+             f"depth 2 against depth 3 was {DS.f4(iw['w1'][0])} in window 1 and {DS.f4(iw['w2'][0])} in window 2, a "
+             f"change of {DS.f4(iw['change'][0])} (95\x00%: {DS.f4(iw['change'][1])} to {DS.f4(iw['change'][2])}), and "
+             f"on the {iw4['prompts']} at which depths 2 and 4 did, depth 2 against depth 4 was "
+             f"{DS.f4(iw4['w1'][0])} and {DS.f4(iw4['w2'][0])}, a change of {DS.f4(iw4['change'][0])} (95\x00%: "
+             f"{DS.f4(iw4['change'][1])} to {DS.f4(iw4['change'][2])}); within the same responses, those question 2 "
+             f"read, tokens a step in window 2 were {listed([DS.f4(tsame[n][0]) for n in DEPTHS])} of window 1's at "
+             f"depths 1 to 4 "
+             f"([erratum](PREREGISTRATION.md#erratum-to-phase-is-results-what-the-windows-compare-{DS.ERRATA_DATE}))."),
         para(f"By kind of prompt (geometric means of per-request ratios, described, not judged), {by_kind(False)}."),
         para("Weighted by tokens (described, not judged), depths 1 to 4 ran at "
              f"{listed([f['weighted'][(arm(n), BASE)] for n in DEPTHS])} of no speculation.",
