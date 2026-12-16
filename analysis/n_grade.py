@@ -391,7 +391,9 @@ def responses(run_dir: Path) -> list[dict]:
         except (OSError, ValueError):
             continue
         for row in d.get("rows") or []:
-            out.append({"dir": rec.parent.name, "arm": d.get("arm"), "block": d.get("block", d.get("repeat")),
+            # the square's records hold "block": null and their block in "repeat"; a retry's, its block
+            block = d.get("block") if d.get("block") is not None else d.get("repeat")
+            out.append({"dir": rec.parent.name, "arm": d.get("arm"), "block": block,
                         "tag": row.get("tag"), "attempt": row.get("attempt"), "content": row.get("content")})
     return out
 
