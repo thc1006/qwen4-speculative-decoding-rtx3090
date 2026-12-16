@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "analysis"))
 import k_results as KRS  # noqa: E402
 sys.path.insert(0, str(ROOT / "bench"))
 import n_builds as NB  # noqa: E402
+import disclosures as DS  # noqa: E402
 import n_predictions as NP  # noqa: E402
 import n_report as NR  # noqa: E402
 import n_results as NRS  # noqa: E402
@@ -289,8 +290,10 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(len(t), 5)
 
     def test_no_other_readme_part_names_phase_n(self):
+        # the disclosures' parts list Phase N's report among the reports to recompute (analysis/disclosures.py,
+        # held by tests/test_disclosures.py)
         text = readme()
-        for block in self.t.values():
+        for block in list(self.t.values()) + list(DS.texts().values()):
             text = text.replace(block, "")
         for marker in ("Phase N", "[N](", "(#n-", "n1_2026", "nload_2026", "2026-12-16"):
             with self.subTest(marker=marker):

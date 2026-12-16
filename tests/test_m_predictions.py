@@ -42,6 +42,7 @@ import m_predictions as MP  # noqa: E402
 import i_results as IR  # noqa: E402
 import j_results as JRS  # noqa: E402
 import k_results as KRS  # noqa: E402
+import n_results as NRS  # noqa: E402
 import m_results as MR  # noqa: E402
 
 OUTPUT = ROOT / "analysis" / "m_predictions_output.md"
@@ -1029,11 +1030,13 @@ class TheTexts(unittest.TestCase):
         # added outside the printed parts fails here. Phase I's section, which compares with Phase M, is
         # analysis/i_results.py's, and the parts that list Phase M with Phases I and J, and Phase J's,
         # which compare with Phase M, are analysis/j_results.py's, each held to its script byte for byte
-        # by tests/test_i_results.py and tests/test_j_results.py
+        # by tests/test_i_results.py and tests/test_j_results.py; Phase N's parts, which name Qwen4's file and
+        # its MTP layer, are analysis/n_results.py's, held by tests/test_n_results.py
         text = (ROOT / "README.md").read_bytes().decode("utf-8")
         for block in (list(self.t.values()) + list(IR.texts(ROOT / "results" / "i1_20261212_075103").values())
                       + list(JRS.texts(ROOT / "results" / "j1_20261213_055404").values())
                       + list(KRS.texts(ROOT / "results" / "k1_20261214_155230").values())
+                      + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
                       + list(DS.texts().values())):
             text = text.replace("\n" + block + "\n", "\n\n")
         for marker in ("Phase M", " and M", "[M](", "mtp1207", "MTP weights", "MTP layer", "9bf17588",
