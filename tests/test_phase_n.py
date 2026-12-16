@@ -1555,7 +1555,7 @@ class TheLoader(unittest.TestCase):
         self.assertEqual(len(lines), 36)
         self.assertRegex(lines[0], rf"^{re.escape(ARMS[0])} 0 [a-z0-9_]+(,[a-z0-9_]+){{97}}$")
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-            for argv in (["--retries", "3", str(self.kit.dir)], ["--retries", "0", str(self.kit.dir)], [str(self.kit.dir)]):
+            for argv in (["--retries", "3", str(self.kit.dir)], ["--retries", "0", str(self.kit.dir)], []):
                 try:
                     rc = NR.main(argv)
                 except (Exception, SystemExit) as e:  # noqa: BLE001 - a crash or a stop is not the usage refusal
