@@ -23,11 +23,14 @@ predictions are read from the section's numbered list, each line exactly once.
 An arm-run counts when it ended without a crash, its server passes Phase N's checks for its Qwen4 arm
 (bench/p_control.py `server_problem`: an arm at N in flight runs `--parallel N -cb` and `-c 16384N` and
 logs N slots of 16,384 tokens and no unified cache), its warm-up was N requests, one to each slot, its
-client reached N requests in flight, its slots' counts match its log, its log shows no `Drafts may degrade`
-line (with requests in flight such a line names no task, so the runner counts them by server instance and
-the whole arm-run does not count), and it answered every prompt. The first arm-run that counts, in round order, is the block's; a crashed arm-run is run again whole. A request
-of that arm-run counts under Phase I's rules (analysis/i_report.py `row_problem`); family T reads the
-counted requests, family F every request of the arm-run.
+client reached N requests in flight, its slots' counts match its log, at two and four in flight its log
+shows no `Drafts may degrade` line (such a line names no task there, so the runner counts them by server
+instance), and it answered every prompt. The first arm-run that counts, in round order, is the block's; a
+crashed arm-run, and one at two or four in flight with a `Drafts may degrade` line, is run again whole. A
+request of that arm-run counts under Phase I's rules (analysis/i_report.py `row_problem`), with Phase N's
+per request: at one in flight no `Drafts may degrade` line inside it, the line the one task running's
+(bench/retest_runner.py `p_log_tasks`), a warm-up's dropping no request; family T reads the counted
+requests, family F every request of the arm-run.
 """
 from __future__ import annotations
 
@@ -179,12 +182,33 @@ def armrun_problem(res, arm: str, man: dict, want: dict | None, mapped0, order: 
         return f"its client reached {res.get('max_client_requests_in_flight')} requests in flight, not {n}"
     if s.get("slot_problems") != []:
         return f"its slots' counts do not match its log: {s.get('slot_problems')}"
-    if s.get("degrade_lines") != 0:
-        return f"its log shows {s.get('degrade_lines')} `Drafts may degrade` lines"
+    if n > 1 and s.get("degrade_lines") != 0:
+        return DEGRADE_WHY.format(s.get("degrade_lines"))
     tags = sorted(str(r.get("tag")) for r in res.get("rows") or [])
     if tags != sorted(order):
         return f"it answered {len(tags)} of the {len(order)} prompts once each"
     return None
+
+
+DEGRADE_WHY = "its log shows {} `Drafts may degrade` lines, which name no task with requests in flight"
+
+
+def degrade_runs(data: dict, arm: str) -> int:
+    """The arm-runs of an arm, every round, not counted for a `Drafts may degrade` line."""
+    return sum(1 for (_, a, _), x in data["runs"].items() if a == arm and retried(x["why"])
+               and x["why"] not in ("crashed", "no record"))
+
+
+def unread_note(arm: str, c: dict) -> str:
+    if c.get("kernel_log_read"):
+        return ""
+    return ", the kernel log unreadable" + ("" if is_mtp(arm) else ", left out of the baseline's count")
+
+
+def retried(why: str | None) -> bool:
+    """Whether an arm-run not counted for this reason is run again in the retry rounds: a crash, no record,
+    or at two or four in flight a `Drafts may degrade` line."""
+    return why in ("crashed", "no record") or bool(why and why.startswith(DEGRADE_WHY.split("{}")[0]))
 
 
 def counted_class(c: dict) -> str:
@@ -273,7 +297,7 @@ def load(run_dir: Path) -> dict:
             if not res["crashed"]:
                 exposure = sum(H_tokens(r) for r in res.get("rows") or [])
         runs[(rnd, arm, b)] = {"why": why_run, "ok": why_run is None, "tokens": exposure, "res": res}
-        if why_run is not None and why_run not in ("crashed", "no record"):
+        if why_run is not None and not retried(why_run):
             notes.append(f"not counted: arm-run {rnd} {arm} rep{b}: {why_run}")
     for b in range(REPEATS):
         for arm in ARMS:
@@ -284,9 +308,10 @@ def load(run_dir: Path) -> dict:
     for (arm, b), rnd in counted.items():
         res = runs[(rnd, arm, b)]["res"]
         for r in res["rows"]:
-            # with requests in flight a `Drafts may degrade` line names no task, so the runner counts them by
-            # server instance (`p_log_tasks`) and the arm-run's check above reads that count
-            why = NR.row_problem(dict(r, degrade_lines=0), PC.base(arm), meta)
+            # at one in flight a `Drafts may degrade` line is the one task running's, Phase N's rule per request;
+            # with requests in flight it names no task, the runner counts them by server instance (`p_log_tasks`)
+            # and the arm-run's check above reads that count
+            why = NR.row_problem(r if level(arm) == 1 else dict(r, degrade_lines=0), PC.base(arm), meta)
             a = {"round": rnd, "arm": arm, "block": b, "tag": r.get("tag"), "attempt": r.get("attempt"),
                  "instance": r.get("server_instance"), "row": r, "ok": why is None, "why": why or ""}
             if why is None:
@@ -308,8 +333,8 @@ def H_tokens(r: dict) -> int:
 
 def retries(run_dir: Path, n: int) -> list[tuple[str, int]]:
     """(arm, block) for retry round n, D3's rule by whole arm-run: round 1 an arm-run of the square that
-    crashed or left no record, round 2 a baseline's whose round-1 arm-run did too; none whose round-n
-    directory exists."""
+    crashed, left no record, or at two or four in flight logged a `Drafts may degrade` line; round 2 a
+    baseline's whose round-1 arm-run did too; none whose round-n directory exists."""
     run_dir = Path(run_dir)
     data = load(run_dir)
     out = []
@@ -319,7 +344,7 @@ def retries(run_dir: Path, n: int) -> list[tuple[str, int]]:
                 continue
             made = [r for r in ROUNDS[:n] if (r, arm, b) in data["runs"]]
             last = data["runs"].get((ROUNDS[n - 1], arm, b))
-            if last is None or last["why"] not in ("crashed", "no record"):
+            if last is None or not retried(last["why"]):
                 continue
             if n == 1 and made == ["sq1"]:
                 out.append((arm, b))
@@ -332,13 +357,16 @@ def retries(run_dir: Path, n: int) -> list[tuple[str, int]]:
 def crash_rule(data: dict) -> dict:
     """Per MTP arm: its own D and O crashes against its baseline's at the same level and thinking state, the
     prompt tokens of every request each sent over all its arm-runs, and the one-sided exact binomial p of its
-    share of the crashes against its share of the tokens (Phase I's rule)."""
+    share of the crashes against its share of the tokens (Phase I's rule). A crash whose kernel log could not
+    be read is O in an MTP arm and left out of a baseline's count, as in Phase I."""
     tokens = {a: 0 for a in ARMS}
     own = {a: 0 for a in ARMS}
     unread = {a: 0 for a in ARMS}
     for (_, arm, _), x in data["runs"].items():
         tokens[arm] += x["tokens"]
     for c in data["crashes"]:
+        if not is_mtp(c["arm"]) and not c["crash"].get("kernel_log_read"):
+            continue
         if c["class"] in ("D", "O"):
             own[c["arm"]] += 1
             unread[c["arm"]] += not c["crash"].get("kernel_log_read")
@@ -868,6 +896,8 @@ def reading(run_dir: Path, data: dict) -> int:
                                    key=lambda kv: (ROUNDS.index(kv[0][0]), kv[0][2], ARMS.index(kv[0][1]))):
         if rnd != "sq1":
             print(f"- retried: {rnd} {arm} rep{b}: {'counted' if x['ok'] else 'not counted (' + x['why'] + ')'}")
+    print("- arm-runs not counted for a `Drafts may degrade` line at two or four in flight, by arm: " + ", ".join(
+        f"{a} {degrade_runs(data, a)}" for a in ARMS if level(a) > 1))
     missing = [(a, b) for b in range(REPEATS) for a in ARMS if (a, b) not in data["counted"]]
     print(f"- arm-runs with none counted after both retry rounds: {len(missing)}"
           + (f" ({', '.join(f'{a} rep{b}' for a, b in missing)})" if missing else ""))
@@ -882,7 +912,7 @@ def reading(run_dir: Path, data: dict) -> int:
         sig = " [#33673's signature: an illegal memory access]" if any(
             "illegal memory access" in ln for ln in x.get("cuda_error_lines") or []) else ""
         print(f"- {c['round']} {c['arm']} rep{c['block']} instance {x.get('server_instance')}: class {c['class']}"
-              f"{', the kernel log unreadable' if not x.get('kernel_log_read') else ''}, {x.get('phase')}, "
+              f"{unread_note(c['arm'], x)}, {x.get('phase')}, "
               f"{len(x.get('in_flight') or [])} in flight, {c['tokens']} prompt tokens, Xid lines {x.get('xid_lines')}{sig}")
     print("\nBy arm and class:")
     for arm in ARMS:

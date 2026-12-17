@@ -306,6 +306,26 @@ class TheLogsTasks(unittest.TestCase):
         # finished: the tasks with a `stop processing` line
         self.assertEqual([x["released"] for x in t], [True, False, True, False])
 
+    def test_at_one_in_flight_a_degrade_line_is_the_running_tasks(self):
+        """Phase N's rule per request at one in flight: the line between a task's `processing task` line and its
+        release is that task's, the warm-up's too; a line while no task runs is none's."""
+        m = module()
+        log = (
+            "0.01 I spec common_specu: Drafts may degrade: at startup\n"
+            "0.02 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0\n"
+            "0.03 I spec common_specu: Drafts may degrade: the warm-up's\n"
+            "0.04 I slot      release: id  0 | task 0 | stop processing: n_tokens = 40, truncated = 0\n"
+            "0.05 I spec common_specu: Drafts may degrade: between tasks\n"
+            "0.06 I slot launch_slot_: id  0 | task 2 | processing task, is_child = 0\n"
+            "0.07 I slot      release: id  0 | task 2 | stop processing: n_tokens = 50, truncated = 0\n"
+            "0.08 I slot launch_slot_: id  0 | task 4 | processing task, is_child = 0\n"
+            "0.09 I spec common_specu: Drafts may degrade: one\n"
+            "0.10 I spec common_specu: Drafts may degrade: two\n"
+            "0.11 I slot      release: id  0 | task 4 | stop processing: n_tokens = 60, truncated = 0\n")
+        t = m.p_log_tasks(log, one=True)
+        self.assertEqual([(x["task"], x["degrade_lines"]) for x in t], [(0, 1), (2, 0), (4, 2)])
+        self.assertEqual({x["degrade_lines"] for x in m.p_log_tasks(log)}, {None})
+
     def test_rows_and_failed_requests_find_their_tasks_by_slot(self):
         m = module()
         t = m.p_log_tasks(LOG)
@@ -486,6 +506,27 @@ class TheLogAgainstTheRecord(unittest.TestCase):
                 self.assertEqual(s["slot_counts"], {"0": n + 5})
                 self.assertIn(f"arm-run {arm} rep0: the log's tasks per slot {{0: {n + 5}}} are not the record's",
                               p.stdout)
+
+
+class TheDegradeLines(unittest.TestCase):
+    """A `Drafts may degrade` line: at one in flight the row of the request it falls in, a warm-up's counting for
+    no row; at two and four in flight no row's, the instance's count alone."""
+
+    def test_by_level(self):
+        for arm in (PP.MTP, PP.MTP + "-c2"):
+            with self.subTest(arm=arm):
+                k = PKit()
+                tags = k.tags(4)
+                k.set_conf(rules=[k.rule(tags[1], "degrade"), {"match": WARM_UP, "times": 1, "do": "degrade"}])
+                p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
+                self.assertEqual(p.returncode, 0, p.stdout[-800:] + p.stderr[-800:])
+                r = k.record(arm, 0)
+                self.assertEqual(r["servers"][0]["degrade_lines"], 2)
+                got = {x["tag"]: x["degrade_lines"] for x in r["rows"]}
+                if LEVEL[arm] == 1:
+                    self.assertEqual(got, {t: int(t == tags[1]) for t in tags})
+                else:
+                    self.assertEqual(got, {t: None for t in tags})
 
 
 class TheCrashes(unittest.TestCase):

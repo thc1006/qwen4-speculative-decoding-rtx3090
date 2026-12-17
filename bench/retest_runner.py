@@ -4476,22 +4476,30 @@ P_RELEASE = re.compile(r"\bid\s+(\d+) \| task (\d+) \| stop processing")
 P_LOCAL = threading.local()
 
 
-def p_log_tasks(text: str) -> list[dict]:
+def p_log_tasks(text: str, one: bool = False) -> list[dict]:
     """Every task a server processed, in the order it began: the slot that took it, `task.n_tokens`
     (its `new prompt` line), the batch starts and checkpoints it logged and its own draft counts. A line
-    is a task's when it names the task's id. `Drafts may degrade` names no task, so with requests in
-    flight it cannot be placed: a task's `degrade_lines` is None, and the instance counts them
-    (`p_finish_instance`)."""
+    is a task's when it names the task's id. `Drafts may degrade` names no task. At one in flight
+    (`one`) it is the one task running's, Phase N's rule per request: a task's `degrade_lines` counts
+    the lines between its `processing task` line and its release, a warm-up's included (it drops no
+    request), and a line while no task runs is none's. With requests in flight it cannot be placed: a
+    task's `degrade_lines` is None, and the instance counts them (`p_finish_instance`)."""
     order: list[dict] = []
     by: dict[int, dict] = {}
+    running: dict | None = None
     for ln in text.splitlines():
         m = P_PROCESSING.search(ln)
         if m:
             t = {"slot": int(m.group(1)), "task": int(m.group(2)), "n_tokens": None, "batch_starts": [],
-                 "checkpoints": [], "degrade_lines": None, "draft_accepted": None, "draft_generated": None,
-                 "acc_per_pos": None, "released": False}
+                 "checkpoints": [], "degrade_lines": 0 if one else None, "draft_accepted": None,
+                 "draft_generated": None, "acc_per_pos": None, "released": False}
             order.append(t)
             by[t["task"]] = t
+            running = t
+            continue
+        if one and G_DEGRADE in ln:
+            if running is not None and not running["released"]:
+                running["degrade_lines"] += 1
             continue
         for rx, fill in ((G_NEW_PROMPT, lambda t, m: t.update(n_tokens=int(m.group(2)))),
                          (G_CACHED, lambda t, m: t["batch_starts"].append(int(m.group(2)))),
@@ -4648,7 +4656,8 @@ def p_finish_instance(arm: str, rep: int, inst: dict, rows: list[dict], failed: 
                                                    instance=inst.get("instance"))
     inst["ctx_facts"] = g_ctx_facts(text, CTX)
     inst.pop("log_parts_unanswered", None)
-    tasks = p_log_tasks(text)
+    n = arm_concurrency(arm)
+    tasks = p_log_tasks(text, one=n == 1)
     rt, _ = p_match_tasks(tasks, rows, failed)
     for i, r in enumerate(rows):
         t = rt.get(i)
@@ -4657,7 +4666,6 @@ def p_finish_instance(arm: str, rep: int, inst: dict, rows: list[dict], failed: 
         r["log_draft_accepted"] = t["draft_accepted"] if t else None
         r["log_draft_generated"] = t["draft_generated"] if t else None
         r["log_acc_per_pos"] = t["acc_per_pos"] if t else None
-    n = arm_concurrency(arm)
     counts = log_request_counts(text, len(rows), 1) if arm_spec_type(arm) and n == 1 else None
     for r, c in zip(sorted(rows, key=lambda r: r["t_start"]), counts or []):
         r.update(c)
@@ -6071,7 +6079,7 @@ def main() -> None:
         **({"p_run": True, "arm_concurrency": {a: arm_own_concurrency(a) for a in arms},
             "arm_think": {a: arm_thinks(a) for a in arms}, "p_pilot_long": list(P_PILOT_LONG),
             "offsets_zeroed": zeroed_gate_clocks(CRASH_GATE), "kernel_log_cmd": KERNEL_LOG_CMD,
-            "xid_wait_s": XID_WAIT_S, "block": BLOCK, "driver_pid": DRIVER_PID}
+            "xid_wait_s": XID_WAIT_S, "block": BLOCK, "driver_pid": DRIVER_PID, "only_tags": G_ONLY_TAGS or None}
            if P_RUN else {}),
         # Phase I: which arms stream, what every request adds, and where the client ran
         **({"stream": True, "nostream_suffix": NOSTREAM_SUFFIX or None,

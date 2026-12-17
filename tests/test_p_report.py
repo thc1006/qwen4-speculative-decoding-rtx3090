@@ -285,6 +285,20 @@ class TheCrashes(unittest.TestCase):
                 r = PR.crash_rule(d)
                 self.assertEqual((r[M4]["own"], r[M4]["base"]), (0, 5 if cls != "P" else 0))
                 self.assertFalse(r[M4]["failing"])
+        # a crash whose kernel log could not be read: O in the MTP arm, left out of the baseline's count
+        for who, own, base in ((M2, 5, 0), (B2, 0, 0)):
+            with self.subTest(who=who):
+                d = make_data()
+                c = crash({"kernel_log_read": False})
+                d["crashes"] = [{"round": "sq1", "arm": who, "block": b, "crash": c, "class": PR.counted_class(c),
+                                 "tokens": 1} for b in range(5)]
+                r = PR.crash_rule(d)[M2]
+                self.assertEqual((r["own"], r["base"], r["failing"]), (own, base, who == M2))
+        # with readable kernel logs the baseline's count them
+        d = make_data()
+        d["crashes"] = [{"round": "sq1", "arm": B2, "block": b, "crash": crash({}), "class": "O", "tokens": 1}
+                        for b in range(5)]
+        self.assertEqual(PR.crash_rule(d)[M2]["base"], 5)
         d = make_data()
         d["runs"][("sq1", M2, 0)]["tokens"] = 12345
         self.assertEqual(PR.crash_rule(d)[M2]["tokens"], 100 * len(ORDER) * PR.REPEATS - 100 * len(ORDER) + 12345)
@@ -365,9 +379,17 @@ class TheArmRuns(unittest.TestCase):
                 r = self.res(arm)
                 r["servers"][0]["slot_problems"] = ["slot 0"]
                 self.assertEqual(self.problem(r, arm), "its slots' counts do not match its log: ['slot 0']")
+                # at one in flight the line is a request's, read by Phase N's rule per request; at two and four
+                # it names no task, and the arm-run does not count and is run again
                 r = self.res(arm)
                 r["servers"][0]["degrade_lines"] = 1
-                self.assertEqual(self.problem(r, arm), "its log shows 1 `Drafts may degrade` lines")
+                if n == 1:
+                    self.assertIsNone(self.problem(r, arm))
+                else:
+                    why = self.problem(r, arm)
+                    self.assertEqual(why, "its log shows 1 `Drafts may degrade` lines, which name no task with "
+                                          "requests in flight")
+                    self.assertTrue(PR.retried(why))
                 r = self.res(arm, rows=[{"tag": t} for t in ORDER[:2]])
                 self.assertEqual(self.problem(r, arm), "it answered 2 of the 3 prompts once each")
 
@@ -439,9 +461,16 @@ class TheRetries(unittest.TestCase):
         d["runs"][("retry", B2, 5)] = {"ok": True, "why": None, "tokens": 0, "res": {}}
         d["counted"][(B2, 5)] = "retry"
         self.assertEqual(self.retries(d, 2), [])
-        # a missing record is retried as a crash is
+        # a missing record is retried as a crash is, and so is a `Drafts may degrade` line at two or four
         d = self.data({("sq1", B0, 7): "no record"})
         self.assertEqual(self.retries(d, 1), [(B0, 7)])
+        deg = PR.DEGRADE_WHY.format(2)
+        d = self.data({("sq1", M2, 4): deg, ("sq1", B4, 1): deg, ("sq1", M4, 0): "crashed"})
+        self.assertEqual(self.retries(d, 1), [(M4, 0), (B4, 1), (M2, 4)])
+        self.assertEqual((PR.degrade_runs(d, M2), PR.degrade_runs(d, B4), PR.degrade_runs(d, M4)), (1, 1, 0))
+        d = self.data({("sq1", B4, 1): deg, ("retry", B4, 1): deg, ("sq1", M2, 4): deg, ("retry", M2, 4): deg})
+        self.assertEqual(self.retries(d, 2), [(B4, 1)])
+        self.assertEqual(PR.degrade_runs(d, B4), 2)
 
     def test_main_prints_arm_block_lines(self):
         d = self.data({("sq1", M4, 2): "crashed"})
@@ -586,7 +615,10 @@ class TheReport(unittest.TestCase):
     def test_every_arm_run_counts_on_the_kits_two_prompts(self):
         with self.kit.patched(self.kit.tags):
             data = PR.load(self.kit.dir)
-        self.assertEqual([x for x in data["problems"] if not x.startswith("sq1 manifest port ")], [])
+        # the kit's port and its prompts are not the registered run's
+        self.assertEqual([x for x in data["problems"] if not x.startswith(("sq1 manifest port ",
+                                                                            "sq1 manifest only_tags "))], [])
+        self.assertTrue(any(x.startswith("sq1 manifest only_tags is [") for x in data["problems"]))
         self.assertEqual(sorted(data["counted"]), sorted((a, b) for a in ARMS for b in range(PR.REPEATS)))
         self.assertEqual(len(data["tab"]), len(ARMS) * PR.REPEATS * len(self.kit.tags))
         self.assertEqual(data["not_counted"], [])
@@ -622,7 +654,7 @@ class TheReport(unittest.TestCase):
 
     def test_the_manifest_is_the_registered_square(self):
         for key, val in (("p_run", None), ("schedule", []), ("arm_think", {}), ("kernel_log_cmd", "true"),
-                         ("model2_suffix", "-q36")):
+                         ("model2_suffix", "-q36"), ("only_tags", ["x"])):
             with self.subTest(key=key):
                 d = self.kit.copy()
                 f = d / "sq1" / "manifest.json"
@@ -633,6 +665,27 @@ class TheReport(unittest.TestCase):
                     data = PR.load(d)
                 self.assertTrue(any(x.startswith(f"sq1 manifest {key} is ") or x.endswith(f"({key})")
                                     for x in data["problems"]), (key, data["problems"]))
+
+    def test_a_degrade_line_drops_a_request_at_one_in_flight_and_an_arm_run_at_two_or_four(self):
+        t = self.kit.tags[1]
+        d = self.kit.copy()
+
+        def row(r):
+            next(x for x in r["rows"] if x["tag"] == t)["degrade_lines"] = 1
+            r["servers"][0]["degrade_lines"] = 2
+        self.kit.edit(d, M1, 2, row)
+        self.kit.edit(d, M2, 5, lambda r: r["servers"][0].__setitem__("degrade_lines", 1))
+        with self.kit.patched(self.kit.tags):
+            data = PR.load(d)
+            self.assertIn((M1, 2), data["counted"])
+            self.assertEqual([(a["arm"], a["block"], a["tag"], a["why"]) for a in data["not_counted"]],
+                             [(M1, 2, t, "a `Drafts may degrade` line inside it")])
+            self.assertNotIn((M2, 5), data["counted"])
+            self.assertEqual(PR.degrade_runs(data, M2), 1)
+            rc, out, err = self.kit.main("--retries", "1", str(d), order=self.kit.tags)
+            self.assertEqual((rc, out), (0, f"{M2} 5\n"))
+            rc, out, err = self.kit.main(str(d), order=self.kit.tags)
+        self.assertIn(f"by arm: {B2} 0, {M2} 1, {B4} 0, {M4} 0", out)
 
     def test_a_crash_while_printing_leaves_nothing_on_standard_output(self):
         with mock.patch.object(PR, "described", mock.Mock(side_effect=KeyError("steps"))):
