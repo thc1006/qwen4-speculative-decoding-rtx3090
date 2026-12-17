@@ -13,6 +13,7 @@ five or all four.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import json
 import os
 import re
@@ -2011,6 +2012,85 @@ k_state() { :; }
 """
 
 
+class Adopted:
+    """While open, this process is a child subreaper: a process it started whose parent dies becomes its
+    child, not init's. stop() kills, by pidfd with the parent checked, every descendant that was not one
+    before it opened, reaps them, and returns what it stopped and what is left; none is looked for
+    anywhere but below this process."""
+    PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER = 36, 37
+
+    def __enter__(self):
+        self.libc = ctypes.CDLL(None, use_errno=True)
+        was = ctypes.c_int()
+        if self.libc.prctl(self.PR_GET_CHILD_SUBREAPER, ctypes.byref(was), 0, 0, 0) != 0:
+            raise OSError(ctypes.get_errno(), "PR_GET_CHILD_SUBREAPER")
+        self.was = was.value
+        self.before = {pid for pid, _ in self.below()}
+        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+            raise OSError(ctypes.get_errno(), "PR_SET_CHILD_SUBREAPER")
+        return self
+
+    def __exit__(self, *exc):
+        self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, self.was, 0, 0, 0)
+
+    @staticmethod
+    def children(pid: int) -> list[int]:
+        out = []
+        with contextlib.suppress(OSError):
+            for t in Path(f"/proc/{pid}/task").iterdir():
+                with contextlib.suppress(OSError):
+                    out += [int(c) for c in (t / "children").read_text().split()]
+        return out
+
+    def below(self) -> list[tuple[int, int]]:
+        """(pid, parent) for every descendant of this process, its own children first."""
+        out, todo = [], [os.getpid()]
+        while todo:
+            parent = todo.pop(0)
+            for c in self.children(parent):
+                out.append((c, parent))
+                todo.append(c)
+        return out
+
+    @staticmethod
+    def cmdline(pid: int) -> str:
+        try:
+            return Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+        except OSError:
+            return ""
+
+    def stop(self, secs: float = 10.0) -> tuple[list[str], list[str]]:
+        stopped: dict[int, str] = {}
+        deadline = time.monotonic() + secs
+        while True:
+            new = [(pid, parent) for pid, parent in self.below() if pid not in self.before]
+            if not new or time.monotonic() >= deadline:
+                break
+            for pid, parent in new:
+                try:
+                    fd = os.pidfd_open(pid)
+                except OSError:
+                    continue
+                try:
+                    st = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+                    if int(st[1]) == parent:
+                        stopped.setdefault(pid, self.cmdline(pid))
+                        if st[0] != "Z":
+                            signal.pidfd_send_signal(fd, signal.SIGKILL)
+                except (OSError, IndexError, ValueError):
+                    pass
+                finally:
+                    os.close(fd)
+            # this process's own children are reaped here, each by its pid, never any other
+            for pid, parent in new:
+                if parent == os.getpid():
+                    with contextlib.suppress(ChildProcessError):
+                        os.waitpid(pid, os.WNOHANG)
+            time.sleep(0.05)
+        left = [f"pid {pid}: {self.cmdline(pid)[:100]}" for pid, _ in self.below() if pid not in self.before]
+        return sorted(stopped.values()), left
+
+
 class TheTrapKilledInTheOffsetsRestore(unittest.TestCase):
     """The marker at the EXIT trap's start: the driver killed while the offsets' restore hangs, before
     the limit's restore began, leaves POWER_NOT_RESTORED."""
@@ -2025,19 +2105,29 @@ class TheTrapKilledInTheOffsetsRestore(unittest.TestCase):
             proc.send_signal(signal.SIGTERM)
             TG.wait_until(lambda: (k.state / "nvs_restore_hanging").exists(), 60)
             proc.kill()
-        try:
-            p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(D_RUN="k1"), 300, go)
-            self.assertIsNotNone(p)
-            self.assertEqual(p.returncode, -signal.SIGKILL)
-            out = k.runs()[0]
-            # the limit's restore never began: the marker is the trap's own
-            self.assertNotIn("\trestore\tset 420 W", (out / "power.txt").read_text())
-            self.assertTrue((out / "POWER_NOT_RESTORED").exists())
-            self.assertIn("the restore of 420 W began and did not finish", (out / "POWER_NOT_RESTORED").read_text())
-            # the sampler sets 420 W all the same, and says so beside it
-            self.assertTrue(TG.wait_until(lambda: (out / "SAMPLER_RESTORED").exists(), 60))
-        finally:
-            kill_kit(k)
+        # the driver is killed on purpose, so what it started and would have stopped is left: its 1 s GPU
+        # sampler and 5 s pressure sampler, each in a session of its own. They become this process's
+        # children, are stopped from here, and none may be left.
+        with Adopted() as adopted:
+            try:
+                p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(D_RUN="k1"), 300, go)
+                self.assertIsNotNone(p)
+                self.assertEqual(p.returncode, -signal.SIGKILL)
+                out = k.runs()[0]
+                # the limit's restore never began: the marker is the trap's own
+                self.assertNotIn("\trestore\tset 420 W", (out / "power.txt").read_text())
+                self.assertTrue((out / "POWER_NOT_RESTORED").exists())
+                self.assertIn("the restore of 420 W began and did not finish",
+                              (out / "POWER_NOT_RESTORED").read_text())
+                # the sampler sets 420 W all the same, and says so beside it
+                self.assertTrue(TG.wait_until(lambda: (out / "SAMPLER_RESTORED").exists(), 60))
+            finally:
+                stopped, left = adopted.stop()
+                kill_kit(k)
+        self.assertEqual(left, [], "processes the killed driver started are still running")
+        # and they were found: the two samplers the killed driver left
+        self.assertTrue(any("gpu_telemetry.sh" in c for c in stopped), stopped)
+        self.assertTrue(any("/proc/pressure/cpu" in c for c in stopped), stopped)
 
 
 class TheSetChecksTheSamplers(unittest.TestCase):
