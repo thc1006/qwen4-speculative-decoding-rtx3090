@@ -13,7 +13,6 @@ five or all four.
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import json
 import os
 import re
@@ -31,6 +30,7 @@ import tests.test_phase_g as TG
 import tests.test_phase_h as TH
 import tests.test_phase_m as TM
 import tests.test_prefill_replay as TR
+from tests.descent import Adopted, signal_descendant
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = TG.PY
@@ -123,6 +123,15 @@ def add_to_phase_k(reg: str, text: str) -> str:
     m = re.search(r"^## Phase K:.*?(?=^## |\Z)", reg, re.M | re.S)
     head, tail = reg[:m.end()], reg[m.end():]
     return head.rstrip("\n") + "\n" + text + ("\n" + tail if tail else "\n")
+
+
+
+def tearDownModule():
+    # the kits here are other modules': their scratch directories go when this module ends too, or a
+    # run of this module alone leaves them
+    for mod in (TG, TH, TM, TR):
+        with contextlib.suppress(AttributeError):
+            mod.tearDownModule()
 
 
 class Card:
@@ -1636,14 +1645,9 @@ class TheDriverRunsK1(unittest.TestCase):
     RUN = "k1"
 
     def drive(self, k, **kw):
-        # whatever the driver leaves (a sampler, an orphaned fake server) becomes this process's child and
-        # is stopped from here; nothing is looked for by name
-        with Adopted() as adopted:
-            try:
-                return TG.TheDriverZeroesTheOffsets.drive(self, k, **kw)
-            finally:
-                self.drive_stopped, left = adopted.stop()
-                self.assertEqual(left, [], "processes the driver started are still running")
+        # phase G's: whatever the driver leaves (a sampler, an orphaned fake server) is stopped from below
+        # and kept in self.drive_stopped; nothing is looked for by name
+        return TG.TheDriverZeroesTheOffsets.drive(self, k, **kw)
 
     def when_running(self, k, then):
         def go(proc):
@@ -1876,7 +1880,7 @@ class TheDriverRunsK1(unittest.TestCase):
 
                 def then(proc, sig=sig, k=k):
                     out = TG.wait_until(lambda: k.runs(), 5) and k.runs()[0]
-                    os.kill(int((out / ".pids" / "ksampler").read_text()), sig)
+                    signal_descendant(int((out / ".pids" / "ksampler").read_text()), sig)
                 p, out = self.drive(k, modes={"b02": "sleep"}, on_start=self.when_running(k, then))
                 self.assertEqual(p.returncode, 2, p.stderr)
                 self.assertIn(why, (out / "STOPPED.txt").read_text())
@@ -2008,128 +2012,6 @@ k_state() { :; }
 """
 
 
-class Adopted:
-    """While open, this process is a child subreaper: a process it started whose parent dies becomes its
-    child, not init's. stop() kills, by pidfd with the parent checked, every descendant that was not one
-    before it opened, reaps them, and returns what it stopped and what is left; none is looked for
-    anywhere but below this process.
-
-    While it is open a thread reaps each orphan as it ends: a zombie left on this process would read as
-    alive to a driver that waits for its session to empty (`pgrep -s`), and the driver would wait for
-    good. A zombie child is reaped, by its pid, when it was first seen below another parent (keyed by
-    pid and start time), or when it is in a session it does not lead and that is not this process's:
-    one born and orphaned between two looks is seen first as a child. A child this process forked
-    itself, which a Popen waits for, is in this process's session or leads one of its own (a Popen
-    with start_new_session), and is never reaped here."""
-    PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER = 36, 37
-
-    def __init__(self, interval: float = 0.02):
-        self.interval = interval
-
-    def __enter__(self):
-        self.libc = ctypes.CDLL(None, use_errno=True)
-        was = ctypes.c_int()
-        if self.libc.prctl(self.PR_GET_CHILD_SUBREAPER, ctypes.byref(was), 0, 0, 0) != 0:
-            raise OSError(ctypes.get_errno(), "PR_GET_CHILD_SUBREAPER")
-        self.was = was.value
-        self.before = {pid for pid, _ in self.below()}
-        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
-            raise OSError(ctypes.get_errno(), "PR_SET_CHILD_SUBREAPER")
-        self.first_parent: dict[tuple[int, str], int] = {}
-        self.ending = threading.Event()
-        self.reaper = threading.Thread(target=self.reap_orphans, daemon=True)
-        self.reaper.start()
-        return self
-
-    def __exit__(self, *exc):
-        self.end_reaper()
-        self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, self.was, 0, 0, 0)
-
-    def end_reaper(self) -> None:
-        self.ending.set()
-        self.reaper.join()
-
-    @staticmethod
-    def stat(pid: int) -> list[str] | None:
-        """/proc/PID/stat from the state on: [state, ppid, ...]; field 22, the start time, is [19]."""
-        try:
-            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-        except (OSError, IndexError):
-            return None
-
-    def reap_orphans(self) -> None:
-        me, my_sid = os.getpid(), os.getsid(0)
-        while not self.ending.wait(self.interval):
-            for pid, parent in self.below():
-                st = self.stat(pid)
-                if pid in self.before or st is None or len(st) < 20:
-                    continue
-                key = (pid, st[19])
-                first = self.first_parent.setdefault(key, parent)
-                foreign = int(st[3]) not in (pid, my_sid)
-                if parent == me and st[0] == "Z" and (first != me or foreign):
-                    with contextlib.suppress(ChildProcessError):
-                        os.waitpid(pid, os.WNOHANG)
-
-    @staticmethod
-    def children(pid: int) -> list[int]:
-        out = []
-        with contextlib.suppress(OSError):
-            for t in Path(f"/proc/{pid}/task").iterdir():
-                with contextlib.suppress(OSError):
-                    out += [int(c) for c in (t / "children").read_text().split()]
-        return out
-
-    def below(self) -> list[tuple[int, int]]:
-        """(pid, parent) for every descendant of this process, its own children first."""
-        out, todo = [], [os.getpid()]
-        while todo:
-            parent = todo.pop(0)
-            for c in self.children(parent):
-                out.append((c, parent))
-                todo.append(c)
-        return out
-
-    @staticmethod
-    def cmdline(pid: int) -> str:
-        try:
-            return Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
-        except OSError:
-            return ""
-
-    def stop(self, secs: float = 10.0) -> tuple[list[str], list[str]]:
-        self.end_reaper()
-        stopped: dict[int, str] = {}
-        deadline = time.monotonic() + secs
-        while True:
-            new = [(pid, parent) for pid, parent in self.below() if pid not in self.before]
-            if not new or time.monotonic() >= deadline:
-                break
-            for pid, parent in new:
-                try:
-                    fd = os.pidfd_open(pid)
-                except OSError:
-                    continue
-                try:
-                    st = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-                    if int(st[1]) == parent:
-                        stopped.setdefault(pid, self.cmdline(pid))
-                        if st[0] != "Z":
-                            signal.pidfd_send_signal(fd, signal.SIGKILL)
-                except (OSError, IndexError, ValueError):
-                    pass
-                finally:
-                    os.close(fd)
-            # this process's own children are reaped here, each by its pid, never any other
-            for pid, parent in new:
-                if parent == os.getpid():
-                    with contextlib.suppress(ChildProcessError):
-                        os.waitpid(pid, os.WNOHANG)
-            time.sleep(0.05)
-        left = [f"pid {pid}: {self.cmdline(pid)[:100]}" for pid, _ in self.below() if pid not in self.before]
-        return sorted(stopped.values()), left
-
-
 class TheAdoptedReaper(unittest.TestCase):
     """Adopted reaps an orphan that ended, even one it first saw as its own child, and never a child this
     process forked: those report their own exit codes to their Popen."""
@@ -2151,6 +2033,63 @@ class TheAdoptedReaper(unittest.TestCase):
             gone = not Path(f"/proc/{orphan}").exists()
             adopted.stop()
         self.assertTrue(gone, "the orphan, first seen as this process's child, was left a zombie")
+
+    def test_with_keep_own_what_was_left_is_stopped_and_the_tests_own_process_is_not(self):
+        d = TG.scratch()
+        pidf = d / "orphan.pid"
+        with Adopted(keep_own=True) as adopted:
+            # the test's own, in a session of its own, with a child below it
+            own = subprocess.Popen(["sh", "-c", "sleep 60 & wait"], start_new_session=True)
+            # one that leaves an orphan, in a session the orphan leads, and exits once the reaper has seen
+            # the orphan below it (an orphan leading its own session and never seen below another parent
+            # cannot be told from the test's own)
+            lead = subprocess.Popen(["sh", "-c", f"setsid sleep 60 & echo $! > {pidf}; sleep 0.5"])
+            self.assertEqual(lead.wait(10), 0)
+            orphan = int(pidf.read_text())
+            stopped, left = adopted.stop()
+        try:
+            self.assertEqual(left, [])
+            self.assertTrue(any("sleep 60" in c for c in stopped), stopped)
+            self.assertFalse(Path(f"/proc/{orphan}").exists() and "Z" not in Path(f"/proc/{orphan}/stat").read_text(),
+                             "the orphan the test did not start was left")
+            self.assertIsNone(own.poll(), "the test's own process was stopped")
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(own.pid, signal.SIGKILL)
+            own.wait()
+
+    def test_a_reaper_that_ended_early_is_listed_as_left(self):
+        with Adopted() as adopted:
+            with mock.patch("tests.descent.stat", side_effect=RuntimeError("the reaper's look failed")):
+                q = subprocess.Popen(["sleep", "1"])
+                self.assertTrue(TG.wait_until(lambda: not adopted.reaper.is_alive(), 10))
+            q.wait()
+            _, left = adopted.stop()
+        self.assertIn("the reaper ended early: RuntimeError(\"the reaper's look failed\")", left)
+
+    def test_a_signal_reaches_only_a_process_below_this_one(self):
+        q = subprocess.Popen(["sleep", "60"])
+        try:
+            signal_descendant(q.pid, 0)
+            with self.assertRaisesRegex(AssertionError, "is not below this process"):
+                signal_descendant(os.getppid(), 0)
+        finally:
+            q.kill()
+            q.wait()
+
+
+class TheModuleAloneLeavesNoScratch(unittest.TestCase):
+    """This module's kits are other modules'; run alone, it still removes their scratch directories."""
+
+    def test_a_class_run_alone_leaves_none(self):
+        t = TG.scratch()
+        tmp = t / "tmp"
+        tmp.mkdir()
+        p = subprocess.run([sys.executable, "-B", "-m", "unittest", "tests.test_phase_k.TheAdoptedReaper"], cwd=ROOT,
+                           env=dict(os.environ, TMPDIR=str(tmp), PYTHONDONTWRITEBYTECODE="1"), capture_output=True,
+                           text=True, timeout=300)
+        self.assertEqual(p.returncode, 0, p.stderr[-2000:])
+        self.assertEqual(sorted(x.name for x in tmp.iterdir()), [])
 
 
 class TheTrapKilledInTheOffsetsRestore(unittest.TestCase):
