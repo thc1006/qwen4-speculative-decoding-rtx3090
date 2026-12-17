@@ -234,21 +234,42 @@ class GKit:
         return ([int(f.stem.split("_")[1]) for f in self.state.glob("argv_*.json")]
                 + ([int(x) for x in holders.read_text().split()] if holders.exists() else []))
 
+    # a fake this kit killed with SIGKILL dies when it next runs, which on a loaded host is not at once:
+    # alive_fakes waits this long for it before it fails
+    KILL_WAIT = 10.0
+
     def stop_fakes(self) -> None:
         for pid in self.fake_pids():
             with contextlib.suppress(OSError, ProcessLookupError):
                 if "fake_g_server" in Path(f"/proc/{pid}/cmdline").read_text(errors="replace"):
                     os.kill(pid, signal.SIGKILL)
+                    with (self.state / "killed_by_kit").open("a") as f:
+                        f.write(f"{pid}\n")
+
+    @staticmethod
+    def fake_runs(pid: int) -> bool:
+        """A fake server with this pid runs: there, and not a zombie."""
+        try:
+            st = Path(f"/proc/{pid}/stat").read_text()
+            return "fake_g_server" in Path(f"/proc/{pid}/cmdline").read_text(errors="replace") \
+                and st[st.rindex(")") + 2] != "Z"
+        except OSError:
+            return False
 
     def alive_fakes(self) -> list[int]:
-        out = []
-        for pid in self.fake_pids():
-            with contextlib.suppress(OSError):
-                st = Path(f"/proc/{pid}/stat").read_text()
-                if "fake_g_server" in Path(f"/proc/{pid}/cmdline").read_text(errors="replace") \
-                        and st[st.rindex(")") + 2] != "Z":
-                    out.append(pid)
-        return out
+        """The fakes that still run and that this kit did not kill. One it killed is given KILL_WAIT
+        seconds to die (gone, or a zombie); one that still runs after that fails the test."""
+        f = self.state / "killed_by_kit"
+        killed = {int(x) for x in f.read_text().split()} if f.exists() else set()
+        out = [pid for pid in self.fake_pids() if self.fake_runs(pid)]
+        slow = [pid for pid in out if pid in killed]
+        deadline = time.monotonic() + self.KILL_WAIT
+        while slow and time.monotonic() < deadline:
+            time.sleep(0.05)
+            slow = [pid for pid in slow if self.fake_runs(pid)]
+        if slow:
+            raise AssertionError(f"fakes {slow} were killed and still run {self.KILL_WAIT:.0f} s later")
+        return [pid for pid in out if pid not in killed]
 
     def record(self, arm: str = "baseline", rep: int = 0) -> dict:
         return json.loads((self.out / f"{arm}__rep{rep}.json").read_text())
@@ -278,6 +299,30 @@ def runner_module():
 
 
 # --------------------------------------------------------------- the prompts --
+class TheKitWaitsForAFakeItKilled(unittest.TestCase):
+    """alive_fakes: a fake the kit killed is given time to die, and one that does not die fails loudly;
+    a fake the kit did not kill is alive. The kit's fakes stood in for by a pid and its successive states."""
+
+    def kit(self, states: list[bool], killed: bool, wait: float = 10.0):
+        state = scratch()
+        if killed:
+            (state / "killed_by_kit").write_text("4242\n")
+        seq = iter(states)
+        return mock.Mock(state=state, fake_pids=lambda: [4242], fake_runs=lambda pid: next(seq, False),
+                         KILL_WAIT=wait)
+
+    def test_a_killed_fake_still_dying_is_waited_for(self):
+        self.assertEqual(GKit.alive_fakes(self.kit([True, True, True, False], killed=True)), [])
+
+    def test_a_killed_fake_that_never_dies_fails_loudly(self):
+        k = self.kit([True] * 1000, killed=True, wait=0.3)
+        with self.assertRaisesRegex(AssertionError, r"fakes \[4242\] were killed and still run"):
+            GKit.alive_fakes(k)
+
+    def test_a_fake_the_kit_did_not_kill_is_alive(self):
+        self.assertEqual(GKit.alive_fakes(self.kit([True] * 1000, killed=False)), [4242])
+
+
 class TheLongPromptsAreTheManifests(unittest.TestCase):
     """Item 1: the built files, checked against the registered manifest, in the registered order."""
 
