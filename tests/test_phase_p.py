@@ -549,10 +549,18 @@ class TheCrashes(unittest.TestCase):
     and not finished, a warm-up's included, read for its n - 4 line; the class as registered, the exposure and
     the arm-run left to be run again whole."""
 
+    # the requests that share the server with tags[2] when it crashes, held in flight so that every worker has
+    # one there whatever the host's load: at two in flight the other worker's first, at four the other three
+    HOLD = {1: [], 2: [1], 4: [0, 1, 3]}
+
     def crash(self, arm: str, *more, **rule) -> tuple:
         k = PKit({"p_delay_s": 0.6})
         tags = k.tags(6)
-        k.set_conf(rules=[k.rule(tags[2], "crash", **rule), *[k.rule(tags[i], do) for i, do in more]])
+        n = LEVEL[arm]
+        # the crash waits until the server has received the N warm-ups and N requests, so none is sent after it
+        k.set_conf(rules=[k.rule(tags[2], "crash", wait_received=2 * n, **rule),
+                          *[k.rule(tags[i], do) for i, do in more],
+                          *[k.rule(tags[i], "delay", delay_s=60) for i in self.HOLD[n]]])
         p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
         return k, tags, p, k.record(arm, 0)
 
@@ -575,6 +583,8 @@ class TheCrashes(unittest.TestCase):
                 client = c["client_in_flight"]
                 self.assertEqual(len(client), n)
                 self.assertEqual({x["slot"] for x in client}, set(range(n)))
+                # the requests in flight are the crashing one and the ones held, as the helper set them
+                self.assertEqual({x["tag"] for x in client}, {tags[2]} | {tags[i] for i in self.HOLD[n]})
                 # the arm-run is run again whole, recorded once and not as each of its prompts
                 self.assertEqual((r["left_for_retry"], r["run_again_whole"]), ([], True))
                 failed_run = json.loads((k.out / "RUN_FAILED.json").read_text())["problems"]
@@ -653,7 +663,7 @@ class TheCrashes(unittest.TestCase):
                 with self.subTest(arm=arm, cls=cls):
                     k = PKit({"p_delay_s": 0.6})
                     k.set_conf(rules=[{"match": WARM_UP, "times": 1, "do": "crash", "xid": [109], "n4": n4,
-                                       "cuda": False, "crash_after_s": 0.3}])
+                                       "cuda": False, "crash_after_s": 0.3, "wait_received": LEVEL[arm]}])
                     p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(k.tags(3)))
                     self.assertEqual(p.returncode, 1, p.stdout[-800:] + p.stderr[-800:])
                     c = self.one(k.record(arm, 0))
@@ -690,7 +700,8 @@ class TheCrashes(unittest.TestCase):
                 k = PKit({"p_delay_s": 0.6})
                 tags = k.tags(6)
                 k.set_conf(rules=[k.rule(tags[2], "crash", xid=[109], n4=True, cuda=False, crash_after_s=0.3,
-                                         klog_off=True)])
+                                         klog_off=True, wait_received=2 * LEVEL[arm]),
+                                  *[k.rule(tags[i], "delay", delay_s=60) for i in self.HOLD[LEVEL[arm]]]])
                 cmd = f"sh -c 'test ! -e {k.state / 'klog_off'} && cat {k.state / 'xid.log'}'"
                 p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags), BENCH_KERNEL_LOG_CMD=cmd,
                           BENCH_XID_WAIT_S="1")
@@ -703,7 +714,7 @@ class TheCrashes(unittest.TestCase):
             with self.subTest(arm=arm):
                 k = PKit()
                 tags = k.tags(8)
-                k.set_conf(rules=[k.rule(tags[1], "status_500")])
+                k.set_conf(rules=[k.rule(tags[1], "status_500", wait_received=2 * LEVEL[arm])])
                 p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
                 self.assertEqual(p.returncode, 1, p.stdout[-800:] + p.stderr[-800:])
                 r = k.record(arm, 0)

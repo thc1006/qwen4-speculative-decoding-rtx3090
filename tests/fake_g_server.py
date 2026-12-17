@@ -32,7 +32,9 @@ CONF (JSON):
                 get `do`:
                   crash   die in prefill (`klog_off`: the kernel log unreadable after;
                           `cuda`: false, without the CUDA error lines; `crash_after_s`, that
-                          long after the request's first lines; `n4`: true, after the n - 4
+                          long after the request's first lines; `wait_received`: first, until
+                          this server has received that many requests, warm-ups included
+                          (up to 30 s); `n4`: true, after the n - 4
                           checkpoint line; `n_gen`: true, an `n_gen =` line
                           first); `xid`: codes written to xid.log, with this
                           server's pid (`xid_pid`: "own", default), no pid
@@ -97,7 +99,8 @@ CONF (JSON):
                                   server answers an error that is its first
                                   result, after the request's `new prompt`
                                   line and before any prefill (`xid`: an Xid line
-                                  naming the server first, the server living on)
+                                  naming the server first, the server living on;
+                                  `wait_received` as for crash)
                   status_500_bare the same with no line of the request in the
                                   log, and the server exiting `die_after_s`
                                   later when that is given
@@ -165,6 +168,7 @@ class Server:
         self.state = Path(conf["state"])
         self.lock = threading.Lock()
         self.task = 0
+        self.received = 0
         self.t0 = time.monotonic()
         self.ub = int(argv[argv.index("-ub") + 1]) if "-ub" in argv else 512
         self.ctx = int(argv[argv.index("-c") + 1]) if "-c" in argv else 4096
@@ -245,6 +249,12 @@ class Server:
                 return n
         return len(text.split())
 
+    def wait_received(self, rule: dict) -> None:
+        """Until this server has received `wait_received` requests, warm-ups included, or 30 s have passed."""
+        end = time.monotonic() + 30
+        while self.received < rule.get("wait_received", 0) and time.monotonic() < end:
+            time.sleep(0.01)
+
     def write_xid(self, codes: list[int], who: str, delay: float = 0, server_pid: int | None = None) -> None:
         server_pid = server_pid or os.getpid()
         if delay:
@@ -320,6 +330,8 @@ def make_handler(sv: Server):
             self.think_off = bool(c.get("p")) and (b.get("chat_template_kwargs") or {}).get("enable_thinking") is False
             with (sv.state / "bodies.jsonl").open("a") as f:
                 f.write(json.dumps({"pid": os.getpid(), **b}) + "\n")
+            with sv.lock:
+                sv.received += 1
             text = "\n".join(m["content"] for m in b["messages"])
             n = sv.ntokens(text)
             rule = sv.rule_for(text)
@@ -347,6 +359,7 @@ def make_handler(sv: Server):
                    f"task.n_tokens = {n}")
             if do == "status_500":
                 # an error as the first result: no prefill, no checkpoint
+                sv.wait_received(rule)
                 if rule.get("xid"):
                     sv.write_xid(rule["xid"], "own")
                 self.reply(500, {"error": {"code": 500, "message": "fake failure", "type": "server_error"}})
@@ -357,6 +370,7 @@ def make_handler(sv: Server):
             ckpts = sorted({x for x in (24, n - 4 - sv.ub, n - 4) if 0 < x < n})
             if do == "crash":
                 # Phase P: `crash_after_s` holds the crash so requests sent with it are logged first
+                sv.wait_received(rule)
                 time.sleep(rule.get("crash_after_s", 0))
                 # prefill up to the batch before the last two, then the checkpoint line if asked
                 for s in starts[:-2] if not rule.get("n4") else starts:
