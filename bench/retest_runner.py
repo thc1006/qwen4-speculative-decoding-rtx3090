@@ -4947,8 +4947,9 @@ def p_crash(res: dict, results: list, arm: str, rep: int, proc, inst: dict, rows
              "requests_logged": len(after_warmup),
              "exposure_prompt_tokens": sum(t["n_tokens"] or 0 for t in after_warmup),
              # sent and never logged: no count of their prompt tokens is in the log, so the report adds the
-             # same arm's for the prompt from another arm-run (analysis/p_report.py `load`)
-             "sent_unlogged": [x["tag"] for x in sent if x["tag"] not in set(owner.values())],
+             # same arm's for the prompt from another arm-run (analysis/p_report.py `load`). Only a failed
+             # request with no task: an answered row is the log's, whether or not a task was matched to it
+             "sent_unlogged": [x["tag"] for x in client_in_flight if x["task"] is None],
              "alloc_failure": alloc,
              "load_failure": phase == "startup" and not alloc and not (codes and 109 in codes)}
     res["crashed"].append(entry)

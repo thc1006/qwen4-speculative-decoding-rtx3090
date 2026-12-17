@@ -471,6 +471,10 @@ class TheRetries(unittest.TestCase):
         d = self.data({("sq1", B0, 7): "no record"})
         self.assertEqual(self.retries(d, 1), [(B0, 7)])
         deg = PR.DEGRADE_WHY.format(2)
+        # the reason matched whole, never by its first words
+        self.assertTrue(PR.retried(deg))
+        self.assertFalse(PR.retried("its log shows 2 lines of another kind"))
+        self.assertFalse(PR.retried(deg + " and more"))
         d = self.data({("sq1", M2, 4): deg, ("sq1", B4, 1): deg, ("sq1", M4, 0): "crashed"})
         self.assertEqual(self.retries(d, 1), [(M4, 0), (B4, 1), (M2, 4)])
         self.assertEqual((PR.degrade_runs(d, M2), PR.degrade_runs(d, B4), PR.degrade_runs(d, M4)), (1, 1, 0))
@@ -662,10 +666,26 @@ class TheReport(unittest.TestCase):
             self.assertGreater(known, 0)
             self.assertEqual((data["crashes"][0]["tokens"], data["runs"][("sq1", M4, 3)]["tokens"]),
                              (1000 + known, 1000 + known))
-            self.assertIn(f"sq1 {M4} rep3: nosuch was sent and not logged, and no arm-run of the arm answered it, "
-                          f"so its prompt tokens are not in the exposure", data["notes"])
+            self.assertIn(f"sq1 {M4} rep3: nosuch was sent and not logged, and no arm-run of an arm with its thinking "
+                          f"state answered it, so its prompt tokens are not in the exposure", data["notes"])
             rc, out, err = self.kit.main("--retries", "1", str(d), order=self.kit.tags)
         self.assertEqual((rc, out), (0, f"{M4} 3\n"))
+
+    def test_an_unlogged_request_falls_back_to_an_arm_of_the_same_thinking_state(self):
+        # no arm-run of the thinking-off MTP arm answered the prompt: the thinking-off baseline's count, the same
+        # prompt side; a thinking-on arm's would be another template
+        t0 = self.kit.tags[0]
+        d = self.kit.copy()
+        for b in range(PR.REPEATS):
+            self.kit.edit(d, M0, b, lambda r: r.__setitem__("rows", [x for x in r["rows"] if x["tag"] != t0]))
+        self.kit.edit(d, M0, 3, lambda r: r["crashed"].append(crash({}, server_instance=1, phase="request",
+                                                                    sent_unlogged=[t0])))
+        want = PR.H_tokens(next(x for x in self.kit.record(B0, 0)["rows"] if x["tag"] == t0))
+        with self.kit.patched(self.kit.tags):
+            data = PR.load(d)
+        c = next(c for c in data["crashes"] if c["arm"] == M0)
+        self.assertEqual(c["tokens"], 1000 + want)
+        self.assertFalse(any("was sent and not logged" in x for x in data["notes"]), data["notes"])
 
     def test_the_manifest_is_the_registered_square(self):
         for key, val in (("p_run", None), ("schedule", []), ("arm_think", {}), ("kernel_log_cmd", "true"),

@@ -208,10 +208,14 @@ def unread_note(arm: str, c: dict) -> str:
     return ", the kernel log unreadable" + ("" if is_mtp(arm) else ", left out of the baseline's count")
 
 
+# DEGRADE_WHY whole, with the count as the arm-run's check writes it
+DEGRADE_RX = re.compile(re.escape(DEGRADE_WHY).replace(re.escape("{}"), r"(?:\d+|None)"))
+
+
 def retried(why: str | None) -> bool:
     """Whether an arm-run not counted for this reason is run again in the retry rounds: a crash, no record,
-    or at two or four in flight a `Drafts may degrade` line."""
-    return why in ("crashed", "no record") or bool(why and why.startswith(DEGRADE_WHY.split("{}")[0]))
+    or at two or four in flight a `Drafts may degrade` line (DEGRADE_WHY, matched whole)."""
+    return why in ("crashed", "no record") or bool(why and DEGRADE_RX.fullmatch(why))
 
 
 def counted_class(c: dict) -> str:
@@ -288,10 +292,13 @@ def load(run_dir: Path) -> dict:
     # a prompt's tokens in an arm, from any arm-run that answered it: the count a request sent and never logged
     # lacks (the prompt and the arm's template fix it)
     known: dict[tuple[str, str], int] = {}
+    # else from an arm of the same thinking state: the prompt side is the same, the argv and the template alike
+    by_think: dict[tuple[bool, str], int] = {}
     for (_, arm, _), res in records.items():
         for r in (res or {}).get("rows") or []:
             if H_tokens(r):
                 known.setdefault((arm, r.get("tag")), H_tokens(r))
+                by_think.setdefault((thinks(arm), r.get("tag")), H_tokens(r))
     for (rnd, arm, b), res in records.items():
         why_run = armrun_problem(res, arm, man, want, mapped0, order)
         exposure = 0
@@ -305,9 +312,12 @@ def load(run_dir: Path) -> dict:
                 for t in c.get("sent_unlogged") or []:
                     if (arm, t) in known:
                         tokens += known[(arm, t)]
+                    elif (thinks(arm), t) in by_think:
+                        tokens += by_think[(thinks(arm), t)]
                     else:
-                        notes.append(f"{rnd} {arm} rep{b}: {t} was sent and not logged, and no arm-run of the arm "
-                                     f"answered it, so its prompt tokens are not in the exposure")
+                        notes.append(f"{rnd} {arm} rep{b}: {t} was sent and not logged, and no arm-run of an arm "
+                                     f"with its thinking state answered it, so its prompt tokens are not in the "
+                                     f"exposure")
                 exposure += tokens
                 crashes.append({"round": rnd, "arm": arm, "block": b, "crash": c, "class": cls, "tokens": tokens})
             if not res["crashed"]:

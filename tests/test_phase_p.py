@@ -630,6 +630,23 @@ class TheCrashes(unittest.TestCase):
                 # named, for the report to add its prompt tokens from another arm-run
                 self.assertEqual(c["sent_unlogged"], [tags[3]])
 
+    def test_an_answered_request_with_no_task_matched_is_not_unlogged(self):
+        # the log names every task slot 0, so the second slot's answered rows match no task: they were answered,
+        # and the log shows them, so they are not sent-and-unlogged
+        arm = PP.BASE + "-c2"
+        k = PKit({"p_delay_s": 0.6, "p_slot_ignore": True})
+        tags = k.tags(6)
+        k.set_conf(rules=[k.rule(tags[2], "crash", xid=[109], n4=True, cuda=False, crash_after_s=0.3)])
+        k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
+        r = k.record(arm, 0)
+        c = self.one(r)
+        answered = {x["tag"] for x in r["rows"]}
+        self.assertTrue(answered)
+        self.assertTrue(any(x.get("log_n_tokens") is None for x in r["rows"]), r["rows"])
+        self.assertEqual(sorted(c["sent_unlogged"]),
+                         sorted(x["tag"] for x in c["client_in_flight"] if x["task"] is None))
+        self.assertFalse(answered & set(c["sent_unlogged"]))
+
     def test_warm_up_requests_are_in_flight(self):
         for arm in (PP.BASE + "-c2", PP.MTP + "-c4"):
             for n4, cls in ((True, "D"), (False, "P")):
@@ -717,9 +734,9 @@ class TheCrashes(unittest.TestCase):
 
 
 # the runner with the registered hang at 3 s, so a test need not wait the section's limit: the runner reads it
-# from analysis/p_predictions.py, imported here first
+# from the kit copy's own analysis/p_predictions.py (@ANALYSIS@), imported here first
 SHORT_HANG = ("import sys\nsys.argv = ['@RUNNER@']\n"
-              f"sys.path.insert(0, {str(ROOT / 'analysis')!r})\nimport p_predictions\np_predictions.HANG_S = 3\n"
+              "sys.path.insert(0, '@ANALYSIS@')\nimport p_predictions\np_predictions.HANG_S = 3\n"
               "exec(compile(open('@RUNNER@').read(), '@RUNNER@', 'exec'), "
               "{'__name__': '__main__', '__file__': '@RUNNER@'})\n")
 # a worker's exception outside its request's own handling, on the first prompt's answer
@@ -737,7 +754,7 @@ class TheHang(unittest.TestCase):
                 k = PKit()
                 tags = k.tags(4)
                 k.set_conf(rules=[k.rule(tags[1], "hang")])
-                p = k.run(timeout=300, wrapper=SHORT_HANG, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags),
+                p = k.run(timeout=300, wrapper=SHORT_HANG.replace("@ANALYSIS@", str(k.repo / "analysis")), BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags),
                           BENCH_REQUEST_LIMITS="all:3")
                 self.assertEqual(p.returncode, 4, p.stdout[-800:] + p.stderr[-800:])
                 h = json.loads((k.out / "HANG.json").read_text())

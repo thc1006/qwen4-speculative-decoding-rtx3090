@@ -98,14 +98,16 @@ branch (`p_problems`), and `h_problems` skips its two checks under
   #33673's illegal memory access. The exposure is the prompt tokens of every
   request the log shows after the warm-ups; a warm-up's add nothing, as in
   Phase I. A request sent and never logged has no count in the log: the
-  record names it in `sent_unlogged`, and the report adds the same arm's
-  count for that prompt from another arm-run. An HTTP error or a broken stream from a live server is one of
+  record names it in `sent_unlogged` (a failed request with no task; an
+  answered row is the log's), and the report adds the same arm's count for
+  that prompt from another arm-run, else an arm's of the same thinking state,
+  whose prompt side is the same. An HTTP error or a broken stream from a live server is one of
   Phase I's class O faults and ends the arm-run the same way (no Xid, so O).
   The other workers are stopped first and send nothing more; the requests
   already in flight end, and an exception that ends a worker anywhere stops
   the others first. The arm-run is recorded once as run again whole
   (`run_again_whole`), not prompt by prompt (`TheCrashes`, `TheWorkers`; PH20
-  to PH25, PH43, PH44, PH46 to PH50, PH52, PH60, PH85 to PH87, PH89, PH90).
+  to PH25, PH43, PH44, PH46 to PH50, PH52, PH60, PH85 to PH87, PH89 to PH91).
 - The hang: a Phase P run and its load pilot are refused unless
   `BENCH_REQUEST_LIMITS` is the section's `all:120`, and the manifest records
   it with `only_tags`, `pilot_set` and the pilot's own wait. A hang's record
@@ -245,7 +247,7 @@ crashed, with nothing on standard output. `--retries N` prints the `ARM BLOCK`
 lines `bench/run_d.sh` reads. The tests build arm-runs for the real prompt
 list with rates set so that each verdict and gate goes both ways, and read a
 square the runner wrote on the fake server to the end (`tests/test_p_report.py`;
-PR1 to PR61).
+PR1 to PR64).
 
 - Arm-runs: an arm-run counts when it ended without a crash, its server passes
   the control's server check (item 4), its warm-up went one request to each
