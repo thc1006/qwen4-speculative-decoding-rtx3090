@@ -40,7 +40,10 @@ class PKit(TN.NKit):
         super().__init__({"p": True, "p_delay_s": 0.25, "max_tokens": 16, **(conf or {})})
 
     def env(self, **env) -> dict:
+        # the driver's pinning (bench/run_d.sh): the server runs as `taskset -c 0-7 SERVER ...`, whose -c is not
+        # the server's, and a check that reads the argv must meet it
         return super().env(**{"BENCH_P_RUN": "on", "BENCH_RESUME": "off", "BENCH_ALT_MODEL2": None,
+                              "BENCH_PIN_CPUS": "0-7", "BENCH_THREADS": "8",
                               "BENCH_MODEL2_SUFFIX": None, "BENCH_MODEL2_DROP": None, "BENCH_MODEL_ARCH": None,
                               "BENCH_MODEL2_ARCH": None, "BENCH_D2T_LOG": None, "BENCH_ARMS": ARMS[0],
                               "BENCH_REQUEST_LIMITS": f"all:{PP.HANG_S}", **env})
@@ -163,10 +166,13 @@ class TheNames(unittest.TestCase):
                 self.assertEqual(m.arm_concurrency(arm), n)
                 self.assertEqual(m.arm_ctx(arm), str(PP.CTX * n))
                 cmd = m.arm_server_cmd(arm)
-                i = cmd.index("--parallel")
-                self.assertEqual(cmd[i + 1], str(n))
-                self.assertEqual(cmd[i + 2:i + 3] == ["-cb"], n > 1)
-                self.assertEqual(cmd[cmd.index("-c") + 1], str(PP.CTX * n))
+                # the server's flags, after its binary: the driver's `taskset -c 0-7` comes first
+                self.assertEqual(cmd[:3], ["taskset", "-c", "0-7"])
+                srv = cmd[cmd.index(m.arm_server_bin(arm)) + 1:]
+                i = srv.index("--parallel")
+                self.assertEqual(srv[i + 1], str(n))
+                self.assertEqual(srv[i + 2:i + 3] == ["-cb"], n > 1)
+                self.assertEqual(srv[srv.index("-c") + 1], str(PP.CTX * n))
                 self.assertFalse(set(cmd) & {"-kvu", "--kv-unified", "--kv-unified-per-slot"})
                 self.assertEqual(m.arm_base(arm), "spec-mtpe-n2" if arm in MTP else "baseline")
 

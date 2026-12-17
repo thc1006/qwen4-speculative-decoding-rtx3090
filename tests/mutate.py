@@ -14589,6 +14589,25 @@ MUTATIONS += [
      '"arms": {a: D.flags_of(base(a)) for a in ARMS}, "only_tags": None,',
      '"arms": {a: D.flags_of(base(a)) for a in ARMS},',
      'tests.test_p_control.ThePPilotControl.test_the_zeroed_clocks_and_the_kernel_log_command'),
+    # the load pilot at 2d36292: the control read taskset's `-c 0-7` as the server's context
+    ('PC56 the control reads -c from the whole argv, taskset included', 'bench/p_control.py',
+     'i, j = b + argv[b:].index("--parallel"), b + argv[b:].index("-c")',
+     'i, j = b + argv[b:].index("--parallel"), argv.index("-c")',
+     'tests.test_p_control.TheDriversArgv.test_the_pilot_argv_passes_the_control_and_the_report'),
+    ('PC57 the control reads the server flags from the start of the argv', 'bench/p_control.py',
+     '    b = argv.index(binary) + 1\n',
+     '    b = 0\n',
+     'tests.test_p_control.TheDriversArgv.test_the_pilot_argv_passes_the_control_and_the_report'),
+    ("PC58 the control does not require the build's server in the argv", 'bench/p_control.py',
+     '    if not binary or binary not in argv:\n'
+     '        return None, f"its argv does not run the build\'s server {binary!r}"\n'
+     '    b = argv.index(binary) + 1\n',
+     '    b = argv.index(binary) + 1 if binary in argv else 0\n',
+     'tests.test_p_control.TheDriversArgv.test_a_wrong_server_context_is_refused_and_tasksets_list_is_not_read_as_it'),
+    ("PC59 the P kit's servers run unpinned, unlike the driver's", 'tests/test_phase_p.py',
+     '                              "BENCH_PIN_CPUS": "0-7", "BENCH_THREADS": "8",\n',
+     '',
+     'tests.test_p_control.ThePPilotControl.test_the_clean_pilot_passes'),
 ]
 
 MUTATIONS += [

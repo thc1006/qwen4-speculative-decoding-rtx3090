@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import shutil
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -143,6 +144,10 @@ class ThePPilotControl(unittest.TestCase):
                              (2 + (PP.PILOT_LONG if arm in LONG else 0), LEVEL[arm], 1, 23000), arm)
             self.assertEqual(c["drafted"] > 0, arm in MTP, arm)
             self.assertEqual(len(c["memory"]), 1, arm)
+        # the driver's argv (bench/run_d.sh pins the server): `taskset -c 0-7` before the build's server
+        for arm in ARMS:
+            argv = self.kit.record(arm)["servers"][0]["argv"]
+            self.assertEqual(argv[:4], ["taskset", "-c", "0-7", str(self.kit.k.nbuild["server"])], arm)
 
     def test_main_writes_the_verdict_and_require_reads_it_again(self):
         d = self.kit.copy()
@@ -419,6 +424,59 @@ class ThePPilotControl(unittest.TestCase):
                 self.fails(lambda d, a=arm: self.kit.edit(d, a, lambda r: r.__setitem__("queued", r["queued"][:1])),
                            f"{arm}: its queue is ")
                 self.fails(lambda d, a=arm: (d / "p1" / f"{a}__rep0.json").unlink(), f"{arm}: no record")
+
+
+class TheDriversArgv(unittest.TestCase):
+    """The argv the driver recorded in the load pilot at 2d36292 (tests/fixtures/p_pilot_argv.json, copied from
+    its records): `taskset -c 0-7 SERVER ...`. The control and the report read the server's flags after its
+    binary, so taskset's -c is not read as the server's context, and each arm's argv, put back to one slot, is
+    Phase N's of its Qwen4 arm on the manifest's binary and file (Phase H's argv check, the one run here)."""
+
+    FIX = json.loads((ROOT / "tests" / "fixtures" / "p_pilot_argv.json").read_text())
+
+    def argv_only(self, NR):
+        # Phase N's check of a server, its argv comparison alone: the fixture keeps no commit, libraries or log
+        return mock.patch.object(NR, "server_problem", lambda srv, arm, man, want, mapped0: None
+                                 if srv.get("argv") == NR.H.h_argv(man, arm) else "its argv differs from the registration")
+
+    def test_the_pilot_argv_passes_the_control_and_the_report(self):
+        sys.path.insert(0, str(ROOT / "analysis"))
+        import p_report as PR  # noqa: E402
+        man = self.FIX["manifest"]
+        self.assertEqual(sorted(self.FIX["servers"]), sorted(ARMS))
+        for arm, srv in self.FIX["servers"].items():
+            with self.subTest(arm=arm):
+                self.assertEqual(srv["argv"][:3], ["taskset", "-c", "0-7"])
+                with self.argv_only(PC.NR):
+                    self.assertIsNone(PC.server_problem(srv, arm, man, None, None))
+                with self.argv_only(PR.PC.NR):
+                    why = PR.armrun_problem({"servers": [srv]}, arm, man, None, None, [])
+                    self.assertFalse(why.startswith("its server"), why)
+
+    def test_a_wrong_server_context_is_refused_and_tasksets_list_is_not_read_as_it(self):
+        man = self.FIX["manifest"]
+        for arm in [a for a in ARMS if LEVEL[a] > 1]:
+            srv = self.FIX["servers"][arm]
+            n = LEVEL[arm]
+            with self.subTest(arm=arm):
+                argv = list(srv["argv"])
+                k = len(argv) - 1 - argv[::-1].index("-c")
+                argv[k + 1] = str(PP.CTX)
+                with self.argv_only(PC.NR):
+                    self.assertEqual(PC.server_problem({**srv, "argv": argv}, arm, man, None, None),
+                                     f"its argv runs ['--parallel', '{n}', '-cb'] and -c ['{PP.CTX}'], not "
+                                     f"--parallel {n} -cb and -c {PP.CTX * n}")
+                argv = list(srv["argv"])
+                argv[2] = "0-3"
+                with self.argv_only(PC.NR):
+                    self.assertEqual(PC.server_problem({**srv, "argv": argv}, arm, man, None, None),
+                                     "its argv differs from the registration")
+                with self.argv_only(PC.NR):
+                    self.assertEqual(PC.server_problem({**srv, "argv": srv["argv"][3:]}, arm, man, None, None),
+                                     "its argv differs from the registration")
+                with self.argv_only(PC.NR):
+                    self.assertEqual(PC.server_problem(srv, arm, {**man, "server_bin": {}}, None, None),
+                                     "its argv does not run the build's server None")
 
 
 if __name__ == "__main__":
