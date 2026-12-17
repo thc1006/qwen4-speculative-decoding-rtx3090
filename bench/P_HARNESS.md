@@ -2,9 +2,10 @@
 
 PREREGISTRATION.md's Phase P ("What the harness must do", the load pilot and
 the rules before them) item by item: where it is implemented and which test
-guards it. Tests are in `tests/test_phase_p.py`, `tests/test_p_plan.py` and
-`tests/test_p_report.py`; every guard has a mutation in `tests/mutate.py`
-(the `PH-`, `PL-` and `PR-` entries) that its test kills by an assertion.
+guards it. Tests are in `tests/test_phase_p.py`, `tests/test_p_plan.py`,
+`tests/test_p_control.py` and `tests/test_p_report.py`; every guard has a
+mutation in `tests/mutate.py` (the `PH-`, `PL-`, `PC-` and `PR-` entries) that
+its test kills by an assertion.
 
 Phase P is Phase N's harness (its build, its file, its argv, the warm-up, the
 stream records, the crash gate, the offset zeroing and its restore) with
@@ -166,6 +167,62 @@ other than 0 0 or a failed zeroed gate stops them (PH76 to PH78).
 The other phases' refusals are unchanged; their tests quote the mode lists
 with `p1` and `load-p1` added.
 
-## 4. The pilot's control: `bench/p_control.py` (planned)
+## 4. The pilot's control: `bench/p_control.py`
+
+`bench/p_control.py PILOT_DIR` reads a `results/pilot/pload_*` directory and
+writes `p_control.json` beside it; `--require PILOT_DIR --commit SHA` is what
+`p1` runs first. It reads the records again, compares them with the saved
+verdict, requires a pass and a pilot run with no tracked file modified on that
+commit or on an ancestor that differs in `PREREGISTRATION.md` alone. The
+tests run the runner's load pilot on the fake server and edit its records
+(`ThePPilotControl`; PC1 to PC51).
+
+- env.txt: `pilot: load-p1`, a commit, Qwen4's two files hashed against
+  Phase N's section and no Qwen3.6 file, the kernel log read before the run,
+  the further prompts `bench/p_plan.py pilot` names, and the zeroed clocks as
+  Phase G's control reads them (offsets.txt, the zeroed and after states, the
+  crash gate in the manifest and in every record).
+- The manifest: a Phase P load pilot with no Phase N second model, each
+  arm's thinking state and slots, the further prompts, Phase N's build,
+  prompt file, stream and request bodies, the cap, and the runner's default
+  kernel log command and Xid wait, which `bench/run_d.sh` does not change.
+  The runner now records the zeroed clocks, the kernel log command, the Xid
+  wait and the block in a Phase P manifest; Phase G's block records them only
+  under resume, which Phase P runs without.
+- Phase N's server checks for every arm, made for its Qwen4 arm of the same
+  speculation: an arm at N in flight must run `--parallel N -cb` and `-c
+  16384N`, log N slots of 16,384 tokens and no unified cache; its argv and
+  log facts are then put back to one slot and `server_problem` of
+  `analysis/n_report.py` judges the rest (commit, libraries, mapped objects,
+  argv, file, environment, CPUs, MTP parameters). One server per arm.
+- The log: Phase H's reading (no allocation failure, no `Drafts may degrade`,
+  scrubbed of times); the slots' counts against the log; the warm-up as N
+  requests, one to each slot.
+- In flight: an arm that sends the further prompts must reach N requests in
+  flight after its warm-up; any other arm, N over its warm-up.
+- Thinking: the first prompt as the arm renders it ends with Qwen4's opening,
+  `<think>`, with thinking on, and with `<think></think>` with it off (the
+  file's template closes the block at once; the fake server renders it so);
+  responses carry reasoning text with thinking on and none with it off; each
+  row records the arm's thinking state, its level and a slot of the arm's.
+- Acceptance: each MTP arm, the `-think0` and the in-flight arms too, accepts
+  over its first two prompts at least the floor Phase P's section gives,
+  which must be `analysis/n_predictions_output.md`'s. A baseline drafts
+  nothing.
+- Step counts: each MTP request keeps its task's `draft acceptance` counts at
+  every level, and at one in flight Phase N's counts from the statistics line
+  too; at N in flight those lines interleave, so only the task's own count is
+  per request. A baseline keeps neither.
+- Collapse: a collapsing response fails the pilot unless the same prompt
+  collapses the same way (`counts_against` of `analysis/p_predictions.py`) in
+  another 1-in-flight thinking-on response of the pilot or in Phase N's Qwen4
+  responses in any block.
+- Memory: the peak at least 512 MiB under the total CUDA reports in every
+  server log, which must be 24,123 MiB; each server's resident memory, the
+  host's available memory and its time to ready recorded.
+- Any crash fails the pilot, and the record says when the kernel log could
+  not be read. A row keeps no key outside the pilot's row.
+- The queue and the answers: the first two prompts, and the further prompts
+  for an MTP arm at two or four in flight.
 
 ## 5. The report: `analysis/p_report.py` (planned)

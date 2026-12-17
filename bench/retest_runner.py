@@ -6066,9 +6066,12 @@ def main() -> None:
             "alt_target2_files": [{"path": ALT_MODEL2, "sha256": sha256(ALT_MODEL2)}],
             "model2_drop": MODEL2_DROP, "arm_arch": {a: arm_arch(a) for a in arms}, "d2t_log": D2T_LOG}
            if N_BUILD and not P_RUN else {}),
-        # Phase P: Qwen4's file alone, each arm's slots and thinking, no resume
+        # Phase P: Qwen4's file alone, each arm's slots and thinking, no resume; and, as Phase G's block
+        # records them under resume, the zeroed clocks, the kernel log it classes a crash from, and the block
         **({"p_run": True, "arm_concurrency": {a: arm_own_concurrency(a) for a in arms},
-            "arm_think": {a: arm_thinks(a) for a in arms}, "p_pilot_long": list(P_PILOT_LONG)}
+            "arm_think": {a: arm_thinks(a) for a in arms}, "p_pilot_long": list(P_PILOT_LONG),
+            "offsets_zeroed": zeroed_gate_clocks(CRASH_GATE), "kernel_log_cmd": KERNEL_LOG_CMD,
+            "xid_wait_s": XID_WAIT_S, "block": BLOCK, "driver_pid": DRIVER_PID}
            if P_RUN else {}),
         # Phase I: which arms stream, what every request adds, and where the client ran
         **({"stream": True, "nostream_suffix": NOSTREAM_SUFFIX or None,

@@ -706,8 +706,8 @@ class ThePilot(unittest.TestCase):
                 # the first prompt rendered as the arm's requests are: an empty think block with thinking off
                 np_ = s.get("n_pilot") or {}
                 self.assertEqual(np_.get("rendered_think"), arm not in THINK0)
-                self.assertEqual(np_["rendered_tail"].endswith("<think>\n\n</think>\n\n"), arm in THINK0)
-                self.assertTrue(np_["rendered_tail"].rstrip("\n").endswith("</think>" if arm in THINK0 else "<think>"))
+                self.assertTrue(np_["rendered_tail"].endswith("<|im_start|>assistant\n<think></think>" if arm in THINK0
+                                                              else "<|im_start|>assistant\n<think>"))
                 self.assertEqual(s["slot_problems"], [])
 
 

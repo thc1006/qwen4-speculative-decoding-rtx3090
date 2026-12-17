@@ -304,10 +304,11 @@ def make_handler(sv: Server):
                 # Phase N: the prompt this server renders, ending with its file's template's opening
                 msgs = b.get("messages") or []
                 body = "".join(f"<|im_start|>{m.get('role')}\n{m.get('content')}<|im_end|>\n" for m in msgs)
-                # Phase P: with the template variable off, an empty think block after the opening (D2)
+                # Phase P: with the template variable off, an empty think block: Qwen4's template (its
+                # header's, sha256 50383841...) closes the opening's `<think>` at once, `<think></think>`
                 off = sv.conf.get("p") and (b.get("chat_template_kwargs") or {}).get("enable_thinking") is False
                 self.reply(200, {"prompt": body + sv.conf["opening_of"][Path(sv.model).name]
-                                 + ("\n\n</think>\n\n" if off else "")})
+                                 + ("</think>" if off else "")})
             else:
                 self.reply(404, {"error": "no"})
 
