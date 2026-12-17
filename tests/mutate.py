@@ -13240,6 +13240,44 @@ MUTATIONS += [
      '    need(r["nvrm"][PILOT] == 0', '    need(True or r["nvrm"][PILOT] == 0', _NSF + 'test_a_pilot_with_nvrm_lines'),
 ]
 
+# Phase N in the order of registrations and runs (analysis/disclosures.py, tests/test_disclosures.py); the rule
+# that reads the last change from the run's own commit needs the history, which a mirror has not:
+# tests/test_disclosures.py's history tests hold it in a full clone
+_ROT = 'tests.test_disclosures.'
+_DSP = 'analysis/disclosures.py'
+MUTATIONS += [
+    ("RO1 the order leaves out Phase N", _DSP,
+     '"K": "k1_20261214_155230", "N": N_RUN}', '"K": "k1_20261214_155230"}',
+     _ROT + 'TheTexts.test_the_record_covers_every_phase_it_names'),
+    ("RO2 the manifests leave out Phase N's", _DSP,
+     '             + [("N", N_RUN, "sq1")])', '             )',
+     _ROT + 'TheTexts.test_the_record_covers_every_phase_it_names'),
+    ("RO3 Phase K's manifest is read from sq1", _DSP,
+     '[("K", PHASES["K"]["run"], "b01")]', '[("K", PHASES["K"]["run"], "sq1")]',
+     _ROT + 'TheTexts.test_the_record_covers_every_phase_it_names'),
+    ("RO4 the record's Phase N row is the date rule's", 'docs/registration_order.json',
+     '    "ce0b9524e",\n    "2026-12-15T13:47:42+08:00"', '    "c0a7a4675",\n    "2026-12-15T18:26:42+08:00"',
+     _ROT + 'TheTexts.test_each_part_stands_once_where_it_belongs'),
+    ("RO5 the README's order table loses Phase N's row", 'README.md',
+     '| N | `6627921f6` 12-15 02:13:27 | `ce0b9524e` 12-15 13:47:42 | 12-16 10:30:02 | `303fdc8ac` 12-15 18:26:02 |\n', '',
+     _ROT + 'TheTexts.test_each_part_stands_once_where_it_belongs'),
+    ("RO6 the README still counts 13 manifests", 'README.md',
+     'Each of the 14 llama-server runs', 'Each of the 13 llama-server runs',
+     _ROT + 'TheTexts.test_each_part_stands_once_where_it_belongs'),
+    ("RO7 the record's Phase N manifest is another commit's", 'docs/registration_order.json',
+     '   "run": "n1_20261216_103002",\n   "commit": "e53d2cd9d",', '   "run": "n1_20261216_103002",\n   "commit": "303fdc8ac",',
+     _ROT + 'TheTexts.test_the_record_covers_every_phase_it_names'),
+    # tests/test_n_addendum.py's helpers for test_no_phase_n_data_exists, whose git part skips in a mirror
+    ("RO8 any results directory counts as Phase N's", 'tests/test_n_addendum.py',
+     '    return [p for p in paths if re.match(r"results/(n1_|pilot/nload_)", p)]',
+     '    return [p for p in paths if re.match(r"results/", p)]',
+     'tests.test_n_addendum.TheDataCheck.test_only_phase_n_directories_count'),
+    ("RO9 a directory's start is read from any line of its env.txt", 'tests/test_n_addendum.py',
+     '    m = re.fullmatch(r"date: (\\S+)", first)',
+     '    m = re.search(r"^date: (\\S+)$", (d / "env.txt").read_text(), re.M)',
+     'tests.test_n_addendum.TheDataCheck.test_a_directory_starts_at_its_env_files_dated_first_line'),
+]
+
 
 def tracked() -> list[str]:
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,

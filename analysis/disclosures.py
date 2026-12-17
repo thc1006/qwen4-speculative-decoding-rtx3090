@@ -525,12 +525,17 @@ def best_depth_by_kind() -> dict:
 RECORD = ROOT / "docs" / "registration_order.json"
 HOST_TZ = timezone(timedelta(hours=8))  # the run directories' stamps are the host's local time, UTC+8
 REPO_API = "https://api.github.com/repos/thc1006/qwen4-speculative-decoding-rtx3090"
+N_RUN = "n1_20261216_103002"
 # phase -> the first run directory of the phase (its stamp is when the driver started)
 RUN_OF = {"L1": "l1_20261205_004021", "L2": "l2_20261205_012903", "L3": "l3_20261205_025955",
           "A": "a_20261205_144004", "B": "b_20261205_191636", "D": "d1_20261206_191559",
           "E": "e1_20261207_065552", "F": "f1_20261207_163236", "G": "g1_20261208_110258",
           "H": "h1_20261209_021336", "M": "m1_20261210_164550", "I": "i1_20261212_075103",
-          "J": "j1_20261213_055404", "K": "k1_20261214_155230"}
+          "J": "j1_20261213_055404", "K": "k1_20261214_155230", "N": N_RUN}
+# the runs whose first manifest the record reads, in its order: Phase K's is in its first block's directory;
+# Phase N is not in PHASES, whose analyses are of Qwen4 alone
+MANIFESTS = ([(ph, PHASES[ph]["run"], "sq1") for ph in PHASES if ph != "K"] + [("K", PHASES["K"]["run"], "b01")]
+             + [("N", N_RUN, "sq1")])
 
 
 def _git(*a: str) -> str:
@@ -559,7 +564,8 @@ def registration_order() -> dict:
     """From the repository's history (a full clone): for each phase, the commit that first put its `## Phase`
     heading into PREREGISTRATION.md, the last commit before the run that changed PREREGISTRATION.md, and the
     first merge committed by GitHub that holds that last commit; with the run's start from its directory's
-    name. Committer dates other than GitHub's are set on the author's machine."""
+    name. The last commit is the last change in the history of the commit the run's env.txt records, when it
+    records one. Committer dates other than GitHub's are set on the author's machine."""
     need(_git("rev-parse", "--is-shallow-repository").strip() == "false", "the history is shallow")
     heads = [x for x in _git("show", "HEAD:PREREGISTRATION.md").splitlines() if x.startswith("## Phase ")]
     edits = [(c, datetime.fromisoformat(d)) for c, d in
@@ -571,7 +577,17 @@ def registration_order() -> dict:
                                      "PREREGISTRATION.md").split()
                      if head in _git("show", f"{c}:PREREGISTRATION.md"))
         start = _stamp(run)
-        last = max(((c, d) for c, d in edits if d < start), key=lambda x: x[1])
+        # the run's own commit when its env.txt records one: the last change in that commit's history, which is
+        # what the run read; a change committed on another branch before the run started is not (Phase N's
+        # run, from e53d2cd, started after a change on the disclosures branch). Without one, L1 to L3, the
+        # last change committed before the run started
+        ran = re.search(r"^git: ([0-9a-f]{40})", (RES / run / "env.txt").read_text(encoding="utf-8"), re.M)
+        if ran:
+            c, d = _git("log", "-1", "--format=%H %cI", ran.group(1), "--", "PREREGISTRATION.md").split()
+            last = (c, datetime.fromisoformat(d))
+            need(last[1] < start, f"Phase {ph}'s last change in its run's commit is not before the run")
+        else:
+            last = max(((c, d) for c, d in edits if d < start), key=lambda x: x[1])
         merge = first_merge(last[0])
         rows_.append({"phase": ph, "run": run, "registered": [first[:9], _when(first).isoformat()],
                       "last_change": [last[0][:9], last[1].isoformat()],
@@ -584,13 +600,12 @@ def manifests_against_history() -> list[dict]:
     sha256 is that of bench/retest_runner.py at that commit (from the history)."""
     import hashlib
     out = []
-    for ph in [x for x in PHASES if x != "K"] + ["K"]:
-        d = RES / PHASES[ph]["run"] / ("b01" if ph == "K" else "sq1")
-        m = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+    for ph, run, sub in MANIFESTS:
+        m = json.loads((RES / run / sub / "manifest.json").read_text(encoding="utf-8"))
         h = m["harness_tree_sha"]
         blob = subprocess.run(["git", "-C", str(ROOT), "show", f"{h['sha']}:bench/retest_runner.py"],
                               capture_output=True, check=True).stdout
-        out.append({"run": PHASES[ph]["run"], "commit": h["sha"][:9], "dirty": h["dirty"],
+        out.append({"run": run, "commit": h["sha"][:9], "dirty": h["dirty"],
                     "runner_matches": hashlib.sha256(blob).hexdigest() == m["runner_sha256"]})
     return out
 
