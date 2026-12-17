@@ -16,11 +16,11 @@ Before any mutation, every named test is run once on an unmutated mirror and
 must pass: a test that fails clean would make its mutation read as caught.
 Bytecode is not written, so a cached .pyc cannot outlive a restore.
 
-After each run every process whose working directory is inside that run's
-mirror or its TMPDIR is killed, found by /proc/PID/cwd and never by name: a
-mutation that breaks a driver's cleanup can leave a sampler loop in a session
-of its own, which the group kill does not reach. Each line says how many it
-killed.
+Each test runs below a parent of its own (`--descend`), a child subreaper:
+whatever the test starts stays below it, even a sampler loop in a session of
+its own that a mutation which breaks a driver's cleanup leaves, and after the
+run every such process is killed by descent, through a pidfd, never found by
+name, working directory or environment. Each line says how many it killed.
 """
 from __future__ import annotations
 
@@ -1444,15 +1444,16 @@ MUTATIONS = [
      '                       if x["kind"] == "crash" and (not x["host"] or not base_xid)]',
      '                       if (x["kind"] == "crash" or x["host"]) and (not x["host"] or not base_xid)]',
      'tests.test_phase_d.TheCrashRuleAsRegistered.test_nc_1_xid_lines_on_attempts_that_did_not_crash_are_no_crash'),
-    ('mutate.py: a timeout reads the pipes to their end',
+    ('mutate.py: a timeout leaves the grandchild holding the pipes and reads them to their end',
      'tests/mutate.py',
-     '            p.wait()\n            p.stdout.close()\n            p.stderr.close()\n',
-     '            p.communicate()\n',
+     ('    killed = [p for p in kill_below(me) if p != child]\n',
+      '            p.stdout.close()\n            p.stderr.close()\n'),
+     ('    killed = []\n', '            p.communicate()\n'),
      'tests.test_phase_d.TheMutationRunner.test_a_grandchild_holding_the_pipes_does_not_stall_a_timeout'),
-    ("mutate.py: a timeout kills the test's process but not its group",
+    ("mutate.py: a timeout sends the run's parent nothing",
      'tests/mutate.py',
-     '            os.killpg(p.pid, signal.SIGKILL)\n',
-     '            os.kill(p.pid, signal.SIGKILL)\n',
+     '            p.send_signal(signal.SIGTERM)\n',
+     '            pass\n',
      'tests.test_phase_d.TheMutationRunner.test_a_test_that_does_not_end_is_errored_and_its_children_killed'),
     ("mutate.py: every run shares the host's TMPDIR",
      'tests/mutate.py',
@@ -1461,8 +1462,8 @@ MUTATIONS = [
      'tests.test_phase_d.TheMutationRunner.test_each_run_has_its_own_tmpdir_and_no_stdin'),
     ("mutate.py: a run's TMPDIR is left behind",
      'tests/mutate.py',
-     '            killed.extend(gone)\n        shutil.rmtree(tmp, ignore_errors=True)\n',
-     '            killed.extend(gone)\n',
+     '    finally:\n        shutil.rmtree(tmp, ignore_errors=True)\n',
+     '    finally:\n        pass\n',
      'tests.test_phase_d.TheMutationRunner.test_each_run_has_its_own_tmpdir_and_no_stdin'),
     ('mutate.py: MUTATE_JOBS takes any Unicode digit',
      'tests/mutate.py',
@@ -4796,16 +4797,26 @@ MUTATIONS += [
 ]
 # tests/mutate.py itself: what a broken cleanup left in a mirror
 MUTATIONS += [
-    ("MR1 nothing left in a mirror is killed after its run",
+    ("MR2 the stub that kills the samplers kills nothing",
+     'tests/test_phase_d.py',
+     '''kill -KILL -- -"$(cat $R/.pids/tele)" -"$(cat $R/.pids/host)";''',
+     '''true -- -"$(cat $R/.pids/tele)" -"$(cat $R/.pids/host)";''',
+     'tests.test_phase_d.TheDriverUnderStubs.test_a_dead_sampler_stops_the_run'),
+    ("MR1 nothing the run left is killed after it",
      'tests/mutate.py',
-     '        gone = kill_strays([cwd, Path(tmp)])\n',
-     '        gone = []\n',
-     'tests.test_phase_d.TheMutationRunner.test_a_process_left_in_the_mirror_is_killed_by_its_working_directory'),
-    ("MR1 what runs beside the mirror is killed too",
+     '    killed = [p for p in kill_below(me) if p != child]\n',
+     '    killed = []\n',
+     'tests.test_phase_d.TheMutationRunner.test_what_the_run_left_is_killed_by_descent_and_a_bystander_in_the_mirror_is_not'),
+    ("MR1 the run's siblings are killed too",
      'tests/mutate.py',
-     '        gone = kill_strays([cwd, Path(tmp)])\n',
-     '        gone = kill_strays([cwd.parent])\n',
-     'tests.test_phase_d.TheMutationRunner.test_a_process_left_in_the_mirror_is_killed_by_its_working_directory'),
+     '    killed = [p for p in kill_below(me) if p != child]\n',
+     '    killed = [p for p in kill_below(os.getppid()) if p not in (child, me)]\n',
+     'tests.test_phase_d.TheMutationRunner.test_what_the_run_left_is_killed_by_descent_and_a_bystander_in_the_mirror_is_not'),
+    ("MR1 an orphan of the run escapes to init",
+     'tests/mutate.py',
+     '    if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:\n',
+     '    if libc.prctl(PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) != 0:\n',
+     'tests.test_phase_d.TheMutationRunner.test_what_the_run_left_is_killed_by_descent_and_a_bystander_in_the_mirror_is_not'),
 ]
 
 # Phase H's registration (PREREGISTRATION.md, Phase H): the prompts' builder, the
@@ -13884,40 +13895,107 @@ def mirror(dst: Path) -> None:
 TIMEOUT = 600   # seconds for one test run
 
 
-def strays(roots: list[Path]) -> list[int]:
-    """Processes whose working directory is one of `roots` or inside one, read
-    from /proc/PID/cwd (a removed directory reads with " (deleted)" after it,
-    still under its root), never matched by name; this process is never one."""
-    rs = [os.path.realpath(r) for r in roots]
+PR_SET_CHILD_SUBREAPER = 36
+
+
+class Ended(Exception):
+    """SIGTERM reached the run's parent: the run is over, what is below it is killed."""
+
+
+def children(pid: int) -> list[int]:
     out = []
-    for d in os.listdir("/proc"):
-        if not d.isdigit() or int(d) == os.getpid():
-            continue
+    try:
+        tasks = os.listdir(f"/proc/{pid}/task")
+    except OSError:
+        return out
+    for t in tasks:
         try:
-            cwd = os.readlink(f"/proc/{d}/cwd")
+            out += [int(c) for c in Path(f"/proc/{pid}/task/{t}/children").read_text().split()]
         except OSError:
-            continue
-        if any(cwd == r or cwd.startswith(r + os.sep) or cwd == r + " (deleted)" for r in rs):
-            out.append(int(d))
+            pass
     return out
 
 
-def kill_strays(roots: list[Path]) -> list[int]:
-    """SIGKILL every stray under `roots`, read again until none is left (a loop
-    can start a child between two reads); the pids killed."""
+def below(pid: int) -> list[tuple[int, int]]:
+    """(pid, parent) for every descendant of `pid`, its own children first."""
+    out, todo = [], [pid]
+    while todo:
+        parent = todo.pop(0)
+        for c in children(parent):
+            out.append((c, parent))
+            todo.append(c)
+    return out
+
+
+def kill_below(top: int, secs: float = 10.0) -> list[int]:
+    """SIGKILL every descendant of `top` (this process), each through a pidfd opened on it and its
+    parent checked after, so that a pid reused meanwhile is not reached; this process's own children
+    reaped; again until none is left (a loop can start a child between two looks). The pids killed."""
     killed: list[int] = []
-    for _ in range(20):
-        pids = [x for x in strays(roots) if x not in killed]
-        if not pids:
+    deadline = time.monotonic() + secs
+    while time.monotonic() < deadline:
+        found = below(top)
+        if not found:
             break
-        for pid in pids:
+        for pid, parent in found:
+            if pid == os.getpid():
+                continue
             try:
-                os.kill(pid, signal.SIGKILL)
-                killed.append(pid)
-            except ProcessLookupError:
+                fd = os.pidfd_open(pid)
+            except OSError:
+                continue
+            try:
+                st = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+                if int(st[1]) == parent and st[0] != "Z":
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+                    if pid not in killed:
+                        killed.append(pid)
+            except (OSError, IndexError, ValueError):
                 pass
+            finally:
+                os.close(fd)
+        while True:
+            try:
+                if os.waitpid(-1, os.WNOHANG)[0] == 0:
+                    break
+            except ChildProcessError:
+                break
         time.sleep(0.05)
     return killed
+
+
+def descend(record: str, argv: list[str]) -> int:
+    """A test run's parent (`--descend RECORD -- ARGV`): a child subreaper, so that whatever the run
+    starts stays below it even when its parent dies, which reaps each process that ends below it,
+    and, once the run has ended or SIGTERM comes, kills what is left below it by descent and writes
+    those pids to RECORD. It never looks at a process that is not its descendant. Its exit code is
+    the run's, 124 when SIGTERM ended it."""
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "PR_SET_CHILD_SUBREAPER")
+
+    def term(_signum, _frame):
+        raise Ended()
+    signal.signal(signal.SIGTERM, term)
+    me = os.getpid()
+    status = None
+    try:
+        child = os.posix_spawnp(argv[0], argv, os.environ)
+        # every process below this one is its alone to reap: the run's, and each orphan that ends
+        while status is None:
+            pid, st = os.wait()
+            if pid == child:
+                status = st
+    except Ended:
+        child = None
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    killed = [p for p in kill_below(me) if p != child]
+    Path(record).write_text("".join(f"{p}\n" for p in killed))
+    if status is None:
+        return 124
+    code = os.waitstatus_to_exitcode(status)
+    return code if code >= 0 else 128 - code
 
 
 def run_into(test: str, killed: list[int], cwd: Path) -> str:
@@ -13927,37 +14005,39 @@ def run_into(test: str, killed: list[int], cwd: Path) -> str:
 
 def run(test: str, cwd: Path, killed: list[int] | None = None) -> str:
     """'ok', 'failed' (an assertion failed, nothing errored), 'errored' or
-    'timeout' (the run passed TIMEOUT; its whole process group is killed, so a
-    child it started does not outlive it). Every process left with its working
-    directory in the mirror or the run's TMPDIR is killed after it, and its pid
-    added to `killed`."""
+    'timeout' (the run passed TIMEOUT). The run's parent is `descend`: every
+    process the run started and left, in a session of its own or not, is
+    killed by descent after it, or when it times out, and its pid added to
+    `killed`. A process the run did not start is never reached."""
     # a TMPDIR of its own beside the mirror: runs in other mirrors share nothing
     tmp = tempfile.mkdtemp(prefix="tmp-", dir=cwd.parent)
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TMPDIR=tmp)
+    record = Path(tmp) / ".killed-below"
     try:
-        p = subprocess.Popen([sys.executable, "-m", "unittest", "-q", test], cwd=cwd, env=env,
+        p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--descend", str(record), "--",
+                              sys.executable, "-m", "unittest", "-q", test], cwd=cwd, env=env,
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              text=True, start_new_session=True)
         try:
             _, err = p.communicate(timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
             err = None
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        if err is None:
-            # not communicate(): a grandchild in a session of its own may still
-            # hold the pipes, and reading them to their end would wait for it
-            p.wait()
+            # its parent kills the run and what it started, then exits; the group is killed only if
+            # it does not, and before it is reaped, so that the group's id is still its own
+            p.send_signal(signal.SIGTERM)
+            try:
+                p.wait(60)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
             p.stdout.close()
             p.stderr.close()
-            return "timeout"
-    finally:
-        # what a broken cleanup left in a session of its own, which the group kill missed
-        gone = kill_strays([cwd, Path(tmp)])
+        gone = [int(x) for x in record.read_text().split()] if record.exists() else []
         if killed is not None:
             killed.extend(gone)
+        if err is None:
+            return "timeout"
+    finally:
         shutil.rmtree(tmp, ignore_errors=True)
     tail = err.strip().splitlines()[-1] if err.strip() else ""
     if p.returncode == 0 and tail.startswith("OK"):
@@ -13997,7 +14077,7 @@ def one(mutation, m: Path) -> tuple[str, int]:
         got = run(test, m, killed)
     finally:
         p.write_text(src, encoding="utf-8")
-    note = f" (killed {len(killed)} processes left in its mirror)" if killed else ""
+    note = f" (killed {len(killed)} processes it left)" if killed else ""
     if got == "ok":
         return f"SURVIVED {desc}{note}", 1
     if got == "errored":
@@ -14008,6 +14088,8 @@ def one(mutation, m: Path) -> tuple[str, int]:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["--descend"] and sys.argv[3:4] == ["--"]:
+        return descend(sys.argv[2], sys.argv[4:])
     n = jobs()
     bad = 0
     with tempfile.TemporaryDirectory(prefix="mutate-") as d:
@@ -14026,7 +14108,7 @@ def main() -> int:
                     print(f"CONTROL FAILED {test}: it does not pass on the unmutated tree", flush=True)
                     bad += 1
                 if killed:
-                    print(f"CONTROL LEFT {len(killed)} processes in its mirror, killed: {test}", flush=True)
+                    print(f"CONTROL LEFT {len(killed)} processes, killed: {test}", flush=True)
             if bad:
                 return 1
             for mutation in MUTATIONS:
@@ -14057,7 +14139,7 @@ def main() -> int:
                         print(f"CONTROL FAILED {test}: it does not pass on the unmutated tree", flush=True)
                         bad += 1
                     if left[test]:
-                        print(f"CONTROL LEFT {len(left[test])} processes in its mirror, killed: {test}", flush=True)
+                        print(f"CONTROL LEFT {len(left[test])} processes, killed: {test}", flush=True)
                 if bad:
                     return 1
                 for line, k in pool.map(lambda mu: with_mirror(one, mu), MUTATIONS):
