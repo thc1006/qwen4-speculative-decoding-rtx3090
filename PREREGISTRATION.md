@@ -8481,13 +8481,17 @@ the same level and thinking state, with these changes:
   there are requests in flight and every one has it. A request is in flight
   when the server log shows its task launched and not finished: a warm-up
   request is one, and a request the client has sent that the log does not show
-  is not. With none in flight, as at startup, the crash is P, as Phase I
-  classed a crash before any request (no request, no `n - 4` line). A kernel
-  log that cannot be read at a crash makes it O, and the report flags the
-  crash. Here a CUDA error line beside a lone Xid 109 is O, where Phase I
-  would class it P or D, since at two and four in flight it cannot be tied to
-  one request. P counts against no arm, D and O against the arm, as in Phase
-  I. A crash with #33673's signature is reported with that reference.
+  is not. With none in flight, as at startup before any warm-up, the crash is
+  P, as Phase I's runner classed every crash before a measured request: it
+  read the n - 4 line only for measured requests. Here a warm-up request in
+  flight is classed by its own n - 4 line, so a crash during the warm-up can
+  be D, where Phase I's runner would have made it P; its prompt tokens add
+  nothing to the exposure, as in Phase I. A kernel log that cannot be read at
+  a crash makes it O, and the report flags the crash. Here a CUDA error line
+  beside a lone Xid 109 is O, where Phase I would class it P or D, since at
+  two and four in flight it cannot be tied to one request. P counts against no
+  arm, D and O against the arm, as in Phase I. A crash with #33673's signature
+  is reported with that reference.
 - A request unanswered within 120 s while its server lives is a hang, the same
   rule as Phase I's.
 - A prompt is left out of every comparison of family T if any counted request

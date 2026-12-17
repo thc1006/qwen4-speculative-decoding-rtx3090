@@ -216,7 +216,7 @@ class TheRules(unittest.TestCase):
         self.assertEqual(P.crash_class([], False, True, [False]), "O")
         self.assertEqual(P.crash_class([], True, False, [True]), "O")
         self.assertEqual(P.crash_class([109, 109], False, False, [False]), "P")
-        # no request in flight (at startup): P, as Phase I classed a crash before any request; never a
+        # no request in flight (at startup): P, as Phase I's runner classed a crash before a measured request; never a
         # vacuous D, and O for anything O already covers
         self.assertEqual(P.crash_class([109], False, False, []), "P")
         self.assertEqual(P.crash_class([109], True, False, []), "O")
@@ -387,8 +387,12 @@ class TheSentences(unittest.TestCase):
     def stated(self, s: str) -> None:
         for phrase in ("A request is in flight when the server log shows its task launched and not finished: a "
                        "warm-up request is one, and a request the client has sent that the log does not show is not.",
-                       "With none in flight, as at startup, the crash is P, as Phase I classed a crash before any "
-                       "request (no request, no `n - 4` line).",
+                       "With none in flight, as at startup before any warm-up, the crash is P, as Phase I's runner "
+                       "classed every crash before a measured request: it read the n - 4 line only for measured "
+                       "requests.",
+                       "Here a warm-up request in flight is classed by its own n - 4 line, so a crash during the "
+                       "warm-up can be D, where Phase I's runner would have made it P; its prompt tokens add nothing "
+                       "to the exposure, as in Phase I.",
                        "A kernel log that cannot be read at a crash makes it O, and the report flags the crash.",
                        "that its client reached N requests in flight over its pilot requests after the warm-up, the "
                        "further prompts included where the arm sends them (over the warm-up only for an arm that "

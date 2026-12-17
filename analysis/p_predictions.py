@@ -335,8 +335,10 @@ def crash_class(xids: list[int], cuda_error: bool, other_fault: bool, n4_lines: 
     log that could not be read (None), a CUDA error line (with or without a lone Xid 109), or Phase I's
     other O faults; else, with a lone Xid 109, D if there are requests in flight and every one has its
     n - 4 line, P otherwise. `n4_lines` has one entry for each request in flight: a task the server log
-    shows launched and not finished, a warm-up's included. With none, as at startup, the crash is P, as
-    Phase I classed a crash with no request: no request, no n - 4 line; `all` of nothing never makes D."""
+    shows launched and not finished, a warm-up's included. With none, as at startup before any warm-up,
+    the crash is P, as Phase I's runner classed every crash before a measured request (it read the n - 4
+    line only for measured requests); `all` of nothing never makes D. A warm-up in flight is classed by
+    its own n - 4 line, a deviation from Phase I, whose runner made a crash in the warm-up P."""
     if not xids or any(x != 109 for x in xids) or cuda_error or other_fault:
         return "O"
     return "D" if n4_lines and all(n4_lines) else "P"
@@ -841,8 +843,11 @@ def section(v: dict, preds: list[str]) -> str:
         "with a lone Xid 109, P if any request in flight at the crash lacks its `n - 4` line or none is in "
         "flight, and D if there are requests in flight and every one has it. A request is in flight when the "
         "server log shows its task launched and not finished: a warm-up request is one, and a request the "
-        "client has sent that the log does not show is not. With none in flight, as at startup, the crash "
-        "is P, as Phase I classed a crash before any request (no request, no `n - 4` line). A kernel log "
+        "client has sent that the log does not show is not. With none in flight, as at startup before any "
+        "warm-up, the crash is P, as Phase I's runner classed every crash before a measured request: it "
+        "read the n - 4 line only for measured requests. Here a warm-up request in flight is classed by its "
+        "own n - 4 line, so a crash during the warm-up can be D, where Phase I's runner would have made it "
+        "P; its prompt tokens add nothing to the exposure, as in Phase I. A kernel log "
         "that cannot be read at a crash makes it O, and the report flags the crash. Here a CUDA error line beside a lone Xid 109 is O, where Phase I would class it P or D, "
         "since at two and four in flight it cannot be tied to one request. P counts against no arm, D and O "
         "against the arm, as in Phase I. A crash with #33673's signature is reported with that reference.",
