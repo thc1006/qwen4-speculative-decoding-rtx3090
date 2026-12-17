@@ -2078,7 +2078,7 @@ case $mode in
   rc3) echo '{}' > "$BENCH_OUT/RUN_FAILED.json"; exit 3 ;;
   neither) exit 1 ;;
   clockbad) touch "@STATE@/clock_bad"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
-  killsamplers) R=$(dirname "$BENCH_OUT"); pkill -KILL -s "$(cat $R/.pids/tele)"; pkill -KILL -s "$(cat $R/.pids/host)";
+  killsamplers) R=$(dirname "$BENCH_OUT"); kill -KILL -- -"$(cat $R/.pids/tele)" -"$(cat $R/.pids/host)";
                 sleep 1; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
   hangafter) touch "@STATE@/settings_hang" "@STATE@/journal_hang" "@STATE@/smi_hang"
              echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
@@ -3296,14 +3296,15 @@ class TheMutationRunner(unittest.TestCase):
         self.assertFalse(Path(tmpdir).exists(), "the run's TMPDIR was left behind")
         self.assertEqual(stdin, "''")
 
-    def test_a_process_left_in_the_mirror_is_killed_by_its_working_directory(self):
+    def test_what_the_run_left_is_killed_by_descent_and_a_bystander_in_the_mirror_is_not(self):
         import signal as sg
         import time
         m = self.mutate()
         d = Path(scratch())
-        # a sibling of the mirror: what runs there is not the run's, whatever its name
         outside = Path(scratch())
         loop = "while :; do sleep 1; done"
+        # the run leaves three loops, each in a session of its own: in the mirror, in its TMPDIR, and
+        # beside both; all three are its, whatever their working directory
         (d / "t_leak.py").write_text(
             "import os, subprocess, unittest\n"
             "class T(unittest.TestCase):\n"
@@ -3320,30 +3321,38 @@ class TheMutationRunner(unittest.TestCase):
                 return "Z" not in Path(f"/proc/{pid}/stat").read_text().split()[2]
             except OSError:
                 return False
+        # the known negative: the same loop in the mirror, started here and not by the run
+        bystander = subprocess.Popen(["bash", "-c", loop], cwd=d, start_new_session=True,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         killed: list[int] = []
         pids: list[int] = []
         try:
             got = m.run("t_leak", d, killed)
             pids = [int(x) for x in (d / "pids").read_text().split()]
             t0 = time.monotonic()
-            while (running(pids[0]) or running(pids[1])) and time.monotonic() - t0 < 10:
+            while any(running(x) for x in pids) and time.monotonic() - t0 < 10:
                 time.sleep(0.05)
             alive = [running(x) for x in pids]
+            # read, not poll(): reaped, its group's id would no longer be its own for the kill below
+            bystander_alive = running(bystander.pid)
         finally:
             for pid in pids:
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(pid, sg.SIGKILL)
+            # its group, its loop's sleep with it; not yet reaped, so the group's id is still its own
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(bystander.pid, sg.SIGKILL)
+            bystander.wait()
         self.assertEqual(got, "ok")
-        # in the mirror and in the run's TMPDIR: killed; beside them, with the same command: left alone
-        self.assertEqual(alive, [False, False, True])
-        self.assertIn(pids[0], killed)
-        self.assertIn(pids[1], killed)
-        self.assertNotIn(pids[2], killed)
+        self.assertEqual(alive, [False, False, False], "a process the run left outlived it")
+        for pid in pids:
+            self.assertIn(pid, killed)
+        self.assertTrue(bystander_alive, "a process the run did not start was killed")
         # a mutation's line says what was killed after its run
         (d / "x.txt").write_text("good\n")
         with mock.patch.object(m, "run", lambda test, cwd, k=None: (k.extend([1, 2]), "failed")[1]):
             line, n = m.one(("x", "x.txt", "good", "bad", "t"), d)
-        self.assertEqual((line, n), ("caught   x (killed 2 processes left in its mirror)", 0))
+        self.assertEqual((line, n), ("caught   x (killed 2 processes it left)", 0))
 
     def test_a_grandchild_holding_the_pipes_does_not_stall_a_timeout(self):
         import signal as sg
