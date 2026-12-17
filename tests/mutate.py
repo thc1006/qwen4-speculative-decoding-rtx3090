@@ -13311,6 +13311,14 @@ MUTATIONS += [
      '                        if st[0] != "Z":\n                            signal.pidfd_send_signal(fd, signal.SIGKILL)\n',
      '                        if False:\n                            signal.pidfd_send_signal(fd, signal.SIGKILL)\n',
      'tests.test_phase_k.TheTrapKilledInTheOffsetsRestore'),
+    ("TL-8 the mid-restore test's orphans go to init, where it does not look", 'tests/test_phase_k.py',
+     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:\n',
+     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) != 0:\n',
+     'tests.test_phase_k.TheTrapKilledMidRestore'),
+    ("TL-9 the outright kill's orphans go to init, where it does not look", 'tests/test_phase_k.py',
+     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:\n',
+     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) != 0:\n',
+     'tests.test_phase_k.TheDriverRunsK1.test_a_driver_killed_outright_leaves_the_sampler_to_set_420_w'),
 ]
 
 

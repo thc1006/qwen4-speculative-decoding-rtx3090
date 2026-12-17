@@ -1780,23 +1780,25 @@ class TheDriverRunsK1(unittest.TestCase):
         k = KDKit()
         (k.state / "mode_b02").write_text("sleep")
         p = None
-        try:
-            p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(D_RUN="k1"), 300,
-                               self.when_running(k, lambda proc: proc.kill()))
-            self.assertIsNotNone(p)
-            self.assertEqual(p.returncode, -signal.SIGKILL)
-            out = k.runs()[0]
-            self.assertTrue(TG.wait_until(lambda: (out / "SAMPLER_RESTORED").exists(), 60))
-            self.assertTrue(TG.wait_until(lambda: k_samplers(k) == [], 30))
-        finally:
-            # what the killed driver left: its runner's session and its 1 s and 5 s samplers
-            for run in k.runs():
-                for pidf in (run / ".pids").glob("*"):
-                    with contextlib.suppress(ValueError, ProcessLookupError, OSError):
-                        os.killpg(int(pidf.read_text()), signal.SIGKILL)
-            for pid in TR.samplers(k.repo / "results") + k_samplers(k):
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(pid, signal.SIGKILL)
+        # the driver is killed on purpose: what it left becomes this process's, is stopped, and none may be left
+        with Adopted() as adopted:
+            try:
+                p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(D_RUN="k1"), 300,
+                                   self.when_running(k, lambda proc: proc.kill()))
+                self.assertIsNotNone(p)
+                self.assertEqual(p.returncode, -signal.SIGKILL)
+                out = k.runs()[0]
+                self.assertTrue(TG.wait_until(lambda: (out / "SAMPLER_RESTORED").exists(), 60))
+                self.assertTrue(TG.wait_until(lambda: k_samplers(k) == [], 30))
+            finally:
+                # what the killed driver left: its runner's session and its 1 s and 5 s samplers
+                stopped, left = adopted.stop()
+                for pid in TR.samplers(k.repo / "results") + k_samplers(k):
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
+        self.assertEqual(left, [], "processes the killed driver started are still running")
+        self.assertTrue(any("gpu_telemetry.sh" in c for c in stopped), stopped)
+        self.assertTrue(any("/proc/pressure/cpu" in c for c in stopped), stopped)
         self.assertEqual((k.get("power_limit"), k.get("enforced")), ("420.00", "420.00"))
         text = (out / "SAMPLER_RESTORED").read_text()
         self.assertIn(KS.OFFSETS_BY_HAND, text)
@@ -1987,20 +1989,27 @@ class TheTrapKilledMidRestore(unittest.TestCase):
             TG.wait_until(lambda: not (k.state / "pl_hang_420_once").exists(), 60)
             time.sleep(0.5)
             proc.kill()
-        try:
-            p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(D_RUN="k1"), 300, go)
-            self.assertIsNotNone(p)
-            self.assertEqual(p.returncode, -signal.SIGKILL)
-            out = k.runs()[0]
-            self.assertTrue(TG.wait_until(lambda: (out / "SAMPLER_RESTORED").exists(), 60))
-            self.assertTrue((out / "POWER_NOT_RESTORED").exists())
-            self.assertIn("the restore of 420 W began and did not finish", (out / "POWER_NOT_RESTORED").read_text())
-            # stopped by the trap, continued and terminated by the sampler
-            self.assertTrue(TG.wait_until(lambda: (k.state / "runner_termed").exists(), 30))
-            self.assertTrue(TG.wait_until(lambda: (k.state / "server_termed").exists(), 30))
-            self.assertEqual(k.get("power_limit"), "420.00")
-        finally:
-            kill_kit(k)
+        # the driver is killed on purpose: what it left becomes this process's, is stopped, and none may be left
+        with Adopted() as adopted:
+            try:
+                p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(D_RUN="k1"), 300, go)
+                self.assertIsNotNone(p)
+                self.assertEqual(p.returncode, -signal.SIGKILL)
+                out = k.runs()[0]
+                self.assertTrue(TG.wait_until(lambda: (out / "SAMPLER_RESTORED").exists(), 60))
+                self.assertTrue((out / "POWER_NOT_RESTORED").exists())
+                self.assertIn("the restore of 420 W began and did not finish",
+                              (out / "POWER_NOT_RESTORED").read_text())
+                # stopped by the trap, continued and terminated by the sampler
+                self.assertTrue(TG.wait_until(lambda: (k.state / "runner_termed").exists(), 30))
+                self.assertTrue(TG.wait_until(lambda: (k.state / "server_termed").exists(), 30))
+                self.assertEqual(k.get("power_limit"), "420.00")
+            finally:
+                stopped, left = adopted.stop()
+                kill_kit(k)
+        self.assertEqual(left, [], "processes the killed driver started are still running")
+        # and they were found: the pressure sampler at least, which the trap never reaches
+        self.assertTrue(any("/proc/pressure/cpu" in c for c in stopped), stopped)
 
 
 K_SET_ALONE = """set -u
