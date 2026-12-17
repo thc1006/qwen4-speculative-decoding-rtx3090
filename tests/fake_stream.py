@@ -53,7 +53,7 @@ def chunk(delta: dict, finish=None, timings=None, **extra) -> dict:
 
 def build(n: int, depth: int = 0, *, think: int | None = None, hold=(), hold_end: int = 0, finish: str = "length",
           pattern=None, ms_step: float = 7.25, timings: bool = True, include_usage: bool = True,
-          prompt_n: int = 50, first_none: int = 0, utf8: bool = False) -> list:
+          prompt_n: int = 50, first_none: int = 0, utf8: bool = False, no_reasoning: bool = False) -> list:
     """The events of one response of n tokens. `think`: tokens of reasoning (the
     token after them ends it and starts the answer, making a chunk for each);
     default n // 3. `hold`: tokens whose text is held back; `hold_end`: the last
@@ -62,9 +62,10 @@ def build(n: int, depth: int = 0, *, think: int | None = None, hold=(), hold_end
     no role chunk is sent
     (the role chunk is the result of n_decoded 1 alone: tools/server/server-task.cpp
     1145-1150; server-context.cpp 2145, 2172-2176). `utf8`: every token's text
-    carries characters outside ASCII."""
+    carries characters outside ASCII. `no_reasoning`: no reasoning text at all, as a request with
+    thinking off gets (Phase P's -think0 arms); `think` is then 0."""
     mark = "é思" if utf8 else ""
-    think = n // 3 if think is None else think
+    think = 0 if no_reasoning else n // 3 if think is None else think
     sizes = step_sizes(n, depth, pattern)
     held = set(hold) | set(range(n - hold_end + 1, n + 1))
     ev: list = []
@@ -84,7 +85,8 @@ def build(n: int, depth: int = 0, *, think: int | None = None, hold=(), hold_end
             if tok <= think:
                 pend_r += f"r{mark}{tok} "
             elif tok == think + 1:
-                pend_r += "z "
+                if not no_reasoning:
+                    pend_r += "z "
                 pend_c += f"c{mark}{tok} "
             else:
                 pend_c += f"c{mark}{tok} "

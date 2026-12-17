@@ -30,7 +30,11 @@ CONF (JSON):
   rules         a list of {"match": text, "times": n, "do": what, ...}: the
                 first `times` requests holding `match`, across every server,
                 get `do`:
-                  crash   die in prefill (`n4`: true, after the n - 4
+                  crash   die in prefill (`klog_off`: the kernel log unreadable after;
+                          `cuda`: false, without the CUDA error lines; `crash_after_s`, that
+                          long after the request's first lines; `wait_received`: first, until
+                          this server has received that many requests, warm-ups included
+                          (up to 30 s); `n4`: true, after the n - 4
                           checkpoint line; `n_gen`: true, an `n_gen =` line
                           first); `xid`: codes written to xid.log, with this
                           server's pid (`xid_pid`: "own", default), no pid
@@ -88,17 +92,28 @@ CONF (JSON):
                                   status for any request, and the server
                                   exits `die_after_s` (3) later; `xid`: codes
                                   written to xid.log, naming it, at the close
+                  quiet   Phase P: hold the request and log none of it, as one not yet taken
                   die_silent      no status and no line of the request in the
                                   log; the server exits `die_after_s` (0.5) later
                   status_500      no stream: an HTTP 500 with a JSON error, as the
                                   server answers an error that is its first
                                   result, after the request's `new prompt`
-                                  line and before any prefill
+                                  line and before any prefill (`xid`: an Xid line
+                                  naming the server first, the server living on;
+                                  `wait_received` as for crash)
                   status_500_bare the same with no line of the request in the
                                   log, and the server exiting `die_after_s`
                                   later when that is given
                   stream_stall    `n` pings `every_s` apart first, then
                                   nothing, the connection held open
+  p_startup_crash  Phase P: {"xid": [...], "cuda": bool, "times": n}: die while loading, before any request
+  p             Phase P: the slot line gives `--parallel`'s slots and kv_unified 'false' when it
+                is given (as the build at 4897f076 does), every line of a request names the slot
+                its `id_slot` gives (0 without one; every request on slot 0 with `p_slot_ignore`;
+                `p_kv_unified` replaces 'false'), a request whose `chat_template_kwargs`
+                turn thinking off is answered without reasoning, and an MTP request logs its
+                task's `draft acceptance` line; `p_delay_s` holds every request that long before
+                its answer, so requests sent together overlap
                 Streamed requests get their status line and headers before
                 prefill, as the server's begin result sends them
                 (server-context.cpp 4300-4308), unless `stream_begin` is
@@ -153,6 +168,7 @@ class Server:
         self.state = Path(conf["state"])
         self.lock = threading.Lock()
         self.task = 0
+        self.received = 0
         self.t0 = time.monotonic()
         self.ub = int(argv[argv.index("-ub") + 1]) if "-ub" in argv else 512
         self.ctx = int(argv[argv.index("-c") + 1]) if "-c" in argv else 4096
@@ -206,7 +222,20 @@ class Server:
             self.log("spec common_specu: adding speculative implementation 'draft-mtp'")
             self.log(f"spec common_specu: - n_max={self.depth}, n_min=1, p_min=0.00, n_embd=8192, backend_sampling=1")
             self.log("srv  load_model: speculative decoding context initialized")
-        self.log(f"srv          init: initializing, n_slots = 1, n_ctx_slot = {self.ctx}, kv_unified = 'true'")
+        # Phase P: a crash while loading, before any request (`p_startup_crash`: {"xid": [...], "cuda": bool})
+        sc = c.get("p_startup_crash")
+        if sc and counter(self.state, "p_startup_crash") <= sc.get("times", 1):
+            self.write_xid(sc.get("xid", [109]), "own")
+            if sc.get("cuda", False):
+                self.log("CUDA error: unspecified launch failure")
+            sys.stdout.flush()
+            os._exit(134)
+        if c.get("p") and "--parallel" in self.argv:
+            ns = int(self.argv[self.argv.index("--parallel") + 1])
+            self.log(f"srv          init: initializing, n_slots = {ns}, n_ctx_slot = {self.ctx // ns}, "
+                     f"kv_unified = '{c.get('p_kv_unified', 'false')}'")
+        else:
+            self.log(f"srv          init: initializing, n_slots = 1, n_ctx_slot = {self.ctx}, kv_unified = 'true'")
 
     def rule_for(self, text: str):
         for i, r in enumerate(self.conf.get("rules", [])):
@@ -219,6 +248,12 @@ class Server:
             if u in text:
                 return n
         return len(text.split())
+
+    def wait_received(self, rule: dict) -> None:
+        """Until this server has received `wait_received` requests, warm-ups included, or 30 s have passed."""
+        end = time.monotonic() + 30
+        while self.received < rule.get("wait_received", 0) and time.monotonic() < end:
+            time.sleep(0.01)
 
     def write_xid(self, codes: list[int], who: str, delay: float = 0, server_pid: int | None = None) -> None:
         server_pid = server_pid or os.getpid()
@@ -280,18 +315,30 @@ def make_handler(sv: Server):
                 # Phase N: the prompt this server renders, ending with its file's template's opening
                 msgs = b.get("messages") or []
                 body = "".join(f"<|im_start|>{m.get('role')}\n{m.get('content')}<|im_end|>\n" for m in msgs)
-                self.reply(200, {"prompt": body + sv.conf["opening_of"][Path(sv.model).name]})
+                # Phase P: with the template variable off, an empty think block: Qwen4's template (its
+                # header's, sha256 50383841...) closes the opening's `<think>` at once, `<think></think>`
+                off = sv.conf.get("p") and (b.get("chat_template_kwargs") or {}).get("enable_thinking") is False
+                self.reply(200, {"prompt": body + sv.conf["opening_of"][Path(sv.model).name]
+                                 + ("</think>" if off else "")})
             else:
                 self.reply(404, {"error": "no"})
 
         def chat(self, b: dict) -> None:
             c = sv.conf
+            # Phase P: the request's slot, and whether thinking is off
+            sid = int(b.get("id_slot", 0)) if c.get("p") and not c.get("p_slot_ignore") else 0
+            self.think_off = bool(c.get("p")) and (b.get("chat_template_kwargs") or {}).get("enable_thinking") is False
             with (sv.state / "bodies.jsonl").open("a") as f:
                 f.write(json.dumps({"pid": os.getpid(), **b}) + "\n")
+            with sv.lock:
+                sv.received += 1
             text = "\n".join(m["content"] for m in b["messages"])
             n = sv.ntokens(text)
             rule = sv.rule_for(text)
             do = rule["do"] if rule else None
+            if do == "quiet":
+                # Phase P: a request held and never logged, as one the server has not yet taken
+                time.sleep(10_000)
             if do == "die_silent":
                 threading.Timer(rule.get("die_after_s", 0.5), lambda: os._exit(134)).start()
                 self.close_connection = True
@@ -307,11 +354,14 @@ def make_handler(sv: Server):
             with sv.lock:
                 task = sv.task
                 sv.task += 1
-            sv.log(f"slot launch_slot_: id  0 | task {task} | processing task, is_child = 0")
-            sv.log(f"slot   operator(): id  0 | task {task} | new prompt, n_ctx_slot = {sv.ctx}, n_keep = 0, "
+            sv.log(f"slot launch_slot_: id  {sid} | task {task} | processing task, is_child = 0")
+            sv.log(f"slot   operator(): id  {sid} | task {task} | new prompt, n_ctx_slot = {sv.ctx}, n_keep = 0, "
                    f"task.n_tokens = {n}")
             if do == "status_500":
                 # an error as the first result: no prefill, no checkpoint
+                sv.wait_received(rule)
+                if rule.get("xid"):
+                    sv.write_xid(rule["xid"], "own")
                 self.reply(500, {"error": {"code": 500, "message": "fake failure", "type": "server_error"}})
                 return
             starts = batch_starts(n, c.get("user_start", 24), sv.ub)
@@ -319,26 +369,34 @@ def make_handler(sv: Server):
                 starts[2] += 1
             ckpts = sorted({x for x in (24, n - 4 - sv.ub, n - 4) if 0 < x < n})
             if do == "crash":
+                # Phase P: `crash_after_s` holds the crash so requests sent with it are logged first
+                sv.wait_received(rule)
+                time.sleep(rule.get("crash_after_s", 0))
                 # prefill up to the batch before the last two, then the checkpoint line if asked
                 for s in starts[:-2] if not rule.get("n4") else starts:
-                    sv.log(f"slot   operator(): id  0 | task {task} | cached n_tokens = {s}, memory_seq_rm [{s}, end)")
+                    sv.log(f"slot   operator(): id  {sid} | task {task} | cached n_tokens = {s}, memory_seq_rm [{s}, end)")
                 if rule.get("n4"):
                     for x in ckpts:
-                        sv.log(f"slot create_check: id  0 | task {task} | created context checkpoint 1 of 32 "
+                        sv.log(f"slot create_check: id  {sid} | task {task} | created context checkpoint 1 of 32 "
                                f"(pos_min = {x - 1}, pos_max = {x - 1}, n_tokens = {x}, size = 63.094 MiB)")
                 if rule.get("n_gen"):
-                    sv.log(f"slot print_timing: id  0 | task {task} | n_gen =    100, tg = 129.38 t/s")
+                    sv.log(f"slot print_timing: id  {sid} | task {task} | n_gen =    100, tg = 129.38 t/s")
                 sv.write_xid(rule.get("xid", [109]), rule.get("xid_pid", "own"), rule.get("xid_delay_s", 0))
-                sys.stdout.write("/x/ggml-cuda.cu:117: CUDA error\n")
-                sv.log("CUDA error: unspecified launch failure")
+                if rule.get("klog_off"):
+                    # Phase P: from now on the kernel log cannot be read (the test's BENCH_KERNEL_LOG_CMD looks)
+                    (sv.state / "klog_off").write_text("")
+                # Phase P: `cuda: false` dies without the CUDA error lines a real Xid 109 crash ends with
+                if rule.get("cuda", True):
+                    sys.stdout.write("/x/ggml-cuda.cu:117: CUDA error\n")
+                    sv.log("CUDA error: unspecified launch failure")
                 sys.stdout.flush()
                 os._exit(134)
             for s in starts:
-                sv.log(f"slot   operator(): id  0 | task {task} | cached n_tokens = {s}, memory_seq_rm [{s}, end)")
-            sv.log(f"slot update_slots: id  0 | task {task} | prompt processing progress, n_tokens = {n}, "
+                sv.log(f"slot   operator(): id  {sid} | task {task} | cached n_tokens = {s}, memory_seq_rm [{s}, end)")
+            sv.log(f"slot update_slots: id  {sid} | task {task} | prompt processing progress, n_tokens = {n}, "
                    f"batch.n_tokens = {n}, progress = 1.000000")
             for x in ckpts:
-                sv.log(f"slot create_check: id  0 | task {task} | created context checkpoint 1 of 32 "
+                sv.log(f"slot create_check: id  {sid} | task {task} | created context checkpoint 1 of 32 "
                        f"(pos_min = {x - 1}, pos_max = {x - 1}, n_tokens = {x}, size = 63.094 MiB)")
             if do == "degrade":
                 sv.log("spec common_specu: Drafts may degrade: the draft context missed prompt positions")
@@ -361,8 +419,10 @@ def make_handler(sv: Server):
                 os._exit(134)
             if do == "delay":
                 time.sleep(rule.get("delay_s", 1))
+            if c.get("p_delay_s"):
+                time.sleep(c["p_delay_s"])
             m = c.get("max_tokens", b.get("max_tokens", 16))
-            sv.log(f"slot print_timing: id  0 | task {task} | n_gen =    {m}, tg = 129.38 t/s, tg_3s = 129.71 t/s")
+            sv.log(f"slot print_timing: id  {sid} | task {task} | n_gen =    {m}, tg = 129.38 t/s, tg_3s = 129.71 t/s")
             timings = {"prompt_n": n, "prompt_ms": 12.5, "predicted_n": m, "predicted_ms": 100.0,
                        "predicted_per_second": 10.0 * m}
             if sv.mtp:
@@ -376,7 +436,7 @@ def make_handler(sv: Server):
                 st[4] += g * sv.depth
                 st[5] += a
                 timings.update(draft_n=g * sv.depth, draft_n_accepted=a)
-                if c.get("m_lines"):
+                if c.get("m_lines") or c.get("p"):
                     q = (c.get("acc_per_pos") or {}).get(str(sv.depth)) or \
                         [round(0.8 * 0.6 ** k, 3) for k in range(sv.depth)]
                     acc = rule.get("acc") if do == "accpos" else q
@@ -384,23 +444,24 @@ def make_handler(sv: Server):
                     t = task - 1 if acc == "other_task" else task
                     if not isinstance(acc, list):
                         acc = q
-                    sv.log(f"slot print_timing: id  0 | task {t} | draft acceptance = {a / max(1, g * sv.depth):.5f} "
+                    sv.log(f"slot print_timing: id  {sid} | task {t} | draft acceptance = {a / max(1, g * sv.depth):.5f} "
                            f"(  {a} accepted /   {g * sv.depth} generated), mean len =  1.80")
                     for _ in range(lines):
-                        sv.log(f"slot print_timing: id  0 | task {t} |      acc per pos = "
+                        sv.log(f"slot print_timing: id  {sid} | task {t} |      acc per pos = "
                                f"({', '.join(f'{x:.3f}' for x in acc)})")
                 sv.log(f"spec common_specu: statistics        draft-mtp: #calls(b,g,a) = {st[0]:4d} {st[1]:6d} "
                        f"{st[2]:6d}, #gen drafts = {st[3]:6d}, #acc drafts = {st[5]:6d}, #gen tokens = {st[4]:6d}, "
                        f"#acc tokens = {st[5]:6d}, #mean acc len = 1.80, #acc rate/pos = "
                        f"({', '.join(['0.111'] * sv.depth) if c.get('m_lines') else '0.800'}), "
                        f"dur(b,g,a) = 0.007, 82.188, 0.262 ms")
-            sv.log(f"slot      release: id  0 | task {task} | stop processing: n_tokens = {n + m}, truncated = 0")
+            sv.log(f"slot      release: id  {sid} | task {task} | stop processing: n_tokens = {n + m}, truncated = 0")
             timings["prompt_n"] = n - rule.get("short", 100) if do == "reuse" else n
             if b.get("stream"):
                 self.stream(b, m, n, rule)
                 return
             self.reply(200, {"choices": [{"finish_reason": "length",
-                                          "message": {"content": "x " * 4, "reasoning_content": "think"}}],
+                                          "message": {"content": "x " * 4,
+                                                      "reasoning_content": "" if self.think_off else "think"}}],
                              "usage": {"prompt_tokens": n, "completion_tokens": m},
                              "timings": timings})
 
@@ -419,7 +480,8 @@ def make_handler(sv: Server):
         def stream(self, b: dict, m: int, n: int, rule) -> None:
             """Phase I: the response as the #33778 server streams it, and a rule's fault."""
             sc = {**(sv.conf.get("stream") or {}), **((rule or {}).get("stream") or {})}
-            ev = FS.build(m, sv.depth if sv.mtp else 0, think=sc.get("think"), hold=tuple(sc.get("hold", ())),
+            ev = FS.build(m, sv.depth if sv.mtp else 0, think=sc.get("think"),
+                          no_reasoning=getattr(self, "think_off", False), hold=tuple(sc.get("hold", ())),
                           hold_end=sc.get("hold_end", 0), pattern=sc.get("pattern"), utf8=bool(sc.get("utf8")),
                           timings=bool(b.get("timings_per_token")),
                           include_usage=bool((b.get("stream_options") or {}).get("include_usage")), prompt_n=n)
