@@ -7,7 +7,7 @@
 The tests are discovered as unittest discovers them and run one test class to a process, the classes
 that took longest last time first. Each class runs under
 
-    unshare --map-current-user --keep-caps --net --pid --fork --kill-child --mount-proc
+    setpriv --pdeathsig KILL -- unshare --map-current-user --keep-caps --net --pid --fork --kill-child --mount-proc
 
 so it has a network of its own, and the fixed ports the older phases' fake servers take (18131 and
 18132) are never another class's or another worktree's; and a PID namespace whose first process is
@@ -20,13 +20,14 @@ process of the namespace with it.
 
 The runner kills only the `unshare` processes it started, through their pidfds: one whose class runs
 past UNIT_TIMEOUT, and every one still running when the run is stopped (SIGINT, SIGTERM or SIGHUP).
-Each `unshare` also gets SIGKILL as its parent-death signal, so a runner killed with SIGKILL takes its
-classes with it. With --kill-child
-that death kills the namespace's first process, and the kernel the rest. It never looks among the
-host's processes for one to kill. A pipe whose write end the namespace's first process
+setpriv gives each `unshare` SIGKILL as its parent-death signal, so a runner killed with SIGKILL takes
+its classes with it; a class whose runner ended before that was set finds it so on a pipe only the
+runner holds, and runs nothing. With --kill-child the death of `unshare` kills the namespace's first
+process, and the kernel the rest. It never looks among the host's processes for one to kill. A pipe whose write end the namespace's first process
 holds tells the runner when that process has ended. Each class has a TMPDIR of its own under the
 run's, removed after it. The runner refuses to start (exit 2) when such a namespace cannot be made
-here, rather than run the classes without one, and when its directory would be on a tmpfs (memory):
+here, rather than run the classes without one, and when its directory would be on a tmpfs or a ramfs
+(memory):
 it goes under TMPDIR, or ~/.cache/qwen4-suite/run when TMPDIR is not set, and --allow-tmpfs overrides.
 
 The last two lines are unittest's: "Ran N tests in Ts" and "OK", "OK (skipped=K)" or
@@ -44,6 +45,7 @@ import ctypes
 import fcntl
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -63,6 +65,7 @@ UNIT_TIMEOUT = 2400     # seconds for one class
 END_WAIT = 30           # seconds for the namespace's first process to end once `unshare` has
 UNSHARE_FLAGS = ("--map-current-user", "--keep-caps", "--net", "--pid", "--fork", "--kill-child", "--mount-proc")
 SETUP_FAILED = 97       # the namespace's first process found itself somewhere it was not put
+RUNNER_GONE = 96        # the runner had ended before the namespace's first process looked
 # each class's last time, so that the next run starts the longest first; outside the tree
 TIMES = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "qwen4-suite" / "class-times.json"
 
@@ -156,8 +159,13 @@ def run_class(unit: str, out: Path) -> None:
         "expected_failures": len(res.expectedFailures)}))
 
 
-def run_unit(unit: str, out: Path, life: int, runner: str) -> None:
+def run_unit(unit: str, out: Path, life: int, alive: int, runner: str) -> None:
     """The namespace's first process, as the module's docstring says; it never returns."""
+    # `alive` is the read end of a pipe whose write end only the runner holds and never writes: readable
+    # means the runner is gone, maybe before setpriv set the parent-death signal, which then never comes
+    if select.select([alive], [], [], 0)[0]:
+        print("the runner had ended before this class started", file=sys.stderr, flush=True)
+        os._exit(RUNNER_GONE)
     try:
         isolate(runner)
         child = os.fork()
@@ -167,6 +175,7 @@ def run_unit(unit: str, out: Path, life: int, runner: str) -> None:
         os._exit(SETUP_FAILED)
     if child == 0:
         os.close(life)
+        os.close(alive)
         rc = 70
         try:
             run_class(unit, out)
@@ -237,17 +246,13 @@ def kill(pidfd: int) -> None:
         pass
 
 
-_PRCTL = ctypes.CDLL(None, use_errno=True).prctl
-PR_SET_PDEATHSIG = 1
+def class_argv(setpriv: str, unshare: str) -> list[str]:
+    """What a class runs under: setpriv gives `unshare` SIGKILL as its parent-death signal, bound to the
+    worker thread that starts and waits for it, so a runner killed with SIGKILL takes its classes with it."""
+    return [setpriv, "--pdeathsig", "KILL", "--", unshare, *UNSHARE_FLAGS]
 
 
-def dies_with(parent: int):
-    """For preexec_fn: the child (`unshare`) gets SIGKILL when the thread that started it ends, the
-    runner killed with SIGKILL included; a runner already gone before that takes it down at once."""
-    def set_it() -> None:
-        if _PRCTL(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0 or os.getppid() != parent:
-            os._exit(1)
-    return set_it
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 class Stopped(BaseException):
@@ -255,16 +260,23 @@ class Stopped(BaseException):
 
 
 def stopped(signum, frame) -> None:
+    # a second signal must not interrupt the way out, the kill of the classes in it
+    for sig in STOP_SIGNALS:
+        signal.signal(sig, signal.SIG_IGN)
     raise Stopped(signum)
 
 
+MEMORY_FS = ("tmpfs", "ramfs")
+
+
 def fs_type(path: Path) -> str:
-    """The type of the filesystem `path` lies on, from the longest mount point over it in /proc/self/mounts."""
+    """The type of the filesystem `path` lies on, from the longest mount point over it in /proc/self/mounts,
+    whose octal escapes (space, tab, newline, backslash) are decoded and nothing else."""
     real = os.path.realpath(path)
     best, kind = "", "?"
-    for line in Path("/proc/self/mounts").read_text().splitlines():
+    for line in Path("/proc/self/mounts").read_bytes().decode("utf-8", "surrogateescape").splitlines():
         f = line.split()
-        mp = f[1].encode().decode("unicode_escape")
+        mp = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), f[1])
         if (real == mp or real.startswith(mp.rstrip("/") + "/")) and len(mp) >= len(best):
             best, kind = mp, f[2]
     return kind
@@ -286,7 +298,7 @@ def ended(fd: int, secs: float) -> bool:
             return True
 
 
-def launch(unit: str, base: Path, unshare: str, runner: str) -> dict:
+def launch(unit: str, base: Path, prefix: list[str], runner: str, alive: int) -> dict:
     """The unit in a fresh namespace with a TMPDIR of its own; its result, or why there is none."""
     if STOPPING.is_set():
         return {"unit": unit, "secs": 0.0, "crash": "the run was stopped before it started"}
@@ -301,10 +313,10 @@ def launch(unit: str, base: Path, unshare: str, runner: str) -> dict:
     with open(log, "w") as lf:
         try:
             # this worker thread waits for it below, so it outlives the child, whose death signal it holds
-            p = subprocess.Popen([unshare, *UNSHARE_FLAGS, sys.executable, "-B", str(Path(__file__).resolve()),
-                                  "--unit", unit, str(res_file), str(w), runner],
+            p = subprocess.Popen([*prefix, sys.executable, "-B", str(Path(__file__).resolve()),
+                                  "--unit", unit, str(res_file), str(w), str(alive), runner],
                                  cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=lf,
-                                 pass_fds=(w,), start_new_session=True, preexec_fn=dies_with(os.getpid()))
+                                 pass_fds=(w, alive), start_new_session=True)
         except OSError as e:
             os.close(r)
             return {"unit": unit, "secs": 0.0, "crash": f"unshare did not start: {e}"}
@@ -350,12 +362,14 @@ def launch(unit: str, base: Path, unshare: str, runner: str) -> dict:
     return out
 
 
-def refusal(unshare: str | None, runner: str) -> str | None:
+def refusal(unshare: str | None, setpriv: str | None, runner: str) -> str | None:
     """Why a class's namespace cannot be made here, or None when it can."""
     if unshare is None:
         return "no unshare on PATH"
+    if setpriv is None:
+        return "no setpriv on PATH"
     try:
-        p = subprocess.run([unshare, *UNSHARE_FLAGS, sys.executable, "-B", str(Path(__file__).resolve()),
+        p = subprocess.run([*class_argv(setpriv, unshare), sys.executable, "-B", str(Path(__file__).resolve()),
                             "--probe", runner], capture_output=True, text=True, timeout=120,
                            stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -376,7 +390,7 @@ def jobs(raw: str | None) -> int:
 
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--unit"]:
-        run_unit(argv[1], Path(argv[2]), int(argv[3]), argv[4])
+        run_unit(argv[1], Path(argv[2]), int(argv[3]), int(argv[4]), argv[5])
     if argv[:1] == ["--probe"]:
         return probe_here(argv[1])
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -400,17 +414,19 @@ def main(argv: list[str]) -> int:
         print(f"{total} tests in {len(units)} classes")
         return 0
     runner = identity()
-    unshare = shutil.which("unshare")
+    unshare, setpriv = (os.path.abspath(x) if x else None for x in (shutil.which("unshare"), shutil.which("setpriv")))
     # without the namespace the fixed ports collide and nothing bounds what a class leaves: refuse
-    why = refusal(unshare, runner)
+    why = refusal(unshare, setpriv, runner)
     if why is not None:
-        print(f"REFUSED: a class's namespace cannot be made here (unshare: {unshare}): {why}", file=sys.stderr)
+        print(f"REFUSED: a class's namespace cannot be made here (unshare: {unshare}, setpriv: {setpriv}): {why}",
+              file=sys.stderr)
         return 2
     # each class may copy the repository into its TMPDIR, times -j: on a tmpfs that is memory
     parent = run_parent()
     parent.mkdir(parents=True, exist_ok=True)
-    if fs_type(parent) == "tmpfs" and not a.allow_tmpfs:
-        print(f"REFUSED: the run's directory would be under {parent}, a tmpfs (memory); set TMPDIR to a "
+    kind = fs_type(parent)
+    if kind in MEMORY_FS and not a.allow_tmpfs:
+        print(f"REFUSED: the run's directory would be under {parent}, a {kind} (memory); set TMPDIR to a "
               f"directory on disk, or give --allow-tmpfs", file=sys.stderr)
         return 2
     times = read_times()
@@ -418,18 +434,23 @@ def main(argv: list[str]) -> int:
     order = sorted(units, key=lambda u: -(times.get(u, 0) * 1000 + units[u]))
     t0 = time.monotonic()
     base = Path(tempfile.mkdtemp(prefix="qwen4-parallel-", dir=parent))
-    print(f"run directory: {base} ({fs_type(base)}); unshare: {unshare}", flush=True)
+    print(f"run directory: {base} ({fs_type(base)}); unshare: {unshare}; setpriv: {setpriv}", flush=True)
+    prefix = class_argv(setpriv, unshare)
+    # the runner holds the write end, which no child inherits, until it exits
+    alive, _alive_w = os.pipe()
     # Python's default for SIGTERM and SIGHUP ends the runner with no cleanup, and a shell may start it
-    # with SIGINT ignored: all three take the same way out
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    # with SIGINT ignored: all three take the same way out, and get their handlers back after it, so
+    # that no STOPPED line can follow a verdict
+    before = {sig: signal.getsignal(sig) for sig in STOP_SIGNALS}
+    for sig in STOP_SIGNALS:
         signal.signal(sig, stopped)
     pool = cf.ThreadPoolExecutor(max_workers=n)
     try:
-        futures = [pool.submit(launch, u, base, unshare, runner) for u in order]
+        futures = [pool.submit(launch, u, base, prefix, runner, alive) for u in order]
         results = [f.result() for f in futures]
     except BaseException:
         STOPPING.set()
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        for sig in STOP_SIGNALS:
             signal.signal(sig, signal.SIG_IGN)
         with LIVE_LOCK:
             for pidfd in LIVE:
@@ -438,6 +459,8 @@ def main(argv: list[str]) -> int:
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
         shutil.rmtree(base, ignore_errors=True)
+        for sig, h in before.items():
+            signal.signal(sig, h)
     secs = time.monotonic() - t0
     write_times(results)
     return verdict(results, units, broken, total, secs)

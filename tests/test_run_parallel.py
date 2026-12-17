@@ -21,6 +21,7 @@ a tmpfs, the runner refuses and no class runs.
 from __future__ import annotations
 
 import functools
+import json
 import os
 import select
 import shutil
@@ -300,7 +301,8 @@ def until_outsider(p: subprocess.Popen, secs: float) -> str:
 
 
 def outer_first(p: subprocess.Popen, secs: float = 30) -> int:
-    """The host pid of the outer namespace's first process: the child of the `unshare` this test started."""
+    """A pidfd for the outer namespace's first process, the child of the `unshare` this test started: the
+    pid read from its children is opened, then checked to be that child still, so no reused pid is reached."""
     deadline = time.monotonic() + secs
     while time.monotonic() < deadline:
         try:
@@ -308,9 +310,32 @@ def outer_first(p: subprocess.Popen, secs: float = 30) -> int:
         except OSError:
             kids = []
         if kids:
-            return int(kids[0])
+            fd = os.pidfd_open(int(kids[0]))
+            try:
+                ppid = int(Path(f"/proc/{kids[0]}/stat").read_text().rsplit(")", 1)[1].split()[1])
+            except (OSError, IndexError, ValueError):
+                ppid = None
+            if ppid == p.pid:
+                return fd
+            os.close(fd)
         time.sleep(0.05)
     raise AssertionError("the outer namespace has no first process")
+
+
+def signal_outer(p: subprocess.Popen, sig: int) -> None:
+    fd = outer_first(p)
+    try:
+        signal.pidfd_send_signal(fd, sig)
+    finally:
+        os.close(fd)
+
+
+def in_outer(case: unittest.TestCase, cmd: list[str], cwd: Path, e: dict) -> subprocess.CompletedProcess:
+    """`cmd` in the outer namespace, the outsider alive after it."""
+    p = subprocess.run(outer(cmd), cwd=cwd, env=dict(e, RP_SLEEP=SLEEP), capture_output=True, text=True, timeout=300)
+    case.assertNotIn("OUTER:", p.stderr)
+    case.assertIn("OUTSIDER alive", p.stderr, p.stdout + p.stderr)
+    return p
 
 
 def last(p: subprocess.CompletedProcess) -> list[str]:
@@ -417,7 +442,7 @@ class WhatItKills(NeedsUserns):
                 self.addCleanup(p.kill)
                 self.assertTrue(written(rd, 60), "the class did not start")
                 t0 = time.monotonic()
-                os.kill(outer_first(p), FORWARD[name])
+                signal_outer(p, FORWARD[name])
                 err = until_outsider(p, 60)
                 self.assertIn("OUTSIDER", err, "the stopped runner waited for the class")
                 self.assertLess(time.monotonic() - t0, 30, "the stopped runner waited for the class")
@@ -441,7 +466,94 @@ class WhatItKills(NeedsUserns):
         self.assertTrue(closed(rd, 60), "the class did not end by itself")
 
 
+class TheWayOut(NeedsUserns):
+
+    def test_a_second_signal_cannot_interrupt_the_way_out(self):
+        d = tree(self, {"pass": PASS})
+        code = ("import signal, sys; sys.path.insert(0, sys.argv[1]); import run_parallel as R\n"
+                "for s in R.STOP_SIGNALS: signal.signal(s, R.stopped)\n"
+                "try:\n    R.stopped(signal.SIGTERM, None)\nexcept R.Stopped:\n    pass\n"
+                "print(sorted(int(s) for s in R.STOP_SIGNALS if signal.getsignal(s) is signal.SIG_IGN))")
+        p = in_outer(self, [sys.executable, "-B", "-c", code, str(d / "tests")], d, env(d))
+        self.assertEqual(p.stdout.splitlines()[-1], "[1, 2, 15]", p.stdout + p.stderr)
+
+    def test_the_handlers_are_given_back_after_a_run_so_no_stopped_line_follows_a_verdict(self):
+        d = tree(self, {"pass": PASS})
+        code = ("import signal, sys; sys.path.insert(0, sys.argv[1]); import run_parallel as R\n"
+                "before = [signal.getsignal(s) for s in R.STOP_SIGNALS]\n"
+                "rc = R.main(['-j', '1', '--allow-tmpfs'])\n"
+                "print('GIVEN BACK', rc, [signal.getsignal(s) for s in R.STOP_SIGNALS] == before)")
+        p = in_outer(self, [sys.executable, "-B", "-c", code, str(d / "tests")], d, env(d))
+        self.assertEqual(p.stdout.splitlines()[-1], "GIVEN BACK 0 True", p.stdout + p.stderr)
+
+    def test_a_class_whose_runner_had_ended_runs_nothing(self):
+        # the runner gone before setpriv set the parent-death signal: the pipe only it held reads as closed
+        d = tree(self, {"marker": MARKER})
+        code = ("import os, shutil, subprocess, sys; sys.path.insert(0, sys.argv[1]); import run_parallel as R\n"
+                "alive, w = os.pipe(); os.close(w); life_r, life_w = os.pipe()\n"
+                "argv = [*R.class_argv(shutil.which('setpriv'), shutil.which('unshare')), sys.executable, '-B',\n"
+                "        sys.argv[1] + '/run_parallel.py', '--unit', 'tests.test_marker.RunsAtAll',\n"
+                "        sys.argv[2], str(life_w), str(alive), R.identity()]\n"
+                "q = subprocess.run(argv, pass_fds=(life_w, alive), capture_output=True, text=True)\n"
+                "print('RC', q.returncode, q.stderr.strip().splitlines()[-1:])")
+        p = in_outer(self, [sys.executable, "-B", "-c", code, str(d / "tests"), str(d / "result.json")], d, env(d))
+        self.assertIn("RC 96 ['the runner had ended before this class started']", p.stdout, p.stdout + p.stderr)
+        self.assertFalse((d / "a-class-ran").exists(), "a class ran after its runner had ended")
+        self.assertFalse((d / "result.json").exists())
+
+
+class TheRefusalWithoutNamespaces(unittest.TestCase):
+    """Where unshare fails or is missing the runner refuses before any class or kill: run in the outer
+    namespace where one can be made, and as it is where none can, but never skipped."""
+
+    def test_it_refuses_when_unshare_fails_or_is_missing(self):
+        for name, stub, said in (("fails", STUB_FAILS, "Operation not permitted"), ("missing", None, "no unshare on PATH")):
+            with self.subTest(unshare=name):
+                d = tree(self, {"pass": PASS, "marker": MARKER})
+                stubs = d / "stubs"
+                stubs.mkdir()
+                if stub is not None:
+                    (stubs / "unshare").write_text(stub)
+                    (stubs / "unshare").chmod(0o755)
+                path = str(stubs) if stub is None else f"{stubs}:/usr/bin:/bin"
+                if userns_permitted():
+                    p = run(self, d, path=path)
+                else:
+                    p = subprocess.run([sys.executable, "-B", str(d / "tests" / "run_parallel.py"), "-j", "4",
+                                        "--allow-tmpfs"], cwd=d, env=env(d, path), capture_output=True, text=True,
+                                       timeout=300)
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertIn("REFUSED: a class's namespace cannot be made here", p.stderr)
+                self.assertIn(said, p.stderr)
+                self.assertNotIn("Ran ", p.stdout)
+                self.assertFalse((d / "a-class-ran").exists(), "a class ran without its namespace")
+
+
 class TheRefusal(NeedsUserns):
+
+    def test_memory_filesystems_are_named_as_mounted_and_refused(self):
+        # a tmpfs and a ramfs mounted, in a user and mount namespace of the test's, on directories whose
+        # names /proc/self/mounts escapes (a space, a backslash) or holds as UTF-8 (a letter outside ASCII)
+        d = tree(self, {"pass": PASS, "marker": MARKER})
+        a, b = d / "é b", d / "r\\x"
+        a.mkdir()
+        b.mkdir()
+        code = ("import json, subprocess, sys; sys.path.insert(0, sys.argv[1]); import run_parallel as R; "
+                "q = subprocess.run([sys.executable, '-B', sys.argv[1] + '/run_parallel.py', '-j', '1'], "
+                "env=dict(__import__('os').environ, TMPDIR=sys.argv[3]), capture_output=True, text=True); "
+                "print(json.dumps({'a': R.fs_type(sys.argv[2]), 'b': R.fs_type(sys.argv[3]), "
+                "'d': R.fs_type(sys.argv[4]), 'rc': q.returncode, 'err': q.stderr}))")
+        script = 'mount -t tmpfs none "$1" && mount -t ramfs none "$2" || exit 98; ' \
+                 'exec "$3" -B -c "$4" "$5" "$1" "$2" "$6"'
+        p = in_outer(self, ["/usr/bin/unshare", "--map-root-user", "--mount", "/bin/sh", "-c", script, "sh",
+                            str(a), str(b), sys.executable, code, str(d / "tests"), str(d)], d, env(d))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        got = json.loads(p.stdout.splitlines()[-1])
+        self.assertEqual((got["a"], got["b"]), ("tmpfs", "ramfs"), got)
+        self.assertNotIn(got["d"], ("tmpfs", "ramfs", "?"), got)
+        self.assertEqual(got["rc"], 2, got)
+        self.assertIn(f"REFUSED: the run's directory would be under {b}, a ramfs (memory)", got["err"])
+        self.assertFalse((d / "a-class-ran").exists(), "a class ran on a ramfs")
 
     def test_it_refuses_a_run_directory_on_a_tmpfs(self):
         if " /dev/shm tmpfs " not in Path("/proc/self/mounts").read_text():
@@ -453,9 +565,8 @@ class TheRefusal(NeedsUserns):
         self.assertNotIn("Ran ", p.stdout)
         self.assertFalse((d / "a-class-ran").exists(), "a class ran on a tmpfs")
 
-    def test_it_refuses_when_unshare_fails_is_missing_or_does_not_isolate(self):
-        for name, stub, said in (("fails", STUB_FAILS, "Operation not permitted"), ("missing", None, "no unshare on PATH"),
-                                 ("unisolated", STUB_UNISOLATED, "not isolated")):
+    def test_it_refuses_an_unshare_that_does_not_isolate(self):
+        for name, stub, said in (("unisolated", STUB_UNISOLATED, "not isolated"),):
             with self.subTest(unshare=name):
                 d = tree(self, {"pass": PASS, "marker": MARKER})
                 stubs = d / "stubs"
@@ -474,9 +585,14 @@ class TheRefusal(NeedsUserns):
 class TheSuitesCount(unittest.TestCase):
 
     def test_the_runner_discovers_what_unittest_discover_runs(self):
-        # the same loader and start directory as `python3 -m unittest discover -s tests -t .`
-        p = subprocess.run([sys.executable, "-B", str(RUNNER), "--list"], cwd=ROOT, capture_output=True, text=True,
-                           timeout=600, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        # the same loader and start directory as `python3 -m unittest discover -s tests -t .`; --list returns
+        # before any namespace or kill, and runs in the outer namespace all the same where one can be made
+        cmd = [sys.executable, "-B", str(RUNNER), "--list"]
+        e = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        if userns_permitted():
+            p = in_outer(self, cmd, ROOT, e)
+        else:
+            p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=600, env=e)
         self.assertEqual(p.returncode, 0, p.stderr)
         n = int(p.stdout.splitlines()[-1].split()[0])
         loader = unittest.TestLoader()
