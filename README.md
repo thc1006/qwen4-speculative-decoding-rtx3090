@@ -1275,15 +1275,16 @@ them from a full clone into
 | I | `1d67f43dd` 12-09 15:52:33 | `3d396a592` 12-12 04:19:09 | 12-12 07:51:03 | `5c2b2d455` 12-12 04:53:31 |
 | J | `097ab6d4a` 12-12 15:41:38 | `1c8cae46b` 12-13 05:52:55 | 12-13 05:54:04 | `def447bf4` 12-13 05:53:15 |
 | K | `aad7f3f01` 12-13 13:57:33 | `537ef4ff9` 12-13 23:43:08 | 12-14 15:52:30 | `57240e477` 12-14 05:03:56 |
+| N | `6627921f6` 12-15 02:13:27 | `ce0b9524e` 12-15 13:47:42 | 12-16 10:30:02 | `303fdc8ac` 12-15 18:26:02 |
 
 Phase A's registration was revised after its pilot and before its run, so a
 change made before a run can still follow what a pilot showed; each addendum,
 revision and erratum in PREREGISTRATION.md carries its date in its heading.
 
-Each of the 13 llama-server runs' manifests records the harness commit it ran
+Each of the 14 llama-server runs' manifests records the harness commit it ran
 from and `dirty: True`. The flag is `git status --porcelain` not empty, which
 a file git does not track sets as much as a changed one, so it does not by
-itself say a tracked file differed; in 13 of the 13 the runner's recorded
+itself say a tracked file differed; in 14 of the 14 the runner's recorded
 sha256 is that of `bench/retest_runner.py` at the recorded commit (in the
 record above).
 

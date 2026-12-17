@@ -10,6 +10,7 @@ a sentence's words; each such check has a test here.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 import re
 import subprocess
 import sys
@@ -211,6 +212,42 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(DS.registration_order()["rows"], rec["rows"])
         self.assertEqual(DS.manifests_against_history(), rec["manifests"])
         self.assertEqual(rec["repository_created"], "2026-12-04T16:52:35Z")
+
+    def test_the_record_covers_every_phase_it_names(self):
+        rec = DS.order_record()
+        self.assertEqual([(r["phase"], r["run"]) for r in rec["rows"]], list(DS.RUN_OF.items()))
+        self.assertEqual([m["run"] for m in rec["manifests"]], [run for _, run, _ in DS.MANIFESTS])
+        self.assertEqual(DS.MANIFESTS[-2:], [("K", "k1_20261214_155230", "b01"), ("N", "n1_20261216_103002", "sq1")])
+        n = rec["rows"][-1]
+        # Phase N's registration was merged on GitHub before its run, and the run's commit is its manifest's
+        self.assertEqual(n["phase"], "N")
+        self.assertLess(n["merged"][1], n["start"])
+        env = (ROOT / "results" / "n1_20261216_103002" / "env.txt").read_text(encoding="utf-8")
+        self.assertEqual(rec["manifests"][-1]["commit"], re.search(r"^git: ([0-9a-f]{9})", env, re.M).group(1))
+
+    def test_phase_ns_last_change_is_in_its_runs_history(self):
+        # a change committed on another branch before the run started is not what the run read
+        shallow = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
+                                 capture_output=True, text=True)
+        if shallow.returncode != 0 or shallow.stdout.strip() != "false":
+            sys.stderr.write("\nSKIPPED LOUDLY: Phase N's last change is not checked against the history: this is "
+                             "not a full clone\n")
+            self.skipTest("not a full clone")
+        n = DS.order_record()["rows"][-1]
+        run = "e53d2cd9d0cca7e75800f979e77283d179330208"
+
+        def ancestor(c: str) -> bool:
+            return subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor", c, run]).returncode == 0
+        self.assertTrue(ancestor(n["last_change"][0]))
+        # the change the start date alone picks, on the disclosures branch, is not in the run's history
+        self.assertFalse(ancestor("c0a7a4675"))
+        self.assertLess(n["last_change"][1], "2026-12-15T18:26:42+08:00")
+        real = DS._stamp
+        with mock.patch.object(DS, "_stamp", lambda r: real(r) if r != "n1_20261216_103002"
+                               else datetime(2026, 12, 15, 12, 0, tzinfo=DS.HOST_TZ)):
+            with self.assertRaises(SystemExit) as e:
+                DS.registration_order()
+        self.assertIn("Phase N's last change in its run's commit is not before the run", str(e.exception))
 
     def test_the_first_merge_may_be_the_change_itself(self):
         # a history in which the last change is GitHub's own merge, and a later merge holds it too
