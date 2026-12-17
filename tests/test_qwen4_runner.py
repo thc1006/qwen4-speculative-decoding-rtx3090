@@ -470,5 +470,21 @@ class TheServersGroupIsStoppedAfterTheServerIsReaped(unittest.TestCase):
                 os.close(fd)
 
 
+class TheMutationGate(unittest.TestCase):
+    """`python3 tests/mutate.py` runs main() at its `if __name__ == "__main__"` block: a list of mutations added
+    below that block is read on import (a targeted driver) and never by the full run."""
+
+    def test_every_mutation_list_comes_before_the_run(self):
+        import ast
+        tree = ast.parse((ROOT / "tests" / "mutate.py").read_text(encoding="utf-8"))
+        body = tree.body
+        guard = [i for i, n in enumerate(body) if isinstance(n, ast.If) and "__main__" in ast.unparse(n.test)]
+        self.assertEqual(guard, [len(body) - 1], "the main guard is not the file's last statement")
+        adds = [i for i, n in enumerate(body) if isinstance(n, (ast.AugAssign, ast.Assign))
+                and "MUTATIONS" in ast.unparse(n.targets[0] if isinstance(n, ast.Assign) else n.target)]
+        self.assertTrue(adds)
+        self.assertLess(max(adds), guard[0])
+
+
 if __name__ == "__main__":
     unittest.main()

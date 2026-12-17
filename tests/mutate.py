@@ -14067,9 +14067,6 @@ def main() -> int:
     return 1 if bad else 0
 
 
-if __name__ == "__main__":
-    sys.exit(main())
-
 MUTATIONS += [
     ("PC1 the control takes any pilot's env.txt", 'bench/p_control.py',
      'if not re.search(r"^pilot: load-p1 ", env, re.M):',
@@ -14612,3 +14609,19 @@ MUTATIONS += [
      '                by_think.setdefault((True, r.get("tag")), H_tokens(r))',
      'tests.test_p_report.TheReport.test_an_unlogged_request_falls_back_to_an_arm_of_the_same_thinking_state'),
 ]
+
+# a serial `unittest discover` keeps a module's cache past the teardown that removes its kit's scratch
+MUTATIONS += [
+    ('SC1 a cached kit is kept after its scratch is removed', 'tests/test_phase_g.py',
+     '        if self.k is None or not self.k.t.exists():',
+     '        if self.k is None:',
+     'tests.test_phase_g.TheCachedKit.test_a_cached_kit_is_made_again_once_its_scratch_is_removed'),
+    ('SC2 a remade kit keeps the runner loaded from the old one', 'tests/test_phase_g.py',
+     '            self.k, self.v = self.make(), None',
+     '            self.k = self.make()',
+     'tests.test_phase_g.TheCachedKit.test_a_cached_kit_is_made_again_once_its_scratch_is_removed'),
+]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

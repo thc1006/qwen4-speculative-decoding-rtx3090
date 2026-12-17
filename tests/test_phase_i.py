@@ -70,14 +70,11 @@ class IKit(TH.HKit):
         return next(x for x in self.record(arm, rep)["rows"] if x["tag"] == tag)
 
 
-_IKIT_MOD = None
+_IKIT_MOD = TG.Cached(lambda: IKit())
 
 
 def i_module():
-    global _IKIT_MOD
-    if _IKIT_MOD is None:
-        _IKIT_MOD = IKit().load()
-    return _IKIT_MOD
+    return _IKIT_MOD.value()
 
 
 # ---------------------------------------------------------------- the runner --

@@ -51,22 +51,15 @@ class PKit(TN.NKit):
         return [b for b in map(json.loads, f.read_text().splitlines()) if b.get("pid") == pid] if f.exists() else []
 
 
-_KIT = None
-_MOD = None
+_CACHE = TN.TG.Cached(lambda: PKit())
 
 
 def kit() -> PKit:
-    global _KIT
-    if _KIT is None:
-        _KIT = PKit()
-    return _KIT
+    return _CACHE.kit()
 
 
 def module():
-    global _MOD
-    if _MOD is None:
-        _MOD = kit().load()
-    return _MOD
+    return _CACHE.value()
 
 
 def user_of(b: dict) -> str:

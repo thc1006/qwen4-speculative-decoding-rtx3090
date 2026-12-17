@@ -287,15 +287,50 @@ class GKit:
         return marker(doc_ids()[d], int(lv))
 
 
-_KIT_MOD = None
+class Cached:
+    """A kit and what is loaded from it, made again once the kit's scratch is gone. A serial `unittest discover`
+    keeps every test module for the whole run, so a module-level cache outlives the tearDownModule (this
+    module's, which other modules call as their own) that removes its kit's scratch; a runner loaded there reads
+    paths that no longer exist."""
+
+    def __init__(self, make, load=lambda k: k.load()):
+        self.make, self.load = make, load
+        self.k = self.v = None
+
+    def kit(self):
+        if self.k is None or not self.k.t.exists():
+            self.k, self.v = self.make(), None
+        return self.k
+
+    def value(self):
+        k = self.kit()
+        if self.v is None:
+            self.v = self.load(k)
+        return self.v
+
+
+_RUNNER = Cached(lambda: GKit())
 
 
 def runner_module():
     """One loaded runner of a plain kit, for the pure functions."""
-    global _KIT_MOD
-    if _KIT_MOD is None:
-        _KIT_MOD = GKit().load()
-    return _KIT_MOD
+    return _RUNNER.value()
+
+
+class TheCachedKit(unittest.TestCase):
+    def test_a_cached_kit_is_made_again_once_its_scratch_is_removed(self):
+        made = []
+        c = Cached(lambda: made.append(GKit()) or made[-1])
+        k1, m1 = c.kit(), c.value()
+        self.assertIs(c.kit(), k1)
+        self.assertIs(c.value(), m1)
+        # as a tearDownModule removes it, in a serial run, while this cache lives on
+        shutil.rmtree(k1.t)
+        k2 = c.kit()
+        self.assertIsNot(k2, k1)
+        self.assertTrue(k2.t.exists())
+        self.assertIsNot(c.value(), m1)
+        self.assertEqual(len(made), 2)
 
 
 # --------------------------------------------------------------- the prompts --

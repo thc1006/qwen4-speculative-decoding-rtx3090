@@ -310,14 +310,11 @@ def tearDownModule():
     TG.tearDownModule()
 
 
-_CLEAN = None
+_CLEAN = TG.Cached(lambda: KRun(), lambda r: r.read())
 
 
 def clean() -> dict:
-    global _CLEAN
-    if _CLEAN is None:
-        _CLEAN = KRun().read()
-    return _CLEAN
+    return _CLEAN.value()
 
 
 def outcomes(r: dict) -> list[str]:

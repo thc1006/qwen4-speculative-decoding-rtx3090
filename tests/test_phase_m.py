@@ -88,14 +88,11 @@ class MKit(TH.HKit):
         return next(x for x in self.record(arm, rep)["rows"] if x["tag"] == tag)
 
 
-_MKIT_MOD = None
+_MKIT_MOD = TG.Cached(lambda: MKit())
 
 
 def m_module():
-    global _MKIT_MOD
-    if _MKIT_MOD is None:
-        _MKIT_MOD = MKit().load()
-    return _MKIT_MOD
+    return _MKIT_MOD.value()
 
 
 class TheNames(unittest.TestCase):
