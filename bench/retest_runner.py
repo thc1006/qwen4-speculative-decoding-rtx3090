@@ -4556,7 +4556,8 @@ def p_crash_class(xid_codes: list[int] | None, cuda_error: bool, n4_lines: list[
     """analysis/p_predictions.py's `crash_class` for one server instance (tests hold the two equal): O for
     any Xid but a lone 109, a CUDA error line, no Xid at all or a kernel log that could not be read
     (None); else, with a lone Xid 109, D if tasks are in flight and every one has its n - 4 line, P
-    otherwise, none in flight (at startup) included."""
+    otherwise, none in flight (at startup) included. A warm-up in flight counts by its own n - 4 line,
+    the deviation from Phase I the section states."""
     xids = list(xid_codes) if xid_codes is not None else []
     if xid_codes is None or not xids or any(x != 109 for x in xids) or cuda_error:
         return "O"

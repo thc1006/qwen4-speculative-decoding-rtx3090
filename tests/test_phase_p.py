@@ -336,7 +336,7 @@ class TheLogsTasks(unittest.TestCase):
                     with self.subTest(xids=xids, cuda=cuda, n4=n4):
                         self.assertEqual(m.p_crash_class(xids, cuda, n4), PP.crash_class(xids, cuda, False, n4))
         self.assertEqual(m.p_crash_class(None, False, [True]), "O")
-        # none in flight: P as Phase I classed a crash before any request, never a vacuous D
+        # none in flight: P, as Phase I's runner classed every crash before a measured request; never a vacuous D
         self.assertEqual(m.p_crash_class([109], False, []), "P")
         self.assertEqual(m.p_crash_class([109], True, []), "O")
         self.assertEqual(m.p_crash_class([109], False, [True, False]), "P")

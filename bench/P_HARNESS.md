@@ -87,15 +87,18 @@ branch (`p_problems`), and `h_problems` skips its two checks under
   `analysis/p_predictions.py`'s `crash_class` over every combination: O for
   an Xid other than a lone 109, any CUDA error line, no Xid, or a kernel log
   that cannot be read; else D if tasks are in flight and every one has its
-  `n - 4` line, P otherwise, none in flight (at startup) included, as Phase I
-  classed a crash before any request. Every CUDA error line is kept (the
-  first 20), so the report can name #33673's illegal memory access. The
-  exposure is the prompt tokens of every request the log shows after the
-  warm-ups. An HTTP error or a broken stream from a live server is one of
+  `n - 4` line, P otherwise, none in flight (at startup) included, as Phase
+  I's runner classed every crash before a measured request. A warm-up in
+  flight is classed by its own `n - 4` line, so a crash in the warm-up can be
+  D where Phase I's runner made it P: the deviation the section states.
+  Every CUDA error line is kept (the first 20), so the report can name
+  #33673's illegal memory access. The exposure is the prompt tokens of every
+  request the log shows after the warm-ups; a warm-up's add nothing, as in
+  Phase I. An HTTP error or a broken stream from a live server is one of
   Phase I's class O faults and ends the arm-run the same way (no Xid, so O).
   The other workers are stopped first and send nothing more; the requests
   already in flight end. The arm-run is left to be run again whole
-  (`TheCrashes`; PH20 to PH25, PH43, PH44, PH46 to PH50, PH52).
+  (`TheCrashes`; PH20 to PH25, PH43, PH44, PH46 to PH50, PH52, PH60).
 - The kernel log: a Phase P run, its load pilot included, is refused before
   any server starts when `BENCH_KERNEL_LOG_CMD` cannot read it; a crash whose
   kernel log cannot be read is O and its record says `kernel_log_read` false,
