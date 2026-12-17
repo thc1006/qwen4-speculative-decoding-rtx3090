@@ -15,8 +15,7 @@ requests in flight. The plan is `analysis/p_predictions.py`'s, read through
 hang, the pilot's prompts, the collapse detector and the crash classes.
 Nothing in the tests runs a GPU binary or starts a real server.
 
-Status: being built in stages on branch `phase-p-harness`. A section below
-marked "planned" is not implemented yet.
+Status: built on branch `phase-p-harness`.
 
 ## 1. The plan: `bench/p_plan.py`
 
@@ -225,4 +224,55 @@ tests run the runner's load pilot on the fake server and edit its records
 - The queue and the answers: the first two prompts, and the further prompts
   for an MTP arm at two or four in flight.
 
-## 5. The report: `analysis/p_report.py` (planned)
+## 5. The report: `analysis/p_report.py`
+
+`analysis/p_report.py RUN_DIR` writes the whole report to a buffer and prints
+it only once it is complete; the same directory gives the same bytes. Exit 1
+when a gate fails or the grades are missing, 3 when the report itself
+crashed, with nothing on standard output. `--retries N` prints the `ARM BLOCK`
+lines `bench/run_d.sh` reads. The tests build arm-runs for the real prompt
+list with rates set so that each verdict and gate goes both ways, and read a
+square the runner wrote on the fake server to the end (`tests/test_p_report.py`;
+PR1 to PR47).
+
+- Arm-runs: an arm-run counts when it ended without a crash, its server passes
+  the control's server check (item 4), its warm-up went one request to each
+  slot, its client reached N requests in flight, its slots' counts match its
+  log, and it answered every prompt once. The first that counts, in round
+  order, is the block's. A request of it counts under Phase I's rules.
+- Retries, D3's rule by whole arm-run: round 1 every arm-run of the square
+  that crashed or left no record, round 2 a baseline's whose round-1 arm-run
+  did too. An arm-run not counted for another reason is listed, not retried.
+- Crashes: one a server instance, classed again from its record by
+  `crash_class` (an unreadable kernel log is O and flagged; an HTTP error or
+  broken stream from a live server is one of Phase I's other O faults); the
+  report notes where the runner's class differs. The crash rule is each MTP
+  arm's D and O crashes against its baseline's at the same level and thinking
+  state, weighted by the prompt tokens of every request each sent. An
+  illegal memory access in a CUDA error line is reported with #33673.
+- Collapses: every response of a counted arm-run read by `collapse`; at two
+  and four in flight it counts unless `counts_against` finds the same prompt
+  collapsing the same way in a 1-in-flight thinking-on response of any block.
+- The known negative: the four 1-in-flight arms, a pair judged with five
+  blocks, at most 1 % differing, not judged with more than ten prompts of an
+  arm short.
+- Family T: T1, T2 and T3 by Phase H's estimator at the section's level, five of eight
+  blocks a prompt, at most ten prompts lost; a prompt is left out for a short
+  or unended response of a T arm or reasoning text with thinking off.
+- Family F: per block the log ratio of the window's rate while the server is
+  full (`full_load_window`), every request of the arm-run; F3 and F4 divide by
+  the whole arm-runs' ratio at one in flight; the mean over blocks with a
+  t-interval at the section's level; at least four blocks; not judged with a counted
+  collapse in the MTP arm; each also given without the blocks whose arm-runs
+  hold a counted collapse.
+- Gates: Phase N's, with Phase P's control (`pload_`), Qwen4's two files, and
+  the kernel log read before the run. No verdict is given when one fails, and
+  none but the known negative's when it does not hold.
+- Predictions: the seven lines read from the section, each once, scored as it
+  says.
+- Described: each arm's requests, slow first tokens by level, each arm-run's
+  window share, interpolated tokens, whole rate and requests per slot, each
+  request's rate at two and four in flight, thinking off against on without
+  speculation, the text at two and four in flight against one, family F
+  without collapsing arm-runs, the grades, and clocks and power in decode
+  windows.
