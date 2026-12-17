@@ -579,6 +579,8 @@ class TheCrashes(unittest.TestCase):
                     self.assertEqual([x["tag"] for x in c["in_flight"]], ["__warmup__"] * LEVEL[arm])
                     self.assertEqual(sorted(x["slot"] for x in c["in_flight"]), list(range(LEVEL[arm])))
                     self.assertEqual(c["class"], cls)
+                    # a warm-up's prompt tokens add nothing to the exposure, as in Phase I, though the log shows them
+                    self.assertTrue(all(x["log_n_tokens"] for x in c["in_flight"]), c["in_flight"])
                     self.assertEqual((c["requests_sent"], c["requests_logged"], c["exposure_prompt_tokens"]), (0, 0, 0))
 
     def test_a_crash_with_no_request_in_flight_is_p_as_phase_i_classed_it(self):

@@ -13788,6 +13788,10 @@ MUTATIONS += [
      '    if len(ranked) < P.PILOT_LONG:\n',
      '    if False:\n',
      'tests.test_p_plan.ThePilot.test_too_few_prompts_are_refused'),
+    ("PH60 a warm-up crash's exposure counts the warm-ups' prompt tokens", 'bench/retest_runner.py',
+     '             "exposure_prompt_tokens": sum(t["n_tokens"] or 0 for t in after_warmup),',
+     '             "exposure_prompt_tokens": sum(t["n_tokens"] or 0 for t in tasks),',
+     'tests.test_phase_p.TheCrashes.test_warm_up_requests_are_in_flight'),
 ]
 
 
