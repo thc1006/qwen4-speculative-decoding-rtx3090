@@ -2,22 +2,36 @@
 
     python3 tests/run_parallel.py            all cores but two
     python3 tests/run_parallel.py -j 6       six at a time
-    python3 tests/run_parallel.py --list     the units and their test counts, nothing run
+    python3 tests/run_parallel.py --list     the classes and their test counts, nothing run
 
 The tests are discovered as unittest discovers them and run one test class to a process, the classes
-with the most tests first. Each process runs in a network namespace of its own, so the fixed ports the
-older phases' fake servers take (18131 and 18132) are its own and never another process's or another
-worktree's; it keeps the caller's user id, and drops the capabilities the new namespace gave it before
-any test runs, so file permissions hold as they do outside. Each process has a TMPDIR of its own under
-the run's, removed after it, and every process left with its working directory there is killed and
-counted, found by /proc/PID/cwd, never by name.
+that took longest last time first. Each class runs under
+
+    unshare --map-current-user --keep-caps --net --pid --fork --kill-child --mount-proc
+
+so it has a network of its own, and the fixed ports the older phases' fake servers take (18131 and
+18132) are never another class's or another worktree's; and a PID namespace whose first process is
+the runner's child. That process checks that it is where it was put (PID 1, network and PID
+namespaces that are not the runner's, a /proc that shows only itself, the caller's user id), brings
+its loopback up and drops every capability, so a file a test made unreadable stays unreadable. It
+then forks the class's process and reaps every process that ends in the namespace until the class's
+has ended, lists from its own /proc the processes the class left, and exits; the kernel kills every
+process of the namespace with it.
+
+The runner kills only the `unshare` processes it started, through their pidfds: one whose class runs
+past UNIT_TIMEOUT, and every one still running when the run is stopped (SIGINT). With --kill-child
+that death kills the namespace's first process, and the kernel the rest. It never looks among the
+host's processes for one to kill. A pipe whose write end the namespace's first process
+holds tells the runner when that process has ended. Each class has a TMPDIR of its own under the
+run's, removed after it. The runner refuses to start (exit 2) when such a namespace cannot be made
+here, rather than run the classes without one.
 
 The last two lines are unittest's: "Ran N tests in Ts" and "OK", "OK (skipped=K)" or
 "FAILED (failures=F, errors=E, skipped=K)". Above them each failing test's traceback, the failing
 classes by name, and a line for anything that would otherwise pass unseen: a class whose process
 crashed, timed out or left no result (counted as an error each), a module that does not import
-(unittest's own error), and a count of tests run that differs from the count discovered. Exit 0 only
-with OK.
+(unittest's own error), a count of tests run that differs from the count discovered, and the
+processes a class left. Exit 0 only with OK.
 """
 from __future__ import annotations
 
@@ -27,6 +41,7 @@ import ctypes
 import fcntl
 import json
 import os
+import select
 import shutil
 import signal
 import socket
@@ -34,6 +49,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import unittest
@@ -41,6 +57,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 UNIT_TIMEOUT = 2400     # seconds for one class
+END_WAIT = 30           # seconds for the namespace's first process to end once `unshare` has
+UNSHARE_FLAGS = ("--map-current-user", "--keep-caps", "--net", "--pid", "--fork", "--kill-child", "--mount-proc")
+SETUP_FAILED = 97       # the namespace's first process found itself somewhere it was not put
 # each class's last time, so that the next run starts the longest first; outside the tree
 TIMES = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "qwen4-suite" / "class-times.json"
 
@@ -64,27 +83,116 @@ def write_times(results: list[dict]) -> None:
         pass
 
 
-# ---- the namespace ----------------------------------------------------------------------------
-def private_network() -> None:
-    """This process into a user and network namespace of its own: the same user and group ids, a
-    loopback interface that is up, and no capabilities left."""
-    uid, gid = os.getuid(), os.getgid()
-    os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNET)
-    Path("/proc/self/setgroups").write_text("deny")
-    Path("/proc/self/uid_map").write_text(f"{uid} {uid} 1")
-    Path("/proc/self/gid_map").write_text(f"{gid} {gid} 1")
+# ---- the namespace, from inside -------------------------------------------------------------------
+def identity() -> str:
+    """The runner's network and PID namespaces and its user id: a class's process must have the id,
+    and neither namespace."""
+    return f"{os.readlink('/proc/self/ns/net')} {os.readlink('/proc/self/ns/pid')} {os.getuid()}"
+
+
+def caps() -> dict[str, int]:
+    return {line.split(":")[0]: int(line.split(":")[1], 16) for line in Path("/proc/self/status").read_text().splitlines()
+            if line.startswith(("CapEff:", "CapPrm:", "CapAmb:"))}
+
+
+def isolate(runner: str) -> None:
+    """In the namespace's first process: check that it is where `unshare` was asked to put it, bring
+    its loopback up and drop every capability; OSError when any of it does not hold."""
+    net, pid, uid = runner.split()
+    here = (os.readlink("/proc/self/ns/net"), os.readlink("/proc/self/ns/pid"))
+    procs = sorted(x for x in os.listdir("/proc") if x.isdigit())
+    if os.getpid() != 1 or here[0] == net or here[1] == pid or procs != ["1"] or str(os.getuid()) != uid:
+        raise OSError(f"not isolated: pid {os.getpid()}, {here[0]} {here[1]} (the runner's {net} {pid}), "
+                      f"/proc shows {procs[:5]}, uid {os.getuid()} (the runner's {uid})")
     with socket.socket() as s:
         flags = struct.unpack("16sH14s", fcntl.ioctl(s, 0x8913, struct.pack("16sH14s", b"lo", 0, b"")))[1]
         fcntl.ioctl(s, 0x8914, struct.pack("16sH14s", b"lo", flags | 0x1, b""))     # SIOCSIFFLAGS, IFF_UP
-    # the namespace's creator holds every capability in it, CAP_DAC_OVERRIDE among them, which would
-    # read a file a test made unreadable: drop them all (capset, version 3, empty sets)
+    # --keep-caps left every capability of the namespace, CAP_DAC_OVERRIDE among them, which would read
+    # a file a test made unreadable: drop them all (capset, version 3, empty sets)
     libc = ctypes.CDLL(None, use_errno=True)
-    hdr = (ctypes.c_uint32 * 2)(0x20080522, 0)
-    if libc.capset(hdr, (ctypes.c_uint32 * 6)()) != 0:
+    if libc.capset((ctypes.c_uint32 * 2)(0x20080522, 0), (ctypes.c_uint32 * 6)()) != 0:
         raise OSError(ctypes.get_errno(), "capset failed")
-    eff = next(x for x in Path("/proc/self/status").read_text().splitlines() if x.startswith("CapEff:"))
-    if int(eff.split()[1], 16) != 0:
-        raise OSError(f"capabilities left after capset: {eff}")
+    held = caps()
+    if len(held) != 3 or any(held.values()):
+        raise OSError(f"capabilities left after capset: {held}")
+
+
+def leftovers() -> list[str]:
+    """The namespace's processes other than its first, read from its own /proc, the ended ones reaped first."""
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            break
+        if pid == 0:
+            break
+    got = []
+    for d in sorted((x for x in os.listdir("/proc") if x.isdigit()), key=int):
+        if d == "1":
+            continue
+        try:
+            if Path(f"/proc/{d}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                continue
+            cmd = Path(f"/proc/{d}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+        except OSError:
+            continue
+        got.append(f"pid {d}: {cmd[:100]}")
+    return got
+
+
+def run_class(unit: str, out: Path) -> None:
+    os.chdir(ROOT)
+    sys.path.insert(0, str(ROOT))
+    suite = unittest.TestLoader().loadTestsFromName(unit)
+    res = unittest.TextTestRunner(stream=sys.stderr, verbosity=1).run(suite)
+    out.write_text(json.dumps({
+        "unit": unit, "run": res.testsRun, "skipped": len(res.skipped),
+        "failures": [(t.id(), tb) for t, tb in res.failures],
+        "errors": [(t.id() if hasattr(t, "id") else str(t), tb) for t, tb in res.errors],
+        "unexpected": [t.id() for t in res.unexpectedSuccesses],
+        "expected_failures": len(res.expectedFailures)}))
+
+
+def run_unit(unit: str, out: Path, life: int, runner: str) -> None:
+    """The namespace's first process, as the module's docstring says; it never returns."""
+    try:
+        isolate(runner)
+        child = os.fork()
+    except Exception:  # noqa: BLE001 - whatever stopped it, no test may run
+        traceback.print_exc()
+        sys.stderr.flush()
+        os._exit(SETUP_FAILED)
+    if child == 0:
+        os.close(life)
+        rc = 70
+        try:
+            run_class(unit, out)
+            rc = 0
+        except BaseException:  # noqa: BLE001 - the result file's absence says the rest
+            traceback.print_exc()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(rc)
+    # every process that ends in the namespace is this one's child once its parent has gone: reap them
+    # all, so that none stays a zombie a test would read as alive, until the class's own has ended
+    while True:
+        pid, status = os.wait()
+        if pid == child:
+            break
+    (out.parent / "left.json").write_text(json.dumps(leftovers()))
+    code = os.waitstatus_to_exitcode(status)
+    os._exit(code if code >= 0 else 128 - code)
+
+
+def probe_here(runner: str) -> int:
+    """The namespace a class would get, checked as a class's first process checks it, its loopback used."""
+    isolate(runner)
+    with socket.socket() as a, socket.socket() as c:
+        a.bind(("127.0.0.1", 18131))
+        a.listen()
+        c.connect(("127.0.0.1", 18131))
+    print("isolated")
+    return 0
 
 
 # ---- discovery --------------------------------------------------------------------------------
@@ -111,65 +219,36 @@ def discover() -> tuple[dict[str, int], list[str]]:
     return units, broken
 
 
-# ---- one class, in its own process ------------------------------------------------------------
-def run_unit(unit: str, out: Path) -> int:
-    """Run one test class here, after moving into a private network; write its result to `out`."""
-    private_network()
-    # the namespace names every process this class starts, whatever it does with its cwd or environment
-    (out.parent / "netns").write_text(os.readlink("/proc/self/ns/net"))
-    os.chdir(ROOT)
-    sys.path.insert(0, str(ROOT))
-    suite = unittest.TestLoader().loadTestsFromName(unit)
-    stream = sys.stderr
-    res = unittest.TextTestRunner(stream=stream, verbosity=1).run(suite)
-    out.write_text(json.dumps({
-        "unit": unit, "run": res.testsRun, "skipped": len(res.skipped),
-        "failures": [(t.id(), tb) for t, tb in res.failures],
-        "errors": [(t.id() if hasattr(t, "id") else str(t), tb) for t, tb in res.errors],
-        "unexpected": [t.id() for t in res.unexpectedSuccesses],
-        "expected_failures": len(res.expectedFailures)}))
-    return 0
+# ---- one class, from outside --------------------------------------------------------------------
+# the `unshare` processes running now, as pidfds, so that a stopped run kills what it started and
+# nothing else, whatever became of the pids
+LIVE: set[int] = set()
+LIVE_LOCK = threading.Lock()
+STOPPING = threading.Event()
 
 
-def strays(root: Path, netns: str | None) -> list[int]:
-    """Processes in the class's network namespace or with their working directory under `root`, read
-    from /proc, never matched by name."""
-    r = os.path.realpath(root)
-    got = []
-    for d in os.listdir("/proc"):
-        if not d.isdigit() or int(d) == os.getpid():
-            continue
-        try:
-            ns = os.readlink(f"/proc/{d}/ns/net")
-        except OSError:
-            ns = None
-        try:
-            cwd = os.readlink(f"/proc/{d}/cwd")
-        except OSError:
-            cwd = ""
-        if (netns and ns == netns) or cwd == r or cwd.startswith(r + os.sep) or cwd.startswith(r + " ("):
-            got.append(int(d))
-    return got
+def kill(pidfd: int) -> None:
+    try:
+        signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
-def kill_strays(root: Path, netns: str | None = None) -> int:
-    killed = set()
-    for _ in range(20):
-        pids = [p for p in strays(root, netns) if p not in killed]
-        if not pids:
-            break
-        for p in pids:
-            try:
-                os.kill(p, signal.SIGKILL)
-                killed.add(p)
-            except ProcessLookupError:
-                pass
-        time.sleep(0.05)
-    return len(killed)
+def ended(fd: int, secs: float) -> bool:
+    """Whether every holder of the pipe's write end has closed it within `secs`: nobody writes on it."""
+    deadline = time.monotonic() + secs
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        if select.select([fd], [], [], left)[0] and os.read(fd, 4096) == b"":
+            return True
 
 
-def launch(unit: str, base: Path) -> dict:
-    """The unit in a fresh process with a TMPDIR of its own; its result, or why there is none."""
+def launch(unit: str, base: Path, unshare: str, runner: str) -> dict:
+    """The unit in a fresh namespace with a TMPDIR of its own; its result, or why there is none."""
+    if STOPPING.is_set():
+        return {"unit": unit, "secs": 0.0, "crash": "the run was stopped before it started"}
     tmp = Path(tempfile.mkdtemp(prefix="u-", dir=base))
     res_file = tmp / "result.json"
     log = tmp / "log.txt"
@@ -177,31 +256,65 @@ def launch(unit: str, base: Path) -> dict:
     work.mkdir()
     env = dict(os.environ, TMPDIR=str(work), PYTHONDONTWRITEBYTECODE="1")
     t0 = time.monotonic()
+    r, w = os.pipe()
     with open(log, "w") as lf:
-        p = subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), "--unit", unit, str(res_file)],
-                             cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=lf,
-                             start_new_session=True)
+        try:
+            p = subprocess.Popen([unshare, *UNSHARE_FLAGS, sys.executable, "-B", str(Path(__file__).resolve()),
+                                  "--unit", unit, str(res_file), str(w), runner],
+                                 cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=lf,
+                                 pass_fds=(w,), start_new_session=True)
+        except OSError as e:
+            os.close(r)
+            return {"unit": unit, "secs": 0.0, "crash": f"unshare did not start: {e}"}
+        finally:
+            os.close(w)
+        pidfd = os.pidfd_open(p.pid)
+        with LIVE_LOCK:
+            LIVE.add(pidfd)
+            if STOPPING.is_set():
+                kill(pidfd)
         try:
             p.wait(timeout=UNIT_TIMEOUT)
             why = None if p.returncode == 0 else f"its process exited {p.returncode}"
         except subprocess.TimeoutExpired:
             why = f"it did not end within {UNIT_TIMEOUT} s"
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        p.wait()
+            kill(pidfd)          # unshare; --kill-child takes the namespace's first process, the kernel the rest
+            p.wait()
+        finally:
+            with LIVE_LOCK:
+                LIVE.discard(pidfd)
+            os.close(pidfd)
+    if not ended(r, END_WAIT):
+        why = (why + "; " if why else "") + f"its namespace's first process had not ended {END_WAIT} s after unshare"
+    os.close(r)
     secs = time.monotonic() - t0
-    ns_file = tmp / "netns"
-    left = kill_strays(tmp, ns_file.read_text().strip() if ns_file.exists() else None)
     text = log.read_text(errors="replace")
-    out = {"unit": unit, "secs": secs, "left": left}
+    out = {"unit": unit, "secs": secs}
+    try:
+        out["left"] = json.loads((tmp / "left.json").read_text())
+    except (OSError, ValueError):
+        pass
     if why is None and res_file.exists():
         out.update(json.loads(res_file.read_text()))
     else:
         out["crash"] = (why or "it wrote no result") + "\n" + text[-3000:]
     shutil.rmtree(tmp, ignore_errors=True)
     return out
+
+
+def refusal(unshare: str | None, runner: str) -> str | None:
+    """Why a class's namespace cannot be made here, or None when it can."""
+    if unshare is None:
+        return "no unshare on PATH"
+    try:
+        p = subprocess.run([unshare, *UNSHARE_FLAGS, sys.executable, "-B", str(Path(__file__).resolve()),
+                            "--probe", runner], capture_output=True, text=True, timeout=120,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    if p.returncode == 0 and p.stdout.strip() == "isolated":
+        return None
+    return (p.stderr.strip() or p.stdout.strip() or f"exit {p.returncode}")[-400:]
 
 
 # ---- the run ----------------------------------------------------------------------------------
@@ -215,7 +328,9 @@ def jobs(raw: str | None) -> int:
 
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--unit"]:
-        return run_unit(argv[1], Path(argv[2]))
+        run_unit(argv[1], Path(argv[2]), int(argv[3]), argv[4])
+    if argv[:1] == ["--probe"]:
+        return probe_here(argv[1])
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("-j", dest="jobs", default=None)
     ap.add_argument("--list", action="store_true")
@@ -234,26 +349,30 @@ def main(argv: list[str]) -> int:
             print(f"{c:5d} {u}")
         print(f"{total} tests in {len(units)} classes")
         return 0
-    # the namespace must work here, or the fixed ports collide: refuse rather than run unsafely
-    probe = subprocess.run([sys.executable, "-B", "-c",
-                            "import sys; sys.path.insert(0, sys.argv[1]); import run_parallel as R; "
-                            "R.private_network(); print('ok')", str(Path(__file__).resolve().parent)],
-                           capture_output=True, text=True)
-    if probe.stdout.strip() != "ok":
-        print(f"REFUSED: a private network namespace cannot be made here: {probe.stderr.strip()[-400:]}",
-              file=sys.stderr)
+    runner = identity()
+    unshare = shutil.which("unshare")
+    # without the namespace the fixed ports collide and nothing bounds what a class leaves: refuse
+    why = refusal(unshare, runner)
+    if why is not None:
+        print(f"REFUSED: a class's namespace cannot be made here: {why}", file=sys.stderr)
         return 2
     times = read_times()
     # the longest first: by the last run's time, a class not yet timed by its count of tests
     order = sorted(units, key=lambda u: -(times.get(u, 0) * 1000 + units[u]))
     t0 = time.monotonic()
     base = Path(tempfile.mkdtemp(prefix="qwen4-parallel-"))
-    results = []
+    pool = cf.ThreadPoolExecutor(max_workers=n)
     try:
-        with cf.ThreadPoolExecutor(max_workers=n) as pool:
-            for r in pool.map(lambda u: launch(u, base), order):
-                results.append(r)
+        futures = [pool.submit(launch, u, base, unshare, runner) for u in order]
+        results = [f.result() for f in futures]
+    except BaseException:
+        STOPPING.set()
+        with LIVE_LOCK:
+            for pidfd in LIVE:
+                kill(pidfd)
+        raise
     finally:
+        pool.shutdown(wait=True, cancel_futures=True)
         shutil.rmtree(base, ignore_errors=True)
     secs = time.monotonic() - t0
     write_times(results)
@@ -276,9 +395,9 @@ def verdict(results: list[dict], units: dict, broken: list[str], total: int, sec
     print("-" * 70)
     for b in broken:
         print(f"IMPORT ERROR: {b}")
-    left = [r for r in results if r.get("left")]
-    for r in left:
-        print(f"LEFT {r['left']} processes, killed: {r['unit']}")
+    for r in results:
+        if r.get("left"):
+            print(f"LEFT {len(r['left'])} processes, killed: {r['unit']} ({'; '.join(r['left'])})")
     bad_units = sorted({r["unit"] for r in results if r.get("failures") or r.get("errors") or "crash" in r})
     if bad_units:
         print("failing classes: " + ", ".join(bad_units))

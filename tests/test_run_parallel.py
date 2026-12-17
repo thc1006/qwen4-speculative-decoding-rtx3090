@@ -1,19 +1,30 @@
-"""tests/run_parallel.py: its verdict both ways, and what each of its processes is given.
+"""tests/run_parallel.py: its verdict both ways, what each class's process is given, and what it kills.
 
 Each test copies the runner into a tree of its own whose tests/ holds only the probes written here,
 runs it there and reads its last lines: OK only when every probe passed, and FAILED, with the class
 named, for a failure, an error, a crash, a module that does not import and a count of tests run that
-differs from the count discovered. Two probes take the same fixed port at once, each in its own
-process's network namespace; one reads a file made unreadable, which must stay unreadable.
+differs from the count discovered. Two probes serve the same fixed port at once, each in its own
+network namespace; one reads a file made unreadable, which must stay unreadable; one leaves an
+orphan that ends, which must be reaped.
+
+What the runner kills: a process a class leaves, one that ignores SIGTERM, is gone after the run (a
+fifo it holds open reads as closed) and is named by its pid in the namespace; a class that runs past
+the timeout is gone with its namespace, and so is a class of a run stopped with SIGINT; a process
+the test started outside the runner is alive after the runner's whole run. With --kill-child taken out, the runner says the namespace's first process
+did not end. Where `unshare` fails, is missing or does not isolate, the runner refuses and no class
+runs.
 """
 from __future__ import annotations
 
+import functools
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -33,11 +44,13 @@ class Passes(unittest.TestCase):
 '''
 PORT = '''
 import socket, time, unittest
-class TakesThePort{n}(unittest.TestCase):
-    def test_holds_18131_for_a_while(self):
+class TakesThePort@N@(unittest.TestCase):
+    def test_serves_18131_for_a_while(self):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 18131))
             s.listen()
+            with socket.create_connection(("127.0.0.1", 18131), timeout=5):
+                s.accept()[0].close()
             time.sleep(1.5)
 '''
 UNREADABLE = '''
@@ -51,6 +64,21 @@ class StaysUnreadable(unittest.TestCase):
             open(f).read()
     def test_its_tmpdir_is_its_own(self):
         self.assertIn("/u-", os.environ["TMPDIR"])
+'''
+REAPS = '''
+import os, subprocess, time, unittest
+class ReapsAnOrphan(unittest.TestCase):
+    def test_an_orphan_that_ends_is_gone_soon_after(self):
+        pid = int(subprocess.run(["sh", "-c", "sleep 0.2 >/dev/null 2>&1 & echo $!"], capture_output=True,
+                                 text=True).stdout)
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            self.assertLess(time.monotonic(), deadline, "an orphan that ended stayed a zombie")
+            time.sleep(0.05)
 '''
 FAIL = '''
 import unittest
@@ -73,42 +101,139 @@ class Crashes(unittest.TestCase):
 BROKEN = '''
 import a_module_that_does_not_exist
 '''
+# a process that ignores SIGTERM, holds the fifo's write end, writes its pid in the namespace and sleeps
 LEAVES = '''
-import subprocess, unittest
+import os, subprocess, sys, time, unittest
+CODE = """import os, signal, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+fd = os.open(@FIFO@, os.O_WRONLY)
+os.write(fd, b"s")
+open(@PIDFILE@ + ".tmp", "w").write(str(os.getpid()))
+os.rename(@PIDFILE@ + ".tmp", @PIDFILE@)
+time.sleep(300)
+"""
 class LeavesAProcess(unittest.TestCase):
-    def test_starts_a_sleep_it_does_not_stop(self):
-        subprocess.Popen(["sleep", "300"], start_new_session=True)
+    def test_starts_a_process_that_ignores_sigterm_and_outlives_it(self):
+        subprocess.Popen([sys.executable, "-c", CODE], start_new_session=True)
+        deadline = time.monotonic() + 30
+        while not os.path.exists(@PIDFILE@):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
 '''
+# holds the fifo's write end itself and sleeps past the runner's timeout
+HANGS = '''
+import os, time, unittest
+class Hangs(unittest.TestCase):
+    def test_sleeps(self):
+        self.fd = os.open(@FIFO@, os.O_WRONLY)
+        os.write(self.fd, b"h")
+        time.sleep(@SLEEP@)
+'''
+MARKER = '''
+import unittest
+from pathlib import Path
+class RunsAtAll(unittest.TestCase):
+    def test_leaves_a_mark(self):
+        (Path(__file__).resolve().parents[1] / "a-class-ran").write_text("")
+'''
+STUB_FAILS = "#!/bin/sh\necho 'unshare: unshare failed: Operation not permitted' >&2\nexit 1\n"
+# runs the command with every option dropped: no namespace at all
+STUB_UNISOLATED = '#!/bin/sh\nwhile [ "${1#-}" != "$1" ]; do shift; done\nexec "$@"\n'
 
 
-def tree(case: unittest.TestCase, probes: dict[str, str]) -> Path:
+@functools.cache
+def userns_permitted() -> bool:
+    try:
+        return subprocess.run(["unshare", "--map-current-user", "true"], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+class NeedsUserns(unittest.TestCase):
+    """Skipped, each test counted, where this host permits no unprivileged user namespace; the runner
+    refuses there, as TheRefusal shows."""
+
+    def setUp(self):
+        if not userns_permitted():
+            self.skipTest("this host does not permit unprivileged user namespaces")
+
+
+def tree(case: unittest.TestCase, probes: dict[str, str], runner_edits: dict[str, str] | None = None) -> Path:
     d = Path(tempfile.mkdtemp(prefix="qwen4-rp-"))
     case.addCleanup(shutil.rmtree, d, ignore_errors=True)
     (d / "tests").mkdir()
     (d / "tests" / "__init__.py").write_text("")
-    (d / "tests" / "run_parallel.py").write_text(RUNNER.read_text())
-    for name, src in probes.items():
-        (d / "tests" / f"test_{name}.py").write_text(textwrap.dedent(src))
+    src = RUNNER.read_text()
+    for old, new in (runner_edits or {}).items():
+        case.assertEqual(src.count(old), 1, old)
+        src = src.replace(old, new)
+    (d / "tests" / "run_parallel.py").write_text(src)
+    subs = {"@FIFO@": repr(str(d / "fifo")), "@PIDFILE@": repr(str(d / "leaver.pid"))}
+    for name, text in probes.items():
+        for k, v in subs.items():
+            text = text.replace(k, v)
+        (d / "tests" / f"test_{name}.py").write_text(textwrap.dedent(text))
     return d
 
 
-def run(d: Path, *args: str) -> subprocess.CompletedProcess:
-    env = dict(os.environ, XDG_CACHE_HOME=str(d / "cache"), TMPDIR=str(d), PYTHONDONTWRITEBYTECODE="1")
+def fifo(case: unittest.TestCase, d: Path) -> int:
+    """The read end of the tree's fifo, opened before the run so that a writer's open does not block."""
+    os.mkfifo(d / "fifo")
+    rd = os.open(d / "fifo", os.O_RDONLY | os.O_NONBLOCK)
+    case.addCleanup(os.close, rd)
+    return rd
+
+
+def closed(rd: int, secs: float = 0.0) -> bool:
+    """Whether no process holds the fifo's write end (within `secs`), the bytes written read first."""
+    deadline = time.monotonic() + secs
+    while True:
+        try:
+            if os.read(rd, 64) == b"":
+                return True
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
+
+
+def written(rd: int, secs: float) -> bool:
+    """Whether a byte arrives on the fifo within `secs`."""
+    deadline = time.monotonic() + secs
+    while time.monotonic() < deadline:
+        try:
+            if os.read(rd, 1):
+                return True
+        except BlockingIOError:
+            pass
+        time.sleep(0.05)
+    return False
+
+
+def env(d: Path, path: str | None = None) -> dict:
+    e = dict(os.environ, XDG_CACHE_HOME=str(d / "cache"), TMPDIR=str(d), PYTHONDONTWRITEBYTECODE="1")
+    if path is not None:
+        e["PATH"] = path
+    return e
+
+
+def run(d: Path, *args: str, path: str | None = None) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-B", str(d / "tests" / "run_parallel.py"), "-j", "4", *args],
-                          cwd=d, env=env, capture_output=True, text=True, timeout=300)
+                          cwd=d, env=env(d, path), capture_output=True, text=True, timeout=300)
 
 
 def last(p: subprocess.CompletedProcess) -> list[str]:
     return [x for x in p.stdout.splitlines() if x.strip()][-2:]
 
 
-class TheVerdict(unittest.TestCase):
+class TheVerdict(NeedsUserns):
 
     def test_all_passing_is_ok_with_the_skip_counted(self):
-        d = tree(self, {"pass": PASS, "port1": PORT.format(n=1), "port2": PORT.format(n=2), "perm": UNREADABLE})
+        d = tree(self, {"pass": PASS, "port1": PORT.replace("@N@", "1"), "port2": PORT.replace("@N@", "2"),
+                        "perm": UNREADABLE, "reaps": REAPS})
         p = run(d)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertRegex(last(p)[0], r"^Ran 7 tests in \d+\.\d{3}s$")
+        self.assertRegex(last(p)[0], r"^Ran 8 tests in \d+\.\d{3}s$")
         self.assertEqual(last(p)[1], "OK (skipped=1)")
 
     def test_a_failure_an_error_and_a_crash_each_fail_it(self):
@@ -130,17 +255,97 @@ class TheVerdict(unittest.TestCase):
         self.assertIn("errors=1", last(p)[1])
         self.assertIn("IMPORT ERROR: tests.test_broken", p.stdout)
 
-    def test_a_process_left_behind_is_killed_and_named(self):
-        d = tree(self, {"pass": PASS, "leaves": LEAVES})
-        p = run(d)
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertIn("LEFT 1 processes, killed: tests.test_leaves.LeavesAProcess", p.stdout)
-
     def test_only_narrows_the_classes_and_the_count(self):
         d = tree(self, {"pass": PASS, "fail": FAIL})
         p = run(d, "--only", "test_pass")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertRegex(last(p)[0], r"^Ran 3 tests in ")
+
+
+class WhatItKills(NeedsUserns):
+
+    def test_a_process_a_class_left_is_gone_after_the_run_and_named_by_its_pid(self):
+        d = tree(self, {"pass": PASS, "leaves": LEAVES})
+        rd = fifo(self, d)
+        p = run(d)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        pid = (d / "leaver.pid").read_text()
+        self.assertIn(f"LEFT 1 processes, killed: tests.test_leaves.LeavesAProcess (pid {pid}: ", p.stdout)
+        self.assertNotIn("had not ended", p.stdout)
+        self.assertEqual(os.read(rd, 64), b"s")
+        self.assertTrue(closed(rd, 10), "the process the class left still holds the fifo")
+
+    def test_a_process_the_runner_did_not_start_is_alive_after_its_run(self):
+        d = tree(self, {"pass": PASS, "leaves": LEAVES, "port1": PORT.replace("@N@", "1")})
+        fifo(self, d)
+        outsider = subprocess.Popen(["sleep", "300"], cwd=d)
+        self.addCleanup(outsider.wait)
+        self.addCleanup(outsider.kill)
+        p = run(d)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("LEFT 1 processes, killed: tests.test_leaves.LeavesAProcess", p.stdout)
+        self.assertIsNone(outsider.poll(), "the runner killed a process it did not start")
+
+    def test_a_class_past_the_timeout_is_gone_with_its_namespace(self):
+        d = tree(self, {"pass": PASS, "hangs": HANGS.replace("@SLEEP@", "120")},
+                 {"UNIT_TIMEOUT = 2400": "UNIT_TIMEOUT = 2"})
+        rd = fifo(self, d)
+        t0 = time.monotonic()
+        p = run(d)
+        self.assertLess(time.monotonic() - t0, 60, "the runner waited for the class instead of killing it")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("CRASHED: tests.test_hangs.Hangs (1 tests): it did not end within 2 s", p.stdout)
+        self.assertNotIn("had not ended", p.stdout)
+        self.assertEqual(os.read(rd, 64), b"h")
+        self.assertTrue(closed(rd, 10), "the class that ran past the timeout still holds the fifo")
+
+    def test_a_stopped_run_kills_the_classes_it_started(self):
+        d = tree(self, {"hangs": HANGS.replace("@SLEEP@", "120")})
+        rd = fifo(self, d)
+        p = subprocess.Popen([sys.executable, "-B", str(d / "tests" / "run_parallel.py"), "-j", "4"], cwd=d,
+                             env=env(d), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(p.communicate)
+        self.addCleanup(p.kill)
+        self.assertTrue(written(rd, 60), "the class did not start")
+        t0 = time.monotonic()
+        p.send_signal(signal.SIGINT)
+        try:
+            p.wait(60)
+        except subprocess.TimeoutExpired:
+            self.fail("the stopped runner waited for the class")
+        self.assertLess(time.monotonic() - t0, 30, "the stopped runner waited for the class")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertTrue(closed(rd, 10), "the class of a stopped run still holds the fifo")
+
+    def test_without_kill_child_it_says_the_first_process_did_not_end(self):
+        # the known positive for the pipe the namespace's first process holds; the class ends by itself
+        d = tree(self, {"hangs": HANGS.replace("@SLEEP@", "8")},
+                 {"UNIT_TIMEOUT = 2400": "UNIT_TIMEOUT = 2", "END_WAIT = 30": "END_WAIT = 2",
+                  '"--fork", "--kill-child", ': '"--fork", '})
+        rd = fifo(self, d)
+        p = run(d)
+        self.assertIn("its namespace's first process had not ended 2 s after unshare", p.stdout)
+        self.assertTrue(closed(rd, 60), "the class did not end by itself")
+
+
+class TheRefusal(unittest.TestCase):
+
+    def test_it_refuses_when_unshare_fails_is_missing_or_does_not_isolate(self):
+        for name, stub, said in (("fails", STUB_FAILS, "Operation not permitted"), ("missing", None, "no unshare on PATH"),
+                                 ("unisolated", STUB_UNISOLATED, "not isolated")):
+            with self.subTest(unshare=name):
+                d = tree(self, {"pass": PASS, "marker": MARKER})
+                stubs = d / "stubs"
+                stubs.mkdir()
+                if stub is not None:
+                    (stubs / "unshare").write_text(stub)
+                    (stubs / "unshare").chmod(0o755)
+                p = run(d, path=str(stubs) if stub is None else f"{stubs}:/usr/bin:/bin")
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertIn("REFUSED: a class's namespace cannot be made here", p.stderr)
+                self.assertIn(said, p.stderr)
+                self.assertNotIn("Ran ", p.stdout)
+                self.assertFalse((d / "a-class-ran").exists(), "a class ran without its namespace")
 
 
 class TheSuitesCount(unittest.TestCase):
