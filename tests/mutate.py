@@ -13851,6 +13851,18 @@ MUTATIONS += [
      '      P_PILOT_LONG=$(python3 bench/p_plan.py pilot 2>&1) || { echo "REFUSED: bench/p_plan.py: $P_PILOT_LONG" >&2; exit 2; }\n',
      '      P_PILOT_LONG=$(python3 bench/p_plan.py pilot 2>&1)\n',
      'tests.test_phase_p.TheDriverRunsP1.test_the_pilots_list_the_hang_the_argv_and_the_blocks_are_checked'),
+    ('PH76 the p1 path skips the zeroing', 'bench/run_d.sh',
+     '  ZERO=1\n  HZ=1\n  HSEC=$(awk -v h=',
+     '  ZERO=1\n  [ "$PZ" = 1 ] && ZERO=0\n  HZ=1\n  HSEC=$(awk -v h=',
+     'tests.test_phase_p.TheDriverRunsP1.test_p1_runs_the_square_and_whole_arm_run_retries_on_qwen4s_file_alone'),
+    ('PH77 the load-p1 path skips the zeroing', 'bench/run_d.sh',
+     '  ZERO=1\n  HZ=1\n  HSEC=$(awk -v h=',
+     '  ZERO=1\n  [ "$PZ" = 1 ] && ZERO=0\n  HZ=1\n  HSEC=$(awk -v h=',
+     'tests.test_phase_p.TheDriverRunsP1.test_the_load_pilot_sends_the_further_prompts_and_needs_no_control'),
+    ("PH78 Phase P's paths skip the zeroing, so neither the read-back nor the zeroed gate stops them", 'bench/run_d.sh',
+     '  ZERO=1\n  HZ=1\n  HSEC=$(awk -v h=',
+     '  ZERO=1\n  [ "$PZ" = 1 ] && ZERO=0\n  HZ=1\n  HSEC=$(awk -v h=',
+     'tests.test_phase_p.TheDriverRunsP1.test_offsets_that_do_not_read_back_0_0_or_a_failed_zeroed_gate_stop_p1_and_load_p1'),
 ]
 
 

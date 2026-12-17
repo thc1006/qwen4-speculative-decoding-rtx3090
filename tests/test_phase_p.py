@@ -793,6 +793,9 @@ class TheDriverRunsP1(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
         self.assertTrue((out / "RUN_COMPLETE").exists())
         self.assertTrue(out.name.startswith("p1_"))
+        # zeroed for the whole run and restored at its end, every runner's gate the zeroed check
+        self.assertEqual(k.assigns(), TN.TG.SET + TN.TG.RESTORE)
+        self.assertIn("read back '0 0'", (out / "offsets.txt").read_text())
         self.restored(k, p, out)
         for d in ("sq1", f"retry_{ARMS[5]}_rep5", f"retry_{ARMS[0]}_rep2", f"retry2_{ARMS[0]}_rep2"):
             self.assertIn(f"{d} complete", k.runs_log())
@@ -834,9 +837,13 @@ class TheDriverRunsP1(unittest.TestCase):
         p, out = self.drive(k, D_RUN=None, D_PILOT="load-p1")
         self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
         self.assertTrue(out.name.startswith("pload_"))
+        self.assertEqual(k.assigns(), TN.TG.SET + TN.TG.RESTORE)
+        self.assertIn("read back '0 0'", (out / "offsets.txt").read_text())
         self.restored(k, p, out)
         self.assertEqual(k.runs_log(), "p1 complete\n")
         e = k.runner_env("p1")
+        self.assertEqual(e.get("BENCH_CRASH_GATE"), "bash bench/gpu_state.sh --expect-zeroed 2120,9751")
+        self.assertIn("BENCH_DRIVER_PID", e)
         for kv in (f"BENCH_ARMS={','.join(ARMS)}", "BENCH_REPEATS=1", "BENCH_ORDER=cyclic", "BENCH_LOAD_PILOT=on",
                    f"BENCH_P_PILOT_LONG={PILOT_LONG}", "BENCH_P_RUN=on", "BENCH_RESUME=off"):
             key, _, v = kv.partition("=")
@@ -848,6 +855,31 @@ class TheDriverRunsP1(unittest.TestCase):
         self.assertRegex(envtxt, r"(?m)^pilot: load-p1 ")
         self.assertIn(f"Phase P pilot's further prompts: {PILOT_LONG}\n", envtxt)
         self.assertIn("8 arms, 0 differences", (out / "argv_check.txt").read_text())
+
+    def test_offsets_that_do_not_read_back_0_0_or_a_failed_zeroed_gate_stop_p1_and_load_p1(self):
+        # the offsets are set to 0 on both paths: one that reads back otherwise starts nothing
+        for env in self.BOTH:
+            with self.subTest(env=env):
+                k = PDKit()
+                (k.state / "nvs_set_ignored").write_text("")
+                p, out = self.drive(k, **env)
+                why = "the offsets read back '100 800' after they were set to 0"
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn(why, (out / "STOPPED.txt").read_text())
+                self.assertEqual(k.assigns(), TN.TG.SET + TN.TG.RESTORE)
+                self.assertEqual(k.runs_log(), "")
+                self.restored(k, p, out)
+        # the zeroed check after a crash fails: the run stops there
+        for env, d in (({}, "sq1"), (self.BOTH[1], "p1")):
+            with self.subTest(env=env, gate=True):
+                k = PDKit()
+                p, out = self.drive(k, modes={d: "gatefail"}, **env)
+                why = "--expect-zeroed 2120,9751 failed after a crash"
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn(why, (out / "STOPPED.txt").read_text())
+                self.assertEqual(k.assigns(), TN.TG.SET + TN.TG.RESTORE)
+                self.restored(k, p, out)
+                self.assertFalse((out / "RUN_COMPLETE").exists())
 
     def test_the_mode_names(self):
         k = PDKit()

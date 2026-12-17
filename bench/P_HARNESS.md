@@ -127,7 +127,9 @@ states them; the harness takes no reading of its own there.
 
 Phase P is Phase N's driver branch (its build's checks, the offsets at 0,
 the crash gate, the warm-up) with these changes (`TheDriverRunsP1`; PH61 to
-PH75):
+PH75). Both paths are shown to reach the zeroing: the offsets are set to 0
+and restored, every runner's gate is the zeroed check, and a read-back
+other than 0 0 or a failed zeroed gate stops them (PH76 to PH78).
 
 - The material: the build's record and tree, the prompt file's sha256 and
   Qwen4's two files are Phase N's, read from Phase N's section and its
