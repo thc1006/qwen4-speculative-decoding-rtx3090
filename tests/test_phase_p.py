@@ -778,7 +778,9 @@ class TheHang(unittest.TestCase):
 class TheWorkers(unittest.TestCase):
     def test_an_exception_outside_a_requests_handling_stops_the_others_first(self):
         arm = PP.BASE + "-c2"
-        k = PKit()
+        # the server serves on for a while after the runner's SIGTERM, so a worker that was not stopped would send
+        # again whichever future the runner waits on first
+        k = PKit({"term_delay_s": 4})
         tags = k.tags(6)
         # the other worker's request is still in flight when the first answer raises
         k.set_conf(rules=[k.rule(tags[1], "delay", delay_s=2)])
