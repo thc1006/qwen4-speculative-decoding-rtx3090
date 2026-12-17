@@ -75,8 +75,9 @@ class Adopted:
     """While open, this process is a child subreaper: a process it started whose parent dies becomes its
     child, not init's. stop() kills, by pidfd with the parent checked, every descendant that was not one
     before it opened, reaps them, and returns what it stopped and what is left; none is looked for
-    anywhere but below this process. With keep_own, a child this process forked itself in the span (a
-    Popen of the test's, see below) is kept, with everything below it: only what was left is stopped.
+    anywhere but below this process. A pid in `keep`, read when stop() runs, so that a list the test
+    fills after the span opened counts, is kept with everything below it: a process the test started
+    itself and ends itself. Nothing else is kept, whoever started it.
 
     While it is open a thread reaps each orphan as it ends: a zombie left on this process would read as
     alive to a driver that waits for its session to empty (`pgrep -s`), and the driver would wait for
@@ -88,10 +89,11 @@ class Adopted:
     lists a thread that ended before it as left."""
     PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER = 36, 37
 
-    def __init__(self, interval: float = 0.02, keep_own: bool = False):
+    def __init__(self, interval: float = 0.02, keep=()):
         self.interval = interval
-        self.keep_own = keep_own
+        self.keep = keep
         self.environ: dict[int, bytes] = {}
+        self.stopped: dict[int, str] = {}
 
     def __enter__(self):
         self.libc = ctypes.CDLL(None, use_errno=True)
@@ -145,33 +147,36 @@ class Adopted:
 
     def mine(self, found: list[tuple[int, int]]) -> set[int]:
         """Of `found` (one look below this process), what stop() leaves alone: the processes there before
-        it opened, and with keep_own this process's own children forked in the span; and what is below
-        either, which is theirs."""
-        kept = {pid for pid, _ in found if pid in self.before}
-        if self.keep_own:
-            for pid, parent in found:
-                st = stat(pid)
-                if parent == self.me and pid not in self.before and st is not None and len(st) >= 20 \
-                        and not self.orphan(pid, st):
-                    kept.add(pid)
+        it opened, and those in `keep`; and what is below either, which is theirs."""
+        keep = set(self.keep)
+        kept = {pid for pid, _ in found if pid in self.before or pid in keep}
         for pid, parent in found:          # children first: a parent is classed before its children
             if parent in kept:
                 kept.add(pid)
         return kept
 
-    def stop(self, secs: float = 10.0) -> tuple[list[str], list[str]]:
+    def left(self) -> list[tuple[int, int]]:
+        found = below(self.me)
+        kept = self.mine(found)
+        return [(pid, parent) for pid, parent in found if pid not in self.before and pid not in kept]
+
+    def stop(self, secs: float = 10.0, grace: float = 0.0) -> tuple[list[str], list[str]]:
         """(the command lines of what it stopped, what is left); never raises, so that a cleanup in a
-        `finally` cannot hide the failure that brought it there."""
+        `finally` cannot hide the failure that brought it there. What would be stopped is first given
+        `grace` seconds to end by itself, the reaper still reaping. The pids it stopped, with their
+        command lines, are added to self.stopped."""
         early = None if self.reaper.is_alive() or self.ending.is_set() else \
             (self.reaper_error or "it ended with no error")
+        deadline = time.monotonic() + grace
+        while self.reaper.is_alive() and time.monotonic() < deadline and \
+                any((stat(pid) or ["Z"])[0] != "Z" for pid, _ in self.left()):
+            time.sleep(0.05)
         self.end_reaper()
         self.look()
         stopped: dict[int, str] = {}
         deadline = time.monotonic() + secs
         while True:
-            found = below(self.me)
-            kept = self.mine(found)
-            new = [(pid, parent) for pid, parent in found if pid not in self.before and pid not in kept]
+            new = self.left()
             if not new or time.monotonic() >= deadline:
                 break
             for pid, parent in new:
@@ -181,13 +186,12 @@ class Adopted:
                     continue
                 try:
                     st = stat(pid)
-                    if st is not None and int(st[1]) == parent:
+                    if st is not None and int(st[1]) == parent and st[0] != "Z":
                         if pid not in stopped:
                             stopped[pid] = cmdline(pid)
                             with contextlib.suppress(OSError):
                                 self.environ[pid] = Path(f"/proc/{pid}/environ").read_bytes()
-                        if st[0] != "Z":
-                            signal.pidfd_send_signal(fd, signal.SIGKILL)
+                        signal.pidfd_send_signal(fd, signal.SIGKILL)
                 except (OSError, ValueError):
                     pass
                 finally:
@@ -198,9 +202,8 @@ class Adopted:
                     with contextlib.suppress(ChildProcessError):
                         os.waitpid(pid, os.WNOHANG)
             time.sleep(0.05)
-        found = below(self.me)
-        kept = self.mine(found)
-        left = [f"pid {pid}: {cmdline(pid)[:100]}" for pid, _ in found if pid not in self.before and pid not in kept]
+        self.stopped.update(stopped)
+        left = [f"pid {pid}: {cmdline(pid)[:100]}" for pid, _ in self.left()]
         if early is not None:
             left.append(f"the reaper ended early: {early}")
         return sorted(stopped.values()), left

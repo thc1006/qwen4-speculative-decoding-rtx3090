@@ -2034,29 +2034,46 @@ class TheAdoptedReaper(unittest.TestCase):
             adopted.stop()
         self.assertTrue(gone, "the orphan, first seen as this process's child, was left a zombie")
 
-    def test_with_keep_own_what_was_left_is_stopped_and_the_tests_own_process_is_not(self):
+    def test_only_a_process_the_test_names_in_keep_is_spared(self):
         d = TG.scratch()
         pidf = d / "orphan.pid"
-        with Adopted(keep_own=True) as adopted:
-            # the test's own, in a session of its own, with a child below it
+        keep: list[int] = []
+        with Adopted(keep=keep) as adopted:
+            # the test's own, in a session of its own, with a child below it, named after the span opened
             own = subprocess.Popen(["sh", "-c", "sleep 60 & wait"], start_new_session=True)
-            # one that leaves an orphan, in a session the orphan leads, and exits once the reaper has seen
-            # the orphan below it (an orphan leading its own session and never seen below another parent
-            # cannot be told from the test's own)
-            lead = subprocess.Popen(["sh", "-c", f"setsid sleep 60 & echo $! > {pidf}; sleep 0.5"])
+            keep.append(own.pid)
+            # also the test's own, also in a session of its own, but not named: stopped
+            other = subprocess.Popen(["sh", "-c", "sleep 61 & wait"], start_new_session=True)
+            # an orphan leading a session of its own, never seen below another parent
+            lead = subprocess.Popen(["sh", "-c", f"setsid sleep 62 & echo $! > {pidf}"])
             self.assertEqual(lead.wait(10), 0)
             orphan = int(pidf.read_text())
             stopped, left = adopted.stop()
         try:
             self.assertEqual(left, [])
-            self.assertTrue(any("sleep 60" in c for c in stopped), stopped)
+            self.assertIn(orphan, adopted.stopped, stopped)
+            self.assertNotIn(own.pid, adopted.stopped, stopped)
             self.assertFalse(Path(f"/proc/{orphan}").exists() and "Z" not in Path(f"/proc/{orphan}/stat").read_text(),
                              "the orphan the test did not start was left")
-            self.assertIsNone(own.poll(), "the test's own process was stopped")
+            self.assertIn(other.pid, adopted.stopped, "a process the test did not name was spared")
+            self.assertIsNone(own.poll(), "the process the test named was stopped")
         finally:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(own.pid, signal.SIGKILL)
             own.wait()
+
+    def test_what_ends_within_the_grace_is_not_stopped(self):
+        d = TG.scratch()
+        pidf = d / "pids"
+        with Adopted() as adopted:
+            lead = subprocess.Popen(["sh", "-c", f"setsid sleep 0.5 & a=$!; setsid sleep 60 & echo $a $! > {pidf}"])
+            self.assertEqual(lead.wait(10), 0)
+            ending, staying = (int(x) for x in pidf.read_text().split())
+            stopped, left = adopted.stop(grace=3.0)
+        self.assertEqual(left, [])
+        self.assertEqual(sorted(adopted.stopped), [staying], adopted.stopped)
+        self.assertEqual(stopped, ["sleep 60"])
+        self.assertNotIn(ending, adopted.stopped)
 
     def test_a_reaper_that_ended_early_is_listed_as_left(self):
         with Adopted() as adopted:
