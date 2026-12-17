@@ -20,11 +20,14 @@ process of the namespace with it.
 
 The runner kills only the `unshare` processes it started, through their pidfds: one whose class runs
 past UNIT_TIMEOUT, and every one still running when the run is stopped (SIGINT, SIGTERM or SIGHUP).
-setpriv gives each `unshare` SIGKILL as its parent-death signal, so a runner killed with SIGKILL takes
-its classes with it; a class whose runner ended before that was set finds it so on a pipe only the
-runner holds, and runs nothing. With --kill-child the death of `unshare` kills the namespace's first
-process, and the kernel the rest. It never looks among the host's processes for one to kill. A pipe whose write end the namespace's first process
-holds tells the runner when that process has ended. Each class has a TMPDIR of its own under the
+setpriv (/usr/bin/setpriv, never one found on PATH) gives each `unshare` SIGKILL as its parent-death
+signal, so a runner killed with SIGKILL takes its classes with it. The namespace's first process also
+watches a pipe whose write end only the runner holds, for the whole class: a class whose runner ended
+before it started runs nothing, and one whose runner ends while it runs is ended at once, the
+namespace with it, whether or not the parent-death signal came. With --kill-child the death of
+`unshare` kills the namespace's first process, and the kernel the rest. It never looks among the
+host's processes for one to kill. A pipe whose write end the namespace's first process holds tells
+the runner when that process has ended. Each class has a TMPDIR of its own under the
 run's, removed after it. The runner refuses to start (exit 2) when such a namespace cannot be made
 here, rather than run the classes without one, and when its directory would be on a tmpfs or a ramfs
 (memory):
@@ -65,7 +68,10 @@ UNIT_TIMEOUT = 2400     # seconds for one class
 END_WAIT = 30           # seconds for the namespace's first process to end once `unshare` has
 UNSHARE_FLAGS = ("--map-current-user", "--keep-caps", "--net", "--pid", "--fork", "--kill-child", "--mount-proc")
 SETUP_FAILED = 97       # the namespace's first process found itself somewhere it was not put
-RUNNER_GONE = 96        # the runner had ended before the namespace's first process looked
+RUNNER_GONE = 96        # the runner had ended before the namespace's first process looked, or while its class ran
+# by its path, never PATH's: a setpriv found on PATH could leave out the parent-death signal, and the
+# probe, which checks the namespace, would not see that (a stand-in unshare it does see)
+SETPRIV = "/usr/bin/setpriv"
 # each class's last time, so that the next run starts the longest first; outside the tree
 TIMES = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "qwen4-suite" / "class-times.json"
 
@@ -168,14 +174,21 @@ def run_unit(unit: str, out: Path, life: int, alive: int, runner: str) -> None:
         os._exit(RUNNER_GONE)
     try:
         isolate(runner)
+        # a child's end writes a byte on `wake`, so the wait below can watch `alive` and the children at once
+        wake_r, wake_w = os.pipe()
+        os.set_blocking(wake_w, False)
+        signal.signal(signal.SIGCHLD, lambda *_: None)
+        signal.set_wakeup_fd(wake_w)
         child = os.fork()
     except Exception:  # noqa: BLE001 - whatever stopped it, no test may run
         traceback.print_exc()
         sys.stderr.flush()
         os._exit(SETUP_FAILED)
     if child == 0:
-        os.close(life)
-        os.close(alive)
+        signal.set_wakeup_fd(-1)
+        signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+        for fd in (life, alive, wake_r, wake_w):
+            os.close(fd)
         rc = 70
         try:
             run_class(unit, out)
@@ -186,11 +199,27 @@ def run_unit(unit: str, out: Path, life: int, alive: int, runner: str) -> None:
         sys.stderr.flush()
         os._exit(rc)
     # every process that ends in the namespace is this one's child once its parent has gone: reap them
-    # all, so that none stays a zombie a test would read as alive, until the class's own has ended
-    while True:
-        pid, status = os.wait()
-        if pid == child:
+    # all, so that none stays a zombie a test would read as alive, until the class's own has ended; and
+    # end the namespace at once if the runner ends first (`alive` reads as closed)
+    status = None
+    while status is None:
+        while True:
+            try:
+                pid, st = os.waitpid(-1, os.WNOHANG)
+            except ChildProcessError:
+                pid = 0
+            if pid == 0:
+                break
+            if pid == child:
+                status = st
+        if status is not None:
             break
+        ready = select.select([alive, wake_r], [], [])[0]
+        if alive in ready:
+            print("the runner ended while this class ran", file=sys.stderr, flush=True)
+            os._exit(RUNNER_GONE)
+        if wake_r in ready:
+            os.read(wake_r, 4096)
     (out.parent / "left.json").write_text(json.dumps(leftovers()))
     code = os.waitstatus_to_exitcode(status)
     os._exit(code if code >= 0 else 128 - code)
@@ -367,7 +396,7 @@ def refusal(unshare: str | None, setpriv: str | None, runner: str) -> str | None
     if unshare is None:
         return "no unshare on PATH"
     if setpriv is None:
-        return "no setpriv on PATH"
+        return f"no {SETPRIV}"
     try:
         p = subprocess.run([*class_argv(setpriv, unshare), sys.executable, "-B", str(Path(__file__).resolve()),
                             "--probe", runner], capture_output=True, text=True, timeout=120,
@@ -414,7 +443,9 @@ def main(argv: list[str]) -> int:
         print(f"{total} tests in {len(units)} classes")
         return 0
     runner = identity()
-    unshare, setpriv = (os.path.abspath(x) if x else None for x in (shutil.which("unshare"), shutil.which("setpriv")))
+    unshare = shutil.which("unshare")
+    unshare = os.path.abspath(unshare) if unshare else None
+    setpriv = SETPRIV if os.access(SETPRIV, os.X_OK) else None
     # without the namespace the fixed ports collide and nothing bounds what a class leaves: refuse
     why = refusal(unshare, setpriv, runner)
     if why is not None:

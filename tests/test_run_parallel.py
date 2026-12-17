@@ -16,7 +16,9 @@ fifo it holds open reads as closed) and is named by its pid in the namespace; a 
 the timeout is gone with its namespace, and so is a class of a run stopped with SIGINT, SIGTERM,
 SIGHUP or SIGKILL. With --kill-child taken out, the runner says the namespace's first process
 did not end. Where `unshare` fails, is missing or does not isolate, or the run's directory would be on
-a tmpfs, the runner refuses and no class runs.
+a tmpfs, the runner refuses and no class runs. A class ends when its runner does, by the pipe only the
+runner holds with no setpriv, and by setpriv's parent-death signal with the pipe held open; a setpriv
+on PATH is not the one run.
 """
 from __future__ import annotations
 
@@ -156,6 +158,59 @@ KILL_ALL = """def kill(pidfd: int) -> None:
             except OSError:
                 pass
 """
+# a class started by hand, Hangs, with the runner's two ways to end it taken one at a time: "runner-ends"
+# starts it with no setpriv and closes the pipe only this script holds, as the runner's exit would;
+# "launcher-killed" starts it under setpriv from a launcher that is then SIGKILLed while this script holds
+# the pipe open. Prints whether the class started, whether it ended (the fifo it holds read as closed),
+# and in "runner-ends" how its first process exited.
+TWO_WAYS = r"""
+import os, subprocess, sys, time
+sys.path.insert(0, sys.argv[1])
+import run_parallel as R
+tests, mode, d = sys.argv[1], sys.argv[2], sys.argv[3]
+os.mkfifo(d + "/fifo")
+rd = os.open(d + "/fifo", os.O_RDONLY | os.O_NONBLOCK)
+alive, w = os.pipe()
+life_r, life_w = os.pipe()
+cls = [sys.executable, "-B", tests + "/run_parallel.py", "--unit", "tests.test_hangs.Hangs", d + "/result.json",
+       str(life_w), str(alive), R.identity()]
+unshare = R.shutil.which("unshare")
+if mode == "runner-ends":
+    q = subprocess.Popen([unshare, *R.UNSHARE_FLAGS, *cls], pass_fds=(life_w, alive), stderr=subprocess.PIPE,
+                         text=True)
+else:
+    q = subprocess.Popen([sys.executable, "-c", "import subprocess, sys; subprocess.run(sys.argv[3:], "
+                          "pass_fds=(int(sys.argv[1]), int(sys.argv[2])))", str(life_w), str(alive),
+                          *R.class_argv(R.SETPRIV, unshare), *cls], pass_fds=(life_w, alive))
+os.close(life_w)
+os.close(alive)
+started, end = False, time.monotonic() + 60
+while not started and time.monotonic() < end:
+    try:
+        started = os.read(rd, 1) == b"h"
+    except BlockingIOError:
+        time.sleep(0.05)
+print("STARTED", started, flush=True)
+if mode == "runner-ends":
+    os.close(w)
+else:
+    q.kill()
+ended, end = False, time.monotonic() + 15
+while not ended and time.monotonic() < end:
+    try:
+        ended = os.read(rd, 64) == b""
+    except BlockingIOError:
+        time.sleep(0.05)
+print("ENDED" if ended else "HELD", flush=True)
+if mode == "runner-ends":
+    try:
+        q.wait(15)
+        print("RC", q.returncode, q.stderr.read().strip().splitlines()[-1:], flush=True)
+    except subprocess.TimeoutExpired:
+        print("RC none", flush=True)
+"""
+# a setpriv that leaves a mark and runs the real one
+STUB_SETPRIV = '#!/bin/sh\ntouch "$RP_STUB_MARK"\nexec /usr/bin/setpriv "$@"\n'
 STUB_FAILS = "#!/bin/sh\necho 'unshare: unshare failed: Operation not permitted' >&2\nexit 1\n"
 # runs the command with every option dropped: no namespace at all
 STUB_UNISOLATED = '#!/bin/sh\nwhile [ "${1#-}" != "$1" ]; do shift; done\nexec "$@"\n'
@@ -491,7 +546,7 @@ class TheWayOut(NeedsUserns):
         d = tree(self, {"marker": MARKER})
         code = ("import os, shutil, subprocess, sys; sys.path.insert(0, sys.argv[1]); import run_parallel as R\n"
                 "alive, w = os.pipe(); os.close(w); life_r, life_w = os.pipe()\n"
-                "argv = [*R.class_argv(shutil.which('setpriv'), shutil.which('unshare')), sys.executable, '-B',\n"
+                "argv = [*R.class_argv(R.SETPRIV, shutil.which('unshare')), sys.executable, '-B',\n"
                 "        sys.argv[1] + '/run_parallel.py', '--unit', 'tests.test_marker.RunsAtAll',\n"
                 "        sys.argv[2], str(life_w), str(alive), R.identity()]\n"
                 "q = subprocess.run(argv, pass_fds=(life_w, alive), capture_output=True, text=True)\n"
@@ -500,6 +555,39 @@ class TheWayOut(NeedsUserns):
         self.assertIn("RC 96 ['the runner had ended before this class started']", p.stdout, p.stdout + p.stderr)
         self.assertFalse((d / "a-class-ran").exists(), "a class ran after its runner had ended")
         self.assertFalse((d / "result.json").exists())
+
+    def test_a_class_whose_runner_ends_while_it_runs_is_ended_without_setpriv(self):
+        d = tree(self, {"hangs": HANGS.replace("@SLEEP@", "120")})
+        t0 = time.monotonic()
+        p = in_outer(self, [sys.executable, "-B", "-c", TWO_WAYS, str(d / "tests"), "runner-ends", str(d)], d, env(d))
+        out = p.stdout + p.stderr
+        self.assertIn("STARTED True", p.stdout, out)
+        self.assertIn("ENDED", p.stdout, "the class ran on after its runner had ended: " + out)
+        self.assertIn("RC 96 ['the runner ended while this class ran']", p.stdout, out)
+        self.assertLess(time.monotonic() - t0, 60, out)
+
+    def test_a_class_whose_launcher_is_killed_is_ended_by_setpriv_alone(self):
+        # the pipe held open: only the parent-death signal can end it
+        d = tree(self, {"hangs": HANGS.replace("@SLEEP@", "120")})
+        p = in_outer(self, [sys.executable, "-B", "-c", TWO_WAYS, str(d / "tests"), "launcher-killed", str(d)], d,
+                     env(d))
+        out = p.stdout + p.stderr
+        self.assertIn("STARTED True", p.stdout, out)
+        self.assertIn("ENDED", p.stdout, "the class ran on after its launcher was killed: " + out)
+
+    def test_a_setpriv_on_path_is_not_the_one_used(self):
+        d = tree(self, {"pass": PASS})
+        stubs = d / "stubs"
+        stubs.mkdir()
+        (stubs / "setpriv").write_text(STUB_SETPRIV)
+        (stubs / "setpriv").chmod(0o755)
+        mark = d / "stub-setpriv-ran"
+        p = subprocess.run(runner_argv(d), cwd=d, env=dict(env(d, f"{stubs}:/usr/bin:/bin"), RP_STUB_MARK=str(mark)),
+                           capture_output=True, text=True, timeout=300)
+        self.assertIn("OUTSIDER alive", p.stderr, p.stdout + p.stderr)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("setpriv: /usr/bin/setpriv", p.stdout)
+        self.assertFalse(mark.exists(), "the runner ran the setpriv found on PATH")
 
 
 class TheRefusalWithoutNamespaces(unittest.TestCase):
