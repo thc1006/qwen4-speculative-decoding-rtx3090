@@ -13,6 +13,7 @@ five or all four.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import json
 import os
 import re
@@ -1635,12 +1636,14 @@ class TheDriverRunsK1(unittest.TestCase):
     RUN = "k1"
 
     def drive(self, k, **kw):
-        try:
-            return TG.TheDriverZeroesTheOffsets.drive(self, k, **kw)
-        finally:
-            for pid in k_samplers(k):
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(pid, signal.SIGKILL)
+        # whatever the driver leaves (a sampler, an orphaned fake server) becomes this process's child and
+        # is stopped from here; nothing is looked for by name
+        with Adopted() as adopted:
+            try:
+                return TG.TheDriverZeroesTheOffsets.drive(self, k, **kw)
+            finally:
+                self.drive_stopped, left = adopted.stop()
+                self.assertEqual(left, [], "processes the driver started are still running")
 
     def when_running(self, k, then):
         def go(proc):
@@ -1779,23 +1782,23 @@ class TheDriverRunsK1(unittest.TestCase):
         k = KDKit()
         (k.state / "mode_b02").write_text("sleep")
         p = None
-        try:
-            p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(D_RUN="k1"), 300,
-                               self.when_running(k, lambda proc: proc.kill()))
-            self.assertIsNotNone(p)
-            self.assertEqual(p.returncode, -signal.SIGKILL)
-            out = k.runs()[0]
-            self.assertTrue(TG.wait_until(lambda: (out / "SAMPLER_RESTORED").exists(), 60))
-            self.assertTrue(TG.wait_until(lambda: k_samplers(k) == [], 30))
-        finally:
-            # what the killed driver left: its runner's session and its 1 s and 5 s samplers
-            for run in k.runs():
-                for pidf in (run / ".pids").glob("*"):
-                    with contextlib.suppress(ValueError, ProcessLookupError, OSError):
-                        os.killpg(int(pidf.read_text()), signal.SIGKILL)
-            for pid in TR.samplers(k.repo / "results") + k_samplers(k):
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(pid, signal.SIGKILL)
+        # the driver is killed on purpose: what it left becomes this process's, is stopped, and none may be left
+        with Adopted() as adopted:
+            try:
+                p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(D_RUN="k1"), 300,
+                                   self.when_running(k, lambda proc: proc.kill()))
+                self.assertIsNotNone(p)
+                self.assertEqual(p.returncode, -signal.SIGKILL)
+                out = k.runs()[0]
+                self.assertTrue(TG.wait_until(lambda: (out / "SAMPLER_RESTORED").exists(), 60))
+                self.assertTrue(TG.wait_until(lambda: k_samplers(k) == [], 30))
+            finally:
+                # what the killed driver left: its runner's session and its 1 s and 5 s samplers
+                stopped, left = adopted.stop()
+        self.assertEqual(left, [], "processes the killed driver started are still running")
+        self.assertTrue(any("gpu_telemetry.sh" in c for c in stopped), stopped)
+        self.assertTrue(any("/proc/pressure/cpu" in c for c in stopped), stopped)
+        self.assertEqual(TR.samplers(k.repo / "results") + k_samplers(k), [])
         self.assertEqual((k.get("power_limit"), k.get("enforced")), ("420.00", "420.00"))
         text = (out / "SAMPLER_RESTORED").read_text()
         self.assertIn(KS.OFFSETS_BY_HAND, text)
@@ -1882,18 +1885,17 @@ class TheDriverRunsK1(unittest.TestCase):
 
     def test_the_limit_is_not_set_while_a_server_of_the_run_lives(self):
         k = KDKit()
-        try:
-            p, out = self.drive(k, modes={"b01": "orphan"})
-            self.assertEqual(p.returncode, 2, p.stderr)
-            self.assertIn("a llama-server of this run is alive; the limit is set only with none",
-                          (out / "STOPPED.txt").read_text())
-            self.assertNotIn("b02", k.runs_log())
-            self.assertNotIn(K2.schedule()[1][2], k.sets())
-            self.restored(k, p, out)
-        finally:
-            # the kit's pgrep answers for its own fake server alone, so the driver's cleanup never
-            # finds this one by name: ended here
-            kill_kit(k)
+        # the kit's pgrep answers for its own fake server alone, so the driver's cleanup never finds this
+        # one by name: drive stops it, from below
+        p, out = self.drive(k, modes={"b01": "orphan"})
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("a llama-server of this run is alive; the limit is set only with none",
+                      (out / "STOPPED.txt").read_text())
+        self.assertNotIn("b02", k.runs_log())
+        self.assertNotIn(K2.schedule()[1][2], k.sets())
+        self.restored(k, p, out)
+        # the orphaned server was among what drive stopped: none of it is left to chance
+        self.assertTrue(any("llama-server orphan" in c for c in self.drive_stopped), self.drive_stopped)
 
     def test_the_preflight_refuses_before_anything_is_set(self):
         k = KDKit()
@@ -1958,18 +1960,6 @@ class TheDriverRunsK1(unittest.TestCase):
 
 
 # ---- the second review of 41940f7 -------------------------------------------------------------
-def kill_kit(k) -> None:
-    """Every process whose working directory is in the kit, by /proc (a killed driver leaves them)."""
-    for pid in TR.samplers(k.repo / "results") + k_samplers(k):
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(pid, signal.SIGKILL)
-    for d in Path("/proc").iterdir():
-        if d.name.isdigit() and int(d.name) != os.getpid():
-            with contextlib.suppress(OSError):
-                if os.readlink(d / "cwd").startswith(str(k.t)):
-                    os.kill(int(d.name), signal.SIGKILL)
-
-
 class TheTrapKilledMidRestore(unittest.TestCase):
     """R1 (a), (b): the driver killed while its EXIT trap's restore hangs, after the trap stopped the
     runner and its server: the marker was written first, and the sampler continues and ends both."""
@@ -1986,20 +1976,27 @@ class TheTrapKilledMidRestore(unittest.TestCase):
             TG.wait_until(lambda: not (k.state / "pl_hang_420_once").exists(), 60)
             time.sleep(0.5)
             proc.kill()
-        try:
-            p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(D_RUN="k1"), 300, go)
-            self.assertIsNotNone(p)
-            self.assertEqual(p.returncode, -signal.SIGKILL)
-            out = k.runs()[0]
-            self.assertTrue(TG.wait_until(lambda: (out / "SAMPLER_RESTORED").exists(), 60))
-            self.assertTrue((out / "POWER_NOT_RESTORED").exists())
-            self.assertIn("the restore of 420 W began and did not finish", (out / "POWER_NOT_RESTORED").read_text())
-            # stopped by the trap, continued and terminated by the sampler
-            self.assertTrue(TG.wait_until(lambda: (k.state / "runner_termed").exists(), 30))
-            self.assertTrue(TG.wait_until(lambda: (k.state / "server_termed").exists(), 30))
-            self.assertEqual(k.get("power_limit"), "420.00")
-        finally:
-            kill_kit(k)
+        # the driver is killed on purpose: what it left becomes this process's, is stopped, and none may be left
+        with Adopted() as adopted:
+            try:
+                p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(D_RUN="k1"), 300, go)
+                self.assertIsNotNone(p)
+                self.assertEqual(p.returncode, -signal.SIGKILL)
+                out = k.runs()[0]
+                self.assertTrue(TG.wait_until(lambda: (out / "SAMPLER_RESTORED").exists(), 60))
+                self.assertTrue((out / "POWER_NOT_RESTORED").exists())
+                self.assertIn("the restore of 420 W began and did not finish",
+                              (out / "POWER_NOT_RESTORED").read_text())
+                # stopped by the trap, continued and terminated by the sampler
+                self.assertTrue(TG.wait_until(lambda: (k.state / "runner_termed").exists(), 30))
+                self.assertTrue(TG.wait_until(lambda: (k.state / "server_termed").exists(), 30))
+                self.assertEqual(k.get("power_limit"), "420.00")
+            finally:
+                stopped, left = adopted.stop()
+        self.assertEqual(left, [], "processes the killed driver started are still running")
+        # and they were found: the pressure sampler at least, which the trap never reaches
+        self.assertTrue(any("/proc/pressure/cpu" in c for c in stopped), stopped)
+        self.assertEqual(TR.samplers(k.repo / "results") + k_samplers(k), [])
 
 
 K_SET_ALONE = """set -u
@@ -2009,6 +2006,151 @@ samplers_alive() { die "the energy sampler died ($1)"; }
 run_servers() { :; }
 k_state() { :; }
 """
+
+
+class Adopted:
+    """While open, this process is a child subreaper: a process it started whose parent dies becomes its
+    child, not init's. stop() kills, by pidfd with the parent checked, every descendant that was not one
+    before it opened, reaps them, and returns what it stopped and what is left; none is looked for
+    anywhere but below this process.
+
+    While it is open a thread reaps each orphan as it ends: a zombie left on this process would read as
+    alive to a driver that waits for its session to empty (`pgrep -s`), and the driver would wait for
+    good. A zombie child is reaped, by its pid, when it was first seen below another parent (keyed by
+    pid and start time), or when it is in a session it does not lead and that is not this process's:
+    one born and orphaned between two looks is seen first as a child. A child this process forked
+    itself, which a Popen waits for, is in this process's session or leads one of its own (a Popen
+    with start_new_session), and is never reaped here."""
+    PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER = 36, 37
+
+    def __init__(self, interval: float = 0.02):
+        self.interval = interval
+
+    def __enter__(self):
+        self.libc = ctypes.CDLL(None, use_errno=True)
+        was = ctypes.c_int()
+        if self.libc.prctl(self.PR_GET_CHILD_SUBREAPER, ctypes.byref(was), 0, 0, 0) != 0:
+            raise OSError(ctypes.get_errno(), "PR_GET_CHILD_SUBREAPER")
+        self.was = was.value
+        self.before = {pid for pid, _ in self.below()}
+        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+            raise OSError(ctypes.get_errno(), "PR_SET_CHILD_SUBREAPER")
+        self.first_parent: dict[tuple[int, str], int] = {}
+        self.ending = threading.Event()
+        self.reaper = threading.Thread(target=self.reap_orphans, daemon=True)
+        self.reaper.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.end_reaper()
+        self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, self.was, 0, 0, 0)
+
+    def end_reaper(self) -> None:
+        self.ending.set()
+        self.reaper.join()
+
+    @staticmethod
+    def stat(pid: int) -> list[str] | None:
+        """/proc/PID/stat from the state on: [state, ppid, ...]; field 22, the start time, is [19]."""
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            return None
+
+    def reap_orphans(self) -> None:
+        me, my_sid = os.getpid(), os.getsid(0)
+        while not self.ending.wait(self.interval):
+            for pid, parent in self.below():
+                st = self.stat(pid)
+                if pid in self.before or st is None or len(st) < 20:
+                    continue
+                key = (pid, st[19])
+                first = self.first_parent.setdefault(key, parent)
+                foreign = int(st[3]) not in (pid, my_sid)
+                if parent == me and st[0] == "Z" and (first != me or foreign):
+                    with contextlib.suppress(ChildProcessError):
+                        os.waitpid(pid, os.WNOHANG)
+
+    @staticmethod
+    def children(pid: int) -> list[int]:
+        out = []
+        with contextlib.suppress(OSError):
+            for t in Path(f"/proc/{pid}/task").iterdir():
+                with contextlib.suppress(OSError):
+                    out += [int(c) for c in (t / "children").read_text().split()]
+        return out
+
+    def below(self) -> list[tuple[int, int]]:
+        """(pid, parent) for every descendant of this process, its own children first."""
+        out, todo = [], [os.getpid()]
+        while todo:
+            parent = todo.pop(0)
+            for c in self.children(parent):
+                out.append((c, parent))
+                todo.append(c)
+        return out
+
+    @staticmethod
+    def cmdline(pid: int) -> str:
+        try:
+            return Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+        except OSError:
+            return ""
+
+    def stop(self, secs: float = 10.0) -> tuple[list[str], list[str]]:
+        self.end_reaper()
+        stopped: dict[int, str] = {}
+        deadline = time.monotonic() + secs
+        while True:
+            new = [(pid, parent) for pid, parent in self.below() if pid not in self.before]
+            if not new or time.monotonic() >= deadline:
+                break
+            for pid, parent in new:
+                try:
+                    fd = os.pidfd_open(pid)
+                except OSError:
+                    continue
+                try:
+                    st = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+                    if int(st[1]) == parent:
+                        stopped.setdefault(pid, self.cmdline(pid))
+                        if st[0] != "Z":
+                            signal.pidfd_send_signal(fd, signal.SIGKILL)
+                except (OSError, IndexError, ValueError):
+                    pass
+                finally:
+                    os.close(fd)
+            # this process's own children are reaped here, each by its pid, never any other
+            for pid, parent in new:
+                if parent == os.getpid():
+                    with contextlib.suppress(ChildProcessError):
+                        os.waitpid(pid, os.WNOHANG)
+            time.sleep(0.05)
+        left = [f"pid {pid}: {self.cmdline(pid)[:100]}" for pid, _ in self.below() if pid not in self.before]
+        return sorted(stopped.values()), left
+
+
+class TheAdoptedReaper(unittest.TestCase):
+    """Adopted reaps an orphan that ended, even one it first saw as its own child, and never a child this
+    process forked: those report their own exit codes to their Popen."""
+
+    def test_an_orphan_born_and_ended_between_two_looks_is_reaped_and_popens_keep_their_codes(self):
+        d = TG.scratch()
+        pidf = d / "orphan.pid"
+        # one look a second: the orphan is born, orphaned and ended before the first
+        with Adopted(interval=1.0) as adopted:
+            # a session leader that leaves a sleep in its session and exits at once
+            lead = subprocess.Popen(["sh", "-c", f'sleep 0.3 & echo $! > {pidf}'], start_new_session=True)
+            self.assertEqual(lead.wait(10), 0)
+            own = subprocess.Popen(["sh", "-c", "sleep 0.5; exit 7"], start_new_session=True)
+            mine = subprocess.Popen(["sh", "-c", "sleep 0.5; exit 9"])
+            orphan = int(pidf.read_text())
+            time.sleep(3)
+            # the Popens' children: never reaped by the thread, so each gives its own code
+            self.assertEqual((own.wait(10), mine.wait(10)), (7, 9))
+            gone = not Path(f"/proc/{orphan}").exists()
+            adopted.stop()
+        self.assertTrue(gone, "the orphan, first seen as this process's child, was left a zombie")
 
 
 class TheTrapKilledInTheOffsetsRestore(unittest.TestCase):
@@ -2025,19 +2167,29 @@ class TheTrapKilledInTheOffsetsRestore(unittest.TestCase):
             proc.send_signal(signal.SIGTERM)
             TG.wait_until(lambda: (k.state / "nvs_restore_hanging").exists(), 60)
             proc.kill()
-        try:
-            p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(D_RUN="k1"), 300, go)
-            self.assertIsNotNone(p)
-            self.assertEqual(p.returncode, -signal.SIGKILL)
-            out = k.runs()[0]
-            # the limit's restore never began: the marker is the trap's own
-            self.assertNotIn("\trestore\tset 420 W", (out / "power.txt").read_text())
-            self.assertTrue((out / "POWER_NOT_RESTORED").exists())
-            self.assertIn("the restore of 420 W began and did not finish", (out / "POWER_NOT_RESTORED").read_text())
-            # the sampler sets 420 W all the same, and says so beside it
-            self.assertTrue(TG.wait_until(lambda: (out / "SAMPLER_RESTORED").exists(), 60))
-        finally:
-            kill_kit(k)
+        # the driver is killed on purpose, so what it started and would have stopped is left: its 1 s GPU
+        # sampler and 5 s pressure sampler, each in a session of its own. They become this process's
+        # children, are stopped from here, and none may be left.
+        with Adopted() as adopted:
+            try:
+                p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(D_RUN="k1"), 300, go)
+                self.assertIsNotNone(p)
+                self.assertEqual(p.returncode, -signal.SIGKILL)
+                out = k.runs()[0]
+                # the limit's restore never began: the marker is the trap's own
+                self.assertNotIn("\trestore\tset 420 W", (out / "power.txt").read_text())
+                self.assertTrue((out / "POWER_NOT_RESTORED").exists())
+                self.assertIn("the restore of 420 W began and did not finish",
+                              (out / "POWER_NOT_RESTORED").read_text())
+                # the sampler sets 420 W all the same, and says so beside it
+                self.assertTrue(TG.wait_until(lambda: (out / "SAMPLER_RESTORED").exists(), 60))
+            finally:
+                stopped, left = adopted.stop()
+        self.assertEqual(left, [], "processes the killed driver started are still running")
+        # and they were found: the two samplers the killed driver left
+        self.assertTrue(any("gpu_telemetry.sh" in c for c in stopped), stopped)
+        self.assertTrue(any("/proc/pressure/cpu" in c for c in stopped), stopped)
+        self.assertEqual(TR.samplers(k.repo / "results") + k_samplers(k), [])
 
 
 class TheSetChecksTheSamplers(unittest.TestCase):
@@ -2094,16 +2246,14 @@ class TheRestoreWithAStuckServer(unittest.TestCase):
 
     def test_the_drivers_restore_runs_again_once_the_servers_are_ended(self):
         k = KDKit()
+        # what the driver leaves, drive stops from below
         p, out = TheDriverRunsK1.drive(self, k, modes={"b02": "fakesrv"})
-        try:
-            self.assertEqual(p.returncode, 2, p.stderr)
-            self.assertIn("set 420 W refused: a server of this run is alive", (out / "power.txt").read_text())
-            self.assertIn("the limit's restore was refused for a server of the run; again, with the servers ended",
-                          (out / "offsets.txt").read_text())
-            self.assertFalse((out / "POWER_NOT_RESTORED").exists())
-            self.assertEqual((k.get("power_limit"), k.get("enforced")), ("420.00", "420.00"))
-        finally:
-            kill_kit(k)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("set 420 W refused: a server of this run is alive", (out / "power.txt").read_text())
+        self.assertIn("the limit's restore was refused for a server of the run; again, with the servers ended",
+                      (out / "offsets.txt").read_text())
+        self.assertFalse((out / "POWER_NOT_RESTORED").exists())
+        self.assertEqual((k.get("power_limit"), k.get("enforced")), ("420.00", "420.00"))
 
 
 class TheUnmadeReads(unittest.TestCase):

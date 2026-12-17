@@ -13278,6 +13278,61 @@ MUTATIONS += [
      'tests.test_n_addendum.TheDataCheck.test_a_directory_starts_at_its_env_files_dated_first_line'),
 ]
 
+# a killed fake is waited for, and one that does not die fails loudly; the server's group is stopped
+# after the server is reaped; the samplers a killed driver left are found below the test and stopped
+MUTATIONS += [
+    ("TL-1 the phase G kit counts a killed fake as alive at once", 'tests/test_phase_g.py',
+     '        while slow and time.monotonic() < deadline:\n            time.sleep(0.05)\n'
+     '            slow = [pid for pid in slow if self.fake_runs(pid)]\n',
+     '',
+     'tests.test_phase_g.TheKitWaitsForAFakeItKilled.test_a_killed_fake_still_dying_is_waited_for'),
+    ("TL-2 the phase G kit drops a killed fake that never dies", 'tests/test_phase_g.py',
+     '        if slow:\n            raise AssertionError(f"fakes {slow} were killed and still run {self.KILL_WAIT:.0f} s later")\n',
+     '',
+     'tests.test_phase_g.TheKitWaitsForAFakeItKilled.test_a_killed_fake_that_never_dies_fails_loudly'),
+    ("TL-3 the replay kit counts a killed fake as alive at once", 'tests/test_prefill_replay.py',
+     '    while slow and time.monotonic() < deadline:\n        time.sleep(0.05)\n'
+     '        slow = [pid for pid in slow if fake_runs(pid)]\n',
+     '',
+     'tests.test_prefill_replay.TheKitWaitsForAFakeItKilled.test_a_killed_fake_still_dying_is_waited_for'),
+    ("TL-4 the replay kit drops a killed fake that never dies", 'tests/test_prefill_replay.py',
+     '    if slow:\n        raise AssertionError(f"fakes {slow} were killed and still run {KILL_WAIT:.0f} s later")\n',
+     '',
+     'tests.test_prefill_replay.TheKitWaitsForAFakeItKilled.test_a_killed_fake_that_never_dies_fails_loudly'),
+    ("TL-5 the server's group is found by getpgid, which raises once the server is reaped", 'bench/retest_runner.py',
+     ('        os.killpg(proc.pid, signal.SIGTERM)\n', '            os.killpg(proc.pid, signal.SIGKILL)\n'),
+     ('        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)\n', '            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)\n'),
+     'tests.test_qwen4_runner.TheServersGroupIsStoppedAfterTheServerIsReaped'),
+    ("TL-6 the trap test's orphans go to init, where it does not look", 'tests/test_phase_k.py',
+     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:\n',
+     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) != 0:\n',
+     'tests.test_phase_k.TheTrapKilledInTheOffsetsRestore'),
+    ("TL-7 the trap test finds the orphans and does not stop them", 'tests/test_phase_k.py',
+     '                        if st[0] != "Z":\n                            signal.pidfd_send_signal(fd, signal.SIGKILL)\n',
+     '                        if False:\n                            signal.pidfd_send_signal(fd, signal.SIGKILL)\n',
+     'tests.test_phase_k.TheTrapKilledInTheOffsetsRestore'),
+    ("TL-8 the mid-restore test's orphans go to init, where it does not look", 'tests/test_phase_k.py',
+     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:\n',
+     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) != 0:\n',
+     'tests.test_phase_k.TheTrapKilledMidRestore'),
+    ("TL-9 the outright kill's orphans go to init, where it does not look", 'tests/test_phase_k.py',
+     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:\n',
+     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) != 0:\n',
+     'tests.test_phase_k.TheDriverRunsK1.test_a_driver_killed_outright_leaves_the_sampler_to_set_420_w'),
+    ("TL-10 the orphaned server drive leaves goes to init, where it does not look", 'tests/test_phase_k.py',
+     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:\n',
+     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) != 0:\n',
+     'tests.test_phase_k.TheDriverRunsK1.test_the_limit_is_not_set_while_a_server_of_the_run_lives'),
+    ("TL-11 an orphan first seen as a child of the test stays a zombie", 'tests/test_phase_k.py',
+     '                if parent == me and st[0] == "Z" and (first != me or foreign):\n',
+     '                if parent == me and st[0] == "Z" and first != me:\n',
+     'tests.test_phase_k.TheAdoptedReaper'),
+    ("TL-12 the reaper takes a child a Popen waits for", 'tests/test_phase_k.py',
+     '                if parent == me and st[0] == "Z" and (first != me or foreign):\n',
+     '                if parent == me and st[0] == "Z":\n',
+     'tests.test_phase_k.TheAdoptedReaper'),
+]
+
 
 def tracked() -> list[str]:
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,

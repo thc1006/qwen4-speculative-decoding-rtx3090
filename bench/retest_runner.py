@@ -2570,12 +2570,15 @@ def stop_server(proc: subprocess.Popen, baseline_mib: int | None = None,
     a late teardown is the difference between an arm running and an arm
     crashing.
     """
+    # The server leads a session of its own (os.setsid), so its process group's id is its pid. The group
+    # is signalled by that id: os.getpgid(proc.pid) raises once the server has died and been reaped (a
+    # request timeout polls it), which left a child it forked, in its group, holding the connection.
     try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        os.killpg(proc.pid, signal.SIGTERM)
         proc.wait(timeout=30)
     except Exception:  # noqa: BLE001
         try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            os.killpg(proc.pid, signal.SIGKILL)
             proc.wait(timeout=15)
         except Exception:  # noqa: BLE001
             pass

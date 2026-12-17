@@ -83,30 +83,49 @@ def mt_token_counts() -> dict:
     return {hp[t][1]: R.MT_EXPECTED_TOKENS[t] for t in R.MT_IDS}
 
 
+# a fake killed with SIGKILL dies when it next runs, which on a loaded host is not at once: alive_fakes
+# waits this long for one stop_fakes killed before it fails
+KILL_WAIT = 10.0
+
+
 def stop_fakes(state: Path) -> None:
-    """Every fake server started under `state` that still runs: TERM, then KILL."""
+    """Every fake server started under `state` that still runs: KILL, each pid kept in `killed_by_kit`."""
     for f in state.glob("argv_*.json"):
         pid = int(f.stem.split("_")[1])
         try:
             if "fake_replay_server" not in Path(f"/proc/{pid}/cmdline").read_text(errors="replace"):
                 continue
             os.kill(pid, signal.SIGKILL)
+            with (state / "killed_by_kit").open("a") as k:
+                k.write(f"{pid}\n")
         except (OSError, ProcessLookupError):
             pass
 
 
+def fake_runs(pid: int) -> bool:
+    """A fake server with this pid runs: there, and not a zombie."""
+    try:
+        st = Path(f"/proc/{pid}/stat").read_text()
+        return "fake_replay_server" in Path(f"/proc/{pid}/cmdline").read_text(errors="replace") \
+            and st[st.rindex(")") + 2] != "Z"
+    except OSError:
+        return False
+
+
 def alive_fakes(state: Path) -> list[int]:
-    out = []
-    for f in state.glob("argv_*.json"):
-        pid = int(f.stem.split("_")[1])
-        try:
-            st = Path(f"/proc/{pid}/stat").read_text()
-            if "fake_replay_server" in Path(f"/proc/{pid}/cmdline").read_text(errors="replace") \
-                    and st[st.rindex(")") + 2] != "Z":
-                out.append(pid)
-        except OSError:
-            pass
-    return out
+    """The fakes under `state` that still run and that stop_fakes did not kill. One it killed is given
+    KILL_WAIT seconds to die (gone, or a zombie); one that still runs after that fails the test."""
+    k = state / "killed_by_kit"
+    killed = {int(x) for x in k.read_text().split()} if k.exists() else set()
+    out = [pid for pid in (int(f.stem.split("_")[1]) for f in state.glob("argv_*.json")) if fake_runs(pid)]
+    slow = [pid for pid in out if pid in killed]
+    deadline = time.monotonic() + KILL_WAIT
+    while slow and time.monotonic() < deadline:
+        time.sleep(0.05)
+        slow = [pid for pid in slow if fake_runs(pid)]
+    if slow:
+        raise AssertionError(f"fakes {slow} were killed and still run {KILL_WAIT:.0f} s later")
+    return [pid for pid in out if pid not in killed]
 
 
 def wait_for(cond, limit: float = 60.0) -> bool:
@@ -226,6 +245,35 @@ case "$*" in
   *) exit 1 ;;
 esac
 '''
+
+
+class TheKitWaitsForAFakeItKilled(unittest.TestCase):
+    """alive_fakes: a fake stop_fakes killed is given time to die, and one that does not die fails loudly;
+    a fake it did not kill is alive. A fake stood in for by its argv file and its successive states."""
+
+    def state(self, states: list[bool], killed: bool):
+        state = scratch()
+        (state / "argv_4242.json").write_text("[]")
+        if killed:
+            (state / "killed_by_kit").write_text("4242\n")
+        seq = iter(states)
+        return state, mock.patch.object(sys.modules[__name__], "fake_runs", lambda pid: next(seq, False))
+
+    def test_a_killed_fake_still_dying_is_waited_for(self):
+        state, runs = self.state([True, True, True, False], killed=True)
+        with runs:
+            self.assertEqual(alive_fakes(state), [])
+
+    def test_a_killed_fake_that_never_dies_fails_loudly(self):
+        state, runs = self.state([True] * 1000, killed=True)
+        with runs, mock.patch.object(sys.modules[__name__], "KILL_WAIT", 0.3), \
+                self.assertRaisesRegex(AssertionError, r"fakes \[4242\] were killed and still run"):
+            alive_fakes(state)
+
+    def test_a_fake_it_did_not_kill_is_alive(self):
+        state, runs = self.state([True] * 1000, killed=False)
+        with runs:
+            self.assertEqual(alive_fakes(state), [4242])
 
 
 class Kit:

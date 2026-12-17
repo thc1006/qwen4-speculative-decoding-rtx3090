@@ -5,9 +5,15 @@ way a run would, and reads what it would pass to the server.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import os
+import select
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -421,6 +427,47 @@ class EveryArmRunRecordNamesItsServer(unittest.TestCase):
 
     def test_a_warmup_failure_records_the_pid(self):
         self.assertEqual(self._run("warmup").get("server_pid"), 4242)
+
+
+# a server that forks a child into its own process group, the child holding on, and then dies
+DIES_AND_LEAVES = """import os, sys, time
+if os.fork() == 0:
+    open(sys.argv[1] + ".tmp", "w").write(str(os.getpid()))
+    os.rename(sys.argv[1] + ".tmp", sys.argv[1])
+    time.sleep(120)
+    os._exit(0)
+time.sleep(0.2)
+os._exit(134)
+"""
+
+
+class TheServersGroupIsStoppedAfterTheServerIsReaped(unittest.TestCase):
+    """stop_server: the server leads a session of its own, and a request timeout's poll() can reap it
+    once it has died; a child it forked into its group must still be stopped."""
+
+    def test_a_child_in_the_servers_group_is_stopped_when_the_server_died_first(self):
+        m = load()
+        pidf = Path(scratch()) / "holder.pid"
+        proc = subprocess.Popen([sys.executable, "-c", DIES_AND_LEAVES, str(pidf)], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=os.setsid)
+        fd = None
+        try:
+            deadline = time.monotonic() + 30
+            while not pidf.exists():
+                self.assertLess(time.monotonic(), deadline, "the server's child did not start")
+                time.sleep(0.05)
+            fd = os.pidfd_open(int(pidf.read_text()))
+            # the server died and was reaped, as a request timeout's poll() does
+            self.assertEqual(proc.wait(30), 134)
+            with mock.patch.object(m, "gpu_mem_used_mib", lambda: None):
+                m.stop_server(proc, settle_timeout=1)
+            # a pidfd reads as ready once its process has ended
+            self.assertTrue(select.select([fd], [], [], 10)[0], "the child in the server's group was not stopped")
+        finally:
+            if fd is not None:
+                with contextlib.suppress(ProcessLookupError):
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+                os.close(fd)
 
 
 if __name__ == "__main__":
