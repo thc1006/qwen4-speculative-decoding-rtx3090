@@ -1045,6 +1045,7 @@ REPORTS = [
     ("analysis/k_report_k1_20261214_155230.md", "analysis/k_report.py results/k1_20261214_155230"),
     ("analysis/n_predictions_output.md", "analysis/n_predictions.py"),
     ("analysis/n_report_n1_20261216_103002.md", "analysis/n_report.py results/n1_20261216_103002"),
+    ("analysis/p_predictions_output.md", "analysis/p_predictions.py"),
 ]
 
 

@@ -8469,7 +8469,10 @@ the same level and thinking state, with these changes:
   an arm at two or four in flight in the run no request is resumed, at any
   level: a crashed arm-run is run again whole, in the retry rounds, as in D3.
   A retried arm-run is compared with its own block's baseline at the same
-  level, and the report lists every retried block.
+  level, and the report lists every retried block. At two and four in flight a
+  `Drafts may degrade` line, which names no task, makes the arm-run not count;
+  it is listed and run again in the retry rounds like a crashed one, and the
+  report gives the number of such arm-runs per arm.
 - At two and four in flight a crash is one event per server instance, however
   many requests it ends, and its exposure is the prompt tokens of every
   request sent in that attempt. It is classed by the server instance: O if any
@@ -8487,11 +8490,12 @@ the same level and thinking state, with these changes:
   flight is classed by its own `n - 4` line, so a crash during the warm-up can
   be D, where Phase I's runner would have made it P; its prompt tokens add
   nothing to the exposure, as in Phase I. A kernel log that cannot be read at
-  a crash makes it O, and the report flags the crash. Here a CUDA error line
-  beside a lone Xid 109 is O, where Phase I would class it P or D, since at
-  two and four in flight it cannot be tied to one request. P counts against no
-  arm, D and O against the arm, as in Phase I. A crash with #33673's signature
-  is reported with that reference.
+  a crash makes it O, and the report flags the crash; it is left out of a
+  baseline's count, as in Phase I. Here a CUDA error line beside a lone Xid
+  109 is O, where Phase I would class it P or D, since at two and four in
+  flight it cannot be tied to one request. P counts against no arm, D and O
+  against the arm, as in Phase I. A crash with #33673's signature is reported
+  with that reference.
 - A request unanswered within 120 s while its server lives is a hang, the same
   rule as Phase I's.
 - A prompt is left out of every comparison of family T if any counted request

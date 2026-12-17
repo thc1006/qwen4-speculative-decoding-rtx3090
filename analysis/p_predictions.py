@@ -834,7 +834,9 @@ def section(v: dict, preds: list[str]) -> str:
         "- The runner resends a request on a new server one request at a time, so with an arm at two or four "
         "in flight in the run no request is resumed, at any level: a crashed arm-run is run again whole, in "
         "the retry rounds, as in D3. A retried arm-run is compared with its own block's baseline at the same level, "
-        "and the report lists every retried block.",
+        "and the report lists every retried block. At two and four in flight a `Drafts may degrade` line, which "
+        "names no task, makes the arm-run not count; it is listed and run again in the retry rounds like a "
+        "crashed one, and the report gives the number of such arm-runs per arm.",
         "- At two and four in flight a crash is one event per server instance, however many requests it "
         "ends, and its exposure is the prompt tokens of every request sent in that attempt. It is classed "
         "by the server instance: O if any Xid other than a lone 109 appears, or a CUDA error line, with or "
@@ -848,7 +850,8 @@ def section(v: dict, preds: list[str]) -> str:
         "read the `n - 4` line only for measured requests. Here a warm-up request in flight is classed by its "
         "own `n - 4` line, so a crash during the warm-up can be D, where Phase I's runner would have made it "
         "P; its prompt tokens add nothing to the exposure, as in Phase I. A kernel log "
-        "that cannot be read at a crash makes it O, and the report flags the crash. Here a CUDA error line beside a lone Xid 109 is O, where Phase I would class it P or D, "
+        "that cannot be read at a crash makes it O, and the report flags the crash; it is left out of a baseline's "
+        "count, as in Phase I. Here a CUDA error line beside a lone Xid 109 is O, where Phase I would class it P or D, "
         "since at two and four in flight it cannot be tied to one request. P counts against no arm, D and O "
         "against the arm, as in Phase I. A crash with #33673's signature is reported with that reference.",
         f"- A request unanswered within {HANG_S} s while its server lives is a hang, the same rule as Phase "

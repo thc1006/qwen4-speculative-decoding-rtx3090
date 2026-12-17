@@ -393,7 +393,11 @@ class TheSentences(unittest.TestCase):
                        "Here a warm-up request in flight is classed by its own `n - 4` line, so a crash during the "
                        "warm-up can be D, where Phase I's runner would have made it P; its prompt tokens add nothing "
                        "to the exposure, as in Phase I.",
-                       "A kernel log that cannot be read at a crash makes it O, and the report flags the crash.",
+                       "A kernel log that cannot be read at a crash makes it O, and the report flags the crash; it "
+                       "is left out of a baseline's count, as in Phase I.",
+                       "At two and four in flight a `Drafts may degrade` line, which names no task, makes the "
+                       "arm-run not count; it is listed and run again in the retry rounds like a crashed one, and "
+                       "the report gives the number of such arm-runs per arm.",
                        "that its client reached N requests in flight over its pilot requests after the warm-up, the "
                        "further prompts included where the arm sends them (over the warm-up only for an arm that "
                        "sends none),",
