@@ -95,6 +95,7 @@ import re
 import socket
 import os
 import shlex
+import queue
 import signal
 import subprocess
 import random
@@ -1379,11 +1380,53 @@ if MODEL2_SUFFIX:
 elif MODEL2_DROP or MODEL2_ARCH or MODEL_ARCH:
     sys.exit("BENCH_MODEL2_DROP, BENCH_MODEL_ARCH and BENCH_MODEL2_ARCH are Phase N's: they need "
              "BENCH_MODEL2_SUFFIX")
-if N_BUILD and not MODEL2_SUFFIX:
+# Phase P (bench/P_HARNESS.md, item 2): Phase N's build and Qwen4 file alone, a thinking state per arm and
+# requests in flight. An arm's name is Phase N's Qwen4 arm with at most one Phase P suffix, the outermost
+# of all: `-think0` (thinking off, one request in flight) or `-c<N>` (N requests in flight, thinking on).
+P_RUN = os.environ.get("BENCH_P_RUN", "").strip().lower()
+if P_RUN not in ("", "on", "off"):
+    sys.exit(f"BENCH_P_RUN={P_RUN!r} is not on or off")
+P_RUN = P_RUN == "on"
+P_THINK0 = "-think0"
+if P_RUN and not N_BUILD:
+    sys.exit("BENCH_P_RUN=on is Phase P's, on Phase N's build: it needs BENCH_N_BUILD=on")
+if P_RUN and MODEL2_SUFFIX:
+    sys.exit("BENCH_P_RUN=on runs Qwen4's file alone: BENCH_MODEL2_SUFFIX and BENCH_ALT_MODEL2 are Phase N's")
+if N_BUILD and not MODEL2_SUFFIX and not P_RUN:
     sys.exit("BENCH_N_BUILD=on is Phase N's: it needs BENCH_MODEL2_SUFFIX and BENCH_ALT_MODEL2")
 
 
 def parse_arm(arm: str) -> dict | None:
+    """Under BENCH_P_RUN=on, Phase P's suffix first (`p_parse_arm`); else `parse_stream_arm`."""
+    return p_parse_arm(arm) if P_RUN else parse_stream_arm(arm)
+
+
+def p_parse_arm(arm: str) -> dict | None:
+    """Phase P: `parse_stream_arm` of the name without its Phase P suffix, with `think` (False for a
+    `-think0` name) and `concurrency` (the N of a `-c<N>` suffix, 2 to CONC_MAX, else None). The inner
+    name may carry no `-c<N>` of its own: a level is Phase P's suffix alone."""
+    name, think, conc = arm, True, None
+    if name.endswith(P_THINK0) and len(name) > len(P_THINK0):
+        name, think = name[:-len(P_THINK0)], False
+    else:
+        m = re.fullmatch(r"(.+)-c([0-9]+)", name)
+        if m:
+            if not re.fullmatch(r"[1-9][0-9]*", m.group(2)) or not 2 <= int(m.group(2)) <= CONC_MAX:
+                return None
+            name, conc = m.group(1), int(m.group(2))
+    p = parse_stream_arm(name)
+    if p is None or p.get("concurrency"):
+        return None
+    return {**p, "concurrency": conc, "think": think}
+
+
+def arm_thinks(arm: str) -> bool:
+    """Phase P: False for a `-think0` arm; True for every other arm and outside Phase P."""
+    p = parse_arm(arm)
+    return not (P_RUN and p is not None and p.get("think") is False)
+
+
+def parse_stream_arm(arm: str) -> dict | None:
     """`parse_model_arm`, and under BENCH_STREAM=on `streamed`: false for an arm
     whose name ends with BENCH_NOSTREAM_SUFFIX, resolved first, a real arm
     winning as at every step. Without BENCH_STREAM the dict is as it was, so a
@@ -2215,11 +2258,13 @@ def n_warmup_problem(inst: dict) -> str | None:
     return None
 
 
-def n_pilot_facts(pid: int) -> dict:
+def n_pilot_facts(pid: int, think: bool = True) -> dict:
     """Phase N's load pilot (bench/N_HARNESS.md, item 4), read once a server has answered its
     warm-up: the server's resident memory and the host's available memory, in MiB, and the end
     of the prompt the server renders for the first prompt (`/apply-template`), which the control
-    compares with the opening the file's own template gives. Nothing timed."""
+    compares with the opening the file's own template gives. Nothing timed. Phase P: with `think`
+    False (a -think0 arm) the prompt is rendered with the template variable its requests carry, and
+    the control looks for an empty think block at its end; `rendered_think` says which."""
     out: dict = {"rss_mib": None, "host_available_mib": None, "rendered_tail": None, "error": None}
     try:
         m = re.search(r"^VmRSS:\s+(\d+) kB", Path(f"/proc/{pid}/status").read_text(), re.M)
@@ -2229,8 +2274,14 @@ def n_pilot_facts(pid: int) -> dict:
     except OSError as e:
         out["error"] = f"{type(e).__name__}: {e}"
     _, sysmsg, usermsg = PROMPTS[0]
-    body = json.dumps({"messages": [{"role": "system", "content": sysmsg},
-                                    {"role": "user", "content": usermsg}]}).encode()
+    tb: dict = {"messages": [{"role": "system", "content": sysmsg}, {"role": "user", "content": usermsg}]}
+    if not think:
+        if not P_RUN:
+            raise ValueError("a prompt rendered with thinking off is Phase P's (BENCH_P_RUN=on)")
+        tb["chat_template_kwargs"] = {"enable_thinking": False}
+    if P_RUN:
+        out["rendered_think"] = think
+    body = json.dumps(tb).encode()
     try:
         req = urllib.request.Request(f"http://127.0.0.1:{PORT}/apply-template", data=body,
                                      headers={"Content-Type": "application/json"})
@@ -2665,7 +2716,7 @@ def check_driver() -> None:
 
 
 def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_DEFAULT,
-         stream: bool = False) -> dict:
+         stream: bool = False, think: bool = True, slot: int | None = None) -> dict:
     """`user` is a string for a single turn, or a list of message dicts for a
     real multi-turn exchange. The v1 set only ever used the first form, which is
     why its `multi_turn_1` / `multi_turn_2` tags are two independent single-turn
@@ -2675,7 +2726,11 @@ def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_D
     streamed one (`stream`) for the stream and its usage, read by `chat_stream`;
     the non-streamed arm's body is the streamed one's with `stream` false and no
     `stream_options`; Phase J's (J_LONG) is Phase G's, with no `timings_per_token`.
-    Without BENCH_STREAM the body is every earlier run's."""
+    Without BENCH_STREAM the body is every earlier run's.
+
+    Phase P (BENCH_P_RUN=on): `think` False sends `chat_template_kwargs {"enable_thinking": false}`
+    (a `-think0` arm's request), and `slot` names the slot the request is sent to (`id_slot`, the
+    worker's at N in flight); both are refused outside Phase P."""
     turns = user if isinstance(user, list) else [{"role": "user", "content": user}]
     body = {
         "model": "retest",
@@ -2704,6 +2759,14 @@ def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_D
         body["cache_prompt"] = CACHE_PROMPT == "on"
     if THINK == "off":
         body["chat_template_kwargs"] = {"enable_thinking": False}
+    if not think:
+        if not P_RUN:
+            raise ValueError("thinking off per request is Phase P's (BENCH_P_RUN=on)")
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    if slot is not None:
+        if not P_RUN:
+            raise ValueError("a request's slot is Phase P's (BENCH_P_RUN=on)")
+        body["id_slot"] = slot
     if IGNORE_EOS or hardcap:
         # Force this request to generate exactly MAX_TOKENS.
         #
@@ -3827,7 +3890,9 @@ G_PILOT_SERVER = ("instance", "server_pid", "argv", "server_log", "server_identi
                   "server_log_facts", "ctx_facts", "server_log_sha256", "server_log_lines_scrubbed",
                   # Phase N's pilot alone has these (bench/N_HARNESS.md, item 4): the registration
                   # keeps each server's time from its start to ready
-                  "n_pilot", "n_ready_s")
+                  "n_pilot", "n_ready_s",
+                  # Phase P's (bench/P_HARNESS.md, item 2): counts, no time
+                  "slot_counts", "slot_problems", "kv_unified", "degrade_lines")
 G_PILOT_CRASH_DROP = ("t_request_s", "since_ready_s")
 # the load pilot's memory sampler takes a reading every this many seconds
 PEAK_INTERVAL_S = 0.5
@@ -4393,6 +4458,464 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
     return res
 
 
+# ------------------------------------------------------------------ Phase P ----
+# bench/P_HARNESS.md, item 2: one server an arm-run, N workers drawing from one queue in the file's
+# order, each with its own slot; a crash is one event for the server instance.
+
+# a task's lines at -lv 4 (tools/server/server-context.cpp at 4897f076): the slot that took it, and its
+# own draft counts, printed by `print_timing` when it ends
+P_PROCESSING = re.compile(r"\bid\s+(\d+) \| task (\d+) \| processing task, is_child = 0")
+P_DRAFT_ACC = re.compile(r"\bid\s+(\d+) \| task (\d+) \| draft acceptance = [0-9.]+ \(\s*(\d+) accepted /\s*(\d+) "
+                         r"generated\)")
+P_ACC_POS = re.compile(r"\bid\s+(\d+) \| task (\d+) \|\s+acc per pos = \(([^)]*)\)")
+P_CUDA_ERROR = re.compile(r"CUDA error")
+# `initializing, n_slots = N, n_ctx_slot = M, kv_unified = 'false'` (server-context.cpp)
+P_KV_UNIFIED = re.compile(r"initializing, n_slots = \d+, n_ctx_slot = \d+, kv_unified = '([a-z]+)'")
+P_LOCAL = threading.local()
+
+
+def p_log_tasks(text: str) -> list[dict]:
+    """Every task a server processed, in the order it began: the slot that took it, `task.n_tokens`
+    (its `new prompt` line), the batch starts and checkpoints it logged and its own draft counts. A line
+    is a task's when it names the task's id. `Drafts may degrade` names no task, so with requests in
+    flight it cannot be placed: a task's `degrade_lines` is None, and the instance counts them
+    (`p_finish_instance`)."""
+    order: list[dict] = []
+    by: dict[int, dict] = {}
+    for ln in text.splitlines():
+        m = P_PROCESSING.search(ln)
+        if m:
+            t = {"slot": int(m.group(1)), "task": int(m.group(2)), "n_tokens": None, "batch_starts": [],
+                 "checkpoints": [], "degrade_lines": None, "draft_accepted": None, "draft_generated": None,
+                 "acc_per_pos": None}
+            order.append(t)
+            by[t["task"]] = t
+            continue
+        for rx, fill in ((G_NEW_PROMPT, lambda t, m: t.update(n_tokens=int(m.group(2)))),
+                         (G_CACHED, lambda t, m: t["batch_starts"].append(int(m.group(2)))),
+                         (G_CHECKPOINT, lambda t, m: t["checkpoints"].append(int(m.group(2))))):
+            m = rx.search(ln)
+            if m and int(m.group(1)) in by:
+                fill(by[int(m.group(1))], m)
+                break
+        else:
+            m = P_DRAFT_ACC.search(ln)
+            if m and int(m.group(2)) in by:
+                by[int(m.group(2))].update(draft_accepted=int(m.group(3)), draft_generated=int(m.group(4)))
+                continue
+            m = P_ACC_POS.search(ln)
+            if m and int(m.group(2)) in by:
+                by[int(m.group(2))]["acc_per_pos"] = [float(x) for x in m.group(3).split(",") if x.strip()]
+    return order
+
+
+def p_match_tasks(tasks: list[dict], rows: list[dict], failed: list[dict]) -> tuple[dict, dict]:
+    """Each answered row's task and each failed request's, by slot: a slot's first task is its
+    warm-up's, then its requests' in the order its worker sent them (a worker sends its next request
+    when its last has ended), a failed request last. ({row index: task}, {failed index: task})."""
+    rt, ft = {}, {}
+    for s in sorted({t["slot"] for t in tasks}):
+        ts = [t for t in tasks if t["slot"] == s][1:]
+        mine = sorted((i for i, r in enumerate(rows) if r.get("slot") == s), key=lambda i: rows[i]["t_start"])
+        for j, i in enumerate(mine):
+            if j < len(ts):
+                rt[i] = ts[j]
+        for j, i in enumerate(i for i, f in enumerate(failed) if f.get("slot") == s):
+            if len(mine) + j < len(ts):
+                ft[i] = ts[len(mine) + j]
+    return rt, ft
+
+
+def p_slot_problems(tasks: list[dict], rows: list[dict], failed: list[dict], n: int) -> list[str]:
+    """The log's `processing task` lines per slot against the record: each of the N slots took the
+    warm-up's request and then the requests the record holds for it, no other slot took any."""
+    out = []
+    logged = {}
+    for t in tasks:
+        logged[t["slot"]] = logged.get(t["slot"], 0) + 1
+    want = {s: 1 for s in range(n)}
+    for r in list(rows) + list(failed):
+        s = r.get("slot")
+        if not isinstance(s, int) or not 0 <= s < n:
+            out.append(f"a request of {r.get('tag')} names slot {s!r}, not one of the {n} slots")
+            continue
+        want[s] += 1
+    if logged != want:
+        out.append(f"the log's tasks per slot {dict(sorted(logged.items()))} are not the record's "
+                   f"{dict(sorted(want.items()))} (a warm-up a slot, then its requests)")
+    return out
+
+
+def p_crash_class(xid_codes: list[int] | None, cuda_error: bool, n4_lines: list[bool]) -> str:
+    """analysis/p_predictions.py's `crash_class` for one server instance (tests hold the two equal): O for
+    any Xid but a lone 109, a CUDA error line, no Xid at all or a kernel log that could not be read
+    (None); else, with a lone Xid 109, P if any request in flight lacks its n - 4 line and D if every
+    one has it."""
+    xids = list(xid_codes) if xid_codes is not None else []
+    if xid_codes is None or not xids or any(x != 109 for x in xids) or cuda_error:
+        return "O"
+    return "P" if not all(n4_lines) else "D"
+
+
+def _p_worker_init(counter, lock) -> None:
+    """A Phase P worker: TERM and INT blocked (`_quiet_thread`), and its slot, the next of 0 to N - 1, set
+    once for the thread's life."""
+    _quiet_thread()
+    with lock:
+        P_LOCAL.slot = next(counter)
+
+
+def p_pool(n: int) -> cf.ThreadPoolExecutor:
+    import itertools
+    return cf.ThreadPoolExecutor(max_workers=n, initializer=_p_worker_init, initargs=(itertools.count(), threading.Lock()))
+
+
+P_PILOT_LONG = [t for t in os.environ.get("BENCH_P_PILOT_LONG", "").split(",") if t.strip()]
+if P_PILOT_LONG and not (P_RUN and LOAD_PILOT):
+    sys.exit("BENCH_P_PILOT_LONG is Phase P's load pilot's list: it needs BENCH_P_RUN=on and BENCH_LOAD_PILOT=on")
+
+
+def p_prompts_for(arm: str) -> list[tuple[str, str, str]]:
+    """An arm-run's requests in the order they are queued: the prompt file's (its first two in a load
+    pilot), and in a load pilot each MTP arm at N in flight then sends BENCH_P_PILOT_LONG's prompts."""
+    out = list(PROMPTS)
+    if LOAD_PILOT and arm_spec_type(arm) and arm_concurrency(arm) > 1:
+        have = {t for t, _, _ in out}
+        by = {t: x for x in H_ALL_PROMPTS for t in [x[0]]}
+        out += [by[t] for t in P_PILOT_LONG if t in by and t not in have]
+    return out
+
+
+def p_collapse_facts(r: dict) -> dict:
+    """The collapse detector of analysis/p_predictions.py on a response: its rule and repeat unit, counts and
+    text a load pilot may keep."""
+    P_ = _p_predictions()
+    rule = P_.collapse(r)
+    text = (r.get("reasoning_content") or "") + (r.get("content") or "")
+    unit = P_.repeat_unit(P_.tail(text, r.get("predicted_n") or 0)) if rule == "repeat" else None
+    return {"collapse": rule, "collapse_unit": unit}
+
+
+_P_PRED = None
+
+
+def _p_predictions():
+    """analysis/p_predictions.py, imported once when first needed."""
+    global _P_PRED
+    if _P_PRED is None:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
+        import p_predictions as _pp  # noqa: E402
+        _P_PRED = _pp
+    return _P_PRED
+
+
+_D_REPORT = None
+
+
+def _d_report():
+    """analysis/d_report.py, whose `full_load_window` is family F's measure, imported once when first needed."""
+    global _D_REPORT
+    if _D_REPORT is None:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
+        import d_report as _dr  # noqa: E402
+        _D_REPORT = _dr
+    return _D_REPORT
+
+
+def p_finish_instance(arm: str, rep: int, inst: dict, rows: list[dict], failed: list[dict] | None = None) -> list[dict]:
+    """`_g_finish_instance` for Phase P: each row's log facts from its own task, found by its slot; the log's
+    tasks per slot against the record; the step counts per request from the statistics line at one in
+    flight, and from each task's own `draft acceptance` line at every level. Returns the tasks."""
+    failed = failed or []
+    lp = OUT / inst["server_log"]
+    text = lp.read_text(errors="replace") if lp.is_file() else ""
+    inst["server_log_facts"] = server_log_facts(text, arm_spec_check(arm))
+    if inst.get("server_identity") is not None:
+        inst["identity_problems"] = check_identity(arm, rep, inst["server_identity"],
+                                                   inst.get("server_lib_sha256") or {}, healthy=bool(rows),
+                                                   instance=inst.get("instance"))
+    inst["ctx_facts"] = g_ctx_facts(text, CTX)
+    inst.pop("log_parts_unanswered", None)
+    tasks = p_log_tasks(text)
+    rt, _ = p_match_tasks(tasks, rows, failed)
+    for i, r in enumerate(rows):
+        t = rt.get(i)
+        r.update(g_row_facts(r, t))
+        r["log_task"] = t["task"] if t else None
+        r["log_draft_accepted"] = t["draft_accepted"] if t else None
+        r["log_draft_generated"] = t["draft_generated"] if t else None
+        r["log_acc_per_pos"] = t["acc_per_pos"] if t else None
+    n = arm_concurrency(arm)
+    counts = log_request_counts(text, len(rows), 1) if arm_spec_type(arm) and n == 1 else None
+    for r, c in zip(sorted(rows, key=lambda r: r["t_start"]), counts or []):
+        r.update(c)
+    inst["log_request_counts_paired"] = (counts is not None) if arm_spec_type(arm) and n == 1 else None
+    inst["degrade_lines"] = sum(G_DEGRADE in ln for ln in text.splitlines())
+    m = P_KV_UNIFIED.findall(text)
+    inst["kv_unified"] = m[-1] if m else None
+    inst["slot_counts"] = {str(s): sum(1 for t in tasks if t["slot"] == s) for s in sorted({t["slot"] for t in tasks})}
+    inst["slot_problems"] = p_slot_problems(tasks, rows, failed, n)
+    if LOAD_PILOT and lp.is_file():
+        inst["server_log_lines_scrubbed"] = g_scrub_pilot_log(lp)
+    inst["server_log_sha256"] = sha256(str(lp)) if lp.is_file() else None
+    return tasks
+
+
+def run_arm_p(arm: str, rep: int, results: list) -> dict:
+    """One Phase P arm-run: one server, no resume. The server is warmed up with N streamed requests at once,
+    one a slot; then N workers, each sending its slot as `id_slot`, draw the requests from one queue in the
+    file's order, a worker sending its next request when its last has ended. A request that fails on a dead
+    server is a crash: no further request is sent, the requests in flight end, and the crash is one event for
+    the server instance (`p_crash_class`), the arm-run left to be run again whole. A request unanswered
+    within its limit while its server lives is a hang (`g_hang`). An HTTP error or a broken stream from a live
+    server ends the arm-run as a crash does (class O: no Xid)."""
+    extra = ARMS[arm_base(arm)]
+    n = arm_concurrency(arm)
+    think = arm_thinks(arm)
+    limit = REQUEST_LIMITS["all"] if REQUEST_LIMITS else REQUEST_TIMEOUT_DEFAULT
+    timeout = REQUEST_TIMEOUT_DEFAULT if LOAD_PILOT else limit
+    gate_clocks = zeroed_gate_clocks(CRASH_GATE)
+    prompts = p_prompts_for(arm)
+    res: dict = {"arm": arm, "repeat": rep, "block": BLOCK, "p_run": True, "resume": False,
+                 "crash_gate": CRASH_GATE, "offsets_zeroed": gate_clocks, "concurrency": n, "think": think,
+                 "ctx": arm_ctx(arm), "argv": None, "cpus_requested": arm_cpus(arm) or None,
+                 "threads": int(THREADS) if THREADS else None, "gpu_before": nvidia_smi(),
+                 "vram_temp_before": vram_temp(), "servers": [], "crashed": [], "rows": [], "unsent": [],
+                 "left_for_retry": [], "unanswered": [], "queued": [t for t, _, _ in prompts]}
+    mem_peak = PeakMemory().start() if LOAD_PILOT else None
+    t_arm0 = time.perf_counter()
+    log_path = OUT / "server_logs" / f"{arm}__rep{rep}__s1.log"
+    inst = {"instance": 1, "server_log": str(log_path.relative_to(OUT)), "t_start_unix": time.time()}
+    res["servers"].append(inst)
+    check_driver()
+    mem_before = gpu_mem_used_mib()
+    proc = start_server(extra, log_path, args_of_arm=extra, cpus=arm_cpus(arm),
+                        n_parallel=arm_own_concurrency(arm), arm_env=arm_env_of(arm),
+                        server_bin=arm_server_bin(arm), model=arm_target(arm))
+    inst.update(server_pid=proc.pid, argv=proc._cmd)  # type: ignore[attr-defined]
+    res["argv"] = proc._cmd  # type: ignore[attr-defined]
+    # the record's own list, so a hang's or a crash's record written mid-run holds every row so far
+    rows: list[dict] = res["rows"]
+    failed: list[dict] = []
+    sent: list[dict] = []
+    lock = threading.Lock()
+    stop = threading.Event()
+    phase, err = None, None
+    pool = None
+    ended = False
+    try:
+        try:
+            inst["ready_s"] = wait_health(PORT, proc=proc)
+            if LOAD_PILOT:
+                inst["n_ready_s"] = inst["ready_s"]
+            inst["ready_perf"] = time.perf_counter()
+            inst["wall_offset"] = _wall_offset()
+            props = server_props(PORT)
+        except Exception as e:  # noqa: BLE001 - not ready, or exited before
+            phase, err = "startup", e
+        if phase is None:
+            inst.update(server_identity=dict(server_identity(log_path), props=props),
+                        server_lib_sha256=_server_lib_hashes(arm_server_bin(arm)),
+                        server_mapped=_mapped_objects(proc.pid),
+                        server_loaded_commit=server_identity(log_path).get("commit"),
+                        server_env=_runtime_env(proc.pid), cpus_allowed=_cpus_allowed(proc.pid))
+            pool = p_pool(n)
+
+            def warm() -> dict:
+                slot = P_LOCAL.slot
+                t0 = time.perf_counter()
+                try:
+                    chat("You are concise.", "Warm up with a few sentences about the weather.", hardcap=False,
+                         timeout=REQUEST_TIMEOUT_DEFAULT, stream=True, think=think, slot=slot)
+                    return {"slot": slot, "ok": True, "t_start": t0, "t_end": time.perf_counter()}
+                except Exception as e:  # noqa: BLE001
+                    return {"slot": slot, "ok": False, "error": f"{type(e).__name__}: {e}",
+                            "timeout": _is_timeout(e)}
+            t_wu0 = time.perf_counter()
+            # all N submitted before any returns: the pool starts a thread for each, so each holds its own slot
+            got = [f.result() for f in [pool.submit(warm) for _ in range(n)]]
+            slots = sorted(g["slot"] for g in got)
+            # how many were in flight at once: a count, from the warm-ups' own windows
+            inst["warmup"] = {"ok": all(g["ok"] for g in got) and slots == list(range(n)), "slots": slots,
+                              "requests": n, "in_flight": max_client_requests_in_flight([g for g in got if g["ok"]])}
+            if not all(g["ok"] for g in got):
+                inst["warmup"]["errors"] = [g["error"] for g in got if not g["ok"]]
+            if any(g.get("timeout") for g in got) and proc.poll() is None:
+                hung, proc = proc, None
+                pool.shutdown(wait=False, cancel_futures=True)
+                g_hang(res, results, arm, rep, "__warmup__", 1, 1, hung, inst, rows, REQUEST_TIMEOUT_DEFAULT,
+                       REQUEST_TIMEOUT_DEFAULT, t_wu0, mem_before)
+            if not all(g["ok"] for g in got):
+                phase, err = "warmup", RuntimeError("; ".join(inst["warmup"].get("errors") or []))
+            elif LOAD_PILOT:
+                inst["n_pilot"] = n_pilot_facts(proc.pid, think)
+        if phase is None:
+            why = n_warmup_problem(inst)
+            if why:
+                stopped, proc = proc, None
+                pool.shutdown(wait=False, cancel_futures=True)
+                inst["teardown"] = _g_stop(stopped, mem_before)
+                p_finish_instance(arm, rep, inst, rows)
+                _g_stop_run(res, "NO_WARMUP.json", {"arm": arm, "repeat": rep, "block": BLOCK, "tag": None,
+                                                    "attempt": 1, "instance": 1, "why": why}, 6, results)
+            q: "queue.Queue[int]" = queue.Queue()
+            for i in range(len(prompts)):
+                q.put(i)
+            live = proc
+
+            def work() -> None:
+                slot = P_LOCAL.slot
+                while not stop.is_set():
+                    try:
+                        i = q.get_nowait()
+                    except queue.Empty:
+                        return
+                    tag, sysmsg, usermsg = prompts[i]
+                    t_req0 = time.perf_counter()
+                    with lock:
+                        sent.append({"tag": tag, "slot": slot})
+                    try:
+                        r = chat(sysmsg, usermsg, hardcap=False, timeout=timeout, stream=True, think=think, slot=slot)
+                    except StreamBroken as e:
+                        # an HTTP error or a broken stream from a live server is one of Phase I's class O faults:
+                        # in Phase P it ends the arm-run as a crash does, never a row that does not count. The
+                        # other workers stop first: whether the server dies takes up to STREAM_EXIT_WAIT_S to tell
+                        stop.set()
+                        gone = stream_server_gone(live)
+                        with lock:
+                            failed.append({"tag": tag, "slot": slot, "kind": "crash", "t_req0": t_req0,
+                                           "error": f"StreamBroken: {e}", "server_alive": not gone})
+                        return
+                    except Exception as e:  # noqa: BLE001
+                        stop.set()
+                        kind = "hang" if _is_timeout(e) and live.poll() is None else "crash"
+                        with lock:
+                            failed.append({"tag": tag, "slot": slot, "kind": kind, "t_req0": t_req0,
+                                           "error": f"{type(e).__name__}: {e}"})
+                        return
+                    r.update(tag=tag, slot=slot, think=think, concurrency=n, attempt=1, server_instance=1,
+                             server_pid=live.pid, limit_s=limit, within_limit=r["wall_ms"] / 1000.0 <= limit,
+                             offsets_zeroed=gate_clocks, crash_gate=CRASH_GATE, block=BLOCK, streamed=True,
+                             since_ready_s=t_req0 - inst["ready_perf"])
+                    if LOAD_PILOT:
+                        r.update(p_collapse_facts(r))
+                    with lock:
+                        rows.append(r)
+                    if LOAD_PILOT:
+                        print(f"    [{arm} rep{rep} slot {slot} {tag:18s}] {r['predicted_n']:>4d}tok "
+                              f"{r.get('finish_reason')}", flush=True)
+                    else:
+                        _report(arm, rep, r)
+            for f in [pool.submit(work) for _ in range(n)]:
+                f.result()
+            pool.shutdown(wait=True)
+            pool = None
+            res["unsent"] = [t for t, _, _ in prompts if t not in {x["tag"] for x in sent}]
+            hangs = [f for f in failed if f["kind"] == "hang"]
+            if hangs:
+                h = hangs[0]
+                hung, proc = proc, None
+                g_hang(res, results, arm, rep, h["tag"], 1, 1, hung, inst, rows, limit, timeout, h["t_req0"],
+                       mem_before)
+            if failed:
+                phase, err = "request", RuntimeError(failed[0]["error"])
+        if phase is not None:
+            p_crash(res, results, arm, rep, proc, inst, rows, failed, sent, phase, err, mem_before)
+            proc = None
+        ended = True
+    finally:
+        held = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+        try:
+            if pool is not None:
+                pool.shutdown(wait=False, cancel_futures=True)
+            if proc is not None:
+                inst["teardown"] = stop_server(proc, baseline_mib=mem_before)
+                proc = None
+            if LOAD_PILOT and not ended and "server_log_sha256" not in inst:
+                lp = OUT / inst["server_log"]
+                if lp.is_file():
+                    inst["server_log_lines_scrubbed"] = g_scrub_pilot_log(lp)
+            if mem_peak is not None:
+                res["load_pilot"] = {**mem_peak.stop(), "arm_run_s": time.perf_counter() - t_arm0,
+                                     "peak_interval_s": PEAK_INTERVAL_S}
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, held)
+    if not res["crashed"]:
+        inst["wall_offset_end"] = _wall_offset()
+        p_finish_instance(arm, rep, inst, rows, failed)
+    rows.sort(key=lambda r: r["t_start"])
+    res["max_client_requests_in_flight"] = max_client_requests_in_flight(rows)
+    res["aggregate"] = aggregate_rate(rows)
+    # family F's measure: the rate while the server is full (analysis/d_report.py's own definition)
+    res["full_load_window"] = _d_report().full_load_window(rows)
+    res["gpu_after"] = nvidia_smi()
+    res["vram_temp_after"] = vram_temp()
+    res["server_pids"] = [s.get("server_pid") for s in res["servers"]]
+    return res
+
+
+def p_crash(res: dict, results: list, arm: str, rep: int, proc, inst: dict, rows: list[dict], failed: list[dict],
+            sent: list[dict], phase: str, err: BaseException, mem_before) -> None:
+    """A Phase P crash, one event for its server instance: the server stopped, its log and kernel log read,
+    each request in flight tied to its task by its slot and read for its n - 4 checkpoint, the exposure the
+    prompt tokens of every request the log shows was sent after the warm-ups, the class by
+    `p_crash_class`; the record written, then the crash gate run (a failure stops the run, exit 3)."""
+    pid = proc.pid
+    rc = proc.poll()
+    inst["teardown"] = _g_stop(proc, mem_before)
+    inst["wall_offset_end"] = _wall_offset()
+    lp = OUT / inst["server_log"]
+    text = lp.read_text(errors="replace") if lp.is_file() else ""
+    klog, kerr, xl = wait_xid_lines(pid, inst["t_start_unix"])
+    codes = sorted({int(G_XID.search(x).group(1)) for x in xl}) if xl is not None else None
+    tasks = p_finish_instance(arm, rep, inst, rows, failed)
+    _, ft = p_match_tasks(tasks, rows, failed)
+    in_flight = []
+    for i, f in enumerate(failed):
+        t = ft.get(i)
+        # a request sent but not in the log (it had not reached the server) lacks its n - 4 line, as the
+        # registered rule reads: "P if any request in flight at the crash lacks its n - 4 line"
+        n4 = bool(t and t["n_tokens"] is not None and (t["n_tokens"] - 4) in t["checkpoints"])
+        in_flight.append({"tag": f["tag"], "slot": f["slot"], "error": f["error"],
+                          "server_alive": f.get("server_alive"),
+                          "task": t["task"] if t else None, "log_n_tokens": t["n_tokens"] if t else None,
+                          "n4_checkpoint": n4})
+    # every CUDA error line in full (the first 20), so the report can tell #33673's illegal memory access
+    cuda_m = [ln.strip() for ln in text.splitlines() if P_CUDA_ERROR.search(ln)][:20]
+    cuda = bool(cuda_m)
+    cls = p_crash_class(codes, cuda, [x["n4_checkpoint"] for x in in_flight])
+    warm = {s: True for s in range(arm_concurrency(arm))}
+    after_warmup = []
+    for t in tasks:
+        if warm.pop(t["slot"], None):
+            continue
+        after_warmup.append(t)
+    alloc = bool(G_ALLOC_FAIL.search(text))
+    entry = {"arm": arm, "repeat": rep, "block": BLOCK, "server_instance": 1, "server_pid": pid, "phase": phase,
+             "error": f"{type(err).__name__}: {err}", "returncode": rc, "class": cls, "xid_lines": xl,
+             "xid_codes": codes, "kernel_log_read": klog is not None, "kernel_log_error": kerr,
+             "cuda_error_line": cuda, "cuda_error_lines": cuda_m, "in_flight": in_flight, "requests_sent": len(sent),
+             "requests_logged": len(after_warmup),
+             "exposure_prompt_tokens": sum(t["n_tokens"] or 0 for t in after_warmup),
+             "alloc_failure": alloc,
+             "load_failure": phase == "startup" and not alloc and not (codes and 109 in codes)}
+    res["crashed"].append(entry)
+    res["left_for_retry"] = [t for t in res["queued"]]
+    print(f"    [{arm} rep{rep} s1 {'CRASH':18s}] {phase}, class {cls}, {len(in_flight)} in flight", flush=True)
+    _g_write(res)
+    if CRASH_GATE:
+        gate = _g_gate(arm, rep, 1)
+        entry["crash_gate"] = gate
+        if gate.get("returncode") != 0:
+            (OUT / "CRASH_GATE_FAILED").write_text(f"{arm} rep{rep} s1\n")
+            _g_stop_run(res, "RUN_FAILED.json",
+                        {"problems": [f"after {arm} rep{rep} crashed, {' '.join(CRASH_GATE)} failed "
+                                      f"({gate.get('error') or 'exit ' + str(gate['returncode'])}), so the run "
+                                      f"stopped"], "stopped_by_crash_gate": True,
+                         "observed_arm_runs": len(results) + 1,
+                         "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, 3, results)
+
+
 def g_hang(res, results, arm, rep, tag, attempt, k, proc, inst, inst_rows, limit, timeout, t_req0,
            mem_before) -> None:
     """A hang: the server stopped, its log's facts read (a pilot's log scrubbed),
@@ -4404,7 +4927,7 @@ def g_hang(res, results, arm, rep, tag, attempt, k, proc, inst, inst_rows, limit
     pid = proc.pid
     inst["teardown"] = _g_stop(proc, mem_before)
     inst["wall_offset_end"] = _wall_offset()
-    _g_finish_instance(arm, rep, inst, inst_rows)
+    (p_finish_instance if P_RUN else _g_finish_instance)(arm, rep, inst, inst_rows)
     klog, kerr = read_kernel_log(inst["t_start_unix"] - 1)
     since = {"since_request_s": now - t_req0, "since_ready_s": now - inst["ready_perf"]}
     body = {"arm": arm, "repeat": rep, "block": BLOCK, "tag": tag, "attempt": attempt, "instance": k,
@@ -4435,6 +4958,10 @@ def g_scrub_pilot_log(path: Path) -> int:
     return n + len(lines) - len(kept)
 
 
+P_PILOT_ROW = ("slot", "think", "concurrency", "collapse", "collapse_unit", "log_draft_accepted",
+               "log_draft_generated")
+
+
 def g_pilot_row(r: dict) -> dict:
     out = {k: r.get(k) for k in G_PILOT_ROW}
     out["drafted_any"] = bool(r.get("draft_n"))
@@ -4447,6 +4974,10 @@ def g_pilot_row(r: dict) -> dict:
         final = ((s or {}).get("closing") or {}).get("timings")
         n = final.get("predicted_n") if isinstance(final, dict) else None
         out["j_unplaced"] = I_STREAM.unplaced(s.get("steps") or [], n) if s is not None else None
+    if P_RUN:
+        # Phase P: the request's slot and thinking state, the collapse detector's outcome and the task's
+        # own draft counts, counts and text, nothing timed
+        out.update({k: r.get(k) for k in P_PILOT_ROW})
     if MODEL_SUFFIX:
         # Phase M: whether the two files' baselines, and the two heads at each depth, give the
         # same text is recorded from the pilot; a hash of the text, nothing timed
@@ -4488,6 +5019,11 @@ def g_pilot_record(res: dict) -> dict:
     out.update(block=res.get("block"), resume=True, crash_gate=res.get("crash_gate"),
                offsets_zeroed=res.get("offsets_zeroed"), left_for_retry=res.get("left_for_retry"),
                unanswered=res.get("unanswered"), server_pids=res.get("server_pids"))
+    if P_RUN:
+        # Phase P: no resume, the arm's slots and thinking, its queue, and the counts of requests in flight
+        # (the aggregate rate is a time, and a pilot keeps none)
+        out.update({k: res.get(k) for k in ("p_run", "resume", "concurrency", "think", "queued", "unsent",
+                                             "max_client_requests_in_flight")})
     out["rows"] = [g_pilot_row(r) for r in res.get("rows") or []]
     out["servers"] = []
     for s in res.get("servers") or []:
@@ -4504,7 +5040,8 @@ def g_pilot_record(res: dict) -> dict:
     return out
 
 
-def validate_resume_run(out: Path, arms: list[str], repeats: int, results: list[dict]) -> list[str]:
+def validate_resume_run(out: Path, arms: list[str], repeats: int, results: list[dict],
+                        queued: bool = False) -> list[str]:
     """`validate_run` for arm-runs under BENCH_RESUME=on: every (arm, repeat) once,
     each instance's identity, teardown and log, every request answered (one
     left for retry, or unanswered in a pilot, is a problem), none not scheduled,
@@ -4538,14 +5075,19 @@ def validate_resume_run(out: Path, arms: list[str], repeats: int, results: list[
                                 f"after teardown against {td.get('mib_before')} before the server started")
             if healthy:
                 problems += log_problems({"arm": arm, "repeat": rep, "server_log_facts": s.get("server_log_facts"),
-                                          "max_client_requests_in_flight": 1})
+                                          "max_client_requests_in_flight":
+                                              res.get("max_client_requests_in_flight") if queued else 1})
         for t in res.get("left_for_retry") or []:
             problems.append(f"arm-run {arm} rep{rep}: {t} was left for retry")
         for t in res.get("unanswered") or []:
             problems.append(f"arm-run {arm} rep{rep}: {t} was not answered in four attempts")
         got = [r.get("tag") for r in rows]
-        if sorted(got) != sorted({t for t, _, _ in PROMPTS} - set(res.get("left_for_retry") or [])
-                                 - set(res.get("unanswered") or [])) or len(set(got)) != len(got):
+        # Phase P: an arm-run's own queue (a load pilot's MTP arms at N in flight send more than PROMPTS)
+        want = set(res.get("queued") or []) if queued else {t for t, _, _ in PROMPTS}
+        # a crashed Phase P arm-run is a problem of its own (`validate_p_run`), its rows partial
+        crashed_p = queued and bool(res.get("crashed"))
+        if not crashed_p and (sorted(got) != sorted(want - set(res.get("left_for_retry") or [])
+                                                    - set(res.get("unanswered") or [])) or len(set(got)) != len(got)):
             problems.append(f"arm-run {arm} rep{rep}: its rows are {got}, not one for each request answered")
         for r in rows:
             # Phase I: a streamed request that was not answered, or broke the registration's rules
@@ -4619,6 +5161,8 @@ def n_problems(arms: list[str]) -> list[str]:
     model families, every arm on the build's binary and on one of the two files."""
     if not N_BUILD:
         return []
+    if P_RUN:
+        return p_problems(arms)
     out = []
     if not STREAM or PROMPT_SET_NAME != "h100":
         out.append("BENCH_N_BUILD=on is Phase N's: BENCH_PROMPTS=h100 and BENCH_STREAM=on")
@@ -4646,6 +5190,84 @@ def n_problems(arms: list[str]) -> list[str]:
     if not D2T_LOG:
         out.append("BENCH_N_BUILD=on needs BENCH_D2T_LOG, the line a server logs when it trims its draft vocabulary")
     return out
+
+
+P_NO_FLAGS = ("-kvu", "--kv-unified", "--kv-unified-per-slot")
+
+
+def p_problems(arms: list[str]) -> list[str]:
+    """Phase P's settings (bench/P_HARNESS.md, item 2): Phase N's build and Qwen4 file, every request
+    streamed on the h100 prompts, no resume, one pinned slot at one in flight and N slots at N, no unified
+    cache, each arm Phase N's Qwen4 arm with at most one Phase P suffix."""
+    out = []
+    if not STREAM or PROMPT_SET_NAME != "h100":
+        out.append("BENCH_P_RUN=on is Phase P's: BENCH_PROMPTS=h100 and BENCH_STREAM=on")
+    if RESUME:
+        out.append("BENCH_P_RUN=on runs without BENCH_RESUME: with an arm at two or four in flight in the run no "
+                   "request is resumed, at any level, and a crashed arm-run is run again whole")
+    if not (PIN_SLOTS and CONCURRENCY == 1):
+        out.append("BENCH_P_RUN=on: an arm without -c<N> runs one slot (BENCH_PIN_SLOTS=on, BENCH_CONCURRENCY=1)")
+    if THINK != "on":
+        out.append("BENCH_P_RUN=on sets thinking per arm (-think0), never for the run: BENCH_THINK=on")
+    if os.path.realpath(SERVER) != os.path.realpath(ALT_SERVER):
+        out.append(f"BENCH_P_RUN=on runs one build: LLAMA_SERVER_BIN={SERVER} is not BENCH_ALT_SERVER_BIN")
+    if os.path.realpath(ALT_MODEL) != os.path.realpath(TARGET):
+        out.append("BENCH_P_RUN=on: MODEL_TARGET and BENCH_ALT_MODEL both name Qwen4's file")
+    for a in arms:
+        p = parse_arm(a)
+        if p is None:
+            continue
+        if not (p.get("alt_model") and p.get("alt_bin")):
+            out.append(f"BENCH_P_RUN=on: {a} is not Phase N's Qwen4 arm (ending {BIN_SUFFIX}{MODEL_SUFFIX}) "
+                       f"with a Phase P suffix")
+        if not arm_is_streamed(a):
+            out.append(f"BENCH_P_RUN=on streams every arm: {a} would not be")
+        if p.get("hardcap") or p.get("alt_pin"):
+            out.append(f"BENCH_P_RUN=on: {a} carries a hard-cap or pin suffix")
+    flags = [f.split("=", 1)[0] for f in COMMON_ARGS + SERVER_EXTRA]
+    flags += [f.split("=", 1)[0] for a in arms if parse_arm(a) for f in ARMS[arm_base(a)]]
+    bad = sorted(set(flags) & set(P_NO_FLAGS))
+    if bad:
+        out.append(f"BENCH_P_RUN=on runs a cache a slot: {', '.join(bad)} would unify it")
+    known = set(G_ALL_TAGS)
+    unknown = [t for t in P_PILOT_LONG if t not in known]
+    if unknown:
+        out.append(f"BENCH_P_PILOT_LONG names {', '.join(unknown)}, not in the prompt file")
+    if len(set(P_PILOT_LONG)) != len(P_PILOT_LONG):
+        out.append("BENCH_P_PILOT_LONG names a prompt twice")
+    if LOAD_PILOT and not P_PILOT_LONG:
+        out.append("a load pilot of BENCH_P_RUN=on sends each MTP arm at N in flight BENCH_P_PILOT_LONG's prompts too")
+    return out
+
+
+def validate_p_run(out: Path, arms: list[str], repeats: int, results: list[dict]) -> list[str]:
+    """`validate_resume_run` for Phase P's arm-runs, each one server: every request queued answered once (a
+    crashed arm-run is a problem, run again whole by the driver), the log's tasks per slot the record's, the
+    warm-up's N requests one a slot, no unified cache."""
+    problems = validate_resume_run(out, arms, repeats, results, queued=True)
+    for res in results:
+        arm, rep = res.get("arm"), res.get("repeat")
+        n = arm_concurrency(arm) if parse_arm(str(arm)) else None
+        for c in res.get("crashed") or []:
+            problems.append(f"arm-run {arm} rep{rep} crashed ({c.get('phase')}, class {c.get('class')})")
+        for s in res.get("servers") or []:
+            for x in s.get("slot_problems") or []:
+                problems.append(f"arm-run {arm} rep{rep}: {x}")
+            if s.get("kv_unified") != "false":
+                problems.append(f"arm-run {arm} rep{rep}: its log shows kv_unified {s.get('kv_unified')!r}, not 'false'")
+            w = s.get("warmup") or {}
+            if n is not None and w.get("slots") != list(range(n)):
+                problems.append(f"arm-run {arm} rep{rep}: its warm-ups went to slots {w.get('slots')}, not one to each "
+                                f"of the {n}")
+            # the client reached N in flight: a load pilot's baseline at four sends only two measured requests
+            if n is not None and w.get("in_flight") != n:
+                problems.append(f"arm-run {arm} rep{rep}: at most {w.get('in_flight')} of its {n} warm-ups were in "
+                                f"flight at once")
+        for r in res.get("rows") or []:
+            if r.get("think") is not arm_thinks(str(arm)):
+                problems.append(f"arm-run {arm} rep{rep} prompt {r.get('tag')}: sent with thinking "
+                                f"{'on' if r.get('think') else 'off'}")
+    return problems
 
 
 def k_problems(arms: list[str]) -> list[str]:
@@ -4939,9 +5561,10 @@ def h_problems(arms: list[str]) -> list[str]:
     out = []
     if KV != "q8_0" or CTX != "16384":
         out.append(f"BENCH_PROMPTS=h100 runs Phase A's argv: BENCH_KV=q8_0 at BENCH_CTX=16384, not {KV} at {CTX}")
-    if not RESUME:
+    # Phase P's own branch (`p_problems`): no resume, and its -c<N> arms
+    if not RESUME and not P_RUN:
         out.append("BENCH_PROMPTS=h100 needs BENCH_RESUME=on")
-    if not (PIN_SLOTS and CONCURRENCY == 1) or any(arm_own_concurrency(a) for a in arms if parse_arm(a)):
+    if not P_RUN and (not (PIN_SLOTS and CONCURRENCY == 1) or any(arm_own_concurrency(a) for a in arms if parse_arm(a))):
         out.append("BENCH_PROMPTS=h100 runs one slot, one request at a time: BENCH_PIN_SLOTS=on, "
                    "BENCH_CONCURRENCY=1 and no -c<N> arm")
     ub = sorted({a.split("=", 1)[0] for a in SERVER_EXTRA} & set(UB_FLAGS))
@@ -5401,7 +6024,11 @@ def main() -> None:
         **({"n_build": True, "model2_suffix": MODEL2_SUFFIX, "alt_target2": ALT_MODEL2,
             "alt_target2_files": [{"path": ALT_MODEL2, "sha256": sha256(ALT_MODEL2)}],
             "model2_drop": MODEL2_DROP, "arm_arch": {a: arm_arch(a) for a in arms}, "d2t_log": D2T_LOG}
-           if N_BUILD else {}),
+           if N_BUILD and not P_RUN else {}),
+        # Phase P: Qwen4's file alone, each arm's slots and thinking, no resume
+        **({"p_run": True, "arm_concurrency": {a: arm_own_concurrency(a) for a in arms},
+            "arm_think": {a: arm_thinks(a) for a in arms}, "p_pilot_long": list(P_PILOT_LONG)}
+           if P_RUN else {}),
         # Phase I: which arms stream, what every request adds, and where the client ran
         **({"stream": True, "nostream_suffix": NOSTREAM_SUFFIX or None,
             "arm_streamed": {a: arm_is_streamed(a) for a in arms},
@@ -5450,6 +6077,18 @@ def main() -> None:
         order = SCHEDULE[rep]
         print(f"\n=== repeat {rep}  order: {' -> '.join(order)} ===", flush=True)
         for arm in order:
+            if P_RUN:
+                try:
+                    res = run_arm_p(arm, rep, results)
+                except DriverGone as e:
+                    (OUT / "DRIVER_GONE.json").write_text(json.dumps(
+                        {"arm": arm, "repeat": rep, "reason": str(e)}, indent=2) + "\n")
+                    print(f"\n=== RUN STOPPED: {e} ===", flush=True)
+                    sys.exit(6)
+                rec = g_pilot_record(res) if LOAD_PILOT else res
+                results.append(rec)
+                _g_record_path(arm, rep).write_text(record_json(rec) + "\n")
+                continue
             if RESUME:
                 # Phase G: every crash already ran the crash gate, so none runs here
                 try:
@@ -5547,14 +6186,15 @@ def main() -> None:
             after["alt_target_files"] = files_hashed_once(target_files(ALT_MODEL), files_after)
         except (SystemExit, OSError) as e:
             after["alt_target_files"] = [{"error": str(e)}]
-    if N_BUILD:
+    if N_BUILD and not P_RUN:
         # Phase N: the second model's file, hashed at the end as at the start
         try:
             after["alt_target2_files"] = [{"path": ALT_MODEL2, "sha256": sha256(ALT_MODEL2)}]
         except (SystemExit, OSError) as e:
             after["alt_target2_files"] = [{"error": str(e)}]
     model_moved = moved_models(manifest, after)
-    problems = (validate_resume_run if RESUME else validate_run)(OUT, arms, REPEATS, results)
+    problems = (validate_p_run if P_RUN else validate_resume_run if RESUME else validate_run)(
+        OUT, arms, REPEATS, results)
     if model_moved:
         problems.append("a model file changed while the matrix ran: " + "; ".join(model_moved))
     stamp = {

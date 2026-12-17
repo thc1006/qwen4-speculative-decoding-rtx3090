@@ -1,0 +1,533 @@
+"""Phase P's harness (bench/P_HARNESS.md): the runner's Phase P arms, request bodies, workers and
+slots, the log's tasks, the crash classes, the hang and the load pilot's rows.
+
+No GPU and no real llama-server: the runner starts tests/fake_g_server.py (its `p` behaviour) in a
+copy of the repository, as tests.test_phase_n does, on Phase N's fake build and Qwen4's fake file,
+on a port of the test's own. Every test that concerns the arms loops over all eight.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+import tests.test_phase_n as TN
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "analysis"))
+import p_predictions as PP  # noqa: E402
+
+ARMS = list(PP.ARMS)
+MTP = [a for a in ARMS if a.startswith("spec-")]
+LEVEL = {a: int(a.rsplit("-c", 1)[1]) if a.rsplit("-", 1)[1] in ("c2", "c4") else 1 for a in ARMS}
+THINK0 = [a for a in ARMS if a.endswith("-think0")]
+WARM_UP = TN.WARM_UP
+
+
+def tearDownModule():
+    TN.tearDownModule()
+
+
+class PKit(TN.NKit):
+    """tests.test_phase_n.NKit for Phase P: Qwen4's file alone, BENCH_P_RUN=on, no resume, the fake server's
+    Phase P behaviour, and requests held long enough that those sent together overlap."""
+
+    def __init__(self, conf: dict | None = None):
+        super().__init__({"p": True, "p_delay_s": 0.25, "max_tokens": 16, **(conf or {})})
+
+    def env(self, **env) -> dict:
+        return super().env(**{"BENCH_P_RUN": "on", "BENCH_RESUME": "off", "BENCH_ALT_MODEL2": None,
+                              "BENCH_MODEL2_SUFFIX": None, "BENCH_MODEL2_DROP": None, "BENCH_MODEL_ARCH": None,
+                              "BENCH_MODEL2_ARCH": None, "BENCH_D2T_LOG": None, "BENCH_ARMS": ARMS[0], **env})
+
+    def bodies_of(self, pid: int) -> list[dict]:
+        """The bodies one fake server received, in the order it received them."""
+        f = self.state / "bodies.jsonl"
+        return [b for b in map(json.loads, f.read_text().splitlines()) if b.get("pid") == pid] if f.exists() else []
+
+
+_KIT = None
+_MOD = None
+
+
+def kit() -> PKit:
+    global _KIT
+    if _KIT is None:
+        _KIT = PKit()
+    return _KIT
+
+
+def module():
+    global _MOD
+    if _MOD is None:
+        _MOD = kit().load()
+    return _MOD
+
+
+def user_of(b: dict) -> str:
+    return next(m["content"] for m in b["messages"] if m["role"] == "user")
+
+
+# ------------------------------------------------------------------ names --
+class TheNames(unittest.TestCase):
+    def test_each_arm_resolves_with_its_level_thinking_and_argv(self):
+        m = module()
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                p = m.parse_arm(arm)
+                n = LEVEL[arm]
+                self.assertIsNotNone(p)
+                self.assertEqual(p["concurrency"], n if n > 1 else None)
+                self.assertEqual(p["think"], arm not in THINK0)
+                self.assertEqual(m.arm_thinks(arm), arm not in THINK0)
+                self.assertTrue(p["alt_model"] and p["alt_bin"] and p["streamed"])
+                self.assertEqual(m.arm_concurrency(arm), n)
+                self.assertEqual(m.arm_ctx(arm), str(PP.CTX * n))
+                cmd = m.arm_server_cmd(arm)
+                i = cmd.index("--parallel")
+                self.assertEqual(cmd[i + 1], str(n))
+                self.assertEqual(cmd[i + 2:i + 3] == ["-cb"], n > 1)
+                self.assertEqual(cmd[cmd.index("-c") + 1], str(PP.CTX * n))
+                self.assertFalse(set(cmd) & {"-kvu", "--kv-unified", "--kv-unified-per-slot"})
+                self.assertEqual(m.arm_base(arm), "spec-mtpe-n2" if arm in MTP else "baseline")
+
+    def test_a_name_that_does_not_read_one_way_is_refused(self):
+        m = module()
+        base = PP.BASE
+        for bad in (base + "-c1", base + "-c04", base + "-think0-c2", base + "-c2-think0", base + "-c17",
+                    "baseline-c2-u4897f07-mtp1207", base + "-think1"):
+            with self.subTest(name=bad):
+                self.assertIsNone(m.parse_arm(bad))
+        # a name that reads but is not one Phase P runs
+        self.assertIn("streams every arm: baseline-u4897f07-mtp1207-nostream-c2 would not be",
+                      "\n".join(m.arm_problems([base + "-nostream-c2"])))
+        self.assertIn(f"unknown arm '{base}-c1'", "\n".join(m.arm_problems([base + "-c1"])))
+
+    def test_outside_phase_p_its_suffixes_name_no_arm(self):
+        m = TN.module()
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                if arm != PP.BASE and arm != PP.MTP:
+                    self.assertIsNone(m.parse_arm(arm))
+                self.assertTrue(m.arm_thinks(arm))
+
+
+# -------------------------------------------------------------- refusals --
+class TheRefusals(unittest.TestCase):
+    def test_phase_p_needs_phase_ns_build_and_qwen4_alone(self):
+        k = kit()
+        k.refused(self, "BENCH_P_RUN=on is Phase P's, on Phase N's build", BENCH_N_BUILD="off")
+        k.refused(self, "BENCH_P_RUN=on runs Qwen4's file alone", BENCH_ALT_MODEL2=str(k.q36),
+                  BENCH_MODEL2_SUFFIX=TN.NP.SUFFIX36, BENCH_MODEL2_DROP=" ".join(TN.NP.Q4_FLAG),
+                  BENCH_MODEL_ARCH="a", BENCH_MODEL2_ARCH="b")
+        k.refused(self, "BENCH_P_RUN='maybe' is not on or off", BENCH_P_RUN="maybe")
+        k.refused(self, "BENCH_P_PILOT_LONG is Phase P's load pilot's list", BENCH_P_PILOT_LONG=k.tags(3)[2])
+
+    def test_each_setting_phase_p_needs(self):
+        k = kit()
+        cases = [({"BENCH_RESUME": "on"}, "BENCH_P_RUN=on runs without BENCH_RESUME"),
+                 ({"BENCH_PIN_SLOTS": "off"}, "an arm without -c<N> runs one slot"),
+                 ({"BENCH_THINK": "off"}, "BENCH_P_RUN=on sets thinking per arm"),
+                 ({"BENCH_SERVER_EXTRA": TN.TG.EXTRA + " -kvu"}, "BENCH_P_RUN=on runs a cache a slot: -kvu"),
+                 ({"BENCH_SERVER_EXTRA": TN.TG.EXTRA + " --kv-unified-per-slot"},
+                  "--kv-unified-per-slot would unify it"),
+                 ({"BENCH_LOAD_PILOT": "on", "BENCH_REQUEST_LIMITS": None},
+                  "sends each MTP arm at N in flight BENCH_P_PILOT_LONG's prompts too"),
+                 ({"BENCH_LOAD_PILOT": "on", "BENCH_REQUEST_LIMITS": None, "BENCH_P_PILOT_LONG": "nosuch"},
+                  "BENCH_P_PILOT_LONG names nosuch, not in the prompt file"),
+                 ({"BENCH_LOAD_PILOT": "on", "BENCH_REQUEST_LIMITS": None,
+                   "BENCH_P_PILOT_LONG": f"{k.tags(3)[2]},{k.tags(3)[2]}"}, "BENCH_P_PILOT_LONG names a prompt twice")]
+        for env, why in cases:
+            with self.subTest(env=env):
+                m = k.load(**env)
+                self.assertIn(why, "\n".join(m.arm_problems(ARMS)))
+        self.assertEqual(k.load().arm_problems(ARMS), [])
+        # the arms of no other phase
+        m = k.load()
+        self.assertIn("is not Phase N's Qwen4 arm", "\n".join(m.p_problems(["baseline-u4897f07"])))
+
+    def test_the_other_phases_refusals_stand(self):
+        # Phase N's runner still refuses no resume, its h100 runs still refuse -c<N> arms and no resume, and
+        # Phase N's build without its second model is still refused outside Phase P
+        n = TN.module()
+        probs = "\n".join(n.arm_problems([TN.NP.arm("qwen4", 0)]))
+        self.assertEqual(probs, "")
+        k = TN.kit()
+        m = k.load(BENCH_RESUME="off")
+        self.assertIn("BENCH_PROMPTS=h100 needs BENCH_RESUME=on", "\n".join(m.arm_problems([TN.NP.arm("qwen4", 0)])))
+        self.assertIn("BENCH_N_BUILD=on needs BENCH_RESUME=on", "\n".join(m.arm_problems([TN.NP.arm("qwen4", 0)])))
+        m = k.load()
+        self.assertIn("no -c<N> arm", "\n".join(m.h_problems(["baseline-c2-u4897f07-mtp1207"])))
+        k.refused(self, "BENCH_N_BUILD=on is Phase N's: it needs BENCH_MODEL2_SUFFIX", BENCH_ALT_MODEL2=None,
+                  BENCH_MODEL2_SUFFIX=None, BENCH_MODEL2_DROP=None, BENCH_MODEL_ARCH=None, BENCH_MODEL2_ARCH=None)
+
+
+# ------------------------------------------------------------------ body --
+class TheBody(unittest.TestCase):
+    def raised(self, fn, *a, **kw):
+        try:
+            fn(*a, **kw)
+        except Exception as e:  # noqa: BLE001 - the test asserts which
+            return e
+        return None
+
+    def test_thinking_off_and_a_slot_are_phase_ps_alone(self):
+        n = TN.module()
+        for why, call in (("a prompt rendered with thinking off is Phase P's", lambda: n.n_pilot_facts(1, False)),
+                          ("thinking off per request is Phase P's",
+                           lambda: n.chat("s", "u", hardcap=False, think=False, timeout=2)),
+                          ("a request's slot is Phase P's", lambda: n.chat("s", "u", hardcap=False, slot=0, timeout=2))):
+            with self.subTest(why=why):
+                e = self.raised(call)
+                self.assertIsInstance(e, ValueError, repr(e))
+                self.assertIn(why, str(e))
+
+
+# ------------------------------------------------------------- the log --
+LOG = """\
+0.01 I srv          init: initializing, n_slots = 2, n_ctx_slot = 16384, kv_unified = 'false'
+0.02 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+0.02 I slot launch_slot_: id  1 | task 1 | processing task, is_child = 0
+0.03 I slot   operator(): id  1 | task 1 | new prompt, n_ctx_slot = 16384, n_keep = 0, task.n_tokens = 30
+0.03 I slot   operator(): id  0 | task 0 | new prompt, n_ctx_slot = 16384, n_keep = 0, task.n_tokens = 31
+0.04 I slot create_check: id  0 | task 0 | created context checkpoint 1 of 32 (pos_min = 26, pos_max = 26, n_tokens = 27, size = 1 MiB)
+0.05 I slot launch_slot_: id  0 | task 7 | processing task, is_child = 0
+0.05 I slot   operator(): id  0 | task 7 | new prompt, n_ctx_slot = 16384, n_keep = 0, task.n_tokens = 100
+0.05 I slot   operator(): id  0 | task 7 | cached n_tokens = 0, memory_seq_rm [0, end)
+0.06 I slot launch_slot_: id  1 | task 9 | processing task, is_child = 0
+0.06 I slot   operator(): id  1 | task 9 | new prompt, n_ctx_slot = 16384, n_keep = 0, task.n_tokens = 200
+0.07 I slot create_check: id  1 | task 9 | created context checkpoint 2 of 32 (pos_min = 195, pos_max = 195, n_tokens = 196, size = 1 MiB)
+0.08 I slot print_timing: id  0 | task 7 | draft acceptance = 0.50000 (   10 accepted /    20 generated), mean len =  1.80
+0.08 I slot print_timing: id  0 | task 7 |      acc per pos = (0.700, 0.300)
+0.08 I spec common_specu: Drafts may degrade: task 9 | the draft context missed prompt positions
+"""
+
+
+class TheLogsTasks(unittest.TestCase):
+    def test_each_task_with_its_slot_and_lines(self):
+        m = module()
+        t = m.p_log_tasks(LOG)
+        self.assertEqual([(x["slot"], x["task"], x["n_tokens"]) for x in t], [(0, 0, 31), (1, 1, 30), (0, 7, 100),
+                                                                              (1, 9, 200)])
+        self.assertEqual(t[0]["checkpoints"], [27])
+        self.assertEqual(t[2]["batch_starts"], [0])
+        self.assertEqual((t[2]["draft_accepted"], t[2]["draft_generated"], t[2]["acc_per_pos"]), (10, 20, [0.7, 0.3]))
+        self.assertEqual(t[3]["checkpoints"], [196])
+        # the line names no task: it is the instance's, never a task's
+        self.assertEqual({x["degrade_lines"] for x in t}, {None})
+        self.assertEqual(t[1]["checkpoints"], [])
+
+    def test_rows_and_failed_requests_find_their_tasks_by_slot(self):
+        m = module()
+        t = m.p_log_tasks(LOG)
+        rows = [{"tag": "b", "slot": 1, "t_start": 2.0}, {"tag": "a", "slot": 0, "t_start": 1.0}]
+        rt, ft = m.p_match_tasks(t, rows, [])
+        self.assertEqual({rows[i]["tag"]: x["task"] for i, x in rt.items()}, {"a": 7, "b": 9})
+        rt, ft = m.p_match_tasks(t, [rows[1]], [{"tag": "b", "slot": 1}])
+        self.assertEqual((rt[0]["task"], ft[0]["task"]), (7, 9))
+        rt, ft = m.p_match_tasks(t, rows, [{"tag": "c", "slot": 0}])
+        self.assertEqual(ft, {})
+
+    def test_the_slots_count_against_the_record_both_ways(self):
+        m = module()
+        t = m.p_log_tasks(LOG)
+        rows = [{"tag": "a", "slot": 0}, {"tag": "b", "slot": 1}]
+        self.assertEqual(m.p_slot_problems(t, rows, [], 2), [])
+        self.assertEqual(m.p_slot_problems(t, rows[:1], [{"tag": "b", "slot": 1}], 2), [])
+        self.assertIn("are not the record's", "\n".join(m.p_slot_problems(t, [rows[0], {"tag": "b", "slot": 0}], [], 2)))
+        self.assertIn("are not the record's", "\n".join(m.p_slot_problems(t, rows[:1], [], 2)))
+        self.assertIn("names slot 2, not one of the 2 slots", "\n".join(m.p_slot_problems(t, [{"tag": "x", "slot": 2}],
+                                                                                           [], 2)))
+        self.assertIn("names slot None", "\n".join(m.p_slot_problems(t, [{"tag": "x"}], [], 2)))
+
+    def test_the_crash_class_is_the_registered_rule(self):
+        m = module()
+        for xids in ([], [109], [109, 109], [13], [109, 13], [31]):
+            for cuda in (False, True):
+                for n4 in ([], [True], [False], [True, False], [True, True], [False, False]):
+                    with self.subTest(xids=xids, cuda=cuda, n4=n4):
+                        self.assertEqual(m.p_crash_class(xids, cuda, n4), PP.crash_class(xids, cuda, False, n4))
+        self.assertEqual(m.p_crash_class(None, False, [True]), "O")
+        self.assertEqual(m.p_crash_class([109], False, [True, False]), "P")
+        self.assertEqual(m.p_crash_class([109], False, [True, True]), "D")
+        self.assertEqual(m.p_crash_class([109], True, [True, True]), "O")
+
+
+# --------------------------------------------------------------- arm-runs --
+class TheArmRuns(unittest.TestCase):
+    """The eight arms end to end on the fake server: thinking per arm, the queue, the workers' slots, the
+    warm-up a slot, the requests in flight and the log's tasks per slot."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.k = PKit()
+        cls.tags = cls.k.tags(6)
+        cls.p = cls.k.run(timeout=600, BENCH_ARMS=",".join(ARMS), BENCH_ONLY_TAGS=",".join(cls.tags))
+
+    def test_the_run_completes(self):
+        self.assertEqual(self.p.returncode, 0, self.p.stdout[-1500:] + self.p.stderr[-1500:])
+        self.assertTrue((self.k.out / "RUN_COMPLETE.json").exists())
+
+    def test_each_arm_sends_its_queue_in_the_files_order_with_its_thinking_and_slots(self):
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                n = LEVEL[arm]
+                r = self.k.record(arm, 0)
+                self.assertEqual((r.get("concurrency"), r.get("think"), r.get("p_run"), r.get("resume")), (n, arm not in THINK0,
+                                                                                          True, False))
+                self.assertEqual(r["queued"], self.tags)
+                self.assertEqual(sorted(x["tag"] for x in r["rows"]), sorted(self.tags))
+                self.assertEqual(r["crashed"], [])
+                self.assertEqual({x["think"] for x in r["rows"]}, {arm not in THINK0})
+                self.assertTrue(all(isinstance(x["slot"], int) and 0 <= x["slot"] < n for x in r["rows"]))
+                if n > 1:
+                    self.assertEqual({x["slot"] for x in r["rows"]}, set(range(n)))
+                s = r["servers"][0]
+                self.assertEqual(s["warmup"], {"ok": True, "slots": list(range(n)), "requests": n, "in_flight": n})
+                self.assertEqual(r["max_client_requests_in_flight"], n)
+                # the arm-run's aggregate and full-server window, each from its rows by its own definition
+                self.assertEqual(r["aggregate"]["requests"], len(self.tags))
+                self.assertEqual(r["aggregate"]["tokens"], sum(x["predicted_n"] for x in r["rows"]))
+                self.assertEqual(r.get("full_load_window"), TN.D.full_load_window(r["rows"]))
+                self.assertEqual(r["full_load_window"]["start"], min(x["t_start"] for x in r["rows"]))
+                if n == 1:
+                    self.assertEqual(r["full_load_window"]["interpolated"], 0)
+                self.assertEqual(s["slot_problems"], [])
+                self.assertEqual(s["kv_unified"], "false")
+                self.assertEqual(sum(s["slot_counts"].values()), n + len(self.tags))
+                # every row found its own task, and an MTP row its own draft counts
+                self.assertTrue(all(x["log_task"] is not None for x in r["rows"]))
+                self.assertTrue(all((x["log_draft_generated"] is not None) == (arm in MTP) for x in r["rows"]))
+                if n == 1 and arm in MTP:
+                    self.assertTrue(all(x.get("log_drafted") is not None for x in r["rows"]))
+                bodies = self.k.bodies_of(s["server_pid"])
+                self.assertEqual([user_of(b) for b in bodies[:n]], [WARM_UP] * n)
+                self.assertEqual(sorted(b.get("id_slot", -1) for b in bodies[:n]), list(range(n)))
+                self.assertEqual(sorted(user_of(b) for b in bodies[n:]), sorted(self.k.user(t) for t in self.tags))
+                # one queue in the file's order: at one in flight exactly that order, at N the first N together
+                sent = [user_of(b) for b in bodies[n:]]
+                want = [self.k.user(t) for t in self.tags]
+                if n == 1:
+                    self.assertEqual(sent, want)
+                else:
+                    self.assertEqual(set(sent[:n]), set(want[:n]))
+                    self.assertEqual(set(sent[-1:]) <= set(want[-n:]), True)
+                for b in bodies:
+                    self.assertEqual(b.get("chat_template_kwargs"),
+                                     {"enable_thinking": False} if arm in THINK0 else None)
+                    self.assertTrue(b["stream"])
+                    self.assertIn(b.get("id_slot"), range(n))
+                by_user = {user_of(b): b.get("id_slot") for b in bodies[n:]}
+                self.assertEqual({x["tag"]: x["slot"] for x in r["rows"]},
+                                 {t: by_user[self.k.user(t)] for t in self.tags})
+                # a thinking-off response carries no reasoning, a thinking-on one does
+                self.assertEqual({x["n_reasoning_chars"] > 0 for x in r["rows"]}, {arm not in THINK0})
+
+
+    def test_the_validator_passes_the_run_and_refuses_each_fault(self):
+        m = self.k.load(BENCH_ARMS=",".join(ARMS), BENCH_ONLY_TAGS=",".join(self.tags))
+        clean = [self.k.record(a, 0) for a in ARMS]
+        self.assertEqual(m.validate_p_run(self.k.out, ARMS, 1, clean), [])
+        t0, c2, c4 = ARMS.index(THINK0[0]), ARMS.index(PP.BASE + "-c2"), ARMS.index(PP.MTP + "-c4")
+
+        def flip_think(rs):
+            rs[t0]["rows"][1]["think"] = True
+
+        def kv(rs):
+            rs[c2]["servers"][0]["kv_unified"] = "true"
+
+        def slots(rs):
+            rs[c4]["servers"][0]["slot_problems"] = ["slot 3 logged 2 tasks"]
+
+        def warm(rs):
+            rs[c2]["servers"][0]["warmup"]["slots"] = [0, 0]
+
+        def warm_serial(rs):
+            rs[c4]["servers"][0]["warmup"]["in_flight"] = 1
+
+        def crashed(rs):
+            rs[c4]["crashed"] = [{"phase": "request", "class": "D"}]
+
+        def in_flight(rs):
+            rs[c4]["max_client_requests_in_flight"] = 3
+
+        def row(rs):
+            rs[c2]["rows"].pop()
+
+        def ctx(rs):
+            rs[c2]["servers"][0]["server_log_facts"]["n_slots"] = 1
+
+        cases = [(flip_think, f"arm-run {THINK0[0]} rep0 prompt {clean[t0]['rows'][1]['tag']}: sent with thinking on"),
+                 (kv, f"arm-run {ARMS[c2]} rep0: its log shows kv_unified 'true', not 'false'"),
+                 (slots, f"arm-run {ARMS[c4]} rep0: slot 3 logged 2 tasks"),
+                 (warm, f"arm-run {ARMS[c2]} rep0: its warm-ups went to slots [0, 0], not one to each of the 2"),
+                 (warm_serial, f"arm-run {ARMS[c4]} rep0: at most 1 of its 4 warm-ups were in flight at once"),
+                 (crashed, f"arm-run {ARMS[c4]} rep0 crashed (request, class D)"),
+                 (in_flight, f"arm-run {ARMS[c4]} rep0: at most 3 client requests were in flight, not 4"),
+                 (row, f"arm-run {ARMS[c2]} rep0: its rows are"),
+                 (ctx, f"arm-run {ARMS[c2]} rep0: its server log shows n_slots 1")]
+        for fault, why in cases:
+            with self.subTest(fault=fault.__name__):
+                rs = json.loads(json.dumps(clean))
+                fault(rs)
+                self.assertIn(why, "\n".join(m.validate_p_run(self.k.out, ARMS, 1, rs)))
+
+
+class TheLogAgainstTheRecord(unittest.TestCase):
+    """A server whose log does not match what the client sent: the run is refused."""
+
+    def test_a_unified_cache_in_the_log_is_refused(self):
+        k = PKit({"p_kv_unified": "true"})
+        p = k.run(timeout=300, BENCH_ARMS=PP.BASE + "-c2", BENCH_ONLY_TAGS=",".join(k.tags(3)))
+        self.assertEqual(p.returncode, 1, p.stdout[-800:] + p.stderr[-800:])
+        self.assertEqual(k.record(PP.BASE + "-c2", 0)["servers"][0]["kv_unified"], "true")
+        self.assertIn(f"arm-run {PP.BASE}-c2 rep0: its log shows kv_unified 'true', not 'false'", p.stdout)
+
+    def test_a_server_that_puts_requests_on_other_slots_is_refused(self):
+        for arm in (PP.BASE + "-c2", PP.MTP + "-c4"):
+            with self.subTest(arm=arm):
+                k = PKit({"p_slot_ignore": True})
+                p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(k.tags(5)))
+                self.assertEqual(p.returncode, 1, p.stdout[-800:] + p.stderr[-800:])
+                n = LEVEL[arm]
+                s = k.record(arm, 0)["servers"][0]
+                self.assertEqual(s["slot_counts"], {"0": n + 5})
+                self.assertIn(f"arm-run {arm} rep0: the log's tasks per slot {{0: {n + 5}}} are not the record's",
+                              p.stdout)
+
+
+class TheCrashes(unittest.TestCase):
+    """A crash at any level: one event for the server instance, every request in flight read for its n - 4
+    line, the class as registered, the exposure and the arm-run left to be run again whole."""
+
+    def crash(self, arm: str, **rule) -> tuple:
+        k = PKit({"p_delay_s": 0.6})
+        tags = k.tags(6)
+        k.set_conf(rules=[k.rule(tags[2], "crash", **rule)])
+        p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
+        return k, tags, p, k.record(arm, 0)
+
+    def test_every_arm_a_crash_with_the_cuda_line_is_class_o(self):
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                k, tags, p, r = self.crash(arm, xid=[109], n4=True)
+                self.assertEqual(p.returncode, 1, p.stdout[-800:] + p.stderr[-800:])
+                self.assertTrue((k.out / "RUN_FAILED.json").exists())
+                self.assertIn(f"arm-run {arm} rep0 crashed (request, class O)",
+                              (k.out / "RUN_FAILED.json").read_text())
+                self.assertEqual(len(r["crashed"]), 1)
+                c = r["crashed"][0]
+                self.assertEqual((c["class"], c["cuda_error_line"], c["xid_codes"]), ("O", True, [109]))
+                self.assertTrue(any(x.endswith("CUDA error: unspecified launch failure") for x in c["cuda_error_lines"]))
+                n = LEVEL[arm]
+                self.assertEqual(len(c["in_flight"]), n)
+                self.assertEqual({x["slot"] for x in c["in_flight"]}, set(range(n)))
+                self.assertIn(tags[2], [x["tag"] for x in c["in_flight"]])
+                self.assertEqual(r["left_for_retry"], tags)
+                # no request was sent after the crash
+                self.assertEqual(c["requests_sent"], len(r["rows"]) + n)
+                self.assertEqual(sorted(r["unsent"]), sorted(set(tags) - {x["tag"] for x in r["rows"]}
+                                                             - {x["tag"] for x in c["in_flight"]}))
+                # a request sent at the moment of the crash may not have reached the log: what was logged is
+                # every answered request and the in-flight ones the log names, the crashing one among them
+                logged = [x for x in c["in_flight"] if x["task"] is not None]
+                self.assertIn(tags[2], [x["tag"] for x in logged])
+                self.assertEqual(c["requests_logged"], len(r["rows"]) + len(logged))
+                self.assertTrue(all(x["log_n_tokens"] is None and x["n4_checkpoint"] is False
+                                    for x in c["in_flight"] if x["task"] is None))
+                self.assertEqual(c["exposure_prompt_tokens"],
+                                 sum(x["log_n_tokens"] for x in r["rows"]) + sum(x["log_n_tokens"] for x in logged))
+
+    def test_at_two_and_four_in_flight_the_classes_p_and_d(self):
+        for arm in [a for a in ARMS if LEVEL[a] > 1]:
+            with self.subTest(arm=arm, cls="D"):
+                k, tags, p, r = self.crash(arm, xid=[109], n4=True, cuda=False, crash_after_s=0.3)
+                self.assertEqual(len(r["crashed"]), 1, r["crashed"])
+                c = r["crashed"][0]
+                self.assertEqual([x["n4_checkpoint"] for x in c["in_flight"]], [True] * LEVEL[arm])
+                self.assertTrue(all(x["task"] is not None for x in c["in_flight"]))
+                self.assertEqual((c["class"], c["cuda_error_line"], c["cuda_error_lines"]), ("D", False, []))
+            with self.subTest(arm=arm, cls="P"):
+                k, tags, p, r = self.crash(arm, xid=[109], n4=False, cuda=False, crash_after_s=0.3)
+                self.assertEqual(len(r["crashed"]), 1, r["crashed"])
+                c = r["crashed"][0]
+                hit = next(x for x in c["in_flight"] if x["tag"] == tags[2])
+                self.assertFalse(hit["n4_checkpoint"])
+                self.assertEqual(c["class"], "P")
+            with self.subTest(arm=arm, cls="O"):
+                k, tags, p, r = self.crash(arm, xid=[109, 13], n4=True, cuda=False, crash_after_s=0.3)
+                self.assertEqual([x.get("class") for x in r["crashed"]], ["O"])
+
+
+    def test_an_error_from_a_live_server_ends_the_arm_run_and_nothing_more_is_sent(self):
+        for arm in (PP.BASE, PP.BASE + "-c2", PP.MTP + "-c4"):
+            with self.subTest(arm=arm):
+                k = PKit()
+                tags = k.tags(8)
+                k.set_conf(rules=[k.rule(tags[1], "status_500")])
+                p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
+                self.assertEqual(p.returncode, 1, p.stdout[-800:] + p.stderr[-800:])
+                r = k.record(arm, 0)
+                self.assertEqual(len(r["crashed"]), 1, r["crashed"])
+                c = r["crashed"][0]
+                self.assertEqual((c["class"], c["xid_codes"]), ("O", []))
+                self.assertEqual([(x["tag"], x["server_alive"]) for x in c["in_flight"]], [(tags[1], True)])
+                self.assertIn("HTTP 500", c["in_flight"][0]["error"])
+                # the workers in flight finish their requests and send no other
+                # (at one in flight the first request is answered before the second is sent)
+                n = max(LEVEL[arm], 2)
+                self.assertEqual(sorted(x["tag"] for x in r["rows"]), sorted(set(tags[:n]) - {tags[1]}))
+                self.assertEqual(r["unsent"], tags[n:])
+                self.assertEqual(c["requests_sent"], n)
+
+
+class TheHang(unittest.TestCase):
+    def test_a_request_unanswered_within_its_limit_on_a_live_server_stops_the_run(self):
+        for arm in [a for a in ARMS if LEVEL[a] > 1] + [ARMS[0]]:
+            with self.subTest(arm=arm):
+                k = PKit()
+                tags = k.tags(4)
+                k.set_conf(rules=[k.rule(tags[1], "hang")])
+                p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags),
+                          BENCH_REQUEST_LIMITS="all:3")
+                self.assertEqual(p.returncode, 4, p.stdout[-800:] + p.stderr[-800:])
+                h = json.loads((k.out / "HANG.json").read_text())
+                self.assertEqual((h["arm"], h["tag"], h["limit_s"]), (arm, tags[1], 3))
+                self.assertEqual(k.record(arm, 0)["hang"]["tag"], tags[1])
+
+
+class ThePilot(unittest.TestCase):
+    def test_the_pilots_requests_and_rows_in_every_arm(self):
+        k = PKit()
+        long_ = k.tags(8)[5:8]
+        p = k.run(timeout=600, BENCH_ARMS=",".join(ARMS), BENCH_LOAD_PILOT="on", BENCH_REQUEST_LIMITS=None,
+                  BENCH_P_PILOT_LONG=",".join(long_))
+        self.assertEqual(p.returncode, 0, p.stdout[-1500:] + p.stderr[-1500:])
+        first = k.tags(2)
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                r = k.record(arm, 0)
+                self.assertEqual((r.get("p_run"), r.get("resume"), r.get("concurrency"), r.get("think"), r.get("unsent")),
+                                 (True, False, LEVEL[arm], arm not in THINK0, []))
+                self.assertNotIn("aggregate", r)
+                want = first + (long_ if arm in MTP and LEVEL[arm] > 1 else [])
+                self.assertEqual(r["queued"], want)
+                self.assertEqual(sorted(x["tag"] for x in r["rows"]), sorted(want))
+                for x in r["rows"]:
+                    self.assertEqual((x["think"], x["concurrency"], x["collapse"], x["collapse_unit"]),
+                                     (arm not in THINK0, LEVEL[arm], None, None))
+                    self.assertIn(x["slot"], range(LEVEL[arm]))
+                    self.assertFalse({"wall_ms", "t_start", "t_end", "predicted_ms", "since_ready_s"} & set(x))
+                s = r["servers"][0]
+                self.assertEqual(s["warmup"]["in_flight"], LEVEL[arm])
+                # the first prompt rendered as the arm's requests are: an empty think block with thinking off
+                np_ = s.get("n_pilot") or {}
+                self.assertEqual(np_.get("rendered_think"), arm not in THINK0)
+                self.assertEqual(np_["rendered_tail"].endswith("<think>\n\n</think>\n\n"), arm in THINK0)
+                self.assertTrue(np_["rendered_tail"].rstrip("\n").endswith("</think>" if arm in THINK0 else "<think>"))
+                self.assertEqual(s["slot_problems"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
