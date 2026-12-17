@@ -161,8 +161,10 @@ class Adopted:
         return [(pid, parent) for pid, parent in found if pid not in self.before and pid not in kept]
 
     def stop(self, secs: float = 10.0, grace: float = 0.0) -> tuple[list[str], list[str]]:
-        """(the command lines of what it stopped, what is left); never raises, so that a cleanup in a
-        `finally` cannot hide the failure that brought it there. What would be stopped is first given
+        """(the command lines of what it stopped, what is left). It never raises on a system call's
+        error (OSError, ValueError), so that a cleanup in a `finally` cannot hide the failure that
+        brought it there; any other exception is a bug in this class, and it lets that through, so
+        that a broken cleanup is loud. What would be stopped is first given
         `grace` seconds to end by itself, the reaper still reaping. The pids it stopped, with their
         command lines, are added to self.stopped."""
         early = None if self.reaper.is_alive() or self.ending.is_set() else \
