@@ -8355,3 +8355,382 @@ record's other lines, from the commands' output, do not depend on it. The file
 stays as it is: the dated addendum to this section gives its sha256, and the
 driver checked the file against it before the load pilot and the run, so a
 changed byte would no longer be the record they checked.
+
+## Phase P: thinking off, and requests in flight, on Phase N's build
+
+Registered 2026-12-17, after Phase N's results and before any Phase P data: no
+Phase P run, smoke test or pilot had taken place when this was first
+committed, and no server of this build had run with more than one slot or with
+thinking off on this host. The harness is written after this text; what it
+must do is listed under "What the harness must do". Every planning figure
+below is printed by `analysis/p_predictions.py`, whose output is
+`analysis/p_predictions_output.md`, and `python3 analysis/p_predictions.py
+--section` prints this section whole. The row length and type of every tensor
+of Qwen4's new file are read from its GGUF headers by
+`analysis/diag/p_rows.py`, whose record is `docs/weights/p_rows.json`. Any
+later revision is listed at the end of this section with what had run by then.
+
+**Why.** Every phase so far but D2 and D3, which ran the old file on an older
+build, ran Qwen4 with thinking on and one request at a time. Phase N measured
+the new file's MTP gain at depth 2 on build 4897f076 one request at a time.
+This phase asks what that gain becomes with thinking off, and with two and
+four requests in flight.
+
+**Questions.** On Phase N's build, file and argv, at stock clocks and 420 W,
+on Phase H's 100 prompts with responses of up to 2,048 tokens, streamed:
+
+1. T1: MTP at depth 2 against no speculation with thinking off, one request at
+   a time: thinking off's gain.
+2. T2: the same with thinking on, Phase N's comparison in a new session.
+3. T3: T1's ratio over T2's, whether MTP gains more or less when the model
+   answers without reasoning first.
+4. F1 and F2: MTP at depth 2 against no speculation in the aggregate rate with
+   two and with four requests in flight.
+5. F3 and F4: F1's and F2's ratio over the same ratio at one request in
+   flight.
+
+None of the answers changes a setting of later phases (Decision).
+
+**The build, the file and the server.** Phase N's: upstream llama.cpp at
+4897f076248f6198d9d1f0679f5c2219156f9aa8, its build record and checks as Phase
+N's section and its addendum give them, and Qwen4's new file, the two files
+Phase N's section names with their sha256 and sizes. Every arm runs Phase N's
+argv for its Qwen4 arm of the same speculation (no speculation, or depth 2),
+with `-c 16384` and `--parallel 1` at one request in flight. An arm at N in
+flight adds `--parallel N -cb` and runs `-c 16384N`, so every slot keeps
+16,384 tokens, D3's form. No arm passes `-kvu` or `--kv-unified-per-slot`:
+with an explicit `--parallel` this build keeps a separate cache for each slot
+(`common/common.h` 607, `tools/server/server.cpp` 154).
+
+**Arms.** Eight, in one invocation of the driver:
+
+- `baseline-u4897f07-mtp1207` and `spec-mtpe-n2-u4897f07-mtp1207`: Phase N's
+  two Qwen4 arms, one request in flight, thinking on.
+- `baseline-u4897f07-mtp1207-think0` and
+  `spec-mtpe-n2-u4897f07-mtp1207-think0`: the same servers, thinking off.
+- `baseline-u4897f07-mtp1207-c2` and `spec-mtpe-n2-u4897f07-mtp1207-c2`: two
+  requests in flight, thinking on.
+- `baseline-u4897f07-mtp1207-c4` and `spec-mtpe-n2-u4897f07-mtp1207-c4`: four
+  requests in flight, thinking on.
+
+Each arm-run starts its own server. Thinking is set per request, but an
+arm-run is one treatment, so no server serves both states.
+
+**Thinking off.** Each request of a `-think0` arm carries
+`chat_template_kwargs {"enable_thinking": false}` (D2's method); the other
+arms carry no template variable, as in Phase N. Whether it took effect is read
+from each response's reasoning text, never from the prompt: a thinking-off
+request that returns reasoning text is left out with its prompt (Rules), and a
+thinking-on request with none is listed.
+
+**Requests in flight.** Every arm-run sends all 100 prompts once, in the
+file's order, from one queue that N client workers draw from; a worker sends
+its next request when its last one has ended. Worker w names slot w in every
+request (`"id_slot": w`), its id set once per thread by the pool's
+initializer, so the record holds each request's slot. The server log's
+per-slot `processing task` lines must agree with the records' counts per slot.
+The warm-up is N requests at once, one a slot, so every slot has served a
+request before the measured ones. An arm-run whose client never had N requests
+in flight is refused. A request whose first streamed token comes later than 3
+times its level's median is listed.
+
+**What this build does with more than one slot.** Speculation stays on: one
+MTP context serves every slot (`tools/server/server-context.cpp` 1540-1543,
+1568-1575). Each slot drafts for itself, but every drafting slot's step is
+decoded in one batch (`common/speculative.cpp` 2275 onwards), the target
+verifies every slot's tokens in one batch, and acceptance and rollback are per
+slot. After every target decode the server passes the whole batch, all slots'
+tokens, to the MTP context (`tools/server/server-context.cpp` 4758-4761), and
+`process()` runs it as one batch with no outputs. Upstream issues read on
+2026-12-17: #33673 (open since 2026-12-04), an illegal memory access under
+CUDA with MTP at depth 2 or more on this architecture, first reported with two
+slots, later with one, reproduced on a host with an RTX 3090 among its cards,
+with no fix merged; #34920 (open since 2026-12-16), Qwen4 collapsing into a
+repeated character under `-np 4 -kvu` once prompts pass one ubatch, at a
+commit this build holds; #30368 (open since 2026-10-12), MTP with
+`--kv-unified` and more than one slot failing on Metal; #34922 (open since
+2026-12-16), one slot's decode stalling while another prefills a long prompt.
+Of Phase H's prompts 5 pass 512 tokens on Qwen4 (Phase N: 36 to 774).
+
+**Schedule.** One 8 x 8 Williams square, eight blocks: the runner's rows over
+the arms in the order listed above (`bench/retest_runner.py`,
+`williams_square`), shuffled with Python's `random.Random(20261228)`, a seed
+no earlier phase or draft uses. `analysis/p_predictions_output.md` lists the
+blocks. The square balances position and first-order carryover over all eight
+arms, between levels too, which F3 and F4, contrasts within blocks, need. If
+the time estimate's low end (Cost) were past 8 h the phase would run six
+blocks of the square; it is not, so it runs eight.
+
+**Rules.** Phase N's "Rules", with Phase I's retry rounds, crash classes P, D
+and O and crash rule, apply, each MTP arm tested against its own baseline at
+the same level and thinking state, with these changes:
+
+- The runner resends a request on a new server one request at a time, so with
+  an arm at two or four in flight in the run no request is resumed, at any
+  level: a crashed arm-run is run again whole, in the retry rounds, as in D3.
+  A retried arm-run is compared with its own block's baseline at the same
+  level, and the report lists every retried block. At two and four in flight a
+  `Drafts may degrade` line, which names no task, makes the arm-run not count;
+  it is listed and run again in the retry rounds like a crashed one, and the
+  report gives the number of such arm-runs per arm.
+- At two and four in flight a crash is one event per server instance, however
+  many requests it ends, and its exposure is the prompt tokens of every
+  request sent in that attempt. It is classed by the server instance: O if any
+  Xid other than a lone 109 appears, or a CUDA error line, with or without a
+  lone Xid 109, or any other fault Phase I's class O lists (an abort or signal
+  without an Xid, an HTTP error from a live server, a server not ready within
+  300 s with no Xid 109); otherwise, with a lone Xid 109, P if any request in
+  flight at the crash lacks its `n - 4` line or none is in flight, and D if
+  there are requests in flight and every one has it. A request is in flight
+  when the server log shows its task launched and not finished: a warm-up
+  request is one, and a request the client has sent that the log does not show
+  is not. With none in flight, as at startup before any warm-up, the crash is
+  P, as Phase I's runner classed every crash before a measured request: it
+  read the `n - 4` line only for measured requests. Here a warm-up request in
+  flight is classed by its own `n - 4` line, so a crash during the warm-up can
+  be D, where Phase I's runner would have made it P; its prompt tokens add
+  nothing to the exposure, as in Phase I. A kernel log that cannot be read at
+  a crash makes it O, and the report flags the crash; it is left out of a
+  baseline's count, as in Phase I. Here a CUDA error line beside a lone Xid
+  109 is O, where Phase I would class it P or D, since at two and four in
+  flight it cannot be tied to one request. P counts against no arm, D and O
+  against the arm, as in Phase I. A crash with #33673's signature is reported
+  with that reference.
+- A request unanswered within 120 s while its server lives is a hang, the same
+  rule as Phase I's.
+- A prompt is left out of every comparison of family T if any counted request
+  for it fails Phase A's 32-token or ending rule (Phase N's rule), or if a
+  thinking-off request for it returns reasoning text. Each comparison needs,
+  for each prompt kept, 5 of the 8 blocks in which every request it uses
+  counted; with more than 10 of the 100 prompts left out for any of these
+  reasons or short of blocks, it is not judged. Family F counts every request
+  and leaves none out; F1 and F2 are judged only with at least 4 blocks
+  counted for both arms, F3 and F4 only with 4 blocks common to their arms and
+  every arm judged.
+- An arm failing the crash rule is not judged, nor any comparison that uses
+  it.
+
+No verdict is computed from a run that Phase N's rules would refuse, read with
+this section's arms; and none but the known negative's when the known negative
+fails or is not judged.
+
+**Collapse.** There is no known negative at two and four in flight, and a
+collapse, a response repeating itself to the cap with acceptance near 1,
+raises MTP's rate. A response collapses when, in its last 512 tokens, a unit
+of 1 to 16 characters repeats without a break over at least 256 characters, or
+when it accepted at least 0.95 of at least 256 drafted tokens. The records
+keep no token text, so the last 512 tokens are the last `len(text) x 512 /
+predicted_n` characters of the reasoning and the answer joined. The thresholds
+are fixed against Qwen4's 1,800 responses in Phase N, where neither rule fires
+(highest acceptance over that many drafted tokens 0.9048 at depth 2 and 0.8671
+at depth 3). In Qwen3.6's both fire, each on one prompt in all six blocks: the
+repeat rule on its baseline at `dolly10920_general_qa`, a greedy loop without
+speculation, and the acceptance rule at depth 2 on
+`dolly14035_information_extraction` (0.9679), an answer that copies the
+prompt. A collapse at two or four in flight is the model's own loop, listed
+and not counted, only if the same prompt also collapses in the same way in the
+1-in-flight thinking-on responses (`baseline-u4897f07-mtp1207` or
+`spec-mtpe-n2-u4897f07-mtp1207`) in at least one block: the same rule, and for
+the repeat rule a unit equal up to rotation (one is a cyclic shift of the
+other); for the acceptance rule only `spec-mtpe-n2-u4897f07-mtp1207` can
+supply the evidence, since a baseline drafts nothing. One that appears in the
+baseline at the same level but not at one in flight counts. Every collapse in
+an MTP arm is listed with its arm-run, and F1 to F4 are given with and without
+the arm-runs that hold a counted one; an F is judged only if no counted
+collapse occurred in its MTP arm.
+
+**Analysis.** Families, Bonferroni within each, none across them:
+
+- **Known negative:** Phase N's, over the four arms at one request in flight:
+  a pair of arm and prompt is judged with at least 5 blocks in which its
+  request counted and differs when its texts are not all the same; it holds
+  when at most 1 % of the judged pairs differ, and is not judged when more
+  than 10 prompts of an arm are not. At two and four in flight a request's
+  batch partners change between blocks, so the text need not repeat: the share
+  of prompts whose text is the same in every block, and the same as the arm's
+  at one in flight, is described.
+- **T** (98.33 %, three comparisons): T1, T2 and T3 by Phase H's estimator, as
+  Phase N: each request's decode rate `predicted_n / predicted_ms`, the log
+  ratio of two arms' requests for a prompt in one block, averaged over blocks
+  and then over prompts, with Phase A's prompt and block terms; T3 per prompt
+  and block over the blocks in which all four requests counted. Faster,
+  slower, or not shown.
+- **F** (98.75 %, four comparisons): the arm-run is the unit, since requests
+  in flight share verification batches. Its measure is D3's rate while the
+  server is full (`analysis/d_report.py`, `full_load_window`): tokens from the
+  first request sent until the queue is empty and the first worker goes idle,
+  over that time, a request still running then counted as if its tokens came
+  evenly over its decode time. For each block, the log ratio of MTP's rate to
+  no speculation's at the same level; the mean over blocks with a t-interval
+  on blocks - 1 degrees of freedom, which holds for these 100 prompts. F3 and
+  F4 divide by the same ratio at one in flight, read as the whole arm-run's
+  rate, prompt processing and the gaps between requests included (D3's
+  choice), whose window is the arm-run. That time is unmasked at one in flight
+  and partly masked at two and four, which moves F3 and F4 toward 1: in Phase
+  N MTP's gain over decode time was 1.3854 and over the whole arm-run 1.3711,
+  a factor of 1.010.
+- **Thinking off against thinking on**, the rates themselves: described, not
+  judged. The two generate different text of different length, and a decode
+  rate falls with context length, so a verdict would be about length.
+  Described: the no-speculation rates off over on, per prompt and over the
+  first k tokens of both responses (k the fewer, Phase N's reading); the
+  lengths; the time to the first answer chunk with thinking on against the
+  whole time with thinking off.
+
+Described, not judged: each request's own decode rate at two and four in
+flight, per prompt and pooled, a rate that depends on its batch partners,
+which the queue order sets (the file's last 7 prompts are HumanEval's, so the
+last requests of every arm-run share batches mostly with code prompts); per
+arm-run, the window's share of the arm-run's time, the tokens interpolated at
+its end and the queue order that ran; the whole arm-run's rate, tail included;
+acceptance by draft position, tokens a step and step cost; requests per slot;
+peak memory; clocks and power in decode windows; crashes by arm, class and
+server instance with their exposure; every Xid line; and Phase N's grading of
+GSM8K and HumanEval for all eight arms, each MTP arm's passes at two and four
+in flight beside its baseline's at the same level.
+
+**Where the kernels change.** Read in the build at 4897f076. An expert product
+leaves MMVQ above 8 tokens for every type this file's experts use (`mmvq.cuh`
+3, `mmvq.cu` 193-204, `mmq-few.cu` 1665-1666). A dense product with rows of
+2,048 values or more goes to the few-row MMQ from a width of its type
+(`mmq-few.cu` 1632 and 1668-1677, `mm.cu` 465, 498): Q3_K from 3, Q5_K from 3,
+IQ4_NL from 4, Q4_K from 4, Q6_K from 4, IQ3_S from 5, Q8_0 from 5 and IQ4_XS
+from 6. In `docs/weights/p_rows.json` (912 tensors over both files) the dense
+products that qualify are 10 Q5_K in the MTP layer, 30 Q5_K in the main
+layers, 1 Q6_K in the main layers and 261 Q8_0 in the main layers. A
+verification batch carries 3 tokens a sequence, the catch-up as many, a draft
+step one row a sequence; the catch-up computes the MTP layer before the output
+selection, so not `nextn.hc_head_down` or `output.weight` (`qwen4exp.cpp`
+675-687). What leaves MMVQ: no speculation at 1, target nothing; no
+speculation at 2, target nothing; no speculation at 4, target 30 Q5_K and 1
+Q6_K; MTP at 1, target 30 Q5_K, catch-up 9 Q5_K, draft nothing; MTP at 2,
+target 30 Q5_K, 1 Q6_K and 261 Q8_0, catch-up 9 Q5_K, draft nothing; MTP at 4,
+target 30 Q5_K, 1 Q6_K, 261 Q8_0 and 120 expert tensors, catch-up 9 Q5_K and 3
+expert tensors, draft 10 Q5_K and 1 Q6_K. So the baseline at four and MTP at
+every level change kernels for some products, and F1 to F4 each compare arms
+whose kernels differ in different products; described, not tested.
+
+**Decision.** None. The README's settings for thinking off and requests in
+flight, the old file at depth 1, stand; this phase does not run the old file.
+The README reports each verdict as a statement about the new file at depth 2
+on this build.
+
+**Predictions.** From `analysis/p_predictions.py`, a derivation and not
+evidence; the numbered list below is printed there word for word. Prediction
+2's range is Phase N's estimate, 1.4631, times exp(+/- z sqrt(2) se_N) at
+95 %, with se_N 0.01081 from Phase N's records: 1.4199 to 1.5077. Phase N's
+interval is not used as the range: it is wide for the prompt term, which this
+phase shares with Phase N, and says nothing of a session effect. Of se_N
+squared the prompts are 99.2 %, so a replication's own error is about 0.13 %;
+sqrt(2) se_N, 1.5 %, is an allowance for the session and its context. Phases A
+and A2, one build, file and prompts, gave gains within 0.001 of each other at
+every depth; Phase I against Phase N, a build change in it, moved depth 2's
+gain by 1.0167. The allowance is kept because this square, with arms in flight
+and thinking off between Phase N's two arms, is not Phase N's. Predictions 3
+and 5 to 7 are directions from D2 and D3, which ran the old file on another
+build; D3's numbers enter no prediction. With eight blocks at 98.75 %, a
+"faster" verdict at two or four in flight comes with probability 0.8 at a true
+gain of 1.006 if the per-block spread is D3's (0.39 %) and of 1.060 if it is
+qwen3.6's at four in flight (3.8 %); at that spread prediction 5 holds only
+above a gain of 1.060. The output lists the probabilities at gains from 1.01
+to 1.20.
+
+1. The known negative holds for the four 1-in-flight arms.
+2. T2: depth 2 is faster than no speculation with thinking on, and its
+   estimate rounds to 1.42 to 1.51.
+3. T1: depth 2 is faster than no speculation with thinking off.
+4. T3: no direction is predicted.
+5. F1 and F2: depth 2 is faster than no speculation at two and at four in
+   flight.
+6. F4: the gain at four in flight is below the gain at one (its interval below
+   1).
+7. F3: the gain at two in flight is below the gain at one (its interval below
+   1).
+
+Prediction 1 is scored on the counts, whatever the families give. Any other
+prediction is not scored when a comparison it uses is not judged or gives no
+verdict, or when it involves an arm that fails the crash rule; prediction 2's
+range is scored as in Phase N, on the point estimate rounded half up to two
+decimals, and a direction on the verdict.
+
+**Size and precision.** Family F's half-width on the log scale is 1.18 times
+the per-block SD of the log ratio (t 3.335, 7 degrees of freedom; 3.810 at 5):
+0.46 % at D3's spread, 4.5 % at qwen3.6's, and 2.4 % at the 2 % assumed for an
+interaction, as D3 assumed. Of family T, T2 is Phase N's comparison on the
+same prompts, whose half-width that section gives; T1 and T3 have none from
+Phase N, which ran no arm with thinking off.
+
+**Cost.** From Phase N's Qwen4 arms: an arm-run's requests took 10.3 min
+without speculation and 7.4 min at depth 2, and 17.7 s passed between one
+arm-run's last answer and the next one's first request. With thinking off the
+100 responses are bounded by Phase N's answers (388 tokens on average,
+estimated by their share of answer characters) and its whole responses (759),
+at its 123.5 tok/s: 5.2 to 10.2 min, and at depth 2 that over its gain of
+1.372, 3.8 to 7.5 min. At two and four in flight the rate is Phase N's times
+D3's aggregate factor without speculation, 1.49 at two (the geometric midpoint
+of 1 and 2.21, two lying midway between one and four on a log scale) and 2.21
+at four, plus a tail of 0.5 of a 2,048-token response at the level's rate a
+stream: 7.1 and 4.9 min; at depth 2 these over assumed gains of 1.25 and 1.17,
+5.7 and 4.2 min. D3's numbers enter this estimate only. A block takes 50.8 to
+59.5 min and the run 6.8 to 7.9 h; six blocks would take 5.1 to 6.0 h. The
+high end takes thinking-off responses as long as thinking-on ones. The build's
+checks, the pilot, crashes and retries add to it.
+
+**Load pilot.** Before the run, `D_PILOT=load-p1`, with the offsets at 0,
+starts each of the eight arms once with the run's argv and request bodies,
+warms it up and sends the first two prompts, and each MTP arm at two and four
+in flight 20 further prompts, those with the longest responses in Phase N,
+sent for crashes only. A check then confirms Phase N's pilot checks for every
+arm, except that each `-think0` arm's first prompt, rendered with the template
+variable (`/apply-template`), ends with an empty think block and its responses
+carry no reasoning text, in place of Phase N's opening and reasoning checks;
+and the acceptance check holds each MTP arm, the `-think0` and the in-flight
+arms too, over its first two prompts to Phase N's floor at depth 2: at least
+0.256, 0.5 times Qwen4's 0.513 over the same prompts in Phase I. It also
+confirms that each arm at N in flight logs N slots of 16,384 tokens and no
+unified cache, that its client reached N requests in flight over its pilot
+requests after the warm-up, the further prompts included where the arm sends
+them (over the warm-up only for an arm that sends none), that its slots'
+counts match the log, that the kernel log can be read, that no response
+collapses but by Collapse's exemption (the same prompt collapsing in the same
+way in the 1-in-flight thinking-on responses of the pilot or of Phase N, whose
+arms these are), and that peak memory stays at least 512 MiB under the
+24,123 MiB CUDA reports. It keeps counts and the checks' outcomes, not the
+timings of a request. 20 requests without a crash rule out, at 95 %, only a
+per-request crash rate above 0.139, so a clean pilot does not show #33673
+absent. A failed check is a fault of the harness: it is repaired and the pilot
+run again. A crash, a counted collapse or a server that does not start with
+more than one slot is not retried past: this phase then does not run as
+registered, and a dated revision is registered before any Phase P data.
+
+**What the harness must do.** Beyond what Phase N's harness does:
+
+- `D_RUN=p1` and `D_PILOT=load-p1` in `bench/run_d.sh`, the eight arms in one
+  8 x 8 Williams square, seed 20261228, the blocks checked against
+  `analysis/p_predictions_output.md`'s.
+- A thinking state per arm, the `-think0` suffix, in place of the run-wide
+  `BENCH_THINK`; and Phase P's own branch of the runner's checks for
+  `BENCH_PROMPTS=h100`, which now refuse `-c<N>` arms, thinking off and a run
+  without resume, keeping every other part of Phase N's argv and refusing
+  `-kvu` and `--kv-unified-per-slot`.
+- Streamed requests at N in flight, with Phase N's stream records (the first
+  token, the first answer chunk and the last reasoning chunk), where the
+  runner's `-c<N>` path now sends unstreamed requests.
+- The worker's slot: an id set by the pool's initializer, sent as `id_slot`
+  and recorded per row; the log's per-slot counts matched against the rows.
+- A preflight and a load pilot that confirm the kernel log can be read and
+  refuse the run otherwise.
+- The crash classes, exposure and retries of Rules at two and four in flight,
+  and the collapse detector and its exemption as Collapse states them, each
+  rule in `analysis/p_predictions.py` (`collapse`, `same_up_to_rotation`,
+  `counts_against`, `crash_class`) applied as it stands there.
+- The report, `analysis/p_report.py`, with the families, rules, decision,
+  predictions and the described figures, reusing `full_load_window`, which
+  reproduces its output byte for byte from the run's directory.
+- Tests that loop over all eight arms, and each new guard with a mutation in
+  `tests/mutate.py` that the suite kills.
+
+**Not in this phase.** The old file; depths other than 2; thinking off at two
+or four in flight; eight or more requests in flight; a unified cache; long
+prompts; responses past 2,048 tokens; the power limit; the clock offsets;
+Qwen3.6; the quality of the text beyond the described grading.

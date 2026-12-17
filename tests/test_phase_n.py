@@ -79,6 +79,14 @@ def record_text(clone: Path, commit: str = NP.BUILD_COMMIT, tree: str = REAL_TRE
     return "\n".join(lines)
 
 
+def into_n(text: str, extra: str) -> str:
+    """PREREGISTRATION.md with `extra` at the end of Phase N's section: a later phase's section follows
+    it, so text added at the end of the file is not Phase N's."""
+    m = re.search(r"^## Phase N:.*?(?=^## |\Z)", text, re.M | re.S)
+    assert m
+    return text[:m.end()].rstrip("\n") + "\n\n" + extra.strip("\n") + "\n\n" + text[m.end():]
+
+
 def without_build_addendum(text: str) -> str:
     """The registration without the build's dated addendum (`### 2026-12-15: the build's record`), so a
     test can give the record of a fake build of its own."""
@@ -240,7 +248,7 @@ class TheBuildsRecord(unittest.TestCase):
             NB.registered(with_addendum(once, "56" * 32, tree).replace(f"the build's tree is `{tree}`", "x", 1))
         self.assertIn("gives the build record's sha256 2 times, not once", str(e.exception))
         with self.assertRaises(NB.RecordError) as e:
-            NB.registered(once + f"\nAnd the build's tree is `{'78' * 20}`.\n")
+            NB.registered(into_n(once, f"And the build's tree is `{'78' * 20}`."))
         self.assertIn("gives the build's tree 2 times, not once", str(e.exception))
         with self.assertRaises(NB.RecordError) as e:
             NB.registered(once.replace(f"the build's tree is `{tree}`", "x"))
@@ -387,7 +395,7 @@ class ThePlan(unittest.TestCase):
         line = f"`{FILES['qwen36']['path']}`, sha256 `{FILES['qwen36']['sha256']}`, 18,209,036,576 bytes"
         self.assertEqual(PLAN.section(text).count(line), 1)
         with self.assertRaises(SystemExit) as e:
-            PLAN.files(text + f"\n\n### 2026-12-16: again\n\n{line}.\n")
+            PLAN.files(into_n(text, f"### 2026-12-16: again\n\n{line}."))
         self.assertIn("2 times, not once", str(e.exception))
         other = text.replace(FILES["qwen36"]["sha256"], "0" * 64)
         with self.assertRaises(SystemExit) as e:
@@ -458,7 +466,7 @@ class TheNames(unittest.TestCase):
                                                         "--spec-type", "draft-mtp"])
         self.assertNotIn("--spec-type", reg[NP.arm("qwen36", 0)])
         text = (ROOT / NP.PREREG).read_text(encoding="utf-8")
-        for other, count in (("## Phase N: x\n\nno argv here\n", 0), (text + "\n" + NB.phase_n_section(text)[3:], 2)):
+        for other, count in (("## Phase N: x\n\nno argv here\n", 0), (into_n(text, NB.phase_n_section(text)[3:]), 2)):
             try:
                 got = AC.registered_n_argv(NP, other)
                 self.fail(f"an argv stated {count} times was read: {sorted(got)}")

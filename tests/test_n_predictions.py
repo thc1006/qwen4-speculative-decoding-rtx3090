@@ -680,10 +680,12 @@ class TheSection(unittest.TestCase):
         before = text[:i]
         self.assertEqual(before.rfind("\n## "), before.rfind("\n## Phase K:"))
         after = text[i + 1 + len(section()):]
-        # nothing after it but its results: the next phase widens this to its own heading, as this phase did
-        # Phase K's
+        # nothing after it but its results and erratum, then Phase P's section: the next phase widens this to
+        # its own heading, as this phase did Phase K's
         self.assertTrue(after.startswith("\n" + RESULTS), after[:40])
-        self.assertNotIn("\n## ", after)
+        self.assertEqual(after.count("\n## "), 1)
+        self.assertEqual(after[after.index("\n## "):].split("\n")[1], "## Phase P: thinking off, and requests in "
+                         "flight, on Phase N's build")
 
     def test_every_decimal_in_the_section_is_one_the_output_prints(self):
         out = set(DECIMAL.findall(OUTPUT.read_text(encoding="utf-8")))
