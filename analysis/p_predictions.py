@@ -331,12 +331,15 @@ def counts_against(level_hit: dict, one_in_flight: list[dict]) -> bool:
 
 
 def crash_class(xids: list[int], cuda_error: bool, other_fault: bool, n4_lines: list[bool]) -> str:
-    """A crash at 2 or 4 in flight, by its server instance: O for any Xid but a lone 109, a CUDA error line
-    (with or without a lone Xid 109), or Phase I's other O faults; else, with a lone Xid 109, P if any
-    request in flight lacks its n - 4 line and D if every one has it."""
+    """A crash at 2 or 4 in flight, by its server instance: O for any Xid but a lone 109, no Xid, a kernel
+    log that could not be read (None), a CUDA error line (with or without a lone Xid 109), or Phase I's
+    other O faults; else, with a lone Xid 109, D if there are requests in flight and every one has its
+    n - 4 line, P otherwise. `n4_lines` has one entry for each request in flight: a task the server log
+    shows launched and not finished, a warm-up's included. With none, as at startup, the crash is P, as
+    Phase I classed a crash with no request: no request, no n - 4 line; `all` of nothing never makes D."""
     if not xids or any(x != 109 for x in xids) or cuda_error or other_fault:
         return "O"
-    return "P" if not all(n4_lines) else "D"
+    return "D" if n4_lines and all(n4_lines) else "P"
 
 
 def mmid_limit(t: str) -> int:
@@ -835,8 +838,12 @@ def section(v: dict, preds: list[str]) -> str:
         "by the server instance: O if any Xid other than a lone 109 appears, or a CUDA error line, with or "
         "without a lone Xid 109, or any other fault Phase I's class O lists (an abort or signal without an "
         "Xid, an HTTP error from a live server, a server not ready within 300 s with no Xid 109); otherwise, "
-        "with a lone Xid 109, P if any request in flight at the crash lacks its `n - 4` line and D if every "
-        "one has it. Here a CUDA error line beside a lone Xid 109 is O, where Phase I would class it P or D, "
+        "with a lone Xid 109, P if any request in flight at the crash lacks its `n - 4` line or none is in "
+        "flight, and D if there are requests in flight and every one has it. A request is in flight when the "
+        "server log shows its task launched and not finished: a warm-up request is one, and a request the "
+        "client has sent that the log does not show is not. With none in flight, as at startup, the crash "
+        "is P, as Phase I classed a crash before any request (no request, no `n - 4` line). A kernel log "
+        "that cannot be read at a crash makes it O, and the report flags the crash. Here a CUDA error line beside a lone Xid 109 is O, where Phase I would class it P or D, "
         "since at two and four in flight it cannot be tied to one request. P counts against no arm, D and O "
         "against the arm, as in Phase I. A crash with #33673's signature is reported with that reference.",
         f"- A request unanswered within {HANG_S} s while its server lives is a hang, the same rule as Phase "
@@ -994,8 +1001,10 @@ def section(v: dict, preds: list[str]) -> str:
         f"prompts to Phase N's floor at depth 2: at least {v['pilot_acc']['floor']}, {v['pilot_acc']['half']} "
         f"times Qwen4's {v['pilot_acc']['share']} over the same prompts in Phase I. It also confirms "
         "that each arm at N in flight logs N slots of "
-        f"{CTX:,} tokens and no unified cache, that its client reached N requests in flight and its slots' "
-        "counts match the log, that no response collapses but by Collapse's exemption (the same prompt "
+        f"{CTX:,} tokens and no unified cache, that its client reached N requests in flight over its pilot "
+        "requests after the warm-up, the further prompts included where the arm sends them (over the "
+        "warm-up only for an arm that sends none), that its slots' counts match the log, that the kernel log "
+        "can be read, that no response collapses but by Collapse's exemption (the same prompt "
         "collapsing in the same way in the 1-in-flight thinking-on responses of the pilot or of Phase N, "
         "whose arms these are), and that peak memory stays at least "
         f"{N.MARGIN_MIB} MiB under the {N.CUDA_MIB:,} MiB CUDA reports. It keeps counts and the checks' "
@@ -1017,6 +1026,7 @@ def section(v: dict, preds: list[str]) -> str:
         "requests.",
         "- The worker's slot: an id set by the pool's initializer, sent as `id_slot` and recorded per row; "
         "the log's per-slot counts matched against the rows.",
+        "- A preflight and a load pilot that confirm the kernel log can be read and refuse the run otherwise.",
         "- The crash classes, exposure and retries of Rules at two and four in flight, and the collapse "
         "detector and its exemption as Collapse states them, each rule in `analysis/p_predictions.py` "
         "(`collapse`, `same_up_to_rotation`, `counts_against`, `crash_class`) applied as it stands there.",

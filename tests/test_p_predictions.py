@@ -216,6 +216,15 @@ class TheRules(unittest.TestCase):
         self.assertEqual(P.crash_class([], False, True, [False]), "O")
         self.assertEqual(P.crash_class([], True, False, [True]), "O")
         self.assertEqual(P.crash_class([109, 109], False, False, [False]), "P")
+        # no request in flight (at startup): P, as Phase I classed a crash before any request; never a
+        # vacuous D, and O for anything O already covers
+        self.assertEqual(P.crash_class([109], False, False, []), "P")
+        self.assertEqual(P.crash_class([109], True, False, []), "O")
+        self.assertEqual(P.crash_class([109], False, True, []), "O")
+        self.assertEqual(P.crash_class([109, 13], False, False, []), "O")
+        # a kernel log that could not be read is O whatever the requests in flight
+        for n4 in ([], [True], [False], [True, True]):
+            self.assertEqual(P.crash_class(None, False, False, n4), "O")
 
     def test_the_thresholds(self):
         self.assertFalse(P.moves("IQ4_XS", 2048, 8, True))
@@ -365,6 +374,30 @@ class TheSentences(unittest.TestCase):
     def time_row(self, label: str) -> tuple[str, str]:
         m = out_line(rf"^\| {re.escape(label)} \| {self.N} \| {self.N} \|$")
         return m.group(1), m.group(2)
+
+    def test_the_decisions_on_crashes_and_the_pilots_checks_are_stated(self):
+        # in the registered section and in the section the script prints, each once
+        p = subprocess.run([sys.executable, str(ROOT / "analysis" / "p_predictions.py"), "--section"], cwd=ROOT,
+                           capture_output=True, timeout=300, env=ENV)
+        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace")[-400:])
+        for where, s in (("PREREGISTRATION.md", self.sec()), ("the script", joined(p.stdout.decode("utf-8")))):
+            with self.subTest(where=where):
+                self.stated(s)
+
+    def stated(self, s: str) -> None:
+        for phrase in ("A request is in flight when the server log shows its task launched and not finished: a "
+                       "warm-up request is one, and a request the client has sent that the log does not show is not.",
+                       "With none in flight, as at startup, the crash is P, as Phase I classed a crash before any "
+                       "request (no request, no `n - 4` line).",
+                       "A kernel log that cannot be read at a crash makes it O, and the report flags the crash.",
+                       "that its client reached N requests in flight over its pilot requests after the warm-up, the "
+                       "further prompts included where the arm sends them (over the warm-up only for an arm that "
+                       "sends none),",
+                       "that the kernel log can be read,",
+                       "- A preflight and a load pilot that confirm the kernel log can be read and refuse the run "
+                       "otherwise."):
+            with self.subTest(phrase=phrase[:40]):
+                self.assertEqual(s.count(phrase), 1)
 
     def test_the_time_sentences(self):
         n = self.N

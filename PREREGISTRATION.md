@@ -8477,11 +8477,17 @@ the same level and thinking state, with these changes:
   lone Xid 109, or any other fault Phase I's class O lists (an abort or signal
   without an Xid, an HTTP error from a live server, a server not ready within
   300 s with no Xid 109); otherwise, with a lone Xid 109, P if any request in
-  flight at the crash lacks its `n - 4` line and D if every one has it. Here a
-  CUDA error line beside a lone Xid 109 is O, where Phase I would class it P
-  or D, since at two and four in flight it cannot be tied to one request. P
-  counts against no arm, D and O against the arm, as in Phase I. A crash with
-  #33673's signature is reported with that reference.
+  flight at the crash lacks its `n - 4` line or none is in flight, and D if
+  there are requests in flight and every one has it. A request is in flight
+  when the server log shows its task launched and not finished: a warm-up
+  request is one, and a request the client has sent that the log does not show
+  is not. With none in flight, as at startup, the crash is P, as Phase I
+  classed a crash before any request (no request, no `n - 4` line). A kernel
+  log that cannot be read at a crash makes it O, and the report flags the
+  crash. Here a CUDA error line beside a lone Xid 109 is O, where Phase I
+  would class it P or D, since at two and four in flight it cannot be tied to
+  one request. P counts against no arm, D and O against the arm, as in Phase
+  I. A crash with #33673's signature is reported with that reference.
 - A request unanswered within 120 s while its server lives is a hang, the same
   rule as Phase I's.
 - A prompt is left out of every comparison of family T if any counted request
@@ -8674,18 +8680,20 @@ and the acceptance check holds each MTP arm, the `-think0` and the in-flight
 arms too, over its first two prompts to Phase N's floor at depth 2: at least
 0.256, 0.5 times Qwen4's 0.513 over the same prompts in Phase I. It also
 confirms that each arm at N in flight logs N slots of 16,384 tokens and no
-unified cache, that its client reached N requests in flight and its slots'
-counts match the log, that no response collapses but by Collapse's exemption
-(the same prompt collapsing in the same way in the 1-in-flight thinking-on
-responses of the pilot or of Phase N, whose arms these are), and that peak
-memory stays at least 512 MiB under the 24,123 MiB CUDA reports. It keeps
-counts and the checks' outcomes, not the timings of a request. 20 requests
-without a crash rule out, at 95 %, only a per-request crash rate above 0.139,
-so a clean pilot does not show #33673 absent. A failed check is a fault of the
-harness: it is repaired and the pilot run again. A crash, a counted collapse
-or a server that does not start with more than one slot is not retried past:
-this phase then does not run as registered, and a dated revision is registered
-before any Phase P data.
+unified cache, that its client reached N requests in flight over its pilot
+requests after the warm-up, the further prompts included where the arm sends
+them (over the warm-up only for an arm that sends none), that its slots'
+counts match the log, that the kernel log can be read, that no response
+collapses but by Collapse's exemption (the same prompt collapsing in the same
+way in the 1-in-flight thinking-on responses of the pilot or of Phase N, whose
+arms these are), and that peak memory stays at least 512 MiB under the
+24,123 MiB CUDA reports. It keeps counts and the checks' outcomes, not the
+timings of a request. 20 requests without a crash rule out, at 95 %, only a
+per-request crash rate above 0.139, so a clean pilot does not show #33673
+absent. A failed check is a fault of the harness: it is repaired and the pilot
+run again. A crash, a counted collapse or a server that does not start with
+more than one slot is not retried past: this phase then does not run as
+registered, and a dated revision is registered before any Phase P data.
 
 **What the harness must do.** Beyond what Phase N's harness does:
 
@@ -8702,6 +8710,8 @@ before any Phase P data.
   runner's `-c<N>` path now sends unstreamed requests.
 - The worker's slot: an id set by the pool's initializer, sent as `id_slot`
   and recorded per row; the log's per-slot counts matched against the rows.
+- A preflight and a load pilot that confirm the kernel log can be read and
+  refuse the run otherwise.
 - The crash classes, exposure and retries of Rules at two and four in flight,
   and the collapse detector and its exemption as Collapse states them, each
   rule in `analysis/p_predictions.py` (`collapse`, `same_up_to_rotation`,
