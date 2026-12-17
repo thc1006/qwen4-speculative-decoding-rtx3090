@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -712,3 +713,234 @@ class ThePilot(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ----------------------------------------------------------------- driver --
+P_CASES = '''  bench/p_control.py) echo "p_control $*" >> "@STATE@/pcontrol.log"
+    [ -e "@STATE@/pcontrol_fail" ] && { echo "the pilot stopped"; exit 1; }; echo "control passes"; exit 0 ;;
+  analysis/p_report.py) echo "p_report $*" >> "@STATE@/preport.log"; cat "@STATE@/retries_$3" 2>/dev/null; exit 0 ;;
+  bench/p_plan.py) if [ "$2" = pilot ]; then echo "p_plan $*" >> "@STATE@/pplan.log"
+      [ -e "@STATE@/pplan_fail" ] && { echo "REFUSED: no Phase N run"; exit 1; }; echo "dolly1_open_qa,dolly2_brainstorming"; exit 0
+    fi ;;
+'''
+P_PY_STUB = TN.N_PY_STUB.replace("  analysis/d_report.py)", P_CASES + "  analysis/d_report.py)", 1)
+assert P_PY_STUB != TN.N_PY_STUB
+PILOT_LONG = "dolly1_open_qa,dolly2_brainstorming"
+
+
+class PDKit(TN.NDKit):
+    """tests.test_phase_n.NDKit with Phase P's: the planning output, the stubs of its control, its report and
+    its pilot's list (bench/p_plan.py's own commands run), a kernel log that can be made unreadable, and its
+    pilot."""
+
+    def __init__(self, addendum: bool = True):
+        super().__init__(addendum=addendum)
+        repo = self.repo
+        shutil.copy(ROOT / "analysis" / "p_predictions_output.md", repo / "analysis" / "p_predictions_output.md")
+        (self.bin / "python3").write_text(P_PY_STUB.replace("@STATE@", str(self.state)))
+        sudo = self.bin / "sudo"
+        text = sudo.read_text()
+        old = "  journalctl) cat"
+        assert text.count(old) == 1
+        sudo.write_text(text.replace(old, f'  journalctl) [ -e "{self.state}/klog_fail" ] && exit 1; cat'))
+        (repo / "results" / "pilot" / "pload_20000101_000000").mkdir(parents=True)
+        self.commit("phase p")
+
+
+class TheDriverRunsP1(unittest.TestCase):
+    """bench/run_d.sh D_RUN=p1 and D_PILOT=load-p1: what it runs, and what it refuses for the run and the pilot."""
+
+    limit = 240
+    RUN = "p1"
+    drive = TN.TG.TheDriverZeroesTheOffsets.drive
+    restored = TN.TG.TheDriverZeroesTheOffsets.restored
+    BOTH = ({}, {"D_RUN": None, "D_PILOT": "load-p1"})
+
+    def refused(self, k, p, out, text):
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn(text, p.stderr)
+        self.assertIsNone(out)
+        self.assertEqual(k.assigns(), [])
+        self.assertEqual(k.runs_log(), "")
+
+    def each(self, setup, why):
+        for env in self.BOTH:
+            with self.subTest(why=why, env=env):
+                k = PDKit()
+                setup(k)
+                p, out = self.drive(k, **env)
+                self.refused(k, p, out, why)
+
+    def common(self, e: dict, k: PDKit) -> None:
+        server = str(k.nbin / "llama-server")
+        for kv in ("BENCH_CRASH_GATE=bash bench/gpu_state.sh --expect-zeroed 2105,9501", "BENCH_PROMPTS=h100",
+                   "BENCH_CTX=16384", "BENCH_RESUME=off", "BENCH_REQUEST_LIMITS=all:120", "BENCH_P_RUN=on",
+                   f"BENCH_PROMPT_FILE_SHA={k.file_sha}", f"BENCH_BUILD_RECORD_SHA={k.nrec_sha}",
+                   f"BENCH_ALT_SERVER_BIN={server}", f"LLAMA_SERVER_BIN={server}", f"BENCH_BIN_SUFFIX={TN.NB.SUFFIX}",
+                   "BENCH_MAX_TOKENS=2048", "BENCH_STREAM=on", f"BENCH_ALT_MODEL={k.new}", f"MODEL_TARGET={k.new}",
+                   f"BENCH_MODEL_SUFFIX={TN.NP.SUFFIX4}", "BENCH_N_BUILD=on", "BENCH_THINK=on",
+                   "BENCH_LOGPROBS=off", "BENCH_CACHE_PROMPT=off"):
+            key, _, v = kv.partition("=")
+            self.assertEqual(e.get(key), v, key)
+        for key in ("BENCH_ALT_MODEL2", "BENCH_MODEL2_SUFFIX", "BENCH_MODEL2_DROP", "BENCH_MODEL_ARCH",
+                    "BENCH_MODEL2_ARCH", "BENCH_D2T_LOG", "BENCH_ONLY_TAGS"):
+            self.assertNotIn(key, e)
+
+    def test_p1_runs_the_square_and_whole_arm_run_retries_on_qwen4s_file_alone(self):
+        k = PDKit()
+        (k.state / "zeroed_max").write_text("2105, 9501\n")
+        p, out = self.drive(k, retries={"1": f"{ARMS[5]} 5\n{ARMS[0]} 2\n", "2": f"{ARMS[0]} 2\n"})
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertTrue((out / "RUN_COMPLETE").exists())
+        self.assertTrue(out.name.startswith("p1_"))
+        self.restored(k, p, out)
+        for d in ("sq1", f"retry_{ARMS[5]}_rep5", f"retry_{ARMS[0]}_rep2", f"retry2_{ARMS[0]}_rep2"):
+            self.assertIn(f"{d} complete", k.runs_log())
+        for d in ("sq1", f"retry_{ARMS[5]}_rep5", f"retry_{ARMS[0]}_rep2", f"retry2_{ARMS[0]}_rep2"):
+            e = k.runner_env(d)
+            self.common(e, k)
+            self.assertNotIn("BENCH_P_PILOT_LONG", e)
+            self.assertNotIn("BENCH_LOAD_PILOT", e)
+        sq = k.runner_env("sq1")
+        self.assertEqual((sq["BENCH_ARMS"], sq["BENCH_REPEATS"], sq["BENCH_ORDER"], sq["BENCH_SCHEDULE_SEED"]),
+                         (",".join(ARMS), "8", "williams", str(PP.SEED)))
+        rt = k.runner_env(f"retry_{ARMS[5]}_rep5")
+        self.assertEqual(tuple(rt.get(x) for x in ("BENCH_ARMS", "BENCH_REPEATS", "BENCH_ORDER", "BENCH_BLOCK")),
+                         (ARMS[5], "1", "cyclic", "5"))
+        self.assertEqual((k.state / "preport.log").read_text().split("\n")[:2],
+                         [f"p_report analysis/p_report.py --retries 1 {out}",
+                          f"p_report analysis/p_report.py --retries 2 {out}"])
+        for other in ("nreport.log", "ncontrol.log", "ireport.log", "icontrol.log", "hreport.log"):
+            self.assertFalse((k.state / other).exists(), other)
+        q4 = TN.FILES["qwen4"]
+        second = [x for x in TN.PLAN.files() if x[0] == "qwen4-second"][0]
+        self.assertEqual((k.state / "mmodels.log").read_text().split(),
+                         ["m_models", "bench/m_models.py", "--file", str(k.new), q4["sha256"], str(q4["bytes"]),
+                          "--file", str(k.new.parent / TN.TM.OLD2_NAME), second[2], str(second[3])])
+        self.assertIn(f"--require {k.repo}/results/pilot/pload_20000101_000000 --commit ",
+                      (k.state / "pcontrol.log").read_text())
+        envtxt = (out / "env.txt").read_text()
+        self.assertIn(f"run: p1  seed: {PP.SEED}", envtxt)
+        self.assertIn("llama-server (the stock build, which no arm of Phase P runs): ", envtxt)
+        self.assertRegex(envtxt, r"(?m)^Phase P plan: SEED=20261228 ")
+        self.assertIn("positive control: control passes", envtxt)
+        self.assertNotIn("Qwen3.6's file", envtxt)
+        self.assertIn("8 arms, 0 differences", (out / "argv_check.txt").read_text())
+        self.assertEqual((out / "p_blocks.txt").read_text().splitlines(),
+                         [f"{i} {','.join(r)}" for i, r in enumerate(PP.schedule(), 1)])
+
+    def test_the_load_pilot_sends_the_further_prompts_and_needs_no_control(self):
+        k = PDKit()
+        p, out = self.drive(k, D_RUN=None, D_PILOT="load-p1")
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertTrue(out.name.startswith("pload_"))
+        self.restored(k, p, out)
+        self.assertEqual(k.runs_log(), "p1 complete\n")
+        e = k.runner_env("p1")
+        for kv in (f"BENCH_ARMS={','.join(ARMS)}", "BENCH_REPEATS=1", "BENCH_ORDER=cyclic", "BENCH_LOAD_PILOT=on",
+                   f"BENCH_P_PILOT_LONG={PILOT_LONG}", "BENCH_P_RUN=on", "BENCH_RESUME=off"):
+            key, _, v = kv.partition("=")
+            self.assertEqual(e.get(key), v, key)
+        self.assertNotIn("BENCH_ALT_MODEL2", e)
+        self.assertFalse((k.state / "pcontrol.log").exists())
+        self.assertEqual((k.state / "pplan.log").read_text(), "p_plan bench/p_plan.py pilot\n")
+        envtxt = (out / "env.txt").read_text()
+        self.assertRegex(envtxt, r"(?m)^pilot: load-p1 ")
+        self.assertIn(f"Phase P pilot's further prompts: {PILOT_LONG}\n", envtxt)
+        self.assertIn("8 arms, 0 differences", (out / "argv_check.txt").read_text())
+
+    def test_the_mode_names(self):
+        k = PDKit()
+        p, out = self.drive(k, D_PILOT="load-p1")
+        self.refused(k, p, out, "D_PILOT=load-p1 is a pilot of its own; unset D_RUN")
+        p, out = self.drive(k, D_RUN="p2")
+        self.refused(k, p, out, "D_RUN=p2 is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1, j1, k1, n1 or p1")
+        p, out = self.drive(k, D_RUN=None, D_PILOT="load-p2")
+        self.refused(k, p, out, "D_PILOT=load-p2 is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1, "
+                                "load-m1, load-j1, load-k1, load-n1 or load-p1")
+
+    def test_the_seed_the_arms_and_the_blocks_are_p_predictions(self):
+        line = f"  p1) SEED={PP.SEED}\n      ARMS={','.join(ARMS)}\n      REPEATS={PP.BLOCKS} ;;"
+        self.assertEqual((ROOT / "bench" / "run_d.sh").read_text().count(line), 1)
+        for new in (line.replace(f"SEED={PP.SEED}", "SEED=20261229"),
+                    line.replace(",".join(ARMS), ",".join(ARMS[::-1])),
+                    line.replace(f"REPEATS={PP.BLOCKS}", "REPEATS=6")):
+            with self.subTest(new=new[:40]):
+                k = PDKit()
+                f = k.repo / "bench" / "run_d.sh"
+                f.write_text(f.read_text().replace(line, new))
+                k.commit("another plan")
+                p, out = self.drive(k)
+                self.refused(k, p, out, "p1's seed, arms and blocks here are not analysis/p_predictions.py's")
+
+    def test_a_kernel_log_that_cannot_be_read_refuses_the_run_and_the_pilot(self):
+        self.each(lambda k: (k.state / "klog_fail").write_text(""),
+                  "the kernel log cannot be read (sudo -n journalctl -k): Phase P classes a crash from it")
+
+    def test_the_pilots_list_the_hang_the_argv_and_the_blocks_are_checked(self):
+        def hang(k):
+            f = k.repo / "PREREGISTRATION.md"
+            reg = f.read_text()
+            m = re.search(r"^## Phase P:.*?(?=^## |\Z)", reg, re.M | re.S)
+            sec = m.group(0)
+            old = "A request unanswered within 120 s while its server lives is a hang"
+            self.assertEqual(re.sub(r"\s+", " ", sec).count(old), 1)
+            new = re.sub(r"A request unanswered within 120 s", "A request unanswered within 150 s", sec, count=1)
+            f.write_text(reg.replace(sec, new))
+            k.commit("another hang")
+
+        def argv(k):
+            f = k.repo / "PREREGISTRATION.md"
+            reg = f.read_text()
+            new = re.sub(r"(at depth 2 adding\s+`--spec-draft-n-max 2\s+--spec-draft-n-min) 1", r"\1 2", reg, count=1)
+            self.assertNotEqual(new, reg)
+            f.write_text(new)
+            k.commit("another argv")
+
+        def blocks(k):
+            f = k.repo / "analysis" / "p_predictions_output.md"
+            sched = PP.schedule()
+            one = "1. " + ", ".join(f"`{a}`" for a in sched[0])
+            two = "1. " + ", ".join(f"`{a}`" for a in [sched[0][1], sched[0][0], *sched[0][2:]])
+            self.assertEqual(f.read_text().count(one + "\n"), 1)
+            f.write_text(f.read_text().replace(one + "\n", two + "\n"))
+            k.commit("another square")
+        self.each(lambda k: (k.state / "pplan_fail").write_text(""), "REFUSED: bench/p_plan.py: REFUSED: no Phase N run")
+        self.each(hang, "Phase P's section gives the hang as 150 s, analysis/p_predictions.py as 120")
+        self.each(argv, "an arm's server argv is not the one Phase P registers: ")
+        self.each(blocks, "Phase P's blocks are not the registered ones: REFUSED: the square drawn with seed")
+
+    def test_p1_needs_a_passing_control_of_this_clean_commit(self):
+        k = PDKit()
+        (k.state / "pcontrol_fail").write_text("")
+        p, out = self.drive(k)
+        self.refused(k, p, out, "the load pilot's control does not let Phase P run: the pilot stopped")
+        k = PDKit()
+        (k.repo / "results" / "pilot" / "pload_20000101_000000").rmdir()
+        p, out = self.drive(k)
+        self.refused(k, p, out, "no Phase P load pilot: run D_PILOT=load-p1 and bench/p_control.py on it first")
+        # the pilot P_PILOT names, else the newest; never Phase N's
+        k = PDKit()
+        (k.repo / "results" / "pilot" / "pload_20000102_000000").mkdir()
+        (k.repo / "results" / "pilot" / "nload_20000103_000000").mkdir()
+        p, out = self.drive(k)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("pload_20000102_000000", (k.state / "pcontrol.log").read_text())
+        k = PDKit()
+        (k.repo / "results" / "pilot" / "pload_20000102_000000").mkdir()
+        p, out = self.drive(k, P_PILOT=str(k.repo / "results" / "pilot" / "pload_20000101_000000"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("pload_20000101_000000", (k.state / "pcontrol.log").read_text())
+        self.assertNotIn("pload_20000102_000000", (k.state / "pcontrol.log").read_text())
+
+    def test_a_retry_line_that_is_not_arm_block_of_p1_stops_the_run(self):
+        t1 = json.loads((ROOT / "bench" / "prompts" / "h_prompts.jsonl").read_text().splitlines()[0])["tag"]
+        for line in (f"{ARMS[1]} 2 {t1}", f"{ARMS[1]} x", "baseline 2", f"{ARMS[1]};touch_x 2", ARMS[1]):
+            with self.subTest(line=line):
+                k = PDKit()
+                p, out = self.drive(k, retries={"1": line + "\n", "2": ""})
+                self.assertEqual(p.returncode, 2, (line, p.stderr))
+                self.assertIn(f"retries_1.txt holds a line that is not ARM BLOCK of this p1 run: '{line}",
+                              (out / "STOPPED.txt").read_text())
+                self.assertNotIn("retry", k.runs_log())
+                self.restored(k, p, out)

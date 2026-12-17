@@ -123,17 +123,46 @@ The registration's crash rule, its definition of a request in flight, the
 kernel log's checks and the pilot's in-flight reading are as the section now
 states them; the harness takes no reading of its own there.
 
-## 3. The driver: `bench/run_d.sh` `D_RUN=p1` and `D_PILOT=load-p1` (planned)
+## 3. The driver: `bench/run_d.sh` `D_RUN=p1` and `D_PILOT=load-p1`
 
-Implemented so far: the argv check the driver runs before any server
-starts, `bench/d_argv_check.py --p1`. It requires the eight arms of
-`analysis/p_predictions.py` and Phase P's environment, and for each arm the
-build's server on Qwen4's file. Its flags after the binary, without `-m`,
-`--host` and `--port`, must be the argv Phase N's section states for its
-Qwen4 arm of the same speculation, with `--parallel N -cb` and `-c 16384N`
-at N in flight and nothing else changed (a `-think0` arm's is its thinking
-arm's). Every flag must be one the build's `--help` lists
-(`TheArgvCheck`; PH55 to PH59).
+Phase P is Phase N's driver branch (its build's checks, the offsets at 0,
+the crash gate, the warm-up) with these changes (`TheDriverRunsP1`; PH61 to
+PH75):
+
+- The material: the build's record and tree, the prompt file's sha256 and
+  Qwen4's two files are Phase N's, read from Phase N's section and its
+  addendum. The hang is read from Phase P's section and must be
+  `analysis/p_predictions.py`'s. Qwen3.6's file is neither hashed nor
+  passed to the runner.
+- The runner gets `BENCH_P_RUN=on` and `BENCH_RESUME=off`, Qwen4's file as
+  `MODEL_TARGET` and `BENCH_ALT_MODEL`, and none of Phase N's second-model
+  variables.
+- The plan: `p1`'s seed, arms and blocks typed in the driver must be
+  `bench/p_plan.py constants`'; `bench/p_plan.py blocks` must pass before
+  anything runs; the pilot gets `BENCH_P_PILOT_LONG` from `bench/p_plan.py
+  pilot`, on its runner's line alone.
+- The argv check is `bench/d_argv_check.py --p1`. It requires the eight arms
+  of `analysis/p_predictions.py` and Phase P's environment, and for each arm
+  the build's server on Qwen4's file. Its flags after the binary, without
+  `-m`, `--host` and `--port`, must be the argv Phase N's section states for
+  its Qwen4 arm of the same speculation, with `--parallel N -cb` and `-c
+  16384N` at N in flight and nothing else changed (a `-think0` arm's is its
+  thinking arm's). Every flag must be one the build's `--help` lists
+  (`TheArgvCheck`; PH55 to PH59).
+- The kernel log is read before anything is armed, by the runner's own
+  command, and the run or the pilot is refused if it cannot be; the runner
+  checks again before its first server (item 2).
+- `p1` runs only after `bench/p_control.py --require` passes on the newest
+  `results/pilot/pload_*`, or the one `P_PILOT` names, from this clean
+  commit.
+- The run: the square in one runner invocation, then two retry rounds by
+  whole arm-run, `ARM BLOCK` lines of `analysis/p_report.py --retries 1` and
+  `--retries 2`, each line held to an arm of the run and a block number.
+- The pilot: one runner invocation over the eight arms, into
+  `results/pilot/pload_*`.
+
+The other phases' refusals are unchanged; their tests quote the mode lists
+with `p1` and `load-p1` added.
 
 ## 4. The pilot's control: `bench/p_control.py` (planned)
 

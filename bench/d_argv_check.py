@@ -236,11 +236,12 @@ def main_p1(arms: list[str]) -> int:
                 continue
             flags.append(got[k])
             k += 1
-        if flags != registered[arm]:
+        if registered[arm] != flags:
             bad += 1
             print(f"{arm}: the runner would start, after its binary,\n  {flags}\nand Phase P's section states\n  "
                   f"{registered[arm]}")
-        for p in NB.flag_problems(build, [x for x in got[i:] if re.fullmatch(r"--?[A-Za-z][A-Za-z0-9-]*", x)]):
+        named = [x for x in got[i:] if re.fullmatch(r"--?[A-Za-z][A-Za-z0-9-]*", x)]
+        for p in NB.flag_problems(build, named):
             bad += 1
             print(f"{arm}: {p}")
     if runner.PORT != D.PORT:

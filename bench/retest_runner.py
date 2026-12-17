@@ -1411,7 +1411,7 @@ def p_parse_arm(arm: str) -> dict | None:
     else:
         m = re.fullmatch(r"(.+)-c([0-9]+)", name)
         if m:
-            if not re.fullmatch(r"[1-9][0-9]*", m.group(2)) or not 2 <= int(m.group(2)) <= CONC_MAX:
+            if not (re.fullmatch(r"[1-9][0-9]*", m.group(2)) and 2 <= int(m.group(2)) <= CONC_MAX):
                 return None
             name, conc = m.group(1), int(m.group(2))
     p = parse_stream_arm(name)
@@ -4643,7 +4643,7 @@ def p_finish_instance(arm: str, rep: int, inst: dict, rows: list[dict], failed: 
     text = lp.read_text(errors="replace") if lp.is_file() else ""
     inst["server_log_facts"] = server_log_facts(text, arm_spec_check(arm))
     if inst.get("server_identity") is not None:
-        inst["identity_problems"] = check_identity(arm, rep, inst["server_identity"],
+        inst["identity_problems"] = check_identity(arm, rep, inst.get("server_identity"),
                                                    inst.get("server_lib_sha256") or {}, healthy=bool(rows),
                                                    instance=inst.get("instance"))
     inst["ctx_facts"] = g_ctx_facts(text, CTX)
@@ -4834,7 +4834,7 @@ def run_arm_p(arm: str, rep: int, results: list) -> dict:
         if phase is not None:
             p_crash(res, results, arm, rep, proc, inst, rows, failed, sent, phase, err, mem_before)
             proc = None
-        ended = True
+        ended = True  # the arm-run reached its end, or its one crash
     finally:
         held = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
         try:
@@ -5239,7 +5239,7 @@ def p_problems(arms: list[str]) -> list[str]:
         out.append("BENCH_P_RUN=on: an arm without -c<N> runs one slot (BENCH_PIN_SLOTS=on, BENCH_CONCURRENCY=1)")
     if THINK != "on":
         out.append("BENCH_P_RUN=on sets thinking per arm (-think0), never for the run: BENCH_THINK=on")
-    if os.path.realpath(SERVER) != os.path.realpath(ALT_SERVER):
+    if os.path.realpath(ALT_SERVER) != os.path.realpath(SERVER):
         out.append(f"BENCH_P_RUN=on runs one build: LLAMA_SERVER_BIN={SERVER} is not BENCH_ALT_SERVER_BIN")
     if os.path.realpath(ALT_MODEL) != os.path.realpath(TARGET):
         out.append("BENCH_P_RUN=on: MODEL_TARGET and BENCH_ALT_MODEL both name Qwen4's file")
@@ -6126,9 +6126,9 @@ def main() -> None:
                         {"arm": arm, "repeat": rep, "reason": str(e)}, indent=2) + "\n")
                     print(f"\n=== RUN STOPPED: {e} ===", flush=True)
                     sys.exit(6)
-                rec = g_pilot_record(res) if LOAD_PILOT else res
-                results.append(rec)
-                _g_record_path(arm, rep).write_text(record_json(rec) + "\n")
+                # every crash already ran the crash gate (p_crash), so none runs here
+                results.append(g_pilot_record(res) if LOAD_PILOT else res)
+                _g_record_path(arm, rep).write_text(record_json(results[-1]) + "\n")
                 continue
             if RESUME:
                 # Phase G: every crash already ran the crash gate, so none runs here
