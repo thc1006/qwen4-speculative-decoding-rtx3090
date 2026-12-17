@@ -13433,10 +13433,10 @@ MUTATIONS += [
      '',
      'tests.test_p_predictions.TheSentences.test_the_decisions_on_crashes_and_the_pilots_checks_are_stated'),
     ("P40 the section does not state the warm-up's class as a deviation from Phase I", 'analysis/p_predictions.py',
-     '        "read the n - 4 line only for measured requests. Here a warm-up request in flight is classed by its "\n'
-     '        "own n - 4 line, so a crash during the warm-up can be D, where Phase I\'s runner would have made it "\n'
+     '        "read the `n - 4` line only for measured requests. Here a warm-up request in flight is classed by its "\n'
+     '        "own `n - 4` line, so a crash during the warm-up can be D, where Phase I\'s runner would have made it "\n'
      '        "P; its prompt tokens add nothing to the exposure, as in Phase I. A kernel log "\n',
-     '        "read the n - 4 line only for measured requests. A kernel log "\n',
+     '        "read the `n - 4` line only for measured requests. A kernel log "\n',
      'tests.test_p_predictions.TheSentences.test_the_decisions_on_crashes_and_the_pilots_checks_are_stated'),
     ("P41 the section says Phase I classed a crash before any request", 'analysis/p_predictions.py',
      '"client has sent that the log does not show is not. With none in flight, as at startup before any "\n'

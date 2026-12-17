@@ -388,9 +388,9 @@ class TheSentences(unittest.TestCase):
         for phrase in ("A request is in flight when the server log shows its task launched and not finished: a "
                        "warm-up request is one, and a request the client has sent that the log does not show is not.",
                        "With none in flight, as at startup before any warm-up, the crash is P, as Phase I's runner "
-                       "classed every crash before a measured request: it read the n - 4 line only for measured "
+                       "classed every crash before a measured request: it read the `n - 4` line only for measured "
                        "requests.",
-                       "Here a warm-up request in flight is classed by its own n - 4 line, so a crash during the "
+                       "Here a warm-up request in flight is classed by its own `n - 4` line, so a crash during the "
                        "warm-up can be D, where Phase I's runner would have made it P; its prompt tokens add nothing "
                        "to the exposure, as in Phase I.",
                        "A kernel log that cannot be read at a crash makes it O, and the report flags the crash.",
