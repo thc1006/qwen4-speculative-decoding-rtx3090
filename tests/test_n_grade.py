@@ -489,7 +489,6 @@ class TheSandbox(unittest.TestCase):
         # the probe sees each way out it is for: run on the host, it finds them
         import shutil
         import subprocess
-        import tempfile
         probe_dir = tempfile.mkdtemp(prefix="qwen4-ngrade-probe-")
         self.addCleanup(shutil.rmtree, probe_dir, ignore_errors=True)
         p = subprocess.run([sys.executable, "-I", "-"], input=NG.probe().encode(), capture_output=True, timeout=30,

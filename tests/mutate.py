@@ -13319,6 +13319,18 @@ MUTATIONS += [
      '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:\n',
      '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) != 0:\n',
      'tests.test_phase_k.TheDriverRunsK1.test_a_driver_killed_outright_leaves_the_sampler_to_set_420_w'),
+    ("TL-10 the orphaned server drive leaves goes to init, where it does not look", 'tests/test_phase_k.py',
+     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:\n',
+     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) != 0:\n',
+     'tests.test_phase_k.TheDriverRunsK1.test_the_limit_is_not_set_while_a_server_of_the_run_lives'),
+    ("TL-11 an orphan first seen as a child of the test stays a zombie", 'tests/test_phase_k.py',
+     '                if parent == me and st[0] == "Z" and (first != me or foreign):\n',
+     '                if parent == me and st[0] == "Z" and first != me:\n',
+     'tests.test_phase_k.TheAdoptedReaper'),
+    ("TL-12 the reaper takes a child a Popen waits for", 'tests/test_phase_k.py',
+     '                if parent == me and st[0] == "Z" and (first != me or foreign):\n',
+     '                if parent == me and st[0] == "Z":\n',
+     'tests.test_phase_k.TheAdoptedReaper'),
 ]
 
 
