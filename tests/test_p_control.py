@@ -32,7 +32,7 @@ class PPilotKit:
         self.k = TP.PKit({"max_tokens": 1100, "p_delay_s": 0.05})
         self.long = PC.PL.pilot()
         self.proc = self.k.run(timeout=900, BENCH_LOAD_PILOT="on", BENCH_ARMS=",".join(ARMS),
-                               BENCH_REQUEST_LIMITS=None, BENCH_P_PILOT_LONG=",".join(self.long))
+                               BENCH_P_PILOT_LONG=",".join(self.long))
         self.dir = self.k.t / "results" / "pilot" / "pload_20261218_000000"
         self.dir.mkdir(parents=True)
         shutil.move(str(self.k.out), str(self.dir / "p1"))
@@ -391,6 +391,18 @@ class ThePPilotControl(unittest.TestCase):
             return edit
         self.fails(man("offsets_zeroed", None), "manifest.json's crash gate is")
         self.fails(man("kernel_log_cmd", "true"), "p1/manifest.json is not the registered pilot: ['kernel_log_cmd']")
+        # the registered hang, the pilot's own wait, and all the prompts it sends
+        self.fails(man("request_limits", {"all": 900}), "p1/manifest.json is not the registered pilot: ['request_limits']")
+        self.fails(man("request_limits", None), "p1/manifest.json is not the registered pilot: ['request_limits']")
+        self.fails(man("request_timeout_s", 120), "p1/manifest.json is not the registered pilot: ['request_timeout_s']")
+        self.fails(man("only_tags", ["x"]), "p1/manifest.json is not the registered pilot: ['only_tags']")
+        for key in ("only_tags", "pilot_set"):
+            def drop(d, key=key):
+                f = d / "p1" / "manifest.json"
+                m = json.loads(f.read_text())
+                del m[key]
+                f.write_text(json.dumps(m))
+            self.fails(drop, f"p1/manifest.json does not record {key}")
         # the command the control requires is the runner's default, which bench/run_d.sh leaves in place
         src = (ROOT / "bench" / "retest_runner.py").read_text(encoding="utf-8")
         self.assertIn(f'or "{PC.KERNEL_LOG_CMD}")', src)

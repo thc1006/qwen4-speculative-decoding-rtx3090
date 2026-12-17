@@ -120,14 +120,17 @@ def manifest_problems(man: dict, where: str, arms: list[str], square: bool, bloc
             "arm_server_bin": {a: sb.get(BUILD) for a in arms}, "stream": True, "nostream_suffix": D.NOSTREAM_SUFFIX,
             "arm_streamed": {a: True for a in arms}, "request_body": NR.REQUEST_BODY, "client_cpus": NR.CLIENT_CPUS,
             "model_suffix": NP.SUFFIX4, "arm_target": {a: q4 for a in arms}, "kernel_log_cmd": PC.KERNEL_LOG_CMD,
-            "xid_wait_s": PC.XID_WAIT_S}
+            "xid_wait_s": PC.XID_WAIT_S, "request_limits": {"all": PP.HANG_S}, "request_timeout_s": None}
     if square:
         want.update({"schedule_seed": PP.SEED, "order_mode": "williams", "repeats": REPEATS, "only_tags": None,
                      "block": None, "schedule": [list(r) for r in PP.schedule()]})
     else:
         want.update({"order_mode": "cyclic", "repeats": 1, "block": block, "only_tags": None})
-    out = [f"{where} manifest {k} is {man.get(k)!r}, the registration {v!r}" for k, v in want.items()
-           if man.get(k) != v]
+    # a field that reads None when absent is checked only where the runner wrote it
+    out = [f"{where} manifest does not record {k}" for k in ("only_tags", "pilot_set", "request_timeout_s")
+           if k not in man]
+    out += [f"{where} manifest {k} is {man.get(k)!r}, the registration {v!r}" for k, v in want.items()
+            if man.get(k) != v]
     if set(sb) != {BUILD}:
         out.append(f"{where} manifest server_bin is {man.get('server_bin')!r}, not the one binary of {BUILD}")
     for k in ("n_build", "model2_suffix", "alt_target2"):
@@ -282,6 +285,13 @@ def load(run_dir: Path) -> dict:
     if mapped0 is None:
         problems.append(f"no {BUILD} server records what it mapped, so the libraries in use are unchecked")
     runs, counted, crashes = {}, {}, []
+    # a prompt's tokens in an arm, from any arm-run that answered it: the count a request sent and never logged
+    # lacks (the prompt and the arm's template fix it)
+    known: dict[tuple[str, str], int] = {}
+    for (_, arm, _), res in records.items():
+        for r in (res or {}).get("rows") or []:
+            if H_tokens(r):
+                known.setdefault((arm, r.get("tag")), H_tokens(r))
     for (rnd, arm, b), res in records.items():
         why_run = armrun_problem(res, arm, man, want, mapped0, order)
         exposure = 0
@@ -291,9 +301,15 @@ def load(run_dir: Path) -> dict:
                 if c.get("class") != cls:
                     notes.append(f"{rnd} {arm} rep{b}: the runner classed its crash {c.get('class')}, its records "
                                  f"give {cls}")
-                exposure += c.get("exposure_prompt_tokens") or 0
-                crashes.append({"round": rnd, "arm": arm, "block": b, "crash": c, "class": cls,
-                                "tokens": c.get("exposure_prompt_tokens") or 0})
+                tokens = c.get("exposure_prompt_tokens") or 0
+                for t in c.get("sent_unlogged") or []:
+                    if (arm, t) in known:
+                        tokens += known[(arm, t)]
+                    else:
+                        notes.append(f"{rnd} {arm} rep{b}: {t} was sent and not logged, and no arm-run of the arm "
+                                     f"answered it, so its prompt tokens are not in the exposure")
+                exposure += tokens
+                crashes.append({"round": rnd, "arm": arm, "block": b, "crash": c, "class": cls, "tokens": tokens})
             if not res["crashed"]:
                 exposure = sum(H_tokens(r) for r in res.get("rows") or [])
         runs[(rnd, arm, b)] = {"why": why_run, "ok": why_run is None, "tokens": exposure, "res": res}
@@ -377,9 +393,14 @@ def crash_rule(data: dict) -> dict:
         ref = base_of(arm)
         k, t, kb, tb = own[arm], tokens[arm], own[ref], tokens[ref]
         p = GPR.own_cause_p(k, t, kb, tb) if (k + kb == 0 or t + tb > 0) else None
+        failing = p is not None and p < G.CRASH_P
+        readable = k - unread[arm]
+        p_read = GPR.own_cause_p(readable, t, kb, tb) if (readable + kb == 0 or t + tb > 0) else None
         out[arm] = {"against": ref, "own": k, "base": kb, "tokens": t, "base_tokens": tb,
-                    "share": t / (t + tb) if t + tb else None, "p": p, "failing": p is not None and p < G.CRASH_P,
-                    "unreadable": unread[arm]}
+                    "share": t / (t + tb) if t + tb else None, "p": p, "failing": failing,
+                    "unreadable": unread[arm],
+                    # the verdict rests only on crashes whose kernel log could not be read (Phase G's flag)
+                    "rests_on_unreadable": failing and not (p_read is not None and p_read < G.CRASH_P)}
     return out
 
 
@@ -924,7 +945,9 @@ def reading(run_dir: Path, data: dict) -> int:
         print(f"- {arm} against {r['against']}: {r['own']} own crashes against the baseline's {r['base']}; tokens "
               f"{r['tokens']:,} against {r['base_tokens']:,} (share {D.fmt(r['share'], '.4f')}); p "
               f"{D.fmt(r['p'], '.4f')}: {'FAILING' if r['failing'] else 'not failing'}; of its own, "
-              f"{r['unreadable']} with the kernel log unreadable")
+              f"{r['unreadable']} with the kernel log unreadable"
+              + ("; this verdict rests only on crashes whose kernel log could not be read"
+                 if r["rests_on_unreadable"] else ""))
     xids = data["xids"]
     print(f"\nEvery Xid line in kernel.log: {'kernel.log not read' if xids is None else len(xids)}")
     for _, _, _, line in xids or []:

@@ -4560,14 +4560,15 @@ def p_slot_problems(tasks: list[dict], rows: list[dict], failed: list[dict], n: 
     return out
 
 
-def p_crash_class(xid_codes: list[int] | None, cuda_error: bool, n4_lines: list[bool]) -> str:
+def p_crash_class(xid_codes: list[int] | None, cuda_error: bool, other_fault: bool, n4_lines: list[bool]) -> str:
     """analysis/p_predictions.py's `crash_class` for one server instance (tests hold the two equal): O for
-    any Xid but a lone 109, a CUDA error line, no Xid at all or a kernel log that could not be read
-    (None); else, with a lone Xid 109, D if tasks are in flight and every one has its n - 4 line, P
-    otherwise, none in flight (at startup) included. A warm-up in flight counts by its own n - 4 line,
-    the deviation from Phase I the section states."""
+    any Xid but a lone 109, a CUDA error line, Phase I's other O faults (`other_fault`: an HTTP error or a
+    broken stream from a live server), no Xid at all or a kernel log that could not be read (None); else,
+    with a lone Xid 109, D if tasks are in flight and every one has its n - 4 line, P otherwise, none in
+    flight (at startup) included. A warm-up in flight counts by its own n - 4 line, the deviation from
+    Phase I the section states."""
     xids = list(xid_codes) if xid_codes is not None else []
-    if xid_codes is None or not xids or any(x != 109 for x in xids) or cuda_error:
+    if xid_codes is None or not xids or any(x != 109 for x in xids) or cuda_error or other_fault:
         return "O"
     return "D" if n4_lines and all(n4_lines) else "P"
 
@@ -4784,6 +4785,14 @@ def run_arm_p(arm: str, rep: int, results: list) -> dict:
             live = proc
 
             def work() -> None:
+                # whatever ends a worker by an exception stops the others first, so none sends another request
+                try:
+                    send()
+                except BaseException:
+                    stop.set()
+                    raise
+
+            def send() -> None:
                 slot = P_LOCAL.slot
                 while not stop.is_set():
                     try:
@@ -4836,7 +4845,7 @@ def run_arm_p(arm: str, rep: int, results: list) -> dict:
                 h = hangs[0]
                 hung, proc = proc, None
                 g_hang(res, results, arm, rep, h["tag"], 1, 1, hung, inst, rows, limit, timeout, h["t_req0"],
-                       mem_before)
+                       mem_before, failed)
             if failed:
                 phase, err = "request", RuntimeError(failed[0]["error"])
         if phase is not None:
@@ -4920,7 +4929,9 @@ def p_crash(res: dict, results: list, arm: str, rep: int, proc, inst: dict, rows
     # every CUDA error line in full (the first 20), so the report can tell #33673's illegal memory access
     cuda_m = [ln.strip() for ln in text.splitlines() if P_CUDA_ERROR.search(ln)][:20]
     cuda = bool(cuda_m)
-    cls = p_crash_class(codes, cuda, [x["n4_checkpoint"] for x in in_flight])
+    # Phase I's other O faults: an HTTP error or a broken stream from a server that was still alive
+    other = any(x.get("server_alive") for x in client_in_flight)
+    cls = p_crash_class(codes, cuda, other, [x["n4_checkpoint"] for x in in_flight])
     warm = {s: True for s in range(arm_concurrency(arm))}
     after_warmup = []
     for t in tasks:
@@ -4935,10 +4946,15 @@ def p_crash(res: dict, results: list, arm: str, rep: int, proc, inst: dict, rows
              "client_in_flight": client_in_flight, "requests_sent": len(sent),
              "requests_logged": len(after_warmup),
              "exposure_prompt_tokens": sum(t["n_tokens"] or 0 for t in after_warmup),
+             # sent and never logged: no count of their prompt tokens is in the log, so the report adds the
+             # same arm's for the prompt from another arm-run (analysis/p_report.py `load`)
+             "sent_unlogged": [x["tag"] for x in sent if x["tag"] not in set(owner.values())],
              "alloc_failure": alloc,
              "load_failure": phase == "startup" and not alloc and not (codes and 109 in codes)}
     res["crashed"].append(entry)
-    res["left_for_retry"] = [t for t in res["queued"]]
+    # the arm-run is run again whole: recorded once, never as each of its prompts
+    res["left_for_retry"] = []
+    res["run_again_whole"] = True
     print(f"    [{arm} rep{rep} s1 {'CRASH':18s}] {phase}, class {cls}, {len(in_flight)} in flight", flush=True)
     _g_write(res)
     if CRASH_GATE:
@@ -4955,7 +4971,7 @@ def p_crash(res: dict, results: list, arm: str, rep: int, proc, inst: dict, rows
 
 
 def g_hang(res, results, arm, rep, tag, attempt, k, proc, inst, inst_rows, limit, timeout, t_req0,
-           mem_before) -> None:
+           mem_before, failed: list[dict] | None = None) -> None:
     """A hang: the server stopped, its log's facts read (a pilot's log scrubbed),
     its kernel log read, the crash gate run, HANG.json written; exit 4 (3, with
     CRASH_GATE_FAILED, if the gate fails). A pilot's HANG.json, which bench/run_d.sh
@@ -4965,7 +4981,11 @@ def g_hang(res, results, arm, rep, tag, attempt, k, proc, inst, inst_rows, limit
     pid = proc.pid
     inst["teardown"] = _g_stop(proc, mem_before)
     inst["wall_offset_end"] = _wall_offset()
-    (p_finish_instance if P_RUN else _g_finish_instance)(arm, rep, inst, inst_rows)
+    if P_RUN:
+        # the failed requests too: each holds a slot's task, so the slots' counts match the log
+        p_finish_instance(arm, rep, inst, inst_rows, failed or [])
+    else:
+        _g_finish_instance(arm, rep, inst, inst_rows)
     klog, kerr = read_kernel_log(inst["t_start_unix"] - 1)
     since = {"since_request_s": now - t_req0, "since_ready_s": now - inst["ready_perf"]}
     body = {"arm": arm, "repeat": rep, "block": BLOCK, "tag": tag, "attempt": attempt, "instance": k,
@@ -5061,7 +5081,7 @@ def g_pilot_record(res: dict) -> dict:
         # Phase P: no resume, the arm's slots and thinking, its queue, and the counts of requests in flight
         # (the aggregate rate is a time, and a pilot keeps none)
         out.update({k: res.get(k) for k in ("p_run", "resume", "concurrency", "think", "queued", "unsent",
-                                             "max_client_requests_in_flight")})
+                                             "max_client_requests_in_flight", "run_again_whole")})
     out["rows"] = [g_pilot_row(r) for r in res.get("rows") or []]
     out["servers"] = []
     for s in res.get("servers") or []:
@@ -5275,6 +5295,12 @@ def p_problems(arms: list[str]) -> list[str]:
         out.append("BENCH_P_PILOT_LONG names a prompt twice")
     if LOAD_PILOT and not P_PILOT_LONG:
         out.append("a load pilot of BENCH_P_RUN=on sends each MTP arm at N in flight BENCH_P_PILOT_LONG's prompts too")
+    # the registered hang, in the run and in its load pilot alike (bench/run_d.sh passes the section's limit to
+    # both; the pilot waits REQUEST_TIMEOUT_DEFAULT and records whether each request came within this one)
+    hang = _p_predictions().HANG_S
+    if REQUEST_LIMITS != {"all": hang}:
+        out.append(f"BENCH_P_RUN=on: a request unanswered within {hang} s while its server lives is a hang, so "
+                   f"BENCH_REQUEST_LIMITS=all:{hang}, not {_LIMITS_RAW or 'unset'}")
     return out
 
 
@@ -6079,7 +6105,9 @@ def main() -> None:
         **({"p_run": True, "arm_concurrency": {a: arm_own_concurrency(a) for a in arms},
             "arm_think": {a: arm_thinks(a) for a in arms}, "p_pilot_long": list(P_PILOT_LONG),
             "offsets_zeroed": zeroed_gate_clocks(CRASH_GATE), "kernel_log_cmd": KERNEL_LOG_CMD,
-            "xid_wait_s": XID_WAIT_S, "block": BLOCK, "driver_pid": DRIVER_PID, "only_tags": G_ONLY_TAGS or None}
+            "xid_wait_s": XID_WAIT_S, "block": BLOCK, "driver_pid": DRIVER_PID, "only_tags": G_ONLY_TAGS or None,
+            "pilot_set": G_PILOT_SET or None, "request_limits": REQUEST_LIMITS,
+            "request_timeout_s": REQUEST_TIMEOUT_DEFAULT if LOAD_PILOT else None}
            if P_RUN else {}),
         # Phase I: which arms stream, what every request adds, and where the client ran
         **({"stream": True, "nostream_suffix": NOSTREAM_SUFFIX or None,

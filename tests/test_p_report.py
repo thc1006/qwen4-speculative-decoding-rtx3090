@@ -293,12 +293,18 @@ class TheCrashes(unittest.TestCase):
                 d["crashes"] = [{"round": "sq1", "arm": who, "block": b, "crash": c, "class": PR.counted_class(c),
                                  "tokens": 1} for b in range(5)]
                 r = PR.crash_rule(d)[M2]
-                self.assertEqual((r["own"], r["base"], r["failing"]), (own, base, who == M2))
+                self.assertEqual((r["own"], r["base"], r["failing"], r["rests_on_unreadable"]),
+                                 (own, base, who == M2, who == M2))
         # with readable kernel logs the baseline's count them
         d = make_data()
         d["crashes"] = [{"round": "sq1", "arm": B2, "block": b, "crash": crash({}), "class": "O", "tokens": 1}
                         for b in range(5)]
         self.assertEqual(PR.crash_rule(d)[M2]["base"], 5)
+        # five readable crashes of the MTP arm: failing, and not on unreadable logs
+        d = make_data()
+        d["crashes"] = [{"round": "sq1", "arm": M2, "block": b, "crash": crash({}), "class": "D", "tokens": 1}
+                        for b in range(5)]
+        self.assertEqual((PR.crash_rule(d)[M2]["failing"], PR.crash_rule(d)[M2]["rests_on_unreadable"]), (True, False))
         d = make_data()
         d["runs"][("sq1", M2, 0)]["tokens"] = 12345
         self.assertEqual(PR.crash_rule(d)[M2]["tokens"], 100 * len(ORDER) * PR.REPEATS - 100 * len(ORDER) + 12345)
@@ -643,18 +649,28 @@ class TheReport(unittest.TestCase):
 
     def test_a_crashed_arm_run_is_not_counted_and_is_retried_whole(self):
         d = self.kit.copy()
+        t0 = self.kit.tags[0]
         self.kit.edit(d, M4, 3, lambda r: r["crashed"].append(crash({"in_flight": [{"n4_checkpoint": True}]},
-                                                                    server_instance=1, phase="request")))
+                                                                    server_instance=1, phase="request",
+                                                                    sent_unlogged=[t0, "nosuch"])))
+        known = PR.H_tokens(next(x for x in self.kit.record(M4, 0)["rows"] if x["tag"] == t0))
         with self.kit.patched(self.kit.tags):
             data = PR.load(d)
             self.assertNotIn((M4, 3), data["counted"])
             self.assertEqual([(c["arm"], c["block"], c["class"]) for c in data["crashes"]], [(M4, 3, "D")])
+            # a request sent and never logged adds the arm's prompt tokens for it from another arm-run
+            self.assertGreater(known, 0)
+            self.assertEqual((data["crashes"][0]["tokens"], data["runs"][("sq1", M4, 3)]["tokens"]),
+                             (1000 + known, 1000 + known))
+            self.assertIn(f"sq1 {M4} rep3: nosuch was sent and not logged, and no arm-run of the arm answered it, "
+                          f"so its prompt tokens are not in the exposure", data["notes"])
             rc, out, err = self.kit.main("--retries", "1", str(d), order=self.kit.tags)
         self.assertEqual((rc, out), (0, f"{M4} 3\n"))
 
     def test_the_manifest_is_the_registered_square(self):
         for key, val in (("p_run", None), ("schedule", []), ("arm_think", {}), ("kernel_log_cmd", "true"),
-                         ("model2_suffix", "-q36"), ("only_tags", ["x"])):
+                         ("model2_suffix", "-q36"), ("only_tags", ["x"]), ("pilot_set", "g1"),
+                         ("request_limits", {"all": 900}), ("request_limits", None), ("request_timeout_s", 900)):
             with self.subTest(key=key):
                 d = self.kit.copy()
                 f = d / "sq1" / "manifest.json"
@@ -665,6 +681,34 @@ class TheReport(unittest.TestCase):
                     data = PR.load(d)
                 self.assertTrue(any(x.startswith(f"sq1 manifest {key} is ") or x.endswith(f"({key})")
                                     for x in data["problems"]), (key, data["problems"]))
+
+    def test_a_field_the_runner_writes_must_be_there(self):
+        for key in ("only_tags", "pilot_set", "request_timeout_s"):
+            with self.subTest(key=key):
+                d = self.kit.copy()
+                f = d / "sq1" / "manifest.json"
+                m = json.loads(f.read_text())
+                del m[key]
+                f.write_text(json.dumps(m))
+                with self.kit.patched(self.kit.tags):
+                    data = PR.load(d)
+                self.assertIn(f"sq1 manifest does not record {key}", data["problems"])
+
+    def test_a_verdict_resting_on_unreadable_kernel_logs_is_flagged(self):
+        for read in (False, True):
+            with self.subTest(read=read):
+                d = self.kit.copy()
+                for b in range(5):
+                    # each crash's exposure the arm-run's own prompt tokens, so the shares stay even
+                    self.kit.edit(d, M2, b, lambda r: r["crashed"].append(
+                        crash({"kernel_log_read": read}, tokens=sum(PR.H_tokens(x) for x in r["rows"]),
+                              server_instance=1, phase="request")))
+                with self.kit.patched(self.kit.tags):
+                    rc, out, err = self.kit.main(str(d), order=self.kit.tags)
+                line = next(x for x in out.splitlines() if x.startswith(f"- {M2} against "))
+                self.assertIn("FAILING", line)
+                self.assertEqual(line.endswith("; this verdict rests only on crashes whose kernel log could not be "
+                                               "read"), not read, line)
 
     def test_a_degrade_line_drops_a_request_at_one_in_flight_and_an_arm_run_at_two_or_four(self):
         t = self.kit.tags[1]

@@ -96,7 +96,8 @@ CONF (JSON):
                   status_500      no stream: an HTTP 500 with a JSON error, as the
                                   server answers an error that is its first
                                   result, after the request's `new prompt`
-                                  line and before any prefill
+                                  line and before any prefill (`xid`: an Xid line
+                                  naming the server first, the server living on)
                   status_500_bare the same with no line of the request in the
                                   log, and the server exiting `die_after_s`
                                   later when that is given
@@ -346,6 +347,8 @@ def make_handler(sv: Server):
                    f"task.n_tokens = {n}")
             if do == "status_500":
                 # an error as the first result: no prefill, no checkpoint
+                if rule.get("xid"):
+                    sv.write_xid(rule["xid"], "own")
                 self.reply(500, {"error": {"code": 500, "message": "fake failure", "type": "server_error"}})
                 return
             starts = batch_starts(n, c.get("user_start", 24), sv.ub)

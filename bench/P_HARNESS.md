@@ -71,9 +71,11 @@ branch (`p_problems`), and `h_problems` skips its two checks under
   sent them. Each row takes its log facts and its own `draft acceptance` line
   from its task; the cumulative statistics line is paired per request only at
   one in flight. The log's tasks per slot must be the record's, and its slot
-  line must show `kv_unified = 'false'`. `Drafts may degrade` names no task,
-  so it is counted per server instance, not per request
-  (`TheLogsTasks`, `TheLogAgainstTheRecord`; PH17 to PH19, PH30).
+  line must show `kv_unified = 'false'`. `Drafts may degrade` names no task:
+  at one in flight it is the one task running's, a warm-up's dropping no
+  request, as Phase N reads it per request; at two and four in flight it is
+  counted per server instance (`TheLogsTasks`, `TheLogAgainstTheRecord`,
+  `TheDegradeLines`; PH17 to PH19, PH30, PH79, PH80).
 - The arm-run's records: `aggregate` (tokens over the time from the first
   request sent to the last response) and `full_load_window`, computed by
   `analysis/d_report.py`'s own function, family F's measure; the clients' peak
@@ -85,8 +87,9 @@ branch (`p_problems`), and `h_problems` skips its two checks under
   `client_in_flight` with no task. Each task in flight is read for its
   `n - 4` checkpoint line. The class is `p_crash_class`, tested equal to
   `analysis/p_predictions.py`'s `crash_class` over every combination: O for
-  an Xid other than a lone 109, any CUDA error line, no Xid, or a kernel log
-  that cannot be read; else D if tasks are in flight and every one has its
+  an Xid other than a lone 109, any CUDA error line, an HTTP error or broken
+  stream from a live server, no Xid, or a kernel log that cannot be read;
+  else D if tasks are in flight and every one has its
   `n - 4` line, P otherwise, none in flight (at startup) included, as Phase
   I's runner classed every crash before a measured request. A warm-up in
   flight is classed by its own `n - 4` line, so a crash in the warm-up can be
@@ -94,11 +97,20 @@ branch (`p_problems`), and `h_problems` skips its two checks under
   Every CUDA error line is kept (the first 20), so the report can name
   #33673's illegal memory access. The exposure is the prompt tokens of every
   request the log shows after the warm-ups; a warm-up's add nothing, as in
-  Phase I. An HTTP error or a broken stream from a live server is one of
+  Phase I. A request sent and never logged has no count in the log: the
+  record names it in `sent_unlogged`, and the report adds the same arm's
+  count for that prompt from another arm-run. An HTTP error or a broken stream from a live server is one of
   Phase I's class O faults and ends the arm-run the same way (no Xid, so O).
   The other workers are stopped first and send nothing more; the requests
-  already in flight end. The arm-run is left to be run again whole
-  (`TheCrashes`; PH20 to PH25, PH43, PH44, PH46 to PH50, PH52, PH60).
+  already in flight end, and an exception that ends a worker anywhere stops
+  the others first. The arm-run is recorded once as run again whole
+  (`run_again_whole`), not prompt by prompt (`TheCrashes`, `TheWorkers`; PH20
+  to PH25, PH43, PH44, PH46 to PH50, PH52, PH60, PH85 to PH87, PH89, PH90).
+- The hang: a Phase P run and its load pilot are refused unless
+  `BENCH_REQUEST_LIMITS` is the section's `all:120`, and the manifest records
+  it with `only_tags`, `pilot_set` and the pilot's own wait. A hang's record
+  reads the failed requests with the rows, so its slots match the log
+  (`TheHang`; PH82 to PH84, PH88).
 - The kernel log: a Phase P run, its load pilot included, is refused before
   any server starts when `BENCH_KERNEL_LOG_CMD` cannot read it; a crash whose
   kernel log cannot be read is O and its record says `kernel_log_read` false,
@@ -174,7 +186,7 @@ writes `p_control.json` beside it; `--require PILOT_DIR --commit SHA` is what
 verdict, requires a pass and a pilot run with no tracked file modified on that
 commit or on an ancestor that differs in `PREREGISTRATION.md` alone. The
 tests run the runner's load pilot on the fake server and edit its records
-(`ThePPilotControl`; PC1 to PC51).
+(`ThePPilotControl`; PC1 to PC55).
 
 - env.txt: `pilot: load-p1`, a commit, Qwen4's two files hashed against
   Phase N's section and no Qwen3.6 file, the kernel log read before the run,
@@ -233,22 +245,28 @@ crashed, with nothing on standard output. `--retries N` prints the `ARM BLOCK`
 lines `bench/run_d.sh` reads. The tests build arm-runs for the real prompt
 list with rates set so that each verdict and gate goes both ways, and read a
 square the runner wrote on the fake server to the end (`tests/test_p_report.py`;
-PR1 to PR47).
+PR1 to PR61).
 
 - Arm-runs: an arm-run counts when it ended without a crash, its server passes
   the control's server check (item 4), its warm-up went one request to each
   slot, its client reached N requests in flight, its slots' counts match its
-  log, and it answered every prompt once. The first that counts, in round
+  log, at two and four in flight its log shows no `Drafts may degrade` line,
+  and it answered every prompt once. The first that counts, in round
   order, is the block's. A request of it counts under Phase I's rules.
 - Retries, D3's rule by whole arm-run: round 1 every arm-run of the square
-  that crashed or left no record, round 2 a baseline's whose round-1 arm-run
-  did too. An arm-run not counted for another reason is listed, not retried.
+  that crashed, left no record, or at two or four in flight logged a `Drafts
+  may degrade` line (the report counts these per arm), round 2 a baseline's
+  whose round-1 arm-run did too. An arm-run not counted for another reason is
+  listed, not retried.
 - Crashes: one a server instance, classed again from its record by
   `crash_class` (an unreadable kernel log is O and flagged; an HTTP error or
   broken stream from a live server is one of Phase I's other O faults); the
   report notes where the runner's class differs. The crash rule is each MTP
   arm's D and O crashes against its baseline's at the same level and thinking
-  state, weighted by the prompt tokens of every request each sent. An
+  state, weighted by the prompt tokens of every request each sent. A crash
+  whose kernel log could not be read is left out of a baseline's count, as in
+  Phase I, and a failing verdict that rests only on such crashes is flagged,
+  as Phase G's report flags it. An
   illegal memory access in a CUDA error line is reported with #33673.
 - Collapses: every response of a counted arm-run read by `collapse`; at two
   and four in flight it counts unless `counts_against` finds the same prompt

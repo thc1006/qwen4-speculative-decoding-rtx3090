@@ -207,6 +207,11 @@ def step_problems(arm: str, row: dict) -> list[str]:
     return why
 
 
+# bench/retest_runner.py's REQUEST_TIMEOUT_DEFAULT: a load pilot waits this long for every request and records
+# whether each came within the registered limit
+PILOT_TIMEOUT_S = 900
+
+
 def manifest_problem(man, want: dict | None, tree: str | None, reg_record: str | None, pilot: list[str]) -> str | None:
     """Why the pilot's manifest is not the registered pilot, or None."""
     if not isinstance(man, dict):
@@ -222,7 +227,11 @@ def manifest_problem(man, want: dict | None, tree: str | None, reg_record: str |
             "arm_concurrency": {a: (level(a) if level(a) > 1 else None) for a in ARMS},
             "p_pilot_long": pilot, "kernel_log_cmd": KERNEL_LOG_CMD, "xid_wait_s": XID_WAIT_S, "block": None,
             "arm_target": {a: q4 for a in ARMS}, "target": q4,
-            "arms": {a: D.flags_of(base(a)) for a in ARMS}}
+            "arms": {a: D.flags_of(base(a)) for a in ARMS}, "only_tags": None,
+            "request_limits": {"all": PP.HANG_S}, "request_timeout_s": PILOT_TIMEOUT_S}
+    absent = [k for k in ("pilot_set", "only_tags") if k not in man]
+    if absent:
+        return f"{SUB}/manifest.json does not record {', '.join(absent)}"
     bad = {k: man.get(k) for k, v in need.items() if man.get(k) != v}
     if bad:
         return f"{SUB}/manifest.json is not the registered pilot: {sorted(bad)}"
