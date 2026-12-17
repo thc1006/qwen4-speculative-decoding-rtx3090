@@ -97,29 +97,12 @@ def fake_pids(state: Path) -> list[int]:
     return [int(f.stem.split("_")[1]) for f in state.glob("argv_*.json")]
 
 
-def stop_fakes(state: Path) -> list[int]:
-    """Every fake server started under `state` still running GRACE seconds after the call: killed through
-    a pidfd and kept in `left_by_run`, which alive_fakes reports as left by the run. The pids killed."""
-    running = [pid for pid in fake_pids(state) if fake_runs(pid)]
-    deadline = time.monotonic() + GRACE
-    while running and time.monotonic() < deadline:
-        time.sleep(0.05)
-        running = [pid for pid in running if fake_runs(pid)]
-    killed = []
-    for pid in running:
-        try:
-            fd = os.pidfd_open(pid)
-        except OSError:
-            continue
-        try:
-            # held by the pidfd, and still a fake server: not a pid another process has taken since
-            if fake_runs(pid):
-                signal.pidfd_send_signal(fd, signal.SIGKILL)
-                killed.append(pid)
-        except OSError:
-            pass
-        finally:
-            os.close(fd)
+def stop_fakes(state: Path, adopted: Adopted) -> list[int]:
+    """What the run left below this process, given GRACE seconds to end by itself, is stopped by `adopted`,
+    by descent, never by pid file or name; the fake servers among it are kept in `left_by_run` under
+    `state`, which alive_fakes reports as left by the run. The fakes' pids."""
+    adopted.stop(grace=GRACE)
+    killed = sorted(pid for pid, cmd in adopted.stopped.items() if "fake_replay_server" in cmd)
     with (state / "left_by_run").open("a") as k:
         k.write("".join(f"{pid}\n" for pid in killed))
     return killed
@@ -300,24 +283,30 @@ class TheKitWaitsForAFakeItKilled(unittest.TestCase):
             self.assertEqual(alive_fakes(state), [4242])
 
     def test_a_fake_left_running_is_killed_and_named_and_one_ending_by_itself_is_not(self):
+        # what the run left is found by descent; the known negative is a fake by name and by its argv
+        # file, started by the test before the run
         state = scratch()
+        pidf = state / "pids"
         code = "import sys, time; time.sleep(float(sys.argv[1]))"
-        left = subprocess.Popen([PY, "-c", code, "60", "fake_replay_server"])
-        ending = subprocess.Popen([PY, "-c", code, "0.3", "fake_replay_server"])
+        bystander = subprocess.Popen([PY, "-c", code, "60", "fake_replay_server"])
         try:
-            for q in (left, ending):
-                (state / f"argv_{q.pid}.json").write_text("[]")
-            self.assertTrue(wait_for(lambda: fake_runs(left.pid) and fake_runs(ending.pid), 10))
-            with mock.patch.object(sys.modules[__name__], "GRACE", 2.0):
-                self.assertEqual(stop_fakes(state), [left.pid])
-            self.assertEqual(left.wait(10), -signal.SIGKILL)
-            self.assertEqual(ending.wait(10), 0)
-            self.assertEqual(alive_fakes(state), [left.pid])
+            with Adopted() as adopted:
+                run = subprocess.Popen(["sh", "-c", f'{PY} -c "{code}" 60 fake_replay_server & a=$!; '
+                                                    f'{PY} -c "{code}" 0.3 fake_replay_server & echo $a $! > {pidf}'])
+                self.assertEqual(run.wait(10), 0)
+                left, ending = (int(x) for x in pidf.read_text().split())
+                for pid in (left, ending, bystander.pid):
+                    (state / f"argv_{pid}.json").write_text("[]")
+                self.assertTrue(wait_for(lambda: fake_runs(left), 10))
+                with mock.patch.object(sys.modules[__name__], "GRACE", 2.0):
+                    self.assertEqual(stop_fakes(state, adopted), [left])
+            self.assertFalse(fake_runs(left))
+            self.assertNotIn(ending, adopted.stopped)
+            self.assertTrue(fake_runs(bystander.pid), "a fake the run did not start was killed")
         finally:
-            for q in (left, ending):
-                if q.poll() is None:
-                    q.kill()
-                    q.wait()
+            bystander.kill()
+            bystander.wait()
+        self.assertEqual(alive_fakes(state), [left])
 
 
 class Kit:
@@ -356,10 +345,12 @@ class Kit:
         e = {k: v for k, v in e.items() if v is not None}
         argv = [PY, str(ROOT / "bench" / "prefill_replay.py"), "--out", str(self.out), "--lock", str(self.lock),
                 "--xid-wait-s", "1", *args]
-        try:
-            return subprocess.run(argv, env=e, capture_output=True, text=True, timeout=timeout, **popen)
-        finally:
-            stop_fakes(self.state)
+        # what the run leaves becomes this process's child, and is stopped from below it
+        with Adopted() as adopted:
+            try:
+                return subprocess.run(argv, env=e, capture_output=True, text=True, timeout=timeout, **popen)
+            finally:
+                stop_fakes(self.state, adopted)
 
     def rows(self):
         return jsonl(self.out / "requests.jsonl")
@@ -784,23 +775,24 @@ class TheReplayAgainstAFakeServer(unittest.TestCase):
         e = {"PATH": f"{k.bin}:/usr/bin:/bin", "HOME": str(k.t), "REPLAY_LOCK_PID": str(os.getpid()),
              "LLAMA_SERVER_BIN": str(k.server), "MODEL_TARGET": "/x/m.gguf", **PHASE_E_ENV,
              "BENCH_PIN_CPUS": "", "BENCH_PORT": str(k.port)}
-        proc = subprocess.Popen([PY, str(ROOT / "bench" / "prefill_replay.py"), "--out", str(k.out),
-                                 "--lock", str(k.lock), *QUICK, "--budget-s", "100"], env=e,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        try:
-            for _ in range(300):
-                if k.rows():
-                    break
-                time.sleep(0.1)
-            self.assertTrue(k.rows())
-            proc.send_signal(signal.SIGTERM)
-            proc.communicate(timeout=60)
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.communicate()
-            pids = alive_fakes(k.state)
-            stop_fakes(k.state)
+        with Adopted() as adopted:
+            proc = subprocess.Popen([PY, str(ROOT / "bench" / "prefill_replay.py"), "--out", str(k.out),
+                                     "--lock", str(k.lock), *QUICK, "--budget-s", "100"], env=e,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                for _ in range(300):
+                    if k.rows():
+                        break
+                    time.sleep(0.1)
+                self.assertTrue(k.rows())
+                proc.send_signal(signal.SIGTERM)
+                proc.communicate(timeout=60)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate()
+                pids = alive_fakes(k.state)
+                stop_fakes(k.state, adopted)
         self.assertEqual(pids, [])
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("signal", json.loads((k.out / "REPLAY_STOPPED.json").read_text())["reason"])
@@ -968,11 +960,12 @@ class TheDriverUnderStubs(unittest.TestCase):
 
     def drive(self, k, args, on_start=None, **env):
         e = {"HOME": str(k.t), "PATH": f"{k.bin}:/usr/bin:/bin", **env}
-        try:
-            p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), *args], e, self.limit, on_start)
-        finally:
-            leftover = alive_fakes(k.state)
-            stop_fakes(k.state)
+        with Adopted() as adopted:
+            try:
+                p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), *args], e, self.limit, on_start)
+            finally:
+                leftover = alive_fakes(k.state)
+                stop_fakes(k.state, adopted)
         if p is None:
             self.fail(f"the driver did not finish within {self.limit} s")
         self.assertEqual(leftover, [], "a fake server outlived the driver")
@@ -1407,14 +1400,14 @@ class TheZeroedOffsets(unittest.TestCase):
         e = {"HOME": str(k.t), "PATH": f"{k.bin}:/usr/bin:/bin"}
         runs = k.repo / "results" / "diag"
         # what the driver leaves is stopped from below; a sampler among it is one the driver left
-        with Adopted(keep_own=True) as adopted:
+        with Adopted() as adopted:
             try:
                 p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), "--zero-offsets", *QUICK,
                                  "--budget-s", "100"], e, self.limit,
                                 on_start=self.term_when_running(k, signal.SIGINT), stderr=w)
             finally:
                 os.close(w)
-                stop_fakes(k.state)
+                stop_fakes(k.state, adopted)
                 _, rest = adopted.stop()
         left = outlived(adopted, runs)
         self.assertEqual(rest, [], "processes the driver started are still running")
@@ -1439,13 +1432,13 @@ class TheZeroedOffsets(unittest.TestCase):
         e = {"HOME": str(k.t), "PATH": f"{k.bin}:/usr/bin:/bin"}
         runs = k.repo / "results" / "diag"
         # the sampler runs in a session of its own: whatever the driver did, it is stopped from below
-        with Adopted(keep_own=True) as adopted:
+        with Adopted() as adopted:
             try:
                 p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), "--zero-offsets", *QUICK,
                                  "--requests", "1"], e, self.limit, stderr=w)
             finally:
                 os.close(w)
-                stop_fakes(k.state)
+                stop_fakes(k.state, adopted)
                 _, rest = adopted.stop()
         left = outlived(adopted, runs)
         self.assertEqual(rest, [], "processes the driver started are still running")
@@ -1466,13 +1459,13 @@ class TheZeroedOffsets(unittest.TestCase):
         os.close(r)
         e = {"HOME": str(k.t), "PATH": f"{k.bin}:/usr/bin:/bin"}
         runs = k.repo / "results" / "diag"
-        with Adopted(keep_own=True) as adopted:
+        with Adopted() as adopted:
             try:
                 p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), "--zero-offsets", *QUICK,
                                  "--requests", "1"], e, self.limit, stdout=w)
             finally:
                 os.close(w)
-                stop_fakes(k.state)
+                stop_fakes(k.state, adopted)
                 _, rest = adopted.stop()
         left = outlived(adopted, runs)
         self.assertEqual(rest, [], "processes the driver started are still running")

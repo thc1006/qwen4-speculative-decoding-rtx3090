@@ -1446,7 +1446,7 @@ MUTATIONS = [
      'tests.test_phase_d.TheCrashRuleAsRegistered.test_nc_1_xid_lines_on_attempts_that_did_not_crash_are_no_crash'),
     ('mutate.py: a timeout leaves the grandchild holding the pipes and reads them to their end',
      'tests/mutate.py',
-     ('    killed = [p for p in kill_below(me) if p != child]\n',
+     ('    killed = [p for p in kill_below(me, alive) if p != child]\n',
       '            p.stdout.close()\n            p.stderr.close()\n'),
      ('    killed = []\n', '            p.communicate()\n'),
      'tests.test_phase_d.TheMutationRunner.test_a_grandchild_holding_the_pipes_does_not_stall_a_timeout'),
@@ -4804,13 +4804,13 @@ MUTATIONS += [
      'tests.test_phase_d.TheDriverUnderStubs.test_a_dead_sampler_stops_the_run'),
     ("MR1 nothing the run left is killed after it",
      'tests/mutate.py',
-     '    killed = [p for p in kill_below(me) if p != child]\n',
+     '    killed = [p for p in kill_below(me, alive) if p != child]\n',
      '    killed = []\n',
      'tests.test_phase_d.TheMutationRunner.test_what_the_run_left_is_killed_by_descent_and_a_bystander_in_the_mirror_is_not'),
     ("MR1 the run's siblings are killed too",
      'tests/mutate.py',
-     '    killed = [p for p in kill_below(me) if p != child]\n',
-     '    killed = [p for p in kill_below(os.getppid()) if p not in (child, me)]\n',
+     '    killed = [p for p in kill_below(me, alive) if p != child]\n',
+     '    killed = [p for p in kill_below(os.getppid(), alive) if p not in (child, me)]\n',
      'tests.test_phase_d.TheMutationRunner.test_what_the_run_left_is_killed_by_descent_and_a_bystander_in_the_mirror_is_not'),
     ("MR1 an orphan of the run escapes to init",
      'tests/mutate.py',
@@ -13494,8 +13494,8 @@ MUTATIONS += [
      '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) != 0:\n',
      'tests.test_phase_k.TheTrapKilledInTheOffsetsRestore'),
     ("TL-7 the trap test finds the orphans and does not stop them", 'tests/descent.py',
-     '                        if st[0] != "Z":\n                            signal.pidfd_send_signal(fd, signal.SIGKILL)\n',
-     '                        if False:\n                            signal.pidfd_send_signal(fd, signal.SIGKILL)\n',
+     '                        signal.pidfd_send_signal(fd, signal.SIGKILL)\n',
+     '                        pass\n',
      'tests.test_phase_k.TheTrapKilledInTheOffsetsRestore'),
     ("TL-8 the mid-restore test's orphans go to init, where it does not look", 'tests/descent.py',
      '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:\n',
@@ -13522,31 +13522,29 @@ MUTATIONS += [
      '        return sorted(set(out) - killed)\n',
      'tests.test_phase_g.TheKitReportsAFakeItHadToKill'),
     ("TL-14 the phase G kit kills a fake that would have ended by itself", 'tests/test_phase_g.py',
-     '        while running and time.monotonic() < deadline:\n            time.sleep(0.05)\n'
-     '            running = [pid for pid in running if self.fake_runs(pid)]\n',
-     '',
+     '        adopted.stop(grace=self.GRACE)\n',
+     '        adopted.stop()\n',
      'tests.test_phase_g.TheKitReportsAFakeItHadToKill'),
     ("TL-15 the replay kit drops a fake it had to kill", 'tests/test_prefill_replay.py',
      '    return sorted(set(out) | killed)\n',
      '    return sorted(set(out) - killed)\n',
      'tests.test_prefill_replay.TheKitWaitsForAFakeItKilled.test_a_fake_left_running_is_killed_and_named_and_one_ending_by_itself_is_not'),
     ("TL-16 the replay kit kills a fake that would have ended by itself", 'tests/test_prefill_replay.py',
-     '    while running and time.monotonic() < deadline:\n        time.sleep(0.05)\n'
-     '        running = [pid for pid in running if fake_runs(pid)]\n',
-     '',
+     '    adopted.stop(grace=GRACE)\n',
+     '    adopted.stop()\n',
      'tests.test_prefill_replay.TheKitWaitsForAFakeItKilled.test_a_fake_left_running_is_killed_and_named_and_one_ending_by_itself_is_not'),
     ("TL-17 a reaper that ended early is not listed", 'tests/descent.py',
      '        if early is not None:\n            left.append(f"the reaper ended early: {early}")\n',
      '',
      'tests.test_phase_k.TheAdoptedReaper.test_a_reaper_that_ended_early_is_listed_as_left'),
-    ("TL-18 keep_own keeps nothing: the test's own process is stopped", 'tests/descent.py',
-     '        if self.keep_own:\n            for pid, parent in found:\n',
-     '        if False:\n            for pid, parent in found:\n',
-     'tests.test_phase_k.TheAdoptedReaper.test_with_keep_own_what_was_left_is_stopped_and_the_tests_own_process_is_not'),
-    ("TL-19 keep_own keeps an orphan too", 'tests/descent.py',
-     '                    and not self.orphan(pid, st):\n',
-     '                    and True:\n',
-     'tests.test_phase_k.TheAdoptedReaper.test_with_keep_own_what_was_left_is_stopped_and_the_tests_own_process_is_not'),
+    ("TL-18 keep keeps nothing: the process the test named is stopped", 'tests/descent.py',
+     '        kept = {pid for pid, _ in found if pid in self.before or pid in keep}\n',
+     '        kept = {pid for pid, _ in found if pid in self.before}\n',
+     'tests.test_phase_k.TheAdoptedReaper.test_only_a_process_the_test_names_in_keep_is_spared'),
+    ("TL-19 every child of the test's is kept, named or not, as keep_own once inferred", 'tests/descent.py',
+     '        kept = {pid for pid, _ in found if pid in self.before or pid in keep}\n',
+     '        kept = {pid for pid, parent in found if pid in self.before or pid in keep or parent == self.me}\n',
+     'tests.test_phase_k.TheAdoptedReaper.test_only_a_process_the_test_names_in_keep_is_spared'),
     ("TL-20 a signal reaches a pid that is not below this process", 'tests/descent.py',
      '            if cur == me:\n',
      '            if True:\n',
@@ -13555,6 +13553,42 @@ MUTATIONS += [
      '    for mod in (TG, TH, TM, TR):\n',
      '    for mod in ():\n',
      'tests.test_phase_k.TheModuleAloneLeavesNoScratch'),
+    ("TL-22 the server test's own server, not in keep, is stopped as the driver's", 'tests/test_phase_g.py',
+     '            keep.append(prefix[0].pid)\n',
+     '',
+     'tests.test_phase_g.TheDriverZeroesTheOffsets.test_the_runners_server_is_stopped_before_the_restore_and_another_runs_server_is_not'),
+    ("TL-23 Adopted gives what it stops no grace", 'tests/descent.py',
+     '        while self.reaper.is_alive() and time.monotonic() < deadline and \\\n',
+     '        while False and \\\n',
+     'tests.test_phase_k.TheAdoptedReaper.test_what_ends_within_the_grace_is_not_stopped'),
+    ("TL-24 the phase G kit stops a fake the run did not start", 'tests/descent.py',
+     ('        kept = {pid for pid, _ in found if pid in self.before or pid in keep}\n',
+      '        return [(pid, parent) for pid, parent in found if pid not in self.before and pid not in kept]\n'),
+     ('        kept = {pid for pid, _ in found if pid in keep}\n',
+      '        return [(pid, parent) for pid, parent in found if pid not in kept]\n'),
+     'tests.test_phase_g.TheKitReportsAFakeItHadToKill'),
+    ("TL-25 the replay kit stops a fake the run did not start", 'tests/descent.py',
+     ('        kept = {pid for pid, _ in found if pid in self.before or pid in keep}\n',
+      '        return [(pid, parent) for pid, parent in found if pid not in self.before and pid not in kept]\n'),
+     ('        kept = {pid for pid, _ in found if pid in keep}\n',
+      '        return [(pid, parent) for pid, parent in found if pid not in kept]\n'),
+     'tests.test_prefill_replay.TheKitWaitsForAFakeItKilled.test_a_fake_left_running_is_killed_and_named_and_one_ending_by_itself_is_not'),
+    ("MR3 a timeout leaves the grandchild alive, and the run still ends on time", 'tests/mutate.py',
+     '    killed = [p for p in kill_below(me, alive) if p != child]\n',
+     '    killed = []\n',
+     'tests.test_phase_d.TheMutationRunner.test_a_grandchild_holding_the_pipes_does_not_stall_a_timeout'),
+    ("MR4 a process that outlives the kill is not recorded", 'tests/mutate.py',
+     '    Path(record).write_text("".join(f"{p}\\n" for p in killed) + "".join(f"alive {p}\\n" for p in alive))\n',
+     '    Path(record).write_text("".join(f"{p}\\n" for p in killed))\n',
+     'tests.test_phase_d.TheMutationRunner.test_a_process_that_outlives_the_kill_is_recorded'),
+    ("MR4 kill_below does not list a process that outlived it", 'tests/mutate.py',
+     '                alive.append(pid)\n',
+     '                pass\n',
+     'tests.test_phase_d.TheMutationRunner.test_a_process_that_outlives_the_kill_is_recorded'),
+    ("MR4 a run whose parent could not kill what it left reads as passed", 'tests/mutate.py',
+     '        if stuck:\n            return "errored"\n',
+     '',
+     'tests.test_phase_d.TheMutationRunner.test_a_run_whose_parent_could_not_kill_what_it_left_is_errored'),
 ]
 
 MUTATIONS += [
@@ -13931,6 +13965,7 @@ def mirror(dst: Path) -> None:
 
 
 TIMEOUT = 600   # seconds for one test run
+KILL_SECS = 10.0  # seconds the run's parent goes on killing what the run left, before it gives up
 
 
 PR_SET_CHILD_SUBREAPER = 36
@@ -13965,12 +14000,14 @@ def below(pid: int) -> list[tuple[int, int]]:
     return out
 
 
-def kill_below(top: int, secs: float = 10.0) -> list[int]:
+def kill_below(top: int, alive: list[int] | None = None, secs: float | None = None) -> list[int]:
     """SIGKILL every descendant of `top` (this process), each through a pidfd opened on it and its
     parent checked after, so that a pid reused meanwhile is not reached; this process's own children
-    reaped; again until none is left (a loop can start a child between two looks). The pids killed."""
+    reaped; again until none is left (a loop can start a child between two looks), for KILL_SECS at
+    most. The pids killed; those still alive at the end (one in state D outlives a SIGKILL) are added
+    to `alive`."""
     killed: list[int] = []
-    deadline = time.monotonic() + secs
+    deadline = time.monotonic() + (KILL_SECS if secs is None else secs)
     while time.monotonic() < deadline:
         found = below(top)
         if not found:
@@ -13999,6 +14036,14 @@ def kill_below(top: int, secs: float = 10.0) -> list[int]:
             except ChildProcessError:
                 break
         time.sleep(0.05)
+    if alive is not None:
+        for pid, _ in below(top):
+            try:
+                st = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+            except (OSError, IndexError):
+                continue
+            if pid != os.getpid() and st[0] != "Z":
+                alive.append(pid)
     return killed
 
 
@@ -14006,8 +14051,8 @@ def descend(record: str, argv: list[str]) -> int:
     """A test run's parent (`--descend RECORD -- ARGV`): a child subreaper, so that whatever the run
     starts stays below it even when its parent dies, which reaps each process that ends below it,
     and, once the run has ended or SIGTERM comes, kills what is left below it by descent and writes
-    those pids to RECORD. It never looks at a process that is not its descendant. Its exit code is
-    the run's, 124 when SIGTERM ended it."""
+    those pids to RECORD, and as `alive PID` each that still lives once it gives up. It never looks
+    at a process that is not its descendant. Its exit code is the run's, 124 when SIGTERM ended it."""
     import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
@@ -14028,8 +14073,9 @@ def descend(record: str, argv: list[str]) -> int:
     except Ended:
         child = None
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    killed = [p for p in kill_below(me) if p != child]
-    Path(record).write_text("".join(f"{p}\n" for p in killed))
+    alive: list[int] = []
+    killed = [p for p in kill_below(me, alive) if p != child]
+    Path(record).write_text("".join(f"{p}\n" for p in killed) + "".join(f"alive {p}\n" for p in alive))
     if status is None:
         return 124
     code = os.waitstatus_to_exitcode(status)
@@ -14041,12 +14087,14 @@ def run_into(test: str, killed: list[int], cwd: Path) -> str:
     return run(test, cwd, killed)
 
 
-def run(test: str, cwd: Path, killed: list[int] | None = None) -> str:
+def run(test: str, cwd: Path, killed: list[int] | None = None, alive: list[int] | None = None) -> str:
     """'ok', 'failed' (an assertion failed, nothing errored), 'errored' or
     'timeout' (the run passed TIMEOUT). The run's parent is `descend`: every
     process the run started and left, in a session of its own or not, is
     killed by descent after it, or when it times out, and its pid added to
-    `killed`. A process the run did not start is never reached."""
+    `killed`. One that still lived when its parent gave up is added to
+    `alive`, and the run is 'errored', whatever its tests said. A process
+    the run did not start is never reached."""
     # a TMPDIR of its own beside the mirror: runs in other mirrors share nothing
     tmp = tempfile.mkdtemp(prefix="tmp-", dir=cwd.parent)
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TMPDIR=tmp)
@@ -14070,9 +14118,15 @@ def run(test: str, cwd: Path, killed: list[int] | None = None) -> str:
                 p.wait()
             p.stdout.close()
             p.stderr.close()
-        gone = [int(x) for x in record.read_text().split()] if record.exists() else []
+        lines = record.read_text().splitlines() if record.exists() else []
+        gone = [int(x) for x in lines if x.isdigit()]
+        stuck = [int(x.split()[1]) for x in lines if x.startswith("alive ")]
         if killed is not None:
             killed.extend(gone)
+        if alive is not None:
+            alive.extend(stuck)
+        if stuck:
+            return "errored"
         if err is None:
             return "timeout"
     finally:
@@ -14111,13 +14165,16 @@ def one(mutation, m: Path) -> tuple[str, int]:
         out = out.replace(g, d_)
     p.write_text(out, encoding="utf-8")
     killed: list[int] = []
+    alive: list[int] = []
     try:
-        got = run(test, m, killed)
+        got = run(test, m, killed, alive)
     finally:
         p.write_text(src, encoding="utf-8")
     note = f" (killed {len(killed)} processes it left)" if killed else ""
     if got == "ok":
         return f"SURVIVED {desc}{note}", 1
+    if alive:
+        return f"ERRORED  {desc}: {len(alive)} processes it left still lived after the kill{note}", 1
     if got == "errored":
         return f"ERRORED  {desc}: the test raised instead of failing an assertion{note}", 1
     if got == "timeout":

@@ -220,11 +220,13 @@ class GKit:
             w = self.t / "wrap.py"
             w.write_text(wrapper.replace("@RUNNER@", str(self.repo / "bench" / "retest_runner.py")))
             argv = [PY, str(w)]
-        try:
-            return subprocess.run(argv, cwd=self.repo, env=self.env(**env), capture_output=True, text=True,
-                                  timeout=timeout)
-        finally:
-            self.stop_fakes()
+        # what the runner leaves becomes this process's child, and is stopped from below it
+        with Adopted() as adopted:
+            try:
+                return subprocess.run(argv, cwd=self.repo, env=self.env(**env), capture_output=True, text=True,
+                                      timeout=timeout)
+            finally:
+                self.stop_fakes(adopted)
 
     def popen(self, **env) -> subprocess.Popen:
         return subprocess.Popen([PY, str(self.repo / "bench" / "retest_runner.py")], cwd=self.repo,
@@ -243,29 +245,12 @@ class GKit:
     # alive_fakes waits this long for it before it fails
     KILL_WAIT = 10.0
 
-    def stop_fakes(self) -> list[int]:
-        """Every fake still running GRACE seconds after the call: killed through a pidfd and kept in
-        `left_by_run`, which alive_fakes reports as left by the run. The pids killed."""
-        running = [pid for pid in self.fake_pids() if self.fake_runs(pid)]
-        deadline = time.monotonic() + self.GRACE
-        while running and time.monotonic() < deadline:
-            time.sleep(0.05)
-            running = [pid for pid in running if self.fake_runs(pid)]
-        killed = []
-        for pid in running:
-            try:
-                fd = os.pidfd_open(pid)
-            except OSError:
-                continue
-            try:
-                # held by the pidfd, and still a fake server: not a pid another process has taken since
-                if self.fake_runs(pid):
-                    signal.pidfd_send_signal(fd, signal.SIGKILL)
-                    killed.append(pid)
-            except OSError:
-                pass
-            finally:
-                os.close(fd)
+    def stop_fakes(self, adopted: Adopted) -> list[int]:
+        """What the run left below this process, given GRACE seconds to end by itself, is stopped by
+        `adopted`, by descent, never by pid file or name; the fake servers among it are kept in
+        `left_by_run`, which alive_fakes reports as left by the run. The fakes' pids."""
+        adopted.stop(grace=self.GRACE)
+        killed = sorted(pid for pid, cmd in adopted.stopped.items() if "fake_g_server" in cmd)
         with (self.state / "left_by_run").open("a") as f:
             f.write("".join(f"{pid}\n" for pid in killed))
         return killed
@@ -387,27 +372,34 @@ class TheKitWaitsForAFakeItKilled(unittest.TestCase):
 
 
 class TheKitReportsAFakeItHadToKill(unittest.TestCase):
-    """stop_fakes: a fake that ends within the grace is not killed, one that still runs after it is, and
-    alive_fakes names it; real processes, whose command lines name the fake server."""
+    """stop_fakes: what the run left is found by descent; a fake that ends within the grace is not killed,
+    one that still runs after it is, and alive_fakes names it; a fake the run did not start is not
+    touched, though its pid is among the kit's. Real processes, whose command lines name the fake server."""
 
     def test_a_fake_left_running_is_killed_and_named_and_one_ending_by_itself_is_not(self):
         state = scratch()
+        pidf = state / "pids"
         code = "import sys, time; time.sleep(float(sys.argv[1]))"
-        left = subprocess.Popen([PY, "-c", code, "60", "fake_g_server"])
-        ending = subprocess.Popen([PY, "-c", code, "0.3", "fake_g_server"])
+        # the known negative: a fake by name and by the kit's pid list, started by the test before the run
+        bystander = subprocess.Popen([PY, "-c", code, "60", "fake_g_server"])
         try:
-            k = mock.Mock(state=state, fake_pids=lambda: [left.pid, ending.pid], fake_runs=GKit.fake_runs,
-                          GRACE=2.0, KILL_WAIT=10.0)
-            self.assertTrue(wait_until(lambda: GKit.fake_runs(left.pid) and GKit.fake_runs(ending.pid), 10))
-            self.assertEqual(GKit.stop_fakes(k), [left.pid])
-            self.assertEqual(left.wait(10), -signal.SIGKILL)
-            self.assertEqual(ending.wait(10), 0)
-            self.assertEqual(GKit.alive_fakes(k), [left.pid])
+            with Adopted() as adopted:
+                # the run: it leaves two fakes and exits
+                run = subprocess.Popen(["sh", "-c", f'{PY} -c "{code}" 60 fake_g_server & a=$!; '
+                                                    f'{PY} -c "{code}" 0.3 fake_g_server & echo $a $! > {pidf}'])
+                self.assertEqual(run.wait(10), 0)
+                left, ending = (int(x) for x in pidf.read_text().split())
+                k = mock.Mock(state=state, fake_pids=lambda: [left, ending, bystander.pid],
+                              fake_runs=GKit.fake_runs, GRACE=2.0, KILL_WAIT=10.0)
+                self.assertTrue(wait_until(lambda: GKit.fake_runs(left), 10))
+                self.assertEqual(GKit.stop_fakes(k, adopted), [left])
+            self.assertFalse(GKit.fake_runs(left))
+            self.assertNotIn(ending, adopted.stopped)
+            self.assertTrue(GKit.fake_runs(bystander.pid), "a fake the run did not start was killed")
         finally:
-            for q in (left, ending):
-                if q.poll() is None:
-                    q.kill()
-                    q.wait()
+            bystander.kill()
+            bystander.wait()
+        self.assertEqual(GKit.alive_fakes(k), [left])
 
 
 class TheLongPromptsAreTheManifests(unittest.TestCase):
@@ -1332,18 +1324,19 @@ class TheDriverIsAlive(unittest.TestCase):
     def test_a_driver_killed_outright_stops_the_runner_before_its_next_request(self):
         k = GKit({"rules": [{"match": GKit.m("g_b1_1024"), "times": 1, "do": "delay", "delay_s": 2}]})
         drv = subprocess.Popen(["sleep", "300"])
-        try:
-            p = k.popen(BENCH_DRIVER_PID=str(drv.pid), BENCH_ONLY_TAGS="g_b1_1024,g_c1_16384,g_c1_1024")
-            # the first measured request is in flight: the driver goes
-            self.assertTrue(wait_until(lambda: len(k.bodies()) >= 2, 60))
-            drv.kill()
-            drv.wait()
-            out, err = p.communicate(timeout=120)
-        finally:
-            with contextlib.suppress(ProcessLookupError):
+        with Adopted() as adopted:
+            try:
+                p = k.popen(BENCH_DRIVER_PID=str(drv.pid), BENCH_ONLY_TAGS="g_b1_1024,g_c1_16384,g_c1_1024")
+                # the first measured request is in flight: the driver goes
+                self.assertTrue(wait_until(lambda: len(k.bodies()) >= 2, 60))
                 drv.kill()
-            drv.wait()
-            k.stop_fakes()
+                drv.wait()
+                out, err = p.communicate(timeout=120)
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    drv.kill()
+                drv.wait()
+                k.stop_fakes(adopted)
         self.assertEqual(p.returncode, 6, out + err)
         self.assertIn("is gone", json.loads((k.out / "DRIVER_GONE.json").read_text())["reason"])
         self.assertEqual(len(k.bodies()), 2)
@@ -1373,20 +1366,21 @@ class TheDriverIsAlive(unittest.TestCase):
         k = GKit({"rules": [{"match": GKit.m("g_b1_16384"), "times": 1, **rule}]})
         drv = subprocess.Popen(["sleep", "300"])
         p = None
-        try:
-            p = k.popen(BENCH_DRIVER_PID=str(drv.pid), BENCH_LOAD_PILOT="on", BENCH_PILOT_SET="g1",
-                        BENCH_ARMS="spec-mtpe-n1")
-            self.assertTrue(wait_until(lambda: len(k.bodies()) >= 3, 60))
-            stop(p, drv)
-            out, err = p.communicate(timeout=120)
-        finally:
-            if p is not None and p.poll() is None:
-                p.kill()
-                p.communicate()
-            with contextlib.suppress(ProcessLookupError):
-                drv.kill()
-            drv.wait()
-            k.stop_fakes()
+        with Adopted() as adopted:
+            try:
+                p = k.popen(BENCH_DRIVER_PID=str(drv.pid), BENCH_LOAD_PILOT="on", BENCH_PILOT_SET="g1",
+                            BENCH_ARMS="spec-mtpe-n1")
+                self.assertTrue(wait_until(lambda: len(k.bodies()) >= 3, 60))
+                stop(p, drv)
+                out, err = p.communicate(timeout=120)
+            finally:
+                if p is not None and p.poll() is None:
+                    p.kill()
+                    p.communicate()
+                with contextlib.suppress(ProcessLookupError):
+                    drv.kill()
+                drv.wait()
+                k.stop_fakes(adopted)
         return k, p, out + err
 
     def assert_no_time(self, k: GKit, console: str) -> None:
@@ -1616,7 +1610,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
         return DKit()
 
     def drive(self, k: DKit, modes=None, retries=None, on_start=None, stderr=subprocess.PIPE,
-              stdout=subprocess.PIPE, **env):
+              stdout=subprocess.PIPE, keep=(), **env):
         for d, mode in (modes or {}).items():
             (k.state / f"mode_{d}").write_text(mode)
         for n, text in (retries or {}).items():
@@ -1624,9 +1618,9 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
         env = {"D_RUN": getattr(self, "RUN", "g1"), **env}
         # whatever the driver leaves, a sampler in a session of its own or an orphaned server, becomes this
         # process's child and is stopped from here, its command line kept in self.drive_stopped; a process
-        # the test started itself meanwhile is its own to end. Asserted after the stop, so that a failure
-        # inside is the one reported.
-        with Adopted(keep_own=True) as adopted:
+        # the test started itself meanwhile and put in `keep` is its own to end. Asserted after the stop,
+        # so that a failure inside is the one reported.
+        with Adopted(keep=keep) as adopted:
             try:
                 p = TR.run_bounded(["bash", str(k.repo / "bench" / "run_d.sh")], k.env(**env), self.limit,
                                    on_start, stderr=stderr, stdout=stdout)
@@ -1881,6 +1875,7 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         pids = []
         prefix = []
+        keep: list[int] = []
 
         def start_prefix_then_term(proc):
             # a server whose BENCH_OUT shares this run's directory name as a prefix:
@@ -1893,11 +1888,12 @@ class TheDriverZeroesTheOffsets(unittest.TestCase):
                 [str(fb / "llama-server"), "prefix"], start_new_session=True,
                 env={"PATH": "/usr/bin:/bin", "BENCH_OUT": str(run_dir()) + "x/sq1"},
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            keep.append(prefix[0].pid)
             wait_until(lambda: (k.state / "prefix_pid").exists(), 30)
             self.term_when_running(k)(proc)
         try:
             self.assertTrue(wait_until(lambda: (k.state / "other_pid").exists(), 30))
-            p, out = self.drive(k, modes={"sq1": "server"}, on_start=start_prefix_then_term)
+            p, out = self.drive(k, modes={"sq1": "server"}, on_start=start_prefix_then_term, keep=keep)
             if (k.state / "server_pid").exists():
                 pids.append(int((k.state / "server_pid").read_text()))
             self.assertEqual(p.returncode, 143, p.stderr)

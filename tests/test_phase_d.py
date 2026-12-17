@@ -21,6 +21,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.descent import Adopted
+
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "bench" / "retest_runner.py"
 
@@ -3234,7 +3236,6 @@ class TheMutationRunner(unittest.TestCase):
             self.assertEqual(m.jobs(), max(1, (os.cpu_count() or 1) - 2))
 
     def test_a_test_that_does_not_end_is_errored_and_its_children_killed(self):
-        import signal as sg
         import time
         m = self.mutate()
         d = Path(scratch())
@@ -3251,31 +3252,33 @@ class TheMutationRunner(unittest.TestCase):
             "        open('child.pid', 'w').write(str(c.pid))\n"
             "        time.sleep(120)\n")
         m.TIMEOUT = 10
-        t0 = time.monotonic()
-        got = m.run("t_hang", d)
-        self.assertEqual(got, "timeout")
-        self.assertLess(time.monotonic() - t0, 60)
-        child = int((d / "child.pid").read_text())
 
-        def running() -> bool:
+        def running(child: int) -> bool:
             # gone or a zombie; the process can be reaped between two reads
             try:
                 return "Z" not in Path(f"/proc/{child}/stat").read_text().split()[2]
             except OSError:
                 return False
-        try:
-            t1 = time.monotonic()
-            while running() and time.monotonic() - t1 < 60:
-                time.sleep(0.1)
-            alive = running()
-        finally:
-            # it can exit between the read and the kill
-            if running():
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(child, sg.SIGKILL)
+        # what the run's parent fails to kill comes up to this process and is stopped from here, by
+        # descent: a recorded pid, once reaped, can be another process's
+        with Adopted() as adopted:
+            try:
+                t0 = time.monotonic()
+                got = m.run("t_hang", d)
+                took = time.monotonic() - t0
+                child = int((d / "child.pid").read_text())
+                t1 = time.monotonic()
+                while running(child) and time.monotonic() - t1 < 60:
+                    time.sleep(0.1)
+                alive = running(child)
+            finally:
+                stopped, rest = adopted.stop()
+        self.assertEqual(got, "timeout")
+        self.assertLess(took, 60)
         self.assertFalse(alive, "the hung test's child outlived it")
+        self.assertEqual((stopped, rest), ([], []), "the run's parent left processes")
         (d / "x.txt").write_text("good\n")
-        with mock.patch.object(m, "run", lambda test, cwd, killed=None: "timeout"):
+        with mock.patch.object(m, "run", lambda test, cwd, killed=None, alive=None: "timeout"):
             line, k = m.one(("x", "x.txt", "good", "bad", "t"), d)
         self.assertEqual((d / "x.txt").read_text(), "good\n")
         self.assertEqual((line, k), ("ERRORED  x: the test did not finish within 10 s", 1))
@@ -3327,22 +3330,26 @@ class TheMutationRunner(unittest.TestCase):
         killed: list[int] = []
         pids: list[int] = []
         try:
-            got = m.run("t_leak", d, killed)
-            pids = [int(x) for x in (d / "pids").read_text().split()]
-            t0 = time.monotonic()
-            while any(running(x) for x in pids) and time.monotonic() - t0 < 10:
-                time.sleep(0.05)
-            alive = [running(x) for x in pids]
-            # read, not poll(): reaped, its group's id would no longer be its own for the kill below
-            bystander_alive = running(bystander.pid)
+            # the run's loops, if its parent fails to kill them, come up to this process and are stopped
+            # from here, by descent; the bystander was here before, and is the test's to end
+            with Adopted() as adopted:
+                try:
+                    got = m.run("t_leak", d, killed)
+                    pids = [int(x) for x in (d / "pids").read_text().split()]
+                    t0 = time.monotonic()
+                    while any(running(x) for x in pids) and time.monotonic() - t0 < 10:
+                        time.sleep(0.05)
+                    alive = [running(x) for x in pids]
+                    # read, not poll(): reaped, its group's id would no longer be its own for the kill below
+                    bystander_alive = running(bystander.pid)
+                finally:
+                    stopped, rest = adopted.stop()
         finally:
-            for pid in pids:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(pid, sg.SIGKILL)
             # its group, its loop's sleep with it; not yet reaped, so the group's id is still its own
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(bystander.pid, sg.SIGKILL)
             bystander.wait()
+        self.assertEqual((stopped, rest), ([], []), "the run's parent left processes")
         self.assertEqual(got, "ok")
         self.assertEqual(alive, [False, False, False], "a process the run left outlived it")
         for pid in pids:
@@ -3350,12 +3357,53 @@ class TheMutationRunner(unittest.TestCase):
         self.assertTrue(bystander_alive, "a process the run did not start was killed")
         # a mutation's line says what was killed after its run
         (d / "x.txt").write_text("good\n")
-        with mock.patch.object(m, "run", lambda test, cwd, k=None: (k.extend([1, 2]), "failed")[1]):
+        with mock.patch.object(m, "run", lambda test, cwd, k=None, alive=None: (k.extend([1, 2]), "failed")[1]):
             line, n = m.one(("x", "x.txt", "good", "bad", "t"), d)
         self.assertEqual((line, n), ("caught   x (killed 2 processes it left)", 0))
 
+    def test_a_process_that_outlives_the_kill_is_recorded(self):
+        # a SIGKILL that does nothing stands in for a process in state D, which outlives one
+        d = Path(scratch())
+        rec, pidf = d / "record", d / "sleep.pid"
+        code = ("import signal, sys; sys.path.insert(0, sys.argv[3]); import mutate as M; "
+                "signal.pidfd_send_signal = lambda *a: None; M.KILL_SECS = 0.5; "
+                "sys.exit(M.descend(sys.argv[1], ['sh', '-c', 'setsid sleep 30 </dev/null >/dev/null 2>&1 & "
+                "echo $! > ' + sys.argv[2]]))")
+        # the sleep outlives its parent too, comes up to this process, and is stopped from here; it holds
+        # none of the pipes, or the run would wait for it to end
+        with Adopted() as adopted:
+            try:
+                p = subprocess.run([sys.executable, "-B", "-c", code, str(rec), str(pidf), str(ROOT / "tests")],
+                                   capture_output=True, text=True, timeout=60)
+            finally:
+                stopped, _ = adopted.stop()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        pid = int(pidf.read_text())
+        self.assertIn(f"alive {pid}", rec.read_text().splitlines())
+        self.assertEqual(stopped, ["sleep 30"])
+
+    def test_a_run_whose_parent_could_not_kill_what_it_left_is_errored(self):
+        m = self.mutate()
+        d = Path(scratch())
+        fake = d / "fake_descend.py"
+        (d / "x.txt").write_text("good\n")
+        for record, want in (("4242\n", "ok"), ("4242\nalive 4243\n", "errored")):
+            # the run's parent as far as run() sees it: its record, and a run whose tests passed
+            fake.write_text(f"import sys\nopen(sys.argv[2], 'w').write({record!r})\nsys.stderr.write('\\nOK\\n')\n")
+            killed: list[int] = []
+            alive: list[int] = []
+            with mock.patch.object(m, "__file__", str(fake)):
+                self.assertEqual(m.run("t_none", d, killed, alive), want, record)
+                line, n = m.one(("x", "x.txt", "good", "bad", "t_none"), d)
+            self.assertEqual(killed, [4242])
+            self.assertEqual(alive, [4243] if want == "errored" else [])
+            if want == "errored":
+                self.assertEqual((line, n), ("ERRORED  x: 1 processes it left still lived after the kill "
+                                             "(killed 1 processes it left)", 1))
+            else:
+                self.assertEqual((line, n), ("SURVIVED x (killed 1 processes it left)", 1))
+
     def test_a_grandchild_holding_the_pipes_does_not_stall_a_timeout(self):
-        import signal as sg
         import time
         m = self.mutate()
         d = Path(scratch())
@@ -3367,19 +3415,18 @@ class TheMutationRunner(unittest.TestCase):
             "        open('grandchild.pid', 'w').write(str(c.pid))\n"
             "        time.sleep(120)\n")
         m.TIMEOUT = 2
-        t0 = time.monotonic()
-        try:
-            got = m.run("t_hold", d)
-            elapsed = time.monotonic() - t0
-        finally:
-            f = d / "grandchild.pid"
-            if f.exists():
-                try:
-                    os.kill(int(f.read_text()), sg.SIGKILL)
-                except ProcessLookupError:
-                    pass
+        # the grandchild, if the run's parent fails to kill it, comes up to this process and is stopped
+        # from here, by descent
+        with Adopted() as adopted:
+            try:
+                t0 = time.monotonic()
+                got = m.run("t_hold", d)
+                elapsed = time.monotonic() - t0
+            finally:
+                stopped, rest = adopted.stop()
         self.assertEqual(got, "timeout")
         self.assertLess(elapsed, 30)
+        self.assertEqual((stopped, rest), ([], []), "the run's parent left processes")
 
 
 if __name__ == "__main__":
