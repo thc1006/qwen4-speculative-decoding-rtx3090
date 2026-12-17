@@ -56,8 +56,11 @@ def report() -> str:
 
 
 def phase_n_section() -> str:
+    """From Phase N's heading to the next phase's (Phase P's), or the end."""
     text = prereg()
-    return text[text.index("\n" + NP.HEADING + "\n") + 1:]
+    rest = text[text.index("\n" + NP.HEADING + "\n") + 1:]
+    j = rest.find("\n## ")
+    return rest if j < 0 else rest[:j]
 
 
 def registration_part() -> str:
