@@ -80,14 +80,11 @@ class JKit(TH.HKit):
         return next(x for x in self.record(arm, rep)["rows"] if x["tag"] == tag)
 
 
-_JKIT_MOD = None
+_JKIT_MOD = TG.Cached(lambda: JKit(), lambda k: k.load(BENCH_PIN_CPUS="0-7", BENCH_THREADS="8", BENCH_PORT="18131"))
 
 
 def j_module():
-    global _JKIT_MOD
-    if _JKIT_MOD is None:
-        _JKIT_MOD = JKit().load(BENCH_PIN_CPUS="0-7", BENCH_THREADS="8", BENCH_PORT="18131")
-    return _JKIT_MOD
+    return _JKIT_MOD.value()
 
 
 class TheNames(unittest.TestCase):

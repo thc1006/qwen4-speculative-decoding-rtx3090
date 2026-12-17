@@ -23,6 +23,7 @@ on PATH is not the one run.
 from __future__ import annotations
 
 import functools
+import importlib.util
 import json
 import os
 import select
@@ -265,6 +266,22 @@ class NeedsUserns(unittest.TestCase):
     def setUp(self):
         if not userns_permitted():
             self.skipTest("this host does not permit unprivileged user namespaces")
+
+
+def on_disk(case: unittest.TestCase) -> Path:
+    """A directory on disk, whatever TMPDIR is: under ~/.cache, where the runner's own default goes, and checked
+    with the runner's `fs_type`; the test fails, never passes or skips, if it is a memory file system."""
+    base = Path.home() / ".cache" / "qwen4-suite"
+    base.mkdir(parents=True, exist_ok=True)
+    d = Path(tempfile.mkdtemp(prefix="qwen4-rp-disk-", dir=base))
+    case.addCleanup(shutil.rmtree, d, ignore_errors=True)
+    spec = importlib.util.spec_from_file_location("rp_fs_type", RUNNER)
+    rp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rp)
+    kind = rp.fs_type(str(d))
+    if kind in ("tmpfs", "ramfs", "?"):
+        case.fail(f"{d} is meant to be on disk and is a {kind}: the test cannot tell a disk from memory here")
+    return d
 
 
 def tree(case: unittest.TestCase, probes: dict[str, str], runner_edits: dict[str, str] | None = None) -> Path:
@@ -633,8 +650,11 @@ class TheRefusal(NeedsUserns):
                 "'d': R.fs_type(sys.argv[4]), 'rc': q.returncode, 'err': q.stderr}))")
         script = 'mount -t tmpfs none "$1" && mount -t ramfs none "$2" || exit 98; ' \
                  'exec "$3" -B -c "$4" "$5" "$1" "$2" "$6"'
+        # the third directory is known to be on disk: TMPDIR, where the tree is, may be a tmpfs (a serial
+        # `unittest discover` with TMPDIR unset puts it under /tmp)
+        disk = on_disk(self)
         p = in_outer(self, ["/usr/bin/unshare", "--map-root-user", "--mount", "/bin/sh", "-c", script, "sh",
-                            str(a), str(b), sys.executable, code, str(d / "tests"), str(d)], d, env(d))
+                            str(a), str(b), sys.executable, code, str(d / "tests"), str(disk)], d, env(d))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         got = json.loads(p.stdout.splitlines()[-1])
         self.assertEqual((got["a"], got["b"]), ("tmpfs", "ramfs"), got)

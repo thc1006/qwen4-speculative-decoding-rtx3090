@@ -168,23 +168,16 @@ class NKit(TI.IKit):
         test.assertIn(why, caught)
 
 
-_KIT = None
-_MOD = None
+_CACHE = TG.Cached(lambda: NKit())
 
 
 def kit() -> NKit:
-    global _KIT
-    if _KIT is None:
-        _KIT = NKit()
-    return _KIT
+    return _CACHE.kit()
 
 
 def module():
     """One loaded runner of a plain kit, for the pure functions."""
-    global _MOD
-    if _MOD is None:
-        _MOD = kit().load()
-    return _MOD
+    return _CACHE.value()
 
 
 # ---------------------------------------------------------------- the build --

@@ -51,22 +51,15 @@ class PKit(TN.NKit):
         return [b for b in map(json.loads, f.read_text().splitlines()) if b.get("pid") == pid] if f.exists() else []
 
 
-_KIT = None
-_MOD = None
+_CACHE = TN.TG.Cached(lambda: PKit())
 
 
 def kit() -> PKit:
-    global _KIT
-    if _KIT is None:
-        _KIT = PKit()
-    return _KIT
+    return _CACHE.kit()
 
 
 def module():
-    global _MOD
-    if _MOD is None:
-        _MOD = kit().load()
-    return _MOD
+    return _CACHE.value()
 
 
 def user_of(b: dict) -> str:
@@ -785,7 +778,9 @@ class TheHang(unittest.TestCase):
 class TheWorkers(unittest.TestCase):
     def test_an_exception_outside_a_requests_handling_stops_the_others_first(self):
         arm = PP.BASE + "-c2"
-        k = PKit()
+        # the server serves on for a while after the runner's SIGTERM, so a worker that was not stopped would send
+        # again whichever future the runner waits on first
+        k = PKit({"term_delay_s": 4})
         tags = k.tags(6)
         # the other worker's request is still in flight when the first answer raises
         k.set_conf(rules=[k.rule(tags[1], "delay", delay_s=2)])

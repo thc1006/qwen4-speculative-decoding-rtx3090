@@ -206,15 +206,12 @@ class HKit(TG.GKit):
         return HB.expected_lib_hashes(self.builds[build])
 
 
-_HKIT_MOD = None
+_HKIT_MOD = TG.Cached(lambda: HKit())
 
 
 def h_module():
     """One loaded runner of a plain kit, for the pure functions."""
-    global _HKIT_MOD
-    if _HKIT_MOD is None:
-        _HKIT_MOD = HKit().load()
-    return _HKIT_MOD
+    return _HKIT_MOD.value()
 
 
 class TheBuilds(unittest.TestCase):
