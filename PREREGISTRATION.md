@@ -8616,7 +8616,7 @@ and thinking off between Phase N's two arms, is not Phase N's. Predictions 3
 and 5 to 7 are directions from D2 and D3, which ran the old file on another
 build; D3's numbers enter no prediction. With eight blocks at 98.75 %, a
 "faster" verdict at two or four in flight comes with probability 0.8 at a true
-gain of 1.006 if the per-block spread is D3's (0.4 %) and of 1.060 if it is
+gain of 1.006 if the per-block spread is D3's (0.39 %) and of 1.060 if it is
 qwen3.6's at four in flight (3.8 %); at that spread prediction 5 holds only
 above a gain of 1.060. The output lists the probabilities at gains from 1.01
 to 1.20.
@@ -8641,9 +8641,10 @@ decimals, and a direction on the verdict.
 
 **Size and precision.** Family F's half-width on the log scale is 1.18 times
 the per-block SD of the log ratio (t 3.335, 7 degrees of freedom; 3.810 at 5):
-0.45 % at D3's spread, 4.5 % at qwen3.6's, and 2.4 % at the 2 % assumed for an
-interaction, as D3 assumed. Family T's comparisons are Phase N's on the same
-prompts, whose half-widths that section gives.
+0.46 % at D3's spread, 4.5 % at qwen3.6's, and 2.4 % at the 2 % assumed for an
+interaction, as D3 assumed. Of family T, T2 is Phase N's comparison on the
+same prompts, whose half-width that section gives; T1 and T3 have none from
+Phase N, which ran no arm with thinking off.
 
 **Cost.** From Phase N's Qwen4 arms: an arm-run's requests took 10.3 min
 without speculation and 7.4 min at depth 2, and 17.7 s passed between one
@@ -8652,11 +8653,11 @@ arm-run's last answer and the next one's first request. With thinking off the
 estimated by their share of answer characters) and its whole responses (759),
 at its 123.5 tok/s: 5.2 to 10.2 min, and at depth 2 that over its gain of
 1.372, 3.8 to 7.5 min. At two and four in flight the rate is Phase N's times
-D3's aggregate factor without speculation, 1.48 at two (the geometric midpoint
-of 1 and 2.20, two lying midway between one and four on a log scale) and 2.20
+D3's aggregate factor without speculation, 1.49 at two (the geometric midpoint
+of 1 and 2.21, two lying midway between one and four on a log scale) and 2.21
 at four, plus a tail of 0.5 of a 2,048-token response at the level's rate a
 stream: 7.1 and 4.9 min; at depth 2 these over assumed gains of 1.25 and 1.17,
-5.7 and 4.2 min. D3's numbers enter this estimate only. A block takes 50.9 to
+5.7 and 4.2 min. D3's numbers enter this estimate only. A block takes 50.8 to
 59.5 min and the run 6.8 to 7.9 h; six blocks would take 5.1 to 6.0 h. The
 high end takes thinking-off responses as long as thinking-on ones. The build's
 checks, the pilot, crashes and retries add to it.
@@ -8664,20 +8665,27 @@ checks, the pilot, crashes and retries add to it.
 **Load pilot.** Before the run, `D_PILOT=load-p1`, with the offsets at 0,
 starts each of the eight arms once with the run's argv and request bodies,
 warms it up and sends the first two prompts, and each MTP arm at two and four
-in flight 20 prompts, those with the longest responses in Phase N. A check
-then confirms Phase N's pilot checks for every arm, and that each `-think0`
-arm's first prompt, rendered with the template variable (`/apply-template`),
-ends with an empty think block, that its responses carry no reasoning text,
-that each arm at N in flight logs N slots of 16,384 tokens and no unified
-cache, that its client reached N requests in flight and its slots' counts
-match the log, that no response collapses, and that peak memory stays at least
-512 MiB under the 24,123 MiB CUDA reports. It keeps counts and the checks'
-outcomes, not the timings of a request. 20 requests without a crash rule out,
-at 95 %, only a per-request crash rate above 0.139, so a clean pilot does not
-show #33673 absent. A failed check is a fault of the harness: it is repaired
-and the pilot run again. A crash, a collapse or a server that does not start
-with more than one slot is not retried past: this phase then does not run as
-registered, and a dated revision is registered before any Phase P data.
+in flight 20 further prompts, those with the longest responses in Phase N,
+sent for crashes only. A check then confirms Phase N's pilot checks for every
+arm, except that each `-think0` arm's first prompt, rendered with the template
+variable (`/apply-template`), ends with an empty think block and its responses
+carry no reasoning text, in place of Phase N's opening and reasoning checks;
+and the acceptance check holds each MTP arm, the `-think0` and the in-flight
+arms too, over its first two prompts to Phase N's floor at depth 2: at least
+0.256, 0.5 times Qwen4's 0.513 over the same prompts in Phase I. It also
+confirms that each arm at N in flight logs N slots of 16,384 tokens and no
+unified cache, that its client reached N requests in flight and its slots'
+counts match the log, that no response collapses but by Collapse's exemption
+(the same prompt collapsing in the same way in the 1-in-flight thinking-on
+responses of the pilot or of Phase N, whose arms these are), and that peak
+memory stays at least 512 MiB under the 24,123 MiB CUDA reports. It keeps
+counts and the checks' outcomes, not the timings of a request. 20 requests
+without a crash rule out, at 95 %, only a per-request crash rate above 0.139,
+so a clean pilot does not show #33673 absent. A failed check is a fault of the
+harness: it is repaired and the pilot run again. A crash, a counted collapse
+or a server that does not start with more than one slot is not retried past:
+this phase then does not run as registered, and a dated revision is registered
+before any Phase P data.
 
 **What the harness must do.** Beyond what Phase N's harness does:
 

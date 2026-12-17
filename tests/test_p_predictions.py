@@ -52,6 +52,11 @@ def section() -> str:
     return rest if j < 0 else rest[:j + 1]
 
 
+def loud_skip(test: unittest.TestCase, why: str) -> None:
+    sys.stderr.write(f"\nSKIPPED LOUDLY: {why}\n")
+    test.skipTest(why)
+
+
 def joined(text: str) -> str:
     return " ".join(text.split())
 
@@ -121,9 +126,24 @@ class TheOutput(unittest.TestCase):
             stops(self, P.qwen36_sd, "not there once")
             stops(self, P.sessions, "not there once")
 
-    def test_the_d3_report_row_must_be_there(self):
+    def test_the_d3_report_must_hold_the_records_ratios(self):
+        d3 = P.load_d3()
+        self.assertEqual(sorted(k for k, n in d3["attempt"].items() if n != "first"),
+                         [("baseline", 0), ("baseline", 4), ("baseline", 6), ("baseline", 7), ("baseline-c4", 2)])
+        self.assertEqual(len(P.d3_block_sd(d3)[1]), 8)
         with mock.patch.object(P, "D3_REPORT", "README.md"):
-            stops(self, P.d3_block_sd, "no per-block ratios")
+            stops(self, lambda: P.d3_block_sd(d3), "are not the records' rounded")
+        moved = {**d3, "full": {**d3["full"], "baseline-c4": [x * 1.001 for x in d3["full"]["baseline-c4"]]}}
+        stops(self, lambda: P.d3_block_sd(moved), "are not the records' rounded")
+
+    def test_a_block_without_a_whole_arm_run_in_d3_stops_it(self):
+        with mock.patch.object(P, "D3_ATTEMPTS", P.D3_ATTEMPTS[:1]):
+            stops(self, P.load_d3, "no whole arm-run of baseline in block 0")
+
+    def test_the_pilots_floor_must_stand_once(self):
+        self.assertEqual(P.n_pilot_acceptance(), {"share": "0.513", "half": "0.5", "floor": "0.256"})
+        with mock.patch.object(P, "PILOT_PROMPTS", 3):
+            stops(self, P.n_pilot_acceptance, "is not there once")
 
     def test_a_detector_that_fires_on_qwen4_in_phase_n_stops_it(self):
         with mock.patch.object(P, "ACC_COLLAPSE", 0.5):
@@ -319,11 +339,97 @@ class TheRecord(unittest.TestCase):
         files = [MAIN / "models/UD-IQ4_XS-mtp1207" / n for n in P.json.loads(
             (ROOT / P.ROWS).read_text(encoding="utf-8"))["files"]]
         if not all(f.exists() for f in files) or not (BUILD / "gguf-py").exists():
-            self.skipTest("the model files or the build's gguf-py are not on this host")
+            loud_skip(self, "docs/weights/p_rows.json is not checked against the GGUF headers: the model files or "
+                            "the build's gguf-py are not on this host")
         sys.path.insert(0, str(ROOT / "analysis" / "diag"))
         import p_rows as PR
         got = [{"file": f.name, **t} for f in files for t in PR.tensors(f)]
         self.assertEqual(got, P.rows_record()["tensors"])
+
+
+def out_line(pattern: str) -> re.Match:
+    found = list(re.finditer(pattern, OUTPUT.read_text(encoding="utf-8"), re.M))
+    assert len(found) == 1, f"{pattern!r} matches {len(found)} lines of the output"
+    return found[0]
+
+
+class TheSentences(unittest.TestCase):
+    """Each figure the section quotes stands in its sentence where the output's labelled line puts it: the census
+    passes two decimals swapped between template slots, and the section is the script's whatever the script
+    swaps, so only this ties a slot to its meaning."""
+    N = r"(\d+\.\d+)"
+
+    def sec(self) -> str:
+        return joined(section())
+
+    def time_row(self, label: str) -> tuple[str, str]:
+        m = out_line(rf"^\| {re.escape(label)} \| {self.N} \| {self.N} \|$")
+        return m.group(1), m.group(2)
+
+    def test_the_time_sentences(self):
+        n = self.N
+        on_none, on_mtp = self.time_row("1 on none")[0], self.time_row("1 on MTP")[0]
+        gap = out_line(rf"^The gap between consecutive Qwen4 arm-runs .*?, \d+ pairs: {n} s").group(1)
+        self.assertIn(f"an arm-run's requests took {on_none} min without speculation and {on_mtp} min at depth 2, "
+                      f"and {gap} s passed between", self.sec())
+        inp = out_line(rf"^Inputs: N's tokens over request wall time {n} tok/s; its mean response (\d+) tokens and "
+                       rf"answer (\d+); its MTP gain over request wall time {n}; D3's factors {n} and {n}; the "
+                       rf"assumed MTP gains {n} and {n}; a tail of {n} of a ([\d,]+)-token")
+        rate, resp, ans, gain, f2, f4, g2, g4, tail, cap = inp.groups()
+        off = self.time_row("1 off none")
+        offm = self.time_row("1 off MTP")
+        self.assertIn(f"bounded by Phase N's answers ({ans} tokens on average, estimated by their share of answer "
+                      f"characters) and its whole responses ({resp}), at its {rate} tok/s: {off[0]} to {off[1]} min, "
+                      f"and at depth 2 that over its gain of {gain}, {offm[0]} to {offm[1]} min", self.sec())
+        self.assertIn(f"D3's aggregate factor without speculation, {f2} at two (the geometric midpoint of 1 and {f4}, "
+                      f"two lying midway between one and four on a log scale) and {f4} at four, plus a tail of {tail} "
+                      f"of a {cap}-token response at the level's rate a stream: {self.time_row('2 none')[0]} and "
+                      f"{self.time_row('4 none')[0]} min; at depth 2 these over assumed gains of {g2} and {g4}, "
+                      f"{self.time_row('2 MTP')[0]} and {self.time_row('4 MTP')[0]} min", self.sec())
+        tot = out_line(rf"^Per block {n} to {n} min; 8 blocks {n} to {n} h, 6 blocks {n} to {n} h,").groups()
+        self.assertIn(f"A block takes {tot[0]} to {tot[1]} min and the run {tot[2]} to {tot[3]} h; six blocks would "
+                      f"take {tot[4]} to {tot[5]} h", self.sec())
+
+    def test_the_probability_and_precision_sentences(self):
+        n = self.N
+        need = out_line(rf"^A probability of {n} needs a true gain of {n} at {n} % and {n} at {n} %\.$").groups()
+        p, g3, s3, g36, s36 = need
+        self.assertIn(f"comes with probability {p} at a true gain of {g3} if the per-block spread is D3's ({s3} %) "
+                      f"and of {g36} if it is qwen3.6's at four in flight ({s36} %); at that spread prediction 5 "
+                      f"holds only above a gain of {g36}", self.sec())
+        hw = out_line(rf"^- t {n} at 7 df \({n} at 5\); the half-width on the log scale is {n} times the per-block "
+                      rf"SD: {n} % at {n} %, {n} % at {n} %, {n} % at the (\d+) % assumed\.$").groups()
+        t7, t5, f, h3, s3b, h36, s36b, ha, sa = hw
+        self.assertEqual((s3b, s36b), (s3, s36))
+        self.assertIn(f"Family F's half-width on the log scale is {f} times the per-block SD of the log ratio (t {t7}, "
+                      f"7 degrees of freedom; {t5} at 5): {h3} % at D3's spread, {h36} % at qwen3.6's, and {ha} % at "
+                      f"the {sa} % assumed", self.sec())
+        rows = [m.groups() for m in re.finditer(rf"^\| {n} \| (above 0\.999|{n[1:-1]}) \| (above 0\.999|{n[1:-1]}) \|$",
+                                                 OUTPUT.read_text(encoding="utf-8"), re.M)]
+        self.assertEqual([r[0] for r in rows], [f"{g:.2f}" for g in P.TABLE_GAINS])
+        self.assertIn(f"probabilities at gains from {rows[0][0]} to {rows[-1][0]}", self.sec())
+
+    def test_the_range_and_its_allowance(self):
+        n = self.N
+        se = out_line(rf"^- se_N (\d\.\d{{5}}) on the log scale; .*? a share of {n} % for the prompts\.$").groups()
+        rep_ = out_line(rf"^- A replication on the same prompts has the two block terms alone: {n} % on the log "
+                        rf"scale\. The allowance sqrt\(2\) se_N is {n} %\.$").groups()
+        est = out_line(rf"^- Per-prompt estimate {n}, ").group(1)
+        rng = out_line(rf"^- Prediction 2's range at 95 % \(z {n}\): {n} to {n}, ").groups()
+        self.assertIn(f"Phase N's estimate, {est}, times exp(+/- z sqrt(2) se_N) at 95 %, with se_N {se[0]} from "
+                      f"Phase N's records: {rng[1]} to {rng[2]}", self.sec())
+        self.assertIn(f"Of se_N squared the prompts are {se[1]} %, so a replication's own error is about {rep_[0]} %; "
+                      f"sqrt(2) se_N, {rep_[1]} %, is an allowance", self.sec())
+        acc = out_line(rf"^The pilot's acceptance floor, .*? accepted {n} of drafted tokens over the first 2 prompts in "
+                       rf"Phase I at depth 2, {n} of which is {n}\.$").groups()
+        self.assertIn(f"at least {acc[2]}, {acc[1]} times Qwen4's {acc[0]} over the same prompts in Phase I", self.sec())
+
+    def test_the_bias_sentence(self):
+        n = self.N
+        b = out_line(rf"^MTP's gain over request wall time {n}, over decode time {n}, over the whole arm-run {n}; "
+                     rf"their ratio, the bias toward 1 in F3 and F4: {n}\.$").groups()
+        self.assertIn(f"in Phase N MTP's gain over decode time was {b[1]} and over the whole arm-run {b[2]}, a factor "
+                      f"of {b[3]}", self.sec())
 
 
 class TheBuild(unittest.TestCase):
@@ -332,7 +438,15 @@ class TheBuild(unittest.TestCase):
 
     def setUp(self):
         if not (BUILD / "ggml").exists():
-            self.skipTest("the build's source tree is not on this host")
+            loud_skip(self, "the dispatch thresholds are not checked against the build's source: its tree is not "
+                            "on this host")
+
+    def test_the_tree_is_the_builds_commit_unmodified(self):
+        head = subprocess.run(["git", "-C", str(BUILD), "rev-parse", "HEAD"], capture_output=True, text=True)
+        self.assertEqual(head.stdout.strip(), P.BUILD_COMMIT)
+        st = subprocess.run(["git", "-C", str(BUILD), "status", "--porcelain", "--untracked-files=no"],
+                            capture_output=True, text=True)
+        self.assertEqual((st.returncode, st.stdout), (0, ""))
 
     def test_each_threshold_is_on_its_line(self):
         self.assertIn("#define MMVQ_MAX_BATCH_SIZE 8", self.line("ggml/src/ggml-cuda/mmvq.cuh", 3))
@@ -390,6 +504,8 @@ class TheSection(unittest.TestCase):
         self.assertNotEqual(text[i - 2:i - 1], "\n")
         self.assertEqual(text.count("\n## Phase P:"), 1)
         before = text[:i]
+        self.assertGreaterEqual(before.rfind("\n## Phase N:"), 0)
+        self.assertGreaterEqual(before.rfind("\n### Erratum to Phase N's build record"), 0)
         self.assertEqual(before.rfind("\n## "), before.rfind("\n## Phase N:"))
         self.assertGreater(i, before.rfind("\n### Erratum to Phase N's build record"))
         self.assertNotIn("\n## ", text[i + 1:])

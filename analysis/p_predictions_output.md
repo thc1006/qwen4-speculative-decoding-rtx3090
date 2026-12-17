@@ -53,24 +53,27 @@ Qualifying dense products (rows of 2,048 values or more, a type with a few-row w
 
 ## D3 (`results/d3_20261207_020901`, `analysis/d_report_d3_20261207_020901.md`)
 
-- Whole-arm-run aggregate rate without speculation: 123.8 tok/s at one in flight (4 arm-runs), 273.1 at four (7); factor 2.20 at four, its geometric midpoint 1.48 at two.
-- Depth 2's per-block ratios at four in flight, 1.143, 1.138, 1.137, 1.145, 1.137, 1.132, 1.143, 1.136: per-block SD of the log 0.4 %. qwen3.6's at four in flight: 3.8 %.
+- Each block's arm-run is its first attempt or, if that crashed, its retry, as D3's report reads them; retries read: baseline block 0 (retry), baseline block 4 (retry), baseline block 6 (retry2), baseline block 7 (retry2) and baseline-c4 block 2 (retry).
+- Whole-arm-run aggregate rate without speculation over 8 blocks: 124.01 tok/s at one in flight, 274.15 at four; factor 2.21 at four, its geometric midpoint 1.49 at two.
+- Depth 2's per-block ratios at four in flight, rates while full, 1.1427, 1.1380, 1.1368, 1.1453, 1.1367, 1.1318, 1.1427, 1.1363: per-block SD of the log 0.39 %. qwen3.6's at four in flight: 3.8 %.
 
 ## Family F at 8 blocks, 98.75 %
 
-- t 3.335 at 7 df (3.810 at 5); the half-width on the log scale is 1.18 times the per-block SD: 0.45 % at 0.4 %, 4.5 % at 3.8 %, 2.4 % at the 2 % assumed.
+- t 3.335 at 7 df (3.810 at 5); the half-width on the log scale is 1.18 times the per-block SD: 0.46 % at 0.39 %, 4.5 % at 3.8 %, 2.4 % at the 2 % assumed.
 
 The probability of a "faster" verdict (noncentral t, 7 df):
 
-| true gain | per-block SD 0.4 % | per-block SD 3.8 % |
+| true gain | per-block SD 0.39 % | per-block SD 3.8 % |
 |---|---|---|
-| 1.01 | 0.999 | 0.029 |
+| 1.01 | 0.998 | 0.029 |
 | 1.02 | above 0.999 | 0.093 |
 | 1.05 | above 0.999 | 0.627 |
 | 1.10 | above 0.999 | 0.998 |
 | 1.20 | above 0.999 | above 0.999 |
 
-A probability of 0.8 needs a true gain of 1.006 at 0.4 % and 1.060 at 3.8 %.
+A probability of 0.8 needs a true gain of 1.006 at 0.39 % and 1.060 at 3.8 %.
+
+The pilot's acceptance floor, from `analysis/n_predictions_output.md`: Qwen4 accepted 0.513 of drafted tokens over the first 2 prompts in Phase I at depth 2, 0.5 of which is 0.256.
 
 20 requests without a crash rule out, at 95 %, a per-request crash rate above 0.139.
 
@@ -88,8 +91,8 @@ A probability of 0.8 needs a true gain of 1.006 at 0.4 % and 1.060 at 3.8 %.
 | 4 MTP | 4.2 | 4.2 |
 | stop, start and warm-up, 8 arm-runs | 2.4 | 2.4 |
 
-Inputs: N's tokens over request wall time 123.5 tok/s; its mean response 759 tokens and answer 388; its MTP gain over request wall time 1.372; D3's factors 1.48 and 2.20; the assumed MTP gains 1.25 and 1.17; a tail of 0.5 of a 2,048-token response at the level's per-stream rate.
-Per block 50.9 to 59.5 min; 8 blocks 6.8 to 7.9 h, 6 blocks 5.1 to 6.0 h, a saving of 1.7 to 2.0 h. Blocks run: 8.
+Inputs: N's tokens over request wall time 123.5 tok/s; its mean response 759 tokens and answer 388; its MTP gain over request wall time 1.372; D3's factors 1.49 and 2.21; the assumed MTP gains 1.25 and 1.17; a tail of 0.5 of a 2,048-token response at the level's per-stream rate.
+Per block 50.8 to 59.5 min; 8 blocks 6.8 to 7.9 h, 6 blocks 5.1 to 6.0 h, a saving of 1.7 to 2.0 h. Blocks run: 8.
 
 ## The blocks (seed 20261228)
 

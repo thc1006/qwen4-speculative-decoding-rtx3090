@@ -47,6 +47,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import a_report as A  # noqa: E402
+import d_report as D  # noqa: E402
 import g_predictions as GP  # noqa: E402
 import j2_predictions as J2  # noqa: E402
 import n_predictions as N  # noqa: E402
@@ -186,35 +187,62 @@ def load_n() -> dict:
     return {"rows": rows, "runs": sorted(runs, key=lambda x: x["start"]), "order": order}
 
 
+D3_ATTEMPTS = (("first", "sq1/{arm}__rep{rep}.json"), ("retry", "retry_{arm}_rep{rep}/{arm}__rep0.json"),
+               ("retry2", "retry2_{arm}_rep{rep}/{arm}__rep0.json"))
+D3_REQUESTS = 40
+
+
+def d3_attempt(arm: str, rep: int) -> tuple[str, list[dict]]:
+    """A block's arm-run in D3 as its report reads it: the first attempt, else the first retry, else the second,
+    whichever did not crash and answered all 40 requests."""
+    for name, rel in D3_ATTEMPTS:
+        f = ROOT / RUN_D3 / rel.format(arm=arm, rep=rep)
+        if not f.exists():
+            continue
+        d = json.loads(f.read_text(encoding="utf-8"))
+        rows = d["rows"]
+        if not d.get("crashed") and len(rows) == D3_REQUESTS and all(r.get("predicted_n") for r in rows):
+            return name, rows
+    raise SystemExit(f"{RUN_D3}: no whole arm-run of {arm} in block {rep}")
+
+
 def load_d3() -> dict:
-    """D3's whole-arm-run aggregate rate, tokens over the time from the first request sent to the last
-    answered, for each arm-run of its square that did not crash and counted all 40 requests."""
+    """D3's eight blocks of each arm read here: the whole arm-run's aggregate rate without speculation at one and
+    four in flight (tokens over the time from the first request sent to the last answered), the rate while full
+    of both arms at four in flight, and which attempt each block's arm-run is."""
     tracked_only(RUN_D3)
-    out = {}
-    for a in ("baseline", "baseline-c4"):
-        rates = []
-        for f in sorted((ROOT / RUN_D3 / "sq1").glob(f"{a}__rep*.json")):
-            d = json.loads(f.read_text(encoding="utf-8"))
-            rows = [r for r in d["rows"] if r.get("predicted_n")]
-            if d.get("crashed") or len(rows) < 40:
-                continue
-            rates.append(sum(r["predicted_n"] for r in rows) / (max(r["t_end"] for r in rows)
-                                                                 - min(r["t_start"] for r in rows)))
-        if len(rates) < 4:
-            raise SystemExit(f"{RUN_D3}: fewer than four whole arm-runs of {a}")
-        out[a] = rates
+    out = {"rate": {}, "full": {}, "attempt": {}}
+    for a in ("baseline", "baseline-c4", "spec-mtpe-n2-c4"):
+        for rep in range(BLOCKS):
+            name, rows = d3_attempt(a, rep)
+            out["attempt"][(a, rep)] = name
+            out["rate"].setdefault(a, []).append(sum(r["predicted_n"] for r in rows)
+                                                 / (max(r["t_end"] for r in rows) - min(r["t_start"] for r in rows)))
+            out["full"].setdefault(a, []).append(D.full_load_window(rows)["rate"])
     return out
 
 
-def d3_block_sd() -> tuple[float, list[float]]:
-    """The per-block SD of the log of depth 2's ratio at four in flight, from the report's per-block column
-    (three decimals each)."""
+def d3_block_sd(d3: dict) -> tuple[float, list[float]]:
+    """The per-block SD of the log of depth 2's ratio at four in flight, rates while full from the records; the
+    report's per-block column, three decimals each, must be these ratios rounded."""
+    vals = [s / b for s, b in zip(d3["full"]["spec-mtpe-n2-c4"], d3["full"]["baseline-c4"])]
     text = (ROOT / D3_REPORT).read_text(encoding="utf-8")
     m = re.search(r"^\| spec-mtpe-n2-c4 \| baseline-c4 \| 8 \| [\d.]+ \| [\d.]+ to [\d.]+ \| ([\d., ]+) \|", text, re.M)
-    if not m:
-        raise SystemExit(f"{D3_REPORT}: no per-block ratios of spec-mtpe-n2-c4 against baseline-c4")
-    vals = [float(x) for x in m.group(1).split(", ")]
+    if not m or m.group(1).split(", ") != [f"{x:.3f}" for x in vals]:
+        raise SystemExit(f"{D3_REPORT}: its per-block ratios of spec-mtpe-n2-c4 against baseline-c4 are not the "
+                         "records' rounded")
     return st.stdev(math.log(x) for x in vals), vals
+
+
+def n_pilot_acceptance() -> dict:
+    """Phase N's acceptance floor for its pilot at depth 2, as its planning output prints it."""
+    text = (ROOT / "analysis" / "n_predictions_output.md").read_text(encoding="utf-8")
+    m = re.findall(r"depth 2 (\d\.\d{3}) over every request and (\d\.\d{3}) over the first (\d) prompts, (\d\.\d) of "
+                   r"which is (\d\.\d{3})", text)
+    if len(m) != 1 or int(m[0][2]) != PILOT_PROMPTS:
+        raise SystemExit("analysis/n_predictions_output.md: Phase I's acceptance at depth 2 over the pilot's prompts "
+                         "is not there once")
+    return {"share": m[0][1], "half": m[0][3], "floor": m[0][4]}
 
 
 def qwen36_sd() -> float:
@@ -595,17 +623,19 @@ def figures() -> str:
 
     # ---- D3: the aggregate factors and the spread
     d3 = load_d3()
-    f4 = st.mean(d3["baseline-c4"]) / st.mean(d3["baseline"])
-    v.update(d3_1=st.mean(d3["baseline"]), d3_4=st.mean(d3["baseline-c4"]), f4=f4, f2=math.sqrt(f4))
-    sd3, vals = d3_block_sd()
+    f4 = st.mean(d3["rate"]["baseline-c4"]) / st.mean(d3["rate"]["baseline"])
+    v.update(d3_1=st.mean(d3["rate"]["baseline"]), d3_4=st.mean(d3["rate"]["baseline-c4"]), f4=f4, f2=math.sqrt(f4))
+    sd3, vals = d3_block_sd(d3)
     sd36 = qwen36_sd()
     v.update(sd3=sd3, sd36=sd36)
     print(f"## D3 (`{RUN_D3}`, `{D3_REPORT}`)\n")
-    print(f"- Whole-arm-run aggregate rate without speculation: {v['d3_1']:.1f} tok/s at one in flight "
-          f"({len(d3['baseline'])} arm-runs), {v['d3_4']:.1f} at four ({len(d3['baseline-c4'])}); factor "
-          f"{f4:.2f} at four, its geometric midpoint {v['f2']:.2f} at two.")
-    print(f"- Depth 2's per-block ratios at four in flight, {', '.join(f'{x:.3f}' for x in vals)}: per-block SD "
-          f"of the log {pct(sd3)}. qwen3.6's at four in flight: {pct(sd36)}.\n")
+    retried = sorted(f"{a} block {b} ({n})" for (a, b), n in d3["attempt"].items() if n != "first")
+    print(f"- Each block's arm-run is its first attempt or, if that crashed, its retry, as D3's report reads them; "
+          f"retries read: {listed(retried) if retried else 'none'}.")
+    print(f"- Whole-arm-run aggregate rate without speculation over {BLOCKS} blocks: {v['d3_1']:.2f} tok/s at one "
+          f"in flight, {v['d3_4']:.2f} at four; factor {f4:.2f} at four, its geometric midpoint {v['f2']:.2f} at two.")
+    print(f"- Depth 2's per-block ratios at four in flight, rates while full, {', '.join(f'{x:.4f}' for x in vals)}: "
+          f"per-block SD of the log {pct(sd3, 2)}. qwen3.6's at four in flight: {pct(sd36)}.\n")
 
     # ---- the probability table and half-widths
     tc7 = A.t_quantile(1 - (1 - F_LEVEL) / 2, BLOCKS - 1)
@@ -613,20 +643,24 @@ def figures() -> str:
     v.update(tc7=tc7, tc5=tc5, hwf=tc7 / math.sqrt(BLOCKS))
     print(f"## Family F at {BLOCKS} blocks, {lv(F_LEVEL)} %\n")
     print(f"- t {tc7:.3f} at {BLOCKS - 1} df ({tc5:.3f} at {FALLBACK_BLOCKS - 1}); the half-width on the log "
-          f"scale is {v['hwf']:.2f} times the per-block SD: {pct(v['hwf'] * sd3, 2)} at {pct(sd3)}, "
+          f"scale is {v['hwf']:.2f} times the per-block SD: {pct(v['hwf'] * sd3, 2)} at {pct(sd3, 2)}, "
           f"{pct(v['hwf'] * sd36)} at {pct(sd36)}, {pct(v['hwf'] * ASSUMED_SD)} at the {pct(ASSUMED_SD, 0)} "
           "assumed.")
     tab = {(g, s): p_faster(g, s, BLOCKS, F_LEVEL) for g in TABLE_GAINS for s in (sd3, sd36)}
     need = {s: gain_for(VERDICT_P, s, BLOCKS, F_LEVEL) for s in (sd3, sd36)}
     v.update(tab=tab, need=need)
     print(f"\nThe probability of a \"faster\" verdict (noncentral t, {BLOCKS - 1} df):\n")
-    print(f"| true gain | per-block SD {pct(sd3)} | per-block SD {pct(sd36)} |")
+    print(f"| true gain | per-block SD {pct(sd3, 2)} | per-block SD {pct(sd36)} |")
     print("|---|---|---|")
     for g in TABLE_GAINS:
         print(f"| {g:.2f} | {prob(tab[(g, sd3)])} | {prob(tab[(g, sd36)])} |")
-    print(f"\nA probability of {VERDICT_P} needs a true gain of {need[sd3]:.3f} at {pct(sd3)} and {need[sd36]:.3f} "
+    print(f"\nA probability of {VERDICT_P} needs a true gain of {need[sd3]:.3f} at {pct(sd3, 2)} and {need[sd36]:.3f} "
           f"at {pct(sd36)}.")
     v["pilot_rate"] = 1 - (1 - PILOT_LEVEL) ** (1 / PILOT_LONG)
+    v["pilot_acc"] = n_pilot_acceptance()
+    print(f"\nThe pilot's acceptance floor, from `analysis/n_predictions_output.md`: Qwen4 accepted "
+          f"{v['pilot_acc']['share']} of drafted tokens over the first {PILOT_PROMPTS} prompts in Phase I at depth 2, "
+          f"{v['pilot_acc']['half']} of which is {v['pilot_acc']['floor']}.")
     print(f"\n{PILOT_LONG} requests without a crash rule out, at {lv(PILOT_LEVEL)} %, a per-request crash rate "
           f"above {v['pilot_rate']:.3f}.\n")
 
@@ -915,7 +949,7 @@ def section(v: dict, preds: list[str]) -> str:
         "enter no prediction. With "
         f"{WORDS[BLOCKS]} blocks at {lv(F_LEVEL)} %, a \"faster\" verdict at two or four in flight comes "
         f"with probability {VERDICT_P} at a true gain of {v['need'][v['sd3']]:.3f} if the per-block spread is "
-        f"D3's ({pct(v['sd3'])}) and of {v['need'][v['sd36']]:.3f} if it is qwen3.6's at four in flight "
+        f"D3's ({pct(v['sd3'], 2)}) and of {v['need'][v['sd36']]:.3f} if it is qwen3.6's at four in flight "
         f"({pct(v['sd36'])}); at that spread prediction 5 holds only above a gain of "
         f"{v['need'][v['sd36']]:.3f}. The output lists the probabilities at gains from "
         f"{TABLE_GAINS[0]:.2f} to {TABLE_GAINS[-1]:.2f}.",
@@ -928,8 +962,9 @@ def section(v: dict, preds: list[str]) -> str:
         f"per-block SD of the log ratio (t {v['tc7']:.3f}, {BLOCKS - 1} degrees of freedom; "
         f"{v['tc5']:.3f} at {FALLBACK_BLOCKS - 1}): {pct(v['hwf'] * v['sd3'], 2)} at D3's spread, "
         f"{pct(v['hwf'] * v['sd36'])} at qwen3.6's, and {pct(v['hwf'] * ASSUMED_SD)} at the "
-        f"{pct(ASSUMED_SD, 0)} assumed for an interaction, as D3 assumed. Family T's comparisons are Phase "
-        "N's on the same prompts, whose half-widths that section gives.",
+        f"{pct(ASSUMED_SD, 0)} assumed for an interaction, as D3 assumed. Of family T, T2 is Phase N's "
+        "comparison on the same prompts, whose half-width that section gives; T1 and T3 have none from Phase "
+        "N, which ran no arm with thinking off.",
         f"**Cost.** From Phase N's Qwen4 arms: an arm-run's requests took {rt['1 on none'][0]:.1f} min "
         f"without speculation and {rt['1 on MTP'][0]:.1f} min at depth 2, and {v['over_s']:.1f} s passed "
         "between one arm-run's last answer and the next one's first request. With thinking off the 100 "
@@ -950,18 +985,24 @@ def section(v: dict, preds: list[str]) -> str:
         "and retries add to it.",
         "**Load pilot.** Before the run, `D_PILOT=load-p1`, with the offsets at 0, starts each of the eight "
         "arms once with the run's argv and request bodies, warms it up and sends the first "
-        f"{WORDS[PILOT_PROMPTS]} prompts, and each MTP arm at two and four in flight {PILOT_LONG} prompts, "
-        "those with the longest responses in Phase N. A check then confirms Phase N's pilot checks for every "
-        "arm, and that each `-think0` arm's first prompt, rendered with the template variable "
-        "(`/apply-template`), ends with an empty think block, that its responses carry no reasoning text, "
+        f"{WORDS[PILOT_PROMPTS]} prompts, and each MTP arm at two and four in flight {PILOT_LONG} further "
+        "prompts, those with the longest responses in Phase N, sent for crashes only. A check then confirms "
+        "Phase N's pilot checks for every arm, except that each `-think0` arm's first prompt, rendered with "
+        "the template variable (`/apply-template`), ends with an empty think block and its responses carry "
+        "no reasoning text, in place of Phase N's opening and reasoning checks; and the acceptance check "
+        f"holds each MTP arm, the `-think0` and the in-flight arms too, over its first {WORDS[PILOT_PROMPTS]} "
+        f"prompts to Phase N's floor at depth 2: at least {v['pilot_acc']['floor']}, {v['pilot_acc']['half']} "
+        f"times Qwen4's {v['pilot_acc']['share']} over the same prompts in Phase I. It also confirms "
         "that each arm at N in flight logs N slots of "
         f"{CTX:,} tokens and no unified cache, that its client reached N requests in flight and its slots' "
-        "counts match the log, that no response collapses, and that peak memory stays at least "
+        "counts match the log, that no response collapses but by Collapse's exemption (the same prompt "
+        "collapsing in the same way in the 1-in-flight thinking-on responses of the pilot or of Phase N, "
+        "whose arms these are), and that peak memory stays at least "
         f"{N.MARGIN_MIB} MiB under the {N.CUDA_MIB:,} MiB CUDA reports. It keeps counts and the checks' "
         f"outcomes, not the timings of a request. {PILOT_LONG} requests without a crash rule out, at "
         f"{lv(PILOT_LEVEL)} %, only a per-request crash rate above {v['pilot_rate']:.3f}, so a clean pilot "
         "does not show #33673 absent. A failed check is a fault of the harness: it is repaired and the pilot "
-        "run again. A crash, a collapse or a server that does not start with more than one slot is not "
+        "run again. A crash, a counted collapse or a server that does not start with more than one slot is not "
         "retried past: this phase then does not run as registered, and a dated revision is registered "
         "before any Phase P data.",
         "**What the harness must do.** Beyond what Phase N's harness does:",
