@@ -30,7 +30,8 @@ CONF (JSON):
   rules         a list of {"match": text, "times": n, "do": what, ...}: the
                 first `times` requests holding `match`, across every server,
                 get `do`:
-                  crash   die in prefill (`cuda`: false, without the CUDA error lines; `crash_after_s`, that
+                  crash   die in prefill (`klog_off`: the kernel log unreadable after;
+                          `cuda`: false, without the CUDA error lines; `crash_after_s`, that
                           long after the request's first lines; `n4`: true, after the n - 4
                           checkpoint line; `n_gen`: true, an `n_gen =` line
                           first); `xid`: codes written to xid.log, with this
@@ -89,6 +90,7 @@ CONF (JSON):
                                   status for any request, and the server
                                   exits `die_after_s` (3) later; `xid`: codes
                                   written to xid.log, naming it, at the close
+                  quiet   Phase P: hold the request and log none of it, as one not yet taken
                   die_silent      no status and no line of the request in the
                                   log; the server exits `die_after_s` (0.5) later
                   status_500      no stream: an HTTP 500 with a JSON error, as the
@@ -100,6 +102,7 @@ CONF (JSON):
                                   later when that is given
                   stream_stall    `n` pings `every_s` apart first, then
                                   nothing, the connection held open
+  p_startup_crash  Phase P: {"xid": [...], "cuda": bool, "times": n}: die while loading, before any request
   p             Phase P: the slot line gives `--parallel`'s slots and kv_unified 'false' when it
                 is given (as the build at 4897f076 does), every line of a request names the slot
                 its `id_slot` gives (0 without one; every request on slot 0 with `p_slot_ignore`;
@@ -214,6 +217,14 @@ class Server:
             self.log("spec common_specu: adding speculative implementation 'draft-mtp'")
             self.log(f"spec common_specu: - n_max={self.depth}, n_min=1, p_min=0.00, n_embd=8192, backend_sampling=1")
             self.log("srv  load_model: speculative decoding context initialized")
+        # Phase P: a crash while loading, before any request (`p_startup_crash`: {"xid": [...], "cuda": bool})
+        sc = c.get("p_startup_crash")
+        if sc and counter(self.state, "p_startup_crash") <= sc.get("times", 1):
+            self.write_xid(sc.get("xid", [109]), "own")
+            if sc.get("cuda", False):
+                self.log("CUDA error: unspecified launch failure")
+            sys.stdout.flush()
+            os._exit(134)
         if c.get("p") and "--parallel" in self.argv:
             ns = int(self.argv[self.argv.index("--parallel") + 1])
             self.log(f"srv          init: initializing, n_slots = {ns}, n_ctx_slot = {self.ctx // ns}, "
@@ -311,6 +322,9 @@ def make_handler(sv: Server):
             n = sv.ntokens(text)
             rule = sv.rule_for(text)
             do = rule["do"] if rule else None
+            if do == "quiet":
+                # Phase P: a request held and never logged, as one the server has not yet taken
+                time.sleep(10_000)
             if do == "die_silent":
                 threading.Timer(rule.get("die_after_s", 0.5), lambda: os._exit(134)).start()
                 self.close_connection = True
@@ -350,6 +364,9 @@ def make_handler(sv: Server):
                 if rule.get("n_gen"):
                     sv.log(f"slot print_timing: id  {sid} | task {task} | n_gen =    100, tg = 129.38 t/s")
                 sv.write_xid(rule.get("xid", [109]), rule.get("xid_pid", "own"), rule.get("xid_delay_s", 0))
+                if rule.get("klog_off"):
+                    # Phase P: from now on the kernel log cannot be read (the test's BENCH_KERNEL_LOG_CMD looks)
+                    (sv.state / "klog_off").write_text("")
                 # Phase P: `cuda: false` dies without the CUDA error lines a real Xid 109 crash ends with
                 if rule.get("cuda", True):
                     sys.stdout.write("/x/ggml-cuda.cu:117: CUDA error\n")

@@ -10,6 +10,7 @@ environment the runner gives its server against the one Phase F registers.
     python3 bench/d_argv_check.py --j1 N ARM[,ARM...]
     python3 bench/d_argv_check.py --k1 ARM[,ARM...]
     python3 bench/d_argv_check.py --n1 ARM[,ARM...]
+    python3 bench/d_argv_check.py --p1 ARM[,ARM...]
 
 With --g1-ctx (Phase G, run g1 and its load pilot) the argv required is the
 report's with `-c N -ctk f16 -ctv f16` in place of `-c 16384 -ctk q8_0 -ctv
@@ -68,6 +69,16 @@ and for a Qwen3.6 arm its Qwen4 counterpart's without
 `-ot per_layer_token_embd=CPU`; and every flag must be one the build's
 `llama-server --help` lists, as its record keeps them (bench/N_HARNESS.md,
 items 1 and 2).
+
+With --p1 (Phase P, run p1 and its load pilot) the arms must be
+analysis/p_predictions.py's eight, under BENCH_P_RUN=on on Phase N's build and
+Qwen4's file. Each arm's flags after the binary, without `-m`, `--host` and
+`--port`, must be the argv Phase N's section states for its Qwen4 arm of the
+same speculation (`registered_p_argv`): at N in flight `--parallel 1` becomes
+`--parallel N -cb` and `-c 16384` becomes `-c 16384N`; a `-think0` arm's is its
+thinking-on arm's. `-m` must be Qwen4's file, the binary the build's server,
+and every flag one the build's `llama-server --help` lists (bench/P_HARNESS.md,
+item 3).
 
 Run by bench/run_d.sh with its own environment, so the runner reads exactly
 the settings the run will use; nothing is started. A difference here would
@@ -160,6 +171,83 @@ def registered_n_argv(NP, text: str) -> dict:
             argv = base + (NP.depth_argv(add, depth) if depth else [])
             out[NP.arm(model, depth)] = NP.qwen36_argv(argv) if model == "qwen36" else argv
     return out
+
+
+def registered_p_argv(NP, PP, text: str) -> dict:
+    """{arm: its flags after the binary, without -m, --host and --port} for Phase P's arms: Phase N's
+    registered argv of its Qwen4 arm of the same speculation, at N in flight with `--parallel N -cb` for
+    `--parallel 1` and `-c CTX*N` for `-c CTX` (Phase P's section, "The build, the file and the server")."""
+    n = registered_n_argv(NP, text)
+    out = {}
+    for spec in (False, True):
+        base = n[PP.MTP if spec else PP.BASE]
+        for level in PP.LEVELS:
+            argv = list(base)
+            i, j = argv.index("--parallel"), argv.index("-c")
+            if argv[i + 1] != "1" or argv[j + 1] != str(PP.CTX):
+                raise ValueError(f"Phase N's argv runs --parallel {argv[i + 1]} and -c {argv[j + 1]}, not 1 and "
+                                 f"{PP.CTX}")
+            if level > 1:
+                argv[j + 1] = str(PP.CTX * level)
+                argv[i:i + 2] = ["--parallel", str(level), "-cb"]
+            out[PP.arm(spec, level)] = argv
+        out[PP.arm(spec, think=False)] = list(base)
+    return out
+
+
+def main_p1(arms: list[str]) -> int:
+    runner = _load(ROOT / "bench" / "retest_runner.py", "retest_runner")
+    sys.path.insert(0, str(ROOT / "analysis"))
+    sys.path.insert(0, str(ROOT / "bench"))
+    import d_report as D  # noqa: E402
+    import n_builds as NB  # noqa: E402
+    import n_predictions as NP  # noqa: E402
+    import p_predictions as PP  # noqa: E402
+    if sorted(arms) != sorted(PP.ARMS):
+        print(f"--p1 checks Phase P's eight arms {list(PP.ARMS)}, not {arms}")
+        return 1
+    if not (runner.P_RUN and runner.N_BUILD and runner.STREAM and runner.PROMPT_SET_NAME == "h100"
+            and runner.MODEL_SUFFIX == NP.SUFFIX4 and not runner.MODEL2_SUFFIX and runner.BIN_SUFFIX == NB.SUFFIX):
+        print(f"--p1 checks Phase P's environment: BENCH_P_RUN=on, BENCH_N_BUILD=on, BENCH_PROMPTS=h100, "
+              f"BENCH_STREAM=on, BENCH_BIN_SUFFIX={NB.SUFFIX}, BENCH_MODEL_SUFFIX={NP.SUFFIX4} and no second model")
+        return 1
+    try:
+        build = NB.read_record(runner.H_RECORD_SHA or None)
+        registered = registered_p_argv(NP, PP, (ROOT / NP.PREREG).read_text(encoding="utf-8"))
+    except (NB.RecordError, ValueError) as e:
+        print(f"refused: {e}")
+        return 1
+    bad = 0
+    for arm in arms:
+        if runner.parse_arm(arm) is None:
+            bad += 1
+            print(f"{arm}: not an arm the runner knows")
+            continue
+        got = runner.arm_server_cmd(arm)
+        # after the CPU pinning's prefix: the build's server, then `-m` Qwen4's file
+        i = got.index(build["server"]) + 1 if build["server"] in got else 0
+        if not i or got[i:i + 2] != ["-m", runner.TARGET] or runner.arm_target(arm) != runner.TARGET:
+            bad += 1
+            print(f"{arm}: the runner would start {got[:i + 2]}, not the build's server on Qwen4's file")
+        flags, k = [], i
+        while k < len(got):
+            if got[k] in ("-m", "--host", "--port"):
+                k += 2
+                continue
+            flags.append(got[k])
+            k += 1
+        if flags != registered[arm]:
+            bad += 1
+            print(f"{arm}: the runner would start, after its binary,\n  {flags}\nand Phase P's section states\n  "
+                  f"{registered[arm]}")
+        for p in NB.flag_problems(build, [x for x in got[i:] if re.fullmatch(r"--?[A-Za-z][A-Za-z0-9-]*", x)]):
+            bad += 1
+            print(f"{arm}: {p}")
+    if runner.PORT != D.PORT:
+        bad += 1
+        print(f"the runner's port is {runner.PORT}, the report's {D.PORT}")
+    print(f"{len(arms)} arms, {bad} differences")
+    return 1 if bad else 0
 
 
 def main_n1(arms: list[str]) -> int:
@@ -340,6 +428,10 @@ if __name__ == "__main__":
         if len(args) != 2:
             sys.exit("usage: python3 bench/d_argv_check.py --n1 ARM[,ARM...]")
         sys.exit(main_n1([a for a in args[1].split(",") if a]))
+    if args[:1] == ["--p1"]:
+        if len(args) != 2:
+            sys.exit("usage: python3 bench/d_argv_check.py --p1 ARM[,ARM...]")
+        sys.exit(main_p1([a for a in args[1].split(",") if a]))
     if args[:1] == ["--j1"]:
         if len(args) < 2 or args[1] not in J_CTXS:
             sys.exit(f"--j1 takes one of {', '.join(J_CTXS)}")

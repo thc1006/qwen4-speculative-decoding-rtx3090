@@ -4471,6 +4471,8 @@ P_ACC_POS = re.compile(r"\bid\s+(\d+) \| task (\d+) \|\s+acc per pos = \(([^)]*)
 P_CUDA_ERROR = re.compile(r"CUDA error")
 # `initializing, n_slots = N, n_ctx_slot = M, kv_unified = 'false'` (server-context.cpp)
 P_KV_UNIFIED = re.compile(r"initializing, n_slots = \d+, n_ctx_slot = \d+, kv_unified = '([a-z]+)'")
+# `slot      release: id  0 | task 144 | stop processing: n_tokens = 402, truncated = 0`: the task finished
+P_RELEASE = re.compile(r"\bid\s+(\d+) \| task (\d+) \| stop processing")
 P_LOCAL = threading.local()
 
 
@@ -4487,7 +4489,7 @@ def p_log_tasks(text: str) -> list[dict]:
         if m:
             t = {"slot": int(m.group(1)), "task": int(m.group(2)), "n_tokens": None, "batch_starts": [],
                  "checkpoints": [], "degrade_lines": None, "draft_accepted": None, "draft_generated": None,
-                 "acc_per_pos": None}
+                 "acc_per_pos": None, "released": False}
             order.append(t)
             by[t["task"]] = t
             continue
@@ -4499,6 +4501,10 @@ def p_log_tasks(text: str) -> list[dict]:
                 fill(by[int(m.group(1))], m)
                 break
         else:
+            m = P_RELEASE.search(ln)
+            if m and int(m.group(2)) in by:
+                by[int(m.group(2))]["released"] = True
+                continue
             m = P_DRAFT_ACC.search(ln)
             if m and int(m.group(2)) in by:
                 by[int(m.group(2))].update(draft_accepted=int(m.group(3)), draft_generated=int(m.group(4)))
@@ -4549,12 +4555,12 @@ def p_slot_problems(tasks: list[dict], rows: list[dict], failed: list[dict], n: 
 def p_crash_class(xid_codes: list[int] | None, cuda_error: bool, n4_lines: list[bool]) -> str:
     """analysis/p_predictions.py's `crash_class` for one server instance (tests hold the two equal): O for
     any Xid but a lone 109, a CUDA error line, no Xid at all or a kernel log that could not be read
-    (None); else, with a lone Xid 109, P if any request in flight lacks its n - 4 line and D if every
-    one has it."""
+    (None); else, with a lone Xid 109, D if tasks are in flight and every one has its n - 4 line, P
+    otherwise, none in flight (at startup) included."""
     xids = list(xid_codes) if xid_codes is not None else []
     if xid_codes is None or not xids or any(x != 109 for x in xids) or cuda_error:
         return "O"
-    return "P" if not all(n4_lines) else "D"
+    return "D" if n4_lines and all(n4_lines) else "P"
 
 
 def _p_worker_init(counter, lock) -> None:
@@ -4575,11 +4581,16 @@ if P_PILOT_LONG and not (P_RUN and LOAD_PILOT):
     sys.exit("BENCH_P_PILOT_LONG is Phase P's load pilot's list: it needs BENCH_P_RUN=on and BENCH_LOAD_PILOT=on")
 
 
+def p_sends_long(arm: str) -> bool:
+    """Whether an arm-run sends BENCH_P_PILOT_LONG's prompts: in a load pilot, an MTP arm at N in flight."""
+    return bool(LOAD_PILOT and arm_spec_type(arm) and arm_concurrency(arm) > 1)
+
+
 def p_prompts_for(arm: str) -> list[tuple[str, str, str]]:
     """An arm-run's requests in the order they are queued: the prompt file's (its first two in a load
     pilot), and in a load pilot each MTP arm at N in flight then sends BENCH_P_PILOT_LONG's prompts."""
     out = list(PROMPTS)
-    if LOAD_PILOT and arm_spec_type(arm) and arm_concurrency(arm) > 1:
+    if p_sends_long(arm):
         have = {t for t, _, _ in out}
         by = {t: x for x in H_ALL_PROMPTS for t in [x[0]]}
         out += [by[t] for t in P_PILOT_LONG if t in by and t not in have]
@@ -4854,10 +4865,19 @@ def run_arm_p(arm: str, rep: int, results: list) -> dict:
     return res
 
 
+def p_kernel_log_problem() -> str | None:
+    """Phase P's preflight of the kernel log: None when BENCH_KERNEL_LOG_CMD reads it, else why not."""
+    klog, kerr = read_kernel_log(time.time() - 60)
+    if klog is None:
+        return (f"BENCH_P_RUN=on needs a kernel log it can read, to class a crash: {KERNEL_LOG_CMD!r} "
+                f"failed ({kerr})")
+    return None
+
+
 def p_crash(res: dict, results: list, arm: str, rep: int, proc, inst: dict, rows: list[dict], failed: list[dict],
             sent: list[dict], phase: str, err: BaseException, mem_before) -> None:
     """A Phase P crash, one event for its server instance: the server stopped, its log and kernel log read,
-    each request in flight tied to its task by its slot and read for its n - 4 checkpoint, the exposure the
+    each task in flight (launched, not finished) read for its n - 4 checkpoint, the exposure the
     prompt tokens of every request the log shows was sent after the warm-ups, the class by
     `p_crash_class`; the record written, then the crash gate run (a failure stops the run, exit 3)."""
     pid = proc.pid
@@ -4869,17 +4889,25 @@ def p_crash(res: dict, results: list, arm: str, rep: int, proc, inst: dict, rows
     klog, kerr, xl = wait_xid_lines(pid, inst["t_start_unix"])
     codes = sorted({int(G_XID.search(x).group(1)) for x in xl}) if xl is not None else None
     tasks = p_finish_instance(arm, rep, inst, rows, failed)
-    _, ft = p_match_tasks(tasks, rows, failed)
-    in_flight = []
-    for i, f in enumerate(failed):
-        t = ft.get(i)
-        # a request sent but not in the log (it had not reached the server) lacks its n - 4 line, as the
-        # registered rule reads: "P if any request in flight at the crash lacks its n - 4 line"
-        n4 = bool(t and t["n_tokens"] is not None and (t["n_tokens"] - 4) in t["checkpoints"])
-        in_flight.append({"tag": f["tag"], "slot": f["slot"], "error": f["error"],
-                          "server_alive": f.get("server_alive"),
-                          "task": t["task"] if t else None, "log_n_tokens": t["n_tokens"] if t else None,
-                          "n4_checkpoint": n4})
+    rt, ft = p_match_tasks(tasks, rows, failed)
+    # whose request each task was: a slot's first task its warm-up, then the rows' and failed requests'
+    owner: dict[int, str] = {}
+    for s_ in {t["slot"] for t in tasks}:
+        first = next(t for t in tasks if t["slot"] == s_)
+        owner[first["task"]] = "__warmup__"
+    for i, t in rt.items():
+        owner[t["task"]] = rows[i]["tag"]
+    for i, t in ft.items():
+        owner[t["task"]] = failed[i]["tag"]
+    # in flight: a task the log shows launched and not finished (no `stop processing` line), a warm-up's
+    # included; a request the client sent that the log does not show is not in flight (the registration)
+    in_flight = [{"task": t["task"], "slot": t["slot"], "tag": owner.get(t["task"]), "log_n_tokens": t["n_tokens"],
+                  "n4_checkpoint": t["n_tokens"] is not None and (t["n_tokens"] - 4) in t["checkpoints"]}
+                 for t in tasks if not t["released"]]
+    # the client's side: each request that failed, and the task the log shows for it, if any
+    client_in_flight = [{"tag": f["tag"], "slot": f["slot"], "error": f["error"],
+                         "server_alive": f.get("server_alive"), "task": ft[i]["task"] if i in ft else None}
+                        for i, f in enumerate(failed)]
     # every CUDA error line in full (the first 20), so the report can tell #33673's illegal memory access
     cuda_m = [ln.strip() for ln in text.splitlines() if P_CUDA_ERROR.search(ln)][:20]
     cuda = bool(cuda_m)
@@ -4894,7 +4922,8 @@ def p_crash(res: dict, results: list, arm: str, rep: int, proc, inst: dict, rows
     entry = {"arm": arm, "repeat": rep, "block": BLOCK, "server_instance": 1, "server_pid": pid, "phase": phase,
              "error": f"{type(err).__name__}: {err}", "returncode": rc, "class": cls, "xid_lines": xl,
              "xid_codes": codes, "kernel_log_read": klog is not None, "kernel_log_error": kerr,
-             "cuda_error_line": cuda, "cuda_error_lines": cuda_m, "in_flight": in_flight, "requests_sent": len(sent),
+             "cuda_error_line": cuda, "cuda_error_lines": cuda_m, "in_flight": in_flight,
+             "client_in_flight": client_in_flight, "requests_sent": len(sent),
              "requests_logged": len(after_warmup),
              "exposure_prompt_tokens": sum(t["n_tokens"] or 0 for t in after_warmup),
              "alloc_failure": alloc,
@@ -5259,10 +5288,17 @@ def validate_p_run(out: Path, arms: list[str], repeats: int, results: list[dict]
             if n is not None and w.get("slots") != list(range(n)):
                 problems.append(f"arm-run {arm} rep{rep}: its warm-ups went to slots {w.get('slots')}, not one to each "
                                 f"of the {n}")
-            # the client reached N in flight: a load pilot's baseline at four sends only two measured requests
+            # the warm-ups were all in flight at once (in a load pilot, for an arm that sends no further prompts,
+            # the registered reading of "its client reached N requests in flight")
             if n is not None and w.get("in_flight") != n:
                 problems.append(f"arm-run {arm} rep{rep}: at most {w.get('in_flight')} of its {n} warm-ups were in "
                                 f"flight at once")
+        # a load pilot's arm that sends the further prompts: N in flight over its requests after the warm-up
+        # (a run's arm-runs are held to it by `log_problems`)
+        if n and n > 1 and parse_arm(str(arm)) and p_sends_long(str(arm)) \
+                and res.get("max_client_requests_in_flight") != n:
+            problems.append(f"arm-run {arm} rep{rep}: its pilot requests after the warm-up reached at most "
+                            f"{res.get('max_client_requests_in_flight')} in flight, not {n}")
         for r in res.get("rows") or []:
             if r.get("think") is not arm_thinks(str(arm)):
                 problems.append(f"arm-run {arm} rep{rep} prompt {r.get('tag')}: sent with thinking "
@@ -5862,6 +5898,10 @@ def main() -> None:
     refused = arm_problems(arms)
     if refused:
         sys.exit("; ".join(refused))
+    # Phase P: a crash is classed from the kernel log, so a run (its load pilot included) whose kernel log
+    # cannot be read is refused before any server starts
+    if P_RUN and (why := p_kernel_log_problem()):
+        sys.exit(why)
     # Phase H: both builds' binaries and libraries are their record's before any server starts
     if H_BUILDS and (refused := h_binary_problems()):
         sys.exit("; ".join(refused))

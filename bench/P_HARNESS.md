@@ -2,9 +2,9 @@
 
 PREREGISTRATION.md's Phase P ("What the harness must do", the load pilot and
 the rules before them) item by item: where it is implemented and which test
-guards it. Tests are in `tests/test_phase_p.py` and `tests/test_p_report.py`;
-every guard has a mutation in `tests/mutate.py` (the `PH-` and `PR-` entries)
-that its test kills by an assertion.
+guards it. Tests are in `tests/test_phase_p.py`, `tests/test_p_plan.py` and
+`tests/test_p_report.py`; every guard has a mutation in `tests/mutate.py`
+(the `PH-`, `PL-` and `PR-` entries) that its test kills by an assertion.
 
 Phase P is Phase N's harness (its build, its file, its argv, the warm-up, the
 stream records, the crash gate, the offset zeroing and its restore) with
@@ -17,16 +17,22 @@ Nothing in the tests runs a GPU binary or starts a real server.
 Status: being built in stages on branch `phase-p-harness`. A section below
 marked "planned" is not implemented yet.
 
-## 1. The plan: `bench/p_plan.py` (planned)
+## 1. The plan: `bench/p_plan.py`
 
-- `constants`: the plan's values, printed `NAME=value`, for the driver.
-- `blocks`: the square `bench/retest_runner.py` builds for the arms and seed,
-  required to be `analysis/p_predictions_output.md`'s blocks.
-- `pilot`: the load pilot's prompts. The first two of the file for every arm,
-  and for each MTP arm at two and four in flight 20 further prompts, "those
-  with the longest responses in Phase N": the harness reads this as the 20
-  prompts other than the first two with the largest mean `predicted_n` over
-  Phase N's two Qwen4 arms and six blocks, ties broken by the file's order.
+- `constants`: the plan's values, printed `NAME=value`, for the driver,
+  imported from `analysis/p_predictions.py` and Phase N's modules, never
+  typed (`TheConstants`).
+- `blocks`: the square drawn with the registered seed, refused unless it is
+  eight blocks of the eight arms each once, balanced (each arm once at each
+  position, each ordered pair adjacent once), and block for block the list in
+  `analysis/p_predictions_output.md` (`TheBlocks`; PL1 to PL4).
+- `pilot`: the load pilot's further prompts. The first two of the file go to
+  every arm; each MTP arm at two and four in flight also gets 20 prompts,
+  "those with the longest responses in Phase N". The harness reads this as
+  the 20 prompts after the first two with the largest total `predicted_n`
+  over Phase N's two Qwen4 arms and six blocks, ties broken by the file's
+  order, printed in the file's order. Fewer than 20 candidates is refused
+  (`ThePilot`; PL5 to PL10).
 
 ## 2. The runner: `bench/retest_runner.py`, `BENCH_P_RUN=on`
 
@@ -72,19 +78,28 @@ branch (`p_problems`), and `h_problems` skips its two checks under
   request sent to the last response) and `full_load_window`, computed by
   `analysis/d_report.py`'s own function, family F's measure; the clients' peak
   requests in flight, which the validator holds to N (PH32, PH37).
-- A crash at any level (`p_crash`): one event for the server instance. Each
-  request in flight is tied to its task by its slot and read for its `n - 4`
-  checkpoint line. The class is `p_crash_class`, tested equal to
-  `analysis/p_predictions.py`'s `crash_class` over every combination: O for an
-  Xid other than a lone 109, any CUDA error line, or no Xid; else P if a
-  request in flight lacks its `n - 4` line, D if every one has it. Every CUDA
-  error line is kept (the first 20), so the report can name #33673's illegal
-  memory access. The exposure is the prompt tokens of every request the log
-  shows after the warm-ups. An HTTP error or a broken stream from a live
-  server is one of Phase I's class O faults and ends the arm-run the same way
-  (no Xid, so O). The other workers are stopped first and send nothing more;
-  the requests already in flight end. The arm-run is left to be run again
-  whole (`TheCrashes`; PH20 to PH25, PH43, PH44).
+- A crash at any level (`p_crash`): one event for the server instance. In
+  flight is the log's: a task with a `processing task` line and no `stop
+  processing` line, a warm-up's included. A request the client has sent that
+  the log does not show is not in flight; the record lists it in
+  `client_in_flight` with no task. Each task in flight is read for its
+  `n - 4` checkpoint line. The class is `p_crash_class`, tested equal to
+  `analysis/p_predictions.py`'s `crash_class` over every combination: O for
+  an Xid other than a lone 109, any CUDA error line, no Xid, or a kernel log
+  that cannot be read; else D if tasks are in flight and every one has its
+  `n - 4` line, P otherwise, none in flight (at startup) included, as Phase I
+  classed a crash before any request. Every CUDA error line is kept (the
+  first 20), so the report can name #33673's illegal memory access. The
+  exposure is the prompt tokens of every request the log shows after the
+  warm-ups. An HTTP error or a broken stream from a live server is one of
+  Phase I's class O faults and ends the arm-run the same way (no Xid, so O).
+  The other workers are stopped first and send nothing more; the requests
+  already in flight end. The arm-run is left to be run again whole
+  (`TheCrashes`; PH20 to PH25, PH43, PH44, PH46 to PH50, PH52).
+- The kernel log: a Phase P run, its load pilot included, is refused before
+  any server starts when `BENCH_KERNEL_LOG_CMD` cannot read it; a crash whose
+  kernel log cannot be read is O and its record says `kernel_log_read` false,
+  which the report flags (PH51, PH52).
 - A request unanswered within the hang's limit while its server lives stops
   the run (`HANG.json`, `TheHang`; PH31).
 - The validator (`validate_p_run`): Phase N's, with each arm-run's own queue
@@ -96,24 +111,26 @@ branch (`p_problems`), and `h_problems` skips its two checks under
   and four in flight the long prompts after them. Its record keeps Phase P's
   fields and counts, no timings. Each arm's first prompt is rendered by
   `/apply-template` with the arm's thinking state, so a `-think0` arm's
-  rendering can be checked for an empty think block (`ThePilot`; PH16, PH38,
-  PH40 to PH42).
+  rendering can be checked for an empty think block. The client's N in
+  flight is read over the requests after the warm-up for an arm that sends
+  the further prompts, and over the warm-up for one that sends none
+  (`ThePilot`; PH16, PH38, PH40 to PH42, PH53, PH54).
 
-Readings the registration leaves open, taken here:
-
-- A request sent at the moment of a crash may not yet be in the server log.
-  It lacks its `n - 4` line, so under the registered rule it makes the crash
-  P. Its record has no task (`task` null).
-- A kernel log that cannot be read gives no Xid, so the crash is O.
-- `crash_class` with no measured request in flight (a crash during startup or
-  the warm-up, with a lone Xid 109 and no CUDA line) gives D, since `all` of
-  an empty list is true. The runner applies the function as registered and
-  records the phase (`startup`, `warmup`, `request`) beside the class.
-- The pilot's check that the client reached N requests in flight reads the
-  warm-up's count: a baseline at four in flight sends only two measured
-  prompts in the pilot.
+The registration's crash rule, its definition of a request in flight, the
+kernel log's checks and the pilot's in-flight reading are as the section now
+states them; the harness takes no reading of its own there.
 
 ## 3. The driver: `bench/run_d.sh` `D_RUN=p1` and `D_PILOT=load-p1` (planned)
+
+Implemented so far: the argv check the driver runs before any server
+starts, `bench/d_argv_check.py --p1`. It requires the eight arms of
+`analysis/p_predictions.py` and Phase P's environment, and for each arm the
+build's server on Qwen4's file. Its flags after the binary, without `-m`,
+`--host` and `--port`, must be the argv Phase N's section states for its
+Qwen4 arm of the same speculation, with `--parallel N -cb` and `-c 16384N`
+at N in flight and nothing else changed (a `-think0` arm's is its thinking
+arm's). Every flag must be one the build's `--help` lists
+(`TheArgvCheck`; PH55 to PH59).
 
 ## 4. The pilot's control: `bench/p_control.py` (planned)
 

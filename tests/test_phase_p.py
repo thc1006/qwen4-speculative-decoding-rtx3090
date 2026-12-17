@@ -8,6 +8,8 @@ on a port of the test's own. Every test that concerns the arms loops over all ei
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -67,6 +69,87 @@ def module():
 
 def user_of(b: dict) -> str:
     return next(m["content"] for m in b["messages"] if m["role"] == "user")
+
+
+# ------------------------------------------------------------- argv check --
+class TheArgvCheck(unittest.TestCase):
+    """bench/d_argv_check.py --p1: each arm's argv is Phase N's registered one of its Qwen4 arm of the
+    same speculation, at N in flight with `--parallel N -cb` and `-c 16384N`, on the build and Qwen4's file."""
+
+    def check(self, k, *args, **env) -> subprocess.CompletedProcess:
+        return subprocess.run([TN.PY, str(k.repo / "bench" / "d_argv_check.py"), *args], cwd=k.repo,
+                              env=k.env(**{"BENCH_PIN_CPUS": "0-7", "BENCH_THREADS": "8", "BENCH_PORT": "18131",
+                                           "BENCH_ARMS": None, **env}), capture_output=True, text=True, timeout=120)
+
+    def test_the_registered_argv_of_each_arm(self):
+        n = TN.AC.registered_n_argv(TN.NP, (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8"))
+        got = TN.AC.registered_p_argv(TN.NP, PP, (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(got), sorted(ARMS))
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                base = n[PP.MTP if arm in MTP else PP.BASE]
+                level = LEVEL[arm]
+                want = list(base)
+                if level > 1:
+                    i = want.index("--parallel")
+                    want[want.index("-c") + 1] = str(16384 * level)
+                    want[i:i + 2] = ["--parallel", str(level), "-cb"]
+                self.assertEqual(got[arm], want)
+                self.assertNotIn("-kvu", got[arm])
+                self.assertEqual("-cb" in got[arm], level > 1)
+
+    def test_the_eight_arms_pass_and_each_difference_is_counted(self):
+        k = PKit()
+        p = self.check(k, "--p1", ",".join(ARMS))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("8 arms, 0 differences", p.stdout)
+        p = self.check(k, "--p1", ",".join(ARMS[:7]))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("--p1 checks Phase P's eight arms", p.stdout)
+        # the runner refuses most other environments as it loads; what it accepts, the check refuses
+        for env, why in (({"BENCH_P_RUN": None}, "it needs BENCH_MODEL2_SUFFIX"),
+                         ({"BENCH_N_BUILD": None}, "BENCH_P_RUN=on is Phase P's, on Phase N's build"),
+                         ({"BENCH_MODEL_SUFFIX": "-x"}, "--p1 checks Phase P's environment")):
+            with self.subTest(env=env):
+                p = self.check(k, "--p1", ",".join(ARMS), **env)
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn(why, p.stdout + p.stderr)
+        p = self.check(k, "--p1", ",".join(ARMS), BENCH_THREADS="7")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("8 arms, 8 differences", p.stdout)
+        for arm in ARMS:
+            self.assertIn(f"{arm}: the runner would start, after its binary,", p.stdout)
+        p = self.check(k, "--p1", ",".join(ARMS), BENCH_PORT="18199")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("the runner's port is 18199, the report's 18131", p.stdout)
+
+    def test_another_file_an_argv_the_section_does_not_state_and_a_flag_the_build_does_not_list(self):
+        k = PKit()
+        p = self.check(k, "--p1", ",".join(ARMS), MODEL_TARGET=str(k.repo / "other.gguf"))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        for arm in ARMS:
+            self.assertIn(f"{arm}: the runner would start", p.stdout)
+            self.assertIn("not the build's server on Qwen4's file", p.stdout)
+        f = k.repo / "PREREGISTRATION.md"
+        reg = f.read_text()
+        new = re.sub(r"(at depth 2 adding\s+`--spec-draft-n-max 2\s+--spec-draft-n-min) 1", r"\1 2", reg, count=1)
+        self.assertNotEqual(new, reg)
+        f.write_text(new)
+        p = self.check(k, "--p1", ",".join(ARMS))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("8 arms, 4 differences", p.stdout)
+        for arm in MTP:
+            self.assertIn(f"{arm}: the runner would start, after its binary,", p.stdout)
+        k = PKit()
+        flags = re.search(r"^== Flags .*?\n(.*?)(?=^== |\Z)", TN.REAL_RECORD, re.M | re.S).group(1)
+        self.assertEqual(len(re.findall(r"(?<=\s)-cb(?=\s)", flags)), 1)
+        flags = re.sub(r"(?<=\s)-cb(?=\s)", "", flags)
+        k.write_record(flags=flags)
+        p = self.check(k, "--p1", ",".join(ARMS), BENCH_BUILD_RECORD_SHA=k.nrec_sha)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("8 arms, 4 differences", p.stdout)
+        for arm in ARMS:
+            self.assertEqual(f"{arm}: {TN.NB.BUILD}: llama-server --help does not list -cb" in p.stdout, LEVEL[arm] > 1)
 
 
 # ------------------------------------------------------------------ names --
@@ -201,6 +284,8 @@ LOG = """\
 0.08 I slot print_timing: id  0 | task 7 | draft acceptance = 0.50000 (   10 accepted /    20 generated), mean len =  1.80
 0.08 I slot print_timing: id  0 | task 7 |      acc per pos = (0.700, 0.300)
 0.08 I spec common_specu: Drafts may degrade: task 9 | the draft context missed prompt positions
+0.09 I slot      release: id  0 | task 0 | stop processing: n_tokens = 47, truncated = 0
+0.09 I slot      release: id  0 | task 7 | stop processing: n_tokens = 140, truncated = 0
 """
 
 
@@ -217,6 +302,8 @@ class TheLogsTasks(unittest.TestCase):
         # the line names no task: it is the instance's, never a task's
         self.assertEqual({x["degrade_lines"] for x in t}, {None})
         self.assertEqual(t[1]["checkpoints"], [])
+        # finished: the tasks with a `stop processing` line
+        self.assertEqual([x["released"] for x in t], [True, False, True, False])
 
     def test_rows_and_failed_requests_find_their_tasks_by_slot(self):
         m = module()
@@ -249,6 +336,9 @@ class TheLogsTasks(unittest.TestCase):
                     with self.subTest(xids=xids, cuda=cuda, n4=n4):
                         self.assertEqual(m.p_crash_class(xids, cuda, n4), PP.crash_class(xids, cuda, False, n4))
         self.assertEqual(m.p_crash_class(None, False, [True]), "O")
+        # none in flight: P as Phase I classed a crash before any request, never a vacuous D
+        self.assertEqual(m.p_crash_class([109], False, []), "P")
+        self.assertEqual(m.p_crash_class([109], True, []), "O")
         self.assertEqual(m.p_crash_class([109], False, [True, False]), "P")
         self.assertEqual(m.p_crash_class([109], False, [True, True]), "D")
         self.assertEqual(m.p_crash_class([109], True, [True, True]), "O")
@@ -398,67 +488,131 @@ class TheLogAgainstTheRecord(unittest.TestCase):
 
 
 class TheCrashes(unittest.TestCase):
-    """A crash at any level: one event for the server instance, every request in flight read for its n - 4
-    line, the class as registered, the exposure and the arm-run left to be run again whole."""
+    """A crash at any level: one event for the server instance; in flight, every task the log shows launched
+    and not finished, a warm-up's included, read for its n - 4 line; the class as registered, the exposure and
+    the arm-run left to be run again whole."""
 
-    def crash(self, arm: str, **rule) -> tuple:
+    def crash(self, arm: str, *more, **rule) -> tuple:
         k = PKit({"p_delay_s": 0.6})
         tags = k.tags(6)
-        k.set_conf(rules=[k.rule(tags[2], "crash", **rule)])
+        k.set_conf(rules=[k.rule(tags[2], "crash", **rule), *[k.rule(tags[i], do) for i, do in more]])
         p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
         return k, tags, p, k.record(arm, 0)
+
+    def one(self, r: dict) -> dict:
+        self.assertEqual(len(r["crashed"]), 1, r["crashed"])
+        return r["crashed"][0]
 
     def test_every_arm_a_crash_with_the_cuda_line_is_class_o(self):
         for arm in ARMS:
             with self.subTest(arm=arm):
                 k, tags, p, r = self.crash(arm, xid=[109], n4=True)
                 self.assertEqual(p.returncode, 1, p.stdout[-800:] + p.stderr[-800:])
-                self.assertTrue((k.out / "RUN_FAILED.json").exists())
                 self.assertIn(f"arm-run {arm} rep0 crashed (request, class O)",
                               (k.out / "RUN_FAILED.json").read_text())
-                self.assertEqual(len(r["crashed"]), 1)
-                c = r["crashed"][0]
-                self.assertEqual((c["class"], c["cuda_error_line"], c["xid_codes"]), ("O", True, [109]))
+                c = self.one(r)
+                self.assertEqual((c["class"], c["cuda_error_line"], c["xid_codes"], c["kernel_log_read"]),
+                                 ("O", True, [109], True))
                 self.assertTrue(any(x.endswith("CUDA error: unspecified launch failure") for x in c["cuda_error_lines"]))
                 n = LEVEL[arm]
-                self.assertEqual(len(c["in_flight"]), n)
-                self.assertEqual({x["slot"] for x in c["in_flight"]}, set(range(n)))
-                self.assertIn(tags[2], [x["tag"] for x in c["in_flight"]])
+                client = c["client_in_flight"]
+                self.assertEqual(len(client), n)
+                self.assertEqual({x["slot"] for x in client}, set(range(n)))
                 self.assertEqual(r["left_for_retry"], tags)
+                # in flight is the log's: tasks launched and not finished, each a request the client sent; a
+                # request the client sent that the log does not show is not in flight
+                fl = c["in_flight"]
+                self.assertIn(tags[2], [x["tag"] for x in fl])
+                self.assertTrue(all(x["task"] is not None and x["tag"] in {y["tag"] for y in client} for x in fl))
+                self.assertEqual({x["tag"] for x in fl}, {x["tag"] for x in client if x["task"] is not None})
                 # no request was sent after the crash
                 self.assertEqual(c["requests_sent"], len(r["rows"]) + n)
                 self.assertEqual(sorted(r["unsent"]), sorted(set(tags) - {x["tag"] for x in r["rows"]}
-                                                             - {x["tag"] for x in c["in_flight"]}))
-                # a request sent at the moment of the crash may not have reached the log: what was logged is
-                # every answered request and the in-flight ones the log names, the crashing one among them
-                logged = [x for x in c["in_flight"] if x["task"] is not None]
-                self.assertIn(tags[2], [x["tag"] for x in logged])
-                self.assertEqual(c["requests_logged"], len(r["rows"]) + len(logged))
-                self.assertTrue(all(x["log_n_tokens"] is None and x["n4_checkpoint"] is False
-                                    for x in c["in_flight"] if x["task"] is None))
+                                                             - {x["tag"] for x in client}))
+                self.assertEqual(c["requests_logged"], len(r["rows"]) + len(fl))
+                # a task launched whose prompt's size the log does not show yet adds nothing (and has no
+                # `n - 4` line)
+                self.assertTrue(all(x["n4_checkpoint"] is False for x in fl if x["log_n_tokens"] is None))
                 self.assertEqual(c["exposure_prompt_tokens"],
-                                 sum(x["log_n_tokens"] for x in r["rows"]) + sum(x["log_n_tokens"] for x in logged))
+                                 sum(x["log_n_tokens"] for x in r["rows"]) + sum(x["log_n_tokens"] or 0 for x in fl))
 
     def test_at_two_and_four_in_flight_the_classes_p_and_d(self):
         for arm in [a for a in ARMS if LEVEL[a] > 1]:
             with self.subTest(arm=arm, cls="D"):
                 k, tags, p, r = self.crash(arm, xid=[109], n4=True, cuda=False, crash_after_s=0.3)
-                self.assertEqual(len(r["crashed"]), 1, r["crashed"])
-                c = r["crashed"][0]
+                c = self.one(r)
                 self.assertEqual([x["n4_checkpoint"] for x in c["in_flight"]], [True] * LEVEL[arm])
-                self.assertTrue(all(x["task"] is not None for x in c["in_flight"]))
                 self.assertEqual((c["class"], c["cuda_error_line"], c["cuda_error_lines"]), ("D", False, []))
             with self.subTest(arm=arm, cls="P"):
                 k, tags, p, r = self.crash(arm, xid=[109], n4=False, cuda=False, crash_after_s=0.3)
-                self.assertEqual(len(r["crashed"]), 1, r["crashed"])
-                c = r["crashed"][0]
+                c = self.one(r)
+                self.assertEqual(len(c["in_flight"]), LEVEL[arm])
                 hit = next(x for x in c["in_flight"] if x["tag"] == tags[2])
                 self.assertFalse(hit["n4_checkpoint"])
                 self.assertEqual(c["class"], "P")
             with self.subTest(arm=arm, cls="O"):
                 k, tags, p, r = self.crash(arm, xid=[109, 13], n4=True, cuda=False, crash_after_s=0.3)
-                self.assertEqual([x.get("class") for x in r["crashed"]], ["O"])
+                self.assertEqual(self.one(r)["class"], "O")
 
+    def test_a_request_the_log_does_not_show_is_not_in_flight(self):
+        # at four in flight one request is sent and not yet taken when another's server hangs after n - 4: the
+        # crash is D, not P by the request the server never began
+        for arm in (PP.BASE + "-c4", PP.MTP + "-c4"):
+            with self.subTest(arm=arm):
+                k, tags, p, r = self.crash(arm, (3, "quiet"), xid=[109], n4=True, cuda=False, crash_after_s=0.3)
+                c = self.one(r)
+                self.assertEqual(sorted(x["tag"] for x in c["in_flight"]), sorted(tags[:3]))
+                self.assertEqual(next(x["task"] for x in c["client_in_flight"] if x["tag"] == tags[3]), None)
+                self.assertEqual(c["class"], "D")
+
+    def test_warm_up_requests_are_in_flight(self):
+        for arm in (PP.BASE + "-c2", PP.MTP + "-c4"):
+            for n4, cls in ((True, "D"), (False, "P")):
+                with self.subTest(arm=arm, cls=cls):
+                    k = PKit({"p_delay_s": 0.6})
+                    k.set_conf(rules=[{"match": WARM_UP, "times": 1, "do": "crash", "xid": [109], "n4": n4,
+                                       "cuda": False, "crash_after_s": 0.3}])
+                    p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(k.tags(3)))
+                    self.assertEqual(p.returncode, 1, p.stdout[-800:] + p.stderr[-800:])
+                    c = self.one(k.record(arm, 0))
+                    self.assertEqual(c["phase"], "warmup")
+                    self.assertEqual([x["tag"] for x in c["in_flight"]], ["__warmup__"] * LEVEL[arm])
+                    self.assertEqual(sorted(x["slot"] for x in c["in_flight"]), list(range(LEVEL[arm])))
+                    self.assertEqual(c["class"], cls)
+                    self.assertEqual((c["requests_sent"], c["requests_logged"], c["exposure_prompt_tokens"]), (0, 0, 0))
+
+    def test_a_crash_with_no_request_in_flight_is_p_as_phase_i_classed_it(self):
+        for arm in (PP.BASE, PP.MTP + "-c4"):
+            for cuda, cls in ((False, "P"), (True, "O")):
+                with self.subTest(arm=arm, cuda=cuda):
+                    k = PKit({"p_startup_crash": {"xid": [109], "cuda": cuda}})
+                    p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(k.tags(3)))
+                    self.assertEqual(p.returncode, 1, p.stdout[-800:] + p.stderr[-800:])
+                    c = self.one(k.record(arm, 0))
+                    self.assertEqual((c["phase"], c["in_flight"], c["xid_codes"]), ("startup", [], [109]))
+                    self.assertEqual(c["class"], cls)
+
+    def test_a_kernel_log_that_cannot_be_read(self):
+        # before the run: refused, no server started
+        k = PKit()
+        p = k.run(timeout=120, BENCH_ARMS=PP.BASE, BENCH_ONLY_TAGS=",".join(k.tags(2)), BENCH_KERNEL_LOG_CMD="false")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("BENCH_P_RUN=on needs a kernel log it can read, to class a crash: 'false' failed (exit 1",
+                      p.stderr)
+        self.assertEqual(k.servers_started(), 0)
+        # at a crash: O, whatever the n - 4 lines, and the record says the kernel log was not read
+        for arm in (PP.BASE + "-c2", PP.MTP + "-c4"):
+            with self.subTest(arm=arm):
+                k = PKit({"p_delay_s": 0.6})
+                tags = k.tags(6)
+                k.set_conf(rules=[k.rule(tags[2], "crash", xid=[109], n4=True, cuda=False, crash_after_s=0.3,
+                                         klog_off=True)])
+                cmd = f"sh -c 'test ! -e {k.state / 'klog_off'} && cat {k.state / 'xid.log'}'"
+                p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags), BENCH_KERNEL_LOG_CMD=cmd,
+                          BENCH_XID_WAIT_S="1")
+                c = self.one(k.record(arm, 0))
+                self.assertEqual([x["n4_checkpoint"] for x in c["in_flight"]], [True] * LEVEL[arm])
+                self.assertEqual((c["kernel_log_read"], c["xid_codes"], c["class"]), (False, None, "O"))
 
     def test_an_error_from_a_live_server_ends_the_arm_run_and_nothing_more_is_sent(self):
         for arm in (PP.BASE, PP.BASE + "-c2", PP.MTP + "-c4"):
@@ -469,11 +623,10 @@ class TheCrashes(unittest.TestCase):
                 p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
                 self.assertEqual(p.returncode, 1, p.stdout[-800:] + p.stderr[-800:])
                 r = k.record(arm, 0)
-                self.assertEqual(len(r["crashed"]), 1, r["crashed"])
-                c = r["crashed"][0]
+                c = self.one(r)
                 self.assertEqual((c["class"], c["xid_codes"]), ("O", []))
-                self.assertEqual([(x["tag"], x["server_alive"]) for x in c["in_flight"]], [(tags[1], True)])
-                self.assertIn("HTTP 500", c["in_flight"][0]["error"])
+                self.assertEqual([(x["tag"], x["server_alive"]) for x in c["client_in_flight"]], [(tags[1], True)])
+                self.assertIn("HTTP 500", c["client_in_flight"][0]["error"])
                 # the workers in flight finish their requests and send no other
                 # (at one in flight the first request is answered before the second is sent)
                 n = max(LEVEL[arm], 2)
@@ -498,6 +651,29 @@ class TheHang(unittest.TestCase):
 
 
 class ThePilot(unittest.TestCase):
+    def test_the_in_flight_check_reads_the_requests_after_the_warm_up_where_the_arm_sends_more(self):
+        k = PKit()
+        long_ = k.tags(8)[5:8]
+        env = {"BENCH_ARMS": ",".join(ARMS), "BENCH_LOAD_PILOT": "on", "BENCH_REQUEST_LIMITS": None,
+               "BENCH_P_PILOT_LONG": ",".join(long_)}
+        p = k.run(timeout=600, **env)
+        self.assertEqual(p.returncode, 0, p.stdout[-1500:] + p.stderr[-1500:])
+        m = k.load(**env)
+        clean = [k.record(a, 0) for a in ARMS]
+        self.assertEqual(m.validate_p_run(k.out, ARMS, 1, clean), [])
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                rs = json.loads(json.dumps(clean))
+                rs[ARMS.index(arm)]["max_client_requests_in_flight"] = 1
+                got = "\n".join(m.validate_p_run(k.out, ARMS, 1, rs))
+                # held only where the arm sends the further prompts; the others read their warm-up
+                self.assertEqual(f"arm-run {arm} rep0: its pilot requests after the warm-up reached at most 1 in "
+                                 f"flight, not {LEVEL[arm]}" in got, arm in MTP and LEVEL[arm] > 1, got)
+                rs = json.loads(json.dumps(clean))
+                rs[ARMS.index(arm)]["servers"][0]["warmup"]["in_flight"] = 0
+                self.assertIn(f"arm-run {arm} rep0: at most 0 of its {LEVEL[arm]} warm-ups were in flight at once",
+                              "\n".join(m.validate_p_run(k.out, ARMS, 1, rs)))
+
     def test_the_pilots_requests_and_rows_in_every_arm(self):
         k = PKit()
         long_ = k.tags(8)[5:8]
@@ -519,6 +695,9 @@ class ThePilot(unittest.TestCase):
                                      (arm not in THINK0, LEVEL[arm], None, None))
                     self.assertIn(x["slot"], range(LEVEL[arm]))
                     self.assertFalse({"wall_ms", "t_start", "t_end", "predicted_ms", "since_ready_s"} & set(x))
+                # the requests after the warm-up: N in flight where the arm sends the further prompts
+                if arm in MTP and LEVEL[arm] > 1:
+                    self.assertEqual(r.get("max_client_requests_in_flight"), LEVEL[arm])
                 s = r["servers"][0]
                 self.assertEqual(s["warmup"]["in_flight"], LEVEL[arm])
                 # the first prompt rendered as the arm's requests are: an empty think block with thinking off
