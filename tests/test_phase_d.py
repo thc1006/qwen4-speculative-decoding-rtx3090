@@ -3247,7 +3247,7 @@ class TheMutationRunner(unittest.TestCase):
             "import subprocess, time, unittest\n"
             "class T(unittest.TestCase):\n"
             "    def test(self):\n"
-            # outside the mirror, so that only the group kill reaches it, not the sweep by working directory
+            # outside the mirror: the run's parent finds it by descent, whatever its working directory
             "        c = subprocess.Popen(['sleep', '3600'], cwd='/')\n"
             "        open('child.pid', 'w').write(str(c.pid))\n"
             "        time.sleep(120)\n")
