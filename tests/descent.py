@@ -3,6 +3,10 @@
 Adopted makes this process a child subreaper for a span, so that what it starts stays below it even when
 the parent of a process dies, reaps the orphans that end meanwhile, and stops what is left at the end.
 signal_descendant signals one pid only once a pidfd holds it and it is found below this process.
+
+While a span is open, this process holds an abstract unix socket named for its pid and start time (its
+mark). adopted_ancestor, which a fake server calls as it starts, finds the nearest process above the
+caller that holds one: a fake with none above it would be stopped by nothing, and refuses to run.
 """
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ import contextlib
 import ctypes
 import os
 import signal
+import socket
 import threading
 import time
 from pathlib import Path
@@ -50,6 +55,45 @@ def cmdline(pid: int) -> str:
         return ""
 
 
+MARK = "qwen4-adopted"
+
+
+def mark_of(pid: int) -> str | None:
+    """The name of the mark `pid` holds while it has a span open: its pid namespace, pid and start time, so
+    that a process of another namespace on the same network namespace is not taken for it."""
+    st = stat(pid)
+    try:
+        ns = os.readlink(f"/proc/{pid}/ns/pid").split("[")[1].rstrip("]")
+    except (OSError, IndexError):
+        return None
+    return None if st is None or len(st) < 20 else f"{MARK}-{ns}-{pid}-{st[19]}"
+
+
+def marks() -> set[str]:
+    """The marks held in this network namespace, from /proc/net/unix (an abstract name shows as @name)."""
+    try:
+        lines = Path("/proc/net/unix").read_text().splitlines()[1:]
+    except OSError:
+        return set()
+    return {f[-1][1:] for f in (x.split() for x in lines) if len(f) == 8 and f[-1].startswith(f"@{MARK}-")}
+
+
+def adopted_ancestor() -> int | None:
+    """The nearest process above this one that holds its mark (a span of Adopted open), or None."""
+    held = marks()
+    pid = os.getppid()
+    for _ in range(64):
+        if pid < 1:
+            break
+        if mark_of(pid) in held:
+            return pid
+        st = stat(pid)
+        if st is None:
+            break
+        pid = int(st[1])
+    return None
+
+
 def signal_descendant(pid: int, sig: int) -> None:
     """Send `sig` to `pid` through a pidfd, once the pidfd holds it and its parents lead up to this
     process; AssertionError when it is not below this process (gone, or a pid now another's)."""
@@ -88,6 +132,10 @@ class Adopted:
     with start_new_session), and is never reaped here. Whatever stops the thread is kept, and stop()
     lists a thread that ended before it as left."""
     PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER = 36, 37
+    # the mark, held while any span of this process is open
+    _lock = threading.Lock()
+    _spans = 0
+    _mark: socket.socket | None = None
 
     def __init__(self, interval: float = 0.02, keep=()):
         self.interval = interval
@@ -110,11 +158,22 @@ class Adopted:
         self.ending = threading.Event()
         self.reaper = threading.Thread(target=self.reap_orphans, daemon=True)
         self.reaper.start()
+        with Adopted._lock:
+            if Adopted._spans == 0:
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.bind("\0" + mark_of(self.me))
+                Adopted._mark = s
+            Adopted._spans += 1
         return self
 
     def __exit__(self, *exc):
         self.end_reaper()
         self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, self.was, 0, 0, 0)
+        with Adopted._lock:
+            Adopted._spans -= 1
+            if Adopted._spans == 0:
+                Adopted._mark.close()
+                Adopted._mark = None
 
     def end_reaper(self) -> None:
         self.ending.set()

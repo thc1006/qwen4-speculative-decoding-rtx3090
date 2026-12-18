@@ -119,11 +119,12 @@ def fake_runs(pid: int) -> bool:
 
 
 def alive_fakes(state: Path) -> list[int]:
-    """The fakes under `state` the run left: those that still run, and those stop_fakes had to kill. One it
-    killed is given KILL_WAIT seconds to die (gone, or a zombie); one that still runs after that fails the
-    test."""
+    """The fakes under `state` the run left: those that still run, those stop_fakes had to kill, and those
+    that refused to start with no Adopted span above them. One it killed is given KILL_WAIT seconds to die
+    (gone, or a zombie); one that still runs after that fails the test."""
     k = state / "left_by_run"
     killed = {int(x) for x in k.read_text().split()} if k.exists() else set()
+    killed |= {int(u.name.split("_")[1]) for u in state.glob("unadopted_*")}
     out = [pid for pid in fake_pids(state) if fake_runs(pid)]
     slow = [pid for pid in out if pid in killed]
     deadline = time.monotonic() + KILL_WAIT
@@ -363,6 +364,42 @@ class Kit:
 
     def servers_started(self) -> int:
         return len(list(self.state.glob("argv_*.json")))
+
+
+class TheFakeRefusesWithNoSpanAbove(unittest.TestCase):
+    """fake_replay_server starts only below a process with an Adopted span open; one with none above it
+    refuses, and alive_fakes names it. The known negative: the same server below a span, with a shell
+    between."""
+
+    def test_a_fake_with_no_span_above_refuses_and_is_named(self):
+        k = Kit()
+        p = subprocess.Popen([str(k.server), "--port", str(free_port())], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.PIPE, text=True)
+        try:
+            _, err = p.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            # this process's own child, not yet reaped: its pid is still its own
+            p.kill()
+            p.communicate()
+            self.fail("the fake with no span above it ran on")
+        self.assertEqual(p.returncode, 3, err)
+        self.assertIn("refused", err)
+        (u,) = k.state.glob("unadopted_*")
+        self.assertEqual(alive_fakes(k.state), [int(u.name.split("_")[1])])
+        self.assertEqual(list(k.state.glob("argv_*.json")), [])
+
+    def test_a_fake_below_a_span_starts(self):
+        k = Kit()
+        with Adopted() as adopted:
+            try:
+                q = subprocess.Popen(["sh", "-c", f'"{k.server}" --port {free_port()}; :'],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                started = wait_for(lambda: list(k.state.glob("argv_*.json")) != [], 30)
+            finally:
+                adopted.stop()
+                q.wait()
+        self.assertTrue(started, "the fake below a span did not start")
+        self.assertEqual(list(k.state.glob("unadopted_*")), [])
 
 
 QUICK = ["--synth", "120,180,10"]           # seven synthetic prompts: a block of 14
@@ -925,7 +962,8 @@ class TheDriverUnderStubs(unittest.TestCase):
         repo = t / "repo"
         for f in ("bench/run_replay.sh", "bench/prefill_replay.py", "bench/retest_runner.py", "bench/gpu_state.sh",
                   "bench/gpu_telemetry.sh", "bench/quiet_host.py", "bench/vram_temp.py",
-                  "bench/prompts/mt_bench_question.jsonl", "tests/fake_replay_server.py", "PREREGISTRATION.md"):
+                  "bench/prompts/mt_bench_question.jsonl", "tests/fake_replay_server.py", "tests/descent.py",
+                  "PREREGISTRATION.md"):
             (repo / f).parent.mkdir(parents=True, exist_ok=True)
             (repo / f).write_text((ROOT / f).read_text())
         port = free_port()

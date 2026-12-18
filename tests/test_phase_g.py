@@ -266,10 +266,12 @@ class GKit:
             return False
 
     def alive_fakes(self) -> list[int]:
-        """The fakes the run left: those that still run, and those stop_fakes had to kill. One it killed
-        is given KILL_WAIT seconds to die (gone, or a zombie); one that still runs after that fails the test."""
+        """The fakes the run left: those that still run, those stop_fakes had to kill, and those that
+        refused to start with no Adopted span above them. One it killed is given KILL_WAIT seconds to die
+        (gone, or a zombie); one that still runs after that fails the test."""
         f = self.state / "left_by_run"
         killed = {int(x) for x in f.read_text().split()} if f.exists() else set()
+        killed |= {int(u.name.split("_")[1]) for u in self.state.glob("unadopted_*")}
         out = [pid for pid in self.fake_pids() if self.fake_runs(pid)]
         slow = [pid for pid in out if pid in killed]
         deadline = time.monotonic() + self.KILL_WAIT
@@ -400,6 +402,42 @@ class TheKitReportsAFakeItHadToKill(unittest.TestCase):
             bystander.kill()
             bystander.wait()
         self.assertEqual(GKit.alive_fakes(k), [left])
+
+
+class TheFakeRefusesWithNoSpanAbove(unittest.TestCase):
+    """fake_g_server starts only below a process with an Adopted span open, which stops what it leaves;
+    one with none above it refuses, and alive_fakes names it. The known negative: the same server below
+    a span, with a shell between, so that the span is a grandparent, as the runner is between them."""
+
+    def test_a_fake_with_no_span_above_refuses_and_is_named(self):
+        k = GKit()
+        p = subprocess.Popen([str(k.server), "--port", str(free_port())], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.PIPE, text=True)
+        try:
+            _, err = p.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            # this process's own child, not yet reaped: its pid is still its own
+            p.kill()
+            p.communicate()
+            self.fail("the fake with no span above it ran on")
+        self.assertEqual(p.returncode, 3, err)
+        self.assertIn("refused", err)
+        (u,) = k.state.glob("unadopted_*")
+        self.assertEqual(k.alive_fakes(), [int(u.name.split("_")[1])])
+        self.assertEqual(list(k.state.glob("argv_*.json")), [])
+
+    def test_a_fake_below_a_span_starts(self):
+        k = GKit()
+        with Adopted() as adopted:
+            try:
+                q = subprocess.Popen(["sh", "-c", f'"{k.server}" --port {free_port()}; :'],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                started = wait_until(lambda: list(k.state.glob("argv_*.json")) != [], 30)
+            finally:
+                adopted.stop()
+                q.wait()
+        self.assertTrue(started, "the fake below a span did not start")
+        self.assertEqual(list(k.state.glob("unadopted_*")), [])
 
 
 class TheLongPromptsAreTheManifests(unittest.TestCase):

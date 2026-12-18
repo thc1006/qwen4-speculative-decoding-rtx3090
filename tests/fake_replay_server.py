@@ -40,6 +40,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from descent import adopted_ancestor  # noqa: E402
+
 ENV_KEYS = ("CUDA_VISIBLE_DEVICES", "CUDA_LAUNCH_BLOCKING", "GGML_CUDA_DISABLE_GRAPHS", "BENCH_OUT")
 
 
@@ -206,6 +209,13 @@ def make_handler(st: State):
 
 def main(argv: list[str]) -> None:
     conf = json.loads(Path(argv[argv.index("--conf") + 1]).read_text())
+    # a fake no test process above it has adopted would outlive the test with nothing to stop it: it
+    # refuses, and leaves its pid where the kit's alive_fakes reports it
+    if adopted_ancestor() is None:
+        (Path(conf["state"]) / f"unadopted_{os.getpid()}").write_text(json.dumps(argv))
+        print("fake_replay_server: refused: no process above it holds an Adopted span", file=sys.stderr,
+              flush=True)
+        os._exit(3)
     port = int(argv[argv.index("--port") + 1])
     st = State(conf)
     st.ub = int(argv[argv.index("-ub") + 1]) if "-ub" in argv else 512

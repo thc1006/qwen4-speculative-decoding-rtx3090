@@ -797,6 +797,8 @@ class TheWorkers(unittest.TestCase):
         sent = [b for b in map(json.loads, (k.state / "bodies.jsonl").read_text().splitlines())
                 if WARM_UP not in json.dumps(b)]
         self.assertEqual(len(sent), 2, [b["messages"][-1]["content"][:30] for b in sent])
+        # the server slow to stop was stopped by the runner, not left for the kit to kill
+        self.assertEqual(k.alive_fakes(), [])
 
 
 class ThePilot(unittest.TestCase):

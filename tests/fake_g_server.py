@@ -134,6 +134,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_stream as FS  # noqa: E402
+from descent import adopted_ancestor  # noqa: E402
 
 
 def batch_starts(n: int, user_start: int, ub: int, n_batch: int = 2048) -> list[int]:
@@ -540,6 +541,12 @@ def make_handler(sv: Server):
 
 def main(argv: list[str]) -> None:
     conf = json.loads(Path(argv[argv.index("--conf") + 1]).read_text())
+    # a fake no test process above it has adopted would outlive the test with nothing to stop it: it
+    # refuses, and leaves its pid where the kit's alive_fakes reports it
+    if adopted_ancestor() is None:
+        (Path(conf["state"]) / f"unadopted_{os.getpid()}").write_text(json.dumps(argv))
+        print("fake_g_server: refused: no process above it holds an Adopted span", file=sys.stderr, flush=True)
+        os._exit(3)
     port = int(argv[argv.index("--port") + 1])
     sv = Server(conf, argv)
     (sv.state / f"argv_{os.getpid()}.json").write_text(json.dumps(argv))

@@ -30,7 +30,7 @@ import tests.test_phase_g as TG
 import tests.test_phase_h as TH
 import tests.test_phase_m as TM
 import tests.test_prefill_replay as TR
-from tests.descent import Adopted, signal_descendant
+from tests.descent import Adopted, mark_of, marks, signal_descendant
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = TG.PY
@@ -2083,6 +2083,18 @@ class TheAdoptedReaper(unittest.TestCase):
             q.wait()
             _, left = adopted.stop()
         self.assertIn("the reaper ended early: RuntimeError(\"the reaper's look failed\")", left)
+
+    def test_the_mark_is_held_while_a_span_is_open_and_only_then(self):
+        me = mark_of(os.getpid())
+        self.assertNotIn(me, marks())
+        with Adopted() as outer:
+            with Adopted() as inner:
+                self.assertIn(me, marks())
+                inner.stop()
+            # the outer span is still open
+            self.assertIn(me, marks())
+            outer.stop()
+        self.assertNotIn(me, marks())
 
     def test_a_signal_reaches_only_a_process_below_this_one(self):
         q = subprocess.Popen(["sleep", "60"])
