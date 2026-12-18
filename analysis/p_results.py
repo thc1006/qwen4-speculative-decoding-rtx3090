@@ -387,6 +387,7 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
     need(all(v < g["answers"] for v in r["think0_mean"].values()), "thinking-off responses not shorter than the "
          "estimate's low end assumed")
     am, ae = r["arm_min"], g["arm_est"]
+    need(PR.REPEATS == 8, "the square does not have the eight blocks the text names")
     block = r["hours"] * 60 / PR.REPEATS
     off_saved = sum(float(ae[a]) - am[a] for a in (B0, M0))
     flight_saved = sum(float(ae[a]) - am[a] for a in (B2, M2, B4, M4))
@@ -599,8 +600,9 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"the registered estimate of {g['run_lo']} to {g['run_hi']} h; all {r['records']} arm-runs and",
         f"{n(r['rows'])} requests ran. Thinking-off responses ran shorter than the estimate's low end assumed: a",
         f"mean of {round(r['think0_mean'][B0])} and {round(r['think0_mean'][M0])} tokens without speculation and at",
-        f"depth 2, against Phase N's answers' {g['answers']}. A block took {block:.1f} min on average against the",
-        f"estimate's {g['block_lo']}, {float(g['block_lo']) - block:.1f} min less (computed). The two thinking-off",
+        f"depth 2, against Phase N's answers' {g['answers']}. A block's time here is the square's, from its first",
+        f"server's start to its last answer, over its eight blocks: {block:.1f} min, against the estimate's",
+        f"{g['block_lo']}, {float(g['block_lo']) - block:.1f} min less (computed). The two thinking-off",
         f"arms took {off_saved:.2f} min a block less than estimated, {am[B0]:.2f} and {am[M0]:.2f} min an arm-run",
         f"against {ae[B0]} and {ae[M0]}, and the four arms in flight {flight_saved:.2f} min less, {am[B2]:.2f},",
         f"{am[M2]:.2f}, {am[B4]:.2f} and {am[M4]:.2f} min against {ae[B2]}, {ae[M2]}, {ae[B4]} and {ae[M4]} (no",

@@ -470,20 +470,202 @@ class TheServersGroupIsStoppedAfterTheServerIsReaped(unittest.TestCase):
                 os.close(fd)
 
 
+def mutation_gate_problems(src: str) -> list[str]:
+    """What keeps tests/mutate.py's full run from reading the list a targeted driver reads (empty when nothing):
+    the `if __name__ == "__main__"` guard is the last statement and its body exactly `sys.exit(main())`; one
+    plain `MUTATIONS = ...`, the first statement to name MUTATIONS; every later change a top-level
+    `MUTATIONS += ...` before the guard; no top-level bare expression that names MUTATIONS (an `.append` or an
+    `.extend` there); no change to MUTATIONS inside a compound statement at top level (an if, a loop, a with, a
+    try, a def or a class), where it would run on a condition, on a call or never."""
+    import ast
+    body = ast.parse(src).body
+    out = []
+
+    def names(node) -> bool:
+        return any(isinstance(x, ast.Name) and x.id == "MUTATIONS" for x in ast.walk(node))
+
+    def changes(node) -> bool:
+        # an assignment of any kind to MUTATIONS or a part of it, a del of it, or a method called on it
+        for x in ast.walk(node):
+            if isinstance(x, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
+                targets = x.targets if isinstance(x, (ast.Assign, ast.Delete)) else [x.target]
+                if any(names(t) for t in targets):
+                    return True
+            if isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and names(x.func.value):
+                return True
+            if isinstance(x, ast.Global) and "MUTATIONS" in x.names:
+                return True
+        return False
+    guard = [i for i, n in enumerate(body) if isinstance(n, ast.If) and "__main__" in ast.unparse(n.test)]
+    if guard != [len(body) - 1]:
+        out.append("the main guard is not the file's one last statement")
+    elif ast.unparse(body[-1].body[0]) != "sys.exit(main())" or len(body[-1].body) != 1 or body[-1].orelse:
+        out.append("the main guard's body is not exactly sys.exit(main())")
+    plain = [i for i, n in enumerate(body) if isinstance(n, ast.Assign) and len(n.targets) == 1
+             and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "MUTATIONS"]
+    first = next((i for i, n in enumerate(body) if names(n)), None)
+    if len(plain) != 1:
+        out.append(f"{len(plain)} plain `MUTATIONS =` statements, not one")
+    elif plain[0] != first:
+        out.append("the plain `MUTATIONS =` is not the first statement to name MUTATIONS")
+    for i, n in enumerate(body):
+        if isinstance(n, ast.Expr) and names(n):
+            out.append(f"line {n.lineno}: a bare expression names MUTATIONS")
+        elif isinstance(n, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try,
+                            ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and changes(n):
+            out.append(f"line {n.lineno}: MUTATIONS changes inside a {type(n).__name__}")
+        elif isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)) and changes(n):
+            plain_one = i in plain
+            plus = (isinstance(n, ast.AugAssign) and isinstance(n.op, ast.Add) and isinstance(n.target, ast.Name)
+                    and n.target.id == "MUTATIONS")
+            if not (plain_one or plus):
+                out.append(f"line {n.lineno}: MUTATIONS changes other than by a plain `=` or a `+=`")
+            if guard and i > guard[0]:
+                out.append(f"line {n.lineno}: MUTATIONS changes after the main guard")
+    if not plain:
+        out.append("no mutations")
+    return out
+
+
 class TheMutationGate(unittest.TestCase):
     """`python3 tests/mutate.py` runs main() at its `if __name__ == "__main__"` block: a list of mutations added
-    below that block is read on import (a targeted driver) and never by the full run."""
+    below that block is read on import (a targeted driver) and never by the full run, and a change on a
+    condition or in a function may run in one and not the other."""
+
+    GOOD = ("import sys\nMUTATIONS = [1]\nMUTATIONS += [2]\n\n\ndef main():\n    return len(MUTATIONS)\n\n\n"
+            "if __name__ == \"__main__\":\n    sys.exit(main())\n")
 
     def test_every_mutation_list_comes_before_the_run(self):
-        import ast
-        tree = ast.parse((ROOT / "tests" / "mutate.py").read_text(encoding="utf-8"))
-        body = tree.body
-        guard = [i for i, n in enumerate(body) if isinstance(n, ast.If) and "__main__" in ast.unparse(n.test)]
-        self.assertEqual(guard, [len(body) - 1], "the main guard is not the file's last statement")
-        adds = [i for i, n in enumerate(body) if isinstance(n, (ast.AugAssign, ast.Assign))
-                and "MUTATIONS" in ast.unparse(n.targets[0] if isinstance(n, ast.Assign) else n.target)]
-        self.assertTrue(adds)
-        self.assertLess(max(adds), guard[0])
+        self.assertEqual(mutation_gate_problems((ROOT / "tests" / "mutate.py").read_text(encoding="utf-8")), [])
+
+    def test_a_good_file_passes(self):
+        self.assertEqual(mutation_gate_problems(self.GOOD), [])
+
+    def test_each_rule_fails_on_a_file_that_breaks_it(self):
+        g = self.GOOD
+        main = 'if __name__ == "__main__":\n    sys.exit(main())\n'
+        cases = [
+            (g + "MUTATIONS += [3]\n", "the main guard is not the file's one last statement"),
+            (g.replace(main, main + "MUTATIONS += [3]\n"), "the main guard is not the file's one last statement"),
+            (g.replace("    sys.exit(main())", "    main()"), "the main guard's body is not exactly sys.exit(main())"),
+            (g.replace("    sys.exit(main())", "    MUTATIONS.append(3)\n    sys.exit(main())"),
+             "the main guard's body is not exactly sys.exit(main())"),
+            (g.replace("    sys.exit(main())", "    sys.exit(main())\nelse:\n    pass"),
+             "the main guard's body is not exactly sys.exit(main())"),
+            (g.replace("MUTATIONS += [2]", "MUTATIONS = [2]"), "2 plain `MUTATIONS =` statements, not one"),
+            (g.replace("MUTATIONS = [1]\nMUTATIONS += [2]", "MUTATIONS: list = [1]\nMUTATIONS += [2]"),
+             "0 plain `MUTATIONS =` statements, not one"),
+            (g.replace("MUTATIONS = [1]\n", "X = len(MUTATIONS) if 0 else 0\nMUTATIONS = [1]\n"),
+             "the plain `MUTATIONS =` is not the first statement to name MUTATIONS"),
+            (g.replace("MUTATIONS += [2]", "MUTATIONS.extend([2])"), "a bare expression names MUTATIONS"),
+            (g.replace("MUTATIONS += [2]", "MUTATIONS"), "a bare expression names MUTATIONS"),
+            (g.replace("MUTATIONS += [2]", "if 1:\n    MUTATIONS += [2]"), "MUTATIONS changes inside a If"),
+            (g.replace("MUTATIONS += [2]", "for _ in [0]:\n    MUTATIONS.append(2)"), "MUTATIONS changes inside a For"),
+            (g.replace("MUTATIONS += [2]", "def more():\n    global MUTATIONS\n    MUTATIONS = MUTATIONS + [2]"),
+             "MUTATIONS changes inside a FunctionDef"),
+            (g.replace("MUTATIONS += [2]", "def more():\n    MUTATIONS[:] = [2]"),
+             "MUTATIONS changes inside a FunctionDef"),
+            (g.replace("MUTATIONS += [2]", "class More:\n    MUTATIONS.append(2)"),
+             "MUTATIONS changes inside a ClassDef"),
+            (g.replace("MUTATIONS += [2]", "MUTATIONS[:0] = [2]"), "MUTATIONS changes other than by a plain `=` or a `+=`"),
+            (g.replace("MUTATIONS += [2]", "MUTATIONS *= 2"), "MUTATIONS changes other than by a plain `=` or a `+=`"),
+        ]
+        for src, why in cases:
+            with self.subTest(why=why, src=src[:80]):
+                self.assertNotEqual(src, g)
+                got = mutation_gate_problems(src)
+                self.assertTrue(any(why in x for x in got), got)
+
+
+def cached_teardown_problems(tests_dir: Path) -> list[str]:
+    """Every test module that makes a tests.test_phase_g `Cached` (a kit kept for the module's tests) has a
+    tearDownModule whose last statement calls tests.test_phase_g's tearDownModule, which removes the kits'
+    scratch: directly, or through another module's tearDownModule that does (tests.test_phase_n's, say). The
+    module that defines Cached is the one whose teardown it is."""
+    import ast
+    trees = {p.stem: ast.parse(p.read_text(encoding="utf-8")) for p in sorted(tests_dir.glob("test_*.py"))}
+
+    def aliases(tree) -> dict:
+        out = {}
+        for n in tree.body:
+            if isinstance(n, ast.Import):
+                for a in n.names:
+                    if a.name.startswith("tests."):
+                        out[a.asname or a.name] = a.name.split(".", 1)[1]
+        return out
+
+    def teardown(tree):
+        return next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "tearDownModule"), None)
+
+    def reaches_g(mod: str, seen: tuple = ()) -> bool:
+        if mod == "test_phase_g":
+            return True
+        tree = trees.get(mod)
+        td = teardown(tree) if tree is not None else None
+        if td is None or mod in seen or not td.body:
+            return False
+        last = td.body[-1]
+        if not (isinstance(last, ast.Expr) and isinstance(last.value, ast.Call) and not last.value.args
+                and isinstance(last.value.func, ast.Attribute) and last.value.func.attr == "tearDownModule"
+                and isinstance(last.value.func.value, ast.Name)):
+            return False
+        target = aliases(tree).get(last.value.func.value.id)
+        return target is not None and reaches_g(target, seen + (mod,))
+    out = []
+    for mod, tree in trees.items():
+        if mod == "test_phase_g":
+            continue
+        makes = any(isinstance(x, ast.Call) and ((isinstance(x.func, ast.Attribute) and x.func.attr == "Cached")
+                                                 or (isinstance(x.func, ast.Name) and x.func.id == "Cached"))
+                    for x in ast.walk(tree))
+        if makes and not reaches_g(mod):
+            out.append(f"{mod}: makes a Cached kit and its tearDownModule does not end in tests.test_phase_g's")
+    return out
+
+
+class TheCachedTeardown(unittest.TestCase):
+    def files(self, **mods: str) -> Path:
+        d = Path(scratch())
+        for name, src in mods.items():
+            (d / f"{name}.py").write_text(src)
+        return d
+
+    G = "def tearDownModule():\n    pass\n\n\nclass Cached:\n    pass\n"
+    N = ("import tests.test_phase_g as TG\n\n\ndef tearDownModule():\n    TG.tearDownModule()\n\n\n"
+         "_C = TG.Cached(lambda: 0)\n")
+
+    def test_every_module_that_caches_a_kit_removes_its_scratch(self):
+        self.assertEqual(cached_teardown_problems(ROOT / "tests"), [])
+        # and the rule reads the modules that do: those that make one
+        makers = [p.stem for p in sorted((ROOT / "tests").glob("test_*.py")) if p.stem != "test_phase_g"
+                  and "Cached(" in p.read_text(encoding="utf-8")]
+        self.assertGreaterEqual(len(makers), 7, makers)
+
+    def test_a_module_that_does_not_is_named(self):
+        good = self.files(test_phase_g=self.G, test_phase_n=self.N,
+                          test_phase_p="import tests.test_phase_n as TN\n\n\ndef tearDownModule():\n"
+                                       "    TN.tearDownModule()\n\n\n_C = TN.TG.Cached(lambda: 0)\n")
+        self.assertEqual(cached_teardown_problems(good), [])
+        bad = {
+            "none": "import tests.test_phase_g as TG\n\n_C = TG.Cached(lambda: 0)\n",
+            "other last": ("import tests.test_phase_g as TG\n\n\ndef tearDownModule():\n    TG.tearDownModule()\n"
+                           "    print('x')\n\n\n_C = TG.Cached(lambda: 0)\n"),
+            "own scratch": ("import shutil\nimport tests.test_phase_g as TG\n\n\ndef tearDownModule():\n"
+                            "    shutil.rmtree('x')\n\n\n_C = TG.Cached(lambda: 0)\n"),
+            "through a module that does not": ("import tests.test_phase_x as TX\n\n\ndef tearDownModule():\n"
+                                               "    TX.tearDownModule()\n\n\n_C = TX.TG.Cached(lambda: 0)\n"),
+            "a name not imported": ("import tests.test_phase_g as TG\n\n\ndef tearDownModule():\n"
+                                    "    TN.tearDownModule()\n\n\n_C = TG.Cached(lambda: 0)\n"),
+            "by name": ("from tests.test_phase_g import Cached\n\n\ndef tearDownModule():\n    pass\n\n\n"
+                        "_C = Cached(lambda: 0)\n"),
+        }
+        for why, src in bad.items():
+            with self.subTest(why=why):
+                d = self.files(test_phase_g=self.G, test_phase_n=self.N, test_phase_x="def tearDownModule():\n"
+                               "    pass\n", test_phase_q=src)
+                self.assertEqual(cached_teardown_problems(d),
+                                 ["test_phase_q: makes a Cached kit and its tearDownModule does not end in "
+                                  "tests.test_phase_g's"])
 
 
 if __name__ == "__main__":

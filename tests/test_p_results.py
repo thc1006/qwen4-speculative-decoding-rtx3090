@@ -267,7 +267,8 @@ class TheResults(unittest.TestCase):
                       "for only 4, 2, 0 and 1 of 100 prompts", "`--\x00No".replace("\x00", " ") + " entries --`",
                       "128 reads over the 64 arm-runs, all at 420 W", "`telemetry.csv` has no power limit column",
                       "by the chain alone, at its start and its end, 420 W both times",
-                      "A block took 44.6 min on average against the estimate's 50.8, 6.2 min less",
+                      "A block's time here is the square's, from its first server's start to its last answer, "
+                      "over its eight blocks: 44.6 min, against the estimate's 50.8, 6.2 min less",
                       "thinking-off arms took 3.10 min a block less than estimated",
                       "the four arms in flight 3.26 min less", "units of 35 and 34 characters",
                       "**A rule changed after the data were seen.**",
@@ -302,8 +303,30 @@ class TheDerived(unittest.TestCase):
         got = run_facts()["loops"]
         self.assertEqual(sorted((a, b, t, u) for a, b, t, u in got if PR.is_mtp(a)),
                          [(M2, 6, "dolly1294_classification", 17), (M4, 3, "dolly1294_classification", 20)])
-        self.assertEqual(sorted((a, b, t) for a, b, t, _ in got if not PR.is_mtp(a)),
-                         [(B4, 3, "dolly1294_classification"), (B4, 5, "dolly1294_classification")])
+        self.assertEqual(sorted((a, b, t, u) for a, b, t, u in got if not PR.is_mtp(a)),
+                         [(B4, 3, "dolly1294_classification", 35), (B4, 5, "dolly1294_classification", 34)])
+
+        # recomputed here without a regular expression: the least unit u of 17 to 64 characters whose repeat
+        # covers 256 or more, as a run of u * (ceil(256 / u) - 1) positions each equal to the one u before it, in
+        # each response that reached the cap and holds no loop the registered rule reads
+        def period(text: str, u: int) -> bool:
+            run, want = 0, u * (-(-PP.RUN_CHARS // u) - 1)
+            for j in range(u, len(text)):
+                run = run + 1 if text[j] == text[j - u] else 0
+                if run >= want:
+                    return True
+            return False
+        mine = []
+        for (a, b), r in records().items():
+            for x in r["rows"]:
+                if x["predicted_n"] != PP.CAP:
+                    continue
+                text = PP.tail((x.get("reasoning_content") or "") + (x.get("content") or ""), x["predicted_n"])
+                if PP.repeat_unit(text) is None:
+                    u = next((u for u in range(PP.UNIT_MAX + 1, PRS.LOOP_MAX + 1) if period(text, u)), None)
+                    if u is not None:
+                        mine.append((a, b, x["tag"], u))
+        self.assertEqual(sorted(got), sorted(mine))
         # the blocks left out: F1's arms block 6, F2's blocks 0, 3 and 5
         c = computed()
         self.assertEqual(c["F1"]["blocks"], [0, 1, 2, 3, 4, 5, 7])
@@ -553,6 +576,12 @@ class TheTextsRefuse(unittest.TestCase):
         self.refused_run(lambda r: {**r, "arm_min": {**r["arm_min"], B2: 7.5}}, "the arm-runs' time against the estimate")
         self.refused_run(lambda r: {**r, "arm_min": {**r["arm_min"], B1: 11.0}}, "the arm-runs' time against the estimate")
         self.refused_run(lambda r: {**r, "hours": r["hours"] + 0.2}, "the arm-runs' time against the estimate")
+
+    def test_a_square_of_other_than_eight_blocks(self):
+        with mock.patch.object(PR, "REPEATS", 7):
+            with self.assertRaises(SystemExit) as e:
+                PRS.texts(RUN, rf=run_facts(), cf=computed())
+        self.assertIn("the square does not have the eight blocks the text names", str(e.exception))
 
     def test_the_baselines_loops_otherwise(self):
         self.refused_run(lambda r: {**r, "loops": r["loops"] + [(B2, 1, "dolly1294_classification", 30)]},

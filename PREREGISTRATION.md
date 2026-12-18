@@ -8883,10 +8883,11 @@ arm; strict 54 to 72.
 answer (computed), under the registered estimate of 6.8 to 7.9 h; all 64
 arm-runs and 6,400 requests ran. Thinking-off responses ran shorter than the
 estimate's low end assumed: a mean of 253 and 246 tokens without speculation
-and at depth 2, against Phase N's answers' 388. A block took 44.6 min on
-average against the estimate's 50.8, 6.2 min less (computed). The two
-thinking-off arms took 3.10 min a block less than estimated, 3.50 and 2.40 min
-an arm-run against 5.2 and 3.8, and the four arms in flight 3.26 min less,
+and at depth 2, against Phase N's answers' 388. A block's time here is the
+square's, from its first server's start to its last answer, over its eight
+blocks: 44.6 min, against the estimate's 50.8, 6.2 min less (computed). The
+two thinking-off arms took 3.10 min a block less than estimated, 3.50 and 2.40
+min an arm-run against 5.2 and 3.8, and the four arms in flight 3.26 min less,
 6.08, 4.86, 4.18 and 3.53 min against 7.1, 5.7, 4.9 and 4.2 (no speculation
 and depth 2 at two, then at four); the two arms with thinking on at one in
 flight took 10.25 and 7.39 min, as estimated (10.3 and 7.4). The rest of a
