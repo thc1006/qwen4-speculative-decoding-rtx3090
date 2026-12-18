@@ -28,6 +28,7 @@ import disclosures as DS  # noqa: E402
 import n_predictions as NP  # noqa: E402
 import n_report as NR  # noqa: E402
 import n_results as NRS  # noqa: E402
+import p_results as PRS  # noqa: E402
 
 RESULTS = NRS.RESULTS
 RUN = ROOT / "results" / "n1_20261216_103002"
@@ -286,17 +287,19 @@ class TheTexts(unittest.TestCase):
     def test_each_part_stands_where_it_belongs(self):
         text, t, kt = readme(), self.t, KRS.texts(K_RUN)
         self.assertEqual(text.count(kt["README.md, the row of phases"] + "\n" + t["README.md, the row of phases"]
-                                    + "\n\n"), 1)
+                                    + "\n| [P]("), 1)
         self.assertEqual(text.count(kt["README.md, what it found"] + "\n" + t["README.md, what it found"] + "\n- "), 1)
         self.assertEqual(text.count(kt["README.md, the Phase K section"] + "\n\n" + t["README.md, the Phase N section"]
-                                    + "\n\n## The crashes\n"), 1)
+                                    + "\n\n" + PRS.README_HEADING + "\n"), 1)
         self.assertEqual(len(t), 5)
 
     def test_no_other_readme_part_names_phase_n(self):
         # the disclosures' parts list Phase N's report among the reports to recompute (analysis/disclosures.py,
-        # held by tests/test_disclosures.py)
+        # held by tests/test_disclosures.py), and Phase P's parts, which ran on Phase N's build, are
+        # analysis/p_results.py's, held by tests/test_p_results.py
         text = readme()
-        for block in list(self.t.values()) + list(DS.texts().values()):
+        for block in (list(self.t.values()) + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values())
+                      + list(DS.texts().values())):
             text = text.replace(block, "")
         for marker in ("Phase N", "[N](", "(#n-", "n1_2026", "nload_2026", "2026-12-16"):
             with self.subTest(marker=marker):

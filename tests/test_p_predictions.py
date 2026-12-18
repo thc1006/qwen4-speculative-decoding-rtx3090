@@ -38,18 +38,24 @@ MAIN = Path.home() / "dev/qwen4-speculative-decoding-rtx3090"
 DRAFT_SEEDS = {"20261218", "20261219"}
 
 
+RESULTS = "### Phase P results, "
+
+
 def prereg() -> str:
     return (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
 
 
 def section() -> str:
-    """Phase P's section as it stands: from its heading to the next `## `, or the end."""
+    """Phase P's section as it stands: from its heading to the next `## `, or the end, and up to its results;
+    the results' figures are the run's, held by tests/test_p_results.py."""
     text = prereg()
     i = text.find("\n" + P.HEADING + "\n")
     assert i >= 0, "PREREGISTRATION.md has no Phase P section with the script's heading"
     rest = text[i + 1:]
     j = rest.find("\n## ", 1)
-    return rest if j < 0 else rest[:j + 1]
+    rest = rest if j < 0 else rest[:j + 1]
+    k = rest.find("\n" + RESULTS)
+    return rest if k < 0 else rest[:k]
 
 
 def loud_skip(test: unittest.TestCase, why: str) -> None:

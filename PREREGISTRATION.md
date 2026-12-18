@@ -8734,3 +8734,150 @@ registered, and a dated revision is registered before any Phase P data.
 or four in flight; eight or more requests in flight; a unified cache; long
 prompts; responses past 2,048 tokens; the power limit; the clock offsets;
 Qwen3.6; the quality of the text beyond the described grading.
+
+### Phase P results, 2026-12-18
+
+Run `results/p1_20261218_092059`, on main at 546b380, after the load pilot
+`results/pilot/pload_20261218_080049` on the same commit, which the driver's
+control accepted (`p_control_check.txt`). The driver wrote env.txt at 10:31:17
+on 2026-12-18, after its preflight's serial test suite, and `RUN_COMPLETE` at
+16:28:45; its chain started it at 09:20:29. Report:
+`analysis/p_report_p1_20261218_092059.md` (`analysis/p_report.py`, which
+reproduces it byte for byte from the run's directory); grades: the run's
+`n_grade.json` (`analysis/n_grade.py`, after the run). The figures below that
+the report does not print are `analysis/p_results.py`'s, marked as computed
+there. The run gives verdicts.
+
+Three pilot chains ran before it. The first, on 3f4bc4b from 22:26:15 on
+2026-12-17, stopped at the driver's preflight before any request: two tests
+failed when the suite ran serially, as the preflight runs it, where the
+parallel runner had passed (fixed in PR #69). The second, on 2d36292 from
+04:01:41 on 2026-12-18, wrote `results/pilot/pload_20261218_040141`, which the
+control refused in the four arms at two and four in flight: it read the CPU
+list of `taskset -c 0-7`, which the driver puts before the server, as the
+server's `-c` (fixed in PR #70, which also gave the tests' servers the
+driver's pinning). The pilot is kept as the record of the refusal. The third,
+on the run's commit from 08:00:49, wrote
+`results/pilot/pload_20261218_080049`, which passed. Neither pilot's
+`kernel.log` holds an Xid or NVRM line. The chain scripts and their logs are
+in `results/chain_p_20261217`.
+
+**Requests and crashes.** 6,400 of 6,400 requests counted: eight arms, eight
+blocks, 100 prompts, every arm-run at its first attempt, so both retry rounds
+had nothing to send, and no arm-run at two or four in flight held a `Drafts
+may degrade` line. No server crashed and nothing hung: no P, D or O crash in
+any arm, and the crash rule finds none of the four MTP arms failing. This does
+not show #33673 absent. By the rule the registration applies to the pilot (20
+requests without a crash rule out at 95 % only a rate above 0.139,
+1 - 0.05^(1/n) for n requests), the 3,200 requests of the MTP arms rule out
+only a per-request crash rate above 0.00094, and the 1,600 at two and four in
+flight only one above 0.00187 (computed). The run's `kernel.log` reads
+`-- No entries --`: that it could be read rests on the preflight's check
+alone. The 420 W limit is the enforced limit nvidia-smi read before and after
+each of the 64 arm-runs, 128 reads all at 420 W, and the `gpu_state` files;
+`telemetry.csv` has no power limit column.
+
+**Family T's prompts.** Eight were left out, each because both thinking-off
+arms answered it in fewer than 32 tokens in every block; 92 remain.
+
+**Known negative.** It holds: of the 400 pairs of arm and prompt at one in
+flight, each judged on its eight blocks, none had a text that differed between
+blocks.
+
+**T** (98.33 %), over 92 prompts and eight blocks. T1, thinking off, depth 2
+against no speculation: 1.5037 (1.4594 to 1.5495): faster. T2, thinking on:
+1.4567 (1.4165 to 1.4980): faster. T3, T1's ratio over T2's: 1.0323 (1.0155 to
+1.0494): larger; MTP's gain at depth 2 is larger with thinking off. Thinking
+off's responses are shorter: median 230 and 208 tokens without speculation and
+at depth 2, against 624 and 639 with thinking on, and T3 compares two gains
+each over its own state's text.
+
+**F** (98.75 %), the arm-run the unit, over eight blocks. F1, two in flight,
+the rate while the server is full: 1.2252 (1.2200 to 1.2303): faster. F2, four
+in flight: 1.1873 (1.1797 to 1.1949): faster. F3, F1's ratio over the whole
+arm-run's at one in flight: 0.8942 (0.8908 to 0.8976): smaller. F4, F2's over
+the same: 0.8665 (0.8608 to 0.8723): smaller. As registered, the time between
+requests is unmasked at one in flight and partly masked at two and four, which
+moves F3 and F4 toward 1. At two and four in flight the text of a prompt was
+the same in every block for only 4, 2, 0 and 1 of 100 prompts (no speculation
+and depth 2 at two, then at four; computed), so F compares different token
+sequences in different blocks.
+
+**Collapses.** One counted: the baseline at four in flight in block 0 on
+`dolly9377_brainstorming`, a phrase repeated to the cap of 2,048 tokens. A
+collapse holds back an F only in its MTP arm, so F2 and F4 are judged with it;
+with block 0 left out they are 1.1877 (1.1787 to 1.1969) and 0.8669 (0.8601 to
+0.8738) over 7 blocks. Listed and not counted, as every collapse at one
+request in flight: depth 2 with thinking off on `he123_code` in all eight
+blocks, by the acceptance rule, 321 of 336 drafted tokens accepted. It is not
+a loop: the same response of 490 tokens, ending at stop, in every block, and
+in Phase N it was the prompt of highest acceptance at depth 2 too. It stays in
+family T; without it T1 is 1.5008 (1.4566 to 1.5464) over 91 prompts, faster
+(computed).
+
+**Loops the detector did not count.** The registered repeat rule reads units
+of 1 to 16 characters. Searched with units of 17 to 64 (computed), the MTP
+arms hold two more loops to the cap, both on `dolly1294_classification`: at
+two in flight in block 6, a unit of 17 characters, and at four in block 3, 20;
+they accepted 0.67 and 0.65 of their drafted tokens. The baseline at four in
+flight holds 2 more, in blocks 3 and 5. They are the counted one's kind of
+failure. With every block that holds one in an F's arms left out, F1 is 1.2255
+(1.2194 to 1.2316) over 7 blocks, F2 1.1872 (1.1742 to 1.2003) over 5, F3
+0.8944 and F4 0.8664, each with its verdict unchanged (computed).
+
+**Predictions.** 1, the known negative holds: correct. 2, T2 faster and
+rounding to 1.42 to 1.51: correct, 1.4567 rounds to 1.46. 3, T1 faster:
+correct. 4: nothing to score. 5, F1 and F2 faster: correct. 6, F4 below 1:
+correct. 7, F3 below 1: correct.
+
+**Described, not judged.** Thinking off against thinking on without
+speculation, per prompt: 1.0109 (1.0082 to 1.0135), over different text; over
+the first k tokens of both responses 1.0000 (0.9985 to 1.0015). A whole
+response took a median of 1905.6 ms with thinking off against 5050.3 ms with
+thinking on, whose first answer chunk came at 1845.2 ms over the 776 requests
+that had one (24 had none). Each request's own decode rate at two and four in
+flight, median, per prompt and pooled: no speculation 106.50, 106.35 and
+105.88 tok/s at two, 75.90, 75.39 and 75.26 at four; depth 2 138.58, 139.73
+and 131.29 at two, 96.38, 96.64 and 91.19 at four. Drafted tokens accepted:
+0.6040 at one in flight with thinking on, 0.6737 with thinking off, 0.6080 and
+0.6102 at two and four; by draft position 0.778 and 0.581 at one in flight
+with thinking on. Tokens a verification step at one in flight, 2.2072 with
+thinking on and 2.3435 with it off, a step costing 1.5964 and 1.6052 times the
+baseline's time per token; at two and four in flight the log gives no step
+count for a request. Every arm-run's queue was the prompt file's order. At one
+in flight 11 requests' first streamed token came later than 3 times the
+median, all at depth 2, 10 of them on `dolly40_summarization`, whose prompt of
+774 tokens is the longest, and the rest on `dolly6162_summarization`, the
+third longest: prompt processing; none at two or four.
+
+**Lines of the report fixed after the data were seen.** Two lines read the run
+wrongly, and both were fixed after its data were seen; no verdict, rule or
+prediction reads either. Each request's own decode rate at two and four in
+flight printed tokens per millisecond labelled tok/s (0.11, 0.14, 0.08 and
+0.10); it is now tokens per second. The decode windows' clocks, power and
+power cap counted a telemetry sample once for every request decoding at that
+moment, so at two and four in flight a sample counted up to two or four times;
+each sample now counts once in its arm-run, so the power cap holds in 102 of
+2,915, 176 of 2,326, 111 of 2,001 and 109 of 1,690 samples (no speculation and
+depth 2 at two, then at four). Items the registration lists as described and
+the report lacked were added at the same time: thinking off against on over
+the first k tokens, each request's own rate per prompt and pooled, acceptance
+by draft position, a step's tokens and cost, and the queue order. Family T's
+left-out rule now reads every counted request, as Rules states it, and the
+same eight prompts are left out.
+
+**The grades.** HumanEval passed: 80 and 80 of 80 at one in flight with
+thinking on (no speculation, then depth 2), 72 and 72 with thinking off, 75
+and 76 at two in flight, 75 and 76 at four. GSM8K lenient: 80 of 80 in every
+arm; strict 54 to 72.
+
+**Time.** The square took 5.94 h from its first server's start to its last
+answer (computed), under the registered estimate of 6.8 to 7.9 h; all 64
+arm-runs and 6,400 requests ran. Thinking-off responses ran shorter than the
+estimate's low end assumed: a mean of 253 and 246 tokens without speculation
+and at depth 2, against Phase N's answers' 388.
+
+**Decision.** None, as registered: no outcome changes a setting of later
+phases. Each verdict is a statement about the new file at depth 2 on Phase N's
+build; the README's setting for thinking off and requests in flight, the old
+file at depth 1, stands and was not run here.

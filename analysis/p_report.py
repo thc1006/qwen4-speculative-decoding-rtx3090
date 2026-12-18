@@ -469,13 +469,29 @@ def known_negative(tab: dict, order: list[str]) -> dict:
 
 
 # ---- the families --------------------------------------------------------------------
+def t_left_out_why(tab: dict) -> dict:
+    """{prompt: its reasons} for family T's prompts left out: any counted request for it, of any arm, with fewer
+    than 32 tokens or an end other than length or stop (Phase N's rule, as Rules states it: "any counted request
+    for it"), or a thinking-off request that returned reasoning text. Each reason names its arm, and its blocks
+    and token counts or end."""
+    why: dict = {}
+    for a in sorted(tab.values(), key=lambda a: (ARMS.index(a["arm"]), a["block"])):
+        r = a["row"]
+        if r["predicted_n"] < A.MIN_TOKENS:
+            why.setdefault(a["tag"], {}).setdefault((a["arm"], f"fewer than {A.MIN_TOKENS} tokens"), []).append(
+                f"rep{a['block']} {r['predicted_n']}")
+        if r.get("finish_reason") not in ("length", "stop"):
+            why.setdefault(a["tag"], {}).setdefault((a["arm"], "an end other than length or stop"), []).append(
+                f"rep{a['block']} {r.get('finish_reason')}")
+        if not thinks(a["arm"]) and (r.get("reasoning_content") or ""):
+            why.setdefault(a["tag"], {}).setdefault((a["arm"], "reasoning text with thinking off"), []).append(
+                f"rep{a['block']}")
+    return {t: [f"{arm}: {what} ({', '.join(xs)})" for (arm, what), xs in d.items()] for t, d in sorted(why.items())}
+
+
 def t_left_out(tab: dict) -> set:
-    """Family T's prompts left out: a counted request of a T arm with fewer than 32 tokens or an end other
-    than length or stop (Phase N's rule), or a thinking-off request that returned reasoning text."""
-    t_tab = {k: a for k, a in tab.items() if a["arm"] in T_ARMS}
-    out = set(H.left_out(t_tab))
-    out |= {a["tag"] for a in t_tab.values() if not thinks(a["arm"]) and (a["row"].get("reasoning_content") or "")}
-    return out
+    """Family T's prompts left out (`t_left_out_why`)."""
+    return set(t_left_out_why(tab))
 
 
 def estimate(vals: dict, gone, level_: float, units) -> dict:
@@ -770,6 +786,88 @@ def interval_text(e: dict) -> str:
     return f"{ratio(e['m'])} ({ratio(e['lo'])} to {ratio(e['hi'])}, {100 * e['level']:.2f} %), {len(e['docs'])} prompts"
 
 
+def request_per_prompt_tok_s(arows: list[dict]):
+    """The requests' own decode rates per prompt, in tokens per second, or None: each prompt's mean log rate over
+    its blocks, averaged over the prompts (`arows` are tab entries, which carry the prompt)."""
+    per: dict = {}
+    for a in arows:
+        per.setdefault(a["tag"], []).append(D.rate(a["row"]))
+    return 1000 * math.exp(st.mean(st.mean(v) for v in per.values())) if per else None
+
+
+def request_pooled_tok_s(rows: list[dict]):
+    """The requests' tokens over their decode time, summed, in tokens per second, or None."""
+    ms = sum(r["predicted_ms"] for r in rows)
+    return 1000 * sum(r["predicted_n"] for r in rows) / ms if rows and ms else None
+
+
+def request_tok_s(rows: list[dict]):
+    """The median of the requests' own decode rates, in tokens per second, or None. D.rate is the log of tokens per
+    millisecond (predicted_n over predicted_ms), so the median's exponential is times 1000. Fixed after p1's data
+    were seen: the report printed tokens per millisecond as tok/s. No verdict reads it."""
+    rs = [D.rate(r) for r in rows]
+    return 1000 * math.exp(median(rs)) if rs else None
+
+
+def first_k(tab: dict, arm: str, ref: str, b: int, p: str):
+    """arm's log rate less ref's over the first k tokens of both responses, k the fewer either generated, each read
+    up to the end of the first step that reaches k (Phase N's `first_k`, bench/i_stream.py's `window_end`), or
+    None."""
+    x, y = tab.get((arm, b, p)), tab.get((ref, b, p))
+    if not x or not y:
+        return None
+    k = min(x["row"]["predicted_n"], y["row"]["predicted_n"])
+
+    def at(r):
+        s = (r.get("stream") or {}).get("steps")
+        w = NR.IS.window_end(s, k, r.get("predicted_n")) if isinstance(s, list) else None
+        return math.log(w["rate"]) if w and w["placed"] and w["rate"] else None
+    u, v = at(x["row"]), at(y["row"])
+    return u - v if u is not None and v is not None else None
+
+
+def step_cost(tab: dict) -> dict:
+    """Phase N's step (its first addendum) for each MTP arm, over its counted requests: tokens a verification step,
+    the sum of predicted_n less one over the sum of log_draft_calls, and the step's cost, the sum of predicted_ms
+    over the sum of log_draft_calls, over the baseline's time per token at the same level and thinking state. At
+    two and four in flight the log gives each request only its task's `draft acceptance` line, no step count, and
+    the slots' steps are one batch: not computed there, and the line says so."""
+    out = {}
+    for arm in [a for a in ARMS if is_mtp(a)]:
+        rows = [a["row"] for a in tab.values() if a["arm"] == arm]
+        if level(arm) > 1:
+            out[arm] = {"why": "at two and four in flight the log gives no step count for a request (only its "
+                               "task's `draft acceptance` line) and the slots' steps are decoded as one batch"}
+            continue
+        lacks = sum(not isinstance(r.get("log_draft_calls"), int) for r in rows)
+        b = base_of(arm)
+        base = [a["row"] for a in tab.values() if a["arm"] == b]
+        calls = sum(r.get("log_draft_calls") or 0 for r in rows)
+        if lacks or not rows or not calls or not base:
+            out[arm] = {"why": f"{lacks} of its {len(rows)} counted requests lack the log's step counts"}
+            continue
+        per_token = sum(r["predicted_ms"] for r in base) / sum(r["predicted_n"] for r in base)
+        out[arm] = {"requests": len(rows), "draft_calls": calls, "base": b,
+                    "tokens_a_step": sum(r["predicted_n"] - 1 for r in rows) / calls,
+                    "cost": (sum(r["predicted_ms"] for r in rows) / calls) / per_token}
+    return out
+
+
+def decode_samples(samples: list[dict], tab: dict, recs: dict, arm: str) -> list[dict]:
+    """The telemetry samples in an arm's decode windows, each once per arm-run: at two and four in flight the
+    requests' windows overlap, and a sample in several of one arm-run's windows is one sample of that arm-run
+    (analysis/g_more.py's `windows`, read per request, would count it once a request)."""
+    win = GM.windows(tab, recs)
+    by_run: dict = {}
+    for key, (dw, _) in win.items():
+        a = tab[key]
+        if a["arm"] != arm:
+            continue
+        hit = by_run.setdefault((a["round"], a["block"]), set())
+        hit.update(i for i, s in enumerate(samples) if dw[0] <= s["t"] <= dw[1])
+    return [samples[i] for k in sorted(by_run) for i in sorted(by_run[k])]
+
+
 def first_token_ms(r: dict):
     s = (r.get("stream") or {}).get("steps")
     return s[0][4] if isinstance(s, list) and s else None
@@ -819,19 +917,27 @@ def described(run_dir: Path, data: dict, R: dict) -> None:
     for arm in ARMS:
         if level(arm) == 1:
             continue
-        rs = [D.rate(a["row"]) for a in tab.values() if a["arm"] == arm]
-        print(f"- {arm}: median {D.fmt(math.exp(median(rs)) if rs else None, '.2f')} tok/s over {len(rs)} requests")
+        arows = [a for a in tab.values() if a["arm"] == arm]
+        rows = [a["row"] for a in arows]
+        print(f"- {arm}: median {D.fmt(request_tok_s(rows), '.2f')} tok/s over {len(rows)} requests; per prompt "
+              f"{D.fmt(request_per_prompt_tok_s(arows), '.2f')} tok/s over {len({a['tag'] for a in arows})} prompts; "
+              f"pooled {D.fmt(request_pooled_tok_s(rows), '.2f')} tok/s")
     print("\n### Thinking off against thinking on, without speculation (rates over different text)")
     b1, b0 = PP.BASE, PP.arm(False, think=False)
     vals, gone = t_vals(tab, fam["out"], order,
                         lambda p, b: (lambda x, y: x - y if x is not None and y is not None else None)(
                             lr(tab, b0, b, p), lr(tab, b1, b, p)))
     print(f"- {b0} over {b1}, per prompt: {interval_text(estimate(vals, gone, PP.T_LEVEL, order))}")
+    vals, gone = t_vals(tab, fam["out"], order, lambda p, b: first_k(tab, b0, b1, b, p))
+    print(f"- {b0} over {b1}, over the first k tokens of both responses (k the fewer either generated), per prompt: "
+          f"{interval_text(estimate(vals, gone, PP.T_LEVEL, order))}")
     for arm in (b1, b0):
         rows = [a["row"] for a in tab.values() if a["arm"] == arm]
+        fa = [(r.get("stream") or {}).get("first_answer_ms") for r in rows]
         print(f"- {arm}: response tokens median {D.fmt(median(r['predicted_n'] for r in rows), '.0f')}, whole ms "
               f"median {D.fmt(median(r.get('wall_ms') for r in rows), '.1f')}, ms to the first answer chunk median "
-              f"{D.fmt(median((r.get('stream') or {}).get('first_answer_ms') for r in rows), '.1f')}")
+              f"{D.fmt(median(fa), '.1f')} over {sum(x is not None for x in fa)} requests ({sum(x is None for x in fa)} "
+              f"with none)")
     print("\n### The text at two and four in flight against the same arm at one")
     for arm in ARMS:
         if level(arm) == 1:
@@ -846,6 +952,27 @@ def described(run_dir: Path, data: dict, R: dict) -> None:
             seen += 1
             same += len(set(texts)) == 1 and refs == set(texts[:1])
         print(f"- {arm}: the same text in every block and as {one}'s in {same} of {seen} prompts")
+    print("\n### The queue order each arm-run ran (its record's `queued`, which the workers drew from)")
+    other = []
+    for (arm, b), rnd in sorted(data["counted"].items(), key=lambda kv: (ARMS.index(kv[0][0]), kv[0][1])):
+        q = runs[(rnd, arm, b)]["res"].get("queued")
+        if q != order:
+            other.append(f"{rnd} {arm} rep{b}")
+    print(f"- in the prompt file's order: {len(data['counted']) - len(other)} of {len(data['counted'])} counted "
+          f"arm-runs" + (f"; in another: {', '.join(other)}" if other else ""))
+    print("\n### Acceptance by draft position (each request's own `draft acceptance` line, the mean over requests)")
+    for arm in [a for a in ARMS if is_mtp(a)]:
+        got = [a["row"].get("log_acc_per_pos") for a in tab.values() if a["arm"] == arm]
+        ok = [x for x in got if isinstance(x, list) and len(x) == 2]
+        means = [D.fmt(st.mean(x[i] for x in ok), '.3f') for i in range(2)] if ok else None
+        print(f"- {arm}: {', '.join(means) if means else '-'} over {len(ok)} requests, {len(got) - len(ok)} not read")
+    print("\n### A step's tokens and cost (Phase N's first addendum: the log's step counts, at one in flight)")
+    for arm, x in step_cost(tab).items():
+        if "cost" not in x:
+            print(f"- {arm}: not computed: {x['why']}")
+            continue
+        print(f"- {arm}: {x['tokens_a_step']:.4f} tokens a verification step, a step costing {x['cost']:.4f} times "
+              f"{x['base']}'s time per token, over {x['requests']} requests; draft calls {x['draft_calls']}")
     print("\n### Family F with the arm-runs that hold a counted collapse left out")
     for k in ("f1", "f2", "f3", "f4"):
         c = fam[k]
@@ -878,9 +1005,8 @@ def described(run_dir: Path, data: dict, R: dict) -> None:
         print("- telemetry.csv is missing or unreadable")
     else:
         recs = {k: v for k, v in data["records"].items() if isinstance(v, dict)}
-        win = GM.windows(tab, recs)
         for arm in ARMS:
-            dec = [s for key, (dw, _) in win.items() if tab[key]["arm"] == arm for s in GM.in_span(samples, *dw)]
+            dec = decode_samples(samples, tab, recs, arm)
             print(f"- {arm}: SM {D.fmt(mean(s['sm'] for s in dec), '.0f')} MHz, {D.fmt(mean(s['w'] for s in dec), '.0f')} "
                   f"W, power cap in {sum(s['cap'] for s in dec)} of {len(dec)} samples, peak memory on the card "
                   f"{D.fmt(max((s['mem'] for s in dec), default=None), '.0f')} MiB")
@@ -937,6 +1063,8 @@ def reading(run_dir: Path, data: dict) -> int:
         print(f"- not counted: {a['round']} {a['arm']} rep{a['block']} {a['tag']}: {a['why']}")
     print(f"- prompts left out of family T (fewer than {A.MIN_TOKENS} tokens, an end other than length or stop, or "
           f"reasoning text with thinking off): {sorted(fam['out']) or 'none'}")
+    for t, why in t_left_out_why(data["tab"]).items():
+        print(f"  - {t}: " + "; ".join(why))
     print("\n## Crashes (one a server instance)")
     for c in data["crashes"]:
         x = c["crash"]

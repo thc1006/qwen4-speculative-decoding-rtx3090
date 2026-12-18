@@ -12,6 +12,7 @@ import contextlib
 import io
 import json
 import math
+import re
 import shutil
 import sys
 import unittest
@@ -168,12 +169,27 @@ class TheFamilies(unittest.TestCase):
         self.assertEqual(f["out"], {t})
         for k in ("t1", "t2", "t3"):
             self.assertIn(t, f[k]["est"]["gone"])
-        # a thinking-on arm's reasoning text leaves nothing out; a short response of a T arm does
+        # a short response leaves its prompt out from any arm, one at two in flight too: Rules says "any counted
+        # request for it" (the report read the T arms alone until a review after p1's data; p1's eight prompts are
+        # the same either way)
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                d = make_data()
+                self.assertEqual(fam_of(d)["out"], set())
+                d["tab"][(arm, 0, t)]["row"]["predicted_n"] = 5
+                self.assertEqual(fam_of(d)["out"], {t})
+                self.assertEqual(PR.t_left_out_why(d["tab"]), {t: [f"{arm}: fewer than 32 tokens (rep0 5)"]})
+                d = make_data()
+                d["tab"][(arm, 3, t)]["row"]["finish_reason"] = "abort"
+                self.assertEqual(PR.t_left_out_why(d["tab"]), {t: [f"{arm}: an end other than length or stop (rep3 abort)"]})
+        # a thinking-on arm's reasoning text leaves nothing out, a thinking-off one's does, each reason its own
         d = make_data()
-        d["tab"][(B2, 0, t)]["row"]["predicted_n"] = 5
+        d["tab"][(B1, 1, t)]["row"]["reasoning_content"] = "x"
         self.assertEqual(fam_of(d)["out"], set())
-        d["tab"][(B1, 0, t)]["row"]["predicted_n"] = 5
-        self.assertEqual(fam_of(d)["out"], {t})
+        d["tab"][(B0, 1, t)]["row"]["reasoning_content"] = "x"
+        d["tab"][(M0, 4, t)]["row"]["predicted_n"] = 7
+        self.assertEqual(PR.t_left_out_why(d["tab"]), {t: [f"{B0}: reasoning text with thinking off (rep1)",
+                                                         f"{M0}: fewer than 32 tokens (rep4 7)"]})
 
     def test_an_f_needs_four_blocks_and_no_counted_collapse_in_its_mtp_arm(self):
         for kept, judged in ((4, True), (3, False)):
@@ -602,6 +618,79 @@ def rewrite_rates(run_dir: Path, factor) -> None:
         f.write_text(json.dumps(rec))
 
 
+class TheRequestRate(unittest.TestCase):
+    def test_per_prompt_and_pooled(self):
+        a = [{"tag": "x", "row": {"predicted_n": 64, "predicted_ms": 500.0}},     # 128 tok/s
+             {"tag": "x", "row": {"predicted_n": 128, "predicted_ms": 500.0}},    # 256
+             {"tag": "y", "row": {"predicted_n": 100, "predicted_ms": 1000.0}}]   # 100
+        # per prompt: x's mean log rate is log of sqrt(128 * 256), then the mean over x and y
+        want = math.exp((math.log(math.sqrt(128.0 * 256.0)) + math.log(100.0)) / 2)
+        self.assertAlmostEqual(PR.request_per_prompt_tok_s(a), want, places=9)
+        # pooled: 292 tokens over 2 s
+        self.assertAlmostEqual(PR.request_pooled_tok_s([x["row"] for x in a]), 146.0, places=9)
+        self.assertIsNone(PR.request_per_prompt_tok_s([]))
+        self.assertIsNone(PR.request_pooled_tok_s([]))
+
+    def test_the_first_k_tokens_of_both(self):
+        def row(n, steps):
+            return {"row": {"predicted_n": n, "predicted_ms": steps[-1][1], "stream": {"steps": steps}}}
+        # arm: 10 tokens, its first 4 in 40 ms; ref: 4 tokens in 20 ms. k is 4: 100 tok/s against 200
+        tab = {("a", 0, "p"): row(10, [[1, 10, 0, 0, 5], [4, 40, 0, 0, 45], [10, 100, 0, 0, 105]]),
+               ("r", 0, "p"): row(4, [[1, 5, 0, 0, 5], [4, 20, 0, 0, 25]])}
+        got = PR.first_k(tab, "a", "r", 0, "p")
+        self.assertIsNotNone(got)
+        self.assertAlmostEqual(got, math.log(0.5), places=9)
+        self.assertIsNone(PR.first_k(tab, "a", "r", 1, "p"))
+
+    def test_a_step_at_one_in_flight_and_none_at_two_or_four(self):
+        tab = {}
+        for i, (arm, n, ms, calls) in enumerate(((M1, 101, 500.0, 50), (B1, 100, 1000.0, None), (M0, 51, 200.0, 20),
+                                                  (B0, 50, 400.0, None), (M2, 101, 500.0, None), (B2, 100, 900.0, None),
+                                                  (M4, 101, 600.0, None), (B4, 100, 950.0, None))):
+            r = {"predicted_n": n, "predicted_ms": ms}
+            if calls:
+                r["log_draft_calls"] = calls
+            tab[(arm, 0, "p")] = {"arm": arm, "row": r}
+        got = PR.step_cost(tab)
+        self.assertEqual(sorted(got), sorted([M1, M0, M2, M4]))
+        # (101 - 1) / 50 tokens a step; a step 500 / 50 ms against 10 ms a token without speculation
+        self.assertAlmostEqual(got[M1]["tokens_a_step"], 2.0, places=9)
+        self.assertAlmostEqual(got[M1]["cost"], 1.0, places=9)
+        self.assertEqual(got[M1]["base"], B1)
+        # thinking off against its own baseline: 200 / 20 ms against 8 ms
+        self.assertAlmostEqual(got[M0]["cost"], 1.25, places=9)
+        self.assertEqual(got[M0]["base"], B0)
+        for arm in (M2, M4):
+            self.assertNotIn("cost", got[arm])
+            self.assertIn("no step count", got[arm]["why"])
+        del tab[(M1, 0, "p")]["row"]["log_draft_calls"]
+        self.assertEqual(PR.step_cost(tab)[M1], {"why": "1 of its 1 counted requests lack the log's step counts"})
+
+    def test_a_sample_counts_once_in_an_arm_run_however_many_requests_decode(self):
+        # two requests of one arm-run decode over 10 to 20 s and 15 to 25 s; another arm-run's over 10 to 20 s
+        def a(b, t, t_end, ms):
+            return {"round": "sq1", "arm": M2, "block": b, "tag": t, "instance": 1,
+                    "row": {"t_start": 0.0, "t_end": t_end, "predicted_ms": ms}}
+        tab = {(M2, 0, "x"): a(0, "x", 20.0, 10000.0), (M2, 0, "y"): a(0, "y", 25.0, 10000.0),
+               (M2, 1, "x"): a(1, "x", 20.0, 10000.0)}
+        recs = {("sq1", M2, b): {"servers": [{"instance": 1, "wall_offset": 0.0}]} for b in (0, 1)}
+        samples = [{"t": float(t)} for t in range(0, 31)]
+        got = PR.decode_samples(samples, tab, recs, M2)
+        # block 0: 10 to 25 s, 16 samples, not 11 + 11; block 1: 11
+        self.assertEqual(len(got), 16 + 11)
+        self.assertEqual([s["t"] for s in got[:16]], [float(t) for t in range(10, 26)])
+        self.assertEqual(PR.decode_samples(samples, tab, recs, B2), [])
+
+    def test_a_known_row_is_tokens_per_second(self):
+        # 64 tokens in 500 ms: 128 tokens per second, not 0.128 per millisecond
+        self.assertAlmostEqual(PR.request_tok_s([{"predicted_n": 64, "predicted_ms": 500.0}]), 128.0, places=9)
+        # the median of the log rates: two rows, 128 and 256 tok/s, give their geometric mean
+        self.assertAlmostEqual(PR.request_tok_s([{"predicted_n": 64, "predicted_ms": 500.0},
+                                                 {"predicted_n": 128, "predicted_ms": 500.0}]),
+                               math.sqrt(128.0 * 256.0), places=9)
+        self.assertIsNone(PR.request_tok_s([]))
+
+
 class TheReport(unittest.TestCase):
     """The whole report on a square in the real layout."""
 
@@ -650,6 +739,54 @@ class TheReport(unittest.TestCase):
                     line = next(x for x in out.splitlines() if x.startswith(f"| {k}: "))
                     self.assertTrue(line.endswith(f" | {want} |"), line)
                 self.assertIn("- refused: n_grade.json is missing", out)
+
+    def test_each_requests_own_rate_at_two_and_four_is_printed_in_tokens_per_second(self):
+        # fixed after p1's data were seen: the line printed tokens per millisecond as tok/s
+        rc, out, err = self.kit.main(str(self.kit.dir), order=self.kit.tags)
+        self.assertEqual(err, "")
+        sq = self.kit.dir / "sq1"
+        for arm in (B2, M2, B4, M4):
+            with self.subTest(arm=arm):
+                rows = [r for f in sorted(sq.glob(f"{arm}__rep*.json"))
+                        for r in json.loads(f.read_text())["rows"]]
+                logs = sorted(math.log(1000 * r["predicted_n"] / r["predicted_ms"]) for r in rows)
+                k = len(logs) // 2
+                want = math.exp(logs[k] if len(logs) % 2 else (logs[k - 1] + logs[k]) / 2)
+                self.assertGreater(want, 50)                  # the fake's 64 tokens in about 0.3 to 0.6 s
+                self.assertIn(f"- {arm}: median {want:.2f} tok/s over {len(rows)} requests", out)
+
+    def test_the_queue_order_the_acceptance_by_position_and_the_first_answer_count(self):
+        d = self.kit.copy()
+        f = d / "sq1" / f"{M4}__rep3.json"
+        r = json.loads(f.read_text())
+        r["queued"] = list(reversed(r["queued"]))
+        f.write_text(json.dumps(r))
+        # a request with no answer chunk is counted as one with none
+        f = d / "sq1" / f"{B0}__rep2.json"
+        r = json.loads(f.read_text())
+        r["rows"][0]["stream"]["first_answer_ms"] = None
+        f.write_text(json.dumps(r))
+        rc, out, err = self.kit.main(str(d), order=self.kit.tags)
+        self.assertEqual(err, "")
+        n = len(ARMS) * PR.REPEATS
+        k = PR.REPEATS * len(self.kit.tags)
+        self.assertIn(f"- in the prompt file's order: {n - 1} of {n} counted arm-runs; in another: sq1 {M4} rep3", out)
+        self.assertRegex(out, rf"\n- {re.escape(B0)}: response tokens median \d+, whole ms median [0-9.]+, ms to the "
+                              rf"first answer chunk median [0-9.]+ over {k - 1} requests \(1 with none\)\n")
+        rc, out, err = self.kit.main(str(self.kit.dir), order=self.kit.tags)
+        self.assertIn(f"- in the prompt file's order: {n} of {n} counted arm-runs\n", out)
+        sq = self.kit.dir / "sq1"
+        for a in (M1, M0, M2, M4):
+            with self.subTest(arm=a):
+                pos = [x["log_acc_per_pos"] for f in sorted(sq.glob(f"{a}__rep*.json"))
+                       for x in json.loads(f.read_text())["rows"]]
+                self.assertEqual(len(pos), k)
+                want = ", ".join(f"{sum(x[i] for x in pos) / k:.3f}" for i in range(2))
+                self.assertNotEqual(want.split(", ")[0], want.split(", ")[1])
+                self.assertIn(f"\n- {a}: {want} over {k} requests, 0 not read\n", out)
+        for a in (B1, B0):
+            self.assertRegex(out, rf"\n- {re.escape(a)}: response tokens median \d+, whole ms median [0-9.]+, ms to the "
+                                  rf"first answer chunk median [0-9.]+ over {k} requests \(0 with none\)\n")
 
     def test_a_crashed_arm_run_is_not_counted_and_is_retried_whole(self):
         d = self.kit.copy()

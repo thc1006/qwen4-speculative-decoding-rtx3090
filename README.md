@@ -136,6 +136,12 @@ weighted by tokens, the MTP figures of Phases M and I are lower
   setting, 0.7223; Qwen4's MTP gain was 0.9525 of Qwen3.6's. The files
   quantise differently and Qwen3.6's responses ran longer; no setting changes.
   [N](#n-qwen4-against-qwen36-on-one-build)
+- **MTP's gain at depth 2 was larger with thinking off and smaller with
+  requests in flight.** One request at a time 1.5037 with thinking off and
+  1.4567 with thinking on; at two and four in flight, while the server was
+  full, 1.2252 and 1.1873, 0.8942 and 0.8665 of the gain at one. The new file
+  on one build; no setting changes.
+  [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build)
 - **MTP changed the generated text, and most of the text generated was
   reasoning.** With greedy decoding and thinking on, MTP's response was the
   same text as no speculation's in 3 % of request pairs at depth 1 and 6 % at
@@ -193,6 +199,7 @@ weighted by tokens, the MTP figures of Phases M and I are lower
 | [J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new file at depth 2 or 3? | Yes, to the new file at depth 2: the old file at depth 1 was shown more than 2 % slower than depths 2 and 3 at 65,536 and 113,664 tokens (0.9027 and 0.8973 of depth 2); Phase A's form, untested, gave depth 2. At depth 1 the new head was not shown faster or slower. |
 | [K](#k-the-power-limit-decode-rate-and-board-energy) | How do the decode rate and the board's energy per token change with the power limit, and does depth 2 hold under a cap? | Depth 2 holds on the rate and on the energy at 420, 350, 280, 250 and 220 W. At 220 W the arms kept 0.8843 to 0.9003 of their rate at 420 W and took 0.6487 to 0.6898 of their energy per token (NVML's readings, ratios only). No setting changes. |
 | [N](#n-qwen4-against-qwen36-on-one-build) | How does Qwen4's file compare with Qwen3.6's, each without speculation and with MTP, on one build? | Qwen4's file decodes slower: 0.7583 of Qwen3.6's decode rate without speculation and 0.7223 at depth 2, both models' setting, each over its own responses (median 1,246 to 1,436 tokens for Qwen3.6, 590 to 639 for Qwen4); Qwen4's MTP gain is smaller (0.9525). These files, this host and build; no setting changes. |
+| [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests in flight? | Larger with thinking off: 1.5037 against 1.4567 with thinking on, a ratio of 1.0323. With requests in flight depth 2 stays faster, 1.2252 at two and 1.1873 at four while the server is full, but gains less than at one: 0.8942 and 0.8665 of that gain. The new file at depth 2 on Phase N's build; no setting changes. |
 
 <a id="phase-l1"></a><a id="l1-results"></a>
 
@@ -1080,6 +1087,39 @@ caveats](PREREGISTRATION.md#phase-n-results-2026-12-16),
 [report](analysis/n_report_n1_20261216_103002.md), [raw
 data](results/n1_20261216_103002).
 
+### P: thinking off, and requests in flight, on Phase N's build
+
+Phase P ran Qwen4's new file on Phase N's build, upstream llama.cpp at
+4897f0762, without speculation and with MTP at depth 2: one request at a time
+with thinking on and with thinking off, and two and four requests in flight
+with thinking on, each slot keeping 16,384 tokens. Phase H's 100 prompts,
+streamed, responses of up to 2,048 tokens, eight blocks, at stock clocks and
+420 W. It was registered to change no setting.
+
+All 6,400 requests counted, none crashed, and the known negative held. One
+request at a time, depth 2 decoded 1.5037 times as fast as no speculation with
+thinking off (T1) and 1.4567 with thinking on (T2); the gain with thinking off
+was 1.0323 times the gain with thinking on, larger (T3). In the rate while the
+server was full, depth 2 was 1.2252 times as fast at two in flight (F1) and
+1.1873 at four (F2); against the gain at one in flight that is 0.8942 at two
+(F3) and 0.8665 at four (F4), smaller. Every prediction scored was correct.
+
+These are statements about the new file at depth 2 on this build. No crash in
+3,200 requests of the MTP arms rules out at 95 % only a per-request rate above
+0.00094, so it does not show #33673 absent. One collapse counted, a phrase
+repeated to the cap in a baseline response at four in flight; without its
+block F2 is 1.1877 and F4 0.8669. Two loops in the MTP arms had units longer
+than the detector's 16 characters; without the blocks that hold loops F1 is
+1.2255 and F2 1.1872, the same verdicts. Thinking off's responses were shorter
+(median 230 tokens against 624). The square took 5.94 h, under the registered
+6.8 to 7.9 h. No setting changes.
+
+These rates were measured at stock clocks, so they are not comparable with
+Phases A to F. [Verdicts and
+caveats](PREREGISTRATION.md#phase-p-results-2026-12-18),
+[report](analysis/p_report_p1_20261218_092059.md), [raw
+data](results/p1_20261218_092059).
+
 ## The crashes
 
 In Phases A, A2, D and E, 18 to 26 % of runs (one setting over the 40 prompts
@@ -1393,6 +1433,7 @@ the tree.
 | [`n_predictions_output.md`](analysis/n_predictions_output.md) | `python3 analysis/n_predictions.py` |
 | [`n_report_n1_20261216_103002.md`](analysis/n_report_n1_20261216_103002.md) | `python3 analysis/n_report.py results/n1_20261216_103002` |
 | [`p_predictions_output.md`](analysis/p_predictions_output.md) | `python3 analysis/p_predictions.py` |
+| [`p_report_p1_20261218_092059.md`](analysis/p_report_p1_20261218_092059.md) | `python3 analysis/p_report.py results/p1_20261218_092059` |
 
 Phases G and J read prompt files that `bench/g_prompts.py` builds into
 `bench/g_build`, which git does not track, from four books, llama.cpp source
