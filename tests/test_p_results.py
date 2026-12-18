@@ -113,6 +113,24 @@ def derived() -> set:
     for a in (B2, M2, B4, M4):
         v = re.search(rf"^- {re.escape(a)}: median ([0-9.]+) tok/s over", rep, re.M).group(1)
         out.add(f"{float(v) / 1000:.2f}")
+    # the time: each arm's mean arm-run in minutes, the parts of a block, against the estimate's table
+    est_text = (ROOT / "analysis" / "p_predictions_output.md").read_text(encoding="utf-8")
+    table = est_text[est_text.index("\n## Time\n"):est_text.index("\nInputs: ")]
+    out |= set(DECIMAL.findall(table))
+    low = {lab: float(v) for lab, v in re.findall(r"^\| ([^|]+?) \| ([0-9.]+) \| [0-9.]+ \|$", table, re.M)}
+    lab = {B1: "1 on none", M1: "1 on MTP", B0: "1 off none", M0: "1 off MTP", B2: "2 none", M2: "2 MTP",
+           B4: "4 none", M4: "4 MTP"}
+    mins = {}
+    for (a, _), r in rec.items():
+        mins.setdefault(a, []).append((max(x["t_end"] for x in r["rows"]) - min(x["t_start"] for x in r["rows"])) / 60)
+    mins = {a: sum(v) / len(v) for a, v in mins.items()}
+    out |= {f"{v:.2f}" for v in mins.values()}
+    block = (t1 - t0) / 60 / 8
+    rest = block - sum(mins.values())
+    block_lo = float(re.search(r"A block takes ([0-9.]+) to", joined(registration_part())).group(1))
+    out |= {f"{block:.1f}", f"{block_lo - block:.1f}", f"{rest:.1f}", f"{sum(low.values()):.1f}",
+            f"{sum(low[lab[a]] - mins[a] for a in (B0, M0)):.2f}",
+            f"{sum(low[lab[a]] - mins[a] for a in (B2, M2, B4, M4)):.2f}"}
     # the families recomputed (T1 without he123_code, F without the looping blocks): read from the script's own
     # output, which tests below compare with the report's functions
     return out | set(DECIMAL.findall(" ".join(json.dumps(v) for v in computed().values())))
@@ -165,8 +183,16 @@ class TheRun(unittest.TestCase):
         self.assertEqual(ctl[2:], ["pilot", "commit", commit, "run", "commit", commit])
 
     def test_the_compressed_all_results_is_the_64_records(self):
-        # the runner's all_results.json, 130 MB, is committed gzipped: GitHub refuses a file past 100 MB
-        self.assertFalse((RUN / "sq1" / "all_results.json").exists())
+        # the runner's all_results.json, 130 MB, is committed gzipped (GitHub refuses a file past 100 MB), and no
+        # analysis reads it; what is on disk beside it, untracked, is not this test's
+        if (ROOT / ".git").exists():
+            tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", str(RUN / "sq1")], capture_output=True,
+                                     text=True, check=True).stdout.split()
+            self.assertIn(f"results/{RUN.name}/sq1/all_results.json.gz", tracked)
+            self.assertNotIn(f"results/{RUN.name}/sq1/all_results.json", tracked)
+        for f in sorted((ROOT / "analysis").glob("*.py")):
+            with self.subTest(script=f.name):
+                self.assertNotIn("all_results.json", f.read_text(encoding="utf-8"))
         allr = json.loads(gzip.decompress((RUN / "sq1" / "all_results.json.gz").read_bytes()).decode("utf-8"))
         self.assertEqual(sorted(json.dumps(x, sort_keys=True) for x in allr),
                          sorted(json.dumps(x, sort_keys=True) for x in records().values()))
@@ -239,10 +265,23 @@ class TheResults(unittest.TestCase):
                       "102 of 2,915, 176 of 2,326, 111 of 2,001 and 109 of 1,690 samples",
                       "106.50, 106.35 and 105.88 tok/s at two", "whose prompt of 774 tokens is the longest",
                       "for only 4, 2, 0 and 1 of 100 prompts", "`--\x00No".replace("\x00", " ") + " entries --`",
-                      "128 reads all at 420 W", "`telemetry.csv` has no power limit column",
+                      "128 reads over the 64 arm-runs, all at 420 W", "`telemetry.csv` has no power limit column",
+                      "by the chain alone, at its start and its end, 420 W both times",
+                      "A block took 44.6 min on average against the estimate's 50.8, 6.2 min less",
+                      "thinking-off arms took 3.10 min a block less than estimated",
+                      "the four arms in flight 3.26 min less", "units of 35 and 34 characters",
+                      "**A rule changed after the data were seen.**",
                       "a statement about the new file at depth 2 on Phase N's build", "None, as registered"):
             with self.subTest(words=words):
                 self.assertIn(words, res)
+
+    def test_the_power_limit_read_around_each_arm_run_is_not_called_the_enforced_one(self):
+        # the runner reads power.limit before and after each arm-run (GPU_FIELDS); only the chain reads the enforced
+        # limit, at its start and its end
+        for where, text in (("results", joined(results_part())), ("README", joined(readme_committed()))):
+            for clause in re.split(r";|\. ", text):
+                with self.subTest(where=where, clause=clause[:50]):
+                    self.assertFalse("enforced" in clause and re.search(r"\b128\b|each arm-run|every arm-run", clause))
 
     def test_no_host_name_address_or_scratch_path(self):
         text = results_part() + "\n".join(v for k, v in texts().items() if k.startswith("README.md, "))
@@ -310,6 +349,23 @@ class TheDerived(unittest.TestCase):
             return ((x.get("reasoning_content") or ""), (x.get("content") or ""))
         want = {a: sum(len({text(a, b, t) for b in range(8)}) == 1 for t in tags) for a in (B2, M2, B4, M4)}
         self.assertEqual(run_facts()["same_blocks"], want)
+
+    def test_each_arms_minutes_are_its_first_requests_start_to_its_last_answer(self):
+        got = run_facts()["arm_min"]
+        for a in (B1, M1, B0, M0, B2, M2, B4, M4):
+            v = [(max(x["t_end"] for x in r["rows"]) - min(x["t_start"] for x in r["rows"])) / 60
+                 for (arm, _), r in records().items() if arm == a]
+            self.assertEqual(len(v), 8)
+            self.assertAlmostEqual(got[a], sum(v) / 8, places=9)
+
+    def test_the_power_limit_reads_and_the_chains_enforced_limit(self):
+        r = run_facts()
+        fields = json.loads((RUN / "sq1" / "manifest.json").read_text(encoding="utf-8"))["gpu_fields"].split(",")
+        self.assertEqual(fields[10], "power.limit")
+        reads = {x[k].split(",")[10].strip() for x in records().values() for k in ("gpu_before", "gpu_after")}
+        self.assertEqual((r["limits"], r["limit_reads"]), (sorted(reads), 128))
+        self.assertEqual(r["limits"], ["420.00 W"])
+        self.assertEqual(r["enforced"], [("420", "start"), ("420", "after_p1")])
 
     def test_he123_code_without_it(self):
         c = computed()
@@ -461,8 +517,8 @@ class TheTextsRefuse(unittest.TestCase):
     def test_the_mtp_requests_the_kernel_log_and_the_limit(self):
         self.refused_run(lambda r: {**r, "mtp_n": 3199}, "the MTP arms' requests")
         self.refused_run(lambda r: {**r, "kernel": "Dec 18 NVRM: Xid 109\n"}, "the run's kernel log holds entries")
-        self.refused_run(lambda r: {**r, "limits": [("420.00 W", "420.00 W"), ("350.00 W", "350.00 W")]},
-                         "the power limit around the arm-runs")
+        self.refused_run(lambda r: {**r, "limits": ["420.00 W", "350.00 W"]}, "the power limit around the arm-runs")
+        self.refused_run(lambda r: {**r, "enforced": [("420", "start")]}, "the power limit around the arm-runs")
 
     def test_the_collapses_otherwise(self):
         self.refused([("- sq1 spec-mtpe-n2-u4897f07-mtp1207-think0 rep7 he123_code: acceptance: at one in flight, listed\n", "")],
@@ -493,6 +549,18 @@ class TheTextsRefuse(unittest.TestCase):
                      "the slow first tokens")
         self.refused_run(lambda r: {**r, "prompt_n": list(reversed(r["prompt_n"]))}, "the slow first tokens")
 
+    def test_the_time_against_the_estimate_otherwise(self):
+        self.refused_run(lambda r: {**r, "arm_min": {**r["arm_min"], B2: 7.5}}, "the arm-runs' time against the estimate")
+        self.refused_run(lambda r: {**r, "arm_min": {**r["arm_min"], B1: 11.0}}, "the arm-runs' time against the estimate")
+        self.refused_run(lambda r: {**r, "hours": r["hours"] + 0.2}, "the arm-runs' time against the estimate")
+
+    def test_the_baselines_loops_otherwise(self):
+        self.refused_run(lambda r: {**r, "loops": r["loops"] + [(B2, 1, "dolly1294_classification", 30)]},
+                         "the loops past the unit are not four on one prompt")
+        self.refused_run(lambda r: {**r, "loops": [(a, b, "dolly1_x" if a == B4 and b == 3 else t, u)
+                                                   for a, b, t, u in r["loops"]]},
+                         "the loops past the unit are not four on one prompt")
+
     def test_the_text_the_same_in_every_block(self):
         self.refused_run(lambda r: {**r, "same_blocks": {**r["same_blocks"], B2: 50}}, "the same in every block")
 
@@ -514,17 +582,37 @@ class TheTextsRefuse(unittest.TestCase):
     def test_the_registrations_figures(self):
         text = prereg().replace("\n" + PP.HEADING + "\n", "\n" + PP.HEADING + "\n\nA block takes 50.8 to 59.5 min "
                                 "and the run 6.8 to 7.9 h.\n", 1)
-        with mock.patch.object(Path, "read_text", lambda self, encoding=None: text):
+        with mock.patch.object(Path, "read_text", lambda self, encoding=None, t=text, o=Path.read_text:
+                               t if self.name == "PREREGISTRATION.md" else o(self, encoding=encoding)):
             with self.assertRaises(SystemExit) as e:
                 PRS.registered()
         self.assertIn("times, not once", str(e.exception))
         text = prereg().replace("per-request crash rate above 0.139, so", "per-request crash rate above 0.140, so", 1)
         self.assertNotEqual(text, prereg())
-        with mock.patch.object(Path, "read_text", lambda self, encoding=None: text):
+        with mock.patch.object(Path, "read_text", lambda self, encoding=None, t=text, o=Path.read_text:
+                               t if self.name == "PREREGISTRATION.md" else o(self, encoding=encoding)):
             with self.assertRaises(SystemExit) as e:
                 PRS.registered()
         self.assertIn("the registration's pilot bound", str(e.exception))
         self.assertEqual(f"{PRS.bound(20):.3f}", "0.139")
+
+    def test_the_estimates_table_otherwise(self):
+        orig = Path.read_text
+        for old, new, why in (("| 2 MTP | 5.7 | 5.7 |\n", "| 2 MTP | 5.7 | 5.7 |\n| 1 none | 1.0 | 1.0 |\n",
+                               "the estimate's table is not one row an arm"),
+                              ("| stop, start and warm-up, 8 arm-runs | 2.4 | 2.4 |",
+                               "| stop, start and warm-up, 8 arm-runs | 2.4 | 2.4 |\n"
+                               "| stop, start and warm-up, 8 arm-runs | 2.5 | 2.5 |",
+                               "the estimate's table has no one row for the stops and starts")):
+            text = (ROOT / "analysis" / "p_predictions_output.md").read_text(encoding="utf-8")
+            self.assertEqual(text.count(old), 1)
+            text = text.replace(old, new)
+            with self.subTest(why=why), mock.patch.object(
+                    Path, "read_text", lambda self, encoding=None, t=text: t if self.name == "p_predictions_output.md"
+                    else orig(self, encoding=encoding)):
+                with self.assertRaises(SystemExit) as e:
+                    PRS.registered()
+                self.assertIn(why, str(e.exception))
 
     def test_a_wrapped_line_that_reads_as_a_list(self):
         with self.assertRaises(SystemExit) as e:

@@ -174,6 +174,16 @@ def registered() -> dict:
         need(len(m) == 1, f"the registration states {pat[:50]!r} {len(m)} times, not once")
         return m[0]
     r = {}
+    # the estimate's arm-runs, its low column (analysis/p_predictions_output.md, which the registration's Cost cites)
+    out = (ROOT / "analysis" / "p_predictions_output.md").read_text(encoding="utf-8")
+    est = dict(re.findall(r"^\| ([124] (?:on |off )?(?:none|MTP)) \| ([0-9.]+) \| [0-9.]+ \|$", out, re.M))
+    labels = {B1: "1 on none", M1: "1 on MTP", B0: "1 off none", M0: "1 off MTP", B2: "2 none", M2: "2 MTP",
+              B4: "4 none", M4: "4 MTP"}
+    need(set(est) == set(labels.values()), "the estimate's table is not one row an arm")
+    r["arm_est"] = {a: est[k] for a, k in labels.items()}
+    r["rest_est"] = re.findall(r"^\| stop, start and warm-up, 8 arm-runs \| ([0-9.]+) \| [0-9.]+ \|$", out, re.M)
+    need(len(r["rest_est"]) == 1, "the estimate's table has no one row for the stops and starts")
+    r["rest_est"] = r["rest_est"][0]
     r["block_lo"], r["block_hi"], r["run_lo"], r["run_hi"] = one(
         r"A block takes ([0-9.]+) to ([0-9.]+) min and the run ([0-9.]+) to ([0-9.]+) h")
     k, b = one(r"(\d+) requests without a crash rule out, at 95 %, only a per-request crash rate above ([0-9.]+)")
@@ -221,10 +231,22 @@ def run_facts(run: Path) -> dict:
     starts = [s["t_start_unix"] for rec in recs.values() for s in rec["servers"]]
     ends = [max(x["t_end"] for x in rec["rows"]) + rec["servers"][-1]["wall_offset_end"] for rec in recs.values()]
     r["hours"] = (max(ends) - min(starts)) / 3600
-    # 420 W around every arm-run: the enforced limit nvidia-smi read before and after it
-    lim = [[x.strip() for x in rec[k].split(",")][10:12] for rec in recs.values() for k in ("gpu_before", "gpu_after")]
-    r["limits"] = sorted({tuple(x) for x in lim})
+    # 420 W around every arm-run: nvidia-smi's power.limit, read before and after it (the runner's GPU_FIELDS, which
+    # the manifest records; not the enforced limit)
+    fields = json.loads((run / "sq1" / "manifest.json").read_text(encoding="utf-8"))["gpu_fields"].split(",")
+    i = fields.index("power.limit")
+    lim = [[x.strip() for x in rec[k].split(",")][i] for rec in recs.values() for k in ("gpu_before", "gpu_after")]
+    r["limits"] = sorted(set(lim))
     r["limit_reads"] = len(lim)
+    # the enforced limit: read by the chain alone, at its start and its end
+    log = (ROOT / CHAIN / "chain_p1_20261218_092029" / "chain.log").read_text(encoding="utf-8")
+    r["enforced"] = re.findall(r"\] card as booted, enforced (\d+) W \((\w+)\)$", log, re.M)
+    # each arm's arm-run, its first request's start to its last answer, in minutes, the mean over its blocks
+    per: dict = {}
+    for rec in recs.values():
+        per.setdefault(rec["arm"], []).append(
+            (max(x["t_end"] for x in rec["rows"]) - min(x["t_start"] for x in rec["rows"])) / 60)
+    r["arm_min"] = {a: st.mean(v) for a, v in per.items()}
     r["telemetry_cols"] = (run / "telemetry.csv").read_text(encoding="utf-8").split("\n", 1)[0]
     # the MTP arms' requests, all and at two and four in flight
     r["mtp_n"] = sum(1 for k in rows if PR.is_mtp(k[0]))
@@ -364,11 +386,21 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
     need(float(hours) < float(g["run_lo"]), "the square did not take less than the registered estimate's low end")
     need(all(v < g["answers"] for v in r["think0_mean"].values()), "thinking-off responses not shorter than the "
          "estimate's low end assumed")
+    am, ae = r["arm_min"], g["arm_est"]
+    block = r["hours"] * 60 / PR.REPEATS
+    off_saved = sum(float(ae[a]) - am[a] for a in (B0, M0))
+    flight_saved = sum(float(ae[a]) - am[a] for a in (B2, M2, B4, M4))
+    rest = block - sum(am.values())
+    rows_sum = sum(float(x) for x in ae.values()) + float(g["rest_est"])
+    need(abs(rest - float(g["rest_est"])) < 0.2 and all(am[a] < float(ae[a]) for a in (B0, M0, B2, M2, B4, M4))
+         and all(abs(am[a] - float(ae[a])) < 0.2 for a in (B1, M1)),
+         "the arm-runs' time against the estimate is not as the text says")
     # crashes: none, and the bound they give
     bd = {k: f"{bound(k):.5f}" for k in (r["mtp_n"], r["mtp_n_flight"])}
     need(r["mtp_n"] == 3200 and r["mtp_n_flight"] == 1600, "the MTP arms' requests are not 3,200, 1,600 in flight")
     need(r["kernel"].strip() == "-- No entries --", "the run's kernel log holds entries")
-    need(r["limits"] == [("420.00 W", "420.00 W")] and r["limit_reads"] == 128 and "power.limit" not in r["telemetry_cols"],
+    need(r["limits"] == ["420.00 W"] and r["limit_reads"] == 128 and "power.limit" not in r["telemetry_cols"]
+         and r["enforced"] == [("420", "start"), ("420", "after_p1")],
          "the power limit around the arm-runs is not 420 W in every read, or the telemetry records it")
     # the collapses: he123_code at thinking off by acceptance in every block, one counted repeat at four in flight
     hits = f["hits"]
@@ -400,6 +432,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         need(x["predicted_n"] == PP.CAP and tm.get("draft_n"), f"{a} rep{b} {t} did not loop to the cap")
         mtp_acc.append(f"{tm['draft_n_accepted'] / tm['draft_n']:.2f}")
     base_lp = [(a, b, t, u) for a, b, t, u in lp if not PR.is_mtp(a)]
+    need(len(base_lp) == 2 and {t for _, _, t, _ in lp} == {"dolly1294_classification"} and {a for a, *_ in base_lp} == {B4},
+         "the loops past the unit are not four on one prompt, two of them the baseline's at four in flight")
     # F with the blocks of those loops left out: the same verdicts; T1 without he123_code too
     for k, x in (("F1", f1), ("F2", f2), ("F3", f3), ("F4", f4)):
         need(c[k]["same"] == x["m"] and c[k]["v"] == x["v"], f"{k} without the looping blocks changes its verdict")
@@ -465,9 +499,10 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"the {n(r['mtp_n'])} requests of the MTP arms rule out only a per-request crash rate above",
         f"{bd[r['mtp_n']]}, and the {n(r['mtp_n_flight'])} at two and four in flight only one above",
         f"{bd[r['mtp_n_flight']]} (computed). The run's `kernel.log` reads `--\x00No\x00entries\x00--`: that it could be",
-        "read rests on the preflight's check alone. The 420 W limit is the enforced limit nvidia-smi read before",
-        f"and after each of the {r['records']} arm-runs, {r['limit_reads']} reads all at 420 W, and the",
-        "`gpu_state` files; `telemetry.csv` has no power limit column."))
+        "read rests on the preflight's check alone. Each arm-run's power limit, nvidia-smi's `power.limit`, was",
+        f"read before and after it, {r['limit_reads']} reads over the {r['records']} arm-runs, all at 420 W; the",
+        "limit the driver enforced was read by the chain alone, at its start and its end, 420 W both times; the",
+        "`gpu_state` files record 420 W; `telemetry.csv` has no power limit column."))
     res.append(para(
         "**Family T's prompts.** Eight were left out, each because both thinking-off arms answered it in fewer",
         "than 32 tokens in every block; 92 remain."))
@@ -506,7 +541,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "arms hold two more loops to the cap, both on `dolly1294_classification`: at two in flight in block",
         f"{mtp_lp[0][1]}, a unit of {mtp_lp[0][3]} characters, and at four in block {mtp_lp[1][1]}, {mtp_lp[1][3]};",
         f"they accepted {listed(mtp_acc)} of their drafted tokens. The baseline at four in flight holds",
-        f"{len(base_lp)} more, in blocks {listed(str(b) for _, b, _, _ in base_lp)}. They are the counted one's kind",
+        f"{len(base_lp)} more, on the same prompt, in blocks {listed(str(b) for _, b, _, _ in base_lp)}, units of",
+        f"{listed(str(u) for *_, u in base_lp)} characters. They are the counted one's kind",
         "of failure. With every block that holds one in an F's arms left out, F1 is",
         f"{c['F1']['m']} ({c['F1']['lo']} to {c['F1']['hi']}) over {len(c['F1']['blocks'])} blocks, F2 {c['F2']['m']}",
         f"({c['F2']['lo']} to {c['F2']['hi']}) over {len(c['F2']['blocks'])}, F3 {c['F3']['m']} and F4",
@@ -537,7 +573,7 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
     pw = f["power"]
     res.append(para(
         "**Lines of the report fixed after the data were seen.** Two lines read the run wrongly, and both were",
-        "fixed after its data were seen; no verdict, rule or prediction reads either. Each request's own decode",
+        "fixed after its data were seen; no verdict or prediction reads either. Each request's own decode",
         "rate at two and four in flight printed tokens per millisecond labelled tok/s",
         f"({listed(old[a] for a in (B2, M2, B4, M4))}); it is now tokens per second. The decode windows' clocks,",
         "power and power cap counted a telemetry sample once for every request decoding at that moment, so at two",
@@ -546,8 +582,12 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "samples (no speculation and depth 2 at two, then at four). Items the registration lists as described",
         "and the report lacked were added at the same time: thinking off against on over the first k tokens,",
         "each request's own rate per prompt and pooled, acceptance by draft position, a step's tokens and cost,",
-        "and the queue order. Family T's left-out rule now reads every counted request, as Rules states it, and",
-        "the same eight prompts are left out."))
+        "and the queue order; none is judged."))
+    res.append(para(
+        "**A rule changed after the data were seen.** Family T's left-out rule read the four arms at one in",
+        "flight alone; it now reads every counted request, as Rules states it. Every reason for each prompt left",
+        "out comes from the two thinking-off arms, so the same eight prompts are left out under either reading,",
+        "and the families and verdicts are the same."))
     gr = f["grades"]
     res.append(para(
         f"**The grades.** HumanEval passed: {gr[B1][3]} and {gr[M1][3]} of 80 at one in flight with thinking on (no",
@@ -559,7 +599,16 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"the registered estimate of {g['run_lo']} to {g['run_hi']} h; all {r['records']} arm-runs and",
         f"{n(r['rows'])} requests ran. Thinking-off responses ran shorter than the estimate's low end assumed: a",
         f"mean of {round(r['think0_mean'][B0])} and {round(r['think0_mean'][M0])} tokens without speculation and at",
-        f"depth 2, against Phase N's answers' {g['answers']}."))
+        f"depth 2, against Phase N's answers' {g['answers']}. A block took {block:.1f} min on average against the",
+        f"estimate's {g['block_lo']}, {float(g['block_lo']) - block:.1f} min less (computed). The two thinking-off",
+        f"arms took {off_saved:.2f} min a block less than estimated, {am[B0]:.2f} and {am[M0]:.2f} min an arm-run",
+        f"against {ae[B0]} and {ae[M0]}, and the four arms in flight {flight_saved:.2f} min less, {am[B2]:.2f},",
+        f"{am[M2]:.2f}, {am[B4]:.2f} and {am[M4]:.2f} min against {ae[B2]}, {ae[M2]}, {ae[B4]} and {ae[M4]} (no",
+        "speculation and depth 2 at two, then at four); the two arms with thinking on at one in flight took",
+        f"{am[B1]:.2f} and {am[M1]:.2f} min, as estimated ({ae[B1]} and {ae[M1]}). The rest of a block, the",
+        f"time between arm-runs, the servers' stops, starts and warm-ups, took {rest:.1f} min, as estimated ({g['rest_est']}); the estimate's",
+        f"rows, each rounded, add to {rows_sum:.1f} min. An arm-run here is its first request's start to its last",
+        "answer, the mean over its blocks."))
     res.append(para(
         "**Decision.** None, as registered: no outcome changes a setting of later phases. Each verdict is a",
         "statement about the new file at depth 2 on Phase N's build; the README's setting for thinking off and",
@@ -577,6 +626,7 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"All {n(int(counted))} requests counted, none crashed, and the known negative held. One request at a",
         f"time, depth 2 decoded {t1['m']} times as fast as no speculation with thinking off (T1) and {t2['m']} with",
         f"thinking on (T2); the gain with thinking off was {t3['m']} times the gain with thinking on, larger (T3).",
+        "T3 compares two gains, each over its own state's text, and thinking off's text was shorter.",
         f"In the rate while the server was full, depth 2 was {f1['m']} times as fast at two in flight (F1) and",
         f"{f2['m']} at four (F2); against the gain at one in flight that is {f3['m']} at two (F3) and {f4['m']} at",
         "four (F4), smaller. Every prediction scored was correct."))
@@ -584,9 +634,12 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "These are statements about the new file at depth 2 on this build. No crash in",
         f"{n(r['mtp_n'])} requests of the MTP arms rules out at 95 % only a per-request rate above {bd[r['mtp_n']]},",
         "so it does not show #33673 absent. One collapse counted, a phrase repeated to the cap in a baseline",
-        f"response at four in flight; without its block F2 is {cl['F2'][0]} and F4 {cl['F4'][0]}. Two loops in the",
-        f"MTP arms had units longer than the detector's {PP.UNIT_MAX} characters; without the blocks that hold",
-        f"loops F1 is {c['F1']['m']} and F2 {c['F2']['m']}, the same verdicts. Thinking off's responses were",
+        f"response at four in flight; without its block F2 is {cl['F2'][0]} and F4 {cl['F4'][0]}. Four more loops",
+        f"to the cap had units longer than the detector's {PP.UNIT_MAX} characters, all on one prompt: two in the",
+        f"MTP arms, units of {listed(str(u) for *_, u in mtp_lp)} characters, and two in the baseline at four in",
+        f"flight, {listed(str(u) for *_, u in base_lp)}. Without the blocks that hold loops F1 is {c['F1']['m']}",
+        f"over {len(c['F1']['blocks'])} blocks and F2 {c['F2']['m']} over {len(c['F2']['blocks'])}, the same",
+        "verdicts. Thinking off's responses were",
         f"shorter (median {f['arm'][B0]['tokens']} tokens against {f['arm'][B1]['tokens']}). The square took {hours} h,",
         f"under the registered {g['run_lo']} to {g['run_hi']} h. No setting changes."))
     sec.append(para(
@@ -602,7 +655,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"N's build; no setting changes. |")
     out["README.md, what it found"] = para(
         "- **MTP's gain at depth 2 was larger with thinking off and smaller with requests in flight.** One",
-        f"request at a time {t1['m']} with thinking off and {t2['m']} with thinking on; at two and four in flight,",
+        f"request at a time {t1['m']} with thinking off and {t2['m']} with thinking on, each gain over its own",
+        "state's text; at two and four in flight,",
         f"while the server was full, {f1['m']} and {f2['m']}, {f3['m']} and {f4['m']} of the gain at one. The new",
         f"file on one build; no setting changes. [P]({ANCHOR})", indent="  ")
     return out

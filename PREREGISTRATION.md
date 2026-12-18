@@ -8773,9 +8773,11 @@ requests without a crash rule out at 95 % only a rate above 0.139,
 only a per-request crash rate above 0.00094, and the 1,600 at two and four in
 flight only one above 0.00187 (computed). The run's `kernel.log` reads
 `-- No entries --`: that it could be read rests on the preflight's check
-alone. The 420 W limit is the enforced limit nvidia-smi read before and after
-each of the 64 arm-runs, 128 reads all at 420 W, and the `gpu_state` files;
-`telemetry.csv` has no power limit column.
+alone. Each arm-run's power limit, nvidia-smi's `power.limit`, was read before
+and after it, 128 reads over the 64 arm-runs, all at 420 W; the limit the
+driver enforced was read by the chain alone, at its start and its end, 420 W
+both times; the `gpu_state` files record 420 W; `telemetry.csv` has no power
+limit column.
 
 **Family T's prompts.** Eight were left out, each because both thinking-off
 arms answered it in fewer than 32 tokens in every block; 92 remain.
@@ -8820,10 +8822,11 @@ of 1 to 16 characters. Searched with units of 17 to 64 (computed), the MTP
 arms hold two more loops to the cap, both on `dolly1294_classification`: at
 two in flight in block 6, a unit of 17 characters, and at four in block 3, 20;
 they accepted 0.67 and 0.65 of their drafted tokens. The baseline at four in
-flight holds 2 more, in blocks 3 and 5. They are the counted one's kind of
-failure. With every block that holds one in an F's arms left out, F1 is 1.2255
-(1.2194 to 1.2316) over 7 blocks, F2 1.1872 (1.1742 to 1.2003) over 5, F3
-0.8944 and F4 0.8664, each with its verdict unchanged (computed).
+flight holds 2 more, on the same prompt, in blocks 3 and 5, units of 35 and 34
+characters. They are the counted one's kind of failure. With every block that
+holds one in an F's arms left out, F1 is 1.2255 (1.2194 to 1.2316) over 7
+blocks, F2 1.1872 (1.1742 to 1.2003) over 5, F3 0.8944 and F4 0.8664, each
+with its verdict unchanged (computed).
 
 **Predictions.** 1, the known negative holds: correct. 2, T2 faster and
 rounding to 1.42 to 1.51: correct, 1.4567 rounds to 1.46. 3, T1 faster:
@@ -8851,7 +8854,7 @@ median, all at depth 2, 10 of them on `dolly40_summarization`, whose prompt of
 third longest: prompt processing; none at two or four.
 
 **Lines of the report fixed after the data were seen.** Two lines read the run
-wrongly, and both were fixed after its data were seen; no verdict, rule or
+wrongly, and both were fixed after its data were seen; no verdict or
 prediction reads either. Each request's own decode rate at two and four in
 flight printed tokens per millisecond labelled tok/s (0.11, 0.14, 0.08 and
 0.10); it is now tokens per second. The decode windows' clocks, power and
@@ -8862,9 +8865,14 @@ each sample now counts once in its arm-run, so the power cap holds in 102 of
 depth 2 at two, then at four). Items the registration lists as described and
 the report lacked were added at the same time: thinking off against on over
 the first k tokens, each request's own rate per prompt and pooled, acceptance
-by draft position, a step's tokens and cost, and the queue order. Family T's
-left-out rule now reads every counted request, as Rules states it, and the
-same eight prompts are left out.
+by draft position, a step's tokens and cost, and the queue order; none is
+judged.
+
+**A rule changed after the data were seen.** Family T's left-out rule read the
+four arms at one in flight alone; it now reads every counted request, as Rules
+states it. Every reason for each prompt left out comes from the two
+thinking-off arms, so the same eight prompts are left out under either
+reading, and the families and verdicts are the same.
 
 **The grades.** HumanEval passed: 80 and 80 of 80 at one in flight with
 thinking on (no speculation, then depth 2), 72 and 72 with thinking off, 75
@@ -8875,7 +8883,17 @@ arm; strict 54 to 72.
 answer (computed), under the registered estimate of 6.8 to 7.9 h; all 64
 arm-runs and 6,400 requests ran. Thinking-off responses ran shorter than the
 estimate's low end assumed: a mean of 253 and 246 tokens without speculation
-and at depth 2, against Phase N's answers' 388.
+and at depth 2, against Phase N's answers' 388. A block took 44.6 min on
+average against the estimate's 50.8, 6.2 min less (computed). The two
+thinking-off arms took 3.10 min a block less than estimated, 3.50 and 2.40 min
+an arm-run against 5.2 and 3.8, and the four arms in flight 3.26 min less,
+6.08, 4.86, 4.18 and 3.53 min against 7.1, 5.7, 4.9 and 4.2 (no speculation
+and depth 2 at two, then at four); the two arms with thinking on at one in
+flight took 10.25 and 7.39 min, as estimated (10.3 and 7.4). The rest of a
+block, the time between arm-runs, the servers' stops, starts and warm-ups,
+took 2.4 min, as estimated (2.4); the estimate's rows, each rounded, add to
+51.0 min. An arm-run here is its first request's start to its last answer, the
+mean over its blocks.
 
 **Decision.** None, as registered: no outcome changes a setting of later
 phases. Each verdict is a statement about the new file at depth 2 on Phase N's

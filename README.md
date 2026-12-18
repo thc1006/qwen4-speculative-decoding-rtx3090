@@ -138,9 +138,9 @@ weighted by tokens, the MTP figures of Phases M and I are lower
   [N](#n-qwen4-against-qwen36-on-one-build)
 - **MTP's gain at depth 2 was larger with thinking off and smaller with
   requests in flight.** One request at a time 1.5037 with thinking off and
-  1.4567 with thinking on; at two and four in flight, while the server was
-  full, 1.2252 and 1.1873, 0.8942 and 0.8665 of the gain at one. The new file
-  on one build; no setting changes.
+  1.4567 with thinking on, each gain over its own state's text; at two and
+  four in flight, while the server was full, 1.2252 and 1.1873, 0.8942 and
+  0.8665 of the gain at one. The new file on one build; no setting changes.
   [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build)
 - **MTP changed the generated text, and most of the text generated was
   reasoning.** With greedy decoding and thinking on, MTP's response was the
@@ -1099,18 +1099,22 @@ streamed, responses of up to 2,048 tokens, eight blocks, at stock clocks and
 All 6,400 requests counted, none crashed, and the known negative held. One
 request at a time, depth 2 decoded 1.5037 times as fast as no speculation with
 thinking off (T1) and 1.4567 with thinking on (T2); the gain with thinking off
-was 1.0323 times the gain with thinking on, larger (T3). In the rate while the
-server was full, depth 2 was 1.2252 times as fast at two in flight (F1) and
-1.1873 at four (F2); against the gain at one in flight that is 0.8942 at two
-(F3) and 0.8665 at four (F4), smaller. Every prediction scored was correct.
+was 1.0323 times the gain with thinking on, larger (T3). T3 compares two
+gains, each over its own state's text, and thinking off's text was shorter. In
+the rate while the server was full, depth 2 was 1.2252 times as fast at two in
+flight (F1) and 1.1873 at four (F2); against the gain at one in flight that is
+0.8942 at two (F3) and 0.8665 at four (F4), smaller. Every prediction scored
+was correct.
 
 These are statements about the new file at depth 2 on this build. No crash in
 3,200 requests of the MTP arms rules out at 95 % only a per-request rate above
 0.00094, so it does not show #33673 absent. One collapse counted, a phrase
 repeated to the cap in a baseline response at four in flight; without its
-block F2 is 1.1877 and F4 0.8669. Two loops in the MTP arms had units longer
-than the detector's 16 characters; without the blocks that hold loops F1 is
-1.2255 and F2 1.1872, the same verdicts. Thinking off's responses were shorter
+block F2 is 1.1877 and F4 0.8669. Four more loops to the cap had units longer
+than the detector's 16 characters, all on one prompt: two in the MTP arms,
+units of 17 and 20 characters, and two in the baseline at four in flight, 35
+and 34. Without the blocks that hold loops F1 is 1.2255 over 7 blocks and F2
+1.1872 over 5, the same verdicts. Thinking off's responses were shorter
 (median 230 tokens against 624). The square took 5.94 h, under the registered
 6.8 to 7.9 h. No setting changes.
 
