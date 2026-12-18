@@ -155,19 +155,24 @@ def phase_n_hits() -> dict:
     return out
 
 
-def to_level_one(arm: str, srv: dict) -> tuple[dict | None, str | None]:
+def to_level_one(arm: str, srv: dict, binary: str | None) -> tuple[dict | None, str | None]:
     """The server as its Qwen4 arm of Phase N would be at one request in flight, for Phase N's checks: an arm
     at N in flight must run `--parallel N -cb` and `-c 16384N` and log N slots of 16,384 tokens; those are
-    read here and put back to `--parallel 1`, `-c 16384` and one slot."""
+    read here and put back to `--parallel 1`, `-c 16384` and one slot. The flags are read after the build's
+    `binary` only: the driver pins the server with `taskset -c CPUS` before it, whose `-c` is not the
+    server's."""
     n = level(arm)
     if n == 1:
         return srv, None
     argv = list(srv.get("argv") or [])
     facts = srv.get("server_log_facts") if isinstance(srv.get("server_log_facts"), dict) else {}
+    if not binary or binary not in argv:
+        return None, f"its argv does not run the build's server {binary!r}"
+    b = argv.index(binary) + 1
     try:
-        i, j = argv.index("--parallel"), argv.index("-c")
+        i, j = b + argv[b:].index("--parallel"), b + argv[b:].index("-c")
     except ValueError:
-        return None, "its argv has no --parallel or no -c"
+        return None, "its argv has no --parallel or no -c after the server"
     if argv[i:i + 3] != ["--parallel", str(n), "-cb"] or argv[j + 1] != str(PP.CTX * n):
         return None, (f"its argv runs {argv[i:i + 3]} and -c {argv[j + 1:j + 2]}, not --parallel {n} -cb and "
                       f"-c {PP.CTX * n}")
@@ -183,7 +188,8 @@ def to_level_one(arm: str, srv: dict) -> tuple[dict | None, str | None]:
 
 def server_problem(srv: dict, arm: str, man: dict, want: dict | None, mapped0) -> str | None:
     """Why a pilot server fails Phase N's checks of a counted request's server, read for its Qwen4 arm."""
-    one, why = to_level_one(arm, srv)
+    sb = man.get("server_bin") if isinstance(man.get("server_bin"), dict) else {}
+    one, why = to_level_one(arm, srv, sb.get(BUILD))
     if why:
         return why
     return NR.server_problem(one, base(arm), man, want, mapped0)
