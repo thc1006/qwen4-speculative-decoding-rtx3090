@@ -26,6 +26,7 @@ tests/test_p_results.py holds each committed text to this output byte for byte.
 from __future__ import annotations
 
 import contextlib
+import datetime
 import functools
 import io
 import json
@@ -35,6 +36,7 @@ import statistics as st
 import sys
 import textwrap
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
@@ -54,10 +56,19 @@ N_RUN = "results/n1_20261216_103002"
 UNIT = re.compile(r"(\d) (W|MHz|ms|s|h|%|MiB|GB|tokens\b)")
 LOOP_MAX = 64              # the wider search for loops: units of UNIT_MAX + 1 to this many characters
 HE = "he123_code"
+DEVIATIONS = "#### Deviations from Phase P's registration"
+DEVIATIONS_ANCHOR = "PREREGISTRATION.md#deviations-from-phase-ps-registration"
 B1, M1 = PP.BASE, PP.MTP
 B0, M0 = PP.arm(False, think=False), PP.arm(True, think=False)
 B2, M2, B4, M4 = PP.arm(False, 2), PP.arm(True, 2), PP.arm(False, 4), PP.arm(True, 4)
 Z95 = 0.05                 # a 95 % one-sided bound with no event in n trials: 1 - 0.05 ** (1 / n)
+CF_UNIT = 20               # the counterfactual: the repeat rule read to this many characters, past the registered 16
+# commits the deviations name, each checked against the history by tests/test_p_results.py where there is one
+REGISTERED = "76f2cab"     # Phase P's registration, whose Rules and Collapse text is unchanged since
+REG_MERGE = ("2026-12-17T12:32:12Z", "5a74060")   # PR #67, which merged it: GitHub's merged_at and the merge commit
+HARNESS = "e574dfa"        # analysis/p_report.py written, before any data: its left-out rule and its 1-in-flight listing
+AFTER = "0c3e19e"          # the results commit: the fixes, the described items, the rule change and the loop search
+PILOT_ROW = "c95b9c7"      # Phase G's pilot row, which keeps prompt_ms, inherited by Phase P's pilot
 
 
 def need(ok: bool, why: str) -> None:
@@ -156,7 +167,7 @@ def facts(rep: str) -> dict:
         r"^- (F\d): .*?: ([0-9.]+) \(([0-9.]+) to ([0-9.]+)\) over (\d+) blocks; blocks left out (.*)$", rep, re.M)}
     f["grades"] = {a: tuple(int(x) for x in g) for a, *g in re.findall(
         r"^- (\S+): GSM8K strict (\d+) and lenient (\d+) of (\d+); HumanEval passed (\d+) of (\d+)$", rep, re.M)}
-    f["power"] = {a: (int(k), int(t)) for a, k, t in re.findall(r"^- (\S+): SM \d+ MHz, \d+ W, power cap in (\d+) "
+    f["power"] = {a: (int(k), int(t), sm, w) for a, sm, w, k, t in re.findall(r"^- (\S+): SM (\d+) MHz, (\d+) W, power cap in (\d+) "
                                                                  r"of (\d+) samples", rep, re.M)}
     return f
 
@@ -293,6 +304,17 @@ def run_facts(run: Path) -> dict:
     r["first_fails"] = re.findall(r"^- fails: (\S+) instance 1: its argv runs \[.*?\] and -c \['0-7'\], not ", first_ctl,
                                   re.M)
     r["first_other"] = [x for x in re.findall(r"^- fails: (.*)$", first_ctl, re.M) if "-c ['0-7']" not in x]
+    # the pilots' rows: how many keep prompt_ms, a request's timing the registration says the pilot does not keep
+    prow = [x for p in (FIRST_PILOT, PILOT) for f in sorted((ROOT / p / "p1").glob("*__rep0.json"))
+            for x in json.loads(f.read_text(encoding="utf-8"))["rows"]]
+    r["pilot_rows"] = (len(prow), sum(isinstance(x.get("prompt_ms"), (int, float)) for x in prow))
+    # activity on the host: the driver's own check, the offsets' zeroing and restore, and the snapshots' processes
+    r["host_activity"] = (run / "HOST_ACTIVITY.txt").read_text(encoding="utf-8").strip()
+    off = (run / "offsets.txt").read_text(encoding="utf-8")
+    r["zeroed_at"] = re.findall(r"^(\S+) zeroed: ", off, re.M)
+    r["restored_at"] = re.findall(r"^(\S+) restored: ", off, re.M)
+    r["claude"] = [sum(line.split()[4:5] == ["claude"] for line in (run / f).read_text(encoding="utf-8").splitlines()[1:])
+                   for f in ("ps_start.txt", "ps_end.txt")]
     r["nvrm"] = {p: sum(bool(re.search(r"xid|nvrm", x, re.I))
                         for x in (ROOT / p / "kernel.log").read_text(encoding="utf-8").splitlines())
                  for p in (FIRST_PILOT, PILOT)}
@@ -325,6 +347,25 @@ def computed(run: Path, r: dict) -> dict:
     c["T1_he"] = {"m": PR.ratio(e["m"]), "lo": PR.ratio(e["lo"]), "hi": PR.ratio(e["hi"]), "prompts": len(e["docs"]),
                   "v": NP.verdict(math.exp(e["lo"]), math.exp(e["hi"]))}
     c["T1"] = PR.ratio(R["fam"]["t1"]["est"]["m"])
+    # the counterfactual, unregistered: the repeat rule read to CF_UNIT characters, every other rule as registered
+    with mock.patch.object(PP, "UNIT_MAX", CF_UNIT), contextlib.redirect_stdout(io.StringIO()):
+        R2 = PR.analyse(run, data)
+    c["cf"] = {"counted": sorted((h["arm"], h["block"], h["tag"]) for h in R2["hits"]
+                                 if h["counts"] and PR.is_mtp(h["arm"])),
+               "one": sorted((h["arm"], h["block"], h["tag"]) for h in R2["hits"]
+                             if PR.level(h["arm"]) == 1 and h["rule"] == "repeat"),
+               "judged": [R2["fam"][k]["judged"] for k in ("f1", "f2", "f3", "f4")],
+               "preds": {k[:1]: v for k, v in R2["preds"] if k[:1] in ("5", "6", "7")}}
+    # the decode windows' telemetry as analysis/p_report.py at the run's commit read it: each request's window,
+    # a sample counted once for every request decoding at that moment
+    samples = PR.D.telemetry(run)
+    recs = {k: v for k, v in data["records"].items() if isinstance(v, dict)}
+    win = PR.GM.windows(tab, recs)
+    c["old_tel"] = {}
+    for arm in PR.ARMS:
+        dec = [x for key, (dw, _) in win.items() if tab[key]["arm"] == arm for x in PR.GM.in_span(samples, *dw)]
+        c["old_tel"][arm] = (sum(x["cap"] for x in dec), len(dec), PR.D.fmt(PR.mean(x["sm"] for x in dec), ".0f"),
+                             PR.D.fmt(PR.mean(x["w"] for x in dec), ".0f"))
     return c
 
 
@@ -466,6 +507,29 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
          "the run's control is not a pass of the pilot on its commit")
     need(r["nvrm"] == {FIRST_PILOT: 0, PILOT: 0}, "a pilot's kernel log holds an Xid or NVRM line")
 
+    # the deviations: what each of their sentences and rows assumes
+    ot, pw = c["old_tel"], f["power"]
+    need(set(ot) == set(pw) == set(PR.ARMS) and all(ot[a][:2] == pw[a][:2] for a in (B1, M1, B0, M0))
+         and all(ot[a][1] > pw[a][1] for a in (B2, M2, B4, M4)),
+         "the old telemetry is not the new at one in flight and more at two and four")
+    need([a for a in PR.ARMS if ot[a][2:] != pw[a][2:]] == [B4],
+         "the telemetry fix did not change the baseline's means at four in flight alone")
+    cf = c["cf"]
+    need(cf["counted"] == sorted((a, b, t) for a, b, t, _ in mtp_lp) and all(u <= CF_UNIT for *_, u in mtp_lp)
+         and not any(t == "dolly1294_classification" for *_, t in cf["one"]) and cf["judged"] == [False] * 4
+         and sorted(cf["preds"]) == ["5", "6", "7"]
+         and all(v.count("not scored") == (2 if k == "5" else 1) and "correct" not in v and "wrong" not in v
+                 for k, v in cf["preds"].items()),
+         "the counterfactual is not as the text says")
+    need(set(f["same"]) == {B2, M2, B4, M4} and all(sb[a] >= f["same"][a] for a in f["same"]),
+         "the registered description of the text is not printed for the four arms")
+    need(r["pilot_rows"][0] > 0 and r["pilot_rows"][1] == r["pilot_rows"][0], "the pilots' rows do not all keep prompt_ms")
+    need(r["host_activity"].startswith("none:") and r["claude"] == [1, 1]
+         and len(r["zeroed_at"]) == len(r["restored_at"]) == 1, "the host's files are not as the text says")
+    need(float(g["run_lo"]) < 8, "the estimate's low end was past 8 h, where the phase would run six blocks")
+    merged = datetime.datetime.fromisoformat(REG_MERGE[0].replace("Z", "+00:00"))
+    need(merged < datetime.datetime.fromisoformat(c_ref[0] + "+08:00"),
+         "the registration did not merge before the first pilot chain")
     own = f["own"]
     old = {a: f"{float(own[a][0]) / 1000:.2f}" for a in (B2, M2, B4, M4)}
     ok = f["off_arm"]
@@ -478,8 +542,10 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"{r['done'][11:19]}; its chain started it at {c_run[0][11:]}. Report:",
         f"`analysis/p_report_{run.name}.md` (`analysis/p_report.py`, which reproduces it byte for byte from the",
         "run's directory); grades: the run's `n_grade.json` (`analysis/n_grade.py`, after the run). The figures",
-        "below that the report does not print are `analysis/p_results.py`'s, marked as computed there. The run",
-        "gives verdicts."))
+        "below that the report does not print are `analysis/p_results.py`'s, marked as computed there. None of",
+        "them is registered, and each is marked unregistered where it first appears. The run gives verdicts. The",
+        f"registration (PR #67) merged at {REG_MERGE[0]}, as GitHub records it ({REG_MERGE[1]}), before the",
+        f"first pilot chain started at {c_ref[0][11:]} on {c_ref[0][:10]} (+08:00)."))
     res.append(para(
         f"Three pilot chains ran before it. The first, on {c_ref[1][:7]} from {c_ref[0][11:]} on {c_ref[0][:10]},",
         "stopped at the driver's preflight before any request: two tests failed when the suite ran serially, as",
@@ -499,11 +565,12 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"without a crash rule out at 95 % only a rate above {g['pilot_bound']}, 1\x00-\x000.05^(1/n) for n requests),",
         f"the {n(r['mtp_n'])} requests of the MTP arms rule out only a per-request crash rate above",
         f"{bd[r['mtp_n']]}, and the {n(r['mtp_n_flight'])} at two and four in flight only one above",
-        f"{bd[r['mtp_n_flight']]} (computed). The run's `kernel.log` reads `--\x00No\x00entries\x00--`: that it could be",
+        f"{bd[r['mtp_n_flight']]} (computed, unregistered). The run's `kernel.log` reads `--\x00No\x00entries\x00--`: that it could be",
         "read rests on the preflight's check alone. Each arm-run's power limit, nvidia-smi's `power.limit`, was",
         f"read before and after it, {r['limit_reads']} reads over the {r['records']} arm-runs, all at 420 W; the",
         "limit the driver enforced was read by the chain alone, at its start and its end, 420 W both times; the",
-        "`gpu_state` files record 420 W; `telemetry.csv` has no power limit column."))
+        "`gpu_state` files record 420 W; `telemetry.csv` has no power limit column. These and every power figure",
+        "below are the board's own readings through NVML (nvidia-smi), with no external meter."))
     res.append(para(
         "**Family T's prompts.** Eight were left out, each because both thinking-off arms answered it in fewer",
         "than 32 tokens in every block; 92 remain."))
@@ -522,9 +589,14 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"server is full: {interval(f1)}: faster. F2, four in flight: {interval(f2)}: faster. F3, F1's ratio over",
         f"the whole arm-run's at one in flight: {interval(f3)}: smaller. F4, F2's over the same: {interval(f4)}:",
         "smaller. As registered, the time between requests is unmasked at one in flight and partly masked at two",
-        "and four, which moves F3 and F4 toward 1. At two and four in flight the text of a prompt was the same in",
-        f"every block for only {listed(str(sb[a]) for a in (B2, M2, B4, M4))} of 100 prompts (no speculation and",
-        "depth 2 at two, then at four; computed), so F compares different token sequences in different blocks."))
+        "and four, which moves F3 and F4 toward 1. The load at two and four in flight is closed-loop at a fixed",
+        "concurrency: each worker sends its next request when its last one ends; it is neither MLPerf's Server",
+        "scenario, with Poisson arrivals, nor its Offline one. The registered description of the text at two and",
+        "four in flight, the share of prompts whose text was the same in every block and the same as the arm's",
+        f"at one in flight: {listed(str(f['same'][a]) for a in (B2, M2, B4, M4))} of 100 prompts (no speculation and",
+        "depth 2 at two, then at four; the report's). The same in every block alone:",
+        f"{listed(str(sb[a]) for a in (B2, M2, B4, M4))} (computed, unregistered). Either way F compares different token",
+        "sequences in different blocks."))
     cl = f["clean"]
     res.append(para(
         "**Collapses.** One counted: the baseline at four in flight in block 0 on `dolly9377_brainstorming`, a",
@@ -535,19 +607,25 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"the acceptance rule, {he_a} of {he_d} drafted tokens accepted. It is not a loop: the same response of",
         f"{he_n} tokens, ending at stop, in every block, and in Phase N it was the prompt of highest acceptance at",
         f"depth 2 too. It stays in family T; without it T1 is {c['T1_he']['m']} ({c['T1_he']['lo']} to",
-        f"{c['T1_he']['hi']}) over {c['T1_he']['prompts']} prompts, faster (computed)."))
+        f"{c['T1_he']['hi']}) over {c['T1_he']['prompts']} prompts, faster (computed, unregistered)."))
     res.append(para(
-        "**Loops the detector did not count.** The registered repeat rule reads units of 1 to",
-        f"{PP.UNIT_MAX} characters. Searched with units of {PP.UNIT_MAX + 1} to {LOOP_MAX} (computed), the MTP",
-        "arms hold two more loops to the cap, both on `dolly1294_classification`: at two in flight in block",
+        "**Unregistered: loops the detector did not count.** The registered repeat rule reads units of 1 to",
+        f"{PP.UNIT_MAX} characters. The search with units of {PP.UNIT_MAX + 1} to {LOOP_MAX} characters is not",
+        f"registered: it was written after the run, in {AFTER}. It finds two more loops to the cap in the MTP",
+        "arms, both on `dolly1294_classification`: at two in flight in block",
         f"{mtp_lp[0][1]}, a unit of {mtp_lp[0][3]} characters, and at four in block {mtp_lp[1][1]}, {mtp_lp[1][3]};",
-        f"they accepted {listed(mtp_acc)} of their drafted tokens. The baseline at four in flight holds",
+        f"they accepted {listed(mtp_acc)} of their drafted tokens, against their arms' {f['accepted'][M2]} and",
+        f"{f['accepted'][M4]}. The baseline at four in flight holds",
         f"{len(base_lp)} more, on the same prompt, in blocks {listed(str(b) for _, b, _, _ in base_lp)}, units of",
         f"{listed(str(u) for *_, u in base_lp)} characters. They are the counted one's kind",
         "of failure. With every block that holds one in an F's arms left out, F1 is",
         f"{c['F1']['m']} ({c['F1']['lo']} to {c['F1']['hi']}) over {len(c['F1']['blocks'])} blocks, F2 {c['F2']['m']}",
         f"({c['F2']['lo']} to {c['F2']['hi']}) over {len(c['F2']['blocks'])}, F3 {c['F3']['m']} and F4",
-        f"{c['F4']['m']}, each with its verdict unchanged (computed)."))
+        f"{c['F4']['m']}, each with its verdict unchanged (computed, unregistered). Had the repeat rule read units",
+        f"of up to {CF_UNIT} characters, both MTP loops would have been collapses (computed, unregistered).",
+        "`dolly1294_classification` collapses in no response at one in flight by either search, so neither would",
+        "have been exempt; by Collapse no F would have been judged, and predictions 5 to 7 would not have been",
+        f"scored. The verdicts stand by the rule as registered, units of 1 to {PP.UNIT_MAX} characters."))
     res.append(para(
         "**Predictions.** 1, the known negative holds: correct. 2, T2 faster and rounding to 1.42 to 1.51:",
         f"correct, {t2['m']} rounds to 1.46. 3, T1 faster: correct. 4: nothing to score. 5, F1 and F2 faster:",
@@ -571,24 +649,34 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"the median, all at depth 2, {n40} of them on `{longest[0]}`, whose prompt of",
         f"{r['prompt_n'][0][1]} tokens is the longest, and the rest on `{longest[2]}`, the third longest: prompt",
         "processing; none at two or four."))
-    pw = f["power"]
     res.append(para(
-        "**Lines of the report fixed after the data were seen.** Two lines read the run wrongly, and both were",
-        "fixed after its data were seen; no verdict or prediction reads either. Each request's own decode",
+        "**Lines of the report fixed after the verdicts were read.** The report at",
+        f"{r['commit'][:7]} printed the families, the verdicts and the predictions in the same output as the two",
+        "lines below, and that output was read before any fix; each fix came after it, in",
+        f"{AFTER}. No verdict or prediction reads either line. Each request's own decode",
         "rate at two and four in flight printed tokens per millisecond labelled tok/s",
         f"({listed(old[a] for a in (B2, M2, B4, M4))}); it is now tokens per second. The decode windows' clocks,",
         "power and power cap counted a telemetry sample once for every request decoding at that moment, so at two",
-        "and four in flight a sample counted up to two or four times; each sample now counts once in its",
+        "and four in flight a sample counted up to two or four times. As `analysis/p_report.py` at",
+        f"{r['commit'][:7]} prints them on the run's directory, the power cap held in",
+        f"{listed(f'{ot[a][0]} of {n(ot[a][1])}' for a in (B2, M2, B4, M4))} samples; each sample now counts once in its",
         f"arm-run, so the power cap holds in {listed(f'{pw[a][0]} of {n(pw[a][1])}' for a in (B2, M2, B4, M4))}",
-        "samples (no speculation and depth 2 at two, then at four). Items the registration lists as described",
-        "and the report lacked were added at the same time: thinking off against on over the first k tokens,",
-        "each request's own rate per prompt and pooled, acceptance by draft position, a step's tokens and cost,",
-        "and the queue order; none is judged."))
+        "samples (no speculation and depth 2 at two, then at four). The fix also changed the baseline's clock and",
+        f"power means at four in flight, from {ot[B4][2]} MHz and {ot[B4][3]} W to {pw[B4][2]} and {pw[B4][3]}; the",
+        "other arms' are the same as printed. Items the registration lists as described and the report lacked",
+        f"were added at the same time, in {AFTER}, each defined then: thinking off against on over the first k",
+        "tokens, each request's own rate per prompt and pooled, acceptance by draft position, a step's tokens and",
+        "cost, and the queue order; none is judged."))
     res.append(para(
-        "**A rule changed after the data were seen.** Family T's left-out rule read the four arms at one in",
-        "flight alone; it now reads every counted request, as Rules states it. Every reason for each prompt left",
-        "out comes from the two thinking-off arms, so the same eight prompts are left out under either reading,",
-        "and the families and verdicts are the same."))
+        "**A rule changed after the verdicts were read.** Family T's left-out rule in the harness at",
+        f"{r['commit'][:7]}, written before any data ({HARNESS}), read the four arms at one in flight alone; it",
+        f"now reads every counted request, as Rules states it ({AFTER}). The registration's text is unchanged",
+        f"since {REGISTERED}. Every reason for each prompt left out comes from the two thinking-off arms, so the",
+        "same eight prompts are left out under either reading, and the families and verdicts are the same."))
+    res.append(para(
+        "**Registered contingencies that did not arise.** Both retry rounds had nothing to send; no `Drafts may",
+        "degrade` line appeared at two or four in flight; the changes to Phase I's crash classes had no crash to",
+        f"apply to; and the six-block fallback was not used, the estimate's low end being {g['run_lo']} h."))
     gr = f["grades"]
     res.append(para(
         f"**The grades.** HumanEval passed: {gr[B1][3]} and {gr[M1][3]} of 80 at one in flight with thinking on (no",
@@ -596,13 +684,13 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"two in flight, {gr[B4][3]} and {gr[M4][3]} at four. GSM8K lenient: {gr[B1][1]} of 80 in every arm; strict",
         f"{min(x[0] for x in gr.values())} to {max(x[0] for x in gr.values())}."))
     res.append(para(
-        f"**Time.** The square took {hours} h from its first server's start to its last answer (computed), under",
+        f"**Time.** The square took {hours} h from its first server's start to its last answer (computed, unregistered), under",
         f"the registered estimate of {g['run_lo']} to {g['run_hi']} h; all {r['records']} arm-runs and",
         f"{n(r['rows'])} requests ran. Thinking-off responses ran shorter than the estimate's low end assumed: a",
         f"mean of {round(r['think0_mean'][B0])} and {round(r['think0_mean'][M0])} tokens without speculation and at",
         f"depth 2, against Phase N's answers' {g['answers']}. A block's time here is the square's, from its first",
         f"server's start to its last answer, over its eight blocks: {block:.1f} min, against the estimate's",
-        f"{g['block_lo']}, {float(g['block_lo']) - block:.1f} min less (computed). The two thinking-off",
+        f"{g['block_lo']}, {float(g['block_lo']) - block:.1f} min less (computed, unregistered). The two thinking-off",
         f"arms took {off_saved:.2f} min a block less than estimated, {am[B0]:.2f} and {am[M0]:.2f} min an arm-run",
         f"against {ae[B0]} and {ae[M0]}, and the four arms in flight {flight_saved:.2f} min less, {am[B2]:.2f},",
         f"{am[M2]:.2f}, {am[B4]:.2f} and {am[M4]:.2f} min against {ae[B2]}, {ae[M2]}, {ae[B4]} and {ae[M4]} (no",
@@ -610,11 +698,61 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"{am[B1]:.2f} and {am[M1]:.2f} min, as estimated ({ae[B1]} and {ae[M1]}). The rest of a block, the",
         f"time between arm-runs, the servers' stops, starts and warm-ups, took {rest:.1f} min, as estimated ({g['rest_est']}); the estimate's",
         f"rows, each rounded, add to {rows_sum:.1f} min. An arm-run here is its first request's start to its last",
-        "answer, the mean over its blocks."))
+        "answer, the mean over its blocks. The estimate decided only the number of blocks, eight, before any",
+        "data; no registered rule changed because of the time."))
+    res.append(para(
+        "**Activity on the host.** `HOST_ACTIVITY.txt` found none of the processes it looks for outside the",
+        "driver's tree, at the start or the end. One Claude Code process was running at both snapshots",
+        "(`ps_start.txt`, `ps_end.txt`): the operator's agent session, which by the operator's account did",
+        "nothing on the host during the run but wait; no file here records what it did. The driver zeroed the",
+        f"clock offsets at {r['zeroed_at'][0][11:19]} and restored them at {r['restored_at'][0][11:19]}",
+        "(`offsets.txt`)."))
     res.append(para(
         "**Decision.** None, as registered: no outcome changes a setting of later phases. Each verdict is a",
         "statement about the new file at depth 2 on Phase N's build; the README's setting for thinking off and",
         "requests in flight, the old file at depth 1, stands and was not run here."))
+    # the deviations, one row a change made to what the registration states or a reading of what it does not
+    commit7, after = r["commit"][:7], "after the verdicts were printed and read"
+    rows = [
+        ("each request's own decode rate at two and four in flight, per prompt and pooled (described)",
+         f"its median, printed in tokens per millisecond labelled tok/s ({listed(old[a] for a in (B2, M2, B4, M4))}), "
+         "now in tokens per second; the per-prompt and pooled rates added",
+         "the exponential of a log rate in tokens per millisecond was not multiplied by 1,000", after, AFTER,
+         "none: no verdict or prediction reads it", "yes"),
+        ("clocks and power in decode windows (described)",
+         "each telemetry sample counted once in its arm-run, not once for every request decoding at that moment",
+         "at two and four in flight a sample was counted up to two or four times", after, AFTER,
+         "the power cap's counts at two and four in flight and the baseline's means at four; no verdict reads them",
+         "yes"),
+        ("thinking off against on over the first k tokens; per prompt and pooled; the queue order that ran; "
+         "acceptance by draft position, tokens a step and step cost (described)",
+         "added, each defined then", f"the report at {commit7} lacked them", after, AFTER, "described only",
+         f"no: the report at {commit7} printed none of them"),
+        ("a prompt is left out of family T if any counted request for it fails the 32-token or ending rule (Rules)",
+         f"every counted request read; the harness at {commit7}, written before any data ({HARNESS}), read the "
+         "four arms at one in flight alone", f"the registration's text, unchanged since {REGISTERED}", after, AFTER,
+         "none: the same eight prompts and the same verdicts either way", "yes"),
+        (f"none: the repeat rule reads units of 1 to {PP.UNIT_MAX} characters (Collapse)",
+         f"a search with units of {PP.UNIT_MAX + 1} to {LOOP_MAX} characters, unregistered",
+         "a recompute after the run found loops with longer units", after, AFTER,
+         f"none by the registered rule; read to {CF_UNIT} characters, no F would have been judged", "yes"),
+        ("none: Collapse states how a collapse at two and four in flight is counted, and nothing of one at one in "
+         "flight", "listed, not counted; the registration counts a collapse only at two and four in flight, where "
+         "it gates F", "the registration does not name a collapse at one in flight", "before any data", HARNESS,
+         f"`{HE}` stays in family T", "yes: T1 with and without it"),
+        ("the pilot keeps counts and the checks' outcomes, not the timings of a request (Load pilot)",
+         f"each pilot row keeps prompt_ms: {r['pilot_rows'][1]} of the two pilots' {r['pilot_rows'][0]} rows",
+         "Phase G's pilot row, which keeps it to update the cost and the limits, was inherited", "before any data",
+         PILOT_ROW, "none: the pilot enters no verdict", "not applicable"),
+    ]
+    need(all("|" not in x for row_ in rows for x in row_), "a cell of the deviations holds a pipe")
+    res.append(DEVIATIONS)
+    res.append(para(
+        "One row a change made to what the registration states, or a reading of what it does not state. The",
+        f"report at {commit7} printed the families, the verdicts and the predictions before any change made",
+        "after the run."))
+    res.append("\n".join(["| registered text | what was done | reason | timing | commit | effect | both readings "
+                          "shown |", "|---|---|---|---|---|---|---|"] + ["| " + " | ".join(x) + " |" for x in rows]))
     out["PREREGISTRATION.md, the results"] = "\n\n".join(res)
 
     sec = [README_HEADING]
@@ -634,16 +772,19 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "four (F4), smaller. Every prediction scored was correct."))
     sec.append(para(
         "These are statements about the new file at depth 2 on this build. No crash in",
-        f"{n(r['mtp_n'])} requests of the MTP arms rules out at 95 % only a per-request rate above {bd[r['mtp_n']]},",
-        "so it does not show #33673 absent. One collapse counted, a phrase repeated to the cap in a baseline",
-        f"response at four in flight; without its block F2 is {cl['F2'][0]} and F4 {cl['F4'][0]}. Four more loops",
-        f"to the cap had units longer than the detector's {PP.UNIT_MAX} characters, all on one prompt: two in the",
+        f"{n(r['mtp_n'])} requests of the MTP arms rules out at 95 % only a per-request rate above {bd[r['mtp_n']]}",
+        "(unregistered), so it does not show #33673 absent. One collapse counted, a phrase repeated to the cap in a baseline",
+        f"response at four in flight; without its block F2 is {cl['F2'][0]} and F4 {cl['F4'][0]}. An unregistered",
+        "search found four more loops to the cap with units longer than the detector's",
+        f"{PP.UNIT_MAX} characters, all on one prompt: two in the",
         f"MTP arms, units of {listed(str(u) for *_, u in mtp_lp)} characters, and two in the baseline at four in",
         f"flight, {listed(str(u) for *_, u in base_lp)}. Without the blocks that hold loops F1 is {c['F1']['m']}",
         f"over {len(c['F1']['blocks'])} blocks and F2 {c['F2']['m']} over {len(c['F2']['blocks'])}, the same",
         "verdicts. Thinking off's responses were",
-        f"shorter (median {f['arm'][B0]['tokens']} tokens against {f['arm'][B1]['tokens']}). The square took {hours} h,",
-        f"under the registered {g['run_lo']} to {g['run_hi']} h. No setting changes."))
+        f"shorter (median {f['arm'][B0]['tokens']} tokens against {f['arm'][B1]['tokens']}). The square took {hours} h",
+        f"(unregistered), under the registered {g['run_lo']} to {g['run_hi']} h. Two lines of the report and one",
+        "rule were changed after the verdicts were read, and the longer-loop search is not registered;",
+        f"[the deviations]({DEVIATIONS_ANCHOR}) list each. No setting changes."))
     sec.append(para(
         "These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
         f"[Verdicts and caveats](PREREGISTRATION.md#phase-p-results-{DATE}),",

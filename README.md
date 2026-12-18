@@ -1108,15 +1108,19 @@ was correct.
 
 These are statements about the new file at depth 2 on this build. No crash in
 3,200 requests of the MTP arms rules out at 95 % only a per-request rate above
-0.00094, so it does not show #33673 absent. One collapse counted, a phrase
-repeated to the cap in a baseline response at four in flight; without its
-block F2 is 1.1877 and F4 0.8669. Four more loops to the cap had units longer
-than the detector's 16 characters, all on one prompt: two in the MTP arms,
-units of 17 and 20 characters, and two in the baseline at four in flight, 35
-and 34. Without the blocks that hold loops F1 is 1.2255 over 7 blocks and F2
-1.1872 over 5, the same verdicts. Thinking off's responses were shorter
-(median 230 tokens against 624). The square took 5.94 h, under the registered
-6.8 to 7.9 h. No setting changes.
+0.00094 (unregistered), so it does not show #33673 absent. One collapse
+counted, a phrase repeated to the cap in a baseline response at four in
+flight; without its block F2 is 1.1877 and F4 0.8669. An unregistered search
+found four more loops to the cap with units longer than the detector's 16
+characters, all on one prompt: two in the MTP arms, units of 17 and 20
+characters, and two in the baseline at four in flight, 35 and 34. Without the
+blocks that hold loops F1 is 1.2255 over 7 blocks and F2 1.1872 over 5, the
+same verdicts. Thinking off's responses were shorter (median 230 tokens
+against 624). The square took 5.94 h (unregistered), under the registered 6.8
+to 7.9 h. Two lines of the report and one rule were changed after the verdicts
+were read, and the longer-loop search is not registered; [the
+deviations](PREREGISTRATION.md#deviations-from-phase-ps-registration) list
+each. No setting changes.
 
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and
