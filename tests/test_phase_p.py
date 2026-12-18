@@ -32,12 +32,31 @@ def tearDownModule():
     TN.tearDownModule()
 
 
+# the fake server's barrier (`p_hold`): the warm-ups held until all have arrived, then the first requests until
+# as many as the server has slots (or as the queue holds) have, so each group is in flight at once whatever the
+# scheduling; a test that asserts an overlap sets it, never a sleep
+HOLD = {"warmup": WARM_UP, "order": "fifo"}
+
+
+class FakeServerTimeout(TimeoutError):
+    """A bounded wait of the fake server ran out (its `fake_timeout`, every thread's stack): an error, never an
+    assertion's failure."""
+
+
 class PKit(TN.NKit):
-    """tests.test_phase_n.NKit for Phase P: Qwen4's file alone, BENCH_P_RUN=on, no resume, the fake server's
-    Phase P behaviour, and requests held long enough that those sent together overlap."""
+    """tests.test_phase_n.NKit for Phase P: Qwen4's file alone, BENCH_P_RUN=on, no resume and the fake server's
+    Phase P behaviour. No request is held by a sleep: an overlap a test needs is the barrier's (HOLD) or a rule's
+    event."""
 
     def __init__(self, conf: dict | None = None):
-        super().__init__({"p": True, "p_delay_s": 0.25, "max_tokens": 16, **(conf or {})})
+        super().__init__({"p": True, "max_tokens": 16, **(conf or {})})
+
+    def run(self, timeout: float = 240, wrapper: str | None = None, **env) -> subprocess.CompletedProcess:
+        p = super().run(timeout=timeout, wrapper=wrapper, **env)
+        f = self.state / "fake_timeout"
+        if f.exists():
+            raise FakeServerTimeout(f.read_text()[-6000:])
+        return p
 
     def env(self, **env) -> dict:
         # the driver's pinning (bench/run_d.sh): the server runs as `taskset -c 0-7 SERVER ...`, whose -c is not
@@ -381,7 +400,7 @@ class TheArmRuns(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.k = PKit()
+        cls.k = PKit({"p_hold": HOLD})
         cls.tags = cls.k.tags(6)
         cls.p = cls.k.run(timeout=600, BENCH_ARMS=",".join(ARMS), BENCH_ONLY_TAGS=",".join(cls.tags))
 
@@ -524,7 +543,7 @@ class TheDegradeLines(unittest.TestCase):
     def test_by_level(self):
         for arm in (PP.MTP, PP.MTP + "-c2"):
             with self.subTest(arm=arm):
-                k = PKit()
+                k = PKit({"p_hold": HOLD})
                 tags = k.tags(4)
                 k.set_conf(rules=[k.rule(tags[1], "degrade"), {"match": WARM_UP, "times": 1, "do": "degrade"}])
                 p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
@@ -552,14 +571,22 @@ class TheCrashes(unittest.TestCase):
     # one there whatever the host's load: at two in flight the other worker's first, at four the other three
     HOLD = {1: [], 2: [1], 4: [0, 1, 3]}
 
+    @staticmethod
+    def before(n: int, quiet: int = 0) -> int:
+        """The requests the server takes before tags[2] when the others' first ones are held: the N warm-ups and
+        tags[0] and tags[1] (at four in flight tags[3] too), less those held unlogged (`quiet`)."""
+        return n + (3 if n == 4 else 2) - quiet
+
     def crash(self, arm: str, *more, **rule) -> tuple:
-        k = PKit({"p_delay_s": 0.6})
+        k = PKit()
         tags = k.tags(6)
         n = LEVEL[arm]
-        # the crash waits until the server has received the N warm-ups and N requests, so none is sent after it
-        k.set_conf(rules=[k.rule(tags[2], "crash", wait_received=2 * n, **rule),
+        # the crash waits until the server has received the N warm-ups and N requests, so none is sent after it,
+        # and until every other one has logged its lines; the others are held until the server dies
+        quiet = sum(do == "quiet" for _, do in more)
+        k.set_conf(rules=[k.rule(tags[2], "crash", wait_received=2 * n, wait_logged=self.before(n, quiet), **rule),
                           *[k.rule(tags[i], do) for i, do in more],
-                          *[k.rule(tags[i], "delay", delay_s=60) for i in self.HOLD[n]]])
+                          *[k.rule(tags[i], "hold") for i in self.HOLD[n]]])
         p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
         return k, tags, p, k.record(arm, 0)
 
@@ -611,19 +638,19 @@ class TheCrashes(unittest.TestCase):
     def test_at_two_and_four_in_flight_the_classes_p_and_d(self):
         for arm in [a for a in ARMS if LEVEL[a] > 1]:
             with self.subTest(arm=arm, cls="D"):
-                k, tags, p, r = self.crash(arm, xid=[109], n4=True, cuda=False, crash_after_s=0.3)
+                k, tags, p, r = self.crash(arm, xid=[109], n4=True, cuda=False)
                 c = self.one(r)
                 self.assertEqual([x["n4_checkpoint"] for x in c["in_flight"]], [True] * LEVEL[arm])
                 self.assertEqual((c["class"], c["cuda_error_line"], c["cuda_error_lines"]), ("D", False, []))
             with self.subTest(arm=arm, cls="P"):
-                k, tags, p, r = self.crash(arm, xid=[109], n4=False, cuda=False, crash_after_s=0.3)
+                k, tags, p, r = self.crash(arm, xid=[109], n4=False, cuda=False)
                 c = self.one(r)
                 self.assertEqual(len(c["in_flight"]), LEVEL[arm])
                 hit = next(x for x in c["in_flight"] if x["tag"] == tags[2])
                 self.assertFalse(hit["n4_checkpoint"])
                 self.assertEqual(c["class"], "P")
             with self.subTest(arm=arm, cls="O"):
-                k, tags, p, r = self.crash(arm, xid=[109, 13], n4=True, cuda=False, crash_after_s=0.3)
+                k, tags, p, r = self.crash(arm, xid=[109, 13], n4=True, cuda=False)
                 self.assertEqual(self.one(r)["class"], "O")
 
     def test_a_request_the_log_does_not_show_is_not_in_flight(self):
@@ -631,7 +658,7 @@ class TheCrashes(unittest.TestCase):
         # crash is D, not P by the request the server never began
         for arm in (PP.BASE + "-c4", PP.MTP + "-c4"):
             with self.subTest(arm=arm):
-                k, tags, p, r = self.crash(arm, (3, "quiet"), xid=[109], n4=True, cuda=False, crash_after_s=0.3)
+                k, tags, p, r = self.crash(arm, (3, "quiet"), xid=[109], n4=True, cuda=False)
                 c = self.one(r)
                 self.assertEqual(sorted(x["tag"] for x in c["in_flight"]), sorted(tags[:3]))
                 self.assertEqual(next(x["task"] for x in c["client_in_flight"] if x["tag"] == tags[3]), None)
@@ -643,9 +670,11 @@ class TheCrashes(unittest.TestCase):
         # the log names every task slot 0, so the second slot's answered rows match no task: they were answered,
         # and the log shows them, so they are not sent-and-unlogged
         arm = PP.BASE + "-c2"
-        k = PKit({"p_delay_s": 0.6, "p_slot_ignore": True})
+        k = PKit({"p_hold": HOLD, "p_slot_ignore": True})
         tags = k.tags(6)
-        k.set_conf(rules=[k.rule(tags[2], "crash", xid=[109], n4=True, cuda=False, crash_after_s=0.3)])
+        # the barrier answers both first requests, one a slot; the crash waits for the other worker's next request
+        # (two warm-ups, tags[0] and tags[1], the crashing one and the next): the second slot's row is answered
+        k.set_conf(rules=[k.rule(tags[2], "crash", xid=[109], n4=True, cuda=False, wait_received=6)])
         k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
         r = k.record(arm, 0)
         c = self.one(r)
@@ -660,9 +689,13 @@ class TheCrashes(unittest.TestCase):
         for arm in (PP.BASE + "-c2", PP.MTP + "-c4"):
             for n4, cls in ((True, "D"), (False, "P")):
                 with self.subTest(arm=arm, cls=cls):
-                    k = PKit({"p_delay_s": 0.6})
+                    k = PKit()
+                    n = LEVEL[arm]
+                    # the first warm-up to arrive crashes once the others have logged their lines; they are held
+                    # until the server dies
                     k.set_conf(rules=[{"match": WARM_UP, "times": 1, "do": "crash", "xid": [109], "n4": n4,
-                                       "cuda": False, "crash_after_s": 0.3, "wait_received": LEVEL[arm]}])
+                                       "cuda": False, "wait_received": n, "wait_logged": n - 1},
+                                      {"match": WARM_UP, "times": n - 1, "do": "hold"}])
                     p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(k.tags(3)))
                     self.assertEqual(p.returncode, 1, p.stdout[-800:] + p.stderr[-800:])
                     c = self.one(k.record(arm, 0))
@@ -696,11 +729,12 @@ class TheCrashes(unittest.TestCase):
         # at a crash: O, whatever the n - 4 lines, and the record says the kernel log was not read
         for arm in (PP.BASE + "-c2", PP.MTP + "-c4"):
             with self.subTest(arm=arm):
-                k = PKit({"p_delay_s": 0.6})
+                k = PKit()
                 tags = k.tags(6)
-                k.set_conf(rules=[k.rule(tags[2], "crash", xid=[109], n4=True, cuda=False, crash_after_s=0.3,
-                                         klog_off=True, wait_received=2 * LEVEL[arm]),
-                                  *[k.rule(tags[i], "delay", delay_s=60) for i in self.HOLD[LEVEL[arm]]]])
+                n = LEVEL[arm]
+                k.set_conf(rules=[k.rule(tags[2], "crash", xid=[109], n4=True, cuda=False, klog_off=True,
+                                         wait_received=2 * n, wait_logged=self.before(n)),
+                                  *[k.rule(tags[i], "hold") for i in self.HOLD[n]]])
                 cmd = f"sh -c 'test ! -e {k.state / 'klog_off'} && cat {k.state / 'xid.log'}'"
                 p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags), BENCH_KERNEL_LOG_CMD=cmd,
                           BENCH_XID_WAIT_S="1")
@@ -713,8 +747,12 @@ class TheCrashes(unittest.TestCase):
             with self.subTest(arm=arm):
                 k = PKit()
                 tags = k.tags(8)
-                k.set_conf(rules=[k.rule(tags[1], "status_500", wait_received=2 * LEVEL[arm])])
-                p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
+                # the error once every worker has sent its first request; those others answered only once the
+                # runner's stop event is set (the wrapper writes `stop_set`), so none can send another first
+                k.set_conf(rules=[k.rule(tags[1], "status_500", wait_received=2 * LEVEL[arm]),
+                                  *[k.rule(t, "hold", until_file="stop_set") for t in tags[:LEVEL[arm]]
+                                    if t != tags[1] and LEVEL[arm] > 1]])
+                p = k.run(timeout=300, wrapper=stop_noted(k), BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
                 self.assertEqual(p.returncode, 1, p.stdout[-800:] + p.stderr[-800:])
                 r = k.record(arm, 0)
                 c = self.one(r)
@@ -749,6 +787,29 @@ SHORT_HANG = ("import sys\nsys.argv = ['@RUNNER@']\n"
               "sys.path.insert(0, '@ANALYSIS@')\nimport p_predictions\np_predictions.HANG_S = 3\n"
               "exec(compile(open('@RUNNER@').read(), '@RUNNER@', 'exec'), "
               "{'__name__': '__main__', '__file__': '@RUNNER@'})\n")
+# a load pilot's queue: its first two prompts, and the further ones in an MTP arm at two and four in flight
+PILOT_HOLD = {**HOLD, "queue": {"base2": 2, "base4": 2}}
+
+
+def stop_noted(k: PKit, wrapper: str | None = None) -> str:
+    """A wrapper (`wrapper`, else the runner as it is) in which a Phase P arm-run's stop event, once set, writes
+    `stop_set` in the fake server's state directory: the event a held request waits for."""
+    src = wrapper or ("import sys\nsys.argv = ['@RUNNER@']\nsrc = open('@RUNNER@').read()\n"
+                      "exec(compile(src, '@RUNNER@', 'exec'), {'__name__': '__main__', '__file__': '@RUNNER@'})\n")
+    i = src.rindex("exec(compile(")
+    note = ("import threading as _t\n"
+            "class _Stop(_t.Event):\n"
+            "    def set(self):\n"
+            "        super().set()\n"
+            f"        open({str(k.state / 'stop_set')!r}, 'w').close()\n"
+            "_old = '    stop = threading.Event()\\n'\n"
+            "assert src.count(_old) == 1\n"
+            "src = src.replace(_old, '    stop = _Stop()\\n')\n")
+    out = src[:i] + note + src[i:]
+    assert out.count("'__file__': '@RUNNER@'}") == 1
+    return out.replace("'__file__': '@RUNNER@'}", "'__file__': '@RUNNER@', '_Stop': _Stop}")
+
+
 # a worker's exception outside its request's own handling, on the first prompt's answer
 RAISES = ("import sys\nsys.argv = ['@RUNNER@']\nsrc = open('@RUNNER@').read()\n"
           "old = '                    r.update(tag=tag, slot=slot, think=think, concurrency=n'\n"
@@ -788,9 +849,10 @@ class TheWorkers(unittest.TestCase):
         # again whichever future the runner waits on first
         k = PKit({"term_delay_s": 4})
         tags = k.tags(6)
-        # the other worker's request is still in flight when the first answer raises
-        k.set_conf(rules=[k.rule(tags[1], "delay", delay_s=2)])
-        p = k.run(timeout=300, wrapper=RAISES.replace("@TAG@", tags[0]), BENCH_ARMS=arm,
+        # the other worker's request is in flight when the first answer raises: the first is answered once the
+        # server has both (two warm-ups and two requests), the other once the runner's stop event is set
+        k.set_conf(rules=[k.rule(tags[0], "after", wait_received=4), k.rule(tags[1], "hold", until_file="stop_set")])
+        p = k.run(timeout=300, wrapper=stop_noted(k, RAISES.replace("@TAG@", tags[0])), BENCH_ARMS=arm,
                   BENCH_ONLY_TAGS=",".join(tags))
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("RuntimeError: boom", p.stderr)
@@ -799,9 +861,72 @@ class TheWorkers(unittest.TestCase):
         self.assertEqual(len(sent), 2, [b["messages"][-1]["content"][:30] for b in sent])
 
 
+# every slot but the first sends each request LATE_S late: what a slow thread, a busy host or a scheduler's choice
+# could do to the overlaps the tests above rest on (the sleep is the adversary's, not the overlap's)
+LATE_S = 2
+LATE = ("import sys\nsys.argv = ['@RUNNER@']\nsrc = open('@RUNNER@').read()\n"
+        # each request, before chat_stream takes its send time, and each warm-up, before warm() takes its own
+        "for old, pad in (('    t0 = time.perf_counter()\\n    deadline = t0 + timeout\\n', '    '),\n"
+        "                 ('                t0 = time.perf_counter()\\n                try:\\n', '                ')):\n"
+        "    assert src.count(old) == 1\n"
+        f"    src = src.replace(old, pad + 'time.sleep({LATE_S} if getattr(P_LOCAL, \"slot\", 0) else 0)\\n' + old)\n"
+        "exec(compile(src, '@RUNNER@', 'exec'), {'__name__': '__main__', '__file__': '@RUNNER@'})\n")
+
+
+class TheFakeServersWaits(unittest.TestCase):
+    def test_a_wait_that_runs_out_is_an_error_with_every_threads_stack(self):
+        # a held request whose event never comes: the fake server writes its threads' stacks and exits, and the kit
+        # raises FakeServerTimeout, a TimeoutError, which unittest reads as an error and never as a failure
+        self.assertTrue(issubclass(FakeServerTimeout, TimeoutError))
+        self.assertFalse(issubclass(FakeServerTimeout, AssertionError))
+        k = PKit()
+        tags = k.tags(2)
+        k.set_conf(rules=[k.rule(tags[0], "hold", until_file="never_written", limit_s=1)])
+        with self.assertRaises(FakeServerTimeout) as e:
+            k.run(timeout=300, BENCH_ARMS=PP.BASE, BENCH_ONLY_TAGS=",".join(tags))
+        self.assertIn("held until never_written, which was not written", str(e.exception))
+        self.assertIn("Thread 0x", str(e.exception))
+
+
+class TheOverlapIsAnEvent(unittest.TestCase):
+    """The fake server's barrier, not a sleep, puts each arm-run's warm-ups and its first requests in flight
+    together: with every slot but the first sending late, both release orders still give N in flight and every slot
+    a request, at two and four in flight; without the barrier the same lateness breaks the overlap, so the check
+    reads it (its known negative). At two in flight the two orders are every order; at four, the first-in and the
+    last-in first of the 24."""
+
+    ARMS = (PP.BASE + "-c2", PP.MTP + "-c4")
+
+    def overlaps(self, k: PKit) -> dict:
+        out = {}
+        for arm in self.ARMS:
+            r = k.record(arm, 0)
+            out[arm] = (r["servers"][0]["warmup"]["in_flight"], r["max_client_requests_in_flight"],
+                        sorted({x["slot"] for x in r["rows"]}))
+        return out
+
+    def test_both_release_orders_hold_against_late_senders(self):
+        for order in ("fifo", "lifo"):
+            with self.subTest(order=order):
+                k = PKit({"p_hold": {**HOLD, "order": order}})
+                p = k.run(timeout=600, wrapper=LATE, BENCH_ARMS=",".join(self.ARMS),
+                          BENCH_ONLY_TAGS=",".join(k.tags(6)))
+                self.assertEqual(p.returncode, 0, p.stdout[-1500:] + p.stderr[-1500:])
+                self.assertEqual(self.overlaps(k), {a: (LEVEL[a], LEVEL[a], list(range(LEVEL[a]))) for a in self.ARMS})
+
+    def test_without_the_barrier_late_senders_break_the_overlap(self):
+        k = PKit()
+        k.run(timeout=600, wrapper=LATE, BENCH_ARMS=",".join(self.ARMS), BENCH_ONLY_TAGS=",".join(k.tags(6)))
+        got = self.overlaps(k)
+        for arm in self.ARMS:
+            with self.subTest(arm=arm):
+                self.assertLess(got[arm][0], LEVEL[arm], got)
+                self.assertLess(got[arm][1], LEVEL[arm], got)
+
+
 class ThePilot(unittest.TestCase):
     def test_the_in_flight_check_reads_the_requests_after_the_warm_up_where_the_arm_sends_more(self):
-        k = PKit()
+        k = PKit({"p_hold": PILOT_HOLD})
         long_ = k.tags(8)[5:8]
         env = {"BENCH_ARMS": ",".join(ARMS), "BENCH_LOAD_PILOT": "on",
                "BENCH_P_PILOT_LONG": ",".join(long_)}
@@ -824,7 +949,7 @@ class ThePilot(unittest.TestCase):
                               "\n".join(m.validate_p_run(k.out, ARMS, 1, rs)))
 
     def test_the_pilots_requests_and_rows_in_every_arm(self):
-        k = PKit()
+        k = PKit({"p_hold": PILOT_HOLD})
         long_ = k.tags(8)[5:8]
         p = k.run(timeout=600, BENCH_ARMS=",".join(ARMS), BENCH_LOAD_PILOT="on",
                   BENCH_P_PILOT_LONG=",".join(long_))

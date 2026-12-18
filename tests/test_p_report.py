@@ -547,7 +547,9 @@ class PRunKit:
     reaches four), as results/p1_x/sq1."""
 
     def __init__(self):
-        self.k = k = TP.PKit({"max_tokens": 64})
+        # the warm-ups and the first four requests in flight at once by the fake server's barrier: an arm-run at
+        # N in flight counts only when its client reached N
+        self.k = k = TP.PKit({"max_tokens": 64, "p_hold": TP.HOLD})
         self.tags = k.tags(4)
         self.proc = k.run(BENCH_ARMS=",".join(ARMS), BENCH_ONLY_TAGS=",".join(self.tags), BENCH_ORDER="williams",
                           BENCH_REPEATS=str(PP.BLOCKS), BENCH_SCHEDULE_SEED=str(PP.SEED), timeout=900)

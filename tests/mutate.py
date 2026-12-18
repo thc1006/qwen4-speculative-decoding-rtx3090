@@ -15070,6 +15070,35 @@ MUTATIONS += [
      _PST + 'test_the_results_subsection_is_the_scripts'),
 ]
 
+# Phase P's overlaps by events, not sleeps: the fake server's barrier and holds, the runner's stop event, the
+# late senders that would break an overlap a sleep made, and a bounded wait that reads as an error
+_PHT = 'tests.test_phase_p.'
+MUTATIONS += [
+    ('IA1 the fake server holds no group', 'tests/fake_g_server.py',
+     '        h = self.conf.get("p_hold")\n        if not h:\n            return None\n',
+     '        h = None\n        if not h:\n            return None\n',
+     _PHT + 'TheOverlapIsAnEvent.test_both_release_orders_hold_against_late_senders'),
+    ('IA2 a worker sends on after the stop event (an exception)', 'bench/retest_runner.py',
+     '                while not stop.is_set():\n                    try:\n                        i = q.get_nowait()',
+     '                while True:\n                    try:\n                        i = q.get_nowait()',
+     _PHT + 'TheWorkers.test_an_exception_outside_a_requests_handling_stops_the_others_first'),
+    ('IA3 a worker sends on after the stop event (an HTTP error)', 'bench/retest_runner.py',
+     '                while not stop.is_set():\n                    try:\n                        i = q.get_nowait()',
+     '                while True:\n                    try:\n                        i = q.get_nowait()',
+     _PHT + 'TheCrashes.test_an_error_from_a_live_server_ends_the_arm_run_and_nothing_more_is_sent'),
+    ('IA4 the late senders are not late, so the known negative cannot fail', 'tests/test_phase_p.py',
+     'LATE_S = 2\n', 'LATE_S = 0\n',
+     _PHT + 'TheOverlapIsAnEvent.test_without_the_barrier_late_senders_break_the_overlap'),
+    ("IA5 the kit reads no fake server's expired wait", 'tests/test_phase_p.py',
+     '        if f.exists():\n            raise FakeServerTimeout(f.read_text()[-6000:])\n',
+     '        if False:\n            raise FakeServerTimeout(f.read_text()[-6000:])\n',
+     _PHT + 'TheFakeServersWaits.test_a_wait_that_runs_out_is_an_error_with_every_threads_stack'),
+    ("IA6 an expired wait leaves no thread's stack", 'tests/fake_g_server.py',
+     '            faulthandler.dump_traceback(file=f, all_threads=True)\n',
+     '            faulthandler.dump_traceback(file=f, all_threads=False)\n',
+     _PHT + 'TheFakeServersWaits.test_a_wait_that_runs_out_is_an_error_with_every_threads_stack'),
+]
+
 # a serial `unittest discover` keeps a module's cache past the teardown that removes its kit's scratch
 MUTATIONS += [
     ('SC1 a cached kit is kept after its scratch is removed', 'tests/test_phase_g.py',

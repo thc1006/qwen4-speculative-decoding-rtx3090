@@ -30,7 +30,9 @@ class PPilotKit:
     the patches that make the kit's build, files, argv and CPUs the registered ones in the checks."""
 
     def __init__(self, peak: int | None = 23000):
-        self.k = TP.PKit({"max_tokens": 1100, "p_delay_s": 0.05})
+        # the warm-ups and the first requests in flight at once by the fake server's barrier, not by a sleep: the
+        # control reads both overlaps
+        self.k = TP.PKit({"max_tokens": 1100, "p_hold": TP.PILOT_HOLD})
         self.long = PC.PL.pilot()
         self.proc = self.k.run(timeout=900, BENCH_LOAD_PILOT="on", BENCH_ARMS=",".join(ARMS),
                                BENCH_P_PILOT_LONG=",".join(self.long))
