@@ -1,0 +1,639 @@
+"""Phase P's results (`### Phase P results, ` in PREREGISTRATION.md) and the README's Phase P parts.
+
+They are held to the run's committed report, analysis/p_report_p1_20261218_092059.md, which
+analysis/p_report.py must reproduce byte for byte from the run's directory: every decimal in them is one
+the report prints or the registration states, or one derived here from the run's files independently of
+analysis/p_results.py; that script prints every one of those texts, and each committed text is its output
+byte for byte; the script stops, printing nothing, when the report's figures or the run's files do not fit a
+sentence's words, and each such check has a test here.
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import math
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "analysis"))
+sys.path.insert(0, str(ROOT / "bench"))
+import disclosures as DS  # noqa: E402
+import n_results as NRS  # noqa: E402
+import p_predictions as PP  # noqa: E402
+import p_report as PR  # noqa: E402
+import p_results as PRS  # noqa: E402
+
+RESULTS = PRS.RESULTS
+RUN = ROOT / "results" / "p1_20261218_092059"
+PILOT = ROOT / PRS.PILOT
+FIRST_PILOT = ROOT / PRS.FIRST_PILOT
+REPORT = ROOT / "analysis" / "p_report_p1_20261218_092059.md"
+CHAIN = ROOT / PRS.CHAIN
+N_RUN = ROOT / "results" / "n1_20261216_103002"
+README_ANCHOR = f"({PRS.ANCHOR})"
+DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
+ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
+B1, M1, B0, M0 = PRS.B1, PRS.M1, PRS.B0, PRS.M0
+B2, M2, B4, M4 = PRS.B2, PRS.M2, PRS.B4, PRS.M4
+_CACHE: dict = {}
+
+
+def prereg() -> str:
+    return (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
+
+
+def readme() -> str:
+    return (ROOT / "README.md").read_bytes().decode("utf-8")
+
+
+def report() -> str:
+    return REPORT.read_text(encoding="utf-8")
+
+
+def phase_p_section() -> str:
+    text = prereg()
+    return text[text.index("\n" + PP.HEADING + "\n") + 1:]
+
+
+def registration_part() -> str:
+    s = phase_p_section()
+    return s[:s.index("\n" + RESULTS)]
+
+
+def results_part() -> str:
+    s = phase_p_section()
+    return s[s.index("\n" + RESULTS):]
+
+
+def joined(text: str) -> str:
+    return " ".join(text.split())
+
+
+def readme_p_section(text: str) -> str:
+    start = text.index("\n" + PRS.README_HEADING)
+    ends = [i for i in (text.find("\n## ", start + 1), text.find("\n### ", start + 1)) if i > 0]
+    return text[start:min(ends)]
+
+
+def records() -> dict:
+    """{(arm, block): record} of the run, read here."""
+    if "rec" not in _CACHE:
+        _CACHE["rec"] = {}
+        for f in sorted((RUN / "sq1").glob("*__rep*.json")):
+            r = json.loads(f.read_text(encoding="utf-8"))
+            _CACHE["rec"][(r["arm"], r["repeat"])] = r
+    return _CACHE["rec"]
+
+
+def derived() -> set:
+    """The decimals the texts carry that neither the report nor the registration prints, each computed here
+    from the run's files, independently of analysis/p_results.py."""
+    rec = records()
+    out = set()
+    # the square's hours, from its first server's start to its last answer
+    t0 = min(s["t_start_unix"] for r in rec.values() for s in r["servers"])
+    t1 = max(max(x["t_end"] for x in r["rows"]) + r["servers"][-1]["wall_offset_end"] for r in rec.values())
+    out.add(f"{(t1 - t0) / 3600:.2f}")
+    # the crash bounds: 1 - 0.05 ** (1 / n) over the MTP arms' requests, all and at two and four in flight
+    mtp = [x for (a, _), r in rec.items() if PR.is_mtp(a) for x in r["rows"]]
+    fl = [x for (a, _), r in rec.items() if PR.is_mtp(a) and PR.level(a) > 1 for x in r["rows"]]
+    out |= {f"{1 - 0.05 ** (1 / len(mtp)):.5f}", f"{1 - 0.05 ** (1 / len(fl)):.5f}"}
+    out.add("0.05")             # the formula's own constant, 1 - 0.05^(1/n), which gives the registration's 0.139
+    # the two loops' acceptance at two and four in flight
+    for a, b in ((M2, 6), (M4, 3)):
+        x = next(x for x in rec[(a, b)]["rows"] if x["tag"] == "dolly1294_classification")
+        out.add(f"{x['timings']['draft_n_accepted'] / x['timings']['draft_n']:.2f}")
+    # the per-request rate as the report printed it before the fix: tokens per millisecond
+    rep = report()
+    for a in (B2, M2, B4, M4):
+        v = re.search(rf"^- {re.escape(a)}: median ([0-9.]+) tok/s over", rep, re.M).group(1)
+        out.add(f"{float(v) / 1000:.2f}")
+    # the time: each arm's mean arm-run in minutes, the parts of a block, against the estimate's table
+    est_text = (ROOT / "analysis" / "p_predictions_output.md").read_text(encoding="utf-8")
+    table = est_text[est_text.index("\n## Time\n"):est_text.index("\nInputs: ")]
+    out |= set(DECIMAL.findall(table))
+    low = {lab: float(v) for lab, v in re.findall(r"^\| ([^|]+?) \| ([0-9.]+) \| [0-9.]+ \|$", table, re.M)}
+    lab = {B1: "1 on none", M1: "1 on MTP", B0: "1 off none", M0: "1 off MTP", B2: "2 none", M2: "2 MTP",
+           B4: "4 none", M4: "4 MTP"}
+    mins = {}
+    for (a, _), r in rec.items():
+        mins.setdefault(a, []).append((max(x["t_end"] for x in r["rows"]) - min(x["t_start"] for x in r["rows"])) / 60)
+    mins = {a: sum(v) / len(v) for a, v in mins.items()}
+    out |= {f"{v:.2f}" for v in mins.values()}
+    block = (t1 - t0) / 60 / 8
+    rest = block - sum(mins.values())
+    block_lo = float(re.search(r"A block takes ([0-9.]+) to", joined(registration_part())).group(1))
+    out |= {f"{block:.1f}", f"{block_lo - block:.1f}", f"{rest:.1f}", f"{sum(low.values()):.1f}",
+            f"{sum(low[lab[a]] - mins[a] for a in (B0, M0)):.2f}",
+            f"{sum(low[lab[a]] - mins[a] for a in (B2, M2, B4, M4)):.2f}"}
+    # the families recomputed (T1 without he123_code, F without the looping blocks): read from the script's own
+    # output, which tests below compare with the report's functions
+    return out | set(DECIMAL.findall(" ".join(json.dumps(v) for v in computed().values())))
+
+
+def computed() -> dict:
+    if "c" not in _CACHE:
+        _CACHE["c"] = PRS.computed(RUN, run_facts())
+    return _CACHE["c"]
+
+
+def run_facts() -> dict:
+    if "r" not in _CACHE:
+        _CACHE["r"] = PRS.run_facts(RUN)
+    return _CACHE["r"]
+
+
+def known() -> set:
+    return set(DECIMAL.findall(report())) | set(DECIMAL.findall(registration_part())) | derived()
+
+
+def readme_committed() -> str:
+    text = readme()
+    row = [x for x in text.splitlines() if x.startswith(f"| [P]{README_ANCHOR} |")]
+    found = text[text.index("\n## What it found"):text.index("\n## Phases")]
+    bullet = [b for b in found.split("\n- ") if f"[P]{README_ANCHOR}" in b]
+    assert len(row) == 1 and len(bullet) == 1, (row, bullet)
+    return "\n".join([readme_p_section(text), row[0], bullet[0]])
+
+
+def texts() -> dict:
+    if "t" not in _CACHE:
+        _CACHE["t"] = PRS.texts(RUN, rf=run_facts(), cf=computed())
+    return _CACHE["t"]
+
+
+class TheRun(unittest.TestCase):
+    """The run, its pilots and its chains as committed."""
+
+    def test_the_committed_report_is_the_scripts(self):
+        p = subprocess.run([sys.executable, str(ROOT / "analysis" / "p_report.py"), str(RUN.relative_to(ROOT))],
+                           cwd=ROOT, capture_output=True, timeout=1800, env=ENV)
+        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace")[-400:])
+        self.assertEqual(p.stdout, REPORT.read_bytes())
+
+    def test_the_pilot_ran_on_the_runs_commit(self):
+        ctl = (RUN / "p_control_check.txt").read_text(encoding="utf-8").split()
+        commit = re.search(r"^git: ([0-9a-f]{40}) 0 modified", (RUN / "env.txt").read_text(encoding="utf-8"), re.M).group(1)
+        self.assertEqual((ctl[0], Path(ctl[1]).name), ("pass", PILOT.name))
+        self.assertEqual(ctl[2:], ["pilot", "commit", commit, "run", "commit", commit])
+
+    def test_the_compressed_all_results_is_the_64_records(self):
+        # the runner's all_results.json, 130 MB, is committed gzipped (GitHub refuses a file past 100 MB), and no
+        # analysis reads it; what is on disk beside it, untracked, is not this test's
+        if (ROOT / ".git").exists():
+            tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", str(RUN / "sq1")], capture_output=True,
+                                     text=True, check=True).stdout.split()
+            self.assertIn(f"results/{RUN.name}/sq1/all_results.json.gz", tracked)
+            self.assertNotIn(f"results/{RUN.name}/sq1/all_results.json", tracked)
+        for f in sorted((ROOT / "analysis").glob("*.py")):
+            with self.subTest(script=f.name):
+                self.assertNotIn("all_results.json", f.read_text(encoding="utf-8"))
+        allr = json.loads(gzip.decompress((RUN / "sq1" / "all_results.json.gz").read_bytes()).decode("utf-8"))
+        self.assertEqual(sorted(json.dumps(x, sort_keys=True) for x in allr),
+                         sorted(json.dumps(x, sort_keys=True) for x in records().values()))
+
+    def test_the_grades_cover_the_counted_graded_requests(self):
+        g = json.loads((RUN / "n_grade.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(g["graded"]), 1280)
+        self.assertEqual({x["kind"] for x in g["graded"]}, {"gsm8k", "humaneval"})
+
+    def test_the_chains_are_the_four_and_their_scripts(self):
+        names = sorted(d.name for d in CHAIN.iterdir() if d.is_dir())
+        self.assertEqual(names, ["chain_p1_20261218_092029", "chain_ppilot_20261217_222615",
+                                 "chain_ppilot_20261218_040141", "chain_ppilot_20261218_080049"])
+        for f in ("chain_ppilot.sh", "chain_p1_run.sh", "chain_g_common.sh", "README.txt"):
+            self.assertTrue((CHAIN / f).is_file(), f)
+        self.assertEqual((CHAIN / "chain_g_common.sh").read_bytes(),
+                         (ROOT / "results" / "chain_n_20261215" / "chain_g_common.sh").read_bytes())
+        for d in names:
+            self.assertFalse((CHAIN / d / ".running").exists(), d)
+
+    def test_the_first_pilot_failed_only_on_tasksets_list(self):
+        ctl = (CHAIN / "chain_ppilot_20261218_040141" / "p_control.txt").read_text(encoding="utf-8")
+        fails = re.findall(r"^- fails: (.*)$", ctl, re.M)
+        self.assertEqual(len(fails), 4)
+        self.assertTrue(all("-c ['0-7']" in x for x in fails))
+        self.assertTrue(ctl.startswith("Phase P load pilot, pload_20261218_040141: fail\n"))
+
+
+class TheResults(unittest.TestCase):
+    """Phase P's results in PREREGISTRATION.md, held to the run's committed report."""
+
+    def test_the_results_end_the_section_and_the_file(self):
+        self.assertEqual(prereg().count(RESULTS), 1)
+        self.assertEqual(registration_part() + results_part(), phase_p_section())
+        self.assertNotIn("\n## ", results_part())
+        self.assertTrue(prereg().endswith("\n") and not prereg().endswith("\n\n"))
+
+    def test_the_registration_is_unchanged_by_the_results(self):
+        # the section's readers read the section, the results included: each reads what it reads without them
+        got = (PR.PC.registered_floor(), PR.registered_predictions())
+        self.assertIsNone(got[0][1])
+        self.assertIsNotNone(got[1])
+        without = re.sub(r"\s+", " ", registration_part())
+        with mock.patch.object(PR.PC, "section", lambda: without):
+            self.assertEqual((PR.PC.registered_floor(), PR.registered_predictions()), got)
+        self.assertNotEqual(PR.PC.section(), without)
+        self.assertNotIn(RESULTS, registration_part())
+
+    def test_every_decimal_in_the_results_is_one_the_report_prints_the_registration_states_or_derived_here(self):
+        self.assertEqual(sorted(set(DECIMAL.findall(joined(results_part()))) - known()), [])
+
+    def test_the_results_fit_78_columns(self):
+        for line in results_part().splitlines():
+            with self.subTest(line=line[:40]):
+                self.assertLessEqual(len(line), 78)
+
+    def test_the_figures_the_coordinators_list_names_are_stated(self):
+        res = joined(results_part())
+        for words in ("under the registered estimate of 6.8 to 7.9 h; all 64 arm-runs and 6,400 requests ran",
+                      "This does not show #33673 absent.", "only a per-request crash rate above 0.00094",
+                      "depth 2 with thinking off on `he123_code` in all eight blocks, by the acceptance rule",
+                      "It is not a loop: the same response of 490 tokens, ending at stop, in every block",
+                      "without it T1 is 1.5008",
+                      "One counted: the baseline at four in flight in block 0 on `dolly9377_brainstorming`",
+                      "with block 0 left out they are 1.1877 (1.1787 to 1.1969) and 0.8669 (0.8601 to 0.8738)",
+                      "F1 is 1.2255 (1.2194 to 1.2316) over 7 blocks, F2 1.1872",
+                      "a unit of 17 characters, and at four in block 3, 20",
+                      "(fixed in PR #69)", "(fixed in PR #70",
+                      "tokens per millisecond labelled tok/s (0.11, 0.14, 0.08 and 0.10)",
+                      "102 of 2,915, 176 of 2,326, 111 of 2,001 and 109 of 1,690 samples",
+                      "106.50, 106.35 and 105.88 tok/s at two", "whose prompt of 774 tokens is the longest",
+                      "for only 4, 2, 0 and 1 of 100 prompts", "`--\x00No".replace("\x00", " ") + " entries --`",
+                      "128 reads over the 64 arm-runs, all at 420 W", "`telemetry.csv` has no power limit column",
+                      "by the chain alone, at its start and its end, 420 W both times",
+                      "A block took 44.6 min on average against the estimate's 50.8, 6.2 min less",
+                      "thinking-off arms took 3.10 min a block less than estimated",
+                      "the four arms in flight 3.26 min less", "units of 35 and 34 characters",
+                      "**A rule changed after the data were seen.**",
+                      "a statement about the new file at depth 2 on Phase N's build", "None, as registered"):
+            with self.subTest(words=words):
+                self.assertIn(words, res)
+
+    def test_the_power_limit_read_around_each_arm_run_is_not_called_the_enforced_one(self):
+        # the runner reads power.limit before and after each arm-run (GPU_FIELDS); only the chain reads the enforced
+        # limit, at its start and its end
+        for where, text in (("results", joined(results_part())), ("README", joined(readme_committed()))):
+            for clause in re.split(r";|\. ", text):
+                with self.subTest(where=where, clause=clause[:50]):
+                    self.assertFalse("enforced" in clause and re.search(r"\b128\b|each arm-run|every arm-run", clause))
+
+    def test_no_host_name_address_or_scratch_path(self):
+        text = results_part() + "\n".join(v for k, v in texts().items() if k.startswith("README.md, "))
+        self.assertIsNone(re.search(r"debian|\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b|/tmp/|/home/", text))
+
+
+class TheDerived(unittest.TestCase):
+    """The figures the script computes beyond the report, against the report's own functions."""
+
+    def test_the_families_with_nothing_more_left_out_are_the_reports(self):
+        c, rep = computed(), report()
+        for k in ("F1", "F2", "F3", "F4"):
+            self.assertIn(f"| {k}: ", rep)
+            self.assertRegex(rep, rf"\n\| {k}: .*? \| - \| 8 \| {re.escape(c[k]['same'])} \|")
+        self.assertRegex(rep, rf"\n\| T1: .*? \| 92 \| 8 \| {re.escape(c['T1'])} \|")
+
+    def test_the_loops_past_the_unit(self):
+        got = run_facts()["loops"]
+        self.assertEqual(sorted((a, b, t, u) for a, b, t, u in got if PR.is_mtp(a)),
+                         [(M2, 6, "dolly1294_classification", 17), (M4, 3, "dolly1294_classification", 20)])
+        self.assertEqual(sorted((a, b, t) for a, b, t, _ in got if not PR.is_mtp(a)),
+                         [(B4, 3, "dolly1294_classification"), (B4, 5, "dolly1294_classification")])
+        # the blocks left out: F1's arms block 6, F2's blocks 0, 3 and 5
+        c = computed()
+        self.assertEqual(c["F1"]["blocks"], [0, 1, 2, 3, 4, 5, 7])
+        self.assertEqual(c["F2"]["blocks"], [1, 2, 4, 6, 7])
+        # the registered rule finds none of them but the counted one: its unit is 16 characters or fewer
+        rec = records()
+        for a, b, t, _ in got:
+            x = next(x for x in rec[(a, b)]["rows"] if x["tag"] == t)
+            text = (x.get("reasoning_content") or "") + (x.get("content") or "")
+            self.assertIsNone(PP.repeat_unit(PP.tail(text, x["predicted_n"])), (a, b, t))
+
+    def test_the_families_without_the_looping_blocks_from_the_records(self):
+        # recomputed from each record's own window and whole rates (the runner's `full_load_window` and
+        # `aggregate`), the per-block log ratios' mean over the blocks kept
+        rec, c = records(), computed()
+
+        def lr(a, b, whole=False):
+            r = rec[(a, b)]
+            return math.log(r["aggregate"]["tok_s"] if whole else r["full_load_window"]["rate"])
+        one = {b: lr(M1, b, True) - lr(B1, b, True) for b in range(8)}
+        for k, m, ref in (("F1", M2, B2), ("F2", M4, B4), ("F3", M2, B2), ("F4", M4, B4)):
+            with self.subTest(k=k):
+                bl = c[k]["blocks"]
+                v = [lr(m, b) - lr(ref, b) - (one[b] if k in ("F3", "F4") else 0) for b in bl]
+                self.assertEqual(f"{math.exp(sum(v) / len(v)):.4f}", c[k]["m"])
+                v = [lr(m, b) - lr(ref, b) - (one[b] if k in ("F3", "F4") else 0) for b in range(8)]
+                self.assertEqual(f"{math.exp(sum(v) / len(v)):.4f}", c[k]["same"])
+
+    def test_he123_code_was_phase_ns_highest_acceptance_and_the_text_differs_between_blocks(self):
+        best = []
+        for f in sorted((N_RUN / "sq1").glob(f"{M1}__rep*.json")):
+            for x in json.loads(f.read_text(encoding="utf-8"))["rows"]:
+                t = x.get("timings") or {}
+                if (t.get("draft_n") or 0) >= 256:
+                    best.append((t["draft_n_accepted"] / t["draft_n"], x["tag"]))
+        self.assertEqual(max(best)[1], "he123_code")
+        self.assertEqual(run_facts()["n_best"], {"he123_code"})
+        rec = records()
+        tags = sorted({x["tag"] for x in rec[(B1, 0)]["rows"]})
+
+        def text(a, b, t):
+            x = next(x for x in rec[(a, b)]["rows"] if x["tag"] == t)
+            return ((x.get("reasoning_content") or ""), (x.get("content") or ""))
+        want = {a: sum(len({text(a, b, t) for b in range(8)}) == 1 for t in tags) for a in (B2, M2, B4, M4)}
+        self.assertEqual(run_facts()["same_blocks"], want)
+
+    def test_each_arms_minutes_are_its_first_requests_start_to_its_last_answer(self):
+        got = run_facts()["arm_min"]
+        for a in (B1, M1, B0, M0, B2, M2, B4, M4):
+            v = [(max(x["t_end"] for x in r["rows"]) - min(x["t_start"] for x in r["rows"])) / 60
+                 for (arm, _), r in records().items() if arm == a]
+            self.assertEqual(len(v), 8)
+            self.assertAlmostEqual(got[a], sum(v) / 8, places=9)
+
+    def test_the_power_limit_reads_and_the_chains_enforced_limit(self):
+        r = run_facts()
+        fields = json.loads((RUN / "sq1" / "manifest.json").read_text(encoding="utf-8"))["gpu_fields"].split(",")
+        self.assertEqual(fields[10], "power.limit")
+        reads = {x[k].split(",")[10].strip() for x in records().values() for k in ("gpu_before", "gpu_after")}
+        self.assertEqual((r["limits"], r["limit_reads"]), (sorted(reads), 128))
+        self.assertEqual(r["limits"], ["420.00 W"])
+        self.assertEqual(r["enforced"], [("420", "start"), ("420", "after_p1")])
+
+    def test_he123_code_without_it(self):
+        c = computed()
+        self.assertEqual((c["T1_he"]["m"], c["T1_he"]["prompts"], c["T1_he"]["v"]), ("1.5008", 91, "faster"))
+
+    def test_a_wider_unit_finds_what_the_registered_one_does_not(self):
+        # known positive and negative for the wider search
+        def row(text):
+            return {("a", 0, "t"): {"predicted_n": 100, "reasoning_content": text, "content": ""}}
+        with mock.patch.object(PR, "ARMS", ("a",)):
+            self.assertEqual(PRS.loops(row("x" * 10 + "Also \"Beyond\"?! \n" * 20)), [("a", 0, "t", 17)])
+            self.assertEqual(PRS.loops(row("abcdefghijklmnopqrstuvwxyz" * 3)), [])
+            self.assertEqual(PRS.loops(row("ab" * 200)), [])          # the registered rule's, not counted twice
+
+
+class TheReadme(unittest.TestCase):
+
+    def test_every_decimal_in_the_readmes_phase_p_parts_is_one_the_report_prints_or_derived_here(self):
+        self.assertEqual(sorted(set(DECIMAL.findall(joined(readme_committed()))) - known()), [])
+
+    def test_the_section_fits_78_columns_and_the_row_names_its_anchor(self):
+        t = texts()
+        for line in t["README.md, the Phase P section"].splitlines():
+            self.assertLessEqual(len(line), 78)
+        self.assertTrue(t["README.md, the row of phases"].startswith(f"| [P]{README_ANCHOR} |"))
+        self.assertIn(f"[P]{README_ANCHOR}", t["README.md, what it found"])
+
+    def test_the_row_says_what_the_decision_says(self):
+        row = [x for x in readme().splitlines() if x.startswith(f"| [P]{README_ANCHOR} |")][0]
+        self.assertIn("The new file at depth 2 on Phase N's build; no setting changes.", row)
+
+
+class TheTexts(unittest.TestCase):
+    """analysis/p_results.py prints every part that states Phase P's results; each committed part is that
+    text byte for byte, in its place."""
+
+    def test_the_script_runs_and_prints_each_text(self):
+        p = subprocess.run([sys.executable, str(ROOT / "analysis" / "p_results.py"), str(RUN.relative_to(ROOT))],
+                           cwd=ROOT, capture_output=True, timeout=900, env=ENV)
+        self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace")[-400:])
+        self.assertEqual(p.stdout.decode("utf-8"), "".join(f"<!-- {k} -->\n{v}\n\n" for k, v in texts().items()))
+
+    def test_the_results_subsection_is_the_scripts(self):
+        self.assertEqual(results_part(), "\n" + texts()["PREREGISTRATION.md, the results"] + "\n")
+
+    def test_the_readme_section_is_the_scripts(self):
+        self.assertEqual(readme_p_section(readme()), "\n" + texts()["README.md, the Phase P section"] + "\n")
+
+    def test_each_part_stands_where_it_belongs(self):
+        text, t, nt = readme(), texts(), NRS.texts(N_RUN)
+        self.assertEqual(text.count(nt["README.md, the row of phases"] + "\n" + t["README.md, the row of phases"]
+                                    + "\n\n"), 1)
+        self.assertEqual(text.count(nt["README.md, what it found"] + "\n" + t["README.md, what it found"] + "\n- "), 1)
+        self.assertEqual(text.count(nt["README.md, the Phase N section"] + "\n\n" + t["README.md, the Phase P section"]
+                                    + "\n\n## The crashes\n"), 1)
+        self.assertEqual(len(t), 4)
+
+    def test_no_other_readme_part_names_phase_p(self):
+        text = readme()
+        for block in list(texts().values()) + list(DS.texts().values()):
+            text = text.replace(block, "")
+        for marker in ("Phase P", "[P](", "(#p-", "p1_2026", "pload_2026", "think0", "2026-12-18"):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, text)
+
+
+class TheTextsRefuse(unittest.TestCase):
+    """analysis/p_results.py stops when the report's figures or the run's files do not fit its words."""
+
+    def refused(self, pairs: list[tuple[str, str]], why: str) -> None:
+        rep = report()
+        for old, new in pairs:
+            self.assertEqual(rep.count(old), 1, old)
+            rep = rep.replace(old, new)
+        with self.assertRaises(SystemExit) as e:
+            PRS.texts(RUN, rep, rf=run_facts(), cf=computed())
+        self.assertIn(why, str(e.exception))
+
+    def refused_run(self, change, why: str) -> None:
+        with self.assertRaises(SystemExit) as e:
+            PRS.texts(RUN, rf=change(dict(run_facts())), cf=computed())
+        self.assertIn(why, str(e.exception))
+
+    def refused_computed(self, change, why: str) -> None:
+        with self.assertRaises(SystemExit) as e:
+            PRS.texts(RUN, rf=run_facts(), cf=change(dict(computed())))
+        self.assertIn(why, str(e.exception))
+
+    def test_the_unchanged_inputs_are_printed(self):
+        self.assertEqual(PRS.texts(RUN, report(), rf=run_facts(), cf=computed()), texts())
+
+    def test_a_report_of_another_run(self):
+        self.refused([("# Phase P, p1_20261218_092059:", "# Phase P, p1_20261218_092060:")], "the report is of another run")
+
+    def test_a_run_without_verdicts(self):
+        self.refused([("\n## Arm-runs\n", "\nNo verdicts: x\n\n## Arm-runs\n")], "the report gives no verdicts")
+
+    def test_an_arm_run_not_counted_or_retried(self):
+        self.refused([("6400 of 6400", "6399 of 6400")], "not every arm-run counted")
+        self.refused([("after both retry rounds: 0", "after both retry rounds: 1")], "not every arm-run counted")
+        self.refused([("baseline-u4897f07-mtp1207-c2 0, spec", "baseline-u4897f07-mtp1207-c2 1, spec")],
+                     "not every arm-run counted")
+        self.refused_run(lambda r: {**r, "retries": ["x\n", ""]}, "not every arm-run counted")
+
+    def test_a_crash_or_an_xid_line(self):
+        self.refused([("- baseline-u4897f07-mtp1207-c4: P 0, D 0, O 0", "- baseline-u4897f07-mtp1207-c4: P 0, D 1, O 0")],
+                     "a crash or an Xid line")
+        self.refused([("Every Xid line in kernel.log: 0", "Every Xid line in kernel.log: 1")], "a crash or an Xid line")
+
+    def test_the_crash_rule_failing(self):
+        self.refused([("p 1.0000: not failing; of its own, 0 with the kernel log unreadable\n- spec-mtpe-n2-u4897f07-mtp1207-c4",
+                       "p 1.0000: FAILING; of its own, 0 with the kernel log unreadable\n- spec-mtpe-n2-u4897f07-mtp1207-c4")],
+                     "an arm fails the crash rule")
+
+    def test_the_known_negative(self):
+        self.refused([("- holds: 0 of 400", "- holds: 1 of 400")], "the known negative")
+
+    def test_a_verdict_otherwise(self):
+        self.refused([("| 1.5037 | 1.4594 to 1.5495 (98.33 %) | 91.3 | faster |",
+                       "| 1.5037 | 0.9594 to 1.5495 (98.33 %) | 91.3 | not shown |")], "T1 or T2 not faster")
+        self.refused([("| 1.0323 | 1.0155 to 1.0494 (98.33 %) | 92.6 | larger |",
+                       "| 1.0323 | 0.9155 to 1.0494 (98.33 %) | 92.6 | not shown |")], "T3 not larger")
+        self.refused([("| 1.1873 | 1.1797 to 1.1949 (98.75 %) | 7.0 | faster |",
+                       "| 1.1873 | 0.9797 to 1.1949 (98.75 %) | 7.0 | not shown |")], "F1 or F2 not faster")
+        self.refused([("| 0.8942 | 0.8908 to 0.8976 (98.75 %) | 7.0 | smaller |",
+                       "| 0.8942 | 0.8908 to 1.0976 (98.75 %) | 7.0 | not shown |")], "F3 or F4 not smaller")
+
+    def test_a_comparison_losing_a_prompt_or_block(self):
+        self.refused([("against baseline-u4897f07-mtp1207-think0 | 92 | 8 |", "against baseline-u4897f07-mtp1207-think0 | 91 | 8 |")],
+                     "a comparison lost a prompt or block")
+
+    def test_the_decision_line_otherwise(self):
+        self.refused([("the README reports each verdict as a statement about the new file at depth 2 on this build",
+                       "the README reports each verdict")], "the report's Decision line")
+
+    def test_a_prediction_scored_otherwise(self):
+        self.refused([("- 6, F4 below 1: smaller: correct", "- 6, F4 below 1: smaller: wrong")], "the predictions are not scored")
+        self.refused([("within 1.42 to 1.51: correct", "within 1.42 to 1.51: wrong")], "the predictions are not scored")
+
+    def test_a_prompt_left_out_for_another_reason(self):
+        self.refused([("  - dolly4294_closed_qa: baseline-u4897f07-mtp1207-think0: fewer than 32 tokens (rep0 30,",
+                       "  - dolly4294_closed_qa: baseline-u4897f07-mtp1207-c2: fewer than 32 tokens (rep0 30,")],
+                     "a prompt left out of family T for another reason")
+
+    def test_the_square_not_under_the_estimate(self):
+        self.refused_run(lambda r: {**r, "hours": 6.9}, "the square did not take less")
+        self.refused_run(lambda r: {**r, "think0_mean": {**r["think0_mean"], M0: 400.0}}, "thinking-off responses not shorter")
+
+    def test_the_mtp_requests_the_kernel_log_and_the_limit(self):
+        self.refused_run(lambda r: {**r, "mtp_n": 3199}, "the MTP arms' requests")
+        self.refused_run(lambda r: {**r, "kernel": "Dec 18 NVRM: Xid 109\n"}, "the run's kernel log holds entries")
+        self.refused_run(lambda r: {**r, "limits": ["420.00 W", "350.00 W"]}, "the power limit around the arm-runs")
+        self.refused_run(lambda r: {**r, "enforced": [("420", "start")]}, "the power limit around the arm-runs")
+
+    def test_the_collapses_otherwise(self):
+        self.refused([("- sq1 spec-mtpe-n2-u4897f07-mtp1207-think0 rep7 he123_code: acceptance: at one in flight, listed\n", "")],
+                     "he123_code's collapses are not one in every block")
+        self.refused([("dolly9377_brainstorming: repeat, unit 'so \"SIS\"? \\n\\nAl': counted",
+                       "dolly9377_brainstorming: repeat, unit 'so \"SIS\"? \\n\\nAl': the model's own loop, listed")],
+                     "the counted collapse is not")
+        self.refused_run(lambda r: {**r, "he": {**r["he"], "ends": {"length"}}}, "he123_code's response")
+        self.refused_run(lambda r: {**r, "n_best": {"dolly1_x"}}, "he123_code's response")
+        self.refused_run(lambda r: {**r, "he": {**r["he"], "drafted": {1000}}}, "he123_code does not meet the acceptance rule")
+        key = (B4, 0, "dolly9377_brainstorming")
+        self.refused_run(lambda r: {**r, "rows_of": {**r["rows_of"], key: {**r["rows_of"][key], "predicted_n": 2047}}},
+                         "the counted collapse did not run to the cap")
+
+    def test_the_loops_otherwise(self):
+        self.refused_run(lambda r: {**r, "loops": r["loops"] + [(M1, 0, "x", 20)]}, "a loop past the unit at one in flight")
+        self.refused_run(lambda r: {**r, "loops": [(a, 5 if a == M2 else b, t, u) for a, b, t, u in r["loops"]]},
+                         "the loops past the unit")
+        key = (M2, 6, "dolly1294_classification")
+        self.refused_run(lambda r: {**r, "rows_of": {**r["rows_of"], key: {**r["rows_of"][key], "predicted_n": 900}}},
+                         "did not loop to the cap")
+        self.refused_computed(lambda c: {**c, "F2": {**c["F2"], "v": "not shown"}}, "F2 without the looping blocks")
+        self.refused_computed(lambda c: {**c, "F3": {**c["F3"], "same": "0.8943"}}, "F3 without the looping blocks")
+        self.refused_computed(lambda c: {**c, "T1_he": {**c["T1_he"], "prompts": 92}}, "T1 without he123_code")
+
+    def test_the_slow_first_tokens_otherwise(self):
+        self.refused([("- at 2 in flight: median 147.2 ms; 0 later", "- at 2 in flight: median 147.2 ms; 1 later")],
+                     "the slow first tokens")
+        self.refused_run(lambda r: {**r, "prompt_n": list(reversed(r["prompt_n"]))}, "the slow first tokens")
+
+    def test_the_time_against_the_estimate_otherwise(self):
+        self.refused_run(lambda r: {**r, "arm_min": {**r["arm_min"], B2: 7.5}}, "the arm-runs' time against the estimate")
+        self.refused_run(lambda r: {**r, "arm_min": {**r["arm_min"], B1: 11.0}}, "the arm-runs' time against the estimate")
+        self.refused_run(lambda r: {**r, "hours": r["hours"] + 0.2}, "the arm-runs' time against the estimate")
+
+    def test_the_baselines_loops_otherwise(self):
+        self.refused_run(lambda r: {**r, "loops": r["loops"] + [(B2, 1, "dolly1294_classification", 30)]},
+                         "the loops past the unit are not four on one prompt")
+        self.refused_run(lambda r: {**r, "loops": [(a, b, "dolly1_x" if a == B4 and b == 3 else t, u)
+                                                   for a, b, t, u in r["loops"]]},
+                         "the loops past the unit are not four on one prompt")
+
+    def test_the_text_the_same_in_every_block(self):
+        self.refused_run(lambda r: {**r, "same_blocks": {**r["same_blocks"], B2: 50}}, "the same in every block")
+
+    def test_the_chains_otherwise(self):
+        def change(r, k, i, v):
+            ch = dict(r["chain"])
+            ch[k] = ch[k][:i] + (v,) + ch[k][i + 1:]
+            return {**r, "chain": ch}
+        self.refused_run(lambda r: {**r, "chain": {k.replace("222615", "222616"): v for k, v in r["chain"].items()}},
+                         "the chains are not the four")
+        self.refused_run(lambda r: change(r, "chain_ppilot_20261217_222615", 3, False), "the chains' commits and ends")
+        self.refused_run(lambda r: change(r, "chain_ppilot_20261218_040141", 4, 0), "the chains' commits and ends")
+        self.refused_run(lambda r: change(r, "chain_ppilot_20261218_080049", 1, "0" * 40), "the chains' commits and ends")
+        self.refused_run(lambda r: {**r, "refused_tests": r["refused_tests"][:1]}, "did not fail two tests")
+        self.refused_run(lambda r: {**r, "first_other": ["x"]}, "the first pilot's control failed otherwise")
+        self.refused_run(lambda r: {**r, "control": ["fail"] + r["control"][1:]}, "the run's control is not a pass")
+        self.refused_run(lambda r: {**r, "nvrm": {**r["nvrm"], PRS.PILOT: 1}}, "a pilot's kernel log")
+
+    def test_the_registrations_figures(self):
+        text = prereg().replace("\n" + PP.HEADING + "\n", "\n" + PP.HEADING + "\n\nA block takes 50.8 to 59.5 min "
+                                "and the run 6.8 to 7.9 h.\n", 1)
+        with mock.patch.object(Path, "read_text", lambda self, encoding=None, t=text, o=Path.read_text:
+                               t if self.name == "PREREGISTRATION.md" else o(self, encoding=encoding)):
+            with self.assertRaises(SystemExit) as e:
+                PRS.registered()
+        self.assertIn("times, not once", str(e.exception))
+        text = prereg().replace("per-request crash rate above 0.139, so", "per-request crash rate above 0.140, so", 1)
+        self.assertNotEqual(text, prereg())
+        with mock.patch.object(Path, "read_text", lambda self, encoding=None, t=text, o=Path.read_text:
+                               t if self.name == "PREREGISTRATION.md" else o(self, encoding=encoding)):
+            with self.assertRaises(SystemExit) as e:
+                PRS.registered()
+        self.assertIn("the registration's pilot bound", str(e.exception))
+        self.assertEqual(f"{PRS.bound(20):.3f}", "0.139")
+
+    def test_the_estimates_table_otherwise(self):
+        orig = Path.read_text
+        for old, new, why in (("| 2 MTP | 5.7 | 5.7 |\n", "| 2 MTP | 5.7 | 5.7 |\n| 1 none | 1.0 | 1.0 |\n",
+                               "the estimate's table is not one row an arm"),
+                              ("| stop, start and warm-up, 8 arm-runs | 2.4 | 2.4 |",
+                               "| stop, start and warm-up, 8 arm-runs | 2.4 | 2.4 |\n"
+                               "| stop, start and warm-up, 8 arm-runs | 2.5 | 2.5 |",
+                               "the estimate's table has no one row for the stops and starts")):
+            text = (ROOT / "analysis" / "p_predictions_output.md").read_text(encoding="utf-8")
+            self.assertEqual(text.count(old), 1)
+            text = text.replace(old, new)
+            with self.subTest(why=why), mock.patch.object(
+                    Path, "read_text", lambda self, encoding=None, t=text: t if self.name == "p_predictions_output.md"
+                    else orig(self, encoding=encoding)):
+                with self.assertRaises(SystemExit) as e:
+                    PRS.registered()
+                self.assertIn(why, str(e.exception))
+
+    def test_a_wrapped_line_that_reads_as_a_list(self):
+        with self.assertRaises(SystemExit) as e:
+            PRS.para("x " * 39 + "2. y")
+        self.assertIn("a wrapped line reads as Markdown", str(e.exception))
+
+
+class TheRecord(unittest.TestCase):
+    def test_the_ancestry_record_holds_phase_ps_run(self):
+        rec = json.loads((ROOT / "docs" / "pilot_ancestry.json").read_text(encoding="utf-8"))
+        env = (RUN / "env.txt").read_text(encoding="utf-8")
+        (pilot, head), = DS.PAIR.findall(env)
+        self.assertIn(f"{pilot} {head}", rec)
+        self.assertEqual(rec[f"{pilot} {head}"], [])
+
+    def test_the_readme_lists_the_report_to_recompute(self):
+        self.assertIn(("analysis/p_report_p1_20261218_092059.md", "analysis/p_report.py results/p1_20261218_092059"),
+                      DS.REPORTS)
+        self.assertIn("| [`p_report_p1_20261218_092059.md`](analysis/p_report_p1_20261218_092059.md) | "
+                      "`python3 analysis/p_report.py results/p1_20261218_092059` |", readme())
+
+
+if __name__ == "__main__":
+    unittest.main()

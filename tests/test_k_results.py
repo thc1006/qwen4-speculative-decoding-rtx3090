@@ -36,6 +36,7 @@ import k_report as KR  # noqa: E402
 import k_results as KRS  # noqa: E402
 import m_results as MR  # noqa: E402
 import n_results as NRS  # noqa: E402
+import p_results as PRS  # noqa: E402
 
 RESULTS = "### Phase K results, "
 RUN = ROOT / "results" / "k1_20261214_155230"
@@ -53,7 +54,7 @@ ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 PHASES_WITH_K = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+K\b")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py and tests/test_j_results.py freeze
-README_OUTSIDE_SHA = "e176a8537af71a1bddab595f64e8babfa4d36d714b5379ab2f223a0baf72502f"
+README_OUTSIDE_SHA = "82dbafa8f93f90df74c2c3cd8d2c26de5682d5eca583214eeb256f1955eb08be"
 XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
 # four-decimal figures of Phase K's report that the README states for other phases
 ELSEWHERE = ("0.7329", "0.8326", "0.9273", "0.9432", "0.9796", "0.9949", "0.9966", "0.9988", "0.9996", "1.0003",
@@ -99,7 +100,8 @@ def outside(text: str) -> str:
     """`text` with every part the four results scripts print taken out."""
     for block in (list(IR.texts(I_RUN).values()) + list(MR.texts(M_RUN).values())
                   + list(JRS.texts(J_RUN).values()) + list(KRS.texts(RUN).values())
-                  + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values()) + list(DS.texts().values())):
+                  + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
+                  + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values()) + list(DS.texts().values())):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 
