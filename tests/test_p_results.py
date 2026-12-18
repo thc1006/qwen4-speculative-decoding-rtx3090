@@ -13,8 +13,10 @@ import gzip
 import json
 import math
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -245,7 +247,13 @@ class TheResults(unittest.TestCase):
         self.assertEqual(sorted(set(DECIMAL.findall(joined(results_part()))) - known()), [])
 
     def test_the_results_fit_78_columns(self):
-        for line in results_part().splitlines():
+        # but the rows of the deviations' table, which Markdown reads only on one line each
+        lines = results_part().splitlines()
+        table = [x for x in lines if x.startswith("|")]
+        self.assertEqual(len(table), 2 + 7)
+        for line in lines:
+            if line in table:
+                continue
             with self.subTest(line=line[:40]):
                 self.assertLessEqual(len(line), 78)
 
@@ -264,14 +272,39 @@ class TheResults(unittest.TestCase):
                       "tokens per millisecond labelled tok/s (0.11, 0.14, 0.08 and 0.10)",
                       "102 of 2,915, 176 of 2,326, 111 of 2,001 and 109 of 1,690 samples",
                       "106.50, 106.35 and 105.88 tok/s at two", "whose prompt of 774 tokens is the longest",
-                      "for only 4, 2, 0 and 1 of 100 prompts", "`--\x00No".replace("\x00", " ") + " entries --`",
+                      "the same as the arm's at one in flight: 2, 1, 0 and 1 of 100 prompts",
+                      "The same in every block alone: 4, 2, 0 and 1 (computed, unregistered)", "`--\x00No".replace("\x00", " ") + " entries --`",
                       "128 reads over the 64 arm-runs, all at 420 W", "`telemetry.csv` has no power limit column",
                       "by the chain alone, at its start and its end, 420 W both times",
                       "A block's time here is the square's, from its first server's start to its last answer, "
                       "over its eight blocks: 44.6 min, against the estimate's 50.8, 6.2 min less",
                       "thinking-off arms took 3.10 min a block less than estimated",
                       "the four arms in flight 3.26 min less", "units of 35 and 34 characters",
-                      "**A rule changed after the data were seen.**",
+                      "**A rule changed after the verdicts were read.**",
+                      "None of them is registered, and each is marked unregistered where it first appears.",
+                      "The registration (PR #67) merged at 2026-12-17T12:32:12Z, as GitHub records it (5a74060), "
+                      "before the first pilot chain started at 22:26:15 on 2026-12-17 (+08:00).",
+                      "the board's own readings through NVML (nvidia-smi), with no external meter",
+                      "closed-loop at a fixed concurrency: each worker sends its next request when its last one ends; "
+                      "it is neither MLPerf's Server scenario, with Poisson arrivals, nor its Offline one.",
+                      "**Unregistered: loops the detector did not count.**",
+                      "is not registered: it was written after the run, in 0c3e19e.",
+                      "against their arms' 0.6080 and 0.6102",
+                      "Had the repeat rule read units of up to 20 characters, both MTP loops would have been collapses",
+                      "by Collapse no F would have been judged, and predictions 5 to 7 would not have been scored",
+                      "The verdicts stand by the rule as registered, units of 1 to 16 characters.",
+                      "printed the families, the verdicts and the predictions in the same output as the two lines "
+                      "below, and that output was read before any fix",
+                      "the power cap held in 201 of 5,681, 346 of 4,495, 435 of 7,726 and 423 of 6,516 samples",
+                      "from 1918 MHz and 376 W to 1917 and 375",
+                      "written before any data (e574dfa), read the four arms at one in flight alone",
+                      "The registration's text is unchanged since 76f2cab.",
+                      "**Registered contingencies that did not arise.**",
+                      "The estimate decided only the number of blocks, eight, before any data; no registered rule "
+                      "changed because of the time.",
+                      "`HOST_ACTIVITY.txt` found none of the processes it looks for outside the driver's tree",
+                      "zeroed the clock offsets at 10:31:15 and restored them at 16:28:45",
+                      "#### Deviations from Phase P's registration",
                       "a statement about the new file at depth 2 on Phase N's build", "None, as registered"):
             with self.subTest(words=words):
                 self.assertIn(words, res)
@@ -643,10 +676,159 @@ class TheTextsRefuse(unittest.TestCase):
                     PRS.registered()
                 self.assertIn(why, str(e.exception))
 
+    def test_the_deviations_otherwise(self):
+        def tel(c, arm, i, v):
+            ot = dict(c["old_tel"])
+            ot[arm] = ot[arm][:i] + (v,) + ot[arm][i + 1:]
+            return {**c, "old_tel": ot}
+        self.refused_computed(lambda c: tel(c, B1, 0, c["old_tel"][B1][0] + 1), "the old telemetry is not the new")
+        self.refused_computed(lambda c: tel(c, M4, 1, 1690), "the old telemetry is not the new")
+        self.refused_computed(lambda c: tel(c, B2, 2, "1900"), "the telemetry fix did not change the baseline's means")
+        self.refused_computed(lambda c: tel(tel(c, B4, 2, "1917"), B4, 3, "375"),
+                              "the telemetry fix did not change the baseline's means")
+        self.refused_computed(lambda c: {**c, "cf": {**c["cf"], "judged": [True, False, False, False]}},
+                              "the counterfactual is not as the text says")
+        self.refused_computed(lambda c: {**c, "cf": {**c["cf"], "counted": c["cf"]["counted"][:1]}},
+                              "the counterfactual is not as the text says")
+        self.refused_computed(lambda c: {**c, "cf": {**c["cf"], "one": [(B1, 0, "dolly1294_classification")]}},
+                              "the counterfactual is not as the text says")
+        self.refused_computed(lambda c: {**c, "cf": {**c["cf"], "preds": {**c["cf"]["preds"], "6": "smaller: correct"}}},
+                              "the counterfactual is not as the text says")
+        self.refused([("baseline-u4897f07-mtp1207's in 2 of 100 prompts", "baseline-u4897f07-mtp1207's in 5 of 100 prompts")],
+                     "the registered description of the text")
+        self.refused_run(lambda r: {**r, "pilot_rows": (112, 111)}, "the pilots' rows do not all keep prompt_ms")
+        self.refused_run(lambda r: {**r, "claude": [1, 2]}, "the host's files are not as the text says")
+        self.refused_run(lambda r: {**r, "host_activity": "found: sleep 60"}, "the host's files are not as the text says")
+        self.refused_run(lambda r: {**r, "restored_at": []}, "the host's files are not as the text says")
+        with mock.patch.object(PRS, "REG_MERGE", ("2026-12-17T15:00:00Z", "5a74060")):
+            self.refused_run(lambda r: r, "the registration did not merge before the first pilot chain")
+        orig = PRS.registered
+        with mock.patch.object(PRS, "registered", lambda: {**orig(), "run_lo": "8.1", "run_hi": "9.0"}):
+            self.refused_run(lambda r: r, "the estimate's low end was past 8 h")
+
     def test_a_wrapped_line_that_reads_as_a_list(self):
         with self.assertRaises(SystemExit) as e:
             PRS.para("x " * 39 + "2. y")
         self.assertIn("a wrapped line reads as Markdown", str(e.exception))
+
+
+class TheDeviations(unittest.TestCase):
+    """The deviations' table and the facts its rows and the results' sentences rest on, each read from the files or,
+    where the repository's history is at hand, from it."""
+
+    def git(self, *args: str) -> str:
+        if not (ROOT / ".git").exists():
+            self.skipTest("the repository's history is not at hand (a copy of the tree)")
+        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout
+
+    def table(self) -> list[list[str]]:
+        rows = [x for x in results_part().splitlines() if x.startswith("|")]
+        return [[c.strip() for c in x.strip("|").split("|")] for x in rows]
+
+    def test_one_row_a_change_seven_columns_each(self):
+        t = self.table()
+        self.assertEqual(t[0], ["registered text", "what was done", "reason", "timing", "commit", "effect",
+                                "both readings shown"])
+        self.assertEqual(len(t), 2 + 7)
+        self.assertTrue(all(len(x) == 7 for x in t))
+        self.assertEqual([x[4] for x in t[2:]], [PRS.AFTER] * 5 + [PRS.HARNESS, PRS.PILOT_ROW])
+        self.assertTrue(results_part().rstrip("\n").endswith(t[-1][-1] + " |"))
+        # the README links to it, and the anchor is the heading's
+        self.assertEqual(PRS.DEVIATIONS_ANCHOR, "PREREGISTRATION.md#" + re.sub(
+            r"[^a-z0-9 -]", "", PRS.DEVIATIONS[5:].lower()).replace(" ", "-"))
+        self.assertEqual(prereg().count("\n" + PRS.DEVIATIONS + "\n"), 1)
+        self.assertIn(f"[the deviations]({PRS.DEVIATIONS_ANCHOR}) list each", joined(readme_committed()))
+
+    def test_the_commits_named_are_the_historys(self):
+        def first(path, text):
+            out = self.git("log", "--format=%h", "--abbrev=7", "-S", text, "--", path).split()
+            return out[-1] if out else None
+        self.assertEqual(first("analysis/p_results.py", "LOOP_MAX"), PRS.AFTER)
+        self.assertEqual(first("analysis/p_report.py", "def t_left_out"), PRS.HARNESS)
+        self.assertEqual(first("PREREGISTRATION.md", "A prompt is left out of every comparison of family T if any "
+                                                     "counted request"), PRS.REGISTERED)
+        self.assertEqual(first("bench/retest_runner.py", '"prompt_ms",'), PRS.PILOT_ROW)
+        # PR #67's merge commit and its time, as GitHub records the merge (merged_at, in UTC)
+        ct, subject = self.git("show", "-s", "--format=%ct%n%s", PRS.REG_MERGE[1]).splitlines()
+        import datetime
+        self.assertEqual(datetime.datetime.fromtimestamp(int(ct), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                         PRS.REG_MERGE[0])
+        self.assertTrue(subject.startswith("Merge pull request #67 "), subject)
+        # the left-out rule at the run's commit read the four arms at one in flight, and the registration is the same
+        old = self.git("show", f"{run_facts()['commit']}:analysis/p_report.py")
+        self.assertIn('t_tab = {k: a for k, a in tab.items() if a["arm"] in T_ARMS}', old)
+        self.assertEqual(self.git("diff", PRS.REG_MERGE[1], run_facts()["commit"], "--", "PREREGISTRATION.md"), "")
+
+    def test_the_report_at_the_runs_commit_prints_the_verdicts_and_the_old_lines(self):
+        # analysis/p_report.py as it stood at the run's commit, run on the committed run's directory: the families'
+        # table and the predictions as the committed report's, and the two lines the text quotes as they were
+        commit = run_facts()["commit"]
+        self.git("cat-file", "-e", commit)
+        d = Path(tempfile.mkdtemp(prefix="p-results-at-run-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        tar = subprocess.run(["git", "-C", str(ROOT), "archive", commit], capture_output=True, check=True).stdout
+        subprocess.run(["tar", "-x", "-C", str(d)], input=tar, check=True)
+        (d / "results" / RUN.name).symlink_to(RUN)
+        p = subprocess.run([sys.executable, str(d / "analysis" / "p_report.py"), f"results/{RUN.name}"], cwd=d,
+                           capture_output=True, text=True, timeout=900, env=ENV)
+        self.assertEqual(p.returncode, 0, p.stderr[-400:])
+        now = report()
+        for pat in (r"^\| [TF]\d: .*$", r"^- \d, .*$", r"^- (holds|fails|not judged): .*$"):
+            self.assertEqual(re.findall(pat, p.stdout, re.M), re.findall(pat, now, re.M), pat)
+        ot = computed()["old_tel"]
+        for a in PR.ARMS:
+            with self.subTest(arm=a):
+                cap, total, sm, w = ot[a]
+                self.assertRegex(p.stdout, rf"\n- {re.escape(a)}: SM {sm} MHz, {w} W, power cap in {cap} of {total} "
+                                           r"samples, peak memory")
+        for a in (B2, M2, B4, M4):
+            v = re.search(rf"^- {re.escape(a)}: median ([0-9.]+) tok/s over", now, re.M).group(1)
+            self.assertIn(f"- {a}: median {float(v) / 1000:.2f} tok/s over 800 requests\n", p.stdout)
+
+    def test_the_counterfactual_and_the_loops_at_one_in_flight(self):
+        c, rec = computed(), records()
+        self.assertEqual(c["cf"]["counted"], [(M2, 6, "dolly1294_classification"), (M4, 3, "dolly1294_classification")])
+        self.assertEqual(c["cf"]["judged"], [False] * 4)
+        # read here: at 20 characters the two loops' tails repeat, and dolly1294 repeats at no level-one response
+        with mock.patch.object(PP, "UNIT_MAX", PRS.CF_UNIT):
+            for (a, b), r in rec.items():
+                for x in r["rows"]:
+                    if x["tag"] != "dolly1294_classification":
+                        continue
+                    text = PP.tail((x.get("reasoning_content") or "") + (x.get("content") or ""), x["predicted_n"])
+                    got = PP.repeat_unit(text)
+                    with self.subTest(arm=a, block=b):
+                        self.assertEqual(got is not None, (a, b) in ((M2, 6), (M4, 3)), got)
+                        if PR.level(a) == 1:
+                            self.assertIsNone(got)
+
+    def test_the_old_telemetry_counts_a_sample_once_a_request(self):
+        # recomputed here: each counted request's decode window, the predicted_ms before its end on the wall clock,
+        # and every sample in it, a sample in two windows counted twice
+        samples = PR.D.telemetry(RUN)
+        got = computed()["old_tel"]
+        for a in (B1, B2, M4):
+            with self.subTest(arm=a):
+                dec = []
+                for (arm, b), r in records().items():
+                    if arm != a:
+                        continue
+                    off = r["servers"][0]["wall_offset"]
+                    for x in r["rows"]:
+                        end = x["t_end"] + off
+                        dec += [s for s in samples if end - x["predicted_ms"] / 1000.0 <= s["t"] <= end]
+                self.assertEqual(got[a][:2], (sum(s["cap"] for s in dec), len(dec)))
+                self.assertEqual(got[a][2:], (f"{sum(s['sm'] for s in dec) / len(dec):.0f}",
+                                              f"{sum(s['w'] for s in dec) / len(dec):.0f}"))
+
+    def test_the_pilots_keep_prompt_ms_and_the_host_files(self):
+        r = run_facts()
+        rows = [x for p in (FIRST_PILOT, PILOT) for f in sorted((p / "p1").glob("*__rep0.json"))
+                for x in json.loads(f.read_text(encoding="utf-8"))["rows"]]
+        self.assertEqual(r["pilot_rows"], (len(rows), len(rows)))
+        self.assertTrue(all(isinstance(x["prompt_ms"], (int, float)) for x in rows))
+        self.assertEqual(r["claude"], [1, 1])
+        self.assertTrue((RUN / "HOST_ACTIVITY.txt").read_text(encoding="utf-8").startswith("none: "))
 
 
 class TheRecord(unittest.TestCase):
