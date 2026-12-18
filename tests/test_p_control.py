@@ -130,6 +130,26 @@ class ThePPilotControl(unittest.TestCase):
     def rows(self, arm, fn):
         return lambda d: self.kit.edit(d, arm, lambda r: [fn(x) for x in r["rows"]])
 
+    def test_the_kits_argv_is_the_registered_one_but_for_its_port(self):
+        # the kit's patch replaces h_argv with its own level-one arms' argv, so the control's argv check compares
+        # the kit with itself; here each arm's argv, put back to one slot, is the one analysis/d_report.py builds
+        # for the registered run from the manifest, the kit's own port the one difference
+        D = PC.NR.H.D
+        man = json.loads((self.kit.dir / "p1" / "manifest.json").read_text())
+        self.assertNotEqual(man["port"], D.PORT)
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                srv = self.kit.record(arm)["servers"][0]
+                one, why = PC.to_level_one(arm, srv, man["server_bin"][PC.BUILD])
+                self.assertIsNone(why)
+                want = D.argv_of(man, PC.base(arm))
+                got = one["argv"]
+                i = want.index("--port") + 1
+                self.assertEqual([j for j, (a, b) in enumerate(zip(got, want)) if a != b], [i])
+                self.assertEqual((len(got), got[i]), (len(want), str(man["port"])))
+                if PC.level(arm) == 1 and PC.base(arm) == arm:
+                    self.assertEqual(self.kit.argv[arm], srv["argv"])
+
     def test_the_clean_pilot_passes(self):
         self.assertEqual(self.kit.proc.returncode, 0, self.kit.proc.stdout[-2000:] + self.kit.proc.stderr[-2000:])
         v = self.kit.control()
@@ -451,7 +471,8 @@ class TheDriversArgv(unittest.TestCase):
                     self.assertIsNone(PC.server_problem(srv, arm, man, None, None))
                 with self.argv_only(PR.PC.NR):
                     why = PR.armrun_problem({"servers": [srv]}, arm, man, None, None, [])
-                    self.assertFalse(why.startswith("its server"), why)
+                    # str(): a None or another type fails the assertion here instead of raising
+                    self.assertFalse(str(why).startswith("its server"), why)
 
     def test_a_wrong_server_context_is_refused_and_tasksets_list_is_not_read_as_it(self):
         man = self.FIX["manifest"]
@@ -460,7 +481,10 @@ class TheDriversArgv(unittest.TestCase):
             n = LEVEL[arm]
             with self.subTest(arm=arm):
                 argv = list(srv["argv"])
-                k = len(argv) - 1 - argv[::-1].index("-c")
+                # the server's -c, after its binary (taskset's comes first)
+                b = argv.index(man["server_bin"][PC.BUILD]) + 1
+                k = b + argv[b:].index("-c")
+                self.assertEqual(argv[b:].count("-c"), 1)
                 argv[k + 1] = str(PP.CTX)
                 with self.argv_only(PC.NR):
                     self.assertEqual(PC.server_problem({**srv, "argv": argv}, arm, man, None, None),
