@@ -323,9 +323,14 @@ class Server:
             self.cv.notify_all()
             if me >= size:
                 return None
+            # the group's order of arrival, which a test reads against the order the answers came in
+            with (self.state / "held.jsonl").open("a") as f:
+                f.write(json.dumps({"pid": os.getpid(), "group": name, "index": me, "text": text}) + "\n")
         order = list(range(size)) if h.get("order", "fifo") == "fifo" else list(range(size))[::-1]
         self.wait_for(lambda: g["n"] >= size and order[g["next"]] == me,
                       lambda: f"the {name} group: {g['n']} of {size} arrived, {g['next']} answered")
+        with (self.state / "held.jsonl").open("a") as f:
+            f.write(json.dumps({"pid": os.getpid(), "group": name, "answers": me}) + "\n")
         return g
 
     def release(self, g) -> None:

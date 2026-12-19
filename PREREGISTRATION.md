@@ -8745,9 +8745,9 @@ on 2026-12-18, after its preflight's serial test suite, and `RUN_COMPLETE` at
 `analysis/p_report_p1_20261218_092059.md` (`analysis/p_report.py`, which
 reproduces it byte for byte from the run's directory); grades: the run's
 `n_grade.json` (`analysis/n_grade.py`, after the run). The figures below that
-the report does not print are `analysis/p_results.py`'s, marked as computed
-there. None of them is registered, and each is marked unregistered where it
-first appears. The run gives verdicts. The registration (PR #67) merged at
+the report does not print are `analysis/p_results.py`'s. None of them is
+registered, and every sentence that gives one is marked (computed,
+unregistered). The run gives verdicts. The registration (PR #67) merged at
 2026-12-17T12:32:12Z, as GitHub records it (5a74060), before the first pilot
 chain started at 22:26:15 on 2026-12-17 (+08:00).
 
@@ -8777,11 +8777,12 @@ only a per-request crash rate above 0.00094, and the 1,600 at two and four in
 flight only one above 0.00187 (computed, unregistered). The run's `kernel.log`
 reads `-- No entries --`: that it could be read rests on the preflight's check
 alone. Each arm-run's power limit, nvidia-smi's `power.limit`, was read before
-and after it, 128 reads over the 64 arm-runs, all at 420 W; the limit the
-driver enforced was read by the chain alone, at its start and its end, 420 W
-both times; the `gpu_state` files record 420 W; `telemetry.csv` has no power
-limit column. These and every power figure below are the board's own readings
-through NVML (nvidia-smi), with no external meter.
+and after it, 128 reads over the 64 arm-runs, all at 420 W (computed,
+unregistered); the limit the driver enforced was read by the chain alone, at
+its start and its end, 420 W both times; the `gpu_state` files record 420 W;
+`telemetry.csv` has no power limit column. These and every power figure below
+are the board's own readings through NVML (nvidia-smi), with no external
+meter.
 
 **Family T's prompts.** Eight were left out, each because both thinking-off
 arms answered it in fewer than 32 tokens in every block; 92 remain.
@@ -8820,11 +8821,12 @@ collapse holds back an F only in its MTP arm, so F2 and F4 are judged with it;
 with block 0 left out they are 1.1877 (1.1787 to 1.1969) and 0.8669 (0.8601 to
 0.8738) over 7 blocks. Listed and not counted, as every collapse at one
 request in flight: depth 2 with thinking off on `he123_code` in all eight
-blocks, by the acceptance rule, 321 of 336 drafted tokens accepted. It is not
-a loop: the same response of 490 tokens, ending at stop, in every block, and
-in Phase N it was the prompt of highest acceptance at depth 2 too. It stays in
-family T; without it T1 is 1.5008 (1.4566 to 1.5464) over 91 prompts, faster
-(computed, unregistered).
+blocks, by the acceptance rule, 321 of 336 drafted tokens accepted (computed,
+unregistered). It is not a loop: the same response of 490 tokens (computed,
+unregistered), ending at stop, in every block, and in Phase N it was the
+prompt of highest acceptance at depth 2 too. It stays in family T; without it
+T1 is 1.5008 (1.4566 to 1.5464) over 91 prompts, faster (computed,
+unregistered).
 
 **Unregistered: loops the detector did not count.** The registered repeat rule
 reads units of 1 to 16 characters. The search with units of 17 to 64
@@ -8832,10 +8834,11 @@ characters is not registered: it was written after the run, in 0c3e19e. It
 finds two more loops to the cap in the MTP arms, both on
 `dolly1294_classification`: at two in flight in block 6, a unit of 17
 characters, and at four in block 3, 20; they accepted 0.67 and 0.65 of their
-drafted tokens, against their arms' 0.6080 and 0.6102. The baseline at four in
-flight holds 2 more, on the same prompt, in blocks 3 and 5, units of 35 and 34
-characters. They are the counted one's kind of failure. With every block that
-holds one in an F's arms left out, F1 is 1.2255 (1.2194 to 1.2316) over 7
+drafted tokens, against 0.6080 and 0.6102 of all drafted tokens in their arms
+(computed, unregistered). The baseline at four in flight holds 2 more, on the
+same prompt, in blocks 3 and 5, units of 35 and 34 characters (computed,
+unregistered). They are the counted one's kind of failure. With every block
+that holds one in an F's arms left out, F1 is 1.2255 (1.2194 to 1.2316) over 7
 blocks, F2 1.1872 (1.1742 to 1.2003) over 5, F3 0.8944 and F4 0.8664, each
 with its verdict unchanged (computed, unregistered). Had the repeat rule read
 units of up to 20 characters, both MTP loops would have been collapses
@@ -8868,36 +8871,40 @@ count for a request. Every arm-run's queue was the prompt file's order. At one
 in flight 11 requests' first streamed token came later than 3 times the
 median, all at depth 2, 10 of them on `dolly40_summarization`, whose prompt of
 774 tokens is the longest, and the rest on `dolly6162_summarization`, the
-third longest: prompt processing; none at two or four.
+third longest (computed, unregistered): prompt processing; none at two or
+four.
 
-**Lines of the report fixed after the verdicts were read.** The report at
+**Lines of the report fixed after the verdicts were printed.** The report at
 546b380 printed the families, the verdicts and the predictions in the same
-output as the two lines below, and that output was read before any fix; each
-fix came after it, in 0c3e19e. No verdict or prediction reads either line.
-Each request's own decode rate at two and four in flight printed tokens per
-millisecond labelled tok/s (0.11, 0.14, 0.08 and 0.10); it is now tokens per
-second. The decode windows' clocks, power and power cap counted a telemetry
-sample once for every request decoding at that moment, so at two and four in
-flight a sample counted up to two or four times. As `analysis/p_report.py` at
-546b380 prints them on the run's directory, the power cap held in 201 of
-5,681, 346 of 4,495, 435 of 7,726 and 423 of 6,516 samples; each sample now
-counts once in its arm-run, so the power cap holds in 102 of 2,915, 176 of
-2,326, 111 of 2,001 and 109 of 1,690 samples (no speculation and depth 2 at
-two, then at four). The fix also changed the baseline's clock and power means
-at four in flight, from 1918 MHz and 376 W to 1917 and 375; the other arms'
-are the same as printed. Items the registration lists as described and the
-report lacked were added at the same time, in 0c3e19e, each defined then:
-thinking off against on over the first k tokens, each request's own rate per
-prompt and pooled, acceptance by draft position, a step's tokens and cost, and
-the queue order; none is judged.
+output as the two lines below, and, by the operator's account, that output was
+read before any fix; no file records when, since the fixes and the run's data
+were committed together in 0c3e19e. No verdict or prediction reads either
+line. Each request's own decode rate at two and four in flight printed tokens
+per millisecond labelled tok/s (0.11, 0.14, 0.08 and 0.10; computed,
+unregistered); it is now tokens per second. The decode windows' clocks, power
+and power cap counted a telemetry sample once for every request decoding at
+that moment, so at two and four in flight a sample counted up to two or four
+times. As `analysis/p_report.py` at 546b380 prints them on the run's
+directory, the power cap held in 201 of 5,681, 346 of 4,495, 435 of 7,726 and
+423 of 6,516 samples (computed, unregistered); each sample now counts once in
+its arm-run, so the power cap holds in 102 of 2,915, 176 of 2,326, 111 of
+2,001 and 109 of 1,690 samples (no speculation and depth 2 at two, then at
+four). The fix also changed the baseline's clock and power means at four in
+flight, from 1918 MHz and 376 W to 1917 and 375; the other arms' are the same
+as printed (computed, unregistered). Items the registration lists as described
+and the report lacked were added at the same time, in 0c3e19e, each defined
+then: thinking off against on over the first k tokens, each request's own rate
+per prompt and pooled, acceptance by draft position, a step's tokens and cost,
+and the queue order; none is judged.
 
-**A rule changed after the verdicts were read.** Family T's left-out rule in
-the harness at 546b380, written before any data (e574dfa), read the four arms
-at one in flight alone; it now reads every counted request, as Rules states it
-(0c3e19e). The registration's text is unchanged since 76f2cab. Every reason
-for each prompt left out comes from the two thinking-off arms, so the same
-eight prompts are left out under either reading, and the families and verdicts
-are the same.
+**A rule changed after the verdicts were printed.** Family T's left-out rule
+in the harness at 546b380, written before any data (e574dfa), read the four
+arms at one in flight alone; it now reads every counted request, as Rules
+states it (0c3e19e). The sentence of the rule in Rules is unchanged since the
+registration's first commit, 76f2cab, and the registration's text since its
+merge, 5a74060. Every reason for each prompt left out comes from the two
+thinking-off arms, so the same eight prompts are left out under either
+reading, and the families and verdicts are the same.
 
 **Registered contingencies that did not arise.** Both retry rounds had nothing
 to send; no `Drafts may degrade` line appeared at two or four in flight; the
@@ -8913,20 +8920,21 @@ arm; strict 54 to 72.
 answer (computed, unregistered), under the registered estimate of 6.8 to
 7.9 h; all 64 arm-runs and 6,400 requests ran. Thinking-off responses ran
 shorter than the estimate's low end assumed: a mean of 253 and 246 tokens
-without speculation and at depth 2, against Phase N's answers' 388. A block's
-time here is the square's, from its first server's start to its last answer,
-over its eight blocks: 44.6 min, against the estimate's 50.8, 6.2 min less
-(computed, unregistered). The two thinking-off arms took 3.10 min a block less
-than estimated, 3.50 and 2.40 min an arm-run against 5.2 and 3.8, and the four
-arms in flight 3.26 min less, 6.08, 4.86, 4.18 and 3.53 min against 7.1, 5.7,
-4.9 and 4.2 (no speculation and depth 2 at two, then at four); the two arms
-with thinking on at one in flight took 10.25 and 7.39 min, as estimated (10.3
-and 7.4). The rest of a block, the time between arm-runs, the servers' stops,
-starts and warm-ups, took 2.4 min, as estimated (2.4); the estimate's rows,
-each rounded, add to 51.0 min. An arm-run here is its first request's start to
-its last answer, the mean over its blocks. The estimate decided only the
-number of blocks, eight, before any data; no registered rule changed because
-of the time.
+without speculation and at depth 2, against Phase N's answers' 388 (computed,
+unregistered). A block's time here is the square's, from its first server's
+start to its last answer, over its eight blocks: 44.6 min, against the
+estimate's 50.8, 6.2 min less (computed, unregistered). The two thinking-off
+arms took 3.10 min a block less than estimated, 3.50 and 2.40 min an arm-run
+against 5.2 and 3.8, and the four arms in flight 3.26 min less, 6.08, 4.86,
+4.18 and 3.53 min against 7.1, 5.7, 4.9 and 4.2 (no speculation and depth 2 at
+two, then at four); the two arms with thinking on at one in flight took 10.25
+and 7.39 min, as estimated (10.3 and 7.4) (computed, unregistered). The rest
+of a block, the time between arm-runs, the servers' stops, starts and
+warm-ups, took 2.4 min, as estimated (2.4); the estimate's rows, each rounded,
+add to 51.0 min (computed, unregistered). An arm-run here is its first
+request's start to its last answer, the mean over its blocks. The estimate
+decided only the number of blocks, eight, before any data; no registered rule
+changed because of the time.
 
 **Activity on the host.** `HOST_ACTIVITY.txt` found none of the processes it
 looks for outside the driver's tree, at the start or the end. One Claude Code
@@ -8944,15 +8952,15 @@ file at depth 1, stands and was not run here.
 #### Deviations from Phase P's registration
 
 One row a change made to what the registration states, or a reading of what it
-does not state. The report at 546b380 printed the families, the verdicts and
-the predictions before any change made after the run.
+does not state. The report at 546b380 prints the families, the verdicts and
+the predictions the same as the committed report.
 
 | registered text | what was done | reason | timing | commit | effect | both readings shown |
 |---|---|---|---|---|---|---|
-| each request's own decode rate at two and four in flight, per prompt and pooled (described) | its median, printed in tokens per millisecond labelled tok/s (0.11, 0.14, 0.08 and 0.10), now in tokens per second; the per-prompt and pooled rates added | the exponential of a log rate in tokens per millisecond was not multiplied by 1,000 | after the verdicts were printed and read | 0c3e19e | none: no verdict or prediction reads it | yes |
-| clocks and power in decode windows (described) | each telemetry sample counted once in its arm-run, not once for every request decoding at that moment | at two and four in flight a sample was counted up to two or four times | after the verdicts were printed and read | 0c3e19e | the power cap's counts at two and four in flight and the baseline's means at four; no verdict reads them | yes |
-| thinking off against on over the first k tokens; per prompt and pooled; the queue order that ran; acceptance by draft position, tokens a step and step cost (described) | added, each defined then | the report at 546b380 lacked them | after the verdicts were printed and read | 0c3e19e | described only | no: the report at 546b380 printed none of them |
-| a prompt is left out of family T if any counted request for it fails the 32-token or ending rule (Rules) | every counted request read; the harness at 546b380, written before any data (e574dfa), read the four arms at one in flight alone | the registration's text, unchanged since 76f2cab | after the verdicts were printed and read | 0c3e19e | none: the same eight prompts and the same verdicts either way | yes |
-| none: the repeat rule reads units of 1 to 16 characters (Collapse) | a search with units of 17 to 64 characters, unregistered | a recompute after the run found loops with longer units | after the verdicts were printed and read | 0c3e19e | none by the registered rule; read to 20 characters, no F would have been judged | yes |
-| none: Collapse states how a collapse at two and four in flight is counted, and nothing of one at one in flight | listed, not counted; the registration counts a collapse only at two and four in flight, where it gates F | the registration does not name a collapse at one in flight | before any data | e574dfa | `he123_code` stays in family T | yes: T1 with and without it |
+| each request's own decode rate at two and four in flight, per prompt and pooled (described) | its median, printed in tokens per millisecond labelled tok/s (0.11, 0.14, 0.08 and 0.10), now in tokens per second; the per-prompt and pooled rates added | the exponential of a log rate in tokens per millisecond was not multiplied by 1,000 | after the verdicts were printed and, by the operator's account, read | 0c3e19e | none: no verdict or prediction reads it | yes |
+| clocks and power in decode windows (described) | each telemetry sample counted once in its arm-run, not once for every request decoding at that moment | at two and four in flight a sample was counted up to two or four times | after the verdicts were printed and, by the operator's account, read | 0c3e19e | the power cap's counts at two and four in flight and the baseline's means at four; no verdict reads them | yes |
+| thinking off against on over the first k tokens; per prompt and pooled; the queue order that ran; acceptance by draft position, tokens a step and step cost (described) | added, each defined then | the report at 546b380 lacked them | after the verdicts were printed and, by the operator's account, read | 0c3e19e | described only | no: the report at 546b380 printed none of them |
+| a prompt is left out of family T if any counted request for it fails the 32-token or ending rule (Rules) | every counted request read; the harness at 546b380, written before any data (e574dfa), read the four arms at one in flight alone | the harness did not follow Rules, whose sentence is unchanged since 76f2cab | after the verdicts were printed and, by the operator's account, read | 0c3e19e | none: the same eight prompts and the same verdicts either way | yes |
+| none: the repeat rule reads units of 1 to 16 characters (Collapse) | a search with units of 17 to 64 characters, unregistered | a recompute after the run found loops with longer units | after the verdicts were printed and, by the operator's account, read | 0c3e19e | none by the registered rule; read to 20 characters, no F would have been judged | yes |
+| Collapse lists every collapse in an MTP arm and reads the 1-in-flight thinking-on responses only as evidence for an exemption; it states no effect of a collapse at one in flight on family T | listed, not counted; the registration counts a collapse only at two and four in flight, where it gates F | the registration states no effect of a collapse at one in flight on any family | before any data | e574dfa | `he123_code` stays in family T | yes: T1 with and without it |
 | the pilot keeps counts and the checks' outcomes, not the timings of a request (Load pilot) | each pilot row keeps prompt_ms: 112 of the two pilots' 112 rows | Phase G's pilot row, which keeps it to update the cost and the limits, was inherited | before any data | c95b9c7 | none: the pilot enters no verdict | not applicable |

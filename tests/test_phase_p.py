@@ -55,7 +55,9 @@ class PKit(TN.NKit):
         p = super().run(timeout=timeout, wrapper=wrapper, **env)
         f = self.state / "fake_timeout"
         if f.exists():
-            raise FakeServerTimeout(f.read_text()[-6000:])
+            text = f.read_text()
+            # its first line says why; the stacks follow
+            raise FakeServerTimeout(text if len(text) <= 8000 else text[:2000] + "\n...\n" + text[-6000:])
         return p
 
     def env(self, **env) -> dict:
@@ -920,13 +922,29 @@ class TheOverlapIsAnEvent(unittest.TestCase):
                           BENCH_ONLY_TAGS=",".join(k.tags(6)))
                 self.assertEqual(p.returncode, 0, p.stdout[-1500:] + p.stderr[-1500:])
                 self.assertEqual(self.overlaps(k), {a: (LEVEL[a], LEVEL[a], list(range(LEVEL[a]))) for a in self.ARMS})
+                # the order the fake server answered each group in, as it wrote it: the order of arrival, or its
+                # reverse (read from the server, not from the client's clock)
+                held = [json.loads(x) for x in (k.state / "held.jsonl").read_text().splitlines()]
+                for arm in self.ARMS:
+                    pid = k.record(arm, 0)["servers"][0]["server_pid"]
+                    for group in ("warmup", "first"):
+                        got = [x["answers"] for x in held if x["pid"] == pid and x["group"] == group and "answers" in x]
+                        want = list(range(LEVEL[arm]))
+                        self.assertEqual(got, want if order == "fifo" else want[::-1], (arm, group, order))
 
     def test_without_the_barrier_late_senders_break_the_overlap(self):
         k = PKit()
-        k.run(timeout=600, wrapper=LATE, BENCH_ARMS=",".join(self.ARMS), BENCH_ONLY_TAGS=",".join(k.tags(6)))
+        p = k.run(timeout=600, wrapper=LATE, BENCH_ARMS=",".join(self.ARMS), BENCH_ONLY_TAGS=",".join(k.tags(6)))
+        # the run went through, its warm-ups answered: it is the overlap that fails, as the validator says
+        self.assertEqual(p.returncode, 1, p.stdout[-1500:] + p.stderr[-1500:])
+        self.assertTrue((k.out / "RUN_FAILED.json").exists())
         got = self.overlaps(k)
         for arm in self.ARMS:
             with self.subTest(arm=arm):
+                r = k.record(arm, 0)
+                self.assertTrue(r["servers"][0]["warmup"]["ok"])
+                self.assertEqual(sorted(x["tag"] for x in r["rows"]), sorted(k.tags(6)))
+                self.assertIn(f"arm-run {arm} rep0: at most", p.stdout)
                 self.assertLess(got[arm][0], LEVEL[arm], got)
                 self.assertLess(got[arm][1], LEVEL[arm], got)
 

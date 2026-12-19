@@ -199,7 +199,7 @@ weighted by tokens, the MTP figures of Phases M and I are lower
 | [J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new file at depth 2 or 3? | Yes, to the new file at depth 2: the old file at depth 1 was shown more than 2 % slower than depths 2 and 3 at 65,536 and 113,664 tokens (0.9027 and 0.8973 of depth 2); Phase A's form, untested, gave depth 2. At depth 1 the new head was not shown faster or slower. |
 | [K](#k-the-power-limit-decode-rate-and-board-energy) | How do the decode rate and the board's energy per token change with the power limit, and does depth 2 hold under a cap? | Depth 2 holds on the rate and on the energy at 420, 350, 280, 250 and 220 W. At 220 W the arms kept 0.8843 to 0.9003 of their rate at 420 W and took 0.6487 to 0.6898 of their energy per token (NVML's readings, ratios only). No setting changes. |
 | [N](#n-qwen4-against-qwen36-on-one-build) | How does Qwen4's file compare with Qwen3.6's, each without speculation and with MTP, on one build? | Qwen4's file decodes slower: 0.7583 of Qwen3.6's decode rate without speculation and 0.7223 at depth 2, both models' setting, each over its own responses (median 1,246 to 1,436 tokens for Qwen3.6, 590 to 639 for Qwen4); Qwen4's MTP gain is smaller (0.9525). These files, this host and build; no setting changes. |
-| [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests in flight? | Larger with thinking off: 1.5037 against 1.4567 with thinking on, a ratio of 1.0323. With requests in flight depth 2 stays faster, 1.2252 at two and 1.1873 at four while the server is full, but gains less than at one: 0.8942 and 0.8665 of that gain. The new file at depth 2 on Phase N's build; no setting changes. |
+| [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests in flight? | Larger with thinking off: 1.5037 against 1.4567 with thinking on, a ratio of 1.0323, each gain over its own state's text. With requests in flight depth 2 stays faster, 1.2252 at two and 1.1873 at four while the server is full, but gains less than at one: 0.8942 and 0.8665 of that gain. The new file at depth 2 on Phase N's build; no setting changes. |
 
 <a id="phase-l1"></a><a id="l1-results"></a>
 
@@ -1115,12 +1115,14 @@ found four more loops to the cap with units longer than the detector's 16
 characters, all on one prompt: two in the MTP arms, units of 17 and 20
 characters, and two in the baseline at four in flight, 35 and 34. Without the
 blocks that hold loops F1 is 1.2255 over 7 blocks and F2 1.1872 over 5, the
-same verdicts. Thinking off's responses were shorter (median 230 tokens
-against 624). The square took 5.94 h (unregistered), under the registered 6.8
-to 7.9 h. Two lines of the report and one rule were changed after the verdicts
-were read, and the longer-loop search is not registered; [the
-deviations](PREREGISTRATION.md#deviations-from-phase-ps-registration) list
-each. No setting changes.
+same verdicts. Had the detector read units of up to 20 characters, both MTP
+loops would have counted and no F would have been judged (unregistered).
+Thinking off's responses were shorter (median 230 tokens against 624). The
+square took 5.94 h (unregistered), under the registered 6.8 to 7.9 h. Two
+lines of the report and one rule were changed, and five described items added,
+after the verdicts were printed, and the longer-loop search is not registered;
+[the deviations](PREREGISTRATION.md#deviations-from-phase-ps-registration)
+list each. No setting changes.
 
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and

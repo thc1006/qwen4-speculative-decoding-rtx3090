@@ -473,7 +473,7 @@ class TheDriversArgv(unittest.TestCase):
                     self.assertIsNone(PC.server_problem(srv, arm, man, None, None))
                 with self.argv_only(PR.PC.NR):
                     why = PR.armrun_problem({"servers": [srv]}, arm, man, None, None, [])
-                    # str(): a None or another type fails the assertion here instead of raising
+                    # str(): no value raises here; a None, which names no problem, passes, as it should
                     self.assertFalse(str(why).startswith("its server"), why)
 
     def test_a_wrong_server_context_is_refused_and_tasksets_list_is_not_read_as_it(self):

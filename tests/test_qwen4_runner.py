@@ -480,7 +480,9 @@ def mutation_gate_problems(src: str) -> list[str]:
     plain `MUTATIONS = ...`, the first statement to name MUTATIONS; every later change a top-level
     `MUTATIONS += ...` before the guard; no top-level bare expression that names MUTATIONS (an `.append` or an
     `.extend` there); no change to MUTATIONS inside a compound statement at top level (an if, a loop, a with, a
-    try, a def or a class), where it would run on a condition, on a call or never."""
+    try, a match, a def or a class: any statement with a body), where it would run on a condition, on a call or
+    never. A walrus (`X = (MUTATIONS := [...])`) is a change wherever it stands. Beyond a static check: an alias
+    (`M = MUTATIONS; M.append(...)`) and `globals()`; neither is used, and the gate does not look for them."""
     import ast
     body = ast.parse(src).body
     out = []
@@ -499,6 +501,8 @@ def mutation_gate_problems(src: str) -> list[str]:
                 return True
             if isinstance(x, ast.Global) and "MUTATIONS" in x.names:
                 return True
+            if isinstance(x, ast.NamedExpr) and names(x.target):
+                return True
         return False
     guard = [i for i, n in enumerate(body) if isinstance(n, ast.If) and "__main__" in ast.unparse(n.test)]
     if guard != [len(body) - 1]:
@@ -515,14 +519,13 @@ def mutation_gate_problems(src: str) -> list[str]:
     for i, n in enumerate(body):
         if isinstance(n, ast.Expr) and names(n):
             out.append(f"line {n.lineno}: a bare expression names MUTATIONS")
-        elif isinstance(n, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try,
-                            ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and changes(n):
+        elif (hasattr(n, "body") or isinstance(n, ast.Match)) and changes(n):
             out.append(f"line {n.lineno}: MUTATIONS changes inside a {type(n).__name__}")
-        elif isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)) and changes(n):
+        elif changes(n):
             plain_one = i in plain
             plus = (isinstance(n, ast.AugAssign) and isinstance(n.op, ast.Add) and isinstance(n.target, ast.Name)
                     and n.target.id == "MUTATIONS")
-            if not (plain_one or plus):
+            if not (plain_one or plus) or any(isinstance(x, ast.NamedExpr) for x in ast.walk(n)):
                 out.append(f"line {n.lineno}: MUTATIONS changes other than by a plain `=` or a `+=`")
             if guard and i > guard[0]:
                 out.append(f"line {n.lineno}: MUTATIONS changes after the main guard")
@@ -573,12 +576,28 @@ class TheMutationGate(unittest.TestCase):
              "MUTATIONS changes inside a ClassDef"),
             (g.replace("MUTATIONS += [2]", "MUTATIONS[:0] = [2]"), "MUTATIONS changes other than by a plain `=` or a `+=`"),
             (g.replace("MUTATIONS += [2]", "MUTATIONS *= 2"), "MUTATIONS changes other than by a plain `=` or a `+=`"),
+            (g.replace("MUTATIONS += [2]", "X = (MUTATIONS := [9])"), "MUTATIONS changes other than by a plain `=` or a `+=`"),
+            (g.replace("MUTATIONS += [2]", "MUTATIONS += (MUTATIONS := [9])"),
+             "MUTATIONS changes other than by a plain `=` or a `+=`"),
+            (g.replace("MUTATIONS += [2]", "match 1:\n    case 1:\n        MUTATIONS += [2]"),
+             "MUTATIONS changes inside a Match"),
+            (g.replace("MUTATIONS += [2]", "try:\n    pass\nexcept* ValueError:\n    MUTATIONS += [2]"),
+             "MUTATIONS changes inside a TryStar"),
         ]
         for src, why in cases:
             with self.subTest(why=why, src=src[:80]):
                 self.assertNotEqual(src, g)
                 got = mutation_gate_problems(src)
                 self.assertTrue(any(why in x for x in got), got)
+
+
+def makes_cached(tree) -> bool:
+    """Whether a module's code calls Cached (by name or as an attribute): read from its syntax tree, so a string
+    that holds `Cached(` is not a call."""
+    import ast
+    return any(isinstance(x, ast.Call) and ((isinstance(x.func, ast.Attribute) and x.func.attr == "Cached")
+                                            or (isinstance(x.func, ast.Name) and x.func.id == "Cached"))
+               for x in ast.walk(tree))
 
 
 def cached_teardown_problems(tests_dir: Path) -> list[str]:
@@ -599,7 +618,9 @@ def cached_teardown_problems(tests_dir: Path) -> list[str]:
         return out
 
     def teardown(tree):
-        return next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "tearDownModule"), None)
+        # Python runs the last definition; two are refused, since the first would read as the one that runs
+        tds = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "tearDownModule"]
+        return tds[0] if len(tds) == 1 else None
 
     def reaches_g(mod: str, seen: tuple = ()) -> bool:
         if mod == "test_phase_g":
@@ -619,9 +640,7 @@ def cached_teardown_problems(tests_dir: Path) -> list[str]:
     for mod, tree in trees.items():
         if mod == "test_phase_g":
             continue
-        makes = any(isinstance(x, ast.Call) and ((isinstance(x.func, ast.Attribute) and x.func.attr == "Cached")
-                                                 or (isinstance(x.func, ast.Name) and x.func.id == "Cached"))
-                    for x in ast.walk(tree))
+        makes = makes_cached(tree)
         if makes and not reaches_g(mod):
             out.append(f"{mod}: makes a Cached kit and its tearDownModule does not end in tests.test_phase_g's")
     return out
@@ -641,9 +660,11 @@ class TheCachedTeardown(unittest.TestCase):
     def test_every_module_that_caches_a_kit_removes_its_scratch(self):
         self.assertEqual(cached_teardown_problems(ROOT / "tests"), [])
         # and the rule reads the modules that do: those that make one
+        import ast
         makers = [p.stem for p in sorted((ROOT / "tests").glob("test_*.py")) if p.stem != "test_phase_g"
-                  and "Cached(" in p.read_text(encoding="utf-8")]
-        self.assertGreaterEqual(len(makers), 7, makers)
+                  and makes_cached(ast.parse(p.read_text(encoding="utf-8")))]
+        self.assertEqual(makers, ["test_k_report", "test_phase_h", "test_phase_i", "test_phase_j", "test_phase_m",
+                                  "test_phase_n", "test_phase_p"])
 
     def test_a_module_that_does_not_is_named(self):
         good = self.files(test_phase_g=self.G, test_phase_n=self.N,
@@ -662,6 +683,9 @@ class TheCachedTeardown(unittest.TestCase):
                                     "    TN.tearDownModule()\n\n\n_C = TG.Cached(lambda: 0)\n"),
             "by name": ("from tests.test_phase_g import Cached\n\n\ndef tearDownModule():\n    pass\n\n\n"
                         "_C = Cached(lambda: 0)\n"),
+            "two teardowns, the first the good one": ("import tests.test_phase_g as TG\n\n\ndef tearDownModule():\n"
+                                                     "    TG.tearDownModule()\n\n\ndef tearDownModule():\n"
+                                                     "    pass\n\n\n_C = TG.Cached(lambda: 0)\n"),
         }
         for why, src in bad.items():
             with self.subTest(why=why):
