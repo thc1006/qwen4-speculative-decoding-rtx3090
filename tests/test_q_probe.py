@@ -110,7 +110,7 @@ class TheBodies(unittest.TestCase):
     def test_temperature_one_sends_the_files_defaults_and_the_seed(self):
         b = Q.body_for(self.rr, "n2p", [], seed=44)
         for k, v in {"temperature": 1.0, "top_k": 20, "top_p": 0.95, "min_p": 0.05, "seed": 44}.items():
-            self.assertEqual(b[k], v, k)
+            self.assertEqual(b.get(k), v, k)
         self.assertIs(b["cache_prompt"], False)
         self.assertEqual(Q.body_for(self.rr, "base_s43", [])["seed"], 43)
         self.assertNotIn("top_k", Q.body_for(self.rr, "n2t0", []))
@@ -165,7 +165,7 @@ class ThePlan(unittest.TestCase):
 
     def test_the_known_positives_are_planned(self):
         kp = [r for s in self.part("A") for r in s["requests"] if r["role"] == "param_kp"]
-        self.assertEqual([(r["top_k"], r["type"]) for r in kp], [(Q.PARAM_KP_TOP_K, "n2")])
+        self.assertEqual([(r.get("top_k"), r["type"]) for r in kp], [(Q.PARAM_KP_TOP_K, "n2")])
         bk = [s for s in self.part("B") if s.get("cond", "").startswith("kp_")]
         self.assertEqual(len(bk), 10)
         self.assertTrue(all(r["n_probs"] == 1 and Q.TYPES[r["type"]][2] == "t1" and r["type"] == "n2"
@@ -410,6 +410,12 @@ class PartE(unittest.TestCase):
         self.assertEqual(len(e["differ_from_n_baseline"]), 10)
         e = Q.check_e(self.rows(base), n2, base)
         self.assertFalse(e["kn_ok"])
+        # one text in ten unlike Phase N's is a failure, however many agree
+        mixed = self.rows(n2)
+        mixed[3] = self.rows(base)[3]
+        e = Q.check_e(mixed, n2, base)
+        self.assertEqual(len(e["equal_to_n"]), 9)
+        self.assertFalse(e["kn_ok"])
 
 
 class PartF(unittest.TestCase):
@@ -510,7 +516,7 @@ class TheGates(unittest.TestCase):
                 return 1, "sleep 1 (pid 9)"
             return 0, ""
         self.write("commit abc\nmode serial\nexit 0\nOK\n")
-        with self.assertRaises(Q.Refused):
+        with self.assertRaisesRegex(Q.Refused, "not quiet"):
             Q.gates(ENV, TheStop.RR, run)
         self.assertFalse(any("nvidia" in " ".join(c) or "m_models" in " ".join(c) for c in calls))
 
@@ -524,9 +530,9 @@ class TheGates(unittest.TestCase):
 class Card:
     """nvidia-settings, nvidia-smi and bench/gpu_state.sh as the clocks see them."""
 
-    def __init__(self, booted=True, restore_fails=False):
+    def __init__(self, booted=True, restore_fails=False, state_ok=True):
         self.core, self.mem = (100, 800) if booted else (0, 0)
-        self.restore_fails = restore_fails
+        self.restore_fails, self.state_ok = restore_fails, state_ok
         self.calls: list[list[str]] = []
 
     def __call__(self, cmd, timeout=60):
@@ -543,7 +549,7 @@ class Card:
             return 0, "2130, 9751\n"
         if cmd[:2] == ["bash", "bench/gpu_state.sh"]:
             if cmd[2] == "--expect":
-                return (0, "ok") if (self.core, self.mem) == (100, 800) else (1, "not as expected")
+                return (0, "ok") if (self.core, self.mem) == (100, 800) and self.state_ok else (1, "not as expected")
             return (0, "ok") if (self.core, self.mem) == (0, 0) and cmd[3] == "2130,9751" else (1, "not as expected")
         return 0, ""
 
@@ -572,6 +578,12 @@ class TheClocks(unittest.TestCase):
             c.zero()
         self.assertFalse(any("-a" in x for x in card.calls))
         self.assertTrue(c.restore())
+
+    def test_a_card_as_booted_but_at_another_limit_refuses_and_nothing_is_set(self):
+        card = Card(state_ok=False)
+        with self.assertRaisesRegex(Q.Refused, "gpu_state.sh --expect --limit 420"):
+            Q.Clocks(self.d, card).zero()
+        self.assertFalse(any("-a" in x for x in card.calls))
 
     def test_a_failed_restore_leaves_its_mark(self):
         card = Card(restore_fails=True)

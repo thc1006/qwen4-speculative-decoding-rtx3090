@@ -15478,7 +15478,7 @@ MUTATIONS += [
      _QT + 'TheGates.test_the_preflight'),
     ("QP13 the offsets are zeroed without the booted state confirmed", _QP,
      '        self.expect(["--expect", "--limit", str(LIMIT_W)], "gpu_state.txt")\n', '',
-     _QT + 'TheClocks.test_a_card_not_as_booted_refuses_and_nothing_is_set'),
+     _QT + 'TheClocks.test_a_card_as_booted_but_at_another_limit_refuses_and_nothing_is_set'),
     ("QP14 a failed restore leaves no mark", _QP,
      '            (self.out / "OFFSETS_NOT_RESTORED").write_text(',
      '            (self.out / "offsets_restore_note").write_text(',
