@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import d_report as D  # noqa: E402
 from tests import test_phase_d as TD  # noqa: E402
+from tests.descent import Adopted  # noqa: E402
 
 RUNNER = ROOT / "bench" / "retest_runner.py"
 CONTROL = ROOT / "bench" / "e_control.py"
@@ -1378,18 +1379,15 @@ class TheDriverRefusesABusyHost(unittest.TestCase):
         self.assertFalse((t / "repo" / "results").exists() and any((t / "repo" / "results").iterdir()))
 
     def test_a_loop_started_during_the_run_is_in_host_activity_without_its_command_line(self):
-        import signal as sg
         k = TD.TheDriverUnderStubs()
-        p, out, log, t = k.drive(modes={"sq1": "stray"})
-        try:
-            pid = int((t / "state" / "stray.pid").read_text())
-        finally:
-            f = t / "state" / "stray.pid"
-            if f.exists():
-                try:
-                    os.killpg(int(f.read_text()), sg.SIGKILL)
-                except ProcessLookupError:
-                    pass
+        # the loop the run leaves comes up to this process, and is stopped from here by descent, never by the
+        # pid its file names
+        with Adopted() as adopted:
+            try:
+                p, out, log, t = k.drive(modes={"sq1": "stray"})
+                pid = int((t / "state" / "stray.pid").read_text())
+            finally:
+                adopted.stop()
         self.assertEqual(p.returncode, 0, p.stderr)
         ha = (out / "HOST_ACTIVITY.txt").read_text()
         self.assertIn(f"at the end, the host itself: pid {pid} ppid ", ha)

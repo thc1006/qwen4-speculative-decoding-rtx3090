@@ -24,6 +24,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.descent import Adopted, end_session
+
 ROOT = Path(__file__).resolve().parents[1]
 PY = "/usr/bin/python3" if Path("/usr/bin/python3").exists() else sys.executable
 _SCRATCH: list[str] = []
@@ -83,23 +85,27 @@ def mt_token_counts() -> dict:
     return {hp[t][1]: R.MT_EXPECTED_TOKENS[t] for t in R.MT_IDS}
 
 
+# a fake still running when the run has ended is given this long to end by itself, as one its driver has
+# just killed does; one that still runs then, the run left
+GRACE = 5.0
 # a fake killed with SIGKILL dies when it next runs, which on a loaded host is not at once: alive_fakes
 # waits this long for one stop_fakes killed before it fails
 KILL_WAIT = 10.0
 
 
-def stop_fakes(state: Path) -> None:
-    """Every fake server started under `state` that still runs: KILL, each pid kept in `killed_by_kit`."""
-    for f in state.glob("argv_*.json"):
-        pid = int(f.stem.split("_")[1])
-        try:
-            if "fake_replay_server" not in Path(f"/proc/{pid}/cmdline").read_text(errors="replace"):
-                continue
-            os.kill(pid, signal.SIGKILL)
-            with (state / "killed_by_kit").open("a") as k:
-                k.write(f"{pid}\n")
-        except (OSError, ProcessLookupError):
-            pass
+def fake_pids(state: Path) -> list[int]:
+    return [int(f.stem.split("_")[1]) for f in state.glob("argv_*.json")]
+
+
+def stop_fakes(state: Path, adopted: Adopted) -> list[int]:
+    """What the run left below this process, given GRACE seconds to end by itself, is stopped by `adopted`,
+    by descent, never by pid file or name; the fake servers among it are kept in `left_by_run` under
+    `state`, which alive_fakes reports as left by the run. The fakes' pids."""
+    adopted.stop(grace=GRACE)
+    killed = sorted(pid for pid, cmd in adopted.stopped.items() if "fake_replay_server" in cmd)
+    with (state / "left_by_run").open("a") as k:
+        k.write("".join(f"{pid}\n" for pid in killed))
+    return killed
 
 
 def fake_runs(pid: int) -> bool:
@@ -113,11 +119,13 @@ def fake_runs(pid: int) -> bool:
 
 
 def alive_fakes(state: Path) -> list[int]:
-    """The fakes under `state` that still run and that stop_fakes did not kill. One it killed is given
-    KILL_WAIT seconds to die (gone, or a zombie); one that still runs after that fails the test."""
-    k = state / "killed_by_kit"
+    """The fakes under `state` the run left: those that still run, those stop_fakes had to kill, and those
+    that refused to start with no Adopted span above them. One it killed is given KILL_WAIT seconds to die
+    (gone, or a zombie); one that still runs after that fails the test."""
+    k = state / "left_by_run"
     killed = {int(x) for x in k.read_text().split()} if k.exists() else set()
-    out = [pid for pid in (int(f.stem.split("_")[1]) for f in state.glob("argv_*.json")) if fake_runs(pid)]
+    killed |= {int(u.name.split("_")[1]) for u in state.glob("unadopted_*")}
+    out = [pid for pid in fake_pids(state) if fake_runs(pid)]
     slow = [pid for pid in out if pid in killed]
     deadline = time.monotonic() + KILL_WAIT
     while slow and time.monotonic() < deadline:
@@ -125,7 +133,7 @@ def alive_fakes(state: Path) -> list[int]:
         slow = [pid for pid in slow if fake_runs(pid)]
     if slow:
         raise AssertionError(f"fakes {slow} were killed and still run {KILL_WAIT:.0f} s later")
-    return [pid for pid in out if pid not in killed]
+    return sorted(set(out) | killed)
 
 
 def wait_for(cond, limit: float = 60.0) -> bool:
@@ -247,6 +255,22 @@ esac
 '''
 
 
+def released_in_the_grace(w: int):
+    """The fake reading the pipe whose write end is `w` is let go at stop()'s first pause, which in its
+    grace comes before any kill: so it is alive when stop() begins and ends by itself within the grace.
+    With no grace, the first pause comes after the kills, and it is killed first."""
+    import types
+    import tests.descent as DS
+    let_go = []
+
+    def pause(secs):
+        if not let_go:
+            let_go.append(True)
+            os.close(w)
+        time.sleep(secs)
+    return mock.patch.object(DS, "time", types.SimpleNamespace(monotonic=time.monotonic, sleep=pause))
+
+
 class TheKitWaitsForAFakeItKilled(unittest.TestCase):
     """alive_fakes: a fake stop_fakes killed is given time to die, and one that does not die fails loudly;
     a fake it did not kill is alive. A fake stood in for by its argv file and its successive states."""
@@ -255,14 +279,14 @@ class TheKitWaitsForAFakeItKilled(unittest.TestCase):
         state = scratch()
         (state / "argv_4242.json").write_text("[]")
         if killed:
-            (state / "killed_by_kit").write_text("4242\n")
+            (state / "left_by_run").write_text("4242\n")
         seq = iter(states)
         return state, mock.patch.object(sys.modules[__name__], "fake_runs", lambda pid: next(seq, False))
 
     def test_a_killed_fake_still_dying_is_waited_for(self):
         state, runs = self.state([True, True, True, False], killed=True)
         with runs:
-            self.assertEqual(alive_fakes(state), [])
+            self.assertEqual(alive_fakes(state), [4242])
 
     def test_a_killed_fake_that_never_dies_fails_loudly(self):
         state, runs = self.state([True] * 1000, killed=True)
@@ -274,6 +298,37 @@ class TheKitWaitsForAFakeItKilled(unittest.TestCase):
         state, runs = self.state([True] * 1000, killed=False)
         with runs:
             self.assertEqual(alive_fakes(state), [4242])
+
+    def test_a_fake_left_running_is_killed_and_named_and_one_ending_by_itself_is_not(self):
+        # what the run left is found by descent; the known negative is a fake by name and by its argv
+        # file, started by the test before the run
+        state = scratch()
+        pidf = state / "pids"
+        code = "import sys, time; time.sleep(float(sys.argv[1]))"
+        # the fake that ends by itself reads a pipe whose write end only this process holds, until stop()
+        # is in its grace and closes it
+        r, w = os.pipe()
+        wait = "import os, sys; os.read(int(sys.argv[1]), 1)"
+        bystander = subprocess.Popen([PY, "-c", code, "60", "fake_replay_server"])
+        try:
+            with Adopted() as adopted:
+                run = subprocess.Popen(["sh", "-c", f'{PY} -c "{code}" 60 fake_replay_server & a=$!; '
+                                                    f'{PY} -c "{wait}" {r} fake_replay_server & echo $a $! > {pidf}'], pass_fds=(r,))
+                os.close(r)
+                self.assertEqual(run.wait(10), 0)
+                left, ending = (int(x) for x in pidf.read_text().split())
+                for pid in (left, ending, bystander.pid):
+                    (state / f"argv_{pid}.json").write_text("[]")
+                self.assertTrue(wait_for(lambda: fake_runs(left), 10))
+                with mock.patch.object(sys.modules[__name__], "GRACE", 5.0), released_in_the_grace(w):
+                    self.assertEqual(stop_fakes(state, adopted), [left])
+            self.assertFalse(fake_runs(left))
+            self.assertNotIn(ending, adopted.stopped)
+            self.assertTrue(fake_runs(bystander.pid), "a fake the run did not start was killed")
+        finally:
+            bystander.kill()
+            bystander.wait()
+        self.assertEqual(alive_fakes(state), [left])
 
 
 class Kit:
@@ -312,10 +367,12 @@ class Kit:
         e = {k: v for k, v in e.items() if v is not None}
         argv = [PY, str(ROOT / "bench" / "prefill_replay.py"), "--out", str(self.out), "--lock", str(self.lock),
                 "--xid-wait-s", "1", *args]
-        try:
-            return subprocess.run(argv, env=e, capture_output=True, text=True, timeout=timeout, **popen)
-        finally:
-            stop_fakes(self.state)
+        # what the run leaves becomes this process's child, and is stopped from below it
+        with Adopted() as adopted:
+            try:
+                return subprocess.run(argv, env=e, capture_output=True, text=True, timeout=timeout, **popen)
+            finally:
+                stop_fakes(self.state, adopted)
 
     def rows(self):
         return jsonl(self.out / "requests.jsonl")
@@ -328,6 +385,70 @@ class Kit:
 
     def servers_started(self) -> int:
         return len(list(self.state.glob("argv_*.json")))
+
+
+class TheFakeRefusesWithNoSpanAbove(unittest.TestCase):
+    """fake_replay_server starts only below a process with an Adopted span open; one with none above it
+    refuses, and alive_fakes names it. The known negative: the same server below a span, with a shell
+    between."""
+
+    def test_a_fake_with_no_span_above_refuses_and_is_named(self):
+        k = Kit()
+        p = subprocess.Popen([str(k.server), "--port", str(free_port())], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.PIPE, text=True)
+        try:
+            _, err = p.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            # this process's own child, not yet reaped: its pid is still its own
+            p.kill()
+            p.communicate()
+            self.fail("the fake with no span above it ran on")
+        self.assertEqual(p.returncode, 3, err)
+        self.assertIn("refused", err)
+        (u,) = k.state.glob("unadopted_*")
+        self.assertEqual(alive_fakes(k.state), [int(u.name.split("_")[1])])
+        self.assertEqual(list(k.state.glob("argv_*.json")), [])
+
+    def test_a_fake_below_a_span_starts(self):
+        k = Kit()
+        with Adopted() as adopted:
+            try:
+                q = subprocess.Popen(["sh", "-c", f'"{k.server}" --port {free_port()}; :'],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                started = wait_for(lambda: list(k.state.glob("argv_*.json")) != [], 30)
+            finally:
+                adopted.stop()
+                q.wait()
+        self.assertTrue(started, "the fake below a span did not start")
+        self.assertEqual(list(k.state.glob("unadopted_*")), [])
+
+
+
+class TheFakesCountIsTakenUnderALock(unittest.TestCase):
+    """fake_replay_server's die, drop and hang budgets: read and written by a server's handler threads at
+    once. A count read while another writes it in place reads as empty; the step holds the state's lock,
+    which another process, asking without waiting, is refused while the count is written."""
+
+    def test_another_process_is_refused_the_lock_while_the_count_is_written(self):
+        sys.path.insert(0, str(ROOT / "tests"))
+        try:
+            import fake_replay_server as FR
+        finally:
+            sys.path.remove(str(ROOT / "tests"))
+        state = scratch()
+        st = FR.State({"state": str(state)})
+        probe = ("import fcntl, sys\nf = open(sys.argv[1], 'a')\n"
+                 "try:\n    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept BlockingIOError:\n    sys.exit(3)\n")
+        real, rc = Path.write_text, []
+
+        def write_text(path, data, *a, **kw):
+            if path.name == "count_die" and not rc:
+                rc.append(subprocess.run([PY, "-c", probe, str(state / "count.lock")], timeout=60).returncode)
+            return real(path, data, *a, **kw)
+        with mock.patch.object(Path, "write_text", write_text):
+            self.assertTrue(st.take("die", 2))
+        self.assertEqual(rc, [3], "another process took the lock while the count was written")
+        self.assertEqual((state / "count_die").read_text(), "1")
 
 
 QUICK = ["--synth", "120,180,10"]           # seven synthetic prompts: a block of 14
@@ -740,23 +861,24 @@ class TheReplayAgainstAFakeServer(unittest.TestCase):
         e = {"PATH": f"{k.bin}:/usr/bin:/bin", "HOME": str(k.t), "REPLAY_LOCK_PID": str(os.getpid()),
              "LLAMA_SERVER_BIN": str(k.server), "MODEL_TARGET": "/x/m.gguf", **PHASE_E_ENV,
              "BENCH_PIN_CPUS": "", "BENCH_PORT": str(k.port)}
-        proc = subprocess.Popen([PY, str(ROOT / "bench" / "prefill_replay.py"), "--out", str(k.out),
-                                 "--lock", str(k.lock), *QUICK, "--budget-s", "100"], env=e,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        try:
-            for _ in range(300):
-                if k.rows():
-                    break
-                time.sleep(0.1)
-            self.assertTrue(k.rows())
-            proc.send_signal(signal.SIGTERM)
-            proc.communicate(timeout=60)
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.communicate()
-            pids = alive_fakes(k.state)
-            stop_fakes(k.state)
+        with Adopted() as adopted:
+            proc = subprocess.Popen([PY, str(ROOT / "bench" / "prefill_replay.py"), "--out", str(k.out),
+                                     "--lock", str(k.lock), *QUICK, "--budget-s", "100"], env=e,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                for _ in range(300):
+                    if k.rows():
+                        break
+                    time.sleep(0.1)
+                self.assertTrue(k.rows())
+                proc.send_signal(signal.SIGTERM)
+                proc.communicate(timeout=60)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate()
+                pids = alive_fakes(k.state)
+                stop_fakes(k.state, adopted)
         self.assertEqual(pids, [])
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("signal", json.loads((k.out / "REPLAY_STOPPED.json").read_text())["reason"])
@@ -823,24 +945,27 @@ def run_bounded(argv, env, limit, on_start=None, stderr=subprocess.PIPE, stdout=
     """The driver in a session of its own, killed with that session when it ends or times out."""
     p = subprocess.Popen(argv, env=kit_tmpdir(argv, env), stdout=stdout, stderr=stderr, text=True,
                          start_new_session=True)
-    timed_out = False
-    try:
-        if on_start:
-            on_start(p)
-        out, err = p.communicate(timeout=limit)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(p.pid, signal.SIGKILL)
-    if timed_out:
-        p.communicate()
-        return None
-    return subprocess.CompletedProcess(argv, p.returncode, out, err)
+    # the session's group is killed before the driver is reaped, while its id is still the driver's
+    out, err, timed_out = end_session(p, limit, on_start)
+    return None if timed_out else subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
+def sampler_env(runs: Path) -> re.Pattern:
+    """The environment entry of a GPU sampler writing telemetry into a run under `runs`, and of its children."""
+    return re.compile(rb"\0BENCH_TELEMETRY_OUT=" + re.escape(str(runs).encode()) + rb"/[^/\0]+/telemetry\.csv\0")
+
+
+def outlived(adopted: Adopted, runs: Path) -> list[int]:
+    """The pids among those `adopted` stopped whose environment makes them a GPU sampler of a run under
+    `runs`, or one of its children: a sampler the driver left."""
+    want = sampler_env(runs)
+    return sorted(pid for pid, e in adopted.environ.items() if want.search(b"\0" + e))
 
 
 def samplers(runs: Path) -> list[int]:
-    """The pids whose environment writes telemetry into a run under `runs`: the GPU sampler and its children."""
-    want = re.compile(rb"\0BENCH_TELEMETRY_OUT=" + re.escape(str(runs).encode()) + rb"/[^/\0]+/telemetry\.csv\0")
+    """The pids whose environment writes telemetry into a run under `runs`: the GPU sampler and its children.
+    It reads the host's processes: an assertion's, never a kill's."""
+    want = sampler_env(runs)
     pids = []
     for d in Path("/proc").iterdir():
         if d.name.isdigit():
@@ -876,7 +1001,8 @@ class TheDriverUnderStubs(unittest.TestCase):
         repo = t / "repo"
         for f in ("bench/run_replay.sh", "bench/prefill_replay.py", "bench/retest_runner.py", "bench/gpu_state.sh",
                   "bench/gpu_telemetry.sh", "bench/quiet_host.py", "bench/vram_temp.py",
-                  "bench/prompts/mt_bench_question.jsonl", "tests/fake_replay_server.py", "PREREGISTRATION.md"):
+                  "bench/prompts/mt_bench_question.jsonl", "tests/fake_replay_server.py", "tests/descent.py",
+                  "PREREGISTRATION.md"):
             (repo / f).parent.mkdir(parents=True, exist_ok=True)
             (repo / f).write_text((ROOT / f).read_text())
         port = free_port()
@@ -911,11 +1037,12 @@ class TheDriverUnderStubs(unittest.TestCase):
 
     def drive(self, k, args, on_start=None, **env):
         e = {"HOME": str(k.t), "PATH": f"{k.bin}:/usr/bin:/bin", **env}
-        try:
-            p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), *args], e, self.limit, on_start)
-        finally:
-            leftover = alive_fakes(k.state)
-            stop_fakes(k.state)
+        with Adopted() as adopted:
+            try:
+                p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), *args], e, self.limit, on_start)
+            finally:
+                leftover = alive_fakes(k.state)
+                stop_fakes(k.state, adopted)
         if p is None:
             self.fail(f"the driver did not finish within {self.limit} s")
         self.assertEqual(leftover, [], "a fake server outlived the driver")
@@ -1349,17 +1476,18 @@ class TheZeroedOffsets(unittest.TestCase):
         os.close(r)
         e = {"HOME": str(k.t), "PATH": f"{k.bin}:/usr/bin:/bin"}
         runs = k.repo / "results" / "diag"
-        try:
-            p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), "--zero-offsets", *QUICK,
-                             "--budget-s", "100"], e, self.limit, on_start=self.term_when_running(k, signal.SIGINT),
-                            stderr=w)
-        finally:
-            os.close(w)
-            stop_fakes(k.state)
-            left = samplers(runs)
-            for pid in left:
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(pid, signal.SIGKILL)
+        # what the driver leaves is stopped from below; a sampler among it is one the driver left
+        with Adopted() as adopted:
+            try:
+                p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), "--zero-offsets", *QUICK,
+                                 "--budget-s", "100"], e, self.limit,
+                                on_start=self.term_when_running(k, signal.SIGINT), stderr=w)
+            finally:
+                os.close(w)
+                stop_fakes(k.state, adopted)
+                _, rest = adopted.stop()
+        left = outlived(adopted, runs)
+        self.assertEqual(rest, [], "processes the driver started are still running")
         self.assertIsNotNone(p, f"the driver did not finish within {self.limit} s")
         self.assertEqual(p.returncode, 130, p.stdout)
         self.assertEqual(left, [], "the GPU sampler outlived the driver")
@@ -1380,17 +1508,17 @@ class TheZeroedOffsets(unittest.TestCase):
         os.close(r)
         e = {"HOME": str(k.t), "PATH": f"{k.bin}:/usr/bin:/bin"}
         runs = k.repo / "results" / "diag"
-        try:
-            p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), "--zero-offsets", *QUICK,
-                             "--requests", "1"], e, self.limit, stderr=w)
-        finally:
-            os.close(w)
-            stop_fakes(k.state)
-            # the sampler runs in a session of its own: whatever the driver did, none is left
-            left = samplers(runs)
-            for pid in left:
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(pid, signal.SIGKILL)
+        # the sampler runs in a session of its own: whatever the driver did, it is stopped from below
+        with Adopted() as adopted:
+            try:
+                p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), "--zero-offsets", *QUICK,
+                                 "--requests", "1"], e, self.limit, stderr=w)
+            finally:
+                os.close(w)
+                stop_fakes(k.state, adopted)
+                _, rest = adopted.stop()
+        left = outlived(adopted, runs)
+        self.assertEqual(rest, [], "processes the driver started are still running")
         self.assertIsNotNone(p, f"the driver did not finish within {self.limit} s")
         self.assertEqual(p.returncode, 3, p.stdout)
         self.assertEqual(left, [], "the GPU sampler outlived the driver")
@@ -1408,16 +1536,16 @@ class TheZeroedOffsets(unittest.TestCase):
         os.close(r)
         e = {"HOME": str(k.t), "PATH": f"{k.bin}:/usr/bin:/bin"}
         runs = k.repo / "results" / "diag"
-        try:
-            p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), "--zero-offsets", *QUICK,
-                             "--requests", "1"], e, self.limit, stdout=w)
-        finally:
-            os.close(w)
-            stop_fakes(k.state)
-            left = samplers(runs)
-            for pid in left:
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(pid, signal.SIGKILL)
+        with Adopted() as adopted:
+            try:
+                p = run_bounded(["bash", str(k.repo / "bench" / "run_replay.sh"), "--zero-offsets", *QUICK,
+                                 "--requests", "1"], e, self.limit, stdout=w)
+            finally:
+                os.close(w)
+                stop_fakes(k.state, adopted)
+                _, rest = adopted.stop()
+        left = outlived(adopted, runs)
+        self.assertEqual(rest, [], "processes the driver started are still running")
         self.assertIsNotNone(p, f"the driver did not finish within {self.limit} s")
         self.assertEqual(left, [], "the GPU sampler outlived the driver")
         (out,) = runs.glob("xid_replay_*")

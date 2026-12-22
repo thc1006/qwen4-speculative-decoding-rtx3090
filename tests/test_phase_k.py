@@ -13,11 +13,11 @@ five or all four.
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import json
 import os
 import re
 import shutil
+import ctypes
 import signal
 import subprocess
 import sys
@@ -31,6 +31,7 @@ import tests.test_phase_g as TG
 import tests.test_phase_h as TH
 import tests.test_phase_m as TM
 import tests.test_prefill_replay as TR
+from tests.descent import Adopted, adopted_ancestor, holds_mark, signal_descendant, stat
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = TG.PY
@@ -91,9 +92,13 @@ K_NVS = TR.NVS_STUB.replace('''        echo "$kind $2" >> "$S/nvs_assign.log"
 assert K_NVS != TR.NVS_STUB
 K_NVSMI = r'''#!/bin/bash
 S="@STATE@"
-pl=$(cat "$S/power_limit" 2>/dev/null || echo 420.00)
+# the two limits side by side are read together, under the fake card's lock
+case "$*" in
+  *enforced.power.limit*) read -r pl e0 <<< "$("@PY@" "@FAKECARD@" limits)" ;;
+  *) pl=$(cat "$S/power_limit" 2>/dev/null || echo 420.00) ;;
+esac
 [ -e "$S/pl_off_${pl%.*}" ] && pl="$(( ${pl%.*} + 5 )).00"
-epl() { local e; e=$("@PY@" "@FAKECARD@" enforced); [ -e "$S/smi_off_${e%.*}" ] && e="$(( ${e%.*} + 5 )).00"; echo "$e"; }
+epl() { local e=$e0; [ -e "$S/smi_off_${e%.*}" ] && e="$(( ${e%.*} + 5 )).00"; echo "$e"; }
 echo "$*" >> "$S/nvsmi.log"
 case "$*" in
   *-l\ *|*-l) echo "timestamp, index, memory.used [MiB], utilization.gpu [%], clocks.current.graphics [MHz], clocks.current.sm [MHz], power.draw [W], temperature.gpu, pstate, clocks_event_reasons.active"
@@ -125,6 +130,15 @@ def add_to_phase_k(reg: str, text: str) -> str:
     return head.rstrip("\n") + "\n" + text + ("\n" + tail if tail else "\n")
 
 
+
+def tearDownModule():
+    # the kits here are other modules': their scratch directories go when this module ends too, or a
+    # run of this module alone leaves them
+    for mod in (TG, TH, TM, TR):
+        with contextlib.suppress(AttributeError):
+            mod.tearDownModule()
+
+
 class Card:
     """A scratch directory with the fake card's state and the stubs on PATH."""
 
@@ -153,6 +167,73 @@ class Card:
     def active(self):
         with mock.patch.dict(os.environ, {"FAKE_CARD_STATE": str(self.state)}):
             yield FC.Card()
+
+
+# ---- the fake card under readers in other processes ---------------------------------------
+class TheFakeCardsFilesUnderConcurrentReaders(unittest.TestCase):
+    """The sampler, bench/k_power.py and the fake nvidia-smi read and write the card's files at once. A
+    reader that comes while one is written reads a whole value, and the enforced limit's
+    read-modify-write runs one process at a time. The whole suite run in two worktrees at once failed in
+    both on a limit that never follows reading back as followed: an empty `enforced` file, caught in the
+    middle of an in-place write, is read as its default, the limit just set, and the read writes that
+    back. The write in progress is stood in for by opening the file for writing and holding it there."""
+
+    def mid_write(self, then):
+        """Each write of a card file opened (emptied, as an in-place write leaves it) and held while
+        `then` runs, once."""
+        real, done = Path.write_text, []
+
+        def write_text(path, data, *a, **kw):
+            with open(path, "w"):
+                if not done:
+                    done.append(then())
+            return real(path, data, *a, **kw)
+        return mock.patch.object(Path, "write_text", write_text), done
+
+    def test_a_read_in_the_middle_of_a_write_reads_a_whole_value(self):
+        c = Card()
+        c.put(power_limit="350.00", enforced="420.00", lag_left=0, never_350="")
+        patch, seen = self.mid_write(lambda: (c.state / "enforced").read_text())
+        with c.active(), patch:
+            got = FC.enforced_w()
+        self.assertEqual((got, seen), (420.0, ["420.00\n"]))
+        self.assertEqual(c.get("enforced"), "420.00")
+
+    def test_the_two_limits_are_read_under_one_hold_of_the_lock(self):
+        # the fake nvidia-smi prints power.limit and enforced.power.limit side by side: another process
+        # asks for the lock, without waiting, as the limit set is read, and is refused
+        probe = ("import fcntl, sys\nf = open(sys.argv[1], 'a')\n"
+                 "try:\n    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept BlockingIOError:\n    sys.exit(3)\n")
+        c = Card()
+        c.put(power_limit="350.00", enforced="420.00", lag_left=0)
+        real, rc = FC._get, []
+
+        def get(name, default):
+            if name == "power_limit" and not rc:
+                rc.append(subprocess.run([PY, "-c", probe, str(c.state / ".lock")], timeout=60).returncode)
+            return real(name, default)
+        with c.active(), mock.patch.object(FC, "_get", get):
+            got = FC.limits()
+        self.assertEqual(rc, [3], "another process took the card's lock as the limit set was read")
+        self.assertEqual(got, "350.00 350.00")
+        # and the fake nvidia-smi prints that one reading
+        p = subprocess.run(["bash", str(c.bin / "nvidia-smi"), "--query-gpu=power.limit,enforced.power.limit",
+                            "--format=csv,noheader,nounits"], env=c.env(), capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.stdout, "350.00, 350.00\n", p.stderr)
+
+    def test_a_read_modify_write_holds_the_cards_lock(self):
+        # another process, asking for the lock without waiting, while the read or the set writes
+        probe = ("import fcntl, sys\nf = open(sys.argv[1], 'a')\n"
+                 "try:\n    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept BlockingIOError:\n    sys.exit(3)\n")
+        for step in ("enforced_w", "set_limit"):
+            with self.subTest(step=step):
+                c = Card()
+                c.put(power_limit="350.00", enforced="420.00", lag_left=2, lag=2)
+                patch, rc = self.mid_write(
+                    lambda: subprocess.run([PY, "-c", probe, str(c.state / ".lock")], timeout=60).returncode)
+                with c.active(), patch:
+                    FC.enforced_w() if step == "enforced_w" else FC.set_limit(300)
+                self.assertEqual(rc, [3], "another process took the card's lock in the middle of a write")
 
 
 # ---- bench/gpu_state.sh --limit --------------------------------------------------------
@@ -1636,14 +1717,9 @@ class TheDriverRunsK1(unittest.TestCase):
     RUN = "k1"
 
     def drive(self, k, **kw):
-        # whatever the driver leaves (a sampler, an orphaned fake server) becomes this process's child and
-        # is stopped from here; nothing is looked for by name
-        with Adopted() as adopted:
-            try:
-                return TG.TheDriverZeroesTheOffsets.drive(self, k, **kw)
-            finally:
-                self.drive_stopped, left = adopted.stop()
-                self.assertEqual(left, [], "processes the driver started are still running")
+        # phase G's: whatever the driver leaves (a sampler, an orphaned fake server) is stopped from below
+        # and kept in self.drive_stopped; nothing is looked for by name
+        return TG.TheDriverZeroesTheOffsets.drive(self, k, **kw)
 
     def when_running(self, k, then):
         def go(proc):
@@ -1876,7 +1952,7 @@ class TheDriverRunsK1(unittest.TestCase):
 
                 def then(proc, sig=sig, k=k):
                     out = TG.wait_until(lambda: k.runs(), 5) and k.runs()[0]
-                    os.kill(int((out / ".pids" / "ksampler").read_text()), sig)
+                    signal_descendant(int((out / ".pids" / "ksampler").read_text()), sig)
                 p, out = self.drive(k, modes={"b02": "sleep"}, on_start=self.when_running(k, then))
                 self.assertEqual(p.returncode, 2, p.stderr)
                 self.assertIn(why, (out / "STOPPED.txt").read_text())
@@ -2008,128 +2084,6 @@ k_state() { :; }
 """
 
 
-class Adopted:
-    """While open, this process is a child subreaper: a process it started whose parent dies becomes its
-    child, not init's. stop() kills, by pidfd with the parent checked, every descendant that was not one
-    before it opened, reaps them, and returns what it stopped and what is left; none is looked for
-    anywhere but below this process.
-
-    While it is open a thread reaps each orphan as it ends: a zombie left on this process would read as
-    alive to a driver that waits for its session to empty (`pgrep -s`), and the driver would wait for
-    good. A zombie child is reaped, by its pid, when it was first seen below another parent (keyed by
-    pid and start time), or when it is in a session it does not lead and that is not this process's:
-    one born and orphaned between two looks is seen first as a child. A child this process forked
-    itself, which a Popen waits for, is in this process's session or leads one of its own (a Popen
-    with start_new_session), and is never reaped here."""
-    PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER = 36, 37
-
-    def __init__(self, interval: float = 0.02):
-        self.interval = interval
-
-    def __enter__(self):
-        self.libc = ctypes.CDLL(None, use_errno=True)
-        was = ctypes.c_int()
-        if self.libc.prctl(self.PR_GET_CHILD_SUBREAPER, ctypes.byref(was), 0, 0, 0) != 0:
-            raise OSError(ctypes.get_errno(), "PR_GET_CHILD_SUBREAPER")
-        self.was = was.value
-        self.before = {pid for pid, _ in self.below()}
-        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
-            raise OSError(ctypes.get_errno(), "PR_SET_CHILD_SUBREAPER")
-        self.first_parent: dict[tuple[int, str], int] = {}
-        self.ending = threading.Event()
-        self.reaper = threading.Thread(target=self.reap_orphans, daemon=True)
-        self.reaper.start()
-        return self
-
-    def __exit__(self, *exc):
-        self.end_reaper()
-        self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, self.was, 0, 0, 0)
-
-    def end_reaper(self) -> None:
-        self.ending.set()
-        self.reaper.join()
-
-    @staticmethod
-    def stat(pid: int) -> list[str] | None:
-        """/proc/PID/stat from the state on: [state, ppid, ...]; field 22, the start time, is [19]."""
-        try:
-            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-        except (OSError, IndexError):
-            return None
-
-    def reap_orphans(self) -> None:
-        me, my_sid = os.getpid(), os.getsid(0)
-        while not self.ending.wait(self.interval):
-            for pid, parent in self.below():
-                st = self.stat(pid)
-                if pid in self.before or st is None or len(st) < 20:
-                    continue
-                key = (pid, st[19])
-                first = self.first_parent.setdefault(key, parent)
-                foreign = int(st[3]) not in (pid, my_sid)
-                if parent == me and st[0] == "Z" and (first != me or foreign):
-                    with contextlib.suppress(ChildProcessError):
-                        os.waitpid(pid, os.WNOHANG)
-
-    @staticmethod
-    def children(pid: int) -> list[int]:
-        out = []
-        with contextlib.suppress(OSError):
-            for t in Path(f"/proc/{pid}/task").iterdir():
-                with contextlib.suppress(OSError):
-                    out += [int(c) for c in (t / "children").read_text().split()]
-        return out
-
-    def below(self) -> list[tuple[int, int]]:
-        """(pid, parent) for every descendant of this process, its own children first."""
-        out, todo = [], [os.getpid()]
-        while todo:
-            parent = todo.pop(0)
-            for c in self.children(parent):
-                out.append((c, parent))
-                todo.append(c)
-        return out
-
-    @staticmethod
-    def cmdline(pid: int) -> str:
-        try:
-            return Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
-        except OSError:
-            return ""
-
-    def stop(self, secs: float = 10.0) -> tuple[list[str], list[str]]:
-        self.end_reaper()
-        stopped: dict[int, str] = {}
-        deadline = time.monotonic() + secs
-        while True:
-            new = [(pid, parent) for pid, parent in self.below() if pid not in self.before]
-            if not new or time.monotonic() >= deadline:
-                break
-            for pid, parent in new:
-                try:
-                    fd = os.pidfd_open(pid)
-                except OSError:
-                    continue
-                try:
-                    st = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-                    if int(st[1]) == parent:
-                        stopped.setdefault(pid, self.cmdline(pid))
-                        if st[0] != "Z":
-                            signal.pidfd_send_signal(fd, signal.SIGKILL)
-                except (OSError, IndexError, ValueError):
-                    pass
-                finally:
-                    os.close(fd)
-            # this process's own children are reaped here, each by its pid, never any other
-            for pid, parent in new:
-                if parent == os.getpid():
-                    with contextlib.suppress(ChildProcessError):
-                        os.waitpid(pid, os.WNOHANG)
-            time.sleep(0.05)
-        left = [f"pid {pid}: {self.cmdline(pid)[:100]}" for pid, _ in self.below() if pid not in self.before]
-        return sorted(stopped.values()), left
-
-
 class TheAdoptedReaper(unittest.TestCase):
     """Adopted reaps an orphan that ended, even one it first saw as its own child, and never a child this
     process forked: those report their own exit codes to their Popen."""
@@ -2151,6 +2105,197 @@ class TheAdoptedReaper(unittest.TestCase):
             gone = not Path(f"/proc/{orphan}").exists()
             adopted.stop()
         self.assertTrue(gone, "the orphan, first seen as this process's child, was left a zombie")
+
+    def test_only_a_process_the_test_names_in_keep_is_spared(self):
+        d = TG.scratch()
+        pidf = d / "orphan.pid"
+        keep: list[int] = []
+        with Adopted(keep=keep) as adopted:
+            # the test's own, in a session of its own, with a child below it, named after the span opened
+            own = subprocess.Popen(["sh", "-c", "sleep 60 & wait"], start_new_session=True)
+            keep.append(own.pid)
+            # also the test's own, also in a session of its own, but not named: stopped
+            other = subprocess.Popen(["sh", "-c", "sleep 61 & wait"], start_new_session=True)
+            # an orphan leading a session of its own, never seen below another parent
+            lead = subprocess.Popen(["sh", "-c", f"setsid sleep 62 & echo $! > {pidf}"])
+            self.assertEqual(lead.wait(10), 0)
+            orphan = int(pidf.read_text())
+            stopped, left = adopted.stop()
+        try:
+            self.assertEqual(left, [])
+            self.assertIn(orphan, adopted.stopped, stopped)
+            self.assertNotIn(own.pid, adopted.stopped, stopped)
+            self.assertFalse(Path(f"/proc/{orphan}").exists() and "Z" not in Path(f"/proc/{orphan}/stat").read_text(),
+                             "the orphan the test did not start was left")
+            self.assertIn(other.pid, adopted.stopped, "a process the test did not name was spared")
+            self.assertIsNone(own.poll(), "the process the test named was stopped")
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(own.pid, signal.SIGKILL)
+            own.wait()
+
+    def test_what_ends_within_the_grace_is_not_stopped(self):
+        d = TG.scratch()
+        pidf = d / "pids"
+        with Adopted() as adopted:
+            lead = subprocess.Popen(["sh", "-c", f"setsid sleep 0.5 & a=$!; setsid sleep 60 & echo $a $! > {pidf}"])
+            self.assertEqual(lead.wait(10), 0)
+            ending, staying = (int(x) for x in pidf.read_text().split())
+            stopped, left = adopted.stop(grace=3.0)
+        self.assertEqual(left, [])
+        self.assertEqual(sorted(adopted.stopped), [staying], adopted.stopped)
+        self.assertEqual(stopped, ["sleep 60"])
+        self.assertNotIn(ending, adopted.stopped)
+
+    def test_a_popen_not_yet_waited_for_keeps_its_returncode(self):
+        with Adopted() as adopted:
+            ended = subprocess.Popen(["sh", "-c", "exit 7"])
+            running = subprocess.Popen(["sleep", "60"])
+            # the first has ended, unreaped, before stop(); the reaper has had time to look at it
+            self.assertTrue(TG.wait_until(lambda: (stat(ended.pid) or ["Z"])[0] == "Z", 10))
+            time.sleep(0.2)
+            stopped, left = adopted.stop()
+        self.assertEqual(left, [])
+        self.assertIn("sleep 60", stopped)
+        # each Popen reaps its own child, with its real code
+        self.assertEqual((ended.wait(10), running.wait(10)), (7, -signal.SIGKILL))
+
+    def test_a_span_left_by_an_exception_stops_what_is_left(self):
+        d = TG.scratch()
+        pidf = d / "orphan.pid"
+        with self.assertRaisesRegex(RuntimeError, "mid-span"):
+            with Adopted() as adopted:
+                lead = subprocess.Popen(["sh", "-c", f"setsid sleep 60 & echo $! > {pidf}"])
+                self.assertEqual(lead.wait(10), 0)
+                raise RuntimeError("mid-span")
+        orphan = int(pidf.read_text())
+        self.assertIn(orphan, adopted.stopped)
+        self.assertEqual(adopted.stopped_at_exit[1], [])
+        self.assertFalse((stat(orphan) or ["Z"])[0] != "Z", "the orphan outlived the span")
+
+    def test_a_span_that_cannot_bind_its_mark_leaves_nothing_open(self):
+        libc = ctypes.CDLL(None, use_errno=True)
+
+        def flag():
+            v = ctypes.c_int()
+            libc.prctl(Adopted.PR_GET_CHILD_SUBREAPER, ctypes.byref(v), 0, 0, 0)
+            return v.value
+        was = flag()
+        with mock.patch("tests.descent.socket.socket.bind", side_effect=OSError("bind refused")):
+            with self.assertRaisesRegex(OSError, "bind refused"):
+                Adopted().__enter__()
+        self.assertEqual((flag(), Adopted._spans, Adopted._mark), (was, 0, None))
+        self.assertFalse(holds_mark(os.getpid()))
+
+    def test_a_fork_inside_a_span_does_not_keep_the_mark(self):
+        r, w = os.pipe()
+        keep: list[int] = []
+        with Adopted(keep=keep) as span:
+            child = os.fork()
+            if child == 0:
+                # the child holds the pipe until the parent closes it: alive while the span ends
+                os.close(w)
+                os.read(r, 1)
+                os._exit(0)
+            os.close(r)
+            # the test's own child, alive past the span's end
+            keep.append(child)
+            span.stop()
+        try:
+            self.assertFalse(holds_mark(os.getpid()), "a forked child kept the mark of a span that ended")
+            # and the next span binds it again
+            with Adopted() as again:
+                self.assertTrue(holds_mark(os.getpid()))
+                again.stop()
+        finally:
+            os.close(w)
+            os.waitpid(child, 0)
+
+    def test_a_span_from_another_thread_is_refused_while_one_is_open(self):
+        got = []
+
+        def other():
+            try:
+                with Adopted():
+                    got.append("opened")
+            except RuntimeError as e:
+                got.append(str(e))
+        with Adopted() as span:
+            t = threading.Thread(target=other)
+            t.start()
+            t.join(30)
+            span.stop()
+        self.assertEqual(got, ["a span of Adopted is open in another thread of this process"])
+
+    def test_an_orphan_leading_its_own_session_born_and_ended_between_two_looks_is_reaped(self):
+        d = TG.scratch()
+        pidf = d / "orphan.pid"
+        with Adopted(interval=1.0) as adopted:
+            lead = subprocess.Popen(["sh", "-c", f"setsid sleep 0.3 & echo $! > {pidf}"])
+            self.assertEqual(lead.wait(10), 0)
+            orphan = int(pidf.read_text())
+            time.sleep(3)
+            gone = not Path(f"/proc/{orphan}").exists()
+            adopted.stop()
+        self.assertTrue(gone, "an orphan in a session of its own, first seen as this process's child, stayed a zombie")
+
+    def test_a_reaper_that_ended_early_is_listed_as_left(self):
+        with Adopted() as adopted:
+            with mock.patch("tests.descent.stat", side_effect=RuntimeError("the reaper's look failed")):
+                q = subprocess.Popen(["sleep", "1"])
+                self.assertTrue(TG.wait_until(lambda: not adopted.reaper.is_alive(), 10))
+            q.wait()
+            _, left = adopted.stop()
+        self.assertIn("the reaper ended early: RuntimeError(\"the reaper's look failed\")", left)
+
+    def test_the_mark_is_held_while_a_span_is_open_and_only_then(self):
+        me = os.getpid()
+        self.assertFalse(holds_mark(me))
+        with Adopted() as outer:
+            with Adopted() as inner:
+                self.assertTrue(holds_mark(me))
+                inner.stop()
+            # the outer span is still open
+            self.assertTrue(holds_mark(me))
+            outer.stop()
+        self.assertFalse(holds_mark(me))
+
+    def test_the_mark_is_found_without_reading_the_socket_table(self):
+        # a read of /proc/net/unix that skipped the mark's line, as one in pages does while sockets churn
+        real = Path.read_text
+
+        def read_text(path, *a, **kw):
+            text = real(path, *a, **kw)
+            return text.splitlines(keepends=True)[0] if str(path) == "/proc/net/unix" else text
+        with Adopted() as span, mock.patch.object(Path, "read_text", read_text), \
+                mock.patch("tests.descent.os.getppid", return_value=os.getpid()):
+            found = adopted_ancestor()
+            span.stop()
+        self.assertEqual(found, os.getpid())
+
+    def test_a_signal_reaches_only_a_process_below_this_one(self):
+        q = subprocess.Popen(["sleep", "60"])
+        try:
+            signal_descendant(q.pid, 0)
+            with self.assertRaisesRegex(AssertionError, "is not below this process"):
+                signal_descendant(os.getppid(), 0)
+        finally:
+            q.kill()
+            q.wait()
+
+
+class TheModuleAloneLeavesNoScratch(unittest.TestCase):
+    """This module's kits are other modules'; run alone, it still removes their scratch directories."""
+
+    def test_a_class_run_alone_leaves_none(self):
+        t = TG.scratch()
+        tmp = t / "tmp"
+        tmp.mkdir()
+        p = subprocess.run([sys.executable, "-B", "-m", "unittest", "tests.test_phase_k.TheAdoptedReaper"], cwd=ROOT,
+                           env=dict(os.environ, TMPDIR=str(tmp), PYTHONDONTWRITEBYTECODE="1"), capture_output=True,
+                           text=True, timeout=300)
+        self.assertEqual(p.returncode, 0, p.stderr[-2000:])
+        self.assertEqual(sorted(x.name for x in tmp.iterdir()), [])
 
 
 class TheTrapKilledInTheOffsetsRestore(unittest.TestCase):

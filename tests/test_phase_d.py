@@ -21,6 +21,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.descent import Adopted, end_session, stat
+
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "bench" / "retest_runner.py"
 
@@ -2000,22 +2002,12 @@ def run_bounded(argv, env, limit):
     """Run the driver in a session of its own and kill that session when it
     ends or times out, so a stub left hanging by a defect does not outlive the test.
     Returns the CompletedProcess, or None when the limit was reached."""
-    import signal as sg
     p_ = subprocess.Popen(argv, env=kit_tmpdir(argv, env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                           start_new_session=True)
-    try:
-        out, err = p_.communicate(timeout=limit)
-    except subprocess.TimeoutExpired:
-        out = None
-    try:
-        # SIGKILL: the driver's children may ignore TERM
-        os.killpg(p_.pid, sg.SIGKILL)
-    except ProcessLookupError:
-        pass
-    if out is None:
-        p_.communicate()
-        return None
-    return subprocess.CompletedProcess(argv, p_.returncode, out, err)
+    # SIGKILL: the driver's children may ignore TERM; the group before the driver is reaped, while its id
+    # is still the driver's
+    out, err, timed_out = end_session(p_, limit)
+    return None if timed_out else subprocess.CompletedProcess(argv, p_.returncode, out, err)
 
 
 STUB = {
@@ -2078,7 +2070,7 @@ case $mode in
   rc3) echo '{}' > "$BENCH_OUT/RUN_FAILED.json"; exit 3 ;;
   neither) exit 1 ;;
   clockbad) touch "@STATE@/clock_bad"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
-  killsamplers) R=$(dirname "$BENCH_OUT"); pkill -KILL -s "$(cat $R/.pids/tele)"; pkill -KILL -s "$(cat $R/.pids/host)";
+  killsamplers) R=$(dirname "$BENCH_OUT"); /usr/bin/python3 "@DESCENT@" stop-spawned run_d.sh "$R/.pids/tele" "$R/.pids/host";
                 sleep 1; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
   hangafter) touch "@STATE@/settings_hang" "@STATE@/journal_hang" "@STATE@/smi_hang"
              echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
@@ -2141,7 +2133,8 @@ class TheDriverUnderStubs(unittest.TestCase):
         for k, v in STUB.items():
             (b / k).write_text(v.replace("@STATE@", str(t / "state")))
             (b / k).chmod(0o755)
-        (t / "fake_runner.sh").write_text(FAKE_RUNNER.replace("@STATE@", str(t / "state")))
+        (t / "fake_runner.sh").write_text(FAKE_RUNNER.replace("@STATE@", str(t / "state"))
+                                          .replace("@DESCENT@", str(ROOT / "tests" / "descent.py")))
         (t / "state").mkdir()
         (t / "home" / ".claude").mkdir(parents=True)
         (t / "home" / ".claude" / "settings.json").write_text('{"idleCompaction": false}')
@@ -3132,22 +3125,17 @@ class TheDriverStopsAndLeavesItsReason(unittest.TestCase):
         e = kit_tmpdir([str(t / "repo" / "bench" / "run_d.sh")], e)
         p_ = subprocess.Popen(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e, text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        try:
+
+        def term_once_running(proc):
             t0 = time.monotonic()
             while not (t / "state" / "runner_hanging").exists():
-                if time.monotonic() - t0 > 60 or p_.poll() is not None:
+                if time.monotonic() - t0 > 60 or proc.poll() is not None:
                     self.fail("the stub runner never started")
                 time.sleep(0.2)
-            p_.send_signal(sg.SIGTERM)
-            try:
-                _, err = p_.communicate(timeout=60)
-            except subprocess.TimeoutExpired:
-                self.fail("the driver did not end within 60 s of a TERM")
-        finally:
-            try:
-                os.killpg(p_.pid, sg.SIGKILL)
-            except ProcessLookupError:
-                pass
+            proc.send_signal(sg.SIGTERM)
+        # the driver's group is killed before the driver is reaped, while its id is still the driver's
+        _, err, timed_out = end_session(p_, 60, term_once_running)
+        self.assertFalse(timed_out, "the driver did not end within 60 s of a TERM")
         self.assertEqual(p_.returncode, 143)
         out = next((t / "repo" / "results").glob("d1_*"))
         # a TERM during spawn's wait for the pid file runs the trap under the
@@ -3211,6 +3199,52 @@ class TheDriversTmpdirIsInTheKit(unittest.TestCase):
         self.assertEqual(kit_tmpdir(["bash", str(ROOT / "bench" / "gpu_state.sh")], {}), {})
 
 
+class TheSpawnedAreStoppedByIdentity(unittest.TestCase):
+    """tests/descent.py stop-spawned, the stub runner's way to kill the driver's samplers: a pid read from a
+    file is stopped, with what is below it, only when it leads its group below the driver; a pid that
+    names another process is left alone and named."""
+
+    def test_a_group_below_the_driver_is_stopped_and_another_process_is_not(self):
+        d = Path(scratch())
+        mine, theirs = d / "mine.pid", d / "theirs.pid"
+        # the known negative: a group leader of the test's own, not below the stand-in driver
+        other = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        theirs.write_text(f"{other.pid}\n")
+        leader = ("import os, sys, time; os.setsid(); open(sys.argv[1] + '.tmp', 'w').write(str(os.getpid())); "
+                  "os.rename(sys.argv[1] + '.tmp', sys.argv[1]); time.sleep(60)")
+        script = (f'{sys.executable} -c "{leader}" {mine} & '
+                  f'while [ ! -s {mine} ]; do sleep 0.01; done; '
+                  f'{sys.executable} {ROOT / "tests" / "descent.py"} stop-spawned stand-in-driver {mine} {theirs}; '
+                  'echo "rc=$?"')
+        try:
+            with Adopted() as adopted:
+                try:
+                    p = subprocess.run(["bash", "-c", script, "stand-in-driver"], capture_output=True, text=True,
+                                       timeout=60)
+                    pid = int(mine.read_text())
+                    gone = until_true(lambda: (stat(pid) or ["Z"])[0] == "Z", 10)
+                    other_alive = other.poll() is None
+                finally:
+                    adopted.stop()
+        finally:
+            other.kill()
+            other.wait()
+        self.assertIn("rc=1", p.stdout, p.stderr)
+        self.assertTrue(gone, "the group below the driver was not stopped")
+        self.assertTrue(other_alive, "a process not below the driver was stopped")
+        self.assertIn(f"pid {other.pid} ({theirs}) is not a group leader below stand-in-driver", p.stderr)
+
+
+def until_true(cond, limit: float) -> bool:
+    import time
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < limit:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return cond()
+
+
 class TheMutationRunner(unittest.TestCase):
     """tests/mutate.py itself: its worker count and a test that does not end."""
 
@@ -3234,7 +3268,6 @@ class TheMutationRunner(unittest.TestCase):
             self.assertEqual(m.jobs(), max(1, (os.cpu_count() or 1) - 2))
 
     def test_a_test_that_does_not_end_is_errored_and_its_children_killed(self):
-        import signal as sg
         import time
         m = self.mutate()
         d = Path(scratch())
@@ -3246,36 +3279,38 @@ class TheMutationRunner(unittest.TestCase):
             "import subprocess, time, unittest\n"
             "class T(unittest.TestCase):\n"
             "    def test(self):\n"
-            # outside the mirror, so that only the group kill reaches it, not the sweep by working directory
+            # outside the mirror: the run's parent finds it by descent, whatever its working directory
             "        c = subprocess.Popen(['sleep', '3600'], cwd='/')\n"
             "        open('child.pid', 'w').write(str(c.pid))\n"
             "        time.sleep(120)\n")
         m.TIMEOUT = 10
-        t0 = time.monotonic()
-        got = m.run("t_hang", d)
-        self.assertEqual(got, "timeout")
-        self.assertLess(time.monotonic() - t0, 60)
-        child = int((d / "child.pid").read_text())
 
-        def running() -> bool:
+        def running(child: int) -> bool:
             # gone or a zombie; the process can be reaped between two reads
             try:
                 return "Z" not in Path(f"/proc/{child}/stat").read_text().split()[2]
             except OSError:
                 return False
-        try:
-            t1 = time.monotonic()
-            while running() and time.monotonic() - t1 < 60:
-                time.sleep(0.1)
-            alive = running()
-        finally:
-            # it can exit between the read and the kill
-            if running():
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(child, sg.SIGKILL)
+        # what the run's parent fails to kill comes up to this process and is stopped from here, by
+        # descent: a recorded pid, once reaped, can be another process's
+        with Adopted() as adopted:
+            try:
+                t0 = time.monotonic()
+                got = m.run("t_hang", d)
+                took = time.monotonic() - t0
+                child = int((d / "child.pid").read_text())
+                t1 = time.monotonic()
+                while running(child) and time.monotonic() - t1 < 60:
+                    time.sleep(0.1)
+                alive = running(child)
+            finally:
+                stopped, rest = adopted.stop()
+        self.assertEqual(got, "timeout")
+        self.assertLess(took, 60)
         self.assertFalse(alive, "the hung test's child outlived it")
+        self.assertEqual((stopped, rest), ([], []), "the run's parent left processes")
         (d / "x.txt").write_text("good\n")
-        with mock.patch.object(m, "run", lambda test, cwd, killed=None: "timeout"):
+        with mock.patch.object(m, "run", lambda test, cwd, killed=None, alive=None: "timeout"):
             line, k = m.one(("x", "x.txt", "good", "bad", "t"), d)
         self.assertEqual((d / "x.txt").read_text(), "good\n")
         self.assertEqual((line, k), ("ERRORED  x: the test did not finish within 10 s", 1))
@@ -3296,14 +3331,15 @@ class TheMutationRunner(unittest.TestCase):
         self.assertFalse(Path(tmpdir).exists(), "the run's TMPDIR was left behind")
         self.assertEqual(stdin, "''")
 
-    def test_a_process_left_in_the_mirror_is_killed_by_its_working_directory(self):
+    def test_what_the_run_left_is_killed_by_descent_and_a_bystander_in_the_mirror_is_not(self):
         import signal as sg
         import time
         m = self.mutate()
         d = Path(scratch())
-        # a sibling of the mirror: what runs there is not the run's, whatever its name
         outside = Path(scratch())
         loop = "while :; do sleep 1; done"
+        # the run leaves three loops, each in a session of its own: in the mirror, in its TMPDIR, and
+        # beside both; all three are its, whatever their working directory
         (d / "t_leak.py").write_text(
             "import os, subprocess, unittest\n"
             "class T(unittest.TestCase):\n"
@@ -3320,33 +3356,105 @@ class TheMutationRunner(unittest.TestCase):
                 return "Z" not in Path(f"/proc/{pid}/stat").read_text().split()[2]
             except OSError:
                 return False
+        # the known negative: the same loop in the mirror, started here and not by the run
+        bystander = subprocess.Popen(["bash", "-c", loop], cwd=d, start_new_session=True,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         killed: list[int] = []
         pids: list[int] = []
         try:
-            got = m.run("t_leak", d, killed)
-            pids = [int(x) for x in (d / "pids").read_text().split()]
-            t0 = time.monotonic()
-            while (running(pids[0]) or running(pids[1])) and time.monotonic() - t0 < 10:
-                time.sleep(0.05)
-            alive = [running(x) for x in pids]
+            # the run's loops, if its parent fails to kill them, come up to this process and are stopped
+            # from here, by descent; the bystander was here before, and is the test's to end
+            with Adopted() as adopted:
+                try:
+                    got = m.run("t_leak", d, killed)
+                    pids = [int(x) for x in (d / "pids").read_text().split()]
+                    t0 = time.monotonic()
+                    while any(running(x) for x in pids) and time.monotonic() - t0 < 10:
+                        time.sleep(0.05)
+                    alive = [running(x) for x in pids]
+                    # read, not poll(): reaped, its group's id would no longer be its own for the kill below
+                    bystander_alive = running(bystander.pid)
+                finally:
+                    stopped, rest = adopted.stop()
         finally:
-            for pid in pids:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(pid, sg.SIGKILL)
+            # its group, its loop's sleep with it; not yet reaped, so the group's id is still its own
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(bystander.pid, sg.SIGKILL)
+            bystander.wait()
+        self.assertEqual((stopped, rest), ([], []), "the run's parent left processes")
         self.assertEqual(got, "ok")
-        # in the mirror and in the run's TMPDIR: killed; beside them, with the same command: left alone
-        self.assertEqual(alive, [False, False, True])
-        self.assertIn(pids[0], killed)
-        self.assertIn(pids[1], killed)
-        self.assertNotIn(pids[2], killed)
+        self.assertEqual(alive, [False, False, False], "a process the run left outlived it")
+        for pid in pids:
+            self.assertIn(pid, killed)
+        self.assertTrue(bystander_alive, "a process the run did not start was killed")
         # a mutation's line says what was killed after its run
         (d / "x.txt").write_text("good\n")
-        with mock.patch.object(m, "run", lambda test, cwd, k=None: (k.extend([1, 2]), "failed")[1]):
+        with mock.patch.object(m, "run", lambda test, cwd, k=None, alive=None: (k.extend([1, 2]), "failed")[1]):
             line, n = m.one(("x", "x.txt", "good", "bad", "t"), d)
-        self.assertEqual((line, n), ("caught   x (killed 2 processes left in its mirror)", 0))
+        self.assertEqual((line, n), ("caught   x (killed 2 processes it left)", 0))
+
+    def test_a_control_that_fails_is_printed_with_its_traceback(self):
+        m = self.mutate()
+        d = Path(scratch())
+        (d / "t_fails.py").write_text(
+            "import unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test(self):\n"
+            "        self.assertEqual('seen', 'the line that failed')\n")
+        errs: list[str] = []
+        self.assertEqual(m.run("t_fails", d, errs=errs), "failed")
+        lines = m.failed_control("t_fails", errs)
+        self.assertEqual(lines[0], "CONTROL FAILED t_fails: it does not pass on the unmutated tree")
+        self.assertTrue(any("AssertionError: 'seen' != 'the line that failed'" in x for x in lines), lines)
+        self.assertTrue(all(x.startswith("    ") for x in lines[1:]), lines)
+        # a run that did not finish wrote nothing it kept
+        self.assertEqual(m.failed_control("t", []),
+                         ["CONTROL FAILED t: it does not pass on the unmutated tree",
+                          "    (nothing on stderr: the run did not finish)"])
+
+    def test_a_process_that_outlives_the_kill_is_recorded(self):
+        # a SIGKILL that does nothing stands in for a process in state D, which outlives one
+        d = Path(scratch())
+        rec, pidf = d / "record", d / "sleep.pid"
+        code = ("import signal, sys; sys.path.insert(0, sys.argv[3]); import mutate as M; "
+                "signal.pidfd_send_signal = lambda *a: None; M.KILL_SECS = 0.5; "
+                "sys.exit(M.descend(sys.argv[1], ['sh', '-c', 'setsid sleep 30 </dev/null >/dev/null 2>&1 & "
+                "echo $! > ' + sys.argv[2]]))")
+        # the sleep outlives its parent too, comes up to this process, and is stopped from here; it holds
+        # none of the pipes, or the run would wait for it to end
+        with Adopted() as adopted:
+            try:
+                p = subprocess.run([sys.executable, "-B", "-c", code, str(rec), str(pidf), str(ROOT / "tests")],
+                                   capture_output=True, text=True, timeout=60)
+            finally:
+                stopped, _ = adopted.stop()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        pid = int(pidf.read_text())
+        self.assertIn(f"alive {pid}", rec.read_text().splitlines())
+        self.assertEqual(stopped, ["sleep 30"])
+
+    def test_a_run_whose_parent_could_not_kill_what_it_left_is_errored(self):
+        m = self.mutate()
+        d = Path(scratch())
+        fake = d / "fake_descend.py"
+        (d / "x.txt").write_text("good\n")
+        for record, want in (("4242\n", "ok"), ("4242\nalive 4243\n", "errored")):
+            # the run's parent as far as run() sees it: its record, and a run whose tests passed
+            fake.write_text(f"import sys\nopen(sys.argv[2], 'w').write({record!r})\nsys.stderr.write('\\nOK\\n')\n")
+            killed: list[int] = []
+            alive: list[int] = []
+            with mock.patch.object(m, "__file__", str(fake)):
+                self.assertEqual(m.run("t_none", d, killed, alive), want, record)
+                line, n = m.one(("x", "x.txt", "good", "bad", "t_none"), d)
+            self.assertEqual(killed, [4242])
+            self.assertEqual(alive, [4243] if want == "errored" else [])
+            if want == "errored":
+                self.assertEqual((line, n), ("ERRORED  x: 1 processes it left still lived after the kill "
+                                             "(killed 1 processes it left)", 1))
+            else:
+                self.assertEqual((line, n), ("SURVIVED x (killed 1 processes it left)", 1))
 
     def test_a_grandchild_holding_the_pipes_does_not_stall_a_timeout(self):
-        import signal as sg
         import time
         m = self.mutate()
         d = Path(scratch())
@@ -3358,19 +3466,18 @@ class TheMutationRunner(unittest.TestCase):
             "        open('grandchild.pid', 'w').write(str(c.pid))\n"
             "        time.sleep(120)\n")
         m.TIMEOUT = 2
-        t0 = time.monotonic()
-        try:
-            got = m.run("t_hold", d)
-            elapsed = time.monotonic() - t0
-        finally:
-            f = d / "grandchild.pid"
-            if f.exists():
-                try:
-                    os.kill(int(f.read_text()), sg.SIGKILL)
-                except ProcessLookupError:
-                    pass
+        # the grandchild, if the run's parent fails to kill it, comes up to this process and is stopped
+        # from here, by descent
+        with Adopted() as adopted:
+            try:
+                t0 = time.monotonic()
+                got = m.run("t_hold", d)
+                elapsed = time.monotonic() - t0
+            finally:
+                stopped, rest = adopted.stop()
         self.assertEqual(got, "timeout")
         self.assertLess(elapsed, 30)
+        self.assertEqual((stopped, rest), ([], []), "the run's parent left processes")
 
 
 if __name__ == "__main__":
