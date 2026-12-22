@@ -761,6 +761,9 @@ class TheRunPath(unittest.TestCase):
         self.card.on_restore = lambda: os.kill(os.getpid(), signal.SIGINT)
         code, out = self.run_probe(ids=["A-base"])
         self.common_end(out)
+        # the cleanup ran once, whole: one restore, not one cut off and one more
+        restores = [c for c in self.card.calls if "nvidia-settings" in c and "-a" in c and f"{Q.NVS_CORE}={Q.BOOT_CORE}" in c]
+        self.assertEqual(len(restores), 1)
         self.assertFalse((out / "OFFSETS_NOT_RESTORED").exists())
         self.assertTrue((out / "RUN_COMPLETE").exists())
         self.assertEqual(code, 0)
@@ -855,7 +858,8 @@ class TheSignalMask(unittest.TestCase):
         try:
             with self.assertRaises(KeyboardInterrupt):
                 Q.signal_handler(state)(signal.SIGTERM, None)
-            self.assertTrue(set(Q.SIGNALS) <= signal.pthread_sigmask(signal.SIG_BLOCK, []))
+            held = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+            self.assertTrue({signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGPIPE} <= held, held)
             self.assertEqual(state["signal"], "SIGTERM")
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, start)
@@ -873,6 +877,23 @@ class TheSignalMask(unittest.TestCase):
         with Q.masked():
             with self.assertRaises(RuntimeError):
                 Q.Server(TheStop.RR, ["sleep", "30"], d / "x.log", {"PATH": os.environ["PATH"]}, False)
+
+    def test_a_stop_holds_back_a_signal_until_its_kill(self):
+        d = Path(tempfile.mkdtemp())
+        _SCRATCH.append(d)
+        srv = Q.Server(TheStop.RR, ["sh", "-c", "trap '' TERM; exec sleep 30"], d / "x.log",
+                       {"PATH": os.environ["PATH"]}, False)
+        time.sleep(0.3)
+        srv.hook = lambda: os.kill(os.getpid(), signal.SIGINT)
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                srv.stop(timeout=1)
+            self.assertIsNotNone(srv.proc.poll(), "the server is gone")
+            self.assertEqual(srv.result["signal"], "SIGKILL")
+        finally:
+            if srv.proc.poll() is None:
+                srv.proc.kill()
+                srv.proc.wait()
 
     def test_a_closed_pidfd_is_opened_again_for_a_live_child(self):
         d = Path(tempfile.mkdtemp())
