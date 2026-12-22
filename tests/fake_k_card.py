@@ -30,8 +30,11 @@ The state, each a file in the state directory, absent for the default:
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -55,27 +58,47 @@ def _get(name: str, default: str) -> str:
 
 
 def _put(name: str, value) -> None:
-    (state() / name).write_text(f"{value}\n")
+    """The file written whole: into a file of its own, then renamed over the old one. The sampler,
+    bench/k_power.py and the fake nvidia-smi read these files while another of them writes one, and a
+    write in place leaves the file empty for a moment, which a reader takes for the default."""
+    f = state() / name
+    tmp = f.with_name(f".{name}.{os.getpid()}.{threading.get_ident()}")
+    tmp.write_text(f"{value}\n")
+    os.replace(tmp, f)
+
+
+@contextlib.contextmanager
+def _locked():
+    """The card's read-modify-write steps, one process at a time: two readings of the enforced limit at
+    once would each decide from the same files, and the later write would undo the earlier one."""
+    with open(state() / ".lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def set_limit(w: int) -> None:
-    _put("power_limit", f"{w:.2f}")
-    _put("lag_left", int(_get("lag", "0")))
+    with _locked():
+        _put("power_limit", f"{w:.2f}")
+        _put("lag_left", int(_get("lag", "0")))
 
 
 def enforced_w() -> float:
     """The enforced limit, read once: the old value while `lag_left` reads remain, then the set one."""
-    want = float(_get("power_limit", "420.00"))
-    cur = float(_get("enforced", str(want)))
-    left = int(_get("lag_left", "0"))
-    if (state() / f"never_{round(want)}").exists():
-        pass
-    elif left > 0:
-        _put("lag_left", left - 1)
-    else:
-        cur = want
-    _put("enforced", f"{cur:.2f}")
-    return cur
+    with _locked():
+        want = float(_get("power_limit", "420.00"))
+        cur = float(_get("enforced", str(want)))
+        left = int(_get("lag_left", "0"))
+        if (state() / f"never_{round(want)}").exists():
+            pass
+        elif left > 0:
+            _put("lag_left", left - 1)
+        else:
+            cur = want
+        _put("enforced", f"{cur:.2f}")
+        return cur
 
 
 class Card:

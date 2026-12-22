@@ -164,6 +164,51 @@ class Card:
             yield FC.Card()
 
 
+# ---- the fake card under readers in other processes ---------------------------------------
+class TheFakeCardsFilesUnderConcurrentReaders(unittest.TestCase):
+    """The sampler, bench/k_power.py and the fake nvidia-smi read and write the card's files at once. A
+    reader that comes while one is written reads a whole value, and the enforced limit's
+    read-modify-write runs one process at a time. The whole suite run in two worktrees at once failed in
+    both on a limit that never follows reading back as followed: an empty `enforced` file, caught in the
+    middle of an in-place write, is read as its default, the limit just set, and the read writes that
+    back. The write in progress is stood in for by opening the file for writing and holding it there."""
+
+    def mid_write(self, then):
+        """Each write of a card file opened (emptied, as an in-place write leaves it) and held while
+        `then` runs, once."""
+        real, done = Path.write_text, []
+
+        def write_text(path, data, *a, **kw):
+            with open(path, "w"):
+                if not done:
+                    done.append(then())
+            return real(path, data, *a, **kw)
+        return mock.patch.object(Path, "write_text", write_text), done
+
+    def test_a_read_in_the_middle_of_a_write_reads_a_whole_value(self):
+        c = Card()
+        c.put(power_limit="350.00", enforced="420.00", lag_left=0, never_350="")
+        patch, seen = self.mid_write(lambda: (c.state / "enforced").read_text())
+        with c.active(), patch:
+            got = FC.enforced_w()
+        self.assertEqual((got, seen), (420.0, ["420.00\n"]))
+        self.assertEqual(c.get("enforced"), "420.00")
+
+    def test_a_read_modify_write_holds_the_cards_lock(self):
+        # another process, asking for the lock without waiting, while the read or the set writes
+        probe = ("import fcntl, sys\nf = open(sys.argv[1], 'a')\n"
+                 "try:\n    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept BlockingIOError:\n    sys.exit(3)\n")
+        for step in ("enforced_w", "set_limit"):
+            with self.subTest(step=step):
+                c = Card()
+                c.put(power_limit="350.00", enforced="420.00", lag_left=2, lag=2)
+                patch, rc = self.mid_write(
+                    lambda: subprocess.run([PY, "-c", probe, str(c.state / ".lock")], timeout=60).returncode)
+                with c.active(), patch:
+                    FC.enforced_w() if step == "enforced_w" else FC.set_limit(300)
+                self.assertEqual(rc, [3], "another process took the card's lock in the middle of a write")
+
+
 # ---- bench/gpu_state.sh --limit --------------------------------------------------------
 class TheGpuState(unittest.TestCase):
     """Item 5: the limit expected, default 420 W, the enforced limit read beside power.limit and
