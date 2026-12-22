@@ -10,6 +10,7 @@ a sentence's words; each such check has a test here.
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime
 import re
 import subprocess
@@ -83,6 +84,12 @@ class TheTexts(unittest.TestCase):
         self.assertIn("most on code and maths.\n\n" + self.t["README.md, Phase A's and H's levels"] + "\n\nLater phases",
                       h)
         self.assertIn("\n" + self.t["README.md, the text and the reasoning"] + "\n- **At long context, an f16", found)
+        # the limits with requests in flight stand after the prompts and before the sessions; the upstream table
+        # is a section of its own after the limits
+        self.assertIn("; greedy decoding.\n" + self.t["README.md, not covered: requests in flight"]
+                      + "\n- Each phase's comparisons ran in one session.", text)
+        self.assertIn("\n" + self.t["README.md, not covered: virtual machine"] + "\n\n"
+                      + self.t["README.md, upstream status"] + "\n\n## How the measurements are made\n", text)
         nc = section(text, "## What these results do not cover")
         tail = "\n".join(self.t[f"README.md, not covered: {k}"] for k in
                          ("length", "the prompt cache", "shared prompts", "retried runs", "upstream", "other settings",
@@ -113,7 +120,12 @@ class TheTexts(unittest.TestCase):
                 self.assertEqual(text.count("\n\n" + block + "\n\n## Phase " + nxt + ": "), 1)
                 sec = text[text.index(f"\n## Phase {ph}: "):text.index(f"\n## Phase {nxt}: ")]
                 self.assertLess(sec.index(f"\n### Phase {ph} results, "), sec.index(block))
-        self.assertEqual(re.findall(r"^## (?!Phase )(.*)$", text, re.M), ["Host and build (host A)"])
+        app = self.t["PREREGISTRATION.md, the cross-phase appendix"]
+        self.assertEqual(re.findall(r"^## (?!Phase )(.*)$", text, re.M),
+                         ["Host and build (host A)", app.split("\n")[0][3:]])
+        # the appendix is the file's last part, after Phase P's results, and edits nothing above it
+        self.assertTrue(text.endswith("\n\n" + app + "\n"))
+        self.assertLess(text.index("\n### Phase P results, "), text.index(app))
 
     def test_the_errata_figures_are_their_second_routes(self):
         iw, iw4 = DS.i_within(3), DS.i_within(4)
@@ -288,6 +300,145 @@ class TheTexts(unittest.TestCase):
             DS.index(rows[:2] + rows[:1])
 
 
+def joined(text: str) -> str:
+    return " ".join(text.split())
+
+
+class TheCrossPhaseFacts(unittest.TestCase):
+    """What the README and the appendix say of Phases N and P, of the builds and of upstream llama.cpp, each
+    read here by a second route from the runs, the build records and the upstream record."""
+
+    def test_the_upstream_record_holds_the_items_and_builds_the_text_names(self):
+        rec = DS.upstream()
+        self.assertEqual(list(rec["items"]), [str(n) for n, _ in DS.UPSTREAM_ITEMS])
+        self.assertEqual(rec["read_at"][:10], "2026-12-22")
+        pr = (ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt").read_text(encoding="utf-8")
+        up = (ROOT / "docs" / "builds" / "4897f0762-upstream.PROVENANCE.txt").read_text(encoding="utf-8")
+        self.assertIn(f"picked commit:      {rec['builds']['picked']}", pr)
+        self.assertIn(f"commit:  {rec['builds']['4897f0762']}", up)
+        for n, d in rec["items"].items():
+            with self.subTest(item=n):
+                merged = bool(d.get("merged_at"))
+                self.assertEqual("in" in d, merged)
+                if merged:
+                    self.assertEqual(d["in"]["pr33778"], d["in"]["a274a3948"] or d["merge_commit"] == rec["builds"]["picked"])
+        # the provenance record names #33702's and #33778's merge commits as ancestors of 4897f0762
+        for n in ("33702", "33778"):
+            self.assertIn(f"{rec['items'][n]['merge_commit'][:9]}  ancestor", up)
+            self.assertTrue(rec["items"][n]["in"]["4897f0762"])
+
+    def test_the_table_is_the_record(self):
+        # the committed README's table, read against the record cell by cell
+        rec, table = DS.upstream(), section(readme(), "## Upstream llama.cpp")
+        rows_ = [x for x in table.split("\n") if x.startswith("| issue [#") or x.startswith("| pull request [#")]
+        self.assertEqual(len(rows_), len(DS.UPSTREAM_ITEMS))
+        for (n, _), row in zip(DS.UPSTREAM_ITEMS, rows_):
+            d = rec["items"][str(n)]
+            cells = [c.strip() for c in row.strip("|").split("|")]
+            with self.subTest(item=n):
+                self.assertIn(f"#{n}]", cells[0])
+                self.assertEqual(cells[2], DS.state(d))
+                if d["kind"] == "issue":
+                    self.assertEqual(cells[3:], ["–"] * 3)
+                else:
+                    # a pull request not merged is in no build; the #33778 build holds what a274a3948 holds and
+                    # #33778's merge commit, cherry-picked
+                    inn = d.get("in") or {b: False for b in DS.BUILDS}
+                    self.assertEqual(cells[3], "yes" if inn["a274a3948"] else "no")
+                    self.assertEqual(cells[4], "yes" if inn["a274a3948"] else
+                                     "cherry-picked" if inn["pr33778"] else "no")
+                    self.assertEqual(cells[5], "yes" if inn["4897f0762"] else "no")
+        self.assertEqual([c.strip() for c in [x for x in rows_ if "#33778]" in x][0].strip("|").split("|")][3:],
+                         ["no", "cherry-picked", "yes"])
+        self.assertEqual(DS.state(rec["items"]["33695"]), "merged 2026-12-16")
+        self.assertEqual(DS.state(rec["items"]["30368"]), "closed 2026-12-20, not planned")
+
+    def test_the_ancestry_is_a_clones(self):
+        # LLAMA_CPP_CLONE names a clone holding the three builds' commits (Phase N's build directory holds them)
+        clone = Path(os.environ.get("LLAMA_CPP_CLONE", ROOT / "llama.cpp"))
+        env = dict(ENV, GIT_NO_LAZY_FETCH="1")
+        rec = DS.upstream()
+        if subprocess.run(["git", "-C", str(clone), "cat-file", "-e", rec["builds"]["4897f0762"] + "^{commit}"],
+                          capture_output=True, env=env).returncode != 0:
+            sys.stderr.write("\nSKIPPED LOUDLY: no llama.cpp clone holding 4897f0762 at ./llama.cpp: the upstream "
+                             "record's ancestry is not checked here\n")
+            self.skipTest("no llama.cpp clone holding the builds")
+        for n, d in rec["items"].items():
+            for b in ("a274a3948", "4897f0762"):
+                if "in" in d and d["how"][b] == "git merge-base --is-ancestor":
+                    r = subprocess.run(["git", "-C", str(clone), "merge-base", "--is-ancestor", d["merge_commit"],
+                                        rec["builds"][b]], capture_output=True, env=env)
+                    self.assertEqual(r.returncode == 0, d["in"][b], (n, b))
+
+    def test_the_later_runs_counted_here_again(self):
+        got = {}
+        for ph, run in DS.LATER.items():
+            recs = [json.loads(f.read_text(encoding="utf-8")) for f in (ROOT / "results" / run / "sq1").glob("*__rep*.json")]
+            got[ph] = (sum(len(r["rows"]) for r in recs), sum(bool(r.get("crashed")) for r in recs),
+                       {r["offsets_zeroed"] for r in recs},
+                       sum(len(r["rows"]) for r in recs if r["concurrency"] > 1 and r["arm"].startswith("spec-")))
+        self.assertEqual(got, {"N": (3600, 0, {"2130,9751"}, 0), "P": (6400, 0, {"2130,9751"}, 1600)})
+        lv = DS.later()
+        self.assertEqual({ph: (lv[ph]["requests"], lv[ph]["crashed"], lv[ph]["flight_mtp"]) for ph in lv},
+                         {ph: (g[0], g[1], g[3]) for ph, g in got.items()})
+
+    def test_the_reasoning_effort_lines_of_n_and_p(self):
+        n = {"qwen36": set(), "mtp1207": set()}
+        for f in (ROOT / "results" / DS.LATER["N"] / "sq1" / "server_logs").glob("*.log"):
+            k = "qwen36" if "qwen36" in f.name else "mtp1207"
+            n[k].add(f.read_text(encoding="utf-8", errors="replace").count("Reasoning effort is set to high."))
+        self.assertEqual(n, {"qwen36": {0}, "mtp1207": {1}})
+        p = {f.read_text(encoding="utf-8", errors="replace").count("Reasoning effort is set to high.")
+             for f in (ROOT / "results" / DS.LATER["P"] / "sq1" / "server_logs").glob("*.log")}
+        self.assertEqual(p, {1})
+
+    def test_the_hand_written_sentences_are_the_records(self):
+        text, rec = joined(readme()), DS.upstream()
+        # Phases N and P's build, in Phase H's finding and in the sections of Phases H, M and I
+        self.assertEqual(text.count(DS.later_build_sentence()), 4)
+        # Phase B, before #33682, which 4897f0762 holds; the quote is the pull request's own words
+        i682 = rec["items"]["33682"]
+        self.assertEqual((i682["in"]["a274a3948"], i682["in"]["4897f0762"]), (False, True))
+        self.assertIn("This ran on a274a3948, before pull request #33682 gave q8_0 the decode kernel f16 already "
+                      "used; 4897f0762, the build of Phases N and P, contains it", text)
+        quote = re.findall(r'its description puts q8_0 at "([^"]+)"', text)
+        self.assertEqual(quote, i682["quotes"])
+        # the host table's llama.cpp row names Phase N's commit and the CUDA its record gives
+        import n_predictions as NP
+        row = [x for x in readme().splitlines() if x.startswith("| llama.cpp |")][0]
+        self.assertIn(f"commit/{NP.BUILD_COMMIT})", row)
+        up = (ROOT / "docs" / "builds" / "4897f0762-upstream.PROVENANCE.txt").read_text(encoding="utf-8")
+        # CUDA and the architecture are read from the committed record, not from the script that wrote it
+        self.assertEqual(re.findall(r"^nvcc: +Build cuda_(\d+\.\d+)\.", up, re.M), ["13.3"])
+        self.assertIn("-DCMAKE_CUDA_ARCHITECTURES=86 ", up)
+        self.assertIn("in Phases N and P upstream [`4897f0762`]", row)
+        self.assertIn("with CUDA 13.3 for sm_86 as the record's nvcc and configuration lines give them |", row)
+
+    def test_the_offsets_the_runs_up_to_f_record(self):
+        got = {}
+        for run in ("a_20261205_144004", "a2_20261206_172812", "d1_20261206_191559", "d2_20261206_230950",
+                    "d3_20261207_020901", "e1_20261207_065552", "f1_20261207_163236"):
+            f = ROOT / "results" / run / "gpu_state.txt"
+            got[run] = re.findall(r"^(graphics_clock_offset|memory_transfer_rate_offset)=(\d+)$",
+                                  f.read_text(encoding="utf-8"), re.M) if f.exists() else None
+        self.assertIsNone(got.pop("a_20261205_144004"))
+        self.assertEqual({tuple(v) for v in got.values()},
+                         {(("graphics_clock_offset", "100"), ("memory_transfer_rate_offset", "800"))})
+        self.assertEqual(DS.offsets_recorded(), ["A2", "D", "E", "F"])
+        self.assertIn("A2's, D's, E's and F's `gpu_state.txt` record offsets of +100 and +800 (Phase A kept none)",
+                      joined(prereg()))
+
+    def test_the_scripts_outside_the_standard_library(self):
+        self.assertEqual(DS.outside_stdlib(), DS.OUTSIDE_STDLIB)
+        req = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+        for f in DS.OUTSIDE_STDLIB:
+            with self.subTest(script=f):
+                self.assertIn(f, req)
+
+    def t(self):
+        return DS.texts()
+
+
 class TheTreeAsCommitted(unittest.TestCase):
     """What the disclosures read is the committed tree, and what a build leaves is not committed."""
 
@@ -451,6 +602,65 @@ class TheTextsRefuse(unittest.TestCase):
 
     def test_phase_as_bound_below_098_at_phase_hs_level(self):
         self.refused("a_rule", (0.9646, 0.9830, 0.9786, 0.9790), "Phase A's bound at Phase H's level")
+
+    def test_33702_not_in_phase_ns_build(self):
+        rec = json.loads(json.dumps(DS.upstream()))
+        rec["items"]["33702"]["in"]["4897f0762"] = False
+        self.refused("upstream", rec, "#33702's builds")
+
+    def test_33695_in_a_build_here(self):
+        rec = json.loads(json.dumps(DS.upstream()))
+        rec["items"]["33695"]["in"]["4897f0762"] = True
+        self.refused("upstream", rec, "#33695 is not merged after every build here")
+
+    def test_a_crash_in_phase_p(self):
+        lv = {k: dict(v) for k, v in DS.later().items()}
+        lv["P"]["crashed"] = 1
+        self.refused("later", lv, "a crash in Phase N or P")
+
+    def test_phase_p_with_other_requests_in_flight(self):
+        lv = {k: dict(v) for k, v in DS.later().items()}
+        lv["P"]["flight_mtp"] = 800
+        self.refused("later", lv, "Phase P's slots or its MTP requests in flight")
+
+    def test_a_qwen36_log_naming_an_effort(self):
+        le = dict(DS.later_efforts())
+        le[("N", "qwen36")] = le[("N", "qwen36")][:-1] + [frozenset({"high"})]
+        self.refused("later_efforts", le, "do not name high for Qwen4 and nothing for Qwen3.6")
+
+    def test_another_server_in_phase_p(self):
+        lv = {k: dict(v) for k, v in DS.later().items()}
+        lv["P"]["servers"] = {"qwen4": [("16384", "q8_0", "q8_0", "8", "0-7", "none", "1"),
+                                        ("65536", "q8_0", "q8_0", "8", "0-7", "none", "4")]}
+        self.refused("later", lv, "Phase P's slots or its MTP requests in flight")
+
+    def test_another_server_in_phase_n(self):
+        lv = {k: dict(v) for k, v in DS.later().items()}
+        lv["N"]["servers"] = {"qwen4": [("16384", "q8_0", "q8_0", "8", "0-7", "none", "1")],
+                              "qwen36": [("8192", "q8_0", "q8_0", "8", "0-7", "none", "1")]}
+        self.refused("later", lv, "the servers' settings of Phases N and P are not the ones the text lists")
+
+    def test_a_d3_crash_without_an_xid_109(self):
+        d = {k: list(v) for k, v in DS.d3_crashes().items()}
+        d["spec-mtpe-n2-c8"][0] = False
+        self.refused("d3_crashes", d, "a crash of Phase D3 without an Xid 109")
+
+    def test_another_script_outside_the_standard_library(self):
+        o = {**DS.outside_stdlib(), "analysis/x.py": {"scipy"}}
+        self.refused("outside_stdlib", o, "the scripts outside the standard library")
+
+    def test_phase_n_on_another_build(self):
+        sb = dict(DS.server_builds())
+        sb["N"] = {"pr33778"}
+        self.refused("server_builds", sb, "the builds by phase are not as the table says")
+
+    def test_a_phase_with_mixed_clock_records(self):
+        bp = {k: dict(v) for k, v in DS.by_phase().items()}
+        bp["G"]["clocks"] = {"None"}
+        self.refused("by_phase", bp, "the clock states by phase")
+
+    def test_another_set_of_runs_recording_the_offsets(self):
+        self.refused("offsets_recorded", ["D", "E", "F"], "the gpu_state.txt files that record the offsets")
 
     def test_a_share_rounds_halves_up(self):
         self.assertEqual((DS.pct(0.425), DS.pct(0.415), DS.pct(0.6449)), ("43", "42", "64"))

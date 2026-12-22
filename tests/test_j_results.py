@@ -62,8 +62,8 @@ PHASES_WITH_J = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+J\b")
 ELSEWHERE = ("0.9996", "1.3536")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py freezes
-README_OUTSIDE_SHA = "82dbafa8f93f90df74c2c3cd8d2c26de5682d5eca583214eeb256f1955eb08be"
-XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
+README_OUTSIDE_SHA = "16ff1d8a891ccc98ed4889b48f45338e97ad628c39c7ced8dc09198ae2895ab9"
+XID_OUTSIDE_SHA = "8a52c1dac3e8a93dbd1fc17ae1d67ef7afdcf7d1006d41a4fa1f73450966df47"
 BASE, O1, NOSTREAM = JR.BASE, JR.O1, JR.NOSTREAM
 N1, N2, N3 = JR.NEW[1], JR.NEW[2], JR.NEW[3]
 LEVELS = ("65,536", "113,664")
@@ -725,13 +725,15 @@ class TheTexts(unittest.TestCase):
 
     def test_phase_ms_and_phase_is_paragraphs_on_later_phases_carry_phase_js_move(self):
         # each says, once, where Phase J moved requests of 65,536 tokens or more, in j_results.py's words,
-        # after its own sentence on them; no other part of those sections names Phase J
+        # after its own sentence on them (in Phase M's, after the sentence on Phase I's revision of 2026-12-12,
+        # which came before Phase J); no other part of those sections names Phase J
         s = JRS.moved()
         self.assertEqual(s, "Phase J later moved requests of 65,536 tokens or more to the new file at depth 2 "
                             f"([J]{README_ANCHOR}).")
         text = readme()
         for mod, run, key, before in ((MR, M_RUN, "README.md, the Phase M section", "requests in flight were not "
-                                       "measured. "), (IR, I_RUN, "README.md, the Phase I section", "this run did not "
+                                       "measured. Phase I's registration was then revised, before any Phase I "
+                                       "data, to run on the new file. "), (IR, I_RUN, "README.md, the Phase I section", "this run did not "
                                                        "measure them. ")):
             with self.subTest(section=key):
                 sec = joined(mod.texts(run)[key])
@@ -785,6 +787,36 @@ class TheTexts(unittest.TestCase):
         after = readme()[readme().index(sec) + len(sec):]
         # Phase K's section follows Phase J's
         self.assertTrue(after.startswith("\n" + KRS.README_HEADING + "\n"))
+
+
+class TheSessions(unittest.TestCase):
+    """The sessions' limit names Phase P's T2 as Phase N's comparison run again: the same two arms and command
+    lines, the days between the two runs and the other arms of Phase P's square, read here again."""
+
+    def test_t2_is_phase_ns_comparison_again(self):
+        self.assertEqual(JRS.t2_repeat(), {"days": 2, "others": 6})
+        def argv(run, arm):
+            got = set()
+            for f in (ROOT / "results" / run / "sq1").glob(f"{arm}__rep*.json"):
+                a = json.loads(f.read_text(encoding="utf-8"))["argv"]
+                got.add(tuple(a[:a.index("--port")] + a[a.index("--port") + 2:]))
+            return got
+        for arm in ("baseline-u4897f07-mtp1207", "spec-mtpe-n2-u4897f07-mtp1207"):
+            self.assertEqual(argv("n1_20261216_103002", arm), argv("p1_20261218_092059", arm))
+        self.assertIn("Phase P's T2 ran Phase N's Qwen4 comparison at depth 2 again two days later",
+                      " ".join(JRS.texts(RUN)["README.md, not covered: sessions"].split()))
+
+    def test_t2_with_another_command_line(self):
+        real = JRS.DS.later_records
+        def fake(ph):
+            recs = [(a, b, json.loads(json.dumps(r))) for a, b, r in real(ph)]
+            if ph == "P":
+                next(r for a, _, r in recs if a == "baseline-u4897f07-mtp1207")["argv"].append("-ub")
+            return tuple(recs)
+        with mock.patch.object(JRS.DS, "later_records", fake):
+            with self.assertRaises(SystemExit) as e:
+                JRS.t2_repeat()
+        self.assertIn("Phase P's T2 arms are not Phase N's", str(e.exception))
 
 
 class TheTextsRefuse(unittest.TestCase):

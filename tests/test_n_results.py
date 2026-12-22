@@ -298,8 +298,16 @@ class TheTexts(unittest.TestCase):
         # held by tests/test_disclosures.py), and Phase P's parts, which ran on Phase N's build, are
         # analysis/p_results.py's, held by tests/test_p_results.py
         text = readme()
+        # and analysis/j_results.py's sessions, which name Phase N's comparison that Phase P's T2 ran again
+        # and analysis/m_results.py's limit on the builds and files and its weights row, which name Qwen3.6's file
+        import j_results as JRS
+        import m_results as MR
+        jt = JRS.texts(ROOT / "results" / "j1_20261213_055404")
+        mt = MR.texts(ROOT / "results" / "m1_20261210_164550")
         for block in (list(self.t.values()) + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values())
-                      + list(DS.texts().values())):
+                      + list(DS.texts().values()) + [jt["README.md, not covered: sessions"],
+                                                     mt["README.md, not covered: build and weights"],
+                                                     mt["README.md, the weights row"]]):
             text = text.replace(block, "")
         for marker in ("Phase N", "[N](", "(#n-", "n1_2026", "nload_2026", "2026-12-16"):
             with self.subTest(marker=marker):

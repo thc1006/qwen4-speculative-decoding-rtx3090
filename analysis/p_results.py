@@ -409,6 +409,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
     need(f3["v"] == f4["v"] == "smaller" and float(f3["hi"]) < 1 and float(f4["hi"]) < 1, "F3 or F4 not smaller")
     need(all(x["prompts"] == "92" and x["blocks"] == 8 for x in (t1, t2, t3))
          and all(x["blocks"] == 8 for x in (f1, f2, f3, f4)), "a comparison lost a prompt or block")
+    need(all(re.search(rf"^\| {k}: [^|]*against [^|]*, the whole arm-run's rate at one in flight \|", rep, re.M)
+             for k in ("F3", "F4")), "F3 and F4 are not over the whole arm-run's rate at one in flight")
     need("each verdict as a statement about the new file at depth 2 on this build" in f["decision"],
          "the report's Decision line is not the registration's")
     p = f["preds"]
@@ -773,8 +775,9 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"thinking on (T2); the gain with thinking off was {t3['m']} times the gain with thinking on, larger (T3).",
         "T3 compares two gains, each over its own state's text, and thinking off's text was shorter.",
         f"In the rate while the server was full, depth 2 was {f1['m']} times as fast at two in flight (F1) and",
-        f"{f2['m']} at four (F2); against the gain at one in flight that is {f3['m']} at two (F3) and {f4['m']} at",
-        "four (F4), smaller. Every prediction scored was correct."))
+        f"{f2['m']} at four (F2); against the gain at one in flight, read over the whole arm-run, prompt",
+        f"processing and the gaps between requests included, that is {f3['m']} at two (F3) and {f4['m']} at four",
+        "(F4), smaller. Every prediction scored was correct."))
     sec.append(para(
         "These are statements about the new file at depth 2 on this build. No crash in",
         f"{n(r['mtp_n'])} requests of the MTP arms rules out at 95 % only a per-request rate above {bd[r['mtp_n']]}",
@@ -792,7 +795,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"(unregistered), under the registered {g['run_lo']} to {g['run_hi']} h. Two lines of the report and one",
         "rule were changed, and five described items added, after the verdicts were printed, and the longer-loop",
         "search is not registered;",
-        f"[the deviations]({DEVIATIONS_ANCHOR}) list each. No setting changes."))
+        f"[the deviations]({DEVIATIONS_ANCHOR}) list each. No setting changes: the settings for thinking off and",
+        "requests in flight, the old file at depth 1, stand and were not run here."))
     sec.append(para(
         "These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
         f"[Verdicts and caveats](PREREGISTRATION.md#phase-p-results-{DATE}),",
@@ -808,8 +812,10 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "- **MTP's gain at depth 2 was larger with thinking off and smaller with requests in flight.** One",
         f"request at a time {t1['m']} with thinking off and {t2['m']} with thinking on, each gain over its own",
         "state's text; at two and four in flight,",
-        f"while the server was full, {f1['m']} and {f2['m']}, {f3['m']} and {f4['m']} of the gain at one. The new",
-        f"file on one build; no setting changes. [P]({ANCHOR})", indent="  ")
+        f"while the server was full, {f1['m']} and {f2['m']}, {f3['m']} and {f4['m']} of the gain at one read over",
+        "the whole arm-run, prompt processing and the gaps between requests included. The new file on one build;",
+        "no setting changes, and the settings for thinking off and requests in flight, the old file at depth 1,",
+        f"were not run. [P]({ANCHOR})", indent="  ")
     return out
 
 

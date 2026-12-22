@@ -773,7 +773,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              "Requests of 65,536 tokens or more, and phases with thinking off or requests in flight, stay on the "
              f"{f['others'][0]} file at depth {f['others'][1]}, as Phase M decided; this run did not measure them.",
              MR.later_j(),
-             "Questions 2 and 3 change nothing."),
+             "Questions 2 and 3 change nothing.",
+             DS.later_build_sentence()),
         para("These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
              f"[Verdicts and caveats](PREREGISTRATION.md#phase-i-results-{DATE}),",
              f"[report](analysis/{report.name}),", f"[raw data](results/{run.name})."),

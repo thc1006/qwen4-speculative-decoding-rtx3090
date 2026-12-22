@@ -375,6 +375,27 @@ def run_facts(run: Path) -> dict:
     return r
 
 
+WORDS_J = {2: "two", 6: "six"}
+
+
+def t2_repeat() -> dict:
+    """Phase P's T2 is Phase N's Qwen4 comparison at depth 2 again: the same two arms, by name and command line
+    past the port, on the same build and prompts; the days between the two runs' starts, from their
+    directories' names; the other arms of Phase P's square."""
+    def argvs(ph: str) -> dict:
+        out = {}
+        for arm, _, r in DS.later_records(ph):
+            a = r["argv"]
+            out.setdefault(arm, set()).add(tuple(a[:a.index("--port")] + a[a.index("--port") + 2:]))
+        return out
+    n, p = argvs("N"), argvs("P")
+    pair = ("baseline-u4897f07-mtp1207", "spec-mtpe-n2-u4897f07-mtp1207")
+    need(all(len(n[a]) == len(p[a]) == 1 and n[a] == p[a] for a in pair), "Phase P's T2 arms are not Phase N's")
+    need(DS.later()["N"]["prompts"] == DS.later()["P"]["prompts"], "Phase P's prompts are not Phase N's")
+    day = lambda ph: datetime.strptime(DS.LATER[ph].split("_")[1], "%Y%m%d")
+    return {"days": (day("P") - day("N")).days, "others": len(p) - len(pair)}
+
+
 # ---- the texts ---------------------------------------------------------------------------
 def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     """{where: text} for every part of the documents that states Phase J's results; `rep` stands
@@ -815,9 +836,13 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"stay on the earlier ones ([M]({M_ANCHOR})).",
         f"Phase I kept depth 2 with responses of up to 2,048 tokens ([I]({I_ANCHOR})).",
         f"Phase J moved requests of 65,536 tokens or more to depth {JR.DEPTH[N2]} on Qwen's MTP weights of "
-        f"2026-12-07; thinking off and requests in flight keep depth 1 on the earlier ones ([J]({ANCHOR})).")
+        f"2026-12-07; thinking off and requests in flight keep depth 1 on the earlier ones ([J]({ANCHOR})).",
+        DS.later_build_sentence())
+    tw = t2_repeat()
     out["README.md, not covered: sessions"] = para(
-        "Each phase's comparisons ran in one session; only Phase A was repeated, as A2, a day later. Phase M's "
+        "Each phase's comparisons ran in one session. Phase A was repeated whole, as A2, a day later; Phase P's "
+        f"T2 ran Phase N's Qwen4 comparison at depth 2 again {WORDS_J[tw['days']]} days later, on the same build, "
+        f"file and prompts, in a square with {WORDS_J[tw['others']]} other arms; and Phase M's "
         "old-file arms against Phase H's run of them, Phase I's first 512 tokens against Phase M's run, and Phase "
         "J's baseline and old file at depth 1 against Phase G's runs of them, on another build, compare two "
         "sessions.", initial="- ", indent="  ")

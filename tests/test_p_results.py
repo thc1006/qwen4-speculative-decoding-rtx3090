@@ -58,8 +58,12 @@ def report() -> str:
 
 
 def phase_p_section() -> str:
+    """Phase P's section: from its heading to the next `## `, the cross-phase appendix that ends the file, which
+    analysis/disclosures.py prints (tests/test_disclosures.py)."""
     text = prereg()
-    return text[text.index("\n" + PP.HEADING + "\n") + 1:]
+    rest = text[text.index("\n" + PP.HEADING + "\n") + 1:]
+    j = rest.find("\n\n## ")
+    return rest if j < 0 else rest[:j + 1]
 
 
 def registration_part() -> str:
@@ -232,6 +236,8 @@ class TheResults(unittest.TestCase):
         self.assertEqual(registration_part() + results_part(), phase_p_section())
         self.assertNotIn("\n## ", results_part())
         self.assertTrue(prereg().endswith("\n") and not prereg().endswith("\n\n"))
+        self.assertTrue(prereg().endswith(phase_p_section() + "\n" + DS.texts()["PREREGISTRATION.md, the cross-phase "
+                                          "appendix"] + "\n"))
 
     def test_the_registration_is_unchanged_by_the_results(self):
         # the section's readers read the section, the results included: each reads what it reads without them
@@ -566,6 +572,16 @@ class TheTexts(unittest.TestCase):
     def test_the_readme_section_is_the_scripts(self):
         self.assertEqual(readme_p_section(readme()), "\n" + texts()["README.md, the Phase P section"] + "\n")
 
+    def test_the_paragraph_on_its_limits_keeps_the_settings_that_stand(self):
+        # the paragraph the residuals' deviations and the README audit both wrote to ends on both: the link to the
+        # deviations and the settings for thinking off and requests in flight, which stand and were not run
+        paras = [x for x in readme_p_section(readme()).split("\n\n") if x.startswith("These are statements about")]
+        self.assertEqual(len(paras), 1)
+        para_ = " ".join(paras[0].split())
+        self.assertIn("stand and were not run here", para_)
+        self.assertIn("list each. No setting changes: the settings for thinking off and requests in flight, the old "
+                      "file at depth 1, stand and were not run here.", para_)
+
     def test_each_part_stands_where_it_belongs(self):
         text, t, nt = readme(), texts(), NRS.texts(N_RUN)
         self.assertEqual(text.count(nt["README.md, the row of phases"] + "\n" + t["README.md, the row of phases"]
@@ -577,7 +593,14 @@ class TheTexts(unittest.TestCase):
 
     def test_no_other_readme_part_names_phase_p(self):
         text = readme()
-        for block in list(texts().values()) + list(DS.texts().values()):
+        # analysis/k_results.py's parts that count Phase P's requests at stock clocks and its arms with thinking
+        # off, the status line dated by Phase P's results, and analysis/j_results.py's sessions, which name Phase P's T2, are held by their own tests
+        import j_results as JRS
+        import k_results as KRS
+        kt, jt = KRS.texts(ROOT / "results" / "k1_20261214_155230"), JRS.texts(ROOT / "results" / "j1_20261213_055404")
+        for block in (list(texts().values()) + list(DS.texts().values())
+                      + [kt["README.md, the crashes"], kt["README.md, not covered: prompts"], kt["README.md, the status"],
+                         jt["README.md, not covered: sessions"]]):
             text = text.replace(block, "")
         for marker in ("Phase P", "[P](", "(#p-", "p1_2026", "pload_2026", "think0", "2026-12-18"):
             with self.subTest(marker=marker):
@@ -595,6 +618,13 @@ class TheTextsRefuse(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             PRS.texts(RUN, rep, rf=run_facts(), cf=computed())
         self.assertIn(why, str(e.exception))
+
+    def test_f3_and_f4_over_another_rate_at_one_in_flight(self):
+        rep = report()
+        rows_ = re.findall(r"^\| F[34]: .*$", rep, re.M)
+        self.assertEqual(len(rows_), 2)
+        self.refused([(rows_[0], rows_[0].replace(", the whole arm-run's rate at one in flight |", " |"))],
+                     "F3 and F4 are not over the whole arm-run's rate at one in flight")
 
     def refused_run(self, change, why: str) -> None:
         with self.assertRaises(SystemExit) as e:

@@ -1069,6 +1069,23 @@ class TheTextsRefuse(unittest.TestCase):
             MR.texts(RUN, rep.replace(old, new))
         self.assertIn(why, str(e.exception))
 
+    def test_phases_n_and_p_on_another_build(self):
+        sb = dict(MR.DS.server_builds())
+        sb["P"] = {"pr33778"}
+        with mock.patch.object(MR.DS, "server_builds", lambda: sb):
+            with self.assertRaises(SystemExit) as e:
+                MR.texts(RUN)
+        # the sentence on Phases N and P's build in the section stops first
+        self.assertIn("Phases N and P are not on a build that holds #33778", str(e.exception))
+
+    def test_33702_not_in_phase_ns_build(self):
+        rec = json.loads(json.dumps(MR.DS.upstream()))
+        rec["items"]["33702"]["in"]["4897f0762"] = False
+        with mock.patch.object(MR.DS, "upstream", lambda: rec):
+            with self.assertRaises(SystemExit) as e:
+                MR.texts(RUN)
+        self.assertIn("the builds by phase", str(e.exception))
+
     def test_the_head_at_depth_1_not_shown_slower(self):
         self.refused("| 47.8 | slower; r 0.0001, k 1.0003; blocks the depth-1 move |",
                      "| 47.8 | not shown either way; r 0.0001, k 1.0003 |", "the head at depth 1 is not shown slower")

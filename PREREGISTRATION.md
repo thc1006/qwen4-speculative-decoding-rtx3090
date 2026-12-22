@@ -8965,3 +8965,31 @@ the predictions the same as the committed report.
 | none: the repeat rule reads units of 1 to 16 characters (Collapse) | a search with units of 17 to 64 characters, unregistered | a recompute after the run found loops with longer units | after the verdicts were printed and, by the operator's account, read | 0c3e19e | none by the registered rule; read to 20 characters, no F would have been judged | yes |
 | Collapse lists every collapse in an MTP arm and reads the 1-in-flight thinking-on responses only as evidence for an exemption; it states no effect of a collapse at one in flight on family T | listed, not counted; the registration counts a collapse only at two and four in flight, where it gates F | the registration states no effect of a collapse at one in flight on any family | before any data | e574dfa | `he123_code` stays in family T | yes: T1 with and without it |
 | the pilot keeps counts and the checks' outcomes, not the timings of a request (Load pilot) | each pilot row keeps prompt_ms: 112 of the two pilots' 112 rows | Phase G's pilot row, which keeps it to update the cost and the limits, was inherited | before any data | c95b9c7 | none: the pilot enters no verdict | not applicable |
+
+## Appendix, 2026-12-22: builds, files and clock states across phases
+
+Written after Phase P's results; it changes nothing above it. "Host and build
+(host A)" names the build and files of the first phases, and later phases ran
+others, which their own sections name. From the arm-runs' command lines and
+records, as `analysis/disclosures.py` reads them:
+
+- llama-server builds: a274a3948 in Phases A, A2, D, E, F, G and H; that
+  commit with #33778 cherry-picked
+  (`docs/builds/a274a3948-pr33778.PROVENANCE.txt`) in Phases H, M, I, J and K;
+  upstream 4897f0762 (`docs/builds/4897f0762-upstream.PROVENANCE.txt`) in
+  Phases N and P. Phases L1 to L3 and B ran llama-bench from a274a3948.
+- Model files: Qwen4's UD-IQ4_XS file of revision 85a51187 in Phases A, A2, D,
+  E, F, G, H, M and J; the file with the MTP layer of 2026-12-07 in Phases M,
+  I, J, K, N and P; Qwen3.6's in Phase N.
+- Clock offsets: no arm-run of Phases A, A2, D, E and F records them read back
+  as zero; A2's, D's, E's and F's `gpu_state.txt` record offsets of +100 and
+  +800 (Phase A kept none), and Phase G's section records that Phases A and D
+  to F ran with them; every arm-run of Phases G, H, M, I, J, K, N and P
+  records both read back as zero. The erratum of 2026-12-05 says every later
+  phase "refuses to run in any other state" than the offsets'; from Phase G
+  on, the owner's decision Phase G's section records ("The Xid 109 hang, and
+  stock clocks for the whole phase") replaced that.
+- Upstream llama.cpp: the state on 2026-12-22 of each issue and pull request
+  the README cites, and which build holds each merged one, is in the README's
+  table "Upstream llama.cpp" and in `docs/upstream_status.json`; a state a
+  section above gives is as of the day that section names.
