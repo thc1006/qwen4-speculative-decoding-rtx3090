@@ -15502,7 +15502,7 @@ MUTATIONS += [
      'q["error"] is None and q["cache_n"] == 0 for v in kn', 'q["error"] is None for v in kn',
      _QT + 'PartF.test_reuse_without_the_cache_is_seen'),
     ("QP21 temperature 1.0 sends the greedy body", _QP,
-     '        b.update(T1)\n', '',
+     '        b.update(T1)\n', '        pass\n',
      _QT + 'TheBodies.test_temperature_one_sends_the_files_defaults_and_the_seed'),
     ("QP22 Part C takes three prompts a kind", _QP,
      '        if seen.get(p["kind"], 0) < 2:', '        if seen.get(p["kind"], 0) < 3:',
