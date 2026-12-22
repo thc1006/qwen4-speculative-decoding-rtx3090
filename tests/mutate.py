@@ -45,7 +45,6 @@ one that runs and passes with it, is still SURVIVED.
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -14237,6 +14236,37 @@ def run_into(test: str, killed: list[int], errs: list[str], cwd: Path) -> str:
     return run(test, cwd, killed, errs=errs)
 
 
+# A test run's process (`python3 -c UNIT OUTCOME TEST`): unittest's main with -q, its loader and its
+# runner, the working directory first on sys.path as with -m, and a result that writes to OUTCOME
+# "skipped" when every outcome was a skip (a skipTest in one subtest beside a subtest that passed is not)
+# and "ran" otherwise. Its exit code is unittest's.
+UNIT = '''import sys, unittest
+outcome, name = sys.argv[1], sys.argv[2]
+ran, skips = [], []
+class Result(unittest.TextTestResult):
+    def addSuccess(self, t):
+        ran.append(t); super().addSuccess(t)
+    def addFailure(self, t, e):
+        ran.append(t); super().addFailure(t, e)
+    def addError(self, t, e):
+        ran.append(t); super().addError(t, e)
+    def addSubTest(self, t, s, e):
+        ran.append(t); super().addSubTest(t, s, e)
+    def addExpectedFailure(self, t, e):
+        ran.append(t); super().addExpectedFailure(t, e)
+    def addUnexpectedSuccess(self, t):
+        ran.append(t); super().addUnexpectedSuccess(t)
+    def addSkip(self, t, why):
+        skips.append(t); super().addSkip(t, why)
+main = unittest.main(module=None, argv=["python -m unittest", "-q", name], exit=False,
+                     testRunner=unittest.TextTestRunner(resultclass=Result, verbosity=0))
+with open(outcome, "w") as f:
+    f.write("skipped" if skips and not ran else "ran")
+r = main.result
+sys.exit(5 if r.testsRun == 0 and not r.skipped else int(not r.wasSuccessful()))
+'''
+
+
 STDERR_LINES = 40   # of a failed control's stderr, printed under its line
 
 
@@ -14250,8 +14280,11 @@ def failed_control(test: str, errs: list[str]) -> list[str]:
 
 def run(test: str, cwd: Path, killed: list[int] | None = None, alive: list[int] | None = None,
         errs: list[str] | None = None) -> str:
-    """'ok', 'skipped' (every test it ran was skipped), 'failed' (an assertion
-    failed, nothing errored), 'errored' or 'timeout' (the run passed TIMEOUT). The run's parent is `descend`: every
+    """'ok', 'skipped' (every test it ran was skipped whole: each outcome a skip, no
+    test or subtest passing or failing), 'failed' (an assertion failed, nothing
+    errored), 'errored' or 'timeout' (the run passed TIMEOUT). The tests run
+    under UNIT, unittest's own loader and runner with a result that records
+    those outcomes. The run's parent is `descend`: every
     process the run started and left, in a session of its own or not, is
     killed by descent after it, or when it times out, and its pid added to
     `killed`. One that still lived when its parent gave up is added to
@@ -14262,9 +14295,11 @@ def run(test: str, cwd: Path, killed: list[int] | None = None, alive: list[int] 
     tmp = tempfile.mkdtemp(prefix="tmp-", dir=cwd.parent)
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TMPDIR=tmp)
     record = Path(tmp) / ".killed-below"
+    outcome = Path(tmp) / ".outcome"
+    whole_skip = False
     try:
         p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--descend", str(record), "--",
-                              sys.executable, "-m", "unittest", "-q", test], cwd=cwd, env=env,
+                              sys.executable, "-c", UNIT, str(outcome), test], cwd=cwd, env=env,
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              text=True, start_new_session=True)
         try:
@@ -14294,12 +14329,11 @@ def run(test: str, cwd: Path, killed: list[int] | None = None, alive: list[int] 
             return "errored"
         if err is None:
             return "timeout"
+        whole_skip = outcome.exists() and outcome.read_text() == "skipped"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     tail = err.strip().splitlines()[-1] if err.strip() else ""
-    ran = re.search(r"^Ran ([0-9]+) tests? in ", err, re.M)
-    skipped = re.fullmatch(r"OK \(skipped=([0-9]+)\)", tail)
-    if p.returncode == 0 and ran and skipped and int(skipped.group(1)) == int(ran.group(1)) > 0:
+    if p.returncode == 0 and tail.startswith("OK") and whole_skip:
         return "skipped"
     if p.returncode == 0 and tail.startswith("OK"):
         return "ok"
@@ -14341,12 +14375,13 @@ def one(mutation, m: Path, skipped_ok: bool = False) -> tuple[str, int]:
     finally:
         p.write_text(src, encoding="utf-8")
     note = f" (killed {len(killed)} processes it left)" if killed else ""
+    # before UNCHECKED and SURVIVED: a process that outlived the kill is a problem whatever the tests said
+    if alive:
+        return f"ERRORED  {desc}: {len(alive)} processes it left still lived after the kill{note}", 1
     if got == "skipped" and skipped_ok:
         return f"UNCHECKED {desc}: its test is skipped here, with the defect in and without ({test}){note}", 0
     if got in ("ok", "skipped"):
         return f"SURVIVED {desc}{note}", 1
-    if alive:
-        return f"ERRORED  {desc}: {len(alive)} processes it left still lived after the kill{note}", 1
     if got == "errored":
         return f"ERRORED  {desc}: the test raised instead of failing an assertion{note}", 1
     if got == "timeout":
@@ -15403,18 +15438,19 @@ MUTATIONS += [
     ('CI11 the unit job runs on whatever image is latest', '.github/workflows/ci.yml',
      '    name: unit\n    runs-on: ubuntu-24.04\n',
      '    name: unit\n    runs-on: ubuntu-latest\n',
-     _CIW + 'test_each_job_runs_on_a_pinned_image_with_the_whole_history_where_tests_run'),
-    ('CI12 the mutation job checks out a shallow clone', '.github/workflows/ci.yml',
-     '        with:\n          fetch-depth: 0\n      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5\n'
-     '        with:\n          python-version: "3.13"\n      - name: numpy, as in the unit job\n',
-     '      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5\n'
-     '        with:\n          python-version: "3.13"\n      - name: numpy, as in the unit job\n',
-     _CIW + 'test_each_job_runs_on_a_pinned_image_with_the_whole_history_where_tests_run'),
+     _CIW + 'test_each_job_runs_on_a_pinned_label_with_what_its_tests_need'),
+    ("CI12 the mutation job's checkout leaves the token in the git config", '.github/workflows/ci.yml',
+     '      # no history: each test runs in a mirror of the tracked files, which has no .git\n'
+     '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n'
+     '          persist-credentials: false\n',
+     '      # no history: each test runs in a mirror of the tracked files, which has no .git\n'
+     '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n',
+     _CIW + 'test_each_job_runs_on_a_pinned_label_with_what_its_tests_need'),
     ('CI13 the mutation job leaves user namespaces restricted', '.github/workflows/ci.yml',
      '      - name: user namespaces, and no snap mounted\n        run: bash .github/runner_setup.sh\n'
      '      - name: each mutation must fail its test\n',
      '      - name: each mutation must fail its test\n',
-     _CIW + 'test_each_job_runs_on_a_pinned_image_with_the_whole_history_where_tests_run'),
+     _CIW + 'test_each_job_runs_on_a_pinned_label_with_what_its_tests_need'),
     ('CI14 the runner setup leaves user namespaces restricted', '.github/runner_setup.sh',
      '  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n',
      '',
@@ -15427,9 +15463,9 @@ MUTATIONS += [
      '  echo "squashfs mounts left: $left" >&2\n  exit 1\n',
      '  echo "squashfs mounts left: $left" >&2\n',
      _CIW + 'test_the_runner_setup_lifts_the_restriction_and_leaves_no_snap'),
-    ('CI17 a test skipped in part reads as skipped', 'tests/mutate.py',
-     '    if p.returncode == 0 and ran and skipped and int(skipped.group(1)) == int(ran.group(1)) > 0:\n',
-     '    if p.returncode == 0 and ran and skipped and int(skipped.group(1)) <= int(ran.group(1)):\n',
+    ('CI17 a skipTest in one subtest beside one that passed reads as the whole test skipped', 'tests/mutate.py',
+     '    f.write("skipped" if skips and not ran else "ran")\n',
+     '    f.write("skipped" if skips else "ran")\n',
      _CIS + 'test_a_test_skipped_whole_is_skipped_and_one_skipped_in_part_is_ok'),
     ('CI18 a skipped test reads as passed', 'tests/mutate.py',
      '        return "skipped"\n    if p.returncode == 0 and tail.startswith("OK"):\n',
@@ -15517,6 +15553,55 @@ MUTATIONS += [
      '  "N-102",\n',
      '',
      _CIX + 'test_the_list_names_tests_and_mutations_that_exist'),
+    ('CI39 a process that outlived the kill of a skipped test is not a problem', 'tests/mutate.py',
+     '    if alive:\n        return f"ERRORED  {desc}: {len(alive)} processes it left still lived after the kill{note}", 1\n'
+     '    if got == "skipped" and skipped_ok:\n',
+     '    if got == "skipped" and skipped_ok:\n',
+     _CIS + 'test_a_test_skipped_whole_is_skipped_and_one_skipped_in_part_is_ok'),
+    ('CI40 the runner setup runs anywhere', '.github/runner_setup.sh',
+     'if [ "${GITHUB_ACTIONS:-}" != true ] || [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then\n',
+     'if [ "${GITHUB_ACTIONS:-}" != true ]; then\n',
+     _CIW + 'test_the_runner_setup_refuses_off_a_github_hosted_runner'),
+    ('CI41 the runner setup does not make the namespaces it promises', '.github/runner_setup.sh',
+     'if ! unshare -r -n -m -p -f --mount-proc true; then\n',
+     'if false; then\n',
+     _CIW + 'test_the_runner_setup_lifts_the_restriction_and_leaves_no_snap'),
+    ('CI42 a job may be skipped by if:', '.github/workflows/ci.yml',
+     '    needs: mutation\n',
+     '    needs: mutation\n    if: always()\n',
+     _CIW + 'test_no_step_ignores_a_failure'),
+    ('CI43 the total runs before the shards end', '.github/workflows/ci.yml',
+     '    needs: mutation\n',
+     '',
+     _CIW + 'test_each_job_runs_on_a_pinned_label_with_what_its_tests_need'),
+    ('CI44 the total takes a sum short of the whole list', 'tests/ci_expected.py',
+     '    if sum(k for _, _, k, *_ in lasts) != registered:\n',
+     '    if False:\n',
+     _CIX + 'test_the_total_adds_up_every_shard'),
+    ('CI45 the total takes a shard missing or twice', 'tests/ci_expected.py',
+     '    if sorted(i for i, *_ in lasts) != list(range(n)):\n',
+     '    if False:\n',
+     _CIX + 'test_the_total_adds_up_every_shard'),
+    ('CI46 the total takes a problem', 'tests/ci_expected.py',
+     '    if any(p for *_, p in lasts):\n',
+     '    if False:\n',
+     _CIX + 'test_the_total_adds_up_every_shard'),
+    ("CI47 the total does not hold the UNCHECKED to the list", 'tests/ci_expected.py',
+     '    return out + differences(set(want), set(seen), "unchecked")\n',
+     '    return out\n',
+     _CIX + 'test_the_total_adds_up_every_shard'),
+    ('RP1 the suite runs without the namespaces it cannot make', 'tests/run_parallel.py',
+     '    if why is not None:\n',
+     '    if False:\n',
+     'tests.test_run_parallel.TheRefusalWithoutNamespaces.test_it_refuses_when_unshare_fails_or_is_missing'),
+    ("RP2 the run's directory may be on a tmpfs", 'tests/run_parallel.py',
+     '    if kind in MEMORY_FS and not a.allow_tmpfs:\n',
+     '    if False:\n',
+     'tests.test_run_parallel.TheRefusal.test_it_refuses_a_run_directory_on_a_tmpfs'),
+    ("RP3 an unshare that does not isolate passes the probe", 'tests/run_parallel.py',
+     '    if p.returncode == 0 and p.stdout.strip() == "isolated":\n',
+     '    if True:\n',
+     'tests.test_run_parallel.TheRefusal.test_it_refuses_an_unshare_that_does_not_isolate'),
 ]
 
 

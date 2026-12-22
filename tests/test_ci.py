@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import types
@@ -169,11 +170,22 @@ class TheShards(unittest.TestCase):
             "    def test_a(self):\n        self.skipTest('not here')\n"
             "class Part(unittest.TestCase):\n"
             "    def test_a(self):\n        self.skipTest('not here')\n"
-            "    def test_b(self):\n        pass\n")
+            "    def test_b(self):\n        pass\n"
+            "class Sub(unittest.TestCase):\n"
+            "    def test_one_of_two(self):\n"
+            "        for i in range(2):\n"
+            "            with self.subTest(i=i):\n"
+            "                if i == 0:\n                    self.skipTest('not here')\n"
+            "    def test_both(self):\n"
+            "        for i in range(2):\n"
+            "            with self.subTest(i=i):\n                self.skipTest('not here')\n")
         self.assertEqual(m.run("t_skip.All", d), "skipped")
         self.assertEqual(m.run("t_skip.All.test_a", d), "skipped")
         self.assertEqual(m.run("t_skip.Part", d), "ok")
         self.assertEqual(m.run("t_skip.Part.test_b", d), "ok")
+        # unittest prints "Ran 1 test" and "OK (skipped=1)" for both: a subtest that passed is a test that ran
+        self.assertEqual(m.run("t_skip.Sub.test_one_of_two", d), "ok")
+        self.assertEqual(m.run("t_skip.Sub.test_both", d), "skipped")
         # a mutation whose test is skipped once the defect is in survived: nothing checked it; when its
         # control was skipped too, it is unchecked
         (d / "x.txt").write_text("good\n")
@@ -183,6 +195,11 @@ class TheShards(unittest.TestCase):
                              ("UNCHECKED x: its test is skipped here, with the defect in and without (t)", 0))
         with mock.patch.object(m, "run", lambda test, cwd, killed=None, alive=None, errs=None: "failed"):
             self.assertEqual(m.one(("x", "x.txt", "good", "bad", "t"), d, True), ("caught   x", 0))
+        # a process that outlived the kill is a problem, the test skipped or not
+        with mock.patch.object(m, "run", lambda test, cwd, killed=None, alive=None, errs=None:
+                               (alive.append(7), "skipped")[1]):
+            self.assertEqual(m.one(("x", "x.txt", "good", "bad", "t"), d, True),
+                             ("ERRORED  x: 1 processes it left still lived after the kill", 1))
         self.assertEqual((d / "x.txt").read_text(), "good\n")
 
     def test_an_empty_shard_is_refused(self):
@@ -216,40 +233,80 @@ class TheWorkflow(unittest.TestCase):
     def test_no_step_ignores_a_failure(self):
         # a job's verdict is the exit status of what it checks
         text = workflow()
-        for bad in ("|| true", "|| :", "continue-on-error", "set +e", "if: always()", "if: failure()"):
+        for bad in ("|| true", "|| :", "continue-on-error", "set +e"):
             with self.subTest(text=bad):
                 self.assertNotIn(bad, text)
+        # a job or step skipped by `if:` counts as passed; a `shell:` of its own could drop pipefail
+        self.assertEqual(re.findall(r"^ *(?:- )?if:.*$", text, re.M), [])
+        self.assertEqual(re.findall(r"^ *(?:- )?shell:.*$", text, re.M), ["    shell: bash"])
         self.assertIn("defaults:\n  run:\n    shell: bash\n", text)
 
-    def test_each_job_runs_on_a_pinned_image_with_the_whole_history_where_tests_run(self):
+    def test_each_job_runs_on_a_pinned_label_with_what_its_tests_need(self):
         text = workflow()
         jobs = re.split(r"^  (?=[a-z]+:\n)", text.split("\njobs:\n", 1)[1], flags=re.M)
         jobs = {j.split(":", 1)[0]: j for j in jobs if j.strip()}
-        self.assertEqual(sorted(jobs), ["mutation", "static", "unit"])
+        self.assertEqual(sorted(jobs), ["mutation", "static", "total", "unit"])
+        checkout = "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n"
         for name, body in jobs.items():
             with self.subTest(job=name):
                 self.assertEqual(re.findall(r"^    runs-on: (.*)$", body, re.M), ["ubuntu-24.04"])
                 self.assertRegex(body, r"\n    timeout-minutes: [0-9]+\n")
-                if name != "static":
+                # the token is not left in the checkout's git config for the tests to read
+                self.assertEqual(body.count("actions/checkout@"), 1)
+                depth = "          fetch-depth: 0\n" if name == "unit" else ""
+                self.assertIn(checkout + depth + "          persist-credentials: false\n", body)
+                setup = "      - name: user namespaces, and no snap mounted\n        run: bash .github/runner_setup.sh\n"
+                if name in ("unit", "mutation"):
                     # tests/run_parallel.py and analysis/n_grade.py make user namespaces, which AppArmor
                     # restricts on this image, before the step that runs tests
-                    setup = "      - name: user namespaces, and no snap mounted\n        run: bash .github/runner_setup.sh\n"
                     self.assertEqual(body.count(setup), 1)
                     self.assertLess(body.index(setup), body.index("python3 tests/"))
-                    # tests read past commits; a shallow clone would skip or fail them
-                    self.assertIn("uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n"
-                                  "        with:\n          fetch-depth: 0\n", body)
+                else:
+                    self.assertNotIn(setup, body)
+        # tests read past commits, in the unit job; the mutation job's mirrors have no .git
+        self.assertEqual(text.count("fetch-depth"), 1)
+        self.assertIn("    needs: mutation\n", jobs["total"])
+        self.assertIn('        run: python3 tests/ci_expected.py total "$RUNNER_TEMP/shards"\n', jobs["total"])
+        self.assertIn("          name: mutate-log-${{ matrix.shard }}\n          path: ${{ runner.temp }}/mutate.log\n",
+                      jobs["mutation"])
 
     def test_the_runner_setup_lifts_the_restriction_and_leaves_no_snap(self):
         text = (ROOT / ".github" / "runner_setup.sh").read_text(encoding="utf-8")
         self.assertTrue(text.startswith("#!/bin/bash\n"))
         self.assertIn("\nset -euo pipefail\n", text)
+        # nowhere but on a GitHub-hosted runner, and before anything else it does
+        guard = ('\nif [ "${GITHUB_ACTIONS:-}" != true ] || [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then\n')
+        self.assertIn(guard, text)
+        self.assertLess(text.index(guard), text.index("sudo"))
         self.assertIn("\n  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n", text)
         for units in ("disable --now", "mask"):
             with self.subTest(units=units):
                 self.assertIn(f"\nsudo systemctl {units} snapd.socket snapd.service lxd-installer.socket\n", text)
+        # the type from findmnt, not from a field of mountinfo, whose place moves with the optional fields
+        self.assertIn("\n  findmnt -rn -t squashfs -o TARGET || rc=$?\n  [ \"$rc\" -le 1 ]\n", text)
+        self.assertNotIn("$9", text)
         self.assertIn('\nif [ -n "$left" ]; then\n  echo "squashfs mounts left: $left" >&2\n  exit 1\nfi\n', text)
+        self.assertIn("\nif ! unshare -r -n -m -p -f --mount-proc true; then\n", text)
 
+    def test_the_runner_setup_refuses_off_a_github_hosted_runner(self):
+        # sudo, systemctl, sysctl, findmnt and unshare are stand-ins that only write down that they ran: a
+        # setup whose guard let it through changes nothing on the host that runs this test
+        d = Path(tempfile.mkdtemp(prefix="qwen4-test-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        log = d / "ran.log"
+        for name in ("sudo", "systemctl", "sysctl", "findmnt", "unshare"):
+            (d / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {log}\nexit 0\n')
+            (d / name).chmod(0o755)
+        env = {"PATH": f"{d}:/usr/bin:/bin", "HOME": str(d)}
+        for extra in ({}, {"GITHUB_ACTIONS": "true"}, {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "self-hosted"},
+                      {"RUNNER_ENVIRONMENT": "github-hosted"}):
+            with self.subTest(env=extra):
+                p = subprocess.run(["bash", str(ROOT / ".github" / "runner_setup.sh")], env={**env, **extra},
+                                   capture_output=True, text=True, timeout=60)
+                self.assertEqual(p.returncode, 1, p.stderr)
+                self.assertIn("refused: not a GitHub-hosted runner", p.stderr)
+                self.assertEqual(p.stdout, "")
+                self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
 
 def ci_expected():
     spec = importlib.util.spec_from_file_location("ci_expected_under_test", ROOT / "tests" / "ci_expected.py")
@@ -299,6 +356,35 @@ class TheExpectedList(unittest.TestCase):
         self.assertEqual(ce.check_unchecked(log, (0, 2), ["X-2", "X-4"], m), ["unchecked expected and not seen: X-4"])
         self.assertEqual(ce.check_unchecked(log, (0, 2), ["X-2", "Y-1"], m),
                          ["unchecked: Y-1 is not a registered mutation"])
+
+    @staticmethod
+    def shard_log(i, n, k, total, unchecked=(), problems=0):
+        return "".join(f"UNCHECKED {u} what: its test is skipped here\n" for u in unchecked) + (
+            f"shard {i}/{n}: {k} of {total} mutations, {len(unchecked)} unchecked (their tests are skipped here), "
+            f"{problems} problems\n")
+
+    def test_the_total_adds_up_every_shard(self):
+        ce = ci_expected()
+        L = self.shard_log
+        good = [L(0, 3, 4, 10, ["X-1"]), L(1, 3, 3, 10), L(2, 3, 3, 10, ["X-2"])]
+        self.assertEqual(ce.check_total(good, ["X-1", "X-2"], 10), [])
+        cases = {
+            "a shard missing": (good[:2], "total: shards [0, 1], not 0 to 2 once each"),
+            "a shard twice": (good + [good[1]], "total: shards [0, 1, 1, 2], not 0 to 2 once each"),
+            "a count short": ([L(0, 3, 3, 10, ["X-1"]), good[1], good[2]], "total: the shards ran 9 mutations of 10"),
+            "another whole": ([L(0, 3, 4, 11, ["X-1"]), good[1], good[2]], "total: the shards' whole list is [10, 11], registered 10"),
+            "another N": ([L(0, 2, 4, 10, ["X-1"]), good[1], good[2]], "total: the shards divide by [2, 3], not one N"),
+            "a problem": ([L(0, 3, 4, 10, ["X-1"], 1), good[1], good[2]], "total: 1 problems"),
+            "no last line": ([good[0], "caught   X-0\n", good[2]], "total: a shard's output has 0 last lines"),
+            "an UNCHECKED more": ([L(0, 3, 4, 10, ["X-1", "X-3"]), good[1], good[2]], "unchecked seen and not expected: X-3"),
+            "an UNCHECKED fewer": ([L(0, 3, 4, 10), good[1], good[2]], "unchecked expected and not seen: X-1"),
+            "a count unlike the lines": ([good[0].replace(", 1 unchecked", ", 2 unchecked"), good[1], good[2]],
+                                         "total: the last lines count 3 unchecked, the lines 2"),
+        }
+        for why, (logs, line) in cases.items():
+            with self.subTest(case=why):
+                self.assertIn(line, ce.check_total(logs, ["X-1", "X-2"], 10))
+        self.assertTrue(ce.check_total([], ["X-1"], 10))
 
     def test_the_command_exits_1_on_a_difference_and_0_on_none(self):
         ce = ci_expected()
