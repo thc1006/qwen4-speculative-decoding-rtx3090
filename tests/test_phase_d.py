@@ -2131,8 +2131,7 @@ class TheDriverUnderStubs(unittest.TestCase):
         for k, v in STUB.items():
             (b / k).write_text(v.replace("@STATE@", str(t / "state")))
             (b / k).chmod(0o755)
-        (t / "fake_runner.sh").write_text(FAKE_RUNNER.replace("@STATE@", str(t / "state"))
-                                          .replace("@DESCENT@", str(ROOT / "tests" / "descent.py")))
+        (t / "fake_runner.sh").write_text(FAKE_RUNNER.replace("@STATE@", str(t / "state")))
         (t / "state").mkdir()
         (t / "home" / ".claude").mkdir(parents=True)
         (t / "home" / ".claude" / "settings.json").write_text('{"idleCompaction": false}')
@@ -3198,9 +3197,10 @@ class TheDriversTmpdirIsInTheKit(unittest.TestCase):
 
 
 class TheSpawnedAreStoppedByIdentity(unittest.TestCase):
-    """tests/descent.py stop-spawned, the stub runner's way to kill the driver's samplers: a pid read from a
-    file is stopped, with what is below it, only when it leads its group below the driver; a pid that
-    names another process is left alone and named."""
+    """tests/descent.py stop-spawned: a pid read from a file is stopped, with what is below it, only when it
+    leads its group below the driver; a pid that names another process is left alone and named. The stub
+    runner no longer uses it: the drivers record each job's identity, and the stub kills the samplers from
+    those records with bench/own_signal.py --tree KILL."""
 
     def test_a_group_below_the_driver_is_stopped_and_another_process_is_not(self):
         d = Path(scratch())

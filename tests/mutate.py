@@ -4789,8 +4789,8 @@ MUTATIONS += [
 MUTATIONS += [
     ("MR2 the stub that kills the samplers kills nothing",
      'tests/test_phase_d.py',
-     '''"@DESCENT@" stop-spawned run_d.sh "$R/.pids/tele" "$R/.pids/host";''',
-     '''"@DESCENT@" stop-spawned no-such-driver "$R/.pids/tele" "$R/.pids/host";''',
+     '''python3 bench/own_signal.py --tree KILL "$R/.pids/tele" "$R/.pids/host" > /dev/null;''',
+     '''python3 bench/own_signal.py --tree CONT "$R/.pids/tele" "$R/.pids/host" > /dev/null;''',
      'tests.test_phase_d.TheDriverUnderStubs.test_a_dead_sampler_stops_the_run'),
     ("MR1 nothing the run left is killed after it",
      'tests/mutate.py',
@@ -13630,8 +13630,9 @@ MUTATIONS += [
      '        break\n',
      'tests.test_phase_g.TheFakeRefusesWithNoSpanAbove.test_a_fake_below_a_span_starts'),
     ("MK-6 the runner leaves its server running, which the kit then kills and must name", 'bench/retest_runner.py',
-     '        os.killpg(proc.pid, signal.SIGTERM)\n        proc.wait(timeout=30)\n',
-     '        pass\n',
+     '            try:\n                os.killpg(proc.pid, sig)\n            except (ProcessLookupError, PermissionError):\n'
+     '                pass\n            server_exited(proc, wait_s)\n',
+     '            break\n',
      'tests.test_phase_p.TheWorkers.test_an_exception_outside_a_requests_handling_stops_the_others_first'),
     ("FK-1 the fake card writes its files in place, empty for a moment", 'tests/fake_k_card.py',
      '    tmp = f.with_name(f".{name}.{os.getpid()}.{threading.get_ident()}")\n    tmp.write_text(f"{value}\\n")\n'
