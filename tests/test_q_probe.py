@@ -919,10 +919,11 @@ class TheSignalMask(unittest.TestCase):
     def test_a_server_starts_with_no_signal_held_back(self):
         d = Path(tempfile.mkdtemp())
         _SCRATCH.append(d)
-        srv = Q.Server(TheStop.RR, ["sh", "-c", "grep SigBlk /proc/self/status; exec sleep 30"], d / "x.log",
+        # grep itself, not under a shell: dash clears the mask it starts with, which would hide an inherited one
+        srv = Q.Server(TheStop.RR, ["grep", "SigBlk", "/proc/self/status"], d / "x.log",
                        {"PATH": os.environ["PATH"]}, False)
         try:
-            time.sleep(0.3)
+            srv.proc.wait(timeout=10)
         finally:
             srv.stop()
         self.assertEqual((d / "x.log").read_text().split(), ["SigBlk:", "0000000000000000"])
