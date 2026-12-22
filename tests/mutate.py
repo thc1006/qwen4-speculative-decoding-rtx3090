@@ -13629,7 +13629,7 @@ MUTATIONS += [
      '        pid = int(st[1])\n',
      '        break\n',
      'tests.test_phase_g.TheFakeRefusesWithNoSpanAbove.test_a_fake_below_a_span_starts'),
-    ("MK-6 the runner leaves its server running, which the kit then kills and must name", 'bench/retest_runner.py',
+    ("MK-6 the runner leaves its server running, to die with the runner unstopped", 'bench/retest_runner.py',
      '            try:\n                os.killpg(proc.pid, sig)\n            except (ProcessLookupError, PermissionError):\n'
      '                pass\n            server_exited(proc, wait_s)\n',
      '            break\n',

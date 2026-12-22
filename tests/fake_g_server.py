@@ -107,7 +107,8 @@ CONF (JSON):
                   stream_stall    `n` pings `every_s` apart first, then
                                   nothing, the connection held open
   p_startup_crash  Phase P: {"xid": [...], "cuda": bool, "times": n}: die while loading, before any request
-  term_delay_s  serve on that long after a SIGTERM, then exit, as a server slow to stop
+  term_delay_s  serve on that long after a SIGTERM, then exit, as a server slow to stop; the SIGTERM is
+                recorded as state/term_<pid>
   p             Phase P: the slot line gives `--parallel`'s slots and kv_unified 'false' when it
                 is given (as the build at 4897f076 does), every line of a request names the slot
                 its `id_slot` gives (0 without one; every request on slot 0 with `p_slot_ignore`;
@@ -562,7 +563,13 @@ def main(argv: list[str]) -> None:
         os._exit(1)
     if conf.get("term_delay_s"):
         import signal
-        signal.signal(signal.SIGTERM, lambda *_: threading.Timer(conf["term_delay_s"], lambda: os._exit(0)).start())
+
+        def on_term(*_):
+            # the SIGTERM a runner's stop sends, recorded: a server that dies with its runner (bench/pdeath_exec.py's
+            # SIGKILL) gets none
+            (sv.state / f"term_{os.getpid()}").write_text("")
+            threading.Timer(conf["term_delay_s"], lambda: os._exit(0)).start()
+        signal.signal(signal.SIGTERM, on_term)
     srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(sv))
     srv.daemon_threads = True
     sv.log("srv  main: server is listening")

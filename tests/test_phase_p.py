@@ -799,6 +799,11 @@ class TheWorkers(unittest.TestCase):
         self.assertEqual(len(sent), 2, [b["messages"][-1]["content"][:30] for b in sent])
         # the server slow to stop was stopped by the runner, not left for the kit to kill
         self.assertEqual(k.alive_fakes(), [])
+        # and stopped by the runner's SIGTERM: a server it left running would not outlive it either, since it dies
+        # with the runner (bench/pdeath_exec.py), but by SIGKILL, with no SIGTERM recorded
+        servers = [int(f.stem.split("_")[1]) for f in k.state.glob("argv_*.json")]
+        self.assertTrue(servers)
+        self.assertEqual(sorted(int(f.name.split("_")[1]) for f in k.state.glob("term_*")), sorted(servers))
 
 
 class ThePilot(unittest.TestCase):
