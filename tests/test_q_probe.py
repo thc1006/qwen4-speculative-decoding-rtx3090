@@ -3,11 +3,13 @@ known positive and known negative both ways on tests/fake_q_server.py, the launc
 to Phase P's recorded argv, the statistics, the gates and the plan. No GPU."""
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import math
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -227,12 +229,21 @@ class TheLogParser(unittest.TestCase):
            "slot update_slots: id  0 | task 1 | accepted  1/ 2 draft tokens\n"
            "slot update_slots: id  0 | task 1 | accepted  0/ 2 draft tokens (restore checkpoint)\n"
            "slot update_slots: id  0 | task 1 | accepted  2/ 2 draft tokens\n"
-           "slot update_slots: id  0 | task 1 | created context checkpoint 1 of 32\n")
+           "slot update_slots: id  0 | task 1 | created context checkpoint 1 of 32\n"
+           "slot launch_slot_: id  0 | task 2 | sampler params: \n"
+           "\ttop_k = 20, top_p = 0.950, min_p = 0.050, xtc_probability = 0.000, temp = 1.000\n"
+           "slot update_slots: id  0 | task 2 | restored context checkpoint (pos_min = 0, pos_max = 9)\n"
+           "slot update_slots: id  0 | task 2 | erasing old context checkpoint (pos_min = 0)\n"
+           "slot update_slots: id  0 | task 2 | superseding context checkpoint at n_tokens = 9\n"
+           "slot update_slots: id  0 | task 2 | erased invalidated context checkpoint (pos_min = 0)\n")
 
     def test_the_synthetic_lines_are_counted(self):
-        f = Q.log_facts(self.LOG)
-        self.assertEqual((f["accepted_lines"], f["restore_lines"], f["checkpoint_lines"]), (2, 1, 1))
-        self.assertEqual(f["sampler_params"], [{"top_k": 20, "top_p": 0.95, "min_p": 0.05, "temp": 1.0}])
+        f = Q.log_facts("srv load_model: context checkpoints enabled, max = 32\n" + self.LOG)
+        self.assertEqual((f["accepted_lines"], f["restore_lines"]), (2, 1))
+        self.assertEqual(f["sampler_params"], [{"top_k": 20, "top_p": 0.95, "min_p": 0.05, "temp": 1.0}] * 2)
+        z = dict.fromkeys(("enabled", "created", "erasing", "superseding", "restored"), 0)
+        self.assertEqual(f["checkpoints"], [{**z, "enabled": 1}, {**z, "created": 1},
+                                            {**z, "restored": 1, "erasing": 2, "superseding": 1}])
 
     def test_the_parameter_check_both_ways(self):
         logged = {"top_k": 20, "top_p": 0.95, "min_p": 0.05, "temp": 1.0}
@@ -416,6 +427,9 @@ class PartE(unittest.TestCase):
         e = Q.check_e(mixed, n2, base)
         self.assertEqual(len(e["equal_to_n"]), 9)
         self.assertFalse(e["kn_ok"])
+        # a prompt missing is not judged as a pass
+        e = Q.check_e(self.rows(n2)[:9], n2, base)
+        self.assertFalse(e["kn_ok"])
 
 
 class PartF(unittest.TestCase):
@@ -432,6 +446,18 @@ class PartF(unittest.TestCase):
     def test_reuse_without_the_cache_is_seen(self):
         rows, sv = fake().run(self.IDS, {"cache_leak": True}, doc=self.DOC)
         self.assertFalse(Q.check_f(rows, sv)["kn_no_reuse"])
+
+    def test_tokens_reused_without_the_cache_are_seen(self):
+        rows, sv = fake().run(self.IDS, {"tokens_leak": True}, doc=self.DOC)
+        f = Q.check_f(rows, sv)
+        self.assertEqual(f["readings"]["F-kn-base"]["requests"][-1]["checkpoints"]["restored"], 0)
+        self.assertFalse(f["kn_no_reuse"])
+
+    def test_a_restored_checkpoint_without_the_cache_is_seen(self):
+        rows, sv = fake().run(self.IDS, {"restored_leak": True}, doc=self.DOC)
+        f = Q.check_f(rows, sv)
+        self.assertEqual([q["cache_n"] for q in f["readings"]["F-kn-base"]["requests"]], [0, 0, 0])
+        self.assertFalse(f["kn_no_reuse"])
 
     def test_the_layouts(self):
         m2 = Q.f_messages(self.DOC, "__f2b__")
@@ -530,13 +556,23 @@ class TheGates(unittest.TestCase):
 class Card:
     """nvidia-settings, nvidia-smi and bench/gpu_state.sh as the clocks see them."""
 
-    def __init__(self, booted=True, restore_fails=False, state_ok=True):
+    def __init__(self, booted=True, restore_fails=False, state_ok=True, set_fails=False, fail_zeroed_from=None,
+                 on_restore=None):
         self.core, self.mem = (100, 800) if booted else (0, 0)
-        self.restore_fails, self.state_ok = restore_fails, state_ok
+        self.restore_fails, self.state_ok, self.set_fails = restore_fails, state_ok, set_fails
+        self.fail_zeroed_from, self.zeroed_reads, self.on_restore = fail_zeroed_from, 0, on_restore
         self.calls: list[list[str]] = []
 
-    def __call__(self, cmd, timeout=60):
+    def __call__(self, cmd, timeout=60, stdout_only=False):
         self.calls.append(cmd)
+        if self.on_restore is not None and "nvidia-settings" in cmd and "-a" in cmd and not cmd[cmd.index("-a") + 1].endswith("=0"):
+            self.on_restore()
+        if cmd[:2] == ["bash", "bench/gpu_state.sh"] and cmd[2] == "--expect-zeroed":
+            self.zeroed_reads += 1
+            if self.fail_zeroed_from is not None and self.zeroed_reads >= self.fail_zeroed_from:
+                return 1, "not as expected: power_limit_w=450 (want 420)"
+        if self.set_fails and "nvidia-settings" in cmd and "-a" in cmd:
+            return 1, "failed"
         if "nvidia-settings" in cmd and "-q" in cmd:
             return 0, f"{self.core}\n{self.mem}\n"
         if "nvidia-settings" in cmd and "-a" in cmd:
@@ -592,6 +628,292 @@ class TheClocks(unittest.TestCase):
         with mock.patch.object(Q.time, "sleep", lambda s: None):
             self.assertFalse(c.restore())
         self.assertTrue((self.d / "OFFSETS_NOT_RESTORED").exists())
+
+
+class TheRunPath(unittest.TestCase):
+    """bench/q_probe.py's whole `run` on the fake server, with the gates and the card stood in:
+    the end of a complete run, a refusal, an exception, signals at each step of the cleanup, a
+    crash, a hang and a failed read-back."""
+
+    IDS = ["A-base", "D-base-a"]
+
+    def setUp(self):
+        self.k = fake()
+        self.d = Path(tempfile.mkdtemp(dir=self.k.t))
+        self.locks = [self.d / "x.lock", self.d / "y.lock"]
+        self.card = Card()
+        self.p = mock.patch.object(Q, "STOP_TIMEOUT", 2.0)
+        self.p.start()
+        self.addCleanup(self.p.stop)
+
+    def gate(self, env, rr, run):
+        return {"git": {"head": "f" * 40, "tracked_changes": ""}}
+
+    def run_probe(self, ids=None, conf=None, hooks=None, gate=None, timeout="20"):
+        self.k.conf.write_text(json.dumps(conf or {}))
+        args = argparse.Namespace(parts="ABCDEF", g_build=None, timeout=timeout)
+
+        def patch(rr):
+            rr.gpu_mem_used_mib = lambda: None
+        code = Q.run_probe(args, env=self.k.env, gate=gate or self.gate,
+                           make_clocks=lambda out, run: Q.Clocks(out, self.card), locks=self.locks,
+                           pin=lambda: [8, 9, 10], run=self.card, probe_dir=self.d, ids=ids or self.IDS,
+                           hooks=hooks, tm=TM, runner_patch=patch)
+        outs = sorted(self.d.glob("qprobe_*"))
+        return code, (outs[-1] if outs else None)
+
+    def common_end(self, out):
+        self.assertEqual((self.card.core, self.card.mem), (100, 800), "the offsets are back")
+        self.assertFalse(any(x.exists() for x in self.locks), "the locks are released")
+        self.assertEqual(list(self.d.glob(".pre_*")), [])
+
+    def stopped(self, out) -> str:
+        self.assertTrue((out / "STOPPED.txt").exists(), "STOPPED.txt is written")
+        return (out / "STOPPED.txt").read_text()
+
+    def lines(self, out, name):
+        return [json.loads(x) for x in (out / name).read_text().splitlines() if x.strip()]
+
+    def test_a_complete_run(self):
+        code, out = self.run_probe()
+        self.assertEqual(code, 0)
+        self.common_end(out)
+        self.assertTrue((out / "RUN_COMPLETE").exists())
+        self.assertFalse((out / "STOPPED.txt").exists())
+        self.assertEqual(len(self.lines(out, "requests.jsonl")), 4 + 3)
+        self.assertEqual([s["id"] for s in self.lines(out, "servers.jsonl")], self.IDS)
+        m = json.loads((out / "manifest.json").read_text())
+        self.assertEqual(m["client_cpus"], [8, 9, 10])
+        s = json.loads((out / "summary.json").read_text())
+        self.assertEqual(s["records"]["requests.jsonl"], Q.sha256_file(out / "requests.jsonl"))
+        self.assertEqual(Q.main(["summarize", str(out)]), 0)
+
+    def test_a_refusal_leaves_nothing_and_sets_nothing(self):
+        def refuse(env, rr, run):
+            raise Q.Refused("the host is not quiet")
+        code, out = self.run_probe(gate=refuse)
+        self.assertEqual(code, 2)
+        self.assertIsNone(out)
+        self.common_end(out)
+        self.assertFalse(any("-a" in c for c in self.card.calls))
+
+    def test_a_failed_final_read_stops_with_the_records_kept(self):
+        self.card.fail_zeroed_from = 2
+        code, out = self.run_probe()
+        self.assertEqual(code, 1)
+        self.common_end(out)
+        self.assertFalse((out / "RUN_COMPLETE").exists())
+        self.assertIn("refused", self.stopped(out))
+        self.assertEqual(len(self.lines(out, "requests.jsonl")), 7)
+        self.assertEqual(Q.main(["summarize", str(out)]), 2)
+
+    def test_a_port_in_use_stops_the_run(self):
+        sock = socket.socket()
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", int(self.k.env["BENCH_PORT"])))
+        sock.listen()
+        try:
+            code, out = self.run_probe()
+        finally:
+            sock.close()
+        self.assertEqual(code, 1)
+        self.common_end(out)
+        self.assertIn("listener", self.stopped(out))
+        self.assertEqual(self.lines(out, "servers.jsonl"), [])
+
+    def test_a_signal_during_a_request(self):
+        def hook(spec, k):
+            if spec["id"] == "D-base-a" and k == 1:
+                os.kill(os.getpid(), signal.SIGINT)
+        code, out = self.run_probe(hooks={"request": hook})
+        self.assertEqual(code, 130)
+        self.common_end(out)
+        self.assertIn("KeyboardInterrupt", self.stopped(out))
+        sv = self.lines(out, "servers.jsonl")
+        self.assertEqual([s["id"] for s in sv], self.IDS)
+        self.assertIn("aborted", sv[1])
+        self.assertEqual(len(self.lines(out, "requests.jsonl")), 4 + 1)
+
+    def test_a_signal_during_a_stop_still_kills_a_server_that_ignores_term(self):
+        pids = []
+
+        def hook():
+            os.kill(os.getpid(), signal.SIGINT)
+        code, out = self.run_probe(ids=["A-base"], conf={"ignore_term": True}, hooks={"stop": hook})
+        self.assertEqual(code, 130)
+        self.common_end(out)
+        sv = self.lines(out, "servers.jsonl")
+        pids = [s["pid"] for s in sv]
+        self.assertEqual(sv[0].get("stop", {}).get("signal"), "SIGKILL")
+        for p in pids:
+            self.assertFalse(Path(f"/proc/{p}").exists() and "Z" not in Path(f"/proc/{p}/stat").read_text().split()[2])
+
+    def test_a_signal_during_the_restore_waits_for_it(self):
+        self.card.on_restore = lambda: os.kill(os.getpid(), signal.SIGINT)
+        code, out = self.run_probe(ids=["A-base"])
+        self.common_end(out)
+        self.assertFalse((out / "OFFSETS_NOT_RESTORED").exists())
+        self.assertTrue((out / "RUN_COMPLETE").exists())
+        self.assertEqual(code, 0)
+
+    def test_a_crash_is_decided_and_the_card_checked_before_the_next_server(self):
+        tag = TAGS[1]
+        code, out = self.run_probe(ids=["A-base", "D-base-a"], conf={"die_on": PS[1]["user"][:40]})
+        self.assertEqual(code, 0)
+        sv = self.lines(out, "servers.jsonl")
+        self.assertTrue(sv[0]["crashed"])
+        self.assertEqual(sv[0]["stopped_at"], 2)
+        self.assertTrue((out / "gpu_state_after_A-base.txt").exists())
+        self.assertEqual(json.loads((out / "summary.json").read_text())["crashes"], ["A-base", "D-base-a"])
+        del tag
+
+    def test_a_card_not_as_zeroed_after_a_crash_stops_the_run(self):
+        self.card.fail_zeroed_from = 2
+        code, out = self.run_probe(ids=["A-base", "D-base-a"], conf={"die_on": PS[1]["user"][:40]})
+        self.assertEqual(code, 1)
+        self.common_end(out)
+        self.assertEqual([s["id"] for s in self.lines(out, "servers.jsonl")], ["A-base"])
+
+    def test_a_hang_is_not_a_crash(self):
+        code, out = self.run_probe(ids=["A-base"], conf={"hang_on": PS[1]["user"][:40]}, timeout="2")
+        self.assertEqual(code, 0)
+        sv = self.lines(out, "servers.jsonl")
+        self.assertFalse(sv[0]["crashed"])
+        self.assertIn("hang", self.lines(out, "requests.jsonl")[-1]["error"])
+
+    def test_a_failed_read_back(self):
+        self.card.restore_fails = True
+        with mock.patch.object(Q.time, "sleep", lambda s: None):
+            code, out = self.run_probe(ids=["A-base"])
+        self.assertEqual(code, 3)
+        self.assertTrue((out / "OFFSETS_NOT_RESTORED").exists())
+        self.assertFalse((out / "RUN_COMPLETE").exists())
+        self.assertIn("not restored", self.stopped(out))
+        self.assertFalse(any(x.exists() for x in self.locks))
+
+
+class ThePin(unittest.TestCase):
+
+    def test_the_client_is_pinned_to_8_to_10(self):
+        code = ("import importlib.util, sys; s = importlib.util.spec_from_file_location('q', sys.argv[1]); "
+                "q = importlib.util.module_from_spec(s); s.loader.exec_module(q); print(q.pin_client()); "
+                "print(open('/proc/self/status').read().split('Cpus_allowed_list:')[1].split()[0])")
+        p = subprocess.run([sys.executable, "-I", "-c", code, str(ROOT / "bench" / "q_probe.py")],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.split(), ["[8,", "9,", "10]", "8-10"])
+
+    def test_cpus_that_do_not_exist_refuse(self):
+        with self.assertRaises(Q.Refused):
+            Q.pin_client((4095,))
+
+
+class TheLockPaths(unittest.TestCase):
+
+    def test_each_once_where_its_directory_exists(self):
+        d = Path(tempfile.mkdtemp())
+        _SCRATCH.append(d)
+        (d / "a").mkdir()
+        (d / "link").symlink_to(d / "a")
+        got = Q.lock_paths((d / "a" / "l.lock", d / "link" / "l.lock", d / "none" / "l.lock", d / "l.lock"))
+        self.assertEqual(got, [d / "a" / "l.lock", d / "l.lock"])
+        self.assertEqual(len(Q.LOCK_CANDIDATES), 4)
+
+
+class TheWarmups(unittest.TestCase):
+
+    def test_a_server_with_its_own_seed_warms_up_with_it(self):
+        sv = {s["id"]: s for s in PLAN}
+        for sid, seed in (("D-n2p-s43", 43), ("C-base-s44", 44), ("C-n2-s43", 43)):
+            self.assertEqual(sv[sid]["requests"][0]["role"], "warmup")
+            self.assertEqual(sv[sid]["requests"][0]["seed"], seed, sid)
+        self.assertNotIn("seed", sv["A-base"]["requests"][0])
+
+
+class TheSamplingChecks(unittest.TestCase):
+
+    def server(self, sid, part, temp=1.0):
+        return {"id": sid, "part": part, "props": {"default_generation_settings": {"params": {
+            "temperature": temp, "top_k": 20, "top_p": 0.95, "min_p": 0.05}}}}
+
+    def test_a_mismatch_or_other_defaults_fail_the_part(self):
+        rows = [{"server": "D-x", "part": "D", "index": 0, "param_mismatch": [], "error": None}]
+        self.assertTrue(Q.sampling_ok(rows, [self.server("D-x", "D")], "D")["ok"])
+        rows[0]["param_mismatch"] = ["top_k 19 for 20"]
+        self.assertFalse(Q.sampling_ok(rows, [self.server("D-x", "D")], "D")["ok"])
+        rows[0]["param_mismatch"] = []
+        self.assertFalse(Q.sampling_ok(rows, [self.server("D-x", "D", temp=0.8)], "D")["ok"])
+
+    def test_part_d_reads_it(self):
+        sv = [dict(x, props=self.server(x["id"], "D")["props"]) for x in PLAN if x["part"] == "D"]
+        rows = []
+        for x in sv:
+            for k, r in enumerate(x["requests"]):
+                txt = r["tag"] + ("-s43" if x.get("seed") == 43 else "") + x["type"]
+                rows.append({"server": x["id"], "part": "D", "index": k, "role": r["role"], "tag": r["tag"],
+                             "error": None, "text_sha256": txt, "param_mismatch": []})
+        self.assertTrue(Q.check_d(rows, sv)["ok"])
+        rows[1]["param_mismatch"] = ["top_k 19 for 20"]
+        self.assertFalse(Q.check_d(rows, sv)["ok"])
+
+
+class ThePartCAlignment(unittest.TestCase):
+
+    def row(self, typ, seed, tag, n=100, ms=1000.0, fin="length"):
+        return {"server": f"C-{typ}-s{seed}", "part": "C", "type": typ, "role": "measured", "tag": tag,
+                "predicted_n": n, "predicted_ms": ms, "finish_reason": fin, "error": None, "text_sha256": tag}
+
+    def test_by_prompt_and_by_the_32_token_rule(self):
+        rows = []
+        for s in (42, 43):
+            for t, ms in (("a", 1000.0), ("b", 1100.0), ("c", 900.0)):
+                rows += [self.row("base", s, t), self.row("n2", s, t, ms=ms)]
+        rows = [r for r in rows if not (r["server"] == "C-n2-s43" and r["tag"] == "c")]
+        d = Q.part_c_d(rows, "n2", "base", (42, 43))
+        self.assertEqual(d[42], [0.0, math.log(1000 / 1100)])
+        for r in rows:
+            if r["server"] == "C-base-s42" and r["tag"] == "b":
+                r["predicted_n"] = 31
+        self.assertIsNone(Q.part_c_d(rows, "n2", "base", (42, 43)))
+        self.assertIsNone(Q.rate({"predicted_n": 5, "predicted_ms": 0}))
+
+    def test_the_summary_holds_families_r_and_d(self):
+        self.assertEqual({k for k in Q.C_PAIRS if k.endswith("/n2")}, {"n1/n2", "n3/n2", "n2p/n2", "n3p/n2"})
+        self.assertIn("n3p/n3", Q.C_PAIRS)
+
+
+class TheSetDone(unittest.TestCase):
+
+    def test_a_failed_set_is_still_restored(self):
+        d = Path(tempfile.mkdtemp())
+        _SCRATCH.append(d)
+        card = Card(set_fails=True)
+        c = Q.Clocks(d, card)
+        with self.assertRaises(Q.Refused):
+            c.zero()
+        self.assertTrue(c.set_done)
+        card.set_fails = False
+        with mock.patch.object(Q.time, "sleep", lambda s: None):
+            self.assertTrue(c.restore())
+        self.assertIn(f"{Q.NVS_CORE}={Q.BOOT_CORE}", sum(card.calls, []))
+
+    def test_nothing_set_nothing_restored(self):
+        d = Path(tempfile.mkdtemp())
+        _SCRATCH.append(d)
+        card = Card()
+        self.assertTrue(Q.Clocks(d, card).restore())
+        self.assertEqual(card.calls, [])
+
+    def test_the_offsets_are_read_from_stdout(self):
+        d = Path(tempfile.mkdtemp())
+        _SCRATCH.append(d)
+        seen = []
+
+        def run(cmd, timeout=60, stdout_only=False):
+            seen.append(stdout_only)
+            return 0, "100\n800\n"
+        self.assertEqual(Q.Clocks(d, run).offsets_now(), "100 800")
+        self.assertEqual(seen, [True])
 
 
 class TheSeed(unittest.TestCase):

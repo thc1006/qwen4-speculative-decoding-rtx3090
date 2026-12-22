@@ -58,6 +58,7 @@ import math
 import os
 import random
 import re
+import shutil
 import signal
 import statistics
 import subprocess
@@ -117,8 +118,26 @@ NVS_MEM = "[gpu:0]/GPUMemoryTransferRateOffsetAllPerformanceLevels"
 BOOT_CORE, BOOT_MEM = 100, 800
 BOOT_GMAX, BOOT_MMAX = 2220, 10151
 LIMIT_W = 420
-LOCKS = (ROOT / ".gpu-in-use.lock",
-         Path.home() / "dev" / "qwen3.6-speculative-decoding-rtx3090" / ".gpu-in-use.lock")
+# bench/run_d.sh's four, wherever this checkout is: a worktree's own lock alone would not keep out a run
+# elsewhere; each once, and only where its directory exists
+LOCK_CANDIDATES = (ROOT / ".gpu-in-use.lock", Path.home() / ".gpu-in-use.lock",
+                   Path.home() / "dev" / "qwen4-speculative-decoding-rtx3090" / ".gpu-in-use.lock",
+                   Path.home() / "dev" / "qwen3.6-speculative-decoding-rtx3090" / ".gpu-in-use.lock")
+
+
+def lock_paths(cands=LOCK_CANDIDATES) -> list[Path]:
+    out: list[Path] = []
+    for c in cands:
+        if c.parent.is_dir() and all(os.path.realpath(c) != os.path.realpath(k) for k in out):
+            out.append(c)
+    return out
+
+
+# bench/run_d.sh's client cpus: the probe's requests are sent from them, as N's and P's were
+CLIENT_CPUS = (8, 9, 10)
+STOP_TIMEOUT = 30.0
+EXIT_WAIT_S = 5.0
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGPIPE)
 OBS_TIMEOUT = 60
 
 
@@ -268,8 +287,10 @@ def req(role: str, tag: str, typ: str, **kw) -> dict:
 
 def server(sid: str, part: str, typ: str, reqs: list[dict], *, trace: bool = False, warmup: bool = True,
            variant: str = "", **kw) -> dict:
+    # the warm-up is the arm's own body, its seed too (memo, section 10.2)
+    wu = req("warmup", "__warmup__", typ, **({"seed": kw["seed"]} if "seed" in kw else {}))
     s = {"id": sid, "part": part, "type": typ, "trace": trace, "warmup": warmup, "variant": variant,
-         "requests": ([req("warmup", "__warmup__", typ)] if warmup else []) + reqs}
+         "requests": ([wu] if warmup else []) + reqs}
     s.update(kw)
     return s
 
@@ -335,7 +356,7 @@ def plan(ps: list[dict], lengths: dict[str, list[int]], parts: str = "ABCDEF") -
     return out
 
 
-def estimate(pl: list[dict], tm: dict) -> dict:
+def estimate(pl: list[dict], tm: dict, no_gain: bool = False) -> dict:
     """The plan's GPU time from Phase N's records: each request at the mean wall time of
     Phase N's arm of its type for that prompt (depth 1 at the baseline's times Phase I's
     depth-1 ratio, probabilistic as greedy, temperature 1.0 as long as N's greedy responses),
@@ -348,6 +369,9 @@ def estimate(pl: list[dict], tm: dict) -> dict:
         for r in s["requests"]:
             ref = N_REF[r["type"]]
             fac = tm["i_n1_ratio"] if TYPES[r["type"]][0] == "n1" else 1.0
+            if no_gain and TYPES[r["type"]][2] == "t1":
+                # the high end: no MTP gain at 1.0, each request at N's baseline time for it
+                ref, fac = "base", 1.0
             if r["role"] == "warmup":
                 t += tm["warmup_s"]
             elif r["tag"].startswith("__f"):
@@ -487,6 +511,18 @@ def messages_for(r: dict, ps: dict[str, dict], doc: dict | None) -> list[dict]:
     return [{"role": "system", "content": p["system"]}, {"role": "user", "content": p["user"]}]
 
 
+@contextlib.contextmanager
+def masked():
+    """INT, TERM, HUP and PIPE held back for the block, as bench/run_d.sh's cleanup begins with
+    `trap '' INT TERM HUP PIPE`: a signal sent meanwhile waits, and arrives when the block ends.
+    The probe runs in one thread, so the main thread's mask is the process's."""
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
+
+
 class Server:
     """One llama-server, this process's own child, started as `retest_runner.start_server`
     starts one and stopped through a pidfd opened on it at once."""
@@ -511,9 +547,21 @@ class Server:
         self.argv = argv
         self.trace = trace
 
-    def stop(self, timeout: float = 30.0) -> dict:
+    hook = None  # tests: called inside the masked stop, before the wait
+    result = None  # the stop's outcome, kept even when a held-back signal arrives as the stop ends
+
+    def stop(self, timeout: float | None = None) -> dict:
+        """TERM, then KILL after `timeout`, through the pidfd; INT, TERM, HUP and PIPE held back
+        throughout, so a second ^C cannot skip the KILL or close the pidfd early."""
+        timeout = STOP_TIMEOUT if timeout is None else timeout
+        with masked():
+            return self._stop(timeout)
+
+    def _stop(self, timeout: float) -> dict:
         out = {"signal": None, "returncode": None}
         try:
+            if self.hook is not None:
+                self.hook()
             if self.proc.poll() is None:
                 signal.pidfd_send_signal(self.pidfd, signal.SIGTERM)
                 out["signal"] = "SIGTERM"
@@ -524,6 +572,7 @@ class Server:
                     out["signal"] = "SIGKILL"
                     self.proc.wait(timeout=15)
             out["returncode"] = self.proc.returncode
+            self.result = out
         finally:
             with contextlib.suppress(OSError):
                 os.close(self.pidfd)
@@ -543,12 +592,26 @@ def props_raw(port: int) -> dict:
 
 SAMPLER = re.compile(r"top_k = (-?\d+), top_p = ([-\d.]+), min_p = ([-\d.]+),.*?temp = ([-\d.]+)")
 ACCEPTED = re.compile(r"accepted\s+\d+/\s*\d+ draft tokens(?P<r> \(restore checkpoint\))?")
-CHECKPOINT = re.compile(r"context checkpoint")
+CHECKPOINT_CLASSES = (("enabled", re.compile(r"context checkpoints enabled")),
+                      ("created", re.compile(r"created context checkpoint")),
+                      ("erasing", re.compile(r"eras(?:ing|ed)(?: old| invalidated)? context checkpoint")),
+                      ("superseding", re.compile(r"superseding context checkpoint")),
+                      ("restored", re.compile(r"restored context checkpoint \(")))
+LAUNCH = re.compile(r"sampler params:")
+
+
+def checkpoint_classes(text: str) -> list[dict]:
+    """The context checkpoint lines by class, in segments: the first before any request (the
+    startup's), then one a request, each from its `sampler params` line to the next. Only
+    "restored" shows a prefix reused through a checkpoint."""
+    cuts = [m.start() for m in LAUNCH.finditer(text)]
+    segs = [text[a:b] for a, b in zip([0] + cuts, cuts + [len(text)])]
+    return [{k: len(rx.findall(sg)) for k, rx in CHECKPOINT_CLASSES} for sg in segs]
 
 
 def log_facts(text: str) -> dict:
     """Per server: each request's logged sampling parameters, in order; the plain and the
-    restore `accepted` lines; the context checkpoint lines."""
+    restore `accepted` lines; the context checkpoint lines by class and segment."""
     sp = [{"top_k": int(m[1]), "top_p": float(m[2]), "min_p": float(m[3]), "temp": float(m[4])}
           for m in SAMPLER.finditer(text)]
     plain = restore = 0
@@ -558,7 +621,7 @@ def log_facts(text: str) -> dict:
         else:
             plain += 1
     return {"sampler_params": sp, "accepted_lines": plain, "restore_lines": restore,
-            "checkpoint_lines": len(CHECKPOINT.findall(text))}
+            "checkpoints": checkpoint_classes(text)}
 
 
 def registered(typ: str) -> dict:
@@ -743,18 +806,44 @@ def contains_one(lo: float, hi: float) -> bool:
 
 # ------------------------------------------------------------------------- the checks
 
-def _by(rows: list[dict], **kw) -> list[dict]:
-    return [r for r in rows if all(r.get(k) == v for k, v in kw.items())]
-
-
 def _text(rows: list[dict], server_id: str, tag: str) -> str | None:
     got = [r for r in rows if r["server"] == server_id and r["tag"] == tag and r["role"] != "warmup"
            and r.get("error") is None]
     return got[-1]["text_sha256"] if got else None
 
 
-def rate(r: dict) -> float:
+def rate(r: dict) -> float | None:
+    """tok/s over the decode, or None where the record holds no decode time."""
+    if not r.get("predicted_ms") or not r.get("predicted_n"):
+        return None
     return 1000.0 * r["predicted_n"] / r["predicted_ms"]
+
+
+def counted(r: dict) -> bool:
+    """Phase N's 32-token and ending rule: at least 32 tokens, ended by length or stop."""
+    return (r.get("error") is None and (r.get("predicted_n") or 0) >= 32
+            and r.get("finish_reason") in ("length", "stop") and rate(r) is not None)
+
+
+def props_ok(srv: dict) -> bool:
+    """The server's defaults, read from /props, are the registered sampling at 1.0 (memo,
+    section 5): what a request that names none would run with."""
+    p = ((srv.get("props") or {}).get("default_generation_settings") or {}).get("params") or {}
+    try:
+        return (abs(float(p["temperature"]) - T1["temperature"]) < 5e-4 and int(p["top_k"]) == T1["top_k"]
+                and abs(float(p["top_p"]) - T1["top_p"]) < 5e-4 and abs(float(p["min_p"]) - T1["min_p"]) < 5e-4)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def sampling_ok(rows: list[dict], servers: list[dict], part: str) -> dict:
+    """Every request of the part ran with the registered sampling (its `-lv 4` line), and every
+    server's /props gives the file's defaults."""
+    rs = [r for r in rows if r["part"] == part and r.get("error") is None]
+    sv = [s for s in servers if s["part"] == part]
+    bad = [f"{r['server']}#{r['index']}" for r in rs if r.get("param_mismatch")]
+    props = [s["id"] for s in sv if not props_ok(s)]
+    return {"requests_mismatched": bad, "props_mismatched": props, "ok": bool(rs) and not bad and not props}
 
 
 def check_a(rows: list[dict], servers: list[dict]) -> dict:
@@ -770,7 +859,9 @@ def check_a(rows: list[dict], servers: list[dict]) -> dict:
     out["kp_param_caught"] = bool(kp) and all(r["param_mismatch"] for r in kp)
     rest = [r for r in a_rows if r["role"] != "param_kp"]
     out["kn_params_match"] = bool(rest) and all(not r["param_mismatch"] for r in rest)
-    out["ok"] = all(out[k] for k in ("kp_detector_live", "kn_baseline_silent", "kp_param_caught", "kn_params_match"))
+    out["props_mismatched"] = [s["id"] for s in sv.values() if not props_ok(s)]
+    out["ok"] = (all(out[k] for k in ("kp_detector_live", "kn_baseline_silent", "kp_param_caught", "kn_params_match"))
+                 and not out["props_mismatched"])
     return out
 
 
@@ -807,58 +898,71 @@ def check_b(rows: list[dict], servers: list[dict]) -> dict:
     out["kn_ok"] = kn_ok and bool(out["kn_same_predecessor"])
     out["kp_ok"] = any(x is True for x in cw)
     out["informative"] = out["kp_ok"]
-    out["ok"] = out["kn_ok"]
+    out["sampling"] = sampling_ok(rows, servers, "B")
+    out["ok"] = out["kn_ok"] and out["sampling"]["ok"]
     return out
+
+
+def _c_rows(rows: list[dict], typ: str, seed: int) -> dict[str, dict]:
+    return {r["tag"]: r for r in rows if r["server"] == f"C-{typ}-s{seed}" and r["role"] == "measured"}
 
 
 def part_c_d(rows: list[dict], a: str, ref: str, seeds) -> dict[int, list[float]] | None:
-    out = {}
-    for s in seeds:
-        xa = {r["tag"]: r for r in rows if r["server"] == f"C-{a}-s{s}" and r["role"] == "measured" and r.get("error") is None}
-        xr = {r["tag"]: r for r in rows if r["server"] == f"C-{ref}-s{s}" and r["role"] == "measured" and r.get("error") is None}
-        tags = [t for t in xa if t in xr]
-        if not tags or len(tags) != len(xa) or len(tags) != len(xr):
-            return None
-        out[s] = [math.log(rate(xa[t]) / rate(xr[t])) for t in sorted(tags)]
-    return out
+    """Per seed, the per-prompt log ratio of arm a's rate to ref's, over the prompts counted
+    (N's 32-token and ending rule) in both arms under every seed, aligned by prompt."""
+    xa = {s: _c_rows(rows, a, s) for s in seeds}
+    xr = {s: _c_rows(rows, ref, s) for s in seeds}
+    if not seeds or any(not xa[s] or not xr[s] for s in seeds):
+        return None
+    tags = set.intersection(*[{t for t, r in xa[s].items() if counted(r)} & {t for t, r in xr[s].items() if counted(r)}
+                              for s in seeds])
+    if len(tags) < 2:
+        return None
+    order = sorted(tags)
+    return {s: [math.log(rate(xa[s][t]) / rate(xr[s][t])) for t in order] for s in seeds}
 
 
-def check_c(rows: list[dict], n_ref_decode: dict | None = None) -> dict:
+def var_block(d: dict[int, list[float]]) -> dict:
+    n = len(next(iter(d.values())))
+    s2 = within_seed_var(d)
+    return {"n_prompts": n, "seeds": list(d), "mean_log_ratio": statistics.fmean(x for v in d.values() for x in v),
+            "within_seed_var": s2, "between_seed_var": between_seed_var(d),
+            "ucl_chi2": sigma2_ucl(s2, n - 1) if s2 > 0 else 0.0, "chi2_lower_quantile": chi2_ppf(CHI2_ALPHA, n - 1),
+            "ucl_bootstrap": boot_ucl(d),
+            "se_probe": statistics.stdev([statistics.fmean(d[s][p] for s in d) for p in range(n)]) / math.sqrt(n)}
+
+
+C_PAIRS = {"n2/base": ("n2", "base", (42, 43, 44)), "n2p/base": ("n2p", "base", (42, 43, 44)),
+           "n1/base": ("n1", "base", (42,)), "n3/base": ("n3", "base", (42,)), "n3p/base": ("n3p", "base", (42,)),
+           # family R's four against depth 2 greedy, and D's
+           "n1/n2": ("n1", "n2", (42,)), "n3/n2": ("n3", "n2", (42,)), "n2p/n2": ("n2p", "n2", (42, 43, 44)),
+           "n3p/n2": ("n3p", "n2", (42,)), "n3p/n3": ("n3p", "n3", (42,))}
+
+
+def check_c(rows: list[dict], n_ref_decode: dict | None = None, servers: list[dict] | None = None) -> dict:
     out: dict = {"variance": {}, "kp_seeds_differ": {}, "types": {}}
-    x43 = {r["tag"]: r for r in rows if r["server"] == "C-base-s43" and r["role"] == "measured" and r.get("error") is None}
-    x42 = {r["tag"]: r for r in rows if r["server"] == "C-base-s42" and r["role"] == "measured" and r.get("error") is None}
-    tags = sorted(t for t in x42 if t in x43)
+    x43, x42 = _c_rows(rows, "base", 43), _c_rows(rows, "base", 42)
+    tags = sorted(t for t in x42 if t in x43 and counted(x42[t]) and counted(x43[t]))
     if len(tags) >= 2:
-        ratio, lo, hi = aa_interval([math.log(rate(x43[t]) / rate(x42[t])) for t in tags])
+        d = [math.log(rate(x43[t]) / rate(x42[t])) for t in tags]
+        ratio, lo, hi = aa_interval(d)
         out["kn_aa"] = {"ratio": ratio, "lo": lo, "hi": hi, "level": AA_LEVEL, "n": len(tags),
-                        "holds": contains_one(lo, hi)}
+                        "holds": contains_one(lo, hi), **{k: v for k, v in var_block({43: d}).items()
+                                                          if k in ("within_seed_var", "ucl_chi2", "ucl_bootstrap")}}
     else:
         out["kn_aa"] = {"holds": False, "n": len(tags), "why": "not judged: too few prompts"}
     for typ in ("base", "n2", "n2p"):
         by_tag: dict[str, set] = {}
         for s in (42, 43, 44):
-            for r in rows:
-                if r["server"] == f"C-{typ}-s{s}" and r["role"] == "measured" and r.get("error") is None:
+            for r in _c_rows(rows, typ, s).values():
+                if r.get("error") is None:
                     by_tag.setdefault(r["tag"], set()).add(r["text_sha256"])
         out["kp_seeds_differ"][typ] = any(len(v) > 1 for v in by_tag.values())
-    pairs = {"n2/base": ("n2", "base", (42, 43, 44)), "n2p/base": ("n2p", "base", (42, 43, 44)),
-             "n2p/n2": ("n2p", "n2", (42, 43, 44)), "n1/base": ("n1", "base", (42,)),
-             "n3/base": ("n3", "base", (42,)), "n3p/base": ("n3p", "base", (42,)), "n3p/n3": ("n3p", "n3", (42,))}
-    for name, (a, ref, seeds) in pairs.items():
+    for name, (a, ref, seeds) in C_PAIRS.items():
         d = part_c_d(rows, a, ref, seeds)
-        if d is None:
-            out["variance"][name] = None
-            continue
-        n = len(next(iter(d.values())))
-        s2 = within_seed_var(d)
-        out["variance"][name] = {
-            "n_prompts": n, "seeds": list(d), "mean_log_ratio": statistics.fmean(x for v in d.values() for x in v),
-            "within_seed_var": s2, "between_seed_var": between_seed_var(d),
-            "ucl_chi2": sigma2_ucl(s2, n - 1) if s2 > 0 else 0.0, "chi2_lower_quantile": chi2_ppf(CHI2_ALPHA, n - 1),
-            "ucl_bootstrap": boot_ucl(d), "se_probe": statistics.stdev(
-                [statistics.fmean(d[s][p] for s in d) for p in range(n)]) / math.sqrt(n)}
+        out["variance"][name] = None if d is None else var_block(d)
     for typ in ("base", "n1", "n2", "n3", "n2p", "n3p"):
-        rs = [r for r in rows if r["part"] == "C" and r["type"] == typ and r["role"] == "measured" and r.get("error") is None]
+        rs = [r for r in rows if r["part"] == "C" and r["type"] == typ and r["role"] == "measured" and counted(r)]
         if not rs:
             continue
         dn = sum(r.get("draft_n") or 0 for r in rs)
@@ -874,7 +978,8 @@ def check_c(rows: list[dict], n_ref_decode: dict | None = None) -> dict:
             t["rho"] = t["decode_ms_sum"] / sum(ref[k] for k in per)
         out["types"][typ] = t
     out["kp_ok"] = all(out["kp_seeds_differ"].values())
-    out["ok"] = out["kn_aa"]["holds"] and out["kp_ok"]
+    out["sampling"] = sampling_ok(rows, servers or [], "C") if servers is not None else None
+    out["ok"] = out["kn_aa"]["holds"] and out["kp_ok"] and (out["sampling"] is None or out["sampling"]["ok"])
     return out
 
 
@@ -890,13 +995,16 @@ def check_d(rows: list[dict], servers: list[dict]) -> dict:
                if r["role"] == "measured"]
     out["kp_seed_differs"] = any(_text(rows, "D-n2p-s43", t) is not None and _text(rows, "D-n2p-a", t) is not None
                                  and _text(rows, "D-n2p-s43", t) != _text(rows, "D-n2p-a", t) for t in kp_tags)
-    out["ok"] = all(out["kn_reproducible"].values()) and out["kp_seed_differs"]
+    out["sampling"] = sampling_ok(rows, servers, "D")
+    out["ok"] = all(out["kn_reproducible"].values()) and out["kp_seed_differs"] and out["sampling"]["ok"]
     return out
 
 
-def check_e(rows: list[dict], n2_texts: dict[str, str | None], base_texts: dict[str, str | None]) -> dict:
-    """Arm 8's pipeline: equal to Phase N's depth-2 texts (known negative), and the same
-    comparison against N's baseline texts must report a difference (known positive)."""
+def check_e(rows: list[dict], n2_texts: dict[str, str | None], base_texts: dict[str, str | None],
+            expected: int = 10) -> dict:
+    """Arm 8's pipeline: every one of its prompts present and equal to Phase N's depth-2 text
+    (known negative), and the same comparison against N's baseline texts reports a difference
+    (known positive)."""
     def sha(t: str) -> str:
         return hashlib.sha256(t.encode("utf-8")).hexdigest()
     got = {r["tag"]: r["text_sha256"] for r in rows if r["server"] == "E-n2t0" and r["role"] == "measured"
@@ -910,28 +1018,44 @@ def check_e(rows: list[dict], n2_texts: dict[str, str | None], base_texts: dict[
         else:
             ne.append(t)
     kp = [t for t, h in got.items() if base_texts.get(t) is not None and sha(base_texts[t]) != h]
+    kn = len(got) == expected and not ne and bool(eq)
     return {"equal_to_n": eq, "differ_from_n": ne, "not_judged": nj, "differ_from_n_baseline": kp,
-            "kn_ok": bool(got) and not ne and bool(eq), "kp_ok": bool(kp), "ok": bool(got) and not ne and bool(kp)}
+            "present": len(got), "kn_ok": kn, "kp_ok": bool(kp), "ok": kn and bool(kp)}
 
 
 def check_f(rows: list[dict], servers: list[dict]) -> dict:
+    """Prompt-cache reuse: per request, the restored checkpoints (the only class that shows
+    reuse) and the reused tokens; the --no-cache-prompt server must show neither."""
     out: dict = {"readings": {}}
     for s in [x for x in servers if x["part"] == "F"]:
-        rs = [r for r in rows if r["server"] == s["id"] and r["role"] == "measured"]
-        out["readings"][s["id"]] = {"layout": s.get("layout"), "kn": bool(s.get("kn")),
-                                    "requests": [{"tag": r["tag"], "cache_n": r.get("cache_n"),
-                                                  "prompt_n": r.get("prompt_n"), "error": r.get("error")} for r in rs],
-                                    "checkpoint_lines": s["log"]["checkpoint_lines"]}
-    kn = [v for v in out["readings"].values() if v["kn"]]
-    out["kn_no_reuse"] = bool(kn) and all(q["error"] is None and q["cache_n"] == 0 for v in kn for q in v["requests"])
-    l1 = [v for k, v in out["readings"].items() if v["layout"] == 1 and not v["kn"]]
-    seen = any((v["requests"][-1]["cache_n"] or 0) > 0 for v in l1 if v["requests"])
+        rs = [r for r in rows if r["server"] == s["id"]]
+        seg = s["log"]["checkpoints"]
+        out["readings"][s["id"]] = {
+            "layout": s.get("layout"), "kn": bool(s.get("kn")), "startup": seg[0] if seg else None,
+            "requests": [{"tag": r["tag"], "role": r["role"], "cache_n": r.get("cache_n"), "prompt_n": r.get("prompt_n"),
+                          "checkpoints": seg[r["index"] + 1] if r["index"] + 1 < len(seg) else None,
+                          "error": r.get("error")} for r in rs]}
+    kn = [q for v in out["readings"].values() if v["kn"] for q in v["requests"] if q["role"] == "measured"]
+    out["kn_no_reuse"] = bool(kn) and all(q["error"] is None and q["cache_n"] == 0 and q["checkpoints"] is not None
+                                          and q["checkpoints"]["restored"] == 0 for q in kn)
+    l1 = [v for v in out["readings"].values() if v["layout"] == 1 and not v["kn"]]
+    seen = any(q["checkpoints"] and q["checkpoints"]["restored"] > 0 for v in l1 for q in v["requests"][-1:])
     out["reading_layout1"] = "reuse seen" if seen else "no reuse seen; the detector is not shown live"
     out["ok"] = out["kn_no_reuse"]
     return out
 
 
+def attach_params(rows: list[dict], servers: list[dict]) -> None:
+    """Each request's logged sampling and its check, from its server's record."""
+    by = {s["id"]: {p["index"]: p for p in s.get("params", [])} for s in servers}
+    for r in rows:
+        p = by.get(r["server"], {}).get(r["index"])
+        r["logged_params"] = p["logged"] if p else None
+        r["param_mismatch"] = p["mismatch"] if p else ["no record of its server"]
+
+
 def summarize(rows: list[dict], servers: list[dict], *, n_ref_decode=None, n2_texts=None, base_texts=None) -> dict:
+    attach_params(rows, servers)
     parts = {s["part"] for s in servers}
     out: dict = {}
     if "A" in parts:
@@ -939,7 +1063,7 @@ def summarize(rows: list[dict], servers: list[dict], *, n_ref_decode=None, n2_te
     if "B" in parts:
         out["B"] = check_b(rows, servers)
     if "C" in parts:
-        out["C"] = check_c(rows, n_ref_decode)
+        out["C"] = check_c(rows, n_ref_decode, servers)
     if "D" in parts:
         out["D"] = check_d(rows, servers)
     if "E" in parts and n2_texts is not None:
@@ -952,10 +1076,10 @@ def summarize(rows: list[dict], servers: list[dict], *, n_ref_decode=None, n2_te
 
 # ------------------------------------------------------------------------- the gates
 
-def sh(cmd: list[str], timeout: float = OBS_TIMEOUT) -> tuple[int, str]:
+def sh(cmd: list[str], timeout: float = OBS_TIMEOUT, stdout_only: bool = False) -> tuple[int, str]:
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=ROOT)
-        return p.returncode, (p.stdout + p.stderr)
+        return p.returncode, (p.stdout if stdout_only else p.stdout + p.stderr)
     except subprocess.TimeoutExpired:
         return 124, f"timed out after {timeout} s"
 
@@ -988,7 +1112,8 @@ def check_preflight(head: str) -> Path:
     return p
 
 
-def take_locks(locks=LOCKS) -> list[Path]:
+def take_locks(locks=None) -> list[Path]:
+    locks = lock_paths() if locks is None else locks
     taken = []
     for lk in locks:
         try:
@@ -1019,8 +1144,11 @@ class Clocks:
         self.record.append(f"{datetime.now().isoformat()} {s}")
 
     def offsets_now(self) -> str:
-        rc, o = self.run(["sudo", "-n", "env", "DISPLAY=:0", "nvidia-settings", "-t", "-q", NVS_CORE, "-q", NVS_MEM])
-        return " ".join(x for x in o.split() if re.fullmatch(r"-?\d+", x))[:20] if rc == 0 else ""
+        # stdout alone, as bench/run_d.sh's offsets_now reads it: a warning on stderr is not an offset
+        rc, o = self.run(["sudo", "-n", "env", "DISPLAY=:0", "nvidia-settings", "-t", "-q", NVS_CORE, "-q", NVS_MEM],
+                         stdout_only=True)
+        vals = [x for x in o.splitlines() if re.fullmatch(r"-?\d+", x.strip())][:2]
+        return " ".join(v.strip() for v in vals) if rc == 0 else ""
 
     def set_offsets(self, core: int, mem: int) -> tuple[int, str]:
         return self.run(["sudo", "-n", "env", "DISPLAY=:0", "nvidia-settings", "-c", ":0",
@@ -1140,12 +1268,54 @@ def run_request(rr, body: dict, timeout: float) -> dict:
         return {"row": None, "error": f"{type(e).__name__}: {e}"}
 
 
+def server_gone(proc: subprocess.Popen, wait_s: float = EXIT_WAIT_S) -> bool:
+    """After a failed request: whether its server exits within a bounded wait, as the runner's
+    `stream_server_gone` decides it (a crashing server closes the connection as it dies)."""
+    try:
+        proc.wait(timeout=wait_s)
+        return True
+    except subprocess.TimeoutExpired:
+        return False
+
+
+class Records:
+    """requests.jsonl and servers.jsonl, one line a request or a server as it ends, flushed and
+    synced: whatever stops the probe, what ran before is on disk."""
+
+    def __init__(self, out: Path):
+        self.req = (out / "requests.jsonl").open("a", encoding="utf-8")
+        self.srv = (out / "servers.jsonl").open("a", encoding="utf-8")
+
+    @staticmethod
+    def _w(f, obj) -> None:
+        f.write(json.dumps(obj, sort_keys=True) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+
+    def request(self, row: dict) -> None:
+        self._w(self.req, row)
+
+    def server(self, rec: dict) -> None:
+        self._w(self.srv, rec)
+
+    def close(self) -> None:
+        for f in (self.req, self.srv):
+            with contextlib.suppress(OSError):
+                f.close()
+
+
 def execute(pl: list[dict], rr, env: dict[str, str], out: Path, ps: dict[str, dict], doc: dict | None,
-            timeout: float, settle=None) -> tuple[list[dict], list[dict]]:
-    """Each server of the plan in order: start, wait, its requests in order, stop. A
-    request that fails ends its server's requests; the next server starts as planned."""
+            timeout: float, settle=None, records: Records | None = None, state: dict | None = None,
+            card_gate=None, hooks: dict | None = None) -> tuple[list[dict], list[dict]]:
+    """Each server of the plan in order: start, wait, its requests in order, stop. A failed
+    request ends its server's requests; whether the server crashed is decided by a bounded wait,
+    and after a crash the card's state is checked (`card_gate`) before the next server. Each
+    request and each server is recorded as it ends; `state["live"]` names the running server,
+    so that the cleanup can stop it."""
     rows: list[dict] = []
     servers: list[dict] = []
+    state = {} if state is None else state
+    hooks = hooks or {}
     (out / "logs").mkdir(parents=True, exist_ok=True)
     for spec in pl:
         argv = argv_for(rr, spec["type"], spec.get("variant", ""))
@@ -1155,13 +1325,18 @@ def execute(pl: list[dict], rr, env: dict[str, str], out: Path, ps: dict[str, di
         mem0 = rr.gpu_mem_used_mib()
         t0 = time.time()
         srv = Server(rr, argv, log, env, spec["trace"])
+        srv.hook = hooks.get("stop")
+        state["live"] = srv
         rec["pid"] = srv.proc.pid
-        bodies = []
+        bodies: list[dict] = []
+        mine: list[dict] = []
         try:
             rec["ready_s"] = rr.wait_health(rr.PORT, proc=srv.proc)
             rec["props"] = props_raw(rr.PORT)
             rec["server_env"] = rr._runtime_env(srv.proc.pid)
             for k, r in enumerate(spec["requests"]):
+                if "request" in hooks:
+                    hooks["request"](spec, k)
                 kw = {x: r[x] for x in ("seed", "n_probs", "top_k", "max_tokens", "cache_prompt") if x in r}
                 body = body_for(rr, r["type"], messages_for(r, ps, doc), **kw)
                 bodies.append(body)
@@ -1169,39 +1344,65 @@ def execute(pl: list[dict], rr, env: dict[str, str], out: Path, ps: dict[str, di
                 row = got["row"] or {}
                 t = row.get("timings") or {}
                 text = text_of(row)
-                rows.append({"server": spec["id"], "part": spec["part"], "type": r["type"], "role": r["role"],
-                             "tag": r["tag"], "index": k, "seed": body["seed"], "temperature": body["temperature"],
-                             "top_k": body.get("top_k"), "top_p": body.get("top_p"), "min_p": body.get("min_p"),
-                             "n_probs": body.get("n_probs"), "cache_prompt_body": body.get("cache_prompt"),
-                             "predicted_n": row.get("predicted_n"), "predicted_ms": row.get("predicted_ms"),
-                             "prompt_n": t.get("prompt_n"), "prompt_ms": t.get("prompt_ms"), "cache_n": t.get("cache_n"),
-                             "draft_n": row.get("draft_n"), "draft_n_accepted": row.get("draft_n_accepted"),
-                             "finish_reason": row.get("finish_reason"), "wall_ms": row.get("wall_ms"),
-                             "reasoning_content": row.get("reasoning_content"), "content": row.get("content"),
-                             "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest() if row else None,
-                             "error": got["error"]})
+                row = {"server": spec["id"], "part": spec["part"], "type": r["type"], "role": r["role"],
+                       "tag": r["tag"], "index": k, "seed": body["seed"], "temperature": body["temperature"],
+                       "top_k": body.get("top_k"), "top_p": body.get("top_p"), "min_p": body.get("min_p"),
+                       "n_probs": body.get("n_probs"), "cache_prompt_body": body.get("cache_prompt"),
+                       "predicted_n": row.get("predicted_n"), "predicted_ms": row.get("predicted_ms"),
+                       "prompt_n": t.get("prompt_n"), "prompt_ms": t.get("prompt_ms"), "cache_n": t.get("cache_n"),
+                       "draft_n": row.get("draft_n"), "draft_n_accepted": row.get("draft_n_accepted"),
+                       "finish_reason": row.get("finish_reason"), "wall_ms": row.get("wall_ms"),
+                       "reasoning_content": row.get("reasoning_content"), "content": row.get("content"),
+                       "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest() if row.get("wall_ms") else None,
+                       "error": got["error"]}
+                rows.append(row)
+                mine.append(row)
+                if records is not None:
+                    records.request(row)
                 if got["error"] is not None:
-                    rec["crashed"] = srv.proc.poll() is not None
+                    rec["crashed"] = server_gone(srv.proc)
                     rec["stopped_at"] = k
                     break
         except Exception as e:  # noqa: BLE001
             rec["start_error"] = f"{type(e).__name__}: {e}"
-            rec["crashed"] = True
+            rec["crashed"] = server_gone(srv.proc)
+        except BaseException as e:
+            rec["aborted"] = f"{type(e).__name__}: {e}"
+            raise
         finally:
-            rec["stop"] = srv.stop()
+            stop_exc = None
+            try:
+                rec["stop"] = srv.stop()
+                state["live"] = None
+            except BaseException as e:  # a server that outlived its KILL stays `live` for the cleanup
+                stop_exc = e
+                if srv.result is not None and srv.proc.poll() is not None:
+                    # stopped: the exception is a signal held back during the stop, arriving as it ended
+                    rec["stop"] = srv.result
+                    rec["signal_after_stop"] = f"{type(e).__name__}: {e}"
+                    state["live"] = None
+                else:
+                    rec["stop_error"] = f"{type(e).__name__}: {e}"
             if settle is not None:
                 rec["teardown"] = settle(mem0)
-        rec["wall_s"] = time.time() - t0
-        text = log.read_text(encoding="utf-8", errors="replace")
-        rec["log"] = log_facts(text)
-        rec["log_sha256"] = sha256_file(log)
-        sp = rec["log"]["sampler_params"]
-        mine = [r for r in rows if r["server"] == spec["id"]]
-        for r, body in zip(mine, bodies):
-            logged = sp[r["index"]] if r["index"] < len(sp) and len(sp) == len(bodies) else None
-            r["logged_params"] = logged
-            r["param_mismatch"] = param_mismatch(registered(r["type"]), logged)
-        servers.append(rec)
+            rec["wall_s"] = time.time() - t0
+            text = log.read_text(encoding="utf-8", errors="replace")
+            rec["log"] = log_facts(text)
+            rec["log_sha256"] = sha256_file(log)
+            sp = rec["log"]["sampler_params"]
+            rec["params"] = []
+            for r, body in zip(mine, bodies):
+                logged = sp[r["index"]] if len(sp) == len(bodies) else None
+                mm = param_mismatch(registered(r["type"]), logged)
+                r["logged_params"], r["param_mismatch"] = logged, mm
+                rec["params"].append({"index": r["index"], "logged": logged, "mismatch": mm})
+            servers.append(rec)
+            if records is not None:
+                records.server(rec)
+            if stop_exc is not None:
+                raise stop_exc
+        if rec["crashed"] and card_gate is not None:
+            card_gate(spec["id"])
     return rows, servers
 
 
@@ -1242,103 +1443,210 @@ def load_doc(g_build: Path) -> tuple[dict, dict]:
     return json.loads(p.read_text(encoding="utf-8")), {"file": str(p), "sha256": want[0]["file_sha256"]}
 
 
+def pin_client(cpus=CLIENT_CPUS) -> list[int]:
+    """This process, the probe's client, on bench/run_d.sh's client cpus (8 to 10), before anything
+    starts; a server's own `taskset` puts it on 0 to 7 whatever this process's mask is."""
+    try:
+        os.sched_setaffinity(0, set(cpus))
+    except OSError as e:
+        raise Refused(f"the client cannot be pinned to cpus {list(cpus)}: {e}")
+    got = sorted(os.sched_getaffinity(0))
+    if got != sorted(cpus):
+        raise Refused(f"the client's cpus read back {got}, not {sorted(cpus)}")
+    return got
+
+
 def cmd_plan(args) -> int:
     env = base_env()
     ps = prompts(env["BENCH_PROMPT_FILE_SHA"])
     tm = n_times()
     pl = plan(ps, tm["pred_n"]["base"], args.parts)
     est = estimate(pl, tm)
+    hi = estimate(pl, tm, no_gain=True)
     c = counts(pl)
     for s in pl:
         seq = ", ".join(f"{r['role'][0]}:{r['tag']}" + (f"/s{r['seed']}" if "seed" in r else "") for r in s["requests"])
         print(f"{s['id']:<44} {s['type']:<9} trace={int(s['trace'])} {s.get('variant') or '-':<7} {seq}")
     print(f"\nservers {c['servers']}, requests {c['requests']} (measured {c['measured']})")
     for k, v in sorted(c["by_part"].items()):
-        print(f"  part {k}: {v['servers']} servers, {v['requests']} requests, about {est['per_part_s'][k] / 60:.1f} min")
-    print(f"estimated GPU time: {est['seconds'] / 3600:.2f} h ({est['seconds'] / 60:.0f} min)")
+        print(f"  part {k}: {v['servers']} servers, {v['requests']} requests, "
+              f"about {est['per_part_s'][k] / 60:.1f} to {hi['per_part_s'][k] / 60:.1f} min")
+    print(f"estimated GPU time: {est['seconds'] / 3600:.2f} to {hi['seconds'] / 3600:.2f} h "
+          f"({est['seconds'] / 60:.0f} to {hi['seconds'] / 60:.0f} min), plus the serial preflight")
+    print("  low: each arm at Phase N's greedy time for it; high: every MTP request at N's baseline time (no gain)")
     print(f"basis: {json.dumps(est['basis'], sort_keys=True)}")
     print(f"not included: {'; '.join(est['not_included'])}")
     if args.json:
-        write_json(Path(args.json), {"plan": pl, "counts": c, "estimate": est})
+        write_json(Path(args.json), {"plan": pl, "counts": c, "estimate": est, "estimate_no_gain": hi})
     return 0
 
 
+PREFLIGHT_ENV_KEEP = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TZ", "USER")
+
+
 def cmd_preflight(args) -> int:
+    """The serial suite on this commit, in a clean environment (as bench/run_d.sh's `env -i`), its
+    whole output kept in the record after a three-line header."""
     g = git_state()
     if g["tracked_changes"]:
         print(f"REFUSED: tracked files are modified: {g['tracked_changes']}", file=sys.stderr)
         return 2
     PROBE_DIR.mkdir(parents=True, exist_ok=True)
+    env = {k: os.environ[k] for k in PREFLIGHT_ENV_KEEP if k in os.environ}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     p = subprocess.run([sys.executable, "-m", "unittest", "discover", "-q", "-s", "tests", "-t", "."],
-                       cwd=ROOT, capture_output=True, text=True)
-    out = p.stdout + p.stderr
-    lines = [ln for ln in out.splitlines() if ln.strip()]
-    preflight_path(g["head"]).write_text(f"commit {g['head']}\nmode serial\nexit {p.returncode}\n"
-                                         + "\n".join(lines[-5:]) + "\n", encoding="utf-8")
-    print(f"preflight: exit {p.returncode}, {lines[-1] if lines else ''}")
+                       cwd=ROOT, capture_output=True, text=True, env=env)
+    out = (p.stdout + p.stderr).rstrip("\n")
+    preflight_path(g["head"]).write_text(f"commit {g['head']}\nmode serial\nexit {p.returncode}\n{out}\n",
+                                         encoding="utf-8")
+    last = [ln for ln in out.splitlines() if ln.strip()]
+    print(f"preflight: exit {p.returncode}, {last[-1] if last else ''}")
     return 0 if p.returncode == 0 else 1
 
 
-def cmd_run(args) -> int:
-    env = base_env()
+def cleanup(state: dict, clocks, out: Path, pre: Path, run, t_start: float, tm: dict) -> int:
+    """With INT, TERM, HUP and PIPE held back (the caller's `masked`): the running server stopped,
+    the offsets restored and read back, the kernel log kept, the records closed, the summary and
+    RUN_COMPLETE on a complete run or STOPPED.txt with its reasons otherwise, the locks last."""
+    reasons = [state["reason"]] if state.get("reason") else []
+    live = state.get("live")
+    if live is not None:
+        with contextlib.suppress(Exception):
+            state.setdefault("late_stop", live.stop())
+        state["live"] = None
+    restored = clocks.restore()
+    if not restored:
+        reasons.append("the clock offsets were not restored (OFFSETS_NOT_RESTORED)")
+    code = 0
+    if state.get("armed"):
+        rc, klog = run(["sudo", "-n", "journalctl", "-k", "--no-pager", "-o", "short-iso", "--since", f"@{int(t_start)}"])
+        (out / "kernel.log").write_text(klog)
+        if state.get("records") is not None:
+            state["records"].close()
+        if state.get("complete") and restored:
+            try:
+                finish(out, tm)
+                (out / "RUN_COMPLETE").write_text(f"{datetime.now().isoformat()}\n")
+            except Exception as e:  # noqa: BLE001
+                reasons.append(f"the summary failed: {type(e).__name__}: {e}")
+        if not (out / "RUN_COMPLETE").exists():
+            (out / "STOPPED.txt").write_text("\n".join(reasons or ["stopped"]) + "\n")
+            code = 3 if not restored else (130 if state.get("signal") else 1)
+    else:
+        if restored and not clocks.set_done:
+            shutil.rmtree(pre, ignore_errors=True)
+        code = 2 if state.get("refused") else (130 if state.get("signal") else 1)
+        if not restored:
+            code = 3
+    for t in state.get("taken", []):
+        t.unlink(missing_ok=True)
+    return code
+
+
+def run_probe(args, *, env: dict | None = None, gate=None, make_clocks=None, locks=None, pin=None, run=None,
+              probe_dir: Path | None = None, ids=None, hooks: dict | None = None, tm: dict | None = None,
+              doc: dict | None = None, runner_patch=None) -> int:
+    """The probe: pinned, gated, zeroed, executed, cleaned up. Every argument but `args` is for the
+    tests; the defaults are the probe's own."""
+    gate = gates if gate is None else gate
+    make_clocks = Clocks if make_clocks is None else make_clocks
+    run = sh if run is None else run
+    probe_dir = PROBE_DIR if probe_dir is None else probe_dir
+    affinity = (pin_client if pin is None else pin)()
+    env = base_env() if env is None else env
     ps_list = prompts(env["BENCH_PROMPT_FILE_SHA"])
     ps = {p["tag"]: p for p in ps_list}
-    tm = n_times()
+    tm = n_times() if tm is None else tm
     pl = plan(ps_list, tm["pred_n"]["base"], args.parts)
-    doc, docrec = (load_doc(Path(args.g_build)) if "F" in args.parts else (None, None))
+    if ids is not None:
+        pl = [s for s in pl if s["id"] in ids]
+    docrec = None
+    if doc is None and any(s["part"] == "F" for s in pl):
+        doc, docrec = load_doc(Path(args.g_build))
     stamp = datetime.now().strftime(TS_FMT)
-    out = PROBE_DIR / f"qprobe_{stamp}"
-    pre = PROBE_DIR / f".pre_{stamp}"
-    pre.mkdir(parents=True)
+    out = probe_dir / f"qprobe_{stamp}"
+    pre = probe_dir / f".pre_{stamp}"
+    if out.exists() or pre.exists():
+        raise Refused(f"{out} or {pre} exists")
     env = {**env, "BENCH_OUT": str(pre / "rr_out")}
     timeout = request_limit(env) if args.timeout is None else float(args.timeout)
     rr = load_runner(env)
-    taken: list[Path] = []
-    clocks = Clocks(pre)
+    if runner_patch is not None:
+        runner_patch(rr)
+    pre.mkdir(parents=True)
+    clocks = make_clocks(pre, run)
+    state: dict = {"live": None}
+    code = 1
     t_start = time.time()
-    restored = True
+    launch_env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], **env}
+    for k in ("LANG", "LC_ALL", "TZ", "USER"):
+        if k in os.environ:
+            launch_env[k] = os.environ[k]
 
     def on_signal(num, _frame):
-        raise KeyboardInterrupt(f"signal {num}")
-    for s in (signal.SIGTERM, signal.SIGHUP):
+        state["signal"] = signal.Signals(num).name
+        raise KeyboardInterrupt(f"signal {signal.Signals(num).name}")
+    old = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGPIPE)}
+    for s in old:
         signal.signal(s, on_signal)
     try:
-        taken = take_locks()
-        g = gates(env, rr)
-        clocks.zero()
+        state["taken"] = take_locks(locks)
+        g = gate(env, rr, run)
         pre.rename(out)
         clocks.out = out
-        launch_env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], **env}
-        for k in ("LANG", "LC_ALL", "TZ", "USER"):
-            if k in os.environ:
-                launch_env[k] = os.environ[k]
-        manifest = {"started": datetime.now(timezone.utc).isoformat(), **g, "p_env_txt": str((P_RUN / "env.txt").relative_to(ROOT)),
+        state["armed"] = True
+        clocks.zero()
+        manifest = {"started": datetime.now(timezone.utc).isoformat(), **g,
+                    "p_env_txt": str((P_RUN / "env.txt").relative_to(ROOT)),
                     "p_env_txt_sha256": sha256_file(P_RUN / "env.txt"), "env": env, "plan_counts": counts(pl),
-                    "parts": args.parts, "zeroed_max_clocks": clocks.zeroed, "f_document": docrec,
-                    "argv": {t: argv_for(rr, t) for t in TYPES}}
-        manifest["gpu_state"] = {f.name: f.read_text() for f in sorted(out.glob("gpu_state*.txt"))}
-        manifest["timeout_s"] = timeout
+                    "parts": args.parts, "ids": ids, "zeroed_max_clocks": clocks.zeroed, "f_document": docrec,
+                    "client_cpus": affinity, "timeout_s": timeout,
+                    "argv": {t: argv_for(rr, t) for t in TYPES},
+                    "gpu_state": {f.name: f.read_text() for f in sorted(out.glob("gpu_state*.txt"))},
+                    "records": "requests.jsonl and servers.jsonl, their sha256 in summary.json"}
         write_json(out / "manifest.json", manifest)
         write_json(out / "plan.json", pl)
-        rows, servers = execute(pl, rr, launch_env, out, ps, doc, timeout=timeout, settle=settle_mem(rr))
+        state["records"] = Records(out)
+        execute(pl, rr, launch_env, out, ps, doc, timeout=timeout, settle=settle_mem(rr), records=state["records"],
+                state=state, card_gate=lambda sid: clocks.expect_zeroed(f"gpu_state_after_{sid}.txt"), hooks=hooks)
         clocks.expect_zeroed("gpu_state_end.txt")
+        state["complete"] = True
+    except Refused as e:
+        state["reason"] = f"refused: {e}"
+        state["refused"] = True
+    except BaseException as e:
+        state["reason"] = f"{type(e).__name__}: {e}"
+        if isinstance(e, KeyboardInterrupt):
+            state.setdefault("signal", "SIGINT")
     finally:
-        restored = clocks.restore()
-        for t in taken:
-            t.unlink(missing_ok=True)
-    rc, klog = sh(["sudo", "-n", "journalctl", "-k", "--no-pager", "-o", "short-iso", "--since", f"@{int(t_start)}"])
-    (out / "kernel.log").write_text(klog)
-    with (out / "requests.jsonl").open("w", encoding="utf-8") as f:
-        for r in rows:
-            f.write(json.dumps(r, sort_keys=True) + "\n")
-    with (out / "servers.jsonl").open("w", encoding="utf-8") as f:
-        for s in servers:
-            f.write(json.dumps(s, sort_keys=True) + "\n")
-    finish(out, rows, servers, tm)
-    return 0 if restored else 3
+        late = None
+        try:
+            with masked():
+                code = cleanup(state, clocks, out, pre, run, t_start, tm)
+        except KeyboardInterrupt as e:  # a signal held back during the cleanup arrives as it ends
+            late = str(e) or "SIGINT"
+        for s, h in old.items():
+            signal.signal(s, h)
+    if late:
+        print(f"a signal arrived during the cleanup and waited for it: {late}", file=sys.stderr)
+    if state.get("reason"):
+        print(f"{'STOPPED' if state.get('armed') else 'NOT STARTED'}: {state['reason']}", file=sys.stderr)
+    return code
 
 
-def finish(out: Path, rows: list[dict], servers: list[dict], tm: dict) -> str:
+def cmd_run(args) -> int:
+    return run_probe(args)
+
+
+def load_records(out: Path) -> tuple[list[dict], list[dict]]:
+    rows = [json.loads(x) for x in (out / "requests.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    servers = [json.loads(x) for x in (out / "servers.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    return rows, servers
+
+
+def finish(out: Path, tm: dict) -> str:
+    """summary.json from the records on disk, with their sha256; summary.sha256 beside it."""
+    rows, servers = load_records(out)
     summ = summarize(rows, servers, n_ref_decode=tm["decode"], n2_texts=n_texts("n2"), base_texts=n_texts("base"))
     summ["records"] = {"requests.jsonl": sha256_file(out / "requests.jsonl"),
                        "servers.jsonl": sha256_file(out / "servers.jsonl")}
@@ -1349,9 +1657,9 @@ def finish(out: Path, rows: list[dict], servers: list[dict], tm: dict) -> str:
 
 def cmd_summarize(args) -> int:
     out = Path(args.dir)
-    rows = [json.loads(x) for x in (out / "requests.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
-    servers = [json.loads(x) for x in (out / "servers.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
-    print(finish(out, rows, servers, n_times()))
+    if not (out / "RUN_COMPLETE").exists():
+        raise Refused(f"{out} has no RUN_COMPLETE: it is not a complete probe")
+    print(finish(out, n_times()))
     return 0
 
 

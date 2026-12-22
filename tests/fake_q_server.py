@@ -22,7 +22,12 @@ CONF (JSON), every key optional:
   pred_effect     a list of modes ("plain", "prob", "t0"): the text depends on the
                   previous request's prompt
   seed43_slow     a request with seed 43 decodes at 0.8 times the rate
-  cache_leak      a prompt reused although --no-cache-prompt
+  cache_leak      a prompt reused although --no-cache-prompt (its tokens and a restored line)
+  tokens_leak     prompt tokens reused although --no-cache-prompt, no restored line
+  restored_leak   a restored checkpoint line although --no-cache-prompt, no tokens reused
+  die_on          a text: a request holding it dies in its stream (exit 134)
+  hang_on         a text: a request holding it is never answered
+  ignore_term     the server ignores SIGTERM
 """
 from __future__ import annotations
 
@@ -31,8 +36,10 @@ import json
 import os
 import random
 import re
+import signal
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -105,6 +112,8 @@ def make_handler(st: State):
                    f"xtc_probability = 0.000, xtc_threshold = 0.100, typical_p = 1.000, top_n_sigma = -1.000, temp = {temp:.3f}")
             msgs = b["messages"]
             prompt = "\n".join(m["content"] for m in msgs)
+            if c.get("hang_on") and c["hang_on"] in prompt:
+                time.sleep(3600)
             mode = "t0" if temp == 0 else ("prob" if st.prob else "plain")
             seed = "-" if c.get("ignore_seed") else b.get("seed")
             key = [prompt, mode, seed, st.depth > 0 if temp == 0 else "", st.salt]
@@ -120,10 +129,19 @@ def make_handler(st: State):
                     pw = st.prev_prompt.split()
                     while reused < min(len(pw), len(words)) and pw[reused] == words[reused]:
                         reused += 1
-                    if st.cache:
-                        st.log(f"slot update_slots: id  0 | task {st.task} | created context checkpoint 1 of 32")
+                    if reused:
+                        st.log(f"slot update_slots: id  0 | task {st.task} | restored context checkpoint "
+                               f"(pos_min = 0, pos_max = {reused}, n_tokens = {reused}, n_past = {reused}, size = 1.000 MiB)")
+            if c.get("tokens_leak") and st.prev_prompt is not None:
+                reused = 1
+            if c.get("restored_leak") and st.prev_prompt is not None:
+                st.log(f"slot update_slots: id  0 | task {st.task} | restored context checkpoint "
+                       "(pos_min = 0, pos_max = 1, n_tokens = 1, n_past = 1, size = 1.000 MiB)")
+            if st.cache:
+                st.log(f"slot update_slots: id  0 | task {st.task} | created context checkpoint 1 of 32 "
+                       f"(pos_min = 0, pos_max = {len(words)}, n_tokens = {len(words)}, size = 1.000 MiB)")
             st.prev_prompt = prompt
-            ntok = min(int(b.get("max_tokens", 2048)), 12 + h(word) % 20)
+            ntok = min(int(b.get("max_tokens", 2048)), 40 + h(word) % 30)
             ms_tok = (6.0 if st.mtp else 8.0) * (1 + 0.05 * ((h(word, "r") % 2001) / 1000 - 1))
             if c.get("seed43_slow") and b.get("seed") == 43:
                 ms_tok /= 0.8
@@ -151,7 +169,11 @@ def make_handler(st: State):
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
-            for raw in FS.encode(ev):
+            for i, raw in enumerate(FS.encode(ev)):
+                if c.get("die_on") and c["die_on"] in prompt and i == 3:
+                    self.wfile.flush()
+                    sys.stdout.flush()
+                    os._exit(134)
                 self.wfile.write(f"{len(raw):x}\r\n".encode() + raw + b"\r\n")
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
@@ -164,7 +186,11 @@ def main(argv: list[str]) -> None:
     conf = json.loads(Path(argv[argv.index("--conf") + 1]).read_text())
     port = int(argv[argv.index("--port") + 1])
     st = State(conf, argv)
+    if conf.get("ignore_term"):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     st.log("build: 1 (4897f0762) with fake")
+    if st.cache:
+        st.log("srv load_model: context checkpoints enabled, max = 32, min spacing = 8192")
     srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(st))
     srv.serve_forever()
 
