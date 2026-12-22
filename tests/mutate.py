@@ -4,6 +4,10 @@
     MUTATE_JOBS=1 python3 tests/mutate.py   one at a time
     python3 tests/mutate.py --shard=I/N     only the mutations whose index in
                                             MUTATIONS leaves I when divided by N
+    python3 tests/mutate.py --unchecked-if-skipped
+                                            a mutation whose test is skipped
+                                            here unmutated is not run, and is
+                                            listed as UNCHECKED, not a problem
 
 A test that still passes with its defect restored is decorative, and this exits
 non-zero. A mutation is caught only when its test fails an assertion: a test
@@ -28,10 +32,18 @@ A shard runs its own mutations and the controls of those alone. Shards 0 to
 N-1 of one N take every mutation once, so together they are the whole run;
 the whole run's last line counts the whole list, and a shard's names its
 shard, how many of the whole list it ran, and the whole list's length.
+
+A test that is skipped on the unmutated tree (it needs the model files, the
+llama.cpp clone or a sibling repository, which a CI runner does not have)
+passes with its defect in too, and its mutation reads as SURVIVED. With
+--unchecked-if-skipped such a mutation is not run: its line says UNCHECKED and
+names the test, and the last line counts them apart from the problems. A
+mutation whose test is skipped only once the defect is in is still SURVIVED.
 """
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -14236,8 +14248,8 @@ def failed_control(test: str, errs: list[str]) -> list[str]:
 
 def run(test: str, cwd: Path, killed: list[int] | None = None, alive: list[int] | None = None,
         errs: list[str] | None = None) -> str:
-    """'ok', 'failed' (an assertion failed, nothing errored), 'errored' or
-    'timeout' (the run passed TIMEOUT). The run's parent is `descend`: every
+    """'ok', 'skipped' (every test it ran was skipped), 'failed' (an assertion
+    failed, nothing errored), 'errored' or 'timeout' (the run passed TIMEOUT). The run's parent is `descend`: every
     process the run started and left, in a session of its own or not, is
     killed by descent after it, or when it times out, and its pid added to
     `killed`. One that still lived when its parent gave up is added to
@@ -14283,6 +14295,10 @@ def run(test: str, cwd: Path, killed: list[int] | None = None, alive: list[int] 
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     tail = err.strip().splitlines()[-1] if err.strip() else ""
+    ran = re.search(r"^Ran ([0-9]+) tests? in ", err, re.M)
+    skipped = re.fullmatch(r"OK \(skipped=([0-9]+)\)", tail)
+    if p.returncode == 0 and ran and skipped and int(skipped.group(1)) == int(ran.group(1)) > 0:
+        return "skipped"
     if p.returncode == 0 and tail.startswith("OK"):
         return "ok"
     if "errors=" in tail or p.returncode != 1 or not tail.startswith("FAILED"):
@@ -14322,7 +14338,7 @@ def one(mutation, m: Path) -> tuple[str, int]:
     finally:
         p.write_text(src, encoding="utf-8")
     note = f" (killed {len(killed)} processes it left)" if killed else ""
-    if got == "ok":
+    if got in ("ok", "skipped"):
         return f"SURVIVED {desc}{note}", 1
     if alive:
         return f"ERRORED  {desc}: {len(alive)} processes it left still lived after the kill{note}", 1
@@ -14333,20 +14349,29 @@ def one(mutation, m: Path) -> tuple[str, int]:
     return f"caught   {desc}{note}", 0
 
 
-def shard_arg(argv: list[str]) -> tuple[int, int] | None:
-    """(I, N) from `--shard=I/N`, the only argument; None for the whole list."""
-    if not argv:
-        return None
-    usage = f"{' '.join(argv)!r}: give no argument, or --shard=I/N with whole numbers 0 <= I < N"
-    if len(argv) != 1 or not argv[0].startswith("--shard="):
+def unchecked(mutation) -> tuple[str, int]:
+    """The line for a mutation that is not run because its test is skipped here unmutated."""
+    return f"UNCHECKED {mutation[0]}: its test is skipped here ({mutation[4]})", 0
+
+
+def options(argv: list[str]) -> tuple[tuple[int, int] | None, bool]:
+    """(I, N) from `--shard=I/N`, else None for the whole list; and whether
+    --unchecked-if-skipped was given. Each at most once, nothing else."""
+    usage = (f"{' '.join(argv)!r}: give --shard=I/N with whole numbers 0 <= I < N, "
+             "--unchecked-if-skipped, both or neither")
+    shards = [a for a in argv if a.startswith("--shard=")]
+    flags = [a for a in argv if a == "--unchecked-if-skipped"]
+    if len(shards) > 1 or len(flags) > 1 or len(shards) + len(flags) != len(argv):
         raise SystemExit(usage)
-    parts = argv[0].removeprefix("--shard=").split("/")
+    if not shards:
+        return None, bool(flags)
+    parts = shards[0].removeprefix("--shard=").split("/")
     if len(parts) != 2 or not all(x.isascii() and x.isdigit() for x in parts):
         raise SystemExit(usage)
     i, n = int(parts[0]), int(parts[1])
     if not 0 <= i < n:
         raise SystemExit(usage)
-    return i, n
+    return (i, n), bool(flags)
 
 
 def picked(shard: tuple[int, int] | None) -> list:
@@ -14360,7 +14385,7 @@ def picked(shard: tuple[int, int] | None) -> list:
 def main(argv: list[str] | None = None) -> int:
     if sys.argv[1:2] == ["--descend"] and sys.argv[3:4] == ["--"]:
         return descend(sys.argv[2], sys.argv[4:])
-    shard = shard_arg(sys.argv[1:] if argv is None else argv)
+    shard, unchecked_ok = options(sys.argv[1:] if argv is None else argv)
     chosen = picked(shard)
     if not chosen:
         # an empty shard would end "0 mutations, 0 problems" and exit 0, having checked nothing
@@ -14368,6 +14393,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     n = jobs()
     bad = 0
+    # the controls skipped here, with --unchecked-if-skipped: their mutations are not run
+    skipped: set[str] = set()
     with tempfile.TemporaryDirectory(prefix="mutate-") as d:
         mirrors = []
         for i in range(n):
@@ -14381,15 +14408,18 @@ def main(argv: list[str] | None = None) -> int:
             for test in controls:
                 killed: list[int] = []
                 errs: list[str] = []
-                if run(test, mirrors[0], killed, errs=errs) != "ok":
+                got = run(test, mirrors[0], killed, errs=errs)
+                if got not in ("ok", "skipped"):
                     print("\n".join(failed_control(test, errs)), flush=True)
                     bad += 1
+                if got == "skipped" and unchecked_ok:
+                    skipped.add(test)
                 if killed:
                     print(f"CONTROL LEFT {len(killed)} processes, killed: {test}", flush=True)
             if bad:
                 return 1
             for mutation in chosen:
-                line, k = one(mutation, mirrors[0])
+                line, k = unchecked(mutation) if mutation[4] in skipped else one(mutation, mirrors[0])
                 print(line, flush=True)
                 bad += k
         else:
@@ -14413,20 +14443,25 @@ def main(argv: list[str] | None = None) -> int:
                 said: dict[str, list[str]] = {t: [] for t in controls}
                 ok = list(pool.map(lambda t: with_mirror(run_into, t, left[t], said[t]), controls))
                 for test, got in zip(controls, ok):
-                    if got != "ok":
+                    if got not in ("ok", "skipped"):
                         print("\n".join(failed_control(test, said[test])), flush=True)
                         bad += 1
+                    if got == "skipped" and unchecked_ok:
+                        skipped.add(test)
                     if left[test]:
                         print(f"CONTROL LEFT {len(left[test])} processes, killed: {test}", flush=True)
                 if bad:
                     return 1
-                for line, k in pool.map(lambda mu: with_mirror(one, mu), chosen):
+                for line, k in pool.map(lambda mu: unchecked(mu) if mu[4] in skipped else with_mirror(one, mu),
+                                        chosen):
                     print(line, flush=True)
                     bad += k
+    n_unchecked = sum(1 for mu in chosen if mu[4] in skipped)
+    also = f"{n_unchecked} unchecked (their tests are skipped here), " if unchecked_ok else ""
     if shard is None:
-        print(f"{len(MUTATIONS)} mutations, {bad} problems", flush=True)
+        print(f"{len(MUTATIONS)} mutations, {also}{bad} problems", flush=True)
     else:
-        print(f"shard {shard[0]}/{shard[1]}: {len(chosen)} of {len(MUTATIONS)} mutations, {bad} problems",
+        print(f"shard {shard[0]}/{shard[1]}: {len(chosen)} of {len(MUTATIONS)} mutations, {also}{bad} problems",
               flush=True)
     return 1 if bad else 0
 
@@ -15334,22 +15369,22 @@ MUTATIONS += [
     ('CI3 a shard index equal to N is taken', 'tests/mutate.py',
      '    if not 0 <= i < n:\n',
      '    if not 0 <= i <= n:\n',
-     _CIS + 'test_the_argument_is_none_or_one_shard_of_n'),
+     _CIS + 'test_the_arguments_are_one_shard_of_n_and_the_flag'),
     ('CI4 a shard argument in digits other than ASCII is taken', 'tests/mutate.py',
      'all(x.isascii() and x.isdigit() for x in parts):\n',
      'all(x.isdigit() for x in parts):\n',
-     _CIS + 'test_the_argument_is_none_or_one_shard_of_n'),
+     _CIS + 'test_the_arguments_are_one_shard_of_n_and_the_flag'),
     ("CI5 a shard runs the whole list's controls", 'tests/mutate.py',
      '        controls = sorted({t for *_, t in chosen})\n',
      '        controls = sorted({t for *_, t in MUTATIONS})\n',
      _CIS + 'test_a_shard_runs_its_mutations_and_their_controls_alone'),
     ("CI6 a shard's last line does not say which shard or how many it ran", 'tests/mutate.py',
-     '        print(f"shard {shard[0]}/{shard[1]}: {len(chosen)} of {len(MUTATIONS)} mutations, {bad} problems",\n',
-     '        print(f"{len(MUTATIONS)} mutations, {bad} problems",\n',
+     '        print(f"shard {shard[0]}/{shard[1]}: {len(chosen)} of {len(MUTATIONS)} mutations, {also}{bad} problems",\n',
+     '        print(f"{len(MUTATIONS)} mutations, {also}{bad} problems",\n',
      _CIS + 'test_a_shard_runs_its_mutations_and_their_controls_alone'),
     ("CI7 the whole run's last line counts the mutations it ran in a shard's words", 'tests/mutate.py',
-     '    if shard is None:\n        print(f"{len(MUTATIONS)} mutations, {bad} problems", flush=True)\n',
-     '    if shard is None:\n        print(f"shard 0/1: {len(chosen)} of {len(MUTATIONS)} mutations, {bad} problems", flush=True)\n',
+     '    if shard is None:\n        print(f"{len(MUTATIONS)} mutations, {also}{bad} problems", flush=True)\n',
+     '    if shard is None:\n        print(f"shard 0/1: {len(chosen)} of {len(MUTATIONS)} mutations, {also}{bad} problems", flush=True)\n',
      _CIS + 'test_the_whole_run_keeps_its_line'),
     ('CI8 the matrix leaves out the last shard', '.github/workflows/ci.yml',
      '12, 13, 14, 15]\n',
@@ -15390,6 +15425,38 @@ MUTATIONS += [
      '  echo "squashfs mounts left: $left" >&2\n  exit 1\n',
      '  echo "squashfs mounts left: $left" >&2\n',
      _CIW + 'test_the_runner_setup_lifts_the_restriction_and_leaves_no_snap'),
+    ('CI17 a test skipped in part reads as skipped', 'tests/mutate.py',
+     '    if p.returncode == 0 and ran and skipped and int(skipped.group(1)) == int(ran.group(1)) > 0:\n',
+     '    if p.returncode == 0 and ran and skipped and int(skipped.group(1)) <= int(ran.group(1)):\n',
+     _CIS + 'test_a_test_skipped_whole_is_skipped_and_one_skipped_in_part_is_ok'),
+    ('CI18 a skipped test reads as passed', 'tests/mutate.py',
+     '        return "skipped"\n    if p.returncode == 0 and tail.startswith("OK"):\n',
+     '        return "ok"\n    if p.returncode == 0 and tail.startswith("OK"):\n',
+     _CIS + 'test_a_test_skipped_whole_is_skipped_and_one_skipped_in_part_is_ok'),
+    ('CI19 a mutation whose test is skipped once the defect is in is caught', 'tests/mutate.py',
+     '    if got in ("ok", "skipped"):\n        return f"SURVIVED',
+     '    if got == "ok":\n        return f"SURVIVED',
+     _CIS + 'test_a_test_skipped_whole_is_skipped_and_one_skipped_in_part_is_ok'),
+    ('CI20 one worker leaves skipped controls unchecked without the flag', 'tests/mutate.py',
+     '\n                if got == "skipped" and unchecked_ok:\n',
+     '\n                if got == "skipped":\n',
+     _CIS + 'test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked'),
+    ('CI21 a pool runs the mutations of skipped controls with the flag', 'tests/mutate.py',
+     '\n                    if got == "skipped" and unchecked_ok:\n                        skipped.add(test)\n',
+     '\n',
+     _CIS + 'test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked'),
+    ('CI22 the last line does not count the unchecked', 'tests/mutate.py',
+     '    also = f"{n_unchecked} unchecked (their tests are skipped here), " if unchecked_ok else ""\n',
+     '    also = ""\n',
+     _CIS + 'test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked'),
+    ('CI23 a skipped control fails', 'tests/mutate.py',
+     '\n                if got not in ("ok", "skipped"):\n',
+     '\n                if got != "ok":\n',
+     _CIS + 'test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked'),
+    ('CI24 the mutation job runs two tests at a time', '.github/workflows/ci.yml',
+     '          MUTATE_JOBS: "1"\n',
+     '          MUTATE_JOBS: "2"\n',
+     _CIW + 'test_the_matrix_is_every_shard_of_the_divisor'),
 ]
 
 

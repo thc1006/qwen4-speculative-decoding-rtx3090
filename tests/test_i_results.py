@@ -56,7 +56,7 @@ ELSEWHERE = ("0.8200", "0.9988", "0.9996", "1.0003", "1.3698")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`); updated
 # with Phase J's results, whose printed parts took in Phase G's bullet, row and setting and the bullet on
 # long prompts, which named Phase G alone until then; and with the README's section on continuous integration
-README_OUTSIDE_SHA = "fa67f1a357ce9b00b78575ce48c5dab080d83d2656ad46d0db00308c6f03977d"
+README_OUTSIDE_SHA = "82b9b9f7b96b055dfc137172ced88db16db8d435a415b7ce855fbe6e965bd244"
 XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
 BASE = "baseline-pr33778-mtp1207"
 NOSTREAM = "spec-mtpe-n2-pr33778-mtp1207-nostream"

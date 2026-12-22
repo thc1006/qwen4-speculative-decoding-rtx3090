@@ -96,4 +96,10 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 tests/mutate.py --shard=${{ matrix.shard }}/16
+          # one test at a time: with two, the control
+          # tests.test_phase_k.TheDriverRunsK1.test_a_limit_not_restored_writes_power_not_restored_and_exits_3
+          # failed once, bench/run_d.sh giving the K sampler 10 s to write its first lines
+          MUTATE_JOBS: "1"
+        # a runner has no model files, llama.cpp clone or sibling repository, and the tests
+        # that read them are skipped: their mutations are listed as UNCHECKED, not run
+        run: python3 tests/mutate.py --unchecked-if-skipped --shard=${{ matrix.shard }}/16

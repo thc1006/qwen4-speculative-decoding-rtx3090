@@ -1,9 +1,13 @@
-"""The CI workflow and the sharding of tests/mutate.py that its mutation job uses.
+"""The CI workflow and the options of tests/mutate.py that its mutation job uses.
 
 Shards 0 to N-1 of tests/mutate.py take every mutation once, so the matrix in
 .github/workflows/ci.yml is the whole run only when it lists every shard of the
 N its command divides by. A list one short would leave a sixteenth of the
 mutations unrun and every job green.
+
+A runner lacks the model files, the llama.cpp clone and the sibling
+repositories, so some tests are skipped there and their mutations would read as
+SURVIVED; --unchecked-if-skipped lists those as UNCHECKED and counts them apart.
 """
 from __future__ import annotations
 
@@ -12,6 +16,8 @@ import importlib.util
 import io
 import os
 import re
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -33,18 +39,23 @@ def workflow() -> str:
 
 class TheShards(unittest.TestCase):
 
-    def test_the_argument_is_none_or_one_shard_of_n(self):
+    def test_the_arguments_are_one_shard_of_n_and_the_flag(self):
         m = mutate()
-        self.assertIsNone(m.shard_arg([]))
-        self.assertEqual(m.shard_arg(["--shard=0/16"]), (0, 16))
-        self.assertEqual(m.shard_arg(["--shard=15/16"]), (15, 16))
-        self.assertEqual(m.shard_arg(["--shard=0/1"]), (0, 1))
+        flag = "--unchecked-if-skipped"
+        self.assertEqual(m.options([]), (None, False))
+        self.assertEqual(m.options(["--shard=0/16"]), ((0, 16), False))
+        self.assertEqual(m.options(["--shard=15/16"]), ((15, 16), False))
+        self.assertEqual(m.options(["--shard=0/1"]), ((0, 1), False))
+        self.assertEqual(m.options([flag]), (None, True))
+        self.assertEqual(m.options(["--shard=1/2", flag]), ((1, 2), True))
+        self.assertEqual(m.options([flag, "--shard=1/2"]), ((1, 2), True))
         for bad in (["--shard=16/16"], ["--shard=17/16"], ["--shard=-1/4"], ["--shard=1/0"], ["--shard=0/0"],
                     ["--shard=a/b"], ["--shard=1"], ["--shard=1/2/3"], ["--shard=\u0663/4"], ["--shard=1/\u0664"],
-                    ["--shard= 1/2"], ["--shard=1/2", "--shard=0/2"], ["--shards=1/2"], ["x"], ["--shard="]):
+                    ["--shard= 1/2"], ["--shard=1/2", "--shard=0/2"], ["--shards=1/2"], ["x"], ["--shard="],
+                    [flag, flag], [flag, "x"], ["--unchecked-if-skipped=1"]):
             with self.subTest(argv=bad):
                 with self.assertRaises(SystemExit) as cm:
-                    m.shard_arg(bad)
+                    m.options(bad)
                 self.assertIn("--shard=I/N", str(cm.exception))
 
     def test_the_shards_of_one_n_take_every_mutation_once(self):
@@ -71,7 +82,7 @@ class TheShards(unittest.TestCase):
 
         def run(test, cwd, killed=None, alive=None, errs=None):
             log["controls"].append(test)
-            return "ok"
+            return "skipped" if test in log.get("skips", ()) else "ok"
 
         def one(mu, mirror_dir):
             log["mutations"].append(mu[0])
@@ -110,6 +121,51 @@ class TheShards(unittest.TestCase):
                 self.assertEqual(sorted(log["controls"]), ["t0", "t1", "t2"])
                 self.assertEqual(lines, [f"caught   m{k}" for k in range(7)] + ["7 mutations, 0 problems"])
 
+    def test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked(self):
+        muts = [(f"m{k}", "x.txt", "good", "bad", f"t{k % 3}") for k in range(7)]
+        for jobs in ("1", "2"):
+            with self.subTest(jobs=jobs):
+                m = mutate()
+                log = self.stubbed(m, muts)
+                log["skips"] = {"t1"}
+                rc, lines = self.main(m, ["--unchecked-if-skipped"], jobs)
+                self.assertEqual(rc, 0)
+                self.assertEqual(sorted(log["mutations"]), ["m0", "m2", "m3", "m5", "m6"])
+                self.assertEqual(lines, ["caught   m0", "UNCHECKED m1: its test is skipped here (t1)", "caught   m2",
+                                         "caught   m3", "UNCHECKED m4: its test is skipped here (t1)", "caught   m5",
+                                         "caught   m6", "7 mutations, 2 unchecked (their tests are skipped here), "
+                                                      "0 problems"])
+                # without the flag, they are run as before
+                m = mutate()
+                log = self.stubbed(m, muts)
+                log["skips"] = {"t1"}
+                rc, lines = self.main(m, ["--shard=1/3"], jobs)
+                self.assertEqual(sorted(log["mutations"]), ["m1", "m4"])
+                self.assertEqual(lines[-1], "shard 1/3: 2 of 7 mutations, 0 problems")
+                rc, lines = self.main(m, ["--shard=1/3", "--unchecked-if-skipped"], jobs)
+                self.assertEqual(lines[-1], "shard 1/3: 2 of 7 mutations, 2 unchecked (their tests are skipped here), "
+                                            "0 problems")
+
+    def test_a_test_skipped_whole_is_skipped_and_one_skipped_in_part_is_ok(self):
+        m = mutate()
+        d = Path(tempfile.mkdtemp(prefix="qwen4-test-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        (d / "t_skip.py").write_text(
+            "import unittest\n"
+            "class All(unittest.TestCase):\n"
+            "    def test_a(self):\n        self.skipTest('not here')\n"
+            "class Part(unittest.TestCase):\n"
+            "    def test_a(self):\n        self.skipTest('not here')\n"
+            "    def test_b(self):\n        pass\n")
+        self.assertEqual(m.run("t_skip.All", d), "skipped")
+        self.assertEqual(m.run("t_skip.All.test_a", d), "skipped")
+        self.assertEqual(m.run("t_skip.Part", d), "ok")
+        self.assertEqual(m.run("t_skip.Part.test_b", d), "ok")
+        # a mutation whose test is skipped once the defect is in survived: nothing checked it
+        (d / "x.txt").write_text("good\n")
+        with mock.patch.object(m, "run", lambda test, cwd, killed=None, alive=None, errs=None: "skipped"):
+            self.assertEqual(m.one(("x", "x.txt", "good", "bad", "t"), d), ("SURVIVED x", 1))
+
     def test_an_empty_shard_is_refused(self):
         m = mutate()
         log = self.stubbed(m, [(f"m{k}", "x.txt", "good", "bad", "t") for k in range(5)])
@@ -124,12 +180,15 @@ class TheWorkflow(unittest.TestCase):
     def test_the_matrix_is_every_shard_of_the_divisor(self):
         text = workflow()
         lists = re.findall(r"^ +shard: \[([0-9, ]*)\]$", text, re.M)
-        divisors = re.findall(r"python3 tests/mutate\.py --shard=\$\{\{ matrix\.shard \}\}/([0-9]+)$", text, re.M)
+        divisors = re.findall(r"python3 tests/mutate\.py --unchecked-if-skipped --shard=\$\{\{ matrix\.shard \}\}/([0-9]+)$",
+                              text, re.M)
         self.assertEqual(len(lists), 1, lists)
         self.assertEqual(len(divisors), 1, divisors)
         n = int(divisors[0])
         self.assertEqual([int(x) for x in lists[0].split(",")], list(range(n)))
         self.assertGreater(n, 1)
+        # one test at a time: a control of Phase K's driver failed with two
+        self.assertEqual(text.count('\n          MUTATE_JOBS: "1"\n'), 1)
 
     def test_no_step_ignores_a_failure(self):
         # a job's verdict is the exit status of what it checks
