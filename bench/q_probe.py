@@ -1103,6 +1103,9 @@ def gates(env: dict[str, str], rr, run=sh) -> dict:
     rc, o = run([sys.executable, "bench/n_builds.py", "check-files"], timeout=600)
     if rc:
         raise Refused(f"the build is not its record's: {o.strip()[-400:]}")
+    rc, reg = run([sys.executable, "bench/n_builds.py", "registered"])
+    if rc or len(reg.split()) != 2:
+        raise Refused(f"bench/n_builds.py registered: {reg.strip()}")
     rc, files = run([sys.executable, "bench/n_plan.py", "files"])
     fx = {ln.split()[0]: ln.split()[1:] for ln in files.splitlines() if ln.strip()}
     if rc or "qwen4" not in fx or "qwen4-second" not in fx:
@@ -1119,7 +1122,8 @@ def gates(env: dict[str, str], rr, run=sh) -> dict:
     if rc:
         raise Refused(f"the model files are not the registered ones: {mm.strip()[-400:]}")
     return {"git": g, "preflight": str(pre.relative_to(ROOT)), "preflight_sha256": sha256_file(pre),
-            "server_version": ver.strip(), "version_commit": vc.strip(), "files": fx, "m_models": mm.strip()}
+            "server_version": ver.strip(), "version_commit": vc.strip(), "build_record_sha256": reg.split()[0],
+            "build_tree": reg.split()[1], "files": fx, "m_models": mm.strip()}
 
 
 # ------------------------------------------------------------------------- running
