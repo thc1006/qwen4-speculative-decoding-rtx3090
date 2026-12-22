@@ -867,7 +867,7 @@ class TheSignalMask(unittest.TestCase):
     def test_a_child_under_the_mask_still_ends_at_its_timeout(self):
         t0 = time.monotonic()
         with Q.masked():
-            rc, _ = Q.sh(["sh", "-c", "trap '' TERM INT; sleep 30"], timeout=1)
+            rc, _ = Q.sh(["sh", "-c", "trap '' TERM INT; exec sleep 30"], timeout=1)
         self.assertEqual(rc, 124)
         self.assertLess(time.monotonic() - t0, 10)
 
