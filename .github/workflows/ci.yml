@@ -60,24 +60,8 @@ jobs:
           printf '%s\n' 'numpy==2.2.4 --hash=sha256:bce43e386c16898b91e162e5baaad90c4b06f9dcbe36282490032cec98dc8ae7' \
             > "$RUNNER_TEMP/numpy.txt"
           python3 -m pip install --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/numpy.txt"
-      - name: unprivileged user namespaces
-        # tests/run_parallel.py runs each test class under unshare --map-current-user
-        # with network, PID and mount namespaces. Ubuntu 24.04 lets AppArmor take every
-        # capability from an unprivileged user namespace
-        # (kernel.apparmor_restrict_unprivileged_userns=1), and then unshare cannot set
-        # up the network namespace's loopback or mount /proc. The runner refuses to start
-        # (exit 2) when a class's namespace cannot be made, so this job fails rather than
-        # running the classes unisolated.
-        run: |
-          f=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-          if [ -e "$f" ]; then
-            echo "before: $(cat "$f")"
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          else
-            echo "$f does not exist"
-          fi
-          unshare --version
-          nproc
+      - name: user namespaces, and no snap mounted
+        run: bash .github/runner_setup.sh
       - name: the whole suite, one test class to a process
         env:
           TMPDIR: ${{ runner.temp }}
@@ -106,6 +90,8 @@ jobs:
           printf '%s\n' 'numpy==2.2.4 --hash=sha256:bce43e386c16898b91e162e5baaad90c4b06f9dcbe36282490032cec98dc8ae7' \
             > "$RUNNER_TEMP/numpy.txt"
           python3 -m pip install --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/numpy.txt"
+      - name: user namespaces, and no snap mounted
+        run: bash .github/runner_setup.sh
       - name: each mutation must fail its test
         env:
           TMPDIR: ${{ runner.temp }}

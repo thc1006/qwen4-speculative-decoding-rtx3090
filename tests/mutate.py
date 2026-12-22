@@ -15373,7 +15373,25 @@ MUTATIONS += [
      '      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5\n'
      '        with:\n          python-version: "3.13"\n      - name: numpy, as in the unit job\n',
      _CIW + 'test_each_job_runs_on_a_pinned_image_with_the_whole_history_where_tests_run'),
+    ('CI13 the mutation job leaves user namespaces restricted', '.github/workflows/ci.yml',
+     '      - name: user namespaces, and no snap mounted\n        run: bash .github/runner_setup.sh\n'
+     '      - name: each mutation must fail its test\n',
+     '      - name: each mutation must fail its test\n',
+     _CIW + 'test_each_job_runs_on_a_pinned_image_with_the_whole_history_where_tests_run'),
+    ('CI14 the runner setup leaves user namespaces restricted', '.github/runner_setup.sh',
+     '  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n',
+     '',
+     _CIW + 'test_the_runner_setup_lifts_the_restriction_and_leaves_no_snap'),
+    ('CI15 the runner setup leaves snapd able to mount a snap', '.github/runner_setup.sh',
+     'sudo systemctl mask snapd.socket snapd.service lxd-installer.socket\n',
+     '',
+     _CIW + 'test_the_runner_setup_lifts_the_restriction_and_leaves_no_snap'),
+    ('CI16 a squashfs mount left passes', '.github/runner_setup.sh',
+     '  echo "squashfs mounts left: $left" >&2\n  exit 1\n',
+     '  echo "squashfs mounts left: $left" >&2\n',
+     _CIW + 'test_the_runner_setup_lifts_the_restriction_and_leaves_no_snap'),
 ]
+
 
 if __name__ == "__main__":
     sys.exit(main())

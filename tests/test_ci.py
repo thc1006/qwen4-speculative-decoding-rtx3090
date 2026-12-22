@@ -149,9 +149,24 @@ class TheWorkflow(unittest.TestCase):
                 self.assertEqual(re.findall(r"^    runs-on: (.*)$", body, re.M), ["ubuntu-24.04"])
                 self.assertRegex(body, r"\n    timeout-minutes: [0-9]+\n")
                 if name != "static":
+                    # tests/run_parallel.py and analysis/n_grade.py make user namespaces, which AppArmor
+                    # restricts on this image, before the step that runs tests
+                    setup = "      - name: user namespaces, and no snap mounted\n        run: bash .github/runner_setup.sh\n"
+                    self.assertEqual(body.count(setup), 1)
+                    self.assertLess(body.index(setup), body.index("python3 tests/"))
                     # tests read past commits; a shallow clone would skip or fail them
                     self.assertIn("uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n"
                                   "        with:\n          fetch-depth: 0\n", body)
+
+    def test_the_runner_setup_lifts_the_restriction_and_leaves_no_snap(self):
+        text = (ROOT / ".github" / "runner_setup.sh").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("#!/bin/bash\n"))
+        self.assertIn("\nset -euo pipefail\n", text)
+        self.assertIn("\n  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n", text)
+        for units in ("disable --now", "mask"):
+            with self.subTest(units=units):
+                self.assertIn(f"\nsudo systemctl {units} snapd.socket snapd.service lxd-installer.socket\n", text)
+        self.assertIn('\nif [ -n "$left" ]; then\n  echo "squashfs mounts left: $left" >&2\n  exit 1\nfi\n', text)
 
 
 if __name__ == "__main__":

@@ -1520,14 +1520,19 @@ the exit status of the command that checks; no step ignores a failure.
   and `tests`.
 - **unit**: the whole suite through `tests/run_parallel.py`, one test class to
   a process, each in network and PID namespaces of its own, from a full clone,
-  since some tests read past commits. The job first turns off AppArmor's
-  restriction on unprivileged user namespaces
-  (`kernel.apparmor_restrict_unprivileged_userns`); when a class's namespace
-  still cannot be made, the runner refuses to start and the job fails.
-- **mutation**: `tests/mutate.py` in sixteen shards. `--shard=I/N` takes the
-  mutations whose index in the list leaves I when divided by N, so shards 0 to
-  N-1 run every mutation once, and `tests/test_ci.py` checks that the workflow
-  lists every shard of the N it divides by.
+  since some tests read past commits. The job first runs
+  [`.github/runner_setup.sh`](.github/runner_setup.sh), which turns off
+  AppArmor's restriction on unprivileged user namespaces
+  (`kernel.apparmor_restrict_unprivileged_userns`) and stops and masks snapd,
+  whose squashfs mounts the grading sandbox of `analysis/n_grade.py` cannot
+  remount read-only. When a class's namespace still cannot be made, the runner
+  refuses to start and the job fails.
+- **mutation**: `tests/mutate.py` in sixteen shards, after the same setup,
+  since the tests of `analysis/n_grade.py` are controls of mutations in every
+  shard. `--shard=I/N` takes the mutations whose index in the list leaves I
+  when divided by N, so shards 0 to N-1 run every mutation once, and
+  `tests/test_ci.py` checks that the workflow lists every shard of the N it
+  divides by.
 
 ## Licence
 
