@@ -6,8 +6,8 @@
                                             MUTATIONS leaves I when divided by N
     python3 tests/mutate.py --unchecked-if-skipped
                                             a mutation whose test is skipped
-                                            here unmutated is not run, and is
-                                            listed as UNCHECKED, not a problem
+                                            here with its defect in and
+                                            without is UNCHECKED, not a problem
 
 A test that still passes with its defect restored is decorative, and this exits
 non-zero. A mutation is caught only when its test fails an assertion: a test
@@ -34,11 +34,13 @@ the whole run's last line counts the whole list, and a shard's names its
 shard, how many of the whole list it ran, and the whole list's length.
 
 A test that is skipped on the unmutated tree (it needs the model files, the
-llama.cpp clone or a sibling repository, which a CI runner does not have)
-passes with its defect in too, and its mutation reads as SURVIVED. With
---unchecked-if-skipped such a mutation is not run: its line says UNCHECKED and
-names the test, and the last line counts them apart from the problems. A
-mutation whose test is skipped only once the defect is in is still SURVIVED.
+llama.cpp clone or a sibling repository, which a CI runner does not have) is
+mostly skipped with its defect in too, and its mutation reads as SURVIVED.
+With --unchecked-if-skipped such a mutation is still run, and when its test is
+skipped both ways its line says UNCHECKED and names the test, and the last line
+counts those apart from the problems. A test that checks something before it
+skips can still catch its defect, and one skipped only with the defect in, or
+one that runs and passes with it, is still SURVIVED.
 """
 from __future__ import annotations
 
@@ -14316,8 +14318,9 @@ def jobs() -> int:
     return max(1, (os.cpu_count() or 1) - 2)
 
 
-def one(mutation, m: Path) -> tuple[str, int]:
-    """Put one defect into mirror `m`, run its test, restore; (the line to print, problems)."""
+def one(mutation, m: Path, skipped_ok: bool = False) -> tuple[str, int]:
+    """Put one defect into mirror `m`, run its test, restore; (the line to print, problems).
+    `skipped_ok`: the test was skipped here unmutated, and skipped again is UNCHECKED."""
     desc, rel, good, defect, test = mutation
     p = m / rel
     src = p.read_text(encoding="utf-8")
@@ -14338,6 +14341,8 @@ def one(mutation, m: Path) -> tuple[str, int]:
     finally:
         p.write_text(src, encoding="utf-8")
     note = f" (killed {len(killed)} processes it left)" if killed else ""
+    if got == "skipped" and skipped_ok:
+        return f"UNCHECKED {desc}: its test is skipped here, with the defect in and without ({test}){note}", 0
     if got in ("ok", "skipped"):
         return f"SURVIVED {desc}{note}", 1
     if alive:
@@ -14347,11 +14352,6 @@ def one(mutation, m: Path) -> tuple[str, int]:
     if got == "timeout":
         return f"ERRORED  {desc}: the test did not finish within {TIMEOUT} s{note}", 1
     return f"caught   {desc}{note}", 0
-
-
-def unchecked(mutation) -> tuple[str, int]:
-    """The line for a mutation that is not run because its test is skipped here unmutated."""
-    return f"UNCHECKED {mutation[0]}: its test is skipped here ({mutation[4]})", 0
 
 
 def options(argv: list[str]) -> tuple[tuple[int, int] | None, bool]:
@@ -14393,8 +14393,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     n = jobs()
     bad = 0
-    # the controls skipped here, with --unchecked-if-skipped: their mutations are not run
+    # the controls skipped here, with --unchecked-if-skipped: a mutation of theirs skipped too is UNCHECKED
     skipped: set[str] = set()
+    n_unchecked = 0
     with tempfile.TemporaryDirectory(prefix="mutate-") as d:
         mirrors = []
         for i in range(n):
@@ -14419,9 +14420,10 @@ def main(argv: list[str] | None = None) -> int:
             if bad:
                 return 1
             for mutation in chosen:
-                line, k = unchecked(mutation) if mutation[4] in skipped else one(mutation, mirrors[0])
+                line, k = one(mutation, mirrors[0], mutation[4] in skipped)
                 print(line, flush=True)
                 bad += k
+                n_unchecked += line.startswith("UNCHECKED")
         else:
             # each worker takes a mirror from the pool for one run and gives it
             # back; results are printed in MUTATIONS order, so the output is the
@@ -14452,11 +14454,10 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"CONTROL LEFT {len(left[test])} processes, killed: {test}", flush=True)
                 if bad:
                     return 1
-                for line, k in pool.map(lambda mu: unchecked(mu) if mu[4] in skipped else with_mirror(one, mu),
-                                        chosen):
+                for line, k in pool.map(lambda mu: with_mirror(lambda m_: one(mu, m_, mu[4] in skipped)), chosen):
                     print(line, flush=True)
                     bad += k
-    n_unchecked = sum(1 for mu in chosen if mu[4] in skipped)
+                    n_unchecked += line.startswith("UNCHECKED")
     also = f"{n_unchecked} unchecked (their tests are skipped here), " if unchecked_ok else ""
     if shard is None:
         print(f"{len(MUTATIONS)} mutations, {also}{bad} problems", flush=True)
@@ -15452,6 +15453,18 @@ MUTATIONS += [
     ('CI23 a skipped control fails', 'tests/mutate.py',
      '\n                if got not in ("ok", "skipped"):\n',
      '\n                if got != "ok":\n',
+     _CIS + 'test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked'),
+    ('CI25 a mutation of a skipped control is not run', 'tests/mutate.py',
+     '    if got == "skipped" and skipped_ok:\n',
+     '    if skipped_ok:\n',
+     _CIS + 'test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked'),
+    ('CI26 a skipped test with its defect in is unchecked whatever its control did', 'tests/mutate.py',
+     '    if got == "skipped" and skipped_ok:\n',
+     '    if got == "skipped":\n',
+     _CIS + 'test_a_test_skipped_whole_is_skipped_and_one_skipped_in_part_is_ok'),
+    ('CI27 a pool counts no unchecked line', 'tests/mutate.py',
+     '\n                    n_unchecked += line.startswith("UNCHECKED")\n',
+     '\n',
      _CIS + 'test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked'),
     ('CI24 the mutation job runs two tests at a time', '.github/workflows/ci.yml',
      '          MUTATE_JOBS: "1"\n',

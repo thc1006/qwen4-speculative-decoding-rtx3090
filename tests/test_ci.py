@@ -7,7 +7,8 @@ mutations unrun and every job green.
 
 A runner lacks the model files, the llama.cpp clone and the sibling
 repositories, so some tests are skipped there and their mutations would read as
-SURVIVED; --unchecked-if-skipped lists those as UNCHECKED and counts them apart.
+SURVIVED; with --unchecked-if-skipped a mutation whose test is skipped with its
+defect in and without is UNCHECKED, counted apart from the problems.
 """
 from __future__ import annotations
 
@@ -72,22 +73,24 @@ class TheShards(unittest.TestCase):
                     self.assertEqual([id(x) for x in m.picked((i, n))], [id(x) for x in whole[i::n]])
 
     @staticmethod
-    def stubbed(m, mutations):
-        """main() with no mirror copied and no test run: the controls run and the mutations taken are recorded."""
+    def stubbed(m, mutations, skips=(), skipped_mutated=()):
+        """main() with mirrors of one file, x.txt, and no test run: run() answers "skipped" for a test in
+        `skips` on the unmutated file and for one in `skipped_mutated` with the defect in, "ok" for the
+        others unmutated and "failed" with the defect in. The controls and the mutations run are recorded."""
         m.MUTATIONS = mutations
         log = {"controls": [], "mutations": [], "mirrors": 0}
 
         def mirror(dst):
             log["mirrors"] += 1
+            (dst / "x.txt").write_text("good\n")
 
         def run(test, cwd, killed=None, alive=None, errs=None):
-            log["controls"].append(test)
-            return "skipped" if test in log.get("skips", ()) else "ok"
-
-        def one(mu, mirror_dir):
-            log["mutations"].append(mu[0])
-            return f"caught   {mu[0]}", 0
-        m.mirror, m.run, m.one = mirror, run, one
+            if (cwd / "x.txt").read_text() == "good\n":
+                log["controls"].append(test)
+                return "skipped" if test in skips else "ok"
+            log["mutations"].append(test)
+            return "skipped" if test in skipped_mutated else "failed"
+        m.mirror, m.run = mirror, run
         return log
 
     def main(self, m, argv, jobs):
@@ -105,7 +108,7 @@ class TheShards(unittest.TestCase):
                 rc, lines = self.main(m, ["--shard=1/3"], jobs)
                 self.assertEqual(rc, 0)
                 # a pool takes them in any order; the lines are printed in the list's
-                self.assertEqual(sorted(log["mutations"]), ["m1", "m4"])
+                self.assertEqual(sorted(log["mutations"]), ["t1", "t1"])
                 self.assertEqual(sorted(log["controls"]), ["t1"])
                 self.assertEqual(lines, ["caught   m1", "caught   m4", "shard 1/3: 2 of 7 mutations, 0 problems"])
 
@@ -117,34 +120,41 @@ class TheShards(unittest.TestCase):
                 log = self.stubbed(m, muts)
                 rc, lines = self.main(m, [], jobs)
                 self.assertEqual(rc, 0)
-                self.assertEqual(sorted(log["mutations"]), [f"m{k}" for k in range(7)])
+                self.assertEqual(sorted(log["mutations"]), sorted(f"t{k % 3}" for k in range(7)))
                 self.assertEqual(sorted(log["controls"]), ["t0", "t1", "t2"])
                 self.assertEqual(lines, [f"caught   m{k}" for k in range(7)] + ["7 mutations, 0 problems"])
 
     def test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked(self):
+        # t1 is skipped with its defect in and without; t2 is skipped without, and with the defect in it
+        # fails an assertion before it would skip, which catches the defect
         muts = [(f"m{k}", "x.txt", "good", "bad", f"t{k % 3}") for k in range(7)]
+        why = "its test is skipped here, with the defect in and without (t1)"
         for jobs in ("1", "2"):
             with self.subTest(jobs=jobs):
                 m = mutate()
-                log = self.stubbed(m, muts)
-                log["skips"] = {"t1"}
+                log = self.stubbed(m, muts, skips={"t1", "t2"}, skipped_mutated={"t1"})
                 rc, lines = self.main(m, ["--unchecked-if-skipped"], jobs)
                 self.assertEqual(rc, 0)
-                self.assertEqual(sorted(log["mutations"]), ["m0", "m2", "m3", "m5", "m6"])
-                self.assertEqual(lines, ["caught   m0", "UNCHECKED m1: its test is skipped here (t1)", "caught   m2",
-                                         "caught   m3", "UNCHECKED m4: its test is skipped here (t1)", "caught   m5",
-                                         "caught   m6", "7 mutations, 2 unchecked (their tests are skipped here), "
-                                                      "0 problems"])
-                # without the flag, they are run as before
-                m = mutate()
-                log = self.stubbed(m, muts)
-                log["skips"] = {"t1"}
-                rc, lines = self.main(m, ["--shard=1/3"], jobs)
-                self.assertEqual(sorted(log["mutations"]), ["m1", "m4"])
-                self.assertEqual(lines[-1], "shard 1/3: 2 of 7 mutations, 0 problems")
+                # every mutation is run, the skipped controls' too
+                self.assertEqual(sorted(log["mutations"]), sorted(f"t{k % 3}" for k in range(7)))
+                self.assertEqual(lines, ["caught   m0", f"UNCHECKED m1: {why}", "caught   m2", "caught   m3",
+                                         f"UNCHECKED m4: {why}", "caught   m5", "caught   m6",
+                                         "7 mutations, 2 unchecked (their tests are skipped here), 0 problems"])
                 rc, lines = self.main(m, ["--shard=1/3", "--unchecked-if-skipped"], jobs)
+                self.assertEqual(rc, 0)
                 self.assertEqual(lines[-1], "shard 1/3: 2 of 7 mutations, 2 unchecked (their tests are skipped here), "
                                             "0 problems")
+                # without the flag, they survive as before
+                rc, lines = self.main(m, ["--shard=1/3"], jobs)
+                self.assertEqual(rc, 1)
+                self.assertEqual(lines, ["SURVIVED m1", "SURVIVED m4", "shard 1/3: 2 of 7 mutations, 2 problems"])
+                # a test that runs and passes with the defect in survived, its control skipped or not
+                m = mutate()
+                self.stubbed(m, muts, skips={"t1"})
+                m.run = (lambda run: lambda test, cwd, killed=None, alive=None, errs=None: "ok" if test == "t1" and
+                         (cwd / "x.txt").read_text() == "bad\n" else run(test, cwd, killed, alive, errs))(m.run)
+                rc, lines = self.main(m, ["--shard=1/3", "--unchecked-if-skipped"], jobs)
+                self.assertEqual((rc, lines[0]), (1, "SURVIVED m1"))
 
     def test_a_test_skipped_whole_is_skipped_and_one_skipped_in_part_is_ok(self):
         m = mutate()
@@ -161,10 +171,16 @@ class TheShards(unittest.TestCase):
         self.assertEqual(m.run("t_skip.All.test_a", d), "skipped")
         self.assertEqual(m.run("t_skip.Part", d), "ok")
         self.assertEqual(m.run("t_skip.Part.test_b", d), "ok")
-        # a mutation whose test is skipped once the defect is in survived: nothing checked it
+        # a mutation whose test is skipped once the defect is in survived: nothing checked it; when its
+        # control was skipped too, it is unchecked
         (d / "x.txt").write_text("good\n")
         with mock.patch.object(m, "run", lambda test, cwd, killed=None, alive=None, errs=None: "skipped"):
             self.assertEqual(m.one(("x", "x.txt", "good", "bad", "t"), d), ("SURVIVED x", 1))
+            self.assertEqual(m.one(("x", "x.txt", "good", "bad", "t"), d, True),
+                             ("UNCHECKED x: its test is skipped here, with the defect in and without (t)", 0))
+        with mock.patch.object(m, "run", lambda test, cwd, killed=None, alive=None, errs=None: "failed"):
+            self.assertEqual(m.one(("x", "x.txt", "good", "bad", "t"), d, True), ("caught   x", 0))
+        self.assertEqual((d / "x.txt").read_text(), "good\n")
 
     def test_an_empty_shard_is_refused(self):
         m = mutate()

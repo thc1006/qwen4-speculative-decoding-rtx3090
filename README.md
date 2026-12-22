@@ -1534,10 +1534,9 @@ the exit status of the command that checks; no step ignores a failure.
   once, and `tests/test_ci.py` checks that the workflow lists every shard of
   the N it divides by. A runner has no model files, llama.cpp clone or sibling
   repository, and the tests that read them are skipped there: with
-  `--unchecked-if-skipped` a mutation whose test is skipped on the unmutated
-  tree is not run, its line says UNCHECKED, and each shard's last line counts
-  those apart from the problems. Only the full run on the bench host checks
-  them.
+  `--unchecked-if-skipped` a mutation whose test is skipped with its defect in
+  and without is listed as UNCHECKED, and each shard's last line counts those
+  apart from the problems. Only the full run on the bench host checks them.
 
 ## Licence
 
