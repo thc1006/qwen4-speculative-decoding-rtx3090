@@ -8,6 +8,7 @@ import importlib.util
 import math
 import random
 import statistics as st
+import sys
 import unittest
 from pathlib import Path
 
@@ -228,6 +229,143 @@ class TheSetting(unittest.TestCase):
         tab, units = make()
         out = R.report(R.families(tab, 8, units=units))
         self.assertIn("Setting: " + R.ARM[4], out)
+
+
+
+# --------------------------------------------------------------- the crash rule --
+def att(arm, k=0, cls="D", tokens=1000, n=10, read=True):
+    """n answered attempts of `tokens` each, and k crashes of class `cls` (its kernel log read or not)."""
+    xid = {"D": ([109], True), "P": ([109], False), "O": ([31], False)}[cls]
+    out = [{"arm": arm, "crash": None, "tokens": tokens} for _ in range(n)]
+    out += [{"arm": arm, "tokens": tokens, "crash": {"kernel_log_read": read, "xid_codes": xid[0],
+                                                     "n4_checkpoint": xid[1]}} for _ in range(k)]
+    return out
+
+
+class TheCrashRule(unittest.TestCase):
+    """Phase I's rule as Phase N applied it: each MTP arm of 3 to 7 against arm 1, its own D and O crashes,
+    weighted by tokens, one-sided exact binomial at 0.05; P crashes do not count; arm 8 has no rule."""
+
+    def test_own_crashes_fail_an_arm_and_equal_ones_do_not(self):
+        a = att(R.ARM[1]) + att(R.ARM[4], k=6) + att(R.ARM[5], k=1) + att(R.ARM[1], k=1)
+        c = R.crash_rule(a)
+        self.assertEqual(sorted(c), sorted(R.ARM[n] for n in R.G_ARMS))
+        self.assertNotIn(R.ARM[8], c)
+        self.assertTrue(c[R.ARM[4]]["failing"])
+        self.assertEqual((c[R.ARM[4]]["own"], c[R.ARM[4]]["base"], c[R.ARM[4]]["against"]), (6, 1, R.ARM[1]))
+        self.assertFalse(c[R.ARM[5]]["failing"])
+        self.assertFalse(c[R.ARM[3]]["failing"])
+
+    def test_the_classes_counted(self):
+        # P crashes do not count; an MTP arm's unread kernel log counts as O, a baseline's not at all
+        self.assertFalse(R.crash_rule(att(R.ARM[1]) + att(R.ARM[4], k=10, cls="P"))[R.ARM[4]]["failing"])
+        self.assertTrue(R.crash_rule(att(R.ARM[1]) + att(R.ARM[4], k=10, cls="P", read=False))[R.ARM[4]]["failing"])
+        self.assertTrue(R.crash_rule(att(R.ARM[1]) + att(R.ARM[4], k=10, cls="O"))[R.ARM[4]]["failing"])
+        self.assertTrue(R.crash_rule(att(R.ARM[1]) + att(R.ARM[4], k=10, cls="D"))[R.ARM[4]]["failing"])
+        self.assertEqual(R.crash_rule(att(R.ARM[1], k=6, read=False))[R.ARM[4]]["base"], 0)
+        self.assertEqual(R.crash_rule(att(R.ARM[1], k=6))[R.ARM[4]]["base"], 6)
+        cl = R.crash_classes([{"arm": R.ARM[4], "crash": {"kernel_log_read": False}},
+                              {"arm": R.ARM[1], "crash": {"kernel_log_read": False}},
+                              {"arm": R.ARM[8], "crash": {"kernel_log_read": True, "xid_codes": [109],
+                                                          "n4_checkpoint": False}}])
+        self.assertEqual(cl, {R.ARM[4]: {"O": 1}, R.ARM[1]: {"unread": 1}, R.ARM[8]: {"P": 1}})
+
+    def test_a_failing_arm_takes_its_comparisons_out_and_the_rest_stand(self):
+        tab, units = make()
+        f = R.families(tab, 8, units=units, failing={R.ARM[6]})
+        self.assertFalse(f["G"][R.ARM[6]]["judged"])
+        self.assertEqual(f["R"]["R3"]["p"], 1.0)
+        self.assertFalse(f["D"]["D1"]["judged"])
+        self.assertTrue(f["D"]["D2"]["judged"])
+        self.assertEqual(f["setting"]["decision"], R.ARM[4])
+        f = R.families(tab, 8, units=units, failing={R.ARM[4]})
+        self.assertEqual(f["setting"]["decision"], "none")
+
+
+class TheGatedRun(unittest.TestCase):
+    def test_a_run_that_is_not_the_registered_one_has_no_verdict(self):
+        tab, units = make()
+        f = R.families(tab, 8, units=units, gated=["sq1 manifest q_design is None"])
+        self.assertTrue(f["withheld"])
+        self.assertEqual(f["G"], {})
+        self.assertIn("the run is not the registered one (sq1 manifest q_design is None)", f["setting"]["why"])
+        self.assertFalse(R.families(tab, 8, units=units, gated=[])["withheld"])
+
+
+# -------------------------------------------------------------- the predictions --
+SECTION = """## Phase Q: x
+
+**Predictions.** text
+
+- G1 (n1/base): range 1.20 to 1.40; more than 1 % faster, predicted.
+- G2 (n2/base): range 1.30 to 1.50; more than 1 % faster, predicted.
+- G3 (n3/base): range 1.30 to 1.32; no direction predicted.
+- G4 (n2p/base): range 1.30 to 1.50; more than 1 % faster, predicted.
+- G5 (n3p/base): range 1.30 to 1.50; no direction predicted.
+- R: the setting stays at depth 2 with greedy drafts (the bound on any rejection is 0.024).
+- D1 (n2p/n2): no direction predicted.
+- D2 (n3p/n3): faster, predicted.
+- KN1, KN2 and KN3 hold.
+"""
+
+
+class ThePredictions(unittest.TestCase):
+    def scores(self, fam, sec=SECTION):
+        return dict(R.score(fam, sec))
+
+    def test_the_fixtures_section_reads(self):
+        import subprocess
+        sec = subprocess.run([sys.executable, str(ROOT / "analysis" / "q_predictions.py"), "--probe",
+                              str(ROOT / "tests" / "fixtures" / "q_probe_fixture"), "--section"],
+                             capture_output=True, text=True, timeout=300).stdout
+        reg = R.registered_predictions(sec)
+        self.assertEqual(sorted(reg), ["D1", "D2", "G1", "G2", "G3", "G4", "G5", "KN", "R"])
+        self.assertEqual(reg["G1"], {"lo": 1.15, "hi": 1.35, "faster": True})
+        self.assertFalse(reg["G3"]["faster"])
+        self.assertTrue(reg["R"])
+        self.assertIsNone(reg["D1"])
+
+    def test_a_list_that_does_not_read_once_is_not_scored(self):
+        for new in (SECTION.replace("- G3", "- G9"), SECTION + "- R: the setting is not predicted.\n",
+                    SECTION.replace("- KN1, KN2 and KN3 hold.\n", "")):
+            with self.subTest(new=new[-60:]):
+                self.assertIsNone(R.registered_predictions(new))
+                self.assertIn("not scored", R.score(R.families(*make()[:1], 8, units=make()[1]), new)[0][1])
+
+    def test_each_prediction_scored_both_ways(self):
+        tab, units = make()
+        f = R.families(tab, 8, units=units)
+        s = self.scores(f)
+        self.assertEqual((s["KN1 holds"], s["KN2 holds"], s["KN3 holds"]), ("correct", "correct", "not scored: not judged"))
+        # G1 at 1.30 within 1.20 to 1.40, faster; G2 at 1.40 within; G3 at 1.38 outside 1.30 to 1.32
+        self.assertTrue(s["G1"].endswith("within 1.20 to 1.40: correct; more than 1 % faster: correct"), s["G1"])
+        self.assertIn("rounds to 1.38, outside 1.30 to 1.32: wrong", s["G3"])
+        self.assertNotIn("faster", s["G3"])
+        self.assertEqual(s["R"], "correct")
+        self.assertEqual(s["D1"], "nothing to score: no direction is predicted")
+        self.assertEqual(s["D2"], "correct")
+        # a slower arm: its range wrong and its direction wrong; the setting moves
+        tab, units = make(gains={3: 0.95, 4: 1.0})
+        s = self.scores(R.families(tab, 8, units=units))
+        self.assertIn("outside 1.20 to 1.40: wrong; more than 1 % faster: wrong", s["G1"])
+        self.assertTrue(s["R"].startswith("wrong: the setting is"), s["R"])
+        # D2 wrong when arm 7 is no faster than arm 5
+        tab, units = make(gains={7: 1.38})
+        self.assertEqual(self.scores(R.families(tab, 8, units=units))["D2"], "wrong: not shown")
+
+    def test_nothing_but_the_known_negatives_is_scored_without_verdicts_or_judging(self):
+        tab, units = make()
+        s = self.scores(R.families(tab, 8, units=units, gated=["x"]))
+        self.assertEqual(s.get("G, R and D"), "not scored: verdicts withheld: the run is not the registered one (x)")
+        self.assertNotIn("G1", s)
+        s = self.scores(R.families(tab, 8, units=units, failing={R.ARM[3], R.ARM[4]}))
+        self.assertEqual(s["G1"], "not scored: not judged")
+        self.assertTrue(s["R"].startswith("not scored: arm 4"), s["R"])
+        tab[(R.ARM[6], 0, units[0])]["content"] = "other"
+        for t in units[:20]:
+            tab[(R.ARM[6], 0, t)]["content"] = "other"
+        s = self.scores(R.families(tab, 8, units=units))
+        self.assertEqual(s["KN1 holds"], "wrong")
 
 
 if __name__ == "__main__":

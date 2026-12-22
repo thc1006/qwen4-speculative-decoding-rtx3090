@@ -100,8 +100,8 @@ class QPilotKit:
     def patched(self, floors: bool = True):
         s = contextlib.ExitStack()
         s.enter_context(mock.patch.object(QC.NR, "registered_files", lambda: self.reg))
-        s.enter_context(mock.patch.object(QC.H, "h_argv", lambda man, arm: self.argv.get(arm)))
-        s.enter_context(mock.patch.object(QC.H, "CPUS", tuple(self.cpus)))
+        s.enter_context(mock.patch.object(QC.QR.H, "h_argv", lambda man, arm: self.argv.get(arm)))
+        s.enter_context(mock.patch.object(QC.QR.H, "CPUS", tuple(self.cpus)))
         s.enter_context(mock.patch.object(QC.NR, "CLIENT_CPUS", self.client))
         s.enter_context(mock.patch.object(QC.NR, "read_build", lambda: (self.k.nbuild, self.k.nrec_sha, None)))
         s.enter_context(mock.patch.object(QC, "KERNEL_LOG_CMD", self.klog[0]))

@@ -8,6 +8,7 @@ own. Every test that concerns the arms loops over all eight. No test waits by sl
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -558,6 +559,24 @@ class TheKN1Rule(unittest.TestCase):
 
 
 # ------------------------------------------------------- the report reads --
+def gate_patched(k: QKit, R, run: Path):
+    """The patches that make the kit's build, argv and CPUs the registered ones in the report's server gate: the
+    build the kit's record gives, each Phase N arm's argv the kit's greedy arm's at that depth, the kit's CPUs."""
+    argv, cpus = {}, set()
+    for f in sorted(run.glob("*/*__rep*.json")):
+        r = json.loads(f.read_text())
+        arm = r["arm"]
+        for srv in r.get("servers") or []:
+            cpus.add(srv.get("cpus_allowed"))
+            if not arm.endswith("-prob"):
+                argv.setdefault(QPL.arm_spec(arm)["n_arm"], srv["argv"])
+    s = contextlib.ExitStack()
+    s.enter_context(unittest.mock.patch.object(R.NR, "read_build", lambda: (k.nbuild, k.nrec_sha, None)))
+    s.enter_context(unittest.mock.patch.object(R.H, "h_argv", lambda man, arm: argv.get(arm)))
+    s.enter_context(unittest.mock.patch.object(R.H, "CPUS", tuple(cpus - {None})))
+    return s
+
+
 class TheReportReadsTheRun(unittest.TestCase):
     """analysis/q_report.py on a run the runner wrote: the square's rows and a retry round's, the first counted
     attempt in round order, KN1 by each row's record, and the retries by request."""
@@ -573,10 +592,16 @@ class TheReportReadsTheRun(unittest.TestCase):
         k.set_conf(rules=[k.rule(cls.t2, "stream_error", at=3)])
         cls.p1 = k.run(BENCH_ARMS=",".join(cls.arms), BENCH_ONLY_TAGS=f"{cls.t1},{cls.t2}", BENCH_Q_ROUND="0",
                        BENCH_OUT=str(cls.rundir / "sq1"))
-        cls.first = cls.R.retries(cls.rundir, 1)
+        with gate_patched(k, cls.R, cls.rundir):
+            cls.first = cls.R.retries(cls.rundir, 1)
         k.set_conf(rules=[])
         cls.p2 = k.run(BENCH_ARMS=cls.arms[0], BENCH_ONLY_TAGS=cls.t2, BENCH_Q_ROUND="1", BENCH_BLOCK="0",
                        BENCH_OUT=str(cls.rundir / f"retry_{cls.arms[0]}_rep0"))
+
+    def setUp(self):
+        self.patches = gate_patched(self.k, self.R, self.rundir)
+        self.patches.__enter__()
+        self.addCleanup(self.patches.__exit__, None, None, None)
 
     def test_the_runs_end_as_the_driver_reads_them(self):
         # the square leaves the broken request for the retry rounds: RUN_FAILED.json naming it, which the driver
@@ -624,6 +649,128 @@ class TheReportReadsTheRun(unittest.TestCase):
         self.assertIsNotNone(self.R.common_reason(att))
         att[0]["arm"] = att[1]["arm"] = self.arms[1]
         self.assertIsNone(self.R.common_reason(att))
+
+
+class TheReportsGates(unittest.TestCase):
+    """analysis/q_report.py's server gate, crash rule, material and scoring on a run the runner wrote: a crash in
+    the depth-2 arm, resumed; each check both ways."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.k = k = QKit()
+        cls.R = TN.TH._load(ROOT / "analysis" / "q_report.py", "q_report_gate_t")
+        cls.arms = [ARMS[3], ARMS[0], ARMS[5]]
+        cls.tags = k.tags(3)
+        k.set_conf(rules=[k.rule(cls.tags[1], "crash", xid=[109], n4=True)])
+        cls.rundir = k.t / "q1_gate"
+        cls.p = k.run(BENCH_ARMS=",".join(cls.arms), BENCH_ONLY_TAGS=",".join(cls.tags), BENCH_Q_ROUND="0",
+                      BENCH_OUT=str(cls.rundir / "sq1"))
+
+    def copy(self) -> Path:
+        d = TN.TG.scratch() / "run"
+        shutil.copytree(self.rundir, d)
+        return d
+
+    def edit(self, d: Path, arm: str, fn) -> None:
+        f = d / "sq1" / f"{arm}__rep0.json"
+        r = json.loads(f.read_text())
+        fn(r)
+        f.write_text(json.dumps(r))
+
+    def att(self, d: Path) -> list[dict]:
+        # the registered argv: the unedited run's
+        with gate_patched(self.k, self.R, self.rundir):
+            return self.R.attempts(d)
+
+    def test_every_server_passes_the_gate_and_the_crash_is_an_attempt(self):
+        self.assertEqual(self.p.returncode, 0, self.p.stdout[-800:] + self.p.stderr[-800:])
+        a = self.att(self.rundir)
+        answered = [x for x in a if x["answered"]]
+        self.assertEqual(len(answered), 3 * len(self.tags))
+        self.assertTrue(all(x["ok"] for x in answered), [x["why"] for x in answered if not x["ok"]])
+        crashed = [x for x in a if not x["answered"]]
+        self.assertEqual([(x["arm"], x["tag"]) for x in crashed], [(ARMS[3], self.tags[1])])
+        self.assertGreater(crashed[0]["tokens"], 0)
+        c = self.R.crash_rule(a)
+        self.assertEqual((c[ARMS[3]]["own"], c[ARMS[3]]["base"]), (1, 0))
+        self.assertEqual(self.R.crash_classes(a), {ARMS[3]: {"D": 1}})
+
+    def test_a_server_off_the_registration_does_not_count(self):
+        def ds(r):
+            s = r["servers"][0]["argv"]
+            s[s.index("--spec-draft-sampling") + 1] = "greedy"
+        for arm, fn, why in ((ARMS[5], ds, "its argv does not run --spec-draft-sampling probabilistic once"),
+                             (ARMS[0], lambda r: r["servers"][0]["server_env"].update(LLAMA_TRACE="1"),
+                              "its server's environment shows"),
+                             (ARMS[0], lambda r: r["servers"][0].update(server_lib_sha256={}),
+                              "its shared libraries are not"),
+                             (ARMS[0], lambda r: r["servers"][0]["argv"].__setitem__(
+                                 r["servers"][0]["argv"].index("-ngl") + 1, "998"),
+                              "its argv differs from the registration"),
+                             (ARMS[0], lambda r: r["servers"][0]["server_identity"].update(arch="x"),
+                              "the architecture 'x'")):
+            with self.subTest(why=why):
+                d = self.copy()
+                self.edit(d, arm, fn)
+                bad = [x for x in self.att(d) if x["answered"] and not x["ok"]]
+                self.assertEqual({x["arm"] for x in bad}, {arm})
+                self.assertTrue(all(why in x["why"] for x in bad), [x["why"] for x in bad])
+
+    def test_the_material_of_a_run(self):
+        d = self.copy()
+        man = json.loads((d / "sq1" / "manifest.json").read_text())
+        good = {**man, **self.R.manifest_want(self.arms, "8x8", True),
+                "crash_gate": ["bash", "bench/gpu_state.sh", "--expect-zeroed", man.get("offsets_zeroed")]}
+        self.assertEqual(self.R.manifest_problems(good, "sq1", self.arms, "8x8", True), [])
+        for key, val in (("q_design", None), ("q_round", 1), ("llama_trace", True), ("arm_env", {"x": {}}),
+                         ("schedule_seed", 1), ("arm_sampling", {}), ("temperature", 0.0), ("order_mode", "cyclic"),
+                         ("request_limits", {"all": 900}), ("schedule", [])):
+            with self.subTest(key=key):
+                got = self.R.manifest_problems({**good, key: val}, "sq1", self.arms, "8x8", True)
+                self.assertTrue(got and all(f"manifest {key} is" in x for x in got), got)
+        self.assertIn("names another phase's setting (p_run)",
+                      " ".join(self.R.manifest_problems({**good, "p_run": True}, "sq1", self.arms, "8x8", True)))
+        self.assertIn("crash gate is ['x'], not the zeroed check",
+                      " ".join(self.R.manifest_problems({**good, "crash_gate": ["x"]}, "sq1", self.arms, "8x8", True)))
+        retry = {**good, **self.R.manifest_want([ARMS[0]], "8x8", False, 2, 1)}
+        self.assertEqual(self.R.manifest_problems(retry, "retry_x_rep2", [ARMS[0]], "8x8", False, 2, 1), [])
+        self.assertTrue(self.R.manifest_problems(retry, "retry_x_rep2", [ARMS[0]], "8x8", False, 2, 2))
+        # the whole run: the design, each manifest, the prompt file, the build and Qwen4's files
+        with gate_patched(self.k, self.R, self.rundir), \
+                unittest.mock.patch.object(self.R.q_plan(), "design", lambda: "8x8"):
+            m = self.R.material(d)
+            self.assertTrue(any("sq1 manifest q_design is None" in x for x in m), m)
+            self.assertTrue(any("target_files hash to" in x for x in m), m)
+            (d / "sq1" / "manifest.json").write_text(json.dumps({**man, "prompt_file_sha256": "0" * 64}))
+            self.assertTrue(any("ran the prompt file of sha256 '0000" in x for x in self.R.material(d)))
+        with unittest.mock.patch.object(self.R.q_plan(), "design", lambda: (_ for _ in ()).throw(SystemExit("x"))):
+            self.assertEqual(self.R.material(d), ["the registered design cannot be read: x"])
+
+    def test_the_crash_rule_and_the_material_reach_the_families(self):
+        seen = {}
+
+        def fam(tab, blocks, **kw):
+            seen.update(kw)
+            return real(tab, blocks, **kw)
+        real = self.R.families
+        crashes = {a: {"own": 0, "base": 0, "against": ARMS[0], "p": 1.0, "failing": a == ARMS[3]} for a in ARMS[2:7]}
+        with gate_patched(self.k, self.R, self.rundir), \
+                unittest.mock.patch.object(self.R, "material", lambda run: ["m"]), \
+                unittest.mock.patch.object(self.R, "crash_rule", lambda att: crashes), \
+                unittest.mock.patch.object(self.R, "families", fam), \
+                unittest.mock.patch.object(self.R.q_plan(), "section", lambda text=None: ""):
+            self.R.analyse(self.rundir)
+        self.assertEqual((seen["failing"], seen["gated"]), ({ARMS[3]}, ["m"]))
+
+    def test_the_report_puts_it_together(self):
+        with gate_patched(self.k, self.R, self.rundir), \
+                unittest.mock.patch.object(self.R.q_plan(), "design", lambda: "8x8"), \
+                unittest.mock.patch.object(self.R.q_plan(), "section", lambda text=None: ""):
+            out = self.R.analyse(self.rundir)
+        self.assertIn(f"Crash rule {ARMS[3]}: 1 own crashes against 0 of {ARMS[0]}", out)
+        self.assertIn("Verdicts withheld. verdicts withheld: the run is not the registered one", out)
+        self.assertIn("Not the registered run: sq1 manifest", out)
+        self.assertIn(f"Crashes of {ARMS[3]}, by class: {{'D': 1}}", out)
 
 
 # ----------------------------------------------------------------- driver --

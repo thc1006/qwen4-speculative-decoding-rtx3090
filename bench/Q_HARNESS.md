@@ -162,18 +162,54 @@ pilot in every arm where it can (`tests/test_q_control.py`; QH63 to QH81):
 - Reproducibility: each prompt's text the same in an arm's two arm-runs.
 - Described: arm 8's texts against Phase N's depth-2 texts of the same prompts.
 
-## 6. The report's reading of a run: `analysis/q_report.py`
+## 6. The report: `analysis/q_report.py`
 
-- `load` reads the square and both retry rounds and keeps, for each request,
-  the first attempt in round order that counts: Phase I's rules for a streamed
-  request (`analysis/i_report.py` `row_problem`, read for the Phase N arm) on
-  a server that completed its warm-up (QH82 to QH84).
+`python3 analysis/q_report.py RUN_DIR` (`analyse`) and `--retries N RUN_DIR`.
+
+- The material (`material`): the registered design (bench/q_plan.py
+  `design`); each manifest, the square's and every retry round's, against
+  `manifest_want` (Phase N's settings on Qwen4's file alone, each arm's
+  sampling and draft sampling, no trace, the hang, the square's seed, design
+  and schedule, or a retry round's block and round) and the zeroed crash gate;
+  the prompt file and the build (Phase N's `material_problems`); Qwen4's two
+  files (Phase P's `model_problems`). Any problem withholds every verdict
+  (`gated`) (`TheReportsGates.test_the_material_of_a_run`; QH95 to QH100,
+  QH108).
+- The server gate (`server_problem`, shared with the pilot's control): a
+  request counts only on a server that passes Phase N's checks read for the
+  arm's Phase N arm at its depth (Phase H's: commit, libraries, mapped
+  objects, the argv the report derives, the environment, CPUs, one slot, MTP
+  parameters; then the warm-up, Qwen4's file, its architecture and the draft
+  context), a `-prob` arm's draft sampling checked and read back to greedy
+  first (QH70, QH81, QH89, QH90).
+- `attempts` reads the square and both retry rounds; a request counts under
+  the server gate and Phase I's row rules; each crash is an attempt with the
+  prompt tokens it sent (Phase H's `attempt_tokens`). The table keeps the
+  first counted attempt in round order (QH82 to QH84, QH91).
+- The crash rule (`crash_rule`): Phase I's as Phase N applied it, each MTP arm
+  of arms 3 to 7 against arm 1, its own D and O crashes against the
+  baseline's, weighted by tokens, one-sided exact binomial at 0.05 (Phase G's
+  `crash_rule` and classes); arm 8 has none (memo, KN3). An arm that fails it
+  is not judged, with every comparison that uses it, R taking p = 1
+  (`TheCrashRule`; QH92 to QH94). `crash_classes` lists every crash's class.
+- The per-comparison rule (`families`): not judged when an arm it uses fails
+  the crash rule or cannot be judged under KN1, or when too few prompts are
+  kept; every verdict withheld when the run is off the registration, KN1
+  fails, or KN2 fails or is not judged.
 - `--retries N` lists `ARM BLOCK TAG,...` for the requests with no counted
   attempt in the rounds before N, skips an arm-run whose round-N directory
   exists, and refuses when half the square's first attempts fail for one
-  reason a baseline shares (`TheReportReadsTheRun`; QH85, QH86).
-- KN1 reads each row's `kn1_excluded`; a row without it does not enter
-  (`tests/test_q_report.py`; QS15, QH87).
+  reason a baseline shares (QH85, QH86).
+- KN1 reads each row's `kn1_excluded`; a row without it does not enter (QS15,
+  QH87).
+- The predictions (`registered_predictions`, `score`): every line
+  `analysis/q_predictions.py` prints in the section, each read exactly once.
+  The known negatives on their own status; each G range on the point
+  estimate rounded to two decimals (Phase N's `in_range`) and its "more than
+  1 % faster" on eligibility; R's setting on the decision; D's direction on
+  the verdict. Nothing but the known negatives is scored with the verdicts
+  withheld, and a comparison not judged is not scored (`ThePredictions`;
+  QH101 to QH107).
 
 ## Defects this branch fixes in the probe's and the scripts' branches
 
@@ -195,7 +231,7 @@ pilot in every arm where it can (`tests/test_q_control.py`; QH63 to QH81):
   `analysis/q_predictions.py`, added there, names it as Phase Q's own seed.
   The test now exempts that file and requires it to name the seed once.
 
-## What the harness decides that the memo does not say
+## Decided with the coordinator on 2026-12-23 (memo, section 18)
 
 - The load pilot runs each arm twice, each time on its own server; the memo's
   item 7 says "each arm once". The second arm-run is what the reproducibility
@@ -207,6 +243,8 @@ pilot in every arm where it can (`tests/test_q_control.py`; QH63 to QH81):
 - The section's sentences on KN1, the hang and the load pilot changed in
   `analysis/q_predictions.py` to say the above, and the hang's sentence is the
   form `bench/run_d.sh` reads.
+- The probe is run from this branch: the standalone `phase-q-probe` branch is
+  superseded for it, its wait being the one bench-descent breaks.
 
 ## What still depends on the probe
 
@@ -218,7 +256,5 @@ pilot in every arm where it can (`tests/test_q_control.py`; QH63 to QH81):
   `LLAMA_TRACE=1` on this build: the probe's part A shows both detectors live
   on the real server before anything relies on them; the fake server writes
   the format the probe's parsers read.
-- The report's gates: `analysis/q_report.py` reads the run's rows and applies
-  the row rule and the warm-up; Phase N's server checks of a counted request
-  (build, libraries, argv against the registration, file), the crash rule and
-  the predictions' scoring are not in it yet.
+- The report's predictions: the lines it scores are the section's, which the
+  probe's summary decides.

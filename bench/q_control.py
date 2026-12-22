@@ -58,13 +58,12 @@ sys.path.insert(0, str(ROOT / "analysis"))
 sys.path.insert(0, str(ROOT / "bench"))
 import d_report as D  # noqa: E402
 import g_report as G  # noqa: E402
-import h_report as H  # noqa: E402
-import m_report as M  # noqa: E402
 import n_builds as NB  # noqa: E402
 import n_predictions as NP  # noqa: E402
 import n_report as NR  # noqa: E402
 import p_predictions as PP  # noqa: E402
 import q_predictions as Q  # noqa: E402
+import q_report as QR  # noqa: E402
 
 
 def _bench(name: str):
@@ -132,40 +131,14 @@ def registered_floors(sec: str | None = None) -> tuple[dict | None, str | None]:
 
 
 def server_problem(srv: dict, arm: str, man: dict, want: dict | None, mapped0) -> str | None:
-    """Why a pilot server fails Phase N's checks of a counted request's server, read for the arm's Phase N arm at
-    its depth: a `-prob` arm's `--spec-draft-sampling probabilistic` read back to `greedy`, and LLAMA_TRACE=1,
-    which every pilot server must have and nothing else may add, taken from its environment first."""
-    q = QPL.arm_spec(arm)
-    argv = list(srv.get("argv") or [])
-    at = [i for i in range(len(argv) - 1) if argv[i] == "--spec-draft-sampling"]
-    want_ds = "probabilistic" if q["draft_sampling"] == "probabilistic" else "greedy"
-    if len(at) != 1 or argv[at[0] + 1] != want_ds:
-        return f"its argv does not run --spec-draft-sampling {want_ds} once"
-    argv[at[0] + 1] = "greedy"
+    """Why a pilot server fails the run's server gate (analysis/q_report.py `server_problem`: Phase N's checks of
+    a counted request's server, read for the arm's Phase N arm at its depth), after LLAMA_TRACE=1, which every
+    pilot server must have and nothing else may add, is checked and taken from its environment."""
     env = srv.get("server_env")
     if not (isinstance(env, dict) and env.get(TRACE) == "1"):
         return f"its server's environment does not hold {TRACE}=1 ({env!r})"
-    one = {**srv, "argv": argv, "server_env": {k: v for k, v in env.items() if k != TRACE}}
-    f = man.get("alt_target")
-    why = H.server_problem(one, q["n_arm"], dict(man, target=f), want, mapped0)
-    if why:
-        return why
-    w = srv.get("warmup")
-    if not (isinstance(w, dict) and w.get("ok") is True):
-        return f"its server completed no warm-up request before it ({w!r})"
-    ident = srv.get("server_identity") or {}
-    if not M.same_path(ident.get("model_path"), f):
-        return f"its server log names the model {ident.get('model_path')!r}, not Qwen4's file {f!r}"
-    arch = NP.files()["qwen4"]["architecture"]
-    if ident.get("arch") != arch:
-        return f"its server log names the architecture {ident.get('arch')!r}, not its file's {arch!r}"
-    draft = ident.get("mtp_draft_model")
-    if q["depth"]:
-        if not M.same_path(draft, f):
-            return f"its log creates the MTP draft context against {draft!r}, not Qwen4's file {f!r}"
-    elif draft:
-        return f"a baseline whose log creates an MTP draft context, against {draft!r}"
-    return None
+    return QR.server_problem({**srv, "server_env": {k: v for k, v in env.items() if k != TRACE}}, arm, man, want,
+                             mapped0)
 
 
 def sampling_problems(arm: str, k, text: str, n_rows: int, who: str | None = None) -> list[str]:

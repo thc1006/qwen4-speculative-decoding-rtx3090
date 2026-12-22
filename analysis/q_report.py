@@ -48,13 +48,24 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import statistics as st
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
+sys.path.insert(0, str(ROOT / "bench"))
 import a_report as A  # noqa: E402
+import d_report as D  # noqa: E402
+import g_report as G  # noqa: E402
+import h_report as H  # noqa: E402
+import i_report as IR  # noqa: E402
+import m_report as M  # noqa: E402
+import n_builds as NB  # noqa: E402
+import n_predictions as NP  # noqa: E402
+import n_report as NR  # noqa: E402
+import p_report as PR  # noqa: E402
 
 ROUNDS = ("sq1", "retry", "retry2")
 _QPLAN = None
@@ -109,19 +120,68 @@ def record_path(run_dir: Path, rnd: str, arm: str, block: int) -> Path:
 
 
 def prompt_meta() -> tuple[list[str], dict]:
-    import h_report as H  # noqa: E402
     return H.prompt_meta()
 
 
-def row_why(row: dict, arm: str, servers: dict, meta: dict) -> str | None:
-    """Why an answered request does not count, or None: its server completed a warm-up request before it, and
-    Phase I's rules for a streamed request, read for the arm's Phase N arm."""
-    import i_report as IR  # noqa: E402
+# ---- the server gate -----------------------------------------------------------------
+BUILD = NR.BUILD
+
+
+def server_problem(srv: dict, arm: str, man: dict, want: dict | None, mapped0) -> str | None:
+    """Why a server's answered requests do not count, or None: Phase N's checks of a counted request's server
+    (Phase H's: the build's commit, libraries and mapped objects, the argv the report derives, the environment,
+    the CPUs, one slot, the MTP parameters; then the warm-up, Qwen4's file, its architecture and the draft
+    context), read for the arm's Phase N arm at its depth, a `-prob` arm's `--spec-draft-sampling
+    probabilistic` checked and read back to `greedy` first."""
+    q = q_plan().arm_spec(arm)
+    argv = list(srv.get("argv") or [])
+    at = [i for i in range(len(argv) - 1) if argv[i] == "--spec-draft-sampling"]
+    want_ds = "probabilistic" if q["draft_sampling"] == "probabilistic" else "greedy"
+    if len(at) != 1 or argv[at[0] + 1] != want_ds:
+        return f"its argv does not run --spec-draft-sampling {want_ds} once"
+    argv[at[0] + 1] = "greedy"
+    f = man.get("alt_target")
+    why = H.server_problem({**srv, "argv": argv}, q["n_arm"], dict(man, target=f), want, mapped0)
+    if why:
+        return why
+    w = srv.get("warmup")
+    if not (isinstance(w, dict) and w.get("ok") is True):
+        return f"its server completed no warm-up request before it ({w!r})"
+    ident = srv.get("server_identity") or {}
+    if not M.same_path(ident.get("model_path"), f):
+        return f"its server log names the model {ident.get('model_path')!r}, not Qwen4's file {f!r}"
+    arch = NP.files()["qwen4"]["architecture"]
+    if ident.get("arch") != arch:
+        return f"its server log names the architecture {ident.get('arch')!r}, not its file's {arch!r}"
+    draft = ident.get("mtp_draft_model")
+    if q["depth"]:
+        if not M.same_path(draft, f):
+            return f"its log creates the MTP draft context against {draft!r}, not Qwen4's file {f!r}"
+    elif draft:
+        return f"a baseline whose log creates an MTP draft context, against {draft!r}"
+    return None
+
+
+def build_context() -> tuple[dict | None, str | None, str | None, str | None]:
+    """(what the runner records of the build when it is the record's, the build's tree, the record's registered
+    sha256, why not)."""
+    build, reg_record, why = NR.read_build()
+    if build is None:
+        return None, None, None, why
+    return NR.expected(build), build["tree"], reg_record, None
+
+
+def row_why(row: dict, arm: str, servers: dict, meta: dict, why_srv: dict | None = None) -> str | None:
+    """Why an answered request does not count, or None: its server passes the server gate (`why_srv`, by
+    instance; the warm-up alone when none is given) and Phase I's rules for a streamed request, read for the
+    arm's Phase N arm."""
     k = row.get("server_instance")
     if k not in servers:
         return f"no record of its server instance {k}"
+    if why_srv is not None and why_srv.get(k):
+        return f"its server: {why_srv[k]}"
     w = servers[k].get("warmup")
-    if not (isinstance(w, dict) and w.get("ok") is True):
+    if not isinstance(w, dict) or w.get("ok") is not True:
         return f"its server completed no warm-up request before it ({w!r})"
     return IR.row_problem(row, q_plan().arm_spec(arm)["n_arm"], meta)
 
@@ -137,30 +197,232 @@ def square(run_dir: Path) -> list[list[str]]:
     return sched
 
 
-def attempts(run_dir: Path, rounds=ROUNDS, meta: dict | None = None) -> list[dict]:
-    """Every answered attempt of every arm-run in the square's schedule, in round order, each counted or not."""
-    meta = prompt_meta()[1] if meta is None else meta
-    out = []
+def records(run_dir: Path, rounds=ROUNDS) -> dict:
+    """{(round, arm, block): the arm-run's record} for every arm-run of the square's schedule that has one."""
+    out = {}
     for rnd in rounds:
         for b, row in enumerate(square(run_dir)):
             for arm in row:
-                f = record_path(run_dir, rnd, arm, b)
                 try:
-                    res = json.loads(f.read_text(encoding="utf-8"))
+                    out[(rnd, arm, b)] = json.loads(record_path(run_dir, rnd, arm, b).read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     continue
-                servers = {s.get("instance"): s for s in res.get("servers") or []}
-                for r in res.get("rows") or []:
-                    why = row_why(r, arm, servers, meta)
-                    out.append({"round": rnd, "arm": arm, "block": b, "tag": r.get("tag"), "row": r,
-                                "attempt": r.get("attempt"), "ok": why is None, "why": why or ""})
     return out
 
 
-def load(run_dir: Path, arms=ARMS, meta: dict | None = None) -> tuple[dict, int]:
+def attempts(run_dir: Path, rounds=ROUNDS, meta: dict | None = None, gate: bool = True) -> list[dict]:
+    """Every attempt of every arm-run in the square's schedule, in round order: each answered request counted or
+    not (the server gate, the warm-up, Phase I's row rules; with `gate` False the server gate is not read), and
+    each crash, with the prompt tokens every attempt sent (Phase H's `attempt_tokens`) for the crash rule."""
+    meta = prompt_meta()[1] if meta is None else meta
+    recs = records(run_dir, rounds)
+    want = mapped0 = man = None
+    if gate:
+        man = json.loads((run_dir / "sq1" / "manifest.json").read_text(encoding="utf-8"))
+        want = build_context()[0]
+        mapped0 = next((D.mapped_sig(s) for r in recs.values() for s in r.get("servers") or []
+                        if "error" not in D.mapped_sig(s)), None)
+    out = []
+    for (rnd, arm, b), res in recs.items():
+        servers = {s.get("instance"): s for s in res.get("servers") or []}
+        why_srv = ({k: server_problem(s, arm, man, want, mapped0) for k, s in servers.items()} if gate else None)
+        for r in res.get("rows") or []:
+            why = row_why(r, arm, servers, meta, why_srv)
+            out.append({"round": rnd, "arm": arm, "block": b, "tag": r.get("tag"), "row": r, "answered": True,
+                        "crash": None, "attempt": r.get("attempt"), "ok": why is None, "why": why or ""})
+        for c in res.get("crashed") or []:
+            out.append({"round": rnd, "arm": arm, "block": b, "tag": c.get("tag"), "row": None, "answered": False,
+                        "crash": c, "attempt": c.get("attempt"), "ok": False, "why": "crashed"})
+    H.attempt_tokens(out, [])
+    return out
+
+
+# ---- the crash rule ------------------------------------------------------------------
+def crash_rule(att: list[dict]) -> dict:
+    """Phase I's crash rule as Phase N applied it: each MTP arm of arms 3 to 7 against arm 1, the baseline at
+    the same sampling, its own (D and O) crashes against the baseline's over the run, weighted by the prompt
+    tokens each sent, one-sided exact binomial at 0.05 (analysis/g_report.py `crash_rule`). Arm 8 has no
+    baseline in Phase Q: its crashes are listed, and void nothing beyond its own items."""
+    out = {}
+    base = ARM[1]
+    for n in G_ARMS:
+        arm = ARM[n]
+        names = {base: G.BASE, arm: G.MTP[1]}
+        mine = [dict(x, arm=names[x["arm"]]) for x in att if x["arm"] in names]
+        out[arm] = {**G.crash_rule(mine)[G.MTP[1]], "against": base}
+    return out
+
+
+def crash_classes(att: list[dict]) -> dict:
+    """{arm: {class: count}} of every crash, the class the crash rule counts it as (`crash_counts_as`)."""
+    out: dict = {}
+    for x in att:
+        if x["crash"] is None:
+            continue
+        cls = G.crash_counts_as(x["crash"], G.BASE if x["arm"] in (ARM[1], ARM[2]) else x["arm"]) or "unread"
+        out.setdefault(x["arm"], {}).setdefault(cls, 0)
+        out[x["arm"]][cls] += 1
+    return out
+
+
+# ---- the run's material --------------------------------------------------------------
+def manifest_want(arms: list[str], design: str, square_: bool, block: int | None = None,
+                  round_: int = 0) -> dict:
+    """The fields a run's manifest must hold: Phase N's settings on Qwen4's file alone, Phase Q's sampling per
+    arm, no trace, the registered hang; the square's seed, design and schedule, or a retry round's block."""
+    QPL = q_plan()
+    want = {"prompt_set": "h100", "prompt_file": NR.PROMPT_REL, "max_tokens": NP.CAP, "logprobs": False,
+            "cache_prompt": "off", "concurrency": 1, "think": "on", "ignore_eos": False, "log_args": ["-lv", "4"],
+            "common_args": list(A.COMMON), "hardcap_suffix": None, "load_pilot": False, "graph_debug": False,
+            "port": D.PORT, "pilot_set": None, "resume": True, "kv": "q8_0", "ctx": str(D.CTX),
+            "arms": {a: D.flags_of(QPL.arm_spec(a)["n_arm"]) for a in arms}, "bin_suffix": NB.SUFFIX,
+            "arm_build": {a: BUILD for a in arms}, "stream": True, "arm_streamed": {a: True for a in arms},
+            "request_body": NR.REQUEST_BODY, "client_cpus": NR.CLIENT_CPUS, "model_suffix": NP.SUFFIX4,
+            "request_limits": {"all": NP.HANG_S}, "q_run": True, "q_design": design, "q_round": round_,
+            "arm_sampling": {a: QPL.body_fields(a) for a in arms},
+            "arm_draft_sampling": {a: QPL.arm_spec(a)["draft_sampling"] for a in arms},
+            "arm_env": {}, "llama_trace": False, "temperature": None, "seed": None}
+    if square_:
+        want.update({"schedule_seed": QPL.Q.SEED, "order_mode": "williams", "repeats": len(QPL.blocks(design)),
+                     "only_tags": None, "block": None, "schedule": QPL.blocks(design)})
+    else:
+        want.update({"order_mode": "cyclic", "repeats": 1, "block": block})
+    return want
+
+
+def manifest_problems(man: dict, where: str, arms: list[str], design: str, square_: bool,
+                      block: int | None = None, round_: int = 0) -> list[str]:
+    """Every field of a manifest that differs from the registered run, the prompt file, the build and the model
+    files aside (`material`)."""
+    want = manifest_want(arms, design, square_, block, round_)
+    out = [f"{where} manifest {k} is {man.get(k)!r}, the registration {v!r}" for k, v in want.items()
+           if man.get(k) != v]
+    sb = man.get("server_bin") if isinstance(man.get("server_bin"), dict) else {}
+    if set(sb) != {BUILD}:
+        out.append(f"{where} manifest server_bin is {man.get('server_bin')!r}, not the one binary of {BUILD}")
+    for k in ("n_build", "model2_suffix", "alt_target2", "p_run"):
+        if man.get(k) is not None:
+            out.append(f"{where} manifest names another phase's setting ({k})")
+    gate = man.get("crash_gate")
+    if not (isinstance(gate, list) and gate[:3] == ["bash", "bench/gpu_state.sh", "--expect-zeroed"]
+            and len(gate) == 4 and gate[3] == man.get("offsets_zeroed")):
+        out.append(f"{where} crash gate is {gate!r}, not the zeroed check against the clocks recorded at the zeroing")
+    return out
+
+
+def material(run_dir: Path) -> list[str]:
+    """Every reason the run is not the registered one, which withholds every verdict: the registered design, each
+    manifest's fields, the prompt file, the build (its record, commit, server and libraries) and Qwen4's files
+    (Phase N's `material_problems`, Phase P's `model_problems`)."""
+    out = []
+    try:
+        design = q_plan().design()
+    except SystemExit as e:
+        return [f"the registered design cannot be read: {e}"]
+    QPL = q_plan()
+    arms = list(QPL.FALLBACK_ARMS if design == "6x6" else QPL.ARMS)
+    want, tree, reg_record, why = build_context()
+    if why:
+        out.append(why)
+    reg_prompt = NR.registered_prompt_sha()
+    found = [("sq1", run_dir / "sq1" / "manifest.json", arms, True, None, 0)]
+    for rnd in ROUNDS[1:]:
+        for d in sorted(run_dir.glob(f"{rnd}_*_rep*")):
+            m = re.fullmatch(rf"{rnd}_(.+)_rep(\d+)", d.name)
+            if m and m.group(1) in arms:
+                found.append((d.name, d / "manifest.json", [m.group(1)], False, int(m.group(2)),
+                              ROUNDS.index(rnd)))
+    for where, f, a, sq, b, n in found:
+        try:
+            man = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            out.append(f"{where}/manifest.json is missing or not JSON")
+            continue
+        out += manifest_problems(man, where, a, design, sq, b, n)
+        out += NR.material_problems(man, where, want, tree, reg_prompt, reg_record)
+        out += PR.model_problems(man, where)
+    return out
+
+
+# ---- the predictions -----------------------------------------------------------------
+G_LABEL = {"G1": 3, "G2": 4, "G3": 5, "G4": 6, "G5": 7}
+PRED_G = re.compile(r"- (G[1-5]) \(([a-z0-9]+)/base\): range (\d+\.\d\d) to (\d+\.\d\d); "
+                    r"(more than 1 % faster, predicted|no direction predicted)\.")
+PRED_D = re.compile(r"- (D[12]) \(([a-z0-9]+)/([a-z0-9]+)\): (faster, predicted|slower, predicted|"
+                    r"no direction predicted)\.")
+PRED_R = re.compile(r"- R: (the setting stays at depth 2 with greedy drafts|the setting is not predicted)")
+PRED_KN = "- KN1, KN2 and KN3 hold."
+
+
+def registered_predictions(sec: str | None = None) -> dict | None:
+    """{label: what its line predicts} from Phase Q's section, as analysis/q_predictions.py prints the list; None
+    when a line is missing or given twice."""
+    sec = q_plan().section() if sec is None else sec
+    g, d, r = PRED_G.findall(sec), PRED_D.findall(sec), PRED_R.findall(sec)
+    labels = [x[0] for x in g] + [x[0] for x in d]
+    if (len(set(labels)) != len(labels) or sorted(x[0] for x in g) != sorted(G_LABEL) or len(r) != 1
+            or sec.count(PRED_KN) != 1 or not {x[0] for x in d} <= {"D1", "D2"} or "D1" not in labels):
+        return None
+    out = {"KN": True, "R": r[0].startswith("the setting stays")}
+    for lab, _, lo, hi, word in g:
+        out[lab] = {"lo": float(lo), "hi": float(hi), "faster": word.startswith("more than")}
+    for lab, _, _, word in d:
+        out[lab] = word.split(",")[0] if "predicted" in word and not word.startswith("no") else None
+    return out
+
+
+def score(fam: dict, sec: str | None = None) -> list[tuple[str, str]]:
+    """Each registered prediction scored: the known negatives each on its own status; a range on the point
+    estimate rounded to two decimals (Phase N's `in_range`), a direction on the verdict, the setting on the
+    decision; any but the known negatives not scored when verdicts are withheld or its comparison is not
+    judged."""
+    reg = registered_predictions(sec)
+    if reg is None:
+        return [("the predictions", "not scored: the section's list does not read, each line once")]
+    out = []
+    kn = {"KN1": None if fam["KN1"]["pairs"] == 0 else not fam["KN1"]["failed"], "KN2": fam["KN2"].get("holds"),
+          "KN3": {"holds": True, "fails": False}.get(fam["KN3"]["status"])}
+    for k, v in kn.items():
+        out.append((f"{k} holds", "not scored: not judged" if v is None else ("correct" if v else "wrong")))
+    if fam["withheld"]:
+        out.append(("G, R and D", f"not scored: {fam['setting']['why']}"))
+        return out
+    for lab, n in G_LABEL.items():
+        e = fam["G"].get(ARM[n])
+        if e is None or not e.get("judged"):
+            out.append((lab, "not scored: not judged"))
+            continue
+        x = math.exp(e["m"])
+        ok = NP.in_range(x, reg[lab]["lo"], reg[lab]["hi"])
+        res = (f"{x:.4f} rounds to {D.round2(x)}, {'within' if ok else 'outside'} {reg[lab]['lo']:.2f} to "
+               f"{reg[lab]['hi']:.2f}: {'correct' if ok else 'wrong'}")
+        if reg[lab]["faster"]:
+            res += f"; more than 1 % faster: {'correct' if e['eligible'] else 'wrong'}"
+        out.append((lab, res))
+    if not reg["R"]:
+        out.append(("R", "nothing to score: the setting is not predicted"))
+    elif fam["setting"]["decision"] == "none":
+        out.append(("R", f"not scored: {fam['setting']['why']}"))
+    else:
+        out.append(("R", "correct" if fam["setting"]["decision"] == ARM[4] else
+                    f"wrong: the setting is {fam['setting']['decision']}"))
+    for lab in ("D1", "D2"):
+        if lab not in reg:
+            continue
+        e = fam["D"].get(lab)
+        if reg[lab] is None:
+            out.append((lab, "nothing to score: no direction is predicted"))
+        elif e is None or not e.get("judged"):
+            out.append((lab, "not scored: not judged"))
+        else:
+            out.append((lab, "correct" if e["verdict"] == reg[lab] else f"wrong: {e['verdict']}"))
+    return out
+
+
+def load(run_dir: Path, arms=ARMS, meta: dict | None = None, gate: bool = True) -> tuple[dict, int]:
     """(arm, block, tag) -> the first counted row in round order, and the number of blocks."""
     tab: dict = {}
-    for a in attempts(run_dir, meta=meta):
+    for a in attempts(run_dir, meta=meta, gate=gate):
         if a["ok"] and a["arm"] in arms:
             tab.setdefault((a["arm"], a["block"], a["tag"]), a["row"])
     return tab, len(square(run_dir))
@@ -186,6 +448,7 @@ def retries(run_dir: Path, n: int) -> list[tuple[str, int, list[str]]]:
     before it, in the prompt file's order."""
     order, meta = prompt_meta()
     att = attempts(run_dir, ROUNDS[:n], meta)
+    att = [a for a in att if a["answered"]]
     common = common_reason(att)
     if common:
         raise SystemExit(f"{common[1]} of the square's {common[2]} requests whose first attempt was answered, a "
@@ -329,7 +592,10 @@ def p_margin(e: dict) -> float:
 
 
 def families(tab: dict, blocks: int, *, fallback: bool = False, failing: set | None = None,
-             n_texts: dict | None = None, units: list[str] | None = None) -> dict:
+             n_texts: dict | None = None, units: list[str] | None = None, gated: list[str] | None = None) -> dict:
+    """The known negatives and families G, R and D. A comparison is not judged when an arm it uses fails the
+    crash rule (`failing`) or cannot be judged under KN1, or when too few prompts are kept; every verdict is
+    withheld when the run is not the registered one (`gated`), KN1 fails, or KN2 fails or is not judged."""
     failing = set(failing or ())
     units = units if units is not None else sorted({t for _, _, t in tab})
     gone = left_out(tab)
@@ -351,11 +617,12 @@ def families(tab: dict, blocks: int, *, fallback: bool = False, failing: set | N
         kn2["holds"] = contains_one(math.exp(kn2["lo"]), math.exp(kn2["hi"]))
     else:
         kn2["holds"] = None
-    withheld = k1["failed"] or kn2["holds"] is not True
+    withheld = bool(gated) or k1["failed"] or kn2["holds"] is not True
     fam: dict = {"KN1": k1, "KN2": kn2, "KN3": kn3(tab, n_texts), "withheld": withheld, "left_out": sorted(gone),
-                 "G": {}, "R": {}, "D": {}}
+                 "G": {}, "R": {}, "D": {}, "failing": sorted(failing)}
     if withheld:
         fam["setting"] = {"decision": "none", "why": "verdicts withheld: " + (
+            f"the run is not the registered one ({gated[0]})" if gated else
             "KN1 failed" if k1["failed"] else "KN2 failed" if kn2["holds"] is False else "KN2 not judged")}
         return fam
     for n in G_ARMS:
@@ -405,8 +672,11 @@ def setting(fam: dict, arm4_judged: bool) -> dict:
     return {"decision": "no speculation", "why": "no MTP arm is eligible"}
 
 
-def report(fam: dict) -> str:
+def report(fam: dict, crashes: dict | None = None, scores: list | None = None) -> str:
     L = ["# Phase Q report", ""]
+    for arm, c in (crashes or {}).items():
+        L.append(f"Crash rule {arm}: {c['own']} own crashes against {c['base']} of {c['against']}, p "
+                 + ("n/a" if c["p"] is None else f"{c['p']:.4g}") + (", FAILS" if c["failing"] else ", passes"))
     k1 = fam["KN1"]
     L.append(f"KN1: {k1['differ']} of {k1['pairs']} judged pairs differ; " + ("FAILED" if k1["failed"] else "holds")
              + (f"; not judged: {', '.join(k1['not_judged_arms'])}" if k1["not_judged_arms"] else ""))
@@ -428,6 +698,8 @@ def report(fam: dict) -> str:
     for lab, e in fam["D"].items():
         L.append(f"{lab}: {e['verdict']}")
     L.append(f"Setting: {fam['setting']['decision']} ({fam['setting']['why']})")
+    for lab, res in scores or []:
+        L.append(f"Prediction {lab}: {res}")
     return "\n".join(L) + "\n"
 
 
@@ -443,9 +715,28 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     run = Path(argv[0])
-    tab, blocks = load(run)
-    sys.stdout.write(report(families(tab, blocks, fallback="--fallback" in argv)))
+    sys.stdout.write(analyse(run, fallback="--fallback" in argv))
     return 0
+
+
+def analyse(run: Path, fallback: bool = False, n_texts: dict | None = None) -> str:
+    """The report of a run: the material checked, the attempts read through the server gate, the crash rule, the
+    families with what fails it, and the predictions scored."""
+    gated = material(run)
+    att = attempts(run)
+    tab: dict = {}
+    for a in att:
+        if a["ok"]:
+            tab.setdefault((a["arm"], a["block"], a["tag"]), a["row"])
+    crashes = crash_rule(att)
+    failing = {a for a, c in crashes.items() if c["failing"]}
+    fam = families(tab, len(square(run)), fallback=fallback, failing=failing, n_texts=n_texts, gated=gated,
+                   units=prompt_meta()[0])
+    out = report(fam, crashes, score(fam))
+    out += "".join(f"Crashes of {arm}, by class: {c}\n" for arm, c in crash_classes(att).items())
+    if gated:
+        out += "".join(f"Not the registered run: {x}\n" for x in gated)
+    return out
 
 
 if __name__ == "__main__":
