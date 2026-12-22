@@ -8,6 +8,7 @@ stopped at its end through a pidfd it opened on it, never by its pid alone.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import select
 import shutil
@@ -189,6 +190,110 @@ class TheRecordedIdentity(unittest.TestCase):
         self.assertFalse(ended(away_fd, 0.5), "a descendant in another session was signalled")
 
 
+# a process that ignores TERM and forks a child every 50 ms, each child ignoring TERM too; their pids to the file
+FORKER = textwrap.dedent('''\
+    import os, signal, sys, time
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    life = float(sys.argv[4]) if len(sys.argv) > 4 else 300
+    if life < 300:
+        signal.signal(signal.SIGCHLD, signal.SIG_IGN)   # short-lived children reaped as they end
+    os.makedirs(sys.argv[1], exist_ok=True)
+    open(os.path.join(sys.argv[1], "leader"), "w").write(str(os.getpid()))
+    for i in range(int(sys.argv[2])):
+        if os.fork() == 0:
+            open(os.path.join(sys.argv[1], f"kid{i}"), "w").write(str(os.getpid()))
+            time.sleep(life)
+            os._exit(0)
+        time.sleep(float(sys.argv[3]))
+    time.sleep(300)
+''')
+
+
+class TheStopEscalates(unittest.TestCase):
+    """--stop: TERM, a bounded wait, then KILL to what is left and to what the survivors forked meanwhile."""
+
+    def test_a_process_that_ignores_term_and_forks_is_killed_with_its_children(self):
+        d, procs = scratch(self), Procs(self)
+        rec, kids = d / "rec", d / "kids"
+        (d / "forker.py").write_text(FORKER)
+        script = f'{PY} {OWN_PY} --record {rec} forker $$ || exit 125; exec {PY} {d}/forker.py {kids} 200 0.05'
+        leader, leader_fd = start(["bash", "-c", script], procs)
+        wait_file(rec)
+        wait_file(kids / "kid0")
+        p = subprocess.run([PY, str(OWN_PY), "--stop", "1", str(rec)], capture_output=True, text=True, timeout=60)
+        self.assertRegex(p.stdout, r"forker \d+: KILL to \d+ after 1 s")
+        self.assertTrue(ended(leader_fd, 5), "the leader that ignores TERM was not killed")
+        # every child it forked, those of the wait too, is gone: read with a bounded wait
+        for f in sorted(kids.glob("kid*")):
+            with self.subTest(kid=f.name):
+                try:
+                    fd = procs.pin(int(f.read_text()))
+                except ProcessLookupError:
+                    continue
+                self.assertTrue(ended(fd, 5), f"{f.name} outlived the stop")
+
+
+class TheRefusalByName(unittest.TestCase):
+    def test_a_process_of_the_name_is_found_and_none_once_it_ends(self):
+        d, procs = scratch(self), Procs(self)
+        name = f"descent-{os.getpid()}"[:15]
+        exe = d / name
+        shutil.copy("/usr/bin/sleep", exe)
+        self.assertEqual(OWN.named(name), [])
+        self.assertEqual(OWN.main(["--any-named", name]), 0)
+        pid, fd = start([str(exe), "300"], procs)
+        end = time.monotonic() + 10
+        while OWN.named(name) != [pid] and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertEqual(OWN.named(name), [pid])
+        self.assertEqual(OWN.main(["--any-named", name]), 1)
+        signal.pidfd_send_signal(fd, signal.SIGKILL)
+        self.assertTrue(ended(fd))
+        end = time.monotonic() + 10
+        while OWN.named(name) and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertEqual(OWN.named(name), [])
+
+
+class TheTreeFreezesWhatItFinds(unittest.TestCase):
+    def test_a_process_forking_in_a_loop_leaves_no_child_behind(self):
+        # stopped as it is found, the forker cannot fork a child the walk has passed; without the stop one forked
+        # between the walk and the TERM would outlive its parent under another one
+        d, procs = scratch(self), Procs(self)
+        rec, kids = d / "rec", d / "kids"
+        (d / "forker.py").write_text(FORKER)
+        # children that live 0.05 s, one forked every 2 ms for up to 200 s: unstopped, the walk always finds more
+        script = f'{PY} {OWN_PY} --record {rec} forker $$ || exit 125; exec {PY} {d}/forker.py {kids} 100000 0.002 0.05'
+        leader, leader_fd = start(["bash", "-c", script], procs)
+        wait_file(rec)
+        wait_file(kids / "kid20")
+        pid, ino, _ = OWN.read([rec])[0]
+        # pinned as `--stop` and `--tree` pin, each stopped as it is found; the leader, still stopped, is killed
+        # before it could fork again, then every child is read
+        got: list = []
+        walk = threading.Thread(target=lambda: got.append(OWN.pin_tree(pid, ino)), daemon=True)
+        walk.start()
+        walk.join(10)
+        # unstopped, the forker keeps adding children and the walk does not end while it forks
+        self.assertTrue(got, "the walk did not end while the forker forked")
+        pinned = got[0]
+        for fd in pinned.values():
+            os.close(fd)
+        signal.pidfd_send_signal(leader_fd, signal.SIGKILL)
+        self.assertTrue(ended(leader_fd, 5))
+        seen = sorted(kids.glob("kid*"), key=lambda f: int(f.name[3:]))
+        pinned_pids = set(pinned)
+        left = []
+        for f in seen:
+            try:
+                procs.pin(int(f.read_text()))
+            except (ProcessLookupError, ValueError):
+                continue
+            if int(f.read_text()) not in pinned_pids:
+                left.append(f.name)
+        self.assertEqual(left, [], "a child forked after the walk began was not pinned")
+
+
 class TheRunnersServers(unittest.TestCase):
     """bench/retest_runner.py starts each server from its main thread through bench/pdeath_exec.py: the server
     dies with the runner, and its recorded argv is its own."""
@@ -212,7 +317,13 @@ class TheRunnersServers(unittest.TestCase):
         pidf = d / f"server_{bypass}"
         src = self.CHILD.format(root=str(ROOT), bypass=bypass, log=str(d / "log"), pidf=str(pidf))
         runner, runner_fd = start([PY, "-c", src], procs, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
-        server_fd = procs.pin(int(wait_file(pidf, 60)))
+        pid = int(wait_file(pidf, 60))
+        server_fd = procs.pin(pid)
+        # the wrapper has exec'd the server: its comm is the server's, not python's, before the runner is killed
+        end = time.monotonic() + 30
+        while Path(f"/proc/{pid}/comm").read_text().strip() != "sleep":
+            self.assertLess(time.monotonic(), end, "the wrapper did not exec the server")
+            time.sleep(0.01)
         return runner_fd, server_fd
 
     def test_a_runner_killed_takes_its_servers_with_it(self):
@@ -228,6 +339,19 @@ class TheRunnersServers(unittest.TestCase):
         signal.pidfd_send_signal(runner_fd, signal.SIGKILL)
         self.assertTrue(ended(runner_fd))
         self.assertTrue(ended(server_fd, 1.0), "the server outlived its runner by more than a second")
+
+    def test_a_run_records_the_launcher_apart_from_its_argv(self):
+        import hashlib
+        import tests.test_phase_g as TG
+        k = TG.GKit()
+        p = k.run(BENCH_ONLY_TAGS="g_c1_16384")
+        self.assertEqual(p.returncode, 0, p.stdout[-800:] + p.stderr[-800:])
+        self.assertTrue((k.out / "server_launcher.txt").exists(), "the launcher was not recorded")
+        text = (k.out / "server_launcher.txt").read_text()
+        self.assertEqual(text.splitlines(), [
+            f"{Path(PY).name} -I -S bench/pdeath_exec.py RUNNER_PID -- SERVER_ARGV",
+            "sha256 " + hashlib.sha256((ROOT / "bench" / "pdeath_exec.py").read_bytes()).hexdigest()])
+        self.assertNotIn("server_launcher", (k.out / "manifest.json").read_text())
 
     def test_a_server_is_started_from_the_main_thread_only(self):
         import tests.test_qwen4_runner as T
@@ -247,7 +371,7 @@ class TheRunnersServers(unittest.TestCase):
         self.assertEqual(len(got), 1)
         self.assertIn("is started from thread 'worker-1'", got[0] or "")
 
-    def test_the_wrapper_exits_when_its_parent_is_already_gone(self):
+    def test_the_wrapper_exits_when_its_parent_is_not_the_one_it_was_given(self):
         p = subprocess.run([PY, "-I", "-S", str(ROOT / "bench" / "pdeath_exec.py"), "1", "--", "true"])
         self.assertEqual(p.returncode, 125)
         p = subprocess.run([PY, "-I", "-S", str(ROOT / "bench" / "pdeath_exec.py"), str(os.getpid()), "--", "true"])
@@ -439,6 +563,197 @@ class TheDriversStop(unittest.TestCase):
                 self.assertEqual((d / "job_record").read_text().split()[2], "job")
                 self.assertTrue(ended(kid_fd), "the job's child was not stopped")
                 self.assertFalse(ended(decoy_fd, 0.3), "a decoy in the driver's session was signalled")
+
+
+    # the drivers' stop before this branch: a session's id from the record, signalled with pkill -s
+    OLD_STOP = textwrap.dedent("""\
+        stop() {
+          local name=$1 sid i
+          if [ -s "$PIDS/$name" ]; then
+            sid=$(cat "$PIDS/$name")
+            pkill -TERM -s "$sid" 2>/dev/null
+            for i in $(seq 1 20); do pgrep -s "$sid" >/dev/null 2>&1 || break; sleep 0.1; done
+            pkill -KILL -s "$sid" 2>/dev/null
+          fi
+          rm -f "$PIDS/$name"
+        }
+        """)
+
+    def test_the_old_stop_reaches_a_decoy_in_the_drivers_session_on_a_record_of_zero(self):
+        # the verifier's known positive, in the test: the old stop given a record of 0 signals its own session
+        d, procs = scratch(self), Procs(self)
+        body = textwrap.dedent(f"""\
+            sleep 300 > /dev/null 2>&1 & echo $! > {d}/decoy
+            while [ ! -e {d}/go ]; do sleep 0.02; done
+            echo 0 > "$PIDS/zero"; stop zero
+            sleep 300
+            """)
+        p = subprocess.Popen(["bash", "-c", "PIDS=" + str(d / "pids") + "\nmkdir -p \"$PIDS\"\n" + self.OLD_STOP + body],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        procs.pin(p.pid)
+        decoy_fd = procs.pin(int(wait_file(d / "decoy")))
+        (d / "go").write_text("go")
+        self.assertTrue(ended(decoy_fd, 10), "the old stop spared the decoy")
+        p.wait(10)
+
+    def test_a_spawn_whose_record_does_not_come_kills_its_job(self):
+        # the record's helper hangs: after 5 s spawn fails, and the job it started, still this shell's, is killed
+        for name in DRIVERS:
+            with self.subTest(driver=name):
+                d, procs = scratch(self), Procs(self)
+                # the hanging helper writes its pid, so the test ends it (the job's kill does not reach it)
+                (d / "hang.py").write_text(f"import os, time\nopen({str(d / 'hang')!r}, 'w').write(str(os.getpid()))\n"
+                                           "time.sleep(300)\n")
+                body = textwrap.dedent(f"""\
+                    OWN={d}/hang.py
+                    spawn job sleep 300 > /dev/null 2>&1 && echo spawned || echo refused
+                    echo "${{WAITPID[job]}}" > {d}/job
+                    # the job, this shell's unreaped child, dead (a zombie) within 2 s of spawn's return, or left running
+                    j=${{WAITPID[job]}}; dead=0
+                    for i in $(seq 1 200); do
+                      st=$(cut -d')' -f2 "/proc/$j/stat" 2>/dev/null | cut -d' ' -f2)
+                      case "$st" in Z|"") dead=1; break ;; esac; sleep 0.01
+                    done
+                    [ "$dead" = 1 ] || {{ echo left-running; kill -KILL "$j"; }}
+                    wait "${{WAITPID[job]}}" 2>/dev/null; echo "waited $?"
+                    """)
+                p = subprocess.run(["bash", "-c", "set -u\ndeclare -A WAITPID=()\nPIDS=" + str(d / "pids")
+                                    + "\nmkdir -p \"$PIDS\"\ncd " + str(ROOT) + "\n" + driver_functions(name) + "\n"
+                                    + body], capture_output=True, text=True, timeout=60, start_new_session=True)
+                with contextlib.suppress(ProcessLookupError):
+                    procs.pin(int(wait_file(d / "hang")))
+                self.assertIn("refused", p.stdout)
+                # the job was killed by spawn (SIGKILL, 128 + 9), not left to run
+                self.assertNotIn("left-running", p.stdout)
+                self.assertIn("waited 137", p.stdout, p.stderr)
+
+
+def driver_lines(name: str, pattern: str) -> str:
+    """The driver's own lines that match pattern (a regular expression over its text), as it has them."""
+    import re
+    src = (ROOT / "bench" / name).read_text()
+    m = re.search(pattern, src, re.M | re.S)
+    assert m, (name, pattern)
+    return textwrap.dedent(m.group(0))
+
+
+LEAK = r"^\s*# the leak check: any process a record here names that still runs\n.*?^\s*fi\n"
+SERVERS_STOP = r"^\s*\[ -e \"\$PIDS/servers\" \] && python3 \"\$OWN\" --stop 10 \"\$PIDS/servers\" >&2\n"
+
+
+class TheDriversCleanupLines(unittest.TestCase):
+    """The cleanup's lines that read the records: the servers the runner recorded are stopped from that record
+    (run_a, run_d, run_replay), and the leak check lists what a record names that still runs (all five)."""
+
+    def sandbox(self, d: Path, lines: str) -> subprocess.CompletedProcess:
+        script = f"set -u\nPIDS={d}/pids\nOUT={d}/out\nmkdir -p \"$PIDS\" \"$OUT\"\nOWN={OWN_PY}\n" + lines
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
+                              start_new_session=True)
+
+    def test_the_recorded_servers_are_stopped_and_a_decoy_is_not(self):
+        for name in ("run_a.sh", "run_d.sh", "run_replay.sh"):
+            with self.subTest(driver=name):
+                d, procs = scratch(self), Procs(self)
+                (d / "pids").mkdir()
+                server, server_fd = start(["sleep", "300"], procs)
+                decoy, decoy_fd = start(["sleep", "300"], procs)
+                OWN.record(d / "pids" / "servers", "server", server)
+                p = self.sandbox(d, driver_lines(name, SERVERS_STOP))
+                self.assertIn(f"server {server}: TERM", p.stderr)
+                self.assertTrue(ended(server_fd), "the recorded server was not stopped")
+                self.assertFalse(ended(decoy_fd, 0.3))
+
+    def test_the_leak_check_writes_what_still_runs_and_nothing_when_none_does(self):
+        for name in DRIVERS:
+            with self.subTest(driver=name):
+                d, procs = scratch(self), Procs(self)
+                (d / "pids").mkdir()
+                lines = driver_lines(name, LEAK)
+                p = self.sandbox(d, lines)
+                self.assertFalse((d / "out" / "LEAKED.txt").exists(), p.stderr)
+                left, left_fd = start(["sleep", "300"], procs)
+                gone, gone_fd = start(["sleep", "300"], procs)
+                OWN.record(d / "pids" / "tele", "tele", left)
+                OWN.record(d / "pids" / "host", "host", gone)
+                signal.pidfd_send_signal(gone_fd, signal.SIGKILL)
+                self.assertTrue(ended(gone_fd))
+                time.sleep(0.05)
+                p = self.sandbox(d, lines)
+                self.assertTrue((d / "out" / "LEAKED.txt").exists(), "the leak check wrote nothing")
+                self.assertEqual((d / "out" / "LEAKED.txt").read_text().split(),
+                                 ["tele", str(left), str(OWN.identity(left))])
+                self.assertIn("still running after the cleanup", p.stderr)
+
+
+# run_l1.sh and run_l2.sh: their cleanup, as each has it, with the card's commands stubbed
+L_STUBS = "sudo() { :; }\nnvidia-smi() { echo 420; }\nTAKEN=()\n"
+
+
+def l_cleanup(name: str) -> str:
+    src = (ROOT / "bench" / name).read_text()
+    i = src.index("TELE=")
+    j = src.index("\n}\n", src.index("cleanup() {", i)) + 3
+    return src[i:j]
+
+
+class TheLDriversCleanup(unittest.TestCase):
+    def run_l(self, name: str, d: Path, body: str) -> subprocess.CompletedProcess:
+        script = (f"set -u\nOUT={d}/out\nmkdir -p \"$OUT\"\ncd {ROOT}\n" + L_STUBS + l_cleanup(name) + "\n" + body)
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
+                              start_new_session=True)
+
+    REC = "bash -c 'python3 bench/own_signal.py --record \"$0\" \"$1\" $$ || exit 125; shift; exec \"$@\"'"
+
+    def test_l2_a_normal_end_writes_no_interrupted_row(self):
+        d = scratch(self)
+        p = self.run_l("run_l2.sh", d, "cleanup\n")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("interrupted", (d / "out" / "index.tsv").read_text() if (d / "out" / "index.tsv").exists()
+                         else "")
+
+    def test_l2_a_child_that_ended_writes_no_interrupted_row(self):
+        d = scratch(self)
+        body = (f"setsid {self.REC} \"$IDS/child\" child true & CHILD=$!; CUR=x; wait \"$CHILD\"\ncleanup\n")
+        p = self.run_l("run_l2.sh", d, body)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse((d / "out" / "index.tsv").exists() and "interrupted" in (d / "out" / "index.tsv").read_text())
+
+    def test_l2_a_running_child_is_stopped_and_its_row_written(self):
+        d, procs = scratch(self), Procs(self)
+        body = (f"setsid {self.REC} \"$IDS/child\" child bash -c 'sleep 300 & echo $! > {d}/kid; wait' "
+                f"> /dev/null 2>&1 & CHILD=$!; "
+                f"CUR=tag1\nwhile [ ! -s {d}/kid ]; do sleep 0.02; done\nwhile [ ! -e {d}/go ]; do sleep 0.02; done\n"
+                "cleanup\n")
+        script = (f"set -u\nOUT={d}/out\nmkdir -p \"$OUT\"\ncd {ROOT}\n" + L_STUBS + l_cleanup("run_l2.sh") + "\n" + body)
+        p = subprocess.Popen(["bash", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             start_new_session=True)
+        procs.pin(p.pid)
+        kid_fd = procs.pin(int(wait_file(d / "kid")))
+        (d / "go").write_text("go")
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, err)
+        self.assertTrue(ended(kid_fd), "the running child's tree was not stopped")
+        self.assertRegex((d / "out" / "index.tsv").read_text(), r"^interrupted\ttag1\t")
+
+    def test_l1_and_l2_stop_the_telemetry_by_its_record(self):
+        for name in ("run_l1.sh", "run_l2.sh"):
+            with self.subTest(driver=name):
+                d, procs = scratch(self), Procs(self)
+                decoy, decoy_fd = start(["sleep", "300"], procs)
+                body = (f"{self.REC} \"$IDS/tele\" tele bash -c 'echo $$ > {d}/tele; exec sleep 300' > /dev/null 2>&1 & "
+                        "TELE=$!\n"
+                        f"while [ ! -s {d}/tele ] || [ ! -s \"$IDS/tele\" ]; do sleep 0.02; done\n"
+                        f"while [ ! -e {d}/go ]; do sleep 0.02; done\ncleanup\n")
+                script = (f"set -u\nOUT={d}/out\nmkdir -p \"$OUT\"\ncd {ROOT}\n" + L_STUBS + l_cleanup(name) + "\n" + body)
+                p = subprocess.Popen(["bash", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     text=True, start_new_session=True)
+                procs.pin(p.pid)
+                tele_fd = procs.pin(int(wait_file(d / "tele")))
+                (d / "go").write_text("go")
+                out, err = p.communicate(timeout=60)
+                self.assertEqual(p.returncode, 0, err)
+                self.assertTrue(ended(tele_fd), "the telemetry was not stopped")
+                self.assertFalse(ended(decoy_fd, 0.3))
 
 
 if __name__ == "__main__":

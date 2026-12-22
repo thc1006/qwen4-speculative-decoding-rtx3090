@@ -60,7 +60,13 @@ TELE=""; CHILD=""; CUR=""
 # signalled by it alone: the child and what it started in its session (time, timeout, llama-bench)
 IDS=$(mktemp -d)
 cleanup() {
-  if [ -n "$CHILD" ] && python3 bench/own_signal.py --living "$IDS/child" > /dev/null 2>&1; [ $? = 1 ]; then
+  # a child still running (--living exits 1 when its record names one that runs) was interrupted
+  local living=0
+  if [ -n "$CHILD" ]; then
+    python3 bench/own_signal.py --living "$IDS/child" > /dev/null 2>&1
+    [ $? = 1 ] && living=1
+  fi
+  if [ "$living" = 1 ]; then
     python3 bench/own_signal.py --stop 10 "$IDS/child" > /dev/null 2>&1; wait "$CHILD" 2>/dev/null
     printf 'interrupted\t%s\t%s\n' "$CUR" "$(date -Iseconds)" >> "$OUT/index.tsv"
   fi

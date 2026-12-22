@@ -13484,12 +13484,7 @@ MUTATIONS += [
      '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:\n',
      '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) != 0:\n',
      'tests.test_phase_k.TheDriverRunsK1.test_a_driver_killed_outright_leaves_the_sampler_to_set_420_w'),
-    ("TL-10 the orphaned server drive leaves goes to init, where it does not look", 'tests/descent.py',
-     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:\n',
-     '        if self.libc.prctl(self.PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) != 0:\n',
-     # the orphaned server is now ended by the driver from the runner's record of it; the pressure sampler the
-     # killed driver leaves is what only adoption finds
-     'tests.test_phase_k.TheTrapKilledMidRestore.test_the_marker_stays_and_the_stopped_runner_and_server_are_ended'),
+    # TL-10 is dropped: it took TL-6's anchor, the subreaper, to another test of the same trap
     ("TL-11 an orphan first seen as a child of the test stays a zombie", 'tests/descent.py',
      '        return self.first(pid, self.me, st) != self.me or pid not in popen_pids()\n',
      '        return self.first(pid, self.me, st) != self.me\n',
@@ -15280,7 +15275,7 @@ MUTATIONS += [
     ('BD7 the wrapper runs on after its parent died', 'bench/pdeath_exec.py',
      '    if os.getppid() != int(argv[0]):\n',
      '    if False:\n',
-     _BD + 'TheRunnersServers.test_the_wrapper_exits_when_its_parent_is_already_gone'),
+     _BD + 'TheRunnersServers.test_the_wrapper_exits_when_its_parent_is_not_the_one_it_was_given'),
     ("BD8 a dead server's group is not ended before its reap", 'bench/retest_runner.py',
      '    try:\n        os.killpg(proc.pid, signal.SIGKILL)\n    except (ProcessLookupError, PermissionError):\n        pass\n    rc = proc.wait()\n',
      '    rc = proc.wait()\n',
@@ -15311,11 +15306,60 @@ MUTATIONS += [
      '    if not (server_exited(proc) and proc.returncode is None and getattr(proc, "_own_session", False)):\n',
      '    if False:\n',
      _BD + 'TheGroupIsEndedBeforeTheReap.test_the_group_is_not_ended_for_a_live_server_or_one_not_in_a_session_of_its_own'),
+    ('BD16 --stop does not escalate to KILL', _OS,
+     '        if left:\n            # what the survivors forked meanwhile', '        if False:\n            # what the survivors forked meanwhile',
+     _BD + 'TheStopEscalates.test_a_process_that_ignores_term_and_forks_is_killed_with_its_children'),
+    ('BD17 the refusal by name finds nothing', _OS,
+     '                if (d / "comm").read_text().strip() == name:', '                if False:',
+     _BD + 'TheRefusalByName.test_a_process_of_the_name_is_found_and_none_once_it_ends'),
+    ('BD18 the tree is not stopped as it is found', _OS,
+     'def pin_tree(pid: int, ino: int, sig_found: int | None = signal.SIGSTOP,',
+     'def pin_tree(pid: int, ino: int, sig_found: int | None = None,',
+     _BD + 'TheTreeFreezesWhatItFinds.test_a_process_forking_in_a_loop_leaves_no_child_behind'),
+    # BD19 (a SIGSTOP sent and not waited for before the scan) is not here: the window it opens, between the
+    # signal and the stop, is narrower than any test of it can force, so a mutation of it would survive
+    ('BD20 a restore records itself as a set', 'bench/k_power.py',
+     '            if not a.restore:\n                # this set', '            if True:\n                # this set',
+     'tests.test_phase_k.TheOrphanedSet.test_a_restore_does_not_record_itself_and_a_set_does'),
+    ('BD21 a set does not record itself', 'bench/k_power.py',
+     '                OWN.record(sets_file(run_dir), "set", os.getpid())', '                pass',
+     'tests.test_phase_k.TheOrphanedSet.test_a_restore_does_not_record_itself_and_a_set_does'),
+    ('BD22 run_l2 reads an empty CHILD as a child that runs', 'bench/run_l2.sh',
+     '  if [ -n "$CHILD" ]; then\n    python3 bench/own_signal.py --living "$IDS/child" > /dev/null 2>&1\n'
+     '    [ $? = 1 ] && living=1\n  fi\n',
+     '  [ -n "$CHILD" ] && python3 bench/own_signal.py --living "$IDS/child" > /dev/null 2>&1; [ $? = 1 ] && living=1\n',
+     _BD + 'TheLDriversCleanup.test_l2_a_normal_end_writes_no_interrupted_row'),
+    ("BD23 run_l1 leaves its telemetry running", 'bench/run_l1.sh',
+     '  [ -n "$TELE" ] && { python3 bench/own_signal.py --stop 10 "$IDS/tele" > /dev/null 2>&1; wait "$TELE" 2>/dev/null; }',
+     '  [ -n "$TELE" ] && { :; }',
+     _BD + 'TheLDriversCleanup.test_l1_and_l2_stop_the_telemetry_by_its_record'),
+    ("BD24 run_l2 leaves its running child", 'bench/run_l2.sh',
+     '    python3 bench/own_signal.py --stop 10 "$IDS/child" > /dev/null 2>&1; wait "$CHILD" 2>/dev/null\n',
+     '    :\n',
+     _BD + 'TheLDriversCleanup.test_l2_a_running_child_is_stopped_and_its_row_written'),
+    ("BD25 the launcher is not recorded", 'bench/retest_runner.py',
+     '    record_launcher(OUT)\n', '',
+     _BD + 'TheRunnersServers.test_a_run_records_the_launcher_apart_from_its_argv'),
     ('BD13 a set does not record itself, so the sampler cannot end it', 'bench/k_power.py',
      '    ids = run_sets(run_dir)\n    if ids:\n',
      '    ids = []\n    if ids:\n',
      _BD + 'TheEnergySamplersSelection.test_a_set_left_running_is_ended_by_its_record_and_a_decoy_set_is_not'),
 ]
+for _drv in ("run_a.sh", "run_b.sh", "run_d.sh", "run_l3.sh", "run_replay.sh"):
+    MUTATIONS += [
+        (f'BD-{_drv} the leak check writes nothing', f'bench/{_drv}',
+         'if ! left=$(python3 "$OWN" --living "$PIDS"/* 2>&1); then', 'if false; then',
+         _BD + 'TheDriversCleanupLines.test_the_leak_check_writes_what_still_runs_and_nothing_when_none_does'),
+        (f"BD-{_drv} a spawn whose record does not come leaves its job", f'bench/{_drv}',
+         '  jobs -rp | grep -qx "${WAITPID[$name]}" && kill -KILL "${WAITPID[$name]}" 2>/dev/null\n', '',
+         _BD + 'TheDriversStop.test_a_spawn_whose_record_does_not_come_kills_its_job'),
+    ]
+for _drv in ("run_a.sh", "run_d.sh", "run_replay.sh"):
+    MUTATIONS += [
+        (f"BD-{_drv} the runner's recorded servers are not stopped", f'bench/{_drv}',
+         '[ -e "$PIDS/servers" ] && python3 "$OWN" --stop 10 "$PIDS/servers" >&2', '[ -e "$PIDS/servers" ] && :',
+         _BD + 'TheDriversCleanupLines.test_the_recorded_servers_are_stopped_and_a_decoy_is_not'),
+    ]
 for _drv in ("run_a.sh", "run_b.sh", "run_d.sh", "run_l3.sh", "run_replay.sh"):
     MUTATIONS += [
         (f'BD-{_drv} stop by the session the record names', f'bench/{_drv}',

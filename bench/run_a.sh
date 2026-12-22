@@ -130,7 +130,8 @@ load=$(cut -d' ' -f1 /proc/loadavg)
 awk -v l="$load" 'BEGIN{exit !(l < 1.0)}' || die "load average is $load"
 python3 bench/own_signal.py --any-named llama-server > /dev/null || die "a llama-server is running"
 ss -ltn "sport = :$BENCH_PORT" | grep -q LISTEN && die "port $BENCH_PORT is in use"
-python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner >/dev/null 2>&1 \
+# without BENCH_OWNED: a server a test starts is not this run's, and must not be recorded as one
+env -u BENCH_OWNED python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner >/dev/null 2>&1 \
   || die "the runner's tests do not pass"
 ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("idleCompaction"))' 2>/dev/null)
 [ "$ic" = False ] || die "the operator's Claude Code settings do not turn idle compaction off ($ic)"

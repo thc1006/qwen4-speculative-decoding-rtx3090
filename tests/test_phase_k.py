@@ -458,8 +458,8 @@ class ThePower(unittest.TestCase):
 
     def test_this_runs_servers_are_the_runners_records_that_still_run(self):
         # what the runner recorded as it started each (BENCH_OWNED), with the state read with the pid pinned;
-        # one that ended, one whose recorded inode is not its own, and one of the same name and BENCH_OUT that
-        # the runner did not record are not this run's
+        # one that ended and one whose recorded inode is not its own are not this run's (a decoy the runner did not
+        # record, of the same name and BENCH_OUT, is tests/test_bench_descent.py's)
         t = TG.scratch()
         owned = t / "servers"
         procs = [subprocess.Popen(["sleep", "300"], start_new_session=True) for _ in range(4)]
@@ -1414,6 +1414,24 @@ class LateSetRun(FakeRun):
 class TheOrphanedSet(unittest.TestCase):
     """H1: a set left running by a driver killed mid-change cannot follow the sampler's restore."""
 
+    def test_a_restore_does_not_record_itself_and_a_set_does(self):
+        # the sampler ends the sets of the run that recorded themselves (`end_sets`): a restore, the driver's own
+        # or the sampler's, must not be one of them, or the sampler would end the driver's restore in progress
+        c = Card()
+        c.put(power_limit="420.00", enforced="420.00")
+        run_dir = c.t / "run"
+        run_dir.mkdir()
+        p = subprocess.run([PY, str(FAKE), "power", "set", "420", "--run", str(run_dir), "--label", "restore",
+                            "--restore"], env=c.env(), capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(KPW.sets_file(run_dir).exists(), "a restore recorded itself as a set")
+        q = subprocess.Popen([PY, str(FAKE), "power", "set", "420", "--run", str(run_dir), "--label", "b"],
+                             env=c.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        out, err = q.communicate(timeout=60)
+        self.assertEqual(q.returncode, 0, out + err)
+        recs = OWNS.read([KPW.sets_file(run_dir)])
+        self.assertEqual([(pid, what) for pid, _, what in recs], [(q.pid, "set")])
+
     def test_a_set_checks_its_driver_before_each_try(self):
         c = Card()
         clk = Clock()
@@ -1987,8 +2005,8 @@ class TheDriverRunsK1(unittest.TestCase):
 
     def test_the_limit_is_not_set_while_a_server_of_the_run_lives(self):
         k = KDKit()
-        # the kit's pgrep answers for its own fake server alone, so the driver's cleanup never finds this
-        # one by name: drive stops it, from below
+        # the fake runner records the orphaned server as the runner records each server it starts (BENCH_OWNED);
+        # the driver refuses the limit while it lives and its cleanup ends it from that record
         p, out = self.drive(k, modes={"b01": "orphan"})
         self.assertEqual(p.returncode, 2, p.stderr)
         self.assertIn("a llama-server of this run is alive; the limit is set only with none",

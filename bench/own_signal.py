@@ -191,6 +191,8 @@ def pin_tree(pid: int, ino: int, sig_found: int | None = signal.SIGSTOP,
     if sig_found is not None:
         with _quiet():
             signal.pidfd_send_signal(fd, sig_found)
+        if sig_found == signal.SIGSTOP:
+            stopped(pid, fd, proc)
     while True:
         new = []
         for d in proc.iterdir():
@@ -216,6 +218,24 @@ def pin_tree(pid: int, ino: int, sig_found: int | None = signal.SIGSTOP,
             if sig_found is not None:
                 with _quiet():
                     signal.pidfd_send_signal(cfd, sig_found)
+        if sig_found == signal.SIGSTOP:
+            for c, cfd in new:
+                stopped(c, cfd, proc)
+
+
+def stopped(pid: int, fd: int, proc: Path = Path("/proc"), limit: float = 2.0) -> None:
+    """Until the process a SIGSTOP was sent to has stopped (or exited), up to `limit` s: the signal is
+    delivered when it next runs, and until then it may fork a child that a scan already made would miss."""
+    import time
+    end = time.monotonic() + limit
+    while time.monotonic() < end and not exited(fd):
+        try:
+            st = (proc / str(pid) / "stat").read_text()
+            if st[st.rindex(")") + 2] in "TtZX":
+                return
+        except (OSError, ValueError, IndexError):
+            return
+        time.sleep(0.001)
 
 
 class _quiet:
@@ -258,12 +278,16 @@ def stop_trees(ids, wait_s: float, sleep=None) -> list[str]:
     for pid, ino, what, pinned in held:
         left = {c: fd for c, fd in pinned.items() if not exited(fd)}
         if left:
+            # what the survivors forked meanwhile, pinned and stopped before any of them is killed: once a
+            # parent dies its children go to another parent, where the walk by parent would not find them
             more = {}
             for c, fd in left.items():
-                with _quiet():
-                    signal.pidfd_send_signal(fd, signal.SIGKILL)
-                more.update({k: v for k, v in pin_tree(c, ino_of(fd), None).items() if k not in pinned})
-            for fd in more.values():
+                for k, v in pin_tree(c, ino_of(fd), signal.SIGSTOP).items():
+                    if k in pinned or k in more:
+                        os.close(v)
+                    else:
+                        more[k] = v
+            for fd in [*left.values(), *more.values()]:
                 with _quiet():
                     signal.pidfd_send_signal(fd, signal.SIGKILL)
             out.append(f"{what} {pid}: KILL to {len(left) + len(more)} after {wait_s:g} s")

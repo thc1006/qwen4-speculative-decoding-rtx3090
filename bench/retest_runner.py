@@ -2494,7 +2494,7 @@ def start_server(extra: list[str], log_path: Path,
 
 # Every server is this runner's own child, started through bench/pdeath_exec.py, which asks the kernel to kill it
 # when the thread that started it exits and then execs the server's argv in place. The recorded argv is the
-# server's alone; the wrapper is recorded apart (the manifest's `server_launcher`).
+# server's alone; the wrapper is recorded apart, in OUT/server_launcher.txt (`record_launcher`).
 PDEATH_EXEC = Path(__file__).resolve().parent / "pdeath_exec.py"
 SERVER_LAUNCHER = [sys.executable, "-I", "-S", str(PDEATH_EXEC)]
 # where each server's identity (pid, pidfd inode) goes as it starts, for the driver's cleanup and its leak check:
