@@ -217,13 +217,33 @@ class TheTexts(unittest.TestCase):
         rec = DS.order_record()
         self.assertEqual([(r["phase"], r["run"]) for r in rec["rows"]], list(DS.RUN_OF.items()))
         self.assertEqual([m["run"] for m in rec["manifests"]], [run for _, run, _ in DS.MANIFESTS])
-        self.assertEqual(DS.MANIFESTS[-2:], [("K", "k1_20261214_155230", "b01"), ("N", "n1_20261216_103002", "sq1")])
-        n = rec["rows"][-1]
-        # Phase N's registration was merged on GitHub before its run, and the run's commit is its manifest's
-        self.assertEqual(n["phase"], "N")
-        self.assertLess(n["merged"][1], n["start"])
-        env = (ROOT / "results" / "n1_20261216_103002" / "env.txt").read_text(encoding="utf-8")
-        self.assertEqual(rec["manifests"][-1]["commit"], re.search(r"^git: ([0-9a-f]{9})", env, re.M).group(1))
+        self.assertEqual(DS.MANIFESTS[-3:], [("K", "k1_20261214_155230", "b01"), ("N", "n1_20261216_103002", "sq1"),
+                                             ("P", "p1_20261218_092059", "sq1")])
+        # Phases N's and P's registrations were merged on GitHub before their runs, and each run's commit is its
+        # manifest's
+        for i, (ph, run) in enumerate((("N", "n1_20261216_103002"), ("P", "p1_20261218_092059")), start=-2):
+            with self.subTest(phase=ph):
+                r = rec["rows"][i]
+                self.assertEqual(r["phase"], ph)
+                self.assertLess(r["merged"][1], r["start"])
+                env = (ROOT / "results" / run / "env.txt").read_text(encoding="utf-8")
+                self.assertEqual(rec["manifests"][i]["commit"], re.search(r"^git: ([0-9a-f]{9})", env, re.M).group(1))
+
+    def test_every_phase_with_a_run_directory_is_in_the_order_and_its_manifest_read(self):
+        # a run directory under results/ is a phase's: its letter, or L and its number; every such phase has its
+        # first run in RUN_OF, and every run of RUN_OF with a manifest (sq1, or Phase K's first block) in MANIFESTS
+        phases = set()
+        for d in (ROOT / "results").iterdir():
+            m = re.fullmatch(r"([a-z])(\d*)_\d{8}_\d{6}", d.name)
+            if d.is_dir() and m:
+                phases.add(m.group(1).upper() + (m.group(2) if m.group(1) == "l" else ""))
+        self.assertGreaterEqual(phases, {"A", "N", "P"})
+        self.assertEqual(sorted(phases - set(DS.RUN_OF)), [])
+        read = {run for _, run, _ in DS.MANIFESTS}
+        for ph, run in DS.RUN_OF.items():
+            if any((ROOT / "results" / run / sub / "manifest.json").exists() for sub in ("sq1", "b01")):
+                with self.subTest(phase=ph):
+                    self.assertIn(run, read)
 
     def test_phase_ns_last_change_is_in_its_runs_history(self):
         # a change committed on another branch before the run started is not what the run read
@@ -233,7 +253,7 @@ class TheTexts(unittest.TestCase):
             sys.stderr.write("\nSKIPPED LOUDLY: Phase N's last change is not checked against the history: this is "
                              "not a full clone\n")
             self.skipTest("not a full clone")
-        n = DS.order_record()["rows"][-1]
+        n = next(r for r in DS.order_record()["rows"] if r["phase"] == "N")
         run = "e53d2cd9d0cca7e75800f979e77283d179330208"
 
         def ancestor(c: str) -> bool:

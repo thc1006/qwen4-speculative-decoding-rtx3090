@@ -543,7 +543,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"`analysis/p_report_{run.name}.md` (`analysis/p_report.py`, which reproduces it byte for byte from the",
         "run's directory); grades: the run's `n_grade.json` (`analysis/n_grade.py`, after the run). The figures",
         "below that the report does not print are `analysis/p_results.py`'s. None of them is registered, and",
-        "every sentence that gives one is marked (computed, unregistered). The run gives verdicts. The",
+        "every sentence that gives a computed measurement is marked (computed, unregistered); dates, times of",
+        "day, commits and the count of pilot chains, read from the files, are not. The run gives verdicts. The",
         f"registration (PR #67) merged at {REG_MERGE[0]}, as GitHub records it ({REG_MERGE[1]}), before the",
         f"first pilot chain started at {c_ref[0][11:]} on {c_ref[0][:10]} (+08:00)."))
     res.append(para(
@@ -604,7 +605,7 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"and F4 are judged with it; with block 0 left out they are {cl['F2'][0]} ({cl['F2'][1]} to {cl['F2'][2]})",
         f"and {cl['F4'][0]} ({cl['F4'][1]} to {cl['F4'][2]}) over {cl['F2'][3]} blocks. Listed and not counted, as",
         f"every collapse at one request in flight: depth 2 with thinking off on `{HE}` in all eight blocks, by",
-        f"the acceptance rule, {he_a} of {he_d} drafted tokens accepted (computed, unregistered). It is not a loop: the same response of",
+        f"the acceptance rule, {he_a} of {he_d} drafted tokens accepted (the counts computed, unregistered). It is not a loop: the same response of",
         f"{he_n} tokens (computed, unregistered), ending at stop, in every block, and in Phase N it was the prompt of highest acceptance at",
         f"depth 2 too. It stays in family T; without it T1 is {c['T1_he']['m']} ({c['T1_he']['lo']} to",
         f"{c['T1_he']['hi']}) over {c['T1_he']['prompts']} prompts, faster (computed, unregistered)."))
@@ -647,7 +648,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "and four in flight the log gives no step count for a request. Every arm-run's queue was the prompt",
         f"file's order. At one in flight {f['slow'][1][1]} requests' first streamed token came later than 3 times",
         f"the median, all at depth 2, {n40} of them on `{longest[0]}`, whose prompt of",
-        f"{r['prompt_n'][0][1]} tokens is the longest, and the rest on `{longest[2]}`, the third longest (computed, unregistered): prompt",
+        f"{r['prompt_n'][0][1]} tokens is the longest, and the rest on `{longest[2]}`, the third longest (the prompts' lengths computed,",
+        "unregistered): prompt",
         "processing; none at two or four."))
     res.append(para(
         "**Lines of the report fixed after the verdicts were printed.** The report at",
@@ -782,8 +784,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"{PP.UNIT_MAX} characters, all on one prompt: two in the",
         f"MTP arms, units of {listed(str(u) for *_, u in mtp_lp)} characters, and two in the baseline at four in",
         f"flight, {listed(str(u) for *_, u in base_lp)}. Without the blocks that hold loops F1 is {c['F1']['m']}",
-        f"over {len(c['F1']['blocks'])} blocks and F2 {c['F2']['m']} over {len(c['F2']['blocks'])}, the same",
-        "verdicts. Had the detector read units of up to",
+        f"over {len(c['F1']['blocks'])} blocks and F2 {c['F2']['m']} over {len(c['F2']['blocks'])} (unregistered), the",
+        "same verdicts. Had the detector read units of up to",
         f"{CF_UNIT} characters, both MTP loops would have counted and no F would have been judged (unregistered).",
         "Thinking off's responses were",
         f"shorter (median {f['arm'][B0]['tokens']} tokens against {f['arm'][B1]['tokens']}). The square took {hours} h",

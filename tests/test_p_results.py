@@ -282,7 +282,9 @@ class TheResults(unittest.TestCase):
                       "thinking-off arms took 3.10 min a block less than estimated",
                       "the four arms in flight 3.26 min less", "units of 35 and 34 characters",
                       "**A rule changed after the verdicts were printed.**",
-                      "None of them is registered, and every sentence that gives one is marked (computed, unregistered).",
+                      "None of them is registered, and every sentence that gives a computed measurement is marked "
+                      "(computed, unregistered); dates, times of day, commits and the count of pilot chains, read from "
+                      "the files, are not.",
                       "The registration (PR #67) merged at 2026-12-17T12:32:12Z, as GitHub records it (5a74060), "
                       "before the first pilot chain started at 22:26:15 on 2026-12-17 (+08:00).",
                       "the board's own readings through NVML (nvidia-smi), with no external meter",
@@ -339,6 +341,51 @@ class TheResults(unittest.TestCase):
             with self.subTest(words=words):
                 self.assertNotIn(words, res + text)
 
+    # every sentence that carries an unregistered mark, in the results subsection (its prose, the deviations' table
+    # aside) and the README's Phase P section, in order: what is marked is exactly this
+    MARKED = [
+        'None of them is registered, and every sentence that gives a computed measurement is marked (computed, unregistered); dates, times of day, commits and the count of pilot chains, read from the files, are not.',
+        'By the rule the registration applies to the pilot (20 requests without a crash rule out at 95 % only a rate above 0.139, 1 - 0.05^(1/n) for n requests), the 3,200 requests of the MTP arms rule out only a per-request crash rate above 0.00094, and the 1,600 at two and four in flight only one above 0.00187 (computed, unregistered).',
+        "Each arm-run's power limit, nvidia-smi's `power.limit`, was read before and after it, 128 reads over the 64 arm-runs, all at 420 W (computed, unregistered); the limit the driver enforced was read by the chain alone, at its start and its end, 420 W both times; the `gpu_state` files record 420 W; `telemetry.csv` has no power limit column.",
+        'The same in every block alone: 4, 2, 0 and 1 (computed, unregistered).',
+        'Listed and not counted, as every collapse at one request in flight: depth 2 with thinking off on `he123_code` in all eight blocks, by the acceptance rule, 321 of 336 drafted tokens accepted (the counts computed, unregistered).',
+        'It is not a loop: the same response of 490 tokens (computed, unregistered), ending at stop, in every block, and in Phase N it was the prompt of highest acceptance at depth 2 too.',
+        'It stays in family T; without it T1 is 1.5008 (1.4566 to 1.5464) over 91 prompts, faster (computed, unregistered).',
+        'It finds two more loops to the cap in the MTP arms, both on `dolly1294_classification`: at two in flight in block 6, a unit of 17 characters, and at four in block 3, 20; they accepted 0.67 and 0.65 of their drafted tokens, against 0.6080 and 0.6102 of all drafted tokens in their arms (computed, unregistered).',
+        'The baseline at four in flight holds 2 more, on the same prompt, in blocks 3 and 5, units of 35 and 34 characters (computed, unregistered).',
+        "With every block that holds one in an F's arms left out, F1 is 1.2255 (1.2194 to 1.2316) over 7 blocks, F2 1.1872 (1.1742 to 1.2003) over 5, F3 0.8944 and F4 0.8664, each with its verdict unchanged (computed, unregistered).",
+        'Had the repeat rule read units of up to 20 characters, both MTP loops would have been collapses (computed, unregistered).',
+        "At one in flight 11 requests' first streamed token came later than 3 times the median, all at depth 2, 10 of them on `dolly40_summarization`, whose prompt of 774 tokens is the longest, and the rest on `dolly6162_summarization`, the third longest (the prompts' lengths computed, unregistered): prompt processing; none at two or four.",
+        "Each request's own decode rate at two and four in flight printed tokens per millisecond labelled tok/s (0.11, 0.14, 0.08 and 0.10; computed, unregistered); it is now tokens per second.",
+        "As `analysis/p_report.py` at 546b380 prints them on the run's directory, the power cap held in 201 of 5,681, 346 of 4,495, 435 of 7,726 and 423 of 6,516 samples (computed, unregistered); each sample now counts once in its arm-run, so the power cap holds in 102 of 2,915, 176 of 2,326, 111 of 2,001 and 109 of 1,690 samples (no speculation and depth 2 at two, then at four).",
+        "The fix also changed the baseline's clock and power means at four in flight, from 1918 MHz and 376 W to 1917 and 375; the other arms' are the same as printed (computed, unregistered).",
+        "**Time.** The square took 5.94 h from its first server's start to its last answer (computed, unregistered), under the registered estimate of 6.8 to 7.9 h; all 64 arm-runs and 6,400 requests ran.",
+        "Thinking-off responses ran shorter than the estimate's low end assumed: a mean of 253 and 246 tokens without speculation and at depth 2, against Phase N's answers' 388 (computed, unregistered).",
+        "A block's time here is the square's, from its first server's start to its last answer, over its eight blocks: 44.6 min, against the estimate's 50.8, 6.2 min less (computed, unregistered).",
+        'The two thinking-off arms took 3.10 min a block less than estimated, 3.50 and 2.40 min an arm-run against 5.2 and 3.8, and the four arms in flight 3.26 min less, 6.08, 4.86, 4.18 and 3.53 min against 7.1, 5.7, 4.9 and 4.2 (no speculation and depth 2 at two, then at four); the two arms with thinking on at one in flight took 10.25 and 7.39 min, as estimated (10.3 and 7.4) (computed, unregistered).',
+        "The rest of a block, the time between arm-runs, the servers' stops, starts and warm-ups, took 2.4 min, as estimated (2.4); the estimate's rows, each rounded, add to 51.0 min (computed, unregistered).",
+        'No crash in 3,200 requests of the MTP arms rules out at 95 % only a per-request rate above 0.00094 (unregistered), so it does not show #33673 absent.',
+        'Without the blocks that hold loops F1 is 1.2255 over 7 blocks and F2 1.1872 over 5 (unregistered), the same verdicts.',
+        'Had the detector read units of up to 20 characters, both MTP loops would have counted and no F would have been judged (unregistered).',
+        'The square took 5.94 h (unregistered), under the registered 6.8 to 7.9 h.',
+    ]
+
+    @staticmethod
+    def marked(text: str) -> list[str]:
+        out = []
+        for para_ in text.split("\n\n"):
+            if para_.startswith(("|", "#")):
+                continue
+            for sent in re.split(r"(?<=[.])\s+(?=[A-Z*`(\[])", " ".join(para_.split())):
+                if "unregistered)" in sent:
+                    out.append(sent)
+        return out
+
+    def test_the_marked_sentences_are_exactly_these(self):
+        res = results_part()
+        got = self.marked(res[:res.index(PRS.DEVIATIONS)]) + self.marked(readme_p_section(readme()))
+        self.assertEqual(got, self.MARKED)
+
     def test_every_sentence_that_gives_a_computed_figure_is_marked(self):
         # a figure is computed when neither the report nor the registration gives it; times of day, dates, commits,
         # code spans and the deviations' table (whose cells say what each is) aside
@@ -358,7 +405,7 @@ class TheResults(unittest.TestCase):
         for words in ("128 reads over the 64 arm-runs, all at 420 W (computed, unregistered)",
                       "a mean of 253 and 246 tokens", "10 of them on", "3.10 min a block less", "add to 51.0 min"):
             sent = next(x for x in re.split(r"(?<=[.])\s+", joined(results_part())) if words in x)
-            self.assertIn("(computed, unregistered)", sent, words)
+            self.assertIn("computed, unregistered)", sent, words)
 
     def test_the_power_limit_read_around_each_arm_run_is_not_called_the_enforced_one(self):
         # the runner reads power.limit before and after each arm-run (GPU_FIELDS); only the chain reads the enforced

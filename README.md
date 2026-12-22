@@ -1114,15 +1114,16 @@ flight; without its block F2 is 1.1877 and F4 0.8669. An unregistered search
 found four more loops to the cap with units longer than the detector's 16
 characters, all on one prompt: two in the MTP arms, units of 17 and 20
 characters, and two in the baseline at four in flight, 35 and 34. Without the
-blocks that hold loops F1 is 1.2255 over 7 blocks and F2 1.1872 over 5, the
-same verdicts. Had the detector read units of up to 20 characters, both MTP
-loops would have counted and no F would have been judged (unregistered).
-Thinking off's responses were shorter (median 230 tokens against 624). The
-square took 5.94 h (unregistered), under the registered 6.8 to 7.9 h. Two
-lines of the report and one rule were changed, and five described items added,
-after the verdicts were printed, and the longer-loop search is not registered;
-[the deviations](PREREGISTRATION.md#deviations-from-phase-ps-registration)
-list each. No setting changes.
+blocks that hold loops F1 is 1.2255 over 7 blocks and F2 1.1872 over 5
+(unregistered), the same verdicts. Had the detector read units of up to 20
+characters, both MTP loops would have counted and no F would have been judged
+(unregistered). Thinking off's responses were shorter (median 230 tokens
+against 624). The square took 5.94 h (unregistered), under the registered 6.8
+to 7.9 h. Two lines of the report and one rule were changed, and five
+described items added, after the verdicts were printed, and the longer-loop
+search is not registered; [the
+deviations](PREREGISTRATION.md#deviations-from-phase-ps-registration) list
+each. No setting changes.
 
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and
@@ -1326,15 +1327,16 @@ them from a full clone into
 | J | `097ab6d4a` 12-12 15:41:38 | `1c8cae46b` 12-13 05:52:55 | 12-13 05:54:04 | `def447bf4` 12-13 05:53:15 |
 | K | `aad7f3f01` 12-13 13:57:33 | `537ef4ff9` 12-13 23:43:08 | 12-14 15:52:30 | `57240e477` 12-14 05:03:56 |
 | N | `6627921f6` 12-15 02:13:27 | `ce0b9524e` 12-15 13:47:42 | 12-16 10:30:02 | `303fdc8ac` 12-15 18:26:02 |
+| P | `76f2cabfd` 12-17 11:51:37 | `f0c9d67bd` 12-17 15:39:44 | 12-18 09:20:59 | `5a7406042` 12-17 20:32:12 |
 
 Phase A's registration was revised after its pilot and before its run, so a
 change made before a run can still follow what a pilot showed; each addendum,
 revision and erratum in PREREGISTRATION.md carries its date in its heading.
 
-Each of the 14 llama-server runs' manifests records the harness commit it ran
+Each of the 15 llama-server runs' manifests records the harness commit it ran
 from and `dirty: True`. The flag is `git status --porcelain` not empty, which
 a file git does not track sets as much as a changed one, so it does not by
-itself say a tracked file differed; in 14 of the 14 the runner's recorded
+itself say a tracked file differed; in 15 of the 15 the runner's recorded
 sha256 is that of `bench/retest_runner.py` at the recorded commit (in the
 record above).
 

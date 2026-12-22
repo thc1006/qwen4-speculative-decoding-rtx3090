@@ -66,7 +66,10 @@ PHASES = {
     "J": dict(run="j1_20261213_055404", bases=["baseline-pr33778-mtp1207"]),
     "K": dict(run="k1_20261214_155230", bases=["baseline-pr33778-mtp1207"]),
 }
-OFFSETS = ("A", "A2", "D1", "D2", "D3", "E", "F")
+# Phases N and P are not in PHASES: the texts its analyses fill (the server's settings, the environment, the
+# reasoning effort, the text's identity, the crashes) describe Phases A to K, and Phase P's servers ran with two and
+# four slots and with thinking off, settings those texts do not describe; Phases N's and P's results state their own
+OFFSETS = ("A", "A2", "D1", "D2", "D3", "E", "F")  # the phases run with the clock offsets; Phases G on, P too, ran at 0
 NEW = "-pr33778-mtp1207"
 
 
@@ -426,7 +429,8 @@ def _twoway(d: dict) -> tuple[float, float]:
 @functools.lru_cache(maxsize=None)
 def prompt_share() -> tuple[float, float, int]:
     """Over every MTP arm against its baseline in Phases H, M and I and at each limit of Phase K: the least and
-    the most share of the squared standard error that is the prompt term, and the comparisons."""
+    the most share of the squared standard error that is the prompt term, and the comparisons. Phases N and P are
+    not read: the README's sentence these figures fill speaks of Phases H, M, I and K."""
     out = []
     for ph, lims in (("H", [None]), ("M", [None]), ("I", [None]), ("K", [420, 350, 280, 250, 220])):
         for lim in lims:
@@ -526,16 +530,17 @@ RECORD = ROOT / "docs" / "registration_order.json"
 HOST_TZ = timezone(timedelta(hours=8))  # the run directories' stamps are the host's local time, UTC+8
 REPO_API = "https://api.github.com/repos/thc1006/qwen4-speculative-decoding-rtx3090"
 N_RUN = "n1_20261216_103002"
+P_RUN = "p1_20261218_092059"
 # phase -> the first run directory of the phase (its stamp is when the driver started)
 RUN_OF = {"L1": "l1_20261205_004021", "L2": "l2_20261205_012903", "L3": "l3_20261205_025955",
           "A": "a_20261205_144004", "B": "b_20261205_191636", "D": "d1_20261206_191559",
           "E": "e1_20261207_065552", "F": "f1_20261207_163236", "G": "g1_20261208_110258",
           "H": "h1_20261209_021336", "M": "m1_20261210_164550", "I": "i1_20261212_075103",
-          "J": "j1_20261213_055404", "K": "k1_20261214_155230", "N": N_RUN}
+          "J": "j1_20261213_055404", "K": "k1_20261214_155230", "N": N_RUN, "P": P_RUN}
 # the runs whose first manifest the record reads, in its order: Phase K's is in its first block's directory;
-# Phase N is not in PHASES, whose analyses are of Qwen4 alone
+# Phases N and P are not in PHASES (above); their runs' manifests are read all the same
 MANIFESTS = ([(ph, PHASES[ph]["run"], "sq1") for ph in PHASES if ph != "K"] + [("K", PHASES["K"]["run"], "b01")]
-             + [("N", N_RUN, "sq1")])
+             + [("N", N_RUN, "sq1"), ("P", P_RUN, "sq1")])
 
 
 def _git(*a: str) -> str:

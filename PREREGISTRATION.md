@@ -8746,10 +8746,11 @@ on 2026-12-18, after its preflight's serial test suite, and `RUN_COMPLETE` at
 reproduces it byte for byte from the run's directory); grades: the run's
 `n_grade.json` (`analysis/n_grade.py`, after the run). The figures below that
 the report does not print are `analysis/p_results.py`'s. None of them is
-registered, and every sentence that gives one is marked (computed,
-unregistered). The run gives verdicts. The registration (PR #67) merged at
-2026-12-17T12:32:12Z, as GitHub records it (5a74060), before the first pilot
-chain started at 22:26:15 on 2026-12-17 (+08:00).
+registered, and every sentence that gives a computed measurement is marked
+(computed, unregistered); dates, times of day, commits and the count of pilot
+chains, read from the files, are not. The run gives verdicts. The registration
+(PR #67) merged at 2026-12-17T12:32:12Z, as GitHub records it (5a74060),
+before the first pilot chain started at 22:26:15 on 2026-12-17 (+08:00).
 
 Three pilot chains ran before it. The first, on 3f4bc4b from 22:26:15 on
 2026-12-17, stopped at the driver's preflight before any request: two tests
@@ -8821,11 +8822,11 @@ collapse holds back an F only in its MTP arm, so F2 and F4 are judged with it;
 with block 0 left out they are 1.1877 (1.1787 to 1.1969) and 0.8669 (0.8601 to
 0.8738) over 7 blocks. Listed and not counted, as every collapse at one
 request in flight: depth 2 with thinking off on `he123_code` in all eight
-blocks, by the acceptance rule, 321 of 336 drafted tokens accepted (computed,
-unregistered). It is not a loop: the same response of 490 tokens (computed,
-unregistered), ending at stop, in every block, and in Phase N it was the
-prompt of highest acceptance at depth 2 too. It stays in family T; without it
-T1 is 1.5008 (1.4566 to 1.5464) over 91 prompts, faster (computed,
+blocks, by the acceptance rule, 321 of 336 drafted tokens accepted (the counts
+computed, unregistered). It is not a loop: the same response of 490 tokens
+(computed, unregistered), ending at stop, in every block, and in Phase N it
+was the prompt of highest acceptance at depth 2 too. It stays in family T;
+without it T1 is 1.5008 (1.4566 to 1.5464) over 91 prompts, faster (computed,
 unregistered).
 
 **Unregistered: loops the detector did not count.** The registered repeat rule
@@ -8871,8 +8872,8 @@ count for a request. Every arm-run's queue was the prompt file's order. At one
 in flight 11 requests' first streamed token came later than 3 times the
 median, all at depth 2, 10 of them on `dolly40_summarization`, whose prompt of
 774 tokens is the longest, and the rest on `dolly6162_summarization`, the
-third longest (computed, unregistered): prompt processing; none at two or
-four.
+third longest (the prompts' lengths computed, unregistered): prompt
+processing; none at two or four.
 
 **Lines of the report fixed after the verdicts were printed.** The report at
 546b380 printed the families, the verdicts and the predictions in the same
