@@ -1518,7 +1518,10 @@ latest; the label is pinned, and the image under it is GitHub's, updated from
 week to week (each job's log names its version). The actions are pinned by
 commit. Each job passes or fails with
 the exit status of the command that checks: no step ignores a failure, and no
-job or step has a condition that could skip it.
+job or step has an `if:` condition. The total job runs only after every
+mutation shard has passed, so a failed shard leaves it skipped; the run is then
+red, but a skipped job counts as passing, so total alone must not be made a
+required check.
 
 - **static**: pyflakes, pinned by version and hash, over `analysis`, `bench`
   and `tests`.
@@ -1552,8 +1555,9 @@ What a runner cannot check is named in
 [`tests/ci_expected.json`](tests/ci_expected.json): the 13 tests the unit job
 skips, each by id with its reason, and the 12 mutations the mutation job lists
 as UNCHECKED. Those 13 tests run only on the bench host, where the model files,
-the llama.cpp clone and the build's tree, the cached HumanEval and GSM8K
-sources, and the qwen3.6 and Qwen3.8 repositories are. `tests/ci_expected.py`
+the llama.cpp clone and the build's tree, the cached GSM8K source
+(`bench/h_build/sources/gsm8k_test.jsonl`), and the qwen3.6 and Qwen3.8
+repositories are. `tests/ci_expected.py`
 holds each run to the list, so a skip or an UNCHECKED more or fewer fails the
 job.
 

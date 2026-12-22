@@ -15602,6 +15602,14 @@ MUTATIONS += [
      '    if p.returncode == 0 and p.stdout.strip() == "isolated":\n',
      '    if True:\n',
      'tests.test_run_parallel.TheRefusal.test_it_refuses_an_unshare_that_does_not_isolate'),
+    ('CI48 the runner setup leaves a squashfs mount mounted', '.github/runner_setup.sh',
+     'for m in $mounts; do\n  sudo umount "$m"\ndone\n',
+     '',
+     _CIW + 'test_the_runner_setup_past_its_guard'),
+    ('CI49 the runner setup reads a failed findmnt as no mount', '.github/runner_setup.sh',
+     '  [ "$rc" -le 1 ]\n',
+     '  true\n',
+     _CIW + 'test_the_runner_setup_past_its_guard'),
 ]
 
 

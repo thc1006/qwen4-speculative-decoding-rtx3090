@@ -288,6 +288,56 @@ class TheWorkflow(unittest.TestCase):
         self.assertIn('\nif [ -n "$left" ]; then\n  echo "squashfs mounts left: $left" >&2\n  exit 1\nfi\n', text)
         self.assertIn("\nif ! unshare -r -n -m -p -f --mount-proc true; then\n", text)
 
+    def setup_run(self, findmnt_rc=0, mounted=False, umount_works=True, unshare_rc=0):
+        """runner_setup.sh past its guard, every command that would change the host a stand-in that writes
+        down that it ran: sudo runs nothing (its umount removes the stand-in mount when umount_works),
+        findmnt prints the stand-in mount while it is there and exits findmnt_rc, 1 when there is none,
+        and unshare exits unshare_rc. (exit code, stdout, stderr, the log)"""
+        d = Path(tempfile.mkdtemp(prefix="qwen4-test-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        log, mount = d / "ran.log", d / "mounted"
+        if mounted:
+            mount.write_text("/snap/core22/1\n")
+        rm = f"rm -f {mount}" if umount_works else ":"
+        stubs = {
+            "sudo": f'echo "sudo $*" >> {log}\n[ "$1" = umount ] && {rm}\nexit 0\n',
+            "systemctl": f'echo "systemctl $*" >> {log}\nexit 0\n',
+            "findmnt": (f'echo "findmnt $*" >> {log}\n[ {findmnt_rc} -ne 0 ] && exit {findmnt_rc}\n'
+                        f'[ -e {mount} ] || exit 1\ncat {mount}\nexit 0\n'),
+            "unshare": f'echo "unshare $*" >> {log}\n[ "$1" = --version ] && exit 0\nexit {unshare_rc}\n',
+        }
+        for name, body in stubs.items():
+            (d / name).write_text("#!/bin/sh\n" + body)
+            (d / name).chmod(0o755)
+        env = {"PATH": f"{d}:/usr/bin:/bin", "HOME": str(d), "GITHUB_ACTIONS": "true",
+               "RUNNER_ENVIRONMENT": "github-hosted"}
+        p = subprocess.run(["bash", str(ROOT / ".github" / "runner_setup.sh")], env=env, capture_output=True,
+                           text=True, timeout=60)
+        return p.returncode, p.stdout, p.stderr, (log.read_text() if log.exists() else "")
+
+    def test_the_runner_setup_past_its_guard(self):
+        rc, out, err, log = self.setup_run()
+        self.assertEqual(rc, 0, err)
+        self.assertIn("sudo systemctl mask snapd.socket snapd.service lxd-installer.socket\n", log)
+        self.assertIn("unshare -r -n -m -p -f --mount-proc true\n", log)
+        self.assertNotIn("sudo umount", log)
+        # a squashfs mount is unmounted, and the check after finds none
+        rc, out, err, log = self.setup_run(mounted=True)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("sudo umount /snap/core22/1\n", log)
+        # one that stays mounted fails it
+        rc, out, err, log = self.setup_run(mounted=True, umount_works=False)
+        self.assertEqual(rc, 1)
+        self.assertIn("squashfs mounts left: /snap/core22/1", err)
+        # findmnt failing is not "none found"
+        rc, out, err, log = self.setup_run(findmnt_rc=2)
+        self.assertEqual(rc, 1)
+        self.assertNotIn("unshare -r", log)
+        # the namespaces not made fails it
+        rc, out, err, log = self.setup_run(unshare_rc=1)
+        self.assertEqual(rc, 1)
+        self.assertIn("an unprivileged user namespace with network, mount and PID namespaces cannot be made here", err)
+
     def test_the_runner_setup_refuses_off_a_github_hosted_runner(self):
         # sudo, systemctl, sysctl, findmnt and unshare are stand-ins that only write down that they ran: a
         # setup whose guard let it through changes nothing on the host that runs this test
@@ -330,8 +380,9 @@ class TheExpectedList(unittest.TestCase):
                 self.assertIn(f"\nclass {cls}(", text)
                 self.assertIn(f"    def {meth}(self", text)
         self.assertEqual(len(e["unchecked"]), len(set(e["unchecked"])))
-        registered = {x[0].split(" ", 1)[0] for x in mutate().MUTATIONS}
-        self.assertEqual(sorted(set(e["unchecked"]) - registered), [])
+        # an ID is a description's first word, which many mutations share: each listed one names exactly one
+        firsts = [x[0].split(" ", 1)[0] for x in mutate().MUTATIONS]
+        self.assertEqual({i: firsts.count(i) for i in e["unchecked"]}, {i: 1 for i in e["unchecked"]})
 
     def test_a_skip_more_or_fewer_or_for_another_reason_is_named(self):
         ce = ci_expected()
