@@ -155,7 +155,8 @@ class GKit:
         self.t = scratch()
         self.repo = self.t / "repo"
         (self.repo / "bench").mkdir(parents=True)
-        for f in ("bench/retest_runner.py", "bench/g_sources.json", "bench/vram_temp.py",
+        for f in ("bench/retest_runner.py", "bench/pdeath_exec.py", "bench/own_signal.py", "bench/g_sources.json",
+                  "bench/vram_temp.py",
                   "bench/prompts/mt_bench_question.jsonl",
                   "bench/d_argv_check.py", "analysis/d_report.py", "analysis/a_report.py"):
             (self.repo / f).parent.mkdir(parents=True, exist_ok=True)
@@ -1495,6 +1496,8 @@ case "$1" in
   -c) exec /usr/bin/python3 "$@" ;;
   bench/retest_runner.py) exec bash "@STATE@/../fake_runner.sh" ;;
   bench/quiet_host.py) exec /usr/bin/python3 "$@" --only-env "QWEN4_KIT=@STATE@" ;;
+  # the preflight's refusal by name: the host's own llama-servers are not this test's
+  bench/own_signal.py) if [ "$2" = --any-named ]; then [ -e "@STATE@/server_running" ] && { echo 1; exit 1; }; exit 0; fi ;;
   bench/g_prompts.py) echo "g_prompts $*" >> "@STATE@/gprompts.log"
     [ -e "@STATE@/gprompts_fail" ] && { echo "book-armadale__65536.json differs"; exit 1; }; echo "check: 32 prompts as the manifest"; exit 0 ;;
   bench/g_control.py) echo "g_control $*" >> "@STATE@/gcontrol.log"
@@ -1531,6 +1534,8 @@ case $mode in
   server) setsid "@STATE@/../fakebin/llama-server" server < /dev/null > /dev/null 2>&1 &
           for i in $(seq 1 100); do [ -s "@STATE@/server_pid" ] && break; sleep 0.1; done
           srv=$(cat "@STATE@/server_pid")
+          # recorded, as the runner records each server it starts (BENCH_OWNED)
+          python3 bench/own_signal.py --record "$BENCH_OWNED" server "$srv"
           trap 'echo TERM >> "@STATE@/runner_termed"; kill -TERM "$srv"
                 for i in $(seq 1 100); do kill -0 "$srv" 2>/dev/null || exit 143; sleep 0.1; done
                 echo KILL >> "@STATE@/server_killed"; kill -KILL "$srv"; exit 143' TERM
@@ -1572,7 +1577,8 @@ class DKit:
         t = self.t = scratch()
         repo = self.repo = t / "repo"
         for f in ("bench/run_d.sh", "bench/gpu_state.sh", "bench/gpu_telemetry.sh", "bench/fetch_drafter.sh",
-                  "bench/d_argv_check.py", "bench/retest_runner.py", "bench/vram_temp.py", "bench/e_control.py",
+                  "bench/d_argv_check.py", "bench/retest_runner.py", "bench/pdeath_exec.py", "bench/own_signal.py",
+                  "bench/vram_temp.py", "bench/e_control.py",
                   "bench/f_control.py", "bench/quiet_host.py", "bench/prompts/mt_bench_question.jsonl",
                   "bench/g_sources.json", "analysis/d_report.py", "analysis/a_report.py"):
             (repo / f).parent.mkdir(parents=True, exist_ok=True)

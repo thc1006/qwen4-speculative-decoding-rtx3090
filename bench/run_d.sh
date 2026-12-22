@@ -646,51 +646,39 @@ done
 PRE=$(mktemp -d)
 PIDS=$PRE/.pids
 declare -A WAITPID=()
-# spawn NAME CMD...: CMD runs as the leader of a new session, with no terminal
-# input; its pid, which is also the session id, goes to $PIDS/NAME. The runner
-# starts llama-server in a session of its own (os.setsid), so stopping the
-# runner's session does not reach the server: the runner's TERM handler stops
-# it, and the cleanup below stops any llama-server still on the port.
+# spawn NAME CMD...: CMD runs as the leader of a new session; before it execs, it records its own identity
+# (pid and pidfd inode, bench/own_signal.py) in $PIDS/NAME, so every later signal names that process and no
+# other, never by its session, its name or its environment. stop NAME signals that process and its descendants
+# in its session (`own_signal.py --stop`), each pinned by a pidfd; a process that left the session (the
+# runner's servers, each in a session of its own) is stopped from its own record.
+OWN=bench/own_signal.py
 spawn() {
   local name=$1; shift
   rm -f "$PIDS/$name"
-  setsid -w bash -c 'echo $$ > "$0" && exec "$@"' "$PIDS/$name" "$@" < /dev/null &
+  setsid -w bash -c 'python3 "$1" --record "$0" "$2" $$ || exit 125; shift 2; exec "$@"' \
+    "$PIDS/$name" "$OWN" "$name" "$@" < /dev/null &
   WAITPID[$name]=$!
   local i
   for i in $(seq 1 50); do [ -s "$PIDS/$name" ] && return 0; sleep 0.1; done
-  pkill -KILL -P "${WAITPID[$name]}" 2>/dev/null
-  kill "${WAITPID[$name]}" 2>/dev/null
+  # our own job, still in this shell's table, so its pid is still its own
+  jobs -rp | grep -qx "${WAITPID[$name]}" && kill -KILL "${WAITPID[$name]}" 2>/dev/null
   return 1
 }
-alive() { [ -s "$PIDS/$1" ] && pgrep -s "$(cat "$PIDS/$1")" >/dev/null 2>&1; }
-# this run's llama-servers: a process named llama-server whose environment holds
-# BENCH_OUT under $OUT, which only the runner's env -i line gives and what it
-# starts inherits; never the name alone (another worktree's server, a reviewer's)
-run_servers() {
-  local d c
-  for d in /proc/[0-9]*; do
-    c=; read -r c 2>/dev/null < "$d/comm"
-    [ "$c" = llama-server ] || continue
-    # a here-string, not a pipe: grep -q's early exit would fail tr, and pipefail the match
-    grep -q "^BENCH_OUT=$OUT/" <<< "$(tr '\0' '\n' 2>/dev/null < "$d/environ")" && echo "${d#/proc/}"
-  done
-  return 0
-}
-# stop NAME: TERM the session, KILL what is left after 120 s, reap. The runner's
-# TERM handler stops its server, which may take 30 s for a TERM, 15 more for a
-# KILL and 60 for the card's memory to settle.
+# alive NAME: the recorded process runs (its pid and inode both)
+alive() { local p i w; [ -s "$PIDS/$1" ] && read -r p i w < "$PIDS/$1" && python3 "$OWN" --alive "$p" "$i" 2>/dev/null; }
+# pid_of NAME: the recorded pid, for a message
+pid_of() { local p i w; read -r p i w < "$PIDS/$1" 2>/dev/null; echo "$p"; }
+# this run's llama-servers, as the runner recorded them when it started each (bench/retest_runner.py
+# `own_spawn`): the pids of those still running, for a refusal
+run_servers() { python3 "$OWN" --living "$PIDS/servers" 2>/dev/null | awk '{print $2}'; return 0; }
+# stop NAME: TERM the tree and continue it (a tree the cleanup stopped), KILL what is left after 120 s,
+# reap. The runner's TERM handler stops its server, which may take 30 s for a TERM, 15 more for a KILL and
+# 60 for the card's memory to settle; its servers, which the cleanup may have stopped, are continued first,
+# so that its TERM to its server is acted on, not left pending until its KILL 30 s later.
 stop() {
-  local name=$1 sid i p
-  if [ -s "$PIDS/$name" ]; then
-    sid=$(cat "$PIDS/$name")
-    pkill -TERM -s "$sid" 2>/dev/null
-    pkill -CONT -s "$sid" 2>/dev/null   # a session the cleanup stopped
-    # and the runner's servers it stopped, so that the runner's TERM to its
-    # server is acted on, not left pending until its KILL 30 s later
-    if [ "$name" = runner ]; then for p in $(run_servers); do kill -CONT "$p" 2>/dev/null; done; fi
-    for i in $(seq 1 1200); do pgrep -s "$sid" >/dev/null 2>&1 || break; sleep 0.1; done
-    pkill -KILL -s "$sid" 2>/dev/null
-  fi
+  local name=$1
+  [ "$name" = runner ] && [ -e "$PIDS/servers" ] && python3 "$OWN" --file CONT "$PIDS/servers" > /dev/null 2>&1
+  [ -s "$PIDS/$name" ] && python3 "$OWN" --stop 120 "$PIDS/$name" > /dev/null 2>&1
   [ -n "${WAITPID[$name]:-}" ] && wait "${WAITPID[$name]}" 2>/dev/null
   unset "WAITPID[$name]"
   rm -f "$PIDS/$name"
@@ -852,36 +840,36 @@ cleanup() {
   # Phase K: the same for the limit, which is set back after the offsets, whether or not they came back
   local hold=$OFFSETS_SET
   [ "$KZ" = 1 ] && hold=1
-  [ "$ARMED" = 1 ] && [ "$hold" = 1 ] && [ -s "$PIDS/runner" ] && pkill -STOP -s "$(cat "$PIDS/runner")" 2>/dev/null
-  if [ "$ARMED" = 1 ] && [ "$hold" = 1 ]; then for p in $(run_servers); do kill -STOP "$p" 2>/dev/null; done; fi
+  [ "$ARMED" = 1 ] && [ "$hold" = 1 ] && [ -s "$PIDS/runner" ] && python3 "$OWN" --tree STOP "$PIDS/runner" > /dev/null 2>&1
+  [ "$ARMED" = 1 ] && [ "$hold" = 1 ] && [ -e "$PIDS/servers" ] && python3 "$OWN" --file STOP "$PIDS/servers" > /dev/null 2>&1
   restore_offsets
   [ "$ARMED" = 1 ] && [ "$KZ" = 1 ] && k_restore
   local k_rows
-  k_rows=$(wc -l < "$OUT/sampler/state.csv" 2>/dev/null || echo 0)
+  k_rows=$(wc -l 2>/dev/null < "$OUT/sampler/state.csv" || echo 0)
   if [ "$ARMED" = 1 ]; then
     [ -e "$PIDS/runner" ] && stop runner
-    # only a server this run started: it inherited BENCH_OUT under $OUT
-    for p in $(pgrep -x llama-server); do
-      if tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -q "^BENCH_OUT=$OUT/"; then
-        echo "cleanup: stopping llama-server $p that this run started" >&2
-        kill -TERM "$p" 2>/dev/null; kill -CONT "$p" 2>/dev/null; sleep 10; kill -KILL "$p" 2>/dev/null
-      fi
-    done
+    # a server the runner left: from the runner's own record of what it started
+    [ -e "$PIDS/servers" ] && python3 "$OWN" --stop 10 "$PIDS/servers" >&2
     # Phase K: a restore refused for a server of the run that was neither stopped nor stuck runs
     # again now that the servers are gone
     if [ "$KZ" = 1 ] && [ "$K_RESTORE_REFUSED" = 1 ]; then
       offsets_record "the limit's restore was refused for a server of the run; again, with the servers ended"
       POWER_FAILED=
       k_restore
-      k_rows=$(wc -l < "$OUT/sampler/state.csv" 2>/dev/null || echo 0)
+      k_rows=$(wc -l 2>/dev/null < "$OUT/sampler/state.csv" || echo 0)
     fi
     [ -e "$PIDS/host" ] && stop host
     [ -e "$PIDS/tele" ] && stop tele
     # Phase K: the energy sampler last, so that its record shows the restored limit: a row written
     # after the restore is waited for (3 s at most), then it is stopped
     if [ -e "$PIDS/ksampler" ]; then
-      for i in $(seq 1 30); do [ "$(wc -l < "$OUT/sampler/state.csv" 2>/dev/null || echo 0)" -gt "$k_rows" ] && break; sleep 0.1; done
+      for i in $(seq 1 30); do [ "$(wc -l 2>/dev/null < "$OUT/sampler/state.csv" || echo 0)" -gt "$k_rows" ] && break; sleep 0.1; done
       stop ksampler
+    fi
+    # the leak check: any process a record here names that still runs
+    if ! left=$(python3 "$OWN" --living "$PIDS"/* 2>&1); then
+      echo "cleanup: still running after the cleanup: $left" >&2
+      echo "$left" > "$OUT/LEAKED.txt"
     fi
     # every observation here is bounded: a cleanup that hangs keeps the locks
     timeout "$OBS_TIMEOUT" sudo -n journalctl -k --since "$T_START" --no-pager -o short-iso > "$OUT/kernel.log" 2>&1 \
@@ -1006,7 +994,7 @@ pl=$(nvidia-smi --query-gpu=power.limit --format=csv,noheader,nounits | head -1)
 [ "${pl%.*}" -eq 420 ] || die "power limit is $pl W, not 420"
 load=$(cut -d' ' -f1 /proc/loadavg)
 awk -v l="$load" 'BEGIN{exit !(l < 1.0)}' || die "load average is $load"
-pgrep -x llama-server >/dev/null && die "a llama-server is running"
+python3 bench/own_signal.py --any-named llama-server > /dev/null || die "a llama-server is running"
 ss -ltn "sport = :$BENCH_PORT" | grep -q LISTEN && die "port $BENCH_PORT is in use"
 # nothing outside this driver's tree waits in a loop (bench/quiet_host.py): two
 # such loops ran through A2 and all of Phase D, in ps_start.txt, read by nobody;
@@ -1329,6 +1317,9 @@ ps -eo pid,ppid,etimes,pcpu,comm > "$PRE/ps_start.txt" 2>&1
 mkdir -p "$(dirname "$OUT")" && mkdir "$OUT" || die "could not create $OUT"
 mv "$PRE"/* "$OUT"/
 PIDS=$OUT/.pids; mkdir -p "$PIDS"
+# the runner records each server it starts here (bench/retest_runner.py `own_spawn`), and the energy sampler
+# and the limit's restore read it and the runner's own record (bench/k_power.py, bench/k_sampler.py)
+export BENCH_PIDS=$PIDS BENCH_OWNED=$PIDS/servers
 ARMED=1
 
 # g1 and load-g1: both offsets to 0, before the samplers or any server
@@ -1438,8 +1429,8 @@ if [ "$KZ" = 1 ]; then
   # on vCPU 11 beside the 1 s and 5 s samplers, at normal priority: field 186 is read every 0.1 s
   spawn ksampler taskset -c "$TELE_CPU" python3 bench/k_sampler.py --run "$OUT" --driver $$ \
     >> "$OUT/sampler.console" 2>&1 || die "the energy sampler did not start"
-  for i in $(seq 1 100); do [ "$(wc -l < "$OUT/sampler/state.csv" 2>/dev/null || echo 0)" -ge 2 ] && break; sleep 0.1; done
-  [ "$(wc -l < "$OUT/sampler/state.csv" 2>/dev/null || echo 0)" -ge 2 ] \
+  for i in $(seq 1 100); do [ "$(wc -l 2>/dev/null < "$OUT/sampler/state.csv" || echo 0)" -ge 2 ] && break; sleep 0.1; done
+  [ "$(wc -l 2>/dev/null < "$OUT/sampler/state.csv" || echo 0)" -ge 2 ] \
     || die "the energy sampler wrote no line of its 1 s record: $(tr '\n' ' ' < "$OUT/sampler.console")"
   K_ENV=(BENCH_K_SAMPLER="$OUT/sampler" BENCH_K_RUN="$OUT")
 fi
@@ -1530,7 +1521,7 @@ samplers_alive() {
 run_square() {
   local dir=$1; shift
   echo "[$(date +%T)] $dir: $*"
-  spawn runner env -i "${RUNNER_ENV[@]}" BENCH_OUT="$OUT/$dir" "$@" \
+  spawn runner env -i "${RUNNER_ENV[@]}" BENCH_PIDS="$PIDS" BENCH_OWNED="$PIDS/servers" BENCH_OUT="$OUT/$dir" "$@" \
     "${ZERO_ENV[@]}" taskset -c "$CLIENT_CPUS" python3 bench/retest_runner.py > "$OUT/$dir.console" 2>&1 \
     || die "the runner did not start"
   # Phase K: the energy sampler watched while the runner runs

@@ -60,33 +60,36 @@ for L in "${LOCKS[@]}"; do
 done
 
 PIDS=$OUT/.pids; mkdir -p "$PIDS"
+# the runner records each server it starts here (bench/retest_runner.py `own_spawn`)
+export BENCH_OWNED=$PIDS/servers
 declare -A WAITPID=()
-# spawn NAME CMD...: CMD runs as the leader of a new session; its pid, which is
-# also the session id, goes to $PIDS/NAME. The runner starts llama-server in a
-# session of its own (os.setsid), so stopping the runner's session does not
-# reach the server: the runner's TERM handler stops it, and the cleanup below
-# stops any llama-server still on the port.
+# spawn NAME CMD...: CMD runs as the leader of a new session; before it execs, it records its own identity
+# (pid and pidfd inode, bench/own_signal.py) in $PIDS/NAME, so every later signal names that process and no
+# other, never by its session, its name or its environment. stop NAME signals that process and its descendants
+# in its session (`own_signal.py --stop`), each pinned by a pidfd; a process that left the session (the
+# runner's servers, each in a session of its own) is stopped from its own record.
+OWN=bench/own_signal.py
 spawn() {
   local name=$1; shift
   rm -f "$PIDS/$name"
-  setsid -w bash -c 'echo $$ > "$0" && exec "$@"' "$PIDS/$name" "$@" &
+  setsid -w bash -c 'python3 "$1" --record "$0" "$2" $$ || exit 125; shift 2; exec "$@"' \
+    "$PIDS/$name" "$OWN" "$name" "$@" &
   WAITPID[$name]=$!
   local i
   for i in $(seq 1 50); do [ -s "$PIDS/$name" ] && return 0; sleep 0.1; done
-  pkill -KILL -P "${WAITPID[$name]}" 2>/dev/null
-  kill "${WAITPID[$name]}" 2>/dev/null
+  # our own job, still in this shell's table, so its pid is still its own
+  jobs -rp | grep -qx "${WAITPID[$name]}" && kill -KILL "${WAITPID[$name]}" 2>/dev/null
   return 1
 }
-# stop NAME: TERM the session, KILL what is left after 60 s (the runner's TERM
-# handler waits for its server to exit and the card's memory to settle), reap.
+# alive NAME: the recorded process runs (its pid and inode both)
+alive() { local p i w; [ -s "$PIDS/$1" ] && read -r p i w < "$PIDS/$1" && python3 "$OWN" --alive "$p" "$i" 2>/dev/null; }
+# pid_of NAME: the recorded pid, for a message
+pid_of() { local p i w; read -r p i w < "$PIDS/$1" 2>/dev/null; echo "$p"; }
+# stop NAME: TERM, KILL what is left after 60 s (the runner's TERM handler waits for its server to exit
+# and the card's memory to settle), reap.
 stop() {
-  local name=$1 sid i
-  if [ -s "$PIDS/$name" ]; then
-    sid=$(cat "$PIDS/$name")
-    pkill -TERM -s "$sid" 2>/dev/null
-    for i in $(seq 1 600); do pgrep -s "$sid" >/dev/null 2>&1 || break; sleep 0.1; done
-    pkill -KILL -s "$sid" 2>/dev/null
-  fi
+  local name=$1
+  [ -s "$PIDS/$name" ] && python3 "$OWN" --stop 60 "$PIDS/$name" > /dev/null 2>&1
   [ -n "${WAITPID[$name]:-}" ] && wait "${WAITPID[$name]}" 2>/dev/null
   unset "WAITPID[$name]"
   rm -f "$PIDS/$name"
@@ -97,15 +100,15 @@ cleanup() {
   trap '' INT TERM
   if [ "$ARMED" = 1 ]; then
     [ -e "$PIDS/runner" ] && stop runner
-    # only a server this run started: it inherited BENCH_OUT under $OUT
-    for p in $(pgrep -x llama-server); do
-      if tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -q "^BENCH_OUT=$OUT/"; then
-        echo "cleanup: stopping llama-server $p that this run started" >&2
-        kill -TERM "$p" 2>/dev/null; sleep 10; kill -KILL "$p" 2>/dev/null
-      fi
-    done
+    # a server the runner left: from the runner's own record of what it started
+    [ -e "$PIDS/servers" ] && python3 "$OWN" --stop 10 "$PIDS/servers" >&2
     [ -e "$PIDS/host" ] && stop host
     [ -e "$PIDS/tele" ] && stop tele
+    # the leak check: any process a record here names that still runs
+    if ! left=$(python3 "$OWN" --living "$PIDS"/* 2>&1); then
+      echo "cleanup: still running after the cleanup: $left" >&2
+      echo "$left" > "$OUT/LEAKED.txt"
+    fi
     sudo -n journalctl -k --since "$T_START" --no-pager -o short-iso > "$OUT/kernel.log" 2>&1 \
       || echo "KERNEL LOG UNAVAILABLE" > "$OUT/kernel.log"
     sudo -n nvidia-smi -i 0 -pl 420 >/dev/null 2>&1
@@ -125,7 +128,7 @@ pl=$(nvidia-smi --query-gpu=power.limit --format=csv,noheader,nounits | head -1)
 [ "${pl%.*}" -eq 420 ] || die "power limit is $pl W, not 420"
 load=$(cut -d' ' -f1 /proc/loadavg)
 awk -v l="$load" 'BEGIN{exit !(l < 1.0)}' || die "load average is $load"
-pgrep -x llama-server >/dev/null && die "a llama-server is running"
+python3 bench/own_signal.py --any-named llama-server > /dev/null || die "a llama-server is running"
 ss -ltn "sport = :$BENCH_PORT" | grep -q LISTEN && die "port $BENCH_PORT is in use"
 python3 -m unittest -q tests.test_runner_vendored tests.test_qwen4_runner >/dev/null 2>&1 \
   || die "the runner's tests do not pass"

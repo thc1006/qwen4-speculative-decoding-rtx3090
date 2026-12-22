@@ -34,7 +34,7 @@ pl=$(nvidia-smi --query-gpu=power.limit --format=csv,noheader,nounits | head -1)
 [ "${pl%.*}" -eq 420 ] || die "power limit is $pl W, not 420"
 load=$(cut -d' ' -f1 /proc/loadavg)
 awk -v l="$load" 'BEGIN{exit !(l < 1.0)}' || die "load average is $load"
-pgrep -x llama-server >/dev/null && die "a llama-server is running"
+python3 bench/own_signal.py --any-named llama-server > /dev/null || die "a llama-server is running"
 sudo -n true 2>/dev/null || die "sudo -n is needed for the power and drop_caches steps"
 
 # ---- lock, telemetry, and cleanup on every exit ------------------------------
@@ -49,8 +49,12 @@ for L in "${LOCKS[@]}"; do
   fi
 done
 TELE=""
+# each process this driver starts records its own identity before it execs (bench/own_signal.py), and is
+# signalled by it alone
+IDS=$(mktemp -d)
 cleanup() {
-  [ -n "$TELE" ] && { kill "$TELE" 2>/dev/null; wait "$TELE" 2>/dev/null; }
+  [ -n "$TELE" ] && { python3 bench/own_signal.py --stop 10 "$IDS/tele" > /dev/null 2>&1; wait "$TELE" 2>/dev/null; }
+  rm -rf "$IDS"
   sudo -n nvidia-smi -i 0 -pl 420 >/dev/null 2>&1
   local now; now=$(nvidia-smi --query-gpu=power.limit --format=csv,noheader,nounits | head -1)
   echo "cleanup: power limit now $now W" >> "$OUT/index.tsv"
@@ -60,7 +64,8 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-BENCH_TELEMETRY_OUT=$OUT/telemetry.csv bash bench/gpu_telemetry.sh raw 1 l1 > "$OUT/telemetry.start" 2>&1 &
+BENCH_TELEMETRY_OUT=$OUT/telemetry.csv bash -c 'python3 bench/own_signal.py --record "$0" "$1" $$ || exit 125; shift; exec "$@"' "$IDS/tele" tele \
+  bash bench/gpu_telemetry.sh raw 1 l1 > "$OUT/telemetry.start" 2>&1 &
 TELE=$!
 sleep 3
 [ -s "$OUT/telemetry.csv" ] || die "the telemetry sampler wrote nothing: $(cat "$OUT/telemetry.start")"

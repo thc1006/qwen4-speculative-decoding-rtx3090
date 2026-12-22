@@ -10,7 +10,6 @@ import importlib.util
 import os
 import select
 import signal
-import subprocess
 import sys
 import tempfile
 import time
@@ -400,11 +399,12 @@ class EveryArmRunRecordNamesItsServer(unittest.TestCase):
         m = load()
 
         class P:
+            # a server that has exited and been reaped (`reap_server`): the runner reads it through its pidfd
+            # helpers, never through poll()
             pid = 4242
             _cmd = ["srv"]
-
-            def poll(self):
-                return 1
+            _reaped = True
+            returncode = 1
         out = Path(scratch())
         with mock.patch.object(m, "OUT", out), \
                 mock.patch.object(m, "start_server", lambda *a, **k: P()), \
@@ -442,14 +442,15 @@ os._exit(134)
 
 
 class TheServersGroupIsStoppedAfterTheServerIsReaped(unittest.TestCase):
-    """stop_server: the server leads a session of its own, and a request timeout's poll() can reap it
-    once it has died; a child it forked into its group must still be stopped."""
+    """stop_server: the server leads a session of its own, and once it has died its group may still hold a child it
+    forked; the runner reads its exit from its pidfd without reaping it, so its pid, which is the group's id, stays
+    its own, and `reap_server` ends the group before the reap frees that id."""
 
     def test_a_child_in_the_servers_group_is_stopped_when_the_server_died_first(self):
         m = load()
         pidf = Path(scratch()) / "holder.pid"
-        proc = subprocess.Popen([sys.executable, "-c", DIES_AND_LEAVES, str(pidf)], stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=os.setsid)
+        proc = m.own_spawn([sys.executable, "-c", DIES_AND_LEAVES, str(pidf)], dict(os.environ),
+                           Path(scratch()) / "server.log")
         fd = None
         try:
             deadline = time.monotonic() + 30
@@ -457,10 +458,13 @@ class TheServersGroupIsStoppedAfterTheServerIsReaped(unittest.TestCase):
                 self.assertLess(time.monotonic(), deadline, "the server's child did not start")
                 time.sleep(0.05)
             fd = os.pidfd_open(int(pidf.read_text()))
-            # the server died and was reaped, as a request timeout's poll() does
-            self.assertEqual(proc.wait(30), 134)
+            # the server died; its exit is read from its pidfd, and it is not reaped
+            self.assertTrue(m.server_exited(proc, 30))
+            self.assertFalse(proc._reaped)
+            self.assertFalse(select.select([fd], [], [], 0)[0], "the child ended with its server")
             with mock.patch.object(m, "gpu_mem_used_mib", lambda: None):
                 m.stop_server(proc, settle_timeout=1)
+            self.assertEqual((proc._reaped, proc.returncode), (True, 134))
             # a pidfd reads as ready once its process has ended
             self.assertTrue(select.select([fd], [], [], 10)[0], "the child in the server's group was not stopped")
         finally:

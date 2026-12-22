@@ -95,19 +95,15 @@ def driver_gone(pid: int, proc: Path = Path("/proc")) -> bool:
         return False
 
 
-def bench_processes(run_dir: Path, proc: Path = Path("/proc")) -> list[int]:
-    """Every process whose environment holds BENCH_OUT under run_dir: this run's runner and servers."""
-    wants = {f"BENCH_OUT={os.path.realpath(run_dir)}/".encode(), f"BENCH_OUT={run_dir}/".encode()}
-    out = []
-    for d in proc.iterdir():
-        if d.name.isdigit() and int(d.name) != os.getpid():
-            try:
-                env = (d / "environ").read_bytes().split(b"\0")
-            except OSError:
-                continue
-            if any(x.startswith(w) for x in env for w in wants):
-                out.append(int(d.name))
-    return out
+def bench_processes(run_dir: Path) -> list[tuple[int, int, str]]:
+    """This run's runner and its servers, as the driver recorded the runner (BENCH_PIDS/runner) and the runner
+    each server (BENCH_OWNED), bench/own_signal.py's identities: never a process found by its environment."""
+    paths = []
+    if os.environ.get("BENCH_PIDS", "").strip():
+        paths.append(Path(os.environ["BENCH_PIDS"]) / "runner")
+    if os.environ.get("BENCH_OWNED", "").strip():
+        paths.append(Path(os.environ["BENCH_OWNED"]))
+    return k_power.OWN.read(paths)
 
 
 def advance(due: float, step: float, now: float) -> float:
@@ -284,12 +280,11 @@ class Sampler:
         try:
             # this run's runner and servers, which the driver's EXIT trap may have stopped (SIGSTOP)
             # and can no longer end: continued and told to end, so none holds the card's memory
-            for pid in bench_processes(self.run_dir):
-                for sig in (signal.SIGCONT, signal.SIGTERM):
-                    try:
-                        os.kill(pid, sig)
-                    except (ProcessLookupError, PermissionError):
-                        pass
+            for pid, ino, _ in bench_processes(self.run_dir):
+                # each recorded process and its descendants in its session (what the trap stopped with it),
+                # pinned by pidfds checked against the recorded inode: told to end, then continued
+                for fd in k_power.OWN.tree_signal(pid, ino, signal.SIGTERM).values():
+                    os.close(fd)
         except Exception as e:  # noqa: BLE001
             lines.append(f"{now_iso()}\tsampler\tthis run's runner and servers could not be signalled: {e}")
         try:

@@ -54,29 +54,32 @@ done
 
 PIDS=$OUT/.pids; mkdir -p "$PIDS"
 declare -A WAITPID=()
-# spawn NAME CMD...: CMD runs as the leader of a new session; its pid, which is
-# also the session id, goes to $PIDS/NAME, and every process it starts stays in
-# that session, even one that moves to a process group of its own (GNU timeout).
+# spawn NAME CMD...: CMD runs as the leader of a new session; before it execs, it records its own identity
+# (pid and pidfd inode, bench/own_signal.py) in $PIDS/NAME, so every later signal names that process and no
+# other, never by its session, its name or its environment. stop NAME signals that process and its descendants
+# in its session (`own_signal.py --stop`), each pinned by a pidfd; a process that left the session (the
+# runner's servers, each in a session of its own) is stopped from its own record.
+OWN=bench/own_signal.py
 spawn() {
   local name=$1; shift
   rm -f "$PIDS/$name"
-  setsid -w bash -c 'echo $$ > "$0" && exec "$@"' "$PIDS/$name" "$@" &
+  setsid -w bash -c 'python3 "$1" --record "$0" "$2" $$ || exit 125; shift 2; exec "$@"' \
+    "$PIDS/$name" "$OWN" "$name" "$@" &
   WAITPID[$name]=$!
   local i
   for i in $(seq 1 50); do [ -s "$PIDS/$name" ] && return 0; sleep 0.1; done
-  pkill -KILL -P "${WAITPID[$name]}" 2>/dev/null
-  kill "${WAITPID[$name]}" 2>/dev/null
+  # our own job, still in this shell's table, so its pid is still its own
+  jobs -rp | grep -qx "${WAITPID[$name]}" && kill -KILL "${WAITPID[$name]}" 2>/dev/null
   return 1
 }
-alive() { [ -s "$PIDS/$1" ] && pgrep -s "$(cat "$PIDS/$1")" >/dev/null 2>&1; }
+# alive NAME: the recorded process runs (its pid and inode both)
+alive() { local p i w; [ -s "$PIDS/$1" ] && read -r p i w < "$PIDS/$1" && python3 "$OWN" --alive "$p" "$i" 2>/dev/null; }
+# pid_of NAME: the recorded pid, for a message
+pid_of() { local p i w; read -r p i w < "$PIDS/$1" 2>/dev/null; echo "$p"; }
+# stop NAME: TERM the tree, KILL what is left after 10 s, then reap.
 stop() {
-  local name=$1 sid i
-  if [ -s "$PIDS/$name" ]; then
-    sid=$(cat "$PIDS/$name")
-    pkill -TERM -s "$sid" 2>/dev/null
-    for i in $(seq 1 100); do pgrep -s "$sid" >/dev/null 2>&1 || break; sleep 0.1; done
-    pkill -KILL -s "$sid" 2>/dev/null
-  fi
+  local name=$1
+  [ -s "$PIDS/$name" ] && python3 "$OWN" --stop 10 "$PIDS/$name" > /dev/null 2>&1
   [ -n "${WAITPID[$name]:-}" ] && wait "${WAITPID[$name]}" 2>/dev/null
   unset "WAITPID[$name]"
   rm -f "$PIDS/$name"
@@ -90,6 +93,11 @@ cleanup() {
     [ -s "$PIDS/child" ] && printf 'interrupted\t%s\t%s\n' "$INVOCATION" "$(date -Iseconds)" >> "$OUT/index.tsv"
     local f
     for f in "$PIDS"/*; do [ -e "$f" ] && stop "$(basename "$f")"; done
+    # the leak check: any process a record here names that still runs
+    if ! left=$(python3 "$OWN" --living "$PIDS"/* 2>&1); then
+      echo "cleanup: still running after the cleanup: $left" >&2
+      echo "$left" > "$OUT/LEAKED.txt"
+    fi
     sudo -n journalctl -k --since "$T_START" --no-pager -o short-iso > "$OUT/kernel.log" 2>&1 \
       || echo "KERNEL LOG UNAVAILABLE" > "$OUT/kernel.log"
     bash bench/gpu_state.sh > "$OUT/gpu_state_end.txt" 2>&1
@@ -107,7 +115,7 @@ apps=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader) || die "nvidia
 [ -z "$(echo "$apps" | grep -v '^$')" ] || die "the card has compute processes: $apps"
 load=$(cut -d' ' -f1 /proc/loadavg)
 awk -v l="$load" 'BEGIN{exit !(l < 1.0)}' || die "load average is $load"
-pgrep -x llama-server >/dev/null && die "a llama-server is running"
+python3 bench/own_signal.py --any-named llama-server > /dev/null || die "a llama-server is running"
 [ -x /usr/bin/time ] || die "GNU time is missing"
 sudo -n true 2>/dev/null || die "sudo -n fails: the kernel log would not be readable at the end"
 ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("idleCompaction"))' 2>/dev/null)

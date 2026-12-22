@@ -162,7 +162,7 @@ case "$1" in
       *-rgc*) n=$(grep -c -- -rgc "@STATE@/smi.log")
               if [ -e "@STATE@/record_replay_state" ]; then
                 for f in @REPO@/results/diag/*/.pids/replay; do
-                  [ -s "$f" ] && ps -o stat= -s "$(cat "$f")" >> "@STATE@/replay_state_at_rgc"
+                  [ -s "$f" ] && ps -o stat= -s "$(cut -d' ' -f1 "$f")" >> "@STATE@/replay_state_at_rgc"
                 done
               fi
               [ -e "@STATE@/rgc_breaks_state_first" ] && touch "@STATE@/clock_bad"
@@ -203,7 +203,7 @@ while [ $# -gt 0 ]; do
         echo "$kind $2" >> "$S/nvs_assign.log"
         if [ "$kind" = restore ] && [ -e "$S/record_replay_state" ]; then
           for f in @REPO@/results/diag/*/.pids/replay; do
-            [ -s "$f" ] && ps -o stat= -s "$(cat "$f")" >> "$S/replay_state_at_restore"
+            [ -s "$f" ] && ps -o stat= -s "$(cut -d' ' -f1 "$f")" >> "$S/replay_state_at_restore"
           done
         fi
         if [ "$kind" = set ]; then
@@ -980,6 +980,8 @@ DRIVER_STUBS = {
 case "$1" in
   -m) exit 0 ;;
   bench/quiet_host.py) exec @PY@ "$@" --only-env "QWEN4_KIT=@STATE@" ;;
+  # the preflight's refusal by name: the host's own llama-servers are not this test's
+  bench/own_signal.py) if [ "$2" = --any-named ]; then [ -e "@STATE@/server_running" ] && { echo 1; exit 1; }; exit 0; fi ;;
 esac
 exec @PY@ "$@"
 ''',
@@ -1000,9 +1002,9 @@ class TheDriverUnderStubs(unittest.TestCase):
         t = scratch()
         repo = t / "repo"
         for f in ("bench/run_replay.sh", "bench/prefill_replay.py", "bench/retest_runner.py", "bench/gpu_state.sh",
-                  "bench/gpu_telemetry.sh", "bench/quiet_host.py", "bench/vram_temp.py",
-                  "bench/prompts/mt_bench_question.jsonl", "tests/fake_replay_server.py", "tests/descent.py",
-                  "PREREGISTRATION.md"):
+                  "bench/gpu_telemetry.sh", "bench/quiet_host.py", "bench/vram_temp.py", "bench/own_signal.py",
+                  "bench/pdeath_exec.py", "bench/prompts/mt_bench_question.jsonl", "tests/fake_replay_server.py",
+                  "tests/descent.py", "PREREGISTRATION.md"):
             (repo / f).parent.mkdir(parents=True, exist_ok=True)
             (repo / f).write_text((ROOT / f).read_text())
         port = free_port()
