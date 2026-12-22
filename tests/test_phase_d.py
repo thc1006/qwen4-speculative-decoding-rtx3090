@@ -76,13 +76,8 @@ def argv(m, arm):
     """The server argv start_server builds for an arm, without starting anything."""
     seen = {}
 
-    class P:
-        pid = 1
-
-        def __init__(self, cmd, **kw):
-            seen["cmd"] = cmd
-
-    with mock.patch.object(m.subprocess, "Popen", P), \
+    # the server's own argv, which the runner records: what own_spawn is given, the wrapper apart
+    with mock.patch.object(m, "own_spawn", lambda cmd, env, log: seen.setdefault("cmd", cmd)), \
             mock.patch.object(m, "port_is_free", lambda port: True):
         m.start_server(m.ARMS[m.arm_base(arm)], Path(scratch()) / "x.log",
                        args_of_arm=m.ARMS[m.arm_base(arm)], cpus=m.arm_cpus(arm),
@@ -2018,6 +2013,8 @@ case "$1" in
   -c) exec /usr/bin/python3 "$@" ;;
   bench/retest_runner.py) exec bash "@STATE@/../fake_runner.sh" ;;
   bench/quiet_host.py) exec /usr/bin/python3 "$@" --only-env "QWEN4_KIT=@STATE@" ;;
+  # the preflight's refusal by name: the host's own llama-servers are not this test's
+  bench/own_signal.py) if [ "$2" = --any-named ]; then [ -e "@STATE@/server_running" ] && { echo 1; exit 1; }; exit 0; fi ;;
   analysis/d_report.py) echo "d_report $*" >> "@STATE@/dreport.log"
     [ -e "@STATE@/common_reason" ] && { cat "@STATE@/common_reason" >&2; exit 1; }
     [ -e "@STATE@/reason_on_stdout" ] && { cat "@STATE@/reason_on_stdout"; exit 3; }
@@ -2070,7 +2067,7 @@ case $mode in
   rc3) echo '{}' > "$BENCH_OUT/RUN_FAILED.json"; exit 3 ;;
   neither) exit 1 ;;
   clockbad) touch "@STATE@/clock_bad"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
-  killsamplers) R=$(dirname "$BENCH_OUT"); /usr/bin/python3 "@DESCENT@" stop-spawned run_d.sh "$R/.pids/tele" "$R/.pids/host";
+  killsamplers) R=$(dirname "$BENCH_OUT"); python3 bench/own_signal.py --tree KILL "$R/.pids/tele" "$R/.pids/host" > /dev/null;
                 sleep 1; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
   hangafter) touch "@STATE@/settings_hang" "@STATE@/journal_hang" "@STATE@/smi_hang"
              echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
@@ -2098,7 +2095,8 @@ class TheDriverUnderStubs(unittest.TestCase):
         repo = t / "repo"
         (repo / "bench").mkdir(parents=True)
         for f in ("run_d.sh", "gpu_state.sh", "gpu_telemetry.sh", "fetch_drafter.sh", "d_argv_check.py",
-                  "retest_runner.py", "vram_temp.py", "e_control.py", "f_control.py", "quiet_host.py",
+                  "retest_runner.py", "pdeath_exec.py", "own_signal.py", "vram_temp.py", "e_control.py", "f_control.py",
+                  "quiet_host.py",
                   "prompts/mt_bench_question.jsonl"):
             (repo / "bench" / f).parent.mkdir(parents=True, exist_ok=True)
             (repo / "bench" / f).write_text((ROOT / "bench" / f).read_text())
@@ -2133,8 +2131,7 @@ class TheDriverUnderStubs(unittest.TestCase):
         for k, v in STUB.items():
             (b / k).write_text(v.replace("@STATE@", str(t / "state")))
             (b / k).chmod(0o755)
-        (t / "fake_runner.sh").write_text(FAKE_RUNNER.replace("@STATE@", str(t / "state"))
-                                          .replace("@DESCENT@", str(ROOT / "tests" / "descent.py")))
+        (t / "fake_runner.sh").write_text(FAKE_RUNNER.replace("@STATE@", str(t / "state")))
         (t / "state").mkdir()
         (t / "home" / ".claude").mkdir(parents=True)
         (t / "home" / ".claude" / "settings.json").write_text('{"idleCompaction": false}')
@@ -3200,9 +3197,10 @@ class TheDriversTmpdirIsInTheKit(unittest.TestCase):
 
 
 class TheSpawnedAreStoppedByIdentity(unittest.TestCase):
-    """tests/descent.py stop-spawned, the stub runner's way to kill the driver's samplers: a pid read from a
-    file is stopped, with what is below it, only when it leads its group below the driver; a pid that
-    names another process is left alone and named."""
+    """tests/descent.py stop-spawned: a pid read from a file is stopped, with what is below it, only when it
+    leads its group below the driver; a pid that names another process is left alone and named. The stub
+    runner no longer uses it: the drivers record each job's identity, and the stub kills the samplers from
+    those records with bench/own_signal.py --tree KILL."""
 
     def test_a_group_below_the_driver_is_stopped_and_another_process_is_not(self):
         d = Path(scratch())

@@ -56,12 +56,22 @@ for L in "${LOCKS[@]}"; do
   fi
 done
 TELE=""; CHILD=""; CUR=""
+# each process this driver starts records its own identity before it execs (bench/own_signal.py), and is
+# signalled by it alone: the child and what it started in its session (time, timeout, llama-bench)
+IDS=$(mktemp -d)
 cleanup() {
-  if [ -n "$CHILD" ] && kill -0 "$CHILD" 2>/dev/null; then
-    kill -- "-$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null
+  # a child still running (--living exits 1 when its record names one that runs) was interrupted
+  local living=0
+  if [ -n "$CHILD" ]; then
+    python3 bench/own_signal.py --living "$IDS/child" > /dev/null 2>&1
+    [ $? = 1 ] && living=1
+  fi
+  if [ "$living" = 1 ]; then
+    python3 bench/own_signal.py --stop 10 "$IDS/child" > /dev/null 2>&1; wait "$CHILD" 2>/dev/null
     printf 'interrupted\t%s\t%s\n' "$CUR" "$(date -Iseconds)" >> "$OUT/index.tsv"
   fi
-  [ -n "$TELE" ] && { kill "$TELE" 2>/dev/null; wait "$TELE" 2>/dev/null; }
+  [ -n "$TELE" ] && { python3 bench/own_signal.py --stop 10 "$IDS/tele" > /dev/null 2>&1; wait "$TELE" 2>/dev/null; }
+  rm -rf "$IDS"
   sudo -n nvidia-smi -i 0 -pl 420 >/dev/null 2>&1
   for T in "${TAKEN[@]}"; do rm -f "$T"; done
 }
@@ -82,12 +92,12 @@ pl=$(nvidia-smi --query-gpu=power.limit --format=csv,noheader,nounits | head -1)
 [ "${pl%.*}" -eq 420 ] || die "power limit is $pl W, not 420"
 load=$(cut -d' ' -f1 /proc/loadavg)
 awk -v l="$load" 'BEGIN{exit !(l < 1.0)}' || die "load average is $load"
-pgrep -x llama-server >/dev/null && die "a llama-server is running"
+python3 bench/own_signal.py --any-named llama-server > /dev/null || die "a llama-server is running"
 command -v fincore >/dev/null || die "fincore (util-linux-extra) is missing"
 [ -x /usr/bin/time ] || die "GNU time is missing"
 
-BENCH_TELEMETRY_OUT=$OUT/telemetry.csv taskset -c "$TELE_CPU" chrt -i 0 \
-  bash bench/gpu_telemetry.sh raw 1 l2 > "$OUT/telemetry.start" 2>&1 &
+BENCH_TELEMETRY_OUT=$OUT/telemetry.csv bash -c 'python3 bench/own_signal.py --record "$0" "$1" $$ || exit 125; shift; exec "$@"' "$IDS/tele" tele \
+  taskset -c "$TELE_CPU" chrt -i 0 bash bench/gpu_telemetry.sh raw 1 l2 > "$OUT/telemetry.start" 2>&1 &
 TELE=$!
 sleep 3
 [ -s "$OUT/telemetry.csv" ] || die "the telemetry sampler wrote nothing: $(cat "$OUT/telemetry.start")"
@@ -129,7 +139,9 @@ for r in "${!ROUNDS[@]}"; do
     t0=$(date -Iseconds)
     # setsid makes the child a process-group leader, so an interrupt can end
     # time, timeout and llama-bench together rather than orphan the last two.
-    setsid /usr/bin/time -f '%e %F %R %M' -o "$OUT/$tag.time" timeout "$TIMEOUT_S" "${argv[@]}" \
+    rm -f "$IDS/child"
+    setsid bash -c 'python3 bench/own_signal.py --record "$0" "$1" $$ || exit 125; shift; exec "$@"' "$IDS/child" child \
+      /usr/bin/time -f '%e %F %R %M' -o "$OUT/$tag.time" timeout "$TIMEOUT_S" "${argv[@]}" \
       > "$OUT/$tag.jsonl" 2> "$OUT/$tag.err" &
     CHILD=$!
     wait "$CHILD"; rc=$?

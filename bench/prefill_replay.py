@@ -661,9 +661,10 @@ class Replay:
     def request(self, item: dict, kind: str, max_tokens: int, timeout: float, **extra) -> dict:
         """Send one request, record it; after a failure the server is replaced."""
         self.check_driver()
-        if self.proc.poll() is not None:
+        # read from the server's pidfd, never by a poll that reaps it (bench/retest_runner.py `server_exited`)
+        if self.runner.server_exited(self.proc):
             # it died between requests: no request is charged with it
-            self.stop(f"exited with {self.proc.returncode} between requests")
+            self.stop(f"exited with {self.runner.server_returncode(self.proc)} between requests")
             self.restart_or_stop()
         self.seq += 1
         body = request_body(self.runner, item["system"], item["user"], max_tokens)
@@ -696,14 +697,14 @@ class Replay:
             self.write_row(row)
             return row
         row.update(outcome=None, error=res["error"], http_status=res["status"])
-        if res["kind"] == "http" and self.proc.poll() is None:
+        if res["kind"] == "http" and not self.runner.server_exited(self.proc):
             row["outcome"] = "http_error"
             row.update(wait_task_facts(self.log, offset, timeout=0.5))
             self.write_row(row)
             return row
         died = self.wait_death(self.a.death_wait_s if res["kind"] != "timeout" else 0.0)
         if died:
-            row["exit_code"] = self.proc.returncode
+            row["exit_code"] = self.runner.server_returncode(self.proc)
             row["t_death_unix"] = died
         teardown = self.stop(f"{'died' if died else res['kind']} at seq {self.seq}")
         row["teardown_settled"] = teardown.get("settled")
@@ -761,7 +762,7 @@ class Replay:
     def wait_death(self, wait_s: float) -> float | None:
         t0 = time.monotonic()
         while True:
-            if self.proc.poll() is not None:
+            if self.runner.server_exited(self.proc):
                 return time.time()
             if time.monotonic() - t0 >= wait_s:
                 return None
@@ -887,6 +888,8 @@ def main(argv: list[str]) -> int:
                "chunk_overhead": CHUNK_OVERHEAD, "filler_seed": FILLER_SEED,
                "t_start_unix": time.time(), "python": sys.version}
     (out / "replay_env.json").write_text(json.dumps(env_rec, indent=1))
+    # the wrapper its servers are started through, apart from their argv (bench/retest_runner.py `own_spawn`)
+    runner.record_launcher(out)
     rp = Replay(a, runner, out)
     code, reason = 0, None
     try:

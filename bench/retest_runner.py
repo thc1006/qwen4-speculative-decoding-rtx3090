@@ -104,6 +104,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import select
 from pathlib import Path
 
 # --------------------------------------------------------------- config ----
@@ -2339,9 +2340,9 @@ def wait_health(port: int, timeout: float = 300.0,
     while time.perf_counter() - t0 < timeout:
         # Liveness BEFORE readiness. The other order accepts a 200 from whatever
         # happens to own the port, including a server this run did not start.
-        if proc is not None and proc.poll() is not None:
+        if proc is not None and server_exited(proc):
             raise RuntimeError(
-                f"llama-server exited with code {proc.returncode} after "
+                f"llama-server exited with code {server_returncode(proc)} after "
                 f"{time.perf_counter() - t0:.1f}s without becoming healthy")
         try:
             with urllib.request.urlopen(url, timeout=3) as r:
@@ -2349,9 +2350,9 @@ def wait_health(port: int, timeout: float = 300.0,
                     return time.perf_counter() - t0
         except Exception:  # noqa: BLE001
             pass
-        if proc is not None and proc.poll() is not None:
+        if proc is not None and server_exited(proc):
             raise RuntimeError(
-                f"llama-server exited with code {proc.returncode} after "
+                f"llama-server exited with code {server_returncode(proc)} after "
                 f"{time.perf_counter() - t0:.1f}s without becoming healthy")
         time.sleep(0.5)
     raise RuntimeError(f"llama-server not ready after {timeout}s")
@@ -2488,10 +2489,117 @@ def start_server(extra: list[str], log_path: Path,
             f"port {PORT} already has a listener. Refusing to start: a stale "
             f"server there would answer /health and this arm-run would measure "
             f"it while the manifest recorded the binary and models below.")
-    proc = subprocess.Popen(cmd, env=env, stdout=log_path.open("w"),
-                            stderr=subprocess.STDOUT, preexec_fn=os.setsid)
+    return own_spawn(cmd, env, log_path)
+
+
+# Every server is this runner's own child, started through bench/pdeath_exec.py, which asks the kernel to kill it
+# when the thread that started it exits and then execs the server's argv in place. The recorded argv is the
+# server's alone; the wrapper is recorded apart, in OUT/server_launcher.txt (`record_launcher`).
+PDEATH_EXEC = Path(__file__).resolve().parent / "pdeath_exec.py"
+SERVER_LAUNCHER = [sys.executable, "-I", "-S", str(PDEATH_EXEC)]
+# where each server's identity (pid, pidfd inode) goes as it starts, for the driver's cleanup and its leak check:
+# bench/own_signal.py's `PID INO WHAT` lines
+OWNED = os.environ.get("BENCH_OWNED", "").strip()
+
+
+# how long own_spawn waits for a server's wrapper to record it
+RECORD_WAIT_S = 30
+
+
+def own_spawn(cmd: list[str], env: dict, log_path: Path) -> subprocess.Popen:
+    """Start cmd as this runner's own child, in a session of its own, from the main thread (PR_SET_PDEATHSIG
+    follows the creating thread, not the process), through PDEATH_EXEC; open its pidfd before anything can reap
+    it, and record its identity. The pidfd is how it is watched and signalled from then on (`server_exited`,
+    `stop_server`); it is reaped by `reap_server` alone. No preexec_fn: it is not thread-safe."""
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError(f"a server is started from thread {threading.current_thread().name!r}: PR_SET_PDEATHSIG "
+                           f"would follow that thread, not the runner, so servers are started from the main thread")
+    rec = ["--record", OWNED] if OWNED else []
+    with log_path.open("w") as log:
+        proc = subprocess.Popen([*SERVER_LAUNCHER, str(os.getpid()), *rec, "--", *cmd], env=env, stdout=log,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+    # the pid is this runner's unreaped child's, so the pidfd names that process and no other
+    proc._pidfd = os.pidfd_open(proc.pid)  # type: ignore[attr-defined]
+    proc._ino = os.fstat(proc._pidfd).st_ino  # type: ignore[attr-defined]
+    proc._reaped = False  # type: ignore[attr-defined]
+    proc._own_session = True  # type: ignore[attr-defined]
     proc._cmd = cmd  # type: ignore[attr-defined]
+    if OWNED:
+        # the wrapper records the process itself, before its exec: this runner goes on only once it has, so no
+        # server of its runs unrecorded while the runner does anything else (a cleanup that stops the runner here
+        # finds the record all the same: the wrapper, in a session of its own, is not stopped with it)
+        line = f"{proc.pid} {proc._ino} server"
+        end = time.monotonic() + RECORD_WAIT_S
+
+        def recorded() -> bool:
+            try:
+                return line in Path(OWNED).read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError:
+                return False
+        while not recorded():
+            if server_exited(proc) or time.monotonic() > end:
+                # ended and reaped before the refusal: a wrapper left running could still exec a server that no
+                # record names and no reference reaches
+                try:
+                    signal.pidfd_send_signal(proc._pidfd, signal.SIGKILL)  # type: ignore[attr-defined]
+                except ProcessLookupError:
+                    pass
+                server_exited(proc, 15)
+                reap_server(proc)
+                raise RuntimeError(f"the server {proc.pid} did not record itself in {OWNED}")
+            time.sleep(0.005)
     return proc
+
+
+def record_launcher(out: Path) -> None:
+    """The wrapper every server is started through, in OUT/server_launcher.txt: apart from the servers' recorded
+    argv, which stays each server's own, and apart from the manifest, whose fields earlier runs pin."""
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "server_launcher.txt").write_text(
+        f"{Path(SERVER_LAUNCHER[0]).name} {' '.join(SERVER_LAUNCHER[1:3])} bench/pdeath_exec.py RUNNER_PID "
+        f"[--record BENCH_OWNED] -- SERVER_ARGV\nsha256 {hashlib.sha256(PDEATH_EXEC.read_bytes()).hexdigest()}\n")
+
+
+def server_exited(proc: subprocess.Popen, timeout: float = 0.0) -> bool:
+    """Whether the server has exited, read from its pidfd without reaping it (waiting up to timeout s): its pid,
+    and the session and group ids that are its pid, stay its own until `reap_server`."""
+    if getattr(proc, "_reaped", False):
+        return True
+    fd = getattr(proc, "_pidfd", None)
+    if fd is None:
+        raise RuntimeError("a server not started by own_spawn: it has no pidfd")
+    p = select.poll()
+    p.register(fd, select.POLLIN)
+    return bool(p.poll(max(0, int(timeout * 1000))))
+
+
+def reap_server(proc: subprocess.Popen) -> int | None:
+    """Reap an exited server, after ending what its group still holds (a child it forked holding a connection):
+    until the reap the group's id is the exited leader's pid, which no other process can take. Its return code."""
+    if getattr(proc, "_reaped", False):
+        return proc.returncode
+    # The group is ended only while its leader is this runner's own unreaped child: started with
+    # start_new_session=True, so its pgid is its pid; exited (its pidfd readable) and not yet reaped (Popen's
+    # returncode None), so the zombie still holds that pid, and POSIX does not reuse a process ID, which is also
+    # the ID of a process group, while the group exists (POSIX.1-2017, Base Definitions 4.17, "Process ID Reuse").
+    # After proc.wait() reaps it, killpg is never called: the pid, and with it the group ID, may then be another's.
+    if not (server_exited(proc) and proc.returncode is None and getattr(proc, "_own_session", False)):
+        raise RuntimeError("a group is ended only while its leader is an exited, unreaped child in a session of "
+                           "its own")
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    rc = proc.wait()
+    proc._reaped = True  # type: ignore[attr-defined]
+    os.close(proc._pidfd)  # type: ignore[attr-defined]
+    proc._pidfd = None  # type: ignore[attr-defined]
+    return rc
+
+
+def server_returncode(proc: subprocess.Popen) -> int | None:
+    """The server's return code once it has exited (reaped then), else None."""
+    return reap_server(proc) if server_exited(proc) else None
 
 
 def _argv_int(cmd: list, flag: str) -> int | None:
@@ -2621,18 +2729,23 @@ def stop_server(proc: subprocess.Popen, baseline_mib: int | None = None,
     a late teardown is the difference between an arm running and an arm
     crashing.
     """
-    # The server leads a session of its own (os.setsid), so its process group's id is its pid. The group
-    # is signalled by that id: os.getpgid(proc.pid) raises once the server has died and been reaped (a
-    # request timeout polls it), which left a child it forked, in its group, holding the connection.
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(timeout=30)
-    except Exception:  # noqa: BLE001
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait(timeout=15)
-        except Exception:  # noqa: BLE001
-            pass
+    # The server leads a session of its own, so its process group's id is its pid, and until `reap_server`
+    # reaps it that pid is its own: the group is signalled by that id only while the leader is this runner's
+    # unreaped child (a child it forked holds a connection there); the group's signal reaches the leader too. It
+    # is watched through its pidfd and reaped by `reap_server` alone, never by a poll.
+    if not getattr(proc, "_reaped", False):
+        for sig, wait_s in ((signal.SIGTERM, 30), (signal.SIGKILL, 15)):
+            if server_exited(proc):
+                break
+            # once: the leader is in its group, and llama-server reads a second SIGTERM as "terminating immediately"
+            # (tools/server/server.cpp, std::_Exit(1)), so a signal sent to it twice ends it un-gracefully
+            try:
+                os.killpg(proc.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+            server_exited(proc, wait_s)
+        if server_exited(proc):
+            reap_server(proc)
     # Settled means THIS run gave its memory back, not that the card is idle.
     # The first version compared against an absolute 2048 MiB, so anything else
     # using the GPU - another project's server on a shared box - made every
@@ -2982,11 +3095,7 @@ def stream_server_gone(proc: subprocess.Popen) -> bool:
     """After a broken stream: whether its server exits within BENCH_STREAM_EXIT_WAIT_S
     (a server that crashed closes the connection as it dies, and may be reaped a
     moment later)."""
-    try:
-        proc.wait(timeout=STREAM_EXIT_WAIT_S)
-        return True
-    except subprocess.TimeoutExpired:
-        return False
+    return server_exited(proc, STREAM_EXIT_WAIT_S)
 
 
 def record_json(rec) -> str:
@@ -3275,7 +3384,7 @@ def run_prompt_set(arm: str, rep: int,
                 # A server death is a finding, not a harness failure: record
                 # where it happened and move on to the next arm.
                 crashed = {"tag": tag, "error": f"{type(e).__name__}: {e}",
-                           "returncode": proc.poll()}
+                           "returncode": server_returncode(proc)}
                 print(f"    [{arm} rep{rep} {tag:13s}] SERVER DIED: "
                       f"{type(e).__name__}", flush=True)
                 break
@@ -3314,7 +3423,7 @@ def run_prompt_set(arm: str, rep: int,
                 # the batch fails for the same reason and would bury it.
                 if crashed is None:
                     crashed = {"tag": tag, "error": f"{type(e).__name__}: {e}",
-                               "returncode": proc.poll()}
+                               "returncode": server_returncode(proc)}
                 print(f"    [{arm} rep{rep} {tag:13s}] REQUEST FAILED: "
                       f"{type(e).__name__}", flush=True)
                 continue
@@ -3714,7 +3823,7 @@ def run_arm(arm: str, rep: int) -> dict:
                     "vram_temp_after": vram_temp(),
                     "server_log": str(log_path.relative_to(OUT)),
                     "crashed": {"tag": "__startup__", "error": f"{type(e).__name__}: {e}",
-                                "returncode": proc.poll()},
+                                "returncode": server_returncode(proc)},
                     "rows": []}
         crashed = None
         # full-shape warm-up: same length as the measured requests, so the
@@ -3746,7 +3855,7 @@ def run_arm(arm: str, rep: int) -> dict:
                     "vram_temp_after": vram_temp(),
                     "server_log": str(log_path.relative_to(OUT)),
                     "crashed": {"tag": "__warmup__", "error": f"{type(e).__name__}: {e}",
-                                "returncode": proc.poll()},
+                                "returncode": server_returncode(proc)},
                     "rows": []}
         off_before = _wall_offset()
         try:
@@ -4217,7 +4326,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                     except Exception as e:  # noqa: BLE001
                         inst["warmup"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
                         # a warm-up unanswered while its server lives is a hang too
-                        if _is_timeout(e) and proc.poll() is None:
+                        if _is_timeout(e) and not server_exited(proc):
                             # g_hang stops it: the `finally` below has no server left to stop
                             hung, proc = proc, None
                             g_hang(res, results, arm, rep, "__warmup__", attempt, k, hung, inst, inst_rows,
@@ -4230,7 +4339,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                     srec, serr = k_settle(arm, rep, k, hardcap, streamed)
                     kr["settlings"].append(srec)
                     if serr is not None:
-                        if _is_timeout(serr) and proc.poll() is None:
+                        if _is_timeout(serr) and not server_exited(proc):
                             # a hang stops the run, as one in an arm-run does
                             proc, hung = None, proc
                             k_write(kr)
@@ -4276,7 +4385,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                     else:
                         r = e.partial
                 except Exception as e:  # noqa: BLE001
-                    if _is_timeout(e) and proc.poll() is None:
+                    if _is_timeout(e) and not server_exited(proc):
                         hung, proc = proc, None
                         g_hang(res, results, arm, rep, tag, attempt, k, hung, inst, inst_rows, limit, timeout,
                                t_req0, mem_before)
@@ -4310,7 +4419,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
             # a crash: the server stopped, its log and kernel log read, the gate run
             t_crash = time.perf_counter()
             pid = proc.pid
-            rc = proc.poll()
+            rc = server_returncode(proc)
             if kr is not None:
                 kr["stops"].append({"instance": k, "t": time.monotonic(), "why": phase})
             inst["teardown"] = _g_stop(proc, mem_before)
@@ -4761,7 +4870,7 @@ def run_arm_p(arm: str, rep: int, results: list) -> dict:
                               "requests": n, "in_flight": max_client_requests_in_flight([g for g in got if g["ok"]])}
             if not all(g["ok"] for g in got):
                 inst["warmup"]["errors"] = [g["error"] for g in got if not g["ok"]]
-            if any(g.get("timeout") for g in got) and proc.poll() is None:
+            if any(g.get("timeout") for g in got) and not server_exited(proc):
                 hung, proc = proc, None
                 pool.shutdown(wait=False, cancel_futures=True)
                 g_hang(res, results, arm, rep, "__warmup__", 1, 1, hung, inst, rows, REQUEST_TIMEOUT_DEFAULT,
@@ -4817,7 +4926,7 @@ def run_arm_p(arm: str, rep: int, results: list) -> dict:
                         return
                     except Exception as e:  # noqa: BLE001
                         stop.set()
-                        kind = "hang" if _is_timeout(e) and live.poll() is None else "crash"
+                        kind = "hang" if _is_timeout(e) and not server_exited(live) else "crash"
                         with lock:
                             failed.append({"tag": tag, "slot": slot, "kind": kind, "t_req0": t_req0,
                                            "error": f"{type(e).__name__}: {e}"})
@@ -4899,7 +5008,7 @@ def p_crash(res: dict, results: list, arm: str, rep: int, proc, inst: dict, rows
     prompt tokens of every request the log shows was sent after the warm-ups, the class by
     `p_crash_class`; the record written, then the crash gate run (a failure stops the run, exit 3)."""
     pid = proc.pid
-    rc = proc.poll()
+    rc = server_returncode(proc)
     inst["teardown"] = _g_stop(proc, mem_before)
     inst["wall_offset_end"] = _wall_offset()
     lp = OUT / inst["server_log"]
@@ -5530,7 +5639,7 @@ def k_settle_crash(arm: str, rep: int, k: int, proc, inst: dict, mem_before, pha
     again, at most RESTARTS times (BENCH_K_SETTLE's last number, analysis/k2_predictions.py's
     SETTLE_RESTARTS): the crash after them stops the run as Phase M's load failure does
     (LOAD_STOPPED.json, exit 5)."""
-    pid, rc = proc.pid, proc.poll()
+    pid, rc = proc.pid, server_returncode(proc)
     kr["stops"].append({"instance": k, "t": time.monotonic(), "why": f"settling {phase}"})
     inst["teardown"] = _g_stop(proc, mem_before)
     kr["limit_reads"].append(k_limit_read(f"{OUT.name} {arm} rep{rep} s{k} after its stop"))
@@ -6137,6 +6246,7 @@ def main() -> None:
         "nvidia_smi": nvidia_smi(),
     }
     (OUT / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    record_launcher(OUT)
     print(json.dumps({k: v for k, v in manifest.items() if k != "arms"}, indent=2))
 
     results = []

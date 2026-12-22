@@ -140,31 +140,37 @@ done
 PRE=$(mktemp -d)
 PIDS=$PRE/.pids
 declare -A WAITPID=()
+# spawn NAME CMD...: CMD runs as the leader of a new session; before it execs, it records its own identity
+# (pid and pidfd inode, bench/own_signal.py) in $PIDS/NAME, so every later signal names that process and no
+# other, never by its session, its name or its environment. stop NAME signals that process and its descendants
+# in its session (`own_signal.py --stop`), each pinned by a pidfd; a process that left the session (the
+# runner's servers, each in a session of its own) is stopped from its own record.
+OWN=bench/own_signal.py
 spawn() {
   local name=$1; shift
   rm -f "$PIDS/$name"
-  setsid -w bash -c 'echo $$ > "$0" && exec "$@"' "$PIDS/$name" "$@" < /dev/null &
+  setsid -w bash -c 'python3 "$1" --record "$0" "$2" $$ || exit 125; shift 2; exec "$@"' \
+    "$PIDS/$name" "$OWN" "$name" "$@" < /dev/null &
   WAITPID[$name]=$!
   local i
   for i in $(seq 1 50); do [ -s "$PIDS/$name" ] && return 0; sleep 0.1; done
-  pkill -KILL -P "${WAITPID[$name]}" 2>/dev/null
-  kill "${WAITPID[$name]}" 2>/dev/null
+  # our own job, still in this shell's table, so its pid is still its own
+  jobs -rp | grep -qx "${WAITPID[$name]}" && kill -KILL "${WAITPID[$name]}" 2>/dev/null
   return 1
 }
-alive() { [ -s "$PIDS/$1" ] && pgrep -s "$(cat "$PIDS/$1")" >/dev/null 2>&1; }
-# stop NAME: TERM the session, KILL what is left after 120 s (the replay's TERM
-# handler stops its server: 30 s for a TERM, 15 for a KILL, 60 for the memory)
+# alive NAME: the recorded process runs (its pid and inode both)
+alive() { local p i w; [ -s "$PIDS/$1" ] && read -r p i w < "$PIDS/$1" && python3 "$OWN" --alive "$p" "$i" 2>/dev/null; }
+# pid_of NAME: the recorded pid, for a message
+pid_of() { local p i w; read -r p i w < "$PIDS/$1" 2>/dev/null; echo "$p"; }
+# stop NAME: TERM the tree (and continue it: the cleanup may have stopped it), KILL what is left after
+# 120 s (the replay's TERM handler stops its server: 30 s for a TERM, 15 for a KILL, 60 for the memory)
 stop() {
-  local name=$1 sid i
-  if [ -s "$PIDS/$name" ]; then
-    sid=$(cat "$PIDS/$name")
-    pkill -TERM -s "$sid" 2>/dev/null
-    pkill -CONT -s "$sid" 2>/dev/null   # a session the cleanup stopped
-    for i in $(seq 1 1200); do pgrep -s "$sid" >/dev/null 2>&1 || break; sleep 0.1; done
-    pkill -KILL -s "$sid" 2>/dev/null
-  fi
+  local name=$1
+  [ -s "$PIDS/$name" ] && python3 "$OWN" --stop 120 "$PIDS/$name" > /dev/null 2>&1
   [ -n "${WAITPID[$name]:-}" ] && wait "${WAITPID[$name]}" 2>/dev/null
   unset "WAITPID[$name]"
+  # kept, apart, for the leak check at the end
+  mkdir -p "$PIDS/.stopped" && [ -e "$PIDS/$name" ] && mv -f "$PIDS/$name" "$PIDS/.stopped/$name.$(date +%s%N)"
   rm -f "$PIDS/$name"
 }
 
@@ -287,18 +293,19 @@ cleanup() {
   # the replay stopped where it is first, so it sends nothing more; then the
   # clock or the offsets, before anything else that could keep the card in the
   # run's state; then its TERM
-  [ "$ARMED" = 1 ] && [ -s "$PIDS/replay" ] && pkill -STOP -s "$(cat "$PIDS/replay")" 2>/dev/null
+  [ "$ARMED" = 1 ] && [ -s "$PIDS/replay" ] && python3 "$OWN" --tree STOP "$PIDS/replay" > /dev/null 2>&1
   restore_clocks
   restore_offsets
   if [ "$ARMED" = 1 ]; then
     [ -e "$PIDS/replay" ] && stop replay
-    for p in $(pgrep -x llama-server); do
-      if tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -q "^BENCH_OUT=$OUT/"; then
-        echo "cleanup: stopping llama-server $p that this run started" >&2
-        kill -TERM "$p" 2>/dev/null; sleep 10; kill -KILL "$p" 2>/dev/null
-      fi
-    done
+    # a server the replay left: from the runner's own record of what it started
+    [ -e "$PIDS/servers" ] && python3 "$OWN" --stop 10 "$PIDS/servers" >&2
     [ -e "$PIDS/tele" ] && stop tele
+    # the leak check: any process a record here names that still runs
+    if ! left=$(python3 "$OWN" --living "$PIDS"/* "$PIDS"/.stopped/* 2>&1); then
+      echo "cleanup: still running after the cleanup: $left" >&2
+      echo "$left" > "$OUT/LEAKED.txt"
+    fi
     timeout "$OBS_TIMEOUT" sudo -n journalctl -k --since "$T_START" --no-pager -o short-iso > "$OUT/kernel.log" 2>&1 \
       || echo "KERNEL LOG UNAVAILABLE" > "$OUT/kernel.log"
     timeout "$OBS_TIMEOUT" bash bench/gpu_state.sh > "$OUT/gpu_state_end.txt" 2>&1
@@ -347,7 +354,7 @@ pl=$(nvidia-smi --query-gpu=power.limit --format=csv,noheader,nounits | head -1)
 [ "${pl%.*}" -eq 420 ] || die "power limit is $pl W, not 420"
 load=$(cut -d' ' -f1 /proc/loadavg)
 awk -v l="$load" 'BEGIN{exit !(l < 1.0)}' || die "load average is $load"
-pgrep -x llama-server >/dev/null && die "a llama-server is running"
+python3 bench/own_signal.py --any-named llama-server > /dev/null || die "a llama-server is running"
 ss -ltn "sport = :$BENCH_PORT" | grep -q LISTEN && die "port $BENCH_PORT is in use"
 quiet=$(timeout "$OBS_TIMEOUT" python3 bench/quiet_host.py --driver $$ 2>&1 < /dev/null)
 [ $? = 0 ] || die "the host is not quiet, outside this driver: $(echo "$quiet" | sed 's/$/;/' | tr '\n' ' ')"
@@ -444,7 +451,7 @@ sleep 2
 LOCKARGS=()
 for T in "${TAKEN[@]}"; do LOCKARGS+=(--lock "$T"); done
 echo "[$(date +%T)] replay: ${ARGS[*]}"
-spawn replay env -i "${RUNNER_ENV[@]}" REPLAY_LOCK_PID=$$ taskset -c "$CLIENT_CPUS" \
+spawn replay env -i "${RUNNER_ENV[@]}" BENCH_OWNED="$PIDS/servers" REPLAY_LOCK_PID=$$ taskset -c "$CLIENT_CPUS" \
   python3 bench/prefill_replay.py --out "$OUT" "${LOCKARGS[@]}" --crash-gate "$GATE" \
   ${LGC:+--locked-clocks "$LGC"} ${ZEROED:+--offsets-zeroed "$ZEROED"} "${ARGS[@]}" > "$OUT/replay.console" 2>&1 || die "the replay did not start"
 wait "${WAITPID[replay]}"; rc=$?

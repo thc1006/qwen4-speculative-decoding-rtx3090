@@ -44,6 +44,7 @@ import fake_k_card as FC  # noqa: E402
 import k2_predictions as K2  # noqa: E402
 import k_control as KC  # noqa: E402
 import k_marks as KM  # noqa: E402
+import own_signal as OWNS  # noqa: E402
 import k_nvml as KN  # noqa: E402
 import k_plan as KP  # noqa: E402
 import k_power as KPW  # noqa: E402
@@ -455,19 +456,35 @@ class ThePower(unittest.TestCase):
                 self.assertEqual((rc, setter.called), (2, False) if refused else (0, True))
         self.assertIn("refused: a server of this run is alive", (run / "power.txt").read_text())
 
-    def test_this_runs_servers_are_found_by_their_environment(self):
+    def test_this_runs_servers_are_the_runners_records_that_still_run(self):
+        # what the runner recorded as it started each (BENCH_OWNED), with the state read with the pid pinned;
+        # one that ended and one whose recorded inode is not its own are not this run's (a decoy the runner did not
+        # record, of the same name and BENCH_OUT, is tests/test_bench_descent.py's)
         t = TG.scratch()
-        proc = t / "proc"
-        for pid, comm, out, state in ((11, "llama-server", t / "run" / "b01", "S"),
-                                      (12, "llama-server", t / "other" / "b01", "S"),
-                                      (13, "python3", t / "run" / "b01", "S"),
-                                      (14, "llama-server", t / "run" / "b02", "T")):
-            d = proc / str(pid)
-            d.mkdir(parents=True)
-            (d / "comm").write_text(comm + "\n")
-            (d / "environ").write_bytes(f"A=1\0BENCH_OUT={out}\0".encode())
-            (d / "stat").write_text(f"{pid} (x) {state} 1 1\n")
-        self.assertEqual(sorted(KPW.run_servers(t / "run", proc)), [(11, "S"), (14, "T")])
+        owned = t / "servers"
+        procs = [subprocess.Popen(["sleep", "300"], start_new_session=True) for _ in range(4)]
+        fds = [os.pidfd_open(x.pid) for x in procs]
+        try:
+            live, stopped, ended, stale = procs
+            for x in (live, stopped, ended):
+                OWNS.record(owned, "server", x.pid)
+            with open(owned, "a") as f:
+                f.write(f"{stale.pid} {os.fstat(fds[3]).st_ino + 1} server\n")
+            signal.pidfd_send_signal(fds[1], signal.SIGSTOP)
+            signal.pidfd_send_signal(fds[2], signal.SIGKILL)
+            ended.wait(10)
+            TG.wait_until(lambda: open(f"/proc/{stopped.pid}/stat").read().split(") ")[1][0] == "T", 10)
+            self.assertEqual(sorted(KPW.run_servers(t / "run", owned=str(owned))), sorted([(live.pid, "S"), (stopped.pid, "T")]))
+            with mock.patch.dict(os.environ, {"BENCH_OWNED": str(owned)}):
+                self.assertEqual(len(KPW.run_servers(t / "run")), 2)
+            with mock.patch.dict(os.environ, {"BENCH_OWNED": ""}):
+                self.assertEqual(KPW.run_servers(t / "run"), [])
+        finally:
+            for x, fd in zip(procs, fds):
+                with contextlib.suppress(ProcessLookupError):
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+                os.close(fd)
+                x.wait(10)
 
     def test_a_read_that_could_not_be_made_exits_3(self):
         c = Card()
@@ -1397,6 +1414,24 @@ class LateSetRun(FakeRun):
 class TheOrphanedSet(unittest.TestCase):
     """H1: a set left running by a driver killed mid-change cannot follow the sampler's restore."""
 
+    def test_a_restore_does_not_record_itself_and_a_set_does(self):
+        # the sampler ends the sets of the run that recorded themselves (`end_sets`): a restore, the driver's own
+        # or the sampler's, must not be one of them, or the sampler would end the driver's restore in progress
+        c = Card()
+        c.put(power_limit="420.00", enforced="420.00")
+        run_dir = c.t / "run"
+        run_dir.mkdir()
+        p = subprocess.run([PY, str(FAKE), "power", "set", "420", "--run", str(run_dir), "--label", "restore",
+                            "--restore"], env=c.env(), capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(KPW.sets_file(run_dir).exists(), "a restore recorded itself as a set")
+        q = subprocess.Popen([PY, str(FAKE), "power", "set", "420", "--run", str(run_dir), "--label", "b"],
+                             env=c.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        out, err = q.communicate(timeout=60)
+        self.assertEqual(q.returncode, 0, out + err)
+        recs = OWNS.read([KPW.sets_file(run_dir)])
+        self.assertEqual([(pid, what) for pid, _, what in recs], [(q.pid, "set")])
+
     def test_a_set_checks_its_driver_before_each_try(self):
         c = Card()
         clk = Clock()
@@ -1433,7 +1468,7 @@ class TheOrphanedSet(unittest.TestCase):
                                   env=c.env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             self.assertTrue(TG.wait_until(lambda: "pl 280" in c.get("order.log"), 30))
-            self.assertIn(orphan.pid, KPW.run_sets(run_dir))
+            self.assertIn(orphan.pid, [p for p, _, _ in KPW.run_sets(run_dir)])
             with mock.patch.dict(os.environ, {"FAKE_CARD_STATE": str(c.state)}):
                 s = KS.Sampler(run_dir, TheSampler.gone_driver(self), FC.Card(), run=FakeRun(c),
                                power_kw={"wait_s": 2, "poll_s": 0.01})
@@ -1464,21 +1499,28 @@ class TheOrphanedSet(unittest.TestCase):
         self.assertEqual(c.get("power_limit"), "420.00")
         self.assertIn("sampler restore again", (run_dir / "SAMPLER_RESTORED").read_text())
 
-    def test_the_sets_are_found_by_position(self):
+    def test_the_sets_are_those_that_recorded_themselves_and_still_run(self):
+        # a set records its own identity as it starts (`sets_file`); one that ended is not a set left running,
+        # and a process whose command line reads as a set of this run, unrecorded, is not one
         t = TG.scratch()
-        proc = t / "proc"
         run = t / "run"
         run.mkdir()
-        for pid, argv in ((21, ["python3", "bench/k_power.py", "set", "280", "--run", str(run), "--label", "b"]),
-                          (22, ["python3", "bench/k_power.py", "set", "420", "--run", str(run), "--restore"]),
-                          (23, ["timeout", "300", "python3", "bench/k_power.py", "set", "280", "--run", str(run)]),
-                          (24, ["python3", "bench/k_power.py", "set", "280", "--run", str(t / "other")]),
-                          (25, ["python3", "bench/k_power.py", "read", "280", "--run", str(run)]),
-                          (26, ["bash", "-c", f"bench/k_power.py set --run {run}"])):
-            d = proc / str(pid)
-            d.mkdir(parents=True)
-            (d / "cmdline").write_bytes(("\0".join(argv) + "\0").encode())
-        self.assertEqual(KPW.run_sets(run, proc), [21])
+        procs = [subprocess.Popen(["sleep", "300"], start_new_session=True) for _ in range(2)]
+        fds = [os.pidfd_open(x.pid) for x in procs]
+        try:
+            live, ended = procs
+            for x in procs:
+                OWNS.record(KPW.sets_file(run), "set", x.pid)
+            signal.pidfd_send_signal(fds[1], signal.SIGKILL)
+            ended.wait(10)
+            self.assertEqual([p for p, _, _ in KPW.run_sets(run)], [live.pid])
+            self.assertEqual(KPW.run_sets(t / "other"), [])
+        finally:
+            for x, fd in zip(procs, fds):
+                with contextlib.suppress(ProcessLookupError):
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+                os.close(fd)
+                x.wait(10)
 
 
 class TheArmRunsCount(unittest.TestCase):
@@ -1627,6 +1669,8 @@ ORPHAN = """  fakesrv) echo 2 > "@STATE@/fake_running_server"; exit 1 ;;
   gssilent) touch "@STATE@/gs_silent"; exit 1 ;;
   orphan) setsid "@STATE@/../fakebin/llama-server" orphan < /dev/null > /dev/null 2>&1 &
           for i in $(seq 1 50); do [ -s "@STATE@/orphan_pid" ] && break; sleep 0.1; done
+          # recorded, as the runner records each server it starts (BENCH_OWNED)
+          python3 bench/own_signal.py --record "$BENCH_OWNED" server "$(cat "@STATE@/orphan_pid")"
           echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
 """
 
@@ -1655,9 +1699,9 @@ class KDKit(TM.MDKit):
         for rel, old, new in (("bench/run_d.sh", "K_FLOOR_S=$(kp FLOOR_S)", "K_FLOOR_S=0.2"),
                               ("bench/k_power.py", "P8_WAIT_S = K2.P8_WAIT_S", "P8_WAIT_S = 1.0"),
                               ("bench/k_power.py", "RESTORE_WAIT_S = 30.0", "RESTORE_WAIT_S = 1.0"),
-                              ("bench/k_power.py", '    want = f"BENCH_OUT={os.path.realpath(run_dir)}/".encode()\n',
+                              ("bench/k_power.py", '    path = owned or os.environ.get("BENCH_OWNED", "").strip()\n',
                                FAKE_RUNNING.replace("@STATE@", str(self.state))
-                               + '    want = f"BENCH_OUT={os.path.realpath(run_dir)}/".encode()\n'),
+                               + '    path = owned or os.environ.get("BENCH_OWNED", "").strip()\n'),
                               ("bench/gpu_state.sh", "set -u\n", "set -u\n" + GS_FLAGS.replace("@STATE@", str(self.state))),
                               ("bench/k_power.py", "LIMIT_WAIT_S = K2.LIMIT_WAIT_S", "LIMIT_WAIT_S = 1.0"),
                               ("bench/k_power.py", "LIMIT_POLL_S = K2.LIMIT_POLL_S", "LIMIT_POLL_S = 0.1")):
@@ -1952,7 +1996,7 @@ class TheDriverRunsK1(unittest.TestCase):
 
                 def then(proc, sig=sig, k=k):
                     out = TG.wait_until(lambda: k.runs(), 5) and k.runs()[0]
-                    signal_descendant(int((out / ".pids" / "ksampler").read_text()), sig)
+                    OWNS.send(*(out / ".pids" / "ksampler").read_text().split()[:2], sig)
                 p, out = self.drive(k, modes={"b02": "sleep"}, on_start=self.when_running(k, then))
                 self.assertEqual(p.returncode, 2, p.stderr)
                 self.assertIn(why, (out / "STOPPED.txt").read_text())
@@ -1961,8 +2005,8 @@ class TheDriverRunsK1(unittest.TestCase):
 
     def test_the_limit_is_not_set_while_a_server_of_the_run_lives(self):
         k = KDKit()
-        # the kit's pgrep answers for its own fake server alone, so the driver's cleanup never finds this
-        # one by name: drive stops it, from below
+        # the fake runner records the orphaned server as the runner records each server it starts (BENCH_OWNED);
+        # the driver refuses the limit while it lives and its cleanup ends it from that record
         p, out = self.drive(k, modes={"b01": "orphan"})
         self.assertEqual(p.returncode, 2, p.stderr)
         self.assertIn("a llama-server of this run is alive; the limit is set only with none",
@@ -1970,8 +2014,10 @@ class TheDriverRunsK1(unittest.TestCase):
         self.assertNotIn("b02", k.runs_log())
         self.assertNotIn(K2.schedule()[1][2], k.sets())
         self.restored(k, p, out)
-        # the orphaned server was among what drive stopped: none of it is left to chance
-        self.assertTrue(any("llama-server orphan" in c for c in self.drive_stopped), self.drive_stopped)
+        # the orphaned server, which the runner recorded, was ended by the driver's cleanup from that record:
+        # nothing of it was left for drive to stop
+        self.assertFalse(any("llama-server orphan" in c for c in self.drive_stopped), self.drive_stopped)
+        self.assertIsNone(OWNS.identity(int((k.state / "orphan_pid").read_text())))
 
     def test_the_preflight_refuses_before_anything_is_set(self):
         k = KDKit()

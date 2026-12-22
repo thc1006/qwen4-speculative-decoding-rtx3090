@@ -7,8 +7,10 @@ items 3 and 4).
         seconds until all three read W, for up to LIMIT_WAIT_S seconds a try,
         TRIES tries; every try and the time the readings took to agree go to
         DIR/power.txt. Refused (exit 2, nothing set) while a llama-server of
-        this run is alive: a process named llama-server whose environment holds
-        BENCH_OUT under DIR. With --restore (the driver's EXIT trap, which has
+        this run is alive: one the runner recorded as it started it (BENCH_OWNED,
+        bench/own_signal.py's identities), never one found by its name or its
+        environment. A set records its own identity in DIR/.k_sets as it starts,
+        so the sampler can end one its driver left. With --restore (the driver's EXIT trap, which has
         stopped them) such a server may exist when every one is stopped (state
         T). With --driver, the driver (bench/run_d.sh) must be alive before each
         try's set command: once it is gone the set stops (exit 4), so that a
@@ -52,6 +54,7 @@ sys.path.insert(0, str(ROOT / "bench"))
 import k2_predictions as K2  # noqa: E402
 import k_nvml  # noqa: E402
 import nvml_energy_reads as PROBE  # noqa: E402
+import own_signal as OWN  # noqa: E402
 
 # one command string for the preflight, every set and every restore (the driver's, the sampler's),
 # the probe's own (its preflight, its run and its watchdog)
@@ -151,89 +154,52 @@ def set_and_wait(w: int, card, label: str, log: list, run=subprocess.run, clock=
     return {"ok": False, "tries": tries, "seconds": None, "reads": None, "t_set": None}
 
 
-def run_servers(run_dir: Path, proc: Path = Path("/proc")) -> list[tuple[int, str]]:
-    """(pid, state) of every llama-server whose environment holds BENCH_OUT under run_dir: this
-    run's servers, never another's of the same name."""
-    want = f"BENCH_OUT={os.path.realpath(run_dir)}/".encode()
-    want_raw = f"BENCH_OUT={run_dir}/".encode()
+def run_servers(run_dir: Path, proc: Path = Path("/proc"), owned: str | None = None) -> list[tuple[int, str]]:
+    """(pid, state) of every llama-server this run's runner recorded as it started it (`owned`, else
+    BENCH_OWNED: bench/own_signal.py's identities) that still runs, its state read with the pid pinned by a
+    pidfd checked against the recorded inode: this run's servers, never another's of the same name or
+    environment, and never a process that took a recorded pid since."""
+    path = owned or os.environ.get("BENCH_OWNED", "").strip()
+    if not path:
+        return []
     out = []
-    for d in proc.iterdir():
-        if not d.name.isdigit():
+    for pid, ino, _ in OWN.read([path]):
+        fd = OWN.opened(pid, ino)
+        if fd is None:
             continue
         try:
-            if (d / "comm").read_text().strip() != "llama-server":
+            if OWN.exited(fd):
                 continue
-            env = (d / "environ").read_bytes().split(b"\0")
-            stat = (d / "stat").read_text()
-        except OSError:
+            st = (proc / str(pid) / "stat").read_text()
+            out.append((pid, st[st.rindex(")") + 2]))
+        except (OSError, ValueError):
             continue
-        if any(x.startswith(want) or x.startswith(want_raw) for x in env):
-            out.append((int(d.name), stat[stat.rindex(")") + 2]))
+        finally:
+            os.close(fd)
     return out
 
 
-def run_sets(run_dir: Path, proc: Path = Path("/proc")) -> list[int]:
-    """The pids of every `k_power.py set` of this run's directory that is not a restore, read from
-    /proc/PID/cmdline by position (argv[1] ends with k_power.py, argv[2] is `set`, the value after
-    `--run` is this directory), never by a pattern over the whole command line."""
-    want = os.path.realpath(run_dir)
-    out = []
-    for d in proc.iterdir():
-        if not d.name.isdigit() or int(d.name) == os.getpid():
-            continue
-        try:
-            argv = (d / "cmdline").read_bytes().decode(errors="replace").split("\0")
-        except OSError:
-            continue
-        if len(argv) < 3 or not argv[1].endswith("k_power.py") or argv[2] != "set" or "--restore" in argv:
-            continue
-        if "--run" in argv[3:] and argv.index("--run") + 1 < len(argv) \
-                and os.path.realpath(argv[argv.index("--run") + 1]) == want:
-            out.append(int(d.name))
-    return out
+def sets_file(run_dir: Path) -> Path:
+    """Where each `k_power.py set` of this run that is not a restore records its own identity as it starts."""
+    return Path(run_dir) / ".k_sets"
 
 
-def descendants(pid: int, proc: Path = Path("/proc")) -> list[int]:
-    """pid's children, their children, and so on, read from /proc/PID/stat."""
-    kids: dict[int, list[int]] = {}
-    for d in proc.iterdir():
-        if d.name.isdigit():
-            try:
-                st = (d / "stat").read_text()
-                kids.setdefault(int(st[st.rindex(")") + 2:].split()[1]), []).append(int(d.name))
-            except (OSError, ValueError, IndexError):
-                continue
-    out, todo = [], [pid]
-    while todo:
-        for k in kids.get(todo.pop(), []):
-            out.append(k)
-            todo.append(k)
-    return out
+def run_sets(run_dir: Path) -> list[tuple[int, int, str]]:
+    """The identities of every `k_power.py set` of this run's directory that recorded itself and still runs."""
+    return [(p, i, w) for p, i, w in OWN.read([sets_file(run_dir)]) if OWN.alive(p, i)]
 
 
-def end_sets(run_dir: Path, log: list, wait_s: float = 30.0, sleep=time.sleep) -> list[int]:
-    """Stop every set of this run's directory (`run_sets`) and what it started (its sudo, whose
-    nvidia-smi sudo stops on the signal it relays), SIGTERM first and SIGKILL after wait_s, and wait
-    for them to be gone; the pids, each recorded in `log`."""
-    pids = run_sets(run_dir)
-    every = sorted({x for p in pids for x in [p, *descendants(p)]})
-    for sig in (15, 9):
-        for x in every:
-            try:
-                os.kill(x, sig)
-            except (ProcessLookupError, PermissionError):
-                pass
-        t = 0.0
-        while t < wait_s and any(running(x) for x in every):
-            sleep(0.1)
-            t += 0.1
-        if not any(running(x) for x in every):
-            break
-    if pids:
-        left = [x for x in every if running(x)]
-        log.append(f"{now_iso()}\tsampler\tended the sets of this run left running: pids {every}, "
-                   + (f"still running: {left}" if left else "all gone"))
-    return every
+def end_sets(run_dir: Path, log: list, wait_s: float = 30.0, sleep=time.sleep) -> list[tuple[int, int, str]]:
+    """Stop every set of this run's directory still running (`run_sets`) and what it started in its session (its
+    sudo, whose nvidia-smi sudo stops on the signal it relays), SIGTERM first and SIGKILL after wait_s, each
+    process pinned by a pidfd (bench/own_signal.py `stop_trees`); each recorded in `log`."""
+    ids = run_sets(run_dir)
+    if ids:
+        done = OWN.stop_trees(ids, wait_s)
+        left = [(p, i, w) for p, i, w in ids if OWN.alive(p, i)]
+        log.append(f"{now_iso()}\tsampler\tended the sets of this run left running: pids {[p for p, _, _ in ids]} "
+                   f"({'; '.join(done)}), " + (f"still running: {[p for p, _, _ in left]}" if left else "all gone"))
+    return ids
 
 
 def running(pid: int) -> bool:
@@ -355,6 +321,9 @@ def main(argv: list[str]) -> int:
         if card is None:
             log.append(f"{now_iso()}\t{a.label}\tNVML unavailable: {why}")
         if a.action == "set":
+            if not a.restore:
+                # this set's own identity, for the sampler that ends a set its driver left (`end_sets`)
+                OWN.record(sets_file(run_dir), "set", os.getpid())
             alive = run_servers(run_dir)
             if alive and a.restore:
                 alive = restorable(run_dir, alive, a.label, log)

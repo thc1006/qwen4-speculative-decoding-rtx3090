@@ -252,11 +252,11 @@ class ThePilotsLevelAndDebugVariables(unittest.TestCase):
             seen = {}
 
             class Proc:
+                # a server that exited and was reaped (`reap_server`): read through the runner's pidfd helpers
                 pid = 1
                 _cmd = ["x"]
-
-                def poll(self):
-                    return 1
+                _reaped = True
+                returncode = 1
 
             def start(extra, log_path, **kw):
                 seen.update(kw)
