@@ -152,11 +152,56 @@ def sessions() -> dict:
             "p_prompts": ep["prompts"]}
 
 
+GAP_DEF = ("the time from one arm-run's last answer to the next arm-run's first request (the server's stop, the "
+           "next one's start and load, its warm-up), over Phase P's consecutive pairs whose second arm-run is one "
+           "request in flight: Phase Q's build, file, runner and host, a Qwen4 server after a Qwen4 server, one "
+           "warm-up request")
+
+
+def arm_runs(run: Path) -> list[dict]:
+    """Every arm-run of a run on the wall clock: its arm, its first request's start and its last answer."""
+    out = []
+    for f in sorted((run / "sq1").glob("*__rep*.json")):
+        d = json.loads(f.read_text(encoding="utf-8"))
+        if not isinstance(d, dict) or not d.get("rows"):
+            continue
+        off = d["servers"][0]["wall_offset"]
+        out.append({"arm": f.name.split("__rep")[0], "start": min(r["t_start"] for r in d["rows"]) + off,
+                    "end": max(r["t_end"] for r in d["rows"]) + off})
+    return sorted(out, key=lambda r: r["start"])
+
+
+def run_gaps() -> dict[str, list[float]]:
+    """The gap between consecutive arm-runs under three definitions: Phase P's pairs into a one-in-flight
+    arm-run (the one the time formula uses), Phase N's Qwen4-to-Qwen4 pairs (Phase P's registration's 17.7 s,
+    `analysis/p_predictions.py`), and every pair of Phase N, Qwen3.6's servers included (revision 3's
+    14.3 s, a basis that mixed in another model's faster starts)."""
+    def pairs(rs, keep):
+        return [b["start"] - a["end"] for a, b in zip(rs, rs[1:]) if keep(a["arm"], b["arm"])]
+    n, p = arm_runs(RUN_N), arm_runs(RUN_P)
+
+    def q4(a):
+        return a.endswith("-mtp1207")
+    return {"p_next_one_in_flight": pairs(p, lambda a, b: not b.endswith(("-c2", "-c4"))),
+            "n_qwen4_to_qwen4": pairs(n, lambda a, b: q4(a) and q4(b)),
+            "n_every_pair": pairs(n, lambda a, b: True)}
+
+
+def p_check() -> dict:
+    """The formula's form held to Phase P's own square: its arm-runs' summed spans plus one gap an arm-run,
+    against the square's time from its first request to its last answer."""
+    rs = arm_runs(RUN_P)
+    actual = rs[-1]["end"] - rs[0]["start"]
+    spans = sum(r["end"] - r["start"] for r in rs)
+    g = [b["start"] - a["end"] for a, b in zip(rs, rs[1:])]
+    return {"actual_h": actual / 3600, "formula_h": (spans + len(rs) * st.fmean(g)) / 3600,
+            "rest_per_block_min": (actual - spans) / P_BLOCKS / 60, "arm_runs": len(rs)}
+
+
 def times() -> dict:
     """Phase N's arm-run times (first request's start to last answer, mean over blocks) and summed
     decode times, its gap between arm-runs, and Phase I's depth-1 arm-run over its baseline's."""
     out = {"T": {}, "D": {}}
-    runs = []
     for k, a in (("base", "baseline-u4897f07-mtp1207"), ("n2", "spec-mtpe-n2-u4897f07-mtp1207"),
                  ("n3", "spec-mtpe-n3-u4897f07-mtp1207")):
         ts, ds = [], []
@@ -166,12 +211,11 @@ def times() -> dict:
             ts.append((s1 - s0) / 60)
             ds.append(sum(r["predicted_ms"] for r in d["rows"]) / 60000)
         out["T"][k], out["D"][k] = st.fmean(ts), st.fmean(ds)
-    for f in sorted((RUN_N / "sq1").glob("*__rep*.json")):
-        d = json.loads(f.read_text(encoding="utf-8"))
-        off = d["servers"][0]["wall_offset"]
-        runs.append((min(r["t_start"] for r in d["rows"]) + off, max(r["t_end"] for r in d["rows"]) + off))
-    runs.sort()
-    out["gap_s"] = st.fmean(b[0] - a[1] for a, b in zip(runs, runs[1:]))
+    gaps = run_gaps()
+    out["gap_def"] = GAP_DEF
+    out["gap_s"] = st.fmean(gaps["p_next_one_in_flight"])
+    out["gap_alternatives"] = {k: (st.fmean(v), len(v)) for k, v in gaps.items()}
+    out["p_check"] = p_check()
 
     def span(arm):
         xs = []
@@ -261,6 +305,7 @@ def figures(summary: dict, ses: dict, tm: dict) -> dict:
         s2a / PROMPTS + ses["vb_mtp_base"])
     out["floors"] = {t: FLOOR_SHARE * summary["C"]["types"][t]["acceptance"] for t in MTP_TYPES}
     out["time"] = time_plan(summary, tm)
+    out["gap"] = {"def": tm["gap_def"], "alt": tm["gap_alternatives"], "check": tm["p_check"]}
     return out
 
 
@@ -329,7 +374,12 @@ def labelled(v: dict, ses: dict, probe_sha: str) -> list[str]:
     tp = v["time"]
     L += [f"rho {t}: {r:.4f}" for t, r in tp["rho"].items()]
     L += [f"arm-run minutes {a}: {m:.2f}" for a, m in tp["arm_min"].items()]
-    L += [f"gap minutes: {tp['gap_min']:.3f}"]
+    L += [f"gap minutes: {tp['gap_min']:.3f}", f"gap definition: {v['gap']['def']}"]
+    for k, (m, n) in v['gap']['alt'].items():
+        L.append(f"gap seconds, {k}: {m:.2f} over {n} pairs")
+    pc = v['gap']['check']
+    L += [f"P's square from its records: {pc['actual_h']:.3f} h; by the formula's form: {pc['formula_h']:.3f} h; "
+          f"rest of a block: {pc['rest_per_block_min']:.2f} min"]
     L += [f"run hours {k}: {h:.2f}" for k, h in tp["run_h"].items()]
     L += [f"design: {tp['choice'][0]}" + (f", {tp['choice'][1]} blocks" if tp["choice"][1] else "")]
     L += [f"Holm: alpha {R_ALPHA}, m {R_M} ({R_M_FALLBACK} under the fallback), margin {MARGIN:.6f}",

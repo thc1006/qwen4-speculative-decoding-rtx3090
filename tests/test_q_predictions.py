@@ -180,6 +180,45 @@ class TheTime(unittest.TestCase):
         self.assertEqual(Q.FALLBACK_DROP, ("spec-mtpe-n3-u4897f07-mtp1207-t1-prob", "spec-mtpe-n2-u4897f07-mtp1207"))
 
 
+class TheGap(unittest.TestCase):
+    """The gap between arm-runs, recomputed here from the arm-run files under each definition."""
+
+    def spans(self, run):
+        out = []
+        for f in sorted((run / "sq1").glob("*__rep*.json")):
+            d = json.loads(f.read_text())
+            if isinstance(d, dict) and d.get("rows"):
+                off = d["servers"][0]["wall_offset"]
+                out.append((min(r["t_start"] for r in d["rows"]) + off, max(r["t_end"] for r in d["rows"]) + off,
+                            f.name.split("__rep")[0]))
+        return sorted(out)
+
+    def test_the_formula_uses_ps_pairs_into_a_one_in_flight_arm_run(self):
+        rs = self.spans(Q.RUN_P)
+        g = [b[0] - a[1] for a, b in zip(rs, rs[1:]) if "-c2" not in b[2] and "-c4" not in b[2]]
+        self.assertEqual(len(g), 32)
+        self.assertAlmostEqual(TM["gap_s"], st.mean(g), places=9)
+
+    def test_ps_registered_17_7_is_ns_qwen4_pairs(self):
+        rs = self.spans(Q.RUN_N)
+        g = [b[0] - a[1] for a, b in zip(rs, rs[1:]) if a[2].endswith("-mtp1207") and b[2].endswith("-mtp1207")]
+        self.assertEqual(f"{st.mean(g):.1f}", "17.7")
+        self.assertIn("17.7 s passed between one arm-run's last answer and the next one's first request",
+                      " ".join((ROOT / "PREREGISTRATION.md").read_text().split()))
+        everyone = [b[0] - a[1] for a, b in zip(rs, rs[1:])]
+        self.assertEqual(f"{st.mean(everyone):.1f}", "14.3")
+        alt = TM["gap_alternatives"]
+        self.assertEqual((f"{alt['n_qwen4_to_qwen4'][0]:.1f}", f"{alt['n_every_pair'][0]:.1f}"), ("17.7", "14.3"))
+
+    def test_the_form_reproduces_ps_square(self):
+        c = TM["p_check"]
+        rs = self.spans(Q.RUN_P)
+        actual = (rs[-1][1] - rs[0][0]) / 3600
+        self.assertAlmostEqual(c["actual_h"], actual, places=9)
+        self.assertLess(abs(c["formula_h"] - c["actual_h"]), 20 / 3600)
+        self.assertEqual(f"{c['rest_per_block_min']:.1f}", "2.4")
+
+
 class TheOutput(unittest.TestCase):
 
     def test_the_census(self):

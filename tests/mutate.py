@@ -15746,6 +15746,12 @@ MUTATIONS += [
      '    P.append("**Not in this phase.** Another temperature;',
      '    P.append("**Not in this phase.** A temperature of 0.6;',
      _QPT + 'TheOutput.test_the_census'),
+    ("QS25 the gap over every pair of Phase N, Qwen3.6's servers included", _QPR,
+     '    out["gap_s"] = st.fmean(gaps["p_next_one_in_flight"])', '    out["gap_s"] = st.fmean(gaps["n_every_pair"])',
+     _QPT + 'TheGap.test_the_formula_uses_ps_pairs_into_a_one_in_flight_arm_run'),
+    ("QS26 the gap over P's pairs into an arm-run in flight too", _QPR,
+     'pairs(p, lambda a, b: not b.endswith(("-c2", "-c4")))', 'pairs(p, lambda a, b: True)',
+     _QPT + 'TheGap.test_the_formula_uses_ps_pairs_into_a_one_in_flight_arm_run'),
 ]
 
 
