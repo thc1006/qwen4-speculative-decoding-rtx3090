@@ -1,0 +1,215 @@
+"""analysis/q_predictions.py on the synthetic probe fixture, tests/fixtures/q_probe_fixture/: each
+printed number against an independent computation here, the probe read only by its sha256, the
+census of the section's decimals against the labelled output, and the schedule's balance."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import math
+import re
+import shutil
+import statistics as st
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from statistics import NormalDist
+
+ROOT = Path(__file__).resolve().parents[1]
+_s = importlib.util.spec_from_file_location("q_predictions_t", ROOT / "analysis" / "q_predictions.py")
+Q = importlib.util.module_from_spec(_s)
+_s.loader.exec_module(Q)  # type: ignore[union-attr]
+FIX = ROOT / "tests" / "fixtures" / "q_probe_fixture"
+SUMMARY = json.loads((FIX / "summary.json").read_text())
+SES, TM = Q.sessions(), Q.times()
+V = Q.figures(SUMMARY, SES, TM)
+N = NormalDist()
+
+
+def run(*args):
+    p = subprocess.run([sys.executable, "analysis/q_predictions.py", "--probe", str(FIX), *args], cwd=ROOT,
+                       capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    return p.stdout
+
+
+def rows(run_dir, arm, blocks):
+    out = []
+    for b in range(blocks):
+        for r in json.loads((run_dir / "sq1" / f"{arm}__rep{b}.json").read_text())["rows"]:
+            out.append((r["tag"], b, r))
+    return out
+
+
+def gain_and_vb(run_dir, a, b, blocks, extra=()):
+    """Independently: the per-prompt mean over blocks of the log ratio, then the mean over prompts,
+    leaving out the prompts any request of the arms named fails the 32-token or ending rule on."""
+    bad = {t for arm in (a, b, *extra) for t, _, r in rows(run_dir, arm, blocks)
+           if not ((r.get("predicted_n") or 0) >= 32 and r.get("finish_reason") in ("length", "stop"))}
+    ra = {(t, x): r for t, x, r in rows(run_dir, a, blocks)}
+    rb = {(t, x): r for t, x, r in rows(run_dir, b, blocks)}
+    d = {k: math.log(ra[k]["predicted_n"] / ra[k]["predicted_ms"]) - math.log(rb[k]["predicted_n"] / rb[k]["predicted_ms"])
+         for k in ra if k[0] not in bad}
+    tags = sorted({t for t, _ in d})
+    pp = [st.mean(d[(t, x)] for x in range(blocks)) for t in tags]
+    pb = [st.mean(d[(t, x)] for t in tags) for x in range(blocks)]
+    return math.exp(st.mean(pp)), st.variance(pb) / blocks
+
+
+class TheProbe(unittest.TestCase):
+
+    def test_read_only_by_its_sha256(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d)
+        shutil.copy(FIX / "summary.json", d / "summary.json")
+        (d / "summary.sha256").write_text("0" * 64 + "  summary.json\n")
+        with self.assertRaises(Q.Refused):
+            Q.read_probe(d)
+        (d / "summary.sha256").unlink()
+        with self.assertRaises(Q.Refused):
+            Q.read_probe(d)
+        self.assertEqual(Q.read_probe(FIX)[1], (FIX / "summary.sha256").read_text().split()[0])
+
+
+class TheSessions(unittest.TestCase):
+
+    def test_n_and_p_as_their_reports_give_them(self):
+        n = re.search(r"\| Q2: spec-mtpe-n2-u4897f07-mtp1207 against baseline-u4897f07-mtp1207 \| 100 \| 6 \| (\d\.\d{4}) \|",
+                      (ROOT / "analysis" / "n_report_n1_20261216_103002.md").read_text())[1]
+        p = re.search(r"\| T2: spec-mtpe-n2-u4897f07-mtp1207 against baseline-u4897f07-mtp1207 \| 92 \| 8 \| (\d\.\d{4}) \|",
+                      (ROOT / "analysis" / "p_report_p1_20261218_092059.md").read_text())[1]
+        self.assertEqual(f"{SES['n_gain']:.4f}", n)
+        self.assertEqual(f"{SES['p_gain']:.4f}", p)
+        self.assertEqual(SES["p_prompts"], 92)
+
+    def test_the_allowance_and_the_block_terms_independently(self):
+        gn, vbn = gain_and_vb(Q.RUN_N, "spec-mtpe-n2-u4897f07-mtp1207", "baseline-u4897f07-mtp1207", 6,
+                              ("spec-mtpe-n3-u4897f07-mtp1207",))
+        gp, _ = gain_and_vb(Q.RUN_P, "spec-mtpe-n2-u4897f07-mtp1207", "baseline-u4897f07-mtp1207", 8,
+                            ("baseline-u4897f07-mtp1207-think0", "spec-mtpe-n2-u4897f07-mtp1207-think0"))
+        self.assertAlmostEqual(SES["s"], abs(math.log(gn) - math.log(gp)), places=12)
+        self.assertAlmostEqual(SES["vb_mtp_base"], vbn, places=15)
+
+
+class TheFigures(unittest.TestCase):
+
+    def test_each_g_range(self):
+        for lab, name in Q.G_PAIRS:
+            v = SUMMARY["C"]["variance"][name]
+            se_run = math.sqrt(v["within_seed_var"] / 100 + SES["vb_mtp_base"])
+            w = 1.96 * math.sqrt(v["se_probe"] ** 2 + se_run ** 2) + SES["s"]
+            c = V["G"][lab]
+            self.assertAlmostEqual(c["lo"], math.exp(v["mean_log_ratio"] - w), places=12)
+            self.assertAlmostEqual(c["hi"], math.exp(v["mean_log_ratio"] + w), places=12)
+            s2u = max(v["ucl_chi2"], v["ucl_bootstrap"])
+            self.assertAlmostEqual(c["se_run_ucl"], math.sqrt(s2u / 100 + SES["vb_mtp_base"]), places=12)
+
+    def test_each_g_probability(self):
+        z = N.inv_cdf(1 - 0.01 / 2)
+        for lab, c in V["G"].items():
+            want = min(1 - N.cdf((math.log(1.01) + z * c[w] - math.log(c[end])) / c[w])
+                       for end in ("lo", "hi") for w in ("se_run", "se_run_ucl"))
+            self.assertAlmostEqual(min(c["p_faster"].values()), want, places=9)
+            self.assertEqual(c["predicted_faster"], want >= 0.8)
+
+    def test_family_r(self):
+        za, zm = N.inv_cdf(1 - 0.025), N.inv_cdf(1 - 0.025 / 4)
+        tot = 0.0
+        for lab, name in Q.R_PAIRS:
+            c, v = V["R"][lab], SUMMARY["C"]["variance"][name]
+            ses = [math.sqrt(x / 100 + SES["vb_mtp_mtp"]) for x in
+                   (v["within_seed_var"], max(v["ucl_chi2"], v["ucl_bootstrap"]))]
+            g = math.exp(v["mean_log_ratio"])
+            pa = max(1 - N.cdf((math.log(1 / 0.98) + za * s - math.log(g)) / s) for s in ses)
+            self.assertAlmostEqual(c["p_reject_alpha"], pa, places=9)
+            pm = min(1 - N.cdf((math.log(1 / 0.98) + zm * s - math.log(g)) / s) for s in ses)
+            self.assertAlmostEqual(c["p_reject_first"], pm, places=9)
+            tot += pa
+        self.assertAlmostEqual(V["R_any_reject_bound"], tot, places=12)
+        self.assertEqual(V["setting_predicted"], "depth 2 greedy stays" if tot <= 0.2 else None)
+
+    def test_family_d(self):
+        z = N.inv_cdf(1 - 0.025 / 2)
+        for lab, name in Q.D_PAIRS:
+            c, v = V["D"][lab], SUMMARY["C"]["variance"][name]
+            ses = [math.sqrt(x / 100 + SES["vb_mtp_mtp"]) for x in
+                   (v["within_seed_var"], max(v["ucl_chi2"], v["ucl_bootstrap"]))]
+            g = math.exp(v["mean_log_ratio"])
+            self.assertAlmostEqual(c["p_faster"], min(1 - N.cdf((z * s - math.log(g)) / s) for s in ses), places=9)
+
+    def test_the_floors_and_kn2(self):
+        for t in Q.MTP_TYPES:
+            self.assertAlmostEqual(V["floors"][t], 0.5 * SUMMARY["C"]["types"][t]["acceptance"])
+        aa = SUMMARY["C"]["kn_aa"]
+        s2 = max(aa["within_seed_var"], aa["ucl_chi2"], aa["ucl_bootstrap"])
+        self.assertAlmostEqual(V["KN2_half_width"], Q.A.t_quantile(0.995, 99) * math.sqrt(s2 / 100 + SES["vb_mtp_base"]))
+
+
+class TheTime(unittest.TestCase):
+
+    def test_the_formula_and_the_cascade(self):
+        tp = V["time"]
+        types = SUMMARY["C"]["types"]
+        rho = {t: types[t]["rho"] for t in ("base", "n1", "n2", "n3", "n2p", "n3p")}
+        rho.update(base_s43=rho["base"], n2t0=1.0)
+        ref = {"base": "base", "base_s43": "base", "n1": "base", "n2": "n2", "n3": "n3", "n2p": "n2", "n3p": "n3",
+               "n2t0": "n2"}
+        mins = {a: TM["T"][ref[t]] - TM["D"][ref[t]] * (1 - rho[t]) for a, t in Q.ARMS}
+        for a, m in mins.items():
+            self.assertAlmostEqual(tp["arm_min"][a], m, places=9)
+        gap = TM["gap_s"] / 60
+        h88 = 8 * (sum(mins.values()) + 8 * gap) / 60
+        six = [a for a, _ in Q.ARMS if a not in Q.FALLBACK_DROP]
+        h66 = 6 * (sum(mins[a] for a in six) + 6 * gap) / 60
+        self.assertAlmostEqual(tp["run_h"]["8x8"], h88, places=9)
+        self.assertAlmostEqual(tp["run_h"]["6x6"], h66, places=9)
+        self.assertEqual(tp["choice"], ("8 arms", 8) if h88 <= 10 else tp["choice"])
+
+    def test_the_cascade_both_ways(self):
+        slow = json.loads(json.dumps(SUMMARY))
+        for t in slow["C"]["types"].values():
+            t["rho"] = 1.6
+        tp = Q.time_plan(slow, TM)
+        self.assertGreater(tp["run_h"]["8x8"], 10)
+        self.assertEqual(tp["choice"][1], 6)
+        for t in slow["C"]["types"].values():
+            t["rho"] = 2.4
+        tp = Q.time_plan(slow, TM)
+        self.assertIn(tp["choice"][0], ("6 arms", "revise"))
+        self.assertEqual(Q.FALLBACK_DROP, ("spec-mtpe-n3-u4897f07-mtp1207-t1-prob", "spec-mtpe-n2-u4897f07-mtp1207"))
+
+
+class TheOutput(unittest.TestCase):
+
+    def test_the_census(self):
+        out, sec = run(), run("--section")
+        printed = set(re.findall(r"(?<![\w.])\d+\.\d+(?![\w.])", out))
+        found = re.findall(r"(?<![\w.])\d+\.\d+(?![\w.])", sec)
+        self.assertTrue(found)
+        missing = sorted({x for x in found if x not in printed})
+        self.assertEqual(missing, [], "decimals in the section that the output does not print")
+
+    def test_the_section_names_the_probe(self):
+        sec = run("--section")
+        self.assertTrue(sec.startswith(Q.HEADING + "\n"))
+        self.assertIn((FIX / "summary.sha256").read_text().split()[0], sec)
+
+    def test_the_holm_line(self):
+        self.assertIn("Holm: alpha 0.025, m 4 (3 under the fallback), margin 1.020408", run())
+
+    def test_the_schedule_is_a_balanced_williams_square(self):
+        arms = [a for a, _ in Q.ARMS]
+        rws = Q.schedule(arms)
+        for a in arms:
+            self.assertEqual(sorted(r.index(a) for r in rws), list(range(8)))
+        adj = [(r[i], r[i + 1]) for r in rws for i in range(7)]
+        for a in arms:
+            for b in arms:
+                if a != b:
+                    self.assertEqual(adj.count((a, b)), 1)
+        self.assertEqual(Q.SEED, 20261230)
+
+
+if __name__ == "__main__":
+    unittest.main()
