@@ -15375,6 +15375,12 @@ MUTATIONS += [
     ("BD31 the runner names no record to its wrapper", 'bench/retest_runner.py',
      '    rec = ["--record", OWNED] if OWNED else []\n', '    rec = []\n',
      _BD + 'TheRunnersServers.test_the_recorded_argv_is_the_servers_own_and_its_identity_is_recorded'),
+    ("BD36 a wrapper that never recorded is left running", 'bench/retest_runner.py',
+     '                try:\n                    signal.pidfd_send_signal(proc._pidfd, signal.SIGKILL)  # type: ignore[attr-defined]\n'
+     '                except ProcessLookupError:\n                    pass\n                server_exited(proc, 15)\n'
+     '                reap_server(proc)\n                raise RuntimeError',
+     '                raise RuntimeError',
+     _BD + 'TheRunnersServers.test_a_wrapper_that_never_records_is_killed_and_reaped_before_the_refusal'),
     ('BD13 a set does not record itself, so the sampler cannot end it', 'bench/k_power.py',
      '    ids = run_sets(run_dir)\n    if ids:\n',
      '    ids = []\n    if ids:\n',

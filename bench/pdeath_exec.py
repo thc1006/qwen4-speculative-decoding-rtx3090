@@ -11,7 +11,10 @@ CMD in place, which keeps its pid and the request through `taskset` and `llama-s
 would clear it). bench/retest_runner.py starts every server through it, from its main thread: the signal follows
 the creating thread, not the process. The server's recorded argv is CMD alone; the runner records this wrapper
 apart from it (OUT/server_launcher.txt). It adds the start of a Python interpreter to a server's start, about
-10 ms on the bench host (`/usr/bin/time`, to its 10 ms resolution), which ready_s includes.
+10 ms on the bench host (`/usr/bin/time`, to its 10 ms resolution). With BENCH_OWNED set, as every driver sets
+it, most of that is spent before the record is written, inside own_spawn's wait for it, so before ready_s's
+clock starts (wait_health); only what follows the record, the exec, falls in ready_s. Without BENCH_OWNED,
+own_spawn does not wait, and all of it falls in ready_s.
 
 No preexec_fn: it is not safe in a process with threads.
 """

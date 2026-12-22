@@ -187,7 +187,8 @@ def pin_tree(pid: int, ino: int, sig_found: int | None, proc: Path = Path("/proc
     reading and the opening is dropped, and (sig_found) stopped as it is found, so a stopped process cannot fork a
     child that the walk misses. What it does not cover: a process the signal did not reach (a setuid child, which
     PermissionError leaves running), and a process that exits by itself before the walk reads its children,
-    whose children go to another parent and are not found by parent."""
+    whose children go to another parent and are not found by parent. A process in uninterruptible sleep (state
+    D) stops only when it wakes, so each one adds up to `stopped`'s limit, 2 s, to a walk."""
     fd = opened(pid, ino)
     if fd is None:
         return {}

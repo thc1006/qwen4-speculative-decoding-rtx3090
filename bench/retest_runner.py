@@ -2502,6 +2502,10 @@ SERVER_LAUNCHER = [sys.executable, "-I", "-S", str(PDEATH_EXEC)]
 OWNED = os.environ.get("BENCH_OWNED", "").strip()
 
 
+# how long own_spawn waits for a server's wrapper to record it
+RECORD_WAIT_S = 30
+
+
 def own_spawn(cmd: list[str], env: dict, log_path: Path) -> subprocess.Popen:
     """Start cmd as this runner's own child, in a session of its own, from the main thread (PR_SET_PDEATHSIG
     follows the creating thread, not the process), through PDEATH_EXEC; open its pidfd before anything can reap
@@ -2525,7 +2529,7 @@ def own_spawn(cmd: list[str], env: dict, log_path: Path) -> subprocess.Popen:
         # server of its runs unrecorded while the runner does anything else (a cleanup that stops the runner here
         # finds the record all the same: the wrapper, in a session of its own, is not stopped with it)
         line = f"{proc.pid} {proc._ino} server"
-        end = time.monotonic() + 30
+        end = time.monotonic() + RECORD_WAIT_S
 
         def recorded() -> bool:
             try:
@@ -2534,6 +2538,14 @@ def own_spawn(cmd: list[str], env: dict, log_path: Path) -> subprocess.Popen:
                 return False
         while not recorded():
             if server_exited(proc) or time.monotonic() > end:
+                # ended and reaped before the refusal: a wrapper left running could still exec a server that no
+                # record names and no reference reaches
+                try:
+                    signal.pidfd_send_signal(proc._pidfd, signal.SIGKILL)  # type: ignore[attr-defined]
+                except ProcessLookupError:
+                    pass
+                server_exited(proc, 15)
+                reap_server(proc)
                 raise RuntimeError(f"the server {proc.pid} did not record itself in {OWNED}")
             time.sleep(0.005)
     return proc

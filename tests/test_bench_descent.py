@@ -535,6 +535,27 @@ class TheRunnersServers(unittest.TestCase):
         p = subprocess.run([PY, "-I", "-S", str(ROOT / "bench" / "pdeath_exec.py"), str(os.getpid()), "--", "true"])
         self.assertEqual(p.returncode, 0)
 
+    def test_a_wrapper_that_never_records_is_killed_and_reaped_before_the_refusal(self):
+        import tests.test_qwen4_runner as T
+        d = scratch(self)
+        m = T.load()
+        m.OWNED = str(d / "servers")
+        m.RECORD_WAIT_S = 1
+        # a wrapper that never records, and never execs
+        m.SERVER_LAUNCHER = [PY, "-c", "import time; time.sleep(300)"]
+        started = []
+        real = m.subprocess.Popen
+
+        def popen(*a, **k):
+            started.append(real(*a, **k))
+            return started[-1]
+        self.addCleanup(lambda: [p.kill() or p.wait(10) for p in started if p.returncode is None])
+        with mock.patch.object(m.subprocess, "Popen", popen), self.assertRaises(RuntimeError):
+            m.own_spawn(["sleep", "300"], dict(os.environ), d / "log")
+        self.assertEqual(len(started), 1)
+        self.assertEqual(started[0].returncode, -signal.SIGKILL, "the wrapper was left running, unreaped")
+        self.assertTrue(started[0]._reaped)
+
     def test_the_recorded_argv_is_the_servers_own_and_its_identity_is_recorded(self):
         import tests.test_qwen4_runner as T
         d = scratch(self)
