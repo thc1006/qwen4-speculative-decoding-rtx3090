@@ -123,13 +123,30 @@ def ended(fd: int, within: float = 5.0) -> bool:
     return bool(select.select([fd], [], [], within)[0])
 
 
-def wait_file(path: Path, within: float = 10.0) -> str:
+class NotWritten(TimeoutError):
+    """A file a helper was to write did not come: the helper broke, which is an error, never a test's failure.
+    Where the file not coming is what a test checks, the test asserts on `written` instead."""
+
+
+def written(path: Path, within: float = 10.0) -> str | None:
+    """The file's stripped text once it is written, or None after `within` s."""
     end = time.monotonic() + within
     while time.monotonic() < end:
         if path.exists() and path.read_text().strip():
             return path.read_text().strip()
         time.sleep(0.02)
-    raise AssertionError(f"{path} was not written within {within} s")   # a failure, not an error
+    return None
+
+
+def wait_file(path: Path, within: float = 10.0) -> str:
+    got = written(path, within)
+    if got is None:
+        try:
+            near = sorted(f.name for f in path.parent.iterdir())
+        except OSError as e:
+            near = [f"(unreadable: {e})"]
+        raise NotWritten(f"{path} was not written within {within} s; {path.parent} holds {near}")
+    return got
 
 
 def named_sleeper(d: Path) -> Path:
@@ -703,7 +720,8 @@ class TheServerIsSignalledOnce(unittest.TestCase):
         procs = Procs(self)
         fd = procs.pin(q.pid)
         threading.Thread(target=q.wait, daemon=True).start()
-        self.assertEqual(wait_file(rec), f"{q.pid} {os.fstat(fd).st_ino} server")
+        # the record not coming is what is checked here: an assertion on it, not the helper error
+        self.assertEqual(written(rec), f"{q.pid} {os.fstat(fd).st_ino} server")
 
 
 class TheGoneIsEveryWayAPidNamesNoProcess(unittest.TestCase):
