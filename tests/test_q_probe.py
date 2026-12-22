@@ -830,6 +830,27 @@ class TheRunPath(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(seen and all(x == before for x in seen))
 
+    def test_a_signal_during_the_spawn_leaves_no_server_behind(self):
+        pids = []
+
+        def hook(proc):
+            pids.append(proc.pid)
+            os.kill(os.getpid(), signal.SIGINT)
+        code, out = self.run_probe(ids=["A-base"], hooks={"spawn": hook})
+        self.assertEqual(code, 130)
+        self.common_end(out)
+        self.assertEqual(len(pids), 1)
+        self.assertFalse(Path(f"/proc/{pids[0]}").exists(), "the server started at the signal is gone")
+
+    def test_an_unwritable_marker_is_named_in_the_exit_code(self):
+        out = self.d / "qprobe_unwritable"
+        out.mkdir()
+        (out / "STOPPED.txt").mkdir()
+        state = {"live": None, "armed": True, "taken": [], "reason": "RuntimeError: x"}
+        code = Q.cleanup(state, Q.Clocks(out, self.card), out, self.d / ".pre_y", self.card, time.time(), TM)
+        self.assertEqual(code, 4)
+        self.assertTrue((out / "kernel.log").exists())
+
     def test_a_server_that_cannot_be_stopped_keeps_the_locks(self):
         class Stuck:
             class proc:
@@ -894,6 +915,17 @@ class TheSignalMask(unittest.TestCase):
             if srv.proc.poll() is None:
                 srv.proc.kill()
                 srv.proc.wait()
+
+    def test_a_server_starts_with_no_signal_held_back(self):
+        d = Path(tempfile.mkdtemp())
+        _SCRATCH.append(d)
+        srv = Q.Server(TheStop.RR, ["sh", "-c", "grep SigBlk /proc/self/status; exec sleep 30"], d / "x.log",
+                       {"PATH": os.environ["PATH"]}, False)
+        try:
+            time.sleep(0.3)
+        finally:
+            srv.stop()
+        self.assertEqual((d / "x.log").read_text().split(), ["SigBlk:", "0000000000000000"])
 
     def test_a_closed_pidfd_is_opened_again_for_a_live_child(self):
         d = Path(tempfile.mkdtemp())

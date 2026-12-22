@@ -519,9 +519,13 @@ def masked():
 
     A child started inside the block (the cleanup's sudo, nvidia-settings, gpu_state.sh,
     journalctl) inherits the mask, as bash's `trap ''` leaves run_d.sh's cleanup children with
-    the signals ignored. It is harmless: each runs under a timeout that ends it with SIGKILL,
-    which no mask holds back (`sh`, tested). A server is never started inside one: `Server`
-    refuses to."""
+    the signals ignored. What that leaves:
+    - a direct child is SIGKILLed at its timeout, which no mask holds back (`sh`, tested);
+    - a grandchild, under sudo or bash, may survive its parent's kill;
+    - sudo's `use_pty` relays a SIGHUP, which the inherited mask holds back in its child;
+    - under the mask the offsets are only ever written to their boot values (`Clocks.restore`),
+      so a write that outlives the probe writes the state the card should be in.
+    A server is started under the mask too (`Server`), and unblocks it in its own child."""
     old = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     try:
         yield
@@ -529,11 +533,21 @@ def masked():
         signal.pthread_sigmask(signal.SIG_SETMASK, old)
 
 
+def _unblock_in_child() -> None:
+    signal.pthread_sigmask(signal.SIG_SETMASK, set())
+
+
 class Server:
     """One llama-server, this process's own child, started as `retest_runner.start_server`
     starts one and stopped through a pidfd opened on it at once."""
 
-    def __init__(self, rr, argv: list[str], log_path: Path, env: dict[str, str], trace: bool):
+    def __init__(self, rr, argv: list[str], log_path: Path, env: dict[str, str], trace: bool,
+                 register=None, spawn_hook=None):
+        """Started with INT, TERM, HUP and PIPE held back, and registered (`register`, the probe's
+        `state["live"]`) before the mask ends: a signal that comes during the fork, the exec or
+        before the registration waits, so no server starts that the cleanup does not know of.
+        The child unblocks them before its exec (`preexec_fn`): safe here, since the probe runs
+        in one thread (a fork from a process with other threads could deadlock in the child)."""
         if not rr.port_is_free(rr.PORT):
             raise RuntimeError(f"port {rr.PORT} already has a listener: refusing to start")
         e = dict(env)
@@ -545,16 +559,23 @@ class Server:
             e[TRACE_ENV] = "1"
         held = set(SIGNALS) & signal.pthread_sigmask(signal.SIG_BLOCK, [])
         if held:
+            # a first signal already came: no server is started after it
             raise RuntimeError(f"a server would start with {sorted(x.name for x in held)} held back: refusing")
         log_path.parent.mkdir(parents=True, exist_ok=True)
         self.log_path = log_path
         self._log = log_path.open("w")
-        self.proc = subprocess.Popen(argv, env=e, stdout=self._log, stderr=subprocess.STDOUT,
-                                     start_new_session=True)
-        # the pidfd names this child alone, whatever pid the kernel gives later
-        self.pidfd = os.pidfd_open(self.proc.pid)
         self.argv = argv
         self.trace = trace
+        self.pidfd = -1
+        with masked():
+            self.proc = subprocess.Popen(argv, env=e, stdout=self._log, stderr=subprocess.STDOUT,
+                                         start_new_session=True, preexec_fn=_unblock_in_child)
+            if register is not None:
+                register(self)
+            if spawn_hook is not None:
+                spawn_hook(self.proc)
+            # the pidfd names this child alone, whatever pid the kernel gives later
+            self.pidfd = os.pidfd_open(self.proc.pid)
 
     hook = None  # tests: called inside the masked stop, before the wait
     result = None  # the stop's outcome, kept even when a held-back signal arrives as the stop ends
@@ -1385,9 +1406,9 @@ def execute(pl: list[dict], rr, env: dict[str, str], out: Path, ps: dict[str, di
         rec.update(argv=argv, requests=spec["requests"], crashed=False)
         mem0 = rr.gpu_mem_used_mib()
         t0 = time.time()
-        srv = Server(rr, argv, log, env, spec["trace"])
+        srv = Server(rr, argv, log, env, spec["trace"], register=lambda x: state.__setitem__("live", x),
+                     spawn_hook=hooks.get("spawn"))
         srv.hook = hooks.get("stop")
-        state["live"] = srv
         rec["pid"] = srv.proc.pid
         bodies: list[dict] = []
         mine: list[dict] = []
@@ -1572,6 +1593,16 @@ def cmd_preflight(args) -> int:
     return 0 if p.returncode == 0 else 1
 
 
+def _write(p: Path, text: str, reasons: list[str]) -> bool:
+    """A cleanup file, written or its failure named in `reasons`; never raised."""
+    try:
+        p.write_text(text)
+        return True
+    except OSError as e:
+        reasons.append(f"could not write {p.name}: {e}")
+        return False
+
+
 def cleanup(state: dict, clocks, out: Path, pre: Path, run, t_start: float, tm: dict) -> int:
     """With INT, TERM, HUP and PIPE held back (the caller's `masked`): the running server stopped,
     the offsets restored and read back, the kernel log kept, the records closed, the summary and
@@ -1594,18 +1625,26 @@ def cleanup(state: dict, clocks, out: Path, pre: Path, run, t_start: float, tm: 
     code = 0
     if state.get("armed"):
         rc, klog = run(["sudo", "-n", "journalctl", "-k", "--no-pager", "-o", "short-iso", "--since", f"@{int(t_start)}"])
-        (out / "kernel.log").write_text(klog)
+        if not _write(out / "kernel.log", klog, reasons):
+            state["write_failed"] = True
         if state.get("records") is not None:
             state["records"].close()
         if state.get("complete") and restored:
             try:
                 finish(out, tm)
-                (out / "RUN_COMPLETE").write_text(f"{datetime.now().isoformat()}\n")
+                if not _write(out / "RUN_COMPLETE", f"{datetime.now().isoformat()}\n", reasons):
+                    state["write_failed"] = True
             except Exception as e:  # noqa: BLE001
                 reasons.append(f"the summary failed: {type(e).__name__}: {e}")
         if not (out / "RUN_COMPLETE").exists():
-            (out / "STOPPED.txt").write_text("\n".join(reasons or ["stopped"]) + "\n")
+            if not _write(out / "STOPPED.txt", "\n".join(reasons or ["stopped"]) + "\n", reasons):
+                state["write_failed"] = True
             code = 3 if not restored else (130 if state.get("signal") else 1)
+        if state.get("write_failed"):
+            # a marker or the kernel log could not be written: the exit code says so, and stderr has why
+            code = 4 if code in (0, 1, 130) else code
+            print("the cleanup could not write: " + "; ".join(r for r in reasons if r.startswith("could not write")),
+                  file=sys.stderr)
     else:
         if restored and not clocks.set_done:
             shutil.rmtree(pre, ignore_errors=True)
@@ -1614,8 +1653,6 @@ def cleanup(state: dict, clocks, out: Path, pre: Path, run, t_start: float, tm: 
             code = 3
     if keep_locks:
         code = code or 1
-        if not state.get("armed"):
-            (pre / "STOPPED.txt").write_text("\n".join(reasons) + "\n")
     else:
         for t in state.get("taken", []):
             t.unlink(missing_ok=True)

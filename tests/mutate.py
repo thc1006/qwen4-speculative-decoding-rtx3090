@@ -15550,7 +15550,7 @@ MUTATIONS += [
      '                    records.request(row)', '                    pass',
      _QT + 'TheRunPath.test_a_failed_final_read_stops_with_the_records_kept'),
     ("QP33 an abnormal end writes no STOPPED.txt", _QP,
-     '            (out / "STOPPED.txt").write_text(', '            (out / "stopped_note.txt").write_text(',
+     'if not _write(out / "STOPPED.txt", ', 'if not _write(out / "stopped_note.txt", ',
      _QT + 'TheRunPath.test_a_failed_final_read_stops_with_the_records_kept'),
     ("QP34 summarize takes a directory without RUN_COMPLETE", _QP,
      '    if not (out / "RUN_COMPLETE").exists():\n        raise Refused(',
@@ -15639,8 +15639,8 @@ MUTATIONS += [
      '            keep_locks = True\n', '            keep_locks = False\n',
      _QT + 'TheRunPath.test_a_server_that_cannot_be_stopped_keeps_the_locks'),
     ("QP57 a server starts under the mask", _QP,
-     '        if held:\n            raise RuntimeError(f"a server would start',
-     '        if False:\n            raise RuntimeError(f"a server would start',
+     '        if held:\n            # a first signal already came',
+     '        if False:\n            # a first signal already came',
      _QT + 'TheSignalMask.test_no_server_starts_under_the_mask'),
     ("QP58 a closed pidfd is not opened again", _QP,
      '            if self.pidfd < 0 and self.proc.poll() is None:', '            if False:',
@@ -15654,6 +15654,20 @@ MUTATIONS += [
     ("QP61 the steps are not held to the final timings", _QP,
      '    if not r.get("steps_end_at_final"):', '    if False:',
      _QT + 'ThePartCAlignment.test_the_row_problem_rule'),
+]
+
+
+# Phase Q's probes after the third review: the spawn window and the cleanup's writes
+MUTATIONS += [
+    ("QP62 a server is registered only after its spawn's mask ends", _QP,
+     '            if register is not None:\n                register(self)\n', '',
+     _QT + 'TheRunPath.test_a_signal_during_the_spawn_leaves_no_server_behind'),
+    ("QP63 a server inherits the spawn's mask", _QP,
+     ', preexec_fn=_unblock_in_child)', ')',
+     _QT + 'TheSignalMask.test_a_server_starts_with_no_signal_held_back'),
+    ("QP64 an unwritable marker exits as an ordinary stop", _QP,
+     '            code = 4 if code in (0, 1, 130) else code', '            pass',
+     _QT + 'TheRunPath.test_an_unwritable_marker_is_named_in_the_exit_code'),
 ]
 
 
