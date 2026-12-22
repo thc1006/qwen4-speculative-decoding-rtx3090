@@ -40,6 +40,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import a_report as A  # noqa: E402
 import g_predictions as GP  # noqa: E402
+import n_predictions as NPRED  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("q_probe_for_predictions", ROOT / "bench" / "q_probe.py")
 QP = importlib.util.module_from_spec(_spec)
@@ -423,12 +424,13 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str) -> str:
              f"dropped) in 6 blocks {tp['run_h']['6x6']:.2f} h, against a planning limit of {LIMIT_H:.1f} h. An "
              "overrunning run finishes, its retry rounds included.")
     P.append("**Rules.** Phase I's crash classes and rule as Phase N applied them, per-request resume and two retry "
-             "rounds; a request unanswered within 120 s while its server lives is a hang. A prompt is left out of "
+             f"rounds. A request unanswered within {NPRED.HANG_S} s while its server lives is a hang. A prompt is left out of "
              "every comparison if any counted request of arms 1 to 7 fails Phase A's 32-token or ending rule; a "
              "prompt kept needs 5 of 8 blocks (4 of 6); a comparison is judged with at most 10 prompts left out.")
-    P.append("**Known negatives.** KN1: within each arm, a prompt's texts across the blocks where its request "
-             "counted at its first attempt on its arm-run's first server; at most 1 % of judged pairs may differ, "
-             "pooled. A real failure withholds every verdict; an arm that cannot be judged withholds only itself and "
+    P.append("**Known negatives.** KN1: within each arm, a prompt's texts across the blocks. A request sent in a "
+             "retry round, at a second attempt or on any server after its arm-run's first does not enter it, and "
+             "with it every later request of that arm-run; the runner records each request's standing "
+             "(`kn1_excluded`). At most 1 % of judged pairs may differ, pooled. A real failure withholds every verdict; an arm that cannot be judged withholds only itself and "
              f"the comparisons that use it. KN2: arm 2 against arm 1 at {KN2_LEVEL}, a closed interval that must "
              "contain 1; a failure, or KN2 not judged, withholds every verdict. KN3: arm 8's texts against Phase "
              "N's; not a gate.")
@@ -457,9 +459,13 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str) -> str:
     P.append(f"**Size and precision.** KN2's half-width on the log scale is {v['KN2_half_width']:.4f}. Each G "
              "comparison's standard error, at the probe's variance and at its larger upper limit: "
              + "; ".join(f"{lab} {c['se_run']:.5f} and {c['se_run_ucl']:.5f}" for lab, c in g.items()) + ".")
-    P.append("**Load pilot.** Each arm once with N's checks, `LLAMA_TRACE=1`, the restore detector shown live; each "
-             "MTP arm accepts at least half the probe's share of drafted tokens: "
-             + ", ".join(f"{t} {f:.3f}" for t, f in v["floors"].items()) + ".")
+    P.append("**Load pilot.** Each arm twice, two arm-runs on two servers, each on Phase N's pilot prompts, with N's "
+             "checks and `LLAMA_TRACE=1`: the accepted-draft lines live on every MTP server and absent on every "
+             "baseline, no restore line; every request's `-lv 4` sampling line its arm's sampling, and every server's "
+             "`/props` the file's defaults; each prompt's text the same in an arm's two arm-runs. Each MTP arm of "
+             "arms 3 to 7 accepts at least half the probe's share of drafted tokens for its type: "
+             + ", ".join(f"{t} {f:.3f}" for t, f in v["floors"].items())
+             + "; arm 8 at least Phase N's pilot floor at depth 2.")
     P.append("**Not in this phase.** Another temperature; thinking off; depth 4; requests in flight; the old file.")
     return "\n\n".join(P) + "\n"
 

@@ -58,6 +58,7 @@ import math
 import os
 import random
 import re
+import select
 import shutil
 import signal
 import statistics
@@ -136,6 +137,7 @@ def lock_paths(cands=LOCK_CANDIDATES) -> list[Path]:
 # bench/run_d.sh's client cpus: the probe's requests are sent from them, as N's and P's were
 CLIENT_CPUS = (8, 9, 10)
 STOP_TIMEOUT = 30.0
+READY_TIMEOUT = 300.0     # the runner's wait_health default: a server not healthy by then failed to start
 EXIT_WAIT_S = 5.0
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGPIPE)
 OBS_TIMEOUT = 60
@@ -576,6 +578,15 @@ class Server:
                 spawn_hook(self.proc)
             # the pidfd names this child alone, whatever pid the kernel gives later
             self.pidfd = os.pidfd_open(self.proc.pid)
+
+    def exited(self, timeout: float = 0.0) -> bool:
+        """Whether the server has exited, read from the pidfd this probe holds (waiting up to `timeout`
+        s), without reaping it: its pid stays its own until the stop."""
+        if self.pidfd < 0:
+            return self.proc.poll() is not None
+        p = select.poll()
+        p.register(self.pidfd, select.POLLIN)
+        return bool(p.poll(max(0, int(timeout * 1000))))
 
     hook = None  # tests: called inside the masked stop, before the wait
     result = None  # the stop's outcome, kept even when a held-back signal arrives as the stop ends
@@ -1350,6 +1361,30 @@ def run_request(rr, body: dict, timeout: float) -> dict:
         return {"row": None, "error": f"{type(e).__name__}: {e}"}
 
 
+def wait_ready(rr, srv: Server, timeout: float | None = None) -> float:
+    """Until /health answers, the server exits, or `timeout`: the runner's `wait_health` on the probe's
+    own server, liveness first and read from the probe's pidfd, the wait between two reads the pidfd's
+    own (an exit ends it at once). The runner's wait reads a pidfd only a server it started itself
+    carries (bench/retest_runner.py `own_spawn`), so the probe does not call it."""
+    timeout = READY_TIMEOUT if timeout is None else timeout
+    t0 = time.perf_counter()
+    url = f"http://127.0.0.1:{rr.PORT}/health"
+    while time.perf_counter() - t0 < timeout:
+        if srv.exited():
+            break
+        try:
+            with urllib.request.urlopen(url, timeout=3) as r:
+                if r.status == 200:
+                    return time.perf_counter() - t0
+        except Exception:  # noqa: BLE001
+            pass
+        if srv.exited(0.5):
+            break
+    else:
+        raise RuntimeError(f"llama-server not ready after {timeout}s")
+    raise RuntimeError(f"llama-server exited after {time.perf_counter() - t0:.1f}s without becoming healthy")
+
+
 def server_gone(proc: subprocess.Popen, wait_s: float = EXIT_WAIT_S) -> bool:
     """After a failed request: whether its server exits within a bounded wait, as the runner's
     `stream_server_gone` decides it (a crashing server closes the connection as it dies)."""
@@ -1413,7 +1448,7 @@ def execute(pl: list[dict], rr, env: dict[str, str], out: Path, ps: dict[str, di
         bodies: list[dict] = []
         mine: list[dict] = []
         try:
-            rec["ready_s"] = rr.wait_health(rr.PORT, proc=srv.proc)
+            rec["ready_s"] = wait_ready(rr, srv)
             rec["props"] = props_raw(rr.PORT)
             rec["server_env"] = rr._runtime_env(srv.proc.pid)
             for k, r in enumerate(spec["requests"]):

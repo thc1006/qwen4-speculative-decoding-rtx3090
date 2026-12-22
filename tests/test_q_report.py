@@ -30,7 +30,7 @@ def make(blocks=8, prompts=100, gains=None, sd=0.01, seed=7):
                 rate = r0 * gains[n] * math.exp(rng.gauss(0, sd))
                 tab[(arm, b, t)] = {"tag": t, "predicted_n": 500, "predicted_ms": 500 / rate * 1000,
                                     "finish_reason": "length", "content": f"{arm}/{t}", "reasoning_content": "",
-                                    "attempt": 1, "server_instance": 0}
+                                    "attempt": 1, "server_instance": 1, "kn1_excluded": False}
     return tab, sorted(base)
 
 
@@ -78,7 +78,7 @@ class TheGates(unittest.TestCase):
         tab, units = make()
         for t in units[:11]:
             for b in range(4, 8):
-                tab[(R.ARM[5], b, t)]["server_instance"] = 1
+                tab[(R.ARM[5], b, t)]["kn1_excluded"] = True
         f = R.families(tab, 8, units=units)
         self.assertEqual(f["KN1"]["not_judged_arms"], [R.ARM[5]])
         self.assertFalse(f["withheld"])
@@ -96,6 +96,23 @@ class TheGates(unittest.TestCase):
         self.assertTrue(f["withheld"])
         self.assertEqual(f["G"], {})
         self.assertEqual(f["setting"]["decision"], "none")
+
+    def test_kn1_reads_the_runners_record_of_the_rule_alone(self):
+        # the runner numbers an arm-run's first server 1: its requests enter KN1 by their record, whatever
+        # their instance; a row without the record enters nothing
+        tab, units = make()
+        f = R.families(tab, 8, units=units)
+        self.assertEqual((f["KN1"]["pairs"], f["KN1"]["not_judged_arms"]), (800, []))
+        for b in range(8):
+            for t in units:
+                tab[(R.ARM[4], b, t)]["server_instance"] = 2
+        self.assertEqual(R.families(tab, 8, units=units)["KN1"]["pairs"], 800)
+        for t in units[:11]:
+            for b in range(4, 8):
+                del tab[(R.ARM[3], b, t)]["kn1_excluded"]
+        f = R.families(tab, 8, units=units)
+        self.assertEqual(f["KN1"]["not_judged_arms"], [R.ARM[3]])
+        self.assertEqual(f["KN1"]["per_arm"][R.ARM[3]]["not_judged_prompts"], 11)
 
     def test_kn1_at_one_per_cent_holds(self):
         tab, units = make()
@@ -117,7 +134,7 @@ class TheGates(unittest.TestCase):
         tab, units = make()
         for t in units[:11]:
             for b in range(4, 8):
-                tab[(R.ARM[2], b, t)]["server_instance"] = 1
+                tab[(R.ARM[2], b, t)]["kn1_excluded"] = True
         f = R.families(tab, 8, units=units)
         self.assertTrue(f["withheld"])
         self.assertIn("KN2 not judged", f["setting"]["why"])

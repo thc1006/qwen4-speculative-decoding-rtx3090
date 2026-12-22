@@ -8,6 +8,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import socket
@@ -1095,13 +1096,43 @@ class TheSetDone(unittest.TestCase):
         self.assertEqual(seen, [True])
 
 
+class TheReadyWait(unittest.TestCase):
+    """The probe waits for its own server by the pidfd it holds (bench-descent's `wait_health` reads only a
+    server `own_spawn` started): a server that exits before it is healthy ends the wait at once."""
+
+    def test_a_server_that_exits_while_starting_ends_the_wait(self):
+        f = Fake()
+        binary = Path(f.env["LLAMA_SERVER_BIN"])
+        real = binary.read_text()
+        binary.write_text("#!/bin/sh\nexit 3\n")
+        try:
+            with mock.patch.object(Q, "READY_TIMEOUT", 20.0):
+                t0 = time.monotonic()
+                _, servers = f.run(["A-base"])
+                waited = time.monotonic() - t0
+        finally:
+            binary.write_text(real)
+        self.assertIn("exited after", servers[0]["start_error"])
+        self.assertLess(waited, 15.0)
+        # the same kit with its server: ready, no start error
+        _, servers = f.run(["A-base"])
+        self.assertNotIn("start_error", servers[0])
+        self.assertIsInstance(servers[0]["ready_s"], float)
+
+
 class TheSeed(unittest.TestCase):
-    """The candidate seed of the square (memo, section 4) is used by no earlier phase or draft."""
+    """The candidate seed of the square (memo, section 4) is used by no earlier phase or draft: Phase Q's own
+    planning script, analysis/q_predictions.py, is the one file of these that names it, once, as its SEED."""
 
     def test_20261230_is_unused(self):
         for p in ["PREREGISTRATION.md", *map(str, (ROOT / "registration_drafts").glob("*")),
                   *map(str, (ROOT / "analysis").glob("*_predictions.py"))]:
-            self.assertNotIn("20261230", (ROOT / p).read_text(encoding="utf-8", errors="replace"), p)
+            text = (ROOT / p).read_text(encoding="utf-8", errors="replace")
+            if Path(p).name == "q_predictions.py":
+                self.assertEqual(re.findall(r"20261230", text), ["20261230"], p)
+                self.assertIn("\nSEED = 20261230\n", text, p)
+                continue
+            self.assertNotIn("20261230", text, p)
 
 
 if __name__ == "__main__":

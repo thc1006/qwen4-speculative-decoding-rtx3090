@@ -1,15 +1,25 @@
 """Phase Q's families on a run (~/qwen4-design/phase_q_memo.md, revision 5, section 6).
 
     python3 analysis/q_report.py RUN_DIR [--fallback]
+    python3 analysis/q_report.py --retries N RUN_DIR
+        the requests bench/run_d.sh sends again in retry round N (1 after the square, 2 after the
+        first round): one line per arm-run, `ARM BLOCK TAG,TAG,...`, the arm-run's requests with
+        no counted attempt so far, in the prompt file's order. An arm-run whose round-N directory
+        exists has run that round and is not listed again.
 
-RUN_DIR holds the runner's arm-runs, `sq1/<arm>__rep<b>.json`, each with its rows. The report
-reads them into a table (arm, block, tag) -> row and computes:
+RUN_DIR holds the runner's arm-runs, `sq1/<arm>__rep<b>.json` and the retry rounds'
+`retry_<arm>_rep<b>/<arm>__rep0.json` and `retry2_...`, each with its rows. The report reads them
+into a table (arm, block, tag) -> the first counted row in round order, a row counting under
+Phase I's rules for a streamed request (analysis/i_report.py `row_problem`, read for the arm's
+Phase N arm) on a server that completed its warm-up first, and computes:
 
 - KN1, reproducibility: within each arm, a prompt's texts across the blocks where its request
-  counted at its first attempt on its arm-run's first server. Pooled over the arms judged, at
-  most 1 % of judged pairs may differ. A real failure withholds every verdict of G, R and D; an
-  arm that cannot be judged (too few blocks, or more than 10 prompts not judged) withholds only
-  that arm and the comparisons that use it.
+  enters KN1 by the runner's record of the exclusion rule (`kn1_excluded` false: neither a retry
+  round's, nor a second attempt, nor on a server after its arm-run's first; a row without the
+  field does not enter). Pooled over the arms judged, at most 1 % of judged pairs may differ. A
+  real failure withholds every verdict of G, R and D; an arm that cannot be judged (too few
+  blocks, or more than 10 prompts not judged) withholds only that arm and the comparisons that
+  use it.
 - KN2, the A/A: arm 2 against arm 1 at 99 %, a closed interval that must contain 1. A failure,
   or KN2 not judged, withholds every verdict.
 - KN3, the pipeline: arm 8's texts against Phase N's depth-2 texts, at least 99 % of judged
@@ -46,6 +56,20 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import a_report as A  # noqa: E402
 
+ROUNDS = ("sq1", "retry", "retry2")
+_QPLAN = None
+
+
+def q_plan():
+    """bench/q_plan.py, imported when first needed: what an arm's name means."""
+    global _QPLAN
+    if _QPLAN is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("q_plan_for_report", ROOT / "bench" / "q_plan.py")
+        _QPLAN = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_QPLAN)  # type: ignore[union-attr]
+    return _QPLAN
+
 ARMS = ("baseline-u4897f07-mtp1207-t1", "baseline-u4897f07-mtp1207-t1-s43", "spec-mtpe-n1-u4897f07-mtp1207-t1",
         "spec-mtpe-n2-u4897f07-mtp1207-t1", "spec-mtpe-n3-u4897f07-mtp1207-t1",
         "spec-mtpe-n2-u4897f07-mtp1207-t1-prob", "spec-mtpe-n3-u4897f07-mtp1207-t1-prob",
@@ -78,17 +102,105 @@ def ok(r: dict) -> bool:
             and (r.get("predicted_ms") or 0) > 0)
 
 
-def load(run_dir: Path, arms=ARMS) -> tuple[dict, int]:
-    """(arm, block, tag) -> row from `sq1/<arm>__rep<b>.json`, and the number of blocks."""
+def record_path(run_dir: Path, rnd: str, arm: str, block: int) -> Path:
+    if rnd == "sq1":
+        return run_dir / "sq1" / f"{arm}__rep{block}.json"
+    return run_dir / f"{rnd}_{arm}_rep{block}" / f"{arm}__rep0.json"
+
+
+def prompt_meta() -> tuple[list[str], dict]:
+    import h_report as H  # noqa: E402
+    return H.prompt_meta()
+
+
+def row_why(row: dict, arm: str, servers: dict, meta: dict) -> str | None:
+    """Why an answered request does not count, or None: its server completed a warm-up request before it, and
+    Phase I's rules for a streamed request, read for the arm's Phase N arm."""
+    import i_report as IR  # noqa: E402
+    k = row.get("server_instance")
+    if k not in servers:
+        return f"no record of its server instance {k}"
+    w = servers[k].get("warmup")
+    if not (isinstance(w, dict) and w.get("ok") is True):
+        return f"its server completed no warm-up request before it ({w!r})"
+    return IR.row_problem(row, q_plan().arm_spec(arm)["n_arm"], meta)
+
+
+def square(run_dir: Path) -> list[list[str]]:
+    man = run_dir / "sq1" / "manifest.json"
+    try:
+        sched = json.loads(man.read_text(encoding="utf-8")).get("schedule")
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"{man} cannot be read: {e}")
+    if not (isinstance(sched, list) and sched and all(isinstance(r, list) for r in sched)):
+        raise SystemExit(f"{man} holds no schedule")
+    return sched
+
+
+def attempts(run_dir: Path, rounds=ROUNDS, meta: dict | None = None) -> list[dict]:
+    """Every answered attempt of every arm-run in the square's schedule, in round order, each counted or not."""
+    meta = prompt_meta()[1] if meta is None else meta
+    out = []
+    for rnd in rounds:
+        for b, row in enumerate(square(run_dir)):
+            for arm in row:
+                f = record_path(run_dir, rnd, arm, b)
+                try:
+                    res = json.loads(f.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                servers = {s.get("instance"): s for s in res.get("servers") or []}
+                for r in res.get("rows") or []:
+                    why = row_why(r, arm, servers, meta)
+                    out.append({"round": rnd, "arm": arm, "block": b, "tag": r.get("tag"), "row": r,
+                                "attempt": r.get("attempt"), "ok": why is None, "why": why or ""})
+    return out
+
+
+def load(run_dir: Path, arms=ARMS, meta: dict | None = None) -> tuple[dict, int]:
+    """(arm, block, tag) -> the first counted row in round order, and the number of blocks."""
     tab: dict = {}
-    blocks = set()
-    for arm in arms:
-        for f in sorted((run_dir / "sq1").glob(f"{arm}__rep*.json")):
-            b = int(f.stem.rsplit("__rep", 1)[1])
-            blocks.add(b)
-            for r in json.loads(f.read_text(encoding="utf-8"))["rows"]:
-                tab[(arm, b, r["tag"])] = r
-    return tab, len(blocks)
+    for a in attempts(run_dir, meta=meta):
+        if a["ok"] and a["arm"] in arms:
+            tab.setdefault((a["arm"], a["block"], a["tag"]), a["row"])
+    return tab, len(square(run_dir))
+
+
+def common_reason(att: list[dict]):
+    """(reason, count, of) when, of the square's requests whose first attempt was answered, half or more do not
+    count on it for one reason, a baseline's among them (analysis/g_report.py's rule); else None."""
+    import re
+    first = [a for a in att if a["round"] == "sq1" and a["attempt"] == 1]
+    why: dict = {}
+    for a in first:
+        if not a["ok"]:
+            why.setdefault(re.sub(r"\d+|'[^']*'|\{[^}]*\}|\[[^\]]*\]", "#", a["why"]), []).append(a["arm"])
+    for k, arms in sorted(why.items(), key=lambda kv: -len(kv[1])):
+        if len(arms) * 2 >= len(first) and any(a.startswith("baseline-") for a in arms):
+            return k, len(arms), len(first)
+    return None
+
+
+def retries(run_dir: Path, n: int) -> list[tuple[str, int, list[str]]]:
+    """(arm, block, tags) for retry round n: each arm-run's requests with no counted attempt in the rounds
+    before it, in the prompt file's order."""
+    order, meta = prompt_meta()
+    att = attempts(run_dir, ROUNDS[:n], meta)
+    common = common_reason(att)
+    if common:
+        raise SystemExit(f"{common[1]} of the square's {common[2]} requests whose first attempt was answered, a "
+                         f"baseline's among them, do not count on it for one reason, '{common[0]}': it is the run's, "
+                         f"and retries would repeat it")
+    done = {(a["arm"], a["block"], a["tag"]) for a in att if a["ok"]}
+    out = []
+    for b, row in enumerate(square(run_dir)):
+        for arm in row:
+            if (run_dir / f"{ROUNDS[n]}_{arm}_rep{b}").exists():
+                continue
+            tags = [t for t in order if (arm, b, t) not in done]
+            if tags:
+                out.append((arm, b, tags))
+    return out
 
 
 def min_blocks(blocks: int) -> int:
@@ -151,7 +263,7 @@ def eligible(e: dict) -> bool:
 
 def kn1(tab: dict, blocks: int, units: list[str]) -> dict:
     """Reproducibility, judged per arm and pooled: (arm, prompt) pairs over the blocks where the
-    request counted at its first attempt on its arm-run's first server."""
+    request enters KN1 by the runner's record of the exclusion rule (`kn1_excluded` false)."""
     need = min_blocks(blocks)
     arms = sorted({a for a, _, _ in tab}, key=lambda a: ARMS.index(a) if a in ARMS else 99)
     per_arm = {}
@@ -160,7 +272,7 @@ def kn1(tab: dict, blocks: int, units: list[str]) -> dict:
         judged = diff = nj = 0
         for t in units:
             texts = [text_of(r) for (x, _, tt), r in tab.items() if x == a and tt == t
-                     and r.get("attempt", 1) == 1 and r.get("server_instance", 0) == 0]
+                     and r.get("kn1_excluded") is False]
             if len(texts) < need:
                 nj += 1
                 continue
@@ -320,6 +432,13 @@ def report(fam: dict) -> str:
 
 
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--retries"]:
+        if len(argv) != 3 or argv[1] not in ("1", "2"):
+            print("usage: q_report.py --retries 1|2 RUN_DIR", file=sys.stderr)
+            return 2
+        for arm, b, tags in retries(Path(argv[2]), int(argv[1])):
+            print(f"{arm} {b} {','.join(tags)}")
+        return 0
     if not argv:
         print(__doc__)
         return 2

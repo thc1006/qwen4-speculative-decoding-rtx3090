@@ -1228,7 +1228,11 @@ for _a, _e in ARM_ENV.items():
 
 def arm_env_of(arm: str) -> dict[str, str]:
     """The environment this arm's server gets beyond the runner's own: its
-    `ARM_ENV`, and in Phase F's load pilot the two debug variables."""
+    `ARM_ENV`, in Phase F's load pilot the two debug variables, and in Phase Q's
+    load pilot LLAMA_TRACE=1, so that its `accepted x/y draft tokens` lines are
+    logged (never in a run, whose timings it would cost)."""
+    if Q_RUN and LOAD_PILOT:
+        return {**ARM_ENV.get(arm_base(arm), {}), TRACE_ENV: "1"}
     return {**ARM_ENV.get(arm_base(arm), {}), **(GRAPH_DEBUG_ENV if GRAPH_DEBUG else {})}
 
 
@@ -1393,13 +1397,100 @@ if P_RUN and not N_BUILD:
     sys.exit("BENCH_P_RUN=on is Phase P's, on Phase N's build: it needs BENCH_N_BUILD=on")
 if P_RUN and MODEL2_SUFFIX:
     sys.exit("BENCH_P_RUN=on runs Qwen4's file alone: BENCH_MODEL2_SUFFIX and BENCH_ALT_MODEL2 are Phase N's")
-if N_BUILD and not MODEL2_SUFFIX and not P_RUN:
+# Phase Q (bench/Q_HARNESS.md, item 2): Phase N's build, argv and Qwen4 file, one request at a time with
+# resume, at each arm's own sampling: an arm's name is Phase N's Qwen4 arm with Phase Q's suffixes, outermost
+# first `-prob` (probabilistic drafts), `-s<N>` (the seed) and `-t1` (the file's default sampling), read by
+# bench/q_plan.py's `arm_spec`, never here. BENCH_Q_ROUND is the run's round: 0 for the square, 1 and 2 for
+# the retry rounds, whose requests do not enter KN1.
+Q_RUN = os.environ.get("BENCH_Q_RUN", "").strip().lower()
+if Q_RUN not in ("", "on", "off"):
+    sys.exit(f"BENCH_Q_RUN={Q_RUN!r} is not on or off")
+Q_RUN = Q_RUN == "on"
+_Q_ROUND = os.environ.get("BENCH_Q_ROUND", "").strip()
+if _Q_ROUND and not Q_RUN:
+    sys.exit("BENCH_Q_ROUND is Phase Q's: it needs BENCH_Q_RUN=on")
+if _Q_ROUND not in ("", "0", "1", "2"):
+    sys.exit(f"BENCH_Q_ROUND={_Q_ROUND!r} is not 0, 1 or 2")
+Q_ROUND = int(_Q_ROUND or "0")
+# Phase Q's design, by analysis/q_predictions.py's cascade: the eight arms in an 8 x 8 Williams square, the same
+# square's first six rows (8x6, balance lost, as the cascade states), or the six arms of the fallback in their own
+# 6 x 6 square; the driver passes it, and the runner holds BENCH_ARMS and BENCH_REPEATS to it
+Q_DESIGN = os.environ.get("BENCH_Q_DESIGN", "").strip()
+if Q_DESIGN and not Q_RUN:
+    sys.exit("BENCH_Q_DESIGN is Phase Q's: it needs BENCH_Q_RUN=on")
+if Q_DESIGN not in ("", "8x8", "8x6", "6x6"):
+    sys.exit(f"BENCH_Q_DESIGN={Q_DESIGN!r} is not 8x8, 8x6 or 6x6")
+if Q_RUN and not N_BUILD:
+    sys.exit("BENCH_Q_RUN=on is Phase Q's, on Phase N's build: it needs BENCH_N_BUILD=on")
+if Q_RUN and P_RUN:
+    sys.exit("BENCH_Q_RUN=on and BENCH_P_RUN=on are two phases' runs: set one")
+if Q_RUN and MODEL2_SUFFIX:
+    sys.exit("BENCH_Q_RUN=on runs Qwen4's file alone: BENCH_MODEL2_SUFFIX and BENCH_ALT_MODEL2 are Phase N's")
+if N_BUILD and not MODEL2_SUFFIX and not P_RUN and not Q_RUN:
     sys.exit("BENCH_N_BUILD=on is Phase N's: it needs BENCH_MODEL2_SUFFIX and BENCH_ALT_MODEL2")
+TRACE_ENV = "LLAMA_TRACE"
 
 
 def parse_arm(arm: str) -> dict | None:
-    """Under BENCH_P_RUN=on, Phase P's suffix first (`p_parse_arm`); else `parse_stream_arm`."""
+    """Under BENCH_P_RUN=on, Phase P's suffix first (`p_parse_arm`); under BENCH_Q_RUN=on Phase Q's
+    (`q_parse_arm`); else `parse_stream_arm`."""
+    if Q_RUN:
+        return q_parse_arm(arm)
     return p_parse_arm(arm) if P_RUN else parse_stream_arm(arm)
+
+
+_Q_PLAN = None
+
+
+def _q_plan():
+    """bench/q_plan.py, imported once when first needed: what a Phase Q arm's name means."""
+    global _Q_PLAN
+    if _Q_PLAN is None:
+        _spec = importlib.util.spec_from_file_location("q_plan_for_runner", Path(__file__).resolve().parent / "q_plan.py")
+        _Q_PLAN = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(_Q_PLAN)
+    return _Q_PLAN
+
+
+def q_parse_arm(arm: str) -> dict | None:
+    """Phase Q: `parse_stream_arm` of Phase N's Qwen4 arm the name carries (bench/q_plan.py's `arm_spec`
+    strips Phase Q's suffixes and holds the rest to Phase N's Qwen4 arm exactly), with `sampling` ("t1" or
+    "t0"), `seed` and `draft_sampling`; None for a name `arm_spec` refuses."""
+    try:
+        q = _q_plan().arm_spec(arm)
+    except ValueError:
+        return None
+    p = parse_stream_arm(q["n_arm"])
+    if p is None:
+        return None
+    return {**p, "sampling": q["sampling"], "seed": q["seed"], "draft_sampling": q["draft_sampling"]}
+
+
+def q_sampling(arm: str) -> dict:
+    """Phase Q: the sampling fields every request of the arm sends, its warm-up's included."""
+    return _q_plan().body_fields(arm)
+
+
+def arm_draft_sampling(arm: str) -> str | None:
+    """Phase Q: "probabilistic" for a `-prob` arm, whose server runs `--spec-draft-sampling probabilistic`;
+    None for every other arm and outside Phase Q (the common argv's value stands)."""
+    if not Q_RUN:
+        return None
+    p = parse_arm(arm)
+    return "probabilistic" if p and p.get("draft_sampling") == "probabilistic" else None
+
+
+def q_kn1(attempt: int, instance: int) -> tuple[bool, str | None]:
+    """KN1's exclusion rule (bench/Q_HARNESS.md, item 2): a request does not enter KN1 when it is a retry
+    round's, a second attempt, or on any server after its arm-run's first, every later request of that
+    arm-run included, since each crash starts the next server."""
+    if Q_ROUND:
+        return True, f"retry round {Q_ROUND}"
+    if attempt > 1:
+        return True, f"attempt {attempt}"
+    if instance > 1:
+        return True, f"server instance {instance}, after a crash"
+    return False, None
 
 
 def p_parse_arm(arm: str) -> dict | None:
@@ -2300,6 +2391,18 @@ N_RENDERED_TAIL = 64
 M_DRAFT_CONTEXT = re.compile(r"creating MTP draft context against the target model '([^'\n]+)'")
 
 
+def q_props_sampling(port: int) -> dict:
+    """Phase Q: the sampling `/props` gives as the server's defaults (`default_generation_settings`'s
+    `params`), what a request that names none would run with; an `error` when it cannot be read."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/props", timeout=10) as r:
+            d = json.loads(r.read().decode())
+        p = (d.get("default_generation_settings") or {}).get("params") or {}
+        return {k: p.get(k) for k in ("temperature", "top_k", "top_p", "min_p")}
+    except Exception as e:  # noqa: BLE001
+        return {"error": str(e)}
+
+
 def server_props(port: int) -> dict:
     """Ask the server what it loaded, rather than trusting the command line.
 
@@ -2360,7 +2463,7 @@ def wait_health(port: int, timeout: float = 300.0,
 
 def server_cmd(extra: list[str], args_of_arm: list[str] | None = None, cpus: str = "",
                n_parallel: int | None = None, server_bin: str | None = None,
-               model: str | None = None) -> list[str]:
+               model: str | None = None, draft_sampling: str | None = None) -> list[str]:
     """The server's whole argv for an arm's flags, without starting anything.
 
     `n_parallel` is an arm's own concurrency (its `-c<N>` suffix), or None.
@@ -2448,6 +2551,14 @@ def server_cmd(extra: list[str], args_of_arm: list[str] | None = None, cpus: str
     if twice:
         # llama.cpp keeps the last of a repeated flag, and the record would hold both
         raise ValueError(f"the server's argv would carry {', '.join(twice)} more than once")
+    if draft_sampling is not None:
+        # Phase Q: the common argv's `--spec-draft-sampling greedy` takes the arm's value, in its place
+        tail = cmd.index(binary)
+        at = [k for k in range(tail, len(cmd) - 1) if cmd[k] == "--spec-draft-sampling"]
+        if len(at) != 1:
+            raise ValueError(f"--spec-draft-sampling is in the server's argv {len(at)} times, not once, so a "
+                             f"-prob arm's value has no place")
+        cmd[at[0] + 1] = draft_sampling
     return cmd
 
 
@@ -2464,7 +2575,8 @@ def repeated_flags(cmd: list[str], server_bin: str | None = None) -> list[str]:
 def arm_server_cmd(arm: str) -> list[str]:
     """`server_cmd` for an arm name, as `run_arm` starts it."""
     flags = ARMS[arm_base(arm)]
-    return server_cmd(flags, args_of_arm=flags, cpus=arm_cpus(arm), n_parallel=arm_own_concurrency(arm),
+    return server_cmd(flags, args_of_arm=flags, cpus=arm_cpus(arm), draft_sampling=arm_draft_sampling(arm),
+                      n_parallel=arm_own_concurrency(arm),
                       server_bin=arm_server_bin(arm), model=arm_target(arm))
 
 
@@ -2474,9 +2586,9 @@ def start_server(extra: list[str], log_path: Path,
                  arm_env: dict[str, str] | None = None,
                  n_parallel: int | None = None,
                  server_bin: str | None = None,
-                 model: str | None = None) -> subprocess.Popen:
+                 model: str | None = None, draft_sampling: str | None = None) -> subprocess.Popen:
     """Start the server `server_cmd` describes, its output to `log_path`."""
-    cmd = server_cmd(extra, args_of_arm, cpus, n_parallel, server_bin, model)
+    cmd = server_cmd(extra, args_of_arm, cpus, n_parallel, server_bin, model, draft_sampling)
     env = os.environ.copy()
     env["CUDA_VISIBLE_DEVICES"] = GPU
     # Phase F's variables reach a server from its arm's own environment alone
@@ -2829,7 +2941,7 @@ def check_driver() -> None:
 
 
 def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_DEFAULT,
-         stream: bool = False, think: bool = True, slot: int | None = None) -> dict:
+         stream: bool = False, think: bool = True, slot: int | None = None, sampling: dict | None = None) -> dict:
     """`user` is a string for a single turn, or a list of message dicts for a
     real multi-turn exchange. The v1 set only ever used the first form, which is
     why its `multi_turn_1` / `multi_turn_2` tags are two independent single-turn
@@ -2843,7 +2955,11 @@ def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_D
 
     Phase P (BENCH_P_RUN=on): `think` False sends `chat_template_kwargs {"enable_thinking": false}`
     (a `-think0` arm's request), and `slot` names the slot the request is sent to (`id_slot`, the
-    worker's at N in flight); both are refused outside Phase P."""
+    worker's at N in flight); both are refused outside Phase P.
+
+    Phase Q (BENCH_Q_RUN=on): `sampling`, the arm's fields (`q_sampling`), replaces the body's temperature and
+    seed and adds top_k, top_p and min_p at temperature 1.0; every Phase Q request names it, the warm-up's
+    too, and it is refused outside Phase Q."""
     turns = user if isinstance(user, list) else [{"role": "user", "content": user}]
     body = {
         "model": "retest",
@@ -2880,6 +2996,12 @@ def chat(system: str, user, *, hardcap: bool, timeout: float = REQUEST_TIMEOUT_D
         if not P_RUN:
             raise ValueError("a request's slot is Phase P's (BENCH_P_RUN=on)")
         body["id_slot"] = slot
+    if sampling is not None:
+        if not Q_RUN:
+            raise ValueError("a request's own sampling is Phase Q's (BENCH_Q_RUN=on)")
+        body.update(sampling)
+    elif Q_RUN:
+        raise ValueError("a Phase Q request names its arm's sampling (q_sampling)")
     if IGNORE_EOS or hardcap:
         # Force this request to generate exactly MAX_TOKENS.
         #
@@ -3731,6 +3853,17 @@ def build_schedule(arms: list[str], repeats: int, mode: str) -> list[list[str]]:
     claimed balance. `cyclic` is that same rotation, named for what it is.
     """
     n = len(arms)
+    if mode == "williams" and Q_DESIGN:
+        # Phase Q: the design's arms and rows; 8x6 runs the eight arms' square's first six rows, the square drawn
+        # whole and checked balanced first, so the six rows are the registered square's
+        want_n, want_rows = (int(x) for x in Q_DESIGN.split("x"))
+        if (n, repeats) != (want_n, want_rows):
+            sys.exit(f"BENCH_Q_DESIGN={Q_DESIGN} is {want_n} arms in {want_rows} blocks, not {n} in {repeats}")
+        sched = williams_square(arms, SCHEDULE_SEED)
+        if not is_carryover_balanced(sched, arms):
+            sys.exit("BENCH_ORDER=williams produced a schedule that is not carryover-balanced; refusing to run "
+                     "under a false label")
+        return sched[:repeats]
     if mode == "williams":
         # one row per arm, two for an odd number of arms (two squares)
         rows_needed = 2 * n if n % 2 else n
@@ -4001,7 +4134,9 @@ G_PILOT_SERVER = ("instance", "server_pid", "argv", "server_log", "server_identi
                   # keeps each server's time from its start to ready
                   "n_pilot", "n_ready_s",
                   # Phase P's (bench/P_HARNESS.md, item 2): counts, no time
-                  "slot_counts", "slot_problems", "kv_unified", "degrade_lines")
+                  "slot_counts", "slot_problems", "kv_unified", "degrade_lines",
+                  # Phase Q's (bench/Q_HARNESS.md, item 2): the sampling /props gives as the server's defaults
+                  "props_sampling")
 G_PILOT_CRASH_DROP = ("t_request_s", "since_ready_s")
 # the load pilot's memory sampler takes a reading every this many seconds
 PEAK_INTERVAL_S = 0.5
@@ -4297,6 +4432,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                     kr["starts"].append({"instance": k, "t": time.monotonic()})
                 proc = start_server(extra, log_path, args_of_arm=extra, cpus=arm_cpus(arm),
                                     n_parallel=None, arm_env=arm_env_of(arm), server_bin=arm_server_bin(arm),
+                                    draft_sampling=arm_draft_sampling(arm),
                                     model=arm_target(arm))
                 parts = LogParts(log_path) if STREAM else None
                 inst.update(server_pid=proc.pid, argv=proc._cmd)  # type: ignore[attr-defined]
@@ -4308,6 +4444,8 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                     inst["ready_perf"] = time.perf_counter()
                     inst["wall_offset"] = _wall_offset()
                     props = server_props(PORT)
+                    if Q_RUN:
+                        inst["props_sampling"] = q_props_sampling(PORT)
                 except Exception as e:  # noqa: BLE001 - not ready, or exited before
                     phase, err = "startup", e
                 if phase is None:
@@ -4319,6 +4457,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                     t_wu0 = time.perf_counter()
                     try:
                         chat("You are concise.", "Warm up with a few sentences about the weather.",
+                             sampling=q_sampling(arm) if Q_RUN else None,
                              hardcap=hardcap, timeout=REQUEST_TIMEOUT_DEFAULT, stream=streamed)
                         inst["warmup"] = {"ok": True}
                         if N_BUILD and LOAD_PILOT:
@@ -4372,7 +4511,8 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                 sent = True
                 k_send = time.monotonic()
                 try:
-                    r = chat(sysmsg, usermsg, hardcap=hardcap, timeout=timeout, stream=streamed)
+                    r = chat(sysmsg, usermsg, hardcap=hardcap, timeout=timeout, stream=streamed,
+                             sampling=q_sampling(arm) if Q_RUN else None)
                 except StreamBroken as e:
                     # Phase I: not answered. A server that died makes it a crash; on a live one the
                     # attempt is a row that does not count, sent again in the retry rounds. A connection
@@ -4402,6 +4542,11 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                         r["streamed"] = streamed
                         r["log_parts_before"] = pb
                         inst.pop("log_parts_unanswered", None)
+                    if Q_RUN:
+                        # Phase Q: the request's own sampling, its server's draft sampling, and KN1's rule
+                        out_kn1, why_kn1 = q_kn1(attempt, k)
+                        r.update(zip(Q_ROW, (q_sampling(arm), parse_arm(arm).get("draft_sampling"), Q_ROUND,
+                                             out_kn1, why_kn1)))
                     res["rows"].append(r)
                     inst_rows.append(r)
                     if LOAD_PILOT:
@@ -5128,6 +5273,8 @@ def g_scrub_pilot_log(path: Path) -> int:
 
 P_PILOT_ROW = ("slot", "think", "concurrency", "collapse", "collapse_unit", "log_draft_accepted",
                "log_draft_generated")
+# Phase Q's fields of every row, the run's and the pilot's (bench/Q_HARNESS.md, item 2)
+Q_ROW = ("sampling", "draft_sampling", "q_round", "kn1_excluded", "kn1_why")
 
 
 def g_pilot_row(r: dict) -> dict:
@@ -5146,6 +5293,9 @@ def g_pilot_row(r: dict) -> dict:
         # Phase P: the request's slot and thinking state, the collapse detector's outcome and the task's
         # own draft counts, counts and text, nothing timed
         out.update({k: r.get(k) for k in P_PILOT_ROW})
+    if Q_RUN:
+        # Phase Q: the request's sampling and its server's draft sampling, and KN1's rule, nothing timed
+        out.update({k: r.get(k) for k in Q_ROW})
     if MODEL_SUFFIX:
         # Phase M: whether the two files' baselines, and the two heads at each depth, give the
         # same text is recorded from the pilot; a hash of the text, nothing timed
@@ -5331,6 +5481,8 @@ def n_problems(arms: list[str]) -> list[str]:
         return []
     if P_RUN:
         return p_problems(arms)
+    if Q_RUN:
+        return q_problems(arms)
     out = []
     if not STREAM or PROMPT_SET_NAME != "h100":
         out.append("BENCH_N_BUILD=on is Phase N's: BENCH_PROMPTS=h100 and BENCH_STREAM=on")
@@ -5357,6 +5509,64 @@ def n_problems(arms: list[str]) -> list[str]:
                    f"run without")
     if not D2T_LOG:
         out.append("BENCH_N_BUILD=on needs BENCH_D2T_LOG, the line a server logs when it trims its draft vocabulary")
+    return out
+
+
+def q_problems(arms: list[str]) -> list[str]:
+    """Phase Q's settings (bench/Q_HARNESS.md, item 2): Phase N's build, argv and Qwen4 file, every request
+    streamed on the h100 prompts with resume, one at a time, thinking on, each arm Phase N's Qwen4 arm with
+    Phase Q's suffixes; the common argv's draft sampling greedy, once; the registered hang; the design's arms
+    and blocks. LLAMA_TRACE in the invocation's environment is refused as the runner loads, with Phase F's
+    variables (GRAPH_ENV_NAMES), and reaches a server only from `arm_env_of`, in the load pilot."""
+    out = []
+    if not STREAM or PROMPT_SET_NAME != "h100":
+        out.append("BENCH_Q_RUN=on is Phase Q's: BENCH_PROMPTS=h100 and BENCH_STREAM=on")
+    if not RESUME:
+        out.append("BENCH_Q_RUN=on needs BENCH_RESUME=on: Phase N's runner, which warms up every server before its "
+                   "first measured request and resumes an arm-run after a crash")
+    if not (PIN_SLOTS and CONCURRENCY == 1):
+        out.append("BENCH_Q_RUN=on sends one request at a time on one slot: BENCH_PIN_SLOTS=on, BENCH_CONCURRENCY=1")
+    if THINK != "on":
+        out.append("BENCH_Q_RUN=on runs Phase N's requests, thinking on: BENCH_THINK=on")
+    if os.path.realpath(ALT_SERVER) != os.path.realpath(SERVER):
+        out.append(f"BENCH_Q_RUN=on runs one build: LLAMA_SERVER_BIN={SERVER} is not BENCH_ALT_SERVER_BIN")
+    if os.path.realpath(ALT_MODEL) != os.path.realpath(TARGET):
+        out.append("BENCH_Q_RUN=on: MODEL_TARGET and BENCH_ALT_MODEL both name Qwen4's file")
+    for a in arms:
+        p = parse_arm(a)
+        if p is None:
+            continue
+        if not (p.get("alt_model") and p.get("alt_bin")):
+            out.append(f"BENCH_Q_RUN=on: {a} is not Phase N's Qwen4 arm (ending {BIN_SUFFIX}{MODEL_SUFFIX}) "
+                       f"with Phase Q's suffixes")
+        if not arm_is_streamed(a):
+            out.append(f"BENCH_Q_RUN=on streams every arm: {a} would not be")
+        if p.get("hardcap") or p.get("alt_pin") or p.get("concurrency"):
+            out.append(f"BENCH_Q_RUN=on: {a} carries a hard-cap, pin or concurrency suffix")
+    at = [i for i in range(len(COMMON_ARGS) - 1) if COMMON_ARGS[i] == "--spec-draft-sampling"]
+    if len(at) != 1 or COMMON_ARGS[at[0] + 1] != "greedy":
+        out.append("the common argv does not hold `--spec-draft-sampling greedy` once, the value a -prob arm's "
+                   "server replaces")
+    q_hang = _q_plan().N.HANG_S
+    if REQUEST_LIMITS != {"all": q_hang}:
+        out.append(f"BENCH_Q_RUN=on: a request unanswered within {q_hang} s while its server lives is a hang, so "
+                   f"BENCH_REQUEST_LIMITS=all:{q_hang}, not {_LIMITS_RAW or 'unset'}")
+    if not LOAD_PILOT and ORDER_MODE == "williams":
+        # the square: the registered design's arms and seed (a retry round's invocation, one arm-run in cyclic
+        # order, carries the run's design and is not held to it)
+        if not Q_DESIGN:
+            out.append("BENCH_Q_RUN=on: the square names its design, BENCH_Q_DESIGN=8x8, 8x6 or 6x6")
+        else:
+            plan = _q_plan()
+            want = list(plan.FALLBACK_ARMS if Q_DESIGN == "6x6" else plan.ARMS)
+            if sorted(arms) != sorted(want):
+                out.append(f"BENCH_Q_DESIGN={Q_DESIGN} runs {', '.join(want)}, not {', '.join(arms)}")
+            if SCHEDULE_SEED != plan.Q.SEED:
+                out.append(f"BENCH_Q_DESIGN={Q_DESIGN}: the square's seed is {plan.Q.SEED}, not {SCHEDULE_SEED}")
+    if LOAD_PILOT and (Q_DESIGN or Q_ROUND):
+        out.append("a load pilot of BENCH_Q_RUN=on has no design and no retry round")
+    if not LOAD_PILOT and Q_ROUND and ORDER_MODE == "williams":
+        out.append(f"BENCH_Q_ROUND={Q_ROUND} is a retry round's, and the square is round 0")
     return out
 
 
@@ -6161,7 +6371,9 @@ def main() -> None:
         "ambiguous_arms": AMBIGUOUS_ARMS,
         "repeats": REPEATS, "max_tokens": MAX_TOKENS,
         **request_options(),
-        "temperature": 0.0, "seed": 42, "think": THINK, "think_env": _THINK_RAW, "ignore_eos": IGNORE_EOS,
+        # Phase Q: no one sampling for the run; each arm's is `arm_sampling`
+        "temperature": None if Q_RUN else 0.0, "seed": None if Q_RUN else 42,
+        "think": THINK, "think_env": _THINK_RAW, "ignore_eos": IGNORE_EOS,
         "concurrency": CONCURRENCY, "fit": FIT, "ctx": CTX,
         "runner_sha256": runner_sha256(),
         "harness_tree_sha": harness_tree_sha(),
@@ -6209,7 +6421,14 @@ def main() -> None:
         **({"n_build": True, "model2_suffix": MODEL2_SUFFIX, "alt_target2": ALT_MODEL2,
             "alt_target2_files": [{"path": ALT_MODEL2, "sha256": sha256(ALT_MODEL2)}],
             "model2_drop": MODEL2_DROP, "arm_arch": {a: arm_arch(a) for a in arms}, "d2t_log": D2T_LOG}
-           if N_BUILD and not P_RUN else {}),
+           if N_BUILD and not P_RUN and not Q_RUN else {}),
+        # Phase Q: each arm's sampling, seed and draft sampling, the design, the round, and whether the load
+        # pilot's servers get LLAMA_TRACE (each one's environment is `arm_env`'s, above)
+        **({"q_run": True, "q_design": Q_DESIGN or None, "q_round": Q_ROUND,
+            "arm_sampling": {a: q_sampling(a) for a in arms},
+            "arm_draft_sampling": {a: parse_arm(a).get("draft_sampling") for a in arms},
+            "llama_trace": bool(LOAD_PILOT)}
+           if Q_RUN else {}),
         # Phase P: Qwen4's file alone, each arm's slots and thinking, no resume; and, as Phase G's block
         # records them under resume, the zeroed clocks, the kernel log it classes a crash from, and the block
         **({"p_run": True, "arm_concurrency": {a: arm_own_concurrency(a) for a in arms},
@@ -6377,7 +6596,7 @@ def main() -> None:
             after["alt_target_files"] = files_hashed_once(target_files(ALT_MODEL), files_after)
         except (SystemExit, OSError) as e:
             after["alt_target_files"] = [{"error": str(e)}]
-    if N_BUILD and not P_RUN:
+    if N_BUILD and not P_RUN and not Q_RUN:
         # Phase N: the second model's file, hashed at the end as at the start
         try:
             after["alt_target2_files"] = [{"path": ALT_MODEL2, "sha256": sha256(ALT_MODEL2)}]
