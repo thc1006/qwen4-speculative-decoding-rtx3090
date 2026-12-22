@@ -67,16 +67,38 @@ def _put(name: str, value) -> None:
     os.replace(tmp, f)
 
 
+_depth = 0
+
+
 @contextlib.contextmanager
 def _locked():
     """The card's read-modify-write steps, one process at a time: two readings of the enforced limit at
-    once would each decide from the same files, and the later write would undo the earlier one."""
-    with open(state() / ".lock", "a") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+    once would each decide from the same files, and the later write would undo the earlier one. Taken
+    again inside itself, it is already held."""
+    global _depth
+    if _depth:
+        _depth += 1
         try:
             yield
         finally:
+            _depth -= 1
+        return
+    with open(state() / ".lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        _depth = 1
+        try:
+            yield
+        finally:
+            _depth = 0
             fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def limits() -> str:
+    """The limit set and the enforced one, read together under the card's lock, as the fake nvidia-smi
+    prints them side by side: never a limit from before a set beside an enforced one from after it."""
+    with _locked():
+        pl = _get("power_limit", "420.00")
+        return f"{pl} {enforced_w():.2f}"
 
 
 def set_limit(w: int) -> None:
@@ -194,6 +216,9 @@ def main(argv: list[str]) -> int:
         return 0
     if argv == ["enforced"]:
         print(f"{enforced_w():.2f}")
+        return 0
+    if argv == ["limits"]:
+        print(limits())
         return 0
     if argv[:1] == ["power"]:
         sys.modules["k_nvml"] = sys.modules[__name__]

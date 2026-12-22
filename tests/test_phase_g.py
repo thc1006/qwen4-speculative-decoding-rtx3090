@@ -373,6 +373,22 @@ class TheKitWaitsForAFakeItKilled(unittest.TestCase):
         self.assertEqual(GKit.alive_fakes(self.kit([False], killed=False)), [])
 
 
+def released_in_the_grace(w: int):
+    """The fake reading the pipe whose write end is `w` is let go at stop()'s first pause, which in its
+    grace comes before any kill: so it is alive when stop() begins and ends by itself within the grace.
+    With no grace, the first pause comes after the kills, and it is killed first."""
+    import types
+    import tests.descent as DS
+    let_go = []
+
+    def pause(secs):
+        if not let_go:
+            let_go.append(True)
+            os.close(w)
+        time.sleep(secs)
+    return mock.patch.object(DS, "time", types.SimpleNamespace(monotonic=time.monotonic, sleep=pause))
+
+
 class TheKitReportsAFakeItHadToKill(unittest.TestCase):
     """stop_fakes: what the run left is found by descent; a fake that ends within the grace is not killed,
     one that still runs after it is, and alive_fakes names it; a fake the run did not start is not
@@ -382,19 +398,25 @@ class TheKitReportsAFakeItHadToKill(unittest.TestCase):
         state = scratch()
         pidf = state / "pids"
         code = "import sys, time; time.sleep(float(sys.argv[1]))"
+        # the fake that ends by itself reads a pipe whose write end only this process holds, until stop()
+        # is in its grace and closes it
+        r, w = os.pipe()
+        wait = "import os, sys; os.read(int(sys.argv[1]), 1)"
         # the known negative: a fake by name and by the kit's pid list, started by the test before the run
         bystander = subprocess.Popen([PY, "-c", code, "60", "fake_g_server"])
         try:
             with Adopted() as adopted:
                 # the run: it leaves two fakes and exits
                 run = subprocess.Popen(["sh", "-c", f'{PY} -c "{code}" 60 fake_g_server & a=$!; '
-                                                    f'{PY} -c "{code}" 0.3 fake_g_server & echo $a $! > {pidf}'])
+                                                    f'{PY} -c "{wait}" {r} fake_g_server & echo $a $! > {pidf}'], pass_fds=(r,))
+                os.close(r)
                 self.assertEqual(run.wait(10), 0)
                 left, ending = (int(x) for x in pidf.read_text().split())
                 k = mock.Mock(state=state, fake_pids=lambda: [left, ending, bystander.pid],
-                              fake_runs=GKit.fake_runs, GRACE=2.0, KILL_WAIT=10.0)
+                              fake_runs=GKit.fake_runs, GRACE=5.0, KILL_WAIT=10.0)
                 self.assertTrue(wait_until(lambda: GKit.fake_runs(left), 10))
-                self.assertEqual(GKit.stop_fakes(k, adopted), [left])
+                with released_in_the_grace(w):
+                    self.assertEqual(GKit.stop_fakes(k, adopted), [left])
             self.assertFalse(GKit.fake_runs(left))
             self.assertNotIn(ending, adopted.stopped)
             self.assertTrue(GKit.fake_runs(bystander.pid), "a fake the run did not start was killed")

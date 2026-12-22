@@ -24,7 +24,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.descent import Adopted
+from tests.descent import Adopted, end_session
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = "/usr/bin/python3" if Path("/usr/bin/python3").exists() else sys.executable
@@ -255,6 +255,22 @@ esac
 '''
 
 
+def released_in_the_grace(w: int):
+    """The fake reading the pipe whose write end is `w` is let go at stop()'s first pause, which in its
+    grace comes before any kill: so it is alive when stop() begins and ends by itself within the grace.
+    With no grace, the first pause comes after the kills, and it is killed first."""
+    import types
+    import tests.descent as DS
+    let_go = []
+
+    def pause(secs):
+        if not let_go:
+            let_go.append(True)
+            os.close(w)
+        time.sleep(secs)
+    return mock.patch.object(DS, "time", types.SimpleNamespace(monotonic=time.monotonic, sleep=pause))
+
+
 class TheKitWaitsForAFakeItKilled(unittest.TestCase):
     """alive_fakes: a fake stop_fakes killed is given time to die, and one that does not die fails loudly;
     a fake it did not kill is alive. A fake stood in for by its argv file and its successive states."""
@@ -289,17 +305,22 @@ class TheKitWaitsForAFakeItKilled(unittest.TestCase):
         state = scratch()
         pidf = state / "pids"
         code = "import sys, time; time.sleep(float(sys.argv[1]))"
+        # the fake that ends by itself reads a pipe whose write end only this process holds, until stop()
+        # is in its grace and closes it
+        r, w = os.pipe()
+        wait = "import os, sys; os.read(int(sys.argv[1]), 1)"
         bystander = subprocess.Popen([PY, "-c", code, "60", "fake_replay_server"])
         try:
             with Adopted() as adopted:
                 run = subprocess.Popen(["sh", "-c", f'{PY} -c "{code}" 60 fake_replay_server & a=$!; '
-                                                    f'{PY} -c "{code}" 0.3 fake_replay_server & echo $a $! > {pidf}'])
+                                                    f'{PY} -c "{wait}" {r} fake_replay_server & echo $a $! > {pidf}'], pass_fds=(r,))
+                os.close(r)
                 self.assertEqual(run.wait(10), 0)
                 left, ending = (int(x) for x in pidf.read_text().split())
                 for pid in (left, ending, bystander.pid):
                     (state / f"argv_{pid}.json").write_text("[]")
                 self.assertTrue(wait_for(lambda: fake_runs(left), 10))
-                with mock.patch.object(sys.modules[__name__], "GRACE", 2.0):
+                with mock.patch.object(sys.modules[__name__], "GRACE", 5.0), released_in_the_grace(w):
                     self.assertEqual(stop_fakes(state, adopted), [left])
             self.assertFalse(fake_runs(left))
             self.assertNotIn(ending, adopted.stopped)
@@ -924,19 +945,9 @@ def run_bounded(argv, env, limit, on_start=None, stderr=subprocess.PIPE, stdout=
     """The driver in a session of its own, killed with that session when it ends or times out."""
     p = subprocess.Popen(argv, env=kit_tmpdir(argv, env), stdout=stdout, stderr=stderr, text=True,
                          start_new_session=True)
-    timed_out = False
-    try:
-        if on_start:
-            on_start(p)
-        out, err = p.communicate(timeout=limit)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(p.pid, signal.SIGKILL)
-    if timed_out:
-        p.communicate()
-        return None
-    return subprocess.CompletedProcess(argv, p.returncode, out, err)
+    # the session's group is killed before the driver is reaped, while its id is still the driver's
+    out, err, timed_out = end_session(p, limit, on_start)
+    return None if timed_out else subprocess.CompletedProcess(argv, p.returncode, out, err)
 
 
 def sampler_env(runs: Path) -> re.Pattern:

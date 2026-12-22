@@ -21,7 +21,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.descent import Adopted
+from tests.descent import Adopted, end_session, stat
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "bench" / "retest_runner.py"
@@ -2002,22 +2002,12 @@ def run_bounded(argv, env, limit):
     """Run the driver in a session of its own and kill that session when it
     ends or times out, so a stub left hanging by a defect does not outlive the test.
     Returns the CompletedProcess, or None when the limit was reached."""
-    import signal as sg
     p_ = subprocess.Popen(argv, env=kit_tmpdir(argv, env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                           start_new_session=True)
-    try:
-        out, err = p_.communicate(timeout=limit)
-    except subprocess.TimeoutExpired:
-        out = None
-    try:
-        # SIGKILL: the driver's children may ignore TERM
-        os.killpg(p_.pid, sg.SIGKILL)
-    except ProcessLookupError:
-        pass
-    if out is None:
-        p_.communicate()
-        return None
-    return subprocess.CompletedProcess(argv, p_.returncode, out, err)
+    # SIGKILL: the driver's children may ignore TERM; the group before the driver is reaped, while its id
+    # is still the driver's
+    out, err, timed_out = end_session(p_, limit)
+    return None if timed_out else subprocess.CompletedProcess(argv, p_.returncode, out, err)
 
 
 STUB = {
@@ -2080,7 +2070,7 @@ case $mode in
   rc3) echo '{}' > "$BENCH_OUT/RUN_FAILED.json"; exit 3 ;;
   neither) exit 1 ;;
   clockbad) touch "@STATE@/clock_bad"; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
-  killsamplers) R=$(dirname "$BENCH_OUT"); kill -KILL -- -"$(cat $R/.pids/tele)" -"$(cat $R/.pids/host)";
+  killsamplers) R=$(dirname "$BENCH_OUT"); /usr/bin/python3 "@DESCENT@" stop-spawned run_d.sh "$R/.pids/tele" "$R/.pids/host";
                 sleep 1; echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
   hangafter) touch "@STATE@/settings_hang" "@STATE@/journal_hang" "@STATE@/smi_hang"
              echo '{}' > "$BENCH_OUT/RUN_COMPLETE.json" ;;
@@ -2143,7 +2133,8 @@ class TheDriverUnderStubs(unittest.TestCase):
         for k, v in STUB.items():
             (b / k).write_text(v.replace("@STATE@", str(t / "state")))
             (b / k).chmod(0o755)
-        (t / "fake_runner.sh").write_text(FAKE_RUNNER.replace("@STATE@", str(t / "state")))
+        (t / "fake_runner.sh").write_text(FAKE_RUNNER.replace("@STATE@", str(t / "state"))
+                                          .replace("@DESCENT@", str(ROOT / "tests" / "descent.py")))
         (t / "state").mkdir()
         (t / "home" / ".claude").mkdir(parents=True)
         (t / "home" / ".claude" / "settings.json").write_text('{"idleCompaction": false}')
@@ -3134,22 +3125,17 @@ class TheDriverStopsAndLeavesItsReason(unittest.TestCase):
         e = kit_tmpdir([str(t / "repo" / "bench" / "run_d.sh")], e)
         p_ = subprocess.Popen(["bash", str(t / "repo" / "bench" / "run_d.sh")], env=e, text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        try:
+
+        def term_once_running(proc):
             t0 = time.monotonic()
             while not (t / "state" / "runner_hanging").exists():
-                if time.monotonic() - t0 > 60 or p_.poll() is not None:
+                if time.monotonic() - t0 > 60 or proc.poll() is not None:
                     self.fail("the stub runner never started")
                 time.sleep(0.2)
-            p_.send_signal(sg.SIGTERM)
-            try:
-                _, err = p_.communicate(timeout=60)
-            except subprocess.TimeoutExpired:
-                self.fail("the driver did not end within 60 s of a TERM")
-        finally:
-            try:
-                os.killpg(p_.pid, sg.SIGKILL)
-            except ProcessLookupError:
-                pass
+            proc.send_signal(sg.SIGTERM)
+        # the driver's group is killed before the driver is reaped, while its id is still the driver's
+        _, err, timed_out = end_session(p_, 60, term_once_running)
+        self.assertFalse(timed_out, "the driver did not end within 60 s of a TERM")
         self.assertEqual(p_.returncode, 143)
         out = next((t / "repo" / "results").glob("d1_*"))
         # a TERM during spawn's wait for the pid file runs the trap under the
@@ -3211,6 +3197,52 @@ class TheDriversTmpdirIsInTheKit(unittest.TestCase):
         self.assertTrue((t / "tmp").is_dir())
         self.assertEqual(kit_tmpdir(["bash", drv], {"TMPDIR": "/x"}), {"TMPDIR": "/x"})
         self.assertEqual(kit_tmpdir(["bash", str(ROOT / "bench" / "gpu_state.sh")], {}), {})
+
+
+class TheSpawnedAreStoppedByIdentity(unittest.TestCase):
+    """tests/descent.py stop-spawned, the stub runner's way to kill the driver's samplers: a pid read from a
+    file is stopped, with what is below it, only when it leads its group below the driver; a pid that
+    names another process is left alone and named."""
+
+    def test_a_group_below_the_driver_is_stopped_and_another_process_is_not(self):
+        d = Path(scratch())
+        mine, theirs = d / "mine.pid", d / "theirs.pid"
+        # the known negative: a group leader of the test's own, not below the stand-in driver
+        other = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        theirs.write_text(f"{other.pid}\n")
+        leader = ("import os, sys, time; os.setsid(); open(sys.argv[1] + '.tmp', 'w').write(str(os.getpid())); "
+                  "os.rename(sys.argv[1] + '.tmp', sys.argv[1]); time.sleep(60)")
+        script = (f'{sys.executable} -c "{leader}" {mine} & '
+                  f'while [ ! -s {mine} ]; do sleep 0.01; done; '
+                  f'{sys.executable} {ROOT / "tests" / "descent.py"} stop-spawned stand-in-driver {mine} {theirs}; '
+                  'echo "rc=$?"')
+        try:
+            with Adopted() as adopted:
+                try:
+                    p = subprocess.run(["bash", "-c", script, "stand-in-driver"], capture_output=True, text=True,
+                                       timeout=60)
+                    pid = int(mine.read_text())
+                    gone = until_true(lambda: (stat(pid) or ["Z"])[0] == "Z", 10)
+                    other_alive = other.poll() is None
+                finally:
+                    adopted.stop()
+        finally:
+            other.kill()
+            other.wait()
+        self.assertIn("rc=1", p.stdout, p.stderr)
+        self.assertTrue(gone, "the group below the driver was not stopped")
+        self.assertTrue(other_alive, "a process not below the driver was stopped")
+        self.assertIn(f"pid {other.pid} ({theirs}) is not a group leader below stand-in-driver", p.stderr)
+
+
+def until_true(cond, limit: float) -> bool:
+    import time
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < limit:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return cond()
 
 
 class TheMutationRunner(unittest.TestCase):
