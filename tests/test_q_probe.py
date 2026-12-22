@@ -826,7 +826,7 @@ class TheWarmups(unittest.TestCase):
         sv = {s["id"]: s for s in PLAN}
         for sid, seed in (("D-n2p-s43", 43), ("C-base-s44", 44), ("C-n2-s43", 43)):
             self.assertEqual(sv[sid]["requests"][0]["role"], "warmup")
-            self.assertEqual(sv[sid]["requests"][0]["seed"], seed, sid)
+            self.assertEqual(sv[sid]["requests"][0].get("seed"), seed, sid)
         self.assertNotIn("seed", sv["A-base"]["requests"][0])
 
 
