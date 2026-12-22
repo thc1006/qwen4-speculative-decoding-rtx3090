@@ -2510,8 +2510,9 @@ def own_spawn(cmd: list[str], env: dict, log_path: Path) -> subprocess.Popen:
     if threading.current_thread() is not threading.main_thread():
         raise RuntimeError(f"a server is started from thread {threading.current_thread().name!r}: PR_SET_PDEATHSIG "
                            f"would follow that thread, not the runner, so servers are started from the main thread")
+    rec = ["--record", OWNED] if OWNED else []
     with log_path.open("w") as log:
-        proc = subprocess.Popen([*SERVER_LAUNCHER, str(os.getpid()), "--", *cmd], env=env, stdout=log,
+        proc = subprocess.Popen([*SERVER_LAUNCHER, str(os.getpid()), *rec, "--", *cmd], env=env, stdout=log,
                                 stderr=subprocess.STDOUT, start_new_session=True)
     # the pid is this runner's unreaped child's, so the pidfd names that process and no other
     proc._pidfd = os.pidfd_open(proc.pid)  # type: ignore[attr-defined]
@@ -2520,8 +2521,21 @@ def own_spawn(cmd: list[str], env: dict, log_path: Path) -> subprocess.Popen:
     proc._own_session = True  # type: ignore[attr-defined]
     proc._cmd = cmd  # type: ignore[attr-defined]
     if OWNED:
-        with open(OWNED, "a", encoding="utf-8") as f:
-            f.write(f"{proc.pid} {proc._ino} server\n")
+        # the wrapper records the process itself, before its exec: this runner goes on only once it has, so no
+        # server of its runs unrecorded while the runner does anything else (a cleanup that stops the runner here
+        # finds the record all the same: the wrapper, in a session of its own, is not stopped with it)
+        line = f"{proc.pid} {proc._ino} server"
+        end = time.monotonic() + 30
+
+        def recorded() -> bool:
+            try:
+                return line in Path(OWNED).read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError:
+                return False
+        while not recorded():
+            if server_exited(proc) or time.monotonic() > end:
+                raise RuntimeError(f"the server {proc.pid} did not record itself in {OWNED}")
+            time.sleep(0.005)
     return proc
 
 
@@ -2530,8 +2544,8 @@ def record_launcher(out: Path) -> None:
     argv, which stays each server's own, and apart from the manifest, whose fields earlier runs pin."""
     out.mkdir(parents=True, exist_ok=True)
     (out / "server_launcher.txt").write_text(
-        f"{Path(SERVER_LAUNCHER[0]).name} {' '.join(SERVER_LAUNCHER[1:3])} bench/pdeath_exec.py RUNNER_PID -- "
-        f"SERVER_ARGV\nsha256 {hashlib.sha256(PDEATH_EXEC.read_bytes()).hexdigest()}\n")
+        f"{Path(SERVER_LAUNCHER[0]).name} {' '.join(SERVER_LAUNCHER[1:3])} bench/pdeath_exec.py RUNNER_PID "
+        f"[--record BENCH_OWNED] -- SERVER_ARGV\nsha256 {hashlib.sha256(PDEATH_EXEC.read_bytes()).hexdigest()}\n")
 
 
 def server_exited(proc: subprocess.Popen, timeout: float = 0.0) -> bool:
@@ -2705,14 +2719,15 @@ def stop_server(proc: subprocess.Popen, baseline_mib: int | None = None,
     """
     # The server leads a session of its own, so its process group's id is its pid, and until `reap_server`
     # reaps it that pid is its own: the group is signalled by that id only while the leader is this runner's
-    # unreaped child (a child it forked holds a connection there). The leader itself through its pidfd; it is
-    # reaped by `reap_server` alone, never by a poll.
+    # unreaped child (a child it forked holds a connection there); the group's signal reaches the leader too. It
+    # is watched through its pidfd and reaped by `reap_server` alone, never by a poll.
     if not getattr(proc, "_reaped", False):
         for sig, wait_s in ((signal.SIGTERM, 30), (signal.SIGKILL, 15)):
             if server_exited(proc):
                 break
+            # once: the leader is in its group, and llama-server reads a second SIGTERM as "terminating immediately"
+            # (tools/server/server.cpp, std::_Exit(1)), so a signal sent to it twice ends it un-gracefully
             try:
-                signal.pidfd_send_signal(proc._pidfd, sig)  # type: ignore[attr-defined]
                 os.killpg(proc.pid, sig)
             except (ProcessLookupError, PermissionError):
                 pass

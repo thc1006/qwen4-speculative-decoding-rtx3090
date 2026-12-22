@@ -89,6 +89,8 @@ stop() {
   [ -s "$PIDS/$name" ] && python3 "$OWN" --stop 10 "$PIDS/$name" > /dev/null 2>&1
   [ -n "${WAITPID[$name]:-}" ] && wait "${WAITPID[$name]}" 2>/dev/null
   unset "WAITPID[$name]"
+  # kept, apart, for the leak check at the end
+  mkdir -p "$PIDS/.stopped" && [ -e "$PIDS/$name" ] && mv -f "$PIDS/$name" "$PIDS/.stopped/$name.$(date +%s%N)"
   rm -f "$PIDS/$name"
 }
 INVOCATION=""
@@ -98,7 +100,7 @@ cleanup() {
   local f
   for f in "$PIDS"/*; do [ -e "$f" ] && stop "$(basename "$f")"; done
   # the leak check: any process a record here names that still runs
-  if ! left=$(python3 "$OWN" --living "$PIDS"/* 2>&1); then
+  if ! left=$(python3 "$OWN" --living "$PIDS"/* "$PIDS"/.stopped/* 2>&1); then
     echo "cleanup: still running after the cleanup: $left" >&2
     echo "$left" > "$OUT/LEAKED.txt"
   fi

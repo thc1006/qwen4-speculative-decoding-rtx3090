@@ -31,6 +31,7 @@ A pid that is not a whole number above 1, or an inode that is not a whole number
 """
 from __future__ import annotations
 
+import errno
 import os
 import select
 import signal
@@ -58,6 +59,12 @@ def open_pid(pid) -> int | None:
         return os.pidfd_open(pid)
     except ProcessLookupError:
         return None
+    except OSError as e:
+        # EINVAL: the pid names no process that a pidfd can be opened on: a session or group leader that has died
+        # while its id is still a session's or a group's, or a thread's id. Gone, as the recorded process is
+        if e.errno == errno.EINVAL:
+            return None
+        raise
 
 
 def ino_of(fd: int) -> int:
@@ -174,12 +181,13 @@ def stat_of(pid: int, proc: Path = Path("/proc")) -> tuple[int, int] | None:
         return None
 
 
-def pin_tree(pid: int, ino: int, sig_found: int | None = signal.SIGSTOP,
-             proc: Path = Path("/proc")) -> dict[int, int]:
+def pin_tree(pid: int, ino: int, sig_found: int | None, proc: Path = Path("/proc")) -> dict[int, int]:
     """{pid: pidfd} of the recorded identity and every descendant in its session, read from /proc by parent:
     each child is pinned by a pidfd opened on it and then read again, so a pid that changed hands between the
-    reading and the opening is dropped, and (sig_found) stopped as it is found, so a process cannot fork a child
-    that the walk misses. Empty when the identity is gone."""
+    reading and the opening is dropped, and (sig_found) stopped as it is found, so a stopped process cannot fork a
+    child that the walk misses. What it does not cover: a process the signal did not reach (a setuid child, which
+    PermissionError leaves running), and a process that exits by itself before the walk reads its children,
+    whose children go to another parent and are not found by parent."""
     fd = opened(pid, ino)
     if fd is None:
         return {}
@@ -188,11 +196,8 @@ def pin_tree(pid: int, ino: int, sig_found: int | None = signal.SIGSTOP,
     if st is None:
         return pinned
     sid = st[1]
-    if sig_found is not None:
-        with _quiet():
-            signal.pidfd_send_signal(fd, sig_found)
-        if sig_found == signal.SIGSTOP:
-            stopped(pid, fd, proc)
+    if sig_found is not None and _sent(fd, sig_found) and sig_found == signal.SIGSTOP:
+        stopped(pid, fd, proc)
     while True:
         new = []
         for d in proc.iterdir():
@@ -213,13 +218,14 @@ def pin_tree(pid: int, ino: int, sig_found: int | None = signal.SIGSTOP,
             new.append((int(d.name), cfd))
         if not new:
             return pinned
+        sent = []
         for c, cfd in new:
             pinned[c] = cfd
-            if sig_found is not None:
-                with _quiet():
-                    signal.pidfd_send_signal(cfd, sig_found)
+            if sig_found is not None and _sent(cfd, sig_found):
+                sent.append((c, cfd))
         if sig_found == signal.SIGSTOP:
-            for c, cfd in new:
+            # only those the signal reached: one it did not would be waited for to the limit, for nothing
+            for c, cfd in sent:
                 stopped(c, cfd, proc)
 
 
@@ -246,6 +252,15 @@ class _quiet:
 
     def __exit__(self, kind, *_):
         return kind is not None and issubclass(kind, (ProcessLookupError, PermissionError))
+
+
+def _sent(fd: int, sig) -> bool:
+    """Send sig through the pidfd; False when it did not go: exited meanwhile, or not this user's to signal."""
+    try:
+        signal.pidfd_send_signal(fd, sig)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
 
 
 def tree_signal(pid: int, ino: int, sig) -> dict[int, int]:

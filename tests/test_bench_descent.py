@@ -42,6 +42,7 @@ class Procs:
 
     def __init__(self, test: unittest.TestCase):
         self.fds: list[int] = []
+        self.leaders: list[subprocess.Popen] = []
         test.addCleanup(self.end)
 
     def pin(self, pid: int) -> int:
@@ -49,13 +50,73 @@ class Procs:
         self.fds.append(fd)
         return fd
 
+    def in_session(self, pid: int, sid: int) -> int | None:
+        """A pidfd on pid if it is, once pinned, a process of session sid (a session whose leader this test has not
+        reaped, so the id names it alone); None for a process gone, or a pid another process now holds."""
+        try:
+            fd = os.pidfd_open(pid)
+        except OSError:
+            return None
+        st = OWN.stat_of(pid)
+        if st is None or st[1] != sid:
+            os.close(fd)
+            return None
+        self.fds.append(fd)
+        return fd
+
     def end(self) -> None:
+        try:
+            for p in self.leaders:
+                sweep(p.pid)
+        finally:
+            self.kill_pinned()
+            for p in self.leaders:
+                p.wait(30)
+
+    def kill_pinned(self) -> None:
         for fd in self.fds:
             try:
                 signal.pidfd_send_signal(fd, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             os.close(fd)
+
+
+def sweep(sid: int) -> None:
+    """SIGKILL every live process of session sid until none is left: its leader is this test's unreaped child,
+    so no other session has the id. Each is pinned, then read again, before it is signalled."""
+    for _ in range(500):
+        found = 0
+        for d in Path("/proc").iterdir():
+            if not d.name.isdigit():
+                continue
+            pid = int(d.name)
+            if not live_in(pid, sid):
+                continue
+            try:
+                fd = os.pidfd_open(pid)
+            except OSError:
+                continue
+            try:
+                if live_in(pid, sid):
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+                    found += 1
+            except ProcessLookupError:
+                pass
+            finally:
+                os.close(fd)
+        if not found:
+            return
+        time.sleep(0.01)
+
+
+def live_in(pid: int, sid: int) -> bool:
+    try:
+        st = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return False
+    f = st[st.rindex(")") + 2:].split()
+    return f[0] not in "ZX" and int(f[3]) == sid
 
 
 def ended(fd: int, within: float = 5.0) -> bool:
@@ -68,7 +129,7 @@ def wait_file(path: Path, within: float = 10.0) -> str:
         if path.exists() and path.read_text().strip():
             return path.read_text().strip()
         time.sleep(0.02)
-    raise TimeoutError(f"{path} was not written within {within} s")
+    raise AssertionError(f"{path} was not written within {within} s")   # a failure, not an error
 
 
 def named_sleeper(d: Path) -> Path:
@@ -79,12 +140,17 @@ def named_sleeper(d: Path) -> Path:
     return p
 
 
-def start(argv: list[str], procs: Procs, env: dict | None = None, session: bool = True) -> tuple[int, int]:
-    """Start argv (a process this test reaps itself), pinned; (pid, pidfd)."""
+def start(argv: list[str], procs: Procs, env: dict | None = None, session: bool = True,
+          swept: bool = False) -> tuple[int, int]:
+    """Start argv (a process this test reaps itself), pinned; (pid, pidfd). swept: a session leader left unreaped
+    until the cleanup has killed every process of its session, in a finally, whatever the test did."""
     p = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=session)
+                         stderr=subprocess.DEVNULL, start_new_session=session or swept)
     fd = procs.pin(p.pid)
-    threading.Thread(target=p.wait, daemon=True).start()
+    if swept:
+        procs.leaders.append(p)
+    else:
+        threading.Thread(target=p.wait, daemon=True).start()
     return p.pid, fd
 
 
@@ -182,7 +248,13 @@ class TheRecordedIdentity(unittest.TestCase):
                   f'sleep 300 & echo $! > {d}/kid; setsid sleep 300 & echo $! > {d}/away; wait')
         leader, leader_fd = start(["bash", "-c", script], procs)
         kid_fd = procs.pin(int(wait_file(d / "kid")))
-        away_fd = procs.pin(int(wait_file(d / "away")))
+        away = int(wait_file(d / "away"))
+        away_fd = procs.pin(away)
+        # until setsid has run in it, `away` is still in the leader's session, where the stop would find it
+        end = time.monotonic() + 10
+        while (OWN.stat_of(away) or (0, 0))[1] != away:
+            self.assertLess(time.monotonic(), end, "setsid did not run")
+            time.sleep(0.01)
         wait_file(d / "rec")
         p = subprocess.run([PY, str(OWN_PY), "--stop", "5", str(d / "rec")], capture_output=True, text=True, timeout=60)
         self.assertIn("job", p.stdout)
@@ -217,7 +289,7 @@ class TheStopEscalates(unittest.TestCase):
         rec, kids = d / "rec", d / "kids"
         (d / "forker.py").write_text(FORKER)
         script = f'{PY} {OWN_PY} --record {rec} forker $$ || exit 125; exec {PY} {d}/forker.py {kids} 200 0.05'
-        leader, leader_fd = start(["bash", "-c", script], procs)
+        leader, leader_fd = start(["bash", "-c", script], procs, swept=True)
         wait_file(rec)
         wait_file(kids / "kid0")
         p = subprocess.run([PY, str(OWN_PY), "--stop", "1", str(rec)], capture_output=True, text=True, timeout=60)
@@ -226,11 +298,30 @@ class TheStopEscalates(unittest.TestCase):
         # every child it forked, those of the wait too, is gone: read with a bounded wait
         for f in sorted(kids.glob("kid*")):
             with self.subTest(kid=f.name):
-                try:
-                    fd = procs.pin(int(f.read_text()))
-                except ProcessLookupError:
-                    continue
-                self.assertTrue(ended(fd, 5), f"{f.name} outlived the stop")
+                fd = procs.in_session(int(f.read_text()), leader)
+                if fd is not None:
+                    self.assertTrue(ended(fd, 5), f"{f.name} outlived the stop")
+
+
+    def test_what_the_survivors_forked_is_walked_with_each_process_stopped_as_found(self):
+        # by construction: the window between that walk and the KILL is too short for a fork a test can place in
+        # it, so the walks' signal is read; the walks are still made
+        d, procs = scratch(self), Procs(self)
+        (d / "forker.py").write_text(FORKER)
+        leader, leader_fd = start([PY, str(d / "forker.py"), str(d / "kids"), "3", "0.01"], procs, swept=True)
+        wait_file(d / "kids" / "kid2")
+        walks = []
+        real = OWN.pin_tree
+
+        def spy(pid, ino, sig_found, *a, **k):
+            walks.append(sig_found)
+            return real(pid, ino, sig_found, *a, **k)
+        with mock.patch.object(OWN, "pin_tree", spy):
+            out = OWN.stop_trees([(leader, os.fstat(leader_fd).st_ino, "forker")], 0.5)
+        self.assertRegex(out[-1], r"KILL to \d+ after")
+        self.assertGreater(len(walks), 1, "no survivor was walked again")
+        self.assertEqual(walks[1:], [signal.SIGSTOP] * (len(walks) - 1))
+        self.assertTrue(ended(leader_fd, 5))
 
 
 class TheRefusalByName(unittest.TestCase):
@@ -264,14 +355,15 @@ class TheTreeFreezesWhatItFinds(unittest.TestCase):
         (d / "forker.py").write_text(FORKER)
         # children that live 0.05 s, one forked every 2 ms for up to 200 s: unstopped, the walk always finds more
         script = f'{PY} {OWN_PY} --record {rec} forker $$ || exit 125; exec {PY} {d}/forker.py {kids} 100000 0.002 0.05'
-        leader, leader_fd = start(["bash", "-c", script], procs)
+        leader, leader_fd = start(["bash", "-c", script], procs, swept=True)
         wait_file(rec)
         wait_file(kids / "kid20")
         pid, ino, _ = OWN.read([rec])[0]
-        # pinned as `--stop` and `--tree` pin, each stopped as it is found; the leader, still stopped, is killed
-        # before it could fork again, then every child is read
+        # through tree_signal, which `--tree` and `--stop` call: each process stopped as it is found; STOP, so
+        # nothing is continued after. The leader, still stopped, is killed before it could fork again, then every
+        # child is read
         got: list = []
-        walk = threading.Thread(target=lambda: got.append(OWN.pin_tree(pid, ino)), daemon=True)
+        walk = threading.Thread(target=lambda: got.append(OWN.tree_signal(pid, ino, signal.SIGSTOP)), daemon=True)
         walk.start()
         walk.join(10)
         # unstopped, the forker keeps adding children and the walk does not end while it forks
@@ -286,12 +378,78 @@ class TheTreeFreezesWhatItFinds(unittest.TestCase):
         left = []
         for f in seen:
             try:
-                procs.pin(int(f.read_text()))
-            except (ProcessLookupError, ValueError):
+                kid = int(f.read_text())
+            except ValueError:
                 continue
-            if int(f.read_text()) not in pinned_pids:
+            if procs.in_session(kid, leader) is not None and kid not in pinned_pids:
                 left.append(f.name)
         self.assertEqual(left, [], "a child forked after the walk began was not pinned")
+
+
+class TheWalkWaitsForTheStop(unittest.TestCase):
+    """pin_tree and stopped() read /proc through their `proc` argument: here a directory the test writes, where
+    only the pidfds, and the signals sent through them, are real."""
+
+    @staticmethod
+    def stat(d: Path, pid: int, state: str, ppid: int, sid: int) -> None:
+        (d / str(pid)).mkdir(exist_ok=True)
+        tmp = d / f".{pid}"
+        tmp.write_text(f"{pid} (sleep) {state} {ppid} {sid} {sid} 0 -1\n")
+        os.rename(tmp, d / str(pid) / "stat")
+
+    def test_the_scan_waits_until_the_stopped_process_has_stopped(self):
+        d, procs = scratch(self), Procs(self)
+        fake = d / "proc"
+        fake.mkdir()
+        target, tfd = start(["sleep", "300"], procs)
+        child, _ = start(["sleep", "300"], procs)
+        grandchild, _ = start(["sleep", "300"], procs)
+        self.stat(fake, target, "R", 1, target)
+        ino = os.fstat(tfd).st_ino
+
+        def later():
+            # each SIGSTOP is delivered 0.2 s late: the target, then the child it forked meanwhile, runs and forks
+            time.sleep(0.2)
+            self.stat(fake, child, "R", target, target)
+            self.stat(fake, target, "T", 1, target)
+            time.sleep(0.2)
+            self.stat(fake, grandchild, "T", child, target)
+            self.stat(fake, child, "T", target, target)
+        t = threading.Thread(target=later)
+        t.start()
+        try:
+            pinned = OWN.pin_tree(target, ino, signal.SIGSTOP, proc=fake)
+        finally:
+            t.join()
+        self.assertIn(child, pinned, "the scan ran before the target had stopped, and missed the child it forked")
+        self.assertIn(grandchild, pinned, "the scan ran before a child had stopped, and missed the child it forked")
+        for fd in pinned.values():
+            os.close(fd)
+
+    def test_a_stop_that_was_not_sent_is_not_waited_for(self):
+        # a setuid child (sudo, nvidia-smi as root): the SIGSTOP is refused, and a wait for it would run to its
+        # limit, for the leader and for each such child, every walk
+        d, procs = scratch(self), Procs(self)
+        fake = d / "proc"
+        fake.mkdir()
+        target, tfd = start(["sleep", "300"], procs)
+        child, _ = start(["sleep", "300"], procs)
+        self.stat(fake, target, "S", 1, target)
+        self.stat(fake, child, "S", target, target)
+        real = signal.pidfd_send_signal
+
+        def refused(fd, sig, *a):
+            if sig == signal.SIGSTOP:
+                raise PermissionError(1, "Operation not permitted")
+            return real(fd, sig, *a)
+        t0 = time.monotonic()
+        with mock.patch.object(OWN.signal, "pidfd_send_signal", refused):
+            pinned = OWN.pin_tree(target, os.fstat(tfd).st_ino, signal.SIGSTOP, proc=fake)
+        took = time.monotonic() - t0
+        self.assertEqual(set(pinned), {target, child})
+        self.assertLess(took, 1, f"the walk waited {took:.1f} s for stops that were not sent")
+        for fd in pinned.values():
+            os.close(fd)
 
 
 class TheRunnersServers(unittest.TestCase):
@@ -349,7 +507,7 @@ class TheRunnersServers(unittest.TestCase):
         self.assertTrue((k.out / "server_launcher.txt").exists(), "the launcher was not recorded")
         text = (k.out / "server_launcher.txt").read_text()
         self.assertEqual(text.splitlines(), [
-            f"{Path(PY).name} -I -S bench/pdeath_exec.py RUNNER_PID -- SERVER_ARGV",
+            f"{Path(PY).name} -I -S bench/pdeath_exec.py RUNNER_PID [--record BENCH_OWNED] -- SERVER_ARGV",
             "sha256 " + hashlib.sha256((ROOT / "bench" / "pdeath_exec.py").read_bytes()).hexdigest()])
         self.assertNotIn("server_launcher", (k.out / "manifest.json").read_text())
 
@@ -384,7 +542,11 @@ class TheRunnersServers(unittest.TestCase):
         m = T.load()
         m.OWNED = str(owned)   # BENCH_OWNED, as a driver gives it
         procs = Procs(self)
-        proc = m.own_spawn(["sleep", "300"], dict(os.environ), d / "log")
+        t0 = time.monotonic()
+        try:
+            proc = m.own_spawn(["sleep", "300"], dict(os.environ), d / "log")
+        except RuntimeError as e:
+            self.fail(f"{e} ({time.monotonic() - t0:.0f} s)")
         procs.fds.append(os.dup(proc._pidfd))
         self.assertEqual(proc._cmd, ["sleep", "300"])
         self.assertEqual(proc.args[-2:], ["sleep", "300"])
@@ -442,6 +604,124 @@ class TheGroupIsEndedBeforeTheReap(unittest.TestCase):
             m.reap_server(proc)
         proc._own_session = True
         self.assertEqual(m.reap_server(proc), -signal.SIGKILL)
+
+
+# a server that ends gracefully on its first SIGTERM and at once, with 1, on a second, as llama-server does
+# (tools/server/server.cpp: "Received second interrupt, terminating immediately", std::_Exit(1))
+TWICE = textwrap.dedent('''\
+    import os, signal, sys, time
+    count = sys.argv[1]
+    def on_term(*_):
+        n = int(open(count).read() or 0) + 1 if os.path.exists(count) else 1
+        open(count, "w").write(str(n))
+        if n > 1:
+            os._exit(1)
+        time.sleep(0.3)
+        os._exit(0)
+    signal.signal(signal.SIGTERM, on_term)
+    while True:
+        time.sleep(1)
+''')
+
+
+class TheServerIsSignalledOnce(unittest.TestCase):
+    def test_a_server_ending_on_one_term_is_sent_one(self):
+        import tests.test_qwen4_runner as T
+        m = T.load()
+        d = scratch(self)
+        (d / "srv.py").write_text(TWICE)
+        for i in range(5):
+            with self.subTest(i=i):
+                count = d / f"count{i}"
+                proc = m.own_spawn([PY, str(d / "srv.py"), str(count)], dict(os.environ), d / "log")
+                end = time.monotonic() + 30
+                while Path(f"/proc/{proc.pid}/cmdline").read_bytes().split(b"\0")[1:2] != [str(d / "srv.py").encode()]:
+                    self.assertLess(time.monotonic(), end)
+                    time.sleep(0.01)
+                time.sleep(0.2)   # its handler set, after the exec
+                with mock.patch.object(m, "gpu_mem_used_mib", lambda: None):
+                    m.stop_server(proc, settle_timeout=1)
+                self.assertEqual((count.read_text(), proc.returncode), ("1", 0))
+
+    def test_each_signal_reaches_the_leader_by_one_send(self):
+        # by construction: two sends sent close together may arrive as one pending SIGTERM, so a fake alone cannot
+        # always tell one send from two; the sends are counted, and still made
+        import tests.test_qwen4_runner as T
+        m = T.load()
+        d = scratch(self)
+        (d / "srv.py").write_text(TWICE)
+        sent = []
+        real_killpg, real_pidfd = os.killpg, signal.pidfd_send_signal
+        proc = m.own_spawn([PY, str(d / "srv.py"), str(d / "count")], dict(os.environ), d / "log")
+        time.sleep(0.5)
+
+        def killpg(pgid, sig):
+            sent.append(("group", pgid, sig))
+            return real_killpg(pgid, sig)
+
+        def pidfd(fd, sig, *a):
+            sent.append(("pidfd", fd, sig))
+            return real_pidfd(fd, sig, *a)
+        with mock.patch.object(m.os, "killpg", killpg), mock.patch.object(m.signal, "pidfd_send_signal", pidfd), \
+                mock.patch.object(m, "gpu_mem_used_mib", lambda: None):
+            m.stop_server(proc, settle_timeout=1)
+        self.assertEqual([s for s in sent if s[2] == signal.SIGTERM], [("group", proc.pid, signal.SIGTERM)])
+        self.assertEqual(proc.returncode, 0)
+
+    def test_the_wrapper_restores_the_signals_python_ignores(self):
+        d = scratch(self)
+        p = subprocess.run([PY, "-I", "-S", str(ROOT / "bench" / "pdeath_exec.py"), str(os.getpid()), "--", "grep",
+                            "^SigIgn:", "/proc/self/status"], capture_output=True, text=True, timeout=30)
+        ign = int(p.stdout.split()[1], 16)
+        for sig in (signal.SIGPIPE, signal.SIGXFSZ):
+            self.assertFalse(ign & (1 << (sig - 1)), (sig, p.stdout))
+        # the wrapper's own record, before its exec, is the identity the exec keeps
+        rec = d / "owned"
+        q = subprocess.Popen([PY, "-I", "-S", str(ROOT / "bench" / "pdeath_exec.py"), str(os.getpid()), "--record",
+                              str(rec), "--", "sleep", "300"], start_new_session=True)
+        procs = Procs(self)
+        fd = procs.pin(q.pid)
+        threading.Thread(target=q.wait, daemon=True).start()
+        self.assertEqual(wait_file(rec), f"{q.pid} {os.fstat(fd).st_ino} server")
+
+
+class TheGoneIsEveryWayAPidNamesNoProcess(unittest.TestCase):
+    def test_a_dead_session_leader_whose_session_lives_on_is_gone(self):
+        # pidfd_open gives EINVAL for a leader that died while its id is still its session's: gone, not an error,
+        # and the records after it are still signalled
+        d, procs = scratch(self), Procs(self)
+        lead = subprocess.Popen(["bash", "-c", f"sleep 300 & echo $! > {d}/kid; exec sleep 300"],
+                                start_new_session=True, stdout=subprocess.DEVNULL)
+        lead_fd = procs.pin(lead.pid)
+        kid_fd = procs.pin(int(wait_file(d / "kid")))
+        ino = os.fstat(lead_fd).st_ino
+        signal.pidfd_send_signal(lead_fd, signal.SIGKILL)
+        lead.wait(10)
+        with self.assertRaises(OSError) as e:
+            os.pidfd_open(lead.pid)
+        self.assertEqual(e.exception.errno, 22)
+        p = subprocess.run([PY, str(OWN_PY), "--alive", str(lead.pid), str(ino)], capture_output=True, text=True,
+                           timeout=30)
+        self.assertEqual(p.returncode, OWN.GONE, p.stderr)
+        live, live_fd = start(["sleep", "300"], procs)
+        rec = d / "rec"
+        rec.write_text(f"{lead.pid} {ino} dead\n")
+        OWN.record(rec, "live", live)
+        p = subprocess.run([PY, str(OWN_PY), "--stop", "5", str(rec)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"dead {lead.pid}: gone", p.stdout)
+        self.assertTrue(ended(live_fd), "a record after the dead leader's was not signalled")
+        self.assertFalse(ended(kid_fd, 0.1))
+
+    def test_a_pid_of_no_process_is_gone(self):
+        # ESRCH: a pid no process holds
+        p = subprocess.Popen(["true"])
+        p.wait(10)
+        pid = p.pid
+        if Path(f"/proc/{pid}").exists():
+            self.skipTest("the pid was taken again at once")
+        self.assertIsNone(OWN.identity(pid))
+        self.assertEqual(OWN.main(["--alive", str(pid), "5"]), OWN.GONE)
 
 
 class TheEnergySamplersSelection(unittest.TestCase):
@@ -694,6 +974,28 @@ def l_cleanup(name: str) -> str:
     i = src.index("TELE=")
     j = src.index("\n}\n", src.index("cleanup() {", i)) + 3
     return src[i:j]
+
+
+class TheLeakCheckReadsWhatWasStopped(unittest.TestCase):
+    def test_a_process_its_stop_left_running_is_written_to_leaked(self):
+        # the known positive: a stop that did not end its process (its helper stubbed to do nothing) leaves a
+        # record the leak check reads after the stop, in each driver
+        for name in DRIVERS:
+            with self.subTest(driver=name):
+                d, procs = scratch(self), Procs(self)
+                (d / "noop.py").write_text("")
+                body = (f"spawn job bash -c 'echo $$ > {d}/job; exec sleep 300' > /dev/null 2>&1 || exit 3\n"
+                        f"while [ ! -s {d}/job ]; do sleep 0.02; done\n"
+                        f"REAL=$OWN; OWN={d}/noop.py; WAITPID[job]=; stop job; OWN=$REAL\n"
+                        + driver_lines(name, LEAK))
+                p = subprocess.run(["bash", "-c", "set -u\ndeclare -A WAITPID=()\nPIDS=" + str(d / "pids") + "\nOUT="
+                                    + str(d / "out") + "\nmkdir -p \"$PIDS\" \"$OUT\"\ncd " + str(ROOT) + "\n"
+                                    + driver_functions(name) + "\n" + body], capture_output=True, text=True,
+                                   timeout=60, start_new_session=True)
+                job = int(wait_file(d / "job"))
+                procs.pin(job)
+                self.assertTrue((d / "out" / "LEAKED.txt").exists(), p.stderr)
+                self.assertEqual((d / "out" / "LEAKED.txt").read_text().split()[:2], ["job", str(job)])
 
 
 class TheLDriversCleanup(unittest.TestCase):
