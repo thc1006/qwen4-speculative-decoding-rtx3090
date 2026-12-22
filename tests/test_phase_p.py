@@ -36,6 +36,12 @@ def tearDownModule():
 # as many as the server has slots (or as the queue holds) have, so each group is in flight at once whatever the
 # scheduling; a test that asserts an overlap sets it, never a sleep
 HOLD = {"warmup": WARM_UP, "order": "fifo"}
+# the warm-ups alone: every kit's default. An arm-run at two or four in flight warms each slot on a worker thread
+# of its own, and a fake that answered a warm-up at once could free a thread to take a second warm-up before the
+# pool had started the next thread: two warm-ups on one slot, which the runner refuses (NO_WARMUP), a refusal
+# no test asked for. The barrier keeps every warm-up in flight until all have arrived (the sleep it replaces,
+# p_delay_s, held every request)
+WARM_HOLD = {**HOLD, "first": False}
 
 
 class FakeServerTimeout(TimeoutError):
@@ -49,7 +55,7 @@ class PKit(TN.NKit):
     event."""
 
     def __init__(self, conf: dict | None = None):
-        super().__init__({"p": True, "max_tokens": 16, **(conf or {})})
+        super().__init__({"p": True, "max_tokens": 16, "p_hold": WARM_HOLD, **(conf or {})})
 
     def run(self, timeout: float = 240, wrapper: str | None = None, **env) -> subprocess.CompletedProcess:
         p = super().run(timeout=timeout, wrapper=wrapper, **env)
@@ -73,6 +79,40 @@ class PKit(TN.NKit):
         """The bodies one fake server received, in the order it received them."""
         f = self.state / "bodies.jsonl"
         return [b for b in map(json.loads, f.read_text().splitlines()) if b.get("pid") == pid] if f.exists() else []
+
+
+# A bounded wait of the fake server can run out because the runner did not do what the test asserts: a barrier's
+# group short of its size (the runner never had those requests in flight at once: it sent them one after another,
+# or never sent some), or a request held for `stop_set` that the runner never wrote (it never set its arm-run's
+# stop event). That is the runner's failure, and the test says so as an assertion naming what never came. Any
+# other wait that runs out (a full group never answered, a file the kit's own rule names and nothing the runner
+# owes) stays FakeServerTimeout, an error.
+GROUP_SHORT = re.compile(r"^fake server \d+: the (warmup|first) group: (\d+) of (\d+) arrived, \d+ answered$")
+STOP_UNSET = re.compile(r"^fake server \d+: held until stop_set, which was not written$")
+
+
+def runners_failure(e: FakeServerTimeout) -> str | None:
+    """What the runner never did, when the wait that ran out was its to end; else None."""
+    first = str(e).split("\n", 1)[0]
+    m = GROUP_SHORT.match(first)
+    if m and int(m.group(2)) < int(m.group(3)):
+        return (f"the runner never had the {m.group(1)} group's {m.group(3)} requests in flight at once: only "
+                f"{m.group(2)} arrived before the fake server's wait ran out ({first})")
+    if STOP_UNSET.match(first):
+        return ("the runner never set its arm-run's stop event, so the requests held for it were never answered "
+                f"({first})")
+    return None
+
+
+def run_held(case: unittest.TestCase, k: PKit, **kw) -> subprocess.CompletedProcess:
+    """k.run(**kw), a wait the runner left unended its failure (runners_failure), any other an error."""
+    try:
+        return k.run(**kw)
+    except FakeServerTimeout as e:
+        why = runners_failure(e)
+        if why is None:
+            raise
+        case.fail(why)
 
 
 _CACHE = TN.TG.Cached(lambda: PKit())
@@ -404,7 +444,17 @@ class TheArmRuns(unittest.TestCase):
     def setUpClass(cls):
         cls.k = PKit({"p_hold": HOLD})
         cls.tags = cls.k.tags(6)
-        cls.p = cls.k.run(timeout=600, BENCH_ARMS=",".join(ARMS), BENCH_ONLY_TAGS=",".join(cls.tags))
+        # a wait the runner left unended is each test's failure, not the class's error (runners_failure)
+        try:
+            cls.p, cls.unended = cls.k.run(timeout=600, BENCH_ARMS=",".join(ARMS),
+                                           BENCH_ONLY_TAGS=",".join(cls.tags)), None
+        except FakeServerTimeout as e:
+            cls.p, cls.unended = None, runners_failure(e)
+            if cls.unended is None:
+                raise
+
+    def setUp(self):
+        self.assertIsNone(self.unended, self.unended)
 
     def test_the_run_completes(self):
         self.assertEqual(self.p.returncode, 0, self.p.stdout[-1500:] + self.p.stderr[-1500:])
@@ -548,7 +598,7 @@ class TheDegradeLines(unittest.TestCase):
                 k = PKit({"p_hold": HOLD})
                 tags = k.tags(4)
                 k.set_conf(rules=[k.rule(tags[1], "degrade"), {"match": WARM_UP, "times": 1, "do": "degrade"}])
-                p = k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
+                p = run_held(self, k, timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
                 self.assertEqual(p.returncode, 0, p.stdout[-800:] + p.stderr[-800:])
                 r = k.record(arm, 0)
                 man = json.loads((k.out / "manifest.json").read_text())
@@ -677,7 +727,7 @@ class TheCrashes(unittest.TestCase):
         # the barrier answers both first requests, one a slot; the crash waits for the other worker's next request
         # (two warm-ups, tags[0] and tags[1], the crashing one and the next): the second slot's row is answered
         k.set_conf(rules=[k.rule(tags[2], "crash", xid=[109], n4=True, cuda=False, wait_received=6)])
-        k.run(timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
+        run_held(self, k, timeout=300, BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
         r = k.record(arm, 0)
         c = self.one(r)
         answered = {x["tag"] for x in r["rows"]}
@@ -754,8 +804,13 @@ class TheCrashes(unittest.TestCase):
                 k.set_conf(rules=[k.rule(tags[1], "status_500", wait_received=2 * LEVEL[arm]),
                                   *[k.rule(t, "hold", until_file="stop_set") for t in tags[:LEVEL[arm]]
                                     if t != tags[1] and LEVEL[arm] > 1]])
-                p = k.run(timeout=300, wrapper=stop_noted(k), BENCH_ARMS=arm, BENCH_ONLY_TAGS=",".join(tags))
+                p = run_held(self, k, timeout=300, wrapper=stop_noted(k), BENCH_ARMS=arm,
+                             BENCH_ONLY_TAGS=",".join(tags))
                 self.assertEqual(p.returncode, 1, p.stdout[-800:] + p.stderr[-800:])
+                # the others were stopped before the runner waited up to STREAM_EXIT_WAIT_S to tell whether the
+                # server died: an order read when it asks, not a race against the held requests' answers
+                self.assertEqual((k.state / "gone_asked").read_text().split(), ["stop_set"],
+                                 "the runner asked whether the server died before it set its stop event")
                 r = k.record(arm, 0)
                 c = self.one(r)
                 self.assertEqual((c["class"], c["xid_codes"]), ("O", []))
@@ -799,14 +854,25 @@ def stop_noted(k: PKit, wrapper: str | None = None) -> str:
     src = wrapper or ("import sys\nsys.argv = ['@RUNNER@']\nsrc = open('@RUNNER@').read()\n"
                       "exec(compile(src, '@RUNNER@', 'exec'), {'__name__': '__main__', '__file__': '@RUNNER@'})\n")
     i = src.rindex("exec(compile(")
+    # and, each time the runner asks whether a server died after a broken stream (stream_server_gone), appends
+    # to `gone_asked` whether the arm-run's stop event was set by then: `stop_set` or `unset`
+    asked = (f"    open({str(k.state / 'gone_asked')!r}, 'a').write(('stop_set' if _Stop.last is not None and "
+             "_Stop.last.is_set() else 'unset') + '\\n')\n")
     note = ("import threading as _t\n"
             "class _Stop(_t.Event):\n"
+            "    last = None\n"
+            "    def __init__(self):\n"
+            "        super().__init__()\n"
+            "        _Stop.last = self\n"
             "    def set(self):\n"
             "        super().set()\n"
             f"        open({str(k.state / 'stop_set')!r}, 'w').close()\n"
             "_old = '    stop = threading.Event()\\n'\n"
             "assert src.count(_old) == 1\n"
-            "src = src.replace(_old, '    stop = _Stop()\\n')\n")
+            "src = src.replace(_old, '    stop = _Stop()\\n')\n"
+            "_gone = 'def stream_server_gone(proc: subprocess.Popen) -> bool:\\n'\n"
+            "assert src.count(_gone) == 1\n"
+            f"src = src.replace(_gone, _gone + {asked!r})\n")
     out = src[:i] + note + src[i:]
     assert out.count("'__file__': '@RUNNER@'}") == 1
     return out.replace("'__file__': '@RUNNER@'}", "'__file__': '@RUNNER@', '_Stop': _Stop}")
@@ -849,15 +915,22 @@ class TheWorkers(unittest.TestCase):
         arm = PP.BASE + "-c2"
         # the server serves on for a while after the runner's SIGTERM, so a worker that was not stopped would send
         # again whichever future the runner waits on first
-        k = PKit({"term_delay_s": 4})
+        # and notes, at the SIGTERM, whether the stop event had been set (`stop_set`) by then
+        k = PKit({"term_delay_s": 4, "term_note": ["stop_set"]})
         tags = k.tags(6)
         # the other worker's request is in flight when the first answer raises: the first is answered once the
-        # server has both (two warm-ups and two requests), the other once the runner's stop event is set
-        k.set_conf(rules=[k.rule(tags[0], "after", wait_received=4), k.rule(tags[1], "hold", until_file="stop_set")])
-        p = k.run(timeout=300, wrapper=stop_noted(k, RAISES.replace("@TAG@", tags[0])), BENCH_ARMS=arm,
-                  BENCH_ONLY_TAGS=",".join(tags))
+        # server has both (two warm-ups and two requests), the other once the runner's stop event is set; a
+        # runner that never sets it leaves that request held, its failure (run_held), within 30 s
+        k.set_conf(rules=[k.rule(tags[0], "after", wait_received=4),
+                          k.rule(tags[1], "hold", until_file="stop_set", limit_s=30)])
+        p = run_held(self, k, timeout=300, wrapper=stop_noted(k, RAISES.replace("@TAG@", tags[0])), BENCH_ARMS=arm,
+                     BENCH_ONLY_TAGS=",".join(tags))
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("RuntimeError: boom", p.stderr)
+        # the worker that raised set the stop event before the exception reached the runner, which then stopped
+        # the server: an order, whichever worker's future the runner waits on first
+        notes = [json.loads(f.read_text()) for f in sorted(k.state.glob("sigterm_*.json"))]
+        self.assertEqual(notes, [{"stop_set": True}], "the runner stopped the server before its stop event was set")
         sent = [b for b in map(json.loads, (k.state / "bodies.jsonl").read_text().splitlines())
                 if WARM_UP not in json.dumps(b)]
         self.assertEqual(len(sent), 2, [b["messages"][-1]["content"][:30] for b in sent])
@@ -880,6 +953,13 @@ LATE = ("import sys\nsys.argv = ['@RUNNER@']\nsrc = open('@RUNNER@').read()\n"
         "    assert src.count(old) == 1\n"
         f"    src = src.replace(old, pad + 'time.sleep({LATE_S} if getattr(P_LOCAL, \"slot\", 0) else 0)\\n' + old)\n"
         "exec(compile(src, '@RUNNER@', 'exec'), {'__name__': '__main__', '__file__': '@RUNNER@'})\n")
+# the same lateness for each warm-up alone
+LATE_WARM = ("import sys\nsys.argv = ['@RUNNER@']\nsrc = open('@RUNNER@').read()\n"
+             "old = '                t0 = time.perf_counter()\\n                try:\\n'\n"
+             "assert src.count(old) == 1\n"
+             f"src = src.replace(old, '                time.sleep({LATE_S} if getattr(P_LOCAL, \"slot\", 0) else 0)\\n' "
+             "+ old)\n"
+             "exec(compile(src, '@RUNNER@', 'exec'), {'__name__': '__main__', '__file__': '@RUNNER@'})\n")
 
 
 class TheFakeServersWaits(unittest.TestCase):
@@ -895,6 +975,29 @@ class TheFakeServersWaits(unittest.TestCase):
             k.run(timeout=300, BENCH_ARMS=PP.BASE, BENCH_ONLY_TAGS=",".join(tags))
         self.assertIn("held until never_written, which was not written", str(e.exception))
         self.assertIn("Thread 0x", str(e.exception))
+        # a file no runner owes: an error still, through run_held as through run
+        self.assertIsNone(runners_failure(e.exception))
+
+    def test_only_a_wait_the_runner_left_unended_is_its_failure(self):
+        # read from the first line the fake server writes: a group short of its size, or a request held for the
+        # stop event the runner never set, is the runner's; a full group never answered is the fake's, an error
+        stack = "\nThread 0x0001 (most recent call first):\n"
+        cases = {"fake server 7: the warmup group: 1 of 2 arrived, 0 answered": "warmup group's 2 requests",
+                 "fake server 7: the first group: 2 of 4 arrived, 0 answered": "first group's 4 requests",
+                 "fake server 7: held until stop_set, which was not written": "never set its arm-run's stop event",
+                 "fake server 7: the warmup group: 2 of 2 arrived, 0 answered": None,
+                 "fake server 7: the first group: 4 of 4 arrived, 3 answered": None,
+                 "fake server 7: held until never_written, which was not written": None,
+                 "fake server 7: held until the server died, which it did not": None,
+                 "fake server 7: received 3 of the 4 waited for": None}
+        for first, want in cases.items():
+            with self.subTest(first=first):
+                got = runners_failure(FakeServerTimeout(first + stack))
+                if want is None:
+                    self.assertIsNone(got)
+                else:
+                    self.assertIn(want, got)
+                    self.assertIn(first, got)
 
 
 class TheOverlapIsAnEvent(unittest.TestCase):
@@ -918,8 +1021,8 @@ class TheOverlapIsAnEvent(unittest.TestCase):
         for order in ("fifo", "lifo"):
             with self.subTest(order=order):
                 k = PKit({"p_hold": {**HOLD, "order": order}})
-                p = k.run(timeout=600, wrapper=LATE, BENCH_ARMS=",".join(self.ARMS),
-                          BENCH_ONLY_TAGS=",".join(k.tags(6)))
+                p = run_held(self, k, timeout=600, wrapper=LATE, BENCH_ARMS=",".join(self.ARMS),
+                             BENCH_ONLY_TAGS=",".join(k.tags(6)))
                 self.assertEqual(p.returncode, 0, p.stdout[-1500:] + p.stderr[-1500:])
                 self.assertEqual(self.overlaps(k), {a: (LEVEL[a], LEVEL[a], list(range(LEVEL[a]))) for a in self.ARMS})
                 # the order the fake server answered each group in, as it wrote it: the order of arrival, or its
@@ -932,8 +1035,19 @@ class TheOverlapIsAnEvent(unittest.TestCase):
                         want = list(range(LEVEL[arm]))
                         self.assertEqual(got, want if order == "fifo" else want[::-1], (arm, group, order))
 
-    def test_without_the_barrier_late_senders_break_the_overlap(self):
+    def test_every_kit_holds_its_warm_ups_together(self):
+        # the default kit (WARM_HOLD): with every slot but the first sending its warm-up late, the warm-ups are in
+        # flight together, one a slot; without it the first slot's would be answered before the others were sent
         k = PKit()
+        run_held(self, k, timeout=600, wrapper=LATE_WARM, BENCH_ARMS=",".join(self.ARMS),
+                 BENCH_ONLY_TAGS=",".join(k.tags(6)))
+        for arm in self.ARMS:
+            with self.subTest(arm=arm):
+                w = k.record(arm, 0)["servers"][0]["warmup"]
+                self.assertEqual((w["ok"], w["in_flight"], w["slots"]), (True, LEVEL[arm], list(range(LEVEL[arm]))))
+
+    def test_without_the_barrier_late_senders_break_the_overlap(self):
+        k = PKit({"p_hold": None})
         p = k.run(timeout=600, wrapper=LATE, BENCH_ARMS=",".join(self.ARMS), BENCH_ONLY_TAGS=",".join(k.tags(6)))
         # the run went through, its warm-ups answered: it is the overlap that fails, as the validator says
         self.assertEqual(p.returncode, 1, p.stdout[-1500:] + p.stderr[-1500:])
@@ -955,7 +1069,7 @@ class ThePilot(unittest.TestCase):
         long_ = k.tags(8)[5:8]
         env = {"BENCH_ARMS": ",".join(ARMS), "BENCH_LOAD_PILOT": "on",
                "BENCH_P_PILOT_LONG": ",".join(long_)}
-        p = k.run(timeout=600, **env)
+        p = run_held(self, k, timeout=600, **env)
         self.assertEqual(p.returncode, 0, p.stdout[-1500:] + p.stderr[-1500:])
         m = k.load(**env)
         clean = [k.record(a, 0) for a in ARMS]
@@ -976,8 +1090,8 @@ class ThePilot(unittest.TestCase):
     def test_the_pilots_requests_and_rows_in_every_arm(self):
         k = PKit({"p_hold": PILOT_HOLD})
         long_ = k.tags(8)[5:8]
-        p = k.run(timeout=600, BENCH_ARMS=",".join(ARMS), BENCH_LOAD_PILOT="on",
-                  BENCH_P_PILOT_LONG=",".join(long_))
+        p = run_held(self, k, timeout=600, BENCH_ARMS=",".join(ARMS), BENCH_LOAD_PILOT="on",
+                     BENCH_P_PILOT_LONG=",".join(long_))
         self.assertEqual(p.returncode, 0, p.stdout[-1500:] + p.stderr[-1500:])
         first = k.tags(2)
         for arm in ARMS:

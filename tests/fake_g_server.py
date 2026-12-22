@@ -116,23 +116,29 @@ CONF (JSON):
   p_startup_crash  Phase P: {"xid": [...], "cuda": bool, "times": n}: die while loading, before any request
   term_delay_s  serve on that long after a SIGTERM, then exit, as a server slow to stop; the SIGTERM is
                 recorded as state/term_<pid>
+  term_note     [name, ...]: at a SIGTERM, before anything else, write `sigterm_<pid>.json` in the state
+                directory, each name mapped to whether that file existed there then (the order of a
+                runner's own events, such as `stop_set`, against its stopping the server)
   p             Phase P: the slot line gives `--parallel`'s slots and kv_unified 'false' when it
                 is given (as the build at 4897f076 does), every line of a request names the slot
                 its `id_slot` gives (0 without one; every request on slot 0 with `p_slot_ignore`;
                 `p_kv_unified` replaces 'false'), a request whose `chat_template_kwargs`
                 turn thinking off is answered without reasoning, and an MTP request logs its
                 task's `draft acceptance` line
-  p_hold        Phase P: {"warmup": text, "order": "fifo" | "lifo", "queue": {kind: n}}: the
+  p_hold        Phase P: {"warmup": text, "order": "fifo" | "lifo", "queue": {kind: n}, "first": bool}: the
                 requests that hold `warmup` (the warm-ups) are held until the server has
                 received as many as it has slots, and the first non-warm-up requests until it has
                 received min(slots, queue) of them (kind `base2`, `mtp4`, ..., the server's
                 speculation and slots; the queue the arm-run sends, unbounded by default); each
                 group is then answered one request at a time, in the order of arrival ("fifo")
                 or its reverse ("lifo"), the next released once the last's answer is written. So
-                each group is in flight at once whatever the scheduling. Every wait of the fake
+                each group is in flight at once whatever the scheduling. With "first" false only
+                the warm-ups are held. Every wait of the fake
                 server is bounded: one that runs out writes every thread's stack to
                 `fake_timeout` in the state directory and exits 70, and the kit raises
-                FakeServerTimeout, an error, never an assertion
+                FakeServerTimeout, an error, never an assertion, but where the wait was the
+                runner's to end (a group short of its size, `stop_set` never written: the test
+                reads it as the runner's failure, tests/test_phase_p.py's runners_failure)
                 Streamed requests get their status line and headers before
                 prefill, as the server's begin result sends them
                 (server-context.cpp 4300-4308), unless `stream_begin` is
@@ -313,6 +319,8 @@ class Server:
         if not h:
             return None
         warm = h["warmup"] in text
+        if not warm and h.get("first") is False:
+            return None
         name = "warmup" if warm else "first"
         kind = f"{'mtp' if self.mtp else 'base'}{self.ns}"
         size = self.ns if warm else min(self.ns, (h.get("queue") or {}).get(kind, self.ns))
@@ -662,14 +670,20 @@ def main(argv: list[str]) -> None:
         sv.write_xid([109], "own")
     if what in ("exit", "oom", "xid"):
         os._exit(1)
-    if conf.get("term_delay_s"):
+    if conf.get("term_delay_s") or conf.get("term_note"):
         import signal
 
         def on_term(*_):
             # the SIGTERM a runner's stop sends, recorded: a server that dies with its runner (bench/pdeath_exec.py's
             # SIGKILL) gets none
             (sv.state / f"term_{os.getpid()}").write_text("")
-            threading.Timer(conf["term_delay_s"], lambda: os._exit(0)).start()
+            if conf.get("term_note"):
+                (sv.state / f"sigterm_{os.getpid()}.json").write_text(
+                    json.dumps({n: (sv.state / n).exists() for n in conf["term_note"]}))
+            if conf.get("term_delay_s"):
+                threading.Timer(conf["term_delay_s"], lambda: os._exit(0)).start()
+            else:
+                os._exit(0)
         signal.signal(signal.SIGTERM, on_term)
     srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(sv))
     srv.daemon_threads = True

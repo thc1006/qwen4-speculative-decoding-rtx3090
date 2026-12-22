@@ -15768,6 +15768,22 @@ _RA = [
      'over the whole residual | merged 2026-12-05 | no | cherry-picked | yes |',
      'over the whole residual | merged 2026-12-05 | no | no | yes |',
      _RA_D + 'TheCrossPhaseFacts.test_the_table_is_the_record'),
+    ("RA28 a full group never answered is read as the runner's failure", 'tests/test_phase_p.py',
+     '    if m and int(m.group(2)) < int(m.group(3)):\n',
+     '    if m:\n',
+     'tests.test_phase_p.TheFakeServersWaits.test_only_a_wait_the_runner_left_unended_is_its_failure'),
+    ("RA29 a file no runner owes is read as the runner's failure", 'tests/test_phase_p.py',
+     '    if STOP_UNSET.match(first):\n',
+     '    if STOP_UNSET.match(first) or "held until" in first:\n',
+     'tests.test_phase_p.TheFakeServersWaits.test_only_a_wait_the_runner_left_unended_is_its_failure'),
+    ("RA30 the Phase P kits hold no warm-up", 'tests/test_phase_p.py',
+     '        super().__init__({"p": True, "max_tokens": 16, "p_hold": WARM_HOLD, **(conf or {})})',
+     '        super().__init__({"p": True, "max_tokens": 16, **(conf or {})})',
+     'tests.test_phase_p.TheOverlapIsAnEvent.test_every_kit_holds_its_warm_ups_together'),
+    ("RA31 a test that asks for no barrier gets the warm-ups held", 'tests/fake_g_server.py',
+     '        h = self.conf.get("p_hold")\n        if not h:\n            return None\n',
+     '        h = self.conf.get("p_hold") or {"warmup": "Warm up with a few sentences", "first": False}\n',
+     'tests.test_phase_p.TheOverlapIsAnEvent.test_without_the_barrier_late_senders_break_the_overlap'),
 ]
 MUTATIONS += _RA
 
