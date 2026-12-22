@@ -1538,6 +1538,15 @@ the exit status of the command that checks; no step ignores a failure.
   and without is listed as UNCHECKED, and each shard's last line counts those
   apart from the problems. Only the full run on the bench host checks them.
 
+What a runner cannot check is named in
+[`tests/ci_expected.json`](tests/ci_expected.json): the 13 tests the unit job
+skips, each by id with its reason, and the 12 mutations the mutation job lists
+as UNCHECKED. Those 13 tests run only on the bench host, where the model files,
+the llama.cpp clone and the build's tree, the cached HumanEval and GSM8K
+sources, and the qwen3.6 and Qwen3.8 repositories are. `tests/ci_expected.py`
+holds each run to the list, so a skip or an UNCHECKED more or fewer fails the
+job.
+
 ## Licence
 
 Code: MIT ([LICENSE](LICENSE)). Measurement data: CC0 1.0

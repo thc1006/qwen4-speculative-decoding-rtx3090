@@ -15,10 +15,13 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import re
 import shutil
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -196,8 +199,12 @@ class TheWorkflow(unittest.TestCase):
     def test_the_matrix_is_every_shard_of_the_divisor(self):
         text = workflow()
         lists = re.findall(r"^ +shard: \[([0-9, ]*)\]$", text, re.M)
-        divisors = re.findall(r"python3 tests/mutate\.py --unchecked-if-skipped --shard=\$\{\{ matrix\.shard \}\}/([0-9]+)$",
-                              text, re.M)
+        divisors = re.findall(r"python3 tests/mutate\.py --unchecked-if-skipped --shard=\$\{\{ matrix\.shard \}\}/([0-9]+) "
+                              r'\| tee "\$RUNNER_TEMP/mutate\.log"$', text, re.M)
+        # the shard's UNCHECKED are checked against the same N
+        checked = re.findall(r'python3 tests/ci_expected\.py unchecked \$\{\{ matrix\.shard \}\}/([0-9]+) '
+                             r'"\$RUNNER_TEMP/mutate\.log"$', text, re.M)
+        self.assertEqual(checked, divisors)
         self.assertEqual(len(lists), 1, lists)
         self.assertEqual(len(divisors), 1, divisors)
         n = int(divisors[0])
@@ -242,6 +249,95 @@ class TheWorkflow(unittest.TestCase):
             with self.subTest(units=units):
                 self.assertIn(f"\nsudo systemctl {units} snapd.socket snapd.service lxd-installer.socket\n", text)
         self.assertIn('\nif [ -n "$left" ]; then\n  echo "squashfs mounts left: $left" >&2\n  exit 1\nfi\n', text)
+
+
+def ci_expected():
+    spec = importlib.util.spec_from_file_location("ci_expected_under_test", ROOT / "tests" / "ci_expected.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+class TheExpectedList(unittest.TestCase):
+    """tests/ci_expected.json names what a runner cannot check, and tests/ci_expected.py holds a run to it."""
+
+    def test_the_list_names_tests_and_mutations_that_exist(self):
+        e = ci_expected().expected()
+        self.assertEqual((len(e["skips"]), len(e["unchecked"])), (13, 12))
+        ids = [t for t, _ in e["skips"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        for t in ids:
+            with self.subTest(test=t):
+                _, mod, cls, meth = t.split(".")
+                text = (ROOT / "tests" / f"{mod}.py").read_text(encoding="utf-8")
+                self.assertIn(f"\nclass {cls}(", text)
+                self.assertIn(f"    def {meth}(self", text)
+        self.assertEqual(len(e["unchecked"]), len(set(e["unchecked"])))
+        registered = {x[0].split(" ", 1)[0] for x in mutate().MUTATIONS}
+        self.assertEqual(sorted(set(e["unchecked"]) - registered), [])
+
+    def test_a_skip_more_or_fewer_or_for_another_reason_is_named(self):
+        ce = ci_expected()
+        want = [["tests.a.B.test_c", "not here"], ["tests.a.B.test_d", "needs /r/x"]]
+        self.assertEqual(ce.check_skips([["tests.a.B.test_d", "needs /root/co/x"], ["tests.a.B.test_c", "not here"]],
+                                        [["tests.a.B.test_c", "not here"], ["tests.a.B.test_d", "needs <repo>/x"]],
+                                        "/root/co"), [])
+        self.assertEqual(ce.check_skips(want + [["tests.a.B.test_e", "new"]], want, "/nowhere"),
+                         ["skip seen and not expected: ('tests.a.B.test_e', 'new')"])
+        self.assertEqual(ce.check_skips(want[:1], want, "/nowhere"),
+                         ["skip expected and not seen: ('tests.a.B.test_d', 'needs /r/x')"])
+        self.assertEqual(len(ce.check_skips([["tests.a.B.test_c", "other"], want[1]], want, "/nowhere")), 2)
+
+    def test_an_unchecked_more_or_fewer_in_a_shard_is_named(self):
+        ce = ci_expected()
+        m = mutate()
+        m.MUTATIONS = [(f"X-{k} what", "f", "g", "d", "t") for k in range(6)]
+        log = "caught   X-0 what\nUNCHECKED X-2 what: its test is skipped here\nshard 0/2: 3 of 6 mutations\n"
+        # shard 0 of 2 holds X-0, X-2 and X-4; X-3 is in the other shard
+        self.assertEqual(ce.check_unchecked(log, (0, 2), ["X-2", "X-3"], m), [])
+        self.assertEqual(ce.check_unchecked(log, (0, 2), ["X-3"], m), ["unchecked seen and not expected: X-2"])
+        self.assertEqual(ce.check_unchecked(log, (0, 2), ["X-2", "X-4"], m), ["unchecked expected and not seen: X-4"])
+        self.assertEqual(ce.check_unchecked(log, (0, 2), ["X-2", "Y-1"], m),
+                         ["unchecked: Y-1 is not a registered mutation"])
+
+    def test_the_command_exits_1_on_a_difference_and_0_on_none(self):
+        ce = ci_expected()
+        d = Path(tempfile.mkdtemp(prefix="qwen4-test-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        want = ce.expected()["skips"]
+        exact = [[t, r.replace("<repo>", str(ROOT))] for t, r in want]
+        for seen, code in ((exact, 0), (exact[1:], 1), (exact + [["tests.x.Y.test_z", "new"]], 1)):
+            with self.subTest(n=len(seen)):
+                (d / "s.json").write_text(json.dumps(seen))
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(ce.main(["skips", str(d / "s.json")]), code)
+
+    def test_run_parallel_records_each_skip_with_its_reason(self):
+        spec = importlib.util.spec_from_file_location("run_parallel_under_test", ROOT / "tests" / "run_parallel.py")
+        rp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rp)
+        d = Path(tempfile.mkdtemp(prefix="qwen4-test-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        mod = types.ModuleType("qwen4_ci_skip_fixture")
+        exec("import unittest\nclass T(unittest.TestCase):\n"
+             "    def test_a(self):\n        self.skipTest('not here')\n"
+             "    def test_b(self):\n        pass\n", mod.__dict__)
+        self.addCleanup(sys.modules.pop, mod.__name__, None)
+        sys.modules[mod.__name__] = mod
+        self.addCleanup(os.chdir, os.getcwd())
+        with contextlib.redirect_stderr(io.StringIO()):
+            rp.run_class(f"{mod.__name__}.T", d / "r.json")
+        res = json.loads((d / "r.json").read_text())
+        self.assertEqual(res["skip_list"], [[f"{mod.__name__}.T.test_a", "not here"]])
+        rp.write_skips([res, {"unit": "crashed", "crash": "x"}, {"skip_list": [["a.B.test_0", "first"]]}], d / "s.json")
+        self.assertEqual(json.loads((d / "s.json").read_text()),
+                         [["a.B.test_0", "first"], [f"{mod.__name__}.T.test_a", "not here"]])
+
+    def test_the_unit_job_checks_its_skips(self):
+        text = workflow()
+        self.assertIn('        run: python3 tests/run_parallel.py --skips "$RUNNER_TEMP/skips.json"\n'
+                      '      - name: the tests skipped are tests/ci_expected.json\'s, no more and no fewer\n'
+                      '        run: python3 tests/ci_expected.py skips "$RUNNER_TEMP/skips.json"\n', text)
 
 
 if __name__ == "__main__":

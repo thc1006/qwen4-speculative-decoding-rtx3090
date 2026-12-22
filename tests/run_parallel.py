@@ -3,6 +3,7 @@
     python3 tests/run_parallel.py            all cores but two
     python3 tests/run_parallel.py -j 6       six at a time
     python3 tests/run_parallel.py --list     the classes and their test counts, nothing run
+    python3 tests/run_parallel.py --skips F  and the skipped tests, [id, reason] each, written to F as JSON
 
 The tests are discovered as unittest discovers them and run one test class to a process, the classes
 that took longest last time first. Each class runs under
@@ -159,6 +160,7 @@ def run_class(unit: str, out: Path) -> None:
     res = unittest.TextTestRunner(stream=sys.stderr, verbosity=1).run(suite)
     out.write_text(json.dumps({
         "unit": unit, "run": res.testsRun, "skipped": len(res.skipped),
+        "skip_list": [(t.id(), why) for t, why in res.skipped],
         "failures": [(t.id(), tb) for t, tb in res.failures],
         "errors": [(t.id() if hasattr(t, "id") else str(t), tb) for t, tb in res.errors],
         "unexpected": [t.id() for t in res.unexpectedSuccesses],
@@ -430,6 +432,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--only", action="append", default=[],
                     help="run only the classes whose name holds this text (repeatable); the count compared "
                          "is then theirs")
+    ap.add_argument("--skips", default=None, help="write the skipped tests, [id, reason] each, to this file")
     a = ap.parse_args(argv)
     n = jobs(a.jobs)
     units, broken = discover()
@@ -494,7 +497,14 @@ def main(argv: list[str]) -> int:
             signal.signal(sig, h)
     secs = time.monotonic() - t0
     write_times(results)
+    if a.skips:
+        write_skips(results, Path(a.skips))
     return verdict(results, units, broken, total, secs)
+
+
+def write_skips(results: list[dict], path: Path) -> None:
+    """Every class's skipped tests, [id, reason], sorted, as JSON."""
+    path.write_text(json.dumps(sorted([list(x) for r in results for x in r.get("skip_list", [])]), indent=0))
 
 
 def verdict(results: list[dict], units: dict, broken: list[str], total: int, secs: float) -> int:
