@@ -459,6 +459,15 @@ class PartF(unittest.TestCase):
         self.assertEqual([q["cache_n"] for q in f["readings"]["F-kn-base"]["requests"]], [0, 0, 0])
         self.assertFalse(f["kn_no_reuse"])
 
+    def test_misaligned_segments_are_not_read(self):
+        rows, sv = fake().run(self.IDS, doc=self.DOC)
+        for s in sv:
+            s["log"]["segments_aligned"] = False
+        f = Q.check_f(rows, sv)
+        self.assertFalse(f["kn_no_reuse"])
+        self.assertEqual(f["reading_layout1"], "no reuse seen; the detector is not shown live")
+        self.assertIn("cache_n", f["layout1"][0])
+
     def test_the_layouts(self):
         m2 = Q.f_messages(self.DOC, "__f2b__")
         self.assertEqual([m["role"] for m in m2], ["system", "user", "assistant", "user"])
@@ -792,9 +801,102 @@ class TheRunPath(unittest.TestCase):
         self.assertFalse(any(x.exists() for x in self.locks))
 
 
+    def test_a_signal_before_the_cleanups_mask_still_cleans_up(self):
+        code, out = self.run_probe(ids=["A-base"], hooks={"before_cleanup": lambda: os.kill(os.getpid(), signal.SIGINT)})
+        self.common_end(out)
+        self.assertTrue((out / "RUN_COMPLETE").exists() or (out / "STOPPED.txt").exists())
+        self.assertTrue((out / "offsets.txt").exists())
+
+    def test_a_signal_during_a_servers_last_steps_keeps_its_line(self):
+        def settle(rr):
+            def f(mem0):
+                os.kill(os.getpid(), signal.SIGINT)
+                return {"settled": None}
+            return f
+        with mock.patch.object(Q, "settle_mem", settle):
+            code, out = self.run_probe()
+        self.assertEqual(code, 130)
+        self.common_end(out)
+        self.assertEqual([s["id"] for s in self.lines(out, "servers.jsonl")], ["A-base"])
+
+    def test_sigpipe_keeps_pythons_disposition(self):
+        before = signal.getsignal(signal.SIGPIPE)
+        seen = []
+        code, out = self.run_probe(ids=["A-base"], hooks={"request": lambda spec, k: seen.append(
+            signal.getsignal(signal.SIGPIPE))})
+        self.assertEqual(code, 0)
+        self.assertTrue(seen and all(x == before for x in seen))
+
+    def test_a_server_that_cannot_be_stopped_keeps_the_locks(self):
+        class Stuck:
+            class proc:
+                pid = 4242
+
+            def stop(self):
+                raise subprocess.TimeoutExpired("llama-server", 15)
+        out = self.d / "qprobe_stuck"
+        out.mkdir()
+        for lk in self.locks:
+            lk.write_text("pid=1")
+        state = {"live": Stuck(), "armed": True, "taken": list(self.locks), "reason": "KeyboardInterrupt"}
+        code = Q.cleanup(state, Q.Clocks(out, self.card), out, self.d / ".pre_x", self.card, time.time(), TM)
+        self.assertNotEqual(code, 0)
+        self.assertTrue(all(x.exists() for x in self.locks))
+        self.assertIn("could not be stopped", self.stopped(out))
+        for lk in self.locks:
+            lk.unlink()
+
+
+class TheSignalMask(unittest.TestCase):
+
+    def test_the_first_signal_holds_back_the_rest(self):
+        start = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+        state = {}
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                Q.signal_handler(state)(signal.SIGTERM, None)
+            self.assertTrue(set(Q.SIGNALS) <= signal.pthread_sigmask(signal.SIG_BLOCK, []))
+            self.assertEqual(state["signal"], "SIGTERM")
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, start)
+
+    def test_a_child_under_the_mask_still_ends_at_its_timeout(self):
+        t0 = time.monotonic()
+        with Q.masked():
+            rc, _ = Q.sh(["sh", "-c", "trap '' TERM INT; sleep 30"], timeout=1)
+        self.assertEqual(rc, 124)
+        self.assertLess(time.monotonic() - t0, 10)
+
+    def test_no_server_starts_under_the_mask(self):
+        d = Path(tempfile.mkdtemp())
+        _SCRATCH.append(d)
+        with Q.masked():
+            with self.assertRaises(RuntimeError):
+                Q.Server(TheStop.RR, ["sleep", "30"], d / "x.log", {"PATH": os.environ["PATH"]}, False)
+
+    def test_a_closed_pidfd_is_opened_again_for_a_live_child(self):
+        d = Path(tempfile.mkdtemp())
+        _SCRATCH.append(d)
+        srv = Q.Server(TheStop.RR, ["sleep", "30"], d / "x.log", {"PATH": os.environ["PATH"]}, False)
+        os.close(srv.pidfd)
+        srv.pidfd = -1
+        try:
+            r = srv.stop()
+        except OSError as e:
+            srv.proc.kill()
+            srv.proc.wait()
+            self.fail(f"the stop did not open the pidfd again: {e}")
+        self.assertEqual(r["signal"], "SIGTERM")
+        self.assertIsNotNone(srv.proc.poll())
+        self.assertEqual(srv.pidfd, -1)
+
+
 class ThePin(unittest.TestCase):
 
     def test_the_client_is_pinned_to_8_to_10(self):
+        if (os.cpu_count() or 0) < 11:
+            print(f"\nSKIPPED LOUDLY: this host has {os.cpu_count()} cpus, no 8 to 10 to pin to", file=sys.stderr)
+            self.skipTest(f"this host has {os.cpu_count()} cpus")
         code = ("import importlib.util, sys; s = importlib.util.spec_from_file_location('q', sys.argv[1]); "
                 "q = importlib.util.module_from_spec(s); s.loader.exec_module(q); print(q.pin_client()); "
                 "print(open('/proc/self/status').read().split('Cpus_allowed_list:')[1].split()[0])")
@@ -861,7 +963,8 @@ class ThePartCAlignment(unittest.TestCase):
 
     def row(self, typ, seed, tag, n=100, ms=1000.0, fin="length"):
         return {"server": f"C-{typ}-s{seed}", "part": "C", "type": typ, "role": "measured", "tag": tag,
-                "predicted_n": n, "predicted_ms": ms, "finish_reason": fin, "error": None, "text_sha256": tag}
+                "predicted_n": n, "predicted_ms": ms, "finish_reason": fin, "error": None, "text_sha256": tag,
+                "row_problem": None}
 
     def test_by_prompt_and_by_the_32_token_rule(self):
         rows = []
@@ -876,6 +979,28 @@ class ThePartCAlignment(unittest.TestCase):
                 r["predicted_n"] = 31
         self.assertIsNone(Q.part_c_d(rows, "n2", "base", (42, 43)))
         self.assertIsNone(Q.rate({"predicted_n": 5, "predicted_ms": 0}))
+
+    def test_a_row_problem_leaves_the_request_out(self):
+        rows = [self.row(t, s, g) for t in ("base", "n2") for s in (42,) for g in ("a", "b", "c")]
+        self.assertEqual(len(Q.part_c_d(rows, "n2", "base", (42,))[42]), 3)
+        rows[0]["row_problem"] = "its stream breaks the registration's rules: x"
+        self.assertEqual(len(Q.part_c_d(rows, "n2", "base", (42,))[42]), 2)
+        self.assertFalse(Q.counted({k: v for k, v in rows[1].items() if k != "row_problem"}))
+
+    def test_the_row_problem_rule(self):
+        ok = {"degrade_lines": 0, "predicted_n": 40, "predicted_ms": 100.0, "streamed": True, "stream_answered": True,
+              "stream_problems": [], "final_timings_match": True, "steps_end_at_final": True}
+        self.assertIsNone(Q.row_problem(ok))
+        for k, v in (("degrade_lines", None), ("degrade_lines", 1), ("streamed", False), ("stream_answered", False),
+                     ("stream_problems", ["x"]), ("final_timings_match", False), ("steps_end_at_final", False)):
+            self.assertIsNotNone(Q.row_problem({**ok, k: v}), k)
+
+    def test_the_pairs_arms_and_seeds(self):
+        self.assertEqual(Q.C_PAIRS["n2/base"], ("n2", "base", (42, 43, 44)))
+        self.assertEqual(Q.C_PAIRS["n2p/n2"], ("n2p", "n2", (42, 43, 44)))
+        for k in ("n1/n2", "n3/n2", "n3p/n2", "n3p/n3", "n1/base", "n3/base", "n3p/base"):
+            a, ref = k.split("/")
+            self.assertEqual(Q.C_PAIRS[k], (a, ref, (42,)), k)
 
     def test_the_summary_holds_families_r_and_d(self):
         self.assertEqual({k for k in Q.C_PAIRS if k.endswith("/n2")}, {"n1/n2", "n3/n2", "n2p/n2", "n3p/n2"})

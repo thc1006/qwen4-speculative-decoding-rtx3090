@@ -515,7 +515,13 @@ def messages_for(r: dict, ps: dict[str, dict], doc: dict | None) -> list[dict]:
 def masked():
     """INT, TERM, HUP and PIPE held back for the block, as bench/run_d.sh's cleanup begins with
     `trap '' INT TERM HUP PIPE`: a signal sent meanwhile waits, and arrives when the block ends.
-    The probe runs in one thread, so the main thread's mask is the process's."""
+    The probe runs in one thread, so the main thread's mask is the process's.
+
+    A child started inside the block (the cleanup's sudo, nvidia-settings, gpu_state.sh,
+    journalctl) inherits the mask, as bash's `trap ''` leaves run_d.sh's cleanup children with
+    the signals ignored. It is harmless: each runs under a timeout that ends it with SIGKILL,
+    which no mask holds back (`sh`, tested). A server is never started inside one: `Server`
+    refuses to."""
     old = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     try:
         yield
@@ -537,6 +543,9 @@ class Server:
         e.pop(TRACE_ENV, None)
         if trace:
             e[TRACE_ENV] = "1"
+        held = set(SIGNALS) & signal.pthread_sigmask(signal.SIG_BLOCK, [])
+        if held:
+            raise RuntimeError(f"a server would start with {sorted(x.name for x in held)} held back: refusing")
         log_path.parent.mkdir(parents=True, exist_ok=True)
         self.log_path = log_path
         self._log = log_path.open("w")
@@ -562,6 +571,9 @@ class Server:
         try:
             if self.hook is not None:
                 self.hook()
+            if self.pidfd < 0 and self.proc.poll() is None:
+                # a stop that ended early closed it; the child is unreaped, so its pid is still its own
+                self.pidfd = os.pidfd_open(self.proc.pid)
             if self.proc.poll() is None:
                 signal.pidfd_send_signal(self.pidfd, signal.SIGTERM)
                 out["signal"] = "SIGTERM"
@@ -574,8 +586,10 @@ class Server:
             out["returncode"] = self.proc.returncode
             self.result = out
         finally:
-            with contextlib.suppress(OSError):
-                os.close(self.pidfd)
+            if self.pidfd >= 0:
+                with contextlib.suppress(OSError):
+                    os.close(self.pidfd)
+                self.pidfd = -1
             self._log.close()
         return out
 
@@ -598,6 +612,7 @@ CHECKPOINT_CLASSES = (("enabled", re.compile(r"context checkpoints enabled")),
                       ("superseding", re.compile(r"superseding context checkpoint")),
                       ("restored", re.compile(r"restored context checkpoint \(")))
 LAUNCH = re.compile(r"sampler params:")
+DEGRADE = re.compile(r"Drafts may degrade")
 
 
 def checkpoint_classes(text: str) -> list[dict]:
@@ -607,6 +622,11 @@ def checkpoint_classes(text: str) -> list[dict]:
     cuts = [m.start() for m in LAUNCH.finditer(text)]
     segs = [text[a:b] for a, b in zip([0] + cuts, cuts + [len(text)])]
     return [{k: len(rx.findall(sg)) for k, rx in CHECKPOINT_CLASSES} for sg in segs]
+
+
+def segment_counts(text: str, rx) -> list[int]:
+    cuts = [m.start() for m in LAUNCH.finditer(text)]
+    return [len(rx.findall(text[a:b])) for a, b in zip([0] + cuts, cuts + [len(text)])]
 
 
 def log_facts(text: str) -> dict:
@@ -621,7 +641,7 @@ def log_facts(text: str) -> dict:
         else:
             plain += 1
     return {"sampler_params": sp, "accepted_lines": plain, "restore_lines": restore,
-            "checkpoints": checkpoint_classes(text)}
+            "checkpoints": checkpoint_classes(text), "degrade": segment_counts(text, DEGRADE)}
 
 
 def registered(typ: str) -> dict:
@@ -806,6 +826,40 @@ def contains_one(lo: float, hi: float) -> bool:
 
 # ------------------------------------------------------------------------- the checks
 
+def stream_facts(row: dict) -> dict:
+    """What analysis/i_report.py's `row_problem` reads of a streamed request, kept with its row."""
+    s = row.get("stream") if isinstance(row.get("stream"), dict) else {}
+    final = (s.get("closing") or {}).get("timings")
+    steps = s.get("steps")
+    return {"streamed": row.get("streamed"), "stream_answered": s.get("answered"),
+            "stream_problems": list(s.get("problems") or []), "stream_error": s.get("error"),
+            "final_timings_match": bool(s) and row.get("timings") == final,
+            "steps_end_at_final": bool(isinstance(steps, list) and steps and isinstance(final, dict)
+                                       and list(steps[-1][:2]) == [final.get("predicted_n"), final.get("predicted_ms")])}
+
+
+def row_problem(r: dict) -> str | None:
+    """Why an answered request does not count, as analysis/h_report.py's and i_report.py's
+    `row_problem` decide it for a streamed arm, or None."""
+    if r.get("degrade_lines") is None:
+        return "its part of the server log was not read"
+    if r["degrade_lines"] > 0:
+        return "a `Drafts may degrade` line inside it"
+    if not ((r.get("predicted_n") or 0) > 0 and (r.get("predicted_ms") or 0) > 0):
+        return "a request with no tokens or no decode time"
+    if r.get("streamed") is not True:
+        return "a request that was not streamed"
+    if not r.get("stream_answered"):
+        return f"its stream was not answered ({r.get('stream_error')})"
+    if r.get("stream_problems"):
+        return f"its stream breaks the registration's rules: {r['stream_problems'][0]}"
+    if not r.get("final_timings_match"):
+        return "its final timings are not its stream's"
+    if not r.get("steps_end_at_final"):
+        return "its steps do not end at its final timings"
+    return None
+
+
 def _text(rows: list[dict], server_id: str, tag: str) -> str | None:
     got = [r for r in rows if r["server"] == server_id and r["tag"] == tag and r["role"] != "warmup"
            and r.get("error") is None]
@@ -820,8 +874,9 @@ def rate(r: dict) -> float | None:
 
 
 def counted(r: dict) -> bool:
-    """Phase N's 32-token and ending rule: at least 32 tokens, ended by length or stop."""
-    return (r.get("error") is None and (r.get("predicted_n") or 0) >= 32
+    """The run's rules for a request: no row problem (its stream and its part of the log), and
+    Phase N's 32-token and ending rule, at least 32 tokens, ended by length or stop."""
+    return (r.get("error") is None and r.get("row_problem", "not checked") is None and (r.get("predicted_n") or 0) >= 32
             and r.get("finish_reason") in ("length", "stop") and rate(r) is not None)
 
 
@@ -1029,7 +1084,8 @@ def check_f(rows: list[dict], servers: list[dict]) -> dict:
     out: dict = {"readings": {}}
     for s in [x for x in servers if x["part"] == "F"]:
         rs = [r for r in rows if r["server"] == s["id"]]
-        seg = s["log"]["checkpoints"]
+        # a request that failed before its launch line leaves the segments one short: none is read then
+        seg = s["log"]["checkpoints"] if s["log"].get("segments_aligned") else []
         out["readings"][s["id"]] = {
             "layout": s.get("layout"), "kn": bool(s.get("kn")), "startup": seg[0] if seg else None,
             "requests": [{"tag": r["tag"], "role": r["role"], "cache_n": r.get("cache_n"), "prompt_n": r.get("prompt_n"),
@@ -1041,6 +1097,9 @@ def check_f(rows: list[dict], servers: list[dict]) -> dict:
     l1 = [v for v in out["readings"].values() if v["layout"] == 1 and not v["kn"]]
     seen = any(q["checkpoints"] and q["checkpoints"]["restored"] > 0 for v in l1 for q in v["requests"][-1:])
     out["reading_layout1"] = "reuse seen" if seen else "no reuse seen; the detector is not shown live"
+    out["layout1"] = [{"server": k, "restored_lines": [(q["checkpoints"] or {}).get("restored") for q in v["requests"]],
+                       "cache_n": [q["cache_n"] for q in v["requests"]]}
+                      for k, v in out["readings"].items() if v["layout"] == 1 and not v["kn"]]
     out["ok"] = out["kn_no_reuse"]
     return out
 
@@ -1052,6 +1111,8 @@ def attach_params(rows: list[dict], servers: list[dict]) -> None:
         p = by.get(r["server"], {}).get(r["index"])
         r["logged_params"] = p["logged"] if p else None
         r["param_mismatch"] = p["mismatch"] if p else ["no record of its server"]
+        r["degrade_lines"] = p.get("degrade_lines") if p else None
+        r["row_problem"] = p.get("row_problem") if p else "no record of its server"
 
 
 def summarize(rows: list[dict], servers: list[dict], *, n_ref_decode=None, n2_texts=None, base_texts=None) -> dict:
@@ -1354,7 +1415,7 @@ def execute(pl: list[dict], rr, env: dict[str, str], out: Path, ps: dict[str, di
                        "finish_reason": row.get("finish_reason"), "wall_ms": row.get("wall_ms"),
                        "reasoning_content": row.get("reasoning_content"), "content": row.get("content"),
                        "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest() if row.get("wall_ms") else None,
-                       "error": got["error"]}
+                       "error": got["error"], **stream_facts(row)}
                 rows.append(row)
                 mine.append(row)
                 if records is not None:
@@ -1370,35 +1431,42 @@ def execute(pl: list[dict], rr, env: dict[str, str], out: Path, ps: dict[str, di
             rec["aborted"] = f"{type(e).__name__}: {e}"
             raise
         finally:
-            stop_exc = None
-            try:
-                rec["stop"] = srv.stop()
-                state["live"] = None
-            except BaseException as e:  # a server that outlived its KILL stays `live` for the cleanup
-                stop_exc = e
-                if srv.result is not None and srv.proc.poll() is not None:
-                    # stopped: the exception is a signal held back during the stop, arriving as it ended
-                    rec["stop"] = srv.result
-                    rec["signal_after_stop"] = f"{type(e).__name__}: {e}"
+            # INT, TERM, HUP and PIPE held back while the server's line is made and written
+            with masked():
+                stop_exc = None
+                try:
+                    rec["stop"] = srv.stop()
                     state["live"] = None
-                else:
-                    rec["stop_error"] = f"{type(e).__name__}: {e}"
-            if settle is not None:
-                rec["teardown"] = settle(mem0)
-            rec["wall_s"] = time.time() - t0
-            text = log.read_text(encoding="utf-8", errors="replace")
-            rec["log"] = log_facts(text)
-            rec["log_sha256"] = sha256_file(log)
-            sp = rec["log"]["sampler_params"]
-            rec["params"] = []
-            for r, body in zip(mine, bodies):
-                logged = sp[r["index"]] if len(sp) == len(bodies) else None
-                mm = param_mismatch(registered(r["type"]), logged)
-                r["logged_params"], r["param_mismatch"] = logged, mm
-                rec["params"].append({"index": r["index"], "logged": logged, "mismatch": mm})
-            servers.append(rec)
-            if records is not None:
-                records.server(rec)
+                except BaseException as e:  # a server that outlived its KILL stays `live` for the cleanup
+                    stop_exc = e
+                    if srv.result is not None and srv.proc.poll() is not None:
+                        # stopped: the exception is a signal held back during the stop, arriving as it ended
+                        rec["stop"] = srv.result
+                        rec["signal_after_stop"] = f"{type(e).__name__}: {e}"
+                        state["live"] = None
+                    else:
+                        rec["stop_error"] = f"{type(e).__name__}: {e}"
+                if settle is not None:
+                    rec["teardown"] = settle(mem0)
+                rec["wall_s"] = time.time() - t0
+                text = log.read_text(encoding="utf-8", errors="replace")
+                rec["log"] = log_facts(text)
+                rec["log_sha256"] = sha256_file(log)
+                sp = rec["log"]["sampler_params"]
+                aligned = len(sp) == len(bodies)
+                rec["log"]["segments_aligned"] = aligned and len(rec["log"]["checkpoints"]) == len(bodies) + 1
+                rec["params"] = []
+                for r, body in zip(mine, bodies):
+                    logged = sp[r["index"]] if aligned else None
+                    mm = param_mismatch(registered(r["type"]), logged)
+                    deg = rec["log"]["degrade"][r["index"] + 1] if rec["log"]["segments_aligned"] else None
+                    r["logged_params"], r["param_mismatch"], r["degrade_lines"] = logged, mm, deg
+                    r["row_problem"] = row_problem(r)
+                    rec["params"].append({"index": r["index"], "logged": logged, "mismatch": mm, "degrade_lines": deg,
+                                          "row_problem": r["row_problem"]})
+                servers.append(rec)
+                if records is not None:
+                    records.server(rec)
             if stop_exc is not None:
                 raise stop_exc
         if rec["crashed"] and card_gate is not None:
@@ -1510,10 +1578,16 @@ def cleanup(state: dict, clocks, out: Path, pre: Path, run, t_start: float, tm: 
     RUN_COMPLETE on a complete run or STOPPED.txt with its reasons otherwise, the locks last."""
     reasons = [state["reason"]] if state.get("reason") else []
     live = state.get("live")
+    keep_locks = False
     if live is not None:
-        with contextlib.suppress(Exception):
-            state.setdefault("late_stop", live.stop())
-        state["live"] = None
+        try:
+            state["late_stop"] = live.stop()
+            state["live"] = None
+        except Exception as e:  # noqa: BLE001
+            # a server SIGKILL did not end may still hold the card: the locks stay, so no run starts beside it
+            keep_locks = True
+            reasons.append(f"server pid {live.proc.pid} could not be stopped ({type(e).__name__}: {e}); "
+                           f"the locks are kept until it is gone and they are removed by hand")
     restored = clocks.restore()
     if not restored:
         reasons.append("the clock offsets were not restored (OFFSETS_NOT_RESTORED)")
@@ -1538,9 +1612,26 @@ def cleanup(state: dict, clocks, out: Path, pre: Path, run, t_start: float, tm: 
         code = 2 if state.get("refused") else (130 if state.get("signal") else 1)
         if not restored:
             code = 3
-    for t in state.get("taken", []):
-        t.unlink(missing_ok=True)
+    if keep_locks:
+        code = code or 1
+        if not state.get("armed"):
+            (pre / "STOPPED.txt").write_text("\n".join(reasons) + "\n")
+    else:
+        for t in state.get("taken", []):
+            t.unlink(missing_ok=True)
+    state["cleaned"] = True
     return code
+
+
+def signal_handler(state: dict):
+    """INT, TERM and HUP stop the probe: the first one holds back every later one (the mask is
+    set before the exception is raised), so none can arrive between it and the cleanup's own
+    mask, and the cleanup runs whole."""
+    def on_signal(num, _frame):
+        signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+        state["signal"] = signal.Signals(num).name
+        raise KeyboardInterrupt(f"signal {signal.Signals(num).name}")
+    return on_signal
 
 
 def run_probe(args, *, env: dict | None = None, gate=None, make_clocks=None, locks=None, pin=None, run=None,
@@ -1583,10 +1674,11 @@ def run_probe(args, *, env: dict | None = None, gate=None, make_clocks=None, loc
         if k in os.environ:
             launch_env[k] = os.environ[k]
 
-    def on_signal(num, _frame):
-        state["signal"] = signal.Signals(num).name
-        raise KeyboardInterrupt(f"signal {signal.Signals(num).name}")
-    old = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGPIPE)}
+    on_signal = signal_handler(state)
+    # SIGPIPE keeps Python's own disposition (ignored): a write to a dead server then raises
+    # BrokenPipeError, which is that server's crash, not a stop of the probe
+    old = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    start_mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
     for s in old:
         signal.signal(s, on_signal)
     try:
@@ -1619,16 +1711,29 @@ def run_probe(args, *, env: dict | None = None, gate=None, make_clocks=None, loc
         if isinstance(e, KeyboardInterrupt):
             state.setdefault("signal", "SIGINT")
     finally:
-        late = None
+        late, early = [], []
         try:
+            if hooks and "before_cleanup" in hooks:
+                hooks["before_cleanup"]()
             with masked():
                 code = cleanup(state, clocks, out, pre, run, t_start, tm)
-        except KeyboardInterrupt as e:  # a signal held back during the cleanup arrives as it ends
-            late = str(e) or "SIGINT"
+        except KeyboardInterrupt as e:
+            (late if state.get("cleaned") else early).append(str(e) or "SIGINT")
+        if not state.get("cleaned"):
+            # the signal came before the mask took hold: the cleanup has not run, so it runs now
+            with masked():
+                code = cleanup(state, clocks, out, pre, run, t_start, tm)
+        # what waited is collected, not raised, then the handlers and the mask go back as they were
+        for s in old:
+            signal.signal(s, lambda num, _f: late.append(f"signal {signal.Signals(num).name}"))
+        signal.pthread_sigmask(signal.SIG_SETMASK, start_mask)
         for s, h in old.items():
             signal.signal(s, h)
+    if early:
+        print(f"a signal arrived before the cleanup's mask took hold; the cleanup ran after it: {'; '.join(early)}",
+              file=sys.stderr)
     if late:
-        print(f"a signal arrived during the cleanup and waited for it: {late}", file=sys.stderr)
+        print(f"a signal arrived during the cleanup and waited for it: {'; '.join(late)}", file=sys.stderr)
     if state.get("reason"):
         print(f"{'STOPPED' if state.get('armed') else 'NOT STARTED'}: {state['reason']}", file=sys.stderr)
     return code
