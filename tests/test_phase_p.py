@@ -800,9 +800,11 @@ class TheCrashes(unittest.TestCase):
                 k = PKit()
                 tags = k.tags(8)
                 # the error once every worker has sent its first request; those others answered only once the
-                # runner's stop event is set (the wrapper writes `stop_set`), so none can send another first
+                # runner's stop event is set (the wrapper writes `stop_set`), so none can send another first; within
+        # 30 s, well under the runner's own request limit, so a runner that never sets it meets the fake's wait
+        # first, its failure (run_held)
                 k.set_conf(rules=[k.rule(tags[1], "status_500", wait_received=2 * LEVEL[arm]),
-                                  *[k.rule(t, "hold", until_file="stop_set") for t in tags[:LEVEL[arm]]
+                                  *[k.rule(t, "hold", until_file="stop_set", limit_s=30) for t in tags[:LEVEL[arm]]
                                     if t != tags[1] and LEVEL[arm] > 1]])
                 p = run_held(self, k, timeout=300, wrapper=stop_noted(k), BENCH_ARMS=arm,
                              BENCH_ONLY_TAGS=",".join(tags))
@@ -953,6 +955,12 @@ LATE = ("import sys\nsys.argv = ['@RUNNER@']\nsrc = open('@RUNNER@').read()\n"
         "    assert src.count(old) == 1\n"
         f"    src = src.replace(old, pad + 'time.sleep({LATE_S} if getattr(P_LOCAL, \"slot\", 0) else 0)\\n' + old)\n"
         "exec(compile(src, '@RUNNER@', 'exec'), {'__name__': '__main__', '__file__': '@RUNNER@'})\n")
+# the same lateness for each measured request alone
+LATE_REQ = ("import sys\nsys.argv = ['@RUNNER@']\nsrc = open('@RUNNER@').read()\n"
+            "old = '    t0 = time.perf_counter()\\n    deadline = t0 + timeout\\n'\n"
+            "assert src.count(old) == 1\n"
+            f"src = src.replace(old, '    time.sleep({LATE_S} if getattr(P_LOCAL, \"slot\", 0) else 0)\\n' + old)\n"
+            "exec(compile(src, '@RUNNER@', 'exec'), {'__name__': '__main__', '__file__': '@RUNNER@'})\n")
 # the same lateness for each warm-up alone
 LATE_WARM = ("import sys\nsys.argv = ['@RUNNER@']\nsrc = open('@RUNNER@').read()\n"
              "old = '                t0 = time.perf_counter()\\n                try:\\n'\n"
@@ -1047,9 +1055,12 @@ class TheOverlapIsAnEvent(unittest.TestCase):
                 self.assertEqual((w["ok"], w["in_flight"], w["slots"]), (True, LEVEL[arm], list(range(LEVEL[arm]))))
 
     def test_without_the_barrier_late_senders_break_the_overlap(self):
-        k = PKit({"p_hold": None})
-        p = k.run(timeout=600, wrapper=LATE, BENCH_ARMS=",".join(self.ARMS), BENCH_ONLY_TAGS=",".join(k.tags(6)))
-        # the run went through, its warm-ups answered: it is the overlap that fails, as the validator says
+        # the first requests' barrier off (the default kit holds the warm-ups alone) and every slot but the first
+        # sending its measured requests late: the warm-ups are in flight together, one a slot, so the run is not
+        # stopped before its requests (no NO_WARMUP: a warm-up without its barrier can share a slot, a refusal this
+        # test does not ask for), and the requests' overlap breaks, as the validator says
+        k = PKit()
+        p = k.run(timeout=600, wrapper=LATE_REQ, BENCH_ARMS=",".join(self.ARMS), BENCH_ONLY_TAGS=",".join(k.tags(6)))
         self.assertEqual(p.returncode, 1, p.stdout[-1500:] + p.stderr[-1500:])
         self.assertTrue((k.out / "RUN_FAILED.json").exists())
         got = self.overlaps(k)
@@ -1058,9 +1069,10 @@ class TheOverlapIsAnEvent(unittest.TestCase):
                 r = k.record(arm, 0)
                 self.assertTrue(r["servers"][0]["warmup"]["ok"])
                 self.assertEqual(sorted(x["tag"] for x in r["rows"]), sorted(k.tags(6)))
-                self.assertIn(f"arm-run {arm} rep0: at most", p.stdout)
-                self.assertLess(got[arm][0], LEVEL[arm], got)
+                self.assertEqual(got[arm][0], LEVEL[arm], got)
                 self.assertLess(got[arm][1], LEVEL[arm], got)
+                self.assertIn(f"arm-run {arm} rep0: at most {got[arm][1]} client requests were in flight, not "
+                              f"{LEVEL[arm]}", p.stdout + p.stderr + (k.out / "RUN_FAILED.json").read_text())
 
 
 class ThePilot(unittest.TestCase):

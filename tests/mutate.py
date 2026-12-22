@@ -15780,9 +15780,9 @@ _RA = [
      '        super().__init__({"p": True, "max_tokens": 16, "p_hold": WARM_HOLD, **(conf or {})})',
      '        super().__init__({"p": True, "max_tokens": 16, **(conf or {})})',
      'tests.test_phase_p.TheOverlapIsAnEvent.test_every_kit_holds_its_warm_ups_together'),
-    ("RA31 a test that asks for no barrier gets the warm-ups held", 'tests/fake_g_server.py',
-     '        h = self.conf.get("p_hold")\n        if not h:\n            return None\n',
-     '        h = self.conf.get("p_hold") or {"warmup": "Warm up with a few sentences", "first": False}\n',
+    ("RA31 a kit that holds the warm-ups alone holds the first requests too", 'tests/fake_g_server.py',
+     '        if not warm and h.get("first") is False:\n            return None\n',
+     '',
      'tests.test_phase_p.TheOverlapIsAnEvent.test_without_the_barrier_late_senders_break_the_overlap'),
 ]
 MUTATIONS += _RA
