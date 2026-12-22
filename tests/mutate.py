@@ -13670,6 +13670,22 @@ MUTATIONS += [
      '    with _locked():\n        _put("power_limit", f"{w:.2f}")\n',
      '    with contextlib.nullcontext():\n        _put("power_limit", f"{w:.2f}")\n',
      'tests.test_phase_k.TheFakeCardsFilesUnderConcurrentReaders.test_a_read_modify_write_holds_the_cards_lock'),
+    ("MR5 a failed control is printed without what its run wrote to stderr", 'tests/mutate.py',
+     '    return [f"CONTROL FAILED {test}: it does not pass on the unmutated tree"] + ["    " + x for x in tail]\n',
+     '    return [f"CONTROL FAILED {test}: it does not pass on the unmutated tree"]\n',
+     'tests.test_phase_d.TheMutationRunner.test_a_control_that_fails_is_printed_with_its_traceback'),
+    ("MR5 the run keeps nothing of its stderr for a failed control", 'tests/mutate.py',
+     '            if errs is not None:\n                errs.append(err)\n',
+     '',
+     'tests.test_phase_d.TheMutationRunner.test_a_control_that_fails_is_printed_with_its_traceback'),
+    ("MK-7 a fake reads the socket table for its mark, and a read that skips a line refuses it", 'tests/descent.py',
+     '            c.connect("\\0" + name)\n',
+     '            if f"@{name}" not in Path("/proc/net/unix").read_text():\n                raise OSError("no mark")\n',
+     'tests.test_phase_k.TheAdoptedReaper.test_the_mark_is_found_without_reading_the_socket_table'),
+    ("MK-8 the replay fake takes its count without the lock", 'tests/fake_replay_server.py',
+     '            fcntl.flock(lk, fcntl.LOCK_EX)\n            n = int(f.read_text()) if f.exists() else 0\n',
+     '            n = int(f.read_text()) if f.exists() else 0\n',
+     'tests.test_prefill_replay.TheFakesCountIsTakenUnderALock'),
     ("MK-5 the mark outlives the span", 'tests/descent.py',
      '                Adopted._mark.close()\n                Adopted._mark = None\n',
      '                pass\n',
@@ -14167,19 +14183,32 @@ def descend(record: str, argv: list[str]) -> int:
     return code if code >= 0 else 128 - code
 
 
-def run_into(test: str, killed: list[int], cwd: Path) -> str:
+def run_into(test: str, killed: list[int], errs: list[str], cwd: Path) -> str:
     """run() with the mirror last, as a pool worker passes it."""
-    return run(test, cwd, killed)
+    return run(test, cwd, killed, errs=errs)
 
 
-def run(test: str, cwd: Path, killed: list[int] | None = None, alive: list[int] | None = None) -> str:
+STDERR_LINES = 40   # of a failed control's stderr, printed under its line
+
+
+def failed_control(test: str, errs: list[str]) -> list[str]:
+    """The lines printed for a control that did not pass: its verdict, then the end of what the run wrote
+    to stderr, its traceback among it, so that a control that fails once is not left without one."""
+    text = "".join(errs).strip()
+    tail = text.splitlines()[-STDERR_LINES:] if text else ["(nothing on stderr: the run did not finish)"]
+    return [f"CONTROL FAILED {test}: it does not pass on the unmutated tree"] + ["    " + x for x in tail]
+
+
+def run(test: str, cwd: Path, killed: list[int] | None = None, alive: list[int] | None = None,
+        errs: list[str] | None = None) -> str:
     """'ok', 'failed' (an assertion failed, nothing errored), 'errored' or
     'timeout' (the run passed TIMEOUT). The run's parent is `descend`: every
     process the run started and left, in a session of its own or not, is
     killed by descent after it, or when it times out, and its pid added to
     `killed`. One that still lived when its parent gave up is added to
-    `alive`, and the run is 'errored', whatever its tests said. A process
-    the run did not start is never reached."""
+    `alive`, and the run is 'errored', whatever its tests said. What the
+    run wrote to stderr is added to `errs`. A process the run did not
+    start is never reached."""
     # a TMPDIR of its own beside the mirror: runs in other mirrors share nothing
     tmp = tempfile.mkdtemp(prefix="tmp-", dir=cwd.parent)
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TMPDIR=tmp)
@@ -14191,6 +14220,8 @@ def run(test: str, cwd: Path, killed: list[int] | None = None, alive: list[int] 
                              text=True, start_new_session=True)
         try:
             _, err = p.communicate(timeout=TIMEOUT)
+            if errs is not None:
+                errs.append(err)
         except subprocess.TimeoutExpired:
             err = None
             # its parent kills the run and what it started, then exits; the group is killed only if
@@ -14284,8 +14315,9 @@ def main() -> int:
             # one worker: the order and timing of the serial version, line by line
             for test in controls:
                 killed: list[int] = []
-                if run(test, mirrors[0], killed) != "ok":
-                    print(f"CONTROL FAILED {test}: it does not pass on the unmutated tree", flush=True)
+                errs: list[str] = []
+                if run(test, mirrors[0], killed, errs=errs) != "ok":
+                    print("\n".join(failed_control(test, errs)), flush=True)
                     bad += 1
                 if killed:
                     print(f"CONTROL LEFT {len(killed)} processes, killed: {test}", flush=True)
@@ -14313,10 +14345,11 @@ def main() -> int:
                     free.put(m)
             with cf.ThreadPoolExecutor(max_workers=n) as pool:
                 left: dict[str, list[int]] = {t: [] for t in controls}
-                ok = list(pool.map(lambda t: with_mirror(run_into, t, left[t]), controls))
+                said: dict[str, list[str]] = {t: [] for t in controls}
+                ok = list(pool.map(lambda t: with_mirror(run_into, t, left[t], said[t]), controls))
                 for test, got in zip(controls, ok):
                     if got != "ok":
-                        print(f"CONTROL FAILED {test}: it does not pass on the unmutated tree", flush=True)
+                        print("\n".join(failed_control(test, said[test])), flush=True)
                         bad += 1
                     if left[test]:
                         print(f"CONTROL LEFT {len(left[test])} processes, killed: {test}", flush=True)

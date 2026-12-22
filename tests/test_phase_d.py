@@ -3361,6 +3361,25 @@ class TheMutationRunner(unittest.TestCase):
             line, n = m.one(("x", "x.txt", "good", "bad", "t"), d)
         self.assertEqual((line, n), ("caught   x (killed 2 processes it left)", 0))
 
+    def test_a_control_that_fails_is_printed_with_its_traceback(self):
+        m = self.mutate()
+        d = Path(scratch())
+        (d / "t_fails.py").write_text(
+            "import unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test(self):\n"
+            "        self.assertEqual('seen', 'the line that failed')\n")
+        errs: list[str] = []
+        self.assertEqual(m.run("t_fails", d, errs=errs), "failed")
+        lines = m.failed_control("t_fails", errs)
+        self.assertEqual(lines[0], "CONTROL FAILED t_fails: it does not pass on the unmutated tree")
+        self.assertTrue(any("AssertionError: 'seen' != 'the line that failed'" in x for x in lines), lines)
+        self.assertTrue(all(x.startswith("    ") for x in lines[1:]), lines)
+        # a run that did not finish wrote nothing it kept
+        self.assertEqual(m.failed_control("t", []),
+                         ["CONTROL FAILED t: it does not pass on the unmutated tree",
+                          "    (nothing on stderr: the run did not finish)"])
+
     def test_a_process_that_outlives_the_kill_is_recorded(self):
         # a SIGKILL that does nothing stands in for a process in state D, which outlives one
         d = Path(scratch())

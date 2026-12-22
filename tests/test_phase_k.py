@@ -30,7 +30,7 @@ import tests.test_phase_g as TG
 import tests.test_phase_h as TH
 import tests.test_phase_m as TM
 import tests.test_prefill_replay as TR
-from tests.descent import Adopted, mark_of, marks, signal_descendant
+from tests.descent import Adopted, adopted_ancestor, holds_mark, signal_descendant
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = TG.PY
@@ -2130,16 +2130,29 @@ class TheAdoptedReaper(unittest.TestCase):
         self.assertIn("the reaper ended early: RuntimeError(\"the reaper's look failed\")", left)
 
     def test_the_mark_is_held_while_a_span_is_open_and_only_then(self):
-        me = mark_of(os.getpid())
-        self.assertNotIn(me, marks())
+        me = os.getpid()
+        self.assertFalse(holds_mark(me))
         with Adopted() as outer:
             with Adopted() as inner:
-                self.assertIn(me, marks())
+                self.assertTrue(holds_mark(me))
                 inner.stop()
             # the outer span is still open
-            self.assertIn(me, marks())
+            self.assertTrue(holds_mark(me))
             outer.stop()
-        self.assertNotIn(me, marks())
+        self.assertFalse(holds_mark(me))
+
+    def test_the_mark_is_found_without_reading_the_socket_table(self):
+        # a read of /proc/net/unix that skipped the mark's line, as one in pages does while sockets churn
+        real = Path.read_text
+
+        def read_text(path, *a, **kw):
+            text = real(path, *a, **kw)
+            return text.splitlines(keepends=True)[0] if str(path) == "/proc/net/unix" else text
+        with Adopted() as span, mock.patch.object(Path, "read_text", read_text), \
+                mock.patch("tests.descent.os.getppid", return_value=os.getpid()):
+            found = adopted_ancestor()
+            span.stop()
+        self.assertEqual(found, os.getpid())
 
     def test_a_signal_reaches_only_a_process_below_this_one(self):
         q = subprocess.Popen(["sleep", "60"])

@@ -69,23 +69,28 @@ def mark_of(pid: int) -> str | None:
     return None if st is None or len(st) < 20 else f"{MARK}-{ns}-{pid}-{st[19]}"
 
 
-def marks() -> set[str]:
-    """The marks held in this network namespace, from /proc/net/unix (an abstract name shows as @name)."""
-    try:
-        lines = Path("/proc/net/unix").read_text().splitlines()[1:]
-    except OSError:
-        return set()
-    return {f[-1][1:] for f in (x.split() for x in lines) if len(f) == 8 and f[-1].startswith(f"@{MARK}-")}
+def holds_mark(pid: int) -> bool:
+    """Whether `pid` holds its mark now: a datagram socket connects to a bound name and is refused by one
+    that is not. Never /proc/net/unix, whose read in pages skips a socket now and then while others are
+    made and closed (8 reads in 7,747 missed one bound socket among 3,000, with sockets churning beside)."""
+    name = mark_of(pid)
+    if name is None:
+        return False
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as c:
+        try:
+            c.connect("\0" + name)
+        except OSError:
+            return False
+    return True
 
 
 def adopted_ancestor() -> int | None:
     """The nearest process above this one that holds its mark (a span of Adopted open), or None."""
-    held = marks()
     pid = os.getppid()
     for _ in range(64):
         if pid < 1:
             break
-        if mark_of(pid) in held:
+        if holds_mark(pid):
             return pid
         st = stat(pid)
         if st is None:
@@ -160,7 +165,7 @@ class Adopted:
         self.reaper.start()
         with Adopted._lock:
             if Adopted._spans == 0:
-                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
                 s.bind("\0" + mark_of(self.me))
                 Adopted._mark = s
             Adopted._spans += 1

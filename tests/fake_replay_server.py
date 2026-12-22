@@ -91,12 +91,17 @@ class State:
         """One of `limit` events across every server, or False when spent."""
         if limit is None:
             return True
+        # one server's handler threads, or a server and the next, at once: the count read and written
+        # under a lock, as tests/fake_g_server.py's counter is
         f = self.dir / f"count_{name}"
-        n = int(f.read_text()) if f.exists() else 0
-        if n >= limit:
-            return False
-        f.write_text(str(n + 1))
-        return True
+        with open(self.dir / "count.lock", "a") as lk:
+            import fcntl
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            n = int(f.read_text()) if f.exists() else 0
+            if n >= limit:
+                return False
+            f.write_text(str(n + 1))
+            return True
 
 
 def make_handler(st: State):

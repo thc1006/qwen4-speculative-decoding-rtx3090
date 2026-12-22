@@ -402,6 +402,34 @@ class TheFakeRefusesWithNoSpanAbove(unittest.TestCase):
         self.assertEqual(list(k.state.glob("unadopted_*")), [])
 
 
+
+class TheFakesCountIsTakenUnderALock(unittest.TestCase):
+    """fake_replay_server's die, drop and hang budgets: read and written by a server's handler threads at
+    once. A count read while another writes it in place reads as empty; the step holds the state's lock,
+    which another process, asking without waiting, is refused while the count is written."""
+
+    def test_another_process_is_refused_the_lock_while_the_count_is_written(self):
+        sys.path.insert(0, str(ROOT / "tests"))
+        try:
+            import fake_replay_server as FR
+        finally:
+            sys.path.remove(str(ROOT / "tests"))
+        state = scratch()
+        st = FR.State({"state": str(state)})
+        probe = ("import fcntl, sys\nf = open(sys.argv[1], 'a')\n"
+                 "try:\n    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept BlockingIOError:\n    sys.exit(3)\n")
+        real, rc = Path.write_text, []
+
+        def write_text(path, data, *a, **kw):
+            if path.name == "count_die" and not rc:
+                rc.append(subprocess.run([PY, "-c", probe, str(state / "count.lock")], timeout=60).returncode)
+            return real(path, data, *a, **kw)
+        with mock.patch.object(Path, "write_text", write_text):
+            self.assertTrue(st.take("die", 2))
+        self.assertEqual(rc, [3], "another process took the lock while the count was written")
+        self.assertEqual((state / "count_die").read_text(), "1")
+
+
 QUICK = ["--synth", "120,180,10"]           # seven synthetic prompts: a block of 14
 N_QUICK = len(R.MT_IDS) + 7
 
