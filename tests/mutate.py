@@ -2,6 +2,8 @@
 
     python3 tests/mutate.py                 all cores but two
     MUTATE_JOBS=1 python3 tests/mutate.py   one at a time
+    python3 tests/mutate.py --shard=I/N     only the mutations whose index in
+                                            MUTATIONS leaves I when divided by N
 
 A test that still passes with its defect restored is decorative, and this exits
 non-zero. A mutation is caught only when its test fails an assertion: a test
@@ -21,6 +23,11 @@ whatever the test starts stays below it, even a sampler loop in a session of
 its own that a mutation which breaks a driver's cleanup leaves, and after the
 run every such process is killed by descent, through a pidfd, never found by
 name, working directory or environment. Each line says how many it killed.
+
+A shard runs its own mutations and the controls of those alone. Shards 0 to
+N-1 of one N take every mutation once, so together they are the whole run;
+the whole run's last line counts the whole list, and a shard's names its
+shard, how many of the whole list it ran, and the whole list's length.
 """
 from __future__ import annotations
 
@@ -14326,9 +14333,39 @@ def one(mutation, m: Path) -> tuple[str, int]:
     return f"caught   {desc}{note}", 0
 
 
-def main() -> int:
+def shard_arg(argv: list[str]) -> tuple[int, int] | None:
+    """(I, N) from `--shard=I/N`, the only argument; None for the whole list."""
+    if not argv:
+        return None
+    usage = f"{' '.join(argv)!r}: give no argument, or --shard=I/N with whole numbers 0 <= I < N"
+    if len(argv) != 1 or not argv[0].startswith("--shard="):
+        raise SystemExit(usage)
+    parts = argv[0].removeprefix("--shard=").split("/")
+    if len(parts) != 2 or not all(x.isascii() and x.isdigit() for x in parts):
+        raise SystemExit(usage)
+    i, n = int(parts[0]), int(parts[1])
+    if not 0 <= i < n:
+        raise SystemExit(usage)
+    return i, n
+
+
+def picked(shard: tuple[int, int] | None) -> list:
+    """The mutations a run takes: all of them, or those whose index leaves I when divided by N."""
+    if shard is None:
+        return list(MUTATIONS)
+    i, n = shard
+    return [mu for k, mu in enumerate(MUTATIONS) if k % n == i]
+
+
+def main(argv: list[str] | None = None) -> int:
     if sys.argv[1:2] == ["--descend"] and sys.argv[3:4] == ["--"]:
         return descend(sys.argv[2], sys.argv[4:])
+    shard = shard_arg(sys.argv[1:] if argv is None else argv)
+    chosen = picked(shard)
+    if not chosen:
+        # an empty shard would end "0 mutations, 0 problems" and exit 0, having checked nothing
+        print(f"shard {shard[0]}/{shard[1]}: no mutation in this shard of {len(MUTATIONS)}", flush=True)
+        return 1
     n = jobs()
     bad = 0
     with tempfile.TemporaryDirectory(prefix="mutate-") as d:
@@ -14338,7 +14375,7 @@ def main() -> int:
             m.mkdir()
             mirror(m)
             mirrors.append(m)
-        controls = sorted({t for *_, t in MUTATIONS})
+        controls = sorted({t for *_, t in chosen})
         if n == 1:
             # one worker: the order and timing of the serial version, line by line
             for test in controls:
@@ -14351,7 +14388,7 @@ def main() -> int:
                     print(f"CONTROL LEFT {len(killed)} processes, killed: {test}", flush=True)
             if bad:
                 return 1
-            for mutation in MUTATIONS:
+            for mutation in chosen:
                 line, k = one(mutation, mirrors[0])
                 print(line, flush=True)
                 bad += k
@@ -14383,10 +14420,14 @@ def main() -> int:
                         print(f"CONTROL LEFT {len(left[test])} processes, killed: {test}", flush=True)
                 if bad:
                     return 1
-                for line, k in pool.map(lambda mu: with_mirror(one, mu), MUTATIONS):
+                for line, k in pool.map(lambda mu: with_mirror(one, mu), chosen):
                     print(line, flush=True)
                     bad += k
-    print(f"{len(MUTATIONS)} mutations, {bad} problems", flush=True)
+    if shard is None:
+        print(f"{len(MUTATIONS)} mutations, {bad} problems", flush=True)
+    else:
+        print(f"shard {shard[0]}/{shard[1]}: {len(chosen)} of {len(MUTATIONS)} mutations, {bad} problems",
+              flush=True)
     return 1 if bad else 0
 
 
@@ -15277,6 +15318,62 @@ MUTATIONS += [
      'tests.test_phase_g.TheCachedKit.test_a_cached_kit_is_made_again_once_its_scratch_is_removed'),
 ]
 
+
+# the shards of the CI workflow's mutation job, and the workflow itself
+_CIS = 'tests.test_ci.TheShards.'
+_CIW = 'tests.test_ci.TheWorkflow.'
+MUTATIONS += [
+    ('CI1 a shard takes the mutations whose index divides by N', 'tests/mutate.py',
+     '    return [mu for k, mu in enumerate(MUTATIONS) if k % n == i]\n',
+     '    return [mu for k, mu in enumerate(MUTATIONS) if k % n == 0]\n',
+     _CIS + 'test_the_shards_of_one_n_take_every_mutation_once'),
+    ('CI2 an empty shard ends with no problem', 'tests/mutate.py',
+     '    if not chosen:\n',
+     '    if False:\n',
+     _CIS + 'test_an_empty_shard_is_refused'),
+    ('CI3 a shard index equal to N is taken', 'tests/mutate.py',
+     '    if not 0 <= i < n:\n',
+     '    if not 0 <= i <= n:\n',
+     _CIS + 'test_the_argument_is_none_or_one_shard_of_n'),
+    ('CI4 a shard argument in digits other than ASCII is taken', 'tests/mutate.py',
+     'all(x.isascii() and x.isdigit() for x in parts):\n',
+     'all(x.isdigit() for x in parts):\n',
+     _CIS + 'test_the_argument_is_none_or_one_shard_of_n'),
+    ("CI5 a shard runs the whole list's controls", 'tests/mutate.py',
+     '        controls = sorted({t for *_, t in chosen})\n',
+     '        controls = sorted({t for *_, t in MUTATIONS})\n',
+     _CIS + 'test_a_shard_runs_its_mutations_and_their_controls_alone'),
+    ("CI6 a shard's last line does not say which shard or how many it ran", 'tests/mutate.py',
+     '        print(f"shard {shard[0]}/{shard[1]}: {len(chosen)} of {len(MUTATIONS)} mutations, {bad} problems",\n',
+     '        print(f"{len(MUTATIONS)} mutations, {bad} problems",\n',
+     _CIS + 'test_a_shard_runs_its_mutations_and_their_controls_alone'),
+    ("CI7 the whole run's last line counts the mutations it ran in a shard's words", 'tests/mutate.py',
+     '    if shard is None:\n        print(f"{len(MUTATIONS)} mutations, {bad} problems", flush=True)\n',
+     '    if shard is None:\n        print(f"shard 0/1: {len(chosen)} of {len(MUTATIONS)} mutations, {bad} problems", flush=True)\n',
+     _CIS + 'test_the_whole_run_keeps_its_line'),
+    ('CI8 the matrix leaves out the last shard', '.github/workflows/ci.yml',
+     '12, 13, 14, 15]\n',
+     '12, 13, 14]\n',
+     _CIW + 'test_the_matrix_is_every_shard_of_the_divisor'),
+    ('CI9 the command divides by another N than the matrix lists', '.github/workflows/ci.yml',
+     ' --shard=${{ matrix.shard }}/16\n',
+     ' --shard=${{ matrix.shard }}/17\n',
+     _CIW + 'test_the_matrix_is_every_shard_of_the_divisor'),
+    ("CI10 a shard's failure is ignored", '.github/workflows/ci.yml',
+     ' --shard=${{ matrix.shard }}/16\n',
+     ' --shard=${{ matrix.shard }}/16 || true\n',
+     _CIW + 'test_no_step_ignores_a_failure'),
+    ('CI11 the unit job runs on whatever image is latest', '.github/workflows/ci.yml',
+     '    name: unit\n    runs-on: ubuntu-24.04\n',
+     '    name: unit\n    runs-on: ubuntu-latest\n',
+     _CIW + 'test_each_job_runs_on_a_pinned_image_with_the_whole_history_where_tests_run'),
+    ('CI12 the mutation job checks out a shallow clone', '.github/workflows/ci.yml',
+     '        with:\n          fetch-depth: 0\n      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5\n'
+     '        with:\n          python-version: "3.13"\n      - name: numpy, as in the unit job\n',
+     '      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5\n'
+     '        with:\n          python-version: "3.13"\n      - name: numpy, as in the unit job\n',
+     _CIW + 'test_each_job_runs_on_a_pinned_image_with_the_whole_history_where_tests_run'),
+]
 
 if __name__ == "__main__":
     sys.exit(main())

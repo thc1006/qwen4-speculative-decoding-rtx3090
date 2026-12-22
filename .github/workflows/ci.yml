@@ -1,0 +1,113 @@
+name: ci
+
+# Three jobs: static, unit and mutation. None needs a GPU: the tests start fake
+# servers in place of llama.cpp. Each job's result is the exit status of the
+# command that checks: no step ignores a failure.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# a newer push to the same branch cancels the run of the older one
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# bash with -e and -o pipefail, so that no pipe can hide a failure
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  static:
+    name: static
+    # pinned, not ubuntu-latest: on ubuntu-26.04 /bin/sleep is uutils' multi-call
+    # binary, which picks its utility from argv[0], and the tests copy sleep under
+    # another name as a stand-in server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: pyflakes, pinned by version and hash
+        run: |
+          printf '%s\n' 'pyflakes==4.1.0 --hash=sha256:b2e05e6bac8e49b67be2a6ffa63422c60f7193fc72e8180255907b41ec997dc1' \
+            > "$RUNNER_TEMP/lint.txt"
+          python3 -m pip install --require-hashes -r "$RUNNER_TEMP/lint.txt"
+      - name: pyflakes analysis bench tests
+        run: python3 -m pyflakes analysis bench tests
+
+  unit:
+    name: unit
+    runs-on: ubuntu-24.04
+    # the serial suite takes about 75 minutes on one processor; the limit is well
+    # above what the parallel one takes on a runner's four
+    timeout-minutes: 180
+    steps:
+      # tests read past commits (git show, merge-base): the whole history
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: numpy, for the one test that runs analysis/e_predictions.py
+        run: |
+          printf '%s\n' 'numpy==2.2.4 --hash=sha256:bce43e386c16898b91e162e5baaad90c4b06f9dcbe36282490032cec98dc8ae7' \
+            > "$RUNNER_TEMP/numpy.txt"
+          python3 -m pip install --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/numpy.txt"
+      - name: unprivileged user namespaces
+        # tests/run_parallel.py runs each test class under unshare --map-current-user
+        # with network, PID and mount namespaces. Ubuntu 24.04 lets AppArmor take every
+        # capability from an unprivileged user namespace
+        # (kernel.apparmor_restrict_unprivileged_userns=1), and then unshare cannot set
+        # up the network namespace's loopback or mount /proc. The runner refuses to start
+        # (exit 2) when a class's namespace cannot be made, so this job fails rather than
+        # running the classes unisolated.
+        run: |
+          f=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$f" ]; then
+            echo "before: $(cat "$f")"
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          else
+            echo "$f does not exist"
+          fi
+          unshare --version
+          nproc
+      - name: the whole suite, one test class to a process
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python3 tests/run_parallel.py
+
+  mutation:
+    name: mutation ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      # a failed shard says one mutation survived; the others say whether there were more
+      fail-fast: false
+      matrix:
+        # shards 0 to N-1 for the N in the command below: together every mutation once.
+        # tests/test_ci.py checks that this list and that N agree.
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: numpy, as in the unit job
+        run: |
+          printf '%s\n' 'numpy==2.2.4 --hash=sha256:bce43e386c16898b91e162e5baaad90c4b06f9dcbe36282490032cec98dc8ae7' \
+            > "$RUNNER_TEMP/numpy.txt"
+          python3 -m pip install --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/numpy.txt"
+      - name: each mutation must fail its test
+        env:
+          TMPDIR: ${{ runner.temp }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 tests/mutate.py --shard=${{ matrix.shard }}/16

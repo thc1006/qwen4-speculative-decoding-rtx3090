@@ -1509,6 +1509,26 @@ llama.cpp reads on the CPU, from the file mapping or from process memory.
   earlier work on Qwen3.6-35B-A3B and Qwen3.8-27B. Each used its own build,
   model and clock state, so their absolute rates are not comparable with these.
 
+## Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push, on
+GitHub's runners with a pinned Ubuntu image and Python, and needs no GPU: the
+tests start fake servers in place of llama.cpp. Each job passes or fails with
+the exit status of the command that checks; no step ignores a failure.
+
+- **static**: pyflakes, pinned by version and hash, over `analysis`, `bench`
+  and `tests`.
+- **unit**: the whole suite through `tests/run_parallel.py`, one test class to
+  a process, each in network and PID namespaces of its own, from a full clone,
+  since some tests read past commits. The job first turns off AppArmor's
+  restriction on unprivileged user namespaces
+  (`kernel.apparmor_restrict_unprivileged_userns`); when a class's namespace
+  still cannot be made, the runner refuses to start and the job fails.
+- **mutation**: `tests/mutate.py` in sixteen shards. `--shard=I/N` takes the
+  mutations whose index in the list leaves I when divided by N, so shards 0 to
+  N-1 run every mutation once, and `tests/test_ci.py` checks that the workflow
+  lists every shard of the N it divides by.
+
 ## Licence
 
 Code: MIT ([LICENSE](LICENSE)). Measurement data: CC0 1.0
