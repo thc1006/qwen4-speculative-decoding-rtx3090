@@ -34,7 +34,10 @@ and Phase N's pilot prompts (the prompt file's first two). The checks:
   the floor Phase Q's section gives for its type, the floors analysis/q_predictions.py prints
   from the probe summary the section names by sha256; arm 8 at least Phase N's pilot floor at
   depth 2 (analysis/p_predictions.py `n_pilot_acceptance`).
-- Reproducibility: each prompt's text the same in an arm's two arm-runs.
+- Reproducibility: each prompt's text the same in an arm's two arm-runs. A difference between
+  two requests KN1's rule would take (each counted as analysis/q_report.py counts a request,
+  `LLAMA_TRACE=1` aside, and `kn1_excluded` false) is named so: Phase Q's section then runs no
+  phase, while any other difference, after a crash's resend say, allows one more pilot.
 - No crash: a crash in the pilot is not retried past, so any crash fails it.
 
 Described, not checked: arm 8's texts against Phase N's depth-2 texts of the same prompts, where
@@ -293,6 +296,7 @@ def control(pilot: Path) -> dict:
         why += GC.zeroed_problems(pilot, man, list(records.values()))
     counts: dict = {}
     texts: dict = {}
+    taken: dict = {}          # {(arm, tag): {arm-run: its text, of a request KN1's rule would take}}
     for arm in arms:
         q = QPL.arm_spec(arm)
         counts[arm] = []
@@ -314,15 +318,19 @@ def control(pilot: Path) -> dict:
                 why.append(f"{who}: answered {[x.get('tag') for x in rows]}, not {tags}")
             memory = []
             totals = []
+            usable = set()          # server instances whose requests can count
             for s in servers:
                 k = s.get("instance")
                 p = server_problem(s, arm, man, want, mapped0)
                 if p:
                     why.append(f"{who} instance {k}: {p}")
-                p = props_problem(s)
-                if p:
-                    why.append(f"{who} instance {k}: {p}")
+                pp = props_problem(s)
+                if pp:
+                    why.append(f"{who} instance {k}: {pp}")
                 wbad = QP.param_mismatch(QPL.body_fields(arm), s.get("log_sampling_warmup"))
+                warm = s.get("warmup") if isinstance(s.get("warmup"), dict) else {}
+                if not (p or pp or wbad) and warm.get("ok") is True:
+                    usable.add(k)
                 if wbad:
                     why.append(f"{who} instance {k}: its warm-up's sampling line, as the runner recorded it, is not "
                                f"its arm's: {'; '.join(wbad)}")
@@ -384,6 +392,10 @@ def control(pilot: Path) -> dict:
                     why.append(f"{who} {t}: its sampling line, as the runner recorded it on the row, is not its "
                                f"arm's: {'; '.join(bad)}")
                 texts.setdefault((arm, t), []).append(x.get("text_sha256"))
+                if (x.get("server_instance") in usable and x.get("kn1_excluded") is False and not bad
+                        and x.get("sampling") == QPL.body_fields(arm) and x.get("degrade_lines") == 0
+                        and not IC.stream_problems(q["n_arm"], x)):
+                    taken.setdefault((arm, t), {})[rep] = x.get("text_sha256")
             drafted = sum(x.get("draft_n") or 0 for x in rows)
             accepted = sum(x.get("draft_n_accepted") or 0 for x in rows)
             floor = (floors or {}).get(arm)
@@ -398,9 +410,14 @@ def control(pilot: Path) -> dict:
     repro = {}
     for (arm, t), hs in sorted(texts.items()):
         same = len(hs) == QPL.PILOT_REPEATS and None not in hs and len(set(hs)) == 1
-        repro[f"{arm} {t}"] = "same" if same else "differs"
-        if not same:
-            why.append(f"{arm} {t}: its text is not the same in the arm's {QPL.PILOT_REPEATS} arm-runs")
+        differs = len({h for h in taken.get((arm, t), {}).values() if h is not None}) > 1
+        repro[f"{arm} {t}"] = "same" if same else "differs" if differs else "not compared"
+        if differs:
+            why.append(f"{arm} {t}: its text is not the same in the arm's {QPL.PILOT_REPEATS} arm-runs, each from a "
+                       f"request KN1's rule would take")
+        elif not same:
+            why.append(f"{arm} {t}: its text is not shown the same in the arm's {QPL.PILOT_REPEATS} arm-runs, and no two "
+                       f"requests KN1's rule would take differ")
     # the seed's known positive: no log line names a request's seed, so arm 2 (seed 43) must answer some pilot
     # prompt otherwise than arm 1 (seed 42), the same body but for the seed
     a1, a2 = QPL.ARMS[0], QPL.ARMS[1]

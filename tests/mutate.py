@@ -16388,6 +16388,19 @@ MUTATIONS += [
      'k1 = kn1(tab, blocks, units, [ARM[n] for n in ARM if not (fallback and ARM[n] in FALLBACK_DROP)])',
      'k1 = kn1(tab, blocks, units, [ARM[n] for n in ARM if not (fallback and ARM[n] in FALLBACK_DROP) and ARM[n] not in (failing or set())])',
      _QRT + 'TheReportPrints.test_an_arm_that_failed_the_crash_rule_stays_in_kn1s_share'),
+    ("QH201 the pilot counts a difference from a request KN1 leaves out", _QC,
+     'x.get("server_instance") in usable and x.get("kn1_excluded") is False and not bad',
+     'x.get("server_instance") in usable and not bad',
+     _TQC + 'TheQPilotControl.test_only_two_requests_kn1_would_take_show_a_text_that_differs'),
+    ("QH202 the pilot names any difference as between two requests KN1 would take", _QC,
+     '        if differs:\n', '        if not same:\n',
+     _TQC + 'TheQPilotControl.test_only_two_requests_kn1_would_take_show_a_text_that_differs'),
+    ("QH203 a request on a server that cannot count is taken", _QC,
+     'x.get("server_instance") in usable and', 'True and',
+     _TQC + 'TheQPilotControl.test_only_two_requests_kn1_would_take_show_a_text_that_differs'),
+    ("QH204 a difference between two requests KN1 would take is not named", _QC,
+     'if h is not None}) > 1', 'if h is not None}) > 2',
+     _TQC + 'TheQPilotControl.test_each_prompts_text_is_the_same_in_an_arms_two_arm_runs'),
 ]
 
 

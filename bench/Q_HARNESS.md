@@ -152,7 +152,8 @@ pilot in every arm where it can (`tests/test_q_control.py`; QH63 to QH81):
   section gives for its type, held to the floors `analysis/q_predictions.py`
   computes from the probe summary the section names, read again by its
   sha256; arm 8 at least Phase N's pilot floor at depth 2.
-- Reproducibility: each prompt's text the same in an arm's two arm-runs.
+- Reproducibility: each prompt's text the same in an arm's two arm-runs. The reason given names whether two
+  requests KN1's rule would take differ (the section then runs no phase) or the texts could not be compared.
 - Described: arm 8's texts against Phase N's depth-2 texts of the same prompts.
 
 ## 6. The report: `analysis/q_report.py`

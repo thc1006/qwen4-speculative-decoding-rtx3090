@@ -284,7 +284,39 @@ class TheQPilotControl(unittest.TestCase):
                 def other(r):
                     r["rows"][1]["text_sha256"] = "0" * 64
                 self.fails(lambda d, a=arm: self.kit.edit(d, a, other, 1),
-                           f"{arm} {self.kit.tags[1]}: its text is not the same in the arm's {REPS} arm-runs")
+                           f"{arm} {self.kit.tags[1]}: its text is not the same in the arm's {REPS} arm-runs, each from "
+                           f"a request KN1's rule would take")
+
+    def test_only_two_requests_kn1_would_take_show_a_text_that_differs(self):
+        """Phase Q's section runs no phase only for a difference between two requests KN1's rule would take; a
+        crash's resend and the like fail the pilot without that."""
+        t = self.kit.tags[1]
+        cases = {"kn1 excluded": lambda x: x.update(kn1_excluded=True),
+                 "on another server": lambda x: x.update(server_instance=2),
+                 "a broken stream": lambda x: x.update(stream_answered=False, stream_ok=False),
+                 "a degraded draft": lambda x: x.update(degrade_lines=1),
+                 "another body": lambda x: x["sampling"].update(seed=7),
+                 "another sampling line": lambda x: x.update(log_sampling=None)}
+        for arm in (ARMS[0], MTP[0]):
+            def check(edit, name):
+                d = self.kit.copy()
+                edit(d)
+                v = self.kit.control(d)
+                with self.subTest(arm=arm, case=name):
+                    self.assertEqual((v["verdict"], v["reproducibility"][f"{arm} {t}"]), ("fail", "not compared"))
+                    self.assertFalse([x for x in v["reasons"] if "each from a request KN1's rule would take" in x])
+                    self.assertTrue([x for x in v["reasons"] if x.startswith(f"{arm} {t}: its text is not shown the same")])
+            for name, spoil in cases.items():
+                def one(r, spoil=spoil):
+                    r["rows"][1]["text_sha256"] = "0" * 64
+                    spoil(r["rows"][1])
+                check(lambda d, fn=one: self.kit.edit(d, arm, fn, 1), name)
+
+            def cold(r):
+                r["rows"][1]["text_sha256"] = "0" * 64
+                r["servers"][0]["warmup"] = {"ok": False}
+            check(lambda d: self.kit.edit(d, arm, cold, 1), "a server with no warm-up")
+            check(lambda d: (d / SUB / f"{arm}__rep1.json").unlink(), "a missing arm-run")
 
     def test_seed_43_shows_in_the_texts(self):
         def same(d):
