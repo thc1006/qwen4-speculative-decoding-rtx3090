@@ -248,6 +248,13 @@ limit hours: 10.0
 sampling at temperature 1.0: top_k 20, top_p 0.95, min_p 0.05
 verdict probability: 0.8
 levels: G 0.99, D 0.975 (0.95 under the fallback), KN2 0.99, eligibility 1.01, range z 1.96
+probe requests sha256: 2c86d1bbf800419a41b2ea44f826334a0cf84d8f3f18fc4754e172ca0b0e16f3
+probe part C prompts: 20
+part B known positive: text differed 0 of 5, draft counts 4 of 5
+part B same predecessor twice: same text 15 of 15, same draft counts 15 of 15
+part B n2p (cold, other predecessor, file order): text differed [5, 5, 5], draft counts [5, 5, 5]
+part B n2 (cold, other predecessor, file order): text differed [0, 0, 0], draft counts [3, 4, 0]
+part B n2t0 (cold, other predecessor, file order): text differed [0, 0, 0], draft counts [3, 1, 0]
 block 0: baseline-u4897f07-mtp1207-t1, spec-mtpe-n2-u4897f07-mtp1207, baseline-u4897f07-mtp1207-t1-s43, spec-mtpe-n3-u4897f07-mtp1207-t1-prob, spec-mtpe-n1-u4897f07-mtp1207-t1, spec-mtpe-n2-u4897f07-mtp1207-t1-prob, spec-mtpe-n2-u4897f07-mtp1207-t1, spec-mtpe-n3-u4897f07-mtp1207-t1
 block 1: spec-mtpe-n2-u4897f07-mtp1207, spec-mtpe-n3-u4897f07-mtp1207-t1-prob, baseline-u4897f07-mtp1207-t1, spec-mtpe-n2-u4897f07-mtp1207-t1-prob, baseline-u4897f07-mtp1207-t1-s43, spec-mtpe-n3-u4897f07-mtp1207-t1, spec-mtpe-n1-u4897f07-mtp1207-t1, spec-mtpe-n2-u4897f07-mtp1207-t1
 block 2: spec-mtpe-n1-u4897f07-mtp1207-t1, baseline-u4897f07-mtp1207-t1-s43, spec-mtpe-n2-u4897f07-mtp1207-t1, baseline-u4897f07-mtp1207-t1, spec-mtpe-n3-u4897f07-mtp1207-t1, spec-mtpe-n2-u4897f07-mtp1207, spec-mtpe-n2-u4897f07-mtp1207-t1-prob, spec-mtpe-n3-u4897f07-mtp1207-t1-prob
