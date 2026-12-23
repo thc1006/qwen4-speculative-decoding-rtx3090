@@ -1480,16 +1480,19 @@ def arm_draft_sampling(arm: str) -> str | None:
     return "probabilistic" if p and p.get("draft_sampling") == "probabilistic" else None
 
 
-def q_kn1(attempt: int, instance: int) -> tuple[bool, str | None]:
+def q_kn1(attempt: int, instance: int, after_broken: bool = False) -> tuple[bool, str | None]:
     """KN1's exclusion rule (bench/Q_HARNESS.md, item 2): a request does not enter KN1 when it is a retry
     round's, a second attempt, or on any server after its arm-run's first, every later request of that
-    arm-run included, since each crash starts the next server."""
+    arm-run included, since each crash starts the next server; nor when the request before it on its server
+    was a stream broken on a live server (`after_broken`): its predecessor was cut short (llama.cpp #34210)."""
     if Q_ROUND:
         return True, f"retry round {Q_ROUND}"
     if attempt > 1:
         return True, f"attempt {attempt}"
     if instance > 1:
         return True, f"server instance {instance}, after a crash"
+    if after_broken:
+        return True, "the request before it on its server was a broken stream"
     return False, None
 
 
@@ -2391,6 +2394,16 @@ N_RENDERED_TAIL = 64
 M_DRAFT_CONTEXT = re.compile(r"creating MTP draft context against the target model '([^'\n]+)'")
 
 
+# a request's `-lv 4` sampler block: its values' line (common_params_sampling::print)
+Q_SAMPLER = re.compile(r"top_k = (-?\d+), top_p = ([-\d.]+), min_p = ([-\d.]+),.*?temp = ([-\d.]+)")
+
+
+def q_sampler_lines(text: str) -> list[dict]:
+    """Phase Q: every `-lv 4` sampling line of a server's log, in order: one a task launched."""
+    return [{"top_k": int(m[1]), "top_p": float(m[2]), "min_p": float(m[3]), "temp": float(m[4])}
+            for m in Q_SAMPLER.finditer(text)]
+
+
 def q_props_sampling(port: int) -> dict:
     """Phase Q: the sampling `/props` gives as the server's defaults (`default_generation_settings`'s
     `params`), what a request that names none would run with; an `error` when it cannot be read."""
@@ -2398,7 +2411,7 @@ def q_props_sampling(port: int) -> dict:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/props", timeout=10) as r:
             d = json.loads(r.read().decode())
         p = (d.get("default_generation_settings") or {}).get("params") or {}
-        return {k: p.get(k) for k in ("temperature", "top_k", "top_p", "min_p")}
+        return {k: p.get(k) for k in _q_plan().PROPS_KEYS}
     except Exception as e:  # noqa: BLE001
         return {"error": str(e)}
 
@@ -4136,7 +4149,7 @@ G_PILOT_SERVER = ("instance", "server_pid", "argv", "server_log", "server_identi
                   # Phase P's (bench/P_HARNESS.md, item 2): counts, no time
                   "slot_counts", "slot_problems", "kv_unified", "degrade_lines",
                   # Phase Q's (bench/Q_HARNESS.md, item 2): the sampling /props gives as the server's defaults
-                  "props_sampling")
+                  "props_sampling", "log_sampling_warmup")
 G_PILOT_CRASH_DROP = ("t_request_s", "since_ready_s")
 # the load pilot's memory sampler takes a reading every this many seconds
 PEAK_INTERVAL_S = 0.5
@@ -4353,6 +4366,14 @@ def _g_finish_instance(arm: str, rep: int, inst: dict, rows: list[dict]) -> list
         body = segs[1:]
     for j, r in enumerate(rows if body is not None else []):
         r.update(g_row_facts(r, body[j] if j < len(body) else None))
+    if Q_RUN:
+        # Phase Q: each request's `-lv 4` sampling line, by the count of tasks launched before it was sent
+        # (`log_parts_before`: the warm-up's line is the first); None where the log holds none for it
+        sp = q_sampler_lines(text)
+        inst["log_sampling_warmup"] = sp[0] if sp else None
+        for r in rows:
+            p = r.get("log_parts_before")
+            r["log_sampling"] = sp[p] if isinstance(p, int) and 0 <= p < len(sp) else None
     counts = log_request_counts(text, len(rows), 1) if arm_spec_type(arm) else None
     for r, c in zip(rows, counts or []):
         r.update(c)
@@ -4544,9 +4565,9 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                         inst.pop("log_parts_unanswered", None)
                     if Q_RUN:
                         # Phase Q: the request's own sampling, its server's draft sampling, and KN1's rule
-                        out_kn1, why_kn1 = q_kn1(attempt, k)
-                        r.update(zip(Q_ROW, (q_sampling(arm), parse_arm(arm).get("draft_sampling"), Q_ROUND,
-                                             out_kn1, why_kn1)))
+                        out_kn1, why_kn1 = q_kn1(attempt, k, prev_stream_broken(inst_rows))
+                        r.update(zip(Q_ROW[:5], (q_sampling(arm), parse_arm(arm).get("draft_sampling"), Q_ROUND,
+                                                 out_kn1, why_kn1)))
                     res["rows"].append(r)
                     inst_rows.append(r)
                     if LOAD_PILOT:
@@ -5274,7 +5295,7 @@ def g_scrub_pilot_log(path: Path) -> int:
 P_PILOT_ROW = ("slot", "think", "concurrency", "collapse", "collapse_unit", "log_draft_accepted",
                "log_draft_generated")
 # Phase Q's fields of every row, the run's and the pilot's (bench/Q_HARNESS.md, item 2)
-Q_ROW = ("sampling", "draft_sampling", "q_round", "kn1_excluded", "kn1_why")
+Q_ROW = ("sampling", "draft_sampling", "q_round", "kn1_excluded", "kn1_why", "log_sampling")
 
 
 def g_pilot_row(r: dict) -> dict:
@@ -5563,6 +5584,9 @@ def q_problems(arms: list[str]) -> list[str]:
                 out.append(f"BENCH_Q_DESIGN={Q_DESIGN} runs {', '.join(want)}, not {', '.join(arms)}")
             if SCHEDULE_SEED != plan.Q.SEED:
                 out.append(f"BENCH_Q_DESIGN={Q_DESIGN}: the square's seed is {plan.Q.SEED}, not {SCHEDULE_SEED}")
+    if not LOAD_PILOT and not _Q_ROUND:
+        out.append("BENCH_Q_RUN=on: a run's invocation names its round, BENCH_Q_ROUND=0 for the square, 1 or 2 "
+                   "for a retry round")
     if LOAD_PILOT and (Q_DESIGN or Q_ROUND):
         out.append("a load pilot of BENCH_Q_RUN=on has no design and no retry round")
     if not LOAD_PILOT and Q_ROUND and ORDER_MODE == "williams":

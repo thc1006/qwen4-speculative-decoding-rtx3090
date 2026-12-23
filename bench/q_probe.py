@@ -31,8 +31,11 @@ negative (it stays silent where nothing is there), but Part F, whose reuse is a 
 
 Every server starts on Phase P's launch path: bench/retest_runner.py, loaded under a private
 name with Phase P's own environment (its run's env.txt, read, never typed), builds the argv
-(`arm_server_cmd`) and the probe starts it as `start_server` does (`taskset`, its own
-session, the server's output to its log). A variant changes only what it names: the
+(`arm_server_cmd`) and the probe starts it as the runner's `own_spawn` does: through
+bench/pdeath_exec.py (`launcher`), which asks the kernel to kill it when the probe dies and
+records it (`PID INO server`) in the probe directory's `owned` before it execs the server, in
+a session of its own, the server's output to its log; the probe goes on only once the record
+is there. A variant changes only what it names: the
 probabilistic draft (`--spec-draft-sampling probabilistic`), `-c 32768`, `--cache-prompt`.
 Each server is stopped through a pidfd opened on this process's own child at its start:
 no process is chosen by name or by a scan.
@@ -535,6 +538,18 @@ def masked():
         signal.pthread_sigmask(signal.SIG_SETMASK, old)
 
 
+PDEATH_EXEC = ROOT / "bench" / "pdeath_exec.py"
+RECORD_WAIT_S = 30.0
+
+
+def launcher(owned: Path | None) -> list[str]:
+    """The wrapper every probe server starts through, as bench/retest_runner.py's `own_spawn` starts the
+    runner's: bench/pdeath_exec.py, given this process's pid, so the server dies with the probe
+    (PR_SET_PDEATHSIG, from the creating thread, this process's only one), and recording it in `owned`."""
+    return [sys.executable, "-I", "-S", str(PDEATH_EXEC), str(os.getpid()),
+            *(["--record", str(owned)] if owned is not None else []), "--"]
+
+
 def _unblock_in_child() -> None:
     signal.pthread_sigmask(signal.SIG_SETMASK, set())
 
@@ -544,7 +559,7 @@ class Server:
     starts one and stopped through a pidfd opened on it at once."""
 
     def __init__(self, rr, argv: list[str], log_path: Path, env: dict[str, str], trace: bool,
-                 register=None, spawn_hook=None):
+                 register=None, spawn_hook=None, owned: Path | None = None):
         """Started with INT, TERM, HUP and PIPE held back, and registered (`register`, the probe's
         `state["live"]`) before the mask ends: a signal that comes during the fork, the exec or
         before the registration waits, so no server starts that the cleanup does not know of.
@@ -569,15 +584,43 @@ class Server:
         self.argv = argv
         self.trace = trace
         self.pidfd = -1
+        import threading
+        if threading.current_thread() is not threading.main_thread():
+            raise RuntimeError("a server is started from a thread other than the main one: PR_SET_PDEATHSIG "
+                               "follows the creating thread")
         with masked():
-            self.proc = subprocess.Popen(argv, env=e, stdout=self._log, stderr=subprocess.STDOUT,
-                                         start_new_session=True, preexec_fn=_unblock_in_child)
+            self.proc = subprocess.Popen([*launcher(owned), *argv], env=e, stdout=self._log,
+                                         stderr=subprocess.STDOUT, start_new_session=True,
+                                         preexec_fn=_unblock_in_child)
             if register is not None:
                 register(self)
             if spawn_hook is not None:
                 spawn_hook(self.proc)
             # the pidfd names this child alone, whatever pid the kernel gives later
             self.pidfd = os.pidfd_open(self.proc.pid)
+            if owned is not None:
+                self._wait_record(owned)
+
+    def _wait_record(self, owned: Path) -> None:
+        """Until the wrapper has recorded the server (`PID INO server`), each wait the pidfd's own, so an
+        exit ends it at once; a wrapper that exits or never records is refused, and its process killed
+        through the pidfd and reaped first."""
+        line = f"{self.proc.pid} {os.fstat(self.pidfd).st_ino} server"
+        end = time.monotonic() + RECORD_WAIT_S
+
+        def recorded() -> bool:
+            try:
+                return line in owned.read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError:
+                return False
+        while not recorded():
+            # an exit read after the record's last read: one that recorded itself and then exited (a server
+            # that dies at once) is the wait's to report, not a refusal here
+            if (self.exited(0.005) and not recorded()) or time.monotonic() > end:
+                with contextlib.suppress(ProcessLookupError):
+                    signal.pidfd_send_signal(self.pidfd, signal.SIGKILL)
+                self.proc.wait(timeout=15)
+                raise RuntimeError(f"the server {self.proc.pid} did not record itself in {owned}")
 
     def exited(self, timeout: float = 0.0) -> bool:
         """Whether the server has exited, read from the pidfd this probe holds (waiting up to `timeout`
@@ -1434,6 +1477,9 @@ def execute(pl: list[dict], rr, env: dict[str, str], out: Path, ps: dict[str, di
     state = {} if state is None else state
     hooks = hooks or {}
     (out / "logs").mkdir(parents=True, exist_ok=True)
+    (out / "server_launcher.txt").write_text(
+        f"{Path(sys.executable).name} -I -S bench/pdeath_exec.py PROBE_PID --record OUT/owned -- SERVER_ARGV\n"
+        f"sha256 {hashlib.sha256(PDEATH_EXEC.read_bytes()).hexdigest()}\n")
     for spec in pl:
         argv = argv_for(rr, spec["type"], spec.get("variant", ""))
         log = out / "logs" / f"{spec['id']}.log"
@@ -1442,7 +1488,7 @@ def execute(pl: list[dict], rr, env: dict[str, str], out: Path, ps: dict[str, di
         mem0 = rr.gpu_mem_used_mib()
         t0 = time.time()
         srv = Server(rr, argv, log, env, spec["trace"], register=lambda x: state.__setitem__("live", x),
-                     spawn_hook=hooks.get("spawn"))
+                     spawn_hook=hooks.get("spawn"), owned=out / "owned")
         srv.hook = hooks.get("stop")
         rec["pid"] = srv.proc.pid
         bodies: list[dict] = []

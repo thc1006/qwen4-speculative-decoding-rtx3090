@@ -1130,7 +1130,10 @@ if [ "$QQ" = 1 ]; then
   # q1's: the design's arms, each one's argv Phase N's of its Qwen4 arm at its depth, `-prob` with
   # --spec-draft-sampling probabilistic, -m Qwen4's file, every flag one the build's --help lists, and no
   # environment beyond the runner's but LLAMA_TRACE=1 in the load pilot; the design's blocks the seed's square
-  python3 bench/d_argv_check.py --q1 "$LOAD_Q1" > "$PRE/argv_check.txt" 2>&1 \
+  # the load pilot's check under its own setting, which gives every server LLAMA_TRACE=1
+  Q_CHECK_ENV=()
+  [ "$PILOT" = load-q1 ] && Q_CHECK_ENV=(BENCH_LOAD_PILOT=on)
+  env "${Q_CHECK_ENV[@]}" python3 bench/d_argv_check.py --q1 "$LOAD_Q1" > "$PRE/argv_check.txt" 2>&1 \
     || die "an arm's server argv is not the one Phase Q registers: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
   python3 bench/q_plan.py blocks "$Q_DESIGN" > "$PRE/q_blocks.txt" 2>&1 \
     || die "Phase Q's blocks are not the registered ones: $(tr '\n' ' ' < "$PRE/q_blocks.txt")"

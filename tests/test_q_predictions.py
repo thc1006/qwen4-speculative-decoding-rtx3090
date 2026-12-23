@@ -4,6 +4,7 @@ census of the section's decimals against the labelled output, and the schedule's
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import json
 import math
 import re
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from statistics import NormalDist
 
@@ -28,7 +30,7 @@ N = NormalDist()
 
 
 def run(*args):
-    p = subprocess.run([sys.executable, "analysis/q_predictions.py", "--probe", str(FIX), *args], cwd=ROOT,
+    p = subprocess.run([sys.executable, "analysis/q_predictions.py", "--probe", str(FIX), "--fixture", *args], cwd=ROOT,
                        capture_output=True, text=True)
     assert p.returncode == 0, p.stderr
     return p.stdout
@@ -64,12 +66,37 @@ class TheProbe(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d)
         shutil.copy(FIX / "summary.json", d / "summary.json")
         (d / "summary.sha256").write_text("0" * 64 + "  summary.json\n")
-        with self.assertRaises(Q.Refused):
-            Q.read_probe(d)
+        # the sha256 refuses it before anything else, the fixture's own flag included
+        with self.assertRaisesRegex(Q.Refused, "not summary.sha256's"):
+            Q.read_probe(d, fixture_ok=True)
         (d / "summary.sha256").unlink()
         with self.assertRaises(Q.Refused):
             Q.read_probe(d)
-        self.assertEqual(Q.read_probe(FIX)[1], (FIX / "summary.sha256").read_text().split()[0])
+        self.assertEqual(Q.read_probe(FIX, fixture_ok=True)[1], (FIX / "summary.sha256").read_text().split()[0])
+
+    def test_a_fixture_is_never_read_as_a_probe(self):
+        # the fixture: its `fixture` field, and its place under tests/, each refused
+        with self.assertRaisesRegex(Q.Refused, "is a test fixture"):
+            Q.read_probe(FIX)
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d)
+        summary = json.loads((FIX / "summary.json").read_text())
+        del summary["fixture"]
+        raw = json.dumps(summary).encode()
+        (d / "summary.json").write_bytes(raw)
+        (d / "summary.sha256").write_text(hashlib.sha256(raw).hexdigest() + "  summary.json\n")
+        self.assertEqual(Q.read_probe(d)[0]["C"], summary["C"])
+        under = ROOT / "tests" / "fixtures" / "q_probe_unflagged_t"
+        under.mkdir()
+        self.addCleanup(shutil.rmtree, under)
+        for f in ("summary.json", "summary.sha256"):
+            shutil.copy(d / f, under / f)
+        with self.assertRaisesRegex(Q.Refused, "is under tests/"):
+            Q.read_probe(under)
+        p = subprocess.run([sys.executable, "analysis/q_predictions.py", "--probe", str(FIX), "--section"], cwd=ROOT,
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("is a test fixture", p.stderr)
 
 
 class TheSessions(unittest.TestCase):
@@ -88,7 +115,10 @@ class TheSessions(unittest.TestCase):
                               ("spec-mtpe-n3-u4897f07-mtp1207",))
         gp, _ = gain_and_vb(Q.RUN_P, "spec-mtpe-n2-u4897f07-mtp1207", "baseline-u4897f07-mtp1207", 8,
                             ("baseline-u4897f07-mtp1207-think0", "spec-mtpe-n2-u4897f07-mtp1207-think0"))
-        self.assertAlmostEqual(SES["s"], abs(math.log(gn) - math.log(gp)), places=12)
+        self.assertAlmostEqual(SES["s_unrounded"], abs(math.log(gn) - math.log(gp)), places=12)
+        # used as printed: the value rounded half up to four decimals, the same the section gives
+        self.assertEqual(SES["s"], round(abs(math.log(gn) - math.log(gp)) + 1e-12, 4))
+        self.assertIn(f"session allowance s: {SES['s']:.4f}\n", run())
         self.assertAlmostEqual(SES["vb_mtp_base"], vbn, places=15)
 
 
@@ -113,30 +143,54 @@ class TheFigures(unittest.TestCase):
             self.assertAlmostEqual(min(c["p_faster"].values()), want, places=9)
             self.assertEqual(c["predicted_faster"], want >= 0.8)
 
+    @staticmethod
+    def at_ends(v):
+        """(an end of the range, a standard error) at both ends and both variances, computed here."""
+        ses = [math.sqrt(x / 100 + SES["vb_mtp_mtp"]) for x in
+               (v["within_seed_var"], max(v["ucl_chi2"], v["ucl_bootstrap"]))]
+        w = 1.96 * math.sqrt(v["se_probe"] ** 2 + ses[0] ** 2) + SES["s"]
+        return [(math.exp(v["mean_log_ratio"] + sign * w), se) for sign in (-1, 1) for se in ses]
+
     def test_family_r(self):
         za, zm = N.inv_cdf(1 - 0.025), N.inv_cdf(1 - 0.025 / 4)
         tot = 0.0
         for lab, name in Q.R_PAIRS:
             c, v = V["R"][lab], SUMMARY["C"]["variance"][name]
-            ses = [math.sqrt(x / 100 + SES["vb_mtp_mtp"]) for x in
-                   (v["within_seed_var"], max(v["ucl_chi2"], v["ucl_bootstrap"]))]
-            g = math.exp(v["mean_log_ratio"])
-            pa = max(1 - N.cdf((math.log(1 / 0.98) + za * s - math.log(g)) / s) for s in ses)
+            pts = self.at_ends(v)
+            pa = max(1 - N.cdf((math.log(1 / 0.98) + za * s - math.log(g)) / s) for g, s in pts)
             self.assertAlmostEqual(c["p_reject_alpha"], pa, places=9)
-            pm = min(1 - N.cdf((math.log(1 / 0.98) + zm * s - math.log(g)) / s) for s in ses)
+            pm = min(1 - N.cdf((math.log(1 / 0.98) + zm * s - math.log(g)) / s) for g, s in pts)
             self.assertAlmostEqual(c["p_reject_first"], pm, places=9)
             tot += pa
         self.assertAlmostEqual(V["R_any_reject_bound"], tot, places=12)
-        self.assertEqual(V["setting_predicted"], "depth 2 greedy stays" if tot <= 0.2 else None)
+        stays = tot <= 0.2 and V["G"]["G2"]["predicted_faster"]
+        self.assertEqual(V["setting_predicted"], "depth 2 greedy stays" if stays else None)
+        # the fixture's R3 reaches the margin at its upper end: the setting is not predicted, though R3's centre
+        # alone (the earlier rule) bounded every rejection below 0.2
+        self.assertIsNone(V["setting_predicted"])
+        self.assertGreater(V["R"]["R3"]["p_reject_alpha"], 0.2 / 4)
+
+    def test_the_setting_needs_no_rejection_and_depth_2_eligible(self):
+        import copy
+        sm = copy.deepcopy(SUMMARY)
+        var = sm["C"]["variance"]
+        for name in ("n1/n2", "n3/n2", "n2p/n2", "n3p/n2"):
+            var[name]["mean_log_ratio"] = -0.2
+        v = Q.figures(sm, SES, TM)
+        self.assertEqual(v["setting_predicted"], "depth 2 greedy stays")
+        var["n2/base"]["mean_log_ratio"] = 0.0
+        v = Q.figures(sm, SES, TM)
+        self.assertFalse(v["G"]["G2"]["predicted_faster"])
+        self.assertLessEqual(v["R_any_reject_bound"], 0.2)
+        self.assertIsNone(v["setting_predicted"])
 
     def test_family_d(self):
         z = N.inv_cdf(1 - 0.025 / 2)
         for lab, name in Q.D_PAIRS:
             c, v = V["D"][lab], SUMMARY["C"]["variance"][name]
-            ses = [math.sqrt(x / 100 + SES["vb_mtp_mtp"]) for x in
-                   (v["within_seed_var"], max(v["ucl_chi2"], v["ucl_bootstrap"]))]
-            g = math.exp(v["mean_log_ratio"])
-            self.assertAlmostEqual(c["p_faster"], min(1 - N.cdf((z * s - math.log(g)) / s) for s in ses), places=9)
+            pts = self.at_ends(v)
+            self.assertAlmostEqual(c["p_faster"], min(1 - N.cdf((z * s - math.log(g)) / s) for g, s in pts), places=9)
+            self.assertAlmostEqual(c["p_slower"], min(N.cdf((-z * s - math.log(g)) / s) for g, s in pts), places=9)
 
     def test_the_floors_and_kn2(self):
         for t in Q.MTP_TYPES:
@@ -178,6 +232,16 @@ class TheTime(unittest.TestCase):
         tp = Q.time_plan(slow, TM)
         self.assertIn(tp["choice"][0], ("6 arms", "revise"))
         self.assertEqual(Q.FALLBACK_DROP, ("spec-mtpe-n3-u4897f07-mtp1207-t1-prob", "spec-mtpe-n2-u4897f07-mtp1207"))
+
+
+class TheCascadeBranches(unittest.TestCase):
+    def test_each_branch_by_the_limit(self):
+        d = Q.time_plan(SUMMARY, TM)["run_h"]
+        self.assertTrue(d["6x6"] < d["8x6"] < d["8x8"])
+        for limit, want in ((d["8x8"] + 0.01, ("8 arms", 8)), ((d["8x6"] + d["8x8"]) / 2, ("8 arms", 6)),
+                            ((d["6x6"] + d["8x6"]) / 2, ("6 arms", 6)), (d["6x6"] - 0.01, ("revise", None))):
+            with self.subTest(limit=limit), mock.patch.object(Q, "LIMIT_H", limit):
+                self.assertEqual(Q.time_plan(SUMMARY, TM)["choice"], want)
 
 
 class TheGap(unittest.TestCase):
@@ -248,6 +312,42 @@ class TheOutput(unittest.TestCase):
                 if a != b:
                     self.assertEqual(adj.count((a, b)), 1)
         self.assertEqual(Q.SEED, 20261230)
+
+
+class TheDesigns(unittest.TestCase):
+    """Each design the cascade can choose: the figures and the section follow it (8x8, 8x6, 6x6)."""
+
+    def at(self, choice):
+        real = Q.time_plan
+
+        def tp(summary, tm):
+            return dict(real(summary, tm), choice=choice)
+        with mock.patch.object(Q, "time_plan", tp):
+            v = Q.figures(SUMMARY, SES, TM)
+            return v, Q.section(v, SES, "0" * 64, "p")
+
+    def test_each_design(self):
+        cases = {("8 arms", 8): ("8x8", "One 8 x 8 Williams square", 8, 4, 0.975),
+                 ("8 arms", 6): ("8x6", "The first six rows of one 8 x 8 Williams square", 8, 4, 0.975),
+                 ("6 arms", 6): ("6x6", "One 6 x 6 Williams square over the fallback's six arms", 6, 3, 0.95)}
+        for choice, (design, square, n, m, dl) in cases.items():
+            with self.subTest(design=design):
+                v, sec = self.at(choice)
+                self.assertEqual((v["design"], v["R_m"], v["D_level"]), (design, m, dl))
+                fb = design == "6x6"
+                self.assertEqual(sorted(v["G"]), ["G1", "G2", "G3", "G4"] + ([] if fb else ["G5"]))
+                self.assertEqual(sorted(v["R"]), ["R1", "R2", "R3"] + ([] if fb else ["R4"]))
+                self.assertEqual(sorted(v["D"]), ["D1"] + ([] if fb else ["D2"]))
+                self.assertIn(f"**Schedule.** {square}", sec)
+                self.assertIn(f"The design is {choice[0]} in {choice[1]} blocks", sec)
+                arms = re.findall(r"^\d+\. `([^`]+)`$", sec, re.M)
+                self.assertEqual(arms, [a for a, _ in Q.ARMS][:n])
+                self.assertEqual("- G5 (" in sec, not fb)
+                self.assertEqual("- D2 (" in sec, not fb)
+                self.assertEqual("KN3" in sec, not fb)
+                self.assertIn(f"with m {m} fixed", sec)
+                self.assertIn(f"D at {dl}:", sec)
+                self.assertIn("- KN1 and KN2 hold." if fb else "- KN1, KN2 and KN3 hold.", sec)
 
 
 if __name__ == "__main__":

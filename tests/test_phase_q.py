@@ -60,7 +60,7 @@ class QKit(TN.NKit):
     def env(self, **env) -> dict:
         return super().env(**{"BENCH_Q_RUN": "on", "BENCH_ALT_MODEL2": None, "BENCH_MODEL2_SUFFIX": None,
                               "BENCH_MODEL2_DROP": None, "BENCH_MODEL_ARCH": None, "BENCH_MODEL2_ARCH": None,
-                              "BENCH_D2T_LOG": None, "BENCH_ARMS": ARMS[0],
+                              "BENCH_D2T_LOG": None, "BENCH_ARMS": ARMS[0], "BENCH_Q_ROUND": "0",
                               "BENCH_REQUEST_LIMITS": f"all:{HANG}", **env})
 
     def bodies_of(self, pid: int) -> list[dict]:
@@ -158,7 +158,7 @@ class TheRefusals(unittest.TestCase):
                   BENCH_ALT_MODEL2=str(k.q36), BENCH_MODEL2_SUFFIX=NP.SUFFIX36,
                   BENCH_MODEL2_DROP=" ".join(NP.Q4_FLAG), BENCH_MODEL_ARCH="a", BENCH_MODEL2_ARCH="b")
         k.refused(self, "BENCH_Q_ROUND='3' is not 0, 1 or 2", BENCH_Q_ROUND="3")
-        k.refused(self, "BENCH_Q_DESIGN is Phase Q's", BENCH_Q_RUN=None, BENCH_Q_DESIGN="8x8",
+        k.refused(self, "BENCH_Q_DESIGN is Phase Q's", BENCH_Q_RUN=None, BENCH_Q_ROUND=None, BENCH_Q_DESIGN="8x8",
                   BENCH_ALT_MODEL2=str(k.q36), BENCH_MODEL2_SUFFIX=NP.SUFFIX36,
                   BENCH_MODEL2_DROP=" ".join(NP.Q4_FLAG), BENCH_MODEL_ARCH="a", BENCH_MODEL2_ARCH="b")
         k.refused(self, "BENCH_Q_DESIGN='6x8' is not 8x8, 8x6 or 6x6", BENCH_Q_DESIGN="6x8")
@@ -189,7 +189,10 @@ class TheRefusals(unittest.TestCase):
                  ({"BENCH_ORDER": "williams", "BENCH_REPEATS": "8", "BENCH_SCHEDULE_SEED": str(QPRED.SEED),
                    "BENCH_Q_DESIGN": "8x8", "BENCH_Q_ROUND": "1"}, "the square is round 0"),
                  ({"BENCH_LOAD_PILOT": "on", "BENCH_Q_DESIGN": "8x8"}, "has no design and no retry round"),
-                 ({"BENCH_LOAD_PILOT": "on", "BENCH_Q_ROUND": "1"}, "has no design and no retry round")]
+                 ({"BENCH_LOAD_PILOT": "on", "BENCH_Q_ROUND": "1"}, "has no design and no retry round"),
+                 ({"BENCH_Q_ROUND": None}, "a run's invocation names its round"),
+                 ({"BENCH_Q_ROUND": None, "BENCH_ORDER": "williams", "BENCH_REPEATS": "8",
+                   "BENCH_SCHEDULE_SEED": str(QPRED.SEED), "BENCH_Q_DESIGN": "8x8"}, "a run's invocation names its round")]
         for env, why in cases:
             with self.subTest(env=env):
                 m = k.load(**env)
@@ -198,7 +201,7 @@ class TheRefusals(unittest.TestCase):
         for env in ({}, {"BENCH_ORDER": "williams", "BENCH_REPEATS": "8", "BENCH_SCHEDULE_SEED": str(QPRED.SEED),
                          "BENCH_Q_DESIGN": "8x8", "BENCH_Q_ROUND": "0"},
                     {"BENCH_Q_DESIGN": "8x8", "BENCH_Q_ROUND": "2", "BENCH_ORDER": "cyclic"},
-                    {"BENCH_LOAD_PILOT": "on"}):
+                    {"BENCH_LOAD_PILOT": "on"}, {"BENCH_LOAD_PILOT": "on", "BENCH_Q_ROUND": None}):
             with self.subTest(clean=env):
                 self.assertEqual(k.load(**env).arm_problems(ARMS), [])
         m = k.load(BENCH_ORDER="williams", BENCH_REPEATS="6", BENCH_SCHEDULE_SEED=str(QPRED.SEED),
@@ -295,7 +298,7 @@ class TheArgv(unittest.TestCase):
                 p = self.check(k, "--q1", ",".join(arms), **env)
                 self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
                 self.assertIn("--q1 checks Phase Q's arms", p.stdout)
-        for env, why in (({"BENCH_Q_RUN": None}, "it needs BENCH_MODEL2_SUFFIX"),
+        for env, why in (({"BENCH_Q_RUN": None, "BENCH_Q_ROUND": None}, "it needs BENCH_MODEL2_SUFFIX"),
                          ({"BENCH_MODEL_SUFFIX": "-x"}, "--q1 checks Phase Q's environment"),
                          ({"BENCH_RESUME": "off"}, "--q1 checks Phase Q's environment")):
             with self.subTest(env=env):
@@ -399,9 +402,7 @@ class TheSchedule(unittest.TestCase):
         self.assertEqual(len(QPL.blocks("8x8")), 8)
 
     def test_the_design_is_the_sections_one_sentence(self):
-        sec = subprocess.run([TN.PY, str(ROOT / "analysis" / "q_predictions.py"), "--probe",
-                              str(ROOT / "tests" / "fixtures" / "q_probe_fixture"), "--section"],
-                             capture_output=True, text=True, timeout=120, cwd=ROOT).stdout
+        sec = fixture_section()
         self.assertIn("The design is 8 arms in 8 blocks", sec)
         text = "# Registration\n\n" + sec
         self.assertEqual(QPL.design(text), "8x8")
@@ -418,7 +419,17 @@ class TheSchedule(unittest.TestCase):
                 else:
                     self.assertIn(why, raised(QPL.design, t) or "")
         self.assertIn("has no `## Phase Q:` section", raised(QPL.design, "# Registration\n\n## Phase P: x\n") or "")
-        # another section's sentence is not Phase Q's
+        # the heading exactly q_predictions'; once; never a fixture's section
+        head = QPRED.HEADING
+        for t, why in ((text.replace(head, head + " (draft)"), "not analysis/q_predictions.py's"),
+                       (text + "\n" + head + "\n", "not analysis/q_predictions.py's"),
+                       (re.sub(r"in `[^`]+`\)", "in `tests/fixtures/q_probe_fixture`)", text, count=1),
+                        "names a probe summary under tests/")):
+            with self.subTest(why=why):
+                self.assertIn(why, raised(QPL.section, t) or "")
+        # another section's sentence is not Phase Q's, before it or alone
+        other = "## Phase P: x\n\nThe design is 6 arms in 6 blocks.\n\n"
+        self.assertEqual(QPL.design("# Registration\n\n" + other + sec), "8x8")
         self.assertIn("has no `## Phase Q:` section",
                       raised(QPL.design, "## Phase P: x\n\nThe design is 8 arms in 8 blocks.\n") or "")
 
@@ -471,9 +482,16 @@ class TheArmRuns(unittest.TestCase):
                 self.assertEqual(argv[argv.index("--spec-draft-sampling") + 1],
                                  "probabilistic" if arm in PROB else "greedy")
                 self.assertEqual(s.get("server_env"), {})
-                self.assertEqual(s.get("props_sampling"), {k: T1[k] for k in ("temperature", "top_k", "top_p", "min_p")})
+                four = ("temperature", "top_k", "top_p", "min_p")
+                self.assertEqual({k: (s.get("props_sampling") or {}).get(k) for k in four}, {k: T1[k] for k in four})
                 log = self.k.log_of(s)
                 self.assertEqual(log.count("sampler params:"), 1 + len(self.tags))
+                # each request's own -lv 4 sampling line, and the warm-up's, as the log gives them
+                want = {"top_k": sampling_of(arm).get("top_k", 20), "top_p": 0.95, "min_p": 0.05,
+                        "temp": sampling_of(arm)["temperature"]}
+                self.assertEqual([x.get("log_sampling") for x in r["rows"]], [want] * len(self.tags))
+                self.assertEqual(s.get("log_sampling_warmup"), want)
+                self.assertEqual({k: s["props_sampling"].get(k) for k in QPL.OFF_DEFAULTS}, QPL.OFF_DEFAULTS)
                 self.assertNotIn("draft tokens", log)
 
     def test_the_manifest_records_each_arms_sampling(self):
@@ -483,6 +501,27 @@ class TheArmRuns(unittest.TestCase):
         self.assertEqual(man["arm_sampling"], {a: sampling_of(a) for a in ARMS})
         self.assertEqual(man["arm_draft_sampling"], {a: QPL.arm_spec(a)["draft_sampling"] for a in ARMS})
         self.assertEqual(man["arm_env"], {})
+
+    def test_a_sampling_line_off_its_body_is_recorded_as_logged(self):
+        k = QKit({"q_params_lie": True})
+        p = k.run(BENCH_ARMS=ARMS[3], BENCH_ONLY_TAGS=",".join(self.tags))
+        self.assertEqual(p.returncode, 0, p.stdout[-800:] + p.stderr[-800:])
+        rows = k.record(ARMS[3], 0)["rows"]
+        self.assertEqual([x["log_sampling"]["top_k"] for x in rows], [21, 21])
+        R = TN.TH._load(ROOT / "analysis" / "q_report.py", "q_report_lie_t")
+        self.assertEqual(R.sampling_problem(rows[0], ARMS[3], k.record(ARMS[3], 0)["servers"][0]),
+                         "sampling: its -lv 4 sampling line is not its body's: top_k 21 for 20")
+
+    def test_after_a_broken_stream_the_next_request_is_out_of_kn1(self):
+        k = QKit()
+        t1, t2, t3 = k.tags(3)
+        k.set_conf(rules=[k.rule(t1, "stream_error", at=3)])
+        k.run(BENCH_ARMS=ARMS[3], BENCH_ONLY_TAGS=f"{t1},{t2},{t3}")
+        rows = {x["tag"]: x for x in k.record(ARMS[3], 0)["rows"]}
+        self.assertFalse(rows[t1]["stream_ok"])
+        self.assertEqual((rows[t2]["kn1_excluded"], rows[t2]["kn1_why"]),
+                         (True, "the request before it on its server was a broken stream"))
+        self.assertEqual((rows[t3]["kn1_excluded"], rows[t3]["kn1_why"]), (False, None))
 
     def test_the_texts_follow_seed_temperature_and_draft_sampling(self):
         # the fake answers by its body and draft sampling, so a body that did not reach the server would show
@@ -575,6 +614,44 @@ def gate_patched(k: QKit, R, run: Path):
     s.enter_context(unittest.mock.patch.object(R.H, "h_argv", lambda man, arm: argv.get(arm)))
     s.enter_context(unittest.mock.patch.object(R.H, "CPUS", tuple(cpus - {None})))
     return s
+
+
+class TheRealArgv(unittest.TestCase):
+    """The server gate's argv check against the registered argv itself (Phase H's `h_argv`, unpatched), on the
+    argv the driver recorded in Phase P's load pilot (tests/fixtures/p_pilot_argv.json): Phase N's Qwen4 baseline
+    and depth-2 server at one request in flight, `taskset -c 0-7 SERVER ...`."""
+
+    FIX = json.loads((ROOT / "tests" / "fixtures" / "p_pilot_argv.json").read_text())
+
+    def check(self, R, srv, arm):
+        real = R.H.h_argv
+
+        def argv_only(one, arm_, man, want, mapped0):
+            return None if one.get("argv") == real(man, arm_) else "its argv differs from the registration"
+        with unittest.mock.patch.object(R.H, "server_problem", argv_only):
+            return R.server_problem(srv, arm, self.FIX["manifest"], None, None)
+
+    def test_the_driver_argv_passes_and_another_depth_does_not(self):
+        R = TN.TH._load(ROOT / "analysis" / "q_report.py", "q_report_argv_t")
+        ident = {"model_path": self.FIX["manifest"]["alt_target"], "arch": NP.files()["qwen4"]["architecture"]}
+        base = dict(self.FIX["servers"][NP.arm("qwen4", 0)], warmup={"ok": True}, server_identity=ident)
+        mtp = dict(self.FIX["servers"][NP.arm("qwen4", 2)], warmup={"ok": True},
+                   server_identity=dict(ident, mtp_draft_model=ident["model_path"]))
+
+        def prob(srv):
+            a = list(srv["argv"])
+            a[a.index("--spec-draft-sampling") + 1] = "probabilistic"
+            return dict(srv, argv=a)
+        for arm, srv in ((ARMS[0], base), (ARMS[1], base), (ARMS[3], mtp), (ARMS[7], mtp), (ARMS[5], prob(mtp))):
+            with self.subTest(arm=arm):
+                self.assertEqual(srv["argv"][:3], ["taskset", "-c", "0-7"])
+                self.assertIsNone(self.check(R, srv, arm))
+        for arm, srv, why in ((ARMS[2], mtp, "its argv differs from the registration"),
+                              (ARMS[4], mtp, "its argv differs from the registration"),
+                              (ARMS[3], base, "its argv differs from the registration"),
+                              (ARMS[3], prob(mtp), "does not run --spec-draft-sampling greedy once")):
+            with self.subTest(arm=arm, why=why):
+                self.assertIn(why, self.check(R, srv, arm) or "")
 
 
 class TheReportReadsTheRun(unittest.TestCase):
@@ -716,6 +793,33 @@ class TheReportsGates(unittest.TestCase):
                 self.assertEqual({x["arm"] for x in bad}, {arm})
                 self.assertTrue(all(why in x["why"] for x in bad), [x["why"] for x in bad])
 
+    def test_a_request_off_its_sampling_does_not_count_and_is_counted(self):
+        def lie(r):
+            r["rows"][0]["log_sampling"]["top_k"] = 21
+        for arm, fn, why in ((ARMS[0], lie, "sampling: its -lv 4 sampling line is not its body's: top_k 21 for 20"),
+                             (ARMS[0], lambda r: r["rows"][0]["sampling"].update(seed=7),
+                              "sampling: its row records the body {'temperature': 1.0, 'top_k': 20, 'top_p': 0.95, "
+                              "'min_p': 0.05, 'seed': 7}, not its arm's {'temperature': 1.0, 'top_k': 20, "
+                              "'top_p': 0.95, 'min_p': 0.05, 'seed': 42}"),
+                             (ARMS[0], lambda r: r["rows"][1].update(log_sampling=None),
+                              "sampling: its -lv 4 sampling line is not its body's: no sampler params line"),
+                             (ARMS[3], lambda r: r["servers"][0]["props_sampling"].update(repeat_penalty=1.1),
+                              "sampling: its /props gives repeat_penalty 1.1, not the registered defaults")):
+            with self.subTest(why=why):
+                d = self.copy()
+                self.edit(d, arm, fn)
+                bad = [x for x in self.att(d) if x["answered"] and not x["ok"]]
+                self.assertTrue(bad and all(x["arm"] == arm and x["why"] == why for x in bad),
+                                [(x["arm"], x["why"]) for x in bad])
+        d = self.copy()
+        self.edit(d, ARMS[0], lie)
+        with gate_patched(self.k, self.R, self.rundir), \
+                unittest.mock.patch.object(self.R.q_plan(), "design", lambda: "8x8"), \
+                unittest.mock.patch.object(self.R.q_plan(), "section", lambda text=None: ""):
+            out = self.R.analyse(d)
+        self.assertIn("Requests not counted for their sampling: 1\n", out)
+        self.assertIn(f"- sq1 {ARMS[0]} rep0 {self.tags[0]}: sampling: its -lv 4", out)
+
     def test_the_material_of_a_run(self):
         d = self.copy()
         man = json.loads((d / "sq1" / "manifest.json").read_text())
@@ -756,11 +860,127 @@ class TheReportsGates(unittest.TestCase):
         crashes = {a: {"own": 0, "base": 0, "against": ARMS[0], "p": 1.0, "failing": a == ARMS[3]} for a in ARMS[2:7]}
         with gate_patched(self.k, self.R, self.rundir), \
                 unittest.mock.patch.object(self.R, "material", lambda run: ["m"]), \
+                unittest.mock.patch.object(self.R, "gates", lambda run, att: ([], [])), \
                 unittest.mock.patch.object(self.R, "crash_rule", lambda att: crashes), \
                 unittest.mock.patch.object(self.R, "families", fam), \
+                unittest.mock.patch.object(self.R, "n_texts", lambda: {"x": None}), \
                 unittest.mock.patch.object(self.R.q_plan(), "section", lambda text=None: ""):
             self.R.analyse(self.rundir)
-        self.assertEqual((seen["failing"], seen["gated"]), ({ARMS[3]}, ["m"]))
+            self.assertEqual((seen["failing"], seen["gated"], seen["n_texts"], seen["fallback"]),
+                             ({ARMS[3]}, ["m"], {"x": None}, False))
+            self.R.analyse(self.rundir, design="6x6")
+            self.assertTrue(seen["fallback"])
+
+    def env_txt(self, d: Path) -> None:
+        """The driver's files of a complete q1 run, every line the gates read."""
+        k = self.k
+        man = json.loads((d / "sq1" / "manifest.json").read_text())
+        reg = self.reg()
+        q4, q4b = reg["qwen4"], reg["qwen4-second"]
+        b = k.nbuild
+        (d / "env.txt").write_text(
+            "run: q1  seed: 20261230  arms: x\npilot: 0  client cpus: 8-10  sampler cpu: 11\n"
+            f"build's clone: /x  HEAD {b['commit']}  tree {b['tree']}  status: clean\n"
+            f"build's record: {TN.NB.RECORD_REL} sha256 {k.nrec_sha}; 15 files of 1 build, 0 differences\n"
+            f"new model file: {q4[0]} sha256 {q4[1]} ({q4[2]} bytes)\n"
+            f"its second file: {q4b[0]} sha256 {q4b[1]} ({q4b[2]} bytes)\n"
+            "model check: checked: 2 files, 2 distinct, 20.0 s\n"
+            "kernel log: read by sudo -n journalctl -k before the run\n"
+            "offsets_zeroed: yes (graphics 0, memory transfer rate 0)\n"
+            "crash gate and every check of the card in the run: bash bench/gpu_state.sh --expect-zeroed "
+            f"{man.get('offsets_zeroed')}\n"
+            f"positive control: pass /r/results/pilot/qload_20261223_000000 pilot commit {'a' * 40} run commit "
+            f"{'b' * 40}\ngit: {'b' * 40} 0 modified tracked files\n")
+        (d / "RUN_COMPLETE").write_text("x\n")
+        (d / "gpu_state_after.txt").write_text("x\n")
+
+    def reg(self) -> dict:
+        k = self.k
+        return {"qwen4": (TN.FILES["qwen4"]["path"], TN.TM.sha_of(k.new1), k.new1.stat().st_size),
+                "qwen4-second": (TN.FILES["qwen4"]["path"].replace("00001-of", "00002-of"), TN.TM.sha_of(k.new2),
+                                 k.new2.stat().st_size)}
+
+    def gates(self, d: Path) -> tuple[list[str], list[str]]:
+        with gate_patched(self.k, self.R, self.rundir), \
+                unittest.mock.patch.object(self.R.NR, "registered_files", self.reg), \
+                unittest.mock.patch.object(self.R.G, "pilot_commit_problems", lambda a, b: []):
+            return self.R.gates(d, self.R.attempts(d))
+
+    def test_the_whole_run_gates(self):
+        d = self.copy()
+        self.env_txt(d)
+        self.assertEqual(self.gates(d), ([], []))
+
+        def env(old, new):
+            def edit(d):
+                t = (d / "env.txt").read_text()
+                self.assertIn(old, t)
+                (d / "env.txt").write_text(t.replace(old, new))
+            return edit
+        cases = [(lambda d: (d / "RUN_COMPLETE").unlink(), "the driver did not write RUN_COMPLETE", False),
+                 (env("pilot: 0 ", "pilot: load-q1 "), "does not record a run that is not a pilot", False),
+                 (env("run: q1 ", "run: p1 "), "names run 'p1', not q1", False),
+                 (env("/qload_", "/pload_"), "records no passing control from a Phase Q load pilot", False),
+                 (env(f"run commit {'b' * 40}", f"run commit {'c' * 40}"), "the run's", False),
+                 (env(" 0 modified tracked", " 2 modified tracked"), "no tracked file modified", False),
+                 (env("offsets_zeroed: yes", "offsets_zeroed: no"), "the offsets zeroed", False),
+                 (env("kernel log: read", "kernel log: unread"), "the kernel log was read", False),
+                 (env("status: clean", "status: dirty"), "the build's clone", True),
+                 (env("0 differences", "1 differences"), "every file of the build", True),
+                 (env("2 distinct", "1 distinct"), "Qwen4's two files", True),
+                 (lambda d: (d / "gpu_state_after.txt").unlink(), "the clock-state check", False),
+                 (lambda d: (d / "STOPPED.txt").write_text("x"), "the run has STOPPED.txt", False),
+                 (lambda d: (d / "OFFSETS_NOT_RESTORED").write_text("x"), "the run has OFFSETS_NOT_RESTORED", False)]
+        cases += [(lambda d, n=n: (d / "sq1" / n).write_text("{}"), f"sq1 has {n}", False) for n in self.R.MARKERS]
+        cases.append((lambda d: self.edit(d, ARMS[0], lambda r: r.update(crashed={})), "its crashes are not a list",
+                      False))
+        for edit, why, material in cases:
+            with self.subTest(why=why):
+                d = self.copy()
+                self.env_txt(d)
+                edit(d)
+                g, m = self.gates(d)
+                self.assertTrue(any(why in x for x in g), g)
+                self.assertEqual(any(why in x for x in m), material, m)
+        d = self.copy()
+        self.env_txt(d)
+        with unittest.mock.patch.object(self.R, "common_reason", lambda att: ("x", 2, 2)):
+            self.assertTrue(any("do not count for one reason, 'x'" in x for x in self.gates(d)[0]))
+        # a pilot's directory is refused, whatever its env.txt says
+        p = TN.TG.scratch() / "results" / "pilot" / "q1_x"
+        shutil.copytree(self.rundir, p)
+        self.env_txt(p)
+        self.assertIn("env.txt does not record a run that is not a pilot", self.gates(p)[0])
+
+    def test_each_arm_runs_record(self):
+        def two(r):
+            r["servers"].append(dict(r["servers"][0]))
+        cases = ((ARMS[0], two, "two server records share an instance"),
+                 (ARMS[0], lambda r: r["servers"][0]["server_identity"].update(model_path="/x/other.gguf"),
+                  "its log names the model '/x/other.gguf', not Qwen4's file"),
+                 (ARMS[0], lambda r: r["servers"][0].update(slot_problems=["x"]), "its slots' counts do not match"),
+                 (ARMS[0], lambda r: r.update(crashed={}), "its crashes are not a list"),
+                 (ARMS[0], lambda r: r.update(repeat=3), "its record names repeat 3"),
+                 (ARMS[0], lambda r: r.update(max_client_requests_in_flight=2), "2 requests in flight"))
+        man = json.loads((self.rundir / "sq1" / "manifest.json").read_text())
+        self.assertEqual(self.R.record_problems(self.rundir, man), [])
+        for arm, fn, why in cases:
+            with self.subTest(why=why):
+                d = self.copy()
+                self.edit(d, arm, fn)
+                got = self.R.record_problems(d, man)
+                self.assertTrue(any(why in x for x in got), got)
+
+    def test_the_same_directory_gives_the_same_bytes(self):
+        with gate_patched(self.k, self.R, self.rundir), \
+                unittest.mock.patch.object(self.R.q_plan(), "design", lambda: "8x8"), \
+                unittest.mock.patch.object(self.R.q_plan(), "section", lambda text=None: ""):
+            a, b = self.R.analyse(self.rundir), self.R.analyse(self.rundir)
+        self.assertEqual(a, b)
+        self.assertIn("Requests out of KN1: ", a)
+        self.assertIn("Collapses (Phase P's detector", a)
+        self.assertIn("Grades: not given", a)
+        self.assertIn("Prediction the predictions: not scored", a)
 
     def test_the_report_puts_it_together(self):
         with gate_patched(self.k, self.R, self.rundir), \
@@ -781,14 +1001,34 @@ Q_CASES = '''  bench/q_control.py) echo "q_control $*" >> "@STATE@/qcontrol.log"
 Q_PY_STUB = TN.N_PY_STUB.replace("  analysis/d_report.py)", Q_CASES + "  analysis/d_report.py)", 1)
 assert Q_PY_STUB != TN.N_PY_STUB
 _SECTION: list[str] = []
+_SECTION_DIR: list[Path] = []
+
+
+def probe_copy() -> Path:
+    """The synthetic fixture's summary without its `fixture` field, in a scratch directory outside tests/: a
+    summary analysis/q_predictions.py reads as a probe's, for the tests' registration."""
+    import hashlib
+    d = TN.TG.scratch() / "probe"
+    d.mkdir()
+    summary = json.loads((ROOT / "tests" / "fixtures" / "q_probe_fixture" / "summary.json").read_text())
+    del summary["fixture"]
+    raw = json.dumps(summary).encode()
+    (d / "summary.json").write_bytes(raw)
+    (d / "summary.sha256").write_text(hashlib.sha256(raw).hexdigest() + "  summary.json\n")
+    return d
 
 
 def fixture_section() -> str:
-    """Phase Q's section as analysis/q_predictions.py prints it from the synthetic probe fixture: the kit's
-    registration, until the probe's own is committed."""
+    """Phase Q's section as analysis/q_predictions.py prints it from the synthetic probe fixture's values (a
+    scratch copy without the fixture's flag, `probe_copy`): the kit's registration, until the probe's own is
+    committed."""
+    if _SECTION and not _SECTION_DIR[0].is_dir():
+        # its probe copy went with a module's scratch: printed again
+        _SECTION.clear()
     if not _SECTION:
+        _SECTION_DIR[:] = [probe_copy()]
         p = subprocess.run([TN.PY, str(ROOT / "analysis" / "q_predictions.py"), "--probe",
-                            str(ROOT / "tests" / "fixtures" / "q_probe_fixture"), "--section"],
+                            str(_SECTION_DIR[0]), "--section"],
                            capture_output=True, text=True, timeout=300, cwd=ROOT)
         assert p.returncode == 0, p.stderr
         _SECTION.append(p.stdout)
@@ -944,6 +1184,23 @@ class TheDriverRunsQ1(unittest.TestCase):
         self.assertIn(f"Phase Q pilot's prompts: {','.join(QPL.pilot())}, each arm {QPL.PILOT_REPEATS} times\n", envtxt)
         self.assertIn("kernel log: read by sudo -n journalctl -k before the run\n", envtxt)
         self.assertIn("8 arms, 0 differences", (out / "argv_check.txt").read_text())
+
+    def test_the_pilots_argv_check_runs_with_the_pilots_setting(self):
+        def no_trace(k):
+            f = k.repo / "bench" / "retest_runner.py"
+            old = "    if Q_RUN and LOAD_PILOT:\n        return {**ARM_ENV.get(arm_base(arm), {}), TRACE_ENV: \"1\"}\n"
+            self.assertEqual(f.read_text().count(old), 1)
+            f.write_text(f.read_text().replace(old, ""))
+            k.commit("no trace")
+        k = QDKit()
+        no_trace(k)
+        p, out = self.drive(k, D_RUN=None, D_PILOT="load-q1")
+        self.refused(k, p, out, "an arm's server argv is not the one Phase Q registers: ")
+        self.assertIn("beyond the runner's environment, not {'LLAMA_TRACE': '1'}", p.stderr)
+        k = QDKit()
+        no_trace(k)
+        p, out = self.drive(k, retries={"1": "", "2": ""})
+        self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_the_mode_names(self):
         k = QDKit()

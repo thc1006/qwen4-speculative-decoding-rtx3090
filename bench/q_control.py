@@ -88,7 +88,7 @@ CUDA_TOTAL_MIB = NP.CUDA_MIB
 KERNEL_LOG_CMD = "sudo -n journalctl -k --no-pager -o short-iso --since @{since}"
 XID_WAIT_S = 10                       # the runner's default: run_d.sh sets neither
 PILOT_TIMEOUT_S = 900                 # bench/retest_runner.py's REQUEST_TIMEOUT_DEFAULT
-Q_ROW = ("sampling", "draft_sampling", "q_round", "kn1_excluded", "kn1_why")
+Q_ROW = ("sampling", "draft_sampling", "q_round", "kn1_excluded", "kn1_why", "log_sampling")
 ROW_KEYS = tuple(NC.ROW_KEYS) + Q_ROW
 TYPE = dict(Q.ARMS)                   # each arm's probe type, for its floor
 FLOORS = re.compile(r"accepts at least half the probe's share of drafted tokens for its type: ((?:[a-z0-9]+ "
@@ -170,14 +170,8 @@ def sampling_problems(arm: str, k, text: str, n_rows: int, who: str | None = Non
 
 
 def props_problem(srv: dict) -> str | None:
-    p = srv.get("props_sampling")
-    try:
-        if (abs(float(p["temperature"]) - QP.T1["temperature"]) < 5e-4 and int(p["top_k"]) == QP.T1["top_k"]
-                and abs(float(p["top_p"]) - QP.T1["top_p"]) < 5e-4 and abs(float(p["min_p"]) - QP.T1["min_p"]) < 5e-4):
-            return None
-    except (KeyError, TypeError, ValueError):
-        pass
-    return f"its /props gives the default sampling {p!r}, not the file's {QP.T1}"
+    """The server's /props defaults against the registered ones (bench/q_plan.py `props_problem`)."""
+    return QPL.props_problem(srv.get("props_sampling"))
 
 
 def manifest_problem(man, arms: list[str], want: dict | None, tree: str | None, reg_record: str | None) -> str | None:
@@ -398,6 +392,14 @@ def control(pilot: Path) -> dict:
         repro[f"{arm} {t}"] = "same" if same else "differs"
         if not same:
             why.append(f"{arm} {t}: its text is not the same in the arm's {QPL.PILOT_REPEATS} arm-runs")
+    # the seed's known positive: no log line names a request's seed, so arm 2 (seed 43) must answer some pilot
+    # prompt otherwise than arm 1 (seed 42), the same body but for the seed
+    a1, a2 = QPL.ARMS[0], QPL.ARMS[1]
+    seed_differs = [t for t in tags if texts.get((a1, t)) and texts.get((a2, t))
+                    and set(texts[(a1, t)]).isdisjoint(texts[(a2, t)])]
+    if not seed_differs:
+        why.append(f"arms 1 and 2 answer every pilot prompt alike: nothing shows that seed {QPL.arm_spec(a2)['seed']} "
+                   f"took effect")
     kn3 = None
     arm8 = Q.ARMS[7][0]
     if arm8 in arms:
@@ -412,7 +414,8 @@ def control(pilot: Path) -> dict:
                           "same" if all(h == n[t] for h in mine) else "differs")
     return {"verdict": "fail" if why else "pass", "reasons": why, "pilot": pilot.name,
             "commit": git.group(1) if git else None, "modified": int(git.group(2)) if git else None,
-            "design": design, "counts": counts, "floors": floors, "reproducibility": repro, "kn3_pilot": kn3}
+            "design": design, "counts": counts, "floors": floors, "reproducibility": repro, "kn3_pilot": kn3,
+            "seed_differs": seed_differs}
 
 
 def main(argv: list[str]) -> int:

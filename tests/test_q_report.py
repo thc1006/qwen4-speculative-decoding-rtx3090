@@ -7,9 +7,11 @@ from __future__ import annotations
 import importlib.util
 import math
 import random
+import re
 import statistics as st
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -103,11 +105,11 @@ class TheGates(unittest.TestCase):
         # their instance; a row without the record enters nothing
         tab, units = make()
         f = R.families(tab, 8, units=units)
-        self.assertEqual((f["KN1"]["pairs"], f["KN1"]["not_judged_arms"]), (800, []))
+        self.assertEqual((f["KN1"]["pairs"], f["KN1"]["not_judged_arms"]), (700, []))
         for b in range(8):
             for t in units:
                 tab[(R.ARM[4], b, t)]["server_instance"] = 2
-        self.assertEqual(R.families(tab, 8, units=units)["KN1"]["pairs"], 800)
+        self.assertEqual(R.families(tab, 8, units=units)["KN1"]["pairs"], 700)
         for t in units[:11]:
             for b in range(4, 8):
                 del tab[(R.ARM[3], b, t)]["kn1_excluded"]
@@ -117,13 +119,15 @@ class TheGates(unittest.TestCase):
 
     def test_kn1_at_one_per_cent_holds(self):
         tab, units = make()
-        # 8 of 800 pairs, all in one arm: the pooled 1 % holds
-        for t in units[:8]:
+        # 7 of 700 pairs (arms 1 to 7), all in one arm: the pooled 1 % holds; an eighth fails it
+        for t in units[:7]:
             tab[(R.ARM[6], 0, t)]["content"] = "other"
         f = R.families(tab, 8, units=units)
-        self.assertEqual((f["KN1"]["differ"], f["KN1"]["pairs"]), (8, 800))
+        self.assertEqual((f["KN1"]["differ"], f["KN1"]["pairs"]), (7, 700))
         self.assertFalse(f["KN1"]["failed"])
-        self.assertEqual(f["KN1"]["per_arm"][R.ARM[6]]["differ"], 8)
+        self.assertEqual(f["KN1"]["per_arm"][R.ARM[6]]["differ"], 7)
+        tab[(R.ARM[6], 0, units[7])]["content"] = "other"
+        self.assertTrue(R.families(tab, 8, units=units)["KN1"]["failed"])
 
     def test_a_kn2_failure_withholds_everything(self):
         tab, units = make(gains={2: 1.05})
@@ -316,13 +320,13 @@ class ThePredictions(unittest.TestCase):
     def test_the_fixtures_section_reads(self):
         import subprocess
         sec = subprocess.run([sys.executable, str(ROOT / "analysis" / "q_predictions.py"), "--probe",
-                              str(ROOT / "tests" / "fixtures" / "q_probe_fixture"), "--section"],
+                              str(ROOT / "tests" / "fixtures" / "q_probe_fixture"), "--fixture", "--section"],
                              capture_output=True, text=True, timeout=300).stdout
         reg = R.registered_predictions(sec)
         self.assertEqual(sorted(reg), ["D1", "D2", "G1", "G2", "G3", "G4", "G5", "KN", "R"])
         self.assertEqual(reg["G1"], {"lo": 1.15, "hi": 1.35, "faster": True})
         self.assertFalse(reg["G3"]["faster"])
-        self.assertTrue(reg["R"])
+        self.assertFalse(reg["R"])
         self.assertIsNone(reg["D1"])
 
     def test_a_list_that_does_not_read_once_is_not_scored(self):
@@ -366,6 +370,173 @@ class ThePredictions(unittest.TestCase):
             tab[(R.ARM[6], 0, t)]["content"] = "other"
         s = self.scores(R.families(tab, 8, units=units))
         self.assertEqual(s["KN1 holds"], "wrong")
+
+
+class TheKnownNegativesAsRegistered(unittest.TestCase):
+    def test_arm_8_is_not_in_kn1s_pooled_share(self):
+        tab, units = make()
+        for t in units[:20]:
+            tab[(R.ARM[8], 0, t)]["content"] = "other"
+        f = R.families(tab, 8, units=units)
+        self.assertFalse(f["KN1"]["failed"])
+        self.assertEqual(f["KN1"]["per_arm"][R.ARM[8]]["differ"], 20)
+        self.assertEqual(f["KN1"]["pairs"], 700)
+        for t in units[:20]:
+            tab[(R.ARM[7], 0, t)]["content"] = "other"
+        self.assertTrue(R.families(tab, 8, units=units)["KN1"]["failed"])
+
+    def test_kn2_leaves_out_a_prompt_for_arms_1_and_2_alone(self):
+        tab, units = make()
+        for t in units[:11]:
+            tab[(R.ARM[6], 0, t)]["predicted_n"] = 31
+        f = R.families(tab, 8, units=units)
+        self.assertEqual((f["KN2"]["judged"], f["KN2"]["kept"]), (True, 100))
+        self.assertFalse(f["withheld"])
+        self.assertFalse(f["G"][R.ARM[3]]["judged"])
+        tab, units = make()
+        for t in units[:11]:
+            tab[(R.ARM[2], 0, t)]["predicted_n"] = 31
+        f = R.families(tab, 8, units=units)
+        self.assertFalse(f["KN2"]["judged"])
+        self.assertTrue(f["withheld"])
+
+    def test_kn3_per_prompt(self):
+        tab, units = make()
+        good = {t: R.text_of(tab[(R.ARM[8], 0, t)]) for t in units}
+        k = R.families(tab, 8, units=units, n_texts=good)["KN3"]
+        self.assertEqual((k["status"], k["judged"], k["equal"]), ("holds", 100, 100))
+        # one block's text differs: the prompt differs; one prompt in a hundred holds, two do not
+        tab[(R.ARM[8], 3, units[0])]["content"] = "other"
+        k = R.families(tab, 8, units=units, n_texts=good)["KN3"]
+        self.assertEqual((k["status"], k["differ"]), ("holds", [units[0]]))
+        tab[(R.ARM[8], 5, units[1])]["content"] = "other"
+        f = R.families(tab, 8, units=units, n_texts=good)
+        self.assertEqual(f["KN3"]["status"], "fails")
+        self.assertFalse(f["withheld"])
+        self.assertTrue(f["G"][R.ARM[3]]["judged"])
+        # a prompt with fewer than 5 of 8 blocks, or N's blocks disagreeing, is not judged; more than 10, KN3 too
+        tab, units = make()
+        for t in units[:11]:
+            for b in range(4):
+                del tab[(R.ARM[8], b, t)]
+        k = R.families(tab, 8, units=units, n_texts=good)["KN3"]
+        self.assertEqual((k["status"], k["not_judged"]), ("not judged", 11))
+        tab, units = make()
+        k = R.families(tab, 8, units=units, n_texts={**good, units[0]: None})["KN3"]
+        self.assertEqual((k["status"], k["not_judged"], k["judged"]), ("holds", 1, 99))
+        self.assertEqual(R.families(tab, 8, units=units)["KN3"]["status"], "not judged")
+
+    def test_n_texts_are_shas_of_phase_ns_committed_texts(self):
+        n = R.n_texts()
+        self.assertIsNotNone(n)
+        self.assertEqual(len(n), 100)
+        self.assertTrue(all(v is None or re.fullmatch(r"[0-9a-f]{64}", v) for v in n.values()))
+
+
+class TheFallback(unittest.TestCase):
+    def test_the_fallback_drops_arms_7_and_8_with_m_3_and_d1_at_95(self):
+        tab, units = make()
+        f = R.families(tab, 8, units=units, fallback=True)
+        self.assertNotIn(R.ARM[7], f["G"])
+        self.assertEqual(sorted(f["R"]), ["R1", "R2", "R3"])
+        self.assertEqual(sorted(f["D"]), ["D1"])
+        self.assertEqual((f["R_m"], f["D"]["D1"]["level"]), (3, 0.95))
+        self.assertEqual(f["KN3"]["status"], "not judged")
+        f = R.families(tab, 8, units=units)
+        self.assertEqual((f["R_m"], f["D"]["D1"]["level"], f["G"][R.ARM[3]]["level"], f["KN2"]["level"]),
+                         (4, 0.975, 0.99, 0.99))
+
+    def test_the_design_decides_and_a_flag_that_disagrees_is_refused(self):
+        import contextlib
+        import io
+        with unittest.mock.patch.object(R.q_plan(), "design", lambda: "8x8"), \
+                unittest.mock.patch.object(R, "analyse", lambda run, design: ""), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(R.main(["run", "--fallback"]), 2)
+        self.assertIn("--fallback is the 6x6 design's", err.getvalue())
+        seen = {}
+        with unittest.mock.patch.object(R.q_plan(), "design", lambda: "6x6"), \
+                unittest.mock.patch.object(R, "analyse", lambda run, design: seen.setdefault("d", design) and ""):
+            self.assertEqual(R.main(["run"]), 0)
+        self.assertEqual(seen["d"], "6x6")
+
+
+class TheLevels(unittest.TestCase):
+    """The report's levels and rules are the registration's: analysis/q_predictions.py's, which print them into
+    the section, and the memo's values."""
+
+    def test_each_level(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("q_pred_levels_t", ROOT / "analysis" / "q_predictions.py")
+        Q = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(Q)
+        for name, want in (("KN2_LEVEL", 0.99), ("G_LEVEL", 0.99), ("D_LEVEL", 0.975), ("D_LEVEL_FALLBACK", 0.95),
+                           ("R_ALPHA", 0.025), ("R_M", 4), ("R_M_FALLBACK", 3), ("ELIGIBLE", 1.01)):
+            with self.subTest(name=name):
+                self.assertAlmostEqual(getattr(R, name), want, places=12)
+                self.assertAlmostEqual(getattr(R, name), getattr(Q, name), places=12)
+        self.assertAlmostEqual(R.KN_SHARE, 0.01, places=12)
+        self.assertAlmostEqual(R.MARGIN, 1 / 0.98, places=12)
+        self.assertEqual(R.FALLBACK_DROP, tuple(Q.FALLBACK_DROP))
+
+    def test_holms_order(self):
+        # the smallest p is tried first against alpha / m: 0.006 at 0.025 / 4 rejects, then 0.008 at 0.025 / 3
+        self.assertEqual(R.holm({"R1": 0.008, "R2": 0.006, "R3": 0.5, "R4": 1.0}, 0.025, 4),
+                         {"R1": True, "R2": True, "R3": False, "R4": False})
+
+
+class TheCrashWeights(unittest.TestCase):
+    """Phase N's and I's weighing: a crash not sent weighs none; a crash moved back to a broken stream, whose row
+    counts the sending, weighs none of its own."""
+
+    def att(self, **crash):
+        row = {"usage_prompt_tokens": 500}
+        a = [{"round": "sq1", "arm": R.ARM[4], "block": 0, "tag": "t", "attempt": 1, "instance": 1, "answered": True,
+              "row": row, "crash": None},
+             {"round": "sq1", "arm": R.ARM[4], "block": 0, "tag": "t", "attempt": 1, "instance": 1, "answered": False,
+              "row": None, "crash": {"sent": True, "class": "D", "kernel_log_read": True, "xid_codes": [109],
+                                     "n4_checkpoint": True, **crash}}]
+        R.weigh(a)
+        return a[1]["tokens"]
+
+    def test_a_row_with_no_tokens_weighs_its_prompts(self):
+        a = [{"round": "sq1", "arm": R.ARM[4], "block": b, "tag": "t", "attempt": 1, "instance": 1, "answered": True,
+              "row": row, "crash": None} for b, row in ((0, {"usage_prompt_tokens": 500}), (1, {}))]
+        R.weigh(a)
+        self.assertEqual([x["tokens"] for x in a], [500, 500])
+
+    def test_each_weight(self):
+        self.assertEqual(self.att(), 500)
+        self.assertEqual(self.att(sent=False), 0)
+        self.assertEqual(self.att(found_by="a broken stream"), 0)
+
+
+class TheReportPrints(unittest.TestCase):
+    def test_the_known_negatives_are_scored_with_the_verdicts_withheld_and_not_on_a_material_problem(self):
+        tab, units = make()
+        for t in units[:20]:
+            tab[(R.ARM[6], 0, t)]["content"] = "other"
+        f = R.families(tab, 8, units=units)
+        self.assertTrue(f["withheld"])
+        out = R.report(f, {}, R.score(f, SECTION))
+        self.assertIn("Prediction KN1 holds: wrong", out)
+        self.assertIn("Prediction KN2 holds: correct", out)
+        self.assertIn("Prediction G, R and D: not scored", out)
+        s = dict(R.score(f, SECTION, material=["sq1 target_files hash to x"]))
+        self.assertEqual(s["KN1 holds"], "not scored: sq1 target_files hash to x")
+
+    def test_the_fallbacks_list(self):
+        sec = (SECTION.replace("- G5 (n3p/base): range 1.30 to 1.50; no direction predicted.\n", "")
+               .replace("- D2 (n3p/n3): faster, predicted.\n", "").replace("- KN1, KN2 and KN3 hold.", "- KN1 and KN2 hold."))
+        self.assertIsNone(R.registered_predictions(sec))
+        reg = R.registered_predictions(sec, fallback=True)
+        self.assertIsNotNone(reg)
+        self.assertEqual(sorted(reg), ["D1", "G1", "G2", "G3", "G4", "KN", "R"])
+        self.assertIsNone(R.registered_predictions(SECTION, fallback=True))
+        tab, units = make()
+        s = dict(R.score(R.families(tab, 8, units=units, fallback=True), sec, fallback=True))
+        self.assertNotIn("KN3 holds", s)
+        self.assertNotIn("G5", s)
 
 
 if __name__ == "__main__":

@@ -164,52 +164,39 @@ pilot in every arm where it can (`tests/test_q_control.py`; QH63 to QH81):
 
 ## 6. The report: `analysis/q_report.py`
 
-`python3 analysis/q_report.py RUN_DIR` (`analyse`) and `--retries N RUN_DIR`.
+`python3 analysis/q_report.py RUN_DIR` (`analyse`) and `--retries N RUN_DIR`. The design, and with it the
+fallback (arms 7 and 8 dropped, m 3, D1 alone at 95 %, no KN3), is the one Phase Q's section registers
+(bench/q_plan.py `design`); a `--fallback` flag that disagrees is refused (QH154, QH155).
 
-- The material (`material`): the registered design (bench/q_plan.py
-  `design`); each manifest, the square's and every retry round's, against
-  `manifest_want` (Phase N's settings on Qwen4's file alone, each arm's
-  sampling and draft sampling, no trace, the hang, the square's seed, design
-  and schedule, or a retry round's block and round) and the zeroed crash gate;
-  the prompt file and the build (Phase N's `material_problems`); Qwen4's two
-  files (Phase P's `model_problems`). Any problem withholds every verdict
-  (`gated`) (`TheReportsGates.test_the_material_of_a_run`; QH95 to QH100,
-  QH108).
-- The server gate (`server_problem`, shared with the pilot's control): a
-  request counts only on a server that passes Phase N's checks read for the
-  arm's Phase N arm at its depth (Phase H's: commit, libraries, mapped
-  objects, the argv the report derives, the environment, CPUs, one slot, MTP
-  parameters; then the warm-up, Qwen4's file, its architecture and the draft
-  context), a `-prob` arm's draft sampling checked and read back to greedy
-  first (QH70, QH81, QH89, QH90).
-- `attempts` reads the square and both retry rounds; a request counts under
-  the server gate and Phase I's row rules; each crash is an attempt with the
-  prompt tokens it sent (Phase H's `attempt_tokens`). The table keeps the
-  first counted attempt in round order (QH82 to QH84, QH91).
-- The crash rule (`crash_rule`): Phase I's as Phase N applied it, each MTP arm
-  of arms 3 to 7 against arm 1, its own D and O crashes against the
-  baseline's, weighted by tokens, one-sided exact binomial at 0.05 (Phase G's
-  `crash_rule` and classes); arm 8 has none (memo, KN3). An arm that fails it
-  is not judged, with every comparison that uses it, R taking p = 1
-  (`TheCrashRule`; QH92 to QH94). `crash_classes` lists every crash's class.
-- The per-comparison rule (`families`): not judged when an arm it uses fails
-  the crash rule or cannot be judged under KN1, or when too few prompts are
-  kept; every verdict withheld when the run is off the registration, KN1
-  fails, or KN2 fails or is not judged.
-- `--retries N` lists `ARM BLOCK TAG,...` for the requests with no counted
-  attempt in the rounds before N, skips an arm-run whose round-N directory
-  exists, and refuses when half the square's first attempts fail for one
-  reason a baseline shares (QH85, QH86).
-- KN1 reads each row's `kn1_excluded`; a row without it does not enter (QS15,
-  QH87).
-- The predictions (`registered_predictions`, `score`): every line
-  `analysis/q_predictions.py` prints in the section, each read exactly once.
-  The known negatives on their own status; each G range on the point
-  estimate rounded to two decimals (Phase N's `in_range`) and its "more than
-  1 % faster" on eligibility; R's setting on the decision; D's direction on
-  the verdict. Nothing but the known negatives is scored with the verdicts
-  withheld, and a comparison not judged is not scored (`ThePredictions`;
-  QH101 to QH107).
+- **Whole-run gates** (`gates`, Phase N's and P's read for Phase Q): RUN_COMPLETE; env.txt a run (pilot 0)
+  and not under a pilot directory, run q1, the load pilot's passing control (qload_) at this commit, no
+  tracked file modified, the offsets zeroed and every check of the card the zeroed one, the kernel log read,
+  the build's clone and record, Qwen4's two files; gpu_state_after.txt; no OFFSETS_NOT_RESTORED or
+  STOPPED.txt; no HANG.json, DRIVER_GONE.json, NO_WARMUP.json, LOAD_STOPPED.json or CRASH_GATE_FAILED in any
+  arm-run's directory; one reason common to half the square; each arm-run's record (`record_problems`: the
+  retry rounds' manifests against sq1's files and offsets, the block and repeat, crashes a list, one server
+  record an instance, every log naming Qwen4's file alone, no slot problem, one request in flight). Any gate
+  withholds every verdict; the build's and files' ones (and `material`'s) also leave the known negatives
+  unscored (QH145 to QH151).
+- **The material** (`material`): the registered design; each manifest against `manifest_want`; the prompt
+  file and the build; Qwen4's two files (QH95 to QH100, QH108).
+- **The server gate** (`server_problem`, shared with the pilot's control) (QH70, QH81, QH89, QH90).
+- **Each request's sampling** (`sampling_problem`): its `-lv 4` sampling line, which the runner records as
+  `log_sampling` by the count of tasks launched before it, against its arm's body; its server's /props
+  against the file's sampling and llama.cpp's off switches (bench/q_plan.py `props_problem`). A request off
+  its sampling does not count; the report gives the count and each reason.
+- **Attempts and the crash rule:** tokens weighed as Phase N weighs them (`weigh`: Phase H's
+  `attempt_tokens`, Phase I's `fill_rows` and `sent_once`); arms 3 to 7 against arm 1, own D and O crashes,
+  exact binomial at 0.05; a failing arm not judged with its comparisons (QH91 to QH94, QH143, QH144).
+- **KN1** reads each row's `kn1_excluded` (a retry round's request, a second attempt, a later server, the
+  request after a broken stream), pooled over arms 1 to 7; arm 8 described (QS15, QH87, QH139). **KN2**
+  leaves out a prompt only for arm 1's or arm 2's requests (QH138). **KN3** per prompt against Phase N's
+  committed depth-2 texts, both sides by `text_of`, 5 of 8 blocks (4 of 6), at most 10 prompts not judged;
+  it voids arm 8's items alone (QH135, QH140 to QH142).
+- **The predictions:** every line of the design's list, scored as section 7 says; the known negatives are
+  printed and scored whatever withholds the verdicts (QH101 to QH107, QH152, QH153).
+- **Described:** the requests out of KN1, Phase P's collapses, arm 2's texts against arm 1's, crashes by
+  class, the grader's file when present. The same directory gives the same bytes.
 
 ## Defects this branch fixes in the probe's and the scripts' branches
 
@@ -258,3 +245,6 @@ pilot in every arm where it can (`tests/test_q_control.py`; QH63 to QH81):
   the format the probe's parsers read.
 - The report's predictions: the lines it scores are the section's, which the
   probe's summary decides.
+- The values `/props` gives for llama.cpp's other samplers (bench/q_plan.py
+  `OFF_DEFAULTS`, from common/common.h): the probe's part A records the raw
+  /props, which must show them before the registration.

@@ -234,7 +234,7 @@ class TheQPilotControl(unittest.TestCase):
         for arm in ARMS:
             with self.subTest(arm=arm):
                 srv = (lambda a, fn: lambda d: self.kit.edit(d, a, lambda r: fn(r["servers"][0])))
-                self.fails(srv(arm, lambda s: s["props_sampling"].update(top_k=40)), "its /props gives the default")
+                self.fails(srv(arm, lambda s: s["props_sampling"].update(top_k=40)), "its /props gives top_k 40")
                 self.fails(srv(arm, lambda s: s.update(server_env={})), "does not hold LLAMA_TRACE=1")
                 self.fails(srv(arm, lambda s: s["server_env"].update(GGML_X="1")), "its server's environment shows")
                 flip = "greedy" if arm in PROB else "probabilistic"
@@ -286,10 +286,38 @@ class TheQPilotControl(unittest.TestCase):
                 self.fails(lambda d, a=arm: self.kit.edit(d, a, other, 1),
                            f"{arm} {self.kit.tags[1]}: its text is not the same in the arm's {REPS} arm-runs")
 
+    def test_seed_43_shows_in_the_texts(self):
+        def same(d):
+            for rep in range(REPS):
+                a1 = self.kit.record(ARMS[0], rep, d)
+                self.kit.edit(d, ARMS[1], lambda r: [x.update(text_sha256=y["text_sha256"])
+                                                     for x, y in zip(r["rows"], a1["rows"])], rep)
+        self.fails(same, "arms 1 and 2 answer every pilot prompt alike: nothing shows that seed 43 took effect")
+        self.assertEqual(self.kit.control()["seed_differs"], self.kit.tags)
+
+    def test_every_sampling_default_of_props(self):
+        for key, val in (("repeat_penalty", 1.1), ("presence_penalty", 0.5), ("dry_multiplier", 0.8),
+                         ("xtc_probability", 0.5), ("typical_p", 0.9), ("top_n_sigma", 1.0), ("mirostat", 2),
+                         ("frequency_penalty", None)):
+            with self.subTest(key=key):
+                self.fails(lambda d, k=key, v=val: self.kit.edit(
+                    d, ARMS[3], lambda r: r["servers"][0]["props_sampling"].update({k: v})),
+                    f"its /props gives {key} {val!r}" if val is None else f"its /props gives {key} {val}")
+
     def test_memory_and_the_log(self):
         self.fails(lambda d: self.kit.edit(d, ARMS[3], lambda r: r["load_pilot"].update(peak_mib=23700)),
                    f"{ARMS[3]} rep0: peak 23700 MiB, not at least 512 MiB under")
         self.fails(lambda d: self.kit.edit_log(d, ARMS[4], lambda t: t + "Drafts may degrade\n"), "Drafts may degrade")
+
+
+def fixture_sec() -> str:
+    """The section printed from the fixture itself (`--fixture`): it names a summary under tests/."""
+    import subprocess
+    import sys
+    p = subprocess.run([sys.executable, str(ROOT / "analysis" / "q_predictions.py"), "--probe",
+                        str(ROOT / "tests" / "fixtures" / "q_probe_fixture"), "--fixture", "--section"],
+                       capture_output=True, text=True, timeout=300, cwd=ROOT)
+    return " ".join(p.stdout.split())
 
 
 class TheRegisteredFloors(unittest.TestCase):
@@ -300,7 +328,7 @@ class TheRegisteredFloors(unittest.TestCase):
         sec = " ".join(TQ.fixture_section().split())
         got, why = QC.registered_floors(sec)
         self.assertIsNone(why)
-        summary, _ = QC.Q.read_probe(ROOT / "tests" / "fixtures" / "q_probe_fixture")
+        summary, _ = QC.Q.read_probe(ROOT / "tests" / "fixtures" / "q_probe_fixture", fixture_ok=True)
         for arm, typ in QC.Q.ARMS:
             if typ in QC.Q.MTP_TYPES:
                 want = float(f"{0.5 * summary['C']['types'][typ]['acceptance']:.3f}")
@@ -312,7 +340,8 @@ class TheRegisteredFloors(unittest.TestCase):
                             (re.sub(r"sha256 `[0-9a-f]{64}`, in", "sha256 `" + "0" * 64 + "`, in", sec, count=1),
                              "not the section's"),
                             (sec.replace("for its type:", "for each type:", 1), "does not give the pilot's floors"),
-                            ("", "no `## Phase Q:` section")):
+                            ("", "no `## Phase Q:` section"),
+                            (fixture_sec(), "is a test fixture")):
             with self.subTest(reason=reason):
                 got, why = QC.registered_floors(new)
                 self.assertIsNone(got)

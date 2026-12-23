@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import select
 import shutil
 import signal
 import socket
@@ -1118,6 +1119,85 @@ class TheReadyWait(unittest.TestCase):
         _, servers = f.run(["A-base"])
         self.assertNotIn("start_error", servers[0])
         self.assertIsInstance(servers[0]["ready_s"], float)
+
+
+PROBE_HOLDER = """import importlib.util, os, signal, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("q_probe_holder", sys.argv[1])
+Q = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(Q)
+class RR:
+    PORT, GPU, GRAPH_ENV_NAMES = 1, "0", ()
+    @staticmethod
+    def port_is_free(_):
+        return True
+d = Path(sys.argv[2])
+bypass = sys.argv[3] == "bypass"
+if bypass:
+    Q.launcher = lambda owned: []
+srv = Q.Server(RR, ["sleep", "300"], d / "srv.log", {"PATH": os.environ["PATH"]}, False,
+               owned=None if bypass else d / "owned")
+print(srv.proc.pid, flush=True)
+signal.pause()
+"""
+
+
+class TheProbeKilled(unittest.TestCase):
+    """The probe's servers start as the runner's do (bench/retest_runner.py `own_spawn`): through
+    bench/pdeath_exec.py, recorded, so a probe killed by SIGKILL takes its server with it."""
+
+    def ended(self, fd: int, timeout: float) -> bool:
+        p = select.poll()
+        p.register(fd, select.POLLIN)
+        return bool(p.poll(int(timeout * 1000)))
+
+    def start(self, d: Path, mode: str):
+        script = d / "holder.py"
+        script.write_text(PROBE_HOLDER)
+        p = subprocess.Popen([sys.executable, str(script), str(ROOT / "bench" / "q_probe.py"), str(d), mode],
+                             stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        probe_fd = os.pidfd_open(p.pid)
+        self.addCleanup(os.close, probe_fd)
+        ready, _, _ = select.select([p.stdout], [], [], 60)
+        self.assertTrue(ready, "the probe started no server")
+        line = p.stdout.readline().strip()
+        self.assertTrue(line.isdigit(), f"the probe printed {line!r}, not its server's pid")
+        server_fd = os.pidfd_open(int(line))
+        self.addCleanup(os.close, server_fd)
+        self.addCleanup(lambda: signal.pidfd_send_signal(server_fd, signal.SIGKILL)
+                        if not self.ended(server_fd, 0) else None)
+        return int(line), probe_fd, server_fd
+
+    def test_a_probe_killed_takes_its_server_with_it(self):
+        d = Path(tempfile.mkdtemp())
+        _SCRATCH.append(d)
+        # bypassed: the server outlives its killed probe (the counterexample)
+        _, probe_fd, server_fd = self.start(d, "bypass")
+        signal.pidfd_send_signal(probe_fd, signal.SIGKILL)
+        self.assertTrue(self.ended(probe_fd, 10))
+        self.assertFalse(self.ended(server_fd, 1.0), "the server died without the wrapper")
+        # through the wrapper: recorded before the probe went on, and dead within a second of the probe
+        pid, probe_fd, server_fd = self.start(d, "wrapped")
+        rec = (d / "owned").read_text().split()
+        self.assertEqual((rec[0], rec[2]), (str(pid), "server"))
+        self.assertFalse(self.ended(server_fd, 0.2))
+        signal.pidfd_send_signal(probe_fd, signal.SIGKILL)
+        self.assertTrue(self.ended(probe_fd, 10))
+        self.assertTrue(self.ended(server_fd, 1.0), "the server outlived its probe by more than a second")
+
+    def test_a_server_that_never_records_itself_is_refused_and_killed(self):
+        d = Path(tempfile.mkdtemp())
+        _SCRATCH.append(d)
+        real = Q.launcher
+        with mock.patch.object(Q, "launcher", lambda owned: real(None)), mock.patch.object(Q, "RECORD_WAIT_S", 1.0):
+            with self.assertRaisesRegex(RuntimeError, "did not record itself"):
+                Q.Server(TheStop.RR, ["sleep", "300"], d / "x.log", {"PATH": os.environ["PATH"]}, False,
+                         owned=d / "owned")
+        # recorded: no refusal
+        srv = Q.Server(TheStop.RR, ["sleep", "300"], d / "y.log", {"PATH": os.environ["PATH"]}, False,
+                       owned=d / "owned")
+        self.assertEqual(srv.stop()["signal"], "SIGTERM")
 
 
 class TheSeed(unittest.TestCase):

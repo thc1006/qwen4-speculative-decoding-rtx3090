@@ -149,6 +149,10 @@ from descent import adopted_ancestor  # noqa: E402
 
 # Phase Q: the GGUF header's sampling, as /props gives it for a request that names none
 Q_DEFAULTS = {"temperature": 1.0, "top_k": 20, "top_p": 0.95, "min_p": 0.05}
+# llama.cpp's other sampling defaults, as its /props gives them (common/common.h)
+Q_OTHER = {"repeat_last_n": 64, "repeat_penalty": 1.0, "presence_penalty": 0.0, "frequency_penalty": 0.0,
+           "dry_multiplier": 0.0, "dry_base": 1.75, "xtc_probability": 0.0, "xtc_threshold": 0.1, "typical_p": 1.0,
+           "top_n_sigma": -1.0, "mirostat": 0}
 
 
 def q_word(*parts) -> str:
@@ -326,7 +330,8 @@ def make_handler(sv: Server):
             elif self.path == "/props":
                 out = {"model_path": sv.model, "n_ctx": sv.ctx}
                 if sv.conf.get("q"):
-                    out["default_generation_settings"] = {"params": {**Q_DEFAULTS, **(sv.conf.get("q_props") or {})},
+                    out["default_generation_settings"] = {"params": {**Q_DEFAULTS, **Q_OTHER,
+                                                                     **(sv.conf.get("q_props") or {})},
                                                           "n_ctx": sv.ctx}
                 self.reply(200, out)
             else:

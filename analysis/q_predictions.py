@@ -3,6 +3,7 @@
 
     python3 analysis/q_predictions.py --probe DIR             every registered number, labelled
     python3 analysis/q_predictions.py --probe DIR --section   the registration's section whole
+    ... --fixture                                            read a test fixture too (tests alone)
 
 DIR is a probe directory bench/q_probe.py wrote: its summary.json is read only if its sha256 is
 the one summary.sha256 gives, and the section names both. Every number the section quotes is
@@ -65,6 +66,7 @@ PROMPTS = 100
 ALPHA = 0.05
 G_LEVEL = 1 - ALPHA / 5              # five comparisons
 D_LEVEL = 1 - ALPHA / 2              # two comparisons; D1 alone under the fallback at 1 - ALPHA
+D_LEVEL_FALLBACK = 1 - ALPHA       # D1 alone, under the 6-arm fallback
 R_ALPHA = 0.025                      # Holm, one-sided, family-wise
 R_M, R_M_FALLBACK = 4, 3
 MARGIN = 1 / 0.98                    # N's: depth 2's upper bound against the reference below 0.98
@@ -84,8 +86,10 @@ class Refused(Exception):
 
 
 # ------------------------------------------------------------------ the probe ----
-def read_probe(d: Path) -> tuple[dict, str]:
-    """summary.json, read only if its sha256 is summary.sha256's."""
+def read_probe(d: Path, fixture_ok: bool = False) -> tuple[dict, str]:
+    """summary.json, read only if its sha256 is summary.sha256's. A test fixture, a summary with a `fixture`
+    field or one under tests/, is refused unless `fixture_ok` (the tests' `--fixture`): a synthetic section
+    can never be printed as the registration's."""
     sf, ss = d / "summary.json", d / "summary.sha256"
     if not sf.exists() or not ss.exists():
         raise Refused(f"{d} holds no summary.json and summary.sha256: no probe has run")
@@ -93,7 +97,13 @@ def read_probe(d: Path) -> tuple[dict, str]:
     got = hashlib.sha256(sf.read_bytes()).hexdigest()
     if got != want:
         raise Refused(f"{sf} has sha256 {got}, not summary.sha256's {want}")
-    return json.loads(sf.read_text()), got
+    summary = json.loads(sf.read_text())
+    if not fixture_ok:
+        if "fixture" in summary:
+            raise Refused(f"{sf} is a test fixture (its `fixture` field), not a probe's summary")
+        if d.resolve().is_relative_to((ROOT / "tests").resolve()):
+            raise Refused(f"{d} is under tests/: a fixture, not a probe's directory")
+    return summary, got
 
 
 # ------------------------------------------------------------------ Phase N and P ----
@@ -149,7 +159,9 @@ def sessions() -> dict:
                                              "baseline-u4897f07-mtp1207-think0", "spec-mtpe-n2-u4897f07-mtp1207-think0")]
     ep = two_term(pa[1], pa[0], left_out(pa))
     return {"n_gain": math.exp(en["m"]), "p_gain": math.exp(ep["m"]), "se_n": en["se"],
-            "s": abs(en["m"] - ep["m"]), "vb_mtp_base": en["vb"], "vb_mtp_mtp": e23["vb"],
+            # used as printed: rounded half up to four decimals, the value the section gives
+            "s": float(Decimal(repr(abs(en["m"] - ep["m"]))).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)),
+            "s_unrounded": abs(en["m"] - ep["m"]), "vb_mtp_base": en["vb"], "vb_mtp_mtp": e23["vb"],
             "p_prompts": ep["prompts"]}
 
 
@@ -264,48 +276,84 @@ def comparison(v: dict, vb: float, s: float | None) -> dict:
     se_run_u = math.sqrt(s2u / PROMPTS + vb)
     out = {"centre": math.exp(v["mean_log_ratio"]), "s2": s2, "s2_ucl_chi2": v["ucl_chi2"],
            "s2_ucl_boot": v["ucl_bootstrap"], "s2_max": s2u, "se_probe": v["se_probe"],
-           "se_run": se_run, "se_run_ucl": se_run_u, "n_prompts": v["n_prompts"], "seeds": v["seeds"]}
+           "se_run": se_run, "se_run_ucl": se_run_u, "n_prompts": v["n_prompts"], "seeds": v["seeds"],
+           "s2_between": v.get("between_seed_var")}
     if s is not None:
         w = RANGE_Z * math.sqrt(v["se_probe"] ** 2 + se_run ** 2) + s
         out["lo"], out["hi"] = math.exp(v["mean_log_ratio"] - w), math.exp(v["mean_log_ratio"] + w)
     return out
 
 
+def design_of(choice: tuple) -> str | None:
+    """8x8, 8x6 or 6x6 from the cascade's choice, None for a revision."""
+    return {("8 arms", BLOCKS): "8x8", ("8 arms", FALLBACK_BLOCKS): "8x6",
+            ("6 arms", FALLBACK_BLOCKS): "6x6"}.get(tuple(choice))
+
+
+END_NAMES = ("lo_se_run", "lo_se_run_ucl", "hi_se_run", "hi_se_run_ucl")
+
+
+def ends(c: dict) -> list[tuple[float, float]]:
+    """(an end of the range, a standard error) at both ends and at both variances: where a prediction's
+    probability is read (memo, section 7)."""
+    return [(c[e], c[w]) for e in ("lo", "hi") for w in ("se_run", "se_run_ucl")]
+
+
 def figures(summary: dict, ses: dict, tm: dict) -> dict:
+    """Every planning figure, for the design the cascade chooses: under 6x6 the fallback's comparisons alone
+    (G5, R4 and D2 dropped with arms 7 and 8), Holm's m 3 and D1 at the fallback's level. Every probability of a
+    prediction is read at both ends of its range and at both variances, and a prediction made only when the
+    least of them is at least 0.8."""
     var = summary["C"]["variance"]
     for name in [p for _, p in G_PAIRS + R_PAIRS + D_PAIRS]:
         if not var.get(name):
             raise Refused(f"the probe's summary has no variance for {name}")
-    zg, zd = z_of(G_LEVEL), z_of(D_LEVEL)
-    out: dict = {"G": {}, "R": {}, "D": {}}
-    for lab, name in G_PAIRS:
+    tp = time_plan(summary, tm)
+    design = design_of(tp["choice"])
+    fb = design == "6x6"
+    g_pairs = G_PAIRS[:4] if fb else G_PAIRS
+    r_pairs = R_PAIRS[:3] if fb else R_PAIRS
+    d_pairs = D_PAIRS[:1] if fb else D_PAIRS
+    m = R_M_FALLBACK if fb else R_M
+    d_level = D_LEVEL_FALLBACK if fb else D_LEVEL
+    zg, zd = z_of(G_LEVEL), z_of(d_level)
+    za, zm = z_of(1 - 2 * R_ALPHA), z_of(1 - 2 * R_ALPHA / m)
+    out: dict = {"G": {}, "R": {}, "D": {}, "design": design, "R_m": m, "D_level": d_level}
+    for lab, name in g_pairs:
         c = comparison(var[name], ses["vb_mtp_base"], ses["s"])
         c["p_faster"] = {f"{end}_{which}": p_above(c[end], c[which], ELIGIBLE, zg)
                          for end in ("lo", "hi") for which in ("se_run", "se_run_ucl")}
         c["predicted_faster"] = min(c["p_faster"].values()) >= VERDICT_P
+        c["half_width"] = {w: zg * c[w] for w in ("se_run", "se_run_ucl")}
         out["G"][lab] = dict(c, pair=name)
-    for lab, name in R_PAIRS:
-        c = comparison(var[name], ses["vb_mtp_mtp"], None)
-        za, zm = z_of(1 - 2 * R_ALPHA), z_of(1 - 2 * R_ALPHA / R_M)
-        c["p_reject_alpha"] = max(p_above(c["centre"], c[w], MARGIN, za) for w in ("se_run", "se_run_ucl"))
-        c["p_reject_first"] = min(p_above(c["centre"], c[w], MARGIN, zm) for w in ("se_run", "se_run_ucl"))
+    for lab, name in r_pairs:
+        c = comparison(var[name], ses["vb_mtp_mtp"], ses["s"])
+        c["p_reject_each"] = [p_above(x, se, MARGIN, za) for x, se in ends(c)]
+        c["p_reject_alpha"] = max(c["p_reject_each"])
+        c["p_reject_first"] = min(p_above(x, se, MARGIN, zm) for x, se in ends(c))
+        c["half_width"] = {w: za * c[w] for w in ("se_run", "se_run_ucl")}
         out["R"][lab] = dict(c, pair=name)
     tot = sum(c["p_reject_alpha"] for c in out["R"].values())
     out["R_any_reject_bound"] = tot
-    out["setting_predicted"] = "depth 2 greedy stays" if tot <= 1 - VERDICT_P else None
-    for lab, name in D_PAIRS:
-        c = comparison(var[name], ses["vb_mtp_mtp"], None)
-        c["p_faster"] = min(p_above(c["centre"], c[w], 1.0, zd) for w in ("se_run", "se_run_ucl"))
-        c["p_slower"] = min(p_below(c["centre"], c[w], 1.0, zd) for w in ("se_run", "se_run_ucl"))
+    # depth 2 greedy stays: no rejection (Bonferroni's bound on any, at the unadjusted level, the largest
+    # probability over the ends and variances) and depth 2 eligible in G, each with probability 0.8 or more
+    stays = tot <= 1 - VERDICT_P and out["G"]["G2"]["predicted_faster"]
+    out["setting_predicted"] = "depth 2 greedy stays" if stays else None
+    for lab, name in d_pairs:
+        c = comparison(var[name], ses["vb_mtp_mtp"], ses["s"])
+        c["p_faster_each"] = [p_above(x, se, 1.0, zd) for x, se in ends(c)]
+        c["p_slower_each"] = [p_below(x, se, 1.0, zd) for x, se in ends(c)]
+        c["p_faster"], c["p_slower"] = min(c["p_faster_each"]), min(c["p_slower_each"])
         c["predicted"] = ("faster" if c["p_faster"] >= VERDICT_P else
                           "slower" if c["p_slower"] >= VERDICT_P else None)
+        c["half_width"] = {w: zd * c[w] for w in ("se_run", "se_run_ucl")}
         out["D"][lab] = dict(c, pair=name)
     aa = summary["C"]["kn_aa"]
     s2a = max(aa["within_seed_var"], aa["ucl_chi2"], aa["ucl_bootstrap"])
     out["KN2_half_width"] = A.t_quantile(1 - (1 - KN2_LEVEL) / 2, PROMPTS - 1) * math.sqrt(
         s2a / PROMPTS + ses["vb_mtp_base"])
     out["floors"] = {t: FLOOR_SHARE * summary["C"]["types"][t]["acceptance"] for t in MTP_TYPES}
-    out["time"] = time_plan(summary, tm)
+    out["time"] = tp
     out["gap"] = {"def": tm["gap_def"], "alt": tm["gap_alternatives"], "check": tm["p_check"]}
     return out
 
@@ -348,7 +396,8 @@ def labelled(v: dict, ses: dict, probe_sha: str) -> list[str]:
     """Every number, one labelled line each: the census reads the section's against these."""
     L = [f"probe summary sha256: {probe_sha}",
          f"session N depth-2 gain: {ses['n_gain']:.4f}", f"session P depth-2 gain: {ses['p_gain']:.4f}",
-         f"session allowance s: {ses['s']:.4f}", f"se_N: {ses['se_n']:.5f}",
+         f"session allowance s: {ses['s']:.4f}", f"session allowance s, unrounded: {ses['s_unrounded']:.6f}",
+         f"se_N: {ses['se_n']:.5f}",
          f"N block term, MTP against baseline: {ses['vb_mtp_base']:.3g}",
          f"N block term, MTP against MTP: {ses['vb_mtp_mtp']:.3g}"]
     for fam in ("G", "R", "D"):
@@ -356,17 +405,28 @@ def labelled(v: dict, ses: dict, probe_sha: str) -> list[str]:
             L += [f"{lab} pair: {c['pair']}", f"{lab} centre: {c['centre']:.4f}", f"{lab} sigma2: {c['s2']:.6f}",
                   f"{lab} sigma2 UCL chi2: {c['s2_ucl_chi2']:.6f}", f"{lab} sigma2 UCL bootstrap: {c['s2_ucl_boot']:.6f}",
                   f"{lab} se_probe: {c['se_probe']:.5f}", f"{lab} se_run: {c['se_run']:.5f}",
-                  f"{lab} se_run at the UCL: {c['se_run_ucl']:.5f}"]
+                  f"{lab} se_run at the UCL: {c['se_run_ucl']:.5f}",
+                  f"{lab} between-seed component: "
+                  + ("none (one seed)" if c.get("s2_between") is None else f"{c['s2_between']:.6f}"),
+                  f"{lab} half-width at its level: {c['half_width']['se_run']:.5f}, at the UCL "
+                  f"{c['half_width']['se_run_ucl']:.5f}"]
             if fam == "G":
                 L += [f"{lab} range: {c['lo']:.4f} to {c['hi']:.4f}",
                       f"{lab} range rounded: {round2(c['lo'])} to {round2(c['hi'])}",
+                      *[f"{lab} probability of faster, {k}: {p:.3f}" for k, p in c["p_faster"].items()],
                       f"{lab} lowest probability of faster: {min(c['p_faster'].values()):.3f}",
                       f"{lab} direction predicted: {'yes' if c['predicted_faster'] else 'no'}"]
             if fam == "R":
-                L += [f"{lab} probability shown more than 2 % faster at alpha: {c['p_reject_alpha']:.3f}",
+                L += [f"{lab} range: {c['lo']:.4f} to {c['hi']:.4f}",
+                      *[f"{lab} probability shown more than 2 % faster at alpha, {e}: {p:.3f}"
+                        for e, p in zip(END_NAMES, c["p_reject_each"])],
+                      f"{lab} probability shown more than 2 % faster at alpha: {c['p_reject_alpha']:.3f}",
                       f"{lab} probability at Holm's first step: {c['p_reject_first']:.3f}"]
             if fam == "D":
-                L += [f"{lab} probability faster: {c['p_faster']:.3f}", f"{lab} probability slower: {c['p_slower']:.3f}",
+                L += [f"{lab} range: {c['lo']:.4f} to {c['hi']:.4f}",
+                      *[f"{lab} probability faster, {e}: {p:.3f}" for e, p in zip(END_NAMES, c["p_faster_each"])],
+                      *[f"{lab} probability slower, {e}: {p:.3f}" for e, p in zip(END_NAMES, c["p_slower_each"])],
+                      f"{lab} probability faster: {c['p_faster']:.3f}", f"{lab} probability slower: {c['p_slower']:.3f}",
                       f"{lab} direction predicted: {c['predicted'] or 'none'}"]
     L += [f"R bound on any rejection: {v['R_any_reject_bound']:.3f}",
           f"setting predicted: {v['setting_predicted'] or 'not predicted'}",
@@ -387,7 +447,8 @@ def labelled(v: dict, ses: dict, probe_sha: str) -> list[str]:
           "margin: 1/0.98, N's depth rule", f"limit hours: {LIMIT_H:.1f}",
           f"sampling at temperature {QP.T1['temperature']}: top_k {QP.T1['top_k']}, top_p {QP.T1['top_p']}, "
           f"min_p {QP.T1['min_p']}", f"verdict probability: {VERDICT_P}",
-          f"levels: G {G_LEVEL}, D {D_LEVEL}, KN2 {KN2_LEVEL}, eligibility {ELIGIBLE}, range z {RANGE_Z}"]
+          f"levels: G {G_LEVEL}, D {D_LEVEL} ({D_LEVEL_FALLBACK} under the fallback), KN2 {KN2_LEVEL}, "
+          f"eligibility {ELIGIBLE}, range z {RANGE_Z}"]
     return L
 
 
@@ -397,7 +458,12 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str) -> str:
     t1 = QP.T1
     choice = tp["choice"]
     design = (f"{choice[0]} in {choice[1]} blocks" if choice[1] else "a revision before registration")
-    arms = "\n".join(f"{i}. `{a}`" for i, (a, _) in enumerate(ARMS, 1))
+    fb = v["design"] == "6x6"
+    run_arms = [(a, t) for a, t in ARMS if not (fb and a in FALLBACK_DROP)]
+    arms = "\n".join(f"{i}. `{a}`" for i, (a, _) in enumerate(run_arms, 1))
+    square = {"8x8": "One 8 x 8 Williams square", "8x6": "The first six rows of one 8 x 8 Williams square (its "
+              "position and carryover balance lost)", "6x6": "One 6 x 6 Williams square over the fallback's six "
+              "arms"}.get(v["design"], "One 8 x 8 Williams square")
     P = []
     P.append(HEADING)
     P.append("Registered before any Phase Q data: no Phase Q run or load pilot had taken place when this was "
@@ -414,38 +480,61 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str) -> str:
              "default sampling: (G) MTP at depths 1, 2 and 3 with greedy drafts and at depths 2 and 3 with "
              "probabilistic drafts against no speculation; (R) whether another of them is more than 2 % faster than "
              "depth 2 with greedy drafts, the setting; (D) probabilistic against greedy drafts at depths 2 and 3.")
-    P.append("**Arms.** Eight, in one invocation of the driver:\n\n" + arms + "\n\nArms 1 to 7 send temperature "
-             f"{t1['temperature']}, top_k {t1['top_k']}, top_p {t1['top_p']}, min_p {t1['min_p']} and seed 42 (arm 2 "
-             "seed 43) in every request and the warm-up; arm 8 sends Phase N's body. A `-prob` arm differs from its "
-             "greedy partner only in `--spec-draft-sampling probabilistic`.")
-    P.append(f"**Schedule.** One 8 x 8 Williams square, the runner's rows shuffled with `random.Random({SEED})`. "
+    if fb:
+        P.append("**Arms.** Six, in one invocation of the driver (the fallback: arm 7, depth 3 with probabilistic "
+                 "drafts, and arm 8, depth 2 at temperature 0, dropped):\n\n" + arms + "\n\nEvery arm sends "
+                 f"temperature {t1['temperature']}, top_k {t1['top_k']}, top_p {t1['top_p']}, min_p {t1['min_p']} and "
+                 "seed 42 (arm 2 seed 43) in every request and the warm-up. A `-prob` arm differs from its greedy "
+                 "partner only in `--spec-draft-sampling probabilistic`.")
+    else:
+        P.append("**Arms.** Eight, in one invocation of the driver:\n\n" + arms + "\n\nArms 1 to 7 send temperature "
+                 f"{t1['temperature']}, top_k {t1['top_k']}, top_p {t1['top_p']}, min_p {t1['min_p']} and seed 42 "
+                 "(arm 2 seed 43) in every request and the warm-up; arm 8 sends Phase N's body. A `-prob` arm "
+                 "differs from its greedy partner only in `--spec-draft-sampling probabilistic`.")
+    P.append(f"**Schedule.** {square}, the runner's rows shuffled with `random.Random({SEED})`. "
              f"The design is {design}, by the cascade fixed before the probe: 8 arms in 8 blocks would take "
              f"{tp['run_h']['8x8']:.2f} h, 8 arms in 6 blocks {tp['run_h']['8x6']:.2f} h, and 6 arms (arms 7 and 8 "
              f"dropped) in 6 blocks {tp['run_h']['6x6']:.2f} h, against a planning limit of {LIMIT_H:.1f} h. An "
              "overrunning run finishes, its retry rounds included.")
     P.append("**Rules.** Phase I's crash classes and rule as Phase N applied them, per-request resume and two retry "
-             f"rounds. A request unanswered within {NPRED.HANG_S} s while its server lives is a hang. A prompt is left out of "
-             "every comparison if any counted request of arms 1 to 7 fails Phase A's 32-token or ending rule; a "
-             "prompt kept needs 5 of 8 blocks (4 of 6); a comparison is judged with at most 10 prompts left out.")
+             f"rounds. A request unanswered within {NPRED.HANG_S} s while its server lives is a hang. A request counts only "
+             "when its `-lv 4` sampling line is its arm's body's and its server's `/props` gives the file's sampling "
+             "and llama.cpp's other samplers off. A prompt is left out of every comparison of G, R and D if any "
+             f"counted request of arms 1 to {6 if fb else 7} fails Phase A's 32-token or ending rule, and out of KN2 "
+             "if a counted request of arm 1 or arm 2 does; a prompt kept needs 5 of 8 blocks (4 of 6), which is "
+             "not Phase N's rule (three quarters of the blocks, rounded up); a comparison is judged with at most 10 "
+             "prompts left out.")
     P.append("**Known negatives.** KN1: within each arm, a prompt's texts across the blocks. A request sent in a "
              "retry round, at a second attempt or on any server after its arm-run's first does not enter it, and "
              "with it every later request of that arm-run; the runner records each request's standing "
-             "(`kn1_excluded`). At most 1 % of judged pairs may differ, pooled. A real failure withholds every verdict; an arm that cannot be judged withholds only itself and "
-             f"the comparisons that use it. KN2: arm 2 against arm 1 at {KN2_LEVEL}, a closed interval that must "
-             "contain 1; a failure, or KN2 not judged, withholds every verdict. KN3: arm 8's texts against Phase "
-             "N's; not a gate.")
-    P.append(f"**Families.** G at {G_LEVEL}: arms 3 to 7 against arm 1, eligible above {ELIGIBLE}. R: arms 3, 5, 6 "
-             "and 7 against arm 4, each a one-sided t test of the mean log ratio against ln(1/0.98), "
-             f"Welch-Satterthwaite degrees of freedom; Holm at a family-wise {R_ALPHA} with m {R_M} fixed "
-             f"({R_M_FALLBACK} under the fallback), a comparison not judged taking p 1. D at {D_LEVEL}: D1 arm 6 over "
-             "arm 4, D2 arm 7 over arm 5.")
+             "(`kn1_excluded`); so does the request after a stream broken on a live server. At most 1 % of judged "
+             f"pairs may differ, pooled over arms 1 to {6 if fb else 7}"
+             + ("" if fb else " (arm 8, at temperature 0, has KN3 for its own check)") + ". A real failure "
+             "withholds every verdict; an arm that cannot be judged withholds only itself and the comparisons that "
+             f"use it. KN2: arm 2 against arm 1 at {KN2_LEVEL}, a closed interval that must contain 1; a failure, or "
+             "KN2 not judged, withholds every verdict."
+             + ("" if fb else " KN3: per prompt, arm 8's texts in the blocks where it counted against Phase N's "
+                "depth-2 text, at least 99 % of judged prompts equal; not a gate: a failure voids arm 8's own items "
+                "alone."))
+    if fb:
+        P.append(f"**Families.** G at {G_LEVEL}: arms 3 to 6 against arm 1, eligible above {ELIGIBLE}. R: arms 3, 5 "
+                 "and 6 against arm 4, each a one-sided t test of the mean log ratio against ln(1/0.98), "
+                 f"Welch-Satterthwaite degrees of freedom; Holm at a family-wise {R_ALPHA} with m {R_M_FALLBACK} "
+                 f"fixed, a comparison not judged taking p 1. D at {D_LEVEL_FALLBACK}: D1 arm 6 over arm 4 alone.")
+    else:
+        P.append(f"**Families.** G at {G_LEVEL}: arms 3 to 7 against arm 1, eligible above {ELIGIBLE}. R: arms 3, 5, "
+                 "6 and 7 against arm 4, each a one-sided t test of the mean log ratio against ln(1/0.98), "
+                 f"Welch-Satterthwaite degrees of freedom; Holm at a family-wise {R_ALPHA} with m {R_M} fixed, a "
+                 f"comparison not judged taking p 1. D at {D_LEVEL}: D1 arm 6 over arm 4, D2 arm 7 over arm 5.")
     P.append("**Decision.** For requests at the file's default sampling: among the alternatives Holm shows more "
              "than 2 % faster that are eligible in G, the one with the highest estimate; else depth 2 with greedy "
-             "drafts if eligible; else the eligible arm with the highest estimate; else no speculation. With the "
-             "verdicts withheld, or arm 4 not judged, the setting is unchanged and no decision is made.")
+             "drafts if eligible; else the eligible arm with the highest estimate; else no speculation. Equal "
+             "estimates go to the first in R's order (arms 3, 5, 6, 7). With the verdicts withheld, or arm 4 not "
+             "judged, the setting is unchanged and no decision is made.")
     lines = ["**Predictions.** Each range is the probe's centre times exp(+/- (1.96 sqrt(se_probe^2 + se_run^2) + "
              f"s)), with s {ses['s']:.4f} the difference of Phase N's and Phase P's depth-2 gains on identical text; "
-             "a direction is predicted where its probability is at least 0.8 at both ends and at both variances.", ""]
+             "a direction, or the setting, is predicted where its probability is at least 0.8 at both ends of every "
+             "range it uses and at both variances; the setting also needs depth 2's eligibility predicted.", ""]
     for lab, c in g.items():
         lines.append(f"- {lab} ({c['pair']}): range {round2(c['lo'])} to {round2(c['hi'])}; "
                      + ("more than 1 % faster, predicted." if c["predicted_faster"] else "no direction predicted."))
@@ -454,7 +543,7 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str) -> str:
     for lab, c in d.items():
         lines.append(f"- {lab} ({c['pair']}): " + (f"{c['predicted']}, predicted." if c["predicted"]
                                                     else "no direction predicted."))
-    lines.append("- KN1, KN2 and KN3 hold.")
+    lines.append("- KN1 and KN2 hold." if fb else "- KN1, KN2 and KN3 hold.")
     P.append("\n".join(lines))
     P.append(f"**Size and precision.** KN2's half-width on the log scale is {v['KN2_half_width']:.4f}. Each G "
              "comparison's standard error, at the probe's variance and at its larger upper limit: "
@@ -462,10 +551,11 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str) -> str:
     P.append("**Load pilot.** Each arm twice, two arm-runs on two servers, each on Phase N's pilot prompts, with N's "
              "checks and `LLAMA_TRACE=1`: the accepted-draft lines live on every MTP server and absent on every "
              "baseline, no restore line; every request's `-lv 4` sampling line its arm's sampling, and every server's "
-             "`/props` the file's defaults; each prompt's text the same in an arm's two arm-runs. Each MTP arm of "
-             "arms 3 to 7 accepts at least half the probe's share of drafted tokens for its type: "
-             + ", ".join(f"{t} {f:.3f}" for t, f in v["floors"].items())
-             + "; arm 8 at least Phase N's pilot floor at depth 2.")
+             "`/props` the file's defaults; each prompt's text the same in an arm's two arm-runs; arm 2's text other than "
+             f"arm 1's on some prompt. Each MTP arm of arms 3 to {6 if fb else 7} accepts at least half the probe's "
+             "share of drafted tokens for its type: "
+             + ", ".join(f"{t} {f:.3f}" for t, f in v["floors"].items() if not (fb and t == "n3p"))
+             + ("." if fb else "; arm 8 at least Phase N's pilot floor at depth 2."))
     P.append("**Not in this phase.** Another temperature; thinking off; depth 4; requests in flight; the old file.")
     return "\n\n".join(P) + "\n"
 
@@ -476,7 +566,7 @@ def main(argv: list[str]) -> int:
         return 2
     d = Path(argv[argv.index("--probe") + 1])
     try:
-        summary, sha = read_probe(d)
+        summary, sha = read_probe(d, fixture_ok="--fixture" in argv)
         ses, tm = sessions(), times()
         v = figures(summary, ses, tm)
     except Refused as e:

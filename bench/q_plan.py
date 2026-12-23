@@ -100,15 +100,47 @@ def balance_problems(rows: list[list[str]], arms) -> list[str]:
     return bad
 
 
+# llama.cpp's sampling switches a request of Phase Q names none of, each at its "off" value
+# (common/common.h, common_params_sampling): /props must give these, so that nothing but the arm's body samples
+OFF_DEFAULTS = {"repeat_penalty": 1.0, "presence_penalty": 0.0, "frequency_penalty": 0.0, "dry_multiplier": 0.0,
+                "xtc_probability": 0.0, "typical_p": 1.0, "top_n_sigma": -1.0, "mirostat": 0}
+PROPS_KEYS = ("temperature", "top_k", "top_p", "min_p", *OFF_DEFAULTS)
+
+
+def props_problem(props: dict | None) -> str | None:
+    """Why a server's /props defaults are not the file's sampling (bench/q_probe.py's T1) and llama.cpp's off
+    switches (OFF_DEFAULTS), or None."""
+    want = {**QP.T1, **OFF_DEFAULTS}
+    p = props if isinstance(props, dict) else {}
+    bad = []
+    for k, v in want.items():
+        try:
+            if abs(float(p[k]) - float(v)) > 5e-4:
+                bad.append(f"{k} {p[k]}")
+        except (KeyError, TypeError, ValueError):
+            bad.append(f"{k} {p.get(k)!r}")
+    return f"its /props gives {', '.join(bad)}, not the registered defaults" if bad else None
+
+
 DESIGNS = ("8x8", "8x6", "6x6")
 DESIGN = re.compile(r"The design is (\d+) arms in (\d+) blocks")
 
 
 def section(text: str | None = None) -> str:
-    """Phase Q's section of PREREGISTRATION.md, its lines joined; empty when there is none."""
+    """Phase Q's section of PREREGISTRATION.md, its lines joined; empty when there is none. Refused when its
+    heading is not analysis/q_predictions.py's HEADING exactly, when there are two, or when it names a probe
+    summary under tests/ (a fixture's section is never the registration)."""
     text = (ROOT / N.PREREG).read_text(encoding="utf-8") if text is None else text
+    heads = re.findall(r"^## Phase Q:.*$", text, re.M)
+    if not heads:
+        return ""
+    if heads != [Q.HEADING]:
+        raise Refused(f"Phase Q's section heading is {heads}, not analysis/q_predictions.py's {Q.HEADING!r} once")
     m = re.search(r"^## Phase Q:.*?(?=^## |\Z)", text, re.M | re.S)
-    return re.sub(r"\s+", " ", m.group(0)) if m else ""
+    sec = re.sub(r"\s+", " ", m.group(0))
+    if re.search(r"`summary\.json` \(sha256 `[0-9a-f]{64}`, in `tests/", sec):
+        raise Refused("Phase Q's section names a probe summary under tests/: a fixture's, never the registration")
+    return sec
 
 
 def design(text: str | None = None) -> str:
