@@ -8899,3 +8899,56 @@ mean over its blocks.
 phases. Each verdict is a statement about the new file at depth 2 on Phase N's
 build; the README's setting for thinking off and requests in flight, the old
 file at depth 1, stands and was not run here.
+
+## Phase Q: MTP at the file's default sampling, on Phase N's build
+
+Registered before any Phase Q data: no Phase Q run or load pilot had taken place when this was first committed. Its probe had run (`bench/q_probe.py`), and every planning figure below is printed by `analysis/q_predictions.py` from the probe's `summary.json` (sha256 `13adcd0ac657634cf0425b096dc0b9781019fb7674a379318c8c142adb104a66`, in `results/probe/qprobe_20261223_201353`) and Phase N's, Phase P's and Phase I's committed records; `python3 analysis/q_predictions.py --probe <dir> --section` prints this section whole.
+
+**Why.** Every phase so far sent temperature 0. This file's GGUF sets the server's default sampling to temperature 1.0, top_k 20 and top_p 0.95, and llama.cpp adds min_p 0.05: a request that names no sampling runs with them. This phase asks what MTP gains there, at which draft depth, and with which draft sampling.
+
+**Questions.** On Phase N's build, file and argv, at stock clocks and 420 W, on Phase H's 100 prompts with responses of up to 2,048 tokens, streamed, one request at a time, thinking on, at the file's default sampling: (G) MTP at depths 1, 2 and 3 with greedy drafts and at depths 2 and 3 with probabilistic drafts against no speculation; (R) whether another of them is more than 2 % faster than depth 2 with greedy drafts, the setting; (D) probabilistic against greedy drafts at depths 2 and 3.
+
+**Arms.** Eight, in one invocation of the driver:
+
+1. `baseline-u4897f07-mtp1207-t1`
+2. `baseline-u4897f07-mtp1207-t1-s43`
+3. `spec-mtpe-n1-u4897f07-mtp1207-t1`
+4. `spec-mtpe-n2-u4897f07-mtp1207-t1`
+5. `spec-mtpe-n3-u4897f07-mtp1207-t1`
+6. `spec-mtpe-n2-u4897f07-mtp1207-t1-prob`
+7. `spec-mtpe-n3-u4897f07-mtp1207-t1-prob`
+8. `spec-mtpe-n2-u4897f07-mtp1207`
+
+Arms 1 to 7 send temperature 1.0, top_k 20, top_p 0.95, min_p 0.05 and seed 42 (arm 2 seed 43) in every request and the warm-up; arm 8 sends Phase N's body. A `-prob` arm differs from its greedy partner only in `--spec-draft-sampling probabilistic`.
+
+**Schedule.** One 8 x 8 Williams square, the runner's rows shuffled with `random.Random(20261230)`. The design is 8 arms in 8 blocks, by the cascade fixed before the probe: 8 arms in 8 blocks would take 9.28 h, 8 arms in 6 blocks 6.96 h, and 6 arms (arms 7 and 8 dropped) in 6 blocks 5.33 h, against a planning limit of 10.0 h. An overrunning run finishes, its retry rounds included.
+
+**Rules.** Phase I's crash classes and rule as Phase N applied them, per-request resume and two retry rounds. A request unanswered within 120 s while its server lives is a hang. A request counts only when its `-lv 4` sampling line is its arm's body's and its server's `/props` gives the file's sampling and llama.cpp's other samplers off. A prompt is left out of every comparison of G, R and D if any counted request of arms 1 to 7 fails Phase A's 32-token or ending rule, and out of KN2 if a counted request of arm 1 or arm 2 does; a prompt kept needs 5 of 8 blocks (4 of 6), which is not Phase N's rule (three quarters of the blocks, rounded up); a comparison is judged with at most 10 prompts left out.
+
+**Known negatives.** KN1: within each arm, a prompt's texts across the blocks. A request sent in a retry round, at a second attempt or on any server after its arm-run's first does not enter it, and with it every later request of that arm-run; the runner records each request's standing (`kn1_excluded`); so does every request of an arm-run after a stream broken on a live server. At most 1 % of judged pairs may differ, pooled over arms 1 to 7 (arm 8, at temperature 0, has KN3 for its own check). A real failure withholds every verdict; an arm that cannot be judged withholds only itself and the comparisons that use it. KN2: arm 2 against arm 1 at 0.99, a closed interval that must contain 1; a failure, or KN2 not judged, withholds every verdict. KN3: per prompt, arm 8's texts in the blocks where it counted against Phase N's depth-2 text, at least 99 % of judged prompts equal; not a gate: a failure voids arm 8's own items alone.
+
+**Families.** G at 0.99: arms 3 to 7 against arm 1, eligible above 1.01. R: arms 3, 5, 6 and 7 against arm 4, each a one-sided t test of the mean log ratio against ln(1/0.98), Welch-Satterthwaite degrees of freedom; Holm at a family-wise 0.025 with m 4 fixed, a comparison not judged taking p 1. D at 0.975: D1 arm 6 over arm 4, D2 arm 7 over arm 5.
+
+**A request's predecessor (#34210).** The probe's known positive for it, a cold server against a warmed one with greedy drafts under the issue's reproduction, differed on none of 5 prompts, so by the probe's rule, written before it ran, its readings of a predecessor's effect are reported as uninformative. The same predecessor twice gave the same text in 15 of 15 pairs. Of the 5 prompts, the text differed between a cold server and a warmed one, after another predecessor, and between all the prompts before it in the file's order and the one before it alone, on 5, 5 and 5 with probabilistic drafts at depth 2, on 0, 0 and 0 with greedy drafts at depth 2 and temperature 1.0 and on 0, 0 and 0 at depth 2 and temperature 0. These counts are stated beside that rule, not under it. In the run every prompt follows the same one in every block, the first the warm-up, so KN1 compares texts under one order, and an arm whose text depends on its predecessor gives its texts, and rates, for that order.
+
+**Activity on the host during the probe** (its `HOST_ACTIVITY.txt`). The probe is not a measurement of record; its rates and lengths feed the planning figures. The operator's agent session made 87 tool calls while it ran, from 21:15:05 to 21:24:52 (UTC+8) on 2026-12-23, reading and editing files on the host, with no test, script or benchmark started (the session's logs, not in this repository). In that time part C ran its depth-3 servers at seed 42, greedy and probabilistic, and part D, which compares texts alone, its servers. Nothing was run again.
+
+**Decision.** For requests at the file's default sampling: among the alternatives Holm shows more than 2 % faster that are eligible in G, the one with the highest estimate; else depth 2 with greedy drafts if eligible; else the eligible arm with the highest estimate; else no speculation. Equal estimates go to the first in R's order (arms 3, 5, 6, 7). With the verdicts withheld, or arm 4 not judged, the setting is unchanged and no decision is made.
+
+**Predictions.** Each range is the probe's centre times exp(+/- (1.96 sqrt(se_probe^2 + se_run^2) + s)), with s 0.0044 the difference of Phase N's and Phase P's depth-2 gains on identical text; a direction, or the setting, is predicted where its probability is at least 0.8 at both ends of every range it uses and at both variances; the setting also needs depth 2's eligibility predicted.
+
+- G1 (n1/base): range 1.26 to 1.35; more than 1 % faster, predicted.
+- G2 (n2/base): range 1.33 to 1.49; more than 1 % faster, predicted.
+- G3 (n3/base): range 1.28 to 1.50; more than 1 % faster, predicted.
+- G4 (n2p/base): range 1.36 to 1.52; more than 1 % faster, predicted.
+- G5 (n3p/base): range 1.29 to 1.50; more than 1 % faster, predicted.
+- R: the setting is not predicted.
+- D1 (n2p/n2): no direction predicted.
+- D2 (n3p/n3): no direction predicted.
+- KN1, KN2 and KN3 hold.
+
+**Size and precision.** KN2's half-width on the log scale is 0.0033. Each G comparison's standard error, at the probe's variance and at its larger upper limit: G1 0.00622 and 0.00848; G2 0.01132 and 0.01548; G3 0.01610 and 0.02205; G4 0.01085 and 0.01484; G5 0.01464 and 0.02004.
+
+**Load pilot.** Each arm twice, two arm-runs on two servers, each on Phase N's pilot prompts, with N's checks and `LLAMA_TRACE=1`: the accepted-draft lines live on every MTP server and absent on every baseline, no restore line; every request's `-lv 4` sampling line its arm's sampling, and every server's `/props` the file's defaults; each prompt's text the same in an arm's two arm-runs; arm 2's text other than arm 1's on some prompt. Each MTP arm of arms 3 to 7 accepts at least half the probe's share of drafted tokens for its type: n1 0.347, n2 0.278, n3 0.224, n2p 0.290, n3p 0.233; arm 8 at least Phase N's pilot floor at depth 2.
+
+**Not in this phase.** Another temperature; thinking off; depth 4; requests in flight; the old file.
