@@ -757,7 +757,7 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
              "having read one; otherwise it is reported with its reason and not run again under this text. A run the "
              "operator or the agent stops, by a signal it sends or a command that ends it, meant to or not, is "
              "reported with its reason and not run again "
-             "under this text; a stop from anything else, a lost terminal or a reboot that neither of them ordered "
+             "under this text; a stop from anything else, a lost terminal or a reboot that neither of them caused "
              "among them, is run again as above. There is one rerun in all. A fault is a place where "
              "`analysis/q_report.py` does not do what this section says. It is fixed, every committed run of the phase "
              "is read again, which run is judged follows from that reading by the rules above, and the report as "
@@ -803,7 +803,7 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
              + ("." if fb else "; and, where KN3 holds, arm 8's decode rate over Phase N's depth-2 arm's: the "
                 "exponential of the mean, over the prompts with 5 of 8 blocks counted, of arm 8's mean log rate less "
                 "Phase N's, across two sessions and with no interval."))
-    P.append("**Size and precision.** KN2's half-width on the log scale, with Phase N's block term and at the "
+    P.append("**Size and precision.** KN2's half-width on the log scale, with Phase N's block term for MTP against baseline and at the "
              "larger upper limit of the probe's between-prompt variance of the log ratio of seed 43 over seed 42, is "
              f"{v['KN2_half_width']:.4f}. Each G "
              "comparison's standard error, at the probe's variance and at its larger upper limit: "
@@ -818,11 +818,11 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
              + ", ".join(f"{t} {f:.3f}" for t, f in v["floors"].items() if not (fb and t == "n3p"))
              + ("." if fb else f"; arm 8 at least Phase N's pilot floor at depth 2, {v['n8_floor']}.")
              + " Every load pilot is committed, and the run takes the newest. A pilot that fails on a fault of the "
-             "harness, the build or the files is repaired and run again. Otherwise, texts that differ between an arm's "
-             "two arm-runs mean this phase does not run as registered, and any other failure, a server crash or hang, "
-             "the memory margin, an acceptance floor, a check of its sampling, or arm 2 or a `-prob` arm answering "
-             "every pilot prompt as its partner, allows one more pilot after a dated note of its cause; a second such "
-             "failure means the same.")
+             "harness, the build or the files is repaired and run again. Otherwise, a prompt whose texts in an arm's "
+             "two arm-runs differ, each from a request KN1's rule would take, means this phase does not run as "
+             "registered, and any other failure, a server crash or hang, the memory margin, an acceptance floor, a "
+             "check of its sampling, or arm 2 or a `-prob` arm answering every pilot prompt as its partner, allows one "
+             "more pilot after a dated note of its cause; a second such failure means the same.")
     P.append("**Not in this phase.** A temperature other than the file's and arm 8's 0; thinking off; depth 4; requests in flight; the old file.")
     return "\n\n".join(P) + "\n"
 
