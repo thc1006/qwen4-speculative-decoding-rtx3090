@@ -5,6 +5,7 @@ rule with arm 4 not judged, and the fallback's m = 3."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import math
 import random
 import re
@@ -117,6 +118,20 @@ class TheGates(unittest.TestCase):
         self.assertEqual(f["KN1"]["not_judged_arms"], [R.ARM[3]])
         self.assertEqual(f["KN1"]["per_arm"][R.ARM[3]]["not_judged_prompts"], 11)
 
+    def test_kn1_judges_every_arm_of_the_design(self):
+        # an arm with no counted request is not judged, not silently left out
+        tab, units = make()
+        for k in [k for k in tab if k[0] == R.ARM[5]]:
+            del tab[k]
+        f = R.families(tab, 8, units=units)
+        self.assertIn(R.ARM[5], f["KN1"]["not_judged_arms"])
+        self.assertEqual(f["KN1"]["per_arm"][R.ARM[5]]["not_judged_prompts"], len(units))
+        self.assertFalse(f["G"][R.ARM[5]]["judged"])
+        # the fallback's design has no arms 7 and 8, whatever the table holds
+        f = R.families(tab, 8, units=units, fallback=True)
+        self.assertNotIn(R.ARM[7], f["KN1"]["per_arm"])
+        self.assertNotIn(R.ARM[8], f["KN1"]["per_arm"])
+
     def test_kn1_at_one_per_cent_holds(self):
         tab, units = make()
         # 7 of 700 pairs (arms 1 to 7), all in one arm: the pooled 1 % holds; an eighth fails it
@@ -215,7 +230,19 @@ class TheSetting(unittest.TestCase):
     def test_arm_4_not_judged_decides_nothing(self):
         s = R.setting(self.fam(g4=False, passed=["R3"]), True)
         self.assertEqual(s["decision"], "none")
+        self.assertTrue(s["why"].startswith("G2 (depth 2 greedy against no speculation) is not judged"), s["why"])
         self.assertEqual(R.setting(self.fam(), False)["decision"], "none")
+
+    def test_no_speculation_only_when_every_comparison_of_g_is_judged(self):
+        f = self.fam(el4=False, el_alt=False)
+        f["G"][R.ARM[7]] = {"judged": False}
+        s = R.setting(f, True)
+        self.assertEqual(s["decision"], "none")
+        self.assertIn("a comparison of G is not judged", s["why"])
+        # an eligible arm is still chosen with another not judged
+        f = self.fam(el4=False)
+        f["G"][R.ARM[7]] = {"judged": False}
+        self.assertEqual(R.setting(f, True)["decision"], R.ARM[6])
 
     def test_the_rule(self):
         self.assertEqual(R.setting(self.fam(), True)["decision"], R.ARM[4])
@@ -364,7 +391,7 @@ class ThePredictions(unittest.TestCase):
         self.assertNotIn("G1", s)
         s = self.scores(R.families(tab, 8, units=units, failing={R.ARM[3], R.ARM[4]}))
         self.assertEqual(s["G1"], "not scored: not judged")
-        self.assertTrue(s["R"].startswith("not scored: arm 4"), s["R"])
+        self.assertTrue(s["R"].startswith("not scored: G2 (depth 2 greedy"), s["R"])
         tab[(R.ARM[6], 0, units[0])]["content"] = "other"
         for t in units[:20]:
             tab[(R.ARM[6], 0, t)]["content"] = "other"
@@ -548,6 +575,33 @@ class TheReportPrints(unittest.TestCase):
         out = R.report(f)
         self.assertIn(f"R1 {R.ARM[3]}: not judged, p 1, ", out)
         self.assertIn("D1: not judged\n", out)
+
+    def test_arm_8_against_phase_ns_depth_2(self):
+        tab, units = make()
+        mine = {t: st.fmean(math.log(r["predicted_n"] / r["predicted_ms"])
+                                    for (a, _, tt), r in tab.items() if a == R.ARM[8] and tt == t) for t in units}
+        rates = {t: v - math.log(1.02) for t, v in mine.items()}
+        got = R.arm8_against_n(tab, rates, 8, units)
+        self.assertAlmostEqual(got[0], 1.02, places=12)
+        self.assertEqual(got[1], len(units))
+        # a prompt with fewer than 5 of arm 8's blocks counted is left out
+        for b in range(4):
+            del tab[(R.ARM[8], b, units[0])]
+        self.assertEqual(R.arm8_against_n(tab, rates, 8, units)[1], len(units) - 1)
+        self.assertIsNone(R.arm8_against_n(tab, None, 8, units))
+        self.assertIsNone(R.arm8_against_n(tab, {}, 8, units))
+
+    def test_phase_ns_rates_are_its_six_depth_2_blocks(self):
+        QP = R.q_plan().QP
+        t = json.loads((QP.N_RUN / "sq1" / f"{QP.ARM['n2']}__rep0.json").read_text(encoding="utf-8"))["rows"][0]["tag"]
+        want = []
+        for b in range(6):
+            rows = json.loads((QP.N_RUN / "sq1" / f"{QP.ARM['n2']}__rep{b}.json").read_text(encoding="utf-8"))["rows"]
+            want += [math.log(r["predicted_n"] / r["predicted_ms"]) for r in rows if r["tag"] == t]
+        got = R.n_rates()
+        self.assertIsNotNone(got)
+        self.assertEqual(len(want), 6)
+        self.assertAlmostEqual(got[t], st.fmean(want), places=12)
 
     def test_the_fallbacks_list(self):
         sec = (SECTION.replace("- G5 (n3p/base): range 1.30 to 1.50; no direction predicted.\n", "")

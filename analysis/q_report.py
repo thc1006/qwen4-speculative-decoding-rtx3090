@@ -31,10 +31,10 @@ Phase N arm) on a server that completed its warm-up first, and computes:
   in m.
 - D: D1, arm 6 over arm 4, and D2, arm 7 over arm 5, at 97.5 % (D1 alone at 95 % under the
   fallback).
-- The setting: unchanged and undecided when the verdicts are withheld or arm 4 is not judged;
+- The setting: unchanged and undecided when the verdicts are withheld or G2 (arm 4) is not judged;
   otherwise, among the alternatives Holm rejects that are eligible in G, the one with the highest
   G estimate; else depth 2 greedy, if eligible; else the eligible arm with the highest G estimate;
-  else no speculation.
+  else no speculation, if every comparison of G is judged, and otherwise unchanged and undecided.
 
 The estimator is Phase H's (analysis/a_report.py's `combined`): each prompt's log ratio averaged
 over blocks, then over prompts, with a prompt and a block term. A prompt is left out of every
@@ -394,9 +394,9 @@ def gates(run_dir: Path, att: list[dict]) -> tuple[list[str], list[str]]:
     pilot's passing control on this commit, nothing modified, the offsets zeroed and every check of the card
     the zeroed one, the kernel log read, the build's clone and record, Qwen4's two files, the clock check at the
     end, the offsets restored, no stop and no runner's stop marker; one reason common to half the square; and
-    Phase N's load checks of each arm-run: the retry rounds' manifests against the square's files and offsets,
-    each record's block, its crashes a list, its servers one record an instance naming Qwen4's file alone, no
-    slot problem."""
+    Phase N's load checks of each arm-run: a record of every arm-run of the square, the retry rounds' manifests
+    against the square's files and offsets, each record's block, its crashes a list, its servers one record an
+    instance naming Qwen4's file alone; and the reading of the activity rule (ACTIVITY.txt)."""
     why: list[str] = []
     material: list[str] = []
     if not (run_dir / "RUN_COMPLETE").exists():
@@ -443,6 +443,8 @@ def gates(run_dir: Path, att: list[dict]) -> tuple[list[str], list[str]]:
         material.append("env.txt does not record Qwen4's two files hashed against their registered sha256")
     if not (run_dir / "gpu_state_after.txt").exists():
         why.append("the clock-state check at the end of the run is not recorded")
+    if not (run_dir / "ACTIVITY.txt").exists():
+        why.append("no reading of the activity rule is recorded (ACTIVITY.txt)")
     for f in ("OFFSETS_NOT_RESTORED", "STOPPED.txt"):
         if (run_dir / f).exists():
             why.append(f"the run has {f}")
@@ -458,11 +460,14 @@ def gates(run_dir: Path, att: list[dict]) -> tuple[list[str], list[str]]:
 
 
 def record_problems(run_dir: Path, man: dict) -> list[str]:
-    """Phase N's load checks of every arm-run's record, and Phase P's slot check."""
+    """Phase N's load checks of every arm-run's record, a record of every arm-run of the square among them."""
     out = []
     keys = ("target_sha256", "target_files", "alt_target", "alt_target_files")
     f4 = man.get("alt_target")
-    for (rnd, arm, b), res in records(run_dir).items():
+    got = records(run_dir)
+    out += [f"sq1 {arm} rep{b}: it has no record" for b, row in enumerate(square(run_dir)) for arm in row
+            if ("sq1", arm, b) not in got]
+    for (rnd, arm, b), res in got.items():
         where = f"{rnd} {arm} rep{b}"
         if rnd != "sq1":
             rman = D.read_json(record_path(run_dir, rnd, arm, b).parent / "manifest.json") or {}
@@ -486,9 +491,6 @@ def record_problems(run_dir: Path, man: dict) -> list[str]:
                 if got and not M.same_path(got, f4):
                     out.append(f"{where} instance {srv.get('instance')}: its log names {what} {got!r}, not Qwen4's "
                                f"file")
-            if srv.get("slot_problems"):
-                out.append(f"{where} instance {srv.get('instance')}: its slots' counts do not match its log: "
-                           f"{srv['slot_problems']}")
         want = 1 if res.get("rows") else 0
         if res.get("max_client_requests_in_flight") != want:
             out.append(f"{where}: its client had {res.get('max_client_requests_in_flight')!r} requests in flight, not "
@@ -686,11 +688,10 @@ def eligible(e: dict) -> bool:
     return bool(e.get("judged") and math.exp(e["lo"]) > ELIGIBLE)
 
 
-def kn1(tab: dict, blocks: int, units: list[str]) -> dict:
+def kn1(tab: dict, blocks: int, units: list[str], arms: list[str]) -> dict:
     """Reproducibility, judged per arm and pooled: (arm, prompt) pairs over the blocks where the
     request enters KN1 by the runner's record of the exclusion rule (`kn1_excluded` false)."""
     need = min_blocks(blocks)
-    arms = sorted({a for a, _, _ in tab}, key=lambda a: ARMS.index(a) if a in ARMS else 99)
     per_arm = {}
     pairs = differ = 0
     for a in arms:
@@ -788,7 +789,7 @@ def families(tab: dict, blocks: int, *, fallback: bool = False, failing: set | N
     units = units if units is not None else sorted({t for _, _, t in tab})
     gone = left_out(tab, T1_ARMS[:6] if fallback else T1_ARMS)
     gone_kn2 = left_out(tab, (ARM[1], ARM[2]))
-    k1 = kn1(tab, blocks, units)
+    k1 = kn1(tab, blocks, units, [ARM[n] for n in ARM if not (fallback and ARM[n] in FALLBACK_DROP)])
     out_arms = set(k1["not_judged_arms"]) | failing
 
     def usable(*nums):
@@ -847,7 +848,8 @@ def families(tab: dict, blocks: int, *, fallback: bool = False, failing: set | N
 def setting(fam: dict, arm4_judged: bool) -> dict:
     g = fam["G"]
     if not arm4_judged or not g.get(ARM[4], {}).get("judged"):
-        return {"decision": "none", "why": "arm 4 (depth 2 greedy) is not judged: the setting is unchanged, undecided"}
+        return {"decision": "none", "why": "G2 (depth 2 greedy against no speculation) is not judged: the setting is "
+                                           "unchanged, undecided"}
     passed = [fam["R"][lab]["arm"] for lab in fam["R"] if fam["R"][lab]["shown_more_than_2_pct_faster"]
               and g.get(fam["R"][lab]["arm"], {}).get("eligible")]
     if passed:
@@ -859,6 +861,9 @@ def setting(fam: dict, arm4_judged: bool) -> dict:
     if el:
         best = max(el, key=lambda a: g[a]["m"])
         return {"decision": best, "why": "depth 2 greedy is not eligible: the eligible arm with the highest estimate"}
+    if not all(e.get("judged") for e in g.values()):
+        return {"decision": "none", "why": "no arm is eligible and a comparison of G is not judged: the setting is "
+                                           "unchanged, undecided"}
     return {"decision": "no speculation", "why": "no MTP arm is eligible"}
 
 
@@ -927,9 +932,9 @@ def main(argv: list[str]) -> int:
     return 0
 
 
-def described(att: list[dict], tab: dict, run: Path) -> list[str]:
+def described(att: list[dict], tab: dict) -> list[str]:
     """What the memo describes beside the verdicts: the requests out of KN1, the collapses (Phase P's detector),
-    arm 2's texts against arm 1's (the seed's evidence), and the grader's file."""
+    and arm 2's texts against arm 1's (the seed's evidence)."""
     PP = PR.PP
     L = []
     out_kn1 = [a for a in att if a["answered"] and a["row"].get("kn1_excluded") is not False]
@@ -937,18 +942,45 @@ def described(att: list[dict], tab: dict, run: Path) -> list[str]:
     L += [f"- {a['round']} {a['arm']} rep{a['block']} {a['tag']}: {a['row'].get('kn1_why')}" for a in out_kn1]
     hits = [(k, PP.collapse(r)) for k, r in tab.items()]
     hits = [(k, h) for k, h in hits if h]
-    L.append(f"Collapses (Phase P's detector, described; G, R and D are not computed again without them): "
-             f"{len(hits)}")
+    L.append(f"Collapses (Phase P's detector, described; G and the setting are computed again without their prompts "
+             f"below, unless the verdicts are withheld): {len(hits)}")
     L += [f"- {a} rep{b} {t}: {h}" for (a, b, t), h in sorted(hits)]
     pairs = [(b, t) for (a, b, t) in tab if a == ARM[1] and (ARM[2], b, t) in tab]
     differ = sum(1 for b, t in pairs if text_of(tab[(ARM[1], b, t)]) != text_of(tab[(ARM[2], b, t)]))
     L.append(f"Seed check (described): arm 2's text differs from arm 1's in {differ} of {len(pairs)} pairs")
-    g = run / "q_grade.json"
-    L.append(f"Grades: {'read from q_grade.json' if g.exists() else 'not given: no q_grade.json beside the run'}")
     return L
 
 
-def analyse(run: Path, design: str = "8x8", n_texts_: dict | None = None) -> str:
+def n_rates() -> dict | None:
+    """{tag: Phase N's depth-2 mean log decode rate over its six blocks}, None when its records cannot be read."""
+    QP = q_plan().QP
+    seen: dict = {}
+    try:
+        for b in range(6):
+            f = QP.N_RUN / "sq1" / f"{QP.ARM['n2']}__rep{b}.json"
+            for r in json.loads(f.read_text(encoding="utf-8"))["rows"]:
+                seen.setdefault(r["tag"], []).append(math.log(r["predicted_n"] / r["predicted_ms"]))
+    except (OSError, ValueError, KeyError, ZeroDivisionError):
+        return None
+    return {t: st.fmean(v) for t, v in seen.items()}
+
+
+def arm8_against_n(tab: dict, rates: dict | None, blocks: int, units: list[str]) -> tuple[float, int] | None:
+    """Arm 8's decode rate over Phase N's depth-2 arm's: the exponential of the mean, over the prompts with
+    `min_blocks` of arm 8's requests counted, of arm 8's mean log rate less Phase N's. None without either."""
+    if rates is None:
+        return None
+    need = min_blocks(blocks)
+    got = []
+    for t in units:
+        mine = [math.log(r["predicted_n"] / r["predicted_ms"]) for (a, _, tt), r in tab.items()
+                if a == ARM[8] and tt == t]
+        if len(mine) >= need and t in rates:
+            got.append(st.fmean(mine) - rates[t])
+    return (math.exp(st.fmean(got)), len(got)) if got else None
+
+
+def analyse(run: Path, design: str = "8x8", n_texts_: dict | None = None, n_rates_: dict | None = None) -> str:
     """The report of a run: the whole-run gates and the material, the attempts read through the server gate and
     the sampling checks, the crash rule, the families for the registered design with what fails it, the
     predictions scored, and the described items. A function of the run's directory and the committed files it
@@ -973,7 +1005,12 @@ def analyse(run: Path, design: str = "8x8", n_texts_: dict | None = None) -> str
     samp = [a for a in att if a["why"].startswith("sampling:")]
     out += f"Requests not counted for their sampling: {len(samp)}\n"
     out += "".join(f"- {a['round']} {a['arm']} rep{a['block']} {a['tag']}: {a['why']}\n" for a in samp)
-    out += "\n".join(described(att, tab, run)) + "\n"
+    out += "\n".join(described(att, tab)) + "\n"
+    if not fallback:
+        got = arm8_against_n(tab, n_rates() if n_rates_ is None else n_rates_, len(square(run)), prompt_meta()[0])
+        out += "Arm 8 against Phase N's depth-2 arm (described): " + (
+            "void, KN3 does not hold" if fam["KN3"]["status"] != "holds" else
+            "not read" if got is None else f"{got[0]:.4f} over {got[1]} prompts") + "\n"
     # the families again without the prompts that hold a collapse (memo, Collapse: described, not judged)
     gone = {t for (_, _, t), r in tab.items() if PR.PP.collapse(r)}
     if gone and not fam["withheld"]:

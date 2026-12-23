@@ -341,6 +341,9 @@ class ThePredecessor(unittest.TestCase):
                       "2 and in counts 2, 2 and 2; with greedy drafts at depth 2 and temperature 1.0, in text 0, 0 and "
                       "0 and in counts 1, 2 and 0; at depth 2 and temperature 0, in text 0, 0 and 0 and in counts 0, 1 "
                       "and 0. All of this is stated beside that rule, not under it.", got)
+        self.assertIn("temperature 1.0, top_k 20, top_p 0.95, min_p 0.05, seed 42, n_probs 1", got)
+        self.assertTrue(got.endswith(" A request sent again after a crash follows another order; it enters G, R and D, "
+                                     "not KN1."), got[-200:])
 
     def test_a_known_positive_that_held(self):
         got = Q.predecessor_paragraph(Q.predecessor_readings(*part_b(kp=(True, False))))
@@ -560,6 +563,8 @@ class TheDesigns(unittest.TestCase):
                 self.assertIn("arms 1 and 2 have no such test" if fb else "arms 1, 2 and 8 have no such test", sec)
                 self.assertEqual("KN3: per prompt" in sec, not fb)
                 self.assertEqual("arm 8 at least Phase N's pilot floor at depth 2, 0.256." in sec, not fb)
+                self.assertEqual("arm 8's decode rate over Phase N's depth-2 arm's" in sec, not fb)
+                self.assertIn("(arms 3, 5, 6)." if fb else "(arms 3, 5, 6, 7).", sec)
                 if fb:
                     self.assertIn("at depth 2 with probabilistic drafts against no speculation", q)
                     self.assertIn("(D) probabilistic against greedy drafts at depth 2.", q)
