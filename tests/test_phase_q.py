@@ -50,12 +50,19 @@ def sampling_of(arm: str) -> dict:
     return {"temperature": 1.0, "top_k": 20, "top_p": 0.95, "min_p": 0.05, "seed": SEED[arm]}
 
 
+def without_q(text: str) -> str:
+    """The registration without its Phase Q section, if it has one: the kits write their own, or none."""
+    return re.sub(r"^## Phase Q:.*?(?=^## |\Z)", "", text, flags=re.M | re.S).rstrip("\n") + "\n"
+
+
 class QKit(TN.NKit):
     """tests.test_phase_n.NKit for Phase Q: Qwen4's file alone, BENCH_Q_RUN=on, Phase N's resume, the fake
-    server's Phase Q behaviour."""
+    server's Phase Q behaviour, and a registration with no Phase Q section."""
 
     def __init__(self, conf: dict | None = None):
         super().__init__({"q": True, "max_tokens": 40, **(conf or {})})
+        f = self.repo / "PREREGISTRATION.md"
+        f.write_text(without_q(f.read_text(encoding="utf-8")), encoding="utf-8")
 
     def env(self, **env) -> dict:
         return super().env(**{"BENCH_Q_RUN": "on", "BENCH_ALT_MODEL2": None, "BENCH_MODEL2_SUFFIX": None,
@@ -1074,7 +1081,7 @@ class QDKit(TN.NDKit):
             a, b = design.split("x")
             sec = sec.replace("The design is 8 arms in 8 blocks", f"The design is {a} arms in {b} blocks", 1)
         f = repo / "PREREGISTRATION.md"
-        f.write_text(f.read_text().rstrip("\n") + "\n\n" + sec)
+        f.write_text(without_q(f.read_text()) + "\n" + sec)
         (repo / "results" / "pilot" / "qload_20000101_000000").mkdir(parents=True)
         self.commit("phase q")
 
