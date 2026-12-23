@@ -255,13 +255,14 @@ class TheRun(unittest.TestCase):
 class TheResults(unittest.TestCase):
     """Phase P's results in PREREGISTRATION.md, held to the run's committed report."""
 
-    def test_the_results_end_the_section_and_the_file(self):
+    def test_the_results_end_the_section_before_the_appendix_and_phase_q(self):
         self.assertEqual(prereg().count(RESULTS), 1)
         self.assertEqual(registration_part() + results_part(), phase_p_section())
         self.assertNotIn("\n## ", results_part())
         self.assertTrue(prereg().endswith("\n") and not prereg().endswith("\n\n"))
-        self.assertTrue(prereg().endswith(phase_p_section() + "\n" + DS.texts()["PREREGISTRATION.md, the cross-phase "
-                                          "appendix"] + "\n"))
+        app = DS.texts()["PREREGISTRATION.md, the cross-phase appendix"]
+        # the appendix, then Phase Q's section, the next phase's
+        self.assertEqual(prereg().count(phase_p_section() + "\n" + app + "\n\n## Phase Q: "), 1)
 
     def test_the_registration_is_unchanged_by_the_results(self):
         # the section's readers read the section, the results included: each reads what it reads without them
