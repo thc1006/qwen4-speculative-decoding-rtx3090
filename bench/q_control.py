@@ -323,6 +323,10 @@ def control(pilot: Path) -> dict:
                 p = props_problem(s)
                 if p:
                     why.append(f"{who} instance {k}: {p}")
+                wbad = QP.param_mismatch(QPL.body_fields(arm), s.get("log_sampling_warmup"))
+                if wbad:
+                    why.append(f"{who} instance {k}: its warm-up's sampling line, as the runner recorded it, is not "
+                               f"its arm's: {'; '.join(wbad)}")
                 np_ = s.get("n_pilot") if isinstance(s.get("n_pilot"), dict) else {}
                 tail = np_.get("rendered_tail")
                 if not (isinstance(tail, str) and tail.endswith(opening)):

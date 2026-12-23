@@ -348,6 +348,14 @@ class TheDesigns(unittest.TestCase):
                 self.assertIn(f"with m {m} fixed", sec)
                 self.assertIn(f"D at {dl}:", sec)
                 self.assertIn("- KN1 and KN2 hold." if fb else "- KN1, KN2 and KN3 hold.", sec)
+                q = re.search(r"\*\*Questions\.\*\*[^\n]*", sec).group(0)
+                if fb:
+                    self.assertIn("at depth 2 with probabilistic drafts against no speculation", q)
+                    self.assertIn("(D) probabilistic against greedy drafts at depth 2.", q)
+                    self.assertNotIn("3 with probabilistic", q)
+                else:
+                    self.assertIn("at depths 2 and 3 with probabilistic drafts against no speculation", q)
+                    self.assertIn("(D) probabilistic against greedy drafts at depths 2 and 3.", q)
 
 
 if __name__ == "__main__":

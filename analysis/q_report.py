@@ -198,6 +198,9 @@ def sampling_problem(row: dict, arm: str, srv: dict) -> str | None:
     starts with "sampling:", which the report counts."""
     QPL = q_plan()
     body = QPL.body_fields(arm)
+    wbad = QPL.QP.param_mismatch(body, srv.get("log_sampling_warmup"))
+    if wbad:
+        return f"sampling: its server's warm-up sampling line is not the arm's body's: {'; '.join(wbad)}"
     if row.get("sampling") != body:
         return f"sampling: its row records the body {row.get('sampling')!r}, not its arm's {body!r}"
     bad = QPL.QP.param_mismatch(body, row.get("log_sampling"))
@@ -486,8 +489,10 @@ def record_problems(run_dir: Path, man: dict) -> list[str]:
             if srv.get("slot_problems"):
                 out.append(f"{where} instance {srv.get('instance')}: its slots' counts do not match its log: "
                            f"{srv['slot_problems']}")
-        if res.get("max_client_requests_in_flight") not in (None, 1):
-            out.append(f"{where}: its client had {res['max_client_requests_in_flight']} requests in flight, not one")
+        want = 1 if res.get("rows") else 0
+        if res.get("max_client_requests_in_flight") != want:
+            out.append(f"{where}: its client had {res.get('max_client_requests_in_flight')!r} requests in flight, not "
+                       f"{want}")
     return out
 
 
@@ -774,14 +779,14 @@ def p_margin(e: dict) -> float:
 
 def families(tab: dict, blocks: int, *, fallback: bool = False, failing: set | None = None,
              n_texts: dict | None = None, units: list[str] | None = None, gated: list[str] | None = None) -> dict:
-    """`fallback` is the registered design's (6x6: arms 7 and 8 dropped, m 3, D1 alone at 95 %): `analyse`
-    derives it from bench/q_plan.py's `design` and nothing else."""
     """The known negatives and families G, R and D. A comparison is not judged when an arm it uses fails the
     crash rule (`failing`) or cannot be judged under KN1, or when too few prompts are kept; every verdict is
-    withheld when the run is not the registered one (`gated`), KN1 fails, or KN2 fails or is not judged."""
+    withheld when the run is not the registered one (`gated`), KN1 fails, or KN2 fails or is not judged.
+    `fallback` is the registered design's (6x6: arms 7 and 8 dropped, m 3, D1 alone at 95 %, prompts left out
+    for arms 1 to 6): `analyse` derives it from bench/q_plan.py's `design` and nothing else."""
     failing = set(failing or ())
     units = units if units is not None else sorted({t for _, _, t in tab})
-    gone = left_out(tab, T1_ARMS[:5] if fallback else T1_ARMS)
+    gone = left_out(tab, T1_ARMS[:6] if fallback else T1_ARMS)
     gone_kn2 = left_out(tab, (ARM[1], ARM[2]))
     k1 = kn1(tab, blocks, units)
     out_arms = set(k1["not_judged_arms"]) | failing
@@ -804,7 +809,7 @@ def families(tab: dict, blocks: int, *, fallback: bool = False, failing: set | N
     k3 = ({"status": "not judged", "why": "arm 8 is dropped under the fallback", "judged": 0, "equal": 0}
           if fallback else kn3(tab, n_texts, blocks, units))
     fam: dict = {"KN1": k1, "KN2": kn2, "KN3": k3, "withheld": withheld, "left_out": sorted(gone),
-                 "G": {}, "R": {}, "D": {}, "failing": sorted(failing)}
+                 "G": {}, "R": {}, "D": {}, "failing": sorted(failing), "fallback": fallback}
     if withheld:
         fam["setting"] = {"decision": "none", "why": "verdicts withheld: " + (
             f"the run is not the registered one ({gated[0]})" if gated else
@@ -863,7 +868,8 @@ def report(fam: dict, crashes: dict | None = None, scores: list | None = None) -
         L.append(f"Crash rule {arm}: {c['own']} own crashes against {c['base']} of {c['against']}, p "
                  + ("n/a" if c["p"] is None else f"{c['p']:.4g}") + (", FAILS" if c["failing"] else ", passes"))
     k1 = fam["KN1"]
-    L.append(f"KN1: {k1['differ']} of {k1['pairs']} judged pairs differ, pooled over arms 1 to 7; "
+    L.append(f"KN1: {k1['differ']} of {k1['pairs']} judged pairs differ, pooled over arms 1 to "
+             f"{6 if fam.get('fallback') else 7}; "
              + ("FAILED" if k1["failed"] else "holds")
              + (f"; not judged: {', '.join(k1['not_judged_arms'])}" if k1["not_judged_arms"] else ""))
     for a, c in k1["per_arm"].items():

@@ -295,6 +295,14 @@ class TheQPilotControl(unittest.TestCase):
         self.fails(same, "arms 1 and 2 answer every pilot prompt alike: nothing shows that seed 43 took effect")
         self.assertEqual(self.kit.control()["seed_differs"], self.kit.tags)
 
+    def test_the_recorded_warm_up_sampling_line(self):
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                key = "temp" if arm in T0 else "top_k"
+                self.fails(lambda d, a=arm, k=key: self.kit.edit(
+                    d, a, lambda r: r["servers"][0]["log_sampling_warmup"].update({k: 0.5 if k == "temp" else 21})),
+                    f"{arm} rep0 instance 1: its warm-up's sampling line, as the runner recorded it, is not its arm's")
+
     def test_every_sampling_default_of_props(self):
         for key, val in (("repeat_penalty", 1.1), ("presence_penalty", 0.5), ("dry_multiplier", 0.8),
                          ("xtc_probability", 0.5), ("typical_p", 0.9), ("top_n_sigma", 1.0), ("mirostat", 2),

@@ -494,6 +494,10 @@ class TheArmRuns(unittest.TestCase):
                 self.assertEqual({k: s["props_sampling"].get(k) for k in QPL.OFF_DEFAULTS}, QPL.OFF_DEFAULTS)
                 self.assertNotIn("draft tokens", log)
 
+    def test_one_request_in_flight_is_recorded(self):
+        for arm in ARMS:
+            self.assertEqual(self.k.record(arm, 0).get("max_client_requests_in_flight"), 1, arm)
+
     def test_the_manifest_records_each_arms_sampling(self):
         man = json.loads((self.k.out / "manifest.json").read_text())
         self.assertEqual((man["q_run"], man["q_design"], man["q_round"], man["llama_trace"]), (True, None, 0, False))
@@ -509,19 +513,27 @@ class TheArmRuns(unittest.TestCase):
         rows = k.record(ARMS[3], 0)["rows"]
         self.assertEqual([x["log_sampling"]["top_k"] for x in rows], [21, 21])
         R = TN.TH._load(ROOT / "analysis" / "q_report.py", "q_report_lie_t")
-        self.assertEqual(R.sampling_problem(rows[0], ARMS[3], k.record(ARMS[3], 0)["servers"][0]),
+        srv = k.record(ARMS[3], 0)["servers"][0]
+        self.assertEqual(srv["log_sampling_warmup"]["top_k"], 21)
+        # the server's warm-up line is read first, then the request's own
+        self.assertEqual(R.sampling_problem(rows[0], ARMS[3], srv),
+                         "sampling: its server's warm-up sampling line is not the arm's body's: top_k 21 for 20")
+        srv["log_sampling_warmup"]["top_k"] = 20
+        self.assertEqual(R.sampling_problem(rows[0], ARMS[3], srv),
                          "sampling: its -lv 4 sampling line is not its body's: top_k 21 for 20")
 
-    def test_after_a_broken_stream_the_next_request_is_out_of_kn1(self):
+    def test_after_a_broken_stream_every_later_request_is_out_of_kn1(self):
         k = QKit()
-        t1, t2, t3 = k.tags(3)
-        k.set_conf(rules=[k.rule(t1, "stream_error", at=3)])
-        k.run(BENCH_ARMS=ARMS[3], BENCH_ONLY_TAGS=f"{t1},{t2},{t3}")
+        t1, t2, t3, t4 = k.tags(4)
+        k.set_conf(rules=[k.rule(t2, "stream_error", at=3)])
+        k.run(BENCH_ARMS=ARMS[3], BENCH_ONLY_TAGS=f"{t1},{t2},{t3},{t4}")
         rows = {x["tag"]: x for x in k.record(ARMS[3], 0)["rows"]}
-        self.assertFalse(rows[t1]["stream_ok"])
-        self.assertEqual((rows[t2]["kn1_excluded"], rows[t2]["kn1_why"]),
-                         (True, "the request before it on its server was a broken stream"))
-        self.assertEqual((rows[t3]["kn1_excluded"], rows[t3]["kn1_why"]), (False, None))
+        self.assertFalse(rows[t2]["stream_ok"])
+        # before the broken stream: in; after it, every request of the arm-run: out
+        self.assertEqual((rows[t1]["kn1_excluded"], rows[t1]["kn1_why"]), (False, None))
+        for t in (t3, t4):
+            self.assertEqual((rows[t]["kn1_excluded"], rows[t]["kn1_why"]),
+                             (True, "a request before it in its arm-run was a broken stream"), t)
 
     def test_the_texts_follow_seed_temperature_and_draft_sampling(self):
         # the fake answers by its body and draft sampling, so a body that did not reach the server would show
@@ -803,6 +815,8 @@ class TheReportsGates(unittest.TestCase):
                               "'top_p': 0.95, 'min_p': 0.05, 'seed': 42}"),
                              (ARMS[0], lambda r: r["rows"][1].update(log_sampling=None),
                               "sampling: its -lv 4 sampling line is not its body's: no sampler params line"),
+                             (ARMS[3], lambda r: r["servers"][0]["log_sampling_warmup"].update(top_k=21),
+                              "sampling: its server's warm-up sampling line is not the arm's body's: top_k 21 for 20"),
                              (ARMS[3], lambda r: r["servers"][0]["props_sampling"].update(repeat_penalty=1.1),
                               "sampling: its /props gives repeat_penalty 1.1, not the registered defaults")):
             with self.subTest(why=why):
@@ -961,7 +975,8 @@ class TheReportsGates(unittest.TestCase):
                  (ARMS[0], lambda r: r["servers"][0].update(slot_problems=["x"]), "its slots' counts do not match"),
                  (ARMS[0], lambda r: r.update(crashed={}), "its crashes are not a list"),
                  (ARMS[0], lambda r: r.update(repeat=3), "its record names repeat 3"),
-                 (ARMS[0], lambda r: r.update(max_client_requests_in_flight=2), "2 requests in flight"))
+                 (ARMS[0], lambda r: r.update(max_client_requests_in_flight=2), "2 requests in flight"),
+                 (ARMS[0], lambda r: r.pop("max_client_requests_in_flight"), "None requests in flight, not 1"))
         man = json.loads((self.rundir / "sq1" / "manifest.json").read_text())
         self.assertEqual(self.R.record_problems(self.rundir, man), [])
         for arm, fn, why in cases:

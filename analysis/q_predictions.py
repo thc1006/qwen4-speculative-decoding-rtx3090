@@ -477,9 +477,10 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str) -> str:
              "there, at which draft depth, and with which draft sampling.")
     P.append("**Questions.** On Phase N's build, file and argv, at stock clocks and 420 W, on Phase H's 100 prompts "
              "with responses of up to 2,048 tokens, streamed, one request at a time, thinking on, at the file's "
-             "default sampling: (G) MTP at depths 1, 2 and 3 with greedy drafts and at depths 2 and 3 with "
-             "probabilistic drafts against no speculation; (R) whether another of them is more than 2 % faster than "
-             "depth 2 with greedy drafts, the setting; (D) probabilistic against greedy drafts at depths 2 and 3.")
+             "default sampling: (G) MTP at depths 1, 2 and 3 with greedy drafts and at depth"
+             + (" 2" if fb else "s 2 and 3") + " with probabilistic drafts against no speculation; (R) whether "
+             "another of them is more than 2 % faster than depth 2 with greedy drafts, the setting; (D) "
+             "probabilistic against greedy drafts at depth" + (" 2." if fb else "s 2 and 3."))
     if fb:
         P.append("**Arms.** Six, in one invocation of the driver (the fallback: arm 7, depth 3 with probabilistic "
                  "drafts, and arm 8, depth 2 at temperature 0, dropped):\n\n" + arms + "\n\nEvery arm sends "
@@ -507,7 +508,7 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str) -> str:
     P.append("**Known negatives.** KN1: within each arm, a prompt's texts across the blocks. A request sent in a "
              "retry round, at a second attempt or on any server after its arm-run's first does not enter it, and "
              "with it every later request of that arm-run; the runner records each request's standing "
-             "(`kn1_excluded`); so does the request after a stream broken on a live server. At most 1 % of judged "
+             "(`kn1_excluded`); so does every request of an arm-run after a stream broken on a live server. At most 1 % of judged "
              f"pairs may differ, pooled over arms 1 to {6 if fb else 7}"
              + ("" if fb else " (arm 8, at temperature 0, has KN3 for its own check)") + ". A real failure "
              "withholds every verdict; an arm that cannot be judged withholds only itself and the comparisons that "

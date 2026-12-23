@@ -434,6 +434,16 @@ class TheKnownNegativesAsRegistered(unittest.TestCase):
 
 
 class TheFallback(unittest.TestCase):
+    def test_the_fallback_leaves_prompts_out_for_arms_1_to_6(self):
+        tab, units = make()
+        for t in units[:11]:
+            tab[(R.ARM[6], 0, t)]["predicted_n"] = 31
+        f = R.families(tab, 8, units=units, fallback=True)
+        self.assertEqual(len(f["left_out"]), 11)
+        self.assertFalse(f["G"][R.ARM[3]]["judged"])
+        self.assertIn("pooled over arms 1 to 6", R.report(f))
+        self.assertIn("pooled over arms 1 to 7", R.report(R.families(make()[0], 8, units=units)))
+
     def test_the_fallback_drops_arms_7_and_8_with_m_3_and_d1_at_95(self):
         tab, units = make()
         f = R.families(tab, 8, units=units, fallback=True)

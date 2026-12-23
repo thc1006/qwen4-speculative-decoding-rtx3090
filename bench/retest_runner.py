@@ -1483,8 +1483,9 @@ def arm_draft_sampling(arm: str) -> str | None:
 def q_kn1(attempt: int, instance: int, after_broken: bool = False) -> tuple[bool, str | None]:
     """KN1's exclusion rule (bench/Q_HARNESS.md, item 2): a request does not enter KN1 when it is a retry
     round's, a second attempt, or on any server after its arm-run's first, every later request of that
-    arm-run included, since each crash starts the next server; nor when the request before it on its server
-    was a stream broken on a live server (`after_broken`): its predecessor was cut short (llama.cpp #34210)."""
+    arm-run included, since each crash starts the next server; nor when a request before it in its arm-run was
+    a stream broken on a live server (`after_broken`), every later one too: the state it cut short carries on
+    (llama.cpp #34210)."""
     if Q_ROUND:
         return True, f"retry round {Q_ROUND}"
     if attempt > 1:
@@ -1492,8 +1493,14 @@ def q_kn1(attempt: int, instance: int, after_broken: bool = False) -> tuple[bool
     if instance > 1:
         return True, f"server instance {instance}, after a crash"
     if after_broken:
-        return True, "the request before it on its server was a broken stream"
+        return True, "a request before it in its arm-run was a broken stream"
     return False, None
+
+
+def q_after_broken(rows: list[dict]) -> bool:
+    """Phase Q: whether a request already answered in this arm-run was a stream broken on a live server; every
+    later request of the arm-run follows its cut-short state (llama.cpp #34210) and is out of KN1."""
+    return any(r.get("streamed") and not (r.get("stream") or {}).get("answered") for r in rows)
 
 
 def p_parse_arm(arm: str) -> dict | None:
@@ -4565,7 +4572,7 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
                         inst.pop("log_parts_unanswered", None)
                     if Q_RUN:
                         # Phase Q: the request's own sampling, its server's draft sampling, and KN1's rule
-                        out_kn1, why_kn1 = q_kn1(attempt, k, prev_stream_broken(inst_rows))
+                        out_kn1, why_kn1 = q_kn1(attempt, k, q_after_broken(res["rows"]))
                         r.update(zip(Q_ROW[:5], (q_sampling(arm), parse_arm(arm).get("draft_sampling"), Q_ROUND,
                                                  out_kn1, why_kn1)))
                     res["rows"].append(r)
@@ -4728,6 +4735,10 @@ def run_arm_resume(arm: str, rep: int, results: list) -> dict:
     res["gpu_after"] = nvidia_smi()
     res["vram_temp_after"] = vram_temp()
     res["server_pids"] = [s.get("server_pid") for s in res["servers"]]
+    if Q_RUN:
+        # Phase Q: the client's requests in flight at once, from each row's send and answer times (one, as Phase P
+        # requires of its one-in-flight arms)
+        res["max_client_requests_in_flight"] = max_client_requests_in_flight(res["rows"])
     if kr is not None:
         k_limit_stop(kr, res, results)
     return res
