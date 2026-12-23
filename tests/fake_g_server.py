@@ -139,6 +139,16 @@ CONF (JSON):
                 FakeServerTimeout, an error, never an assertion, but where the wait was the
                 runner's to end (a group short of its size, `stop_set` never written: the test
                 reads it as the runner's failure, tests/test_phase_p.py's runners_failure)
+  q             Phase Q: /props gives the file's default sampling (`q_props` replaces it), each request
+                logs its `sampler params` block as `-lv 4` prints it, from the body (`q_params_lie`:
+                its top_k one above; `q_params_fixed`: the file's defaults whatever the body says), and
+                with LLAMA_TRACE in the server's environment an MTP request logs `accepted x/y draft
+                tokens` lines (`q_trace_dead`: none; `q_trace_on_base`: a baseline's too;
+                `q_restore_lines`: that many restore lines a request). A response's text carries a word
+                from its prompt, temperature, seed, top_k, top_p, min_p and, at a temperature above 0,
+                whether drafts are sampled (`--spec-draft-sampling probabilistic`); `q_nondet` adds the
+                server's own salt, so no two servers answer alike; `q_pred` adds the prompt the server
+                answered before it, the warm-up's included
                 Streamed requests get their status line and headers before
                 prefill, as the server's begin result sends them
                 (server-context.cpp 4300-4308), unless `stream_begin` is
@@ -159,6 +169,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_stream as FS  # noqa: E402
 from descent import adopted_ancestor  # noqa: E402
+
+# Phase Q: the GGUF header's sampling, as /props gives it for a request that names none
+Q_DEFAULTS = {"temperature": 1.0, "top_k": 20, "top_p": 0.95, "min_p": 0.05}
+# llama.cpp's other sampling defaults, as its /props gives them (common/common.h)
+Q_OTHER = {"repeat_last_n": 64, "repeat_penalty": 1.0, "presence_penalty": 0.0, "frequency_penalty": 0.0,
+           "dry_multiplier": 0.0, "dry_base": 1.75, "xtc_probability": 0.0, "xtc_threshold": 0.1, "typical_p": 1.0,
+           "top_n_sigma": -1.0, "mirostat": 0}
+
+
+def q_word(*parts) -> str:
+    import hashlib
+    return "w%x" % (int(hashlib.sha256("\x1f".join(map(str, parts)).encode()).hexdigest()[:8], 16) % 0xffff)
 
 
 def batch_starts(n: int, user_start: int, ub: int, n_batch: int = 2048) -> list[int]:
@@ -207,6 +229,11 @@ class Server:
         self.depth = int(argv[argv.index("--spec-draft-n-max") + 1]) if "--spec-draft-n-max" in argv else 0
         self.model = argv[argv.index("-m") + 1] if "-m" in argv else "fake.gguf"
         self.stats = [0, 0, 0, 0, 0, 0]   # b, g, a, gen drafts, gen tokens, acc tokens
+        # Phase Q: the draft sampling, LLAMA_TRACE, the prompt answered last and the server's salt
+        self.prob = "--spec-draft-sampling" in argv and argv[argv.index("--spec-draft-sampling") + 1] == "probabilistic"
+        self.trace = bool(os.environ.get("LLAMA_TRACE"))
+        self.prev_prompt = None
+        self.salt = f"{os.getpid()}.{time.monotonic_ns()}" if conf.get("q_nondet") else ""
 
     def log(self, msg: str) -> None:
         dt = time.monotonic() - self.t0
@@ -390,7 +417,12 @@ def make_handler(sv: Server):
             if self.path == "/health":
                 self.reply(200, {"status": "ok"})
             elif self.path == "/props":
-                self.reply(200, {"model_path": sv.model, "n_ctx": sv.ctx})
+                out = {"model_path": sv.model, "n_ctx": sv.ctx}
+                if sv.conf.get("q"):
+                    out["default_generation_settings"] = {"params": {**Q_DEFAULTS, **Q_OTHER,
+                                                                     **(sv.conf.get("q_props") or {})},
+                                                          "n_ctx": sv.ctx}
+                self.reply(200, out)
             else:
                 self.reply(404, {"error": "no"})
 
@@ -452,6 +484,22 @@ def make_handler(sv: Server):
             with sv.lock:
                 task = sv.task
                 sv.task += 1
+            if c.get("q"):
+                temp = float(b.get("temperature", Q_DEFAULTS["temperature"]))
+                top_k = int(b.get("top_k", Q_DEFAULTS["top_k"]))
+                lk = Q_DEFAULTS["top_k"] if c.get("q_params_fixed") else top_k + (1 if c.get("q_params_lie") else 0)
+                sv.log(f"slot launch_slot_: id  {sid} | task {task} | sampler params: \n"
+                       "\trepeat_last_n = 64, repeat_penalty = 1.000, frequency_penalty = 0.000, presence_penalty = 0.000\n"
+                       f"\ttop_k = {lk}, top_p = {float(b.get('top_p', Q_DEFAULTS['top_p'])):.3f}, "
+                       f"min_p = {float(b.get('min_p', Q_DEFAULTS['min_p'])):.3f}, xtc_probability = 0.000, "
+                       f"xtc_threshold = 0.100, typical_p = 1.000, top_n_sigma = -1.000, temp = {temp:.3f}")
+                prompt = "\n".join(m["content"] for m in b["messages"])
+                key = [prompt, temp, b.get("seed"), b.get("top_k"), b.get("top_p"), b.get("min_p"),
+                       sv.prob if temp > 0 else "", sv.salt]
+                if c.get("q_pred"):
+                    key.append(sv.prev_prompt)
+                self.q_word = q_word(*key)
+                sv.prev_prompt = prompt
             sv.log(f"slot launch_slot_: id  {sid} | task {task} | processing task, is_child = 0")
             sv.log(f"slot   operator(): id  {sid} | task {task} | new prompt, n_ctx_slot = {sv.ctx}, n_keep = 0, "
                    f"task.n_tokens = {n}")
@@ -561,11 +609,19 @@ def make_handler(sv: Server):
                     for _ in range(lines):
                         sv.log(f"slot print_timing: id  {sid} | task {t} |      acc per pos = "
                                f"({', '.join(f'{x:.3f}' for x in acc)})")
+                if c.get("q") and sv.trace and not c.get("q_trace_dead"):
+                    for _ in range(3):
+                        sv.log(f"slot update_slots: id  {sid} | task {task} | accepted  1/ {sv.depth} draft tokens")
+                    for _ in range(int(c.get("q_restore_lines", 0))):
+                        sv.log(f"slot update_slots: id  {sid} | task {task} | accepted  0/ {sv.depth} draft tokens "
+                               f"(restore checkpoint)")
                 sv.log(f"spec common_specu: statistics        draft-mtp: #calls(b,g,a) = {st[0]:4d} {st[1]:6d} "
                        f"{st[2]:6d}, #gen drafts = {st[3]:6d}, #acc drafts = {st[5]:6d}, #gen tokens = {st[4]:6d}, "
                        f"#acc tokens = {st[5]:6d}, #mean acc len = 1.80, #acc rate/pos = "
                        f"({', '.join(['0.111'] * sv.depth) if c.get('m_lines') else '0.800'}), "
                        f"dur(b,g,a) = 0.007, 82.188, 0.262 ms")
+            if c.get("q") and sv.trace and not sv.mtp and c.get("q_trace_on_base"):
+                sv.log(f"slot update_slots: id  {sid} | task {task} | accepted  1/ 1 draft tokens")
             sv.log(f"slot      release: id  {sid} | task {task} | stop processing: n_tokens = {n + m}, truncated = 0")
             timings["prompt_n"] = n - rule.get("short", 100) if do == "reuse" else n
             if b.get("stream"):
@@ -597,6 +653,16 @@ def make_handler(sv: Server):
                           hold_end=sc.get("hold_end", 0), pattern=sc.get("pattern"), utf8=bool(sc.get("utf8")),
                           timings=bool(b.get("timings_per_token")),
                           include_usage=bool((b.get("stream_options") or {}).get("include_usage")), prompt_n=n)
+            word = getattr(self, "q_word", None)
+            if word:
+                # Phase Q: the response's text carries its word, every token's
+                import re
+                for e in ev:
+                    for ch in (e.get("choices") or []) if isinstance(e, dict) else []:
+                        d = ch.get("delta") or {}
+                        for k in ("reasoning_content", "content"):
+                            if isinstance(d.get(k), str):
+                                d[k] = re.sub(r"\b([rc])(\d+)", lambda mm: f"{mm[1]}{word}{mm[2]}", d[k])
             do = rule["do"] if rule else None
             at = (rule or {}).get("at", len(ev) // 2)
             if do in ("stream_untimed", "stream_fall"):

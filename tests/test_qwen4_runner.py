@@ -664,7 +664,7 @@ class TheCachedTeardown(unittest.TestCase):
         makers = [p.stem for p in sorted((ROOT / "tests").glob("test_*.py")) if p.stem != "test_phase_g"
                   and makes_cached(ast.parse(p.read_text(encoding="utf-8")))]
         self.assertEqual(makers, ["test_k_report", "test_phase_h", "test_phase_i", "test_phase_j", "test_phase_m",
-                                  "test_phase_n", "test_phase_p"])
+                                  "test_phase_n", "test_phase_p", "test_phase_q"])
 
     def test_a_module_that_does_not_is_named(self):
         good = self.files(test_phase_g=self.G, test_phase_n=self.N,

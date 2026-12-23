@@ -104,8 +104,8 @@ DRAFT_BYTES=$(sed -n 's/^SIZE=//p' bench/fetch_drafter.sh)
 STAMP=$(date +%Y%m%d_%H%M%S)
 PILOT=${D_PILOT:-0}
 RUN=${D_RUN:-}
-case $PILOT in 0|load|load-e1|load-f1) ;; load-g1|load-h1|load-i1) ;; load-m1|load-j1|load-k1) ;; load-n1|load-p1) ;;
-  *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1, load-m1, load-j1, load-k1, load-n1 or load-p1" >&2; exit 2 ;; esac
+case $PILOT in 0|load|load-e1|load-f1) ;; load-g1|load-h1|load-i1) ;; load-m1|load-j1|load-k1) ;; load-n1|load-p1|load-q1) ;;
+  *) echo "REFUSED: D_PILOT=$PILOT is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1, load-m1, load-j1, load-k1, load-n1, load-p1 or load-q1" >&2; exit 2 ;; esac
 # The registered runs: arms, seed, blocks, and what the whole invocation sets.
 RUN_ENV=()
 REPEATS=8
@@ -155,8 +155,15 @@ case $RUN in
   p1) SEED=20261228
       ARMS=baseline-u4897f07-mtp1207,spec-mtpe-n2-u4897f07-mtp1207,baseline-u4897f07-mtp1207-think0,spec-mtpe-n2-u4897f07-mtp1207-think0,baseline-u4897f07-mtp1207-c2,spec-mtpe-n2-u4897f07-mtp1207-c2,baseline-u4897f07-mtp1207-c4,spec-mtpe-n2-u4897f07-mtp1207-c4
       REPEATS=8 ;;
-  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1, f1, g1, h1, i1, m1, j1, k1, n1 or p1" >&2; exit 2; } ;;
-  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1, j1, k1, n1 or p1" >&2; exit 2 ;;
+  # Phase Q: one Williams square over eight arms at the file's default sampling and one at Phase N's, on Phase
+  # N's build and Qwen4's file; the seed and the arms are held to analysis/q_predictions.py's by bench/q_plan.py
+  # below, and the design (8 x 8, the square's first six rows, or the six arms of the fallback) is the one
+  # Phase Q's section registers
+  q1) SEED=20261230
+      ARMS=baseline-u4897f07-mtp1207-t1,baseline-u4897f07-mtp1207-t1-s43,spec-mtpe-n1-u4897f07-mtp1207-t1,spec-mtpe-n2-u4897f07-mtp1207-t1,spec-mtpe-n3-u4897f07-mtp1207-t1,spec-mtpe-n2-u4897f07-mtp1207-t1-prob,spec-mtpe-n3-u4897f07-mtp1207-t1-prob,spec-mtpe-n2-u4897f07-mtp1207
+      REPEATS=8 ;;
+  "") [ "$PILOT" != 0 ] || { echo "REFUSED: set D_RUN to d1, d2, d3, e1, f1, g1, h1, i1, m1, j1, k1, n1, p1 or q1" >&2; exit 2; } ;;
+  *) echo "REFUSED: D_RUN=$RUN is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1, j1, k1, n1, p1 or q1" >&2; exit 2 ;;
 esac
 # Phase G's load pilot: its three arms
 LOAD_G1=baseline,spec-mtpe-n1,spec-mtpe-n2
@@ -255,6 +262,10 @@ fi
 # from Phase N's section and its addendum; the hang from Phase P's section; the arms, the seed,
 # the blocks and the pilot's further prompts from analysis/p_predictions.py through
 # bench/p_plan.py; no resume (bench/P_HARNESS.md, item 3).
+# Phase Q (q1 and load-q1) is Phase N's server, build, requests and resume on Qwen4's two files alone
+# (QQ, with PZ's reading of Phase N's section): the hang and the design from Phase Q's section; the arms,
+# the seed, the blocks and the pilot's prompts from analysis/q_predictions.py through bench/q_plan.py; each
+# arm's sampling and draft sampling the runner's, from bench/q_plan.py (bench/Q_HARNESS.md, item 4).
 HZ=0
 IZ=0
 MZ=0
@@ -262,9 +273,14 @@ NZ=0
 KZ=0
 QZ=0
 PZ=0
+QQ=0
 PH=
 if [ "$RUN" = n1 ] || [ "$PILOT" = load-n1 ]; then PH=N; IZ=1; NZ=1; QZ=1; fi
 if [ "$RUN" = p1 ] || [ "$PILOT" = load-p1 ]; then PH=P; IZ=1; NZ=1; QZ=1; PZ=1; fi
+if [ "$RUN" = q1 ] || [ "$PILOT" = load-q1 ]; then PH=Q; IZ=1; NZ=1; QZ=1; QQ=1; fi
+# Qwen4's file alone, Phase N's section read for the prompt file and the files: Phases P and Q
+ONE4=0
+{ [ "$PZ" = 1 ] || [ "$QQ" = 1 ]; } && ONE4=1
 if [ "$RUN" = h1 ] || [ "$PILOT" = load-h1 ]; then PH=H; fi
 if [ "$RUN" = i1 ] || [ "$PILOT" = load-i1 ]; then PH=I; IZ=1; NZ=1; fi
 if [ "$RUN" = m1 ] || [ "$PILOT" = load-m1 ]; then PH=M; MZ=1; NZ=1; fi
@@ -310,9 +326,9 @@ if [ -n "$PH" ]; then
   [[ $H_LIMIT =~ ^[1-9][0-9]*$ ]] \
     || { echo "REFUSED: the registered request limit '$H_LIMIT' is not a whole number of seconds" >&2; exit 2; }
   # "`bench/prompts/h_prompts.jsonl`, sha256 `<hex>`" (Phase H, "Prompts"; Phase I, "Prompts"), exactly once
-  # Phase P: Phase N's prompt file, its sha256 read from Phase N's section by the same rule
+  # Phases P and Q: Phase N's prompt file, its sha256 read from Phase N's section by the same rule
   SHA_PH=$PH SHA_REG=$HREG
-  if [ "$PZ" = 1 ]; then
+  if [ "$ONE4" = 1 ]; then
     SHA_PH=N
     SHA_REG=$(awk 'index($0, "## Phase N:") == 1 {on = 1; print; next} on && /^## / {exit} on' PREREGISTRATION.md | tr '\n' ' ' | sed 's/  */ /g')
   fi
@@ -350,6 +366,31 @@ if [ -n "$PH" ]; then
       fi
       LOAD_P1=$(pp ARMS)
       P_PILOT_LONG=$(python3 bench/p_plan.py pilot 2>&1) || { echo "REFUSED: bench/p_plan.py: $P_PILOT_LONG" >&2; exit 2; }
+    elif [ "$QQ" = 1 ]; then
+      # Phase Q: its plan, from analysis/q_predictions.py, its hang and its design the section's, its build
+      # Phase N's; the pilot runs the design's arms, each twice, on the first prompts
+      QPLAN=$(python3 bench/q_plan.py constants 2>&1) || { echo "REFUSED: bench/q_plan.py: $QPLAN" >&2; exit 2; }
+      qp() { sed -n "s/^$1=//p" <<< "$QPLAN"; }
+      [ "$(qp HANG_S)" = "$H_LIMIT" ] \
+        || { echo "REFUSED: Phase Q's section gives the hang as $H_LIMIT s, bench/q_plan.py as $(qp HANG_S)" >&2; exit 2; }
+      [ "$(qp BIN_SUFFIX)" = "$H_BIN_SUFFIX" ] && [ "$(qp BUILD_RECORD)" = "$N_RECORD" ] \
+        || { echo "REFUSED: Phase Q's build is not Phase N's: $(qp BIN_SUFFIX) $(qp BUILD_RECORD)" >&2; exit 2; }
+      Q_DESIGN=$(python3 bench/q_plan.py design 2>&1) || { echo "REFUSED: bench/q_plan.py: $Q_DESIGN" >&2; exit 2; }
+      case $Q_DESIGN in
+        8x8) LOAD_Q1=$(qp ARMS); Q_BLOCKS=$(qp BLOCKS) ;;
+        8x6) LOAD_Q1=$(qp ARMS); Q_BLOCKS=$(qp FALLBACK_BLOCKS) ;;
+        6x6) LOAD_Q1=$(qp FALLBACK_ARMS); Q_BLOCKS=$(qp FALLBACK_BLOCKS) ;;
+        *) echo "REFUSED: bench/q_plan.py names the design '$Q_DESIGN'" >&2; exit 2 ;;
+      esac
+      if [ "$RUN" = q1 ]; then
+        [ "$SEED" = "$(qp SEED)" ] && [ "$ARMS" = "$(qp ARMS)" ] && [ "$REPEATS" = "$(qp BLOCKS)" ] \
+          || { echo "REFUSED: q1's seed, arms and blocks here are not analysis/q_predictions.py's ($(qp SEED), $(qp ARMS), $(qp BLOCKS))" >&2; exit 2; }
+        # the registered design: its arms and its blocks
+        ARMS=$LOAD_Q1
+        REPEATS=$Q_BLOCKS
+      fi
+      Q_PILOT_PROMPTS=$(python3 bench/q_plan.py pilot 2>&1) || { echo "REFUSED: bench/q_plan.py: $Q_PILOT_PROMPTS" >&2; exit 2; }
+      Q_REPEATS=$(qp PILOT_REPEATS)
     else
     [ "$(np HANG_S)" = "$H_LIMIT" ] \
       || { echo "REFUSED: Phase N's section gives the hang as $H_LIMIT s, analysis/n_predictions.py as $(np HANG_S)" >&2; exit 2; }
@@ -371,9 +412,9 @@ if [ -n "$PH" ]; then
            BENCH_BUILD_RECORD_SHA="$HREC_SHA")
   # Phase I: 2,048 tokens, the requests streamed but the -nostream arm's (bench/retest_runner.py)
   [ "$IZ" = 1 ] && RUN_ENV+=(BENCH_MAX_TOKENS=2048 BENCH_STREAM=on BENCH_NOSTREAM_SUFFIX=-nostream)
-  if [ "$NZ" = 1 ] && [ "$PZ" = 0 ]; then
+  if [ "$NZ" = 1 ] && [ "$ONE4" = 0 ]; then
     # "`models/UD-IQ4_XS-mtp1207/<file>`, sha256 `<hex>`, <N> bytes" (Phase M, "The two files";
-    # Phase I's revision, "The file"), exactly once; Phase P's are Phase N's, read below
+    # Phase I's revision, "The file"), exactly once; Phase P's and Phase Q's are Phase N's, read below
     m_new=$(echo "$HREG" | grep -oE '`models/UD-IQ4_XS-mtp1207/[A-Za-z0-9_.-]+-00001-of-00002\.gguf`, sha256 `[0-9a-f]{64}`, [0-9,]+ bytes')
     [ "$(echo "$m_new" | grep -c .)" = 1 ] \
       || { echo "REFUSED: Phase $PH's section gives the new model file's path, sha256 and size $(echo "$m_new" | grep -c .) times, not once" >&2; exit 2; }
@@ -411,6 +452,12 @@ if [ -n "$PH" ]; then
       RUN_ENV=("${RUN_ENV[@]/#BENCH_RESUME=on/BENCH_RESUME=off}")
       RUN_ENV+=(MODEL_TARGET="$M_NEW" LLAMA_SERVER_BIN="$H_ALT" BENCH_N_BUILD=on BENCH_P_RUN=on
                 BENCH_ALT_MODEL="$M_NEW" BENCH_MODEL_SUFFIX="$(pp MODEL_SUFFIX)")
+    elif [ "$QQ" = 1 ]; then
+      # Phase Q: Qwen4's file alone, no second model, Phase N's resume; the run names its design, and the
+      # runner reads each arm's sampling from bench/q_plan.py (BENCH_Q_ROUND is set per retry round below)
+      RUN_ENV+=(MODEL_TARGET="$M_NEW" LLAMA_SERVER_BIN="$H_ALT" BENCH_N_BUILD=on BENCH_Q_RUN=on
+                BENCH_ALT_MODEL="$M_NEW" BENCH_MODEL_SUFFIX="$(qp MODEL_SUFFIX)")
+      [ "$RUN" = q1 ] && RUN_ENV+=(BENCH_Q_DESIGN="$Q_DESIGN")
     else
     RUN_ENV+=(MODEL_TARGET="$M_NEW" LLAMA_SERVER_BIN="$H_ALT" BENCH_N_BUILD=on BENCH_ALT_MODEL2="$N_Q36"
               BENCH_MODEL2_SUFFIX="$(np MODEL2_SUFFIX)" BENCH_MODEL2_DROP="$(np MODEL2_DROP)"
@@ -569,13 +616,13 @@ LOAD_E1=spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,spec-mtpe-n4-p30,spec-mtpe-n8
 LOAD_F1=baseline,spec-mtpe-n1,spec-mtpe-n2,spec-mtpe-n2-p30,baseline-g0,spec-mtpe-n1-g0,spec-mtpe-n2-g0,spec-mtpe-n2-p30-g0,spec-mtpe-n2-r0,spec-mtpe-n2-p30-r0
 case $PILOT in
   0) OUT=$ROOT/results/${RUN}_$STAMP ;;
-  load|load-e1|load-f1|load-g1|load-h1|load-i1|load-m1|load-j1|load-k1|load-n1|load-p1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
+  load|load-e1|load-f1|load-g1|load-h1|load-i1|load-m1|load-j1|load-k1|load-n1|load-p1|load-q1) [ -z "$RUN" ] || { echo "REFUSED: D_PILOT=$PILOT is a pilot of its own; unset D_RUN" >&2; exit 2; }
         case $PILOT in load) OUT=$ROOT/results/pilot/dload_$STAMP ;; load-e1) OUT=$ROOT/results/pilot/eload_$STAMP ;;
                        load-f1) OUT=$ROOT/results/pilot/fload_$STAMP ;; load-g1) OUT=$ROOT/results/pilot/gload_$STAMP ;;
                        load-h1) OUT=$ROOT/results/pilot/hload_$STAMP ;; load-i1) OUT=$ROOT/results/pilot/iload_$STAMP ;;
                        load-m1) OUT=$ROOT/results/pilot/mload_$STAMP ;; load-j1) OUT=$ROOT/results/pilot/jload_$STAMP ;;
                        load-k1) OUT=$ROOT/results/pilot/kload_$STAMP ;; load-n1) OUT=$ROOT/results/pilot/nload_$STAMP ;;
-                       load-p1) OUT=$ROOT/results/pilot/pload_$STAMP ;; esac ;;
+                       load-p1) OUT=$ROOT/results/pilot/pload_$STAMP ;; load-q1) OUT=$ROOT/results/pilot/qload_$STAMP ;; esac ;;
 esac
 # a directory that exists holds another run's files; nothing is written into it
 [ -e "$OUT" ] && { echo "REFUSED: $OUT exists" >&2; exit 2; }
@@ -1016,8 +1063,8 @@ if [ "$QZ" = 1 ]; then
     die "$M_NEW has no check file from bench/fetch_mtp1207.py matching the registered $M_NEW_SHA"
   fi
   M_ARGS=(--file "$M_NEW" "$M_NEW_SHA" "$M_NEW_BYTES" --file "$M_NEW2" "$K_SECOND_SHA" "$K_SECOND_BYTES")
-  # Phase P runs Qwen4's file alone: Qwen3.6's is neither needed nor read
-  [ "$PZ" = 1 ] || M_ARGS+=(--file "$N_Q36" "$N_Q36_SHA" "$N_Q36_BYTES")
+  # Phases P and Q run Qwen4's file alone: Qwen3.6's is neither needed nor read
+  [ "$ONE4" = 1 ] || M_ARGS+=(--file "$N_Q36" "$N_Q36_SHA" "$N_Q36_BYTES")
   if ! python3 bench/m_models.py "${M_ARGS[@]}" > "$PRE/m_models_check.txt" 2>&1; then
     die "the model files are not the registered ones: $(grep REFUSED "$PRE/m_models_check.txt" | tr '\n' ' ')"
   fi
@@ -1079,7 +1126,18 @@ elif [ "$ZERO" = 1 ]; then
 fi
 # every arm's argv as the runner would start it, from this environment, against
 # what analysis/d_report.py requires of a counted arm-run; nothing is started
-if [ "$PZ" = 1 ]; then
+if [ "$QQ" = 1 ]; then
+  # q1's: the design's arms, each one's argv Phase N's of its Qwen4 arm at its depth, `-prob` with
+  # --spec-draft-sampling probabilistic, -m Qwen4's file, every flag one the build's --help lists, and no
+  # environment beyond the runner's but LLAMA_TRACE=1 in the load pilot; the design's blocks the seed's square
+  # the load pilot's check under its own setting, which gives every server LLAMA_TRACE=1
+  Q_CHECK_ENV=()
+  [ "$PILOT" = load-q1 ] && Q_CHECK_ENV=(BENCH_LOAD_PILOT=on)
+  env "${Q_CHECK_ENV[@]}" python3 bench/d_argv_check.py --q1 "$LOAD_Q1" > "$PRE/argv_check.txt" 2>&1 \
+    || die "an arm's server argv is not the one Phase Q registers: $(tr '\n' ' ' < "$PRE/argv_check.txt")"
+  python3 bench/q_plan.py blocks "$Q_DESIGN" > "$PRE/q_blocks.txt" 2>&1 \
+    || die "Phase Q's blocks are not the registered ones: $(tr '\n' ' ' < "$PRE/q_blocks.txt")"
+elif [ "$PZ" = 1 ]; then
   # p1's: the eight arms, each one's argv Phase N's of its Qwen4 arm with --parallel N -cb and
   # -c 16384N at N in flight, -m Qwen4's file, every flag one the build's --help lists; the blocks
   # the planning output's
@@ -1228,6 +1286,18 @@ if [ "$RUN" = p1 ]; then
   python3 bench/p_control.py --require "$PPILOT" --commit "$p_head" > "$PRE/p_control_check.txt" 2>&1 \
     || die "the load pilot's control does not let Phase P run: $(tr '\n' ' ' < "$PRE/p_control_check.txt")"
 fi
+# and Phase Q only after its own: the newest results/pilot/qload_* (no other can be
+# named), by bench/q_control.py --require and g1's rule for the pilot's commit
+QPILOT=
+if [ "$RUN" = q1 ]; then
+  QPILOT=$(ls -d "$ROOT"/results/pilot/qload_* 2>/dev/null | sort | tail -1)
+  [ -n "$QPILOT" ] || die "no Phase Q load pilot: run D_PILOT=load-q1 and bench/q_control.py on it first"
+  q_head=$(git rev-parse HEAD 2>/dev/null) || die "not a git checkout: the control's commit cannot be compared"
+  [ -z "$(git status --porcelain --untracked-files=no)" ] \
+    || die "tracked files are modified: the control's commit would not describe this tree"
+  python3 bench/q_control.py --require "$QPILOT" --commit "$q_head" > "$PRE/q_control_check.txt" 2>&1 \
+    || die "the load pilot's control does not let Phase Q run: $(tr '\n' ' ' < "$PRE/q_control_check.txt")"
+fi
 # and Phase M only after its own: the newest results/pilot/mload_*, or the one
 # M_PILOT names (bench/m_control.py --require), by g1's rule for the pilot's commit
 MPILOT=
@@ -1286,11 +1356,11 @@ fi
 ic=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("idleCompaction"))' 2>/dev/null)
 [ "$ic" = False ] || die "the operator's Claude Code settings do not turn idle compaction off ($ic)"
 sudo -n true 2>/dev/null || die "sudo -n fails: the kernel log could not be read at the end"
-# Phase P classes a crash from the kernel log, so it must be readable now, by the runner's command
+# Phases P and Q class a crash from the kernel log, so it must be readable now, by the runner's command
 # (bench/retest_runner.py KERNEL_LOG_CMD); the runner checks again before its first server
-if [ "$PZ" = 1 ]; then
+if [ "$ONE4" = 1 ]; then
   timeout "$OBS_TIMEOUT" sudo -n journalctl -k --no-pager -o short-iso --since "@$(date +%s)" > /dev/null 2>&1 \
-    || die "the kernel log cannot be read (sudo -n journalctl -k): Phase P classes a crash from it"
+    || die "the kernel log cannot be read (sudo -n journalctl -k): Phase $PH classes a crash from it"
 fi
 # every phase ran with the clock offsets this host applies at boot; a run in
 # another state is not comparable with them (PREREGISTRATION.md, erratum).
@@ -1453,6 +1523,11 @@ fi
       echo "Phase P plan: $(tr '\n' ' ' <<< "$PPLAN")"
       echo "Phase P pilot's further prompts: $P_PILOT_LONG"
       echo "kernel log: read by sudo -n journalctl -k before the run"
+    elif [ "$QQ" = 1 ]; then
+      echo "Phase Q plan: $(tr '\n' ' ' <<< "$QPLAN")"
+      echo "Phase Q design: $Q_DESIGN"
+      echo "Phase Q pilot's prompts: $Q_PILOT_PROMPTS, each arm $Q_REPEATS times"
+      echo "kernel log: read by sudo -n journalctl -k before the run"
     else
       echo "Qwen3.6's file: $N_Q36_REL sha256 $N_Q36_SHA ($N_Q36_BYTES bytes)"
     fi
@@ -1482,6 +1557,7 @@ fi
   [ "$RUN" = k1 ] && echo "positive control: $(head -1 "$OUT/k_control_check.txt")"
   [ "$RUN" = n1 ] && echo "positive control: $(head -1 "$OUT/n_control_check.txt")"
   [ "$RUN" = p1 ] && echo "positive control: $(head -1 "$OUT/p_control_check.txt")"
+  [ "$RUN" = q1 ] && echo "positive control: $(head -1 "$OUT/q_control_check.txt")"
   if [ "$KZ" = 1 ]; then
     echo "Phase K plan: $(tr '\n' ' ' <<< "$KPLAN")"
     echo "Phase K power preflight: 420 W in power.limit, enforced.power.limit and NVML; sudo -n -k nvidia-smi -i 0 -pl 420 passed"
@@ -1645,6 +1721,21 @@ p_retry_round() {
   done 3< "$OUT/retries_$n.txt"
 }
 
+# q_retry_round N PREFIX: Phase Q's, by request as n1's, from analysis/q_report.py, each invocation told its
+# round (BENCH_Q_ROUND), whose requests do not enter KN1
+q_retry_round() {
+  local n=$1 prefix=$2 arm rep tags
+  python3 analysis/q_report.py --retries "$n" "$OUT" > "$OUT/retries_$n.txt" 2> "$OUT/retries_$n.err" \
+    || die "no retries chosen by request ($n): $(tr '\n' ' ' < "$OUT/retries_$n.err"; tr '\n' ' ' < "$OUT/retries_$n.txt")"
+  while read -r -u 3 arm rep tags; do
+    [[ ,$ARMS, == *",$arm,"* && $rep =~ ^[0-9]+$
+       && $tags =~ ^(dolly|gsm|he)[0-9]+_[a-z_]+(,(dolly|gsm|he)[0-9]+_[a-z_]+)*$ ]] \
+      || die "retries_$n.txt holds a line that is not ARM BLOCK TAGS of this q1 run: '$arm $rep $tags'"
+    run_square "${prefix}_${arm}_rep${rep}" BENCH_ARMS="$arm" BENCH_ORDER=cyclic BENCH_REPEATS=1 BENCH_BLOCK="$rep" \
+      BENCH_ONLY_TAGS="$tags" BENCH_Q_ROUND="$n"
+  done 3< "$OUT/retries_$n.txt"
+}
+
 # m_retry_round N PREFIX: Phase M's, by request as h1's, from analysis/m_report.py
 m_retry_round() {
   local n=$1 prefix=$2 arm rep tags
@@ -1780,6 +1871,14 @@ elif [ "$RUN" = p1 ]; then
   p_retry_round 1 retry
   p_retry_round 2 retry2
   retries_ran
+elif [ "$RUN" = q1 ]; then
+  # Phase Q: the registered design's square, round 0, then two retry rounds by request from
+  # analysis/q_report.py
+  run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS="$REPEATS" BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED" \
+    BENCH_Q_ROUND=0
+  q_retry_round 1 retry
+  q_retry_round 2 retry2
+  retries_ran
 elif [ "$RUN" = j1 ]; then
   # Phase J: the same, its retries by request from analysis/j_report.py
   run_square sq1 BENCH_ARMS="$ARMS" BENCH_REPEATS="$REPEATS" BENCH_ORDER=williams BENCH_SCHEDULE_SEED="$SEED"
@@ -1815,6 +1914,10 @@ case $PILOT in
     run_square m1 BENCH_ARMS="$LOAD_M1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
   load-n1)
     run_square n1 BENCH_ARMS="$LOAD_N1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
+  load-q1)
+    # the design's arms, each twice on its own server, on the first two prompts: the runner sets LLAMA_TRACE=1
+    # for each pilot server (bench/retest_runner.py `arm_env_of`), never for a run's
+    run_square q1 BENCH_ARMS="$LOAD_Q1" BENCH_REPEATS="$Q_REPEATS" BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on ;;
   load-p1)
     # each arm's first two prompts, and each MTP arm at two and four in flight the further prompts
     run_square p1 BENCH_ARMS="$LOAD_P1" BENCH_REPEATS=1 BENCH_ORDER=cyclic BENCH_LOAD_PILOT=on \
