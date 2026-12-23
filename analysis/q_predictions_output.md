@@ -216,6 +216,8 @@ pilot floor n2: 0.278
 pilot floor n3: 0.224
 pilot floor n2p: 0.290
 pilot floor n3p: 0.233
+pilot floor n2t0, Phase N's at depth 2: 0.256
+crash rule: one-sided exact binomial at 0.05
 rho base: 1.0045
 rho n1: 0.7736
 rho n2: 1.0338
@@ -255,6 +257,9 @@ part B same predecessor twice: same text 15 of 15, same draft counts 15 of 15
 part B n2p (cold, other predecessor, file order): text differed [5, 5, 5], draft counts [5, 5, 5]
 part B n2 (cold, other predecessor, file order): text differed [0, 0, 0], draft counts [3, 4, 0]
 part B n2t0 (cold, other predecessor, file order): text differed [0, 0, 0], draft counts [3, 1, 0]
+probe part D: 7 arm types, 2 prompts, same texts on two servers
+probe KN2 contrast: 1.0014 (0.9974 to 1.0054) on 20 prompts
+probe part E: 10 of 10 texts equal Phase N's
 block 0: baseline-u4897f07-mtp1207-t1, spec-mtpe-n2-u4897f07-mtp1207, baseline-u4897f07-mtp1207-t1-s43, spec-mtpe-n3-u4897f07-mtp1207-t1-prob, spec-mtpe-n1-u4897f07-mtp1207-t1, spec-mtpe-n2-u4897f07-mtp1207-t1-prob, spec-mtpe-n2-u4897f07-mtp1207-t1, spec-mtpe-n3-u4897f07-mtp1207-t1
 block 1: spec-mtpe-n2-u4897f07-mtp1207, spec-mtpe-n3-u4897f07-mtp1207-t1-prob, baseline-u4897f07-mtp1207-t1, spec-mtpe-n2-u4897f07-mtp1207-t1-prob, baseline-u4897f07-mtp1207-t1-s43, spec-mtpe-n3-u4897f07-mtp1207-t1, spec-mtpe-n1-u4897f07-mtp1207-t1, spec-mtpe-n2-u4897f07-mtp1207-t1
 block 2: spec-mtpe-n1-u4897f07-mtp1207-t1, baseline-u4897f07-mtp1207-t1-s43, spec-mtpe-n2-u4897f07-mtp1207-t1, baseline-u4897f07-mtp1207-t1, spec-mtpe-n3-u4897f07-mtp1207-t1, spec-mtpe-n2-u4897f07-mtp1207, spec-mtpe-n2-u4897f07-mtp1207-t1-prob, spec-mtpe-n3-u4897f07-mtp1207-t1-prob
