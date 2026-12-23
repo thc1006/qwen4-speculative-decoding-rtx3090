@@ -976,9 +976,14 @@ class TheReportsGates(unittest.TestCase):
                  (ARMS[0], lambda r: r.update(crashed={}), "its crashes are not a list"),
                  (ARMS[0], lambda r: r.update(repeat=3), "its record names repeat 3"),
                  (ARMS[0], lambda r: r.update(max_client_requests_in_flight=2), "2 requests in flight"),
-                 (ARMS[0], lambda r: r.pop("max_client_requests_in_flight"), "None requests in flight, not 1"))
+                 (ARMS[0], lambda r: r.pop("max_client_requests_in_flight"), "None requests in flight, not 1"),
+                 (ARMS[0], lambda r: r.update(rows=[], max_client_requests_in_flight=1), "1 requests in flight, not 0"))
         man = json.loads((self.rundir / "sq1" / "manifest.json").read_text())
         self.assertEqual(self.R.record_problems(self.rundir, man), [])
+        # an arm-run that answered nothing had no request in flight: 0, not 1
+        d = self.copy()
+        self.edit(d, ARMS[0], lambda r: r.update(rows=[], max_client_requests_in_flight=0))
+        self.assertEqual(self.R.record_problems(d, man), [])
         for arm, fn, why in cases:
             with self.subTest(why=why):
                 d = self.copy()

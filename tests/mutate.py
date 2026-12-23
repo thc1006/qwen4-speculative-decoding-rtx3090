@@ -16282,6 +16282,9 @@ MUTATIONS += [
     ("QH166 the runner does not record the requests in flight", _RRQ,
      '        res["max_client_requests_in_flight"] = max_client_requests_in_flight(res["rows"])',
      '        pass', _TQ + 'TheArmRuns.test_one_request_in_flight_is_recorded'),
+    ("QH167 an arm-run that answered nothing must show one request in flight", _QRP,
+     '        want = 1 if res.get("rows") else 0', '        want = 1',
+     _TQ + 'TheReportsGates.test_each_arm_runs_record'),
 ]
 
 
