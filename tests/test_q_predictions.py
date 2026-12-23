@@ -508,6 +508,19 @@ class TheProbesKnownNegatives(unittest.TestCase):
             Q.probe_known_negatives(SUMMARY, [r for r in self.rows() if r.get("part") != "D"])
 
 
+class TheRegisteredSection(unittest.TestCase):
+
+    def test_it_is_the_scripts_output_on_the_committed_probe(self):
+        text = (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8")
+        start = text.index("\n" + Q.HEADING + "\n") + 1
+        sec = text[start:].split("\n## ")[0].rstrip("\n")
+        (probe,) = re.findall(r"in `(results/probe/qprobe_[0-9_]+)`", sec)
+        p = subprocess.run([sys.executable, "analysis/q_predictions.py", "--probe", probe, "--section"], cwd=ROOT,
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(sec, p.stdout.rstrip("\n"))
+
+
 class TheDesigns(unittest.TestCase):
     """Each design the cascade can choose: the figures and the section follow it (8x8, 8x6, 6x6)."""
 
