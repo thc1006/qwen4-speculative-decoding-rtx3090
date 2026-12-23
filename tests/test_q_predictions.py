@@ -517,7 +517,9 @@ class TheRegisteredSection(unittest.TestCase):
     def test_it_is_the_scripts_output_on_the_committed_probe(self):
         text = (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8")
         start = text.index("\n" + Q.HEADING + "\n") + 1
-        sec = text[start:].split("\n## ")[0].rstrip("\n")
+        # the dated note a second pilot or a rerun needs follows the printed section under a `###` heading, as
+        # earlier phases append theirs
+        sec = text[start:].split("\n## ")[0].split("\n### ")[0].rstrip("\n")
         (probe,) = re.findall(r"in `(results/probe/qprobe_[0-9_]+)`", sec)
         p = subprocess.run([sys.executable, "analysis/q_predictions.py", "--probe", probe, "--section"], cwd=ROOT,
                            capture_output=True, text=True)
