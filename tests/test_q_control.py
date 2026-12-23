@@ -295,6 +295,25 @@ class TheQPilotControl(unittest.TestCase):
         self.fails(same, "arms 1 and 2 answer every pilot prompt alike: nothing shows that seed 43 took effect")
         self.assertEqual(self.kit.control()["seed_differs"], self.kit.tags)
 
+    def test_probabilistic_drafting_shows_in_the_texts(self):
+        for arm in PROB:
+            greedy = arm.removesuffix("-prob")
+            with self.subTest(arm=arm):
+                def same(d, arm=arm, greedy=greedy):
+                    for rep in range(REPS):
+                        g = self.kit.record(greedy, rep, d)
+                        self.kit.edit(d, arm, lambda r: [x.update(text_sha256=y["text_sha256"])
+                                                         for x, y in zip(r["rows"], g["rows"])], rep)
+                self.fails(same, f"{arm} answers every pilot prompt as {greedy} does: nothing shows that "
+                                 "probabilistic drafting took effect")
+                # one prompt answered otherwise is enough
+                d = self.kit.copy()
+                same(d)
+                for rep in range(REPS):
+                    self.kit.edit(d, arm, lambda r: r["rows"][0].update(text_sha256="f" * 64), rep)
+                got = self.kit.control(d)
+                self.assertFalse([x for x in got["reasons"] if "probabilistic drafting took effect" in x], got["reasons"])
+
     def test_the_recorded_warm_up_sampling_line(self):
         for arm in ARMS:
             with self.subTest(arm=arm):

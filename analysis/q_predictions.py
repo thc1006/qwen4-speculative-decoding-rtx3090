@@ -42,6 +42,7 @@ sys.path.insert(0, str(ROOT / "analysis"))
 import a_report as A  # noqa: E402
 import g_predictions as GP  # noqa: E402
 import n_predictions as NPRED  # noqa: E402
+import p_predictions as PPRED  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("q_probe_for_predictions", ROOT / "bench" / "q_probe.py")
 QP = importlib.util.module_from_spec(_spec)
@@ -344,6 +345,7 @@ def figures(summary: dict, ses: dict, tm: dict) -> dict:
     out["KN2_half_width"] = A.t_quantile(1 - (1 - KN2_LEVEL) / 2, PROMPTS - 1) * math.sqrt(
         s2a / PROMPTS + ses["vb_mtp_base"])
     out["floors"] = {t: FLOOR_SHARE * summary["C"]["types"][t]["acceptance"] for t in MTP_TYPES}
+    out["n8_floor"] = PPRED.n_pilot_acceptance()["floor"]
     out["time"] = tp
     out["gap"] = {"def": tm["gap_def"], "alt": tm["gap_alternatives"], "check": tm["p_check"]}
     return out
@@ -423,6 +425,8 @@ def labelled(v: dict, ses: dict, probe_sha: str) -> list[str]:
           f"setting predicted: {v['setting_predicted'] or 'not predicted'}",
           f"KN2 half-width on the log scale: {v['KN2_half_width']:.4f}"]
     L += [f"pilot floor {t}: {f:.3f}" for t, f in v["floors"].items()]
+    L += [f"pilot floor n2t0, Phase N's at depth 2: {v['n8_floor']}",
+          "crash rule: one-sided exact binomial at 0.05"]
     tp = v["time"]
     L += [f"rho {t}: {r:.4f}" for t, r in tp["rho"].items()]
     L += [f"arm-run minutes {a}: {m:.2f}" for a, m in tp["arm_min"].items()]
@@ -550,11 +554,33 @@ def predecessor_paragraph(r: dict) -> str:
             f"{t1['temperature']}, top_k {t1['top_k']}, top_p {t1['top_p']}, seed 42, n_probs 1), was read on the "
             f"text: {rule}. Its draft counts (`draft_n` and `draft_n_accepted`) differed on {r['kp_counts']} of {n}. "
             f"The same predecessor twice gave the same text in {r['kn']} of {r['kn_of']} pairs and the same draft "
-            f"counts in {r['kn_counts']}. Each of the {n} prompts after the warm-up and the prompt before it was then "
-            "compared with itself on a cold server, after another predecessor, and after all the prompts before it in "
-            f"the file's order. The number that differed, in that order: {each}.{tail} In the run every prompt follows the same one "
+            f"counts in {r['kn_counts']}. Then each of {n} prompts, answered after the warm-up and the prompt before "
+            "it in the file, was compared with itself answered on a cold server, after the warm-up and another prompt, "
+            "and after the warm-up and every prompt before it. The number of prompts that differed, in that order, "
+            f"was: {each}.{tail} In the run every prompt follows the same one "
             "in every block, the first the warm-up, so KN1 compares texts under one order. Every MTP arm's accepted "
             "drafts and rate, and any arm's text that depends on its predecessor, are for the file's order.")
+
+
+def probe_known_negatives(summary: dict, rows: list[dict]) -> dict | None:
+    """What the probe already saw of each known negative, on part of the run: part D's two fresh servers per arm
+    type, part C's seed 43 against seed 42 without speculation, part E's texts at temperature 0 against Phase N's.
+    None without parts D and E; a failure of any of them refuses, since the section's words say each held."""
+    d, e, aa = summary.get("D"), summary.get("E"), summary["C"].get("kn_aa") or {}
+    if not d or not e:
+        return None
+    prompts = {r["tag"] for r in rows if r.get("part") == "D" and r.get("role") == "measured"}
+    if not (d["kn_reproducible"] and all(d["kn_reproducible"].values()) and prompts and aa.get("holds") is True
+            and e["equal_to_n"] and not e["differ_from_n"] and not e.get("not_judged")):
+        raise Refused("the probe's part C, D or E did not see its known negative hold")
+    return {"types": len(d["kn_reproducible"]), "prompts": len(prompts), "aa": aa, "equal": len(e["equal_to_n"])}
+
+
+def probe_kn_lines(k: dict) -> list[str]:
+    aa = k["aa"]
+    return [f"probe part D: {k['types']} arm types, {k['prompts']} prompts, same texts on two servers",
+            f"probe KN2 contrast: {aa['ratio']:.4f} ({aa['lo']:.4f} to {aa['hi']:.4f}) on {aa['n']} prompts",
+            f"probe part E: {k['equal']} of {k['equal']} texts equal Phase N's"]
 
 
 # the probe's part C: the arm types at three seeds, and those at seed 42 alone
@@ -598,10 +624,19 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
              f"(sha256 `{probe_sha}`, in `{probe_dir}`){rq} and Phase N's and Phase P's committed records; "
              "`python3 analysis/q_predictions.py --probe <dir> --section` prints this section whole.")
     if v.get("probe_prompts"):
+        kn = v.get("probe_kn")
+        saw = ""
+        if kn:
+            aa = kn["aa"]
+            saw = (f" It also saw each known negative hold on part of the run: part D gave the same texts on two fresh "
+                   f"servers for each of {kn['types']} arm types on {kn['prompts']} prompts; part C's seed 43 against "
+                   f"seed 42 without speculation, KN2's contrast, was {aa['ratio']:.4f} ({aa['lo']:.4f} to "
+                   f"{aa['hi']:.4f}, 99 %) on {aa['n']} prompts; and in part E, at temperature 0, each of its "
+                   f"{kn['equal']} texts equalled Phase N's.")
         P.append(f"**What the probe already measured.** Every task prompt it sent is one of the run's "
                  f"{PROMPTS}. Its part C sent {v['probe_prompts']} of them without speculation and at depth 2 "
                  "with either drafts at seeds 42, 43 and 44, and at depth 1 and at depth 3 with either drafts at seed "
-                 "42 alone, so the planning figures for depths 1 and 3 come from one seed.")
+                 "42 alone, so the planning figures for depths 1 and 3 come from one seed." + saw)
     P.append("**Why.** Every phase so far that sent requests sent temperature 0. This file's GGUF sets the server's "
              "default sampling "
              f"to temperature {t1['temperature']}, top_k {t1['top_k']} and top_p {t1['top_p']}, and llama.cpp adds "
@@ -625,19 +660,34 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
                  "(arm 2 seed 43) in every request and the warm-up; arm 8 sends Phase N's body. A `-prob` arm "
                  "differs from its greedy partner only in `--spec-draft-sampling probabilistic`.")
     P.append(f"**Schedule.** {square}, the runner's rows shuffled with `random.Random({SEED})`. "
-             f"The design is {design}, by the cascade fixed before the probe: 8 arms in 8 blocks would take "
+             f"The design is {design}, by the cascade fixed before the probe, the first of these three within the "
+             f"limit being taken: 8 arms in 8 blocks would take "
              f"{tp['run_h']['8x8']:.2f} h, 8 arms in 6 blocks {tp['run_h']['8x6']:.2f} h, and 6 arms (arms 7 and 8 "
              f"dropped) in 6 blocks {tp['run_h']['6x6']:.2f} h, against a planning limit of {LIMIT_H:.1f} h. An "
              "overrunning run finishes, its retry rounds included.")
-    P.append("**Rules.** Phase I's crash classes and rule as Phase N applied them, per-request resume and two retry "
-             f"rounds. A request unanswered within {NPRED.HANG_S} s while its server lives is a hang. A request counts only "
-             "when its `-lv 4` sampling line, which gives no seed, has its arm's temperature and, above 0, top_k, top_p "
-             "and min_p, its row records its arm's body, its server's warm-up line gives the arm's sampling, and its "
-             "server's `/props` gives the file's defaults with llama.cpp's other samplers off. A prompt is left out of every comparison of G, R and D if any "
-             f"counted request of arms 1 to {6 if fb else 7} fails Phase A's 32-token or ending rule, and out of KN2 "
-             "if a counted request of arm 1 or arm 2 does; a prompt kept needs 5 of 8 blocks (4 of 6), which is "
-             "not Phase N's rule (three quarters of the blocks, rounded up); a comparison is judged with at most 10 "
-             "prompts left out.")
+    last = 6 if fb else 7
+    P.append("**Rules.** Phase I's crash classes and rule as Phase N applied them: each of arms 3 to "
+             f"{last} is tested against arm 1 alone, by the one-sided exact binomial p of its share of the two arms' D "
+             "and O crashes against its share of the prompt tokens the two sent, and fails below 0.05; an arm that fails "
+             "is not judged, nor any comparison that uses it; arms "
+             + ("1 and 2" if fb else "1, 2 and 8") + " have no such test, and their crashes are listed. Per-request "
+             "resume and two retry rounds. A "
+             f"request unanswered within {NPRED.HANG_S} s while its server lives is a hang. A request counts only when "
+             "it passes Phase N's checks of its server and Phase I's checks of a streamed request, its `-lv 4` sampling "
+             "line, which gives no seed, has its arm's temperature and, above 0, top_k, top_p and min_p, its row "
+             "records its arm's body, its server's warm-up line gives the arm's sampling, and its server's `/props` "
+             "gives the file's defaults with llama.cpp's other samplers off. A prompt is left out of every comparison "
+             f"of G, R and D if any counted request of arms 1 to {last} fails Phase A's 32-token or ending rule, and "
+             "out of KN2 if a counted request of arm 1 or arm 2 does. A comparison keeps a prompt with 5 of 8 blocks "
+             "(4 of 6) in which both of its arms' requests counted, which is not Phase N's rule (three quarters of the "
+             f"blocks, rounded up), and is judged when at most 10 of the {PROMPTS} prompts are not kept.")
+    P.append("**Rates and estimates.** A request's rate is `predicted_n / predicted_ms` from its final `timings`, "
+             "decode alone, as in Phase N. A comparison takes, for each prompt and block in which both of its arms' "
+             "requests counted, the log ratio of the two rates; its estimate is the exponential of the mean over the "
+             "prompts kept of each prompt's mean over those blocks; its standard error is from the variance of the "
+             "prompt means and of the block means (Phase A's two terms), with Welch-Satterthwaite degrees of freedom; "
+             f"and its interval is a two-sided t interval. Arms 1 and 3 to {last} send seed 42 with every prompt, so "
+             "their blocks repeat the same draws: the intervals cover timing and prompts, not another seed.")
     P.append("**Known negatives.** KN1: within each arm, a prompt's texts across the blocks that enter it. A "
              "request does not enter it when it is sent in a retry round, at a second attempt, on any server after its "
              "arm-run's first, or after a stream of its arm-run broke on a live server; the runner records each "
@@ -648,36 +698,57 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
              "withholds every verdict; an arm that cannot be judged withholds only itself and the comparisons that "
              f"use it. KN2: arm 2 against arm 1 at {KN2_LEVEL}, a closed interval that must contain 1; a failure, or "
              "KN2 not judged, withholds every verdict."
-             + ("" if fb else " KN3: per prompt, arm 8's texts in the blocks where it counted against Phase N's "
-                "depth-2 text, at least 99 % of judged prompts equal; not a gate: a failure voids arm 8's own items "
-                "alone."))
+             + ("" if fb else " KN3: per prompt, arm 8's texts in the blocks where it counted (at least 5 of 8) "
+                "against Phase N's depth-2 text of the prompt; a prompt with fewer such blocks, or whose Phase N texts "
+                "differ across its six blocks, is not judged; KN3 holds when at least 99 % of the judged prompts have "
+                "every text equal, and is not judged with more than 10 prompts not judged. Not a gate: if it fails or "
+                "is not judged, arm 8's own items alone are void, its drift against Phase N's arm and the "
+                "cross-session comparisons that use it."))
     if fb:
         P.append(f"**Families.** G at {G_LEVEL}: arms 3 to 6 against arm 1, each eligible where the lower end of "
                  f"its interval is above {ELIGIBLE}. R: arms 3, 5 "
                  "and 6 against arm 4, each a one-sided t test of the mean log ratio against ln(1/0.98), "
                  f"Welch-Satterthwaite degrees of freedom; Holm at a family-wise {R_ALPHA} with m {R_M_FALLBACK} "
-                 f"fixed, a comparison not judged taking p 1. D at {D_LEVEL_FALLBACK}: D1 arm 6 over arm 4 alone.")
+                 f"fixed, a comparison not judged taking p 1. D at {D_LEVEL_FALLBACK}: D1 arm 6 over arm 4 alone. "
+                 "In G and D a comparison's verdict is faster when its interval lies above 1, slower when below 1, and "
+                 "otherwise not shown.")
     else:
         P.append(f"**Families.** G at {G_LEVEL}: arms 3 to 7 against arm 1, each eligible where the lower end of "
                  f"its interval is above {ELIGIBLE}. R: arms 3, 5, "
                  "6 and 7 against arm 4, each a one-sided t test of the mean log ratio against ln(1/0.98), "
                  f"Welch-Satterthwaite degrees of freedom; Holm at a family-wise {R_ALPHA} with m {R_M} fixed, a "
-                 f"comparison not judged taking p 1. D at {D_LEVEL}: D1 arm 6 over arm 4, D2 arm 7 over arm 5.")
+                 f"comparison not judged taking p 1. D at {D_LEVEL}: D1 arm 6 over arm 4, D2 arm 7 over arm 5. In G "
+                 "and D a comparison's verdict is faster when its interval lies above 1, slower when below 1, and "
+                 "otherwise not shown.")
     if v.get("B"):
         P.append(predecessor_paragraph(v["B"]))
     if activity:
         P.append("**Activity on the host during the probe** (its `HOST_ACTIVITY.txt`). " + activity.strip())
-    P.append("**Decision.** For requests at the file's default sampling: among the alternatives Holm shows more "
-             "than 2 % faster that are eligible in G, the one with the highest estimate in G, against arm 1; else depth "
+    P.append("**Decision.** For requests at the file's default sampling, one at a time, thinking on, on prompts of "
+             "Phase H's kind: among the alternatives Holm shows more than 2 % faster that are eligible in G, the one "
+             "with the highest estimate in G, against arm 1; else depth "
              "2 with greedy drafts if eligible; else the eligible arm with the highest estimate in G; else no "
              "speculation. Equal "
              "estimates go to the first in R's order (arms 3, 5, 6, 7). With the verdicts withheld, or arm 4 not "
-             "judged, the setting is unchanged and no decision is made.")
-    P.append("**No verdicts.** `analysis/q_report.py` computes none from a run Phase N's rule above would refuse, "
-             "from one without a load pilot that passed at the run's commit with no tracked file modified, without "
-             "the clock offsets zeroed for the run and restored after it, without the kernel log read, with a stop "
-             "marker, or where one reason keeps half or more of the square's first answered attempts, a baseline's "
-             "among them, from counting.")
+             "judged (then neither G2, D1 nor any R is judged), the setting is unchanged and no decision is made.")
+    P.append("**No verdicts.** `analysis/q_report.py` computes none from a run that Phase N's paragraph \"No verdict "
+             "is computed from a run\" would refuse, read with this phase's arms and its known-negative clause aside, "
+             "or that fails Phase P's checks of one request in flight and of each slot's counts; from one without a "
+             "load pilot that passed at the run's commit, or at an ancestor that differs from it in this file alone, "
+             "with no tracked file modified; without the clock offsets zeroed for the run and restored after it; "
+             "without the kernel log read; with a stop marker; or where one reason keeps half or more of the square's "
+             "first answered attempts, a baseline's among them, from counting.")
+    P.append("**Stopped runs and reruns.** The driver stops a run on a hang, a load failure, a server with no warm-up, "
+             "a failed zeroed check or a cause Phase D's \"Stopped runs\" names. A run that stops, or completes and "
+             "gets no verdicts for a reason under \"No verdicts\", is committed with its cause and run once more from "
+             "the start with the same seed, after a dated note of the cause; if that run gets none either, the phase "
+             "reports none. The first run that gets verdicts is the one judged, whatever they are. A run whose verdicts "
+             "are withheld because KN1 or KN2 failed, or KN2 could not be judged, is not run again under this text.")
+    P.append("**Activity during the run.** From `env.txt`'s date to `RUN_COMPLETE` no Claude Code session on the "
+             "host, subagents included, makes a tool call but the starting session's reading of the chain's log, and "
+             "none of their background tasks runs but the one that started the run; a run whose session logs show "
+             "otherwise is a stopped run. SSH logins, system jobs and other activity found afterwards are listed with "
+             "the results.")
     P.append("**Scoring.** A range holds when the comparison's estimate, rounded half up to two decimals, lies within "
              "it, ends included; \"more than 1 % faster\" holds when the comparison is eligible; a D direction when "
              "D's verdict is it; R, where the setting is predicted to stay, when the decision is depth 2 with greedy "
@@ -685,8 +756,11 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
              "registered ones; any other prediction is not scored when the verdicts are withheld or its comparison "
              "is not judged.")
     lines = ["**Predictions.** Each range is the probe's centre times exp(+/- (1.96 sqrt(se_probe^2 + se_run^2) + "
-             f"s)), with s {ses['s']:.4f} the difference of Phase N's and Phase P's depth-2 gains on identical text; "
-             "a direction, or the setting, is predicted where its probability is at least 0.8 at both ends of every "
+             f"s)): se_probe the standard error of the probe's mean log ratio over its prompts, se_run = sqrt(sigma^2 "
+             f"/ {PROMPTS} + Phase N's block term) with sigma^2 the probe's variance between prompts, and s "
+             f"{ses['s']:.4f} the difference between the logs of Phase N's and Phase P's depth-2 gains on identical "
+             "text; a direction, or the setting, is predicted where its probability is at least 0.8 at both ends of "
+             "every "
              "range it uses and at both variances; the setting also needs depth 2's eligibility predicted.", ""]
     for lab, c in g.items():
         lines.append(f"- {lab} ({c['pair']}): range {round2(c['lo'])} to {round2(c['hi'])}; "
@@ -698,6 +772,11 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
                                                     else "no direction predicted."))
     lines.append("- KN1 and KN2 hold." if fb else "- KN1, KN2 and KN3 hold.")
     P.append("\n".join(lines))
+    P.append("**Described, not judged.** The report also prints each G, R and D estimate (none where verdicts are "
+             "withheld), the requests out of KN1, the collapses by Phase P's detector and G and the setting again "
+             "without their prompts, arm 2's texts "
+             "against arm 1's, crashes by class, requests not counted for their sampling, and whether a grader's file "
+             "is beside the run.")
     P.append(f"**Size and precision.** KN2's half-width on the log scale is {v['KN2_half_width']:.4f}. Each G "
              "comparison's standard error, at the probe's variance and at its larger upper limit: "
              + "; ".join(f"{lab} {c['se_run']:.5f} and {c['se_run_ucl']:.5f}" for lab, c in g.items()) + ".")
@@ -705,10 +784,14 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
              "checks and `LLAMA_TRACE=1`: the accepted-draft lines live on every MTP server and absent on every "
              "baseline, no restore line; every request's `-lv 4` sampling line its arm's sampling, and every server's "
              "`/props` the file's defaults; each prompt's text the same in an arm's two arm-runs; arm 2's text other than "
-             f"arm 1's on some prompt. Each MTP arm of arms 3 to {6 if fb else 7} accepts at least half the probe's "
+             "arm 1's on some prompt, and each `-prob` arm's other than its greedy partner's on some prompt. Each MTP "
+             f"arm of arms 3 to {6 if fb else 7} accepts at least half the probe's "
              "share of drafted tokens for its type: "
              + ", ".join(f"{t} {f:.3f}" for t, f in v["floors"].items() if not (fb and t == "n3p"))
-             + ("." if fb else "; arm 8 at least Phase N's pilot floor at depth 2."))
+             + ("." if fb else f"; arm 8 at least Phase N's pilot floor at depth 2, {v['n8_floor']}.")
+             + " Every load pilot is committed, and env.txt records the one the run took, the one `Q_PILOT` names or "
+             "else the newest. A pilot that fails on the harness, the build or the files is repaired and run again; "
+             "after two pilots that fail on a server crash this phase does not run as registered.")
     P.append("**Not in this phase.** Another temperature; thinking off; depth 4; requests in flight; the old file.")
     return "\n\n".join(P) + "\n"
 
@@ -726,6 +809,7 @@ def main(argv: list[str]) -> int:
             rq, v["requests_sha"] = read_requests(d)
             v["B"] = predecessor_readings(summary["B"], rq)
             v["probe_prompts"] = probe_coverage(rq, run_prompts())
+            v["probe_kn"] = probe_known_negatives(summary, rq)
         elif "fixture" not in summary:
             raise Refused("the probe's summary has no part B")
     except Refused as e:
@@ -740,6 +824,8 @@ def main(argv: list[str]) -> int:
         if v.get("B"):
             extra = [f"probe requests sha256: {v['requests_sha']}", f"probe part C prompts: {v['probe_prompts']}",
                      *predecessor_lines(v["B"])]
+            if v.get("probe_kn"):
+                extra += probe_kn_lines(v["probe_kn"])
         sys.stdout.write("\n".join(labelled(v, ses, sha) + extra) + "\n")
         arms = [a for a, _ in ARMS] if v["time"]["choice"][0] != "6 arms" else \
             [a for a, _ in ARMS if a not in FALLBACK_DROP]

@@ -337,7 +337,7 @@ class ThePredecessor(unittest.TestCase):
                       "predecessor's effect are reported as uninformative. Its draft counts (`draft_n` and "
                       "`draft_n_accepted`) differed on 1 of 2. The same predecessor twice gave the same text in 6 of 6 "
                       "pairs and the same draft counts in 6.", got)
-        self.assertIn("The number that differed, in that order: with probabilistic drafts at depth 2, in text 2, 2 and "
+        self.assertIn("The number of prompts that differed, in that order, was: with probabilistic drafts at depth 2, in text 2, 2 and "
                       "2 and in counts 2, 2 and 2; with greedy drafts at depth 2 and temperature 1.0, in text 0, 0 and "
                       "0 and in counts 1, 2 and 0; at depth 2 and temperature 0, in text 0, 0 and 0 and in counts 0, 1 "
                       "and 0. All of this is stated beside that rule, not under it.", got)
@@ -468,6 +468,46 @@ class TheOutput(unittest.TestCase):
         self.assertEqual(Q.SEED, 20261230)
 
 
+class TheProbesKnownNegatives(unittest.TestCase):
+    """What the section says the probe already saw of each known negative, and its refusal where one did not hold."""
+
+    def rows(self):
+        return [json.loads(x) for x in (FIX / "requests.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def test_the_section_states_what_parts_c_d_and_e_saw(self):
+        sec = " ".join(run("--section").split())
+        aa = SUMMARY["C"]["kn_aa"]
+        self.assertIn("It also saw each known negative hold on part of the run: part D gave the same texts on two fresh "
+                      "servers for each of 7 arm types on 2 prompts; part C's seed 43 against seed 42 without "
+                      f"speculation, KN2's contrast, was {aa['ratio']:.4f} ({aa['lo']:.4f} to {aa['hi']:.4f}, 99 %) on "
+                      "20 prompts; and in part E, at temperature 0, each of its 10 texts equalled Phase N's.", sec)
+        self.assertIn(f"probe KN2 contrast: {aa['ratio']:.4f} ({aa['lo']:.4f} to {aa['hi']:.4f}) on 20 prompts", run())
+
+    def test_a_probe_without_parts_d_and_e_says_nothing_of_them(self):
+        for part in ("D", "E"):
+            with self.subTest(part=part):
+                self.assertIsNone(Q.probe_known_negatives({k: v for k, v in SUMMARY.items() if k != part},
+                                                          self.rows()))
+
+    def test_a_known_negative_the_probe_did_not_see_hold_refuses(self):
+        def changed(f):
+            s = json.loads(json.dumps(SUMMARY))
+            f(s)
+            return s
+        cases = {"D differs": lambda s: s["D"]["kn_reproducible"].update(n2=False),
+                 "D empty": lambda s: s["D"].update(kn_reproducible={}),
+                 "C fails": lambda s: s["C"]["kn_aa"].update(holds=False),
+                 "E differs": lambda s: s["E"].update(differ_from_n=["x"]),
+                 "E not judged": lambda s: s["E"].update(not_judged=["x"]),
+                 "E empty": lambda s: s["E"].update(equal_to_n=[])}
+        for name, f in cases.items():
+            with self.subTest(case=name):
+                with self.assertRaises(Q.Refused):
+                    Q.probe_known_negatives(changed(f), self.rows())
+        with self.assertRaises(Q.Refused):
+            Q.probe_known_negatives(SUMMARY, [r for r in self.rows() if r.get("part") != "D"])
+
+
 class TheDesigns(unittest.TestCase):
     """Each design the cascade can choose: the figures and the section follow it (8x8, 8x6, 6x6)."""
 
@@ -503,6 +543,10 @@ class TheDesigns(unittest.TestCase):
                 self.assertIn(f"D at {dl}:", sec)
                 self.assertIn("- KN1 and KN2 hold." if fb else "- KN1, KN2 and KN3 hold.", sec)
                 q = re.search(r"\*\*Questions\.\*\*[^\n]*", sec).group(0)
+                self.assertIn(f"each of arms 3 to {6 if fb else 7} is tested against arm 1 alone", sec)
+                self.assertIn("arms 1 and 2 have no such test" if fb else "arms 1, 2 and 8 have no such test", sec)
+                self.assertEqual("KN3: per prompt" in sec, not fb)
+                self.assertEqual("arm 8 at least Phase N's pilot floor at depth 2, 0.256." in sec, not fb)
                 if fb:
                     self.assertIn("at depth 2 with probabilistic drafts against no speculation", q)
                     self.assertIn("(D) probabilistic against greedy drafts at depth 2.", q)
