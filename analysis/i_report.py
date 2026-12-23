@@ -936,6 +936,12 @@ def setting_name(depth: int) -> str:
         f"the new file at depth {depth}"
 
 
+def depth_2_failing(failing) -> list[str]:
+    """The depth-2 arms, streamed and not, that failed the crash rule: either sends later phases without
+    speculation, whatever else the run shows."""
+    return [a for a in (N2, NOSTREAM) if a in failing]
+
+
 def decision(comps: list[dict], failing: set, gated: bool, kn: str) -> dict:
     """The registered decision (analysis/i2_predictions.py's `setting`): the depth and file
     later phases use, and what the README says."""
@@ -946,7 +952,7 @@ def decision(comps: list[dict], failing: set, gated: bool, kn: str) -> dict:
     q1 = question_1(comps)
     out["q1"] = q1
     got = I2.setting(gated or kn != "holds", faster, failing, q1["chosen"], eligible)
-    bad2 = [a for a in (N2, NOSTREAM) if a in failing]
+    bad2 = depth_2_failing(failing)
     if gated or kn != "holds" or not faster or bad2:
         out["why"] = ("no verdicts in this run" if gated else
                       f"the known negative {'fails' if kn == 'fails' else 'is not judged'}" if kn != "holds" else

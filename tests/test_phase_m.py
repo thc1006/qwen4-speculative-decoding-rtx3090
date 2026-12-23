@@ -254,9 +254,11 @@ class TheResume(unittest.TestCase):
         after = m.files_hashed_once(m.target_files(str(k.new1)), [])
         moved = m.moved_models({"alt_target_files": before}, {"alt_target_files": after})
         self.assertEqual(len(moved), 1, moved)
-        # a hard link to a file already hashed is not hashed again
-        with mock.patch.object(m, "sha256", side_effect=AssertionError("hashed twice")):
+        # a hard link to a file already hashed is not hashed again: the hashing is recorded, not refused, so
+        # that this test's assertion, not an exception inside the runner's code, meets a second hash
+        with mock.patch.object(m, "sha256", return_value="y" * 64) as hashed:
             got = m.files_hashed_once([str(k.new2)], [{"path": str(k.old2), "sha256": "x" * 64}])
+        self.assertEqual(hashed.call_args_list, [], "a hard link to a file already hashed was hashed again")
         self.assertEqual(got, [{"path": str(k.new2), "sha256": "x" * 64}])
 
     def test_the_pilot_row_keeps_a_text_hash_and_phase_hs_does_not(self):

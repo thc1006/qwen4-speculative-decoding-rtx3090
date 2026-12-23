@@ -2080,6 +2080,10 @@ class TheIDecision(unittest.TestCase):
             self.assertTrue(d["taken"], n)
 
     def test_a_depth_2_arm_failing_the_crash_rule_runs_later_phases_without_speculation(self):
+        # each depth-2 arm, alone or with the other, is one that sends later phases without speculation: read
+        # first, so that this test, not the decision's own assert on the setting, meets an arm left out
+        self.assertEqual([IR.depth_2_failing({a}) for a in (N2, NOSTREAM)], [[N2], [NOSTREAM]])
+        self.assertEqual(IR.depth_2_failing({N2, NOSTREAM, BASE}), [N2, NOSTREAM])
         for arm in (N2, NOSTREAM):
             for gated in (False, True):
                 d = decide({}, {arm}, gated)

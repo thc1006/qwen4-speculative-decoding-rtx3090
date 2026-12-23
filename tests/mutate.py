@@ -6668,13 +6668,13 @@ MUTATIONS += [
      'tests.test_phase_i.TheIDecision.test_no_decision_keeps_phase_ms_setting'),
     ('I18 the non-streamed arm failing the crash rule keeps depth 2 (the first of the two)',
      'analysis/i_report.py',
-     '    bad2 = [a for a in (N2, NOSTREAM) if a in failing]',
-     '    bad2 = [a for a in (N2,) if a in failing]',
+     '    return [a for a in (N2, NOSTREAM) if a in failing]',
+     '    return [a for a in (N2,) if a in failing]',
      'tests.test_phase_i.TheIDecision.test_a_depth_2_arm_failing_the_crash_rule_runs_later_phases_without_speculation'),
     ('I18 the streamed depth-2 arm failing the crash rule keeps depth 2 (the last of the two)',
      'analysis/i_report.py',
-     '    bad2 = [a for a in (N2, NOSTREAM) if a in failing]',
-     '    bad2 = [a for a in (NOSTREAM,) if a in failing]',
+     '    return [a for a in (N2, NOSTREAM) if a in failing]',
+     '    return [a for a in (NOSTREAM,) if a in failing]',
      'tests.test_phase_i.TheIDecision.test_a_depth_2_arm_failing_the_crash_rule_runs_later_phases_without_speculation'),
     ("I18 prediction 1 in a run without verdicts scored whatever the material",
      _IRR,
@@ -14408,25 +14408,33 @@ def jobs() -> int:
 FRAME = re.compile(r'^  File "([^"]+)", line (\d+), in ')
 
 
+UNITTEST_FRAMES = ("/unittest/case.py", "/unittest/mock.py")
+
+
 def raised_outside_tests(err: str) -> str | None:
-    """Where the failing AssertionErrors of a run were raised, when none was raised in a tests/ file:
-    'path:line' of the first, else None. unittest counts any AssertionError as a failure, wherever it was
-    raised: an `assert` in analysis/ or bench/, or one a thread re-raised, is the code failing, not a test's
-    assertion. The frame is the last of each traceback whose exception line is an AssertionError; a run
-    with no such traceback (nothing on stderr) is left as it was read."""
+    """Where the failing AssertionErrors of a run were raised, when none was a test's: 'path:line' of the
+    first, else None. unittest counts any AssertionError as a failure, wherever it was raised: an `assert`
+    in analysis/ or bench/, or one a thread re-raised, is the code failing, not a test's assertion. A
+    test's is one whose innermost frame is in a tests/ file, or in unittest's case.py or mock.py (the
+    self.assert* and a mock's assert_called_* family) called from a frame in a tests/ file: unittest's own
+    frames are passed over, and the frame that called them decides. A run with no AssertionError
+    traceback (nothing on stderr) is left as it was read."""
     where = []
-    frame = None
+    frames: list[tuple[str, str]] = []
     for line in err.splitlines():
         if line.startswith("Traceback (most recent call last):"):
-            frame = None
+            frames = []
             continue
         f = FRAME.match(line)
         if f:
-            frame = f.groups()
+            frames.append(f.groups())
             continue
-        if frame and line.startswith("AssertionError"):
-            where.append(frame)
-            frame = None
+        if frames and line.startswith("AssertionError"):
+            caller = [fr for fr in frames]
+            while caller and caller[-1][0].endswith(UNITTEST_FRAMES):
+                caller.pop()
+            where.append(caller[-1] if caller else frames[-1])
+            frames = []
     if not where or any("/tests/" in path for path, _ in where):
         return None
     return f"{where[0][0]}:{where[0][1]}"
@@ -15872,6 +15880,13 @@ MUTATIONS += [
     ("RG-15 the sleep lint names no sleep", 'tests/test_gate_rigor.py',
      '            if n > allowed:\n', '            if False:\n',
      'tests.test_gate_rigor.TheSleepLint.test_a_sleep_it_does_not_list_is_named'),
+    ("RG-18 a mock's assertion in a test is taken for the code's", 'tests/mutate.py',
+     '            while caller and caller[-1][0].endswith(UNITTEST_FRAMES):\n                caller.pop()\n', '',
+     'tests.test_phase_d.TheMutationRunner.test_unittests_own_frames_are_read_through_to_their_caller'),
+    ("RG-19 the package's load_tests leaves Phase H's tests out of discover", 'tests/__init__.py',
+     '    standard_tests.addTests(gate_suite.wrap(found))\n',
+     '    standard_tests.addTests(gate_suite.wrap(type(found)([x for x in found if "test_phase_h" not in str(x)])))\n',
+     'tests.test_phase_h.ThePreflight.test_discover_finds_every_test_file'),
     ("RG-17 an UNCHECKED mutation is counted in no bucket of its own", 'tests/mutate.py',
      '    if line.startswith("UNCHECKED"):\n        return "unchecked"\n', '',
      'tests.test_phase_d.TheMutationRunner.test_the_census_gives_every_id_a_final_state'),

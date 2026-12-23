@@ -3453,6 +3453,43 @@ class TheMutationRunner(unittest.TestCase):
                                                  "ANCHOR x: ...", "TCE      x: ...")],
                          ["survived", "timeout", "not executed", "not executed"])
 
+    def test_unittests_own_frames_are_read_through_to_their_caller(self):
+        m = self.mutate()
+
+        def tb(*frames, exc="AssertionError: expected call not found."):
+            return ("Traceback (most recent call last):\n"
+                    + "".join(f'  File "{f}", line {n}, in f\n    x\n' for f, n in frames) + exc + "\n")
+        mock_py = "/usr/lib/python3.13/unittest/mock.py"
+        case_py = "/usr/lib/python3.13/unittest/case.py"
+        # a mock's assert_called_with, and a self.assert*, called by a test: the test's assertion
+        self.assertIsNone(m.raised_outside_tests(tb(("/x/w0/tests/test_a.py", 9), (mock_py, 1234))))
+        self.assertIsNone(m.raised_outside_tests(tb(("/x/w0/tests/test_a.py", 9), (case_py, 900), (case_py, 1200))))
+        # the same, called by the code under test: the code's, an error kill
+        self.assertEqual(m.raised_outside_tests(tb(("/x/w0/tests/test_a.py", 9), ("/x/w0/bench/b.py", 40),
+                                                   (mock_py, 1234))), "/x/w0/bench/b.py:40")
+        # a bare assert in the code under test
+        self.assertEqual(m.raised_outside_tests(tb(("/x/w0/tests/test_a.py", 9), ("/x/w0/analysis/a.py", 4))),
+                         "/x/w0/analysis/a.py:4")
+        # end to end: a mock's assertion in a test is caught; a mock's assertion in the code is not
+        d = Path(scratch())
+        (d / "lib.py").write_text("def f(cb):\n    cb(1)\n\ndef g(cb):\n    cb.assert_called_with(1)\n")
+        (d / "tests").mkdir()
+        (d / "tests" / "__init__.py").write_text("")
+        (d / "tests" / "t_mock.py").write_text(
+            "import sys, unittest\nfrom unittest import mock\nsys.path.insert(0, '.')\nimport lib\n"
+            "class T(unittest.TestCase):\n    def test(self):\n        cb = mock.Mock()\n        lib.f(cb)\n"
+            "        cb.assert_called_with(1)\n")
+        line, n = m.one(("calls", "lib.py", "    cb(1)\n", "    cb(2)\n", "tests.t_mock"), d)
+        self.assertEqual((line, n, m.bucket(line)), ("caught   calls", 0, "assertion kill"))
+        (d / "tests" / "t_code.py").write_text(
+            "import sys, unittest\nfrom unittest import mock\nsys.path.insert(0, '.')\nimport lib\n"
+            "class T(unittest.TestCase):\n    def test(self):\n        cb = mock.Mock()\n        cb(1)\n"
+            "        lib.g(cb)\n")
+        line, n = m.one(("asks", "lib.py", "    cb.assert_called_with(1)\n", "    cb.assert_called_with(2)\n",
+                         "tests.t_code"), d)
+        self.assertEqual(n, 1)
+        self.assertRegex(line, r"^ERRORED  asks: the AssertionError was raised outside tests/, at .*/lib\.py:5$")
+
     def test_an_error_kill_names_what_the_test_raised(self):
         m = self.mutate()
         tb = ('ERROR: test_x (tests.test_p.T.test_x)\n' + '-' * 70 + '\nTraceback (most recent call last):\n'
