@@ -758,7 +758,7 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
              "having read one; otherwise it is reported with its reason and not run again under this text. A run the "
              "operator or the agent stops, by a signal it sends or a command that ends it, meant to or not, is "
              "reported with its reason and not run again "
-             "under this text; a stop from anything else, a lost terminal or a reboot that neither of them caused "
+             "under this text; a stop from anything else, a lost terminal or a reboot that no signal or command of theirs caused "
              "among them, is run again as above. There is one rerun in all. A fault is a place where "
              "`analysis/q_report.py` does not do what this section says. It is fixed, every committed run of the phase "
              "is read again, which run is judged follows from that reading by the rules above, and the report as "
@@ -820,7 +820,7 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
              + ("." if fb else f"; arm 8 at least Phase N's pilot floor at depth 2, {v['n8_floor']}.")
              + " Every load pilot is committed, and the run takes the newest. A pilot that fails on a fault of the "
              "harness, the build or the files is repaired and run again. Otherwise, a prompt whose texts in an arm's "
-             "two arm-runs differ, each from a request KN1's rule would take, means this phase does not run as "
+             "two arm-runs differ, each from a request KN1's rule would take (the pilot's `LLAMA_TRACE=1` aside), means this phase does not run as "
              "registered, and any other failure, a server crash or hang, the memory margin, an acceptance floor, a "
              "check of its sampling, or arm 2 or a `-prob` arm answering every pilot prompt as its partner, allows one "
              "more pilot after a dated note of its cause; a second such failure means the same.")
