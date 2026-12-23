@@ -452,7 +452,54 @@ def labelled(v: dict, ses: dict, probe_sha: str) -> list[str]:
     return L
 
 
-def section(v: dict, ses: dict, probe_sha: str, probe_dir: str) -> str:
+# the probe's part B (#34210): each arm type read, and its three comparisons against "warm-up, i-1, i"
+B_ARMS = {"n2p": "with probabilistic drafts at depth 2", "n2": "with greedy drafts at depth 2 and temperature 1.0",
+          "n2t0": "at depth 2 and temperature 0"}
+B_READ = ("cold_equals_warm", "different_predecessor_equals_same", "file_order_equals_warmup_then_predecessor")
+
+
+def predecessor_readings(b: dict) -> dict:
+    """Counts from the probe's part B: the known positive's prompts that differed, the same-predecessor pairs that
+    agreed, and for each arm type the prompts whose text differed in each comparison. A reading the probe could
+    not make (null) stops the script."""
+    kp = list(b["kp_cold_warm"].values())
+    kn = list(b["kn_same_predecessor"].values())
+    if not kp or not kn or any(x is None for x in kp + kn):
+        raise Refused("the probe's part B lacks its known positive or negative")
+    if b["informative"] is not any(kp):
+        raise Refused("the probe's part B says otherwise than its known positive")
+    differ, of = {}, set()
+    for arm in B_ARMS:
+        got = [v for k, v in b["readings"].items() if k.split("/")[0] == arm]
+        if not got or any(x[c] is None for x in got for c in B_READ):
+            raise Refused(f"the probe's part B lacks a reading of {arm}")
+        differ[arm] = [sum(not x[c] for x in got) for c in B_READ]
+        of.add(len(got))
+    if of != {len(kp)}:
+        raise Refused("the probe's part B reads other prompts than its known positive")
+    return {"kp": sum(kp), "prompts": len(kp), "kn": sum(kn), "kn_of": len(kn), "differ": differ}
+
+
+def predecessor_paragraph(r: dict) -> str:
+    """What the registration says of #34210, from predecessor_readings."""
+    n = r["prompts"]
+    rule = (f"differed on {r['kp']} of {n} prompts, so the probe can see a predecessor's effect"
+            if r["kp"] else
+            f"differed on none of {n} prompts, so by the probe's rule, written before it ran, its readings of a "
+            "predecessor's effect are reported as uninformative")
+    each = [f"on {x[0]}, {x[1]} and {x[2]} {B_ARMS[a]}" for a, x in ((a, r["differ"][a]) for a in B_ARMS)]
+    counts = ", ".join(each[:-1]) + " and " + each[-1]
+    tail = "" if r["kp"] else " These counts are stated beside that rule, not under it."
+    return ("**A request's predecessor (#34210).** The probe's known positive for it, a cold server against a "
+            f"warmed one with greedy drafts under the issue's reproduction, {rule}. The same predecessor twice gave "
+            f"the same text in {r['kn']} of {r['kn_of']} pairs. Of the {n} prompts, the text differed between a cold "
+            "server and a warmed one, after another predecessor, and between all the prompts before it in the file's "
+            f"order and the one before it alone, {counts}.{tail} In the run every prompt follows the same one in "
+            "every block, the first the warm-up, so KN1 compares texts under one order, and an arm whose text depends "
+            "on its predecessor gives its texts, and rates, for that order.")
+
+
+def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = "") -> str:
     """The registration's section. Every decimal in it is one `labelled` prints."""
     g, d, tp = v["G"], v["D"], v["time"]
     t1 = QP.T1
@@ -527,6 +574,10 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str) -> str:
                  "6 and 7 against arm 4, each a one-sided t test of the mean log ratio against ln(1/0.98), "
                  f"Welch-Satterthwaite degrees of freedom; Holm at a family-wise {R_ALPHA} with m {R_M} fixed, a "
                  f"comparison not judged taking p 1. D at {D_LEVEL}: D1 arm 6 over arm 4, D2 arm 7 over arm 5.")
+    if v.get("B"):
+        P.append(predecessor_paragraph(v["B"]))
+    if activity:
+        P.append("**Activity on the host during the probe** (its `HOST_ACTIVITY.txt`). " + activity.strip())
     P.append("**Decision.** For requests at the file's default sampling: among the alternatives Holm shows more "
              "than 2 % faster that are eligible in G, the one with the highest estimate; else depth 2 with greedy "
              "drafts if eligible; else the eligible arm with the highest estimate; else no speculation. Equal "
@@ -570,12 +621,17 @@ def main(argv: list[str]) -> int:
         summary, sha = read_probe(d, fixture_ok="--fixture" in argv)
         ses, tm = sessions(), times()
         v = figures(summary, ses, tm)
+        if "B" in summary:
+            v["B"] = predecessor_readings(summary["B"])
+        elif "fixture" not in summary:
+            raise Refused("the probe's summary has no part B")
     except Refused as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 2
     rel = str(d.resolve().relative_to(ROOT)) if d.resolve().is_relative_to(ROOT) else str(d)
     if "--section" in argv:
-        sys.stdout.write(section(v, ses, sha, rel))
+        note = d / "HOST_ACTIVITY.txt"
+        sys.stdout.write(section(v, ses, sha, rel, note.read_text(encoding="utf-8") if note.is_file() else ""))
     else:
         sys.stdout.write("\n".join(labelled(v, ses, sha)) + "\n")
         arms = [a for a, _ in ARMS] if v["time"]["choice"][0] != "6 arms" else \

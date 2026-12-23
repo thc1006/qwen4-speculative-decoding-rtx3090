@@ -283,6 +283,85 @@ class TheGap(unittest.TestCase):
         self.assertEqual(f"{c['rest_per_block_min']:.1f}", "2.4")
 
 
+def part_b(kp=(False, False), differ=(True, False, False)):
+    """A made-up part B: two prompts; `differ` says whether each arm type's texts differ (n2p, n2, n2t0)."""
+    readings = {f"{arm}/{tag}": {c: not d for c in Q.B_READ}
+                for arm, d in zip(("n2p", "n2", "n2t0"), differ) for tag in ("a", "b")}
+    return {"kp_cold_warm": {"a": kp[0], "b": kp[1]}, "informative": any(kp), "readings": readings,
+            "kn_same_predecessor": {f"B2a-{arm}-{tag}": True for arm in ("n2", "n2p", "n2t0") for tag in ("a", "b")}}
+
+
+class ThePredecessor(unittest.TestCase):
+
+    def test_the_counts_are_the_prompts_whose_text_differed(self):
+        self.assertEqual(Q.predecessor_readings(part_b()),
+                         {"kp": 0, "prompts": 2, "kn": 6, "kn_of": 6,
+                          "differ": {"n2p": [2, 2, 2], "n2": [0, 0, 0], "n2t0": [0, 0, 0]}})
+
+    def test_a_known_positive_that_failed_is_said_to_leave_the_readings_uninformative(self):
+        got = Q.predecessor_paragraph(Q.predecessor_readings(part_b()))
+        self.assertIn("differed on none of 2 prompts, so by the probe's rule, written before it ran, its readings of a "
+                      "predecessor's effect are reported as uninformative.", got)
+        self.assertIn("on 2, 2 and 2 with probabilistic drafts at depth 2, on 0, 0 and 0 with greedy drafts at depth 2 "
+                      "and temperature 1.0 and on 0, 0 and 0 at depth 2 and temperature 0. These counts are stated "
+                      "beside that rule, not under it.", got)
+
+    def test_a_known_positive_that_held(self):
+        got = Q.predecessor_paragraph(Q.predecessor_readings(part_b(kp=(True, False))))
+        self.assertIn("differed on 1 of 2 prompts, so the probe can see a predecessor's effect.", got)
+        self.assertNotIn("uninformative", got)
+        self.assertNotIn("beside that rule", got)
+
+    def test_readings_the_probe_could_not_make_are_refused(self):
+        none_read = part_b()
+        none_read["readings"]["n2p/a"]["cold_equals_warm"] = None
+        no_arm = part_b()
+        no_arm["readings"] = {k: v for k, v in no_arm["readings"].items() if not k.startswith("n2t0/")}
+        short = part_b()
+        del short["readings"]["n2/b"]
+        for b, why in ((none_read, "lacks a reading of n2p"), (no_arm, "lacks a reading of n2t0"),
+                       (short, "reads other prompts"), ({**part_b(), "informative": True}, "says otherwise"),
+                       ({**part_b(), "kp_cold_warm": {"a": None, "b": False}}, "lacks its known positive")):
+            with self.subTest(why=why):
+                with self.assertRaisesRegex(Q.Refused, why):
+                    Q.predecessor_readings(b)
+
+    def test_the_section_holds_part_b_and_the_activity_when_there_are_any(self):
+        args = (SES, "0" * 64, "results/probe/x")
+        plain = Q.section(V, *args)
+        self.assertNotIn("A request's predecessor", plain)
+        self.assertNotIn("Activity on the host", plain)
+        v = {**V, "B": Q.predecessor_readings(part_b())}
+        got = Q.section(v, *args, "Twelve calls.\n")
+        self.assertIn("\n\n" + Q.predecessor_paragraph(v["B"]) + "\n\n**Activity on the host during the probe** "
+                      "(its `HOST_ACTIVITY.txt`). Twelve calls.\n\n**Decision.**", got)
+
+    def test_a_probe_without_part_b_is_refused_unless_a_fixture(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d)
+        summary = {k: v for k, v in SUMMARY.items() if k not in ("fixture", "B")}
+        raw = json.dumps(summary).encode()
+        (d / "summary.json").write_bytes(raw)
+        (d / "summary.sha256").write_text(hashlib.sha256(raw).hexdigest() + "  summary.json\n")
+        p = subprocess.run([sys.executable, "analysis/q_predictions.py", "--probe", str(d), "--section"], cwd=ROOT,
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("no part B", p.stderr)
+
+    def test_the_probes_activity_note_is_read_from_its_directory(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d)
+        raw = json.dumps({**{k: v for k, v in SUMMARY.items() if k != "fixture"}, "B": part_b()}).encode()
+        (d / "summary.json").write_bytes(raw)
+        (d / "summary.sha256").write_text(hashlib.sha256(raw).hexdigest() + "  summary.json\n")
+        (d / "HOST_ACTIVITY.txt").write_text("Twelve calls.\n", encoding="utf-8")
+        p = subprocess.run([sys.executable, "analysis/q_predictions.py", "--probe", str(d), "--section"], cwd=ROOT,
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("(its `HOST_ACTIVITY.txt`). Twelve calls.", p.stdout)
+        self.assertIn("**A request's predecessor (#34210).**", p.stdout)
+
+
 class TheOutput(unittest.TestCase):
 
     def test_the_census(self):
