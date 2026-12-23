@@ -1,28 +1,35 @@
-The last full mutation run, python3 tests/mutate.py, on commit 5bfc67dd28898f3650d5ab3f60f8cbfcd6e93aeb,
-from 2026-12-23T06:35:01+08:00 to 2026-12-23T07:28:22+08:00, with TMPDIR outside the tree and
+The last full mutation run, python3 tests/mutate.py, on commit 1f2833c094ed1122b61c4273d6b7484d65546ae7,
+from 2026-12-23T14:48:37+08:00 to 2026-12-23T15:53:02+08:00, with TMPDIR outside the tree and
 PYTHONDONTWRITEBYTECODE=1. Its verdict line:
 
-3520 mutations, 0 problems
+3622 mutations, 0 problems
 
 It printed no CONTROL line.
 
 The whole suite, python3 -m unittest discover -q -s tests -t ., with TMPDIR unset, on the same commit:
 
-Ran 2603 tests in 5149.405s
-OK (skipped=1)
+Ran 2673 tests in 5862.658s
+OK (skipped=2)
 
 The whole suite, python3 tests/run_parallel.py, with TMPDIR outside the tree, on the same commit:
 
-Ran 2603 tests in 577.574s
-OK (skipped=1)
+Ran 2673 tests in 653.877s
+OK (skipped=2)
 
-The same, in two worktrees of the same commit at once, each with a TMPDIR of its own, from 2026-12-23T07:28:37+08:00
-to 2026-12-23T07:42:50+08:00:
+The same, in two worktrees of the same commit at once, each with a TMPDIR of its own and -j 2, from
+2026-12-23T17:49:24+08:00 to 2026-12-23T18:34:22+08:00:
 
-Ran 2603 tests in 844.052s
-OK (skipped=1)
+Ran 2673 tests in 2657.593s
+OK (skipped=2)
 
-Ran 2603 tests in 852.335s
-OK (skipped=1)
+Ran 2673 tests in 2696.516s
+OK (skipped=2)
 
-pyflakes analysis bench tests on 5bfc67dd28898f3650d5ab3f60f8cbfcd6e93aeb printed nothing and exited 0.
+Two runs at once at the default -j, started at 15:53, exhausted this host's memory and were killed by the
+kernel before a verdict.
+
+One of the two skips is test_the_ancestry_is_a_clones, which needs a llama.cpp clone holding the builds,
+and a worktree holds none; run with LLAMA_CPP_CLONE on the main checkout's clone, on the same commit, it
+passed.
+
+pyflakes analysis bench tests on 1f2833c094ed1122b61c4273d6b7484d65546ae7 printed nothing and exited 0.
