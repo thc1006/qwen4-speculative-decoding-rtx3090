@@ -3310,7 +3310,7 @@ class TheMutationRunner(unittest.TestCase):
         self.assertFalse(alive, "the hung test's child outlived it")
         self.assertEqual((stopped, rest), ([], []), "the run's parent left processes")
         (d / "x.txt").write_text("good\n")
-        with mock.patch.object(m, "run", lambda test, cwd, killed=None, alive=None: "timeout"):
+        with mock.patch.object(m, "run", lambda test, cwd, killed=None, alive=None, errs=None: "timeout"):
             line, k = m.one(("x", "x.txt", "good", "bad", "t"), d)
         self.assertEqual((d / "x.txt").read_text(), "good\n")
         self.assertEqual((line, k), ("ERRORED  x: the test did not finish within 10 s", 1))
@@ -3389,7 +3389,7 @@ class TheMutationRunner(unittest.TestCase):
         self.assertTrue(bystander_alive, "a process the run did not start was killed")
         # a mutation's line says what was killed after its run
         (d / "x.txt").write_text("good\n")
-        with mock.patch.object(m, "run", lambda test, cwd, k=None, alive=None: (k.extend([1, 2]), "failed")[1]):
+        with mock.patch.object(m, "run", lambda test, cwd, k=None, alive=None, errs=None: (k.extend([1, 2]), "failed")[1]):
             line, n = m.one(("x", "x.txt", "good", "bad", "t"), d)
         self.assertEqual((line, n), ("caught   x (killed 2 processes it left)", 0))
 
@@ -3411,6 +3411,119 @@ class TheMutationRunner(unittest.TestCase):
         self.assertEqual(m.failed_control("t", []),
                          ["CONTROL FAILED t: it does not pass on the unmutated tree",
                           "    (nothing on stderr: the run did not finish)"])
+
+    def test_the_census_holds_the_registered_list_to_the_source(self):
+        m = self.mutate()
+        self.assertEqual(m.census_problems(m.REGISTERED), [])
+        self.assertEqual(m.registered_by_ast(ROOT / "tests" / "mutate.py"), len(m.REGISTERED))
+        # one lost, and one registered twice
+        self.assertEqual(m.census_problems(m.REGISTERED[:-1]),
+                         [f"CENSUS: the source constructs {len(m.REGISTERED)} mutations, the registered list "
+                          f"holds {len(m.REGISTERED) - 1}"])
+        twice = m.census_problems([*m.REGISTERED[:-1], m.REGISTERED[0]])
+        self.assertIn(f"CENSUS: the ID {m.REGISTERED[0][0]!r} is registered 2 times", twice)
+        # a list built some other way than by tuples is not counted, and says so
+        d = Path(scratch())
+        (d / "mut.py").write_text("MUTATIONS = [('a', 'f', 'g', 'd', 't')]\nMUTATIONS += make()\n")
+        with self.assertRaisesRegex(SystemExit, "line 2 adds to MUTATIONS other than by a list of tuples"):
+            m.registered_by_ast(d / "mut.py")
+
+    def test_a_kill_counts_only_when_its_assertion_was_raised_in_a_test(self):
+        m = self.mutate()
+        tb = ('Traceback (most recent call last):\n  File "/x/w0/tests/test_a.py", line 9, in test\n'
+              '    self.check()\n  File "/x/w0/analysis/a.py", line 4, in check\n    assert n > 0\nAssertionError\n')
+        self.assertEqual(m.raised_outside_tests(tb), "/x/w0/analysis/a.py:4")
+        self.assertIsNone(m.raised_outside_tests(tb.replace("analysis/a.py", "tests/kit.py")))
+        self.assertIsNone(m.raised_outside_tests(""))
+        # end to end: the same defect, an assert in the code under test, then a test's assertion
+        d = Path(scratch())
+        (d / "lib.py").write_text("def f():\n    return 1\n")
+        (d / "tests").mkdir()
+        (d / "tests" / "__init__.py").write_text("")
+        (d / "tests" / "t_lib.py").write_text(
+            "import sys, unittest\nsys.path.insert(0, '.')\nimport lib\n"
+            "class T(unittest.TestCase):\n    def test(self):\n        self.assertEqual(lib.f(), 1)\n")
+        line, n = m.one(("in code", "lib.py", "    return 1\n", "    assert False\n", "tests.t_lib"), d)
+        self.assertEqual(n, 1)
+        self.assertRegex(line, r"^ERRORED  in code: the AssertionError was raised outside tests/, at .*/lib\.py:2$")
+        self.assertEqual(m.bucket(line), "error kill")
+        line, n = m.one(("in value", "lib.py", "    return 1\n", "    return 2\n", "tests.t_lib"), d)
+        self.assertEqual((line, n, m.bucket(line)), ("caught   in value", 0, "assertion kill"))
+        self.assertEqual([m.bucket(x) for x in ("SURVIVED x", "ERRORED  x: the test did not finish within 600 s",
+                                                 "ANCHOR x: ...", "TCE      x: ...")],
+                         ["survived", "timeout", "not executed", "not executed"])
+
+    def test_an_error_kill_names_what_the_test_raised(self):
+        m = self.mutate()
+        tb = ('ERROR: test_x (tests.test_p.T.test_x)\n' + '-' * 70 + '\nTraceback (most recent call last):\n'
+              '  File "/x/w0/tests/test_p.py", line 9, in test_x\n    p = k.run()\n'
+              '  File "/x/w0/tests/test_p.py", line 60, in run\n    raise FakeServerTimeout(text)\n'
+              'tests.test_p.FakeServerTimeout: the barrier held 1 of 2 warm-ups\n')
+        self.assertEqual(m.raised_what(tb), "tests.test_p.FakeServerTimeout at /x/w0/tests/test_p.py:60")
+        self.assertIsNone(m.raised_what(""))
+        # an AssertionError is a failure's, not what an error raised
+        self.assertIsNone(m.raised_what('Traceback (most recent call last):\n  File "/x/a.py", line 1, in f\n'
+                                        'AssertionError: x\n'))
+        # end to end: a test that raises, whose line names it
+        d = Path(scratch())
+        (d / "lib.py").write_text("def f():\n    return 1\n")
+        (d / "tests").mkdir()
+        (d / "tests" / "__init__.py").write_text("")
+        (d / "tests" / "t_raise.py").write_text(
+            "import sys, unittest\nsys.path.insert(0, '.')\nimport lib\n"
+            "class Waited(TimeoutError):\n    pass\n"
+            "class T(unittest.TestCase):\n    def test(self):\n        if lib.f() != 1:\n"
+            "            raise Waited('the barrier ran out')\n")
+        line, n = m.one(("waits", "lib.py", "    return 1\n", "    return 2\n", "tests.t_raise"), d)
+        self.assertEqual(n, 1)
+        self.assertRegex(line, r"^ERRORED  waits: the test raised tests\.t_raise\.Waited at .*/tests/t_raise\.py:9 "
+                               r"instead of failing an assertion$")
+        self.assertEqual(m.bucket(line), "error kill")
+
+    def test_a_mutant_that_changes_no_ast_or_repeats_another_is_a_problem(self):
+        m = self.mutate()
+        d = Path(scratch())
+        (d / "lib.py").write_text("def f():\n    return 1  # one\n")
+        reg = [("comment", "lib.py", "# one", "# two", "t"),
+               ("value", "lib.py", "return 1", "return 2", "t"),
+               ("value again", "lib.py", "return 1  #", "return 2  #", "t"),
+               ("value, another test", "lib.py", "return 1  #", "return 2  #", "u"),
+               ("prose", "notes.md", "a", "b", "t")]
+        got = m.tce_problems(reg, reg, d)
+        self.assertEqual(got, {"comment": "TCE      comment: the defect leaves lib.py's AST as it was",
+                               "value again": "TCE      value again: its AST of lib.py is 'value''s, run by the "
+                                              "same test"})
+
+    def test_the_census_gives_every_id_a_final_state(self):
+        m = self.mutate()
+        ids = [desc for desc, *_ in m.REGISTERED]
+        legend = "(caught: assertion kills alone; any error in a run makes it an error kill)"
+        # a shard as ci's picked() takes it: every ID has a state, the other shards' not selected
+        sel = [mu for k, mu in enumerate(m.REGISTERED) if k % 3 == 1]
+        lines = {d: "caught   " + d for d, *_ in sel}
+        lines[sel[0][0]] = f"UNCHECKED {sel[0][0]}: its test is skipped here, with the defect in and without (t)"
+        with mock.patch.object(tempfile, "gettempdir", return_value=scratch()):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                bad = m.census_end(sel, lines, (1, 3))
+            self.assertEqual(bad, 0)
+            states = json.loads((Path(tempfile.gettempdir()) / "mutate-census-1-of-3.json").read_text())
+        self.assertEqual(set(states), set(ids))
+        self.assertEqual(states[sel[0][0]], "unchecked")
+        self.assertEqual({states[d] for d, *_ in sel[1:]}, {"assertion kill"})
+        self.assertEqual(sum(1 for v in states.values() if v == "not selected"), len(ids) - len(sel))
+        self.assertIn(f"buckets: assertion kill {len(sel) - 1}, error kill 0, timeout 0, survived 0, unchecked 1, "
+                      f"not executed 0 {legend}", out.getvalue())
+        # the whole list, unsharded: its census is 0 of 1, and nothing is not selected
+        with mock.patch.object(tempfile, "gettempdir", return_value=scratch()):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(m.census_end(m.REGISTERED, {d: "caught   " + d for d in ids}, None), 0)
+            states = json.loads((Path(tempfile.gettempdir()) / "mutate-census-0-of-1.json").read_text())
+        self.assertEqual(set(states.values()), {"assertion kill"})
+        # one selected and never run is a problem
+        with mock.patch.object(tempfile, "gettempdir", return_value=scratch()), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(m.census_end(sel, {d: "caught   " + d for d, *_ in sel[1:]}, (1, 3)), 1)
 
     def test_a_process_that_outlives_the_kill_is_recorded(self):
         # a SIGKILL that does nothing stands in for a process in state D, which outlives one

@@ -41,10 +41,34 @@ skipped both ways its line says UNCHECKED and names the test, and the last line
 counts those apart from the problems. A test that checks something before it
 skips can still catch its defect, and one skipped only with the defect in, or
 one that runs and passes with it, is still SURVIVED.
+
+Each mutation the run takes ends in one bucket, and only the first counts as
+caught:
+  assertion kill  the run failed, with no error, and an AssertionError of it was
+                  raised in a tests/ file
+  error kill      the run errored, or its only AssertionErrors were raised outside
+                  tests/ (an `assert` in analysis/ or bench/). Any error in the run
+                  makes it one, even beside a test that failed by assertion: an
+                  error means some test could not reach its assertions, a defect of
+                  that test to fix, which counting the run as caught would hide. Its
+                  line names what was raised, and where.
+  timeout         the run did not finish within TIMEOUT
+  survived        the run passed
+  unchecked       its test was skipped here, with the defect in and without
+                  (--unchecked-if-skipped): it ran, and checked nothing
+  not executed    its anchor was not found once, or the AST screen refused it
+A census holds the registered list to the source's count before the run; after
+it every registered ID has a final state, those of other shards "not selected",
+in TMPDIR/mutate-census-I-of-N.json (0-of-1 for the whole list). Before any
+mutation of a .py file runs, a screen refuses one whose AST is the original's,
+or another mutant's of that file run by the same test.
 """
 from __future__ import annotations
 
+import ast
+import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -6797,6 +6821,31 @@ MUTATIONS += [
      '            if False:\n                why = f"HTTP {resp.status}: ',
      _IP + 'TheStream.test_a_stream_broken_while_its_server_lives_does_not_count'),
 ]
+
+
+def census_end(selected: list, lines: dict[str, str], shard: tuple[int, int] | None) -> int:
+    """Every registered ID's final state, written to TMPDIR/mutate-census-I-of-N.json (0-of-1 for the whole
+    list) when MUTATIONS is the registered list, each bucket's count printed, and the executed set checked
+    against the selected one: problems."""
+    chosen = {desc for desc, *_ in selected}
+    states = {desc: (bucket(lines[desc]) if desc in lines else "not executed") if desc in chosen
+              else "not selected" for desc, *_ in REGISTERED}
+    for desc in chosen - set(states):
+        states[desc] = bucket(lines[desc]) if desc in lines else "not executed"
+    counts = {b: sum(1 for d in chosen if states[d] == b) for b in BUCKETS}
+    print("buckets: " + ", ".join(f"{b} {counts[b]}" for b in BUCKETS)
+          + " (caught: assertion kills alone; any error in a run makes it an error kill)", flush=True)
+    # the file is the registered list's: a caller that put a list of its own in MUTATIONS gets the count alone
+    if MUTATIONS is REGISTERED:
+        i, n = shard or (0, 1)
+        path = Path(tempfile.gettempdir()) / f"mutate-census-{i}-of-{n}.json"
+        path.write_text(json.dumps(states, indent=0, sort_keys=True))
+        print(f"census: {path}", flush=True)
+    missing = sorted(chosen - set(lines))
+    if missing:
+        print(f"CENSUS: {len(missing)} selected mutations have no final line, the first {missing[0]!r}", flush=True)
+        return len(missing)
+    return 0
 
 MUTATIONS += [
     ('I18 a server not the registered one counts',
@@ -13726,6 +13775,10 @@ MUTATIONS += [
      '        Adopted._mark.close()\n    Adopted._mark, Adopted._spans, Adopted._owner = None, 0, None\n',
      '        pass\n',
      'tests.test_phase_k.TheAdoptedReaper.test_a_fork_inside_a_span_does_not_keep_the_mark'),
+    ("RV-8 the fake card's lock depth is the process's, so a second thread skips the lock", 'tests/fake_k_card.py',
+     '_held = threading.local()\n',
+     '_held = sys.modules[__name__]\n',
+     'tests.test_phase_k.TheFakeCardsFilesUnderConcurrentReaders.test_another_thread_waits_for_the_lock_one_thread_holds'),
     ("RV-7 the fake nvidia-smi reads the limit set and the enforced one under two holds of the lock", 'tests/fake_k_card.py',
      '    with _locked():\n        pl = _get("power_limit", "420.00")\n        return f"{pl} {enforced_w():.2f}"\n',
      '    pl = _get("power_limit", "420.00")\n    return f"{pl} {enforced_w():.2f}"\n',
@@ -14352,6 +14405,141 @@ def jobs() -> int:
     return max(1, (os.cpu_count() or 1) - 2)
 
 
+FRAME = re.compile(r'^  File "([^"]+)", line (\d+), in ')
+
+
+def raised_outside_tests(err: str) -> str | None:
+    """Where the failing AssertionErrors of a run were raised, when none was raised in a tests/ file:
+    'path:line' of the first, else None. unittest counts any AssertionError as a failure, wherever it was
+    raised: an `assert` in analysis/ or bench/, or one a thread re-raised, is the code failing, not a test's
+    assertion. The frame is the last of each traceback whose exception line is an AssertionError; a run
+    with no such traceback (nothing on stderr) is left as it was read."""
+    where = []
+    frame = None
+    for line in err.splitlines():
+        if line.startswith("Traceback (most recent call last):"):
+            frame = None
+            continue
+        f = FRAME.match(line)
+        if f:
+            frame = f.groups()
+            continue
+        if frame and line.startswith("AssertionError"):
+            where.append(frame)
+            frame = None
+    if not where or any("/tests/" in path for path, _ in where):
+        return None
+    return f"{where[0][0]}:{where[0][1]}"
+
+
+def raised_what(err: str) -> str | None:
+    """What a run that errored raised, from its stderr: the exception line of its first traceback whose
+    exception is not an AssertionError, cut to its name, and that traceback's last frame, as 'Name at
+    path:line'; None when stderr holds none. A defect the tests meet only by an error (a bounded wait that
+    ran out, an exception in the code under test) is an error kill, and this says which."""
+    frame = None
+    for line in err.splitlines():
+        if line.startswith("Traceback (most recent call last):"):
+            frame = None
+            continue
+        f = FRAME.match(line)
+        if f:
+            frame = f.groups()
+            continue
+        if frame and line and not line.startswith((" ", "AssertionError")):
+            name = line.split(":", 1)[0].strip()
+            if re.fullmatch(r"[A-Za-z_][\w.]*", name):
+                return f"{name} at {frame[0]}:{frame[1]}"
+            frame = None
+    return None
+
+
+def bucket(line: str) -> str:
+    """The kill bucket of a mutation's line: only an assertion kill counts as caught."""
+    if line.startswith("caught"):
+        return "assertion kill"
+    if line.startswith("UNCHECKED"):
+        return "unchecked"
+    if line.startswith("SURVIVED"):
+        return "survived"
+    if line.startswith("ERRORED") and "did not finish within" in line:
+        return "timeout"
+    if line.startswith("ERRORED"):
+        return "error kill"
+    return "not executed"
+
+
+BUCKETS = ("assertion kill", "error kill", "timeout", "survived", "unchecked", "not executed")
+
+
+def registered_by_ast(path: Path) -> int:
+    """The mutations this file's source constructs: the tuples in the lists assigned or added to MUTATIONS
+    at its top level, counted without running it."""
+    n = 0
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "MUTATIONS" for t in node.targets):
+            value = node.value
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id == "MUTATIONS":
+            value = node.value
+        else:
+            continue
+        if not isinstance(value, ast.List) or not all(isinstance(e, ast.Tuple) for e in value.elts):
+            raise SystemExit(f"CENSUS: line {node.lineno} adds to MUTATIONS other than by a list of tuples")
+        n += len(value.elts)
+    return n
+
+
+def census_problems(registered: list) -> list[str]:
+    """What keeps the registered list from being the source's: a count that differs, or an ID twice."""
+    out = []
+    static = registered_by_ast(Path(__file__))
+    if static != len(registered):
+        out.append(f"CENSUS: the source constructs {static} mutations, the registered list holds {len(registered)}")
+    seen: dict[str, int] = {}
+    for desc, *_ in registered:
+        seen[desc] = seen.get(desc, 0) + 1
+    out += [f"CENSUS: the ID {desc!r} is registered {k} times" for desc, k in seen.items() if k > 1]
+    return out
+
+
+def mutant_text(src: str, good, defect) -> str:
+    goods, defects = (good, defect) if isinstance(good, tuple) else ((good,), (defect,))
+    for g, d_ in zip(goods, defects):
+        src = src.replace(g, d_)
+    return src
+
+
+def tce_problems(selected: list, registered: list, root: Path) -> dict[str, str]:
+    """Trivial compiler equivalence, for .py targets: a mutant whose AST (ast.dump, positions left out) is
+    the original's changes nothing; one whose AST is another mutant's of the same file, run by the same
+    test, is that mutation twice. {ID: the line to print} for the selected ones that are either."""
+    want = {(rel, test) for _, rel, _, _, test in selected if rel.endswith(".py")}
+    srcs: dict[str, tuple[str, str]] = {}
+    seen: dict[tuple, str] = {}
+    out: dict[str, str] = {}
+    chosen = {desc for desc, *_ in selected}
+    for desc, rel, good, defect, test in registered:
+        if (rel, test) not in want:
+            continue
+        if rel not in srcs:
+            text = (root / rel).read_text(encoding="utf-8")
+            srcs[rel] = (text, ast.dump(ast.parse(text)))
+        text, base = srcs[rel]
+        if not all(text.count(g) == 1 for g in (good if isinstance(good, tuple) else (good,))):
+            continue                     # one() reports the anchor
+        try:
+            dump = ast.dump(ast.parse(mutant_text(text, good, defect)))
+        except SyntaxError:
+            continue
+        key = (rel, test, dump)
+        if desc in chosen and dump == base:
+            out[desc] = f"TCE      {desc}: the defect leaves {rel}'s AST as it was"
+        elif desc in chosen and key in seen:
+            out[desc] = f"TCE      {desc}: its AST of {rel} is {seen[key]!r}'s, run by the same test"
+        seen.setdefault(key, desc)
+    return out
+
+
 def one(mutation, m: Path, skipped_ok: bool = False) -> tuple[str, int]:
     """Put one defect into mirror `m`, run its test, restore; (the line to print, problems).
     `skipped_ok`: the test was skipped here unmutated, and skipped again is UNCHECKED."""
@@ -14370,8 +14558,9 @@ def one(mutation, m: Path, skipped_ok: bool = False) -> tuple[str, int]:
     p.write_text(out, encoding="utf-8")
     killed: list[int] = []
     alive: list[int] = []
+    errs: list[str] = []
     try:
-        got = run(test, m, killed, alive)
+        got = run(test, m, killed, alive, errs=errs)
     finally:
         p.write_text(src, encoding="utf-8")
     note = f" (killed {len(killed)} processes it left)" if killed else ""
@@ -14382,8 +14571,12 @@ def one(mutation, m: Path, skipped_ok: bool = False) -> tuple[str, int]:
         return f"UNCHECKED {desc}: its test is skipped here, with the defect in and without ({test}){note}", 0
     if got in ("ok", "skipped"):
         return f"SURVIVED {desc}{note}", 1
+    outside = raised_outside_tests("".join(errs))
+    if got == "failed" and outside:
+        return f"ERRORED  {desc}: the AssertionError was raised outside tests/, at {outside}{note}", 1
     if got == "errored":
-        return f"ERRORED  {desc}: the test raised instead of failing an assertion{note}", 1
+        what = raised_what("".join(errs))
+        return f"ERRORED  {desc}: the test raised{' ' + what if what else ''} instead of failing an assertion{note}", 1
     if got == "timeout":
         return f"ERRORED  {desc}: the test did not finish within {TIMEOUT} s{note}", 1
     return f"caught   {desc}{note}", 0
@@ -14426,6 +14619,12 @@ def main(argv: list[str] | None = None) -> int:
         # an empty shard would end "0 mutations, 0 problems" and exit 0, having checked nothing
         print(f"shard {shard[0]}/{shard[1]}: no mutation in this shard of {len(MUTATIONS)}", flush=True)
         return 1
+    problems = census_problems(REGISTERED)
+    if problems:
+        print("\n".join(problems), flush=True)
+        return 1
+    tce = tce_problems(chosen, REGISTERED, ROOT)
+    lines: dict[str, str] = {}
     n = jobs()
     bad = 0
     # the controls skipped here, with --unchecked-if-skipped: a mutation of theirs skipped too is UNCHECKED
@@ -14438,6 +14637,12 @@ def main(argv: list[str] | None = None) -> int:
             m.mkdir()
             mirror(m)
             mirrors.append(m)
+        # what the screen refused is a problem, and is not run; its control still is
+        for desc, line in tce.items():
+            print(line, flush=True)
+            lines[desc] = line
+            bad += 1
+        torun = [mu for mu in chosen if mu[0] not in tce]
         controls = sorted({t for *_, t in chosen})
         if n == 1:
             # one worker: the order and timing of the serial version, line by line
@@ -14454,9 +14659,10 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"CONTROL LEFT {len(killed)} processes, killed: {test}", flush=True)
             if bad:
                 return 1
-            for mutation in chosen:
+            for mutation in torun:
                 line, k = one(mutation, mirrors[0], mutation[4] in skipped)
                 print(line, flush=True)
+                lines[mutation[0]] = line
                 bad += k
                 n_unchecked += line.startswith("UNCHECKED")
         else:
@@ -14489,10 +14695,13 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"CONTROL LEFT {len(left[test])} processes, killed: {test}", flush=True)
                 if bad:
                     return 1
-                for line, k in pool.map(lambda mu: with_mirror(lambda m_: one(mu, m_, mu[4] in skipped)), chosen):
+                for mutation, (line, k) in zip(torun, pool.map(
+                        lambda mu: with_mirror(lambda m_: one(mu, m_, mu[4] in skipped)), torun)):
                     print(line, flush=True)
+                    lines[mutation[0]] = line
                     bad += k
                     n_unchecked += line.startswith("UNCHECKED")
+    bad += census_end(chosen, lines, shard)
     also = f"{n_unchecked} unchecked (their tests are skipped here), " if unchecked_ok else ""
     if shard is None:
         print(f"{len(MUTATIONS)} mutations, {also}{bad} problems", flush=True)
@@ -15612,6 +15821,64 @@ MUTATIONS += [
      _CIW + 'test_the_runner_setup_past_its_guard'),
 ]
 
+
+# the gate's own rigor: the census, the buckets, the screen, the serial run's suite
+MUTATIONS += [
+    ("RG-1 the serial run's reversed order is the plain one", 'tests/gate_suite.py',
+     '        if seed is None:\n            kids.reverse()\n', '        if seed is None:\n            pass\n',
+     'tests.test_gate_rigor.TheOrder.test_reversed_at_every_level'),
+    ("RG-2 a seed leaves the order as it was", 'tests/gate_suite.py',
+     '            rng.shuffle(kids)\n', '            pass\n',
+     'tests.test_gate_rigor.TheOrder.test_a_seed_gives_one_order_and_keeps_each_class_together'),
+    ("RG-3 the environment check finds every change and reports none", 'tests/gate_suite.py',
+     '            if diff:\n', '            if False:\n',
+     'tests.test_gate_rigor.TheEnvironmentCheck.test_the_module_that_changed_it_is_named_teardown_included'),
+    ("RG-4 a module's teardown is checked as the next module's", 'tests/gate_suite.py',
+     ('            self._tearDownPreviousClass(None, result)\n            self._handleModuleTearDown(result)\n'
+      '            result._previousTestClass = None\n            gate.check(result, self.name)\n'),
+     '            gate.check(result, self.name)\n',
+     'tests.test_gate_rigor.TheEnvironmentCheck.test_the_module_that_changed_it_is_named_teardown_included'),
+    ("RG-5 a failed subtest leaves its test passed", 'tests/run_parallel.py',
+     '            if err is not None:\n                self.note(', '            if False:\n                self.note(',
+     'tests.test_gate_rigor.TheRecord.test_each_test_has_its_worst_outcome'),
+    ("RG-6 the comparison calls a victim brittle", 'tests/compare_gates.py',
+     '            out.append(f"victim: {tid}', '            out.append(f"brittle: {tid}',
+     'tests.test_gate_rigor.TheComparison.test_victims_brittle_and_missing_are_named'),
+    ("RG-7 a cache whose scratch is gone is not named", 'tests/gate_suite.py',
+     '"caches with no scratch": sorted(name for name, ok in CACHES if not ok()),',
+     '"caches with no scratch": [],',
+     'tests.test_gate_rigor.TheEnvironmentCheck.test_a_cache_whose_scratch_is_gone_is_named'),
+    ("RG-8 the census takes a registered list shorter than the source's", 'tests/mutate.py',
+     '    if static != len(registered):\n', '    if False:\n',
+     'tests.test_phase_d.TheMutationRunner.test_the_census_holds_the_registered_list_to_the_source'),
+    ("RG-9 the census takes an ID registered twice", 'tests/mutate.py',
+     '    out += [f"CENSUS: the ID {desc!r} is registered {k} times" for desc, k in seen.items() if k > 1]\n', '',
+     'tests.test_phase_d.TheMutationRunner.test_the_census_holds_the_registered_list_to_the_source'),
+    ("RG-10 an AssertionError raised in the code under test counts as caught", 'tests/mutate.py',
+     '    if got == "failed" and outside:\n', '    if False:\n',
+     'tests.test_phase_d.TheMutationRunner.test_a_kill_counts_only_when_its_assertion_was_raised_in_a_test'),
+    ("RG-11 a mutant that changes no AST is run", 'tests/mutate.py',
+     '        if desc in chosen and dump == base:\n', '        if False:\n',
+     'tests.test_phase_d.TheMutationRunner.test_a_mutant_that_changes_no_ast_or_repeats_another_is_a_problem'),
+    ("RG-13 a selected mutation with no final line passes the census", 'tests/mutate.py',
+     '    if missing:\n        print(f"CENSUS:', '    if False:\n        print(f"CENSUS:',
+     'tests.test_phase_d.TheMutationRunner.test_the_census_gives_every_id_a_final_state'),
+    ("RG-14 the parallel run records no outcomes", 'tests/run_parallel.py',
+     '"outcomes": {tid: rec[0].got.get(tid, "not run") for tid in every},', '"outcomes": {},',
+     'tests.test_gate_rigor.TheRecord.test_the_parallel_run_records_the_same_outcomes'),
+    ("RG-16 an error kill does not say what the test raised", 'tests/mutate.py',
+     "        what = raised_what(\"\".join(errs))\n", "        what = None\n",
+     'tests.test_phase_d.TheMutationRunner.test_an_error_kill_names_what_the_test_raised'),
+    ("RG-15 the sleep lint names no sleep", 'tests/test_gate_rigor.py',
+     '            if n > allowed:\n', '            if False:\n',
+     'tests.test_gate_rigor.TheSleepLint.test_a_sleep_it_does_not_list_is_named'),
+    ("RG-17 an UNCHECKED mutation is counted in no bucket of its own", 'tests/mutate.py',
+     '    if line.startswith("UNCHECKED"):\n        return "unchecked"\n', '',
+     'tests.test_phase_d.TheMutationRunner.test_the_census_gives_every_id_a_final_state'),
+]
+
+# the registered list, as the source built it: the census holds it against the source's count
+REGISTERED = MUTATIONS
 
 if __name__ == "__main__":
     sys.exit(main())

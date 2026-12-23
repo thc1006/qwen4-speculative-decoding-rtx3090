@@ -307,6 +307,10 @@ class Cached:
     def __init__(self, make, load=lambda k: k.load()):
         self.make, self.load = make, load
         self.k = self.v = None
+        # the serial run's environment check names a cache whose kit's scratch another module removed
+        from tests import gate_suite
+        gate_suite.CACHES.append((f"{sys._getframe(1).f_globals.get('__name__')}.Cached#{len(gate_suite.CACHES)}",
+                                  lambda: self.k is None or self.k.t.exists()))
 
     def kit(self):
         if self.k is None or not self.k.t.exists():

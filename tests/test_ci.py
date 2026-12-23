@@ -42,6 +42,11 @@ def workflow() -> str:
     return WORKFLOW.read_text(encoding="utf-8")
 
 
+# mutate.py's bucket line, before the last line: assertion kills, survived, unchecked
+BUCKETS = ("buckets: assertion kill {}, error kill 0, timeout 0, survived {}, unchecked {}, not executed 0 "
+           "(caught: assertion kills alone; any error in a run makes it an error kill)")
+
+
 class TheShards(unittest.TestCase):
 
     def test_the_arguments_are_one_shard_of_n_and_the_flag(self):
@@ -114,7 +119,8 @@ class TheShards(unittest.TestCase):
                 # a pool takes them in any order; the lines are printed in the list's
                 self.assertEqual(sorted(log["mutations"]), ["t1", "t1"])
                 self.assertEqual(sorted(log["controls"]), ["t1"])
-                self.assertEqual(lines, ["caught   m1", "caught   m4", "shard 1/3: 2 of 7 mutations, 0 problems"])
+                self.assertEqual(lines, ["caught   m1", "caught   m4", BUCKETS.format(2, 0, 0),
+                                         "shard 1/3: 2 of 7 mutations, 0 problems"])
 
     def test_the_whole_run_keeps_its_line(self):
         muts = [(f"m{k}", "x.txt", "good", "bad", f"t{k % 3}") for k in range(7)]
@@ -126,7 +132,8 @@ class TheShards(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertEqual(sorted(log["mutations"]), sorted(f"t{k % 3}" for k in range(7)))
                 self.assertEqual(sorted(log["controls"]), ["t0", "t1", "t2"])
-                self.assertEqual(lines, [f"caught   m{k}" for k in range(7)] + ["7 mutations, 0 problems"])
+                self.assertEqual(lines, [f"caught   m{k}" for k in range(7)]
+                                 + [BUCKETS.format(7, 0, 0), "7 mutations, 0 problems"])
 
     def test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked(self):
         # t1 is skipped with its defect in and without; t2 is skipped without, and with the defect in it
@@ -142,7 +149,7 @@ class TheShards(unittest.TestCase):
                 # every mutation is run, the skipped controls' too
                 self.assertEqual(sorted(log["mutations"]), sorted(f"t{k % 3}" for k in range(7)))
                 self.assertEqual(lines, ["caught   m0", f"UNCHECKED m1: {why}", "caught   m2", "caught   m3",
-                                         f"UNCHECKED m4: {why}", "caught   m5", "caught   m6",
+                                         f"UNCHECKED m4: {why}", "caught   m5", "caught   m6", BUCKETS.format(5, 0, 2),
                                          "7 mutations, 2 unchecked (their tests are skipped here), 0 problems"])
                 rc, lines = self.main(m, ["--shard=1/3", "--unchecked-if-skipped"], jobs)
                 self.assertEqual(rc, 0)
@@ -151,7 +158,8 @@ class TheShards(unittest.TestCase):
                 # without the flag, they survive as before
                 rc, lines = self.main(m, ["--shard=1/3"], jobs)
                 self.assertEqual(rc, 1)
-                self.assertEqual(lines, ["SURVIVED m1", "SURVIVED m4", "shard 1/3: 2 of 7 mutations, 2 problems"])
+                self.assertEqual(lines, ["SURVIVED m1", "SURVIVED m4", BUCKETS.format(0, 2, 0),
+                                         "shard 1/3: 2 of 7 mutations, 2 problems"])
                 # a test that runs and passes with the defect in survived, its control skipped or not
                 m = mutate()
                 self.stubbed(m, muts, skips={"t1"})
