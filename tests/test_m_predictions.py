@@ -995,6 +995,9 @@ class TheTexts(unittest.TestCase):
     def test_the_readme_section_is_the_scripts(self):
         text = (ROOT / "README.md").read_bytes().decode("utf-8")
         self.assertEqual(readme_m_section(text), "\n" + self.t["README.md, the Phase M section"] + "\n")
+        # the load pilot ran before the revision, so only measured Phase I data came after it
+        self.assertIn("revised, before any measured Phase I data, to run on the new file",
+                      " ".join(self.t["README.md, the Phase M section"].split()))
 
     def test_every_other_readme_part_is_the_scripts_once(self):
         # whole, not inside a longer one: a paragraph stands between blank lines, a bullet ends where

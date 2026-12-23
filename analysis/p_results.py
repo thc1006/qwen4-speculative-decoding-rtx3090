@@ -41,6 +41,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 sys.path.insert(0, str(ROOT / "bench"))
+import disclosures as DS  # noqa: E402
 import n_predictions as NP  # noqa: E402
 import p_predictions as PP  # noqa: E402
 import p_report as PR  # noqa: E402
@@ -280,6 +281,9 @@ def run_facts(run: Path) -> dict:
     # the prompt lengths, the longest first
     r["prompt_n"] = sorted({k[2]: x["prompt_n"] for k, x in rows.items() if k[0] == B1}.items(),
                            key=lambda kv: (-kv[1], kv[0]))
+    r["prompt_n_off"] = sorted({k[2]: x["prompt_n"] for k, x in rows.items() if k[0] == B0}.items(),
+                               key=lambda kv: (-kv[1], kv[0]))
+    r["counted"] = sorted({sum(k[0] == a for k in rows) for a in (B1, M1, B0, M0)})
     # at two and four in flight, prompts whose text is the same in every block
     tags = sorted({k[2] for k in rows})
     r["same_blocks"] = {a: sum(len({NP.text(rows[(a, b, t)]) for b in range(PR.REPEATS)}) == 1 for t in tags)
@@ -510,6 +514,13 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
          and all(PR.is_mtp(a) and PR.level(a) == 1 for a, _, _ in sl)
          and {t for _, _, t in sl} == {longest[0], longest[2]}, "the slow first tokens are not as the text says")
     n40 = sum(t == longest[0] for _, _, t in sl)
+    n40_off, n40_on = (sum(a == arm and t == longest[0] for a, _, t in sl) for arm in (M0, M1))
+    need(n40_off + n40_on == n40 and [t for t, _ in r["prompt_n_off"][:3]] == longest,
+         "the longest prompts' slow first tokens by thinking state")
+    # the arms at one in flight each counted every prompt in every block, so their medians are over all of them
+    need(r["counted"] == [len(r["prompt_n"]) * PR.REPEATS], "an arm at one in flight did not count every prompt")
+    # block 0 holds the counted collapse, a loop: the F without the looping blocks leaves it out of F2
+    need(0 not in c["F2"]["blocks"], "F2 without the looping blocks still reads block 0")
     # the text at two and four in flight differs between blocks
     sb = r["same_blocks"]
     need(max(sb.values()) < 10, "the text at two and four in flight is the same in every block for 10 prompts or more")
@@ -548,6 +559,12 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
     need(r["pilot_rows"][0] > 0 and r["pilot_rows"][1] == r["pilot_rows"][0], "the pilots' rows do not all keep prompt_ms")
     need(r["host_activity"].startswith("none:") and r["claude"] == [1, 1]
          and len(r["zeroed_at"]) == len(r["restored_at"]) == 1, "the host's files are not as the text says")
+    said, logins = DS.sessions()[run.name], DS.journal()[run.name]["logins"]
+    need(said.get("session_texts") and not said.get("unprompted_texts")
+         and DS.calls(said, "session") + DS.calls(said, "agent") == 0,
+         "the session's record of the run is not the messages in answer to prompts and no tool call")
+    posted = [t[6:] for t in said["session_texts"]]
+    need(len(logins) > 1, "the run's SSH logins are not more than one")
     need(float(g["run_lo"]) < 8, "the estimate's low end was past 8 h, where the phase would run six blocks")
     merged = datetime.datetime.fromisoformat(REG_MERGE[0].replace("Z", "+00:00"))
     need(merged < datetime.datetime.fromisoformat(c_ref[0] + "+08:00"),
@@ -620,7 +637,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"T2's: {interval(t3)}: larger; MTP's gain at depth 2 is larger with thinking off. Thinking off's",
         f"responses are shorter: median {f['arm'][B0]['tokens']} and {f['arm'][M0]['tokens']} tokens without",
         f"speculation and at depth 2, against {f['arm'][B1]['tokens']} and {f['arm'][M1]['tokens']} with thinking",
-        "on, and T3 compares two gains each over its own state's text. A median is the report's: of an even",
+        f"on, each a median over all {len(r['prompt_n'])} prompts' requests, not T's {t1['prompts']}, and T3",
+        "compares two gains each over its own state's text. A median is the report's: of an even",
         "count it can fall on a half, which the report's format rounds to the even integer, not half up as",
         f"the predictions are scored; thinking off's {f['arm'][B0]['tokens']} without speculation is such a median",
         f"(half up, {hm_b0 + 1}; computed, unregistered)."))
@@ -660,7 +678,7 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"{f['accepted'][M4]} of all drafted tokens in their arms (computed, unregistered). The baseline at four in flight holds",
         f"{len(base_lp)} more, on the same prompt, in blocks {listed(str(b) for _, b, _, _ in base_lp)}, units of",
         f"{listed(str(u) for *_, u in base_lp)} characters (computed, unregistered). They are the counted one's kind",
-        "of failure. With every block that holds one in an F's arms left out, F1 is",
+        "of failure. With every block that holds a loop, counted or not, in one of an F's arms left out, F1 is",
         f"{c['F1']['m']} ({c['F1']['lo']} to {c['F1']['hi']}) over {len(c['F1']['blocks'])} blocks, F2 {c['F2']['m']}",
         f"({c['F2']['lo']} to {c['F2']['hi']}) over {len(c['F2']['blocks'])}, F3 {c['F3']['m']} and F4",
         f"{c['F4']['m']}, each with its verdict unchanged (computed, unregistered). Had the repeat rule read units",
@@ -689,9 +707,9 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "and four in flight the log prints no step count for a request, only its task's mean accepted length, and",
         "none was derived. Every arm-run's queue was the prompt",
         f"file's order. At one in flight {f['slow'][1][1]} requests' first streamed token came later than 3 times",
-        f"the median, all at depth 2, {n40} of them on `{longest[0]}`, whose prompt of",
-        f"{r['prompt_n'][0][1]} tokens is the longest, and the rest on `{longest[2]}`, the third longest (the prompts' lengths computed,",
-        "unregistered): prompt",
+        f"the median, all at depth 2, {n40} of them on `{longest[0]}`, {n40_off} with thinking off and {n40_on} with it",
+        f"on, whose prompt, {r['prompt_n_off'][0][1]} and {r['prompt_n'][0][1]} tokens, is the longest, and the rest on",
+        f"`{longest[2]}`, the third longest (the prompts' lengths and the split computed, unregistered): prompt",
         "processing; none at two or four."))
     res.append(para(
         "**Lines of the report fixed after the verdicts were printed.** The report at",
@@ -749,9 +767,11 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
     res.append(para(
         "**Activity on the host.** `HOST_ACTIVITY.txt` found none of the processes it looks for outside the",
         "driver's tree, at the start or the end. One Claude Code process was running at both snapshots",
-        "(`ps_start.txt`, `ps_end.txt`): the operator's agent session, which by the operator's account did",
-        "nothing on the host during the run but wait; no file here records what it did. The driver zeroed the",
-        f"clock offsets at {r['zeroed_at'][0][11:19]} and restored them at {r['restored_at'][0][11:19]}",
+        "(`ps_start.txt`, `ps_end.txt`): the operator's agent session, which by the operator's session logs made",
+        f"no tool call during the run and posted messages at {listed(posted)}, in answer to prompts the operator",
+        f"entered (`docs/session_activity.json`). The host's journal shows {len(logins)} SSH logins of the owner's",
+        "account open during the run (`docs/host_journal.json`); what ran in them is not recorded. The driver",
+        f"zeroed the clock offsets at {r['zeroed_at'][0][11:19]} and restored them at {r['restored_at'][0][11:19]}",
         "(`offsets.txt`)."))
     res.append(para(
         "**Decision.** None, as registered: no outcome changes a setting of later phases. Each verdict is a",
@@ -833,7 +853,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "same verdicts. Had the detector read units of up to",
         f"{CF_UNIT} characters, both MTP loops would have counted and no F would have been judged (unregistered).",
         "Thinking off's responses were",
-        f"shorter (median {f['arm'][B0]['tokens']} tokens against {f['arm'][B1]['tokens']}). The square took {hours} h",
+        f"shorter (median {f['arm'][B0]['tokens']} tokens against {f['arm'][B1]['tokens']}, over all",
+        f"{len(r['prompt_n'])} prompts). The square took {hours} h",
         f"(unregistered), under the registered {g['run_lo']} to {g['run_hi']} h. Two lines of the report and the",
         "harness's reading of one rule were changed, and five described items added, after the verdicts were printed, and the longer-loop",
         "search is not registered;",

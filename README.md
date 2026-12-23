@@ -41,11 +41,12 @@ a274a3948, from Phase H also with #33778.
 ## What it found
 
 Every ratio below from llama-server with one request at a time is a mean over
-prompts, each prompt weighing the same; with requests in flight, in Phase P,
-it is a mean over blocks of each block's ratio of the servers' rates while
-they were full, and F3 and F4 divide it by the same arms' ratio at one in
-flight over the whole arm-run; Phase B's are llama-bench's. Weighted by
-tokens, the MTP figures of Phases M and I are lower
+prompts, each prompt weighing the same, but Phase K's energy ratios, each the
+ratio of two arm-runs' energy per token in a pass, averaged over passes; with
+requests in flight, in Phase P, it is a mean over blocks of each block's ratio
+of the servers' rates while they were full, and F3 and F4 divide it by the
+same arms' ratio at one in flight over the whole arm-run; Phase B's are
+llama-bench's. Weighted by tokens, the MTP figures of Phases M and I are lower
 ([estimator](#how-the-measurements-are-made)).
 
 - **With MTP speculative decoding, responses decoded faster at draft depths 1
@@ -777,8 +778,8 @@ thinking off or requests in flight, stay on the old file at depth 1, because
 at depth 1 the new head was shown slower, with the guard on the old file's
 side, on these prompts; long prompts, thinking off and requests in flight were
 not measured in Phase M. Phase I's registration was then revised, before any
-Phase I data, to run on the new file. Phase J later moved requests of 65,536
-tokens or more to the new file at depth 2
+measured Phase I data, to run on the new file. Phase J later moved requests of
+65,536 tokens or more to the new file at depth 2
 ([J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)). Phases
 N and P, which change no setting, ran upstream 4897f0762, which holds #33778.
 Both files are kept on disk.
@@ -1144,10 +1145,10 @@ blocks that hold loops F1 is 1.2255 over 7 blocks and F2 1.1872 over 5
 (unregistered), the same verdicts. Had the detector read units of up to 20
 characters, both MTP loops would have counted and no F would have been judged
 (unregistered). Thinking off's responses were shorter (median 230 tokens
-against 624). The square took 5.94 h (unregistered), under the registered 6.8
-to 7.9 h. Two lines of the report and the harness's reading of one rule were
-changed, and five described items added, after the verdicts were printed, and
-the longer-loop search is not registered; [the
+against 624, over all 100 prompts). The square took 5.94 h (unregistered),
+under the registered 6.8 to 7.9 h. Two lines of the report and the harness's
+reading of one rule were changed, and five described items added, after the
+verdicts were printed, and the longer-loop search is not registered; [the
 deviations](PREREGISTRATION.md#deviations-from-phase-ps-registration) list
 each. No setting changes: the settings for thinking off and requests in
 flight, the old file at depth 1, stand and were not run here.
@@ -1252,10 +1253,11 @@ part as 150 to 340 tokens at once was not counted.
 - Each phase's comparisons ran in one session. Phase A was repeated whole, as
   A2, a day later; Phase P's T2 ran Phase N's Qwen4 comparison at depth 2
   again two days later, on the same build, file and 100 prompts (T2 is read
-  over 92 of them), in a square with six other arms; and Phase M's old-file
-  arms against Phase H's run of them, Phase I's first 512 tokens against Phase
-  M's run, and Phase J's baseline and old file at depth 1 against Phase G's
-  runs of them, on another build, compare two sessions.
+  over 92 of them), in a square with six other arms; and Phase D2's
+  thinking-off ratios set beside Phase A's with thinking on, Phase M's
+  old-file arms against Phase H's run of them, Phase I's first 512 tokens
+  against Phase M's run, and Phase J's baseline and old file at depth 1
+  against Phase G's runs of them, on another build, compare two sessions.
 - Long prompts only in Phases G and J: four novels and four sets of llama.cpp
   source files, up to 113,659 tokens, with an f16 K/V cache, MTP at depths 1
   and 2 in Phase G and, in Phase J, the old file at depth 1 and the new file

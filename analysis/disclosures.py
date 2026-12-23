@@ -872,13 +872,23 @@ def by_phase() -> dict:
     for ph in list(PHASES) + list(LATER):
         argvs = ([c["res"]["argv"] for c in cells(ph).values() if c["res"].get("argv")] if ph in PHASES
                  else [r["argv"] for _, _, r in later_records(ph)])
-        clocks = ({str(c["res"].get("offsets_zeroed")) for c in cells(ph).values()} if ph in PHASES
-                  else {str(r.get("offsets_zeroed")) for _, _, r in later_records(ph)})
         name = "D" if ph.startswith("D") else ph
-        o = out.setdefault(name, {"builds": set(), "files": set(), "clocks": set()})
+        o = out.setdefault(name, {"builds": set(), "files": set()})
         o["builds"] |= sb[ph]
         o["files"] |= files(argvs)
-        o["clocks"] |= clocks
+    return out
+
+
+def offsets_read_zeroed() -> list[str]:
+    """The phases whose run reads both offsets as 0 before its arms (gpu_state_zeroed.txt) and at its end
+    (gpu_state_after.txt)."""
+    zero = {"graphics_clock_offset=0", "memory_transfer_rate_offset=0"}
+    out = []
+    for ph in [*PHASES, *LATER]:
+        run = RES / (PHASES[ph]["run"] if ph in PHASES else LATER[ph])
+        files = [run / "gpu_state_zeroed.txt", run / "gpu_state_after.txt"]
+        if all(f.is_file() and zero <= set(f.read_text(encoding="utf-8").split()) for f in files):
+            out.append(ph)
     return out
 
 
@@ -897,9 +907,7 @@ def offsets_recorded() -> list[str]:
 def appendix_texts() -> dict[str, str]:
     bp = by_phase()
     pick = lambda pred: listed([ph for ph, v in bp.items() if pred(v)])
-    need(all(v["clocks"] in ({"None"}, {"2130,9751"}) for v in bp.values()), "a phase's clock records are mixed")
-    need(pick(lambda v: v["clocks"] == {"None"}) == "A, A2, D, E and F"
-         and pick(lambda v: v["clocks"] == {"2130,9751"}) == "G, H, M, I, J, K, N and P", "the clock states by phase")
+    need(offsets_read_zeroed() == ["G", "H", "M", "I", "J", "K", "N", "P"], "the offsets read back at zero")
     need(pick(lambda v: "4897f0762" in v["builds"]) == "N and P" and "UD-IQ4_XS" not in bp["P"]["files"],
          "Phases N and P's build or file")
     gs = offsets_recorded()
@@ -927,11 +935,10 @@ def appendix_texts() -> dict[str, str]:
                  f"{pick(lambda v: 'UD-IQ4_XS' in v['files'])}; the file with the MTP layer of 2026-12-07 in Phases "
                  f"{pick(lambda v: 'UD-IQ4_XS-mtp1207' in v['files'])}; Qwen3.6's in Phase "
                  f"{pick(lambda v: 'qwen36-mtp' in v['files'])}.", initial="- ", indent="  "),
-            para("Clock offsets: no arm-run of Phases A, A2, D, E and F records them read back as zero; "
-                 f"{listed([ph + chr(39) + 's' for ph in gs])} `gpu_state.txt` record offsets of +100 and +800 "
-                 "(Phase A kept none), and Phase G's section records that Phases A and D to F ran with them; every "
-                 "arm-run of Phases G, H, M, I, J, K, N and P "
-                 "records both read back as zero. The erratum of 2026-12-05 says every later phase \"refuses to run in any other "
+            para(f"Clock offsets: {listed([ph + chr(39) + 's' for ph in gs])} `gpu_state.txt` record offsets of +100 "
+                 "and +800 (Phase A kept none), and Phase G's section records that Phases A and D to F ran with them; "
+                 "each run of Phases G, H, M, I, J, K, N and P read both back as zero before its arms "
+                 "(`gpu_state_zeroed.txt`) and again at its end (`gpu_state_after.txt`). The erratum of 2026-12-05 says every later phase \"refuses to run in any other "
                  "state\" than the offsets'; from Phase G on, the owner's decision Phase G's section records (\"The "
                  "Xid 109 hang, and stock clocks for the whole phase\") replaced that.", initial="- ", indent="  "),
             para(f"Upstream llama.cpp: the state on {AS_OF} of each issue and pull request the README cites, and "
@@ -942,7 +949,8 @@ def appendix_texts() -> dict[str, str]:
              "earlier phase and a review of it. Each fact names its source. The operator's session logs are the Claude "
              "Code transcripts of the host's sessions, kept on the host and not in this repository; what they say "
              "cannot be checked from the repository. Their counts and times are `docs/session_activity.json`, which "
-             "`analysis/session_activity.py` makes from them."),
+             "`analysis/session_activity.py` makes from them; SSH logins and system jobs are "
+             "`docs/host_journal.json`, which `analysis/host_journal.py` makes from the host's journal."),
         "\n".join(para(x, initial="- ", indent="  ") for x in host_activity())])
     return out
 
@@ -961,7 +969,9 @@ K_REPORT_COMMITS = (("e597d2c", "2026-12-15T01:04:06+08:00"), ("f534865", "2026-
 K_REPORT_MERGE = ("240baed", "2026-12-15T08:19:42+08:00")
 # what the operator's session logs show and analysis/session_activity.py does not count: the command of L1's first
 # override, and M's tool call
-SESSION = {"L1": "a call to GitHub's API", "M": "read the last lines of the chain's log with `tail`"}
+SESSION = {"L1": "a call to GitHub's API", "M": "read the last lines of the chain's log with `tail`",
+           "L1 shells": ("a loop that tried an SSH connection to another machine between sleeps of 5 to 30 s",
+                         "a 300 s sleep and then pings")}
 # the runs whose tool calls are in their own sections or errata
 OWN_SECTIONS = ("l2_20261205_012903", "f1_20261207_163236", "g1_20261208_110258")
 
@@ -978,6 +988,27 @@ def sessions() -> dict:
 
 def calls(v: dict, source: str) -> int:
     return sum(x["n"] for x in v.get(f"{source}_calls", {}).values())
+
+
+def journal() -> dict:
+    """docs/host_journal.json's runs (analysis/host_journal.py), each login and job held to its run's measured part."""
+    got = json.loads((ROOT / "docs" / "host_journal.json").read_text(encoding="utf-8"))
+    need(got["login_methods"] == ["publickey"] and got["login_accounts"] == 1, "the logins are not one account's by key")
+    runs = got["runs"]
+    need(set(runs) == set(SA.RUNS), "the journal record's runs")
+    for run, v in runs.items():
+        begun, env, end = SA.window(run)
+        lo, hi = SA.clock(env or begun), SA.clock(end)
+        need(all(a <= hi and (b is None or b >= lo) for a, b in v["logins"])
+             and all(lo <= t <= hi for _, t in v["system"]), f"{run}: the journal record")
+        need(v["cron"] == 0 and v["user_services"] == 0, f"{run}: cron or a user service ran")
+    return runs
+
+
+def label(run: str) -> str:
+    """The phase a run directory's name belongs to, as the text names it."""
+    p = run.split("_")[0]
+    return p.upper() if p in ("l1", "l2", "l3", "a2", "d1", "d2", "d3") else p.upper().rstrip("1")
 
 
 def host_activity() -> list[str]:
@@ -997,7 +1028,7 @@ def host_activity() -> list[str]:
     need(btop == [("3994131", "3993750", "2")] and re.search(r"^ *3993750 +3993747 .* bash$", f_start, re.M)
          and re.search(r"^ *3993747 +3993675 .* sshd-session$", f_start, re.M) and "btop" not in f_end,
          "F's process snapshots of btop")
-    s = sessions()
+    s, jn = sessions(), journal()
     by = {run.split("_")[0]: v for run, v in s.items()}
     hm = lambda t: t[6:]
     m_end = (RES / "m1_20261210_164550" / "RUN_COMPLETE").read_text(encoding="utf-8").strip()
@@ -1023,13 +1054,35 @@ def host_activity() -> list[str]:
     want = sorted([*OWN_SECTIONS, "l1_20261205_004021", "j1_20261213_055404", "k1_20261214_155230",
                    "m1_20261210_164550", "n1_20261216_103002"])
     need(called == want, "the runs with tool calls are not the ones this appendix and the sections name")
-    names = {"b_20261205_191636": "B", "d1_20261206_191559": "D1", "d2_20261206_230950": "D2",
-             "p1_20261218_092059": "P"}
+    names = {"b_20261205_191636", "d1_20261206_191559", "d2_20261206_230950", "p1_20261218_092059"}
     posters = [run for run, v in s.items() if v.get("session_texts") and not calls(v, "session") + calls(v, "agent")]
     need(sorted(posters) == sorted(names), "the runs with messages alone")
-    said = [f"{names[run]} ({listed(hm(t) for t in s[run]['session_texts'])} on {s[run]['session_texts'][0][:5]})"
-            for run in sorted(names, key=lambda r: s[r]["start"])]
+    need(all(not s[run]["unprompted_texts"] for run in names), "a message with no prompt before it")
+    order = sorted(SA.RUNS, key=lambda r: s[r]["start"])
+    said = [f"{label(run)} ({listed(hm(t) for t in s[run]['session_texts'])} on {s[run]['session_texts'][0][:5]})"
+            for run in order if run in names]
     need(all(len({t[:5] for t in s[run]["session_texts"]}) == 1 for run in names), "a run's messages on two days")
+    shells = by["l1"].get("background", [])
+    need([x["kind"] for x in shells] == ["shell", "shell"]
+         and all(x["started"] < by["l1"]["start"] < x["ended"] for x in shells)
+         and [run for run, v in s.items() if v.get("background")] == ["l1_20261205_004021"], "the background tasks")
+    own = {label(run): [(x["what"], x["part"]) for x in v["own_requests"]] for run, v in s.items()
+           if v.get("own_requests")}
+    need(own == {"L3": [("summary", "measurement"), ("compaction", "measurement")],
+                 "N": [("compaction", "preflight")], "P": [("summary", "preflight")]}, "the summaries and compactions")
+    logged = [run for run in order if jn[run]["logins"]]
+    pair = ["l1_20261205_004021", "l2_20261205_012903"]
+    need(logged[:2] == pair and jn[pair[0]]["logins"] == jn[pair[1]]["logins"] and len(jn[pair[0]]["logins"]) == 1,
+         "L1 and L2's one login")
+    (one_a, one_b), = jn[pair[0]]["logins"]
+    logins = [f"L1 and L2 (one login, open from {hm(one_a)} to {hm(one_b)} on {one_a[:5]})"]
+    logins += [f"{label(run)} ({len(jn[run]['logins'])})" for run in logged[2:]]
+    early = [label(run) if label(run) not in ("J", "K", "N") else label(run) + "1"
+             for run in order if jn[run]["preflight_logins"]]
+    f1 = jn["f1_20261207_163236"]
+    need((len(f1["logins"]), len(f1["preflight_logins"])) == (9, 1), "F's section's ten logins")
+    jobs = [f"{label(run)} ({', '.join(f'{u} {hm(t)}' for u, t in jn[run]['system'])})"
+            for run in order if jn[run]["system"]]
     j, k, n = pre["j1"], pre["k1"], pre["n1"]
     part = lambda v, src: v[f"{src}_calls"]["preflight"]
     need(len(N1_COMMITS) == 6, "N1's commits")
@@ -1043,8 +1096,11 @@ def host_activity() -> list[str]:
         f"during a measurement (the first, at {hm(a1['override_first'])}, {SESSION['L1']}), and "
         f"ran {by['l1']['agents']} subagents, which made {g1['n']} tool calls from {hm(g1['first'])} to "
         f"{hm(g1['last'])}. llama-bench ran with `-t 12`, every vCPU, in {t12} of its {len(l1)} runs, and the threads "
-        f"block's other {len(l1) - t12} with {listed(str(x) for x in others[::-1])} threads (`index.tsv`). L1's "
-        "figures were measured with this activity on the host.",
+        f"block's other {len(l1) - t12} with {listed(str(x) for x in others[::-1])} threads (`index.tsv`). Two "
+        "background shells the session had started before the run were still running in it: one from "
+        f"{hm(shells[0]['started'])} to {hm(shells[0]['ended'])}, {SESSION['L1 shells'][0]}, and one from "
+        f"{hm(shells[1]['started'])} to {hm(shells[1]['ended'])}, {SESSION['L1 shells'][1]}. L1's figures were "
+        "measured with this activity on the host.",
         "F: its section says what the owner's SSH sessions ran is not recorded. Its `ps_start.txt` records `btop` "
         f"(pid {btop[0][0]}) under one session's shell, {btop[0][2]} s old at that snapshot, and `ps_end.txt` records "
         "none; how long btop ran, and whether it queried the card through NVML, is not recorded.",
@@ -1067,16 +1123,31 @@ def host_activity() -> list[str]:
         f"{hm(by['m1']['session_calls']['measurement']['first'])}, a tool call during the run, which M's section "
         "does not mention (Phases A and D registered that the starting session makes none; M's section does not "
         "restate that).",
+        "Summaries and compactions, which L3's section counts as activity on the host: besides L3's two, the logs "
+        "show N1's session compacting its conversation at "
+        f"{hm(by['n1']['own_requests'][0]['at'])} and P's writing a summary at {hm(by['p1']['own_requests'][0]['at'])}, "
+        "both during the preflight.",
         "Messages: each session's reply to the command that started its run aside (within 60 s of it), by the "
         "operator's session logs the session posted messages, and made no tool call, during "
-        f"{listed(said)}.",
+        f"{listed(said)}, each within a minute of a prompt the operator entered.",
+        "SSH logins (`docs/host_journal.json`): the owner's account, by public key, had logins open during the "
+        f"measured parts of {listed(logins)}; what ran in them is not recorded. B's and F's sections mention "
+        f"theirs; F's ten are the {len(jn['f1_20261207_163236']['logins'])} here and one of its preflight. Logins "
+        f"were also open during the preflights of {listed(early)} and closed before the measured part.",
+        "System jobs (the same record): the system manager started these services in measured parts: "
+        f"{'; '.join(jobs)}. E's and F's sections mention theirs. No cron command and no service of the user's "
+        "manager ran in any measured part.",
         f"K: `analysis/k_report.py` changed after the run ended at {k_end[11:19]} on {k_end[5:10]} (`RUN_COMPLETE`), "
         f"in {listed(f'{c} at {t[11:19]}' for c, t in K_REPORT_COMMITS)} (git's committer dates); by the operator's "
         "session logs, no session or subagent output showed k1's data between the run's end and the report's merge "
         f"at {K_REPORT_MERGE[1][11:19]} on {K_REPORT_MERGE[1][5:10]}; what was read outside those sessions is not "
         "recorded.",
+        "The diagnostic replays under `results/diag` are not among these runs, and this appendix does not list what "
+        "ran during them.",
         "The tool calls during L2, F and G are in their own sections or errata, and the session logs show no tool "
-        f"call during any other of the {len(s)} runs `docs/session_activity.json` lists.",
+        f"call during any other of the {len(s)} runs `docs/session_activity.json` lists; of the background tasks "
+        "whose end they record, none ran in the measured part of any run but L1's; the two shell loops of Phase D's "
+        "erratum, which ran during phases up to D3, are not among them.",
     ]
     return out
 
@@ -1893,7 +1964,8 @@ def texts() -> dict[str, str]:
         f"would be {f4(h_a)}, still above 0.98.")
     out["README.md, the estimator in what it found"] = para(
         "Every ratio below from llama-server with one request at a time is a mean over prompts, each prompt "
-        "weighing the same; with requests in flight, in Phase P, it is a mean over blocks of each block's ratio "
+        "weighing the same, but Phase K's energy ratios, each the ratio of two arm-runs' energy per token in a "
+        "pass, averaged over passes; with requests in flight, in Phase P, it is a mean over blocks of each block's ratio "
         "of the servers' rates while they were full, and F3 and F4 divide it by the same arms' ratio at one in "
         "flight over the whole arm-run; Phase B's are llama-bench's. Weighted by tokens, the MTP figures of Phases M and "
         "I are lower ([estimator](#how-the-measurements-are-made)).")

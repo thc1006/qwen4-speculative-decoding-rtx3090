@@ -15,6 +15,7 @@ from datetime import datetime
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -465,7 +466,23 @@ class TheCrossPhaseFacts(unittest.TestCase):
                       "subagents 187; N1 11, from 10:30:15 to 11:00:49 on 12-16, and its subagents 154.",
                       "so before any server or request of the run", "with `tail` at 19:25:18",
                       "during B (19:40:49 on 12-05), D1 (19:26:31 on 12-06), D2 (00:42:07 and 00:42:19 on 12-07) and P "
-                      "(15:06:41 and 16:02:00 on 12-18).",
+                      "(15:06:41 and 16:02:00 on 12-18), each within a minute of a prompt the operator entered.",
+                      "one from 00:29:52 to 00:55:04, a loop that tried an SSH connection to another machine between "
+                      "sleeps of 5 to 30 s, and one from 00:36:47 to 00:42:01, a 300 s sleep and then pings.",
+                      "N1's session compacting its conversation at 10:52:31 and P's writing a summary at 09:23:37, both "
+                      "during the preflight.",
+                      "had logins open during the measured parts of L1 and L2 (one login, open from 00:07:05 to 02:34:11 "
+                      "on 12-05), B (1), D1 (4), D2 (5), D3 (1), F (9), H (3), M (2), I (2), K (3), N (2) and P (3)",
+                      "F's ten are the 9 here and one of its preflight. Logins were also open during the preflights of "
+                      "F, J1, K1 and N1 and closed before the measured part.",
+                      "D2 (dpkg-db-backup 00:00:11, apt-daily 00:18:51, fstrim 00:54:56); E (man-db 10:18:41)",
+                      "No cron command and no service of the user's manager ran in any measured part.",
+                      "The diagnostic replays under `results/diag` are not among these runs",
+                      "of the background tasks whose end they record, none ran in the measured part of any run but "
+                      "L1's; the two shell loops of Phase D's erratum, which ran during phases up to D3, are not among "
+                      "them.",
+                      "read both back as zero before its arms (`gpu_state_zeroed.txt`) and again at its end "
+                      "(`gpu_state_after.txt`)",
                       "e597d2c at 01:04:06, f534865 at 02:44:40 and d11ceeb at 03:42:05",
                       "no session or subagent output showed k1's data between the run's end and the report's merge at "
                       "08:19:42 on 12-15; what was read outside those sessions is not recorded",
@@ -473,6 +490,11 @@ class TheCrossPhaseFacts(unittest.TestCase):
                       "kept on the host and not in this repository"):
             with self.subTest(words=words):
                 self.assertIn(words, app)
+
+    def test_the_estimator_excepts_phase_ks_energy_ratios(self):
+        # K's energy figures compare whole arm-runs' windows (analysis/k_report.py), not prompts
+        self.assertIn("weighing the same, but Phase K's energy ratios, each the ratio of two arm-runs' energy per token in "
+                      "a pass, averaged over passes;", joined(DS.texts()["README.md, the estimator in what it found"]))
 
     def test_the_scripts_outside_the_standard_library(self):
         self.assertEqual(DS.outside_stdlib(), DS.OUTSIDE_STDLIB)
@@ -609,6 +631,79 @@ class TheSessionRecordRefuses(unittest.TestCase):
         def posted(v):
             v["session_texts"] = ["12-09 03:00:00"]
         self.doctored("h1", posted, "the runs with messages alone")
+
+    def test_a_message_no_prompt_came_before(self):
+        def unasked(v):
+            v["unprompted_texts"] = v["session_texts"][:1]
+        self.doctored("b", unasked, "a message with no prompt before it")
+
+    def test_l1_without_its_background_shells(self):
+        self.doctored("l1", lambda v: v.pop("background"), "the background tasks")
+
+    def test_a_background_task_in_another_run(self):
+        def held(v):
+            v["background"] = [{"kind": "shell", "started": "12-09 03:00:00", "ended": "12-09 03:30:00"}]
+        self.doctored("h1", held, "the background tasks")
+
+    def test_a_compaction_the_words_do_not_name(self):
+        def compacted(v):
+            v["own_requests"] = [{"what": "compaction", "at": "12-09 03:00:00", "part": "measurement"}]
+        self.doctored("h1", compacted, "the summaries and compactions")
+
+    def test_n1_without_its_compaction(self):
+        self.doctored("n1", lambda v: v.pop("own_requests"), "the summaries and compactions")
+
+    def refused_journal(self, change, why: str) -> None:
+        got = json.loads((ROOT / "docs" / "host_journal.json").read_text(encoding="utf-8"))
+        change(got)
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "docs").mkdir()
+            (Path(d) / "docs" / "host_journal.json").write_text(json.dumps(got), encoding="utf-8")
+            with mock.patch.object(DS, "ROOT", Path(d)):
+                with self.assertRaises(SystemExit) as e:
+                    DS.journal()
+        self.assertIn(why, str(e.exception))
+
+    def test_a_login_by_password(self):
+        self.refused_journal(lambda j: j.update(login_methods=["password"]), "not one account's by key")
+
+    def test_logins_of_two_accounts(self):
+        self.refused_journal(lambda j: j.update(login_accounts=2), "not one account's by key")
+
+    def test_a_journal_of_other_runs(self):
+        self.refused_journal(lambda j: j["runs"].pop("p1_20261218_092059"), "the journal record's runs")
+
+    def test_a_login_outside_its_runs_measured_part(self):
+        def early(j):
+            j["runs"]["p1_20261218_092059"]["logins"] = [["12-01 00:00:00", "12-01 00:00:05"]]
+        self.refused_journal(early, "the journal record")
+
+    def test_a_system_job_outside_its_runs_measured_part(self):
+        def late(j):
+            j["runs"]["p1_20261218_092059"]["system"] = [["man-db", "12-30 00:00:00"]]
+        self.refused_journal(late, "the journal record")
+
+    def test_a_cron_command_or_a_user_service_in_a_run(self):
+        for key in ("cron", "user_services"):
+            with self.subTest(key=key):
+                self.refused_journal(lambda j: j["runs"]["p1_20261218_092059"].update({key: 1}),
+                                     "cron or a user service ran")
+
+    def test_f_with_other_than_its_sections_ten_logins(self):
+        got = DS.journal()
+        other = {**got, "f1_20261207_163236": {**got["f1_20261207_163236"], "preflight_logins": []}}
+        with mock.patch.object(DS, "journal", lambda: other):
+            with self.assertRaises(SystemExit) as e:
+                DS.host_activity()
+        self.assertIn("F's section's ten logins", str(e.exception))
+
+    def test_l1_and_l2_with_different_logins(self):
+        got = DS.journal()
+        other = {**got, "l2_20261205_012903": {**got["l2_20261205_012903"], "logins": []}}
+        with mock.patch.object(DS, "journal", lambda: other):
+            with self.assertRaises(SystemExit) as e:
+                DS.host_activity()
+        self.assertIn("L1 and L2's one login", str(e.exception))
 
 
 class TheTextsRefuse(unittest.TestCase):
@@ -769,10 +864,20 @@ class TheTextsRefuse(unittest.TestCase):
         sb["N"] = {"pr33778"}
         self.refused("server_builds", sb, "the builds by phase are not as the table says")
 
-    def test_a_phase_with_mixed_clock_records(self):
-        bp = {k: dict(v) for k, v in DS.by_phase().items()}
-        bp["G"]["clocks"] = {"None"}
-        self.refused("by_phase", bp, "the clock states by phase")
+    def test_a_run_not_reading_its_offsets_back_at_zero(self):
+        self.refused("offsets_read_zeroed", ["G", "H", "M", "I", "J", "K", "N"], "the offsets read back at zero")
+
+    def test_the_offsets_read_back_at_zero_are_the_runs_files(self):
+        # read again here: both files of each run from Phase G on hold both offsets at 0, and no earlier run's do
+        for ph in [*DS.PHASES, *DS.LATER]:
+            run = ROOT / "results" / (DS.PHASES[ph]["run"] if ph in DS.PHASES else Path(DS.LATER[ph]).name)
+            texts = [(run / f).read_text(encoding="utf-8") if (run / f).is_file() else ""
+                     for f in ("gpu_state_zeroed.txt", "gpu_state_after.txt")]
+            zero = all("\ngraphics_clock_offset=0\n" in "\n" + t and "\nmemory_transfer_rate_offset=0\n" in "\n" + t
+                       for t in texts)
+            with self.subTest(phase=ph):
+                self.assertEqual(zero, ph in ("G", "H", "M", "I", "J", "K", "N", "P"))
+                self.assertEqual(zero, ph in DS.offsets_read_zeroed())
 
     def test_another_set_of_runs_recording_the_offsets(self):
         self.refused("offsets_recorded", ["D", "E", "F"], "the gpu_state.txt files that record the offsets")

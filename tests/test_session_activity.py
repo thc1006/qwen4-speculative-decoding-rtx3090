@@ -116,6 +116,71 @@ class TheEvents(Kit):
         self.assertFalse(self.events()[0]["launch"])
 
 
+def prompt(clock: str, key: str, origin: str = "human") -> dict:
+    return {"type": "user", "timestamp": at(clock), "uuid": key, "origin": {"kind": origin},
+            "message": {"content": "go on"}}
+
+
+def system(clock: str, key: str, subtype: str) -> dict:
+    return {"type": "system", "timestamp": at(clock), "uuid": key, "subtype": subtype}
+
+
+def result(clock: str, key: str, text: str) -> dict:
+    return {"type": "user", "timestamp": at(clock), "uuid": "r" + key,
+            "message": {"content": [{"type": "tool_result", "tool_use_id": key, "content": text}]}}
+
+
+def tool(clock: str, key: str, name: str, **inp) -> dict:
+    return {"type": "assistant", "timestamp": at(clock), "uuid": "u" + key,
+            "message": {"content": [{"type": "tool_use", "id": key, "name": name, "input": inp}]}}
+
+
+def notice(clock: str, task: str) -> dict:
+    return {"type": "user", "timestamp": at(clock), "message": {"content": f"<task-id>{task}</task-id> ended"}}
+
+
+class ThePromptsAndRequests(Kit):
+
+    def test_the_operators_prompts_and_the_sessions_own_requests_are_events_once(self):
+        # the second line holds "human" too, so it is read and passed over by its origin
+        lines = [prompt("10:00:01", "p1"), {**prompt("10:00:02", "p2", "task-notification"), "note": "human"},
+                 system("10:00:03", "s1", "compact_boundary"), system("10:00:04", "s2", "away_summary"),
+                 system("10:00:05", "s3", "turn_duration")]
+        self.transcript("s.jsonl", lines)
+        self.transcript("resumed.jsonl", lines)
+        self.assertEqual([(e["kind"], SA.clock(e["t"])[6:]) for e in self.events()],
+                         [("prompt", "10:00:01"), ("compaction", "10:00:03"), ("summary", "10:00:04")])
+
+
+class TheTasks(Kit):
+
+    def tasks(self) -> list[tuple]:
+        return [(v["kind"], SA.clock(v["start"])[6:], SA.clock(v["end"])[6:], v["launch"])
+                for v in SA.tasks([self.tmp / "t"])]
+
+    def test_a_shell_ends_at_its_notice_or_at_the_call_that_stopped_it(self):
+        self.transcript("s.jsonl", [
+            tool("10:00:00", "a", "Bash", command="sleep 9"),
+            result("10:00:01", "a", "Command running in background with ID: ab1. Output is"),
+            tool("10:00:02", "b", "Bash", command="bash chain_x.sh"),
+            result("10:00:03", "b", "Command did not complete within its timeout and was moved (ID: cd2)."),
+            result("10:00:04", "a", "a file that quotes <task-id>ab1</task-id>"),
+            notice("10:05:00", "ab1"),
+            tool("10:06:00", "c", "TaskStop", task_id="cd2")])
+        self.assertEqual(self.tasks(), [("shell", "10:00:01", "10:05:00", False), ("shell", "10:00:03", "10:06:00", True)])
+
+    def test_a_monitor_ends_at_its_timeout_and_one_with_no_recorded_end_is_not_given(self):
+        self.transcript("s.jsonl", [
+            tool("10:00:00", "m", "Monitor", command="tail -f x", timeout_ms=60000),
+            result("10:00:01", "m", "Monitor started (task ef3, timeout 60000ms)."),
+            tool("10:00:02", "n", "Monitor", command="tail -f y", timeout_ms=60000, persistent=True),
+            result("10:00:03", "n", "Monitor started (task gh4, persistent)."),
+            tool("10:00:04", "r", "Read", file_path="x"),
+            result("10:00:05", "r", "Command running in background with ID: zz9"),
+            notice("10:00:06", "zz9")])
+        self.assertEqual(self.tasks(), [("monitor", "10:00:01", "10:01:01", False)])
+
+
 class TheSummary(Kit):
 
     def setUp(self):
@@ -155,6 +220,28 @@ class TheSummary(Kit):
         got = SA.summary(self.events(), RUN, self.tmp / "tree")
         self.assertEqual(got["launched"], "01-01 09:59:58")
 
+    def test_the_messages_with_no_prompt_before_them(self):
+        self.transcript("v.jsonl", [prompt("10:29:30", "p"), said("10:45:00", "alone")])
+        got = SA.summary(self.events(), RUN, self.tmp / "tree")
+        self.assertEqual((got["session_texts"], got["unprompted_texts"]),
+                         (["01-01 10:30:00", "01-01 10:45:00"], ["01-01 10:45:00"]))
+
+    def test_the_sessions_own_requests_and_their_part(self):
+        self.transcript("v.jsonl", [system("10:10:00", "s1", "compact_boundary"),
+                                    system("10:30:00", "s2", "away_summary")])
+        got = SA.summary(self.events(), RUN, self.tmp / "tree")
+        self.assertEqual(got["own_requests"], [{"what": "compaction", "at": "01-01 10:10:00", "part": "preflight"},
+                                               {"what": "summary", "at": "01-01 10:30:00", "part": "measurement"}])
+
+    def test_the_background_tasks_alive_in_the_measured_part(self):
+        def task(a: str, b: str, launch: bool = False) -> dict:
+            return {"kind": "shell", "start": SA.stamp(at(a)), "end": SA.stamp(at(b)), "launch": launch}
+        held = [task("09:00:00", "10:19:59"), task("09:00:00", "10:20:00"), task("10:59:59", "11:30:00"),
+                task("11:00:01", "11:30:00"), task("09:59:58", "11:00:00", True)]
+        got = SA.summary(self.events(), RUN, self.tmp / "tree", held)
+        self.assertEqual([(x["started"], x["ended"]) for x in got["background"]],
+                         [("01-01 09:00:00", "01-01 10:20:00"), ("01-01 10:59:59", "01-01 11:30:00")])
+
     def test_a_run_with_no_starting_command_stops(self):
         self.transcript("s.jsonl", [call("09:40:00", "old", "bash chain_x.sh")])
         with self.assertRaises(SystemExit) as e:
@@ -186,7 +273,9 @@ class TheCommittedRecord(unittest.TestCase):
                                 datetime.strptime("2026-" + v["end"], "%Y-%m-%d %H:%M:%S"))
 
     def test_it_holds_counts_and_times_alone(self):
-        # nothing from a transcript's content: every string but `about` is a time
+        # nothing from a transcript's content: every string but `about` is a time or one of a few fixed words
+        words = {"shell", "monitor", "summary", "compaction", "preflight", "measurement"}
+
         def strings(x):
             if isinstance(x, dict):
                 return [s for v in x.values() for s in strings(v)]
@@ -194,7 +283,8 @@ class TheCommittedRecord(unittest.TestCase):
                 return [s for v in x for s in strings(v)]
             return [x] if isinstance(x, str) else []
         for s in strings(json.loads((ROOT / "docs" / "session_activity.json").read_text(encoding="utf-8"))["runs"]):
-            datetime.strptime("2026-" + s, "%Y-%m-%d %H:%M:%S")
+            if s not in words:
+                datetime.strptime("2026-" + s, "%Y-%m-%d %H:%M:%S")
 
 
 if __name__ == "__main__":

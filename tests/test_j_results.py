@@ -732,8 +732,8 @@ class TheTexts(unittest.TestCase):
                             f"([J]{README_ANCHOR}).")
         text = readme()
         for mod, run, key, before in ((MR, M_RUN, "README.md, the Phase M section", "requests in flight were not "
-                                       "measured in Phase M. Phase I's registration was then revised, before any Phase I "
-                                       "data, to run on the new file. "), (IR, I_RUN, "README.md, the Phase I section", "this run did not "
+                                       "measured in Phase M. Phase I's registration was then revised, before any measured "
+                                       "Phase I data, to run on the new file. "), (IR, I_RUN, "README.md, the Phase I section", "this run did not "
                                                        "measure them. ")):
             with self.subTest(section=key):
                 sec = joined(mod.texts(run)[key])
@@ -813,6 +813,8 @@ class TheSessions(unittest.TestCase):
                       " ".join(JRS.texts(RUN)["README.md, not covered: sessions"].split()))
         self.assertIn("Phase P's T2 ran Phase N's Qwen4 comparison at depth 2 again two days later",
                       " ".join(JRS.texts(RUN)["README.md, not covered: sessions"].split()))
+        self.assertIn("and Phase D2's thinking-off ratios set beside Phase A's with thinking on, Phase M's old-file "
+                      "arms against Phase H's run of them", " ".join(JRS.texts(RUN)["README.md, not covered: sessions"].split()))
 
     def test_t2_with_another_command_line(self):
         real = JRS.DS.later_records

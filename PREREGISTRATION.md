@@ -8808,11 +8808,12 @@ against no speculation: 1.5037 (1.4594 to 1.5495): faster. T2, thinking on:
 1.4567 (1.4165 to 1.4980): faster. T3, T1's ratio over T2's: 1.0323 (1.0155 to
 1.0494): larger; MTP's gain at depth 2 is larger with thinking off. Thinking
 off's responses are shorter: median 230 and 208 tokens without speculation and
-at depth 2, against 624 and 639 with thinking on, and T3 compares two gains
-each over its own state's text. A median is the report's: of an even count it
-can fall on a half, which the report's format rounds to the even integer, not
-half up as the predictions are scored; thinking off's 230 without speculation
-is such a median (half up, 231; computed, unregistered).
+at depth 2, against 624 and 639 with thinking on, each a median over all 100
+prompts' requests, not T's 92, and T3 compares two gains each over its own
+state's text. A median is the report's: of an even count it can fall on a
+half, which the report's format rounds to the even integer, not half up as the
+predictions are scored; thinking off's 230 without speculation is such a
+median (half up, 231; computed, unregistered).
 
 **F** (98.75 %), the arm-run the unit, over eight blocks. F1, two in flight,
 the rate while the server is full: 1.2252 (1.2200 to 1.2303): faster. F2, four
@@ -8855,15 +8856,15 @@ drafted tokens, against 0.6080 and 0.6102 of all drafted tokens in their arms
 (computed, unregistered). The baseline at four in flight holds 2 more, on the
 same prompt, in blocks 3 and 5, units of 35 and 34 characters (computed,
 unregistered). They are the counted one's kind of failure. With every block
-that holds one in an F's arms left out, F1 is 1.2255 (1.2194 to 1.2316) over 7
-blocks, F2 1.1872 (1.1742 to 1.2003) over 5, F3 0.8944 and F4 0.8664, each
-with its verdict unchanged (computed, unregistered). Had the repeat rule read
-units of up to 20 characters, both MTP loops would have been collapses
-(computed, unregistered). `dolly1294_classification` collapses in no response
-at one in flight by either search, so neither would have been exempt; by
-Collapse no F would have been judged, and predictions 5 to 7 would not have
-been scored. The verdicts stand by the rule as registered, units of 1 to 16
-characters.
+that holds a loop, counted or not, in one of an F's arms left out, F1 is
+1.2255 (1.2194 to 1.2316) over 7 blocks, F2 1.1872 (1.1742 to 1.2003) over 5,
+F3 0.8944 and F4 0.8664, each with its verdict unchanged (computed,
+unregistered). Had the repeat rule read units of up to 20 characters, both MTP
+loops would have been collapses (computed, unregistered).
+`dolly1294_classification` collapses in no response at one in flight by either
+search, so neither would have been exempt; by Collapse no F would have been
+judged, and predictions 5 to 7 would not have been scored. The verdicts stand
+by the rule as registered, units of 1 to 16 characters.
 
 **Predictions.** 1, the known negative holds: correct. 2, T2 faster and
 rounding to 1.42 to 1.51: correct, 1.4567 rounds to 1.46. 3, T1 faster:
@@ -8887,10 +8888,10 @@ baseline's time per token; at two and four in flight the log prints no step
 count for a request, only its task's mean accepted length, and none was
 derived. Every arm-run's queue was the prompt file's order. At one in flight
 11 requests' first streamed token came later than 3 times the median, all at
-depth 2, 10 of them on `dolly40_summarization`, whose prompt of 774 tokens is
-the longest, and the rest on `dolly6162_summarization`, the third longest (the
-prompts' lengths computed, unregistered): prompt processing; none at two or
-four.
+depth 2, 10 of them on `dolly40_summarization`, 6 with thinking off and 4 with
+it on, whose prompt, 775 and 774 tokens, is the longest, and the rest on
+`dolly6162_summarization`, the third longest (the prompts' lengths and the
+split computed, unregistered): prompt processing; none at two or four.
 
 **Lines of the report fixed after the verdicts were printed.** The report at
 546b380 printed the families, the verdicts and the predictions in the same
@@ -8957,8 +8958,11 @@ changed because of the time.
 **Activity on the host.** `HOST_ACTIVITY.txt` found none of the processes it
 looks for outside the driver's tree, at the start or the end. One Claude Code
 process was running at both snapshots (`ps_start.txt`, `ps_end.txt`): the
-operator's agent session, which by the operator's account did nothing on the
-host during the run but wait; no file here records what it did. The driver
+operator's agent session, which by the operator's session logs made no tool
+call during the run and posted messages at 15:06:41 and 16:02:00, in answer to
+prompts the operator entered (`docs/session_activity.json`). The host's
+journal shows 3 SSH logins of the owner's account open during the run
+(`docs/host_journal.json`); what ran in them is not recorded. The driver
 zeroed the clock offsets at 10:31:15 and restored them at 16:28:45
 (`offsets.txt`).
 
@@ -8998,11 +9002,11 @@ records, as `analysis/disclosures.py` reads them:
 - Model files: Qwen4's UD-IQ4_XS file of revision 85a51187 in Phases A, A2, D,
   E, F, G, H, M and J; the file with the MTP layer of 2026-12-07 in Phases M,
   I, J, K, N and P; Qwen3.6's in Phase N.
-- Clock offsets: no arm-run of Phases A, A2, D, E and F records them read back
-  as zero; A2's, D's, E's and F's `gpu_state.txt` record offsets of +100 and
-  +800 (Phase A kept none), and Phase G's section records that Phases A and D
-  to F ran with them; every arm-run of Phases G, H, M, I, J, K, N and P
-  records both read back as zero. The erratum of 2026-12-05 says every later
+- Clock offsets: A2's, D's, E's and F's `gpu_state.txt` record offsets of +100
+  and +800 (Phase A kept none), and Phase G's section records that Phases A
+  and D to F ran with them; each run of Phases G, H, M, I, J, K, N and P read
+  both back as zero before its arms (`gpu_state_zeroed.txt`) and again at its
+  end (`gpu_state_after.txt`). The erratum of 2026-12-05 says every later
   phase "refuses to run in any other state" than the offsets'; from Phase G
   on, the owner's decision Phase G's section records ("The Xid 109 hang, and
   stock clocks for the whole phase") replaced that.
@@ -9017,7 +9021,8 @@ source. The operator's session logs are the Claude Code transcripts of the
 host's sessions, kept on the host and not in this repository; what they say
 cannot be checked from the repository. Their counts and times are
 `docs/session_activity.json`, which `analysis/session_activity.py` makes from
-them.
+them; SSH logins and system jobs are `docs/host_journal.json`, which
+`analysis/host_journal.py` makes from the host's journal.
 
 - L1, 12-05, its runs from 00:40:28 to 01:17:27
   (`results/l1_20261205_004021/index.tsv`): the erratum to the L1 and L2
@@ -9031,8 +9036,11 @@ them.
   first, at 00:52:35, a call to GitHub's API), and ran 5 subagents, which made
   200 tool calls from 00:50:57 to 01:12:27. llama-bench ran with `-t 12`,
   every vCPU, in 38 of its 46 runs, and the threads block's other 8 with 8, 4,
-  2 and 1 threads (`index.tsv`). L1's figures were measured with this activity
-  on the host.
+  2 and 1 threads (`index.tsv`). Two background shells the session had started
+  before the run were still running in it: one from 00:29:52 to 00:55:04, a
+  loop that tried an SSH connection to another machine between sleeps of 5 to
+  30 s, and one from 00:36:47 to 00:42:01, a 300 s sleep and then pings. L1's
+  figures were measured with this activity on the host.
 - F: its section says what the owner's SSH sessions ran is not recorded. Its
   `ps_start.txt` records `btop` (pid 3994131) under one session's shell, 2 s
   old at that snapshot, and `ps_end.txt` records none; how long btop ran, and
@@ -9056,17 +9064,42 @@ them.
   during the run, which M's section does not mention (Phases A and D
   registered that the starting session makes none; M's section does not
   restate that).
+- Summaries and compactions, which L3's section counts as activity on the
+  host: besides L3's two, the logs show N1's session compacting its
+  conversation at 10:52:31 and P's writing a summary at 09:23:37, both during
+  the preflight.
 - Messages: each session's reply to the command that started its run aside
   (within 60 s of it), by the operator's session logs the session posted
   messages, and made no tool call, during B (19:40:49 on 12-05), D1 (19:26:31
   on 12-06), D2 (00:42:07 and 00:42:19 on 12-07) and P (15:06:41 and 16:02:00
-  on 12-18).
+  on 12-18), each within a minute of a prompt the operator entered.
+- SSH logins (`docs/host_journal.json`): the owner's account, by public key,
+  had logins open during the measured parts of L1 and L2 (one login, open from
+  00:07:05 to 02:34:11 on 12-05), B (1), D1 (4), D2 (5), D3 (1), F (9), H (3),
+  M (2), I (2), K (3), N (2) and P (3); what ran in them is not recorded. B's
+  and F's sections mention theirs; F's ten are the 9 here and one of its
+  preflight. Logins were also open during the preflights of F, J1, K1 and N1
+  and closed before the measured part.
+- System jobs (the same record): the system manager started these services in
+  measured parts: D2 (dpkg-db-backup 00:00:11, apt-daily 00:18:51, fstrim
+  00:54:56); E (man-db 10:18:41); F (apt-daily 17:49:50,
+  systemd-tmpfiles-clean 19:11:38); H (man-db 03:57:21); M
+  (systemd-tmpfiles-clean 19:11:51, apt-daily 23:09:21, dpkg-db-backup
+  00:00:26); I (apt-daily 09:49:26); J (apt-daily-upgrade 06:46:41, man-db
+  06:55:51); K (apt-daily 18:37:26, systemd-tmpfiles-clean 19:12:37,
+  dpkg-db-backup 00:00:01). E's and F's sections mention theirs. No cron
+  command and no service of the user's manager ran in any measured part.
 - K: `analysis/k_report.py` changed after the run ended at 00:49:01 on 12-15
   (`RUN_COMPLETE`), in e597d2c at 01:04:06, f534865 at 02:44:40 and d11ceeb at
   03:42:05 (git's committer dates); by the operator's session logs, no session
   or subagent output showed k1's data between the run's end and the report's
   merge at 08:19:42 on 12-15; what was read outside those sessions is not
   recorded.
+- The diagnostic replays under `results/diag` are not among these runs, and
+  this appendix does not list what ran during them.
 - The tool calls during L2, F and G are in their own sections or errata, and
   the session logs show no tool call during any other of the 19 runs
-  `docs/session_activity.json` lists.
+  `docs/session_activity.json` lists; of the background tasks whose end they
+  record, none ran in the measured part of any run but L1's; the two shell
+  loops of Phase D's erratum, which ran during phases up to D3, are not among
+  them.

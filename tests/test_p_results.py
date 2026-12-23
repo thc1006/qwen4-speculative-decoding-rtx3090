@@ -302,7 +302,8 @@ class TheResults(unittest.TestCase):
                       "(fixed in PR #69)", "(fixed in PR #70",
                       "tokens per millisecond labelled tok/s (0.11, 0.14, 0.08 and 0.10)",
                       "102 of 2,915, 176 of 2,326, 111 of 2,001 and 109 of 1,690 samples",
-                      "106.50, 106.35 and 105.88 tok/s at two", "whose prompt of 774 tokens is the longest",
+                      "106.50, 106.35 and 105.88 tok/s at two", "whose prompt, 775 and 774 tokens, is the longest",
+                      "each a median over all 100 prompts' requests, not T's 92",
                       "the same as the arm's at one in flight: 2, 1, 0 and 1 of 100 prompts",
                       "The same in every block alone: 4, 2, 0 and 1 (computed, unregistered)", "`--\x00No".replace("\x00", " ") + " entries --`",
                       "128 reads over the 64 arm-runs, all at 420 W", "`telemetry.csv` has no power limit column",
@@ -330,8 +331,10 @@ class TheResults(unittest.TestCase):
                       "below, and, by the operator's account, that output was read before any fix; no file records "
                       "when, since the fixes and the run's data were committed together in 0c3e19e.",
                       "No verdict or prediction reads either line.",
-                      "the operator's agent session, which by the operator's account did nothing on the host during "
-                      "the run but wait; no file here records what it did.",
+                      "the operator's agent session, which by the operator's session logs made no tool call during "
+                      "the run and posted messages at 15:06:41 and 16:02:00, in answer to prompts the operator entered "
+                      "(`docs/session_activity.json`). The host's journal shows 3 SSH logins of the owner's account "
+                      "open during the run (`docs/host_journal.json`); what ran in them is not recorded.",
                       "The report at 546b380 prints the families, the verdicts and the predictions the same as the "
                       "committed report.",
                       "the power cap held in 201 of 5,681, 346 of 4,495, 435 of 7,726 and 423 of 6,516 samples",
@@ -384,9 +387,9 @@ class TheResults(unittest.TestCase):
         'It stays in family T; without it T1 is 1.5008 (1.4566 to 1.5464) over 91 prompts, faster (computed, unregistered).',
         'It finds two more loops to the cap in the MTP arms, both on `dolly1294_classification`: at two in flight in block 6, a unit of 17 characters, and at four in block 3, 20; they accepted 0.67 and 0.65 of their drafted tokens, against 0.6080 and 0.6102 of all drafted tokens in their arms (computed, unregistered).',
         'The baseline at four in flight holds 2 more, on the same prompt, in blocks 3 and 5, units of 35 and 34 characters (computed, unregistered).',
-        "With every block that holds one in an F's arms left out, F1 is 1.2255 (1.2194 to 1.2316) over 7 blocks, F2 1.1872 (1.1742 to 1.2003) over 5, F3 0.8944 and F4 0.8664, each with its verdict unchanged (computed, unregistered).",
+        "With every block that holds a loop, counted or not, in one of an F's arms left out, F1 is 1.2255 (1.2194 to 1.2316) over 7 blocks, F2 1.1872 (1.1742 to 1.2003) over 5, F3 0.8944 and F4 0.8664, each with its verdict unchanged (computed, unregistered).",
         'Had the repeat rule read units of up to 20 characters, both MTP loops would have been collapses (computed, unregistered).',
-        "At one in flight 11 requests' first streamed token came later than 3 times the median, all at depth 2, 10 of them on `dolly40_summarization`, whose prompt of 774 tokens is the longest, and the rest on `dolly6162_summarization`, the third longest (the prompts' lengths computed, unregistered): prompt processing; none at two or four.",
+        "At one in flight 11 requests' first streamed token came later than 3 times the median, all at depth 2, 10 of them on `dolly40_summarization`, 6 with thinking off and 4 with it on, whose prompt, 775 and 774 tokens, is the longest, and the rest on `dolly6162_summarization`, the third longest (the prompts' lengths and the split computed, unregistered): prompt processing; none at two or four.",
         "Each request's own decode rate at two and four in flight printed tokens per millisecond labelled tok/s (0.11, 0.14, 0.08 and 0.10; computed, unregistered); it is now tokens per second.",
         "As `analysis/p_report.py` at 546b380 prints them on the run's directory, the power cap held in 201 of 5,681, 346 of 4,495, 435 of 7,726 and 423 of 6,516 samples (computed, unregistered); each sample now counts once in its arm-run, so the power cap holds in 102 of 2,915, 176 of 2,326, 111 of 2,001 and 109 of 1,690 samples (no speculation and depth 2 at two, then at four).",
         "The fix also changed the baseline's clock and power means at four in flight, from 1918 MHz and 376 W to 1917 and 375; the other arms' are the same as printed (computed, unregistered).",
@@ -770,6 +773,37 @@ class TheTextsRefuse(unittest.TestCase):
         self.refused([("- at 2 in flight: median 147.2 ms; 0 later", "- at 2 in flight: median 147.2 ms; 1 later")],
                      "the slow first tokens")
         self.refused_run(lambda r: {**r, "prompt_n": list(reversed(r["prompt_n"]))}, "the slow first tokens")
+        self.refused_run(lambda r: {**r, "prompt_n_off": list(reversed(r["prompt_n_off"]))}, "by thinking state")
+
+    def test_an_arm_that_did_not_count_every_prompt(self):
+        self.refused_run(lambda r: {**r, "counted": [799, 800]}, "did not count every prompt")
+
+    def test_f2_without_the_looping_blocks_reading_block_0(self):
+        self.refused_computed(lambda c: {**c, "F2": {**c["F2"], "blocks": [0, *c["F2"]["blocks"]]}},
+                              "still reads block 0")
+
+    def test_another_session_record_of_the_run(self):
+        real = PRS.DS.sessions()
+        for change in ({"session_calls": {"measurement": {"n": 1}}}, {"unprompted_texts": ["12-18 15:06:41"]}):
+            with self.subTest(change=change):
+                self.refused_session(real, change)
+
+    def test_a_record_without_the_runs_messages(self):
+        self.refused_session(PRS.DS.sessions(), {"session_texts": []})
+
+    def refused_session(self, real: dict, change: dict) -> None:
+        with mock.patch.object(PRS.DS, "sessions", return_value={**real, RUN.name: {**real[RUN.name], **change}}):
+            with self.assertRaises(SystemExit) as e:
+                PRS.texts(RUN, rf=run_facts(), cf=computed())
+        self.assertIn("the session's record of the run", str(e.exception))
+
+    def test_one_ssh_login_in_the_run(self):
+        real = PRS.DS.journal()
+        one = {**real, RUN.name: {**real[RUN.name], "logins": real[RUN.name]["logins"][:1]}}
+        with mock.patch.object(PRS.DS, "journal", return_value=one):
+            with self.assertRaises(SystemExit) as e:
+                PRS.texts(RUN, rf=run_facts(), cf=computed())
+        self.assertIn("SSH logins are not more than one", str(e.exception))
 
     def test_the_time_against_the_estimate_otherwise(self):
         self.refused_run(lambda r: {**r, "arm_min": {**r["arm_min"], B2: 7.5}}, "the arm-runs' time against the estimate")
