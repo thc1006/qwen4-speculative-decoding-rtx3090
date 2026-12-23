@@ -846,8 +846,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     tw = t2_repeat()
     out["README.md, not covered: sessions"] = para(
         "Each phase's comparisons ran in one session. Phase A was repeated whole, as A2, a day later; Phase P's "
-        f"T2 ran Phase N's Qwen4 comparison at depth 2 again {WORDS_J[tw['days']]} days later, on the same build "
-        f"and file, and on {tw['t2_prompts']} of the same {tw['prompts']} prompts, in a square with "
+        f"T2 ran Phase N's Qwen4 comparison at depth 2 again {WORDS_J[tw['days']]} days later, on the same build, "
+        f"file and {tw['prompts']} prompts (T2 is read over {tw['t2_prompts']} of them), in a square with "
         f"{WORDS_J[tw['others']]} other arms; and Phase M's "
         "old-file arms against Phase H's run of them, Phase I's first 512 tokens against Phase M's run, and Phase "
         "J's baseline and old file at depth 1 against Phase G's runs of them, on another build, compare two "

@@ -37,6 +37,8 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import session_activity as SA
+
 ROOT = Path(__file__).resolve().parents[1]
 RES = ROOT / "results"
 UNIT = re.compile(r"(\d) (W|MHz|J|C|h|s|%|MiB|ms)(?!\w)")
@@ -937,30 +939,50 @@ def appendix_texts() -> dict[str, str]:
                  "`docs/upstream_status.json`; a state a section above gives is as of the day that section "
                  "names.", initial="- ", indent="  ")]),
         para("Host activity the sections above leave out or misstate, found on 2026-12-23 by an audit of every "
-             "earlier phase. Each fact names its source. The operator's session log is the Claude Code transcript "
-             "of the session that started the runs, kept on the host and not in this repository; what it says "
-             "cannot be checked from the repository."),
+             "earlier phase and a review of it. Each fact names its source. The operator's session logs are the Claude "
+             "Code transcripts of the host's sessions, kept on the host and not in this repository; what they say "
+             "cannot be checked from the repository. Their counts and times are `docs/session_activity.json`, which "
+             "`analysis/session_activity.py` makes from them."),
         "\n".join(para(x, initial="- ", indent="  ") for x in host_activity())])
     return out
 
 
-# commits git records during L1 and after K's run, as `git show -s --format=%cI` gives each (UTC+8); a test checks
-# them in a full clone
-L1_COMMITS = (("1bdd125", "00:52:11"), ("84a4f05", "00:54:47"), ("1ea23a1", "01:01:43"))
-K_REPORT_COMMITS = (("e597d2c", "01:04:06"), ("f534865", "02:44:40"), ("d11ceeb", "03:42:05"))
-# from the operator's session log (not in this repository): times UTC+8
-SESSION = {
-    "L1": {"tool_calls": 46, "override": 4, "override_first": "00:52:35", "agents": 5,
-           "agents_span": ("00:50:55", "01:13:45")},
-    "M": {"tail": "19:25:18"},
-    "posts": {"B": ("12-05", ("19:16:40", "19:40:49")), "D1": ("12-06", ("19:26:31",)),
-              "D2": ("12-07", ("00:42:07", "00:42:19")), "P": ("12-18", ("15:06:41", "16:02:00"))},
-}
+# commits git records, with their committer dates (`git show -s --format=%cI`); a test checks them in a full clone: during
+# L1's runs, during K1's and N1's preflights (J1's holds none), and on K's report after its run, merged by 240baed
+L1_COMMITS = (("1bdd125", "2026-12-05T00:52:11+08:00"), ("84a4f05", "2026-12-05T00:54:47+08:00"),
+              ("1ea23a1", "2026-12-05T01:01:43+08:00"))
+K1_COMMITS = (("c35d9d6", "2026-12-14T16:01:30+08:00"), ("7873e53", "2026-12-14T16:07:22+08:00"),
+              ("46063b0", "2026-12-14T16:09:33+08:00"))
+N1_COMMITS = (("5366531", "2026-12-16T10:37:58+08:00"), ("227165e", "2026-12-16T10:47:47+08:00"),
+              ("73d3d3f", "2026-12-16T10:48:22+08:00"), ("fa5ef32", "2026-12-16T10:57:36+08:00"),
+              ("bcce998", "2026-12-16T10:57:45+08:00"), ("1a7c462", "2026-12-16T11:00:28+08:00"))
+K_REPORT_COMMITS = (("e597d2c", "2026-12-15T01:04:06+08:00"), ("f534865", "2026-12-15T02:44:40+08:00"),
+                    ("d11ceeb", "2026-12-15T03:42:05+08:00"))
+K_REPORT_MERGE = ("240baed", "2026-12-15T08:19:42+08:00")
+# what the operator's session logs show and analysis/session_activity.py does not count: the command of L1's first
+# override, and M's tool call
+SESSION = {"L1": "a call to GitHub's API", "M": "read the last lines of the chain's log with `tail`"}
+# the runs whose tool calls are in their own sections or errata
+OWN_SECTIONS = ("l2_20261205_012903", "f1_20261207_163236", "g1_20261208_110258")
+
+
+def sessions() -> dict:
+    """docs/session_activity.json's runs (analysis/session_activity.py), their windows held to the runs' files."""
+    got = json.loads((ROOT / "docs" / "session_activity.json").read_text(encoding="utf-8"))["runs"]
+    need(set(got) == set(SA.RUNS), "the session record's runs")
+    for run, v in got.items():
+        _, env, end = SA.window(run)
+        need((v["env"], v["end"]) == (SA.clock(env) if env else None, SA.clock(end)), f"{run}: the session record")
+    return got
+
+
+def calls(v: dict, source: str) -> int:
+    return sum(x["n"] for x in v.get(f"{source}_calls", {}).values())
 
 
 def host_activity() -> list[str]:
-    """The appendix's host-activity items: what the runs' own files give is read and checked here; what the
-    session log gives is SESSION, named as such."""
+    """The appendix's host-activity items: what the runs' own files give is read and checked here; the sessions'
+    counts and times are docs/session_activity.json's; what only their logs show is SESSION, named as such."""
     l1 = [x.split("\t") for x in (RES / "l1_20261205_004021" / "index.tsv").read_text(encoding="utf-8").splitlines()[1:]
           if x.split("\t")[0].isdigit()]
     span = (l1[0][5][11:19], l1[-1][6][11:19])
@@ -968,43 +990,93 @@ def host_activity() -> list[str]:
     others = sorted({int(x[7].rsplit("-t ", 1)[1]) for x in l1 if not x[7].endswith("-t 12")})
     need(span == ("00:40:28", "01:17:27") and (len(l1), t12) == (46, 38) and others == [1, 2, 4, 8]
          and all(x[1] == "threads" for x in l1 if not x[7].endswith("-t 12")), "L1's runs, span or threads")
-    need(all(span[0] < t < span[1] for _, t in L1_COMMITS), "an L1 commit outside L1's runs")
+    need(all(span[0] < t[11:19] < span[1] for _, t in L1_COMMITS), "an L1 commit outside L1's runs")
     f_start = (RES / "f1_20261207_163236" / "ps_start.txt").read_text(encoding="utf-8")
     f_end = (RES / "f1_20261207_163236" / "ps_end.txt").read_text(encoding="utf-8")
     btop = re.findall(r"^ *(\d+) +(\d+) +(\d+) +[0-9.]+ btop$", f_start, re.M)
     need(btop == [("3994131", "3993750", "2")] and re.search(r"^ *3993750 +3993747 .* bash$", f_start, re.M)
          and re.search(r"^ *3993747 +3993675 .* sshd-session$", f_start, re.M) and "btop" not in f_end,
          "F's process snapshots of btop")
+    s = sessions()
+    by = {run.split("_")[0]: v for run, v in s.items()}
+    hm = lambda t: t[6:]
     m_end = (RES / "m1_20261210_164550" / "RUN_COMPLETE").read_text(encoding="utf-8").strip()
     k_end = (RES / "k1_20261214_155230" / "RUN_COMPLETE").read_text(encoding="utf-8").strip()
-    need(m_end[11:19] == "01:13:24" and "16:45:50" < SESSION["M"]["tail"] < "24", "M's run and the tail")
-    need(k_end[:10] == "2026-12-15" and all(k_end[11:19] < t for _, t in K_REPORT_COMMITS), "K's end and its commits")
-    s = SESSION["L1"]
-    posts = SESSION["posts"]
+    need(m_end[11:19] == "01:13:24" and calls(by["m1"], "session") == 1 and calls(by["m1"], "agent") == 0, "M's call")
+    need(k_end[:10] == "2026-12-15" and all(k_end < t for _, t in K_REPORT_COMMITS)
+         and K_REPORT_COMMITS[-1][1] < K_REPORT_MERGE[1], "K's end, its commits and their merge")
+    a1 = by["l1"]["session_calls"]["measurement"]
+    g1 = by["l1"]["agent_calls"]["measurement"]
+    need(set(by["l1"]["session_calls"]) == set(by["l1"]["agent_calls"]) == {"measurement"}
+         and a1["override"] > 0 and g1["override"] == 0, "L1's calls")
+    pre = {}
+    for ph in ("j1", "k1", "n1"):
+        v = by[ph]
+        need(set(v.get("session_calls", {})) == {"preflight"} and set(v.get("agent_calls", {})) <= {"preflight"},
+             f"{ph}'s calls are not all before its measurement")
+        first = (RES / next(r for r in SA.RUNS if r.startswith(ph)) / "telemetry.csv").read_text(
+            encoding="utf-8").splitlines()[1]
+        last = max(v[f"{src}_calls"]["preflight"]["last"] for src in ("session", "agent") if f"{src}_calls" in v)
+        need(last < first[5:19].replace("/", "-"), f"a call of {ph} after its samplers started")
+        pre[ph] = v
+    called = sorted(run for run, v in s.items() if calls(v, "session") + calls(v, "agent"))
+    want = sorted([*OWN_SECTIONS, "l1_20261205_004021", "j1_20261213_055404", "k1_20261214_155230",
+                   "m1_20261210_164550", "n1_20261216_103002"])
+    need(called == want, "the runs with tool calls are not the ones this appendix and the sections name")
+    names = {"b_20261205_191636": "B", "d1_20261206_191559": "D1", "d2_20261206_230950": "D2",
+             "p1_20261218_092059": "P"}
+    posters = [run for run, v in s.items() if v.get("session_texts") and not calls(v, "session") + calls(v, "agent")]
+    need(sorted(posters) == sorted(names), "the runs with messages alone")
+    said = [f"{names[run]} ({listed(hm(t) for t in s[run]['session_texts'])} on {s[run]['session_texts'][0][:5]})"
+            for run in sorted(names, key=lambda r: s[r]["start"])]
+    need(all(len({t[:5] for t in s[run]["session_texts"]}) == 1 for run in names), "a run's messages on two days")
+    j, k, n = pre["j1"], pre["k1"], pre["n1"]
+    part = lambda v, src: v[f"{src}_calls"]["preflight"]
+    need(len(N1_COMMITS) == 6, "N1's commits")
     out = [
         f"L1, 12-05, its runs from {span[0]} to {span[1]} (`results/l1_20261205_004021/index.tsv`): the erratum to "
         "the L1 and L2 results says only that whether the sessions did other work during L1 was not checked. "
-        f"Three commits were made during the runs, {listed(f'{c} at {t}' for c, t in L1_COMMITS)} (git's committer "
-        f"dates). By the operator's session log, the session that started the runs made {s['tool_calls']} tool "
-        f"calls during them, {s['override']} with MEASUREMENT_OVERRIDE=1, the first, at {s['override_first']}, a "
-        f"call to GitHub's API, and ran {s['agents']} subagents from {s['agents_span'][0]} to {s['agents_span'][1]}. "
-        f"llama-bench ran with `-t 12`, every vCPU, in {t12} of its {len(l1)} runs, and the threads block's other "
-        f"{len(l1) - t12} with {listed(str(x) for x in others[::-1])} threads (`index.tsv`). L1's figures were "
-        "measured with this activity on the host; no setting later phases use rests on L1 alone.",
-        "F: its section says what the owner's SSH sessions ran is not recorded. Its `ps_start.txt` records one "
-        f"process, `btop` (pid {btop[0][0]}), under one session's shell, {btop[0][2]} s old at that snapshot, and "
-        "`ps_end.txt` records none; how long btop ran, and whether it queried the card through NVML, is not "
-        "recorded.",
+        f"{listed(f'{c} at {t[11:19]}' for c, t in L1_COMMITS)} are the commits of that time the history still holds "
+        "(git's committer dates); the host's reflog records others of that time that no branch holds now. By the "
+        f"operator's session logs, the session that started the runs made {a1['n']} tool calls during them, "
+        f"{a1['override']} of them with `MEASUREMENT_OVERRIDE=1`, which passes the host's guard against CPU-heavy commands "
+        f"during a measurement (the first, at {hm(a1['override_first'])}, {SESSION['L1']}), and "
+        f"ran {by['l1']['agents']} subagents, which made {g1['n']} tool calls from {hm(g1['first'])} to "
+        f"{hm(g1['last'])}. llama-bench ran with `-t 12`, every vCPU, in {t12} of its {len(l1)} runs, and the threads "
+        f"block's other {len(l1) - t12} with {listed(str(x) for x in others[::-1])} threads (`index.tsv`). L1's "
+        "figures were measured with this activity on the host.",
+        "F: its section says what the owner's SSH sessions ran is not recorded. Its `ps_start.txt` records `btop` "
+        f"(pid {btop[0][0]}) under one session's shell, {btop[0][2]} s old at that snapshot, and `ps_end.txt` records "
+        "none; how long btop ran, and whether it queried the card through NVML, is not recorded.",
+        "J1, K1 and N1: by the operator's session logs, the session that started each made tool calls after the "
+        "command that started it and while the driver's preflight ran, the last of them before the run's samplers "
+        f"started (`telemetry.csv`'s first row), so before any server or request of the run: J1 "
+        f"{part(j, 'session')['n']} calls, from "
+        f"{hm(part(j, 'session')['first'])} to {hm(part(j, 'session')['last'])} on {part(j, 'session')['first'][:5]}; "
+        f"K1 {part(k, 'session')['n']}, from {hm(part(k, 'session')['first'])} to {hm(part(k, 'session')['last'])} "
+        f"on {part(k, 'session')['first'][:5]}, and its subagents {part(k, 'agent')['n']}; N1 "
+        f"{part(n, 'session')['n']}, from {hm(part(n, 'session')['first'])} to {hm(part(n, 'session')['last'])} on "
+        f"{part(n, 'session')['first'][:5]}, and its subagents {part(n, 'agent')['n']}. Commits were made then, by "
+        f"git's committer dates: {listed(c for c, _ in K1_COMMITS)} in K1's, the first two changing "
+        f"`analysis/k_report.py`, and six in N1's, from {N1_COMMITS[0][0]} at {N1_COMMITS[0][1][11:19]} to "
+        f"{N1_COMMITS[-1][0]} at {N1_COMMITS[-1][1][11:19]}, `analysis/n_report.py` among what they change. Phases "
+        "A and D registered that the session that starts a run makes no tool call until it ends; the sections of J, K "
+        "and N do not restate that, and do not mention these calls.",
         f"M, its run from 16:45:50 on 12-10 to {m_end[11:19]} on 12-11 (the run directory's stamp and "
-        f"`RUN_COMPLETE`): by the operator's session log, the session read the last lines of the chain's log with "
-        f"`tail` at {SESSION['M']['tail']}, a tool call during the run, which the rule Phase A registered (the "
-        "session that starts a run makes no tool call until it ends) forbids and M's section does not mention.",
-        *[f"{ph}: by the operator's session log, the session posted "
-          f"{'a message' if len(ts) == 1 else str(len(ts)) + ' messages'}, and made no tool call, during the run, "
-          f"at {listed(ts)} on {day}." for ph, (day, ts) in posts.items()],
+        f"`RUN_COMPLETE`): by the operator's session logs, the session {SESSION['M']} at "
+        f"{hm(by['m1']['session_calls']['measurement']['first'])}, a tool call during the run, which M's section "
+        "does not mention (Phases A and D registered that the starting session makes none; M's section does not "
+        "restate that).",
+        "Messages: each session's reply to the command that started its run aside (within 60 s of it), by the "
+        "operator's session logs the session posted messages, and made no tool call, during "
+        f"{listed(said)}.",
         f"K: `analysis/k_report.py` changed after the run ended at {k_end[11:19]} on {k_end[5:10]} (`RUN_COMPLETE`), "
-        f"in {listed(f'{c} at {t}' for c, t in K_REPORT_COMMITS)} (git's committer dates); whether k1's data had "
-        "been read before those changes is not recorded.",
+        f"in {listed(f'{c} at {t[11:19]}' for c, t in K_REPORT_COMMITS)} (git's committer dates); by the operator's "
+        "session logs, no session or subagent output showed k1's data between the run's end and the report's merge "
+        f"at {K_REPORT_MERGE[1][11:19]} on {K_REPORT_MERGE[1][5:10]}; what was read outside those sessions is not "
+        "recorded.",
+        "The tool calls during L2, F and G are in their own sections or errata, and the session logs show no tool "
+        f"call during any other of the {len(s)} runs `docs/session_activity.json` lists.",
     ]
     return out
 

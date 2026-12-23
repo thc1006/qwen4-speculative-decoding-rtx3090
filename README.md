@@ -152,10 +152,10 @@ tokens, the MTP figures of Phases M and I are lower
   four in flight, while the server was full, 1.2252 and 1.1873, 0.8942 and
   0.8665 of the gain at one read over the whole arm-run, prompt processing and
   the gaps between requests included; F is judged only because the detector
-  reads units of up to 16 characters, and read to 20 no F would be. The new
-  file on one build; no setting changes, and the settings for thinking off and
-  requests in flight, the old file at depth 1, were not run.
-  [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build)
+  reads units of up to 16 characters, and read to 20 no F would be
+  (unregistered). The new file on one build; no setting changes, and the
+  settings for thinking off and requests in flight, the old file at depth 1,
+  were not run. [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build)
 - **MTP changed the generated text, and most of the text generated was
   reasoning.** With greedy decoding and thinking on, MTP's response was the
   same text as no speculation's in 3 % of request pairs at depth 1 and 6 % at
@@ -217,7 +217,7 @@ tokens, the MTP figures of Phases M and I are lower
 | [J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new file at depth 2 or 3? | Yes, to the new file at depth 2: the old file at depth 1 was shown more than 2 % slower than depths 2 and 3 at 65,536 and 113,664 tokens (0.9027 and 0.8973 of depth 2); Phase A's form, untested, gave depth 2. At depth 1 the new head was not shown faster or slower. |
 | [K](#k-the-power-limit-decode-rate-and-board-energy) | How do the decode rate and the board's energy per token change with the power limit, and does depth 2 hold under a cap? | Depth 2 holds on the rate and on the energy at 420, 350, 280, 250 and 220 W. At 220 W the arms kept 0.8843 to 0.9003 of their rate at 420 W and took 0.6487 to 0.6898 of their energy per token (NVML's readings, ratios only). No setting changes. |
 | [N](#n-qwen4-against-qwen36-on-one-build) | How does Qwen4's file compare with Qwen3.6's, each without speculation and with MTP, on one build? | Qwen4's file decodes slower: 0.7583 of Qwen3.6's decode rate without speculation and 0.7223 at depth 2, both models' setting, each over its own responses (median 1,246 to 1,436 tokens for Qwen3.6, 590 to 639 for Qwen4); Qwen4's MTP gain is smaller (0.9525). These files, this host and build; no setting changes. |
-| [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests in flight? | Larger with thinking off: 1.5037 against 1.4567 with thinking on, a ratio of 1.0323, each gain over its own state's text. With requests in flight depth 2 stays faster, 1.2252 at two and 1.1873 at four while the server is full, but gains less than at one, read over the whole arm-run: 0.8942 and 0.8665 of that gain. The new file at depth 2 on Phase N's build; no setting changes. |
+| [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests in flight? | Larger with thinking off: 1.5037 against 1.4567 with thinking on, a ratio of 1.0323, each gain over its own state's text. With requests in flight depth 2 stays faster, 1.2252 at two and 1.1873 at four while the server is full; those gains are 0.8942 and 0.8665 of the gain at one, which is read over the whole arm-run. The new file at depth 2 on Phase N's build; no setting changes. |
 
 <a id="phase-l1"></a><a id="l1-results"></a>
 
@@ -1251,11 +1251,11 @@ part as 150 to 340 tokens at once was not counted.
   was not run in Phase P.
 - Each phase's comparisons ran in one session. Phase A was repeated whole, as
   A2, a day later; Phase P's T2 ran Phase N's Qwen4 comparison at depth 2
-  again two days later, on the same build and file, and on 92 of the same 100
-  prompts, in a square with six other arms; and Phase M's old-file arms
-  against Phase H's run of them, Phase I's first 512 tokens against Phase M's
-  run, and Phase J's baseline and old file at depth 1 against Phase G's runs
-  of them, on another build, compare two sessions.
+  again two days later, on the same build, file and 100 prompts (T2 is read
+  over 92 of them), in a square with six other arms; and Phase M's old-file
+  arms against Phase H's run of them, Phase I's first 512 tokens against Phase
+  M's run, and Phase J's baseline and old file at depth 1 against Phase G's
+  runs of them, on another build, compare two sessions.
 - Long prompts only in Phases G and J: four novels and four sets of llama.cpp
   source files, up to 113,659 tokens, with an f16 K/V cache, MTP at depths 1
   and 2 in Phase G and, in Phase J, the old file at depth 1 and the new file

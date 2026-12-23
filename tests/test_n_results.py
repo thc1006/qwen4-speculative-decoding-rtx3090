@@ -114,10 +114,10 @@ def readme_committed() -> str:
     return "\n".join([readme_n_section(text), row[0], bullet[0]])
 
 
-def runner_history(case: unittest.TestCase, run_commit: str, runner_sha256: str) -> list[str]:
+def runner_history(case: unittest.TestCase, run_commit: str, runner_sha256: str, as_of: str) -> list[str]:
     """In a full clone: the pull requests whose merges into main after `run_commit` changed bench/retest_runner.py,
-    oldest first, after checking that `runner_sha256` is the sha256 of the runner at `run_commit`. Elsewhere (a
-    mirror of the tracked files, a shallow clone) the test is skipped, and says so."""
+    oldest first and up to `as_of`, after checking that `runner_sha256` is the sha256 of the runner at
+    `run_commit`. Elsewhere (a mirror of the tracked files, a shallow clone) the test is skipped, and says so."""
     import hashlib
     git = lambda *a: subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, text=True)
     sh = git("rev-parse", "--is-shallow-repository")
@@ -127,7 +127,7 @@ def runner_history(case: unittest.TestCase, run_commit: str, runner_sha256: str)
     blob = subprocess.run(["git", "-C", str(ROOT), "show", f"{run_commit}:bench/retest_runner.py"],
                           capture_output=True, check=True).stdout
     case.assertEqual(hashlib.sha256(blob).hexdigest(), runner_sha256)
-    merges = git("rev-list", "--reverse", "--first-parent", f"{run_commit}..HEAD", "--",
+    merges = git("rev-list", "--reverse", "--first-parent", f"{run_commit}..{as_of}", "--",
                  "bench/retest_runner.py").stdout.split()
     out = []
     for m in merges:
@@ -360,9 +360,9 @@ class TheTextsRefuse(unittest.TestCase):
     def test_the_unchanged_report_is_printed(self):
         self.assertEqual(NRS.texts(RUN, report()), NRS.texts(RUN))
 
-    def test_a_report_whose_first_line_is_not_the_runners_note(self):
+    def test_a_report_without_the_runners_note_under_its_title(self):
         self.refused([("- the runner that ran is not byte-identical to bench/retest_runner.py in this tree\n", "")],
-                     "the report's first line is not the runner's note")
+                     "the line under the report's title is not the runner's note")
 
     def test_the_manifest_of_another_commit(self):
         self.refused_run(lambda r: {**r, "manifest_runner": ("0" * 40, r["manifest_runner"][1])},
@@ -370,9 +370,11 @@ class TheTextsRefuse(unittest.TestCase):
 
     def test_the_runners_note_names_the_pull_requests_and_the_manifests_runner(self):
         man = json.loads((RUN / "sq1" / "manifest.json").read_text(encoding="utf-8"))
-        prs = runner_history(self, man["harness_tree_sha"]["sha"], man["runner_sha256"])
+        prs = runner_history(self, man["harness_tree_sha"]["sha"], man["runner_sha256"], NRS.RUNNER_AS_OF[1])
         self.assertEqual(prs, [x for x, _ in NRS.RUNNER_CHANGED_AFTER])
-        self.assertIn("refers to PR #66, PR #68 and PR #73, merged after the run: PR #66, which changed how the "
+        self.assertIn("The note under its title, that the runner that ran is not byte-identical to bench/retest_runner.py "
+                      "in this tree, refers, as of 2026-12-23, to PR #66, PR #68 and PR #73, merged after the run: PR #66, "
+                      "which changed how the "
                       "runner stops servers; PR #68, which added Phase P's arm-runs to it; PR #73, which changed how it "
                       f"starts and stops servers; the run's manifest records the sha256 of bench/retest_runner.py at "
                       f"{man['harness_tree_sha']['sha'][:7]}.", joined(results_part()))

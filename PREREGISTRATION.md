@@ -8236,13 +8236,14 @@ control accepted (`n_control_check.txt`). The driver wrote env.txt at 11:25:30
 on 2026-12-16 and `RUN_COMPLETE` at 17:10:45; its chain started it at
 10:30:02. Report: `analysis/n_report_n1_20261216_103002.md`
 (`analysis/n_report.py`, which reproduces it byte for byte from the run's
-directory). Its first line, that the runner that ran is not byte-identical to
-bench/retest_runner.py in this tree, refers to PR #66, PR #68 and PR #73,
-merged after the run: PR #66, which changed how the runner stops servers; PR
-#68, which added Phase P's arm-runs to it; PR #73, which changed how it starts
-and stops servers; the run's manifest records the sha256 of
-bench/retest_runner.py at e53d2cd. Grades: the run's `n_grade.json`
-(`analysis/n_grade.py`, after the run). The run gives verdicts.
+directory). The note under its title, that the runner that ran is not
+byte-identical to bench/retest_runner.py in this tree, refers, as of
+2026-12-23, to PR #66, PR #68 and PR #73, merged after the run: PR #66, which
+changed how the runner stops servers; PR #68, which added Phase P's arm-runs
+to it; PR #73, which changed how it starts and stops servers; the run's
+manifest records the sha256 of bench/retest_runner.py at e53d2cd. Grades: the
+run's `n_grade.json` (`analysis/n_grade.py`, after the run). The run gives
+verdicts.
 
 Three pilot chains ran before it. The first, on 303fdc8 from 18:26:33 on
 2026-12-15, wrote `results/pilot/nload_20261215_182733`, which passed its
@@ -8748,18 +8749,19 @@ control accepted (`p_control_check.txt`). The driver wrote env.txt at 10:31:17
 on 2026-12-18, after its preflight's serial test suite, and `RUN_COMPLETE` at
 16:28:45; its chain started at 09:20:29 and started it at 09:20:59. Report:
 `analysis/p_report_p1_20261218_092059.md` (`analysis/p_report.py`, which
-reproduces it byte for byte from the run's directory). Its first line, that
-the runner that ran is not byte-identical to bench/retest_runner.py in this
-tree, refers to PR #73, merged after the run, which changed how the runner
-starts and stops servers; the run's manifest records the sha256 of
-bench/retest_runner.py at 546b380. Grades: the run's `n_grade.json`
-(`analysis/n_grade.py`, after the run). The figures below that the report does
-not print are `analysis/p_results.py`'s. None of them is registered, and every
-sentence that gives a computed measurement is marked (computed, unregistered);
-dates, times of day, commits and the count of pilot chains, read from the
-files, are not. The run gives verdicts. The registration (PR #67) merged at
-2026-12-17T12:32:12Z, as GitHub records it (5a74060), before the first pilot
-chain started at 22:26:15 on 2026-12-17 (+08:00).
+reproduces it byte for byte from the run's directory). The note under its
+title, that the runner that ran is not byte-identical to
+bench/retest_runner.py in this tree, refers, as of 2026-12-23, to PR #73,
+merged after the run, which changed how the runner starts and stops servers;
+the run's manifest records the sha256 of bench/retest_runner.py at 546b380.
+Grades: the run's `n_grade.json` (`analysis/n_grade.py`, after the run). The
+figures below that the report does not print are `analysis/p_results.py`'s.
+None of them is registered, and every sentence that gives a computed
+measurement is marked (computed, unregistered); dates, times of day, commits
+and the count of pilot chains, read from the files, are not. The run gives
+verdicts. The registration (PR #67) merged at 2026-12-17T12:32:12Z, as GitHub
+records it (5a74060), before the first pilot chain started at 22:26:15 on
+2026-12-17 (+08:00).
 
 Three pilot chains ran before it. The first, on 3f4bc4b from 22:26:15 on
 2026-12-17, stopped at the driver's preflight before any request: two tests
@@ -8838,10 +8840,10 @@ request in flight: depth 2 with thinking off on `he123_code` in all eight
 blocks, by the acceptance rule, 321 of 336 drafted tokens accepted in each
 block (the counts computed, unregistered). It is not a loop: the same response
 of 490 tokens (computed, unregistered), ending at stop, in every block, and in
-Phase N, among requests that drafted at least 256 tokens, it was the prompt of
-highest acceptance at depth 2 too (0.9048). It stays in family T; without it
-T1 is 1.5008 (1.4566 to 1.5464) over 91 prompts, faster (computed,
-unregistered).
+Phase N, with Qwen4's file at depth 2, it was the prompt of highest acceptance
+among requests that drafted at least 256 tokens (0.9048). It stays in family
+T; without it T1 is 1.5008 (1.4566 to 1.5464) over 91 prompts, faster
+(computed, unregistered).
 
 **Unregistered: loops the detector did not count.** The registered repeat rule
 reads units of 1 to 16 characters. The search with units of 17 to 64
@@ -8881,13 +8883,14 @@ and 131.29 at two, 96.38, 96.64 and 91.19 at four. Drafted tokens accepted:
 0.6102 at two and four; by draft position 0.778 and 0.581 at one in flight
 with thinking on. Tokens a verification step at one in flight, 2.2072 with
 thinking on and 2.3435 with it off, a step costing 1.5964 and 1.6052 times the
-baseline's time per token; at two and four in flight the log gives no step
-count for a request. Every arm-run's queue was the prompt file's order. At one
-in flight 11 requests' first streamed token came later than 3 times the
-median, all at depth 2, 10 of them on `dolly40_summarization`, whose prompt of
-774 tokens is the longest, and the rest on `dolly6162_summarization`, the
-third longest (the prompts' lengths computed, unregistered): prompt
-processing; none at two or four.
+baseline's time per token; at two and four in flight the log prints no step
+count for a request, only its task's mean accepted length, and none was
+derived. Every arm-run's queue was the prompt file's order. At one in flight
+11 requests' first streamed token came later than 3 times the median, all at
+depth 2, 10 of them on `dolly40_summarization`, whose prompt of 774 tokens is
+the longest, and the rest on `dolly6162_summarization`, the third longest (the
+prompts' lengths computed, unregistered): prompt processing; none at two or
+four.
 
 **Lines of the report fixed after the verdicts were printed.** The report at
 546b380 printed the families, the verdicts and the predictions in the same
@@ -8974,7 +8977,7 @@ the predictions the same as the committed report.
 |---|---|---|---|---|---|---|
 | each request's own decode rate at two and four in flight, per prompt and pooled (described) | its median, printed in tokens per millisecond labelled tok/s (0.11, 0.14, 0.08 and 0.10), now in tokens per second; the per-prompt and pooled rates added | the exponential of a log rate in tokens per millisecond was not multiplied by 1,000 | after the verdicts were printed and, by the operator's account, read | 0c3e19e | none: no verdict or prediction reads it | yes |
 | clocks and power in decode windows (described) | each telemetry sample counted once in its arm-run, not once for every request decoding at that moment | at two and four in flight a sample was counted up to two or four times | after the verdicts were printed and, by the operator's account, read | 0c3e19e | the power cap's counts at two and four in flight and the baseline's means at four; no verdict reads them | yes |
-| thinking off against on over the first k tokens; the queue order that ran; acceptance by draft position, tokens a step and step cost (described) | added, each defined then; tokens a step and step cost at one in flight only: at two and four the log gives no step count for a request | the report at 546b380 lacked them | after the verdicts were printed and, by the operator's account, read | 0c3e19e | described only | no: the report at 546b380 printed none of them |
+| thinking off against on over the first k tokens; the queue order that ran; acceptance by draft position, tokens a step and step cost (described) | added, each defined then; tokens a step and step cost at one in flight only: at two and four the log prints no step count for a request, only its task's mean accepted length, and none was derived | the report at 546b380 lacked them | after the verdicts were printed and, by the operator's account, read | 0c3e19e | described only | no: the report at 546b380 printed none of them |
 | a prompt is left out of family T if any counted request for it fails the 32-token or ending rule (Rules) | every counted request read; the harness at 546b380, written before any data (e574dfa), read the four arms at one in flight alone | the harness did not follow Rules, whose sentence is unchanged since 76f2cab | after the verdicts were printed and, by the operator's account, read | 0c3e19e | none: the same eight prompts and the same verdicts either way | yes |
 | none: the repeat rule reads units of 1 to 16 characters (Collapse) | a search with units of 17 to 64 characters, unregistered | a recompute after the run found loops with longer units | after the verdicts were printed and, by the operator's account, read | 0c3e19e | none by the registered rule; read to 20 characters, no F would have been judged | yes |
 | Collapse lists every collapse in an MTP arm and reads the 1-in-flight thinking-on responses only as evidence for an exemption; it states no effect of a collapse at one in flight on family T | listed, not counted; the registration counts a collapse only at two and four in flight, where it gates F | the registration states no effect of a collapse at one in flight on any family | before any data | e574dfa | `he123_code` stays in family T | yes: T1 with and without it |
@@ -9009,43 +9012,61 @@ records, as `analysis/disclosures.py` reads them:
   section above gives is as of the day that section names.
 
 Host activity the sections above leave out or misstate, found on 2026-12-23 by
-an audit of every earlier phase. Each fact names its source. The operator's
-session log is the Claude Code transcript of the session that started the
-runs, kept on the host and not in this repository; what it says cannot be
-checked from the repository.
+an audit of every earlier phase and a review of it. Each fact names its
+source. The operator's session logs are the Claude Code transcripts of the
+host's sessions, kept on the host and not in this repository; what they say
+cannot be checked from the repository. Their counts and times are
+`docs/session_activity.json`, which `analysis/session_activity.py` makes from
+them.
 
 - L1, 12-05, its runs from 00:40:28 to 01:17:27
   (`results/l1_20261205_004021/index.tsv`): the erratum to the L1 and L2
   results says only that whether the sessions did other work during L1 was not
-  checked. Three commits were made during the runs, 1bdd125 at 00:52:11,
-  84a4f05 at 00:54:47 and 1ea23a1 at 01:01:43 (git's committer dates). By the
-  operator's session log, the session that started the runs made 46 tool calls
-  during them, 4 with MEASUREMENT_OVERRIDE=1, the first, at 00:52:35, a call
-  to GitHub's API, and ran 5 subagents from 00:50:55 to 01:13:45. llama-bench
-  ran with `-t 12`, every vCPU, in 38 of its 46 runs, and the threads block's
-  other 8 with 8, 4, 2 and 1 threads (`index.tsv`). L1's figures were measured
-  with this activity on the host; no setting later phases use rests on L1
-  alone.
+  checked. 1bdd125 at 00:52:11, 84a4f05 at 00:54:47 and 1ea23a1 at 01:01:43
+  are the commits of that time the history still holds (git's committer
+  dates); the host's reflog records others of that time that no branch holds
+  now. By the operator's session logs, the session that started the runs made
+  45 tool calls during them, 4 of them with `MEASUREMENT_OVERRIDE=1`, which
+  passes the host's guard against CPU-heavy commands during a measurement (the
+  first, at 00:52:35, a call to GitHub's API), and ran 5 subagents, which made
+  200 tool calls from 00:50:57 to 01:12:27. llama-bench ran with `-t 12`,
+  every vCPU, in 38 of its 46 runs, and the threads block's other 8 with 8, 4,
+  2 and 1 threads (`index.tsv`). L1's figures were measured with this activity
+  on the host.
 - F: its section says what the owner's SSH sessions ran is not recorded. Its
-  `ps_start.txt` records one process, `btop` (pid 3994131), under one
-  session's shell, 2 s old at that snapshot, and `ps_end.txt` records none;
-  how long btop ran, and whether it queried the card through NVML, is not
-  recorded.
+  `ps_start.txt` records `btop` (pid 3994131) under one session's shell, 2 s
+  old at that snapshot, and `ps_end.txt` records none; how long btop ran, and
+  whether it queried the card through NVML, is not recorded.
+- J1, K1 and N1: by the operator's session logs, the session that started each
+  made tool calls after the command that started it and while the driver's
+  preflight ran, the last of them before the run's samplers started
+  (`telemetry.csv`'s first row), so before any server or request of the run:
+  J1 10 calls, from 06:18:55 to 06:24:13 on 12-13; K1 8, from 15:52:03 to
+  16:09:59 on 12-14, and its subagents 187; N1 11, from 10:30:15 to 11:00:49
+  on 12-16, and its subagents 154. Commits were made then, by git's committer
+  dates: c35d9d6, 7873e53 and 46063b0 in K1's, the first two changing
+  `analysis/k_report.py`, and six in N1's, from 5366531 at 10:37:58 to 1a7c462
+  at 11:00:28, `analysis/n_report.py` among what they change. Phases A and D
+  registered that the session that starts a run makes no tool call until it
+  ends; the sections of J, K and N do not restate that, and do not mention
+  these calls.
 - M, its run from 16:45:50 on 12-10 to 01:13:24 on 12-11 (the run directory's
-  stamp and `RUN_COMPLETE`): by the operator's session log, the session read
+  stamp and `RUN_COMPLETE`): by the operator's session logs, the session read
   the last lines of the chain's log with `tail` at 19:25:18, a tool call
-  during the run, which the rule Phase A registered (the session that starts a
-  run makes no tool call until it ends) forbids and M's section does not
-  mention.
-- B: by the operator's session log, the session posted 2 messages, and made no
-  tool call, during the run, at 19:16:40 and 19:40:49 on 12-05.
-- D1: by the operator's session log, the session posted a message, and made no
-  tool call, during the run, at 19:26:31 on 12-06.
-- D2: by the operator's session log, the session posted 2 messages, and made
-  no tool call, during the run, at 00:42:07 and 00:42:19 on 12-07.
-- P: by the operator's session log, the session posted 2 messages, and made no
-  tool call, during the run, at 15:06:41 and 16:02:00 on 12-18.
+  during the run, which M's section does not mention (Phases A and D
+  registered that the starting session makes none; M's section does not
+  restate that).
+- Messages: each session's reply to the command that started its run aside
+  (within 60 s of it), by the operator's session logs the session posted
+  messages, and made no tool call, during B (19:40:49 on 12-05), D1 (19:26:31
+  on 12-06), D2 (00:42:07 and 00:42:19 on 12-07) and P (15:06:41 and 16:02:00
+  on 12-18).
 - K: `analysis/k_report.py` changed after the run ended at 00:49:01 on 12-15
   (`RUN_COMPLETE`), in e597d2c at 01:04:06, f534865 at 02:44:40 and d11ceeb at
-  03:42:05 (git's committer dates); whether k1's data had been read before
-  those changes is not recorded.
+  03:42:05 (git's committer dates); by the operator's session logs, no session
+  or subagent output showed k1's data between the run's end and the report's
+  merge at 08:19:42 on 12-15; what was read outside those sessions is not
+  recorded.
+- The tool calls during L2, F and G are in their own sections or errata, and
+  the session logs show no tool call during any other of the 19 runs
+  `docs/session_activity.json` lists.

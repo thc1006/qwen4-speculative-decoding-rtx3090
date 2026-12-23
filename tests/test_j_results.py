@@ -803,7 +803,13 @@ class TheSessions(unittest.TestCase):
             return got
         for arm in ("baseline-u4897f07-mtp1207", "spec-mtpe-n2-u4897f07-mtp1207"):
             self.assertEqual(argv("n1_20261216_103002", arm), argv("p1_20261218_092059", arm))
-        self.assertIn("again two days later, on the same build and file, and on 92 of the same 100 prompts",
+        # every block of every T2 arm in both runs holds all 100 prompts; 92 is what T2 is read over
+        for run in ("n1_20261216_103002", "p1_20261218_092059"):
+            for arm in ("baseline-u4897f07-mtp1207", "spec-mtpe-n2-u4897f07-mtp1207"):
+                held = {len({x["tag"] for x in json.loads(f.read_text(encoding="utf-8"))["rows"]})
+                        for f in (ROOT / "results" / run / "sq1").glob(f"{arm}__rep*.json")}
+                self.assertEqual(held, {100}, (run, arm))
+        self.assertIn("again two days later, on the same build, file and 100 prompts (T2 is read over 92 of them)",
                       " ".join(JRS.texts(RUN)["README.md, not covered: sessions"].split()))
         self.assertIn("Phase P's T2 ran Phase N's Qwen4 comparison at depth 2 again two days later",
                       " ".join(JRS.texts(RUN)["README.md, not covered: sessions"].split()))

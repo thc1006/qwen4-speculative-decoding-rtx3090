@@ -68,9 +68,11 @@ REGISTERED = "76f2cab"     # Phase P's registration's first commit, since which 
 REG_MERGE = ("2026-12-17T12:32:12Z", "5a74060")   # PR #67, which merged it: GitHub's merged_at and the merge commit
 HARNESS = "e574dfa"        # analysis/p_report.py written, before any data: its left-out rule and its 1-in-flight listing
 AFTER = "0c3e19e"          # the results commit: the fixes, the described items, the rule change and the loop search
-# the pull requests merged after the run that changed bench/retest_runner.py, so that the report's first line says the
-# runner that ran is not the tree's (tests/test_p_results.py reads them from the history in a full clone)
+# the pull requests merged after the run that changed bench/retest_runner.py, as of RUNNER_AS_OF, so that the report's
+# note under its title says the runner that ran is not the tree's (tests/test_p_results.py reads them from the history,
+# up to that commit, in a full clone)
 RUNNER_CHANGED_AFTER = (("#73", "which changed how the runner starts and stops servers"),)
+RUNNER_AS_OF = ("2026-12-23", "f17b94e")   # the date the sentence is read at, and main then (PR #73's merge)
 PILOT_ROW = "c95b9c7"      # Phase G's pilot row, which keeps prompt_ms, inherited by Phase P's pilot
 
 
@@ -558,7 +560,7 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
     need(r["p1_start"] > c_run[0], "the driver started before its chain")
     need(r["manifest_runner"][0] == r["commit"], "the manifest's harness commit is not the run's")
     need(rep.splitlines()[1] == "- the runner that ran is not byte-identical to bench/retest_runner.py in this tree",
-         "the report's first line is not the runner's note")
+         "the line under the report's title is not the runner's note")
     hm_b0 = r["half_medians"].get(B0)
     need(hm_b0 is not None and hm_b0 == f["arm"][B0]["tokens"] and hm_b0 % 2 == 0,
          "thinking off's median without speculation is not a half the report printed as the even integer")
@@ -572,8 +574,9 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"{r['env_date'][11:19]} on {r['env_date'][:10]}, after its preflight's serial test suite, and `RUN_COMPLETE` at",
         f"{r['done'][11:19]}; its chain started at {c_run[0][11:]} and started it at {r['p1_start'][11:]}. Report:",
         f"`analysis/p_report_{run.name}.md` (`analysis/p_report.py`, which reproduces it byte for byte from the",
-        "run's directory). Its first line, that the runner that ran is not byte-identical to",
-        f"bench/retest_runner.py in this tree, refers to {runner_prs}, merged after the run, {runner_why}; the",
+        "run's directory). The note under its title, that the runner that ran is not byte-identical to",
+        f"bench/retest_runner.py in this tree, refers, as of {RUNNER_AS_OF[0]}, to {runner_prs}, merged after the run,",
+        f"{runner_why}; the",
         f"run's manifest records the sha256 of bench/retest_runner.py at {r['manifest_runner'][0][:7]}. Grades: the run's `n_grade.json` (`analysis/n_grade.py`, after the run). The figures",
         "below that the report does not print are `analysis/p_results.py`'s. None of them is registered, and",
         "every sentence that gives a computed measurement is marked (computed, unregistered); dates, times of",
@@ -643,8 +646,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"and {cl['F4'][0]} ({cl['F4'][1]} to {cl['F4'][2]}) over {cl['F2'][3]} blocks. Listed and not counted, as",
         f"every collapse at one request in flight: depth 2 with thinking off on `{HE}` in all eight blocks, by",
         f"the acceptance rule, {he_a} of {he_d} drafted tokens accepted in each block (the counts computed, unregistered). It is not a loop: the same response of",
-        f"{he_n} tokens (computed, unregistered), ending at stop, in every block, and in Phase N, among requests that",
-        f"drafted at least {PP.ACC_MIN_DRAFTED} tokens, it was the prompt of highest acceptance at depth 2 too",
+        f"{he_n} tokens (computed, unregistered), ending at stop, in every block, and in Phase N, with Qwen4's file",
+        f"at depth 2, it was the prompt of highest acceptance among requests that drafted at least {PP.ACC_MIN_DRAFTED} tokens",
         f"({r['n_best_acc']}). It stays in family T; without it T1 is {c['T1_he']['m']} ({c['T1_he']['lo']} to",
         f"{c['T1_he']['hi']}) over {c['T1_he']['prompts']} prompts, faster (computed, unregistered)."))
     res.append(para(
@@ -683,7 +686,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"draft position {f['by_pos'][M1][0]} and {f['by_pos'][M1][1]} at one in flight with thinking on. Tokens a",
         f"verification step at one in flight, {f['step'][M1][0]} with thinking on and {f['step'][M0][0]} with it",
         f"off, a step costing {f['step'][M1][1]} and {f['step'][M0][1]} times the baseline's time per token; at two",
-        "and four in flight the log gives no step count for a request. Every arm-run's queue was the prompt",
+        "and four in flight the log prints no step count for a request, only its task's mean accepted length, and",
+        "none was derived. Every arm-run's queue was the prompt",
         f"file's order. At one in flight {f['slow'][1][1]} requests' first streamed token came later than 3 times",
         f"the median, all at depth 2, {n40} of them on `{longest[0]}`, whose prompt of",
         f"{r['prompt_n'][0][1]} tokens is the longest, and the rest on `{longest[2]}`, the third longest (the prompts' lengths computed,",
@@ -769,7 +773,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         ("thinking off against on over the first k tokens; the queue order that ran; "
          "acceptance by draft position, tokens a step and step cost (described)",
          "added, each defined then; tokens a step and step cost at one in flight only: at two and four the log "
-         "gives no step count for a request", f"the report at {commit7} lacked them", after, AFTER, "described only",
+         "prints no step count for a request, only its task's mean accepted length, and none was derived",
+         f"the report at {commit7} lacked them", after, AFTER, "described only",
          f"no: the report at {commit7} printed none of them"),
         ("a prompt is left out of family T if any counted request for it fails the 32-token or ending rule (Rules)",
          f"every counted request read; the harness at {commit7}, written before any data ({HARNESS}), read the "
@@ -843,7 +848,7 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"| [P]({ANCHOR}) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests "
         f"in flight? | Larger with thinking off: {t1['m']} against {t2['m']} with thinking on, a ratio of {t3['m']}, each gain over its own state's text. "
         f"With requests in flight depth 2 stays faster, {f1['m']} at two and {f2['m']} at four while the server is "
-        f"full, but gains less than at one, read over the whole arm-run: {f3['m']} and {f4['m']} of that gain. The new file at depth 2 on Phase "
+        f"full; those gains are {f3['m']} and {f4['m']} of the gain at one, which is read over the whole arm-run. The new file at depth 2 on Phase "
         f"N's build; no setting changes. |")
     out["README.md, what it found"] = para(
         "- **MTP's gain at depth 2 was larger with thinking off and smaller with requests in flight.** One",
@@ -851,7 +856,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "state's text; at two and four in flight,",
         f"while the server was full, {f1['m']} and {f2['m']}, {f3['m']} and {f4['m']} of the gain at one read over",
         "the whole arm-run, prompt processing and the gaps between requests included; F is judged only because",
-        f"the detector reads units of up to {PP.UNIT_MAX} characters, and read to {CF_UNIT} no F would be. The new file",
+        f"the detector reads units of up to {PP.UNIT_MAX} characters, and read to {CF_UNIT} no F would be",
+        "(unregistered). The new file",
         "on one build;",
         "no setting changes, and the settings for thinking off and requests in flight, the old file at depth 1,",
         f"were not run. [P]({ANCHOR})", indent="  ")

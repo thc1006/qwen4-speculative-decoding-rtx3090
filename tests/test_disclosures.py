@@ -435,23 +435,41 @@ class TheCrossPhaseFacts(unittest.TestCase):
         if sh.returncode != 0 or sh.stdout.strip() != "false":
             sys.stderr.write("\nSKIPPED LOUDLY: the appendix's commit times are not read: this is not a full clone\n")
             self.skipTest("not a full clone")
-        for c, t in DS.L1_COMMITS + DS.K_REPORT_COMMITS:
+        def git(*a):
+            return subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, text=True, check=True).stdout
+
+        def files(c):
+            return git("show", "--format=", "--name-only", c).split()
+        for c, t in (DS.L1_COMMITS + DS.K1_COMMITS + DS.N1_COMMITS + DS.K_REPORT_COMMITS + (DS.K_REPORT_MERGE,)):
             with self.subTest(commit=c):
-                got = subprocess.run(["git", "-C", str(ROOT), "show", "-s", "--format=%cI", c], capture_output=True,
-                                     text=True, check=True).stdout.strip()
-                self.assertEqual(got[11:19], t)
-                self.assertTrue(got.endswith("+08:00"), got)
+                self.assertEqual(git("show", "-s", "--format=%cI", c).strip(), t)
+        self.assertEqual([c for c, _ in DS.K1_COMMITS if "analysis/k_report.py" in files(c)],
+                         [c for c, _ in DS.K1_COMMITS[:2]])
+        self.assertTrue(any("analysis/n_report.py" in files(c) for c, _ in DS.N1_COMMITS))
         for c, _ in DS.K_REPORT_COMMITS:
-            files = subprocess.run(["git", "-C", str(ROOT), "show", "--format=", "--name-only", c], capture_output=True,
-                                   text=True, check=True).stdout.split()
-            self.assertIn("analysis/k_report.py", files)
+            self.assertIn("analysis/k_report.py", files(c))
+        self.assertIn("Merge pull request #56 ", git("show", "-s", "--format=%s", DS.K_REPORT_MERGE[0]))
+        # the history holds three commits of L1's time and no other
+        self.assertEqual(sorted(x.split()[0][:7] for x in git("log", "--format=%H %cI", "HEAD").splitlines()
+                                if "2026-12-05T00:40:28+08:00" < x.split()[1] < "2026-12-05T01:17:27+08:00"),
+                         sorted(c for c, _ in DS.L1_COMMITS))
 
     def test_the_host_activity_items_stand_in_the_appendix(self):
         app = joined(prereg())
-        for words in ("Three commits were made during the runs, 1bdd125 at 00:52:11, 84a4f05 at 00:54:47 and 1ea23a1 "
-                      "at 01:01:43", "`btop` (pid 3994131)", "with `tail` at 19:25:18",
-                      "B: by the operator's session log, the session posted 2 messages",
+        for words in ("1bdd125 at 00:52:11, 84a4f05 at 00:54:47 and 1ea23a1 at 01:01:43 are the commits of that time "
+                      "the history still holds",
+                      "the session that started the runs made 45 tool calls during them, 4 of them with "
+                      "`MEASUREMENT_OVERRIDE=1`",
+                      "ran 5 subagents, which made 200 tool calls from 00:50:57 to 01:12:27", "`btop` (pid 3994131)",
+                      "J1 10 calls, from 06:18:55 to 06:24:13 on 12-13; K1 8, from 15:52:03 to 16:09:59 on 12-14, and its "
+                      "subagents 187; N1 11, from 10:30:15 to 11:00:49 on 12-16, and its subagents 154.",
+                      "so before any server or request of the run", "with `tail` at 19:25:18",
+                      "during B (19:40:49 on 12-05), D1 (19:26:31 on 12-06), D2 (00:42:07 and 00:42:19 on 12-07) and P "
+                      "(15:06:41 and 16:02:00 on 12-18).",
                       "e597d2c at 01:04:06, f534865 at 02:44:40 and d11ceeb at 03:42:05",
+                      "no session or subagent output showed k1's data between the run's end and the report's merge at "
+                      "08:19:42 on 12-15; what was read outside those sessions is not recorded",
+                      "during any other of the 19 runs `docs/session_activity.json` lists",
                       "kept on the host and not in this repository"):
             with self.subTest(words=words):
                 self.assertIn(words, app)
@@ -523,6 +541,75 @@ class TheTreeAsCommitted(unittest.TestCase):
         self.assertIn(dest.split("/")[0] + "/", lines)
         # and the scripts' directory is not
         self.assertNotIn("bench/", lines)
+
+class TheSessionRecordRefuses(unittest.TestCase):
+    """The appendix's counts are read from docs/session_activity.json: a record that does not fit the runs' files or the
+    words stops the script."""
+
+    def doctored(self, run: str, change, why: str) -> None:
+        got = json.loads((ROOT / "docs" / "session_activity.json").read_text(encoding="utf-8"))["runs"]
+        ph = [r for r in got if r.startswith(run + "_")]
+        self.assertEqual(len(ph), 1)
+        change(got[ph[0]])
+        with mock.patch.object(DS, "sessions", lambda: got):
+            with self.assertRaises(SystemExit) as e:
+                DS.host_activity()
+        self.assertIn(why, str(e.exception))
+
+    def test_a_record_of_other_times_than_the_runs(self):
+        real = DS.SA.window
+        with mock.patch.object(DS.SA, "window", lambda run, *a: (*real(run)[:2], real(run)[0])):
+            with self.assertRaises(SystemExit) as e:
+                DS.sessions()
+        self.assertIn("the session record", str(e.exception))
+
+    def test_a_record_of_other_runs(self):
+        with mock.patch.object(DS.SA, "RUNS", DS.SA.RUNS + ("z1_20261224_000000",)):
+            with self.assertRaises(SystemExit) as e:
+                DS.sessions()
+        self.assertIn("the session record's runs", str(e.exception))
+
+    def test_an_l1_without_an_override(self):
+        def none(v):
+            v["session_calls"]["measurement"]["override"] = 0
+        self.doctored("l1", none, "L1's calls")
+
+    def test_a_second_call_in_m(self):
+        def two(v):
+            v["session_calls"]["measurement"]["n"] = 2
+        self.doctored("m1", two, "M's call")
+
+    def test_a_runs_messages_on_two_days(self):
+        def days(v):
+            v["session_texts"] = ["12-05 19:40:49", "12-06 00:10:00"]
+        self.doctored("b", days, "a run's messages on two days")
+
+    def test_another_count_of_n1s_commits(self):
+        with mock.patch.object(DS, "N1_COMMITS", DS.N1_COMMITS[1:]):
+            with self.assertRaises(SystemExit) as e:
+                DS.host_activity()
+        self.assertIn("N1's commits", str(e.exception))
+
+    def test_a_call_after_a_preflights_samplers_started(self):
+        def late(v):
+            v["session_calls"]["preflight"]["last"] = "12-13 06:24:52"
+        self.doctored("j1", late, "a call of j1 after its samplers started")
+
+    def test_a_call_in_a_measurement_the_words_put_in_the_preflight(self):
+        def during(v):
+            v["session_calls"]["measurement"] = v["session_calls"]["preflight"]
+        self.doctored("k1", during, "k1's calls are not all before its measurement")
+
+    def test_a_call_in_a_run_the_words_do_not_name(self):
+        def called(v):
+            v["session_calls"] = {"measurement": {"n": 1}}
+        self.doctored("h1", called, "the runs with tool calls are not the ones")
+
+    def test_a_message_in_a_run_the_words_do_not_name(self):
+        def posted(v):
+            v["session_texts"] = ["12-09 03:00:00"]
+        self.doctored("h1", posted, "the runs with messages alone")
+
 
 class TheTextsRefuse(unittest.TestCase):
     """analysis/disclosures.py stops when the figures do not fit its words."""

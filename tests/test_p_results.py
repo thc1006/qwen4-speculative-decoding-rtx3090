@@ -174,10 +174,10 @@ def texts() -> dict:
     return _CACHE["t"]
 
 
-def runner_history(case: unittest.TestCase, run_commit: str, runner_sha256: str) -> list[str]:
+def runner_history(case: unittest.TestCase, run_commit: str, runner_sha256: str, as_of: str) -> list[str]:
     """In a full clone: the pull requests whose merges into main after `run_commit` changed bench/retest_runner.py,
-    oldest first, after checking that `runner_sha256` is the sha256 of the runner at `run_commit`. Elsewhere (a
-    mirror of the tracked files, a shallow clone) the test is skipped, and says so."""
+    oldest first and up to `as_of`, after checking that `runner_sha256` is the sha256 of the runner at
+    `run_commit`. Elsewhere (a mirror of the tracked files, a shallow clone) the test is skipped, and says so."""
     import hashlib
     git = lambda *a: subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, text=True)
     sh = git("rev-parse", "--is-shallow-repository")
@@ -187,7 +187,7 @@ def runner_history(case: unittest.TestCase, run_commit: str, runner_sha256: str)
     blob = subprocess.run(["git", "-C", str(ROOT), "show", f"{run_commit}:bench/retest_runner.py"],
                           capture_output=True, check=True).stdout
     case.assertEqual(hashlib.sha256(blob).hexdigest(), runner_sha256)
-    merges = git("rev-list", "--reverse", "--first-parent", f"{run_commit}..HEAD", "--",
+    merges = git("rev-list", "--reverse", "--first-parent", f"{run_commit}..{as_of}", "--",
                  "bench/retest_runner.py").stdout.split()
     out = []
     for m in merges:
@@ -380,7 +380,7 @@ class TheResults(unittest.TestCase):
         "A median is the report's: of an even count it can fall on a half, which the report's format rounds to the even integer, not half up as the predictions are scored; thinking off's 230 without speculation is such a median (half up, 231; computed, unregistered).",
         'The same in every block alone: 4, 2, 0 and 1 (computed, unregistered).',
         'Listed and not counted, as every collapse at one request in flight: depth 2 with thinking off on `he123_code` in all eight blocks, by the acceptance rule, 321 of 336 drafted tokens accepted in each block (the counts computed, unregistered).',
-        'It is not a loop: the same response of 490 tokens (computed, unregistered), ending at stop, in every block, and in Phase N, among requests that drafted at least 256 tokens, it was the prompt of highest acceptance at depth 2 too (0.9048).',
+        'It is not a loop: the same response of 490 tokens (computed, unregistered), ending at stop, in every block, and in Phase N, with Qwen4\'s file at depth 2, it was the prompt of highest acceptance among requests that drafted at least 256 tokens (0.9048).',
         'It stays in family T; without it T1 is 1.5008 (1.4566 to 1.5464) over 91 prompts, faster (computed, unregistered).',
         'It finds two more loops to the cap in the MTP arms, both on `dolly1294_classification`: at two in flight in block 6, a unit of 17 characters, and at four in block 3, 20; they accepted 0.67 and 0.65 of their drafted tokens, against 0.6080 and 0.6102 of all drafted tokens in their arms (computed, unregistered).',
         'The baseline at four in flight holds 2 more, on the same prompt, in blocks 3 and 5, units of 35 and 34 characters (computed, unregistered).',
@@ -659,9 +659,9 @@ class TheTextsRefuse(unittest.TestCase):
         self.refused_run(lambda r: {**r, "manifest_runner": ("0" * 40, r["manifest_runner"][1])},
                          "the manifest's harness commit is not the run's")
 
-    def test_a_report_whose_first_line_is_not_the_runners_note(self):
+    def test_a_report_without_the_runners_note_under_its_title(self):
         self.refused([("- the runner that ran is not byte-identical to bench/retest_runner.py in this tree\n", "")],
-                     "the report's first line is not the runner's note")
+                     "the line under the report's title is not the runner's note")
 
     def test_a_median_printed_half_up(self):
         self.refused_run(lambda r: {**r, "half_medians": {}}, "thinking off's median without speculation")
@@ -904,14 +904,22 @@ class TheAuditsWords(unittest.TestCase):
         self.assertEqual((max(best)[1], f"{max(best)[0]:.4f}"), ("he123_code", "0.9048"))
         # over every request that drafted, it is not: the claim needs its bound
         self.assertNotEqual(max(all_)[1], "he123_code")
-        self.assertIn("in Phase N, among requests that drafted at least 256 tokens, it was the prompt of highest "
-                      "acceptance at depth 2 too (0.9048)", joined(results_part()))
+        self.assertIn("in Phase N, with Qwen4's file at depth 2, it was the prompt of highest acceptance among requests "
+                      "that drafted at least 256 tokens (0.9048)", joined(results_part()))
+        # nor over Phase N's other depth-2 arm, Qwen3.6's: the claim needs the file named
+        other = max((t["draft_n_accepted"] / t["draft_n"], x["tag"])
+                    for f in (ROOT / PRS.N_RUN / "sq1").glob("spec-mtpe-n2-u4897f07-qwen36__rep*.json")
+                    for x in json.loads(f.read_text(encoding="utf-8"))["rows"]
+                    for t in [x.get("timings") or {}] if (t.get("draft_n") or 0) >= 256)
+        self.assertEqual(other[1], "dolly14035_information_extraction")
 
     def test_the_runners_note_names_the_pull_requests_and_the_manifests_runner(self):
         man = json.loads((RUN / "sq1" / "manifest.json").read_text(encoding="utf-8"))
-        prs = runner_history(self, man["harness_tree_sha"]["sha"], man["runner_sha256"])
+        prs = runner_history(self, man["harness_tree_sha"]["sha"], man["runner_sha256"], PRS.RUNNER_AS_OF[1])
         self.assertEqual(prs, [x for x, _ in PRS.RUNNER_CHANGED_AFTER])
-        self.assertIn(f"refers to PR #73, merged after the run, which changed how the runner starts and stops "
+        self.assertIn(f"The note under its title, that the runner that ran is not byte-identical to "
+                      f"bench/retest_runner.py in this tree, refers, as of 2026-12-23, to PR #73, merged after the run, "
+                      f"which changed how the runner starts and stops "
                       f"servers; the run's manifest records the sha256 of bench/retest_runner.py at "
                       f"{man['harness_tree_sha']['sha'][:7]}.", joined(results_part()))
 
@@ -929,10 +937,10 @@ class TheAuditsWords(unittest.TestCase):
                       "file's order.", res)
         self.assertIn("**The harness's reading of a rule changed after the verdicts were printed.**", res)
         self.assertIn("Two lines of the report and the harness's reading of one rule were changed", text)
-        self.assertIn("but gains less than at one, read over the whole arm-run: 0.8942 and 0.8665 of that gain.",
+        self.assertIn("those gains are 0.8942 and 0.8665 of the gain at one, which is read over the whole arm-run.",
                       text)
         self.assertIn("F is judged only because the detector reads units of up to 16 characters, and read to 20 no F "
-                      "would be.", text)
+                      "would be (unregistered).", text)
         self.assertIn("321 of 336 drafted tokens accepted in each block", res)
 
 
@@ -964,7 +972,8 @@ class TheDeviations(unittest.TestCase):
         ("thinking off against on over the first k tokens; the queue order that ran; "
          "acceptance by draft position, tokens a step and step cost (described)",
          "added, each defined then; tokens a step and step cost at one in flight only: at two and four the log "
-         "gives no step count for a request", "the report at 546b380 lacked them", AFTER, "0c3e19e", "described only",
+         "prints no step count for a request, only its task's mean accepted length, and none was derived",
+         "the report at 546b380 lacked them", AFTER, "0c3e19e", "described only",
          "no: the report at 546b380 printed none of them"),
         ("a prompt is left out of family T if any counted request for it fails the 32-token or ending rule (Rules)",
          "every counted request read; the harness at 546b380, written before any data (e574dfa), read the four arms "
