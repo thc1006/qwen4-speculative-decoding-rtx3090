@@ -16401,6 +16401,13 @@ MUTATIONS += [
     ("QH204 a difference between two requests KN1 would take is not named", _QC,
      'if h is not None}) > 1', 'if h is not None}) > 2',
      _TQC + 'TheQPilotControl.test_each_prompts_text_is_the_same_in_an_arms_two_arm_runs'),
+    ("QH205 a window not placed hides a text that differs", _QC,
+     'and x.get("degrade_lines") == 0 and streamed):',
+     'and x.get("degrade_lines") == 0 and streamed and not IC.stream_problems(q["n_arm"], x)):',
+     _TQC + 'TheQPilotControl.test_a_window_not_placed_does_not_hide_a_text_that_differs'),
+    ("QH206 a request with no tokens or a stream problem is taken", _QC,
+     'and x.get("stream_problems") == [] and (x.get("predicted_n") or 0) > 0)', 'and True)',
+     _TQC + 'TheQPilotControl.test_only_two_requests_kn1_would_take_show_a_text_that_differs'),
 ]
 
 

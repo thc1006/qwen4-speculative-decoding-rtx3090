@@ -294,6 +294,8 @@ class TheQPilotControl(unittest.TestCase):
         cases = {"kn1 excluded": lambda x: x.update(kn1_excluded=True),
                  "on another server": lambda x: x.update(server_instance=2),
                  "a broken stream": lambda x: x.update(stream_answered=False, stream_ok=False),
+                 "not streamed": lambda x: x.update(streamed=False),
+                 "no tokens": lambda x: x.update(predicted_n=0),
                  "a degraded draft": lambda x: x.update(degrade_lines=1),
                  "another body": lambda x: x["sampling"].update(seed=7),
                  "another sampling line": lambda x: x.update(log_sampling=None)}
@@ -317,6 +319,20 @@ class TheQPilotControl(unittest.TestCase):
                 r["servers"][0]["warmup"] = {"ok": False}
             check(lambda d: self.kit.edit(d, arm, cold, 1), "a server with no warm-up")
             check(lambda d: (d / SUB / f"{arm}__rep1.json").unlink(), "a missing arm-run")
+
+    def test_a_window_not_placed_does_not_hide_a_text_that_differs(self):
+        """The run's rules read no window, so KN1 would take such a request and its difference ends the phase."""
+        t = self.kit.tags[1]
+        for arm in (ARMS[0], MTP[0]):
+            def unplaced(r):
+                r["rows"][1]["text_sha256"] = "0" * 64
+                r["rows"][1]["windows"][0].update(reached=True, placed=False)
+            d = self.kit.copy()
+            self.kit.edit(d, arm, unplaced, 1)
+            v = self.kit.control(d)
+            with self.subTest(arm=arm):
+                self.assertEqual((v["verdict"], v["reproducibility"][f"{arm} {t}"]), ("fail", "differs"))
+                self.assertTrue([x for x in v["reasons"] if "its end was not placed" in x])
 
     def test_seed_43_shows_in_the_texts(self):
         def same(d):

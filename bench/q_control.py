@@ -392,9 +392,11 @@ def control(pilot: Path) -> dict:
                     why.append(f"{who} {t}: its sampling line, as the runner recorded it on the row, is not its "
                                f"arm's: {'; '.join(bad)}")
                 texts.setdefault((arm, t), []).append(x.get("text_sha256"))
+                # the report's row rules on what a pilot row keeps of them; they read no window
+                streamed = (x.get("streamed") is True and x.get("stream_answered") is True and x.get("stream_ok") is True
+                            and x.get("stream_problems") == [] and (x.get("predicted_n") or 0) > 0)
                 if (x.get("server_instance") in usable and x.get("kn1_excluded") is False and not bad
-                        and x.get("sampling") == QPL.body_fields(arm) and x.get("degrade_lines") == 0
-                        and not IC.stream_problems(q["n_arm"], x)):
+                        and x.get("sampling") == QPL.body_fields(arm) and x.get("degrade_lines") == 0 and streamed):
                     taken.setdefault((arm, t), {})[rep] = x.get("text_sha256")
             drafted = sum(x.get("draft_n") or 0 for x in rows)
             accepted = sum(x.get("draft_n_accepted") or 0 for x in rows)
