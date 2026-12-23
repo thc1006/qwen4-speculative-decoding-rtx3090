@@ -410,6 +410,13 @@ def control(pilot: Path) -> dict:
     if not seed_differs:
         why.append(f"arms 1 and 2 answer every pilot prompt alike: nothing shows that seed {QPL.arm_spec(a2)['seed']} "
                    f"took effect")
+    # the draft sampling's known positive: a `-prob` arm answers some pilot prompt otherwise than its greedy partner
+    for a in [x for x in arms if x.endswith("-prob")]:
+        greedy = a.removesuffix("-prob")
+        if not any(texts.get((a, t)) and texts.get((greedy, t)) and set(texts[(a, t)]).isdisjoint(texts[(greedy, t)])
+                   for t in tags):
+            why.append(f"{a} answers every pilot prompt as {greedy} does: nothing shows that probabilistic drafting "
+                       "took effect")
     kn3 = None
     arm8 = Q.ARMS[7][0]
     if arm8 in arms:

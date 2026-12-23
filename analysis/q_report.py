@@ -890,10 +890,13 @@ def report(fam: dict, crashes: dict | None = None, scores: list | None = None) -
                                     f"{ratio(e):.4f} ({ratio(e, 'lo'):.4f} to {ratio(e, 'hi'):.4f}), {e['verdict']}"
                                     + (", eligible" if e["eligible"] else "")))
         for lab, r in fam["R"].items():
-            L.append(f"{lab} {r['arm']}: p {r['p']:.4g}, " + ("shown more than 2 % faster" if
-                                                               r["shown_more_than_2_pct_faster"] else "not shown"))
+            L.append(f"{lab} {r['arm']}: " + (f"{math.exp(r['m']):.4f} against depth 2 greedy, " if r["judged"] and
+                                              r["m"] is not None else "not judged, ")
+                     + f"p {r['p']:.4g}, " + ("shown more than 2 % faster" if r["shown_more_than_2_pct_faster"]
+                                              else "not shown"))
         for lab, e in fam["D"].items():
-            L.append(f"{lab}: {e['verdict']}")
+            L.append(f"{lab}: " + (e["verdict"] if not e["judged"] else
+                                   f"{ratio(e):.4f} ({ratio(e, 'lo'):.4f} to {ratio(e, 'hi'):.4f}), {e['verdict']}"))
         L.append(f"Setting: {fam['setting']['decision']} ({fam['setting']['why']})")
     # the predictions, the known negatives' among them, whether or not the verdicts are withheld
     for lab, res in scores or []:

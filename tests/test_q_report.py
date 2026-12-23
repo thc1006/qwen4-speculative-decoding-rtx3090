@@ -535,6 +535,20 @@ class TheReportPrints(unittest.TestCase):
         s = dict(R.score(f, SECTION, material=["sq1 target_files hash to x"]))
         self.assertEqual(s["KN1 holds"], "not scored: sq1 target_files hash to x")
 
+    def test_each_r_and_d_comparisons_estimate(self):
+        tab, units = make()
+        f = R.families(tab, 8, units=units)
+        out = R.report(f)
+        r1, d1 = f["R"]["R1"], f["D"]["D1"]
+        self.assertIn(f"R1 {R.ARM[3]}: {math.exp(r1['m']):.4f} against depth 2 greedy, p {r1['p']:.4g}, ", out)
+        self.assertIn(f"D1: {math.exp(d1['m']):.4f} ({math.exp(d1['lo']):.4f} to {math.exp(d1['hi']):.4f}), "
+                      f"{d1['verdict']}", out)
+        # a comparison not judged says so, with no figure
+        f = R.families(tab, 8, units=units, failing={R.ARM[3], R.ARM[6]})
+        out = R.report(f)
+        self.assertIn(f"R1 {R.ARM[3]}: not judged, p 1, ", out)
+        self.assertIn("D1: not judged\n", out)
+
     def test_the_fallbacks_list(self):
         sec = (SECTION.replace("- G5 (n3p/base): range 1.30 to 1.50; no direction predicted.\n", "")
                .replace("- D2 (n3p/n3): faster, predicted.\n", "").replace("- KN1, KN2 and KN3 hold.", "- KN1 and KN2 hold."))
