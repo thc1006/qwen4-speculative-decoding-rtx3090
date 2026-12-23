@@ -717,10 +717,10 @@ class TheDriverRunsJ1(unittest.TestCase):
         p, out = self.drive(k, D_PILOT="load-j1")
         self.refused(k, p, out, "D_PILOT=load-j1 is a pilot of its own; unset D_RUN")
         p, out = self.drive(k, D_RUN="j2")
-        self.refused(k, p, out, "D_RUN=j2 is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1, j1, k1, n1 or p1")
+        self.refused(k, p, out, "D_RUN=j2 is not d1, d2, d3, e1 or f1, nor g1, h1, i1, m1, j1, k1, n1, p1 or q1")
         p, out = self.drive(k, D_RUN=None, D_PILOT="load-j2")
         self.refused(k, p, out, "D_PILOT=load-j2 is not 0, load, load-e1 or load-f1, nor load-g1, load-h1, load-i1, "
-                                "load-m1, load-j1, load-k1, load-n1 or load-p1")
+                                "load-m1, load-j1, load-k1, load-n1, load-p1 or load-q1")
 
     def test_j1_needs_the_addendum_and_a_passing_control(self):
         k = JDKit(add=None)
