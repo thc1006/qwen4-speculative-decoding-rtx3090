@@ -23,7 +23,7 @@ Phase N arm) on a server that completed its warm-up first, and computes:
 - KN2, the A/A: arm 2 against arm 1 at 99 %, a closed interval that must contain 1. A failure,
   or KN2 not judged, withholds every verdict.
 - KN3, the pipeline: arm 8's texts against Phase N's depth-2 texts, at least 99 % of judged
-  prompts equal. Not a gate: a failure voids only arm 8's described items.
+  prompts equal. Not a gate: a failure voids only arm 8's rate against Phase N's arm.
 - G: arms 3 to 7 against arm 1 at 99 %; eligible when the lower bound is above 1.01.
 - R: arms 3, 5, 6 and 7 against arm 4, each a one-sided t test of the mean log ratio against
   ln(1/0.98) with Welch-Satterthwaite degrees of freedom; Holm at a family-wise 0.025 with m
@@ -282,7 +282,7 @@ def crash_rule(att: list[dict]) -> dict:
     """Phase I's crash rule as Phase N applied it: each MTP arm of arms 3 to 7 against arm 1, the baseline at
     the same sampling, its own (D and O) crashes against the baseline's over the run, weighted by the prompt
     tokens each sent, one-sided exact binomial at 0.05 (analysis/g_report.py `crash_rule`). Arm 8 has no
-    baseline in Phase Q: its crashes are listed, and void nothing beyond its own items."""
+    baseline in Phase Q: its crashes are listed and void nothing."""
     out = {}
     base = ARM[1]
     for n in G_ARMS:
@@ -719,7 +719,7 @@ def kn3(tab: dict, n_texts: dict | None, blocks: int, units: list[str]) -> dict:
     """KN3 per prompt (memo, section 6): arm 8's texts in the blocks where its request counted (at least 5 of 8,
     4 of 6) all equal Phase N's depth-2 text (`n_texts`: each prompt's sha256 of Phase N's one text over its six
     blocks, None where those differ), by the same `text_of` on both sides. Holds with at least 99 % of judged
-    prompts equal; not judged with more than 10 prompts not judged. Not a gate: it voids arm 8's own items."""
+    prompts equal; not judged with more than 10 prompts not judged. Not a gate: it voids arm 8's rate against Phase N's arm."""
     if n_texts is None:
         return {"status": "not judged", "why": "no Phase N texts", "judged": 0, "equal": 0}
     need = min_blocks(blocks)
@@ -886,7 +886,7 @@ def report(fam: dict, crashes: dict | None = None, scores: list | None = None) -
                         + ("holds" if kn2["holds"] else "FAILS")))
     k3 = fam["KN3"]
     L.append(f"KN3: {k3['status']}, {k3.get('equal', 0)} of {k3.get('judged', 0)} judged prompts equal Phase N's"
-             + ("" if k3["status"] != "fails" else "; arm 8's own items are void"))
+             + ("" if k3["status"] != "fails" else "; arm 8's rate against Phase N's arm is void"))
     if fam["withheld"]:
         L.append(f"Verdicts withheld. {fam['setting']['why']}")
     else:
@@ -937,9 +937,10 @@ def described(att: list[dict], tab: dict) -> list[str]:
     and arm 2's texts against arm 1's (the seed's evidence)."""
     PP = PR.PP
     L = []
-    out_kn1 = [a for a in att if a["answered"] and a["row"].get("kn1_excluded") is not False]
+    out_kn1 = [a for a in att if a["answered"] and (not a["ok"] or a["row"].get("kn1_excluded") is not False)]
     L.append(f"Requests out of KN1: {len(out_kn1)}")
-    L += [f"- {a['round']} {a['arm']} rep{a['block']} {a['tag']}: {a['row'].get('kn1_why')}" for a in out_kn1]
+    L += [f"- {a['round']} {a['arm']} rep{a['block']} {a['tag']}: "
+          + (a["row"].get("kn1_why") or f"does not count: {a['why']}") for a in out_kn1]
     hits = [(k, PP.collapse(r)) for k, r in tab.items()]
     hits = [(k, h) for k, h in hits if h]
     L.append(f"Collapses (Phase P's detector, described; G and the setting are computed again without their prompts "

@@ -15743,8 +15743,8 @@ MUTATIONS += [
     ("QS23 the square's seed", _QPR, 'SEED = 20261230', 'SEED = 20261228',
      _QPT + 'TheOutput.test_the_schedule_is_a_balanced_williams_square'),
     ("QS24 a decimal typed into the section", _QPR,
-     '    P.append("**Not in this phase.** Another temperature;',
-     '    P.append("**Not in this phase.** A temperature of 0.6;',
+     '    P.append("**Not in this phase.** A temperature other than',
+     '    P.append("**Not in this phase.** A temperature of 0.6 or other than',
      _QPT + 'TheOutput.test_the_census'),
     ("QS25 the gap over every pair of Phase N, Qwen3.6's servers included", _QPR,
      '    out["gap_s"] = st.fmean(gaps["p_next_one_in_flight"])', '    out["gap_s"] = st.fmean(gaps["n_every_pair"])',
@@ -16381,6 +16381,13 @@ MUTATIONS += [
     ("QH198 an older pilot can be named over a newer one", _RD,
      '  QPILOT=$(ls -d', '  QPILOT=${Q_PILOT:-$(ls -d',
      'tests.test_phase_q.TheDriverRunsQ1.test_q1_needs_a_passing_control_of_this_clean_commit'),
+    ("QH199 a request that does not count is not listed out of KN1", _QR,
+     '(not a["ok"] or a["row"].get("kn1_excluded") is not False)]', 'a["row"].get("kn1_excluded") is not False]',
+     _QRT + 'TheReportPrints.test_requests_that_do_not_count_are_listed_as_out_of_kn1'),
+    ("QH200 an arm that failed the crash rule leaves KN1's share", _QR,
+     'k1 = kn1(tab, blocks, units, [ARM[n] for n in ARM if not (fallback and ARM[n] in FALLBACK_DROP)])',
+     'k1 = kn1(tab, blocks, units, [ARM[n] for n in ARM if not (fallback and ARM[n] in FALLBACK_DROP) and ARM[n] not in (failing or set())])',
+     _QRT + 'TheReportPrints.test_an_arm_that_failed_the_crash_rule_stays_in_kn1s_share'),
 ]
 
 

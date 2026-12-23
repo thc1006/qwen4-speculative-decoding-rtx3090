@@ -576,6 +576,28 @@ class TheReportPrints(unittest.TestCase):
         self.assertIn(f"R1 {R.ARM[3]}: not judged, p 1, ", out)
         self.assertIn("D1: not judged\n", out)
 
+    def test_requests_that_do_not_count_are_listed_as_out_of_kn1(self):
+        row = {"kn1_excluded": False, "kn1_why": None}
+        late = {"kn1_excluded": True, "kn1_why": "retry round 1"}
+        att = [dict(round="sq1", arm=R.ARM[1], block=0, tag="a", answered=True, ok=True, why="", row=row),
+               dict(round="sq1", arm=R.ARM[1], block=0, tag="b", answered=True, ok=False, why="sampling: off", row=row),
+               dict(round="retry", arm=R.ARM[1], block=0, tag="c", answered=True, ok=True, why="", row=late),
+               dict(round="sq1", arm=R.ARM[1], block=0, tag="d", answered=False, ok=False, why="crashed", row=None)]
+        out = R.described(att, {})
+        self.assertIn("Requests out of KN1: 2", out)
+        i = out.index("Requests out of KN1: 2")
+        self.assertEqual(out[i + 1:i + 3], [f"- sq1 {R.ARM[1]} rep0 b: does not count: sampling: off",
+                                            f"- retry {R.ARM[1]} rep0 c: retry round 1"])
+
+    def test_an_arm_that_failed_the_crash_rule_stays_in_kn1s_share(self):
+        tab, units = make()
+        for t in units[:10]:
+            tab[(R.ARM[3], 0, t)]["content"] = "other"
+        f = R.families(tab, 8, units=units, failing={R.ARM[3]})
+        self.assertEqual((f["KN1"]["differ"], f["KN1"]["pairs"]), (10, 700))
+        self.assertTrue(f["KN1"]["failed"])
+        self.assertTrue(f["withheld"])
+
     def test_arm_8_against_phase_ns_depth_2(self):
         tab, units = make()
         mine = {t: st.fmean(math.log(r["predicted_n"] / r["predicted_ms"])
