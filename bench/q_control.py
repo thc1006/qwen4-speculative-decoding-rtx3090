@@ -378,6 +378,12 @@ def control(pilot: Path) -> dict:
                         "kn1_excluded": False}
                 if got != need:
                     why.append(f"{who} {t}: the row records {got}, not {need}")
+                # the run counts a request by this field (analysis/q_report.py `sampling_problem`): a pairing that
+                # failed here would leave every one of the run's requests out
+                bad = QP.param_mismatch(QPL.body_fields(arm), x.get("log_sampling"))
+                if bad:
+                    why.append(f"{who} {t}: its sampling line, as the runner recorded it on the row, is not its "
+                               f"arm's: {'; '.join(bad)}")
                 texts.setdefault((arm, t), []).append(x.get("text_sha256"))
             drafted = sum(x.get("draft_n") or 0 for x in rows)
             accepted = sum(x.get("draft_n_accepted") or 0 for x in rows)

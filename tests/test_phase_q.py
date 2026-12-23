@@ -1042,6 +1042,7 @@ def probe_copy() -> Path:
     raw = json.dumps(summary).encode()
     (d / "summary.json").write_bytes(raw)
     (d / "summary.sha256").write_text(hashlib.sha256(raw).hexdigest() + "  summary.json\n")
+    shutil.copy(ROOT / "tests" / "fixtures" / "q_probe_fixture" / "requests.jsonl", d)
     return d
 
 

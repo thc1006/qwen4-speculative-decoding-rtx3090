@@ -283,56 +283,124 @@ class TheGap(unittest.TestCase):
         self.assertEqual(f"{c['rest_per_block_min']:.1f}", "2.4")
 
 
-def part_b(kp=(False, False), differ=(True, False, False)):
-    """A made-up part B: two prompts; `differ` says whether each arm type's texts differ (n2p, n2, n2t0)."""
+def part_b(kp=(False, False), differ=(True, False, False), apart=((2, 2, 2), (1, 2, 0), (0, 1, 0)), kp_apart=1):
+    """A made-up part B on two prompts, its summary's part and its requests: `differ` says whether each arm type's
+    texts differ (n2p, n2, n2t0), `apart` on how many prompts its draft counts do in each comparison, `kp` whether
+    the known positive's texts do, `kp_apart` on how many of its prompts the counts do."""
+    tags, rows = ("a", "b"), []
+
+    def req(server, role, tag, text, accepted):
+        rows.append({"server": server, "role": role, "tag": tag, "draft_n": 100, "draft_n_accepted": accepted,
+                     "text_sha256": text})
+    for i, t in enumerate(tags):
+        req(f"BK-cold-{t}", "measured", t, t, 50)
+        req(f"BK-warm-{t}", "measured", t, t + ("!" if kp[i] else ""), 50 + (i < kp_apart))
+    for arm, d, counts in zip(("n2p", "n2", "n2t0"), differ, apart):
+        for i, t in enumerate(tags):
+            for side in ("a", "b"):
+                req(f"B2{side}-{arm}-{t}", "predecessor", "before", "p", 40)
+                req(f"B2{side}-{arm}-{t}", "measured", t, "x", 50)
+            for k, server in enumerate((f"B1-{arm}-{t}", f"B3-{arm}-{t}", f"B4-{arm}")):
+                req(server, "measured", t, "y" if d else "x", 50 + (i < counts[k]))
     readings = {f"{arm}/{tag}": {c: not d for c in Q.B_READ}
-                for arm, d in zip(("n2p", "n2", "n2t0"), differ) for tag in ("a", "b")}
-    return {"kp_cold_warm": {"a": kp[0], "b": kp[1]}, "informative": any(kp), "readings": readings,
-            "kn_same_predecessor": {f"B2a-{arm}-{tag}": True for arm in ("n2", "n2p", "n2t0") for tag in ("a", "b")}}
+                for arm, d in zip(("n2p", "n2", "n2t0"), differ) for tag in tags}
+    return ({"kp_cold_warm": {"a": kp[0], "b": kp[1]}, "informative": any(kp), "readings": readings,
+             "kn_same_predecessor": {f"B2a-{arm}-{tag}": True for arm in ("n2", "n2p", "n2t0") for tag in tags}},
+            rows)
+
+
+def one(rows, server, role="measured", tag=None):
+    got = [r for r in rows if r["server"] == server and r["role"] == role and tag in (None, r["tag"])]
+    assert len(got) == 1, (server, role, tag, len(got))
+    return got[0]
 
 
 class ThePredecessor(unittest.TestCase):
 
-    def test_the_counts_are_the_prompts_whose_text_differed(self):
-        self.assertEqual(Q.predecessor_readings(part_b()),
-                         {"kp": 0, "prompts": 2, "kn": 6, "kn_of": 6,
-                          "differ": {"n2p": [2, 2, 2], "n2": [0, 0, 0], "n2t0": [0, 0, 0]}})
+    def test_the_counts_are_the_prompts_that_differed(self):
+        self.assertEqual(Q.predecessor_readings(*part_b()),
+                         {"kp": 0, "kp_counts": 1, "prompts": 2, "kn": 6, "kn_counts": 6, "kn_of": 6,
+                          "differ": {"n2p": [2, 2, 2], "n2": [0, 0, 0], "n2t0": [0, 0, 0]},
+                          "drafts": {"n2p": [2, 2, 2], "n2": [1, 2, 0], "n2t0": [0, 1, 0]}})
+
+    def test_a_drafted_count_or_an_accepted_one_alone_is_a_difference(self):
+        b, rows = part_b()
+        one(rows, "BK-warm-b")["draft_n"] = 101
+        one(rows, "B2b-n2-a", tag="a")["draft_n_accepted"] = 49
+        one(rows, "B2b-n2p-a", "predecessor")["draft_n"] = 99
+        got = Q.predecessor_readings(b, rows)
+        self.assertEqual((got["kp_counts"], got["kn"], got["kn_counts"]), (2, 6, 4))
 
     def test_a_known_positive_that_failed_is_said_to_leave_the_readings_uninformative(self):
-        got = Q.predecessor_paragraph(Q.predecessor_readings(part_b()))
+        got = Q.predecessor_paragraph(Q.predecessor_readings(*part_b()))
         self.assertIn("differed on none of 2 prompts, so by the probe's rule, written before it ran, its readings of a "
-                      "predecessor's effect are reported as uninformative.", got)
-        self.assertIn("on 2, 2 and 2 with probabilistic drafts at depth 2, on 0, 0 and 0 with greedy drafts at depth 2 "
-                      "and temperature 1.0 and on 0, 0 and 0 at depth 2 and temperature 0. These counts are stated "
-                      "beside that rule, not under it.", got)
+                      "predecessor's effect are reported as uninformative. Its draft counts (`draft_n` and "
+                      "`draft_n_accepted`) differed on 1 of 2. The same predecessor twice gave the same text in 6 of 6 "
+                      "pairs and the same draft counts in 6.", got)
+        self.assertIn("The number that differed, in that order: with probabilistic drafts at depth 2, in text 2, 2 and "
+                      "2 and in counts 2, 2 and 2; with greedy drafts at depth 2 and temperature 1.0, in text 0, 0 and "
+                      "0 and in counts 1, 2 and 0; at depth 2 and temperature 0, in text 0, 0 and 0 and in counts 0, 1 "
+                      "and 0. All of this is stated beside that rule, not under it.", got)
 
     def test_a_known_positive_that_held(self):
-        got = Q.predecessor_paragraph(Q.predecessor_readings(part_b(kp=(True, False))))
+        got = Q.predecessor_paragraph(Q.predecessor_readings(*part_b(kp=(True, False))))
         self.assertIn("differed on 1 of 2 prompts, so the probe can see a predecessor's effect.", got)
         self.assertNotIn("uninformative", got)
         self.assertNotIn("beside that rule", got)
 
     def test_readings_the_probe_could_not_make_are_refused(self):
-        none_read = part_b()
-        none_read["readings"]["n2p/a"]["cold_equals_warm"] = None
-        no_arm = part_b()
-        no_arm["readings"] = {k: v for k, v in no_arm["readings"].items() if not k.startswith("n2t0/")}
-        short = part_b()
-        del short["readings"]["n2/b"]
-        for b, why in ((none_read, "lacks a reading of n2p"), (no_arm, "lacks a reading of n2t0"),
-                       (short, "reads other prompts"), ({**part_b(), "informative": True}, "says otherwise"),
-                       ({**part_b(), "kp_cold_warm": {"a": None, "b": False}}, "lacks its known positive")):
+        def changed(edit):
+            b, rows = part_b()
+            edit(b, rows)
+            return b, rows
+
+        def drop(rows, server):
+            rows.remove(one(rows, server))
+        for edit, why in (
+                (lambda b, r: b["readings"]["n2p/a"].update(cold_equals_warm=None), "lacks a reading of n2p"),
+                (lambda b, r: b.update(readings={k: v for k, v in b["readings"].items() if not k.startswith("n2t0/")}),
+                 "lacks a reading of n2t0"),
+                (lambda b, r: b["readings"].pop("n2/b"), "reads other prompts"),
+                (lambda b, r: b.update(informative=True), "says otherwise"),
+                (lambda b, r: b.update(kp_cold_warm={"a": None, "b": False}), "lacks its known positive"),
+                (lambda b, r: one(r, "BK-warm-a").update(text_sha256="z"), "the known positive on a"),
+                (lambda b, r: one(r, "B2b-n2-a", tag="a").update(text_sha256="z"), "the same predecessor twice"),
+                (lambda b, r: one(r, "B3-n2p-a").update(text_sha256="x"),
+                 "different_predecessor_equals_same of n2p on a"),
+                (lambda b, r: drop(r, "B1-n2-a"), "lack one measured request on B1-n2-a for a"),
+                (lambda b, r: one(r, "B1-n2-a").update(draft_n=None), "lack one measured request on B1-n2-a")):
             with self.subTest(why=why):
                 with self.assertRaisesRegex(Q.Refused, why):
-                    Q.predecessor_readings(b)
+                    Q.predecessor_readings(*changed(edit))
+
+    def test_the_probes_prompts_and_part_cs_seeds(self):
+        prompts = [f"p{i}" for i in range(5)]
+
+        def rows(extra=(), drop=None):
+            out = [{"server": f"C-{t}-s{s}", "role": "measured", "tag": tag}
+                   for t, seeds in Q.C_SEEDS.items() for s in seeds for tag in prompts[:3]]
+            out += [{"server": "F-x", "role": "measured", "tag": "__f1a__"}]
+            return [r for r in out if r["server"] != drop] + list(extra)
+        self.assertEqual(Q.probe_coverage(rows(), prompts), 3)
+        for got, why in ((rows([{"server": "E-a", "role": "measured", "tag": "q"}]), "outside the run's 5"),
+                         (rows(drop="C-n2-s44"), "not the servers and seeds"),
+                         (rows([{"server": "C-n3-s43", "role": "measured", "tag": "p0"}]), "not the servers and seeds"),
+                         (rows([{"server": "C-n3-s42", "role": "measured", "tag": "p4"}]), "not the servers and seeds")):
+            with self.subTest(why=why):
+                with self.assertRaisesRegex(Q.Refused, why):
+                    Q.probe_coverage(got, prompts)
 
     def test_the_section_holds_part_b_and_the_activity_when_there_are_any(self):
         args = (SES, "0" * 64, "results/probe/x")
         plain = Q.section(V, *args)
         self.assertNotIn("A request's predecessor", plain)
+        self.assertNotIn("What the probe already measured", plain)
+        self.assertNotIn("requests.jsonl", plain)
         self.assertNotIn("Activity on the host", plain)
-        v = {**V, "B": Q.predecessor_readings(part_b())}
+        v = {**V, "B": Q.predecessor_readings(*part_b()), "requests_sha": "1" * 64, "probe_prompts": 3}
         got = Q.section(v, *args, "Twelve calls.\n")
+        self.assertIn(f" and its `requests.jsonl` (sha256 `{'1' * 64}`) and Phase N's", got)
+        self.assertIn("Its part C sent 3 of them", got)
         self.assertIn("\n\n" + Q.predecessor_paragraph(v["B"]) + "\n\n**Activity on the host during the probe** "
                       "(its `HOST_ACTIVITY.txt`). Twelve calls.\n\n**Decision.**", got)
 
@@ -351,7 +419,8 @@ class ThePredecessor(unittest.TestCase):
     def test_the_probes_activity_note_is_read_from_its_directory(self):
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d)
-        raw = json.dumps({**{k: v for k, v in SUMMARY.items() if k != "fixture"}, "B": part_b()}).encode()
+        shutil.copy(FIX / "requests.jsonl", d)
+        raw = json.dumps({k: v for k, v in SUMMARY.items() if k != "fixture"}).encode()
         (d / "summary.json").write_bytes(raw)
         (d / "summary.sha256").write_text(hashlib.sha256(raw).hexdigest() + "  summary.json\n")
         (d / "HOST_ACTIVITY.txt").write_text("Twelve calls.\n", encoding="utf-8")
@@ -360,6 +429,12 @@ class ThePredecessor(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("(its `HOST_ACTIVITY.txt`). Twelve calls.", p.stdout)
         self.assertIn("**A request's predecessor (#34210).**", p.stdout)
+        self.assertIn("in counts 3, 4 and 0", p.stdout)
+        (d / "requests.jsonl").unlink()
+        p = subprocess.run([sys.executable, "analysis/q_predictions.py", "--probe", str(d), "--section"], cwd=ROOT,
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("holds no requests.jsonl", p.stderr)
 
 
 class TheOutput(unittest.TestCase):
