@@ -49,7 +49,6 @@ _spec.loader.exec_module(QP)  # type: ignore[union-attr]
 
 RUN_N = ROOT / "results" / "n1_20261216_103002"
 RUN_P = ROOT / "results" / "p1_20261218_092059"
-RUN_I = ROOT / "results" / "i1_20261212_075103"
 HEADING = "## Phase Q: MTP at the file's default sampling, on Phase N's build"
 SEED = 20261230
 N_BLOCKS, P_BLOCKS = 6, 8
@@ -229,14 +228,6 @@ def times() -> dict:
     out["gap_s"] = st.fmean(gaps["p_next_one_in_flight"])
     out["gap_alternatives"] = {k: (st.fmean(v), len(v)) for k, v in gaps.items()}
     out["p_check"] = p_check()
-
-    def span(arm):
-        xs = []
-        for b in range(6):
-            rr = json.loads((RUN_I / "sq1" / f"{arm}__rep{b}.json").read_text(encoding="utf-8"))["rows"]
-            xs.append(max(r["t_end"] for r in rr) - min(r["t_start"] for r in rr))
-        return st.fmean(xs)
-    out["i_n1_ratio"] = span("spec-mtpe-n1-pr33778-mtp1207") / span("baseline-pr33778-mtp1207")
     return out
 
 
@@ -458,45 +449,132 @@ B_ARMS = {"n2p": "with probabilistic drafts at depth 2", "n2": "with greedy draf
 B_READ = ("cold_equals_warm", "different_predecessor_equals_same", "file_order_equals_warmup_then_predecessor")
 
 
-def predecessor_readings(b: dict) -> dict:
-    """Counts from the probe's part B: the known positive's prompts that differed, the same-predecessor pairs that
-    agreed, and for each arm type the prompts whose text differed in each comparison. A reading the probe could
-    not make (null) stops the script."""
+def run_prompts() -> list[str]:
+    """The run's prompts, Phase H's, by tag."""
+    return [json.loads(x)["tag"] for x in (ROOT / NPRED.PROMPTS).read_text(encoding="utf-8").splitlines() if x.strip()]
+
+
+def read_requests(d: Path) -> tuple[list[dict], str]:
+    """The probe's requests.jsonl, a row a request, and the file's sha256."""
+    f = d / "requests.jsonl"
+    if not f.is_file():
+        raise Refused(f"{d} holds no requests.jsonl")
+    raw = f.read_bytes()
+    return [json.loads(x) for x in raw.decode("utf-8").splitlines() if x.strip()], hashlib.sha256(raw).hexdigest()
+
+
+def _request(rows: list[dict], server: str, role: str, tag: str | None = None) -> dict:
+    got = [r for r in rows if r.get("server") == server and r.get("role") == role and tag in (None, r.get("tag"))]
+    if len(got) != 1 or not got[0].get("text_sha256") \
+            or not all(isinstance(got[0].get(k), int) for k in ("draft_n", "draft_n_accepted")):
+        raise Refused(f"the probe's requests lack one {role} request on {server}" + (f" for {tag}" if tag else ""))
+    return got[0]
+
+
+def _drafts(r: dict) -> tuple[int, int]:
+    return r["draft_n"], r["draft_n_accepted"]
+
+
+def predecessor_readings(b: dict, rows: list[dict]) -> dict:
+    """Counts from the probe's part B: the known positive's prompts whose text, and whose draft counts, differed;
+    the same-predecessor pairs that agreed; and for each arm type the prompts whose text, and whose draft counts,
+    differed in each comparison. The texts are held to the summary's readings. A reading the probe could not make
+    (null), or a request it does not hold, stops the script."""
     kp = list(b["kp_cold_warm"].values())
     kn = list(b["kn_same_predecessor"].values())
     if not kp or not kn or any(x is None for x in kp + kn):
         raise Refused("the probe's part B lacks its known positive or negative")
     if b["informative"] is not any(kp):
         raise Refused("the probe's part B says otherwise than its known positive")
-    differ, of = {}, set()
+    other = "the probe's requests say otherwise than its part B"
+    kp_counts = 0
+    for t, differed in b["kp_cold_warm"].items():
+        cold, warm = _request(rows, f"BK-cold-{t}", "measured", t), _request(rows, f"BK-warm-{t}", "measured", t)
+        if (cold["text_sha256"] != warm["text_sha256"]) is not differed:
+            raise Refused(f"{other}: the known positive on {t}")
+        kp_counts += _drafts(cold) != _drafts(warm)
+    kn_counts = 0
+    for server, same in b["kn_same_predecessor"].items():
+        twin, t = server.replace("B2a-", "B2b-", 1), server.split("-", 2)[2]
+        pred = _request(rows, server, "predecessor")
+        pairs = [(pred, _request(rows, twin, "predecessor", pred["tag"])),
+                 (_request(rows, server, "measured", t), _request(rows, twin, "measured", t))]
+        if all(x["text_sha256"] == y["text_sha256"] for x, y in pairs) is not same:
+            raise Refused(f"{other}: the same predecessor twice on {server}")
+        kn_counts += all(_drafts(x) == _drafts(y) for x, y in pairs)
+    differ, drafts, of = {}, {}, set()
     for arm in B_ARMS:
-        got = [v for k, v in b["readings"].items() if k.split("/")[0] == arm]
-        if not got or any(x[c] is None for x in got for c in B_READ):
+        got = {k.split("/", 1)[1]: v for k, v in b["readings"].items() if k.split("/")[0] == arm}
+        if not got or any(x[c] is None for x in got.values() for c in B_READ):
             raise Refused(f"the probe's part B lacks a reading of {arm}")
-        differ[arm] = [sum(not x[c] for x in got) for c in B_READ]
+        differ[arm] = [sum(not x[c] for x in got.values()) for c in B_READ]
+        drafts[arm] = [0] * len(B_READ)
         of.add(len(got))
+        for t, x in got.items():
+            ref = _request(rows, f"B2a-{arm}-{t}", "measured", t)
+            others = (_request(rows, f"B1-{arm}-{t}", "measured", t), _request(rows, f"B3-{arm}-{t}", "measured", t),
+                      _request(rows, f"B4-{arm}", "measured", t))
+            for i, (c, o) in enumerate(zip(B_READ, others)):
+                if (o["text_sha256"] == ref["text_sha256"]) is not x[c]:
+                    raise Refused(f"{other}: {c} of {arm} on {t}")
+                drafts[arm][i] += _drafts(o) != _drafts(ref)
     if of != {len(kp)}:
         raise Refused("the probe's part B reads other prompts than its known positive")
-    return {"kp": sum(kp), "prompts": len(kp), "kn": sum(kn), "kn_of": len(kn), "differ": differ}
+    return {"kp": sum(kp), "kp_counts": kp_counts, "prompts": len(kp), "kn": sum(kn), "kn_counts": kn_counts,
+            "kn_of": len(kn), "differ": differ, "drafts": drafts}
+
+
+def predecessor_lines(r: dict) -> list[str]:
+    """What predecessor_readings counts, for the output."""
+    out = [f"part B known positive: text differed {r['kp']} of {r['prompts']}, draft counts {r['kp_counts']} of "
+           f"{r['prompts']}", f"part B same predecessor twice: same text {r['kn']} of {r['kn_of']}, same draft counts "
+                             f"{r['kn_counts']} of {r['kn_of']}"]
+    out += [f"part B {a} (cold, other predecessor, file order): text differed {r['differ'][a]}, draft counts "
+            f"{r['drafts'][a]}" for a in B_ARMS]
+    return out
 
 
 def predecessor_paragraph(r: dict) -> str:
     """What the registration says of #34210, from predecessor_readings."""
     n = r["prompts"]
-    rule = (f"differed on {r['kp']} of {n} prompts, so the probe can see a predecessor's effect"
+    rule = (f"it differed on {r['kp']} of {n} prompts, so the probe can see a predecessor's effect"
             if r["kp"] else
-            f"differed on none of {n} prompts, so by the probe's rule, written before it ran, its readings of a "
+            f"it differed on none of {n} prompts, so by the probe's rule, written before it ran, its readings of a "
             "predecessor's effect are reported as uninformative")
-    each = [f"on {x[0]}, {x[1]} and {x[2]} {B_ARMS[a]}" for a, x in ((a, r["differ"][a]) for a in B_ARMS)]
-    counts = ", ".join(each[:-1]) + " and " + each[-1]
-    tail = "" if r["kp"] else " These counts are stated beside that rule, not under it."
+    each = "; ".join(f"{B_ARMS[a]}, in text {x[0]}, {x[1]} and {x[2]} and in counts {y[0]}, {y[1]} and {y[2]}"
+                     for a, x, y in ((a, r["differ"][a], r["drafts"][a]) for a in B_ARMS))
+    tail = "" if r["kp"] else " All of this is stated beside that rule, not under it."
+    t1 = QP.T1
     return ("**A request's predecessor (#34210).** The probe's known positive for it, a cold server against a "
-            f"warmed one with greedy drafts under the issue's reproduction, {rule}. The same predecessor twice gave "
-            f"the same text in {r['kn']} of {r['kn_of']} pairs. Of the {n} prompts, the text differed between a cold "
-            "server and a warmed one, after another predecessor, and between all the prompts before it in the file's "
-            f"order and the one before it alone, {counts}.{tail} In the run every prompt follows the same one in "
-            "every block, the first the warm-up, so KN1 compares texts under one order, and an arm whose text depends "
-            "on its predecessor gives its texts, and rates, for that order.")
+            "warmed one with greedy drafts at depth 2 and the issue's sampling parameters (temperature "
+            f"{t1['temperature']}, top_k {t1['top_k']}, top_p {t1['top_p']}, seed 42, n_probs 1), was read on the "
+            f"text: {rule}. Its draft counts (`draft_n` and `draft_n_accepted`) differed on {r['kp_counts']} of {n}. "
+            f"The same predecessor twice gave the same text in {r['kn']} of {r['kn_of']} pairs and the same draft "
+            f"counts in {r['kn_counts']}. Each of the {n} prompts after the warm-up and the prompt before it was then "
+            "compared with itself on a cold server, after another predecessor, and after all the prompts before it in "
+            f"the file's order. The number that differed, in that order: {each}.{tail} In the run every prompt follows the same one "
+            "in every block, the first the warm-up, so KN1 compares texts under one order. Every MTP arm's accepted "
+            "drafts and rate, and any arm's text that depends on its predecessor, are for the file's order.")
+
+
+# the probe's part C: the arm types at three seeds, and those at seed 42 alone
+C_SEEDS = {"base": (42, 43, 44), "n2": (42, 43, 44), "n2p": (42, 43, 44), "n1": (42,), "n3": (42,), "n3p": (42,)}
+
+
+def probe_coverage(rows: list[dict], prompts: list[str]) -> int:
+    """How many prompts part C sent each of its servers. Refused when the probe sent a task prompt outside the
+    run's, or part C's servers are not C_SEEDS' or did not send the same prompts."""
+    outside = sorted({r["tag"] for r in rows if not r["tag"].startswith("__")} - set(prompts))
+    if outside:
+        raise Refused(f"the probe sent prompts outside the run's {len(prompts)}: {outside[:3]}")
+    got: dict[str, set] = {}
+    for r in rows:
+        if r["server"].startswith("C-") and r["role"] == "measured":
+            got.setdefault(r["server"], set()).add(r["tag"])
+    want = {f"C-{t}-s{s}" for t, seeds in C_SEEDS.items() for s in seeds}
+    if set(got) != want or len({frozenset(v) for v in got.values()}) != 1:
+        raise Refused("the probe's part C is not the servers and seeds the registration names, on the same prompts")
+    return len(next(iter(got.values())))
 
 
 def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = "") -> str:
@@ -513,12 +591,19 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
               "arms"}.get(v["design"], "One 8 x 8 Williams square")
     P = []
     P.append(HEADING)
-    P.append("Registered before any Phase Q data: no Phase Q run or load pilot had taken place when this was "
-             "first committed. Its probe had run (`bench/q_probe.py`), and every planning figure below is printed by "
+    rq = f" and its `requests.jsonl` (sha256 `{v['requests_sha']}`)" if v.get("requests_sha") else ""
+    P.append("Registered before any Phase Q run or load pilot: none had taken place when this was first committed. "
+             "Its probe had run (`bench/q_probe.py`), and every planning figure below is printed by "
              "`analysis/q_predictions.py` from the probe's `summary.json` "
-             f"(sha256 `{probe_sha}`, in `{probe_dir}`) and Phase N's, Phase P's and Phase I's committed records; "
+             f"(sha256 `{probe_sha}`, in `{probe_dir}`){rq} and Phase N's and Phase P's committed records; "
              "`python3 analysis/q_predictions.py --probe <dir> --section` prints this section whole.")
-    P.append("**Why.** Every phase so far sent temperature 0. This file's GGUF sets the server's default sampling "
+    if v.get("probe_prompts"):
+        P.append(f"**What the probe already measured.** Every task prompt it sent is one of the run's "
+                 f"{PROMPTS}. Its part C sent {v['probe_prompts']} of them without speculation and at depth 2 "
+                 "with either drafts at seeds 42, 43 and 44, and at depth 1 and at depth 3 with either drafts at seed "
+                 "42 alone, so the planning figures for depths 1 and 3 come from one seed.")
+    P.append("**Why.** Every phase so far that sent requests sent temperature 0. This file's GGUF sets the server's "
+             "default sampling "
              f"to temperature {t1['temperature']}, top_k {t1['top_k']} and top_p {t1['top_p']}, and llama.cpp adds "
              f"min_p {t1['min_p']}: a request that names no sampling runs with them. This phase asks what MTP gains "
              "there, at which draft depth, and with which draft sampling.")
@@ -546,17 +631,19 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
              "overrunning run finishes, its retry rounds included.")
     P.append("**Rules.** Phase I's crash classes and rule as Phase N applied them, per-request resume and two retry "
              f"rounds. A request unanswered within {NPRED.HANG_S} s while its server lives is a hang. A request counts only "
-             "when its `-lv 4` sampling line is its arm's body's and its server's `/props` gives the file's sampling "
-             "and llama.cpp's other samplers off. A prompt is left out of every comparison of G, R and D if any "
+             "when its `-lv 4` sampling line, which gives no seed, has its arm's temperature and, above 0, top_k, top_p "
+             "and min_p, its row records its arm's body, its server's warm-up line gives the arm's sampling, and its "
+             "server's `/props` gives the file's defaults with llama.cpp's other samplers off. A prompt is left out of every comparison of G, R and D if any "
              f"counted request of arms 1 to {6 if fb else 7} fails Phase A's 32-token or ending rule, and out of KN2 "
              "if a counted request of arm 1 or arm 2 does; a prompt kept needs 5 of 8 blocks (4 of 6), which is "
              "not Phase N's rule (three quarters of the blocks, rounded up); a comparison is judged with at most 10 "
              "prompts left out.")
-    P.append("**Known negatives.** KN1: within each arm, a prompt's texts across the blocks. A request sent in a "
-             "retry round, at a second attempt or on any server after its arm-run's first does not enter it, and "
-             "with it every later request of that arm-run; the runner records each request's standing "
-             "(`kn1_excluded`); so does every request of an arm-run after a stream broken on a live server. At most 1 % of judged "
-             f"pairs may differ, pooled over arms 1 to {6 if fb else 7}"
+    P.append("**Known negatives.** KN1: within each arm, a prompt's texts across the blocks that enter it. A "
+             "request does not enter it when it is sent in a retry round, at a second attempt, on any server after its "
+             "arm-run's first, or after a stream of its arm-run broke on a live server; the runner records each "
+             "request's standing (`kn1_excluded`). An arm's prompt is judged when at least 5 of its 8 blocks (4 of 6) "
+             "enter, and an arm with more than 10 prompts not judged is not judged. At most 1 % of the judged "
+             f"arm-prompt pairs may differ, pooled over the judged arms of 1 to {6 if fb else 7}"
              + ("" if fb else " (arm 8, at temperature 0, has KN3 for its own check)") + ". A real failure "
              "withholds every verdict; an arm that cannot be judged withholds only itself and the comparisons that "
              f"use it. KN2: arm 2 against arm 1 at {KN2_LEVEL}, a closed interval that must contain 1; a failure, or "
@@ -565,12 +652,14 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
                 "depth-2 text, at least 99 % of judged prompts equal; not a gate: a failure voids arm 8's own items "
                 "alone."))
     if fb:
-        P.append(f"**Families.** G at {G_LEVEL}: arms 3 to 6 against arm 1, eligible above {ELIGIBLE}. R: arms 3, 5 "
+        P.append(f"**Families.** G at {G_LEVEL}: arms 3 to 6 against arm 1, each eligible where the lower end of "
+                 f"its interval is above {ELIGIBLE}. R: arms 3, 5 "
                  "and 6 against arm 4, each a one-sided t test of the mean log ratio against ln(1/0.98), "
                  f"Welch-Satterthwaite degrees of freedom; Holm at a family-wise {R_ALPHA} with m {R_M_FALLBACK} "
                  f"fixed, a comparison not judged taking p 1. D at {D_LEVEL_FALLBACK}: D1 arm 6 over arm 4 alone.")
     else:
-        P.append(f"**Families.** G at {G_LEVEL}: arms 3 to 7 against arm 1, eligible above {ELIGIBLE}. R: arms 3, 5, "
+        P.append(f"**Families.** G at {G_LEVEL}: arms 3 to 7 against arm 1, each eligible where the lower end of "
+                 f"its interval is above {ELIGIBLE}. R: arms 3, 5, "
                  "6 and 7 against arm 4, each a one-sided t test of the mean log ratio against ln(1/0.98), "
                  f"Welch-Satterthwaite degrees of freedom; Holm at a family-wise {R_ALPHA} with m {R_M} fixed, a "
                  f"comparison not judged taking p 1. D at {D_LEVEL}: D1 arm 6 over arm 4, D2 arm 7 over arm 5.")
@@ -579,10 +668,22 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
     if activity:
         P.append("**Activity on the host during the probe** (its `HOST_ACTIVITY.txt`). " + activity.strip())
     P.append("**Decision.** For requests at the file's default sampling: among the alternatives Holm shows more "
-             "than 2 % faster that are eligible in G, the one with the highest estimate; else depth 2 with greedy "
-             "drafts if eligible; else the eligible arm with the highest estimate; else no speculation. Equal "
+             "than 2 % faster that are eligible in G, the one with the highest estimate in G, against arm 1; else depth "
+             "2 with greedy drafts if eligible; else the eligible arm with the highest estimate in G; else no "
+             "speculation. Equal "
              "estimates go to the first in R's order (arms 3, 5, 6, 7). With the verdicts withheld, or arm 4 not "
              "judged, the setting is unchanged and no decision is made.")
+    P.append("**No verdicts.** `analysis/q_report.py` computes none from a run Phase N's rule above would refuse, "
+             "from one without a load pilot that passed at the run's commit with no tracked file modified, without "
+             "the clock offsets zeroed for the run and restored after it, without the kernel log read, with a stop "
+             "marker, or where one reason keeps half or more of the square's first answered attempts, a baseline's "
+             "among them, from counting.")
+    P.append("**Scoring.** A range holds when the comparison's estimate, rounded half up to two decimals, lies within "
+             "it, ends included; \"more than 1 % faster\" holds when the comparison is eligible; a D direction when "
+             "D's verdict is it; R, where the setting is predicted to stay, when the decision is depth 2 with greedy "
+             "drafts. A known negative is scored on its own status unless the run's build or files are not the "
+             "registered ones; any other prediction is not scored when the verdicts are withheld or its comparison "
+             "is not judged.")
     lines = ["**Predictions.** Each range is the probe's centre times exp(+/- (1.96 sqrt(se_probe^2 + se_run^2) + "
              f"s)), with s {ses['s']:.4f} the difference of Phase N's and Phase P's depth-2 gains on identical text; "
              "a direction, or the setting, is predicted where its probability is at least 0.8 at both ends of every "
@@ -622,7 +723,9 @@ def main(argv: list[str]) -> int:
         ses, tm = sessions(), times()
         v = figures(summary, ses, tm)
         if "B" in summary:
-            v["B"] = predecessor_readings(summary["B"])
+            rq, v["requests_sha"] = read_requests(d)
+            v["B"] = predecessor_readings(summary["B"], rq)
+            v["probe_prompts"] = probe_coverage(rq, run_prompts())
         elif "fixture" not in summary:
             raise Refused("the probe's summary has no part B")
     except Refused as e:
@@ -633,7 +736,11 @@ def main(argv: list[str]) -> int:
         note = d / "HOST_ACTIVITY.txt"
         sys.stdout.write(section(v, ses, sha, rel, note.read_text(encoding="utf-8") if note.is_file() else ""))
     else:
-        sys.stdout.write("\n".join(labelled(v, ses, sha)) + "\n")
+        extra = []
+        if v.get("B"):
+            extra = [f"probe requests sha256: {v['requests_sha']}", f"probe part C prompts: {v['probe_prompts']}",
+                     *predecessor_lines(v["B"])]
+        sys.stdout.write("\n".join(labelled(v, ses, sha) + extra) + "\n")
         arms = [a for a, _ in ARMS] if v["time"]["choice"][0] != "6 arms" else \
             [a for a, _ in ARMS if a not in FALLBACK_DROP]
         for i, rw in enumerate(schedule(arms)):

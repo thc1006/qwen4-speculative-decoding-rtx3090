@@ -303,6 +303,15 @@ class TheQPilotControl(unittest.TestCase):
                     d, a, lambda r: r["servers"][0]["log_sampling_warmup"].update({k: 0.5 if k == "temp" else 21})),
                     f"{arm} rep0 instance 1: its warm-up's sampling line, as the runner recorded it, is not its arm's")
 
+    def test_the_sampling_line_recorded_on_each_row(self):
+        for arm in ARMS:
+            key, value = ("temp", 0.5) if arm in T0 else ("top_k", 21)
+            for edit, why in ((lambda r, k=key, v=value: r["rows"][1]["log_sampling"].update({k: v}), f"{key} "),
+                              (lambda r: r["rows"][1].update(log_sampling=None), "no sampler params line")):
+                with self.subTest(arm=arm, why=why):
+                    self.fails(lambda d, a=arm, e=edit: self.kit.edit(d, a, e),
+                               f"its sampling line, as the runner recorded it on the row, is not its arm's: {why}")
+
     def test_every_sampling_default_of_props(self):
         for key, val in (("repeat_penalty", 1.1), ("presence_penalty", 0.5), ("dry_multiplier", 0.8),
                          ("xtc_probability", 0.5), ("typical_p", 0.9), ("top_n_sigma", 1.0), ("mirostat", 2),
