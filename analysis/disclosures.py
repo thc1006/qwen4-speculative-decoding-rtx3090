@@ -949,8 +949,9 @@ def appendix_texts() -> dict[str, str]:
              "earlier phase and a review of it. Each fact names its source. The operator's session logs are the Claude "
              "Code transcripts of the host's sessions, kept on the host and not in this repository; what they say "
              "cannot be checked from the repository. Their counts and times are `docs/session_activity.json`, which "
-             "`analysis/session_activity.py` makes from them; SSH logins and system jobs are "
-             "`docs/host_journal.json`, which `analysis/host_journal.py` makes from the host's journal."),
+             "`analysis/session_activity.py` makes from them; SSH logins, system jobs, VS Code Server's version "
+             "checks, downloads, extension hosts and agent-host lines, and apt's transactions are `docs/host_journal.json`, which `analysis/host_journal.py` makes from the host's "
+             "journal, VS Code Server's logs and apt's history."),
         "\n".join(para(x, initial="- ", indent="  ") for x in host_activity())])
     return out
 
@@ -970,7 +971,12 @@ K_REPORT_MERGE = ("240baed", "2026-12-15T08:19:42+08:00")
 # what the operator's session logs show and analysis/session_activity.py does not count: the command of L1's first
 # override, and M's tool call
 SESSION = {"L1": "a call to GitHub's API", "M": "read the last lines of the chain's log with `tail`",
+           "idle session": ("that session's transcript has no timestamped record after 01:10 on 12-03, though "
+                            "metadata was written to it later, as L3's and A's sections say"),
+           "claude update": "a version of 313 MB was written at 04:53 on 12-15, between Phase K's run and Phase N's",
            "L1 shells": ("a loop that tried an SSH connection to another machine between sleeps of 5 to 30 s",
+                         "a command that ran this repository's unit tests `tests.test_harness_invariants`, started in "
+                         "the foreground and then moved to the background by the operator",
                          "a 300 s sleep and then pings")}
 # the runs whose tool calls are in their own sections or errata
 OWN_SECTIONS = ("l2_20261205_012903", "f1_20261207_163236", "g1_20261208_110258")
@@ -1003,6 +1009,63 @@ def journal() -> dict:
              and all(lo <= t <= hi for _, t in v["system"]), f"{run}: the journal record")
         need(v["cron"] == 0 and v["user_services"] == 0, f"{run}: cron or a user service ran")
     return runs
+
+
+def engram_pp512() -> list[tuple[str, str, float, bool]]:
+    """L1's engram block: each llama-bench run's start and end (index.tsv), its pp512 mean, tok/s, and whether it
+    ran with `-lzm off` (the table mapped and prefetched at load; the L1 addendum: not copied into memory)."""
+    out = []
+    run = RES / "l1_20261205_004021"
+    for x in (y.split("\t") for y in (run / "index.tsv").read_text(encoding="utf-8").splitlines()[1:]):
+        if x[0].isdigit() and x[1] == "engram":
+            got = [json.loads(y) for y in (run / f"{int(x[0]):03d}_engram_r{x[2]}_{x[3]}.jsonl").read_text(
+                encoding="utf-8").splitlines()]
+            (pp,) = [r["avg_ts"] for r in got if r["n_prompt"] == 512 and r["n_gen"] == 0]
+            out.append((x[5][5:19].replace("T", " "), x[6][5:19].replace("T", " "), pp, " -lzm off " in x[7]))
+    return out
+
+
+def h_download() -> dict:
+    """Phase H's requests running while its run's VS Code Server download was (docs/host_journal.json), each against
+    the same arm's requests of the same prompt in its other repeats."""
+    got = journal()["h1_20261209_021336"]["vscode_downloads"]
+    need(len(got) == 1, "H's measured part has not one VS Code Server download")
+    (a, b, size), = got
+    wall = lambda c: datetime.strptime(f"2026-{c}", "%Y-%m-%d %H:%M:%S").replace(tzinfo=SA.TZ).timestamp()
+    lo, hi = wall(a), wall(b) + 1  # the log's stamps are to the second
+    res = {k: c["res"] for k, c in cells("H").items() if c["ok"]}
+    hit = sorted(((r["t_start"] + d["servers"][0]["wall_offset"], r["t_end"] + d["servers"][0]["wall_offset"], k, r)
+                  for k, d in res.items() for r in d["rows"]
+                  if r["t_start"] + d["servers"][0]["wall_offset"] < hi
+                  and r["t_end"] + d["servers"][0]["wall_offset"] > lo), key=lambda x: x[0])
+    need(len(hit) == 3 and len({k for _, _, k, _ in hit}) == 1 and hit[0][0] < lo <= hit[1][0]
+         and hit[1][1] <= hi < hit[2][1], "the download's requests are not one's end, one whole and one's start")
+    arm, blk = hit[0][2]
+    others = [d for (a2, b2), d in res.items() if a2 == arm and b2 != blk]
+    need(len(others) == 5, "the arm's other repeats")
+    rate = lambda r: r["predicted_n"] / r["predicted_ms"]
+    out = []
+    for _, _, _, r in hit:
+        same = [next(x for x in d["rows"] if x["tag"] == r["tag"]) for d in others]
+        out.append((100 * (1 - rate(r) / statistics.median(map(rate, same))), r["prompt_ms"],
+                    min(x["prompt_ms"] for x in same), max(x["prompt_ms"] for x in same)))
+    need(all(x[0] > 0 for x in out), "a request running during H's download was not below its prompt's median")
+    return {"arm": arm, "block": blk, "from": a, "to": b, "bytes": size, "requests": out}
+
+
+def second_claude(env: dict) -> list[str]:
+    """The runs whose two process snapshots each record two `claude` processes, one of them the same one, started on
+    11-26 by its age at the first snapshot (`env`: each run's env.txt time)."""
+    pids = {}
+    for run in SA.RUNS:
+        if (RES / run / "ps_start.txt").exists():
+            got = [dict((int(p), int(t)) for p, t in re.findall(
+                r"^ *(\d+) +\d+ +(\d+) +[0-9.]+ claude$", (RES / run / f).read_text(encoding="utf-8"), re.M))
+                   for f in ("ps_start.txt", "ps_end.txt")]
+            old = [p for p in got[0] if len(got[0]) == 2 and f"{env[run] - timedelta(seconds=got[0][p]):%m-%d}" == "11-26"
+                   and p in got[1] and len(got[1]) == 2]
+            pids[run] = old
+    return sorted((r for r, v in pids.items() if v), key=lambda r: env[r])
 
 
 def label(run: str) -> str:
@@ -1063,7 +1126,7 @@ def host_activity() -> list[str]:
             for run in order if run in names]
     need(all(len({t[:5] for t in s[run]["session_texts"]}) == 1 for run in names), "a run's messages on two days")
     shells = by["l1"].get("background", [])
-    need([x["kind"] for x in shells] == ["shell", "shell"]
+    need([x["kind"] for x in shells] == ["shell", "shell", "shell"]
          and all(x["started"] < by["l1"]["start"] < x["ended"] for x in shells)
          and [run for run, v in s.items() if v.get("background")] == ["l1_20261205_004021"], "the background tasks")
     own = {label(run): [(x["what"], x["part"]) for x in v["own_requests"]] for run, v in s.items()
@@ -1075,6 +1138,38 @@ def host_activity() -> list[str]:
     need(logged[:2] == pair and jn[pair[0]]["logins"] == jn[pair[1]]["logins"] and len(jn[pair[0]]["logins"]) == 1,
          "L1 and L2's one login")
     (one_a, one_b), = jn[pair[0]]["logins"]
+    need(one_b is not None, "L1 and L2's login did not close")
+    need(jn[pair[0]]["remote_logins"] == [one_a] and jn[pair[1]]["remote_logins"] == [one_a]
+         and all(not jn[run]["remote_logins"] for run in logged[2:]), "the VS Code Remote logins")
+    hosts = {run: jn[run]["extension_hosts"] for run in order if jn[run]["extension_hosts"]}
+    need(list(hosts) == pair and hosts[pair[0]] == hosts[pair[1]] and len(hosts[pair[0]]) == 1,
+         "a VS Code extension host in another run")
+    (ext_a, ext_b, exts, inside), = hosts[pair[0]]
+    need(ext_b is not None and not inside and {"GitHub.copilot-chat", "vscode.git", "GitHub.vscode-pull-request-github",
+                                               "Anthropic.claude-code"} <= set(exts),
+         "L1 and L2's extension host activated an extension while measured, or not these")
+    agent = {run: jn[run]["agent_host"] for run in order if jn[run]["agent_host"]}
+    need(list(agent) == [pair[0]] and len(agent[pair[0]]) == 1 and agent[pair[0]][0][1] == agent[pair[0]][0][2],
+         "VS Code's agent host wrote in another run, or another line")
+    ((said_at, said_lines, _),) = agent[pair[0]]
+    eng = engram_pp512()
+    first = eng[0]
+    need(len(eng) == 8 and first[2] == min(x[2] for x in eng) and shells[1]["started"] < first[0]
+         and first[1] < shells[1]["ended"], "L1's first run and the shell that ran the tests")
+    off = [x for x in eng if x[3]]
+    need(len(off) == 4 and off[0] == first and [x[2] for x in off] == sorted(x[2] for x in off)
+         and shells[1]["ended"] < off[1][0], "L1's `-lzm off` runs")
+    checked = [label(run) for run in order if jn[run]["vscode_checks"]]
+    need("A" in checked and "L3" in checked, "the VS Code server's checks")
+    down = [run for run in order if jn[run]["vscode_downloads"]]
+    need(down == ["h1_20261209_021336"], "a VS Code Server download in another run")
+    h = h_download()
+    got = [(run, p) for run in order for p in jn[run]["packages"]]
+    need([(run, p[2]) for run, p in got] == [("j1_20261213_055404", ["upgrade libunbound8"])], "apt's transactions")
+    (up_a, up_b, _), = [p for _, p in got]
+    idle = second_claude({run: SA.window(run)[1] for run in SA.RUNS if (RES / run / "ps_start.txt").exists()})
+    need([label(r) for r in idle] == ["D1", "D2", "D3", "E", "F", "G", "H", "M", "I", "J", "K", "N"],
+         "the runs whose snapshots record the idle session")
     logins = [f"L1 and L2 (one login, open from {hm(one_a)} to {hm(one_b)} on {one_a[:5]})"]
     logins += [f"{label(run)} ({len(jn[run]['logins'])})" for run in logged[2:]]
     early = [label(run) if label(run) not in ("J", "K", "N") else label(run) + "1"
@@ -1096,11 +1191,17 @@ def host_activity() -> list[str]:
         f"during a measurement (the first, at {hm(a1['override_first'])}, {SESSION['L1']}), and "
         f"ran {by['l1']['agents']} subagents, which made {g1['n']} tool calls from {hm(g1['first'])} to "
         f"{hm(g1['last'])}. llama-bench ran with `-t 12`, every vCPU, in {t12} of its {len(l1)} runs, and the threads "
-        f"block's other {len(l1) - t12} with {listed(str(x) for x in others[::-1])} threads (`index.tsv`). Two "
+        f"block's other {len(l1) - t12} with {listed(str(x) for x in others[::-1])} threads (`index.tsv`). Three "
         "background shells the session had started before the run were still running in it: one from "
-        f"{hm(shells[0]['started'])} to {hm(shells[0]['ended'])}, {SESSION['L1 shells'][0]}, and one from "
-        f"{hm(shells[1]['started'])} to {hm(shells[1]['ended'])}, {SESSION['L1 shells'][1]}. L1's figures were "
-        "measured with this activity on the host.",
+        f"{hm(shells[0]['started'])} to {hm(shells[0]['ended'])}, {SESSION['L1 shells'][0]}; one from "
+        f"{hm(shells[1]['started'])} to {hm(shells[1]['ended'])}, {SESSION['L1 shells'][1]}; and one from "
+        f"{hm(shells[2]['started'])} to {hm(shells[2]['ended'])}, {SESSION['L1 shells'][2]}. L1's first llama-bench "
+        f"run, from {hm(first[0])} to {hm(first[1])}, fell inside the second of these; its pp512, "
+        f"{first[2]:,.0f} tok/s, was the lowest of the engram block's eight. The block's other three runs with the "
+        "same arguments (`-lzm off`, the table mapped and prefetched at load, not copied into memory) gave "
+        f"{listed(f'{x[2]:,.0f}' for x in off[1:])} tok/s, rising in order, "
+        "the first of them after that shell had ended, so how much of the first's shortfall the shell caused is not "
+        "identified. L1's figures were measured with this activity on the host.",
         "F: its section says what the owner's SSH sessions ran is not recorded. Its `ps_start.txt` records `btop` "
         f"(pid {btop[0][0]}) under one session's shell, {btop[0][2]} s old at that snapshot, and `ps_end.txt` records "
         "none; how long btop ran, and whether it queried the card through NVML, is not recorded.",
@@ -1131,21 +1232,43 @@ def host_activity() -> list[str]:
         "operator's session logs the session posted messages, and made no tool call, during "
         f"{listed(said)}, each within a minute of a prompt the operator entered.",
         "SSH logins (`docs/host_journal.json`): the owner's account, by public key, had logins open during the "
-        f"measured parts of {listed(logins)}; what ran in them is not recorded. B's and F's sections mention "
+        f"measured parts of {listed(logins)}; the one of L1 and L2 was a VS Code Remote connection (a log directory "
+        "of the VS Code server on the host is stamped within 60 s of its start), whose extension host, with Copilot "
+        f"Chat, Git, GitHub Pull Requests and Claude Code among its extensions, was up from {hm(ext_a)} to "
+        f"{hm(ext_b)} and activated no extension while either was measured (the server's logs on the host); the "
+        f"server's agent-host log of that connection holds {said_lines} lines at {hm(said_at)}, inside L1, each saying "
+        "it deferred passive chat metadata; what ran in any of these logins, that one's terminals and already-active extensions included, is not recorded. B's "
+        "and F's sections mention "
         f"theirs; F's ten are the {len(jn['f1_20261207_163236']['logins'])} here and one of its preflight. Logins "
         f"were also open during the preflights of {listed(early)} and closed before the measured part.",
         "System jobs (the same record): the system manager started these services in measured parts: "
-        f"{'; '.join(jobs)}. E's and F's sections mention theirs. No cron command and no service of the user's "
-        "manager ran in any measured part.",
+        f"{'; '.join(jobs)}. E's and F's sections mention theirs. In no measured part did cron run a command or the "
+        f"user's manager start a service, and apt, by its history, upgraded `libunbound8` in J's, from {hm(up_a)} to {hm(up_b)}.",
+        "VS Code: the host runs the VS Code server's agent host, whose update check Phase A's section records inside "
+        "that run. By its log (in the same record), a check fell in the measured parts of "
+        f"{listed(checked)}; L3's section, which names two processes as working unasked, does not name it. H's check "
+        f"found a new server: {h['bytes']:,} bytes were downloaded and installed from {hm(h['from'])} to "
+        f"{hm(h['to'])} on {h['from'][:5]}, while `{h['arm']}__rep{h['block']}.json`'s requests ran, across the end of "
+        "one request, the whole of the next and the start of a third. Their decode rates were "
+        f"{listed(f'{x[0]:.2f}' for x in h['requests'])} % below the medians of the same prompts' in the arm's other "
+        f"five repeats, and the second's prompt took {h['requests'][1][1]:.0f} ms against {h['requests'][1][2]:.0f} "
+        f"to {h['requests'][1][3]:.0f} ms in those.",
+        "Claude Code: D1 to N1's process snapshots (`ps_start.txt`, `ps_end.txt`) each record two `claude` "
+        "processes, one of them open since 11-26, the start L3's section gives for the idle session in another "
+        f"directory, so it ran through every earlier run as well; {SESSION['idle session']}. Claude Code also updates "
+        f"itself on this host ({SESSION['claude update']}) and keeps only its newest versions, so whether it fetched "
+        "one inside a measured part cannot be told.",
         f"K: `analysis/k_report.py` changed after the run ended at {k_end[11:19]} on {k_end[5:10]} (`RUN_COMPLETE`), "
         f"in {listed(f'{c} at {t[11:19]}' for c, t in K_REPORT_COMMITS)} (git's committer dates); by the operator's "
         "session logs, no session or subagent output showed k1's data between the run's end and the report's merge "
         f"at {K_REPORT_MERGE[1][11:19]} on {K_REPORT_MERGE[1][5:10]}; what was read outside those sessions is not "
         "recorded.",
-        "The diagnostic replays under `results/diag` are not among these runs, and this appendix does not list what "
-        "ran during them.",
-        "The tool calls during L2, F and G are in their own sections or errata, and the session logs show no tool "
-        f"call during any other of the {len(s)} runs `docs/session_activity.json` lists; of the background tasks "
+        "The pilots, Phase M's smoke test among them (`results/pilot`), the diagnostic replays under `results/diag` and "
+        "the runs under `results/set_aside` are not among these runs, and this appendix does not list what ran during "
+        "them.",
+        "The tool calls during L2, F and G are in their own sections or errata, those during L1, J1, K1, M and N1 are "
+        f"above, and the session logs show no tool call during any other of the {len(s)} runs "
+        "`docs/session_activity.json` lists; of the background tasks "
         "whose end they record, none ran in the measured part of any run but L1's; the two shell loops of Phase D's "
         "erratum, which ran during phases up to D3, are not among them.",
     ]
@@ -1814,10 +1937,12 @@ def texts() -> dict[str, str]:
              f"Weighted by tokens, depth 4 in Phase M ran at {f4(p42)} of depth 2 (95 % bootstrap over prompts: {f4(lo42)} to "
              f"{f4(hi42)}), where the per-prompt figure, {f4(g42)}, separated neither; depth 2 has the highest "
              "figure weighted by tokens in both phases, so the depth chosen is the same by either measure.",
-             "The registrations fixed the per-prompt measure for one request at a time, and the README quotes it "
-             "unless it says \"weighted by tokens\" or \"pooled over tokens\".",
-             "With requests in flight (Phase D3's last row and Phase P's F1 to F4) the unit is the arm-run: the "
-             "server's rate while it was full, its ratio to no speculation's averaged over blocks."),
+             "The registrations fixed the per-prompt measure for llama-server with one request at a time; where the "
+             "README gives a ratio of two settings' decode rates from llama-server by another measure, it says so: "
+             "weighted by tokens, pooled over tokens, per request or per request pair.",
+             "For Phase P's F1 to F4, and for the last row of Phase D's table, its figure at one request in flight "
+             "included, the unit is the arm-run: the server's rate while it was full, its ratio to no speculation's "
+             "averaged over blocks."),
         para("**Intervals.** An interval of a ratio over prompts comes from two terms: how the ratio varies between "
              "prompts, read as a sample of prompts like them, and how it varies between blocks. The intervals with "
              "requests in flight, Phase D3's and Phase P's F1 to F4, are over blocks alone, the arm-run the unit, "
@@ -1885,7 +2010,8 @@ def texts() -> dict[str, str]:
     out["README.md, not covered: length"] = para(
         "Responses of one length. Within a response MTP was fastest at the start: in Phase I, over the same "
         f"responses of 512 tokens or more, tokens 257 to 512 ran at {listed([f4(x) for x in dep_pos])} of the rate "
-        f"over tokens 2 to 64 at depths 1 to 4, and at {f4(base_pos)} without speculation.",
+        f"over tokens 2 to 64 at depths 1 to 4, and at {f4(base_pos)} without speculation (each rate pooled over those "
+        "responses).",
         "So a setting whose responses stop sooner, or a set of prompts with shorter responses, shows a larger gain: "
         "in Phase M, on the prompts at which every response of a depth and of no speculation ran to 512 tokens, the "
         f"new file ran at {listed([f4(cs[n][0]) for n in cs])} times the rate without speculation at depths 1 to 5, "
@@ -1929,7 +2055,7 @@ def texts() -> dict[str, str]:
         f"speculation crashed, and {cr['A']['retried']} of Phase A's {cr['A']['complete']} complete cells and "
         f"{cr['F']['retried']} of Phase F's {cr['F']['complete']} were answered by such a run. The prompts a "
         f"crashed arm-run had answered ran at {f4(min(geos))} to {f4(max(geos))} of its rerun's rate on the same "
-        "prompts, by phase; a cell with no complete arm-run was left out.",
+        "prompts, by phase (geometric means over requests); a cell with no complete arm-run was left out.",
         f"With the clock offsets a setting did not always repeat its own text: {rt['offsets'][0]} of "
         f"{rt['offsets'][1]:,} requests in Phases A to F, one at a time, differed from their setting's most common "
         f"text for the prompt, and none of {rt['stock'][1]:,} at stock clocks in Phases G to K. The prompt sets "
@@ -1963,12 +2089,14 @@ def texts() -> dict[str, str]:
         f"three depths), and Phase H's, {hm.group(2)}, one-sided 97.5 %. At one-sided 97.5 % Phase A's bound "
         f"would be {f4(h_a)}, still above 0.98.")
     out["README.md, the estimator in what it found"] = para(
-        "Every ratio below from llama-server with one request at a time is a mean over prompts, each prompt "
-        "weighing the same, but Phase K's energy ratios, each the ratio of two arm-runs' energy per token in a "
-        "pass, averaged over passes; with requests in flight, in Phase P, it is a mean over blocks of each block's ratio "
-        "of the servers' rates while they were full, and F3 and F4 divide it by the same arms' ratio at one in "
-        "flight over the whole arm-run; Phase B's are llama-bench's. Weighted by tokens, the MTP figures of Phases M and "
-        "I are lower ([estimator](#how-the-measurements-are-made)).")
+        "In this section, a ratio of one setting's decode rate to another's, from llama-server with one request at a "
+        "time, is a mean over prompts, each prompt weighing the same. With requests in flight, in Phase P, it is a "
+        "mean over blocks of each block's ratio of the servers' rates while they were full, and F3 and F4 divide it by "
+        "the same arms' ratio at one in flight over the whole arm-run. Phase B's and L2's figures are llama-bench's. "
+        "Ratios of other quantities are not all such means: K's energy ratios average over passes each pass's ratio "
+        "of two arm-runs' energy per token, and G's prompt-time ratios are of mean prompt times over all "
+        "requests. Weighted by tokens, the MTP figures of Phases M and I are lower "
+        "([estimator](#how-the-measurements-are-made)).")
     fam = re.findall(r"^\| (T\d|F\d): [^|]*\| (\S+) \| (\d+) \|",
                      (ROOT / "analysis" / "p_report_p1_20261218_092059.md").read_text(encoding="utf-8"), re.M)
     need([(f, pr != "-") for f, pr, _ in fam] == [("T1", True), ("T2", True), ("T3", True), ("F1", False),

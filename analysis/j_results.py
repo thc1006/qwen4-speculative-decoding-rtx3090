@@ -821,7 +821,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"| [J]({ANCHOR}) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new "
         f"file at depth 2 or 3? | Yes, to the new file at depth {JR.DEPTH[N2]}: the old file at depth 1 was shown "
         f"more than 2 % slower than depths 2 and 3 at {mid_s} and {top_s} tokens ({listed(pair(O1, N2, 'question 1'))} "
-        "of depth 2); Phase A's form, untested, gave depth 2. At depth 1 the new head was not shown faster or "
+        "of depth 2, over each prompt's first k tokens, the fewest any streamed arm generated for it); Phase A's "
+        "form, untested, gave depth 2. At depth 1 the new head was not shown faster or "
         "slower. |")
     out["README.md, Phase G's setting"] = para(
         "Depth 2's estimate was above depth 1's at every length, 1.0650 times at 1,024 and 1.0408 at 113,664.",
@@ -848,10 +849,13 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "Each phase's comparisons ran in one session. Phase A was repeated whole, as A2, a day later; Phase P's "
         f"T2 ran Phase N's Qwen4 comparison at depth 2 again {WORDS_J[tw['days']]} days later, on the same build, "
         f"file and {tw['prompts']} prompts (T2 is read over {tw['t2_prompts']} of them), in a square with "
-        f"{WORDS_J[tw['others']]} other arms; and Phase D2's thinking-off ratios set beside Phase A's with thinking "
-        "on, Phase M's old-file arms against Phase H's run of them, Phase I's first 512 tokens against Phase M's run, and Phase "
-        "J's baseline and old file at depth 1 against Phase G's runs of them, on another build, compare two "
-        "sessions.", initial="- ", indent="  ")
+        f"{WORDS_J[tw['others']]} other arms. Other comparisons set the figures of two sessions side by side, among "
+        "them Phase D2's thinking-off ratios beside Phase A's with thinking on, Phase G's retention at long context "
+        "beside Phase B's, Phase H's depths beside Phase A's, Phase M's old-file arms beside Phase H's run of them, "
+        "Phase I's first 512 tokens beside Phase M's run, Phase J's baseline and old file at depth 1 beside Phase G's "
+        "runs of them, on another build, and Phase J's long-context figures beside Phase M's on short prompts.",
+        initial="- ",
+        indent="  ")
     out["README.md, not covered: long prompts"] = para(
         "Long prompts only in Phases G and J: four novels and four sets of llama.cpp source files, up to 113,659 "
         "tokens, with an f16 K/V cache, MTP at depths 1 and 2 in Phase G and, in Phase J, the old file at depth 1 "

@@ -40,14 +40,16 @@ a274a3948, from Phase H also with #33778.
 
 ## What it found
 
-Every ratio below from llama-server with one request at a time is a mean over
-prompts, each prompt weighing the same, but Phase K's energy ratios, each the
-ratio of two arm-runs' energy per token in a pass, averaged over passes; with
-requests in flight, in Phase P, it is a mean over blocks of each block's ratio
-of the servers' rates while they were full, and F3 and F4 divide it by the
-same arms' ratio at one in flight over the whole arm-run; Phase B's are
-llama-bench's. Weighted by tokens, the MTP figures of Phases M and I are lower
-([estimator](#how-the-measurements-are-made)).
+In this section, a ratio of one setting's decode rate to another's, from
+llama-server with one request at a time, is a mean over prompts, each prompt
+weighing the same. With requests in flight, in Phase P, it is a mean over
+blocks of each block's ratio of the servers' rates while they were full, and
+F3 and F4 divide it by the same arms' ratio at one in flight over the whole
+arm-run. Phase B's and L2's figures are llama-bench's. Ratios of other
+quantities are not all such means: K's energy ratios average over passes each
+pass's ratio of two arm-runs' energy per token, and G's prompt-time ratios are
+of mean prompt times over all requests. Weighted by tokens, the MTP figures of
+Phases M and I are lower ([estimator](#how-the-measurements-are-made)).
 
 - **With MTP speculative decoding, responses decoded faster at draft depths 1
   to 4.** On MT-Bench's first turns, decoding ran 1.31 times as fast as
@@ -215,7 +217,7 @@ llama-bench's. Weighted by tokens, the MTP figures of Phases M and I are lower
 | [H](#h-33778-and-the-draft-depth-on-new-prompts) | Does #33778 change MTP, and which depth should later phases use? | #33778 multiplied MTP's ratio to no speculation by 1.0116 at depth 2; at depth 1, no change shown. Depth 2 chosen on both builds; later phases use #33778 at depth 2 for one request at a time, with thinking on, on prompts below 65,536 tokens. |
 | [M](#m-the-mtp-head-of-2026-12-07) | Do Qwen's MTP weights of 2026-12-07 change MTP, and at which depth? | New head against old: 0.9868 at depth 1, 1.0348 at depth 2, 1.1157 at depth 3. Depth 2 chosen, not shown more than 2 % slower than depth 3; later phases use the new file at depth 2 for one request at a time, the depth-1 settings the old file at depth 1. |
 | [I](#i-mtp-depth-on-responses-of-up-to-2048-tokens) | Does depth 2 hold when responses run to 2,048 tokens, and does MTP's gain change past 512 tokens? | Depth 2 holds: not shown more than 2 % slower than depth 1, 3 or 4 on either set. Tokens 513 to 1,024: no change shown at 21 to 24 prompts; tokens 1,025 to 2,048 not judged (6 to 8 prompts). |
-| [J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new file at depth 2 or 3? | Yes, to the new file at depth 2: the old file at depth 1 was shown more than 2 % slower than depths 2 and 3 at 65,536 and 113,664 tokens (0.9027 and 0.8973 of depth 2); Phase A's form, untested, gave depth 2. At depth 1 the new head was not shown faster or slower. |
+| [J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new file at depth 2 or 3? | Yes, to the new file at depth 2: the old file at depth 1 was shown more than 2 % slower than depths 2 and 3 at 65,536 and 113,664 tokens (0.9027 and 0.8973 of depth 2, over each prompt's first k tokens, the fewest any streamed arm generated for it); Phase A's form, untested, gave depth 2. At depth 1 the new head was not shown faster or slower. |
 | [K](#k-the-power-limit-decode-rate-and-board-energy) | How do the decode rate and the board's energy per token change with the power limit, and does depth 2 hold under a cap? | Depth 2 holds on the rate and on the energy at 420, 350, 280, 250 and 220 W. At 220 W the arms kept 0.8843 to 0.9003 of their rate at 420 W and took 0.6487 to 0.6898 of their energy per token (NVML's readings, ratios only). No setting changes. |
 | [N](#n-qwen4-against-qwen36-on-one-build) | How does Qwen4's file compare with Qwen3.6's, each without speculation and with MTP, on one build? | Qwen4's file decodes slower: 0.7583 of Qwen3.6's decode rate without speculation and 0.7223 at depth 2, both models' setting, each over its own responses (median 1,246 to 1,436 tokens for Qwen3.6, 590 to 639 for Qwen4); Qwen4's MTP gain is smaller (0.9525). These files, this host and build; no setting changes. |
 | [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests in flight? | Larger with thinking off: 1.5037 against 1.4567 with thinking on, a ratio of 1.0323, each gain over its own state's text. With requests in flight depth 2 stays faster, 1.2252 at two and 1.1873 at four while the server is full; those gains are 0.8942 and 0.8665 of the gain at one, which is read over the whole arm-run. The new file at depth 2 on Phase N's build; no setting changes. |
@@ -849,17 +851,18 @@ Described, not judged: tokens a step and rates fell after window 1 at every
 depth, and more at the deeper depths. At depth 2, tokens a step went from
 2.371 in window 1 to 2.085 and 2.108, and at depth 4 from 3.091 to 2.551 and
 2.449. Against depths 3 and 4, depth 2 ran at 0.9886 and 0.9954 in window 1,
-1.0400 and 1.0791 in window 2 and 1.0268 and 1.0918 in window 3. These compare
-different requests: window 1 holds every response, windows 2 and 3 only the
-156 to 168 and 36 to 60 of each arm's 600 that ran that far, so the change is
-confounded with the kind of prompt, as the registration says. On the 21
-prompts at which depths 2 and 3 both reached 1,024 tokens in every block,
-depth 2 against depth 3 was 1.0385 in window 1 and 1.0400 in window 2, a
-change of 1.0014 (95 %: 0.9652 to 1.0390), and on the 23 at which depths 2 and
-4 did, depth 2 against depth 4 was 1.0485 and 1.0791, a change of 1.0292
-(95 %: 0.9862 to 1.0741); within the same responses, those question 2 read,
-tokens a step in window 2 were 0.9909, 0.9932, 0.9800 and 0.9793 of window 1's
-at depths 1 to 4
+1.0400 and 1.0791 in window 2 and 1.0268 and 1.0918 in window 3 (geometric
+means of ratios over request pairs). These compare different requests: window
+1 holds every response, windows 2 and 3 only the 156 to 168 and 36 to 60 of
+each arm's 600 that ran that far, so the change is confounded with the kind of
+prompt, as the registration says. On the 21 prompts at which depths 2 and 3
+both reached 1,024 tokens in every block, depth 2 against depth 3 was 1.0385
+in window 1 and 1.0400 in window 2, a change of 1.0014 (95 %: 0.9652 to
+1.0390), and on the 23 at which depths 2 and 4 did, depth 2 against depth 4
+was 1.0485 and 1.0791, a change of 1.0292 (95 %: 0.9862 to 1.0741); within the
+same responses, those question 2 read, tokens a step in window 2 were 0.9909,
+0.9932, 0.9800 and 0.9793 of window 1's at depths 1 to 4, each the ratio of
+two means over those responses
 ([erratum](PREREGISTRATION.md#erratum-to-phase-is-results-what-the-windows-compare-2026-12-15)).
 
 By kind of prompt (geometric means of per-request ratios, described, not
@@ -1253,11 +1256,14 @@ part as 150 to 340 tokens at once was not counted.
 - Each phase's comparisons ran in one session. Phase A was repeated whole, as
   A2, a day later; Phase P's T2 ran Phase N's Qwen4 comparison at depth 2
   again two days later, on the same build, file and 100 prompts (T2 is read
-  over 92 of them), in a square with six other arms; and Phase D2's
-  thinking-off ratios set beside Phase A's with thinking on, Phase M's
-  old-file arms against Phase H's run of them, Phase I's first 512 tokens
-  against Phase M's run, and Phase J's baseline and old file at depth 1
-  against Phase G's runs of them, on another build, compare two sessions.
+  over 92 of them), in a square with six other arms. Other comparisons set the
+  figures of two sessions side by side, among them Phase D2's thinking-off
+  ratios beside Phase A's with thinking on, Phase G's retention at long
+  context beside Phase B's, Phase H's depths beside Phase A's, Phase M's
+  old-file arms beside Phase H's run of them, Phase I's first 512 tokens
+  beside Phase M's run, Phase J's baseline and old file at depth 1 beside
+  Phase G's runs of them, on another build, and Phase J's long-context figures
+  beside Phase M's on short prompts.
 - Long prompts only in Phases G and J: four novels and four sets of llama.cpp
   source files, up to 113,659 tokens, with an f16 K/V cache, MTP at depths 1
   and 2 in Phase G and, in Phase J, the old file at depth 1 and the new file
@@ -1266,14 +1272,14 @@ part as 150 to 340 tokens at once was not counted.
 - Responses of one length. Within a response MTP was fastest at the start: in
   Phase I, over the same responses of 512 tokens or more, tokens 257 to 512
   ran at 0.9702, 0.9306, 0.9260 and 0.8998 of the rate over tokens 2 to 64 at
-  depths 1 to 4, and at 1.0001 without speculation. So a setting whose
-  responses stop sooner, or a set of prompts with shorter responses, shows a
-  larger gain: in Phase M, on the prompts at which every response of a depth
-  and of no speculation ran to 512 tokens, the new file ran at 1.2518, 1.3552,
-  1.3386, 1.3023 and 1.2417 times the rate without speculation at depths 1 to
-  5, and on the other prompts at 1.3203, 1.5279, 1.5863, 1.5920 and 1.5644.
-  Phases M and K do not separate the position in a response from the kind of
-  prompt.
+  depths 1 to 4, and at 1.0001 without speculation (each rate pooled over
+  those responses). So a setting whose responses stop sooner, or a set of
+  prompts with shorter responses, shows a larger gain: in Phase M, on the
+  prompts at which every response of a depth and of no speculation ran to 512
+  tokens, the new file ran at 1.2518, 1.3552, 1.3386, 1.3023 and 1.2417 times
+  the rate without speculation at depths 1 to 5, and on the other prompts at
+  1.3203, 1.5279, 1.5863, 1.5920 and 1.5644. Phases M and K do not separate
+  the position in a response from the kind of prompt.
 - Requests that share a prompt prefix. Every server ran with the prompt cache
   off (`--no-cache-prompt`) and no request reused a cached prompt, so every
   request processed its whole prompt. On those terms, in Phase J the new file
@@ -1294,12 +1300,13 @@ part as 150 to 340 tokens at once was not counted.
   speculative arm-runs and 25 of 143 without speculation crashed, and 3 of
   Phase A's 33 complete cells and 20 of Phase F's 86 were answered by such a
   run. The prompts a crashed arm-run had answered ran at 0.9945 to 1.0008 of
-  its rerun's rate on the same prompts, by phase; a cell with no complete
-  arm-run was left out. With the clock offsets a setting did not always repeat
-  its own text: 67 of 14,800 requests in Phases A to F, one at a time,
-  differed from their setting's most common text for the prompt, and none of
-  26,352 at stock clocks in Phases G to K. The prompt sets differ, so this
-  does not attribute the difference to the offsets.
+  its rerun's rate on the same prompts, by phase (geometric means over
+  requests); a cell with no complete arm-run was left out. With the clock
+  offsets a setting did not always repeat its own text: 67 of 14,800 requests
+  in Phases A to F, one at a time, differed from their setting's most common
+  text for the prompt, and none of 26,352 at stock clocks in Phases G to K.
+  The prompt sets differ, so this does not attribute the difference to the
+  offsets.
 - What llama.cpp has found or changed since the builds here; the state of each
   issue and pull request on 2026-12-22 is in [the table
   below](#upstream-llamacpp). Issue
@@ -1451,10 +1458,13 @@ depth 4 in Phase M ran at 0.9755 of depth 2 (95 % bootstrap over prompts:
 0.9534 to 0.9971), where the per-prompt figure, 1.0042, separated neither;
 depth 2 has the highest figure weighted by tokens in both phases, so the depth
 chosen is the same by either measure. The registrations fixed the per-prompt
-measure for one request at a time, and the README quotes it unless it says
-"weighted by tokens" or "pooled over tokens". With requests in flight (Phase
-D3's last row and Phase P's F1 to F4) the unit is the arm-run: the server's
-rate while it was full, its ratio to no speculation's averaged over blocks.
+measure for llama-server with one request at a time; where the README gives a
+ratio of two settings' decode rates from llama-server by another measure, it
+says so: weighted by tokens, pooled over tokens, per request or per request
+pair. For Phase P's F1 to F4, and for the last row of Phase D's table, its
+figure at one request in flight included, the unit is the arm-run: the
+server's rate while it was full, its ratio to no speculation's averaged over
+blocks.
 
 **Intervals.** An interval of a ratio over prompts comes from two terms: how
 the ratio varies between prompts, read as a sample of prompts like them, and

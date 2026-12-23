@@ -467,8 +467,16 @@ class TheCrossPhaseFacts(unittest.TestCase):
                       "so before any server or request of the run", "with `tail` at 19:25:18",
                       "during B (19:40:49 on 12-05), D1 (19:26:31 on 12-06), D2 (00:42:07 and 00:42:19 on 12-07) and P "
                       "(15:06:41 and 16:02:00 on 12-18), each within a minute of a prompt the operator entered.",
-                      "one from 00:29:52 to 00:55:04, a loop that tried an SSH connection to another machine between "
-                      "sleeps of 5 to 30 s, and one from 00:36:47 to 00:42:01, a 300 s sleep and then pings.",
+                      "Three background shells the session had started before the run were still running in it: one "
+                      "from 00:29:52 to 00:55:04, a loop that tried an SSH connection to another machine between sleeps "
+                      "of 5 to 30 s; one from 00:32:35 to 00:41:21, a command that ran this repository's unit tests "
+                      "`tests.test_harness_invariants`, started in the foreground and then moved to the background by the "
+                      "operator; and one from 00:36:47 to 00:42:01, a 300 s sleep and then pings. L1's first llama-bench "
+                      "run, from 00:40:28 to 00:41:18, fell inside the second of these; its pp512, 1,050 tok/s, was the "
+                      "lowest of the engram block's eight. The block's other three runs with the same arguments "
+                      "(`-lzm off`, the table mapped and prefetched at load, not copied into memory) gave 1,490, 1,722 "
+                      "and 1,878 tok/s, rising in order, the first of them after that "
+                      "shell had ended, so how much of the first's shortfall the shell caused is not identified.",
                       "N1's session compacting its conversation at 10:52:31 and P's writing a summary at 09:23:37, both "
                       "during the preflight.",
                       "had logins open during the measured parts of L1 and L2 (one login, open from 00:07:05 to 02:34:11 "
@@ -476,8 +484,33 @@ class TheCrossPhaseFacts(unittest.TestCase):
                       "F's ten are the 9 here and one of its preflight. Logins were also open during the preflights of "
                       "F, J1, K1 and N1 and closed before the measured part.",
                       "D2 (dpkg-db-backup 00:00:11, apt-daily 00:18:51, fstrim 00:54:56); E (man-db 10:18:41)",
-                      "No cron command and no service of the user's manager ran in any measured part.",
-                      "The diagnostic replays under `results/diag` are not among these runs",
+                      "the one of L1 and L2 was a VS Code Remote connection (a log directory of the VS Code server on the "
+                      "host is stamped within 60 s of its start), whose extension host, with Copilot Chat, Git, GitHub "
+                      "Pull Requests and Claude Code among its extensions, was up from 00:07:07 to 02:34:10 and "
+                      "activated no extension while either was measured (the server's logs on the host); the server's "
+                      "agent-host log of that connection holds 13 lines at 01:07:09, inside L1, each saying it deferred "
+                      "passive chat metadata; what ran in "
+                      "any of these logins, that one's terminals and already-active extensions included, is not "
+                      "recorded.",
+                      "In no measured part did cron run a command or the user's manager start a service, and apt, by "
+                      "its history, upgraded `libunbound8` in J's, from 06:46:42 to 06:46:43.",
+                      "a check fell in the measured parts of L3, A, D1, D3, E, H, M, I, J, K and N; L3's section, which "
+                      "names two processes as working unasked, does not name it.",
+                      "H's check found a new server: 235,133,319 bytes were downloaded and installed from 04:12:52 to "
+                      "04:12:58 on 12-09, while `spec-mtpe-n2-pr33778__rep3.json`'s requests ran, across the end of one "
+                      "request, the whole of the next and the start of a third. Their decode rates were 1.27, 0.02 and "
+                      "0.68 % below the medians of the same prompts' in the arm's other five repeats, and the second's "
+                      "prompt took 168 ms against 145 to 151 ms in those.",
+                      "D1 to N1's process snapshots (`ps_start.txt`, `ps_end.txt`) each record two `claude` processes, "
+                      "one of them open since 11-26, the start L3's section gives for the idle session in another "
+                      "directory, so it ran through every earlier run as well; that session's transcript has no timestamped "
+                      "record after 01:10 on 12-03, though metadata was written to it later, as L3's and A's sections "
+                      "say. Claude Code also updates itself on this host (a version of 313 MB was "
+                      "written at 04:53 on 12-15, between Phase K's run and Phase N's) and keeps only its newest "
+                      "versions, so whether it fetched one inside a measured part cannot be told.",
+                      "The pilots, Phase M's smoke test among them (`results/pilot`), the diagnostic replays under "
+                      "`results/diag` and the runs under `results/set_aside` are not among these runs",
+                      "those during L1, J1, K1, M and N1 are above, and the session logs show no tool call",
                       "of the background tasks whose end they record, none ran in the measured part of any run but "
                       "L1's; the two shell loops of Phase D's erratum, which ran during phases up to D3, are not among "
                       "them.",
@@ -491,10 +524,27 @@ class TheCrossPhaseFacts(unittest.TestCase):
             with self.subTest(words=words):
                 self.assertIn(words, app)
 
-    def test_the_estimator_excepts_phase_ks_energy_ratios(self):
-        # K's energy figures compare whole arm-runs' windows (analysis/k_report.py), not prompts
-        self.assertIn("weighing the same, but Phase K's energy ratios, each the ratio of two arm-runs' energy per token in "
-                      "a pass, averaged over passes;", joined(DS.texts()["README.md, the estimator in what it found"]))
+    def test_the_estimator_in_what_it_found_names_the_ratios_that_are_not_per_prompt(self):
+        # K's energy figures compare whole arm-runs' windows, G's and J's prompt times are means over requests
+        got = joined(DS.texts()["README.md, the estimator in what it found"])
+        self.assertIn("In this section, a ratio of one setting's decode rate to another's, from llama-server with one "
+                      "request at a time, is a mean over prompts, each prompt weighing the same.", got)
+        self.assertIn("Phase B's and L2's figures are llama-bench's. Ratios of other quantities are not all such means: "
+                      "K's energy ratios average over passes each pass's ratio of two arm-runs' energy per token, and "
+                      "G's prompt-time ratios are of mean prompt times over all requests.", got)
+
+    def test_the_estimator_names_the_other_measures_and_the_unit_of_the_total_rates(self):
+        got = joined(prereg() + readme())
+        self.assertIn("where the README gives a ratio of two settings' decode rates from llama-server by another measure, "
+                      "it says so: weighted by tokens, pooled over tokens, per request or per request pair.", got)
+        self.assertIn("For Phase P's F1 to F4, and for the last row of Phase D's table, its figure at one request in "
+                      "flight included, the unit is the arm-run: the server's rate while it was full, its ratio to no "
+                      "speculation's averaged over blocks.", got)
+        for words in ("(geometric means over requests); a cell with no complete arm-run",
+                      "(geometric means of ratios over request pairs).",
+                      "each the ratio of two means over those responses "):
+            with self.subTest(words=words):
+                self.assertIn(words, got)
 
     def test_the_scripts_outside_the_standard_library(self):
         self.assertEqual(DS.outside_stdlib(), DS.OUTSIDE_STDLIB)
@@ -505,6 +555,94 @@ class TheCrossPhaseFacts(unittest.TestCase):
 
     def t(self):
         return DS.texts()
+
+
+class TheHostFactsRead(unittest.TestCase):
+
+    def test_l1s_engram_block_and_its_first_run(self):
+        got = DS.engram_pp512()
+        self.assertEqual(len(got), 8)
+        self.assertEqual((got[0][0], got[0][1], f"{got[0][2]:.2f}"), ("12-05 00:40:28", "12-05 00:41:18", "1050.38"))
+        self.assertEqual(sorted(f"{x[2]:.2f}" for x in got[1:])[0], "1489.69")
+        # which of them ran with `-lzm off`
+        self.assertEqual([x[3] for x in got], [True, False, False, True, True, False, False, True])
+
+    def test_a_download_request_not_below_its_median_refuses(self):
+        real = DS.cells("H")
+
+        def faster():
+            res = {k: c for k, c in real.items()}
+            run = res[("spec-mtpe-n2-pr33778", 3)]
+            rows = [dict(r, predicted_ms=r["predicted_ms"] / 2) for r in run["res"]["rows"]]
+            res[("spec-mtpe-n2-pr33778", 3)] = {**run, "res": {**run["res"], "rows": rows}}
+            return res
+        with mock.patch.object(DS, "cells", lambda ph: faster()):
+            with self.assertRaises(SystemExit) as e:
+                DS.h_download()
+        self.assertIn("was not below its prompt's median", str(e.exception))
+
+    def test_the_requests_running_during_hs_download(self):
+        got = DS.h_download()
+        self.assertEqual((got["arm"], got["block"], got["bytes"]), ("spec-mtpe-n2-pr33778", 3, 235133319))
+        self.assertEqual([f"{x[0]:.2f}" for x in got["requests"]], ["1.27", "0.02", "0.68"])
+        self.assertEqual([f"{v:.0f}" for v in got["requests"][1][1:]], ["168", "145", "151"])
+
+    def download(self, first: float = -0.5, last: float = 9.0) -> dict:
+        """h_download over made-up blocks: the download runs from 04:12:52 through 04:12:58, and block 3's three
+        requests run from `first` to `last` s about its start."""
+        lo = datetime(2026, 12, 9, 4, 12, 52, tzinfo=DS.SA.TZ).timestamp()
+
+        def row(tag, start, end, ms, prompt):
+            return {"tag": tag, "t_start": lo + start, "t_end": lo + end, "predicted_n": 100, "predicted_ms": ms,
+                    "prompt_ms": prompt}
+        cells = {}
+        for b in range(6):
+            # repeat b's requests are far from the download; their decode times differ so a median is not a mean
+            ms, at = [1000, 1010, 1020, 0, 1030, 1200][b], 1000.0 * (b + 1)
+            rows = [row(t, at + i, at + i + 1, ms, 100 + 10 * b + i) for i, t in enumerate("xyz")]
+            if b == 3:
+                rows = [row("x", first, 2.0, 1080, 101), row("y", 2.0, 5.0, 1060, 222),
+                        row("z", 5.0, last, 1060, 103)]
+            cells[("arm", b)] = {"ok": True, "res": {"servers": [{"wall_offset": 0.0}], "rows": rows}}
+        journal = {"h1_20261209_021336": {"vscode_downloads": [["12-09 04:12:52", "12-09 04:12:58", 7]]}}
+        with mock.patch.object(DS, "cells", lambda ph: cells), mock.patch.object(DS, "journal", lambda: journal):
+            return DS.h_download()
+
+    def test_a_downloads_requests_against_the_same_prompts_in_the_other_repeats(self):
+        got = self.download()
+        self.assertEqual((got["arm"], got["block"], got["bytes"]), ("arm", 3, 7))
+        # the other repeats' decode times are 1000, 1010, 1020, 1030 and 1200 ms: the median rate is at 1020
+        self.assertEqual([f"{x[0]:.2f}" for x in got["requests"]], ["5.56", "3.77", "3.77"])
+        self.assertEqual(got["requests"][1][1:], (222, 101, 151))
+
+    def test_a_download_that_begins_before_the_first_of_its_requests(self):
+        with self.assertRaises(SystemExit) as e:
+            self.download(first=0.2)
+        self.assertIn("the download's requests are not", str(e.exception))
+
+    def test_a_download_that_ends_after_the_last_of_its_requests(self):
+        with self.assertRaises(SystemExit) as e:
+            self.download(last=6.5)
+        self.assertIn("the download's requests are not", str(e.exception))
+
+    def test_the_second_claude_process_needs_both_snapshots_and_its_start(self):
+        with tempfile.TemporaryDirectory() as d:
+            head = "    PID    PPID ELAPSED %CPU COMMAND\n"
+            old, idle = "    11       1 2000000  0.5 claude\n", "    22       1 {t}  0.2 claude\n"
+            env = datetime(2026, 12, 6, 19, 0, tzinfo=DS.SA.TZ)
+            since = int((env - datetime(2026, 11, 26, 1, 0, tzinfo=DS.SA.TZ)).total_seconds())
+            for run, start, end in (("both", old + idle.format(t=since), old + idle.format(t=since + 9)),
+                                    ("one", old + idle.format(t=since), old),
+                                    ("young", old + idle.format(t=100), old + idle.format(t=109)),
+                                    ("three", old + idle.format(t=since) + "    33       1 5  0.1 claude\n",
+                                     old + idle.format(t=since))):
+                (Path(d) / run).mkdir()
+                (Path(d) / run / "ps_start.txt").write_text(head + start, encoding="utf-8")
+                (Path(d) / run / "ps_end.txt").write_text(head + end, encoding="utf-8")
+            (Path(d) / "none").mkdir()
+            with mock.patch.object(DS, "RES", Path(d)), \
+                    mock.patch.object(DS.SA, "RUNS", ("both", "one", "young", "three", "none")):
+                self.assertEqual(DS.second_claude({r: env for r in ("both", "one", "young", "three")}), ["both"])
 
 
 class TheTreeAsCommitted(unittest.TestCase):
@@ -696,6 +834,120 @@ class TheSessionRecordRefuses(unittest.TestCase):
             with self.assertRaises(SystemExit) as e:
                 DS.host_activity()
         self.assertIn("F's section's ten logins", str(e.exception))
+
+    def refused_record(self, change, why: str) -> None:
+        got = DS.journal()
+        change(got)
+        with mock.patch.object(DS, "journal", lambda: got):
+            with self.assertRaises(SystemExit) as e:
+                DS.host_activity()
+        self.assertIn(why, str(e.exception))
+
+    def test_l1_with_two_shells(self):
+        self.doctored("l1", lambda v: v["background"].pop(1), "the background tasks")
+
+    def test_l1_with_a_monitor_among_its_shells(self):
+        def other(v):
+            v["background"][1]["kind"] = "monitor"
+        self.doctored("l1", other, "the background tasks")
+
+    def test_a_first_l1_run_outside_the_shell_that_ran_the_tests(self):
+        def early(v):
+            v["background"][1]["ended"] = "12-05 00:41:00"
+        self.doctored("l1", early, "L1's first run and the shell that ran the tests")
+
+    def test_a_first_l1_run_not_the_blocks_slowest(self):
+        real = DS.engram_pp512()
+        with mock.patch.object(DS, "engram_pp512", lambda: [real[0]] + [(a, b, 1.0, r) for a, b, _, r in real[1:]]):
+            with self.assertRaises(SystemExit) as e:
+                DS.host_activity()
+        self.assertIn("L1's first run and the shell that ran the tests", str(e.exception))
+
+    def test_l1s_later_memory_runs_not_rising_or_inside_the_shell(self):
+        real = DS.engram_pp512()
+        falling = list(real)
+        falling[7] = (real[7][0], real[7][1], real[4][2] - 1, True)
+        early = list(real)
+        early[3] = ("12-05 00:41:00", real[3][1], real[3][2], True)
+        fewer = list(real)
+        fewer[7] = (*real[7][:3], False)
+        for name, eng in (("falling", falling), ("early", early), ("fewer", fewer)):
+            with self.subTest(case=name):
+                with mock.patch.object(DS, "engram_pp512", lambda eng=eng: eng):
+                    with self.assertRaises(SystemExit) as e:
+                        DS.host_activity()
+                self.assertIn("L1's `-lzm off` runs", str(e.exception))
+
+    def test_an_extension_host_in_another_run_or_working_while_measured(self):
+        l1, l2 = "l1_20261205_004021", "l2_20261205_012903"
+
+        def another(j):
+            j["p1_20261218_092059"]["extension_hosts"] = list(j[l1]["extension_hosts"])
+
+        def working(j):
+            for r in (l1, l2):
+                j[r]["extension_hosts"][0][3] = [["12-05 01:00:00", "a.b"]]
+
+        def without(j):
+            for r in (l1, l2):
+                j[r]["extension_hosts"][0][2] = [x for x in j[r]["extension_hosts"][0][2]
+                                                 if x != "GitHub.copilot-chat"]
+
+        def still_up(j):
+            for r in (l1, l2):
+                j[r]["extension_hosts"][0][1] = None
+
+        def differ(j):
+            j[l2]["extension_hosts"] = []
+        for f, why in ((another, "a VS Code extension host in another run"),
+                       (differ, "a VS Code extension host in another run"),
+                       (working, "activated an extension while measured"),
+                       (without, "activated an extension while measured, or not these"),
+                       (still_up, "activated an extension while measured, or not these")):
+            with self.subTest(case=f.__name__):
+                self.refused_record(f, why)
+
+    def test_an_agent_host_line_elsewhere_or_of_another_kind(self):
+        l1 = "l1_20261205_004021"
+        for f in (lambda j: j["p1_20261218_092059"].update(agent_host=[["12-18 09:00:00", 1, 1]]),
+                  lambda j: j[l1]["agent_host"][0].__setitem__(2, 12),
+                  lambda j: j[l1].update(agent_host=[])):
+            self.refused_record(f, "VS Code's agent host wrote in another run, or another line")
+
+    def test_l1_and_l2s_login_still_open(self):
+        def open_(j):
+            for r in ("l1_20261205_004021", "l2_20261205_012903"):
+                j[r]["logins"] = [[j[r]["logins"][0][0], None]]
+        try:
+            self.refused_record(open_, "did not close")
+        except TypeError as e:
+            self.fail(f"a crash instead of a refusal: {e}")
+
+    def test_a_remote_login_the_words_do_not_name(self):
+        self.refused_record(lambda j: j["p1_20261218_092059"].update(remote_logins=["12-18 09:00:00"]),
+                            "the VS Code Remote logins")
+        self.refused_record(lambda j: j["l2_20261205_012903"].update(remote_logins=[]), "the VS Code Remote logins")
+
+    def test_no_check_in_as_run(self):
+        self.refused_record(lambda j: j["a_20261205_144004"].update(vscode_checks=[]), "the VS Code server's checks")
+
+    def test_a_download_in_another_run(self):
+        self.refused_record(lambda j: j["p1_20261218_092059"].update(
+            vscode_downloads=[["12-18 09:30:00", "12-18 09:30:05", 1]]), "a VS Code Server download in another run")
+
+    def test_a_download_no_request_ran_through(self):
+        self.refused_record(lambda j: j["h1_20261209_021336"].update(
+            vscode_downloads=[["12-09 04:12:55", "12-09 04:12:56", 1]]), "the download's requests are not")
+
+    def test_another_apt_transaction(self):
+        self.refused_record(lambda j: j["j1_20261213_055404"].update(
+            packages=[["12-13 06:46:42", "12-13 06:46:43", ["upgrade libx"]]]), "apt's transactions")
+
+    def test_a_run_whose_snapshots_lack_the_idle_session(self):
+        with mock.patch.object(DS, "second_claude", lambda env: list(env)[1:]):
+            with self.assertRaises(SystemExit) as e:
+                DS.host_activity()
+        self.assertIn("the runs whose snapshots record the idle session", str(e.exception))
 
     def test_l1_and_l2_with_different_logins(self):
         got = DS.journal()

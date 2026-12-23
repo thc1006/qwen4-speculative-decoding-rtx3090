@@ -813,8 +813,12 @@ class TheSessions(unittest.TestCase):
                       " ".join(JRS.texts(RUN)["README.md, not covered: sessions"].split()))
         self.assertIn("Phase P's T2 ran Phase N's Qwen4 comparison at depth 2 again two days later",
                       " ".join(JRS.texts(RUN)["README.md, not covered: sessions"].split()))
-        self.assertIn("and Phase D2's thinking-off ratios set beside Phase A's with thinking on, Phase M's old-file "
-                      "arms against Phase H's run of them", " ".join(JRS.texts(RUN)["README.md, not covered: sessions"].split()))
+        got = " ".join(JRS.texts(RUN)["README.md, not covered: sessions"].split())
+        self.assertIn("Other comparisons set the figures of two sessions side by side, among them Phase D2's "
+                      "thinking-off ratios beside Phase A's with thinking on, Phase G's retention at long context beside "
+                      "Phase B's, Phase H's depths beside Phase A's, Phase M's old-file arms beside Phase H's run of "
+                      "them", got)
+        self.assertIn("on another build, and Phase J's long-context figures beside Phase M's on short prompts.", got)
 
     def test_t2_with_another_command_line(self):
         real = JRS.DS.later_records

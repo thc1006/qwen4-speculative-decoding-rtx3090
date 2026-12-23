@@ -9021,8 +9021,10 @@ source. The operator's session logs are the Claude Code transcripts of the
 host's sessions, kept on the host and not in this repository; what they say
 cannot be checked from the repository. Their counts and times are
 `docs/session_activity.json`, which `analysis/session_activity.py` makes from
-them; SSH logins and system jobs are `docs/host_journal.json`, which
-`analysis/host_journal.py` makes from the host's journal.
+them; SSH logins, system jobs, VS Code Server's version checks, downloads,
+extension hosts and agent-host lines, and apt's transactions are
+`docs/host_journal.json`, which `analysis/host_journal.py` makes from the
+host's journal, VS Code Server's logs and apt's history.
 
 - L1, 12-05, its runs from 00:40:28 to 01:17:27
   (`results/l1_20261205_004021/index.tsv`): the erratum to the L1 and L2
@@ -9036,10 +9038,19 @@ them; SSH logins and system jobs are `docs/host_journal.json`, which
   first, at 00:52:35, a call to GitHub's API), and ran 5 subagents, which made
   200 tool calls from 00:50:57 to 01:12:27. llama-bench ran with `-t 12`,
   every vCPU, in 38 of its 46 runs, and the threads block's other 8 with 8, 4,
-  2 and 1 threads (`index.tsv`). Two background shells the session had started
-  before the run were still running in it: one from 00:29:52 to 00:55:04, a
-  loop that tried an SSH connection to another machine between sleeps of 5 to
-  30 s, and one from 00:36:47 to 00:42:01, a 300 s sleep and then pings. L1's
+  2 and 1 threads (`index.tsv`). Three background shells the session had
+  started before the run were still running in it: one from 00:29:52 to
+  00:55:04, a loop that tried an SSH connection to another machine between
+  sleeps of 5 to 30 s; one from 00:32:35 to 00:41:21, a command that ran this
+  repository's unit tests `tests.test_harness_invariants`, started in the
+  foreground and then moved to the background by the operator; and one from
+  00:36:47 to 00:42:01, a 300 s sleep and then pings. L1's first llama-bench
+  run, from 00:40:28 to 00:41:18, fell inside the second of these; its pp512,
+  1,050 tok/s, was the lowest of the engram block's eight. The block's other
+  three runs with the same arguments (`-lzm off`, the table mapped and
+  prefetched at load, not copied into memory) gave 1,490, 1,722 and 1,878
+  tok/s, rising in order, the first of them after that shell had ended, so how
+  much of the first's shortfall the shell caused is not identified. L1's
   figures were measured with this activity on the host.
 - F: its section says what the owner's SSH sessions ran is not recorded. Its
   `ps_start.txt` records `btop` (pid 3994131) under one session's shell, 2 s
@@ -9076,10 +9087,18 @@ them; SSH logins and system jobs are `docs/host_journal.json`, which
 - SSH logins (`docs/host_journal.json`): the owner's account, by public key,
   had logins open during the measured parts of L1 and L2 (one login, open from
   00:07:05 to 02:34:11 on 12-05), B (1), D1 (4), D2 (5), D3 (1), F (9), H (3),
-  M (2), I (2), K (3), N (2) and P (3); what ran in them is not recorded. B's
-  and F's sections mention theirs; F's ten are the 9 here and one of its
-  preflight. Logins were also open during the preflights of F, J1, K1 and N1
-  and closed before the measured part.
+  M (2), I (2), K (3), N (2) and P (3); the one of L1 and L2 was a VS Code
+  Remote connection (a log directory of the VS Code server on the host is
+  stamped within 60 s of its start), whose extension host, with Copilot Chat,
+  Git, GitHub Pull Requests and Claude Code among its extensions, was up from
+  00:07:07 to 02:34:10 and activated no extension while either was measured
+  (the server's logs on the host); the server's agent-host log of that
+  connection holds 13 lines at 01:07:09, inside L1, each saying it deferred
+  passive chat metadata; what ran in any of these logins, that one's terminals
+  and already-active extensions included, is not recorded. B's and F's
+  sections mention theirs; F's ten are the 9 here and one of its preflight.
+  Logins were also open during the preflights of F, J1, K1 and N1 and closed
+  before the measured part.
 - System jobs (the same record): the system manager started these services in
   measured parts: D2 (dpkg-db-backup 00:00:11, apt-daily 00:18:51, fstrim
   00:54:56); E (man-db 10:18:41); F (apt-daily 17:49:50,
@@ -9087,19 +9106,43 @@ them; SSH logins and system jobs are `docs/host_journal.json`, which
   (systemd-tmpfiles-clean 19:11:51, apt-daily 23:09:21, dpkg-db-backup
   00:00:26); I (apt-daily 09:49:26); J (apt-daily-upgrade 06:46:41, man-db
   06:55:51); K (apt-daily 18:37:26, systemd-tmpfiles-clean 19:12:37,
-  dpkg-db-backup 00:00:01). E's and F's sections mention theirs. No cron
-  command and no service of the user's manager ran in any measured part.
+  dpkg-db-backup 00:00:01). E's and F's sections mention theirs. In no
+  measured part did cron run a command or the user's manager start a service,
+  and apt, by its history, upgraded `libunbound8` in J's, from 06:46:42 to
+  06:46:43.
+- VS Code: the host runs the VS Code server's agent host, whose update check
+  Phase A's section records inside that run. By its log (in the same record),
+  a check fell in the measured parts of L3, A, D1, D3, E, H, M, I, J, K and N;
+  L3's section, which names two processes as working unasked, does not name
+  it. H's check found a new server: 235,133,319 bytes were downloaded and
+  installed from 04:12:52 to 04:12:58 on 12-09, while
+  `spec-mtpe-n2-pr33778__rep3.json`'s requests ran, across the end of one
+  request, the whole of the next and the start of a third. Their decode rates
+  were 1.27, 0.02 and 0.68 % below the medians of the same prompts' in the
+  arm's other five repeats, and the second's prompt took 168 ms against 145 to
+  151 ms in those.
+- Claude Code: D1 to N1's process snapshots (`ps_start.txt`, `ps_end.txt`)
+  each record two `claude` processes, one of them open since 11-26, the start
+  L3's section gives for the idle session in another directory, so it ran
+  through every earlier run as well; that session's transcript has no
+  timestamped record after 01:10 on 12-03, though metadata was written to it
+  later, as L3's and A's sections say. Claude Code also updates itself on this
+  host (a version of 313 MB was written at 04:53 on 12-15, between Phase K's
+  run and Phase N's) and keeps only its newest versions, so whether it fetched
+  one inside a measured part cannot be told.
 - K: `analysis/k_report.py` changed after the run ended at 00:49:01 on 12-15
   (`RUN_COMPLETE`), in e597d2c at 01:04:06, f534865 at 02:44:40 and d11ceeb at
   03:42:05 (git's committer dates); by the operator's session logs, no session
   or subagent output showed k1's data between the run's end and the report's
   merge at 08:19:42 on 12-15; what was read outside those sessions is not
   recorded.
-- The diagnostic replays under `results/diag` are not among these runs, and
-  this appendix does not list what ran during them.
-- The tool calls during L2, F and G are in their own sections or errata, and
-  the session logs show no tool call during any other of the 19 runs
-  `docs/session_activity.json` lists; of the background tasks whose end they
-  record, none ran in the measured part of any run but L1's; the two shell
-  loops of Phase D's erratum, which ran during phases up to D3, are not among
-  them.
+- The pilots, Phase M's smoke test among them (`results/pilot`), the
+  diagnostic replays under `results/diag` and the runs under
+  `results/set_aside` are not among these runs, and this appendix does not
+  list what ran during them.
+- The tool calls during L2, F and G are in their own sections or errata, those
+  during L1, J1, K1, M and N1 are above, and the session logs show no tool
+  call during any other of the 19 runs `docs/session_activity.json` lists; of
+  the background tasks whose end they record, none ran in the measured part of
+  any run but L1's; the two shell loops of Phase D's erratum, which ran during
+  phases up to D3, are not among them.

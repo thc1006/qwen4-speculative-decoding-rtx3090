@@ -167,7 +167,30 @@ class TheTasks(Kit):
             result("10:00:04", "a", "a file that quotes <task-id>ab1</task-id>"),
             notice("10:05:00", "ab1"),
             tool("10:06:00", "c", "TaskStop", task_id="cd2")])
-        self.assertEqual(self.tasks(), [("shell", "10:00:01", "10:05:00", False), ("shell", "10:00:03", "10:06:00", True)])
+        self.assertEqual(self.tasks(), [("shell", "10:00:00", "10:05:00", False), ("shell", "10:00:02", "10:06:00", True)])
+
+    def test_a_command_moved_to_the_background_starts_where_it_was_called(self):
+        kept = result("10:00:50", "c", "Output went to a file.")
+        kept["toolUseResult"] = {"backgroundTaskId": "cc3"}
+        self.transcript("s.jsonl", [
+            tool("10:00:00", "a", "Bash", command="find ."),
+            result("10:00:20", "a", "Command was manually backgrounded by user with ID: aa1. Output is"),
+            tool("10:00:30", "b", "Bash", command="make"),
+            result("10:00:40", "b", "Command was moved to the background (ID: bb2) after running for 10s."),
+            tool("10:00:45", "c", "Bash", command="ls"), kept,
+            notice("10:01:00", "aa1"), notice("10:02:00", "bb2"), notice("10:03:00", "cc3")])
+        self.assertEqual(self.tasks(), [("shell", "10:00:00", "10:01:00", False), ("shell", "10:00:30", "10:02:00", False),
+                                        ("shell", "10:00:45", "10:03:00", False)])
+
+    def test_a_monitors_event_notice_is_not_its_end(self):
+        def event(clock: str, task: str, tail: str) -> dict:
+            return {"type": "user", "timestamp": at(clock), "message": {"content": f"<task-id>{task}</task-id>{tail}"}}
+        self.transcript("s.jsonl", [
+            tool("10:00:00", "m", "Monitor", command="tail -f x", persistent=True),
+            result("10:00:01", "m", "Monitor started (task ef3, persistent)."),
+            event("10:01:00", "ef3", "<event>a line</event>"),
+            event("10:05:00", "ef3", "<status>completed</status>")])
+        self.assertEqual(self.tasks(), [("monitor", "10:00:00", "10:05:00", False)])
 
     def test_a_monitor_ends_at_its_timeout_and_one_with_no_recorded_end_is_not_given(self):
         self.transcript("s.jsonl", [
@@ -178,7 +201,7 @@ class TheTasks(Kit):
             tool("10:00:04", "r", "Read", file_path="x"),
             result("10:00:05", "r", "Command running in background with ID: zz9"),
             notice("10:00:06", "zz9")])
-        self.assertEqual(self.tasks(), [("monitor", "10:00:01", "10:01:01", False)])
+        self.assertEqual(self.tasks(), [("monitor", "10:00:00", "10:01:00", False)])
 
 
 class TheSummary(Kit):

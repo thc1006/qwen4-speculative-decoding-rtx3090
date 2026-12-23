@@ -13,7 +13,8 @@ session repeats is not counted twice. A message within 60 s of the starting comm
 and `unprompted_texts` lists the other messages with no operator's prompt in the 60 s before them.
 
 A background shell or monitor is given where it was alive between env.txt's time (or the start) and the end: from the
-result that announced it to the log's first notice of its end, the call that stopped it, or a monitor's own timeout.
+call that started it, one moved to the background after it began included, to the log's first notice of its end
+(a monitor's with a status: its event notices are not an end), the call that stopped it, or a monitor's own timeout.
 One whose end the logs do not record is not given. SSH sessions and system jobs are not in the logs:
 analysis/host_journal.py reads them from the journal.
 """
@@ -38,8 +39,9 @@ CHAINED = {"d2_20261206_230950": "d1_20261206_191559", "d3_20261207_020901": "d2
 LAUNCH = re.compile(r"(?:\bbash|setsid -w bash)\s+\S*(?:run_\w+\.sh|chain_\w+\.sh|overnight\S*\.sh|\$\S*chain\S*)")
 BEFORE, AFTER = timedelta(minutes=15), timedelta(seconds=5)
 REPLY = timedelta(seconds=60)
-# how a tool's result begins when it leaves a task running
+# how a tool's result begins when it leaves a task running; a shell's result also names it in toolUseResult
 STARTED = re.compile(r"(?:Command running in background with ID: |Command did not complete within [^(]*\(ID: "
+                     r"|Command was moved to the background \(ID: |Command was manually backgrounded by user with ID: "
                      r"|Monitor started \(task )([a-z0-9]+)")
 ENDED = re.compile(r"<task-id>([a-z0-9]+)</task-id>")
 SYSTEM = {"compact_boundary": "compaction", "away_summary": "summary"}
@@ -117,8 +119,8 @@ def events(roots: list[Path]) -> list[dict]:
 
 
 def tasks(roots: list[Path]) -> list[dict]:
-    """Every background shell and monitor whose end the transcripts record, once each: its kind, when the result that
-    announced it was written, its end, and whether the command starts a run."""
+    """Every background shell and monitor whose end the transcripts record, once each: its kind, when the call that
+    started it was made, its end, and whether the command starts a run."""
     found: dict[str, dict] = {}
     for root in roots:
         for f in sorted(root.rglob("*.jsonl")):
@@ -137,25 +139,29 @@ def tasks(roots: list[Path]) -> list[dict]:
                     for b in blocks:
                         if b.get("type") == "tool_use":
                             name, inp = b.get("name"), b.get("input") or {}
-                            uses[b.get("id")] = (name, inp)
+                            uses[b.get("id")] = (name, inp, t)
                             stopped = found.get(str(inp.get("task_id") or inp.get("shell_id")))
                             if name in ("TaskStop", "KillShell") and stopped and not stopped["end"]:
                                 stopped["end"] = t
                         elif b.get("type") == "tool_result" and b.get("tool_use_id") in uses:
-                            name, inp = uses[b["tool_use_id"]]
+                            name, inp, called = uses[b["tool_use_id"]]
                             text = b.get("content")
                             if isinstance(text, list):
                                 text = " ".join(str(x.get("text", "")) for x in text if isinstance(x, dict))
                             m = STARTED.match(str(text).lstrip()) if name in ("Bash", "Monitor") else None
-                            if m and m.group(1) not in found:
+                            r = j.get("toolUseResult") if name == "Bash" else None
+                            task = (r.get("backgroundTaskId") if isinstance(r, dict) else None) or (m and m.group(1))
+                            if task and task not in found:
                                 limit = inp.get("timeout_ms") if name == "Monitor" and not inp.get("persistent") else None
-                                found[m.group(1)] = {
-                                    "kind": "monitor" if name == "Monitor" else "shell", "start": t, "end": None,
-                                    "limit": t + timedelta(milliseconds=limit) if limit else None,
+                                found[task] = {
+                                    "kind": "monitor" if name == "Monitor" else "shell", "start": called, "end": None,
+                                    "limit": called + timedelta(milliseconds=limit) if limit else None,
                                     "launch": bool(LAUNCH.search(str(inp.get("command", ""))))}
                     if "<task-id>" in line and not any(b.get("type") == "tool_result" for b in blocks):
                         for tid in ENDED.findall(line):
                             task = found.get(tid)
+                            if task and task["kind"] == "monitor" and "<status>" not in line:
+                                continue
                             if task and not task["end"] and t >= task["start"]:
                                 task["end"] = t
     out = [{**v, "end": v["end"] or v["limit"]} for v in found.values()]
