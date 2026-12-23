@@ -664,15 +664,21 @@ class TheArgvIsRegistered(unittest.TestCase):
     """Items 2, 3 and 12, and bench/run_d.sh item 4's argv check."""
 
     def test_g1s_arms_carry_the_registered_context_and_f16(self):
-        m = runner_module()
-        for arm in ("baseline", "spec-mtpe-n1", "spec-mtpe-n2"):
-            cmd = m.arm_server_cmd(arm)
-            i = cmd.index("-c")
-            self.assertEqual(cmd[i:i + 2], ["-c", "131072"], arm)
-            self.assertEqual(cmd[cmd.index("-ctk"):cmd.index("-ctk") + 4], ["-ctk", "f16", "-ctv", "f16"], arm)
-            for f in ("-ub", "-b", "--ubatch-size", "--batch-size"):
-                self.assertNotIn(f, cmd, arm)
-            self.assertEqual(m.arm_problems([arm]), [], arm)
+        # the server's flags are read after its binary: pinned, the runner starts `taskset -c CPUS SERVER ...`,
+        # and taskset's -c is not the server's context
+        for pinned, m in ((False, runner_module()), (True, GKit().load(BENCH_PIN_CPUS="0-7", BENCH_THREADS="8"))):
+            for arm in ("baseline", "spec-mtpe-n1", "spec-mtpe-n2"):
+                with self.subTest(pinned=pinned, arm=arm):
+                    cmd = m.arm_server_cmd(arm)
+                    self.assertEqual(cmd[:3] == ["taskset", "-c", "0-7"], pinned, cmd[:4])
+                    srv = cmd[cmd.index(m.arm_server_bin(arm)) + 1:]
+                    self.assertEqual(srv.count("-c"), 1, srv)
+                    i = srv.index("-c")
+                    self.assertEqual(srv[i:i + 2], ["-c", "131072"])
+                    self.assertEqual(srv[srv.index("-ctk"):srv.index("-ctk") + 4], ["-ctk", "f16", "-ctv", "f16"])
+                    for f in ("-ub", "-b", "--ubatch-size", "--batch-size"):
+                        self.assertNotIn(f, srv)
+                    self.assertEqual(m.arm_problems([arm]), [])
 
     def test_an_argv_with_a_ubatch_is_refused(self):
         k = GKit()

@@ -247,6 +247,15 @@ def later_j() -> str:
 
 
 # ---- the texts ---------------------------------------------------------------------------
+def drafter() -> dict[str, str]:
+    """D1's separate draft model: what bench/fetch_drafter.sh pins, checked against what D1's run recorded."""
+    pins = dict(re.findall(r"^(REPO|REV|FILE|SHA256)=(\S+)$",
+                           (ROOT / "bench" / "fetch_drafter.sh").read_text(encoding="utf-8"), re.M))
+    env = (ROOT / "results" / "d1_20261206_191559" / "env.txt").read_text(encoding="utf-8").splitlines()
+    need(len(pins) == 4 and f"{pins['SHA256']}  {pins['FILE']}" in env, "D1's drafter")
+    return pins
+
+
 def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     """{where: text} for every part of the documents that states Phase M's results; `rep` stands
     in for the committed report's text (the tests' doctored reports)."""
@@ -587,9 +596,10 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              "not shown slower.",
              "Requests of 65,536 tokens or more, and phases with thinking off or requests in flight, stay on the "
              f"{f['depth1'][0]} file at depth {f['depth1'][1]}, because at depth 1 the new head was shown slower, "
-             "with the guard on the old file's side, on these prompts; long prompts, thinking off and requests in flight were not measured.",
+             "with the guard on the old file's side, on these prompts; long prompts, thinking off and requests in flight were not measured in Phase M.",
+             "Phase I's registration was then revised, before any measured Phase I data, to run on the new file.",
              later_j(),
-             "Phase I's registration is to be revised, before any Phase I data, to run on the new file.",
+             DS.later_build_sentence(),
              "Both files are kept on disk."),
         para("These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
              f"[Verdicts and caveats](PREREGISTRATION.md#phase-m-results-{DATE}),",
@@ -620,15 +630,34 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"{f['chosen']} chosen, not shown more than 2 % slower than depth {ref}; later phases use the "
         f"{f['later'][0]} file at depth {f['later'][1]} for one request at a time, the depth-1 settings the "
         f"{f['depth1'][0]} file at depth {f['depth1'][1]}. |")
+    by = DS.server_builds()
+    up = DS.upstream()["items"]
+    need(all(by[ph] <= {"base", "pr33778"} for ph in DS.PHASES) and by["N"] == by["P"] == {"4897f0762"}
+         and up["33778"]["in"]["4897f0762"] and up["33702"]["in"]["4897f0762"], "the builds by phase")
+    need(re.search(r"^### Revision, 2026-12-12, before any Phase I data: new file", (ROOT / "PREREGISTRATION.md")
+                   .read_text(encoding="utf-8"), re.M) is not None, "Phase I's revision to the new file")
     out["README.md, not covered: build and weights"] = para(
-        "One llama.cpp commit (`a274a3948`), on its own and, from Phase H, with #33778 cherry-picked; one "
-        "quantisation (UD-IQ4_XS), from Phase M also with the MTP layer of 2026-12-07.", initial="- ", indent="  ")
+        "Two llama.cpp commits: `a274a3948`, on its own and, from Phase H, with #33778 cherry-picked, in every "
+        "phase up to K; and upstream `4897f0762`, which holds #33778 and #33702, in Phases N and P.",
+        "One quantisation name for the measured models, UD-IQ4_XS: Qwen4's file, from Phase M also with the MTP layer "
+        "of 2026-12-07, and in Phase N Qwen3.6's, whose recipe differs (D1's separate draft model, Qwen3.5-0.8B, was "
+        "Q8_0).", initial="- ", indent="  ")
+    q36 = json.loads((ROOT / "docs" / "weights" / "n_files.json").read_text(encoding="utf-8"))["qwen36"]
+    need(q36["repo"] == "unsloth/Qwen3.6-35B-A3B-MTP-GGUF" and len(q36["splits"]) == 1
+         and q36["nextn_predict_layers"] == 1 and "UD-IQ4_XS" in q36["path"],
+         "Qwen3.6's file is not one UD-IQ4_XS file with its MTP layer")
+    d = drafter()
     out["README.md, the weights row"] = (
         "| Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision "
         "`85a51187`, UD-IQ4_XS, checked by [`fetch_quant.sh`](fetch_quant.sh); from Phase M also the first file of "
         f"revision `{tm['new_rev']}`, whose MTP layer is Qwen's of 2026-12-07, built from the old file and the new "
         "revision's MTP layer and checked against the sha256 Hugging Face records "
-        "([record](docs/weights/UD-IQ4_XS-mtp1207.mtp_verify.json)) |")
+        "([record](docs/weights/UD-IQ4_XS-mtp1207.mtp_verify.json)); in Phase N also "
+        f"[`unsloth/Qwen3.6-35B-A3B-MTP-GGUF`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF) at revision "
+        f"`{q36['revision'][:8]}`, UD-IQ4_XS, one file with its MTP layer ([record](docs/weights/n_files.json)); for "
+        "D1's draft-model setting also "
+        f"[`{d['REPO']}`](https://huggingface.co/{d['REPO']}) at revision `{d['REV'][:8]}`, "
+        f"`{d['FILE']}` ([record](bench/fetch_drafter.sh)) |")
 
     # -- docs/xid_findings.md
     out["docs/xid_findings.md, Phase M"] = para(
