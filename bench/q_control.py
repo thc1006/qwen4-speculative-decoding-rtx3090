@@ -9,8 +9,7 @@
         differs in PREREGISTRATION.md alone (analysis/g_report.py's
         `pilot_commit_problems`)
 
-~/qwen4-design/phase_q_memo.md, section 9, item 7, and Phase Q's section, "Load pilot"
-(analysis/q_predictions.py writes it). The pilot (bench/run_d.sh D_PILOT=load-q1) runs each
+Phase Q's section, "Load pilot" (analysis/q_predictions.py writes it). The pilot (bench/run_d.sh D_PILOT=load-q1) runs each
 of the design's arms twice, each time on its own server, with the run's argv and request
 bodies, `LLAMA_TRACE=1` in every server's environment, both clock offsets at 0, a warm-up
 and Phase N's pilot prompts (the prompt file's first two). The checks:

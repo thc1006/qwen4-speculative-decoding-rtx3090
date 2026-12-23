@@ -1,11 +1,10 @@
 # Phase Q: what the harness does
 
-Phase Q's run, as `~/qwen4-design/phase_q_memo.md` (revision 5, with the
-decisions of 2026-12-22) designs it, item by item: where it is implemented and
-which test guards it. Tests are in `tests/test_phase_q.py`,
-`tests/test_q_control.py` and `tests/test_q_report.py`; every guard has a
-mutation in `tests/mutate.py` (the `QH` entries, and `QS15` for KN1's field)
-that its test kills by an assertion.
+Phase Q's harness, item by item: where it is implemented and which test guards
+it. PREREGISTRATION.md's Phase Q section is what binds; this page maps it to the
+code. Tests are in `tests/test_phase_q.py`, `tests/test_q_control.py` and
+`tests/test_q_report.py`; every guard has a mutation in `tests/mutate.py` (the
+`QH` entries, and `QS15` for KN1's field) that its test kills by an assertion.
 
 Phase Q is Phase N's harness (its build, Qwen4's file, its argv, the warm-up,
 the stream records, per-request resume, the crash gate, the offset zeroing and
@@ -14,12 +13,6 @@ their draft sampling. The plan is `analysis/q_predictions.py`'s and
 `bench/q_probe.py`'s, read through `bench/q_plan.py`. Nothing in the tests
 runs a GPU binary or starts a real server: the runner starts
 `tests/fake_g_server.py` with its `q` behaviour.
-
-Status: built on branch `phase-q-harness`, before the probe has run.
-PREREGISTRATION.md has no Phase Q section yet; the driver refuses `q1` and
-`load-q1` until it does. The tests write the section
-`analysis/q_predictions.py --section` prints from the synthetic probe fixture
-(`tests/fixtures/q_probe_fixture`) into their own copy of the registration.
 
 ## 1. The plan: `bench/q_plan.py`
 
@@ -196,59 +189,8 @@ fallback (arms 7 and 8 dropped, m 3, D1 alone at 95 %, no KN3), is the one Phase
   leaves out a prompt only for arm 1's or arm 2's requests (QH138). **KN3** per prompt against Phase N's
   committed depth-2 texts, both sides by `text_of`, 5 of 8 blocks (4 of 6), at most 10 prompts not judged;
   it voids arm 8's rate against Phase N's arm alone (QH135, QH140 to QH142).
-- **The predictions:** every line of the design's list, scored as section 7 says; the known negatives are
+- **The predictions:** every line of the design's list, scored as the section's Scoring says; the known negatives are
   printed and scored whatever withholds the verdicts (QH101 to QH107, QH152, QH153).
-- **Described:** the requests out of KN1 (those that do not count among them), Phase P's collapses, arm 2's texts against arm 1's, crashes by
+- **Described:** the answered requests out of KN1 (those that do not count among them), Phase P's collapses, arm 2's texts against arm 1's, crashes by
   class, and, where KN3 holds, arm 8's rate over Phase N's depth-2 arm's (`arm8_against_n`). The same
   directory gives the same bytes.
-
-## Defects this branch fixes in the probe's and the scripts' branches
-
-- `analysis/q_report.py` on `phase-q-scripts` judged KN1 over requests with
-  `server_instance == 0`. The runner numbers an arm-run's first server 1, so
-  on a real run no request would have entered KN1, every arm would have been
-  "not judged", and every verdict withheld. The synthetic tests built their
-  rows with instance 0 and did not see it. KN1 now reads the runner's own
-  record of the rule (QS15, QH87).
-- `bench/q_probe.py` waited for its server with the runner's `wait_health`.
-  On bench-descent that wait reads a pidfd only a server `own_spawn` started
-  carries, so every probe server failed to start ("a server not started by
-  own_spawn"), and 18 of the probe's 93 tests failed here. The probe now waits
-  by the pidfd it holds itself (`wait_ready`; `TheReadyWait`; QH88). The probe
-  on `phase-q-probe`, based on main, is not affected until it is rebased onto
-  bench-descent.
-- `tests/test_q_probe.py`'s `TheSeed` fails on `phase-q-scripts`: it asserts
-  that no `analysis/*_predictions.py` names seed 20261230, and
-  `analysis/q_predictions.py`, added there, names it as Phase Q's own seed.
-  The test now exempts that file and requires it to name the seed once.
-
-## Decided with the coordinator on 2026-12-23 (memo, section 18)
-
-- The load pilot runs each arm twice, each time on its own server; the memo's
-  item 7 says "each arm once". The second arm-run is what the reproducibility
-  check compares.
-- Arm 8 (depth 2 at temperature 0, Phase N's own arm) is held to Phase N's
-  pilot floor at depth 2; the probe's floors are for arms 3 to 7.
-- KN1's rule counts any server after an arm-run's first as resumed, a server
-  started after a crash in startup or warm-up included.
-- The section's sentences on KN1, the hang and the load pilot changed in
-  `analysis/q_predictions.py` to say the above, and the hang's sentence is the
-  form `bench/run_d.sh` reads.
-- The probe is run from this branch: the standalone `phase-q-probe` branch is
-  superseded for it, its wait being the one bench-descent breaks.
-
-## What still depends on the probe
-
-- The registration: PREREGISTRATION.md's Phase Q section, printed by
-  `analysis/q_predictions.py --probe <dir> --section` from the probe's
-  summary, its design (the cascade), its floors and every planning figure.
-  Until it is committed, `q1` and `load-q1` are refused.
-- The `-lv 4` sampling block's format and the `accepted` lines' format with
-  `LLAMA_TRACE=1` on this build: the probe's part A shows both detectors live
-  on the real server before anything relies on them; the fake server writes
-  the format the probe's parsers read.
-- The report's predictions: the lines it scores are the section's, which the
-  probe's summary decides.
-- The values `/props` gives for llama.cpp's other samplers (bench/q_plan.py
-  `OFF_DEFAULTS`, from common/common.h): the probe's part A records the raw
-  /props, which must show them before the registration.

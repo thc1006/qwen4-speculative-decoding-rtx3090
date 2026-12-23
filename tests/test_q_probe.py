@@ -1,4 +1,4 @@
-"""bench/q_probe.py: Phase Q's probes (~/qwen4-design/phase_q_memo.md, section 3). Each part's
+"""bench/q_probe.py: Phase Q's probes. Each part's
 known positive and known negative both ways on tests/fake_q_server.py, the launch path held
 to Phase P's recorded argv, the statistics, the gates and the plan. No GPU."""
 from __future__ import annotations
@@ -1201,7 +1201,7 @@ class TheProbeKilled(unittest.TestCase):
 
 
 class TheSeed(unittest.TestCase):
-    """The candidate seed of the square (memo, section 4) is used by no earlier phase or draft: Phase Q's own
+    """The candidate seed of the square is used by no earlier phase or draft: Phase Q's own
     planning script, analysis/q_predictions.py, is the one file of these that names it, once, as its SEED."""
 
     def test_20261230_is_unused(self):

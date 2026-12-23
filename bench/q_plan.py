@@ -159,7 +159,7 @@ def design(text: str | None = None) -> str:
 
 def blocks(design: str = "8x8") -> list[list[str]]:
     """The square drawn with the seed over the design's arms, checked balanced; 8x6 is the eight arms'
-    square's first six rows (its position balance lost, as the memo's cascade states)."""
+    square's first six rows (its position balance lost, as the cascade states)."""
     if design not in DESIGNS:
         raise Refused(f"the design is one of {', '.join(DESIGNS)}, not {design!r}")
     arms = list(FALLBACK_ARMS if design == "6x6" else ARMS)

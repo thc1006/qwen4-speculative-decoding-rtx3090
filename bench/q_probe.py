@@ -1,4 +1,4 @@
-"""Phase Q's probes, before its registration (~/qwen4-design/phase_q_memo.md, section 3).
+"""Phase Q's probes, before its registration.
 
     python3 bench/q_probe.py plan [--json PATH]     the planned servers and requests and the
                                                     estimated GPU time; touches no GPU, no server
@@ -292,7 +292,7 @@ def req(role: str, tag: str, typ: str, **kw) -> dict:
 
 def server(sid: str, part: str, typ: str, reqs: list[dict], *, trace: bool = False, warmup: bool = True,
            variant: str = "", **kw) -> dict:
-    # the warm-up is the arm's own body, its seed too (memo, section 10.2)
+    # the warm-up is the arm's own body, its seed too
     wu = req("warmup", "__warmup__", typ, **({"seed": kw["seed"]} if "seed" in kw else {}))
     s = {"id": sid, "part": part, "type": typ, "trace": trace, "warmup": warmup, "variant": variant,
          "requests": ([wu] if warmup else []) + reqs}
@@ -956,8 +956,8 @@ def counted(r: dict) -> bool:
 
 
 def props_ok(srv: dict) -> bool:
-    """The server's defaults, read from /props, are the registered sampling at 1.0 (memo,
-    section 5): what a request that names none would run with."""
+    """The server's defaults, read from /props, are the registered sampling at 1.0:
+    what a request that names none would run with."""
     p = ((srv.get("props") or {}).get("default_generation_settings") or {}).get("params") or {}
     try:
         return (abs(float(p["temperature"]) - T1["temperature"]) < 5e-4 and int(p["top_k"]) == T1["top_k"]
