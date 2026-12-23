@@ -11,7 +11,8 @@ line of the same process; it is a VS Code Remote connection when a server log di
 within 60 s after it opened. `system` lists the services the system manager started in the measured part; `cron` and
 `user_services` count cron's commands and the user manager's service starts there. The VS Code checks and downloads
 are the resident server's log's (its stamps are UTC), the packages apt's history log's. An agent-host line is one of
-a connection's `agenthost.log` (its stamps are local), counted by second with how many say the one thing DEFERRAL does. A login at the console, a
+a connection's `agenthost.log` (its stamps are local), counted by second with how many say the one thing DEFERRAL does,
+each with its log directory's stamp. A login at the console, a
 process already running and a kernel thread are not seen by this. The host's clock is UTC+8.
 """
 from __future__ import annotations
@@ -109,6 +110,17 @@ def servers(names) -> list[datetime]:
     return sorted(datetime.strptime(m.group(1), "%Y%m%dT%H%M%S").replace(tzinfo=SA.TZ) for m in got if m)
 
 
+def agent_logs(root) -> list[tuple]:
+    """(time, line, the log directory's stamp) for each agent-host line of each connection's log under `root`."""
+    got = []
+    for f in root.glob("*/agenthost.log"):
+        stamp = servers([f.parent.name])
+        if not stamp:
+            sys.exit("an agent-host log outside a stamped log directory")
+        got += [(t, d, stamp[0]) for t, d in agent_host(f.read_text(encoding="utf-8", errors="replace").splitlines())]
+    return got
+
+
 def extension_host(lines) -> tuple[datetime | None, datetime | None, list[tuple[datetime, str]]]:
     """One VS Code server's extension host, from its log: when it started, when it exited, and each extension it
     activated with its time (the public ids only). The log's stamps are host time."""
@@ -167,9 +179,9 @@ def summary(begun: datetime, measured: datetime, end: datetime, got: list, syste
     pair = lambda a, b: [SA.clock(a), SA.clock(b) if b else None]
     remote = [SA.clock(a) for a, _ in during if any(timedelta(0) <= d - a <= timedelta(seconds=60) for d in editors)]
     said: dict = {}
-    for t, deferral in agent:
+    for t, deferral, stamp in agent:
         if measured <= t <= end:
-            n = said.setdefault(SA.clock(t), [0, 0])
+            n = said.setdefault((SA.clock(t), SA.clock(stamp)), [0, 0])
             n[0] += 1
             n[1] += deferral
     return {"logins": [pair(a, b) for a, b in during], "preflight_logins": [pair(a, b) for a, b in before],
@@ -179,7 +191,7 @@ def summary(begun: datetime, measured: datetime, end: datetime, got: list, syste
             "extension_hosts": [[SA.clock(a), SA.clock(b) if b else None, sorted({x for t, x in did if t < measured}),
                                  [[SA.clock(t), x] for t, x in did if measured <= t <= end]]
                                 for a, b, did in hosts if a <= end and (b is None or b >= measured)],
-            "agent_host": [[c, n, d] for c, (n, d) in sorted(said.items())],
+            "agent_host": [[c, n, d, s] for (c, s), (n, d) in sorted(said.items())],
             "packages": [[SA.clock(a), SA.clock(b), did] for a, b, did in apt if a <= end and b >= measured],
             "system": [[unit, SA.clock(t)] for t, unit in system if measured <= t <= end],
             "cron": sum(measured <= t <= end for t in cron), "user_services": sum(measured <= t <= end for t, _ in user)}
@@ -204,8 +216,7 @@ def main() -> int:
                    key=lambda h: (h[0] is None, h[0]))
     if any(h[0] is None for h in hosts):
         sys.exit("an extension host log without its start line")
-    agent = [x for f in VSCODE_SERVERS.glob("*/agenthost.log")
-             for x in agent_host(f.read_text(encoding="utf-8", errors="replace").splitlines())]
+    agent = agent_logs(VSCODE_SERVERS)
     runs = {}
     for run, (stamped, env, end) in windows.items():
         begun = datetime.strptime(f"{stamped:%Y}-{started[run]['start']}", "%Y-%m-%d %H:%M:%S").replace(tzinfo=SA.TZ)

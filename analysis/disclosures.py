@@ -1006,7 +1006,8 @@ def journal() -> dict:
         begun, env, end = SA.window(run)
         lo, hi = SA.clock(env or begun), SA.clock(end)
         need(all(a <= hi and (b is None or b >= lo) for a, b in v["logins"])
-             and all(lo <= t <= hi for _, t in v["system"]), f"{run}: the journal record")
+             and all(lo <= t <= hi for _, t in v["system"]) and all(lo <= x[0] <= hi for x in v["agent_host"]),
+             f"{run}: the journal record")
         need(v["cron"] == 0 and v["user_services"] == 0, f"{run}: cron or a user service ran")
     return runs
 
@@ -1066,6 +1067,21 @@ def second_claude(env: dict) -> list[str]:
                    and p in got[1] and len(got[1]) == 2]
             pids[run] = old
     return sorted((r for r, v in pids.items() if v), key=lambda r: env[r])
+
+
+def under_logins(text: str) -> list[str]:
+    """The commands a process snapshot shows under a login, an `sshd-session` among their ancestors, the
+    `sshd-session`s themselves aside."""
+    rows = {int(p): (int(pp), c) for p, pp, c in re.findall(r"^ *(\d+) +(\d+) +\d+ +[0-9.]+ (.*)$", text, re.M)}
+    out = []
+    for up, comm in rows.values():
+        seen = set()
+        while up in rows and up not in seen and rows[up][1] != "sshd-session":
+            seen.add(up)
+            up = rows[up][0]
+        if comm != "sshd-session" and up in rows and rows[up][1] == "sshd-session":
+            out.append(comm)
+    return sorted(out)
 
 
 def label(run: str) -> str:
@@ -1151,7 +1167,24 @@ def host_activity() -> list[str]:
     agent = {run: jn[run]["agent_host"] for run in order if jn[run]["agent_host"]}
     need(list(agent) == [pair[0]] and len(agent[pair[0]]) == 1 and agent[pair[0]][0][1] == agent[pair[0]][0][2],
          "VS Code's agent host wrote in another run, or another line")
-    ((said_at, said_lines, _),) = agent[pair[0]]
+    ((said_at, said_lines, _, said_dir),) = agent[pair[0]]
+    stamp = lambda c: datetime.strptime(f"2026-{c}", "%Y-%m-%d %H:%M:%S")
+    need(any(0 <= (stamp(said_dir) - stamp(a)).total_seconds() <= 60 for a in jn[pair[0]]["remote_logins"]),
+         "the agent-host lines are not the VS Code connection's")
+    under = {}
+    for run in SA.RUNS:
+        for f in ("ps_start.txt", "ps_end.txt"):
+            if (RES / run / f).exists():
+                got = under_logins((RES / run / f).read_text(encoding="utf-8"))
+                if got:
+                    under[run, f] = got
+    need({(label(run), f): got for (run, f), got in under.items()}
+         == {("F", "ps_start.txt"): ["bash", "btop"], ("I", "ps_start.txt"): ["bash", "tmux: client"]},
+         "what ran under a login at the process snapshots")
+    for run, _ in under:
+        t = SA.clock(SA.window(run)[1])
+        need(any(a <= t and (b is None or b >= t) for a, b in jn[run]["logins"]),
+             f"{run}: its snapshot's login was not open when the measured part began")
     eng = engram_pp512()
     first = eng[0]
     need(len(eng) == 8 and first[2] == min(x[2] for x in eng) and shells[1]["started"] < first[0]
@@ -1237,7 +1270,9 @@ def host_activity() -> list[str]:
         f"Chat, Git, GitHub Pull Requests and Claude Code among its extensions, was up from {hm(ext_a)} to "
         f"{hm(ext_b)} and activated no extension while either was measured (the server's logs on the host); the "
         f"server's agent-host log of that connection holds {said_lines} lines at {hm(said_at)}, inside L1, each saying "
-        "it deferred passive chat metadata; what ran in any of these logins, that one's terminals and already-active extensions included, is not recorded. B's "
+        "it deferred passive chat metadata; what ran in any of these logins, the VS Code connection's terminals and "
+        "already-active extensions included, is not recorded, apart from what the process snapshots show under two of "
+        "them: a shell and `btop` under one of F's, a shell and a `tmux` client under one of I's. B's "
         "and F's sections mention "
         f"theirs; F's ten are the {len(jn['f1_20261207_163236']['logins'])} here and one of its preflight. Logins "
         f"were also open during the preflights of {listed(early)} and closed before the measured part.",
@@ -1679,6 +1714,46 @@ def outside_stdlib() -> dict:
     return out
 
 
+def graded_runs() -> list[str]:
+    """The runs, by their names' first part, that hold grades of their responses' text."""
+    return sorted(p.parent.name.split("_")[0] for p in RES.glob("*/n_grade.json"))
+
+
+def settings_lines() -> list[str]:
+    """The lines of bench/run_a.sh that check the settings file; run_b.sh, run_d.sh and run_replay.sh hold the same
+    two lines."""
+    def check(run: str) -> list[tuple[int, str]]:
+        lines = (ROOT / "bench" / f"run_{run}.sh").read_text(encoding="utf-8").splitlines()
+        return [(i, x) for i, x in enumerate(lines, 1) if x.startswith(("ic=$(", '[ "$ic" = False ]'))]
+    a = check("a")
+    need(len(a) == 2 and a[1][0] == a[0][0] + 1 and "idleCompaction" in a[0][1]
+         and all([x for _, x in check(run)] == [x for _, x in a] for run in ("b", "d", "replay")),
+         "the drivers' settings-file check")
+    return [str(i) for i, _ in a]
+
+
+def rerun_needs() -> None:
+    """What the drivers stop without, as "how to recompute" names it."""
+    lock = '"$HOME/dev/qwen3.6-speculative-decoding-rtx3090/.gpu-in-use.lock")'
+    time_ = "[ -x /usr/bin/time ] || die"
+    checks = {"d": ("python3 bench/h_prompts.py check --offline", "bench/g_prompts.py check --offline",
+                    "no check file from bench/fetch_mtp1207.py", "hb check-files", "nb check-files"),
+              "a": (lock,), "b": (lock, time_), "l1": (lock,),
+              "l2": (lock, time_, "command -v fincore >/dev/null || die"),
+              "l3": (lock, time_, "command -v stress-ng >/dev/null || die")}
+    for run, wants in checks.items():
+        text = (ROOT / "bench" / f"run_{run}.sh").read_text(encoding="utf-8")
+        need(all(w in text for w in wants), "what the drivers stop without")
+    card = (ROOT / "bench" / "gpu_state.sh").read_text(encoding="utf-8")
+    need('want graphics_clock_offset "$core" 100; want memory_transfer_rate_offset "$mem" 800' in card,
+         "the offsets the card check wants")
+    need(all("gpu_state" not in (ROOT / "bench" / f"run_{run}.sh").read_text(encoding="utf-8")
+             and '-eq 420 ]' in (ROOT / "bench" / f"run_{run}.sh").read_text(encoding="utf-8") for run in ("l1", "l2", "l3")),
+         "L1 to L3 check the power limit and not the offsets")
+    need(all("bench/gpu_state.sh --expect" in (ROOT / "bench" / f"run_{run}.sh").read_text(encoding="utf-8")
+             for run in ("a", "b", "replay")), "A, B and the replay check the card")
+
+
 def recompute_texts() -> dict[str, str]:
     need(outside_stdlib() == OUTSIDE_STDLIB, "the scripts outside the standard library are not the ones the text names")
     out = {}
@@ -1710,16 +1785,27 @@ def recompute_texts() -> dict[str, str]:
              "reports note that they could not compare them, and `tests/test_reports.py` compares them without "
              "those note lines; it skips `analysis/g_more.py`, and says why, when what that script reads is "
              "missing."),
-        para("Running a phase again needs what the repository does not hold: the llama.cpp builds "
-             "(`build_llamacpp.sh`, `bench/build_pr33778.sh` for the #33778 tree, checked by its tree id, and, for "
-             "Phases N and P, upstream 4897f0762, made with the steps its "
-             "[record](docs/builds/4897f0762-upstream.PROVENANCE.txt) lists and checked by `bench/n_builds.py`), "
-             "the weights (`fetch_quant.sh`, and for Phase N Qwen3.6's file, checked by the sha256 Phase N's "
-             "section gives), an RTX 3090 with the NVIDIA driver, passwordless `sudo` for the "
-             "kernel log and the clocks, an X server on display :0 for `nvidia-settings`, and, for the drivers' "
-             "start checks, a settings file in the operator's home directory (`bench/run_a.sh` lines 132 and 133 "
-             "and the same check in `bench/run_b.sh`, `bench/run_d.sh` and `bench/run_replay.sh`); the drivers "
-             "stop when any is missing." + (
+        para("Running a phase again needs more than the repository holds, and the drivers check for most of it and "
+             "stop without it. The main things are these.",
+             "The llama.cpp builds: `build_llamacpp.sh`, `bench/build_pr33778.sh` for the #33778 tree (checked by its "
+             "tree id) and, for Phases N and P, upstream 4897f0762, made with the steps its "
+             "[record](docs/builds/4897f0762-upstream.PROVENANCE.txt) lists and checked by `bench/n_builds.py`.",
+             "From Phase H on, a driver runs only the builds its phase registered, every file at the sha256 their "
+             "records give and each clone at its recorded commit, so a rebuild that does not reproduce them is refused.",
+             "The model files: the weights (`fetch_quant.sh`), for Phases M, I, J, K, N and P the new file (built by "
+             "`bench/fetch_mtp1207.py`), for Phase N Qwen3.6's file (checked by the sha256 Phase N's section gives) and "
+             "for D1's draft-model setting its drafter (`bench/fetch_drafter.sh`).",
+             "The prompt inputs: for Phases H, I, M, K, N and P the three sources of Phase H's prompts "
+             "(`bench/h_prompts.py fetch`), and for Phases G and J the books unpacked as above and the packages "
+             "`bench/g_prompts.py check` imports (numpy, PyYAML and jinja2).",
+             "Tools and host: `fincore` (L2), `stress-ng` (L3), GNU `/usr/bin/time` (B, L2 and L3), a directory "
+             "`~/dev/qwen3.6-speculative-decoding-rtx3090/` for the lock file of L1 to L3, A and B, an RTX 3090 with "
+             "the NVIDIA driver, at 420 W with +100 MHz graphics and +800 MT/s memory offsets when a driver starts (the "
+             "driver zeroes them itself for G, H, M, I, J, K, N and P; those of L1 to L3 check the power limit and not "
+             "the offsets), passwordless `sudo`, an X server on display :0 for `nvidia-settings`, and a settings file in the "
+             f"operator's home directory (`bench/run_a.sh` lines {listed(settings_lines())} and the same check in "
+             "`bench/run_b.sh`, `bench/run_d.sh` and `bench/run_replay.sh`).",
+             "The drivers' checks, in `bench/run_*.sh`, name the rest." + (
                  " The verdict line of the last full mutation run, with its commit and date, is kept in "
                  "[`tests/MUTATION_RUN.txt`](tests/MUTATION_RUN.txt)."
                  if (ROOT / "tests" / "MUTATION_RUN.txt").exists() else "")),
@@ -1977,6 +2063,8 @@ def texts() -> dict[str, str]:
     a_ = list(sh["A"].values())
     need(min(x[2] for x in hmk + a_) > 0.5, "reasoning is not most of the characters at the 512-token cap")
     i_ = list(sh["I"].values())
+    need(graded_runs() == ["n1", "p1"], "the runs graded")
+    rerun_needs()
     a_r = report_ratios("a_report_a_20261205_144004.md", ("spec-mtpe-n1", "spec-mtpe-n2", "spec-mtpe-n4"))
     d2_r = report_ratios("d_report_d2_20261206_230950.md", ("spec-mtpe-n1", "spec-mtpe-n2", "spec-mtpe-n4"))
     out["README.md, the text and the reasoning"] = para(
@@ -1986,7 +2074,8 @@ def texts() -> dict[str, str]:
         f"K, {_span_pct(a_same)} in Phase A and none of {j_same[0][1]} in Phase J.",
         f"Each depth gave its own text: on Phase M's 100 prompts no two depths gave the same text for more than "
         f"{max(others)}, but depths 4 and 5, which gave it for all {d45}; the two MTP heads gave the same text at "
-        "each depth. So the rates compare different responses, and the quality of the text was not scored.",
+        "each depth. So the rates compare different responses. Only Phases N and P graded any of the text, their "
+        "GSM8K and HumanEval responses, and no verdict reads the grades.",
         f"With responses of up to 512 tokens, {_span_pct([x[0] for x in hmk])} of each setting's responses in Phases "
         f"H, M and K and {_span_pct([x[0] for x in a_])} in Phase A ran to the cap, and {_span_pct([x[1] for x in hmk])} "
         f"and {_span_pct([x[1] for x in a_])} ended without an answer; reasoning was "
@@ -2071,7 +2160,8 @@ def texts() -> dict[str, str]:
         f"At one-sided 95 % without the correction the bound would have been {f4(unc_a)}, and the rule would have "
         "chosen depth 2.",
         "The rule limits how often a depth is wrongly called more than 2 % slower, not how often one that is "
-        "slower is kept; Phase E compared its settings with this depth 1, and Phase G kept it for long prompts.")
+        "slower is kept; Phase E compared its settings with this depth 1, and Phase G kept it for long prompts until "
+        "Phase J moved them to depth 2.")
     figs = sorted({f.name.split("_")[1].upper() for f in (ROOT / "analysis").glob("plot_*.png")})
     need(figs == ["A", "B", "L2", "L3"], "the README's figures are of other phases")
     out["README.md, not covered: figures"] = para(

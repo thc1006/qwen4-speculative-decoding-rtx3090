@@ -489,9 +489,10 @@ class TheCrossPhaseFacts(unittest.TestCase):
                       "Pull Requests and Claude Code among its extensions, was up from 00:07:07 to 02:34:10 and "
                       "activated no extension while either was measured (the server's logs on the host); the server's "
                       "agent-host log of that connection holds 13 lines at 01:07:09, inside L1, each saying it deferred "
-                      "passive chat metadata; what ran in "
-                      "any of these logins, that one's terminals and already-active extensions included, is not "
-                      "recorded.",
+                      "passive chat metadata; what ran in any of these logins, the VS Code connection's terminals "
+                      "and already-active extensions included, is not recorded, apart from what the process "
+                      "snapshots show under two of them: a shell and `btop` under one of F's, a shell and a `tmux` "
+                      "client under one of I's.",
                       "In no measured part did cron run a command or the user's manager start a service, and apt, by "
                       "its history, upgraded `libunbound8` in J's, from 06:46:42 to 06:46:43.",
                       "a check fell in the measured parts of L3, A, D1, D3, E, H, M, I, J, K and N; L3's section, which "
@@ -624,6 +625,15 @@ class TheHostFactsRead(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             self.download(last=6.5)
         self.assertIn("the download's requests are not", str(e.exception))
+
+    def test_what_runs_under_a_login(self):
+        rows = ["    PID    PPID ELAPSED %CPU COMMAND", "      1       0 9999  0.0 systemd",
+                "    901       1 9999  0.0 sshd", "    100     901   88  0.0 sshd-session",
+                "    101     100   88  0.0 sshd-session", "    102     101   88  0.0 bash",
+                "    103     102   86  0.0 tmux: client", "    200       1 9999  0.0 tmux: server",
+                "    201     200 9999  0.0 bash"]
+        self.assertEqual(DS.under_logins("\n".join(rows) + "\n"), ["bash", "tmux: client"])
+        self.assertEqual(DS.under_logins("\n".join(rows[:5] + rows[8:]) + "\n"), [])
 
     def test_the_second_claude_process_needs_both_snapshots_and_its_start(self):
         with tempfile.TemporaryDirectory() as d:
@@ -808,6 +818,10 @@ class TheSessionRecordRefuses(unittest.TestCase):
     def test_logins_of_two_accounts(self):
         self.refused_journal(lambda j: j.update(login_accounts=2), "not one account's by key")
 
+    def test_an_agent_host_line_outside_its_runs_measured_part(self):
+        self.refused_journal(lambda j: j["runs"]["l1_20261205_004021"]["agent_host"][0].__setitem__(0, "12-05 00:30:00"),
+                             "the journal record")
+
     def test_a_journal_of_other_runs(self):
         self.refused_journal(lambda j: j["runs"].pop("p1_20261218_092059"), "the journal record's runs")
 
@@ -913,6 +927,8 @@ class TheSessionRecordRefuses(unittest.TestCase):
                   lambda j: j[l1]["agent_host"][0].__setitem__(2, 12),
                   lambda j: j[l1].update(agent_host=[])):
             self.refused_record(f, "VS Code's agent host wrote in another run, or another line")
+        self.refused_record(lambda j: j[l1]["agent_host"][0].__setitem__(3, "12-05 00:08:06"),
+                            "the agent-host lines are not the VS Code connection's")
 
     def test_l1_and_l2s_login_still_open(self):
         def open_(j):
@@ -943,6 +959,18 @@ class TheSessionRecordRefuses(unittest.TestCase):
         self.refused_record(lambda j: j["j1_20261213_055404"].update(
             packages=[["12-13 06:46:42", "12-13 06:46:43", ["upgrade libx"]]]), "apt's transactions")
 
+    def test_another_process_under_a_login_at_a_snapshot(self):
+        real = DS.under_logins
+        with mock.patch.object(DS, "under_logins", lambda text: real(text) or ["vim"]):
+            with self.assertRaises(SystemExit) as e:
+                DS.host_activity()
+        self.assertIn("what ran under a login at the process snapshots", str(e.exception))
+
+    def test_a_snapshots_login_closed_before_the_measured_part(self):
+        i1 = "i1_20261212_075103"
+        self.refused_record(lambda j: j[i1].update(logins=j[i1]["logins"][1:]),
+                            "its snapshot's login was not open when the measured part began")
+
     def test_a_run_whose_snapshots_lack_the_idle_session(self):
         with mock.patch.object(DS, "second_claude", lambda env: list(env)[1:]):
             with self.assertRaises(SystemExit) as e:
@@ -966,6 +994,72 @@ class TheTextsRefuse(unittest.TestCase):
             with self.assertRaises(SystemExit) as e:
                 DS.texts()
         self.assertIn(why, str(e.exception))
+
+    def test_another_run_graded(self):
+        self.refused("graded_runs", ["n1", "p1", "q1"], "the runs graded")
+
+    def test_the_settings_check_is_read_from_the_drivers(self):
+        ok = 'set -u\nic=$(python3 -c idleCompaction)\n[ "$ic" = False ] || die on\necho "idleCompaction: $ic"\n'
+        with tempfile.TemporaryDirectory() as d:
+            bench = Path(d) / "bench"
+            bench.mkdir()
+
+            def drivers(**other):
+                for x in ("a", "b", "d", "replay"):
+                    (bench / f"run_{x}.sh").write_text(other.get(x, ok), encoding="utf-8")
+            with mock.patch.object(DS, "ROOT", Path(d)):
+                drivers()
+                self.assertEqual(DS.settings_lines(), ["2", "3"])
+                no_die = ok.replace('[ "$ic" = False ] || die on\n', "")
+                for other in ({"d": "set -u\n"}, {"a": ok.replace('[ "$ic" = False ]', "true")}, {"b": no_die},
+                              {"replay": no_die}):
+                    drivers(**other)
+                    with self.assertRaises(SystemExit) as e:
+                        DS.settings_lines()
+                    self.assertIn("the drivers' settings-file check", str(e.exception))
+
+    def test_what_the_drivers_stop_without_is_read_from_them(self):
+        lock = 'LOCKS=("$ROOT/.gpu-in-use.lock" "$HOME/dev/qwen3.6-speculative-decoding-rtx3090/.gpu-in-use.lock")\n'
+        gnu = '[ -x /usr/bin/time ] || die x\n'
+        watts = '[ "${pl%.*}" -eq 420 ] || die x\n'
+        card = 'bash bench/gpu_state.sh --expect > x\n'
+        have = {"d": "python3 bench/h_prompts.py check --offline\npython3 bench/g_prompts.py check --offline\n"
+                     "die \"no check file from bench/fetch_mtp1207.py\"\nhb check-files\nnb check-files\n",
+                "a": lock + card, "b": lock + gnu + card, "l1": lock + watts, "replay": card,
+                "l2": lock + watts + gnu + "command -v fincore >/dev/null || die x\n",
+                "l3": lock + watts + gnu + "command -v stress-ng >/dev/null || die x\n"}
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "bench").mkdir()
+            wants = 'want graphics_clock_offset "$core" 100; want memory_transfer_rate_offset "$mem" 800\n'
+
+            def drivers(**other):
+                (Path(d) / "bench" / "gpu_state.sh").write_text(wants, encoding="utf-8")
+                for x, body in have.items():
+                    (Path(d) / "bench" / f"run_{x}.sh").write_text(other.get(x, body), encoding="utf-8")
+            with mock.patch.object(DS, "ROOT", Path(d)):
+                drivers()
+                DS.rerun_needs()
+                spoiled = [{x: "set -u\n"} for x in have if x != "replay"]  # the replay's below
+                spoiled += [{"b": lock + card}, {"l2": have["l2"].replace(gnu, "")},
+                            {"d": have["d"].replace("nb check-files", "")}]
+                for other in spoiled:
+                    drivers(**other)
+                    with self.assertRaises(SystemExit) as e:
+                        DS.rerun_needs()
+                    self.assertIn("what the drivers stop without", str(e.exception))
+                for other, why in (({"l1": have["l1"] + card}, "L1 to L3 check the power limit and not the offsets"),
+                                   ({"l3": have["l3"].replace(watts, "")}, "L1 to L3 check the power limit"),
+                                   ({"a": lock}, "A, B and the replay check the card"),
+                                   ({"replay": "set -u\n"}, "A, B and the replay check the card")):
+                    drivers(**other)
+                    with self.assertRaises(SystemExit) as e:
+                        DS.rerun_needs()
+                    self.assertIn(why, str(e.exception))
+                drivers()
+                (Path(d) / "bench" / "gpu_state.sh").write_text(wants.replace("800", "0"), encoding="utf-8")
+                with self.assertRaises(SystemExit) as e:
+                    DS.rerun_needs()
+                self.assertIn("the offsets the card check wants", str(e.exception))
 
     def test_a_pooled_figure_above_the_per_prompt_one(self):
         e = dict(DS.estimators())

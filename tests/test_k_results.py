@@ -54,10 +54,10 @@ ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 PHASES_WITH_K = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+K\b")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py and tests/test_j_results.py freeze
-README_OUTSIDE_SHA = "16ff1d8a891ccc98ed4889b48f45338e97ad628c39c7ced8dc09198ae2895ab9"
+README_OUTSIDE_SHA = "3a53cd2ea5edf241f28c76d948b5057a52ad321b223ba9769d99a63e165b0f31"
 XID_OUTSIDE_SHA = "8a52c1dac3e8a93dbd1fc17ae1d67ef7afdcf7d1006d41a4fa1f73450966df47"
 # four-decimal figures of Phase K's report that the README states for other phases
-ELSEWHERE = ("0.7329", "0.8326", "0.9273", "0.9432", "0.9796", "0.9949", "0.9966", "0.9988", "0.9996", "1.0003",
+ELSEWHERE = ("0.7329", "0.8326", "0.9273", "0.9432", "0.9949", "0.9966", "0.9988", "0.9996", "1.0003",
              "1.0063", "1.0117", "1.3073")
 BASE = K2.BASE
 N1, N2, N3 = K2.DEPTHS
@@ -96,12 +96,20 @@ def joined(text: str) -> str:
     return " ".join(text.split())
 
 
+def h_more_readme() -> str:
+    """The README paragraph analysis/h_more.py prints, as its committed description holds it
+    (tests/test_h_predictions.py holds the two together)."""
+    text = (ROOT / "analysis" / "h_more_h1_20261209_021336.md").read_text(encoding="utf-8")
+    return text.split("## Text for README.md, Phase H section")[1].strip("\n")
+
+
 def outside(text: str) -> str:
     """`text` with every part the four results scripts print taken out."""
     for block in (list(IR.texts(I_RUN).values()) + list(MR.texts(M_RUN).values())
                   + list(JRS.texts(J_RUN).values()) + list(KRS.texts(RUN).values())
                   + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
-                  + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values()) + list(DS.texts().values())):
+                  + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values()) + list(DS.texts().values())
+                  + [h_more_readme()]):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 

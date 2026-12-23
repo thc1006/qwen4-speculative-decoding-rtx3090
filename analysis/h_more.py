@@ -38,6 +38,7 @@ registered verdicts and decision stand as analysis/h_report.py gives them.
 """
 from __future__ import annotations
 
+import json
 import math
 import textwrap
 import statistics as st
@@ -49,6 +50,10 @@ sys.path.insert(0, str(ROOT / "analysis"))
 import h_report as H  # noqa: E402
 
 CAP = H.MAX_TOKENS
+# Phase M's run, which ran this run's arms on the #33778 build again, and Phase I's, which measured the new file's
+# depths on responses past this run's cap
+M_RUN = ROOT / "results" / "m1_20261210_164550"
+I_ARM = ROOT / "results" / "i1_20261212_075103" / "sq1" / "spec-mtpe-n2-pr33778-mtp1207__rep0.json"
 BANDS = ((1, 127), (128, 255), (256, 383), (384, 511), (512, 512))
 CLASSES = ("both at 512", "one at 512", "both below 512")
 
@@ -320,6 +325,10 @@ on the #33778 build from {f4(min(chb))} to {f4(max(chb))}; no second session on 
 as A2 was for Phase A, has been run, and the intervals in the results cover
 this session alone.
 """
+    refuse(all((M_RUN / "sq1" / f"{a}__rep0.json").is_file() for a in (H.BASE[H.ALT], *H.MTP[H.ALT])),
+           "Phase M did not run the #33778 build's arms again")
+    refuse(I_ARM.is_file() and any(r["predicted_n"] > CAP for r in json.loads(I_ARM.read_text(encoding="utf-8"))["rows"]),
+           f"Phase I measured no response past {CAP} tokens with the new file")
     s1, s2 = stats[mtp[0]], stats[mtp[1]]
     readme = f"""
 Two limits were described after the results. MTP's gain was smaller at the
@@ -329,10 +338,12 @@ on the stock build. Depth 2's margin was smaller there too: depth 1 over
 depth 2 was {f4(st_c[AT][0])} at the cap and {f4(st_c[BEFORE][0])} before it on the stock build, and
 {f4(al_c[AT][0])} and {f4(al_c[BEFORE][0])} on the #33778 build. The two sets are different prompts, so
 this does not separate the part of a response being decoded from the kind of
-prompt; they are also chosen by a length that speculation itself changes. How
-the rates continue past {CAP} tokens was not measured. And the run is one
-session; no second session on another day has been run
-([described](PREREGISTRATION.md#phase-h-described-after-the-results-2026-12-09)).
+prompt; they are also chosen by a length that speculation itself changes. This
+run did not measure how the rates continue past {CAP} tokens; Phase I later did,
+with the new file. The figures above are from this run alone
+([described](PREREGISTRATION.md#phase-h-described-after-the-results-2026-12-09));
+Phase M later ran its baseline and depths 1 and 2 on the #33778 build again, on
+another day.
 """
     print("\n## Text for PREREGISTRATION.md, under \"### Phase H, described after the results, 2026-12-09\"\n")
     print(fill(reg))

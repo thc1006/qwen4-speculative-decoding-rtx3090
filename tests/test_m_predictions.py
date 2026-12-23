@@ -31,6 +31,7 @@ import math
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1043,7 +1044,9 @@ class TheTexts(unittest.TestCase):
                       + list(KRS.texts(ROOT / "results" / "k1_20261214_155230").values())
                       + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
                       + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values())
-                      + list(DS.texts().values())):
+                      + list(DS.texts().values())
+                      + [(ROOT / "analysis" / "h_more_h1_20261209_021336.md").read_text(encoding="utf-8")
+                         .split("## Text for README.md, Phase H section")[1].strip("\n")]):
             text = text.replace("\n" + block + "\n", "\n\n")
         for marker in ("Phase M", " and M", "[M](", "mtp1207", "MTP weights", "MTP layer", "9bf17588",
                        "10,000", "2026-12-11", "m1_2026", "new head", "old head", "new file", "new weights"):
@@ -1071,6 +1074,21 @@ class TheTextsRefuse(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             MR.texts(RUN, rep.replace(old, new))
         self.assertIn(why, str(e.exception))
+
+    def test_the_drafter_is_the_one_d1_recorded(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d) / "results" / "d1_20261206_191559"
+            run.mkdir(parents=True)
+            (Path(d) / "bench").mkdir()
+            (Path(d) / "bench" / "fetch_drafter.sh").write_text(
+                "REPO=a/b\nREV=0123456789\nFILE=f.gguf\nSHA256=ab\n", encoding="utf-8")
+            (run / "env.txt").write_text("ab  f.gguf\n", encoding="utf-8")
+            with mock.patch.object(MR, "ROOT", Path(d)):
+                self.assertEqual(MR.drafter()["FILE"], "f.gguf")
+                (run / "env.txt").write_text("cd  f.gguf\n", encoding="utf-8")
+                with self.assertRaises(SystemExit) as e:
+                    MR.drafter()
+        self.assertIn("D1's drafter", str(e.exception))
 
     def test_phases_n_and_p_on_another_build(self):
         sb = dict(MR.DS.server_builds())

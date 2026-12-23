@@ -821,8 +821,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"| [J]({ANCHOR}) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new "
         f"file at depth 2 or 3? | Yes, to the new file at depth {JR.DEPTH[N2]}: the old file at depth 1 was shown "
         f"more than 2 % slower than depths 2 and 3 at {mid_s} and {top_s} tokens ({listed(pair(O1, N2, 'question 1'))} "
-        "of depth 2, over each prompt's first k tokens, the fewest any streamed arm generated for it); Phase A's "
-        "form, untested, gave depth 2. At depth 1 the new head was not shown faster or "
+        "of depth 2, each response read over its first k tokens, the fewest any streamed arm generated for its "
+        "prompt); Phase A's form, untested, gave depth 2. At depth 1 the new head was not shown faster or "
         "slower. |")
     out["README.md, Phase G's setting"] = para(
         "Depth 2's estimate was above depth 1's at every length, 1.0650 times at 1,024 and 1.0408 at 113,664.",
@@ -836,8 +836,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "Later phases use the #33778 build at depth 2 for one request at a time, with thinking on, on prompts below "
         "65,536 tokens.",
         "Requests of 65,536 tokens or more kept Phase G's depth 1 until Phase J, and phases with thinking off or "
-        "requests in flight keep depth 1, as Phase E decided; those depths were chosen on the stock build, and run "
-        "here on the #33778 build.",
+        "requests in flight keep depth 1, as Phase E decided; those depths were chosen on the stock build, and no "
+        "phase has run thinking off or requests in flight at depth 1 on a build with #33778.",
         f"Phase M kept depth {mf['setting']} and moved it to Qwen's MTP weights of 2026-12-07; the depth-1 settings "
         f"stay on the earlier ones ([M]({M_ANCHOR})).",
         f"Phase I kept depth 2 with responses of up to 2,048 tokens ([I]({I_ANCHOR})).",

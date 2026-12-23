@@ -62,7 +62,7 @@ PHASES_WITH_J = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+J\b")
 ELSEWHERE = ("0.9996", "1.3536")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py freezes
-README_OUTSIDE_SHA = "16ff1d8a891ccc98ed4889b48f45338e97ad628c39c7ced8dc09198ae2895ab9"
+README_OUTSIDE_SHA = "3a53cd2ea5edf241f28c76d948b5057a52ad321b223ba9769d99a63e165b0f31"
 XID_OUTSIDE_SHA = "8a52c1dac3e8a93dbd1fc17ae1d67ef7afdcf7d1006d41a4fa1f73450966df47"
 BASE, O1, NOSTREAM = JR.BASE, JR.O1, JR.NOSTREAM
 N1, N2, N3 = JR.NEW[1], JR.NEW[2], JR.NEW[3]
@@ -112,13 +112,21 @@ def joined(text: str) -> str:
     return " ".join(text.split())
 
 
+def h_more_readme() -> str:
+    """The README paragraph analysis/h_more.py prints, as its committed description holds it
+    (tests/test_h_predictions.py holds the two together)."""
+    text = (ROOT / "analysis" / "h_more_h1_20261209_021336.md").read_text(encoding="utf-8")
+    return text.split("## Text for README.md, Phase H section")[1].strip("\n")
+
+
 def outside(text: str) -> str:
     """`text` with every part analysis/i_results.py, analysis/m_results.py, analysis/j_results.py and
     analysis/k_results.py print taken out."""
     for block in (list(IR.texts(I_RUN).values()) + list(MR.texts(M_RUN).values())
                   + list(JRS.texts(RUN).values()) + list(KRS.texts(K_RUN).values())
                   + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
-                  + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values()) + list(DS.texts().values())):
+                  + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values()) + list(DS.texts().values())
+                  + [h_more_readme()]):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 

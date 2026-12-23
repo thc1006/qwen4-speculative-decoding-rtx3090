@@ -9094,11 +9094,13 @@ host's journal, VS Code Server's logs and apt's history.
   00:07:07 to 02:34:10 and activated no extension while either was measured
   (the server's logs on the host); the server's agent-host log of that
   connection holds 13 lines at 01:07:09, inside L1, each saying it deferred
-  passive chat metadata; what ran in any of these logins, that one's terminals
-  and already-active extensions included, is not recorded. B's and F's
-  sections mention theirs; F's ten are the 9 here and one of its preflight.
-  Logins were also open during the preflights of F, J1, K1 and N1 and closed
-  before the measured part.
+  passive chat metadata; what ran in any of these logins, the VS Code
+  connection's terminals and already-active extensions included, is not
+  recorded, apart from what the process snapshots show under two of them: a
+  shell and `btop` under one of F's, a shell and a `tmux` client under one of
+  I's. B's and F's sections mention theirs; F's ten are the 9 here and one of
+  its preflight. Logins were also open during the preflights of F, J1, K1 and
+  N1 and closed before the measured part.
 - System jobs (the same record): the system manager started these services in
   measured parts: D2 (dpkg-db-backup 00:00:11, apt-daily 00:18:51, fstrim
   00:54:56); E (man-db 10:18:41); F (apt-daily 17:49:50,

@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import re
 import sys
+import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
@@ -146,14 +148,35 @@ class TheEditorAndApt(unittest.TestCase):
         self.assertEqual(got["remote_logins"], ["01-01 09:59:00"])
 
 
+class TheAgentLogs(unittest.TestCase):
+
+    def test_each_connections_log_is_read_with_its_stamp_and_one_without_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "20261205T000706").mkdir()
+            (root / "20261205T000706" / "agenthost.log").write_text("x\n", encoding="utf-8")
+            with mock.patch.object(HJ, "agent_host", lambda lines: [("t", "line")]):
+                got = HJ.agent_logs(root)
+                (root / "other").mkdir()
+                (root / "other" / "agenthost.log").write_text("x\n", encoding="utf-8")
+                with self.assertRaises(SystemExit) as e:
+                    HJ.agent_logs(root)
+        self.assertEqual([(t, d, s.strftime("%H:%M:%S")) for t, d, s in got], [("t", "line", "00:07:06")])
+        self.assertIn("outside a stamped log directory", str(e.exception))
+
+
 class TheSummary(unittest.TestCase):
 
     def test_the_agent_hosts_lines_in_the_measured_part_by_second(self):
+        d, e = t("09:30:00"), t("10:20:00")
         got = HJ.summary(t("09:00:00"), t("10:00:00"), t("11:00:00"), [], [], [], [],
-                         agent=[(t("09:59:59"), True), (t("10:00:00"), True), (t("10:30:00"), False),
-                                (t("10:30:00"), True), (t("11:00:00"), True), (t("11:00:01"), True)])
-        self.assertEqual(got["agent_host"], [["01-01 10:00:00", 1, 1], ["01-01 10:30:00", 2, 1],
-                                             ["01-01 11:00:00", 1, 1]])
+                         agent=[(t("09:59:59"), True, d), (t("10:00:00"), True, d), (t("10:30:00"), False, d),
+                                (t("10:30:00"), True, d), (t("10:30:00"), True, e), (t("11:00:00"), True, d),
+                                (t("11:00:01"), True, d)])
+        self.assertEqual(got["agent_host"], [["01-01 10:00:00", 1, 1, "01-01 09:30:00"],
+                                             ["01-01 10:30:00", 2, 1, "01-01 09:30:00"],
+                                             ["01-01 10:30:00", 1, 1, "01-01 10:20:00"],
+                                             ["01-01 11:00:00", 1, 1, "01-01 09:30:00"]])
 
     def test_the_measured_parts_logins_and_jobs_and_the_preflights_logins(self):
         got = HJ.summary(t("09:00:00"), t("10:00:00"), t("11:00:00"),
@@ -192,7 +215,7 @@ class TheCommittedRecord(unittest.TestCase):
                 ids = [x for h in hosts for x in h[2]] + [x for h in hosts for _, x in h[3]]
                 self.assertTrue(all(re.fullmatch(r"[A-Za-z0-9-]+\.[A-Za-z0-9-]+", x) for x in ids), ids)
                 self.assertTrue(all(clock.fullmatch(x) and isinstance(n, int) and isinstance(d, int)
-                                    for x, n, d in v["agent_host"]))
+                                    and clock.fullmatch(s) for x, n, d, s in v["agent_host"]))
                 self.assertEqual(sorted(v), ["agent_host", "cron", "extension_hosts", "logins", "packages", "preflight_logins",
                                              "remote_logins", "system", "user_services", "vscode_checks",
                                              "vscode_downloads"])
