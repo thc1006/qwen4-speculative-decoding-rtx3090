@@ -31,8 +31,11 @@ class TheLogins(unittest.TestCase):
             record("10:00:10", "Accepted publickey for u from x", _PID="2"),
             record("10:00:20", "pam_unix(sshd:session): session closed for user u", _PID="2"),
             record("10:00:30", "pam_unix(sshd:session): session closed for user u", SYSLOG_PID="3"),
-            record("10:00:40", "Connection closed by x", SYSLOG_PID="1")])
-        self.assertEqual(got, [(t("10:00:00"), None), (t("10:00:10"), t("10:00:20"))])
+            record("10:00:40", "Connection closed by x", SYSLOG_PID="1"),
+            record("10:00:45", "Accepted publickey for u from x", SYSLOG_PID="4"),
+            # the first login's own line, while a later login is open: it closes the first alone
+            record("10:00:50", "pam_unix(sshd:session): session closed for user u", SYSLOG_PID="1")])
+        self.assertEqual(got, [(t("10:00:00"), t("10:00:50")), (t("10:00:10"), t("10:00:20")), (t("10:00:45"), None)])
 
     def test_the_records_are_read_in_time_order(self):
         got = HJ.logins([record("10:00:20", "session closed for user u", _PID="2"),
