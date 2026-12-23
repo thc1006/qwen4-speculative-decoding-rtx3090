@@ -42,9 +42,11 @@ a274a3948, from Phase H also with #33778.
 
 Every ratio below from llama-server with one request at a time is a mean over
 prompts, each prompt weighing the same; with requests in flight, in Phase P,
-it is a mean over blocks of the server's rate while it was full, and Phase B's
-are llama-bench's. Weighted by tokens, the MTP figures of Phases M and I are
-lower ([estimator](#how-the-measurements-are-made)).
+it is a mean over blocks of each block's ratio of the servers' rates while
+they were full, and F3 and F4 divide it by the same arms' ratio at one in
+flight over the whole arm-run; Phase B's are llama-bench's. Weighted by
+tokens, the MTP figures of Phases M and I are lower
+([estimator](#how-the-measurements-are-made)).
 
 - **With MTP speculative decoding, responses decoded faster at draft depths 1
   to 4.** On MT-Bench's first turns, decoding ran 1.31 times as fast as
@@ -149,9 +151,10 @@ lower ([estimator](#how-the-measurements-are-made)).
   1.4567 with thinking on, each gain over its own state's text; at two and
   four in flight, while the server was full, 1.2252 and 1.1873, 0.8942 and
   0.8665 of the gain at one read over the whole arm-run, prompt processing and
-  the gaps between requests included. The new file on one build; no setting
-  changes, and the settings for thinking off and requests in flight, the old
-  file at depth 1, were not run.
+  the gaps between requests included; F is judged only because the detector
+  reads units of up to 16 characters, and read to 20 no F would be. The new
+  file on one build; no setting changes, and the settings for thinking off and
+  requests in flight, the old file at depth 1, were not run.
   [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build)
 - **MTP changed the generated text, and most of the text generated was
   reasoning.** With greedy decoding and thinking on, MTP's response was the
@@ -214,7 +217,7 @@ lower ([estimator](#how-the-measurements-are-made)).
 | [J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new file at depth 2 or 3? | Yes, to the new file at depth 2: the old file at depth 1 was shown more than 2 % slower than depths 2 and 3 at 65,536 and 113,664 tokens (0.9027 and 0.8973 of depth 2); Phase A's form, untested, gave depth 2. At depth 1 the new head was not shown faster or slower. |
 | [K](#k-the-power-limit-decode-rate-and-board-energy) | How do the decode rate and the board's energy per token change with the power limit, and does depth 2 hold under a cap? | Depth 2 holds on the rate and on the energy at 420, 350, 280, 250 and 220 W. At 220 W the arms kept 0.8843 to 0.9003 of their rate at 420 W and took 0.6487 to 0.6898 of their energy per token (NVML's readings, ratios only). No setting changes. |
 | [N](#n-qwen4-against-qwen36-on-one-build) | How does Qwen4's file compare with Qwen3.6's, each without speculation and with MTP, on one build? | Qwen4's file decodes slower: 0.7583 of Qwen3.6's decode rate without speculation and 0.7223 at depth 2, both models' setting, each over its own responses (median 1,246 to 1,436 tokens for Qwen3.6, 590 to 639 for Qwen4); Qwen4's MTP gain is smaller (0.9525). These files, this host and build; no setting changes. |
-| [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests in flight? | Larger with thinking off: 1.5037 against 1.4567 with thinking on, a ratio of 1.0323, each gain over its own state's text. With requests in flight depth 2 stays faster, 1.2252 at two and 1.1873 at four while the server is full, but gains less than at one: 0.8942 and 0.8665 of that gain. The new file at depth 2 on Phase N's build; no setting changes. |
+| [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests in flight? | Larger with thinking off: 1.5037 against 1.4567 with thinking on, a ratio of 1.0323, each gain over its own state's text. With requests in flight depth 2 stays faster, 1.2252 at two and 1.1873 at four while the server is full, but gains less than at one, read over the whole arm-run: 0.8942 and 0.8665 of that gain. The new file at depth 2 on Phase N's build; no setting changes. |
 
 <a id="phase-l1"></a><a id="l1-results"></a>
 
@@ -773,9 +776,9 @@ at depth 2 against the old file at depth 2 was 1.0348 (95 %: 1.0282 to
 thinking off or requests in flight, stay on the old file at depth 1, because
 at depth 1 the new head was shown slower, with the guard on the old file's
 side, on these prompts; long prompts, thinking off and requests in flight were
-not measured. Phase I's registration was then revised, before any Phase I
-data, to run on the new file. Phase J later moved requests of 65,536 tokens or
-more to the new file at depth 2
+not measured in Phase M. Phase I's registration was then revised, before any
+Phase I data, to run on the new file. Phase J later moved requests of 65,536
+tokens or more to the new file at depth 2
 ([J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)). Phases
 N and P, which change no setting, ran upstream 4897f0762, which holds #33778.
 Both files are kept on disk.
@@ -1142,9 +1145,9 @@ blocks that hold loops F1 is 1.2255 over 7 blocks and F2 1.1872 over 5
 characters, both MTP loops would have counted and no F would have been judged
 (unregistered). Thinking off's responses were shorter (median 230 tokens
 against 624). The square took 5.94 h (unregistered), under the registered 6.8
-to 7.9 h. Two lines of the report and one rule were changed, and five
-described items added, after the verdicts were printed, and the longer-loop
-search is not registered; [the
+to 7.9 h. Two lines of the report and the harness's reading of one rule were
+changed, and five described items added, after the verdicts were printed, and
+the longer-loop search is not registered; [the
 deviations](PREREGISTRATION.md#deviations-from-phase-ps-registration) list
 each. No setting changes: the settings for thinking off and requests in
 flight, the old file at depth 1, stand and were not run here.
@@ -1248,11 +1251,11 @@ part as 150 to 340 tokens at once was not counted.
   was not run in Phase P.
 - Each phase's comparisons ran in one session. Phase A was repeated whole, as
   A2, a day later; Phase P's T2 ran Phase N's Qwen4 comparison at depth 2
-  again two days later, on the same build, file and prompts, in a square with
-  six other arms; and Phase M's old-file arms against Phase H's run of them,
-  Phase I's first 512 tokens against Phase M's run, and Phase J's baseline and
-  old file at depth 1 against Phase G's runs of them, on another build,
-  compare two sessions.
+  again two days later, on the same build and file, and on 92 of the same 100
+  prompts, in a square with six other arms; and Phase M's old-file arms
+  against Phase H's run of them, Phase I's first 512 tokens against Phase M's
+  run, and Phase J's baseline and old file at depth 1 against Phase G's runs
+  of them, on another build, compare two sessions.
 - Long prompts only in Phases G and J: four novels and four sets of llama.cpp
   source files, up to 113,659 tokens, with an f16 K/V cache, MTP at depths 1
   and 2 in Phase G and, in Phase J, the old file at depth 1 and the new file
@@ -1451,15 +1454,18 @@ measure for one request at a time, and the README quotes it unless it says
 D3's last row and Phase P's F1 to F4) the unit is the arm-run: the server's
 rate while it was full, its ratio to no speculation's averaged over blocks.
 
-**Intervals.** An interval comes from two terms: how the ratio varies between
-prompts, read as a sample of prompts like them, and how it varies between
-blocks. In each of the 31 comparisons of an MTP depth with no speculation in
-Phases H, M, I and K (each power limit apart), the prompt term was at least
-92 % of the squared standard error, so "not shown" says the ratio could differ
-on other prompts of the kind, and with the prompts held fixed an interval
-would be far narrower. Each phase corrects its intervals for the comparisons
-within one question (Bonferroni within a family) and not across questions or
-phases, which is why the levels the README gives differ.
+**Intervals.** An interval of a ratio over prompts comes from two terms: how
+the ratio varies between prompts, read as a sample of prompts like them, and
+how it varies between blocks. The intervals with requests in flight, Phase
+D3's and Phase P's F1 to F4, are over blocks alone, the arm-run the unit, and
+hold for the prompts that ran, in the file's order. In each of the 31
+comparisons of an MTP depth with no speculation in Phases H, M, I and K (each
+power limit apart), the prompt term was at least 92 % of the squared standard
+error, so "not shown" says the ratio could differ on other prompts of the
+kind, and with the prompts held fixed an interval would be far narrower. Each
+phase corrects its intervals for the comparisons within one question
+(Bonferroni within a family) and not across questions or phases, which is why
+the levels the README gives differ.
 
 ## How to recompute
 

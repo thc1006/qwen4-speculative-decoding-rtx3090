@@ -8464,8 +8464,8 @@ MUTATIONS += [
      '(position 1 within 0.03 either way,', '(position 1 within 0.02 either way,',
      _MTX + 'test_the_readme_section_is_the_scripts'),
     ("MS35 Phase I is to run on the old file", 'README.md',
-     'before any Phase I\ndata, to run on the new file. Phase J later',
-     'before any Phase I\ndata, to run on the old file. Phase J later',
+     'before any\nPhase I data, to run on the new file. Phase J later',
+     'before any\nPhase I data, to run on the old file. Phase J later',
      _MTX + 'test_the_readme_section_is_the_scripts'),
     # the crash bullet, the crash paragraph, the status, Phase H's setting and the clocks list
     # Phase M with Phase I, and analysis/i_results.py prints them (tests/test_i_results.py)
@@ -8542,8 +8542,8 @@ MUTATIONS += [
      'which holds #33778.\nDepth 3 is the best depth.\n\nTwo limits were described',
      _JTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("MS69 a line joined after the sessions bullet", 'README.md',
-     "  old file at depth 1 against Phase G's runs of them, on another build,\n  compare two sessions.\n",
-     "  old file at depth 1 against Phase G's runs of them, on another build,\n  compare two sessions.\n"
+     "  of them, on another build, compare two sessions.\n",
+     "  of them, on another build, compare two sessions.\n"
      "  Depth 3 is the best depth.\n",
      _JTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("MS70 a line joined before the clocks paragraph", 'README.md',
@@ -10300,7 +10300,7 @@ MUTATIONS += [
      '    need(True or m is not None and m.group(1) == NAME[N2], "Phase J\'s report',
      _JSF + 'test_the_later_phases_sentence_on_another_setting'),
     ("JS84 Phase M's paragraph on later phases drops Phase J's move", 'README.md',
-     'to run on the new file. Phase J later moved requests of 65,536 tokens or\nmore to the new file at depth 2\n'
+     'to run on the new file. Phase J later moved requests of 65,536\ntokens or more to the new file at depth 2\n'
      '([J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)). Phases\nN and P',
      'to run on the new file. Phases\nN and P',
      'tests.test_m_predictions.TheTexts.test_the_readme_section_is_the_scripts'),
@@ -15391,8 +15391,9 @@ MUTATIONS += [
      '    ids = []\n    if ids:\n',
      _BD + 'TheEnergySamplersSelection.test_a_set_left_running_is_ended_by_its_record_and_a_decoy_set_is_not'),
 ]
-for _drv in ("run_a.sh", "run_b.sh", "run_d.sh", "run_l3.sh", "run_replay.sh"):
-    MUTATIONS += [
+# the same mutations for each driver, built in one list: tests/test_qwen4_runner.py's mutation gate refuses a
+# change to MUTATIONS inside a loop
+MUTATIONS += [m for _drv in ("run_a.sh", "run_b.sh", "run_d.sh", "run_l3.sh", "run_replay.sh") for m in [
         (f'BD-{_drv} the leak check writes nothing', f'bench/{_drv}',
          'if ! left=$(python3 "$OWN" --living "$PIDS"/* "$PIDS"/.stopped/* 2>&1); then', 'if false; then',
          _BD + 'TheDriversCleanupLines.test_the_leak_check_writes_what_still_runs_and_nothing_when_none_does'),
@@ -15402,20 +15403,22 @@ for _drv in ("run_a.sh", "run_b.sh", "run_d.sh", "run_l3.sh", "run_replay.sh"):
         (f"BD-{_drv} a stopped job's record is removed before the leak check reads it", f'bench/{_drv}',
          '  mkdir -p "$PIDS/.stopped" && [ -e "$PIDS/$name" ] && mv -f "$PIDS/$name" "$PIDS/.stopped/$name.$(date +%s%N)"\n',
          '', _BD + 'TheLeakCheckReadsWhatWasStopped.test_a_process_its_stop_left_running_is_written_to_leaked'),
-    ]
-for _drv in ("run_a.sh", "run_d.sh", "run_replay.sh"):
-    MUTATIONS += [
+]]
+# the same mutations for each driver, built in one list: tests/test_qwen4_runner.py's mutation gate refuses a
+# change to MUTATIONS inside a loop
+MUTATIONS += [m for _drv in ("run_a.sh", "run_d.sh", "run_replay.sh") for m in [
         (f"BD-{_drv} the runner's recorded servers are not stopped", f'bench/{_drv}',
          '[ -e "$PIDS/servers" ] && python3 "$OWN" --stop 10 "$PIDS/servers" >&2', '[ -e "$PIDS/servers" ] && :',
          _BD + 'TheDriversCleanupLines.test_the_recorded_servers_are_stopped_and_a_decoy_is_not'),
-    ]
-for _drv in ("run_a.sh", "run_b.sh", "run_d.sh", "run_l3.sh", "run_replay.sh"):
-    MUTATIONS += [
+]]
+# the same mutations for each driver, built in one list: tests/test_qwen4_runner.py's mutation gate refuses a
+# change to MUTATIONS inside a loop
+MUTATIONS += [m for _drv in ("run_a.sh", "run_b.sh", "run_d.sh", "run_l3.sh", "run_replay.sh") for m in [
         (f'BD-{_drv} stop by the session the record names', f'bench/{_drv}',
          '  [ -s "$PIDS/$name" ] && python3 "$OWN" --stop ',
          '  [ -s "$PIDS/$name" ] && pkill -TERM -s "$(cut -d" " -f1 "$PIDS/$name")"; : ',
          _BD + 'TheDriversStop.test_each_drivers_stop_ends_its_job_and_refuses_a_record_of_zero'),
-    ]
+]]
 
 # the residuals after Phase P: tests that read argv flags after the binary, the mutation gate's and the cached kits'
 # rules, the kits' argv held to the registered builder, and Phase P's loops and block time
@@ -15583,7 +15586,7 @@ MUTATIONS += [
      'read to 20 characters, no F would have been judged | yes |', 'read to 20 characters, every F would have been judged | yes |',
      _PRD),
     ("RV2 the README says the longer-loop search is registered", 'README.md',
-     'and the longer-loop\nsearch is not registered;', 'and the longer-loop\nsearch is registered;',
+     'the longer-loop search is not registered; [the', 'the longer-loop search is registered; [the',
      _PS0 + 'TheResults.test_the_readme_says_what_changed_after_and_the_unfavourable_reading_too'),
     ("RV3 the agent's waiting is stated as a fact", 'PREREGISTRATION.md',
      "which by the operator's account did nothing", 'which did nothing',
@@ -15614,7 +15617,7 @@ MUTATIONS += [
      "against Phase N's answers' 388 (computed,\nunregistered).", "against Phase N's answers' 388.",
      _PSR + 'test_every_sentence_that_gives_a_computed_figure_is_marked'),
     ("RV13 the registration's text is said unchanged since its first commit", 'PREREGISTRATION.md',
-     "The sentence of the rule in Rules is unchanged since the\nregistration's first commit, 76f2cab,",
+     "The sentence of the rule in\nRules is unchanged since the registration's first commit, 76f2cab,",
      "The registration's text is unchanged since 76f2cab,", _PSR + 'test_the_figures_the_coordinators_list_names_are_stated'),
     ("RV18 the counterfactual's mark is removed", 'PREREGISTRATION.md',
      'both MTP loops would have been collapses\n(computed, unregistered).', 'both MTP loops would have been collapses.',
@@ -15736,7 +15739,7 @@ _RA = [
      '    need(True or all(len(n[a]) == len(p[a]) == 1 and n[a] == p[a] for a in pair), ',
      'tests.test_j_results.TheSessions.test_t2_with_another_command_line'),
     ("RA20 the sessions put Phase P a day after Phase N", 'README.md',
-     '  again two days later, on the same build,', '  again a day later, on the same build,',
+     '  again two days later, on the same build and file,', '  again a day later, on the same build and file,',
      _JTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("RA21 the builds by phase are not checked for the limits", 'analysis/m_results.py',
      '    need(all(by[ph] <= {"base", "pr33778"} for ph in DS.PHASES) and by["N"] == by["P"] == {"4897f0762"}',
@@ -15784,6 +15787,40 @@ _RA = [
      '        if not warm and h.get("first") is False:\n            return None\n',
      '',
      'tests.test_phase_p.TheOverlapIsAnEvent.test_without_the_barrier_late_senders_break_the_overlap'),
+    ("RA32 the driver's start is the chain's own", 'analysis/p_results.py',
+     "and started it at {r['p1_start'][11:]}. Report:", "and started it at {c_run[0][11:]}. Report:",
+     'tests.test_p_results.TheTexts.test_the_results_subsection_is_the_scripts'),
+    ("RA33 the results say the chain started the driver at its own start", 'PREREGISTRATION.md',
+     'its chain started at 09:20:29 and started it at 09:20:59.', 'its chain started it at 09:20:29.',
+     'tests.test_p_results.TheAuditsWords.test_the_chain_started_the_driver_after_its_own_start'),
+    ("RA34 Phase N's highest acceptance read over every request that drafted", 'analysis/p_results.py',
+     '            if (t.get("draft_n") or 0) >= PP.ACC_MIN_DRAFTED:\n                best.append(',
+     '            if t.get("draft_n"):\n                best.append(',
+     'tests.test_p_results.TheDerived.test_he123_code_was_phase_ns_highest_acceptance_and_the_text_differs_between_blocks'),
+    ("RA35 the results drop the bound on Phase N's highest acceptance", 'PREREGISTRATION.md',
+     'in\nPhase N, among requests that drafted at least 256 tokens, it was the prompt of',
+     'in\nPhase N it was the prompt of',
+     'tests.test_p_results.TheAuditsWords.test_phase_ns_highest_acceptance_is_among_requests_that_drafted_256'),
+    ("RA36 Phase N's runner note leaves out PR #68", 'analysis/n_results.py',
+     '                        ("#68", "which added Phase P\'s arm-runs to it"),\n', '',
+     'tests.test_n_results.TheTexts.test_the_results_subsection_is_the_scripts'),
+    ("RA37 the row of phases reads F3 and F4 against the gain beside it", 'README.md',
+     'but gains less than at one, read over the whole arm-run: 0.8942', 'but gains less than at one: 0.8942',
+     'tests.test_p_results.TheAuditsWords.test_the_words_on_f_and_the_rule'),
+    ("RA38 the results say the registration's rule changed", 'PREREGISTRATION.md',
+     "**The harness's reading of a rule changed after the verdicts were printed.**",
+     "**A rule changed after the verdicts were printed.**",
+     'tests.test_p_results.TheAuditsWords.test_the_words_on_f_and_the_rule'),
+    ("RA39 T2 is said to run on Phase N's prompts whole", 'analysis/j_results.py',
+     '"t2_prompts": int(t2[0]),', '"t2_prompts": 100,',
+     'tests.test_j_results.TheSessions.test_t2_is_phase_ns_comparison_again'),
+    ("RA40 the appendix names another process in F's snapshot", 'PREREGISTRATION.md',
+     '`btop` (pid 3994131)', '`top` (pid 3994131)',
+     'tests.test_disclosures.TheTexts.test_each_part_stands_once_where_it_belongs'),
+    ("RA41 F's btop is read from a snapshot that does not hold it", 'analysis/disclosures.py',
+     '    f_start = (RES / "f1_20261207_163236" / "ps_start.txt").read_text(encoding="utf-8")',
+     '    f_start = (RES / "f1_20261207_163236" / "ps_end.txt").read_text(encoding="utf-8")',
+     'tests.test_disclosures.TheTexts.test_each_part_stands_once_where_it_belongs'),
 ]
 MUTATIONS += _RA
 

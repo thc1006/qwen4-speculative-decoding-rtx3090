@@ -174,6 +174,30 @@ def texts() -> dict:
     return _CACHE["t"]
 
 
+def runner_history(case: unittest.TestCase, run_commit: str, runner_sha256: str) -> list[str]:
+    """In a full clone: the pull requests whose merges into main after `run_commit` changed bench/retest_runner.py,
+    oldest first, after checking that `runner_sha256` is the sha256 of the runner at `run_commit`. Elsewhere (a
+    mirror of the tracked files, a shallow clone) the test is skipped, and says so."""
+    import hashlib
+    git = lambda *a: subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, text=True)
+    sh = git("rev-parse", "--is-shallow-repository")
+    if sh.returncode != 0 or sh.stdout.strip() != "false":
+        sys.stderr.write("\nSKIPPED LOUDLY: the runner's history is not read: this is not a full clone\n")
+        case.skipTest("not a full clone: the runner's history is not read")
+    blob = subprocess.run(["git", "-C", str(ROOT), "show", f"{run_commit}:bench/retest_runner.py"],
+                          capture_output=True, check=True).stdout
+    case.assertEqual(hashlib.sha256(blob).hexdigest(), runner_sha256)
+    merges = git("rev-list", "--reverse", "--first-parent", f"{run_commit}..HEAD", "--",
+                 "bench/retest_runner.py").stdout.split()
+    out = []
+    for m in merges:
+        subj = git("show", "-s", "--format=%s", m).stdout.strip()
+        pr = re.match(r"Merge pull request (#\d+) ", subj)
+        if pr:
+            out.append(pr.group(1))
+    return out
+
+
 class TheRun(unittest.TestCase):
     """The run, its pilots and its chains as committed."""
 
@@ -287,7 +311,7 @@ class TheResults(unittest.TestCase):
                       "over its eight blocks: 44.6 min, against the estimate's 50.8, 6.2 min less",
                       "thinking-off arms took 3.10 min a block less than estimated",
                       "the four arms in flight 3.26 min less", "units of 35 and 34 characters",
-                      "**A rule changed after the verdicts were printed.**",
+                      "**The harness's reading of a rule changed after the verdicts were printed.**",
                       "None of them is registered, and every sentence that gives a computed measurement is marked "
                       "(computed, unregistered); dates, times of day, commits and the count of pilot chains, read from "
                       "the files, are not.",
@@ -327,8 +351,8 @@ class TheResults(unittest.TestCase):
 
     def test_the_readme_says_what_changed_after_and_the_unfavourable_reading_too(self):
         text = joined(readme_committed())
-        for words in ("Two lines of the report and one rule were changed, and five described items added, after the "
-                      "verdicts were printed, and the longer-loop search is not registered;",
+        for words in ("Two lines of the report and the harness's reading of one rule were changed, and five described "
+                      "items added, after the verdicts were printed, and the longer-loop search is not registered;",
                       "Had the detector read units of up to 20 characters, both MTP loops would have counted and no F "
                       "would have been judged (unregistered).",
                       "a ratio of 1.0323, each gain over its own state's text."):
@@ -353,9 +377,10 @@ class TheResults(unittest.TestCase):
         'None of them is registered, and every sentence that gives a computed measurement is marked (computed, unregistered); dates, times of day, commits and the count of pilot chains, read from the files, are not.',
         'By the rule the registration applies to the pilot (20 requests without a crash rule out at 95 % only a rate above 0.139, 1 - 0.05^(1/n) for n requests), the 3,200 requests of the MTP arms rule out only a per-request crash rate above 0.00094, and the 1,600 at two and four in flight only one above 0.00187 (computed, unregistered).',
         "Each arm-run's power limit, nvidia-smi's `power.limit`, was read before and after it, 128 reads over the 64 arm-runs, all at 420 W (computed, unregistered); the limit the driver enforced was read by the chain alone, at its start and its end, 420 W both times; the `gpu_state` files record 420 W; `telemetry.csv` has no power limit column.",
+        "A median is the report's: of an even count it can fall on a half, which the report's format rounds to the even integer, not half up as the predictions are scored; thinking off's 230 without speculation is such a median (half up, 231; computed, unregistered).",
         'The same in every block alone: 4, 2, 0 and 1 (computed, unregistered).',
-        'Listed and not counted, as every collapse at one request in flight: depth 2 with thinking off on `he123_code` in all eight blocks, by the acceptance rule, 321 of 336 drafted tokens accepted (the counts computed, unregistered).',
-        'It is not a loop: the same response of 490 tokens (computed, unregistered), ending at stop, in every block, and in Phase N it was the prompt of highest acceptance at depth 2 too.',
+        'Listed and not counted, as every collapse at one request in flight: depth 2 with thinking off on `he123_code` in all eight blocks, by the acceptance rule, 321 of 336 drafted tokens accepted in each block (the counts computed, unregistered).',
+        'It is not a loop: the same response of 490 tokens (computed, unregistered), ending at stop, in every block, and in Phase N, among requests that drafted at least 256 tokens, it was the prompt of highest acceptance at depth 2 too (0.9048).',
         'It stays in family T; without it T1 is 1.5008 (1.4566 to 1.5464) over 91 prompts, faster (computed, unregistered).',
         'It finds two more loops to the cap in the MTP arms, both on `dolly1294_classification`: at two in flight in block 6, a unit of 17 characters, and at four in block 3, 20; they accepted 0.67 and 0.65 of their drafted tokens, against 0.6080 and 0.6102 of all drafted tokens in their arms (computed, unregistered).',
         'The baseline at four in flight holds 2 more, on the same prompt, in blocks 3 and 5, units of 35 and 34 characters (computed, unregistered).',
@@ -626,6 +651,21 @@ class TheTextsRefuse(unittest.TestCase):
         self.refused([(rows_[0], rows_[0].replace(", the whole arm-run's rate at one in flight |", " |"))],
                      "F3 and F4 are not over the whole arm-run's rate at one in flight")
 
+    def test_the_driver_started_at_the_chains_first_line(self):
+        self.refused_run(lambda r: {**r, "p1_start": r["chain"]["chain_p1_20261218_092029"][0]},
+                         "the chain's `p1 (try 1) start` is not the run directory's stamp")
+
+    def test_the_manifest_of_another_commit(self):
+        self.refused_run(lambda r: {**r, "manifest_runner": ("0" * 40, r["manifest_runner"][1])},
+                         "the manifest's harness commit is not the run's")
+
+    def test_a_report_whose_first_line_is_not_the_runners_note(self):
+        self.refused([("- the runner that ran is not byte-identical to bench/retest_runner.py in this tree\n", "")],
+                     "the report's first line is not the runner's note")
+
+    def test_a_median_printed_half_up(self):
+        self.refused_run(lambda r: {**r, "half_medians": {}}, "thinking off's median without speculation")
+
     def refused_run(self, change, why: str) -> None:
         with self.assertRaises(SystemExit) as e:
             PRS.texts(RUN, rf=change(dict(run_facts())), cf=computed())
@@ -838,6 +878,64 @@ class TheTextsRefuse(unittest.TestCase):
         self.assertIn("a wrapped line reads as Markdown", str(e.exception))
 
 
+class TheAuditsWords(unittest.TestCase):
+    """The words a fresh audit of the results text asked for, each read against the files it rests on."""
+
+    def test_the_chain_started_the_driver_after_its_own_start(self):
+        log = (ROOT / PRS.CHAIN / "chain_p1_20261218_092029" / "chain.log").read_text(encoding="utf-8")
+        first = re.match(r"\[(\S+ \S+)\] chain start", log).group(1)
+        go = re.findall(r"^\[(\S+ \S+)\] p1 \(try 1\) start", log, re.M)
+        self.assertEqual((first, go), ("2026-12-18 09:20:29", ["2026-12-18 09:20:59"]))
+        self.assertEqual(RUN.name, "p1_20261218_092059")
+        # the old reading put the chain's own start where the driver's belongs
+        self.assertIn("its chain started at 09:20:29 and started it at 09:20:59.", joined(results_part()))
+        self.assertNotIn("its chain started it at 09:20:29", joined(results_part()))
+
+    def test_phase_ns_highest_acceptance_is_among_requests_that_drafted_256(self):
+        best, all_ = [], []
+        for f in sorted((ROOT / PRS.N_RUN / "sq1").glob(f"{PRS.M1}__rep*.json")):
+            for x in json.loads(f.read_text(encoding="utf-8"))["rows"]:
+                t = x.get("timings") or {}
+                if t.get("draft_n"):
+                    a = (t["draft_n_accepted"] / t["draft_n"], x["tag"])
+                    all_.append(a)
+                    if t["draft_n"] >= 256:
+                        best.append(a)
+        self.assertEqual((max(best)[1], f"{max(best)[0]:.4f}"), ("he123_code", "0.9048"))
+        # over every request that drafted, it is not: the claim needs its bound
+        self.assertNotEqual(max(all_)[1], "he123_code")
+        self.assertIn("in Phase N, among requests that drafted at least 256 tokens, it was the prompt of highest "
+                      "acceptance at depth 2 too (0.9048)", joined(results_part()))
+
+    def test_the_runners_note_names_the_pull_requests_and_the_manifests_runner(self):
+        man = json.loads((RUN / "sq1" / "manifest.json").read_text(encoding="utf-8"))
+        prs = runner_history(self, man["harness_tree_sha"]["sha"], man["runner_sha256"])
+        self.assertEqual(prs, [x for x, _ in PRS.RUNNER_CHANGED_AFTER])
+        self.assertIn(f"refers to PR #73, merged after the run, which changed how the runner starts and stops "
+                      f"servers; the run's manifest records the sha256 of bench/retest_runner.py at "
+                      f"{man['harness_tree_sha']['sha'][:7]}.", joined(results_part()))
+
+    def test_the_halves_the_report_rounds_to_even(self):
+        rows = [x for f in sorted((RUN / "sq1").glob(f"{PRS.B0}__rep*.json"))
+                for x in json.loads(f.read_text(encoding="utf-8"))["rows"]]
+        ns = sorted(x["predicted_n"] for x in rows)
+        self.assertEqual((len(ns) % 2, ns[len(ns) // 2 - 1] + ns[len(ns) // 2]), (0, 461))
+        self.assertIn("thinking off's 230 without speculation is such a median (half up, 231; computed, unregistered).",
+                      joined(results_part()))
+
+    def test_the_words_on_f_and_the_rule(self):
+        res, text = joined(results_part()), joined(readme())
+        self.assertIn("Each interval is over blocks alone and, as registered, holds for these 100 prompts in the "
+                      "file's order.", res)
+        self.assertIn("**The harness's reading of a rule changed after the verdicts were printed.**", res)
+        self.assertIn("Two lines of the report and the harness's reading of one rule were changed", text)
+        self.assertIn("but gains less than at one, read over the whole arm-run: 0.8942 and 0.8665 of that gain.",
+                      text)
+        self.assertIn("F is judged only because the detector reads units of up to 16 characters, and read to 20 no F "
+                      "would be.", text)
+        self.assertIn("321 of 336 drafted tokens accepted in each block", res)
+
+
 class TheDeviations(unittest.TestCase):
     """The deviations' table and the facts its rows and the results' sentences rest on, each read from the files or,
     where the repository's history is at hand, from it."""
@@ -863,9 +961,10 @@ class TheDeviations(unittest.TestCase):
          "at two and four in flight a sample was counted up to two or four times", AFTER, "0c3e19e",
          "the power cap's counts at two and four in flight and the baseline's means at four; no verdict reads them",
          "yes"),
-        ("thinking off against on over the first k tokens; per prompt and pooled; the queue order that ran; "
+        ("thinking off against on over the first k tokens; the queue order that ran; "
          "acceptance by draft position, tokens a step and step cost (described)",
-         "added, each defined then", "the report at 546b380 lacked them", AFTER, "0c3e19e", "described only",
+         "added, each defined then; tokens a step and step cost at one in flight only: at two and four the log "
+         "gives no step count for a request", "the report at 546b380 lacked them", AFTER, "0c3e19e", "described only",
          "no: the report at 546b380 printed none of them"),
         ("a prompt is left out of family T if any counted request for it fails the 32-token or ending rule (Rules)",
          "every counted request read; the harness at 546b380, written before any data (e574dfa), read the four arms "

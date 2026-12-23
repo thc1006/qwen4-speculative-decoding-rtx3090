@@ -732,7 +732,7 @@ class TheTexts(unittest.TestCase):
                             f"([J]{README_ANCHOR}).")
         text = readme()
         for mod, run, key, before in ((MR, M_RUN, "README.md, the Phase M section", "requests in flight were not "
-                                       "measured. Phase I's registration was then revised, before any Phase I "
+                                       "measured in Phase M. Phase I's registration was then revised, before any Phase I "
                                        "data, to run on the new file. "), (IR, I_RUN, "README.md, the Phase I section", "this run did not "
                                                        "measure them. ")):
             with self.subTest(section=key):
@@ -794,7 +794,7 @@ class TheSessions(unittest.TestCase):
     lines, the days between the two runs and the other arms of Phase P's square, read here again."""
 
     def test_t2_is_phase_ns_comparison_again(self):
-        self.assertEqual(JRS.t2_repeat(), {"days": 2, "others": 6})
+        self.assertEqual(JRS.t2_repeat(), {"days": 2, "others": 6, "t2_prompts": 92, "prompts": 100})
         def argv(run, arm):
             got = set()
             for f in (ROOT / "results" / run / "sq1").glob(f"{arm}__rep*.json"):
@@ -803,6 +803,8 @@ class TheSessions(unittest.TestCase):
             return got
         for arm in ("baseline-u4897f07-mtp1207", "spec-mtpe-n2-u4897f07-mtp1207"):
             self.assertEqual(argv("n1_20261216_103002", arm), argv("p1_20261218_092059", arm))
+        self.assertIn("again two days later, on the same build and file, and on 92 of the same 100 prompts",
+                      " ".join(JRS.texts(RUN)["README.md, not covered: sessions"].split()))
         self.assertIn("Phase P's T2 ran Phase N's Qwen4 comparison at depth 2 again two days later",
                       " ".join(JRS.texts(RUN)["README.md, not covered: sessions"].split()))
 

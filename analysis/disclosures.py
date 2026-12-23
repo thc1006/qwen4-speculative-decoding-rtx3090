@@ -935,7 +935,77 @@ def appendix_texts() -> dict[str, str]:
             para(f"Upstream llama.cpp: the state on {AS_OF} of each issue and pull request the README cites, and "
                  "which build holds each merged one, is in the README's table \"Upstream llama.cpp\" and in "
                  "`docs/upstream_status.json`; a state a section above gives is as of the day that section "
-                 "names.", initial="- ", indent="  ")])])
+                 "names.", initial="- ", indent="  ")]),
+        para("Host activity the sections above leave out or misstate, found on 2026-12-23 by an audit of every "
+             "earlier phase. Each fact names its source. The operator's session log is the Claude Code transcript "
+             "of the session that started the runs, kept on the host and not in this repository; what it says "
+             "cannot be checked from the repository."),
+        "\n".join(para(x, initial="- ", indent="  ") for x in host_activity())])
+    return out
+
+
+# commits git records during L1 and after K's run, as `git show -s --format=%cI` gives each (UTC+8); a test checks
+# them in a full clone
+L1_COMMITS = (("1bdd125", "00:52:11"), ("84a4f05", "00:54:47"), ("1ea23a1", "01:01:43"))
+K_REPORT_COMMITS = (("e597d2c", "01:04:06"), ("f534865", "02:44:40"), ("d11ceeb", "03:42:05"))
+# from the operator's session log (not in this repository): times UTC+8
+SESSION = {
+    "L1": {"tool_calls": 46, "override": 4, "override_first": "00:52:35", "agents": 5,
+           "agents_span": ("00:50:55", "01:13:45")},
+    "M": {"tail": "19:25:18"},
+    "posts": {"B": ("12-05", ("19:16:40", "19:40:49")), "D1": ("12-06", ("19:26:31",)),
+              "D2": ("12-07", ("00:42:07", "00:42:19")), "P": ("12-18", ("15:06:41", "16:02:00"))},
+}
+
+
+def host_activity() -> list[str]:
+    """The appendix's host-activity items: what the runs' own files give is read and checked here; what the
+    session log gives is SESSION, named as such."""
+    l1 = [x.split("\t") for x in (RES / "l1_20261205_004021" / "index.tsv").read_text(encoding="utf-8").splitlines()[1:]
+          if x.split("\t")[0].isdigit()]
+    span = (l1[0][5][11:19], l1[-1][6][11:19])
+    t12 = sum(x[7].endswith("-t 12") for x in l1)
+    others = sorted({int(x[7].rsplit("-t ", 1)[1]) for x in l1 if not x[7].endswith("-t 12")})
+    need(span == ("00:40:28", "01:17:27") and (len(l1), t12) == (46, 38) and others == [1, 2, 4, 8]
+         and all(x[1] == "threads" for x in l1 if not x[7].endswith("-t 12")), "L1's runs, span or threads")
+    need(all(span[0] < t < span[1] for _, t in L1_COMMITS), "an L1 commit outside L1's runs")
+    f_start = (RES / "f1_20261207_163236" / "ps_start.txt").read_text(encoding="utf-8")
+    f_end = (RES / "f1_20261207_163236" / "ps_end.txt").read_text(encoding="utf-8")
+    btop = re.findall(r"^ *(\d+) +(\d+) +(\d+) +[0-9.]+ btop$", f_start, re.M)
+    need(btop == [("3994131", "3993750", "2")] and re.search(r"^ *3993750 +3993747 .* bash$", f_start, re.M)
+         and re.search(r"^ *3993747 +3993675 .* sshd-session$", f_start, re.M) and "btop" not in f_end,
+         "F's process snapshots of btop")
+    m_end = (RES / "m1_20261210_164550" / "RUN_COMPLETE").read_text(encoding="utf-8").strip()
+    k_end = (RES / "k1_20261214_155230" / "RUN_COMPLETE").read_text(encoding="utf-8").strip()
+    need(m_end[11:19] == "01:13:24" and "16:45:50" < SESSION["M"]["tail"] < "24", "M's run and the tail")
+    need(k_end[:10] == "2026-12-15" and all(k_end[11:19] < t for _, t in K_REPORT_COMMITS), "K's end and its commits")
+    s = SESSION["L1"]
+    posts = SESSION["posts"]
+    out = [
+        f"L1, 12-05, its runs from {span[0]} to {span[1]} (`results/l1_20261205_004021/index.tsv`): the erratum to "
+        "the L1 and L2 results says only that whether the sessions did other work during L1 was not checked. "
+        f"Three commits were made during the runs, {listed(f'{c} at {t}' for c, t in L1_COMMITS)} (git's committer "
+        f"dates). By the operator's session log, the session that started the runs made {s['tool_calls']} tool "
+        f"calls during them, {s['override']} with MEASUREMENT_OVERRIDE=1, the first, at {s['override_first']}, a "
+        f"call to GitHub's API, and ran {s['agents']} subagents from {s['agents_span'][0]} to {s['agents_span'][1]}. "
+        f"llama-bench ran with `-t 12`, every vCPU, in {t12} of its {len(l1)} runs, and the threads block's other "
+        f"{len(l1) - t12} with {listed(str(x) for x in others[::-1])} threads (`index.tsv`). L1's figures were "
+        "measured with this activity on the host; no setting later phases use rests on L1 alone.",
+        "F: its section says what the owner's SSH sessions ran is not recorded. Its `ps_start.txt` records one "
+        f"process, `btop` (pid {btop[0][0]}), under one session's shell, {btop[0][2]} s old at that snapshot, and "
+        "`ps_end.txt` records none; how long btop ran, and whether it queried the card through NVML, is not "
+        "recorded.",
+        f"M, its run from 16:45:50 on 12-10 to {m_end[11:19]} on 12-11 (the run directory's stamp and "
+        f"`RUN_COMPLETE`): by the operator's session log, the session read the last lines of the chain's log with "
+        f"`tail` at {SESSION['M']['tail']}, a tool call during the run, which the rule Phase A registered (the "
+        "session that starts a run makes no tool call until it ends) forbids and M's section does not mention.",
+        *[f"{ph}: by the operator's session log, the session posted "
+          f"{'a message' if len(ts) == 1 else str(len(ts)) + ' messages'}, and made no tool call, during the run, "
+          f"at {listed(ts)} on {day}." for ph, (day, ts) in posts.items()],
+        f"K: `analysis/k_report.py` changed after the run ended at {k_end[11:19]} on {k_end[5:10]} (`RUN_COMPLETE`), "
+        f"in {listed(f'{c} at {t}' for c, t in K_REPORT_COMMITS)} (git's committer dates); whether k1's data had "
+        "been read before those changes is not recorded.",
+    ]
     return out
 
 
@@ -1605,8 +1675,10 @@ def texts() -> dict[str, str]:
              "unless it says \"weighted by tokens\" or \"pooled over tokens\".",
              "With requests in flight (Phase D3's last row and Phase P's F1 to F4) the unit is the arm-run: the "
              "server's rate while it was full, its ratio to no speculation's averaged over blocks."),
-        para("**Intervals.** An interval comes from two terms: how the ratio varies between prompts, read as a "
-             "sample of prompts like them, and how it varies between blocks.",
+        para("**Intervals.** An interval of a ratio over prompts comes from two terms: how the ratio varies between "
+             "prompts, read as a sample of prompts like them, and how it varies between blocks. The intervals with "
+             "requests in flight, Phase D3's and Phase P's F1 to F4, are over blocks alone, the arm-run the unit, "
+             "and hold for the prompts that ran, in the file's order.",
              f"In each of the {n_share} comparisons of an MTP depth with no speculation in Phases H, M, I and K "
              f"(each power limit apart), the prompt term was at least {floor} % of the squared standard error, so "
              "\"not shown\" says the ratio could differ on other prompts of the kind, and with the prompts held "
@@ -1749,8 +1821,9 @@ def texts() -> dict[str, str]:
         f"would be {f4(h_a)}, still above 0.98.")
     out["README.md, the estimator in what it found"] = para(
         "Every ratio below from llama-server with one request at a time is a mean over prompts, each prompt "
-        "weighing the same; with requests in flight, in Phase P, it is a mean over blocks of the server's rate "
-        "while it was full, and Phase B's are llama-bench's. Weighted by tokens, the MTP figures of Phases M and "
+        "weighing the same; with requests in flight, in Phase P, it is a mean over blocks of each block's ratio "
+        "of the servers' rates while they were full, and F3 and F4 divide it by the same arms' ratio at one in "
+        "flight over the whole arm-run; Phase B's are llama-bench's. Weighted by tokens, the MTP figures of Phases M and "
         "I are lower ([estimator](#how-the-measurements-are-made)).")
     fam = re.findall(r"^\| (T\d|F\d): [^|]*\| (\S+) \| (\d+) \|",
                      (ROOT / "analysis" / "p_report_p1_20261218_092059.md").read_text(encoding="utf-8"), re.M)

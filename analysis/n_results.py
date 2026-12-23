@@ -41,6 +41,11 @@ README_HEADING = "### N: Qwen4 against Qwen3.6 on one build"
 ANCHOR = "#n-qwen4-against-qwen36-on-one-build"
 FIRST_PILOT = "results/pilot/nload_20261215_182733"
 PILOT = "results/pilot/nload_20261215_215608"
+# the pull requests merged after the run that changed bench/retest_runner.py, so that the report's first line says the
+# runner that ran is not the tree's (tests/test_n_results.py reads them from the history in a full clone)
+RUNNER_CHANGED_AFTER = (("#66", "which changed how the runner stops servers"),
+                        ("#68", "which added Phase P's arm-runs to it"),
+                        ("#73", "which changed how it starts and stops servers"))
 CHAIN = "results/chain_n_20261215"
 ERRATUM = "### Erratum to Phase N's build record, "
 ERRATUM_DATE = "2026-12-17"
@@ -137,6 +142,9 @@ def run_facts(run: Path) -> dict:
     env = (run / "env.txt").read_text(encoding="utf-8")
     r["env_date"] = re.search(r"^date: (\S+)$", env, re.M).group(1)
     r["commit"] = re.search(r"^git: ([0-9a-f]{40}) 0 modified tracked files$", env, re.M).group(1)
+    # the run's manifest: the harness commit whose bench/retest_runner.py it records the sha256 of
+    man = json.loads((run / "sq1" / "manifest.json").read_text(encoding="utf-8"))
+    r["manifest_runner"] = (man["harness_tree_sha"]["sha"], man["runner_sha256"])
     r["done"] = (run / "RUN_COMPLETE").read_text(encoding="utf-8").strip()
     r["retries"] = [(run / f"retries_{k}.txt").read_text(encoding="utf-8") for k in (1, 2)]
     rows = {}
@@ -259,6 +267,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     need(list(ch) == ["chain_n1_20261216_103002", "chain_npilot_20261215_182633", "chain_npilot_20261215_192856",
                       "chain_npilot_20261215_215338"], "the chains are not the four the text names")
     c_run, c_first, c_refused, c_pilot = (ch[k] for k in ch)
+    need(r["manifest_runner"][0] == r["commit"], "the manifest's harness commit is not the run's")
+    need(rep.splitlines()[1] == "- the runner that ran is not byte-identical to bench/retest_runner.py in this tree",
+         "the report's first line is not the runner's note")
     need(c_run[1] == c_pilot[1] == r["commit"] and c_first[1] == c_refused[1] != r["commit"]
          and (c_first[2], c_refused[2], c_pilot[2], c_run[2]) == (0, 1, 0, 0) and c_refused[3]
          and not (c_first[3] or c_pilot[3] or c_run[3]), "the chains' commits and ends are not as the text says")
@@ -278,7 +289,10 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "which the driver's control accepted (`n_control_check.txt`). The driver wrote env.txt at",
         f"{r['env_date'][11:19]} on {r['env_date'][:10]} and `RUN_COMPLETE` at",
         f"{r['done'][11:19]}; its chain started it at {c_run[0][11:]}. Report: `analysis/n_report_{run.name}.md` (`analysis/n_report.py`, which reproduces it",
-        "byte for byte from the run's directory); grades: the run's `n_grade.json` (`analysis/n_grade.py`, after the",
+        "byte for byte from the run's directory). Its first line, that the runner that ran is not byte-identical",
+        f"to bench/retest_runner.py in this tree, refers to {listed(f'PR {x}' for x, _ in RUNNER_CHANGED_AFTER)},",
+        f"merged after the run: {'; '.join(f'PR {x}, {w}' for x, w in RUNNER_CHANGED_AFTER)}; the run's manifest",
+        f"records the sha256 of bench/retest_runner.py at {r['manifest_runner'][0][:7]}. Grades: the run's `n_grade.json` (`analysis/n_grade.py`, after the",
         "run). The run gives verdicts."))
     res.append(para(
         f"Three pilot chains ran before it. The first, on {c_first[1][:7]} from {c_first[0][11:]} on",

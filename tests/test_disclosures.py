@@ -428,6 +428,34 @@ class TheCrossPhaseFacts(unittest.TestCase):
         self.assertIn("A2's, D's, E's and F's `gpu_state.txt` record offsets of +100 and +800 (Phase A kept none)",
                       joined(prereg()))
 
+    def test_the_appendixs_commits_are_gits(self):
+        # the committer dates the host-activity items give, read from the history in a full clone
+        sh = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"], capture_output=True,
+                            text=True)
+        if sh.returncode != 0 or sh.stdout.strip() != "false":
+            sys.stderr.write("\nSKIPPED LOUDLY: the appendix's commit times are not read: this is not a full clone\n")
+            self.skipTest("not a full clone")
+        for c, t in DS.L1_COMMITS + DS.K_REPORT_COMMITS:
+            with self.subTest(commit=c):
+                got = subprocess.run(["git", "-C", str(ROOT), "show", "-s", "--format=%cI", c], capture_output=True,
+                                     text=True, check=True).stdout.strip()
+                self.assertEqual(got[11:19], t)
+                self.assertTrue(got.endswith("+08:00"), got)
+        for c, _ in DS.K_REPORT_COMMITS:
+            files = subprocess.run(["git", "-C", str(ROOT), "show", "--format=", "--name-only", c], capture_output=True,
+                                   text=True, check=True).stdout.split()
+            self.assertIn("analysis/k_report.py", files)
+
+    def test_the_host_activity_items_stand_in_the_appendix(self):
+        app = joined(prereg())
+        for words in ("Three commits were made during the runs, 1bdd125 at 00:52:11, 84a4f05 at 00:54:47 and 1ea23a1 "
+                      "at 01:01:43", "`btop` (pid 3994131)", "with `tail` at 19:25:18",
+                      "B: by the operator's session log, the session posted 2 messages",
+                      "e597d2c at 01:04:06, f534865 at 02:44:40 and d11ceeb at 03:42:05",
+                      "kept on the host and not in this repository"):
+            with self.subTest(words=words):
+                self.assertIn(words, app)
+
     def test_the_scripts_outside_the_standard_library(self):
         self.assertEqual(DS.outside_stdlib(), DS.OUTSIDE_STDLIB)
         req = (ROOT / "requirements.txt").read_text(encoding="utf-8")

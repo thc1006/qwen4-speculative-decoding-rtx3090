@@ -587,7 +587,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              "not shown slower.",
              "Requests of 65,536 tokens or more, and phases with thinking off or requests in flight, stay on the "
              f"{f['depth1'][0]} file at depth {f['depth1'][1]}, because at depth 1 the new head was shown slower, "
-             "with the guard on the old file's side, on these prompts; long prompts, thinking off and requests in flight were not measured.",
+             "with the guard on the old file's side, on these prompts; long prompts, thinking off and requests in flight were not measured in Phase M.",
              "Phase I's registration was then revised, before any Phase I data, to run on the new file.",
              later_j(),
              DS.later_build_sentence(),

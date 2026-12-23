@@ -68,6 +68,9 @@ REGISTERED = "76f2cab"     # Phase P's registration's first commit, since which 
 REG_MERGE = ("2026-12-17T12:32:12Z", "5a74060")   # PR #67, which merged it: GitHub's merged_at and the merge commit
 HARNESS = "e574dfa"        # analysis/p_report.py written, before any data: its left-out rule and its 1-in-flight listing
 AFTER = "0c3e19e"          # the results commit: the fixes, the described items, the rule change and the loop search
+# the pull requests merged after the run that changed bench/retest_runner.py, so that the report's first line says the
+# runner that ran is not the tree's (tests/test_p_results.py reads them from the history in a full clone)
+RUNNER_CHANGED_AFTER = (("#73", "which changed how the runner starts and stops servers"),)
 PILOT_ROW = "c95b9c7"      # Phase G's pilot row, which keeps prompt_ms, inherited by Phase P's pilot
 
 
@@ -287,6 +290,16 @@ def run_facts(run: Path) -> dict:
             if (t.get("draft_n") or 0) >= PP.ACC_MIN_DRAFTED:
                 best.append((t["draft_n_accepted"] / t["draft_n"], x["tag"]))
     r["n_best"] = {t for a, t in best if a == max(best)[0]}
+    r["n_best_acc"] = f"{max(best)[0]:.4f}"
+    # the run's manifest: the harness commit whose bench/retest_runner.py it records the sha256 of
+    man = json.loads((run / "sq1" / "manifest.json").read_text(encoding="utf-8"))
+    r["manifest_runner"] = (man["harness_tree_sha"]["sha"], man["runner_sha256"])
+    # medians of an even count that fall on a half, which the report prints rounded to the even integer
+    r["half_medians"] = {}
+    for a in (B0, M0, B1, M1, B2, M2, B4, M4):
+        ns = sorted(x["predicted_n"] for k, x in rows.items() if k[0] == a)
+        if len(ns) % 2 == 0 and (ns[len(ns) // 2 - 1] + ns[len(ns) // 2]) % 2 == 1:
+            r["half_medians"][a] = (ns[len(ns) // 2 - 1] + ns[len(ns) // 2]) // 2
     # the chains
     r["chain"] = {}
     for d in sorted((ROOT / CHAIN).glob("chain_p*_2026*")):
@@ -298,6 +311,11 @@ def run_facts(run: Path) -> dict:
         ctl = re.search(r"\] p_control rc=(\d+): ", log)
         r["chain"][d.name] = (m.group(1), m.group(2), int(done.group(1)),
                               "REFUSED: the runner's tests do not pass" in log, int(ctl.group(1)) if ctl else None)
+        if d.name.startswith("chain_p1_"):
+            # the chain's own start is its first line; it starts the driver later, after its settle and quiet checks
+            go = re.findall(r"^\[(\S+ \S+)\] p1 \(try 1\) start", log, re.M)
+            need(len(go) == 1, f"{d.name}'s chain log has no single `p1 (try 1) start` line")
+            r["p1_start"] = go[0]
     r["refused_tests"] = sorted(set(re.findall(r"FAIL: (\S+) \((\S+)\)", (ROOT / CHAIN / "chain_ppilot_20261217_222615"
                                                                          / "chain.log").read_text(encoding="utf-8"))))
     first_ctl = (ROOT / CHAIN / "chain_ppilot_20261218_040141" / "p_control.txt").read_text(encoding="utf-8")
@@ -535,15 +553,28 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
     own = f["own"]
     old = {a: f"{float(own[a][0]) / 1000:.2f}" for a in (B2, M2, B4, M4)}
     ok = f["off_arm"]
+    need(r["p1_start"].replace("-", "").replace(":", "").replace(" ", "_") == run.name.split("_", 1)[1],
+         "the chain's `p1 (try 1) start` is not the run directory's stamp")
+    need(r["p1_start"] > c_run[0], "the driver started before its chain")
+    need(r["manifest_runner"][0] == r["commit"], "the manifest's harness commit is not the run's")
+    need(rep.splitlines()[1] == "- the runner that ran is not byte-identical to bench/retest_runner.py in this tree",
+         "the report's first line is not the runner's note")
+    hm_b0 = r["half_medians"].get(B0)
+    need(hm_b0 is not None and hm_b0 == f["arm"][B0]["tokens"] and hm_b0 % 2 == 0,
+         "thinking off's median without speculation is not a half the report printed as the even integer")
+    runner_prs = listed(f"PR {x}" for x, _ in RUNNER_CHANGED_AFTER)
+    runner_why = listed(w for _, w in RUNNER_CHANGED_AFTER)
     out: dict[str, str] = {}
     res = [RESULTS + DATE]
     res.append(para(
         f"Run `results/{run.name}`, on main at {r['commit'][:7]}, after the load pilot `{PILOT}` on the same commit,",
         "which the driver's control accepted (`p_control_check.txt`). The driver wrote env.txt at",
         f"{r['env_date'][11:19]} on {r['env_date'][:10]}, after its preflight's serial test suite, and `RUN_COMPLETE` at",
-        f"{r['done'][11:19]}; its chain started it at {c_run[0][11:]}. Report:",
+        f"{r['done'][11:19]}; its chain started at {c_run[0][11:]} and started it at {r['p1_start'][11:]}. Report:",
         f"`analysis/p_report_{run.name}.md` (`analysis/p_report.py`, which reproduces it byte for byte from the",
-        "run's directory); grades: the run's `n_grade.json` (`analysis/n_grade.py`, after the run). The figures",
+        "run's directory). Its first line, that the runner that ran is not byte-identical to",
+        f"bench/retest_runner.py in this tree, refers to {runner_prs}, merged after the run, {runner_why}; the",
+        f"run's manifest records the sha256 of bench/retest_runner.py at {r['manifest_runner'][0][:7]}. Grades: the run's `n_grade.json` (`analysis/n_grade.py`, after the run). The figures",
         "below that the report does not print are `analysis/p_results.py`'s. None of them is registered, and",
         "every sentence that gives a computed measurement is marked (computed, unregistered); dates, times of",
         "day, commits and the count of pilot chains, read from the files, are not. The run gives verdicts. The",
@@ -586,12 +617,16 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"T2's: {interval(t3)}: larger; MTP's gain at depth 2 is larger with thinking off. Thinking off's",
         f"responses are shorter: median {f['arm'][B0]['tokens']} and {f['arm'][M0]['tokens']} tokens without",
         f"speculation and at depth 2, against {f['arm'][B1]['tokens']} and {f['arm'][M1]['tokens']} with thinking",
-        "on, and T3 compares two gains each over its own state's text."))
+        "on, and T3 compares two gains each over its own state's text. A median is the report's: of an even",
+        "count it can fall on a half, which the report's format rounds to the even integer, not half up as",
+        f"the predictions are scored; thinking off's {f['arm'][B0]['tokens']} without speculation is such a median",
+        f"(half up, {hm_b0 + 1}; computed, unregistered)."))
     res.append(para(
         f"**F** ({f1['level']} %), the arm-run the unit, over eight blocks. F1, two in flight, the rate while the",
         f"server is full: {interval(f1)}: faster. F2, four in flight: {interval(f2)}: faster. F3, F1's ratio over",
         f"the whole arm-run's at one in flight: {interval(f3)}: smaller. F4, F2's over the same: {interval(f4)}:",
-        "smaller. As registered, the time between requests is unmasked at one in flight and partly masked at two",
+        "smaller. Each interval is over blocks alone and, as registered, holds for these 100 prompts in the",
+        "file's order. As registered, the time between requests is unmasked at one in flight and partly masked at two",
         "and four, which moves F3 and F4 toward 1. The load at two and four in flight is closed-loop at a fixed",
         "concurrency: each worker sends its next request when its last one ends; it is neither MLPerf's Server",
         "scenario, with Poisson arrivals, nor its Offline one. The registered description of the text at two and",
@@ -607,9 +642,10 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"and F4 are judged with it; with block 0 left out they are {cl['F2'][0]} ({cl['F2'][1]} to {cl['F2'][2]})",
         f"and {cl['F4'][0]} ({cl['F4'][1]} to {cl['F4'][2]}) over {cl['F2'][3]} blocks. Listed and not counted, as",
         f"every collapse at one request in flight: depth 2 with thinking off on `{HE}` in all eight blocks, by",
-        f"the acceptance rule, {he_a} of {he_d} drafted tokens accepted (the counts computed, unregistered). It is not a loop: the same response of",
-        f"{he_n} tokens (computed, unregistered), ending at stop, in every block, and in Phase N it was the prompt of highest acceptance at",
-        f"depth 2 too. It stays in family T; without it T1 is {c['T1_he']['m']} ({c['T1_he']['lo']} to",
+        f"the acceptance rule, {he_a} of {he_d} drafted tokens accepted in each block (the counts computed, unregistered). It is not a loop: the same response of",
+        f"{he_n} tokens (computed, unregistered), ending at stop, in every block, and in Phase N, among requests that",
+        f"drafted at least {PP.ACC_MIN_DRAFTED} tokens, it was the prompt of highest acceptance at depth 2 too",
+        f"({r['n_best_acc']}). It stays in family T; without it T1 is {c['T1_he']['m']} ({c['T1_he']['lo']} to",
         f"{c['T1_he']['hi']}) over {c['T1_he']['prompts']} prompts, faster (computed, unregistered)."))
     res.append(para(
         "**Unregistered: loops the detector did not count.** The registered repeat rule reads units of 1 to",
@@ -673,7 +709,7 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "tokens, each request's own rate per prompt and pooled, acceptance by draft position, a step's tokens and",
         "cost, and the queue order; none is judged."))
     res.append(para(
-        "**A rule changed after the verdicts were printed.** Family T's left-out rule in the harness at",
+        "**The harness's reading of a rule changed after the verdicts were printed.** Family T's left-out rule in the harness at",
         f"{r['commit'][:7]}, written before any data ({HARNESS}), read the four arms at one in flight alone; it",
         f"now reads every counted request, as Rules states it ({AFTER}). The sentence of the rule in Rules is",
         f"unchanged since the registration's first commit, {REGISTERED}, and the registration's text since its",
@@ -730,9 +766,10 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
          "at two and four in flight a sample was counted up to two or four times", after, AFTER,
          "the power cap's counts at two and four in flight and the baseline's means at four; no verdict reads them",
          "yes"),
-        ("thinking off against on over the first k tokens; per prompt and pooled; the queue order that ran; "
+        ("thinking off against on over the first k tokens; the queue order that ran; "
          "acceptance by draft position, tokens a step and step cost (described)",
-         "added, each defined then", f"the report at {commit7} lacked them", after, AFTER, "described only",
+         "added, each defined then; tokens a step and step cost at one in flight only: at two and four the log "
+         "gives no step count for a request", f"the report at {commit7} lacked them", after, AFTER, "described only",
          f"no: the report at {commit7} printed none of them"),
         ("a prompt is left out of family T if any counted request for it fails the 32-token or ending rule (Rules)",
          f"every counted request read; the harness at {commit7}, written before any data ({HARNESS}), read the "
@@ -792,8 +829,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"{CF_UNIT} characters, both MTP loops would have counted and no F would have been judged (unregistered).",
         "Thinking off's responses were",
         f"shorter (median {f['arm'][B0]['tokens']} tokens against {f['arm'][B1]['tokens']}). The square took {hours} h",
-        f"(unregistered), under the registered {g['run_lo']} to {g['run_hi']} h. Two lines of the report and one",
-        "rule were changed, and five described items added, after the verdicts were printed, and the longer-loop",
+        f"(unregistered), under the registered {g['run_lo']} to {g['run_hi']} h. Two lines of the report and the",
+        "harness's reading of one rule were changed, and five described items added, after the verdicts were printed, and the longer-loop",
         "search is not registered;",
         f"[the deviations]({DEVIATIONS_ANCHOR}) list each. No setting changes: the settings for thinking off and",
         "requests in flight, the old file at depth 1, stand and were not run here."))
@@ -806,14 +843,16 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"| [P]({ANCHOR}) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests "
         f"in flight? | Larger with thinking off: {t1['m']} against {t2['m']} with thinking on, a ratio of {t3['m']}, each gain over its own state's text. "
         f"With requests in flight depth 2 stays faster, {f1['m']} at two and {f2['m']} at four while the server is "
-        f"full, but gains less than at one: {f3['m']} and {f4['m']} of that gain. The new file at depth 2 on Phase "
+        f"full, but gains less than at one, read over the whole arm-run: {f3['m']} and {f4['m']} of that gain. The new file at depth 2 on Phase "
         f"N's build; no setting changes. |")
     out["README.md, what it found"] = para(
         "- **MTP's gain at depth 2 was larger with thinking off and smaller with requests in flight.** One",
         f"request at a time {t1['m']} with thinking off and {t2['m']} with thinking on, each gain over its own",
         "state's text; at two and four in flight,",
         f"while the server was full, {f1['m']} and {f2['m']}, {f3['m']} and {f4['m']} of the gain at one read over",
-        "the whole arm-run, prompt processing and the gaps between requests included. The new file on one build;",
+        "the whole arm-run, prompt processing and the gaps between requests included; F is judged only because",
+        f"the detector reads units of up to {PP.UNIT_MAX} characters, and read to {CF_UNIT} no F would be. The new file",
+        "on one build;",
         "no setting changes, and the settings for thinking off and requests in flight, the old file at depth 1,",
         f"were not run. [P]({ANCHOR})", indent="  ")
     return out

@@ -393,7 +393,12 @@ def t2_repeat() -> dict:
     need(all(len(n[a]) == len(p[a]) == 1 and n[a] == p[a] for a in pair), "Phase P's T2 arms are not Phase N's")
     need(DS.later()["N"]["prompts"] == DS.later()["P"]["prompts"], "Phase P's prompts are not Phase N's")
     day = lambda ph: datetime.strptime(DS.LATER[ph].split("_")[1], "%Y%m%d")
-    return {"days": (day("P") - day("N")).days, "others": len(p) - len(pair)}
+    # the prompts T2 is read over: Phase P's family T leaves eight out, as its report's T2 row gives
+    t2 = re.findall(r"^\| T2: [^|]*\| (\d+) \| \d+ \|", (ROOT / "analysis" / f"p_report_{DS.LATER['P']}.md")
+                    .read_text(encoding="utf-8"), re.M)
+    need(len(t2) == 1, "Phase P's report has no single T2 row")
+    return {"days": (day("P") - day("N")).days, "others": len(p) - len(pair), "t2_prompts": int(t2[0]),
+            "prompts": len(DS.later()["P"]["prompts"])}
 
 
 # ---- the texts ---------------------------------------------------------------------------
@@ -841,8 +846,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     tw = t2_repeat()
     out["README.md, not covered: sessions"] = para(
         "Each phase's comparisons ran in one session. Phase A was repeated whole, as A2, a day later; Phase P's "
-        f"T2 ran Phase N's Qwen4 comparison at depth 2 again {WORDS_J[tw['days']]} days later, on the same build, "
-        f"file and prompts, in a square with {WORDS_J[tw['others']]} other arms; and Phase M's "
+        f"T2 ran Phase N's Qwen4 comparison at depth 2 again {WORDS_J[tw['days']]} days later, on the same build "
+        f"and file, and on {tw['t2_prompts']} of the same {tw['prompts']} prompts, in a square with "
+        f"{WORDS_J[tw['others']]} other arms; and Phase M's "
         "old-file arms against Phase H's run of them, Phase I's first 512 tokens against Phase M's run, and Phase "
         "J's baseline and old file at depth 1 against Phase G's runs of them, on another build, compare two "
         "sessions.", initial="- ", indent="  ")

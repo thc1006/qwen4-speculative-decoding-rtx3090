@@ -8236,8 +8236,13 @@ control accepted (`n_control_check.txt`). The driver wrote env.txt at 11:25:30
 on 2026-12-16 and `RUN_COMPLETE` at 17:10:45; its chain started it at
 10:30:02. Report: `analysis/n_report_n1_20261216_103002.md`
 (`analysis/n_report.py`, which reproduces it byte for byte from the run's
-directory); grades: the run's `n_grade.json` (`analysis/n_grade.py`, after the
-run). The run gives verdicts.
+directory). Its first line, that the runner that ran is not byte-identical to
+bench/retest_runner.py in this tree, refers to PR #66, PR #68 and PR #73,
+merged after the run: PR #66, which changed how the runner stops servers; PR
+#68, which added Phase P's arm-runs to it; PR #73, which changed how it starts
+and stops servers; the run's manifest records the sha256 of
+bench/retest_runner.py at e53d2cd. Grades: the run's `n_grade.json`
+(`analysis/n_grade.py`, after the run). The run gives verdicts.
 
 Three pilot chains ran before it. The first, on 303fdc8 from 18:26:33 on
 2026-12-15, wrote `results/pilot/nload_20261215_182733`, which passed its
@@ -8741,16 +8746,20 @@ Run `results/p1_20261218_092059`, on main at 546b380, after the load pilot
 `results/pilot/pload_20261218_080049` on the same commit, which the driver's
 control accepted (`p_control_check.txt`). The driver wrote env.txt at 10:31:17
 on 2026-12-18, after its preflight's serial test suite, and `RUN_COMPLETE` at
-16:28:45; its chain started it at 09:20:29. Report:
+16:28:45; its chain started at 09:20:29 and started it at 09:20:59. Report:
 `analysis/p_report_p1_20261218_092059.md` (`analysis/p_report.py`, which
-reproduces it byte for byte from the run's directory); grades: the run's
-`n_grade.json` (`analysis/n_grade.py`, after the run). The figures below that
-the report does not print are `analysis/p_results.py`'s. None of them is
-registered, and every sentence that gives a computed measurement is marked
-(computed, unregistered); dates, times of day, commits and the count of pilot
-chains, read from the files, are not. The run gives verdicts. The registration
-(PR #67) merged at 2026-12-17T12:32:12Z, as GitHub records it (5a74060),
-before the first pilot chain started at 22:26:15 on 2026-12-17 (+08:00).
+reproduces it byte for byte from the run's directory). Its first line, that
+the runner that ran is not byte-identical to bench/retest_runner.py in this
+tree, refers to PR #73, merged after the run, which changed how the runner
+starts and stops servers; the run's manifest records the sha256 of
+bench/retest_runner.py at 546b380. Grades: the run's `n_grade.json`
+(`analysis/n_grade.py`, after the run). The figures below that the report does
+not print are `analysis/p_results.py`'s. None of them is registered, and every
+sentence that gives a computed measurement is marked (computed, unregistered);
+dates, times of day, commits and the count of pilot chains, read from the
+files, are not. The run gives verdicts. The registration (PR #67) merged at
+2026-12-17T12:32:12Z, as GitHub records it (5a74060), before the first pilot
+chain started at 22:26:15 on 2026-12-17 (+08:00).
 
 Three pilot chains ran before it. The first, on 3f4bc4b from 22:26:15 on
 2026-12-17, stopped at the driver's preflight before any request: two tests
@@ -8798,23 +8807,27 @@ against no speculation: 1.5037 (1.4594 to 1.5495): faster. T2, thinking on:
 1.0494): larger; MTP's gain at depth 2 is larger with thinking off. Thinking
 off's responses are shorter: median 230 and 208 tokens without speculation and
 at depth 2, against 624 and 639 with thinking on, and T3 compares two gains
-each over its own state's text.
+each over its own state's text. A median is the report's: of an even count it
+can fall on a half, which the report's format rounds to the even integer, not
+half up as the predictions are scored; thinking off's 230 without speculation
+is such a median (half up, 231; computed, unregistered).
 
 **F** (98.75 %), the arm-run the unit, over eight blocks. F1, two in flight,
 the rate while the server is full: 1.2252 (1.2200 to 1.2303): faster. F2, four
 in flight: 1.1873 (1.1797 to 1.1949): faster. F3, F1's ratio over the whole
 arm-run's at one in flight: 0.8942 (0.8908 to 0.8976): smaller. F4, F2's over
-the same: 0.8665 (0.8608 to 0.8723): smaller. As registered, the time between
-requests is unmasked at one in flight and partly masked at two and four, which
-moves F3 and F4 toward 1. The load at two and four in flight is closed-loop at
-a fixed concurrency: each worker sends its next request when its last one
-ends; it is neither MLPerf's Server scenario, with Poisson arrivals, nor its
-Offline one. The registered description of the text at two and four in flight,
-the share of prompts whose text was the same in every block and the same as
-the arm's at one in flight: 2, 1, 0 and 1 of 100 prompts (no speculation and
-depth 2 at two, then at four; the report's). The same in every block alone: 4,
-2, 0 and 1 (computed, unregistered). Either way F compares different token
-sequences in different blocks.
+the same: 0.8665 (0.8608 to 0.8723): smaller. Each interval is over blocks
+alone and, as registered, holds for these 100 prompts in the file's order. As
+registered, the time between requests is unmasked at one in flight and partly
+masked at two and four, which moves F3 and F4 toward 1. The load at two and
+four in flight is closed-loop at a fixed concurrency: each worker sends its
+next request when its last one ends; it is neither MLPerf's Server scenario,
+with Poisson arrivals, nor its Offline one. The registered description of the
+text at two and four in flight, the share of prompts whose text was the same
+in every block and the same as the arm's at one in flight: 2, 1, 0 and 1 of
+100 prompts (no speculation and depth 2 at two, then at four; the report's).
+The same in every block alone: 4, 2, 0 and 1 (computed, unregistered). Either
+way F compares different token sequences in different blocks.
 
 **Collapses.** One counted: the baseline at four in flight in block 0 on
 `dolly9377_brainstorming`, a phrase repeated to the cap of 2,048 tokens. A
@@ -8822,11 +8835,12 @@ collapse holds back an F only in its MTP arm, so F2 and F4 are judged with it;
 with block 0 left out they are 1.1877 (1.1787 to 1.1969) and 0.8669 (0.8601 to
 0.8738) over 7 blocks. Listed and not counted, as every collapse at one
 request in flight: depth 2 with thinking off on `he123_code` in all eight
-blocks, by the acceptance rule, 321 of 336 drafted tokens accepted (the counts
-computed, unregistered). It is not a loop: the same response of 490 tokens
-(computed, unregistered), ending at stop, in every block, and in Phase N it
-was the prompt of highest acceptance at depth 2 too. It stays in family T;
-without it T1 is 1.5008 (1.4566 to 1.5464) over 91 prompts, faster (computed,
+blocks, by the acceptance rule, 321 of 336 drafted tokens accepted in each
+block (the counts computed, unregistered). It is not a loop: the same response
+of 490 tokens (computed, unregistered), ending at stop, in every block, and in
+Phase N, among requests that drafted at least 256 tokens, it was the prompt of
+highest acceptance at depth 2 too (0.9048). It stays in family T; without it
+T1 is 1.5008 (1.4566 to 1.5464) over 91 prompts, faster (computed,
 unregistered).
 
 **Unregistered: loops the detector did not count.** The registered repeat rule
@@ -8898,14 +8912,14 @@ then: thinking off against on over the first k tokens, each request's own rate
 per prompt and pooled, acceptance by draft position, a step's tokens and cost,
 and the queue order; none is judged.
 
-**A rule changed after the verdicts were printed.** Family T's left-out rule
-in the harness at 546b380, written before any data (e574dfa), read the four
-arms at one in flight alone; it now reads every counted request, as Rules
-states it (0c3e19e). The sentence of the rule in Rules is unchanged since the
-registration's first commit, 76f2cab, and the registration's text since its
-merge, 5a74060. Every reason for each prompt left out comes from the two
-thinking-off arms, so the same eight prompts are left out under either
-reading, and the families and verdicts are the same.
+**The harness's reading of a rule changed after the verdicts were printed.**
+Family T's left-out rule in the harness at 546b380, written before any data
+(e574dfa), read the four arms at one in flight alone; it now reads every
+counted request, as Rules states it (0c3e19e). The sentence of the rule in
+Rules is unchanged since the registration's first commit, 76f2cab, and the
+registration's text since its merge, 5a74060. Every reason for each prompt
+left out comes from the two thinking-off arms, so the same eight prompts are
+left out under either reading, and the families and verdicts are the same.
 
 **Registered contingencies that did not arise.** Both retry rounds had nothing
 to send; no `Drafts may degrade` line appeared at two or four in flight; the
@@ -8960,7 +8974,7 @@ the predictions the same as the committed report.
 |---|---|---|---|---|---|---|
 | each request's own decode rate at two and four in flight, per prompt and pooled (described) | its median, printed in tokens per millisecond labelled tok/s (0.11, 0.14, 0.08 and 0.10), now in tokens per second; the per-prompt and pooled rates added | the exponential of a log rate in tokens per millisecond was not multiplied by 1,000 | after the verdicts were printed and, by the operator's account, read | 0c3e19e | none: no verdict or prediction reads it | yes |
 | clocks and power in decode windows (described) | each telemetry sample counted once in its arm-run, not once for every request decoding at that moment | at two and four in flight a sample was counted up to two or four times | after the verdicts were printed and, by the operator's account, read | 0c3e19e | the power cap's counts at two and four in flight and the baseline's means at four; no verdict reads them | yes |
-| thinking off against on over the first k tokens; per prompt and pooled; the queue order that ran; acceptance by draft position, tokens a step and step cost (described) | added, each defined then | the report at 546b380 lacked them | after the verdicts were printed and, by the operator's account, read | 0c3e19e | described only | no: the report at 546b380 printed none of them |
+| thinking off against on over the first k tokens; the queue order that ran; acceptance by draft position, tokens a step and step cost (described) | added, each defined then; tokens a step and step cost at one in flight only: at two and four the log gives no step count for a request | the report at 546b380 lacked them | after the verdicts were printed and, by the operator's account, read | 0c3e19e | described only | no: the report at 546b380 printed none of them |
 | a prompt is left out of family T if any counted request for it fails the 32-token or ending rule (Rules) | every counted request read; the harness at 546b380, written before any data (e574dfa), read the four arms at one in flight alone | the harness did not follow Rules, whose sentence is unchanged since 76f2cab | after the verdicts were printed and, by the operator's account, read | 0c3e19e | none: the same eight prompts and the same verdicts either way | yes |
 | none: the repeat rule reads units of 1 to 16 characters (Collapse) | a search with units of 17 to 64 characters, unregistered | a recompute after the run found loops with longer units | after the verdicts were printed and, by the operator's account, read | 0c3e19e | none by the registered rule; read to 20 characters, no F would have been judged | yes |
 | Collapse lists every collapse in an MTP arm and reads the 1-in-flight thinking-on responses only as evidence for an exemption; it states no effect of a collapse at one in flight on family T | listed, not counted; the registration counts a collapse only at two and four in flight, where it gates F | the registration states no effect of a collapse at one in flight on any family | before any data | e574dfa | `he123_code` stays in family T | yes: T1 with and without it |
@@ -8993,3 +9007,45 @@ records, as `analysis/disclosures.py` reads them:
   the README cites, and which build holds each merged one, is in the README's
   table "Upstream llama.cpp" and in `docs/upstream_status.json`; a state a
   section above gives is as of the day that section names.
+
+Host activity the sections above leave out or misstate, found on 2026-12-23 by
+an audit of every earlier phase. Each fact names its source. The operator's
+session log is the Claude Code transcript of the session that started the
+runs, kept on the host and not in this repository; what it says cannot be
+checked from the repository.
+
+- L1, 12-05, its runs from 00:40:28 to 01:17:27
+  (`results/l1_20261205_004021/index.tsv`): the erratum to the L1 and L2
+  results says only that whether the sessions did other work during L1 was not
+  checked. Three commits were made during the runs, 1bdd125 at 00:52:11,
+  84a4f05 at 00:54:47 and 1ea23a1 at 01:01:43 (git's committer dates). By the
+  operator's session log, the session that started the runs made 46 tool calls
+  during them, 4 with MEASUREMENT_OVERRIDE=1, the first, at 00:52:35, a call
+  to GitHub's API, and ran 5 subagents from 00:50:55 to 01:13:45. llama-bench
+  ran with `-t 12`, every vCPU, in 38 of its 46 runs, and the threads block's
+  other 8 with 8, 4, 2 and 1 threads (`index.tsv`). L1's figures were measured
+  with this activity on the host; no setting later phases use rests on L1
+  alone.
+- F: its section says what the owner's SSH sessions ran is not recorded. Its
+  `ps_start.txt` records one process, `btop` (pid 3994131), under one
+  session's shell, 2 s old at that snapshot, and `ps_end.txt` records none;
+  how long btop ran, and whether it queried the card through NVML, is not
+  recorded.
+- M, its run from 16:45:50 on 12-10 to 01:13:24 on 12-11 (the run directory's
+  stamp and `RUN_COMPLETE`): by the operator's session log, the session read
+  the last lines of the chain's log with `tail` at 19:25:18, a tool call
+  during the run, which the rule Phase A registered (the session that starts a
+  run makes no tool call until it ends) forbids and M's section does not
+  mention.
+- B: by the operator's session log, the session posted 2 messages, and made no
+  tool call, during the run, at 19:16:40 and 19:40:49 on 12-05.
+- D1: by the operator's session log, the session posted a message, and made no
+  tool call, during the run, at 19:26:31 on 12-06.
+- D2: by the operator's session log, the session posted 2 messages, and made
+  no tool call, during the run, at 00:42:07 and 00:42:19 on 12-07.
+- P: by the operator's session log, the session posted 2 messages, and made no
+  tool call, during the run, at 15:06:41 and 16:02:00 on 12-18.
+- K: `analysis/k_report.py` changed after the run ended at 00:49:01 on 12-15
+  (`RUN_COMPLETE`), in e597d2c at 01:04:06, f534865 at 02:44:40 and d11ceeb at
+  03:42:05 (git's committer dates); whether k1's data had been read before
+  those changes is not recorded.
