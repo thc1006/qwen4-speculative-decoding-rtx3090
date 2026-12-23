@@ -551,7 +551,8 @@ def predecessor_paragraph(r: dict) -> str:
     t1 = QP.T1
     return ("**A request's predecessor (#34210).** The probe's known positive for it, a cold server against a "
             "warmed one with greedy drafts at depth 2 and the issue's sampling parameters (temperature "
-            f"{t1['temperature']}, top_k {t1['top_k']}, top_p {t1['top_p']}, seed 42, n_probs 1), was read on the "
+            f"{t1['temperature']}, top_k {t1['top_k']}, top_p {t1['top_p']}, min_p {t1['min_p']}, seed 42, n_probs 1), "
+            "was read on the "
             f"text: {rule}. Its draft counts (`draft_n` and `draft_n_accepted`) differed on {r['kp_counts']} of {n}. "
             f"The same predecessor twice gave the same text in {r['kn']} of {r['kn_of']} pairs and the same draft "
             f"counts in {r['kn_counts']}. Then each of {n} prompts, answered after the warm-up and the prompt before "
@@ -559,7 +560,8 @@ def predecessor_paragraph(r: dict) -> str:
             "and after the warm-up and every prompt before it. The number of prompts that differed, in that order, "
             f"was: {each}.{tail} In the run every prompt follows the same one "
             "in every block, the first the warm-up, so KN1 compares texts under one order. Every MTP arm's accepted "
-            "drafts and rate, and any arm's text that depends on its predecessor, are for the file's order.")
+            "drafts and rate, and any arm's text that depends on its predecessor, are for the file's order. A request "
+            "sent again after a crash follows another order; it enters G, R and D, not KN1.")
 
 
 def probe_known_negatives(summary: dict, rows: list[dict]) -> dict | None:
@@ -689,21 +691,20 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
              f"and its interval is a two-sided t interval. Arms 1 and 3 to {last} send seed 42 with every prompt, so "
              "their blocks repeat the same draws: the intervals cover timing and prompts, not another seed.")
     P.append("**Known negatives.** KN1: within each arm, a prompt's texts across the blocks that enter it. A "
-             "request does not enter it when it is sent in a retry round, at a second attempt, on any server after its "
-             "arm-run's first, or after a stream of its arm-run broke on a live server; the runner records each "
+             "request does not enter it when it does not count, or is sent in a retry round, at a second attempt, on any "
+             "server after its arm-run's first, or after a stream of its arm-run broke on a live server; the runner records each "
              "request's standing (`kn1_excluded`). An arm's prompt is judged when at least 5 of its 8 blocks (4 of 6) "
              "enter, and an arm with more than 10 prompts not judged is not judged. At most 1 % of the judged "
              f"arm-prompt pairs may differ, pooled over the judged arms of 1 to {6 if fb else 7}"
              + ("" if fb else " (arm 8, at temperature 0, has KN3 for its own check)") + ". A real failure "
-             "withholds every verdict; an arm that cannot be judged withholds only itself and the comparisons that "
-             f"use it. KN2: arm 2 against arm 1 at {KN2_LEVEL}, a closed interval that must contain 1; a failure, or "
-             "KN2 not judged, withholds every verdict."
+             "withholds every verdict; an arm that cannot be judged withholds itself and the comparisons that use it. "
+             f"KN2: arm 2 against arm 1 at {KN2_LEVEL}, a closed interval that must contain 1; a failure, or KN2 not "
+             "judged (arm 1 or arm 2 not judged leaves it so), withholds every verdict."
              + ("" if fb else " KN3: per prompt, arm 8's texts in the blocks where it counted (at least 5 of 8) "
                 "against Phase N's depth-2 text of the prompt; a prompt with fewer such blocks, or whose Phase N texts "
                 "differ across its six blocks, is not judged; KN3 holds when at least 99 % of the judged prompts have "
                 "every text equal, and is not judged with more than 10 prompts not judged. Not a gate: if it fails or "
-                "is not judged, arm 8's own items alone are void, its drift against Phase N's arm and the "
-                "cross-session comparisons that use it."))
+                "is not judged, arm 8's rate against Phase N's arm, described below, is void, and nothing else."))
     if fb:
         P.append(f"**Families.** G at {G_LEVEL}: arms 3 to 6 against arm 1, each eligible where the lower end of "
                  f"its interval is above {ELIGIBLE}. R: arms 3, 5 "
@@ -728,32 +729,43 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
              "Phase H's kind: among the alternatives Holm shows more than 2 % faster that are eligible in G, the one "
              "with the highest estimate in G, against arm 1; else depth "
              "2 with greedy drafts if eligible; else the eligible arm with the highest estimate in G; else no "
-             "speculation. Equal "
-             "estimates go to the first in R's order (arms 3, 5, 6, 7). With the verdicts withheld, or arm 4 not "
-             "judged (then neither G2, D1 nor any R is judged), the setting is unchanged and no decision is made.")
+             "speculation, if every comparison of G is judged. Equal "
+             f"estimates go to the first in R's order (arms 3, 5, 6{'' if fb else ', 7'}). With the verdicts withheld, "
+             "with G2 not judged, or with no eligible arm and a comparison of G not judged, the setting is unchanged and "
+             "no decision is made.")
     P.append("**No verdicts.** `analysis/q_report.py` computes none from a run that Phase N's paragraph \"No verdict "
              "is computed from a run\" would refuse, read with this phase's arms and its known-negative clause aside, "
-             "or that fails Phase P's checks of one request in flight and of each slot's counts; from one without a "
-             "load pilot that passed at the run's commit, or at an ancestor that differs from it in this file alone, "
-             "with no tracked file modified; without the clock offsets zeroed for the run and restored after it; "
-             "without the kernel log read; with a stop marker; or where one reason keeps half or more of the square's "
-             "first answered attempts, a baseline's among them, from counting.")
-    P.append("**Stopped runs and reruns.** The driver stops a run on a hang, a load failure, a server with no warm-up, "
-             "a failed zeroed check or a cause Phase D's \"Stopped runs\" names. A run that stops, or completes and "
-             "gets no verdicts for a reason under \"No verdicts\", is committed with its cause and run once more from "
-             "the start with the same seed, after a dated note of the cause; if that run gets none either, the phase "
-             "reports none. The first run that gets verdicts is the one judged, whatever they are. A run whose verdicts "
-             "are withheld because KN1 or KN2 failed, or KN2 could not be judged, is not run again under this text.")
+             "or that fails Phase P's check of one request in flight; from one without a load pilot that passed at the "
+             "run's commit, or at an ancestor that differs from it in this file alone, with no tracked file modified; "
+             "without the clock offsets zeroed for the run and restored after it; without the kernel log read; without "
+             "a record of every arm-run of the square; with a stop marker; without `ACTIVITY.txt`, below; or where one "
+             "reason keeps half or more of the square's first answered attempts, a baseline's among them, from "
+             "counting.")
+    P.append("**Stopped runs and reruns.** The driver stops a run on a hang, a server with no warm-up, a failed "
+             "zeroed check or a cause Phase D's \"Stopped runs\" names, its one-reason rule read per request; a server "
+             "that fails to load in a run is a crash, classed and retried like any other. A run that stops, or completes "
+             "and gets no verdicts for a reason under \"No verdicts\" other than a missing `ACTIVITY.txt`, is committed "
+             "with its cause and run once more from the start with the same seed, after a dated note of the cause; if "
+             "that run gets no verdicts either, the phase reports none. The run judged is the first that completes with "
+             "nothing under \"No verdicts\", whatever its verdicts are. But a completed run with no breach of the "
+             "activity rule, whose KN1 failed, or whose KN2 failed or could not be judged, is not run again under this "
+             "text unless its build or files were not the registered ones. A run the operator or the agent stops, by a "
+             "signal it sends or a command that ends it, is reported with its reason and not run again under this text; "
+             "a stop from anything else, a lost terminal or a reboot among them, is run again. A fault found in "
+             "`analysis/q_report.py` after a run is fixed and the run read again, with a dated note, and is no reason "
+             "to run again.")
     P.append("**Activity during the run.** From `env.txt`'s date to `RUN_COMPLETE` no Claude Code session on the "
-             "host, subagents included, makes a tool call but the starting session's reading of the chain's log, and "
-             "none of their background tasks runs but the one that started the run; a run whose session logs show "
-             "otherwise is a stopped run. SSH logins, system jobs and other activity found afterwards are listed with "
-             "the results.")
+             "host, subagents included, makes a tool call but the starting session's reading of the chain's log (the "
+             "log of the script that starts the driver), and none of their background tasks runs but the one that "
+             "started the run. Before `analysis/q_report.py` is first run on a run, the session logs and the journal "
+             "are read for this rule and for what stopped the run, and what they show is written to `ACTIVITY.txt` in "
+             "the run's directory, a breach to `STOPPED.txt` too; no later reading changes which run is judged. SSH "
+             "logins, system jobs and other activity found then are listed with the results.")
     P.append("**Scoring.** A range holds when the comparison's estimate, rounded half up to two decimals, lies within "
              "it, ends included; \"more than 1 % faster\" holds when the comparison is eligible; a D direction when "
              "D's verdict is it; R, where the setting is predicted to stay, when the decision is depth 2 with greedy "
-             "drafts. A known negative is scored on its own status unless the run's build or files are not the "
-             "registered ones; any other prediction is not scored when the verdicts are withheld or its comparison "
+             "drafts. A known negative is scored on its own status unless the run's build, files, "
+             "prompts, design or manifest settings are not the registered ones; any other prediction is not scored when the verdicts are withheld or its comparison "
              "is not judged.")
     lines = ["**Predictions.** Each range is the probe's centre times exp(+/- (1.96 sqrt(se_probe^2 + se_run^2) + "
              f"s)): se_probe the standard error of the probe's mean log ratio over its prompts, se_run = sqrt(sigma^2 "
@@ -774,9 +786,11 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
     P.append("\n".join(lines))
     P.append("**Described, not judged.** The report also prints each G, R and D estimate (none where verdicts are "
              "withheld), the requests out of KN1, the collapses by Phase P's detector and G and the setting again "
-             "without their prompts, arm 2's texts "
-             "against arm 1's, crashes by class, requests not counted for their sampling, and whether a grader's file "
-             "is beside the run.")
+             "without their prompts, arm 2's texts against arm 1's, crashes by class and requests not counted for their "
+             "sampling"
+             + ("." if fb else "; and, where KN3 holds, arm 8's decode rate over Phase N's depth-2 arm's: the "
+                "exponential of the mean, over the prompts with 5 of 8 blocks counted, of arm 8's mean log rate less "
+                "Phase N's, across two sessions and with no interval."))
     P.append(f"**Size and precision.** KN2's half-width on the log scale is {v['KN2_half_width']:.4f}. Each G "
              "comparison's standard error, at the probe's variance and at its larger upper limit: "
              + "; ".join(f"{lab} {c['se_run']:.5f} and {c['se_run_ucl']:.5f}" for lab, c in g.items()) + ".")
@@ -784,14 +798,16 @@ def section(v: dict, ses: dict, probe_sha: str, probe_dir: str, activity: str = 
              "checks and `LLAMA_TRACE=1`: the accepted-draft lines live on every MTP server and absent on every "
              "baseline, no restore line; every request's `-lv 4` sampling line its arm's sampling, and every server's "
              "`/props` the file's defaults; each prompt's text the same in an arm's two arm-runs; arm 2's text other than "
-             "arm 1's on some prompt, and each `-prob` arm's other than its greedy partner's on some prompt. Each MTP "
-             f"arm of arms 3 to {6 if fb else 7} accepts at least half the probe's "
+             "arm 1's on some prompt, and each `-prob` arm's other than its greedy partner's on some prompt. In each "
+             f"arm-run, each MTP arm of arms 3 to {6 if fb else 7} accepts at least half the probe's "
              "share of drafted tokens for its type: "
              + ", ".join(f"{t} {f:.3f}" for t, f in v["floors"].items() if not (fb and t == "n3p"))
              + ("." if fb else f"; arm 8 at least Phase N's pilot floor at depth 2, {v['n8_floor']}.")
-             + " Every load pilot is committed, and env.txt records the one the run took, the one `Q_PILOT` names or "
-             "else the newest. A pilot that fails on the harness, the build or the files is repaired and run again; "
-             "after two pilots that fail on a server crash this phase does not run as registered.")
+             + " Every load pilot is committed, and the run takes the newest. A pilot that fails on a fault of the "
+             "harness, the build or the files is repaired and run again. Any other failure, a server crash or hang, the "
+             "memory margin, an acceptance floor or a check of its sampling or texts, allows one more pilot after a "
+             "dated note of its cause; a second such failure, or texts that differ between an arm's two arm-runs "
+             "without such a fault, means this phase does not run as registered.")
     P.append("**Not in this phase.** Another temperature; thinking off; depth 4; requests in flight; the old file.")
     return "\n\n".join(P) + "\n"
 

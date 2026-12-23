@@ -123,8 +123,8 @@ seed and the arms typed in the driver and held to the plan's
 
 - `q1`: the offsets zeroed, the kernel log read before the run, the argv check
   and `q_plan.py blocks DESIGN` in the preflight, a passing
-  `bench/q_control.py --require` of the newest `results/pilot/qload_*` (or
-  `Q_PILOT`) on this clean commit; the design's square (`BENCH_Q_ROUND=0`,
+  `bench/q_control.py --require` of the newest `results/pilot/qload_*` (no
+  other can be named) on this clean commit; the design's square (`BENCH_Q_ROUND=0`,
   `BENCH_Q_DESIGN`), then two retry rounds by request from
   `analysis/q_report.py --retries N`, each runner invocation told its round
   (QH50 to QH53, QH56 to QH58, QH60).
@@ -171,11 +171,12 @@ fallback (arms 7 and 8 dropped, m 3, D1 alone at 95 %, no KN3), is the one Phase
 - **Whole-run gates** (`gates`, Phase N's and P's read for Phase Q): RUN_COMPLETE; env.txt a run (pilot 0)
   and not under a pilot directory, run q1, the load pilot's passing control (qload_) at this commit, no
   tracked file modified, the offsets zeroed and every check of the card the zeroed one, the kernel log read,
-  the build's clone and record, Qwen4's two files; gpu_state_after.txt; no OFFSETS_NOT_RESTORED or
-  STOPPED.txt; no HANG.json, DRIVER_GONE.json, NO_WARMUP.json, LOAD_STOPPED.json or CRASH_GATE_FAILED in any
-  arm-run's directory; one reason common to half the square; each arm-run's record (`record_problems`: the
-  retry rounds' manifests against sq1's files and offsets, the block and repeat, crashes a list, one server
-  record an instance, every log naming Qwen4's file alone, no slot problem, one request in flight). Any gate
+  the build's clone and record, Qwen4's two files; gpu_state_after.txt; ACTIVITY.txt, the reading of the
+  activity rule; no OFFSETS_NOT_RESTORED or STOPPED.txt; no HANG.json, DRIVER_GONE.json, NO_WARMUP.json, LOAD_STOPPED.json or CRASH_GATE_FAILED in any
+  arm-run's directory; one reason common to half the square; a record of every arm-run of the square, each
+  held by `record_problems` (the retry rounds' manifests against sq1's files and offsets, the block and
+  repeat, crashes a list, one server record an instance, every log naming Qwen4's file alone, one request in
+  flight). Any gate
   withholds every verdict; the build's and files' ones (and `material`'s) also leave the known negatives
   unscored (QH145 to QH151).
 - **The material** (`material`): the registered design; each manifest against `manifest_want`; the prompt
@@ -189,14 +190,16 @@ fallback (arms 7 and 8 dropped, m 3, D1 alone at 95 %, no KN3), is the one Phase
   `attempt_tokens`, Phase I's `fill_rows` and `sent_once`); arms 3 to 7 against arm 1, own D and O crashes,
   exact binomial at 0.05; a failing arm not judged with its comparisons (QH91 to QH94, QH143, QH144).
 - **KN1** reads each row's `kn1_excluded` (a retry round's request, a second attempt, a later server, the
-  request after a broken stream), pooled over arms 1 to 7; arm 8 described (QS15, QH87, QH139). **KN2**
+  request after a broken stream), every arm of the design judged, pooled over arms 1 to 7; arm 8 described
+  (QS15, QH87, QH139). **KN2**
   leaves out a prompt only for arm 1's or arm 2's requests (QH138). **KN3** per prompt against Phase N's
   committed depth-2 texts, both sides by `text_of`, 5 of 8 blocks (4 of 6), at most 10 prompts not judged;
-  it voids arm 8's items alone (QH135, QH140 to QH142).
+  it voids arm 8's rate against Phase N's arm alone (QH135, QH140 to QH142).
 - **The predictions:** every line of the design's list, scored as section 7 says; the known negatives are
   printed and scored whatever withholds the verdicts (QH101 to QH107, QH152, QH153).
 - **Described:** the requests out of KN1, Phase P's collapses, arm 2's texts against arm 1's, crashes by
-  class, the grader's file when present. The same directory gives the same bytes.
+  class, and, where KN3 holds, arm 8's rate over Phase N's depth-2 arm's (`arm8_against_n`). The same
+  directory gives the same bytes.
 
 ## Defects this branch fixes in the probe's and the scripts' branches
 

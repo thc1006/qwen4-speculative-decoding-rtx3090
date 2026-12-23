@@ -914,6 +914,7 @@ class TheReportsGates(unittest.TestCase):
             f"{'b' * 40}\ngit: {'b' * 40} 0 modified tracked files\n")
         (d / "RUN_COMPLETE").write_text("x\n")
         (d / "gpu_state_after.txt").write_text("x\n")
+        (d / "ACTIVITY.txt").write_text("no tool call during the run\n")
 
     def reg(self) -> dict:
         k = self.k
@@ -951,7 +952,8 @@ class TheReportsGates(unittest.TestCase):
                  (env("2 distinct", "1 distinct"), "Qwen4's two files", True),
                  (lambda d: (d / "gpu_state_after.txt").unlink(), "the clock-state check", False),
                  (lambda d: (d / "STOPPED.txt").write_text("x"), "the run has STOPPED.txt", False),
-                 (lambda d: (d / "OFFSETS_NOT_RESTORED").write_text("x"), "the run has OFFSETS_NOT_RESTORED", False)]
+                 (lambda d: (d / "OFFSETS_NOT_RESTORED").write_text("x"), "the run has OFFSETS_NOT_RESTORED", False),
+                 (lambda d: (d / "ACTIVITY.txt").unlink(), "no reading of the activity rule is recorded", False)]
         cases += [(lambda d, n=n: (d / "sq1" / n).write_text("{}"), f"sq1 has {n}", False) for n in self.R.MARKERS]
         cases.append((lambda d: self.edit(d, ARMS[0], lambda r: r.update(crashed={})), "its crashes are not a list",
                       False))
@@ -979,7 +981,6 @@ class TheReportsGates(unittest.TestCase):
         cases = ((ARMS[0], two, "two server records share an instance"),
                  (ARMS[0], lambda r: r["servers"][0]["server_identity"].update(model_path="/x/other.gguf"),
                   "its log names the model '/x/other.gguf', not Qwen4's file"),
-                 (ARMS[0], lambda r: r["servers"][0].update(slot_problems=["x"]), "its slots' counts do not match"),
                  (ARMS[0], lambda r: r.update(crashed={}), "its crashes are not a list"),
                  (ARMS[0], lambda r: r.update(repeat=3), "its record names repeat 3"),
                  (ARMS[0], lambda r: r.update(max_client_requests_in_flight=2), "2 requests in flight"),
@@ -997,6 +998,9 @@ class TheReportsGates(unittest.TestCase):
                 self.edit(d, arm, fn)
                 got = self.R.record_problems(d, man)
                 self.assertTrue(any(why in x for x in got), got)
+        d = self.copy()
+        self.R.record_path(d, "sq1", ARMS[0], 0).unlink()
+        self.assertIn(f"sq1 {ARMS[0]} rep0: it has no record", self.R.record_problems(d, man))
 
     def test_the_same_directory_gives_the_same_bytes(self):
         with gate_patched(self.k, self.R, self.rundir), \
@@ -1006,7 +1010,7 @@ class TheReportsGates(unittest.TestCase):
         self.assertEqual(a, b)
         self.assertIn("Requests out of KN1: ", a)
         self.assertIn("Collapses (Phase P's detector", a)
-        self.assertIn("Grades: not given", a)
+        self.assertIn("Arm 8 against Phase N's depth-2 arm (described): ", a)
         self.assertIn("Prediction the predictions: not scored", a)
 
     def test_the_report_puts_it_together(self):
@@ -1304,13 +1308,14 @@ class TheDriverRunsQ1(unittest.TestCase):
         p, out = self.drive(k, retries={"1": "", "2": ""})
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("qload_20000102_000000", (k.state / "qcontrol.log").read_text())
+        # an older pilot cannot be named over a newer one
         k = QDKit()
         (k.repo / "results" / "pilot" / "qload_20000102_000000").mkdir()
         p, out = self.drive(k, retries={"1": "", "2": ""},
                             Q_PILOT=str(k.repo / "results" / "pilot" / "qload_20000101_000000"))
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("qload_20000101_000000", (k.state / "qcontrol.log").read_text())
-        self.assertNotIn("qload_20000102_000000", (k.state / "qcontrol.log").read_text())
+        self.assertIn("qload_20000102_000000", (k.state / "qcontrol.log").read_text())
+        self.assertNotIn("qload_20000101_000000", (k.state / "qcontrol.log").read_text())
 
     def test_a_retry_line_that_is_not_arm_block_tags_of_q1_stops_the_run(self):
         t1 = json.loads((ROOT / NP.PROMPTS).read_text().splitlines()[0])["tag"]

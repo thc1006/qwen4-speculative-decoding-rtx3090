@@ -1286,11 +1286,11 @@ if [ "$RUN" = p1 ]; then
   python3 bench/p_control.py --require "$PPILOT" --commit "$p_head" > "$PRE/p_control_check.txt" 2>&1 \
     || die "the load pilot's control does not let Phase P run: $(tr '\n' ' ' < "$PRE/p_control_check.txt")"
 fi
-# and Phase Q only after its own: the newest results/pilot/qload_*, or the one
-# Q_PILOT names (bench/q_control.py --require), by g1's rule for the pilot's commit
+# and Phase Q only after its own: the newest results/pilot/qload_* (no other can be
+# named), by bench/q_control.py --require and g1's rule for the pilot's commit
 QPILOT=
 if [ "$RUN" = q1 ]; then
-  QPILOT=${Q_PILOT:-$(ls -d "$ROOT"/results/pilot/qload_* 2>/dev/null | sort | tail -1)}
+  QPILOT=$(ls -d "$ROOT"/results/pilot/qload_* 2>/dev/null | sort | tail -1)
   [ -n "$QPILOT" ] || die "no Phase Q load pilot: run D_PILOT=load-q1 and bench/q_control.py on it first"
   q_head=$(git rev-parse HEAD 2>/dev/null) || die "not a git checkout: the control's commit cannot be compared"
   [ -z "$(git status --porcelain --untracked-files=no)" ] \
