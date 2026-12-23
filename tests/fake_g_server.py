@@ -33,8 +33,9 @@ CONF (JSON):
                   crash   die in prefill (`klog_off`: the kernel log unreadable after;
                           `cuda`: false, without the CUDA error lines; `crash_after_s`, that
                           long after the request's first lines; `wait_received`: first, until
-                          this server has received that many requests, warm-ups included
-                          (up to 30 s); `n4`: true, after the n - 4
+                          this server has received that many requests, warm-ups included;
+                          `wait_logged`: until that many other requests have written every
+                          line before their answer; `n4`: true, after the n - 4
                           checkpoint line; `n_gen`: true, an `n_gen =` line
                           first); `xid`: codes written to xid.log, with this
                           server's pid (`xid_pid`: "own", default), no pid
@@ -93,6 +94,12 @@ CONF (JSON):
                                   exits `die_after_s` (3) later; `xid`: codes
                                   written to xid.log, naming it, at the close
                   quiet   Phase P: hold the request and log none of it, as one not yet taken
+                  hold    Phase P: log the request, then hold it: until the file `until_file`
+                          names in the state directory exists (the runner wrapper writes
+                          `stop_set` when its arm-run's stop event is set), then answer; with
+                          no file, until the server dies
+                  after   Phase P: log the request and answer it once the server has received
+                          `wait_received` requests
                   die_silent      no status and no line of the request in the
                                   log; the server exits `die_after_s` (0.5) later
                   status_500      no stream: an HTTP 500 with a JSON error, as the
@@ -109,13 +116,29 @@ CONF (JSON):
   p_startup_crash  Phase P: {"xid": [...], "cuda": bool, "times": n}: die while loading, before any request
   term_delay_s  serve on that long after a SIGTERM, then exit, as a server slow to stop; the SIGTERM is
                 recorded as state/term_<pid>
+  term_note     [name, ...]: at a SIGTERM, before anything else, write `sigterm_<pid>.json` in the state
+                directory, each name mapped to whether that file existed there then (the order of a
+                runner's own events, such as `stop_set`, against its stopping the server)
   p             Phase P: the slot line gives `--parallel`'s slots and kv_unified 'false' when it
                 is given (as the build at 4897f076 does), every line of a request names the slot
                 its `id_slot` gives (0 without one; every request on slot 0 with `p_slot_ignore`;
                 `p_kv_unified` replaces 'false'), a request whose `chat_template_kwargs`
                 turn thinking off is answered without reasoning, and an MTP request logs its
-                task's `draft acceptance` line; `p_delay_s` holds every request that long before
-                its answer, so requests sent together overlap
+                task's `draft acceptance` line
+  p_hold        Phase P: {"warmup": text, "order": "fifo" | "lifo", "queue": {kind: n}, "first": bool}: the
+                requests that hold `warmup` (the warm-ups) are held until the server has
+                received as many as it has slots, and the first non-warm-up requests until it has
+                received min(slots, queue) of them (kind `base2`, `mtp4`, ..., the server's
+                speculation and slots; the queue the arm-run sends, unbounded by default); each
+                group is then answered one request at a time, in the order of arrival ("fifo")
+                or its reverse ("lifo"), the next released once the last's answer is written. So
+                each group is in flight at once whatever the scheduling. With "first" false only
+                the warm-ups are held. Every wait of the fake
+                server is bounded: one that runs out writes every thread's stack to
+                `fake_timeout` in the state directory and exits 70, and the kit raises
+                FakeServerTimeout, an error, never an assertion, but where the wait was the
+                runner's to end (a group short of its size, `stop_set` never written: the test
+                reads it as the runner's failure, tests/test_phase_p.py's runners_failure)
                 Streamed requests get their status line and headers before
                 prefill, as the server's begin result sends them
                 (server-context.cpp 4300-4308), unless `stream_begin` is
@@ -172,6 +195,10 @@ class Server:
         self.lock = threading.Lock()
         self.task = 0
         self.received = 0
+        self.logged = 0
+        self.cv = threading.Condition()
+        self.groups: dict = {}
+        self.ns = int(argv[argv.index("--parallel") + 1]) if "--parallel" in argv else 1
         self.t0 = time.monotonic()
         self.ub = int(argv[argv.index("-ub") + 1]) if "-ub" in argv else 512
         self.ctx = int(argv[argv.index("-c") + 1]) if "-c" in argv else 4096
@@ -252,11 +279,73 @@ class Server:
                 return n
         return len(text.split())
 
+    def timed_out(self, what: str) -> None:
+        """A bounded wait ran out: every thread's stack to `fake_timeout`, then exit 70; the kit raises an error."""
+        import faulthandler
+        with (self.state / "fake_timeout").open("a") as f:
+            f.write(f"fake server {os.getpid()}: {what}\n")
+            f.flush()
+            faulthandler.dump_traceback(file=f, all_threads=True)
+        os._exit(70)
+
+    def wait_for(self, ok, what: str, limit: float = 60.0, poll: float | None = None) -> None:
+        """Until ok() holds, read under the condition; `poll` for a state the condition is not told of (a file)."""
+        end = time.monotonic() + limit
+        with self.cv:
+            while not ok():
+                left = end - time.monotonic()
+                if left <= 0:
+                    self.timed_out(what() if callable(what) else what)
+                self.cv.wait(left if poll is None else min(left, poll))
+
+    def count(self, name: str) -> None:
+        with self.cv:
+            setattr(self, name, getattr(self, name) + 1)
+            self.cv.notify_all()
+
     def wait_received(self, rule: dict) -> None:
-        """Until this server has received `wait_received` requests, warm-ups included, or 30 s have passed."""
-        end = time.monotonic() + 30
-        while self.received < rule.get("wait_received", 0) and time.monotonic() < end:
-            time.sleep(0.01)
+        """Until this server has received `wait_received` requests, warm-ups included."""
+        k = rule.get("wait_received", 0)
+        self.wait_for(lambda: self.received >= k, lambda: f"received {self.received} of the {k} waited for")
+
+    def wait_logged(self, rule: dict) -> None:
+        """Until `wait_logged` requests have written every line before their answer."""
+        k = rule.get("wait_logged", 0)
+        self.wait_for(lambda: self.logged >= k, lambda: f"{self.logged} logged of the {k} waited for")
+
+    def hold(self, text: str):
+        """`p_hold`'s barrier: the group's token once this request may answer, None outside every group."""
+        h = self.conf.get("p_hold")
+        if not h:
+            return None
+        warm = h["warmup"] in text
+        if not warm and h.get("first") is False:
+            return None
+        name = "warmup" if warm else "first"
+        kind = f"{'mtp' if self.mtp else 'base'}{self.ns}"
+        size = self.ns if warm else min(self.ns, (h.get("queue") or {}).get(kind, self.ns))
+        with self.cv:
+            g = self.groups.setdefault(name, {"n": 0, "next": 0})
+            me = g["n"]
+            g["n"] += 1
+            self.cv.notify_all()
+            if me >= size:
+                return None
+            # the group's order of arrival, which a test reads against the order the answers came in
+            with (self.state / "held.jsonl").open("a") as f:
+                f.write(json.dumps({"pid": os.getpid(), "group": name, "index": me, "text": text}) + "\n")
+        order = list(range(size)) if h.get("order", "fifo") == "fifo" else list(range(size))[::-1]
+        self.wait_for(lambda: g["n"] >= size and order[g["next"]] == me,
+                      lambda: f"the {name} group: {g['n']} of {size} arrived, {g['next']} answered")
+        with (self.state / "held.jsonl").open("a") as f:
+            f.write(json.dumps({"pid": os.getpid(), "group": name, "answers": me}) + "\n")
+        return g
+
+    def release(self, g) -> None:
+        if g is not None:
+            with self.cv:
+                g["next"] += 1
+                self.cv.notify_all()
 
     def write_xid(self, codes: list[int], who: str, delay: float = 0, server_pid: int | None = None) -> None:
         server_pid = server_pid or os.getpid()
@@ -313,7 +402,12 @@ def make_handler(sv: Server):
             n = int(self.headers.get("Content-Length") or 0)
             b = json.loads(self.rfile.read(n) or b"{}")
             if self.path == "/v1/chat/completions":
-                self.chat(b)
+                self.held = None
+                try:
+                    self.chat(b)
+                finally:
+                    # `p_hold`: the next of this request's group answers once this one's answer is written
+                    sv.release(self.held)
             elif self.path == "/apply-template" and (sv.conf.get("opening_of") or {}).get(Path(sv.model).name) is not None:
                 # Phase N: the prompt this server renders, ending with its file's template's opening
                 msgs = b.get("messages") or []
@@ -333,15 +427,16 @@ def make_handler(sv: Server):
             self.think_off = bool(c.get("p")) and (b.get("chat_template_kwargs") or {}).get("enable_thinking") is False
             with (sv.state / "bodies.jsonl").open("a") as f:
                 f.write(json.dumps({"pid": os.getpid(), **b}) + "\n")
-            with sv.lock:
-                sv.received += 1
+            sv.count("received")
             text = "\n".join(m["content"] for m in b["messages"])
             n = sv.ntokens(text)
             rule = sv.rule_for(text)
             do = rule["do"] if rule else None
             if do == "quiet":
-                # Phase P: a request held and never logged, as one the server has not yet taken
-                time.sleep(10_000)
+                # Phase P: a request held and never logged, as one the server has not yet taken, until the server
+                # dies (a crash elsewhere ends the process)
+                sv.wait_for(lambda: False, "held unlogged until the server died, which it did not",
+                            limit=rule.get("limit_s", 300.0))
             if do == "die_silent":
                 threading.Timer(rule.get("die_after_s", 0.5), lambda: os._exit(134)).start()
                 self.close_connection = True
@@ -372,8 +467,10 @@ def make_handler(sv: Server):
                 starts[2] += 1
             ckpts = sorted({x for x in (24, n - 4 - sv.ub, n - 4) if 0 < x < n})
             if do == "crash":
-                # Phase P: `crash_after_s` holds the crash so requests sent with it are logged first
+                # Phase P: `wait_received` and `wait_logged` hold the crash until the requests sent with it are
+                # received and logged; `crash_after_s` is a sleep a test that asserts an order may not rest on
                 sv.wait_received(rule)
+                sv.wait_logged(rule)
                 time.sleep(rule.get("crash_after_s", 0))
                 # prefill up to the batch before the last two, then the checkpoint line if asked
                 for s in starts[:-2] if not rule.get("n4") else starts:
@@ -401,6 +498,8 @@ def make_handler(sv: Server):
             for x in ckpts:
                 sv.log(f"slot create_check: id  {sid} | task {task} | created context checkpoint 1 of 32 "
                        f"(pos_min = {x - 1}, pos_max = {x - 1}, n_tokens = {x}, size = 63.094 MiB)")
+            # every line before the answer is written: what a crash's `wait_logged` counts
+            sv.count("logged")
             if do == "degrade":
                 sv.log("spec common_specu: Drafts may degrade: the draft context missed prompt positions")
             if do == "hang":
@@ -420,10 +519,20 @@ def make_handler(sv: Server):
                 with (sv.state / "holders").open("a") as f:
                     f.write(f"{child}\n")
                 os._exit(134)
+            if do == "hold":
+                until = rule.get("until_file")
+                if until:
+                    sv.wait_for(lambda: (sv.state / until).exists(), f"held until {until}, which was not written",
+                                limit=rule.get("limit_s", 120.0), poll=0.02)
+                else:
+                    # until the server dies: a crash elsewhere ends the process
+                    sv.wait_for(lambda: False, "held until the server died, which it did not",
+                                limit=rule.get("limit_s", 300.0))
+            if do == "after":
+                sv.wait_received(rule)
+            self.held = sv.hold(text)
             if do == "delay":
                 time.sleep(rule.get("delay_s", 1))
-            if c.get("p_delay_s"):
-                time.sleep(c["p_delay_s"])
             m = c.get("max_tokens", b.get("max_tokens", 16))
             sv.log(f"slot print_timing: id  {sid} | task {task} | n_gen =    {m}, tg = 129.38 t/s, tg_3s = 129.71 t/s")
             timings = {"prompt_n": n, "prompt_ms": 12.5, "predicted_n": m, "predicted_ms": 100.0,
@@ -561,14 +670,20 @@ def main(argv: list[str]) -> None:
         sv.write_xid([109], "own")
     if what in ("exit", "oom", "xid"):
         os._exit(1)
-    if conf.get("term_delay_s"):
+    if conf.get("term_delay_s") or conf.get("term_note"):
         import signal
 
         def on_term(*_):
             # the SIGTERM a runner's stop sends, recorded: a server that dies with its runner (bench/pdeath_exec.py's
             # SIGKILL) gets none
             (sv.state / f"term_{os.getpid()}").write_text("")
-            threading.Timer(conf["term_delay_s"], lambda: os._exit(0)).start()
+            if conf.get("term_note"):
+                (sv.state / f"sigterm_{os.getpid()}.json").write_text(
+                    json.dumps({n: (sv.state / n).exists() for n in conf["term_note"]}))
+            if conf.get("term_delay_s"):
+                threading.Timer(conf["term_delay_s"], lambda: os._exit(0)).start()
+            else:
+                os._exit(0)
         signal.signal(signal.SIGTERM, on_term)
     srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(sv))
     srv.daemon_threads = True

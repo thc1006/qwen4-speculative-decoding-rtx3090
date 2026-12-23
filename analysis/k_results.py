@@ -60,7 +60,8 @@ REF = K2.REF
 LOW = min(LIMITS)
 NAME = {a: K2.name(a) for a in ARMS}
 BY_NAME = {v: k for k, v in NAME.items()}
-STOCK = "G, H, M, I, J and K"
+STOCK = "G, H, M, I, J, K, N and P"    # the phases at stock clocks, as stock_phases() reads them
+LATEST = "### Phase P results, "      # the status line's date is the latest phase's results'
 RATIO = r"([0-9.]+) \[([0-9.]+), ([0-9.]+)\]"
 UNIT = re.compile(r"(\d) (W|MHz|J|C|h|s|%|MiB)\b")
 LESS, MORE, FASTER, SLOWER, NOT = "less energy per token", "more energy per token", "faster", "slower", "not shown"
@@ -346,6 +347,23 @@ def other_phases() -> dict:
     j = JRS.run_facts(JRS.J_RUN)
     return {"m": mf, "i": ifs, "j_total": j["counted"], "j_piece": j["piece_requests"],
             "j_cell": sorted(j["piece"].values())[0]}
+
+
+def stock_phases() -> list[str]:
+    """The phases at stock clocks, in run order: every arm-run of the phase records both offsets read back as
+    0 (maximum clocks 2,130 and 9,751 MHz), and every arm-run of the other llama-server phases records none."""
+    order = list(DS.PHASES) + list(DS.LATER)
+    seen = {ph: {str(c["res"].get("offsets_zeroed")) for c in DS.cells(ph).values()} for ph in DS.PHASES}
+    seen.update({ph: {str(r.get("offsets_zeroed")) for _, _, r in DS.later_records(ph)} for ph in DS.LATER})
+    need(all(v in ({"2130,9751"}, {"None"}) for v in seen.values()), f"an offsets record is mixed: {seen}")
+    return [ph for ph in order if seen[ph] == {"2130,9751"}]
+
+
+def latest_date() -> str:
+    m = re.findall(r"^" + re.escape(LATEST) + r"(\d{4}-\d\d-\d\d)$",
+                   (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8"), re.M)
+    need(len(m) == 1, "the latest phase's results heading")
+    return m[0]
 
 
 # ---- the texts ---------------------------------------------------------------------------
@@ -795,6 +813,15 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     out["README.md, the Phase K section"] = "\n\n".join(sec)
 
     # -- the README's other parts that name Phase K
+    stock = stock_phases()
+    need(STOCK == listed(stock), f"the phases at stock clocks are {stock}")
+    lt = DS.later()
+    need(all(lt[ph]["crashed"] == 0 and lt[ph]["ub"] == 0 for ph in DS.LATER), "a crash or an `-ub` in N or P")
+    nn, pn = lt["N"]["requests"], lt["P"]["requests"]
+    flight = lt["P"]["flight_mtp"]
+    by = DS.server_builds()
+    need(by["N"] == by["P"] == {"4897f0762"} and all(by[ph] <= {"base", "pr33778"} for ph in DS.PHASES)
+         and [ph for ph in DS.PHASES if "pr33778" in by[ph]][0] == "H", "the builds the status names")
     out["README.md, the clocks"] = para(
         "**The card is overclocked.** A service on this host adds 100 MHz to the graphics clock and 800 MT/s to the "
         "memory transfer rate at every boot, and every phase up to F ran in that state.",
@@ -804,8 +831,11 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "card at stock clocks "
         "([erratum](PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)).")
     out["README.md, the status"] = para(
-        f"**Status, {DATE}:** phases L1 to L3, A, its replication A2, B, D, E, F, G, H, M, I, J and K have run.",
-        f"Phases {STOCK} ran at stock clocks.")
+        f"**Status, {latest_date()}:** phases L1 to L3, A, its replication A2, B, D, E, F, G, H, M, I, J, K, N and P "
+        "have run.",
+        f"Phases {STOCK} ran at stock clocks.",
+        "Phases N and P ran on upstream llama.cpp 4897f0762, the others on a274a3948, from Phase H also with "
+        "#33778.")
     out["README.md, what it found"] = para(
         f"**Under power limits from {REF} down to {LOW} W depth 2 stayed the choice; from {rest[0]} W down every arm "
         "ran slower and took less board energy per token.**",
@@ -825,7 +855,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "In a later replay, 44 of 821 prompt requests crashed with the clock offsets and none of 9,147 with both "
         "offsets at 0, although the card ran hotter without them.",
         f"Phases {STOCK}, at stock clocks, had no crash in 576, 3,600, {mf['total']:,}, {ifs['total']:,}, "
-        f"{o['j_total']} and {total:,} requests. [Crashes](#the-crashes)", initial="- ", indent="  ")
+        f"{o['j_total']}, {total:,}, {nn:,} and {pn:,} requests. [Crashes](#the-crashes)", initial="- ", indent="  ")
     out["README.md, the row of phases"] = (
         f"| [K]({ANCHOR}) | How do the decode rate and the board's energy per token change with the power limit, "
         f"and does depth 2 hold under a cap? | Depth 2 holds on the rate and on the energy at {limits_w}. At {LOW} W "
@@ -847,7 +877,11 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "processed in part as 150 to 340 tokens at once, and ran no arm with the offsets.",
         f"Phase K, on Phase H's prompts at power limits of {REF} to {LOW} W, at stock clocks and the default `-ub`, "
         f"had no crash in {total:,} requests, {tm['piece_requests']:,} of them on Phase H's {tm['piece_prompts']} "
-        "prompts with such a piece, and ran no arm with the offsets.")
+        "prompts with such a piece, and ran no arm with the offsets.",
+        f"Phases N and P, on Phase H's prompts on upstream 4897f0762, at stock clocks and the default `-ub`, had no "
+        f"crash in {nn:,} and {pn:,} requests, Phase P's {flight:,} of them with MTP at depth 2 and two or four "
+        "requests in flight, and ran no arm with the offsets. On that build, which prompts were processed in part "
+        "as 150 to 340 tokens at once was not counted.")
     out["README.md, not covered: clocks"] = para(
         f"One card on one host, overclocked as described above in every phase but {STOCK}.",
         initial="- ", indent="  ")
@@ -858,8 +892,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"with the limit, which nothing here tests. No limit below {LOW} W was run.", initial="- ", indent="  ")
     out["README.md, not covered: prompts"] = para(
         "MT-Bench's 40 first turns, short English prompts, in Phases A and D to F, eight documents with one question "
-        "each in Phases G and J, and 100 prompts from dolly, GSM8K and HumanEval in Phases H, M, I and K; responses "
-        "up to 512 tokens, and up to 2,048 in Phase I, thinking on, greedy decoding.", initial="- ", indent="  ")
+        "each in Phases G and J, and 100 prompts from dolly, GSM8K and HumanEval in Phases H, M, I, K, N and P; "
+        "responses up to 512 tokens, and up to 2,048 in Phases I, N and P; thinking on, but off in Phase D2 and in "
+        f"{WORDS[len(lt['P']['think_off'])]} of Phase P's arms; greedy decoding.", initial="- ", indent="  ")
     out["README.md, the GPU row"] = (
         f"| GPU | RTX 3090 24 GB, driver 610.43.02, power limit {REF} W (the card's default), which L1's power block "
         f"and Phase K lowered to as little as {LOW} W; +100 MHz graphics and +800 MT/s memory offsets in every phase "
@@ -875,6 +910,18 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"{tm['piece_requests']:,} requests in the run, all answered.",
         "As with Phases G, H, M, I and J, this does not show that the offsets caused the earlier crashes: no arm of "
         "Phase K ran with the offsets.")
+    prereg = (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8")
+    heads = {ph: re.findall(rf"^### Phase {ph} results, (\d{{4}}-\d\d-\d\d)$", prereg, re.M) for ph in DS.LATER}
+    need(all(len(v) == 1 for v in heads.values()), "Phase N's or P's results heading")
+    logs = {ph: (DS.RES / DS.LATER[ph] / "kernel.log").read_text(encoding="utf-8") for ph in DS.LATER}
+    need(all(x.strip() == "-- No entries --" for x in logs.values()), "a kernel log of Phase N or P holds entries")
+    out["docs/xid_findings.md, Phases N and P"] = para(
+        f"Phases N and P, at stock clocks and the default `-ub`, on upstream 4897f0762 with Phase H's prompts, had no "
+        f"crash in their runs ({nn:,} and {pn:,} requests), Phase P's {flight:,} of them with MTP at depth 2 and two "
+        "or four requests in flight, and the kernel logs of both runs hold no Xid line (PREREGISTRATION.md, "
+        f"\"Phase N results, {heads['N'][0]}\" and \"Phase P results, {heads['P'][0]}\").",
+        "As with the phases before them, this does not show that the offsets caused the earlier crashes: neither "
+        "ran an arm with the offsets.")
     return out
 
 

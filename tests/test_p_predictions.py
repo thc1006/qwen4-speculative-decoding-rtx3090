@@ -555,7 +555,9 @@ class TheSection(unittest.TestCase):
         self.assertGreaterEqual(before.rfind("\n### Erratum to Phase N's build record"), 0)
         self.assertEqual(before.rfind("\n## "), before.rfind("\n## Phase N:"))
         self.assertGreater(i, before.rfind("\n### Erratum to Phase N's build record"))
-        self.assertNotIn("\n## ", text[i + 1:])
+        # the last phase's section; only the cross-phase appendix analysis/disclosures.py prints follows it
+        after = re.findall(r"\n(## .*)", text[i + 1:])
+        self.assertEqual(after, ["## Appendix, 2026-12-22: builds, files and clock states across phases"])
 
     def test_every_decimal_in_the_section_is_one_the_output_prints(self):
         out = set(DECIMAL.findall(OUTPUT.read_text(encoding="utf-8")))

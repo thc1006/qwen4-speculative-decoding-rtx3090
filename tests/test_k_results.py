@@ -54,10 +54,10 @@ ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 PHASES_WITH_K = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+K\b")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py and tests/test_j_results.py freeze
-README_OUTSIDE_SHA = "82dbafa8f93f90df74c2c3cd8d2c26de5682d5eca583214eeb256f1955eb08be"
-XID_OUTSIDE_SHA = "128d5916f821b4e4508aa4206d7ca17e98fbbb1337c6de8b06f4667dbe167c52"
+README_OUTSIDE_SHA = "3a53cd2ea5edf241f28c76d948b5057a52ad321b223ba9769d99a63e165b0f31"
+XID_OUTSIDE_SHA = "8a52c1dac3e8a93dbd1fc17ae1d67ef7afdcf7d1006d41a4fa1f73450966df47"
 # four-decimal figures of Phase K's report that the README states for other phases
-ELSEWHERE = ("0.7329", "0.8326", "0.9273", "0.9432", "0.9796", "0.9949", "0.9966", "0.9988", "0.9996", "1.0003",
+ELSEWHERE = ("0.7329", "0.8326", "0.9273", "0.9432", "0.9949", "0.9966", "0.9988", "0.9996", "1.0003",
              "1.0063", "1.0117", "1.3073")
 BASE = K2.BASE
 N1, N2, N3 = K2.DEPTHS
@@ -96,12 +96,20 @@ def joined(text: str) -> str:
     return " ".join(text.split())
 
 
+def h_more_readme() -> str:
+    """The README paragraph analysis/h_more.py prints, as its committed description holds it
+    (tests/test_h_predictions.py holds the two together)."""
+    text = (ROOT / "analysis" / "h_more_h1_20261209_021336.md").read_text(encoding="utf-8")
+    return text.split("## Text for README.md, Phase H section")[1].strip("\n")
+
+
 def outside(text: str) -> str:
     """`text` with every part the four results scripts print taken out."""
     for block in (list(IR.texts(I_RUN).values()) + list(MR.texts(M_RUN).values())
                   + list(JRS.texts(J_RUN).values()) + list(KRS.texts(RUN).values())
                   + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
-                  + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values()) + list(DS.texts().values())):
+                  + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values()) + list(DS.texts().values())
+                  + [h_more_readme()]):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 
@@ -614,7 +622,8 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(text.count(t["README.md, the clocks"] + "\n\n" + t["README.md, the status"]
                                     + "\n\n## What it found\n"), 1)
         self.assertEqual(text.count("\n## What these results do not cover\n\n" + t["README.md, not covered: clocks"]
-                                    + "\n" + t["README.md, not covered: energy"] + "\n- One llama.cpp commit"), 1)
+                                    + "\n" + t["README.md, not covered: energy"] + "\n"
+                                    + MR.texts(M_RUN)["README.md, not covered: build and weights"] + "\n"), 1)
         crashes = text[text.index("\n## The crashes\n"):text.index("\n## What these results do not cover\n")]
         self.assertTrue(crashes.endswith("\n\n" + t["README.md, the crashes"] + "\n"))
         found = text[text.index("\n## What it found"):text.index("\n## Phases")]
@@ -623,7 +632,9 @@ class TheTexts(unittest.TestCase):
     def test_the_xid_paragraph_is_the_scripts(self):
         text = (ROOT / "docs" / "xid_findings.md").read_bytes().decode("utf-8")
         block = self.t["docs/xid_findings.md, Phase K"]
-        self.assertTrue(text.endswith("\n\n" + JRS.texts(J_RUN)["docs/xid_findings.md, Phase J"] + "\n\n" + block + "\n"))
+        # Phases N and P's paragraph, which this script prints too, follows Phase K's
+        self.assertTrue(text.endswith("\n\n" + JRS.texts(J_RUN)["docs/xid_findings.md, Phase J"] + "\n\n" + block
+                                      + "\n\n" + self.t["docs/xid_findings.md, Phases N and P"] + "\n"))
         self.assertEqual(text.count("Phase K"), block.count("Phase K"))
 
     def test_no_other_readme_part_names_phase_k(self):
@@ -658,6 +669,45 @@ class TheTexts(unittest.TestCase):
         self.assertTrue(sec.startswith("\n" + README_HEADING + "\n"))
         after = readme()[readme().index(sec) + len(sec):]
         self.assertTrue(after.startswith("\n" + NRS.README_HEADING + "\n"))
+
+
+class TheLaterPhases(unittest.TestCase):
+    """The parts this script prints that list the phases at stock clocks name Phases N and P too, from their
+    runs' records; the status line's date is Phase P's results'."""
+
+    def test_the_phases_at_stock_clocks_are_the_records(self):
+        self.assertEqual(KRS.stock_phases(), ["G", "H", "M", "I", "J", "K", "N", "P"])
+        self.assertEqual(KRS.STOCK, "G, H, M, I, J, K, N and P")
+        for run in ("n1_20261216_103002", "p1_20261218_092059"):
+            zeroed = {json.loads(f.read_text(encoding="utf-8"))["offsets_zeroed"]
+                      for f in (ROOT / "results" / run / "sq1").glob("*__rep*.json")}
+            self.assertEqual(zeroed, {"2130,9751"}, run)
+
+    def test_the_status_date_is_the_latest_results(self):
+        self.assertEqual(KRS.latest_date(), "2026-12-18")
+        self.assertIn("\n### Phase P results, 2026-12-18\n", (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8"))
+        self.assertTrue(KRS.texts(RUN)["README.md, the status"].startswith("**Status, 2026-12-18:**"))
+
+    def test_the_counts_of_n_and_p_in_the_crash_parts(self):
+        t = KRS.texts(RUN)
+        self.assertIn("576, 8,000, 3,600 and 6,400 requests", joined(t["README.md, the crashes in what it found"]))
+        self.assertIn("had no crash in 3,600 and 6,400 requests, Phase P's 1,600 of them",
+                      joined(t["README.md, the crashes"]))
+
+    def test_another_phase_at_stock_clocks(self):
+        with mock.patch.object(KRS, "stock_phases", lambda: ["G", "H", "M", "I", "J", "K", "N"]):
+            with self.assertRaises(SystemExit) as e:
+                KRS.texts(RUN)
+        self.assertIn("the phases at stock clocks are", str(e.exception))
+
+    def test_a_crash_in_phase_n(self):
+        real = KRS.DS.later()
+        lv = {k: dict(v) for k, v in real.items()}
+        lv["N"]["crashed"] = 1
+        with mock.patch.object(KRS.DS, "later", lambda: lv):
+            with self.assertRaises(SystemExit) as e:
+                KRS.texts(RUN)
+        self.assertIn("a crash or an `-ub` in N or P", str(e.exception))
 
 
 class TheTextsRefuse(unittest.TestCase):

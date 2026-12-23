@@ -2,8 +2,8 @@
 
 They are held to the run's committed report, analysis/p_report_p1_20261218_092059.md, which
 analysis/p_report.py must reproduce byte for byte from the run's directory: every decimal in them is one
-the report prints or the registration states, or one derived here from the run's files independently of
-analysis/p_results.py; that script prints every one of those texts, and each committed text is its output
+the report prints or the registration states, or one derived here from the run's files (some through
+analysis/p_results.py's own computation, each of those held by a test of its own); that script prints every one of those texts, and each committed text is its output
 byte for byte; the script stops, printing nothing, when the report's figures or the run's files do not fit a
 sentence's words, and each such check has a test here.
 """
@@ -13,8 +13,10 @@ import gzip
 import json
 import math
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -56,8 +58,12 @@ def report() -> str:
 
 
 def phase_p_section() -> str:
+    """Phase P's section: from its heading to the next `## `, the cross-phase appendix that ends the file, which
+    analysis/disclosures.py prints (tests/test_disclosures.py)."""
     text = prereg()
-    return text[text.index("\n" + PP.HEADING + "\n") + 1:]
+    rest = text[text.index("\n" + PP.HEADING + "\n") + 1:]
+    j = rest.find("\n\n## ")
+    return rest if j < 0 else rest[:j + 1]
 
 
 def registration_part() -> str:
@@ -91,8 +97,9 @@ def records() -> dict:
 
 
 def derived() -> set:
-    """The decimals the texts carry that neither the report nor the registration prints, each computed here
-    from the run's files, independently of analysis/p_results.py."""
+    """The decimals the texts carry that neither the report nor the registration prints: computed here from the
+    run's files, and the families recomputed by analysis/p_results.py (`computed`), which TheDerived holds to the
+    report's own functions and to the records."""
     rec = records()
     out = set()
     # the square's hours, from its first server's start to its last answer
@@ -167,6 +174,30 @@ def texts() -> dict:
     return _CACHE["t"]
 
 
+def runner_history(case: unittest.TestCase, run_commit: str, runner_sha256: str, as_of: str) -> list[str]:
+    """In a full clone: the pull requests whose merges into main after `run_commit` changed bench/retest_runner.py,
+    oldest first and up to `as_of`, after checking that `runner_sha256` is the sha256 of the runner at
+    `run_commit`. Elsewhere (a mirror of the tracked files, a shallow clone) the test is skipped, and says so."""
+    import hashlib
+    git = lambda *a: subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, text=True)
+    sh = git("rev-parse", "--is-shallow-repository")
+    if sh.returncode != 0 or sh.stdout.strip() != "false":
+        sys.stderr.write("\nSKIPPED LOUDLY: the runner's history is not read: this is not a full clone\n")
+        case.skipTest("not a full clone: the runner's history is not read")
+    blob = subprocess.run(["git", "-C", str(ROOT), "show", f"{run_commit}:bench/retest_runner.py"],
+                          capture_output=True, check=True).stdout
+    case.assertEqual(hashlib.sha256(blob).hexdigest(), runner_sha256)
+    merges = git("rev-list", "--reverse", "--first-parent", f"{run_commit}..{as_of}", "--",
+                 "bench/retest_runner.py").stdout.split()
+    out = []
+    for m in merges:
+        subj = git("show", "-s", "--format=%s", m).stdout.strip()
+        pr = re.match(r"Merge pull request (#\d+) ", subj)
+        if pr:
+            out.append(pr.group(1))
+    return out
+
+
 class TheRun(unittest.TestCase):
     """The run, its pilots and its chains as committed."""
 
@@ -229,6 +260,8 @@ class TheResults(unittest.TestCase):
         self.assertEqual(registration_part() + results_part(), phase_p_section())
         self.assertNotIn("\n## ", results_part())
         self.assertTrue(prereg().endswith("\n") and not prereg().endswith("\n\n"))
+        self.assertTrue(prereg().endswith(phase_p_section() + "\n" + DS.texts()["PREREGISTRATION.md, the cross-phase "
+                                          "appendix"] + "\n"))
 
     def test_the_registration_is_unchanged_by_the_results(self):
         # the section's readers read the section, the results included: each reads what it reads without them
@@ -245,7 +278,13 @@ class TheResults(unittest.TestCase):
         self.assertEqual(sorted(set(DECIMAL.findall(joined(results_part()))) - known()), [])
 
     def test_the_results_fit_78_columns(self):
-        for line in results_part().splitlines():
+        # but the rows of the deviations' table, which Markdown reads only on one line each
+        lines = results_part().splitlines()
+        table = [x for x in lines if x.startswith("|")]
+        self.assertEqual(len(table), 2 + 7)
+        for line in lines:
+            if line in table:
+                continue
             with self.subTest(line=line[:40]):
                 self.assertLessEqual(len(line), 78)
 
@@ -254,7 +293,7 @@ class TheResults(unittest.TestCase):
         for words in ("under the registered estimate of 6.8 to 7.9 h; all 64 arm-runs and 6,400 requests ran",
                       "This does not show #33673 absent.", "only a per-request crash rate above 0.00094",
                       "depth 2 with thinking off on `he123_code` in all eight blocks, by the acceptance rule",
-                      "It is not a loop: the same response of 490 tokens, ending at stop, in every block",
+                      "It is not a loop: the same response of 490 tokens (computed, unregistered), ending at stop, in every block",
                       "without it T1 is 1.5008",
                       "One counted: the baseline at four in flight in block 0 on `dolly9377_brainstorming`",
                       "with block 0 left out they are 1.1877 (1.1787 to 1.1969) and 0.8669 (0.8601 to 0.8738)",
@@ -263,17 +302,144 @@ class TheResults(unittest.TestCase):
                       "(fixed in PR #69)", "(fixed in PR #70",
                       "tokens per millisecond labelled tok/s (0.11, 0.14, 0.08 and 0.10)",
                       "102 of 2,915, 176 of 2,326, 111 of 2,001 and 109 of 1,690 samples",
-                      "106.50, 106.35 and 105.88 tok/s at two", "whose prompt of 774 tokens is the longest",
-                      "for only 4, 2, 0 and 1 of 100 prompts", "`--\x00No".replace("\x00", " ") + " entries --`",
+                      "106.50, 106.35 and 105.88 tok/s at two", "whose prompt, 775 and 774 tokens, is the longest",
+                      "each a median over all 100 prompts' requests, not T's 92",
+                      "the same as the arm's at one in flight: 2, 1, 0 and 1 of 100 prompts",
+                      "The same in every block alone: 4, 2, 0 and 1 (computed, unregistered)", "`--\x00No".replace("\x00", " ") + " entries --`",
                       "128 reads over the 64 arm-runs, all at 420 W", "`telemetry.csv` has no power limit column",
                       "by the chain alone, at its start and its end, 420 W both times",
-                      "A block took 44.6 min on average against the estimate's 50.8, 6.2 min less",
+                      "A block's time here is the square's, from its first server's start to its last answer, "
+                      "over its eight blocks: 44.6 min, against the estimate's 50.8, 6.2 min less",
                       "thinking-off arms took 3.10 min a block less than estimated",
                       "the four arms in flight 3.26 min less", "units of 35 and 34 characters",
-                      "**A rule changed after the data were seen.**",
+                      "**The harness's reading of a rule changed after the verdicts were printed.**",
+                      "None of them is registered, and every sentence that gives a computed measurement is marked "
+                      "(computed, unregistered); dates, times of day, commits and the count of pilot chains, read from "
+                      "the files, are not.",
+                      "The registration (PR #67) merged at 2026-12-17T12:32:12Z, as GitHub records it (5a74060), "
+                      "before the first pilot chain started at 22:26:15 on 2026-12-17 (+08:00).",
+                      "the board's own readings through NVML (nvidia-smi), with no external meter",
+                      "closed-loop at a fixed concurrency: each worker sends its next request when its last one ends; "
+                      "it is neither MLPerf's Server scenario, with Poisson arrivals, nor its Offline one.",
+                      "**Unregistered: loops the detector did not count.**",
+                      "is not registered: it was written after the run, in 0c3e19e.",
+                      "against 0.6080 and 0.6102 of all drafted tokens in their arms",
+                      "Had the repeat rule read units of up to 20 characters, both MTP loops would have been collapses",
+                      "by Collapse no F would have been judged, and predictions 5 to 7 would not have been scored",
+                      "The verdicts stand by the rule as registered, units of 1 to 16 characters.",
+                      "printed the families, the verdicts and the predictions in the same output as the two lines "
+                      "below, and, by the operator's account, that output was read before any fix; no file records "
+                      "when, since the fixes and the run's data were committed together in 0c3e19e.",
+                      "No verdict or prediction reads either line.",
+                      "the operator's agent session, which by the operator's session logs made no tool call during "
+                      "the run and posted messages at 15:06:41 and 16:02:00, in answer to prompts the operator entered "
+                      "(`docs/session_activity.json`). The host's journal shows 3 SSH logins of the owner's account "
+                      "open during the run (`docs/host_journal.json`); what ran in them is not recorded.",
+                      "The report at 546b380 prints the families, the verdicts and the predictions the same as the "
+                      "committed report.",
+                      "the power cap held in 201 of 5,681, 346 of 4,495, 435 of 7,726 and 423 of 6,516 samples",
+                      "from 1918 MHz and 376 W to 1917 and 375",
+                      "written before any data (e574dfa), read the four arms at one in flight alone",
+                      "The sentence of the rule in Rules is unchanged since the registration's first commit, 76f2cab, "
+                      "and the registration's text since its merge, 5a74060.",
+                      "**Registered contingencies that did not arise.**",
+                      "The estimate decided only the number of blocks, eight, before any data; no registered rule "
+                      "changed because of the time.",
+                      "`HOST_ACTIVITY.txt` found none of the processes it looks for outside the driver's tree",
+                      "zeroed the clock offsets at 10:31:15 and restored them at 16:28:45",
+                      "#### Deviations from Phase P's registration",
                       "a statement about the new file at depth 2 on Phase N's build", "None, as registered"):
             with self.subTest(words=words):
                 self.assertIn(words, res)
+
+    def test_the_readme_says_what_changed_after_and_the_unfavourable_reading_too(self):
+        text = joined(readme_committed())
+        for words in ("Two lines of the report and the harness's reading of one rule were changed, and five described "
+                      "items added, after the verdicts were printed, and the longer-loop search is not registered;",
+                      "Had the detector read units of up to 20 characters, both MTP loops would have counted and no F "
+                      "would have been judged (unregistered).",
+                      "a ratio of 1.0323, each gain over its own state's text."):
+            with self.subTest(words=words):
+                self.assertIn(words, text)
+        # five: the items the results name as added
+        added = re.search(r"each defined then: (.*?); none is judged", joined(results_part())).group(1)
+        self.assertEqual(len(re.split(r", and |, ", added)), 5, added)
+
+    def test_the_old_wordings_are_gone(self):
+        res, text = joined(results_part()), joined(readme_committed())
+        for words in ("The registration's text is unchanged since 76f2cab", "the registration's text, unchanged since",
+                      "each is marked unregistered where it first appears", "nothing of one at one in flight",
+                      "against their arms'", "that output was read before any fix; each fix came after it",
+                      "before any change made after the run", "after the verdicts were printed and read |"):
+            with self.subTest(words=words):
+                self.assertNotIn(words, res + text)
+
+    # every sentence that carries an unregistered mark, in the results subsection (its prose, the deviations' table
+    # aside) and the README's Phase P section, in order: what is marked is exactly this
+    MARKED = [
+        'None of them is registered, and every sentence that gives a computed measurement is marked (computed, unregistered); dates, times of day, commits and the count of pilot chains, read from the files, are not.',
+        'By the rule the registration applies to the pilot (20 requests without a crash rule out at 95 % only a rate above 0.139, 1 - 0.05^(1/n) for n requests), the 3,200 requests of the MTP arms rule out only a per-request crash rate above 0.00094, and the 1,600 at two and four in flight only one above 0.00187 (computed, unregistered).',
+        "Each arm-run's power limit, nvidia-smi's `power.limit`, was read before and after it, 128 reads over the 64 arm-runs, all at 420 W (computed, unregistered); the limit the driver enforced was read by the chain alone, at its start and its end, 420 W both times; the `gpu_state` files record 420 W; `telemetry.csv` has no power limit column.",
+        "A median is the report's: of an even count it can fall on a half, which the report's format rounds to the even integer, not half up as the predictions are scored; thinking off's 230 without speculation is such a median (half up, 231; computed, unregistered).",
+        'The same in every block alone: 4, 2, 0 and 1 (computed, unregistered).',
+        'Listed and not counted, as every collapse at one request in flight: depth 2 with thinking off on `he123_code` in all eight blocks, by the acceptance rule, 321 of 336 drafted tokens accepted in each block (the counts computed, unregistered).',
+        'It is not a loop: the same response of 490 tokens (computed, unregistered), ending at stop, in every block, and in Phase N, with Qwen4\'s file at depth 2, it was the prompt of highest acceptance among requests that drafted at least 256 tokens (0.9048).',
+        'It stays in family T; without it T1 is 1.5008 (1.4566 to 1.5464) over 91 prompts, faster (computed, unregistered).',
+        'It finds two more loops to the cap in the MTP arms, both on `dolly1294_classification`: at two in flight in block 6, a unit of 17 characters, and at four in block 3, 20; they accepted 0.67 and 0.65 of their drafted tokens, against 0.6080 and 0.6102 of all drafted tokens in their arms (computed, unregistered).',
+        'The baseline at four in flight holds 2 more, on the same prompt, in blocks 3 and 5, units of 35 and 34 characters (computed, unregistered).',
+        "With every block that holds a loop, counted or not, in one of an F's arms left out, F1 is 1.2255 (1.2194 to 1.2316) over 7 blocks, F2 1.1872 (1.1742 to 1.2003) over 5, F3 0.8944 and F4 0.8664, each with its verdict unchanged (computed, unregistered).",
+        'Had the repeat rule read units of up to 20 characters, both MTP loops would have been collapses (computed, unregistered).',
+        "At one in flight 11 requests' first streamed token came later than 3 times the median, all at depth 2, 10 of them on `dolly40_summarization`, 6 with thinking off and 4 with it on, whose prompt, 775 and 774 tokens, is the longest, and the rest on `dolly6162_summarization`, the third longest (the prompts' lengths and the split computed, unregistered): prompt processing; none at two or four.",
+        "Each request's own decode rate at two and four in flight printed tokens per millisecond labelled tok/s (0.11, 0.14, 0.08 and 0.10; computed, unregistered); it is now tokens per second.",
+        "As `analysis/p_report.py` at 546b380 prints them on the run's directory, the power cap held in 201 of 5,681, 346 of 4,495, 435 of 7,726 and 423 of 6,516 samples (computed, unregistered); each sample now counts once in its arm-run, so the power cap holds in 102 of 2,915, 176 of 2,326, 111 of 2,001 and 109 of 1,690 samples (no speculation and depth 2 at two, then at four).",
+        "The fix also changed the baseline's clock and power means at four in flight, from 1918 MHz and 376 W to 1917 and 375; the other arms' are the same as printed (computed, unregistered).",
+        "**Time.** The square took 5.94 h from its first server's start to its last answer (computed, unregistered), under the registered estimate of 6.8 to 7.9 h; all 64 arm-runs and 6,400 requests ran.",
+        "Thinking-off responses ran shorter than the estimate's low end assumed: a mean of 253 and 246 tokens without speculation and at depth 2, against Phase N's answers' 388 (computed, unregistered).",
+        "A block's time here is the square's, from its first server's start to its last answer, over its eight blocks: 44.6 min, against the estimate's 50.8, 6.2 min less (computed, unregistered).",
+        'The two thinking-off arms took 3.10 min a block less than estimated, 3.50 and 2.40 min an arm-run against 5.2 and 3.8, and the four arms in flight 3.26 min less, 6.08, 4.86, 4.18 and 3.53 min against 7.1, 5.7, 4.9 and 4.2 (no speculation and depth 2 at two, then at four); the two arms with thinking on at one in flight took 10.25 and 7.39 min, as estimated (10.3 and 7.4) (computed, unregistered).',
+        "The rest of a block, the time between arm-runs, the servers' stops, starts and warm-ups, took 2.4 min, as estimated (2.4); the estimate's rows, each rounded, add to 51.0 min (computed, unregistered).",
+        'No crash in 3,200 requests of the MTP arms rules out at 95 % only a per-request rate above 0.00094 (unregistered), so it does not show #33673 absent.',
+        'Without the blocks that hold loops F1 is 1.2255 over 7 blocks and F2 1.1872 over 5 (unregistered), the same verdicts.',
+        'Had the detector read units of up to 20 characters, both MTP loops would have counted and no F would have been judged (unregistered).',
+        'The square took 5.94 h (unregistered), under the registered 6.8 to 7.9 h.',
+    ]
+
+    @staticmethod
+    def marked(text: str) -> list[str]:
+        out = []
+        for para_ in text.split("\n\n"):
+            if para_.startswith(("|", "#")):
+                continue
+            for sent in re.split(r"(?<=[.])\s+(?=[A-Z*`(\[])", " ".join(para_.split())):
+                if "unregistered)" in sent:
+                    out.append(sent)
+        return out
+
+    def test_the_marked_sentences_are_exactly_these(self):
+        res = results_part()
+        got = self.marked(res[:res.index(PRS.DEVIATIONS)]) + self.marked(readme_p_section(readme()))
+        self.assertEqual(got, self.MARKED)
+
+    def test_every_sentence_that_gives_a_computed_figure_is_marked(self):
+        # a figure is computed when neither the report nor the registration gives it; times of day, dates, commits,
+        # code spans and the deviations' table (whose cells say what each is) aside
+        def nums(x: str) -> set:
+            x = re.sub(r"`[^`]*`", "", x)
+            x = re.sub(r"\b[0-9a-f]{7}\b|\d{4}-\d\d-\d\d(T\d\d:\d\d:\d\dZ)?|\d\d:\d\d:\d\d|[+-]\d\d:\d\d", "", x)
+            return {m.replace(",", "") for m in re.findall(r"(?<![\w.#-])\d[\d,]*(?:\.\d+)?(?!\w)", x)}
+        known = nums(report()) | nums(registration_part())
+        body = results_part()[:results_part().index(PRS.DEVIATIONS)]
+        unmarked = []
+        for para_ in body.split("\n\n")[1:]:
+            for sent in re.split(r"(?<=[.;:])\s+(?=[A-Z*`(])", " ".join(para_.split())):
+                if nums(sent) - known and not re.search(r"unregistered|not registered", sent):
+                    unmarked.append(sent)
+        self.assertEqual(unmarked, [])
+        # and those a review named, whatever the report happens to print
+        for words in ("128 reads over the 64 arm-runs, all at 420 W (computed, unregistered)",
+                      "a mean of 253 and 246 tokens", "10 of them on", "3.10 min a block less", "add to 51.0 min"):
+            sent = next(x for x in re.split(r"(?<=[.])\s+", joined(results_part())) if words in x)
+            self.assertIn("computed, unregistered)", sent, words)
 
     def test_the_power_limit_read_around_each_arm_run_is_not_called_the_enforced_one(self):
         # the runner reads power.limit before and after each arm-run (GPU_FIELDS); only the chain reads the enforced
@@ -302,8 +468,28 @@ class TheDerived(unittest.TestCase):
         got = run_facts()["loops"]
         self.assertEqual(sorted((a, b, t, u) for a, b, t, u in got if PR.is_mtp(a)),
                          [(M2, 6, "dolly1294_classification", 17), (M4, 3, "dolly1294_classification", 20)])
-        self.assertEqual(sorted((a, b, t) for a, b, t, _ in got if not PR.is_mtp(a)),
-                         [(B4, 3, "dolly1294_classification"), (B4, 5, "dolly1294_classification")])
+        self.assertEqual(sorted((a, b, t, u) for a, b, t, u in got if not PR.is_mtp(a)),
+                         [(B4, 3, "dolly1294_classification", 35), (B4, 5, "dolly1294_classification", 34)])
+
+        # recomputed here without a regular expression: the least unit u of 17 to 64 characters whose repeat
+        # covers 256 or more, as a run of u * (ceil(256 / u) - 1) positions each equal to the one u before it, in
+        # each response, as `loops` reads every one, that holds no loop the registered rule reads
+        def period(text: str, u: int) -> bool:
+            run, want = 0, u * (-(-PP.RUN_CHARS // u) - 1)
+            for j in range(u, len(text)):
+                run = run + 1 if text[j] == text[j - u] else 0
+                if run >= want:
+                    return True
+            return False
+        mine = []
+        for (a, b), r in records().items():
+            for x in r["rows"]:
+                text = PP.tail((x.get("reasoning_content") or "") + (x.get("content") or ""), x["predicted_n"])
+                if PP.repeat_unit(text) is None:
+                    u = next((u for u in range(PP.UNIT_MAX + 1, PRS.LOOP_MAX + 1) if period(text, u)), None)
+                    if u is not None:
+                        mine.append((a, b, x["tag"], u))
+        self.assertEqual(sorted(got), sorted(mine))
         # the blocks left out: F1's arms block 6, F2's blocks 0, 3 and 5
         c = computed()
         self.assertEqual(c["F1"]["blocks"], [0, 1, 2, 3, 4, 5, 7])
@@ -414,6 +600,16 @@ class TheTexts(unittest.TestCase):
     def test_the_readme_section_is_the_scripts(self):
         self.assertEqual(readme_p_section(readme()), "\n" + texts()["README.md, the Phase P section"] + "\n")
 
+    def test_the_paragraph_on_its_limits_keeps_the_settings_that_stand(self):
+        # the paragraph the residuals' deviations and the README audit both wrote to ends on both: the link to the
+        # deviations and the settings for thinking off and requests in flight, which stand and were not run
+        paras = [x for x in readme_p_section(readme()).split("\n\n") if x.startswith("These are statements about")]
+        self.assertEqual(len(paras), 1)
+        para_ = " ".join(paras[0].split())
+        self.assertIn("stand and were not run here", para_)
+        self.assertIn("list each. No setting changes: the settings for thinking off and requests in flight, the old "
+                      "file at depth 1, stand and were not run here.", para_)
+
     def test_each_part_stands_where_it_belongs(self):
         text, t, nt = readme(), texts(), NRS.texts(N_RUN)
         self.assertEqual(text.count(nt["README.md, the row of phases"] + "\n" + t["README.md, the row of phases"]
@@ -425,7 +621,14 @@ class TheTexts(unittest.TestCase):
 
     def test_no_other_readme_part_names_phase_p(self):
         text = readme()
-        for block in list(texts().values()) + list(DS.texts().values()):
+        # analysis/k_results.py's parts that count Phase P's requests at stock clocks and its arms with thinking
+        # off, the status line dated by Phase P's results, and analysis/j_results.py's sessions, which name Phase P's T2, are held by their own tests
+        import j_results as JRS
+        import k_results as KRS
+        kt, jt = KRS.texts(ROOT / "results" / "k1_20261214_155230"), JRS.texts(ROOT / "results" / "j1_20261213_055404")
+        for block in (list(texts().values()) + list(DS.texts().values())
+                      + [kt["README.md, the crashes"], kt["README.md, not covered: prompts"], kt["README.md, the status"],
+                         jt["README.md, not covered: sessions"]]):
             text = text.replace(block, "")
         for marker in ("Phase P", "[P](", "(#p-", "p1_2026", "pload_2026", "think0", "2026-12-18"):
             with self.subTest(marker=marker):
@@ -443,6 +646,28 @@ class TheTextsRefuse(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             PRS.texts(RUN, rep, rf=run_facts(), cf=computed())
         self.assertIn(why, str(e.exception))
+
+    def test_f3_and_f4_over_another_rate_at_one_in_flight(self):
+        rep = report()
+        rows_ = re.findall(r"^\| F[34]: .*$", rep, re.M)
+        self.assertEqual(len(rows_), 2)
+        self.refused([(rows_[0], rows_[0].replace(", the whole arm-run's rate at one in flight |", " |"))],
+                     "F3 and F4 are not over the whole arm-run's rate at one in flight")
+
+    def test_the_driver_started_at_the_chains_first_line(self):
+        self.refused_run(lambda r: {**r, "p1_start": r["chain"]["chain_p1_20261218_092029"][0]},
+                         "the chain's `p1 (try 1) start` is not the run directory's stamp")
+
+    def test_the_manifest_of_another_commit(self):
+        self.refused_run(lambda r: {**r, "manifest_runner": ("0" * 40, r["manifest_runner"][1])},
+                         "the manifest's harness commit is not the run's")
+
+    def test_a_report_without_the_runners_note_under_its_title(self):
+        self.refused([("- the runner that ran is not byte-identical to bench/retest_runner.py in this tree\n", "")],
+                     "the line under the report's title is not the runner's note")
+
+    def test_a_median_printed_half_up(self):
+        self.refused_run(lambda r: {**r, "half_medians": {}}, "thinking off's median without speculation")
 
     def refused_run(self, change, why: str) -> None:
         with self.assertRaises(SystemExit) as e:
@@ -548,11 +773,48 @@ class TheTextsRefuse(unittest.TestCase):
         self.refused([("- at 2 in flight: median 147.2 ms; 0 later", "- at 2 in flight: median 147.2 ms; 1 later")],
                      "the slow first tokens")
         self.refused_run(lambda r: {**r, "prompt_n": list(reversed(r["prompt_n"]))}, "the slow first tokens")
+        self.refused_run(lambda r: {**r, "prompt_n_off": list(reversed(r["prompt_n_off"]))}, "by thinking state")
+
+    def test_an_arm_that_did_not_count_every_prompt(self):
+        self.refused_run(lambda r: {**r, "counted": [799, 800]}, "did not count every prompt")
+
+    def test_f2_without_the_looping_blocks_reading_block_0(self):
+        self.refused_computed(lambda c: {**c, "F2": {**c["F2"], "blocks": [0, *c["F2"]["blocks"]]}},
+                              "still reads block 0")
+
+    def test_another_session_record_of_the_run(self):
+        real = PRS.DS.sessions()
+        for change in ({"session_calls": {"measurement": {"n": 1}}}, {"unprompted_texts": ["12-18 15:06:41"]}):
+            with self.subTest(change=change):
+                self.refused_session(real, change)
+
+    def test_a_record_without_the_runs_messages(self):
+        self.refused_session(PRS.DS.sessions(), {"session_texts": []})
+
+    def refused_session(self, real: dict, change: dict) -> None:
+        with mock.patch.object(PRS.DS, "sessions", return_value={**real, RUN.name: {**real[RUN.name], **change}}):
+            with self.assertRaises(SystemExit) as e:
+                PRS.texts(RUN, rf=run_facts(), cf=computed())
+        self.assertIn("the session's record of the run", str(e.exception))
+
+    def test_one_ssh_login_in_the_run(self):
+        real = PRS.DS.journal()
+        one = {**real, RUN.name: {**real[RUN.name], "logins": real[RUN.name]["logins"][:1]}}
+        with mock.patch.object(PRS.DS, "journal", return_value=one):
+            with self.assertRaises(SystemExit) as e:
+                PRS.texts(RUN, rf=run_facts(), cf=computed())
+        self.assertIn("SSH logins are not more than one", str(e.exception))
 
     def test_the_time_against_the_estimate_otherwise(self):
         self.refused_run(lambda r: {**r, "arm_min": {**r["arm_min"], B2: 7.5}}, "the arm-runs' time against the estimate")
         self.refused_run(lambda r: {**r, "arm_min": {**r["arm_min"], B1: 11.0}}, "the arm-runs' time against the estimate")
         self.refused_run(lambda r: {**r, "hours": r["hours"] + 0.2}, "the arm-runs' time against the estimate")
+
+    def test_a_square_of_other_than_eight_blocks(self):
+        with mock.patch.object(PR, "REPEATS", 7):
+            with self.assertRaises(SystemExit) as e:
+                PRS.texts(RUN, rf=run_facts(), cf=computed())
+        self.assertIn("the square does not have the eight blocks the text names", str(e.exception))
 
     def test_the_baselines_loops_otherwise(self):
         self.refused_run(lambda r: {**r, "loops": r["loops"] + [(B2, 1, "dolly1294_classification", 30)]},
@@ -614,10 +876,276 @@ class TheTextsRefuse(unittest.TestCase):
                     PRS.registered()
                 self.assertIn(why, str(e.exception))
 
+    def test_the_deviations_otherwise(self):
+        def tel(c, arm, i, v):
+            ot = dict(c["old_tel"])
+            ot[arm] = ot[arm][:i] + (v,) + ot[arm][i + 1:]
+            return {**c, "old_tel": ot}
+        self.refused_computed(lambda c: tel(c, B1, 0, c["old_tel"][B1][0] + 1), "the old telemetry is not the new")
+        self.refused_computed(lambda c: tel(c, M4, 1, 1690), "the old telemetry is not the new")
+        self.refused_computed(lambda c: tel(c, B2, 2, "1900"), "the telemetry fix did not change the baseline's means")
+        self.refused_computed(lambda c: tel(tel(c, B4, 2, "1917"), B4, 3, "375"),
+                              "the telemetry fix did not change the baseline's means")
+        self.refused_computed(lambda c: {**c, "cf": {**c["cf"], "judged": [True, False, False, False]}},
+                              "the counterfactual is not as the text says")
+        self.refused_computed(lambda c: {**c, "cf": {**c["cf"], "counted": c["cf"]["counted"][:1]}},
+                              "the counterfactual is not as the text says")
+        self.refused_computed(lambda c: {**c, "cf": {**c["cf"], "one": [(B1, 0, "dolly1294_classification")]}},
+                              "the counterfactual is not as the text says")
+        self.refused_computed(lambda c: {**c, "cf": {**c["cf"], "preds": {**c["cf"]["preds"], "6": "smaller: correct"}}},
+                              "the counterfactual is not as the text says")
+        self.refused([("baseline-u4897f07-mtp1207's in 2 of 100 prompts", "baseline-u4897f07-mtp1207's in 5 of 100 prompts")],
+                     "the registered description of the text")
+        self.refused_run(lambda r: {**r, "pilot_rows": (112, 111)}, "the pilots' rows do not all keep prompt_ms")
+        self.refused_run(lambda r: {**r, "claude": [1, 2]}, "the host's files are not as the text says")
+        self.refused_run(lambda r: {**r, "host_activity": "found: sleep 60"}, "the host's files are not as the text says")
+        self.refused_run(lambda r: {**r, "restored_at": []}, "the host's files are not as the text says")
+        with mock.patch.object(PRS, "REG_MERGE", ("2026-12-17T15:00:00Z", "5a74060")):
+            self.refused_run(lambda r: r, "the registration did not merge before the first pilot chain")
+        orig = PRS.registered
+        with mock.patch.object(PRS, "registered", lambda: {**orig(), "run_lo": "8.1", "run_hi": "9.0"}):
+            self.refused_run(lambda r: r, "the estimate's low end was past 8 h")
+
     def test_a_wrapped_line_that_reads_as_a_list(self):
         with self.assertRaises(SystemExit) as e:
             PRS.para("x " * 39 + "2. y")
         self.assertIn("a wrapped line reads as Markdown", str(e.exception))
+
+
+class TheAuditsWords(unittest.TestCase):
+    """The words a fresh audit of the results text asked for, each read against the files it rests on."""
+
+    def test_the_chain_started_the_driver_after_its_own_start(self):
+        log = (ROOT / PRS.CHAIN / "chain_p1_20261218_092029" / "chain.log").read_text(encoding="utf-8")
+        first = re.match(r"\[(\S+ \S+)\] chain start", log).group(1)
+        go = re.findall(r"^\[(\S+ \S+)\] p1 \(try 1\) start", log, re.M)
+        self.assertEqual((first, go), ("2026-12-18 09:20:29", ["2026-12-18 09:20:59"]))
+        self.assertEqual(RUN.name, "p1_20261218_092059")
+        # the old reading put the chain's own start where the driver's belongs
+        self.assertIn("its chain started at 09:20:29 and started it at 09:20:59.", joined(results_part()))
+        self.assertNotIn("its chain started it at 09:20:29", joined(results_part()))
+
+    def test_phase_ns_highest_acceptance_is_among_requests_that_drafted_256(self):
+        best, all_ = [], []
+        for f in sorted((ROOT / PRS.N_RUN / "sq1").glob(f"{PRS.M1}__rep*.json")):
+            for x in json.loads(f.read_text(encoding="utf-8"))["rows"]:
+                t = x.get("timings") or {}
+                if t.get("draft_n"):
+                    a = (t["draft_n_accepted"] / t["draft_n"], x["tag"])
+                    all_.append(a)
+                    if t["draft_n"] >= 256:
+                        best.append(a)
+        self.assertEqual((max(best)[1], f"{max(best)[0]:.4f}"), ("he123_code", "0.9048"))
+        # over every request that drafted, it is not: the claim needs its bound
+        self.assertNotEqual(max(all_)[1], "he123_code")
+        self.assertIn("in Phase N, with Qwen4's file at depth 2, it was the prompt of highest acceptance among requests "
+                      "that drafted at least 256 tokens (0.9048)", joined(results_part()))
+        # nor over Phase N's other depth-2 arm, Qwen3.6's: the claim needs the file named
+        other = max((t["draft_n_accepted"] / t["draft_n"], x["tag"])
+                    for f in (ROOT / PRS.N_RUN / "sq1").glob("spec-mtpe-n2-u4897f07-qwen36__rep*.json")
+                    for x in json.loads(f.read_text(encoding="utf-8"))["rows"]
+                    for t in [x.get("timings") or {}] if (t.get("draft_n") or 0) >= 256)
+        self.assertEqual(other[1], "dolly14035_information_extraction")
+
+    def test_the_runners_note_names_the_pull_requests_and_the_manifests_runner(self):
+        man = json.loads((RUN / "sq1" / "manifest.json").read_text(encoding="utf-8"))
+        prs = runner_history(self, man["harness_tree_sha"]["sha"], man["runner_sha256"], PRS.RUNNER_AS_OF[1])
+        self.assertEqual(prs, [x for x, _ in PRS.RUNNER_CHANGED_AFTER])
+        self.assertIn(f"The note under its title, that the runner that ran is not byte-identical to "
+                      f"bench/retest_runner.py in this tree, refers, as of 2026-12-23, to PR #73, merged after the run, "
+                      f"which changed how the runner starts and stops "
+                      f"servers; the run's manifest records the sha256 of bench/retest_runner.py at "
+                      f"{man['harness_tree_sha']['sha'][:7]}.", joined(results_part()))
+
+    def test_the_halves_the_report_rounds_to_even(self):
+        rows = [x for f in sorted((RUN / "sq1").glob(f"{PRS.B0}__rep*.json"))
+                for x in json.loads(f.read_text(encoding="utf-8"))["rows"]]
+        ns = sorted(x["predicted_n"] for x in rows)
+        self.assertEqual((len(ns) % 2, ns[len(ns) // 2 - 1] + ns[len(ns) // 2]), (0, 461))
+        self.assertIn("thinking off's 230 without speculation is such a median (half up, 231; computed, unregistered).",
+                      joined(results_part()))
+
+    def test_the_words_on_f_and_the_rule(self):
+        res, text = joined(results_part()), joined(readme())
+        self.assertIn("Each interval is over blocks alone and, as registered, holds for these 100 prompts in the "
+                      "file's order.", res)
+        self.assertIn("**The harness's reading of a rule changed after the verdicts were printed.**", res)
+        self.assertIn("Two lines of the report and the harness's reading of one rule were changed", text)
+        self.assertIn("those gains are 0.8942 and 0.8665 of the gain at one, which is read over the whole arm-run.",
+                      text)
+        self.assertIn("F is judged only because the detector reads units of up to 16 characters, and read to 20 no F "
+                      "would be (unregistered).", text)
+        self.assertIn("321 of 336 drafted tokens accepted in each block", res)
+
+
+class TheDeviations(unittest.TestCase):
+    """The deviations' table and the facts its rows and the results' sentences rest on, each read from the files or,
+    where the repository's history is at hand, from it."""
+
+    def git(self, *args: str) -> str:
+        if not (ROOT / ".git").exists():
+            self.skipTest("the repository's history is not at hand (a copy of the tree)")
+        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout
+
+    def table(self) -> list[list[str]]:
+        rows = [x for x in results_part().splitlines() if x.startswith("|")]
+        return [[c.strip() for c in x.strip("|").split("|")] for x in rows]
+
+    AFTER = "after the verdicts were printed and, by the operator's account, read"
+    ROWS = [
+        ("each request's own decode rate at two and four in flight, per prompt and pooled (described)",
+         "its median, printed in tokens per millisecond labelled tok/s (0.11, 0.14, 0.08 and 0.10), now in tokens per "
+         "second; the per-prompt and pooled rates added",
+         "the exponential of a log rate in tokens per millisecond was not multiplied by 1,000", AFTER, "0c3e19e",
+         "none: no verdict or prediction reads it", "yes"),
+        ("clocks and power in decode windows (described)",
+         "each telemetry sample counted once in its arm-run, not once for every request decoding at that moment",
+         "at two and four in flight a sample was counted up to two or four times", AFTER, "0c3e19e",
+         "the power cap's counts at two and four in flight and the baseline's means at four; no verdict reads them",
+         "yes"),
+        ("thinking off against on over the first k tokens; the queue order that ran; "
+         "acceptance by draft position, tokens a step and step cost (described)",
+         "added, each defined then; tokens a step and step cost at one in flight only: at two and four the log "
+         "prints no step count for a request, only its task's mean accepted length, and none was derived",
+         "the report at 546b380 lacked them", AFTER, "0c3e19e", "described only",
+         "no: the report at 546b380 printed none of them"),
+        ("a prompt is left out of family T if any counted request for it fails the 32-token or ending rule (Rules)",
+         "every counted request read; the harness at 546b380, written before any data (e574dfa), read the four arms "
+         "at one in flight alone", "the harness did not follow Rules, whose sentence is unchanged since 76f2cab",
+         AFTER, "0c3e19e", "none: the same eight prompts and the same verdicts either way", "yes"),
+        ("none: the repeat rule reads units of 1 to 16 characters (Collapse)",
+         "a search with units of 17 to 64 characters, unregistered",
+         "a recompute after the run found loops with longer units", AFTER, "0c3e19e",
+         "none by the registered rule; read to 20 characters, no F would have been judged", "yes"),
+        ("Collapse lists every collapse in an MTP arm and reads the 1-in-flight thinking-on responses only as evidence "
+         "for an exemption; it states no effect of a collapse at one in flight on family T",
+         "listed, not counted; the registration counts a collapse only at two and four in flight, where it gates F",
+         "the registration states no effect of a collapse at one in flight on any family", "before any data",
+         "e574dfa", "`he123_code` stays in family T", "yes: T1 with and without it"),
+        ("the pilot keeps counts and the checks' outcomes, not the timings of a request (Load pilot)",
+         "each pilot row keeps prompt_ms: 112 of the two pilots' 112 rows",
+         "Phase G's pilot row, which keeps it to update the cost and the limits, was inherited", "before any data",
+         "c95b9c7", "none: the pilot enters no verdict", "not applicable"),
+    ]
+
+    def test_the_registrations_collapse_text_is_what_row_6_says(self):
+        reg = joined(registration_part())
+        self.assertIn("Every collapse in an MTP arm is listed with its arm-run", reg)
+        self.assertIn("the same prompt also collapses in the same way in the 1-in-flight thinking-on responses", reg)
+        # family T's rules name no collapse
+        rules = reg[reg.index("**Rules.**"):reg.index("**Collapse.**")]
+        self.assertNotIn("collapse", rules[rules.index("left out of every comparison of family T"):].lower())
+
+    def test_one_row_a_change_seven_columns_each(self):
+        t = self.table()
+        self.assertEqual(t[0], ["registered text", "what was done", "reason", "timing", "commit", "effect",
+                                "both readings shown"])
+        self.assertEqual(len(t), 2 + 7)
+        self.assertTrue(all(len(x) == 7 for x in t))
+        self.assertEqual([x[4] for x in t[2:]], [PRS.AFTER] * 5 + [PRS.HARNESS, PRS.PILOT_ROW])
+        self.assertEqual([tuple(x) for x in t[2:]], self.ROWS)
+        self.assertTrue(results_part().rstrip("\n").endswith(t[-1][-1] + " |"))
+        # the README links to it, and the anchor is the heading's
+        self.assertEqual(PRS.DEVIATIONS_ANCHOR, "PREREGISTRATION.md#" + re.sub(
+            r"[^a-z0-9 -]", "", PRS.DEVIATIONS[5:].lower()).replace(" ", "-"))
+        self.assertEqual(prereg().count("\n" + PRS.DEVIATIONS + "\n"), 1)
+        self.assertIn(f"[the deviations]({PRS.DEVIATIONS_ANCHOR}) list each", joined(readme_committed()))
+
+    def test_the_commits_named_are_the_historys(self):
+        def first(path, text):
+            out = self.git("log", "--format=%h", "--abbrev=7", "-S", text, "--", path).split()
+            return out[-1] if out else None
+        self.assertEqual(first("analysis/p_results.py", "LOOP_MAX"), PRS.AFTER)
+        self.assertEqual(first("analysis/p_report.py", "def t_left_out"), PRS.HARNESS)
+        # the rule's sentence is unchanged since the registration's first commit: added there, never changed
+        self.assertEqual(self.git("log", "--format=%h", "--abbrev=7", "-S", "A prompt is left out of every comparison "
+                                  "of family T if any counted request", "--", "PREREGISTRATION.md").split(),
+                         [PRS.REGISTERED])
+        # and the registration's text is not: it changed between that commit and its merge
+        self.assertNotEqual(self.git("log", "--format=%h", f"{PRS.REGISTERED}..{PRS.REG_MERGE[1]}", "--",
+                                     "PREREGISTRATION.md").split(), [])
+        self.assertEqual(first("bench/retest_runner.py", '"prompt_ms",'), PRS.PILOT_ROW)
+        # PR #67's merge commit and its time, as GitHub records the merge (merged_at, in UTC)
+        ct, subject = self.git("show", "-s", "--format=%ct%n%s", PRS.REG_MERGE[1]).splitlines()
+        import datetime
+        self.assertEqual(datetime.datetime.fromtimestamp(int(ct), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                         PRS.REG_MERGE[0])
+        self.assertTrue(subject.startswith("Merge pull request #67 "), subject)
+        # the left-out rule at the run's commit read the four arms at one in flight, and the registration is the same
+        old = self.git("show", f"{run_facts()['commit']}:analysis/p_report.py")
+        self.assertIn('t_tab = {k: a for k, a in tab.items() if a["arm"] in T_ARMS}', old)
+        self.assertEqual(self.git("diff", PRS.REG_MERGE[1], run_facts()["commit"], "--", "PREREGISTRATION.md"), "")
+
+    def test_the_report_at_the_runs_commit_prints_the_verdicts_and_the_old_lines(self):
+        # analysis/p_report.py as it stood at the run's commit, run on the committed run's directory: the families'
+        # table and the predictions as the committed report's, and the two lines the text quotes as they were
+        commit = run_facts()["commit"]
+        self.git("cat-file", "-e", commit)
+        d = Path(tempfile.mkdtemp(prefix="p-results-at-run-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        tar = subprocess.run(["git", "-C", str(ROOT), "archive", commit], capture_output=True, check=True).stdout
+        subprocess.run(["tar", "-x", "-C", str(d)], input=tar, check=True)
+        (d / "results" / RUN.name).symlink_to(RUN)
+        p = subprocess.run([sys.executable, str(d / "analysis" / "p_report.py"), f"results/{RUN.name}"], cwd=d,
+                           capture_output=True, text=True, timeout=900, env=ENV)
+        self.assertEqual(p.returncode, 0, p.stderr[-400:])
+        now = report()
+        for pat in (r"^\| [TF]\d: .*$", r"^- \d, .*$", r"^- (holds|fails|not judged): .*$"):
+            self.assertEqual(re.findall(pat, p.stdout, re.M), re.findall(pat, now, re.M), pat)
+        ot = computed()["old_tel"]
+        for a in PR.ARMS:
+            with self.subTest(arm=a):
+                cap, total, sm, w = ot[a]
+                self.assertRegex(p.stdout, rf"\n- {re.escape(a)}: SM {sm} MHz, {w} W, power cap in {cap} of {total} "
+                                           r"samples, peak memory")
+        for a in (B2, M2, B4, M4):
+            v = re.search(rf"^- {re.escape(a)}: median ([0-9.]+) tok/s over", now, re.M).group(1)
+            self.assertIn(f"- {a}: median {float(v) / 1000:.2f} tok/s over 800 requests\n", p.stdout)
+
+    def test_the_counterfactual_and_the_loops_at_one_in_flight(self):
+        c, rec = computed(), records()
+        self.assertEqual(c["cf"]["counted"], [(M2, 6, "dolly1294_classification"), (M4, 3, "dolly1294_classification")])
+        self.assertEqual(c["cf"]["judged"], [False] * 4)
+        # read here: at 20 characters the two loops' tails repeat, and dolly1294 repeats at no level-one response
+        with mock.patch.object(PP, "UNIT_MAX", PRS.CF_UNIT):
+            for (a, b), r in rec.items():
+                for x in r["rows"]:
+                    if x["tag"] != "dolly1294_classification":
+                        continue
+                    text = PP.tail((x.get("reasoning_content") or "") + (x.get("content") or ""), x["predicted_n"])
+                    got = PP.repeat_unit(text)
+                    with self.subTest(arm=a, block=b):
+                        self.assertEqual(got is not None, (a, b) in ((M2, 6), (M4, 3)), got)
+                        if PR.level(a) == 1:
+                            self.assertIsNone(got)
+
+    def test_the_old_telemetry_counts_a_sample_once_a_request(self):
+        # recomputed here: each counted request's decode window, the predicted_ms before its end on the wall clock,
+        # and every sample in it, a sample in two windows counted twice
+        samples = PR.D.telemetry(RUN)
+        got = computed()["old_tel"]
+        for a in (B1, B2, M4):
+            with self.subTest(arm=a):
+                dec = []
+                for (arm, b), r in records().items():
+                    if arm != a:
+                        continue
+                    off = r["servers"][0]["wall_offset"]
+                    for x in r["rows"]:
+                        end = x["t_end"] + off
+                        dec += [s for s in samples if end - x["predicted_ms"] / 1000.0 <= s["t"] <= end]
+                self.assertEqual(got[a][:2], (sum(s["cap"] for s in dec), len(dec)))
+                self.assertEqual(got[a][2:], (f"{sum(s['sm'] for s in dec) / len(dec):.0f}",
+                                              f"{sum(s['w'] for s in dec) / len(dec):.0f}"))
+
+    def test_the_pilots_keep_prompt_ms_and_the_host_files(self):
+        r = run_facts()
+        rows = [x for p in (FIRST_PILOT, PILOT) for f in sorted((p / "p1").glob("*__rep0.json"))
+                for x in json.loads(f.read_text(encoding="utf-8"))["rows"]]
+        self.assertEqual(r["pilot_rows"], (len(rows), len(rows)))
+        self.assertTrue(all(isinstance(x["prompt_ms"], (int, float)) for x in rows))
+        self.assertEqual(r["claude"], [1, 1])
+        self.assertTrue((RUN / "HOST_ACTIVITY.txt").read_text(encoding="utf-8").startswith("none: "))
 
 
 class TheRecord(unittest.TestCase):

@@ -15,9 +15,11 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import json
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -154,6 +156,17 @@ class TheDescriptionsChecks(unittest.TestCase):
                 caught = e
         self.assertIsInstance(caught, SystemExit, repr(caught))
         self.assertIn(why, str(caught))
+
+    def test_phase_m_did_not_run_the_arms_again(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(HM, "M_RUN", Path(d)):
+            self.refused(lambda tab: None, "Phase M did not run the #33778 build's arms again")
+
+    def test_phase_i_measured_nothing_past_the_cap(self):
+        with tempfile.TemporaryDirectory() as d:
+            arm = Path(d) / "arm.json"
+            arm.write_text(json.dumps({"rows": [{"predicted_n": HM.CAP}]}), encoding="utf-8")
+            with mock.patch.object(HM, "I_ARM", arm):
+                self.refused(lambda tab: None, "Phase I measured no response past 512 tokens")
 
     def test_a_prompt_with_no_counted_request(self):
         def drop(tab):

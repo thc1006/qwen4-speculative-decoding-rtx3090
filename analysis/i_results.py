@@ -743,7 +743,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"depth 4 from {win[arm(4)][1]['tps']} to {win[arm(4)][2]['tps']} and {win[arm(4)][3]['tps']}.",
              "Against depths 3 and 4, depth 2 ran at "
              f"{q1w[3][1][0]} and {q1w[4][1][0]} in window 1, {q1w[3][2][0]} and {q1w[4][2][0]} in window 2 and "
-             f"{q1w[3][3][0]} and {q1w[4][3][0]} in window 3.",
+             f"{q1w[3][3][0]} and {q1w[4][3][0]} in window 3 (geometric means of ratios over request pairs).",
              "These compare different requests: window 1 holds every response, windows 2 and 3 only the "
              f"{min(n1024)} to {max(n1024)} and {min(n2048)} to {max(n2048)} of each arm's "
              f"{r['prompts'] * r['blocks']} that ran that far, so the change is confounded with the kind of prompt, "
@@ -755,7 +755,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"{DS.f4(iw4['w1'][0])} and {DS.f4(iw4['w2'][0])}, a change of {DS.f4(iw4['change'][0])} (95\x00%: "
              f"{DS.f4(iw4['change'][1])} to {DS.f4(iw4['change'][2])}); within the same responses, those question 2 "
              f"read, tokens a step in window 2 were {listed([DS.f4(tsame[n][0]) for n in DEPTHS])} of window 1's at "
-             f"depths 1 to 4 "
+             f"depths 1 to 4, each the ratio of two means over those responses "
              f"([erratum](PREREGISTRATION.md#erratum-to-phase-is-results-what-the-windows-compare-{DS.ERRATA_DATE}))."),
         para(f"By kind of prompt (geometric means of per-request ratios, described, not judged), {by_kind(False)}."),
         para("Weighted by tokens (described, not judged), depths 1 to 4 ran at "
@@ -773,7 +773,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              "Requests of 65,536 tokens or more, and phases with thinking off or requests in flight, stay on the "
              f"{f['others'][0]} file at depth {f['others'][1]}, as Phase M decided; this run did not measure them.",
              MR.later_j(),
-             "Questions 2 and 3 change nothing."),
+             "Questions 2 and 3 change nothing.",
+             DS.later_build_sentence()),
         para("These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
              f"[Verdicts and caveats](PREREGISTRATION.md#phase-i-results-{DATE}),",
              f"[report](analysis/{report.name}),", f"[raw data](results/{run.name})."),
