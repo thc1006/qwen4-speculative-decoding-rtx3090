@@ -1,5 +1,4 @@
-"""Phase Q's planning figures, from the probe's summary and Phase N's, P's and I's records
-(~/qwen4-design/phase_q_memo.md, sections 4 to 8).
+"""Phase Q's planning figures, from the probe's summary and Phase N's, P's and I's records.
 
     python3 analysis/q_predictions.py --probe DIR             every registered number, labelled
     python3 analysis/q_predictions.py --probe DIR --section   the registration's section whole
@@ -54,7 +53,7 @@ HEADING = "## Phase Q: MTP at the file's default sampling, on Phase N's build"
 SEED = 20261230
 N_BLOCKS, P_BLOCKS = 6, 8
 
-# the eight arms (memo, section 4), each with its probe type and Phase N's arm for the time formula
+# the eight arms, each with its probe type and Phase N's arm for the time formula
 ARMS = (("baseline-u4897f07-mtp1207-t1", "base"), ("baseline-u4897f07-mtp1207-t1-s43", "base_s43"),
         ("spec-mtpe-n1-u4897f07-mtp1207-t1", "n1"), ("spec-mtpe-n2-u4897f07-mtp1207-t1", "n2"),
         ("spec-mtpe-n3-u4897f07-mtp1207-t1", "n3"), ("spec-mtpe-n2-u4897f07-mtp1207-t1-prob", "n2p"),
@@ -287,7 +286,7 @@ END_NAMES = ("lo_se_run", "lo_se_run_ucl", "hi_se_run", "hi_se_run_ucl")
 
 def ends(c: dict) -> list[tuple[float, float]]:
     """(an end of the range, a standard error) at both ends and at both variances: where a prediction's
-    probability is read (memo, section 7)."""
+    probability is read."""
     return [(c[e], c[w]) for e in ("lo", "hi") for w in ("se_run", "se_run_ucl")]
 
 

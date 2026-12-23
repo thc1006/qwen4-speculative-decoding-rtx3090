@@ -375,6 +375,32 @@ def run_facts(run: Path) -> dict:
     return r
 
 
+WORDS_J = {2: "two", 6: "six"}
+
+
+def t2_repeat() -> dict:
+    """Phase P's T2 is Phase N's Qwen4 comparison at depth 2 again: the same two arms, by name and command line
+    past the port, on the same build and prompts; the days between the two runs' starts, from their
+    directories' names; the other arms of Phase P's square."""
+    def argvs(ph: str) -> dict:
+        out = {}
+        for arm, _, r in DS.later_records(ph):
+            a = r["argv"]
+            out.setdefault(arm, set()).add(tuple(a[:a.index("--port")] + a[a.index("--port") + 2:]))
+        return out
+    n, p = argvs("N"), argvs("P")
+    pair = ("baseline-u4897f07-mtp1207", "spec-mtpe-n2-u4897f07-mtp1207")
+    need(all(len(n[a]) == len(p[a]) == 1 and n[a] == p[a] for a in pair), "Phase P's T2 arms are not Phase N's")
+    need(DS.later()["N"]["prompts"] == DS.later()["P"]["prompts"], "Phase P's prompts are not Phase N's")
+    day = lambda ph: datetime.strptime(DS.LATER[ph].split("_")[1], "%Y%m%d")
+    # the prompts T2 is read over: Phase P's family T leaves eight out, as its report's T2 row gives
+    t2 = re.findall(r"^\| T2: [^|]*\| (\d+) \| \d+ \|", (ROOT / "analysis" / f"p_report_{DS.LATER['P']}.md")
+                    .read_text(encoding="utf-8"), re.M)
+    need(len(t2) == 1, "Phase P's report has no single T2 row")
+    return {"days": (day("P") - day("N")).days, "others": len(p) - len(pair), "t2_prompts": int(t2[0]),
+            "prompts": len(DS.later()["P"]["prompts"])}
+
+
 # ---- the texts ---------------------------------------------------------------------------
 def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     """{where: text} for every part of the documents that states Phase J's results; `rep` stands
@@ -795,7 +821,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"| [J]({ANCHOR}) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new "
         f"file at depth 2 or 3? | Yes, to the new file at depth {JR.DEPTH[N2]}: the old file at depth 1 was shown "
         f"more than 2 % slower than depths 2 and 3 at {mid_s} and {top_s} tokens ({listed(pair(O1, N2, 'question 1'))} "
-        "of depth 2); Phase A's form, untested, gave depth 2. At depth 1 the new head was not shown faster or "
+        "of depth 2, each response read over its first k tokens, the fewest any streamed arm generated for its "
+        "prompt); Phase A's form, untested, gave depth 2. At depth 1 the new head was not shown faster or "
         "slower. |")
     out["README.md, Phase G's setting"] = para(
         "Depth 2's estimate was above depth 1's at every length, 1.0650 times at 1,024 and 1.0408 at 113,664.",
@@ -809,18 +836,26 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "Later phases use the #33778 build at depth 2 for one request at a time, with thinking on, on prompts below "
         "65,536 tokens.",
         "Requests of 65,536 tokens or more kept Phase G's depth 1 until Phase J, and phases with thinking off or "
-        "requests in flight keep depth 1, as Phase E decided; those depths were chosen on the stock build, and run "
-        "here on the #33778 build.",
+        "requests in flight keep depth 1, as Phase E decided; those depths were chosen on the stock build, and no "
+        "phase has run thinking off or requests in flight at depth 1 on a build with #33778.",
         f"Phase M kept depth {mf['setting']} and moved it to Qwen's MTP weights of 2026-12-07; the depth-1 settings "
         f"stay on the earlier ones ([M]({M_ANCHOR})).",
         f"Phase I kept depth 2 with responses of up to 2,048 tokens ([I]({I_ANCHOR})).",
         f"Phase J moved requests of 65,536 tokens or more to depth {JR.DEPTH[N2]} on Qwen's MTP weights of "
-        f"2026-12-07; thinking off and requests in flight keep depth 1 on the earlier ones ([J]({ANCHOR})).")
+        f"2026-12-07; thinking off and requests in flight keep depth 1 on the earlier ones ([J]({ANCHOR})).",
+        DS.later_build_sentence())
+    tw = t2_repeat()
     out["README.md, not covered: sessions"] = para(
-        "Each phase's comparisons ran in one session; only Phase A was repeated, as A2, a day later. Phase M's "
-        "old-file arms against Phase H's run of them, Phase I's first 512 tokens against Phase M's run, and Phase "
-        "J's baseline and old file at depth 1 against Phase G's runs of them, on another build, compare two "
-        "sessions.", initial="- ", indent="  ")
+        "Each phase's comparisons ran in one session. Phase A was repeated whole, as A2, a day later; Phase P's "
+        f"T2 ran Phase N's Qwen4 comparison at depth 2 again {WORDS_J[tw['days']]} days later, on the same build, "
+        f"file and {tw['prompts']} prompts (T2 is read over {tw['t2_prompts']} of them), in a square with "
+        f"{WORDS_J[tw['others']]} other arms. Other comparisons set the figures of two sessions side by side, among "
+        "them Phase D2's thinking-off ratios beside Phase A's with thinking on, Phase G's retention at long context "
+        "beside Phase B's, Phase H's depths beside Phase A's, Phase M's old-file arms beside Phase H's run of them, "
+        "Phase I's first 512 tokens beside Phase M's run, Phase J's baseline and old file at depth 1 beside Phase G's "
+        "runs of them, on another build, and Phase J's long-context figures beside Phase M's on short prompts.",
+        initial="- ",
+        indent="  ")
     out["README.md, not covered: long prompts"] = para(
         "Long prompts only in Phases G and J: four novels and four sets of llama.cpp source files, up to 113,659 "
         "tokens, with an f16 K/V cache, MTP at depths 1 and 2 in Phase G and, in Phase J, the old file at depth 1 "

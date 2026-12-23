@@ -1,4 +1,4 @@
-"""Phase Q's families on a run (~/qwen4-design/phase_q_memo.md, revision 5, section 6).
+"""Phase Q's families on a run, as PREREGISTRATION.md's Phase Q section states them.
 
     python3 analysis/q_report.py RUN_DIR [--fallback]
     python3 analysis/q_report.py --retries N RUN_DIR
@@ -716,7 +716,7 @@ def kn1(tab: dict, blocks: int, units: list[str], arms: list[str]) -> dict:
 
 
 def kn3(tab: dict, n_texts: dict | None, blocks: int, units: list[str]) -> dict:
-    """KN3 per prompt (memo, section 6): arm 8's texts in the blocks where its request counted (at least 5 of 8,
+    """KN3 per prompt: arm 8's texts in the blocks where its request counted (at least 5 of 8,
     4 of 6) all equal Phase N's depth-2 text (`n_texts`: each prompt's sha256 of Phase N's one text over its six
     blocks, None where those differ), by the same `text_of` on both sides. Holds with at least 99 % of judged
     prompts equal; not judged with more than 10 prompts not judged. Not a gate: it voids arm 8's rate against Phase N's arm."""
@@ -800,7 +800,7 @@ def families(tab: dict, blocks: int, *, fallback: bool = False, failing: set | N
             return {"judged": False, "why": "an arm is not judged"}
         return estimate(tab, ARM[a], ARM[b], gone if left is None else left, level, blocks, units)
 
-    # KN2 leaves out a prompt only for arm 1's or arm 2's counted requests (memo, section 6)
+    # KN2 leaves out a prompt only for arm 1's or arm 2's counted requests
     kn2 = est(2, 1, KN2_LEVEL, gone_kn2)
     if kn2["judged"]:
         kn2["holds"] = contains_one(math.exp(kn2["lo"]), math.exp(kn2["hi"]))
@@ -933,7 +933,7 @@ def main(argv: list[str]) -> int:
 
 
 def described(att: list[dict], tab: dict) -> list[str]:
-    """What the memo describes beside the verdicts: the requests out of KN1, the collapses (Phase P's detector),
+    """What the section describes beside the verdicts: the requests out of KN1, the collapses (Phase P's detector),
     and arm 2's texts against arm 1's (the seed's evidence)."""
     PP = PR.PP
     L = []
@@ -1012,7 +1012,7 @@ def analyse(run: Path, design: str = "8x8", n_texts_: dict | None = None, n_rate
         out += "Arm 8 against Phase N's depth-2 arm (described): " + (
             "void, KN3 does not hold" if fam["KN3"]["status"] != "holds" else
             "not read" if got is None else f"{got[0]:.4f} over {got[1]} prompts") + "\n"
-    # the families again without the prompts that hold a collapse (memo, Collapse: described, not judged)
+    # the families again without the prompts that hold a collapse (described, not judged)
     gone = {t for (_, _, t), r in tab.items() if PR.PP.collapse(r)}
     if gone and not fam["withheld"]:
         nc = families({k: r for k, r in tab.items() if k[2] not in gone}, len(square(run)), fallback=fallback,

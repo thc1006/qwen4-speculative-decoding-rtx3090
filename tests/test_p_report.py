@@ -521,7 +521,8 @@ class ThePredictions(unittest.TestCase):
         fam = fam_of(d)
         kn = PR.known_negative(d["tab"], ORDER)
         got = dict(PR.predictions(fam, kn, False))
-        self.assertTrue(got["1, the known negative holds"].startswith("correct: 0 of 400 judged pairs"))
+        # str() and get(): a missing line or a None fails the assertion instead of raising
+        self.assertTrue(str(got.get("1, the known negative holds")).startswith("correct: 0 of 400 judged pairs"), got)
         self.assertIn("faster: correct; 1.46", got["2, T2 with thinking on"])
         self.assertIn("within 1.42 to 1.51: correct", got["2, T2 with thinking on"])
         self.assertEqual(got["3, T1 with thinking off"], "faster: correct")
@@ -534,7 +535,7 @@ class ThePredictions(unittest.TestCase):
         self.assertEqual(got["7, F3 below 1"], "larger: wrong")
         self.assertEqual(got["3, T1 with thinking off"], "not shown: wrong")
         got = dict(PR.predictions(fam_of(d, failing={M2}), kn, False))
-        self.assertTrue(got["7, F3 below 1"].startswith("not scored"))
+        self.assertTrue(str(got.get("7, F3 below 1")).startswith("not scored"), got)
         got = PR.predictions(fam_of(d, gated=True), kn, True, ["the build is not the record's"])
         self.assertEqual(got, [("1, the known negative holds", "not scored: the build is not the record's"),
                                ("2 to 7", "not scored: no verdicts in this run")])
@@ -546,7 +547,9 @@ class PRunKit:
     reaches four), as results/p1_x/sq1."""
 
     def __init__(self):
-        self.k = k = TP.PKit({"max_tokens": 64})
+        # the warm-ups and the first four requests in flight at once by the fake server's barrier: an arm-run at
+        # N in flight counts only when its client reached N
+        self.k = k = TP.PKit({"max_tokens": 64, "p_hold": TP.HOLD})
         self.tags = k.tags(4)
         self.proc = k.run(BENCH_ARMS=",".join(ARMS), BENCH_ONLY_TAGS=",".join(self.tags), BENCH_ORDER="williams",
                           BENCH_REPEATS=str(PP.BLOCKS), BENCH_SCHEDULE_SEED=str(PP.SEED), timeout=900)
@@ -697,6 +700,26 @@ class TheReport(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.kit = PRunKit()
+
+    def test_the_kits_argv_is_the_registered_one_but_for_its_port(self):
+        # the kit's patch replaces h_argv with its own level-one arms' argv, so the report's argv check compares the
+        # kit with itself; here each arm's argv, put back to one slot, is the one analysis/d_report.py builds for
+        # the registered run from the manifest, the kit's own port the one difference
+        D = H.D
+        man = self.kit.man
+        self.assertNotEqual(man["port"], D.PORT)
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                srv = self.kit.record(arm, 0)["servers"][0]
+                one, why = PR.PC.to_level_one(arm, srv, man["server_bin"][PR.PC.BUILD])
+                self.assertIsNone(why)
+                want = D.argv_of(man, PR.PC.base(arm))
+                got = one["argv"]
+                i = want.index("--port") + 1
+                self.assertEqual([j for j, (a, b) in enumerate(zip(got, want)) if a != b], [i])
+                self.assertEqual((len(got), got[i]), (len(want), str(man["port"])))
+                if PR.level(arm) == 1 and PR.PC.base(arm) == arm:
+                    self.assertEqual(self.kit.argv[arm], srv["argv"])
 
     def test_it_reads_the_square_to_the_end_the_same_twice_and_gates_it(self):
         self.assertEqual(self.kit.proc.returncode, 0, self.kit.proc.stderr[-2000:])

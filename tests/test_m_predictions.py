@@ -31,6 +31,7 @@ import math
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -995,6 +996,9 @@ class TheTexts(unittest.TestCase):
     def test_the_readme_section_is_the_scripts(self):
         text = (ROOT / "README.md").read_bytes().decode("utf-8")
         self.assertEqual(readme_m_section(text), "\n" + self.t["README.md, the Phase M section"] + "\n")
+        # the load pilot ran before the revision, so only measured Phase I data came after it
+        self.assertIn("revised, before any measured Phase I data, to run on the new file",
+                      " ".join(self.t["README.md, the Phase M section"].split()))
 
     def test_every_other_readme_part_is_the_scripts_once(self):
         # whole, not inside a longer one: a paragraph stands between blank lines, a bullet ends where
@@ -1040,7 +1044,9 @@ class TheTexts(unittest.TestCase):
                       + list(KRS.texts(ROOT / "results" / "k1_20261214_155230").values())
                       + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
                       + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values())
-                      + list(DS.texts().values())):
+                      + list(DS.texts().values())
+                      + [(ROOT / "analysis" / "h_more_h1_20261209_021336.md").read_text(encoding="utf-8")
+                         .split("## Text for README.md, Phase H section")[1].strip("\n")]):
             text = text.replace("\n" + block + "\n", "\n\n")
         for marker in ("Phase M", " and M", "[M](", "mtp1207", "MTP weights", "MTP layer", "9bf17588",
                        "10,000", "2026-12-11", "m1_2026", "new head", "old head", "new file", "new weights"):
@@ -1068,6 +1074,38 @@ class TheTextsRefuse(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             MR.texts(RUN, rep.replace(old, new))
         self.assertIn(why, str(e.exception))
+
+    def test_the_drafter_is_the_one_d1_recorded(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d) / "results" / "d1_20261206_191559"
+            run.mkdir(parents=True)
+            (Path(d) / "bench").mkdir()
+            (Path(d) / "bench" / "fetch_drafter.sh").write_text(
+                "REPO=a/b\nREV=0123456789\nFILE=f.gguf\nSHA256=ab\n", encoding="utf-8")
+            (run / "env.txt").write_text("ab  f.gguf\n", encoding="utf-8")
+            with mock.patch.object(MR, "ROOT", Path(d)):
+                self.assertEqual(MR.drafter()["FILE"], "f.gguf")
+                (run / "env.txt").write_text("cd  f.gguf\n", encoding="utf-8")
+                with self.assertRaises(SystemExit) as e:
+                    MR.drafter()
+        self.assertIn("D1's drafter", str(e.exception))
+
+    def test_phases_n_and_p_on_another_build(self):
+        sb = dict(MR.DS.server_builds())
+        sb["P"] = {"pr33778"}
+        with mock.patch.object(MR.DS, "server_builds", lambda: sb):
+            with self.assertRaises(SystemExit) as e:
+                MR.texts(RUN)
+        # the sentence on Phases N and P's build in the section stops first
+        self.assertIn("Phases N and P are not on a build that holds #33778", str(e.exception))
+
+    def test_33702_not_in_phase_ns_build(self):
+        rec = json.loads(json.dumps(MR.DS.upstream()))
+        rec["items"]["33702"]["in"]["4897f0762"] = False
+        with mock.patch.object(MR.DS, "upstream", lambda: rec):
+            with self.assertRaises(SystemExit) as e:
+                MR.texts(RUN)
+        self.assertIn("the builds by phase", str(e.exception))
 
     def test_the_head_at_depth_1_not_shown_slower(self):
         self.refused("| 47.8 | slower; r 0.0001, k 1.0003; blocks the depth-1 move |",

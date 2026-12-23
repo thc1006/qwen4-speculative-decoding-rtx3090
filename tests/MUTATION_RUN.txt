@@ -1,28 +1,40 @@
-The last full mutation run, python3 tests/mutate.py, on commit 5bfc67dd28898f3650d5ab3f60f8cbfcd6e93aeb,
-from 2026-12-23T06:35:01+08:00 to 2026-12-23T07:28:22+08:00, with TMPDIR outside the tree and
-PYTHONDONTWRITEBYTECODE=1. Its verdict line:
+The last full mutation run, MUTATE_JOBS=4 python3 tests/mutate.py, on commit
+ed0175e0db8d8206aadba889f58b534f3c795253, from 2026-12-24T04:01:34+08:00 to 2026-12-24T05:59:34+08:00, with
+TMPDIR outside the tree and PYTHONDONTWRITEBYTECODE=1. Its verdict line:
 
-3520 mutations, 0 problems
+3726 mutations, 0 problems
 
 It printed no CONTROL line.
 
+A run of the same command without MUTATE_JOBS (six workers on this host), started 2026-12-24T03:25:48+08:00,
+reached the 24 GB memory cap every heavy run here has and was killed by the OOM killer before a verdict.
+
 The whole suite, python3 -m unittest discover -q -s tests -t ., with TMPDIR unset, on the same commit:
 
-Ran 2603 tests in 5149.405s
-OK (skipped=1)
+Ran 2775 tests in 5871.015s
+OK (skipped=2)
 
-The whole suite, python3 tests/run_parallel.py, with TMPDIR outside the tree, on the same commit:
+The whole suite, python3 tests/run_parallel.py -j 3, with TMPDIR outside the tree, on the same commit:
 
-Ran 2603 tests in 577.574s
-OK (skipped=1)
+Ran 2775 tests in 1680.526s
+OK (skipped=2)
 
-The same, in two worktrees of the same commit at once, each with a TMPDIR of its own, from 2026-12-23T07:28:37+08:00
-to 2026-12-23T07:42:50+08:00:
+The same, in two worktrees of the same commit at once, each with a TMPDIR of its own and -j 2, from
+2026-12-24T05:59:34+08:00 to 2026-12-24T06:43:37+08:00:
 
-Ran 2603 tests in 844.052s
-OK (skipped=1)
+Ran 2775 tests in 2603.231s
+OK (skipped=2)
 
-Ran 2603 tests in 852.335s
-OK (skipped=1)
+Ran 2775 tests in 2641.904s
+OK (skipped=2)
 
-pyflakes analysis bench tests on 5bfc67dd28898f3650d5ab3f60f8cbfcd6e93aeb printed nothing and exited 0.
+Two runs at once at the default -j on 1f2833c094ed1122b61c4273d6b7484d65546ae7, started 2026-12-23 at
+15:53, exhausted this host's memory: the OOM killer fired, and both were then stopped by signal before a
+verdict.
+
+The two skips are test_the_ancestry_is_a_clones, which needs a llama.cpp clone holding the builds, and
+test_g_more_is_its_scripts_output, which needs the built long prompts; a worktree holds neither. Run with
+LLAMA_CPP_CLONE on the main checkout's clone, and with the main checkout's bench/g_build/prompts_114688
+copied into the worktree for that one test, on the same commit, both passed.
+
+pyflakes analysis bench tests on ed0175e0db8d8206aadba889f58b534f3c795253 printed nothing and exited 0.

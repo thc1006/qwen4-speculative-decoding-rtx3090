@@ -500,7 +500,7 @@ class TheFallback(unittest.TestCase):
 
 class TheLevels(unittest.TestCase):
     """The report's levels and rules are the registration's: analysis/q_predictions.py's, which print them into
-    the section, and the memo's values."""
+    the section, and the design's values."""
 
     def test_each_level(self):
         import importlib.util
