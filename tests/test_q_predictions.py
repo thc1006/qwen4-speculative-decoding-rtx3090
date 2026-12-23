@@ -341,7 +341,8 @@ class ThePredecessor(unittest.TestCase):
                       "2 and in counts 2, 2 and 2; with greedy drafts at depth 2 and temperature 1.0, in text 0, 0 and "
                       "0 and in counts 1, 2 and 0; at depth 2 and temperature 0, in text 0, 0 and 0 and in counts 0, 1 "
                       "and 0. All of this is stated beside that rule, not under it.", got)
-        self.assertIn("temperature 1.0, top_k 20, top_p 0.95, min_p 0.05, seed 42, n_probs 1", got)
+        self.assertIn("temperature 1.0, top_k 20, top_p 0.95, seed 42, n_probs 1), with min_p, which it does not name, "
+                      "at llama.cpp's 0.05, was read on the text:", got)
         self.assertTrue(got.endswith(" A request sent again after a crash follows another order; it enters G, R and D, "
                                      "not KN1."), got[-200:])
 

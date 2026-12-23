@@ -190,14 +190,15 @@ fallback (arms 7 and 8 dropped, m 3, D1 alone at 95 %, no KN3), is the one Phase
   `attempt_tokens`, Phase I's `fill_rows` and `sent_once`); arms 3 to 7 against arm 1, own D and O crashes,
   exact binomial at 0.05; a failing arm not judged with its comparisons (QH91 to QH94, QH143, QH144).
 - **KN1** reads each row's `kn1_excluded` (a retry round's request, a second attempt, a later server, the
-  request after a broken stream), every arm of the design judged, pooled over arms 1 to 7; arm 8 described
+  request after a broken stream), every arm of the design judged, pooled over arms 1 to 7, an arm that
+  failed the crash rule among them; arm 8 described
   (QS15, QH87, QH139). **KN2**
   leaves out a prompt only for arm 1's or arm 2's requests (QH138). **KN3** per prompt against Phase N's
   committed depth-2 texts, both sides by `text_of`, 5 of 8 blocks (4 of 6), at most 10 prompts not judged;
   it voids arm 8's rate against Phase N's arm alone (QH135, QH140 to QH142).
 - **The predictions:** every line of the design's list, scored as section 7 says; the known negatives are
   printed and scored whatever withholds the verdicts (QH101 to QH107, QH152, QH153).
-- **Described:** the requests out of KN1, Phase P's collapses, arm 2's texts against arm 1's, crashes by
+- **Described:** the requests out of KN1 (those that do not count among them), Phase P's collapses, arm 2's texts against arm 1's, crashes by
   class, and, where KN3 holds, arm 8's rate over Phase N's depth-2 arm's (`arm8_against_n`). The same
   directory gives the same bytes.
 
