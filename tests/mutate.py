@@ -15669,8 +15669,8 @@ MUTATIONS += [
 _RA_D = 'tests.test_disclosures.'
 _RA = [
     ("RA1 the #33702 limit says 4897f0762 lacks it", 'README.md',
-     'end-to-end results were reached without it; it is in 4897f0762, the build of',
-     'end-to-end results were reached without it; it is not in 4897f0762, the build of',
+     'end-to-end results were reached without it; it is in 4897f0762,',
+     'end-to-end results were reached without it; it is not in 4897f0762,',
      _RA_D + 'TheTexts.test_each_part_stands_once_where_it_belongs'),
     ("RA2 the #33702 builds are not checked", 'analysis/disclosures.py',
      '    need(i702["in"] == {"a274a3948": False, "pr33778": False, "4897f0762": True}, "#33702\'s builds")',
@@ -15698,8 +15698,8 @@ _RA = [
      '    need(True or lv["N"]["servers"] == {"qwen4": [short], "qwen36": [short]}',
      _RA_D + 'TheTextsRefuse.test_another_server_in_phase_n'),
     ("RA8 the estimator says requests in flight are read per prompt", 'README.md',
-     "figure at one request in flight included, the unit is the arm-run: the",
-     "figure at one request in flight included, the unit is the prompt: the",
+     "request in flight included, the unit is the arm-run: the server's rate while",
+     "request in flight included, the unit is the prompt: the server's rate while",
      _RA_D + 'TheTexts.test_each_part_stands_once_where_it_belongs'),
     ("RA9 the scripts outside the standard library are not checked", 'analysis/disclosures.py',
      '    need(outside_stdlib() == OUTSIDE_STDLIB, ',
@@ -17209,6 +17209,21 @@ MUTATIONS += [
      "### Q: MTP at the file's default sampling, on Phase N's build\n",
      "## The crashes\n\n### Q: MTP at the file's default sampling, on Phase N's build\n",
      'tests.test_q_results.TheTexts.test_the_parts_stand_where_they_belong'),
+    ("QT10 a D interval may stay under the margin", 'analysis/q_results.py',
+     'float(d[k][0]) < 1 / 0.98 < float(d[k][2])', 'float(d[k][0]) < 1 / 0.98',
+     'tests.test_q_results.TheRefusals.test_a_d_interval_that_stays_under_the_margin'),
+    ("QT11 other arms may pass the margin weighted by tokens", 'analysis/q_results.py',
+     'and all(float(v) < 1 for k, v in over.items() if k != "depth 2, probabilistic"),', 'and True,',
+     'tests.test_q_results.TheRefusals.test_another_arm_past_the_margin_weighted_by_tokens'),
+    ("QT12 MTP's responses may mostly match", 'analysis/q_results.py',
+     'need(max(same) <= 2 and ', 'need(',
+     'tests.test_q_results.TheRefusals.test_responses_that_mostly_match'),
+    ("QT13 q_more counts the prompts that differ as the same", 'analysis/q_more.py',
+     'sum(same(n, t) for t in run.tags)', 'sum(not same(n, t) for t in run.tags)',
+     'tests.test_q_more.TheFigures.test_the_responses_are_the_records'),
+    ("QT14 q_more counts only the hardware slowdowns", 'analysis/q_more.py',
+     'flagged = [x for x in tel if x[1] & SLOWDOWNS]', 'flagged = [x for x in tel if x[1] & (0x8 | 0x40 | 0x80)]',
+     'tests.test_q_more.TheFigures.test_the_script_prints_the_committed_output'),
 ]
 
 

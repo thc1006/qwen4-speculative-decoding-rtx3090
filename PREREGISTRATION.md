@@ -9295,27 +9295,46 @@ sessions, with no interval.
 **After the report** (unregistered). Every MTP arm was faster than no
 speculation at every one of the 100 prompts; depth 2's gain ran from 1.126 to
 1.739 (median 1.423), by kind of prompt from 1.2342 (creative writing) to
-1.6518 (math), and its correlation over prompts with the accepted share of
-drafted tokens was 0.9964. Counted with each request's prompt time, the five
-gains per prompt are 1.2875, 1.3918, 1.3733, 1.4088 and 1.3991; all tokens
-over all decode time, 1.2732, 1.3422, 1.2951, 1.3771 and 1.3408; and all
-tokens over all prompt and decode time, 1.2635, 1.3298, 1.2842, 1.3636 and
-1.3282 (depths 1, 2 and 3 with greedy drafts, then 2 and 3 probabilistic).
-Weighted by tokens, probabilistic over greedy drafts is 1.0260 at depth 2 and
-1.0353 at depth 3, past the 2 % that R asks for on the per-prompt figure it
-was registered and read on. Median prompt time was 93.4 ms without speculation
-and 101.4 to 102.8 ms with MTP (median prompt 74 tokens), and every MTP arm's
-mean prompt time was higher at all 100 prompts. At depth 2 the file's
-temperature ran at 0.9747 of the rate at temperature 0 (arm 8, the same run).
+1.6518 (math), and the correlation over prompts of the log of that gain with
+the accepted share of drafted tokens was 0.9964. Counted with each request's
+prompt time, the five gains per prompt are 1.2875, 1.3918, 1.3733, 1.4088 and
+1.3991; all tokens over all decode time, 1.2732, 1.3422, 1.2951, 1.3771 and
+1.3408; and all tokens over all prompt and decode time, 1.2635, 1.3298,
+1.2842, 1.3636 and 1.3282 (depths 1, 2 and 3 with greedy drafts, then 2 and 3
+probabilistic). Weighted by tokens, against depth 2 with greedy drafts, as R
+compares, the others ran at 0.9486 (depth 1), 0.9649 (depth 3), 1.0260 (depth
+2, probabilistic) and 0.9989 (depth 3, probabilistic): one point estimate
+above 1.02, with no interval and no registered test; R was registered and read
+on the per-prompt figure, on which no arm was shown more than 2 % faster.
+Median prompt time was 93.4 ms without speculation and 101.4 to 102.8 ms with
+MTP (median prompt 74 tokens), and every MTP arm's mean prompt time was higher
+at all 100 prompts. At depth 2 the file's temperature ran at 0.9747 of the
+rate at temperature 0 (arm 8, the same run), over different responses (drafted
+tokens accepted 0.569 and 0.604).
+
+**Responses and limits.** MTP's text was no speculation's in every block at 2,
+1 and 1 of the 100 prompts with greedy drafts of depth 1, 2 and 3, and at 0
+and 0 with probabilistic ones of depth 2 and 3 (unregistered), so the rates
+compare different responses; their median lengths were 598.5 to 659.5 tokens
+against 688.5 without speculation (unregistered), and none was graded. As
+registered, arms 1 and 3 to 7 send seed 42 with every prompt, so their blocks
+repeat the same draws, and the intervals cover timing and prompts, not another
+seed. Every prompt follows the same one in every block, so every MTP arm's
+accepted drafts and rate, and any arm's text that depends on its predecessor,
+are for the file's order. The probe's test of that effect of a predecessor was
+uninformative by the rule written before it ran (its known positive failed);
+the registration above gives its readings beside that rule.
 
 **The card** (unregistered). While requests ran, the software power cap held
 in 31.6 % of telemetry samples at depth 3 with greedy drafts and 29.7 % with
 probabilistic ones, and in 1.9 to 9.6 % in the other six arms; the core stayed
-at or below 83 °C; 2 samples had a slowdown flag, one in each arm without
-speculation. So depth 3's figures are of a card at its 420 W limit part of the
-time. telemetry.csv records no power limit and no memory clock. No memory
-temperature was read: all 128 readings the run tried failed, as did every
-reading in each of the 16 llama-server runs.
+at or below 83 °C. The driver's software thermal slowdown flag stood in 2
+samples while requests ran, one in each arm without speculation, at core
+temperatures of 74 and 76 °C, and in 16 of the whole telemetry; no other
+slowdown flag stood. So depth 3's figures are of a card at its 420 W limit
+part of the time. telemetry.csv records no power limit and no memory clock. No
+memory temperature was read: all 128 readings the run tried failed, as did
+every reading in each of the 16 llama-server runs.
 
 **Activity on the host.** Read from the sessions' logs and the journal before
 the first report, and written to `ACTIVITY.txt`: between env.txt's date and

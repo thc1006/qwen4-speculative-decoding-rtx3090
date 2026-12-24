@@ -52,6 +52,27 @@ class TheFigures(unittest.TestCase):
             with self.subTest(arm=name):
                 self.assertEqual(four_ways()[name][2], round(decode_rate(f"spec-mtpe-{arm}") / base, 4))
 
+    def test_the_responses_are_the_records(self):
+        def texts(arm: str) -> dict:
+            out: dict = {}
+            for f in (RUN / "sq1").glob(f"{arm}__rep*.json"):
+                for r in json.loads(f.read_text(encoding="utf-8"))["rows"]:
+                    out.setdefault(r["tag"], set()).add((r["content"], r["reasoning_content"]))
+            return out
+        base = texts("baseline-u4897f07-mtp1207-t1")
+        part = MORE.split("## The responses")[1].split("\n## ")[0]
+        for name, arm in ARMS.items():
+            with self.subTest(arm=name):
+                got = texts(f"spec-mtpe-{arm}")
+                same = sum(got[t] == base[t] and len(got[t]) == 1 for t in base)
+                self.assertIn(f"\n| {name} | {same} | ", part)
+
+    def test_the_slowdown_flags_are_the_telemetrys(self):
+        rows = [x.split(", ") for x in (RUN / "telemetry.csv").read_text(encoding="utf-8").splitlines()[1:]]
+        flagged = [int(x[9], 16) for x in rows if int(x[9], 16) & (0x8 | 0x20 | 0x40 | 0x80)]
+        self.assertEqual({bool(v & 0x20) and not v & (0x8 | 0x40 | 0x80) for v in flagged}, {True})
+        self.assertIn(f"In the whole telemetry: {len(flagged)} of {len(rows)} samples", MORE)
+
     def test_the_kinds_average_to_depth_2s_figure(self):
         part = MORE.split("by kind of prompt")[1].split("\n## ")[0]
         rows = [x.split("|")[1:-1] for x in part.splitlines() if x.startswith("| ") and x.split("|")[2].strip() == "10"]

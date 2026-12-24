@@ -193,8 +193,8 @@ phases before them, this does not show that the offsets caused the earlier
 crashes: neither ran an arm with the offsets.
 
 Phase Q, at stock clocks and the default `-ub`, on upstream 4897f0762 with
-Phase H's prompts at the file's default sampling, had no crash in its run
-(6,400 requests), and the run's kernel log holds no Xid line
-(PREREGISTRATION.md, "Phase Q results, 2026-12-25"). As with the phases before
-it, this does not show that the offsets caused the earlier crashes: it ran no
-arm with the offsets.
+Phase H's prompts, 5,600 requests at the file's default sampling and 800 at
+temperature 0, had no crash in its run (6,400 requests), and the run's kernel
+log holds no Xid line (PREREGISTRATION.md, "Phase Q results, 2026-12-25"). As
+with the phases before it, this does not show that the offsets caused the
+earlier crashes: it ran no arm with the offsets.

@@ -8,8 +8,11 @@ Over the counted requests analysis/q_report.py's `load` gives:
 - each MTP arm of the default sampling over no speculation, four ways: the
   registered per-prompt geometric mean of decode rates, the same with prompt
   processing in each rate's time, all tokens over all decode time, and all
-  tokens over all prompt and decode time; and probabilistic over greedy drafts
-  at depths 2 and 3, all tokens over all decode time;
+  tokens over all prompt and decode time; probabilistic over greedy drafts at
+  depths 2 and 3, all tokens over all decode time; and each other MTP arm over
+  depth 2 with greedy drafts, as R compares them, weighted the same way;
+- the prompts at which an arm's text was no speculation's in every block, and
+  each arm's median response length;
 - the prompts at which an MTP arm was slower than no speculation, and at which
   probabilistic drafts were faster than greedy ones;
 - depth 2 with greedy drafts over no speculation by kind of prompt, with the
@@ -18,8 +21,9 @@ Over the counted requests analysis/q_report.py's `load` gives:
 - prompt processing times;
 - the same arm's decode rate at the file's temperature over that at temperature
   0, and each MTP arm's accepted share;
-- the card while requests ran (`telemetry.csv`), its power limit in each
-  arm-run's snapshots, and the VRAM temperature readings.
+- the card while requests ran (`telemetry.csv`), its slowdown flags by kind,
+  its power limit in each arm-run's snapshots, and the VRAM temperature
+  readings.
 
 Nothing here is judged: these are descriptions written after the report was
 first printed, and the registered verdicts and decision stand as
@@ -44,7 +48,10 @@ import q_report as R  # noqa: E402
 PROMPTS = ROOT / "bench" / "prompts" / "h_prompts.jsonl"
 HOST_TZ = timezone(timedelta(hours=8))  # telemetry.csv's stamps are the host's local time, UTC+8
 SW_POWER_CAP = 0x4
-SLOWDOWNS = 0x8 | 0x20 | 0x40 | 0x80  # hardware slowdown, software and hardware thermal, power brake
+# nvidia-smi's clocks_event_reasons.active bits for a slowdown, by name
+FLAGS = {0x8: "hardware slowdown", 0x20: "software thermal slowdown", 0x40: "hardware thermal slowdown",
+         0x80: "hardware power brake"}
+SLOWDOWNS = sum(FLAGS)
 BASE, G1, G2, G3, P2, P3, T0 = 1, 3, 4, 5, 6, 7, 8
 MTP = (G1, G2, G3, P2, P3)
 NAME = {BASE: "no speculation", 2: "no speculation, seed 43", G1: "depth 1", G2: "depth 2", G3: "depth 3",
@@ -96,7 +103,9 @@ def four_ways(run: Run) -> list[str]:
     out += [f"| {NAME[n]} | {run.geo(n, BASE):.4f} | {run.geo(n, BASE, whole_s):.4f} | {run.pooled(n, BASE):.4f} | "
             f"{run.pooled(n, BASE, whole_s):.4f} |" for n in MTP]
     out += ["", f"Probabilistic over greedy drafts, all tokens over all decode time: {run.pooled(P2, G2):.4f} at "
-            f"depth 2, {run.pooled(P3, G3):.4f} at depth 3."]
+            f"depth 2, {run.pooled(P3, G3):.4f} at depth 3.",
+            "Over depth 2 with greedy drafts, all tokens over all decode time: "
+            + "; ".join(f"{NAME[n]} {run.pooled(n, G2):.4f}" for n in MTP if n != G2) + "."]
     return out
 
 
@@ -109,6 +118,17 @@ def prompts(run: Run) -> list[str]:
     for p, g in ((P2, G2), (P3, G3)):
         v = run.per_prompt(p, g)
         out.append(f"- {NAME[p]} faster than greedy drafts at {sum(x > 0 for x in v.values())} of {len(v)} prompts")
+    return out
+
+
+def responses(run: Run) -> list[str]:
+    def same(n: int, t: str) -> bool:
+        text = lambda r: (r["content"], r["reasoning_content"])
+        return all(text(run.tab[(R.ARM[n], b, t)]) == text(run.tab[(R.ARM[BASE], b, t)]) for b in range(run.blocks))
+    out = ["## The responses", "",
+           "| arm | prompts with no speculation's text in every block | median response tokens |", "|---|---|---|"]
+    out += [f"| {NAME[n]} | {'–' if n == BASE else sum(same(n, t) for t in run.tags)} | "
+            f"{st.median(r['predicted_n'] for r in run.rows(n)):g} |" for n in (BASE, 2, *MTP, T0)]
     return out
 
 
@@ -156,6 +176,8 @@ def card(run: Run) -> list[str]:
     tel = [(datetime.strptime(x[0], "%Y/%m/%d %H:%M:%S.%f").replace(tzinfo=HOST_TZ).timestamp(), int(x[9], 16),
             float(x[4].split()[0]), float(x[6].split()[0]), int(x[7])) for x in rows]
     times = [x[0] for x in tel]
+    flagged = [x for x in tel if x[1] & SLOWDOWNS]
+    during: dict[int, tuple] = {}
     seen: dict[str, list] = {}
     limit = vram = records = 0
     for (_, arm, _), rec in R.records(run.dir).items():
@@ -166,7 +188,9 @@ def card(run: Run) -> list[str]:
         off = {s["instance"]: s["wall_offset"] for s in rec["servers"]}
         for r in rec["rows"]:
             b, e = r["t_start"] + off[r["server_instance"]], r["t_end"] + off[r["server_instance"]]
-            seen.setdefault(arm, []).extend(tel[bisect.bisect_left(times, b):bisect.bisect_right(times, e)])
+            span = range(bisect.bisect_left(times, b), bisect.bisect_right(times, e))
+            seen.setdefault(arm, []).extend(tel[i] for i in span)
+            during.update({i: tel[i] for i in span if tel[i][1] & SLOWDOWNS})
     out = ["## The card while requests ran", "",
            "| arm | samples | at the power cap | mean W | mean graphics MHz | highest °C | slowdown samples |",
            "|---|---|---|---|---|---|---|"]
@@ -175,6 +199,13 @@ def card(run: Run) -> list[str]:
         out.append(f"| {NAME[n]} | {len(s)} | {sum(bool(x[1] & SW_POWER_CAP) for x in s) / len(s):.1%} | "
                    f"{st.mean(x[3] for x in s):.0f} | {st.mean(x[2] for x in s):.0f} | {max(x[4] for x in s)} | "
                    f"{sum(bool(x[1] & SLOWDOWNS) for x in s)} |")
+    def kinds(samples) -> str:
+        return ", ".join(f"{name} {sum(bool(x[1] & bit) for x in samples)}" for bit, name in FLAGS.items()
+                         if any(x[1] & bit for x in samples))
+    hot = " and ".join(f"{x[4]}" for _, x in sorted(during.items()))
+    out += ["", f"Samples with a slowdown flag while requests ran: {len(during)} ({kinds(during.values())}), at core "
+            f"temperatures of {hot} °C. In the whole telemetry: {len(flagged)} of {len(tel)} samples "
+            f"({kinds(flagged)})."]
     out += ["", f"Snapshots before and after each arm-run that read a 420 W power limit, enforced: {limit} of "
             f"{2 * records}. telemetry.csv records no power limit and no memory clock.",
             f"VRAM temperature readings that failed: {vram} of {2 * records}."]
@@ -188,7 +219,7 @@ def main(argv: list[str]) -> int:
     run = Run(Path(argv[1]))
     out = [f"# Phase Q, {run.dir.name}: described after the results", "",
            f"{len(run.tab)} counted requests, {len(run.tags)} prompts, {run.blocks} blocks. Nothing here is judged.", ""]
-    for part in (four_ways, prompts, by_kind, prompt_time, temperature, card):
+    for part in (four_ways, prompts, responses, by_kind, prompt_time, temperature, card):
         out += part(run) + [""]
     print("\n".join(out).rstrip())
     return 0

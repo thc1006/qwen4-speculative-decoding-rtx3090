@@ -98,6 +98,24 @@ class TheRefusals(unittest.TestCase):
                      more=self.doctored(MORE, "depth 3, probabilistic 100 of 100.",
                                         "depth 3, probabilistic 99 of 100."))
 
+    def test_a_d_interval_that_stays_under_the_margin(self):
+        self.refused("is not under 2 % with its interval reaching past it",
+                     rep=self.doctored(REPORT, "D2: 1.0185 (1.0056 to 1.0315), faster",
+                                       "D2: 1.0185 (1.0056 to 1.0199), faster"))
+
+    def test_another_arm_past_the_margin_weighted_by_tokens(self):
+        self.refused("are not the one arm past the margin",
+                     more=self.doctored(MORE, "depth 3, probabilistic 0.9989.", "depth 3, probabilistic 1.0353."))
+
+    def test_responses_that_mostly_match(self):
+        self.refused("MTP's responses do not mostly differ",
+                     more=self.doctored(MORE, "| depth 1 | 2 | 602.5 |", "| depth 1 | 40 | 602.5 |"))
+
+    def test_a_hardware_slowdown_while_requests_ran(self):
+        self.refused("0 matches, not one",
+                     more=self.doctored(MORE, "ran: 2 (software thermal slowdown 2)",
+                                        "ran: 2 (hardware thermal slowdown 2)"))
+
     def test_a_memory_temperature_that_was_read(self):
         with mock.patch.object(QR, "vram_runs", lambda: 15):
             self.refused("15 runs read the memory temperature")

@@ -1346,9 +1346,9 @@ def upstream_texts() -> dict[str, str]:
         "another order for one token than for a verification batch, and to flash attention running another "
         f"kernel. Pull request {link(32081)} is an opt-in batch-invariant mode.",
         f"Issue {link(34210)} reports that MTP's output depends on whether the server has already answered a "
-        "request; every measured request here came after the server's warm-up. In Phase Q's probe, at depth 2, the "
-        "texts of all 5 prompts it tried changed with what the server had answered before when the drafts were "
-        "probabilistic, and none did when they were greedy.",
+        "request; every measured request here came after the server's warm-up. Phase Q's probe tested this, and "
+        "its readings were uninformative by the rule written before it ran, so every MTP arm's figures there are "
+        f"for the prompt file's order ([Phase Q]({Q_ANCHOR})).",
         f"Pull request {link(33702)} says that with MTP on Qwen4-35B-A3B's prompt processing is 9 to 10 % slower "
         "and shortens it. It is not in a274a3948 or the #33778 build, so Phase G's and Phase J's end-to-end "
         "results were reached without it; it is in 4897f0762, the build of Phases N, P and Q, which do not compare "
@@ -1984,6 +1984,7 @@ def server_builds() -> dict:
     return out
 
 
+Q_ANCHOR = "#q-mtp-at-the-files-default-sampling-on-phase-ns-build"
 Q_ARM = "spec-mtpe-%s-u4897f07-mtp1207%s"
 Q_BASE = "baseline-u4897f07-mtp1207-t1"
 Q_GREEDY, Q_PROB = ("n1", "n2", "n3"), ("n2", "n3")
@@ -2048,9 +2049,10 @@ def q_facts() -> dict:
     need(re.search(rf"^Setting: {re.escape(Q_ARM % ('n2', '-t1'))} \(depth 2 greedy stays\)$", rep_, re.M) is not None,
          "Phase Q's report does not keep depth 2 with greedy drafts")
     reg = " ".join((ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8").split())
-    need("with probabilistic drafts at depth 2, in text 5, 5 and 5" in reg
-         and "with greedy drafts at depth 2 and temperature 1.0, in text 0, 0 and 0" in reg,
-         "Phase Q's registration does not give the probe's predecessor readings the text states")
+    probe = json.loads((RES / "probe" / "qprobe_20261223_201353" / "summary.json").read_text(encoding="utf-8"))
+    need("its readings of a predecessor's effect are reported as uninformative" in reg
+         and probe["B"]["informative"] is False,
+         "Phase Q's probe was not uninformative on a predecessor's effect, as the text states")
     weighted = [rate(a) / rate(Q_BASE) for a in arms]
     prob = rate(Q_ARM % ("n2", "-t1-prob")) / rate(Q_ARM % ("n2", "-t1"))
     need(all(w < g for w, g in zip(weighted, per)), "a Phase Q figure weighted by tokens is not the lower one")
@@ -2107,13 +2109,14 @@ def texts() -> dict[str, str]:
              f"against {i_g}.",
              f"So is every MTP figure of Phase Q, at the model file's default sampling: weighted by tokens, "
              f"{listed(f4(x) for x in q_facts()['weighted'])} for drafts of depth 1, 2 and 3 taken greedily and of "
-             f"depth 2 and 3 sampled, against {listed(f4(x) for x in q_facts()['per'])} per prompt. Weighted by "
-             f"tokens, sampled drafts at depth 2 ran at {f4(q_facts()['prob'])} of greedy ones there, past the 2 % "
-             f"by which Phase Q's rule asks another setting to be shown faster, where the per-prompt figure, "
-             f"{f4(q_facts()['prob_per'])}, was not shown past it; the rule was registered and read per prompt.",
+             f"depth 2 and 3 sampled, against {listed(f4(x) for x in q_facts()['per'])} per prompt (unregistered). "
+             f"Weighted by tokens, sampled drafts at depth 2 ran at {f4(q_facts()['prob'])} of greedy ones there "
+             f"(unregistered), a point estimate past the 2 % by which Phase Q's rule asks another setting to be "
+             f"shown faster, with no interval or test; per prompt, as the rule was registered and read, that ratio "
+             f"was {f4(q_facts()['prob_per'])} and was not shown past it.",
              f"Weighted by tokens, depth 4 in Phase M ran at {f4(p42)} of depth 2 (95 % bootstrap over prompts: {f4(lo42)} to "
              f"{f4(hi42)}), where the per-prompt figure, {f4(g42)}, separated neither; depth 2 has the highest "
-             "figure weighted by tokens in both phases, so the depth chosen is the same by either measure.",
+             "figure weighted by tokens in Phases M and I, so the depth chosen is the same by either measure.",
              "The registrations fixed the per-prompt measure for llama-server with one request at a time; where the "
              "README gives a ratio of two settings' decode rates from llama-server by another measure, it says so: "
              "weighted by tokens, pooled over tokens, per request or per request pair.",
@@ -2129,7 +2132,10 @@ def texts() -> dict[str, str]:
              "\"not shown\" says the ratio could differ on other prompts of the kind, and with the prompts held "
              "fixed an interval would be far narrower.",
              "Each phase corrects its intervals for the comparisons within one question (Bonferroni within a "
-             "family, and Holm's method in Phase Q's family R) and not across questions or phases, which is why the levels the README gives differ."),
+             "family, and Holm's method in Phase Q's family R) and not across questions or phases, which is why the "
+             "levels the README gives differ.",
+             "Phase Q's arms that its verdicts compare sent seed 42 with every prompt, so their blocks repeat the "
+             "same draws, and its intervals cover timing and prompts, not another seed."),
     ])
 
     # what it found: the text, the reasoning and the cap

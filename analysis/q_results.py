@@ -125,6 +125,21 @@ def more(text: str) -> dict:
     need(one(r"^Prompts whose mean prompt time is above no speculation's: (.*)\.$", text).group(1).count(
         "100 of 100") == 5, "MTP's prompt time is not above the baseline's at every prompt in every arm")
     m["temp"] = one(rf"at temperature 0, per prompt, decode: {NUM}\.$", text).group(1)
+    over = one(r"^Over depth 2 with greedy drafts, all tokens over all decode time: (.*)\.$", text).group(1)
+    m["over_g2"] = dict(re.findall(r"(depth \d(?:, probabilistic)?) ([0-9.]+)", over))
+    need(len(m["over_g2"]) == 4, "q_more's four arms over depth 2 with greedy drafts")
+    resp = {name: (same, length) for name, same, length in
+            re.findall(r"^\| ([a-z0-9 ,]+?) \| (–|\d+) \| ([0-9.]+) \|$", text, re.M)}
+    need(len(resp) == 8, "q_more's responses table")
+    m["responses"] = resp
+    acc = one(r"^Drafted tokens accepted: (.*)\.$", text).group(1)
+    m["accepted"] = dict(re.findall(r"(depth \d(?:, probabilistic|, temperature 0)?) ([0-9.]+)", acc))
+    need(len(m["accepted"]) == 6, "q_more's accepted shares")
+    fl = one(r"^Samples with a slowdown flag while requests ran: (\d+) \(software thermal slowdown (\d+)\), at core "
+             r"temperatures of (\d+) and (\d+) °C\. In the whole telemetry: (\d+) of \d+ samples \(software thermal "
+             r"slowdown (\d+)\)\.$", text).groups()
+    need(fl[0] == fl[1] == "2" and fl[4] == fl[5], "the slowdown flags are not two, software thermal, during requests")
+    m["flags"] = fl
     cap = dict((name, (float(share), int(deg), int(slow))) for name, share, deg, slow in
                re.findall(r"^\| ([a-z0-9 ,]+?) \| \d+ \| ([0-9.]+)% \| \d+ \| \d+ \| (\d+) \| (\d+) \|$", text, re.M))
     need(len(cap) == 8, "q_more's card table")
@@ -149,6 +164,9 @@ def run_facts(run: Path) -> dict:
     need(r["requests"] == 6400 and r["arm_runs"] == 64 and {x["attempt"] for x in rows_} == {1},
          "not 64 arm-runs of 6,400 requests at their first attempt")
     need(not any(rec.get("crashed") for _, _, rec in recs), "a crash")
+    r["t0"] = sum(x["sampling"]["temperature"] == 0 for x in rows_)
+    r["default"] = sum(x["sampling"]["temperature"] == 1 for x in rows_)
+    need(r["t0"] == 800 and r["default"] == 5600, "the requests by temperature")
     finish = [x["finish_reason"] for x in rows_]
     need(set(finish) == {"length", "stop"}, "a request ended another way")
     r["length"], r["stop"] = finish.count("length"), finish.count("stop")
@@ -240,8 +258,19 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
     hot = max(v[1] for v in card.values())
     slow = sum(v[2] for v in card.values())
     need(slow == 2 and card["no speculation"][2] == card["no speculation, seed 43"][2] == 1, "slowdown samples")
-    need(float(d["D1"][0]) < 1 / 0.98 and float(d["D2"][0]) < 1 / 0.98 and float(m["prob"][0]) > 1 / 0.98,
-         "probabilistic drafts against the 2 % margin")
+    need(all(float(d[k][0]) < 1 / 0.98 < float(d[k][2]) for k in ("D1", "D2")),
+         "a D estimate is not under 2 % with its interval reaching past it")
+    over = m["over_g2"]
+    need(float(over["depth 2, probabilistic"]) > 1 / 0.98
+         and all(float(v) < 1 for k, v in over.items() if k != "depth 2, probabilistic"),
+         "weighted by tokens, probabilistic drafts at depth 2 are not the one arm past the margin")
+    resp = m["responses"]
+    mtp_names = ("depth 1", "depth 2", "depth 3", "depth 2, probabilistic", "depth 3, probabilistic")
+    same = [int(resp[k][0]) for k in mtp_names]
+    need(max(same) <= 2 and float(resp["no speculation"][1]) > max(float(resp[k][1]) for k in mtp_names),
+         "MTP's responses do not mostly differ from no speculation's, or are not shorter")
+    lengths = (min((resp[k][1] for k in mtp_names), key=float), max((resp[k][1] for k in mtp_names), key=float))
+    acc, flags = m["accepted"], m["flags"]
     need(float(m["temp"]) < 1, "temperature 1 is not the slower")
     env_t, env_d = hhmm(r["env_date"])
     done_t, done_d = hhmm(r["complete"])
@@ -307,22 +336,38 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         "**After the report** (unregistered). Every MTP arm was faster than no speculation at every one of the",
         f"100 prompts; depth 2's gain ran from {m['range'][0]} to {m['range'][1]} (median {m['range'][2]}), by",
         "kind of prompt from " + f"{m['kinds'][-1][1]} ({m['kinds'][-1][0].replace('_', ' ')}) to "
-        f"{m['kinds'][0][1]} ({m['kinds'][0][0]}), and its correlation over prompts with the accepted share of",
-        f"drafted tokens was {m['corr']}. Counted with each request's prompt time, the five gains per prompt are",
+        f"{m['kinds'][0][1]} ({m['kinds'][0][0]}), and the correlation over prompts of the log of that gain with",
+        f"the accepted share of drafted tokens was {m['corr']}. Counted with each request's prompt time, the five gains per prompt are",
         listed(ways[k][1] for k in ways) + "; all tokens over all decode time, " + listed(ways[k][2] for k in ways)
         + "; and all tokens over all prompt and decode time, " + listed(ways[k][3] for k in ways) + " (depths 1,",
-        "2 and 3 with greedy drafts, then 2 and 3 probabilistic). Weighted by tokens, probabilistic over greedy",
-        f"drafts is {m['prob'][0]} at depth 2 and {m['prob'][1]} at depth 3, past the 2 % that R asks for on the",
-        "per-prompt figure it was registered and read on. Median prompt time was",
+        "2 and 3 with greedy drafts, then 2 and 3 probabilistic). Weighted by tokens, against depth 2 with greedy",
+        f"drafts, as R compares, the others ran at {over['depth 1']} (depth 1), {over['depth 3']} (depth 3),",
+        f"{over['depth 2, probabilistic']} (depth 2, probabilistic) and {over['depth 3, probabilistic']} (depth 3,",
+        "probabilistic): one point estimate above 1.02, with no interval and no registered test; R was registered",
+        "and read on the per-prompt figure, on which no arm was shown more than 2 % faster. Median prompt time was",
         f"{m['prompt_ms']['no speculation']} ms without speculation and {min(mtp_ms):.1f} to {max(mtp_ms):.1f} ms",
         f"with MTP (median prompt {m['prompt_tokens']} tokens), and every MTP arm's mean prompt time was higher at",
         f"all 100 prompts. At depth 2 the file's temperature ran at {m['temp']} of the rate at temperature 0 (arm",
-        "8, the same run)."))
+        f"8, the same run), over different responses (drafted tokens accepted {acc['depth 2']} and",
+        f"{acc['depth 2, temperature 0']})."))
+    res.append(para(
+        "**Responses and limits.** MTP's text was no speculation's in every block at",
+        f"{same[0]}, {same[1]} and {same[2]} of the 100 prompts with greedy drafts of depth 1, 2 and 3, and at",
+        f"{same[3]} and {same[4]} with probabilistic ones of depth 2 and 3 (unregistered), so the rates compare",
+        f"different responses; their median lengths were {lengths[0]} to {lengths[1]} tokens against",
+        f"{resp['no speculation'][1]} without speculation (unregistered), and none was graded. As registered, arms",
+        "1 and 3 to 7 send seed 42 with every prompt, so their blocks repeat the same draws, and the intervals",
+        "cover timing and prompts, not another seed. Every prompt follows the same one in every block, so every",
+        "MTP arm's accepted drafts and rate, and any arm's text that depends on its predecessor, are for the",
+        "file's order. The probe's test of that effect of a predecessor was uninformative by the rule written",
+        "before it ran (its known positive failed); the registration above gives its readings beside that rule."))
     res.append(para(
         "**The card** (unregistered). While requests ran, the software power cap held in",
         f"{d3[0]} % of telemetry samples at depth 3 with greedy drafts and {d3[1]} % with probabilistic ones, and",
-        f"in {min(other)} to {max(other)} % in the other six arms; the core stayed at or below {hot} °C;",
-        f"{slow} samples had a slowdown flag, one in each arm without speculation. So depth 3's figures are of a",
+        f"in {min(other)} to {max(other)} % in the other six arms; the core stayed at or below {hot} °C. The",
+        f"driver's software thermal slowdown flag stood in {flags[0]} samples while requests ran, one in each arm",
+        f"without speculation, at core temperatures of {flags[2]} and {flags[3]} °C, and in {flags[4]} of the whole",
+        "telemetry; no other slowdown flag stood. So depth 3's figures are of a",
         "card at its 420 W limit part of the time. telemetry.csv records no power limit and no memory clock. No",
         f"memory temperature was read: all {m['vram'][1]} readings the run tried failed, as did every reading in",
         f"each of the {nruns} llama-server runs."))
@@ -358,25 +403,33 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
     sec.append(table(*rows_))
     sec.append(para(
         f"All {r['requests']:,} requests counted, none crashed, and the three known negatives held. Depth 2 with",
-        "greedy drafts stays: no other arm was shown more than 2 % faster than it. Probabilistic drafts were",
-        f"faster than greedy ones at the same depth, {d['D1'][0]} ({d['D1'][1]} to {d['D1'][2]}) at depth 2 and",
-        f"{d['D2'][0]} ({d['D2'][1]} to {d['D2'][2]}) at depth 3, both under 2 %. Every prediction scored was",
-        "correct; the ranges were set from a probe that used some of the run's prompts, so they are partly",
-        "in-sample."))
+        "greedy drafts stays, for requests at this sampling, one at a time, thinking on, on prompts of Phase H's",
+        "kind: no other arm was shown more than 2 % faster than it. Probabilistic drafts were faster than greedy",
+        f"ones at the same depth (97.5 %), {d['D1'][0]} ({d['D1'][1]} to {d['D1'][2]}) at depth 2 and",
+        f"{d['D2'][0]} ({d['D2'][1]} to {d['D2'][2]}) at depth 3: both point estimates are under 2 %, and both",
+        "intervals reach past it. Every prediction scored was correct; the ranges were set from a probe that used",
+        "some of the run's prompts, so they are partly in-sample."))
     sec.append(para(
         "These figures weigh each prompt the same and count decoding alone. Counted with prompt processing, or",
-        f"weighted by tokens, the gains over no speculation are {span(3)[0]} to {span(1)[1]} (unregistered), and",
-        f"weighted by tokens probabilistic drafts at depth 2 ran {m['prob'][0]} times as fast as greedy ones, past",
-        "the 2 % margin the rule reads per prompt (unregistered). MTP made prompt processing longer at every",
-        f"prompt: {min(mtp_ms):.1f} to {max(mtp_ms):.1f} ms against {m['prompt_ms']['no speculation']}, median",
-        f"(unregistered). Depth 2's gain ran from {m['range'][0]} to {m['range'][1]} by prompt, none slower; math",
-        f"and code gained most ({kind['math']} and {kind['code']}) and brainstorming and creative writing least",
-        f"({kind['brainstorming']} and {kind['creative_writing']}); the gain followed the share of drafted tokens",
-        "accepted (unregistered). In the probe, with probabilistic drafts at depth 2, the text changed with what the",
-        "server had answered before, so the probabilistic arms' figures are for this file's order of prompts. Depth 3 ran at the card's",
+        f"weighted by tokens, the gains over no speculation are {span(3)[0]} to {span(1)[1]} (unregistered).",
+        f"Weighted by tokens, probabilistic drafts at depth 2 ran at {over['depth 2, probabilistic']} times the",
+        "rate of greedy ones, a point estimate above the 2 % margin with no registered test; the rule was read",
+        "per prompt (unregistered). The arms' responses differ: MTP's text was no speculation's at no more than",
+        f"{max(same)} of the 100 prompts in any arm (unregistered), and no response was graded. Arms 1 and 3 to 7",
+        "sent seed 42 with every prompt, so the intervals cover timing and prompts, not another seed. Every",
+        "prompt followed the same one in every block, so every MTP arm's accepted drafts and rate, and any arm's",
+        "text that depends on the request before, are for the file's order of prompts; the probe's test of that",
+        "effect was uninformative by its own rule."))
+    sec.append(para(
+        f"MTP made prompt processing longer at every prompt: {min(mtp_ms):.1f} to {max(mtp_ms):.1f} ms against",
+        f"{m['prompt_ms']['no speculation']}, median (unregistered). Depth 2's gain ran from {m['range'][0]} to",
+        f"{m['range'][1]} by prompt, none slower; math and code gained most ({kind['math']} and {kind['code']})",
+        f"and brainstorming and creative writing least ({kind['brainstorming']} and {kind['creative_writing']});",
+        "the gain followed the share of drafted tokens accepted (unregistered). Depth 3 ran at the card's",
         f"software power cap in {d3[0]} % (greedy) and {d3[1]} % (probabilistic) of samples while requests ran,",
         f"against {min(other)} to {max(other)} % in the other arms (unregistered). At temperature 0 in the same run",
-        f"depth 2 ran faster: at the file's temperature it was {m['temp']} of that rate (unregistered)."))
+        f"depth 2 ran faster: at the file's temperature it was {m['temp']} of that rate, over different responses",
+        "(unregistered)."))
     sec.append(para(
         "These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
         f"[Verdicts and caveats]({PREREG_ANCHOR}), [report](analysis/q_report_{run.name}.md), [raw",
@@ -385,25 +438,30 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
 
     out["README.md, what it found, Phase Q"] = para(
         "**At the file's default sampling, depth 2 with greedy drafts stays.** At temperature 1.0, top_k 20 and",
-        f"top_p 0.95, MTP decoded {gs[0]} to {gs[1]} times as fast as without speculation, at depths 1 to 3 with",
+        "top_p 0.95, with one request at a time, thinking on, on prompts of Phase H's kind, MTP decoded",
+        f"{gs[0]} to {gs[1]} times as fast as without speculation, at depths 1 to 3 with",
         "greedy drafts and at 2 and 3 with probabilistic ones; no arm was shown more than 2 % faster than depth 2",
         "with greedy drafts",
         f"(the others ran at {rspan[0]} to {rspan[1]} times its rate), though probabilistic drafts were faster",
-        f"than greedy ones, {d['D1'][0]} times as fast at depth 2 and {d['D2'][0]} at depth 3. Measured at stock",
-        f"clocks. [Q]({ANCHOR})",
+        f"than greedy ones, {d['D1'][0]} times as fast at depth 2 and {d['D2'][0]} at depth 3. The arms' responses",
+        f"differ, so these rates compare different text. Measured at stock clocks. [Q]({ANCHOR})",
         initial="- ", indent="  ")
     out["README.md, the row of phases, Phase Q"] = (
         f"| [Q]({ANCHOR}) | What does MTP gain at the file's default sampling, at which depth, and with greedy or "
         f"probabilistic drafts? | {gs[0]} to {gs[1]} times the rate without speculation. Depth 2 with greedy drafts "
-        f"stays: no other arm shown more than 2 % faster; probabilistic drafts {d['D1'][0]} times as fast as greedy "
+        f"stays (one request at a time, thinking on, prompts of Phase H's kind): no other arm shown more than 2 % "
+        f"faster; probabilistic drafts {d['D1'][0]} times as fast as greedy "
         f"at depth 2 and {d['D2'][0]} at depth 3. |")
     out["README.md, not covered: memory temperature"] = para(
         "The card's memory temperature. Every reading of it that the llama-server runs tried failed",
-        f"(`OSError: [Errno 22]`), in all {nruns} of them, so how hot the GDDR6X ran is not known.",
+        f"(`OSError: [Errno 22]`), in all {nruns} of them, so how hot the GDDR6X ran is not known. In Phase Q the",
+        f"driver set its software thermal slowdown flag in {flags[0]} samples while requests ran, at core",
+        f"temperatures of {flags[2]} and {flags[3]} °C (unregistered).",
         initial="- ", indent="  ")
     out["docs/xid_findings.md, Phase Q"] = para(
-        "Phase Q, at stock clocks and the default `-ub`, on upstream 4897f0762 with Phase H's prompts at the",
-        f"file's default sampling, had no crash in its run ({r['requests']:,} requests), and the run's kernel log",
+        "Phase Q, at stock clocks and the default `-ub`, on upstream 4897f0762 with Phase H's prompts,",
+        f"{r['default']:,} requests at the file's default sampling and {r['t0']} at temperature 0, had no crash",
+        f"in its run ({r['requests']:,} requests), and the run's kernel log",
         f"holds no Xid line (PREREGISTRATION.md, \"Phase Q results, {DATE}\").",
         "As with the phases before it, this does not show that the offsets caused the earlier crashes: it ran no",
         "arm with the offsets.")
