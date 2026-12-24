@@ -17220,7 +17220,7 @@ MUTATIONS += [
      'tests.test_q_results.TheRefusals.test_responses_that_mostly_match'),
     ("QT13 q_more counts the prompts that differ as the same", 'analysis/q_more.py',
      'sum(same(n, t) for t in run.tags)', 'sum(not same(n, t) for t in run.tags)',
-     'tests.test_q_more.TheFigures.test_the_responses_are_the_records'),
+     'tests.test_q_more.TheFigures.test_the_script_prints_the_committed_output'),
     ("QT14 q_more counts only the hardware slowdowns", 'analysis/q_more.py',
      'flagged = [x for x in tel if x[1] & SLOWDOWNS]', 'flagged = [x for x in tel if x[1] & (0x8 | 0x40 | 0x80)]',
      'tests.test_q_more.TheFigures.test_the_script_prints_the_committed_output'),

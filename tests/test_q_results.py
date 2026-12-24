@@ -36,6 +36,7 @@ class TheTexts(unittest.TestCase):
         section = self.t["README.md, the Phase Q section"]
         self.assertIn(section + "\n\n## The crashes\n", readme)
         self.assertLess(readme.index("\n### P: "), readme.index(section))
+        self.assertLess(readme.index(section), readme.index("\n## The crashes\n"))
         self.assertIn(self.t["README.md, what it found, Phase Q"] + "\n- **MTP changed the generated text", readme)
         self.assertIn(self.t["README.md, the row of phases, Phase Q"] + "\n\n<a id=\"phase-l1\">", readme)
 
