@@ -17139,6 +17139,18 @@ MUTATIONS += [
     ("QH206 a request with no tokens or a stream problem is taken", _QC,
      'and x.get("stream_problems") == [] and (x.get("predicted_n") or 0) > 0)', 'and True)',
      _TQC + 'TheQPilotControl.test_only_two_requests_kn1_would_take_show_a_text_that_differs'),
+    ("QH207 the control passes a matrix the runner marked failed", _QC,
+     '    if (sub / "RUN_FAILED.json").exists():\n', '    if False:\n',
+     _TQC + 'TheQPilotControl.test_a_matrix_the_runner_marked_failed_fails_the_pilot'),
+    ("QH208 the control does not hold the model files to the registration", _QC,
+     '    why += QR.PR.model_problems(man, f"{SUB}/manifest.json:")\n', '    pass\n',
+     _TQC + 'TheQPilotControl.test_the_manifests_model_files_are_the_registered'),
+    ("QH209 an arm 2 with no texts is said to answer as arm 1", _QC,
+     '        seen = any(texts.get((a1, t)) and texts.get((a2, t)) for t in tags)\n', '        seen = True\n',
+     _TQC + 'TheQPilotControl.test_an_arm_with_no_texts_is_not_said_to_answer_alike'),
+    ("QH210 a -prob arm with no texts is said to answer as its partner", _QC,
+     '            seen = any(texts.get((a, t)) and texts.get((greedy, t)) for t in tags)\n', '            seen = True\n',
+     _TQC + 'TheQPilotControl.test_an_arm_with_no_texts_is_not_said_to_answer_alike'),
 ]
 
 

@@ -266,7 +266,13 @@ def control(pilot: Path) -> dict:
                     ("CRASH_GATE_FAILED", "the zeroed check failed after a crash")):
         if (sub / f).exists():
             why.append(f"the pilot stopped: {what} ({f})")
-    if not ((sub / "RUN_COMPLETE.json").exists() or (sub / "RUN_FAILED.json").exists()):
+    # the runner's own validation of the matrix: any problem it found is a failed pilot, Phase Q excusing none
+    if (sub / "RUN_FAILED.json").exists():
+        failed = read_json(sub / "RUN_FAILED.json")
+        found = failed.get("problems") if isinstance(failed, dict) else None
+        why.append(f"the runner wrote {SUB}/RUN_FAILED.json: "
+                   + ("; ".join(map(str, found)) if isinstance(found, list) and found else "no problem read"))
+    elif not (sub / "RUN_COMPLETE.json").exists():
         why.append(f"the runner wrote neither {SUB}/RUN_COMPLETE.json nor {SUB}/RUN_FAILED.json")
     build, reg_record, bwhy = NR.read_build()
     want = NR.expected(build) if build is not None else None
@@ -278,6 +284,7 @@ def control(pilot: Path) -> dict:
     if p:
         why.append(p)
     man = man if isinstance(man, dict) else {}
+    why += QR.PR.model_problems(man, f"{SUB}/manifest.json:")
     if want is not None and man.get("server_lib_sha256") != {BUILD: want[BUILD]["lib_sha256"]}:
         why.append(f"{SUB}/manifest.json: the libraries beside the binary are not the record's")
     floors, fwhy = registered_floors()
@@ -426,15 +433,19 @@ def control(pilot: Path) -> dict:
     seed_differs = [t for t in tags if texts.get((a1, t)) and texts.get((a2, t))
                     and set(texts[(a1, t)]).isdisjoint(texts[(a2, t)])]
     if not seed_differs:
-        why.append(f"arms 1 and 2 answer every pilot prompt alike: nothing shows that seed {QPL.arm_spec(a2)['seed']} "
-                   f"took effect")
+        seen = any(texts.get((a1, t)) and texts.get((a2, t)) for t in tags)
+        why.append(("arms 1 and 2 answer every pilot prompt alike" if seen else
+                    "no pilot prompt has texts of both arms 1 and 2")
+                   + f": nothing shows that seed {QPL.arm_spec(a2)['seed']} took effect")
     # the draft sampling's known positive: a `-prob` arm answers some pilot prompt otherwise than its greedy partner
     for a in [x for x in arms if x.endswith("-prob")]:
         greedy = a.removesuffix("-prob")
         if not any(texts.get((a, t)) and texts.get((greedy, t)) and set(texts[(a, t)]).isdisjoint(texts[(greedy, t)])
                    for t in tags):
-            why.append(f"{a} answers every pilot prompt as {greedy} does: nothing shows that probabilistic drafting "
-                       "took effect")
+            seen = any(texts.get((a, t)) and texts.get((greedy, t)) for t in tags)
+            why.append((f"{a} answers every pilot prompt as {greedy} does" if seen else
+                        f"no pilot prompt has texts of both {a} and {greedy}")
+                       + ": nothing shows that probabilistic drafting took effect")
     kn3 = None
     arm8 = Q.ARMS[7][0]
     if arm8 in arms:
