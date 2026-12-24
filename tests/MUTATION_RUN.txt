@@ -37,3 +37,20 @@ The two skips are test_the_ancestry_is_a_clones, which needs a llama.cpp clone h
 test_g_more_is_its_scripts_output, which needs the built long prompts; a worktree holds neither. Run on 8388288
 with LLAMA_CPP_CLONE on the main checkout's clone and the main checkout's bench/g_build/prompts_114688 copied
 into the worktree, both passed.
+
+A review before the load pilot found bench/q_control.py passing a pilot whose runner had written RUN_FAILED.json,
+and not holding the manifest's model files to the registration. 807ec90e3a911de17aea7af39eca15b221183520 fixes both, words the
+reasons of a partial pilot rightly, and adds mutations QH207 to QH210. On it: the 35 mutations that edit
+bench/q_control.py or run a test of tests/test_q_control.py, with MUTATE_JOBS=4:
+
+35 mutations, 0 problems
+
+pyflakes analysis bench tests printed nothing and exited 0. The whole suite, python3 tests/run_parallel.py -j 3, with
+TMPDIR outside the tree:
+
+Ran 3026 tests in 1826.327s
+OK (skipped=2)
+
+The full mutation run was not repeated.
+
+The two skipped tests, run on 807ec90 with what they need supplied as above, passed.
