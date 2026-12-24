@@ -232,11 +232,12 @@ class TheTexts(unittest.TestCase):
         rec = DS.order_record()
         self.assertEqual([(r["phase"], r["run"]) for r in rec["rows"]], list(DS.RUN_OF.items()))
         self.assertEqual([m["run"] for m in rec["manifests"]], [run for _, run, _ in DS.MANIFESTS])
-        self.assertEqual(DS.MANIFESTS[-3:], [("K", "k1_20261214_155230", "b01"), ("N", "n1_20261216_103002", "sq1"),
-                                             ("P", "p1_20261218_092059", "sq1")])
-        # Phases N's and P's registrations were merged on GitHub before their runs, and each run's commit is its
+        self.assertEqual(DS.MANIFESTS[-4:], [("K", "k1_20261214_155230", "b01"), ("N", "n1_20261216_103002", "sq1"),
+                                             ("P", "p1_20261218_092059", "sq1"), ("Q", "q1_20261224_162816", "sq1")])
+        # Phases N's, P's and Q's registrations were merged on GitHub before their runs, and each run's commit is its
         # manifest's
-        for i, (ph, run) in enumerate((("N", "n1_20261216_103002"), ("P", "p1_20261218_092059")), start=-2):
+        later = (("N", "n1_20261216_103002"), ("P", "p1_20261218_092059"), ("Q", "q1_20261224_162816"))
+        for i, (ph, run) in enumerate(later, start=-3):
             with self.subTest(phase=ph):
                 r = rec["rows"][i]
                 self.assertEqual(r["phase"], ph)

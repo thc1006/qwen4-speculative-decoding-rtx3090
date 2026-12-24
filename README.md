@@ -1426,15 +1426,16 @@ them from a full clone into
 | K | `aad7f3f01` 12-13 13:57:33 | `537ef4ff9` 12-13 23:43:08 | 12-14 15:52:30 | `57240e477` 12-14 05:03:56 |
 | N | `6627921f6` 12-15 02:13:27 | `ce0b9524e` 12-15 13:47:42 | 12-16 10:30:02 | `303fdc8ac` 12-15 18:26:02 |
 | P | `76f2cabfd` 12-17 11:51:37 | `f0c9d67bd` 12-17 15:39:44 | 12-18 09:20:59 | `5a7406042` 12-17 20:32:12 |
+| Q | `01f877244` 12-23 21:43:43 | `70e0c1c68` 12-24 06:49:39 | 12-24 16:28:16 | `aa025fd2d` 12-24 13:59:24 |
 
 Phase A's registration was revised after its pilot and before its run, so a
 change made before a run can still follow what a pilot showed; each addendum,
 revision and erratum in PREREGISTRATION.md carries its date in its heading.
 
-Each of the 15 llama-server runs' manifests records the harness commit it ran
+Each of the 16 llama-server runs' manifests records the harness commit it ran
 from and `dirty: True`. The flag is `git status --porcelain` not empty, which
 a file git does not track sets as much as a changed one, so it does not by
-itself say a tracked file differed; in 15 of the 15 the runner's recorded
+itself say a tracked file differed; in 16 of the 16 the runner's recorded
 sha256 is that of `bench/retest_runner.py` at the recorded commit (in the
 record above).
 
@@ -1559,6 +1560,7 @@ the tree.
 | [`p_predictions_output.md`](analysis/p_predictions_output.md) | `python3 analysis/p_predictions.py` |
 | [`p_report_p1_20261218_092059.md`](analysis/p_report_p1_20261218_092059.md) | `python3 analysis/p_report.py results/p1_20261218_092059` |
 | [`q_predictions_output.md`](analysis/q_predictions_output.md) | `python3 analysis/q_predictions.py --probe results/probe/qprobe_20261223_201353` |
+| [`q_report_q1_20261224_162816.md`](analysis/q_report_q1_20261224_162816.md) | `python3 analysis/q_report.py results/q1_20261224_162816` |
 
 Phases G and J read prompt files that `bench/g_prompts.py` builds into
 `bench/g_build`, which git does not track, from four books, llama.cpp source

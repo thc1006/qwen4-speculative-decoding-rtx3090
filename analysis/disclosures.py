@@ -533,16 +533,17 @@ HOST_TZ = timezone(timedelta(hours=8))  # the run directories' stamps are the ho
 REPO_API = "https://api.github.com/repos/thc1006/qwen4-speculative-decoding-rtx3090"
 N_RUN = "n1_20261216_103002"
 P_RUN = "p1_20261218_092059"
+Q_RUN = "q1_20261224_162816"
 # phase -> the first run directory of the phase (its stamp is when the driver started)
 RUN_OF = {"L1": "l1_20261205_004021", "L2": "l2_20261205_012903", "L3": "l3_20261205_025955",
           "A": "a_20261205_144004", "B": "b_20261205_191636", "D": "d1_20261206_191559",
           "E": "e1_20261207_065552", "F": "f1_20261207_163236", "G": "g1_20261208_110258",
           "H": "h1_20261209_021336", "M": "m1_20261210_164550", "I": "i1_20261212_075103",
-          "J": "j1_20261213_055404", "K": "k1_20261214_155230", "N": N_RUN, "P": P_RUN}
+          "J": "j1_20261213_055404", "K": "k1_20261214_155230", "N": N_RUN, "P": P_RUN, "Q": Q_RUN}
 # the runs whose first manifest the record reads, in its order: Phase K's is in its first block's directory;
-# Phases N and P are not in PHASES (above); their runs' manifests are read all the same
+# Phases N, P and Q are not in PHASES (above); their runs' manifests are read all the same
 MANIFESTS = ([(ph, PHASES[ph]["run"], "sq1") for ph in PHASES if ph != "K"] + [("K", PHASES["K"]["run"], "b01")]
-             + [("N", N_RUN, "sq1"), ("P", P_RUN, "sq1")])
+             + [("N", N_RUN, "sq1"), ("P", P_RUN, "sq1"), ("Q", Q_RUN, "sq1")])
 
 
 def _git(*a: str) -> str:
@@ -1685,6 +1686,7 @@ REPORTS = [
     ("analysis/p_report_p1_20261218_092059.md", "analysis/p_report.py results/p1_20261218_092059"),
     ("analysis/q_predictions_output.md",
      "analysis/q_predictions.py --probe results/probe/qprobe_20261223_201353"),
+    ("analysis/q_report_q1_20261224_162816.md", "analysis/q_report.py results/q1_20261224_162816"),
 ]
 
 
