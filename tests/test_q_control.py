@@ -283,9 +283,13 @@ class TheQPilotControl(unittest.TestCase):
             with self.subTest(arm=arm):
                 def other(r):
                     r["rows"][1]["text_sha256"] = "0" * 64
-                self.fails(lambda d, a=arm: self.kit.edit(d, a, other, 1),
-                           f"{arm} {self.kit.tags[1]}: its text is not the same in the arm's {REPS} arm-runs, each from "
-                           f"a request KN1's rule would take")
+                d = self.kit.copy()
+                self.kit.edit(d, arm, other, 1)
+                v = self.kit.control(d)
+                key = f"{arm} {self.kit.tags[1]}"
+                self.assertEqual((v["verdict"], v["reproducibility"][key]), ("fail", "differs"))
+                self.assertIn(f"{key}: its text is not the same in the arm's {REPS} arm-runs, each from a request "
+                              f"KN1's rule would take", v["reasons"])
 
     def test_only_two_requests_kn1_would_take_show_a_text_that_differs(self):
         """Phase Q's section runs no phase only for a difference between two requests KN1's rule would take; a
