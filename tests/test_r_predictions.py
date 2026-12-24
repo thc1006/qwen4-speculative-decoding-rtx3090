@@ -5,6 +5,7 @@ refusals. One check reads the build's source tree and is skipped, loudly, where 
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import importlib.util
 import io
 import itertools
@@ -13,6 +14,7 @@ import math
 import os
 import random
 import re
+import shutil
 import statistics as st
 import subprocess
 import sys
@@ -42,6 +44,41 @@ def figures() -> dict:
     return R.figures()
 
 
+@lru_cache(maxsize=None)
+def output() -> str:
+    return R.render(figures())
+
+
+P_REPORT = "analysis/p_report_p1_20261218_092059.md"
+P_SQ = "results/p1_20261218_092059/sq1"
+CHAIN_PILOT = "results/chain_p_20261217/chain_ppilot_20261218_080049/chain.log"
+CHAIN_RUN = "results/chain_p_20261217/chain_p1_20261218_092029/chain.log"
+
+
+def rows_of(rel: str, arm: str, blocks: int) -> list[dict]:
+    return [r for b in range(blocks) for r in json.loads(text(f"{rel}/{arm}__rep{b}.json"))["rows"]]
+
+
+def t_quantile(q: float, df: float) -> float:
+    """Student's t quantile by bisection on Simpson's integral of the density, apart from the script's."""
+    c = math.exp(math.lgamma((df + 1) / 2) - math.lgamma(df / 2)) / math.sqrt(df * math.pi)
+
+    def density(t):
+        return c * (1 + t * t / df) ** (-(df + 1) / 2)
+
+    lo, hi = 0.0, 10.0
+    for _ in range(50):
+        x = (lo + hi) / 2
+        h = x / 400
+        area = density(0) + density(x) + sum((4 if i % 2 else 2) * density(i * h) for i in range(1, 400))
+        lo, hi = (x, hi) if 0.5 + area * h / 3 < q else (lo, x)
+    return lo
+
+
+def phi(x: float) -> float:
+    return 0.5 * math.erfc(-x / math.sqrt(2))
+
+
 def text(rel: str) -> str:
     return (ROOT / rel).read_text(encoding="utf-8")
 
@@ -56,7 +93,7 @@ class TheScript(unittest.TestCase):
             p = subprocess.run([sys.executable, "-B", str(SCRIPT)], cwd=d, capture_output=True, env=ENV,
                                timeout=900)
         self.assertEqual((p.returncode, p.stderr), (0, b""))
-        self.assertEqual(p.stdout.decode("utf-8"), R.render(figures()))
+        self.assertEqual(p.stdout.decode("utf-8"), output())
 
     def test_the_section_and_other_arguments_are_refused(self):
         for argv, word in ((["--section"], "REFUSED"), (["--all"], "usage")):
@@ -207,6 +244,22 @@ class TheTime(unittest.TestCase):
                          ("0.299", "1.108", "52.03", "6.94"))
         # without a depth-1 factor, depth 1 takes as long as no speculation
         self.assertGreater(R.square_hours(p, None, gap), R.square_hours(p, t["factors"]["i"], gap))
+
+    def test_the_preflights_from_the_chain_logs(self):
+        def at(rel, pattern):
+            return dt.datetime.fromisoformat(re.search(pattern, text(rel), re.M).group(1))
+
+        start = r"^\[([\d-]+ [\d:]+)\] chain start "
+        env = r"^date: ([\d-]+T[\d:]+)"
+        pilot_env = at("results/pilot/pload_20261218_080049/env.txt", env)
+        want = {"preflight_pilot": pilot_env - at(CHAIN_PILOT, start),
+                "pilot": at(CHAIN_PILOT, r"^\[([\d-]+ [\d:]+)\] load-p1 rc=0 ") - pilot_env,
+                "preflight_run": at("results/p1_20261218_092059/env.txt", env) - at(CHAIN_RUN, start)}
+        got = figures()["time"]["chain"]
+        for k, d in want.items():
+            self.assertAlmostEqual(got[k], d.total_seconds() / 60, places=9, msg=k)
+        self.assertIn("took 70.6 min (pilot chain) and 70.8 min (run), its pilot 8.55 min", output())
+        self.assertIn("is 9.6 h on the cascade's row and 10.1 h on the last", output())
 
     def test_the_cascade(self):
         self.assertIn("twelve arms", R.cascade(8.0))
@@ -477,13 +530,110 @@ class TheRules(unittest.TestCase):
                    (i["d"]["g"] / m["w"]["g"], math.sqrt(i["d"]["se"] ** 2 + m["w"]["se"] ** 2))]
         kept, ends = 92, []
         for g, se in centres:
-            for e in (m["c"], i["d"]):
+            for e in (m["c"],):                        # C's own two arms ran in M alone
                 run = math.sqrt(e["var_p"] / kept + e["var_b"] / 8)
                 h = 1.96 * math.sqrt(se ** 2 + run ** 2) + al["s"] + al["build"]
                 ends += [g * math.exp(-h), g * math.exp(h)]
         got = v["pred"]["comparisons"]["off"]["c"]["range"]
         self.assertAlmostEqual(got["lo"], min(ends), places=12)
         self.assertAlmostEqual(got["hi"], max(ends), places=12)
+
+
+class TheProbabilities(unittest.TestCase):
+    def test_the_bounds_quantiles(self):
+        for se, df in ((0.00127, 7.0), (0.00756, 91.0)):
+            one = t_quantile(1 - (0.10 / 3) / 2, df)          # C, D and W: one-sided 98.33 %
+            nine = t_quantile(1 - (0.05 / 9) / 2, df)         # E: one-sided 99.72 %
+            self.assertAlmostEqual(R.half_width(se, df), math.exp(one * se) - 1, places=8)
+            for g in (0.96, 0.975, 0.985):
+                self.assertAlmostEqual(R.p_slower(g, se, df), phi(math.log(0.98 / g) / se - one), places=6)
+                self.assertAlmostEqual(R.p_not_slower(g, se, df), phi(math.log(g / 0.98) / se - one), places=6)
+            for g in (1.0, 1.01):
+                self.assertAlmostEqual(R.p_faster(g, se, df), phi(math.log(g) / se - nine), places=6)
+        self.assertIn("| 8 | 0.33 % | 0.47 % | 0.51 % | 0.72 % |", output())
+
+    def test_the_combined_bound(self):
+        per, total = R.combined_bound()
+        self.assertAlmostEqual(per, 3 * (0.10 / 3 / 2) + 3 * (0.05 / 9 / 2), places=12)
+        self.assertAlmostEqual(total, 0.175, places=12)
+        self.assertIn("5.83 % per condition, 17.5 % over three", output())
+
+
+class TheStandInsOfEachRange(unittest.TestCase):
+    def range_of(self, centres, runs):
+        v = figures()
+        allow = v["allow"]["s"] + v["allow"]["build"]
+        ends = [g * math.exp(sign * (1.96 * math.hypot(se, run) + allow))
+                for g, se in centres for run in runs for sign in (-1, 1)]
+        return min(ends), max(ends)
+
+    def own_se(self, e):
+        return math.sqrt(e["var_p"] / 92 + e["var_b"] / 8)
+
+    def test_each_comparison_has_its_own_arms_variance(self):
+        off = figures()["var"]["off"]
+        self.assertEqual([x["name"] for x in off["c"]], ["M, old d1 / new d2"])
+        self.assertEqual([x["name"] for x in off["d"]], ["I, new d1 / new d2", "M, new d1 / new d2"])
+        self.assertEqual([x["name"] for x in off["w"]], ["M, new d1 / old d1"])
+        self.assertIn("| 0.985 | 0.689 |", output())
+
+    def test_d_spans_i_and_m(self):
+        v = figures()
+        self.assertEqual([x["name"] for x in v["pred"]["d_centres"]], ["I", "M"])
+        i, m = v["i"]["d"], v["m"]["d"]
+        lo, hi = self.range_of([(i["g"], i["se"]), (m["g"], m["se"])], [self.own_se(i), self.own_se(m)])
+        got = v["pred"]["comparisons"]["off"]["d"]["range"]
+        self.assertAlmostEqual(got["lo"], lo, places=12)
+        self.assertAlmostEqual(got["hi"], hi, places=12)
+        self.assertEqual(f"{got['hi']:.4f}", "0.9339")
+
+    def test_w_spans_m_and_both_of_js_contexts(self):
+        v = figures()
+        self.assertEqual([x["name"] for x in v["pred"]["w_centres"]],
+                         ["M", "J at 65,536 tokens", "J at 113,664 tokens"])
+        m = v["m"]["w"]
+        lo, hi = self.range_of([(m["g"], m["se"])] + [(x["g"], x["se"]) for x in v["j"].values()], [self.own_se(m)])
+        got = v["pred"]["comparisons"]["off"]["w"]["range"]
+        self.assertAlmostEqual(got["lo"], lo, places=12)
+        self.assertAlmostEqual(got["hi"], hi, places=12)
+        self.assertEqual((f"{got['lo']:.3f}", f"{got['hi']:.3f}"), ("0.962", "1.038"))
+
+    def test_the_depth_2_ranges_are_replications_of_p(self):
+        v = figures()
+        s = v["allow"]["s"]
+        stand = {"off": (v["t1"], v["t1"]["se"]),
+                 "c2": (v["f"]["c2"], v["f"]["c2"]["sd"] / math.sqrt(8)),
+                 "c4": (v["f"]["c4"], v["f"]["c4"]["sd"] / math.sqrt(8))}
+        for c, (e, run) in stand.items():
+            # the session allowance alone: the same build, no stand-in from #33778's
+            half = 1.96 * math.hypot(e["se"], run) + s
+            got = v["pred"]["e"][c]["new2"]["range"]
+            self.assertAlmostEqual(got["lo"], e["g"] * math.exp(-half), places=12, msg=c)
+            self.assertAlmostEqual(got["hi"], e["g"] * math.exp(half), places=12, msg=c)
+
+
+class TheStepModel(unittest.TestCase):
+    def test_acceptance_is_pooled_over_the_draft_calls(self):
+        m = figures()["model"]["levels"]
+        for level, suffix in ((1, ""), (2, "-c2"), (4, "-c4")):
+            rows = rows_of(P_SQ, "spec-mtpe-n2-u4897f07-mtp1207" + suffix, 8)
+            # the steps after the first token, a weight apart from the script's
+            steps = [r["predicted_n"] - 1 - r["draft_n_accepted"] for r in rows]
+            for i, key in enumerate(("r1", "r2")):
+                want = sum(r["log_acc_per_pos"][i] * n for r, n in zip(rows, steps)) / sum(steps)
+                self.assertAlmostEqual(m[level][key], want, delta=5e-4, msg=(level, key))
+
+    def test_it_gives_back_ps_tokens_a_step(self):
+        mod = figures()["model"]
+        got = re.search(r"^- spec-mtpe-n2-u4897f07-mtp1207: (\d\.\d{4}) tokens a verification step",
+                        text(P_REPORT), re.M)
+        self.assertEqual(f"{mod['tokens_a_step']:.4f}", got.group(1))
+        one = mod["levels"][1]
+        self.assertAlmostEqual(1 + one["r1"] + one["r2"], float(got.group(1)), delta=0.002)
+
+    def test_its_miss_is_printed_beside_it(self):
+        self.assertEqual(f"{figures()['model']['levels'][1]['d'][0]:.3f}", "0.913")
+        self.assertIn("2.1 % and 1.9 % above what was measured, as large as the 2 % margin", output())
 
 
 class ThePredictions(unittest.TestCase):
@@ -503,8 +653,28 @@ class ThePredictions(unittest.TestCase):
         lines = R.prediction_lines(figures())
         self.assertEqual(len(lines), 7)
         self.assertTrue(lines[0].startswith("The known negative holds over the four thinking-off arms."))
+        self.assertIn("on the old file, which ran with thinking on: 0 of 100 over 6.", lines[0])
         self.assertIn("within 0.87 to 0.95", lines[2])
         self.assertEqual(lines[6], "The setting: off: new file, depth 2; c2: not predicted; c4: not predicted.")
+
+    def test_the_pilots_floors(self):
+        tags = [json.loads(x)["tag"] for x in text("bench/prompts/h_prompts.jsonl").splitlines()[:2]]
+
+        def share(run, arm):
+            rows = [r for r in rows_of(f"results/{run}/sq1", arm, 6) if r["tag"] in tags]
+            return sum(r["draft_n_accepted"] for r in rows) / sum(r["draft_n"] for r in rows)
+
+        old1 = share("h1_20261209_021336", "spec-mtpe-n1-pr33778")
+        new1 = share("i1_20261212_075103", "spec-mtpe-n1-pr33778-mtp1207")
+        got = figures()["floors"]
+        self.assertAlmostEqual(got["old1"], old1, places=12)
+        self.assertAlmostEqual(got["new1"], new1, places=12)
+        self.assertEqual(got["new2"]["floor"], "0.256")
+        out = output()
+        self.assertIn("in runs with thinking on:", out)
+        self.assertIn(f"- old file, depth 1: 0.5 x {old1:.3f} = {old1 / 2:.3f} ", out)
+        self.assertIn(f"- new file, depth 1: 0.5 x {new1:.3f} = {new1 / 2:.3f} ", out)
+        self.assertIn("- new file, depth 2: 0.256, P's floor", out)
 
     def test_the_step_model_ends(self):
         m = figures()["model"]["levels"]
@@ -551,7 +721,121 @@ class TheSimulation(unittest.TestCase):
         self.assertEqual(R.rate_given([True, True, False, False], [True, False, True, False]),
                          {"read": 0.5, "n": 2, "rate": 0.5, "joint": 0.25})
         self.assertIsNone(R.rate_given([True], [False])["rate"])
-        self.assertEqual(R.share({"rate": 0.5, "read": 0.005}), "-")
+        self.assertEqual(R.share([{"rate": 0.5, "read": 0.005}]), "-")
+        self.assertEqual(R.share([{"rate": 0.1, "read": 0.5}, {"rate": 0.8, "read": 0.5}]),
+                         "10.00 % to 80.00 % (0.500)")
+
+    def test_the_decision_turns_on_d_only_there(self):
+        for w, o, a, b in itertools.product((False, True), repeat=4):
+            eligible = {"old1": o, "new1": a, "new2": b}
+            # C did not move: neither W's new file nor the old file is taken, and both new-file arms are eligible
+            self.assertEqual(R.tree_reads_d(False, w, eligible), not (w and a) and not o and a and b, (w, o, a, b))
+
+    def test_d_is_read_where_the_decision_turns_on_it_and_counted_in_both_places(self):
+        inf = math.inf
+        # each draw's uC, uD, lW, lo_old1, lo_new1, lo_new2: an infinite error sets each verdict at any gains
+        three = [(inf, -inf, -inf, -inf, inf, inf),      # C not moved, the decision turns on D
+                 (inf, -inf, -inf, -inf, -inf, inf),     # C not moved, depth 1's file not eligible, D not turned on
+                 (-inf, -inf, -inf, -inf, inf, inf)]     # C moved
+        d = dict(zip(("uC", "uD", "lW", "lo_old1", "lo_new1", "lo_new2"), map(list, zip(*three))))
+        got = R.conditional_rates(d)
+        self.assertEqual({r["n"] for r in got["d_other"]}, {1})
+        self.assertEqual({r["n"] for r in got["d_moved"]}, {1})
+        self.assertEqual(set(got["d_wrong"]), {2 / 3})
+
+    def test_no_draw_reaches_the_other_branch_so_no_rate_is_printed(self):
+        self.assertEqual({r["n"] for x in figures()["sim"].values() for r in x["rates"]["d_other"]}, {0})
+        self.assertIn("There is no rate for that branch.", output())
+
+    def test_in_flight_the_two_depth_1_arms_correlation_is_open(self):
+        for rho in (0.0, 0.9):
+            s = R.in_flight(0.02, rho)
+            var = {k: s[i][i] + s[j][j] - 2 * s[i][j] for k, i, j in (("c", 0, 2), ("d", 1, 2), ("w", 1, 0))}
+            for k, want in (("c", 0.0004), ("d", 0.0004), ("w", 0.0004 * (1 - rho))):
+                self.assertAlmostEqual(var[k], want, places=15, msg=(rho, k))
+        sim = figures()["sim"]
+        self.assertEqual({k[2] for k in sim if k[0] != "off"}, {0.0, 0.9, 0.99})
+        for key in {k[:2] for k in sim if k[0] != "off"}:
+            at = [next(r for r in sim[(*key, rho)]["rates"]["d_moved"] if r["c"] == 0.98)["rate"]
+                  for rho in (0.0, 0.9, 0.99)]
+            self.assertLess(at[0], 0.15, key)
+            self.assertGreater(at[1], 0.55, key)
+            self.assertGreater(at[2], 0.80, key)
+        row = next(line for line in output().splitlines() if line.startswith("| c2 | F's block SD |")
+                   and line.count("|") == 7)
+        self.assertRegex(row.split("|")[4], r"^ \d+\.\d\d % to \d+\.\d\d % \(0\.0\d\d\) $")
+        self.assertIn("none of it is registered; the union bound is what holds", output())
+
+
+class TheTracking(unittest.TestCase):
+    """tracked() and whole() against a repository made here, in each state git can hold a record in."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="r-tracking-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        for patch in (mock.patch.dict(os.environ, env, clear=True), mock.patch.object(R, "ROOT", self.root)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.git("init", "-q")
+        (self.root / "run").mkdir()
+        self.write("run/a.json", "{}")
+        self.write("run/b.json", "[]")
+        self.git("add", "run")
+        self.git("commit", "-q", "-m", "records")
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+
+    def write(self, rel: str, what: str):
+        (self.root / rel).write_text(what)
+
+    def refused(self, why: str, rel: str = "run/a.json"):
+        with self.assertRaisesRegex(R.Refused, why):
+            R.tracked([rel])
+
+    def test_committed_and_untouched_passes(self):
+        R.tracked(["run/a.json", "run/b.json"])
+        R.whole("run")
+
+    def test_an_edit_staged_or_not(self):
+        self.write("run/a.json", "{ }")
+        self.refused("run/a.json: not as HEAD holds it")
+        self.git("add", "run/a.json")
+        self.refused("run/a.json: not as HEAD holds it")
+
+    def test_a_file_head_does_not_hold(self):
+        self.write("run/c.json", "{}")
+        self.refused("run/c.json: not tracked", "run/c.json")
+        self.git("add", "run/c.json")                       # staged, not committed
+        self.refused("run/c.json: not as HEAD holds it", "run/c.json")
+
+    def test_a_file_out_of_the_index_or_gone(self):
+        self.git("rm", "-q", "--cached", "run/a.json")
+        self.refused("run/a.json: not tracked")
+        (self.root / "run/a.json").unlink()
+        self.refused("run/a.json: missing")
+
+    def test_the_directory_holds_heads_records_and_no_other(self):
+        self.write("run/c.json", "{}")
+        with self.assertRaisesRegex(R.Refused, "not the records HEAD holds there: run/c.json"):
+            R.whole("run")
+        (self.root / "run/c.json").unlink()
+        (self.root / "run/b.json").unlink()
+        with self.assertRaisesRegex(R.Refused, "not the records HEAD holds there: run/b.json"):
+            R.whole("run")
+        (self.root / "none").mkdir()
+        with self.assertRaisesRegex(R.Refused, "none held"):
+            R.whole("none")
+
+    def test_no_answer_from_git_stops_it(self):
+        with mock.patch.object(R.subprocess, "run", side_effect=OSError("no such program")):
+            self.refused("git ls-files did not run")
+        shutil.rmtree(self.root / ".git")
+        self.write(".git", "gitdir: /nonexistent\n")           # and no repository above is asked instead
+        self.refused("git ls-files failed")
 
 
 class TheRefusals(unittest.TestCase):
@@ -560,7 +844,7 @@ class TheRefusals(unittest.TestCase):
     def load(self):
         return R.load(R.RUN_I, (self.ARM,), 1)
 
-    def changed(self, edit):
+    def changed(self, edit, arm: str | None = None):
         plain = json.loads
 
         def loads(s, *a, **k):
@@ -570,7 +854,7 @@ class TheRefusals(unittest.TestCase):
             return d
         R.prompts()
         with mock.patch.object(R.json, "loads", loads):
-            return self.load()
+            return R.load(R.RUN_I, (arm or self.ARM,), 1)
 
     def test_the_record_as_committed_loads(self):
         self.assertEqual(len(self.load()[self.ARM][0]), 100)
@@ -586,27 +870,41 @@ class TheRefusals(unittest.TestCase):
             with self.assertRaisesRegex(R.Refused, why):
                 self.changed(edit)
 
-    def test_a_missing_or_modified_record_stops_it(self):
-        with self.assertRaisesRegex(R.Refused, "missing"):
-            R.load(R.RUN_I, (self.ARM,), 7)
-        rel = f"{R.RUN_I}/sq1/{self.ARM}__rep0.json"
-        with mock.patch.object(R.PP, "untracked_or_modified", lambda d: [rel]):
-            with self.assertRaisesRegex(R.Refused, "not tracked, or modified"):
-                self.load()
-        with mock.patch.object(R.PP, "untracked_or_modified", lambda d: [d + "/beside.json"]):
-            self.assertEqual(len(self.load()[self.ARM]), 1)
+    def test_a_row_without_a_field_stops_it(self):
+        fields = ("predicted_n", "predicted_ms", "finish_reason", "content", "reasoning_content", "timings",
+                  "draft_n", "draft_n_accepted", "t_start", "t_end")
+        self.assertEqual(sorted(R.ROW_HOLDS), sorted(fields))
+        for k in fields:
+            for edit in (lambda d, k=k: d["rows"][3].pop(k), lambda d, k=k: d["rows"][3].update({k: None})):
+                with self.assertRaisesRegex(R.Refused, f"has no {k}$"):
+                    self.changed(edit)
+        mtp = "spec-mtpe-n1-pr33778-mtp1207"
+        for k in ("draft_n", "draft_n_accepted"):
+            with self.assertRaisesRegex(R.Refused, rf"has no timings\.{k}$"):
+                self.changed(lambda d, k=k: d["rows"][3]["timings"].pop(k), mtp)
 
-    def test_a_modified_record_of_a_timing_alone_stops_it(self):
-        # the old file at depth 2 gives a time and no estimate
-        rel = f"{R.RUN_M}/sq1/spec-mtpe-n2-pr33778__rep0.json"
-        with mock.patch.object(R.PP, "untracked_or_modified", lambda d: [rel]):
-            with self.assertRaisesRegex(R.Refused, "not tracked, or modified"):
-                R.arm_runs(R.RUN_M)
+    def test_a_request_at_one_in_flight_without_its_draft_calls_stops_it(self):
+        with self.assertRaisesRegex(R.Refused, "draft calls"):
+            R.draft_calls([{"log_draft_calls": 3, "draft_n": 6}, {"log_draft_calls": None, "draft_n": 6}], 1)
+        self.assertEqual(R.draft_calls([{"log_draft_calls": None, "draft_n": 6}], 2), [3.0])
 
     def test_a_report_without_the_row_stops_it(self):
         with mock.patch.object(R, "M_REPORT", "analysis/d_report_d3_20261207_020901.md"):
             with self.assertRaisesRegex(R.Refused, "no one row"):
                 R.m_head()
+
+    def test_a_record_not_as_head_holds_it_gives_no_figure(self):
+        real = R.git
+        # a record of a time alone, and one Phase J's report reads for itself
+        for rel in (f"{R.RUN_M}/sq1/spec-mtpe-n2-pr33778__rep0.json", f"{R.RUN_J}/sq1/manifest.json"):
+            def lied(*args, stdin="", rel=rel):
+                out = real(*args, stdin=stdin)
+                if args[0] != "hash-object":
+                    return out
+                return "\n".join("0" * 40 if p == rel else h for p, h in zip(stdin.split("\n"), out.split()))
+            with mock.patch.object(R, "git", lied), mock.patch.object(R, "detector", side_effect=AssertionError):
+                with self.assertRaisesRegex(R.Refused, f"{re.escape(rel)}: not as HEAD holds it"):
+                    R.figures()
 
     def test_a_file_at_another_sha256_stops_it(self):
         for name, fn in (("ROWS_SHA", R.rows_record), ("BUILD_RECORD_SHA", R.rows_record),

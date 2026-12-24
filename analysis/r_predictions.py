@@ -6,8 +6,9 @@ Phase N's build, with the old file at depth 1, the new file at depths 1 and 2 an
 
 Every figure comes from committed records: the run records of Phases H, I, M, N and P, Phase J's run through
 analysis/j_report.py, D3's step table in analysis/d_report_d3_20261207_020901.md, docs/weights/p_rows.json
-and the build's dispatch thresholds (llama.cpp 4897f076, SOURCES). A record that is missing, untracked,
-modified or not as this reads it stops the script; nothing is filled in.
+and the build's dispatch thresholds (llama.cpp 4897f076, SOURCES). A record that is missing, not byte for byte
+what HEAD holds, or without a field this reads stops the script, as git giving no answer does; nothing is filled
+in.
 
 The families and the decision are functions (family_e, family_c, family_d, family_w, decision) for the
 phase's report to import, so that the report judges by the rules these figures were computed under.
@@ -22,6 +23,7 @@ import math
 import random
 import re
 import statistics as st
+import subprocess
 import sys
 from contextlib import redirect_stdout
 from functools import lru_cache
@@ -93,6 +95,8 @@ CASCADE_H = 8.0                                  # twelve arms if the square's e
 PILOT_ASSUMED_MIN = 20.0                         # this phase's pilot: an assumption, not a measurement
 TRUE_RATIOS = (0.90, 0.92, 0.94, 0.95, 0.955, 0.96, 0.965, 0.97, 0.975, 0.98, 0.985, 0.99, 1.00)
 SIM_TRIALS = 100_000
+SETTINGS_TRIALS = 20_000                         # the first draws of each, for the setting's shares
+RHOS = (0.0, 0.9, 0.99)                          # the two depth-1 arms' noise in flight: no record sets it
 W_C_TRUTHS = (0.96, 0.97, 0.98, 0.99, 1.00, 1.02, 1.05)            # old d1 / new d2, for W's rate
 D_C_TRUTHS = (0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00, 1.02, 1.05)  # the same, for D's rate where C moved
 D_OLD_GAINS = (1.00, 1.01, 1.02, 1.05)           # old d1 / baseline, for D's rate on the other branch
@@ -133,13 +137,45 @@ def need(ok: bool, why: str) -> None:
 
 
 # ------------------------------------------------------------------ reading ----
+def git(*args: str, stdin: str = "") -> str:
+    """git's answer about this tree; no answer is a refusal."""
+    try:
+        p = subprocess.run(["git", "-C", str(ROOT), *args], input=stdin, capture_output=True, text=True,
+                           timeout=300)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Refused(f"git {args[0]} did not run: {e}")
+    need(p.returncode == 0, f"git {args[0]} failed: {p.stderr.strip()[:200]}")
+    return p.stdout
+
+
 def tracked(paths: list[str]) -> None:
-    """Every path tracked and unmodified, and there."""
+    """Every path there, in the index, and byte for byte what HEAD holds: an untracked file, a staged new one
+    and an edit, staged or not, are each refused."""
     for rel in paths:
         need((ROOT / rel).is_file(), f"{rel}: missing")
-    for d in sorted({str(Path(p).parent) for p in paths}):
-        bad = set(PP.untracked_or_modified(d)) & set(paths)
-        need(not bad, f"{sorted(bad)[0] if bad else d}: not tracked, or modified")
+    if not paths:
+        return
+    index = set(git("ls-files", "-z", "--", *paths).split("\0"))
+    head = {}
+    for entry in git("ls-tree", "-r", "-z", "HEAD", "--", *paths).split("\0"):
+        if entry:
+            meta, name = entry.split("\t", 1)
+            head[name] = meta.split()[2]
+    got = git("hash-object", "--stdin-paths", stdin="".join(f"{x}\n" for x in paths)).split()
+    need(len(got) == len(paths), "git hash-object: not one hash a path")
+    for rel, blob in zip(paths, got):
+        need(rel in index, f"{rel}: not tracked")
+        need(head.get(rel) == blob, f"{rel}: not as HEAD holds it")
+
+
+def whole(rel_dir: str) -> None:
+    """The directory's .json files are those HEAD holds there, each as HEAD holds it: none gone, none more."""
+    held = {x for x in git("ls-tree", "-r", "-z", "--name-only", "HEAD", "--", rel_dir).split("\0")
+            if x.endswith(".json")}
+    there = {f.relative_to(ROOT).as_posix() for f in (ROOT / rel_dir).rglob("*.json")}
+    need(bool(held) and held == there, f"{rel_dir}: not the records HEAD holds there: "
+                                       f"{', '.join(sorted(held ^ there)[:3]) or 'none held'}")
+    tracked(sorted(there))
 
 
 def pinned(rel: str, sha: str) -> bytes:
@@ -159,8 +195,20 @@ def prompts() -> tuple[tuple[str, str], ...]:
     return out
 
 
-ROW_KEYS = ("tag", "predicted_n", "predicted_ms", "finish_reason", "content", "reasoning_content",
-            "n_reasoning_chars", "timings", "draft_n", "draft_n_accepted", "log_acc_per_pos", "t_start", "t_end")
+ROW_KEYS = ("tag", "predicted_n", "predicted_ms", "finish_reason", "content", "reasoning_content", "timings",
+            "draft_n", "draft_n_accepted", "log_acc_per_pos", "log_draft_calls", "t_start", "t_end")
+# what every row holds, and as what: a field that is not there would read as empty text or as no draft
+ROW_HOLDS = {"predicted_n": int, "predicted_ms": (int, float), "finish_reason": str, "content": str,
+             "reasoning_content": str, "timings": dict, "draft_n": int, "draft_n_accepted": int,
+             "t_start": (int, float), "t_end": (int, float)}
+DRAFT_TIMINGS = ("draft_n", "draft_n_accepted")          # the acceptance rule reads them, of an MTP arm
+
+
+def holds(r: dict, arm_name: str, rel: str) -> None:
+    for k, kind in ROW_HOLDS.items():
+        need(isinstance(r.get(k), kind) and not isinstance(r.get(k), bool), f"{rel}: {r.get('tag')} has no {k}")
+    for k in DRAFT_TIMINGS if arm_name.startswith("spec-") else ():
+        need(isinstance(r["timings"].get(k), int), f"{rel}: {r.get('tag')} has no timings.{k}")
 
 
 def load(run: str, arms: tuple[str, ...], blocks: int) -> dict[str, list[list[dict]]]:
@@ -178,6 +226,8 @@ def load(run: str, arms: tuple[str, ...], blocks: int) -> dict[str, list[list[di
             rows = d.get("rows") or []
             need(sorted(r.get("tag") for r in rows) == tags, f"{rel}: not every prompt once")
             need(all(r.get("attempt") == 1 for r in rows), f"{rel}: a request resent")
+            for r in rows:
+                holds(r, a, rel)
             out[a].append([{k: r.get(k) for k in ROW_KEYS} for r in rows])
     return out
 
@@ -357,7 +407,7 @@ def balance(rows: list[list[str]]) -> dict:
 # ------------------------------------------------------------------ time ----
 def arm_runs(run: str) -> list[dict]:
     """q_predictions' arm-runs on the wall clock, from records every one tracked and unmodified."""
-    tracked([f.relative_to(ROOT).as_posix() for f in (ROOT / run / "sq1").glob("*__rep*.json")])
+    whole(f"{run}/sq1")
     return QP.arm_runs(ROOT / run)
 
 
@@ -745,28 +795,32 @@ def rate_given(event: list[bool], given: list[bool]) -> dict:
     return {"read": n / len(given), "n": n, "rate": k / n if n else None, "joint": k / len(given)}
 
 
+def tree_reads_d(c: bool, w: bool, eligible: dict[str, bool]) -> bool:
+    """Whether the decision turns on D here: what it returns differs with D's verdict."""
+    return decision(True, c, True, w, eligible) != decision(True, c, False, w, eligible)
+
+
 def conditional_rates(d: dict) -> dict:
-    """W's rate and D's in each branch, at the boundary of the null (the ratio exactly 0.98)."""
-    out = {"w": [], "d_moved": [], "d_other": [], "d_other_file": []}
+    """W's rate where C did not move; D's where C moved, and where C did not and the decision turns on D; and
+    the share of draws in which D is read in either place and shown: each at the boundary of the null (the
+    tested ratio exactly 0.98)."""
+    out = {"w": [], "d_moved": [], "d_other": [], "d_wrong": []}
     for c_true in W_C_TRUTHS:
         gains = {"new2": 1.3, "old1": 1.3 * c_true, "new1": 1.3 * c_true * NEAR}       # new1 / old1 = 0.98
         c, _, w, _ = verdicts_at(d, gains)
         out["w"].append({"c": c_true, **rate_given(w, [not x for x in c])})
-    for c_true in D_C_TRUTHS:
-        gains = {"new2": 1.3, "old1": 1.3 * c_true, "new1": 1.3 * NEAR}                # new1 / new2 = 0.98
-        c, dd, _, _ = verdicts_at(d, gains)
-        out["d_moved"].append({"c": c_true, **rate_given(dd, c)})
-    for g_old in D_OLD_GAINS:
-        for c_true in D_OLD_C:
-            gains = {"old1": g_old, "new2": g_old / c_true, "new1": g_old / c_true * NEAR}
-            c, dd, w, el = verdicts_at(d, gains)
-            # the decision tree reads D: C did not move, neither W's new file nor the old is taken, new1 is eligible
-            tree = [not c[i] and not (w[i] and el["new1"][i]) and not el["old1"][i] and el["new1"][i]
-                    for i in range(len(c))]
-            # the wider reading: C did not move and depth 1's file by W is not eligible
-            file_ = [not c[i] and not (el["new1"][i] if w[i] else el["old1"][i]) for i in range(len(c))]
-            out["d_other"].append({"g": g_old, "c": c_true, **rate_given(dd, tree)})
-            out["d_other_file"].append({"g": g_old, "c": c_true, **rate_given(dd, file_)})
+    reads = {(w, o, a, b): tree_reads_d(False, w, {"old1": o, "new1": a, "new2": b})
+             for w in (False, True) for o in (False, True) for a in (False, True) for b in (False, True)}
+    moved = [(None, c, {"new2": 1.3, "old1": 1.3 * c, "new1": 1.3 * NEAR}) for c in D_C_TRUTHS]   # new1 / new2
+    other = [(g, c, {"old1": g, "new2": g / c, "new1": g / c * NEAR}) for g in D_OLD_GAINS for c in D_OLD_C]
+    for g_old, c_true, gains in moved + other:
+        c, dd, w, el = verdicts_at(d, gains)
+        turns = [not ci and reads[wi, o, a, b]
+                 for ci, wi, o, a, b in zip(c, w, el["old1"], el["new1"], el["new2"])]
+        if g_old is None:
+            out["d_moved"].append({"c": c_true, **rate_given(dd, c)})
+        out["d_other"].append({"g": g_old, "c": c_true, **rate_given(dd, turns)})
+        out["d_wrong"].append(sum(x and (ci or t) for x, ci, t in zip(dd, c, turns)) / len(dd))
     return out
 
 
@@ -846,8 +900,7 @@ def figures() -> dict:
               {"d": ("new1", "new2"), "e_new1": ("new1", "base"), "e_new2": ("new2", "base")}.items()}
     v["h"] = {"stock": estimate(hdata, "spec-mtpe-n1", "spec-mtpe-n2", h_gone),
               "33778": estimate(hdata, "spec-mtpe-n1-pr33778", "spec-mtpe-n2-pr33778", h_gone)}
-    tracked([f"{RUN_J}/sq1/{f.name}" for f in sorted((ROOT / RUN_J / "sq1").glob("*.json"))
-             if "__rep" in f.name or f.name == "manifest.json"])
+    whole(RUN_J)
     jd = JR.load(ROOT / RUN_J)
     need(not jd["material"] and not jd["problems"], f"{RUN_J}: Phase J's report gives no verdicts")
     tab = JR.table(jd["attempts"])
@@ -871,9 +924,11 @@ def figures() -> dict:
 
     vm_c = scaled(v["m"]["c"], "M, old d1 / new d2")
     vi_d = scaled(v["i"]["d"], "I, new d1 / new d2")
+    vm_d = scaled(v["m"]["d"], "M, new d1 / new d2")
     vm_w = scaled(v["m"]["w"], "M, new d1 / old d1")
     v["kept"] = kept
-    v["var"] = {"off": {"c": [vm_c, vi_d], "d": [vm_c, vi_d], "w": [vm_w, vm_c, vi_d]}}
+    # each comparison's variance from the records that ran its two arms
+    v["var"] = {"off": {"c": [vm_c], "d": [vi_d, vm_d], "w": [vm_w]}}
     for c in ("c2", "c4"):
         sd = v["f"][c]["sd"]
         main = {"name": "F's block SD", "se": sd / math.sqrt(SUB_BLOCKS), "df": SUB_BLOCKS - 1, "sd": sd}
@@ -953,6 +1008,7 @@ def floors(idata: dict, hdata: dict, mn: dict) -> dict:
 
     def share(data, a):
         rows = [r for block in data[a] for r in block if r["tag"] in tags]
+        need(all(r["reasoning_content"] for r in rows), f"{a}: the floors are said to be from thinking on")
         dn = sum(r["draft_n"] for r in rows)
         need(dn > 0, f"{a}: nothing drafted over the pilot's prompts")
         return sum(r["draft_n_accepted"] for r in rows) / dn
@@ -962,16 +1018,19 @@ def floors(idata: dict, hdata: dict, mn: dict) -> dict:
 
 
 def kn_evidence(data: dict, arms: tuple[str, ...]) -> dict:
-    """Pairs of arm and prompt, and those whose text was not the same in every block."""
-    pairs = differ = 0
+    """Pairs of arm and prompt, those whose text was not the same in every block, and how many of the
+    requests have reasoning text."""
+    pairs = differ = requests = reasoned = 0
     for a in arms:
         texts: dict = {}
         for rows in data[a]:
             for r in rows:
                 texts.setdefault(r["tag"], set()).add(NP.text(r))
+                requests += 1
+                reasoned += bool(r["reasoning_content"])
         pairs += len(texts)
         differ += sum(len(x) > 1 for x in texts.values())
-    return {"pairs": pairs, "differ": differ}
+    return {"pairs": pairs, "differ": differ, "requests": requests, "reasoned": reasoned}
 
 
 def d3_steps() -> dict[str, dict]:
@@ -989,22 +1048,37 @@ def d3_steps() -> dict[str, dict]:
     return out
 
 
+def draft_calls(rows: list[dict], level: int) -> list[float]:
+    """Each request's draft calls, the weight of its acceptance by position: the log's count at one in flight;
+    at two and four, where the log gives none, its drafted tokens over two (a call at depth 2 drafts two)."""
+    if level > 1:
+        return [r["draft_n"] / 2 for r in rows]
+    need(all(isinstance(r["log_draft_calls"], int) and r["log_draft_calls"] > 0 for r in rows),
+         "a request at one in flight without the log's count of draft calls")
+    return [r["log_draft_calls"] for r in rows]
+
+
 def step_model(v: dict, pdata: dict) -> dict:
-    """Depth 1 in flight, which no run measured: tokens a step from P's acceptance by draft position, step
-    cost from P's gain at each level and D3's ratio of depth 1's step cost to depth 2's at one in flight.
-    Depth 1's cost may grow with the level as depth 2's did in P, or not at all: the two ends."""
+    """Depth 1 in flight, which no run measured: tokens a step from P's acceptance by draft position, pooled
+    over its requests (each weighted by its draft calls, as P's report's tokens a step pools them), step cost
+    from P's gain at each level and D3's ratio of depth 1's step cost to depth 2's at one in flight. Depth 1's
+    cost may grow with the level as depth 2's did in P, or not at all: the two ends."""
     mtp = NP.arm("qwen4", 2)
     d3 = d3_steps()
     k = d3["spec-mtpe-n1"]["cost"] / d3["spec-mtpe-n2"]["cost"]
     gain = {1: v["t2"]["g"], 2: v["f"]["c2"]["g"], 4: v["f"]["c4"]["g"]}
     out = {"d3": d3, "k": k, "levels": {}}
     for level, suffix in ((1, ""), (2, "-c2"), (4, "-c4")):
-        pos = [r["log_acc_per_pos"] for rows in pdata[mtp + suffix] for r in rows]
-        need(all(isinstance(x, list) and len(x) == 2 for x in pos), f"{mtp + suffix}: acceptance by position")
-        r1, r2 = st.fmean(x[0] for x in pos), st.fmean(x[1] for x in pos)
-        t1, t2 = 1 + r1, 1 + r1 + r2
-        c2 = t2 / gain[level]
+        rows = [r for block in pdata[mtp + suffix] for r in block]
+        need(all(isinstance(r["log_acc_per_pos"], list) and len(r["log_acc_per_pos"]) == 2
+                 and all(isinstance(x, float) for x in r["log_acc_per_pos"]) for r in rows),
+             f"{mtp + suffix}: acceptance by position")
+        calls = draft_calls(rows, level)
+        r1, r2 = (sum(r["log_acc_per_pos"][i] * n for r, n in zip(rows, calls)) / sum(calls) for i in (0, 1))
+        c2 = (1 + r1 + r2) / gain[level]
         out["levels"][level] = {"r1": r1, "r2": r2, "gain": gain[level], "c2": c2}
+        if level == 1:
+            out["tokens_a_step"] = sum(r["predicted_n"] - 1 for r in rows) / sum(calls)
     c21 = out["levels"][1]["c2"]
     old_new = 1 / v["m"]["w"]["g"]
     for level, x in out["levels"].items():
@@ -1015,6 +1089,14 @@ def step_model(v: dict, pdata: dict) -> dict:
         x["old1"] = [g * old_new for g in x["new1"]]
         x["c"] = [g * old_new for g in x["d"]]
     return out
+
+
+def in_flight(sd: float, rho: float) -> list[list[float]]:
+    """The covariance of old d1's, new d1's and new d2's contrasts to the baseline in flight: each arm's noise
+    of variance sd^2 / 2, the two depth-1 arms' correlated rho. At 0 every contrast has SD sd; C and D keep it
+    at any rho, and W's is sqrt(1 - rho) times it."""
+    v = sd ** 2 / 2
+    return [[2 * v, (1 + rho) * v, v], [(1 + rho) * v, 2 * v, v], [v, v, 2 * v]]
 
 
 def simulate(v: dict, mdata: dict, idata: dict, mn: dict, m_gone: set, i_gone: set) -> dict:
@@ -1031,22 +1113,21 @@ def simulate(v: dict, mdata: dict, idata: dict, mn: dict, m_gone: set, i_gone: s
         # I has no old file: old d1 as new d1 less an independent difference with M's new d1 / old d1 spread
         return [[s2[0][0] + w, s2[0][0], s2[0][1]], [s2[0][0], s2[0][0], s2[0][1]], [s2[1][0], s2[1][0], s2[1][1]]]
 
-    terms = {("off", "M"): [(sp_m, v["kept"]), (sb_m, SUB_BLOCKS)],
-             ("off", "I, with M's new d1 / old d1"): [
+    terms = {("off", "M", None): [(sp_m, v["kept"]), (sb_m, SUB_BLOCKS)],
+             ("off", "I, with M's new d1 / old d1", None): [
                  (with_old(covariance([x[0] for x in i2]), wp), v["kept"]),
                  (with_old(covariance([x[1] for x in i2]), wb), SUB_BLOCKS)]}
     for c in ("c2", "c4"):
         for var in v["var"][c]["c"]:
-            per_arm = var["sd"] ** 2 / 2         # independent noise of each arm: every contrast has this SD
-            s = [[2 * per_arm if i == j else per_arm for j in range(3)] for i in range(3)]
-            terms[(c, var["name"])] = [(s, SUB_BLOCKS)]
+            for rho in RHOS:
+                terms[(c, var["name"], rho)] = [(in_flight(var["sd"], rho), SUB_BLOCKS)]
     out = {}
     for key, t in terms.items():
-        d = draws(f"{SEED}-sim-{key[0]}-{key[1]}", t, SIM_TRIALS)
+        d = draws(f"{SEED}-sim-{'-'.join(map(str, key))}", t, SIM_TRIALS)
         # the simulator's own check: at the boundary (D and W both 0.98) the unconditional rates are nominal
         _, dd, w, _ = verdicts_at(d, {"old1": 1.3, "new1": 1.3 * NEAR, "new2": 1.3})
-        out[key] = {"draws": d, "rates": conditional_rates(d), "uncond_w": sum(w) / SIM_TRIALS,
-                    "uncond_d": sum(dd) / SIM_TRIALS}
+        out[key] = {"draws": {k: x[:SETTINGS_TRIALS] for k, x in d.items()}, "rates": conditional_rates(d),
+                    "uncond_w": sum(w) / SIM_TRIALS, "uncond_d": sum(dd) / SIM_TRIALS}
     return out
 
 
@@ -1063,7 +1144,7 @@ def predictions(v: dict) -> dict:
     chain_c = {"name": "I x M", "g": i["d"]["g"] * old_new_m, "se": math.hypot(i["d"]["se"], m["w"]["se"]),
                "allow": mi}
     c_centres = [centre("M direct", m["c"]), chain_c]
-    d_centres = [centre("I", i["d"])]
+    d_centres = [centre("I", i["d"]), centre("M", m["d"])]
     w_centres = [centre("M", m["w"])] + [centre(f"J at {lv:,} tokens", x) for lv, x in v["j"].items()]
     for c in CONDITIONS:
         var = v["var"][c]
@@ -1181,7 +1262,7 @@ def print_time(v: dict) -> None:
           f"arm-runs summing to {g['spans']:.3f}, the rest {g['rest']:.3f} min an arm-run. A block here is the "
           "eight blocks' first request to their last answer, over eight.")
     it, mt, mn = t["i"], t["m"], m_names()
-    print(f"- Depth 1's arm-run over depth 2's: Phase I (new file, cap 2,048) {it[mn['new1']]:.3f} over "
+    print(f"- Depth 1's arm-run over depth 2's, both with thinking on: Phase I (new file, cap 2,048) {it[mn['new1']]:.3f} over "
           f"{it[mn['new2']]:.3f}, {f['i']:.3f}, the factor used; Phase M (cap 512) {mt[mn['new1']]:.3f} over "
           f"{mt[mn['new2']]:.3f}, {f['m_new']:.3f}, on the new file and {mt['spec-mtpe-n1-pr33778']:.3f} over "
           f"{mt['spec-mtpe-n2-pr33778']:.3f}, {f['m_old']:.3f}, on the old. Applying a one-in-flight factor at two "
@@ -1230,82 +1311,111 @@ def print_precision(v: dict) -> None:
           f"scaled to {v['kept']} prompts (100 less P's left out) and {SUB_BLOCKS} sub-blocks:\n")
     print("| variance stand-in | per-prompt variance | per-block variance | SE | bound's distance |")
     print("|---|---|---|---|---|")
-    for x in v["var"]["off"]["w"]:
+    off = v["var"]["off"]
+    for x in [*off["c"], *off["d"], *off["w"]]:
         print(f"| {x['name']} | {x['var_p']:.3g} | {x['var_b']:.3g} | {x['se']:.5f} | "
               f"{pct(half_width(x['se'], x['df']))} |")
     print(f"\nContext, thinking on, one in flight: Phase H's old file depth 1 over depth 2, "
           f"{v['h']['stock']['g']:.4f} on the stock build and {v['h']['33778']['g']:.4f} on #33778's, SE "
           f"{v['h']['stock']['se']:.5f} and {v['h']['33778']['se']:.5f} over 100 prompts and 6 blocks.\n")
-    for title, prob, fam in (("C or D shows more than 2 % slower", p_slower, "c"),
-                             ("W shows not more than 2 % slower", p_not_slower, "w")):
-        cols = [(c, x) for c in CONDITIONS for x in v["var"][c][fam]]
+    print("Each comparison's thinking-off variance is that of the records that ran its two arms: C's is M's alone "
+          "(I ran no old file), D's I's and M's, W's M's. In flight no record ran the two arms that C, D or W "
+          "compares: F's block SD stands for each, and for W it is the value at uncorrelated noise, its largest "
+          "under a correlation of 0 or more.\n")
+    in_flight_cols = {fam: [(f"{c}: {x['name']}", x) for c in ("c2", "c4") for x in v["var"][c][fam]]
+                      for fam in ("c", "w")}
+    for title, prob, cols in (
+            ("C or D shows more than 2 % slower", p_slower,
+             [(f"off, C: {x['name']}", x) for x in off["c"]] + [(f"off, D: {x['name']}", x) for x in off["d"]]
+             + in_flight_cols["c"]),
+            ("W shows not more than 2 % slower", p_not_slower,
+             [(f"off: {x['name']}", x) for x in off["w"]] + in_flight_cols["w"])):
         print(f"The probability that {title}, at a true ratio:\n")
-        print("| true ratio | " + " | ".join(f"{c}: {x['name']}" for c, x in cols) + " |")
+        print("| true ratio | " + " | ".join(label for label, _ in cols) + " |")
         print("|---|" + "---|" * len(cols))
         for r in TRUE_RATIOS:
             print(f"| {r:.3f} | " + " | ".join(f"{prob(r, x['se'], x['df']):.3f}" for _, x in cols) + " |")
         print()
 
 
+def combined_bound() -> tuple[float, float]:
+    """C's, D's and W's one-sided levels at a condition and E's over its three arms: per condition, and over
+    the three."""
+    per = 3 * (1 - C_LEVEL) / 2 + 3 * (1 - E_LEVEL) / 2
+    return per, len(CONDITIONS) * per
+
+
 def print_sim(v: dict) -> None:
     print("## The D and W simulations\n")
     print(f"{SIM_TRIALS:,} draws of each stand-in: each comparison's estimation error, and its standard error "
           "from a draw of the sample covariance. Thinking off takes Phase M's covariance of the three MTP arms' "
-          "log ratios to the baseline, over prompts and over blocks; in flight each arm has independent noise, so "
-          "that every contrast has the stand-in's SD. W is read where C did not move; D where C moved, and on "
-          "the other branch where C did not move and depth 1's file by W is not eligible. Each rate is at the "
-          "null's boundary, the tested ratio exactly 0.98. The nominal rate is 1.67 %.\n")
+          "log ratios to the baseline, over prompts and over blocks; its second stand-in takes I's for the new "
+          "file's arms, and old d1 as new d1 plus an independent difference of M's new d1 / old d1 spread. No "
+          "record ran the two files' depth-1 arms in flight, so "
+          "nothing says how the noise of the two depth-1 arms goes together: each arm's noise has the stand-in's "
+          "variance over two, and the two depth-1 arms' is taken at correlations "
+          + ", ".join(f"{x:g}" for x in RHOS[:-1]) + f" and {RHOS[-1]:g}: a rate there is given from its least to "
+          "its most over these, not as one number. W is read where C did not move; D "
+          "where C moved, and on the other branch where the decision turns on it. Each rate is at the null's "
+          "boundary, the tested ratio exactly 0.98. The nominal rate is 1.67 %. The unconditional rates do not "
+          "depend on the correlation: their spread over it is the draws' own noise.\n")
+    groups: dict = {}
+    for (c, name, _), x in v["sim"].items():
+        groups.setdefault((c, name), []).append(x)
     print("| condition | stand-in | W unconditional | D unconditional |")
     print("|---|---|---|---|")
-    for (c, name), x in v["sim"].items():
-        print(f"| {c} | {name} | {pct(x['uncond_w'])} | {pct(x['uncond_d'])} |")
+    for (c, name), xs in groups.items():
+        print(f"| {c} | {name} | {spread([x['uncond_w'] for x in xs])} | {spread([x['uncond_d'] for x in xs])} |")
     for key, title in (("w", "W, given C did not move"), ("d_moved", "D, given C moved")):
         print(f"\n{title}, at each true ratio of old d1 over new d2: the rate, and in brackets the share of draws "
               "in which the comparison is read (a dash below 1 in 100).\n")
         truths = [r["c"] for r in next(iter(v["sim"].values()))["rates"][key]]
         print(f"| condition | stand-in | {' | '.join(f'{t:.2f}' for t in truths)} |")
         print("|---|---|" + "---|" * len(truths))
-        for (c, name), x in v["sim"].items():
-            print(f"| {c} | {name} | " + " | ".join(share(r) for r in x["rates"][key]) + " |")
-    print("\nD where C did not move and depth 1's file by W is not eligible. It takes an old file whose arm is not "
-          "eligible, so the truths put its gain at or near 1.01; at P's gains this is not reached. The largest rate "
-          "over the true ratios of old d1 over new d2 in "
-          f"{', '.join(f'{x:.2f}' for x in D_OLD_C)}, with its share:\n")
-    print("| condition | stand-in | " + " | ".join(f"old d1's gain {g:.2f}" for g in D_OLD_GAINS) + " |")
-    print("|---|---|" + "---|" * len(D_OLD_GAINS))
-    for (c, name), x in v["sim"].items():
-        cells = [share(most([r for r in x["rates"]["d_other_file"] if r["g"] == g])) for g in D_OLD_GAINS]
-        print(f"| {c} | {name} | " + " | ".join(cells) + " |")
-    tree = max(r["n"] for x in v["sim"].values() for r in x["rates"]["d_other"])
-    print(f"\nThe decision tree consults D on that branch only when W's new file is not taken, the old file is "
-          f"not eligible and the new one at depth 1 is. That happened in at most {tree} of {SIM_TRIALS:,} draws at "
-          "any truth and stand-in above: an old file too slow to be eligible beside a new depth 1 that is eligible, "
-          "while W does not show the new file not slower, is close to a contradiction.")
+        for (c, name), xs in groups.items():
+            print(f"| {c} | {name} | "
+                  + " | ".join(share([x["rates"][key][j] for x in xs]) for j in range(len(truths))) + " |")
+    reached = max(r["n"] for x in v["sim"].values() for r in x["rates"]["d_other"])
+    need(reached == 0, f"{reached} draws reach D on the branch where C did not move: this text says none does")
+    print("\n**D on the other branch.** Where C did not move, the decision turns on D only when W's new file is "
+          "not taken, the old file is not eligible and the new one is at depth 1 and at depth 2. No draw got "
+          "there, under any "
+          "stand-in or correlation: not at any true ratio above, nor with old d1's gain over no speculation at "
+          f"{', '.join(f'{g:.2f}' for g in D_OLD_GAINS)} and old d1 over new d2 at "
+          f"{', '.join(f'{x:.2f}' for x in D_OLD_C)}. There is no rate for that branch.")
     one, e_one = (1 - C_LEVEL) / 2, (1 - E_LEVEL) / 2
-    bound = 3 * one + 3 * e_one
+    per, total = combined_bound()
     print(f"\n**The combined bound.** C, D and W err in their tested direction at most {pct(one)} each per "
-          f"condition and E at most {pct(3 * e_one)} over the condition's three arms: {pct(bound)} per condition, "
-          f"{pct(3 * bound, 1)} over three. It is a union over unconditional events, each at most its nominal "
-          "rate whether the comparison is read or not, so a conditional rate above nominal does not enter it. The "
-          "simulated rates beside it, the largest over the truths above, among those at which the comparison is "
-          "read in 1 draw in 100 or more, with that share; then the largest share of draws in which the "
-          "comparison is both read and wrong. D's largest conditional rates are where C moves in few draws; the "
-          "share with both stays near the nominal rate:\n")
-    print("| condition | stand-in | W given C did not move | D given C moved | D where depth 1's file is not eligible "
-          "| D read and wrong | W read and wrong |")
-    print("|---|---|---|---|---|---|---|")
-    for (c, name), x in v["sim"].items():
-        r = x["rates"]
-        print(f"| {c} | {name} | {share(most(r['w']))} | {share(most(r['d_moved']))} | "
-              f"{share(most(r['d_other_file']))} | "
-              f"{pct(max(y['joint'] for y in r['d_moved'] + r['d_other_file']))} | "
-              f"{pct(max(y['joint'] for y in r['w']))} |")
+          f"condition and E at most {pct(3 * e_one)} over the condition's three arms: {pct(per)} per condition, "
+          f"{pct(total, 1)} over three. It is a union over unconditional events, each at most its nominal rate "
+          "whether the comparison is read or not, so a conditional rate above nominal does not enter it. The "
+          "simulated rates beside it: each conditional rate the largest over the true ratios above at which the "
+          "comparison is read in 1 draw in 100 or more, with that share; then the largest share of draws in which "
+          "the comparison is read and wrong, D's on either branch. A range is over the correlations. In flight, D's "
+          "rate given C moved rises with the correlation, towards every draw as it nears 1: its range is no bound "
+          "and none of it is registered; the union bound is what holds:\n")
+    print("| condition | stand-in | W given C did not move | D given C moved | D read and wrong "
+          "| W read and wrong |")
+    print("|---|---|---|---|---|---|")
+    for (c, name), xs in groups.items():
+        print(f"| {c} | {name} | {share([most(x['rates']['w']) for x in xs])} | "
+              f"{share([most(x['rates']['d_moved']) for x in xs])} | "
+              f"{spread([max(x['rates']['d_wrong']) for x in xs])} | "
+              f"{spread([max(y['joint'] for y in x['rates']['w']) for x in xs])} |")
     print()
 
 
-def share(r: dict | None) -> str:
-    """A conditional rate with the share of draws it is over; a dash where that share is under 1 in 100."""
-    return "-" if r is None or r["rate"] is None or r["read"] < 0.01 else f"{pct(r['rate'])} ({r['read']:.3f})"
+def spread(values: list[float]) -> str:
+    """One percentage where the values print alike, else the least to the most."""
+    lo, hi = pct(min(values)), pct(max(values))
+    return lo if lo == hi else f"{lo} to {hi}"
+
+
+def share(rows: list[dict | None]) -> str:
+    """One truth's conditional rate, at each correlation: its spread, and the share of draws it is over; a
+    dash where no correlation reads the comparison in 1 draw in 100."""
+    got = [r for r in rows if r is not None and r["rate"] is not None and r["read"] >= 0.01]
+    return "-" if not got else f"{spread([r['rate'] for r in got])} ({max(r['read'] for r in got):.3f})"
 
 
 def most(rows: list[dict]) -> dict | None:
@@ -1412,7 +1522,7 @@ def print_floors(v: dict) -> None:
     f = v["floors"]
     print("## The pilot's acceptance floors\n")
     print(f"Over each arm's first {NP.PILOT_PROMPTS} prompts, half of the acceptance the same file and depth had "
-          "over them:\n")
+          "over them, in runs with thinking on:\n")
     print(f"- old file, depth 1: {NP.PILOT_ACCEPT_SHARE} x {f['old1']:.3f} = {NP.PILOT_ACCEPT_SHARE * f['old1']:.3f} "
           "(Phase H's #33778 depth-1 arm)")
     print(f"- new file, depth 1: {NP.PILOT_ACCEPT_SHARE} x {f['new1']:.3f} = {NP.PILOT_ACCEPT_SHARE * f['new1']:.3f} "
@@ -1436,10 +1546,10 @@ def print_predictions(v: dict) -> None:
                          ("new d1 / old d1", pr["w_centres"])):
         for x in group:
             print(f"| {label}: {x['name']} | {x['g']:.4f} | {x['se']:.5f} |")
-    print(f"| new d1 / new d2: M, not used by a range | {v['m']['d']['g']:.4f} | {v['m']['d']['se']:.5f} |")
     print(f"\nPhase M registered its head at depth 1 as {v['m_head']}, taken with both files' baselines; arm "
           f"against arm, which is what W compares and what the ranges use, it is {v['m']['w']['g']:.4f}.\n")
-    print("The step model for depth 1 in flight (acceptance by position from P, P's gain at the level, D3's step "
+    print("The step model for depth 1 in flight (acceptance by position from P, pooled over requests by their "
+          "draft calls, P's gain at the level, D3's step "
           f"cost of depth 1 over depth 2 at one in flight, {mod['d3']['spec-mtpe-n1']['cost']:.3f} / "
           f"{mod['d3']['spec-mtpe-n2']['cost']:.3f} = {mod['k']:.4f}; depth 1's cost either growing with the level "
           "as depth 2's did or not at all):\n")
@@ -1449,9 +1559,13 @@ def print_predictions(v: dict) -> None:
         print(f"| {level} | {x['r1']:.3f} | {x['r2']:.3f} | {x['gain']:.4f} | {x['c2']:.3f} | "
               f"{x['new1'][0]:.4f} to {x['new1'][1]:.4f} | {x['d'][0]:.4f} to {x['d'][1]:.4f} |")
     d3 = mod["d3"]
-    at_one = mod["levels"][1]["d"][0]
-    print(f"\nAt one in flight the model gives new d1 / new d2 {at_one:.4f} against {v['i']['d']['g']:.4f} "
-          f"(I) and {v['m']['d']['g']:.4f} (M). D3's depth-1 step cost grew "
+    x = mod["levels"][1]
+    at_one, i_d, m_d = x["d"][0], v["i"]["d"]["g"], v["m"]["d"]["g"]
+    print(f"\nAt one in flight 1 + r1 + r2 is {1 + x['r1'] + x['r2']:.4f}; the requests' tokens after the first "
+          f"over their draft calls, P's report's tokens a step, are {mod['tokens_a_step']:.4f}. There the model "
+          f"gives new d1 / new d2 {at_one:.4f} against {i_d:.4f} (I) and {m_d:.4f} (M): {pct(at_one / i_d - 1, 1)} "
+          f"and {pct(at_one / m_d - 1, 1)} above what was measured, as large as the 2 % margin that C and D test. "
+          "Nothing shows it nearer in flight, and no range adds an error for it. D3's depth-1 step cost grew "
           f"{d3['spec-mtpe-n1-c8']['cost'] / d3['spec-mtpe-n1']['cost']:.3f} times from one to eight in flight, its "
           f"depth 2's {d3['spec-mtpe-n2-c4']['cost'] / d3['spec-mtpe-n2']['cost']:.3f} times from one to four.\n")
     print("| condition | comparison | range | rounded | probability of its verdict, least to most | outcome |")
@@ -1470,8 +1584,8 @@ def print_predictions(v: dict) -> None:
             names = "; ".join(sorted({f"{y['name']} {y['g']:.4f}" for y in x["centres"]}))
             print(f"| {c} | {KEY_TEXT[k]} | {names} | {rg(x['range'])} | {rounded(x['range'])} | "
                   f"{x['p_min']:.3f} | {E_WORDS[x['out']]} |")
-    print("\n| condition | setting | least share of draws, over every corner and stand-in | most frequent setting at "
-          "some corner |")
+    print(f"\n| condition | setting | least share of draws, over every corner, stand-in and correlation "
+          f"({SETTINGS_TRIALS:,} draws of each) | most frequent setting at some corner |")
     print("|---|---|---|---|")
     for c in CONDITIONS:
         x = pr["settings"][c]
@@ -1491,9 +1605,12 @@ def prediction_lines(v: dict) -> list[str]:
     pr = v["pred"]
     kn, kh = v["kn_p"], v["kn_h"]
     need(kn["differ"] == 0 and kh["differ"] == 0, "a text differed between blocks: nothing predicts the known negative")
+    need(kh["reasoned"] == kh["requests"] and kn["reasoned"] == 0,
+         "Phase H's arm did not run with thinking on, or P's thinking-off arms wrote reasoning text")
     out = [f"The known negative holds over the four thinking-off arms. (P's thinking-off arms: {kn['differ']} of "
            f"{kn['pairs']} pairs of arm and prompt differed over {BLOCKS_P} blocks; Phase H's #33778 depth-1 arm on "
-           f"the old file: {kh['differ']} of {kh['pairs']} over {BLOCKS_H}. The old file has not run on this build.)"]
+           f"the old file, which ran with thinking on: {kh['differ']} of {kh['pairs']} over {BLOCKS_H}. The old file "
+           "has not run on this build.)"]
 
     faster = [(c, k) for c in CONDITIONS for k, x in pr["e"][c].items() if x["out"] == "shown"]
     rest = [(c, k) for c in CONDITIONS for k in pr["e"][c] if (c, k) not in faster]
@@ -1534,7 +1651,8 @@ def prediction_lines(v: dict) -> list[str]:
 
 def print_inputs() -> None:
     print("## Inputs\n")
-    print(f"- Run records, each tracked and unmodified, every prompt once at its first attempt in every arm-run: "
+    print(f"- Run records, each as HEAD holds it, every prompt once at its first attempt in every arm-run, with "
+          "every field read: "
           f"`{RUN_P}`, `{RUN_N}`, `{RUN_I}`, `{RUN_M}`, `{RUN_H}`; `{RUN_J}` through analysis/j_report.py.")
     print(f"- `{PROMPTS}`, `{ROWS}` and `{BUILD_RECORD}`, each at its sha256.")
     print(f"- `{D3_REPORT}`, its step table; `{M_REPORT}`, its head at depth 1; `{NP_OUTPUT}`, the pilot floor "
