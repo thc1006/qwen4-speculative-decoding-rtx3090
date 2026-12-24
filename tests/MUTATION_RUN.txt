@@ -1,40 +1,39 @@
 The last full mutation run, MUTATE_JOBS=4 python3 tests/mutate.py, on commit
-ed0175e0db8d8206aadba889f58b534f3c795253, from 2026-12-24T04:01:34+08:00 to 2026-12-24T05:59:34+08:00, with
-TMPDIR outside the tree and PYTHONDONTWRITEBYTECODE=1. Its verdict line:
+7a3594b80f7668f4bdb80b6571468004cc031510, from 2026-12-24T10:11:42+08:00 to 2026-12-24T12:18:02+08:00, with
+TMPDIR outside the tree and PYTHONDONTWRITEBYTECODE=1. Its verdict lines:
 
-3726 mutations, 0 problems
+SURVIVED QH73 the control does not compare the two arm-runs' texts
+4022 mutations, 1 problems
 
 It printed no CONTROL line.
 
-A run of the same command without MUTATE_JOBS (six workers on this host), started 2026-12-24T03:25:48+08:00,
-reached the 24 GB memory cap every heavy run here has and was killed by the OOM killer before a verdict.
+83882883665c26c7a111ec8830f2666dab4b1e34 changes tests/test_q_control.py alone, so that the test holding QH73
+also checks the reproducibility value the control prints. On it that module passes, and all 31 mutations that
+run one of its tests are caught; no mutation edits that file, and no other test module imports it. The full
+mutation run was not repeated.
 
-The whole suite, python3 -m unittest discover -q -s tests -t ., with TMPDIR unset, on the same commit:
+The whole suite, python3 -m unittest discover -q -s tests -t ., with TMPDIR unset, on 7a3594b:
 
-Ran 2775 tests in 5871.015s
+Ran 3023 tests in 6150.727s
 OK (skipped=2)
 
-The whole suite, python3 tests/run_parallel.py -j 3, with TMPDIR outside the tree, on the same commit:
+The whole suite, python3 tests/run_parallel.py -j 3, with TMPDIR outside the tree, on 7a3594b:
 
-Ran 2775 tests in 1680.526s
+Ran 3023 tests in 1864.797s
 OK (skipped=2)
 
-The same, in two worktrees of the same commit at once, each with a TMPDIR of its own and -j 2, from
-2026-12-24T05:59:34+08:00 to 2026-12-24T06:43:37+08:00:
+The same, in two worktrees of 8388288 at once, each with a TMPDIR of its own and -j 2, from 2026-12-24T12:23:38+08:00 to
+2026-12-24T13:11:38+08:00:
 
-Ran 2775 tests in 2603.231s
+Ran 3023 tests in 2844.999s
 OK (skipped=2)
 
-Ran 2775 tests in 2641.904s
+Ran 3023 tests in 2874.145s
 OK (skipped=2)
 
-Two runs at once at the default -j on 1f2833c094ed1122b61c4273d6b7484d65546ae7, started 2026-12-23 at
-15:53, exhausted this host's memory: the OOM killer fired, and both were then stopped by signal before a
-verdict.
+pyflakes analysis bench tests on 8388288 printed nothing and exited 0.
 
 The two skips are test_the_ancestry_is_a_clones, which needs a llama.cpp clone holding the builds, and
-test_g_more_is_its_scripts_output, which needs the built long prompts; a worktree holds neither. Run with
-LLAMA_CPP_CLONE on the main checkout's clone, and with the main checkout's bench/g_build/prompts_114688
-copied into the worktree for that one test, on the same commit, both passed.
-
-pyflakes analysis bench tests on ed0175e0db8d8206aadba889f58b534f3c795253 printed nothing and exited 0.
+test_g_more_is_its_scripts_output, which needs the built long prompts; a worktree holds neither. Run on 8388288
+with LLAMA_CPP_CLONE on the main checkout's clone and the main checkout's bench/g_build/prompts_114688 copied
+into the worktree, both passed.
