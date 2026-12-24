@@ -321,7 +321,9 @@ def manifest_want(arms: list[str], design: str, square_: bool, block: int | None
             "request_limits": {"all": NP.HANG_S}, "q_run": True, "q_design": design, "q_round": round_,
             "arm_sampling": {a: QPL.body_fields(a) for a in arms},
             "arm_draft_sampling": {a: QPL.arm_spec(a)["draft_sampling"] for a in arms},
-            "arm_env": {}, "llama_trace": False, "temperature": None, "seed": None}
+            "arm_env": {}, "llama_trace": False, "temperature": None, "seed": None,
+            "arm_concurrency": {a: 1 for a in arms}, "arm_ctx": {a: str(D.CTX) for a in arms},
+            "registered_tags": prompt_meta()[0]}
     if square_:
         want.update({"schedule_seed": QPL.Q.SEED, "order_mode": "williams", "repeats": len(QPL.blocks(design)),
                      "only_tags": None, "block": None, "schedule": QPL.blocks(design)})
@@ -335,9 +337,15 @@ def manifest_problems(man: dict, where: str, arms: list[str], design: str, squar
     """Every field of a manifest that differs from the registered run, the prompt file, the build and the model
     files aside (`material`)."""
     want = manifest_want(arms, design, square_, block, round_)
+    sb = man.get("server_bin") if isinstance(man.get("server_bin"), dict) else {}
+    # every arm the one build's binary and Qwen4's file, each as the manifest names it (`material` holds both)
+    want.update({"arm_server_bin": {a: sb.get(BUILD) for a in arms},
+                 "arm_target": {a: man.get("alt_target") for a in arms}})
     out = [f"{where} manifest {k} is {man.get(k)!r}, the registration {v!r}" for k, v in want.items()
            if man.get(k) != v]
-    sb = man.get("server_bin") if isinstance(man.get("server_bin"), dict) else {}
+    tags, listed = man.get("only_tags"), prompt_meta()[0]
+    if not square_ and not (isinstance(tags, list) and tags and all(t in listed for t in tags)):
+        out.append(f"{where} manifest only_tags is {tags!r}, not tags of the registered list")
     if set(sb) != {BUILD}:
         out.append(f"{where} manifest server_bin is {man.get('server_bin')!r}, not the one binary of {BUILD}")
     for k in ("n_build", "model2_suffix", "alt_target2", "p_run"):
@@ -455,12 +463,14 @@ def gates(run_dir: Path, att: list[dict]) -> tuple[list[str], list[str]]:
     if common:
         why.append(f"{common[1]} of {common[2]} first attempts answered do not count for one reason, "
                    f"'{common[0]}' (Phase D's \"Stopped runs\", per request)")
-    why += record_problems(run_dir, man)
+    why += record_problems(run_dir, man, material)
     return why + material, material
 
 
-def record_problems(run_dir: Path, man: dict) -> list[str]:
-    """Phase N's load checks of every arm-run's record, a record of every arm-run of the square among them."""
+def record_problems(run_dir: Path, man: dict, material: list[str]) -> list[str]:
+    """Phase N's load checks of every arm-run's record, a record of every arm-run of the square among them. A
+    server whose log names another file than Qwen4's is the run's files, as Phase N reads it: it goes in
+    `material`, which the known negatives' scoring reads, not in the list returned."""
     out = []
     keys = ("target_sha256", "target_files", "alt_target", "alt_target_files")
     f4 = man.get("alt_target")
@@ -489,8 +499,8 @@ def record_problems(run_dir: Path, man: dict) -> list[str]:
             for what, got in (("the model", ident.get("model_path")), ("its MTP draft context",
                                                                        ident.get("mtp_draft_model"))):
                 if got and not M.same_path(got, f4):
-                    out.append(f"{where} instance {srv.get('instance')}: its log names {what} {got!r}, not Qwen4's "
-                               f"file")
+                    material.append(f"{where} instance {srv.get('instance')}: its log names {what} {got!r}, not "
+                                    f"Qwen4's file")
         want = 1 if res.get("rows") else 0
         if res.get("max_client_requests_in_flight") != want:
             out.append(f"{where}: its client had {res.get('max_client_requests_in_flight')!r} requests in flight, not "
@@ -779,17 +789,23 @@ def p_margin(e: dict) -> float:
 
 
 def families(tab: dict, blocks: int, *, fallback: bool = False, failing: set | None = None,
-             n_texts: dict | None = None, units: list[str] | None = None, gated: list[str] | None = None) -> dict:
+             n_texts: dict | None = None, units: list[str] | None = None, gated: list[str] | None = None,
+             judged_by: dict | None = None) -> dict:
     """The known negatives and families G, R and D. A comparison is not judged when an arm it uses fails the
     crash rule (`failing`) or cannot be judged under KN1, or when too few prompts are kept; every verdict is
     withheld when the run is not the registered one (`gated`), KN1 fails, or KN2 fails or is not judged.
     `fallback` is the registered design's (6x6: arms 7 and 8 dropped, m 3, D1 alone at 95 %, prompts left out
-    for arms 1 to 6): `analyse` derives it from bench/q_plan.py's `design` and nothing else."""
+    for arms 1 to 6): `analyse` derives it from bench/q_plan.py's `design` and nothing else.
+    `judged_by` is the run's families, for a recomputation over fewer prompts (`without_collapsed`, asked only
+    where the run's verdicts stand): KN1, KN2 and the arms KN1 cannot judge are the run's, so no gate is judged
+    again."""
     failing = set(failing or ())
     units = units if units is not None else sorted({t for _, _, t in tab})
     gone = left_out(tab, T1_ARMS[:6] if fallback else T1_ARMS)
     gone_kn2 = left_out(tab, (ARM[1], ARM[2]))
     k1 = kn1(tab, blocks, units, [ARM[n] for n in ARM if not (fallback and ARM[n] in FALLBACK_DROP)])
+    if judged_by:
+        k1 = judged_by["KN1"]
     out_arms = set(k1["not_judged_arms"]) | failing
 
     def usable(*nums):
@@ -806,6 +822,8 @@ def families(tab: dict, blocks: int, *, fallback: bool = False, failing: set | N
         kn2["holds"] = contains_one(math.exp(kn2["lo"]), math.exp(kn2["hi"]))
     else:
         kn2["holds"] = None
+    if judged_by:
+        kn2 = judged_by["KN2"]
     withheld = bool(gated) or k1["failed"] or kn2["holds"] is not True
     k3 = ({"status": "not judged", "why": "arm 8 is dropped under the fallback", "judged": 0, "equal": 0}
           if fallback else kn3(tab, n_texts, blocks, units))
@@ -875,7 +893,7 @@ def report(fam: dict, crashes: dict | None = None, scores: list | None = None) -
     k1 = fam["KN1"]
     L.append(f"KN1: {k1['differ']} of {k1['pairs']} judged pairs differ, pooled over arms 1 to "
              f"{6 if fam.get('fallback') else 7}; "
-             + ("FAILED" if k1["failed"] else "holds")
+             + ("not judged" if not k1["pairs"] else "FAILED" if k1["failed"] else "holds")
              + (f"; not judged: {', '.join(k1['not_judged_arms'])}" if k1["not_judged_arms"] else ""))
     for a, c in k1["per_arm"].items():
         L.append(f"KN1 {a}: {c['differ']} of {c['judged_pairs']} pairs differ, {c['not_judged_prompts']} prompts "
@@ -1012,16 +1030,24 @@ def analyse(run: Path, design: str = "8x8", n_texts_: dict | None = None, n_rate
         out += "Arm 8 against Phase N's depth-2 arm (described): " + (
             "void, KN3 does not hold" if fam["KN3"]["status"] != "holds" else
             "not read" if got is None else f"{got[0]:.4f} over {got[1]} prompts") + "\n"
-    # the families again without the prompts that hold a collapse (described, not judged)
+    return out + without_collapsed(fam, tab, len(square(run)), fallback=fallback, failing=failing,
+                                   units=prompt_meta()[0])
+
+
+def without_collapsed(fam: dict, tab: dict, blocks: int, *, fallback: bool, failing: set,
+                      units: list[str]) -> str:
+    """G and the setting again without the prompts that hold a collapse (described, not judged). The run's KN1
+    and KN2 stand (`families`, `judged_by`): the section asks for G and the setting, and leaving prompts out
+    judges no gate again."""
     gone = {t for (_, _, t), r in tab.items() if PR.PP.collapse(r)}
-    if gone and not fam["withheld"]:
-        nc = families({k: r for k, r in tab.items() if k[2] not in gone}, len(square(run)), fallback=fallback,
-                      failing=failing, gated=gated, units=[t for t in prompt_meta()[0] if t not in gone])
-        out += f"Without the {len(gone)} prompts that hold a collapse (described):\n"
-        out += "".join(f"- G {a}: {e['verdict']}" + (f", {ratio(e):.4f}" if e.get("m") is not None else "") + "\n"
-                       for a, e in nc["G"].items())
-        out += f"- setting: {nc['setting']['decision']}\n"
-    return out
+    if not gone or fam["withheld"]:
+        return ""
+    nc = families({k: r for k, r in tab.items() if k[2] not in gone}, blocks, fallback=fallback, failing=failing,
+                  units=[t for t in units if t not in gone], judged_by=fam)
+    out = f"Without the {len(gone)} prompts that hold a collapse (described):\n"
+    out += "".join(f"- G {a}: {e['verdict']}" + (f", {ratio(e):.4f}" if e.get("m") is not None else "") + "\n"
+                   for a, e in nc["G"].items())
+    return out + f"- setting: {nc['setting']['decision']}\n"
 
 
 if __name__ == "__main__":

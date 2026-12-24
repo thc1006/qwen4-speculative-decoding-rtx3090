@@ -562,6 +562,33 @@ class TheReportPrints(unittest.TestCase):
         s = dict(R.score(f, SECTION, material=["sq1 target_files hash to x"]))
         self.assertEqual(s["KN1 holds"], "not scored: sq1 target_files hash to x")
 
+    def test_without_the_collapsed_prompts_no_gate_is_judged_again(self):
+        tab, units = make()
+        # 7 of 700 pairs differ, KN1 holding at 1 %; without the one collapsed prompt 7 of 693 would be more
+        for t in units[:7]:
+            tab[(R.ARM[1], 0, t)]["content"] = "other"
+        tab[(R.ARM[3], 0, units[-1])]["timings"] = {"draft_n": 1000, "draft_n_accepted": 1000}
+        f = R.families(tab, 8, units=units)
+        self.assertFalse(f["withheld"])
+        rest = {k: r for k, r in tab.items() if k[2] != units[-1]}
+        self.assertTrue(R.families(rest, 8, units=units[:-1])["withheld"])   # the premise
+        out = R.without_collapsed(f, tab, 8, fallback=False, failing=set(), units=units)
+        self.assertIn("Without the 1 prompts that hold a collapse (described):\n", out)
+        for n in R.G_ARMS:
+            self.assertIn(f"- G {R.ARM[n]}: ", out)
+        self.assertIn(f"- setting: {R.ARM[4]}\n", out)
+        # nothing collapsed, or the run's verdicts withheld: nothing is printed
+        del tab[(R.ARM[3], 0, units[-1])]["timings"]
+        self.assertEqual(R.without_collapsed(f, tab, 8, fallback=False, failing=set(), units=units), "")
+
+    def test_kn1_with_no_judged_pair_is_printed_as_not_judged(self):
+        tab, units = make()
+        for r in tab.values():
+            r["kn1_excluded"] = True
+        out = R.report(R.families(tab, 8, units=units))
+        self.assertRegex(out, r"(?m)^KN1: 0 of 0 judged pairs differ, pooled over arms 1 to .*not judged")
+        self.assertNotRegex(out, r"(?m)^KN1: 0 of 0 .*holds")
+
     def test_each_r_and_d_comparisons_estimate(self):
         tab, units = make()
         f = R.families(tab, 8, units=units)

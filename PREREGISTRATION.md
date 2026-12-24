@@ -9215,3 +9215,15 @@ Arms 1 to 7 send temperature 1.0, top_k 20, top_p 0.95, min_p 0.05 and seed 42 (
 **Load pilot.** Each arm twice, two arm-runs on two servers, each on Phase N's pilot prompts, with N's checks and `LLAMA_TRACE=1`: the accepted-draft lines live on every MTP server and absent on every baseline, no restore line; every request's `-lv 4` sampling line its arm's sampling, and every server's `/props` the file's defaults; each prompt's text the same in an arm's two arm-runs; arm 2's text other than arm 1's on some prompt, and each `-prob` arm's other than its greedy partner's on some prompt. In each arm-run, each MTP arm of arms 3 to 7 accepts at least half the probe's share of drafted tokens for its type: n1 0.347, n2 0.278, n3 0.224, n2p 0.290, n3p 0.233; arm 8 at least Phase N's pilot floor at depth 2, 0.256. Every load pilot is committed, and the run takes the newest. A pilot that fails on a fault of the harness, the build or the files is repaired and run again. Otherwise, a prompt whose texts in an arm's two arm-runs differ, each from a request KN1's rule would take (the pilot's `LLAMA_TRACE=1` aside), means this phase does not run as registered, and any other failure, a server crash or hang, the memory margin, an acceptance floor, a check of its sampling, or arm 2 or a `-prob` arm answering every pilot prompt as its partner, allows one more pilot after a dated note of its cause; a second such failure means the same.
 
 **Not in this phase.** A temperature other than the file's and arm 8's 0; thinking off; depth 4; requests in flight; the old file.
+
+### 2026-12-25: the report's program, before its first report
+
+The run completed and its records were committed (983b8af) before a report was asked of `analysis/q_report.py`.
+During the run the driver had asked it only which requests to retry (`--retries`), which prints no rate, text
+or verdict; both answers were empty. A review of the program against this section, made without the run's or the
+pilot's files, then found places where it did not do what this section says. They were fixed before the first
+report, and no rate, response text or verdict of the run had been read. The recomputation without the prompts
+that hold a collapse judged KN1 and KN2 again; it now keeps the run's. A server whose log names a file other
+than Qwen4's withheld the verdicts but left the known negatives scored; it now counts as the run's files, as in
+Phase N. A manifest's `arm_concurrency`, `arm_ctx`, `registered_tags`, `arm_server_bin`, `arm_target` and, in a
+retry round, `only_tags` were not compared. KN1 with no judged pair was printed as holding.
