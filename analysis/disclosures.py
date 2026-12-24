@@ -1347,8 +1347,8 @@ def upstream_texts() -> dict[str, str]:
         f"kernel. Pull request {link(32081)} is an opt-in batch-invariant mode.",
         f"Issue {link(34210)} reports that MTP's output depends on whether the server has already answered a "
         "request; every measured request here came after the server's warm-up. Phase Q's probe tested this, and "
-        "its readings were uninformative by the rule written before it ran, so every MTP arm's figures there are "
-        f"for the prompt file's order ([Phase Q]({Q_ANCHOR})).",
+        "its readings were uninformative by the rule written before it ran, so whether another order of prompts "
+        f"would change its MTP arms' figures is not known: they are for the file's order ([Phase Q]({Q_ANCHOR})).",
         f"Pull request {link(33702)} says that with MTP on Qwen4-35B-A3B's prompt processing is 9 to 10 % slower "
         "and shortens it. It is not in a274a3948 or the #33778 build, so Phase G's and Phase J's end-to-end "
         "results were reached without it; it is in 4897f0762, the build of Phases N, P and Q, which do not compare "
@@ -2107,9 +2107,9 @@ def texts() -> dict[str, str]:
              f"M and I is lower, and more so at the deeper depths: in Phase M, the new file ran at {m_p} times the rate without speculation at "
              f"depths 1 to 5, against the {m_g} of the per-prompt measure, and in Phase I at {i_p} at depths 1 to 4, "
              f"against {i_g}.",
-             f"So is every MTP figure of Phase Q, at the model file's default sampling: weighted by tokens, "
+             f"So is every MTP figure of Phase Q, at the model file's default sampling: weighted by tokens (unregistered), "
              f"{listed(f4(x) for x in q_facts()['weighted'])} for drafts of depth 1, 2 and 3 taken greedily and of "
-             f"depth 2 and 3 sampled, against {listed(f4(x) for x in q_facts()['per'])} per prompt (unregistered). "
+             f"depth 2 and 3 sampled, against {listed(f4(x) for x in q_facts()['per'])} per prompt. "
              f"Weighted by tokens, sampled drafts at depth 2 ran at {f4(q_facts()['prob'])} of greedy ones there "
              f"(unregistered), a point estimate past the 2 % by which Phase Q's rule asks another setting to be "
              f"shown faster, with no interval or test; per prompt, as the rule was registered and read, that ratio "
@@ -2134,8 +2134,9 @@ def texts() -> dict[str, str]:
              "Each phase corrects its intervals for the comparisons within one question (Bonferroni within a "
              "family, and Holm's method in Phase Q's family R) and not across questions or phases, which is why the "
              "levels the README gives differ.",
-             "Phase Q's arms that its verdicts compare sent seed 42 with every prompt, so their blocks repeat the "
-             "same draws, and its intervals cover timing and prompts, not another seed."),
+             "In Phase Q, no speculation and the five MTP arms at the file's temperature, the arms its G, R and D "
+             "compare, sent seed 42 with every prompt, so their blocks repeat the same draws, and those intervals "
+             "cover timing and prompts, not another seed."),
     ])
 
     # what it found: the text, the reasoning and the cap

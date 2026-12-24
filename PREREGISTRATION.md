@@ -9316,25 +9316,26 @@ tokens accepted 0.569 and 0.604).
 1 and 1 of the 100 prompts with greedy drafts of depth 1, 2 and 3, and at 0
 and 0 with probabilistic ones of depth 2 and 3 (unregistered), so the rates
 compare different responses; their median lengths were 598.5 to 659.5 tokens
-against 688.5 without speculation (unregistered), and none was graded. As
-registered, arms 1 and 3 to 7 send seed 42 with every prompt, so their blocks
-repeat the same draws, and the intervals cover timing and prompts, not another
-seed. Every prompt follows the same one in every block, so every MTP arm's
-accepted drafts and rate, and any arm's text that depends on its predecessor,
-are for the file's order. The probe's test of that effect of a predecessor was
-uninformative by the rule written before it ran (its known positive failed);
-the registration above gives its readings beside that rule.
+against 688.5 without speculation and 626 without it at seed 43
+(unregistered), and none was graded. As registered, arms 1 and 3 to 7 send
+seed 42 with every prompt, so their blocks repeat the same draws, and the
+intervals cover timing and prompts, not another seed. Every prompt follows the
+same one in every block, so every MTP arm's accepted drafts and rate, and any
+arm's text that depends on its predecessor, are for the file's order. The
+probe's test of that effect of a predecessor was uninformative by the rule
+written before it ran (its known positive failed); the registration above
+gives its readings beside that rule.
 
 **The card** (unregistered). While requests ran, the software power cap held
 in 31.6 % of telemetry samples at depth 3 with greedy drafts and 29.7 % with
 probabilistic ones, and in 1.9 to 9.6 % in the other six arms; the core stayed
-at or below 83 °C. The driver's software thermal slowdown flag stood in 2
+at or below 83 °C. nvidia-smi's software thermal slowdown flag stood in 2
 samples while requests ran, one in each arm without speculation, at core
-temperatures of 74 and 76 °C, and in 16 of the whole telemetry; no other
-slowdown flag stood. So depth 3's figures are of a card at its 420 W limit
-part of the time. telemetry.csv records no power limit and no memory clock. No
-memory temperature was read: all 128 readings the run tried failed, as did
-every reading in each of the 16 llama-server runs.
+temperatures of 74 and 76 °C, and in 16 samples of the whole telemetry; no
+other slowdown flag stood. So depth 3's figures are of a card at its 420 W
+limit part of the time. telemetry.csv records no power limit and no memory
+clock. No memory temperature was read: all 128 readings the run tried failed,
+as did every reading in each of the 16 llama-server runs.
 
 **Activity on the host.** Read from the sessions' logs and the journal before
 the first report, and written to `ACTIVITY.txt`: between env.txt's date and

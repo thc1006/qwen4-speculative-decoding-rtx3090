@@ -355,7 +355,8 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         f"{same[0]}, {same[1]} and {same[2]} of the 100 prompts with greedy drafts of depth 1, 2 and 3, and at",
         f"{same[3]} and {same[4]} with probabilistic ones of depth 2 and 3 (unregistered), so the rates compare",
         f"different responses; their median lengths were {lengths[0]} to {lengths[1]} tokens against",
-        f"{resp['no speculation'][1]} without speculation (unregistered), and none was graded. As registered, arms",
+        f"{resp['no speculation'][1]} without speculation and {resp['no speculation, seed 43'][1]} without it at",
+        "seed 43 (unregistered), and none was graded. As registered, arms",
         "1 and 3 to 7 send seed 42 with every prompt, so their blocks repeat the same draws, and the intervals",
         "cover timing and prompts, not another seed. Every prompt follows the same one in every block, so every",
         "MTP arm's accepted drafts and rate, and any arm's text that depends on its predecessor, are for the",
@@ -364,10 +365,10 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
     res.append(para(
         "**The card** (unregistered). While requests ran, the software power cap held in",
         f"{d3[0]} % of telemetry samples at depth 3 with greedy drafts and {d3[1]} % with probabilistic ones, and",
-        f"in {min(other)} to {max(other)} % in the other six arms; the core stayed at or below {hot} °C. The",
-        f"driver's software thermal slowdown flag stood in {flags[0]} samples while requests ran, one in each arm",
-        f"without speculation, at core temperatures of {flags[2]} and {flags[3]} °C, and in {flags[4]} of the whole",
-        "telemetry; no other slowdown flag stood. So depth 3's figures are of a",
+        f"in {min(other)} to {max(other)} % in the other six arms; the core stayed at or below {hot} °C.",
+        f"nvidia-smi's software thermal slowdown flag stood in {flags[0]} samples while requests ran, one in each",
+        f"arm without speculation, at core temperatures of {flags[2]} and {flags[3]} °C, and in {flags[4]} samples of",
+        "the whole telemetry; no other slowdown flag stood. So depth 3's figures are of a",
         "card at its 420 W limit part of the time. telemetry.csv records no power limit and no memory clock. No",
         f"memory temperature was read: all {m['vram'][1]} readings the run tried failed, as did every reading in",
         f"each of the {nruns} llama-server runs."))
@@ -413,11 +414,12 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         "These figures weigh each prompt the same and count decoding alone. Counted with prompt processing, or",
         f"weighted by tokens, the gains over no speculation are {span(3)[0]} to {span(1)[1]} (unregistered).",
         f"Weighted by tokens, probabilistic drafts at depth 2 ran at {over['depth 2, probabilistic']} times the",
-        "rate of greedy ones, a point estimate above the 2 % margin with no registered test; the rule was read",
-        "per prompt (unregistered). The arms' responses differ: MTP's text was no speculation's at no more than",
-        f"{max(same)} of the 100 prompts in any arm (unregistered), and no response was graded. Arms 1 and 3 to 7",
-        "sent seed 42 with every prompt, so the intervals cover timing and prompts, not another seed. Every",
-        "prompt followed the same one in every block, so every MTP arm's accepted drafts and rate, and any arm's",
+        "rate of greedy ones (unregistered), a point estimate above the 2 % margin with no registered test; the",
+        "rule was read per prompt. The arms' responses differ: MTP's text was no speculation's at no more than",
+        f"{max(same)} of the 100 prompts in any arm (unregistered), and no response was graded. The table's arms,",
+        "and no speculation as they are compared with it, sent seed 42 with every prompt, so their blocks repeat",
+        "the same draws: the intervals cover timing and prompts, not another seed. Each prompt came after the same",
+        "prompt in every block, so every MTP arm's accepted drafts and rate, and any arm's",
         "text that depends on the request before, are for the file's order of prompts; the probe's test of that",
         "effect was uninformative by its own rule."))
     sec.append(para(
@@ -454,9 +456,9 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         f"at depth 2 and {d['D2'][0]} at depth 3. |")
     out["README.md, not covered: memory temperature"] = para(
         "The card's memory temperature. Every reading of it that the llama-server runs tried failed",
-        f"(`OSError: [Errno 22]`), in all {nruns} of them, so how hot the GDDR6X ran is not known. In Phase Q the",
-        f"driver set its software thermal slowdown flag in {flags[0]} samples while requests ran, at core",
-        f"temperatures of {flags[2]} and {flags[3]} °C (unregistered).",
+        f"(`OSError: [Errno 22]`), in all {nruns} of them, so how hot the GDDR6X ran is not known. In Phase Q",
+        f"nvidia-smi's software thermal slowdown flag stood in {flags[0]} samples while requests ran, at core",
+        f"temperatures of {flags[2]} and {flags[3]} °C (unregistered); which temperature raised it was not recorded.",
         initial="- ", indent="  ")
     out["docs/xid_findings.md, Phase Q"] = para(
         "Phase Q, at stock clocks and the default `-ub`, on upstream 4897f0762 with Phase H's prompts,",

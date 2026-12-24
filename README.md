@@ -1219,15 +1219,17 @@ in-sample.
 These figures weigh each prompt the same and count decoding alone. Counted
 with prompt processing, or weighted by tokens, the gains over no speculation
 are 1.2635 to 1.4088 (unregistered). Weighted by tokens, probabilistic drafts
-at depth 2 ran at 1.0260 times the rate of greedy ones, a point estimate above
-the 2 % margin with no registered test; the rule was read per prompt
-(unregistered). The arms' responses differ: MTP's text was no speculation's at
-no more than 2 of the 100 prompts in any arm (unregistered), and no response
-was graded. Arms 1 and 3 to 7 sent seed 42 with every prompt, so the intervals
-cover timing and prompts, not another seed. Every prompt followed the same one
-in every block, so every MTP arm's accepted drafts and rate, and any arm's
-text that depends on the request before, are for the file's order of prompts;
-the probe's test of that effect was uninformative by its own rule.
+at depth 2 ran at 1.0260 times the rate of greedy ones (unregistered), a point
+estimate above the 2 % margin with no registered test; the rule was read per
+prompt. The arms' responses differ: MTP's text was no speculation's at no more
+than 2 of the 100 prompts in any arm (unregistered), and no response was
+graded. The table's arms, and no speculation as they are compared with it,
+sent seed 42 with every prompt, so their blocks repeat the same draws: the
+intervals cover timing and prompts, not another seed. Each prompt came after
+the same prompt in every block, so every MTP arm's accepted drafts and rate,
+and any arm's text that depends on the request before, are for the file's
+order of prompts; the probe's test of that effect was uninformative by its own
+rule.
 
 MTP made prompt processing longer at every prompt: 101.4 to 102.8 ms against
 93.4, median (unregistered). Depth 2's gain ran from 1.126 to 1.739 by prompt,
@@ -1324,9 +1326,9 @@ processed in part as 150 to 340 tokens at once was not counted.
   run.
 - The card's memory temperature. Every reading of it that the llama-server
   runs tried failed (`OSError: [Errno 22]`), in all 16 of them, so how hot the
-  GDDR6X ran is not known. In Phase Q the driver set its software thermal
-  slowdown flag in 2 samples while requests ran, at core temperatures of 74
-  and 76 °C (unregistered).
+  GDDR6X ran is not known. In Phase Q nvidia-smi's software thermal slowdown
+  flag stood in 2 samples while requests ran, at core temperatures of 74 and
+  76 °C (unregistered); which temperature raised it was not recorded.
 - Two llama.cpp commits: `a274a3948`, on its own and, from Phase H, with
   #33778 cherry-picked, in every phase up to K; and upstream `4897f0762`,
   which holds #33778 and #33702, in Phases N, P and Q. One quantisation name
@@ -1412,20 +1414,20 @@ processed in part as 150 to 340 tokens at once was not counted.
   MTP's output depends on whether the server has already answered a request;
   every measured request here came after the server's warm-up. Phase Q's probe
   tested this, and its readings were uninformative by the rule written before
-  it ran, so every MTP arm's figures there are for the prompt file's order
-  ([Phase Q](#q-mtp-at-the-files-default-sampling-on-phase-ns-build)). Pull
-  request [#33702](https://github.com/ggml-org/llama.cpp/pull/33702) says that
-  with MTP on Qwen4-35B-A3B's prompt processing is 9 to 10 % slower and
-  shortens it. It is not in a274a3948 or the #33778 build, so Phase G's and
-  Phase J's end-to-end results were reached without it; it is in 4897f0762,
-  the build of Phases N, P and Q, which do not compare prompt processing
-  across builds. Issue
-  [#33673](https://github.com/ggml-org/llama.cpp/issues/33673) reports an
-  illegal memory access under CUDA with MTP at depth 2 or more, first with two
-  slots active and, in later comments, with one. The crashes here had another
-  signature, an Xid 109 while a prompt was processed, all with the clock
-  offsets: with one slot, with and without speculation, and in Phase D3 also
-  with eight slots with MTP at depths 1 and 2 and with four without
+  it ran, so whether another order of prompts would change its MTP arms'
+  figures is not known: they are for the file's order ([Phase
+  Q](#q-mtp-at-the-files-default-sampling-on-phase-ns-build)). Pull request
+  [#33702](https://github.com/ggml-org/llama.cpp/pull/33702) says that with
+  MTP on Qwen4-35B-A3B's prompt processing is 9 to 10 % slower and shortens
+  it. It is not in a274a3948 or the #33778 build, so Phase G's and Phase J's
+  end-to-end results were reached without it; it is in 4897f0762, the build of
+  Phases N, P and Q, which do not compare prompt processing across builds.
+  Issue [#33673](https://github.com/ggml-org/llama.cpp/issues/33673) reports
+  an illegal memory access under CUDA with MTP at depth 2 or more, first with
+  two slots active and, in later comments, with one. The crashes here had
+  another signature, an Xid 109 while a prompt was processed, all with the
+  clock offsets: with one slot, with and without speculation, and in Phase D3
+  also with eight slots with MTP at depths 1 and 2 and with four without
   speculation. Phase P, at stock clocks on 4897f0762, ran MTP at depth 2 with
   two and four slots for 1,600 requests without a crash, which does not show
   #33673 absent.
@@ -1554,24 +1556,25 @@ lower, and more so at the deeper depths: in Phase M, the new file ran at
 at depths 1 to 5, against the 1.2849, 1.4338, 1.4523, 1.4399 and 1.3938 of the
 per-prompt measure, and in Phase I at 1.2555, 1.3605, 1.3473 and 1.2954 at
 depths 1 to 4, against 1.2868, 1.4392, 1.4550 and 1.4393. So is every MTP
-figure of Phase Q, at the model file's default sampling: weighted by tokens,
-1.2732, 1.3422, 1.2951, 1.3771 and 1.3408 for drafts of depth 1, 2 and 3 taken
-greedily and of depth 2 and 3 sampled, against 1.3111, 1.4257, 1.4095, 1.4462
-and 1.4356 per prompt (unregistered). Weighted by tokens, sampled drafts at
-depth 2 ran at 1.0260 of greedy ones there (unregistered), a point estimate
-past the 2 % by which Phase Q's rule asks another setting to be shown faster,
-with no interval or test; per prompt, as the rule was registered and read,
-that ratio was 1.0144 and was not shown past it. Weighted by tokens, depth 4
-in Phase M ran at 0.9755 of depth 2 (95 % bootstrap over prompts: 0.9534 to
-0.9971), where the per-prompt figure, 1.0042, separated neither; depth 2 has
-the highest figure weighted by tokens in Phases M and I, so the depth chosen
-is the same by either measure. The registrations fixed the per-prompt measure
-for llama-server with one request at a time; where the README gives a ratio of
-two settings' decode rates from llama-server by another measure, it says so:
-weighted by tokens, pooled over tokens, per request or per request pair. For
-Phase P's F1 to F4, and for the last row of Phase D's table, its figure at one
-request in flight included, the unit is the arm-run: the server's rate while
-it was full, its ratio to no speculation's averaged over blocks.
+figure of Phase Q, at the model file's default sampling: weighted by tokens
+(unregistered), 1.2732, 1.3422, 1.2951, 1.3771 and 1.3408 for drafts of depth
+1, 2 and 3 taken greedily and of depth 2 and 3 sampled, against 1.3111,
+1.4257, 1.4095, 1.4462 and 1.4356 per prompt. Weighted by tokens, sampled
+drafts at depth 2 ran at 1.0260 of greedy ones there (unregistered), a point
+estimate past the 2 % by which Phase Q's rule asks another setting to be shown
+faster, with no interval or test; per prompt, as the rule was registered and
+read, that ratio was 1.0144 and was not shown past it. Weighted by tokens,
+depth 4 in Phase M ran at 0.9755 of depth 2 (95 % bootstrap over prompts:
+0.9534 to 0.9971), where the per-prompt figure, 1.0042, separated neither;
+depth 2 has the highest figure weighted by tokens in Phases M and I, so the
+depth chosen is the same by either measure. The registrations fixed the
+per-prompt measure for llama-server with one request at a time; where the
+README gives a ratio of two settings' decode rates from llama-server by
+another measure, it says so: weighted by tokens, pooled over tokens, per
+request or per request pair. For Phase P's F1 to F4, and for the last row of
+Phase D's table, its figure at one request in flight included, the unit is the
+arm-run: the server's rate while it was full, its ratio to no speculation's
+averaged over blocks.
 
 **Intervals.** An interval of a ratio over prompts comes from two terms: how
 the ratio varies between prompts, read as a sample of prompts like them, and
@@ -1585,9 +1588,10 @@ kind, and with the prompts held fixed an interval would be far narrower. Each
 phase corrects its intervals for the comparisons within one question
 (Bonferroni within a family, and Holm's method in Phase Q's family R) and not
 across questions or phases, which is why the levels the README gives differ.
-Phase Q's arms that its verdicts compare sent seed 42 with every prompt, so
-their blocks repeat the same draws, and its intervals cover timing and
-prompts, not another seed.
+In Phase Q, no speculation and the five MTP arms at the file's temperature,
+the arms its G, R and D compare, sent seed 42 with every prompt, so their
+blocks repeat the same draws, and those intervals cover timing and prompts,
+not another seed.
 
 ## How to recompute
 
