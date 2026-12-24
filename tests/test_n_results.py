@@ -328,7 +328,9 @@ class TheTexts(unittest.TestCase):
         import m_results as MR
         jt = JRS.texts(ROOT / "results" / "j1_20261213_055404")
         mt = MR.texts(ROOT / "results" / "m1_20261210_164550")
+        import q_results as QR
         for block in (list(self.t.values()) + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values())
+                      + list(QR.texts(ROOT / "results" / "q1_20261224_162816").values())
                       + list(DS.texts().values()) + [jt["README.md, not covered: sessions"],
                                                      mt["README.md, not covered: build and weights"],
                                                      mt["README.md, the weights row"]]):

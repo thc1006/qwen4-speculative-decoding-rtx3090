@@ -87,7 +87,7 @@ class TheTexts(unittest.TestCase):
         self.assertIn("\n" + self.t["README.md, the text and the reasoning"] + "\n- **At long context, an f16", found)
         # the limits with requests in flight stand after the prompts and before the sessions; the upstream table
         # is a section of its own after the limits
-        self.assertIn("; greedy decoding.\n" + self.t["README.md, not covered: requests in flight"]
+        self.assertIn("; greedy decoding, Phase Q's\n  apart.\n" + self.t["README.md, not covered: requests in flight"]
                       + "\n- Each phase's comparisons ran in one session.", text)
         self.assertIn("\n" + self.t["README.md, not covered: virtual machine"] + "\n\n"
                       + self.t["README.md, upstream status"] + "\n\n## How the measurements are made\n", text)
@@ -404,7 +404,7 @@ class TheCrossPhaseFacts(unittest.TestCase):
         i682 = rec["items"]["33682"]
         self.assertEqual((i682["in"]["a274a3948"], i682["in"]["4897f0762"]), (False, True))
         self.assertIn("This ran on a274a3948, before pull request #33682 gave q8_0 the decode kernel f16 already "
-                      "used; 4897f0762, the build of Phases N and P, contains it", text)
+                      "used; 4897f0762, the build of Phases N, P and Q, contains it", text)
         quote = re.findall(r'its description puts q8_0 at "([^"]+)"', text)
         self.assertEqual(quote, i682["quotes"])
         # the host table's llama.cpp row names Phase N's commit and the CUDA its record gives
@@ -415,7 +415,7 @@ class TheCrossPhaseFacts(unittest.TestCase):
         # CUDA and the architecture are read from the committed record, not from the script that wrote it
         self.assertEqual(re.findall(r"^nvcc: +Build cuda_(\d+\.\d+)\.", up, re.M), ["13.3"])
         self.assertIn("-DCMAKE_CUDA_ARCHITECTURES=86 ", up)
-        self.assertIn("in Phases N and P upstream [`4897f0762`]", row)
+        self.assertIn("in Phases N, P and Q upstream [`4897f0762`]", row)
         self.assertIn("with CUDA 13.3 for sm_86 as the record's nvcc and configuration lines give them |", row)
 
     def test_the_offsets_the_runs_up_to_f_record(self):

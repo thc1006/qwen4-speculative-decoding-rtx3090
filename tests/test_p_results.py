@@ -612,18 +612,20 @@ class TheTexts(unittest.TestCase):
                       "file at depth 1, stand and were not run here.", para_)
 
     def test_each_part_stands_where_it_belongs(self):
+        import q_results as QR
         text, t, nt = readme(), texts(), NRS.texts(N_RUN)
+        qt = QR.texts(ROOT / "results" / "q1_20261224_162816")
         self.assertEqual(text.count(nt["README.md, the row of phases"] + "\n" + t["README.md, the row of phases"]
-                                    + "\n\n"), 1)
+                                    + "\n" + qt["README.md, the row of phases, Phase Q"] + "\n\n"), 1)
         self.assertEqual(text.count(nt["README.md, what it found"] + "\n" + t["README.md, what it found"] + "\n- "), 1)
         self.assertEqual(text.count(nt["README.md, the Phase N section"] + "\n\n" + t["README.md, the Phase P section"]
-                                    + "\n\n## The crashes\n"), 1)
+                                    + "\n\n" + qt["README.md, the Phase Q section"] + "\n\n## The crashes\n"), 1)
         self.assertEqual(len(t), 4)
 
     def test_no_other_readme_part_names_phase_p(self):
         text = readme()
         # analysis/k_results.py's parts that count Phase P's requests at stock clocks and its arms with thinking
-        # off, the status line dated by Phase P's results, and analysis/j_results.py's sessions, which name Phase P's T2, are held by their own tests
+        # off, the status line, and analysis/j_results.py's sessions, which name Phase P's T2, are held by their own tests
         import j_results as JRS
         import k_results as KRS
         kt, jt = KRS.texts(ROOT / "results" / "k1_20261214_155230"), JRS.texts(ROOT / "results" / "j1_20261213_055404")

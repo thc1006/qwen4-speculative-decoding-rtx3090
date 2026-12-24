@@ -191,3 +191,10 @@ flight, and the kernel logs of both runs hold no Xid line (PREREGISTRATION.md,
 "Phase N results, 2026-12-16" and "Phase P results, 2026-12-18"). As with the
 phases before them, this does not show that the offsets caused the earlier
 crashes: neither ran an arm with the offsets.
+
+Phase Q, at stock clocks and the default `-ub`, on upstream 4897f0762 with
+Phase H's prompts at the file's default sampling, had no crash in its run
+(6,400 requests), and the run's kernel log holds no Xid line
+(PREREGISTRATION.md, "Phase Q results, 2026-12-25"). As with the phases before
+it, this does not show that the offsets caused the earlier crashes: it ran no
+arm with the offsets.
