@@ -124,8 +124,10 @@ class TheTexts(unittest.TestCase):
         app = self.t["PREREGISTRATION.md, the cross-phase appendix"]
         self.assertEqual(re.findall(r"^## (?!Phase )(.*)$", text, re.M),
                          ["Host and build (host A)", app.split("\n")[0][3:]])
-        # the appendix is the file's last part, after Phase P's results, and edits nothing above it
-        self.assertTrue(text.endswith("\n\n" + app + "\n"))
+        # the appendix follows Phase P's results, edits nothing above it, and only Phase Q's section follows it
+        self.assertEqual(text.count("\n\n" + app + "\n\n## Phase Q: "), 1)
+        self.assertEqual(re.findall(r"^## .*$", text[text.index(app) + len(app):], re.M),
+                         ["## Phase Q: MTP at the file's default sampling, on Phase N's build"])
         self.assertLess(text.index("\n### Phase P results, "), text.index(app))
 
     def test_the_errata_figures_are_their_second_routes(self):

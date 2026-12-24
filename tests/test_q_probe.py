@@ -1212,6 +1212,12 @@ class TheSeed(unittest.TestCase):
                 self.assertEqual(re.findall(r"20261230", text), ["20261230"], p)
                 self.assertIn("\nSEED = 20261230\n", text, p)
                 continue
+            if p == "PREREGISTRATION.md" and "\n## Phase Q: " in text:
+                # Phase Q's section registers it: the script's part names it once, and its dated notes may
+                before, _, after = text.partition("\n## Phase Q: ")
+                own = after.split("\n## ")[0]
+                self.assertEqual(own.split("\n### ")[0].count("20261230"), 1, p)
+                text = before + after[len(own):]
             self.assertNotIn("20261230", text, p)
 
 

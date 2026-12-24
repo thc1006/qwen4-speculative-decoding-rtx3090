@@ -544,7 +544,7 @@ class TheSection(unittest.TestCase):
                                                   "PREREGISTRATION.md", lineterm="", n=1))
             self.fail("Phase P's section is not the script's:\n" + diff)
 
-    def test_the_section_follows_phase_ns_erratum_and_stands_last(self):
+    def test_the_section_follows_phase_ns_erratum_before_the_appendix_and_phase_q(self):
         text = prereg()
         i = text.index("\n" + P.HEADING + "\n")
         self.assertEqual(text[i - 1:i + 1], "\n\n")
@@ -555,9 +555,10 @@ class TheSection(unittest.TestCase):
         self.assertGreaterEqual(before.rfind("\n### Erratum to Phase N's build record"), 0)
         self.assertEqual(before.rfind("\n## "), before.rfind("\n## Phase N:"))
         self.assertGreater(i, before.rfind("\n### Erratum to Phase N's build record"))
-        # the last phase's section; only the cross-phase appendix analysis/disclosures.py prints follows it
+        # after it the cross-phase appendix analysis/disclosures.py prints, then the next phase's section
         after = re.findall(r"\n(## .*)", text[i + 1:])
-        self.assertEqual(after, ["## Appendix, 2026-12-22: builds, files and clock states across phases"])
+        self.assertEqual(after, ["## Appendix, 2026-12-22: builds, files and clock states across phases",
+                                 "## Phase Q: MTP at the file's default sampling, on Phase N's build"])
 
     def test_every_decimal_in_the_section_is_one_the_output_prints(self):
         out = set(DECIMAL.findall(OUTPUT.read_text(encoding="utf-8")))
