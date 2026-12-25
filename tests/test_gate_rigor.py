@@ -215,9 +215,8 @@ FIXED = "a fixed wait standing in for an event: to be converted"
 SLEEPS = {
     ("descent.py", "Adopted.stop"): (2, POLL),
     ("mutate.py", "kill_below"): (1, POLL),
-    ("fake_g_server.py", "Server.wait_received"): (1, POLL),
     ("fake_g_server.py", "Server.write_xid"): (1, FAKE),
-    ("fake_g_server.py", "make_handler.H.chat"): (6, FAKE),
+    ("fake_g_server.py", "make_handler.H.chat"): (4, FAKE),
     ("fake_g_server.py", "make_handler.H.stream"): (4, FAKE),
     ("fake_replay_server.py", "make_handler.H.chat"): (4, FAKE),
     ("test_phase_g.py", "GKit.alive_fakes"): (1, POLL),
@@ -268,6 +267,22 @@ SLEEPS = {
     ("test_run_parallel.py", "closed"): (1, POLL),
     ("test_run_parallel.py", "written"): (1, POLL),
     ("test_run_parallel.py", "outer_first"): (1, POLL),
+    ("fake_q_server.py", "make_handler.H.answer"): (1, FAKE),
+    ("test_bench_descent.py", "sweep"): (1, POLL),
+    ("test_bench_descent.py", "written"): (1, POLL),
+    ("test_bench_descent.py", "TheRecordedIdentity.test_the_tree_is_the_recorded_process_and_its_descendants_in_its_session"):
+        (1, POLL),
+    ("test_bench_descent.py", "TheRefusalByName.test_a_process_of_the_name_is_found_and_none_once_it_ends"): (2, POLL),
+    ("test_bench_descent.py", "TheWalkWaitsForTheStop.test_the_scan_waits_until_the_stopped_process_has_stopped.later"):
+        (2, "a SIGSTOP delivered late, the condition under test"),
+    ("test_bench_descent.py", "TheRunnersServers.runner"): (1, POLL),
+    ("test_bench_descent.py", "TheServerIsSignalledOnce.test_a_server_ending_on_one_term_is_sent_one"):
+        (2, FIXED),      # a poll for the exec, then the fixed wait
+    ("test_bench_descent.py", "TheServerIsSignalledOnce.test_each_signal_reaches_the_leader_by_one_send"): (1, FIXED),
+    ("test_bench_descent.py", "TheDriversCleanupLines.test_the_leak_check_writes_what_still_runs_and_nothing_when_none_does"):
+        (1, FIXED),
+    ("test_q_probe.py", "TheStop.test_only_the_child_stops"): (1, FIXED),
+    ("test_q_probe.py", "TheSignalMask.test_a_stop_holds_back_a_signal_until_its_kill"): (1, FIXED),
 }
 
 

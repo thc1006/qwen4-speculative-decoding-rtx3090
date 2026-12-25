@@ -14461,18 +14461,36 @@ BUCKETS = ("assertion kill", "error kill", "timeout", "survived", "unchecked", "
 
 def registered_by_ast(path: Path) -> int:
     """The mutations this file's source constructs: the tuples in the lists assigned or added to MUTATIONS
-    at its top level, counted without running it."""
+    at its top level, counted without running it. Two other forms are read: a name the top level assigns once,
+    as written there, and the same tuples once for each of a list of names, `[m for name in (...) for m in
+    [...]]`, with no condition, both lists written out."""
     n = 0
-    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+    body = ast.parse(path.read_text(encoding="utf-8")).body
+    named: dict[str, list] = {}
+    for node in body:
+        for t in (node.targets if isinstance(node, ast.Assign)
+                  else [node.target] if isinstance(node, ast.AugAssign) else []):
+            if isinstance(t, ast.Name):
+                named.setdefault(t.id, []).append(node.value if isinstance(node, ast.Assign) else None)
+    for node in body:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "MUTATIONS" for t in node.targets):
             value = node.value
         elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id == "MUTATIONS":
             value = node.value
         else:
             continue
+        if isinstance(value, ast.Name) and len(named.get(value.id, [])) == 1:
+            value = named[value.id][0]
+        times = 1
+        if isinstance(value, ast.ListComp) and len(value.generators) == 2:
+            outer, inner = value.generators
+            if (not outer.ifs and not inner.ifs and isinstance(value.elt, ast.Name) and isinstance(inner.target, ast.Name)
+                    and value.elt.id == inner.target.id and isinstance(outer.iter, (ast.List, ast.Tuple))
+                    and all(isinstance(e, ast.Constant) for e in outer.iter.elts)):
+                times, value = len(outer.iter.elts), inner.iter
         if not isinstance(value, ast.List) or not all(isinstance(e, ast.Tuple) for e in value.elts):
             raise SystemExit(f"CENSUS: line {node.lineno} adds to MUTATIONS other than by a list of tuples")
-        n += len(value.elts)
+        n += times * len(value.elts)
     return n
 
 
@@ -15892,10 +15910,6 @@ MUTATIONS += [
      '                while not stop.is_set():\n                    try:\n                        i = q.get_nowait()',
      '                while True:\n                    try:\n                        i = q.get_nowait()',
      _PHT + 'TheWorkers.test_an_exception_outside_a_requests_handling_stops_the_others_first'),
-    ('IA3 a worker sends on after the stop event (an HTTP error)', 'bench/retest_runner.py',
-     '                while not stop.is_set():\n                    try:\n                        i = q.get_nowait()',
-     '                while True:\n                    try:\n                        i = q.get_nowait()',
-     _PHT + 'TheCrashes.test_an_error_from_a_live_server_ends_the_arm_run_and_nothing_more_is_sent'),
     ('IA4 the late senders are not late, so the known negative cannot fail', 'tests/test_phase_p.py',
      'LATE_S = 2\n', 'LATE_S = 0\n',
      _PHT + 'TheOverlapIsAnEvent.test_without_the_barrier_late_senders_break_the_overlap'),
@@ -17897,6 +17911,15 @@ MUTATIONS += [
     ("RG-17 an UNCHECKED mutation is counted in no bucket of its own", 'tests/mutate.py',
      '    if line.startswith("UNCHECKED"):\n        return "unchecked"\n', '',
      'tests.test_phase_d.TheMutationRunner.test_the_census_gives_every_id_a_final_state'),
+    ('RG-20 the census counts a list added for each name once', 'tests/mutate.py',
+     '        n += times * len(value.elts)\n', '        n += len(value.elts)\n',
+     'tests.test_phase_d.TheMutationRunner.test_the_census_holds_the_registered_list_to_the_source'),
+    ('RG-21 the census takes a comprehension that leaves some out', 'tests/mutate.py',
+     '            if (not outer.ifs and not inner.ifs and isinstance(value.elt, ast.Name) and isinstance(inner.target, ast.Name)\n', '            if (not outer.ifs and isinstance(value.elt, ast.Name) and isinstance(inner.target, ast.Name)\n',
+     'tests.test_phase_d.TheMutationRunner.test_the_census_holds_the_registered_list_to_the_source'),
+    ('RG-22 the census reads a named list the file adds to afterwards', 'tests/mutate.py',
+     '        if isinstance(value, ast.Name) and len(named.get(value.id, [])) == 1:\n', '        if isinstance(value, ast.Name) and len(named.get(value.id, [])) >= 1:\n',
+     'tests.test_phase_d.TheMutationRunner.test_the_census_holds_the_registered_list_to_the_source'),
 ]
 
 # the registered list, as the source built it: the census holds it against the source's count

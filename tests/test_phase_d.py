@@ -3425,6 +3425,23 @@ class TheMutationRunner(unittest.TestCase):
         (d / "mut.py").write_text("MUTATIONS = [('a', 'f', 'g', 'd', 't')]\nMUTATIONS += make()\n")
         with self.assertRaisesRegex(SystemExit, "line 2 adds to MUTATIONS other than by a list of tuples"):
             m.registered_by_ast(d / "mut.py")
+        # the same tuples once for each name of a written list: two names, two tuples, four more
+        nested = "MUTATIONS = [('a', 'f', 'g', 'd', 't')]\nMUTATIONS += [m for n in ('x', 'y') for m in [(n, 1), (n, 2)]]\n"
+        (d / "mut.py").write_text(nested)
+        self.assertEqual(m.registered_by_ast(d / "mut.py"), 5)
+        # a list the top level names once, as written there; not one added to afterwards
+        named = "MUTATIONS = [('a', 'f', 'g', 'd', 't')]\n_X = [('b',), ('c',)]\nMUTATIONS += _X\n"
+        (d / "mut.py").write_text(named)
+        self.assertEqual(m.registered_by_ast(d / "mut.py"), 3)
+        (d / "mut.py").write_text(named.replace("MUTATIONS += _X\n", "_X += [('d',)]\nMUTATIONS += _X\n"))
+        with self.assertRaisesRegex(SystemExit, "other than by a list of tuples"):
+            m.registered_by_ast(d / "mut.py")
+        # not with a condition, which would leave some out, nor over names or tuples made by a call
+        for other in (nested.replace("]]\n", "] if n]\n"), nested.replace("('x', 'y')", "names()"),
+                      nested.replace("[(n, 1), (n, 2)]", "make(n)")):
+            (d / "mut.py").write_text(other)
+            with self.subTest(other=other), self.assertRaisesRegex(SystemExit, "other than by a list of tuples"):
+                m.registered_by_ast(d / "mut.py")
 
     def test_a_kill_counts_only_when_its_assertion_was_raised_in_a_test(self):
         m = self.mutate()
