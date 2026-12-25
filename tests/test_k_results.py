@@ -34,6 +34,7 @@ import j_results as JRS  # noqa: E402
 import k2_predictions as K2  # noqa: E402
 import k_report as KR  # noqa: E402
 import k_results as KRS  # noqa: E402
+import summary as SUM  # noqa: E402
 import m_results as MR  # noqa: E402
 import n_results as NRS  # noqa: E402
 import p_results as PRS  # noqa: E402
@@ -55,7 +56,9 @@ ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 PHASES_WITH_K = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+K\b")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py and tests/test_j_results.py freeze
-README_OUTSIDE_SHA = "4425025ca808499e016971f74c5a8673ecd74004a016047ee1d75aa0b4e12ea8"
+# and with the README's What to run section, taken out as a printed part, and the sentences corrected
+# outside the printed parts
+README_OUTSIDE_SHA = "0d466f1a79d323124ce2efea9ebdc236b19f05fe68352738d602a7fe388dfee1"
 XID_OUTSIDE_SHA = "3a768a40d7c926b83114b6eea1a14e175212589987c5228b0d1c24eb7dbe171b"
 # four-decimal figures of Phase K's report that the README states for other phases
 ELSEWHERE = ("0.7329", "0.8326", "0.9273", "0.9432", "0.9949", "0.9966", "0.9988", "0.9996", "1.0003",
@@ -111,7 +114,7 @@ def outside(text: str) -> str:
                   + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
                   + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values()) + list(DS.texts().values())
                   + list(QR.texts(ROOT / "results" / "q1_20261224_162816").values())
-                  + [h_more_readme()]):
+                  + list(SUM.texts().values()) + [h_more_readme()]):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 
@@ -621,8 +624,8 @@ class TheTexts(unittest.TestCase):
                                     + "\n"), 1)
         self.assertEqual(text.count(jt["README.md, the Phase J section"] + "\n\n" + t["README.md, the Phase K section"]
                                     + "\n\n" + NRS.README_HEADING + "\n"), 1)
-        self.assertEqual(text.count(t["README.md, the clocks"] + "\n\n" + t["README.md, the status"]
-                                    + "\n\n## What it found\n"), 1)
+        self.assertEqual(text.count(t["README.md, the clocks"] + "\n\n" + t["README.md, the status"] + "\n\n"
+                                    + SUM.texts()["README.md, what to run"] + "\n\n## What it found\n"), 1)
         self.assertEqual(text.count("\n## What these results do not cover\n\n" + t["README.md, not covered: clocks"]
                                     + "\n" + t["README.md, not covered: energy"] + "\n"
                                     + QR.texts(ROOT / "results" / "q1_20261224_162816")[

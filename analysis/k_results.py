@@ -825,8 +825,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     need(by["N"] == by["P"] == {"4897f0762"} and all(by[ph] <= {"base", "pr33778"} for ph in DS.PHASES)
          and [ph for ph in DS.PHASES if "pr33778" in by[ph]][0] == "H", "the builds the status names")
     out["README.md, the clocks"] = para(
-        "**The card is overclocked.** A service on this host adds 100 MHz to the graphics clock and 800 MT/s to the "
-        "memory transfer rate at every boot, and every phase up to F ran in that state.",
+        "**Phases L1 to F ran with the card overclocked.** A service on this host adds 100 MHz to the graphics "
+        "clock and 800 MT/s to the memory transfer rate at every boot.",
         f"Phases {STOCK} and the zeroed half of one diagnostic replay, in [the crashes](#the-crashes), ran with "
         "both offsets at 0, the card's stock clocks.",
         f"Compare the numbers of Phases L1 to F with each other, not with those of Phases {STOCK} or with a "
@@ -843,7 +843,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "ran slower and took less board energy per token.**",
         f"On Phase H's prompts with the new file, at {limits_w}, every MTP depth was faster than no speculation and "
         "took less board energy per generated token at every limit, and the rule fixed before the run gave depth 2 "
-        "on both at every limit.",
+        f"on both at every limit (on energy at {REF} W only without correcting over the {len(LIMITS)} limits).",
         f"At {LOW} W the arms kept {low_rates} of their rate at {REF} W and took {low_en} of their energy per token; "
         f"at {top} W depths 2 and 3 took less energy per token, their rate shown less than 2 % lower.",
         "The energy is NVML's reading of the board alone, with no external meter, in one session; no setting "
@@ -860,9 +860,10 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"{o['j_total']}, {total:,}, {nn:,}, {pn:,} and {qn:,} requests. [Crashes](#the-crashes)", initial="- ", indent="  ")
     out["README.md, the row of phases"] = (
         f"| [K]({ANCHOR}) | How do the decode rate and the board's energy per token change with the power limit, "
-        f"and does depth 2 hold under a cap? | Depth 2 holds on the rate and on the energy at {limits_w}. At {LOW} W "
-        f"the arms kept {low_rates} of their rate at {REF} W and took {low_en} of their energy per token (NVML's "
-        "readings, ratios only). No setting changes. |")
+        f"and does depth 2 hold under a cap? | Depth 2 holds on the rate and on the energy at {limits_w} (on energy "
+        f"at {REF} W only without correcting over the {len(LIMITS)} limits). At {LOW} W the arms kept {low_rates} of "
+        f"their rate at {REF} W and took {low_en} of their energy per token (NVML's readings, ratios only). No "
+        "setting changes. |")
     pdoc, plv, _ = o["j_cell"]
     out["README.md, the crashes"] = para(
         "Phase H, also at stock clocks and the default `-ub`, had no crash in 3,600 requests on short prompts, 612 "

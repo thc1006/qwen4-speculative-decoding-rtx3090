@@ -43,6 +43,7 @@ import m_predictions as MP  # noqa: E402
 import i_results as IR  # noqa: E402
 import j_results as JRS  # noqa: E402
 import k_results as KRS  # noqa: E402
+import summary as SUM  # noqa: E402
 import n_results as NRS  # noqa: E402
 import p_results as PRS  # noqa: E402
 import m_results as MR  # noqa: E402
@@ -1044,7 +1045,7 @@ class TheTexts(unittest.TestCase):
                       + list(KRS.texts(ROOT / "results" / "k1_20261214_155230").values())
                       + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
                       + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values())
-                      + list(DS.texts().values())
+                      + list(DS.texts().values()) + list(SUM.texts().values())
                       + [(ROOT / "analysis" / "h_more_h1_20261209_021336.md").read_text(encoding="utf-8")
                          .split("## Text for README.md, Phase H section")[1].strip("\n")]):
             text = text.replace("\n" + block + "\n", "\n\n")

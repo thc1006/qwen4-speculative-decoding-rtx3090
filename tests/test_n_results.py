@@ -385,6 +385,9 @@ class TheTextsRefuse(unittest.TestCase):
         self.refused([("# Phase N, n1_20261216_103002:", "# Phase N, n1_20261216_103003:")],
                      "the report is of another run")
 
+    def test_a_humaneval_prompt_answered_two_ways(self):
+        self.refused_run(lambda r: dict(r, code_alike=(60, [(6, 2)])), "not answered alike in every block")
+
     def test_a_run_without_verdicts(self):
         self.refused([("\n## Requests\n", "\nNo verdicts: x\n\n## Requests\n")], "the report gives no verdicts")
 
