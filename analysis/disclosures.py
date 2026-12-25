@@ -1367,7 +1367,7 @@ def upstream_texts() -> dict[str, str]:
     need(off == {"baseline-u4897f07-mtp1207-think0", "spec-mtpe-n2-u4897f07-mtp1207-think0"},
          "Phase P's thinking-off arms are not its baseline and depth 2")
     out["README.md, not covered: other settings"] = para(
-        "Thinking off beyond one comparison, and other drafters. The depth chosen holds for one request at a "
+        "Thinking off beyond Phases D2 and P, and other drafters. The depth chosen holds for one request at a "
         "time, thinking on and the prompts named above, at temperature 0.",
         "At the file's default sampling it was tested on Phase H's 100 prompts alone (Phase Q), where neither "
         "depth 1 nor depth 3 was shown more than 2 % faster.",

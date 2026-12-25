@@ -378,7 +378,7 @@ class TheExpectedList(unittest.TestCase):
 
     def test_the_list_names_tests_and_mutations_that_exist(self):
         e = ci_expected().expected()
-        self.assertEqual((len(e["skips"]), len(e["unchecked"])), (14, 13))
+        self.assertEqual((len(e["skips"]), len(e["unchecked"])), (16, 14))
         ids = [t for t, _ in e["skips"]]
         self.assertEqual(len(ids), len(set(ids)))
         for t in ids:

@@ -194,8 +194,12 @@ class TheStatistics(unittest.TestCase):
         self.assertAlmostEqual(Q.chi2_ppf(0.95, 19), 30.144, places=2)
 
     def test_the_upper_limit_uses_the_lower_quantile(self):
-        self.assertAlmostEqual(Q.sigma2_ucl(1.0, 19), 1.878, places=2)
-        self.assertGreater(Q.sigma2_ucl(0.01, 19), 0.01)
+        try:
+            one, small = Q.sigma2_ucl(1.0, 19), Q.sigma2_ucl(0.01, 19)
+        except AssertionError as e:     # the function's own check of its limit: this test's failure, not an error
+            self.fail(f"the upper limit refused itself: {e}")
+        self.assertAlmostEqual(one, 1.878, places=2)
+        self.assertGreater(small, 0.01)
 
     def test_the_t_quantile(self):
         self.assertAlmostEqual(Q.t_ppf(0.995, 19), 2.861, places=2)

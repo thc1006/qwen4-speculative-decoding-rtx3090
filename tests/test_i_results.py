@@ -33,6 +33,7 @@ import disclosures as DS  # noqa: E402
 import i_results as IR  # noqa: E402
 import j_results as JRS  # noqa: E402
 import k_results as KRS  # noqa: E402
+import summary as SUM  # noqa: E402
 import m_results as MR  # noqa: E402
 import n_results as NRS  # noqa: E402
 import p_results as PRS  # noqa: E402
@@ -58,7 +59,9 @@ ELSEWHERE = ("0.8200", "0.9988", "0.9996", "1.0003", "1.3698")
 # with Phase J's results, whose printed parts took in Phase G's bullet, row and setting and the bullet on
 # long prompts, which named Phase G alone until then
 # and with the README's section on continuous integration
-README_OUTSIDE_SHA = "d3d1db16bcc3ccc749de6f6fec5f0ff6bf28826bf81ff00374593a0ef5b94fc2"
+# and with the README's What to run section, taken out as a printed part, and the sentences corrected
+# outside the printed parts
+README_OUTSIDE_SHA = "242f7f6ab61185a4843b515a737483ea5e026c5b1e447b44c31bacea08ad5348"
 XID_OUTSIDE_SHA = "3a768a40d7c926b83114b6eea1a14e175212589987c5228b0d1c24eb7dbe171b"
 BASE = "baseline-pr33778-mtp1207"
 NOSTREAM = "spec-mtpe-n2-pr33778-mtp1207-nostream"
@@ -131,7 +134,7 @@ def outside(text: str, i_texts: dict) -> str:
                   + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
                   + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values()) + list(DS.texts().values())
                   + list(QR.texts(ROOT / "results" / "q1_20261224_162816").values())
-                  + [h_more_readme()]):
+                  + list(SUM.texts().values()) + [h_more_readme()]):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 
