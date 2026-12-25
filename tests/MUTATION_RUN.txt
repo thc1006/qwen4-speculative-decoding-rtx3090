@@ -1,56 +1,32 @@
-The last full mutation run, MUTATE_JOBS=4 python3 tests/mutate.py, on commit
-7a3594b80f7668f4bdb80b6571468004cc031510, from 2026-12-24T10:11:42+08:00 to 2026-12-24T12:18:02+08:00, with
-TMPDIR outside the tree and PYTHONDONTWRITEBYTECODE=1. Its verdict lines:
+The last full mutation run, MUTATE_JOBS=5 python3 tests/mutate.py, on commit 05ba789e4895a3429aa15fd902ea40b6e7521151,
+from 2026-12-25T06:19:16+08:00 to 2026-12-25T08:11:37+08:00, with TMPDIR outside the tree, PYTHONDONTWRITEBYTECODE=1
+and MemoryMax=22G; no process was killed for memory. Its verdict:
 
-SURVIVED QH73 the control does not compare the two arm-runs' texts
-4022 mutations, 1 problems
+4048 mutations, 0 problems
 
 It printed no CONTROL line.
 
-83882883665c26c7a111ec8830f2666dab4b1e34 changes tests/test_q_control.py alone, so that the test holding QH73
-also checks the reproducibility value the control prints. On it that module passes, and all 31 mutations that
-run one of its tests are caught; no mutation edits that file, and no other test module imports it. The full
-mutation run was not repeated.
+After it, the final audit (115a5a4) and two rounds of review changed analysis/disclosures.py, analysis/q_more.py and
+its output, analysis/q_results.py, README.md, PREREGISTRATION.md and the Q tests, and added mutations QT15 to QT32. On
+5a15a2c4ebc10ec4fa1d228591062a2bc64e6d69, the 524 mutations that edit a file changed since 05ba789 or run a test of a
+changed test module, with MUTATE_JOBS=2, from 2026-12-25T13:59:55+08:00 to 2026-12-25T14:47:54+08:00:
 
-The whole suite, python3 -m unittest discover -q -s tests -t ., with TMPDIR unset, on 7a3594b:
+524 mutations, 0 problems
 
-Ran 3023 tests in 6150.727s
+pyflakes analysis bench tests on 5a15a2c4ebc10ec4fa1d228591062a2bc64e6d69 printed nothing and exited 0.
+
+The whole suite, python3 -m unittest discover -q -s tests -t ., with TMPDIR outside the tree, on
+5a15a2c4ebc10ec4fa1d228591062a2bc64e6d69, in a detached worktree:
+
+Ran 3065 tests in 6913.272s
 OK (skipped=2)
-
-The whole suite, python3 tests/run_parallel.py -j 3, with TMPDIR outside the tree, on 7a3594b:
-
-Ran 3023 tests in 1864.797s
-OK (skipped=2)
-
-The same, in two worktrees of 8388288 at once, each with a TMPDIR of its own and -j 2, from 2026-12-24T12:23:38+08:00 to
-2026-12-24T13:11:38+08:00:
-
-Ran 3023 tests in 2844.999s
-OK (skipped=2)
-
-Ran 3023 tests in 2874.145s
-OK (skipped=2)
-
-pyflakes analysis bench tests on 8388288 printed nothing and exited 0.
 
 The two skips are test_the_ancestry_is_a_clones, which needs a llama.cpp clone holding the builds, and
-test_g_more_is_its_scripts_output, which needs the built long prompts; a worktree holds neither. Run on 8388288
-with LLAMA_CPP_CLONE on the main checkout's clone and the main checkout's bench/g_build/prompts_114688 copied
-into the worktree, both passed.
-
-A review before the load pilot found bench/q_control.py passing a pilot whose runner had written RUN_FAILED.json,
-and not holding the manifest's model files to the registration. 807ec90e3a911de17aea7af39eca15b221183520 fixes both, words the
-reasons of a partial pilot rightly, and adds mutations QH207 to QH210. On it: the 35 mutations that edit
-bench/q_control.py or run a test of tests/test_q_control.py, with MUTATE_JOBS=4:
-
-35 mutations, 0 problems
-
-pyflakes analysis bench tests printed nothing and exited 0. The whole suite, python3 tests/run_parallel.py -j 3, with
-TMPDIR outside the tree:
-
-Ran 3026 tests in 1826.327s
-OK (skipped=2)
+test_g_more_is_its_scripts_output, which needs the built long prompts; a worktree holds neither. Run on
+5a15a2c4ebc10ec4fa1d228591062a2bc64e6d69 with LLAMA_CPP_CLONE on the main checkout's clone and the main checkout's
+bench/g_build/prompts_114688 copied into the worktree, both passed.
 
 The full mutation run was not repeated.
 
-The two skipped tests, run on 807ec90 with what they need supplied as above, passed.
+The checks run on b917c340's report fixes before Phase Q's report was first printed are in this file as of
+fa36d42442ef2db48b2537dc6054fa466993e939.

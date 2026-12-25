@@ -1,0 +1,27 @@
+The reading of the activity rule for this run (Phase Q, "Activity during the run"), made on 2026-12-25 after
+the run ended and before analysis/q_report.py first printed its report. No result file of the run had been
+opened. Read: the transcripts of every agent session on the host, subagents included (analysis/session_activity.py's
+reading, and a second count of its tool calls), and the journal. Times are UTC+8.
+
+The rule's window: env.txt's date, 2026-12-24T18:12:38, to RUN_COMPLETE, 2026-12-25T03:37:34.
+
+Tool calls in the window: 2, both by the session that started the run, both reading the chain's log
+(12-24 21:48:42 and 12-25 03:35:37). No subagent ran. Background tasks running in the window: 1, the one that
+started the run (12-24 16:27:45 to 12-25 03:37:36). The operator sent 2 messages (21:48:39, 03:35:34) and the
+session answered each. No breach of the activity rule was found.
+
+What stopped the run: nothing. It ran to RUN_COMPLETE; the chain's log gives q1 rc=0.
+
+Before the window, between the launch (16:27:45) and env.txt's date: the same session made 5 reading calls (the
+chain's log, the background task's output, and chain_g_common.sh), and ended them at 16:40:14.
+
+Listed with the results, from the journal in the window:
+- SSH logins: 7, all the operator's own account, from one source, each disconnected: 21:18:32, 21:48:32,
+  22:41:04, 02:37:04, 02:43:06, 03:35:27, 03:35:37.
+- System jobs: apt-daily.service 19:10:13, systemd-tmpfiles-clean.service 19:14:41, dpkg-db-backup.service
+  00:00:26, man-db.service 02:35:02; and the logins' session scopes.
+- sudo: 128 commands, all by the operator's account, all the runner's VRAM temperature reading.
+- No failed login, out-of-memory kill, NVRM or Xid line, segmentation fault, suspend or thermal message.
+
+HOST_ACTIVITY.txt, the driver's own reading at the end of the run: no waiting, following or looping process
+outside the driver's tree.
