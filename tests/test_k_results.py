@@ -55,7 +55,8 @@ ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 PHASES_WITH_K = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+K\b")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py and tests/test_j_results.py freeze
-README_OUTSIDE_SHA = "4425025ca808499e016971f74c5a8673ecd74004a016047ee1d75aa0b4e12ea8"
+# and with the README's section on continuous integration
+README_OUTSIDE_SHA = "d3d1db16bcc3ccc749de6f6fec5f0ff6bf28826bf81ff00374593a0ef5b94fc2"
 XID_OUTSIDE_SHA = "3a768a40d7c926b83114b6eea1a14e175212589987c5228b0d1c24eb7dbe171b"
 # four-decimal figures of Phase K's report that the README states for other phases
 ELSEWHERE = ("0.7329", "0.8326", "0.9273", "0.9432", "0.9949", "0.9966", "0.9988", "0.9996", "1.0003",

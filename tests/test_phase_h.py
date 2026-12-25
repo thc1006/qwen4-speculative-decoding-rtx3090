@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -1118,25 +1119,50 @@ class TheDriverRunsH1(unittest.TestCase):
 class ThePreflight(unittest.TestCase):
     """Item 11: the whole suite, through unittest discover."""
 
+    @staticmethod
+    def discovered(root: Path) -> subprocess.CompletedProcess:
+        """The modules the preflight's discover finds under `root`, as unittest hands them over: through
+        tests/__init__.py's load_tests, which tests/gate_suite.py's suite wraps."""
+        return subprocess.run([PY, "-c", "import unittest, sys\n"
+                                         "s = unittest.TestLoader().discover('tests', top_level_dir='.')\n"
+                                         "def mods(x):\n"
+                                         "    for t in x:\n"
+                                         "        yield from mods(t) if isinstance(t, unittest.TestSuite) "
+                                         "else [type(t).__module__]\n"
+                                         "print('\\n'.join(sorted(set(mods(s)))))\n"],
+                              cwd=root, capture_output=True, text=True, timeout=300,
+                              env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+
     def test_discover_finds_every_test_file(self):
         self.assertTrue((ROOT / "tests" / "__init__.py").is_file())
-        self.assertEqual((ROOT / "tests" / "__init__.py").read_text(), "")
         src = (ROOT / "bench" / "run_d.sh").read_text()
         self.assertIn('\npython3 -m unittest discover -q -s tests -t . > "$PRE/preflight_tests.txt" 2>&1 \\\n', src)
         self.assertNotIn("python3 -m unittest -q tests.", src)
         files = sorted(f.stem for f in (ROOT / "tests").glob("test*.py"))
         self.assertIn("test_phase_h", files)
-        p = subprocess.run([PY, "-c", "import unittest, sys\n"
-                                      "s = unittest.TestLoader().discover('tests', top_level_dir='.')\n"
-                                      "def mods(x):\n"
-                                      "    for t in x:\n"
-                                      "        yield from mods(t) if isinstance(t, unittest.TestSuite) "
-                                      "else [type(t).__module__]\n"
-                                      "print('\\n'.join(sorted(set(mods(s)))))\n"],
-                           cwd=ROOT, capture_output=True, text=True, timeout=300,
-                           env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        # every test file's module, through the package's load_tests
+        p = self.discovered(ROOT)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout.split(), [f"tests.{f}" for f in files])
+
+    def test_a_load_tests_that_drops_a_file_is_seen(self):
+        # the known positive: the package's own load_tests, and one that leaves a module out, over two files
+        t = Path(tempfile.mkdtemp(dir=os.environ.get("TMPDIR")))
+        self.addCleanup(shutil.rmtree, t, True)
+        (t / "tests").mkdir()
+        for f in ("__init__.py", "gate_suite.py", "run_parallel.py"):
+            shutil.copy(ROOT / "tests" / f, t / "tests" / f)
+        for name in ("test_a", "test_b"):
+            (t / "tests" / f"{name}.py").write_text("import unittest\nclass T(unittest.TestCase):\n"
+                                                    "    def test(self): pass\n")
+        self.assertEqual(self.discovered(t).stdout.split(), ["tests.test_a", "tests.test_b"])
+        init = (t / "tests" / "__init__.py").read_text()
+        anchor = "    standard_tests.addTests(gate_suite.wrap(found))\n"
+        self.assertEqual(init.count(anchor), 1)
+        (t / "tests" / "__init__.py").write_text(init.replace(anchor, (
+            "    found = unittest.TestSuite([s for s in found if 'test_b' not in str(s)])\n" + anchor)).replace(
+            "import os\n", "import os\nimport unittest\n", 1))
+        self.assertEqual(self.discovered(t).stdout.split(), ["tests.test_a"])
 
 
 # ===================================================================== stage 2 ==

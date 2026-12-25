@@ -63,7 +63,8 @@ PHASES_WITH_J = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+J\b")
 ELSEWHERE = ("0.9996", "1.3536")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py freezes
-README_OUTSIDE_SHA = "4425025ca808499e016971f74c5a8673ecd74004a016047ee1d75aa0b4e12ea8"
+# and with the README's section on continuous integration
+README_OUTSIDE_SHA = "d3d1db16bcc3ccc749de6f6fec5f0ff6bf28826bf81ff00374593a0ef5b94fc2"
 XID_OUTSIDE_SHA = "3a768a40d7c926b83114b6eea1a14e175212589987c5228b0d1c24eb7dbe171b"
 BASE, O1, NOSTREAM = JR.BASE, JR.O1, JR.NOSTREAM
 N1, N2, N3 = JR.NEW[1], JR.NEW[2], JR.NEW[3]
