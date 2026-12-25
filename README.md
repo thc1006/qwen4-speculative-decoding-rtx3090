@@ -1246,10 +1246,11 @@ and creative writing least (1.2671 and 1.2342); the gain followed the share of
 drafted tokens accepted (unregistered). Depth 3 ran at the card's software
 power cap in 31.6 % (greedy) and 29.7 % (probabilistic) of samples while
 requests ran, against 1.9 to 9.6 % in the other arms; its arm-runs with the
-flag in most samples ran within 0.15 % of its others, at the same mean
-graphics clock to within 1 MHz (unregistered). At temperature 0 in the same
-run depth 2 ran faster: at the file's temperature it was 0.9747 of that rate,
-over different responses (unregistered).
+flag in most samples ran on average within 0.15 % of its others, at the same
+mean graphics clock to within 1 MHz, so this does not measure what the cap
+costs (unregistered). At temperature 0 in the same run depth 2 ran faster: at
+the file's temperature it was 0.9747 of that rate, over different responses
+(unregistered).
 
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and
@@ -1340,14 +1341,17 @@ processed in part as 150 to 340 tokens at once was not counted.
   thermal slowdown flag stood in telemetry samples, and its hardware thermal
   slowdown flag in 4 samples of Phases D2, E and P, all while requests ran and
   with no drop in the SM clock sampled there. Counting the requests the
-  records hold (one a crash cut off is not among them), the software flag
-  stood while they ran in 3 samples of Phase A's run, 14 of D1's, 7 of E's, 10
-  of F's, 5 of G's, 31 of J's, 183 of M's, 209 of N's (178 of them in
+  records hold (requests a crash cut off are not among them), the software
+  flag stood while they ran in 3 samples of Phase A's run, 14 of D1's, 7 of
+  E's, 10 of F's, 5 of G's, 31 of J's, 183 of M's, 209 of N's (178 of them in
   Qwen3.6's arms), 10 of P's and 2 of Q's, and in none of A2's, D2's, D3's,
   H's, I's and K's. Samples under either flag were at most 3.9 % of an arm's
   samples while those requests ran; in each arm their mean SM clock was no
   more than 1.5 % below that of its other samples, and single ones up to 3.1 %
-  below. Which temperature raised either flag was not recorded (unregistered).
+  below. The software flag also stood in 35 samples between a crashed
+  arm-run's last answered request and its Xid, in Phases A to F (A 5, A2 4, D1
+  5, D2 3, D3 4, E 2 and F 12). Which temperature raised either flag was not
+  recorded (unregistered).
 - Two llama.cpp commits: `a274a3948`, on its own and, from Phase H, with
   #33778 cherry-picked, in every phase up to K; and upstream `4897f0762`,
   which holds #33778 and #33702, in Phases N, P and Q. One quantisation name

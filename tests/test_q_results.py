@@ -61,7 +61,7 @@ class TheHeat(unittest.TestCase):
     def test_the_slowdown_counts_are_the_telemetrys(self):
         h = self.heat()
         self.assertEqual(sorted(h["runs"]), sorted("A A2 D1 D2 D3 E F G H I J K M N P Q".split()))
-        hw, during, hw_during, qwen36 = {}, {}, 0, 0
+        hw, during, crash, hw_during, qwen36 = {}, {}, {}, 0, 0
         share = arm_below = single_below = 0.0
         for phase in h["runs"]:
             d, = (x for x in (ROOT / "results").iterdir()
@@ -72,6 +72,7 @@ class TheHeat(unittest.TestCase):
             if n:
                 hw[phase] = n
             spans: dict = {}
+            cut: list = []
             for f in d.rglob("*__rep*.json"):
                 rec = json.loads(f.read_text(encoding="utf-8"))
                 rows = rec.get("rows", [])
@@ -81,6 +82,17 @@ class TheHeat(unittest.TestCase):
                 for r in rows:
                     k = off[r["server_instance"]] if off else first
                     spans.setdefault(rec["arm"], []).append((r["t_start"] + k, r["t_end"] + k))
+                if rec.get("crashed"):
+                    cut.append(max(r["t_end"] for r in rows) + first if rows else None)
+            if cut:  # each crashed arm-run's samples, from its last answer to the next Xid
+                xid = [datetime.fromisoformat(x.split()[0]).timestamp()
+                       for x in (d / "kernel.log").read_text(encoding="utf-8", errors="replace").splitlines()
+                       if "Xid" in x]
+                self.assertEqual(len(xid), len(cut))
+                crash[phase] = 0
+                for last in filter(None, cut):
+                    end = min(x for x in xid if x > last - 1) + 1
+                    crash[phase] += sum(bool(v & 0x20) for t, v, _ in tel if last < t <= end)
             during[phase] = 0
             for arm, of_arm in spans.items():
                 merged: list = []
@@ -104,14 +116,15 @@ class TheHeat(unittest.TestCase):
                     share = max(share, len(hot) / len(inside))
                     arm_below = max(arm_below, 1 - sum(hot) / len(hot) / cool)
                     single_below = max(single_below, 1 - min(hot) / cool)
-        self.assertEqual((h["hw"], h["during"], h["hw_during"], h["n_qwen36"]), (hw, during, hw_during, qwen36))
+        self.assertEqual((h["hw"], h["during"], h["hw_during"], h["n_qwen36"], h["crash"]),
+                         (hw, during, hw_during, qwen36, crash))
         for name, got in (("share", share), ("arm_below", arm_below), ("single_below", single_below)):
             self.assertAlmostEqual(h[name], got, places=9, msg=name)
 
     def test_the_words_stop_on_other_counts(self):
         h = self.heat()
         for change in ({"n_qwen36": 10}, {"hw": {"D2": 1, "E": 2}}, {"during": dict(h["during"], H=1)},
-                       {"hw_during": 1}, {"share": 0.2}, {"single_below": 0.06}):
+                       {"hw_during": 1}, {"share": 0.2}, {"single_below": 0.06}, {"crash": dict(h["crash"], D3=0)}):
             with self.subTest(change=list(change)):
                 err = io.StringIO()
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(err):
@@ -245,6 +258,10 @@ class TheRefusals(unittest.TestCase):
         self.refused("were not within 0.15 % of its others",
                      more=self.doctored(MORE, "probabilistic drafts 3 of 8 arm-runs, +0.138 %",
                                         "probabilistic drafts 3 of 8 arm-runs, -0.638 %"))
+
+    def test_depth_3_at_two_clocks(self):
+        self.refused("were not within 0.15 % of its others",
+                     more=self.doctored(MORE, "was 1919.8 to 1920.5 MHz", "was 1919.0 to 1920.5 MHz"))
 
     def test_a_first_arm_run_that_did_not_start_cooler(self):
         self.refused("did not start cooler",

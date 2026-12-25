@@ -154,8 +154,8 @@ class TheFigures(unittest.TestCase):
         rates = {b: log_rates(rec) for b, rec in runs.items()}
         ten, all_ = (math.exp(statistics.mean(
             rates[0][t] - statistics.mean(rates[b][t] for b in rates if b) for t in of)) - 1 for of in (tags[:10], tags))
-        self.assertIn(f"the last telemetry sample read the core at {temps[0]} °C; before the other {len(temps) - 1} "
-                      f"arm-runs', at {min(temps[1:])} to {max(temps[1:])} °C. The first arm-run's first ten prompts ran "
+        self.assertIn(f"the last telemetry sample read the core at {temps[0]} °C; before those of the other "
+                      f"{len(temps) - 1} arm-runs, {min(temps[1:])} to {max(temps[1:])} °C. The first arm-run's first ten prompts ran "
                       f"{100 * ten:+.2f} % against the same arm's other blocks, and its {len(tags)} prompts "
                       f"{100 * all_:+.2f} %.\n", MORE)
 

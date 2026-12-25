@@ -9343,30 +9343,34 @@ samples while requests ran, one in each arm without speculation, at core
 temperatures of 74 and 76 °C, and in 16 samples of the whole telemetry; no
 other slowdown flag stood. So depth 3's figures are of a card at its 420 W
 limit part of the time. Within depth 3, 3 of each arm's 8 arm-runs had the
-flag in over half of their samples while requests ran; prompt by prompt their
-rates differed from the same arm's others by -0.003 % with greedy drafts and
-+0.138 % with probabilistic ones, and every depth-3 arm-run's mean graphics
-clock was 1919.8 to 1920.5 MHz, so this does not measure what the cap costs.
-In the last telemetry sample before the first arm-run's first request the core
-read 48 °C, against 66 to 76 °C before the other 63; its first ten prompts ran
-1.00 % faster than in the same arm's other blocks, its 100 prompts 0.17 %.
+flag in over half of their samples while requests ran. Paired by prompt and
+averaged over the 100, their rates differed from the same arm's others by
+-0.003 % (greedy drafts) and +0.138 % (probabilistic), and every depth-3
+arm-run's mean graphics clock was 1919.8 to 1920.5 MHz, so this does not
+measure what the cap costs. In the last telemetry sample before the first
+request of the first arm-run (no speculation with seed 42) the core read 48
+°C, against 66 to 76 °C before those of the other 63; its first ten prompts
+ran 1.00 % faster than in the same arm's other blocks, its 100 prompts 0.17 %.
 telemetry.csv records no power limit and no memory clock. No memory
 temperature was read: all 128 readings the run tried failed, as did every
 reading in each of the 16 llama-server runs.
 
-**Heat in the other phases** (unregistered). Read after Phase Q's report from
+**Heat across the phases** (unregistered). Read after Phase Q's report from
 every llama-server run's telemetry. In all 16 llama-server runs, nvidia-smi's
 software thermal slowdown flag stood in telemetry samples, and its hardware
 thermal slowdown flag in 4 samples of Phases D2, E and P, all while requests
 ran and with no drop in the SM clock sampled there. Counting the requests the
-records hold (one a crash cut off is not among them), the software flag stood
-while they ran in 3 samples of Phase A's run, 14 of D1's, 7 of E's, 10 of F's,
-5 of G's, 31 of J's, 183 of M's, 209 of N's (178 of them in Qwen3.6's arms),
-10 of P's and 2 of Q's, and in none of A2's, D2's, D3's, H's, I's and K's.
-Samples under either flag were at most 3.9 % of an arm's samples while those
-requests ran; in each arm their mean SM clock was no more than 1.5 % below
-that of its other samples, and single ones up to 3.1 % below. Which
-temperature raised either flag was not recorded (unregistered).
+records hold (requests a crash cut off are not among them), the software flag
+stood while they ran in 3 samples of Phase A's run, 14 of D1's, 7 of E's, 10
+of F's, 5 of G's, 31 of J's, 183 of M's, 209 of N's (178 of them in Qwen3.6's
+arms), 10 of P's and 2 of Q's, and in none of A2's, D2's, D3's, H's, I's and
+K's. Samples under either flag were at most 3.9 % of an arm's samples while
+those requests ran; in each arm their mean SM clock was no more than 1.5 %
+below that of its other samples, and single ones up to 3.1 % below. The
+software flag also stood in 35 samples between a crashed arm-run's last
+answered request and its Xid, in Phases A to F (A 5, A2 4, D1 5, D2 3, D3 4, E
+2 and F 12). Which temperature raised either flag was not recorded
+(unregistered).
 
 **Activity on the host.** Read from the sessions' logs and the journal before
 the first report, and written to `ACTIVITY.txt`: between env.txt's date and

@@ -17277,6 +17277,12 @@ MUTATIONS += [
     ("QT30 the start temperature is read after the first request is sent", 'analysis/q_more.py',
      'tel[bisect.bisect_right(times, starts[k]) - 1][4]', 'tel[bisect.bisect_left(times, starts[k])][4]',
      'tests.test_q_more.TheFigures.test_the_script_prints_the_committed_output'),
+    ("QT31 the samples before a crash are the power cap's", 'analysis/disclosures.py',
+     'crash[phase] += sum(bool(bits[j] & 0x20) for j in cut)', 'crash[phase] += sum(bool(bits[j] & 0x4) for j in cut)',
+     'tests.test_q_results.TheHeat.test_the_slowdown_counts_are_the_telemetrys'),
+    ("QT32 the depth-3 clocks may differ by 2 MHz", 'analysis/q_results.py',
+     'and float(capgap[5]) - float(capgap[4]) <= 1,', 'and float(capgap[5]) - float(capgap[4]) <= 2,',
+     'tests.test_q_results.TheRefusals.test_depth_3_at_two_clocks'),
 ]
 
 

@@ -304,8 +304,8 @@ def first_arm_run(run: Run, tel: list, starts: dict[tuple, float]) -> str:
         return math.exp(st.mean(block_rate(run, arm, 0, t) - st.mean(block_rate(run, arm, b, t)
                                                                      for b in range(1, run.blocks)) for t in of)) - 1
     name = NAME[next(n for n in NAME if R.ARM[n] == arm)]
-    return (f"Before the first arm-run's first request, {name}, the last telemetry sample read the core at "
-            f"{temp[0]} °C; before the other {len(temp) - 1} arm-runs', at {min(temp[1:])} to {max(temp[1:])} °C. "
+    return (f"Before the first request of the first arm-run ({name}), the last telemetry sample read the core at "
+            f"{temp[0]} °C; before those of the other {len(temp) - 1} arm-runs, {min(temp[1:])} to {max(temp[1:])} °C. "
             f"The first arm-run's first ten prompts ran {100 * fast(tags[:10]):+.2f} % against the same arm's other "
             f"blocks, and its {len(tags)} prompts {100 * fast(tags):+.2f} %.")
 

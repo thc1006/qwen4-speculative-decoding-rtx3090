@@ -2000,12 +2000,14 @@ def heat() -> dict:
     """nvidia-smi's slowdown flags (`clocks_event_reasons.active`: 0x8 hardware slowdown, 0x20 software and 0x40
     hardware thermal slowdown, 0x80 power brake) in the telemetry of every llama-server run, those whose records
     read the memory temperature, and the samples flagged while the requests their records hold ran; a request a
-    crash cut off is in no record. A request's time on the host's clock is its t_start and t_end plus its
-    server's wall_offset or, up to Phase F, the arm-run's monotonic offset."""
+    crash cut off is in no record, so the software flag is also counted between a crashed arm-run's last answered
+    request and its Xid in the run's kernel.log (stamped to the second). A request's time on the host's clock is
+    its t_start and t_end plus its server's wall_offset or, up to Phase F, the arm-run's monotonic offset."""
     runs: list = []
     dirs: dict = {}
     hw: dict = {}
     during: dict = {}
+    crash: dict = {}
     hw_during = 0
     qwen36 = 0
     share = arm_below = single_below = 0.0
@@ -2047,6 +2049,18 @@ def heat() -> dict:
                 seen.setdefault(r["arm"], set()).update(range(bisect.bisect_left(times, q["t_start"] + k),
                                                               bisect.bisect_right(times, q["t_end"] + k)))
         need(bool(seen), f"Phase {phase} has no request")
+        crashed = [r for r in recs if r.get("crashed")]
+        if crashed:
+            log = (d / "kernel.log").read_text(encoding="utf-8", errors="replace")
+            xid = sorted(datetime.fromisoformat(x.split()[0]).timestamp() for x in log.splitlines() if "Xid" in x)
+            need(len(xid) == len(crashed), f"Phase {phase}'s kernel log has not one Xid line for each crashed arm-run")
+            crash[phase] = 0
+            for r in (x for x in crashed if x.get("rows")):
+                last = max(q["t_end"] for q in r["rows"]) + r["wall_clock"]["monotonic_offset_before"]
+                i = bisect.bisect_right(xid, last - 1)
+                need(i < len(xid) and xid[i] - last < 120, f"Phase {phase} has a crash without an Xid after it")
+                cut = range(bisect.bisect_right(times, last), bisect.bisect_right(times, xid[i] + 1))
+                crash[phase] += sum(bool(bits[j] & 0x20) for j in cut)
         idx = set().union(*seen.values())
         during[phase] = sum(bool(bits[i] & 0x20) for i in idx)
         hw_during += sum(bool(bits[i] & 0x40) for i in idx)
@@ -2060,7 +2074,7 @@ def heat() -> dict:
         if phase == "N":
             qwen36 = sum(bool(bits[i] & 0x20) for arm, of_arm in seen.items() if "qwen36" in arm for i in of_arm)
     return {"runs": runs, "dirs": dirs, "hw": hw, "during": during, "hw_during": hw_during, "n_qwen36": qwen36,
-            "share": share, "arm_below": arm_below, "single_below": single_below}
+            "share": share, "arm_below": arm_below, "single_below": single_below, "crash": crash}
 
 
 # ---- context checkpoints: llama-server's host copies of the recurrent state ------------------
