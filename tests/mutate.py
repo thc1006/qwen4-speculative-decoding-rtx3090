@@ -17322,6 +17322,15 @@ MUTATIONS += [
     ('SM13 a phase at other clocks passes', 'analysis/summary.py',
      'and {"J", "K", "M", "P"} <= set(DS.offsets_read_zeroed())', 'and {"J", "M", "P"} <= set(DS.offsets_read_zeroed())',
      'tests.test_summary.TheRefusals.test_a_phase_at_other_clocks'),
+    ("SM14 Phase D's first run may be on another build", 'analysis/summary.py',
+     'for p in ("D1", "D2", "E")) and', 'for p in ("D2", "E")) and',
+     'tests.test_summary.TheRefusals.test_a_phase_on_another_build'),
+    ('SM15 the replay may be on another build', 'analysis/summary.py',
+     'need(replay and all(', 'need(replay or all(',
+     'tests.test_summary.TheRefusals.test_a_replay_on_another_build'),
+    ('SM16 L2 may run at stock memory clock', 'analysis/summary.py',
+     'and not clocks & {9501, 9751},', ',',
+     'tests.test_summary.TheRefusals.test_l2_at_stock_memory_clock'),
 ]
 
 

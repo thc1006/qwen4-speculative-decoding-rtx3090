@@ -99,11 +99,29 @@ def weights() -> tuple:
     return rec["old_rev"][:8], rec["new_rev"][:8]
 
 
+def memory_clocks(run: str) -> set:
+    """The card's memory clock, MHz, in each snapshot a llama-bench run took before an invocation."""
+    return {int(line.split(", ")[4].split()[0]) for f in sorted((ROOT / "results" / run).glob("*.pre"))
+            for line in f.read_text(encoding="utf-8").splitlines() if line.startswith("gpu ")}
+
+
+def replay_binaries() -> set:
+    """The llama-server binaries of the replay's four slices of 2026-12-08."""
+    out = set()
+    for f in sorted((ROOT / "results" / "diag").glob("xid_replay_20261208_*_off*/instances.jsonl")):
+        for line in f.read_text(encoding="utf-8").splitlines():
+            out |= {a for a in json.loads(line).get("argv", []) if a.endswith("/llama-server")}
+    return out
+
+
 def builds_and_clocks() -> None:
     """The block says which build and clocks its phases ran; hold that to what their records say."""
     by = DS.server_builds()
     q = [json.loads(f.read_text(encoding="utf-8")) for f in sorted((ROOT / "results" / Q_RUN / "sq1").glob("*__rep*.json"))]
-    need(all(by[p] == {"base"} for p in ("D2", "E")) and all(by[p] == {"pr33778"} for p in ("J", "K", "M"))
+    replay = replay_binaries()
+    need(replay and all(b.endswith("/qwen4-speculative-decoding-rtx3090/llama.cpp/build/bin/llama-server")
+                        for b in replay), "the replay ran another build")
+    need(all(by[p] == {"base"} for p in ("D1", "D2", "E")) and all(by[p] == {"pr33778"} for p in ("J", "K", "M"))
          and by["P"] == {"4897f0762"} and q
          and all("/4897f076/" in next(a for a in r["argv"] if a.endswith("/llama-server")) for r in q),
          "a phase the summary names ran another build")
@@ -118,6 +136,9 @@ def builds_and_clocks() -> None:
          and {"J", "K", "M", "P"} <= set(DS.offsets_read_zeroed())
          and zero <= state(Q_RUN, "gpu_state_zeroed.txt") & state(Q_RUN, "gpu_state_after.txt"),
          "a phase the summary names ran at other clocks")
+    # L2 kept no gpu_state.txt; its snapshots read the memory 400 MHz above stock, as the +800 MT/s offset sets it
+    clocks = memory_clocks("l2_20261205_012903")
+    need(clocks & {9901, 10151} and not clocks & {9501, 9751}, "Phase L2 ran at another memory clock")
 
 
 def facts() -> dict:
@@ -179,7 +200,8 @@ def texts() -> dict:
         ("prompts of 65,536 tokens or more", "the same depth, with `-ctk f16 -ctv f16 -c 114688`",
          (f"decoding {float(j65):.2f} times as fast at both 65,536 and 113,664 tokens" if both else
           f"decoding {float(j65):.2f} and {float(j113):.2f} times as fast at 65,536 and 113,664 tokens")
-         + " (J). The prompt takes longer with MTP, so a request gains end to end only on a long response, below"),
+         + " (J). In J, MTP made the prompt take longer, so end to end a request would gain only on a long "
+         "response, below"),
         ("thinking off", "see below", f"depth 2: {float(t):.2f} times (P)"),
         ("two or four requests in flight", "see below",
          f"depth 2: the full server {float(two):.2f} and {float(four):.2f} times as fast (P)"),
@@ -200,7 +222,8 @@ def texts() -> dict:
          f"depth 2 at 350 W: {float(f['cap'][0]):.3f} of its rate at 420 W, {float(f['cap'][1]):.2f} of its "
          "energy per token, the board's reading alone (K)"),
         ("clocks", "stock",
-         "in a diagnostic replay of prompt processing alone, without speculation (synthetic prompts and seven of "
+         "in a diagnostic replay of prompt processing alone, on a274a3948 without speculation (synthetic "
+         "prompts and seven of "
          f"MT-Bench's), {crashed} of {n} requests crashed with +100 MHz and +800 MT/s, none of {z} with both "
          "offsets at 0 ([crashes](#the-crashes))"),
     ]
@@ -228,10 +251,11 @@ def texts() -> dict:
              "overclocked, so their tok/s do not compare with Q's; J, K and M ran on a274a3948 with #33778, at stock",
              "clocks."),
         table,
-        para("On prompts of 65,536 tokens or more, with no prompt reused, a request came out ahead end to end only",
+        para("On prompts of 65,536 tokens or more, with no prompt reused, a request would come out ahead end to end only",
              f"with a response of about {f['even'][0]:,.0f} tokens or more at 65,536, or {f['even'][1]:,.0f} or more at",
              "113,664 (computed, not run); at `-c 114688` a prompt of 113,664 tokens leaves room for 1,024. J's",
-             "build lacks #33702, which says prompt processing with MTP is 9 to 10 % slower without it; this was",
+             "build lacks #33702, which 4897f0762 holds and which says prompt processing with MTP is 9 to 10 %",
+             "slower without it; this was",
              "not measured again",
              "([limits](#what-these-results-do-not-cover))."),
         para("Thinking off and requests in flight keep the old MTP file at depth 1, a setting that no comparison",

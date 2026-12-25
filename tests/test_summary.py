@@ -148,10 +148,24 @@ class TheRefusals(unittest.TestCase):
                      "| spec-mtpe-n2-p30 | spec-mtpe-n1 | 9 | 1.0393 |")
 
     def test_a_phase_on_another_build(self):
-        builds = dict(S.DS.server_builds(), J={"4897f0762"})
-        with mock.patch.object(S.DS, "server_builds", lambda: builds), self.assertRaises(SystemExit) as e:
-            S.texts()
-        self.assertIn("ran another build", str(e.exception))
+        for phase in ("D1", "J"):
+            builds = dict(S.DS.server_builds(), **{phase: {"4897f0762"}})
+            with self.subTest(phase=phase), mock.patch.object(S.DS, "server_builds", lambda: builds):
+                with self.assertRaises(SystemExit) as e:
+                    S.texts()
+                self.assertIn("ran another build", str(e.exception))
+
+    def test_a_replay_on_another_build(self):
+        with mock.patch.object(S, "replay_binaries", lambda: {"/x/4897f076/llama.cpp/build/bin/llama-server"}):
+            with self.assertRaises(SystemExit) as e:
+                S.texts()
+        self.assertIn("the replay ran another build", str(e.exception))
+
+    def test_l2_at_stock_memory_clock(self):
+        with mock.patch.object(S, "memory_clocks", lambda run: {405, 9501, 9901}):
+            with self.assertRaises(SystemExit) as e:
+                S.texts()
+        self.assertIn("another memory clock", str(e.exception))
 
     def test_a_phase_at_other_clocks(self):
         zeroed = [p for p in S.DS.offsets_read_zeroed() if p != "K"]

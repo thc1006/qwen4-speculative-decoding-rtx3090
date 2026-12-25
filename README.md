@@ -67,7 +67,7 @@ with Q's; J, K and M ran on a274a3948 with #33778, at stock clocks.
 | choice | setting | measured |
 |---|---|---|
 | speculation | MTP, draft depth 2, greedy drafts, thinking on | 1.43 times the decode rate without speculation, both at the file's default sampling (Q) and with greedy decoding (M), each a mean over prompts. In Q, over all the tokens at the first seed: 126 tok/s without MTP and 169 with, 1.34 times |
-| prompts of 65,536 tokens or more | the same depth, with `-ctk f16 -ctv f16 -c 114688` | decoding 1.45 times as fast at both 65,536 and 113,664 tokens (J). The prompt takes longer with MTP, so a request gains end to end only on a long response, below |
+| prompts of 65,536 tokens or more | the same depth, with `-ctk f16 -ctv f16 -c 114688` | decoding 1.45 times as fast at both 65,536 and 113,664 tokens (J). In J, MTP made the prompt take longer, so end to end a request would gain only on a long response, below |
 | thinking off | see below | depth 2: 1.50 times (P) |
 | two or four requests in flight | see below | depth 2: the full server 1.23 and 1.19 times as fast (P) |
 | truncated drafts | leave `--spec-draft-p-min` at 0 | every truncated setting 6 to 32 % slower than depth 1 (E) |
@@ -75,14 +75,15 @@ with Q's; J, K and M ran on a274a3948 with #33778, at stock clocks.
 | n-gram table | `--load-mode none`, about 12 GiB of RAM | tg128 134.13 tok/s against 118.19 with the default on-demand reads (L2, llama-bench) |
 | K/V type at long context | f16 | at 131,072 tokens, f16 kept 0.80 of its empty-cache rate, q8_0 0.48 (B, on a274a3948, before #33682 changed q8_0's decode; not compared on 4897f0762) |
 | power limit | 420 W, or 350 W | depth 2 at 350 W: 0.995 of its rate at 420 W, 0.94 of its energy per token, the board's reading alone (K) |
-| clocks | stock | in a diagnostic replay of prompt processing alone, without speculation (synthetic prompts and seven of MT-Bench's), 44 of 821 requests crashed with +100 MHz and +800 MT/s, none of 9,147 with both offsets at 0 ([crashes](#the-crashes)) |
+| clocks | stock | in a diagnostic replay of prompt processing alone, on a274a3948 without speculation (synthetic prompts and seven of MT-Bench's), 44 of 821 requests crashed with +100 MHz and +800 MT/s, none of 9,147 with both offsets at 0 ([crashes](#the-crashes)) |
 
-On prompts of 65,536 tokens or more, with no prompt reused, a request came out
-ahead end to end only with a response of about 580 tokens or more at 65,536,
-or 1,050 or more at 113,664 (computed, not run); at `-c 114688` a prompt of
-113,664 tokens leaves room for 1,024. J's build lacks #33702, which says
-prompt processing with MTP is 9 to 10 % slower without it; this was not
-measured again ([limits](#what-these-results-do-not-cover)).
+On prompts of 65,536 tokens or more, with no prompt reused, a request would
+come out ahead end to end only with a response of about 580 tokens or more at
+65,536, or 1,050 or more at 113,664 (computed, not run); at `-c 114688` a
+prompt of 113,664 tokens leaves room for 1,024. J's build lacks #33702, which
+4897f0762 holds and which says prompt processing with MTP is 9 to 10 % slower
+without it; this was not measured again
+([limits](#what-these-results-do-not-cover)).
 
 Thinking off and requests in flight keep the old MTP file at depth 1, a
 setting that no comparison with thinking off or with requests in flight chose.
@@ -293,7 +294,7 @@ no speculation of Phases M, I and Q are lower
 | [L1](#l1-baseline-no-speculation) | How fast is plain decoding, and what moves it? | 109.67 tok/s with the table prefetched through the mapping (not llama.cpp's default); six runs with identical arguments differed by 8 % in decoding and 66 % in prompt processing. |
 | [L2](#l2-where-the-n-gram-table-is-read-from) | Does it matter how the n-gram table is read? | Yes. Copied into memory: 134.13 tok/s and steady. Mapped: means of 113.49 and 118.19 tok/s, and prompt processing unsteady. |
 | [L3](#l3-can-other-work-share-the-host) | Can other work run on spare CPU cores during a measurement? | Not shown to be harmless, so later phases were to run nothing else. |
-| [A](#a-mtp-speculative-decoding-by-draft-depth) | How much faster is MTP, and at which draft depth? | 1.31, 1.35, 1.25 and 1.14 times at depths 1 to 4; depth 1 chosen; Phase H replaced it with depth 2 for one request at a time with thinking on. |
+| [A](#a-mtp-speculative-decoding-by-draft-depth) | How much faster is MTP, and at which draft depth? | 1.31, 1.35, 1.25 and 1.14 times at depths 1 to 4; depth 1 chosen; later phases replaced it with depth 2 for one request at a time with thinking on. |
 | [B](#b-decode-by-context-depth-and-kv-cache-type) | How much does decoding slow with a long context, by K/V type? | At 131,072 tokens: 0.80 of the empty-cache rate with f16, 0.48 with q8_0. |
 | [D](#d-qwen36s-speculation-conditions-run-on-qwen4) | Does speculation lose on Qwen4 where it lost on Qwen3.6? | Yes, in every case that could be judged. |
 | [E](#e-truncating-mtp-drafts-with-p_min) | Does truncating MTP drafts beat depth 1? | No: 6 to 32 % slower. |
@@ -302,7 +303,7 @@ no speculation of Phases M, I and Q are lower
 | [H](#h-33778-and-the-draft-depth-on-new-prompts) | Does #33778 change MTP, and which depth should later phases use? | #33778 multiplied MTP's ratio to no speculation by 1.0116 at depth 2; at depth 1, no change shown. Depth 2 chosen on both builds; later phases use #33778 at depth 2 for one request at a time, with thinking on, on prompts below 65,536 tokens. |
 | [M](#m-the-mtp-head-of-2026-12-07) | Do Qwen's MTP weights of 2026-12-07 change MTP, and at which depth? | New head against old: 0.9868 at depth 1, 1.0348 at depth 2, 1.1157 at depth 3. Depth 2 chosen, not shown more than 2 % slower than depth 3; later phases use the new file at depth 2 for one request at a time, the depth-1 settings the old file at depth 1. |
 | [I](#i-mtp-depth-on-responses-of-up-to-2048-tokens) | Does depth 2 hold when responses run to 2,048 tokens, and does MTP's gain change past 512 tokens? | Depth 2 holds: not shown more than 2 % slower than depth 1, 3 or 4 on either set. Tokens 513 to 1,024: no change shown at 21 to 24 prompts; tokens 1,025 to 2,048 not judged (6 to 8 prompts). |
-| [J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new file at depth 2 or 3? | Yes, to the new file at depth 2: the old file at depth 1 was shown more than 2 % slower than it at 65,536 and 113,664 tokens. |
+| [J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new file at depth 2 or 3? | Yes, to the new file at depth 2: the old file at depth 1 was shown more than 2 % slower than depths 2 and 3 at 65,536 and 113,664 tokens; Phase A's form, untested, gave depth 2. |
 | [K](#k-the-power-limit-decode-rate-and-board-energy) | How do the decode rate and the board's energy per token change with the power limit, and does depth 2 hold under a cap? | Depth 2 holds on the rate and on the energy at 420, 350, 280, 250 and 220 W (on energy at 420 W only without correcting over the 5 limits). At 220 W the arms kept 0.8843 to 0.9003 of their rate at 420 W and took 0.6487 to 0.6898 of their energy per token (NVML's readings, ratios only). No setting changes. |
 | [N](#n-qwen4-against-qwen36-on-one-build) | How does Qwen4's file compare with Qwen3.6's, each without speculation and with MTP, on one build? | Qwen4's file decodes slower: 0.7583 of Qwen3.6's decode rate without speculation and 0.7223 at depth 2, both models' setting, each over its own responses (median 1,246 to 1,436 tokens for Qwen3.6, 590 to 639 for Qwen4); Qwen4's MTP gain is smaller (0.9525). These files, this host and build; no setting changes. |
 | [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests in flight? | Larger with thinking off: 1.5037 against 1.4567 with thinking on, a ratio of 1.0323, each gain over its own state's text. With requests in flight depth 2 stays faster, 1.2252 at two and 1.1873 at four while the server is full; those gains are 0.8942 and 0.8665 of the gain at one, 1.3701, which is read over the whole arm-run. The new file at depth 2 on Phase N's build; no setting changes. |

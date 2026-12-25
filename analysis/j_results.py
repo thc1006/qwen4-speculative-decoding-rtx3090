@@ -820,7 +820,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     out["README.md, the row of phases"] = (
         f"| [J]({ANCHOR}) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new "
         f"file at depth 2 or 3? | Yes, to the new file at depth {JR.DEPTH[N2]}: the old file at depth 1 was shown "
-        f"more than 2 % slower than it at {mid_s} and {top_s} tokens. |")
+        f"more than 2 % slower than depths 2 and 3 at {mid_s} and {top_s} tokens; Phase A's form, untested, gave "
+        "depth 2. |")
     out["README.md, Phase G's setting"] = para(
         "Depth 2's estimate was above depth 1's at every length, 1.0650 times at 1,024 and 1.0408 at 113,664.",
         "The rule fixed before the run keeps depth 1 for requests of 65,536 tokens or more.",

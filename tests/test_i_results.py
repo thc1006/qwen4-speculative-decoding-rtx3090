@@ -60,7 +60,7 @@ ELSEWHERE = ("0.8200", "0.9988", "0.9996", "1.0003", "1.3698")
 # long prompts, which named Phase G alone until then
 # and with the README's What to run section, taken out as a printed part, and the sentences corrected
 # outside the printed parts
-README_OUTSIDE_SHA = "e37cd62ba22a7084eedc02c6a70bfc1e46e84e543a6538949869912d57ee8481"
+README_OUTSIDE_SHA = "0d466f1a79d323124ce2efea9ebdc236b19f05fe68352738d602a7fe388dfee1"
 XID_OUTSIDE_SHA = "3a768a40d7c926b83114b6eea1a14e175212589987c5228b0d1c24eb7dbe171b"
 BASE = "baseline-pr33778-mtp1207"
 NOSTREAM = "spec-mtpe-n2-pr33778-mtp1207-nostream"
