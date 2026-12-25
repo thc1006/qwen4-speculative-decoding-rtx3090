@@ -34,12 +34,13 @@ def log_rates(rec: dict) -> dict[str, float]:
     return {r["tag"]: math.log(r["predicted_n"] / r["predicted_ms"]) for r in rec["rows"]}
 
 
-def telemetry() -> list[tuple]:  # (seconds since the epoch, flags, core °C); the stamps are UTC+8
+def telemetry() -> list[tuple]:  # (seconds since the epoch, flags, core °C, graphics MHz); the stamps are UTC+8
     out = []
     for line in (RUN / "telemetry.csv").read_text(encoding="utf-8").splitlines()[1:]:
         x = line.split(", ")
         d = datetime.strptime(x[0], "%Y/%m/%d %H:%M:%S.%f")
-        out.append((calendar.timegm(d.timetuple()) + d.microsecond / 1e6 - 8 * 3600, int(x[9], 16), int(x[7])))
+        out.append((calendar.timegm(d.timetuple()) + d.microsecond / 1e6 - 8 * 3600, int(x[9], 16), int(x[7]),
+                    float(x[4].split()[0])))
     return out
 
 
@@ -119,14 +120,16 @@ class TheFigures(unittest.TestCase):
 
     def test_the_arm_runs_at_the_power_cap_are_the_telemetrys(self):
         tel = telemetry()
-        words = []
+        words, clocks = [], []
         for kind, arm in (("greedy", "spec-mtpe-n3-u4897f07-mtp1207-t1"),
                           ("probabilistic", "spec-mtpe-n3-u4897f07-mtp1207-t1-prob")):
             runs = arm_runs(arm)
             share = {}
             for b, rec in runs.items():
                 spans = requests_wall(rec)
-                inside = [v for t, v, _ in tel if any(a <= t <= e for a, e in spans)]
+                inside = [v for t, v, _, _ in tel if any(a <= t <= e for a, e in spans)]
+                mhz = [m for t, _, _, m in tel if any(a <= t <= e for a, e in spans)]
+                clocks.append(sum(mhz) / len(mhz))
                 share[b] = sum(bool(v & 4) for v in inside) / len(inside)
             rates = {b: log_rates(rec) for b, rec in runs.items()}
             eff = {b: statistics.mean(rates[b][t] - statistics.mean(x[t] for x in rates.values()) for t in rates[b])
@@ -134,8 +137,9 @@ class TheFigures(unittest.TestCase):
             high = [b for b in runs if share[b] > 0.5]
             gap = math.exp(statistics.mean(eff[b] for b in high) - statistics.mean(
                 eff[b] for b in runs if b not in high)) - 1
-            words.append(f"{kind} drafts {len(high)} of {len(runs)} arm-runs, {round(100 * gap, 2) + 0.0:+.2f} %")
-        self.assertIn(f"prompt by prompt: {'; '.join(words)}.\n", MORE)
+            words.append(f"{kind} drafts {len(high)} of {len(runs)} arm-runs, {100 * gap:+.3f} %")
+        self.assertIn(f"prompt by prompt: {'; '.join(words)}. Every depth-3 arm-run's mean graphics clock while "
+                      f"requests ran was {min(clocks):.1f} to {max(clocks):.1f} MHz.\n", MORE)
 
     def test_the_first_arm_run_is_the_records(self):
         tel = telemetry()
@@ -144,15 +148,16 @@ class TheFigures(unittest.TestCase):
             starts[f.stem] = requests_wall(json.loads(f.read_text(encoding="utf-8")))[0][0]
         first = min(starts, key=starts.get)
         self.assertEqual(first, "baseline-u4897f07-mtp1207-t1__rep0")
-        temps = [next(c for t, _, c in tel if t >= s) for _, s in sorted(starts.items(), key=lambda x: x[1])]
+        temps = [[c for t, _, c, _ in tel if t <= s][-1] for _, s in sorted(starts.items(), key=lambda x: x[1])]
         runs = arm_runs("baseline-u4897f07-mtp1207-t1")
-        ten = [r["tag"] for r in runs[0]["rows"]][:10]
+        tags = [r["tag"] for r in runs[0]["rows"]]
         rates = {b: log_rates(rec) for b, rec in runs.items()}
-        fast = math.exp(statistics.mean(
-            rates[0][t] - statistics.mean(rates[b][t] for b in rates if b) for t in ten)) - 1
-        self.assertIn(f"sent its first request with the core at {temps[0]} °C, the other {len(temps) - 1} at "
-                      f"{min(temps[1:])} to {max(temps[1:])} °C; its first ten prompts ran {100 * fast:+.2f} % against",
-                      MORE)
+        ten, all_ = (math.exp(statistics.mean(
+            rates[0][t] - statistics.mean(rates[b][t] for b in rates if b) for t in of)) - 1 for of in (tags[:10], tags))
+        self.assertIn(f"the last telemetry sample read the core at {temps[0]} °C; before the other {len(temps) - 1} "
+                      f"arm-runs', at {min(temps[1:])} to {max(temps[1:])} °C. The first arm-run's first ten prompts ran "
+                      f"{100 * ten:+.2f} % against the same arm's other blocks, and its {len(tags)} prompts "
+                      f"{100 * all_:+.2f} %.\n", MORE)
 
     def test_the_slowdown_flags_are_the_telemetrys(self):
         rows = [x.split(", ") for x in (RUN / "telemetry.csv").read_text(encoding="utf-8").splitlines()[1:]]

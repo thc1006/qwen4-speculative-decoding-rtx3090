@@ -9247,11 +9247,11 @@ Two pilot chains ran. The first, from 14:00:35, found the host not quiet at
 each of its 30 checks, a shell running a wait loop, and started no pilot
 (`dir=none`). The chain log does not name the shell; by the chain scripts'
 headers and the raw records' commit it was the shell of the session that
-launched it: that chain was started as a systemd unit, so the shell stood
-beside the driver instead of above it, where `bench/quiet_host.py` leaves it
-out. That is read as no pilot run, so no dated note preceded the second, from
-14:33:06 on the same commit, which wrote the pilot named above; it passed. The
-chain scripts and their logs are in `results/chain_q_20261224`.
+launched it: that chain was started as a systemd unit, so that shell was not
+among the processes the driver was started from, which `bench/quiet_host.py`
+leaves out. That is read as no pilot run, so no dated note preceded the
+second, from 14:33:06 on the same commit, which wrote the pilot named above;
+it passed. The chain scripts and their logs are in `results/chain_q_20261224`.
 
 **Requests and crashes.** 6,400 of 6,400 requests counted: eight arms, eight
 blocks, 100 prompts, every arm-run at its first attempt, so both retry rounds
@@ -9343,25 +9343,30 @@ samples while requests ran, one in each arm without speculation, at core
 temperatures of 74 and 76 °C, and in 16 samples of the whole telemetry; no
 other slowdown flag stood. So depth 3's figures are of a card at its 420 W
 limit part of the time. Within depth 3, 3 of each arm's 8 arm-runs had the
-flag in over half of their samples while requests ran, and prompt by prompt
-they ran no slower than the same arm's others (+0.00 % with greedy drafts,
-+0.14 % with probabilistic ones). The first arm-run sent its first request
-with the core at 51 °C, the other 63 at 72 to 77 °C, and its first ten prompts
-ran 1.00 % faster than in the same arm's other blocks. telemetry.csv records
-no power limit and no memory clock. No memory temperature was read: all 128
-readings the run tried failed, as did every reading in each of the 16
-llama-server runs.
+flag in over half of their samples while requests ran; prompt by prompt their
+rates differed from the same arm's others by -0.003 % with greedy drafts and
++0.138 % with probabilistic ones, and every depth-3 arm-run's mean graphics
+clock was 1919.8 to 1920.5 MHz, so this does not measure what the cap costs.
+In the last telemetry sample before the first arm-run's first request the core
+read 48 °C, against 66 to 76 °C before the other 63; its first ten prompts ran
+1.00 % faster than in the same arm's other blocks, its 100 prompts 0.17 %.
+telemetry.csv records no power limit and no memory clock. No memory
+temperature was read: all 128 readings the run tried failed, as did every
+reading in each of the 16 llama-server runs.
 
 **Heat in the other phases** (unregistered). Read after Phase Q's report from
 every llama-server run's telemetry. In all 16 llama-server runs, nvidia-smi's
-software thermal slowdown flag stood in telemetry samples; its hardware
-thermal slowdown flag stood in 4 samples of Phases D2, E and P, with no drop
-in the SM clock sampled there. In the runs whose records time each request,
-the software flag stood while requests ran in 5 samples of Phase G's run, 31
-of J's, 183 of M's, 209 of N's (178 of them in Qwen3.6's arms), 10 of P's and
-2 of Q's, and in none of H's, I's and K's; the SM clock sampled under it was
-no more than 1 % below that of the same arm's other samples. Which temperature
-raised either flag was not recorded (unregistered).
+software thermal slowdown flag stood in telemetry samples, and its hardware
+thermal slowdown flag in 4 samples of Phases D2, E and P, all while requests
+ran and with no drop in the SM clock sampled there. Counting the requests the
+records hold (one a crash cut off is not among them), the software flag stood
+while they ran in 3 samples of Phase A's run, 14 of D1's, 7 of E's, 10 of F's,
+5 of G's, 31 of J's, 183 of M's, 209 of N's (178 of them in Qwen3.6's arms),
+10 of P's and 2 of Q's, and in none of A2's, D2's, D3's, H's, I's and K's.
+Samples under either flag were at most 3.9 % of an arm's samples while those
+requests ran; in each arm their mean SM clock was no more than 1.5 % below
+that of its other samples, and single ones up to 3.1 % below. Which
+temperature raised either flag was not recorded (unregistered).
 
 **Activity on the host.** Read from the sessions' logs and the journal before
 the first report, and written to `ACTIVITY.txt`: between env.txt's date and

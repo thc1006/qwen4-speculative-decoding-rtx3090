@@ -1999,14 +1999,16 @@ Q_GREEDY, Q_PROB = ("n1", "n2", "n3"), ("n2", "n3")
 def heat() -> dict:
     """nvidia-smi's slowdown flags (`clocks_event_reasons.active`: 0x8 hardware slowdown, 0x20 software and 0x40
     hardware thermal slowdown, 0x80 power brake) in the telemetry of every llama-server run, those whose records
-    read the memory temperature; and, where the records time each request on the host's clock, the samples flagged
-    while requests ran."""
+    read the memory temperature, and the samples flagged while the requests their records hold ran; a request a
+    crash cut off is in no record. A request's time on the host's clock is its t_start and t_end plus its
+    server's wall_offset or, up to Phase F, the arm-run's monotonic offset."""
     runs: list = []
     dirs: dict = {}
     hw: dict = {}
     during: dict = {}
     hw_during = 0
     qwen36 = 0
+    share = arm_below = single_below = 0.0
     for d in sorted(RES.iterdir()):
         if not d.is_dir() or d.name in ("pilot", "probe", "diag", "set_aside"):
             continue
@@ -2037,25 +2039,28 @@ def heat() -> dict:
         seen: dict = {}
         for r in recs:
             off = {x["instance"]: x["wall_offset"] for x in r.get("servers", []) if "wall_offset" in x}
+            run_off = (r.get("wall_clock") or {}).get("monotonic_offset_before")
             for q in r.get("rows", []):
-                if "t_start" in q and q.get("server_instance") in off:
-                    b, e = (q[k] + off[q["server_instance"]] for k in ("t_start", "t_end"))
-                    seen.setdefault(r["arm"], set()).update(range(bisect.bisect_left(times, b),
-                                                                  bisect.bisect_right(times, e)))
-        if not seen:
-            continue
+                k = off.get(q.get("server_instance")) if off else run_off
+                need(k is not None and "t_start" in q and "t_end" in q,
+                     f"Phase {phase} has a request without a time on the host's clock")
+                seen.setdefault(r["arm"], set()).update(range(bisect.bisect_left(times, q["t_start"] + k),
+                                                              bisect.bisect_right(times, q["t_end"] + k)))
+        need(bool(seen), f"Phase {phase} has no request")
         idx = set().union(*seen.values())
         during[phase] = sum(bool(bits[i] & 0x20) for i in idx)
         hw_during += sum(bool(bits[i] & 0x40) for i in idx)
-        for arm, of_arm in seen.items():
+        for of_arm in seen.values():
             hot = [sm[i] for i in of_arm if bits[i] & 0x60]
             if hot:
-                cool = [sm[i] for i in of_arm if not bits[i] & 0x60]
-                need(statistics.mean(hot) >= 0.99 * statistics.mean(cool),
-                     f"Phase {phase}, {arm}: the clock under a thermal slowdown flag is more than 1 % below the rest")
+                cool = statistics.mean(sm[i] for i in of_arm if not bits[i] & 0x60)
+                share = max(share, len(hot) / len(of_arm))
+                arm_below = max(arm_below, 1 - statistics.mean(hot) / cool)
+                single_below = max(single_below, 1 - min(hot) / cool)
         if phase == "N":
             qwen36 = sum(bool(bits[i] & 0x20) for arm, of_arm in seen.items() if "qwen36" in arm for i in of_arm)
-    return {"runs": runs, "dirs": dirs, "hw": hw, "during": during, "hw_during": hw_during, "n_qwen36": qwen36}
+    return {"runs": runs, "dirs": dirs, "hw": hw, "during": during, "hw_during": hw_during, "n_qwen36": qwen36,
+            "share": share, "arm_below": arm_below, "single_below": single_below}
 
 
 # ---- context checkpoints: llama-server's host copies of the recurrent state ------------------

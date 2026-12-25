@@ -20,6 +20,7 @@ from __future__ import annotations
 import datetime
 import functools
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -148,10 +149,12 @@ def more(text: str) -> dict:
     m["empty"] = one(r"^Responses at the 2,048-token cap: (\d+) of ([0-9,]+)\. Of them (\d+) gave no answer, all "
                      r"2,048 tokens thinking: \d+ to \d+ per arm\.$", text).groups()
     m["capgap"] = one(r"prompt by prompt: greedy drafts (\d) of 8 arm-runs, ([+-][0-9.]+) %; probabilistic drafts "
-                      r"(\d) of 8 arm-runs, ([+-][0-9.]+) %\.$", text).groups()
-    m["first"] = one(r"^The first arm-run, no speculation, sent its first request with the core at (\d+) °C, the other "
-                     r"63 at (\d+) to (\d+) °C; its first ten prompts ran \+([0-9.]+) % against the same arm's "
-                     r"other blocks\.$", text).groups()
+                      r"(\d) of 8 arm-runs, ([+-][0-9.]+) %\. Every depth-3 arm-run's mean graphics clock while "
+                      r"requests ran was ([0-9.]+) to ([0-9.]+) MHz\.$", text).groups()
+    m["first"] = one(r"^Before the first arm-run's first request, no speculation, the last telemetry sample read the "
+                     r"core at (\d+) °C; before the other 63 arm-runs', at (\d+) to (\d+) °C\. The first arm-run's "
+                     r"first ten prompts ran \+([0-9.]+) % against the same arm's other blocks, and its 100 prompts "
+                     r"\+([0-9.]+) %\.$", text).groups()
     m["vram"] = one(r"^VRAM temperature readings that failed: (\d+) of (\d+)\.$", text).groups()
     return m
 
@@ -239,23 +242,30 @@ APOS = "'"
 
 def heat_text(h: dict) -> str:
     """The slowdown flags in every llama-server run, from disclosures.py's `heat`."""
-    flagged = [(k, v) for k, v in h["during"].items() if v]
-    none = [k for k, v in h["during"].items() if not v]
-    need(len(h["runs"]) == 16 and h["hw"] == {"D2": 1, "E": 2, "P": 1} and h["hw_during"] == 1
-         and [k for k, _ in flagged] == ["G", "J", "M", "N", "P", "Q"] and none == ["H", "I", "K"],
+    order = sorted(h["during"], key=lambda k: (k[0], int(k[1:] or 0)))
+    flagged = [(k, h["during"][k]) for k in order if h["during"][k]]
+    none = [k for k in order if not h["during"][k]]
+    need(len(h["runs"]) == 16 and h["hw"] == {"D2": 1, "E": 2, "P": 1} and h["hw_during"] == sum(h["hw"].values())
+         and [k for k, _ in flagged] == ["A", "D1", "E", "F", "G", "J", "M", "N", "P", "Q"]
+         and none == ["A2", "D2", "D3", "H", "I", "K"],
          "the slowdown flags are not in the runs the words give")
     n = dict(flagged)["N"]
     need(h["n_qwen36"] > n / 2, "Phase N's flags were not mostly in Qwen3.6's arms")
+    need(h["share"] < 0.05 and 0 < h["arm_below"] <= h["single_below"] < 0.05,
+         "the flagged samples are not a small part of each arm, at clocks within 5 % of the rest")
+    up = lambda v: math.ceil(1000 * v) / 10  # a bound is rounded up
     first, *rest = flagged
     return (f"In all {len(h['runs'])} llama-server runs, nvidia-smi's software thermal slowdown flag stood in telemetry "
-            f"samples; its hardware thermal slowdown flag stood in {sum(h['hw'].values())} samples of Phases "
-            f"{listed(h['hw'])}, with no drop in the SM clock sampled there. In the runs whose records time each "
-            f"request, the software flag stood while requests ran in {first[1]} samples of Phase {first[0]}'s run, "
+            f"samples, and its hardware thermal slowdown flag in {sum(h['hw'].values())} samples of Phases "
+            f"{listed(h['hw'])}, all while requests ran and with no drop in the SM clock sampled there. Counting the "
+            "requests the records hold (one a crash cut off is not among them), the software flag stood while they "
+            f"ran in {first[1]} samples of Phase {first[0]}'s run, "
             + listed(f"{v} of {k}'s" + (f" ({h['n_qwen36']} of them in Qwen3.6's arms)" if k == "N" else "")
                      for k, v in rest)
-            + f", and in none of {listed(f'{k}{APOS}s' for k in none)}; the SM clock sampled under it was no more than "
-            "1 % below that of the same arm's other samples. Which temperature raised either flag was not recorded "
-            "(unregistered).")
+            + f", and in none of {listed(f'{k}{APOS}s' for k in none)}. Samples under either flag were at most "
+            f"{up(h['share'])} % of an arm's samples while those requests ran; in each arm their mean SM clock was no more "
+            f"than {up(h['arm_below'])} % below that of its other samples, and single ones up to "
+            f"{up(h['single_below'])} % below. Which temperature raised either flag was not recorded (unregistered).")
 
 
 def hhmm(iso: str) -> tuple[str, str]:
@@ -289,9 +299,11 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
     other = [v[0] for k, v in card.items() if k not in ("depth 3", "depth 3, probabilistic")]
     need(min(d3) > 3 * max(other), "depth 3 is not the arms at the power cap far more often")
     capgap, first, empty = m["capgap"], m["first"], m["empty"]
-    need(capgap[0] == capgap[2] and float(capgap[1]) >= 0 and float(capgap[3]) >= 0,
-         "depth 3's arm-runs mostly at the power cap ran slower than its others")
-    need(int(first[0]) < int(first[1]) and float(first[3]) > 0, "the first arm-run did not start cooler and faster")
+    need(capgap[0] == capgap[2] and max(abs(float(capgap[1])), abs(float(capgap[3]))) <= 0.15
+         and float(capgap[5]) - float(capgap[4]) < 2,
+         "depth 3's arm-runs mostly at the power cap were not within 0.15 % of its others at one clock")
+    need(int(first[0]) < int(first[1]) and 0 < float(first[4]) < float(first[3]),
+         "the first arm-run did not start cooler and run its first prompts faster")
     need(empty[1] == "6,400" and 0 < int(empty[2]) <= int(empty[0]), "the responses with no answer")
     hot = max(v[1] for v in card.values())
     slow = sum(v[2] for v in card.values())
@@ -335,8 +347,8 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         "Two pilot chains ran. The first, from 14:00:35, found the host not quiet at each of its 30 checks, a",
         "shell running a wait loop, and started no pilot (`dir=none`). The chain log does not name the shell; by",
         "the chain scripts' headers and the raw records' commit it was the shell of the session that launched it: that",
-        "chain was started as a systemd unit, so the shell stood beside the driver instead of above it, where",
-        "`bench/quiet_host.py` leaves it out.",
+        "chain was started as a systemd unit, so that shell was not among the processes the driver was started from,",
+        "which `bench/quiet_host.py` leaves out.",
         "That is read as no pilot run, so no dated note preceded the second, from 14:33:06 on the same commit,",
         f"which wrote the pilot named above; it passed. The chain scripts and their logs are in `{CHAIN}`."))
     res.append(para(
@@ -417,10 +429,13 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         f"arm without speculation, at core temperatures of {flags[2]} and {flags[3]} °C, and in {flags[4]} samples of",
         "the whole telemetry; no other slowdown flag stood. So depth 3's figures are of a",
         f"card at its 420 W limit part of the time. Within depth 3, {capgap[0]} of each arm's 8 arm-runs had the flag",
-        "in over half of their samples while requests ran, and prompt by prompt they ran no slower than the same",
-        f"arm's others ({capgap[1]} % with greedy drafts, {capgap[3]} % with probabilistic ones). The first arm-run sent",
-        f"its first request with the core at {first[0]} °C, the other 63 at {first[1]} to {first[2]} °C, and its first",
-        f"ten prompts ran {first[3]} % faster than in the same arm's other blocks. telemetry.csv records no power limit and no memory clock. No",
+        "in over half of their samples while requests ran; prompt by prompt their rates differed from the same arm's",
+        f"others by {capgap[1]} % with greedy drafts and {capgap[3]} % with probabilistic ones, and every depth-3",
+        f"arm-run's mean graphics clock was {capgap[4]} to {capgap[5]} MHz, so this does not measure what the cap",
+        f"costs. In the last telemetry sample before the first arm-run's first request the core read {first[0]} °C,",
+        f"against {first[1]} to {first[2]} °C before the other 63; its first ten prompts ran {first[3]} % faster than",
+        f"in the same arm's other blocks, its 100 prompts {first[4]} %. telemetry.csv records no power limit and no",
+        "memory clock. No",
         f"memory temperature was read: all {m['vram'][1]} readings the run tried failed, as did every reading in",
         f"each of the {nruns} llama-server runs."))
     heat = heat_text(DS.heat())
@@ -491,8 +506,8 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         f"and brainstorming and creative writing least ({kind['brainstorming']} and {kind['creative_writing']});",
         "the gain followed the share of drafted tokens accepted (unregistered). Depth 3 ran at the card's",
         f"software power cap in {d3[0]} % (greedy) and {d3[1]} % (probabilistic) of samples while requests ran,",
-        f"against {min(other)} to {max(other)} % in the other arms; its arm-runs with the flag in most samples ran no",
-        "slower than its others (unregistered). At temperature 0 in the same run",
+        f"against {min(other)} to {max(other)} % in the other arms; its arm-runs with the flag in most samples ran",
+        "within 0.15 % of its others, at the same mean graphics clock to within 1 MHz (unregistered). At temperature 0 in the same run",
         f"depth 2 ran faster: at the file's temperature it was {m['temp']} of that rate, over different responses",
         "(unregistered)."))
     sec.append(para(

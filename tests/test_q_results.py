@@ -43,35 +43,44 @@ class TheRawRecords(unittest.TestCase):
 
 
 class TheHeat(unittest.TestCase):
-    """disclosures.py's `heat` against a second reading of the telemetry and the records."""
+    """disclosures.py's `heat` against a second reading of the telemetry and the records. Up to Phase F the
+    records carry no wall_offset: here a request's host time comes from the arm-run's own requests_started_unix,
+    which its first request's t_start is."""
 
     @staticmethod
     def stamp(x: str) -> float:  # the telemetry's local time, UTC+8, as seconds since the epoch
         d = datetime.strptime(x, "%Y/%m/%d %H:%M:%S.%f")
         return calendar.timegm(d.timetuple()) + d.microsecond / 1e6 - 8 * 3600
 
+    def heat(self) -> dict:
+        try:
+            return QR.DS.heat()
+        except SystemExit as e:
+            self.fail(f"the heat was not read: {e}")
+
     def test_the_slowdown_counts_are_the_telemetrys(self):
-        h = QR.DS.heat()
+        h = self.heat()
         self.assertEqual(sorted(h["runs"]), sorted("A A2 D1 D2 D3 E F G H I J K M N P Q".split()))
         hw, during, hw_during, qwen36 = {}, {}, 0, 0
+        share = arm_below = single_below = 0.0
         for phase in h["runs"]:
             d, = (x for x in (ROOT / "results").iterdir()
                   if x.name.split("_")[0] in (phase.lower(), phase.lower() + "1"))
             lines = [x.split(", ") for x in (d / "telemetry.csv").read_text(encoding="utf-8").splitlines()[1:]]
-            tel = [(self.stamp(x[0]), int(x[-1], 16)) for x in lines if len(x) == 10]
-            n = sum(bool(v & 0x40) for _, v in tel)
+            tel = [(self.stamp(x[0]), int(x[-1], 16), float(x[5].split()[0])) for x in lines if len(x) == 10]
+            n = sum(bool(v & 0x40) for _, v, _ in tel)
             if n:
                 hw[phase] = n
             spans: dict = {}
             for f in d.rglob("*__rep*.json"):
                 rec = json.loads(f.read_text(encoding="utf-8"))
-                off = {s["instance"]: s.get("wall_offset") for s in rec.get("servers", [])}
-                for r in rec.get("rows", []):
-                    k = off.get(r.get("server_instance"))
-                    if k is not None and "t_start" in r:
-                        spans.setdefault(rec["arm"], []).append((r["t_start"] + k, r["t_end"] + k))
-            if not spans:
-                continue
+                rows = rec.get("rows", [])
+                off = {s["instance"]: s["wall_offset"] for s in rec.get("servers", []) if "wall_offset" in s}
+                if not off and rows:
+                    first = rec["wall_clock"]["requests_started_unix"] - min(r["t_start"] for r in rows)
+                for r in rows:
+                    k = off[r["server_instance"]] if off else first
+                    spans.setdefault(rec["arm"], []).append((r["t_start"] + k, r["t_end"] + k))
             during[phase] = 0
             for arm, of_arm in spans.items():
                 merged: list = []
@@ -80,23 +89,38 @@ class TheHeat(unittest.TestCase):
                         merged[-1][1] = max(merged[-1][1], e)
                     else:
                         merged.append([b, e])
-                i = 0
-                for t, v in tel:
+                i, inside = 0, []
+                for t, v, mhz in tel:
                     while i < len(merged) and merged[i][1] < t:
                         i += 1
                     if i < len(merged) and merged[i][0] <= t:
-                        during[phase] += bool(v & 0x20)
-                        hw_during += bool(v & 0x40)
-                        qwen36 += bool(v & 0x20) and phase == "N" and "qwen36" in arm
+                        inside.append((v, mhz))
+                during[phase] += sum(bool(v & 0x20) for v, _ in inside)
+                hw_during += sum(bool(v & 0x40) for v, _ in inside)
+                qwen36 += sum(bool(v & 0x20) for v, _ in inside) if phase == "N" and "qwen36" in arm else 0
+                hot = [mhz for v, mhz in inside if v & 0x60]
+                if hot:
+                    cool = sum(mhz for v, mhz in inside if not v & 0x60) / (len(inside) - len(hot))
+                    share = max(share, len(hot) / len(inside))
+                    arm_below = max(arm_below, 1 - sum(hot) / len(hot) / cool)
+                    single_below = max(single_below, 1 - min(hot) / cool)
         self.assertEqual((h["hw"], h["during"], h["hw_during"], h["n_qwen36"]), (hw, during, hw_during, qwen36))
+        for name, got in (("share", share), ("arm_below", arm_below), ("single_below", single_below)):
+            self.assertAlmostEqual(h[name], got, places=9, msg=name)
 
     def test_the_words_stop_on_other_counts(self):
-        h = QR.DS.heat()
-        for change in ({"n_qwen36": 10}, {"hw": {"D2": 1, "E": 2}}, {"during": dict(h["during"], H=1)}):
+        h = self.heat()
+        for change in ({"n_qwen36": 10}, {"hw": {"D2": 1, "E": 2}}, {"during": dict(h["during"], H=1)},
+                       {"hw_during": 1}, {"share": 0.2}, {"single_below": 0.06}):
             with self.subTest(change=list(change)):
                 err = io.StringIO()
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(err):
                     QR.heat_text(dict(h, **change))
+
+    def test_the_bounds_are_rounded_up(self):
+        h = self.heat()
+        words = QR.heat_text(dict(h, arm_below=0.01401, single_below=0.02))
+        self.assertIn("no more than 1.5 % below that of its other samples, and single ones up to 2.0 % below", words)
 
 
 class TheCheckpoints(unittest.TestCase):
@@ -217,14 +241,14 @@ class TheRefusals(unittest.TestCase):
                      more=self.doctored(MORE, "ran: 2 (software thermal slowdown 2)",
                                         "ran: 2 (hardware thermal slowdown 2)"))
 
-    def test_depth_3_slower_at_the_power_cap(self):
-        self.refused("ran slower than its others",
-                     more=self.doctored(MORE, "probabilistic drafts 3 of 8 arm-runs, +0.14 %",
-                                        "probabilistic drafts 3 of 8 arm-runs, -0.14 %"))
+    def test_depth_3_apart_at_the_power_cap(self):
+        self.refused("were not within 0.15 % of its others",
+                     more=self.doctored(MORE, "probabilistic drafts 3 of 8 arm-runs, +0.138 %",
+                                        "probabilistic drafts 3 of 8 arm-runs, -0.638 %"))
 
     def test_a_first_arm_run_that_did_not_start_cooler(self):
-        self.refused("did not start cooler and faster",
-                     more=self.doctored(MORE, "with the core at 51 °C", "with the core at 75 °C"))
+        self.refused("did not start cooler",
+                     more=self.doctored(MORE, "read the core at 48 °C", "read the core at 75 °C"))
 
     def test_more_empty_answers_than_responses_at_the_cap(self):
         self.refused("the responses with no answer",

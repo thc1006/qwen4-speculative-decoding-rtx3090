@@ -26,7 +26,8 @@ Over the counted requests analysis/q_report.py's `load` gives:
   its power limit in each arm-run's snapshots, and the VRAM temperature
   readings;
 - within depth 3, the arm-runs with the software power cap flag in most samples
-  against the others, and the first arm-run, on a card not yet warm.
+  against the others, with their graphics clocks, and the first arm-run, on a
+  card not yet warm.
 
 Nothing here is judged: these are descriptions written after the report was
 first printed, and the registered verdicts and decision stand as
@@ -218,6 +219,7 @@ def card(run: Run) -> list[str]:
     during: dict[int, tuple] = {}
     seen: dict[str, list] = {}
     capped: dict[tuple, float] = {}
+    clock: dict[tuple, float] = {}
     starts: dict[tuple, float] = {}
     limit = vram = records = 0
     for (_, arm, block), rec in R.records(run.dir).items():
@@ -236,6 +238,7 @@ def card(run: Run) -> list[str]:
             during.update({i: tel[i] for i in span if tel[i][1] & SLOWDOWNS})
         assert (arm, block) not in capped  # no arm-run was retried
         capped[(arm, block)] = sum(bool(x[1] & SW_POWER_CAP) for x in own) / len(own)
+        clock[(arm, block)] = st.mean(x[2] for x in own)
     out = ["## The card while requests ran", "",
            "| arm | samples | at the power cap | mean W | mean graphics MHz | highest °C | slowdown samples |",
            "|---|---|---|---|---|---|---|"]
@@ -251,7 +254,7 @@ def card(run: Run) -> list[str]:
     out += ["", f"Samples with a slowdown flag while requests ran: {len(during)} ({kinds(during.values())}), at core "
             f"temperatures of {hot} °C. In the whole telemetry: {len(flagged)} of {len(tel)} samples "
             f"({kinds(flagged)})."]
-    out += ["", power_cap(run, capped), "", first_arm_run(run, tel, starts)]
+    out += ["", power_cap(run, capped, clock), "", first_arm_run(run, tel, starts)]
     out += ["", f"Snapshots before and after each arm-run that read a 420 W power limit, enforced: {limit} of "
             f"{2 * records}. telemetry.csv records no power limit and no memory clock.",
             f"VRAM temperature readings that failed: {vram} of {2 * records}."]
@@ -263,10 +266,11 @@ def block_rate(run: Run, arm: str, b: int, t: str) -> float:
     return math.log(r["predicted_n"] / decode_s(r))
 
 
-def power_cap(run: Run, capped: dict[tuple, float]) -> str:
+def power_cap(run: Run, capped: dict[tuple, float], clock: dict[tuple, float]) -> str:
     """Within each depth-3 arm, the arm-runs with the software power cap flag in
     over half of their samples while requests ran, against the arm's others: the
-    mean over prompts of each arm-run's log rate less the prompt's mean."""
+    mean over prompts of each arm-run's log rate less the prompt's mean. Then the
+    range of the depth-3 arm-runs' mean graphics clocks while requests ran."""
     words = []
     for n in (G3, P3):
         arm = R.ARM[n]
@@ -276,27 +280,34 @@ def power_cap(run: Run, capped: dict[tuple, float]) -> str:
         lo = [b for b in range(run.blocks) if b not in hi]
         gap = math.exp(st.mean(eff[b] for b in hi) - st.mean(eff[b] for b in lo)) - 1
         words.append(f"{'greedy' if n == G3 else 'probabilistic'} drafts {len(hi)} of {run.blocks} arm-runs, "
-                     f"{round(100 * gap, 2) + 0.0:+.2f} %")
+                     f"{100 * gap:+.3f} %")
+    mhz = [clock[(R.ARM[n], b)] for n in (G3, P3) for b in range(run.blocks)]
     return ("Arm-runs of depth 3 with the software power cap flag in over half of their samples while requests "
             "ran, and their decode rate against the same arm's other arm-runs, prompt by prompt: "
-            + "; ".join(words) + ".")
+            + "; ".join(words) + f". Every depth-3 arm-run's mean graphics clock while requests ran was "
+            f"{min(mhz):.1f} to {max(mhz):.1f} MHz.")
 
 
 def first_arm_run(run: Run, tel: list, starts: dict[tuple, float]) -> str:
-    """The card's core temperature when each arm-run's first request started, and
-    the first arm-run's first ten prompts against the same arm's other blocks."""
+    """The card's core temperature in the last telemetry sample before each
+    arm-run's first request (the load warms it by a few degrees), and the first
+    arm-run's first ten prompts, and all of them, against the same arm's other
+    blocks."""
     order = sorted(starts, key=starts.get)
     times = [x[0] for x in tel]
-    temp = [tel[bisect.bisect_left(times, starts[k])][4] for k in order]
+    temp = [tel[bisect.bisect_right(times, starts[k]) - 1][4] for k in order]
     arm, b0 = order[0]
     assert b0 == 0
-    tags = [r["tag"] for r in R.records(run.dir)[("sq1", arm, 0)]["rows"]][:10]
-    fast = math.exp(st.mean(block_rate(run, arm, 0, t) - st.mean(block_rate(run, arm, b, t)
-                                                                 for b in range(1, run.blocks)) for t in tags)) - 1
+    tags = [r["tag"] for r in R.records(run.dir)[("sq1", arm, 0)]["rows"]]
+
+    def fast(of: list) -> float:
+        return math.exp(st.mean(block_rate(run, arm, 0, t) - st.mean(block_rate(run, arm, b, t)
+                                                                     for b in range(1, run.blocks)) for t in of)) - 1
     name = NAME[next(n for n in NAME if R.ARM[n] == arm)]
-    return (f"The first arm-run, {name}, sent its first request with the core at {temp[0]} °C, the other "
-            f"{len(temp) - 1} at {min(temp[1:])} to {max(temp[1:])} °C; its first ten prompts ran "
-            f"{100 * fast:+.2f} % against the same arm's other blocks.")
+    return (f"Before the first arm-run's first request, {name}, the last telemetry sample read the core at "
+            f"{temp[0]} °C; before the other {len(temp) - 1} arm-runs', at {min(temp[1:])} to {max(temp[1:])} °C. "
+            f"The first arm-run's first ten prompts ran {100 * fast(tags[:10]):+.2f} % against the same arm's other "
+            f"blocks, and its {len(tags)} prompts {100 * fast(tags):+.2f} %.")
 
 
 def main(argv: list[str]) -> int:

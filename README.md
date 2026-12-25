@@ -1246,9 +1246,10 @@ and creative writing least (1.2671 and 1.2342); the gain followed the share of
 drafted tokens accepted (unregistered). Depth 3 ran at the card's software
 power cap in 31.6 % (greedy) and 29.7 % (probabilistic) of samples while
 requests ran, against 1.9 to 9.6 % in the other arms; its arm-runs with the
-flag in most samples ran no slower than its others (unregistered). At
-temperature 0 in the same run depth 2 ran faster: at the file's temperature it
-was 0.9747 of that rate, over different responses (unregistered).
+flag in most samples ran within 0.15 % of its others, at the same mean
+graphics clock to within 1 MHz (unregistered). At temperature 0 in the same
+run depth 2 ran faster: at the file's temperature it was 0.9747 of that rate,
+over different responses (unregistered).
 
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and
@@ -1336,14 +1337,17 @@ processed in part as 150 to 340 tokens at once was not counted.
 - The card's memory temperature. Every reading of it that the llama-server
   runs tried failed (`OSError: [Errno 22]`), in all 16 of them, so how hot the
   GDDR6X ran is not known. In all 16 llama-server runs, nvidia-smi's software
-  thermal slowdown flag stood in telemetry samples; its hardware thermal
-  slowdown flag stood in 4 samples of Phases D2, E and P, with no drop in the
-  SM clock sampled there. In the runs whose records time each request, the
-  software flag stood while requests ran in 5 samples of Phase G's run, 31 of
-  J's, 183 of M's, 209 of N's (178 of them in Qwen3.6's arms), 10 of P's and 2
-  of Q's, and in none of H's, I's and K's; the SM clock sampled under it was
-  no more than 1 % below that of the same arm's other samples. Which
-  temperature raised either flag was not recorded (unregistered).
+  thermal slowdown flag stood in telemetry samples, and its hardware thermal
+  slowdown flag in 4 samples of Phases D2, E and P, all while requests ran and
+  with no drop in the SM clock sampled there. Counting the requests the
+  records hold (one a crash cut off is not among them), the software flag
+  stood while they ran in 3 samples of Phase A's run, 14 of D1's, 7 of E's, 10
+  of F's, 5 of G's, 31 of J's, 183 of M's, 209 of N's (178 of them in
+  Qwen3.6's arms), 10 of P's and 2 of Q's, and in none of A2's, D2's, D3's,
+  H's, I's and K's. Samples under either flag were at most 3.9 % of an arm's
+  samples while those requests ran; in each arm their mean SM clock was no
+  more than 1.5 % below that of its other samples, and single ones up to 3.1 %
+  below. Which temperature raised either flag was not recorded (unregistered).
 - Two llama.cpp commits: `a274a3948`, on its own and, from Phase H, with
   #33778 cherry-picked, in every phase up to K; and upstream `4897f0762`,
   which holds #33778 and #33702, in Phases N, P and Q. One quantisation name
