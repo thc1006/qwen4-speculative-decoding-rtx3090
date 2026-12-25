@@ -1,0 +1,85 @@
+{
+ "about": "What a CI runner cannot check, as .github/workflows/ci.yml expects it: the tests the unit job skips, by id with the reason each gives (the checkout's path written <repo>), and the mutations the mutation job lists as UNCHECKED. Each but two needs what only the bench host has: the model files, the llama.cpp clone or the build's tree, the cached GSM8K source (bench/h_build/sources/gsm8k_test.jsonl), or the qwen3.6 and Qwen3.8 repositories. tests/ci_expected.py compares a run with this list; one more or one fewer fails the job. The two are a kernel's answer (a runner's kernel gives ESRCH where the bench host's gives EINVAL for a dead session leader, so the test of own_signal.py's EINVAL branch, and its mutation BD27, are skipped there) and the CPU count (the Phase Q probe pins its client to CPUs 8 to 10, and a runner has four, so that test and its mutation QP42 are skipped there).",
+ "skips": [
+  [
+   "tests.test_bench_descent.TheGoneIsEveryWayAPidNamesNoProcess.test_a_dead_session_leader_whose_session_lives_on_is_gone",
+   "this kernel gives ESRCH, not EINVAL, for a dead leader whose session lives on"
+  ],
+  [
+   "tests.test_disclosures.TheCrossPhaseFacts.test_the_ancestry_is_a_clones",
+   "no llama.cpp clone holding the builds"
+  ],
+  [
+   "tests.test_n_addendum.TheDescribedQuantity.test_the_relation_is_the_qwen38_studys",
+   "the Qwen3.8 repository is not on this host"
+  ],
+  [
+   "tests.test_n_predictions.TheArgv.test_the_build_holds_every_flag_and_both_mtp_graphs",
+   "the llama.cpp clone does not hold the registered commit"
+  ],
+  [
+   "tests.test_n_predictions.TheFiles.test_the_record_is_what_the_files_hold",
+   "the model files are not on this host"
+  ],
+  [
+   "tests.test_n_predictions.TheGrading.test_the_answers_are_the_pinned_sources",
+   "the pinned sources are not cached"
+  ],
+  [
+   "tests.test_n_predictions.TheSiblingsFigures.test_a_wrong_line_run_or_column_is_seen",
+   "the qwen3.6 repository is not on this host"
+  ],
+  [
+   "tests.test_n_predictions.TheSiblingsFigures.test_each_figure_is_on_its_line_under_its_run",
+   "the qwen3.6 repository is not on this host"
+  ],
+  [
+   "tests.test_n_predictions.TheSiblingsFigures.test_each_manifest_holds_what_is_quoted",
+   "the qwen3.6 repository is not on this host"
+  ],
+  [
+   "tests.test_n_predictions.TheSiblingsFigures.test_the_prompts_are_not_read_from_the_v1_result",
+   "the qwen3.6 repository is not on this host"
+  ],
+  [
+   "tests.test_p_predictions.TheBuild.test_each_threshold_is_on_its_line",
+   "the dispatch thresholds are not checked against the build's source: its tree is not on this host"
+  ],
+  [
+   "tests.test_p_predictions.TheBuild.test_the_catch_up_and_the_output_selection",
+   "the dispatch thresholds are not checked against the build's source: its tree is not on this host"
+  ],
+  [
+   "tests.test_p_predictions.TheBuild.test_the_tree_is_the_builds_commit_unmodified",
+   "the dispatch thresholds are not checked against the build's source: its tree is not on this host"
+  ],
+  [
+   "tests.test_p_predictions.TheRecord.test_the_record_is_what_the_headers_hold",
+   "docs/weights/p_rows.json is not checked against the GGUF headers: the model files or the build's gguf-py are not on this host"
+  ],
+  [
+   "tests.test_q_probe.ThePin.test_the_client_is_pinned_to_8_to_10",
+   "this host has 4 cpus"
+  ],
+  [
+   "tests.test_reports.EveryReportIsItsScripts.test_g_more_is_its_scripts_output",
+   "analysis/g_more.py needs bench/g_build/prompts_114688, <repo>/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf, gguf-py in the llama.cpp clone, jinja2"
+  ]
+ ],
+ "unchecked": [
+  "N-61",
+  "N-62",
+  "N-64",
+  "N-65",
+  "N-66",
+  "N-67",
+  "N-87",
+  "N-88",
+  "N-89",
+  "N-90",
+  "N-102",
+  "NA-17",
+  "BD27",
+  "QP42"
+ ]
+}

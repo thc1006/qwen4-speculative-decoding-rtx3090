@@ -13,16 +13,18 @@ five or all four.
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import fcntl
 import json
 import os
 import re
 import shutil
-import ctypes
 import signal
 import subprocess
 import sys
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -221,6 +223,40 @@ class TheFakeCardsFilesUnderConcurrentReaders(unittest.TestCase):
         p = subprocess.run(["bash", str(c.bin / "nvidia-smi"), "--query-gpu=power.limit,enforced.power.limit",
                             "--format=csv,noheader,nounits"], env=c.env(), capture_output=True, text=True, timeout=60)
         self.assertEqual(p.stdout, "350.00, 350.00\n", p.stderr)
+
+    def test_another_thread_waits_for_the_lock_one_thread_holds(self):
+        c = Card()
+        held, release, got = threading.Event(), threading.Event(), []
+
+        def holder():
+            with FC._locked():
+                held.set()
+                release.wait(60)
+
+        def other():
+            # asks for the lock without waiting: refused while the first thread holds it, entered at once
+            # if a hold of another thread's were taken for its own
+            try:
+                with FC._locked():
+                    got.append("entered")
+            except BlockingIOError:
+                got.append("refused")
+        real = fcntl.flock
+        no_wait = types.SimpleNamespace(**{k: getattr(fcntl, k) for k in dir(fcntl) if k.isupper()},
+                                        flock=lambda f, op: real(f, op | fcntl.LOCK_NB if op & fcntl.LOCK_EX else op))
+        with c.active():
+            a = threading.Thread(target=holder)
+            a.start()
+            try:
+                self.assertTrue(held.wait(60))
+                with mock.patch.object(FC, "fcntl", no_wait):
+                    b = threading.Thread(target=other)
+                    b.start()
+                    b.join(60)
+            finally:
+                release.set()
+                a.join(60)
+        self.assertEqual(got, ["refused"], "a second thread took the card's lock while the first held it")
 
     def test_a_read_modify_write_holds_the_cards_lock(self):
         # another process, asking for the lock without waiting, while the read or the set writes

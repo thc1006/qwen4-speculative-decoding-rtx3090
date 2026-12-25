@@ -3,6 +3,7 @@
     python3 tests/run_parallel.py            all cores but two
     python3 tests/run_parallel.py -j 6       six at a time
     python3 tests/run_parallel.py --list     the classes and their test counts, nothing run
+    python3 tests/run_parallel.py --skips F  and the skipped tests, [id, reason] each, written to F as JSON
 
 The tests are discovered as unittest discovers them and run one test class to a process, the classes
 that took longest last time first. Each class runs under
@@ -152,13 +153,61 @@ def leftovers() -> list[str]:
     return got
 
 
+def ids(suite) -> list[str]:
+    if isinstance(suite, unittest.TestSuite):
+        return [i for s in suite for i in ids(s)]
+    return [suite.id()]
+
+
+class Recorder:
+    """Each test id's outcome, the worst one seen (a failed subtest fails its test)."""
+    RANK = {"pass": 0, "skip": 1, "fail": 2, "error": 3}
+
+    def __init__(self, result):
+        self.got: dict[str, str] = {}
+        for name, outcome in (("addSuccess", "pass"), ("addSkip", "skip"), ("addFailure", "fail"),
+                              ("addError", "error"), ("addExpectedFailure", "pass"),
+                              ("addUnexpectedSuccess", "fail")):
+            real = getattr(result, name)
+            setattr(result, name, self.wrap(real, outcome))
+        real_sub = result.addSubTest
+
+        def add_sub(test, sub, err):
+            if err is not None:
+                self.note(test.id(), "fail" if issubclass(err[0], test.failureException) else "error")
+            return real_sub(test, sub, err)
+        result.addSubTest = add_sub
+
+    def note(self, tid: str, outcome: str) -> None:
+        if self.RANK[outcome] >= self.RANK[self.got.get(tid, "pass")] or tid not in self.got:
+            self.got[tid] = outcome
+
+    def wrap(self, real, outcome):
+        def add(test, *rest):
+            self.note(test.id(), outcome)
+            return real(test, *rest)
+        return add
+
+
 def run_class(unit: str, out: Path) -> None:
     os.chdir(ROOT)
     sys.path.insert(0, str(ROOT))
     suite = unittest.TestLoader().loadTestsFromName(unit)
-    res = unittest.TextTestRunner(stream=sys.stderr, verbosity=1).run(suite)
+    runner = unittest.TextTestRunner(stream=sys.stderr, verbosity=1)
+    # each test's outcome, as the serial run records it, for tests/compare_gates.py
+    made, rec = runner._makeResult, []
+
+    def make():
+        r = made()
+        rec.append(Recorder(r))
+        return r
+    runner._makeResult = make
+    every = ids(suite)          # before the run, which lets go of each test it has run
+    res = runner.run(suite)
     out.write_text(json.dumps({
         "unit": unit, "run": res.testsRun, "skipped": len(res.skipped),
+        "skip_list": [(t.id(), why) for t, why in res.skipped],
+        "outcomes": {tid: rec[0].got.get(tid, "not run") for tid in every},
         "failures": [(t.id(), tb) for t, tb in res.failures],
         "errors": [(t.id() if hasattr(t, "id") else str(t), tb) for t, tb in res.errors],
         "unexpected": [t.id() for t in res.unexpectedSuccesses],
@@ -430,6 +479,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--only", action="append", default=[],
                     help="run only the classes whose name holds this text (repeatable); the count compared "
                          "is then theirs")
+    ap.add_argument("--skips", default=None, help="write the skipped tests, [id, reason] each, to this file")
     a = ap.parse_args(argv)
     n = jobs(a.jobs)
     units, broken = discover()
@@ -494,7 +544,17 @@ def main(argv: list[str]) -> int:
             signal.signal(sig, h)
     secs = time.monotonic() - t0
     write_times(results)
+    if a.skips:
+        write_skips(results, Path(a.skips))
+    if os.environ.get("QWEN4_TEST_RESULTS"):
+        got = {tid: o for r in results for tid, o in r.get("outcomes", {}).items()}
+        Path(os.environ["QWEN4_TEST_RESULTS"]).write_text(json.dumps({"classes": order, "results": got}, indent=0))
     return verdict(results, units, broken, total, secs)
+
+
+def write_skips(results: list[dict], path: Path) -> None:
+    """Every class's skipped tests, [id, reason], sorted, as JSON."""
+    path.write_text(json.dumps(sorted([list(x) for r in results for x in r.get("skip_list", [])]), indent=0))
 
 
 def verdict(results: list[dict], units: dict, broken: list[str], total: int, secs: float) -> int:
