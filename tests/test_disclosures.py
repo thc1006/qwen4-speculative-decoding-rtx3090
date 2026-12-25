@@ -105,7 +105,7 @@ class TheTexts(unittest.TestCase):
         self.assertTrue(text[text.index(rec) + len(rec):].startswith("\n## Host, build and weights\n"))
         host = section(text, "## Host, build and weights")
         self.assertIn("\n" + self.t["README.md, the environment rows"] + "\n\nUD-IQ4_XS is two files.", host)
-        top = text[:text.index("\n**The card is overclocked.**")]
+        top = text[:text.index("\n**Phases L1 to F ran with the card overclocked.**")]
         self.assertTrue(top.endswith("\n\n" + self.t["README.md, the registrations"] + "\n"))
         other = section(text, "## Other measurements")
         self.assertIn("so not comparable with the numbers here.\n" + self.t["README.md, other: MTP elsewhere"]

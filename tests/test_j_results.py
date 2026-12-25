@@ -35,6 +35,7 @@ import i_results as IR  # noqa: E402
 import j_report as JR  # noqa: E402
 import j_results as JRS  # noqa: E402
 import k_results as KRS  # noqa: E402
+import summary as SUM  # noqa: E402
 import m_results as MR  # noqa: E402
 import n_results as NRS  # noqa: E402
 import p_results as PRS  # noqa: E402
@@ -63,7 +64,9 @@ PHASES_WITH_J = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+J\b")
 ELSEWHERE = ("0.9996", "1.3536")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py freezes
-README_OUTSIDE_SHA = "4425025ca808499e016971f74c5a8673ecd74004a016047ee1d75aa0b4e12ea8"
+# and with the README's What to run section, taken out as a printed part, and the sentences corrected
+# outside the printed parts
+README_OUTSIDE_SHA = "e37cd62ba22a7084eedc02c6a70bfc1e46e84e543a6538949869912d57ee8481"
 XID_OUTSIDE_SHA = "3a768a40d7c926b83114b6eea1a14e175212589987c5228b0d1c24eb7dbe171b"
 BASE, O1, NOSTREAM = JR.BASE, JR.O1, JR.NOSTREAM
 N1, N2, N3 = JR.NEW[1], JR.NEW[2], JR.NEW[3]
@@ -128,7 +131,7 @@ def outside(text: str) -> str:
                   + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
                   + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values()) + list(DS.texts().values())
                   + list(QR.texts(ROOT / "results" / "q1_20261224_162816").values())
-                  + [h_more_readme()]):
+                  + list(SUM.texts().values()) + [h_more_readme()]):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 

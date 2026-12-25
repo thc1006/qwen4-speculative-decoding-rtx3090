@@ -1,0 +1,167 @@
+"""analysis/summary.py, the README's "What to run": the block stands once, before "What it found"; its command is
+a command a run used; its figures agree with the records, read another way, and with the phases' own sections;
+and it stops on data its sentences do not fit."""
+from __future__ import annotations
+
+import csv
+import json
+import re
+import shlex
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "analysis"))
+
+import summary as S  # noqa: E402
+
+Q_DIR = ROOT / "results" / "q1_20261224_162816"
+
+
+def readme() -> str:
+    return (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def outside_the_block() -> str:
+    text = readme()
+    start = text.index("\n## What to run\n")
+    return text[:start] + text[text.index("\n## What it found\n"):]
+
+
+def block() -> str:
+    try:
+        return S.texts()["README.md, what to run"]
+    except SystemExit as e:  # unittest counts SystemExit as an error, not a failure
+        raise AssertionError(str(e)) from None
+
+
+def command(text: str) -> list:
+    """The llama-server arguments of the block's shell fence, as pairs of a flag and its value or None."""
+    fence = re.search(r"```sh\n(.*?)\n```", text, re.S).group(1).replace("\\\n", " ")
+    words = shlex.split(fence)
+    assert words[0] == "llama-server"
+    out, i = [], 1
+    while i < len(words):
+        value = words[i + 1] if i + 1 < len(words) and not words[i + 1].startswith("-") else None
+        out.append((words[i], value))
+        i += 1 if value is None else 2
+    return out
+
+
+def q_records() -> list:
+    return [json.loads(f.read_text(encoding="utf-8")) for f in (Q_DIR / "sq1").glob("*__rep*.json")]
+
+
+class TheBlock(unittest.TestCase):
+
+    def test_it_stands_once_before_what_it_found(self):
+        text, found = readme(), block()
+        self.assertEqual(text.count(found), 1)
+        self.assertIn("\n\n" + found + "\n\n## What it found\n", text)
+
+    def test_the_script_prints_it(self):
+        p = subprocess.run([sys.executable, str(ROOT / "analysis" / "summary.py")], cwd=ROOT, capture_output=True,
+                           timeout=600, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr[-400:])
+        self.assertEqual(p.stdout, f"<!-- README.md, what to run -->\n{block()}\n\n")
+
+    def test_the_command_is_one_a_run_used(self):
+        argv = next(r for r in q_records() if r["arm"] == "spec-mtpe-n2-u4897f07-mtp1207-t1")["argv"]
+        ran = {(a, argv[i + 1] if i + 1 < len(argv) and not argv[i + 1].startswith("-") else None)
+               for i, a in enumerate(argv) if a.startswith("-")}
+        for flag, value in command(block()):
+            with self.subTest(flag=flag):
+                if flag == "-m":
+                    self.assertTrue(any(a == "-m" and v.endswith("/" + value) for a, v in ran))
+                else:
+                    self.assertIn((flag, value), ran)
+        given = dict(command(block()))
+        self.assertEqual((given["--spec-type"], given["--spec-draft-n-max"], given["--parallel"]),
+                         ("draft-mtp", "2", "1"))
+
+    def test_the_rates_are_the_records(self):
+        sums: dict = {}
+        for rec in q_records():
+            tokens, ms = sums.get(rec["arm"], (0, 0.0))
+            sums[rec["arm"]] = (tokens + sum(r["predicted_n"] for r in rec["rows"]),
+                                ms + sum(r["predicted_ms"] for r in rec["rows"]))
+        base, mtp = (1000 * n / ms for n, ms in (sums["baseline-u4897f07-mtp1207-t1"],
+                                                  sums["spec-mtpe-n2-u4897f07-mtp1207-t1"]))
+        self.assertIn(f"over all the tokens at the first seed: {base:.0f} tok/s without MTP and {mtp:.0f} with, "
+                      f"{mtp / base:.2f} times",
+                      block())
+
+    def test_the_memory_peaks_are_the_telemetrys(self):
+        peaks = []
+        for run in ("q1_20261224_162816", "j1_20261213_055404"):
+            with open(ROOT / "results" / run / "telemetry.csv", encoding="utf-8", newline="") as f:
+                peaks.append(max(int(row[2].split()[0]) for row in list(csv.reader(f, skipinitialspace=True))[1:]
+                                 if len(row) >= 10))
+        self.assertIn(f"at most {peaks[0]:,} of its 24,123 MiB in Q's run", block())
+        self.assertIn(f"and {peaks[1]:,} in J's", block())
+
+    def test_its_figures_stand_in_the_phases_own_sections(self):
+        # the summary reads each figure from a report; the README's sections, written by other code or by hand,
+        # give the same figures, to more places where the summary rounds
+        rest, found = outside_the_block(), block()
+        for said, there in (("1.3645 against 1.3081", "1.3081, 1.3645 and 1.1401"),
+                            ("1.50 times (P)", "1.5037"),
+                            ("1.23 and 1.19 times as fast (P)", "1.2252 and 1.1873"),
+                            ("6 to 32 % slower than depth 1 (E)", "by 6 to 32 %"),
+                            ("MTP depths 7 and 8 0.88 and 0.84", "0.88 and 0.84"),
+                            ("134.13 tok/s against 118.19", "134.13 tok/s against 118.19"),
+                            ("f16 kept 0.80 of its empty-cache rate, q8_0 0.48", "0.80 of its"),
+                            ("44 of 821 requests crashed", "44 of")):
+            with self.subTest(figure=said):
+                self.assertIn(said, found)
+                self.assertIn(there, " ".join(rest.split()))
+
+
+class TheRefusals(unittest.TestCase):
+
+    def refused(self, why: str, name: str, old: str, new: str):
+        real = S.report
+
+        def doctored(key: str) -> str:
+            text = real(key)
+            if key == name:
+                self.assertEqual(text.count(old), 1, old)
+                return text.replace(old, new)
+            return text
+        with mock.patch.object(S, "report", doctored), self.assertRaises(SystemExit) as e:
+            S.texts()
+        self.assertIn(why, str(e.exception))
+
+    def test_a_crash_at_stock_clocks(self):
+        self.refused("the stock-clock replay has a crash", "g", "| 20261208 | default | 0, 0 | 9,147 | 0 |",
+                     "| 20261208 | default | 0, 0 | 9,147 | 1 |")
+
+    def test_thinking_off_with_depth_1_ahead(self):
+        self.refused("depth 2 was not the faster", "d2", "| spec-mtpe-n1 | baseline | 7 | 1.3081 |",
+                     "| spec-mtpe-n1 | baseline | 7 | 1.9081 |")
+
+    def test_a_truncated_arm_ahead_of_depth_1(self):
+        self.refused("not all slower than depth 1", "e", "| spec-mtpe-n2-p30 | spec-mtpe-n1 | 9 | 0.9393 |",
+                     "| spec-mtpe-n2-p30 | spec-mtpe-n1 | 9 | 1.0393 |")
+
+    def test_a_phase_on_another_build(self):
+        builds = dict(S.DS.server_builds(), J={"4897f0762"})
+        with mock.patch.object(S.DS, "server_builds", lambda: builds), self.assertRaises(SystemExit) as e:
+            S.texts()
+        self.assertIn("ran another build", str(e.exception))
+
+    def test_a_phase_at_other_clocks(self):
+        zeroed = [p for p in S.DS.offsets_read_zeroed() if p != "K"]
+        with mock.patch.object(S.DS, "offsets_read_zeroed", lambda: zeroed), self.assertRaises(SystemExit) as e:
+            S.texts()
+        self.assertIn("ran at other clocks", str(e.exception))
+
+    def test_an_n_gram_arm_that_drafted(self):
+        self.refused("drafted 2,000 tokens or more", "d1", "| ngram-mod-n24 | 1757 |", "| ngram-mod-n24 | 21757 |")
+
+
+if __name__ == "__main__":
+    unittest.main()

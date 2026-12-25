@@ -169,6 +169,11 @@ def run_facts(run: Path) -> dict:
         r["g8_miss_cap"][a] = sum(at_cap(x) for g, x in miss)
     r["code_cap"] = {a: sum(x["predicted_n"] == CAP for (arm, _, tag, _), x in rows.items() if arm == a and tag.endswith("_code"))
                      for a in NP.ARMS}
+    code: dict = {}
+    for (arm, _, tag, _), x in rows.items():
+        if tag.endswith("_code"):  # the HumanEval prompts
+            code.setdefault((arm, tag), []).append((x.get("content"), x.get("reasoning_content")))
+    r["code_alike"] = (len(code), sorted({(len(v), len(set(v))) for v in code.values()}))
     r["chain"] = {}
     for d in sorted((ROOT / CHAIN).glob("chain_n*_2026*")):
         log = (d / "chain.log").read_text(encoding="utf-8")
@@ -258,6 +263,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
          and all(r["he_fail"][a] == 0 for a in NP.ARMS if a.endswith(NP.SUFFIX4)),
          "a HumanEval failure is not a response cut at the cap, or a Qwen4 response fails")
     need(all(r["g8_miss"][a] == r["g8_miss_cap"][a] for a in NP.ARMS), "a GSM8K miss is not a response cut at the cap")
+    need(r["code_alike"] == (10 * len(NP.ARMS), [(6, 1)]), "a HumanEval prompt was not answered alike in every block")
     need(r["g8_miss"][a3_36] > 0 and not any(r["g8_miss"][a] for a in NP.ARMS if a != a3_36),
          "a GSM8K miss in another arm than Qwen3.6's depth 3")
     # the power cap: Qwen3.6's MTP arms at the cap in all but a few samples, every Qwen4 arm in fewer than a third
@@ -420,9 +426,10 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "token faster here, and its responses are longer."))
     sec.append(para(
         f"Qwen3.6's code responses were cut at {n(CAP)} tokens with no answer in",
-        f"{listed(str(x) for x in fails36)} of 60, so it passed HumanEval in",
-        f"{listed(str(g[a][3]) for a in (B36, a2_36, a3_36))} of 60, against Qwen4's 60 of 60: the cap, not code",
-        f"written wrong. Qwen3.6's MTP arms ran at the power cap in {n(pw[a2_36][0])} of {n(pw[a2_36][1])} and",
+        f"{listed(str(x) for x in fails36)} of 60: the cap, not code written wrong. The 60 are 10 HumanEval prompts",
+        "in 6 blocks, each answered with the same text in all of them: Qwen3.6 passed",
+        f"{listed(str(g[a][3] // 6) for a in (B36, a2_36, a3_36))} of the 10, Qwen4 all 10. Qwen3.6's MTP arms ran at the",
+        f"power cap in {n(pw[a2_36][0])} of {n(pw[a2_36][1])} and",
         f"{n(pw[a3_36][0])} of {n(pw[a3_36][1])} decode samples, Qwen4's in {pw[a2_4][0]} of {n(pw[a2_4][1])} and",
         f"{pw[a3_4][0]} of {n(pw[a3_4][1])} (described). Prediction 4, Qwen3.6's gain at depth 2 of {r4[0]} to {r4[1]},",
         f"was wrong ({p4[0]}). Prediction 5, Qwen4's gain over Qwen3.6's of {r5[0]} to {r5[1]}, hit at the edge of",

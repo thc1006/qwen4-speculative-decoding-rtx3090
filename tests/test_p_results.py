@@ -29,6 +29,7 @@ import n_results as NRS  # noqa: E402
 import p_predictions as PP  # noqa: E402
 import p_report as PR  # noqa: E402
 import p_results as PRS  # noqa: E402
+import summary as SUM  # noqa: E402
 
 RESULTS = PRS.RESULTS
 RUN = ROOT / "results" / "p1_20261218_092059"
@@ -115,6 +116,12 @@ def derived() -> set:
     for a, b in ((M2, 6), (M4, 3)):
         x = next(x for x in rec[(a, b)]["rows"] if x["tag"] == "dolly1294_classification")
         out.add(f"{x['timings']['draft_n_accepted'] / x['timings']['draft_n']:.2f}")
+    # the gain at one in flight that F3 and F4 divide by, over each whole arm-run: tokens over first request sent
+    # to last response, MTP over no speculation, the blocks' geometric mean
+    def whole(arm, b):
+        rows = rec[(arm, b)]["rows"]
+        return sum(x["predicted_n"] for x in rows) / (max(x["t_end"] for x in rows) - min(x["t_start"] for x in rows))
+    out.add(f"{math.exp(sum(math.log(whole(M1, k) / whole(B1, k)) for k in range(8)) / 8):.4f}")
     # the per-request rate as the report printed it before the fix: tokens per millisecond
     rep = report()
     for a in (B2, M2, B4, M4):
@@ -629,7 +636,7 @@ class TheTexts(unittest.TestCase):
         import j_results as JRS
         import k_results as KRS
         kt, jt = KRS.texts(ROOT / "results" / "k1_20261214_155230"), JRS.texts(ROOT / "results" / "j1_20261213_055404")
-        for block in (list(texts().values()) + list(DS.texts().values())
+        for block in (list(texts().values()) + list(DS.texts().values()) + list(SUM.texts().values())
                       + [kt["README.md, the crashes"], kt["README.md, not covered: prompts"], kt["README.md, the status"],
                          jt["README.md, not covered: sessions"]]):
             text = text.replace(block, "")
@@ -649,6 +656,11 @@ class TheTextsRefuse(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             PRS.texts(RUN, rep, rf=run_facts(), cf=computed())
         self.assertIn(why, str(e.exception))
+
+    def test_a_gain_at_one_that_f3_and_f4_were_not_taken_over(self):
+        line = re.search(r"^- sq1 spec-mtpe-n2-u4897f07-mtp1207 rep0: full .*$", report(), re.M).group()
+        self.refused([(line, re.sub(r"whole [0-9.]+ tok/s", "whole 199.99 tok/s", line))],
+                     "F3 and F4 are not F1 and F2 over the gain at one in flight")
 
     def test_f3_and_f4_over_another_rate_at_one_in_flight(self):
         rep = report()
@@ -974,10 +986,11 @@ class TheAuditsWords(unittest.TestCase):
                       "file's order.", res)
         self.assertIn("**The harness's reading of a rule changed after the verdicts were printed.**", res)
         self.assertIn("Two lines of the report and the harness's reading of one rule were changed", text)
-        self.assertIn("those gains are 0.8942 and 0.8665 of the gain at one, which is read over the whole arm-run.",
+        self.assertIn("those gains are 0.8942 and 0.8665 of the gain at one, 1.3701, which is read over the whole "
+                      "arm-run.",
                       text)
-        self.assertIn("F is judged only because the detector reads units of up to 16 characters, and read to 20 no F "
-                      "would be (unregistered).", text)
+        self.assertIn("These in-flight verdicts rest on the registered loop detector: reading repeated units of up to 20 "
+                      "characters instead of 16, none would be judged (unregistered).", text)
         self.assertIn("321 of 336 drafted tokens accepted in each block", res)
 
 

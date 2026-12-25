@@ -437,6 +437,15 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
              for k in ("F3", "F4")), "F3 and F4 are not over the whole arm-run's rate at one in flight")
     need("each verdict as a statement about the new file at depth 2 on this build" in f["decision"],
          "the report's Decision line is not the registration's")
+    # the gain at one in flight that F3 and F4 divide by: MTP's whole-arm-run rate over no speculation's,
+    # per block, as the report's arm-runs give them; not T2's mean over prompts
+    whole = {(a, int(k)): float(v) for a, k, v in re.findall(
+        r"^- sq\d+ (\S+) rep(\d+): full [0-9.]+ tok/s over [^;]*; whole ([0-9.]+) tok/s", rep, re.M)}
+    one_in = ("spec-mtpe-n2-u4897f07-mtp1207", "baseline-u4897f07-mtp1207")
+    need(all((a, k) in whole for a in one_in for k in range(8)), "an arm at one in flight lacks a block")
+    gain_one = math.exp(sum(math.log(whole[(one_in[0], k)] / whole[(one_in[1], k)]) for k in range(8)) / 8)
+    need(all(abs(float(a["m"]) / gain_one - float(b["m"])) < 2e-4 for a, b in ((f1, f3), (f2, f4))),
+         "F3 and F4 are not F1 and F2 over the gain at one in flight")
     p = f["preds"]
     need(p["1"].startswith("correct: 0 of 400") and "1.4567 rounds to 1.46, within 1.42 to 1.51: correct" in p["2"]
          and p["3"].endswith(": correct") and p["4"].startswith("nothing to score")
@@ -837,7 +846,7 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"thinking on (T2); the gain with thinking off was {t3['m']} times the gain with thinking on, larger (T3).",
         "T3 compares two gains, each over its own state's text, and thinking off's text was shorter.",
         f"In the rate while the server was full, depth 2 was {f1['m']} times as fast at two in flight (F1) and",
-        f"{f2['m']} at four (F2); against the gain at one in flight, read over the whole arm-run, prompt",
+        f"{f2['m']} at four (F2); against the gain at one in flight, {gain_one:.4f} read over the whole arm-run, prompt",
         f"processing and the gaps between requests included, that is {f3['m']} at two (F3) and {f4['m']} at four",
         "(F4), smaller. Every prediction scored was correct."))
     sec.append(para(
@@ -867,21 +876,21 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
     out["README.md, the Phase P section"] = "\n\n".join(sec)
     out["README.md, the row of phases"] = (
         f"| [P]({ANCHOR}) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests "
-        f"in flight? | Larger with thinking off: {t1['m']} against {t2['m']} with thinking on, a ratio of {t3['m']}, each gain over its own state's text. "
+        f"in flight? | Larger with thinking off: {t1['m']} against {t2['m']} with thinking on, a ratio of {t3['m']}, "
+        "each gain over its own state's text. "
         f"With requests in flight depth 2 stays faster, {f1['m']} at two and {f2['m']} at four while the server is "
-        f"full; those gains are {f3['m']} and {f4['m']} of the gain at one, which is read over the whole arm-run. The new file at depth 2 on Phase "
-        f"N's build; no setting changes. |")
+        f"full; those gains are {f3['m']} and {f4['m']} of the gain at one, {gain_one:.4f}, which is read over the "
+        "whole arm-run. The new file at depth 2 on Phase N's build; no setting changes. |")
     out["README.md, what it found"] = para(
-        "- **MTP's gain at depth 2 was larger with thinking off and smaller with requests in flight.** One",
-        f"request at a time {t1['m']} with thinking off and {t2['m']} with thinking on, each gain over its own",
-        "state's text; at two and four in flight,",
-        f"while the server was full, {f1['m']} and {f2['m']}, {f3['m']} and {f4['m']} of the gain at one read over",
-        "the whole arm-run, prompt processing and the gaps between requests included; F is judged only because",
-        f"the detector reads units of up to {PP.UNIT_MAX} characters, and read to {CF_UNIT} no F would be",
-        "(unregistered). The new file",
-        "on one build;",
-        "no setting changes, and the settings for thinking off and requests in flight, the old file at depth 1,",
-        f"were not run. [P]({ANCHOR})", indent="  ")
+        "- **MTP at depth 2 gained more with thinking off and less with requests in flight.** One request at a",
+        f"time, {t1['m']} times no speculation with thinking off and {t2['m']} with it on, each over its own text.",
+        f"At two and four in flight, the full server ran {f1['m']} and {f2['m']} times as fast with MTP: that is",
+        f"{f3['m']} and {f4['m']} of the gain at one in flight, {gain_one:.4f}, which is read over the whole arm-run,",
+        "prompt processing and the gaps between requests included, and is not the mean over prompts above.",
+        "These in-flight verdicts rest on the registered loop detector: reading repeated units of",
+        f"up to {CF_UNIT} characters instead of {PP.UNIT_MAX}, none would be judged (unregistered). Phase P ran the",
+        "new file at depth 2 alone; the recorded settings for thinking off and requests in flight, the old file",
+        f"at depth 1, were not run. No setting changes. [P]({ANCHOR})", indent="  ")
     return out
 
 
