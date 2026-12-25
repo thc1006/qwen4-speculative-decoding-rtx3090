@@ -1,10 +1,13 @@
 """analysis/q_more.py's figures against the report's and against the raw records."""
+import calendar
 import json
 import math
 import re
+import statistics
 import subprocess
 import sys
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +23,29 @@ def four_ways() -> dict[str, list[float]]:
     part = MORE.split("## Over no speculation, four ways")[1].split("\n## ")[0]
     rows = [x.split("|")[1:-1] for x in part.splitlines() if x.startswith("| depth")]
     return {r[0].strip(): [float(v) for v in r[1:]] for r in rows}
+
+
+def arm_runs(arm: str) -> dict[int, dict]:
+    return {int(f.stem.rsplit("rep", 1)[1]): json.loads(f.read_text(encoding="utf-8"))
+            for f in (RUN / "sq1").glob(f"{arm}__rep*.json")}
+
+
+def log_rates(rec: dict) -> dict[str, float]:
+    return {r["tag"]: math.log(r["predicted_n"] / r["predicted_ms"]) for r in rec["rows"]}
+
+
+def telemetry() -> list[tuple]:  # (seconds since the epoch, flags, core °C); the stamps are UTC+8
+    out = []
+    for line in (RUN / "telemetry.csv").read_text(encoding="utf-8").splitlines()[1:]:
+        x = line.split(", ")
+        d = datetime.strptime(x[0], "%Y/%m/%d %H:%M:%S.%f")
+        out.append((calendar.timegm(d.timetuple()) + d.microsecond / 1e6 - 8 * 3600, int(x[9], 16), int(x[7])))
+    return out
+
+
+def requests_wall(rec: dict) -> list[tuple]:
+    off = {s["instance"]: s["wall_offset"] for s in rec["servers"]}
+    return [(r["t_start"] + off[r["server_instance"]], r["t_end"] + off[r["server_instance"]]) for r in rec["rows"]]
 
 
 def decode_rate(arm: str) -> float:
@@ -66,6 +92,67 @@ class TheFigures(unittest.TestCase):
                 got = texts(f"spec-mtpe-{arm}")
                 same = sum(got[t] == base[t] and len(got[t]) == 1 for t in base)
                 self.assertIn(f"\n| {name} | {same} | ", part)
+
+    def test_the_responses_with_no_answer_are_the_records(self):
+        rows = [[r for rec in arm_runs(a).values() for r in rec["rows"]]
+                for a in ["baseline-u4897f07-mtp1207-t1", "baseline-u4897f07-mtp1207-t1-s43",
+                          "spec-mtpe-n2-u4897f07-mtp1207", *(f"spec-mtpe-{a}" for a in ARMS.values())]]
+        per = [sum(r["content"] == "" for r in x) for x in rows]
+        capped = sum(r["finish_reason"] == "length" for x in rows for r in x)
+        self.assertIn(f"Responses at the 2,048-token cap: {capped} of {sum(map(len, rows)):,}. Of them {sum(per)} "
+                      f"gave no answer, all 2,048 tokens thinking: {min(per)} to {max(per)} per arm.\n", MORE)
+
+    def test_the_drafts_counted_past_the_end_are_the_records(self):
+        # a response that ends at an end token mid-step keeps the whole step's accepted drafts in the count:
+        # what the response holds past the prompt's token is one token and the accepted drafts per draft call
+        over, shares = {}, {}
+        for name, arm in ARMS.items():
+            rows = [r for rec in arm_runs(f"spec-mtpe-{arm}").values() for r in rec["rows"]]
+            past = [r["draft_n_accepted"] + r["log_draft_calls"] + 1 - r["predicted_n"] for r in rows]
+            over[name] = sum(p - 1 for p, r in zip(past, rows) if p > 1)
+            self.assertTrue(all(p <= 1 for p, r in zip(past, rows) if r["finish_reason"] == "length"), name)
+            shares[name] = (sum(r["draft_n_accepted"] for r in rows) - over[name]) / sum(r["draft_n"] for r in rows)
+        self.assertEqual({k for k, v in over.items() if v}, {"depth 2, probabilistic", "depth 3, probabilistic"})
+        two, three = "depth 2, probabilistic", "depth 3, probabilistic"
+        self.assertIn(f"{two} {over[two]}, {three} {over[three]}; the other MTP arms none. Without them: {two} "
+                      f"{shares[two]:.3f}, {three} {shares[three]:.3f}.\n", MORE)
+
+    def test_the_arm_runs_at_the_power_cap_are_the_telemetrys(self):
+        tel = telemetry()
+        words = []
+        for kind, arm in (("greedy", "spec-mtpe-n3-u4897f07-mtp1207-t1"),
+                          ("probabilistic", "spec-mtpe-n3-u4897f07-mtp1207-t1-prob")):
+            runs = arm_runs(arm)
+            share = {}
+            for b, rec in runs.items():
+                spans = requests_wall(rec)
+                inside = [v for t, v, _ in tel if any(a <= t <= e for a, e in spans)]
+                share[b] = sum(bool(v & 4) for v in inside) / len(inside)
+            rates = {b: log_rates(rec) for b, rec in runs.items()}
+            eff = {b: statistics.mean(rates[b][t] - statistics.mean(x[t] for x in rates.values()) for t in rates[b])
+                   for b in runs}
+            high = [b for b in runs if share[b] > 0.5]
+            gap = math.exp(statistics.mean(eff[b] for b in high) - statistics.mean(
+                eff[b] for b in runs if b not in high)) - 1
+            words.append(f"{kind} drafts {len(high)} of {len(runs)} arm-runs, {round(100 * gap, 2) + 0.0:+.2f} %")
+        self.assertIn(f"prompt by prompt: {'; '.join(words)}.\n", MORE)
+
+    def test_the_first_arm_run_is_the_records(self):
+        tel = telemetry()
+        starts = {}
+        for f in (RUN / "sq1").glob("*__rep*.json"):
+            starts[f.stem] = requests_wall(json.loads(f.read_text(encoding="utf-8")))[0][0]
+        first = min(starts, key=starts.get)
+        self.assertEqual(first, "baseline-u4897f07-mtp1207-t1__rep0")
+        temps = [next(c for t, _, c in tel if t >= s) for _, s in sorted(starts.items(), key=lambda x: x[1])]
+        runs = arm_runs("baseline-u4897f07-mtp1207-t1")
+        ten = [r["tag"] for r in runs[0]["rows"]][:10]
+        rates = {b: log_rates(rec) for b, rec in runs.items()}
+        fast = math.exp(statistics.mean(
+            rates[0][t] - statistics.mean(rates[b][t] for b in rates if b) for t in ten)) - 1
+        self.assertIn(f"sent its first request with the core at {temps[0]} °C, the other {len(temps) - 1} at "
+                      f"{min(temps[1:])} to {max(temps[1:])} °C; its first ten prompts ran {100 * fast:+.2f} % against",
+                      MORE)
 
     def test_the_slowdown_flags_are_the_telemetrys(self):
         rows = [x.split(", ") for x in (RUN / "telemetry.csv").read_text(encoding="utf-8").splitlines()[1:]]

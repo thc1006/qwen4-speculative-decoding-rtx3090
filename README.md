@@ -49,8 +49,9 @@ F3 and F4 divide it by the same arms' ratio at one in flight over the whole
 arm-run. Phase B's and L2's figures are llama-bench's. Ratios of other
 quantities are not all such means: K's energy ratios average over passes each
 pass's ratio of two arm-runs' energy per token, and G's prompt-time ratios are
-of mean prompt times over all requests. Weighted by tokens, the MTP figures of
-Phases M, I and Q are lower ([estimator](#how-the-measurements-are-made)).
+of mean prompt times over all requests. Weighted by tokens, the MTP gains over
+no speculation of Phases M, I and Q are lower
+([estimator](#how-the-measurements-are-made)).
 
 - **With MTP speculative decoding, responses decoded faster at draft depths 1
   to 4.** On MT-Bench's first turns, decoding ran 1.31 times as fast as
@@ -161,11 +162,11 @@ Phases M, I and Q are lower ([estimator](#how-the-measurements-are-made)).
   settings for thinking off and requests in flight, the old file at depth 1,
   were not run. [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build)
 - **At the file's default sampling, depth 2 with greedy drafts stays.** At
-  temperature 1.0, top_k 20 and top_p 0.95, with one request at a time,
-  thinking on, on prompts of Phase H's kind, MTP decoded 1.3111 to 1.4462
-  times as fast as without speculation, at depths 1 to 3 with greedy drafts
-  and at 2 and 3 with probabilistic ones; no arm was shown more than 2 %
-  faster than depth 2 with greedy drafts (the others ran at 0.9196 to 1.0144
+  temperature 1.0, top_k 20, top_p 0.95 and min_p 0.05, with one request at a
+  time, thinking on, on prompts of Phase H's kind, MTP decoded 1.3111 to
+  1.4462 times as fast as without speculation, at depths 1 to 3 with greedy
+  drafts and at 2 and 3 with probabilistic ones; no arm was shown more than 2
+  % faster than depth 2 with greedy drafts (the others ran at 0.9196 to 1.0144
   times its rate), though probabilistic drafts were faster than greedy ones,
   1.0144 times as fast at depth 2 and 1.0185 at depth 3. The arms' responses
   differ, so these rates compare different text. Measured at stock clocks.
@@ -1190,13 +1191,15 @@ data](results/p1_20261218_092059).
 Every phase before this one that sent requests sent temperature 0. The new
 file's GGUF sets the server's default sampling to temperature 1.0, top_k 20
 and top_p 0.95, and llama.cpp adds min_p 0.05. Phase Q ran that file on Phase
-N's build, upstream llama.cpp at 4897f0762, at that sampling with seed 42:
-without speculation (a second time with seed 43), with MTP and greedy drafts
-at depths 1, 2 and 3, with MTP and probabilistic drafts
-(`--spec-draft-sampling probabilistic`) at depths 2 and 3, and at depth 2 at
-temperature 0 as Phase N sent it. Phase H's 100 prompts, streamed, responses
-of up to 2,048 tokens, thinking on, one request at a time, eight blocks, at
-stock clocks and 420 W.
+N's build, upstream llama.cpp at 4897f0762. Seven arms ran at that sampling:
+no speculation with seed 42 and again with seed 43, and, with seed 42, MTP at
+depths 1, 2 and 3 with greedy drafts (llama.cpp's default: the draft's most
+probable token) and at depths 2 and 3 with probabilistic ones
+(`--spec-draft-sampling probabilistic`: the draft is sampled and the model
+verifies it by rejection sampling). An eighth ran depth 2 with greedy drafts
+at temperature 0, as Phase N sent it. Phase H's 100 prompts, streamed,
+responses of up to 2,048 tokens, thinking on, one request at a time, eight
+blocks, at stock clocks and 420 W.
 
 | arm | decode rate over no speculation's (99 %) | over depth 2 with greedy drafts |
 |---|---|---|
@@ -1206,30 +1209,35 @@ stock clocks and 420 W.
 | depth 2, probabilistic | 1.4462 (1.4075 to 1.4860) | 1.0144 |
 | depth 3, probabilistic | 1.4356 (1.3819 to 1.4913) | 1.0069 |
 
-All 6,400 requests counted, none crashed, and the three known negatives held.
-Depth 2 with greedy drafts stays, for requests at this sampling, one at a
-time, thinking on, on prompts of Phase H's kind: no other arm was shown more
-than 2 % faster than it. Probabilistic drafts were faster than greedy ones at
-the same depth (97.5 %), 1.0144 (1.0027 to 1.0262) at depth 2 and 1.0185
-(1.0056 to 1.0315) at depth 3: both point estimates are under 2 %, and both
-intervals reach past it. Every prediction scored was correct; the ranges were
-set from a probe that used some of the run's prompts, so they are partly
+All 6,400 requests counted, none crashed, and the three known negatives held:
+every arm gave a prompt the same text in every block; without speculation seed
+43 ran at 1.0006 times seed 42's rate, its 99 % interval (0.9992 to 1.0020)
+holding 1; and the temperature 0 arm's texts equalled Phase N's at all 100
+prompts. Depth 2 with greedy drafts stays, for requests at this sampling, one
+at a time, thinking on, on prompts of Phase H's kind: no other arm was shown
+more than 2 % faster than it. Probabilistic drafts were faster than greedy
+ones at the same depth (97.5 %), 1.0144 (1.0027 to 1.0262) at depth 2 and
+1.0185 (1.0056 to 1.0315) at depth 3: both point estimates are under 2 %, and
+both intervals reach past it. Every prediction scored was correct; the ranges
+were set from a probe that used some of the run's prompts, so they are partly
 in-sample.
 
 These figures weigh each prompt the same and count decoding alone. Counted
 with prompt processing, or weighted by tokens, the gains over no speculation
 are 1.2635 to 1.4088 (unregistered). Weighted by tokens, probabilistic drafts
-at depth 2 ran at 1.0260 times the rate of greedy ones (unregistered), a point
-estimate above the 2 % margin with no registered test; the rule was read per
+ran at 1.0260 times the rate of greedy ones at depth 2 and 1.0353 at depth 3
+(unregistered). Against depth 2 with greedy drafts, the rule's comparison,
+only probabilistic drafts at depth 2 are above the 2 % margin weighted by
+tokens, a point estimate with no registered test; the rule was read per
 prompt. The arms' responses differ: MTP's text was no speculation's at no more
 than 2 of the 100 prompts in any arm (unregistered), and no response was
-graded. The table's arms, and no speculation as they are compared with it,
-sent seed 42 with every prompt, so their blocks repeat the same draws: the
-intervals cover timing and prompts, not another seed. Each prompt came after
-the same prompt in every block, so every MTP arm's accepted drafts and rate,
-and any arm's text that depends on the request before, are for the file's
-order of prompts; the probe's test of that effect was uninformative by its own
-rule.
+graded; 176 of the 6,400 gave no answer, all 2,048 tokens spent thinking. The
+table's arms, and the no-speculation arm they are compared with, sent seed 42
+with every prompt, so their blocks repeat the same draws: the intervals cover
+timing and prompts, not another seed. Each prompt came after the same prompt
+in every block, so every MTP arm's accepted drafts and rate, and any arm's
+text that depends on the request before, are for the file's order of prompts;
+the probe's test of that effect was uninformative by its own rule.
 
 MTP made prompt processing longer at every prompt: 101.4 to 102.8 ms against
 93.4, median (unregistered). Depth 2's gain ran from 1.126 to 1.739 by prompt,
@@ -1237,7 +1245,8 @@ none slower; math and code gained most (1.6518 and 1.6353) and brainstorming
 and creative writing least (1.2671 and 1.2342); the gain followed the share of
 drafted tokens accepted (unregistered). Depth 3 ran at the card's software
 power cap in 31.6 % (greedy) and 29.7 % (probabilistic) of samples while
-requests ran, against 1.9 to 9.6 % in the other arms (unregistered). At
+requests ran, against 1.9 to 9.6 % in the other arms; its arm-runs with the
+flag in most samples ran no slower than its others (unregistered). At
 temperature 0 in the same run depth 2 ran faster: at the file's temperature it
 was 0.9747 of that rate, over different responses (unregistered).
 
@@ -1326,9 +1335,15 @@ processed in part as 150 to 340 tokens at once was not counted.
   run.
 - The card's memory temperature. Every reading of it that the llama-server
   runs tried failed (`OSError: [Errno 22]`), in all 16 of them, so how hot the
-  GDDR6X ran is not known. In Phase Q nvidia-smi's software thermal slowdown
-  flag stood in 2 samples while requests ran, at core temperatures of 74 and
-  76 °C (unregistered); which temperature raised it was not recorded.
+  GDDR6X ran is not known. In all 16 llama-server runs, nvidia-smi's software
+  thermal slowdown flag stood in telemetry samples; its hardware thermal
+  slowdown flag stood in 4 samples of Phases D2, E and P, with no drop in the
+  SM clock sampled there. In the runs whose records time each request, the
+  software flag stood while requests ran in 5 samples of Phase G's run, 31 of
+  J's, 183 of M's, 209 of N's (178 of them in Qwen3.6's arms), 10 of P's and 2
+  of Q's, and in none of H's, I's and K's; the SM clock sampled under it was
+  no more than 1 % below that of the same arm's other samples. Which
+  temperature raised either flag was not recorded (unregistered).
 - Two llama.cpp commits: `a274a3948`, on its own and, from Phase H, with
   #33778 cherry-picked, in every phase up to K; and upstream `4897f0762`,
   which holds #33778 and #33702, in Phases N, P and Q. One quantisation name
@@ -1412,10 +1427,11 @@ processed in part as 150 to 340 tokens at once was not counted.
   opt-in batch-invariant mode. Issue
   [#34210](https://github.com/ggml-org/llama.cpp/issues/34210) reports that
   MTP's output depends on whether the server has already answered a request;
-  every measured request here came after the server's warm-up. Phase Q's probe
-  tested this, and its readings were uninformative by the rule written before
-  it ran, so whether another order of prompts would change its MTP arms'
-  figures is not known: they are for the file's order ([Phase
+  every measured request here came after the server's warm-up. A diagnostic
+  probe run before Phase Q's registration tested whether output depends on
+  what the server had answered before; its readings were uninformative by the
+  rule written before it ran, so whether another order of prompts would change
+  Phase Q's MTP figures is not known: they are for the file's order ([Phase
   Q](#q-mtp-at-the-files-default-sampling-on-phase-ns-build)). Pull request
   [#33702](https://github.com/ggml-org/llama.cpp/pull/33702) says that with
   MTP on Qwen4-35B-A3B's prompt processing is 9 to 10 % slower and shortens
@@ -1433,10 +1449,11 @@ processed in part as 150 to 340 tokens at once was not counted.
   #33673 absent.
 - Thinking off beyond one comparison, and other drafters. The depth chosen
   holds for one request at a time, thinking on and the prompts named above, at
-  temperature 0 and, in Phase Q, at the file's default sampling among depths 1
-  to 3. Thinking off was measured with the old file at depths 1, 2 and 4 on
-  a274a3948 with MT-Bench's prompts (Phase D2), and with the new file at depth
-  2 alone on 4897f0762 with Phase H's prompts ([Phase
+  temperature 0. At the file's default sampling it was tested on Phase H's 100
+  prompts alone (Phase Q), where neither depth 1 nor depth 3 was shown more
+  than 2 % faster. Thinking off was measured with the old file at depths 1, 2
+  and 4 on a274a3948 with MT-Bench's prompts (Phase D2), and with the new file
+  at depth 2 alone on 4897f0762 with Phase H's prompts ([Phase
   P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build)); the setting
   for thinking off, the old file at depth 1, was not run in Phase P. DFlash2
   drafters for Qwen4-35B-A3B, which pull request
@@ -1479,13 +1496,14 @@ in no build.
 ## How the measurements are made
 
 Each phase is written into [PREREGISTRATION.md](PREREGISTRATION.md) and
-committed before it runs: the conditions, their order, the analysis, and a
-numeric prediction for each question. The commit history shows what was fixed
-before each run, with the limits the table below states. A result a phase did
-not predict is reported as an observation. Conditions run in rounds whose
-order alternates, cycles or is drawn at random, so that drift over a session
-(temperature, page cache, clocks) falls on every condition alike. A condition
-that crashes or runs out of memory is reported as that.
+committed before it runs: the conditions, their order, the analysis, and
+numeric predictions, though not for every question. The commit history shows
+what was fixed before each run, with the limits the table below states. A
+registered question is judged by its registered rule whether or not a
+prediction was made for it. Conditions run in rounds whose order alternates,
+cycles or is drawn at random, so that drift over a session (temperature, page
+cache, clocks) falls on every condition alike. A condition that crashes or
+runs out of memory is reported as that.
 
 <a id="the-order-of-registrations-and-runs"></a>
 **The order of registrations and runs** (the host's local time, UTC+8; the run
@@ -1542,7 +1560,11 @@ thinking, which for Qwen4 sets the reasoning effort to high ("Reasoning effort
 is set to high." in each Qwen4 server log's example format; Qwen3.6's
 template, in Phase N, writes no such line), unless a phase turned thinking
 off; each server answered a short warm-up, one request for each request in
-flight, before its measured ones.
+flight, before its measured ones. llama-server's context checkpoints, on by
+default (up to 32 a slot), were on in every server; in Phase Q each measured
+request, while its prompt was processed, copied the recurrent state to host
+memory two or three times (63 MiB a copy without speculation, 66 to 70 with
+MTP), inside its prompt time.
 
 **Estimator.** The rate compared is llama-server's decode rate over each
 response: the tokens it generated over its decode time, prompt processing left
@@ -1550,31 +1572,33 @@ out. A ratio between two settings, such as "1.4338 times as fast", is the
 geometric mean over prompts of each prompt's mean, over blocks, of the ratio
 of the two settings' rates in the same block, so every prompt weighs the same
 whatever the length of its responses. Weighted by tokens instead, as all
-tokens generated over all decode time, every MTP figure in Phases M and I is
-lower, and more so at the deeper depths: in Phase M, the new file ran at
-1.2701, 1.3930, 1.3896, 1.3589 and 1.2978 times the rate without speculation
-at depths 1 to 5, against the 1.2849, 1.4338, 1.4523, 1.4399 and 1.3938 of the
-per-prompt measure, and in Phase I at 1.2555, 1.3605, 1.3473 and 1.2954 at
-depths 1 to 4, against 1.2868, 1.4392, 1.4550 and 1.4393. So is every MTP
-figure of Phase Q, at the model file's default sampling: weighted by tokens
-(unregistered), 1.2732, 1.3422, 1.2951, 1.3771 and 1.3408 for drafts of depth
-1, 2 and 3 taken greedily and of depth 2 and 3 sampled, against 1.3111,
-1.4257, 1.4095, 1.4462 and 1.4356 per prompt. Weighted by tokens, sampled
-drafts at depth 2 ran at 1.0260 of greedy ones there (unregistered), a point
-estimate past the 2 % by which Phase Q's rule asks another setting to be shown
-faster, with no interval or test; per prompt, as the rule was registered and
-read, that ratio was 1.0144 and was not shown past it. Weighted by tokens,
-depth 4 in Phase M ran at 0.9755 of depth 2 (95 % bootstrap over prompts:
-0.9534 to 0.9971), where the per-prompt figure, 1.0042, separated neither;
-depth 2 has the highest figure weighted by tokens in Phases M and I, so the
-depth chosen is the same by either measure. The registrations fixed the
-per-prompt measure for llama-server with one request at a time; where the
-README gives a ratio of two settings' decode rates from llama-server by
-another measure, it says so: weighted by tokens, pooled over tokens, per
-request or per request pair. For Phase P's F1 to F4, and for the last row of
-Phase D's table, its figure at one request in flight included, the unit is the
-arm-run: the server's rate while it was full, its ratio to no speculation's
-averaged over blocks.
+tokens generated over all decode time, every MTP gain over no speculation in
+Phases M and I is lower, and more so at the deeper depths: in Phase M, the new
+file ran at 1.2701, 1.3930, 1.3896, 1.3589 and 1.2978 times the rate without
+speculation at depths 1 to 5, against the 1.2849, 1.4338, 1.4523, 1.4399 and
+1.3938 of the per-prompt measure, and in Phase I at 1.2555, 1.3605, 1.3473 and
+1.2954 at depths 1 to 4, against 1.2868, 1.4392, 1.4550 and 1.4393. So is
+every one of Phase Q's, at the model file's default sampling: weighted by
+tokens (unregistered), 1.2732, 1.3422, 1.2951, 1.3771 and 1.3408 with greedy
+drafts at depths 1, 2 and 3 and probabilistic ones at depths 2 and 3, against
+1.3111, 1.4257, 1.4095, 1.4462 and 1.4356 per prompt. Weighted by tokens,
+probabilistic drafts at depth 2 ran at 1.0260 of greedy ones there
+(unregistered), a point estimate past the 2 % by which Phase Q's rule asks
+another setting to be shown faster, with no interval or test; per prompt, as
+the rule was registered and read, that ratio was 1.0144 and was not shown past
+it. At depth 3 the ratio was 1.0353 weighted by tokens against 1.0185 per
+prompt, and there the rule's comparison is with greedy drafts at depth 2.
+Weighted by tokens, depth 4 in Phase M ran at 0.9755 of depth 2 (95 %
+bootstrap over prompts: 0.9534 to 0.9971), where the per-prompt figure,
+1.0042, separated neither; depth 2 has the highest figure weighted by tokens
+in Phases M and I, so the depth chosen is the same by either measure. The
+registrations fixed the per-prompt measure for llama-server with one request
+at a time; where the README gives a ratio of two settings' decode rates from
+llama-server by another measure, it says so: weighted by tokens, pooled over
+tokens, per request or per request pair. For Phase P's F1 to F4, and for the
+last row of Phase D's table, its figure at one request in flight included, the
+unit is the arm-run: the server's rate while it was full, its ratio to no
+speculation's averaged over blocks.
 
 **Intervals.** An interval of a ratio over prompts comes from two terms: how
 the ratio varies between prompts, read as a sample of prompts like them, and

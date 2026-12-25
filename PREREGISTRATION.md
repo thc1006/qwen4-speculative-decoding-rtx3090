@@ -9245,10 +9245,13 @@ give is marked (unregistered).
 
 Two pilot chains ran. The first, from 14:00:35, found the host not quiet at
 each of its 30 checks, a shell running a wait loop, and started no pilot
-(`dir=none`; the chain log does not say whose shell). That is read as no pilot
-run, so no dated note preceded the second, from 14:33:06 on the same commit,
-which wrote the pilot named above; it passed. The chain scripts and their logs
-are in `results/chain_q_20261224`.
+(`dir=none`). The chain log does not name the shell; by the chain scripts'
+headers and the raw records' commit it was the shell of the session that
+launched it: that chain was started as a systemd unit, so the shell stood
+beside the driver instead of above it, where `bench/quiet_host.py` leaves it
+out. That is read as no pilot run, so no dated note preceded the second, from
+14:33:06 on the same commit, which wrote the pilot named above; it passed. The
+chain scripts and their logs are in `results/chain_q_20261224`.
 
 **Requests and crashes.** 6,400 of 6,400 requests counted: eight arms, eight
 blocks, 100 prompts, every arm-run at its first attempt, so both retry rounds
@@ -9304,27 +9307,33 @@ prompt time, the five gains per prompt are 1.2875, 1.3918, 1.3733, 1.4088 and
 probabilistic). Weighted by tokens, against depth 2 with greedy drafts, as R
 compares, the others ran at 0.9486 (depth 1), 0.9649 (depth 3), 1.0260 (depth
 2, probabilistic) and 0.9989 (depth 3, probabilistic): one point estimate
-above 1.02, with no interval and no registered test; R was registered and read
-on the per-prompt figure, on which no arm was shown more than 2 % faster.
-Median prompt time was 93.4 ms without speculation and 101.4 to 102.8 ms with
-MTP (median prompt 74 tokens), and every MTP arm's mean prompt time was higher
-at all 100 prompts. At depth 2 the file's temperature ran at 0.9747 of the
-rate at temperature 0 (arm 8, the same run), over different responses (drafted
-tokens accepted 0.569 and 0.604).
+above 1.02, with no interval and no registered test (probabilistic over greedy
+drafts at the same depth, weighted the same way: 1.0260 at depth 2, 1.0353 at
+depth 3); R was registered and read on the per-prompt figure, on which no arm
+was shown more than 2 % faster. Median prompt time was 93.4 ms without
+speculation and 101.4 to 102.8 ms with MTP (median prompt 74 tokens), and
+every MTP arm's mean prompt time was higher at all 100 prompts. Those times
+include llama-server's context checkpoints, on by default: each request copied
+the recurrent state to host memory two or three times (63 MiB a copy without
+speculation, 66 to 70 with MTP). At depth 2 the file's temperature ran at
+0.9747 of the rate at temperature 0 (arm 8, the same run), over different
+responses (drafted tokens accepted 0.569 and 0.604).
 
-**Responses and limits.** MTP's text was no speculation's in every block at 2,
-1 and 1 of the 100 prompts with greedy drafts of depth 1, 2 and 3, and at 0
-and 0 with probabilistic ones of depth 2 and 3 (unregistered), so the rates
-compare different responses; their median lengths were 598.5 to 659.5 tokens
-against 688.5 without speculation and 626 without it at seed 43
-(unregistered), and none was graded. As registered, arms 1 and 3 to 7 send
-seed 42 with every prompt, so their blocks repeat the same draws, and the
-intervals cover timing and prompts, not another seed. Every prompt follows the
-same one in every block, so every MTP arm's accepted drafts and rate, and any
-arm's text that depends on its predecessor, are for the file's order. The
-probe's test of that effect of a predecessor was uninformative by the rule
-written before it ran (its known positive failed); the registration above
-gives its readings beside that rule.
+**Responses and limits.** Of the 6,400 responses, 512 reached the 2,048-token
+cap, and 176 of those gave no answer, all their tokens thinking
+(unregistered). MTP's text was no speculation's in every block at 2, 1 and 1
+of the 100 prompts with greedy drafts of depth 1, 2 and 3, and at 0 and 0 with
+probabilistic ones of depth 2 and 3 (unregistered), so the rates compare
+different responses; their median lengths were 598.5 to 659.5 tokens against
+688.5 without speculation and 626 without it at seed 43 (unregistered), and
+none was graded. As registered, arms 1 and 3 to 7 send seed 42 with every
+prompt, so their blocks repeat the same draws, and the intervals cover timing
+and prompts, not another seed. Every prompt follows the same one in every
+block, so every MTP arm's accepted drafts and rate, and any arm's text that
+depends on its predecessor, are for the file's order. The probe's test of that
+effect of a predecessor was uninformative by the rule written before it ran
+(its known positive failed); the registration above gives its readings beside
+that rule.
 
 **The card** (unregistered). While requests ran, the software power cap held
 in 31.6 % of telemetry samples at depth 3 with greedy drafts and 29.7 % with
@@ -9333,9 +9342,26 @@ at or below 83 °C. nvidia-smi's software thermal slowdown flag stood in 2
 samples while requests ran, one in each arm without speculation, at core
 temperatures of 74 and 76 °C, and in 16 samples of the whole telemetry; no
 other slowdown flag stood. So depth 3's figures are of a card at its 420 W
-limit part of the time. telemetry.csv records no power limit and no memory
-clock. No memory temperature was read: all 128 readings the run tried failed,
-as did every reading in each of the 16 llama-server runs.
+limit part of the time. Within depth 3, 3 of each arm's 8 arm-runs had the
+flag in over half of their samples while requests ran, and prompt by prompt
+they ran no slower than the same arm's others (+0.00 % with greedy drafts,
++0.14 % with probabilistic ones). The first arm-run sent its first request
+with the core at 51 °C, the other 63 at 72 to 77 °C, and its first ten prompts
+ran 1.00 % faster than in the same arm's other blocks. telemetry.csv records
+no power limit and no memory clock. No memory temperature was read: all 128
+readings the run tried failed, as did every reading in each of the 16
+llama-server runs.
+
+**Heat in the other phases** (unregistered). Read after Phase Q's report from
+every llama-server run's telemetry. In all 16 llama-server runs, nvidia-smi's
+software thermal slowdown flag stood in telemetry samples; its hardware
+thermal slowdown flag stood in 4 samples of Phases D2, E and P, with no drop
+in the SM clock sampled there. In the runs whose records time each request,
+the software flag stood while requests ran in 5 samples of Phase G's run, 31
+of J's, 183 of M's, 209 of N's (178 of them in Qwen3.6's arms), 10 of P's and
+2 of Q's, and in none of H's, I's and K's; the SM clock sampled under it was
+no more than 1 % below that of the same arm's other samples. Which temperature
+raised either flag was not recorded (unregistered).
 
 **Activity on the host.** Read from the sessions' logs and the journal before
 the first report, and written to `ACTIVITY.txt`: between env.txt's date and

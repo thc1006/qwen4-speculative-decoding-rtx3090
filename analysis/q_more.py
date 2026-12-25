@@ -11,8 +11,8 @@ Over the counted requests analysis/q_report.py's `load` gives:
   tokens over all prompt and decode time; probabilistic over greedy drafts at
   depths 2 and 3, all tokens over all decode time; and each other MTP arm over
   depth 2 with greedy drafts, as R compares them, weighted the same way;
-- the prompts at which an arm's text was no speculation's in every block, and
-  each arm's median response length;
+- the prompts at which an arm's text was no speculation's in every block,
+  each arm's median response length, and the responses with no answer;
 - the prompts at which an MTP arm was slower than no speculation, and at which
   probabilistic drafts were faster than greedy ones;
 - depth 2 with greedy drafts over no speculation by kind of prompt, with the
@@ -20,10 +20,13 @@ Over the counted requests analysis/q_report.py's `load` gives:
   share and with the baseline's response length;
 - prompt processing times;
 - the same arm's decode rate at the file's temperature over that at temperature
-  0, and each MTP arm's accepted share;
+  0, each MTP arm's accepted share, and the accepted drafts llama-server counted
+  past a response's last token;
 - the card while requests ran (`telemetry.csv`), its slowdown flags by kind,
   its power limit in each arm-run's snapshots, and the VRAM temperature
-  readings.
+  readings;
+- within depth 3, the arm-runs with the software power cap flag in most samples
+  against the others, and the first arm-run, on a card not yet warm.
 
 Nothing here is judged: these are descriptions written after the report was
 first printed, and the registered verdicts and decision stand as
@@ -53,6 +56,8 @@ FLAGS = {0x8: "hardware slowdown", 0x20: "software thermal slowdown", 0x40: "har
          0x80: "hardware power brake"}
 SLOWDOWNS = sum(FLAGS)
 BASE, G1, G2, G3, P2, P3, T0 = 1, 3, 4, 5, 6, 7, 8
+CAP = 2048  # n_predict
+DEPTH = {G1: 1, G2: 2, G3: 3, P2: 2, P3: 3, T0: 2}
 MTP = (G1, G2, G3, P2, P3)
 NAME = {BASE: "no speculation", 2: "no speculation, seed 43", G1: "depth 1", G2: "depth 2", G3: "depth 3",
         P2: "depth 2, probabilistic", P3: "depth 3, probabilistic", T0: "depth 2, temperature 0"}
@@ -129,6 +134,33 @@ def responses(run: Run) -> list[str]:
            "| arm | prompts with no speculation's text in every block | median response tokens |", "|---|---|---|"]
     out += [f"| {NAME[n]} | {'–' if n == BASE else sum(same(n, t) for t in run.tags)} | "
             f"{st.median(r['predicted_n'] for r in run.rows(n)):g} |" for n in (BASE, 2, *MTP, T0)]
+    rows = [r for n in (BASE, 2, *MTP, T0) for r in run.rows(n)]
+    empty = [r for r in rows if not r["content"]]
+    assert all(r["finish_reason"] == "length" and r["predicted_n"] == CAP and r["reasoning_content"] for r in empty)
+    per = [sum(not r["content"] for r in run.rows(n)) for n in (BASE, 2, *MTP, T0)]
+    out += ["", f"Responses at the {CAP:,}-token cap: {sum(r['predicted_n'] == CAP for r in rows)} of {len(rows):,}. "
+            f"Of them {len(empty)} gave no answer, all {CAP:,} tokens thinking: {min(per)} to {max(per)} per arm."]
+    return out
+
+
+def overcounts(run: Run) -> dict[int, int]:
+    """Per MTP arm, the accepted draft tokens counted past each response's end.
+
+    llama-server adds a step's accepted drafts to the count before it checks
+    them for the end (server-context.cpp at 4897f0762), and caps a step's draft
+    at the tokens left but one. A response of N tokens is one token from the
+    prompt and, per draft call, its accepted drafts and one more, less whatever
+    the last step held past the end: at the cap nothing, or a last plain step
+    with no draft call; at an end-of-sequence token, at most one past the depth.
+    """
+    out = {}
+    for n in (*MTP, T0):
+        over = 0
+        for r in run.rows(n):
+            past = 1 + r["draft_n_accepted"] + r["log_draft_calls"] - r["predicted_n"]
+            assert past in ((0, -1) if r["finish_reason"] == "length" else range(DEPTH[n] + 2)), (n, past)
+            over += max(past - 1, 0)
+        out[n] = over
     return out
 
 
@@ -164,11 +196,17 @@ def prompt_time(run: Run) -> list[str]:
 
 
 def temperature(run: Run) -> list[str]:
+    over = overcounts(run)
     return ["## The file's temperature and temperature 0", "",
             f"Depth 2 with greedy drafts, at the file's temperature over at temperature 0, per prompt, decode: "
             f"{run.geo(G2, T0):.4f}.",
             "Drafted tokens accepted: " + ", ".join(f"{NAME[n]} {run.accepted(run.rows(n)):.3f}"
-                                                    for n in (*MTP, T0)) + "."]
+                                                    for n in (*MTP, T0)) + ".", "",
+            "Accepted drafts counted past a response's end, which llama-server's count holds: "
+            + ", ".join(f"{NAME[n]} {k}" for n, k in over.items() if k) + "; the other MTP arms none. Without "
+            "them: " + ", ".join(
+                f"{NAME[n]} {(sum(r['draft_n_accepted'] for r in run.rows(n)) - k) / sum(r['draft_n'] for r in run.rows(n)):.3f}"
+                for n, k in over.items() if k) + "."]
 
 
 def card(run: Run) -> list[str]:
@@ -179,18 +217,25 @@ def card(run: Run) -> list[str]:
     flagged = [x for x in tel if x[1] & SLOWDOWNS]
     during: dict[int, tuple] = {}
     seen: dict[str, list] = {}
+    capped: dict[tuple, float] = {}
+    starts: dict[tuple, float] = {}
     limit = vram = records = 0
-    for (_, arm, _), rec in R.records(run.dir).items():
+    for (_, arm, block), rec in R.records(run.dir).items():
         records += 1
         limit += sum(bool(re.search(r"(?<![\d.])420\.00 W, 420\.00 W", str(rec.get(k)))) for k in
                      ("gpu_before", "gpu_after"))
         vram += sum(str(rec.get(k)).startswith("unavailable") for k in ("vram_temp_before", "vram_temp_after"))
         off = {s["instance"]: s["wall_offset"] for s in rec["servers"]}
+        own: list = []
         for r in rec["rows"]:
             b, e = r["t_start"] + off[r["server_instance"]], r["t_end"] + off[r["server_instance"]]
             span = range(bisect.bisect_left(times, b), bisect.bisect_right(times, e))
+            own.extend(tel[i] for i in span)
+            starts.setdefault((arm, block), b)
             seen.setdefault(arm, []).extend(tel[i] for i in span)
             during.update({i: tel[i] for i in span if tel[i][1] & SLOWDOWNS})
+        assert (arm, block) not in capped  # no arm-run was retried
+        capped[(arm, block)] = sum(bool(x[1] & SW_POWER_CAP) for x in own) / len(own)
     out = ["## The card while requests ran", "",
            "| arm | samples | at the power cap | mean W | mean graphics MHz | highest °C | slowdown samples |",
            "|---|---|---|---|---|---|---|"]
@@ -206,10 +251,52 @@ def card(run: Run) -> list[str]:
     out += ["", f"Samples with a slowdown flag while requests ran: {len(during)} ({kinds(during.values())}), at core "
             f"temperatures of {hot} °C. In the whole telemetry: {len(flagged)} of {len(tel)} samples "
             f"({kinds(flagged)})."]
+    out += ["", power_cap(run, capped), "", first_arm_run(run, tel, starts)]
     out += ["", f"Snapshots before and after each arm-run that read a 420 W power limit, enforced: {limit} of "
             f"{2 * records}. telemetry.csv records no power limit and no memory clock.",
             f"VRAM temperature readings that failed: {vram} of {2 * records}."]
     return out
+
+
+def block_rate(run: Run, arm: str, b: int, t: str) -> float:
+    r = run.tab[(arm, b, t)]
+    return math.log(r["predicted_n"] / decode_s(r))
+
+
+def power_cap(run: Run, capped: dict[tuple, float]) -> str:
+    """Within each depth-3 arm, the arm-runs with the software power cap flag in
+    over half of their samples while requests ran, against the arm's others: the
+    mean over prompts of each arm-run's log rate less the prompt's mean."""
+    words = []
+    for n in (G3, P3):
+        arm = R.ARM[n]
+        mean = {t: st.mean(block_rate(run, arm, b, t) for b in range(run.blocks)) for t in run.tags}
+        eff = [st.mean(block_rate(run, arm, b, t) - mean[t] for t in run.tags) for b in range(run.blocks)]
+        hi = [b for b in range(run.blocks) if capped[(arm, b)] > 0.5]
+        lo = [b for b in range(run.blocks) if b not in hi]
+        gap = math.exp(st.mean(eff[b] for b in hi) - st.mean(eff[b] for b in lo)) - 1
+        words.append(f"{'greedy' if n == G3 else 'probabilistic'} drafts {len(hi)} of {run.blocks} arm-runs, "
+                     f"{round(100 * gap, 2) + 0.0:+.2f} %")
+    return ("Arm-runs of depth 3 with the software power cap flag in over half of their samples while requests "
+            "ran, and their decode rate against the same arm's other arm-runs, prompt by prompt: "
+            + "; ".join(words) + ".")
+
+
+def first_arm_run(run: Run, tel: list, starts: dict[tuple, float]) -> str:
+    """The card's core temperature when each arm-run's first request started, and
+    the first arm-run's first ten prompts against the same arm's other blocks."""
+    order = sorted(starts, key=starts.get)
+    times = [x[0] for x in tel]
+    temp = [tel[bisect.bisect_left(times, starts[k])][4] for k in order]
+    arm, b0 = order[0]
+    assert b0 == 0
+    tags = [r["tag"] for r in R.records(run.dir)[("sq1", arm, 0)]["rows"]][:10]
+    fast = math.exp(st.mean(block_rate(run, arm, 0, t) - st.mean(block_rate(run, arm, b, t)
+                                                                 for b in range(1, run.blocks)) for t in tags)) - 1
+    name = NAME[next(n for n in NAME if R.ARM[n] == arm)]
+    return (f"The first arm-run, {name}, sent its first request with the core at {temp[0]} °C, the other "
+            f"{len(temp) - 1} at {min(temp[1:])} to {max(temp[1:])} °C; its first ten prompts ran "
+            f"{100 * fast:+.2f} % against the same arm's other blocks.")
 
 
 def main(argv: list[str]) -> int:
