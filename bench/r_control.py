@@ -24,8 +24,8 @@ for crashes only. The checks are Phase P's load pilot's (bench/p_control.py), wi
 - Over its first two prompts each MTP arm accepts at least its own file's and depth's floor, read from the
   section's one sentence and held to analysis/r_predictions.py's `floors`.
 - A collapse is listed and does not fail the pilot.
-- A crash, at any time, and a hang (a request beyond the registered limit among them) are final. So is a
-  server that does not start, which the runner records as a crash.
+- A crash, at any time, and a hang (a request beyond the registered limit among them) are final. A server
+  that does not start is a crash, at any number of slots, as the runner records it.
 - The acceptance floor and the memory margin use the one further pilot whatever is said of their cause; any
   other failure uses it unless the pilot's CAUSE.txt calls it a fault of the harness, the build or the files.
 
@@ -184,7 +184,7 @@ def server_problem(srv: dict, arm: str, man: dict, want: dict | None, mapped0) -
 
 
 def manifest_problem(man, want: dict | None, tree: str | None, reg_record: str | None,
-                     long_: list[str] | None) -> str | None:
+                     long_: list[str] | None, first: list[str]) -> str | None:
     """Why the pilot's manifest is not the registered pilot, or None; which files its two targets are is
     `file_problems`'."""
     if not isinstance(man, dict):
@@ -195,7 +195,8 @@ def manifest_problem(man, want: dict | None, tree: str | None, reg_record: str |
             "concurrency": 1, "prompt_file_sha256": NR.registered_prompt_sha(), "bin_suffix": NB.SUFFIX,
             "arm_build": {a: BUILD for a in ARMS}, "build_record": {"path": NB.RECORD_REL, "sha256": reg_record},
             "build_expect": want, "build_tree": tree, "stream": True, "arm_streamed": {a: True for a in ARMS},
-            "request_body": NR.REQUEST_BODY, "client_cpus": NR.CLIENT_CPUS, "model_suffix": NP.SUFFIX4,
+            "request_body": NR.REQUEST_BODY, "ignore_eos": False, "temperature": 0.0, "seed": 42,
+            "prompt_tags": first, "client_cpus": NR.CLIENT_CPUS, "model_suffix": NP.SUFFIX4,
             "p_run": True, "r_run": True, "r_sub_blocks": json.loads(json.dumps(R.schedule())),
             "arm_think": {a: thinks(a) for a in ARMS},
             "arm_concurrency": {a: (level(a) if level(a) > 1 else None) for a in ARMS},
@@ -302,8 +303,15 @@ def control(pilot: Path) -> dict:
     tree = build["tree"] if build is not None else None
     if build is None:
         why.append(bwhy)
+    failed = sub / "RUN_FAILED.json"
+    if failed.exists():
+        got = read_json(failed)
+        problems = got.get("problems") if isinstance(got, dict) else None
+        listed = problems if isinstance(problems, list) and problems else ["it lists no problem that can be read"]
+        why += [f"{SUB}/RUN_FAILED.json: {x}" for x in listed]
+    first = H.prompt_meta()[0][:PP.PILOT_PROMPTS]
     man = read_json(sub / "manifest.json")
-    p = manifest_problem(man, want, tree, reg_record, long_)
+    p = manifest_problem(man, want, tree, reg_record, long_, first)
     if p:
         why.append(p)
     man = man if isinstance(man, dict) else {}
@@ -315,7 +323,6 @@ def control(pilot: Path) -> dict:
     if floor_why:
         why.append(floor_why)
     opening = NP.files()["qwen4"]["generation_opening"]
-    first = (man.get("prompt_tags") or [])[:PP.PILOT_PROMPTS]
     records = {}
     for arm in ARMS:
         r = read_json(sub / f"{arm}__rep0.json")

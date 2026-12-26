@@ -380,6 +380,38 @@ class TheRequests(Pilot):
         self.assertEqual(v["verdict"], "fail")
         self.assertTrue(any("gives the floors as" in x for x in v["reasons"]), v["reasons"])
 
+    def test_the_first_two_prompts_are_the_prompt_files(self):
+        lines = (ROOT / "bench" / "prompts" / "h_prompts.jsonl").read_text().splitlines()
+        first = [json.loads(x)["tag"] for x in lines[:2]]
+        self.assertEqual([x["tag"] for x in self.kit.record(ARMS[0])["rows"]], first)
+
+        def held(names: dict):
+            """The manifest and every arm's queue and rows with the first two tags renamed, None for dropped."""
+            def keep(tags):
+                return [names.get(t, t) for t in tags if names.get(t, t) is not None]
+
+            def edit(d):
+                self.man(lambda m: m.__setitem__("prompt_tags", keep(m["prompt_tags"])))(d)
+                for arm in ARMS:
+                    def one(r):
+                        r["queued"] = keep(r["queued"])
+                        r["rows"] = [{**x, "tag": names.get(x["tag"], x["tag"])} for x in r["rows"]
+                                     if names.get(x["tag"], x["tag"]) is not None]
+                    self.kit.edit(d, arm, one)
+            return edit
+        for what, names in (("two other prompts", {first[0]: "other_0", first[1]: "other_1"}),
+                            ("one prompt alone", {first[1]: None})):
+            with self.subTest(what=what):
+                v = self.verdict(held(names), what)
+                self.assertEqual(v["verdict"], "fail", what)
+                for arm in ARMS:
+                    self.assertTrue(any(x.startswith(f"{arm}: its queue is ") for x in v["reasons"]),
+                                    (arm, v["reasons"]))
+        for tags in (first[:1], ["other_0", "other_1"], first + ["other_2"]):
+            with self.subTest(manifest=tags):
+                self.fails(self.man(lambda m, t=tags: m.__setitem__("prompt_tags", t)),
+                           "r1/manifest.json is not the registered pilot: ['prompt_tags']")
+
     def test_a_collapse_is_listed_and_does_not_fail_the_pilot(self):
         def every(d):
             for arm in ARMS:
@@ -404,6 +436,27 @@ class TheFailures(Pilot):
                            "a request unanswered within 120 s while its server lived, a hang", "final")
                 self.fails(self.rows(arm, lambda x: x.__setitem__("within_limit", None)),
                            "its row does not say whether it came within 120 s")
+
+    def test_a_server_that_does_not_start_is_final_at_one_slot(self):
+        for arm in THINK0:
+            with self.subTest(arm=arm):
+                self.assertEqual(LEVEL[arm], 1)
+
+                def never_started(r):
+                    r["rows"] = []
+                    r["crashed"] = [{"arm": arm, "phase": "startup", "class": "P", "load_failure": True,
+                                     "in_flight": [], "kernel_log_read": True}]
+                self.fails(self.rec(arm, never_started), f"{arm}: a crash in the pilot (class P, startup)", "final")
+
+    def test_the_runners_own_failure_is_a_reason(self):
+        def failed(text):
+            return lambda d: (d / "r1" / "RUN_FAILED.json").write_text(text)
+        v = self.verdict(failed(json.dumps({"problems": ["a problem", "another"]})), "RUN_FAILED.json's problems")
+        self.assertEqual((v["verdict"], v["reasons"], v["final"], v["spends"]),
+                         ("fail", ["r1/RUN_FAILED.json: a problem", "r1/RUN_FAILED.json: another"], [], []))
+        for text in ("{}", '{"problems": []}', '{"problems": "x"}', "[1]", "not JSON"):
+            with self.subTest(text=text):
+                self.fails(failed(text), "r1/RUN_FAILED.json: it lists no problem that can be read")
 
     def test_the_stop_files(self):
         for name, kind in (("HANG.json", "final"), ("LOAD_STOPPED.json", "final"), ("CRASH_GATE_FAILED", "final"),
@@ -466,7 +519,9 @@ class TheDriversRecords(Pilot):
                          ("think", "off"), ("max_tokens", 512), ("arm_concurrency", {}), ("arm_think", {}),
                          ("arm_target", {}), ("arms", {}), ("load_pilot", False), ("kernel_log_cmd", "true"),
                          ("request_limits", {"all": 900}), ("request_timeout_s", 120), ("only_tags", ["x"]),
-                         ("model_suffix", None), ("cache_prompt", "on"), ("order_mode", "williams")):
+                         ("model_suffix", None), ("cache_prompt", "on"), ("order_mode", "williams"),
+                         ("ignore_eos", True), ("temperature", 1.0), ("temperature", None), ("seed", 43),
+                         ("seed", None)):
             with self.subTest(key=key):
                 self.fails(self.man(lambda m, k=key, v=val: m.__setitem__(k, v)), "r1/manifest.json")
         self.fails(self.man(lambda m: m.__setitem__("model2_suffix", "-q36")),

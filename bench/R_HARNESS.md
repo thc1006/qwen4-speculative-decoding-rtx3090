@@ -76,7 +76,9 @@ that the two files were passed the wrong way round; that check is the driver's.
 directory `results/pilot/rload_<YYYYmmdd_HHMMSS>` holding the driver's
 `env.txt`, `RUN_COMPLETE` and zeroed-clock records, and the runner's records in
 `r1/`. The runner is invoked once, with the twelve arms, `BENCH_REPEATS=1`,
-`BENCH_ORDER=cyclic`, `BENCH_LOAD_PILOT=on` and `BENCH_P_PILOT_LONG`.
+`BENCH_ORDER=cyclic`, `BENCH_LOAD_PILOT=on` and `BENCH_P_PILOT_LONG`. The first
+two prompts every arm must hold are the prompt file's first two, and the
+problems a `r1/RUN_FAILED.json` lists are reasons to fail.
 
 ### Command lines
 
@@ -113,9 +115,10 @@ split. The prompts are `r_plan.pilot()`'s. There is no `Qwen3.6's file:` line.
 
 ### A failed pilot
 
-- No further pilot may follow a crash in any arm, a hang (a record's `hang`, or
-  a request over 120 s while its server lived), `HANG.json`,
-  `LOAD_STOPPED.json` or `CRASH_GATE_FAILED`.
+- No further pilot may follow a crash in any arm (a server that does not start
+  is one, at any number of slots), a hang (a record's `hang`, or a request over
+  120 s while its server lived), `HANG.json`, `LOAD_STOPPED.json` or
+  `CRASH_GATE_FAILED`.
 - An arm under its acceptance floor, peak memory less than 512 MiB under CUDA's
   total, or an allocation failure in a server log uses the one further pilot.
 - For every other failure the control cannot tell a fault of the harness, the
@@ -130,6 +133,10 @@ cause: <what happened>
 ```
 
 `kind` is `fault` (of the harness, the build or the files) or `other`.
+
+A pilot that was interrupted (a reboot, a lost session: no check failed, but it
+is not complete) is a failed pilot here too. Its note says `kind: fault`, a
+fault of the harness, and `cause:` says what interrupted it.
 `--may-pilot` and `--require` read every `rload_` directory beside each other
 again from its records. A second failure that uses the further pilot ends the
 phase. A collapse is listed in `collapses` and fails nothing.
