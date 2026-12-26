@@ -315,7 +315,7 @@ class TheCrossPhaseFacts(unittest.TestCase):
     def test_the_upstream_record_holds_the_items_and_builds_the_text_names(self):
         rec = DS.upstream()
         self.assertEqual(list(rec["items"]), [str(n) for n, _ in DS.UPSTREAM_ITEMS])
-        self.assertEqual(rec["read_at"][:10], "2026-12-22")
+        self.assertEqual(rec["read_at"][:10], "2026-12-26")
         pr = (ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt").read_text(encoding="utf-8")
         up = (ROOT / "docs" / "builds" / "4897f0762-upstream.PROVENANCE.txt").read_text(encoding="utf-8")
         self.assertIn(f"picked commit:      {rec['builds']['picked']}", pr)
@@ -1171,6 +1171,16 @@ class TheTextsRefuse(unittest.TestCase):
         rec = json.loads(json.dumps(DS.upstream()))
         rec["items"]["33695"]["in"]["4897f0762"] = True
         self.refused("upstream", rec, "#33695 is not merged after every build here")
+
+    def test_35474_closed(self):
+        rec = json.loads(json.dumps(DS.upstream()))
+        rec["items"]["35474"]["state"] = "closed"
+        self.refused("upstream", rec, "#35474 is not open or #33921 is merged")
+
+    def test_33921_merged(self):
+        rec = json.loads(json.dumps(DS.upstream()))
+        rec["items"]["33921"]["merged_at"] = "2026-12-26T00:00:00Z"
+        self.refused("upstream", rec, "#35474 is not open or #33921 is merged")
 
     def test_a_crash_in_phase_p(self):
         lv = {k: dict(v) for k, v in DS.later().items()}
