@@ -328,7 +328,9 @@ class TheTexts(unittest.TestCase):
         import m_results as MR
         jt = JRS.texts(ROOT / "results" / "j1_20261213_055404")
         mt = MR.texts(ROOT / "results" / "m1_20261210_164550")
+        import q_results as QR
         for block in (list(self.t.values()) + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values())
+                      + list(QR.texts(ROOT / "results" / "q1_20261224_162816").values())
                       + list(DS.texts().values()) + [jt["README.md, not covered: sessions"],
                                                      mt["README.md, not covered: build and weights"],
                                                      mt["README.md, the weights row"]]):
@@ -382,6 +384,9 @@ class TheTextsRefuse(unittest.TestCase):
     def test_a_report_of_another_run(self):
         self.refused([("# Phase N, n1_20261216_103002:", "# Phase N, n1_20261216_103003:")],
                      "the report is of another run")
+
+    def test_a_humaneval_prompt_answered_two_ways(self):
+        self.refused_run(lambda r: dict(r, code_alike=(60, [(6, 2)])), "not answered alike in every block")
 
     def test_a_run_without_verdicts(self):
         self.refused([("\n## Requests\n", "\nNo verdicts: x\n\n## Requests\n")], "the report gives no verdicts")

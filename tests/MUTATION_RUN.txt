@@ -1,40 +1,55 @@
-The last full mutation run, MUTATE_JOBS=4 python3 tests/mutate.py, on commit
-ed0175e0db8d8206aadba889f58b534f3c795253, from 2026-12-24T04:01:34+08:00 to 2026-12-24T05:59:34+08:00, with
-TMPDIR outside the tree and PYTHONDONTWRITEBYTECODE=1. Its verdict line:
+The last full mutation run, MUTATE_JOBS=5 python3 tests/mutate.py, on commit 05ba789e4895a3429aa15fd902ea40b6e7521151,
+from 2026-12-25T06:19:16+08:00 to 2026-12-25T08:11:37+08:00, with TMPDIR outside the tree, PYTHONDONTWRITEBYTECODE=1
+and MemoryMax=22G; no process was killed for memory. Its verdict:
 
-3726 mutations, 0 problems
+4048 mutations, 0 problems
 
 It printed no CONTROL line.
 
-A run of the same command without MUTATE_JOBS (six workers on this host), started 2026-12-24T03:25:48+08:00,
-reached the 24 GB memory cap every heavy run here has and was killed by the OOM killer before a verdict.
+After it, the final audit (115a5a4) and two rounds of review changed analysis/disclosures.py, analysis/q_more.py and
+its output, analysis/q_results.py, README.md, PREREGISTRATION.md and the Q tests, and added mutations QT15 to QT32. On
+5a15a2c4ebc10ec4fa1d228591062a2bc64e6d69, the 524 mutations that edit a file changed since 05ba789 or run a test of a
+changed test module, with MUTATE_JOBS=2, from 2026-12-25T13:59:55+08:00 to 2026-12-25T14:47:54+08:00:
 
-The whole suite, python3 -m unittest discover -q -s tests -t ., with TMPDIR unset, on the same commit:
+524 mutations, 0 problems
 
-Ran 2775 tests in 5871.015s
+pyflakes analysis bench tests on 5a15a2c4ebc10ec4fa1d228591062a2bc64e6d69 printed nothing and exited 0.
+
+The whole suite, python3 -m unittest discover -q -s tests -t ., with TMPDIR outside the tree, on
+5a15a2c4ebc10ec4fa1d228591062a2bc64e6d69, in a detached worktree:
+
+Ran 3065 tests in 6913.272s
 OK (skipped=2)
-
-The whole suite, python3 tests/run_parallel.py -j 3, with TMPDIR outside the tree, on the same commit:
-
-Ran 2775 tests in 1680.526s
-OK (skipped=2)
-
-The same, in two worktrees of the same commit at once, each with a TMPDIR of its own and -j 2, from
-2026-12-24T05:59:34+08:00 to 2026-12-24T06:43:37+08:00:
-
-Ran 2775 tests in 2603.231s
-OK (skipped=2)
-
-Ran 2775 tests in 2641.904s
-OK (skipped=2)
-
-Two runs at once at the default -j on 1f2833c094ed1122b61c4273d6b7484d65546ae7, started 2026-12-23 at
-15:53, exhausted this host's memory: the OOM killer fired, and both were then stopped by signal before a
-verdict.
 
 The two skips are test_the_ancestry_is_a_clones, which needs a llama.cpp clone holding the builds, and
-test_g_more_is_its_scripts_output, which needs the built long prompts; a worktree holds neither. Run with
-LLAMA_CPP_CLONE on the main checkout's clone, and with the main checkout's bench/g_build/prompts_114688
-copied into the worktree for that one test, on the same commit, both passed.
+test_g_more_is_its_scripts_output, which needs the built long prompts; a worktree holds neither. Run on
+5a15a2c4ebc10ec4fa1d228591062a2bc64e6d69 with LLAMA_CPP_CLONE on the main checkout's clone and the main checkout's
+bench/g_build/prompts_114688 copied into the worktree, both passed.
 
-pyflakes analysis bench tests on ed0175e0db8d8206aadba889f58b534f3c795253 printed nothing and exited 0.
+The full mutation run was not repeated.
+
+The checks run on b917c340's report fixes before Phase Q's report was first printed are in this file as of
+fa36d42442ef2db48b2537dc6054fa466993e939.
+
+For the README's What to run section and the corrections beside it (branch readme-reader): on
+7ec748e9603c3e5ab6afcd1e8651d909ef0a79fc, the 740 mutations that edit a file changed since 76d61c3 or run a test
+of a changed test module, with MUTATE_JOBS=3, from 2026-12-25T17:43:32+08:00 to 2026-12-25T18:40:04+08:00:
+
+740 mutations, 0 problems
+
+A second fact check then changed README.md, analysis/summary.py and analysis/j_results.py. On
+c6d87a0c50cf0e52d1590173718fd417f197c212, the 349 by the same rule since 7ec748e, from 2026-12-25T18:52:04+08:00
+to 2026-12-25T19:23:55+08:00:
+
+349 mutations, 0 problems
+
+pyflakes analysis bench tests on c6d87a0c50cf0e52d1590173718fd417f197c212 printed nothing and exited 0.
+
+The whole suite, serial, on c6d87a0c50cf0e52d1590173718fd417f197c212 in a detached worktree, from
+2026-12-25T19:24:04+08:00 to 2026-12-25T21:16:43+08:00:
+
+Ran 3081 tests in 6753.278s
+OK (skipped=2)
+
+The two skips are the same two as above. With the clone and the prompts given as above, both passed in four runs;
+one earlier run skipped one of them and did not print why.

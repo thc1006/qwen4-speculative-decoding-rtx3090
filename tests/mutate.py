@@ -2,6 +2,12 @@
 
     python3 tests/mutate.py                 all cores but two
     MUTATE_JOBS=1 python3 tests/mutate.py   one at a time
+    python3 tests/mutate.py --shard=I/N     only the mutations whose index in
+                                            MUTATIONS leaves I when divided by N
+    python3 tests/mutate.py --unchecked-if-skipped
+                                            a mutation whose test is skipped
+                                            here with its defect in and
+                                            without is UNCHECKED, not a problem
 
 A test that still passes with its defect restored is decorative, and this exits
 non-zero. A mutation is caught only when its test fails an assertion: a test
@@ -21,10 +27,48 @@ whatever the test starts stays below it, even a sampler loop in a session of
 its own that a mutation which breaks a driver's cleanup leaves, and after the
 run every such process is killed by descent, through a pidfd, never found by
 name, working directory or environment. Each line says how many it killed.
+
+A shard runs its own mutations and the controls of those alone. Shards 0 to
+N-1 of one N take every mutation once, so together they are the whole run;
+the whole run's last line counts the whole list, and a shard's names its
+shard, how many of the whole list it ran, and the whole list's length.
+
+A test that is skipped on the unmutated tree (it needs the model files, the
+llama.cpp clone or a sibling repository, which a CI runner does not have) is
+mostly skipped with its defect in too, and its mutation reads as SURVIVED.
+With --unchecked-if-skipped such a mutation is still run, and when its test is
+skipped both ways its line says UNCHECKED and names the test, and the last line
+counts those apart from the problems. A test that checks something before it
+skips can still catch its defect, and one skipped only with the defect in, or
+one that runs and passes with it, is still SURVIVED.
+
+Each mutation the run takes ends in one bucket, and only the first counts as
+caught:
+  assertion kill  the run failed, with no error, and an AssertionError of it was
+                  raised in a tests/ file
+  error kill      the run errored, or its only AssertionErrors were raised outside
+                  tests/ (an `assert` in analysis/ or bench/). Any error in the run
+                  makes it one, even beside a test that failed by assertion: an
+                  error means some test could not reach its assertions, a defect of
+                  that test to fix, which counting the run as caught would hide. Its
+                  line names what was raised, and where.
+  timeout         the run did not finish within TIMEOUT
+  survived        the run passed
+  unchecked       its test was skipped here, with the defect in and without
+                  (--unchecked-if-skipped): it ran, and checked nothing
+  not executed    its anchor was not found once, or the AST screen refused it
+A census holds the registered list to the source's count before the run; after
+it every registered ID has a final state, those of other shards "not selected",
+in TMPDIR/mutate-census-I-of-N.json (0-of-1 for the whole list). Before any
+mutation of a .py file runs, a screen refuses one whose AST is the original's,
+or another mutant's of that file run by the same test.
 """
 from __future__ import annotations
 
+import ast
+import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -6614,13 +6658,13 @@ MUTATIONS += [
      'tests.test_phase_i.TheIDecision.test_no_decision_keeps_phase_ms_setting'),
     ('I18 the non-streamed arm failing the crash rule keeps depth 2 (the first of the two)',
      'analysis/i_report.py',
-     '    bad2 = [a for a in (N2, NOSTREAM) if a in failing]',
-     '    bad2 = [a for a in (N2,) if a in failing]',
+     '    return [a for a in (N2, NOSTREAM) if a in failing]',
+     '    return [a for a in (N2,) if a in failing]',
      'tests.test_phase_i.TheIDecision.test_a_depth_2_arm_failing_the_crash_rule_runs_later_phases_without_speculation'),
     ('I18 the streamed depth-2 arm failing the crash rule keeps depth 2 (the last of the two)',
      'analysis/i_report.py',
-     '    bad2 = [a for a in (N2, NOSTREAM) if a in failing]',
-     '    bad2 = [a for a in (NOSTREAM,) if a in failing]',
+     '    return [a for a in (N2, NOSTREAM) if a in failing]',
+     '    return [a for a in (NOSTREAM,) if a in failing]',
      'tests.test_phase_i.TheIDecision.test_a_depth_2_arm_failing_the_crash_rule_runs_later_phases_without_speculation'),
     ("I18 prediction 1 in a run without verdicts scored whatever the material",
      _IRR,
@@ -6767,6 +6811,31 @@ MUTATIONS += [
      '            if False:\n                why = f"HTTP {resp.status}: ',
      _IP + 'TheStream.test_a_stream_broken_while_its_server_lives_does_not_count'),
 ]
+
+
+def census_end(selected: list, lines: dict[str, str], shard: tuple[int, int] | None) -> int:
+    """Every registered ID's final state, written to TMPDIR/mutate-census-I-of-N.json (0-of-1 for the whole
+    list) when MUTATIONS is the registered list, each bucket's count printed, and the executed set checked
+    against the selected one: problems."""
+    chosen = {desc for desc, *_ in selected}
+    states = {desc: (bucket(lines[desc]) if desc in lines else "not executed") if desc in chosen
+              else "not selected" for desc, *_ in REGISTERED}
+    for desc in chosen - set(states):
+        states[desc] = bucket(lines[desc]) if desc in lines else "not executed"
+    counts = {b: sum(1 for d in chosen if states[d] == b) for b in BUCKETS}
+    print("buckets: " + ", ".join(f"{b} {counts[b]}" for b in BUCKETS)
+          + " (caught: assertion kills alone; any error in a run makes it an error kill)", flush=True)
+    # the file is the registered list's: a caller that put a list of its own in MUTATIONS gets the count alone
+    if MUTATIONS is REGISTERED:
+        i, n = shard or (0, 1)
+        path = Path(tempfile.gettempdir()) / f"mutate-census-{i}-of-{n}.json"
+        path.write_text(json.dumps(states, indent=0, sort_keys=True))
+        print(f"census: {path}", flush=True)
+    missing = sorted(chosen - set(lines))
+    if missing:
+        print(f"CENSUS: {len(missing)} selected mutations have no final line, the first {missing[0]!r}", flush=True)
+        return len(missing)
+    return 0
 
 MUTATIONS += [
     ('I18 a server not the registered one counts',
@@ -8424,8 +8493,8 @@ MUTATIONS += [
      _MTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("MS26 the bullet swaps the head at depths 2 and 3",
      'README.md',
-     'baseline, the new head ran at 1.0348 and 1.1157 times the old head\'s rate at',
-     'baseline, the new head ran at 1.1157 and 1.0348 times the old head\'s rate at',
+     'new head ran at 1.0348 and 1.1157 times',
+     'new head ran at 1.1157 and 1.0348 times',
      _MTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("MS27 the README check reads past the Phase M subsection",
      'tests/test_m_predictions.py',
@@ -8470,15 +8539,15 @@ MUTATIONS += [
     # the crash bullet, the crash paragraph, the status, Phase H's setting and the clocks list
     # Phase M with Phase I, and analysis/i_results.py prints them (tests/test_i_results.py)
     ("MS36 the crash bullet miscounts Phase M's requests", 'README.md',
-     'had no crash in 576, 3,600, 10,000,\n  3,600, 576, 8,000, 3,600 and 6,400 requests.',
-     'had no crash in 576, 3,600, 1,000,\n  3,600, 576, 8,000, 3,600 and 6,400 requests.',
+     'had no crash in 576, 3,600, 10,000,\n  3,600, 576, 8,000, 3,600, 6,400 and 6,400 requests.',
+     'had no crash in 576, 3,600, 1,000,\n  3,600, 576, 8,000, 3,600, 6,400 and 6,400 requests.',
      _KTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("MS37 the crash paragraph gives Phase M crashes", 'README.md',
      'at stock clocks and the default `-ub`, had no crash in\n10,000 requests',
      'at stock clocks and the default `-ub`, had 2 crashes in\n10,000 requests',
      _KTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("MS38 the status line is not the script's", 'README.md',
-     '**Status, 2026-12-18:**', '**Status, 2026-12-11:**',
+     '**Status, 2026-12-25:**', '**Status, 2026-12-11:**',
      _KTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("MS39 the weights row names the old revision for the new file", 'README.md',
      'also the first file of revision `9bf17588`', 'also the first file of revision `85a51187`',
@@ -8530,16 +8599,16 @@ MUTATIONS += [
      'had no crash in its load pilot (20 requests)', 'had one crash in its load pilot (20 requests)',
      _MTX + 'test_the_xid_paragraph_is_the_scripts'),
     ("MS66 a line joined after the bullet of what it found", 'README.md',
-     '  stock clocks. [M](#m-the-mtp-head-of-2026-12-07)\n',
-     '  stock clocks. [M](#m-the-mtp-head-of-2026-12-07)\n  Depth 3 is the best depth with the new head.\n',
+     'Measured at stock clocks. [M](#m-the-mtp-head-of-2026-12-07)\n',
+     'Measured at stock clocks. [M](#m-the-mtp-head-of-2026-12-07)\n  Depth 3 is the best depth with the new head.\n',
      _MTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("MS67 a line joined after the status", 'README.md',
      'a274a3948, from Phase H also with #33778.\n',
      'a274a3948, from Phase H also with #33778.\nDepth 3 is the best depth.\n',
      _KTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("MS68 a line joined after Phase H's setting paragraph", 'README.md',
-     'which holds #33778.\n\nTwo limits were described',
-     'which holds #33778.\nDepth 3 is the best depth.\n\nTwo limits were described',
+     'which holds\n#33778.\n\nTwo limits were described',
+     'which holds\n#33778.\nDepth 3 is the best depth.\n\nTwo limits were described',
      _JTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("MS69 a line joined after the sessions bullet", 'README.md',
      "  beside Phase M's on short prompts.\n",
@@ -8547,7 +8616,7 @@ MUTATIONS += [
      "  Depth 3 is the best depth.\n",
      _JTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("MS70 a line joined before the clocks paragraph", 'README.md',
-     '\n**The card is overclocked.**', '\nDepth 3 is the best depth.\n**The card is overclocked.**',
+     '\n**Phases L1 to F ran with the card overclocked.**', '\nDepth 3 is the best depth.\n**Phases L1 to F ran with the card overclocked.**',
      _KTX + 'test_every_other_readme_part_is_the_scripts_once'),
     # analysis/m_results.py: each check of a direction, order or verdict put back to nothing
     ("MS52 the head at depth 1 is printed slower whatever the report says", _MRS,
@@ -9853,12 +9922,12 @@ MUTATIONS += [
      'part as 150 to 340 tokens at once was not counted.\nPhase I had a crash.\n',
      _KTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("IS39 a line joined after the prompts not covered", 'README.md',
-     "  Phase D2 and in two of Phase P's arms; greedy decoding.\n",
-     "  Phase D2 and in two of Phase P's arms; greedy decoding.\n  Depth 3 is the best depth.\n",
+     "  off in Phase D2 and in two of Phase P's arms; greedy decoding, Phase Q's\n  apart.\n",
+     "  off in Phase D2 and in two of Phase P's arms; greedy decoding, Phase Q's\n  apart.\n  Depth 3 is the best depth.\n",
      _KTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("IS40 the GPU row leaves Phase I out of the stock-clock phases", 'README.md',
-     'in every phase but G, H, M, I, J, K, N and P, which ran at stock clocks |',
-     'in every phase but G, H, M, J, K, N and P, which ran at stock clocks |',
+     'in every phase but G, H, M, I, J, K, N, P and Q, which ran at stock clocks |',
+     'in every phase but G, H, M, J, K, N, P and Q, which ran at stock clocks |',
      _KTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("IS41 the row of phases loses Phase I's row", 'README.md',
      '| [I](#i-mtp-depth-on-responses-of-up-to-2048-tokens) | Does depth 2 hold',
@@ -10155,7 +10224,7 @@ MUTATIONS += [
      "  llama-bench's random tokens.\n", "  llama-bench's random tokens.\n  Depth 3 is best at long context.\n",
      _JTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("JS43 the clocks leave Phase J out of the stock-clock phases", 'README.md',
-     'Phases G, H, M, I, J, K, N and P and\nthe zeroed', 'Phases G, H, M, I, K, N and P and\nthe zeroed',
+     'Phases G, H, M, I, J, K, N, P and Q and the zeroed', 'Phases G, H, M, I, K, N, P and Q and the zeroed',
      _KTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("JS44 the row of phases loses Phase J's row", 'README.md',
      '| [J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context) | Should',
@@ -10301,8 +10370,8 @@ MUTATIONS += [
      _JSF + 'test_the_later_phases_sentence_on_another_setting'),
     ("JS84 Phase M's paragraph on later phases drops Phase J's move", 'README.md',
      'to run on the new file. Phase J later moved requests of\n65,536 tokens or more to the new file at depth 2\n'
-     '([J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)). Phases\nN and P',
-     'to run on the new file. Phases\nN and P',
+     '([J](#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)). Phases\nN, P and Q',
+     'to run on the new file. Phases\nN, P and Q',
      'tests.test_m_predictions.TheTexts.test_the_readme_section_is_the_scripts'),
     ("JS85 Phase I's paragraph on later phases drops Phase J's move", 'README.md',
      'this run did not measure them. Phase J later moved\nrequests of 65,536 tokens or more to the new file at '
@@ -12131,8 +12200,8 @@ MUTATIONS += [
      'A lower limit is always better. Predictions 1, 2, 5, 6 and 7 hit. Prediction 3 missed on the one window',
      _KST + 'test_the_readme_section_is_the_scripts'),
     ('KS30 the bullet swaps the rate kept at 220 W', 'README.md',
-     '  2 on both at every limit. At 220 W the arms kept 0.8843 to 0.9003 of their',
-     '  2 on both at every limit. At 220 W the arms kept 0.6487 to 0.9003 of their',
+     '\n  the 5 limits). At 220 W the arms kept 0.8843 to 0.9003 of their rate at',
+     '\n  the 5 limits). At 220 W the arms kept 0.6487 to 0.9003 of their rate at',
      _KST + 'test_every_other_readme_part_is_the_scripts_once'),
     ("KS31 the row of phases loses Phase K's row", 'README.md',
      '| [K](#k-the-power-limit-decode-rate-and-board-energy) | How do',
@@ -13023,7 +13092,7 @@ MUTATIONS += [
      '0.945 up reaches: near the edge.', '0.9526 up reaches: near the edge.',
      _NSR + 'test_every_decimal_in_the_results_is_one_the_report_prints_or_the_registration_states'),
     ("NS3 a README figure the report does not print", 'README.md',
-     'to 1.45, was wrong (1.5361).', 'to 1.45, was wrong (1.5362).',
+     '1.45, was wrong (1.5361).', '1.45, was wrong (1.5362).',
      _NSD + 'test_every_decimal_in_the_readmes_phase_n_parts_is_one_the_report_prints_or_the_registration_states'),
     ("NS4 prediction 4's range is not the registration's", 'PREREGISTRATION.md',
      "depth 2 rounding to 1.13\nto 1.45: wrong,", "depth 2 rounding to 1.13\nto 1.55: wrong,",
@@ -13032,7 +13101,7 @@ MUTATIONS += [
      '    low5 = Decimal(r5[0])', '    low5 = Decimal("0.94")',
      _NST + 'test_the_results_subsection_is_the_scripts'),
     ("NS6 the README's prediction 4 range is not the registration's", 'README.md',
-     'Prediction 4, Qwen3.6\'s gain at depth 2 of 1.13\nto 1.45,', 'Prediction 4, Qwen3.6\'s gain at depth 2 of 1.13\nto 1.46,',
+     'gain at depth 2 of 1.13 to\n1.45,', 'gain at depth 2 of 1.13 to\n1.46,',
      _NSR + 'test_the_ranges_of_predictions_4_and_5_are_the_registrations'),
     ('NS7 prediction 4 reads as correct', 'PREREGISTRATION.md',
      'to 1.45: wrong, 1.5361 rounds to 1.54;', 'to 1.45: correct, 1.5361 rounds to 1.54;',
@@ -13050,13 +13119,13 @@ MUTATIONS += [
      'sum(at_cap(x) and g.get("why") == "no Python block" for g, x in fails)', 'sum(at_cap(x) and g.get("why") == "" for g, x in fails)',
      _NST + 'test_the_results_subsection_is_the_scripts'),
     ('NS12 the README miscounts the failures at the cap', 'README.md',
-     'with no answer in 54, 54 and\n48 of 60,', 'with no answer in 54, 54 and\n54 of 60,',
+     'with no answer in 54, 54 and\n48 of 60:', 'with no answer in 54, 54 and\n54 of 60:',
      _NST + 'test_the_readme_section_is_the_scripts'),
     ("NS13 the power-cap count is the samples'", 'PREREGISTRATION.md',
      "MTP arms 2,952 of 2,967 and 3,114 of 3,115, its", "MTP arms 2,967 of 2,967 and 3,114 of 3,115, its",
      _NSR + 'test_the_figures_the_coordinators_list_names_are_stated'),
     ("NS14 the README's power-cap count is another arm's", 'README.md',
-     'in 2,952 of 2,967 and 3,114 of 3,115 decode samples,', 'in 3,114 of 2,967 and 3,114 of 3,115 decode samples,',
+     '2,952 of 2,967 and 3,114 of 3,115 decode samples,', '3,114 of 2,967 and 3,114 of 3,115 decode samples,',
      _NST + 'test_the_readme_section_is_the_scripts'),
     ("NS15 the first pilot's NVRM lines are miscounted", 'PREREGISTRATION.md',
      'control; its `kernel.log` holds 3 NVRM lines,', 'control; its `kernel.log` holds 2 NVRM lines,',
@@ -13124,7 +13193,7 @@ MUTATIONS += [
      '    need(c_first[4] is None and all(', '    need(True or c_first[4] is None and all(',
      _NSF + 'test_a_scratch_directory_full'),
     ("NS35 the README drops that prediction 5 hit at its edge", 'README.md',
-     "to 1.32, hit at the edge of its range (0.9525 rounds to 0.95).", "to 1.32, hit.",
+     '1.32, hit at the edge of its range (0.9525 rounds to 0.95).', '1.32, hit.',
      _NSD + 'test_the_row_and_the_section_say_what_the_rates_are_over'),
     ("NS36 the erratum is not the script's", 'PREREGISTRATION.md',
      "names the local path\nof the script that wrote the record,", "names the path\nof the script that wrote the record,",
@@ -13240,10 +13309,12 @@ _ROT = 'tests.test_disclosures.'
 _DSP = 'analysis/disclosures.py'
 MUTATIONS += [
     ("RO1 the order leaves out Phase N", _DSP,
-     '"K": "k1_20261214_155230", "N": N_RUN, "P": P_RUN}', '"K": "k1_20261214_155230", "P": P_RUN}',
+     '"K": "k1_20261214_155230", "N": N_RUN, "P": P_RUN, "Q": Q_RUN}',
+     '"K": "k1_20261214_155230", "P": P_RUN, "Q": Q_RUN}',
      _ROT + 'TheTexts.test_the_record_covers_every_phase_it_names'),
     ("RO2 the manifests leave out Phase N's", _DSP,
-     '             + [("N", N_RUN, "sq1"), ("P", P_RUN, "sq1")])', '             + [("P", P_RUN, "sq1")])',
+     '             + [("N", N_RUN, "sq1"), ("P", P_RUN, "sq1"), ("Q", Q_RUN, "sq1")])',
+     '             + [("P", P_RUN, "sq1"), ("Q", Q_RUN, "sq1")])',
      _ROT + 'TheTexts.test_the_record_covers_every_phase_it_names'),
     ("RO3 Phase K's manifest is read from sq1", _DSP,
      '[("K", PHASES["K"]["run"], "b01")]', '[("K", PHASES["K"]["run"], "sq1")]',
@@ -13255,7 +13326,7 @@ MUTATIONS += [
      '| N | `6627921f6` 12-15 02:13:27 | `ce0b9524e` 12-15 13:47:42 | 12-16 10:30:02 | `303fdc8ac` 12-15 18:26:02 |\n', '',
      _ROT + 'TheTexts.test_each_part_stands_once_where_it_belongs'),
     ("RO6 the README still counts 13 manifests", 'README.md',
-     'Each of the 15 llama-server runs', 'Each of the 14 llama-server runs',
+     'Each of the 16 llama-server runs', 'Each of the 15 llama-server runs',
      _ROT + 'TheTexts.test_each_part_stands_once_where_it_belongs'),
     ("RO7 the record's Phase N manifest is another commit's", 'docs/registration_order.json',
      '   "run": "n1_20261216_103002",\n   "commit": "e53d2cd9d",', '   "run": "n1_20261216_103002",\n   "commit": "303fdc8ac",',
@@ -13683,6 +13754,10 @@ MUTATIONS += [
      '        Adopted._mark.close()\n    Adopted._mark, Adopted._spans, Adopted._owner = None, 0, None\n',
      '        pass\n',
      'tests.test_phase_k.TheAdoptedReaper.test_a_fork_inside_a_span_does_not_keep_the_mark'),
+    ("RV-8 the fake card's lock depth is the process's, so a second thread skips the lock", 'tests/fake_k_card.py',
+     '_held = threading.local()\n',
+     '_held = sys.modules[__name__]\n',
+     'tests.test_phase_k.TheFakeCardsFilesUnderConcurrentReaders.test_another_thread_waits_for_the_lock_one_thread_holds'),
     ("RV-7 the fake nvidia-smi reads the limit set and the enforced one under two holds of the lock", 'tests/fake_k_card.py',
      '    with _locked():\n        pl = _get("power_limit", "420.00")\n        return f"{pl} {enforced_w():.2f}"\n',
      '    pl = _get("power_limit", "420.00")\n    return f"{pl} {enforced_w():.2f}"\n',
@@ -14193,6 +14268,37 @@ def run_into(test: str, killed: list[int], errs: list[str], cwd: Path) -> str:
     return run(test, cwd, killed, errs=errs)
 
 
+# A test run's process (`python3 -c UNIT OUTCOME TEST`): unittest's main with -q, its loader and its
+# runner, the working directory first on sys.path as with -m, and a result that writes to OUTCOME
+# "skipped" when every outcome was a skip (a skipTest in one subtest beside a subtest that passed is not)
+# and "ran" otherwise. Its exit code is unittest's.
+UNIT = '''import sys, unittest
+outcome, name = sys.argv[1], sys.argv[2]
+ran, skips = [], []
+class Result(unittest.TextTestResult):
+    def addSuccess(self, t):
+        ran.append(t); super().addSuccess(t)
+    def addFailure(self, t, e):
+        ran.append(t); super().addFailure(t, e)
+    def addError(self, t, e):
+        ran.append(t); super().addError(t, e)
+    def addSubTest(self, t, s, e):
+        ran.append(t); super().addSubTest(t, s, e)
+    def addExpectedFailure(self, t, e):
+        ran.append(t); super().addExpectedFailure(t, e)
+    def addUnexpectedSuccess(self, t):
+        ran.append(t); super().addUnexpectedSuccess(t)
+    def addSkip(self, t, why):
+        skips.append(t); super().addSkip(t, why)
+main = unittest.main(module=None, argv=["python -m unittest", "-q", name], exit=False,
+                     testRunner=unittest.TextTestRunner(resultclass=Result, verbosity=0))
+with open(outcome, "w") as f:
+    f.write("skipped" if skips and not ran else "ran")
+r = main.result
+sys.exit(5 if r.testsRun == 0 and not r.skipped else int(not r.wasSuccessful()))
+'''
+
+
 STDERR_LINES = 40   # of a failed control's stderr, printed under its line
 
 
@@ -14206,8 +14312,11 @@ def failed_control(test: str, errs: list[str]) -> list[str]:
 
 def run(test: str, cwd: Path, killed: list[int] | None = None, alive: list[int] | None = None,
         errs: list[str] | None = None) -> str:
-    """'ok', 'failed' (an assertion failed, nothing errored), 'errored' or
-    'timeout' (the run passed TIMEOUT). The run's parent is `descend`: every
+    """'ok', 'skipped' (every test it ran was skipped whole: each outcome a skip, no
+    test or subtest passing or failing), 'failed' (an assertion failed, nothing
+    errored), 'errored' or 'timeout' (the run passed TIMEOUT). The tests run
+    under UNIT, unittest's own loader and runner with a result that records
+    those outcomes. The run's parent is `descend`: every
     process the run started and left, in a session of its own or not, is
     killed by descent after it, or when it times out, and its pid added to
     `killed`. One that still lived when its parent gave up is added to
@@ -14218,9 +14327,11 @@ def run(test: str, cwd: Path, killed: list[int] | None = None, alive: list[int] 
     tmp = tempfile.mkdtemp(prefix="tmp-", dir=cwd.parent)
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TMPDIR=tmp)
     record = Path(tmp) / ".killed-below"
+    outcome = Path(tmp) / ".outcome"
+    whole_skip = False
     try:
         p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--descend", str(record), "--",
-                              sys.executable, "-m", "unittest", "-q", test], cwd=cwd, env=env,
+                              sys.executable, "-c", UNIT, str(outcome), test], cwd=cwd, env=env,
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              text=True, start_new_session=True)
         try:
@@ -14250,9 +14361,12 @@ def run(test: str, cwd: Path, killed: list[int] | None = None, alive: list[int] 
             return "errored"
         if err is None:
             return "timeout"
+        whole_skip = outcome.exists() and outcome.read_text() == "skipped"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     tail = err.strip().splitlines()[-1] if err.strip() else ""
+    if p.returncode == 0 and tail.startswith("OK") and whole_skip:
+        return "skipped"
     if p.returncode == 0 and tail.startswith("OK"):
         return "ok"
     if "errors=" in tail or p.returncode != 1 or not tail.startswith("FAILED"):
@@ -14270,8 +14384,170 @@ def jobs() -> int:
     return max(1, (os.cpu_count() or 1) - 2)
 
 
-def one(mutation, m: Path) -> tuple[str, int]:
-    """Put one defect into mirror `m`, run its test, restore; (the line to print, problems)."""
+FRAME = re.compile(r'^  File "([^"]+)", line (\d+), in ')
+
+
+UNITTEST_FRAMES = ("/unittest/case.py", "/unittest/mock.py")
+
+
+def raised_outside_tests(err: str) -> str | None:
+    """Where the failing AssertionErrors of a run were raised, when none was a test's: 'path:line' of the
+    first, else None. unittest counts any AssertionError as a failure, wherever it was raised: an `assert`
+    in analysis/ or bench/, or one a thread re-raised, is the code failing, not a test's assertion. A
+    test's is one whose innermost frame is in a tests/ file, or in unittest's case.py or mock.py (the
+    self.assert* and a mock's assert_called_* family) called from a frame in a tests/ file: unittest's own
+    frames are passed over, and the frame that called them decides. A run with no AssertionError
+    traceback (nothing on stderr) is left as it was read."""
+    where = []
+    frames: list[tuple[str, str]] = []
+    for line in err.splitlines():
+        if line.startswith("Traceback (most recent call last):"):
+            frames = []
+            continue
+        f = FRAME.match(line)
+        if f:
+            frames.append(f.groups())
+            continue
+        if frames and line.startswith("AssertionError"):
+            caller = [fr for fr in frames]
+            while caller and caller[-1][0].endswith(UNITTEST_FRAMES):
+                caller.pop()
+            where.append(caller[-1] if caller else frames[-1])
+            frames = []
+    if not where or any("/tests/" in path for path, _ in where):
+        return None
+    return f"{where[0][0]}:{where[0][1]}"
+
+
+def raised_what(err: str) -> str | None:
+    """What a run that errored raised, from its stderr: the exception line of its first traceback whose
+    exception is not an AssertionError, cut to its name, and that traceback's last frame, as 'Name at
+    path:line'; None when stderr holds none. A defect the tests meet only by an error (a bounded wait that
+    ran out, an exception in the code under test) is an error kill, and this says which."""
+    frame = None
+    for line in err.splitlines():
+        if line.startswith("Traceback (most recent call last):"):
+            frame = None
+            continue
+        f = FRAME.match(line)
+        if f:
+            frame = f.groups()
+            continue
+        if frame and line and not line.startswith((" ", "AssertionError")):
+            name = line.split(":", 1)[0].strip()
+            if re.fullmatch(r"[A-Za-z_][\w.]*", name):
+                return f"{name} at {frame[0]}:{frame[1]}"
+            frame = None
+    return None
+
+
+def bucket(line: str) -> str:
+    """The kill bucket of a mutation's line: only an assertion kill counts as caught."""
+    if line.startswith("caught"):
+        return "assertion kill"
+    if line.startswith("UNCHECKED"):
+        return "unchecked"
+    if line.startswith("SURVIVED"):
+        return "survived"
+    if line.startswith("ERRORED") and "did not finish within" in line:
+        return "timeout"
+    if line.startswith("ERRORED"):
+        return "error kill"
+    return "not executed"
+
+
+BUCKETS = ("assertion kill", "error kill", "timeout", "survived", "unchecked", "not executed")
+
+
+def registered_by_ast(path: Path) -> int:
+    """The mutations this file's source constructs: the tuples in the lists assigned or added to MUTATIONS
+    at its top level, counted without running it. Two other forms are read: a name the top level assigns once,
+    as written there, and the same tuples once for each of a list of names, `[m for name in (...) for m in
+    [...]]`, with no condition, both lists written out."""
+    n = 0
+    body = ast.parse(path.read_text(encoding="utf-8")).body
+    named: dict[str, list] = {}
+    for node in body:
+        for t in (node.targets if isinstance(node, ast.Assign)
+                  else [node.target] if isinstance(node, ast.AugAssign) else []):
+            if isinstance(t, ast.Name):
+                named.setdefault(t.id, []).append(node.value if isinstance(node, ast.Assign) else None)
+    for node in body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "MUTATIONS" for t in node.targets):
+            value = node.value
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id == "MUTATIONS":
+            value = node.value
+        else:
+            continue
+        if isinstance(value, ast.Name) and len(named.get(value.id, [])) == 1:
+            value = named[value.id][0]
+        times = 1
+        if isinstance(value, ast.ListComp) and len(value.generators) == 2:
+            outer, inner = value.generators
+            if (not outer.ifs and not inner.ifs and isinstance(value.elt, ast.Name) and isinstance(inner.target, ast.Name)
+                    and value.elt.id == inner.target.id and isinstance(outer.iter, (ast.List, ast.Tuple))
+                    and all(isinstance(e, ast.Constant) for e in outer.iter.elts)):
+                times, value = len(outer.iter.elts), inner.iter
+        if not isinstance(value, ast.List) or not all(isinstance(e, ast.Tuple) for e in value.elts):
+            raise SystemExit(f"CENSUS: line {node.lineno} adds to MUTATIONS other than by a list of tuples")
+        n += times * len(value.elts)
+    return n
+
+
+def census_problems(registered: list) -> list[str]:
+    """What keeps the registered list from being the source's: a count that differs, or an ID twice."""
+    out = []
+    static = registered_by_ast(Path(__file__))
+    if static != len(registered):
+        out.append(f"CENSUS: the source constructs {static} mutations, the registered list holds {len(registered)}")
+    seen: dict[str, int] = {}
+    for desc, *_ in registered:
+        seen[desc] = seen.get(desc, 0) + 1
+    out += [f"CENSUS: the ID {desc!r} is registered {k} times" for desc, k in seen.items() if k > 1]
+    return out
+
+
+def mutant_text(src: str, good, defect) -> str:
+    goods, defects = (good, defect) if isinstance(good, tuple) else ((good,), (defect,))
+    for g, d_ in zip(goods, defects):
+        src = src.replace(g, d_)
+    return src
+
+
+def tce_problems(selected: list, registered: list, root: Path) -> dict[str, str]:
+    """Trivial compiler equivalence, for .py targets: a mutant whose AST (ast.dump, positions left out) is
+    the original's changes nothing; one whose AST is another mutant's of the same file, run by the same
+    test, is that mutation twice. {ID: the line to print} for the selected ones that are either."""
+    want = {(rel, test) for _, rel, _, _, test in selected if rel.endswith(".py")}
+    srcs: dict[str, tuple[str, str]] = {}
+    seen: dict[tuple, str] = {}
+    out: dict[str, str] = {}
+    chosen = {desc for desc, *_ in selected}
+    for desc, rel, good, defect, test in registered:
+        if (rel, test) not in want:
+            continue
+        if rel not in srcs:
+            text = (root / rel).read_text(encoding="utf-8")
+            srcs[rel] = (text, ast.dump(ast.parse(text)))
+        text, base = srcs[rel]
+        if not all(text.count(g) == 1 for g in (good if isinstance(good, tuple) else (good,))):
+            continue                     # one() reports the anchor
+        try:
+            dump = ast.dump(ast.parse(mutant_text(text, good, defect)))
+        except SyntaxError:
+            continue
+        key = (rel, test, dump)
+        if desc in chosen and dump == base:
+            out[desc] = f"TCE      {desc}: the defect leaves {rel}'s AST as it was"
+        elif desc in chosen and key in seen:
+            out[desc] = f"TCE      {desc}: its AST of {rel} is {seen[key]!r}'s, run by the same test"
+        seen.setdefault(key, desc)
+    return out
+
+
+def one(mutation, m: Path, skipped_ok: bool = False) -> tuple[str, int]:
+    """Put one defect into mirror `m`, run its test, restore; (the line to print, problems).
+    `skipped_ok`: the test was skipped here unmutated, and skipped again is UNCHECKED."""
     desc, rel, good, defect, test = mutation
     p = m / rel
     src = p.read_text(encoding="utf-8")
@@ -14287,27 +14563,78 @@ def one(mutation, m: Path) -> tuple[str, int]:
     p.write_text(out, encoding="utf-8")
     killed: list[int] = []
     alive: list[int] = []
+    errs: list[str] = []
     try:
-        got = run(test, m, killed, alive)
+        got = run(test, m, killed, alive, errs=errs)
     finally:
         p.write_text(src, encoding="utf-8")
     note = f" (killed {len(killed)} processes it left)" if killed else ""
-    if got == "ok":
-        return f"SURVIVED {desc}{note}", 1
+    # before UNCHECKED and SURVIVED: a process that outlived the kill is a problem whatever the tests said
     if alive:
         return f"ERRORED  {desc}: {len(alive)} processes it left still lived after the kill{note}", 1
+    if got == "skipped" and skipped_ok:
+        return f"UNCHECKED {desc}: its test is skipped here, with the defect in and without ({test}){note}", 0
+    if got in ("ok", "skipped"):
+        return f"SURVIVED {desc}{note}", 1
+    outside = raised_outside_tests("".join(errs))
+    if got == "failed" and outside:
+        return f"ERRORED  {desc}: the AssertionError was raised outside tests/, at {outside}{note}", 1
     if got == "errored":
-        return f"ERRORED  {desc}: the test raised instead of failing an assertion{note}", 1
+        what = raised_what("".join(errs))
+        return f"ERRORED  {desc}: the test raised{' ' + what if what else ''} instead of failing an assertion{note}", 1
     if got == "timeout":
         return f"ERRORED  {desc}: the test did not finish within {TIMEOUT} s{note}", 1
     return f"caught   {desc}{note}", 0
 
 
-def main() -> int:
+def options(argv: list[str]) -> tuple[tuple[int, int] | None, bool]:
+    """(I, N) from `--shard=I/N`, else None for the whole list; and whether
+    --unchecked-if-skipped was given. Each at most once, nothing else."""
+    usage = (f"{' '.join(argv)!r}: give --shard=I/N with whole numbers 0 <= I < N, "
+             "--unchecked-if-skipped, both or neither")
+    shards = [a for a in argv if a.startswith("--shard=")]
+    flags = [a for a in argv if a == "--unchecked-if-skipped"]
+    if len(shards) > 1 or len(flags) > 1 or len(shards) + len(flags) != len(argv):
+        raise SystemExit(usage)
+    if not shards:
+        return None, bool(flags)
+    parts = shards[0].removeprefix("--shard=").split("/")
+    if len(parts) != 2 or not all(x.isascii() and x.isdigit() for x in parts):
+        raise SystemExit(usage)
+    i, n = int(parts[0]), int(parts[1])
+    if not 0 <= i < n:
+        raise SystemExit(usage)
+    return (i, n), bool(flags)
+
+
+def picked(shard: tuple[int, int] | None) -> list:
+    """The mutations a run takes: all of them, or those whose index leaves I when divided by N."""
+    if shard is None:
+        return list(MUTATIONS)
+    i, n = shard
+    return [mu for k, mu in enumerate(MUTATIONS) if k % n == i]
+
+
+def main(argv: list[str] | None = None) -> int:
     if sys.argv[1:2] == ["--descend"] and sys.argv[3:4] == ["--"]:
         return descend(sys.argv[2], sys.argv[4:])
+    shard, unchecked_ok = options(sys.argv[1:] if argv is None else argv)
+    chosen = picked(shard)
+    if not chosen:
+        # an empty shard would end "0 mutations, 0 problems" and exit 0, having checked nothing
+        print(f"shard {shard[0]}/{shard[1]}: no mutation in this shard of {len(MUTATIONS)}", flush=True)
+        return 1
+    problems = census_problems(REGISTERED)
+    if problems:
+        print("\n".join(problems), flush=True)
+        return 1
+    tce = tce_problems(chosen, REGISTERED, ROOT)
+    lines: dict[str, str] = {}
     n = jobs()
     bad = 0
+    # the controls skipped here, with --unchecked-if-skipped: a mutation of theirs skipped too is UNCHECKED
+    skipped: set[str] = set()
+    n_unchecked = 0
     with tempfile.TemporaryDirectory(prefix="mutate-") as d:
         mirrors = []
         for i in range(n):
@@ -14315,23 +14642,34 @@ def main() -> int:
             m.mkdir()
             mirror(m)
             mirrors.append(m)
-        controls = sorted({t for *_, t in MUTATIONS})
+        # what the screen refused is a problem, and is not run; its control still is
+        for desc, line in tce.items():
+            print(line, flush=True)
+            lines[desc] = line
+            bad += 1
+        torun = [mu for mu in chosen if mu[0] not in tce]
+        controls = sorted({t for *_, t in chosen})
         if n == 1:
             # one worker: the order and timing of the serial version, line by line
             for test in controls:
                 killed: list[int] = []
                 errs: list[str] = []
-                if run(test, mirrors[0], killed, errs=errs) != "ok":
+                got = run(test, mirrors[0], killed, errs=errs)
+                if got not in ("ok", "skipped"):
                     print("\n".join(failed_control(test, errs)), flush=True)
                     bad += 1
+                if got == "skipped" and unchecked_ok:
+                    skipped.add(test)
                 if killed:
                     print(f"CONTROL LEFT {len(killed)} processes, killed: {test}", flush=True)
             if bad:
                 return 1
-            for mutation in MUTATIONS:
-                line, k = one(mutation, mirrors[0])
+            for mutation in torun:
+                line, k = one(mutation, mirrors[0], mutation[4] in skipped)
                 print(line, flush=True)
+                lines[mutation[0]] = line
                 bad += k
+                n_unchecked += line.startswith("UNCHECKED")
         else:
             # each worker takes a mirror from the pool for one run and gives it
             # back; results are printed in MUTATIONS order, so the output is the
@@ -14353,17 +14691,28 @@ def main() -> int:
                 said: dict[str, list[str]] = {t: [] for t in controls}
                 ok = list(pool.map(lambda t: with_mirror(run_into, t, left[t], said[t]), controls))
                 for test, got in zip(controls, ok):
-                    if got != "ok":
+                    if got not in ("ok", "skipped"):
                         print("\n".join(failed_control(test, said[test])), flush=True)
                         bad += 1
+                    if got == "skipped" and unchecked_ok:
+                        skipped.add(test)
                     if left[test]:
                         print(f"CONTROL LEFT {len(left[test])} processes, killed: {test}", flush=True)
                 if bad:
                     return 1
-                for line, k in pool.map(lambda mu: with_mirror(one, mu), MUTATIONS):
+                for mutation, (line, k) in zip(torun, pool.map(
+                        lambda mu: with_mirror(lambda m_: one(mu, m_, mu[4] in skipped)), torun)):
                     print(line, flush=True)
+                    lines[mutation[0]] = line
                     bad += k
-    print(f"{len(MUTATIONS)} mutations, {bad} problems", flush=True)
+                    n_unchecked += line.startswith("UNCHECKED")
+    bad += census_end(chosen, lines, shard)
+    also = f"{n_unchecked} unchecked (their tests are skipped here), " if unchecked_ok else ""
+    if shard is None:
+        print(f"{len(MUTATIONS)} mutations, {also}{bad} problems", flush=True)
+    else:
+        print(f"shard {shard[0]}/{shard[1]}: {len(chosen)} of {len(MUTATIONS)} mutations, {also}{bad} problems",
+              flush=True)
     return 1 if bad else 0
 
 
@@ -15193,8 +15542,8 @@ MUTATIONS += [
      'tests.test_reports.EveryReportIsItsScripts.test_the_list_is_every_committed_report'),
     ("PS12 the ancestry record leaves out Phase P's run", 'docs/pilot_ancestry.json',
      ' "e53d2cd9d0cca7e75800f979e77283d179330208 e53d2cd9d0cca7e75800f979e77283d179330208": [],\n'
-     ' "546b38052c99810bf916ea88c984d6b0c0e5c6bf 546b38052c99810bf916ea88c984d6b0c0e5c6bf": []\n',
-     ' "e53d2cd9d0cca7e75800f979e77283d179330208 e53d2cd9d0cca7e75800f979e77283d179330208": []\n',
+     ' "546b38052c99810bf916ea88c984d6b0c0e5c6bf 546b38052c99810bf916ea88c984d6b0c0e5c6bf": [],\n',
+     ' "e53d2cd9d0cca7e75800f979e77283d179330208 e53d2cd9d0cca7e75800f979e77283d179330208": [],\n',
      _PS0 + 'TheRecord.test_the_ancestry_record_holds_phase_ps_run'),
     ("PS13 the report is not the script's", 'analysis/p_report_p1_20261218_092059.md',
      '- holds: 0 of 400', '- holds: 0 of 400 ',
@@ -15206,8 +15555,8 @@ MUTATIONS += [
      'list\neach. No setting changes: the settings', 'list\neach. No setting\nchanges: the settings',
      _PST + 'test_the_readme_section_is_the_scripts'),
     ("PS17 a paragraph between Phase P's section and the crashes", 'README.md',
-     'data](results/p1_20261218_092059).\n\n## The crashes\n',
-     'data](results/p1_20261218_092059).\n\nMore to come.\n\n## The crashes\n',
+     'data](results/p1_20261218_092059).\n\n### Q: MTP at',
+     'data](results/p1_20261218_092059).\n\nMore to come.\n\n### Q: MTP at',
      _PST + 'test_the_readme_section_is_the_scripts'),
     ('PS18 the reads around each arm-run are called the enforced limit', 'PREREGISTRATION.md',
      '128 reads over the 64 arm-runs, all at 420 W (computed,\nunregistered); the',
@@ -15561,10 +15910,6 @@ MUTATIONS += [
      '                while not stop.is_set():\n                    try:\n                        i = q.get_nowait()',
      '                while True:\n                    try:\n                        i = q.get_nowait()',
      _PHT + 'TheWorkers.test_an_exception_outside_a_requests_handling_stops_the_others_first'),
-    ('IA3 a worker sends on after the stop event (an HTTP error)', 'bench/retest_runner.py',
-     '                while not stop.is_set():\n                    try:\n                        i = q.get_nowait()',
-     '                while True:\n                    try:\n                        i = q.get_nowait()',
-     _PHT + 'TheCrashes.test_an_error_from_a_live_server_ends_the_arm_run_and_nothing_more_is_sent'),
     ('IA4 the late senders are not late, so the known negative cannot fail', 'tests/test_phase_p.py',
      'LATE_S = 2\n', 'LATE_S = 0\n',
      _PHT + 'TheOverlapIsAnEvent.test_without_the_barrier_late_senders_break_the_overlap'),
@@ -15626,10 +15971,12 @@ MUTATIONS += [
      'over 5\n(unregistered), the same verdicts.', 'over 5, the same verdicts.',
      _PSR + 'test_the_marked_sentences_are_exactly_these'),
     ('RV20 Phase P is missing from the order of registrations and runs', 'analysis/disclosures.py',
-     '"K": "k1_20261214_155230", "N": N_RUN, "P": P_RUN}', '"K": "k1_20261214_155230", "N": N_RUN}',
+     '"K": "k1_20261214_155230", "N": N_RUN, "P": P_RUN, "Q": Q_RUN}',
+     '"K": "k1_20261214_155230", "N": N_RUN, "Q": Q_RUN}',
      'tests.test_disclosures.TheTexts.test_every_phase_with_a_run_directory_is_in_the_order_and_its_manifest_read'),
     ("RV21 Phase P's manifest is not read", 'analysis/disclosures.py',
-     '[("N", N_RUN, "sq1"), ("P", P_RUN, "sq1")])', '[("N", N_RUN, "sq1")])',
+     '[("N", N_RUN, "sq1"), ("P", P_RUN, "sq1"), ("Q", Q_RUN, "sq1")])',
+     '[("N", N_RUN, "sq1"), ("Q", Q_RUN, "sq1")])',
      'tests.test_disclosures.TheTexts.test_every_phase_with_a_run_directory_is_in_the_order_and_its_manifest_read'),
     ('RV14 the gate misses a walrus', _RQ,
      '            if isinstance(x, ast.NamedExpr) and names(x.target):\n                return True\n', '',
@@ -15665,8 +16012,8 @@ MUTATIONS += [
 _RA_D = 'tests.test_disclosures.'
 _RA = [
     ("RA1 the #33702 limit says 4897f0762 lacks it", 'README.md',
-     'end-to-end results were reached without it; it is in 4897f0762, the build of',
-     'end-to-end results were reached without it; it is not in 4897f0762, the build of',
+     'end-to-end results were reached without it; it is in 4897f0762,',
+     'end-to-end results were reached without it; it is not in 4897f0762,',
      _RA_D + 'TheTexts.test_each_part_stands_once_where_it_belongs'),
     ("RA2 the #33702 builds are not checked", 'analysis/disclosures.py',
      '    need(i702["in"] == {"a274a3948": False, "pr33778": False, "4897f0762": True}, "#33702\'s builds")',
@@ -15694,8 +16041,8 @@ _RA = [
      '    need(True or lv["N"]["servers"] == {"qwen4": [short], "qwen36": [short]}',
      _RA_D + 'TheTextsRefuse.test_another_server_in_phase_n'),
     ("RA8 the estimator says requests in flight are read per prompt", 'README.md',
-     "figure at one request in flight included, the unit is the arm-run: the",
-     "figure at one request in flight included, the unit is the prompt: the",
+     "arm-run: the server's rate while it was full",
+     "prompt: the server's rate while it was full",
      _RA_D + 'TheTexts.test_each_part_stands_once_where_it_belongs'),
     ("RA9 the scripts outside the standard library are not checked", 'analysis/disclosures.py',
      '    need(outside_stdlib() == OUTSIDE_STDLIB, ',
@@ -15706,26 +16053,26 @@ _RA = [
      'get the input they were trained on | open |',
      _RA_D + 'TheCrossPhaseFacts.test_the_table_is_the_record'),
     ("RA11 Phase B's limit says 4897f0762 lacks #33682", 'README.md',
-     'build of Phases N and P, contains it, and the two cache types were not',
-     'build of Phases N and P, lacks it, and the two cache types were not',
+     'build of Phases N, P and Q, contains it, and the two cache types were not',
+     'build of Phases N, P and Q, lacks it, and the two cache types were not',
      _RA_D + 'TheCrossPhaseFacts.test_the_hand_written_sentences_are_the_records'),
     ("RA12 the quote is not the pull request's words", 'README.md',
      'its description puts q8_0 at "98% of f16 at 128k',
      'its description puts q8_0 at "99% of f16 at 128k',
      _RA_D + 'TheCrossPhaseFacts.test_the_hand_written_sentences_are_the_records'),
     ("RA13 Phase H's finding drops Phases N and P's build", 'README.md',
-     '  below 65,536 tokens. Phases N and P, which change no setting, ran upstream\n  4897f0762, which holds #33778.',
-     '  below 65,536 tokens. Phases N and P, which change no setting, ran upstream\n  4897f0762.',
+     '  below 65,536 tokens. Phases N, P and Q, which change no setting, ran upstream\n  4897f0762, which holds #33778.',
+     '  below 65,536 tokens. Phases N, P and Q, which change no setting, ran upstream\n  4897f0762.',
      _RA_D + 'TheCrossPhaseFacts.test_the_hand_written_sentences_are_the_records'),
     ("RA14 the appendix says the first phases ran llama-bench from 4897f0762", 'PREREGISTRATION.md',
      'Phases L1 to L3 and B ran llama-bench from a274a3948.',
      'Phases L1 to L3 and B ran llama-bench from 4897f0762.',
      _RA_D + 'TheTexts.test_each_part_stands_once_where_it_belongs'),
     ("RA15 the stock-clock phases leave Phase P out", 'analysis/k_results.py',
-     'STOCK = "G, H, M, I, J, K, N and P"', 'STOCK = "G, H, M, I, J, K and N"',
+     'STOCK = "G, H, M, I, J, K, N, P and Q"', 'STOCK = "G, H, M, I, J, K, N and Q"',
      'tests.test_k_results.TheLaterPhases.test_the_phases_at_stock_clocks_are_the_records'),
     ("RA16 the crash bullet miscounts Phase P's requests", 'README.md',
-     '3,600, 576, 8,000, 3,600 and 6,400 requests.', '3,600, 576, 8,000, 3,600 and 6,000 requests.',
+     '3,600, 576, 8,000, 3,600, 6,400 and 6,400 requests.', '3,600, 576, 8,000, 3,600, 6,000 and 6,400 requests.',
      _KTX + 'test_every_other_readme_part_is_the_scripts_once'),
     ("RA17 a crash in Phase N or P is not checked", 'analysis/k_results.py',
      '    need(all(lt[ph]["crashed"] == 0 and lt[ph]["ub"] == 0 for ph in DS.LATER), ',
@@ -15756,8 +16103,8 @@ _RA = [
      '             for k in ("F3", "F4")), ',
      'tests.test_p_results.TheTextsRefuse.test_f3_and_f4_over_another_rate_at_one_in_flight'),
     ("RA24 Phase P's finding drops what the gain at one is read over", 'README.md',
-     '  0.8665 of the gain at one read over the whole arm-run, prompt processing and',
-     '  0.8665 of the gain at one, prompt processing and',
+     'which is read\n  over the whole arm-run, prompt processing',
+     'which is read\n  with prompt processing',
      'tests.test_p_results.TheTexts.test_each_part_stands_where_it_belongs'),
     ("RA25 the sentence on Phases N and P's build is not checked", 'analysis/disclosures.py',
      '    need(by["N"] == by["P"] == {"4897f0762"} and upstream()["items"]["33778"]["in"]["4897f0762"],',
@@ -15805,7 +16152,7 @@ _RA = [
      '                        ("#68", "which added Phase P\'s arm-runs to it"),\n', '',
      'tests.test_n_results.TheTexts.test_the_results_subsection_is_the_scripts'),
     ("RA37 the row of phases reads F3 and F4 against the gain beside it", 'README.md',
-     'of the gain at one, which is read over the whole arm-run.', 'of the gain at one.',
+     'of the gain at one, 1.3701, which is read over the whole arm-run.', 'of the gain at one.',
      'tests.test_p_results.TheAuditsWords.test_the_words_on_f_and_the_rule'),
     ("RA38 the results say the registration's rule changed", 'PREREGISTRATION.md',
      "**The harness's reading of a rule changed after the verdicts were printed.**",
@@ -15946,7 +16293,7 @@ _RA2 = [
      "Phase N, with Qwen4's file at depth 2, it was", 'Phase N, at depth 2, it was',
      'tests.test_p_results.TheAuditsWords.test_phase_ns_highest_acceptance_is_among_requests_that_drafted_256'),
     ("RA65 F's judgement is read without its marker", 'README.md',
-     'no F would be\n  (unregistered).', 'no F would be.',
+     'none would be judged (unregistered).', 'none would be judged.',
      'tests.test_p_results.TheAuditsWords.test_the_words_on_f_and_the_rule'),
     ("RA66 T2 is said to run on the prompts it is read over", 'analysis/j_results.py',
      'f"file and {tw[\'prompts\']} prompts (T2 is read over {tw[\'t2_prompts\']} of them), in a square with "',
@@ -16955,7 +17302,7 @@ MUTATIONS += [
     ("QH146 a runner's stop marker passes", _QRP,
      '    for name in MARKERS:\n', '    for name in ():\n', _TQ + 'TheReportsGates.test_the_whole_run_gates'),
     ("QH147 the arm-runs' records are not checked in the gates", _QRP,
-     '    why += record_problems(run_dir, man)\n', '', _TQ + 'TheReportsGates.test_the_whole_run_gates'),
+     '    why += record_problems(run_dir, man, material)\n', '', _TQ + 'TheReportsGates.test_the_whole_run_gates'),
     ("QH148 a reason common to half the square is no gate", _QRP,
      '    common = common_reason([a for a in att if a["answered"]])\n    if common:',
      '    common = common_reason([a for a in att if a["answered"]])\n    if False:',
@@ -17139,8 +17486,492 @@ MUTATIONS += [
     ("QH206 a request with no tokens or a stream problem is taken", _QC,
      'and x.get("stream_problems") == [] and (x.get("predicted_n") or 0) > 0)', 'and True)',
      _TQC + 'TheQPilotControl.test_only_two_requests_kn1_would_take_show_a_text_that_differs'),
+    ("QH207 the control passes a matrix the runner marked failed", _QC,
+     '    if (sub / "RUN_FAILED.json").exists():\n', '    if False:\n',
+     _TQC + 'TheQPilotControl.test_a_matrix_the_runner_marked_failed_fails_the_pilot'),
+    ("QH208 the control does not hold the model files to the registration", _QC,
+     '    why += QR.PR.model_problems(man, f"{SUB}/manifest.json:")\n', '    pass\n',
+     _TQC + 'TheQPilotControl.test_the_manifests_model_files_are_the_registered'),
+    ("QH209 an arm 2 with no texts is said to answer as arm 1", _QC,
+     '        seen = any(texts.get((a1, t)) and texts.get((a2, t)) for t in tags)\n', '        seen = True\n',
+     _TQC + 'TheQPilotControl.test_an_arm_with_no_texts_is_not_said_to_answer_alike'),
+    ("QH210 a -prob arm with no texts is said to answer as its partner", _QC,
+     '            seen = any(texts.get((a, t)) and texts.get((greedy, t)) for t in tags)\n', '            seen = True\n',
+     _TQC + 'TheQPilotControl.test_an_arm_with_no_texts_is_not_said_to_answer_alike'),
+    ('QH211 the report without collapsed prompts judges the gates again', _QR,
+     '                  units=[t for t in units if t not in gone], judged_by=fam)\n', '                  units=[t for t in units if t not in gone])\n',
+     _QRT + 'TheReportPrints.test_without_the_collapsed_prompts_no_gate_is_judged_again'),
+    ('QH212 a server that loaded another file is no material', _QR,
+     '                    material.append(f"{where} instance', '                    out.append(f"{where} instance',
+     _TQ + 'TheReportsGates.test_a_server_that_loaded_another_file_is_the_runs_material'),
+    ("QH213 the gates drop the records' material", _QR,
+     '    why += record_problems(run_dir, man, material)\n', '    why += record_problems(run_dir, man, [])\n',
+     _TQ + 'TheReportsGates.test_a_server_that_loaded_another_file_is_the_runs_material'),
+    ("QH214 the manifest's context sizes are not compared", _QR,
+     '"arm_ctx": {a: str(D.CTX) for a in arms},', '',
+     _TQ + 'TheReportsGates.test_the_material_of_a_run'),
+    ("QH215 the manifest's registered tags are not compared", _QR,
+     '            "registered_tags": prompt_meta()[0]}', '            }',
+     _TQ + 'TheReportsGates.test_the_material_of_a_run'),
+    ("QH216 the manifest's binary and file per arm are not compared", _QR,
+     '    want.update({"arm_server_bin":', '    dict({"arm_server_bin":',
+     _TQ + 'TheReportsGates.test_the_material_of_a_run'),
+    ('QH217 a retry round may name any tags', _QR,
+     '    if not square_ and not (isinstance(tags, list)', '    if False and not (isinstance(tags, list)',
+     _TQ + 'TheReportsGates.test_the_material_of_a_run'),
+    ('QH218 KN1 with no pair is printed as holding', _QR,
+     '"not judged" if not k1["pairs"] else ', '',
+     _QRT + 'TheReportPrints.test_kn1_with_no_judged_pair_is_printed_as_not_judged'),
+    # Phase Q's results texts (analysis/q_results.py, analysis/q_more.py and the parts of other generators)
+    ("QT1 another setting is taken", 'analysis/q_results.py',
+     'need(f["setting"] == (SETTING, "depth 2 greedy stays"), ', 'need(f["setting"][1] == "depth 2 greedy stays", ',
+     'tests.test_q_results.TheRefusals.test_another_setting'),
+    ("QT2 the D verdicts are not checked", 'analysis/q_results.py',
+     'need(all(v[3] == "faster" for v in f["d"].values()), ', 'need(True or all(v[3] == "faster" for v in f["d"].values()), ',
+     'tests.test_q_results.TheRefusals.test_probabilistic_drafts_not_faster'),
+    ("QT3 an arm may have the baseline's prompt time", 'analysis/q_results.py',
+     '"100 of 100") == 5, ', '"100 of 100") >= 4, ',
+     'tests.test_q_results.TheRefusals.test_prompt_time_not_above_at_every_prompt'),
+    ("QT4 fewer runs' memory temperatures are enough", 'analysis/q_results.py',
+     'need(nruns == 16, ', 'need(nruns >= 15, ',
+     'tests.test_q_results.TheRefusals.test_a_memory_temperature_that_was_read'),
+    ("QT5 the README's depth-2 figure is not the report's", 'README.md',
+     '| depth 2, greedy | 1.4257 (1.3830 to 1.4697) |', '| depth 2, greedy | 1.4527 (1.3830 to 1.4697) |',
+     'tests.test_q_results.TheTexts.test_each_part_stands_once_in_its_document'),
+    ("QT6 q_more's rates take the prompt time", 'analysis/q_more.py',
+     '    return r["predicted_ms"]\n\n\ndef whole_s', '    return r["predicted_ms"] + r["prompt_ms"]\n\n\ndef whole_s',
+     'tests.test_q_more.TheFigures.test_the_script_prints_the_committed_output'),
+    ("QT7 the status is dated by Phase P's results", 'analysis/k_results.py',
+     'LATEST = "### Phase Q results, "', 'LATEST = "### Phase P results, "',
+     'tests.test_k_results.TheLaterPhases.test_the_status_date_is_the_latest_results'),
+    ("QT8 Phase Q's weighted figures are over depth 1", 'analysis/disclosures.py',
+     'weighted = [rate(a) / rate(Q_BASE) for a in arms]',
+     'weighted = [rate(a) / rate(Q_ARM % ("n1", "-t1")) for a in arms]',
+     'tests.test_disclosures.TheTexts.test_each_part_stands_once_where_it_belongs'),
+    ("QT9 the Q section is moved after the crashes", 'README.md',
+     "### Q: MTP at the file's default sampling, on Phase N's build\n",
+     "## The crashes\n\n### Q: MTP at the file's default sampling, on Phase N's build\n",
+     'tests.test_q_results.TheTexts.test_the_parts_stand_where_they_belong'),
+    ("QT10 a D interval may stay under the margin", 'analysis/q_results.py',
+     'float(d[k][0]) < 1 / 0.98 < float(d[k][2])', 'float(d[k][0]) < 1 / 0.98',
+     'tests.test_q_results.TheRefusals.test_a_d_interval_that_stays_under_the_margin'),
+    ("QT11 other arms may pass the margin weighted by tokens", 'analysis/q_results.py',
+     'and all(float(v) < 1 for k, v in over.items() if k != "depth 2, probabilistic"),', 'and True,',
+     'tests.test_q_results.TheRefusals.test_another_arm_past_the_margin_weighted_by_tokens'),
+    ("QT12 MTP's responses may mostly match", 'analysis/q_results.py',
+     'need(max(same) <= 2 and ', 'need(',
+     'tests.test_q_results.TheRefusals.test_responses_that_mostly_match'),
+    ("QT13 q_more counts the prompts that differ as the same", 'analysis/q_more.py',
+     'sum(same(n, t) for t in run.tags)', 'sum(not same(n, t) for t in run.tags)',
+     'tests.test_q_more.TheFigures.test_the_script_prints_the_committed_output'),
+    ("QT14 q_more counts only the hardware slowdowns", 'analysis/q_more.py',
+     'flagged = [x for x in tel if x[1] & SLOWDOWNS]', 'flagged = [x for x in tel if x[1] & (0x8 | 0x40 | 0x80)]',
+     'tests.test_q_more.TheFigures.test_the_script_prints_the_committed_output'),
+    ("QT15 the note lists two records in another order", 'results/q1_20261224_162816/ALL_RESULTS.txt',
+     'sq1/baseline-u4897f07-mtp1207-t1__rep0.json\nsq1/spec-mtpe-n2-u4897f07-mtp1207__rep0.json\n',
+     'sq1/spec-mtpe-n2-u4897f07-mtp1207__rep0.json\nsq1/baseline-u4897f07-mtp1207-t1__rep0.json\n',
+     'tests.test_q_results.TheRawRecords.test_all_results_rebuilds_byte_for_byte'),
+    ("QT16 the heat counts the power cap as software thermal slowdown", 'analysis/disclosures.py',
+     'during[phase] = sum(bool(bits[i] & 0x20) for i in idx)', 'during[phase] = sum(bool(bits[i] & 0x4) for i in idx)',
+     'tests.test_q_results.TheHeat.test_the_slowdown_counts_are_the_telemetrys'),
+    ("QT17 the hardware thermal samples while requests ran are the brake's", 'analysis/disclosures.py',
+     'hw_during += sum(bool(bits[i] & 0x40) for i in idx)', 'hw_during += sum(bool(bits[i] & 0x80) for i in idx)',
+     'tests.test_q_results.TheHeat.test_the_slowdown_counts_are_the_telemetrys'),
+    ("QT18 every arm of Phase N counts as Qwen3.6's", 'analysis/disclosures.py',
+     'if "qwen36" in arm for i in of_arm)', 'if True for i in of_arm)',
+     'tests.test_q_results.TheHeat.test_the_slowdown_counts_are_the_telemetrys'),
+    ("QT19 Phase N's flags may be mostly Qwen4's", 'analysis/q_results.py',
+     'need(h["n_qwen36"] > n / 2,', 'need(True or h["n_qwen36"] > n / 2,',
+     'tests.test_q_results.TheHeat.test_the_words_stop_on_other_counts'),
+    ("QT20 a step's last target token counts as a draft past the end", 'analysis/q_more.py',
+     'over += max(past - 1, 0)', 'over += max(past, 0)',
+     'tests.test_q_more.TheFigures.test_the_script_prints_the_committed_output'),
+    ("QT21 a few samples at the power cap make an arm-run a capped one", 'analysis/q_more.py',
+     'capped[(arm, b)] > 0.5]', 'capped[(arm, b)] > 0.015]',
+     'tests.test_q_more.TheFigures.test_the_script_prints_the_committed_output'),
+    ("QT22 the responses with no answer are counted over the MTP arms only", 'analysis/q_more.py',
+     'rows = [r for n in (BASE, 2, *MTP, T0) for r in run.rows(n)]', 'rows = [r for n in MTP for r in run.rows(n)]',
+     'tests.test_q_more.TheFigures.test_the_script_prints_the_committed_output'),
+    ("QT23 the warm-up's checkpoints count as a request's", 'analysis/disclosures.py',
+     'measured = list(made.values())[1:]', 'measured = list(made.values())',
+     'tests.test_q_results.TheCheckpoints.test_phase_qs_copies_per_request_are_the_logs'),
+    ("QT24 depth 3 may be far apart at the power cap", 'analysis/q_results.py',
+     'need(capgap[0] == capgap[2] and max(abs(float(capgap[1])), abs(float(capgap[3]))) <= 0.15',
+     'need(True or capgap[0] == capgap[2] and max(abs(float(capgap[1])), abs(float(capgap[3]))) <= 0.15',
+     'tests.test_q_results.TheRefusals.test_depth_3_apart_at_the_power_cap'),
+    ("QT25 the first arm-run may have started warm", 'analysis/q_results.py',
+     'need(int(first[0]) < int(first[1]) and 0 < float(first[4]) < float(first[3]),',
+     'need(True or int(first[0]) < int(first[1]) and 0 < float(first[4]) < float(first[3]),',
+     'tests.test_q_results.TheRefusals.test_a_first_arm_run_that_did_not_start_cooler'),
+    ("QT26 any count of empty answers is taken", 'analysis/q_results.py',
+     'need(empty[1] == "6,400" and 0 < int(empty[2]) <= int(empty[0]),',
+     'need(True or empty[1] == "6,400" and 0 < int(empty[2]) <= int(empty[0]),',
+     'tests.test_q_results.TheRefusals.test_more_empty_answers_than_responses_at_the_cap'),
+    ("QT27 the runs up to Phase F give no request a time", 'analysis/disclosures.py',
+     'k = off.get(q.get("server_instance")) if off else run_off', 'k = off.get(q.get("server_instance"))',
+     'tests.test_q_results.TheHeat.test_the_slowdown_counts_are_the_telemetrys'),
+    ("QT28 a single sample's clock is its arm's flagged mean", 'analysis/disclosures.py',
+     'single_below = max(single_below, 1 - min(hot) / cool)',
+     'single_below = max(single_below, 1 - statistics.mean(hot) / cool)',
+     'tests.test_q_results.TheHeat.test_the_slowdown_counts_are_the_telemetrys'),
+    ("QT29 a clock bound is rounded down", 'analysis/q_results.py',
+     'up = lambda v: math.ceil(1000 * v) / 10', 'up = lambda v: math.floor(1000 * v) / 10',
+     'tests.test_q_results.TheHeat.test_the_bounds_are_rounded_up'),
+    ("QT30 the start temperature is read after the first request is sent", 'analysis/q_more.py',
+     'tel[bisect.bisect_right(times, starts[k]) - 1][4]', 'tel[bisect.bisect_left(times, starts[k])][4]',
+     'tests.test_q_more.TheFigures.test_the_script_prints_the_committed_output'),
+    ("QT31 the samples before a crash are the power cap's", 'analysis/disclosures.py',
+     'crash[phase] += sum(bool(bits[j] & 0x20) for j in cut)', 'crash[phase] += sum(bool(bits[j] & 0x4) for j in cut)',
+     'tests.test_q_results.TheHeat.test_the_slowdown_counts_are_the_telemetrys'),
+    ("QT32 the depth-3 clocks may differ by 2 MHz", 'analysis/q_results.py',
+     'and float(capgap[5]) - float(capgap[4]) <= 1,', 'and float(capgap[5]) - float(capgap[4]) <= 2,',
+     'tests.test_q_results.TheRefusals.test_depth_3_at_two_clocks'),
+    ("SM1 the command leaves the depth at llama.cpp's", 'analysis/summary.py',
+     '--spec-draft-n-max 2 --spec-draft-n-min 1', '--spec-draft-n-max 3 --spec-draft-n-min 1',
+     'tests.test_summary.TheBlock.test_the_command_is_one_a_run_used'),
+    ("SM2 the rate without speculation is MTP's", 'analysis/summary.py',
+     '(("base", base), ("mtp", mtp))', '(("base", mtp), ("mtp", mtp))',
+     'tests.test_summary.TheBlock.test_the_rates_are_the_records'),
+    ('SM3 the memory peak is the least held', 'analysis/summary.py',
+     'return max(int(x.split', 'return min(int(x.split',
+     'tests.test_summary.TheBlock.test_the_memory_peaks_are_the_telemetrys'),
+    ('SM4 a crash at stock clocks passes', 'analysis/summary.py',
+     'need(f["crash"][1][1] == "0",', 'need(f["crash"][1][1] != "",',
+     'tests.test_summary.TheRefusals.test_a_crash_at_stock_clocks'),
+    ('SM5 depth 1 ahead with thinking off passes', 'analysis/summary.py',
+     'need(float(d2two) > float(d2one),', 'need(float(d2two) > 0,',
+     'tests.test_summary.TheRefusals.test_thinking_off_with_depth_1_ahead'),
+    ('SM6 a truncated arm ahead of depth 1 passes', 'analysis/summary.py',
+     'need(len(cut) == 6 and max(cut) < 1,', 'need(len(cut) == 6,',
+     'tests.test_summary.TheRefusals.test_a_truncated_arm_ahead_of_depth_1'),
+    ('SM7 an n-gram arm that drafted passes', 'analysis/summary.py',
+     'need(max(f["drafted"].values()) < 2000,', 'need(max(f["drafted"].values()) < 200000,',
+     'tests.test_summary.TheRefusals.test_an_n_gram_arm_that_drafted'),
+    ("SM8 the README's summary gives another thinking-off gain", 'README.md',
+     'depth 2: 1.50 times (P)', 'depth 2: 1.60 times (P)',
+     'tests.test_summary.TheBlock.test_it_stands_once_before_what_it_found'),
+    ("SM9 the thinking-off row gives a full server's gain", 'analysis/summary.py',
+     'f"depth 2: {float(t):.2f} times (P)"', 'f"depth 2: {float(two):.2f} times (P)"',
+     'tests.test_summary.TheBlock.test_its_figures_stand_in_the_phases_own_sections'),
+    ('SM10 F3 and F4 need not be F1 and F2 over the gain at one', 'analysis/p_results.py',
+     'float(b["m"])) < 2e-4', 'float(b["m"])) < 2e4',
+     'tests.test_p_results.TheTextsRefuse.test_a_gain_at_one_that_f3_and_f4_were_not_taken_over'),
+    ('SM11 HumanEval prompts need not be answered alike', 'analysis/n_results.py',
+     'need(r["code_alike"] == (10 * len(NP.ARMS), [(6, 1)]),', 'need(r["code_alike"] is not None,',
+     'tests.test_n_results.TheTextsRefuse.test_a_humaneval_prompt_answered_two_ways'),
+    ('SM12 a phase on another build passes', 'analysis/summary.py',
+     'and by["P"] == {"4897f0762"} and q\n', 'or by["P"] == {"4897f0762"} and q\n',
+     'tests.test_summary.TheRefusals.test_a_phase_on_another_build'),
+    ('SM13 a phase at other clocks passes', 'analysis/summary.py',
+     'and {"J", "K", "M", "P"} <= set(DS.offsets_read_zeroed())', 'and {"J", "M", "P"} <= set(DS.offsets_read_zeroed())',
+     'tests.test_summary.TheRefusals.test_a_phase_at_other_clocks'),
+    ("SM14 Phase D's first run may be on another build", 'analysis/summary.py',
+     'for p in ("D1", "D2", "E")) and', 'for p in ("D2", "E")) and',
+     'tests.test_summary.TheRefusals.test_a_phase_on_another_build'),
+    ('SM15 the replay may be on another build', 'analysis/summary.py',
+     'need(replay and all(', 'need(replay or all(',
+     'tests.test_summary.TheRefusals.test_a_replay_on_another_build'),
+    ('SM16 L2 may run at stock memory clock', 'analysis/summary.py',
+     'and not clocks & {9501, 9751},', ',',
+     'tests.test_summary.TheRefusals.test_l2_at_stock_memory_clock'),
 ]
 
+# the shards of the CI workflow's mutation job, and the workflow itself
+_CIS = 'tests.test_ci.TheShards.'
+_CIW = 'tests.test_ci.TheWorkflow.'
+_CIX = 'tests.test_ci.TheExpectedList.'
+MUTATIONS += [
+    ('CI1 a shard takes the mutations whose index divides by N', 'tests/mutate.py',
+     '    return [mu for k, mu in enumerate(MUTATIONS) if k % n == i]\n',
+     '    return [mu for k, mu in enumerate(MUTATIONS) if k % n == 0]\n',
+     _CIS + 'test_the_shards_of_one_n_take_every_mutation_once'),
+    ('CI2 an empty shard ends with no problem', 'tests/mutate.py',
+     '    if not chosen:\n',
+     '    if False:\n',
+     _CIS + 'test_an_empty_shard_is_refused'),
+    ('CI3 a shard index equal to N is taken', 'tests/mutate.py',
+     '    if not 0 <= i < n:\n',
+     '    if not 0 <= i <= n:\n',
+     _CIS + 'test_the_arguments_are_one_shard_of_n_and_the_flag'),
+    ('CI4 a shard argument in digits other than ASCII is taken', 'tests/mutate.py',
+     'all(x.isascii() and x.isdigit() for x in parts):\n',
+     'all(x.isdigit() for x in parts):\n',
+     _CIS + 'test_the_arguments_are_one_shard_of_n_and_the_flag'),
+    ("CI5 a shard runs the whole list's controls", 'tests/mutate.py',
+     '        controls = sorted({t for *_, t in chosen})\n',
+     '        controls = sorted({t for *_, t in MUTATIONS})\n',
+     _CIS + 'test_a_shard_runs_its_mutations_and_their_controls_alone'),
+    ("CI6 a shard's last line does not say which shard or how many it ran", 'tests/mutate.py',
+     '        print(f"shard {shard[0]}/{shard[1]}: {len(chosen)} of {len(MUTATIONS)} mutations, {also}{bad} problems",\n',
+     '        print(f"{len(MUTATIONS)} mutations, {also}{bad} problems",\n',
+     _CIS + 'test_a_shard_runs_its_mutations_and_their_controls_alone'),
+    ("CI7 the whole run's last line counts the mutations it ran in a shard's words", 'tests/mutate.py',
+     '    if shard is None:\n        print(f"{len(MUTATIONS)} mutations, {also}{bad} problems", flush=True)\n',
+     '    if shard is None:\n        print(f"shard 0/1: {len(chosen)} of {len(MUTATIONS)} mutations, {also}{bad} problems", flush=True)\n',
+     _CIS + 'test_the_whole_run_keeps_its_line'),
+    ('CI8 the matrix leaves out the last shard', '.github/workflows/ci.yml',
+     '12, 13, 14, 15]\n',
+     '12, 13, 14]\n',
+     _CIW + 'test_the_matrix_is_every_shard_of_the_divisor'),
+    ('CI9 the command divides by another N than the matrix lists', '.github/workflows/ci.yml',
+     ' --shard=${{ matrix.shard }}/16 | tee',
+     ' --shard=${{ matrix.shard }}/17 | tee',
+     _CIW + 'test_the_matrix_is_every_shard_of_the_divisor'),
+    ("CI10 a shard's failure is ignored", '.github/workflows/ci.yml',
+     '/16 | tee "$RUNNER_TEMP/mutate.log"\n',
+     '/16 | tee "$RUNNER_TEMP/mutate.log" || true\n',
+     _CIW + 'test_no_step_ignores_a_failure'),
+    ('CI11 the unit job runs on whatever image is latest', '.github/workflows/ci.yml',
+     '    name: unit\n    runs-on: ubuntu-24.04\n',
+     '    name: unit\n    runs-on: ubuntu-latest\n',
+     _CIW + 'test_each_job_runs_on_a_pinned_label_with_what_its_tests_need'),
+    ("CI12 the mutation job's checkout leaves the token in the git config", '.github/workflows/ci.yml',
+     '      # no history: each test runs in a mirror of the tracked files, which has no .git\n'
+     '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n'
+     '          persist-credentials: false\n',
+     '      # no history: each test runs in a mirror of the tracked files, which has no .git\n'
+     '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n',
+     _CIW + 'test_each_job_runs_on_a_pinned_label_with_what_its_tests_need'),
+    ('CI13 the mutation job leaves user namespaces restricted', '.github/workflows/ci.yml',
+     '      - name: user namespaces, and no snap mounted\n        run: bash .github/runner_setup.sh\n'
+     '      - name: each mutation must fail its test\n',
+     '      - name: each mutation must fail its test\n',
+     _CIW + 'test_each_job_runs_on_a_pinned_label_with_what_its_tests_need'),
+    ('CI14 the runner setup leaves user namespaces restricted', '.github/runner_setup.sh',
+     '  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n',
+     '',
+     _CIW + 'test_the_runner_setup_lifts_the_restriction_and_leaves_no_snap'),
+    ('CI15 the runner setup leaves snapd able to mount a snap', '.github/runner_setup.sh',
+     'sudo systemctl mask snapd.socket snapd.service lxd-installer.socket\n',
+     '',
+     _CIW + 'test_the_runner_setup_lifts_the_restriction_and_leaves_no_snap'),
+    ('CI16 a squashfs mount left passes', '.github/runner_setup.sh',
+     '  echo "squashfs mounts left: $left" >&2\n  exit 1\n',
+     '  echo "squashfs mounts left: $left" >&2\n',
+     _CIW + 'test_the_runner_setup_lifts_the_restriction_and_leaves_no_snap'),
+    ('CI17 a skipTest in one subtest beside one that passed reads as the whole test skipped', 'tests/mutate.py',
+     '    f.write("skipped" if skips and not ran else "ran")\n',
+     '    f.write("skipped" if skips else "ran")\n',
+     _CIS + 'test_a_test_skipped_whole_is_skipped_and_one_skipped_in_part_is_ok'),
+    ('CI18 a skipped test reads as passed', 'tests/mutate.py',
+     '        return "skipped"\n    if p.returncode == 0 and tail.startswith("OK"):\n',
+     '        return "ok"\n    if p.returncode == 0 and tail.startswith("OK"):\n',
+     _CIS + 'test_a_test_skipped_whole_is_skipped_and_one_skipped_in_part_is_ok'),
+    ('CI19 a mutation whose test is skipped once the defect is in is caught', 'tests/mutate.py',
+     '    if got in ("ok", "skipped"):\n        return f"SURVIVED',
+     '    if got == "ok":\n        return f"SURVIVED',
+     _CIS + 'test_a_test_skipped_whole_is_skipped_and_one_skipped_in_part_is_ok'),
+    ('CI20 one worker leaves skipped controls unchecked without the flag', 'tests/mutate.py',
+     '\n                if got == "skipped" and unchecked_ok:\n',
+     '\n                if got == "skipped":\n',
+     _CIS + 'test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked'),
+    ('CI21 a pool runs the mutations of skipped controls with the flag', 'tests/mutate.py',
+     '\n                    if got == "skipped" and unchecked_ok:\n                        skipped.add(test)\n',
+     '\n',
+     _CIS + 'test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked'),
+    ('CI22 the last line does not count the unchecked', 'tests/mutate.py',
+     '    also = f"{n_unchecked} unchecked (their tests are skipped here), " if unchecked_ok else ""\n',
+     '    also = ""\n',
+     _CIS + 'test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked'),
+    ('CI23 a skipped control fails', 'tests/mutate.py',
+     '\n                if got not in ("ok", "skipped"):\n',
+     '\n                if got != "ok":\n',
+     _CIS + 'test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked'),
+    ('CI25 a mutation of a skipped control is not run', 'tests/mutate.py',
+     '    if got == "skipped" and skipped_ok:\n',
+     '    if skipped_ok:\n',
+     _CIS + 'test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked'),
+    ('CI26 a skipped test with its defect in is unchecked whatever its control did', 'tests/mutate.py',
+     '    if got == "skipped" and skipped_ok:\n',
+     '    if got == "skipped":\n',
+     _CIS + 'test_a_test_skipped_whole_is_skipped_and_one_skipped_in_part_is_ok'),
+    ('CI27 a pool counts no unchecked line', 'tests/mutate.py',
+     '\n                    n_unchecked += line.startswith("UNCHECKED")\n',
+     '\n',
+     _CIS + 'test_a_skipped_control_leaves_its_mutations_unchecked_only_when_asked'),
+    ('CI24 the mutation job runs two tests at a time', '.github/workflows/ci.yml',
+     '          MUTATE_JOBS: "1"\n',
+     '          MUTATE_JOBS: "2"\n',
+     _CIW + 'test_the_matrix_is_every_shard_of_the_divisor'),
+    ('CI28 a skip or an UNCHECKED more than the list passes', 'tests/ci_expected.py',
+     '            + [f"{what} seen and not expected: {x}" for x in sorted(got - want)])\n',
+     '            + [])\n',
+     _CIX + 'test_a_skip_more_or_fewer_or_for_another_reason_is_named'),
+    ('CI29 a skip or an UNCHECKED fewer than the list passes', 'tests/ci_expected.py',
+     '    return ([f"{what} expected and not seen: {x}" for x in sorted(want - got)]\n',
+     '    return ([]\n',
+     _CIX + 'test_an_unchecked_more_or_fewer_in_a_shard_is_named'),
+    ("CI30 the checkout's path is left in a skip's reason", 'tests/ci_expected.py',
+     '    got = {(t, r.replace(root, "<repo>")) for t, r in seen}\n',
+     '    got = {(t, r) for t, r in seen}\n',
+     _CIX + 'test_a_skip_more_or_fewer_or_for_another_reason_is_named'),
+    ("CI31 a shard is held to the whole list's UNCHECKED", 'tests/ci_expected.py',
+     'differences(set(want) & here, got, "unchecked")',
+     'differences(set(want), got, "unchecked")',
+     _CIX + 'test_an_unchecked_more_or_fewer_in_a_shard_is_named'),
+    ('CI32 an UNCHECKED ID that names no mutation passes', 'tests/ci_expected.py',
+     '    out = [f"unchecked: {x} is not a registered mutation" for x in sorted(set(want) - known)]\n',
+     '    out = []\n',
+     _CIX + 'test_an_unchecked_more_or_fewer_in_a_shard_is_named'),
+    ('CI33 the checker exits 0 on a difference', 'tests/ci_expected.py',
+     '    if problems:\n        return 1\n',
+     '    if False:\n        return 1\n',
+     _CIX + 'test_the_command_exits_1_on_a_difference_and_0_on_none'),
+    ('CI34 a class records no skip', 'tests/run_parallel.py',
+     '        "skip_list": [(t.id(), why) for t, why in res.skipped],\n',
+     '        "skip_list": [],\n',
+     _CIX + 'test_run_parallel_records_each_skip_with_its_reason'),
+    ("CI35 the skips file leaves out the classes' skips", 'tests/run_parallel.py',
+     '    path.write_text(json.dumps(sorted([list(x) for r in results for x in r.get("skip_list", [])]), indent=0))\n',
+     '    path.write_text(json.dumps([], indent=0))\n',
+     _CIX + 'test_run_parallel_records_each_skip_with_its_reason'),
+    ('CI36 the unit job does not check its skips', '.github/workflows/ci.yml',
+     "      - name: the tests skipped are tests/ci_expected.json's, no more and no fewer\n"
+     '        run: python3 tests/ci_expected.py skips "$RUNNER_TEMP/skips.json"\n',
+     '',
+     _CIX + 'test_the_unit_job_checks_its_skips'),
+    ("CI37 a shard's UNCHECKED are not checked", '.github/workflows/ci.yml',
+     "      - name: the UNCHECKED are tests/ci_expected.json's in this shard, no more and no fewer\n"
+     '        run: python3 tests/ci_expected.py unchecked ${{ matrix.shard }}/16 "$RUNNER_TEMP/mutate.log"\n',
+     '',
+     _CIW + 'test_the_matrix_is_every_shard_of_the_divisor'),
+    ('CI38 the list names one UNCHECKED fewer', 'tests/ci_expected.json',
+     '  "N-102",\n',
+     '',
+     _CIX + 'test_the_list_names_tests_and_mutations_that_exist'),
+    ('CI39 a process that outlived the kill of a skipped test is not a problem', 'tests/mutate.py',
+     '    if alive:\n        return f"ERRORED  {desc}: {len(alive)} processes it left still lived after the kill{note}", 1\n'
+     '    if got == "skipped" and skipped_ok:\n',
+     '    if got == "skipped" and skipped_ok:\n',
+     _CIS + 'test_a_test_skipped_whole_is_skipped_and_one_skipped_in_part_is_ok'),
+    ('CI40 the runner setup runs anywhere', '.github/runner_setup.sh',
+     'if [ "${GITHUB_ACTIONS:-}" != true ] || [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then\n',
+     'if [ "${GITHUB_ACTIONS:-}" != true ]; then\n',
+     _CIW + 'test_the_runner_setup_refuses_off_a_github_hosted_runner'),
+    ('CI41 the runner setup does not make the namespaces it promises', '.github/runner_setup.sh',
+     'if ! unshare -r -n -m -p -f --mount-proc true; then\n',
+     'if false; then\n',
+     _CIW + 'test_the_runner_setup_lifts_the_restriction_and_leaves_no_snap'),
+    ('CI42 a job may be skipped by if:', '.github/workflows/ci.yml',
+     '    needs: mutation\n',
+     '    needs: mutation\n    if: always()\n',
+     _CIW + 'test_no_step_ignores_a_failure'),
+    ('CI43 the total runs before the shards end', '.github/workflows/ci.yml',
+     '    needs: mutation\n',
+     '',
+     _CIW + 'test_each_job_runs_on_a_pinned_label_with_what_its_tests_need'),
+    ('CI44 the total takes a sum short of the whole list', 'tests/ci_expected.py',
+     '    if sum(k for _, _, k, *_ in lasts) != registered:\n',
+     '    if False:\n',
+     _CIX + 'test_the_total_adds_up_every_shard'),
+    ('CI45 the total takes a shard missing or twice', 'tests/ci_expected.py',
+     '    if sorted(i for i, *_ in lasts) != list(range(n)):\n',
+     '    if False:\n',
+     _CIX + 'test_the_total_adds_up_every_shard'),
+    ('CI46 the total takes a problem', 'tests/ci_expected.py',
+     '    if any(p for *_, p in lasts):\n',
+     '    if False:\n',
+     _CIX + 'test_the_total_adds_up_every_shard'),
+    ("CI47 the total does not hold the UNCHECKED to the list", 'tests/ci_expected.py',
+     '    return out + differences(set(want), set(seen), "unchecked")\n',
+     '    return out\n',
+     _CIX + 'test_the_total_adds_up_every_shard'),
+    ('RP1 the suite runs without the namespaces it cannot make', 'tests/run_parallel.py',
+     '    if why is not None:\n',
+     '    if False:\n',
+     'tests.test_run_parallel.TheRefusalWithoutNamespaces.test_it_refuses_when_unshare_fails_or_is_missing'),
+    ("RP2 the run's directory may be on a tmpfs", 'tests/run_parallel.py',
+     '    if kind in MEMORY_FS and not a.allow_tmpfs:\n',
+     '    if False:\n',
+     'tests.test_run_parallel.TheRefusal.test_it_refuses_a_run_directory_on_a_tmpfs'),
+    ("RP3 an unshare that does not isolate passes the probe", 'tests/run_parallel.py',
+     '    if p.returncode == 0 and p.stdout.strip() == "isolated":\n',
+     '    if True:\n',
+     'tests.test_run_parallel.TheRefusal.test_it_refuses_an_unshare_that_does_not_isolate'),
+    ('CI48 the runner setup leaves a squashfs mount mounted', '.github/runner_setup.sh',
+     'for m in $mounts; do\n  sudo umount "$m"\ndone\n',
+     '',
+     _CIW + 'test_the_runner_setup_past_its_guard'),
+    ('CI49 the runner setup reads a failed findmnt as no mount', '.github/runner_setup.sh',
+     '  [ "$rc" -le 1 ]\n',
+     '  true\n',
+     _CIW + 'test_the_runner_setup_past_its_guard'),
+]
+
+
+# the gate's own rigor: the census, the buckets, the screen, the serial run's suite
+MUTATIONS += [
+    ("RG-1 the serial run's reversed order is the plain one", 'tests/gate_suite.py',
+     '        if seed is None:\n            kids.reverse()\n', '        if seed is None:\n            pass\n',
+     'tests.test_gate_rigor.TheOrder.test_reversed_at_every_level'),
+    ("RG-2 a seed leaves the order as it was", 'tests/gate_suite.py',
+     '            rng.shuffle(kids)\n', '            pass\n',
+     'tests.test_gate_rigor.TheOrder.test_a_seed_gives_one_order_and_keeps_each_class_together'),
+    ("RG-3 the environment check finds every change and reports none", 'tests/gate_suite.py',
+     '            if diff:\n', '            if False:\n',
+     'tests.test_gate_rigor.TheEnvironmentCheck.test_the_module_that_changed_it_is_named_teardown_included'),
+    ("RG-4 a module's teardown is checked as the next module's", 'tests/gate_suite.py',
+     ('            self._tearDownPreviousClass(None, result)\n            self._handleModuleTearDown(result)\n'
+      '            result._previousTestClass = None\n            gate.check(result, self.name)\n'),
+     '            gate.check(result, self.name)\n',
+     'tests.test_gate_rigor.TheEnvironmentCheck.test_the_module_that_changed_it_is_named_teardown_included'),
+    ("RG-5 a failed subtest leaves its test passed", 'tests/run_parallel.py',
+     '            if err is not None:\n                self.note(', '            if False:\n                self.note(',
+     'tests.test_gate_rigor.TheRecord.test_each_test_has_its_worst_outcome'),
+    ("RG-6 the comparison calls a victim brittle", 'tests/compare_gates.py',
+     '            out.append(f"victim: {tid}', '            out.append(f"brittle: {tid}',
+     'tests.test_gate_rigor.TheComparison.test_victims_brittle_and_missing_are_named'),
+    ("RG-7 a cache whose scratch is gone is not named", 'tests/gate_suite.py',
+     '"caches with no scratch": sorted(name for name, ok in CACHES if not ok()),',
+     '"caches with no scratch": [],',
+     'tests.test_gate_rigor.TheEnvironmentCheck.test_a_cache_whose_scratch_is_gone_is_named'),
+    ("RG-8 the census takes a registered list shorter than the source's", 'tests/mutate.py',
+     '    if static != len(registered):\n', '    if False:\n',
+     'tests.test_phase_d.TheMutationRunner.test_the_census_holds_the_registered_list_to_the_source'),
+    ("RG-9 the census takes an ID registered twice", 'tests/mutate.py',
+     '    out += [f"CENSUS: the ID {desc!r} is registered {k} times" for desc, k in seen.items() if k > 1]\n', '',
+     'tests.test_phase_d.TheMutationRunner.test_the_census_holds_the_registered_list_to_the_source'),
+    ("RG-10 an AssertionError raised in the code under test counts as caught", 'tests/mutate.py',
+     '    if got == "failed" and outside:\n', '    if False:\n',
+     'tests.test_phase_d.TheMutationRunner.test_a_kill_counts_only_when_its_assertion_was_raised_in_a_test'),
+    ("RG-11 a mutant that changes no AST is run", 'tests/mutate.py',
+     '        if desc in chosen and dump == base:\n', '        if False:\n',
+     'tests.test_phase_d.TheMutationRunner.test_a_mutant_that_changes_no_ast_or_repeats_another_is_a_problem'),
+    ("RG-13 a selected mutation with no final line passes the census", 'tests/mutate.py',
+     '    if missing:\n        print(f"CENSUS:', '    if False:\n        print(f"CENSUS:',
+     'tests.test_phase_d.TheMutationRunner.test_the_census_gives_every_id_a_final_state'),
+    ("RG-14 the parallel run records no outcomes", 'tests/run_parallel.py',
+     '"outcomes": {tid: rec[0].got.get(tid, "not run") for tid in every},', '"outcomes": {},',
+     'tests.test_gate_rigor.TheRecord.test_the_parallel_run_records_the_same_outcomes'),
+    ("RG-16 an error kill does not say what the test raised", 'tests/mutate.py',
+     "        what = raised_what(\"\".join(errs))\n", "        what = None\n",
+     'tests.test_phase_d.TheMutationRunner.test_an_error_kill_names_what_the_test_raised'),
+    ("RG-15 the sleep lint names no sleep", 'tests/test_gate_rigor.py',
+     '            if n > allowed:\n', '            if False:\n',
+     'tests.test_gate_rigor.TheSleepLint.test_a_sleep_it_does_not_list_is_named'),
+    ("RG-18 a mock's assertion in a test is taken for the code's", 'tests/mutate.py',
+     '            while caller and caller[-1][0].endswith(UNITTEST_FRAMES):\n                caller.pop()\n', '',
+     'tests.test_phase_d.TheMutationRunner.test_unittests_own_frames_are_read_through_to_their_caller'),
+    ("RG-19 the package's load_tests leaves Phase H's tests out of discover", 'tests/__init__.py',
+     '    standard_tests.addTests(gate_suite.wrap(found))\n',
+     '    standard_tests.addTests(gate_suite.wrap(type(found)([x for x in found if "test_phase_h" not in str(x)])))\n',
+     'tests.test_phase_h.ThePreflight.test_discover_finds_every_test_file'),
+    ("RG-17 an UNCHECKED mutation is counted in no bucket of its own", 'tests/mutate.py',
+     '    if line.startswith("UNCHECKED"):\n        return "unchecked"\n', '',
+     'tests.test_phase_d.TheMutationRunner.test_the_census_gives_every_id_a_final_state'),
+    ('RG-20 the census counts a list added for each name once', 'tests/mutate.py',
+     '        n += times * len(value.elts)\n', '        n += len(value.elts)\n',
+     'tests.test_phase_d.TheMutationRunner.test_the_census_holds_the_registered_list_to_the_source'),
+    ('RG-21 the census takes a comprehension that leaves some out', 'tests/mutate.py',
+     '            if (not outer.ifs and not inner.ifs and isinstance(value.elt, ast.Name) and isinstance(inner.target, ast.Name)\n', '            if (not outer.ifs and isinstance(value.elt, ast.Name) and isinstance(inner.target, ast.Name)\n',
+     'tests.test_phase_d.TheMutationRunner.test_the_census_holds_the_registered_list_to_the_source'),
+    ('RG-22 the census reads a named list the file adds to afterwards', 'tests/mutate.py',
+     '        if isinstance(value, ast.Name) and len(named.get(value.id, [])) == 1:\n', '        if isinstance(value, ast.Name) and len(named.get(value.id, [])) >= 1:\n',
+     'tests.test_phase_d.TheMutationRunner.test_the_census_holds_the_registered_list_to_the_source'),
+]
+
+# the registered list, as the source built it: the census holds it against the source's count
+REGISTERED = MUTATIONS
 
 if __name__ == "__main__":
     sys.exit(main())

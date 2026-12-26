@@ -278,14 +278,54 @@ class TheQPilotControl(unittest.TestCase):
                         x["draft_n_accepted"] = x["draft_n"]
                 self.passes(lambda d, a=arm: self.kit.edit(d, a, at, 1))
 
+    def test_a_matrix_the_runner_marked_failed_fails_the_pilot(self):
+        said = '{"problems": ["a model file changed while the matrix ran", "x y"]}'
+        why = f"{SUB}/RUN_FAILED.json: a model file changed while the matrix ran; x y"
+
+        def failed(d):
+            (d / SUB / "RUN_COMPLETE.json").unlink()
+            (d / SUB / "RUN_FAILED.json").write_text(said)
+        self.fails(failed, why)
+        self.fails(lambda d: (d / SUB / "RUN_FAILED.json").write_text(said), why)
+        for unread in ("[1]", '{"problems": 1}', "{", '{"problems": []}'):
+            with self.subTest(marker=unread):
+                self.fails(lambda d, x=unread: (d / SUB / "RUN_FAILED.json").write_text(x),
+                           f"{SUB}/RUN_FAILED.json: no problem read")
+        self.fails(lambda d: (d / SUB / "RUN_COMPLETE.json").unlink(), "the runner wrote neither")
+
+    def test_the_manifests_model_files_are_the_registered(self):
+        for key in ("target_files", "alt_target_files"):
+            with self.subTest(key=key):
+                def zero(d, k=key):
+                    f = d / SUB / "manifest.json"
+                    man = json.loads(f.read_text())
+                    man[k][0]["sha256"] = "0" * 64
+                    f.write_text(json.dumps(man))
+                self.fails(zero, f"{SUB}/manifest.json: {key} hash to")
+
+    def test_an_arm_with_no_texts_is_not_said_to_answer_alike(self):
+        d = self.kit.copy()
+        for arm in ARMS[1:]:
+            for rep in range(REPS):
+                (d / SUB / f"{arm}__rep{rep}.json").unlink()
+        v = self.kit.control(d)
+        self.assertEqual(v["verdict"], "fail")
+        self.assertFalse([x for x in v["reasons"] if "alike" in x or "answers every pilot prompt as" in x])
+        self.assertTrue([x for x in v["reasons"] if x.startswith("no pilot prompt has texts of both arms 1 and 2")])
+        self.assertTrue([x for x in v["reasons"] if x.startswith("no pilot prompt has texts of both ") and "-prob" in x])
+
     def test_each_prompts_text_is_the_same_in_an_arms_two_arm_runs(self):
         for arm in ARMS:
             with self.subTest(arm=arm):
                 def other(r):
                     r["rows"][1]["text_sha256"] = "0" * 64
-                self.fails(lambda d, a=arm: self.kit.edit(d, a, other, 1),
-                           f"{arm} {self.kit.tags[1]}: its text is not the same in the arm's {REPS} arm-runs, each from "
-                           f"a request KN1's rule would take")
+                d = self.kit.copy()
+                self.kit.edit(d, arm, other, 1)
+                v = self.kit.control(d)
+                key = f"{arm} {self.kit.tags[1]}"
+                self.assertEqual((v["verdict"], v["reproducibility"][key]), ("fail", "differs"))
+                self.assertIn(f"{key}: its text is not the same in the arm's {REPS} arm-runs, each from a request "
+                              f"KN1's rule would take", v["reasons"])
 
     def test_only_two_requests_kn1_would_take_show_a_text_that_differs(self):
         """Phase Q's section runs no phase only for a difference between two requests KN1's rule would take; a

@@ -707,6 +707,20 @@ class TheReportReadsTheRun(unittest.TestCase):
         self.assertTrue(probs and all(f"{self.arms[0]} rep0 prompt {self.t2}" in x for x in probs), probs)
         self.assertEqual(self.p2.returncode, 0, self.p2.stdout[-800:] + self.p2.stderr[-800:])
 
+    def test_the_runners_own_manifests_pass_the_fields_phase_n_compares(self):
+        # the report's expectations against what the runner writes, the square's and a retry round's
+        keys = ("arm_concurrency", "arm_ctx", "registered_tags", "arm_server_bin", "arm_target")
+        for where, arms, square_, block, rnd in (("sq1", self.arms, True, None, 0),
+                                                 (f"retry_{self.arms[0]}_rep0", self.arms[:1], False, 0, 1)):
+            man = json.loads((self.rundir / where / "manifest.json").read_text())
+            got = self.R.manifest_problems(man, where, arms, "8x8", square_, block, rnd)
+            with self.subTest(where=where):
+                for key in keys:
+                    self.assertFalse([x for x in got if f"manifest {key} is" in x], got)
+                    self.assertIn(key, man)
+                if not square_:
+                    self.assertFalse([x for x in got if "only_tags" in x], got)
+
     def test_a_row_that_does_not_count_is_retried_and_the_retry_counts_out_of_kn1(self):
         order = [json.loads(x)["tag"] for x in (ROOT / NP.PROMPTS).read_text().splitlines() if x.strip()]
         broken = json.loads((self.rundir / "sq1" / f"{self.arms[0]}__rep0.json").read_text())
@@ -848,7 +862,8 @@ class TheReportsGates(unittest.TestCase):
                 "crash_gate": ["bash", "bench/gpu_state.sh", "--expect-zeroed", man.get("offsets_zeroed")]}
         self.assertEqual(self.R.manifest_problems(good, "sq1", self.arms, "8x8", True), [])
         for key, val in (("q_design", None), ("q_round", 1), ("llama_trace", True), ("arm_env", {"x": {}}),
-                         ("schedule_seed", 1), ("arm_sampling", {}), ("temperature", 0.0), ("order_mode", "cyclic"),
+                         ("arm_concurrency", {}), ("arm_ctx", {}), ("registered_tags", []), ("arm_server_bin", {}),
+                         ("arm_target", {}), ("schedule_seed", 1), ("arm_sampling", {}), ("temperature", 0.0), ("order_mode", "cyclic"),
                          ("request_limits", {"all": 900}), ("schedule", [])):
             with self.subTest(key=key):
                 got = self.R.manifest_problems({**good, key: val}, "sq1", self.arms, "8x8", True)
@@ -857,8 +872,14 @@ class TheReportsGates(unittest.TestCase):
                       " ".join(self.R.manifest_problems({**good, "p_run": True}, "sq1", self.arms, "8x8", True)))
         self.assertIn("crash gate is ['x'], not the zeroed check",
                       " ".join(self.R.manifest_problems({**good, "crash_gate": ["x"]}, "sq1", self.arms, "8x8", True)))
-        retry = {**good, **self.R.manifest_want([ARMS[0]], "8x8", False, 2, 1)}
+        retry = {**good, **self.R.manifest_want([ARMS[0]], "8x8", False, 2, 1), "only_tags": [self.tags[0]],
+                 **{k: {ARMS[0]: good[k][ARMS[0]]} for k in ("arm_server_bin", "arm_target")}}
         self.assertEqual(self.R.manifest_problems(retry, "retry_x_rep2", [ARMS[0]], "8x8", False, 2, 1), [])
+        for tags in (None, [], ["no-such-tag"]):
+            with self.subTest(only_tags=tags):
+                got = self.R.manifest_problems({**retry, "only_tags": tags}, "retry_x_rep2", [ARMS[0]], "8x8",
+                                               False, 2, 1)
+                self.assertEqual(got, [f"retry_x_rep2 manifest only_tags is {tags!r}, not tags of the registered list"])
         self.assertTrue(self.R.manifest_problems(retry, "retry_x_rep2", [ARMS[0]], "8x8", False, 2, 2))
         # the whole run: the design, each manifest, the prompt file, the build and Qwen4's files
         with gate_patched(self.k, self.R, self.rundir), \
@@ -870,6 +891,18 @@ class TheReportsGates(unittest.TestCase):
             self.assertTrue(any("ran the prompt file of sha256 '0000" in x for x in self.R.material(d)))
         with unittest.mock.patch.object(self.R.q_plan(), "design", lambda: (_ for _ in ()).throw(SystemExit("x"))):
             self.assertEqual(self.R.material(d), ["the registered design cannot be read: x"])
+
+    def test_a_server_that_loaded_another_file_is_the_runs_material(self):
+        for what, key in (("the model", "model_path"), ("its MTP draft context", "mtp_draft_model")):
+            with self.subTest(what=what):
+                d = self.copy()
+                self.edit(d, ARMS[3], lambda r, k=key: r["servers"][0]["server_identity"].update(
+                    {k: "/elsewhere/other.gguf"}))
+                with gate_patched(self.k, self.R, self.rundir):
+                    why, material = self.R.gates(d, [])
+                said = f"its log names {what} '/elsewhere/other.gguf', not Qwen4's file"
+                self.assertEqual(sum(said in x for x in material), 1, material)
+                self.assertEqual(sum(said in x for x in why), 1, why)
 
     def test_the_crash_rule_and_the_material_reach_the_families(self):
         seen = {}
@@ -987,20 +1020,23 @@ class TheReportsGates(unittest.TestCase):
                  (ARMS[0], lambda r: r.pop("max_client_requests_in_flight"), "None requests in flight, not 1"),
                  (ARMS[0], lambda r: r.update(rows=[], max_client_requests_in_flight=1), "1 requests in flight, not 0"))
         man = json.loads((self.rundir / "sq1" / "manifest.json").read_text())
-        self.assertEqual(self.R.record_problems(self.rundir, man), [])
+        self.assertEqual(self.R.record_problems(self.rundir, man, []), [])
         # an arm-run that answered nothing had no request in flight: 0, not 1
         d = self.copy()
         self.edit(d, ARMS[0], lambda r: r.update(rows=[], max_client_requests_in_flight=0))
-        self.assertEqual(self.R.record_problems(d, man), [])
+        self.assertEqual(self.R.record_problems(d, man, []), [])
         for arm, fn, why in cases:
             with self.subTest(why=why):
                 d = self.copy()
                 self.edit(d, arm, fn)
-                got = self.R.record_problems(d, man)
-                self.assertTrue(any(why in x for x in got), got)
+                material: list[str] = []
+                got = self.R.record_problems(d, man, material)
+                # a server that loaded another file is the run's material, not one of the returned problems
+                self.assertEqual(bool(material), "its log names" in why, material)
+                self.assertTrue(any(why in x for x in got + material), (got, material))
         d = self.copy()
         self.R.record_path(d, "sq1", ARMS[0], 0).unlink()
-        self.assertIn(f"sq1 {ARMS[0]} rep0: it has no record", self.R.record_problems(d, man))
+        self.assertIn(f"sq1 {ARMS[0]} rep0: it has no record", self.R.record_problems(d, man, []))
 
     def test_the_same_directory_gives_the_same_bytes(self):
         with gate_patched(self.k, self.R, self.rundir), \

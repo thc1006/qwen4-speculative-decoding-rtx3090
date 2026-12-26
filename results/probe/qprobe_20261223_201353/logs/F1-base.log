@@ -1,0 +1,1294 @@
+0.00.082.676 I srv  llama_server: initializing ...
+0.00.082.690 I cmn  common_param: common_params_print_info: build 13296 (4897f0762) with GNU 14.2.0 for Linux x86_64
+0.00.082.691 I cmn  common_param: common_params_print_info: verbosity = 4 (adjust with the `-lv N` CLI arg)
+0.00.082.691 I cmn  common_param: device_info:
+0.00.165.834 I cmn  common_param:   - CUDA0   : NVIDIA GeForce RTX 3090 (24123 MiB, 23843 MiB free)
+0.00.165.846 I cmn  common_param:   - CPU     : 13th Gen Intel(R) Core(TM) i9-13900 (32033 MiB, 32033 MiB free)
+0.00.165.909 I cmn  common_param: system_info: n_threads = 8 (n_threads_batch = 8) / 12 | CUDA : ARCHS = 860 | USE_GRAPHS = 1 | FA_QUANTS = q4_0-q4_0,q8_0-q8_0,f16-f16,bf16-bf16,f8_e4m3-f8_e4m3 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX_VNNI = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | 
+0.00.165.943 I srv  init_listene: running without SSL
+0.00.166.019 I srv  init_listene: The UI is disabled
+0.00.166.021 I srv  init_listene: Use --ui/--no-ui (or deprecated --webui/--no-webui) to enable/disable
+0.00.166.039 I srv          init: using 11 threads for HTTP server
+0.00.166.078 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.167.817 I srv    load_model: loading model '/home/thc1006/dev/qwen4-speculative-decoding-rtx3090/models/UD-IQ4_XS-mtp1207/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
+0.00.167.819 I srv    load_model: local path '/home/thc1006/dev/qwen4-speculative-decoding-rtx3090/models/UD-IQ4_XS-mtp1207/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
+0.00.212.982 I llama_model_loader: additional 1 GGUFs metadata loaded.
+0.00.212.991 I llama_model_loader: loaded meta data with 70 key-value pairs and 912 tensors from /home/thc1006/dev/qwen4-speculative-decoding-rtx3090/models/UD-IQ4_XS-mtp1207/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf (version GGUF V3 (latest))
+0.00.212.996 I llama_model_loader: - tensor split  0:                    output.weight q6_K     [   2048, 248320,      1,      1 ]   397.85 MiB
+0.00.212.998 I llama_model_loader: - tensor split  0:            output_hc_down.weight q8_0     [   8192,    256,      1,      1 ]     2.12 MiB
+0.00.212.999 I llama_model_loader: - tensor split  0:            output_hc_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.212.999 I llama_model_loader: - tensor split  0:              output_hc_up.weight q8_0     [    256,   8192,      1,      1 ]     2.12 MiB
+0.00.213.000 I llama_model_loader: - tensor split  1:      per_layer_token_embd.weight iq4_nl   [    128, 160003584,      1,      1 ] 10986.57 MiB
+0.00.213.001 I llama_model_loader: - tensor split  0:                token_embd.weight q5_K     [   2048, 248320,      1,      1 ]   333.44 MiB
+0.00.213.002 I llama_model_loader: - tensor split  0:       blk.0.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.003 I llama_model_loader: - tensor split  0:       blk.0.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.004 I llama_model_loader: - tensor split  0:      blk.0.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.004 I llama_model_loader: - tensor split  0:       blk.0.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.005 I llama_model_loader: - tensor split  0:        blk.0.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.006 I llama_model_loader: - tensor split  0:  blk.0.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.006 I llama_model_loader: - tensor split  0:      blk.0.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.007 I llama_model_loader: - tensor split  0:         blk.0.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.008 I llama_model_loader: - tensor split  0:        blk.0.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.008 I llama_model_loader: - tensor split  0: blk.0.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.009 I llama_model_loader: - tensor split  0:        blk.0.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.009 I llama_model_loader: - tensor split  0:          blk.0.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.010 I llama_model_loader: - tensor split  0:  blk.0.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.011 I llama_model_loader: - tensor split  0:         blk.0.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.011 I llama_model_loader: - tensor split  0:           blk.0.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.012 I llama_model_loader: - tensor split  0:                      blk.0.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.012 I llama_model_loader: - tensor split  0:      blk.0.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.013 I llama_model_loader: - tensor split  0:          blk.0.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.014 I llama_model_loader: - tensor split  0:                blk.0.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.014 I llama_model_loader: - tensor split  0:            blk.0.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.015 I llama_model_loader: - tensor split  0:             blk.0.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.016 I llama_model_loader: - tensor split  0:       blk.1.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.016 I llama_model_loader: - tensor split  0:       blk.1.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.017 I llama_model_loader: - tensor split  0:      blk.1.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.018 I llama_model_loader: - tensor split  0:       blk.1.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.018 I llama_model_loader: - tensor split  0:        blk.1.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.019 I llama_model_loader: - tensor split  0:  blk.1.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.019 I llama_model_loader: - tensor split  0:      blk.1.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.020 I llama_model_loader: - tensor split  0:         blk.1.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.020 I llama_model_loader: - tensor split  0:        blk.1.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.021 I llama_model_loader: - tensor split  0: blk.1.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.022 I llama_model_loader: - tensor split  0:        blk.1.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.022 I llama_model_loader: - tensor split  0:          blk.1.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.023 I llama_model_loader: - tensor split  0:  blk.1.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.023 I llama_model_loader: - tensor split  0:         blk.1.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.024 I llama_model_loader: - tensor split  0:           blk.1.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.025 I llama_model_loader: - tensor split  0:          blk.1.ple_conv1d.weight f16      [      4,   8192,      1,      1 ]     0.06 MiB
+0.00.213.025 I llama_model_loader: - tensor split  0:             blk.1.ple_key.weight bf16     [   2048,   8192,      1,      1 ]    32.00 MiB
+0.00.213.026 I llama_model_loader: - tensor split  0:       blk.1.ple_norm_conv.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.027 I llama_model_loader: - tensor split  0:        blk.1.ple_norm_key.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.027 I llama_model_loader: - tensor split  0:      blk.1.ple_norm_query.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.028 I llama_model_loader: - tensor split  0:           blk.1.ple_value.weight bf16     [   2048,   2048,      1,      1 ]     8.00 MiB
+0.00.213.028 I llama_model_loader: - tensor split  0:                      blk.1.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.029 I llama_model_loader: - tensor split  0:      blk.1.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.029 I llama_model_loader: - tensor split  0:          blk.1.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.039 I llama_model_loader: - tensor split  0:                blk.1.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.040 I llama_model_loader: - tensor split  0:            blk.1.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.040 I llama_model_loader: - tensor split  0:             blk.1.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.041 I llama_model_loader: - tensor split  0:       blk.2.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.042 I llama_model_loader: - tensor split  0:       blk.2.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.043 I llama_model_loader: - tensor split  0:      blk.2.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.043 I llama_model_loader: - tensor split  0:       blk.2.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.044 I llama_model_loader: - tensor split  0:        blk.2.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.044 I llama_model_loader: - tensor split  0:  blk.2.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.045 I llama_model_loader: - tensor split  0:      blk.2.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.046 I llama_model_loader: - tensor split  0:         blk.2.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.046 I llama_model_loader: - tensor split  0:        blk.2.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.047 I llama_model_loader: - tensor split  0: blk.2.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.047 I llama_model_loader: - tensor split  0:        blk.2.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.048 I llama_model_loader: - tensor split  0:          blk.2.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.049 I llama_model_loader: - tensor split  0:  blk.2.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.049 I llama_model_loader: - tensor split  0:         blk.2.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.050 I llama_model_loader: - tensor split  0:           blk.2.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.050 I llama_model_loader: - tensor split  0:                      blk.2.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.051 I llama_model_loader: - tensor split  0:      blk.2.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.051 I llama_model_loader: - tensor split  0:          blk.2.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.052 I llama_model_loader: - tensor split  0:                blk.2.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.053 I llama_model_loader: - tensor split  0:            blk.2.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.053 I llama_model_loader: - tensor split  0:             blk.2.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.054 I llama_model_loader: - tensor split  0:              blk.3.attn_k.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.054 I llama_model_loader: - tensor split  0:         blk.3.attn_k_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.055 I llama_model_loader: - tensor split  0:         blk.3.attn_output.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.056 I llama_model_loader: - tensor split  0:              blk.3.attn_q.weight q8_0     [   2048,   8192,      1,      1 ]    17.00 MiB
+0.00.213.056 I llama_model_loader: - tensor split  0:         blk.3.attn_q_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.057 I llama_model_loader: - tensor split  0:              blk.3.attn_v.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.057 I llama_model_loader: - tensor split  0:       blk.3.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.058 I llama_model_loader: - tensor split  0:      blk.3.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.059 I llama_model_loader: - tensor split  0:       blk.3.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.059 I llama_model_loader: - tensor split  0:        blk.3.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.060 I llama_model_loader: - tensor split  0:  blk.3.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.060 I llama_model_loader: - tensor split  0:      blk.3.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.061 I llama_model_loader: - tensor split  0:         blk.3.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.061 I llama_model_loader: - tensor split  0:        blk.3.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.062 I llama_model_loader: - tensor split  0: blk.3.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.063 I llama_model_loader: - tensor split  0:        blk.3.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.063 I llama_model_loader: - tensor split  0:          blk.3.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.064 I llama_model_loader: - tensor split  0:  blk.3.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.064 I llama_model_loader: - tensor split  0:         blk.3.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.065 I llama_model_loader: - tensor split  0:           blk.3.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.065 I llama_model_loader: - tensor split  0:      blk.3.indexer.k_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.066 I llama_model_loader: - tensor split  0:      blk.3.indexer.k_proj.weight bf16     [   2048,    128,      1,      1 ]     0.50 MiB
+0.00.213.067 I llama_model_loader: - tensor split  0:      blk.3.indexer.q_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.067 I llama_model_loader: - tensor split  0:      blk.3.indexer.q_proj.weight bf16     [   2048,    512,      1,      1 ]     2.00 MiB
+0.00.213.068 I llama_model_loader: - tensor split  0:       blk.4.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.069 I llama_model_loader: - tensor split  0:       blk.4.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.069 I llama_model_loader: - tensor split  0:      blk.4.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.070 I llama_model_loader: - tensor split  0:       blk.4.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.070 I llama_model_loader: - tensor split  0:        blk.4.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.071 I llama_model_loader: - tensor split  0:  blk.4.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.071 I llama_model_loader: - tensor split  0:      blk.4.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.072 I llama_model_loader: - tensor split  0:         blk.4.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.073 I llama_model_loader: - tensor split  0:        blk.4.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.073 I llama_model_loader: - tensor split  0: blk.4.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.074 I llama_model_loader: - tensor split  0:        blk.4.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.074 I llama_model_loader: - tensor split  0:          blk.4.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.075 I llama_model_loader: - tensor split  0:  blk.4.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.075 I llama_model_loader: - tensor split  0:         blk.4.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.076 I llama_model_loader: - tensor split  0:           blk.4.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.076 I llama_model_loader: - tensor split  0:                      blk.4.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.077 I llama_model_loader: - tensor split  0:      blk.4.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.078 I llama_model_loader: - tensor split  0:          blk.4.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.078 I llama_model_loader: - tensor split  0:                blk.4.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.079 I llama_model_loader: - tensor split  0:            blk.4.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.079 I llama_model_loader: - tensor split  0:             blk.4.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.080 I llama_model_loader: - tensor split  0:       blk.5.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.081 I llama_model_loader: - tensor split  0:       blk.5.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.081 I llama_model_loader: - tensor split  0:      blk.5.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.082 I llama_model_loader: - tensor split  0:       blk.5.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.082 I llama_model_loader: - tensor split  0:        blk.5.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.083 I llama_model_loader: - tensor split  0:  blk.5.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.084 I llama_model_loader: - tensor split  0:      blk.5.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.084 I llama_model_loader: - tensor split  0:         blk.5.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.085 I llama_model_loader: - tensor split  0:        blk.5.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.085 I llama_model_loader: - tensor split  0: blk.5.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.086 I llama_model_loader: - tensor split  0:        blk.5.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.086 I llama_model_loader: - tensor split  0:          blk.5.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.087 I llama_model_loader: - tensor split  0:  blk.5.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.087 I llama_model_loader: - tensor split  0:         blk.5.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.088 I llama_model_loader: - tensor split  0:           blk.5.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.089 I llama_model_loader: - tensor split  0:                      blk.5.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.089 I llama_model_loader: - tensor split  0:      blk.5.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.090 I llama_model_loader: - tensor split  0:          blk.5.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.090 I llama_model_loader: - tensor split  0:                blk.5.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.091 I llama_model_loader: - tensor split  0:            blk.5.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.091 I llama_model_loader: - tensor split  0:             blk.5.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.092 I llama_model_loader: - tensor split  0:       blk.6.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.093 I llama_model_loader: - tensor split  0:       blk.6.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.093 I llama_model_loader: - tensor split  0:      blk.6.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.094 I llama_model_loader: - tensor split  0:       blk.6.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.094 I llama_model_loader: - tensor split  0:        blk.6.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.095 I llama_model_loader: - tensor split  0:  blk.6.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.095 I llama_model_loader: - tensor split  0:      blk.6.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.096 I llama_model_loader: - tensor split  0:         blk.6.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.097 I llama_model_loader: - tensor split  0:        blk.6.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.097 I llama_model_loader: - tensor split  0: blk.6.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.098 I llama_model_loader: - tensor split  0:        blk.6.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.098 I llama_model_loader: - tensor split  0:          blk.6.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.099 I llama_model_loader: - tensor split  0:  blk.6.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.099 I llama_model_loader: - tensor split  0:         blk.6.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.100 I llama_model_loader: - tensor split  0:           blk.6.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.100 I llama_model_loader: - tensor split  0:                      blk.6.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.101 I llama_model_loader: - tensor split  0:      blk.6.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.101 I llama_model_loader: - tensor split  0:          blk.6.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.102 I llama_model_loader: - tensor split  0:                blk.6.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.103 I llama_model_loader: - tensor split  0:            blk.6.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.103 I llama_model_loader: - tensor split  0:             blk.6.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.104 I llama_model_loader: - tensor split  0:              blk.7.attn_k.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.104 I llama_model_loader: - tensor split  0:         blk.7.attn_k_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.107 I llama_model_loader: - tensor split  0:         blk.7.attn_output.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.108 I llama_model_loader: - tensor split  0:              blk.7.attn_q.weight q8_0     [   2048,   8192,      1,      1 ]    17.00 MiB
+0.00.213.109 I llama_model_loader: - tensor split  0:         blk.7.attn_q_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.110 I llama_model_loader: - tensor split  0:              blk.7.attn_v.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.110 I llama_model_loader: - tensor split  0:       blk.7.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.111 I llama_model_loader: - tensor split  0:      blk.7.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.112 I llama_model_loader: - tensor split  0:       blk.7.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.112 I llama_model_loader: - tensor split  0:        blk.7.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.113 I llama_model_loader: - tensor split  0:  blk.7.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.113 I llama_model_loader: - tensor split  0:      blk.7.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.114 I llama_model_loader: - tensor split  0:         blk.7.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.114 I llama_model_loader: - tensor split  0:        blk.7.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.115 I llama_model_loader: - tensor split  0: blk.7.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.116 I llama_model_loader: - tensor split  0:        blk.7.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.116 I llama_model_loader: - tensor split  0:          blk.7.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.117 I llama_model_loader: - tensor split  0:  blk.7.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.117 I llama_model_loader: - tensor split  0:         blk.7.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.118 I llama_model_loader: - tensor split  0:           blk.7.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.118 I llama_model_loader: - tensor split  0:      blk.7.indexer.k_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.119 I llama_model_loader: - tensor split  0:      blk.7.indexer.k_proj.weight bf16     [   2048,    128,      1,      1 ]     0.50 MiB
+0.00.213.120 I llama_model_loader: - tensor split  0:      blk.7.indexer.q_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.120 I llama_model_loader: - tensor split  0:      blk.7.indexer.q_proj.weight bf16     [   2048,    512,      1,      1 ]     2.00 MiB
+0.00.213.121 I llama_model_loader: - tensor split  0:       blk.8.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.122 I llama_model_loader: - tensor split  0:       blk.8.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.122 I llama_model_loader: - tensor split  0:      blk.8.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.123 I llama_model_loader: - tensor split  0:       blk.8.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.123 I llama_model_loader: - tensor split  0:        blk.8.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.124 I llama_model_loader: - tensor split  0:  blk.8.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.124 I llama_model_loader: - tensor split  0:      blk.8.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.125 I llama_model_loader: - tensor split  0:         blk.8.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.125 I llama_model_loader: - tensor split  0:        blk.8.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.126 I llama_model_loader: - tensor split  0: blk.8.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.127 I llama_model_loader: - tensor split  0:        blk.8.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.127 I llama_model_loader: - tensor split  0:          blk.8.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.128 I llama_model_loader: - tensor split  0:  blk.8.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.128 I llama_model_loader: - tensor split  0:         blk.8.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.129 I llama_model_loader: - tensor split  0:           blk.8.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.129 I llama_model_loader: - tensor split  0:                      blk.8.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.130 I llama_model_loader: - tensor split  0:      blk.8.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.131 I llama_model_loader: - tensor split  0:          blk.8.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.131 I llama_model_loader: - tensor split  0:                blk.8.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.132 I llama_model_loader: - tensor split  0:            blk.8.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.132 I llama_model_loader: - tensor split  0:             blk.8.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.133 I llama_model_loader: - tensor split  0:       blk.9.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.139 I llama_model_loader: - tensor split  0:       blk.9.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.140 I llama_model_loader: - tensor split  0:      blk.9.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.140 I llama_model_loader: - tensor split  0:       blk.9.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.141 I llama_model_loader: - tensor split  0:        blk.9.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.142 I llama_model_loader: - tensor split  0:  blk.9.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.142 I llama_model_loader: - tensor split  0:      blk.9.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.143 I llama_model_loader: - tensor split  0:         blk.9.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.143 I llama_model_loader: - tensor split  0:        blk.9.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.144 I llama_model_loader: - tensor split  0: blk.9.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.144 I llama_model_loader: - tensor split  0:        blk.9.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.145 I llama_model_loader: - tensor split  0:          blk.9.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.146 I llama_model_loader: - tensor split  0:  blk.9.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.146 I llama_model_loader: - tensor split  0:         blk.9.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.147 I llama_model_loader: - tensor split  0:           blk.9.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.147 I llama_model_loader: - tensor split  0:                      blk.9.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.148 I llama_model_loader: - tensor split  0:      blk.9.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.148 I llama_model_loader: - tensor split  0:          blk.9.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.149 I llama_model_loader: - tensor split  0:                blk.9.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.149 I llama_model_loader: - tensor split  0:            blk.9.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.150 I llama_model_loader: - tensor split  0:             blk.9.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.151 I llama_model_loader: - tensor split  0:      blk.10.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.151 I llama_model_loader: - tensor split  0:      blk.10.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.152 I llama_model_loader: - tensor split  0:     blk.10.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.153 I llama_model_loader: - tensor split  0:      blk.10.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.153 I llama_model_loader: - tensor split  0:       blk.10.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.154 I llama_model_loader: - tensor split  0: blk.10.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.154 I llama_model_loader: - tensor split  0:     blk.10.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.155 I llama_model_loader: - tensor split  0:        blk.10.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.155 I llama_model_loader: - tensor split  0:       blk.10.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.156 I llama_model_loader: - tensor split  0: blk.10.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.157 I llama_model_loader: - tensor split  0:       blk.10.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.157 I llama_model_loader: - tensor split  0:         blk.10.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.158 I llama_model_loader: - tensor split  0: blk.10.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.158 I llama_model_loader: - tensor split  0:        blk.10.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.159 I llama_model_loader: - tensor split  0:          blk.10.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.159 I llama_model_loader: - tensor split  0:                     blk.10.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.160 I llama_model_loader: - tensor split  0:     blk.10.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.160 I llama_model_loader: - tensor split  0:         blk.10.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.161 I llama_model_loader: - tensor split  0:               blk.10.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.162 I llama_model_loader: - tensor split  0:           blk.10.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.162 I llama_model_loader: - tensor split  0:            blk.10.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.163 I llama_model_loader: - tensor split  0:             blk.11.attn_k.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.163 I llama_model_loader: - tensor split  0:        blk.11.attn_k_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.164 I llama_model_loader: - tensor split  0:        blk.11.attn_output.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.164 I llama_model_loader: - tensor split  0:             blk.11.attn_q.weight q8_0     [   2048,   8192,      1,      1 ]    17.00 MiB
+0.00.213.165 I llama_model_loader: - tensor split  0:        blk.11.attn_q_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.166 I llama_model_loader: - tensor split  0:             blk.11.attn_v.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.166 I llama_model_loader: - tensor split  0:      blk.11.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.167 I llama_model_loader: - tensor split  0:     blk.11.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.167 I llama_model_loader: - tensor split  0:      blk.11.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.168 I llama_model_loader: - tensor split  0:       blk.11.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.169 I llama_model_loader: - tensor split  0: blk.11.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.169 I llama_model_loader: - tensor split  0:     blk.11.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.170 I llama_model_loader: - tensor split  0:        blk.11.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.170 I llama_model_loader: - tensor split  0:       blk.11.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.171 I llama_model_loader: - tensor split  0: blk.11.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.171 I llama_model_loader: - tensor split  0:       blk.11.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.172 I llama_model_loader: - tensor split  0:         blk.11.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.172 I llama_model_loader: - tensor split  0: blk.11.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.173 I llama_model_loader: - tensor split  0:        blk.11.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.174 I llama_model_loader: - tensor split  0:          blk.11.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.174 I llama_model_loader: - tensor split  0:     blk.11.indexer.k_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.175 I llama_model_loader: - tensor split  0:     blk.11.indexer.k_proj.weight bf16     [   2048,    128,      1,      1 ]     0.50 MiB
+0.00.213.175 I llama_model_loader: - tensor split  0:     blk.11.indexer.q_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.176 I llama_model_loader: - tensor split  0:     blk.11.indexer.q_proj.weight bf16     [   2048,    512,      1,      1 ]     2.00 MiB
+0.00.213.177 I llama_model_loader: - tensor split  0:      blk.12.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.177 I llama_model_loader: - tensor split  0:      blk.12.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.178 I llama_model_loader: - tensor split  0:     blk.12.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.178 I llama_model_loader: - tensor split  0:      blk.12.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.179 I llama_model_loader: - tensor split  0:       blk.12.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.179 I llama_model_loader: - tensor split  0: blk.12.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.180 I llama_model_loader: - tensor split  0:     blk.12.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.180 I llama_model_loader: - tensor split  0:        blk.12.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.181 I llama_model_loader: - tensor split  0:       blk.12.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.182 I llama_model_loader: - tensor split  0: blk.12.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.182 I llama_model_loader: - tensor split  0:       blk.12.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.183 I llama_model_loader: - tensor split  0:         blk.12.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.183 I llama_model_loader: - tensor split  0: blk.12.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.184 I llama_model_loader: - tensor split  0:        blk.12.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.184 I llama_model_loader: - tensor split  0:          blk.12.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.185 I llama_model_loader: - tensor split  0:                     blk.12.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.185 I llama_model_loader: - tensor split  0:     blk.12.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.186 I llama_model_loader: - tensor split  0:         blk.12.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.186 I llama_model_loader: - tensor split  0:               blk.12.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.187 I llama_model_loader: - tensor split  0:           blk.12.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.188 I llama_model_loader: - tensor split  0:            blk.12.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.188 I llama_model_loader: - tensor split  0:      blk.13.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.189 I llama_model_loader: - tensor split  0:      blk.13.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.189 I llama_model_loader: - tensor split  0:     blk.13.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.190 I llama_model_loader: - tensor split  0:      blk.13.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.191 I llama_model_loader: - tensor split  0:       blk.13.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.191 I llama_model_loader: - tensor split  0: blk.13.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.192 I llama_model_loader: - tensor split  0:     blk.13.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.192 I llama_model_loader: - tensor split  0:        blk.13.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.193 I llama_model_loader: - tensor split  0:       blk.13.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.193 I llama_model_loader: - tensor split  0: blk.13.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.194 I llama_model_loader: - tensor split  0:       blk.13.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.194 I llama_model_loader: - tensor split  0:         blk.13.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.195 I llama_model_loader: - tensor split  0: blk.13.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.195 I llama_model_loader: - tensor split  0:        blk.13.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.196 I llama_model_loader: - tensor split  0:          blk.13.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.196 I llama_model_loader: - tensor split  0:                     blk.13.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.197 I llama_model_loader: - tensor split  0:     blk.13.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.198 I llama_model_loader: - tensor split  0:         blk.13.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.198 I llama_model_loader: - tensor split  0:               blk.13.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.199 I llama_model_loader: - tensor split  0:           blk.13.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.199 I llama_model_loader: - tensor split  0:            blk.13.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.200 I llama_model_loader: - tensor split  0:      blk.14.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.201 I llama_model_loader: - tensor split  0:      blk.14.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.201 I llama_model_loader: - tensor split  0:     blk.14.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.202 I llama_model_loader: - tensor split  0:      blk.14.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.202 I llama_model_loader: - tensor split  0:       blk.14.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.203 I llama_model_loader: - tensor split  0: blk.14.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.203 I llama_model_loader: - tensor split  0:     blk.14.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.204 I llama_model_loader: - tensor split  0:        blk.14.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.204 I llama_model_loader: - tensor split  0:       blk.14.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.205 I llama_model_loader: - tensor split  0: blk.14.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.206 I llama_model_loader: - tensor split  0:       blk.14.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.206 I llama_model_loader: - tensor split  0:         blk.14.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.207 I llama_model_loader: - tensor split  0: blk.14.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.207 I llama_model_loader: - tensor split  0:        blk.14.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.208 I llama_model_loader: - tensor split  0:          blk.14.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.208 I llama_model_loader: - tensor split  0:                     blk.14.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.209 I llama_model_loader: - tensor split  0:     blk.14.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.209 I llama_model_loader: - tensor split  0:         blk.14.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.210 I llama_model_loader: - tensor split  0:               blk.14.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.211 I llama_model_loader: - tensor split  0:           blk.14.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.211 I llama_model_loader: - tensor split  0:            blk.14.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.212 I llama_model_loader: - tensor split  0:             blk.15.attn_k.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.212 I llama_model_loader: - tensor split  0:        blk.15.attn_k_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.213 I llama_model_loader: - tensor split  0:        blk.15.attn_output.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.213 I llama_model_loader: - tensor split  0:             blk.15.attn_q.weight q8_0     [   2048,   8192,      1,      1 ]    17.00 MiB
+0.00.213.214 I llama_model_loader: - tensor split  0:        blk.15.attn_q_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.215 I llama_model_loader: - tensor split  0:             blk.15.attn_v.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.215 I llama_model_loader: - tensor split  0:      blk.15.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.216 I llama_model_loader: - tensor split  0:     blk.15.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.216 I llama_model_loader: - tensor split  0:      blk.15.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.217 I llama_model_loader: - tensor split  0:       blk.15.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.218 I llama_model_loader: - tensor split  0: blk.15.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.218 I llama_model_loader: - tensor split  0:     blk.15.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.219 I llama_model_loader: - tensor split  0:        blk.15.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.219 I llama_model_loader: - tensor split  0:       blk.15.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.220 I llama_model_loader: - tensor split  0: blk.15.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.220 I llama_model_loader: - tensor split  0:       blk.15.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.221 I llama_model_loader: - tensor split  0:         blk.15.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.221 I llama_model_loader: - tensor split  0: blk.15.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.222 I llama_model_loader: - tensor split  0:        blk.15.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.222 I llama_model_loader: - tensor split  0:          blk.15.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.223 I llama_model_loader: - tensor split  0:     blk.15.indexer.k_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.224 I llama_model_loader: - tensor split  0:     blk.15.indexer.k_proj.weight bf16     [   2048,    128,      1,      1 ]     0.50 MiB
+0.00.213.224 I llama_model_loader: - tensor split  0:     blk.15.indexer.q_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.225 I llama_model_loader: - tensor split  0:     blk.15.indexer.q_proj.weight bf16     [   2048,    512,      1,      1 ]     2.00 MiB
+0.00.213.225 I llama_model_loader: - tensor split  0:      blk.16.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.226 I llama_model_loader: - tensor split  0:      blk.16.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.227 I llama_model_loader: - tensor split  0:     blk.16.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.227 I llama_model_loader: - tensor split  0:      blk.16.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.228 I llama_model_loader: - tensor split  0:       blk.16.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.228 I llama_model_loader: - tensor split  0: blk.16.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.229 I llama_model_loader: - tensor split  0:     blk.16.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.229 I llama_model_loader: - tensor split  0:        blk.16.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.230 I llama_model_loader: - tensor split  0:       blk.16.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.230 I llama_model_loader: - tensor split  0: blk.16.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.231 I llama_model_loader: - tensor split  0:       blk.16.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.232 I llama_model_loader: - tensor split  0:         blk.16.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.232 I llama_model_loader: - tensor split  0: blk.16.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.233 I llama_model_loader: - tensor split  0:        blk.16.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.233 I llama_model_loader: - tensor split  0:          blk.16.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.234 I llama_model_loader: - tensor split  0:                     blk.16.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.234 I llama_model_loader: - tensor split  0:     blk.16.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.235 I llama_model_loader: - tensor split  0:         blk.16.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.235 I llama_model_loader: - tensor split  0:               blk.16.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.236 I llama_model_loader: - tensor split  0:           blk.16.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.236 I llama_model_loader: - tensor split  0:            blk.16.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.237 I llama_model_loader: - tensor split  0:      blk.17.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.238 I llama_model_loader: - tensor split  0:      blk.17.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.238 I llama_model_loader: - tensor split  0:     blk.17.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.239 I llama_model_loader: - tensor split  0:      blk.17.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.239 I llama_model_loader: - tensor split  0:       blk.17.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.240 I llama_model_loader: - tensor split  0: blk.17.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.240 I llama_model_loader: - tensor split  0:     blk.17.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.241 I llama_model_loader: - tensor split  0:        blk.17.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.242 I llama_model_loader: - tensor split  0:       blk.17.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.242 I llama_model_loader: - tensor split  0: blk.17.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.243 I llama_model_loader: - tensor split  0:       blk.17.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.243 I llama_model_loader: - tensor split  0:         blk.17.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.244 I llama_model_loader: - tensor split  0: blk.17.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.244 I llama_model_loader: - tensor split  0:        blk.17.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.245 I llama_model_loader: - tensor split  0:          blk.17.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.245 I llama_model_loader: - tensor split  0:                     blk.17.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.246 I llama_model_loader: - tensor split  0:     blk.17.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.246 I llama_model_loader: - tensor split  0:         blk.17.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.247 I llama_model_loader: - tensor split  0:               blk.17.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.248 I llama_model_loader: - tensor split  0:           blk.17.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.248 I llama_model_loader: - tensor split  0:            blk.17.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.249 I llama_model_loader: - tensor split  0:      blk.18.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.249 I llama_model_loader: - tensor split  0:      blk.18.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.250 I llama_model_loader: - tensor split  0:     blk.18.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.251 I llama_model_loader: - tensor split  0:      blk.18.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.251 I llama_model_loader: - tensor split  0:       blk.18.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.252 I llama_model_loader: - tensor split  0: blk.18.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.252 I llama_model_loader: - tensor split  0:     blk.18.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.253 I llama_model_loader: - tensor split  0:        blk.18.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.253 I llama_model_loader: - tensor split  0:       blk.18.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.254 I llama_model_loader: - tensor split  0: blk.18.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.254 I llama_model_loader: - tensor split  0:       blk.18.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.255 I llama_model_loader: - tensor split  0:         blk.18.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.255 I llama_model_loader: - tensor split  0: blk.18.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.256 I llama_model_loader: - tensor split  0:        blk.18.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.256 I llama_model_loader: - tensor split  0:          blk.18.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.257 I llama_model_loader: - tensor split  0:                     blk.18.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.258 I llama_model_loader: - tensor split  0:     blk.18.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.258 I llama_model_loader: - tensor split  0:         blk.18.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.259 I llama_model_loader: - tensor split  0:               blk.18.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.259 I llama_model_loader: - tensor split  0:           blk.18.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.260 I llama_model_loader: - tensor split  0:            blk.18.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.260 I llama_model_loader: - tensor split  0:             blk.19.attn_k.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.261 I llama_model_loader: - tensor split  0:        blk.19.attn_k_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.262 I llama_model_loader: - tensor split  0:        blk.19.attn_output.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.262 I llama_model_loader: - tensor split  0:             blk.19.attn_q.weight q8_0     [   2048,   8192,      1,      1 ]    17.00 MiB
+0.00.213.263 I llama_model_loader: - tensor split  0:        blk.19.attn_q_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.263 I llama_model_loader: - tensor split  0:             blk.19.attn_v.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.264 I llama_model_loader: - tensor split  0:      blk.19.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.265 I llama_model_loader: - tensor split  0:     blk.19.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.265 I llama_model_loader: - tensor split  0:      blk.19.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.266 I llama_model_loader: - tensor split  0:       blk.19.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.266 I llama_model_loader: - tensor split  0: blk.19.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.267 I llama_model_loader: - tensor split  0:     blk.19.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.267 I llama_model_loader: - tensor split  0:        blk.19.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.268 I llama_model_loader: - tensor split  0:       blk.19.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.269 I llama_model_loader: - tensor split  0: blk.19.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.269 I llama_model_loader: - tensor split  0:       blk.19.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.270 I llama_model_loader: - tensor split  0:         blk.19.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.270 I llama_model_loader: - tensor split  0: blk.19.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.271 I llama_model_loader: - tensor split  0:        blk.19.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.271 I llama_model_loader: - tensor split  0:          blk.19.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.272 I llama_model_loader: - tensor split  0:     blk.19.indexer.k_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.272 I llama_model_loader: - tensor split  0:     blk.19.indexer.k_proj.weight bf16     [   2048,    128,      1,      1 ]     0.50 MiB
+0.00.213.273 I llama_model_loader: - tensor split  0:     blk.19.indexer.q_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.273 I llama_model_loader: - tensor split  0:     blk.19.indexer.q_proj.weight bf16     [   2048,    512,      1,      1 ]     2.00 MiB
+0.00.213.274 I llama_model_loader: - tensor split  0:      blk.20.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.275 I llama_model_loader: - tensor split  0:      blk.20.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.275 I llama_model_loader: - tensor split  0:     blk.20.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.276 I llama_model_loader: - tensor split  0:      blk.20.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.276 I llama_model_loader: - tensor split  0:       blk.20.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.277 I llama_model_loader: - tensor split  0: blk.20.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.277 I llama_model_loader: - tensor split  0:     blk.20.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.278 I llama_model_loader: - tensor split  0:        blk.20.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.279 I llama_model_loader: - tensor split  0:       blk.20.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.279 I llama_model_loader: - tensor split  0: blk.20.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.280 I llama_model_loader: - tensor split  0:       blk.20.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.280 I llama_model_loader: - tensor split  0:         blk.20.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.281 I llama_model_loader: - tensor split  0: blk.20.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.281 I llama_model_loader: - tensor split  0:        blk.20.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.282 I llama_model_loader: - tensor split  0:          blk.20.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.282 I llama_model_loader: - tensor split  0:                     blk.20.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.283 I llama_model_loader: - tensor split  0:     blk.20.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.283 I llama_model_loader: - tensor split  0:         blk.20.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.284 I llama_model_loader: - tensor split  0:               blk.20.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.285 I llama_model_loader: - tensor split  0:           blk.20.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.285 I llama_model_loader: - tensor split  0:            blk.20.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.286 I llama_model_loader: - tensor split  0:      blk.21.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.286 I llama_model_loader: - tensor split  0:      blk.21.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.287 I llama_model_loader: - tensor split  0:     blk.21.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.288 I llama_model_loader: - tensor split  0:      blk.21.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.288 I llama_model_loader: - tensor split  0:       blk.21.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.289 I llama_model_loader: - tensor split  0: blk.21.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.289 I llama_model_loader: - tensor split  0:     blk.21.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.290 I llama_model_loader: - tensor split  0:        blk.21.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.290 I llama_model_loader: - tensor split  0:       blk.21.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.291 I llama_model_loader: - tensor split  0: blk.21.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.291 I llama_model_loader: - tensor split  0:       blk.21.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.292 I llama_model_loader: - tensor split  0:         blk.21.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.293 I llama_model_loader: - tensor split  0: blk.21.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.293 I llama_model_loader: - tensor split  0:        blk.21.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.294 I llama_model_loader: - tensor split  0:          blk.21.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.294 I llama_model_loader: - tensor split  0:                     blk.21.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.295 I llama_model_loader: - tensor split  0:     blk.21.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.295 I llama_model_loader: - tensor split  0:         blk.21.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.296 I llama_model_loader: - tensor split  0:               blk.21.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.296 I llama_model_loader: - tensor split  0:           blk.21.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.297 I llama_model_loader: - tensor split  0:            blk.21.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.298 I llama_model_loader: - tensor split  0:      blk.22.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.298 I llama_model_loader: - tensor split  0:      blk.22.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.299 I llama_model_loader: - tensor split  0:     blk.22.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.299 I llama_model_loader: - tensor split  0:      blk.22.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.300 I llama_model_loader: - tensor split  0:       blk.22.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.301 I llama_model_loader: - tensor split  0: blk.22.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.301 I llama_model_loader: - tensor split  0:     blk.22.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.302 I llama_model_loader: - tensor split  0:        blk.22.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.302 I llama_model_loader: - tensor split  0:       blk.22.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.303 I llama_model_loader: - tensor split  0: blk.22.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.303 I llama_model_loader: - tensor split  0:       blk.22.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.304 I llama_model_loader: - tensor split  0:         blk.22.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.304 I llama_model_loader: - tensor split  0: blk.22.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.305 I llama_model_loader: - tensor split  0:        blk.22.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.306 I llama_model_loader: - tensor split  0:          blk.22.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.306 I llama_model_loader: - tensor split  0:                     blk.22.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.307 I llama_model_loader: - tensor split  0:     blk.22.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.307 I llama_model_loader: - tensor split  0:         blk.22.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.308 I llama_model_loader: - tensor split  0:               blk.22.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.308 I llama_model_loader: - tensor split  0:           blk.22.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.309 I llama_model_loader: - tensor split  0:            blk.22.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.309 I llama_model_loader: - tensor split  0:             blk.23.attn_k.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.310 I llama_model_loader: - tensor split  0:        blk.23.attn_k_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.311 I llama_model_loader: - tensor split  0:        blk.23.attn_output.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.311 I llama_model_loader: - tensor split  0:             blk.23.attn_q.weight q8_0     [   2048,   8192,      1,      1 ]    17.00 MiB
+0.00.213.312 I llama_model_loader: - tensor split  0:        blk.23.attn_q_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.312 I llama_model_loader: - tensor split  0:             blk.23.attn_v.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.313 I llama_model_loader: - tensor split  0:      blk.23.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.314 I llama_model_loader: - tensor split  0:     blk.23.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.314 I llama_model_loader: - tensor split  0:      blk.23.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.315 I llama_model_loader: - tensor split  0:       blk.23.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.315 I llama_model_loader: - tensor split  0: blk.23.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.316 I llama_model_loader: - tensor split  0:     blk.23.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.316 I llama_model_loader: - tensor split  0:        blk.23.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.317 I llama_model_loader: - tensor split  0:       blk.23.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.317 I llama_model_loader: - tensor split  0: blk.23.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.318 I llama_model_loader: - tensor split  0:       blk.23.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.318 I llama_model_loader: - tensor split  0:         blk.23.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.319 I llama_model_loader: - tensor split  0: blk.23.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.319 I llama_model_loader: - tensor split  0:        blk.23.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.320 I llama_model_loader: - tensor split  0:          blk.23.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.321 I llama_model_loader: - tensor split  0:     blk.23.indexer.k_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.321 I llama_model_loader: - tensor split  0:     blk.23.indexer.k_proj.weight bf16     [   2048,    128,      1,      1 ]     0.50 MiB
+0.00.213.322 I llama_model_loader: - tensor split  0:     blk.23.indexer.q_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.322 I llama_model_loader: - tensor split  0:     blk.23.indexer.q_proj.weight bf16     [   2048,    512,      1,      1 ]     2.00 MiB
+0.00.213.323 I llama_model_loader: - tensor split  0:      blk.24.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.324 I llama_model_loader: - tensor split  0:      blk.24.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.324 I llama_model_loader: - tensor split  0:     blk.24.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.325 I llama_model_loader: - tensor split  0:      blk.24.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.325 I llama_model_loader: - tensor split  0:       blk.24.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.326 I llama_model_loader: - tensor split  0: blk.24.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.326 I llama_model_loader: - tensor split  0:     blk.24.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.327 I llama_model_loader: - tensor split  0:        blk.24.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.327 I llama_model_loader: - tensor split  0:       blk.24.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.328 I llama_model_loader: - tensor split  0: blk.24.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.329 I llama_model_loader: - tensor split  0:       blk.24.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.329 I llama_model_loader: - tensor split  0:         blk.24.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.330 I llama_model_loader: - tensor split  0: blk.24.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.330 I llama_model_loader: - tensor split  0:        blk.24.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.331 I llama_model_loader: - tensor split  0:          blk.24.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.331 I llama_model_loader: - tensor split  0:                     blk.24.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.332 I llama_model_loader: - tensor split  0:     blk.24.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.332 I llama_model_loader: - tensor split  0:         blk.24.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.333 I llama_model_loader: - tensor split  0:               blk.24.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.333 I llama_model_loader: - tensor split  0:           blk.24.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.334 I llama_model_loader: - tensor split  0:            blk.24.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.335 I llama_model_loader: - tensor split  0:      blk.25.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.335 I llama_model_loader: - tensor split  0:      blk.25.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.336 I llama_model_loader: - tensor split  0:     blk.25.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.336 I llama_model_loader: - tensor split  0:      blk.25.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.337 I llama_model_loader: - tensor split  0:       blk.25.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.338 I llama_model_loader: - tensor split  0: blk.25.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.338 I llama_model_loader: - tensor split  0:     blk.25.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.362 I llama_model_loader: - tensor split  0:        blk.25.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.365 I llama_model_loader: - tensor split  0:       blk.25.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.366 I llama_model_loader: - tensor split  0: blk.25.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.367 I llama_model_loader: - tensor split  0:       blk.25.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.367 I llama_model_loader: - tensor split  0:         blk.25.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.368 I llama_model_loader: - tensor split  0: blk.25.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.369 I llama_model_loader: - tensor split  0:        blk.25.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.369 I llama_model_loader: - tensor split  0:          blk.25.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.370 I llama_model_loader: - tensor split  0:                     blk.25.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.370 I llama_model_loader: - tensor split  0:     blk.25.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.371 I llama_model_loader: - tensor split  0:         blk.25.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.371 I llama_model_loader: - tensor split  0:               blk.25.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.372 I llama_model_loader: - tensor split  0:           blk.25.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.373 I llama_model_loader: - tensor split  0:            blk.25.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.373 I llama_model_loader: - tensor split  0:      blk.26.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.374 I llama_model_loader: - tensor split  0:      blk.26.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.375 I llama_model_loader: - tensor split  0:     blk.26.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.375 I llama_model_loader: - tensor split  0:      blk.26.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.376 I llama_model_loader: - tensor split  0:       blk.26.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.376 I llama_model_loader: - tensor split  0: blk.26.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.377 I llama_model_loader: - tensor split  0:     blk.26.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.378 I llama_model_loader: - tensor split  0:        blk.26.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.378 I llama_model_loader: - tensor split  0:       blk.26.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.379 I llama_model_loader: - tensor split  0: blk.26.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.379 I llama_model_loader: - tensor split  0:       blk.26.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.380 I llama_model_loader: - tensor split  0:         blk.26.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.380 I llama_model_loader: - tensor split  0: blk.26.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.381 I llama_model_loader: - tensor split  0:        blk.26.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.381 I llama_model_loader: - tensor split  0:          blk.26.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.382 I llama_model_loader: - tensor split  0:                     blk.26.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.382 I llama_model_loader: - tensor split  0:     blk.26.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.383 I llama_model_loader: - tensor split  0:         blk.26.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.384 I llama_model_loader: - tensor split  0:               blk.26.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.384 I llama_model_loader: - tensor split  0:           blk.26.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.385 I llama_model_loader: - tensor split  0:            blk.26.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.385 I llama_model_loader: - tensor split  0:             blk.27.attn_k.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.386 I llama_model_loader: - tensor split  0:        blk.27.attn_k_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.386 I llama_model_loader: - tensor split  0:        blk.27.attn_output.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.387 I llama_model_loader: - tensor split  0:             blk.27.attn_q.weight q8_0     [   2048,   8192,      1,      1 ]    17.00 MiB
+0.00.213.388 I llama_model_loader: - tensor split  0:        blk.27.attn_q_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.388 I llama_model_loader: - tensor split  0:             blk.27.attn_v.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.389 I llama_model_loader: - tensor split  0:      blk.27.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.389 I llama_model_loader: - tensor split  0:     blk.27.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.390 I llama_model_loader: - tensor split  0:      blk.27.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.391 I llama_model_loader: - tensor split  0:       blk.27.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.391 I llama_model_loader: - tensor split  0: blk.27.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.392 I llama_model_loader: - tensor split  0:     blk.27.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.392 I llama_model_loader: - tensor split  0:        blk.27.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.393 I llama_model_loader: - tensor split  0:       blk.27.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.393 I llama_model_loader: - tensor split  0: blk.27.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.394 I llama_model_loader: - tensor split  0:       blk.27.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.395 I llama_model_loader: - tensor split  0:         blk.27.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.395 I llama_model_loader: - tensor split  0: blk.27.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.396 I llama_model_loader: - tensor split  0:        blk.27.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.396 I llama_model_loader: - tensor split  0:          blk.27.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.397 I llama_model_loader: - tensor split  0:     blk.27.indexer.k_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.397 I llama_model_loader: - tensor split  0:     blk.27.indexer.k_proj.weight bf16     [   2048,    128,      1,      1 ]     0.50 MiB
+0.00.213.398 I llama_model_loader: - tensor split  0:     blk.27.indexer.q_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.398 I llama_model_loader: - tensor split  0:     blk.27.indexer.q_proj.weight bf16     [   2048,    512,      1,      1 ]     2.00 MiB
+0.00.213.399 I llama_model_loader: - tensor split  0:      blk.28.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.400 I llama_model_loader: - tensor split  0:      blk.28.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.400 I llama_model_loader: - tensor split  0:     blk.28.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.401 I llama_model_loader: - tensor split  0:      blk.28.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.401 I llama_model_loader: - tensor split  0:       blk.28.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.402 I llama_model_loader: - tensor split  0: blk.28.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.402 I llama_model_loader: - tensor split  0:     blk.28.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.403 I llama_model_loader: - tensor split  0:        blk.28.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.404 I llama_model_loader: - tensor split  0:       blk.28.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.404 I llama_model_loader: - tensor split  0: blk.28.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.405 I llama_model_loader: - tensor split  0:       blk.28.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.405 I llama_model_loader: - tensor split  0:         blk.28.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.406 I llama_model_loader: - tensor split  0: blk.28.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.406 I llama_model_loader: - tensor split  0:        blk.28.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.407 I llama_model_loader: - tensor split  0:          blk.28.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.407 I llama_model_loader: - tensor split  0:                     blk.28.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.408 I llama_model_loader: - tensor split  0:     blk.28.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.408 I llama_model_loader: - tensor split  0:         blk.28.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.409 I llama_model_loader: - tensor split  0:               blk.28.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.410 I llama_model_loader: - tensor split  0:           blk.28.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.410 I llama_model_loader: - tensor split  0:            blk.28.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.411 I llama_model_loader: - tensor split  0:      blk.29.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.411 I llama_model_loader: - tensor split  0:      blk.29.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.412 I llama_model_loader: - tensor split  0:     blk.29.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.413 I llama_model_loader: - tensor split  0:      blk.29.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.413 I llama_model_loader: - tensor split  0:       blk.29.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.414 I llama_model_loader: - tensor split  0: blk.29.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.414 I llama_model_loader: - tensor split  0:     blk.29.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.415 I llama_model_loader: - tensor split  0:        blk.29.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.415 I llama_model_loader: - tensor split  0:       blk.29.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.416 I llama_model_loader: - tensor split  0: blk.29.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.416 I llama_model_loader: - tensor split  0:       blk.29.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.417 I llama_model_loader: - tensor split  0:         blk.29.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.417 I llama_model_loader: - tensor split  0: blk.29.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.418 I llama_model_loader: - tensor split  0:        blk.29.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.419 I llama_model_loader: - tensor split  0:          blk.29.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.419 I llama_model_loader: - tensor split  0:                     blk.29.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.420 I llama_model_loader: - tensor split  0:     blk.29.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.420 I llama_model_loader: - tensor split  0:         blk.29.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.421 I llama_model_loader: - tensor split  0:               blk.29.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.421 I llama_model_loader: - tensor split  0:           blk.29.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.422 I llama_model_loader: - tensor split  0:            blk.29.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.423 I llama_model_loader: - tensor split  0:      blk.30.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.423 I llama_model_loader: - tensor split  0:      blk.30.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.424 I llama_model_loader: - tensor split  0:     blk.30.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.424 I llama_model_loader: - tensor split  0:      blk.30.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.425 I llama_model_loader: - tensor split  0:       blk.30.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.425 I llama_model_loader: - tensor split  0: blk.30.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.426 I llama_model_loader: - tensor split  0:     blk.30.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.427 I llama_model_loader: - tensor split  0:        blk.30.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.427 I llama_model_loader: - tensor split  0:       blk.30.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.428 I llama_model_loader: - tensor split  0: blk.30.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.428 I llama_model_loader: - tensor split  0:       blk.30.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.429 I llama_model_loader: - tensor split  0:         blk.30.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.429 I llama_model_loader: - tensor split  0: blk.30.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.430 I llama_model_loader: - tensor split  0:        blk.30.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.430 I llama_model_loader: - tensor split  0:          blk.30.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.431 I llama_model_loader: - tensor split  0:                     blk.30.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.432 I llama_model_loader: - tensor split  0:     blk.30.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.432 I llama_model_loader: - tensor split  0:         blk.30.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.433 I llama_model_loader: - tensor split  0:               blk.30.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.433 I llama_model_loader: - tensor split  0:           blk.30.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.434 I llama_model_loader: - tensor split  0:            blk.30.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.434 I llama_model_loader: - tensor split  0:             blk.31.attn_k.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.435 I llama_model_loader: - tensor split  0:        blk.31.attn_k_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.436 I llama_model_loader: - tensor split  0:        blk.31.attn_output.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.436 I llama_model_loader: - tensor split  0:             blk.31.attn_q.weight q8_0     [   2048,   8192,      1,      1 ]    17.00 MiB
+0.00.213.437 I llama_model_loader: - tensor split  0:        blk.31.attn_q_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.437 I llama_model_loader: - tensor split  0:             blk.31.attn_v.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.438 I llama_model_loader: - tensor split  0:      blk.31.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.439 I llama_model_loader: - tensor split  0:     blk.31.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.439 I llama_model_loader: - tensor split  0:      blk.31.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.440 I llama_model_loader: - tensor split  0:       blk.31.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.440 I llama_model_loader: - tensor split  0: blk.31.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.441 I llama_model_loader: - tensor split  0:     blk.31.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.441 I llama_model_loader: - tensor split  0:        blk.31.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.442 I llama_model_loader: - tensor split  0:       blk.31.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.442 I llama_model_loader: - tensor split  0: blk.31.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.443 I llama_model_loader: - tensor split  0:       blk.31.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.444 I llama_model_loader: - tensor split  0:         blk.31.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.444 I llama_model_loader: - tensor split  0: blk.31.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.445 I llama_model_loader: - tensor split  0:        blk.31.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.445 I llama_model_loader: - tensor split  0:          blk.31.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.446 I llama_model_loader: - tensor split  0:     blk.31.indexer.k_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.446 I llama_model_loader: - tensor split  0:     blk.31.indexer.k_proj.weight bf16     [   2048,    128,      1,      1 ]     0.50 MiB
+0.00.213.447 I llama_model_loader: - tensor split  0:     blk.31.indexer.q_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.447 I llama_model_loader: - tensor split  0:     blk.31.indexer.q_proj.weight bf16     [   2048,    512,      1,      1 ]     2.00 MiB
+0.00.213.448 I llama_model_loader: - tensor split  0:      blk.32.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.449 I llama_model_loader: - tensor split  0:      blk.32.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.449 I llama_model_loader: - tensor split  0:     blk.32.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.450 I llama_model_loader: - tensor split  0:      blk.32.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.450 I llama_model_loader: - tensor split  0:       blk.32.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.451 I llama_model_loader: - tensor split  0: blk.32.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.451 I llama_model_loader: - tensor split  0:     blk.32.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.452 I llama_model_loader: - tensor split  0:        blk.32.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.453 I llama_model_loader: - tensor split  0:       blk.32.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.453 I llama_model_loader: - tensor split  0: blk.32.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.454 I llama_model_loader: - tensor split  0:       blk.32.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.886 I llama_model_loader: - tensor split  0:         blk.32.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.891 I llama_model_loader: - tensor split  0: blk.32.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.892 I llama_model_loader: - tensor split  0:        blk.32.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.893 I llama_model_loader: - tensor split  0:          blk.32.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.894 I llama_model_loader: - tensor split  0:                     blk.32.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.894 I llama_model_loader: - tensor split  0:     blk.32.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.895 I llama_model_loader: - tensor split  0:         blk.32.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.896 I llama_model_loader: - tensor split  0:               blk.32.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.896 I llama_model_loader: - tensor split  0:           blk.32.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.897 I llama_model_loader: - tensor split  0:            blk.32.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.898 I llama_model_loader: - tensor split  0:      blk.33.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.899 I llama_model_loader: - tensor split  0:      blk.33.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.900 I llama_model_loader: - tensor split  0:     blk.33.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.900 I llama_model_loader: - tensor split  0:      blk.33.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.901 I llama_model_loader: - tensor split  0:       blk.33.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.902 I llama_model_loader: - tensor split  0: blk.33.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.902 I llama_model_loader: - tensor split  0:     blk.33.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.903 I llama_model_loader: - tensor split  0:        blk.33.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.904 I llama_model_loader: - tensor split  0:       blk.33.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.904 I llama_model_loader: - tensor split  0: blk.33.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.905 I llama_model_loader: - tensor split  0:       blk.33.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.905 I llama_model_loader: - tensor split  0:         blk.33.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.906 I llama_model_loader: - tensor split  0: blk.33.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.907 I llama_model_loader: - tensor split  0:        blk.33.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.907 I llama_model_loader: - tensor split  0:          blk.33.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.908 I llama_model_loader: - tensor split  0:                     blk.33.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.908 I llama_model_loader: - tensor split  0:     blk.33.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.909 I llama_model_loader: - tensor split  0:         blk.33.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.909 I llama_model_loader: - tensor split  0:               blk.33.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.910 I llama_model_loader: - tensor split  0:           blk.33.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.911 I llama_model_loader: - tensor split  0:            blk.33.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.911 I llama_model_loader: - tensor split  0:      blk.34.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.912 I llama_model_loader: - tensor split  0:      blk.34.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.913 I llama_model_loader: - tensor split  0:     blk.34.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.913 I llama_model_loader: - tensor split  0:      blk.34.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.914 I llama_model_loader: - tensor split  0:       blk.34.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.914 I llama_model_loader: - tensor split  0: blk.34.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.915 I llama_model_loader: - tensor split  0:     blk.34.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.916 I llama_model_loader: - tensor split  0:        blk.34.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.916 I llama_model_loader: - tensor split  0:       blk.34.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.917 I llama_model_loader: - tensor split  0: blk.34.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.917 I llama_model_loader: - tensor split  0:       blk.34.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.918 I llama_model_loader: - tensor split  0:         blk.34.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.918 I llama_model_loader: - tensor split  0: blk.34.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.919 I llama_model_loader: - tensor split  0:        blk.34.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.919 I llama_model_loader: - tensor split  0:          blk.34.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.920 I llama_model_loader: - tensor split  0:                     blk.34.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.920 I llama_model_loader: - tensor split  0:     blk.34.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.921 I llama_model_loader: - tensor split  0:         blk.34.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.922 I llama_model_loader: - tensor split  0:               blk.34.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.922 I llama_model_loader: - tensor split  0:           blk.34.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.923 I llama_model_loader: - tensor split  0:            blk.34.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.923 I llama_model_loader: - tensor split  0:             blk.35.attn_k.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.924 I llama_model_loader: - tensor split  0:        blk.35.attn_k_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.925 I llama_model_loader: - tensor split  0:        blk.35.attn_output.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.925 I llama_model_loader: - tensor split  0:             blk.35.attn_q.weight q8_0     [   2048,   8192,      1,      1 ]    17.00 MiB
+0.00.213.926 I llama_model_loader: - tensor split  0:        blk.35.attn_q_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.926 I llama_model_loader: - tensor split  0:             blk.35.attn_v.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.927 I llama_model_loader: - tensor split  0:      blk.35.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.928 I llama_model_loader: - tensor split  0:     blk.35.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.928 I llama_model_loader: - tensor split  0:      blk.35.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.929 I llama_model_loader: - tensor split  0:       blk.35.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.929 I llama_model_loader: - tensor split  0: blk.35.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.930 I llama_model_loader: - tensor split  0:     blk.35.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.931 I llama_model_loader: - tensor split  0:        blk.35.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.931 I llama_model_loader: - tensor split  0:       blk.35.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.932 I llama_model_loader: - tensor split  0: blk.35.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.932 I llama_model_loader: - tensor split  0:       blk.35.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.933 I llama_model_loader: - tensor split  0:         blk.35.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.933 I llama_model_loader: - tensor split  0: blk.35.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.934 I llama_model_loader: - tensor split  0:        blk.35.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.934 I llama_model_loader: - tensor split  0:          blk.35.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.935 I llama_model_loader: - tensor split  0:     blk.35.indexer.k_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.936 I llama_model_loader: - tensor split  0:     blk.35.indexer.k_proj.weight bf16     [   2048,    128,      1,      1 ]     0.50 MiB
+0.00.213.936 I llama_model_loader: - tensor split  0:     blk.35.indexer.q_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.937 I llama_model_loader: - tensor split  0:     blk.35.indexer.q_proj.weight bf16     [   2048,    512,      1,      1 ]     2.00 MiB
+0.00.213.937 I llama_model_loader: - tensor split  0:      blk.36.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.938 I llama_model_loader: - tensor split  0:      blk.36.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.939 I llama_model_loader: - tensor split  0:     blk.36.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.939 I llama_model_loader: - tensor split  0:      blk.36.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.940 I llama_model_loader: - tensor split  0:       blk.36.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.940 I llama_model_loader: - tensor split  0: blk.36.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.941 I llama_model_loader: - tensor split  0:     blk.36.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.941 I llama_model_loader: - tensor split  0:        blk.36.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.942 I llama_model_loader: - tensor split  0:       blk.36.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.943 I llama_model_loader: - tensor split  0: blk.36.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.943 I llama_model_loader: - tensor split  0:       blk.36.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.944 I llama_model_loader: - tensor split  0:         blk.36.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.944 I llama_model_loader: - tensor split  0: blk.36.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.945 I llama_model_loader: - tensor split  0:        blk.36.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.945 I llama_model_loader: - tensor split  0:          blk.36.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.946 I llama_model_loader: - tensor split  0:                     blk.36.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.946 I llama_model_loader: - tensor split  0:     blk.36.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.947 I llama_model_loader: - tensor split  0:         blk.36.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.947 I llama_model_loader: - tensor split  0:               blk.36.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.948 I llama_model_loader: - tensor split  0:           blk.36.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.949 I llama_model_loader: - tensor split  0:            blk.36.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.949 I llama_model_loader: - tensor split  0:      blk.37.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.950 I llama_model_loader: - tensor split  0:      blk.37.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.951 I llama_model_loader: - tensor split  0:     blk.37.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.951 I llama_model_loader: - tensor split  0:      blk.37.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.952 I llama_model_loader: - tensor split  0:       blk.37.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.952 I llama_model_loader: - tensor split  0: blk.37.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.953 I llama_model_loader: - tensor split  0:     blk.37.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.953 I llama_model_loader: - tensor split  0:        blk.37.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.954 I llama_model_loader: - tensor split  0:       blk.37.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.954 I llama_model_loader: - tensor split  0: blk.37.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.955 I llama_model_loader: - tensor split  0:       blk.37.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.956 I llama_model_loader: - tensor split  0:         blk.37.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.956 I llama_model_loader: - tensor split  0: blk.37.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.957 I llama_model_loader: - tensor split  0:        blk.37.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.957 I llama_model_loader: - tensor split  0:          blk.37.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.958 I llama_model_loader: - tensor split  0:                     blk.37.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.958 I llama_model_loader: - tensor split  0:     blk.37.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.959 I llama_model_loader: - tensor split  0:         blk.37.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.960 I llama_model_loader: - tensor split  0:               blk.37.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.960 I llama_model_loader: - tensor split  0:           blk.37.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.961 I llama_model_loader: - tensor split  0:            blk.37.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.961 I llama_model_loader: - tensor split  0:      blk.38.attn_qkv_gate.weight q5_K     [   2048,  12288,      1,      1 ]    16.50 MiB
+0.00.213.962 I llama_model_loader: - tensor split  0:      blk.38.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.962 I llama_model_loader: - tensor split  0:     blk.38.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.963 I llama_model_loader: - tensor split  0:      blk.38.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.964 I llama_model_loader: - tensor split  0:       blk.38.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.964 I llama_model_loader: - tensor split  0: blk.38.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.965 I llama_model_loader: - tensor split  0:     blk.38.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.965 I llama_model_loader: - tensor split  0:        blk.38.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.966 I llama_model_loader: - tensor split  0:       blk.38.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.966 I llama_model_loader: - tensor split  0: blk.38.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.967 I llama_model_loader: - tensor split  0:       blk.38.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.967 I llama_model_loader: - tensor split  0:         blk.38.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.968 I llama_model_loader: - tensor split  0: blk.38.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.969 I llama_model_loader: - tensor split  0:        blk.38.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.969 I llama_model_loader: - tensor split  0:          blk.38.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.970 I llama_model_loader: - tensor split  0:                     blk.38.ssm_a f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.970 I llama_model_loader: - tensor split  0:     blk.38.ssm_beta_alpha.weight q8_0     [   2048,     64,      1,      1 ]     0.13 MiB
+0.00.213.971 I llama_model_loader: - tensor split  0:         blk.38.ssm_conv1d.weight f32      [      4,   8192,      1,      1 ]     0.12 MiB
+0.00.213.971 I llama_model_loader: - tensor split  0:               blk.38.ssm_dt.bias f32      [     32,      1,      1,      1 ]     0.00 MiB
+0.00.213.972 I llama_model_loader: - tensor split  0:           blk.38.ssm_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.972 I llama_model_loader: - tensor split  0:            blk.38.ssm_out.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.973 I llama_model_loader: - tensor split  0:             blk.39.attn_k.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.974 I llama_model_loader: - tensor split  0:        blk.39.attn_k_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.974 I llama_model_loader: - tensor split  0:        blk.39.attn_output.weight q8_0     [   4096,   2048,      1,      1 ]     8.50 MiB
+0.00.213.975 I llama_model_loader: - tensor split  0:             blk.39.attn_q.weight q8_0     [   2048,   8192,      1,      1 ]    17.00 MiB
+0.00.213.975 I llama_model_loader: - tensor split  0:        blk.39.attn_q_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.976 I llama_model_loader: - tensor split  0:             blk.39.attn_v.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.977 I llama_model_loader: - tensor split  0:      blk.39.ffn_down_exps.weight q4_K     [    512,   2048,    256,      1 ]   144.00 MiB
+0.00.213.977 I llama_model_loader: - tensor split  0:     blk.39.ffn_down_shexp.weight q8_0     [    512,   2048,      1,      1 ]     1.06 MiB
+0.00.213.978 I llama_model_loader: - tensor split  0:      blk.39.ffn_gate_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.978 I llama_model_loader: - tensor split  0:       blk.39.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.979 I llama_model_loader: - tensor split  0: blk.39.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.979 I llama_model_loader: - tensor split  0:     blk.39.ffn_gate_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.980 I llama_model_loader: - tensor split  0:        blk.39.ffn_up_exps.weight iq4_xs   [   2048,    512,    256,      1 ]   136.00 MiB
+0.00.213.981 I llama_model_loader: - tensor split  0:       blk.39.ffn_up_shexp.weight q8_0     [   2048,    512,      1,      1 ]     1.06 MiB
+0.00.213.981 I llama_model_loader: - tensor split  0: blk.39.hc_attn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.982 I llama_model_loader: - tensor split  0:       blk.39.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.982 I llama_model_loader: - tensor split  0:         blk.39.hc_attn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.983 I llama_model_loader: - tensor split  0: blk.39.hc_ffn_down_inject.weight q8_0     [   8192,    260,      1,      1 ]     2.16 MiB
+0.00.213.983 I llama_model_loader: - tensor split  0:        blk.39.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.984 I llama_model_loader: - tensor split  0:          blk.39.hc_ffn_up.weight q6_K     [    256,   8192,      1,      1 ]     1.64 MiB
+0.00.213.984 I llama_model_loader: - tensor split  0:     blk.39.indexer.k_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.985 I llama_model_loader: - tensor split  0:     blk.39.indexer.k_proj.weight bf16     [   2048,    128,      1,      1 ]     0.50 MiB
+0.00.213.986 I llama_model_loader: - tensor split  0:     blk.39.indexer.q_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.986 I llama_model_loader: - tensor split  0:     blk.39.indexer.q_proj.weight bf16     [   2048,    512,      1,      1 ]     2.00 MiB
+0.00.213.987 I llama_model_loader: - tensor split  0:             blk.40.attn_k.weight q5_K     [   2048,    512,      1,      1 ]     0.69 MiB
+0.00.213.987 I llama_model_loader: - tensor split  0:        blk.40.attn_k_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.988 I llama_model_loader: - tensor split  0:        blk.40.attn_output.weight q5_K     [   4096,   2048,      1,      1 ]     5.50 MiB
+0.00.213.989 I llama_model_loader: - tensor split  0:             blk.40.attn_q.weight q5_K     [   2048,   8192,      1,      1 ]    11.00 MiB
+0.00.213.989 I llama_model_loader: - tensor split  0:        blk.40.attn_q_norm.weight f32      [    256,      1,      1,      1 ]     0.00 MiB
+0.00.213.990 I llama_model_loader: - tensor split  0:             blk.40.attn_v.weight q5_K     [   2048,    512,      1,      1 ]     0.69 MiB
+0.00.213.990 I llama_model_loader: - tensor split  0:      blk.40.ffn_down_exps.weight q5_K     [    512,   2048,    256,      1 ]   176.00 MiB
+0.00.213.991 I llama_model_loader: - tensor split  0:     blk.40.ffn_down_shexp.weight q5_K     [    512,   2048,      1,      1 ]     0.69 MiB
+0.00.213.992 I llama_model_loader: - tensor split  0:      blk.40.ffn_gate_exps.weight q5_K     [   2048,    512,    256,      1 ]   176.00 MiB
+0.00.213.992 I llama_model_loader: - tensor split  0:       blk.40.ffn_gate_inp.weight f32      [   2048,    256,      1,      1 ]     2.00 MiB
+0.00.213.993 I llama_model_loader: - tensor split  0: blk.40.ffn_gate_inp_shexp.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.213.993 I llama_model_loader: - tensor split  0:     blk.40.ffn_gate_shexp.weight q5_K     [   2048,    512,      1,      1 ]     0.69 MiB
+0.00.213.994 I llama_model_loader: - tensor split  0:        blk.40.ffn_up_exps.weight q5_K     [   2048,    512,    256,      1 ]   176.00 MiB
+0.00.213.994 I llama_model_loader: - tensor split  0:       blk.40.ffn_up_shexp.weight q5_K     [   2048,    512,      1,      1 ]     0.69 MiB
+0.00.213.995 I llama_model_loader: - tensor split  0: blk.40.hc_attn_down_inject.weight q5_K     [   8192,    260,      1,      1 ]     1.40 MiB
+0.00.213.996 I llama_model_loader: - tensor split  0:       blk.40.hc_attn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.996 I llama_model_loader: - tensor split  0:         blk.40.hc_attn_up.weight q5_K     [    256,   8192,      1,      1 ]     1.38 MiB
+0.00.213.997 I llama_model_loader: - tensor split  0: blk.40.hc_ffn_down_inject.weight q5_K     [   8192,    260,      1,      1 ]     1.40 MiB
+0.00.213.997 I llama_model_loader: - tensor split  0:        blk.40.hc_ffn_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.213.998 I llama_model_loader: - tensor split  0:          blk.40.hc_ffn_up.weight q5_K     [    256,   8192,      1,      1 ]     1.38 MiB
+0.00.213.998 I llama_model_loader: - tensor split  0:     blk.40.indexer.k_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.213.999 I llama_model_loader: - tensor split  0:     blk.40.indexer.k_proj.weight bf16     [   2048,    128,      1,      1 ]     0.50 MiB
+0.00.214.000 I llama_model_loader: - tensor split  0:     blk.40.indexer.q_norm.weight f32      [    128,      1,      1,      1 ]     0.00 MiB
+0.00.214.000 I llama_model_loader: - tensor split  0:     blk.40.indexer.q_proj.weight bf16     [   2048,    512,      1,      1 ]     2.00 MiB
+0.00.214.001 I llama_model_loader: - tensor split  0:      blk.40.nextn.eh_proj.weight q5_K     [   4096,   2048,      1,      1 ]     5.50 MiB
+0.00.214.001 I llama_model_loader: - tensor split  0:        blk.40.nextn.enorm.weight f32      [   2048,      1,      1,      1 ]     0.01 MiB
+0.00.214.002 I llama_model_loader: - tensor split  0: blk.40.nextn.hc_head_down.weight q5_K     [   8192,    256,      1,      1 ]     1.38 MiB
+0.00.214.002 I llama_model_loader: - tensor split  0: blk.40.nextn.hc_head_norm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.214.003 I llama_model_loader: - tensor split  0:   blk.40.nextn.hc_head_up.weight q5_K     [    256,   8192,      1,      1 ]     1.38 MiB
+0.00.214.004 I llama_model_loader: - tensor split  0:        blk.40.nextn.hnorm.weight f32      [   8192,      1,      1,      1 ]     0.03 MiB
+0.00.214.008 I llama_model_loader: Dumping metadata keys/values. Note: KV overrides do not apply in this output.
+0.00.214.018 I llama_model_loader: - kv   0:                       general.architecture str              = qwen4exp
+0.00.214.019 I llama_model_loader: - kv   1:                               general.type str              = model
+0.00.214.020 I llama_model_loader: - kv   2:                     general.sampling.top_k i32              = 20
+0.00.214.024 I llama_model_loader: - kv   3:                     general.sampling.top_p f32              = 0.950000
+0.00.214.025 I llama_model_loader: - kv   4:                      general.sampling.temp f32              = 1.000000
+0.00.214.025 I llama_model_loader: - kv   5:                               general.name str              = Qwen4-35B-A3B
+0.00.214.025 I llama_model_loader: - kv   6:                         general.size_label str              = 256x23B
+0.00.214.026 I llama_model_loader: - kv   7:                            general.license str              = apache-2.0
+0.00.214.026 I llama_model_loader: - kv   8:                       general.quantized_by str              = Unsloth
+0.00.214.026 I llama_model_loader: - kv   9:                           general.repo_url str              = https://huggingface.co/unsloth
+0.00.214.029 I llama_model_loader: - kv  10:                               general.tags arr[str,1]       = ["unsloth"]
+0.00.214.029 I llama_model_loader: - kv  11:                       qwen4exp.block_count u32              = 41
+0.00.214.029 I llama_model_loader: - kv  12:                    qwen4exp.context_length u32              = 1048576
+0.00.214.030 I llama_model_loader: - kv  13:                  qwen4exp.embedding_length u32              = 2048
+0.00.214.030 I llama_model_loader: - kv  14:              qwen4exp.attention.head_count u32              = 16
+0.00.214.030 I llama_model_loader: - kv  15:           qwen4exp.attention.head_count_kv u32              = 2
+0.00.214.031 I llama_model_loader: - kv  16:           qwen4exp.rope.dimension_sections arr[i32,4]       = [11, 11, 10, 0]
+0.00.214.032 I llama_model_loader: - kv  17:                    qwen4exp.rope.freq_base f32              = 10000000.000000
+0.00.214.032 I llama_model_loader: - kv  18:  qwen4exp.attention.layer_norm_rms_epsilon f32              = 0.000001
+0.00.214.033 I llama_model_loader: - kv  19:                      qwen4exp.expert_count u32              = 256
+0.00.214.033 I llama_model_loader: - kv  20:                 qwen4exp.expert_used_count u32              = 8
+0.00.214.033 I llama_model_loader: - kv  21:              qwen4exp.attention.key_length u32              = 256
+0.00.214.033 I llama_model_loader: - kv  22:            qwen4exp.attention.value_length u32              = 256
+0.00.214.034 I llama_model_loader: - kv  23:        qwen4exp.expert_feed_forward_length u32              = 512
+0.00.214.034 I llama_model_loader: - kv  24: qwen4exp.expert_shared_feed_forward_length u32              = 512
+0.00.214.034 I llama_model_loader: - kv  25:              qwen4exp.nextn_predict_layers u32              = 1
+0.00.214.034 I llama_model_loader: - kv  26:                   qwen4exp.ssm.conv_kernel u32              = 4
+0.00.214.035 I llama_model_loader: - kv  27:                    qwen4exp.ssm.state_size u32              = 128
+0.00.214.035 I llama_model_loader: - kv  28:                   qwen4exp.ssm.group_count u32              = 16
+0.00.214.035 I llama_model_loader: - kv  29:                qwen4exp.ssm.time_step_rank u32              = 32
+0.00.214.035 I llama_model_loader: - kv  30:                    qwen4exp.ssm.inner_size u32              = 4096
+0.00.214.036 I llama_model_loader: - kv  31:        qwen4exp.attention.recurrent_layers arr[bool,41]     = [true, true, true, false, true, true,...
+0.00.214.037 I llama_model_loader: - kv  32:           qwen4exp.full_attention_interval u32              = 4
+0.00.214.037 I llama_model_loader: - kv  33:              qwen4exp.rope.dimension_count u32              = 64
+0.00.214.037 I llama_model_loader: - kv  34:            qwen4exp.hyper_connection.count u32              = 4
+0.00.214.038 I llama_model_loader: - kv  35:         qwen4exp.hyper_connection.low_rank u32              = 256
+0.00.214.038 I llama_model_loader: - kv  36:      qwen4exp.attention.indexer.head_count u32              = 4
+0.00.214.038 I llama_model_loader: - kv  37:      qwen4exp.attention.indexer.key_length u32              = 128
+0.00.214.038 I llama_model_loader: - kv  38:           qwen4exp.attention.indexer.top_k u32              = 2048
+0.00.214.039 I llama_model_loader: - kv  39:         qwen4exp.attention.compress_ratios arr[i32,41]      = [0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 4, ...
+0.00.214.040 I llama_model_loader: - kv  40:                        qwen4exp.ple.layers arr[i32,1]       = [1]
+0.00.214.040 I llama_model_loader: - kv  41:                    qwen4exp.ple.ngram_size u32              = 3
+0.00.214.040 I llama_model_loader: - kv  42:               qwen4exp.ple.heads_per_ngram u32              = 8
+0.00.214.040 I llama_model_loader: - kv  43:                   qwen4exp.ple.conv_kernel u32              = 4
+0.00.214.041 I llama_model_loader: - kv  44:                  qwen4exp.ple.eos_token_id u32              = 248044
+0.00.214.041 I llama_model_loader: - kv  45:                qwen4exp.ple.image_token_id u32              = 248056
+0.00.214.041 I llama_model_loader: - kv  46:  qwen4exp.embedding_length_per_layer_input u32              = 128
+0.00.214.042 I llama_model_loader: - kv  47:             qwen4exp.ple.layer_multipliers arr[u64,3]       = [23703573157769, 20109073645365, 8052...
+0.00.214.043 I llama_model_loader: - kv  48:                  qwen4exp.ple.head_offsets arr[u64,16]      = [0, 10000019, 20000098, 30000201, 400...
+0.00.214.043 I llama_model_loader: - kv  49:              qwen4exp.ple.head_vocab_sizes arr[u64,16]      = [10000019, 10000079, 10000103, 100001...
+0.00.214.044 I llama_model_loader: - kv  50:                       tokenizer.ggml.model str              = gpt2
+0.00.214.044 I llama_model_loader: - kv  51:                         tokenizer.ggml.pre str              = qwen4
+0.00.214.045 I llama_model_loader: - kv  52:                      tokenizer.ggml.tokens arr[str,248320]  = ["!", "\"", "#", "$", "%", "&", "'", ...
+0.00.214.046 I llama_model_loader: - kv  53:                  tokenizer.ggml.token_type arr[i32,248320]  = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, ...
+0.00.214.047 I llama_model_loader: - kv  54:                      tokenizer.ggml.merges arr[str,247587]  = ["Ġ Ġ", "ĠĠ ĠĠ", "i n", "Ġ t",...
+0.00.214.047 I llama_model_loader: - kv  55:                tokenizer.ggml.eos_token_id u32              = 248046
+0.00.214.047 I llama_model_loader: - kv  56:            tokenizer.ggml.padding_token_id u32              = 248044
+0.00.214.048 I llama_model_loader: - kv  57:               tokenizer.ggml.add_bos_token bool             = false
+0.00.214.048 I llama_model_loader: - kv  58:               tokenizer.ggml.add_eos_token bool             = false
+0.00.214.049 I llama_model_loader: - kv  59:                    tokenizer.chat_template str              = {#- Qwen4 Jinja chat template for com...
+0.00.214.049 I llama_model_loader: - kv  60:                tokenizer.ggml.clean_spaces bool             = false
+0.00.214.049 I llama_model_loader: - kv  61:               general.quantization_version u32              = 2
+0.00.214.050 I llama_model_loader: - kv  62:                          general.file_type u32              = 30
+0.00.214.050 I llama_model_loader: - kv  63:                      quantize.imatrix.file str              = Qwen4-35B-A3B-GGUF/imatrix_unsloth.gguf
+0.00.214.050 I llama_model_loader: - kv  64:                   quantize.imatrix.dataset str              = unsloth_calibration_Qwen4-35B-A3B.txt
+0.00.214.051 I llama_model_loader: - kv  65:             quantize.imatrix.entries_count u32              = 632
+0.00.214.051 I llama_model_loader: - kv  66:              quantize.imatrix.chunks_count u32              = 93
+0.00.214.051 I llama_model_loader: - kv  67:                                   split.no u16              = 0
+0.00.214.051 I llama_model_loader: - kv  68:                        split.tensors.count i32              = 912
+0.00.214.052 I llama_model_loader: - kv  69:                                split.count u16              = 2
+0.00.214.052 I llama_model_loader: - type  f32:  335 tensors
+0.00.214.052 I llama_model_loader: - type  f16:    1 tensors
+0.00.214.052 I llama_model_loader: - type q8_0:  302 tensors
+0.00.214.052 I llama_model_loader: - type q4_K:   40 tensors
+0.00.214.053 I llama_model_loader: - type q5_K:   48 tensors
+0.00.214.053 I llama_model_loader: - type q6_K:   81 tensors
+0.00.214.053 I llama_model_loader: - type iq4_nl:    1 tensors
+0.00.214.053 I llama_model_loader: - type iq4_xs:   80 tensors
+0.00.214.053 I llama_model_loader: - type bf16:   24 tensors
+0.00.214.054 I print_info: file format = GGUF V3 (latest)
+0.00.214.055 I print_info: file type   = IQ4_XS - 4.25 bpw
+0.00.214.056 I print_info: file size   = 29.83 GiB (4.54 BPW) 
+0.00.214.121 I llama_prepare_model_devices: using device CUDA0 (NVIDIA GeForce RTX 3090) (0000:01:00.0) - 23843 MiB free
+0.00.272.261 I load: 0 unused tokens
+0.00.291.224 I load: printing all EOG tokens:
+0.00.291.232 I load:   - 248044 ('<|endoftext|>')
+0.00.291.233 I load:   - 248046 ('<|im_end|>')
+0.00.291.233 I load:   - 248063 ('<|fim_pad|>')
+0.00.291.234 I load:   - 248064 ('<|repo_name|>')
+0.00.291.234 I load:   - 248065 ('<|file_sep|>')
+0.00.291.672 I load: special tokens cache size = 33
+0.00.310.497 I load: token to piece cache size = 1.7581 MB
+0.00.310.520 I print_info: arch                  = qwen4exp
+0.00.310.521 I print_info: vocab_only            = 0
+0.00.310.522 I print_info: no_alloc              = 0
+0.00.310.523 I print_info: n_ctx_train           = 1048576
+0.00.310.524 I print_info: n_embd_inp            = 2048
+0.00.310.524 I print_info: n_embd                = 2048
+0.00.310.525 I print_info: n_embd_out            = 8192
+0.00.310.525 I print_info: n_layer               = 40
+0.00.310.525 I print_info: n_layer_all           = 41
+0.00.310.537 I print_info: n_head                = 16
+0.00.310.539 I print_info: n_head_kv             = 2
+0.00.310.539 I print_info: n_rot                 = 64
+0.00.310.539 I print_info: n_swa                 = 0
+0.00.310.540 I print_info: is_swa_any            = 0
+0.00.310.540 I print_info: non_causal_type       = 0
+0.00.310.540 I print_info: n_embd_head_k         = 256
+0.00.310.540 I print_info: n_embd_head_v         = 256
+0.00.310.542 I print_info: n_gqa                 = 8
+0.00.310.545 I print_info: n_embd_k_gqa          = 512
+0.00.310.546 I print_info: n_embd_v_gqa          = 512
+0.00.310.547 I print_info: f_norm_eps            = 0.0e+00
+0.00.310.548 I print_info: f_norm_rms_eps        = 1.0e-06
+0.00.310.548 I print_info: f_clamp_kqv           = 0.0e+00
+0.00.310.548 I print_info: f_max_alibi_bias      = 0.0e+00
+0.00.310.549 I print_info: f_logit_scale         = 0.0e+00
+0.00.310.549 I print_info: f_attn_scale          = 0.0e+00
+0.00.310.549 I print_info: f_attn_value_scale    = 0.0000
+0.00.310.550 I print_info: n_ff                  = 0
+0.00.310.550 I print_info: n_expert              = 256
+0.00.310.551 I print_info: n_expert_used         = 8
+0.00.310.551 I print_info: n_expert_groups       = 0
+0.00.310.551 I print_info: n_group_used          = 0
+0.00.310.551 I print_info: causal attn           = 1
+0.00.310.551 I print_info: pooling type          = -1
+0.00.310.552 I print_info: rope type             = 40
+0.00.310.552 I print_info: rope scaling          = linear
+0.00.310.553 I print_info: freq_base_train       = 10000000.0
+0.00.310.553 I print_info: freq_scale_train      = 1
+0.00.310.553 I print_info: n_ctx_orig_yarn       = 1048576
+0.00.310.553 I print_info: rope_yarn_log_mul     = 0.0000
+0.00.310.554 I print_info: rope_finetuned        = unknown
+0.00.310.554 I print_info: mrope sections        = [11, 11, 10, 0]
+0.00.310.555 I print_info: model type            = 35B.A3B
+0.00.310.555 I print_info: model params          = 56.38 B
+0.00.310.555 I print_info: general.name          = Qwen4-35B-A3B
+0.00.310.558 I print_info: vocab type            = BPE
+0.00.310.559 I print_info: n_vocab               = 248320
+0.00.310.559 I print_info: n_merges              = 247587
+0.00.310.559 I print_info: BOS token             = 11 ','
+0.00.310.560 I print_info: EOS token             = 248046 '<|im_end|>'
+0.00.310.560 I print_info: EOT token             = 248046 '<|im_end|>'
+0.00.310.560 I print_info: PAD token             = 248044 '<|endoftext|>'
+0.00.310.560 I print_info: LF token              = 198 'Ċ'
+0.00.310.560 I print_info: FIM PRE token         = 248060 '<|fim_prefix|>'
+0.00.310.560 I print_info: FIM SUF token         = 248062 '<|fim_suffix|>'
+0.00.310.560 I print_info: FIM MID token         = 248061 '<|fim_middle|>'
+0.00.310.560 I print_info: FIM PAD token         = 248063 '<|fim_pad|>'
+0.00.310.560 I print_info: FIM REP token         = 248064 '<|repo_name|>'
+0.00.310.560 I print_info: FIM SEP token         = 248065 '<|file_sep|>'
+0.00.310.561 I print_info: EOG token             = 248044 '<|endoftext|>'
+0.00.310.561 I print_info: EOG token             = 248046 '<|im_end|>'
+0.00.310.561 I print_info: EOG token             = 248063 '<|fim_pad|>'
+0.00.310.561 I print_info: EOG token             = 248064 '<|repo_name|>'
+0.00.310.561 I print_info: EOG token             = 248065 '<|file_sep|>'
+0.00.310.561 I print_info: max token length      = 256
+0.00.310.564 I load_tensors: loading model tensors, this can take a while... (load_mode = none)
+0.00.319.723 W model has unused tensor blk.40.hc_attn_norm.weight (size = 32768 bytes) -- ignoring
+0.00.319.730 W model has unused tensor blk.40.hc_attn_up.weight (size = 1441792 bytes) -- ignoring
+0.00.319.742 W model has unused tensor blk.40.hc_attn_down_inject.weight (size = 1464320 bytes) -- ignoring
+0.00.319.777 W model has unused tensor blk.40.hc_ffn_norm.weight (size = 32768 bytes) -- ignoring
+0.00.319.781 W model has unused tensor blk.40.hc_ffn_up.weight (size = 1441792 bytes) -- ignoring
+0.00.319.790 W model has unused tensor blk.40.hc_ffn_down_inject.weight (size = 1464320 bytes) -- ignoring
+0.00.319.836 W model has unused tensor blk.40.attn_q.weight (size = 11534336 bytes) -- ignoring
+0.00.319.849 W model has unused tensor blk.40.attn_k.weight (size = 720896 bytes) -- ignoring
+0.00.319.862 W model has unused tensor blk.40.attn_v.weight (size = 720896 bytes) -- ignoring
+0.00.319.878 W model has unused tensor blk.40.attn_output.weight (size = 5767168 bytes) -- ignoring
+0.00.319.891 W model has unused tensor blk.40.attn_q_norm.weight (size = 1024 bytes) -- ignoring
+0.00.319.895 W model has unused tensor blk.40.attn_k_norm.weight (size = 1024 bytes) -- ignoring
+0.00.319.897 W model has unused tensor blk.40.indexer.q_proj.weight (size = 2097152 bytes) -- ignoring
+0.00.319.908 W model has unused tensor blk.40.indexer.k_proj.weight (size = 524288 bytes) -- ignoring
+0.00.319.921 W model has unused tensor blk.40.indexer.q_norm.weight (size = 512 bytes) -- ignoring
+0.00.319.924 W model has unused tensor blk.40.indexer.k_norm.weight (size = 512 bytes) -- ignoring
+0.00.319.926 W model has unused tensor blk.40.ffn_gate_inp.weight (size = 2097152 bytes) -- ignoring
+0.00.319.937 W model has unused tensor blk.40.ffn_down_exps.weight (size = 184549376 bytes) -- ignoring
+0.00.319.960 W model has unused tensor blk.40.ffn_gate_exps.weight (size = 184549376 bytes) -- ignoring
+0.00.319.973 W model has unused tensor blk.40.ffn_up_exps.weight (size = 184549376 bytes) -- ignoring
+0.00.319.986 W model has unused tensor blk.40.ffn_gate_inp_shexp.weight (size = 8192 bytes) -- ignoring
+0.00.319.999 W model has unused tensor blk.40.ffn_gate_shexp.weight (size = 720896 bytes) -- ignoring
+0.00.320.012 W model has unused tensor blk.40.ffn_up_shexp.weight (size = 720896 bytes) -- ignoring
+0.00.320.023 W model has unused tensor blk.40.ffn_down_shexp.weight (size = 720896 bytes) -- ignoring
+0.00.320.037 W model has unused tensor blk.40.nextn.eh_proj.weight (size = 5767168 bytes) -- ignoring
+0.00.320.050 W model has unused tensor blk.40.nextn.enorm.weight (size = 8192 bytes) -- ignoring
+0.00.320.054 W model has unused tensor blk.40.nextn.hnorm.weight (size = 32768 bytes) -- ignoring
+0.00.320.056 W model has unused tensor blk.40.nextn.hc_head_norm.weight (size = 32768 bytes) -- ignoring
+0.00.320.058 W model has unused tensor blk.40.nextn.hc_head_down.weight (size = 1441792 bytes) -- ignoring
+0.00.320.069 W model has unused tensor blk.40.nextn.hc_head_up.weight (size = 1441792 bytes) -- ignoring
+0.00.384.467 I load_tensors: offloading output layer to GPU
+0.00.384.474 I load_tensors: offloading 40 repeating layers to GPU
+0.00.384.474 I load_tensors: offloaded 42/42 layers to GPU
+0.00.384.482 I load_tensors:          CPU model buffer size = 10986.57 MiB
+0.00.384.483 I load_tensors:        CUDA0 model buffer size = 18655.56 MiB
+0.00.384.483 I load_tensors:    CUDA_Host model buffer size =   333.44 MiB
+0.12.947.701 I cmn  common_init_: added <|endoftext|> logit bias = -inf
+0.12.947.705 I cmn  common_init_: added <|im_end|> logit bias = -inf
+0.12.947.706 I cmn  common_init_: added <|fim_pad|> logit bias = -inf
+0.12.947.706 I cmn  common_init_: added <|repo_name|> logit bias = -inf
+0.12.947.706 I cmn  common_init_: added <|file_sep|> logit bias = -inf
+0.12.947.795 I llama_context: constructing llama_context
+0.12.947.799 I llama_context: n_seq_max             = 1
+0.12.947.800 I llama_context: n_ctx                 = 32768
+0.12.947.800 I llama_context: n_ctx_seq             = 32768
+0.12.947.800 I llama_context: n_batch               = 2048
+0.12.947.800 I llama_context: n_ubatch              = 512
+0.12.947.800 I llama_context: causal_attn           = 1
+0.12.947.801 I llama_context: flash_attn            = enabled
+0.12.947.801 I llama_context: kv_unified            = false
+0.12.947.803 I llama_context: freq_base             = 10000000.0
+0.12.947.804 I llama_context: freq_scale            = 1
+0.12.947.804 I llama_context: n_rs_seq              = 0
+0.12.947.804 I llama_context: rs_replay             = false
+0.12.947.804 I llama_context: n_outputs_max         = 1
+0.12.947.805 I llama_context: n_outputs_max_per_seq = 1
+0.12.947.805 I llama_context: n_ctx_seq (32768) < n_ctx_train (1048576) -- the full capacity of the model will not be utilized
+0.12.948.588 I llama_context:  CUDA_Host  output buffer size =     0.95 MiB
+0.12.949.398 I llama_kv_cache:      CUDA0 KV buffer size =   340.00 MiB
+0.12.949.404 I llama_kv_cache: size =  340.00 MiB ( 32768 cells,  10 layers,  1/1 seqs), K (q8_0):  170.00 MiB, V (q8_0):  170.00 MiB
+0.12.949.405 I llama_kv_cache: n_rot_k = 256, n_embd_head_k_all = 256
+0.12.949.406 I llama_kv_cache: n_rot_v = 64, n_embd_head_k_all = 256
+0.12.949.483 I init_rotation:      CUDA0 rotation buffer size =     2.66 MiB
+0.12.949.915 I llama_memory_recurrent:      CUDA0 RS buffer size =    63.09 MiB
+0.12.949.923 I llama_memory_recurrent: size =   63.09 MiB (     1 cells,  40 layers,  1 seqs  0 rs_seq), R (f32):    2.81 MiB, S (f32):   60.00 MiB, P (f32):    0.28 MiB
+0.12.949.928 I operator(): creating indexer KV cache, size = 32768 cells
+0.12.950.297 I llama_kv_cache:      CUDA0 KV buffer size =    85.00 MiB
+0.12.950.301 I llama_kv_cache: size =   85.00 MiB ( 32768 cells,  10 layers,  1/1 seqs), K (q8_0):   85.00 MiB, V (q8_0):    0.00 MiB
+0.12.950.302 I llama_kv_cache: n_rot_k = 256, n_embd_head_k_all = 256
+0.12.950.302 I llama_kv_cache: n_rot_v = 0, n_embd_head_k_all = 0
+0.12.950.372 I init_rotation:      CUDA0 rotation buffer size =     2.50 MiB
+0.12.950.620 I sched_reserve: reserving ...
+0.12.958.744 I resolve_fused_ops: Flash Attention over K/V rows enabled
+0.12.958.748 I resolve_fused_ops: resolving fused DeepSeek V4 HC support:
+0.12.959.908 I resolve_fused_ops: fused DeepSeek V4 HC pre enabled
+0.12.961.025 I resolve_fused_ops: fused DeepSeek V4 HC comb enabled
+0.12.962.144 I resolve_fused_ops: fused DeepSeek V4 HC post enabled
+0.12.962.147 I resolve_fused_ops: resolving fused top-k mask support:
+0.12.963.258 I resolve_fused_ops: fused top-k mask enabled
+0.12.964.370 I resolve_fused_ops: direct depthwise conv enabled
+0.12.975.116 I sched_reserve:      CUDA0 compute buffer size =   177.80 MiB
+0.12.975.121 I sched_reserve:  CUDA_Host compute buffer size =    28.60 MiB
+0.12.975.122 I sched_reserve: graph: nodes = 5529, splits = 2, input objects = 6, input tensors = 18
+0.12.975.124 I sched_reserve: reserve took 24.50 ms, sched copies = 1
+0.12.975.416 I cmn          init: llama threadpool init, n_threads = 8
+0.12.975.435 I cmn  common_init_: warming up the model with an empty run - please wait ... (--no-warmup to disable)
+0.13.061.613 I cmn  common_conte: the context does not support partial sequence removal
+0.13.063.428 I srv    load_model: speculative decoding will use checkpoints
+0.13.063.431 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 32768, kv_unified = 'false'
+0.13.063.440 I spec common_specu: no implementations specified for speculative decoding
+0.13.063.442 I slot   load_model: id  0 | task -1 | new slot, n_ctx = 32768
+0.13.063.448 W srv    load_model: LLAMA_TRACE = 1
+0.13.063.453 I srv    load_model: prompt cache is disabled - use `--cache-ram N` to enable it
+0.13.063.453 I srv    load_model: for more info see https://github.com/ggml-org/llama.cpp/pull/16391
+0.13.063.454 I srv    load_model: context checkpoints enabled, max = 32, min spacing = 8192
+0.13.063.467 W srv          init: --cache-idle-slots requires --cache-ram, disabling
+0.13.065.963 I srv          init: init: chat template, example_format: '<|im_start|>system
+Reasoning effort is set to high.<|im_end|>
+<|im_start|>system
+You are a helpful assistant<|im_end|>
+<|im_start|>user
+Hello<|im_end|>
+<|im_start|>assistant
+<think></think>Hi there<|im_end|>
+<|im_start|>user
+How are you?<|im_end|>
+<|im_start|>assistant
+<think>'
+0.13.066.195 I srv          init: init: chat template, thinking = 1
+0.13.066.207 I srv          init: preserve_reasoning kwarg: true
+0.13.066.208 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+0.13.066.242 I srv  server_run_i: model loaded
+0.13.066.425 I srv  server_on_li: listening on http://127.0.0.1:18131
+0.13.066.471 I srv  update_slots: all slots are idle
+0.13.503.312 I srv  server_strea: conv_id= (empty=1)
+0.13.503.479 I slot       select: id  0 | task -1 |  - skipping, slot is empty
+0.13.503.484 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.13.503.529 I slot launch_slot_: id  0 | task -1 | sampler chain: logits -> ?penalties -> ?dry -> ?top-n-sigma -> top-k -> ?typical -> top-p -> min-p -> ?xtc -> ?temp-ext -> dist 
+0.13.503.538 I slot launch_slot_: id  0 | task -1 | sampler params: 
+	repeat_last_n = 64, repeat_penalty = 1.000, frequency_penalty = 0.000, presence_penalty = 0.000
+	dry_multiplier = 0.000, dry_base = 1.750, dry_allowed_length = 2, dry_penalty_last_n = 64
+	top_k = 20, top_p = 0.950, min_p = 0.050, xtc_probability = 0.000, xtc_threshold = 0.100, typical_p = 1.000, top_n_sigma = -1.000, temp = 1.000
+	mirostat = 0, mirostat_lr = 0.100, mirostat_ent = 5.000, adaptive_target = -1.000, adaptive_decay = 0.900
+0.13.503.540 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+0.13.503.550 I slot   operator(): id  0 | task 0 | new prompt, n_ctx_slot = 32768, n_keep = 0, task.n_tokens = 41
+0.13.503.557 I slot   operator(): id  0 | task 0 | cached n_tokens = 0, memory_seq_rm [0, end)
+0.13.623.633 I slot   operator(): id  0 | task 0 | cached n_tokens = 22, memory_seq_rm [22, end)
+0.13.644.955 I slot create_check: id  0 | task 0 | created context checkpoint 1 of 32 (pos_min = 21, pos_max = 21, n_tokens = 22, size = 63.094 MiB)
+0.13.658.006 I slot   operator(): id  0 | task 0 | cached n_tokens = 37, memory_seq_rm [37, end)
+0.13.658.027 I slot init_sampler: id  0 | task 0 | init sampler, took 0.01 ms, tokens: text = 41, total = 41
+0.13.679.976 I slot create_check: id  0 | task 0 | created context checkpoint 2 of 32 (pos_min = 36, pos_max = 36, n_tokens = 37, size = 63.094 MiB)
+0.14.656.861 I slot print_timing: id  0 | task 0 | prompt eval time =     193.28 ms /    41 tokens (    4.71 ms per token,   212.12 tokens per second)
+0.14.656.865 I slot print_timing: id  0 | task 0 |        eval time =     960.01 ms /   124 tokens (    7.80 ms per token,   128.12 tokens per second)
+0.14.656.865 I slot print_timing: id  0 | task 0 |       total time =    1153.30 ms /   165 tokens
+0.14.656.868 I slot print_timing: id  0 | task 0 |    graphs reused =        123
+0.14.656.868 I slot print_timing: id  0 | task 0 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.14.656.899 I slot      release: id  0 | task 0 | stop processing: n_tokens = 164, truncated = 0
+0.14.656.904 I srv  update_slots: all slots are idle
+0.14.672.148 I srv  server_strea: conv_id= (empty=1)
+0.14.677.819 I slot       select: id  0 | task -1 |  - checking sim = 0.001 (18/16374) > 0.100
+0.14.677.824 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 164, t_last = 6058017545318
+0.14.677.860 I slot launch_slot_: id  0 | task -1 | sampler chain: logits -> ?penalties -> ?dry -> ?top-n-sigma -> top-k -> ?typical -> top-p -> min-p -> ?xtc -> ?temp-ext -> dist 
+0.14.677.864 I slot launch_slot_: id  0 | task -1 | sampler params: 
+	repeat_last_n = 64, repeat_penalty = 1.000, frequency_penalty = 0.000, presence_penalty = 0.000
+	dry_multiplier = 0.000, dry_base = 1.750, dry_allowed_length = 2, dry_penalty_last_n = 64
+	top_k = 20, top_p = 0.950, min_p = 0.050, xtc_probability = 0.000, xtc_threshold = 0.100, typical_p = 1.000, top_n_sigma = -1.000, temp = 1.000
+	mirostat = 0, mirostat_lr = 0.100, mirostat_ent = 5.000, adaptive_target = -1.000, adaptive_decay = 0.900
+0.14.677.865 I slot launch_slot_: id  0 | task 127 | processing task, is_child = 0
+0.14.677.869 I slot   operator(): id  0 | task 127 | new prompt, n_ctx_slot = 32768, n_keep = 0, task.n_tokens = 16374
+0.14.677.873 I srv    operator(): checking checkpoint with [36, 36] against 18...
+0.14.677.873 I srv    operator(): checking checkpoint with [21, 21] against 18...
+0.14.677.874 I slot   operator(): id  0 | task 127 | forcing full prompt re-processing due to lack of cache data (likely due to SWA or hybrid/recurrent memory, see https://github.com/ggml-org/llama.cpp/pull/13194#issuecomment-2868343055)
+0.14.677.875 I slot   operator(): id  0 | task 127 | erased invalidated context checkpoint (pos_min = 21, pos_max = 21, n_tokens = 22, n_swa = 0, pos_next = 0, size = 63.094 MiB)
+0.14.679.510 I slot   operator(): id  0 | task 127 | erased invalidated context checkpoint (pos_min = 36, pos_max = 36, n_tokens = 37, n_swa = 0, pos_next = 0, size = 63.094 MiB)
+0.14.681.890 I slot   operator(): id  0 | task 127 | cached n_tokens = 0, memory_seq_rm [0, end)
+0.14.695.615 I slot   operator(): id  0 | task 127 | cached n_tokens = 24, memory_seq_rm [24, end)
+0.14.714.061 I slot create_check: id  0 | task 127 | created context checkpoint 1 of 32 (pos_min = 23, pos_max = 23, n_tokens = 24, size = 63.094 MiB)
+0.15.140.177 I slot   operator(): id  0 | task 127 | cached n_tokens = 2072, memory_seq_rm [2072, end)
+0.15.599.047 I slot   operator(): id  0 | task 127 | cached n_tokens = 4120, memory_seq_rm [4120, end)
+0.16.065.627 I slot   operator(): id  0 | task 127 | cached n_tokens = 6168, memory_seq_rm [6168, end)
+0.16.537.631 I slot   operator(): id  0 | task 127 | cached n_tokens = 8216, memory_seq_rm [8216, end)
+0.17.014.480 I slot   operator(): id  0 | task 127 | cached n_tokens = 10264, memory_seq_rm [10264, end)
+0.17.493.657 I slot   operator(): id  0 | task 127 | cached n_tokens = 12312, memory_seq_rm [12312, end)
+0.17.978.690 I slot print_timing: id  0 | task 127 | prompt processing, n_tokens =  14360, progress = 0.88, t =   3.30 s / 4350.47 tokens per second
+0.17.978.694 I slot   operator(): id  0 | task 127 | cached n_tokens = 14360, memory_seq_rm [14360, end)
+0.18.339.537 I slot print_timing: id  0 | task 127 | prompt processing, n_tokens =  15858, progress = 0.97, t =   3.66 s / 4330.84 tokens per second
+0.18.339.541 I slot   operator(): id  0 | task 127 | cached n_tokens = 15858, memory_seq_rm [15858, end)
+0.18.390.455 I slot create_check: id  0 | task 127 | created context checkpoint 2 of 32 (pos_min = 15857, pos_max = 15857, n_tokens = 15858, size = 63.094 MiB)
+0.18.475.240 I slot print_timing: id  0 | task 127 | prompt processing, n_tokens =  16370, progress = 1.00, t =   3.80 s / 4310.90 tokens per second
+0.18.475.244 I slot   operator(): id  0 | task 127 | cached n_tokens = 16370, memory_seq_rm [16370, end)
+0.18.476.714 I slot init_sampler: id  0 | task 127 | init sampler, took 1.46 ms, tokens: text = 16374, total = 16374
+0.18.528.028 I slot create_check: id  0 | task 127 | created context checkpoint 3 of 32 (pos_min = 16369, pos_max = 16369, n_tokens = 16370, size = 63.094 MiB)
+0.20.589.952 I slot print_timing: id  0 | task 127 | prompt eval time =    3866.83 ms / 16374 tokens (    0.24 ms per token,  4234.47 tokens per second)
+0.20.589.956 I slot print_timing: id  0 | task 127 |        eval time =    2045.24 ms /   246 tokens (    8.35 ms per token,   119.79 tokens per second)
+0.20.589.956 I slot print_timing: id  0 | task 127 |       total time =    5912.07 ms / 16620 tokens
+0.20.589.956 I slot print_timing: id  0 | task 127 |    graphs reused =        365
+0.20.589.957 I slot print_timing: id  0 | task 127 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.20.590.346 I slot      release: id  0 | task 127 | stop processing: n_tokens = 16619, truncated = 0
+0.20.590.355 I srv  update_slots: all slots are idle
+0.20.596.846 I srv  server_strea: conv_id= (empty=1)
+0.20.605.024 I slot       select: id  0 | task -1 |  - checking sim = 1.000 (16374/16374) > 0.100
+0.20.605.028 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.985
+0.20.605.069 I slot launch_slot_: id  0 | task -1 | sampler chain: logits -> ?penalties -> ?dry -> ?top-n-sigma -> top-k -> ?typical -> top-p -> min-p -> ?xtc -> ?temp-ext -> dist 
+0.20.605.076 I slot launch_slot_: id  0 | task -1 | sampler params: 
+	repeat_last_n = 64, repeat_penalty = 1.000, frequency_penalty = 0.000, presence_penalty = 0.000
+	dry_multiplier = 0.000, dry_base = 1.750, dry_allowed_length = 2, dry_penalty_last_n = 64
+	top_k = 20, top_p = 0.950, min_p = 0.050, xtc_probability = 0.000, xtc_threshold = 0.100, typical_p = 1.000, top_n_sigma = -1.000, temp = 1.000
+	mirostat = 0, mirostat_lr = 0.100, mirostat_ent = 5.000, adaptive_target = -1.000, adaptive_decay = 0.900
+0.20.605.077 I slot launch_slot_: id  0 | task 384 | processing task, is_child = 0
+0.20.605.082 I slot   operator(): id  0 | task 384 | new prompt, n_ctx_slot = 32768, n_keep = 0, task.n_tokens = 16374
+0.20.605.090 I srv    operator(): checking checkpoint with [16369, 16369] against 16373...
+0.20.609.826 I slot   operator(): id  0 | task 384 | restored context checkpoint (pos_min = 16369, pos_max = 16369, n_tokens = 16370, n_past = 16370, size = 63.094 MiB)
+0.20.609.834 I slot   operator(): id  0 | task 384 | cached n_tokens = 16370, memory_seq_rm [16370, end)
+0.20.611.346 I slot init_sampler: id  0 | task 384 | init sampler, took 1.44 ms, tokens: text = 16374, total = 16374
+0.20.611.348 I slot create_check: id  0 | task 384 | superseding context checkpoint at n_tokens = 16370
+0.20.624.584 I slot create_check: id  0 | task 384 | created context checkpoint 3 of 32 (pos_min = 16369, pos_max = 16369, n_tokens = 16370, size = 63.094 MiB)
+0.22.691.102 I slot print_timing: id  0 | task 384 | prompt eval time =      35.48 ms /     4 tokens (    8.87 ms per token,   112.75 tokens per second)
+0.22.691.105 I slot print_timing: id  0 | task 384 |        eval time =    2050.53 ms /   246 tokens (    8.37 ms per token,   119.48 tokens per second)
+0.22.691.106 I slot print_timing: id  0 | task 384 |       total time =    2086.01 ms /   250 tokens
+0.22.691.107 I slot print_timing: id  0 | task 384 |    graphs reused =        607
+0.22.691.107 I slot print_timing: id  0 | task 384 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.22.691.485 I slot      release: id  0 | task 384 | stop processing: n_tokens = 16619, truncated = 0
+0.22.691.494 I srv  update_slots: all slots are idle
+0.22.705.936 I srv    operator(): operator(): cleaning up before exit...
+0.22.706.286 I common_memory_breakdown_print: | memory breakdown [MiB] | total   free     self   model   context   compute    unaccounted |
+0.22.706.288 I common_memory_breakdown_print: |   - CUDA0 (RTX 3090)   | 24123 = 4431 + (19326 = 18655 +     493 +     177) +         365 |
+0.22.706.288 I common_memory_breakdown_print: |   - Host               |                 11348 = 11320 +       0 +      28                |

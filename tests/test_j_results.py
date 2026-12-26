@@ -35,9 +35,11 @@ import i_results as IR  # noqa: E402
 import j_report as JR  # noqa: E402
 import j_results as JRS  # noqa: E402
 import k_results as KRS  # noqa: E402
+import summary as SUM  # noqa: E402
 import m_results as MR  # noqa: E402
 import n_results as NRS  # noqa: E402
 import p_results as PRS  # noqa: E402
+import q_results as QR  # noqa: E402
 
 RESULTS = "### Phase J results, "
 RUN = ROOT / "results" / "j1_20261213_055404"
@@ -62,8 +64,11 @@ PHASES_WITH_J = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+J\b")
 ELSEWHERE = ("0.9996", "1.3536")
 # sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
 # same text tests/test_i_results.py freezes
-README_OUTSIDE_SHA = "3a53cd2ea5edf241f28c76d948b5057a52ad321b223ba9769d99a63e165b0f31"
-XID_OUTSIDE_SHA = "8a52c1dac3e8a93dbd1fc17ae1d67ef7afdcf7d1006d41a4fa1f73450966df47"
+# and with the README's section on continuous integration
+# and with the README's What to run section, taken out as a printed part, and the sentences corrected
+# outside the printed parts
+README_OUTSIDE_SHA = "242f7f6ab61185a4843b515a737483ea5e026c5b1e447b44c31bacea08ad5348"
+XID_OUTSIDE_SHA = "3a768a40d7c926b83114b6eea1a14e175212589987c5228b0d1c24eb7dbe171b"
 BASE, O1, NOSTREAM = JR.BASE, JR.O1, JR.NOSTREAM
 N1, N2, N3 = JR.NEW[1], JR.NEW[2], JR.NEW[3]
 LEVELS = ("65,536", "113,664")
@@ -126,7 +131,8 @@ def outside(text: str) -> str:
                   + list(JRS.texts(RUN).values()) + list(KRS.texts(K_RUN).values())
                   + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
                   + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values()) + list(DS.texts().values())
-                  + [h_more_readme()]):
+                  + list(QR.texts(ROOT / "results" / "q1_20261224_162816").values())
+                  + list(SUM.texts().values()) + [h_more_readme()]):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 

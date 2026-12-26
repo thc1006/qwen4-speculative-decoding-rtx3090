@@ -67,29 +67,31 @@ def _put(name: str, value) -> None:
     os.replace(tmp, f)
 
 
-_depth = 0
+# how deep this thread is in _locked(): another thread's hold is not this thread's, and takes the lock itself
+_held = threading.local()
 
 
 @contextlib.contextmanager
 def _locked():
-    """The card's read-modify-write steps, one process at a time: two readings of the enforced limit at
-    once would each decide from the same files, and the later write would undo the earlier one. Taken
-    again inside itself, it is already held."""
-    global _depth
-    if _depth:
-        _depth += 1
+    """The card's read-modify-write steps, one at a time, across processes and the threads of one: two
+    readings of the enforced limit at once would each decide from the same files, and the later write would
+    undo the earlier one. Taken again inside itself, in the same thread, it is already held; another thread
+    opens the lock file anew, and flock, held per open file, makes it wait."""
+    depth = getattr(_held, "depth", 0)
+    if depth:
+        _held.depth = depth + 1
         try:
             yield
         finally:
-            _depth -= 1
+            _held.depth -= 1
         return
     with open(state() / ".lock", "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        _depth = 1
+        _held.depth = 1
         try:
             yield
         finally:
-            _depth = 0
+            _held.depth = 0
             fcntl.flock(f, fcntl.LOCK_UN)
 
 

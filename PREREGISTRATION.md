@@ -9148,3 +9148,245 @@ host's journal, VS Code Server's logs and apt's history.
   the background tasks whose end they record, none ran in the measured part of
   any run but L1's; the two shell loops of Phase D's erratum, which ran during
   phases up to D3, are not among them.
+
+## Phase Q: MTP at the file's default sampling, on Phase N's build
+
+Registered before any Phase Q run or load pilot: none had taken place when this was first committed. Its probe had run (`bench/q_probe.py`), and every planning figure below is printed by `analysis/q_predictions.py` from the probe's `summary.json` (sha256 `13adcd0ac657634cf0425b096dc0b9781019fb7674a379318c8c142adb104a66`, in `results/probe/qprobe_20261223_201353`) and its `requests.jsonl` (sha256 `2c86d1bbf800419a41b2ea44f826334a0cf84d8f3f18fc4754e172ca0b0e16f3`) and Phase N's and Phase P's committed records; `python3 analysis/q_predictions.py --probe <dir> --section` prints this section whole.
+
+**What the probe already measured.** Every task prompt it sent is one of the run's 100. Its part C sent 20 of them without speculation and at depth 2 with either drafts at seeds 42, 43 and 44, and at depth 1 with greedy drafts and at depth 3 with either at seed 42 alone, so the planning figures for depths 1 and 3 come from one seed. It also saw each known negative hold on part of the run: part D gave the same texts on two fresh servers for each of 7 arm types on 2 prompts; part C's seed 43 against seed 42 without speculation, KN2's contrast, was 1.0014 (0.9974 to 1.0054, 99 %) on 20 prompts; and in part E, at temperature 0, each of its 10 texts equalled Phase N's.
+
+**Why.** Every phase so far that sent requests sent temperature 0. This file's GGUF sets the server's default sampling to temperature 1.0, top_k 20 and top_p 0.95, and llama.cpp adds min_p 0.05: a request that names no sampling runs with them. This phase asks what MTP gains there, at which draft depth, and with which draft sampling.
+
+**Questions.** On Phase N's build, file and argv, at stock clocks and 420 W, on Phase H's 100 prompts with responses of up to 2,048 tokens, streamed, one request at a time, thinking on, at the file's default sampling: (G) MTP at depths 1, 2 and 3 with greedy drafts and at depths 2 and 3 with probabilistic drafts against no speculation; (R) whether another of them is more than 2 % faster than depth 2 with greedy drafts, the setting; (D) probabilistic against greedy drafts at depths 2 and 3.
+
+**Arms.** Eight, in one invocation of the driver:
+
+1. `baseline-u4897f07-mtp1207-t1`
+2. `baseline-u4897f07-mtp1207-t1-s43`
+3. `spec-mtpe-n1-u4897f07-mtp1207-t1`
+4. `spec-mtpe-n2-u4897f07-mtp1207-t1`
+5. `spec-mtpe-n3-u4897f07-mtp1207-t1`
+6. `spec-mtpe-n2-u4897f07-mtp1207-t1-prob`
+7. `spec-mtpe-n3-u4897f07-mtp1207-t1-prob`
+8. `spec-mtpe-n2-u4897f07-mtp1207`
+
+Arms 1 to 7 send temperature 1.0, top_k 20, top_p 0.95, min_p 0.05 and seed 42 (arm 2 seed 43) in every request and the warm-up; arm 8 sends Phase N's body. A `-prob` arm differs from its greedy partner only in `--spec-draft-sampling probabilistic`.
+
+**Schedule.** One 8 x 8 Williams square, the runner's rows shuffled with `random.Random(20261230)`. The design is 8 arms in 8 blocks, by the cascade fixed before the probe, the first of these three within the limit being taken: 8 arms in 8 blocks would take 9.28 h, 8 arms in 6 blocks 6.96 h, and 6 arms (arms 7 and 8 dropped) in 6 blocks 5.33 h, against a planning limit of 10.0 h. An overrunning run finishes, its retry rounds included.
+
+**Rules.** Phase I's crash classes and rule as Phase N applied them: each of arms 3 to 7 is tested against arm 1 alone, by the one-sided exact binomial p of its share of the two arms' D and O crashes against its share of the prompt tokens the two sent, and fails below 0.05; an arm that fails is not judged, nor any comparison that uses it; arms 1, 2 and 8 have no such test, and their crashes are listed. Per-request resume and two retry rounds. A request unanswered within 120 s while its server lives is a hang. A request counts only when it passes Phase N's checks of its server and Phase I's checks of a streamed request, its `-lv 4` sampling line, which gives no seed, has its arm's temperature and, above 0, top_k, top_p and min_p, its row records its arm's body, its server's warm-up line gives the arm's sampling, and its server's `/props` gives the file's defaults with llama.cpp's other samplers off. A prompt is left out of every comparison of G, R and D if any counted request of arms 1 to 7 fails Phase A's 32-token or ending rule, and out of KN2 if a counted request of arm 1 or arm 2 does. A comparison keeps a prompt with 5 of 8 blocks (4 of 6) in which both of its arms' requests counted, which is not Phase N's rule (three quarters of the blocks, rounded up), and is judged when at most 10 of the 100 prompts are not kept.
+
+**Rates and estimates.** A request's rate is `predicted_n / predicted_ms` from its final `timings`, decode alone, as in Phase N. A comparison takes, for each prompt and block in which both of its arms' requests counted, the log ratio of the two rates; its estimate is the exponential of the mean over the prompts kept of each prompt's mean over those blocks; its standard error is from the variance of the prompt means and of the block means (Phase A's two terms), with Welch-Satterthwaite degrees of freedom; and its interval is a two-sided t interval. Arms 1 and 3 to 7 send seed 42 with every prompt, so their blocks repeat the same draws: the intervals cover timing and prompts, not another seed.
+
+**Known negatives.** KN1: within each arm, a prompt's texts across the blocks that enter it. A request does not enter it when it does not count, or is sent in a retry round, at a second attempt, on any server after its arm-run's first, or after a stream of its arm-run broke on a live server; the runner records each request's standing (`kn1_excluded`). An arm's prompt is judged when at least 5 of its 8 blocks (4 of 6) enter, and an arm with more than 10 prompts not judged is not judged. At most 1 % of the judged arm-prompt pairs may differ, pooled over the arms of 1 to 7 that KN1 can judge, an arm that failed the crash rule among them (arm 8, at temperature 0, has KN3 for its own check). A failure withholds every verdict; an arm that cannot be judged withholds itself and the comparisons that use it. KN2: arm 2 against arm 1 at 0.99, a closed interval that must contain 1; a failure, or KN2 not judged (arm 1 or arm 2 not judged leaves it so), withholds every verdict. KN3: per prompt, arm 8's texts in the blocks where it counted (at least 5 of 8) against Phase N's depth-2 text of the prompt; a prompt with fewer such blocks, or whose Phase N texts differ across its six blocks, is not judged; KN3 holds when at least 99 % of the judged prompts have every text equal, and is not judged with more than 10 prompts not judged. Not a gate: if it fails or is not judged, arm 8's rate against Phase N's arm, described below, is void, and nothing else.
+
+**Families.** G at 0.99: arms 3 to 7 against arm 1, each eligible where the lower end of its interval is above 1.01. R: arms 3, 5, 6 and 7 against arm 4, each a one-sided t test of the mean log ratio against ln(1/0.98), Welch-Satterthwaite degrees of freedom; Holm at a family-wise 0.025 with m 4 fixed, a comparison not judged taking p 1. D at 0.975: D1 arm 6 over arm 4, D2 arm 7 over arm 5. In G and D a comparison's verdict is faster when its interval lies above 1, slower when below 1, and otherwise not shown.
+
+**A request's predecessor (#34210).** The probe's known positive for it, a cold server against a warmed one with greedy drafts at depth 2 and the issue's sampling parameters (temperature 1.0, top_k 20, top_p 0.95, seed 42, n_probs 1), with min_p, which it does not name, at llama.cpp's 0.05, was read on the text: it differed on none of 5 prompts, so by the probe's rule, written before it ran, its readings of a predecessor's effect are reported as uninformative. Its draft counts (`draft_n` and `draft_n_accepted`) differed on 4 of 5. The same predecessor twice gave the same text in 15 of 15 pairs and the same draft counts in 15. Then each of 5 prompts, answered after the warm-up and the prompt before it in the file, was compared with itself answered on a cold server, after the warm-up and another prompt, and after the warm-up and every prompt before it. The number of prompts that differed, in that order, was: with probabilistic drafts at depth 2, in text 5, 5 and 5 and in counts 5, 5 and 5; with greedy drafts at depth 2 and temperature 1.0, in text 0, 0 and 0 and in counts 3, 4 and 0; at depth 2 and temperature 0, in text 0, 0 and 0 and in counts 3, 1 and 0. All of this is stated beside that rule, not under it. In the run every prompt follows the same one in every block, the first the warm-up, so KN1 compares texts under one order. Every MTP arm's accepted drafts and rate, and any arm's text that depends on its predecessor, are for the file's order. A request sent again after a crash follows another order; it enters G, R and D, not KN1.
+
+**Activity on the host during the probe** (its `HOST_ACTIVITY.txt`). The probe is not a measurement of record; its rates and lengths feed the planning figures. The operator's agent session made 87 tool calls while it ran, from 21:15:05 to 21:24:52 (UTC+8) on 2026-12-23, reading and editing files on the host, with no test, script or benchmark started (the session's logs, not in this repository). In that time part C ran its depth-3 servers at seed 42, greedy and probabilistic, and part D, which compares texts alone, its servers. Nothing was run again.
+
+**Decision.** For requests at the file's default sampling, one at a time, thinking on, on prompts of Phase H's kind: among the alternatives Holm shows more than 2 % faster that are eligible in G, the one with the highest estimate in G, against arm 1; else depth 2 with greedy drafts if eligible; else the eligible arm with the highest estimate in G; else no speculation, if every comparison of G is judged. Equal estimates go to the first in R's order (arms 3, 5, 6, 7). With the verdicts withheld, with G2 not judged, or with no eligible arm and a comparison of G not judged, the setting is unchanged and no decision is made.
+
+**No verdicts.** `analysis/q_report.py` computes none from a run that Phase N's paragraph "No verdict is computed from a run" would refuse, read with this phase's arms and its known-negative clause aside, or that fails Phase P's check of one request in flight; from one without a load pilot that passed at the run's commit, or at an ancestor that differs from it in this file alone, with no tracked file modified; without the clock offsets zeroed for the run and restored after it; without the kernel log read; without a record of every arm-run of the square; with a stop marker; without `ACTIVITY.txt`, below; or where one reason keeps half or more of the square's first answered attempts, a baseline's among them, from counting.
+
+**Stopped runs and reruns.** The driver stops a run on a hang, a server with no warm-up, a failed zeroed check or a cause Phase D's "Stopped runs" names, its one-reason rule read per request, as "No verdicts" states it; a server that fails to load in a run is a crash, classed and retried like any other. A run that stops, or completes and gets no verdicts for a reason under "No verdicts" other than a missing `ACTIVITY.txt`, is committed with its cause and run once more from the start with the same seed, after a dated note of the cause; if that run gets no verdicts either, the phase reports none. The run judged is the first that completes with nothing under "No verdicts", whatever its verdicts are. But a completed run with no breach of the activity rule, whose KN1 failed, or whose KN2 failed or could not be judged, is not run again under this text unless its build, files, prompts, design or manifest settings were not the registered ones. A run with a breach of the activity rule, whatever else stopped it or withheld its verdicts, is run again only if no tool call or background task of the breach read a file of the run's directory other than the chain's log, one whose reads the logs cannot rule out counting as having read one; otherwise it is reported with its reason and not run again under this text. A run the operator or the agent stops, by a signal it sends or a command that ends it, meant to or not, is reported with its reason and not run again under this text; a stop from anything else, a lost terminal or a reboot that no signal or command of theirs caused among them, is run again as above. There is one rerun in all. A fault is a place where `analysis/q_report.py` does not do what this section says. It is fixed, every committed run of the phase is read again, which run is judged follows from that reading by the rules above, and the report as first printed is committed beside the new one, with a dated note. A fault is no reason to run again: once `analysis/q_report.py` has printed verdicts for a run, no further run is made, and if the fixed report finds no run to judge, the phase reports none.
+
+**Activity during the run.** From `env.txt`'s date to `RUN_COMPLETE`, or, for a run that ends without it, to the driver's exit, no Claude Code session on the host, subagents included, makes a tool call but the starting session's reading of the chain's log (the log of the script that starts the driver), and none of their background tasks runs but the one that started the run. Before `analysis/q_report.py` first prints a run's report (the driver's `--retries` calls aside), and before any rerun, the session logs and the journal are read for this rule and for what stopped the run, and what they show is written to `ACTIVITY.txt` in the run's directory, a breach to `STOPPED.txt` too; no later reading of the logs or the journal changes which run is judged. SSH logins, system jobs and other activity found then are listed with the results.
+
+**Scoring.** A range holds when the comparison's estimate, rounded half up to two decimals, lies within it, ends included; "more than 1 % faster" holds when the comparison is eligible; a D direction when D's verdict is it; R, where the setting is predicted to stay, when the decision is depth 2 with greedy drafts. A known negative is scored on its own status unless the run's build, files, prompts, design or manifest settings are not the registered ones; any other prediction is not scored when the verdicts are withheld or its comparison is not judged.
+
+**Predictions.** Each range is the probe's centre times exp(+/- (1.96 sqrt(se_probe^2 + se_run^2) + s)): se_probe the standard error of the probe's mean log ratio over its prompts, se_run = sqrt(sigma^2 / 100 + Phase N's block term) with sigma^2 the probe's variance between prompts, and s 0.0044 the difference between the logs of Phase N's and Phase P's depth-2 gains on identical text; a direction, or the setting, is predicted where its probability is at least 0.8 at both ends of every range it uses and at both variances; the setting also needs depth 2's eligibility predicted.
+
+- G1 (n1/base): range 1.26 to 1.35; more than 1 % faster, predicted.
+- G2 (n2/base): range 1.33 to 1.49; more than 1 % faster, predicted.
+- G3 (n3/base): range 1.28 to 1.50; more than 1 % faster, predicted.
+- G4 (n2p/base): range 1.36 to 1.52; more than 1 % faster, predicted.
+- G5 (n3p/base): range 1.29 to 1.50; more than 1 % faster, predicted.
+- R: the setting is not predicted.
+- D1 (n2p/n2): no direction predicted.
+- D2 (n3p/n3): no direction predicted.
+- KN1, KN2 and KN3 hold.
+
+**Described, not judged.** The report also prints each G, R and D estimate (none where verdicts are withheld), the answered requests out of KN1, the collapses by Phase P's detector and G and the setting again without their prompts, arm 2's texts against arm 1's, crashes by class and requests not counted for their sampling; and, where KN3 holds, arm 8's decode rate over Phase N's depth-2 arm's: the exponential of the mean, over the prompts with 5 of 8 blocks counted, of arm 8's mean log rate less Phase N's, across two sessions and with no interval.
+
+**Size and precision.** KN2's half-width on the log scale, with Phase N's block term for MTP against baseline and at the larger upper limit of the probe's between-prompt variance of the log ratio of seed 43 over seed 42, is 0.0033. Each G comparison's standard error, at the probe's variance and at its larger upper limit: G1 0.00622 and 0.00848; G2 0.01132 and 0.01548; G3 0.01610 and 0.02205; G4 0.01085 and 0.01484; G5 0.01464 and 0.02004.
+
+**Load pilot.** Each arm twice, two arm-runs on two servers, each on Phase N's pilot prompts, with N's checks and `LLAMA_TRACE=1`: the accepted-draft lines live on every MTP server and absent on every baseline, no restore line; every request's `-lv 4` sampling line its arm's sampling, and every server's `/props` the file's defaults; each prompt's text the same in an arm's two arm-runs; arm 2's text other than arm 1's on some prompt, and each `-prob` arm's other than its greedy partner's on some prompt. In each arm-run, each MTP arm of arms 3 to 7 accepts at least half the probe's share of drafted tokens for its type: n1 0.347, n2 0.278, n3 0.224, n2p 0.290, n3p 0.233; arm 8 at least Phase N's pilot floor at depth 2, 0.256. Every load pilot is committed, and the run takes the newest. A pilot that fails on a fault of the harness, the build or the files is repaired and run again. Otherwise, a prompt whose texts in an arm's two arm-runs differ, each from a request KN1's rule would take (the pilot's `LLAMA_TRACE=1` aside), means this phase does not run as registered, and any other failure, a server crash or hang, the memory margin, an acceptance floor, a check of its sampling, or arm 2 or a `-prob` arm answering every pilot prompt as its partner, allows one more pilot after a dated note of its cause; a second such failure means the same.
+
+**Not in this phase.** A temperature other than the file's and arm 8's 0; thinking off; depth 4; requests in flight; the old file.
+
+### 2026-12-25: the report's program, before its first report
+
+The run completed and its records were committed (983b8af) before a report was asked of `analysis/q_report.py`.
+During the run the driver had asked it only which requests to retry (`--retries`), which prints no rate, text
+or verdict; both answers were empty. A review of the program against this section, made without the run's or the
+pilot's files, then found places where it did not do what this section says. They were fixed before the first
+report, and no rate, response text or verdict of the run had been read. The recomputation without the prompts
+that hold a collapse judged KN1 and KN2 again; it now keeps the run's. A server whose log names a file other
+than Qwen4's withheld the verdicts but left the known negatives scored; it now counts as the run's files, as in
+Phase N. A manifest's `arm_concurrency`, `arm_ctx`, `registered_tags`, `arm_server_bin`, `arm_target` and, in a
+retry round, `only_tags` were not compared. KN1 with no judged pair was printed as holding.
+
+### Phase Q results, 2026-12-25
+
+Run `results/q1_20261224_162816`, on main at aa025fd2d, after the load pilot
+`results/pilot/qload_20261224_143306` on the same commit, which the driver's
+control accepted (`q_control_check.txt`). The driver started at 16:28:16 on
+2026-12-24, wrote env.txt at 18:12:38 after its preflight, and `RUN_COMPLETE`
+at 03:37:34 on 2026-12-25. The registration merged at 13:59:24 on 2026-12-24
+(+08:00, aa025fd2d), before the first pilot chain. Report:
+`analysis/q_report_q1_20261224_162816.md` (`analysis/q_report.py`), as first
+printed, by the program as the note of 2026-12-25 above left it (b917c34).
+Figures the report does not print are `analysis/q_more.py`'s
+(`analysis/q_more_q1_20261224_162816.md`), written after the report was
+printed; none of them is registered, nothing is judged on them, and what they
+give is marked (unregistered).
+
+Two pilot chains ran. The first, from 14:00:35, found the host not quiet at
+each of its 30 checks, a shell running a wait loop, and started no pilot
+(`dir=none`). The chain log does not name the shell; by the chain scripts'
+headers and the raw records' commit it was the shell of the session that
+launched it: that chain was started as a systemd unit, so that shell was not
+among the processes the driver was started from, which `bench/quiet_host.py`
+leaves out. That is read as no pilot run, so no dated note preceded the
+second, from 14:33:06 on the same commit, which wrote the pilot named above;
+it passed. The chain scripts and their logs are in `results/chain_q_20261224`.
+
+**Requests and crashes.** 6,400 of 6,400 requests counted: eight arms, eight
+blocks, 100 prompts, every arm-run at its first attempt, so both retry rounds
+had nothing to send. No server crashed and nothing hung. 512 responses reached
+the cap of 2,048 tokens and 5,888 stopped. Requests not counted for their
+sampling: 0; out of KN1: 0; collapses by Phase P's detector: 0, so G and the
+setting were not computed again. The run's `kernel.log` reads `-- No entries
+--`. Before and after each arm-run nvidia-smi read a power limit and an
+enforced limit of 420 W (unregistered).
+
+**Known negatives.** All hold. KN1: 0 of 700 judged pairs of arm and prompt
+differ (arm 8's 100, described, also 0). KN2: arm 2 against arm 1, 1.0006
+(0.9992 to 1.0020). KN3: arm 8's texts equal Phase N's at 100 of 100 judged
+prompts.
+
+**G** (99 %), each arm against no speculation: depth 1, greedy, 1.3111 (1.2911
+to 1.3314); depth 2, greedy, 1.4257 (1.3830 to 1.4697); depth 3, greedy,
+1.4095 (1.3501 to 1.4715); depth 2, probabilistic, 1.4462 (1.4075 to 1.4860);
+depth 3, probabilistic, 1.4356 (1.3819 to 1.4913): each faster and eligible.
+
+**R** (one-sided t against ln(1/0.98), Holm at 0.025), each against depth 2
+with greedy drafts: depth 1, greedy, 0.9196 (p 1); depth 3, greedy, 0.9886 (p
+1); depth 2, probabilistic, 1.0144 (p 0.8763); depth 3, probabilistic, 1.0069
+(p 0.9849): none shown more than 2 % faster.
+
+**D** (97.5 %), probabilistic against greedy drafts at the same depth: D1,
+depth 2, 1.0144 (1.0027 to 1.0262), faster; D2, depth 3, 1.0185 (1.0056 to
+1.0315), faster.
+
+**Decision.** For requests at the file's default sampling, one at a time,
+thinking on, on prompts of Phase H's kind: depth 2 with greedy drafts stays,
+no other arm being shown more than 2 % faster.
+
+**Predictions.** Every scored one was correct: KN1, KN2, KN3, and G1 to G5 in
+their ranges and as more than 1 % faster. No setting and no D direction was
+predicted. The ranges came from the probe, whose task prompts are all among
+the run's 100 and whose timing part sent 20 of them, so they are partly
+in-sample.
+
+**Described.** Arm 2's text differs from arm 1's in 800 of 800 pairs. Arm 8's
+decode rate over Phase N's depth-2 arm's: 1.0010 over 100 prompts, across two
+sessions, with no interval.
+
+**After the report** (unregistered). Every MTP arm was faster than no
+speculation at every one of the 100 prompts; depth 2's gain ran from 1.126 to
+1.739 (median 1.423), by kind of prompt from 1.2342 (creative writing) to
+1.6518 (math), and the correlation over prompts of the log of that gain with
+the accepted share of drafted tokens was 0.9964. Counted with each request's
+prompt time, the five gains per prompt are 1.2875, 1.3918, 1.3733, 1.4088 and
+1.3991; all tokens over all decode time, 1.2732, 1.3422, 1.2951, 1.3771 and
+1.3408; and all tokens over all prompt and decode time, 1.2635, 1.3298,
+1.2842, 1.3636 and 1.3282 (depths 1, 2 and 3 with greedy drafts, then 2 and 3
+probabilistic). Weighted by tokens, against depth 2 with greedy drafts, as R
+compares, the others ran at 0.9486 (depth 1), 0.9649 (depth 3), 1.0260 (depth
+2, probabilistic) and 0.9989 (depth 3, probabilistic): one point estimate
+above 1.02, with no interval and no registered test (probabilistic over greedy
+drafts at the same depth, weighted the same way: 1.0260 at depth 2, 1.0353 at
+depth 3); R was registered and read on the per-prompt figure, on which no arm
+was shown more than 2 % faster. Median prompt time was 93.4 ms without
+speculation and 101.4 to 102.8 ms with MTP (median prompt 74 tokens), and
+every MTP arm's mean prompt time was higher at all 100 prompts. Those times
+include llama-server's context checkpoints, on by default: each request copied
+the recurrent state to host memory two or three times (63 MiB a copy without
+speculation, 66 to 70 with MTP). At depth 2 the file's temperature ran at
+0.9747 of the rate at temperature 0 (arm 8, the same run), over different
+responses (drafted tokens accepted 0.569 and 0.604).
+
+**Responses and limits.** Of the 6,400 responses, 512 reached the 2,048-token
+cap, and 176 of those gave no answer, all their tokens thinking
+(unregistered). MTP's text was no speculation's in every block at 2, 1 and 1
+of the 100 prompts with greedy drafts of depth 1, 2 and 3, and at 0 and 0 with
+probabilistic ones of depth 2 and 3 (unregistered), so the rates compare
+different responses; their median lengths were 598.5 to 659.5 tokens against
+688.5 without speculation and 626 without it at seed 43 (unregistered), and
+none was graded. As registered, arms 1 and 3 to 7 send seed 42 with every
+prompt, so their blocks repeat the same draws, and the intervals cover timing
+and prompts, not another seed. Every prompt follows the same one in every
+block, so every MTP arm's accepted drafts and rate, and any arm's text that
+depends on its predecessor, are for the file's order. The probe's test of that
+effect of a predecessor was uninformative by the rule written before it ran
+(its known positive failed); the registration above gives its readings beside
+that rule.
+
+**The card** (unregistered). While requests ran, the software power cap held
+in 31.6 % of telemetry samples at depth 3 with greedy drafts and 29.7 % with
+probabilistic ones, and in 1.9 to 9.6 % in the other six arms; the core stayed
+at or below 83 °C. nvidia-smi's software thermal slowdown flag stood in 2
+samples while requests ran, one in each arm without speculation, at core
+temperatures of 74 and 76 °C, and in 16 samples of the whole telemetry; no
+other slowdown flag stood. So depth 3's figures are of a card at its 420 W
+limit part of the time. Within depth 3, 3 of each arm's 8 arm-runs had the
+flag in over half of their samples while requests ran. Paired by prompt and
+averaged over the 100, their rates differed from the same arm's others by
+-0.003 % (greedy drafts) and +0.138 % (probabilistic), and every depth-3
+arm-run's mean graphics clock was 1919.8 to 1920.5 MHz, so this does not
+measure what the cap costs. In the last telemetry sample before the first
+request of the first arm-run (no speculation with seed 42) the core read 48
+°C, against 66 to 76 °C before those of the other 63; its first ten prompts
+ran 1.00 % faster than in the same arm's other blocks, its 100 prompts 0.17 %.
+telemetry.csv records no power limit and no memory clock. No memory
+temperature was read: all 128 readings the run tried failed, as did every
+reading in each of the 16 llama-server runs.
+
+**Heat across the phases** (unregistered). Read after Phase Q's report from
+every llama-server run's telemetry. In all 16 llama-server runs, nvidia-smi's
+software thermal slowdown flag stood in telemetry samples, and its hardware
+thermal slowdown flag in 4 samples of Phases D2, E and P, all while requests
+ran and with no drop in the SM clock sampled there. Counting the requests the
+records hold (requests a crash cut off are not among them), the software flag
+stood while they ran in 3 samples of Phase A's run, 14 of D1's, 7 of E's, 10
+of F's, 5 of G's, 31 of J's, 183 of M's, 209 of N's (178 of them in Qwen3.6's
+arms), 10 of P's and 2 of Q's, and in none of A2's, D2's, D3's, H's, I's and
+K's. Samples under either flag were at most 3.9 % of an arm's samples while
+those requests ran; in each arm their mean SM clock was no more than 1.5 %
+below that of its other samples, and single ones up to 3.1 % below. The
+software flag also stood in 35 samples between a crashed arm-run's last
+answered request and its Xid, in Phases A to F (A 5, A2 4, D1 5, D2 3, D3 4, E
+2 and F 12). Which temperature raised either flag was not recorded
+(unregistered).
+
+**Activity on the host.** Read from the sessions' logs and the journal before
+the first report, and written to `ACTIVITY.txt`: between env.txt's date and
+`RUN_COMPLETE` the starting session made 2 tool calls, both reading the
+chain's log, no subagent ran, and the operator sent 2 messages, which it
+answered; no breach. Before the window it made 5 reading calls, ending at
+16:40:14. The journal in the window shows 7 SSH logins of the operator's
+account from one source, each disconnected (21:18:32, 21:48:32, 22:41:04,
+02:37:04, 02:43:06, 03:35:27, 03:35:37), what ran in them not recorded; the
+system jobs apt-daily (19:10:13), systemd-tmpfiles-clean (19:14:41),
+dpkg-db-backup (00:00:26) and man-db (02:35:02); and 128 sudo commands, all
+the runner's VRAM temperature reading. It shows no failed login, out-of-memory
+kill, NVRM or Xid line, segmentation fault, suspend or thermal message.
+`HOST_ACTIVITY.txt` found no waiting, following or looping process outside the
+driver's tree at the end of the run.
+
+**Deviations from Phase Q's registration.** None in how the run was made. The
+report's program was changed before its first report, as the note of
+2026-12-25 above says.

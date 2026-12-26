@@ -87,7 +87,7 @@ class TheTexts(unittest.TestCase):
         self.assertIn("\n" + self.t["README.md, the text and the reasoning"] + "\n- **At long context, an f16", found)
         # the limits with requests in flight stand after the prompts and before the sessions; the upstream table
         # is a section of its own after the limits
-        self.assertIn("; greedy decoding.\n" + self.t["README.md, not covered: requests in flight"]
+        self.assertIn("; greedy decoding, Phase Q's\n  apart.\n" + self.t["README.md, not covered: requests in flight"]
                       + "\n- Each phase's comparisons ran in one session.", text)
         self.assertIn("\n" + self.t["README.md, not covered: virtual machine"] + "\n\n"
                       + self.t["README.md, upstream status"] + "\n\n## How the measurements are made\n", text)
@@ -105,7 +105,7 @@ class TheTexts(unittest.TestCase):
         self.assertTrue(text[text.index(rec) + len(rec):].startswith("\n## Host, build and weights\n"))
         host = section(text, "## Host, build and weights")
         self.assertIn("\n" + self.t["README.md, the environment rows"] + "\n\nUD-IQ4_XS is two files.", host)
-        top = text[:text.index("\n**The card is overclocked.**")]
+        top = text[:text.index("\n**Phases L1 to F ran with the card overclocked.**")]
         self.assertTrue(top.endswith("\n\n" + self.t["README.md, the registrations"] + "\n"))
         other = section(text, "## Other measurements")
         self.assertIn("so not comparable with the numbers here.\n" + self.t["README.md, other: MTP elsewhere"]
@@ -124,8 +124,10 @@ class TheTexts(unittest.TestCase):
         app = self.t["PREREGISTRATION.md, the cross-phase appendix"]
         self.assertEqual(re.findall(r"^## (?!Phase )(.*)$", text, re.M),
                          ["Host and build (host A)", app.split("\n")[0][3:]])
-        # the appendix is the file's last part, after Phase P's results, and edits nothing above it
-        self.assertTrue(text.endswith("\n\n" + app + "\n"))
+        # the appendix follows Phase P's results, edits nothing above it, and only Phase Q's section follows it
+        self.assertEqual(text.count("\n\n" + app + "\n\n## Phase Q: "), 1)
+        self.assertEqual(re.findall(r"^## .*$", text[text.index(app) + len(app):], re.M),
+                         ["## Phase Q: MTP at the file's default sampling, on Phase N's build"])
         self.assertLess(text.index("\n### Phase P results, "), text.index(app))
 
     def test_the_errata_figures_are_their_second_routes(self):
@@ -230,11 +232,12 @@ class TheTexts(unittest.TestCase):
         rec = DS.order_record()
         self.assertEqual([(r["phase"], r["run"]) for r in rec["rows"]], list(DS.RUN_OF.items()))
         self.assertEqual([m["run"] for m in rec["manifests"]], [run for _, run, _ in DS.MANIFESTS])
-        self.assertEqual(DS.MANIFESTS[-3:], [("K", "k1_20261214_155230", "b01"), ("N", "n1_20261216_103002", "sq1"),
-                                             ("P", "p1_20261218_092059", "sq1")])
-        # Phases N's and P's registrations were merged on GitHub before their runs, and each run's commit is its
+        self.assertEqual(DS.MANIFESTS[-4:], [("K", "k1_20261214_155230", "b01"), ("N", "n1_20261216_103002", "sq1"),
+                                             ("P", "p1_20261218_092059", "sq1"), ("Q", "q1_20261224_162816", "sq1")])
+        # Phases N's, P's and Q's registrations were merged on GitHub before their runs, and each run's commit is its
         # manifest's
-        for i, (ph, run) in enumerate((("N", "n1_20261216_103002"), ("P", "p1_20261218_092059")), start=-2):
+        later = (("N", "n1_20261216_103002"), ("P", "p1_20261218_092059"), ("Q", "q1_20261224_162816"))
+        for i, (ph, run) in enumerate(later, start=-3):
             with self.subTest(phase=ph):
                 r = rec["rows"][i]
                 self.assertEqual(r["phase"], ph)
@@ -401,7 +404,7 @@ class TheCrossPhaseFacts(unittest.TestCase):
         i682 = rec["items"]["33682"]
         self.assertEqual((i682["in"]["a274a3948"], i682["in"]["4897f0762"]), (False, True))
         self.assertIn("This ran on a274a3948, before pull request #33682 gave q8_0 the decode kernel f16 already "
-                      "used; 4897f0762, the build of Phases N and P, contains it", text)
+                      "used; 4897f0762, the build of Phases N, P and Q, contains it", text)
         quote = re.findall(r'its description puts q8_0 at "([^"]+)"', text)
         self.assertEqual(quote, i682["quotes"])
         # the host table's llama.cpp row names Phase N's commit and the CUDA its record gives
@@ -412,7 +415,7 @@ class TheCrossPhaseFacts(unittest.TestCase):
         # CUDA and the architecture are read from the committed record, not from the script that wrote it
         self.assertEqual(re.findall(r"^nvcc: +Build cuda_(\d+\.\d+)\.", up, re.M), ["13.3"])
         self.assertIn("-DCMAKE_CUDA_ARCHITECTURES=86 ", up)
-        self.assertIn("in Phases N and P upstream [`4897f0762`]", row)
+        self.assertIn("in Phases N, P and Q upstream [`4897f0762`]", row)
         self.assertIn("with CUDA 13.3 for sm_86 as the record's nvcc and configuration lines give them |", row)
 
     def test_the_offsets_the_runs_up_to_f_record(self):

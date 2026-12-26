@@ -725,9 +725,9 @@ class TheServerIsSignalledOnce(unittest.TestCase):
 
 
 class TheGoneIsEveryWayAPidNamesNoProcess(unittest.TestCase):
-    def test_a_dead_session_leader_whose_session_lives_on_is_gone(self):
-        # pidfd_open gives EINVAL for a leader that died while its id is still its session's: gone, not an error,
-        # and the records after it are still signalled
+    def dead_leader(self):
+        """A session leader killed and reaped while a child keeps its session: (scratch, Procs, the leader's
+        Popen, its pidfd's inode, the child's pidfd)."""
         d, procs = scratch(self), Procs(self)
         lead = subprocess.Popen(["bash", "-c", f"sleep 300 & echo $! > {d}/kid; exec sleep 300"],
                                 start_new_session=True, stdout=subprocess.DEVNULL)
@@ -736,9 +736,25 @@ class TheGoneIsEveryWayAPidNamesNoProcess(unittest.TestCase):
         ino = os.fstat(lead_fd).st_ino
         signal.pidfd_send_signal(lead_fd, signal.SIGKILL)
         lead.wait(10)
+        return d, procs, lead, ino, kid_fd
+
+    def test_a_dead_session_leader_whose_session_lives_on_is_gone(self):
+        # pidfd_open gives EINVAL for a leader that died while its id is still its session's: gone, not an error.
+        # The kernel the full runs have used gives EINVAL; a GitHub runner's (ubuntu-24.04) gives ESRCH, which
+        # own_signal.py reads as gone by another branch, so its EINVAL branch cannot be reached there.
+        d, procs, lead, ino, kid_fd = self.dead_leader()
         with self.assertRaises(OSError) as e:
             os.pidfd_open(lead.pid)
+        if e.exception.errno == 3:
+            self.skipTest("this kernel gives ESRCH, not EINVAL, for a dead leader whose session lives on")
         self.assertEqual(e.exception.errno, 22)
+        p = subprocess.run([PY, str(OWN_PY), "--alive", str(lead.pid), str(ino)], capture_output=True, text=True,
+                           timeout=30)
+        self.assertEqual(p.returncode, OWN.GONE, p.stderr)
+
+    def test_the_records_after_a_dead_session_leader_are_still_signalled(self):
+        # whichever error the kernel gives for the dead leader, it is gone and the records after it are signalled
+        d, procs, lead, ino, kid_fd = self.dead_leader()
         p = subprocess.run([PY, str(OWN_PY), "--alive", str(lead.pid), str(ino)], capture_output=True, text=True,
                            timeout=30)
         self.assertEqual(p.returncode, OWN.GONE, p.stderr)

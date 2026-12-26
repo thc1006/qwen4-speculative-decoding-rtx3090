@@ -611,8 +611,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     # the clocks, the status, the crashes, Phase H's setting and what the results do not cover, are
     # analysis/j_results.py's
     out["README.md, what it found"] = para(
-        "**Qwen's MTP weights of 2026-12-07 made MTP faster at depths 2 and 3 and slower at depth 1, and depth 2 "
-        "stays.**",
+        "**Qwen's MTP weights of 2026-12-07 made MTP faster at depths 2 and 3 and slower at depth 1 on short "
+        "prompts, and depth 2 stays.**",
         f"With the new MTP layer, decoding ran {pos[2]['ratio']} times as fast as without speculation at depth 2 and "
         f"{pos[3]['ratio']} at depth 3, against {old['spec-mtpe-n2-pr33778']} and {old['spec-mtpe-n3-pr33778']} "
         "with the old one.",
@@ -634,11 +634,12 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     up = DS.upstream()["items"]
     need(all(by[ph] <= {"base", "pr33778"} for ph in DS.PHASES) and by["N"] == by["P"] == {"4897f0762"}
          and up["33778"]["in"]["4897f0762"] and up["33702"]["in"]["4897f0762"], "the builds by phase")
+    DS.q_facts()                      # Phase Q ran on 4897f0762 too
     need(re.search(r"^### Revision, 2026-12-12, before any Phase I data: new file", (ROOT / "PREREGISTRATION.md")
                    .read_text(encoding="utf-8"), re.M) is not None, "Phase I's revision to the new file")
     out["README.md, not covered: build and weights"] = para(
         "Two llama.cpp commits: `a274a3948`, on its own and, from Phase H, with #33778 cherry-picked, in every "
-        "phase up to K; and upstream `4897f0762`, which holds #33778 and #33702, in Phases N and P.",
+        "phase up to K; and upstream `4897f0762`, which holds #33778 and #33702, in Phases N, P and Q.",
         "One quantisation name for the measured models, UD-IQ4_XS: Qwen4's file, from Phase M also with the MTP layer "
         "of 2026-12-07, and in Phase N Qwen3.6's, whose recipe differs (D1's separate draft model, Qwen3.5-0.8B, was "
         "Q8_0).", initial="- ", indent="  ")
