@@ -42,18 +42,9 @@ ARM_NAMES = [
 NO_HISTORY = not (ROOT / ".git").exists()
 
 
-def unchecked_against_head():
-    """The mutation runner's mirror holds the tracked files and no .git, so there the check against HEAD, which
-    TheTracking holds apart on repositories of its own, has nothing to ask."""
-    if not NO_HISTORY:
-        return contextlib.nullcontext()
-    return mock.patch.multiple(R, tracked=lambda paths: None, whole=lambda d: None)
-
-
 @lru_cache(maxsize=None)
 def figures() -> dict:
-    with unchecked_against_head():
-        return R.figures()
+    return R.figures()
 
 
 @lru_cache(maxsize=None)
@@ -106,8 +97,6 @@ def joined(s: str) -> str:
 
 class TheScript(unittest.TestCase):
     def test_it_prints_from_elsewhere_what_it_renders_here(self):
-        if NO_HISTORY:
-            self.skipTest("a copy of the tree without .git: the script refuses its records there")
         with tempfile.TemporaryDirectory(prefix="r-elsewhere-") as d:
             p = subprocess.run([sys.executable, "-B", str(SCRIPT)], cwd=d, capture_output=True, env=ENV,
                                timeout=900)
@@ -960,6 +949,19 @@ class TheTracking(unittest.TestCase):
         with self.assertRaisesRegex(R.Refused, "none held"):
             R.whole("none")
 
+    def test_a_copy_without_history_has_only_to_hold_the_files(self):
+        shutil.rmtree(self.root / ".git")
+        self.write("run/c.json", "{}")
+        try:
+            R.tracked(["run/a.json", "run/c.json"])
+            R.whole("run")
+        except R.Refused as e:
+            self.fail(f"a tree with no history is refused: {e}")
+        self.refused("run/z.json: missing", "run/z.json")
+        (self.root / "none").mkdir()
+        with self.assertRaisesRegex(R.Refused, "none: no records"):
+            R.whole("none")
+
     def test_no_answer_from_git_stops_it(self):
         with mock.patch.object(R.subprocess, "run", side_effect=OSError("no such program")):
             self.refused("git ls-files did not run")
@@ -970,9 +972,6 @@ class TheTracking(unittest.TestCase):
 
 class TheRefusals(unittest.TestCase):
     ARM = "baseline-pr33778-mtp1207"
-
-    def setUp(self):
-        self.enterContext(unchecked_against_head())
 
     def load(self):
         return R.load(R.RUN_I, (self.ARM,), 1)

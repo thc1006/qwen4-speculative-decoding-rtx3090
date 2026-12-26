@@ -14244,6 +14244,14 @@ MUTATIONS += [
      'lacking = unjudged - failing',
      'lacking = unjudged',
      'tests.test_r_predictions.TheRules.test_the_cases_by_name'),
+    ('RPR29 a copy without history is refused', 'analysis/r_predictions.py',
+     'if not paths or not (ROOT / ".git").exists():',
+     'if not paths:',
+     'tests.test_r_predictions.TheTracking.test_a_copy_without_history_has_only_to_hold_the_files'),
+    ('RPR30 the history is never asked', 'analysis/r_predictions.py',
+     'if not paths or not (ROOT / ".git").exists():',
+     'if True:',
+     'tests.test_r_predictions.TheTracking.test_an_edit_staged_or_not'),
 ]
 
 def tracked() -> list[str]:

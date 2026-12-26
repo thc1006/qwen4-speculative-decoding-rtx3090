@@ -155,10 +155,11 @@ def git(*args: str, stdin: str = "") -> str:
 
 def tracked(paths: list[str]) -> None:
     """Every path there, in the index, and byte for byte what HEAD holds: an untracked file, a staged new one
-    and an edit, staged or not, are each refused."""
+    and an edit, staged or not, are each refused. A tree with no .git of its own (an archive, or the copy of
+    the tracked files tests/mutate.py makes) has no history to ask: there each path has only to be there."""
     for rel in paths:
         need((ROOT / rel).is_file(), f"{rel}: missing")
-    if not paths:
+    if not paths or not (ROOT / ".git").exists():
         return
     index = set(git("ls-files", "-z", "--", *paths).split("\0"))
     head = {}
@@ -174,7 +175,11 @@ def tracked(paths: list[str]) -> None:
 
 
 def whole(rel_dir: str) -> None:
-    """The directory's .json files are those HEAD holds there, each as HEAD holds it: none gone, none more."""
+    """The directory's .json files are those HEAD holds there, each as HEAD holds it: none gone, none more.
+    With no history (see `tracked`) there have only to be some."""
+    if not (ROOT / ".git").exists():
+        need(any((ROOT / rel_dir).rglob("*.json")), f"{rel_dir}: no records")
+        return
     held = {x for x in git("ls-tree", "-r", "-z", "--name-only", "HEAD", "--", rel_dir).split("\0")
             if x.endswith(".json")}
     there = {f.relative_to(ROOT).as_posix() for f in (ROOT / rel_dir).rglob("*.json")}
