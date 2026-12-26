@@ -8,7 +8,9 @@ judge(data, why_gated=(), elsewhere=())
 
 data is a dict as analysis/p_report.py's load() returns it. The keys read, and no others:
   order     the prompt tags, in the prompt file's order
-  material  the reasons the build, files, prompts, design or manifest settings are not the registered ones
+  material  every reason the build, files, prompts, design or manifest settings are not the registered ones.
+            "Scoring" names all five, so the manifest's problems belong here too: p_report's load() puts those
+            in "problems" alone. Its gates add to the list, so call `judge` after them
   tab       {(arm, sub, tag): {"row": record}}: every counted request. Of a row: predicted_n, predicted_ms,
             finish_reason, content, reasoning_content
   counted   {(arm, sub): round}: the arm-runs that count, a retried one under its round
@@ -35,9 +37,11 @@ It returns a dict:
                (None when not judged; family E: faster), eligible (E), m, se, df, lo, hi (log scale; the estimate
                is given also where it is not judged), lacks (not judged for want of sub-blocks or prompts, or an
                arm the known negative leaves out), lost (sub-blocks a counted collapse removed); thinking off:
-               prompts, gone, short; in flight: subs (those used) and unremoved (the estimate with the lost ones)
-  conditions   {cond: setting, decided, c, d, w, eligible, failing, unjudged, w_read, d_read (None without
-               verdicts), collapses {key: {counted, listed}: {rule: n}}, lost {(family, key): sub-blocks}}
+               prompts, gone, short; in flight: subs (those used) and unremoved (the estimate with the lost ones
+               kept in)
+  conditions   {cond: setting, decided, c, d, w, eligible, failing (the keys the decision was told of),
+               unjudged, w_read, d_read (None without verdicts), collapses {key: {counted, listed}: {rule: n}},
+               lost {(family, key): sub-blocks}}
   predictions  [{n, what, held (True, False, or None: not scored), why, got}]
 """
 from __future__ import annotations
@@ -181,8 +185,9 @@ def full_rates(data: dict) -> dict:
     for (arm, sub), rnd in data["counted"].items():
         if R.LEVEL[ARM_OF[arm][0]] > 1:
             window = D.full_load_window(data["runs"][(rnd, arm, sub)]["res"]["rows"])
-            if window:
-                out[(arm, sub)] = window["rate"]
+            if window is None:                          # as r_predictions.full_load_logs: not dropped unsaid
+                raise ValueError(f"no full-load window in a counted arm-run: {arm}, sub-block {sub}")
+            out[(arm, sub)] = window["rate"]
     return out
 
 

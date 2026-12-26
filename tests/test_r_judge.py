@@ -358,6 +358,14 @@ class TheEstimates(unittest.TestCase):
                                  {("E", "new2"), ("C", "old1"), ("D", "new1")} if have == 3 else set())
                 self.assertEqual(not_judged(res, "c4"), set())
 
+    def test_a_counted_arm_run_without_a_window_is_refused(self):
+        data = make()
+        for t in TAGS:
+            row(data, A("new1", "c2"), 3, t)["t_end"] = None
+        with self.assertRaises(Exception) as got:
+            J.judge(data)
+        self.assertIn("no full-load window in a counted arm-run", str(got.exception))
+
     def test_the_sub_blocks_are_those_both_arms_counted(self):
         data = make()
         drop(data, A("new1", "c2"), (0, 1))
@@ -746,6 +754,7 @@ class TheScoring(unittest.TestCase):
     def test_each_range_is_its_condition_s(self):
         data = make({("new2", "off"): 1225, ("new2", "c2"): 1190, ("new2", "c4"): 1500})
         got = scores(J.judge(data))
+        self.assertLessEqual(set(RANGE.values()), set(got))
         self.assertEqual([got[RANGE[c]] for c in CONDS], [False, False, False])
 
     def test_without_verdicts_the_first_alone_is_scored(self):
@@ -853,8 +862,9 @@ class TheInput(unittest.TestCase):
             with self.subTest(name):
                 data = make()
                 add(data)
-                with self.assertRaises(Exception) as got:
+                with self.assertRaises(Exception) as got:      # the guard's own refusal, not a later stumble
                     J.judge(data)
+                self.assertIn("not an arm and sub-block of Phase R", str(got.exception))
                 self.assertIsInstance(got.exception, ValueError)
 
 
