@@ -14420,6 +14420,14 @@ MUTATIONS += [
      'if parse_arm(a) is None:\n            continue\n        if a not in R_.ARMS:',
      'if a not in R_.ARMS:',
      'tests.test_phase_r.TheRefusals.test_an_arm_that_is_not_one_of_the_twelve_is_refused'),
+    ('RRN42 another order runs several repeats', 'bench/retest_runner.py',
+     'if R_RUN and mode != "williams" and repeats != 1:',
+     'if False:',
+     'tests.test_phase_r.TheSchedule.test_more_than_one_repeat_is_the_square'),
+    ('RRN43 the refusal of several repeats reaches the earlier phases', 'bench/retest_runner.py',
+     'if R_RUN and mode != "williams" and repeats != 1:',
+     'if mode != "williams" and repeats != 1:',
+     'tests.test_phase_r.TheSchedule.test_more_than_one_repeat_is_the_square'),
 ]
 
 def tracked() -> list[str]:

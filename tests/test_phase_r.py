@@ -267,6 +267,19 @@ class TheSchedule(unittest.TestCase):
         self.assertEqual(self.build(m, [ARMS[5]], 1, "cyclic"), [[ARMS[5]]])
         self.assertEqual(self.build(m, ARMS, 1, "cyclic"), [ARMS])
 
+    def test_more_than_one_repeat_is_the_square(self):
+        m = self.load()
+        for mode, repeats in (("cyclic", 8), ("mirrored", 8), ("latin", 12), ("cyclic", 2)):
+            with self.subTest(mode=mode, repeats=repeats):
+                try:
+                    got = m.build_schedule(list(ARMS), repeats, mode)
+                except SystemExit as e:
+                    self.assertIn("BENCH_R_RUN=on: more than one repeat is Phase R's square", str(e))
+                else:
+                    self.fail(f"{len(got)} unregistered rows were taken")
+        other = self.load(BENCH_R_RUN=None)
+        self.assertEqual(len(self.build(other, ARMS, 8, "cyclic")), 8)
+
     def test_without_r_the_square_is_the_runners(self):
         m = self.load(BENCH_R_RUN=None)
         with self.assertRaises(SystemExit) as e:

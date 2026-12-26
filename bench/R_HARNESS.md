@@ -23,8 +23,8 @@ are `analysis/r_predictions.py`'s, imported, never typed.
   run. So a repeat is a sub-block: `<arm>__rep<s>.json` is the arm's arm-run in
   its condition's sub-block s, `repeat` s.
 - A retry and the load pilot are not `williams`, and are not held to the
-  twelve arms or to eight repeats. The runner holds the schedule to the
-  registered one only under `williams`.
+  twelve arms or to eight repeats. They run one repeat: under
+  `BENCH_R_RUN=on` another order with more than one is refused.
 
 ### Manifest keys
 
