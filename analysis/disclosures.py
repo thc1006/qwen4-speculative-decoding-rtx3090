@@ -536,6 +536,18 @@ REPO_API = "https://api.github.com/repos/thc1006/qwen4-speculative-decoding-rtx3
 N_RUN = "n1_20261216_103002"
 P_RUN = "p1_20261218_092059"
 Q_RUN = "q1_20261224_162816"
+# registered, and its report not yet in: a phase's runs enter these statements with its report, when its letter
+# leaves here for RUN_OF. A run of theirs committed before then, a stopped one committed with its cause and run
+# again, changes none of them
+PENDING = ("R",)
+
+
+def pending(run: str) -> bool:
+    """Whether `run`, a directory's name under results/, is a run of a phase in PENDING."""
+    got = re.fullmatch(r"([a-z])\d*_\d{8}_\d{6}", run)
+    return bool(got) and got.group(1).upper() in PENDING
+
+
 # phase -> the first run directory of the phase (its stamp is when the driver started)
 RUN_OF = {"L1": "l1_20261205_004021", "L2": "l2_20261205_012903", "L3": "l3_20261205_025955",
           "A": "a_20261205_144004", "B": "b_20261205_191636", "D": "d1_20261206_191559",
@@ -624,9 +636,9 @@ PAIR = re.compile(r"^(?:positive )?control: pass \S+ pilot commit ([0-9a-f]{40})
 
 
 def committed_envs() -> list[Path]:
-    """results/<run>/env.txt for every run directory git tracks, in path order."""
+    """results/<run>/env.txt for every run directory git tracks, a PENDING phase's aside, in path order."""
     out = _git("ls-files", "-z", "--", ":(glob)results/*/env.txt")
-    return sorted(ROOT / p for p in out.split("\0") if p)
+    return sorted(ROOT / p for p in out.split("\0") if p and not pending(p.split("/")[1]))
 
 
 def pilot_ancestry() -> dict:
@@ -1740,7 +1752,7 @@ def outside_stdlib() -> dict:
 
 def graded_runs() -> list[str]:
     """The runs, by their names' first part, that hold grades of their responses' text."""
-    return sorted(p.parent.name.split("_")[0] for p in RES.glob("*/n_grade.json"))
+    return sorted(p.parent.name.split("_")[0] for p in RES.glob("*/n_grade.json") if not pending(p.parent.name))
 
 
 def settings_lines() -> list[str]:
@@ -2022,7 +2034,7 @@ def heat() -> dict:
     qwen36 = 0
     share = arm_below = single_below = 0.0
     for d in sorted(RES.iterdir()):
-        if not d.is_dir() or d.name in ("pilot", "probe", "diag", "set_aside"):
+        if not d.is_dir() or d.name in ("pilot", "probe", "diag", "set_aside") or pending(d.name):
             continue
         recs = [json.loads(f.read_text(encoding="utf-8")) for f in sorted(d.rglob("*__rep*.json"))]
         if not any("vram_temp_before" in r for r in recs):

@@ -204,7 +204,7 @@ def vram_runs() -> int:
     failing."""
     runs = set()
     for d in sorted((ROOT / "results").iterdir()):
-        if not d.is_dir() or d.name in ("pilot", "probe", "diag", "set_aside"):
+        if not d.is_dir() or d.name in ("pilot", "probe", "diag", "set_aside") or DS.pending(d.name):
             continue
         for f in d.rglob("*__rep*.json"):
             rec = json.loads(f.read_text(encoding="utf-8"))

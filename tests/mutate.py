@@ -3042,6 +3042,22 @@ MUTATIONS = [
      '        why.append(shares_problem())',
      '        why.append("Phase N\'s section does not give the share of drafted tokens an MTP arm must accept, once")',
      'tests.test_phase_n.TheNPilotControl.test_the_shares_are_the_sections_and_half_of_phase_is'),
+    # a phase registered and not yet reported: its committed runs change no statement
+    ("RPD1 a pending phase's env.txt enters the ancestry", 'analysis/disclosures.py',
+     'if p and not pending(p.split("/")[1]))', 'if p)',
+     'tests.test_disclosures.TheTreeAsCommitted.test_a_pending_phases_committed_run_is_left_out_of_the_ancestry'),
+    ("RPD2 a pending phase's grades are read", 'analysis/disclosures.py',
+     '"*/n_grade.json") if not pending(p.parent.name))', '"*/n_grade.json"))',
+     'tests.test_disclosures.TheTreeAsCommitted.test_a_pending_phases_run_changes_no_statement'),
+    ("RPD3 a pending phase's telemetry is read", 'analysis/disclosures.py',
+     '"set_aside") or pending(d.name):', '"set_aside"):',
+     'tests.test_disclosures.TheTreeAsCommitted.test_a_pending_phases_run_changes_no_statement'),
+    ("RPD4 Phase Q's temperature count takes a pending phase's run", 'analysis/q_results.py',
+     '"set_aside") or DS.pending(d.name):', '"set_aside"):',
+     'tests.test_disclosures.TheTreeAsCommitted.test_a_pending_phases_run_changes_no_statement'),
+    ("RPD5 no phase is pending", 'analysis/disclosures.py',
+     'PENDING = ("R",)', 'PENDING = ()',
+     'tests.test_disclosures.TheTreeAsCommitted.test_a_pending_phases_committed_run_is_left_out_of_the_ancestry'),
 ]
 
 # Phase F (PREREGISTRATION.md, Phase F): every rule of the harness, each put back
@@ -13216,7 +13232,7 @@ MUTATIONS += [
      '    need(hashlib.sha256(record).hexdigest() == reg,', '    need(True or hashlib.sha256(record).hexdigest() == reg,',
      _NSF + 'test_the_erratum_refuses_another_record'),
     ("NS42 the ancestry reads every env.txt in the working tree", 'analysis/disclosures.py',
-     '    return sorted(ROOT / p for p in out.split("\\0") if p)', '    return sorted((ROOT / "results").glob("*/env.txt"))',
+     '    return sorted(ROOT / p for p in out.split("\\0") if p and not pending(p.split("/")[1]))', '    return sorted((ROOT / "results").glob("*/env.txt"))',
      'tests.test_disclosures.TheTreeAsCommitted.test_a_run_directory_not_committed_does_not_count'),
     ("NS43 the ancestry does not read the committed runs", 'analysis/disclosures.py',
      '    for env in committed_envs():', '    for env in sorted(RES.glob("*/env.txt")):',

@@ -256,7 +256,8 @@ class TheTexts(unittest.TestCase):
             if d.is_dir() and m:
                 phases.add(m.group(1).upper() + (m.group(2) if m.group(1) == "l" else ""))
         self.assertGreaterEqual(phases, {"A", "N", "P"})
-        self.assertEqual(sorted(phases - set(DS.RUN_OF)), [])
+        self.assertEqual(sorted(phases - set(DS.RUN_OF) - set(DS.PENDING)), [])
+        self.assertEqual(set(DS.PENDING) & set(DS.RUN_OF), set())  # a phase leaves PENDING as it enters RUN_OF
         read = {run for _, run, _ in DS.MANIFESTS}
         for ph, run in DS.RUN_OF.items():
             if any((ROOT / "results" / run / sub / "manifest.json").exists() for sub in ("sq1", "b01")):
@@ -669,7 +670,7 @@ class TheTreeAsCommitted(unittest.TestCase):
             self.skipTest("not a clone")
         tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", ":(glob)results/*/env.txt"],
                                  capture_output=True, text=True, check=True).stdout.split()
-        self.assertEqual(DS.committed_envs(), sorted(ROOT / p for p in tracked))
+        self.assertEqual(DS.committed_envs(), sorted(ROOT / p for p in tracked if not DS.pending(p.split("/")[1])))
         self.assertIn(ROOT / "results" / "n1_20261216_103002" / "env.txt", DS.committed_envs())
         # a pilot's env.txt is a level down, and the ancestry pairs are the runs' only
         self.assertFalse(any(p.parent.parent.name == "pilot" for p in DS.committed_envs()))
@@ -690,6 +691,40 @@ class TheTreeAsCommitted(unittest.TestCase):
                 got = DS.committed_envs()
         # b1_y is in the working tree and not committed; the pilot's is a level down
         self.assertEqual(got, [repo / "results" / "a1_x" / "env.txt"])
+
+    def test_a_pending_phases_committed_run_is_left_out_of_the_ancestry(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            g = ["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            subprocess.run([*g, "init", "-q"], check=True)
+            for run in ("q1_20000101_000000", "r1_20000101_000000"):
+                (repo / "results" / run).mkdir(parents=True)
+                (repo / "results" / run / "env.txt").write_text("x\n", encoding="utf-8")
+            subprocess.run([*g, "add", "results"], check=True)
+            subprocess.run([*g, "commit", "-qm", "two runs"], check=True)
+            with mock.patch.object(DS, "ROOT", repo):
+                got = DS.committed_envs()
+        self.assertEqual(got, [repo / "results" / "q1_20000101_000000" / "env.txt"])
+
+    def test_a_pending_phases_run_changes_no_statement(self):
+        # the tree's results, linked, with one run of a PENDING phase beside them: it holds a grades file and a
+        # record with a memory-temperature field, which each statement below would read
+        import q_results as QR
+        graded, heat, vram = DS.graded_runs(), DS.heat.__wrapped__(), QR.vram_runs.__wrapped__()
+        with tempfile.TemporaryDirectory() as d:
+            res = Path(d) / "results"
+            res.mkdir()
+            for p in (ROOT / "results").iterdir():
+                if not DS.pending(p.name):
+                    (res / p.name).symlink_to(p)
+            run = res / "r1_20000101_000000"
+            (run / "sq1").mkdir(parents=True)
+            (run / "n_grade.json").write_text("{}", encoding="utf-8")
+            (run / "sq1" / "x__rep0.json").write_text(json.dumps({"vram_temp_before": "unavailable"}), encoding="utf-8")
+            with mock.patch.object(DS, "RES", res), mock.patch.object(QR, "ROOT", Path(d)):
+                self.assertEqual(DS.graded_runs(), graded)
+                self.assertEqual(DS.heat.__wrapped__(), heat)
+                self.assertEqual(QR.vram_runs.__wrapped__(), vram)
 
     def test_the_ancestry_is_of_the_committed_runs_alone(self):
         from unittest import mock
