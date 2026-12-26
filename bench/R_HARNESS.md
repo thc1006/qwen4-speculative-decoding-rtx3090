@@ -141,3 +141,72 @@ the run's `env.txt`. An empty list means the run names a load pilot that passed
 at its commit, or at an ancestor that differs from it in PREREGISTRATION.md
 alone, and records no modified tracked file. It asks git for the ancestry, not
 the pilot's directory for anything.
+
+## The report
+
+`analysis/r_report.py`, guarded by `tests/test_r_report.py`. It loads the run,
+finds the reasons for no verdicts, has `analysis/r_judge.py` judge it and
+`analysis/r_described.py` describe it, and prints. `RUN_DIR` is
+`results/r1_<YYYYmmdd_HHMMSS>` with the square in `sq1/`, a retried arm-run in
+`retry_<arm>_rep<s>/<arm>__rep0.json` and a second retry in
+`retry2_<arm>_rep<s>/`, `s` its sub-block.
+
+### The driver's command lines
+
+- After the square, round 1; after round 1, round 2:
+
+  ```
+  python3 analysis/r_report.py --retries "$n" "$OUT" > "$OUT/retries_$n.txt" 2> "$OUT/retries_$n.err"
+  ```
+
+  One `ARM SUBBLOCK` line for each arm-run to run again, nothing else on
+  standard output. Exit 0, also with no line. Exit 1 stops the run: one reason
+  keeps half or more of the schedule's first answered attempts, a baseline's
+  among them, from counting, or the square's manifest cannot be read. Exit 2 is
+  a wrong command line. Any other exit is a crash of the script and stops the
+  run too.
+- Each line is one runner invocation with the square's environment and
+  `BENCH_ARMS=<ARM> BENCH_ORDER=cyclic BENCH_REPEATS=1 BENCH_BLOCK=<SUBBLOCK>`,
+  its output directory `retry_<arm>_rep<s>` in round 1 and `retry2_<arm>_rep<s>`
+  in round 2. `BENCH_ONLY_TAGS` stays unset.
+- After the run and after `ACTIVITY.txt` is written in `RUN_DIR`:
+
+  ```
+  python3 analysis/r_report.py "$OUT" > analysis/r_report_r1_<stamp>.md
+  ```
+
+  Exit 0: verdicts computed. Exit 1: no verdicts, or `n_grade.json` missing or
+  refused (`python3 analysis/n_grade.py RUN_DIR` writes it), or no
+  `ACTIVITY.txt`, when nothing is printed. Exit 2: usage. Exit 3: the script
+  crashed and printed no report.
+
+The report reads the run's directory, the committed files its rules name and
+every other run of the phase that HEAD holds under `results/`, so a report
+printed again after another run is committed can differ. Home directories'
+names, e-mail addresses and IPv4 addresses are replaced in what it prints.
+
+### What the report reads of the driver's records
+
+The pilot's lines above apply with these differences: `run: r1 ...`,
+`pilot: 0 ...`, and no list of further prompts. Besides, `env.txt` holds:
+
+```
+positive control: pass <PILOT> pilot commit <sha> run commit <SHA>
+build's clone: <path>  HEAD <commit>  tree <tree>  status: clean
+build's record: <record> sha256 <sha256>; <N> files of 1 build, 0 differences
+offsets_zeroed: yes ...
+crash gate and every check of the card in the run: bash bench/gpu_state.sh --expect-zeroed <clocks>
+```
+
+`offsets.txt` holds the `restored: nvidia-settings ...` line and
+`bench/gpu_state.sh --expect passed after the restore`. The directory holds
+`RUN_COMPLETE`, `gpu_state_after.txt` and `ACTIVITY.txt`, and none of
+`STOPPED.txt`, `OFFSETS_NOT_RESTORED` or the runner's stop markers.
+
+### Which run is judged
+
+A run gets no verdicts where an earlier committed run of the phase completes
+with no reason under "No verdicts" (a missing `ACTIVITY.txt` aside), or where
+two earlier runs are committed. Whether the registration allows a rerun after a
+breach of the activity rule, or after a stop the operator or the agent made, is
+not read from the records: that is decided before the run is started.
