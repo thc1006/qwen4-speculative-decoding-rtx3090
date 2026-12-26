@@ -246,6 +246,16 @@ class ThePromptsLeftOut(unittest.TestCase):
                 self.assertEqual(res["conditions"]["off"]["decided"], k == 15)
                 self.assertEqual(not_judged(res, "c2"), set())
 
+    def test_the_baseline_s_requests_leave_prompts_out(self):
+        data = make()
+        for t in TAGS[:16]:
+            row(data, A("base"), 3, t)["finish_reason"] = "error"
+        res = J.judge(data)
+        self.assertEqual(sorted(res["left_out"]), TAGS[:16])
+        self.assertEqual(not_judged(res, "off"), ALL_SIX)
+        got = res["conditions"]["off"]
+        self.assertEqual((got["decided"], got["setting"]), (False, "old1"))
+
     def test_what_leaves_a_prompt_out(self):
         for field, value, gone in (("predicted_n", 31, True), ("predicted_n", 32, False),
                                    ("finish_reason", "stop", False), ("finish_reason", "cancelled", True),
@@ -482,6 +492,26 @@ class TheCollapses(unittest.TestCase):
         self.assertAlmostEqual(c["unremoved"]["hi"], sum(logs) / 8 + half, places=7)
         self.assertEqual((c["subs"], c["lost"]), (list(range(1, 8)), [0]))
 
+    def test_the_estimate_with_the_removed_carries_no_verdict(self):
+        fails = make()
+        for t in TAGS[:5]:
+            row(fails, A("base"), 0, t)["content"] = "another answer"
+        crashed = make()
+        crash(crashed, A("new2", "c2"), 5)
+        for name, data, why in (("judged", make(), []), ("a stop marker", make(), ["a stop marker"]),
+                                ("the crash rule", crashed, []), ("the known negative", fails, [])):
+            with self.subTest(name):
+                got = [set(c["unremoved"]) for c in J.judge(data, why)["comparisons"] if c["cond"] != "off"]
+                self.assertEqual(got, [{"m", "se", "df", "lo", "hi"}] * 12)
+
+    def test_a_response_that_did_not_count_still_collapses_its_arm_run(self):
+        data = make()
+        loop(data, A("new2", "c2"), [2])
+        uncount(data, A("new2", "c2"), TAGS[:1], [2])          # in the arm-run's rows, out of the table
+        res = J.judge(data)
+        self.assertEqual(comp(res, "E", "c2", "new2")["lost"], [2])
+        self.assertEqual([(h["arm"], h["sub"], h["counted"]) for h in res["collapses"]], [(A("new2", "c2"), 2, True)])
+
     def test_a_baseline_s_are_described_and_never_removed(self):
         for cond in FLIGHT:
             with self.subTest(cond=cond):
@@ -691,6 +721,14 @@ class TheDecision(unittest.TestCase):
         got = self.one("c2", data, elsewhere=other)
         self.assertEqual((got["decided"], got["setting"]), (False, "base"))
 
+    def test_another_run_counts_where_the_known_negative_is_not_judged(self):
+        data = make()
+        for key in ("base", *MTP):
+            drop(data, A(key), range(4))
+        res = J.judge(data, elsewhere={A("old1", "c2")})
+        self.assertEqual((res["gated"], res["kn"]["holds"]), (False, None))
+        self.assertEqual({c: res["conditions"][c]["setting"] for c in CONDS}, {"off": "old1", "c2": "base", "c4": "old1"})
+
 
 def predicted() -> dict:
     """A run as the list predicts it: at off the old file at depth 1 is 0.91 of depth 2 and the new one 0.90."""
@@ -750,6 +788,12 @@ class TheScoring(unittest.TestCase):
                 data = make({("base", "off"): 5000, ("old1", "off"): old1, ("new1", "off"): 10000,
                              ("new2", "off"): 10000})
                 self.assertIs(scores(J.judge(data))[C_RANGE], held)
+
+    def test_the_estimate_a_range_prints_is_cut_not_rounded(self):
+        data = make({("base", "off"): 1_000_000} | {(k, "off"): 1_444_996 for k in MTP})
+        got = next(p for p in J.judge(data)["predictions"] if p["what"] == RANGE["off"])
+        self.assertIs(got["held"], False)
+        self.assertRegex(got["got"], r"^1\.44499\d, rounded 1\.44$")       # never "1.4450, rounded 1.44"
 
     def test_each_range_is_its_condition_s(self):
         data = make({("new2", "off"): 1225, ("new2", "c2"): 1190, ("new2", "c4"): 1500})

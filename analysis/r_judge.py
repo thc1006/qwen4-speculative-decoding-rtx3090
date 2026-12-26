@@ -37,11 +37,12 @@ It returns a dict:
                (None when not judged; family E: faster), eligible (E), m, se, df, lo, hi (log scale; the estimate
                is given also where it is not judged), lacks (not judged for want of sub-blocks or prompts, or an
                arm the known negative leaves out), lost (sub-blocks a counted collapse removed); thinking off:
-               prompts, gone, short; in flight: subs (those used) and unremoved (the estimate with the lost ones
-               kept in)
+               prompts, gone, short; in flight: subs (those used) and unremoved (m, se, df, lo, hi with the lost
+               ones kept in; it carries no verdict)
   conditions   {cond: setting, decided, c, d, w, eligible, failing (the keys the decision was told of),
                unjudged, w_read, d_read (None without verdicts), collapses {key: {counted, listed}: {rule: n}},
-               lost {(family, key): sub-blocks}}
+               lost {(family, key): sub-blocks}}. c, d and w are what the decision was given (c and w False also
+               where not judged): a verdict is printed from comparisons alone
   predictions  [{n, what, held (True, False, or None: not scored), why, got}]
 """
 from __future__ import annotations
@@ -226,7 +227,8 @@ def comparisons(data: dict, gated: bool, failing: set, kn: dict, hits: list[dict
                 c["lost"] = [s for s in both if (a, s) in held or (b, s) in held]
                 c["subs"] = [s for s in both if s not in c["lost"]]
                 c.update(read_family(family, f_estimate(rates, a, b, c["subs"])))
-                c["unremoved"] = read_family(family, f_estimate(rates, a, b, both))
+                every = read_family(family, f_estimate(rates, a, b, both))     # its numbers alone: no verdict
+                c["unremoved"] = {k: every[k] for k in ("m", "se", "df", "lo", "hi")}
                 want = None if len(c["subs"]) >= R.MIN_SUB_F else (
                     f"{len(c['subs'])} sub-blocks counted for both arms, fewer than {R.MIN_SUB_F}")
             dropped = [x for x in (a, b) if x in kn["left_out"]]
@@ -339,7 +341,7 @@ def predictions(comps: list[dict], conds: dict, kn: dict, material: list[str]) -
         x = find(comps, family, cond, key)
         est = None if x["why"] else math.exp(x["m"])
         add(n, f"{what} within {rng[0]:.2f} to {rng[1]:.2f}", x["why"], lambda: NP.in_range(est, *rng),
-            None if x["why"] else f"{est:.4f}, rounded {D.round2(est)}")
+            None if x["why"] else f"{D.estimate_text(est)}, rounded {D.round2(est)}")
 
     for cond in R.CONDITIONS:
         for key in MTP_KEYS:
