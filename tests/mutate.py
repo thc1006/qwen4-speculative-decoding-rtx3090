@@ -18094,6 +18094,21 @@ MUTATIONS += [
      'tests.test_phase_d.TheMutationRunner.test_the_census_holds_the_registered_list_to_the_source'),
 ]
 
+# the upstream reading of 2026-12-26: #35474 and #33921 added, the appendix keeping the date it was written
+MUTATIONS += [
+    ("UR1 the #35474 sentence is not held to the issue open and the fix unmerged", 'analysis/disclosures.py',
+     '    need(it["35474"]["state"] == "open" and not it["33921"]["merged_at"],\n',
+     '    need(True or it["35474"]["state"] == "open" and not it["33921"]["merged_at"],\n',
+     'tests.test_disclosures.TheTextsRefuse.test_35474_closed'),
+    ("UR2 the table gives #35474 as closed", 'README.md',
+     'can abort the server | open |', 'can abort the server | closed 2026-12-22, completed |',
+     'tests.test_disclosures.TheCrossPhaseFacts.test_the_table_is_the_record'),
+    ("UR3 the appendix's date follows the latest reading", 'analysis/disclosures.py',
+     'para(f"Upstream llama.cpp: the state on {APPENDIX_DATE} of each',
+     'para(f"Upstream llama.cpp: the state on {AS_OF} of each',
+     'tests.test_disclosures.TheTexts.test_each_part_stands_once_where_it_belongs'),
+]
+
 # the registered list, as the source built it: the census holds it against the source's count
 REGISTERED = MUTATIONS
 

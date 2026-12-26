@@ -665,7 +665,7 @@ def _hm(iso: str) -> str:
 # read with GIT_NO_LAZY_FETCH=1) or, for a merge commit the clone lacks, from GitHub's compare API. The text
 # reads only the record; AS_OF is the date it was read, in UTC+8, the README's convention for dates.
 UPSTREAM_RECORD = ROOT / "docs" / "upstream_status.json"
-AS_OF = "2026-12-22"
+AS_OF = "2026-12-26"
 # the issues and pull requests the README names, in the table's order, each with what it reports or changes
 UPSTREAM_ITEMS = (
     (25618, "greedy output with speculation differs from greedy output without it on quantised models"),
@@ -677,6 +677,8 @@ UPSTREAM_ITEMS = (
     (33778, "the MTP head normalises its input over the whole residual"),
     (33682, "a q8_0 K/V cache takes the sparse flash-attention decode kernel an f16 cache already took"),
     (33673, "an illegal memory access under CUDA with MTP at depth 2 or more"),
+    (35474, "with MTP, the request after one that generated no or very few tokens can abort the server"),
+    (33921, "checks graph leafs when the graph allocator decides to reallocate, for #35474"),
     (33695, "DFlash2 drafters for Qwen4-35B-A3B get the input they were trained on"),
     (34920, "Qwen4 collapses into a repeated character with four slots and a unified cache (`-kvu`)"),
     (34922, "one slot's decode slows while another processes a long prompt"),
@@ -945,7 +947,7 @@ def appendix_texts() -> dict[str, str]:
                  "(`gpu_state_zeroed.txt`) and again at its end (`gpu_state_after.txt`). The erratum of 2026-12-05 says every later phase \"refuses to run in any other "
                  "state\" than the offsets'; from Phase G on, the owner's decision Phase G's section records (\"The "
                  "Xid 109 hang, and stock clocks for the whole phase\") replaced that.", initial="- ", indent="  "),
-            para(f"Upstream llama.cpp: the state on {AS_OF} of each issue and pull request the README cites, and "
+            para(f"Upstream llama.cpp: the state on {APPENDIX_DATE} of each issue and pull request the README cites, and "
                  "which build holds each merged one, is in the README's table \"Upstream llama.cpp\" and in "
                  "`docs/upstream_status.json`; a state a section above gives is as of the day that section "
                  "names.", initial="- ", indent="  ")]),
@@ -1340,6 +1342,8 @@ def upstream_texts() -> dict[str, str]:
     need(i695["in"] == {"a274a3948": False, "pr33778": False, "4897f0762": False} and i695["merged_at"],
          "#33695 is not merged after every build here")
     need(it["33673"]["state"] == "open" and it["34210"]["state"] == "open", "#33673 or #34210 is not open")
+    need(it["35474"]["state"] == "open" and not it["33921"]["merged_at"],
+         "#35474 is not open or #33921 is merged")
     out["README.md, not covered: upstream"] = para(
         "What llama.cpp has found or changed since the builds here; the state of each issue and pull request on "
         f"{AS_OF} is in [the table below]({UPSTREAM_ANCHOR}).",
@@ -1362,6 +1366,10 @@ def upstream_texts() -> dict[str, str]:
         "and in Phase D3 also with eight slots with MTP at depths 1 and 2 and with four without speculation.",
         f"Phase P, at stock clocks on 4897f0762, ran MTP at depth 2 with {WORD[slots[0]]} and {WORD[slots[1]]} slots for "
         f"{lv['P']['flight_mtp']:,} requests without a crash, which does not show #33673 absent.",
+        f"Issue {link(35474)}, opened {_day(it['35474']['created_at'])}, reports that with MTP on this "
+        "architecture the request after one that generated no tokens, or very few, can abort the server. It was "
+        f"reported with Qwen3.8-Flash-Next on a later build, and comments point to pull request {link(33921)}, "
+        "which is not merged, as the fix. It has not been tested here.",
         initial="- ", indent="  ")
     off = lv["P"]["think_off"]
     need(off == {"baseline-u4897f07-mtp1207-think0", "spec-mtpe-n2-u4897f07-mtp1207-think0"},
@@ -1394,7 +1402,8 @@ def upstream_texts() -> dict[str, str]:
              "a274a3948 is the build of Phases L1 to H; the #33778 build, that commit with #33778 cherry-picked, "
              "the build of Phases H to K; and 4897f0762 the upstream build of Phases N, P and Q. Whether a build holds a merged "
              "pull request is `git merge-base --is-ancestor` of its merge commit, or GitHub's compare API for a "
-             "merge commit the clone does not hold; an issue is in no build."),
+             "merge commit the clone does not hold; an issue is in no build. The preregistration's appendix of "
+             f"{APPENDIX_DATE} names the reading of that day, which is in the record's git history."),
         "\n".join(rows_)])
     return out
 
