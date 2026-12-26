@@ -3,7 +3,7 @@
 PREREGISTRATION.md's Phase R section is what binds; this page maps it to the
 code. Phase R is Phase P's harness (bench/P_HARNESS.md) with a second model file
 and a schedule of sub-blocks. The arms, the schedule and the collapse detector
-are `analysis/r_predictions.py`'s, imported, never typed.
+are `analysis/r_predictions.py`'s; the code imports them.
 
 ## Interfaces
 
@@ -119,10 +119,11 @@ split. The prompts are `r_plan.pilot()`'s. There is no `Qwen3.6's file:` line.
   is one, at any number of slots), a hang (a record's `hang`, or a request over
   120 s while its server lived), `HANG.json`, `LOAD_STOPPED.json` or
   `CRASH_GATE_FAILED`.
-- An arm under its acceptance floor, peak memory less than 512 MiB under CUDA's
-  total, or an allocation failure in a server log uses the one further pilot.
-- For every other failure the control cannot tell a fault of the harness, the
-  build or the files from another, so a note says which.
+- An arm under its acceptance floor, a peak that leaves less than 512 MiB of
+  CUDA's total, or an allocation failure in a server log uses the one further
+  pilot.
+- Any other failure uses it too, unless the pilot's `CAUSE.txt` calls it a
+  fault of the harness, the build or the files.
 
 Before another pilot each failed one needs `PILOT/CAUSE.txt`, one line of each:
 
@@ -137,8 +138,8 @@ cause: <what happened>
 A pilot that was interrupted (a reboot, a lost session: no check failed, but it
 is not complete) is a failed pilot here too. Its note says `kind: fault`, a
 fault of the harness, and `cause:` says what interrupted it.
-`--may-pilot` and `--require` read every `rload_` directory beside each other
-again from its records. A second failure that uses the further pilot ends the
+`--may-pilot` and `--require` read every `rload_` directory under
+`results/pilot` again from its records. A second failure that uses the further pilot ends the
 phase. A collapse is listed in `collapses` and fails nothing.
 
 ### How the report reads the verdict
@@ -146,8 +147,8 @@ phase. A collapse is listed in `collapses` and fails nothing.
 `analysis/r_report.py` calls `r_control.report_problems(env)` with the text of
 the run's `env.txt`. An empty list means the run names a load pilot that passed
 at its commit, or at an ancestor that differs from it in PREREGISTRATION.md
-alone, and records no modified tracked file. It asks git for the ancestry, not
-the pilot's directory for anything.
+alone, and records no modified tracked file. It reads the ancestry from
+git and nothing from the pilot's directory.
 
 ## The report
 
