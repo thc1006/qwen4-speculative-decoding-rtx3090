@@ -59,7 +59,7 @@ PHASES_WITH_K = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+K\b")
 # and with the README's section on continuous integration
 # and with the README's What to run section, taken out as a printed part, and the sentences corrected
 # outside the printed parts
-README_OUTSIDE_SHA = "242f7f6ab61185a4843b515a737483ea5e026c5b1e447b44c31bacea08ad5348"
+README_OUTSIDE_SHA = "f3e2941d64e872ba80ca7706858a993d70040b45de1823a96c3323ea99c6d988"
 XID_OUTSIDE_SHA = "3a768a40d7c926b83114b6eea1a14e175212589987c5228b0d1c24eb7dbe171b"
 # four-decimal figures of Phase K's report that the README states for other phases
 ELSEWHERE = ("0.7329", "0.8326", "0.9273", "0.9432", "0.9949", "0.9966", "0.9988", "0.9996", "1.0003",

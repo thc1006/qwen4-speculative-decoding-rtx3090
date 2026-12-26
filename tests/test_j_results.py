@@ -67,7 +67,7 @@ ELSEWHERE = ("0.9996", "1.3536")
 # and with the README's section on continuous integration
 # and with the README's What to run section, taken out as a printed part, and the sentences corrected
 # outside the printed parts
-README_OUTSIDE_SHA = "242f7f6ab61185a4843b515a737483ea5e026c5b1e447b44c31bacea08ad5348"
+README_OUTSIDE_SHA = "f3e2941d64e872ba80ca7706858a993d70040b45de1823a96c3323ea99c6d988"
 XID_OUTSIDE_SHA = "3a768a40d7c926b83114b6eea1a14e175212589987c5228b0d1c24eb7dbe171b"
 BASE, O1, NOSTREAM = JR.BASE, JR.O1, JR.NOSTREAM
 N1, N2, N3 = JR.NEW[1], JR.NEW[2], JR.NEW[3]

@@ -1920,9 +1920,9 @@ required check.
   their UNCHECKED to the list below.
 
 What a runner cannot check is named in
-[`tests/ci_expected.json`](tests/ci_expected.json): the 16 tests the unit job
+[`tests/ci_expected.json`](tests/ci_expected.json): the 18 tests the unit job
 skips, each by id with its reason, and the 14 mutations the mutation job lists
-as UNCHECKED. Fourteen of those tests run only on the bench host, where the
+as UNCHECKED. Sixteen of those tests run only on the bench host, where the
 model files, the llama.cpp clone and the build's tree, the cached GSM8K source
 (`bench/h_build/sources/gsm8k_test.jsonl`), and the qwen3.6 and Qwen3.8
 repositories are. One needs eleven CPUs, since it pins the Phase Q probe's
