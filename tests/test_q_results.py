@@ -169,7 +169,8 @@ class TheTexts(unittest.TestCase):
 
     def test_the_parts_stand_where_they_belong(self):
         readme = doc("README.md")
-        self.assertTrue(doc("PREREGISTRATION.md").endswith("\n\n" + self.t["PREREGISTRATION.md, the results"] + "\n"))
+        results = "\n\n" + self.t["PREREGISTRATION.md, the results"] + "\n\n## Phase R: "
+        self.assertIn(results, doc("PREREGISTRATION.md"))
         section = self.t["README.md, the Phase Q section"]
         self.assertIn(section + "\n\n## The crashes\n", readme)
         self.assertLess(readme.index("\n### P: "), readme.index(section))

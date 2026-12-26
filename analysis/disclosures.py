@@ -1706,6 +1706,7 @@ REPORTS = [
      "analysis/q_predictions.py --probe results/probe/qprobe_20261223_201353"),
     ("analysis/q_report_q1_20261224_162816.md", "analysis/q_report.py results/q1_20261224_162816"),
     ("analysis/q_more_q1_20261224_162816.md", "analysis/q_more.py results/q1_20261224_162816"),
+    ("analysis/r_predictions_output.md", "analysis/r_predictions.py"),
 ]
 
 
