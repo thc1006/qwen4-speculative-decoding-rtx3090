@@ -3882,6 +3882,10 @@ def build_schedule(arms: list[str], repeats: int, mode: str) -> list[list[str]]:
     claimed balance. `cyclic` is that same rotation, named for what it is.
     """
     n = len(arms)
+    if R_RUN and mode != "williams" and repeats != 1:
+        # another order of several repeats would run unregistered rows under the manifest's registered sub-blocks
+        sys.exit(f"BENCH_R_RUN=on: more than one repeat is Phase R's square, BENCH_ORDER=williams, not "
+                 f"{mode} in {repeats}")
     if mode == "williams" and R_RUN:
         # Phase R's square: the registered sub-blocks (analysis/r_predictions.py `schedule`), the three of a
         # super-block joined into one row, so a repeat is a sub-block of each condition and its index theirs.
