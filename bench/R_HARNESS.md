@@ -42,3 +42,30 @@ load pilot alike, and by no other:
 In the square's manifest `schedule_is_position_balanced` and
 `schedule_first_order_carryover_balanced` are `false`: the balance is within a
 condition's sub-blocks, not within a row. `ordering` says what the rows are.
+
+### A record's sub-block
+
+As in Phase P, a square record's block index is its `repeat` (its `block` is
+`null`), and a retry's record has it in `block`, from `BENCH_BLOCK`. Under
+Phase R that index is the sub-block.
+
+## What the runner does
+
+Guarded by `tests/test_phase_r.py`.
+
+- Phase P requires one file and Phase N's Qwen4 arm; under `BENCH_R_RUN=on`
+  `r_problems` requires instead:
+  - the old and new files are not one file, share a file name, are in two
+    splits each, and their second splits are one device and inode;
+  - every arm is one of the twelve, an old-file arm on `MODEL_TARGET` and every
+    other on `BENCH_ALT_MODEL`;
+  - no arm thinks with one request in flight.
+- Phase I's refusal of a streamed arm on the old file lets the three old-file
+  arms through, and no other.
+- Every other check of Phase P's stands, the 120 s request limit among them.
+- The load pilot fills Phase P's `collapse` and `collapse_unit` from
+  `r_predictions.collapse` at the arm's drafting depth.
+
+The manifest records each split's path and sha256, but the runner compares
+neither file's sha256 or size with the registered values, so it cannot tell
+that the two files were passed the wrong way round; that check is the driver's.
