@@ -69,3 +69,75 @@ Guarded by `tests/test_phase_r.py`.
 The manifest records each split's path and sha256, but the runner compares
 neither file's sha256 or size with the registered values, so it cannot tell
 that the two files were passed the wrong way round; that check is the driver's.
+
+## The load pilot's control
+
+`bench/r_control.py`, guarded by `tests/test_r_control.py`. A pilot is a
+directory `results/pilot/rload_<YYYYmmdd_HHMMSS>` holding the driver's
+`env.txt`, `RUN_COMPLETE` and zeroed-clock records, and the runner's records in
+`r1/`. The runner is invoked once, with the twelve arms, `BENCH_REPEATS=1`,
+`BENCH_ORDER=cyclic`, `BENCH_LOAD_PILOT=on` and `BENCH_P_PILOT_LONG`.
+
+### Command lines
+
+- Before `D_PILOT=load-r1`:
+  `python3 bench/r_control.py --may-pilot results/pilot` (the directory must
+  exist). Exit 0 and `pass: ...` when the earlier pilots leave room for
+  another; else exit 1 and `refused: ...`.
+- After the pilot: `python3 bench/r_control.py PILOT`. Writes
+  `PILOT/r_control.json`, prints the verdict, each arm's counts, the collapses
+  and the reasons; exit 0 on a pass, 1 on a fail.
+- Before the run:
+  `python3 bench/r_control.py --require PILOT --commit SHA > r_control_check.txt`.
+  Exit 1 refuses the run. On exit 0 the line is
+  `pass <PILOT> pilot commit <sha> run commit <SHA>`, and the run's `env.txt`
+  records it as `positive control: $(head -1 r_control_check.txt)`.
+
+### `env.txt` lines required of a load pilot
+
+```
+pilot: load-r1 ...
+git: <40 hex digits> <N> modified tracked files
+old model file: <path> sha256 <sha256> (<bytes> bytes)
+new model file: <path> sha256 <sha256> (<bytes> bytes)
+its second file: <path> sha256 <sha256> (<bytes> bytes)
+model check: checked: 4 files, 3 distinct ...
+kernel log: read by sudo -n journalctl -k before the run
+Phase R pilot's further prompts: <tag>,<tag>,...
+```
+
+The paths, sha256 values and sizes are `bench/r_plan.py`'s `files()`, the paths
+relative to the repository's root; "its second file" is the new file's second
+split. The prompts are `r_plan.pilot()`'s. There is no `Qwen3.6's file:` line.
+`--require` also needs the pilot to have run with 0 modified tracked files.
+
+### A failed pilot
+
+- No further pilot may follow a crash in any arm, a hang (a record's `hang`, or
+  a request over 120 s while its server lived), `HANG.json`,
+  `LOAD_STOPPED.json` or `CRASH_GATE_FAILED`.
+- An arm under its acceptance floor, peak memory less than 512 MiB under CUDA's
+  total, or an allocation failure in a server log uses the one further pilot.
+- For every other failure the control cannot tell a fault of the harness, the
+  build or the files from another, so a note says which.
+
+Before another pilot each failed one needs `PILOT/CAUSE.txt`, one line of each:
+
+```
+date: YYYY-MM-DD
+kind: fault
+cause: <what happened>
+```
+
+`kind` is `fault` (of the harness, the build or the files) or `other`.
+`--may-pilot` and `--require` read every `rload_` directory beside each other
+again from its records. A second failure that uses the further pilot ends the
+phase. A collapse is listed in `collapses` and fails nothing.
+
+### How the report reads the verdict
+
+`analysis/r_report.py` calls `r_control.report_problems(env)` with the text of
+the run's `env.txt`. An empty list means the run names a load pilot that passed
+at its commit, or at an ancestor that differs from it in PREREGISTRATION.md
+alone, and records no modified tracked file. It asks git for the ancestry, not
+the pilot's directory for anything.
