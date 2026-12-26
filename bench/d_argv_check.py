@@ -12,6 +12,7 @@ environment the runner gives its server against the one Phase F registers.
     python3 bench/d_argv_check.py --n1 ARM[,ARM...]
     python3 bench/d_argv_check.py --p1 ARM[,ARM...]
     python3 bench/d_argv_check.py --q1 ARM[,ARM...]
+    python3 bench/d_argv_check.py --r1 ARM[,ARM...]
 
 With --g1-ctx (Phase G, run g1 and its load pilot) the argv required is the
 report's with `-c N -ctk f16 -ctv f16` in place of `-c 16384 -ctk q8_0 -ctv
@@ -93,6 +94,19 @@ the sampling suffixes. `-m` must be Qwen4's file, the binary the build's server,
 every flag one the build's `llama-server --help` lists, and the server's
 environment beyond the runner's own empty, LLAMA_TRACE=1 alone in the load
 pilot (bench/Q_HARNESS.md, item 3).
+
+With --r1 (Phase R, run r1 and its load pilot) the arms must be
+analysis/r_predictions.py's twelve, under BENCH_R_RUN=on with BENCH_P_RUN=on on
+Phase N's build, MODEL_TARGET the old file and BENCH_ALT_MODEL the new one. Each
+arm's flags after the binary, without `-m`, `--host` and `--port`, must be the
+argv Phase R's section states (`registered_r_argv`): Phase P's for the baseline
+and the depth-2 arm of its condition, and for both depth-1 arms the depth-2 arm's
+with `--spec-draft-n-max 1`. `-m` must be the arm's file, the old file for an arm
+of the old file and the new one for every other, at the paths bench/r_plan.py
+reads from the section; an old-file arm's whole argv must be its new-file twin's
+but for `-m`; the binary the build's server, every flag one the build's
+`llama-server --help` lists, and the server's environment beyond the runner's own
+empty.
 
 Run by bench/run_d.sh with its own environment, so the runner reads exactly
 the settings the run will use; nothing is started. A difference here would
@@ -206,6 +220,23 @@ def registered_p_argv(NP, PP, text: str) -> dict:
                 argv[i:i + 2] = ["--parallel", str(level), "-cb"]
             out[PP.arm(spec, level)] = argv
         out[PP.arm(spec, think=False)] = list(base)
+    return out
+
+
+def registered_r_argv(NP, PP, RP, text: str) -> dict:
+    """{arm: its flags after the binary, without -m, --host and --port} for Phase R's twelve arms. The
+    baseline and the depth-2 arm of each condition are Phase P's arms by name (`registered_p_argv`: Phase N's
+    argv of its Qwen4 arm, at N in flight with `--parallel N -cb` and `-c CTX*N`); both depth-1 arms, the old
+    file's and the new one's, run the depth-2 arm's with `--spec-draft-n-max 1`, its `--spec-draft-n-min 1`
+    kept (Phase R's section, "The build, the files and the server")."""
+    p = registered_p_argv(NP, PP, text)
+    out = {}
+    for cond in RP.CONDITIONS:
+        one = NP.depth_argv(p[RP.arm("new2", cond)], 1)
+        out[RP.arm("base", cond)] = p[RP.arm("base", cond)]
+        out[RP.arm("old1", cond)] = one
+        out[RP.arm("new1", cond)] = list(one)
+        out[RP.arm("new2", cond)] = p[RP.arm("new2", cond)]
     return out
 
 
@@ -348,6 +379,94 @@ def main_p1(arms: list[str]) -> int:
     if runner.PORT != D.PORT:
         bad += 1
         print(f"the runner's port is {runner.PORT}, the report's {D.PORT}")
+    print(f"{len(arms)} arms, {bad} differences")
+    return 1 if bad else 0
+
+
+def twin_problems(RP, cmds: dict) -> list[str]:
+    """Phase R: an old-file arm differs from its new-file twin in `-m` alone, so their whole argvs, the prefix
+    before the binary, `--host` and `--port` included, are one without `-m`'s value."""
+    def rest(cmd: list[str]) -> list[str]:
+        i = cmd.index("-m")
+        return cmd[:i + 1] + cmd[i + 2:]
+
+    out = []
+    for cond in RP.CONDITIONS:
+        old, new = RP.arm("old1", cond), RP.arm("new1", cond)
+        if old in cmds and new in cmds and rest(cmds[old]) != rest(cmds[new]):
+            out.append(f"{old}: its argv differs from its new-file twin's beyond -m\n  {cmds[old]}\n  {cmds[new]}")
+    return out
+
+
+def main_r1(arms: list[str]) -> int:
+    runner = _load(ROOT / "bench" / "retest_runner.py", "retest_runner")
+    sys.path.insert(0, str(ROOT / "analysis"))
+    sys.path.insert(0, str(ROOT / "bench"))
+    import d_report as D  # noqa: E402
+    import n_builds as NB  # noqa: E402
+    import n_predictions as NP  # noqa: E402
+    import p_predictions as PP  # noqa: E402
+    import r_plan as RPL  # noqa: E402
+    import r_predictions as RP  # noqa: E402
+    if sorted(arms) != sorted(RP.ARMS):
+        print(f"--r1 checks Phase R's twelve arms {list(RP.ARMS)}, not {arms}")
+        return 1
+    r_run = os.environ.get("BENCH_R_RUN", "").strip().lower() == "on"
+    if not (r_run and runner.P_RUN and runner.N_BUILD and runner.STREAM and runner.PROMPT_SET_NAME == "h100"
+            and runner.MODEL_SUFFIX == NP.SUFFIX4 and not runner.MODEL2_SUFFIX and runner.BIN_SUFFIX == NB.SUFFIX):
+        print(f"--r1 checks Phase R's environment: BENCH_R_RUN=on, BENCH_P_RUN=on, BENCH_N_BUILD=on, "
+              f"BENCH_PROMPTS=h100, BENCH_STREAM=on, BENCH_BIN_SUFFIX={NB.SUFFIX}, BENCH_MODEL_SUFFIX={NP.SUFFIX4} "
+              f"and no second model")
+        return 1
+    try:
+        build = NB.read_record(runner.H_RECORD_SHA or None)
+        text = (ROOT / NP.PREREG).read_text(encoding="utf-8")
+        registered = registered_r_argv(NP, PP, RP, text)
+        old_file, new_file = RPL.model_paths(text)
+    except (NB.RecordError, ValueError) as e:
+        print(f"refused: {e}")
+        return 1
+    want_file = {RP.arm(k, c): str(ROOT / (old_file if k == "old1" else new_file))
+                 for c in RP.CONDITIONS for k in RP.KEYS}
+    bad = 0
+    cmds = {}
+    for arm in arms:
+        if runner.parse_arm(arm) is None:
+            bad += 1
+            print(f"{arm}: not an arm the runner knows")
+            continue
+        got = cmds[arm] = runner.arm_server_cmd(arm)
+        # after the CPU pinning's prefix: the build's server, then `-m` the arm's file
+        i = got.index(build["server"]) + 1 if build["server"] in got else 0
+        loads = runner.arm_target(arm)
+        if not i or got[i:i + 2] != ["-m", loads] or os.path.realpath(loads) != os.path.realpath(want_file[arm]):
+            bad += 1
+            print(f"{arm}: the runner would start {got[:i + 2]}, not the build's server on {want_file[arm]}")
+        flags, k = [], i
+        while k < len(got):
+            if got[k] in ("-m", "--host", "--port"):
+                k += 2
+                continue
+            flags.append(got[k])
+            k += 1
+        if registered[arm] != flags:
+            bad += 1
+            print(f"{arm}: the runner would start, after its binary,\n  {flags}\nand Phase R's section states\n  "
+                  f"{registered[arm]}")
+        named = [x for x in got[i:] if re.fullmatch(r"--?[A-Za-z][A-Za-z0-9-]*", x)]
+        for p in NB.flag_problems(build, named):
+            bad += 1
+            print(f"{arm}: {p}")
+        env = runner.arm_env_of(arm)
+        if env:
+            bad += 1
+            print(f"{arm}: its server would get {env} beyond the runner's environment, and Phase R's get nothing")
+    if runner.PORT != D.PORT:
+        bad += 1
+        print(f"the runner's port is {runner.PORT}, the report's {D.PORT}")
+    for p in twin_problems(RP, cmds):
+        bad += 1
+        print(p)
     print(f"{len(arms)} arms, {bad} differences")
     return 1 if bad else 0
 
@@ -538,6 +657,10 @@ if __name__ == "__main__":
         if len(args) != 2:
             sys.exit("usage: python3 bench/d_argv_check.py --p1 ARM[,ARM...]")
         sys.exit(main_p1([a for a in args[1].split(",") if a]))
+    if args[:1] == ["--r1"]:
+        if len(args) != 2:
+            sys.exit("usage: python3 bench/d_argv_check.py --r1 ARM[,ARM...]")
+        sys.exit(main_r1([a for a in args[1].split(",") if a]))
     if args[:1] == ["--j1"]:
         if len(args) < 2 or args[1] not in J_CTXS:
             sys.exit(f"--j1 takes one of {', '.join(J_CTXS)}")
