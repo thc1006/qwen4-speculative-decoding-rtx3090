@@ -1594,9 +1594,9 @@ def section(v: dict) -> str:
              "outcomes and each request's `prompt_ms`, and no other timing of a request. A failed check that is a fault of the harness, the build or "
              "the files is repaired and the pilot run again. Any other failed check, an acceptance floor or the memory "
              "margin among them, allows one more pilot after a dated note of its cause; a second such failure means "
-             "this phase does not run as registered. But a crash, a hang, or a server that does not start with more than "
-             "one slot, is not retried past: this phase then does not run as registered, and a dated revision "
-             "is registered before any Phase R data.")
+             "this phase does not run as registered. But a crash or a hang is not retried past, and here a server that "
+             "does not start counts as a crash at any number of slots: this phase then does not run as registered, and "
+             "a dated revision is registered before any Phase R data.")
     P.append("**Described, not judged.** The new file's depth-2 gain at each condition beside Phase P's; old file "
              "against new file at depth 1, and new file depth 1 against depth 2, where no rule reads them; each MTP "
              "arm's gain over no speculation; acceptance by draft position; tokens a step and step cost at one in "
