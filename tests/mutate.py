@@ -15362,6 +15362,16 @@ MUTATIONS += [
      'tests.test_r_described.TheRates.test_an_arm_run_counted_in_a_retry_round_is_read_from_that_record'),
 ]
 
+MUTATIONS += [
+    ('RDS101 a comparison not judged is read like a judged one', 'analysis/r_described.py',
+     'else "no" if not read else "yes" if c["shown"] is not None',
+     'else "no" if not read else "yes" if True',
+     'tests.test_r_described.TheGains.test_one_not_judged_is_read_as_the_registration_reads_it'),
+    ('RDS102 W not judged is read as D is', 'analysis/r_described.py',
+     'else "yes, as not shown" if c["family"] == "W" else "yes, as not judged")',
+     'else "yes, as not judged")',
+     'tests.test_r_described.TheGains.test_one_not_judged_is_read_as_the_registration_reads_it'),
+]
 
 def tracked() -> list[str]:
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,

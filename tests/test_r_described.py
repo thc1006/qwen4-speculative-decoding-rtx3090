@@ -246,6 +246,18 @@ class TheGains(Case):
         self.assertEqual((got["decided"], got["c"], got["d_read"]), (False, True, True))
         self.assertEqual(self.reads(d)["c2"], ("no decision at c2",) * 2)
 
+    def test_one_not_judged_is_read_as_the_registration_reads_it(self):
+        d = make(GAINS)
+        judgement = J.judge(d)
+        for c in judgement["comparisons"]:
+            if c["family"] in ("W", "D"):
+                c["shown"] = None
+        got = by(tables(X.pairs(judgement))[0], "arms")
+        said = {c: tuple(got[(f"{A('new1', c)} over {A(k, c)}",)]["read by the decision"] for k in ("old1", "new2"))
+                for c in CONDS}
+        yes_w, yes_d = "yes, as not shown", "yes, as not judged"
+        self.assertEqual(said, {"off": ("no", yes_d), "c2": ("no", yes_d), "c4": (yes_w, "no")})
+
     def test_without_verdicts_no_rule_reads_anything(self):
         d = make(GAINS)
         d["material"] = ["a setting is not the registered one"]

@@ -135,7 +135,9 @@ def pairs(judgement: dict) -> list[str]:
         e = judgement["conditions"][c["cond"]]
         read = e["w_read" if c["family"] == "W" else "d_read"]
         said = ("no verdicts computed" if read is None else f"no decision at {c['cond']}" if not e["decided"]
-                else "yes" if read else "no")
+                else "no" if not read else "yes" if c["shown"] is not None
+                # the registered reading of one not judged: what the decision read is not the estimate on this row
+                else "yes, as not shown" if c["family"] == "W" else "yes, as not judged")
         row = gain_row(c)
         row[1] = f"{c['arms'][0]} over {c['arms'][1]}"
         rows.append(row + [said])
