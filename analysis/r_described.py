@@ -132,10 +132,13 @@ def pairs(judgement: dict) -> list[str]:
     for c in judgement["comparisons"]:
         if c["family"] not in ("W", "D"):
             continue
-        read = judgement["conditions"][c["cond"]]["w_read" if c["family"] == "W" else "d_read"]
+        e = judgement["conditions"][c["cond"]]
+        read = e["w_read" if c["family"] == "W" else "d_read"]
+        said = ("no verdicts computed" if read is None else f"no decision at {c['cond']}" if not e["decided"]
+                else "yes" if read else "no")
         row = gain_row(c)
         row[1] = f"{c['arms'][0]} over {c['arms'][1]}"
-        rows.append(row + ["no verdicts computed" if read is None else "yes" if read else "no"])
+        rows.append(row + [said])
     return section(
         "Old file against new file at depth 1, and the new file's depth 1 against its depth 2 (the first arm over "
         f"the second, so the new file's depth 1 is the numerator of both; the estimate and {pct(R.C_LEVEL)} interval "
@@ -174,15 +177,17 @@ def beside_p(judgement: dict, p: dict) -> list[str]:
         theirs = p.get(cond)
         got = ([ratio(theirs["m"]), f"{interval(theirs)} ({pct(theirs['level'])})", theirs["over"]] if theirs
                else [UNAVAILABLE] * 3)
-        rows.append([cond, ratio(c["m"]), f"{interval(c)} ({pct(R.E_LEVEL)})", units(c), P_NAMES[cond], *got])
-    body = table(["condition", "this run", "this run's interval", "this run over", "Phase P's comparison", "Phase P",
+        rows.append([cond, ratio(c["m"]), f"{interval(c)} ({pct(R.E_LEVEL)})", units(c), kept_in(c), P_NAMES[cond],
+                     *got])
+    body = table(["condition", "this run", "this run's interval", "this run over",
+                  "this run with the removed sub-blocks kept in", "Phase P's comparison", "Phase P",
                   "Phase P's interval", "Phase P over"], rows)
     if "why" in p:
         body += ["", f"- Phase P's figures are unavailable: {p['why']}"]
     return section(
         "The new file's depth-2 gain at each condition beside Phase P's (this run: the row of the table of gains "
-        "over no speculation; Phase P: its T1, F1 and F2 from its committed records, its own prompts left out and "
-        "its own interval levels)", body)
+        "over no speculation, with the figure that keeps the removed sub-blocks in; Phase P: its T1, F1 and F2 "
+        "from its committed records, its own prompts left out and its own interval levels)", body)
 
 
 # ------------------------------------------------------------------ drafting ----

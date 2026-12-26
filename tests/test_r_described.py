@@ -172,15 +172,19 @@ class Case(unittest.TestCase):
         return X.render(data, self.dir, J.judge(data), p)[0]
 
 
-GAINS = {(k, c): {"base": 1000, "old1": 1250, "new1": 1100, "new2": 1500}[k] for k in KEYS for c in CONDS}
+# tokens a request by condition, for base, old1, new1 and new2: no two conditions give the same figures, and at c4
+# alone the old file is not the slower one against the new file's depth 2, so W is read there and D is not
+TOKENS = {"off": (1000, 1250, 1100, 1500), "c2": (1000, 1200, 1300, 1600), "c4": (1000, 1800, 1600, 1400)}
+GAINS = {(k, c): TOKENS[c][i] for c in CONDS for i, k in enumerate(KEYS)}
 
 
 class TheGains(Case):
     def test_each_mtp_arms_gain_over_no_speculation(self):
         rows = by(tables(section(self.lines(make(GAINS)), "Each MTP arm's gain"))[0], "arm")
         self.assertEqual(len(rows), 9)
-        for cond in CONDS:
-            for key, want in (("old1", "1.2500"), ("new1", "1.1000"), ("new2", "1.5000")):
+        for cond, gains in (("off", ("1.2500", "1.1000", "1.5000")), ("c2", ("1.2000", "1.3000", "1.6000")),
+                            ("c4", ("1.8000", "1.6000", "1.4000"))):
+            for key, want in zip(("old1", "new1", "new2"), gains):
                 r = rows[(A(key, cond),)]
                 self.assertEqual((r["condition"], r["ratio"], r["interval"]), (cond, want, f"{want} to {want}"))
                 over = "6 prompts (0 left out, 0 short)" if cond == "off" else "8 sub-blocks"
@@ -192,13 +196,13 @@ class TheGains(Case):
         d = make(GAINS)
         arm = A("new1", "c2")
         for t in TAGS:
-            row(d, arm, 3, t)["predicted_n"] = 2200
+            row(d, arm, 3, t)["predicted_n"] = 2600
         row(d, arm, 3, TAGS[0])["content"] = LOOP
         rows = by(tables(section(self.lines(d), "Each MTP arm's gain"))[0], "arm")
         r = rows[(arm,)]
-        # without sub-block 3 the ratio is 1.1; with it, 1.1 x 2^(1/8)
-        self.assertEqual((r["ratio"], r["over"]), ("1.1000", "7 sub-blocks (without 3: counted collapses)"))
-        self.assertTrue(r["with the removed sub-blocks kept in"].startswith("1.1996 ("), r)
+        # without sub-block 3 the ratio is 1.3; with it, 1.3 x 2^(1/8)
+        self.assertEqual((r["ratio"], r["over"]), ("1.3000", "7 sub-blocks (without 3: counted collapses)"))
+        self.assertTrue(r["with the removed sub-blocks kept in"].startswith("1.4177 ("), r)
         self.assertEqual(rows[(A("old1", "c2"),)]["with the removed sub-blocks kept in"], "no sub-block removed")
         self.assertEqual(rows[(A("old1", "off"),)]["with the removed sub-blocks kept in"],
                          "nothing is removed at one in flight")
@@ -207,12 +211,14 @@ class TheGains(Case):
         got = tables(section(self.lines(make(GAINS)), "Old file against new file"))[0]
         rows = by(got, "arms")
         self.assertEqual(set(rows), {(f"{A('new1', c)} over {A(k, c)}",) for c in CONDS for k in ("old1", "new2")})
-        for cond in CONDS:
+        # new1 over old1, then over new2. At off and c2 C shows the old file slower, so D is read and W is not; at
+        # c4 it does not, W is read, and with the new file's depth 1 not within 2 % of the old's no D changes the
+        # setting
+        for cond, want in (("off", ("0.8800", "no", "0.7333", "yes")), ("c2", ("1.0833", "no", "0.8125", "yes")),
+                           ("c4", ("0.8889", "yes", "1.1429", "no"))):
             w = rows[(f"{A('new1', cond)} over {A('old1', cond)}",)]
             d = rows[(f"{A('new1', cond)} over {A('new2', cond)}",)]
-            # 1100/1250 and 1100/1500; C shows the old file slower, so D is read and W is not
-            self.assertEqual((w["ratio"], w["read by the decision"]), ("0.8800", "no"))
-            self.assertEqual((d["ratio"], d["read by the decision"]), ("0.7333", "yes"))
+            self.assertEqual((w["ratio"], w["read by the decision"], d["ratio"], d["read by the decision"]), want, cond)
         self.assertIn("96.67 % interval", section(self.lines(make(GAINS)), "Old file against new file")[0])
 
     def test_where_c_does_not_move_w_is_read(self):
@@ -220,6 +226,25 @@ class TheGains(Case):
                  | {("new2", c): 1500 for c in CONDS})
         rows = by(tables(section(self.lines(d), "Old file against new file"))[0], "arms")
         self.assertEqual(rows[(f"{A('new1', 'c2')} over {A('old1', 'c2')}",)]["read by the decision"], "yes")
+
+    def reads(self, d: dict) -> dict:
+        rows = by(tables(section(self.lines(d), "Old file against new file"))[0], "arms")
+        return {c: tuple(rows[(f"{A('new1', c)} over {A(k, c)}",)]["read by the decision"] for k in ("old1", "new2"))
+                for c in CONDS}
+
+    def test_at_a_condition_with_no_decision_no_rule_reads_anything(self):
+        d = make(GAINS)
+        for s in range(3, 8):
+            uncounted(d, A("old1", "c2"), s)
+        self.assertFalse(J.judge(d)["conditions"]["c2"]["decided"])
+        self.assertEqual(self.reads(d), {"off": ("no", "yes"), "c2": ("no decision at c2",) * 2, "c4": ("yes", "no")})
+        # no decision though C shows the old file slower: no arm beats no speculation, and new1 lacks sub-blocks
+        d = make(GAINS | {("old1", "c2"): 500, ("new2", "c2"): 900})
+        for s in range(3, 8):
+            uncounted(d, A("new1", "c2"), s)
+        got = J.judge(d)["conditions"]["c2"]
+        self.assertEqual((got["decided"], got["c"], got["d_read"]), (False, True, True))
+        self.assertEqual(self.reads(d)["c2"], ("no decision at c2",) * 2)
 
     def test_without_verdicts_no_rule_reads_anything(self):
         d = make(GAINS)
@@ -247,10 +272,23 @@ class BesidePhaseP(Case):
             self.assertEqual((X.ratio(got[c]["m"]), X.interval(got[c]), got[c]["over"]), (m, ci, over), c)
 
     def test_the_depth_2_gain_stands_beside_phase_ps(self):
-        rows = by(tables(section(self.lines(make(GAINS)), "The new file's depth-2 gain"))[0], "condition")
-        for cond, name, theirs in (("off", "T1", "1.5000"), ("c2", "F1", "1.2000"), ("c4", "F2", "1.1000")):
+        d = make(GAINS)
+        arm = A("new2", "c4")
+        for t in TAGS:
+            row(d, arm, 5, t)["predicted_n"] = 2800
+        row(d, arm, 5, TAGS[0])["content"] = LOOP
+        rows = by(tables(section(self.lines(d), "The new file's depth-2 gain"))[0], "condition")
+        kept = "this run with the removed sub-blocks kept in"
+        for cond, ours, over, name, theirs in (
+                ("off", "1.5000", "6 prompts (0 left out, 0 short)", "T1", "1.5000"),
+                ("c2", "1.6000", "8 sub-blocks", "F1", "1.2000"),
+                ("c4", "1.4000", "7 sub-blocks (without 5: counted collapses)", "F2", "1.1000")):
             r = rows[(cond,)]
-            self.assertEqual((r["this run"], r["Phase P's comparison"], r["Phase P"]), ("1.5000", name, theirs))
+            self.assertEqual((r["this run"], r["this run over"], r["Phase P's comparison"], r["Phase P"]),
+                             (ours, over, name, theirs))
+        self.assertEqual([rows[(c,)][kept] for c in ("off", "c2")],
+                         ["nothing is removed at one in flight", "no sub-block removed"])
+        self.assertTrue(rows[("c4",)][kept].startswith("1.5267 ("), rows[("c4",)])      # 1.4 x 2^(1/8)
         r = rows[("off",)]
         self.assertEqual((r["this run's interval"], r["Phase P's interval"], r["Phase P over"]),
                          ("1.5000 to 1.5000 (99.44 %)", "1.4000 to 1.6000 (98.00 %)", "9 prompts"))
@@ -363,6 +401,26 @@ class TheRates(Case):
                          ("1000.00", "1587.40", "1333.33", "48", "0"))
         r = rows[(A("base", "c2"),)]
         self.assertEqual((r["requests"], r["without a count or a time"]), ("47", "1"))
+
+    def test_an_arm_run_counted_in_a_retry_round_is_read_from_that_record(self):
+        d = make()
+        arm = A("new1", "c2")
+        first = res_of(d, arm, 0)["servers"][0]["wall_offset"]
+        rows = [request("new1", "c2", t, i, 1000) for i, t in enumerate(TAGS)]
+        for r, slot in zip(rows, (0, 0, 0, 0, 1, 1)):
+            r["slot"] = slot
+        res = record(arm, 0, rows, 300)
+        put(d, arm, 0, res, rnd="retry2")
+        again = res["servers"][0]["wall_offset"]
+        self.telemetry([(first + 5, 5000, 1800, 300, False), (again + 5, 3000, 1800, 300, False)])
+        lines = self.lines(d)
+        got = by(tables(section(lines, "Each counted arm-run"))[0], "arm", "sub-block")
+        self.assertEqual((got[(arm, "0")]["round"], got[(arm, "0")]["requests per slot"]),
+                         ("retry2", "slot 0: 4, slot 1: 2"))
+        self.assertEqual((got[(arm, "1")]["round"], got[(arm, "1")]["requests per slot"]),
+                         ("sq1", "slot 0: 3, slot 1: 3"))
+        r = by(tables(section(lines, "Peak memory"))[0], "arm")[(arm,)]
+        self.assertEqual((r["peak MiB"], r["arm-runs read"]), ("3000", "1"))
 
     def test_the_window_its_share_and_the_slots(self):
         d = make()
