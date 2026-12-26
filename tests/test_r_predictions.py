@@ -39,14 +39,31 @@ ARM_NAMES = [
     "spec-mtpe-n1-u4897f07-c4", "spec-mtpe-n1-u4897f07-mtp1207-c4", "spec-mtpe-n2-u4897f07-mtp1207-c4"]
 
 
+NO_HISTORY = not (ROOT / ".git").exists()
+
+
+def unchecked_against_head():
+    """The mutation runner's mirror holds the tracked files and no .git, so there the check against HEAD, which
+    TheTracking holds apart on repositories of its own, has nothing to ask."""
+    if not NO_HISTORY:
+        return contextlib.nullcontext()
+    return mock.patch.multiple(R, tracked=lambda paths: None, whole=lambda d: None)
+
+
 @lru_cache(maxsize=None)
 def figures() -> dict:
-    return R.figures()
+    with unchecked_against_head():
+        return R.figures()
 
 
 @lru_cache(maxsize=None)
 def output() -> str:
     return R.render(figures())
+
+
+@lru_cache(maxsize=None)
+def section() -> str:
+    return R.section(figures())
 
 
 P_REPORT = "analysis/p_report_p1_20261218_092059.md"
@@ -89,19 +106,27 @@ def joined(s: str) -> str:
 
 class TheScript(unittest.TestCase):
     def test_it_prints_from_elsewhere_what_it_renders_here(self):
+        if NO_HISTORY:
+            self.skipTest("a copy of the tree without .git: the script refuses its records there")
         with tempfile.TemporaryDirectory(prefix="r-elsewhere-") as d:
             p = subprocess.run([sys.executable, "-B", str(SCRIPT)], cwd=d, capture_output=True, env=ENV,
                                timeout=900)
         self.assertEqual((p.returncode, p.stderr), (0, b""))
         self.assertEqual(p.stdout.decode("utf-8"), output())
 
-    def test_the_section_and_other_arguments_are_refused(self):
-        for argv, word in ((["--section"], "REFUSED"), (["--all"], "usage")):
+    def test_section_prints_the_registrations_section_and_other_arguments_are_refused(self):
+        v = figures()                       # before the patch: figures() asks R.figures
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(R, "figures", lambda: v), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(R.main(["--section"]), 0)
+        self.assertEqual((out.getvalue(), err.getvalue()), (section(), ""))
+        for argv in (["--all"], ["--section", "--all"]):
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 self.assertEqual(R.main(argv), 2)
             self.assertEqual(out.getvalue(), "")
-            self.assertIn(word, err.getvalue())
+            self.assertIn("usage", err.getvalue())
 
     def test_a_refusal_prints_no_figure(self):
         out, err = io.StringIO(), io.StringIO()
@@ -110,6 +135,68 @@ class TheScript(unittest.TestCase):
             self.assertEqual(R.main([]), 2)
         self.assertEqual(out.getvalue(), "")
         self.assertIn("a record is gone", err.getvalue())
+
+
+DECIMAL = r"(?<![\w.])\d+\.\d+(?![\w.])"
+
+
+class TheSection(unittest.TestCase):
+    """The registration's section: what it says is what the script computes, and it is what was registered."""
+
+    def test_every_decimal_is_one_the_output_prints(self):
+        printed = set(re.findall(DECIMAL, output()))
+        found = re.findall(DECIMAL, section())
+        self.assertGreater(len(found), 30)
+        self.assertEqual(sorted({x for x in found if x not in printed}), [])
+
+    def test_the_output_file_is_what_the_script_prints(self):
+        self.assertEqual(text("analysis/r_predictions_output.md"), output())
+
+    def test_the_registration_holds_it_word_for_word(self):
+        registered = text("PREREGISTRATION.md")
+        self.assertEqual(registered.count(R.HEADING + "\n"), 1)
+        self.assertIn(section(), registered)
+
+    def test_the_twelve_arms_in_their_order(self):
+        self.assertEqual(re.findall(r"(?m)^\d+\. `((?:baseline|spec)[^`]*)`:", section()), ARM_NAMES)
+
+    def test_the_predictions_stand_word_for_word(self):
+        lines = R.prediction_lines(figures())
+        self.assertEqual(len(lines), 7)
+        for i, line in enumerate(lines, 1):
+            self.assertIn(f"\n{i}. {line}\n", section())
+            self.assertIn(f"\n{i}. {line}\n", output())
+
+    def test_the_kernel_tables_are_the_outputs(self):
+        k = figures()["kernels"]
+        for rows in (R.quantised_rows(k), R.float_rows(k)):
+            table = "\n".join(rows)
+            self.assertIn(table, section())
+            self.assertIn(table, output())
+
+    def test_the_decision_it_words_is_the_tree(self):
+        said = joined(section())
+        self.assertIn("the new file at depth 1 if D is judged and does not show it more than 2 % slower than depth "
+                      "2, and it is eligible; else the new file at depth 2 if eligible; else the new file at depth 1 if eligible; "
+                      "else the old file at depth 1 if eligible; else no speculation", said)
+        self.assertIn("- otherwise: the new file at depth 1 if W shows it not more than 2 % slower, D does not show it "
+                      "more than 2 % slower than depth 2, and it is eligible; else the old file at depth 1 if eligible; "
+                      "else the new file at depth 1 "
+                      "if D is judged and does not show it more than 2 % slower than depth 2, and it is eligible; else the new file at depth 2 if eligible; else the new file at depth 1 if "
+                      "eligible; else no speculation", said)
+
+    def test_the_short_responses_it_counts_are_the_records(self):
+        rows = [r for b in range(8) for r in json.loads(text(
+            f"results/p1_20261218_092059/sq1/spec-mtpe-n2-u4897f07-mtp1207-think0__rep{b}.json"))["rows"]]
+        short = sum(r["predicted_n"] <= 100 for r in rows)
+        self.assertEqual((len(rows), short), (800, 232))
+        self.assertIn(f"{short} of its {len(rows)} responses had 100 tokens or fewer", joined(section()))
+
+    def test_the_stand_ins_it_gives_as_why_are_the_reports(self):
+        said = joined(section())
+        m, i = figures()["m"], figures()["i"]
+        self.assertIn(f"Phase M's old file at depth 1 running at {m['c']['g']:.4f} of the new file at depth 2 and "
+                      f"Phase I's new file at depth 1 at {i['d']['g']:.4f} of its depth 2", said)
 
 
 class TheSchedule(unittest.TestCase):
@@ -168,13 +255,18 @@ class TheSchedule(unittest.TestCase):
             self.assertNotEqual(b["after_cond"], b["cond"])
 
     def test_the_seed_is_new(self):
-        files = [ROOT / "PREREGISTRATION.md", *(ROOT / "registration_drafts").glob("*"),
-                 *(ROOT / "bench").glob("*.py"), *(ROOT / "bench").glob("*.sh"), *(ROOT / "analysis").glob("*.py"),
-                 *(ROOT / "analysis").glob("*.md")]
-        files = [f for f in files if f.is_file() and f.name not in ("r_predictions.py", "r_report.py")]
+        """No earlier phase, draft, harness file or other script names it: the registration's own section and this
+        script's output are where it belongs."""
+        files = [*(ROOT / "registration_drafts").glob("*"), *(ROOT / "bench").glob("*.py"),
+                 *(ROOT / "bench").glob("*.sh"), *(ROOT / "analysis").glob("*.py"), *(ROOT / "analysis").glob("*.md")]
+        own = ("r_predictions.py", "r_predictions_output.md", "r_report.py")
+        files = [f for f in files if f.is_file() and f.name not in own]
         self.assertGreater(len(files), 100)
         self.assertEqual([f.name for f in files if "20261231" in f.read_text(encoding="utf-8", errors="replace")],
                          [])
+        earlier = text("PREREGISTRATION.md").split(R.HEADING + "\n")[0]
+        self.assertIn("## Phase Q:", earlier)
+        self.assertNotIn("20261231", earlier)
 
 
 class TheStandInsAreTheRegisteredOnes(unittest.TestCase):
@@ -258,8 +350,15 @@ class TheTime(unittest.TestCase):
         got = figures()["time"]["chain"]
         for k, d in want.items():
             self.assertAlmostEqual(got[k], d.total_seconds() / 60, places=9, msg=k)
+        q = {"preflight_pilot": at("results/pilot/qload_20261224_143306/env.txt", env)
+             - at("results/chain_q_20261224/chain_qpilot_20261224_143306/chain.log", start),
+             "preflight_run": at("results/q1_20261224_162816/env.txt", env)
+             - at("results/chain_q_20261224/chain_q1_20261224_162745/chain.log", start)}
+        got = figures()["time"]["chain_q"]
+        for k, d in q.items():
+            self.assertAlmostEqual(got[k], d.total_seconds() / 60, places=9, msg=k)
         self.assertIn("took 70.6 min (pilot chain) and 70.8 min (run), its pilot 8.55 min", output())
-        self.assertIn("is 9.6 h on the cascade's row and 10.1 h on the last", output())
+        self.assertIn("is 10.8 h on the cascade's row and 11.2 h on the last", output())
 
     def test_the_cascade(self):
         self.assertIn("twelve arms", R.cascade(8.0))
@@ -439,18 +538,20 @@ class TheDetector(unittest.TestCase):
                          {"c2": ([6], 7, "1.2255"), "c4": ([3], 7, "1.1879")})
 
 
-def tree(kn, c, d, w, eligible, failing):
+def tree(kn, c, d, w, eligible, failing, unjudged=frozenset()):
     """The decision as the phase states it, written out apart from the script's."""
-    if not kn:
-        return "base" if "old1" in failing else "old1"
+    kept = "base" if "old1" in failing else "old1"
+    lacking = unjudged - failing
+    if not kn or "old1" in lacking:
+        return kept
     c = c and not failing & {"old1", "new2"}
-    d = d and not failing & {"new1", "new2"}
+    d = None if failing & {"new1", "new2"} else d
     w = w and not failing & {"new1", "old1"}
 
     def ok(a):
-        return eligible[a] and a not in failing
+        return eligible[a] and a not in failing and a not in lacking
     if c:
-        if not d and ok("new1"):
+        if d is False and ok("new1"):
             return "new1"
         if ok("new2"):
             return "new2"
@@ -458,34 +559,44 @@ def tree(kn, c, d, w, eligible, failing):
             return "new1"
         if ok("old1"):
             return "old1"
-        return "base"
-    if w and ok("new1"):
-        return "new1"
-    if ok("old1"):
-        return "old1"
-    if ok("new1") and not d:
-        return "new1"
-    if ok("new2"):
-        return "new2"
-    if ok("new1"):
-        return "new1"
-    return "base"
+    else:
+        if w and d is not True and ok("new1"):
+            return "new1"
+        if ok("old1"):
+            return "old1"
+        if d is False and ok("new1"):
+            return "new1"
+        if ok("new2"):
+            return "new2"
+        if ok("new1"):
+            return "new1"
+    return kept if lacking else "base"
 
 
 class TheRules(unittest.TestCase):
     def test_the_decision_over_every_case(self):
         arms = ("old1", "new1", "new2")
-        fails = [frozenset(x) for n in range(4) for x in itertools.combinations(arms, n)]
+        sets = [frozenset(x) for n in range(4) for x in itertools.combinations(arms, n)]
         seen = set()
-        for kn, c, d, w, *el, failing in itertools.product((True, False, None), *[(True, False)] * 6, fails):
-            eligible = dict(zip(arms, el))
-            got = R.decision(kn, c, d, w, eligible, failing)
-            self.assertEqual(got, tree(kn, c, d, w, eligible, failing), (kn, c, d, w, eligible, failing))
+        for kn, c, d, w, a, b, e, failing, unjudged in itertools.product(
+                (True, False, None), (True, False), (True, False, None), (True, False), *[(True, False)] * 3,
+                sets, sets):
+            eligible = dict(zip(arms, (a, b, e)))
+            got = R.decision(kn, c, d, w, eligible, failing, unjudged)
+            # "no decision" as the section words it
+            lacking = {x for x in unjudged if x not in failing}
+            left = [x for x in arms if eligible[x] and x not in failing and x not in lacking]
+            self.assertEqual(R.no_decision(kn, eligible, failing, unjudged),
+                             not kn or "old1" in lacking or bool(lacking) and not left)
+            self.assertEqual(got, tree(kn, c, d, w, eligible, failing, unjudged),
+                             (kn, c, d, w, eligible, failing, unjudged))
             seen.add(got)
         self.assertEqual(seen, {"old1", "new1", "new2", "base"})
 
     def test_the_cases_by_name(self):
         all_ok = {"old1": True, "new1": True, "new2": True}
+        none_ok = {"old1": False, "new1": False, "new2": False}
+        no = frozenset()
         self.assertEqual(R.decision(True, True, True, False, all_ok), "new2")
         self.assertEqual(R.decision(True, True, False, False, all_ok), "new1")
         self.assertEqual(R.decision(True, False, True, False, all_ok), "old1")
@@ -493,6 +604,20 @@ class TheRules(unittest.TestCase):
         self.assertEqual(R.decision(False, True, True, True, all_ok), "old1")
         self.assertEqual(R.decision(None, True, True, True, all_ok, frozenset({"old1"})), "base")
         self.assertEqual(R.decision(True, False, True, False, {**all_ok, "old1": False}), "new2")
+        # D vetoes the file switch, and depth 1 is taken ahead of depth 2 only where D is judged
+        self.assertEqual(R.decision(True, False, True, True, all_ok), "old1")
+        self.assertEqual(R.decision(True, True, None, False, all_ok), "new2")
+        self.assertEqual(R.decision(True, False, None, False, {**all_ok, "old1": False}), "new2")
+        self.assertEqual(R.decision(True, False, None, True, all_ok), "new1")
+        # no decision: the current arm lacks data, or nothing is eligible and something lacks it
+        self.assertEqual(R.decision(True, True, False, False, all_ok, no, frozenset({"old1"})), "old1")
+        self.assertEqual(R.decision(True, False, None, False, none_ok, no, frozenset({"new2"})), "old1")
+        self.assertEqual(R.decision(True, False, False, False, none_ok), "base")
+        self.assertEqual(R.decision(True, False, False, False, none_ok, frozenset({"new2"}), frozenset({"new2"})),
+                         "base")
+        # an arm that fails the crash rule is not one that wants data, though it may lack it too
+        old = frozenset({"old1"})
+        self.assertEqual(R.decision(True, False, False, False, {**all_ok, "old1": False}, old, old), "new1")
 
     def test_the_families_at_their_thresholds(self):
         def at(edge, family, key, side):
@@ -652,7 +777,7 @@ class ThePredictions(unittest.TestCase):
     def test_the_list(self):
         lines = R.prediction_lines(figures())
         self.assertEqual(len(lines), 7)
-        self.assertTrue(lines[0].startswith("The known negative holds over the four thinking-off arms."))
+        self.assertTrue(lines[0].startswith("The known negative holds over the thinking-off arms it can judge."))
         self.assertIn("on the old file, which ran with thinking on: 0 of 100 over 6.", lines[0])
         self.assertIn("within 0.87 to 0.95", lines[2])
         self.assertEqual(lines[6], "The setting: off: new file, depth 2; c2: not predicted; c4: not predicted.")
@@ -728,8 +853,10 @@ class TheSimulation(unittest.TestCase):
     def test_the_decision_turns_on_d_only_there(self):
         for w, o, a, b in itertools.product((False, True), repeat=4):
             eligible = {"old1": o, "new1": a, "new2": b}
-            # C did not move: neither W's new file nor the old file is taken, and both new-file arms are eligible
-            self.assertEqual(R.tree_reads_d(False, w, eligible), not (w and a) and not o and a and b, (w, o, a, b))
+            # C did not move and depth 1's new file is eligible: D vetoes W's switch to it where another arm is
+            # eligible, and where W does not take it, decides between it and depth 2 once the old file is not
+            turns = a and ((o or b) if w else (not o and b))
+            self.assertEqual(R.tree_reads_d(False, w, eligible), turns, (w, o, a, b))
 
     def test_d_is_read_where_the_decision_turns_on_it_and_counted_in_both_places(self):
         inf = math.inf
@@ -743,9 +870,12 @@ class TheSimulation(unittest.TestCase):
         self.assertEqual({r["n"] for r in got["d_moved"]}, {1})
         self.assertEqual(set(got["d_wrong"]), {2 / 3})
 
-    def test_no_draw_reaches_the_other_branch_so_no_rate_is_printed(self):
-        self.assertEqual({r["n"] for x in figures()["sim"].values() for r in x["rates"]["d_other"]}, {0})
-        self.assertIn("There is no rate for that branch.", output())
+    def test_the_other_branch_is_reached_and_its_largest_rate_is_the_sections(self):
+        rows = [r for x in figures()["sim"].values() for r in x["rates"]["d_other"] if r["read"] >= 0.01]
+        self.assertGreater(len(rows), 0)
+        most = max(r["rate"] for r in rows)
+        self.assertIn(f"where the decision turns on D, D's at most {R.pct(most)}", joined(section()))
+        self.assertIn("**D on the other branch.**", output())
 
     def test_in_flight_the_two_depth_1_arms_correlation_is_open(self):
         for rho in (0.0, 0.9):
@@ -761,8 +891,8 @@ class TheSimulation(unittest.TestCase):
             self.assertLess(at[0], 0.15, key)
             self.assertGreater(at[1], 0.55, key)
             self.assertGreater(at[2], 0.80, key)
-        row = next(line for line in output().splitlines() if line.startswith("| c2 | F's block SD |")
-                   and line.count("|") == 7)
+        bound = output().split("**The combined bound.**")[1]
+        row = next(line for line in bound.splitlines() if line.startswith("| c2 | F's block SD |"))
         self.assertRegex(row.split("|")[4], r"^ \d+\.\d\d % to \d+\.\d\d % \(0\.0\d\d\) $")
         self.assertIn("none of it is registered; the union bound is what holds", output())
 
@@ -841,6 +971,9 @@ class TheTracking(unittest.TestCase):
 class TheRefusals(unittest.TestCase):
     ARM = "baseline-pr33778-mtp1207"
 
+    def setUp(self):
+        self.enterContext(unchecked_against_head())
+
     def load(self):
         return R.load(R.RUN_I, (self.ARM,), 1)
 
@@ -894,6 +1027,8 @@ class TheRefusals(unittest.TestCase):
                 R.m_head()
 
     def test_a_record_not_as_head_holds_it_gives_no_figure(self):
+        if NO_HISTORY:
+            self.skipTest("a copy of the tree without .git: the check against HEAD is what this holds")
         real = R.git
         # a record of a time alone, and one Phase J's report reads for itself
         for rel in (f"{R.RUN_M}/sq1/spec-mtpe-n2-pr33778__rep0.json", f"{R.RUN_J}/sq1/manifest.json"):

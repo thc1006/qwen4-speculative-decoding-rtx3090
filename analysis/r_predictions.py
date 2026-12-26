@@ -2,7 +2,7 @@
 Phase N's build, with the old file at depth 1, the new file at depths 1 and 2 and no speculation.
 
     python3 analysis/r_predictions.py              every figure
-    python3 analysis/r_predictions.py --section    refused until the registration's text is written
+    python3 analysis/r_predictions.py --section    the registration's section, whole
 
 Every figure comes from committed records: the run records of Phases H, I, M, N and P, Phase J's run through
 analysis/j_report.py, D3's step table in analysis/d_report_d3_20261207_020901.md, docs/weights/p_rows.json
@@ -49,6 +49,11 @@ RUN_P = "results/p1_20261218_092059"
 PILOT_P = "results/pilot/pload_20261218_080049"
 CHAIN_P_PILOT = "results/chain_p_20261217/chain_ppilot_20261218_080049/chain.log"
 CHAIN_P_RUN = "results/chain_p_20261217/chain_p1_20261218_092029/chain.log"
+RUN_Q = "results/q1_20261224_162816"
+PILOT_Q = "results/pilot/qload_20261224_143306"
+CHAIN_Q_PILOT = "results/chain_q_20261224/chain_qpilot_20261224_143306/chain.log"
+CHAIN_Q_RUN = "results/chain_q_20261224/chain_q1_20261224_162745/chain.log"
+SHORT_N = 100                                   # "short" for #35474: its report saw no abort after more
 D3_REPORT = "analysis/d_report_d3_20261207_020901.md"
 M_REPORT = "analysis/m_report_m1_20261210_164550.md"
 NP_OUTPUT = "analysis/n_predictions_output.md"          # Phase N's pilot floor at depth 2 (p_predictions)
@@ -100,7 +105,7 @@ RHOS = (0.0, 0.9, 0.99)                          # the two depth-1 arms' noise i
 W_C_TRUTHS = (0.96, 0.97, 0.98, 0.99, 1.00, 1.02, 1.05)            # old d1 / new d2, for W's rate
 D_C_TRUTHS = (0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 1.00, 1.02, 1.05)  # the same, for D's rate where C moved
 D_OLD_GAINS = (1.00, 1.01, 1.02, 1.05)           # old d1 / baseline, for D's rate on the other branch
-D_OLD_C = (0.98, 1.00, 1.05)
+D_OLD_C = (0.96, 0.98, 1.00, 1.05)
 
 E_WORDS = {"shown": "faster", "not shown": "not shown faster", "not predicted": "not predicted"}
 
@@ -335,22 +340,41 @@ def family_w(m: float | None, se: float | None = None, df: float | None = None) 
     return out
 
 
-def decision(kn_holds: bool | None, c: bool, d: bool, w: bool, eligible: dict[str, bool],
-             failing: frozenset = frozenset()) -> str:
-    """One condition's setting: "old1", "new1", "new2" or "base" (no speculation).
+def no_decision(kn_holds: bool | None, eligible: dict[str, bool], failing: frozenset = frozenset(),
+                unjudged: frozenset = frozenset()) -> bool:
+    """Whether a condition gets no decision, its setting unchanged: no verdicts, or the known negative failing or
+    not judged; the old file at depth 1 unjudged against no speculation for want of data; or no arm eligible and
+    some MTP arm unjudged so. An arm that fails the crash rule is never counted as wanting data. `decision`'s
+    arguments."""
+    lacking = unjudged - failing
+    if not kn_holds or "old1" in lacking:
+        return True
+    return bool(lacking) and not any(eligible.get(k) and k not in failing | lacking for k in ("old1", "new1", "new2"))
 
-    kn_holds: the known negative holds (None: not judged, or no verdicts are computed). c, d, w: the
-    family's verdict shown; a comparison not judged, or with an arm that fails the crash rule, is False.
-    eligible: by arm key; an arm not judged is False. failing: the arm keys that fail the crash rule."""
-    if not kn_holds:
+
+def decision(kn_holds: bool | None, c: bool, d: bool | None, w: bool, eligible: dict[str, bool],
+             failing: frozenset = frozenset(), unjudged: frozenset = frozenset()) -> str:
+    """One condition's setting: "old1", "new1", "new2" or "base" (no speculation). With no decision
+    (`no_decision`) it is the current one: "old1", or "base" where the old file fails the crash rule.
+
+    kn_holds: the known negative holds (None: not judged, or no verdicts are computed). c, w: the family's
+    verdict shown; a comparison not judged, or with an arm that fails the crash rule, is False. d: True where D
+    shows the new file at depth 1 more than 2 % slower, False where D is judged and does not, None where it is
+    not judged. eligible: by arm key; an arm not judged is False. failing: the arm keys that fail the crash
+    rule. unjudged: the arm keys whose comparison with no speculation is not judged, for want of sub-blocks or
+    prompts, an arm the known negative leaves out among them."""
+    if no_decision(kn_holds, eligible, failing, unjudged):
         return "base" if "old1" in failing else "old1"
-    ok = {k: bool(eligible.get(k)) and k not in failing for k in ("old1", "new1", "new2")}
-    c, d, w = (c and not {"old1", "new2"} & failing, d and not {"new1", "new2"} & failing,
-               w and not {"new1", "old1"} & failing)
+    ok = {k: bool(eligible.get(k)) and k not in failing | unjudged for k in ("old1", "new1", "new2")}
+    c = c and not {"old1", "new2"} & failing
+    w = w and not {"new1", "old1"} & failing
+    if {"new1", "new2"} & failing:
+        d = None                                                # D is not judged
+    near = d is False                                           # D judged, depth 1 not shown slower
     if c:
-        order = [("new1", not d), ("new2", True), ("new1", True), ("old1", True)]
+        order = [("new1", near), ("new2", True), ("new1", True), ("old1", True)]
     else:
-        order = [("new1", w), ("old1", True), ("new1", not d), ("new2", True), ("new1", True)]
+        order = [("new1", w and d is not True), ("old1", True), ("new1", near), ("new2", True), ("new1", True)]
     for arm, cond in order:
         if cond and ok[arm]:
             return arm
@@ -464,6 +488,15 @@ def p_chain() -> dict:
     return {"preflight_pilot": (pilot_env - start).total_seconds() / 60,
             "pilot": (pilot_end - pilot_env).total_seconds() / 60,
             "preflight_run": (run_env - run_start).total_seconds() / 60}
+
+
+def q_preflights() -> dict:
+    """Q's two serial preflights, the latest run's: the suite they ran was longer than P's."""
+    start = r"^\[([\d-]+ [\d:]+)\] chain start "
+    env = r"^date: ([\d-]+T[\d:]+)"
+    pilot = stamp(f"{PILOT_Q}/env.txt", env) - stamp(CHAIN_Q_PILOT, start)
+    run = stamp(f"{RUN_Q}/env.txt", env) - stamp(CHAIN_Q_RUN, start)
+    return {"preflight_pilot": pilot.total_seconds() / 60, "preflight_run": run.total_seconds() / 60}
 
 
 # ------------------------------------------------------------------ the kernels ----
@@ -870,7 +903,12 @@ def figures() -> dict:
     g = gaps()
     factors = {"i": it[mn["new1"]] / it[mn["new2"]], "m_new": mt[mn["new1"]] / mt[mn["new2"]],
                "m_old": mt["spec-mtpe-n1-pr33778"] / mt["spec-mtpe-n2-pr33778"], "stress": None}
-    v["time"] = {"p": p, "i": it, "m": mt, "gap": g, "factors": factors, "chain": p_chain()}
+    v["time"] = {"p": p, "i": it, "m": mt, "gap": g, "factors": factors, "chain": p_chain(), "chain_q": q_preflights()}
+    short = [(r["predicted_n"] <= SHORT_N, i == len(rows) - 1)
+             for block in pdata[NP.arm("qwen4", 2) + PP.THINK_OFF]
+             for rows in [sorted(block, key=lambda r: r["t_start"])] for i, r in enumerate(rows)]
+    need(not any(s and last for s, last in short), "a short response ends an arm-run: the text says none does")
+    v["short"] = {"requests": len(short), "short": sum(s for s, _ in short)}
 
     # ---- P's one-in-flight and in-flight comparisons
     base, mtp = NP.arm("qwen4", 0), NP.arm("qwen4", 2)
@@ -1202,6 +1240,389 @@ def predictions(v: dict) -> dict:
     return out
 
 
+# ------------------------------------------------------------------ the registration's section ----
+HEADING = ("## Phase R: the settings for thinking off and for requests in flight, at stock clocks on Phase N's "
+           "build")
+ARM_TEXT = {"base": "new file, no speculation", "old1": "old file, depth 1", "new1": "new file, depth 1",
+            "new2": "new file, depth 2"}
+
+
+def section(v: dict) -> str:
+    """The registration's section. Every decimal in it is one render() prints."""
+    pr, al, mod, sim, k, d, f = v["pred"], v["allow"], v["model"], v["sim"], v["kernels"], v["detector"], v["floors"]
+    t = v["time"]
+    off_var = v["var"]["off"]
+    m_c, i_d = pr["c_centres"][0]["g"], pr["d_centres"][0]["g"]
+
+    def bound(x: dict) -> str:
+        return pct(half_width(x["se"], x["df"]))
+
+    def flight_bound(c: str, factor: float) -> str:
+        return pct(half_width(factor * v["f"][c]["sd"] / math.sqrt(SUB_BLOCKS), SUB_BLOCKS - 1))
+
+    def rate(prob, truth: float, x: dict) -> str:
+        return f"{prob(truth, x['se'], x['df']):.3f}"
+
+    off_keys = [key for key in sim if key[0] == "off"]
+    moved = [most(sim[key]["rates"]["d_moved"]) for key in off_keys]
+    need(all(x["c"] == NEAR for x in moved), "D's largest rate given C moved is not at the boundary: the text "
+                                             "says it is")
+    low = [next(x for x in sim[key]["rates"]["d_moved"] if x["c"] == 0.96) for key in off_keys]
+    names = [key[1].split(",")[0] for key in off_keys]
+    d_given = max(y["rate"] for y in (most(x["rates"]["d_other"]) for x in sim.values()) if y is not None)
+    wrong = max(max(x["rates"]["d_wrong"]) for x in sim.values())
+    w_given = max(y["rate"] for y in (most(x["rates"]["w"]) for x in sim.values()) if y is not None)
+    per, total = combined_bound()
+    hours = square_hours(t["p"], t["factors"]["i"], t["gap"]["gap"])
+    stress = square_hours(t["p"], None, t["gap"]["gap"])
+    ch = t["chain_q"]
+    over = (ch["preflight_pilot"] + ch["preflight_run"] + PILOT_ASSUMED_MIN) / 60
+    bal = [balance(v["squares"][c]) for c in CONDITIONS]
+    sch = v["schedule"]
+    bounds = [x for x in sch if x["after"]]
+    crossing = sum(x["after_cond"] != x["cond"] for x in bounds)
+    places = "; ".join(
+        f"{c} " + ", ".join(str(sum(sch[3 * j + i]["cond"] == c for j in range(SUPER_BLOCKS))) for i in range(3))
+        for c in CONDITIONS)
+    x1 = mod["levels"][1]
+    repeats = sum(x["repeat"] for x in d["m_acc"].values())
+    repeats = "none" if repeats == 0 else str(repeats)
+
+    P = [HEADING]
+    P.append("Registered before any Phase R run or load pilot: none had taken place when this was first committed. "
+             "Every planning figure below is printed by `analysis/r_predictions.py` from committed records, its "
+             "output is `analysis/r_predictions_output.md`, and `python3 analysis/r_predictions.py --section` "
+             "prints this section whole. The harness is written after this text; what it must do is listed under "
+             "\"What the harness must do\". Any later revision is listed at the end of this section with what had "
+             "run by then.")
+    P.append("**Why.** The README keeps the old file at depth 1 for thinking off and for requests in flight, a "
+             "setting that no comparison with thinking off or with requests in flight chose. The depth comes from Phases A, "
+             "A2 and E, run on a274a3948 with clock offsets, thinking on and one request at a time; the file from Phase M, which showed the new head slower at depth 1, "
+             "again with thinking on and one request at a time; Phase D2 ran "
+             "thinking off and judged no depth against another; and Phase D3 ran depth 1 only at one and eight requests in flight, "
+             "where at eight both MTP arms crashed in three blocks each. At stock clocks, with thinking on and one "
+             "request at a time, Phases H, I and M found depth 2 ahead of depth 1 on Phase H's prompts, Phase M's "
+             f"old file at depth 1 running at {m_c:.4f} of the new file at depth 2 and Phase I's new file at depth 1 "
+             f"at {i_d:.4f} of its depth 2, and Phase J moved requests of 65,536 tokens or more from depth 1 to "
+             "depth 2. Phase P measured the new file at depth 2 with thinking off and in flight and ran neither file "
+             "at depth 1. No comparison with thinking off or with two or four requests in flight has kept depth 1: it stays by Phase A's "
+             "preference for the smaller depth.")
+    P.append("**Questions.** At each of three conditions (thinking off with one request in flight; thinking on "
+             "with two in flight; thinking on with four), on Phase N's build and argv at stock clocks and 420 W, on "
+             "Phase H's 100 prompts with responses of up to 2,048 tokens, streamed, at temperature 0:\n\n"
+             "- C: is the old file at depth 1 more than 2 % slower than the new file at depth 2?\n"
+             "- D: is the new file at depth 1 more than 2 % slower than at depth 2?\n"
+             "- W: is the new file at depth 1 no more than 2 % slower than the old file at depth 1?\n"
+             "- E: which of the MTP arms is faster than no speculation, and by more than 1 %?")
+    P.append("**The build, the files and the server.** Upstream llama.cpp at "
+             "4897f076248f6198d9d1f0679f5c2219156f9aa8, Phase N's, with its build record "
+             f"`{BUILD_RECORD}` (sha256 `{BUILD_RECORD_SHA}`) and Phase N's checks of it. Two files of "
+             "`unsloth/Qwen4-35B-A3B-GGUF`, each in two splits: the old one "
+             "(`models/UD-IQ4_XS/`, revision 85a51187d937d87d799be9a10fa30732ee31432c, first split sha256 "
+             "`513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c`, 20,516,282,464 bytes) and the "
+             "new one (`models/UD-IQ4_XS-mtp1207/`, revision 9bf175881f7277a5721b020e78d42b0983b07cb1, first "
+             "split sha256 `9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832`, 20,516,282,464 "
+             "bytes), with one second split, sha256 "
+             "`419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4`, 11,520,258,240 bytes. The "
+             "files differ in the MTP layer alone and their chat templates are the same bytes. Every arm runs "
+             "Phase N's argv for its Qwen4 arm with `-c 16384` and `--parallel 1` at one request in flight; an arm "
+             "at N in flight adds `--parallel N -cb` and runs `-c` at N times 16384, so every slot keeps 16,384 tokens, as "
+             "in Phase P. No arm passes `-kvu` or `--kv-unified-per-slot`. A depth-1 arm is Phase N's depth-2 argv "
+             "with `--spec-draft-n-max 1 --spec-draft-n-min 1`, Phase I's depth-1 form. An old-file arm differs from "
+             "its new-file twin in `-m` alone.")
+    arms = "\n".join(f"{i}. `{arm(key, c)}`: {ARM_TEXT[key]}, {COND_TEXT[c]}" for i, (c, key) in
+                     enumerate(((c, key) for c in CONDITIONS for key in KEYS), 1))
+    P.append("**Arms.** Twelve, in one invocation of the driver, four for each condition. Six of them are Phase P's "
+             "arms by name:\n\n" + arms)
+    P.append("**Schedule.** Three 4 x 4 Williams squares, one for each condition, each run twice, so eight "
+             "sub-blocks of four arms for each condition, interleaved in super-blocks of one sub-block a "
+             f"condition. The rows are the runner's `williams_square` over each condition's arms in the order "
+             f"listed above, shuffled with one `random.Random({SEED})` drawn in the order off, c2, c4, then the "
+             "second pass; super-block s holds (off, c2, c4) rotated left by s mod 3. `"
+             "analysis/r_predictions_output.md` lists the sub-blocks. Within a condition each arm takes each "
+             f"position {', '.join(map(str, sorted({n for b in bal for n in b['positions']})))} times and each "
+             f"ordered pair of arms is adjacent {', '.join(map(str, sorted({n for b in bal for n in b['pairs']})))} "
+             "times inside its sub-blocks. Each condition is first, second and third in its super-block this many "
+             f"times: {places}. No square balances the {len(bounds)} boundaries between sub-blocks, "
+             f"{'all' if crossing == len(bounds) else crossing} of which follow a sub-block of another condition; "
+             "the report describes, for each sub-block, the arm "
+             "that ran before its first. A comparison's block is the sub-block, and every judged comparison is "
+             "within one condition.")
+    P.append("**Requests.** Phase P's: each prompt once an arm-run, in the file's order, temperature 0, "
+             "`cache_prompt` false, streamed; thinking off by `chat_template_kwargs {\"enable_thinking\": false}` "
+             "in a `-think0` arm; at N in flight N client workers draw from one queue, worker w naming slot w in "
+             "every request, and the warm-up is N requests at once.")
+    P.append("**Rules.** Phase P's \"Rules\" and \"Requests in flight\" apply, with Phase I's crash classes, rule "
+             "and retry rounds as Phase P changed them (a crashed arm-run is run again whole, once for an MTP arm and "
+             "up to twice for a baseline), each MTP arm tested against its own condition's baseline, "
+             "with these changes. A block is a sub-block. A prompt is left out of every thinking-off comparison if "
+             "any counted request for it in a thinking-off arm fails Phase A's 32-token or ending rule, or returns "
+             "reasoning text; each comparison needs, for each prompt kept, "
+             f"{MIN_SUB_OFF} of the {SUB_BLOCKS} sub-blocks in which every request it uses counted; with more than "
+             f"{LEFT_OUT_CAP} of the {N_PROMPTS} prompts left out or short, it is not judged (Phase P's cap was 10; "
+             "it left 8 prompts out, each because both thinking-off arms answered it in fewer than 32 tokens in "
+             "every block, which is likely a property of those prompts, and this phase reads four thinking-off arms "
+             "where Phase P read two). Comparisons in flight "
+             f"count every request and are judged with at least {MIN_SUB_F} sub-blocks counted for both arms. An "
+             "arm failing the crash rule is not judged, nor any comparison that uses it.")
+    P.append("**Collapse.** A response collapses by the repeat rule when, in its last 512 tokens (the last "
+             "`len(text) x 512 / predicted_n` characters of reasoning and answer joined, as Phase P read them), a "
+             "unit of u "
+             f"characters, u from 1 to {REPEAT_MAX}, stands there in at least ceil(256 / u) whole consecutive "
+             f"copies, and by the acceptance rule, at depth {ACC_MIN_DEPTH} and above alone, when at least "
+             f"{PP.ACC_COLLAPSE} of at least {PP.ACC_MIN_DRAFTED} tokens drafted in the whole response were "
+             "accepted. This replaces Phase P's \"Collapse\". The limit "
+             f"of {REPEAT_MAX} characters comes from a search run after Phase P's results (Phase P registered 16), "
+             "and P's loops show only that the code finds what that search found; the synthetic strings the "
+             "output lists, drawn with a fixed seed, pin the code at the threshold and one copy below it. The "
+             "acceptance rule does not apply at depth 1, where a draft is one token and acceptance near 1 is what "
+             "a predictable answer gives: in Phase M's records it fires on "
+             + " and ".join(f"{x['fired']} of {x['requests']:,} requests of the "
+                            f"{'new' if 'mtp1207' in a else 'old'} file's depth-1 arm" for a, x in d["m_acc"].items())
+             + f", all on prompts of kind {', '.join(sorted({y for x in d['m_acc'].values() for y in x['kinds']}))}, "
+             f"{repeats} of which the repeat rule also catches"
+             + ". There is no exemption. At one in flight a collapse is listed and removes nothing; the known negative "
+             "covers that level. At two and four in flight a counted collapse, one in an MTP arm, removes that "
+             "arm-run's sub-block only from the comparisons that involve that arm; a baseline's collapses are "
+             "described and never removed. Each comparison is reported with and without the removed sub-blocks, "
+             "and beside each condition's decision the report prints each of its arms' counted and listed "
+             "collapses, by rule, and the sub-blocks each comparison lost.")
+    P.append("**Known negative.** Over the four thinking-off arms, each at one in flight: a pair of arm and prompt "
+             f"is judged with at least {MIN_SUB_OFF} of {SUB_BLOCKS} sub-blocks in which its request counted, and "
+             "differs when its texts are not all the same. An arm with more than 10 prompts not judged cannot be "
+             "judged: it is left out of the known negative, and it and the comparisons that use it are not judged, "
+             "as in Phase Q's KN1. An arm that fails the crash rule stays in it if it can be judged. The known negative holds when at "
+             "most 1 % of the judged pairs, pooled over the arms that can be judged, differ; a failure, or no arm "
+             "that can be judged, withholds every verdict. A retried arm-run enters it like any other: with no "
+             "request resumed it has one server, the same warm-up and the prompts in the same order. At two and "
+             "four in flight the text need not repeat: the share of prompts whose text is the same in every block "
+             "is described.")
+    P.append("**Rates and estimates.** Thinking off, Phase P's family T estimator, Phase H's: each request's "
+             "`predicted_n / predicted_ms`, the log ratio of two arms' requests for a prompt in one sub-block, "
+             "averaged over sub-blocks and then over prompts, with Phase A's prompt and block terms and "
+             "Welch-Satterthwaite degrees of freedom. Two and four in flight, Phase P's family F estimator: the "
+             "arm-run is the unit, its measure the rate while the server is full (`analysis/d_report.py`, "
+             "`full_load_window`), and the estimate the mean over sub-blocks of the log ratio of two arms' rates, "
+             "with a t interval on sub-blocks - 1 degrees of freedom; C, D and W compare two MTP arms directly, "
+             "never through the baseline.")
+    P.append("**Families.** Bonferroni within each, none across them. E: each of the nine MTP arms against its "
+             f"condition's baseline at {pct(E_LEVEL)} two-sided; faster when the interval lies above 1, eligible "
+             f"when its lower end is above {WORTH_IT}. C, D and W, three comparisons each, one a condition, with "
+             "m = 3 fixed, so a comparison not judged stays in the count; each at "
+             "98.33 % one-sided (the ends of the two-sided 96.67 % interval). C: old file depth 1 over new file "
+             f"depth 2, shown more than 2 % slower when the upper end lies below {NEAR}. D: new file depth 1 over "
+             f"new file depth 2, the same rule. W: new file depth 1 over old file depth 1, shown not more than 2 % "
+             f"slower when the lower end lies above {NEAR}. W is read only where C does not show the old file "
+             "more than 2 % slower. D is read where C does, and, where C does not, only where the decision turns "
+             "on it.")
+    P.append("**Decision.** For each condition, if the known negative holds:\n\n"
+             "- where C shows the old file at depth 1 more than 2 % slower: the new file at depth 1 if D is judged "
+             "and does not show it more than 2 % slower than depth 2, and it is eligible; else the new file at "
+             "depth 2 if eligible; else the new file at depth 1 if eligible; else the old file at depth 1 if "
+             "eligible; else no speculation;\n"
+             "- otherwise: the new file at depth 1 if W shows it not more than 2 % slower, D does not show it more "
+             "than 2 % slower than depth 2, and it is eligible; else the old file at depth 1 if eligible; else "
+             "the new file at depth 1 if D is judged and does not show it more than 2 % slower than depth 2, and it is "
+             "eligible; else the new file at depth 2 if eligible; else the new file at depth 1 if eligible; else "
+             "no speculation.\n\n"
+             "Where the new file at depth 1 is chosen, that does not show it within 2 % of depth 2: D can only show it "
+             "more than 2 % slower, and the README says so. C or W, when not judged or with an arm that fails the "
+             "crash rule, reads as not shown; D, in the same two cases, reads as not judged, so the two places that "
+             "need it judged do not take the new file at depth 1, and it does not block W's switch of file. An arm not judged or failing the "
+             "crash rule is not eligible. There is no decision at a condition where the old file at depth 1 is not "
+             "judged against no speculation for want of sub-blocks or prompts, or where no arm is eligible and some "
+             "MTP arm's comparison with no speculation is not judged for that want, and none at any condition when "
+             "no verdicts are computed or the known negative fails or is not judged. An arm the known negative "
+             "leaves out counts as not judged for that want; an arm that fails the crash rule never does. With no "
+             "decision the old file "
+             "at depth 1 "
+             "stays there, also where its own collapses left it unjudged, and the README says the setting was not "
+             "decided there; where it fails the crash rule (with no verdicts or a known negative that fails or is not judged, "
+             "in any committed run of the phase), requests run without speculation until a registered rerun. The README's settings for "
+             "thinking off and for two and four requests in flight take the outcome, for temperature 0, prompts "
+             "of Phase H's kind and responses of up to 2,048 tokens, and it says so. If every condition ends on the "
+             "new file, no setting needs the old file; it stays on disk either way. For numbers in flight other than one, two and four "
+             "the README makes no recommendation and says that this phase did not measure them (Phase D3 ran eight "
+             "in flight with the old file on a274a3948 with clock offsets, where MTP crashed and has no ratio), nor thinking off above one request in flight.")
+    P.append("**Error rates.** At a condition C, D and W can each err in the direction its rule tests, and E over "
+             f"its three arms: at the nominal levels, at most {pct(per)} a condition and {pct(total, 1)} over the three, by the union "
+             "bound, which holds whether or not a comparison is read; no tighter bound is claimed. Given that a "
+             "comparison is read, its rate differs from the nominal one. Simulated with the tested ratio exactly "
+             f"{NEAR}, from Phase M's and Phase I's per-prompt and per-block variances, thinking off: where C shows "
+             "the old file more than 2 % slower, D's rate depends on the true ratio of the old file at depth 1 to "
+             "the new at depth 2, which is not known. At "
+             f"{low[0]['c']:.2f} it is "
+             + " and ".join(f"{pct(x['rate'])} with stand-in {n}" for n, x in zip(names, low))
+             + " (C shows so in " + " and ".join(f"{x['read']:.3f}" for x in low) + " of draws); it rises as "
+             f"that ratio nears {NEAR}, where it is " + " and ".join(pct(x["rate"]) for x in moved)
+             + ", but C shows so there in only " + " and ".join(f"{x['read']:.3f}" for x in moved) + " of draws"
+             + f". At none of the simulated true ratios and under neither stand-in is D read and wrong in more than {pct(wrong)} of all draws, "
+             f"and where C does not show so, W's rate is at most {pct(w_given)} and, where the decision turns on D, "
+             f"D's at most {pct(d_given)}. In flight D's rate where C shows "
+             "the old file slower rises with the correlation of the two depth-1 arms' noise, which no record gives, "
+             "so none is registered for it and the union bound is what holds.")
+    P.append("**Where the kernels change.** Read in the build at 4897f076 and in `docs/weights/p_rows.json`; "
+             "described, not tested. Nominal widths: a verification batch carries depth + 1 tokens a sequence, the "
+             "catch-up as many, a draft step one a sequence; prompt processing mixed into a batch and stopped or "
+             "nearly full slots change them. Quantised products that leave MMVQ:\n\n" + "\n".join(quantised_rows(k))
+             + "\n\nThe float products, which have their own kernels, whose target-pass kernel differs from no "
+             "speculation's at the same number in flight:\n\n" + "\n".join(float_rows(k))
+             + "\n\nThe attention kernels differ too (read in the source, not traced on the card). At one slot, in "
+             "generation steps, the target's K/V is q8_0 and read through row lists, one query a group, on the vector kernel, without "
+             "speculation and at depths 1 and 2 alike; the draft head's K/V is f16, on the MMA kernel. At two and "
+             "four slots there are no row lists and a step's queries are the tokens a sequence in the batch, one "
+             "without speculation, two at depth 1 and three at depth 2, on kernels that differ between them and "
+             "with the K/V length. So no contrast here between slot counts, or between an MTP arm and no "
+             "speculation at any number of slots, isolates speculation from the kernels.")
+    P.append("**Upstream issues** (ggml-org/llama.cpp, read on 2026-12-26). #33673 (open since 2026-12-04, no fix "
+             "merged): an illegal memory access under CUDA with MTP on this architecture, first reported at depth "
+             "2 or more with two slots, later with one; two comments report it at depth 1, and a comment of "
+             "2026-12-19 reports a crash on an RTX 3090 with one slot at depth 2 in "
+             "`flash_attn_ext_f16<256,256,1,8>` reading K/V row lists with f16 K/V, an instance the draft head "
+             "here, whose K/V is f16, also takes, through row lists at one slot. Phase P ran depth 2 with one, two and four slots without a crash, "
+             "which does not show it absent. #35474 (opened 2026-12-22): with MTP on this architecture, the request "
+             "after one that generated no tokens, or very few, can abort the server (after one of more than about "
+             "100 it did not); reported on a later build with another model. Any request after a short response may be "
+             f"exposed (in Phase P's depth-2 thinking-off arm {v['short']['short']} of its {v['short']['requests']} "
+             f"responses had {SHORT_N} tokens or fewer, each followed by another request of its arm-run), and no MTP arm-run of Phases "
+             "N, P and Q, on this build, crashed. "
+             "#34210 (open): a request's first draft can depend on the previous request; its fix (#34213) is not "
+             "merged. #34920 (open): Qwen4 collapsing into a repeated character under `-np 4 -kvu`; this phase "
+             "passes no `-kvu`. #34922 (open): one slot's decode stalls while another prefills a long prompt, part "
+             "of what an in-flight rate measures. A crash from any of them is classed by the rules above.")
+    P.append("**No verdicts.** `analysis/r_report.py` computes none from a run that Phase N's paragraph \"No "
+             "verdict is computed from a run\" would refuse, read with this phase's arms and files and its "
+             "known-negative clause aside; or that fails Phase P's checks of requests in flight (an arm-run whose "
+             "client never had its level's number in flight, or whose server log's per-slot counts differ from its "
+             "records'); or without a load pilot that passed at the run's commit, or at an ancestor that "
+             "differs from it in this file alone, with no tracked file modified; without the clock offsets zeroed "
+             "for the run and restored after it; without the kernel log read; without a record of every arm-run of "
+             "the schedule; with a stop marker; without `ACTIVITY.txt`, below; or where one reason keeps half or "
+             "more of the schedule's first answered attempts, a baseline's among them, from counting.")
+    P.append("**Stopped runs and reruns.** The driver stops a run on a hang, a measured request about to reach a server "
+             "with no completed warm-up, a failed zeroed check or a cause Phase D's \"Stopped runs\" names, its one-reason rule read per request, as "
+             "\"No verdicts\" states it; a server that fails to load in a run is a crash, classed and retried like "
+             "any other. A run that stops, or completes and gets no verdicts for a reason under \"No verdicts\" "
+             "other than a missing `ACTIVITY.txt`, is committed with its cause and run once more from the start with "
+             "the same seed, after a dated note of the cause; if that run gets no verdicts either, the phase reports "
+             "none. The run judged is the first that completes with nothing under \"No verdicts\", whatever its "
+             "verdicts are. But a completed run with no breach of the activity rule, whose known negative failed or "
+             "could not be judged, is not run again under this text unless its build, files, prompts, design or "
+             "manifest settings were not the registered ones. A run with a breach of the activity rule, whatever "
+             "else stopped it or withheld its verdicts, is run again only if no tool call or background task of the "
+             "breach read a file of the run's directory other than the chain's log, one whose reads the logs cannot "
+             "rule out counting as having read one; otherwise it is reported with its reason and not run again "
+             "under this text. A run the operator or the agent stops, by a signal it sends or a command that ends "
+             "it, meant to or not, is reported with its reason and not run again under this text; a stop from "
+             "anything else, a lost terminal or a reboot that no signal or command of theirs caused among them, is "
+             "run again as above. There is one rerun in all. A fault is a place where `analysis/r_report.py` does "
+             "not do what this section says. It is fixed, every committed run of the phase is read again, which run "
+             "is judged follows from that reading by the rules above, and the report as first printed is committed "
+             "beside the new one, with a dated note. A fault is no reason to run again: once `analysis/r_report.py` "
+             "has printed verdicts for a run, no further run is made, and if the fixed report finds no run to "
+             "judge, the phase reports none.")
+    P.append("**Activity during the run.** From `env.txt`'s date to `RUN_COMPLETE`, or, for a run that ends without "
+             "it, to the driver's exit, no Claude Code session on the host, subagents included, makes a tool call "
+             "but the starting session's reading of the chain's log (the log of the script that starts the driver), "
+             "and none of their background tasks runs but the one that started the run. Before "
+             "`analysis/r_report.py` first prints a run's report (the driver's `--retries` calls aside), and before "
+             "any rerun, the session logs and the journal are read for this rule and for what stopped the run, and "
+             "what they show is written to `ACTIVITY.txt` in the run's directory, a breach to `STOPPED.txt` too; "
+             "no later reading of the logs or the journal changes which run is judged. SSH logins, system jobs and "
+             "other activity found then are listed with the results.")
+    P.append("**Scoring.** Each verdict, direction, range and setting in the numbered list is scored on its own. A "
+             "range holds when the comparison's estimate, rounded half up to two decimals, lies within it, ends "
+             "included; a direction holds when the verdict is it, whether or not the decision reads it; a "
+             "setting holds when the condition's decision is it. The first prediction holds or fails as the known "
+             "negative does, and is not scored when it is not judged or the run's build, files, prompts, design "
+             "or manifest settings are not the registered ones. No other is scored when no verdicts are computed "
+             "or the known negative fails or is not judged; nor a verdict, direction or range when its comparison is not "
+             "judged or uses an arm failing the crash rule; nor a setting when there is no decision at its "
+             "condition, or when the arm it names fails the crash rule or is not judged against no speculation.")
+    ranges = (f"**Predictions.** From `analysis/r_predictions.py`, a derivation and not evidence; the numbered list "
+              "below is printed there word for word. Each range is exp(ln g +- (1.96 sqrt(se_standin^2 + se_run^2) "
+              "+ s)), spanning every stand-in and every variance stand-in the output lists, with s added linearly: "
+              f"{al['s']:.4f} for a replication of P on this build (the session allowance, N against P), plus ln "
+              f"{al['build_ratio']:.5f} = {al['build']:.4f} (I against N at depth 2) for a stand-in from the #33778 "
+              f"build. A direction or a setting is predicted only where the same outcome has probability at least "
+              f"{VERDICT_P} at both ends of every range and under each variance stand-in. The stand-ins measured "
+              "with thinking on stand in for thinking off, with no adjustment for Phase P's finding that MTP gained "
+              "more there. The step model for depth 1 in flight (acceptance by position from Phase P, step cost from "
+              "Phase D3, on another build) is validated by no run: at one in flight it gives new d1 / new d2 "
+              f"{x1['d'][0]:.4f} against {v['i']['d']['g']:.4f} (I) and {v['m']['d']['g']:.4f} (M), an error about as large "
+              "as the margin C and D test, and no range adds one for it.")
+    P.append(ranges + "\n\n" + "\n".join(f"{i}. {line}" for i, line in enumerate(prediction_lines(v), 1)))
+    c_off, d_i, d_m, w_off = off_var["c"][0], off_var["d"][0], off_var["d"][1], off_var["w"][0]
+    P.append("**Size and precision.** Thinking off, with each stand-in scaled to "
+             f"{v['kept']} prompts and {SUB_BLOCKS} sub-blocks, the upper end lies above the estimate by "
+             f"{bound(c_off)} for C, {bound(d_i)} and {bound(d_m)} for D, and W's lower end below it by "
+             f"{bound(w_off)}; the probability that C shows more than 2 % slower is {rate(p_slower, 0.96, c_off)} at "
+             f"a true ratio of 0.960 and {rate(p_slower, 0.97, c_off)} at 0.970. In flight, at {SUB_BLOCKS} "
+             f"sub-blocks, the distance is {flight_bound('c2', 1)} at two and {flight_bound('c4', 1)} at four "
+             f"({flight_bound('c2', math.sqrt(2))} and {flight_bound('c4', math.sqrt(2))} if each MTP arm is as "
+             f"noisy as Phase P's ratio of an MTP arm to its baseline). The output lists the powers over a grid of true ratios.")
+    P.append(f"**Cost.** From Phase P's, I's and M's arm-run times, the sub-blocks take {hours:.2f} h with depth 1 "
+             f"timed at {t['factors']['i']:.3f} times depth 2's (Phase I), and {stress:.2f} h if it took as long as "
+             f"no speculation. The cascade fixed before this registration runs twelve arms if the first is at most "
+             f"{CASCADE_H} h, which it is, and revises the design otherwise. With two preflights of Phase Q's "
+             f"lengths, the latest ({ch['preflight_pilot']:.1f} and {ch['preflight_run']:.1f} min), and "
+             f"{PILOT_ASSUMED_MIN:.0f} min of pilot, the pilot chain's start to the last answer is "
+             f"{hours + over:.1f} h; the suite has grown since, so the preflights will run longer. An overrun runs "
+             "to completion.")
+    P.append("**Load pilot.** Before the run, `D_PILOT=load-r1`, with the offsets at 0, starts each of the twelve "
+             "arms once with the run's argv and request bodies, warms it up and sends the first two prompts, and "
+             "each MTP arm at two and four in flight 20 further prompts, those Phase P's pilot sent, for crashes "
+             "only. A check then confirms Phase P's load-pilot checks for every arm (the thinking-off render and "
+             "the absence of reasoning text in the `-think0` arms; N slots of 16,384 tokens, no unified cache, N "
+             "requests in flight and slot counts that match the log in the in-flight arms; the kernel log read; "
+             "peak memory at least 512 MiB under the 24,123 MiB CUDA reports) with these changes. Each old-file "
+             "arm's log names the old file, and each depth-1 arm's logged `n_max` is 1. Over its first two "
+             "prompts each MTP arm accepts at least its floor, "
+             f"{NP.PILOT_ACCEPT_SHARE} times the same file's and depth's acceptance over the same prompts in runs "
+             f"with thinking on: {NP.PILOT_ACCEPT_SHARE * f['old1']:.3f} for the old file at depth 1 (Phase H's "
+             f"#33778 arm), {NP.PILOT_ACCEPT_SHARE * f['new1']:.3f} for the new file at depth 1 (Phase I's) and "
+             f"{f['new2']['floor']} for the new file at depth 2 (Phase P's floor). A collapse in the pilot is listed "
+             "and does not fail it: the run handles collapses by its own rule. It keeps counts, the checks' "
+             "outcomes and each request's `prompt_ms`, and no other timing of a request. A failed check that is a fault of the harness, the build or "
+             "the files is repaired and the pilot run again. Any other failed check, an acceptance floor or the memory "
+             "margin among them, allows one more pilot after a dated note of its cause; a second such failure means "
+             "this phase does not run as registered. But a crash, a hang, or a server that does not start with more than "
+             "one slot, is not retried past: this phase then does not run as registered, and a dated revision "
+             "is registered before any Phase R data.")
+    P.append("**Described, not judged.** The new file's depth-2 gain at each condition beside Phase P's; old file "
+             "against new file at depth 1, and new file depth 1 against depth 2, where no rule reads them; each MTP "
+             "arm's gain over no speculation; acceptance by draft position; tokens a step and step cost at one in "
+             "flight; each request's own decode rate at two and four in flight; the share of the arm-run the "
+             "full-load window covers and the tokens interpolated at its end; requests per slot; peak memory; clocks "
+             "and power in decode windows, each telemetry sample once an arm-run; the VRAM temperature before each "
+             "arm-run where the sensor can be read (no earlier record holds a reading), by arm and by the preceding sub-block; the kernels above; crashes by arm, class and server "
+             "instance; every Xid line; the share of identical texts in W's pairs; and Phase N's grading of GSM8K "
+             "and HumanEval for all twelve arms.")
+    P.append("**What the harness must do.** Beyond what Phase P's and Phase Q's harness does:\n\n"
+             "- `D_RUN=r1` and `D_PILOT=load-r1` in `bench/run_d.sh`; the twelve arms; the schedule of sub-blocks "
+             "above, checked against `analysis/r_predictions_output.md`, with each record's block index its "
+             "sub-block and the arm-run before each sub-block's first recorded.\n"
+             "- A branch of the runner's checks for this phase: the old file named beside the new one as the one "
+             "alternative, each checked against its sha256 and size before the pilot and the run, and the second "
+             "split one file under both; each refusal it replaces (Phase P's, that the target equal the alternative "
+             "and that every arm be Phase N's Qwen4 arm, and Phase I's, which every streamed run meets, that every "
+             "streamed model arm load the new file) replaced by this phase's own, with a mutation for each.\n"
+             "- A guard that no thinking-on arm runs at one request in flight.\n"
+             "- The known negative's arm that cannot be judged: left out of it, with its comparisons not judged, and counted by `decision` as lacking data.\n"
+             "- The collapse detector and its effect as \"Collapse\" states them, with the synthetic checks as "
+             "tests.\n"
+             "- The families and the decision as functions in `analysis/r_predictions.py` (`family_e`, `family_c`, "
+             "`family_d`, `family_w`, `no_decision`, `decision`), imported by `analysis/r_report.py`, which reproduces its output "
+             "byte for byte from the run's directory.\n"
+             "- Tests that loop over all twelve arms, and each new guard with a mutation in `tests/mutate.py` that "
+             "the suite kills.")
+    P.append("**Not in this phase.** Thinking on at numbers in flight other than two and four; thinking off "
+             "above one request in flight; depth 3; the old file at depth 2; sampling at a temperature other than 0; "
+             "long prompts, and prompts other than Phase H's; responses past 2,048 tokens; the power limit; the "
+             "clock offsets; Qwen3.6; the quality of the text beyond the described grading.")
+    return "\n\n".join(P) + "\n"
+
+
 # ------------------------------------------------------------------ printing ----
 def pct(x: float, nd: int = 2) -> str:
     return f"{100 * x:.{nd}f} %"
@@ -1281,9 +1702,11 @@ def print_time(v: dict) -> None:
     hours = square_hours(p, f["i"], g["gap"])
     print(f"- The cascade, on the cascade's row against {CASCADE_H} h: {hours:.2f} h, {cascade(hours)}.")
     ch = t["chain"]
-    over = (ch["preflight_pilot"] + ch["preflight_run"] + PILOT_ASSUMED_MIN) / 60
+    q = t["chain_q"]
+    over = (q["preflight_pilot"] + q["preflight_run"] + PILOT_ASSUMED_MIN) / 60
     print(f"- P's serial preflights took {ch['preflight_pilot']:.1f} min (pilot chain) and "
-          f"{ch['preflight_run']:.1f} min (run), its pilot {ch['pilot']:.2f} min. With two such preflights and "
+          f"{ch['preflight_run']:.1f} min (run), its pilot {ch['pilot']:.2f} min. Q's two, the latest, took "
+          f"{q['preflight_pilot']:.1f} and {q['preflight_run']:.1f} min. With two preflights of Q's lengths and "
           f"{PILOT_ASSUMED_MIN:.0f} min of pilot (assumed), pilot chain start to last answer is "
           f"{hours + over:.1f} h on the cascade's row and {square_hours(p, None, g['gap']) + over:.1f} h on the "
           "last, before retries and before a longer suite.\n")
@@ -1291,7 +1714,8 @@ def print_time(v: dict) -> None:
 
 def print_precision(v: dict) -> None:
     print("## Precision and power\n")
-    print("Families C, D and W act on the two-sided 96.67 % interval (one-sided 98.33 %). In flight the "
+    print(f"Family E acts on the two-sided {pct(E_LEVEL)} interval. "
+          "Families C, D and W act on the two-sided 96.67 % interval (one-sided 98.33 %). In flight the "
           "variance stand-in is the SD over P's eight blocks of the log ratio of full-load rates of depth 2 "
           "against no speculation, or sqrt(2) times it for two MTP arms each as noisy as that ratio.\n")
     for c, label in (("c2", "F1"), ("c4", "F2")):
@@ -1375,14 +1799,18 @@ def print_sim(v: dict) -> None:
         for (c, name), xs in groups.items():
             print(f"| {c} | {name} | "
                   + " | ".join(share([x["rates"][key][j] for x in xs]) for j in range(len(truths))) + " |")
-    reached = max(r["n"] for x in v["sim"].values() for r in x["rates"]["d_other"])
-    need(reached == 0, f"{reached} draws reach D on the branch where C did not move: this text says none does")
-    print("\n**D on the other branch.** Where C did not move, the decision turns on D only when W's new file is "
-          "not taken, the old file is not eligible and the new one is at depth 1 and at depth 2. No draw got "
-          "there, under any "
-          "stand-in or correlation: not at any true ratio above, nor with old d1's gain over no speculation at "
-          f"{', '.join(f'{g:.2f}' for g in D_OLD_GAINS)} and old d1 over new d2 at "
-          f"{', '.join(f'{x:.2f}' for x in D_OLD_C)}. There is no rate for that branch.")
+    print("\n**D on the other branch.** Where C did not move, the decision turns on D only where the new file at "
+          "depth 1 is eligible: where W would switch to it and the old file or depth 2 is eligible too, and where "
+          "W would not, the old file is not eligible and depth 2 is. "
+          f"D's rate there, at each true ratio of old d1 over new d2, over old d1's gains over no "
+          f"speculation {', '.join(f'{g:.2f}' for g in D_OLD_GAINS)} and over the correlations, with the largest "
+          "share of draws in which the decision turns on it (a dash below 1 in 100):\n")
+    print(f"| condition | stand-in | {' | '.join(f'{t:.2f}' for t in D_OLD_C)} |")
+    print("|---|---|" + "---|" * len(D_OLD_C))
+    for (c, name), xs in groups.items():
+        print(f"| {c} | {name} | "
+              + " | ".join(share([r for x in xs for r in x["rates"]["d_other"] if r["c"] == t]) for t in D_OLD_C)
+              + " |")
     one, e_one = (1 - C_LEVEL) / 2, (1 - E_LEVEL) / 2
     per, total = combined_bound()
     print(f"\n**The combined bound.** C, D and W err in their tested direction at most {pct(one)} each per "
@@ -1423,32 +1851,26 @@ def most(rows: list[dict]) -> dict | None:
     return max(got, key=lambda y: y["rate"]) if got else None
 
 
-def print_kernels(v: dict) -> None:
-    k = v["kernels"]
-    print("## Kernels at depth 1\n")
-    print(f"From `{ROWS}` and the build's thresholds. Nominal widths: a verification batch carries depth + 1 "
-          "tokens a sequence, the catch-up as many, a draft step one a sequence; prompt processing mixed into a "
-          "batch and slots near their cap or stopped change them.\n")
-    print("Quantised products that leave MMVQ:\n")
-    print("| in flight | arm | decode or verification (target) | catch-up | draft |")
-    print("|---|---|---|---|---|")
+def arm_word(depth: int) -> str:
+    return "no speculation" if depth == 0 else f"depth {depth}"
+
+
+def quantised_rows(k: dict) -> list[str]:
+    """The table of quantised products that leave MMVQ, by number in flight, depth and pass."""
+    out = ["| in flight | arm | decode or verification (target) | catch-up | draft |", "|---|---|---|---|---|"]
     for level in (1, 2, 4):
         for depth in (0, 1, 2):
             w, q = widths(depth, level), k["quant"][(level, depth)]
             cells = [f"width {w['target']}: {PP.counted(q['target'])}"]
             cells += ["-", "-"] if depth == 0 else [PP.counted(q["catch-up"]),
                                                     f"width {w['draft']}: {PP.counted(q['draft'])}"]
-            print(f"| {level} | {'no speculation' if depth == 0 else f'depth {depth}'} | " + " | ".join(cells) + " |")
-    n32 = sum(1 for x in k["flo"] if x["type"] == "F32")
-    print(f"\nFloat products, which have their own kernels: {len(k['bf16'])} BF16 tensors "
-          f"({sum(not n.startswith(PP.MTP_LAYER) for n in k['bf16'])} in blocks 0 to 39, "
-          f"{sum(n.startswith(PP.MTP_LAYER) for n in k['bf16'])} in the MTP layer: the sparse layers' indexer q "
-          f"(512 rows) and k (128 rows) projections, and ple_key and ple_value) and {n32} F32 MoE router gates "
-          f"(ffn_gate_inp, 256 rows; ffn_gate_inp_shexp, 1 row). Kernel counts by pass:\n")
-    print("Against no speculation at the same number in flight, the target pass's float products whose kernel "
-          "differs:\n")
-    print("| in flight | depth 1 | depth 2 |")
-    print("|---|---|---|")
+            out.append(f"| {level} | {arm_word(depth)} | " + " | ".join(cells) + " |")
+    return out
+
+
+def float_rows(k: dict) -> list[str]:
+    """The table of the target pass's float products whose kernel differs from no speculation's."""
+    out = ["| in flight | depth 1 | depth 2 |", "|---|---|---|"]
     for level in (1, 2, 4):
         cells = []
         for depth in (1, 2):
@@ -1463,7 +1885,27 @@ def print_kernels(v: dict) -> None:
                     moved[key] = moved.get(key, 0) + 1
             cells.append("; ".join(f"{n} {kind}: {b4} to {af}" for (kind, b4, af), n in sorted(moved.items()))
                          or "none")
-        print(f"| {level} | " + " | ".join(cells) + " |")
+        out.append(f"| {level} | " + " | ".join(cells) + " |")
+    return out
+
+
+def print_kernels(v: dict) -> None:
+    k = v["kernels"]
+    print("## Kernels at depth 1\n")
+    print(f"From `{ROWS}` and the build's thresholds. Nominal widths: a verification batch carries depth + 1 "
+          "tokens a sequence, the catch-up as many, a draft step one a sequence; prompt processing mixed into a "
+          "batch and slots near their cap or stopped change them.\n")
+    print("Quantised products that leave MMVQ:\n")
+    print("\n".join(quantised_rows(k)))
+    n32 = sum(1 for x in k["flo"] if x["type"] == "F32")
+    print(f"\nFloat products, which have their own kernels: {len(k['bf16'])} BF16 tensors "
+          f"({sum(not n.startswith(PP.MTP_LAYER) for n in k['bf16'])} in blocks 0 to 39, "
+          f"{sum(n.startswith(PP.MTP_LAYER) for n in k['bf16'])} in the MTP layer: the sparse layers' indexer q "
+          f"(512 rows) and k (128 rows) projections, and ple_key and ple_value) and {n32} F32 MoE router gates "
+          f"(ffn_gate_inp, 256 rows; ffn_gate_inp_shexp, 1 row). Kernel counts by pass:\n")
+    print("Against no speculation at the same number in flight, the target pass's float products whose kernel "
+          "differs:\n")
+    print("\n".join(float_rows(k)))
     print("\nEvery float product's kernel, by pass:\n")
     print("| in flight | arm | target | catch-up | draft |")
     print("|---|---|---|---|---|")
@@ -1487,6 +1929,10 @@ def print_kernels(v: dict) -> None:
 
 def print_detector(v: dict) -> None:
     d = v["detector"]
+    x = v["short"]
+    print("## Short responses, for #35474\n")
+    print(f"In P's depth-2 thinking-off arm {x['short']} of {x['requests']} responses had {SHORT_N} tokens or "
+          "fewer, none the last of its arm-run.\n")
     print("## The collapse detector\n")
     print(f"The repeat rule: at least ceil(256 / u) whole consecutive copies of a unit of 1 to {REPEAT_MAX} "
           f"characters in the last {PP.TAIL_TOKENS} tokens. The acceptance rule, from depth {ACC_MIN_DEPTH} "
@@ -1607,7 +2053,7 @@ def prediction_lines(v: dict) -> list[str]:
     need(kn["differ"] == 0 and kh["differ"] == 0, "a text differed between blocks: nothing predicts the known negative")
     need(kh["reasoned"] == kh["requests"] and kn["reasoned"] == 0,
          "Phase H's arm did not run with thinking on, or P's thinking-off arms wrote reasoning text")
-    out = [f"The known negative holds over the four thinking-off arms. (P's thinking-off arms: {kn['differ']} of "
+    out = [f"The known negative holds over the thinking-off arms it can judge. (P's thinking-off arms: {kn['differ']} of "
            f"{kn['pairs']} pairs of arm and prompt differed over {BLOCKS_P} blocks; Phase H's #33778 depth-1 arm on "
            f"the old file, which ran with thinking on: {kh['differ']} of {kh['pairs']} over {BLOCKS_H}. The old file "
            "has not run on this build.)"]
@@ -1658,6 +2104,7 @@ def print_inputs() -> None:
     print(f"- `{D3_REPORT}`, its step table; `{M_REPORT}`, its head at depth 1; `{NP_OUTPUT}`, the pilot floor "
           "at depth 2.")
     print(f"- P's chain logs, `{CHAIN_P_PILOT}` and `{CHAIN_P_RUN}`, and env.txt of `{PILOT_P}` and `{RUN_P}`.")
+    print(f"- Q's chain logs, `{CHAIN_Q_PILOT}` and `{CHAIN_Q_RUN}`, and env.txt of `{PILOT_Q}` and `{RUN_Q}`.")
 
 
 def render(v: dict) -> str:
@@ -1681,15 +2128,12 @@ def render(v: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if argv == ["--section"]:
-        print("REFUSED: the registration's section is not written; run without arguments for its figures",
-              file=sys.stderr)
-        return 2
-    if argv:
+    if argv not in ([], ["--section"]):
         print("usage: r_predictions.py [--section]", file=sys.stderr)
         return 2
     try:
-        sys.stdout.write(render(figures()))
+        v = figures()
+        sys.stdout.write(section(v) if argv else render(v))
     except (Refused, OSError, KeyError, ValueError) as e:
         print(f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
