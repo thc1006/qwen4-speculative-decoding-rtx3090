@@ -206,14 +206,20 @@ crash gate and every check of the card in the run: bash bench/gpu_state.sh --exp
 ```
 
 `offsets.txt` holds the `restored: nvidia-settings ...` line and
-`bench/gpu_state.sh --expect passed after the restore`. The directory holds
-`RUN_COMPLETE`, `gpu_state_after.txt` and `ACTIVITY.txt`, and none of
-`STOPPED.txt`, `OFFSETS_NOT_RESTORED` or the runner's stop markers.
+`bench/gpu_state.sh --expect passed after the restore`, each dated or not. The
+directory holds `RUN_COMPLETE`, `gpu_state_after.txt` and `ACTIVITY.txt`, and
+none of `STOPPED.txt`, `OFFSETS_NOT_RESTORED` or the runner's stop markers. A
+`RUN_FAILED.json` of the square's or a retry's invocation that says a model
+file changed while it ran, or that cannot be read, withholds the verdicts; its
+other problems are read from the arm-runs' records.
 
 ### Which run is judged
 
 A run gets no verdicts where an earlier committed run of the phase completes
 with no reason under "No verdicts" (a missing `ACTIVITY.txt` aside), or where
-two earlier runs are committed. Whether the registration allows a rerun after a
-breach of the activity rule, or after a stop the operator or the agent made, is
-not read from the records: that is decided before the run is started.
+an earlier one has `RUN_COMPLETE`, no `STOPPED.txt`, the registered build,
+files, prompts, design and manifest settings, and a known negative that fails
+or is not judged, or where two earlier runs are committed. Whether the
+registration allows a rerun after a breach of the activity rule, or after a
+stop the operator or the agent made, is not read from the records: that is
+decided before the run is started.

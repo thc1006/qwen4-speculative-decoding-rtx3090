@@ -52,6 +52,10 @@ OLDS = [R.arm("old1", c) for c in R.CONDITIONS]
 A_ = R.arm                                              # (key, cond) -> the arm
 
 
+# the driver dates every line of offsets.txt
+OFFSETS = "".join(f"2026-12-27T10:00:00+08:00 {line}" for line in TG.OFFSETS_TXT.splitlines(True))
+
+
 def tearDownModule():
     TR.tearDownModule()
 
@@ -169,7 +173,7 @@ class Run:
             d.mkdir()
             (d / "manifest.json").write_text(json.dumps(manifest([arm], square=False, block=s)))
             (d / f"{arm}__rep0.json").write_text(json.dumps(res))
-        for f, text in (("env.txt", env_text()), ("offsets.txt", TG.OFFSETS_TXT), ("RUN_COMPLETE", "x\n"),
+        for f, text in (("env.txt", env_text()), ("offsets.txt", OFFSETS), ("RUN_COMPLETE", "x\n"),
                         ("gpu_state_after.txt", TG.ZEROED_STATE), ("ACTIVITY.txt", "no activity found\n"),
                         ("kernel.log", "-- No entries --\n")):
             (self.dir / f).write_text(text)
@@ -180,6 +184,13 @@ class Run:
         got = json.loads(f.read_text())
         fn(got)
         f.write_text(json.dumps(got))
+
+    def drop(self, rel: str, part: str) -> None:
+        """Every line of the file that holds `part`, taken out."""
+        f = self.dir / rel
+        lines = f.read_text().splitlines(True)
+        assert any(part in x for x in lines), (rel, part)
+        f.write_text("".join(x for x in lines if part not in x))
 
     def sub(self, rel: str, old: str, new: str) -> None:
         f = self.dir / rel
@@ -527,8 +538,41 @@ class TheLoader(Case):
                     got = RR.named_problems(data, run.man)
                     self.assertEqual(len(got), 1, got)
                     self.assertIn(f"sq1 {arm} rep0: its log names ", got[0])
+        for rnd in ("retry", "retry2"):
+            with self.subTest(round=rnd):
+                got = json.loads(json.dumps(run.res(A_("base", "c4"), 0)))
+                got["servers"][0]["server_identity"]["model_path"] = OLD
+                self.has(RR.named_problems({(rnd, A_("base", "c4"), 0): got}, run.man),
+                         f"{rnd} {A_('base', 'c4')} rep0: its log names the model")
         run.res(A_("new2", "c2"), 4)["servers"][0]["server_identity"]["model_path"] = OLD
         self.has(self.load(run.write())["material"], "name another file than their arm's")
+        run = Run()
+        arm = A_("new1", "c4")
+        run.crashed(arm, 2)
+        run.retry(arm, 2)["servers"][0]["server_identity"]["mtp_draft_model"] = OLD
+        self.has(self.load(run.write())["material"], f"retry {arm} rep2: its log names its MTP draft context")
+
+    def test_a_model_file_that_changed_while_a_runner_ran_is_material(self):
+        changed = "a model file changed while the matrix ran: alt_target_files abc -> def"
+        other = "arm-run x rep0 crashed (measured, class O)"
+        run = Run()
+        arm = A_("old1", "off")
+        run.crashed(arm, 3)
+        run.retry(arm, 3)
+        run.write()
+        for d in ("sq1", f"retry_{arm}_rep3"):
+            with self.subTest(directory=d):
+                f = run.dir / d / "RUN_FAILED.json"
+                f.write_text(json.dumps({"problems": [other]}))
+                self.assertEqual(self.load(run)["material"], [])
+                f.write_text(json.dumps({"problems": [other, changed]}))
+                self.assertEqual(self.load(run)["material"], [f"{d}: {changed}"])
+                for text in ("{", "{}"):
+                    f.write_text(text)
+                    got = self.load(run)["material"]
+                    self.has(got, f"{d}/RUN_FAILED.json is not readable")
+                    self.assertEqual(len(got), 1, got)
+                f.unlink()
 
     def test_requests_that_do_not_count_are_listed_and_left_out(self):
         run = Run()
@@ -652,6 +696,18 @@ class TheRetries(Case):
                 r["bad"] = "no tokens"
         self.stops(run.write(), "do not count for one reason, 'no tokens'")
 
+    def test_a_crashed_arm_runs_answered_attempts_stay_in_the_count(self):
+        run = Run()
+        keys = list(run.data["records"])
+        for _, arm, s in keys[:48]:
+            run.crashed(arm, s)
+        # thirty more arm-runs, baselines among them, fail for one reason: 180 of the 576 attempts, and 180 of the
+        # 288 that the crashed arm-runs leave
+        for key in keys[48:78]:
+            run.data["records"][key]["servers"][0]["bad"] = "its argv differs"
+        self.assertIn("base", {KEY[arm] for _, arm, _ in keys[48:78]})
+        self.assertEqual(len(self.retries(run.write(), 1)), 48)
+
     def test_first_attempts_and_crashes(self):
         run = Run()
         for res in run.data["records"].values():
@@ -720,11 +776,14 @@ class TheGates(Case):
         zeroed = "offsets zeroed and every check of the card as the zeroed one"
         self.only(lambda r: r.sub("env.txt", "offsets_zeroed: yes ", "offsets_zeroed: no "), zeroed)
         self.only(lambda r: r.sub("env.txt", f"--expect-zeroed {ZG}\n", "--expect\n"), zeroed)
+        # the clocks are the manifest's, the whole line: neither others nor a longer number
+        for clocks in ("1,2", f"{ZG}0"):
+            with self.subTest(clocks=clocks):
+                self.only(lambda r: r.sub("env.txt", f"--expect-zeroed {ZG}\n", f"--expect-zeroed {clocks}\n"), zeroed)
         restored = "offsets restored after the run"
-        for old, new in (("restored: nvidia-settings -a 100, 800 exited 0 and read back '100 800'\n", ""),
-                         ("--expect passed after the restore", "--expect FAILED after the restore")):
-            with self.subTest(old=old):
-                self.only(lambda r: r.sub("offsets.txt", old, new), restored)
+        self.only(lambda r: r.drop("offsets.txt", "restored: nvidia-settings"), restored)
+        self.only(lambda r: r.sub("offsets.txt", "--expect passed after the restore", "--expect FAILED after the restore"),
+                  restored)
         self.only(lambda r: (r.dir / "gpu_state_after.txt").unlink(), "at the end of the run is not recorded")
         self.only(lambda r: (r.dir / "OFFSETS_NOT_RESTORED").write_text("x"), "the run has OFFSETS_NOT_RESTORED")
 
@@ -752,9 +811,15 @@ class TheGates(Case):
 
     def test_a_stop_a_marker_and_a_missing_record(self):
         self.only(lambda r: (r.dir / "STOPPED.txt").write_text("x"), "the run has STOPPED.txt")
+        base = A_("base", "off")
         for name in ("HANG.json", "DRIVER_GONE.json", "NO_WARMUP.json", "LOAD_STOPPED.json", "CRASH_GATE_FAILED"):
-            with self.subTest(name=name):
-                self.only(lambda r: (r.dir / "sq1" / name).write_text("{}"), f"sq1 has {name}")
+            for d in ("sq1", f"retry_{base}_rep0", f"retry2_{base}_rep0"):
+                with self.subTest(name=name, directory=d):
+                    run = Run()
+                    run.retry(base, 0)
+                    run.retry(base, 0, "retry2")
+                    why, _ = self.why(lambda r: (r.dir / d / name).write_text("{}"), run)
+                    self.assertEqual(why, [f"{d} has {name}"])
         arm = A_("new1", "off")
         why, _ = self.why(lambda r: (r.dir / "sq1" / f"{arm}__rep3.json").unlink())
         self.assertEqual(why, [f"1 of the schedule's 96 arm-runs have no record, the first {arm} rep3"])
@@ -819,6 +884,16 @@ class TheOtherRuns(Case):
             there.crashed(arm, s)
         there.write()
         (there.dir / "STOPPED.txt").write_text("x")
+        later, other = Run(name="r1_20261228_000000"), A_("old1", "c2")
+        for s in range(8):
+            later.crashed(other, s)
+        later.write()
+        (here.dir / "STOPPED.txt").write_text("x")
+        with patched(self.others(later)):
+            got = RR.analyse(here.dir)["judgement"]
+        # "any committed run of the phase counts", one of a later stamp among them
+        self.assertEqual(got["conditions"]["c2"]["failing"], {"old1"})
+        (here.dir / "STOPPED.txt").unlink()
         with patched(self.others(there)):
             got = RR.analyse(here.dir)["judgement"]
             self.assertEqual(got["gated"], False)
@@ -829,8 +904,8 @@ class TheOtherRuns(Case):
         self.assertEqual(got["conditions"]["c4"]["setting"], "base")
 
     def test_the_run_judged_is_the_first_that_completes_and_there_is_one_rerun(self):
-        def x(*why):
-            return {"why": list(why), "failing": []}
+        def x(*why, final=False):
+            return {"why": list(why), "failing": [], "final": final}
         no_activity = "no reading of the activity rule is recorded (ACTIVITY.txt)"
         first, second, third = "r1_20261201_000000", "r1_20261202_000000", "r1_20261203_000000"
         self.assertEqual(RR.rerun_why(second, {first: x("a stop")}), [])
@@ -840,9 +915,56 @@ class TheOtherRuns(Case):
         self.assertIn(f"the run judged is {first}", got[0])
         # a missing activity reading is no cause to run again
         self.has(RR.rerun_why(second, {first: x(no_activity)}), f"the run judged is {first}")
+        # one whose known negative ended it is not run again, though another reason withheld its verdicts
+        got = RR.rerun_why(second, {first: x("a clock state", final=True)})
+        self.assertEqual(len(got), 1)
+        self.assertIn(f"{first}, an earlier run, completed", got[0])
+        self.assertEqual(len(RR.rerun_why(second, {first: x(final=True)})), 1)
+        self.assertEqual(RR.rerun_why(first, {second: x("a", final=True)}), [])
         got = RR.rerun_why(third, {first: x("a"), second: x("b")})
         self.assertEqual(len(got), 1)
         self.assertIn(f"2 earlier runs of the phase are committed ({first}, {second})", got[0])
+
+    def test_what_is_not_run_again(self):
+        run = Run()
+        for holds, want in ((False, True), (None, True), (True, False)):
+            with self.subTest(holds=holds), mock.patch.object(J, "known_negative", lambda d: {"holds": holds}):
+                self.assertIs(RR.not_run_again(run.dir, {"material": []}), want)
+        with mock.patch.object(J, "known_negative", lambda d: {"holds": False}):
+            self.assertFalse(RR.not_run_again(run.dir, {"material": ["another build"]}))
+            (run.dir / "STOPPED.txt").write_text("x")
+            self.assertFalse(RR.not_run_again(run.dir, {"material": []}))
+            (run.dir / "STOPPED.txt").unlink()
+            (run.dir / "RUN_COMPLETE").unlink()
+            self.assertFalse(RR.not_run_again(run.dir, {"material": []}))
+
+    def test_no_rerun_after_a_completed_run_whose_known_negative_failed(self):
+        def earlier(edit=None, differs: bool = True) -> Run:
+            run = Run(name="r1_20261226_000000")
+            if differs:
+                for arm in [A_(k, "off") for k in R.KEYS]:
+                    for r in run.res(arm, 2)["rows"]:
+                        r["content"] = "another answer"
+            run.write()
+            # one other reason for no verdicts, so that it is not the run judged
+            (run.dir / "gpu_state_after.txt").unlink()
+            if edit:
+                edit(run)
+            return run
+        later = Run()
+
+        def why(run: Run) -> list[str]:
+            with patched(self.others(run)):
+                return RR.analyse(later.dir)["judgement"]["why_gated"]
+        got = why(earlier())
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("r1_20261226_000000, an earlier run, completed with no breach of the activity rule", got[0])
+        for what, run in (("the known negative holds", earlier(differs=False)),
+                          ("not completed", earlier(lambda r: (r.dir / "RUN_COMPLETE").unlink())),
+                          ("a breach", earlier(lambda r: (r.dir / "STOPPED.txt").write_text("x"))),
+                          ("another build", earlier(lambda r: r.sub("env.txt", "0 differences", "1 differences")))):
+            with self.subTest(what=what):
+                self.assertEqual(why(run), [])
 
     def test_a_rerun_that_is_not_the_judged_run_gets_no_verdicts(self):
         earlier = Run(name="r1_20261226_000000")
@@ -911,7 +1033,7 @@ class TheReport(Case):
         self.assertIn("- setting: new file, depth 1 (decided)", got)
         self.assertIn("does not show it within 2 % of depth 2", got)
         self.assertIn("- D: not shown more than 2 % slower\n", got)
-        self.assertNotIn("Every condition ends", part(self.report(Run()), "The settings"))
+        self.assertIn("Every condition ends on the new file", part(out, "The settings"))
         out = self.report(Run(speeds(old1=1600, new1=1600, new2=1600)))
         got = part(out, "Thinking off")
         self.assertIn("- C: not shown more than 2 % slower\n", got)
@@ -920,6 +1042,25 @@ class TheReport(Case):
         # D is read where C does not show, only where the decision turns on it: the switch of file does not
         out = self.report(Run(speeds(old1=1600, new1=1700, new2=1900)))
         self.assertIn("- D: shown more than 2 % slower", part(out, "Thinking on, two"))
+
+    def test_when_every_condition_ends_on_the_new_file(self):
+        line = "Every condition ends on the new file"
+        # no speculation is the new file's baseline
+        out = self.report(Run())
+        self.assertIn(line, part(out, "The settings"))
+        out = self.report(Run(speeds(old1=1500)))
+        self.assertIn("- setting: old file, depth 1 (decided)", part(out, "Thinking off"))
+        self.assertNotIn(line, out)
+        # no decision, though requests then run without speculation
+        run = Run()
+        for c in R.CONDITIONS:
+            for s in range(8):
+                run.crashed(A_("old1", c), s)
+        run.write()
+        (run.dir / "STOPPED.txt").write_text("x")
+        out = self.report(run, rc=1)
+        self.assertIn("requests run without speculation until a registered rerun", part(out, "Thinking off"))
+        self.assertNotIn(line, out)
 
     def test_no_speculation_where_nothing_is_eligible(self):
         out = self.report(Run())
@@ -1153,7 +1294,7 @@ class RRKit:
         env = env.replace(f"HEAD {COMMIT}  tree {TREE}", f"HEAD {k.nbuild['commit']}  tree {k.nbuild['tree']}")
         env = env.replace(f"sha256 {REC};", f"sha256 {k.nrec_sha};")
         env = env.replace(f"--expect-zeroed {ZG}", f"--expect-zeroed {self.man['offsets_zeroed']}")
-        for f, text in (("env.txt", env), ("offsets.txt", TG.OFFSETS_TXT), ("RUN_COMPLETE", "x\n"),
+        for f, text in (("env.txt", env), ("offsets.txt", OFFSETS), ("RUN_COMPLETE", "x\n"),
                         ("gpu_state_after.txt", TG.ZEROED_STATE), ("ACTIVITY.txt", "no activity found\n"),
                         ("kernel.log", "-- No entries --\n")):
             (self.dir / f).write_text(text)

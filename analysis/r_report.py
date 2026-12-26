@@ -169,6 +169,20 @@ def named_problems(records: dict, man: dict) -> list[str]:
         if bad else []
 
 
+def failed_problems(d: Path) -> list[str]:
+    """What a runner's RUN_FAILED.json says of its model files: bench/retest_runner.py hashes them again at the end
+    of each invocation and records a change there, and the driver carries on. The file's other problems are an
+    arm-run's, read from its record."""
+    f = d / "RUN_FAILED.json"
+    if not f.exists():
+        return []
+    got = D.read_json(f)
+    listed = got.get("problems") if isinstance(got, dict) else None
+    if not isinstance(listed, list):
+        return [f"{d.name}/{f.name} is not readable, so a model file that changed while it ran is not ruled out"]
+    return [f"{d.name}: {x}" for x in listed if str(x).startswith("a model file changed")]
+
+
 # ------------------------------------------------------------------ arm-runs and requests ----
 def armrun_problem(res, arm: str, man: dict, want: dict | None, mapped0, order: list[str]) -> str | None:
     """Why an arm-run does not count, or None: Phase P's checks, its server held by bench/r_control.py's checks of
@@ -260,6 +274,7 @@ def load(run_dir: Path) -> dict:
     material += manifest_problems(man, "sq1", list(ARMS), square=True)
     material += NR.material_problems(man, "sq1", want, tree, reg_prompt, reg_record)
     material += file_problems(man, "sq1", files)
+    material += failed_problems(run_dir / "sq1")
     if man.get("runner_sha256") != PR.runner_sha256():
         notes.append("the runner that ran is not byte-identical to bench/retest_runner.py in this tree")
     records = {}
@@ -276,6 +291,7 @@ def load(run_dir: Path) -> dict:
                     material += manifest_problems(rman, f.parent.name, [arm], square=False, block=s)
                     material += NR.material_problems(rman, f.parent.name, want, tree, reg_prompt, reg_record)
                     material += file_problems(rman, f.parent.name, files)
+                    material += failed_problems(f.parent)
                     if [rman.get(x) for x in hashed] != [man.get(x) for x in hashed]:
                         material.append(f"{f.parent.name} hashed other model files than sq1 did")
                     if rman.get("offsets_zeroed") != man.get("offsets_zeroed"):
@@ -412,10 +428,9 @@ def gates(run_dir: Path, data: dict) -> list[str]:
     if not m or m.group(1) != RUN:
         why.append(f"env.txt names run {m.group(1) if m else None!r}, not {RUN}")
     why += RC.report_problems(env)
-    zg = data["man"].get("offsets_zeroed")
-    if not re.search(r"^offsets_zeroed: yes ", env, re.M) or \
-            f"crash gate and every check of the card in the run: bash bench/gpu_state.sh --expect-zeroed {zg}" \
-            not in env:
+    gate = "crash gate and every check of the card in the run: bash bench/gpu_state.sh --expect-zeroed "
+    gate += str(data["man"].get("offsets_zeroed"))
+    if not re.search(r"^offsets_zeroed: yes ", env, re.M) or gate not in env.splitlines():
         why.append("env.txt does not record the offsets zeroed and every check of the card as the zeroed one")
     offsets = D.read_text(run_dir / "offsets.txt") or ""
     if not (re.search(r"^(?:\S+ )?restored: nvidia-settings ", offsets, re.M)
@@ -474,9 +489,18 @@ def committed_runs(root: Path | None = None) -> list[Path]:
     return [root / "results" / n for n in sorted(names) if RUN_DIR.fullmatch(n)]
 
 
+def not_run_again(run_dir: Path, data: dict) -> bool:
+    """Whether "Stopped runs and reruns" forbids a rerun after this run, whatever else withheld its verdicts: it
+    completed with no breach of the activity rule, its known negative failed or could not be judged, and its build,
+    files, prompts, design and manifest settings were the registered ones. Read after `gates`, which adds to the
+    material."""
+    return (run_dir / "RUN_COMPLETE").exists() and not (run_dir / "STOPPED.txt").exists() \
+        and not data["material"] and J.known_negative(data)["holds"] is not True
+
+
 def other_runs(run_dir: Path) -> dict[str, dict]:
-    """{name: {"why": its reasons for no verdicts, "failing": its arms that fail the crash rule}} of every other
-    committed run of the phase."""
+    """{name: {"why": its reasons for no verdicts, "failing": its arms that fail the crash rule, "final": no rerun
+    may follow it}} of every other committed run of the phase."""
     out = {}
     for d in committed_runs():
         if d.name == run_dir.resolve().name:
@@ -485,7 +509,8 @@ def other_runs(run_dir: Path) -> dict[str, dict]:
         why = gates(d, data)
         crash = J.crash_rule(data)
         out[d.name] = {"why": why, "failing": sorted(a for a, x in crash.items() if x["failing"]),
-                       "unreadable": sorted(a for a, x in crash.items() if x["rests_on_unreadable"])}
+                       "unreadable": sorted(a for a, x in crash.items() if x["rests_on_unreadable"]),
+                       "final": not_run_again(d, data)}
     return out
 
 
@@ -497,6 +522,11 @@ def rerun_why(name: str, others: dict) -> list[str]:
     first = next((n for n in earlier if not [x for x in others[n]["why"] if x != NO_ACTIVITY]), None)
     if first:
         out.append(f"the run judged is {first}, an earlier one that completes with nothing under \"No verdicts\"")
+    final = next((n for n in earlier if others[n]["final"]), None)
+    if final and final != first:
+        out.append(f"{final}, an earlier run, completed with no breach of the activity rule, the registered build, "
+                   "files, prompts, design and manifest settings, and a known negative that failed or could not be "
+                   "judged, so it is not run again")
     if len(earlier) > 1:
         out.append(f"{len(earlier)} earlier runs of the phase are committed ({', '.join(earlier)}), and there is one "
                    "rerun in all")
@@ -668,7 +698,8 @@ def settings_lines(judgement: dict) -> list[str]:
     for cond in R.CONDITIONS:
         body += setting_lines(judgement, cond)
     got = judgement["conditions"].values()
-    if all(x["decided"] and x["setting"] in ("new1", "new2") for x in got):
+    # no speculation is measured on the new file (the baseline arms), so only the old file at depth 1 needs the old
+    if all(x["decided"] and x["setting"] != "old1" for x in got):
         body += ["", "Every condition ends on the new file: no setting needs the old file, which stays on disk."]
     return part("The settings", body)
 
