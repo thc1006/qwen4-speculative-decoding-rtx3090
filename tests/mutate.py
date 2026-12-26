@@ -14416,6 +14416,10 @@ MUTATIONS += [
      'R_.repeat_unit(R_.tail_of(r)) if rule == "repeat" else None',
      'None',
      'tests.test_phase_r.TheCollapse.test_the_synthetic_strings_in_every_arm'),
+    ('RRN41 a name that does not parse is called outside the twelve', 'bench/retest_runner.py',
+     'if parse_arm(a) is None:\n            continue\n        if a not in R_.ARMS:',
+     'if a not in R_.ARMS:',
+     'tests.test_phase_r.TheRefusals.test_an_arm_that_is_not_one_of_the_twelve_is_refused'),
 ]
 
 def tracked() -> list[str]:

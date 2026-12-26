@@ -187,6 +187,10 @@ class TheRefusals(unittest.TestCase):
             with self.subTest(arm=arm):
                 self.assertIsNotNone(m.parse_arm(arm))
                 self.assertIn(f"BENCH_R_RUN=on: {arm} is not one of Phase R's 12 arms", m.arm_problems([arm]))
+        # a name that does not parse is the runner's unknown arm, and Phase R says nothing more of it
+        got = m.arm_problems(["no-such-arm"])
+        self.assertTrue(got)
+        self.assertEqual(of_r(got), [])
 
     def test_only_the_old_file_arms_load_the_old_file(self):
         m = module()
