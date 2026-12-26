@@ -707,23 +707,29 @@ class TheTreeAsCommitted(unittest.TestCase):
         self.assertEqual(got, [repo / "results" / "q1_20000101_000000" / "env.txt"])
 
     def test_a_pending_phases_run_changes_no_statement(self):
-        # the tree's results, linked, with one run of a PENDING phase beside them: it holds a grades file and a
-        # record with a memory-temperature field, which each statement below would read
+        # the tree's results, linked, without the runs of Phase R; then one synthetic run of it: a grades file and a
+        # record with a memory-temperature field, which each statement below would read. Each statement is read from
+        # the linked tree before and after, so a run of the phase that the tree itself holds is in neither
         import q_results as QR
-        graded, heat, vram = DS.graded_runs(), DS.heat.__wrapped__(), QR.vram_runs.__wrapped__()
         with tempfile.TemporaryDirectory() as d:
             res = Path(d) / "results"
             res.mkdir()
             for p in (ROOT / "results").iterdir():
-                if not DS.pending(p.name):
+                if not re.fullmatch(r"r\d*_\d{8}_\d{6}", p.name):
                     (res / p.name).symlink_to(p)
-            run = res / "r1_20000101_000000"
-            (run / "sq1").mkdir(parents=True)
-            (run / "n_grade.json").write_text("{}", encoding="utf-8")
-            (run / "sq1" / "x__rep0.json").write_text(json.dumps({"vram_temp_before": "unavailable"}), encoding="utf-8")
             with mock.patch.object(DS, "RES", res), mock.patch.object(QR, "ROOT", Path(d)):
+                graded, heat, vram = DS.graded_runs(), DS.heat.__wrapped__(), QR.vram_runs.__wrapped__()
+                run = res / "r1_20000101_000000"
+                (run / "sq1").mkdir(parents=True)
+                (run / "n_grade.json").write_text("{}", encoding="utf-8")
+                (run / "sq1" / "x__rep0.json").write_text(json.dumps({"vram_temp_before": "unavailable"}),
+                                                          encoding="utf-8")
                 self.assertEqual(DS.graded_runs(), graded)
-                self.assertEqual(DS.heat.__wrapped__(), heat)
+                try:
+                    got = DS.heat.__wrapped__()
+                except (OSError, SystemExit) as e:
+                    self.fail(f"the heat read the pending run: {e}")
+                self.assertEqual(got, heat)
                 self.assertEqual(QR.vram_runs.__wrapped__(), vram)
 
     def test_the_ancestry_is_of_the_committed_runs_alone(self):
@@ -739,7 +745,8 @@ class TheTreeAsCommitted(unittest.TestCase):
         self.assertIn(f"{pilot} {head}", rec)
         self.assertEqual(rec[f"{pilot} {head}"], [])
         # the committed runs: in a copy of the tree that is not a clone, every run directory there is one
-        envs = DS.committed_envs() if (ROOT / ".git").exists() else sorted((ROOT / "results").glob("*/env.txt"))
+        envs = DS.committed_envs() if (ROOT / ".git").exists() else sorted(
+            p for p in (ROOT / "results").glob("*/env.txt") if not DS.pending(p.parent.name))
         self.assertEqual(len(rec), len([e for e in envs if DS.PAIR.search(e.read_text(encoding="utf-8"))]))
 
     def test_the_pr33778_builds_default_directory_is_ignored(self):
