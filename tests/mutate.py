@@ -21668,6 +21668,13 @@ MUTATIONS += [
      _SRPT + 'TheReport.test_usage_and_a_crash'),
 ]
 
+# Phase S's runs are left out of the cross-phase statements until its report
+MUTATIONS += [
+    ("SPE1 a committed Phase S run changes the statements before its report", 'analysis/disclosures.py',
+     '\nPENDING = ("S",)\n', '\nPENDING = ()\n',
+     'tests.test_disclosures.TheTreeAsCommitted.test_phase_s_is_pending_until_its_report'),
+]
+
 # the registered list, as the source built it: the census holds it against the source's count
 REGISTERED = MUTATIONS
 
