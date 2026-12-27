@@ -70,9 +70,10 @@ PHASES = {
     "J": dict(run="j1_20261213_055404", bases=["baseline-pr33778-mtp1207"]),
     "K": dict(run="k1_20261214_155230", bases=["baseline-pr33778-mtp1207"]),
 }
-# Phases N and P are not in PHASES: the texts its analyses fill (the server's settings, the environment, the
-# reasoning effort, the text's identity, the crashes) describe Phases A to K, and Phase P's servers ran with two and
-# four slots and with thinking off, settings those texts do not describe; Phases N's and P's results state their own
+# Phases N, P and R are not in PHASES: the texts its analyses fill (the server's settings, the environment, the
+# reasoning effort, the text's identity, the crashes) describe Phases A to K, and the servers of Phases P and R ran
+# with two and four slots and with thinking off, settings those texts do not describe; the results of Phases N, P and
+# R state their own
 OFFSETS = ("A", "A2", "D1", "D2", "D3", "E", "F")  # the phases run with the clock offsets; Phases G on, P too, ran at 0
 NEW = "-pr33778-mtp1207"
 
@@ -536,10 +537,11 @@ REPO_API = "https://api.github.com/repos/thc1006/qwen4-speculative-decoding-rtx3
 N_RUN = "n1_20261216_103002"
 P_RUN = "p1_20261218_092059"
 Q_RUN = "q1_20261224_162816"
+R_RUN = "r1_20261227_091754"
 # registered, and its report not yet in: a phase's runs enter these statements with its report, when its letter
 # leaves here for RUN_OF. A run of theirs committed before then, a stopped one committed with its cause and run
 # again, changes none of them
-PENDING = ("R",)
+PENDING = ()
 
 
 def pending(run: str) -> bool:
@@ -548,16 +550,24 @@ def pending(run: str) -> bool:
     return bool(got) and got.group(1).upper() in PENDING
 
 
+def existed(run: str, day: str | None) -> bool:
+    """Whether `run`, a directory's name under results/, started on `day` (yyyy-mm-dd) or before; every run when
+    `day` is None. A dated text of PREREGISTRATION.md is computed over the runs that existed at its date. A
+    directory that is no run, such as the untracked results/dry of a dry run, existed at no date."""
+    got = re.fullmatch(r"[a-z]\d*_(\d{8})_\d{6}", run)
+    return day is None or bool(got) and got.group(1) <= day.replace("-", "")
+
+
 # phase -> the first run directory of the phase (its stamp is when the driver started)
 RUN_OF = {"L1": "l1_20261205_004021", "L2": "l2_20261205_012903", "L3": "l3_20261205_025955",
           "A": "a_20261205_144004", "B": "b_20261205_191636", "D": "d1_20261206_191559",
           "E": "e1_20261207_065552", "F": "f1_20261207_163236", "G": "g1_20261208_110258",
           "H": "h1_20261209_021336", "M": "m1_20261210_164550", "I": "i1_20261212_075103",
-          "J": "j1_20261213_055404", "K": "k1_20261214_155230", "N": N_RUN, "P": P_RUN, "Q": Q_RUN}
+          "J": "j1_20261213_055404", "K": "k1_20261214_155230", "N": N_RUN, "P": P_RUN, "Q": Q_RUN, "R": R_RUN}
 # the runs whose first manifest the record reads, in its order: Phase K's is in its first block's directory;
-# Phases N, P and Q are not in PHASES (above); their runs' manifests are read all the same
+# Phases N, P, Q and R are not in PHASES (above); their runs' manifests are read all the same
 MANIFESTS = ([(ph, PHASES[ph]["run"], "sq1") for ph in PHASES if ph != "K"] + [("K", PHASES["K"]["run"], "b01")]
-             + [("N", N_RUN, "sq1"), ("P", P_RUN, "sq1"), ("Q", Q_RUN, "sq1")])
+             + [("N", N_RUN, "sq1"), ("P", P_RUN, "sq1"), ("Q", Q_RUN, "sq1"), ("R", R_RUN, "sq1")])
 
 
 def _git(*a: str) -> str:
@@ -867,27 +877,54 @@ def d3_crashes() -> dict:
     return dict(out)
 
 
+R_REPORT = ROOT / "analysis" / f"r_report_{R_RUN}.md"
+R_LINK = f"[report](analysis/r_report_{R_RUN}.md)"
+R_CONDITIONS = ("Thinking off, one request in flight", "Thinking on, two requests in flight",
+                "Thinking on, four requests in flight")
+
+
+@functools.lru_cache(maxsize=None)
+def r_settings() -> dict:
+    """The setting Phase R's report decides at each of its three conditions."""
+    got = dict(re.findall(r"^### (.+)\n\n- setting: (.+) \(decided\)$", R_REPORT.read_text(encoding="utf-8"), re.M))
+    need(got == {c: "new file, depth 2" for c in R_CONDITIONS},
+         f"Phase R's report does not decide the new file at depth 2 at its three conditions: {got}")
+    return got
+
+
+def r_moved() -> str:
+    """The sentence on where Phase R moved thinking off and requests in flight."""
+    r_settings()
+    return ("Phase R later moved thinking off, and two and four requests in flight, to the new file at depth 2 "
+            f"({R_LINK}).")
+
+
 def later_build_sentence() -> str:
-    """The sentence the per-phase sections of Phases H, M and I end their later-phase settings with: Phases N, P
-    and Q, which change no setting, ran on 4897f0762, which holds #33778 (the upstream record)."""
+    """The sentence the later-phase settings of Phases H, M and I end with: Phases N, P, Q and R ran on 4897f0762,
+    which holds #33778 (the upstream record), and of them R alone changed a setting."""
     by = server_builds()
-    need(by["N"] == by["P"] == {"4897f0762"} and upstream()["items"]["33778"]["in"]["4897f0762"],
-         "Phases N and P are not on a build that holds #33778")
+    need(by["N"] == by["P"] == by["R"] == {"4897f0762"} and upstream()["items"]["33778"]["in"]["4897f0762"],
+         "Phases N, P and R are not on a build that holds #33778")
     q_facts()                         # Phase Q ran on 4897f0762 too, and its report keeps the setting
-    return "Phases N, P and Q, which change no setting, ran upstream 4897f0762, which holds #33778."
+    r_settings()
+    return ("Phases N, P, Q and R ran upstream 4897f0762, which holds #33778; of these four, only R changed a "
+            "setting.")
 
 
 APPENDIX_DATE = "2026-12-22"
 
 
-def by_phase() -> dict:
+def by_phase(until: str | None = None) -> dict:
     """Each llama-server phase in run order (Phase D's three runs as one): its builds, its model files (the
-    directory under models/ its command lines name) and its clock records."""
+    directory under models/ its command lines name) and its clock records; with `until`, the phases whose runs
+    started by that day."""
     out = {}
     def files(argvs):
         return {a[a.index("-m") + 1].split("/models/")[1].split("/")[0] for a in argvs}
     sb = server_builds()
     for ph in list(PHASES) + list(LATER):
+        if not existed(PHASES[ph]["run"] if ph in PHASES else LATER[ph], until):
+            continue
         argvs = ([c["res"]["argv"] for c in cells(ph).values() if c["res"].get("argv")] if ph in PHASES
                  else [r["argv"] for _, _, r in later_records(ph)])
         name = "D" if ph.startswith("D") else ph
@@ -897,13 +934,15 @@ def by_phase() -> dict:
     return out
 
 
-def offsets_read_zeroed() -> list[str]:
+def offsets_read_zeroed(until: str | None = None) -> list[str]:
     """The phases whose run reads both offsets as 0 before its arms (gpu_state_zeroed.txt) and at its end
-    (gpu_state_after.txt)."""
+    (gpu_state_after.txt); with `until`, among the runs started by that day."""
     zero = {"graphics_clock_offset=0", "memory_transfer_rate_offset=0"}
     out = []
     for ph in [*PHASES, *LATER]:
         run = RES / (PHASES[ph]["run"] if ph in PHASES else LATER[ph])
+        if not existed(run.name, until):
+            continue
         files = [run / "gpu_state_zeroed.txt", run / "gpu_state_after.txt"]
         if all(f.is_file() and zero <= set(f.read_text(encoding="utf-8").split()) for f in files):
             out.append(ph)
@@ -923,9 +962,10 @@ def offsets_recorded() -> list[str]:
 
 
 def appendix_texts() -> dict[str, str]:
-    bp = by_phase()
+    bp = by_phase(APPENDIX_DATE)      # a dated part of PREREGISTRATION.md, over the runs that existed then
     pick = lambda pred: listed([ph for ph, v in bp.items() if pred(v)])
-    need(offsets_read_zeroed() == ["G", "H", "M", "I", "J", "K", "N", "P"], "the offsets read back at zero")
+    need(offsets_read_zeroed(APPENDIX_DATE) == ["G", "H", "M", "I", "J", "K", "N", "P"],
+         "the offsets read back at zero")
     need(pick(lambda v: "4897f0762" in v["builds"]) == "N and P" and "UD-IQ4_XS" not in bp["P"]["files"],
          "Phases N and P's build or file")
     gs = offsets_recorded()
@@ -1348,6 +1388,9 @@ def upstream_texts() -> dict[str, str]:
     need(lv["P"]["crashed"] == 0 and lv["N"]["crashed"] == 0, "a crash in Phase N or P")
     slots = sorted(int(x[-1]) for x in lv["P"]["servers"]["qwen4"] if x[-1] != "1")
     need(slots == [2, 4] and lv["P"]["flight_mtp"] == 1600, "Phase P's slots or its MTP requests in flight")
+    need(lv["R"]["crashed"] == 0 and sorted(int(x[-1]) for x in lv["R"]["servers"]["qwen4"] if x[-1] != "1") == slots
+         and lv["P"]["flight_depths"] == {"2": 1600} and lv["R"]["flight_depths"]["2"] == 1600,
+         "Phase R's MTP requests at depth 2 in flight are not Phase P's, or a request of it crashed")
     q_facts()                         # the probe's readings and Phase Q's setting, as the two parts below state them
     i702, i778, i682, i695 = (it[str(n)] for n in (33702, 33778, 33682, 33695))
     need(i702["in"] == {"a274a3948": False, "pr33778": False, "4897f0762": True}, "#33702's builds")
@@ -1370,14 +1413,14 @@ def upstream_texts() -> dict[str, str]:
         f"Q's MTP figures is not known: they are for the file's order ([Phase Q]({Q_ANCHOR})).",
         f"Pull request {link(33702)} says that with MTP on Qwen4-35B-A3B's prompt processing is 9 to 10 % slower "
         "and shortens it. It is not in a274a3948 or the #33778 build, so Phase G's and Phase J's end-to-end "
-        "results were reached without it; it is in 4897f0762, the build of Phases N, P and Q, which do not compare "
+        "results were reached without it; it is in 4897f0762, the build of Phases N, P, Q and R, which do not compare "
         "prompt processing across builds.",
         f"Issue {link(33673)} reports an illegal memory access under CUDA with MTP at depth 2 or more, first with "
         "two slots active and, in later comments, with one. The crashes here had another signature, an Xid 109 "
         "while a prompt was processed, all with the clock offsets: with one slot, with and without speculation, "
         "and in Phase D3 also with eight slots with MTP at depths 1 and 2 and with four without speculation.",
-        f"Phase P, at stock clocks on 4897f0762, ran MTP at depth 2 with {WORD[slots[0]]} and {WORD[slots[1]]} slots for "
-        f"{lv['P']['flight_mtp']:,} requests without a crash, which does not show #33673 absent.",
+        f"Phases P and R, at stock clocks on 4897f0762, ran MTP at depth 2 with {WORD[slots[0]]} and {WORD[slots[1]]} "
+        f"slots for {lv['P']['flight_mtp']:,} requests each without a crash, which does not show #33673 absent.",
         f"Issue {link(35474)}, opened {_day(it['35474']['created_at'])}, reports that with MTP on this "
         "architecture the request after one that generated no tokens, or very few, can abort the server. It was "
         f"reported with Qwen3.8-Flash-Next on a later build, and comments point to pull request {link(33921)}, "
@@ -1386,14 +1429,23 @@ def upstream_texts() -> dict[str, str]:
     off = lv["P"]["think_off"]
     need(off == {"baseline-u4897f07-mtp1207-think0", "spec-mtpe-n2-u4897f07-mtp1207-think0"},
          "Phase P's thinking-off arms are not its baseline and depth 2")
+    new, old = "UD-IQ4_XS-mtp1207", "UD-IQ4_XS"
+    need(lv["R"]["shapes"] == {(think, n, f, d) for think, n in ((False, 1), (True, 2), (True, 4))
+                               for f, d in ((new, None), (old, "1"), (new, "1"), (new, "2"))},
+         "Phase R's arms are not no speculation, the old file at depth 1 and the new at depths 1 and 2, with "
+         "thinking off and with two and four requests in flight")
+    r_settings()
     out["README.md, not covered: other settings"] = para(
-        "Thinking off beyond Phases D2 and P, and other drafters. The depth chosen holds for one request at a "
-        "time, thinking on and the prompts named above, at temperature 0.",
-        "At the file's default sampling it was tested on Phase H's 100 prompts alone (Phase Q), where neither "
-        "depth 1 nor depth 3 was shown more than 2 % faster.",
-        "Thinking off was measured with the old file at depths 1, 2 and 4 on a274a3948 with MT-Bench's prompts "
-        f"(Phase D2), and with the new file at depth 2 alone on 4897f0762 with Phase H's prompts "
-        f"([Phase P]({P_ANCHOR})); the setting for thinking off, the old file at depth 1, was not run in Phase P.",
+        "Thinking off beyond Phases D2, P and R, and other drafters. The depth chosen holds at temperature 0: for "
+        "one request at a time with thinking on and the prompts named above and, from Phase R, for thinking off with "
+        "one request in flight and for thinking on with two and four, on Phase H's prompts with responses of up to "
+        "2,048 tokens.",
+        "At the file's default sampling it was tested with thinking on and one request at a time, on Phase H's 100 "
+        "prompts alone (Phase Q), where neither depth 1 nor depth 3 was shown more than 2 % faster.",
+        "Thinking off was measured, one request at a time, with the old file at depths 1, 2 and 4 on a274a3948 with "
+        "MT-Bench's prompts (Phase D2), with the new file at depth 2 alone on 4897f0762 with Phase H's prompts "
+        f"([Phase P]({P_ANCHOR})), and on the same build and prompts with the old file at depth 1 and the new file "
+        "at depths 1 and 2 (Phase R).",
         f"DFlash2 drafters for Qwen4-35B-A3B, which pull request {link(33695)} changed upstream on "
         f"{_day(i695['merged_at'])}, after every build here, were not tested.",
         initial="- ", indent="  ")
@@ -1412,7 +1464,8 @@ def upstream_texts() -> dict[str, str]:
         para(f"As `gh api` gave each issue and pull request on {AS_OF}, with dates in UTC+8 "
              "([record](docs/upstream_status.json), which `analysis/disclosures.py --upstream` writes). "
              "a274a3948 is the build of Phases L1 to H; the #33778 build, that commit with #33778 cherry-picked, "
-             "the build of Phases H to K; and 4897f0762 the upstream build of Phases N, P and Q. Whether a build holds a merged "
+             "the build of Phases H to K; and 4897f0762 the upstream build of Phases N, P, Q and R. Whether a build holds a "
+             "merged "
              "pull request is `git merge-base --is-ancestor` of its merge commit, or GitHub's compare API for a "
              "merge commit the clone does not hold; an issue is in no build. The preregistration's appendix of "
              f"{APPENDIX_DATE} names the reading of that day, which is in the record's git history."),
@@ -1424,6 +1477,11 @@ def outside_texts() -> dict[str, str]:
     out = upstream_texts()
     cu, (c1, c2, c3), temp = CPUCHIP
     iu, idate, (s_, l_) = INSIDER
+    # Phase M's heads gave the same text (texts() holds that); Phase R's did not in every pair with thinking off
+    w = re.search(r"^### The share of identical texts in W's pairs.*?^\| off \| (\d+) \| (\d+) \|",
+                  R_REPORT.read_text(encoding="utf-8"), re.M | re.S)
+    need(w is not None and int(w.group(2)) < int(w.group(1)), "Phase R's two heads gave the same text with "
+         "thinking off in every pair, or its report does not say")
     out["README.md, other: MTP elsewhere"] = para(
         "MTP on Qwen4-35B-A3B elsewhere, each with other settings, files and builds.",
         f"On one RTX 3090, [cpuchip/qwen4-3090]({cu}) measured MTP with thinking on at temperature {temp} at {c1}, "
@@ -1437,7 +1495,7 @@ def outside_texts() -> dict[str, str]:
         f"In the model repository's discussion [#66]({HF}/66) (opened {HF_OPENED[66]}) a user reported 130 tok/s "
         f"on an RTX 3090 with two draft tokens and no change from the new MTP layer; in [#82]({HF}/82) (opened "
         f"{HF_OPENED[82]}) a user reported the old and the new MTP layer giving byte-identical output at "
-        "temperature 0 on eight prompts, as the two heads did here.",
+        "temperature 0 on eight prompts, as the two heads did on Phase M's prompts with thinking on.",
         initial="- ", indent="  ")
     return out
 
@@ -1719,6 +1777,7 @@ REPORTS = [
     ("analysis/q_report_q1_20261224_162816.md", "analysis/q_report.py results/q1_20261224_162816"),
     ("analysis/q_more_q1_20261224_162816.md", "analysis/q_more.py results/q1_20261224_162816"),
     ("analysis/r_predictions_output.md", "analysis/r_predictions.py"),
+    ("analysis/r_report_r1_20261227_091754.md", "analysis/r_report.py results/r1_20261227_091754"),
 ]
 
 
@@ -1792,6 +1851,9 @@ def rerun_needs() -> None:
 
 def recompute_texts() -> dict[str, str]:
     need(outside_stdlib() == OUTSIDE_STDLIB, "the scripts outside the standard library are not the ones the text names")
+    need(server_builds()["R"] == {"4897f0762"} and any(f == "UD-IQ4_XS-mtp1207" for _, _, f, _ in later()["R"]["shapes"])
+         and {"N", "P", "R"} <= set(offsets_read_zeroed()), "the build, the new file or the zeroed offsets of a phase "
+         "the steps to run again name")
     out = {}
     lines = ["| report | command |", "|---|---|"]
     for rep, cmd in REPORTS:
@@ -1824,20 +1886,20 @@ def recompute_texts() -> dict[str, str]:
         para("Running a phase again needs more than the repository holds, and the drivers check for most of it and "
              "stop without it. The main things are these.",
              "The llama.cpp builds: `build_llamacpp.sh`, `bench/build_pr33778.sh` for the #33778 tree (checked by its "
-             "tree id) and, for Phases N, P and Q, upstream 4897f0762, made with the steps its "
+             "tree id) and, for Phases N, P, Q and R, upstream 4897f0762, made with the steps its "
              "[record](docs/builds/4897f0762-upstream.PROVENANCE.txt) lists and checked by `bench/n_builds.py`.",
              "From Phase H on, a driver runs only the builds its phase registered, every file at the sha256 their "
              "records give and each clone at its recorded commit, so a rebuild that does not reproduce them is refused.",
-             "The model files: the weights (`fetch_quant.sh`), for Phases M, I, J, K, N, P and Q the new file (built by "
+             "The model files: the weights (`fetch_quant.sh`), for Phases M, I, J, K, N, P, Q and R the new file (built by "
              "`bench/fetch_mtp1207.py`), for Phase N Qwen3.6's file (checked by the sha256 Phase N's section gives) and "
              "for D1's draft-model setting its drafter (`bench/fetch_drafter.sh`).",
-             "The prompt inputs: for Phases H, I, M, K, N, P and Q the three sources of Phase H's prompts "
+             "The prompt inputs: for Phases H, I, M, K, N, P, Q and R the three sources of Phase H's prompts "
              "(`bench/h_prompts.py fetch`), and for Phases G and J the books unpacked as above and the packages "
              "`bench/g_prompts.py check` imports (numpy, PyYAML and jinja2).",
              "Tools and host: `fincore` (L2), `stress-ng` (L3), GNU `/usr/bin/time` (B, L2 and L3), a directory "
              "`~/dev/qwen3.6-speculative-decoding-rtx3090/` for the lock file of L1 to L3, A and B, an RTX 3090 with "
              "the NVIDIA driver, at 420 W with +100 MHz graphics and +800 MT/s memory offsets when a driver starts (the "
-             "driver zeroes them itself for G, H, M, I, J, K, N, P and Q; those of L1 to L3 check the power limit and not "
+             "driver zeroes them itself for G, H, M, I, J, K, N, P, Q and R; those of L1 to L3 check the power limit and not "
              "the offsets), passwordless `sudo`, an X server on display :0 for `nvidia-settings`, and a settings file in the "
              f"operator's home directory (`bench/run_a.sh` lines {listed(settings_lines())} and the same check in "
              "`bench/run_b.sh`, `bench/run_d.sh` and `bench/run_replay.sh`).",
@@ -1851,15 +1913,15 @@ def recompute_texts() -> dict[str, str]:
 
 @functools.lru_cache(maxsize=None)
 def environment() -> dict:
-    """Every run's env.txt: the kernel line, the stock server's compiler and the CPUs the client and sampler
-    were pinned to (the server's are its command line's taskset)."""
+    """Every llama-server run's env.txt: the kernel line, each server build's compiler and the CPUs the client and
+    sampler were pinned to (the server's are its command line's taskset)."""
     out = {"kernel": set(), "compiler": set(), "client": set()}
-    for ph in PHASES:
-        env = (RES / PHASES[ph]["run"] / "env.txt").read_text(encoding="utf-8")
+    for run in [*(PHASES[ph]["run"] for ph in PHASES), *LATER.values(), Q_RUN]:
+        env = (RES / run / "env.txt").read_text(encoding="utf-8")
         m = re.search(r"^Linux \S+ (\S+) .*?(Debian [0-9.+~a-z-]+)", env, re.M)
         out["kernel"].add(m.group(1) if m else None)
-        c = re.search(r"^llama-server: version: .* built with (GNU [0-9.]+) for", env, re.M)
-        out["compiler"].add(c.group(1) if c else None)
+        c = re.findall(r"^llama-server\b.*: version: .* built with (GNU [0-9.]+) for", env, re.M)
+        out["compiler"].update(c or [None])
         p = re.search(r"client cpus: (\S+)\s+sampler cpu: (\S+)", env)
         out["client"].add(p.groups() if p else None)
     return out
@@ -1925,18 +1987,18 @@ def efforts() -> dict:
     return out
 
 
-# ---- Phases N and P, on upstream 4897f0762 ----------------------------------------------------
+# ---- Phases N, P and R, on upstream 4897f0762 --------------------------------------------------
 # They are not in PHASES on purpose: every analysis PHASES feeds (the pooled figures, the text counts, the
 # repeated texts, the crashed and rerun arm-runs, the depth by kind) is of Qwen4 one request at a time on the
-# a274a3948 builds, and Phase N holds Qwen3.6's arms and Phase P arms with requests in flight. What the text
-# says of N and P (their servers, clocks, prompts, requests and crashes) is read here from their own runs.
-LATER = {"N": N_RUN, "P": P_RUN}
+# a274a3948 builds, and Phase N holds Qwen3.6's arms and Phases P and R arms with requests in flight. What the
+# text says of N, P and R (their servers, clocks, prompts, requests and crashes) is read here from their own runs.
+LATER = {"N": N_RUN, "P": P_RUN, "R": R_RUN}
 H_PROMPTS = ROOT / "bench" / "prompts" / "h_prompts.jsonl"
 
 
 @functools.lru_cache(maxsize=None)
 def later_records(ph: str) -> tuple:
-    """Every arm-run file of Phase N, P or Q, (arm, block, record); a retried arm-run would have its own
+    """Every arm-run file of Phase N, P, Q or R, (arm, block, record); a retried arm-run would have its own
     directory beside sq1, and none of these runs has one (a driver's `.pids` is its record of its processes)."""
     run = RES / {**LATER, "Q": Q_RUN}[ph]
     dirs = sorted(p.name for p in run.iterdir() if p.is_dir() and not p.name.startswith("."))
@@ -1956,15 +2018,19 @@ def _model(argv: list) -> str:
 
 @functools.lru_cache(maxsize=None)
 def later() -> dict:
-    """Phases N and P from their runs: requests, crashes, clocks, `-ub`, the prompt cache, the servers'
-    settings by model, the prompts, the thinking-off arms and the requests of the MTP arms in flight."""
+    """Phases N, P and R from their runs: requests, crashes, clocks, `-ub`, the prompt cache, the servers'
+    settings by model, the prompts, the thinking-off arms, each arm's thinking, requests in flight, file and draft
+    depth, the requests of the MTP arms in flight and their count by depth, and each server's warm-up requests."""
     tags = {json.loads(x)["tag"] for x in H_PROMPTS.read_text(encoding="utf-8").splitlines() if x.strip()}
     out = {}
     for ph in LATER:
         recs = later_records(ph)
         d = dict(arms=sorted({a for a, _, _ in recs}), blocks=sorted({b for _, b, _ in recs}), requests=0,
-                 crashed=0, offsets=set(), ub=0, cache=0, servers=defaultdict(set), think_off=set(),
-                 flight_mtp=0, prompts=set(), cap=set(), table=set(), kvu=0)
+                 crashed=0, offsets=set(), ub=0, cache=0, servers=defaultdict(set), think_off=set(), shapes=set(),
+                 flight_mtp=0, flight_depths=Counter(), prompts=set(), cap=set(), table=set(), kvu=0, warmups=set(),
+                 flags=set())
+        m = json.loads((RES / LATER[ph] / "sq1" / "manifest.json").read_text(encoding="utf-8"))
+        d["sampling"] = (m.get("temperature"), m.get("seed"))
         for arm, b, r in recs:
             argv = r.get("argv") or []
             srv = argv[argv.index("-m"):]
@@ -1981,10 +2047,18 @@ def later() -> dict:
             d["servers"][_model(argv)].add((opt("-c"), opt("-ctk"), opt("-ctv"), opt("-t"),
                                             argv[2] if argv[:2] == ["taskset", "-c"] else None,
                                             opt("--load-mode"), opt("--parallel")))
+            d["flags"].add((opt("-ngl"), opt("-fa")))
             if r.get("think") is False:
                 d["think_off"].add(arm)
-            if (r.get("concurrency") or 1) > 1 and "--spec-type" in srv:
+            flight, depth = r.get("concurrency") or 1, opt("--spec-draft-n-max")
+            d["shapes"].add((r.get("think") is not False, flight, opt("-m").split("/models/")[1].split("/")[0], depth))
+            if flight > 1 and "--spec-type" in srv:
                 d["flight_mtp"] += len(rows_)
+                d["flight_depths"][depth] += len(rows_)
+            logs = sorted((RES / LATER[ph] / "sq1" / "server_logs").glob(f"{arm}__rep{b}__s*.log"))
+            need(len(logs) == 1, f"Phase {ph}'s {arm} block {b} has not one server log")
+            with logs[0].open(encoding="utf-8", errors="replace") as fh:
+                d["warmups"].add((flight, sum(1 for line in fh if NEW_PROMPT.search(line)) - len(rows_)))
             d["prompts"] |= {x.get("tag") for x in rows_}
             d["cap"].add(r.get("max_tokens") or max([x.get("predicted_n") or 0 for x in rows_] or [0]))
         need(d["prompts"] == tags, f"Phase {ph}'s requests are not Phase H's 100 prompts")
@@ -2018,13 +2092,14 @@ Q_GREEDY, Q_PROB = ("n1", "n2", "n3"), ("n2", "n3")
 
 # ---- heat: the card's slowdown flags ---------------------------------------------------------
 @functools.lru_cache(maxsize=None)
-def heat() -> dict:
+def heat(until: str | None = None) -> dict:
     """nvidia-smi's slowdown flags (`clocks_event_reasons.active`: 0x8 hardware slowdown, 0x20 software and 0x40
     hardware thermal slowdown, 0x80 power brake) in the telemetry of every llama-server run, those whose records
     read the memory temperature, and the samples flagged while the requests their records hold ran; a request a
     crash cut off is in no record, so the software flag is also counted between a crashed arm-run's last answered
     request and its Xid in the run's kernel.log (stamped to the second). A request's time on the host's clock is
-    its t_start and t_end plus its server's wall_offset or, up to Phase F, the arm-run's monotonic offset."""
+    its t_start and t_end plus its server's wall_offset or, up to Phase F, the arm-run's monotonic offset. With
+    `until`, the runs started by that day."""
     runs: list = []
     dirs: dict = {}
     hw: dict = {}
@@ -2034,7 +2109,8 @@ def heat() -> dict:
     qwen36 = 0
     share = arm_below = single_below = 0.0
     for d in sorted(RES.iterdir()):
-        if not d.is_dir() or d.name in ("pilot", "probe", "diag", "set_aside") or pending(d.name):
+        if (not d.is_dir() or d.name in ("pilot", "probe", "diag", "set_aside") or pending(d.name)
+                or not existed(d.name, until)):
             continue
         recs = [json.loads(f.read_text(encoding="utf-8")) for f in sorted(d.rglob("*__rep*.json"))]
         if not any("vram_temp_before" in r for r in recs):
@@ -2285,13 +2361,13 @@ def texts() -> dict[str, str]:
              "The registrations fixed the per-prompt measure for llama-server with one request at a time; where the "
              "README gives a ratio of two settings' decode rates from llama-server by another measure, it says so: "
              "weighted by tokens, pooled over tokens, per request or per request pair.",
-             "For Phase P's F1 to F4, and for the last row of Phase D's table, its figure at one request in flight "
-             "included, the unit is the arm-run: the server's rate while it was full, its ratio to no speculation's "
-             "averaged over blocks."),
+             "For Phase P's F1 to F4, Phase R's comparisons with two and four requests in flight, and the last row "
+             "of Phase D's table, its figure at one request in flight included, the unit is the arm-run: the measure "
+             "is the server's rate while it was full, and the ratio of two settings' rates is averaged over blocks."),
         para("**Intervals.** An interval of a ratio over prompts comes from two terms: how the ratio varies between "
              "prompts, read as a sample of prompts like them, and how it varies between blocks. The intervals with "
-             "requests in flight, Phase D3's and Phase P's F1 to F4, are over blocks alone, the arm-run the unit, "
-             "and hold for the prompts that ran, in the file's order.",
+             "requests in flight, Phase D3's, Phase P's F1 to F4 and Phase R's, are over blocks alone, the arm-run "
+             "the unit, and hold for the prompts that ran, in the file's order.",
              f"In each of the {n_share} comparisons of an MTP depth with no speculation in Phases H, M, I and K "
              f"(each power limit apart), the prompt term was at least {floor} % of the squared standard error, so "
              "\"not shown\" says the ratio could differ on other prompts of the kind, and with the prompts held "
@@ -2326,7 +2402,7 @@ def texts() -> dict[str, str]:
     a_ = list(sh["A"].values())
     need(min(x[2] for x in hmk + a_) > 0.5, "reasoning is not most of the characters at the 512-token cap")
     i_ = list(sh["I"].values())
-    need(graded_runs() == ["n1", "p1"], "the runs graded")
+    need(graded_runs() == ["n1", "p1", "r1"], "the runs graded")
     rerun_needs()
     a_r = report_ratios("a_report_a_20261205_144004.md", ("spec-mtpe-n1", "spec-mtpe-n2", "spec-mtpe-n4"))
     d2_r = report_ratios("d_report_d2_20261206_230950.md", ("spec-mtpe-n1", "spec-mtpe-n2", "spec-mtpe-n4"))
@@ -2337,7 +2413,7 @@ def texts() -> dict[str, str]:
         f"K, {_span_pct(a_same)} in Phase A and none of {j_same[0][1]} in Phase J.",
         f"Each depth gave its own text: on Phase M's 100 prompts no two depths gave the same text for more than "
         f"{max(others)}, but depths 4 and 5, which gave it for all {d45}; the two MTP heads gave the same text at "
-        "each depth. So the rates compare different responses. Only Phases N and P graded any of the text, their "
+        "each depth. So the rates compare different responses. Only Phases N, P and R graded any of the text, their "
         "GSM8K and HumanEval responses, and no verdict reads the grades.",
         f"With responses of up to 512 tokens, {_span_pct([x[0] for x in hmk])} of each setting's responses in Phases "
         f"H, M and K and {_span_pct([x[0] for x in a_])} in Phase A ran to the cap, and {_span_pct([x[1] for x in hmk])} "
@@ -2347,7 +2423,8 @@ def texts() -> dict[str, str]:
         f"{_span_pct([x[1] for x in i_])} ended without an answer.",
         f"With thinking off, in Phase D2, MTP ran at {listed(d2_r)} times the rate without speculation at depths 1, 2 "
         f"and 4, against Phase A's {listed(a_r)} with thinking on.",
-        f"Phase P measured thinking off on the new file at depth 2 ([its section]({P_ANCHOR})).",
+        f"Phase P measured thinking off on the new file at depth 2 ([its section]({P_ANCHOR})), and Phase R the old "
+        f"file at depth 1 and the new file at depths 1 and 2 ({R_LINK}).",
         "[Not covered](#what-these-results-do-not-cover)",
         initial="- ", indent="  ")
 
@@ -2385,7 +2462,8 @@ def texts() -> dict[str, str]:
     out["README.md, not covered: shared prompts"] = para(
         f"Other prompts. Phase A2 ran Phase A's 40 prompts again, and their per-prompt ratios correlate at "
         f"{f4(r_aa)} over the {n_aa} pairs of depth and prompt, so A2 repeats the timing, not the prompts. Phases "
-        "H, M, I, K, N, P and Q ran the same 100 prompts and Phases G and J the same eight documents; no set was held out to "
+        "H, M, I, K, N, P, Q and R ran the same 100 prompts and Phases G and J the same eight documents; no set was held "
+        "out to "
         "test a depth chosen on them, and the choice follows the mix: on Phase M's prompts code and maths ran "
         "fastest at depth 5 and brainstorming, creative writing and general questions at depth 2.",
         initial="- ", indent="  ")
@@ -2424,13 +2502,15 @@ def texts() -> dict[str, str]:
         "chosen depth 2.",
         "The rule limits how often a depth is wrongly called more than 2 % slower, not how often one that is "
         "slower is kept; Phase E compared its settings with this depth 1, and Phase G kept it for long prompts until "
-        "Phase J moved them to depth 2.")
+        "Phase J moved them to depth 2; thinking off and two and four requests in flight kept it until Phase R moved "
+        "them to depth 2 too.")
     figs = sorted({f.name.split("_")[1].upper() for f in (ROOT / "analysis").glob("plot_*.png")})
     need(figs == ["A", "B", "L2", "L3"], "the README's figures are of other phases")
     out["README.md, not covered: figures"] = para(
         f"Figures at stock clocks. The figures show Phases {listed(figs[2:] + figs[:2])} only, all run with the "
         "clock offsets; in Phase A's, \"chosen\" marks Phase A's choice of depth 1, which Phase H replaced with "
-        "depth 2 for one request at a time with thinking on.", initial="- ", indent="  ")
+        "depth 2 for one request at a time with thinking on, and Phase R for thinking off and for two and four "
+        "requests in flight.", initial="- ", indent="  ")
     out.update(errata())
     hrep = (ROOT / "analysis" / "h_report_h1_20261209_021336.md").read_text(encoding="utf-8")
     hm = re.search(r"^\| choice \| spec-mtpe-n1 against spec-mtpe-n2 \| 100 \| \d+ \| ([0-9.]+) \| [0-9.]+ to "
@@ -2443,9 +2523,10 @@ def texts() -> dict[str, str]:
         f"would be {f4(h_a)}, still above 0.98.")
     out["README.md, the estimator in what it found"] = para(
         "In this section, a ratio of one setting's decode rate to another's, from llama-server with one request at a "
-        "time, is a mean over prompts, each prompt weighing the same. With requests in flight, in Phase P, it is a "
-        "mean over blocks of each block's ratio of the servers' rates while they were full, and F3 and F4 divide it by "
-        "the same arms' ratio at one in flight over the whole arm-run. Phase B's and L2's figures are llama-bench's. "
+        "time, is a mean over prompts, each prompt weighing the same. With requests in flight, in Phases P and R, it "
+        "is a mean over blocks of each block's ratio of the servers' rates while they were full, and P's F3 and F4 "
+        "divide it by the same arms' ratio at one in flight over the whole arm-run. Phase B's and L2's figures are "
+        "llama-bench's. "
         "Ratios of other quantities are not all such means: K's energy ratios average over passes each pass's ratio "
         "of two arm-runs' energy per token, and G's prompt-time ratios are of mean prompt times over all "
         "requests. Weighted by tokens, the MTP gains over no speculation of Phases M, I and Q are lower "
@@ -2455,6 +2536,8 @@ def texts() -> dict[str, str]:
     need([(f, pr != "-") for f, pr, _ in fam] == [("T1", True), ("T2", True), ("T3", True), ("F1", False),
                                                     ("F2", False), ("F3", False), ("F4", False)],
          "Phase P's family F is not read over arm-runs, or family T over prompts")
+    need("in flight the mean over sub-blocks of the log ratio of the full-load rates"
+         in R_REPORT.read_text(encoding="utf-8"), "Phase R's comparisons in flight are not over arm-runs")
     need(re.search(r"^- Q\d: .*: per prompt [0-9.]+, pooled [0-9.]+ over", (ROOT / "analysis" /
                    "n_report_n1_20261216_103002.md").read_text(encoding="utf-8"), re.M) is not None,
          "Phase N's report gives no pooled figure")
@@ -2468,10 +2551,10 @@ def texts() -> dict[str, str]:
     need(all(eff[ph] == {"high"} for ph in PHASES), f"the server logs' reasoning effort is not high in every phase: {eff}")
     lv = later()
     le = later_efforts()
-    need(set(le) == {("N", "qwen4"), ("N", "qwen36"), ("P", "qwen4")}
-         and all(e == frozenset({"high"}) for k in (("N", "qwen4"), ("P", "qwen4")) for e in le[k])
+    need(set(le) == {("N", "qwen4"), ("N", "qwen36"), ("P", "qwen4"), ("R", "qwen4")}
+         and all(e == frozenset({"high"}) for k in (("N", "qwen4"), ("P", "qwen4"), ("R", "qwen4")) for e in le[k])
          and all(e == frozenset() for e in le[("N", "qwen36")]),
-         "the server logs of Phases N and P do not name high for Qwen4 and nothing for Qwen3.6")
+         "the server logs of Phases N, P and R do not name high for Qwen4 and nothing for Qwen3.6")
     need(lv["N"]["table"] == {("qwen4", "per_layer_token_embd=CPU"), ("qwen36", None)}
          and lv["P"]["table"] == {("qwen4", "per_layer_token_embd=CPU")}, "the n-gram table's placement in N or P")
     short = ("16384", "q8_0", "q8_0", "8", "0-7", "none", "1")
@@ -2484,9 +2567,17 @@ def texts() -> dict[str, str]:
     need(lv["N"]["servers"] == {"qwen4": [short], "qwen36": [short]}
          and set(lv["P"]["servers"]["qwen4"]) == p_flight | {short} and set(lv["P"]["servers"]) == {"qwen4"},
          "the servers' settings of Phases N and P are not the ones the text lists")
-    need(all(lv[ph]["cache"] == 0 for ph in LATER), "a server of Phase N or P ran with the prompt cache")
+    need(set(lv["R"]["servers"]["qwen4"]) == p_flight | {short} and set(lv["R"]["servers"]) == {"qwen4"}
+         and lv["R"]["table"] == {("qwen4", "per_layer_token_embd=CPU")},
+         "Phase R's server settings are not the ones the text lists")
+    need(all(lv[ph]["cache"] == 0 for ph in LATER), "a server of Phase N, P or R ran with the prompt cache")
+    need(all(lv[ph]["flags"] == {("999", "on")} for ph in LATER),
+         "a server of Phase N, P or R did not put every layer on the card with flash attention on")
+    need(all(lv[ph]["sampling"] == (0.0, 42) for ph in LATER), "Phase N, P or R did not run at temperature 0 and seed 42")
+    need(all(n == warm for ph in LATER for n, warm in lv[ph]["warmups"]),
+         "a server of Phase N, P or R did not answer one warm-up for each request in flight")
     d3_kvu = sum(any(k in (c["res"].get("argv") or []) for k in KVU) for c in cells("D3").values())
-    need(d3_kvu == 0 and lv["P"]["kvu"] == 0, "an arm of Phase D3 or P passed a unified cache")
+    need(d3_kvu == 0 and lv["P"]["kvu"] == lv["R"]["kvu"] == 0, "an arm of Phase D3, P or R passed a unified cache")
     d3_slots = sorted(int(x[-1]) for x in srv["D3"] if x[-1] != "1")
     p_slots = sorted(int(x[-1]) for x in lv["P"]["servers"]["qwen4"] if x[-1] != "1")
     files = {ph: {a[a.index("-m") + 1].split("/models/")[1].split("/")[0] for a in argvs}
@@ -2496,21 +2587,25 @@ def texts() -> dict[str, str]:
               if "--spec-draft-n-max" in r["argv"]}
     need(files == {"D3": {"UD-IQ4_XS"}, "P": {"UD-IQ4_XS-mtp1207"}} and depths == {"2"},
          "Phase D3's file is not the old one, or Phase P's not the new one at depth 2")
-    need(all(int(x[0]) == 16384 * int(x[-1]) for x in list(srv["D3"]) + lv["P"]["servers"]["qwen4"]),
-         "a slot of Phase D3 or P does not keep 16,384 tokens")
+    need(all(int(x[0]) == 16384 * int(x[-1]) for x in
+             list(srv["D3"]) + lv["P"]["servers"]["qwen4"] + lv["R"]["servers"]["qwen4"]),
+         "a slot of Phase D3, P or R does not keep 16,384 tokens")
     out["README.md, not covered: requests in flight"] = para(
         f"Mostly one request at a time. Phase D3 ran {WORD[d3_slots[0]]} and {WORD[d3_slots[1]]} requests in "
-        f"flight with the old file on a274a3948, and Phase P {WORD[p_slots[0]]} and {WORD[p_slots[1]]} with the "
-        "new file at depth 2 on 4897f0762, each slot with its own 16,384 tokens and no arm passing `-kvu`; the "
-        "setting for requests in flight, the old file at depth 1, was not run in Phase P.",
+        f"flight with the old file on a274a3948, Phase P {WORD[p_slots[0]]} and {WORD[p_slots[1]]} with the new file "
+        f"at depth 2 on 4897f0762, and Phase R {WORD[p_slots[0]]} and {WORD[p_slots[1]]} with the old file at depth 1 "
+        "and the new file at depths 1 and 2 on the same build, each slot with its own 16,384 tokens and no arm passing "
+        f"`-kvu`. Phase R chose the new file at depth 2 for {WORD[p_slots[0]]} and for {WORD[p_slots[1]]} requests in "
+        "flight and gives no setting for other numbers in flight, or for thinking off above one request in flight, "
+        f"which it did not measure; at {WORD[d3_slots[1]]}, MTP crashed in Phase D3 and has no ratio.",
         initial="- ", indent="  ")
     out["README.md, the server"] = para(
         "**Server.** Each setting ran its own llama-server, pinned to vCPUs 0 to 7 with 8 threads, every layer on "
         "the card, flash attention on, the n-gram table copied into process memory (`--load-mode none`; "
         "Qwen3.6's file, in Phase N, has none), one slot, the prompt cache off (`--no-cache-prompt`) and the K/V cache in q8_0 with a context of 16,384 "
         "tokens; in Phases G and J the K/V cache was f16 and the context 114,688 tokens, in Phase D3 the "
-        "settings with 4 and 8 requests in flight had 4 and 8 slots over 65,536 and 131,072 tokens, and in Phase "
-        "P those with 2 and 4 had 2 and 4 slots over 32,768 and 65,536 tokens. These are the "
+        "settings with 4 and 8 requests in flight had 4 and 8 slots over 65,536 and 131,072 tokens, and in Phases "
+        "P and R those with 2 and 4 had 2 and 4 slots over 32,768 and 65,536 tokens. These are the "
         "command lines each arm-run's file records. The requests, from `bench/retest_runner.py`, used temperature "
         "0 and seed 42, Phase Q's apart, which used the model file's default sampling (temperature 1.0, top_k 20, "
         "top_p 0.95, min_p 0.05) with seed 42, seed 43 in its second arm without speculation and temperature 0 in "

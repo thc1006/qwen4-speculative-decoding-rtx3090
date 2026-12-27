@@ -96,20 +96,20 @@ class TheBlock(unittest.TestCase):
 
     def test_the_memory_peaks_are_the_telemetrys(self):
         peaks = []
-        for run in ("q1_20261224_162816", "j1_20261213_055404"):
+        for run in ("q1_20261224_162816", "j1_20261213_055404", "r1_20261227_091754"):
             with open(ROOT / "results" / run / "telemetry.csv", encoding="utf-8", newline="") as f:
                 peaks.append(max(int(row[2].split()[0]) for row in list(csv.reader(f, skipinitialspace=True))[1:]
                                  if len(row) >= 10))
         self.assertIn(f"at most {peaks[0]:,} of its 24,123 MiB in Q's run", block())
         self.assertIn(f"and {peaks[1]:,} in J's", block())
+        self.assertIn(f"a context of 65,536, {peaks[2]:,}.", " ".join(block().split()))
 
     def test_its_figures_stand_in_the_phases_own_sections(self):
         # the summary reads each figure from a report; the README's sections, written by other code or by hand,
         # give the same figures, to more places where the summary rounds
         rest, found = outside_the_block(), block()
-        for said, there in (("1.3645 against 1.3081", "1.3081, 1.3645 and 1.1401"),
-                            ("1.50 times (P)", "1.5037"),
-                            ("1.23 and 1.19 times as fast (P)", "1.2252 and 1.1873"),
+        for said, there in (("1.51 times (R)", "1.5053"),
+                            ("1.22 and 1.19 times as fast (R)", "1.2229 and 1.1855"),
                             ("6 to 32 % slower than depth 1 (E)", "by 6 to 32 %"),
                             ("MTP depths 7 and 8 0.88 and 0.84", "0.88 and 0.84"),
                             ("134.13 tok/s against 118.19", "134.13 tok/s against 118.19"),
@@ -139,9 +139,32 @@ class TheRefusals(unittest.TestCase):
         self.refused("the stock-clock replay has a crash", "g", "| 20261208 | default | 0, 0 | 9,147 | 0 |",
                      "| 20261208 | default | 0, 0 | 9,147 | 1 |")
 
-    def test_thinking_off_with_depth_1_ahead(self):
-        self.refused("depth 2 was not the faster", "d2", "| spec-mtpe-n1 | baseline | 7 | 1.3081 |",
-                     "| spec-mtpe-n1 | baseline | 7 | 1.9081 |")
+    def test_a_condition_phase_r_did_not_give_to_depth_2(self):
+        real = S.report
+        line = "- setting: new file, depth 2 (decided)"
+
+        def doctored(key: str) -> str:
+            text = real(key)
+            return text.replace(line, "- setting: old file, depth 1 (decided)", 1) if key == "r" else text
+        with mock.patch.object(S, "report", doctored), self.assertRaises(SystemExit) as e:
+            S.texts()
+        self.assertIn("did not decide depth 2", str(e.exception))
+
+    def test_a_depth_1_file_not_shown_slower(self):
+        real = S.report
+
+        def doctored(key: str) -> str:
+            text = real(key)
+            return text.replace("| shown more than 2 % slower |", "| not shown |", 1) if key == "r" else text
+        with mock.patch.object(S, "report", doctored), self.assertRaises(SystemExit) as e:
+            S.texts()
+        self.assertIn("not shown slower than depth 2", str(e.exception))
+
+    def test_a_run_with_the_prompt_cache_on(self):
+        with mock.patch.object(S, "argvs", lambda run: [["llama-server", "--parallel", "1"]]):
+            with self.assertRaises(SystemExit) as e:
+                S.texts()
+        self.assertIn("a run had the prompt cache on", str(e.exception))
 
     def test_a_truncated_arm_ahead_of_depth_1(self):
         self.refused("not all slower than depth 1", "e", "| spec-mtpe-n2-p30 | spec-mtpe-n1 | 9 | 0.9393 |",

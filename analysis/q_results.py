@@ -199,18 +199,20 @@ def run_facts(run: Path) -> dict:
 
 
 @functools.lru_cache(maxsize=None)
-def vram_runs() -> int:
+def vram_runs(until: str | None = None) -> int:
     """The result directories whose llama-server arm-runs tried to read the memory temperature, every one of them
-    failing."""
+    failing; with `until`, the runs started by that day."""
     runs = set()
     for d in sorted((ROOT / "results").iterdir()):
-        if not d.is_dir() or d.name in ("pilot", "probe", "diag", "set_aside") or DS.pending(d.name):
+        if (not d.is_dir() or d.name in ("pilot", "probe", "diag", "set_aside") or DS.pending(d.name)
+                or not DS.existed(d.name, until)):
             continue
         for f in d.rglob("*__rep*.json"):
             rec = json.loads(f.read_text(encoding="utf-8"))
             for k in ("vram_temp_before", "vram_temp_after"):
                 if k in rec:
                     need(str(rec[k]).startswith("unavailable"), f"{f.name} read a memory temperature")
+                    need("OSError: [Errno 22]" in str(rec[k]), f"{f.name}'s memory temperature did not fail with Errno 22")
                     runs.add(d.name)
     return len(runs)
 
@@ -240,14 +242,16 @@ def activity(run: Path) -> dict:
 APOS = "'"
 
 
-def heat_text(h: dict) -> str:
-    """The slowdown flags in every llama-server run, from disclosures.py's `heat`."""
+def heat_text(h: dict, later: tuple[str, ...] = ()) -> str:
+    """The slowdown flags in every llama-server run, from disclosures.py's `heat`; `later` names the phases whose
+    runs started after Phase Q's results' date, none of them with a flag."""
     order = sorted(h["during"], key=lambda k: (k[0], int(k[1:] or 0)))
     flagged = [(k, h["during"][k]) for k in order if h["during"][k]]
     none = [k for k in order if not h["during"][k]]
-    need(len(h["runs"]) == 16 and h["hw"] == {"D2": 1, "E": 2, "P": 1} and h["hw_during"] == sum(h["hw"].values())
+    need(len(h["runs"]) == 16 + len(later) and h["hw"] == {"D2": 1, "E": 2, "P": 1}
+         and h["hw_during"] == sum(h["hw"].values())
          and [k for k, _ in flagged] == ["A", "D1", "E", "F", "G", "J", "M", "N", "P", "Q"]
-         and none == ["A2", "D2", "D3", "H", "I", "K"],
+         and none == ["A2", "D2", "D3", "H", "I", "K", *later],
          "the slowdown flags are not in the runs the words give")
     crash = [(k, h["crash"][k]) for k in order if k in h["crash"]]
     need([k for k, v in crash if v] == ["A", "A2", "D1", "D2", "D3", "E", "F"] and len(crash) == 7,
@@ -287,8 +291,10 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
     if more_text is None:
         more_text = (ROOT / "analysis" / f"q_more_{run.name}.md").read_text(encoding="utf-8")
     f, m, r, a = facts(rep), more(more_text), run_facts(run), activity(run)
-    nruns = vram_runs()
-    need(nruns == 16, f"{nruns} runs read the memory temperature, not 16")
+    # the results subsection is dated: it counts the runs that existed at its date; the README counts them all
+    then, nruns = vram_runs(DATE), vram_runs()
+    need(then == 16, f"{then} runs read the memory temperature by {DATE}, not 16")
+    need(nruns == 17, f"{nruns} runs read the memory temperature, not 17")
     need(m["vram"] == ("128", "128") and m["limits"] == ("128", "128") and a["sudo"] == "128",
          "the run's snapshots")
     g, rr, d = f["g"], f["r"], f["d"]
@@ -443,8 +449,8 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         f"in the same arm's other blocks, its 100 prompts {first[4]} %. telemetry.csv records no power limit and no",
         "memory clock. No",
         f"memory temperature was read: all {m['vram'][1]} readings the run tried failed, as did every reading in",
-        f"each of the {nruns} llama-server runs."))
-    heat = heat_text(DS.heat())
+        f"each of the {then} llama-server runs."))
+    heat = heat_text(DS.heat(DATE))
     res.append(para(
         "**Heat across the phases** (unregistered). Read after Phase Q's report from every llama-server run's",
         "telemetry.", heat))
@@ -539,10 +545,11 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         f"stays (one request at a time, thinking on, prompts of Phase H's kind): no other arm shown more than 2 % "
         f"faster; probabilistic drafts {d['D1'][0]} times as fast as greedy "
         f"at depth 2 and {d['D2'][0]} at depth 3. |")
+    now = heat_text(DS.heat(), ("R",))
     out["README.md, not covered: memory temperature"] = para(
         "The card's memory temperature. Every reading of it that the llama-server runs tried failed",
         f"(`OSError: [Errno 22]`), in all {nruns} of them, so how hot the GDDR6X ran is not known.",
-        heat[0].upper() + heat[1:],
+        now[0].upper() + now[1:],
         initial="- ", indent="  ")
     out["docs/xid_findings.md, Phase Q"] = para(
         "Phase Q, at stock clocks and the default `-ub`, on upstream 4897f0762 with Phase H's prompts,",

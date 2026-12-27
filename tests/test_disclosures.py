@@ -87,7 +87,7 @@ class TheTexts(unittest.TestCase):
         self.assertIn("\n" + self.t["README.md, the text and the reasoning"] + "\n- **At long context, an f16", found)
         # the limits with requests in flight stand after the prompts and before the sessions; the upstream table
         # is a section of its own after the limits
-        self.assertIn("; greedy decoding, Phase Q's\n  apart.\n" + self.t["README.md, not covered: requests in flight"]
+        self.assertIn("; greedy decoding, Phase Q's apart.\n" + self.t["README.md, not covered: requests in flight"]
                       + "\n- Each phase's comparisons ran in one session.", text)
         self.assertIn("\n" + self.t["README.md, not covered: virtual machine"] + "\n\n"
                       + self.t["README.md, upstream status"] + "\n\n## How the measurements are made\n", text)
@@ -234,12 +234,14 @@ class TheTexts(unittest.TestCase):
         rec = DS.order_record()
         self.assertEqual([(r["phase"], r["run"]) for r in rec["rows"]], list(DS.RUN_OF.items()))
         self.assertEqual([m["run"] for m in rec["manifests"]], [run for _, run, _ in DS.MANIFESTS])
-        self.assertEqual(DS.MANIFESTS[-4:], [("K", "k1_20261214_155230", "b01"), ("N", "n1_20261216_103002", "sq1"),
-                                             ("P", "p1_20261218_092059", "sq1"), ("Q", "q1_20261224_162816", "sq1")])
-        # Phases N's, P's and Q's registrations were merged on GitHub before their runs, and each run's commit is its
-        # manifest's
-        later = (("N", "n1_20261216_103002"), ("P", "p1_20261218_092059"), ("Q", "q1_20261224_162816"))
-        for i, (ph, run) in enumerate(later, start=-3):
+        self.assertEqual(DS.MANIFESTS[-5:], [("K", "k1_20261214_155230", "b01"), ("N", "n1_20261216_103002", "sq1"),
+                                             ("P", "p1_20261218_092059", "sq1"), ("Q", "q1_20261224_162816", "sq1"),
+                                             ("R", "r1_20261227_091754", "sq1")])
+        # Phases N's, P's, Q's and R's registrations were merged on GitHub before their runs, and each run's commit is
+        # its manifest's
+        later = (("N", "n1_20261216_103002"), ("P", "p1_20261218_092059"), ("Q", "q1_20261224_162816"),
+                 ("R", "r1_20261227_091754"))
+        for i, (ph, run) in enumerate(later, start=-4):
             with self.subTest(phase=ph):
                 r = rec["rows"][i]
                 self.assertEqual(r["phase"], ph)
@@ -384,7 +386,8 @@ class TheCrossPhaseFacts(unittest.TestCase):
             got[ph] = (sum(len(r["rows"]) for r in recs), sum(bool(r.get("crashed")) for r in recs),
                        {r["offsets_zeroed"] for r in recs},
                        sum(len(r["rows"]) for r in recs if r["concurrency"] > 1 and r["arm"].startswith("spec-")))
-        self.assertEqual(got, {"N": (3600, 0, {"2130,9751"}, 0), "P": (6400, 0, {"2130,9751"}, 1600)})
+        self.assertEqual(got, {"N": (3600, 0, {"2130,9751"}, 0), "P": (6400, 0, {"2130,9751"}, 1600),
+                               "R": (9600, 0, {"2130,9751"}, 4800)})
         lv = DS.later()
         self.assertEqual({ph: (lv[ph]["requests"], lv[ph]["crashed"], lv[ph]["flight_mtp"]) for ph in lv},
                          {ph: (g[0], g[1], g[3]) for ph, g in got.items()})
@@ -401,13 +404,22 @@ class TheCrossPhaseFacts(unittest.TestCase):
 
     def test_the_hand_written_sentences_are_the_records(self):
         text, rec = joined(readme()), DS.upstream()
-        # Phases N and P's build, in Phase H's finding and in the sections of Phases H, M and I
+        # the build of Phases N, P, Q and R, in Phase H's finding and in the sections of Phases H, M and I
         self.assertEqual(text.count(DS.later_build_sentence()), 4)
         # Phase B, before #33682, which 4897f0762 holds; the quote is the pull request's own words
         i682 = rec["items"]["33682"]
         self.assertEqual((i682["in"]["a274a3948"], i682["in"]["4897f0762"]), (False, True))
         self.assertIn("This ran on a274a3948, before pull request #33682 gave q8_0 the decode kernel f16 already "
-                      "used; 4897f0762, the build of Phases N, P and Q, contains it", text)
+                      "used; 4897f0762, the build of Phases N, P, Q and R, contains it", text)
+        self.assertEqual(text.count("4897f0762, the build of Phases N, P, Q and R, contains it"), 2)
+        # no phase compared the two cache types on that build: every server of Phase R kept q8_0
+        self.assertEqual({x[1:3] for x in DS.later()["R"]["servers"]["qwen4"]}, {("q8_0", "q8_0")})
+        # Phase A's finding and row name what Phase R's report decided
+        self.assertEqual(set(DS.r_settings().values()), {"new file, depth 2"})
+        self.assertIn("below 65,536 tokens; Phase R chose it for thinking off and for two and four requests in "
+                      "flight. [A](", text)
+        self.assertIn("with depth 2 for one request at a time with thinking on, and Phase R for thinking off and two "
+                      "and four requests in flight. |", text)
         quote = re.findall(r'its description puts q8_0 at "([^"]+)"', text)
         self.assertEqual(quote, i682["quotes"])
         # the host table's llama.cpp row names Phase N's commit and the CUDA its record gives
@@ -418,7 +430,7 @@ class TheCrossPhaseFacts(unittest.TestCase):
         # CUDA and the architecture are read from the committed record, not from the script that wrote it
         self.assertEqual(re.findall(r"^nvcc: +Build cuda_(\d+\.\d+)\.", up, re.M), ["13.3"])
         self.assertIn("-DCMAKE_CUDA_ARCHITECTURES=86 ", up)
-        self.assertIn("in Phases N, P and Q upstream [`4897f0762`]", row)
+        self.assertIn("in Phases N, P, Q and R upstream [`4897f0762`]", row)
         self.assertIn("with CUDA 13.3 for sm_86 as the record's nvcc and configuration lines give them |", row)
 
     def test_the_offsets_the_runs_up_to_f_record(self):
@@ -544,9 +556,10 @@ class TheCrossPhaseFacts(unittest.TestCase):
         got = joined(prereg() + readme())
         self.assertIn("where the README gives a ratio of two settings' decode rates from llama-server by another measure, "
                       "it says so: weighted by tokens, pooled over tokens, per request or per request pair.", got)
-        self.assertIn("For Phase P's F1 to F4, and for the last row of Phase D's table, its figure at one request in "
-                      "flight included, the unit is the arm-run: the server's rate while it was full, its ratio to no "
-                      "speculation's averaged over blocks.", got)
+        self.assertIn("For Phase P's F1 to F4, Phase R's comparisons with two and four requests in flight, and the "
+                      "last row of Phase D's table, its figure at one request in flight included, the unit is the "
+                      "arm-run: the measure is the server's rate while it was full, and the ratio of two settings' "
+                      "rates is averaged over blocks.", got)
         for words in ("(geometric means over requests); a cell with no complete arm-run",
                       "(geometric means of ratios over request pairs).",
                       "each the ratio of two means over those responses "):
@@ -702,7 +715,7 @@ class TheTreeAsCommitted(unittest.TestCase):
                 (repo / "results" / run / "env.txt").write_text("x\n", encoding="utf-8")
             subprocess.run([*g, "add", "results"], check=True)
             subprocess.run([*g, "commit", "-qm", "two runs"], check=True)
-            with mock.patch.object(DS, "ROOT", repo):
+            with mock.patch.object(DS, "ROOT", repo), mock.patch.object(DS, "PENDING", ("R",)):
                 got = DS.committed_envs()
         self.assertEqual(got, [repo / "results" / "q1_20000101_000000" / "env.txt"])
 
@@ -717,7 +730,8 @@ class TheTreeAsCommitted(unittest.TestCase):
             for p in (ROOT / "results").iterdir():
                 if not re.fullmatch(r"r\d*_\d{8}_\d{6}", p.name):
                     (res / p.name).symlink_to(p)
-            with mock.patch.object(DS, "RES", res), mock.patch.object(QR, "ROOT", Path(d)):
+            with mock.patch.object(DS, "RES", res), mock.patch.object(QR, "ROOT", Path(d)), \
+                    mock.patch.object(DS, "PENDING", ("R",)):
                 graded, heat, vram = DS.graded_runs(), DS.heat.__wrapped__(), QR.vram_runs.__wrapped__()
                 run = res / "r1_20000101_000000"
                 (run / "sq1").mkdir(parents=True)
@@ -730,7 +744,11 @@ class TheTreeAsCommitted(unittest.TestCase):
                 except (OSError, SystemExit) as e:
                     self.fail(f"the heat read the pending run: {e}")
                 self.assertEqual(got, heat)
-                self.assertEqual(QR.vram_runs.__wrapped__(), vram)
+                try:
+                    got = QR.vram_runs.__wrapped__()
+                except SystemExit as e:
+                    self.fail(f"the temperature count read the pending run: {e}")
+                self.assertEqual(got, vram)
 
     def test_the_ancestry_is_of_the_committed_runs_alone(self):
         from unittest import mock
@@ -1236,6 +1254,75 @@ class TheTextsRefuse(unittest.TestCase):
         lv["P"]["flight_mtp"] = 800
         self.refused("later", lv, "Phase P's slots or its MTP requests in flight")
 
+    def test_phase_r_other_than_phase_p_in_flight(self):
+        for key, value in (("crashed", 1), ("flight_depths", {"1": 3200, "2": 800})):
+            with self.subTest(key=key):
+                lv = {k: dict(v) for k, v in DS.later().items()}
+                lv["R"][key] = value
+                self.refused("later", lv, "Phase R's MTP requests at depth 2 in flight are not Phase P's")
+
+    def test_phase_r_with_other_arms(self):
+        lv = {k: dict(v) for k, v in DS.later().items()}
+        lv["R"]["shapes"] = {x for x in lv["R"]["shapes"] if x[1] != 4}
+        self.refused("later", lv, "Phase R's arms are not no speculation, the old file at depth 1")
+
+    def test_phase_r_with_another_server(self):
+        lv = {k: dict(v) for k, v in DS.later().items()}
+        lv["R"]["table"] = {("qwen4", None)}
+        self.refused("later", lv, "Phase R's server settings are not the ones the text lists")
+
+    def test_a_server_with_another_count_of_warm_ups(self):
+        lv = {k: dict(v) for k, v in DS.later().items()}
+        lv["R"]["warmups"] = lv["R"]["warmups"] | {(4, 1)}
+        self.refused("later", lv, "did not answer one warm-up for each request in flight")
+
+    def test_a_later_server_with_other_flags_or_sampling(self):
+        for key, value, why in (("flags", {("999", "off")}, "with flash attention on"),
+                                ("sampling", (0.8, 42), "did not run at temperature 0 and seed 42")):
+            with self.subTest(key=key):
+                lv = {k: dict(v) for k, v in DS.later().items()}
+                lv["R"][key] = value
+                self.refused("later", lv, why)
+
+    def test_phase_rs_report_saying_otherwise(self):
+        rep = DS.R_REPORT.read_text(encoding="utf-8")
+        for old, new, why in (("| off | 800 | 792 |", "| off | 800 | 800 |", "Phase R's two heads gave the same text"),
+                              ("in flight the mean over sub-blocks of the log ratio of the full-load rates",
+                               "in flight the ratio of the pooled rates", "are not over arm-runs")):
+            with self.subTest(why=why), tempfile.TemporaryDirectory() as d:
+                self.assertIn(old, rep)
+                other = Path(d) / "report.md"
+                other.write_text(rep.replace(old, new), encoding="utf-8")
+                with mock.patch.object(DS, "R_REPORT", other), self.assertRaises(SystemExit) as e:
+                    DS.texts()
+                self.assertIn(why, str(e.exception))
+
+    def test_phase_r_deciding_another_setting(self):
+        rep = DS.R_REPORT.read_text(encoding="utf-8")
+        old = "- setting: new file, depth 2 (decided)"
+        self.assertEqual(rep.count(old), 3)
+        with tempfile.TemporaryDirectory() as d:
+            doctored = Path(d) / "r_report.md"
+            doctored.write_text(rep.replace(old, "- setting: old file, depth 1 (decided)", 1), encoding="utf-8")
+            DS.r_settings.cache_clear()
+            try:
+                with mock.patch.object(DS, "R_REPORT", doctored), self.assertRaises(SystemExit) as e:
+                    DS.r_settings()
+            finally:
+                DS.r_settings.cache_clear()
+        self.assertIn("does not decide the new file at depth 2 at its three conditions", str(e.exception))
+
+    def test_a_dated_part_reads_the_runs_of_its_date(self):
+        self.assertEqual(sorted(DS.by_phase()), sorted([*DS.by_phase(DS.APPENDIX_DATE), "R"]))
+        self.assertNotIn("R", DS.heat("2026-12-25")["runs"])
+        self.assertIn("Q", DS.heat("2026-12-25")["runs"])
+        self.assertEqual(sorted(DS.heat()["runs"]), sorted([*DS.heat("2026-12-25")["runs"], "R"]))
+        self.assertEqual(DS.offsets_read_zeroed(), [*DS.offsets_read_zeroed(DS.APPENDIX_DATE), "R"])
+        self.assertTrue(DS.existed("r1_20261227_091754", "2026-12-27"))
+        self.assertFalse(DS.existed("r1_20261227_091754", "2026-12-26"))
+        self.assertFalse(DS.existed("dry", "2026-12-27"))
+        self.assertTrue(DS.existed("dry", None))
+
     def test_a_qwen36_log_naming_an_effort(self):
         le = dict(DS.later_efforts())
         le[("N", "qwen36")] = le[("N", "qwen36")][:-1] + [frozenset({"high"})]
@@ -1268,7 +1355,9 @@ class TheTextsRefuse(unittest.TestCase):
         self.refused("server_builds", sb, "the builds by phase are not as the table says")
 
     def test_a_run_not_reading_its_offsets_back_at_zero(self):
-        self.refused("offsets_read_zeroed", ["G", "H", "M", "I", "J", "K", "N"], "the offsets read back at zero")
+        # the dated appendix takes the phases up to P; the steps to run a phase again name R too
+        self.refused("offsets_read_zeroed", ["G", "H", "M", "I", "J", "K", "N", "P", "R"], "the offsets read back at zero")
+        self.refused("offsets_read_zeroed", ["G", "H", "M", "I", "J", "K", "N", "P"], "the steps to run again name")
 
     def test_the_offsets_read_back_at_zero_are_the_runs_files(self):
         # read again here: both files of each run from Phase G on hold both offsets at 0, and no earlier run's do
@@ -1279,7 +1368,7 @@ class TheTextsRefuse(unittest.TestCase):
             zero = all("\ngraphics_clock_offset=0\n" in "\n" + t and "\nmemory_transfer_rate_offset=0\n" in "\n" + t
                        for t in texts)
             with self.subTest(phase=ph):
-                self.assertEqual(zero, ph in ("G", "H", "M", "I", "J", "K", "N", "P"))
+                self.assertEqual(zero, ph in ("G", "H", "M", "I", "J", "K", "N", "P", "R"))
                 self.assertEqual(zero, ph in DS.offsets_read_zeroed())
 
     def test_another_set_of_runs_recording_the_offsets(self):

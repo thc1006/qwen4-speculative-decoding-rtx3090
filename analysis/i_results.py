@@ -770,9 +770,10 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"every depth, and differed from Phase M's at depths {listed([str(n) for n in differ])}."),
         para(f"Later phases keep the {f['later'][1]} file at depth {f['later'][2]}, for {f['later'][3]}, on the "
              f"{f['later'][0]} build; {f['later'][4]}.",
-             "Requests of 65,536 tokens or more, and phases with thinking off or requests in flight, stay on the "
+             "Requests of 65,536 tokens or more, and phases with thinking off or requests in flight, stayed on the "
              f"{f['others'][0]} file at depth {f['others'][1]}, as Phase M decided; this run did not measure them.",
              MR.later_j(),
+             DS.r_moved(),
              "Questions 2 and 3 change nothing.",
              DS.later_build_sentence()),
         para("These rates were measured at stock clocks, so they are not comparable with Phases A to F.",

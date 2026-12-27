@@ -198,3 +198,10 @@ temperature 0, had no crash in its run (6,400 requests), and the run's kernel
 log holds no Xid line (PREREGISTRATION.md, "Phase Q results, 2026-12-25"). As
 with the phases before it, this does not show that the offsets caused the
 earlier crashes: it ran no arm with the offsets.
+
+Phase R, at stock clocks and the default `-ub`, on upstream 4897f0762 with
+Phase H's prompts, had no crash in its run (9,600 requests, 4,800 of them with
+MTP and two or four in flight), and the run's kernel log holds no Xid line
+(PREREGISTRATION.md, "Phase R results, 2026-12-27"). As with the phases before
+it, this does not show that the offsets caused the earlier crashes: it ran no
+arm with the offsets.
