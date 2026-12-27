@@ -744,7 +744,11 @@ class TheTreeAsCommitted(unittest.TestCase):
                 except (OSError, SystemExit) as e:
                     self.fail(f"the heat read the pending run: {e}")
                 self.assertEqual(got, heat)
-                self.assertEqual(QR.vram_runs.__wrapped__(), vram)
+                try:
+                    got = QR.vram_runs.__wrapped__()
+                except SystemExit as e:
+                    self.fail(f"the temperature count read the pending run: {e}")
+                self.assertEqual(got, vram)
 
     def test_the_ancestry_is_of_the_committed_runs_alone(self):
         from unittest import mock
