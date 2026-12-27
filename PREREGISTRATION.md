@@ -9508,3 +9508,20 @@ The attention kernels differ too (read in the source, not traced on the card). A
 - Tests that loop over all twelve arms, and each new guard with a mutation in `tests/mutate.py` that the suite kills.
 
 **Not in this phase.** Thinking on at numbers in flight other than two and four; thinking off above one request in flight; depth 3; the old file at depth 2; sampling at a temperature other than 0; long prompts, and prompts other than Phase H's; responses past 2,048 tokens; the power limit; the clock offsets; Qwen3.6; the quality of the text beyond the described grading.
+
+### 2026-12-27: a start check of the earlier file
+
+The earlier file had not run on 4897f076248f, and in a run a server that fails
+to load is a crash. So after this section was committed, and before any Phase R
+run or load pilot, one server was started as the arm
+`spec-mtpe-n1-u4897f07-c4` starts it, with the registered argv and Phase P's
+recorded environment, changed to take the earlier file and to set
+`BENCH_R_RUN=on`. The clock offsets were zeroed for the check and restored
+after it. It was sent one prompt outside the study, and no speed was kept.
+
+The server loaded the earlier file with 4 slots of 16,384 tokens and no unified
+cache, and created the MTP draft context. The request completed with 53 tokens
+drafted and 42 accepted. The highest sampled GPU memory was 21,333 MiB. The
+server stopped cleanly and the kernel logged no Xid. The `tokenizer.` and
+`qwen4` header keys of the two files' first splits, the chat template among
+them, are identical.

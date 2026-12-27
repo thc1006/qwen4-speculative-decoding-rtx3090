@@ -98,6 +98,8 @@ class EveryReportIsItsScripts(unittest.TestCase):
         on_disk = {str(p.relative_to(ROOT)) for p in (ROOT / "analysis").glob("*.md")
                    if re.search(r"_(report|more|extra|dips|precision|predictions|reuse)_|crash_summary_|"
                                 r"_predictions_output", p.name)}
+        # a run report of a pending phase is listed when that phase's report adds the phase
+        on_disk = {r for r in on_disk if not DS.pending(Path(r).stem.split("_report_")[-1])}
         self.assertEqual(sorted(on_disk - listed), [])
         self.assertEqual(sorted(listed - on_disk), [])
 

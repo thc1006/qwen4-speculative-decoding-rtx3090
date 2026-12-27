@@ -1397,6 +1397,15 @@ if P_RUN and not N_BUILD:
     sys.exit("BENCH_P_RUN=on is Phase P's, on Phase N's build: it needs BENCH_N_BUILD=on")
 if P_RUN and MODEL2_SUFFIX:
     sys.exit("BENCH_P_RUN=on runs Qwen4's file alone: BENCH_MODEL2_SUFFIX and BENCH_ALT_MODEL2 are Phase N's")
+# Phase R (bench/R_HARNESS.md): Phase P's harness with a second model file, the old one as MODEL_TARGET and
+# the new one as BENCH_ALT_MODEL, which the -mtp1207 arms load, and the registered schedule of sub-blocks.
+# Its arms, schedule and collapse detector are analysis/r_predictions.py's.
+R_RUN = os.environ.get("BENCH_R_RUN", "").strip().lower()
+if R_RUN not in ("", "on", "off"):
+    sys.exit(f"BENCH_R_RUN={R_RUN!r} is not on or off")
+R_RUN = R_RUN == "on"
+if R_RUN and not P_RUN:
+    sys.exit("BENCH_R_RUN=on is Phase R's, on Phase P's harness: it needs BENCH_P_RUN=on")
 # Phase Q (bench/Q_HARNESS.md, item 2): Phase N's build, argv and Qwen4 file, one request at a time with
 # resume, at each arm's own sampling: an arm's name is Phase N's Qwen4 arm with Phase Q's suffixes, outermost
 # first `-prob` (probabilistic drafts), `-s<N>` (the seed) and `-t1` (the file's default sampling), read by
@@ -3873,6 +3882,20 @@ def build_schedule(arms: list[str], repeats: int, mode: str) -> list[list[str]]:
     claimed balance. `cyclic` is that same rotation, named for what it is.
     """
     n = len(arms)
+    if R_RUN and mode != "williams" and repeats != 1:
+        # another order of several repeats would run unregistered rows under the manifest's registered sub-blocks
+        sys.exit(f"BENCH_R_RUN=on: more than one repeat is Phase R's square, BENCH_ORDER=williams, not "
+                 f"{mode} in {repeats}")
+    if mode == "williams" and R_RUN:
+        # Phase R's square: the registered sub-blocks (analysis/r_predictions.py `schedule`), the three of a
+        # super-block joined into one row, so a repeat is a sub-block of each condition and its index theirs.
+        # The exact arms are held here, not in r_problems: a retry's invocation runs one of them
+        R_ = _r_predictions()
+        if (arms, repeats, SCHEDULE_SEED) != (list(R_.ARMS), R_.SUB_BLOCKS, R_.SEED):
+            sys.exit(f"BENCH_R_RUN=on: the square is Phase R's {len(R_.ARMS)} arms in the order "
+                     f"{', '.join(R_.ARMS)}, in {R_.SUB_BLOCKS} sub-blocks with seed {R_.SEED}, not "
+                     f"{', '.join(arms)} in {repeats} with seed {SCHEDULE_SEED}")
+        return [[a for x in R_.schedule() if x["super"] == s for a in x["arms"]] for s in range(R_.SUPER_BLOCKS)]
     if mode == "williams" and Q_DESIGN:
         # Phase Q: the design's arms and rows; 8x6 runs the eight arms' square's first six rows, the square drawn
         # whole and checked balanced first, so the six rows are the registered square's
@@ -4916,6 +4939,28 @@ def _p_predictions():
     return _P_PRED
 
 
+def r_collapse_facts(arm: str, r: dict) -> dict:
+    """Phase R's detector (analysis/r_predictions.py `collapse`) on a response of `arm`, in Phase P's two
+    fields: the repeat rule's units run to 64 characters, and the acceptance rule applies from depth 2 alone."""
+    R_ = _r_predictions()
+    got = R_.collapse(r, R_.depth_of(arm))
+    rule = got[0] if got else None
+    return {"collapse": rule, "collapse_unit": R_.repeat_unit(R_.tail_of(r)) if rule == "repeat" else None}
+
+
+_R_PRED = None
+
+
+def _r_predictions():
+    """analysis/r_predictions.py, Phase R's arms, sub-blocks and detector, imported once when first needed."""
+    global _R_PRED
+    if _R_PRED is None:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
+        import r_predictions as _rp  # noqa: E402
+        _R_PRED = _rp
+    return _R_PRED
+
+
 _D_REPORT = None
 
 
@@ -5113,7 +5158,7 @@ def run_arm_p(arm: str, rep: int, results: list) -> dict:
                              offsets_zeroed=gate_clocks, crash_gate=CRASH_GATE, block=BLOCK, streamed=True,
                              since_ready_s=t_req0 - inst["ready_perf"])
                     if LOAD_PILOT:
-                        r.update(p_collapse_facts(r))
+                        r.update(r_collapse_facts(arm, r) if R_RUN else p_collapse_facts(r))
                     with lock:
                         rows.append(r)
                     if LOAD_PILOT:
@@ -5611,7 +5656,8 @@ P_NO_FLAGS = ("-kvu", "--kv-unified", "--kv-unified-per-slot")
 def p_problems(arms: list[str]) -> list[str]:
     """Phase P's settings (bench/P_HARNESS.md, item 2): Phase N's build and Qwen4 file, every request
     streamed on the h100 prompts, no resume, one pinned slot at one in flight and N slots at N, no unified
-    cache, each arm Phase N's Qwen4 arm with at most one Phase P suffix."""
+    cache, each arm Phase N's Qwen4 arm with at most one Phase P suffix. Under BENCH_R_RUN=on the one file
+    and the Qwen4 arm are Phase R's two files and twelve arms (`r_problems`); every other check stands."""
     out = []
     if not STREAM or PROMPT_SET_NAME != "h100":
         out.append("BENCH_P_RUN=on is Phase P's: BENCH_PROMPTS=h100 and BENCH_STREAM=on")
@@ -5624,13 +5670,13 @@ def p_problems(arms: list[str]) -> list[str]:
         out.append("BENCH_P_RUN=on sets thinking per arm (-think0), never for the run: BENCH_THINK=on")
     if os.path.realpath(ALT_SERVER) != os.path.realpath(SERVER):
         out.append(f"BENCH_P_RUN=on runs one build: LLAMA_SERVER_BIN={SERVER} is not BENCH_ALT_SERVER_BIN")
-    if os.path.realpath(ALT_MODEL) != os.path.realpath(TARGET):
+    if not R_RUN and os.path.realpath(ALT_MODEL) != os.path.realpath(TARGET):
         out.append("BENCH_P_RUN=on: MODEL_TARGET and BENCH_ALT_MODEL both name Qwen4's file")
     for a in arms:
         p = parse_arm(a)
         if p is None:
             continue
-        if not (p.get("alt_model") and p.get("alt_bin")):
+        if not R_RUN and not (p.get("alt_model") and p.get("alt_bin")):
             out.append(f"BENCH_P_RUN=on: {a} is not Phase N's Qwen4 arm (ending {BIN_SUFFIX}{MODEL_SUFFIX}) "
                        f"with a Phase P suffix")
         if not arm_is_streamed(a):
@@ -5656,6 +5702,54 @@ def p_problems(arms: list[str]) -> list[str]:
     if REQUEST_LIMITS != {"all": hang}:
         out.append(f"BENCH_P_RUN=on: a request unanswered within {hang} s while its server lives is a hang, so "
                    f"BENCH_REQUEST_LIMITS=all:{hang}, not {_LIMITS_RAW or 'unset'}")
+    if R_RUN:
+        out += r_problems(arms)
+    return out
+
+
+def r_old_arm(arm: str) -> bool:
+    """Whether the name is one of Phase R's three old-file arms, depth 1 at each condition."""
+    R_ = _r_predictions()
+    return arm in {R_.arm("old1", c) for c in R_.CONDITIONS}
+
+
+def r_file_problems() -> list[str]:
+    """Phase R's two files, where Phase P requires one: the old one, MODEL_TARGET, and the new one,
+    BENCH_ALT_MODEL, are two files of one name, each in two splits, and the second splits are one file
+    (one device and inode). Which file is which is their sha256's to say, which the driver checks."""
+    try:
+        old, new = target_files(TARGET), target_files(ALT_MODEL)
+        if os.path.samefile(old[0], new[0]):
+            return [f"BENCH_R_RUN=on: MODEL_TARGET is the old file and BENCH_ALT_MODEL the new one, and both "
+                    f"are one file, {old[0]}"]
+        out = []
+        if os.path.basename(old[0]) != os.path.basename(new[0]):
+            out.append(f"BENCH_R_RUN=on: the old and new files do not share a file name: {old[0]} and {new[0]}")
+        if not (len(old) == len(new) == 2 and os.path.samefile(old[1], new[1])):
+            out.append("BENCH_R_RUN=on: the new file's second split is not the old file's second split (one "
+                       "device and inode)")
+        return out
+    except (SystemExit, OSError) as e:  # target_files exits on a missing split
+        return [f"BENCH_R_RUN=on: the old and new files cannot be compared: {e}"]
+
+
+def r_problems(arms: list[str]) -> list[str]:
+    """Phase R's refusals (bench/R_HARNESS.md), in place of Phase P's one file and Qwen4 arm: the two files;
+    each arm one of the twelve, the old-file arms on MODEL_TARGET and every other on BENCH_ALT_MODEL; and no
+    thinking-on arm with one request in flight."""
+    R_ = _r_predictions()
+    out = r_file_problems()
+    for a in arms:
+        if parse_arm(a) is None:
+            continue
+        if a not in R_.ARMS:
+            out.append(f"BENCH_R_RUN=on: {a} is not one of Phase R's {len(R_.ARMS)} arms")
+        elif arm_target(a) != (TARGET if r_old_arm(a) else ALT_MODEL):
+            out.append(f"BENCH_R_RUN=on: {a} would load {arm_target(a)}; an old-file arm loads MODEL_TARGET, "
+                       f"every other arm BENCH_ALT_MODEL")
+        if arm_thinks(a) and arm_concurrency(a) == 1:
+            out.append(f"BENCH_R_RUN=on: {a} would think with one request in flight; Phase R runs thinking on "
+                       f"only at two and four in flight")
     return out
 
 
@@ -6039,8 +6133,13 @@ def i_problems(arms: list[str]) -> list[str]:
     # the revision of 2026-12-12: every arm loads the new file (bench/I_HARNESS.md, R2)
     old_file = sorted(a for a in arms if MODEL_SUFFIX and parse_arm(a) and not parse_arm(a).get("alt_model")
                       and not arm_is_model2(a))
+    only = "runs the new file alone"
+    if R_RUN:
+        # Phase R streams its three old-file arms on MODEL_TARGET (`r_problems` holds every arm to its file)
+        old_file = [a for a in old_file if not r_old_arm(a)]
+        only = "and BENCH_R_RUN=on loads the old file in Phase R's old-file arms alone"
     if old_file:
-        out.append(f"BENCH_STREAM=on with BENCH_MODEL_SUFFIX runs the new file alone: {', '.join(old_file)} would "
+        out.append(f"BENCH_STREAM=on with BENCH_MODEL_SUFFIX {only}: {', '.join(old_file)} would "
                    f"load MODEL_TARGET")
     return out
 
@@ -6473,6 +6572,8 @@ def main() -> None:
             "pilot_set": G_PILOT_SET or None, "request_limits": REQUEST_LIMITS,
             "request_timeout_s": REQUEST_TIMEOUT_DEFAULT if LOAD_PILOT else None}
            if P_RUN else {}),
+        # Phase R: the registered sub-blocks, each with the arm before its first (bench/R_HARNESS.md)
+        **({"r_run": True, "r_sub_blocks": _r_predictions().schedule()} if R_RUN else {}),
         # Phase I: which arms stream, what every request adds, and where the client ran
         **({"stream": True, "nostream_suffix": NOSTREAM_SUFFIX or None,
             "arm_streamed": {a: arm_is_streamed(a) for a in arms},
@@ -6496,6 +6597,10 @@ def main() -> None:
                         "every position exactly once AND every arm preceded by "
                         "every other exactly once within a repeat",
         }[ORDER_MODE],
+        # Phase R's square is not that: the balance is within a condition's sub-blocks
+        **({"ordering": "Phase R's sub-blocks: one repeat is a super-block, one Williams-square row of each "
+                        "condition's four arms; balanced within each condition's sub-blocks, not within a repeat"}
+           if R_RUN and ORDER_MODE == "williams" else {}),
         "gpu_fields": GPU_FIELDS,
         "nvidia_smi": nvidia_smi(),
     }
