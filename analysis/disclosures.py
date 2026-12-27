@@ -1779,6 +1779,7 @@ REPORTS = [
     ("analysis/q_more_q1_20261224_162816.md", "analysis/q_more.py results/q1_20261224_162816"),
     ("analysis/r_predictions_output.md", "analysis/r_predictions.py"),
     ("analysis/r_report_r1_20261227_091754.md", "analysis/r_report.py results/r1_20261227_091754"),
+    ("analysis/s_predictions_output.md", "analysis/s_predictions.py"),
 ]
 
 

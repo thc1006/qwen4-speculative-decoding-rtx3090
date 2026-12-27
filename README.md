@@ -274,6 +274,8 @@ llama.cpp's code: MIT, The ggml authors ([notice](LICENSES/llama.cpp-MIT.txt)).
 The books in `bench/g_sources/` are Project Gutenberg eBooks, with their
 licence in each file. MT-Bench's question file in `bench/prompts/`:
 Apache-2.0, from FastChat ([source note](bench/prompts/MT_BENCH_SOURCE.txt)).
-Phase H's prompts in `bench/prompts/h_prompts.jsonl`: CC BY-SA 3.0 for the
-lines from databricks-dolly-15k, MIT for those from GSM8K and HumanEval
-([source note](bench/prompts/H_PROMPTS_SOURCE.txt)).
+Phase H's prompts in `bench/prompts/h_prompts.jsonl` and Phase S's in
+`bench/prompts/s_prompts.jsonl`: CC BY-SA 3.0 for the lines from
+databricks-dolly-15k, MIT for those from GSM8K and HumanEval (source notes
+for [H](bench/prompts/H_PROMPTS_SOURCE.txt) and
+[S](bench/prompts/S_PROMPTS_SOURCE.txt)).
