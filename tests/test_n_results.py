@@ -25,6 +25,7 @@ import k_results as KRS  # noqa: E402
 sys.path.insert(0, str(ROOT / "bench"))
 import n_builds as NB  # noqa: E402
 import disclosures as DS  # noqa: E402
+import r_results as RRS  # noqa: E402
 import n_predictions as NP  # noqa: E402
 import n_report as NR  # noqa: E402
 import n_results as NRS  # noqa: E402
@@ -331,7 +332,7 @@ class TheTexts(unittest.TestCase):
         import q_results as QR
         for block in (list(self.t.values()) + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values())
                       + list(QR.texts(ROOT / "results" / "q1_20261224_162816").values())
-                      + list(DS.texts().values()) + [jt["README.md, not covered: sessions"],
+                      + list(DS.texts().values()) + list(RRS.texts().values()) + [jt["README.md, not covered: sessions"],
                                                      mt["README.md, not covered: build and weights"],
                                                      mt["README.md, the weights row"]]):
             text = text.replace(block, "")

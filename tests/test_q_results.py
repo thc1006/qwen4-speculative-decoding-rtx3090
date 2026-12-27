@@ -17,6 +17,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import q_results as QR  # noqa: E402
+import r_results as RRS  # noqa: E402
 
 RUN = ROOT / "results" / "q1_20261224_162816"
 REPORT = (ROOT / "analysis" / f"q_report_{RUN.name}.md").read_text(encoding="utf-8")
@@ -175,11 +176,15 @@ class TheTexts(unittest.TestCase):
         results = "\n\n" + self.t["PREREGISTRATION.md, the results"] + "\n\n## Phase R: "
         self.assertIn(results, doc("PREREGISTRATION.md"))
         section = self.t["README.md, the Phase Q section"]
-        self.assertIn(section + "\n\n## The crashes\n", readme)
+        r_section = RRS.texts()["README.md, the Phase R section"]
+        self.assertIn(section + "\n\n" + r_section + "\n\n## The crashes\n", readme)
         self.assertLess(readme.index("\n### P: "), readme.index(section))
         self.assertLess(readme.index(section), readme.index("\n## The crashes\n"))
-        self.assertIn(self.t["README.md, what it found, Phase Q"] + "\n- **MTP changed the generated text", readme)
-        self.assertIn(self.t["README.md, the row of phases, Phase Q"] + "\n\n<a id=\"phase-l1\">", readme)
+        rt = RRS.texts()
+        self.assertIn(self.t["README.md, what it found, Phase Q"] + "\n" + rt["README.md, what it found, Phase R"]
+                      + "\n- **MTP changed the generated text", readme)
+        self.assertIn(self.t["README.md, the row of phases, Phase Q"] + "\n"
+                      + rt["README.md, the row of phases, Phase R"] + "\n\n<a id=\"phase-l1\">", readme)
 
     def test_the_script_prints_each_text(self):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "q_results.py"), str(RUN.relative_to(ROOT))],

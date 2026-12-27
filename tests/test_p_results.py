@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 sys.path.insert(0, str(ROOT / "bench"))
 import disclosures as DS  # noqa: E402
+import r_results as RRS  # noqa: E402
 import n_results as NRS  # noqa: E402
 import p_predictions as PP  # noqa: E402
 import p_report as PR  # noqa: E402
@@ -624,11 +625,14 @@ class TheTexts(unittest.TestCase):
         import q_results as QR
         text, t, nt = readme(), texts(), NRS.texts(N_RUN)
         qt = QR.texts(ROOT / "results" / "q1_20261224_162816")
+        rt = RRS.texts()
         self.assertEqual(text.count(nt["README.md, the row of phases"] + "\n" + t["README.md, the row of phases"]
-                                    + "\n" + qt["README.md, the row of phases, Phase Q"] + "\n\n"), 1)
+                                    + "\n" + qt["README.md, the row of phases, Phase Q"] + "\n"
+                                    + rt["README.md, the row of phases, Phase R"] + "\n\n"), 1)
         self.assertEqual(text.count(nt["README.md, what it found"] + "\n" + t["README.md, what it found"] + "\n- "), 1)
         self.assertEqual(text.count(nt["README.md, the Phase N section"] + "\n\n" + t["README.md, the Phase P section"]
-                                    + "\n\n" + qt["README.md, the Phase Q section"] + "\n\n## The crashes\n"), 1)
+                                    + "\n\n" + qt["README.md, the Phase Q section"] + "\n\n"
+                                    + rt["README.md, the Phase R section"] + "\n\n## The crashes\n"), 1)
         self.assertEqual(len(t), 4)
 
     def test_no_other_readme_part_names_phase_p(self):
@@ -638,7 +642,7 @@ class TheTexts(unittest.TestCase):
         import j_results as JRS
         import k_results as KRS
         kt, jt = KRS.texts(ROOT / "results" / "k1_20261214_155230"), JRS.texts(ROOT / "results" / "j1_20261213_055404")
-        for block in (list(texts().values()) + list(DS.texts().values()) + list(SUM.texts().values())
+        for block in (list(texts().values()) + list(DS.texts().values()) + list(SUM.texts().values()) + list(RRS.texts().values())
                       + [kt["README.md, the crashes"], kt["README.md, not covered: prompts"], kt["README.md, the status"],
                          jt["README.md, not covered: sessions"]]):
             text = text.replace(block, "")

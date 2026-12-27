@@ -61,7 +61,7 @@ PHASES_WITH_K = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+K\b")
 # and with the README's What to run section, taken out as a printed part, and the sentences corrected
 # outside the printed parts
 README_OUTSIDE_SHA = "c260c5fdc3eda73b4a05cbb88d1ecddebcaab7f290ba8cfed935aa035e88aa30"
-XID_OUTSIDE_SHA = "3a768a40d7c926b83114b6eea1a14e175212589987c5228b0d1c24eb7dbe171b"
+XID_OUTSIDE_SHA = "ccf4f995df48bb54f4aae58ef3f75d1a5a41d17ecbb6a5e7b4acc800dd785ce2"
 # four-decimal figures of Phase K's report that the README states for other phases
 ELSEWHERE = ("0.7329", "0.8326", "0.9273", "0.9432", "0.9949", "0.9966", "0.9988", "0.9996", "1.0003",
              "1.0063", "1.0117", "1.3073")
@@ -696,12 +696,14 @@ class TheLaterPhases(unittest.TestCase):
             self.assertEqual(zeroed, {"2130,9751"}, run)
 
     def test_the_status_date_is_the_latest_results(self):
-        # Phase R's results are its report: the day of its run is the latest
         self.assertEqual(KRS.latest_date(), "2026-12-27")
-        self.assertIn("\n### Phase Q results, 2026-12-25\n", (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8"))
+        self.assertIn("\n### Phase R results, 2026-12-27\n", (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8"))
         self.assertTrue(KRS.texts(RUN)["README.md, the status"].startswith("**Status, 2026-12-27:**"))
+        # the results heading gives the date without Phase R's run, and a run later than every heading counts too
         with mock.patch.object(KRS.DS, "RUN_OF", {k: v for k, v in KRS.DS.RUN_OF.items() if k != "R"}):
-            self.assertEqual(KRS.latest_date(), "2026-12-25")
+            self.assertEqual(KRS.latest_date(), "2026-12-27")
+        with mock.patch.object(KRS.DS, "RUN_OF", {**KRS.DS.RUN_OF, "S": "s1_20261229_000000"}):
+            self.assertEqual(KRS.latest_date(), "2026-12-29")
 
     def test_the_counts_of_n_and_p_in_the_crash_parts(self):
         t = KRS.texts(RUN)
