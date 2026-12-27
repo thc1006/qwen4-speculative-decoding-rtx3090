@@ -463,8 +463,8 @@ def section(v: dict) -> str:
       f"its lower end is above {WORTH_IT}. L, depth 1 over depth 2, and U, depth 2 over depth 3, four comparisons "
       f"each, one a condition, with m = 4 fixed: each at {pct(1 - (1 - N_LEVEL) / 2)} % one-sided (the ends of "
       f"the two-sided {pct(N_LEVEL)} % interval). Shown more than 2 % slower when the upper end lies below "
-      f"{NEAR}. Where the lower end lies above {NEAR}, the report says the first of the two is shown within 2 % "
-      "of the second (described, not judged).")
+      f"{NEAR}. Where the lower end lies above {NEAR}, the report says the first of the two is shown not more "
+      "than 2 % slower than the second (described, not judged).")
     p()
     p("**Decision.** At each condition, Phase A's preference for the smaller depth is applied to the three depths "
       "on these prompts, each compared with the next one only: the smallest eligible depth that is not shown more "
@@ -475,8 +475,8 @@ def section(v: dict) -> str:
       "want of prompts or sub-blocks or through the known negative. There is none at any condition when no "
       "verdicts are computed or the known negative fails or is not judged.")
     p()
-    p("The README's depth 2 is **borne out** at a condition when the rule gives depth 2 there, L was judged, and U "
-      "was judged and does not show depth 2 more than 2 % slower than depth 3. The README then says so, and "
+    p("The README's depth 2 is **borne out** at a condition when the rule gives depth 2 there, neither depth 1 nor "
+      "depth 3 fails the crash rule, L was judged, and U was judged and does not show depth 2 more than 2 % slower than depth 3. The README then says so, and "
       "whether depth 2 was shown not more than 2 % slower than depth 3. Where there is a decision and it does not "
       "bear depth 2 out, the README keeps its setting, says beside it that prompts not used to choose it did not "
       "bear it out, and gives what they showed, naming any depth that failed the crash rule. Where there is no "
@@ -523,7 +523,8 @@ def section(v: dict) -> str:
       f"direction, or that depth 2 is borne out, is predicted only where that outcome has probability at least {VERDICT_P} "
       "for every stand-in and both signs of s. The new prompts may differ from Phase H's in ways this derivation "
       "does not hold: that is what the phase tests. The stand-ins from Phase R count every sub-block, those its "
-      "collapse rule removed included, so they differ from its report in the third decimal.")
+      "collapse rule removed included, so some of them at two and four in flight differ from its report in the "
+      "third or fourth decimal.")
     p()
     for i, t in enumerate(predictions(v), 1):
         p(f"{i}. {t}")
