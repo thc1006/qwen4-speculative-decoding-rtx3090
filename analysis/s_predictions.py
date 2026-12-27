@@ -113,8 +113,8 @@ def schedule(seed: int = SEED) -> list[dict]:
 def family_e(m: float | None, se: float | None = None, df: float | None = None) -> dict:
     """A depth over its condition's no speculation, on the log scale: faster, and eligible."""
     out = R._family(m, se, df, E_LEVEL)
-    out["faster"] = out["judged"] and out["lo"] > 0
-    out["eligible"] = out["judged"] and out["lo"] > math.log(WORTH_IT)
+    out["faster"] = out["lo"] > 0 if out["judged"] else None
+    out["eligible"] = out["lo"] > math.log(WORTH_IT) if out["judged"] else None
     return out
 
 
@@ -122,8 +122,8 @@ def family_n(m: float | None, se: float | None = None, df: float | None = None) 
     """Families L and U, a depth over the next one: shown more than 2 % slower; and, described, shown not
     more than 2 % slower."""
     out = R._family(m, se, df, N_LEVEL)
-    out["shown"] = out["judged"] and out["hi"] < math.log(NEAR)
-    out["within"] = out["judged"] and out["lo"] > math.log(NEAR)
+    out["shown"] = out["hi"] < math.log(NEAR) if out["judged"] else None
+    out["within"] = out["lo"] > math.log(NEAR) if out["judged"] else None
     return out
 
 
@@ -139,19 +139,21 @@ def chosen(eligible: dict[int, bool], slower: dict[int, bool | None]) -> int:
 
 def decision(kn_holds: bool | None, eligible: dict[int, bool | None], slower: dict[int, bool | None],
              failing: frozenset = frozenset()) -> dict:
-    """One condition: the depth the rule gives, and whether the README's depth 2 is kept there. `eligible[d]` is
-    family E's verdict, None if not judged; `slower[d]` is L's or U's, None if not judged; `failing` holds the
-    depths, 0 for no speculation, whose arm fails the crash rule. No decision for want of data: nothing the rule
-    reads may be missing unless its arm fails the crash rule."""
-    none = {"depth": None, "kept": None}
-    if not kn_holds or 0 in failing:
+    """One condition: the depth the rule gives, and whether it bears the README's depth 2 out. `eligible[d]` is
+    family E's "eligible" and `slower[d]` L's or U's "shown", each None if not judged; `failing` holds the depths
+    whose arm fails the crash rule, which are not eligible and whose comparisons are not read. Nothing else the
+    rule reads may be missing: that is no decision."""
+    none = {"depth": None, "borne_out": None}
+    if not kn_holds:
         return none
     if any(eligible.get(d) is None and d not in failing for d in DEPTHS):
         return none
     if any(slower.get(d) is None and not {d, d + 1} & failing for d in (1, 2)):
         return none
+    eligible = {d: d not in failing and eligible.get(d) for d in DEPTHS}
+    slower = {d: None if {d, d + 1} & failing else slower.get(d) for d in (1, 2)}
     depth = chosen(eligible, slower)
-    return {"depth": depth, "kept": depth == 2 and slower.get(1) is not None and slower.get(2) is False}
+    return {"depth": depth, "borne_out": depth == 2 and slower[1] is not None and slower[2] is False}
 
 
 # ------------------------------------------------------------------ the records ----
@@ -360,11 +362,11 @@ def predictions(v: dict) -> list[str]:
         f"{said} with thinking on at one request in flight ({near}); not predicted at the other three conditions."
         if said else "no verdict is predicted at any condition. With thinking on at one request in flight "
         f"the estimate is predicted to round within {rg((2, 3, 'on'))}."))
-    kept = said == "not shown more than 2 % slower" and "on" in shown and (
+    borne = said == "not shown more than 2 % slower" and "on" in shown and (
         (1 - v["prob"][(1, 2, "on")]["shown"]) + (1 - u["not shown"]) <= 1 - VERDICT_P)
-    out.append("Depth 2 is kept with thinking on at one request in flight; for no other condition is that "
-               "predicted, since each turns on depth 3, which no run has measured there." if kept else
-               "For no condition is it predicted that depth 2 is kept: each turns on depth 3, which no run has "
+    out.append("Depth 2 is borne out with thinking on at one request in flight; for no other condition is that "
+               "predicted, since each turns on depth 3, which no run has measured there." if borne else
+               "For no condition is it predicted that depth 2 is borne out: each turns on depth 3, which no run has "
                "measured with thinking off or in flight, and with thinking on the stand-ins do not all put the "
                f"probability that depth 2 is not shown more than 2 % slower than depth 3 at {VERDICT_P} or more.")
     return out
@@ -468,30 +470,31 @@ def section(v: dict) -> str:
       "on these prompts, each compared with the next one only: the smallest eligible depth that is not shown more "
       "than 2 % slower than an eligible next one; no speculation if no depth is eligible. Depth 1 is not judged "
       "against depth 3. An arm that fails the crash rule is not eligible, and a comparison with it reads as not "
-      "shown. There is no decision at a condition where the arm without speculation fails the crash rule; where a "
-      "depth that does not fail it is not judged against no speculation, or L or U between two arms that do not "
-      "fail it is not judged, for want of prompts or sub-blocks or through the known negative; and at no "
-      "condition where no verdicts are computed or the known negative fails or is not judged.")
+      "shown. There is no decision at a condition where a depth that does not fail the crash rule is not judged "
+      "against no speculation, or where L or U between two arms that do not fail it is not judged, whether for "
+      "want of prompts or sub-blocks or through the known negative. There is none at any condition when no "
+      "verdicts are computed or the known negative fails or is not judged.")
     p()
-    p("The README's depth 2 is **kept** at a condition when the rule gives depth 2 there, L was judged, and U was "
-      "judged and does not show depth 2 more than 2 % slower than depth 3. The README then says so, and whether "
-      "depth 2 was shown not more than 2 % slower. Anywhere else it keeps its setting all the same, says beside "
-      "it that prompts not used to choose it did not bear it out, and gives what they showed. This phase changes "
-      "no setting by itself: a setting chosen from these prompts would again be chosen on the prompts that judge "
-      "it.")
+    p("The README's depth 2 is **borne out** at a condition when the rule gives depth 2 there, L was judged, and U "
+      "was judged and does not show depth 2 more than 2 % slower than depth 3. The README then says so, and "
+      "whether depth 2 was shown not more than 2 % slower than depth 3. Where there is a decision and it does not "
+      "bear depth 2 out, the README keeps its setting, says beside it that prompts not used to choose it did not "
+      "bear it out, and gives what they showed, naming any depth that failed the crash rule. Where there is no "
+      "decision, it keeps its setting and says the new prompts did not decide it there. This phase changes no "
+      "setting by itself: a setting chosen from these prompts would again be chosen on the prompts that judge it.")
     p()
     p("**No verdicts, stopped runs, reruns and activity.** Phase R's paragraphs of those names apply, with "
       "`analysis/s_report.py`, this phase's arms, files and load pilot, and `ACTIVITY.txt` written before the "
-      "report first prints a run's verdicts.")
+      "report first prints a run's report.")
     p()
-    p("**Scoring.** Each range and direction in the numbered list, and a kept setting if one is predicted, is "
-      "scored on its own. A range holds when the comparison's estimate, rounded half up to two decimals, lies "
-      "within it, ends included; a direction holds when the verdict is it; a kept setting holds when the "
-      "condition's decision keeps depth 2. The first prediction holds or fails as the known negative does, and is "
+    p("**Scoring.** Each range and direction in the numbered list, and a prediction that depth 2 is borne out if "
+      "there is one, is scored on its own. A range holds when the comparison's estimate, rounded half up to two "
+      "decimals, lies within it, ends included; a direction holds when the verdict is it; a prediction that depth "
+      "2 is borne out holds when the condition's decision bears it out. The first prediction holds or fails as the known negative does, and is "
       "not scored when it is not judged or the run's build, file, prompts, design or manifest settings are not the "
       "registered ones. No other is scored when no verdicts are computed or the known negative fails or is not "
       "judged; nor a range or direction when its comparison is not judged or uses an arm that fails the crash "
-      "rule; nor a kept setting where there is no decision at its condition.")
+      "rule; nor a prediction that depth 2 is borne out where there is no decision at its condition.")
     p()
     p("**Load pilot.** Before the run, `D_PILOT=load-s1`, with the offsets at 0, starts each of the sixteen arms "
       "once with the run's argv and request bodies, warms it up and sends the first two prompts of Phase H's "
@@ -507,17 +510,17 @@ def section(v: dict) -> str:
     a_condition = 2 * one_side + len(DEPTHS) * (1 - E_LEVEL) / 2
     p("**Error rates.** At a condition L and U can each err in the direction tested, and E over its three arms in "
       f"the direction of a gain: at the nominal levels at most {100 * a_condition:.3f} % a condition and "
-      f"{100 * len(CONDITIONS) * a_condition:.1f} % over the four, by the union bound. Keeping depth 2 is not a "
-      "test that it is the best of the three: it says depth 1 was shown more "
+      f"{100 * len(CONDITIONS) * a_condition:.1f} % over the four, by the union bound. Bearing depth 2 out is "
+      "not finding it the best of the three: it says depth 1 was shown more "
       "than 2 % slower, or is not eligible, and depth 2 was not shown more than 2 % slower than depth 3.")
     p()
     p("**Predictions.** From `analysis/s_predictions.py`, a derivation and not evidence; the numbered list below is "
       "printed there word for word. Each range is exp(ln g +- (1.96 sd + s)) spanning every stand-in the output "
-      "lists, where sd holds the spread of another 100 prompts of the same kinds (in flight, from each request's "
-      "own decode rate) and each run's block term, every stand-in ran at temperature 0, and s "
+      "lists, each of which ran at temperature 0. Here sd holds the spread of another 100 prompts of the same kinds "
+      "(in flight, from each request's own decode rate) and each run's block term. s "
       f"is {v['allow']['session']:.4f} for another session on this build (Phase N against Phase P), plus "
       f"ln {v['allow']['build_ratio']:.5f} = {v['allow']['build']:.4f} for a stand-in from the #33778 build. A "
-      f"direction or a kept setting is predicted only where the same outcome has probability at least {VERDICT_P} "
+      f"direction, or that depth 2 is borne out, is predicted only where that outcome has probability at least {VERDICT_P} "
       "for every stand-in and both signs of s. The new prompts may differ from Phase H's in ways this derivation "
       "does not hold: that is what the phase tests. The stand-ins from Phase R count every sub-block, those its "
       "collapse rule removed included, so they differ from its report in the third decimal.")
@@ -530,17 +533,17 @@ def section(v: dict) -> str:
     p("**Size and precision.** With one request in flight and thinking on, the upper end of U's interval lies "
       f"about {100 * (math.exp(half) - 1):.1f} % above its estimate. From Phase N's spread the probability of "
       f"\"shown\" is {power[0.97]:.2f} where depth 2 truly runs at 0.97 of depth 3's rate and {power[0.96]:.2f} at "
-      "0.96; the output lists it over more true ratios. Keeping depth 2 at that condition therefore excludes with "
-      "good probability a loss of 4 % or more against depth 3, and not a smaller one. No run has measured depth 3 "
-      "at the other three conditions, so their power is not computed. Family F has no term for the choice of "
-      "prompts: its verdicts at two and four in flight are about these 100 prompts, and only the ranges above "
-      "allow for another 100.")
+      "0.96; the output lists it over more true ratios. So where depth 2 is borne out at that condition, a loss "
+      "of 4 % or more against depth 3 would probably have been shown, and a smaller one need not have been. No run has measured "
+      "depth 3 at the other three conditions, so their power is not computed. The in-flight estimator (Phase P's "
+      "family F) has no term for the choice of prompts: its verdicts at two and four in flight are about these "
+      "100 prompts, and only the ranges above allow for another 100.")
     p()
     p(f"**Cost.** The arm-runs take about {hours:.1f} h, from Phase N's and Phase R's arm-run times, depth 1 with "
       "thinking on timed by Phase I's ratio and depth 3 elsewhere as depth 2. Phase R's two preflights took "
       f"{pre['pilot']:.0f} and {pre['run']:.0f} min. An overrun runs to completion.")
     p()
-    p("**Described, not judged.** Every ratio beside the same ratio on Phase H's prompts from the runs above, at "
+    p("**Described, not judged.** Every ratio beside the same ratio on Phase H's prompts from Phases M, I, N and R, at "
       "two and four in flight with and without the sub-blocks the collapse rule removes; each ratio by kind; acceptance by draft position; tokens a step and step cost at one in flight; the share of "
       "prompts on which each depth was fastest; peak memory; clocks and power in decode windows; crashes by arm, "
       "class and server instance; every Xid line; and Phase N's grading of GSM8K and HumanEval for all sixteen "
