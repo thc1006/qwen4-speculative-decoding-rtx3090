@@ -141,11 +141,8 @@ def constants() -> dict:
 
 
 # ---------------------------------------------------------------- the files ----
-def files(text: str | None = None) -> list[tuple[str, str, str, int]]:
-    """The new file's two splits: bench/r_plan.py's rows of it, held as it holds them, and Phase S's section's
-    sentences naming that file and that build."""
-    text = text if text is not None else PREREG.read_text(encoding="utf-8")
-    rows = RPL.files(text)
+def section_problem(text: str) -> None:
+    """Refused unless Phase S's section's sentences name Phase R's new file and Phase N's build."""
     new = RPL.said(text)
     sec = RPL.section(text, HEADING)
     got = RPL.once(MODEL_SENTENCE, sec, "Phase S's sentence naming the model file")
@@ -155,12 +152,23 @@ def files(text: str | None = None) -> list[tuple[str, str, str, int]]:
     commit = RPL.once(BUILD_SENTENCE, sec, "Phase S's sentence naming the build")
     if commit != NP.BUILD_COMMIT:
         raise Refused(f"Phase S's section names the build {commit}, not Phase N's {NP.BUILD_COMMIT}")
+
+
+def files(text: str | None = None) -> list[tuple[str, str, str, int]]:
+    """The new file's two splits: bench/r_plan.py's rows of it, held as it holds them, and Phase S's section's
+    sentences naming that file and that build."""
+    text = text if text is not None else PREREG.read_text(encoding="utf-8")
+    rows = RPL.files(text)
+    section_problem(text)
     return [r for r in rows if r[0] in MODELS]
 
 
 def model_path(text: str | None = None) -> str:
-    """The new file's first split, relative to the repository: what every arm loads."""
-    return {model: path for model, path, _, _ in files(text)}["qwen4"]
+    """The new file's first split, relative to the repository: what every arm loads. Phase S's section's
+    sentences checked; the file's sha256 and size and the build's record are `files`'."""
+    text = text if text is not None else PREREG.read_text(encoding="utf-8")
+    section_problem(text)
+    return RPL.model_paths(text)[1]
 
 
 # ---------------------------------------------------------------- the pilot ----

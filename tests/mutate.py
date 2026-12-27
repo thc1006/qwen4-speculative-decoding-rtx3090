@@ -20738,6 +20738,12 @@ MUTATIONS += [
     ("SLN13 a registration without Phase N's record ends in a traceback", _SLN,
      '    except (R.Refused, NB.RecordError) as e:\n', '    except (R.Refused,) as e:\n',
      _SLNF + 'test_the_command_refuses_a_registration_without_phase_ns_record'),
+    ("SLN14 the model path skips Phase S's sentences", _SLN,
+     '    section_problem(text)\n    return RPL.model_paths(text)[1]\n', '    return RPL.model_paths(text)[1]\n',
+     'tests.test_s_argv.TheCheck.test_an_arm_the_runner_does_not_know_and_a_section_that_names_another_file'),
+    ("SLN15 the model path is the old file's", _SLN,
+     '    return RPL.model_paths(text)[1]\n', '    return RPL.model_paths(text)[0]\n',
+     'tests.test_s_argv.TheCheck.test_the_sixteen_arms_pass'),
 ]
 
 # Phase S's harness: the runner (bench/retest_runner.py)
@@ -20841,6 +20847,59 @@ MUTATIONS += [
     ("SGN8 the shared command line writes n_grade.json", 'analysis/n_grade.py',
      'os.replace(tmp, run_dir / verdict)', 'os.replace(tmp, run_dir / VERDICT)',
      _SGNT + 'TheCommand.test_a_finished_run_is_graded_into_s_grade_json'),
+]
+
+# bench/d_argv_check.py --s1
+_SAC = 'bench/d_argv_check.py'
+_SACA, _SACC = 'tests.test_s_argv.TheRegisteredArgv.', 'tests.test_s_argv.TheCheck.'
+MUTATIONS += [
+    ("SAC1 the depth-1 and depth-3 arms run depth 2", _SAC,
+     'out[S.arm(d, c)] = NP.depth_argv(p[S.arm(2, c)], d)', 'out[S.arm(d, c)] = list(p[S.arm(2, c)])',
+     _SACA + 'test_each_of_the_sixteen_arms'),
+    ("SAC2 the baseline is held to depth 2's argv", _SAC,
+     'out[S.arm(0, c)] = p[S.arm(0, c)]', 'out[S.arm(0, c)] = p[S.arm(2, c)]',
+     _SACA + 'test_each_of_the_sixteen_arms'),
+    ("SAC3 --s1 checks any arms", _SAC, '    if sorted(arms) != sorted(S.ARMS):\n', '    if False:\n',
+     _SACC + 'test_another_set_of_arms_is_refused'),
+    ("SAC4 --s1 does not ask for BENCH_S_RUN", _SAC, '    if not (runner.S_RUN and runner.P_RUN and ',
+     '    if not (runner.P_RUN and ', _SACC + 'test_another_environment_is_refused'),
+    ("SAC5 an arm may load any file", _SAC,
+     'if not i or got[i:i + 2] != ["-m", target] or os.path.realpath(target) != os.path.realpath(want_file):',
+     'if not i or got[i:i + 2] != ["-m", target]:', _SACC + 'test_each_arm_must_load_the_new_file'),
+    ("SAC6 the argv's -m need not be the arm's file", _SAC, 'got[i:i + 2] != ["-m", target] or ', '',
+     _SACC + 'test_an_m_that_is_not_the_arms_file_and_another_binary'),
+    ("SAC7 the flags are not compared", _SAC,
+     '        if registered[arm] != flags:\n            bad += 1\n            print(f"{arm}: the runner would '
+     'start, after its binary,\\n  {flags}\\nand Phase S',
+     '        if False:\n            bad += 1\n            print(f"{arm}: the runner would start, after its '
+     'binary,\\n  {flags}\\nand Phase S',
+     _SACC + 'test_each_flag_the_section_does_not_state_is_counted'),
+    ("SAC8 a flag the build does not list passes", _SAC,
+     '        for p in NB.flag_problems(build, named):\n            bad += 1\n            print(f"{arm}: {p}")\n'
+     '        extra = runner.arm_env_of(arm)\n',
+     '        for p in []:\n            bad += 1\n            print(f"{arm}: {p}")\n'
+     '        extra = runner.arm_env_of(arm)\n',
+     _SACC + 'test_a_flag_the_build_does_not_list'),
+    ("SAC9 a server's own environment passes", _SAC, '        if extra:\n', '        if False:\n',
+     _SACC + 'test_a_server_environment_is_counted'),
+    ("SAC10 another port passes", _SAC,
+     '    if runner.PORT != D.PORT:\n        bad += 1\n        print(f"the runner\'s port is {runner.PORT}, the '
+     'report\'s {D.PORT}")\n    print(f"{len(arms)} arms, {bad} differences")\n    return 1 if bad else 0\n\n\n'
+     'def main_n1(',
+     '    if False:\n        bad += 1\n        print(f"the runner\'s port is {runner.PORT}, the '
+     'report\'s {D.PORT}")\n    print(f"{len(arms)} arms, {bad} differences")\n    return 1 if bad else 0\n\n\n'
+     'def main_n1(',
+     _SACC + 'test_another_port'),
+    ("SAC11 an arm the runner does not know is passed over", _SAC,
+     '            print(f"{arm}: not an arm the runner knows")\n            continue\n        got = '
+     'runner.arm_server_cmd(arm)\n        # after the CPU pinning\'s prefix: the build\'s server, then `-m` '
+     'the new file\n',
+     '            continue\n        got = runner.arm_server_cmd(arm)\n        # after the CPU pinning\'s '
+     'prefix: the build\'s server, then `-m` the new file\n',
+     _SACC + 'test_an_arm_the_runner_does_not_know_and_a_section_that_names_another_file'),
+    ("SAC12 --s1 without its arms ends in a traceback", _SAC,
+     '            sys.exit("usage: python3 bench/d_argv_check.py --s1 ARM[,ARM...]")',
+     '            raise IndexError(args)', _SACC + 'test_another_set_of_arms_is_refused'),
 ]
 
 # the registered list, as the source built it: the census holds it against the source's count
