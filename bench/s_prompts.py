@@ -25,7 +25,8 @@ OUT = ROOT / "bench" / "prompts" / "s_prompts.jsonl"
 
 
 def select(raws: dict[str, bytes]) -> list[dict]:
-    """Per kind, the PER_KIND eligible items with the lowest keys after Phase H's, in key order."""
+    """Per kind, the PER_KIND eligible items with the lowest keys whose text is neither one of Phase H's nor one
+    already taken; all of them in key order."""
     taken = {r["user"] for r in H.select(raws)}
     pool = [it for src in H.SOURCES for it in H.items(src, raws[src])]
     chosen = []
@@ -33,7 +34,7 @@ def select(raws: dict[str, bytes]) -> list[dict]:
         ok = [it for it in pool if it["kind"] == kind and it["user"].strip() and len(it["user"]) <= H.MAX_CHARS]
         ok.sort(key=lambda it: H.order_key(it["source"], it["source_id"]))
         got = []
-        for it in ok[H.PER_KIND:]:
+        for it in ok:          # Phase H's own are passed over by their texts
             if len(got) == H.PER_KIND:
                 break
             if it["user"] not in taken:
