@@ -65,14 +65,26 @@ class TheRule(unittest.TestCase):
                 if got:
                     self.assertTrue(eligible[got])
 
-    def test_depth_2_is_confirmed_only_with_both_comparisons_judged(self):
-        self.assertEqual(S.decision(True, self.ALL, {1: True, 2: False}), {"depth": 2, "confirmed": True})
-        self.assertEqual(S.decision(True, self.ALL, {1: True, 2: None}), {"depth": 2, "confirmed": False})
-        self.assertEqual(S.decision(True, {1: False, 2: True, 3: True}, {1: None, 2: False}),
-                         {"depth": 2, "confirmed": False})
-        self.assertEqual(S.decision(True, self.ALL, {1: True, 2: True}), {"depth": 3, "confirmed": False})
+    def test_depth_2_is_kept_only_where_both_comparisons_are_judged_and_depth_3_is_not_shown_faster(self):
+        self.assertEqual(S.decision(True, self.ALL, {1: True, 2: False}), {"depth": 2, "kept": True})
+        self.assertEqual(S.decision(True, self.ALL, {1: True, 2: True}), {"depth": 3, "kept": False})
+        self.assertEqual(S.decision(True, {1: True, 2: True, 3: False}, {1: True, 2: True}),
+                         {"depth": 2, "kept": False})
+        self.assertEqual(S.decision(True, {1: True, 2: True, 3: None}, {1: True, 2: None}, frozenset({3})),
+                         {"depth": 2, "kept": False})
+        self.assertEqual(S.decision(True, {1: None, 2: True, 3: True}, {1: None, 2: False}, frozenset({1})),
+                         {"depth": 2, "kept": False})
+
+    def test_missing_data_gives_no_decision(self):
+        none = {"depth": None, "kept": None}
+        self.assertEqual(S.decision(True, {1: None, 2: None, 3: None}, {1: None, 2: None}), none)
+        self.assertEqual(S.decision(True, {1: True, 2: None, 3: True}, {1: None, 2: None}), none)
+        self.assertEqual(S.decision(True, {1: True, 2: True, 3: None}, {1: True, 2: False}), none)
+        self.assertEqual(S.decision(True, self.ALL, {1: None, 2: False}), none)
+        self.assertEqual(S.decision(True, self.ALL, {1: True, 2: None}), none)
+        self.assertEqual(S.decision(True, self.ALL, {1: True, 2: False}, frozenset({0})), none)
         for kn in (False, None):
-            self.assertEqual(S.decision(kn, self.ALL, {1: True, 2: False}), {"depth": None, "confirmed": None})
+            self.assertEqual(S.decision(kn, self.ALL, {1: True, 2: False}), none)
 
 
 class TheFamilies(unittest.TestCase):
@@ -153,6 +165,16 @@ class TheScript(unittest.TestCase):
             self.assertEqual(S.main(["--all"]), 2)
         self.assertEqual(out.getvalue(), "")
         self.assertIn("usage", err.getvalue())
+
+
+class TheProbabilities(unittest.TestCase):
+    def test_family_es_prediction_is_held_to_the_computed_probabilities(self):
+        v = dict(figures())
+        v["prob_e"] = dict(v["prob_e"])
+        v["prob_e"][(2, 0, "c4")] = 0.5
+        with self.assertRaises(S.Refused) as e:
+            S.predictions(v)
+        self.assertIn("family E's predicted arms", str(e.exception))
 
 
 class TheSection(unittest.TestCase):

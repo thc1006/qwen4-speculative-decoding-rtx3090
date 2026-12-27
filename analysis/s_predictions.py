@@ -36,7 +36,6 @@ PILOT_R = "results/pilot/rload_20261227_065029"
 CHAIN_R_PILOT = "results/chain_r_20261227/chain_rpilot_20261227_065028/chain.log"
 CHAIN_R_RUN = "results/chain_r_20261227/chain_r1_20261227_091752/chain.log"
 BLOCKS_R = 8
-BLOCKS_Q = 8
 
 # ------------------------------------------------------------------ the design ----
 SEED = 20261232
@@ -138,13 +137,21 @@ def chosen(eligible: dict[int, bool], slower: dict[int, bool | None]) -> int:
     return 0
 
 
-def decision(kn_holds: bool | None, eligible: dict[int, bool], slower: dict[int, bool | None]) -> dict:
-    """One condition: the depth the rule gives, and whether the README's depth 2 is confirmed there."""
-    if not kn_holds:
-        return {"depth": None, "confirmed": None}
+def decision(kn_holds: bool | None, eligible: dict[int, bool | None], slower: dict[int, bool | None],
+             failing: frozenset = frozenset()) -> dict:
+    """One condition: the depth the rule gives, and whether the README's depth 2 is kept there. `eligible[d]` is
+    family E's verdict, None if not judged; `slower[d]` is L's or U's, None if not judged; `failing` holds the
+    depths, 0 for no speculation, whose arm fails the crash rule. No decision for want of data: nothing the rule
+    reads may be missing unless its arm fails the crash rule."""
+    none = {"depth": None, "kept": None}
+    if not kn_holds or 0 in failing:
+        return none
+    if any(eligible.get(d) is None and d not in failing for d in DEPTHS):
+        return none
+    if any(slower.get(d) is None and not {d, d + 1} & failing for d in (1, 2)):
+        return none
     depth = chosen(eligible, slower)
-    judged = all(slower.get(d) is not None for d in (1, 2))
-    return {"depth": depth, "confirmed": depth == 2 and judged}
+    return {"depth": depth, "kept": depth == 2 and slower.get(1) is not None and slower.get(2) is False}
 
 
 # ------------------------------------------------------------------ the records ----
@@ -160,13 +167,11 @@ def prompts() -> tuple[tuple[str, str], ...]:
 def records() -> dict:
     """The arms of earlier runs on Phase H's prompts that this phase's predictions read."""
     m = {0: MP.NEW_BASE, **{d: MP.NEW[d] for d in DEPTHS}}
-    q = {d: NP.arm("qwen4", d) + "-t1" for d in KEYS}
     i = {0: MP.NEW_BASE, 1: MP.NEW[1], 2: MP.NEW[2]}
     out = {"M": (R.load(R.RUN_M, tuple(m.values()), R.BLOCKS_M), m),
            "I": (R.load(R.RUN_I, tuple(i.values()), R.BLOCKS_I), i),
            "N": (R.load(R.RUN_N, tuple(NP.arm("qwen4", d) for d in (0, 2, 3)), R.BLOCKS_N),
-                 {d: NP.arm("qwen4", d) for d in (0, 2, 3)}),
-           "Q": (R.load(R.RUN_Q, tuple(q.values()), BLOCKS_Q), q)}
+                 {d: NP.arm("qwen4", d) for d in (0, 2, 3)})}
     for c in ("off", "c2", "c4"):
         names = {0: R.arm("base", c), 1: R.arm("new1", c), 2: R.arm("new2", c)}
         out[f"R {c}"] = (R.load(RUN_R, tuple(names.values()), BLOCKS_R), names)
@@ -226,11 +231,11 @@ def allowances(recs: dict) -> dict:
 
 # which runs stand in for which comparison: (depth over depth, condition) -> [(run, on #33778's build)]
 SOURCES = {
-    (1, 0, "on"): (("M", True), ("I", True), ("Q", False)),
-    (2, 0, "on"): (("N", False), ("M", True), ("Q", False)),
-    (3, 0, "on"): (("N", False), ("M", True), ("Q", False)),
-    (1, 2, "on"): (("M", True), ("I", True), ("Q", False)),
-    (2, 3, "on"): (("N", False), ("M", True), ("Q", False)),
+    (1, 0, "on"): (("M", True), ("I", True)),
+    (2, 0, "on"): (("N", False), ("M", True)),
+    (3, 0, "on"): (("N", False), ("M", True)),
+    (1, 2, "on"): (("M", True), ("I", True)),
+    (2, 3, "on"): (("N", False), ("M", True)),
     **{(d, 0, c): ((f"R {c}", False),) for c in ("off", "c2", "c4") for d in (1, 2)},
     **{(1, 2, c): ((f"R {c}", False),) for c in ("off", "c2", "c4")},
 }
@@ -256,6 +261,14 @@ def probabilities(sts: list[dict], session: float) -> dict:
     ps = [p_shown(math.log(x["g"]) + sign * (session + x["build"]), x["pred"], x["se_run"], x["df"])
           for x in sts for sign in (-1, 1)]
     return {"shown": min(ps), "not shown": 1 - max(ps)}
+
+
+def p_faster(sts: list[dict], session: float) -> float:
+    """The lowest probability, over the stand-ins and the allowances' two signs, that family E's interval lies
+    above 1."""
+    return min(R.phi((math.log(x["g"]) + sign * (session + x["build"])
+                      - R.tq(1 - (1 - E_LEVEL) / 2, x["df"]) * x["se_run"]) / x["pred"])
+               for x in sts for sign in (-1, 1))
 
 
 def floors(recs: dict) -> dict:
@@ -310,6 +323,7 @@ def figures() -> dict:
                                     v["allow"]["build"] if old_build else 0.0) for run, old_build in runs]
     v["range"] = {k: interval_of(x, s) for k, x in v["stand"].items()}
     v["prob"] = {k: probabilities(x, s) for k, x in v["stand"].items() if k[1] != 0}
+    v["prob_e"] = {k: p_faster(x, s) for k, x in v["stand"].items() if k[1] == 0}
     v["floors"] = floors(recs)
     mins = minutes()
     gap = R.gaps()["gap"]
@@ -324,6 +338,9 @@ def predictions(v: dict) -> list[str]:
     """The numbered list, as the section prints it."""
     rg = lambda k: f"{v['range'][k]['lo']:.2f} to {v['range'][k]['hi']:.2f}"
     out = ["The known negative holds over the arms with one request in flight that it can judge."]
+    said_e = {(d, c) for (d, _, c), prob in v["prob_e"].items() if prob >= VERDICT_P}
+    need(said_e == {(d, c) for d in (1, 2) for c in CONDITIONS} | {(3, "on")},
+         "family E's predicted arms are not those the sentence names")
     out.append("Family E: depths 1 and 2 are faster than no speculation at all four conditions, and depth 3 with "
                "thinking on at one request in flight. Depth 3 at the other three conditions is not predicted: no "
                "run has measured it there.")
@@ -343,13 +360,13 @@ def predictions(v: dict) -> list[str]:
         f"{said} with thinking on at one request in flight ({near}); not predicted at the other three conditions."
         if said else "no verdict is predicted at any condition. With thinking on at one request in flight "
         f"the estimate is predicted to round within {rg((2, 3, 'on'))}."))
-    confirmed = said == "not shown more than 2 % slower" and "on" in shown and (
+    kept = said == "not shown more than 2 % slower" and "on" in shown and (
         (1 - v["prob"][(1, 2, "on")]["shown"]) + (1 - u["not shown"]) <= 1 - VERDICT_P)
-    out.append("Depth 2 is confirmed with thinking on at one request in flight; no other condition's confirmation "
-               "is predicted, since each turns on depth 3, which no run has measured there." if confirmed else
-               "No condition's confirmation is predicted: each turns on depth 3, which no run has measured with "
-               "thinking off or in flight, and with thinking on the stand-ins do not all put the probability that "
-               f"depth 2 is not shown more than 2 % slower than depth 3 at {VERDICT_P} or more.")
+    out.append("Depth 2 is kept with thinking on at one request in flight; for no other condition is that "
+               "predicted, since each turns on depth 3, which no run has measured there." if kept else
+               "For no condition is it predicted that depth 2 is kept: each turns on depth 3, which no run has "
+               "measured with thinking off or in flight, and with thinking on the stand-ins do not all put the "
+               f"probability that depth 2 is not shown more than 2 % slower than depth 3 at {VERDICT_P} or more.")
     return out
 
 
@@ -375,8 +392,8 @@ def section(v: dict) -> str:
     p()
     p("**Why.** The draft depth the README gives for prompts of Phase H's kind was chosen and then measured on Phase "
       "H's 100 prompts, which Phases H, M, I, K, N, P, Q and R all ran. No prompt was held out, so none of those "
-      "runs can say whether the choice holds on others. Phase R also compared depth 1 with depth 2 alone: depth 3, "
-      "llama.cpp's default, has not run with thinking off or with requests in flight.")
+      "runs can say whether the choice holds on others. Phase R ran depths 1 and 2 only: depth 3, llama.cpp's "
+      "default, has not run with thinking off or with requests in flight.")
     p()
     p("**Questions.** At each of four conditions (thinking on and thinking off with one request in flight; thinking "
       "on with two and with four), on Phase N's build and argv at stock clocks and 420 W, at temperature 0, with "
@@ -412,9 +429,9 @@ def section(v: dict) -> str:
       "flight, where the precision is set by the prompts and more repeats barely move it, and two (8 sub-blocks) "
       "with two and with four, where the arm-run is the unit of the estimate. The rows are the runner's "
       f"`williams_square` over each condition's arms in the order listed above, shuffled with one "
-      f"`random.Random({SEED})`. The 24 sub-blocks run in eight super-blocks of three: two requests in flight, "
-      "four, and one in flight, thinking on in the even super-blocks and off in the odd, rotated left by the "
-      "super-block's number mod 3. `analysis/s_predictions_output.md` lists them. A comparison's block is the "
+      f"`random.Random({SEED})`, drawn for on, off, c2, c4, then c2 and c4 again. The 24 sub-blocks run in eight "
+      "super-blocks of three: one in flight (thinking on in the even super-blocks, off in the odd), then two in "
+      "flight, then four, rotated left by the super-block's number mod 3. `analysis/s_predictions_output.md` lists them. A comparison's block is the "
       "sub-block, and every judged comparison is within one condition.")
     p()
     p("**Requests.** Phase R's, on the prompts above: each prompt once an arm-run, in the file's order, "
@@ -447,20 +464,34 @@ def section(v: dict) -> str:
       f"{NEAR}. Where the lower end lies above {NEAR}, the report says the first of the two is shown within 2 % "
       "of the second (described, not judged).")
     p()
-    p("**Decision.** At each condition, if the known negative holds, Phase A's preference for the smaller depth "
-      "is applied to the three depths on these prompts, each compared with the next one only: the smallest eligible "
-      "depth that is not shown more than 2 % slower than an eligible next one; no speculation if no depth is "
-      "eligible. Depth 1 is not judged against depth 3. A comparison not judged reads as not shown in that rule. "
-      "The README's depth 2 is **confirmed** at a condition when the rule gives depth 2 there and both L and U "
-      "were judged. Where the rule gives another depth, or depth 2 without both comparisons "
-      "judged, the README keeps its setting, says beside it that prompts not used to choose it did not confirm "
-      "it, and gives what they showed. This phase changes no setting by itself: a setting chosen from these "
-      "prompts would again be chosen on the prompts that judge it. There is no decision where no verdicts are "
-      "computed or the known negative fails or is not judged.")
+    p("**Decision.** At each condition, Phase A's preference for the smaller depth is applied to the three depths "
+      "on these prompts, each compared with the next one only: the smallest eligible depth that is not shown more "
+      "than 2 % slower than an eligible next one; no speculation if no depth is eligible. Depth 1 is not judged "
+      "against depth 3. An arm that fails the crash rule is not eligible, and a comparison with it reads as not "
+      "shown. There is no decision at a condition where the arm without speculation fails the crash rule; where a "
+      "depth that does not fail it is not judged against no speculation, or L or U between two arms that do not "
+      "fail it is not judged, for want of prompts or sub-blocks or through the known negative; and at no "
+      "condition where no verdicts are computed or the known negative fails or is not judged.")
+    p()
+    p("The README's depth 2 is **kept** at a condition when the rule gives depth 2 there, L was judged, and U was "
+      "judged and does not show depth 2 more than 2 % slower than depth 3. The README then says so, and whether "
+      "depth 2 was shown not more than 2 % slower. Anywhere else it keeps its setting all the same, says beside "
+      "it that prompts not used to choose it did not bear it out, and gives what they showed. This phase changes "
+      "no setting by itself: a setting chosen from these prompts would again be chosen on the prompts that judge "
+      "it.")
     p()
     p("**No verdicts, stopped runs, reruns and activity.** Phase R's paragraphs of those names apply, with "
       "`analysis/s_report.py`, this phase's arms, files and load pilot, and `ACTIVITY.txt` written before the "
       "report first prints a run's verdicts.")
+    p()
+    p("**Scoring.** Each range and direction in the numbered list, and a kept setting if one is predicted, is "
+      "scored on its own. A range holds when the comparison's estimate, rounded half up to two decimals, lies "
+      "within it, ends included; a direction holds when the verdict is it; a kept setting holds when the "
+      "condition's decision keeps depth 2. The first prediction holds or fails as the known negative does, and is "
+      "not scored when it is not judged or the run's build, file, prompts, design or manifest settings are not the "
+      "registered ones. No other is scored when no verdicts are computed or the known negative fails or is not "
+      "judged; nor a range or direction when its comparison is not judged or uses an arm that fails the crash "
+      "rule; nor a kept setting where there is no decision at its condition.")
     p()
     p("**Load pilot.** Before the run, `D_PILOT=load-s1`, with the offsets at 0, starts each of the sixteen arms "
       "once with the run's argv and request bodies, warms it up and sends the first two prompts of Phase H's "
@@ -476,19 +507,20 @@ def section(v: dict) -> str:
     a_condition = 2 * one_side + len(DEPTHS) * (1 - E_LEVEL) / 2
     p("**Error rates.** At a condition L and U can each err in the direction tested, and E over its three arms in "
       f"the direction of a gain: at the nominal levels at most {100 * a_condition:.3f} % a condition and "
-      f"{100 * len(CONDITIONS) * a_condition:.1f} % over the four, by the union bound. A confirmation is not a test "
-      "that depth 2 is the best of the three: it says depth 1 was shown more "
-      "than 2 % slower, or not eligible, and depth 3 was not shown more than 2 % faster.")
+      f"{100 * len(CONDITIONS) * a_condition:.1f} % over the four, by the union bound. Keeping depth 2 is not a "
+      "test that it is the best of the three: it says depth 1 was shown more "
+      "than 2 % slower, or is not eligible, and depth 2 was not shown more than 2 % slower than depth 3.")
     p()
     p("**Predictions.** From `analysis/s_predictions.py`, a derivation and not evidence; the numbered list below is "
       "printed there word for word. Each range is exp(ln g +- (1.96 sd + s)) spanning every stand-in the output "
       "lists, where sd holds the spread of another 100 prompts of the same kinds (in flight, from each request's "
-      "own decode rate) and each run's block term, and s "
+      "own decode rate) and each run's block term, every stand-in ran at temperature 0, and s "
       f"is {v['allow']['session']:.4f} for another session on this build (Phase N against Phase P), plus "
       f"ln {v['allow']['build_ratio']:.5f} = {v['allow']['build']:.4f} for a stand-in from the #33778 build. A "
-      f"direction or a confirmation is predicted only where the same outcome has probability at least {VERDICT_P} "
+      f"direction or a kept setting is predicted only where the same outcome has probability at least {VERDICT_P} "
       "for every stand-in and both signs of s. The new prompts may differ from Phase H's in ways this derivation "
-      "does not hold: that is what the phase tests.")
+      "does not hold: that is what the phase tests. The stand-ins from Phase R count every sub-block, those its "
+      "collapse rule removed included, so they differ from its report in the third decimal.")
     p()
     for i, t in enumerate(predictions(v), 1):
         p(f"{i}. {t}")
@@ -498,15 +530,18 @@ def section(v: dict) -> str:
     p("**Size and precision.** With one request in flight and thinking on, the upper end of U's interval lies "
       f"about {100 * (math.exp(half) - 1):.1f} % above its estimate. From Phase N's spread the probability of "
       f"\"shown\" is {power[0.97]:.2f} where depth 2 truly runs at 0.97 of depth 3's rate and {power[0.96]:.2f} at "
-      "0.96; the output lists it over more true ratios. A confirmation therefore excludes with good probability a "
-      "loss of 4 % or more against depth 3, and not a smaller one.")
+      "0.96; the output lists it over more true ratios. Keeping depth 2 at that condition therefore excludes with "
+      "good probability a loss of 4 % or more against depth 3, and not a smaller one. No run has measured depth 3 "
+      "at the other three conditions, so their power is not computed. Family F has no term for the choice of "
+      "prompts: its verdicts at two and four in flight are about these 100 prompts, and only the ranges above "
+      "allow for another 100.")
     p()
     p(f"**Cost.** The arm-runs take about {hours:.1f} h, from Phase N's and Phase R's arm-run times, depth 1 with "
       "thinking on timed by Phase I's ratio and depth 3 elsewhere as depth 2. Phase R's two preflights took "
       f"{pre['pilot']:.0f} and {pre['run']:.0f} min. An overrun runs to completion.")
     p()
-    p("**Described, not judged.** Every ratio beside the same ratio on Phase H's prompts from the runs above; each "
-      "ratio by kind; acceptance by draft position; tokens a step and step cost at one in flight; the share of "
+    p("**Described, not judged.** Every ratio beside the same ratio on Phase H's prompts from the runs above, at "
+      "two and four in flight with and without the sub-blocks the collapse rule removes; each ratio by kind; acceptance by draft position; tokens a step and step cost at one in flight; the share of "
       "prompts on which each depth was fastest; peak memory; clocks and power in decode windows; crashes by arm, "
       "class and server instance; every Xid line; and Phase N's grading of GSM8K and HumanEval for all sixteen "
       "arms.")
@@ -518,7 +553,10 @@ def section(v: dict) -> str:
     p(f"- The run reads `{PROMPTS}` and refuses any other sha256; the load pilot reads Phase H's file and refuses "
       "this phase's; each with a mutation.")
     p("- The new file as the only model; each depth's argv as above; a refusal of any arm not in the list.")
-    p("- The families, the rule and the confirmation as functions in `analysis/s_predictions.py` (`family_e`, "
+    p("- `bench/s_prompts.py check` before the run, and a grader for this phase's GSM8K and HumanEval prompts, "
+      "their answers committed from the pinned sources and checked as Phase N's grader checks its own: "
+      "`analysis/n_grade.py` reads Phase H's prompts and would grade nothing here.")
+    p("- The families, the rule and the decision as functions in `analysis/s_predictions.py` (`family_e`, "
       "`family_n`, `chosen`, `decision`), imported by `analysis/s_report.py`, whose committed report is byte for "
       "byte its output from the run's directory.")
     p("- Tests over all sixteen arms, and each new guard with a mutation in `tests/mutate.py` that the suite "
@@ -564,7 +602,7 @@ def render(v: dict) -> str:
         print("|---|---|---|---|---|")
         for (t, b, c), r in v["range"].items():
             pr = v["prob"].get((t, b, c))
-            tail = f"{pr['shown']:.3f} | {pr['not shown']:.3f}" if pr else "- | -"
+            tail = f"{pr['shown']:.3f} | {pr['not shown']:.3f}" if pr else f"- | - (faster: {v['prob_e'][(t, b, c)]:.3f})"
             print(f"| {names(t, b)} | {c} | {r['lo']:.4f} to {r['hi']:.4f} | {tail} |")
         on = v["stand"][(2, 3, "on")][0]
         print("\n## Family U's power, thinking on, from Phase N's spread\n")
