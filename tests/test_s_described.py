@@ -16,7 +16,7 @@ import s_described as X  # noqa: E402  (tests.test_s_judge put analysis/ and ben
 import s_judge as J  # noqa: E402
 import s_predictions as S  # noqa: E402
 
-A, make, row, TAGS = TJ.A, TJ.make, TJ.row, TJ.TAGS
+A, make, row, uncounted, TAGS = TJ.A, TJ.make, TJ.row, TJ.uncounted, TJ.TAGS
 # the earlier runs' ratios as `earlier_runs` gives them, made up
 EARLIER = {(2, 0, "on"): [("N", 1.4), ("M", 1.45)], (1, 2, "c4"): [("R", 0.93)]}
 
@@ -91,7 +91,10 @@ class TheRatios(Case):
     def test_the_earlier_runs_ratios_come_from_their_records(self):
         got = X.earlier_runs()
         self.assertEqual(set(got), set(S.SOURCES))
-        self.assertEqual([run for run, _ in got[(2, 0, "on")]], ["N", "M"])
+        # Phase I ran depth 2 over none too: it stands beside the ratio and is no stand-in of the registered ranges
+        self.assertEqual([run for run, _ in got[(2, 0, "on")]], ["N", "M", "I"])
+        self.assertEqual([run for run, _ in S.SOURCES[(2, 0, "on")]], ["N", "M"])
+        self.assertEqual(got[(2, 0, "on")][2][1], S.stand_in(S.records()["I"], 2, 0, "on", "I", 0.0)["g"])
         self.assertEqual([run for run, _ in got[(1, 2, "c4")]], ["R"])
         for key, runs in got.items():
             for run, g in runs:
@@ -178,6 +181,46 @@ class TheTexts(Case):
         self.assertEqual([(r["arm"], r["sub-block"], r["prompt"], r["counted or listed"]) for r in tables(lines)[0]],
                          [(A(0, "c4"), "5", "m1", "listed")])
         self.assertIn("- no collapse in a counted arm-run", section(self.lines(make()), "Every collapse"))
+
+    def test_a_first_token_later_than_three_times_its_levels_median(self):
+        d = make()                                       # every first streamed step at 100 ms
+
+        def first(arm: str, s: int, tag: str, ms: float) -> None:
+            row(d, arm, s, tag)["stream"]["steps"][0][4] = ms
+
+        for s in range(S.SUB_BLOCKS["c4"]):
+            for k in S.KEYS:
+                for t in TAGS:
+                    first(A(k, "c4"), s, t, 10.0)
+        first(A(1, "off"), 1, "m1", 301.0)
+        first(A(0, "on"), 1, "m2", 300.0)                # three times the median, and no later
+        row(d, A(2, "on"), 1, "m2")["stream"] = {"steps": []}
+        first(A(3, "c4"), 7, "c1", 31.0)
+        body = section(self.lines(d), "Requests whose first streamed token")
+        self.assertIn("times its level's median", body[0])
+        said = "- at {} in flight: median {} ms over {} requests; the first step is unavailable for {}; {} later " \
+               "than 3 times the median"
+        # one in flight holds thinking on and off: 2 conditions, 4 arms, 4 sub-blocks, 6 prompts
+        self.assertEqual([x for x in body[2:] if x], [
+            said.format(1, "100.0", 191, 1, 1), f"  - {A(1, 'off')} sub-block 1 m1: 301.0 ms",
+            said.format(2, "100.0", 192, 0, 0),
+            said.format(4, "10.0", 192, 0, 1), f"  - {A(3, 'c4')} sub-block 7 c1: 31.0 ms"])
+
+    def test_thinking_on_requests_without_reasoning_text(self):
+        d = make()
+        row(d, A(0, "on"), 3, "o1")["reasoning_content"] = ""
+        row(d, A(3, "c4"), 7, "c2")["reasoning_content"] = ""
+        for s in range(S.SUB_BLOCKS["c2"]):
+            uncounted(d, A(1, "c2"), s)
+        body = section(self.lines(d), "Thinking-on requests")
+        self.assertIn(f"- {A(0, 'on')}: 1 of 24 counted requests", body)
+        self.assertIn("  - sub-block 3 o1", body)
+        self.assertIn(f"- {A(3, 'c4')}: 1 of 48 counted requests", body)
+        self.assertIn("  - sub-block 7 c2", body)
+        self.assertIn(f"- {A(1, 'c2')}: unavailable of 0 counted requests", body)
+        # thinking on at one, two and four in flight, four arms each; thinking off has none to lack
+        self.assertEqual(sum(x.startswith("- ") for x in body), 12)
+        self.assertNotIn("-think0", "\n".join(body))
 
 
 class TheTelemetry(Case):

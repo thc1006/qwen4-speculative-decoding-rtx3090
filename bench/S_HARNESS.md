@@ -215,9 +215,15 @@ As Phase R's (bench/R_HARNESS.md, "Which run is judged").
   at two and four it removes the arm's sub-block from the comparisons that use
   that arm. The report prints each ratio with the removed sub-blocks and
   without them.
-- The earlier runs' ratios beside this run's are
-  `s_predictions.stand_in`'s, from Phases M, I, N and R, every sub-block
-  counted.
+- The earlier runs' ratios beside this run's are computed by
+  `s_predictions.stand_in`, from Phases M, I, N and R, every sub-block
+  counted. They are its stand-ins, and Phase I's ratio of depth 2 over none
+  with thinking on, which is read beside and is no stand-in.
+- Under Phase P's "Requests in flight", a first streamed token later than 3
+  times its level's median is listed. A level is a number in flight, as in
+  Phase P's report: thinking on and off at one in flight share a median.
+  Thinking-on requests that returned no reasoning text are listed, as in Phase
+  R's report. Both listings are `analysis/r_described.py`'s.
 - By kind, a prompt's ratio at one request in flight is over the sub-blocks in
   which both arms' requests counted; in flight, where the estimate has no value
   per prompt, it is from each request's own decode rate, which depends on its

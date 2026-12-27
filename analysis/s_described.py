@@ -37,6 +37,13 @@ GRADES = "s_grade.json"
 WRITER = "analysis/s_grade.py"
 MTP_ARMS = tuple(S.arm(d, c) for c in S.CONDITIONS for d in S.DEPTHS)
 FLIGHT_ARMS = tuple(S.arm(d, c) for c in S.CONDITIONS if S.LEVEL[c] > 1 for d in S.KEYS)
+THINKING_ARMS = tuple(S.arm(d, c) for c in S.CONDITIONS if c != "off" for d in S.KEYS)
+# a level is a number in flight, as Phase P's rule and report take it: thinking on and off at one share a median
+LEVEL_ARMS = tuple((f"{n} in flight", tuple(S.arm(d, c) for c in S.CONDITIONS if S.LEVEL[c] == n for d in S.KEYS))
+                   for n in sorted(set(S.LEVEL.values())))
+# the earlier runs read beside each comparison: analysis/s_predictions.py's stand-ins, and Phase I's ratio of depth
+# 2 over none, which the section's "Described" names and which is no stand-in (S.SOURCES sets the registered ranges)
+RUNS_BESIDE = {**S.SOURCES, (2, 0, "on"): (*S.SOURCES[(2, 0, "on")], ("I", True))}
 UNAVAILABLE, num, ratio, interval, pct = X.UNAVAILABLE, X.num, X.ratio, X.interval, X.pct
 table, section, is_number, usable = X.table, X.section, X.is_number, X.usable
 
@@ -82,12 +89,12 @@ def kept_in(c: dict) -> str:
 
 def earlier_runs() -> dict:
     """{(top depth, bottom depth, condition): [(run, ratio)]}: each comparison's ratio in the earlier runs on
-    Phase H's prompts that analysis/s_predictions.py takes as its stand-ins, from their committed records, every
-    sub-block counted; or {"why": ...} when the records cannot be read."""
+    Phase H's prompts (RUNS_BESIDE), computed as analysis/s_predictions.py computes a stand-in's, from their
+    committed records, every sub-block counted; or {"why": ...} when the records cannot be read."""
     try:
         recs = S.records()
         return {key: [(name.split()[0], S.stand_in(recs[name], *key, name.split()[0], 0.0)["g"])
-                      for name, _ in runs] for key, runs in S.SOURCES.items()}
+                      for name, _ in runs] for key, runs in RUNS_BESIDE.items()}
     except (R.Refused, OSError, ValueError, KeyError) as e:
         return {"why": f"{type(e).__name__}: {e}"}
 
@@ -106,8 +113,9 @@ def beside(judgement: dict, earlier: dict) -> list[str]:
     return section(
         f"Each ratio beside the same ratio on Phase H's prompts (this run's estimate with its family's interval, "
         f"{pct(S.E_LEVEL)} for no speculation and {pct(S.N_LEVEL)} for a depth over the next, none read as a "
-        "verdict here; the earlier ratios are analysis/s_predictions.py's stand-ins: Phases M and I on the #33778 "
-        "build, Phases N and R on this one, every sub-block counted, Phase R's thinking off and in flight)", body)
+        "verdict here; the earlier ratios are computed as analysis/s_predictions.py computes its stand-ins': Phases "
+        "M and I on the #33778 build, Phases N and R on this one, every sub-block counted, Phase R's thinking off "
+        "and in flight)", body)
 
 
 # ------------------------------------------------------------------ by kind ----
@@ -403,7 +411,8 @@ def render(data: dict, run_dir: Path, judgement: dict, earlier: dict | None = No
              "A counted request or arm-run is one the reading counts. `unavailable` is what a record does not give."]
     for part in (beside(judgement, earlier_runs() if earlier is None else earlier), by_kind(data, judgement),
                  acceptance(data), steps(data), fastest(data, judgement), same_texts(data),
-                 collapse_listing(judgement), memory(data, samples), clocks(data, samples), crashes(data),
+                 collapse_listing(judgement), X.late_first(data, LEVEL_ARMS, "level"),
+                 X.no_reasoning(data, THINKING_ARMS), memory(data, samples), clocks(data, samples), crashes(data),
                  X.xids(data), grades(graded, why)):
         lines += part
     return lines, why
