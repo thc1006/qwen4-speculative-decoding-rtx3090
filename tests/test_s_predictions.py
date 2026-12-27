@@ -65,26 +65,39 @@ class TheRule(unittest.TestCase):
                 if got:
                     self.assertTrue(eligible[got])
 
-    def test_depth_2_is_kept_only_where_both_comparisons_are_judged_and_depth_3_is_not_shown_faster(self):
-        self.assertEqual(S.decision(True, self.ALL, {1: True, 2: False}), {"depth": 2, "kept": True})
-        self.assertEqual(S.decision(True, self.ALL, {1: True, 2: True}), {"depth": 3, "kept": False})
+    def test_depth_2_is_borne_out_only_where_both_comparisons_are_judged_and_depth_3_is_not_shown_faster(self):
+        self.assertEqual(S.decision(True, self.ALL, {1: True, 2: False}), {"depth": 2, "borne_out": True})
+        self.assertEqual(S.decision(True, self.ALL, {1: True, 2: True}), {"depth": 3, "borne_out": False})
         self.assertEqual(S.decision(True, {1: True, 2: True, 3: False}, {1: True, 2: True}),
-                         {"depth": 2, "kept": False})
+                         {"depth": 2, "borne_out": False})
         self.assertEqual(S.decision(True, {1: True, 2: True, 3: None}, {1: True, 2: None}, frozenset({3})),
-                         {"depth": 2, "kept": False})
+                         {"depth": 2, "borne_out": False})
         self.assertEqual(S.decision(True, {1: None, 2: True, 3: True}, {1: None, 2: False}, frozenset({1})),
-                         {"depth": 2, "kept": False})
+                         {"depth": 2, "borne_out": False})
+
+    def test_a_failing_depth_is_dropped_whatever_verdicts_come_with_it(self):
+        self.assertEqual(S.decision(True, self.ALL, {1: False, 2: False}, frozenset({1})),
+                         {"depth": 2, "borne_out": False})
+        self.assertEqual(S.decision(True, self.ALL, {1: True, 2: True}, frozenset({3})),
+                         {"depth": 2, "borne_out": False})
 
     def test_missing_data_gives_no_decision(self):
-        none = {"depth": None, "kept": None}
+        none = {"depth": None, "borne_out": None}
         self.assertEqual(S.decision(True, {1: None, 2: None, 3: None}, {1: None, 2: None}), none)
         self.assertEqual(S.decision(True, {1: True, 2: None, 3: True}, {1: None, 2: None}), none)
         self.assertEqual(S.decision(True, {1: True, 2: True, 3: None}, {1: True, 2: False}), none)
         self.assertEqual(S.decision(True, self.ALL, {1: None, 2: False}), none)
         self.assertEqual(S.decision(True, self.ALL, {1: True, 2: None}), none)
-        self.assertEqual(S.decision(True, self.ALL, {1: True, 2: False}, frozenset({0})), none)
         for kn in (False, None):
             self.assertEqual(S.decision(kn, self.ALL, {1: True, 2: False}), none)
+
+    def test_an_unjudged_family_result_passed_straight_through_gives_no_decision(self):
+        eligible = {d: S.family_e(math.log(1.3), 0.005, 99)["eligible"] for d in S.DEPTHS}
+        slower = {1: S.family_n(math.log(0.9), 0.005, 99)["shown"], 2: S.family_n(None)["shown"]}
+        self.assertEqual(S.decision(True, eligible, slower), {"depth": None, "borne_out": None})
+        eligible[3] = S.family_e(None)["eligible"]
+        slower[2] = False
+        self.assertEqual(S.decision(True, eligible, slower), {"depth": None, "borne_out": None})
 
 
 class TheFamilies(unittest.TestCase):
@@ -99,7 +112,8 @@ class TheFamilies(unittest.TestCase):
         self.assertFalse(S.family_n(math.log(0.98) - half + 1e-6, se, df)["shown"])
         self.assertTrue(S.family_n(math.log(0.98) + half + 1e-6, se, df)["within"])
         self.assertFalse(S.family_n(math.log(0.98) + half - 1e-6, se, df)["within"])
-        self.assertEqual(S.family_n(None), {"judged": False, "lo": None, "hi": None, "shown": False, "within": False})
+        self.assertEqual(S.family_n(None), {"judged": False, "lo": None, "hi": None, "shown": None, "within": None})
+        self.assertEqual(S.family_e(None), {"judged": False, "lo": None, "hi": None, "faster": None, "eligible": None})
 
     def test_eligible_is_the_lower_end_above_the_gain_worth_having(self):
         se, df = 0.004, 99
