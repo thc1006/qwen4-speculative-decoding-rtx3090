@@ -20,10 +20,12 @@ import disclosures as DS  # noqa: E402
 import j_results  # noqa: E402
 import m_results  # noqa: E402
 import q_results  # noqa: E402
+import r_results  # noqa: E402
 from k_results import para  # noqa: E402
 
 need = DS.need
 Q_RUN = "q1_20261224_162816"
+R_RUN = "r1_20261227_091754"
 REPORTS = {
     "b": "b_report_b_20261205_191636.md",
     "d1": "d_report_d1_20261206_191559.md",
@@ -36,6 +38,7 @@ REPORTS = {
     "m": "m_report_m1_20261210_164550.md",
     "p": "p_report_p1_20261218_092059.md",
     "q": f"q_report_{Q_RUN}.md",
+    "r": f"r_report_{R_RUN}.md",
 }
 HEAD = "## What to run"
 
@@ -125,6 +128,9 @@ def builds_and_clocks() -> None:
          and by["P"] == {"4897f0762"} and q
          and all("/4897f076/" in next(a for a in r["argv"] if a.endswith("/llama-server")) for r in q),
          "a phase the summary names ran another build")
+    r = [json.loads(f.read_text(encoding="utf-8")) for f in sorted((ROOT / "results" / R_RUN / "sq1").glob("*__rep*.json"))]
+    need(r and all("/4897f076/" in next(a for a in x["argv"] if a.endswith("/llama-server")) for x in r),
+         "a phase the summary names ran another build")
     for run in ("b_20261205_191636", "l2_20261205_012903"):
         rows = [json.loads(x) for f in sorted((ROOT / "results" / run).glob("*.jsonl"))
                 for x in f.read_text(encoding="utf-8").splitlines() if x.startswith("{")]
@@ -134,7 +140,8 @@ def builds_and_clocks() -> None:
     state = lambda run, name: set((ROOT / "results" / run / name).read_text(encoding="utf-8").split())
     need({"D", "E"} <= set(DS.offsets_recorded()) and offsets <= state("b_20261205_191636", "gpu_state.txt")
          and {"J", "K", "M", "P"} <= set(DS.offsets_read_zeroed())
-         and zero <= state(Q_RUN, "gpu_state_zeroed.txt") & state(Q_RUN, "gpu_state_after.txt"),
+         and zero <= state(Q_RUN, "gpu_state_zeroed.txt") & state(Q_RUN, "gpu_state_after.txt")
+         and zero <= state(R_RUN, "gpu_state_zeroed.txt") & state(R_RUN, "gpu_state_after.txt"),
          "a phase the summary names ran at other clocks")
     # L2 kept no gpu_state.txt; its snapshots read the memory 400 MHz above stock, as the +800 MT/s offset sets it
     clocks = memory_clocks("l2_20261205_012903")
@@ -155,9 +162,14 @@ def facts() -> dict:
     f["revs"] = weights()
     f["even"] = tuple(round(v[2], -1) for _, v in sorted(DS.end_to_end().items()))
     f["lengths"], f["alike"] = h_lengths(), alike()
-    f["peak"] = (peak(Q_RUN), peak("j1_20261213_055404"))
-    f["p"] = {k: one("p", rf"^\| {k}: [^|]*\| [^|]*\| \d+ \| ([0-9.]+) \|")[0] for k in ("T1", "F1", "F2")}
-    f["d2"] = tuple(one("d2", rf"^\| spec-mtpe-n{n} \| baseline \| \d+ \| ([0-9.]+) \|")[0] for n in (1, 2))
+    f["peak"] = (peak(Q_RUN), peak("j1_20261213_055404"), peak(R_RUN))
+    rr = report("r")
+    need(rr.count("- setting: new file, depth 2 (decided)") == 3,
+         "Phase R did not decide depth 2 on the new file at all three conditions")
+    need(all(v[4] == "shown more than 2 % slower" for head in ("### Family C", "### Family D")
+             for v in r_results.family(rr, head).values()), "a file at depth 1 was not shown slower than depth 2")
+    f["r"] = tuple(one("r", rf"^\| {c} \| new file, depth 2 over no speculation \| ([0-9.]+) \|")[0]
+                   for c in ("off", "c2", "c4"))
     cut = [float(x) for x in re.findall(r"^\| spec-mtpe-n[248]-p(?:30|75) \| spec-mtpe-n1 \| \d+ \| ([0-9.]+) \|",
                                         report("e"), re.M)]
     need(len(cut) == 6 and max(cut) < 1, "Phase E's six truncated arms are not all slower than depth 1")
@@ -181,12 +193,10 @@ def facts() -> dict:
 
 def texts() -> dict:
     f = facts()
-    q2, m2, (j65, j113), (t, two, four) = f["q2"], f["m2"], f["j"], (f["p"]["T1"], f["p"]["F1"], f["p"]["F2"])
+    q2, m2, (j65, j113), (t, two, four) = f["q2"], f["m2"], f["j"], f["r"]
     mmap, read = f["default_load"], f["table"][0]
     need(float(q2) > 1.3 and float(m2) > 1.3 and float(read) > float(mmap), "a figure turned the sentence over")
     both = f"{float(j65):.2f}" == f"{float(j113):.2f}"
-    d2one, d2two = f["d2"]
-    need(float(d2two) > float(d2one), "with thinking off, depth 2 was not the faster of the two")
     (n, crashed), (z, _) = f["crash"]
     rows = [
         ("speculation", "MTP, draft depth 2, greedy drafts, thinking on",
@@ -202,9 +212,9 @@ def texts() -> dict:
           f"decoding {float(j65):.2f} and {float(j113):.2f} times as fast at 65,536 and 113,664 tokens")
          + " (J). In J, MTP made the prompt take longer, so end to end a request would gain only on a long "
          "response, below"),
-        ("thinking off", "see below", f"depth 2: {float(t):.2f} times (P)"),
-        ("two or four requests in flight", "see below",
-         f"depth 2: the full server {float(two):.2f} and {float(four):.2f} times as fast (P)"),
+        ("thinking off", "the same depth", f"depth 2: {float(t):.2f} times (R)"),
+        ("two or four requests in flight", "the same depth, with `--parallel 2 -c 32768` or `--parallel 4 -c 65536`",
+         f"depth 2: the full server {float(two):.2f} and {float(four):.2f} times as fast (R)"),
         ("truncated drafts", "leave `--spec-draft-p-min` at 0",
          f"every truncated setting {f['cut'][0]} to {f['cut'][1]} % slower than depth 1 (E)"),
         ("other speculation", "none (tried on MT-Bench's first turns only)",
@@ -246,7 +256,8 @@ def texts() -> dict:
              "the depth chosen. llama.cpp's default draft depth is 3, so `--spec-draft-n-max 2` is needed:"),
         command,
         para(f"The card held at most {f['peak'][0]:,} of its 24,123 MiB in Q's run (context 16,384), and",
-             f"{f['peak'][1]:,} in J's (context 114,688, f16). Letters in brackets name the phase a figure comes",
+             f"{f['peak'][1]:,} in J's (context 114,688, f16); in R's, with four requests in flight and a",
+             f"context of 65,536, {f['peak'][2]:,}. Letters in brackets name the phase a figure comes",
              "from. Not every phase ran this build or these clocks: B, D, E and L2 ran on a274a3948 with the card",
              "overclocked, so their tok/s do not compare with Q's; J, K and M ran on a274a3948 with #33778, at stock",
              "clocks."),
@@ -258,15 +269,11 @@ def texts() -> dict:
              "slower without it; this was",
              "not measured again",
              "([limits](#what-these-results-do-not-cover))."),
-        para("Thinking off and requests in flight keep the old MTP file at depth 1, a setting that no comparison",
-             "with thinking off or with requests in flight chose. Phase E's registration carried the depth over.",
-             "Phase M kept the old file there because the new head was shown slower at depth 1 with thinking on and",
-             "one request at a time, and Phase J did not change that. With thinking off, the one run with both",
-             f"depths (D2, old file, overclocked) had depth 2 faster than depth 1, {d2two} against {d2one} times no",
-             "speculation, not tested against each other. With two or more requests in flight depth 1 has no ratio,",
-             "and Phase P ran only depth 2, on the new file. Requests in flight also changed the text: a response",
-             f"matched the one-at-a-time text in every block at only {f['alike'][0]} to {f['alike'][1]} of 100",
-             "prompts (P)."),
+        para("Thinking off and requests in flight had the old MTP file at depth 1 as their recorded setting until",
+             "Phase R ran it, the new file at depths 1 and 2 and no speculation at stock clocks: at all three",
+             "conditions both files at depth 1 were shown more than 2 % slower than the new file at depth 2.",
+             "Requests in flight also changed the text: a response matched the one-at-a-time text in every block at",
+             f"only {f['alike'][0]} to {f['alike'][1]} of 100 prompts (P)."),
         para("The words used below: **shown** means the phase's registered test passed, in most phases an",
              "interval wholly past a registered margin and in Phase Q's 2 % comparisons a Holm-adjusted test, and",
              "**not shown** does not mean equal. **Tokens a step** is the tokens a pass of the main model produced. A **known negative** is a comparison where no",

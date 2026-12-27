@@ -9525,3 +9525,44 @@ drafted and 42 accepted. The highest sampled GPU memory was 21,333 MiB. The
 server stopped cleanly and the kernel logged no Xid. The `tokenizer.` and
 `qwen4` header keys of the two files' first splits, the chat template among
 them, are identical.
+
+### Phase R results, 2026-12-27
+
+Run `results/r1_20261227_091754`, on main at a9f1aaa6d, after the load pilot
+`results/pilot/rload_20261227_065029` on a60fd156f, an ancestor of it, which
+the driver's control accepted (`r_control_check.txt`). The registration's last
+change merged at 09:14:45, the driver started at 09:17:54, wrote env.txt at
+11:24:04 after its preflight, and `RUN_COMPLETE` at 18:16:47, all on
+2026-12-27 (+08:00). Report: `analysis/r_report_r1_20261227_091754.md`
+(`analysis/r_report.py`), as first printed. The host's name is replaced by
+`<host>` in eight record files (`HOSTNAME.txt` in the run's directory); the
+report is the same bytes before and after.
+
+**Requests and crashes.** 9,600 of 9,600 requests counted, no arm-run was run
+again, no server crashed and the kernel log holds no Xid line. The known
+negative held: 0 of 400 judged pairs of arm and prompt differ between
+sub-blocks with thinking off.
+
+**Verdicts.** At all three conditions every MTP arm was faster than no
+speculation by more than 1 %, and both files at depth 1 were shown more than 2
+% slower than the new file at depth 2. The setting for thinking off and for
+two and four requests in flight is the new file at depth 2; no setting keeps
+the old file. All 17 predictions that were made were correct.
+
+| comparison | thinking off, one in flight | two in flight | four in flight |
+|---|---|---|---|
+| new file depth 2 over no speculation | 1.5053 (1.4538 to 1.5587) | 1.2229 (1.2148 to 1.2311) | 1.1855 (1.1729 to 1.1983) |
+| new file depth 1 over no speculation | 1.3493 (1.3260 to 1.3731) | 1.1619 (1.1549 to 1.1690) | 1.1053 (1.0998 to 1.1108) |
+| old file depth 1 over no speculation | 1.3616 (1.3399 to 1.3837) | 1.1750 (1.1724 to 1.1776) | 1.1155 (1.1054 to 1.1256) |
+| old file depth 1 over new file depth 2 | 0.9045 (0.8897 to 0.9196) | 0.9610 (0.9561 to 0.9659) | 0.9395 (0.9356 to 0.9435) |
+| new file depth 1 over new file depth 2 | 0.8964 (0.8824 to 0.9106) | 0.9520 (0.9471 to 0.9569) | 0.9316 (0.9253 to 0.9379) |
+| new file depth 1 over old file depth 1 | 0.9910 (0.9866 to 0.9955) | 0.9892 (0.9848 to 0.9937) | 0.9902 (0.9835 to 0.9969) |
+
+Family E's intervals are two-sided 99.44 %; those of C, D and W two-sided
+96.67 %, whose ends are the one-sided 98.33 % bounds. W was not read by the
+decision.
+
+**Activity.** `ACTIVITY.txt` records one tool call in the measured window, the
+starting session's reading of the chain's log, no subagent, and 3 SSH logins
+of the operator's account from 17:55 to 18:04. It found no breach of the
+activity rule.
