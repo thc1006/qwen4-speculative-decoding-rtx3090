@@ -18596,7 +18596,7 @@ _RA = [
      'need(True or got == {c: "new file, depth 2"',
      'tests.test_disclosures.TheTextsRefuse.test_phase_r_deciding_another_setting'),
     ('PHR8 a dated part reads the runs after its date', 'analysis/disclosures.py',
-     'return day is None or run.split("_")[1] <= day.replace("-", "")',
+     'return day is None or bool(got) and got.group(1) <= day.replace("-", "")',
      'return True',
      'tests.test_disclosures.TheTextsRefuse.test_a_dated_part_reads_the_runs_of_its_date'),
     ("PHR9 Phase R's two heads may give the same text", 'analysis/disclosures.py',
@@ -18624,8 +18624,8 @@ _RA = [
      'need(True or "OSError: [Errno 22]" in str(rec[k]),',
      'tests.test_q_results.TheRefusals.test_a_memory_temperature_that_failed_another_way'),
     ('PHR15 a directory that is no run breaks a dated count', 'analysis/disclosures.py',
-     'return day is None or bool(got) and got.group(1)', 'return day is None or got.group(1)',
-     'tests.test_disclosures.TheTexts.test_a_dated_part_reads_the_runs_of_its_date'),
+     'return day is None or bool(got) and got.group(1)', 'return day is None or not got or got.group(1)',
+     'tests.test_disclosures.TheTextsRefuse.test_a_dated_part_reads_the_runs_of_its_date'),
     ("RA140 a driver without the settings-file check passes", 'analysis/disclosures.py',
      'need(len(a) == 2 and a[1][0] == a[0][0] + 1', 'need(True or len(a) == 2 and a[1][0] == a[0][0] + 1',
      'tests.test_disclosures.TheTextsRefuse.test_the_settings_check_is_read_from_the_drivers'),
@@ -20153,7 +20153,7 @@ MUTATIONS += [
      'need(not any(flag in x["argv"]', 'need(True or not any(flag in x["argv"]',
      'tests.test_r_results.TheRefusals.test_an_arm_that_set_ubatch'),
     ("RT8 the README's row gives another figure", 'README.md',
-     'The new file at depth 2 at all three: 1.5053', 'The new file at depth 2 at all three: 1.5153',
+     'The new file at depth 2: 1.5053 times no speculation', 'The new file at depth 2: 1.5153 times no speculation',
      'tests.test_r_results.TheTexts.test_each_text_stands_once_in_its_document'),
 ]
 

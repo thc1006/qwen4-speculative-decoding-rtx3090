@@ -123,9 +123,10 @@ class TheRefusals(unittest.TestCase):
 
     def test_an_arm_that_set_ubatch(self):
         for flag in ("-ub", "--ubatch-size"):
-            with self.subTest(flag=flag), self.assertRaises(SystemExit) as e:
-                R.default_ubatch([{"argv": ["llama-server", flag, "128"]}])
-            self.assertIn("an arm set -ub", str(e.exception))
+            with self.subTest(flag=flag):
+                with self.assertRaises(SystemExit) as e:
+                    R.default_ubatch([{"argv": ["llama-server", flag, "128"]}])
+                self.assertIn("an arm set -ub", str(e.exception))
 
     def test_a_gain_that_does_not_repeat_phase_ps(self):
         self.refused("not within 0.003", "| T1 | 1.5037 |", "| T1 | 1.4537 |")
