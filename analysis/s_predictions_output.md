@@ -106,7 +106,9 @@ Session allowance 0.0044; build allowance 0.0165 (ratio 1.01665).
 
 ## Levels, error rates and U's precision
 
-Family E: 99.58 % two-sided. Families L and U: 98.75 % one-sided, the ends of the two-sided 97.50 % interval. Error rates, union bound: 3.125 % a condition, 12.5 % over the four. U's upper end with thinking on lies about 1.5 % above its estimate. The margin is 0.98, the gain that makes a depth eligible 1.01, a range's factor 1.96.
+Family E: 99.58 % two-sided. Families L and U: 98.75 % one-sided, the ends of the two-sided 97.50 % interval. Error rates, union bound: 3.125 % a condition, 12.5 % over the four. U's upper end with thinking on lies about 1.5 % above its estimate. The margin is 0.98, the gain that makes a depth eligible 1.01, a range's factor 1.96 of the standard deviation.
+
+As the section rounds them: U shown with probability 0.24 at a true ratio of 0.97 and 0.81 at 0.96; the arm-runs take about 8.3 h in all
 
 ## Load pilot floors
 

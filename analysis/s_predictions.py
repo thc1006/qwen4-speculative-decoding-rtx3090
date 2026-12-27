@@ -581,7 +581,10 @@ def render(v: dict) -> str:
               f"of the two-sided {pct(N_LEVEL)} % interval. Error rates, union bound: {100 * a_condition:.3f} % a "
               f"condition, {100 * len(CONDITIONS) * a_condition:.1f} % over the four. U's upper end with thinking on "
               f"lies about {100 * (math.exp(half) - 1):.1f} % above its estimate. The margin is {NEAR}, the gain "
-              f"that makes a depth eligible {WORTH_IT}, a range's factor {RANGE_Z}.")
+              f"that makes a depth eligible {WORTH_IT}, a range's factor {RANGE_Z} of the standard deviation.")
+        at = {g: p_shown(math.log(g), on["se_run"], on["se_run"], on["df"]) for g in (0.97, 0.96)}
+        print(f"\nAs the section rounds them: U shown with probability {at[0.97]:.2f} at a true ratio of 0.97 and "
+              f"{at[0.96]:.2f} at 0.96; the arm-runs take about {v['hours']:.1f} h in all")
         print("\n## Load pilot floors\n")
         print(", ".join(f"depth {d}: {v['floors'][d]:.3f}" for d in DEPTHS))
         print("\n## Time\n")
