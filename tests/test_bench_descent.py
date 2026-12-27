@@ -403,6 +403,25 @@ class TheTreeFreezesWhatItFinds(unittest.TestCase):
         self.assertEqual(left, [], "a child forked after the walk began was not pinned")
 
 
+    def test_each_process_is_stopped_as_it_is_found_before_it_is_signalled(self):
+        # the signals each process gets, in order, not the race above, which a quick walk can win without the stop
+        d, procs = scratch(self), Procs(self)
+        leader, leader_fd = start(["bash", "-c", f"sleep 300 & echo $! > {d}/kid; wait"], procs, swept=True)
+        kid = int(wait_file(d / "kid"))
+        sent: dict[int, list[int]] = {}
+        real = signal.pidfd_send_signal
+
+        def recorded(fd, sig, *a):
+            sent.setdefault(fd, []).append(sig)
+            return real(fd, sig, *a)
+        with mock.patch.object(signal, "pidfd_send_signal", recorded):
+            pinned = OWN.tree_signal(leader, os.fstat(leader_fd).st_ino, signal.SIGTERM)
+        got = {pid: sent.get(pinned.get(pid)) for pid in (leader, kid)}
+        for fd in pinned.values():
+            os.close(fd)
+        self.assertEqual(got, {pid: [signal.SIGSTOP, signal.SIGTERM, signal.SIGCONT] for pid in (leader, kid)})
+
+
 class TheWalkWaitsForTheStop(unittest.TestCase):
     """pin_tree and stopped() read /proc through their `proc` argument: here a directory the test writes, where
     only the pidfds, and the signals sent through them, are real."""
