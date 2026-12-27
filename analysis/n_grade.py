@@ -113,7 +113,7 @@ def tasks(cache: Path | None = None, offline: bool = False) -> dict:
     return tasks_from(raw, rec, rows, {n: hp.SOURCES[n]["sha256"] for n in SOURCES})
 
 
-def tasks_from(raw: dict, rec: dict, rows: list[dict], pins: dict) -> dict:
+def tasks_from(raw: dict, rec: dict, rows: list[dict], pins: dict, answers: str = NP.ANSWERS) -> dict:
     """{tag: {"kind": "gsm8k", "answer"} or {"kind": "humaneval", "entry", "prompt", "test"}}: each
     source checked against its pinned sha256 and the record's, each prompt's source line against its
     `source_line_sha256`, and the answers and entry points against the committed record."""
@@ -139,16 +139,16 @@ def tasks_from(raw: dict, rec: dict, rows: list[dict], pins: dict) -> dict:
                 raise GradeError(f"{row['tag']}: its source line gives no number after ####")
             answer = m.group(1).replace(",", "")
             if rec["gsm8k"].get(row["tag"]) != answer:
-                raise GradeError(f"{row['tag']}: the source's answer is not {NP.ANSWERS}'s")
+                raise GradeError(f"{row['tag']}: the source's answer is not {answers}'s")
             out[row["tag"]] = {"kind": "gsm8k", "answer": answer}
         else:
             if rec["humaneval"].get(row["tag"]) != d["entry_point"]:
-                raise GradeError(f"{row['tag']}: the source's entry point is not {NP.ANSWERS}'s")
+                raise GradeError(f"{row['tag']}: the source's entry point is not {answers}'s")
             out[row["tag"]] = {"kind": "humaneval", "entry": d["entry_point"], "prompt": d["prompt"],
                                "test": d["test"]}
     want = set(rec["gsm8k"]) | set(rec["humaneval"])
     if set(out) != want:
-        raise GradeError(f"the prompt file's graded prompts are not {NP.ANSWERS}'s: {sorted(set(out) ^ want)}")
+        raise GradeError(f"the prompt file's graded prompts are not {answers}'s: {sorted(set(out) ^ want)}")
     return out
 
 
@@ -431,34 +431,35 @@ def grade(run_dir: Path, ts: dict, run=None) -> list[dict]:
 VERDICT = "n_grade.json"
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], tasks_of=None, verdict: str = VERDICT, prog: str = "n_grade.py") -> int:
+    """The command line; analysis/s_grade.py calls it with its own tasks and verdict file."""
     if argv == ["--self-test"]:
         bad = sandbox_problems()
         print("\n".join(bad) if bad else "the sandbox holds")
         return 1 if bad else 0
     if len(argv) != 1 or argv[0].startswith("-"):
-        print("usage: n_grade.py RUN_DIR | --self-test", file=sys.stderr)
+        print(f"usage: {prog} RUN_DIR | --self-test", file=sys.stderr)
         return 2
     run_dir = Path(argv[0])
     if not (run_dir / "RUN_COMPLETE").exists():
         print(f"refused: {run_dir} has no RUN_COMPLETE: the grading runs after the run, never during it",
               file=sys.stderr)
         return 2
-    tmp = run_dir / f".{VERDICT}.tmp"
+    tmp = run_dir / f".{verdict}.tmp"
     try:
-        ts = tasks()
+        ts = (tasks_of or tasks)()
         bad = sandbox_problems()
         if bad:
             raise GradeError(bad[0])
         graded = grade(run_dir, ts)
         tmp.write_text(json.dumps({"run": run_dir.name, "sandbox": SANDBOX, "timeout_s": NP.GRADE_TIMEOUT_S,
                                    "graded": graded}, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(tmp, run_dir / VERDICT)
+        os.replace(tmp, run_dir / verdict)
     except GradeError as e:
         tmp.unlink(missing_ok=True)
         print(f"refused: {e}", file=sys.stderr)
         return 2
-    print(f"graded {len(graded)} responses into {run_dir / VERDICT}")
+    print(f"graded {len(graded)} responses into {run_dir / verdict}")
     return 0
 
 

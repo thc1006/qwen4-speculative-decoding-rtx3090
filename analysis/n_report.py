@@ -775,28 +775,29 @@ def gates(run_dir: Path, data: dict) -> list[str]:
 
 
 # ---- the grades ----------------------------------------------------------------------
-def read_grades(run_dir: Path) -> tuple[dict | None, str | None]:
+def read_grades(run_dir: Path, name: str = GRADES,
+                writer: str = "analysis/n_grade.py") -> tuple[dict | None, str | None]:
     """RUN_DIR/n_grade.json, analysis/n_grade.py's output, or why it is refused: missing, empty, not JSON, not a
     list of grades, another run's, or grading nothing."""
-    f = run_dir / GRADES
+    f = run_dir / name
     if not f.is_file():
-        return None, f"{GRADES} is missing: analysis/n_grade.py writes it after the run"
+        return None, f"{name} is missing: {writer} writes it after the run"
     raw = f.read_text(encoding="utf-8", errors="replace")
     if not raw.strip():
-        return None, f"{GRADES} is empty"
+        return None, f"{name} is empty"
     try:
         g = json.loads(raw)
     except ValueError as e:
-        return None, f"{GRADES} is not JSON ({e})"
+        return None, f"{name} is not JSON ({e})"
     if not isinstance(g, dict) or not isinstance(g.get("graded"), list):
-        return None, f"{GRADES} holds no list of grades"
+        return None, f"{name} holds no list of grades"
     if g.get("run") != run_dir.name:
-        return None, f"{GRADES} grades run {g.get('run')!r}, not {run_dir.name}"
+        return None, f"{name} grades run {g.get('run')!r}, not {run_dir.name}"
     if not g["graded"]:
-        return None, f"{GRADES} grades no response"
+        return None, f"{name} grades no response"
     bad = [x for x in g["graded"] if not complete(x)]
     if bad:
-        return None, (f"{GRADES} holds {len(bad)} grades without a whole key (dir, arm, block, tag and attempt, "
+        return None, (f"{name} holds {len(bad)} grades without a whole key (dir, arm, block, tag and attempt, "
                       f"the block a number), the first {json.dumps({k: bad[0].get(k) for k in KEY} if isinstance(bad[0], dict) else bad[0])}")
     return g, None
 
@@ -818,7 +819,7 @@ def content_sha256(row: dict) -> str:
     return hashlib.sha256((row.get("content") or "").encode("utf-8")).hexdigest()
 
 
-def grades_problem(g: dict, tab: dict, meta: dict) -> str | None:
+def grades_problem(g: dict, tab: dict, meta: dict, name: str = GRADES) -> str | None:
     """Why grades read whole are still not this run's: a counted request of a graded prompt without its grade,
     or a grade whose content_sha256 is not its counted request's answer text."""
     cg = counted_grades(g, tab)
@@ -826,11 +827,11 @@ def grades_problem(g: dict, tab: dict, meta: dict) -> str | None:
     missing = [k for k in need if k not in cg]
     if missing:
         a, b, t = missing[0]
-        return f"{GRADES} grades {len(need) - len(missing)} of the {len(need)} counted graded requests, not {a} rep{b} {t}"
+        return f"{name} grades {len(need) - len(missing)} of the {len(need)} counted graded requests, not {a} rep{b} {t}"
     other = [k for k in need if cg.get(k, {}).get("content_sha256") != content_sha256(tab[k]["row"])]
     if other:
         a, b, t = other[0]
-        return (f"{GRADES}: {len(other)} grades are of another answer text than their counted request's, the first "
+        return (f"{name}: {len(other)} grades are of another answer text than their counted request's, the first "
                 f"{a} rep{b} {t}")
     return None
 

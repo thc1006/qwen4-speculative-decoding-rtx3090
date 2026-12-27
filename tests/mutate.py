@@ -13014,7 +13014,7 @@ MUTATIONS += [
     ("NR-41 the loader's problems are not gates", _NRP, 'why = list(data["problems"])', 'why = []', _NRG),
     ("NR-42 missing grades are read", _NRP, 'if not f.is_file():', 'if False:', _NRD),
     ("NR-43 empty grades are read", _NRP, 'if not raw.strip():', 'if False:', _NRD),
-    ("NR-44 grades that are not JSON are an empty list", _NRP, 'return None, f"{GRADES} is not JSON ({e})"',
+    ("NR-44 grades that are not JSON are an empty list", _NRP, 'return None, f"{name} is not JSON ({e})"',
      'return {"graded": []}, None', _NRD),
     ("NR-45 grades without a list are read", _NRP,
      'if not isinstance(g, dict) or not isinstance(g.get("graded"), list):', 'if False:', _NRD),
@@ -20814,6 +20814,33 @@ MUTATIONS += [
      '"expected_arm_runs": len(arms) * REPEATS if s_square is None else len(s_square),',
      '"expected_arm_runs": len(arms) * REPEATS,',
      'tests.test_phase_s.TheSquare.test_the_square_runs_in_its_sub_blocks_and_records_each_arms'),
+]
+
+# Phase S's grader
+_SGN, _SGNT = 'analysis/s_grade.py', 'tests.test_s_grade.'
+MUTATIONS += [
+    ("SGN1 Phase S grades Phase H's prompts", _SGN,
+     'prompts = S.R.pinned(S.PROMPTS, S.PROMPTS_SHA)', 'prompts = (ROOT / NG.NP.PROMPTS).read_bytes()',
+     _SGNT + 'TheTasks.test_they_are_phase_ss_prompts_against_its_record'),
+    ("SGN2 a refused record is named as Phase N's", _SGN,
+     '{n: hp.SOURCES[n]["sha256"] for n in NG.SOURCES}, answers=ANSWERS)',
+     '{n: hp.SOURCES[n]["sha256"] for n in NG.SOURCES})',
+     _SGNT + 'TheTasks.test_a_record_that_is_not_the_sources_is_refused_by_its_name'),
+    ("SGN3 a prompt file of another sha256 ends the grader in a traceback", _SGN,
+     '    except S.Refused as e:\n        raise NG.GradeError(str(e))', '    finally:\n        pass',
+     _SGNT + 'TheTasks.test_a_prompt_file_that_is_not_the_registered_one_is_refused'),
+    ("SGN4 Phase S's grades are written as Phase N's", _SGN, 'verdict=VERDICT', 'verdict=NG.VERDICT',
+     _SGNT + 'TheCommand.test_a_finished_run_is_graded_into_s_grade_json'),
+    ("SGN5 the command grades with Phase N's tasks", _SGN, 'tasks_of=lambda: tasks()', 'tasks_of=None',
+     _SGNT + 'TheCommand.test_a_finished_run_is_graded_into_s_grade_json'),
+    ("SGN6 the usage names n_grade", _SGN, 'prog="s_grade.py"', 'prog="n_grade.py"',
+     _SGNT + 'TheCommand.test_usage_names_this_grader'),
+    ("SGN7 the shared command line ignores another phase's tasks", 'analysis/n_grade.py',
+     'ts = (tasks_of or tasks)()', 'ts = tasks()',
+     _SGNT + 'TheCommand.test_a_finished_run_is_graded_into_s_grade_json'),
+    ("SGN8 the shared command line writes n_grade.json", 'analysis/n_grade.py',
+     'os.replace(tmp, run_dir / verdict)', 'os.replace(tmp, run_dir / VERDICT)',
+     _SGNT + 'TheCommand.test_a_finished_run_is_graded_into_s_grade_json'),
 ]
 
 # the registered list, as the source built it: the census holds it against the source's count
