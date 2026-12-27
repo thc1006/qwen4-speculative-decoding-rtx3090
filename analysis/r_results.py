@@ -71,6 +71,11 @@ def family(report: str, head: str) -> dict:
     return out
 
 
+def default_ubatch(records: list) -> None:
+    """docs/xid_findings.md says the run used the default `-ub`."""
+    need(not any(flag in x["argv"] for x in records for flag in ("-ub", "--ubatch-size")), "an arm set -ub")
+
+
 @functools.lru_cache(maxsize=None)
 def facts() -> dict:
     rep = REPORT.read_text(encoding="utf-8")
@@ -169,6 +174,9 @@ def facts() -> dict:
         same_off.append(sum(texts_[arm + "-think0", t] == texts_[ARMS[0] + "-think0", t]
                             and len(texts_[arm + "-think0", t]) == 1 for t in shortest))
     f["same_off"] = (min(same_off), max(same_off))
+    default_ubatch(records)
+    f["mtp_flight"] = sum(len(x["rows"]) for x in records
+                          if x["arm"].startswith("spec-") and x["arm"].endswith(("-c2", "-c4")))
     env = (RUN / "env.txt").read_text(encoding="utf-8")
     f["env_date"] = one(r"^date: (\S+)$", env).group(1)
     f["pilot_commit"], f["commit"] = one(r"^positive control: pass \S+ pilot commit ([0-9a-f]{9})[0-9a-f]+ run "
@@ -306,6 +314,12 @@ def texts() -> dict[str, str]:
         f"| [R]({ANCHOR}) | Which setting for thinking off, and for two and four requests in flight? | The new file "
         f"at depth 2: {d2[0]} times no speculation with thinking off; with two and four in flight the full server "
         f"ran {d2[1]} and {d2[2]} times as fast. |")
+    out["docs/xid_findings.md, Phase R"] = para(
+        "Phase R, at stock clocks and the default `-ub`, on upstream 4897f0762 with Phase H's prompts, had no",
+        f"crash in its run ({f['requests']:,} requests, {f['mtp_flight']:,} of them with MTP and two or four in",
+        f"flight), and the run's kernel log holds no Xid line (PREREGISTRATION.md, \"Phase R results, {DATE}\").",
+        "As with the phases before it, this does not show that the offsets caused the earlier crashes: it ran no",
+        "arm with the offsets.")
     return out
 
 

@@ -38,6 +38,7 @@ import m_results as MR  # noqa: E402
 import n_results as NRS  # noqa: E402
 import p_results as PRS  # noqa: E402
 import q_results as QR  # noqa: E402
+import r_results as RRS  # noqa: E402
 
 RESULTS = "### Phase I results, "
 RUN = ROOT / "results" / "i1_20261212_075103"
@@ -61,7 +62,7 @@ ELSEWHERE = ("0.8200", "0.9988", "0.9996", "1.0003", "1.3698")
 # and with the README's section on continuous integration
 # and with the README's What to run section, taken out as a printed part, and the sentences corrected
 # outside the printed parts
-README_OUTSIDE_SHA = "0ef111fdcade6982767e26153de16e55c74d859b476af271a1d2e20cbb18f0b6"
+README_OUTSIDE_SHA = "c260c5fdc3eda73b4a05cbb88d1ecddebcaab7f290ba8cfed935aa035e88aa30"
 XID_OUTSIDE_SHA = "3a768a40d7c926b83114b6eea1a14e175212589987c5228b0d1c24eb7dbe171b"
 BASE = "baseline-pr33778-mtp1207"
 NOSTREAM = "spec-mtpe-n2-pr33778-mtp1207-nostream"
@@ -134,7 +135,7 @@ def outside(text: str, i_texts: dict) -> str:
                   + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
                   + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values()) + list(DS.texts().values())
                   + list(QR.texts(ROOT / "results" / "q1_20261224_162816").values())
-                  + list(SUM.texts().values()) + [h_more_readme()]):
+                  + list(SUM.texts().values()) + list(RRS.texts().values()) + [h_more_readme()]):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 

@@ -422,6 +422,15 @@ def r_repeat() -> dict:
 
 
 # ---- the texts ---------------------------------------------------------------------------
+def until_r(lead: str) -> str:
+    """The report's lead line with its last sentence in the past: Phase R has since moved the settings it left on the
+    old file."""
+    then = ("; the old file stays on disk for thinking off and requests in flight, which keep the old file at depth 1 "
+            "as Phase M decided.")
+    need(lead.endswith(then), "the report's lead line does not end with the settings it left on the old file")
+    return lead[:-len(then)] + ". Thinking off and requests in flight then kept the old file at depth 1, as Phase M decided."
+
+
 def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     """{where: text} for every part of the documents that states Phase J's results; `rep` stands
     in for the committed report's text (the tests' doctored reports)."""
@@ -762,7 +771,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              "The old file at depth 1 and the new file at depths 2 and 3 were each faster than no speculation at "
              f"both lengths, their {lv_pc} % intervals above 1.01; the new file at depth 1 against no speculation and "
              "the tokens a step are described, not judged."),
-        para(lead, DS.r_moved(),
+        para(until_r(lead), DS.r_moved(),
              f"The old file at depth 1's one-sided upper bounds against depth 2 were {listed([q1[(N2, lv)]['hi'] for lv in LV])} at "
              f"{mid_s} and {top_s} tokens, and against depth 3 {listed([q1[(N3, lv)]['hi'] for lv in LV])}, each "
              f"below {bound}.",

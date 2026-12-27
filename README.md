@@ -1066,10 +1066,10 @@ tokens a step are described, not judged.
 For one request at a time whose requests reach 65,536 tokens or more, thinking
 on, the setting moves from the old file at depth 1 to the new file at depth 2:
 the old file at depth 1 was shown more than 2 % slower than it at both levels.
-Every setting with thinking on and one request at a time runs on the new file;
-the old file stays on disk for thinking off and requests in flight, which keep
-the old file at depth 1 as Phase M decided. Phase R later moved thinking off,
-and two and four requests in flight, to the new file at depth 2
+Every setting with thinking on and one request at a time runs on the new file.
+Thinking off and requests in flight then kept the old file at depth 1, as
+Phase M decided. Phase R later moved thinking off, and two and four requests
+in flight, to the new file at depth 2
 ([report](analysis/r_report_r1_20261227_091754.md)). The old file at depth 1's
 one-sided upper bounds against depth 2 were 0.9328 and 0.9305 at 65,536 and
 113,664 tokens, and against depth 3 0.9266 and 0.9258, each below 0.98. Depths

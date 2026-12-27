@@ -552,8 +552,10 @@ def pending(run: str) -> bool:
 
 def existed(run: str, day: str | None) -> bool:
     """Whether `run`, a directory's name under results/, started on `day` (yyyy-mm-dd) or before; every run when
-    `day` is None. A dated text of PREREGISTRATION.md is computed over the runs that existed at its date."""
-    return day is None or run.split("_")[1] <= day.replace("-", "")
+    `day` is None. A dated text of PREREGISTRATION.md is computed over the runs that existed at its date. A
+    directory that is no run, such as the untracked results/dry of a dry run, existed at no date."""
+    got = re.fullmatch(r"[a-z]\d*_(\d{8})_\d{6}", run)
+    return day is None or bool(got) and got.group(1) <= day.replace("-", "")
 
 
 # phase -> the first run directory of the phase (its stamp is when the driver started)

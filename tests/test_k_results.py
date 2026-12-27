@@ -39,6 +39,7 @@ import m_results as MR  # noqa: E402
 import n_results as NRS  # noqa: E402
 import p_results as PRS  # noqa: E402
 import q_results as QR  # noqa: E402
+import r_results as RRS  # noqa: E402
 
 RESULTS = "### Phase K results, "
 RUN = ROOT / "results" / "k1_20261214_155230"
@@ -59,7 +60,7 @@ PHASES_WITH_K = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+K\b")
 # and with the README's section on continuous integration
 # and with the README's What to run section, taken out as a printed part, and the sentences corrected
 # outside the printed parts
-README_OUTSIDE_SHA = "0ef111fdcade6982767e26153de16e55c74d859b476af271a1d2e20cbb18f0b6"
+README_OUTSIDE_SHA = "c260c5fdc3eda73b4a05cbb88d1ecddebcaab7f290ba8cfed935aa035e88aa30"
 XID_OUTSIDE_SHA = "3a768a40d7c926b83114b6eea1a14e175212589987c5228b0d1c24eb7dbe171b"
 # four-decimal figures of Phase K's report that the README states for other phases
 ELSEWHERE = ("0.7329", "0.8326", "0.9273", "0.9432", "0.9949", "0.9966", "0.9988", "0.9996", "1.0003",
@@ -115,7 +116,7 @@ def outside(text: str) -> str:
                   + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
                   + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values()) + list(DS.texts().values())
                   + list(QR.texts(ROOT / "results" / "q1_20261224_162816").values())
-                  + list(SUM.texts().values()) + [h_more_readme()]):
+                  + list(SUM.texts().values()) + list(RRS.texts().values()) + [h_more_readme()]):
         text = text.replace("\n" + block + "\n", "\n\n")
     return text
 
@@ -640,11 +641,12 @@ class TheTexts(unittest.TestCase):
     def test_the_xid_paragraph_is_the_scripts(self):
         text = (ROOT / "docs" / "xid_findings.md").read_bytes().decode("utf-8")
         block = self.t["docs/xid_findings.md, Phase K"]
-        # Phases N and P's paragraph, which this script prints too, follows Phase K's, and Phase Q's follows that
+        # Phases N and P's paragraph, which this script prints too, follows Phase K's, Phase Q's follows that and
+        # Phase R's follows Phase Q's
         self.assertTrue(text.endswith("\n\n" + JRS.texts(J_RUN)["docs/xid_findings.md, Phase J"] + "\n\n" + block
                                       + "\n\n" + self.t["docs/xid_findings.md, Phases N and P"] + "\n\n"
                                       + QR.texts(ROOT / "results" / "q1_20261224_162816")["docs/xid_findings.md, Phase Q"]
-                                      + "\n"))
+                                      + "\n\n" + RRS.texts()["docs/xid_findings.md, Phase R"] + "\n"))
         self.assertEqual(text.count("Phase K"), block.count("Phase K"))
 
     def test_no_other_readme_part_names_phase_k(self):

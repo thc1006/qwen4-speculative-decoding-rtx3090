@@ -27,8 +27,7 @@ class TheTexts(unittest.TestCase):
     def test_each_text_stands_once_in_its_document(self):
         for name, block in R.texts().items():
             with self.subTest(block=name):
-                self.assertEqual(doc("README.md" if name.startswith("README.md, ") else "PREREGISTRATION.md")
-                                 .count(block), 1)
+                self.assertEqual(doc(name.split(", ")[0]).count(block), 1)
 
     def test_the_script_prints_them(self):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "r_results.py")], cwd=ROOT, capture_output=True,
@@ -121,6 +120,12 @@ class TheRefusals(unittest.TestCase):
 
     def test_a_prompt_left_out_for_another_reason(self):
         self.refused("why prompts were left out", "  - dolly14658_closed_qa: ", "  - he69_code: ")
+
+    def test_an_arm_that_set_ubatch(self):
+        for flag in ("-ub", "--ubatch-size"):
+            with self.subTest(flag=flag), self.assertRaises(SystemExit) as e:
+                R.default_ubatch([{"argv": ["llama-server", flag, "128"]}])
+            self.assertIn("an arm set -ub", str(e.exception))
 
     def test_a_gain_that_does_not_repeat_phase_ps(self):
         self.refused("not within 0.003", "| T1 | 1.5037 |", "| T1 | 1.4537 |")

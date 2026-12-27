@@ -1316,6 +1316,8 @@ class TheTextsRefuse(unittest.TestCase):
         self.assertEqual(DS.offsets_read_zeroed(), [*DS.offsets_read_zeroed(DS.APPENDIX_DATE), "R"])
         self.assertTrue(DS.existed("r1_20261227_091754", "2026-12-27"))
         self.assertFalse(DS.existed("r1_20261227_091754", "2026-12-26"))
+        self.assertFalse(DS.existed("dry", "2026-12-27"))
+        self.assertTrue(DS.existed("dry", None))
 
     def test_a_qwen36_log_naming_an_effort(self):
         le = dict(DS.later_efforts())
