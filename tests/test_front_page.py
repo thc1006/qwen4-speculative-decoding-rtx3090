@@ -246,7 +246,10 @@ class TheRefusals(unittest.TestCase):
 
     def test_a_limit_the_full_list_no_longer_states(self):
         self.refused("docs/limitations.md", "fastest at the start:", "slowest at the start:",
-                     "the full list no longer says")
+                     "docs/limitations.md no longer says")
+
+    def test_a_page_that_no_longer_says_q_repeats_its_draws(self):
+        self.refused("docs/phases/q.md", "repeat the", "do not repeat the", "docs/phases/q.md no longer says")
 
     def test_another_count_of_prompts(self):
         self.refused("bench/prompts/h_prompts.jsonl", "\n", " ", "Phase H's prompts are not 100")

@@ -193,12 +193,14 @@ def facts() -> dict:
          "the builds by phase changed")
 
     # the sentences of "not covered", held to the full list, the prompt files and the runs that were graded
-    limits = joined(doc("docs/limitations.md"))
-    for said in ("A shell loop from another project ran through Phases L1 to D3",
-                 "MT-Bench's 40 first turns, short English prompts, in Phases A and D to F",
-                 "eight documents with one question each in Phases G and J",
-                 "Within a response MTP was fastest at the start:"):
-        need(said in limits, f"the full list no longer says: {said}")
+    for page_, said in (
+            ("docs/limitations.md", "A shell loop from another project ran through Phases L1 to D3"),
+            ("docs/limitations.md", "MT-Bench's 40 first turns, short English prompts, in Phases A and D to F"),
+            ("docs/limitations.md", "eight documents with one question each in Phases G and J"),
+            ("docs/limitations.md", "Within a response MTP was fastest at the start:"),
+            ("docs/limitations.md", "Phases H, M, I, K, N, P, Q and R ran the same 100 prompts"),
+            ("docs/phases/q.md", "so their blocks repeat the same draws")):
+        need(said in joined(doc(page_)), f"{page_} no longer says: {said}")
     need(len(doc("bench/prompts/h_prompts.jsonl").splitlines()) == 100, "Phase H's prompts are not 100")
     need(len(json.loads(doc("bench/g_sources.json"))["documents"]) == 8, "the long documents are not eight")
     graded = sorted(p.parent.name for p in ROOT.glob("results/*/n_grade.json"))
@@ -317,7 +319,7 @@ def page(f: dict) -> str:
         para("MTP (multi-token prediction) is speculative decoding with a small head inside the model: it drafts up",
              "to a set number of tokens, the draft depth, and the model checks them in one pass."),
         para("**At stock clocks, with MTP at depth 2, one request at a time and thinking on, responses",
-             f"decoded {lo} to {hi} times as fast as without speculation.**"),
+             f"decoded {lo} to {hi} times as fast as without speculation, averaged over prompts.**"),
         picture("headline", (
             "Intervals of the decode rate with MTP at depth 2 over the rate without speculation, log scale. One "
             f"request at a time: {shown(min(d[x][0] for x in ('m', 'q', 'i', 't2', 'j65', 'j113')))} to "
@@ -395,7 +397,10 @@ def page(f: dict) -> str:
              "within 0.007 and 0.003."),
             (f"The prompts are MT-Bench's 40 first turns, 100 prompts from dolly, GSM8K and HumanEval "
              f"({s['lengths'][0]} to", f"{s['lengths'][2]} tokens long, median {s['lengths'][1]}) and eight long",
-             "documents. No set was held out."),
+             "documents. Phases H, M, I, K, N, P, Q and R all ran the same 100 prompts, and no set was held out."),
+            ("At the model file's default sampling, the arms compared with each other sent every prompt with one",
+             "seed, and each gave it the same response in every block, so Phase Q's intervals cover timing and",
+             "prompts, not other draws."),
             ("Within a response MTP was fastest at the start, so a set of prompts with shorter responses shows a",
              "larger gain."),
             ("MTP changed the generated text, so the rates compare different responses. Only Phases N, P and R",

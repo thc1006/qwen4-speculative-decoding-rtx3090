@@ -25,7 +25,8 @@ the model: it drafts up to a set number of tokens, the draft depth, and the
 model checks them in one pass.
 
 **At stock clocks, with MTP at depth 2, one request at a time and thinking on,
-responses decoded 1.43 to 1.46 times as fast as without speculation.**
+responses decoded 1.43 to 1.46 times as fast as without speculation, averaged
+over prompts.**
 
 <a href="docs/figures/headline.svg">
 <picture>
@@ -164,8 +165,12 @@ two offsets matters is not known. [The crashes](docs/crashes.md).
   day later and agreed within 0.001. Phase P ran one of Phase N's comparisons
   again, and Phase R three of Phase P's; they agreed within 0.007 and 0.003.
 - The prompts are MT-Bench's 40 first turns, 100 prompts from dolly, GSM8K and
-  HumanEval (36 to 774 tokens long, median 74) and eight long documents. No
-  set was held out.
+  HumanEval (36 to 774 tokens long, median 74) and eight long documents.
+  Phases H, M, I, K, N, P, Q and R all ran the same 100 prompts, and no set
+  was held out.
+- At the model file's default sampling, the arms compared with each other sent
+  every prompt with one seed, and each gave it the same response in every
+  block, so Phase Q's intervals cover timing and prompts, not other draws.
 - Within a response MTP was fastest at the start, so a set of prompts with
   shorter responses shows a larger gain.
 - MTP changed the generated text, so the rates compare different responses.

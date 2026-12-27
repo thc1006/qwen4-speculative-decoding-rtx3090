@@ -20691,7 +20691,7 @@ MUTATIONS += [
      'need([x["phase"] for x in order[:5]] == early', 'need(True or [x["phase"] for x in order[:5]] == early',
      _FPR + 'test_a_registration_merged_after_its_run'),
     ('FP25 a limit the full list no longer states passes', 'analysis/front_page.py',
-     'need(said in limits,', 'need(True or said in limits,',
+     'need(said in joined(doc(page_)),', 'need(True or said in joined(doc(page_)),',
      _FPR + 'test_a_limit_the_full_list_no_longer_states'),
     ('FP26 another count of prompts passes', 'analysis/front_page.py',
      'need(len(doc("bench/prompts/h_prompts.jsonl")', 'need(True or len(doc("bench/prompts/h_prompts.jsonl")',
@@ -20702,6 +20702,9 @@ MUTATIONS += [
     ('FP28 a graded run the page does not name passes', 'analysis/front_page.py',
      'need(graded == sorted(', 'need(True or graded == sorted(',
      _FPR + 'test_a_graded_run_the_page_does_not_name'),
+    ('FP29 the page holds its sentence on one seed to nothing', 'analysis/front_page.py',
+     '("docs/phases/q.md", "so their blocks repeat the same draws")):', '):',
+     _FPR + 'test_a_page_that_no_longer_says_q_repeats_its_draws'),
 ]
 
 # the registered list, as the source built it: the census holds it against the source's count
