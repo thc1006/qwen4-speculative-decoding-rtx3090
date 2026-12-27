@@ -192,6 +192,18 @@ def facts() -> dict:
          "build of Phases H to K; and 4897f0762 the upstream build of Phases N, P, Q and R." in upstream,
          "the builds by phase changed")
 
+    # the sentences of "not covered", held to the full list, the prompt files and the runs that were graded
+    limits = joined(doc("docs/limitations.md"))
+    for said in ("A shell loop from another project ran through Phases L1 to D3",
+                 "MT-Bench's 40 first turns, short English prompts, in Phases A and D to F",
+                 "eight documents with one question each in Phases G and J",
+                 "Within a response MTP was fastest at the start:"):
+        need(said in limits, f"the full list no longer says: {said}")
+    need(len(doc("bench/prompts/h_prompts.jsonl").splitlines()) == 100, "Phase H's prompts are not 100")
+    need(len(json.loads(doc("bench/g_sources.json"))["documents"]) == 8, "the long documents are not eight")
+    graded = sorted(p.parent.name for p in ROOT.glob("results/*/n_grade.json"))
+    need(graded == sorted(DS.RUN_OF[x] for x in ("N", "P", "R")), "the graded runs are not those of N, P and R")
+
     # the phase index, in run order
     f["phases"] = re.findall(PHASE_RE, doc("docs/phases/README.md"), re.M)
     need([x[0] for x in f["phases"]] == ["L1", "L2", "L3", "A", "B", "D", "E", "F", "G", "H", "M", "I", "J", "K",
@@ -256,7 +268,7 @@ ANSWERS = {
           ("Larger with thinking off:", "those gains are 0.8942 and 0.8665 of the gain at one")),
     "Q": ("Which setting at the file's default sampling?", "Depth 2 with greedy drafts stays.",
           ("Depth 2 with greedy drafts stays",)),
-    "R": ("Which setting for thinking off and for requests in flight?", "The new layer at depth 2.",
+    "R": ("Which setting for thinking off, and for two and four requests in flight?", "The new layer at depth 2.",
           ("The new file at depth 2:",)),
 }
 
@@ -312,12 +324,10 @@ def page(f: dict) -> str:
             f"{shown(max(d[x][0] for x in ('m', 'q', 'i', 't2', 'j65', 'j113')))} with thinking on, {shown(off)} "
             f"with it off. With the server full: {shown(two)} at two requests in flight and {shown(four)} at four.")),
         para("Each row sets MTP at depth 2, with Qwen's MTP layer of 2026-12-07, against no speculation within one",
-             "run; two rows from different runs are not a test of one against the other. A rate is a response's",
-             "tokens over its decode time, prompt processing left out, and each prompt weighs the same. Requests",
-             "used temperature 0 except in Phase Q, which used the model file's sampling. With requests in flight",
-             "the ratio is of the whole server's rate while it was full, and its interval covers variation between",
-             "repeats of the same prompts alone, which is why it is narrow. Phase J compares each prompt over as",
-             "many tokens as the shortest response to it had. Intervals are at",
+             "run, so two rows from different runs are not a test of one against the other. A rate is a response's",
+             "tokens over its decode time, prompt processing left out, and each prompt weighs the same. With",
+             "requests in flight it is the whole server's rate while it was full, and its interval, which covers",
+             "only variation between repeats of the same prompts, is narrow for that reason. Intervals are at",
              f"{level(f['levels'][0])} to {level(f['levels'][1])} %.",
              "[The numbers](docs/figures/numbers.md), and [what was found, in full](docs/findings.md)."),
         para("Weighted by tokens instead of by prompt the gain is smaller: in Phase Q, at the file's default",

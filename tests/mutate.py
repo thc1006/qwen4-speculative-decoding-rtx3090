@@ -20690,6 +20690,18 @@ MUTATIONS += [
     ('FP24 registrations merged after their runs go unread', 'analysis/front_page.py',
      'need([x["phase"] for x in order[:5]] == early', 'need(True or [x["phase"] for x in order[:5]] == early',
      _FPR + 'test_a_registration_merged_after_its_run'),
+    ('FP25 a limit the full list no longer states passes', 'analysis/front_page.py',
+     'need(said in limits,', 'need(True or said in limits,',
+     _FPR + 'test_a_limit_the_full_list_no_longer_states'),
+    ('FP26 another count of prompts passes', 'analysis/front_page.py',
+     'need(len(doc("bench/prompts/h_prompts.jsonl")', 'need(True or len(doc("bench/prompts/h_prompts.jsonl")',
+     _FPR + 'test_another_count_of_prompts'),
+    ('FP27 another count of long documents passes', 'analysis/front_page.py',
+     'need(len(json.loads(doc("bench/g_sources.json"))', 'need(True or len(json.loads(doc("bench/g_sources.json"))',
+     _FPR + 'test_another_count_of_long_documents'),
+    ('FP28 a graded run the page does not name passes', 'analysis/front_page.py',
+     'need(graded == sorted(', 'need(True or graded == sorted(',
+     _FPR + 'test_a_graded_run_the_page_does_not_name'),
 ]
 
 # the registered list, as the source built it: the census holds it against the source's count

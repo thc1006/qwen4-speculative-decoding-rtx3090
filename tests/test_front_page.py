@@ -4,6 +4,7 @@ front page and the documents resolves. The script stops when a sentence no longe
 those checks has a test here."""
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -242,6 +243,39 @@ class TheRefusals(unittest.TestCase):
 
     def test_a_host_with_other_memory(self):
         self.refused("docs/host.md", "31 GiB RAM", "64 GiB RAM", "the host's memory is not what Phase R's run read")
+
+    def test_a_limit_the_full_list_no_longer_states(self):
+        self.refused("docs/limitations.md", "fastest at the start:", "slowest at the start:",
+                     "the full list no longer says")
+
+    def test_another_count_of_prompts(self):
+        self.refused("bench/prompts/h_prompts.jsonl", "\n", " ", "Phase H's prompts are not 100")
+
+    def test_another_count_of_long_documents(self):
+        real = Path.read_text
+
+        def one_fewer(path, *args, **kwargs):
+            text = real(path, *args, **kwargs)
+            if path != ROOT / "bench" / "g_sources.json":
+                return text
+            sources = json.loads(text)
+            sources["documents"].popitem() if isinstance(sources["documents"], dict) else sources["documents"].pop()
+            return json.dumps(sources)
+        with mock.patch.object(Path, "read_text", one_fewer), self.assertRaises(SystemExit) as e:
+            FP.facts()
+        self.assertIn("the long documents are not eight", str(e.exception))
+
+    def test_a_graded_run_the_page_does_not_name(self):
+        real = Path.glob
+
+        def one_more(path, pattern, *args, **kwargs):
+            found = list(real(path, pattern, *args, **kwargs))
+            if pattern == "results/*/n_grade.json":
+                found.append(ROOT / "results" / "q1_20261224_162816" / "n_grade.json")
+            return iter(found)
+        with mock.patch.object(Path, "glob", one_more), self.assertRaises(SystemExit) as e:
+            FP.facts()
+        self.assertIn("the graded runs are not those of N, P and R", str(e.exception))
 
     def test_an_answer_the_index_no_longer_gives(self):
         self.refused("docs/phases/README.md", "Depth 2 holds:", "Depth 2 does not hold:",

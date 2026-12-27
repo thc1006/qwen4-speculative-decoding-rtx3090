@@ -17,6 +17,8 @@ differ, and they are corrected within one question of one phase only.
 | Requests in flight, server full, thinking on | two in flight | R | 1.2229 | 1.2148 to 1.2311 | 99.44 % |
 | Requests in flight, server full, thinking on | four in flight | R | 1.1855 | 1.1729 to 1.1983 | 99.44 % |
 
+Phase J compares each prompt over as many tokens as the shortest response to it had.
+
 Sources: [`analysis/m_report_m1_20261210_164550.md`](../../analysis/m_report_m1_20261210_164550.md), [`analysis/q_report_q1_20261224_162816.md`](../../analysis/q_report_q1_20261224_162816.md), [`analysis/i_report_i1_20261212_075103.md`](../../analysis/i_report_i1_20261212_075103.md), [`analysis/p_report_p1_20261218_092059.md`](../../analysis/p_report_p1_20261218_092059.md), [`analysis/j_report_j1_20261213_055404.md`](../../analysis/j_report_j1_20261213_055404.md), [`analysis/r_report_r1_20261227_091754.md`](../../analysis/r_report_r1_20261227_091754.md).
 
 ## Figure 2: draft depth (Phase M)

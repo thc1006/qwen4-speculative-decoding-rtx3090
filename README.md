@@ -36,14 +36,12 @@ responses decoded 1.43 to 1.46 times as fast as without speculation.**
 </a>
 
 Each row sets MTP at depth 2, with Qwen's MTP layer of 2026-12-07, against no
-speculation within one run; two rows from different runs are not a test of one
-against the other. A rate is a response's tokens over its decode time, prompt
-processing left out, and each prompt weighs the same. Requests used
-temperature 0 except in Phase Q, which used the model file's sampling. With
-requests in flight the ratio is of the whole server's rate while it was full,
-and its interval covers variation between repeats of the same prompts alone,
-which is why it is narrow. Phase J compares each prompt over as many tokens as
-the shortest response to it had. Intervals are at 98.33 to 99.44 %. [The
+speculation within one run, so two rows from different runs are not a test of
+one against the other. A rate is a response's tokens over its decode time,
+prompt processing left out, and each prompt weighs the same. With requests in
+flight it is the whole server's rate while it was full, and its interval,
+which covers only variation between repeats of the same prompts, is narrow for
+that reason. Intervals are at 98.33 to 99.44 %. [The
 numbers](docs/figures/numbers.md), and [what was found, in
 full](docs/findings.md).
 
@@ -240,7 +238,7 @@ later phases; the results are on their pages.
 | <a id="n-qwen4-against-qwen36-on-one-build"></a>[N](docs/phases/n.md) | How does Qwen4's file compare with Qwen3.6's? | Qwen4's file decodes slower. |
 | <a id="p-thinking-off-and-requests-in-flight-on-phase-ns-build"></a>[P](docs/phases/p.md) | What is MTP's gain with thinking off, and with requests in flight? | Larger with thinking off; smaller in flight, where MTP is still faster. |
 | <a id="q-mtp-at-the-files-default-sampling-on-phase-ns-build"></a>[Q](docs/phases/q.md) | Which setting at the file's default sampling? | Depth 2 with greedy drafts stays. |
-| <a id="r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks"></a>[R](docs/phases/r.md) | Which setting for thinking off and for requests in flight? | The new layer at depth 2. |
+| <a id="r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks"></a>[R](docs/phases/r.md) | Which setting for thinking off, and for two and four requests in flight? | The new layer at depth 2. |
 
 ## Upstream llama.cpp
 

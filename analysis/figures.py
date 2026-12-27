@@ -340,7 +340,8 @@ def tables(d: dict) -> str:
             continue
         v, lo, hi, level = d[key]
         out.append(f"| {group} | {label} | {phase} | {v:.4f} | {lo:.4f} to {hi:.4f} | {level:g} % |")
-    out += ["", "Sources: " + ", ".join(f"[`{REPORTS[k]}`](../../{REPORTS[k]})" for k in "mqipjr") + ".", "",
+    out += ["", "Phase J compares each prompt over as many tokens as the shortest response to it had.",
+            "", "Sources: " + ", ".join(f"[`{REPORTS[k]}`](../../{REPORTS[k]})" for k in "mqipjr") + ".", "",
             "## Figure 2: draft depth (Phase M)", "",
             "| MTP layer | depth | ratio | 99 % interval |", "|---|---|---|---|"]
     for name, text in (("new", "2026-12-07"), ("old", "older")):
