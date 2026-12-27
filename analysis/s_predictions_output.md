@@ -47,19 +47,14 @@ Each row is one earlier run on Phase H's prompts: its ratio, the spread of one p
 |---|---|---|---|---|---|---|---|
 | depth 1 over no speculation | on | M | 1.2849 | 0.032 | 0.0048 | 0.0057 | 0.0165 |
 | depth 1 over no speculation | on | I | 1.2868 | 0.030 | 0.0042 | 0.0052 | 0.0165 |
-| depth 1 over no speculation | on | Q | 1.3111 | 0.038 | 0.0054 | 0.0059 | 0.0000 |
 | depth 2 over no speculation | on | N | 1.4631 | 0.058 | 0.0083 | 0.0108 | 0.0000 |
 | depth 2 over no speculation | on | M | 1.4338 | 0.064 | 0.0093 | 0.0118 | 0.0165 |
-| depth 2 over no speculation | on | Q | 1.4257 | 0.071 | 0.0101 | 0.0116 | 0.0000 |
 | depth 3 over no speculation | on | N | 1.4595 | 0.089 | 0.0127 | 0.0158 | 0.0000 |
 | depth 3 over no speculation | on | M | 1.4523 | 0.096 | 0.0135 | 0.0167 | 0.0165 |
-| depth 3 over no speculation | on | Q | 1.4095 | 0.100 | 0.0142 | 0.0164 | 0.0000 |
 | depth 1 over depth 2 | on | M | 0.8962 | 0.047 | 0.0070 | 0.0073 | 0.0165 |
 | depth 1 over depth 2 | on | I | 0.8941 | 0.040 | 0.0057 | 0.0064 | 0.0165 |
-| depth 1 over depth 2 | on | Q | 0.9196 | 0.047 | 0.0066 | 0.0066 | 0.0000 |
 | depth 2 over depth 3 | on | N | 1.0025 | 0.052 | 0.0075 | 0.0065 | 0.0000 |
 | depth 2 over depth 3 | on | M | 0.9873 | 0.053 | 0.0078 | 0.0069 | 0.0165 |
-| depth 2 over depth 3 | on | Q | 1.0115 | 0.057 | 0.0081 | 0.0069 | 0.0000 |
 | depth 1 over no speculation | off | R | 1.3493 | 0.039 | 0.0058 | 0.0063 | 0.0000 |
 | depth 2 over no speculation | off | R | 1.5053 | 0.070 | 0.0101 | 0.0123 | 0.0000 |
 | depth 1 over no speculation | c2 | R | 1.1621 | 0.032 | 0.0047 | 0.0008 | 0.0000 |
@@ -76,17 +71,17 @@ Session allowance 0.0044; build allowance 0.0165 (ratio 1.01665).
 
 | comparison | condition | range | P(shown more than 2 % slower) | P(not shown) |
 |---|---|---|---|---|
-| depth 1 over no speculation | on | 1.2466 to 1.3309 | - | - |
-| depth 2 over no speculation | on | 1.3789 to 1.4936 | - | - |
-| depth 3 over no speculation | on | 1.3649 to 1.5228 | - | - |
-| depth 1 over depth 2 | on | 0.8657 to 0.9357 | 1.000 | 0.000 |
-| depth 2 over depth 3 | on | 0.9522 to 1.0322 | 0.000 | 0.611 |
-| depth 1 over no speculation | off | 1.3283 to 1.3708 | - | - |
-| depth 2 over no speculation | off | 1.4694 to 1.5422 | - | - |
-| depth 1 over no speculation | c2 | 1.1465 to 1.1780 | - | - |
-| depth 2 over no speculation | c2 | 1.1967 to 1.2497 | - | - |
-| depth 1 over no speculation | c4 | 1.0854 to 1.1222 | - | - |
-| depth 2 over no speculation | c4 | 1.1589 to 1.2182 | - | - |
+| depth 1 over no speculation | on | 1.2466 to 1.3250 | - | - (faster: 1.000) |
+| depth 2 over no speculation | on | 1.3789 to 1.4936 | - | - (faster: 1.000) |
+| depth 3 over no speculation | on | 1.3850 to 1.5228 | - | - (faster: 1.000) |
+| depth 1 over depth 2 | on | 0.8657 to 0.9277 | 1.000 | 0.000 |
+| depth 2 over depth 3 | on | 0.9522 to 1.0236 | 0.000 | 0.611 |
+| depth 1 over no speculation | off | 1.3283 to 1.3708 | - | - (faster: 1.000) |
+| depth 2 over no speculation | off | 1.4694 to 1.5422 | - | - (faster: 1.000) |
+| depth 1 over no speculation | c2 | 1.1465 to 1.1780 | - | - (faster: 1.000) |
+| depth 2 over no speculation | c2 | 1.1967 to 1.2497 | - | - (faster: 1.000) |
+| depth 1 over no speculation | c4 | 1.0854 to 1.1222 | - | - (faster: 1.000) |
+| depth 2 over no speculation | c4 | 1.1589 to 1.2182 | - | - (faster: 1.000) |
 | depth 1 over depth 2 | off | 0.8803 to 0.9127 | 1.000 | 0.000 |
 | depth 1 over depth 2 | c2 | 0.9361 to 0.9647 | 1.000 | 0.000 |
 | depth 1 over depth 2 | c4 | 0.9128 to 0.9451 | 1.000 | 0.000 |
@@ -130,6 +125,6 @@ Minutes an arm-run. The schedule: 8.26 h. Phase R's preflights: 125.7 and 126.2 
 1. The known negative holds over the arms with one request in flight that it can judge.
 2. Family E: depths 1 and 2 are faster than no speculation at all four conditions, and depth 3 with thinking on at one request in flight. Depth 3 at the other three conditions is not predicted: no run has measured it there.
 3. Depth 2 over no speculation rounds to 1.38 to 1.49 thinking on, one request at a time; 1.47 to 1.54 thinking off, one request at a time; 1.20 to 1.25 thinking on, two requests in flight; 1.16 to 1.22 thinking on, four requests in flight.
-4. Family L, depth 1 against depth 2: shown more than 2 % slower at all four conditions, its estimate rounding within 0.87 to 0.94 thinking on, one request at a time; 0.88 to 0.91 thinking off, one request at a time; 0.94 to 0.96 thinking on, two requests in flight; 0.91 to 0.95 thinking on, four requests in flight.
-5. Family U, depth 2 against depth 3: no verdict is predicted at any condition. With thinking on at one request in flight the estimate is predicted to round within 0.95 to 1.03.
-6. No condition's confirmation is predicted: each turns on depth 3, which no run has measured with thinking off or in flight, and with thinking on the stand-ins do not all put the probability that depth 2 is not shown more than 2 % slower than depth 3 at 0.8 or more.
+4. Family L, depth 1 against depth 2: shown more than 2 % slower at all four conditions, its estimate rounding within 0.87 to 0.93 thinking on, one request at a time; 0.88 to 0.91 thinking off, one request at a time; 0.94 to 0.96 thinking on, two requests in flight; 0.91 to 0.95 thinking on, four requests in flight.
+5. Family U, depth 2 against depth 3: no verdict is predicted at any condition. With thinking on at one request in flight the estimate is predicted to round within 0.95 to 1.02.
+6. For no condition is it predicted that depth 2 is kept: each turns on depth 3, which no run has measured with thinking off or in flight, and with thinking on the stand-ins do not all put the probability that depth 2 is not shown more than 2 % slower than depth 3 at 0.8 or more.
