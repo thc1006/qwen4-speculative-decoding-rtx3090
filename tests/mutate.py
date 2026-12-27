@@ -21473,6 +21473,25 @@ MUTATIONS += [
      _SJDT + 'ThePredictions.test_a_predicted_borne_out_depth_is_scored_where_there_is_a_decision'),
 ]
 
+# Phase S's described quantities
+MUTATIONS += [
+    ("SDS1 a prompt left out is in its kind", _SDS,
+     'if t not in gone and len(got) >= (S.MIN_SUB_ONE if one else 1):', 'if len(got) >= (S.MIN_SUB_ONE if one else 1):',
+     _SDST + 'TheRatios.test_a_prompt_left_out_or_short_is_not_in_its_kind'),
+    ("SDS2 one sub-block puts a prompt in its kind", _SDS,
+     'if t not in gone and len(got) >= (S.MIN_SUB_ONE if one else 1):', 'if t not in gone and got:',
+     _SDST + 'TheRatios.test_a_prompt_left_out_or_short_is_not_in_its_kind'),
+    ("SDS3 records that cannot be read say nothing", _SDS,
+     'body += ["", f"- the earlier runs\' ratios are {UNAVAILABLE}: {earlier[\'why\']}"]', 'pass',
+     _SDST + 'TheRatios.test_unreadable_records_are_said'),
+    ("SDS4 the removed sub-blocks' ratio is not printed", _SDS,
+     '    e = c["unremoved"]\n', '    e = c\n',
+     _SDST + 'TheRatios.test_each_ratio_beside_the_earlier_runs_with_and_without_the_removed_sub_blocks'),
+    ("SDS5 the grades are not held to the counted requests", _SDS,
+     'why = NR.grades_problem(g, data["tab"], data["meta"], GRADES)', 'why = None',
+     _SDST + 'TheCrashesAndGrades.test_phase_ss_grades_and_their_refusal'),
+]
+
 # the registered list, as the source built it: the census holds it against the source's count
 REGISTERED = MUTATIONS
 
