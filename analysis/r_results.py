@@ -258,7 +258,7 @@ def texts() -> dict[str, str]:
             "no verdict changes and no ratio moves by 0.003 or more. Numbers in flight other than one, two and",
             "four, and thinking off with more than one request in flight, were not measured."),
         para(
-            f"**Activity.** `ACTIVITY.txt` records one tool call in the measured window, the starting session's",
+            "**Activity.** `ACTIVITY.txt` records one tool call in the measured window, the starting session's",
             f"reading of the chain's log, no subagent, and {f['ssh'][0]} SSH logins of the operator's account from",
             f"{f['ssh'][1]} to {f['ssh'][2]}. It found no breach of the activity rule."),
     ])
