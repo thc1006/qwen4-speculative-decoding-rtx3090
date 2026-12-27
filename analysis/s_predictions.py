@@ -9,7 +9,6 @@ Phase S runs depths 1, 2 and 3 against no speculation on 100 prompts that no run
 """
 from __future__ import annotations
 
-import datetime as dt
 import io
 import json
 import math
@@ -360,7 +359,6 @@ def pct(x: float) -> str:
 
 
 def section(v: dict) -> str:
-    q = v["squares"]
     lines: list[str] = []
     p = lambda text="": lines.append(text)
     on = v["stand"][(2, 3, "on")][0]
