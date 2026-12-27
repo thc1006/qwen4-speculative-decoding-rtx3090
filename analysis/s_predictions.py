@@ -377,13 +377,16 @@ def pct(x: float) -> str:
     return f"{100 * x:.2f}"
 
 
+HEADING = "## Phase S: the README's draft depth on prompts no run has used, at stock clocks on Phase N's build"
+
+
 def section(v: dict) -> str:
     lines: list[str] = []
     p = lambda text="": lines.append(text)
     on = v["stand"][(2, 3, "on")][0]
     hours, pre = v["hours"], v["preflights"]
 
-    p("## Phase S: the README's draft depth on prompts no run has used, at stock clocks on Phase N's build")
+    p(HEADING)
     p()
     p("Registered before any Phase S run or load pilot: none had taken place when this was first committed, and no "
       "prompt of its file had been sent to a server. Every planning figure below is printed by "

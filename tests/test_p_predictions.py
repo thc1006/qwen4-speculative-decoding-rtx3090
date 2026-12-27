@@ -559,7 +559,8 @@ class TheSection(unittest.TestCase):
         after = re.findall(r"\n(## .*)", text[i + 1:])
         self.assertEqual(after, ["## Appendix, 2026-12-22: builds, files and clock states across phases",
                                  "## Phase Q: MTP at the file's default sampling, on Phase N's build",
-                                 "## Phase R: the settings for thinking off and for requests in flight, at stock clocks on Phase N's build"])
+                                 "## Phase R: the settings for thinking off and for requests in flight, at stock clocks on Phase N's build",
+                                 "## Phase S: the README's draft depth on prompts no run has used, at stock clocks on Phase N's build"])
 
     def test_every_decimal_in_the_section_is_one_the_output_prints(self):
         out = set(DECIMAL.findall(OUTPUT.read_text(encoding="utf-8")))
