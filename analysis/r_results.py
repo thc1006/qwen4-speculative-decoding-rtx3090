@@ -36,6 +36,8 @@ README_HEADING = "### R: thinking off, and two and four requests in flight, at s
 ANCHOR = "#r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks"
 CONDITIONS = ("off", "c2", "c4")
 D2 = "new file, depth 2"
+ARMS = ("baseline-u4897f07-mtp1207", "spec-mtpe-n1-u4897f07", "spec-mtpe-n1-u4897f07-mtp1207",
+        "spec-mtpe-n2-u4897f07-mtp1207")
 OLD1, NEW1 = "old file, depth 1", "new file, depth 1"
 
 
@@ -61,11 +63,11 @@ def cells(text: str) -> list[list[str]]:
 
 def family(report: str, head: str) -> dict:
     """A family's table: (condition, comparison) -> ratio, ends, the figures with the removed sub-blocks kept in,
-    and the verdict."""
+    the verdict, and what the figures are over."""
     out = {}
-    for cond, comparison, ratio, interval, _over, _df, kept, verdict in cells(section(report, head)):
+    for cond, comparison, ratio, interval, over, _df, kept, verdict in cells(section(report, head)):
         low, high = interval.split(" to ")
-        out[cond, comparison] = (ratio, low, high, kept, verdict)
+        out[cond, comparison] = (ratio, low, high, kept, verdict, over)
     return out
 
 
@@ -95,10 +97,21 @@ def facts() -> dict:
     need(all(v[4] == "faster, by more than 1 %" for v in e.values()), "an E verdict")
     need(all(v[4] == "shown more than 2 % slower" for v in list(c.values()) + list(d.values())), "a C or D verdict")
     need(all(v[4] == "shown no more than 2 % slower; not read by the decision" for v in w.values()), "a W verdict")
-    # where counted collapses removed sub-blocks, the figures with them kept in give the same reading
-    for v in list(e.values()) + list(c.values()) + list(d.values()) + list(w.values()):
-        if v[3][0].isdigit():
-            need(abs(float(v[3].split()[0]) - float(v[0])) < 0.005, "a figure moves with the removed sub-blocks")
+    # where counted collapses removed sub-blocks, the figures with them kept in give the same verdicts
+    in_flight = []
+    for t, holds in ((e, lambda lo, hi: lo > 1.01), (c, lambda lo, hi: hi < 0.98), (d, lambda lo, hi: hi < 0.98),
+                     (w, lambda lo, hi: lo > 0.98)):
+        for (cond, _), v in t.items():
+            if cond == "off":
+                need(v[5] == "92 prompts (8 left out, 0 short)", "not 92 prompts with thinking off")
+                continue
+            in_flight.append(int(one(r"^(\d) sub-blocks", v[5]).group(1)))
+            if v[3][0].isdigit():
+                kept = one(r"^([0-9.]+) \(([0-9.]+) to ([0-9.]+)\)$", v[3])
+                need(abs(float(kept.group(1)) - float(v[0])) < 0.003 and holds(float(kept.group(2)),
+                                                                              float(kept.group(3))),
+                     "a figure or a verdict moves with the removed sub-blocks")
+    f["short"] = (sum(n < 8 for n in in_flight), len(in_flight), min(in_flight), max(n for n in in_flight if n < 8))
     f["e"], f["c"], f["d"], f["w"] = e, c, d, w
     settings = rep[one(r"^## The settings$", rep).end():one(r"^## Predictions$", rep).start()]
     need(settings.count(f"- setting: {D2} (decided)") == 3
@@ -139,6 +152,23 @@ def facts() -> dict:
         "baseline-u4897f07-mtp1207-think0": ["he69_code"],
         "spec-mtpe-n2-u4897f07-mtp1207-think0": ["he69_code"]}, "the HumanEval failures with thinking off")
 
+    # the arms run, what left the prompts out, and whether an MTP arm's text with thinking off was the baseline's
+    records = [json.loads(x.read_text(encoding="utf-8")) for x in sorted((RUN / "sq1").glob("*__rep*.json"))]
+    need({x["arm"] for x in records} == {a + s for s in ("-think0", "-c2", "-c4") for a in ARMS}, "other arms")
+    texts_: dict = {}
+    shortest: dict = {}
+    for x in records:
+        if x["arm"].endswith("-think0"):
+            for row in x["rows"]:
+                texts_.setdefault((x["arm"], row["tag"]), set()).add(DS.text(row))
+                shortest[row["tag"]] = min(row["predicted_n"], shortest.get(row["tag"], row["predicted_n"]))
+    left = re.findall(r"^  - (\S+): ", section(rep, "## Requests"), re.M)
+    need(len(left) == f["left_out"] == 8 and all(shortest[t] < 32 for t in left), "why prompts were left out")
+    same_off = []
+    for arm in ARMS[1:]:
+        same_off.append(sum(texts_[arm + "-think0", t] == texts_[ARMS[0] + "-think0", t]
+                            and len(texts_[arm + "-think0", t]) == 1 for t in shortest))
+    f["same_off"] = (min(same_off), max(same_off))
     env = (RUN / "env.txt").read_text(encoding="utf-8")
     f["env_date"] = one(r"^date: (\S+)$", env).group(1)
     f["pilot_commit"], f["commit"] = one(r"^positive control: pass \S+ pilot commit ([0-9a-f]{9})[0-9a-f]+ run "
@@ -190,6 +220,7 @@ def texts() -> dict[str, str]:
     env, done, start, merged = clock(f["env_date"]), clock(f["complete"]), clock(f["start"]), clock(f["merged"])
     out: dict[str, str] = {}
 
+    short, cells_, low, high = f["short"]
     out["PREREGISTRATION.md, the results"] = "\n\n".join([
         RESULTS + DATE,
         para(
@@ -207,12 +238,17 @@ def texts() -> dict[str, str]:
         para(
             "**Verdicts.** At all three conditions every MTP arm was faster than no speculation by more than 1 %,",
             "and both files at depth 1 were shown more than 2 % slower than the new file at depth 2. The setting",
-            "for thinking off and for two and four requests in flight is the new file at depth 2; no setting keeps",
-            f"the old file. All {f['predictions']} predictions that were made were correct."),
+            "for thinking off and for two and four requests in flight is the new file at depth 2, for temperature",
+            "0, prompts of Phase H's kind and responses of up to 2,048 tokens; no setting keeps the old file. All",
+            f"{f['predictions']} predictions that were made were correct."),
         table(f),
         para(
             "Family E's intervals are two-sided 99.44 %; those of C, D and W two-sided 96.67 %, whose ends are the",
-            "one-sided 98.33 % bounds. W was not read by the decision."),
+            "one-sided 98.33 % bounds. W was not read by the decision. With thinking off the figures are over 92",
+            f"prompts, {f['left_out']} left out. In flight, {f['counted']} counted collapses removed sub-blocks:",
+            f"{short} of the {cells_} comparisons use {low} to {high} of the 8. With the removed sub-blocks kept in,",
+            "no verdict changes and no ratio moves by 0.003 or more. Numbers in flight other than one, two and",
+            "four, and thinking off with more than one request in flight, were not measured."),
         para(
             f"**Activity.** `ACTIVITY.txt` records one tool call in the measured window, the starting session's",
             f"reading of the chain's log, no subagent, and {f['ssh'][0]} SSH logins of the operator's account from",
@@ -222,41 +258,54 @@ def texts() -> dict[str, str]:
     out["README.md, the Phase R section"] = "\n\n".join([
         README_HEADING,
         para(
-            "Phase P had run only the new file at depth 2 with thinking off and with requests in flight, and the",
-            "recorded setting there was the old file at depth 1, which no comparison at those conditions had chosen.",
-            "Phase R compared no speculation, the old file at depth 1 and the new file at depths 1 and 2 at three",
-            "conditions: thinking off with one request at a time, and thinking on with two and with four in flight.",
-            "It ran Phase N's build, upstream llama.cpp at 4897f0762, at stock clocks and 420 W, on Phase H's 100",
-            "prompts, with temperature 0, responses of up to 2,048 tokens and eight sub-blocks a condition. In",
-            "flight, a ratio is of the servers' rates while they were full."),
+            "Of the MTP settings, Phase P had run only the new file at depth 2 with thinking off and with requests",
+            "in flight, and the recorded setting there was the old file at depth 1, which no comparison at those",
+            "conditions had chosen. Phase R compared no speculation, the old file at depth 1 and the new file at",
+            "depths 1 and 2 at three conditions: thinking off with one request at a time, and thinking on with two",
+            "and with four in flight. Depth 3, llama.cpp's default, and the old file at depth 2 were not run. It ran",
+            "Phase N's build, upstream llama.cpp at 4897f0762, at stock clocks and 420 W, on Phase H's 100 prompts,",
+            "with temperature 0, responses of up to 2,048 tokens and eight sub-blocks a condition. In flight, a",
+            "ratio is of the servers' rates while they were full."),
         table(f),
         para(
-            "Intervals are 99.44 % against no speculation and 96.67 % between MTP arms. **The new file at depth 2",
-            "is the setting at all three conditions**: both files at depth 1 were shown more than 2 % slower than",
-            "it. The new file at depth 1 was shown no more than 2 % slower than the old one, which the decision did",
-            f"not read. Depth 2's gain over no speculation was within 0.003 of Phase P's: {d2[0]}, {d2[1]} and",
-            f"{d2[2]} here, {f['p']['off']}, {f['p']['c2']} and {f['p']['c4']} there."),
+            "Intervals are 99.44 % against no speculation and 96.67 % between MTP arms. With thinking off the",
+            f"figures are over 92 of the prompts: {f['left_out']} on which some request ended under 32 tokens are",
+            "left out, as registered. In flight the intervals are over sub-blocks, for these prompts sent in the",
+            "file's order, and a counted collapse (a response that fell into repetition) in an MTP arm removes its",
+            f"sub-block from that arm's comparisons, so {short} of the {cells_} comparisons in flight use {low} to",
+            f"{high} of the 8. With the removed sub-blocks kept in, no verdict changes and no ratio moves by 0.003",
+            "or more."),
         para(
-            f"All {f['requests']:,} requests counted, none crashed, and the known negative held. With two and four in",
-            f"flight an arm gave a prompt the same text in every sub-block at only {f['same'][0]} to {f['same'][1]}",
-            f"of 100 prompts. The card held at most {f['peak']:,} MiB, with four in flight and a context of",
-            "65,536. The settings hold for temperature 0, prompts of Phase H's kind, responses of up to 2,048 tokens",
-            "and these numbers in flight; thinking off with more than one request in flight was not measured."),
+            "**The new file at depth 2 is the setting at all three conditions**: both files at depth 1 were shown",
+            "more than 2 % slower than it. The new file at depth 1 was shown no more than 2 % slower than the old",
+            "one, which the decision did not read. Depth 2's gain over no speculation was within 0.003 of Phase",
+            f"P's: {d2[0]}, {d2[1]} and {d2[2]} here, {f['p']['off']}, {f['p']['c2']} and {f['p']['c4']} there."),
+        para(
+            f"All {f['requests']:,} requests counted, none crashed, and the known negative held. With thinking off",
+            f"an MTP arm gave the same text as no speculation at only {f['same_off'][0]} to {f['same_off'][1]} of",
+            "100 prompts, and with two and four in flight an arm gave a prompt the same text in every sub-block at",
+            f"only {f['same'][0]} to {f['same'][1]} of 100, so the rates compare different text. The card held at",
+            f"most {f['peak']:,} MiB, with four in flight and a context of 65,536."),
+        para(
+            "These settings are for temperature 0, prompts of Phase H's kind and responses of up to 2,048 tokens.",
+            "Numbers in flight other than one, two and four, and thinking off with more than one request in flight,",
+            "were not measured, and no setting is recommended for them."),
         para(
             f"[report](analysis/r_report_{RUN.name}.md), [raw data](results/{RUN.name}), [load",
             f"pilot]({PILOT})."),
     ])
 
     out["README.md, what it found, Phase R"] = para(
-        "**Thinking off and requests in flight now use the new file at depth 2.** At stock clocks it ran",
-        f"{d2[0]} times as fast as no speculation with thinking off, and the full server {d2[1]} and {d2[2]} times",
-        "as fast with two and four requests in flight. Both files at depth 1 were shown more than 2 % slower than",
-        "it at all three; the old file at depth 1 had been the recorded setting.",
-        f"[R]({ANCHOR})", initial="- ", indent="  ")
+        "**Thinking off, and two and four requests in flight, now use the new file at depth 2.** At temperature 0",
+        f"and stock clocks it ran {d2[0]} times as fast as no speculation with thinking off, and, with thinking on,",
+        f"the full server {d2[1]} and {d2[2]} times as fast with two and four requests in flight. Both files at",
+        "depth 1 were shown more than 2 % slower than it at all three; the old file at depth 1 had been the",
+        f"recorded setting. [R]({ANCHOR})", initial="- ", indent="  ")
 
     out["README.md, the row of phases, Phase R"] = (
-        f"| [R]({ANCHOR}) | Which setting for thinking off and for requests in flight? | The new file at depth 2 at "
-        f"all three: {d2[0]}, {d2[1]} and {d2[2]} times no speculation. |")
+        f"| [R]({ANCHOR}) | Which setting for thinking off, and for two and four requests in flight? | The new file "
+        f"at depth 2: {d2[0]} times no speculation with thinking off; with two and four in flight the full server "
+        f"ran {d2[1]} and {d2[2]} times as fast. |")
     return out
 
 

@@ -160,6 +160,12 @@ class TheRefusals(unittest.TestCase):
             S.texts()
         self.assertIn("not shown slower than depth 2", str(e.exception))
 
+    def test_a_run_with_the_prompt_cache_on(self):
+        with mock.patch.object(S, "argvs", lambda run: [["llama-server", "--parallel", "1"]]):
+            with self.assertRaises(SystemExit) as e:
+                S.texts()
+        self.assertIn("a run had the prompt cache on", str(e.exception))
+
     def test_a_truncated_arm_ahead_of_depth_1(self):
         self.refused("not all slower than depth 1", "e", "| spec-mtpe-n2-p30 | spec-mtpe-n1 | 9 | 0.9393 |",
                      "| spec-mtpe-n2-p30 | spec-mtpe-n1 | 9 | 1.0393 |")

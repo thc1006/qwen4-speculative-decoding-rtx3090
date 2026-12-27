@@ -113,6 +113,15 @@ class TheRefusals(unittest.TestCase):
         self.refused("a prediction failed", "- 4, D at off: shown more than 2 % slower: correct (shown)",
                      "- 4, D at off: shown more than 2 % slower: wrong (not shown)")
 
+    def test_a_figure_that_moves_with_the_removed_sub_blocks(self):
+        self.refused("moves with the removed sub-blocks", "1.1882 (1.1768 to 1.1996)", "1.2882 (1.1768 to 1.1996)")
+
+    def test_a_verdict_that_turns_with_the_removed_sub_blocks(self):
+        self.refused("moves with the removed sub-blocks", "0.9288 (0.9235 to 0.9342)", "0.9288 (0.9235 to 0.9842)")
+
+    def test_a_prompt_left_out_for_another_reason(self):
+        self.refused("why prompts were left out", "  - dolly14658_closed_qa: ", "  - he69_code: ")
+
     def test_a_gain_that_does_not_repeat_phase_ps(self):
         self.refused("not within 0.003", "| T1 | 1.5037 |", "| T1 | 1.4537 |")
 

@@ -9546,8 +9546,9 @@ sub-blocks with thinking off.
 **Verdicts.** At all three conditions every MTP arm was faster than no
 speculation by more than 1 %, and both files at depth 1 were shown more than 2
 % slower than the new file at depth 2. The setting for thinking off and for
-two and four requests in flight is the new file at depth 2; no setting keeps
-the old file. All 17 predictions that were made were correct.
+two and four requests in flight is the new file at depth 2, for temperature 0,
+prompts of Phase H's kind and responses of up to 2,048 tokens; no setting
+keeps the old file. All 17 predictions that were made were correct.
 
 | comparison | thinking off, one in flight | two in flight | four in flight |
 |---|---|---|---|
@@ -9560,7 +9561,11 @@ the old file. All 17 predictions that were made were correct.
 
 Family E's intervals are two-sided 99.44 %; those of C, D and W two-sided
 96.67 %, whose ends are the one-sided 98.33 % bounds. W was not read by the
-decision.
+decision. With thinking off the figures are over 92 prompts, 8 left out. In
+flight, 8 counted collapses removed sub-blocks: 10 of the 12 comparisons use 5
+to 7 of the 8. With the removed sub-blocks kept in, no verdict changes and no
+ratio moves by 0.003 or more. Numbers in flight other than one, two and four,
+and thinking off with more than one request in flight, were not measured.
 
 **Activity.** `ACTIVITY.txt` records one tool call in the measured window, the
 starting session's reading of the chain's log, no subagent, and 3 SSH logins

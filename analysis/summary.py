@@ -117,6 +117,13 @@ def replay_binaries() -> set:
     return out
 
 
+def argvs(run: str) -> list:
+    """The server's arguments in each arm's first record of a run's square."""
+    files = sorted((ROOT / "results" / run / "sq1").glob("*__rep0.json"))
+    need(files, f"{run} has no records")
+    return [json.loads(f.read_text(encoding="utf-8"))["argv"] for f in files]
+
+
 def builds_and_clocks() -> None:
     """The block says which build and clocks its phases ran; hold that to what their records say."""
     by = DS.server_builds()
@@ -164,6 +171,7 @@ def facts() -> dict:
     f["lengths"], f["alike"] = h_lengths(), alike()
     f["peak"] = (peak(Q_RUN), peak("j1_20261213_055404"), peak(R_RUN))
     rr = report("r")
+    need(all("--no-cache-prompt" in argv for run in (Q_RUN, R_RUN) for argv in argvs(run)), "a run had the prompt cache on")
     need(rr.count("- setting: new file, depth 2 (decided)") == 3,
          "Phase R did not decide depth 2 on the new file at all three conditions")
     need(all(v[4] == "shown more than 2 % slower" for head in ("### Family C", "### Family D")
@@ -212,8 +220,9 @@ def texts() -> dict:
           f"decoding {float(j65):.2f} and {float(j113):.2f} times as fast at 65,536 and 113,664 tokens")
          + " (J). In J, MTP made the prompt take longer, so end to end a request would gain only on a long "
          "response, below"),
-        ("thinking off", "the same depth", f"depth 2: {float(t):.2f} times (R)"),
-        ("two or four requests in flight", "the same depth, with `--parallel 2 -c 32768` or `--parallel 4 -c 65536`",
+        ("thinking off, temperature 0", "the same depth", f"depth 2: {float(t):.2f} times (R)"),
+        ("two or four requests in flight, thinking on, temperature 0",
+         "the same depth, with `--parallel 2 -c 32768` or `--parallel 4 -c 65536`",
          f"depth 2: the full server {float(two):.2f} and {float(four):.2f} times as fast (R)"),
         ("truncated drafts", "leave `--spec-draft-p-min` at 0",
          f"every truncated setting {f['cut'][0]} to {f['cut'][1]} % slower than depth 1 (E)"),
@@ -274,6 +283,11 @@ def texts() -> dict:
              "conditions both files at depth 1 were shown more than 2 % slower than the new file at depth 2.",
              "Requests in flight also changed the text: a response matched the one-at-a-time text in every block at",
              f"only {f['alike'][0]} to {f['alike'][1]} of 100 prompts (P)."),
+        para("R's two rows are for temperature 0, prompts of Phase H's kind and responses of up to 2,048 tokens.",
+             "Numbers in flight other than one, two and four, and thinking off with more than one request in",
+             "flight, were not measured, and nothing is recommended for them. The command sets no temperature, so",
+             "the server samples at the file's default unless a request sets `temperature` to 0. The runs of Q and",
+             "R also passed `--no-cache-prompt -cram 0`, so their figures are with the prompt cache off."),
         para("The words used below: **shown** means the phase's registered test passed, in most phases an",
              "interval wholly past a registered margin and in Phase Q's 2 % comparisons a Holm-adjusted test, and",
              "**not shown** does not mean equal. **Tokens a step** is the tokens a pass of the main model produced. A **known negative** is a comparison where no",

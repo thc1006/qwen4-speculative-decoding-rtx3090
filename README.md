@@ -69,8 +69,8 @@ Q's; J, K and M ran on a274a3948 with #33778, at stock clocks.
 |---|---|---|
 | speculation | MTP, draft depth 2, greedy drafts, thinking on | 1.43 times the decode rate without speculation, both at the file's default sampling (Q) and with greedy decoding (M), each a mean over prompts. In Q, over all the tokens at the first seed: 126 tok/s without MTP and 169 with, 1.34 times |
 | prompts of 65,536 tokens or more | the same depth, with `-ctk f16 -ctv f16 -c 114688` | decoding 1.45 times as fast at both 65,536 and 113,664 tokens (J). In J, MTP made the prompt take longer, so end to end a request would gain only on a long response, below |
-| thinking off | the same depth | depth 2: 1.51 times (R) |
-| two or four requests in flight | the same depth, with `--parallel 2 -c 32768` or `--parallel 4 -c 65536` | depth 2: the full server 1.22 and 1.19 times as fast (R) |
+| thinking off, temperature 0 | the same depth | depth 2: 1.51 times (R) |
+| two or four requests in flight, thinking on, temperature 0 | the same depth, with `--parallel 2 -c 32768` or `--parallel 4 -c 65536` | depth 2: the full server 1.22 and 1.19 times as fast (R) |
 | truncated drafts | leave `--spec-draft-p-min` at 0 | every truncated setting 6 to 32 % slower than depth 1 (E) |
 | other speculation | none (tried on MT-Bench's first turns only) | `ngram-cache` 0.73 times; a Qwen3.5-0.8B draft model 0.51; MTP depths 7 and 8 0.88 and 0.84; `ngram-mod` and `ngram-map-k4v` drafted almost nothing (D); repetitive text such as code editing was not tried |
 | n-gram table | `--load-mode none`, about 12 GiB of RAM | tg128 134.13 tok/s against 118.19 with the default on-demand reads (L2, llama-bench) |
@@ -92,6 +92,14 @@ speculation at stock clocks: at all three conditions both files at depth 1
 were shown more than 2 % slower than the new file at depth 2. Requests in
 flight also changed the text: a response matched the one-at-a-time text in
 every block at only 0 to 2 of 100 prompts (P).
+
+R's two rows are for temperature 0, prompts of Phase H's kind and responses of
+up to 2,048 tokens. Numbers in flight other than one, two and four, and
+thinking off with more than one request in flight, were not measured, and
+nothing is recommended for them. The command sets no temperature, so the
+server samples at the file's default unless a request sets `temperature` to 0.
+The runs of Q and R also passed `--no-cache-prompt -cram 0`, so their figures
+are with the prompt cache off.
 
 The words used below: **shown** means the phase's registered test passed, in
 most phases an interval wholly past a registered margin and in Phase Q's 2 %
@@ -240,11 +248,12 @@ no speculation of Phases M, I and Q are lower
   1.0144 times as fast at depth 2 and 1.0185 at depth 3. The arms' responses
   differ, so these rates compare different text. Measured at stock clocks.
   [Q](#q-mtp-at-the-files-default-sampling-on-phase-ns-build)
-- **Thinking off and requests in flight now use the new file at depth 2.** At
-  stock clocks it ran 1.5053 times as fast as no speculation with thinking
-  off, and the full server 1.2229 and 1.1855 times as fast with two and four
-  requests in flight. Both files at depth 1 were shown more than 2 % slower
-  than it at all three; the old file at depth 1 had been the recorded setting.
+- **Thinking off, and two and four requests in flight, now use the new file at
+  depth 2.** At temperature 0 and stock clocks it ran 1.5053 times as fast as
+  no speculation with thinking off, and, with thinking on, the full server
+  1.2229 and 1.1855 times as fast with two and four requests in flight. Both
+  files at depth 1 were shown more than 2 % slower than it at all three; the
+  old file at depth 1 had been the recorded setting.
   [R](#r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks)
 - **MTP changed the generated text, and most of the text generated was
   reasoning.** With greedy decoding and thinking on, MTP's response was the
@@ -310,7 +319,7 @@ no speculation of Phases M, I and Q are lower
 | [N](#n-qwen4-against-qwen36-on-one-build) | How does Qwen4's file compare with Qwen3.6's, each without speculation and with MTP, on one build? | Qwen4's file decodes slower: 0.7583 of Qwen3.6's decode rate without speculation and 0.7223 at depth 2, both models' setting, each over its own responses (median 1,246 to 1,436 tokens for Qwen3.6, 590 to 639 for Qwen4); Qwen4's MTP gain is smaller (0.9525). These files, this host and build; no setting changes. |
 | [P](#p-thinking-off-and-requests-in-flight-on-phase-ns-build) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests in flight? | Larger with thinking off: 1.5037 against 1.4567 with thinking on, a ratio of 1.0323, each gain over its own state's text. With requests in flight depth 2 stays faster, 1.2252 at two and 1.1873 at four while the server is full; those gains are 0.8942 and 0.8665 of the gain at one, 1.3701, which is read over the whole arm-run. The new file at depth 2 on Phase N's build; no setting changes. |
 | [Q](#q-mtp-at-the-files-default-sampling-on-phase-ns-build) | What does MTP gain at the file's default sampling, at which depth, and with greedy or probabilistic drafts? | 1.3111 to 1.4462 times the rate without speculation. Depth 2 with greedy drafts stays (one request at a time, thinking on, prompts of Phase H's kind): no other arm shown more than 2 % faster; probabilistic drafts 1.0144 times as fast as greedy at depth 2 and 1.0185 at depth 3. |
-| [R](#r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks) | Which setting for thinking off and for requests in flight? | The new file at depth 2 at all three: 1.5053, 1.2229 and 1.1855 times no speculation. |
+| [R](#r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks) | Which setting for thinking off, and for two and four requests in flight? | The new file at depth 2: 1.5053 times no speculation with thinking off; with two and four in flight the full server ran 1.2229 and 1.1855 times as fast. |
 
 <a id="phase-l1"></a><a id="l1-results"></a>
 
@@ -1340,15 +1349,17 @@ data](results/q1_20261224_162816).
 
 ### R: thinking off, and two and four requests in flight, at stock clocks
 
-Phase P had run only the new file at depth 2 with thinking off and with
-requests in flight, and the recorded setting there was the old file at depth
-1, which no comparison at those conditions had chosen. Phase R compared no
-speculation, the old file at depth 1 and the new file at depths 1 and 2 at
-three conditions: thinking off with one request at a time, and thinking on
-with two and with four in flight. It ran Phase N's build, upstream llama.cpp
-at 4897f0762, at stock clocks and 420 W, on Phase H's 100 prompts, with
-temperature 0, responses of up to 2,048 tokens and eight sub-blocks a
-condition. In flight, a ratio is of the servers' rates while they were full.
+Of the MTP settings, Phase P had run only the new file at depth 2 with
+thinking off and with requests in flight, and the recorded setting there was
+the old file at depth 1, which no comparison at those conditions had chosen.
+Phase R compared no speculation, the old file at depth 1 and the new file at
+depths 1 and 2 at three conditions: thinking off with one request at a time,
+and thinking on with two and with four in flight. Depth 3, llama.cpp's
+default, and the old file at depth 2 were not run. It ran Phase N's build,
+upstream llama.cpp at 4897f0762, at stock clocks and 420 W, on Phase H's 100
+prompts, with temperature 0, responses of up to 2,048 tokens and eight
+sub-blocks a condition. In flight, a ratio is of the servers' rates while they
+were full.
 
 | comparison | thinking off, one in flight | two in flight | four in flight |
 |---|---|---|---|
@@ -1360,6 +1371,14 @@ condition. In flight, a ratio is of the servers' rates while they were full.
 | new file depth 1 over old file depth 1 | 0.9910 (0.9866 to 0.9955) | 0.9892 (0.9848 to 0.9937) | 0.9902 (0.9835 to 0.9969) |
 
 Intervals are 99.44 % against no speculation and 96.67 % between MTP arms.
+With thinking off the figures are over 92 of the prompts: 8 on which some
+request ended under 32 tokens are left out, as registered. In flight the
+intervals are over sub-blocks, for these prompts sent in the file's order, and
+a counted collapse (a response that fell into repetition) in an MTP arm
+removes its sub-block from that arm's comparisons, so 10 of the 12 comparisons
+in flight use 5 to 7 of the 8. With the removed sub-blocks kept in, no verdict
+changes and no ratio moves by 0.003 or more.
+
 **The new file at depth 2 is the setting at all three conditions**: both files
 at depth 1 were shown more than 2 % slower than it. The new file at depth 1
 was shown no more than 2 % slower than the old one, which the decision did not
@@ -1367,11 +1386,16 @@ read. Depth 2's gain over no speculation was within 0.003 of Phase P's:
 1.5053, 1.2229 and 1.1855 here, 1.5037, 1.2252 and 1.1873 there.
 
 All 9,600 requests counted, none crashed, and the known negative held. With
-two and four in flight an arm gave a prompt the same text in every sub-block
-at only 0 to 4 of 100 prompts. The card held at most 21,391 MiB, with four in
-flight and a context of 65,536. The settings hold for temperature 0, prompts
-of Phase H's kind, responses of up to 2,048 tokens and these numbers in
-flight; thinking off with more than one request in flight was not measured.
+thinking off an MTP arm gave the same text as no speculation at only 18 to 20
+of 100 prompts, and with two and four in flight an arm gave a prompt the same
+text in every sub-block at only 0 to 4 of 100, so the rates compare different
+text. The card held at most 21,391 MiB, with four in flight and a context of
+65,536.
+
+These settings are for temperature 0, prompts of Phase H's kind and responses
+of up to 2,048 tokens. Numbers in flight other than one, two and four, and
+thinking off with more than one request in flight, were not measured, and no
+setting is recommended for them.
 
 [report](analysis/r_report_r1_20261227_091754.md), [raw
 data](results/r1_20261227_091754), [load
