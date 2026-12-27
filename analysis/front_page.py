@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""Prints README.md, the front page, whole.
+
+    python3 analysis/front_page.py > README.md
+
+Each figure on the page is read from a committed report, a run's records or a document that another script
+prints, and the script stops where one no longer fits its sentence. "What to run" is analysis/summary.py's and
+the three figures are analysis/figures.py's. tests/test_front_page.py compares README.md with this output, byte
+for byte, so the page is changed here and printed again.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+A = ROOT / "analysis"
+sys.path.insert(0, str(A))
+
+import disclosures as DS  # noqa: E402
+import figures as FIG  # noqa: E402
+import summary as SUM  # noqa: E402
+from k_results import para  # noqa: E402
+
+need = DS.need
+R_RUN = ROOT / "results" / "r1_20261227_091754"
+# the repository's concept DOI at Zenodo, which resolves to its newest archived release
+DOI = "10.5281/zenodo.25672528"
+# the licences, as README.md has had them; tests/documents.py freezes this section
+LICENCE = """Code: MIT ([LICENSE](LICENSE)). Measurement data: CC0 1.0
+([DATA_LICENSE](DATA_LICENSE)). The tokenizer port in `bench/g_prompts.py` follows
+llama.cpp's code: MIT, The ggml authors ([notice](LICENSES/llama.cpp-MIT.txt)).
+The books in `bench/g_sources/` are Project Gutenberg eBooks, with their
+licence in each file. MT-Bench's question file in `bench/prompts/`:
+Apache-2.0, from FastChat ([source note](bench/prompts/MT_BENCH_SOURCE.txt)).
+Phase H's prompts in `bench/prompts/h_prompts.jsonl`: CC BY-SA 3.0 for the
+lines from databricks-dolly-15k, MIT for those from GSM8K and HumanEval
+([source note](bench/prompts/H_PROMPTS_SOURCE.txt))."""
+PHASE_RE = r"^\| \[([^\]]+)\]\(([^)]+)\) \| (.*?) \| (.*?) \|$"
+
+
+def doc(name: str) -> str:
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+def joined(text: str) -> str:
+    return " ".join(text.split())
+
+
+def one(pattern: str, text: str, what: str) -> tuple:
+    found = re.findall(pattern, text, re.M)
+    need(len(found) == 1, f"{what}: {len(found)} matches, not one, of {pattern!r}")
+    return found[0] if isinstance(found[0], tuple) else (found[0],)
+
+
+def part(text: str, head: str, end: str) -> str:
+    need(head in text and end in text, f"a report has no part {head!r}")
+    start = text.index(head)
+    return text[start:text.index(end, start + 1)]
+
+
+def shown(x: float) -> str:
+    return f"{x:.2f}"
+
+
+# ---- what the page states, read and checked ---------------------------------------------------
+def facts() -> dict:
+    s = SUM.facts()
+    d = FIG.read()
+    f: dict = {"sum": s, "fig": d}
+
+    findings = joined(doc("docs/findings.md"))
+    f["date"], f["ran"], f["stock"] = one(
+        r"\*\*Status, (\d{4}-\d\d-\d\d):\*\* phases (.*?) have run\. Phases (.*?) ran at stock clocks\.", findings,
+        "the status")
+    need(f["stock"].startswith("G, ") and ", F, G, " in f["ran"], "the phases run overclocked are not L1 to F")
+    need("100 MHz to the graphics clock and 800 MT/s to the memory transfer rate" in findings,
+         "the offsets are not +100 MHz and +800 MT/s")
+    need(f"Phases {f['stock']}, at stock clocks, had no crash" in findings, "a stock-clock phase had a crash")
+
+    # thinking on, one request at a time, the new layer at depth 2: every phase at stock clocks that ran it
+    n = A.joinpath("n_report_n1_20261216_103002.md").read_text(encoding="utf-8")
+    k = A.joinpath("k_report_k1_20261214_155230.md").read_text(encoding="utf-8")
+    q1 = part(k, "## Question 1", "## Question 2")
+    gain_n = float(one(r"^\| Q2: spec-mtpe-n2-u4897f07-mtp1207 against baseline-u4897f07-mtp1207 \| \d+ \| \d+ "
+                       r"\| ([0-9.]+) \|", n, "Phase N")[0])
+    at_420 = {}
+    for w in (420, 350, 280, 250, 220):
+        rate, verdict, energy, eword = one(
+            rf"^\| depth 2 against no speculation at {w} W \| ([0-9.]+) \[[^\]]*\] \| ([a-z ]+) \| ([0-9.]+) \["
+            r".*?\| ([a-z ]+) \|$", q1, "K question 1")
+        need((verdict, eword) == ("faster", "less energy per token"),
+             f"at {w} W depth 2 is not faster with less energy per token")
+        at_420[w] = (float(rate), float(energy))
+    f["k_base"] = at_420[420][1]
+    on = [d["m"][0], d["q"][0], d["i"][0], d["t2"][0], d["j65"][0], d["j113"][0], at_420[420][0], gain_n]
+    need(min(on) > 1.3, "a thinking-on gain is under 1.3")
+    f["on"] = (shown(min(on)), shown(max(on)))
+    levels = [d[x][3] for x in ("m", "q", "i", "t2", "j65", "j113", "off", "c2", "c4")]
+    f["levels"] = (min(levels), max(levels))
+
+    # weighted by tokens
+    rates = s["rates"]
+    f["pooled"] = rates["mtp"] / rates["base"]
+    need(f["pooled"] < float(s["q2"]), "weighted by tokens the gain is not smaller")
+
+    # Phase R
+    r = R_RUN.parent.parent.joinpath("analysis", f"r_report_{R_RUN.name}.md").read_text(encoding="utf-8")
+    f["left_out"] = int(one(r"^- prompts left out of every thinking-off comparison: (\d+)$", r, "R")[0])
+    slower = [x for x in re.findall(r"^\| (?:off|c2|c4) \| (?:old|new) file, depth 1 over new file, depth 2 \|.*$", r,
+                                    re.M) if x.endswith("| shown more than 2 % slower |")]
+    need(len(slower) == 6, "a file at depth 1 was not shown more than 2 % slower at all three conditions")
+
+    # long prompts, Phase J
+    e2e = sorted(DS.end_to_end().items())
+    f["prompt_time"] = [v[3] for _, v in e2e]
+    need(all(x > 1.05 for x in f["prompt_time"]), "MTP's prompt did not take longer at long context")
+    need(shown(d["j65"][0]) == shown(d["j113"][0]), "Phase J's two gains differ at two decimals")
+    held = DS.upstream()["items"]["33702"]["in"]
+    need(held["pr33778"] is False and held["4897f0762"] is True, "#33702 is not as the page says in the builds")
+
+    # Qwen4 against Qwen3.6
+    for key, label in (("n_base", "Q1"), ("n_mtp", "Q3")):
+        ratio, hi = one(rf"^\| {label}: [^|]*\| \d+ \| \d+ \| ([0-9.]+) \| [0-9.]+ to ([0-9.]+) \([0-9.]+ %\)", n,
+                        "Phase N")
+        need(float(hi) < 1, f"{label} does not show Qwen4 slower")
+        f[key] = float(ratio)
+
+    # draft depth, Phase M
+    m = A.joinpath("m_report_m1_20261210_164550.md").read_text(encoding="utf-8")
+    heads = dict(re.findall(r"^\| head \| depth (\d) \| \d+ \| \d+ \| [0-9.]+ \| [^|]*\| [0-9.]+ \| (\w+);", m, re.M))
+    need(heads == {"1": "slower", "2": "faster", "3": "faster"}, "the new layer against the old is not as written")
+    reference, chosen = one(r"^- the reference: depth (\d); near it: .*; chosen: depth (\d); the new file's setting",
+                            m, "Phase M's choice")
+    need((reference, chosen) == ("3", "2"), "Phase M did not choose depth 2 under depth 3")
+
+    # the levels of the depth figure's intervals, and of the power figure's
+    m_levels = {row[3] for name in ("new", "old") for row in d[name].values()}
+    need(len(m_levels) == 1, "Phase M's plotted intervals are at more than one level")
+    f["m_level"] = m_levels.pop()
+
+    # power, Phase K
+    for w in (350, 220):
+        rate, *_, energy, _, _ = d["power"]["depth 2"][w]
+        need(rate < 1 and energy < 1, f"at {w} W a figure is not below that at 420 W")
+
+    # crashes
+    crash = A.joinpath("crash_summary_20261207.md").read_text(encoding="utf-8")
+    shares = [float(x) for x in re.findall(r"^\| (?:a|d)_report_\S+ \| \d+ \| \d+ \| ([0-9.]+) \|", crash, re.M)]
+    need(len(shares) == 7, "the crash summary has not seven runs")
+    f["shares"] = (round(100 * min(shares)), round(100 * max(shares)))
+
+    # repeats across sessions
+    a1, a2 = (dict(re.findall(r"^\| (spec-mtpe-n[1-4]) \| \d+ \| \d+ \| ([0-9.]+) \|",
+                              A.joinpath(x).read_text(encoding="utf-8"), re.M))
+              for x in ("a_report_a_20261205_144004.md", "a_report_a2_20261206_172812.md"))
+    need(len(a1) == 4 and sorted(a1) == sorted(a2) and all(abs(float(a1[x]) - float(a2[x])) <= 0.001 for x in a1),
+         "A2 did not agree with A within 0.001")
+    need(abs(d["t2"][0] - gain_n) < 0.007, "Phase P did not agree with Phase N within 0.007")
+    before = dict(re.findall(r"^\| (off|c2|c4) \| [0-9.]+ \| [^|]+\| [^|]+\| [^|]+\| (?:T1|F1|F2) \| ([0-9.]+) \|", r,
+                             re.M))
+    need(sorted(before) == ["c2", "c4", "off"] and all(abs(d[c][0] - float(before[c])) < 0.003 for c in before),
+         "Phase R did not agree with Phase P within 0.003")
+
+    # which registrations were merged on GitHub before their runs, from the record of the order
+    order = json.loads(doc("docs/registration_order.json"))["rows"]
+    early = ["L1", "L2", "L3", "A", "B"]
+    need([x["phase"] for x in order[:5]] == early
+         and all((datetime.fromisoformat(x["merged"][1]) < datetime.fromisoformat(x["start"])) == (x["phase"] not in early)
+                 for x in order), "the registrations merged before their runs are not those from Phase D on")
+
+    # recomputing Phase R gives the committed report with no note: the runner in the tree is the one that ran
+    ran = json.loads((R_RUN / "sq1" / "manifest.json").read_text(encoding="utf-8"))["runner_sha256"]
+    need(ran == hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest(),
+         "Phase R's report now carries a note about its runner")
+
+    # host, build and weights, from the page that holds them
+    host = doc("docs/host.md")
+    f["host"] = one(r"^\| Host \| (.*) \|$", host, "the host row")[0]
+    ram = int(one(r"(\d+) GiB RAM", f["host"], "the host row")[0])
+    env = (R_RUN / "env.txt").read_text(encoding="utf-8")
+    total = int(one(r"^Mem: +(\d+) ", env, "Phase R's env.txt")[0])
+    need(round(total / 2 ** 30) == ram, "the host's memory is not what Phase R's run read")
+    need("| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W" in host, "the GPU row changed")
+    need("The first, 20.5 GB, goes on the card. The second, 11.5 GB," in joined(host), "the file sizes changed")
+    upstream = joined(doc("docs/upstream.md"))
+    need("a274a3948 is the build of Phases L1 to H; the #33778 build, that commit with #33778 cherry-picked, the "
+         "build of Phases H to K; and 4897f0762 the upstream build of Phases N, P, Q and R." in upstream,
+         "the builds by phase changed")
+
+    # the phase index, in run order
+    f["phases"] = re.findall(PHASE_RE, doc("docs/phases/README.md"), re.M)
+    need([x[0] for x in f["phases"]] == ["L1", "L2", "L3", "A", "B", "D", "E", "F", "G", "H", "M", "I", "J", "K",
+                                         "N", "P", "Q", "R"], "the phase index lists other phases")
+    return f
+
+
+# ---- the page ---------------------------------------------------------------------------------
+def picture(name: str, alt: str) -> str:
+    return "\n".join([
+        f'<a href="docs/figures/{name}.svg">',
+        "<picture>",
+        '  <source media="(max-width: 600px), (min-width: 768px) and (max-width: 900px)" '
+        f'srcset="docs/figures/{name}_narrow.svg">',
+        f'  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/{name}_dark.svg">',
+        f'  <img alt="{alt}" src="docs/figures/{name}.svg" width="838">',
+        "</picture>",
+        "</a>"])
+
+
+def anchors(*names: str) -> str:
+    return "".join(f'<a id="{x}"></a>' for x in names)
+
+
+# the anchors the README had for each phase's section, kept on its row of the index
+PHASE_ANCHORS = {
+    "L1": ("l1-baseline-no-speculation", "phase-l1", "l1-results"),
+    "L2": ("l2-where-the-n-gram-table-is-read-from", "l2-results"),
+    "L3": ("l3-can-other-work-share-the-host", "l3-results"),
+    "A": ("a-mtp-speculative-decoding-by-draft-depth", "phase-a-results"),
+    "B": ("b-decode-by-context-depth-and-kv-cache-type", "phase-b-results"),
+    "D": ("d-qwen36s-speculation-conditions-run-on-qwen4", "phase-d-results"),
+    "E": ("e-truncating-mtp-drafts-with-p_min",),
+    "F": ("f-cuda-graphs-and-truncated-mtp-drafts",),
+    "G": ("g-mtp-at-long-context", "phase-g-results"),
+    "H": ("h-33778-and-the-draft-depth-on-new-prompts",),
+    "M": ("m-the-mtp-head-of-2026-12-07",),
+    "I": ("i-mtp-depth-on-responses-of-up-to-2048-tokens",),
+    "J": ("j-the-old-file-at-depth-1-against-the-new-file-at-long-context",),
+    "K": ("k-the-power-limit-decode-rate-and-board-energy",),
+    "N": ("n-qwen4-against-qwen36-on-one-build",),
+    "P": ("p-thinking-off-and-requests-in-flight-on-phase-ns-build",),
+    "Q": ("q-mtp-at-the-files-default-sampling-on-phase-ns-build",),
+    "R": ("r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks",),
+}
+# at stock clocks, the page's short question and answer, and the words of the index's answer it rests on
+ANSWERS = {
+    "G": ("Does MTP's gain change with prompt length?", "Not shown to.", ("Not shown to.",)),
+    "H": ("Does llama.cpp's #33778 change MTP, and which depth?", "About 1 % faster at depth 2; depth 2.",
+          ("by 1.0116 at depth 2", "Depth 2 chosen on both builds")),
+    "M": ("Use Qwen's MTP layer of 2026-12-07, and at which depth?", "Yes, at depth 2.", ("Depth 2 chosen",)),
+    "I": ("Does depth 2 hold for responses of up to 2,048 tokens?", "Yes.", ("Depth 2 holds:",)),
+    "J": ("Which setting for prompts of 65,536 tokens or more?", "The new layer at depth 2.",
+          ("Yes, to the new file at depth 2:",)),
+    "K": ("Does depth 2 hold under a power limit?", "Yes, from 420 down to 220 W (on energy at 420 W only without "
+          "correcting over the five limits).", ("Depth 2 holds on the rate and on the energy at 420, 350, 280, 250 and "
+                                                "220 W", "without correcting over the 5 limits")),
+    "N": ("How does Qwen4's file compare with Qwen3.6's?", "Qwen4's file decodes slower.",
+          ("Qwen4's file decodes slower:",)),
+    "P": ("What is MTP's gain with thinking off, and with requests in flight?",
+          "Larger with thinking off; smaller in flight, where MTP is still faster.",
+          ("Larger with thinking off:", "those gains are 0.8942 and 0.8665 of the gain at one")),
+    "Q": ("Which setting at the file's default sampling?", "Depth 2 with greedy drafts stays.",
+          ("Depth 2 with greedy drafts stays",)),
+    "R": ("Which setting for thinking off and for requests in flight?", "The new layer at depth 2.",
+          ("The new file at depth 2:",)),
+}
+
+
+def phase_tables(f: dict) -> list[str]:
+    stock = [x for x in re.split(r", | and ", f["stock"])]
+    need(sorted(ANSWERS) == sorted(stock), "the page answers other phases than those at stock clocks")
+    over, at_stock = ["| phase | question |", "|---|---|"], ["| phase | question | answer |", "|---|---|---|"]
+    for name, link, question, answer in f["phases"]:
+        label = "A, A2" if name == "A" else name
+        cell = f"{anchors(*PHASE_ANCHORS[name])}[{label}](docs/phases/{link.split('#')[0]})"
+        if name in ANSWERS:
+            short_q, short_a, rests = ANSWERS[name]
+            need(all(x in answer for x in rests), f"Phase {name}'s answer is not the one the page gives")
+            at_stock.append(f"| {cell} | {short_q} | {short_a} |")
+        else:
+            over.append(f"| {cell} | {question} |")
+    return ["\n".join(over), "\n".join(at_stock)]
+
+
+def page(f: dict) -> str:
+    s, d = f["sum"], f["fig"]
+    lo, hi = f["on"]
+    off, two, four = d["off"][0], d["c2"][0], d["c4"][0]
+    jx = d["j65"][0]
+    pr1, pr2 = f["prompt_time"]
+    even1, even2 = s["even"]
+    new, old = d["new"], d["old"]
+    p350, p220 = d["power"]["depth 2"][350], d["power"]["depth 2"][220]
+    crash_n, crash_on = s["crash"][0]
+    crash_z = s["crash"][1][0]
+    over_table, stock_table = phase_tables(f)
+    level = lambda x: f"{x:g}"
+    blocks = [
+        "# Qwen4-35B-A3B on one RTX 3090 with llama.cpp",
+        para("How fast Qwen4-35B-A3B generates text on a single 24 GB RTX 3090 under llama.cpp, and which settings",
+             "change that speed. Each experiment, called a phase, was written into",
+             "[PREREGISTRATION.md](PREREGISTRATION.md) and committed before it ran. The run records and the scripts",
+             "that compute the reports from them are in this repository."),
+        para(f"To cite it, use the DOI [{DOI}](https://doi.org/{DOI}), which resolves to the newest archived",
+             "release, and state the release version, as [CITATION.cff](CITATION.cff) asks."),
+        para("**Phases L1 to F ran with the card overclocked** (+100 MHz graphics, +800 MT/s memory).",
+             f"Phases {f['stock']} ran at stock clocks. Do not compare rates across the two groups."),
+        para(f"**Status, {f['date']}:** phases {f['ran']} have run."),
+        "## What it found",
+        para("MTP (multi-token prediction) is speculative decoding with a small head inside the model: it drafts up",
+             "to a set number of tokens, the draft depth, and the model checks them in one pass."),
+        para("**At stock clocks, with MTP at depth 2, one request at a time and thinking on, responses",
+             f"decoded {lo} to {hi} times as fast as without speculation.**"),
+        picture("headline", (
+            "Intervals of the decode rate with MTP at depth 2 over the rate without speculation, log scale. One "
+            f"request at a time: {shown(min(d[x][0] for x in ('m', 'q', 'i', 't2', 'j65', 'j113')))} to "
+            f"{shown(max(d[x][0] for x in ('m', 'q', 'i', 't2', 'j65', 'j113')))} with thinking on, {shown(off)} "
+            f"with it off. With the server full: {shown(two)} at two requests in flight and {shown(four)} at four.")),
+        para("Each row sets MTP at depth 2, with Qwen's MTP layer of 2026-12-07, against no speculation within one",
+             "run; two rows from different runs are not a test of one against the other. A rate is a response's",
+             "tokens over its decode time, prompt processing left out, and each prompt weighs the same. Requests",
+             "used temperature 0 except in Phase Q, which used the model file's sampling. With requests in flight",
+             "the ratio is of the whole server's rate while it was full, and its interval covers variation between",
+             "repeats of the same prompts alone, which is why it is narrow. Phase J compares each prompt over as",
+             "many tokens as the shortest response to it had. Intervals are at",
+             f"{level(f['levels'][0])} to {level(f['levels'][1])} %.",
+             "[The numbers](docs/figures/numbers.md), and [what was found, in full](docs/findings.md)."),
+        para("Weighted by tokens instead of by prompt the gain is smaller: in Phase Q, at the file's default",
+             f"sampling, {s['rates']['base']:.0f} tok/s without MTP and {s['rates']['mtp']:.0f} with it,",
+             f"{f['pooled']:.2f} times."),
+        "\n".join([
+            para("**With thinking off, and with two or four requests in flight, depth 2 was the fastest setting run.**",
+                 f"Phase R measured {shown(off)} times the rate without speculation with thinking off, over",
+                 f"{100 - f['left_out']} of the 100 prompts, and {shown(two)} and {shown(four)} times the server's",
+                 "full rate at two and four in flight; both MTP layers at depth 1 were shown more than 2 % slower at",
+                 "all three. Depth 3, llama.cpp's default, was not run. These are for temperature 0, prompts of",
+                 "Phase H's kind and responses of up to 2,048 tokens. Other numbers in flight, and thinking off with",
+                 "more than one request in flight, were not measured. [R](docs/phases/r.md)",
+                 initial="- ", indent="  "),
+            para("**On long prompts MTP still decodes faster but reads the prompt more slowly.** At 65,536 and",
+                 f"113,664 tokens it decoded {shown(jx)} times as fast, and the prompt took {shown(pr1)} and",
+                 f"{shown(pr2)} times as long. With no prompt reused, a request comes out ahead end to end only if",
+                 f"its response is about {even1:,.0f} or {even2:,.0f} tokens or more (computed, not run), and",
+                 f"`-c 114688` leaves room for {114688 - 113664:,} after the longer prompt. Phase J's build lacks a",
+                 "later llama.cpp change to MTP's prompt processing",
+                 "([#33702](https://github.com/ggml-org/llama.cpp/pull/33702)), and these figures were not measured",
+                 "again. [J](docs/phases/j.md)", initial="- ", indent="  "),
+            para(f"**Qwen4's file decoded slower than Qwen3.6's** on one build, at {shown(f['n_base'])} of Qwen3.6's",
+                 f"rate without speculation and {shown(f['n_mtp'])} with MTP at depth 2. The two files are quantised",
+                 "differently, and each rate is over the model's own responses. [N](docs/phases/n.md)",
+                 initial="- ", indent="  ")]),
+        "### Draft depth",
+        para("For one request at a time with thinking on the choice is depth 2. Qwen's MTP layer of 2026-12-07 is",
+             "faster than the older one at depths 2 and 3 and slower at depth 1. Depth 3 has the higher estimate,",
+             f"{shown(new[3][0])} against {shown(new[2][0])}; the rule fixed before the run takes the smallest depth",
+             "not shown more than 2 % slower than the fastest, and that is 2. llama.cpp's default depth is 3, so it",
+             "has to be set. [M](docs/phases/m.md)"),
+        picture("depth", (
+            "Intervals of the decode rate over no speculation by MTP draft depth, log scale. New MTP layer, depths "
+            f"1 to 5: {', '.join(shown(new[n][0]) for n in (1, 2, 3, 4, 5))}. Older layer, depths 1 to 3: "
+            f"{', '.join(shown(old[n][0]) for n in (1, 2, 3))}.")),
+        f"Phase M: 100 prompts, responses of up to 512 tokens, {level(f['m_level'])} % intervals.",
+        "### Power limit",
+        para(f"At 350 W, depth 2 kept {p350[0]:.3f} of its rate at 420 W and used {shown(p350[3])} of the energy per",
+             f"token; at 220 W, {shown(p220[0])} and {shown(p220[3])}. At every limit it was faster than no",
+             f"speculation and took less energy per token, {shown(f['k_base'])} times as much at 420 W. The energy is",
+             "the board's alone, read from NVML with no external meter, in one session. [K](docs/phases/k.md)"),
+        picture("power", (
+            "Two line charts over power limits of 220 to 420 W, each value relative to 420 W. At 220 W, decode rate "
+            f"is {shown(p220[0])} with MTP at depth 2 and {shown(d['power']['no speculation'][220][0])} without "
+            f"speculation; board energy per token is {shown(p220[3])} and "
+            f"{shown(d['power']['no speculation'][220][3])}.")),
+        f"Phase K, {level(d['k_level'])} % intervals.",
+        SUM.front(s),
+        "## The crashes",
+        para(f"In the llama-server phases up to F, all overclocked, {f['shares'][0]} to {f['shares'][1]} % of runs,",
+             "each one setting over the 40 prompts once, ended in a GPU hang, an Xid 109, while a prompt was being",
+             f"processed. In a later replay of prompts alone, {crash_on} of {crash_n} requests crashed with the clock",
+             f"offsets and none of {crash_z} without them. Phases {f['stock']}, at stock clocks, had no crash.",
+             "Which of the two offsets matters is not known. [The crashes](docs/crashes.md)."),
+        "## What these results do not cover",
+        "\n".join(para(*x, initial="- ", indent="  ") for x in (
+            ("One card, in one virtual machine. No other GPU, host or bare metal.",),
+            ("Other work ran on the host beside some phases, among it a shell loop from another project through",
+             "Phases L1 to D3; the",
+             "[appendix](PREREGISTRATION.md#appendix-2026-12-22-builds-files-and-clock-states-across-phases) and the",
+             "phases' errata say what."),
+            ("Each phase's comparisons ran in one session. Phase A was repeated whole a day later and agreed within",
+             "0.001. Phase P ran one of Phase N's comparisons again, and Phase R three of Phase P's; they agreed",
+             "within 0.007 and 0.003."),
+            (f"The prompts are MT-Bench's 40 first turns, 100 prompts from dolly, GSM8K and HumanEval "
+             f"({s['lengths'][0]} to", f"{s['lengths'][2]} tokens long, median {s['lengths'][1]}) and eight long",
+             "documents. No set was held out."),
+            ("Within a response MTP was fastest at the start, so a set of prompts with shorter responses shows a",
+             "larger gain."),
+            ("MTP changed the generated text, so the rates compare different responses. Only Phases N, P and R",
+             "graded any of it, and no verdict reads the grades."),
+            ("**Shown** means the phase's registered test passed; **not shown** does not mean equal. Intervals are",
+             "corrected within one question, not across questions or phases."),
+            ("For Phases L1 to B, the order of registration and run rests on commit times set on the author's",
+             "machine. From Phase D on, each registration was merged on GitHub before its run."))),
+        "[The full list](docs/limitations.md).",
+        "## How to recompute",
+        para("No GPU is needed to recompute a report from its run records. Clone the whole history, then, for",
+             "Phase R:"),
+        "\n".join(["```sh",
+                   "git clone https://github.com/thc1006/qwen4-speculative-decoding-rtx3090",
+                   "cd qwen4-speculative-decoding-rtx3090",
+                   f"python3 analysis/r_report.py results/{R_RUN.name} |",
+                   f"  diff - analysis/r_report_{R_RUN.name}.md",
+                   "```"]),
+        para("No output means the report matches. This script needs Python 3.13 and nothing else.",
+             "[Every report's command](docs/reproduce.md), and what running a phase again needs.",
+             f"{anchors('continuous-integration')}[CI](docs/ci.md) runs the tests without a GPU."),
+        anchors("the-order-of-registrations-and-runs"),
+        "## How the measurements are made",
+        para("In the llama-server phases each setting ran its own server, in rounds whose order alternates, cycles",
+             "or is random, so that drift over a session falls on every setting alike. Requests used temperature 0",
+             "and seed 42, except Phase Q's, most of which used the model file's sampling.",
+             "[Server settings, estimator, intervals and the times of every registration and run](docs/methods.md)."),
+        "## Phases",
+        "In the order they ran, A2 with A; each links to its page.",
+        para("**With the card overclocked.** Their rates do not compare with those of the later phases; the",
+             "results are on their pages."),
+        over_table,
+        "**At stock clocks.**",
+        stock_table,
+        "## Upstream llama.cpp",
+        para("The llama.cpp issues and pull requests that bear on these results, with the state of each on",
+             f"{DS.AS_OF}, are in [the table](docs/upstream.md)."),
+        "## Host, build and weights",
+        "\n".join([
+            "| part | detail |",
+            "|---|---|",
+            "| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W unless a phase set it |",
+            f"| Host | {f['host']} |",
+            "| llama.cpp | a274a3948 (L1 to H); with #33778 (H, M, I, J, K); upstream 4897f0762 (N, P, Q, R) |",
+            "| Weights | `unsloth/Qwen4-35B-A3B-GGUF`, UD-IQ4_XS: 20.5 GB on the card and an 11.5 GB n-gram table read "
+            "by the CPU |"]),
+        para(f"{anchors('other-measurements')}[Revisions, hashes, compiler and CPU pinning](docs/host.md). Earlier",
+             "work on [Qwen3.6](https://github.com/thc1006/qwen3.6-speculative-decoding-rtx3090) and",
+             "[Qwen3.8](https://github.com/thc1006/qwen3.8-speculative-decoding-rtx3090), and",
+             "[other people's measurements of Qwen4](docs/related.md), used other builds, models or clocks, so their",
+             "rates do not compare with these."),
+        "## Licence",
+        LICENCE,
+    ]
+    return "\n\n".join(blocks) + "\n"
+
+
+def main() -> None:
+    sys.stdout.write(page(facts()))
+
+
+if __name__ == "__main__":
+    main()

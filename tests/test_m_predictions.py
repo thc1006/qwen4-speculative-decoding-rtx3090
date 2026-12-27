@@ -39,15 +39,9 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import disclosures as DS  # noqa: E402
-import r_results as RRS  # noqa: E402
 import m_predictions as MP  # noqa: E402
-import i_results as IR  # noqa: E402
-import j_results as JRS  # noqa: E402
-import k_results as KRS  # noqa: E402
-import summary as SUM  # noqa: E402
-import n_results as NRS  # noqa: E402
-import p_results as PRS  # noqa: E402
 import m_results as MR  # noqa: E402
+from tests import documents as DOC  # noqa: E402
 
 OUTPUT = ROOT / "analysis" / "m_predictions_output.md"
 PROVENANCE = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
@@ -61,8 +55,10 @@ PILOT = ROOT / "results" / "pilot" / "mload_20261210_161733"
 REPORT = ROOT / "analysis" / "m_report_m1_20261210_164550.md"
 CHAIN_REPORT = ROOT / "results" / "chain_m_20261210" / "chain_m1_20261210_164520" / "m_report.md"
 PIECES = ROOT / "analysis" / "h_prompts_pieces.md"
-README_HEADING = "### M: the MTP head of 2026-12-07"
-README_ANCHOR = "(#m-the-mtp-head-of-2026-12-07)"
+README_HEADING = "# M: the MTP head of 2026-12-07"
+PAGE, FOUND, INDEX = "docs/phases/m.md", "docs/findings.md", "docs/phases/README.md"
+FOUND_LINK = "(phases/m.md#m-the-mtp-head-of-2026-12-07)"
+INDEX_LINK = "(m.md#m-the-mtp-head-of-2026-12-07)"
 DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
 # bench/run_d.sh's check of a section's addenda (`### ` parts), as it reads Phase H's
 ADDENDUM = re.compile(r"limit[^.]*[0-9]+ s\b|[0-9]+ s\b[^.]*limit|a hang: [0-9]|unanswered within [0-9]", re.I)
@@ -644,27 +640,32 @@ def report_facts(rep: str | None = None) -> dict:
 
 
 def readme() -> str:
-    return (ROOT / "README.md").read_text(encoding="utf-8")
+    """The front page and every document, one after another."""
+    return DOC.everywhere()
+
+
+def page() -> str:
+    return "\n" + DOC.read(PAGE)
 
 
 def readme_m_section(text: str) -> str:
-    """The README's Phase M subsection: from its heading to the next heading of level 2 or 3."""
+    """Phase M's section on its page: from its heading to the next heading of level 1 or 2."""
     start = text.index("\n" + README_HEADING)
-    ends = [i for i in (text.find("\n## ", start + 1), text.find("\n### ", start + 1)) if i > 0]
-    return text[start:min(ends)]
+    ends = [i for i in (text.find("\n## ", start + 1), text.find("\n# ", start + 1)) if i > 0]
+    return text[start:min(ends)] if ends else text[start:]
 
 
 def readme_m_bullet(text: str) -> str:
-    """The bullet of "What it found" that links Phase M's subsection."""
-    found = text[text.index("\n## What it found"):text.index("\n## Phases")]
-    got = [b for b in found.split("\n- ") if README_ANCHOR in b]
+    """The bullet of "What it found" that links Phase M's page."""
+    found = text[text.index("\n## What it found"):]
+    got = [b for b in found.split("\n- ") if FOUND_LINK in b]
     assert len(got) == 1, got
     return got[0]
 
 
 def readme_m_row(text: str) -> str:
     """Phase M's row of the table of phases."""
-    got = [x for x in text.splitlines() if x.startswith(f"| [M]{README_ANCHOR} |")]
+    got = [x for x in text.splitlines() if x.startswith(f"| [M]{INDEX_LINK} |")]
     assert len(got) == 1, got
     return got[0]
 
@@ -923,8 +924,8 @@ class TheReadme(unittest.TestCase):
     """The README's Phase M parts: its subsection, its bullet and its row, held to the report."""
 
     def test_every_decimal_in_the_readmes_phase_m_parts_is_one_the_report_prints_or_the_registration_states(self):
-        text = readme()
-        parts = joined(" ".join((readme_m_section(text), readme_m_bullet(text), readme_m_row(text))))
+        parts = joined(" ".join((readme_m_section(page()), readme_m_bullet(DOC.read(FOUND)),
+                                 readme_m_row(DOC.read(INDEX)))))
         f = report_facts()
         # the one derived figure: the head at depth 1 as a per cent slower
         pct = f"{f['by'][('head', (1,))]['ratio']} of the old head's rate, " \
@@ -936,14 +937,14 @@ class TheReadme(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_the_readme_section_stops_at_the_next_subsection(self):
-        t = f"x\n### H: h\n\nh\n{README_HEADING}\n\nin M\n### N: n\n\nin N\n## Next\n\nlast\n"
+        t = f"x\n# H: h\n\nh\n{README_HEADING}\n\nin M\n# N: n\n\nin N\n## Next\n\nlast\n"
         self.assertEqual(readme_m_section(t), f"\n{README_HEADING}\n\nin M")
-        self.assertEqual(readme_m_section(t.replace("### N: n\n\nin N\n", "")), f"\n{README_HEADING}\n\nin M")
+        self.assertEqual(readme_m_section(t.replace("# N: n\n\nin N\n", "")), f"\n{README_HEADING}\n\nin M")
 
     def test_the_readme_table_is_the_reports(self):
         f = report_facts()
         acc = f["acc"]
-        sec = readme_m_section(readme())
+        sec = readme_m_section(page())
         rows = [x for x in sec.splitlines() if re.match(r"^\| \d \|", x)]
         want = []
         for d in range(1, 6):
@@ -996,22 +997,27 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(mine, "\n" + self.t["PREREGISTRATION.md, the results"] + "\n")
 
     def test_the_readme_section_is_the_scripts(self):
-        text = (ROOT / "README.md").read_bytes().decode("utf-8")
-        self.assertEqual(readme_m_section(text), "\n" + self.t["README.md, the Phase M section"] + "\n")
+        # the page is the printed section and nothing else
+        self.assertEqual(DOC.read(PAGE), self.t["docs/phases/m.md, the Phase M section"] + "\n")
+        self.assertEqual(readme_m_section(page()), page())
         # the load pilot ran before the revision, so only measured Phase I data came after it
         self.assertIn("revised, before any measured Phase I data, to run on the new file",
-                      " ".join(self.t["README.md, the Phase M section"].split()))
+                      " ".join(self.t["docs/phases/m.md, the Phase M section"].split()))
 
     def test_every_other_readme_part_is_the_scripts_once(self):
         # whole, not inside a longer one: a paragraph stands between blank lines, a bullet ends where
         # the next bullet or a blank line starts, and a table row is its own line; so a line joined
-        # before or after a part, in the same paragraph or bullet, fails here
-        text = (ROOT / "README.md").read_bytes().decode("utf-8")
+        # before or after a part, in the same paragraph or bullet, fails here; and once over the front
+        # page and all the documents
+        every = readme()
         kinds = {"paragraph": 0, "bullet": 0, "row": 0}
         for name, block in self.t.items():
-            if not name.startswith("README.md, ") or name == "README.md, the Phase M section":
+            dest = name.split(", ", 1)[0]
+            if dest not in DOC.DOCS or dest == PAGE:
                 continue
+            text = DOC.framed(dest)
             with self.subTest(part=name):
+                self.assertEqual(every.count(block), 1)
                 if block.startswith("| "):
                     kinds["row"] += 1
                     self.assertEqual(text.count("\n" + block + "\n"), 1)
@@ -1033,37 +1039,23 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(text.count("Phase M"), block.count("Phase M"))
 
     def test_no_other_readme_part_names_phase_m(self):
-        # what the script does not print cannot name Phase M, its file or its figures: a sentence
-        # added outside the printed parts fails here. Phase I's section, which compares with Phase M, is
-        # analysis/i_results.py's, and the parts that list Phase M with Phases I and J, and Phase J's,
-        # which compare with Phase M, are analysis/j_results.py's, each held to its script byte for byte
-        # by tests/test_i_results.py and tests/test_j_results.py; Phase N's parts, which name Qwen4's file and
-        # its MTP layer, are analysis/n_results.py's, held by tests/test_n_results.py, and Phase P's, which name its
-        # file, analysis/p_results.py's, held by tests/test_p_results.py
-        text = (ROOT / "README.md").read_bytes().decode("utf-8")
-        for block in (list(self.t.values()) + list(IR.texts(ROOT / "results" / "i1_20261212_075103").values())
-                      + list(JRS.texts(ROOT / "results" / "j1_20261213_055404").values())
-                      + list(KRS.texts(ROOT / "results" / "k1_20261214_155230").values())
-                      + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
-                      + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values())
-                      + list(DS.texts().values()) + list(SUM.texts().values()) + list(RRS.texts().values())
-                      + [(ROOT / "analysis" / "h_more_h1_20261209_021336.md").read_text(encoding="utf-8")
-                         .split("## Text for README.md, Phase H section")[1].strip("\n")]):
-            text = text.replace("\n" + block + "\n", "\n\n")
+        # what the scripts do not print cannot name Phase M, its file or its figures: a sentence added
+        # outside the printed parts fails here. Each script's parts are held to it byte for byte by its
+        # own tests
+        text = DOC.hand_text()
         for marker in ("Phase M", " and M", "[M](", "mtp1207", "MTP weights", "MTP layer", "9bf17588",
                        "10,000", "2026-12-11", "m1_2026", "new head", "old head", "new file", "new weights"):
             with self.subTest(marker=marker):
                 self.assertNotIn(marker, text)
 
     def test_the_section_and_the_results_are_whole(self):
-        # each printed part starts and ends where its neighbours do: no paragraph of the section, the
-        # results or the README is left outside the parts compared
+        # each printed part starts and ends where its neighbours do: no paragraph of the section or the
+        # results is left outside the parts compared
         res = results_part()
         self.assertTrue(res.endswith("\n\n") and not res.endswith("\n\n\n"))
-        sec = readme_m_section(readme())
+        sec = readme_m_section(page())
         self.assertTrue(sec.startswith("\n" + README_HEADING + "\n"))
-        after = readme()[readme().index(sec) + len(sec):]
-        self.assertTrue(after.startswith("\n" + IR.README_HEADING + "\n"))
+        self.assertEqual(sec, page())
 
 
 class TheTextsRefuse(unittest.TestCase):

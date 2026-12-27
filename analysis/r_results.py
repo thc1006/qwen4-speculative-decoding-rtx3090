@@ -1,7 +1,7 @@
 """Phase R's results as the documents state them.
 
-Prints PREREGISTRATION.md's "### Phase R results" subsection and the README's
-Phase R parts (its section, its row in the table of phases and its item in
+Prints PREREGISTRATION.md's "### Phase R results" subsection and Phase R's
+parts of the documents (its page, its row in the table of phases and its item in
 "What it found"), from the run's committed report
 (analysis/r_report_<run>.md, analysis/r_report.py's), its records, its
 n_grade.json and its ACTIVITY.txt. Every figure comes from them; where a
@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import disclosures as DS  # noqa: E402
 from k_results import para  # noqa: E402
+import layout as LY
 
 need = DS.need
 RUN = ROOT / "results" / "r1_20261227_091754"
@@ -32,7 +33,7 @@ PILOT = "results/pilot/rload_20261227_065029"
 REPORT = ROOT / "analysis" / f"r_report_{RUN.name}.md"
 DATE = "2026-12-27"
 RESULTS = "### Phase R results, "
-README_HEADING = "### R: thinking off, and two and four requests in flight, at stock clocks"
+README_HEADING = "# R: thinking off, and two and four requests in flight, at stock clocks"
 ANCHOR = "#r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks"
 CONDITIONS = ("off", "c2", "c4")
 D2 = "new file, depth 2"
@@ -258,12 +259,12 @@ def texts() -> dict[str, str]:
             "no verdict changes and no ratio moves by 0.003 or more. Numbers in flight other than one, two and",
             "four, and thinking off with more than one request in flight, were not measured."),
         para(
-            f"**Activity.** `ACTIVITY.txt` records one tool call in the measured window, the starting session's",
+            "**Activity.** `ACTIVITY.txt` records one tool call in the measured window, the starting session's",
             f"reading of the chain's log, no subagent, and {f['ssh'][0]} SSH logins of the operator's account from",
             f"{f['ssh'][1]} to {f['ssh'][2]}. It found no breach of the activity rule."),
     ])
 
-    out["README.md, the Phase R section"] = "\n\n".join([
+    out["docs/phases/r.md, the Phase R section"] = "\n\n".join([
         README_HEADING,
         para(
             "Of the MTP settings, Phase P had run only the new file at depth 2 with thinking off and with requests",
@@ -303,14 +304,14 @@ def texts() -> dict[str, str]:
             f"pilot]({PILOT})."),
     ])
 
-    out["README.md, what it found, Phase R"] = para(
+    out["docs/findings.md, what it found, Phase R"] = para(
         "**Thinking off, and two and four requests in flight, now use the new file at depth 2.** At temperature 0",
         f"and stock clocks it ran {d2[0]} times as fast as no speculation with thinking off, and, with thinking on,",
         f"the full server {d2[1]} and {d2[2]} times as fast with two and four requests in flight. Both files at",
         "depth 1 were shown more than 2 % slower than it at all three; the old file at depth 1 had been the",
         f"recorded setting. [R]({ANCHOR})", initial="- ", indent="  ")
 
-    out["README.md, the row of phases, Phase R"] = (
+    out["docs/phases/README.md, the row of phases, Phase R"] = (
         f"| [R]({ANCHOR}) | Which setting for thinking off, and for two and four requests in flight? | The new file "
         f"at depth 2: {d2[0]} times no speculation with thinking off; with two and four in flight the full server "
         f"ran {d2[1]} and {d2[2]} times as fast. |")
@@ -320,7 +321,7 @@ def texts() -> dict[str, str]:
         f"flight), and the run's kernel log holds no Xid line (PREREGISTRATION.md, \"Phase R results, {DATE}\").",
         "As with the phases before it, this does not show that the offsets caused the earlier crashes: it ran no",
         "arm with the offsets.")
-    return out
+    return LY.place(out)
 
 
 def main(argv: list[str]) -> int:

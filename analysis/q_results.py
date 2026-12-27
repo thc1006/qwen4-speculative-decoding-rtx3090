@@ -1,7 +1,7 @@
 """Phase Q's results as the documents state them.
 
-Prints PREREGISTRATION.md's "### Phase Q results" subsection, the README's
-Phase Q parts (its section, its row in the table of phases, its item in "What
+Prints PREREGISTRATION.md's "### Phase Q results" subsection, Phase Q's
+parts of the documents (its page, its row in the table of phases, its item in "What
 it found" and its item in "What these results do not cover") and
 docs/xid_findings.md's paragraph, from four sources: the run's committed report
 (analysis/q_report_<run>.md, analysis/q_report.py's), analysis/q_more.py's
@@ -29,10 +29,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import disclosures as DS  # noqa: E402
 from k_results import para  # noqa: E402
+import layout as LY
 
 DATE = "2026-12-25"
 RESULTS = "### Phase Q results, "
-README_HEADING = "### Q: MTP at the file's default sampling, on Phase N's build"
+README_HEADING = "# Q: MTP at the file's default sampling, on Phase N's build"
 ANCHOR = "#q-mtp-at-the-files-default-sampling-on-phase-ns-build"
 PREREG_ANCHOR = f"PREREGISTRATION.md#phase-q-results-{DATE}"
 PILOT = "results/pilot/qload_20261224_143306"
@@ -527,9 +528,9 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         "These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
         f"[Verdicts and caveats]({PREREG_ANCHOR}), [report](analysis/q_report_{run.name}.md), [raw",
         f"data](results/{run.name})."))
-    out["README.md, the Phase Q section"] = "\n\n".join(sec)
+    out["docs/phases/q.md, the Phase Q section"] = "\n\n".join(sec)
 
-    out["README.md, what it found, Phase Q"] = para(
+    out["docs/findings.md, what it found, Phase Q"] = para(
         "**At the file's default sampling, depth 2 with greedy drafts stays.** At temperature 1.0, top_k 20,",
         "top_p 0.95 and min_p 0.05, with one request at a time, thinking on, on prompts of Phase H's kind, MTP decoded",
         f"{gs[0]} to {gs[1]} times as fast as without speculation, at depths 1 to 3 with",
@@ -539,14 +540,14 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         f"than greedy ones, {d['D1'][0]} times as fast at depth 2 and {d['D2'][0]} at depth 3. The arms' responses",
         f"differ, so these rates compare different text. Measured at stock clocks. [Q]({ANCHOR})",
         initial="- ", indent="  ")
-    out["README.md, the row of phases, Phase Q"] = (
+    out["docs/phases/README.md, the row of phases, Phase Q"] = (
         f"| [Q]({ANCHOR}) | What does MTP gain at the file's default sampling, at which depth, and with greedy or "
         f"probabilistic drafts? | {gs[0]} to {gs[1]} times the rate without speculation. Depth 2 with greedy drafts "
         f"stays (one request at a time, thinking on, prompts of Phase H's kind): no other arm shown more than 2 % "
         f"faster; probabilistic drafts {d['D1'][0]} times as fast as greedy "
         f"at depth 2 and {d['D2'][0]} at depth 3. |")
     now = heat_text(DS.heat(), ("R",))
-    out["README.md, not covered: memory temperature"] = para(
+    out["docs/limitations.md, not covered: memory temperature"] = para(
         "The card's memory temperature. Every reading of it that the llama-server runs tried failed",
         f"(`OSError: [Errno 22]`), in all {nruns} of them, so how hot the GDDR6X ran is not known.",
         now[0].upper() + now[1:],
@@ -558,7 +559,7 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         f"holds no Xid line (PREREGISTRATION.md, \"Phase Q results, {DATE}\").",
         "As with the phases before it, this does not show that the offsets caused the earlier crashes: it ran no",
         "arm with the offsets.")
-    return out
+    return LY.place(out)
 
 
 def main(argv: list[str]) -> int:

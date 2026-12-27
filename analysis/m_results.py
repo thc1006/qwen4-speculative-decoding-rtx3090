@@ -1,7 +1,7 @@
 """Phase M's results as the documents state them.
 
-Prints PREREGISTRATION.md's "### Phase M results" subsection, the README's
-Phase M section and every other README part that names Phase M alone, and
+Prints PREREGISTRATION.md's "### Phase M results" subsection, Phase M's
+page under docs/phases/ and every other part of the documents that names Phase M alone, and
 docs/xid_findings.md's Phase M paragraph, from three sources: the run's
 committed report (analysis/m_report_<run>.md, which analysis/m_report.py
 reproduces byte for byte from the run's directory), the run's own files, and
@@ -26,11 +26,12 @@ from datetime import datetime
 from pathlib import Path
 
 import disclosures as DS
+import layout as LY
 
 ROOT = Path(__file__).resolve().parents[1]
 DATE = "2026-12-11"
 RESULTS = "### Phase M results, "
-README_HEADING = "### M: the MTP head of 2026-12-07"
+README_HEADING = "# M: the MTP head of 2026-12-07"
 ANCHOR = "#m-the-mtp-head-of-2026-12-07"
 PIECES = ROOT / "analysis" / "h_prompts_pieces.md"
 RECORD = ROOT / "docs" / "weights" / "UD-IQ4_XS-mtp1207.mtp_verify.json"
@@ -606,12 +607,12 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"[Verdicts and caveats](PREREGISTRATION.md#phase-m-results-{DATE}),",
              f"[report](analysis/{report.name}),", f"[raw data](results/{run.name})."),
     ]
-    out["README.md, the Phase M section"] = "\n\n".join(sec)
+    out["docs/phases/m.md, the Phase M section"] = "\n\n".join(sec)
 
     # -- the README's other parts that name Phase M alone; those that list it with Phases I and J,
     # the clocks, the status, the crashes, Phase H's setting and what the results do not cover, are
     # analysis/j_results.py's
-    out["README.md, what it found"] = para(
+    out["docs/findings.md, what it found"] = para(
         "**Qwen's MTP weights of 2026-12-07 made MTP faster at depths 2 and 3 and slower at depth 1 on short "
         "prompts, and depth 2 stays.**",
         f"With the new MTP layer, decoding ran {pos[2]['ratio']} times as fast as without speculation at depth 2 and "
@@ -626,7 +627,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "two and four requests in flight.",
         f"Whether depths 3 and 4 are slower than 2, as a post about the new weights said, was {f['claim']}.",
         f"Measured at stock clocks. [M]({ANCHOR})", initial="- ", indent="  ")
-    out["README.md, the row of phases"] = (
+    out["docs/phases/README.md, the row of phases"] = (
         f"| [M]({ANCHOR}) | Do Qwen's MTP weights of 2026-12-07 change MTP, and at which depth? | New head against "
         f"old: {head[1]['ratio']} at depth 1, {head[2]['ratio']} at depth 2, {head[3]['ratio']} at depth 3. Depth "
         f"{f['chosen']} chosen, not shown more than 2 % slower than depth {ref}; later phases use the "
@@ -639,7 +640,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     DS.q_facts()                      # Phase Q ran on 4897f0762 too
     need(re.search(r"^### Revision, 2026-12-12, before any Phase I data: new file", (ROOT / "PREREGISTRATION.md")
                    .read_text(encoding="utf-8"), re.M) is not None, "Phase I's revision to the new file")
-    out["README.md, not covered: build and weights"] = para(
+    out["docs/limitations.md, not covered: build and weights"] = para(
         "Two llama.cpp commits: `a274a3948`, on its own and, from Phase H, with #33778 cherry-picked, in every "
         "phase up to K; and upstream `4897f0762`, which holds #33778 and #33702, in Phases N, P, Q and R.",
         "One quantisation name for the measured models, UD-IQ4_XS: Qwen4's file, from Phase M also with the MTP layer "
@@ -650,7 +651,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
          and q36["nextn_predict_layers"] == 1 and "UD-IQ4_XS" in q36["path"],
          "Qwen3.6's file is not one UD-IQ4_XS file with its MTP layer")
     d = drafter()
-    out["README.md, the weights row"] = (
+    out["docs/host.md, the weights row"] = (
         "| Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision "
         "`85a51187`, UD-IQ4_XS, checked by [`fetch_quant.sh`](fetch_quant.sh); from Phase M also the first file of "
         f"revision `{tm['new_rev']}`, whose MTP layer is Qwen's of 2026-12-07, built from the old file and the new "
@@ -671,7 +672,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "requests in the run, all answered.",
         "As with Phases G and H, this does not show that the offsets caused the earlier crashes: no arm of Phase M "
         "ran with the offsets.")
-    return out
+    return LY.place(out)
 
 
 def main(argv: list[str]) -> int:

@@ -1,7 +1,7 @@
 """Phase I's results as the documents state them.
 
-Prints PREREGISTRATION.md's "### Phase I results" subsection, the README's
-Phase I section and every other README part that names Phase I alone, and
+Prints PREREGISTRATION.md's "### Phase I results" subsection, Phase I's
+page under docs/phases/ and every other part of the documents that names Phase I alone, and
 docs/xid_findings.md's Phase I paragraph, from three sources: the run's
 committed report (analysis/i_report_<run>.md, which analysis/i_report.py
 reproduces byte for byte from the run's directory), the run's own files, and
@@ -11,7 +11,7 @@ where a sentence's shape assumes a direction, an order or a verdict, the script
 checks the figures against it and stops when they do not fit, rather than print
 a sentence the data do not support.
 
-The README parts that list the phases run at stock clocks, or their crashes,
+The parts that list the phases run at stock clocks, or their crashes,
 name Phase I with the earlier phases and Phase J; analysis/j_results.py prints
 them, this script the parts that name Phase I alone, and analysis/m_results.py
 those that name Phase M alone.
@@ -32,12 +32,13 @@ from pathlib import Path
 
 import disclosures as DS
 import m_results as MR
+import layout as LY
 
 ROOT = Path(__file__).resolve().parents[1]
 DATE = "2026-12-12"
 RESULTS = "### Phase I results, "
 REVISION = "### Revision, 2026-12-12, "
-README_HEADING = "### I: MTP depth on responses of up to 2,048 tokens"
+README_HEADING = "# I: MTP depth on responses of up to 2,048 tokens"
 ANCHOR = "#i-mtp-depth-on-responses-of-up-to-2048-tokens"
 M_REPORT = ROOT / "analysis" / "m_report_m1_20261210_164550.md"
 M_RUN = ROOT / "results" / "m1_20261210_164550"
@@ -780,12 +781,12 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"[Verdicts and caveats](PREREGISTRATION.md#phase-i-results-{DATE}),",
              f"[report](analysis/{report.name}),", f"[raw data](results/{run.name})."),
     ]
-    out["README.md, the Phase I section"] = "\n\n".join(sec)
+    out["docs/phases/i.md, the Phase I section"] = "\n\n".join(sec)
 
     # -- the README's other parts that name Phase I alone; those that list it with Phase J, the
     # clocks, the status, the crashes, Phase H's setting and what the results do not cover, are
     # analysis/j_results.py's
-    out["README.md, what it found"] = para(
+    out["docs/findings.md, what it found"] = para(
         "**On responses of up to 2,048 tokens depth 2 held, and how MTP's gain runs past 512 tokens was answered "
         "only up to 1,024.**",
         f"Over whole responses, decoding ran {listed(pcs)} times as fast as without speculation at depths 1 to 4, "
@@ -797,7 +798,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "depth; too few responses ran to 2,048 tokens to judge tokens 1,025 to 2,048.",
         f"Later phases keep the {f['later'][1]} file at depth {f['later'][2]} for one request at a time.",
         f"Measured at stock clocks. [I]({ANCHOR})", initial="- ", indent="  ")
-    out["README.md, the row of phases"] = (
+    out["docs/phases/README.md, the row of phases"] = (
         f"| [I]({ANCHOR}) | Does depth 2 hold when responses run to 2,048 tokens, and does MTP's gain change past 512 "
         f"tokens? | Depth 2 holds: not shown more than 2 % slower than depth 1, 3 or 4 on either set. Tokens 513 to "
         f"1,024: no change shown at {min(w2n)} to {max(w2n)} prompts; tokens 1,025 to 2,048 not judged ({min(w3n)} "
@@ -813,7 +814,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "requests in the run, all answered.",
         "As with Phases G, H and M, this does not show that the offsets caused the earlier crashes: no arm of Phase "
         "I ran with the offsets.")
-    return out
+    return LY.place(out)
 
 
 def main(argv: list[str]) -> int:

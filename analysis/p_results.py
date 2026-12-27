@@ -1,7 +1,7 @@
 """Phase P's results as the documents state them.
 
-Prints PREREGISTRATION.md's "### Phase P results" subsection and the README's
-Phase P parts (its section, its row in the table of phases and its item in
+Prints PREREGISTRATION.md's "### Phase P results" subsection and Phase P's
+parts of the documents (its page, its row in the table of phases and its item in
 "What it found"), from three sources: the run's committed report
 (analysis/p_report_<run>.md, which analysis/p_report.py reproduces byte for
 byte from the run's directory), the run's own files (its records, env.txt,
@@ -45,10 +45,11 @@ import disclosures as DS  # noqa: E402
 import n_predictions as NP  # noqa: E402
 import p_predictions as PP  # noqa: E402
 import p_report as PR  # noqa: E402
+import layout as LY  # noqa: E402
 
 DATE = "2026-12-18"
 RESULTS = "### Phase P results, "
-README_HEADING = "### P: thinking off, and requests in flight, on Phase N's build"
+README_HEADING = "# P: thinking off, and requests in flight, on Phase N's build"
 ANCHOR = "#p-thinking-off-and-requests-in-flight-on-phase-ns-build"
 FIRST_PILOT = "results/pilot/pload_20261218_040141"     # refused by the control's argv reading (PR #70)
 PILOT = "results/pilot/pload_20261218_080049"           # the pilot the run names
@@ -873,15 +874,15 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
         f"[Verdicts and caveats](PREREGISTRATION.md#phase-p-results-{DATE}),",
         f"[report](analysis/p_report_{run.name}.md), [raw data](results/{run.name})."))
-    out["README.md, the Phase P section"] = "\n\n".join(sec)
-    out["README.md, the row of phases"] = (
+    out["docs/phases/p.md, the Phase P section"] = "\n\n".join(sec)
+    out["docs/phases/README.md, the row of phases"] = (
         f"| [P]({ANCHOR}) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests "
         f"in flight? | Larger with thinking off: {t1['m']} against {t2['m']} with thinking on, a ratio of {t3['m']}, "
         "each gain over its own state's text. "
         f"With requests in flight depth 2 stays faster, {f1['m']} at two and {f2['m']} at four while the server is "
         f"full; those gains are {f3['m']} and {f4['m']} of the gain at one, {gain_one:.4f}, which is read over the "
         "whole arm-run. The new file at depth 2 on Phase N's build; no setting changes. |")
-    out["README.md, what it found"] = para(
+    out["docs/findings.md, what it found"] = para(
         "- **MTP at depth 2 gained more with thinking off and less with requests in flight.** One request at a",
         f"time, {t1['m']} times no speculation with thinking off and {t2['m']} with it on, each over its own text.",
         f"At two and four in flight, the full server ran {f1['m']} and {f2['m']} times as fast with MTP: that is",
@@ -892,7 +893,7 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "new file at depth 2 alone; the settings then recorded for thinking off and requests in flight, the old",
         "file at depth 1, were not run, and this phase changed none.", DS.r_moved(), f"[P]({ANCHOR})",
         indent="  ")
-    return out
+    return LY.place(out)
 
 
 @functools.lru_cache(maxsize=None)

@@ -1,7 +1,7 @@
 """Phase N's results as the documents state them.
 
-Prints PREREGISTRATION.md's "### Phase N results" subsection and the README's
-Phase N parts (its section, its row in the table of phases and its item in
+Prints PREREGISTRATION.md's "### Phase N results" subsection and Phase N's
+parts of the documents (its page, its row in the table of phases and its item in
 "What it found"), from three sources: the run's committed report
 (analysis/n_report_<run>.md, which analysis/n_report.py reproduces byte for
 byte from the run's directory), the run's own files (its grades, records and
@@ -34,10 +34,11 @@ sys.path.insert(0, str(ROOT / "analysis"))
 sys.path.insert(0, str(ROOT / "bench"))
 import n_builds as NB  # noqa: E402
 import n_predictions as NP  # noqa: E402
+import layout as LY  # noqa: E402
 
 DATE = "2026-12-16"
 RESULTS = "### Phase N results, "
-README_HEADING = "### N: Qwen4 against Qwen3.6 on one build"
+README_HEADING = "# N: Qwen4 against Qwen3.6 on one build"
 ANCHOR = "#n-qwen4-against-qwen36-on-one-build"
 FIRST_PILOT = "results/pilot/nload_20261215_182733"
 PILOT = "results/pilot/nload_20261215_215608"
@@ -438,8 +439,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
         f"[Verdicts and caveats](PREREGISTRATION.md#phase-n-results-{DATE}),",
         f"[report](analysis/n_report_{run.name}.md), [raw data](results/{run.name})."))
-    out["README.md, the Phase N section"] = "\n\n".join(sec)
-    out["README.md, the row of phases"] = (
+    out["docs/phases/n.md, the Phase N section"] = "\n\n".join(sec)
+    out["docs/phases/README.md, the row of phases"] = (
         f"| [N]({ANCHOR}) | How does Qwen4's file compare with Qwen3.6's, each without speculation and with MTP, on "
         f"one build? | Qwen4's file decodes slower: {q1['m']} of Qwen3.6's decode rate without speculation and "
         f"{q3['m']} at depth 2, both models' setting, each over its own responses (median "
@@ -447,12 +448,12 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"{n(min(x['tokens'] for x in l4))} to {n(max(x['tokens'] for x in l4))} for Qwen4); Qwen4's MTP gain is "
         f"smaller ({q4['m']}). These files, this host and build; "
         f"no setting changes. |")
-    out["README.md, what it found"] = para(
+    out["docs/findings.md, what it found"] = para(
         "- **Qwen4's file decoded slower than Qwen3.6's, on one upstream build.** Without speculation",
         f"{q1['m']} of Qwen3.6's rate, at depth 2, both models' setting, {q3['m']}; Qwen4's MTP gain was",
         f"{q4['m']} of Qwen3.6's. The files quantise differently and Qwen3.6's responses ran longer; no setting",
         f"changes. [N]({ANCHOR})", indent="  ")
-    return out
+    return LY.place(out)
 
 
 def erratum(record: bytes | None = None) -> str:

@@ -1,4 +1,4 @@
-"""Phase K's results (`### Phase K results, ` in PREREGISTRATION.md), the README's
+"""Phase K's results (`### Phase K results, ` in PREREGISTRATION.md), the documents'
 Phase K parts and docs/xid_findings.md's Phase K paragraph.
 
 They are held to the run's committed report,
@@ -29,17 +29,15 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import disclosures as DS  # noqa: E402
-import i_results as IR  # noqa: E402
 import j_results as JRS  # noqa: E402
 import k2_predictions as K2  # noqa: E402
 import k_report as KR  # noqa: E402
 import k_results as KRS  # noqa: E402
 import summary as SUM  # noqa: E402
 import m_results as MR  # noqa: E402
-import n_results as NRS  # noqa: E402
-import p_results as PRS  # noqa: E402
 import q_results as QR  # noqa: E402
 import r_results as RRS  # noqa: E402
+from tests import documents as DOC  # noqa: E402
 
 RESULTS = "### Phase K results, "
 RUN = ROOT / "results" / "k1_20261214_155230"
@@ -49,19 +47,14 @@ CHAIN = ROOT / "results" / "chain_k_20261214"
 I_RUN = ROOT / "results" / "i1_20261212_075103"
 M_RUN = ROOT / "results" / "m1_20261210_164550"
 J_RUN = ROOT / "results" / "j1_20261213_055404"
-README_HEADING = "### K: the power limit, decode rate and board energy"
-README_ANCHOR = "(#k-the-power-limit-decode-rate-and-board-energy)"
+README_HEADING = "# K: the power limit, decode rate and board energy"
+PAGE, FOUND, INDEX = "docs/phases/k.md", "docs/findings.md", "docs/phases/README.md"
+FOUND_LINK = "(phases/k.md#k-the-power-limit-decode-rate-and-board-energy)"
+INDEX_LINK = "(k.md#k-the-power-limit-decode-rate-and-board-energy)"
 DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
 ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 # a list of phases that ends with K: "Phases G, H, M, I, J and K", "Phases H, M, I and K"
 PHASES_WITH_K = re.compile(r"\b[Pp]hases? (?:[A-Z]\w*(?:, | and | to ))+K\b")
-# sha256 of the README and of docs/xid_findings.md with the printed parts taken out (`outside`): the
-# same text tests/test_i_results.py and tests/test_j_results.py freeze
-# and with the README's section on continuous integration
-# and with the README's What to run section, taken out as a printed part, and the sentences corrected
-# outside the printed parts
-README_OUTSIDE_SHA = "c260c5fdc3eda73b4a05cbb88d1ecddebcaab7f290ba8cfed935aa035e88aa30"
-XID_OUTSIDE_SHA = "ccf4f995df48bb54f4aae58ef3f75d1a5a41d17ecbb6a5e7b4acc800dd785ce2"
 # four-decimal figures of Phase K's report that the README states for other phases
 ELSEWHERE = ("0.7329", "0.8326", "0.9273", "0.9432", "0.9949", "0.9966", "0.9988", "0.9996", "1.0003",
              "1.0063", "1.0117", "1.3073")
@@ -102,49 +95,36 @@ def joined(text: str) -> str:
     return " ".join(text.split())
 
 
-def h_more_readme() -> str:
-    """The README paragraph analysis/h_more.py prints, as its committed description holds it
-    (tests/test_h_predictions.py holds the two together)."""
-    text = (ROOT / "analysis" / "h_more_h1_20261209_021336.md").read_text(encoding="utf-8")
-    return text.split("## Text for README.md, Phase H section")[1].strip("\n")
-
-
-def outside(text: str) -> str:
-    """`text` with every part the four results scripts print taken out."""
-    for block in (list(IR.texts(I_RUN).values()) + list(MR.texts(M_RUN).values())
-                  + list(JRS.texts(J_RUN).values()) + list(KRS.texts(RUN).values())
-                  + list(NRS.texts(ROOT / "results" / "n1_20261216_103002").values())
-                  + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values()) + list(DS.texts().values())
-                  + list(QR.texts(ROOT / "results" / "q1_20261224_162816").values())
-                  + list(SUM.texts().values()) + list(RRS.texts().values()) + [h_more_readme()]):
-        text = text.replace("\n" + block + "\n", "\n\n")
-    return text
-
-
 def report() -> str:
     return REPORT.read_text(encoding="utf-8")
 
 
 def readme() -> str:
-    return (ROOT / "README.md").read_bytes().decode("utf-8")
+    """The front page and every document, one after another."""
+    return DOC.everywhere()
+
+
+def page() -> str:
+    return "\n" + DOC.read(PAGE)
 
 
 def readme_k_section(text: str) -> str:
-    """The README's Phase K subsection: from its heading to the next heading of level 2 or 3."""
+    """Phase K's section on its page: from its heading to the next heading of level 1 or 2."""
     start = text.index("\n" + README_HEADING)
-    ends = [i for i in (text.find("\n## ", start + 1), text.find("\n### ", start + 1)) if i > 0]
-    return text[start:min(ends)]
+    ends = [i for i in (text.find("\n## ", start + 1), text.find("\n# ", start + 1)) if i > 0]
+    return text[start:min(ends)] if ends else text[start:]
 
 
 def readme_k_bullet(text: str) -> str:
-    found = text[text.index("\n## What it found"):text.index("\n## Phases")]
-    got = [b for b in found.split("\n- ") if README_ANCHOR in b]
+    """The bullet of "What it found" that links Phase K's page."""
+    found = text[text.index("\n## What it found"):]
+    got = [b for b in found.split("\n- ") if FOUND_LINK in b]
     assert len(got) == 1, got
     return got[0]
 
 
 def readme_k_row(text: str) -> str:
-    got = [x for x in text.splitlines() if x.startswith(f"| [K]{README_ANCHOR} |")]
+    got = [x for x in text.splitlines() if x.startswith(f"| [K]{INDEX_LINK} |")]
     assert len(got) == 1, got
     return got[0]
 
@@ -531,18 +511,18 @@ class TheReadme(unittest.TestCase):
     """The README's Phase K parts: its subsection, its bullet and its row, held to the report."""
 
     def test_every_decimal_in_the_readmes_phase_k_parts_is_one_the_report_prints_or_the_registration_states(self):
-        text = readme()
-        parts = joined(" ".join((readme_k_section(text), readme_k_bullet(text), readme_k_row(text))))
+        parts = joined(" ".join((readme_k_section(page()), readme_k_bullet(DOC.read(FOUND)),
+                                 readme_k_row(DOC.read(INDEX)))))
         # and the figures analysis/disclosures.py computes from the run for the section
         self.assertEqual(sorted(set(DECIMAL.findall(parts)) - known() - set(DECIMAL.findall(DS.lent()))), [])
 
     def test_the_readme_section_stops_at_the_next_subsection(self):
-        t = f"x\n### J: j\n\nj\n{README_HEADING}\n\nin K\n### N: n\n\nin N\n## Next\n\nlast\n"
+        t = f"x\n# J: j\n\nj\n{README_HEADING}\n\nin K\n# N: n\n\nin N\n## Next\n\nlast\n"
         self.assertEqual(readme_k_section(t), f"\n{README_HEADING}\n\nin K")
-        self.assertEqual(readme_k_section(t.replace("### N: n\n\nin N\n", "")), f"\n{README_HEADING}\n\nin K")
+        self.assertEqual(readme_k_section(t.replace("# N: n\n\nin N\n", "")), f"\n{README_HEADING}\n\nin K")
 
     def test_the_readme_tables_are_the_reports(self):
-        sec = readme_k_section(readme())
+        sec = readme_k_section(page())
         q1 = {(a, c, lim): (r, ec[0]) for a, c, lim, r, lo, hi, v, ec, ef, n, ev in q1_rows()}
         q3 = {(a, lim): (r, ec[0]) for a, lim, r, lo, hi, v, ec, ef, n, ev in q3_rows()}
         nb, d1, d2, d3 = (NAME[a] for a in ARMS)
@@ -555,7 +535,7 @@ class TheReadme(unittest.TestCase):
                       "| depth 3, rate and energy |", sec)
 
     def test_the_readme_says_what_the_energy_is_and_that_nothing_is_decided(self):
-        sec = joined(readme_k_section(readme()))
+        sec = joined(readme_k_section(page()))
         for words in ("The energy figures are NVML's, the card's own counter and its power field, with no external "
                       "meter: they are read as ratios between arms and limits within this run, and the joules are not "
                       "calibrated.", "One session, on this card with driver 610.43.02, at stock clocks, with 420 W the card's default limit;",
@@ -565,10 +545,10 @@ class TheReadme(unittest.TestCase):
                       "scored, the readings differing there.",
                       "Described, not judged:"):
             self.assertEqual(sec.count(words), 1, words)
-        bullet = joined(readme_k_bullet(readme()))
+        bullet = joined(readme_k_bullet(DOC.read(FOUND)))
         self.assertIn("The energy is NVML's reading of the board alone, with no external meter, in one session; no "
                       "setting changes.", bullet)
-        self.assertIn("(NVML's readings, ratios only). No setting changes. |", readme_k_row(readme()))
+        self.assertIn("(NVML's readings, ratios only). No setting changes. |", readme_k_row(DOC.read(INDEX)))
 
 
 class TheTexts(unittest.TestCase):
@@ -597,15 +577,20 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(results_part(), "\n" + self.t["PREREGISTRATION.md, the results"] + "\n")
 
     def test_the_readme_section_is_the_scripts(self):
-        self.assertEqual(readme_k_section(readme()), "\n" + self.t["README.md, the Phase K section"] + "\n")
+        # the page is the printed section and nothing else
+        self.assertEqual(DOC.read(PAGE), self.t["docs/phases/k.md, the Phase K section"] + "\n")
+        self.assertEqual(readme_k_section(page()), page())
 
     def test_every_other_readme_part_is_the_scripts_once(self):
-        text = readme()
+        every = readme()
         kinds = {"paragraph": 0, "bullet": 0, "row": 0}
         for name, block in self.t.items():
-            if not name.startswith("README.md, ") or name == "README.md, the Phase K section":
+            dest = name.split(", ", 1)[0]
+            if dest not in DOC.DOCS or dest == PAGE:
                 continue
+            text = DOC.framed(dest)
             with self.subTest(part=name):
+                self.assertEqual(every.count(block), 1)
                 if block.startswith("| "):
                     kinds["row"] += 1
                     self.assertEqual(text.count("\n" + block + "\n"), 1)
@@ -618,25 +603,23 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(kinds, {"paragraph": 3, "bullet": 5, "row": 2})
 
     def test_each_part_stands_where_it_belongs(self):
-        text = readme()
         jt = JRS.texts(J_RUN)
         t = self.t
-        self.assertEqual(text.count(jt["README.md, what it found"] + "\n" + t["README.md, what it found"] + "\n"), 1)
-        self.assertEqual(text.count(jt["README.md, the row of phases"] + "\n" + t["README.md, the row of phases"]
-                                    + "\n"), 1)
-        self.assertEqual(text.count(jt["README.md, the Phase J section"] + "\n\n" + t["README.md, the Phase K section"]
-                                    + "\n\n" + NRS.README_HEADING + "\n"), 1)
-        self.assertEqual(text.count(t["README.md, the clocks"] + "\n\n" + t["README.md, the status"] + "\n\n"
-                                    + SUM.texts()["README.md, what to run"] + "\n\n## What it found\n"), 1)
-        self.assertEqual(text.count("\n## What these results do not cover\n\n" + t["README.md, not covered: clocks"]
-                                    + "\n" + t["README.md, not covered: energy"] + "\n"
-                                    + QR.texts(ROOT / "results" / "q1_20261224_162816")[
-                                        "README.md, not covered: memory temperature"] + "\n"
-                                    + MR.texts(M_RUN)["README.md, not covered: build and weights"] + "\n"), 1)
-        crashes = text[text.index("\n## The crashes\n"):text.index("\n## What these results do not cover\n")]
-        self.assertTrue(crashes.endswith("\n\n" + t["README.md, the crashes"] + "\n"))
-        found = text[text.index("\n## What it found"):text.index("\n## Phases")]
-        self.assertTrue(found.endswith("\n" + t["README.md, the crashes in what it found"] + "\n"))
+        found, index = DOC.read(FOUND), DOC.read(INDEX)
+        self.assertEqual(found.count(jt["docs/findings.md, what it found"] + "\n"
+                                     + t["docs/findings.md, what it found"] + "\n"), 1)
+        self.assertEqual(index.count(jt["docs/phases/README.md, the row of phases"] + "\n"
+                                     + t["docs/phases/README.md, the row of phases"] + "\n"), 1)
+        self.assertEqual(found.count(t["docs/findings.md, the clocks"] + "\n\n" + t["docs/findings.md, the status"]
+                                     + "\n\n" + SUM.texts()["docs/findings.md, the words used"]
+                                     + "\n\n## What it found\n"), 1)
+        self.assertEqual(DOC.read("docs/limitations.md").count(
+            "# What these results do not cover\n\n" + t["docs/limitations.md, not covered: clocks"]
+            + "\n" + t["docs/limitations.md, not covered: energy"] + "\n"
+            + QR.texts(ROOT / "results" / "q1_20261224_162816")["docs/limitations.md, not covered: memory temperature"]
+            + "\n" + MR.texts(M_RUN)["docs/limitations.md, not covered: build and weights"] + "\n"), 1)
+        self.assertTrue(DOC.read("docs/crashes.md").endswith("\n\n" + t["docs/crashes.md, the crashes"] + "\n"))
+        self.assertTrue(found.endswith("\n" + t["docs/findings.md, the crashes in what it found"] + "\n"))
 
     def test_the_xid_paragraph_is_the_scripts(self):
         text = (ROOT / "docs" / "xid_findings.md").read_bytes().decode("utf-8")
@@ -650,9 +633,9 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(text.count("Phase K"), block.count("Phase K"))
 
     def test_no_other_readme_part_names_phase_k(self):
-        text = outside(readme())
-        for marker in ("Phase K", "J and K", "I and K", "[K](", "(#k-", "k1_2026", "kload_2026", "2026-12-15",
-                       "energy per token", "NVML", "350 W", "250 W"):
+        text = DOC.hand_text()
+        for marker in ("Phase K", "J and K", "I and K", "[K](", "(#k-", "(k.md", "/k.md", "k1_2026", "kload_2026",
+                       "2026-12-15", "energy per token", "NVML", "350 W", "250 W"):
             with self.subTest(marker=marker):
                 self.assertNotIn(marker, text)
         self.assertIsNone(PHASES_WITH_K.search(text))
@@ -661,15 +644,15 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(sorted(x for x in figs if x in text), sorted(ELSEWHERE))
 
     def test_the_readme_outside_the_printed_parts_is_frozen(self):
-        self.assertEqual(hashlib.sha256(outside(readme()).encode("utf-8")).hexdigest(), README_OUTSIDE_SHA)
+        self.assertEqual(hashlib.sha256(DOC.hand_text().encode("utf-8")).hexdigest(), DOC.HAND_SHA)
 
     def test_the_xid_findings_name_phase_k_once_and_are_frozen_outside_it(self):
-        text = outside((ROOT / "docs" / "xid_findings.md").read_bytes().decode("utf-8"))
+        text = DOC.outside(DOC.XID, DOC.printed())
         for marker in ("Phase K", "J and K", "[K](", "k1_2026", "2026-12-15"):
             with self.subTest(marker=marker):
                 self.assertNotIn(marker, text)
         self.assertIsNone(PHASES_WITH_K.search(text))
-        self.assertEqual(hashlib.sha256(text.encode("utf-8")).hexdigest(), XID_OUTSIDE_SHA)
+        self.assertEqual(hashlib.sha256(text.encode("utf-8")).hexdigest(), DOC.XID_SHA)
 
     def test_the_section_and_the_results_are_whole(self):
         res = results_part()
@@ -677,10 +660,9 @@ class TheTexts(unittest.TestCase):
         self.assertIn("\n" + RESULTS + KRS.DATE + "\n\n", prereg())
         reg = registration_part()
         self.assertTrue(reg.endswith("calibration.\n") and not reg.endswith("\n\n"))
-        sec = readme_k_section(readme())
+        sec = readme_k_section(page())
         self.assertTrue(sec.startswith("\n" + README_HEADING + "\n"))
-        after = readme()[readme().index(sec) + len(sec):]
-        self.assertTrue(after.startswith("\n" + NRS.README_HEADING + "\n"))
+        self.assertEqual(sec, page())
 
 
 class TheLaterPhases(unittest.TestCase):
@@ -698,7 +680,7 @@ class TheLaterPhases(unittest.TestCase):
     def test_the_status_date_is_the_latest_results(self):
         self.assertEqual(KRS.latest_date(), "2026-12-27")
         self.assertIn("\n### Phase R results, 2026-12-27\n", (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8"))
-        self.assertTrue(KRS.texts(RUN)["README.md, the status"].startswith("**Status, 2026-12-27:**"))
+        self.assertTrue(KRS.texts(RUN)["docs/findings.md, the status"].startswith("**Status, 2026-12-27:**"))
         # the results heading gives the date without Phase R's run, and a run later than every heading counts too
         with mock.patch.object(KRS.DS, "RUN_OF", {k: v for k, v in KRS.DS.RUN_OF.items() if k != "R"}):
             self.assertEqual(KRS.latest_date(), "2026-12-27")
@@ -708,10 +690,10 @@ class TheLaterPhases(unittest.TestCase):
     def test_the_counts_of_n_and_p_in_the_crash_parts(self):
         t = KRS.texts(RUN)
         self.assertIn("576, 8,000, 3,600, 6,400, 6,400 and 9,600 requests",
-                      joined(t["README.md, the crashes in what it found"]))
+                      joined(t["docs/findings.md, the crashes in what it found"]))
         self.assertIn("had no crash in 3,600, 6,400, 6,400 and 9,600 requests and ran no arm with the offsets. Of "
                       "these, 1,600 of Phase P's ran MTP at depth 2 with two or four requests in flight, and 4,800 of "
-                      "Phase R's ran MTP at depth 1 or 2 with two or four.", joined(t["README.md, the crashes"]))
+                      "Phase R's ran MTP at depth 1 or 2 with two or four.", joined(t["docs/crashes.md, the crashes"]))
 
     def test_another_phase_at_stock_clocks(self):
         with mock.patch.object(KRS, "stock_phases", lambda: ["G", "H", "M", "I", "J", "K", "N", "P", "Q"]):

@@ -1,0 +1,52 @@
+# The numbers in the front page's figures
+
+Printed by `analysis/figures.py` from the reports it names. Intervals are each report's own; their levels
+differ, and they are corrected within one question of one phase only.
+
+## Figure 1: MTP at depth 2 against no speculation
+
+| case | condition | phase | ratio | interval | level |
+|---|---|---|---|---|---|
+| One request at a time, thinking on | responses up to 512 tokens | M | 1.4338 | 1.3903 to 1.4787 | 99 % |
+| One request at a time, thinking on | the file's sampling | Q | 1.4257 | 1.3830 to 1.4697 | 99 % |
+| One request at a time, thinking on | responses up to 2,048 tokens | I | 1.4392 | 1.3999 to 1.4796 | 98.75 % |
+| One request at a time, thinking on | on upstream 4897f0762 | P | 1.4567 | 1.4165 to 1.4980 | 98.33 % |
+| One request at a time, thinking on | prompts of 65,536 tokens | J | 1.4546 | 1.3939 to 1.5179 | 99.17 % |
+| One request at a time, thinking on | prompts of 113,664 tokens | J | 1.4549 | 1.3546 to 1.5626 | 99.17 % |
+| One request at a time, thinking off | responses up to 2,048 tokens | R | 1.5053 | 1.4538 to 1.5587 | 99.44 % |
+| Requests in flight, server full, thinking on | two in flight | R | 1.2229 | 1.2148 to 1.2311 | 99.44 % |
+| Requests in flight, server full, thinking on | four in flight | R | 1.1855 | 1.1729 to 1.1983 | 99.44 % |
+
+Sources: [`analysis/m_report_m1_20261210_164550.md`](../../analysis/m_report_m1_20261210_164550.md), [`analysis/q_report_q1_20261224_162816.md`](../../analysis/q_report_q1_20261224_162816.md), [`analysis/i_report_i1_20261212_075103.md`](../../analysis/i_report_i1_20261212_075103.md), [`analysis/p_report_p1_20261218_092059.md`](../../analysis/p_report_p1_20261218_092059.md), [`analysis/j_report_j1_20261213_055404.md`](../../analysis/j_report_j1_20261213_055404.md), [`analysis/r_report_r1_20261227_091754.md`](../../analysis/r_report_r1_20261227_091754.md).
+
+## Figure 2: draft depth (Phase M)
+
+| MTP layer | depth | ratio | 99 % interval |
+|---|---|---|---|
+| 2026-12-07 | 1 | 1.2849 | 1.2663 to 1.3038 |
+| 2026-12-07 | 2 | 1.4338 | 1.3903 to 1.4787 |
+| 2026-12-07 | 3 | 1.4523 | 1.3899 to 1.5175 |
+| 2026-12-07 | 4 | 1.4399 | 1.3645 to 1.5194 |
+| 2026-12-07 | 5 | 1.3938 | 1.3088 to 1.4842 |
+| older | 1 | 1.3021 | 1.2841 to 1.3203 |
+| older | 2 | 1.3857 | 1.3463 to 1.4261 |
+| older | 3 | 1.3016 | 1.2551 to 1.3499 |
+
+Source: [`analysis/m_report_m1_20261210_164550.md`](../../analysis/m_report_m1_20261210_164550.md).
+
+## Figure 3: power limit (Phase K), each arm against itself at 420 W
+
+| arm | limit, W | rate | 99.69 % interval | energy per token | 99.69 % interval |
+|---|---|---|---|---|---|
+| no speculation | 350 | 0.9990 | 0.9926 to 1.0055 | 0.9784 | 0.9475 to 1.0103 |
+| no speculation | 280 | 0.9725 | 0.9709 to 0.9742 | 0.8110 | 0.7901 to 0.8324 |
+| no speculation | 250 | 0.9430 | 0.9346 to 0.9514 | 0.7474 | 0.7334 to 0.7616 |
+| no speculation | 220 | 0.9003 | 0.8994 to 0.9013 | 0.6898 | 0.6721 to 0.7080 |
+| depth 2 | 350 | 0.9947 | 0.9867 to 1.0027 | 0.9399 | 0.9246 to 0.9555 |
+| depth 2 | 280 | 0.9614 | 0.9555 to 0.9672 | 0.7830 | 0.7662 to 0.8001 |
+| depth 2 | 250 | 0.9323 | 0.9288 to 0.9358 | 0.7218 | 0.7078 to 0.7360 |
+| depth 2 | 220 | 0.8873 | 0.8808 to 0.8939 | 0.6682 | 0.6495 to 0.6873 |
+
+Energy is NVML's counter, the board alone, with no external meter.
+
+Source: [`analysis/k_report_k1_20261214_155230.md`](../../analysis/k_report_k1_20261214_155230.md).

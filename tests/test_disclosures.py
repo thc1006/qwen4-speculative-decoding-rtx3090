@@ -1,4 +1,4 @@
-"""The README parts analysis/disclosures.py prints: the estimator and the intervals, the text and the
+"""The parts of the documents analysis/disclosures.py prints: the estimator and the intervals, the text and the
 reasoning, and what the results do not cover.
 
 Each committed part is the script's output byte for byte and stands once, where it belongs. The figures
@@ -23,23 +23,23 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import disclosures as DS  # noqa: E402
+from tests import documents as DOC  # noqa: E402
 
 ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 NEW = "-pr33778-mtp1207"
 
 
 def readme() -> str:
-    return (ROOT / "README.md").read_bytes().decode("utf-8")
+    """The front page and every document, one after another."""
+    return DOC.everywhere()
+
+
+def page(name: str) -> str:
+    return "\n" + DOC.read(name)
 
 
 def prereg() -> str:
     return (ROOT / "PREREGISTRATION.md").read_bytes().decode("utf-8")
-
-
-def section(text: str, heading: str) -> str:
-    i = text.index("\n" + heading + "\n")
-    j = text.find("\n## ", i + 1)
-    return text[i:j if j > 0 else len(text)]
 
 
 def json_rows(run: str, arm: str) -> list[dict]:
@@ -76,40 +76,42 @@ class TheTexts(unittest.TestCase):
         text = readme()
         for name, block in self.t.items():
             with self.subTest(part=name):
-                where = text if name.startswith("README.md, ") else prereg()
-                self.assertEqual(where.count(block), 1)
-        found = text[text.index("\n## What it found\n"):text.index("\n## Phases\n")]
-        self.assertTrue(found.startswith("\n## What it found\n\n" + self.t["README.md, the estimator in what it found"]
-                                         + "\n\n- **"))
-        h = text[text.index("\n### H: "):text.index("\n### M: ")]
-        self.assertIn("most on code and maths.\n\n" + self.t["README.md, Phase A's and H's levels"] + "\n\nLater phases",
-                      h)
-        self.assertIn("\n" + self.t["README.md, the text and the reasoning"] + "\n- **At long context, an f16", found)
+                dest = name.split(", ", 1)[0]
+                if dest == "PREREGISTRATION.md":
+                    self.assertEqual(prereg().count(block), 1)
+                else:
+                    self.assertEqual(text.count(block), 1)
+                    self.assertEqual(DOC.framed(dest).count(block), 1)
+        found = page("docs/findings.md")
+        found = found[found.index("\n## What it found\n"):]
+        self.assertTrue(found.startswith("\n## What it found\n\n"
+                                         + self.t["docs/findings.md, the estimator in what it found"] + "\n\n- **"))
+        self.assertIn("most on code and maths.\n\n" + self.t["docs/phases/h.md, Phase A's and H's levels"]
+                      + "\n\nLater phases", page("docs/phases/h.md"))
+        self.assertIn("\n" + self.t["docs/findings.md, the text and the reasoning"] + "\n- **At long context, an f16",
+                      found)
         # the limits with requests in flight stand after the prompts and before the sessions; the upstream table
-        # is a section of its own after the limits
-        self.assertIn("; greedy decoding, Phase Q's apart.\n" + self.t["README.md, not covered: requests in flight"]
-                      + "\n- Each phase's comparisons ran in one session.", text)
-        self.assertIn("\n" + self.t["README.md, not covered: virtual machine"] + "\n\n"
-                      + self.t["README.md, upstream status"] + "\n\n## How the measurements are made\n", text)
-        nc = section(text, "## What these results do not cover")
-        tail = "\n".join(self.t[f"README.md, not covered: {k}"] for k in
+        # is a page of its own
+        limits = DOC.read("docs/limitations.md")
+        self.assertIn("; greedy decoding, Phase Q's apart.\n"
+                      + self.t["docs/limitations.md, not covered: requests in flight"]
+                      + "\n- Each phase's comparisons ran in one session.", limits)
+        self.assertEqual(DOC.read("docs/upstream.md"), self.t["docs/upstream.md, upstream status"] + "\n")
+        tail = "\n".join(self.t[f"docs/limitations.md, not covered: {k}"] for k in
                          ("length", "the prompt cache", "shared prompts", "retried runs", "upstream", "other settings",
-                                                         "figures", "virtual machine"))
-        self.assertTrue(nc.endswith("\n" + tail + "\n"), nc[-300:])
-        how = section(text, "## How the measurements are made")
-        self.assertEqual(how, "\n## How the measurements are made\n\n" + "\n\n".join(
-            self.t[f"README.md, {k}"] for k in ("how: the registrations", "the order", "how: the manifests", "the server",
-                                                 "estimator and intervals")) + "\n")
-        rec = section(text, "## How to recompute")
-        self.assertEqual(rec, "\n" + self.t["README.md, how to recompute"] + "\n")
-        self.assertTrue(text[text.index(rec) + len(rec):].startswith("\n## Host, build and weights\n"))
-        host = section(text, "## Host, build and weights")
-        self.assertIn("\n" + self.t["README.md, the environment rows"] + "\n\nUD-IQ4_XS is two files.", host)
-        top = text[:text.index("\n**Phases L1 to F ran with the card overclocked.**")]
-        self.assertTrue(top.endswith("\n\n" + self.t["README.md, the registrations"] + "\n"))
-        other = section(text, "## Other measurements")
-        self.assertIn("so not comparable with the numbers here.\n" + self.t["README.md, other: MTP elsewhere"]
-                      + "\n- [qwen3.6-speculative", other)
+                          "figures", "virtual machine"))
+        self.assertTrue(limits.endswith("\n" + tail + "\n"), limits[-300:])
+        self.assertEqual(DOC.read("docs/methods.md"), "# How the measurements are made\n\n" + "\n\n".join(
+            self.t[f"docs/methods.md, {k}"] for k in ("how: the registrations", "the order", "how: the manifests",
+                                                      "the server", "estimator and intervals")) + "\n")
+        self.assertEqual(DOC.read("docs/reproduce.md"), self.t["docs/reproduce.md, how to recompute"] + "\n")
+        self.assertIn("\n" + self.t["docs/host.md, the environment rows"] + "\n\nUD-IQ4_XS is two files.",
+                      DOC.read("docs/host.md"))
+        top = page("docs/findings.md")
+        top = top[:top.index("\n**Phases L1 to F ran with the card overclocked.**")]
+        self.assertTrue(top.endswith("\n\n" + self.t["docs/findings.md, the registrations"] + "\n"))
+        self.assertIn("so not comparable with the numbers here.\n" + self.t["docs/related.md, other: MTP elsewhere"]
+                      + "\n- [qwen3.6-speculative", DOC.read("docs/related.md"))
 
     def test_each_erratum_stands_after_the_results_of_the_phase_it_corrects(self):
         # at the end of that phase's section, as the file's earlier errata stand after what they correct, so
@@ -136,13 +138,13 @@ class TheTexts(unittest.TestCase):
         iw, iw4 = DS.i_within(3), DS.i_within(4)
         self.assertEqual([f"{iw[k][0]:.4f}" for k in ("w1", "w2", "change")], ["1.0385", "1.0400", "1.0014"])
         self.assertEqual([f"{iw4[k][0]:.4f}" for k in ("w1", "w2", "change")], ["1.0485", "1.0791", "1.0292"])
-        # the README's Phase I section gives these between requests as 1.0400 and 1.0791 too: the same figure
+        # Phase I's page gives these between requests as 1.0400 and 1.0791 too: the same figure
         # by another selection
         self.assertEqual([f"{x:.4f}" for x, _ in DS.i_tps_same().values()], ["0.9909", "0.9932", "0.9800", "0.9793"])
-        # the README's Phase I section gives window 2 between requests as 1.0400 too: the same figure by
+        # Phase I's page gives window 2 between requests as 1.0400 too: the same figure by
         # another selection, so it is the prompts that change, not the position
         jt = DS.j_tokens_a_step()
-        j = (ROOT / "README.md").read_text(encoding="utf-8")
+        j = readme()
         for (arm, lv), (pooled, _) in jt.items():
             self.assertIn(f"{pooled:.3f}", j)
         direct, own = DS.m_old1_new2()
@@ -165,8 +167,8 @@ class TheTexts(unittest.TestCase):
         self.assertIn(f"- spec-mtpe-n1 against the highest mean (spec-mtpe-n2): {est:.4f}, one-sided upper bound "
                       f"{reg:.4f}\n", rep)
         self.assertLess(unc, 0.98)
-        sec = readme()[readme().index("\n### A: "):readme().index("\n### B: ")]
-        self.assertIn("\n\n" + self.t["README.md, Phase A's rule"] + "\n\nA2 repeated the phase", sec)
+        self.assertIn("\n\n" + self.t["docs/phases/a.md, Phase A's rule"] + "\n\nA2 repeated the phase",
+                      page("docs/phases/a.md"))
 
     def test_the_per_prompt_figures_are_the_reports(self):
         m = (ROOT / "analysis" / "m_report_m1_20261210_164550.md").read_text(encoding="utf-8")
@@ -337,8 +339,8 @@ class TheCrossPhaseFacts(unittest.TestCase):
             self.assertTrue(rec["items"][n]["in"]["4897f0762"])
 
     def test_the_table_is_the_record(self):
-        # the committed README's table, read against the record cell by cell
-        rec, table = DS.upstream(), section(readme(), "## Upstream llama.cpp")
+        # the committed table, read against the record cell by cell
+        rec, table = DS.upstream(), page("docs/upstream.md")
         rows_ = [x for x in table.split("\n") if x.startswith("| issue [#") or x.startswith("| pull request [#")]
         self.assertEqual(len(rows_), len(DS.UPSTREAM_ITEMS))
         for (n, _), row in zip(DS.UPSTREAM_ITEMS, rows_):
@@ -424,7 +426,7 @@ class TheCrossPhaseFacts(unittest.TestCase):
         self.assertEqual(quote, i682["quotes"])
         # the host table's llama.cpp row names Phase N's commit and the CUDA its record gives
         import n_predictions as NP
-        row = [x for x in readme().splitlines() if x.startswith("| llama.cpp |")][0]
+        row = [x for x in DOC.read("docs/host.md").splitlines() if x.startswith("| llama.cpp |")][0]
         self.assertIn(f"commit/{NP.BUILD_COMMIT})", row)
         up = (ROOT / "docs" / "builds" / "4897f0762-upstream.PROVENANCE.txt").read_text(encoding="utf-8")
         # CUDA and the architecture are read from the committed record, not from the script that wrote it
@@ -545,7 +547,7 @@ class TheCrossPhaseFacts(unittest.TestCase):
 
     def test_the_estimator_in_what_it_found_names_the_ratios_that_are_not_per_prompt(self):
         # K's energy figures compare whole arm-runs' windows, G's and J's prompt times are means over requests
-        got = joined(DS.texts()["README.md, the estimator in what it found"])
+        got = joined(DS.texts()["docs/findings.md, the estimator in what it found"])
         self.assertIn("In this section, a ratio of one setting's decode rate to another's, from llama-server with one "
                       "request at a time, is a mean over prompts, each prompt weighing the same.", got)
         self.assertIn("Phase B's and L2's figures are llama-bench's. Ratios of other quantities are not all such means: "
