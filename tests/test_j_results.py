@@ -67,7 +67,7 @@ ELSEWHERE = ("0.9996", "1.3536")
 # and with the README's section on continuous integration
 # and with the README's What to run section, taken out as a printed part, and the sentences corrected
 # outside the printed parts
-README_OUTSIDE_SHA = "f3e2941d64e872ba80ca7706858a993d70040b45de1823a96c3323ea99c6d988"
+README_OUTSIDE_SHA = "0ef111fdcade6982767e26153de16e55c74d859b476af271a1d2e20cbb18f0b6"
 XID_OUTSIDE_SHA = "3a768a40d7c926b83114b6eea1a14e175212589987c5228b0d1c24eb7dbe171b"
 BASE, O1, NOSTREAM = JR.BASE, JR.O1, JR.NOSTREAM
 N1, N2, N3 = JR.NEW[1], JR.NEW[2], JR.NEW[3]
@@ -833,6 +833,24 @@ class TheSessions(unittest.TestCase):
                       "Phase B's, Phase H's depths beside Phase A's, Phase M's old-file arms beside Phase H's run of "
                       "them", got)
         self.assertIn("on another build, and Phase J's long-context figures beside Phase M's on short prompts.", got)
+
+    def test_phase_r_unlike_phase_p(self):
+        real = JRS.DS.later_records
+        def fake(ph):
+            recs = [(a, b, json.loads(json.dumps(r))) for a, b, r in real(ph)]
+            if ph == "R":
+                next(r for a, _, r in recs if a == "baseline-u4897f07-mtp1207-c2")["argv"].append("-ub")
+            return tuple(recs)
+        with mock.patch.object(JRS.DS, "later_records", fake):
+            with self.assertRaises(SystemExit) as e:
+                JRS.r_repeat()
+        self.assertIn("are not Phase P's", str(e.exception))
+        lv = {k: dict(v) for k, v in JRS.DS.later().items()}
+        lv["R"]["prompts"] = set(list(lv["R"]["prompts"])[1:])
+        with mock.patch.object(JRS.DS, "later", lambda: lv):
+            with self.assertRaises(SystemExit) as e:
+                JRS.r_repeat()
+        self.assertIn("Phase R's prompts are not Phase P's", str(e.exception))
 
     def test_t2_with_another_command_line(self):
         real = JRS.DS.later_records

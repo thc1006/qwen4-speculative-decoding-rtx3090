@@ -375,7 +375,7 @@ def run_facts(run: Path) -> dict:
     return r
 
 
-WORDS_J = {2: "two", 6: "six"}
+WORDS_J = {2: "two", 6: "six", 9: "nine"}
 
 
 def t2_repeat() -> dict:
@@ -399,6 +399,26 @@ def t2_repeat() -> dict:
     need(len(t2) == 1, "Phase P's report has no single T2 row")
     return {"days": (day("P") - day("N")).days, "others": len(p) - len(pair), "t2_prompts": int(t2[0]),
             "prompts": len(DS.later()["P"]["prompts"])}
+
+
+def r_repeat() -> dict:
+    """Phase R's arms at Phase P's settings are Phase P's again: depth 2 and no speculation with thinking off and
+    with two and four requests in flight, by name and command line past the port, on the same prompts; the days
+    between the two runs' starts and the other arms of Phase R's square."""
+    def argvs(ph: str) -> dict:
+        out = {}
+        for arm, _, r in DS.later_records(ph):
+            a = r["argv"]
+            out.setdefault(arm, set()).add(tuple(a[:a.index("--port")] + a[a.index("--port") + 2:]))
+        return out
+    p, r = argvs("P"), argvs("R")
+    six = [f"{a}-{c}" for a in ("baseline-u4897f07-mtp1207", "spec-mtpe-n2-u4897f07-mtp1207")
+           for c in ("think0", "c2", "c4")]
+    need(all(len(p.get(a, ())) == len(r.get(a, ())) == 1 and p[a] == r[a] for a in six),
+         "Phase R's arms at Phase P's settings are not Phase P's")
+    need(DS.later()["P"]["prompts"] == DS.later()["R"]["prompts"], "Phase R's prompts are not Phase P's")
+    day = lambda ph: datetime.strptime(DS.LATER[ph].split("_")[1], "%Y%m%d")
+    return {"days": (day("R") - day("P")).days, "others": len(r) - len(six)}
 
 
 # ---- the texts ---------------------------------------------------------------------------
@@ -742,7 +762,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              "The old file at depth 1 and the new file at depths 2 and 3 were each faster than no speculation at "
              f"both lengths, their {lv_pc} % intervals above 1.01; the new file at depth 1 against no speculation and "
              "the tokens a step are described, not judged."),
-        para(lead,
+        para(lead, DS.r_moved(),
              f"The old file at depth 1's one-sided upper bounds against depth 2 were {listed([q1[(N2, lv)]['hi'] for lv in LV])} at "
              f"{mid_s} and {top_s} tokens, and against depth 3 {listed([q1[(N3, lv)]['hi'] for lv in LV])}, each "
              f"below {bound}.",
@@ -754,8 +774,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"On Phase M's short prompts the new head at depth 1 had been shown slower, at {mf['head1']}; here it "
              f"ran at {listed([q2[lv]['ratio'] for lv in LV])} of the old head's rate ({lv_q2} %: "
              f"{listed([q2[lv]['lo'] + ' to ' + q2[lv]['hi'] for lv in LV])}).",
-             "The depth-1 settings that remain, thinking off and requests in flight, stay on the old file at depth 1; "
-             "this run did not measure them."),
+             "The depth-1 settings that remained after it, thinking off and requests in flight, stayed on the old "
+             "file at depth 1 until Phase R; this run did not measure them."),
         para(f"Described, not judged: the new file at depth 2 ran at {listed(pair(N2, BASE, 'positive'))} of no "
              f"speculation at {mid_s} and {top_s} tokens, against {mf['pos2']} on Phase M's short prompts, and at "
              f"depth 3 at {listed(pair(N3, BASE, 'positive'))}.",
@@ -807,8 +827,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "than 2 % slower than it at both lengths, and than depth 3.",
         "Phase A's form on point estimates, not tested, chose depth 2 over depth 3.",
         "At depth 1 the new head was not shown faster or slower than the old one at either length.",
-        f"Requests of 65,536 tokens or more now use the new file at depth {JR.DEPTH[N2]}; thinking off and requests "
-        f"in flight stay on the old file at depth 1.",
+        f"Requests of 65,536 tokens or more now use the new file at depth {JR.DEPTH[N2]}; thinking off and two and "
+        "four requests in flight stayed on the old file at depth 1 until Phase R.",
         "With the prompt cache off and responses of at most 512 tokens, these requests still took longer end to "
         f"end with MTP, {e2e_mid[1]:.2f} against {e2e_mid[0]:.2f} s at {mid:,} tokens and {e2e_top[1]:.2f} against "
         f"{e2e_top[0]:.2f} s at {top:,}. Measured at stock clocks. [J]({ANCHOR})",
@@ -834,20 +854,24 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "Later phases use the #33778 build at depth 2 for one request at a time, with thinking on, on prompts below "
         "65,536 tokens.",
         "Requests of 65,536 tokens or more kept Phase G's depth 1 until Phase J, and phases with thinking off or "
-        "requests in flight keep depth 1, as Phase E decided; those depths were chosen on the stock build, and no "
-        "phase has run thinking off or requests in flight at depth 1 on a build with #33778.",
+        "requests in flight kept depth 1, as Phase E decided, until Phase R; those depths were chosen on the stock "
+        "build, and before Phase R no phase had run thinking off or requests in flight at depth 1 on a build with "
+        "#33778.",
         f"Phase M kept depth {mf['setting']} and moved it to Qwen's MTP weights of 2026-12-07; the depth-1 settings "
-        f"stay on the earlier ones ([M]({M_ANCHOR})).",
+        f"stayed on the earlier ones ([M]({M_ANCHOR})).",
         f"Phase I kept depth 2 with responses of up to 2,048 tokens ([I]({I_ANCHOR})).",
         f"Phase J moved requests of 65,536 tokens or more to depth {JR.DEPTH[N2]} on Qwen's MTP weights of "
-        f"2026-12-07; thinking off and requests in flight keep depth 1 on the earlier ones ([J]({ANCHOR})).",
+        f"2026-12-07; thinking off and requests in flight stayed at depth 1 on the earlier ones ([J]({ANCHOR})).",
+        DS.r_moved(),
         DS.later_build_sentence())
-    tw = t2_repeat()
+    tw, rw = t2_repeat(), r_repeat()
     out["README.md, not covered: sessions"] = para(
         "Each phase's comparisons ran in one session. Phase A was repeated whole, as A2, a day later; Phase P's "
         f"T2 ran Phase N's Qwen4 comparison at depth 2 again {WORDS_J[tw['days']]} days later, on the same build, "
         f"file and {tw['prompts']} prompts (T2 is read over {tw['t2_prompts']} of them), in a square with "
-        f"{WORDS_J[tw['others']]} other arms. Other comparisons set the figures of two sessions side by side, among "
+        f"{WORDS_J[tw['others']]} other arms, and Phase R ran Phase P's depth-2 comparisons with thinking off and "
+        f"with two and four requests in flight again {WORDS_J[rw['days']]} days later, on the same build, file and "
+        f"prompts, in a square with {WORDS_J[rw['others']]} other arms. Other comparisons set the figures of two sessions side by side, among "
         "them Phase D2's thinking-off ratios beside Phase A's with thinking on, Phase G's retention at long context "
         "beside Phase B's, Phase H's depths beside Phase A's, Phase M's old-file arms beside Phase H's run of them, "
         "Phase I's first 512 tokens beside Phase M's run, Phase J's baseline and old file at depth 1 beside Phase G's "

@@ -1092,13 +1092,14 @@ class TheTextsRefuse(unittest.TestCase):
         self.assertIn("D1's drafter", str(e.exception))
 
     def test_phases_n_and_p_on_another_build(self):
-        sb = dict(MR.DS.server_builds())
-        sb["P"] = {"pr33778"}
-        with mock.patch.object(MR.DS, "server_builds", lambda: sb):
-            with self.assertRaises(SystemExit) as e:
-                MR.texts(RUN)
-        # the sentence on Phases N and P's build in the section stops first
-        self.assertIn("Phases N and P are not on a build that holds #33778", str(e.exception))
+        for ph in ("P", "R"):
+            sb = dict(MR.DS.server_builds())
+            sb[ph] = {"pr33778"}
+            with self.subTest(phase=ph), mock.patch.object(MR.DS, "server_builds", lambda: sb):
+                with self.assertRaises(SystemExit) as e:
+                    MR.texts(RUN)
+                # the sentence on the later phases' build in the section stops first
+                self.assertIn("Phases N, P and R are not on a build that holds #33778", str(e.exception))
 
     def test_33702_not_in_phase_ns_build(self):
         rec = json.loads(json.dumps(MR.DS.upstream()))
