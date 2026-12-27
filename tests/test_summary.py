@@ -118,10 +118,10 @@ class TheBlock(unittest.TestCase):
         # the summary reads each figure from a report; the documents' sections, written by other code or by hand,
         # give the same figures, to more places where the summary rounds
         rest, found = outside_the_block(), block()
-        for said, there in (("1.51 times (R)", "1.5053"),
-                            ("1.22 and 1.19 times as fast (R)", "1.2229 and 1.1855"),
+        for said, there in (("1.51 times as fast as without speculation (R)", "1.5053"),
+                            ("1.22 and 1.19 times as fast as without speculation (R)", "1.2229 and 1.1855"),
                             ("6 to 32 % slower than depth 1 (E)", "by 6 to 32 %"),
-                            ("MTP depths 7 and 8 0.88 and 0.84", "0.88 and 0.84"),
+                            ("MTP at depth 7, 0.88, and at depth 8, 0.84", "0.88 and 0.84"),
                             ("134.13 tok/s against 118.19", "134.13 tok/s against 118.19"),
                             ("f16 kept 0.80 of its empty-cache rate, q8_0 0.48", "0.80 of its"),
                             ("44 of 821 requests crashed", "44 of")):

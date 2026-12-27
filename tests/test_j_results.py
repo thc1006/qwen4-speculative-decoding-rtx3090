@@ -630,8 +630,8 @@ class TheReadme(unittest.TestCase):
             want.append(" | ".join(cells) + " |")
         self.assertEqual(rows, want)
         self.assertIn("| setting | against no speculation, 65,536 (99.17 %) | against no speculation, 113,664 (99.17 %) "
-                      "| the old file at depth 1 against it, 65,536 (95 %) | the old file at depth 1 against it, "
-                      "113,664 (95 %) |", sec)
+                      "| the old file at depth 1 over this setting, 65,536 (95 %) | the old file at depth 1 over this "
+                      "setting, 113,664 (95 %) |", sec)
 
     def test_the_reports_readme_lines_are_in_the_section(self):
         lines = re.findall(r"^> (.*)$", report(), re.M)

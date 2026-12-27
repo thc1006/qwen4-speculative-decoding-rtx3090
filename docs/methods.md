@@ -49,55 +49,70 @@ itself say a tracked file differed; in 17 of the 17 the runner's recorded
 sha256 is that of `bench/retest_runner.py` at the recorded commit (in the
 record above).
 
-**Server.** Each setting ran its own llama-server, pinned to vCPUs 0 to 7 with
-8 threads, every layer on the card, flash attention on, the n-gram table
-copied into process memory (`--load-mode none`; Qwen3.6's file, in Phase N,
-has none), one slot, the prompt cache off (`--no-cache-prompt`) and the K/V
-cache in q8_0 with a context of 16,384 tokens; in Phases G and J the K/V cache
-was f16 and the context 114,688 tokens, in Phase D3 the settings with 4 and 8
-requests in flight had 4 and 8 slots over 65,536 and 131,072 tokens, and in
-Phases P and R those with 2 and 4 had 2 and 4 slots over 32,768 and 65,536
-tokens. These are the command lines each arm-run's file records. The requests,
-from `bench/retest_runner.py`, used temperature 0 and seed 42, Phase Q's
-apart, which used the model file's default sampling (temperature 1.0, top_k
-20, top_p 0.95, min_p 0.05) with seed 42, seed 43 in its second arm without
-speculation and temperature 0 in one arm at depth 2; and the chat template's
-default for thinking, which for Qwen4 sets the reasoning effort to high
-("Reasoning effort is set to high." in each Qwen4 server log's example format;
-Qwen3.6's template, in Phase N, writes no such line), unless a phase turned
-thinking off; each server answered a short warm-up, one request for each
-request in flight, before its measured ones. llama-server's context
-checkpoints, on by default (up to 32 a slot), were on in every server; in
-Phase Q each measured request, while its prompt was processed, copied the
-recurrent state to host memory two or three times (63 MiB a copy without
-speculation, 66 to 70 with MTP), inside its prompt time.
+**Server.** L1, L2, L3 and B used llama-bench. In the other phases each
+setting ran its own llama-server, pinned to vCPUs 0 to 7 with 8 threads, every
+layer on the card, flash attention on, the n-gram table copied into process
+memory (`--load-mode none`; Qwen3.6's file, in Phase N, has none), one slot,
+the prompt cache off (`--no-cache-prompt`) and the K/V cache in q8_0 with a
+context of 16,384 tokens; in Phases G and J the K/V cache was f16 and the
+context 114,688 tokens, in Phase D3 the settings with 4 and 8 requests in
+flight had 4 and 8 slots over 65,536 and 131,072 tokens, and in Phases P and R
+those with 2 and 4 had 2 and 4 slots over 32,768 and 65,536 tokens. These are
+the command lines each arm-run's file records. The requests, from
+`bench/retest_runner.py`, used temperature 0 and seed 42, Phase Q's apart,
+which used the model file's default sampling (temperature 1.0, top_k 20, top_p
+0.95, min_p 0.05) with seed 42, seed 43 in its second arm without speculation
+and temperature 0 in one arm at depth 2; and the chat template's default for
+thinking, which for Qwen4 sets the reasoning effort to high ("Reasoning effort
+is set to high." in each Qwen4 server log's example format; Qwen3.6's
+template, in Phase N, writes no such line), unless a phase turned thinking
+off; each server answered a short warm-up, one request for each request in
+flight, before its measured ones. llama-server's context checkpoints, on by
+default (up to 32 a slot), were on in every server; in Phase Q each measured
+request, while its prompt was processed, copied the recurrent state to host
+memory two or three times (63 MiB a copy without speculation, 66 to 70 with
+MTP), inside its prompt time.
 
 **Estimator.** The rate compared is llama-server's decode rate over each
 response: the tokens it generated over its decode time, prompt processing left
-out. A ratio between two settings, such as "1.4338 times as fast", is the
-geometric mean over prompts of each prompt's mean, over blocks, of the ratio
-of the two settings' rates in the same block, so every prompt weighs the same
-whatever the length of its responses. Weighted by tokens instead, as all
-tokens generated over all decode time, every MTP gain over no speculation in
-Phases M and I is lower, and more so at the deeper depths: in Phase M, the new
-file ran at 1.2701, 1.3930, 1.3896, 1.3589 and 1.2978 times the rate without
-speculation at depths 1 to 5, against the 1.2849, 1.4338, 1.4523, 1.4399 and
-1.3938 of the per-prompt measure, and in Phase I at 1.2555, 1.3605, 1.3473 and
-1.2954 at depths 1 to 4, against 1.2868, 1.4392, 1.4550 and 1.4393. So is
-every one of Phase Q's, at the model file's default sampling: weighted by
-tokens (unregistered), 1.2732, 1.3422, 1.2951, 1.3771 and 1.3408 with greedy
-drafts at depths 1, 2 and 3 and probabilistic ones at depths 2 and 3, against
-1.3111, 1.4257, 1.4095, 1.4462 and 1.4356 per prompt. Weighted by tokens,
-probabilistic drafts at depth 2 ran at 1.0260 of greedy ones there
-(unregistered), a point estimate past the 2 % by which Phase Q's rule asks
-another setting to be shown faster, with no interval or test; per prompt, as
-the rule was registered and read, that ratio was 1.0144 and was not shown past
-it. At depth 3 the ratio was 1.0353 weighted by tokens against 1.0185 per
-prompt, and there the rule's comparison is with greedy drafts at depth 2.
-Weighted by tokens, depth 4 in Phase M ran at 0.9755 of depth 2 (95 %
-bootstrap over prompts: 0.9534 to 0.9971), where the per-prompt figure,
-1.0042, separated neither; depth 2 has the highest figure weighted by tokens
-in Phases M and I, so the depth chosen is the same by either measure. The
+out. A ratio between two settings, such as "1.4338 times as fast", is a
+geometric mean: the logarithm of the two settings' rate ratio is taken in each
+block, averaged over blocks for each prompt, then over prompts, so every
+prompt weighs the same whatever the length of its responses.
+
+Weighted by tokens instead, as all tokens generated over all decode time,
+every MTP gain over no speculation in Phases M and I is lower, and more so at
+the deeper depths (Phase M's figures are the new file's):
+
+| MTP depth | Phase M, per prompt | Phase M, by tokens | Phase I, per prompt | Phase I, by tokens |
+|---|--:|--:|--:|--:|
+| 1 | 1.2849 | 1.2701 | 1.2868 | 1.2555 |
+| 2 | 1.4338 | 1.3930 | 1.4392 | 1.3605 |
+| 3 | 1.4523 | 1.3896 | 1.4550 | 1.3473 |
+| 4 | 1.4399 | 1.3589 | 1.4393 | 1.2954 |
+| 5 | 1.3938 | 1.2978 | not run | not run |
+
+Phase Q's gains, at the model file's default sampling, are lower too:
+
+| Phase Q setting | per prompt | by tokens (unregistered) |
+|---|--:|--:|
+| depth 1, greedy drafts | 1.3111 | 1.2732 |
+| depth 2, greedy drafts | 1.4257 | 1.3422 |
+| depth 3, greedy drafts | 1.4095 | 1.2951 |
+| depth 2, probabilistic drafts | 1.4462 | 1.3771 |
+| depth 3, probabilistic drafts | 1.4356 | 1.3408 |
+
+Weighted by tokens (unregistered), probabilistic drafts at depth 2 ran 1.0260
+times as fast as greedy ones, past the 2 % margin of Phase Q's rule, with no
+interval or test. The rule reads the per-prompt ratio, 1.0144. Weighted by
+tokens, depth 4 in Phase M ran at 0.9755 of depth 2 (95 % bootstrap over
+prompts: 0.9534 to 0.9971), where the per-prompt figure, 1.0042, separated
+neither; depth 2 has the highest figure weighted by tokens in Phases M and I,
+so the depth chosen is the same by either measure.
+
+Ratios of other quantities are not all such means: K's energy ratios average
+over passes each pass's ratio of two arm-runs' energy per token, and G's
+prompt-time ratios are of mean prompt times over all requests. The
 registrations fixed the per-prompt measure for llama-server with one request
 at a time; where the README gives a ratio of two settings' decode rates from
 llama-server by another measure, it says so: weighted by tokens, pooled over

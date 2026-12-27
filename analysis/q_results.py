@@ -556,9 +556,7 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         "Phase Q, at stock clocks and the default `-ub`, on upstream 4897f0762 with Phase H's prompts,",
         f"{r['default']:,} requests at the file's default sampling and {r['t0']} at temperature 0, had no crash",
         f"in its run ({r['requests']:,} requests), and the run's kernel log",
-        f"holds no Xid line (PREREGISTRATION.md, \"Phase Q results, {DATE}\").",
-        "As with the phases before it, this does not show that the offsets caused the earlier crashes: it ran no",
-        "arm with the offsets.")
+        f"holds no Xid line (PREREGISTRATION.md, \"Phase Q results, {DATE}\").")
     return LY.place(out)
 
 

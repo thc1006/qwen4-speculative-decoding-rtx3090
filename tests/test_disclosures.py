@@ -407,8 +407,8 @@ class TheCrossPhaseFacts(unittest.TestCase):
 
     def test_the_hand_written_sentences_are_the_records(self):
         text, rec = joined(readme()), DS.upstream()
-        # the build of Phases N, P, Q and R, in Phase H's finding and in the sections of Phases H, M and I
-        self.assertEqual(text.count(DS.later_build_sentence()), 4)
+        # the build of Phases N, P, Q and R, in Phase H's finding and on its page
+        self.assertEqual(text.count(DS.later_build_sentence()), 2)
         # Phase B, before #33682, which 4897f0762 holds; the quote is the pull request's own words
         i682 = rec["items"]["33682"]
         self.assertEqual((i682["in"]["a274a3948"], i682["in"]["4897f0762"]), (False, True))
@@ -551,9 +551,10 @@ class TheCrossPhaseFacts(unittest.TestCase):
         got = joined(DS.texts()["docs/findings.md, the estimator in what it found"])
         self.assertIn("In this section, a ratio of one setting's decode rate to another's, from llama-server with one "
                       "request at a time, is a mean over prompts, each prompt weighing the same.", got)
-        self.assertIn("Phase B's and L2's figures are llama-bench's. Ratios of other quantities are not all such means: "
-                      "K's energy ratios average over passes each pass's ratio of two arm-runs' energy per token, and "
-                      "G's prompt-time ratios are of mean prompt times over all requests.", got)
+        self.assertIn("Phase B's and L2's figures are llama-bench's.", got)
+        self.assertIn("Ratios of other quantities are not all such means: K's energy ratios average over passes each "
+                      "pass's ratio of two arm-runs' energy per token, and G's prompt-time ratios are of mean prompt "
+                      "times over all requests.", joined(DS.texts()["docs/methods.md, estimator and intervals"]))
 
     def test_the_estimator_names_the_other_measures_and_the_unit_of_the_total_rates(self):
         got = joined(prereg() + readme())
@@ -564,7 +565,6 @@ class TheCrossPhaseFacts(unittest.TestCase):
                       "arm-run: the measure is the server's rate while it was full, and the ratio of two settings' "
                       "rates is averaged over blocks.", got)
         for words in ("(geometric means over requests); a cell with no complete arm-run",
-                      "(geometric means of ratios over request pairs).",
                       "each the ratio of two means over those responses "):
             with self.subTest(words=words):
                 self.assertIn(words, got)

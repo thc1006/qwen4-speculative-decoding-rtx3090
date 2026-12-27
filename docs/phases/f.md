@@ -11,6 +11,9 @@ graph reuse off, in ten blocks. In a short pilot, the truncated setting
 dropped its recorded graph about 0.29 times per step and the others under
 0.04 times.
 
+The card was overclocked in this phase (+100 MHz graphics, +800 MT/s memory),
+so do not compare its rates with those of Phases G and later.
+
 The phase gives no registered verdict. Of 134 runs, 48 crashed, all with
 speculation. The crash rule fixed before the run excuses these crashes only
 if a run without speculation in the same session also had one; none did, so
@@ -19,8 +22,9 @@ registered test was judged.
 
 What was measured, over the blocks in which each setting counted: the
 truncated setting rebuilt the model's graph on 0.295 of its steps, untruncated
-depth 2 on 0.020. The truncated setting's extra time came to 4.95 ms for each
-step on which it rebuilt the graph. With CUDA graphs off that fell to 1.46 ms,
+depth 2 on 0.020. Compared with what untruncated drafts take to check as many
+tokens, the truncated setting's extra time came to 4.95 ms for each step on
+which it rebuilt the graph. With CUDA graphs off that fell to 1.46 ms,
 which the analysis counts as llama.cpp rebuilding the graph. Untruncated depth
 2 with graph reuse off took 1.91 ms more per step, for the rebuild and the
 comparison with the recorded graph together; the analysis assigns the other

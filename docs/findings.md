@@ -39,14 +39,10 @@ H, M, I, J, K, N, P, Q and R have run. Phases G, H, M, I, J, K, N, P, Q and R
 ran at stock clocks. Phases N, P, Q and R ran on upstream llama.cpp 4897f0762,
 the others on a274a3948, from Phase H also with #33778.
 
-The words used below: **shown** means the phase's registered test passed, in
-most phases an interval wholly past a registered margin and in Phase Q's 2 %
-comparisons a Holm-adjusted test, and **not shown** does not mean equal.
-**Tokens a step** is the tokens a pass of the main model produced. A **known
-negative** is a comparison where no difference should appear, run to check the
-method. **P crashes** are crashes while a prompt was processed. Labels such as
-F1, T2 or Q1 inside a phase's section name that phase's registered
-comparisons, not other phases.
+**Shown** means the phase's registered test passed; **not shown** does not
+mean equal. An arm is one setting, a block is one pass of every setting over
+the prompts, and an arm-run is one setting in one block. **Tokens a step** is
+the mean number of tokens each verification step adds.
 
 Most depth choices after Phase A rest on Phase H's 100 prompts, 36 to 774
 tokens long (median 74); Phase J's are long documents.
@@ -55,15 +51,10 @@ tokens long (median 74); Phase J's are long documents.
 
 In this section, a ratio of one setting's decode rate to another's, from
 llama-server with one request at a time, is a mean over prompts, each prompt
-weighing the same. With requests in flight, in Phases P and R, it is a mean
-over blocks of each block's ratio of the servers' rates while they were full,
-and P's F3 and F4 divide it by the same arms' ratio at one in flight over the
-whole arm-run. Phase B's and L2's figures are llama-bench's. Ratios of other
-quantities are not all such means: K's energy ratios average over passes each
-pass's ratio of two arm-runs' energy per token, and G's prompt-time ratios are
-of mean prompt times over all requests. Weighted by tokens, the MTP gains over
-no speculation of Phases M, I and Q are lower
-([estimator](methods.md#how-the-measurements-are-made)).
+weighing the same. With requests in flight it is a ratio of the servers' rates
+while they were full, averaged over blocks. Phase B's and L2's figures are
+llama-bench's. Weighted by tokens, the MTP gains over no speculation of Phases
+M, I and Q are lower ([estimator](methods.md#how-the-measurements-are-made)).
 
 - **With MTP speculative decoding, responses decoded faster at draft depths 1
   to 4.** On MT-Bench's first turns, decoding ran 1.31 times as fast as
@@ -93,12 +84,10 @@ no speculation of Phases M, I and Q are lower
 - **MTP's decode gain was not shown to change on prompts of up to 113,664
   tokens.** At 65,536 and 113,664 tokens, decoding ran 1.32 and 1.31 times as
   fast as without speculation at depth 1, and 1.39 and 1.36 at depth 2; at
-  1,024, 1.32 and 1.41. Depth 1 stayed for requests of 65,536 tokens or more
-  until Phase J moved them to depth 2 on Qwen's MTP weights of 2026-12-07.
-  Counting prompt processing, which MTP made 1.09 to 1.10 times as long, a
-  request of 65,536 or 113,664 tokens with a response of at most 512 tokens
-  took longer per generated token with MTP than without, on average. Measured
-  at stock clocks. [G](phases/g.md#g-mtp-at-long-context)
+  1,024, 1.32 and 1.41. Counting prompt processing, which MTP made 1.09 to
+  1.10 times as long, a request of 65,536 or 113,664 tokens with a response of
+  at most 512 tokens took longer per generated token with MTP than without, on
+  average. Measured at stock clocks. [G](phases/g.md#g-mtp-at-long-context)
 - **llama.cpp pull request #33778 made MTP at depth 2 about 1 % faster, and
   depth 2 is chosen for one request at a time.** On 100 prompts not used
   before, the change to how the MTP head normalises its input multiplied
@@ -109,59 +98,48 @@ no speculation of Phases M, I and Q are lower
   below 65,536 tokens. Phases N, P, Q and R ran upstream 4897f0762, which holds
   #33778; of these four, only R changed a setting. Measured at stock clocks.
   [H](phases/h.md#h-33778-and-the-draft-depth-on-new-prompts)
-- **Qwen's MTP weights of 2026-12-07 made MTP faster at depths 2 and 3 and
+- **Qwen's MTP layer of 2026-12-07 made MTP faster at depths 2 and 3 and
   slower at depth 1 on short prompts, and depth 2 stays.** With the new MTP
   layer, decoding ran 1.4338 times as fast as without speculation at depth 2
   and 1.4523 at depth 3, against 1.3857 and 1.3016 with the old one. Against
   each file's own baseline, the new head ran at 1.0348 and 1.1157 times the
   old head's rate at those depths and at 0.9868 at depth 1. Phase A's rule
   chose depth 2, not shown more than 2 % slower than depth 3, which had the
-  highest estimate. Later phases use the new file at depth 2 for one request
-  at a time; the depth-1 settings stayed on the old file until Phase J moved
-  long requests, and Phase R thinking off and two and four requests in flight.
-  Whether depths 3 and 4 are slower than 2, as a post about the new weights
-  said, was not settled. Measured at stock clocks.
-  [M](phases/m.md#m-the-mtp-head-of-2026-12-07)
-- **On responses of up to 2,048 tokens depth 2 held, and how MTP's gain runs
-  past 512 tokens was answered only up to 1,024.** Over whole responses,
-  decoding ran 1.2868, 1.4392, 1.4550 and 1.4393 times as fast as without
-  speculation at depths 1 to 4, and depth 2 was not shown more than 2 % slower
-  than depth 1, 3 or 4 on Phase H's 100 prompts or on the 51 at which every
-  response of Phase H's #33778 build had run to 512 tokens, so it stays,
-  though only 156 to 168 of each arm's 600 responses reached 1,024 tokens. In
-  tokens 513 to 1,024, at 21 to 24 prompts, MTP's gain was not shown to change
-  at any depth; too few responses ran to 2,048 tokens to judge tokens 1,025 to
-  2,048. Later phases keep the new file at depth 2 for one request at a time.
+  highest estimate. Depths 3, 4 and 5 were not shown faster or slower than
+  depth 2. Measured at stock clocks. [M](phases/m.md#m-the-mtp-head-of-2026-12-07)
+- **With responses of up to 2,048 tokens, depth 2 stays.** Over whole
+  responses, decoding ran 1.2868, 1.4392, 1.4550 and 1.4393 times as fast as
+  without speculation at depths 1 to 4, and depth 2 was not shown more than
+  2 % slower than depth 1, 3 or 4 on Phase H's 100 prompts or on the 51 at
+  which every response of Phase H's #33778 build had run to 512 tokens. Only
+  156 to 168 of each arm's 600 responses reached 1,024 tokens. In tokens 513
+  to 1,024, at 21 to 24 prompts, MTP's gain was not shown to change at any
+  depth; too few responses ran to 2,048 tokens to judge tokens 1,025 to 2,048.
   Measured at stock clocks.
   [I](phases/i.md#i-mtp-depth-on-responses-of-up-to-2048-tokens)
-- **At 65,536 and 113,664 tokens the new MTP weights at depth 2 beat the old
-  ones at depth 1, and requests of 65,536 tokens or more move to them.** On
-  Phase G's eight documents, each response read over its first k tokens, the
-  fewest any streamed arm generated for that prompt, decoding ran 1.4546 and
-  1.4549 times as fast as without speculation with the new file at depth 2 and
-  1.3131 and 1.3055 with the old file at depth 1, which ran at 0.9027 and
-  0.8973 of the new file at depth 2 and was shown more than 2 % slower than it
-  at both lengths, and than depth 3. Phase A's form on point estimates, not
-  tested, chose depth 2 over depth 3. At depth 1 the new head was not shown
-  faster or slower than the old one at either length. Requests of 65,536
-  tokens or more now use the new file at depth 2; thinking off and two and
-  four requests in flight stayed on the old file at depth 1 until Phase R.
-  With the prompt cache off and responses of at most 512 tokens, these
-  requests still took longer end to end with MTP, 21.68 against 21.15 s at
-  65,536 tokens and 37.19 against 35.27 s at 113,664. Measured at stock
-  clocks. [J](phases/j.md#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)
+- **At 65,536 and 113,664 tokens the new MTP layer at depth 2 beat the old one
+  at depth 1, and requests of 65,536 tokens or more move to it.** On Phase G's
+  eight documents, reading the same number of tokens from every setting for
+  each prompt, the new file at depth 2 decoded 1.4546 and 1.4549 times as fast
+  as without speculation and the old file at depth 1 1.3131 and 1.3055 times.
+  The old file at depth 1 ran at 0.9027 and 0.8973 of the new file at depth 2
+  and was shown more than 2 % slower than it, and than depth 3, at both
+  lengths. Depth 2 was taken over depth 3 on the estimates alone, without a
+  test. At depth 1 the new head was not shown faster or slower than the old
+  one at either length. With the prompt cache off and responses of at most 512
+  tokens, these requests still took longer end to end with MTP, 21.68 against
+  21.15 s at 65,536 tokens and 37.19 against 35.27 s at 113,664. Measured at
+  stock clocks.
+  [J](phases/j.md#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)
 - **Under power limits from 420 down to 220 W depth 2 stayed the choice; from
-  280 W down every arm ran slower and took less board energy per token.** On
-  Phase H's prompts with the new file, at 420, 350, 280, 250 and 220 W, every
+  280 W down every arm ran slower and took less board energy per token.** At
+  420, 350, 280, 250 and 220 W, on Phase H's prompts with the new file, every
   MTP depth was faster than no speculation and took less board energy per
-  generated token at every limit, and the rule fixed before the run gave depth
-  2 on both at every limit (on energy at 420 W only without correcting over
-  the 5 limits). At 220 W the arms kept 0.8843 to 0.9003 of their rate at
-  420 W and took 0.6487 to 0.6898 of their energy per token; at 350 W depths 2
-  and 3 took less energy per token, their rate shown less than 2 % lower. The
-  energy is NVML's reading of the board alone, with no external meter, in one
-  session; no setting changes. Measured at stock clocks.
-  [K](phases/k.md#k-the-power-limit-decode-rate-and-board-energy)
+  generated token. The rule fixed before the run chose depth 2 by rate and by
+  energy at every limit; by energy at 420 W, only without correcting for the
+  five limits. The energy is NVML's reading of the board alone, with no
+  external meter, in one session; no setting changes. Measured at stock
+  clocks. [K](phases/k.md#k-the-power-limit-decode-rate-and-board-energy)
 - **Qwen4's file decoded slower than Qwen3.6's, on one upstream build.**
   Without speculation 0.7583 of Qwen3.6's rate, at depth 2, both models'
   setting, 0.7223; Qwen4's MTP gain was 0.9525 of Qwen3.6's. The files
@@ -175,12 +153,7 @@ no speculation of Phases M, I and Q are lower
   over the whole arm-run, prompt processing and the gaps between requests
   included, and is not the mean over prompts above. These in-flight verdicts
   rest on the registered loop detector: reading repeated units of up to 20
-  characters instead of 16, none would be judged (unregistered). Phase P ran
-  the new file at depth 2 alone; the settings then recorded for thinking off
-  and requests in flight, the old file at depth 1, were not run, and this
-  phase changed none. Phase R later moved thinking off, and two and four
-  requests in flight, to the new file at depth 2
-  ([report](../analysis/r_report_r1_20261227_091754.md)).
+  characters instead of 16, none would be judged (unregistered).
   [P](phases/p.md#p-thinking-off-and-requests-in-flight-on-phase-ns-build)
 - **At the file's default sampling, depth 2 with greedy drafts stays.** At
   temperature 1.0, top_k 20, top_p 0.95 and min_p 0.05, with one request at a
@@ -196,34 +169,30 @@ no speculation of Phases M, I and Q are lower
   depth 2.** At temperature 0 and stock clocks it ran 1.5053 times as fast as
   no speculation with thinking off, and, with thinking on, the full server
   1.2229 and 1.1855 times as fast with two and four requests in flight. Both
-  files at depth 1 were shown more than 2 % slower than it at all three; the
-  old file at depth 1 had been the recorded setting.
+  files at depth 1 were shown more than 2 % slower than it at all three.
   [R](phases/r.md#r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks)
-- **MTP changed the generated text, and most of the text generated was
-  reasoning.** With greedy decoding and thinking on, MTP's response was the
-  same text as no speculation's in 3 % of request pairs at depth 1 and 6 % at
-  depth 2 in Phases H, M, I and K, 5 to 10 % in Phase A and none of 96 in
-  Phase J. Each depth gave its own text: on Phase M's 100 prompts no two
-  depths gave the same text for more than 6, but depths 4 and 5, which gave it
-  for all 100; the two MTP heads gave the same text at each depth. So the
-  rates compare different responses. Only Phases N, P and R graded any of the
-  text, their GSM8K and HumanEval responses, and no verdict reads the grades.
-  With responses of up to 512 tokens, 53 to 56 % of each setting's responses
-  in Phases H, M and K and 60 to 65 % in Phase A ran to the cap, and 21 to
-  25 % and 35 to 43 % ended without an answer; reasoning was 62 to 66 % and 74
-  to 76 % of the characters generated. In Phase I, with up to 2,048 tokens, 6
-  to 10 % ran to the cap and 2 to 4 % ended without an answer. With thinking
-  off, in Phase D2, MTP ran at 1.3081, 1.3645 and 1.1401 times the rate
-  without speculation at depths 1, 2 and 4, against Phase A's 1.3058, 1.3536
-  and 1.1366 with thinking on. Phase P measured thinking off on the new file
-  at depth 2 ([its
-  section](phases/p.md#p-thinking-off-and-requests-in-flight-on-phase-ns-build)), and
-  Phase R the old file at depth 1 and the new file at depths 1 and 2
-  ([report](../analysis/r_report_r1_20261227_091754.md)). [Not
-  covered](limitations.md#what-these-results-do-not-cover)
+- **MTP changed the generated text.** With greedy decoding and thinking on,
+  MTP's response was the same text as no speculation's in 3 % of request pairs
+  at depth 1 and 6 % at depth 2 in Phases H, M, I and K, 5 to 10 % in Phase A
+  and none of 96 in Phase J. Each depth gave its own text: on Phase M's 100
+  prompts no two depths gave the same text for more than 6, but depths 4 and
+  5, which gave it for all 100; the two MTP heads gave the same text at each
+  depth. So the rates compare different responses. Only Phases N, P and R
+  graded any of the text, their GSM8K and HumanEval responses, and no verdict
+  reads the grades. With responses of up to 512 tokens, 53 to 56 % of each
+  setting's responses in Phases H, M and K and 60 to 65 % in Phase A ran to
+  the cap, and 21 to 25 % and 35 to 43 % ended without an answer; reasoning
+  was 62 to 66 % and 74 to 76 % of the characters generated. In Phase I, with
+  up to 2,048 tokens, 6 to 10 % ran to the cap and 2 to 4 % ended without an
+  answer; reasoning was 48 to 51 % of the characters. With thinking off, in
+  Phase D2, MTP ran at 1.3081, 1.3645 and 1.1401 times the rate without
+  speculation at depths 1, 2 and 4, against Phase A's 1.3058, 1.3536 and
+  1.1366 with thinking on. [Not covered](limitations.md#what-these-results-do-not-cover)
 - **At long context, an f16 K/V cache decoded faster than q8_0 in this
   build.** With 131,072 tokens in the cache, decoding kept 0.80 of its
-  empty-cache rate with f16 and 0.48 with q8_0. At that length f16 peaked at
+  empty-cache rate with f16 and 0.48 with q8_0. Part of that gap is clock
+  speed: at 131,072 tokens the power limit held q8_0's clock 5 % below its
+  empty-cache clock, and f16's did not drop. At that length f16 peaked at
   22,887 of the card's 24,123 MiB. This ran on a274a3948, before pull
   request #33682 gave q8_0 the decode kernel f16 already used; 4897f0762, the
   build of Phases N, P, Q and R, contains it, and the two cache types were not

@@ -285,13 +285,15 @@ def texts() -> dict[str, str]:
             f"{high} of the 8. With the removed sub-blocks kept in, no verdict changes and no ratio moves by 0.003",
             "or more."),
         para(
-            "**The new file at depth 2 is the setting at all three conditions**: both files at depth 1 were shown",
+            "The new file at depth 2 is the setting at all three conditions: both files at depth 1 were shown",
             "more than 2 % slower than it. The new file at depth 1 was shown no more than 2 % slower than the old",
             "one, which the decision did not read. Depth 2's gain over no speculation was within 0.003 of Phase",
-            f"P's: {d2[0]}, {d2[1]} and {d2[2]} here, {f['p']['off']}, {f['p']['c2']} and {f['p']['c4']} there."),
+            f"P's ({f['p']['off']}, {f['p']['c2']} and {f['p']['c4']})."),
         para(
-            f"All {f['requests']:,} requests counted, none crashed, and the known negative held. With thinking off",
-            f"an MTP arm gave the same text as no speculation at only {f['same_off'][0]} to {f['same_off'][1]} of",
+            f"All {f['requests']:,} requests counted, none crashed, and the known negative held: with thinking off",
+            "each arm gave each prompt the same text in every sub-block.",
+            f"An MTP arm with thinking off gave the same text as no speculation at only {f['same_off'][0]} to "
+            f"{f['same_off'][1]} of",
             "100 prompts, and with two and four in flight an arm gave a prompt the same text in every sub-block at",
             f"only {f['same'][0]} to {f['same'][1]} of 100, so the rates compare different text. The card held at",
             f"most {f['peak']:,} MiB, with four in flight and a context of 65,536."),
@@ -300,6 +302,7 @@ def texts() -> dict[str, str]:
             "Numbers in flight other than one, two and four, and thinking off with more than one request in flight,",
             "were not measured, and no setting is recommended for them."),
         para(
+            f"[Verdicts and caveats](PREREGISTRATION.md#phase-r-results-{DATE}),",
             f"[report](analysis/r_report_{RUN.name}.md), [raw data](results/{RUN.name}), [load",
             f"pilot]({PILOT})."),
     ])
@@ -308,8 +311,7 @@ def texts() -> dict[str, str]:
         "**Thinking off, and two and four requests in flight, now use the new file at depth 2.** At temperature 0",
         f"and stock clocks it ran {d2[0]} times as fast as no speculation with thinking off, and, with thinking on,",
         f"the full server {d2[1]} and {d2[2]} times as fast with two and four requests in flight. Both files at",
-        "depth 1 were shown more than 2 % slower than it at all three; the old file at depth 1 had been the",
-        f"recorded setting. [R]({ANCHOR})", initial="- ", indent="  ")
+        f"depth 1 were shown more than 2 % slower than it at all three. [R]({ANCHOR})", initial="- ", indent="  ")
 
     out["docs/phases/README.md, the row of phases, Phase R"] = (
         f"| [R]({ANCHOR}) | Which setting for thinking off, and for two and four requests in flight? | The new file "
@@ -318,9 +320,7 @@ def texts() -> dict[str, str]:
     out["docs/xid_findings.md, Phase R"] = para(
         "Phase R, at stock clocks and the default `-ub`, on upstream 4897f0762 with Phase H's prompts, had no",
         f"crash in its run ({f['requests']:,} requests, {f['mtp_flight']:,} of them with MTP and two or four in",
-        f"flight), and the run's kernel log holds no Xid line (PREREGISTRATION.md, \"Phase R results, {DATE}\").",
-        "As with the phases before it, this does not show that the offsets caused the earlier crashes: it ran no",
-        "arm with the offsets.")
+        f"flight), and the run's kernel log holds no Xid line (PREREGISTRATION.md, \"Phase R results, {DATE}\").")
     return LY.place(out)
 
 

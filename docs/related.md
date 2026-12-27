@@ -17,9 +17,10 @@
   model](https://unsloth.ai/docs/models/qwen4) (last updated 2026-12-08)
   recommends draft depth 2 and says depths 3 and 4 were slower than depth 2.
   In the model repository's discussion
-  [#66](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/discussions/66)
-  (opened 2026-12-07) a user reported 130 tok/s on an RTX 3090 with two draft
-  tokens and no change from the new MTP layer; in
+  [#66](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/discussions/66),
+  "Official Qwen4 MTP Update +15-20% faster" (opened 2026-12-07), a user
+  reported 130 tok/s on an RTX 3090 with two draft tokens and no change from
+  the new MTP layer; in
   [#82](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/discussions/82)
   (opened 2026-12-10) a user reported the old and the new MTP layer giving
   byte-identical output at temperature 0 on eight prompts, as the two heads

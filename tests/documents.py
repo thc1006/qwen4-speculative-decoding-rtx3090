@@ -19,11 +19,9 @@ XID = "docs/xid_findings.md"
 # sha256 of the hand-written text (`hand_text`): every document with its printed parts taken out, and the front
 # page's licence section. It replaces README_OUTSIDE_SHA, which froze the same words while they stood in
 # README.md.
-HAND_SHA = "c690fa44bd16cf8e0a97e204d18e5e675aae746bf9159d56e6c35b6865dd6720"
-# sha256 of docs/xid_findings.md with its printed parts taken out. It takes in the two line ends that Phase R's
-# printed paragraph left behind when it was added: without them the text gives the digest frozen before it,
-# 3a768a40d7c926b83114b6eea1a14e175212589987c5228b0d1c24eb7dbe171b.
-XID_SHA = "ccf4f995df48bb54f4aae58ef3f75d1a5a41d17ecbb6a5e7b4acc800dd785ce2"
+HAND_SHA = "d2f43340cfb00e4a2c3468255ba8d2c2f0d70f618233b4b9594e449082cc101f"
+# sha256 of docs/xid_findings.md with its printed parts taken out.
+XID_SHA = "8196b3ea919574104d5cdef24410f8eb51329bc39b089bd318471d3cb5c9c63e"
 
 
 def read(name: str) -> str:

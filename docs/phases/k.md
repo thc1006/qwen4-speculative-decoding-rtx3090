@@ -5,11 +5,10 @@ for L1's power block. Phase K ran no speculation and MTP at depths 1, 2 and 3,
 on the new file and the #33778 build, at limits of 420, 350, 280, 250 and
 220 W: Phase H's 100 prompts, one request at a time, thinking on, responses of
 up to 512 tokens, in twenty blocks, four at each limit. It read the decode
-rate and the board's energy per generated token, the energy of each arm's 100
-requests from NVML's energy counter and from the integral of its power field,
-and gave a verdict on energy only where the two readings gave the same one; a
-window whose readings differed by more than 0.4 % was left out. It ran at
-stock clocks. It was registered to change no setting.
+rate and the board's energy per generated token, from NVML's energy counter
+and from the integral of its power field; a verdict on energy needed both
+readings to agree, and a window where they differed by more than 0.4 % was
+left out. It ran at stock clocks. It was registered to change no setting.
 
 Against no speculation at the same limit (the rate ratio, then the energy per
 token ratio by the counter; 99.83 % intervals in the report):
@@ -33,10 +32,9 @@ against depth 2 on energy was not shown either way below 420 W, and at 420 W
 the two readings disagreed, so there is no verdict. The rule fixed before the
 run (question 2, one-sided 97.5 % at each limit, not corrected over the
 limits) gave depth 2 on the rate and on the energy per token at every limit:
-depth 2 holds under these caps too. Corrected over the 5 limits, one-sided
-99.5 %, depth 1's lower bound against depth 2 on energy at 420 W would be
-1.0164 by the counter and 1.0128 by field 186, both below 1 / 0.98, and the
-rule would give depth 1 there.
+depth 2 holds under these caps too. Corrected over the five limits, depth 1
+would not be shown to take more than 2 % more energy per token than depth 2 at
+420 W, and the rule would give depth 1 there.
 
 Each arm against itself at 420 W in the same pass (the rate ratio, then the
 energy per token ratio by the counter; 99.69 % intervals in the report):
@@ -48,17 +46,12 @@ energy per token ratio by the counter; 99.69 % intervals in the report):
 | 250 W | 0.9430, 0.7474 | 0.9420, 0.7421 | 0.9323, 0.7218 | 0.9286, 0.7008 |
 | 220 W | 0.9003, 0.6898 | 0.8977, 0.6863 | 0.8873, 0.6682 | 0.8843, 0.6487 |
 
-The rate was shown lower than at 420 W from 280 W down for no speculation and
-depths 1 and 2, and from 350 W down for depth 3. The energy per token was
-shown lower from 280 W down for every arm, and at 350 W for depths 2 and 3. At
-220 W the arms kept 0.8843 to 0.9003 of their rate and took 0.6487 to 0.6898
-of their energy per token by the counter. The limit of least energy per token
-was 220 W, the lowest limit run, for every arm. At 350 W depths 2 and 3 took
-less energy per token than at 420 W (0.9399 and 0.9103) while their rate was
-shown less than 2 % lower (0.9947 and 0.9910, lower bounds 0.9867 and 0.9872);
-depth 2's rate was not shown lower and depth 3's was. No decision follows:
-later phases keep 420 W, and running them at a lower limit would need a phase
-registered for it.
+The rate was shown lower than at 420 W from 280 W down without speculation and
+at depths 1 and 2, and from 350 W down at depth 3. Energy per token was shown
+lower from 280 W down for every arm, and already at 350 W for depths 2 and 3,
+where the rate fell by less than 2 %. The lowest limit run, 220 W, took the
+least energy per token for every arm. No decision follows: later phases keep
+420 W, and running them at a lower limit would need a phase registered for it.
 
 The energy figures are NVML's, the card's own counter and its power field,
 with no external meter: they are read as ratios between arms and limits within
@@ -77,7 +70,7 @@ limit; its mean SM clock was 1919.4 to 1920.9 MHz at 420 W and 1518.7 to
 every pair; and the share of drafted tokens accepted did not change with the
 limit.
 
-Predictions 1, 2, 5, 6 and 7 hit. Prediction 3 missed on the one window
+Predictions 1, 2, 5, 6 and 7 held. Prediction 3 missed on the one window
 outside 0.4 %, and prediction 4 on one direction of 50: depth 2 was predicted
 to take less energy per token than depth 1 at 420 W, which was not shown; 48
 hit, and one, depth 3 against depth 2 at 420 W, was not scored, the readings

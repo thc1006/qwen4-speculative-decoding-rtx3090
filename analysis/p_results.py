@@ -841,15 +841,23 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "on and with thinking off, and two and four requests in flight with thinking on, each slot keeping 16,384",
         f"tokens. Phase H's 100 prompts, streamed, responses of up to {n(PP.CAP)} tokens, eight blocks, at stock",
         "clocks and 420 W. It was registered to change no setting."))
+    need(len(f["same"]) == 4 and all(a.endswith(("-c2", "-c4")) for a in f["same"]),
+         "the arms in flight whose text is compared are not the four")
     sec.append(para(
-        f"All {n(int(counted))} requests counted, none crashed, and the known negative held. One request at a",
-        f"time, depth 2 decoded {t1['m']} times as fast as no speculation with thinking off (T1) and {t2['m']} with",
-        f"thinking on (T2); the gain with thinking off was {t3['m']} times the gain with thinking on, larger (T3).",
-        "T3 compares two gains, each over its own state's text, and thinking off's text was shorter.",
-        f"In the rate while the server was full, depth 2 was {f1['m']} times as fast at two in flight (F1) and",
-        f"{f2['m']} at four (F2); against the gain at one in flight, {gain_one:.4f} read over the whole arm-run, prompt",
-        f"processing and the gaps between requests included, that is {f3['m']} at two (F3) and {f4['m']} at four",
-        "(F4), smaller. Every prediction scored was correct."))
+        f"All {n(int(counted))} requests counted, none crashed, and the known negative held: every arm at one in",
+        "flight gave each prompt the same text in every block. One request at a time, depth 2 decoded",
+        f"{t1['m']} times as fast as no speculation with thinking off (T1) and {t2['m']} with thinking on (T2); the",
+        f"gain with thinking off was {t3['m']} times the gain with thinking on, larger (T3). These three are over",
+        f"{t1['prompts']} of the prompts; {len(lo)} that ended under 32 tokens with thinking off are left out. T3",
+        "compares two gains, each over its own state's text, and thinking off's text was shorter."))
+    sec.append(para(
+        f"With two and four requests in flight the server, while full, ran {f1['m']} and {f2['m']} times as fast "
+        "with MTP as without",
+        "(F1, F2). The gain with one request in flight, read over the whole arm-run so that prompt processing and",
+        f"the gaps between requests count, was {gain_one:.4f}. The gains at two and four are {f3['m']} and {f4['m']}",
+        f"of it (F3, F4), smaller. With two or four in flight, only {min(f['same'].values())} to",
+        f"{max(f['same'].values())} of the 100 prompts got in every block the text the same setting gave one at a",
+        "time, so F3 and F4 compare different text. Every scored prediction held."))
     sec.append(para(
         "These are statements about the new file at depth 2 on this build. No crash in",
         f"{n(r['mtp_n'])} requests of the MTP arms rules out at 95 % only a per-request rate above {bd[r['mtp_n']]}",
@@ -889,9 +897,7 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"{f3['m']} and {f4['m']} of the gain at one in flight, {gain_one:.4f}, which is read over the whole arm-run,",
         "prompt processing and the gaps between requests included, and is not the mean over prompts above.",
         "These in-flight verdicts rest on the registered loop detector: reading repeated units of",
-        f"up to {CF_UNIT} characters instead of {PP.UNIT_MAX}, none would be judged (unregistered). Phase P ran the",
-        "new file at depth 2 alone; the settings then recorded for thinking off and requests in flight, the old",
-        "file at depth 1, were not run, and this phase changed none.", DS.r_moved(), f"[P]({ANCHOR})",
+        f"up to {CF_UNIT} characters instead of {PP.UNIT_MAX}, none would be judged (unregistered).", f"[P]({ANCHOR})",
         indent="  ")
     return LY.place(out)
 

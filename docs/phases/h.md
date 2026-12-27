@@ -44,21 +44,14 @@ one-sided 97.5 % Phase A's bound would be 0.9814, still above 0.98.
 
 Later phases use the #33778 build at depth 2 for one request at a time, with
 thinking on, on prompts below 65,536 tokens. Requests of 65,536 tokens or more
-kept Phase G's depth 1 until Phase J, and phases with thinking off or requests
-in flight kept depth 1, as Phase E decided, until Phase R; those depths were
-chosen on the stock build, and before Phase R no phase had run thinking off or
-requests in flight at depth 1 on a build with #33778. Phase M kept depth 2 and
-moved it to Qwen's MTP weights of 2026-12-07; the depth-1 settings stayed on
-the earlier ones ([M](m.md#m-the-mtp-head-of-2026-12-07)). Phase I kept depth 2
-with responses of up to 2,048 tokens
-([I](i.md#i-mtp-depth-on-responses-of-up-to-2048-tokens)). Phase J moved requests
-of 65,536 tokens or more to depth 2 on Qwen's MTP weights of 2026-12-07;
-thinking off and requests in flight stayed at depth 1 on the earlier ones
-([J](j.md#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)). Phase
-R later moved thinking off, and two and four requests in flight, to the new
-file at depth 2 ([report](../../analysis/r_report_r1_20261227_091754.md)). Phases N,
-P, Q and R ran upstream 4897f0762, which holds #33778; of these four, only R
-changed a setting.
+kept Phase G's depth 1, and phases with thinking off or requests in flight
+kept depth 1, as Phase E decided; those depths were chosen on the stock build.
+Phase J later moved requests of 65,536 tokens or more to the new file at depth
+2 ([J](j.md#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)).
+Phase R later moved thinking off, and two and four requests in flight, to the
+new file at depth 2 ([report](../../analysis/r_report_r1_20261227_091754.md)).
+Phases N, P, Q and R ran upstream 4897f0762, which holds #33778; of these
+four, only R changed a setting.
 
 Two limits were described after the results. MTP's gain was smaller at the
 prompts whose responses ran to the 512-token cap than at those that stopped

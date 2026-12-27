@@ -555,8 +555,8 @@ class TheReadme(unittest.TestCase):
             cells.append(f"{w[1]['tps']}, {w[2]['tps']}, {w[3]['tps']}")
             want.append(" | ".join(cells) + " |")
         self.assertEqual(rows, want)
-        self.assertIn("| against no speculation (98.75 %) | depth 2 against it, the 100 prompts (96.67 %) | depth 2 "
-                      "against it, the long set (96.67 %) |", sec)
+        self.assertIn("| against no speculation (98.75 %) | depth 2 over this row's depth, the 100 prompts (96.67 %) "
+                      "| depth 2 over this row's depth, the long set (96.67 %) |", sec)
 
     def test_the_reports_readme_lines_are_in_the_section(self):
         lines = re.findall(r"^- the README says: (.*)$", report(), re.M)

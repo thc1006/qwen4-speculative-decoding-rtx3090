@@ -412,29 +412,42 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"responses of up to {n(CAP)} tokens, six blocks, at stock clocks and 420 W. It was registered to change no",
         "setting."))
     sec.append(para(
-        f"All {n(int(counted))} requests counted, none crashed, and the known negative held. Qwen4's file decoded",
+        f"All {n(int(counted))} requests counted, none crashed, and the known negative held: each arm gave each",
+        "prompt the same text in every block. Qwen4's file decoded",
         f"at {q1['m']} of Qwen3.6's rate without speculation (Q1) and {q3['m']} at their settings, both depth 2 (Q3):",
         "slower at both. MTP's gain over the same model without speculation was",
         f"{q2[a2_36]['m']} and {q2[a3_36]['m']} for Qwen3.6 at depths 2 and 3, {q2[a2_4]['m']} and {q2[a3_4]['m']} for",
         f"Qwen4; Qwen4's gain over Qwen3.6's at depth 2 was {q4['m']}, smaller (Q4). Pooled over tokens instead of",
-        f"per prompt: Q1 {pooled[0][1]}, Q3 {pooled[3][1]}, the gains at depth 2 {pooled[1][1]} and {pooled[2][1]}."))
+        f"per prompt: Q1 {pooled[0][1]}, Q3 {pooled[3][1]}, the gains at depth 2 {pooled[1][1]} for Qwen3.6 and",
+        f"{pooled[2][1]} for Qwen4."))
     sec.append(para(
         "These are statements about these two files on this host and build: Qwen3.6's file spends fewer bits on",
         f"its routed experts ({f['bpw']['Qwen3.6']['routed experts']} against {f['bpw']['Qwen4']['routed experts']} bits",
-        "per weight) and more on its attention. And each rate is over the model's own responses: Qwen3.6's ran a",
+        "per weight) and more on its attention. Each rate is over the model's own responses: Qwen3.6's ran a",
         f"median of {listed(n(x['tokens']) for x in l36)} tokens, Qwen4's {listed(n(x['tokens']) for x in l4)} tokens. Over",
         f"the first k tokens of both, Q1 is {f['first_k']['Q1']} and Q3 {f['first_k']['Q3']}. Qwen3.6 decodes each",
         "token faster here, and its responses are longer."))
     sec.append(para(
+        "Q4 compares these two files' MTP layers, which unsloth quantised differently",
+        f"({f['bpw']['Qwen3.6']['MTP layer']} and {f['bpw']['Qwen4']['MTP layer']} bits per weight), not the two "
+        "models' heads at equal precision.",
+        "The depths were chosen on this run's data, which favours the chosen setting in Q3 and each model's gain in "
+        "Q4."))
+    sec.append(para(
         f"Qwen3.6's code responses were cut at {n(CAP)} tokens with no answer in",
         f"{listed(str(x) for x in fails36)} of 60: the cap, not code written wrong. The 60 are 10 HumanEval prompts",
         "in 6 blocks, each answered with the same text in all of them: Qwen3.6 passed",
-        f"{listed(str(g[a][3] // 6) for a in (B36, a2_36, a3_36))} of the 10, Qwen4 all 10. Qwen3.6's MTP arms ran at the",
-        f"power cap in {n(pw[a2_36][0])} of {n(pw[a2_36][1])} and",
-        f"{n(pw[a3_36][0])} of {n(pw[a3_36][1])} decode samples, Qwen4's in {pw[a2_4][0]} of {n(pw[a2_4][1])} and",
-        f"{pw[a3_4][0]} of {n(pw[a3_4][1])} (described). Prediction 4, Qwen3.6's gain at depth 2 of {r4[0]} to {r4[1]},",
-        f"was wrong ({p4[0]}). Prediction 5, Qwen4's gain over Qwen3.6's of {r5[0]} to {r5[1]}, hit at the edge of",
-        f"its range ({q4['m']} rounds to {low5}). No setting changes."))
+        f"{listed(str(g[a][3] // 6) for a in (B36, a2_36, a3_36))} of the 10, Qwen4 all 10."))
+    sec.append(para(
+        "Qwen3.6's MTP arms ran at the power cap in nearly every decode sample",
+        f"({n(pw[a2_36][0])} of {n(pw[a2_36][1])} at depth 2, {n(pw[a3_36][0])} of {n(pw[a3_36][1])} at depth 3),",
+        f"its baseline in {pw[B36][0]} of {n(pw[B36][1])}; Qwen4's three arms in {pw[B4][0]} of {n(pw[B4][1])},",
+        f"{pw[a2_4][0]} of {n(pw[a2_4][1])} and {pw[a3_4][0]} of {n(pw[a3_4][1])}. What the cap does to the rates was "
+        "not measured."))
+    sec.append(para(
+        "Four of the five scored predictions held. The one that missed put Qwen3.6's gain at depth 2 at",
+        f"{r4[0]} to {r4[1]}; it was {p4[0]}. Prediction 5, Qwen4's gain over Qwen3.6's of {r5[0]} to {r5[1]}, hit at",
+        f"the edge of its range ({q4['m']} rounds to {low5})."))
     sec.append(para(
         "These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
         f"[Verdicts and caveats](PREREGISTRATION.md#phase-n-results-{DATE}),",

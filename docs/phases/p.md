@@ -7,16 +7,22 @@ with thinking on, each slot keeping 16,384 tokens. Phase H's 100 prompts,
 streamed, responses of up to 2,048 tokens, eight blocks, at stock clocks and
 420 W. It was registered to change no setting.
 
-All 6,400 requests counted, none crashed, and the known negative held. One
+All 6,400 requests counted, none crashed, and the known negative held: every
+arm at one in flight gave each prompt the same text in every block. One
 request at a time, depth 2 decoded 1.5037 times as fast as no speculation with
 thinking off (T1) and 1.4567 with thinking on (T2); the gain with thinking off
-was 1.0323 times the gain with thinking on, larger (T3). T3 compares two
-gains, each over its own state's text, and thinking off's text was shorter. In
-the rate while the server was full, depth 2 was 1.2252 times as fast at two in
-flight (F1) and 1.1873 at four (F2); against the gain at one in flight, 1.3701
-read over the whole arm-run, prompt processing and the gaps between requests
-included, that is 0.8942 at two (F3) and 0.8665 at four (F4), smaller. Every
-prediction scored was correct.
+was 1.0323 times the gain with thinking on, larger (T3). These three are over
+92 of the prompts; 8 that ended under 32 tokens with thinking off are left
+out. T3 compares two gains, each over its own state's text, and thinking off's
+text was shorter.
+
+With two and four requests in flight the server, while full, ran 1.2252 and
+1.1873 times as fast with MTP as without (F1, F2). The gain with one request
+in flight, read over the whole arm-run so that prompt processing and the gaps
+between requests count, was 1.3701. The gains at two and four are 0.8942 and
+0.8665 of it (F3, F4), smaller. With two or four in flight, only 0 to 2 of the
+100 prompts got in every block the text the same setting gave one at a time,
+so F3 and F4 compare different text. Every scored prediction held.
 
 These are statements about the new file at depth 2 on this build. No crash in
 3,200 requests of the MTP arms rules out at 95 % only a per-request rate above

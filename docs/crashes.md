@@ -36,13 +36,13 @@ A later replay alternated the clock offsets as booted with both at 0, which
 restores the card's stock maximum clocks (2,130 MHz graphics, 9,751 MHz
 memory). With the offsets, 44 of 821 prompt requests crashed; at 0, none of
 9,147, although the card then ran hotter: its median busy temperatures, 79 and
-80 °C, were above 66 °C, the highest it reached with the offsets. Which of the
-two offsets matters is not known. Phases A to F ran with the offsets and at
+80 °C, were above 66 °C, the highest it reached with the offsets in that
+replay. Which of the two offsets matters is not known. Phases A to F ran with the offsets and at
 the default `-ub`. Phase G ran at stock clocks and the default `-ub`, and none
 of its 576 requests crashed, with prompts of up to 113,659 tokens. It ran no
 arm with the offsets, and only one prompt, b4 at 113,664 (18 requests), was
-processed in part as 150 to 340 tokens at once, the range in which the
-replayed crashes came; its lack of crashes does not show that the offsets
+processed in part as 150 to 340 tokens at once, the range in which all but one
+of the replayed crashes at the default `-ub` came; its lack of crashes does not show that the offsets
 caused them ([findings](xid_findings.md#the-clock-offsets-2026-12-08)).
 
 Phase H, also at stock clocks and the default `-ub`, had no crash in 3,600

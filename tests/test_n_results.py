@@ -239,7 +239,7 @@ class TheResults(unittest.TestCase):
         self.assertIn(f"4, Qwen3.6's depth 2 rounding to {lo4} to {hi4}: wrong,", res)
         self.assertIn(f"5, Q4 with both settings at depth 2 rounding to {lo5} to {hi5}: correct,", res)
         self.assertIn(f"rounds to {lo5}, the range's low end, which every estimate from 0.945 up", res)
-        self.assertIn(f"Prediction 4, Qwen3.6's gain at depth 2 of {lo4} to {hi4}, was wrong",
+        self.assertIn(f"The one that missed put Qwen3.6's gain at depth 2 at {lo4} to {hi4}; it was",
                       joined(readme_n_section(page())))
 
     def test_no_host_name_address_or_scratch_path(self):

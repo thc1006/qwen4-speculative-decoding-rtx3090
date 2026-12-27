@@ -14,12 +14,12 @@ Python 3.13, except `analysis/plot.py`, `analysis/e_predictions.py` and
 model's first GGUF file and the llama.cpp clone's gguf-py. The scripts that
 read the model files' headers, `analysis/diag/mtp_verify.py`,
 `analysis/diag/n_files.py` and `analysis/diag/p_rows.py`, import the llama.cpp
-clone's gguf-py, and `analysis/diag/n_files.py` also jinja2. Each committed
-report is its script's output from the run's committed files, and
-`tests/test_reports.py` regenerates every one from any directory and compares
-it byte for byte. A report notes when `bench/retest_runner.py` in the tree is
-not the one the run used; those note lines are expected for runs older than
-the tree.
+clone's gguf-py, and `analysis/diag/n_files.py` also jinja2. Each report in
+the table below is its script's output from the run's committed files, and
+`tests/test_reports.py` regenerates them from any directory and compares them
+byte for byte. A report notes when `bench/retest_runner.py` in the tree is not
+the one the run used; those note lines are expected for runs older than the
+tree.
 
 | report | command |
 |---|---|

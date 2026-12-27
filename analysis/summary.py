@@ -220,7 +220,8 @@ def front(f: dict) -> str:
         ("thinking off, temperature 0", "as above", "R"),
         ("two or four requests in flight, thinking on, temperature 0",
          "`--parallel 2 -c 32768` or `--parallel 4 -c 65536`", "R"),
-        ("prompts of 65,536 tokens or more", f"`{long_}`", "J"),
+        ("prompts of 65,536 tokens or more", f"`{long_}`; short responses finish sooner without MTP (see above)",
+         "J"),
         ("power limit", "420 W, or 350 W for less energy per token", "K"),
     ]
     return "\n\n".join([
@@ -228,11 +229,13 @@ def front(f: dict) -> str:
         para("One RTX 3090 at stock clocks, upstream llama.cpp 4897f0762, and unsloth's UD-IQ4_XS of",
              f"Qwen4-35B-A3B at Hugging Face revision `{f['revs'][1]}`, both files. The first holds Qwen's MTP",
              f"layer of 2026-12-07; revision `{f['revs'][0]}` has files of the same names with the older layer.",
-             "This command serves one request at a time, with Phase Q's arguments. llama.cpp's default draft",
-             "depth is 3, so it sets 2:"),
+             "This command serves one request at a time, with Phase Q's model and draft settings. llama.cpp's",
+             "default draft depth is 3, so it sets 2:"),
         COMMAND,
         para("`--load-mode none` copies the model's per-layer n-gram table into memory, about 12 GiB of RAM. The",
-             "command sets no temperature, so a request that sets none is sampled at the model file's defaults."),
+             "command sets no temperature, so a request that sets none is sampled at the model file's defaults. Q's",
+             "servers also ran with the prompt cache off (`--no-cache-prompt -cram 0`), which the command does not",
+             "pass."),
         "\n".join(["| case | setting | phase |", "|---|---|---|"] + [f"| {a} | {b} | {c} |" for a, b, c in rows]),
         para(f"The card held at most {f['peak'][0]:,} of its 24,123 MiB at a context of 16,384 (Q),",
              f"{f['peak'][1]:,} at 114,688 (J) and {f['peak'][2]:,} with four requests in flight at 65,536 (R).",
@@ -263,16 +266,18 @@ def texts() -> dict:
           f"decoding {float(j65):.2f} and {float(j113):.2f} times as fast at 65,536 and 113,664 tokens")
          + " (J). In J, MTP made the prompt take longer, so end to end a request would gain only on a long "
          "response, below"),
-        ("thinking off, temperature 0", "the same depth", f"depth 2: {float(t):.2f} times (R)"),
+        ("thinking off, temperature 0", "the same depth",
+         f"{float(t):.2f} times as fast as without speculation (R)"),
         ("two or four requests in flight, thinking on, temperature 0",
          "the same depth, with `--parallel 2 -c 32768` or `--parallel 4 -c 65536`",
-         f"depth 2: the full server {float(two):.2f} and {float(four):.2f} times as fast (R)"),
+         f"the full server {float(two):.2f} and {float(four):.2f} times as fast as without speculation (R)"),
         ("truncated drafts", "leave `--spec-draft-p-min` at 0",
          f"every truncated setting {f['cut'][0]} to {f['cut'][1]} % slower than depth 1 (E)"),
         ("other speculation", "none (tried on MT-Bench's first turns only)",
          f"`ngram-cache` {float(f['other']['ngram-cache']):.2f} times; a Qwen3.5-0.8B draft model "
-         f"{float(f['other']['spec-ext-n4']):.2f}; MTP depths 7 and 8 "
-         f"{float(f['other']['spec-mtpe-n7']):.2f} and {float(f['other']['spec-mtpe-n8']):.2f}; `ngram-mod` and "
+         f"{float(f['other']['spec-ext-n4']):.2f}; MTP at depth 7, "
+         f"{float(f['other']['spec-mtpe-n7']):.2f}, and at depth 8, {float(f['other']['spec-mtpe-n8']):.2f}; "
+         "`ngram-mod` and "
          "`ngram-map-k4v` drafted almost nothing (D); repetitive text such as code editing was not tried"),
         ("n-gram table", "`--load-mode none`, about 12 GiB of RAM",
          f"tg128 {read} tok/s against {mmap} with the default on-demand reads (L2, llama-bench)"),
@@ -292,12 +297,9 @@ def texts() -> dict:
     table = "\n".join(["| choice | setting | measured |", "|---|---|---|"]
                       + [f"| {a} | {b} | {c} |" for a, b, c in rows])
     words = "\n\n".join([
-        para("The words used below: **shown** means the phase's registered test passed, in most phases an",
-             "interval wholly past a registered margin and in Phase Q's 2 % comparisons a Holm-adjusted test, and",
-             "**not shown** does not mean equal. **Tokens a step** is the tokens a pass of the main model produced. A **known negative** is a comparison where no",
-             "difference should appear, run to check the method. **P crashes** are crashes while a prompt was",
-             "processed. Labels such as F1, T2 or Q1 inside a phase's section name that phase's registered",
-             "comparisons, not other phases."),
+        para("**Shown** means the phase's registered test passed; **not shown** does not mean equal. An arm is one",
+             "setting, a block is one pass of every setting over the prompts, and an arm-run is one setting in one",
+             "block. **Tokens a step** is the mean number of tokens each verification step adds."),
         para(f"Most depth choices after Phase A rest on Phase H's 100 prompts, {f['lengths'][0]} to",
              f"{f['lengths'][2]} tokens long (median {f['lengths'][1]}); Phase J's are long documents."),
     ])
@@ -320,15 +322,13 @@ def texts() -> dict:
         para("On prompts of 65,536 tokens or more, with no prompt reused, a request would come out ahead end to end only",
              f"with a response of about {f['even'][0]:,.0f} tokens or more at 65,536, or {f['even'][1]:,.0f} or more at",
              "113,664 (computed, not run); at `-c 114688` a prompt of 113,664 tokens leaves room for 1,024. J's",
-             "build lacks #33702, which 4897f0762 holds and which says prompt processing with MTP is 9 to 10 %",
-             "slower without it; this was",
-             "not measured again",
-             "([limits](#what-these-results-do-not-cover))."),
-        para("Thinking off and requests in flight had the old MTP file at depth 1 as their recorded setting until",
-             "Phase R ran it, the new file at depths 1 and 2 and no speculation at stock clocks: at all three",
-             "conditions both files at depth 1 were shown more than 2 % slower than the new file at depth 2.",
-             "Requests in flight also changed the text: a response matched the one-at-a-time text in every block at",
-             f"only {f['alike'][0]} to {f['alike'][1]} of 100 prompts (P)."),
+             "build lacks #33702, which 4897f0762 holds and whose description reports prompt processing 9 to 10 %",
+             "slower with MTP than without before the change, and a smaller gap after it; this was not measured",
+             "again ([limits](#what-these-results-do-not-cover))."),
+        para("With thinking off and with two or four requests in flight, depth 1 with either MTP layer was shown",
+             "more than 2 % slower than the new layer at depth 2 (R). With requests in flight, with or without MTP,",
+             f"only {f['alike'][0]} to {f['alike'][1]} of 100 prompts got in every block the response they got one",
+             "at a time (P)."),
         para("R's two rows are for temperature 0, prompts of Phase H's kind and responses of up to 2,048 tokens.",
              "Numbers in flight other than one, two and four, and thinking off with more than one request in",
              "flight, were not measured, and nothing is recommended for them. The command sets no temperature, so",

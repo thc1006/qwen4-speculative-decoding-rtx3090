@@ -2,9 +2,8 @@
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every push and
 needs no GPU: the tests start fake servers in place of llama.cpp. Every job
-runs on the runner label its `runs-on` names, one Ubuntu release and not the
-latest; the label is pinned, and the image under it is GitHub's, updated from
-week to week (each job's log names its version). The actions are pinned by
+runs on `ubuntu-24.04`, not `ubuntu-latest`. GitHub updates the image under
+that label; each job's log names its version. The actions are pinned by
 commit. Each job passes or fails with
 the exit status of the command that checks: no step ignores a failure, and no
 job or step has an `if:` condition. The total job runs only after every
@@ -16,7 +15,8 @@ required check.
   and `tests`.
 - **unit**: the whole suite through `tests/run_parallel.py`, one test class to
   a process, each in network and PID namespaces of its own, from a full clone,
-  since some tests read past commits. The job first runs
+  since some tests read past commits. Before the tests, the job installs numpy
+  and runs
   [`.github/runner_setup.sh`](../.github/runner_setup.sh), which refuses to run
   anywhere but on a GitHub-hosted runner, turns off AppArmor's restriction on
   unprivileged user namespaces

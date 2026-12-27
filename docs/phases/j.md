@@ -1,11 +1,12 @@
 # J: the old file at depth 1 against the new file at long context
 
-Phase G kept MTP at depth 1 for requests of 65,536 tokens or more, and Phase M
-kept these requests on the old file, because on short prompts the new MTP head
-was shown slower than the old at depth 1, at 0.9868 of its rate. On short
-prompts the old file at depth 1 had run at 0.9079 of the new file at depth 2,
-the two compared directly (0.9081 as each file's ratio to its own baseline;
-[erratum](../../PREREGISTRATION.md#erratum-to-phase-j-tokens-a-step-and-09081-2026-12-15)).
+The new file holds Qwen's MTP layer of 2026-12-07 and the old file the earlier
+one ([M](m.md#m-the-mtp-head-of-2026-12-07)). Phase G kept MTP at depth 1 for
+requests of 65,536 tokens or more, and Phase M kept these requests on the old
+file, because on short prompts the new file was shown slower than the old at
+depth 1, at 0.9868 of its rate. On short prompts the old file at depth 1 had
+run at 0.9079 of the new file at depth 2, the two compared directly
+([erratum](../../PREREGISTRATION.md#erratum-to-phase-j-tokens-a-step-and-09081-2026-12-15)).
 Phase J ran Phase G's eight documents at 65,536 and 113,664 tokens on the
 #33778 build with Phase G's server and requests: no speculation, the old file
 at depth 1 and the new file at depths 1, 2 and 3, one request at a time, with
@@ -16,7 +17,7 @@ arm generated for that prompt, so the streamed arms are compared over the same
 number of tokens; the known negative compares whole responses. It ran at stock
 clocks.
 
-| setting | against no speculation, 65,536 (99.17 %) | against no speculation, 113,664 (99.17 %) | the old file at depth 1 against it, 65,536 (95 %) | the old file at depth 1 against it, 113,664 (95 %) | tokens a step, pooled, 65,536 and 113,664 |
+| setting | against no speculation, 65,536 (99.17 %) | against no speculation, 113,664 (99.17 %) | the old file at depth 1 over this setting, 65,536 (95 %) | the old file at depth 1 over this setting, 113,664 (95 %) | tokens a step, pooled, 65,536 and 113,664 |
 |---|---|---|---|---|---|
 | old file, depth 1 | 1.3131 | 1.3055 | not compared | not compared | 1.824, 1.824 |
 | new file, depth 1 | 1.3151 | 1.2965 | not compared | not compared | 1.821, 1.808 |
@@ -38,13 +39,10 @@ Every setting with thinking on and one request at a time runs on the new file;
 the old file stays on disk for thinking off and requests in flight, which keep
 the old file at depth 1 as Phase M decided. Phase R later moved thinking off,
 and two and four requests in flight, to the new file at depth 2
-([report](../../analysis/r_report_r1_20261227_091754.md)). The old file at depth 1's
-one-sided upper bounds against depth 2 were 0.9328 and 0.9305 at 65,536 and
-113,664 tokens, and against depth 3 0.9266 and 0.9258, each below 0.98. Depths
-2 and 3 both passed; the choice between them, Phase A's form on point
-estimates, was not tested. Taking each candidate at its smaller gain over the
-old file at depth 1, depth 3's was the higher and depth 2's within 2 % of it,
-so the form gave depth 2.
+([report](../../analysis/r_report_r1_20261227_091754.md)). Depths 2 and 3 both
+passed; the choice between them, Phase A's form on point estimates, was not
+tested. Taking each at its smaller gain over the old file at depth 1, depth 2
+was within 2 % of depth 3, so Phase A's form gave depth 2.
 
 P crashes per attempt: 0 of 96 for the new file at depth 2, 0 of 96 without
 speculation. The setting was measured at stock clocks, at 65,536 tokens and at
@@ -57,9 +55,7 @@ Question 2, beside the decision, changes nothing: the new file at depth 1
 against the old at depth 1 was not shown either way at 65,536 and not shown
 either way at 113,664. On Phase M's short prompts the new head at depth 1 had
 been shown slower, at 0.9868; here it ran at 1.0015 and 0.9931 of the old
-head's rate (97.50 %: 0.9811 to 1.0224 and 0.9782 to 1.0082). The depth-1
-settings that remained after it, thinking off and requests in flight, stayed
-on the old file at depth 1 until Phase R; this run did not measure them.
+head's rate (97.50 %: 0.9811 to 1.0224 and 0.9782 to 1.0082).
 
 Described, not judged: the new file at depth 2 ran at 1.4546 and 1.4549 of no
 speculation at 65,536 and 113,664 tokens, against 1.4338 on Phase M's short
@@ -70,14 +66,14 @@ A prompt took 17.7 and 31.5 s on average without speculation and 19.3 and 34.5
 to 34.6 s with MTP, and in decode windows the card drew 357 and 360 W without
 speculation and 364 to 385 W with it.
 
-Predictions 1, 2, 4 and 5 hit. Prediction 3 missed because six of its fourteen
-figures lay outside their ranges, each on the side of the new file at depths 2
-and 3, which ran faster against no speculation, and the old file at depth 1
-slower against them, than the five scenarios gave; the scenarios take the
-change with the prompt's length from Phase G's run of the old file on the
-stock build. There, over whole responses, depth 2 fell from 1.3884 at 65,536
-tokens to 1.3641 at 113,664; here, over whole responses, the new file at depth
-2 fell from 1.4497 to 1.4487 (described, not judged).
+Predictions 1, 2, 4 and 5 held. Prediction 3 missed: six of its fourteen
+figures were out of range, the new file at depths 2 and 3 running faster
+against no speculation, and the old file at depth 1 slower against them, than
+the five scenarios gave; the scenarios take the change with the prompt's
+length from Phase G's run of the old file on the stock build. There, over
+whole responses, depth 2 fell from 1.3884 at 65,536 tokens to 1.3641 at
+113,664; here, over whole responses, the new file at depth 2 fell from 1.4497
+to 1.4487 (described, not judged).
 
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and

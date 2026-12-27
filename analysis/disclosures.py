@@ -695,8 +695,8 @@ UPSTREAM_ITEMS = (
     (32081, "an opt-in batch-invariant mode"),
     (34210, "MTP's output depends on whether the server has already answered a request"),
     (34213, "resets MTP's pending hidden row for a new sequence, for #34210"),
-    (33702, "MTP's input projection as one product; says prompt processing with MTP is 9 to 10 % slower "
-            "without it"),
+    (33702, "MTP's input projection as one product; its description reports prompt processing 9 to 10 % slower "
+            "with MTP than without before the change, and a smaller gap after it"),
     (33778, "the MTP head normalises its input over the whole residual"),
     (33682, "a q8_0 K/V cache takes the sparse flash-attention decode kernel an f16 cache already took"),
     (33673, "an illegal memory access under CUDA with MTP at depth 2 or more"),
@@ -1404,20 +1404,21 @@ def upstream_texts() -> dict[str, str]:
         "What llama.cpp has found or changed since the builds here; the state of each issue and pull request on "
         f"{AS_OF} is in [the table]({UPSTREAM_ANCHOR}).",
         f"Issue {link(25618)} reports that greedy output with speculation differs from greedy output without it "
-        "on quantised models; a comment of 2026-10-27 traces it on CUDA to the matrix-vector kernel summing in "
-        "another order for one token than for a verification batch, and to flash attention running another "
+        "on quantised models; a comment of 2026-10-27, from a GB10 with Qwen3-8B, traces it on CUDA to the "
+        "matrix-vector kernel summing in another order for one token than for a verification batch, and to flash attention running another "
         f"kernel. Pull request {link(32081)} is an opt-in batch-invariant mode.",
         f"Issue {link(34210)} reports that MTP's output depends on whether the server has already answered a "
         "request; every measured request here came after the server's warm-up. A diagnostic probe run before Phase "
         "Q's registration tested whether output depends on what the server had answered before; its readings were "
         "uninformative by the rule written before it ran, so whether another order of prompts would change Phase "
         f"Q's MTP figures is not known: they are for the file's order ([Phase Q]({Q_ANCHOR})).",
-        f"Pull request {link(33702)} says that with MTP on Qwen4-35B-A3B's prompt processing is 9 to 10 % slower "
-        "and shortens it. It is not in a274a3948 or the #33778 build, so Phase G's and Phase J's end-to-end "
-        "results were reached without it; it is in 4897f0762, the build of Phases N, P, Q and R, which do not compare "
-        "prompt processing across builds.",
+        f"Pull request {link(33702)}, whose description reports prompt processing 9 to 10 % slower with MTP than "
+        "without before the change, and a smaller gap after it, is not in a274a3948 or the #33778 build, so Phase "
+        "G's and Phase J's end-to-end results were reached without it. It is in 4897f0762, the build of Phases N, P, "
+        "Q and R, which do not compare prompt processing across builds.",
         f"Issue {link(33673)} reports an illegal memory access under CUDA with MTP at depth 2 or more, first with "
-        "two slots active and, in later comments, with one. The crashes here had another signature, an Xid 109 "
+        "two slots active and, in later comments, with one. The llama-server crashes here had another signature, "
+        "an Xid 109 "
         "while a prompt was processed, all with the clock offsets: with one slot, with and without speculation, "
         "and in Phase D3 also with eight slots with MTP at depths 1 and 2 and with four without speculation.",
         f"Phases P and R, at stock clocks on 4897f0762, ran MTP at depth 2 with {WORD[slots[0]]} and {WORD[slots[1]]} "
@@ -1442,7 +1443,7 @@ def upstream_texts() -> dict[str, str]:
         "one request in flight and for thinking on with two and four, on Phase H's prompts with responses of up to "
         "2,048 tokens.",
         "At the file's default sampling it was tested with thinking on and one request at a time, on Phase H's 100 "
-        "prompts alone (Phase Q), where neither depth 1 nor depth 3 was shown more than 2 % faster.",
+        "prompts alone (Phase Q), where neither depth 1 nor depth 3 was shown more than 2 % faster than depth 2.",
         "Thinking off was measured, one request at a time, with the old file at depths 1, 2 and 4 on a274a3948 with "
         "MT-Bench's prompts (Phase D2), with the new file at depth 2 alone on 4897f0762 with Phase H's prompts "
         f"([Phase P]({P_ANCHOR})), and on the same build and prompts with the old file at depth 1 and the new file "
@@ -1493,7 +1494,8 @@ def outside_texts() -> dict[str, str]:
         "times the rate without MTP.",
         f"unsloth's [page for the model]({UNSLOTH[0]}) (last updated {UNSLOTH[1]}) recommends draft depth 2 and "
         "says depths 3 and 4 were slower than depth 2.",
-        f"In the model repository's discussion [#66]({HF}/66) (opened {HF_OPENED[66]}) a user reported 130 tok/s "
+        f"In the model repository's discussion [#66]({HF}/66), \"Official Qwen4 MTP Update +15-20% faster\" "
+        f"(opened {HF_OPENED[66]}), a user reported 130 tok/s "
         f"on an RTX 3090 with two draft tokens and no change from the new MTP layer; in [#82]({HF}/82) (opened "
         f"{HF_OPENED[82]}) a user reported the old and the new MTP layer giving byte-identical output at "
         "temperature 0 on eight prompts, as the two heads did on Phase M's prompts with thinking on.",
@@ -1872,8 +1874,9 @@ def recompute_texts() -> dict[str, str]:
              "and the llama.cpp clone's gguf-py. The scripts that read the model files' headers, "
              f"{listed(f'`analysis/diag/{n}`' for n in DIAG_GGUF)}, import the llama.cpp clone's gguf-py, and "
              "`analysis/diag/n_files.py` also jinja2. Each "
-             "committed report is its script's output from the run's committed files, and `tests/test_reports.py` "
-             "regenerates every one from any directory and compares it byte for byte. A report notes when "
+             "report in the table below is its script's output from the run's committed files, and "
+             "`tests/test_reports.py` regenerates them from any directory and compares them byte for byte. "
+             "A report notes when "
              "`bench/retest_runner.py` in the tree is not the one the run used; those note lines are expected "
              "for runs older than the tree."),
         "\n".join(lines),
@@ -2334,32 +2337,41 @@ def texts() -> dict[str, str]:
     lo_share, _, n_share = prompt_share()
     floor = math.floor(100 * lo_share)
     r_aa, n_aa = a_a2()
-    m_g = listed([f4(est["M"][n][0]) for n in est["M"]])
-    m_p = listed([f4(est["M"][n][1]) for n in est["M"]])
-    i_g = listed([f4(est["I"][n][0]) for n in est["I"]])
-    i_p = listed([f4(est["I"][n][1]) for n in est["I"]])
+    depths = sorted(est["M"])
+    need(sorted(est["I"]) == depths[:len(est["I"])], "Phase I's depths are not Phase M's first ones")
+    by_depth = "\n".join(
+        ["| MTP depth | Phase M, per prompt | Phase M, by tokens | Phase I, per prompt | Phase I, by tokens |",
+         "|---|--:|--:|--:|--:|"]
+        + [f"| {n} | " + " | ".join(f4(x) for x in est["M"][n]) + " | "
+           + (" | ".join(f4(x) for x in est["I"][n]) if n in est["I"] else "not run | not run") + " |"
+           for n in depths])
+    q = q_facts()
+    q_arms = ["depth 1, greedy drafts", "depth 2, greedy drafts", "depth 3, greedy drafts",
+              "depth 2, probabilistic drafts", "depth 3, probabilistic drafts"]
+    need(len(q["per"]) == len(q["weighted"]) == len(q_arms), "Phase Q's five MTP arms")
+    by_arm = "\n".join(["| Phase Q setting | per prompt | by tokens (unregistered) |", "|---|--:|--:|"]
+                       + [f"| {a} | {f4(p)} | {f4(w)} |" for a, p, w in zip(q_arms, q["per"], q["weighted"])])
     out["docs/methods.md, estimator and intervals"] = "\n\n".join([
         para("**Estimator.** The rate compared is llama-server's decode rate over each response: the tokens it "
              "generated over its decode time, prompt processing left out. A ratio between two settings, such as "
-             "\"1.4338 times as fast\", is the geometric mean over prompts of each prompt's mean, over blocks, of "
-             "the ratio of the two settings' rates in the same block, so every prompt weighs the same whatever the "
-             "length of its responses.",
-             "Weighted by tokens instead, as all tokens generated over all decode time, every MTP gain over no "
-             f"speculation in Phases M and I is lower, and more so at the deeper depths: in Phase M, the new file ran at {m_p} times the rate without speculation at "
-             f"depths 1 to 5, against the {m_g} of the per-prompt measure, and in Phase I at {i_p} at depths 1 to 4, "
-             f"against {i_g}.",
-             f"So is every one of Phase Q's, at the model file's default sampling: weighted by tokens (unregistered), "
-             f"{listed(f4(x) for x in q_facts()['weighted'])} with greedy drafts at depths 1, 2 and 3 and "
-             f"probabilistic ones at depths 2 and 3, against {listed(f4(x) for x in q_facts()['per'])} per prompt. "
-             f"Weighted by tokens, probabilistic drafts at depth 2 ran at {f4(q_facts()['prob'])} of greedy ones there "
-             f"(unregistered), a point estimate past the 2 % by which Phase Q's rule asks another setting to be "
-             f"shown faster, with no interval or test; per prompt, as the rule was registered and read, that ratio "
-             f"was {f4(q_facts()['prob_per'])} and was not shown past it. At depth 3 the ratio was "
-             f"{f4(q_facts()['prob3'])} weighted by tokens against {f4(q_facts()['prob3_per'])} per prompt, and there "
-             "the rule's comparison is with greedy drafts at depth 2.",
+             "\"1.4338 times as fast\", is a geometric mean: the logarithm of the two settings' rate ratio is taken "
+             "in each block, averaged over blocks for each prompt, then over prompts, so every prompt weighs the same "
+             "whatever the length of its responses."),
+        para("Weighted by tokens instead, as all tokens generated over all decode time, every MTP gain over no "
+             "speculation in Phases M and I is lower, and more so at the deeper depths (Phase M's figures are the new "
+             "file's):"),
+        by_depth,
+        para("Phase Q's gains, at the model file's default sampling, are lower too:"),
+        by_arm,
+        para(f"Weighted by tokens (unregistered), probabilistic drafts at depth 2 ran {f4(q['prob'])} times as fast as "
+             f"greedy ones, past the 2 % margin of Phase Q's rule, with no interval or test. The rule reads the "
+             f"per-prompt ratio, {f4(q['prob_per'])}.",
              f"Weighted by tokens, depth 4 in Phase M ran at {f4(p42)} of depth 2 (95 % bootstrap over prompts: {f4(lo42)} to "
              f"{f4(hi42)}), where the per-prompt figure, {f4(g42)}, separated neither; depth 2 has the highest "
-             "figure weighted by tokens in Phases M and I, so the depth chosen is the same by either measure.",
+             "figure weighted by tokens in Phases M and I, so the depth chosen is the same by either measure."),
+        para("Ratios of other quantities are not all such means: K's energy ratios average over passes each pass's "
+             "ratio of two arm-runs' energy per token, and G's prompt-time ratios are of mean prompt times over all "
+             "requests.",
              "The registrations fixed the per-prompt measure for llama-server with one request at a time; where the "
              "README gives a ratio of two settings' decode rates from llama-server by another measure, it says so: "
              "weighted by tokens, pooled over tokens, per request or per request pair.",
@@ -2409,7 +2421,7 @@ def texts() -> dict[str, str]:
     a_r = report_ratios("a_report_a_20261205_144004.md", ("spec-mtpe-n1", "spec-mtpe-n2", "spec-mtpe-n4"))
     d2_r = report_ratios("d_report_d2_20261206_230950.md", ("spec-mtpe-n1", "spec-mtpe-n2", "spec-mtpe-n4"))
     out["docs/findings.md, the text and the reasoning"] = para(
-        "**MTP changed the generated text, and most of the text generated was reasoning.**",
+        "**MTP changed the generated text.**",
         "With greedy decoding and thinking on, MTP's response was the same text as no speculation's in "
         f"{_span_pct(same[1])} of request pairs at depth 1 and {_span_pct(same[2])} at depth 2 in Phases H, M, I and "
         f"K, {_span_pct(a_same)} in Phase A and none of {j_same[0][1]} in Phase J.",
@@ -2422,11 +2434,10 @@ def texts() -> dict[str, str]:
         f"and {_span_pct([x[1] for x in a_])} ended without an answer; reasoning was "
         f"{_span_pct([x[2] for x in hmk])} and {_span_pct([x[2] for x in a_])} of the characters generated.",
         f"In Phase I, with up to 2,048 tokens, {_span_pct([x[0] for x in i_])} ran to the cap and "
-        f"{_span_pct([x[1] for x in i_])} ended without an answer.",
+        f"{_span_pct([x[1] for x in i_])} ended without an answer; reasoning was {_span_pct([x[2] for x in i_])} "
+        "of the characters.",
         f"With thinking off, in Phase D2, MTP ran at {listed(d2_r)} times the rate without speculation at depths 1, 2 "
         f"and 4, against Phase A's {listed(a_r)} with thinking on.",
-        f"Phase P measured thinking off on the new file at depth 2 ([its section]({P_ANCHOR})), and Phase R the old "
-        f"file at depth 1 and the new file at depths 1 and 2 ({R_LINK}).",
         "[Not covered](#what-these-results-do-not-cover)",
         initial="- ", indent="  ")
 
@@ -2439,12 +2450,12 @@ def texts() -> dict[str, str]:
     cs = capped_split()
     need(all(c < r for c, r, _ in cs.values()), "Phase M's gain on the capped prompts is not below the rest's")
     out["docs/limitations.md, not covered: length"] = para(
-        "Responses of one length. Within a response MTP was fastest at the start: in Phase I, over the same "
+        "Response length. Within a response MTP was fastest at the start: in Phase I, over the same "
         f"responses of 512 tokens or more, tokens 257 to 512 ran at {listed([f4(x) for x in dep_pos])} of the rate "
         f"over tokens 2 to 64 at depths 1 to 4, and at {f4(base_pos)} without speculation (each rate pooled over those "
         "responses).",
-        "So a setting whose responses stop sooner, or a set of prompts with shorter responses, shows a larger gain: "
-        "in Phase M, on the prompts at which every response of a depth and of no speculation ran to 512 tokens, the "
+        "The gain was also larger on prompts with shorter responses: in Phase M, on the prompts at which every "
+        "response of a depth and of no speculation ran to 512 tokens, the "
         f"new file ran at {listed([f4(cs[n][0]) for n in cs])} times the rate without speculation at depths 1 to 5, "
         f"and on the other prompts at {listed([f4(cs[n][1]) for n in cs])}.",
         "Phases M and K do not separate the position in a response from the kind of prompt.",
@@ -2457,17 +2468,18 @@ def texts() -> dict[str, str]:
         "Requests that share a prompt prefix. Every server ran with the prompt cache off (`--no-cache-prompt`) and "
         "no request reused a cached prompt, so every request processed its whole prompt.",
         f"On those terms, in Phase J the new file at depth 2 took {a1:.2f} s a request on average at {l1:,} tokens "
-        f"against {b1:.2f} s without speculation, and {a2:.2f} s against {b2:.2f} s at {l2:,}: MTP made the prompt "
-        f"{pr1:.2f} and {pr2:.2f} times as long, and its faster decoding makes up for that only in responses of about "
-        f"{round(be1, -1):,.0f} and {round(be2, -1):,.0f} tokens or more, which were not run.",
+        f"against {b1:.2f} s without speculation, and {a2:.2f} s against {b2:.2f} s at {l2:,}: with MTP, prompt "
+        f"processing took {pr1:.2f} and {pr2:.2f} times as long, and its faster decoding makes up for that only in "
+        f"responses of about {round(be1, -1):,.0f} and {round(be2, -1):,.0f} tokens or more, which were not run.",
         initial="- ", indent="  ")
     out["docs/limitations.md, not covered: shared prompts"] = para(
         f"Other prompts. Phase A2 ran Phase A's 40 prompts again, and their per-prompt ratios correlate at "
         f"{f4(r_aa)} over the {n_aa} pairs of depth and prompt, so A2 repeats the timing, not the prompts. Phases "
         "H, M, I, K, N, P, Q and R ran the same 100 prompts and Phases G and J the same eight documents; no set was held "
         "out to "
-        "test a depth chosen on them, and the choice follows the mix: on Phase M's prompts code and maths ran "
-        "fastest at depth 5 and brainstorming, creative writing and general questions at depth 2.",
+        "test a depth chosen on them. Which depth was fastest differed by kind of prompt (no test): on Phase M's "
+        "prompts code and maths ran fastest at depth 5 and brainstorming, creative writing and general questions at "
+        "depth 2.",
         initial="- ", indent="  ")
     bk = best_depth_by_kind()
     need([bk[k] for k in ("code", "math")] == [5, 5] and [bk[k] for k in ("brainstorming", "creative_writing",
@@ -2481,18 +2493,19 @@ def texts() -> dict[str, str]:
     geos = [c["geo"] for c in cr.values() if c["geo"] is not None]
     rt = repeat_text()
     need(rt["stock"][0] == 0, "an arm at stock clocks did not repeat its own text")
-    out["docs/limitations.md, not covered: retried runs"] = para(
+    out["docs/limitations.md, not covered: retried runs"] = "\n".join([para(
         "Runs that crashed and ran again. In Phases A to F an arm-run that crashed was discarded whole and run "
         f"again after the last block: {spec_c} of {spec} speculative arm-runs and {base_c} of {base} without "
         f"speculation crashed, and {cr['A']['retried']} of Phase A's {cr['A']['complete']} complete cells and "
         f"{cr['F']['retried']} of Phase F's {cr['F']['complete']} were answered by such a run. The prompts a "
         f"crashed arm-run had answered ran at {f4(min(geos))} to {f4(max(geos))} of its rerun's rate on the same "
         "prompts, by phase (geometric means over requests); a cell with no complete arm-run was left out.",
-        f"With the clock offsets a setting did not always repeat its own text: {rt['offsets'][0]} of "
+        initial="- ", indent="  "), para(
+        f"Repeated text. With the clock offsets a setting did not always repeat its own text: {rt['offsets'][0]} of "
         f"{rt['offsets'][1]:,} requests in Phases A to F, one at a time, differed from their setting's most common "
         f"text for the prompt, and none of {rt['stock'][1]:,} at stock clocks in Phases G to K. The prompt sets "
         "differ, so this does not attribute the difference to the offsets.",
-        initial="- ", indent="  ")
+        initial="- ", indent="  ")])
     est_a, reg_a, unc_a, h_a = a_rule()
     need(reg_a >= 0.98 > unc_a, "Phase A's depth 1 is not near depth 2 at the registered level and slower without it")
     out["docs/phases/a.md, Phase A's rule"] = para(
@@ -2503,9 +2516,7 @@ def texts() -> dict[str, str]:
         f"At one-sided 95 % without the correction the bound would have been {f4(unc_a)}, and the rule would have "
         "chosen depth 2.",
         "The rule limits how often a depth is wrongly called more than 2 % slower, not how often one that is "
-        "slower is kept; Phase E compared its settings with this depth 1, and Phase G kept it for long prompts until "
-        "Phase J moved them to depth 2; thinking off and two and four requests in flight kept it until Phase R moved "
-        "them to depth 2 too.")
+        "slower is kept.")
     figs = sorted({f.name.split("_")[1].upper() for f in (ROOT / "analysis").glob("plot_*.png")})
     need(figs == ["A", "B", "L2", "L3"], "the README's figures are of other phases")
     out["docs/limitations.md, not covered: figures"] = para(
@@ -2526,13 +2537,9 @@ def texts() -> dict[str, str]:
         f"would be {f4(h_a)}, still above 0.98.")
     out["docs/findings.md, the estimator in what it found"] = para(
         "In this section, a ratio of one setting's decode rate to another's, from llama-server with one request at a "
-        "time, is a mean over prompts, each prompt weighing the same. With requests in flight, in Phases P and R, it "
-        "is a mean over blocks of each block's ratio of the servers' rates while they were full, and P's F3 and F4 "
-        "divide it by the same arms' ratio at one in flight over the whole arm-run. Phase B's and L2's figures are "
-        "llama-bench's. "
-        "Ratios of other quantities are not all such means: K's energy ratios average over passes each pass's ratio "
-        "of two arm-runs' energy per token, and G's prompt-time ratios are of mean prompt times over all "
-        "requests. Weighted by tokens, the MTP gains over no speculation of Phases M, I and Q are lower "
+        "time, is a mean over prompts, each prompt weighing the same. With requests in flight it is a ratio of the "
+        "servers' rates while they were full, averaged over blocks. Phase B's and L2's figures are llama-bench's. "
+        "Weighted by tokens, the MTP gains over no speculation of Phases M, I and Q are lower "
         "([estimator](#how-the-measurements-are-made)).")
     fam = re.findall(r"^\| (T\d|F\d): [^|]*\| (\S+) \| (\d+) \|",
                      (ROOT / "analysis" / "p_report_p1_20261218_092059.md").read_text(encoding="utf-8"), re.M)
@@ -2603,7 +2610,8 @@ def texts() -> dict[str, str]:
         f"which it did not measure; at {WORD[d3_slots[1]]}, MTP crashed in Phase D3 and has no ratio.",
         initial="- ", indent="  ")
     out["docs/methods.md, the server"] = para(
-        "**Server.** Each setting ran its own llama-server, pinned to vCPUs 0 to 7 with 8 threads, every layer on "
+        "**Server.** L1, L2, L3 and B used llama-bench. In the other phases each setting ran its own llama-server, "
+        "pinned to vCPUs 0 to 7 with 8 threads, every layer on "
         "the card, flash attention on, the n-gram table copied into process memory (`--load-mode none`; "
         "Qwen3.6's file, in Phase N, has none), one slot, the prompt cache off (`--no-cache-prompt`) and the K/V cache in q8_0 with a context of 16,384 "
         "tokens; in Phases G and J the K/V cache was f16 and the context 114,688 tokens, in Phase D3 the "

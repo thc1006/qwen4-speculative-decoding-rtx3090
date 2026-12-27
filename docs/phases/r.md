@@ -30,24 +30,26 @@ removes its sub-block from that arm's comparisons, so 10 of the 12 comparisons
 in flight use 5 to 7 of the 8. With the removed sub-blocks kept in, no verdict
 changes and no ratio moves by 0.003 or more.
 
-**The new file at depth 2 is the setting at all three conditions**: both files
-at depth 1 were shown more than 2 % slower than it. The new file at depth 1
-was shown no more than 2 % slower than the old one, which the decision did not
-read. Depth 2's gain over no speculation was within 0.003 of Phase P's:
-1.5053, 1.2229 and 1.1855 here, 1.5037, 1.2252 and 1.1873 there.
+The new file at depth 2 is the setting at all three conditions: both files at
+depth 1 were shown more than 2 % slower than it. The new file at depth 1 was
+shown no more than 2 % slower than the old one, which the decision did not
+read. Depth 2's gain over no speculation was within 0.003 of Phase P's
+(1.5037, 1.2252 and 1.1873).
 
-All 9,600 requests counted, none crashed, and the known negative held. With
-thinking off an MTP arm gave the same text as no speculation at only 18 to 20
-of 100 prompts, and with two and four in flight an arm gave a prompt the same
-text in every sub-block at only 0 to 4 of 100, so the rates compare different
-text. The card held at most 21,391 MiB, with four in flight and a context of
-65,536.
+All 9,600 requests counted, none crashed, and the known negative held: with
+thinking off each arm gave each prompt the same text in every sub-block. An
+MTP arm with thinking off gave the same text as no speculation at only 18 to
+20 of 100 prompts, and with two and four in flight an arm gave a prompt the
+same text in every sub-block at only 0 to 4 of 100, so the rates compare
+different text. The card held at most 21,391 MiB, with four in flight and a
+context of 65,536.
 
 These settings are for temperature 0, prompts of Phase H's kind and responses
 of up to 2,048 tokens. Numbers in flight other than one, two and four, and
 thinking off with more than one request in flight, were not measured, and no
 setting is recommended for them.
 
+[Verdicts and caveats](../../PREREGISTRATION.md#phase-r-results-2026-12-27),
 [report](../../analysis/r_report_r1_20261227_091754.md), [raw
 data](../../results/r1_20261227_091754), [load
 pilot](../../results/pilot/rload_20261227_065029).

@@ -28,10 +28,10 @@ Q's; J, K and M ran on a274a3948 with #33778, at stock clocks.
 |---|---|---|
 | speculation | MTP, draft depth 2, greedy drafts, thinking on | 1.43 times the decode rate without speculation, both at the file's default sampling (Q) and with greedy decoding (M), each a mean over prompts. In Q, over all the tokens at the first seed: 126 tok/s without MTP and 169 with, 1.34 times |
 | prompts of 65,536 tokens or more | the same depth, with `-ctk f16 -ctv f16 -c 114688` | decoding 1.45 times as fast at both 65,536 and 113,664 tokens (J). In J, MTP made the prompt take longer, so end to end a request would gain only on a long response, below |
-| thinking off, temperature 0 | the same depth | depth 2: 1.51 times (R) |
-| two or four requests in flight, thinking on, temperature 0 | the same depth, with `--parallel 2 -c 32768` or `--parallel 4 -c 65536` | depth 2: the full server 1.22 and 1.19 times as fast (R) |
+| thinking off, temperature 0 | the same depth | 1.51 times as fast as without speculation (R) |
+| two or four requests in flight, thinking on, temperature 0 | the same depth, with `--parallel 2 -c 32768` or `--parallel 4 -c 65536` | the full server 1.22 and 1.19 times as fast as without speculation (R) |
 | truncated drafts | leave `--spec-draft-p-min` at 0 | every truncated setting 6 to 32 % slower than depth 1 (E) |
-| other speculation | none (tried on MT-Bench's first turns only) | `ngram-cache` 0.73 times; a Qwen3.5-0.8B draft model 0.51; MTP depths 7 and 8 0.88 and 0.84; `ngram-mod` and `ngram-map-k4v` drafted almost nothing (D); repetitive text such as code editing was not tried |
+| other speculation | none (tried on MT-Bench's first turns only) | `ngram-cache` 0.73 times; a Qwen3.5-0.8B draft model 0.51; MTP at depth 7, 0.88, and at depth 8, 0.84; `ngram-mod` and `ngram-map-k4v` drafted almost nothing (D); repetitive text such as code editing was not tried |
 | n-gram table | `--load-mode none`, about 12 GiB of RAM | tg128 134.13 tok/s against 118.19 with the default on-demand reads (L2, llama-bench) |
 | K/V type at long context | f16 | at 131,072 tokens, f16 kept 0.80 of its empty-cache rate, q8_0 0.48 (B, on a274a3948, before #33682 changed q8_0's decode; not compared on 4897f0762) |
 | power limit | 420 W, or 350 W | depth 2 at 350 W: 0.995 of its rate at 420 W, 0.94 of its energy per token, the board's reading alone (K) |
@@ -41,16 +41,14 @@ On prompts of 65,536 tokens or more, with no prompt reused, a request would
 come out ahead end to end only with a response of about 580 tokens or more at
 65,536, or 1,050 or more at 113,664 (computed, not run); at `-c 114688` a
 prompt of 113,664 tokens leaves room for 1,024. J's build lacks #33702, which
-4897f0762 holds and which says prompt processing with MTP is 9 to 10 % slower
-without it; this was not measured again
-([limits](limitations.md#what-these-results-do-not-cover)).
+4897f0762 holds and whose description reports prompt processing 9 to 10 %
+slower with MTP than without before the change, and a smaller gap after it;
+this was not measured again ([limits](limitations.md#what-these-results-do-not-cover)).
 
-Thinking off and requests in flight had the old MTP file at depth 1 as their
-recorded setting until Phase R ran it, the new file at depths 1 and 2 and no
-speculation at stock clocks: at all three conditions both files at depth 1
-were shown more than 2 % slower than the new file at depth 2. Requests in
-flight also changed the text: a response matched the one-at-a-time text in
-every block at only 0 to 2 of 100 prompts (P).
+With thinking off and with two or four requests in flight, depth 1 with either
+MTP layer was shown more than 2 % slower than the new layer at depth 2 (R).
+With requests in flight, with or without MTP, only 0 to 2 of 100 prompts got
+in every block the response they got one at a time (P).
 
 R's two rows are for temperature 0, prompts of Phase H's kind and responses of
 up to 2,048 tokens. Numbers in flight other than one, two and four, and

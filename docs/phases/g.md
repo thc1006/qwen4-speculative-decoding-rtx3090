@@ -32,12 +32,12 @@ its empty-cache rate at 65,536 and 0.8032 at 131,072, or 0.822 interpolated to
 this length.
 
 Depth 2's estimate was above depth 1's at every length, 1.0650 times at 1,024
-and 1.0408 at 113,664. The rule fixed before the run keeps depth 1 for
-requests of 65,536 tokens or more. Depth 1's lower bounds there, 1.2886 and
-1.2687, were above the 1.01 the rule needs. Depth 1 was shown more than 2 %
-slower than depth 2 at 65,536 only, and the switch to depth 2 needs both
-lengths. At 65,536 tokens and above, neither depth 1 nor no speculation
-crashed, 0 of 96 requests each. Phase J, on Qwen's MTP weights of 2026-12-07,
+and 1.0408 at 113,664. By the rule fixed before the run, depth 1 stayed for
+requests of 65,536 tokens or more. Its lower bounds there, 1.2886 and 1.2687,
+were above the 1.01 the rule needs, and the rule moves to depth 2 only if
+depth 1 is shown more than 2 % slower than it at both lengths. That happened
+at 65,536 only. At 65,536 tokens and above, neither depth 1 nor no speculation
+crashed, 0 of 96 requests each. Phase J, with Qwen's MTP layer of 2026-12-07,
 moved these requests to depth 2
 ([J](j.md#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)).
 

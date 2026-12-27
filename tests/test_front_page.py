@@ -251,6 +251,17 @@ class TheRefusals(unittest.TestCase):
     def test_a_page_that_no_longer_says_q_repeats_its_draws(self):
         self.refused("docs/phases/q.md", "repeat the", "do not repeat the", "docs/phases/q.md no longer says")
 
+    def test_a_phase_s_run_in_the_tree(self):
+        real = Path.glob
+
+        def one_run(path, pattern, *args, **kwargs):
+            if path == ROOT and pattern == "results/s1_*":
+                return iter([ROOT / "results" / "s1_20990101_000000"])
+            return real(path, pattern, *args, **kwargs)
+        with mock.patch.object(Path, "glob", one_run), self.assertRaises(SystemExit) as e:
+            FP.facts()
+        self.assertIn("Phase S is not registered and unrun", str(e.exception))
+
     def test_another_count_of_prompts(self):
         self.refused("bench/prompts/h_prompts.jsonl", "\n", " ", "Phase H's prompts are not 100")
 

@@ -6,10 +6,13 @@ Phase B ran llama-bench's tg128 and pp512 with 16,384 to 131,072 tokens
 already in the cache and the K/V cache in q8_0 or f16, in six rounds of random
 order.
 
+The card was overclocked in this phase (+100 MHz graphics, +800 MT/s memory),
+so do not compare its rates with those of Phases G and later.
+
 <a href="../../analysis/plot_b_depth.png">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../analysis/plot_b_depth_dark.png">
-  <img alt="Two line panels, rate kept as the cache fills to 131,072 tokens: tg128 keeps 0.80 with f16, 0.48 with q8_0; pp512 about 0.67 with both. Numbers below." src="../../analysis/plot_b_depth.png">
+  <img alt="Two line panels, rate kept as the cache fills to 131,072 tokens: tg128 keeps 0.80 with f16, 0.48 with q8_0; pp512 0.66 and 0.67. Numbers below." src="../../analysis/plot_b_depth.png">
 </picture>
 </a>
 

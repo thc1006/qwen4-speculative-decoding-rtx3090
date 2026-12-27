@@ -8,6 +8,9 @@ ran the same kinds on Qwen4, on Phase A's prompts and server, each against no
 speculation in the same blocks. The host, build, quantisation, prompts and
 measure differ from qwen3.6's, so only the direction is compared.
 
+The card was overclocked in this phase (+100 MHz graphics, +800 MT/s memory),
+so do not compare its rates with those of Phases G and later.
+
 | setting | qwen3.6 | here, rate against no speculation |
 |---|---|--:|
 | `ngram-cache` | slower | 0.732 |

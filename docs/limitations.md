@@ -29,12 +29,14 @@
   #33778 cherry-picked, in every phase up to K; and upstream `4897f0762`,
   which holds #33778 and #33702, in Phases N, P, Q and R. One quantisation
   name for the measured models, UD-IQ4_XS: Qwen4's file, from Phase M also
-  with the MTP layer of 2026-12-07, and in Phase N Qwen3.6's, whose recipe
-  differs (D1's separate draft model, Qwen3.5-0.8B, was Q8_0).
+  with the MTP layer of 2026-12-07 (the new file; the old file has the earlier
+  layer), and in Phase N Qwen3.6's, whose recipe differs (D1's separate draft
+  model, Qwen3.5-0.8B, was Q8_0).
 - Other work on the host. A shell loop from another project ran through Phases
-  L1 to D3, L1 ran while a session's tool calls and subagents ran, and L2
-  while a code review, file edits, a new worktree, a report script and two
-  commits ran; the
+  L1 to D3 and a second one, left by a review of this work, through A2 and D1
+  to D3; L1 ran while a session's tool calls and subagents ran, and L2 while a
+  code review, file edits, a new worktree, a report script and two commits
+  ran; the
   [appendix](../PREREGISTRATION.md#appendix-2026-12-22-builds-files-and-clock-states-across-phases)
   and the phases' errata give what else ran.
 - MT-Bench's 40 first turns, short English prompts, in Phases A and D to F,
@@ -69,53 +71,54 @@
   and 2 in Phase G and, in Phase J, the old file at depth 1 and the new file
   at depths 1 to 3. Phase B filled the cache to 131,072 tokens with
   llama-bench's random tokens.
-- Responses of one length. Within a response MTP was fastest at the start: in
-  Phase I, over the same responses of 512 tokens or more, tokens 257 to 512
-  ran at 0.9702, 0.9306, 0.9260 and 0.8998 of the rate over tokens 2 to 64 at
-  depths 1 to 4, and at 1.0001 without speculation (each rate pooled over
-  those responses). So a setting whose responses stop sooner, or a set of
-  prompts with shorter responses, shows a larger gain: in Phase M, on the
-  prompts at which every response of a depth and of no speculation ran to 512
-  tokens, the new file ran at 1.2518, 1.3552, 1.3386, 1.3023 and 1.2417 times
-  the rate without speculation at depths 1 to 5, and on the other prompts at
-  1.3203, 1.5279, 1.5863, 1.5920 and 1.5644. Phases M and K do not separate
-  the position in a response from the kind of prompt.
+- Response length. Within a response MTP was fastest at the start: in Phase I,
+  over the same responses of 512 tokens or more, tokens 257 to 512 ran at
+  0.9702, 0.9306, 0.9260 and 0.8998 of the rate over tokens 2 to 64 at depths
+  1 to 4, and at 1.0001 without speculation (each rate pooled over those
+  responses). The gain was also larger on prompts with shorter responses: in
+  Phase M, on the prompts at which every response of a depth and of no
+  speculation ran to 512 tokens, the new file ran at 1.2518, 1.3552, 1.3386,
+  1.3023 and 1.2417 times the rate without speculation at depths 1 to 5, and
+  on the other prompts at 1.3203, 1.5279, 1.5863, 1.5920 and 1.5644. Phases M
+  and K do not separate the position in a response from the kind of prompt.
 - Requests that share a prompt prefix. Every server ran with the prompt cache
   off (`--no-cache-prompt`) and no request reused a cached prompt, so every
   request processed its whole prompt. On those terms, in Phase J the new file
   at depth 2 took 21.68 s a request on average at 65,536 tokens against
-  21.15 s without speculation, and 37.19 s against 35.27 s at 113,664: MTP
-  made the prompt 1.09 and 1.10 times as long, and its faster decoding makes
-  up for that only in responses of about 580 and 1,050 tokens or more, which
-  were not run.
+  21.15 s without speculation, and 37.19 s against 35.27 s at 113,664: with
+  MTP, prompt processing took 1.09 and 1.10 times as long, and its faster
+  decoding makes up for that only in responses of about 580 and 1,050 tokens
+  or more, which were not run.
 - Other prompts. Phase A2 ran Phase A's 40 prompts again, and their per-prompt
   ratios correlate at 0.9998 over the 160 pairs of depth and prompt, so A2
   repeats the timing, not the prompts. Phases H, M, I, K, N, P, Q and R ran
   the same 100 prompts and Phases G and J the same eight documents; no set was
-  held out to test a depth chosen on them, and the choice follows the mix: on
-  Phase M's prompts code and maths ran fastest at depth 5 and brainstorming,
-  creative writing and general questions at depth 2.
+  held out to test a depth chosen on them. Which depth was fastest differed by
+  kind of prompt (no test): on Phase M's prompts code and maths ran fastest at
+  depth 5 and brainstorming, creative writing and general questions at depth
+  2.
 - Runs that crashed and ran again. In Phases A to F an arm-run that crashed
   was discarded whole and run again after the last block: 123 of 432
   speculative arm-runs and 25 of 143 without speculation crashed, and 3 of
   Phase A's 33 complete cells and 20 of Phase F's 86 were answered by such a
   run. The prompts a crashed arm-run had answered ran at 0.9945 to 1.0008 of
   its rerun's rate on the same prompts, by phase (geometric means over
-  requests); a cell with no complete arm-run was left out. With the clock
-  offsets a setting did not always repeat its own text: 67 of 14,800 requests
-  in Phases A to F, one at a time, differed from their setting's most common
-  text for the prompt, and none of 26,352 at stock clocks in Phases G to K.
-  The prompt sets differ, so this does not attribute the difference to the
-  offsets.
+  requests); a cell with no complete arm-run was left out.
+- Repeated text. With the clock offsets a setting did not always repeat its
+  own text: 67 of 14,800 requests in Phases A to F, one at a time, differed
+  from their setting's most common text for the prompt, and none of 26,352 at
+  stock clocks in Phases G to K. The prompt sets differ, so this does not
+  attribute the difference to the offsets.
 - What llama.cpp has found or changed since the builds here; the state of each
   issue and pull request on 2026-12-26 is in [the table](upstream.md#upstream-llamacpp).
   Issue [#25618](https://github.com/ggml-org/llama.cpp/issues/25618) reports
   that greedy output with speculation differs from greedy output without it on
-  quantised models; a comment of 2026-10-27 traces it on CUDA to the
-  matrix-vector kernel summing in another order for one token than for a
-  verification batch, and to flash attention running another kernel. Pull
-  request [#32081](https://github.com/ggml-org/llama.cpp/pull/32081) is an
-  opt-in batch-invariant mode. Issue
+  quantised models; a comment of 2026-10-27, from a GB10 with Qwen3-8B, traces
+  it on CUDA to the matrix-vector kernel summing in another order for one
+  token than for a verification batch, and to flash attention running another
+  kernel. Pull request
+  [#32081](https://github.com/ggml-org/llama.cpp/pull/32081) is an opt-in
+  batch-invariant mode. Issue
   [#34210](https://github.com/ggml-org/llama.cpp/issues/34210) reports that
   MTP's output depends on whether the server has already answered a request;
   every measured request here came after the server's warm-up. A diagnostic
@@ -124,15 +127,16 @@
   rule written before it ran, so whether another order of prompts would change
   Phase Q's MTP figures is not known: they are for the file's order ([Phase
   Q](phases/q.md#q-mtp-at-the-files-default-sampling-on-phase-ns-build)). Pull request
-  [#33702](https://github.com/ggml-org/llama.cpp/pull/33702) says that with
-  MTP on Qwen4-35B-A3B's prompt processing is 9 to 10 % slower and shortens
-  it. It is not in a274a3948 or the #33778 build, so Phase G's and Phase J's
-  end-to-end results were reached without it; it is in 4897f0762, the build of
-  Phases N, P, Q and R, which do not compare prompt processing across builds.
-  Issue [#33673](https://github.com/ggml-org/llama.cpp/issues/33673) reports
-  an illegal memory access under CUDA with MTP at depth 2 or more, first with
-  two slots active and, in later comments, with one. The crashes here had
-  another signature, an Xid 109 while a prompt was processed, all with the
+  [#33702](https://github.com/ggml-org/llama.cpp/pull/33702), whose
+  description reports prompt processing 9 to 10 % slower with MTP than without
+  before the change, and a smaller gap after it, is not in a274a3948 or the
+  #33778 build, so Phase G's and Phase J's end-to-end results were reached
+  without it. It is in 4897f0762, the build of Phases N, P, Q and R, which do
+  not compare prompt processing across builds. Issue
+  [#33673](https://github.com/ggml-org/llama.cpp/issues/33673) reports an
+  illegal memory access under CUDA with MTP at depth 2 or more, first with two
+  slots active and, in later comments, with one. The llama-server crashes here
+  had another signature, an Xid 109 while a prompt was processed, all with the
   clock offsets: with one slot, with and without speculation, and in Phase D3
   also with eight slots with MTP at depths 1 and 2 and with four without
   speculation. Phases P and R, at stock clocks on 4897f0762, ran MTP at depth
@@ -151,9 +155,10 @@
   responses of up to 2,048 tokens. At the file's default sampling it was
   tested with thinking on and one request at a time, on Phase H's 100 prompts
   alone (Phase Q), where neither depth 1 nor depth 3 was shown more than 2 %
-  faster. Thinking off was measured, one request at a time, with the old file
-  at depths 1, 2 and 4 on a274a3948 with MT-Bench's prompts (Phase D2), with
-  the new file at depth 2 alone on 4897f0762 with Phase H's prompts ([Phase
+  faster than depth 2. Thinking off was measured, one request at a time, with
+  the old file at depths 1, 2 and 4 on a274a3948 with MT-Bench's prompts
+  (Phase D2), with the new file at depth 2 alone on 4897f0762 with Phase H's
+  prompts ([Phase
   P](phases/p.md#p-thinking-off-and-requests-in-flight-on-phase-ns-build)), and on the
   same build and prompts with the old file at depth 1 and the new file at
   depths 1 and 2 (Phase R). DFlash2 drafters for Qwen4-35B-A3B, which pull

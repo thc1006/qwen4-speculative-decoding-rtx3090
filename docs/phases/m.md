@@ -52,12 +52,12 @@ A post about the new weights, shared without a link, said that with them depth
 settled. Against depth 2, depth 3 ran at 1.0129, depth 4 at 1.0042 and depth 5
 at 0.9721, and none was shown faster or slower (98.33 %: 0.9963 to 1.0297,
 0.9785 to 1.0306 and 0.9398 to 1.0055); depth 2 did not have the highest
-estimate. Weighted by tokens, depth 4 ran at 0.9755 of depth 2 (95 % bootstrap
-over prompts: 0.9534 to 0.9971) and depth 2 had the highest figure
-([estimator](../methods.md#how-the-measurements-are-made)). unsloth's [page for the
-model](https://unsloth.ai/docs/models/qwen4), last updated 2026-12-08, says
-"Draft depth 2 is the recommended default" and "Depth 3 and 4 were slower than
-depth 2".
+estimate. Weighted by tokens instead, a measure not registered, depth 4 ran at
+0.9755 of depth 2 (95 % bootstrap over prompts: 0.9534 to 0.9971) and depth 2
+had the highest figure ([estimator](../methods.md#how-the-measurements-are-made)).
+unsloth's [page for the model](https://unsloth.ai/docs/models/qwen4), last
+updated 2026-12-08, says "Draft depth 2 is the recommended default" and "Depth
+3 and 4 were slower than depth 2".
 
 unsloth's notes for the new files put the gain at draft positions 2 and 3: on
 one B200 with UD-Q4_K_XL and three draft tokens, the share of steps accepting
@@ -72,41 +72,32 @@ Both comparisons, with the post and with unsloth, rest on one RTX 3090 with
 UD-IQ4_XS, Phase H's 100 prompts, responses of up to 512 tokens, greedy
 decoding with thinking on, and one session.
 
-By kind of prompt (geometric means of per-request ratios, described, not
-judged), the new file's rate against no speculation on code and maths rose at
-every depth from 1 to 5, from 1.3819 and 1.3715 at depth 1 to 1.9254 and
-1.8574 at depth 5. On brainstorming, creative writing and general questions it
-was highest at depth 2, 1.2562, 1.2619 and 1.2657, and fell to 1.0978, 1.0936
-and 1.1066 at depth 5. Depth 3 over depth 2 was 1.1032 on code and 1.0748 on
-maths, and 0.9781, 0.9801 and 0.9589 on those three kinds.
+By kind of prompt (described, not judged), the new file's rate against no
+speculation on code and maths rose with every extra draft depth up to 5. On
+brainstorming, creative writing and general questions it was highest at depth
+2 and fell at each depth beyond.
 
 Described, not judged: the old file's baseline and depths 1 and 2 are Phase
 H's arms, and against Phase H's run of each they ran at 0.9999, 0.9994 and
 0.9999, each 95 % interval containing 1.
 
-Predictions 1, 2, 4, 5 and 8 hit; in prediction 2, the old file's depths 1 and
-2 round to Phase H's 1.30 and 1.39. Prediction 3 missed because depth 1's
-ratio rounds to 1.28, not the 1.29 predicted; depths 2 and 3 were in their
-ranges. Prediction 6 missed because depth 3 was not shown faster than depth 2.
-Prediction 7 missed because the share accepting position 1 fell by 0.028,
-within the 0.03 by which the account holds there, where the smoke test had
-given a fall of 0.077; the account held at all three positions.
+Predictions 1, 2, 4, 5 and 8 held. Three missed: depth 1's gain rounded to
+1.28 against 1.29 predicted, depth 3 was not shown faster than depth 2, and
+position 1's acceptance fell less than predicted.
 
 Later phases use the new file at depth 2, for one request at a time, with
 thinking on, on prompts below 65,536 tokens, on the #33778 build: the new file
 at depth 2 against the old file at depth 2 was 1.0348 (95 %: 1.0282 to
 1.0413), not shown slower. Requests of 65,536 tokens or more, and phases with
 thinking off or requests in flight, stayed on the old file at depth 1 after
-Phase M, because at depth 1 the new head was shown slower, with the guard on
-the old file's side, on these prompts; long prompts, thinking off and requests
-in flight were not measured in Phase M. Phase I's registration was then
-revised, before any measured Phase I data, to run on the new file. Phase J
-later moved requests of 65,536 tokens or more to the new file at depth 2
+Phase M, because at depth 1 the new head was shown slower on these prompts;
+long prompts, thinking off and requests in flight were not measured in Phase
+M. Phase I's registration was then revised, before any measured Phase I data,
+to run on the new file. Phase J later moved requests of 65,536 tokens or more
+to the new file at depth 2
 ([J](j.md#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)). Phase
 R later moved thinking off, and two and four requests in flight, to the new
-file at depth 2 ([report](../../analysis/r_report_r1_20261227_091754.md)). Phases N,
-P, Q and R ran upstream 4897f0762, which holds #33778; of these four, only R
-changed a setting. Both files are kept on disk.
+file at depth 2 ([report](../../analysis/r_report_r1_20261227_091754.md)).
 
 These rates were measured at stock clocks, so they are not comparable with
 Phases A to F. [Verdicts and

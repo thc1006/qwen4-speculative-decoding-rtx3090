@@ -9,6 +9,9 @@ llama-server phases, one setting in one block is a run. The rate compared is
 llama-server's decode rate over each response, not llama-bench's tg128, so it
 is not comparable with L2's 134.13.
 
+The card was overclocked in this phase (+100 MHz graphics, +800 MT/s memory),
+so do not compare its rates with those of Phases G and later.
+
 <a href="../../analysis/plot_a_depth.png">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../analysis/plot_a_depth_dark.png">
@@ -45,10 +48,7 @@ depth 1 ran at 0.965 of depth 2, and its upper bound, 0.983, was just above
 the 0.98 the rule needs. At one-sided 95 % without the correction the bound
 would have been 0.9786, and the rule would have chosen depth 2. The rule
 limits how often a depth is wrongly called more than 2 % slower, not how often
-one that is slower is kept; Phase E compared its settings with this depth 1,
-and Phase G kept it for long prompts until Phase J moved them to depth 2;
-thinking off and two and four requests in flight kept it until Phase R moved
-them to depth 2 too.
+one that is slower is kept.
 
 A2 repeated the phase a day later on the same build and
 gave ratios within 0.001 of these and the same choice. Phase E measured depth 2
