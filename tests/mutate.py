@@ -21375,6 +21375,104 @@ MUTATIONS += [
      _SCTT + 'TheFailures.test_the_runners_own_failure_is_a_reason'),
 ]
 
+# Phase S's judgement
+_SJD = 'analysis/s_judge.py'
+_SJDT = 'tests.test_s_judge.'
+_SDS = 'analysis/s_described.py'
+_SDST = 'tests.test_s_described.'
+_SRP = 'analysis/s_report.py'
+_SRPT = 'tests.test_s_report.'
+_J_ARMS = _SJDT + 'TheData.test_another_arm_or_sub_block_is_refused'
+_J_KN_OUT = _SJDT + 'TheKnownNegative.test_an_arm_it_cannot_judge_is_left_out_with_its_comparisons'
+_J_KN_FAIL = _SJDT + 'TheKnownNegative.test_more_than_one_in_a_hundred_fails_and_withholds_every_verdict'
+_J_CRASH = _SJDT + 'TheDecisions.test_the_crash_rule_is_each_arm_against_its_conditions_baseline'
+_J_FAILING = _SJDT + 'TheDecisions.test_an_arm_failing_the_crash_rule_is_not_eligible_and_its_comparisons_are_not_read'
+_J_GATED = _SJDT + 'TheKnownNegative.test_a_gated_run_gets_no_verdict_and_no_decision'
+_J_COLL = _SJDT + 'TheComparisons.test_a_counted_collapse_removes_its_sub_block_from_the_comparisons_of_its_arm'
+_J_ONE = _SJDT + 'TheComparisons.test_one_in_flight_needs_three_sub_blocks_a_prompt'
+_J_FLIGHT = _SJDT + 'TheComparisons.test_in_flight_needs_four_sub_blocks_counted_for_both_arms'
+_J_LEFT = _SJDT + 'TheComparisons.test_a_failed_rule_leaves_the_prompt_out_of_its_condition_alone'
+_J_NOSCORE = _SJDT + 'ThePredictions.test_nothing_else_is_scored_without_the_known_negative'
+
+MUTATIONS += [
+    ("SJD1 another sub-block than the arm's condition has is judged", _SJD,
+     ' or s not in range(S.SUB_BLOCKS[ARM_OF[a][0]])}', '}', _J_ARMS),
+    ("SJD2 a crash of an arm this phase does not have is passed over", _SJD,
+     'bad += sorted({(c["arm"], None) for c in data["crashes"] if c["arm"] not in ARM_OF}, key=str)', 'pass',
+     _J_ARMS),
+    ("SJD3 a baseline's crash with the kernel log unreadable counts", _SJD,
+     'if ARM_OF[c["arm"]][1] == 0 and not read:', 'if False:', _J_CRASH),
+    ("SJD4 a prefill crash counts in the rule", _SJD,
+     'if c["class"] in ("D", "O"):', 'if True:', _J_CRASH),
+    ("SJD5 every arm is tested against the baseline with thinking on", _SJD,
+     'ref = S.arm(0, cond)', 'ref = S.arm(0, "on")', _J_CRASH),
+    ("SJD6 a baseline's collapse removes a sub-block", _SJD,
+     '"counted": depth > 0 and S.LEVEL[cond] > 1', '"counted": S.LEVEL[cond] > 1', _J_COLL),
+    ("SJD7 a collapse at one in flight removes a sub-block", _SJD,
+     '"counted": depth > 0 and S.LEVEL[cond] > 1', '"counted": depth > 0', _J_COLL),
+    ("SJD8 one sub-block judges a pair in the known negative", _SJD,
+     'if len(texts) < S.MIN_SUB_ONE:', 'if len(texts) < 1:', _J_KN_OUT),
+    ("SJD9 no arm is left out of the known negative", _SJD,
+     '"judged": not_judged <= S.KN_MAX_OUT}', '"judged": True}', _J_KN_OUT),
+    ("SJD10 a left-out arm's pairs are pooled", _SJD,
+     'used = [a for a in arms if arms[a]["judged"]]', 'used = list(arms)', _J_KN_OUT),
+    ("SJD11 the known negative holds whatever differs", _SJD,
+     'holds = differ <= S.KN_SHARE * pairs if used else None', 'holds = True if used else None', _J_KN_FAIL),
+    ("SJD12 a known negative with no arm to judge holds", _SJD,
+     'if used else None\n', 'if used else True\n', _J_NOSCORE),
+    ("SJD13 thinking off keeps a prompt that returned reasoning text", _SJD,
+     'R.passes(a["row"], cond == "off")', 'R.passes(a["row"], False)', _J_LEFT),
+    ("SJD14 a prompt left out is still in its comparisons", _SJD,
+     'one_estimate(data, a, b, gone[cond], LEVEL_OF[family])', 'one_estimate(data, a, b, {}, LEVEL_OF[family])',
+     _J_LEFT),
+    ("SJD15 one sub-block keeps a prompt at one in flight", _SJD,
+     'min_blocks=S.MIN_SUB_ONE,', 'min_blocks=1,', _J_ONE),
+    ("SJD16 any number of prompts may be left out", _SJD,
+     'min_docs=len(order) - S.LEFT_OUT_CAP,', 'min_docs=1,', _J_ONE),
+    ("SJD17 an arm-run without a full-load window is dropped unsaid", _SJD,
+     'if window is None:                          # as', 'if False:                                  # as',
+     _SJDT + 'TheData.test_an_arm_run_in_flight_without_a_full_load_window_is_refused'),
+    ("SJD18 a counted collapse removes nothing", _SJD,
+     'c["subs"] = [s for s in both if s not in c["lost"]]', 'c["subs"] = both', _J_COLL),
+    ("SJD19 a collapse of the second arm removes nothing", _SJD,
+     '(a, s) in held or (b, s) in held', '(a, s) in held', _J_COLL),
+    ("SJD20 two sub-blocks judge a comparison in flight", _SJD,
+     'len(c["subs"]) >= S.MIN_SUB_F else', 'len(c["subs"]) >= 2 else', _J_FLIGHT),
+    ("SJD21 a run without verdicts is judged", _SJD,
+     '            if gated:\n                why = "no verdicts in this run"\n',
+     '            if False:\n                why = "no verdicts in this run"\n', _J_GATED),
+    ("SJD22 an arm failing the crash rule is compared", _SJD,
+     'elif failing & {a, b}:', 'elif False:', _J_FAILING),
+    ("SJD23 an arm left out of the known negative is compared", _SJD, 'elif dropped:', 'elif False:', _J_KN_OUT),
+    ("SJD24 a failing known negative withholds nothing", _SJD,
+     'elif kn["holds"] is not True:', 'elif False:', _J_KN_FAIL),
+    ("SJD25 a comparison not judged keeps its verdict", _SJD,
+     '                c.update(shown=None, eligible=None, within=None)\n', '                pass\n', _J_KN_FAIL),
+    ("SJD26 the decision is not told which depths fail", _SJD,
+     'fail = frozenset(d for d in S.DEPTHS if S.arm(d, cond) in failing)', 'fail = frozenset()', _J_FAILING),
+    ("SJD27 a material problem gates nothing", _SJD,
+     'why_gated = list(why_gated) + [x for x in data["material"] if x not in why_gated]',
+     'why_gated = list(why_gated)', _J_GATED),
+    ("SJD28 a list with a line twice is scored", _SJD,
+     'if any(len(x) != 1 for x in got):', 'if any(len(x) < 1 for x in got):',
+     _SJDT + 'ThePredictions.test_a_list_that_does_not_read_scores_nothing'),
+    ("SJD29 an unscored prediction is scored", _SJD,
+     '"held": None if why else held(),',
+     '"held": None if why == "not predicted" else bool(kn["holds"]) if why else held(),', _J_NOSCORE),
+    ("SJD30 the first prediction is scored with material problems", _SJD,
+     'why = material[0] if material else ("the known negative is not judged" if kn["holds"] is None else None)',
+     'why = "the known negative is not judged" if kn["holds"] is None else None', _J_NOSCORE),
+    ("SJD31 a known negative not judged is scored", _SJD,
+     '("the known negative is not judged" if kn["holds"] is None else None)', '(None)', _J_NOSCORE),
+    ("SJD32 a range of a comparison not judged is scored", _SJD,
+     ('est = None if x["why"] else math.exp(x["m"])', 'x["why"], lambda: NP.in_range(est, *rng),'),
+     ('est = math.exp(x["m"])', 'None, lambda: NP.in_range(est, *rng),'),
+     _SJDT + 'ThePredictions.test_a_comparison_with_a_failing_arm_is_not_scored'),
+    ("SJD33 borne out is scored without a decision", _SJD,
+     'None if x["depth"] is not None else f"no decision at {cond}",', 'None,',
+     _SJDT + 'ThePredictions.test_a_predicted_borne_out_depth_is_scored_where_there_is_a_decision'),
+]
+
 # the registered list, as the source built it: the census holds it against the source's count
 REGISTERED = MUTATIONS
 
