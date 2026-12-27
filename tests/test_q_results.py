@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -60,7 +61,7 @@ class TheHeat(unittest.TestCase):
 
     def test_the_slowdown_counts_are_the_telemetrys(self):
         h = self.heat()
-        self.assertEqual(sorted(h["runs"]), sorted("A A2 D1 D2 D3 E F G H I J K M N P Q".split()))
+        self.assertEqual(sorted(h["runs"]), sorted("A A2 D1 D2 D3 E F G H I J K M N P Q R".split()))
         hw, during, crash, hw_during, qwen36 = {}, {}, {}, 0, 0
         share = arm_below = single_below = 0.0
         for phase in h["runs"]:
@@ -123,16 +124,18 @@ class TheHeat(unittest.TestCase):
 
     def test_the_words_stop_on_other_counts(self):
         h = self.heat()
+        QR.heat_text(h, ("R",))          # the counts as they are pass, so each change below is what stops it
         for change in ({"n_qwen36": 10}, {"hw": {"D2": 1, "E": 2}}, {"during": dict(h["during"], H=1)},
-                       {"hw_during": 1}, {"share": 0.2}, {"single_below": 0.06}, {"crash": dict(h["crash"], D3=0)}):
+                       {"hw_during": 1}, {"share": 0.2}, {"single_below": 0.06}, {"crash": dict(h["crash"], D3=0)},
+                       {"during": dict(h["during"], R=1)}):
             with self.subTest(change=list(change)):
                 err = io.StringIO()
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(err):
-                    QR.heat_text(dict(h, **change))
+                    QR.heat_text(dict(h, **change), ("R",))
 
     def test_the_bounds_are_rounded_up(self):
         h = self.heat()
-        words = QR.heat_text(dict(h, arm_below=0.01401, single_below=0.02))
+        words = QR.heat_text(dict(h, arm_below=0.01401, single_below=0.02), ("R",))
         self.assertIn("no more than 1.5 % below that of its other samples, and single ones up to 2.0 % below", words)
 
 
@@ -273,8 +276,32 @@ class TheRefusals(unittest.TestCase):
                      more=self.doctored(MORE, "Of them 176 gave no answer", "Of them 513 gave no answer"))
 
     def test_a_memory_temperature_that_was_read(self):
-        with mock.patch.object(QR, "vram_runs", lambda: 15):
-            self.refused("15 runs read the memory temperature")
+        with mock.patch.object(QR, "vram_runs", lambda *a: 15):
+            self.refused("15 runs read the memory temperature by 2026-12-25, not 16")
+        with mock.patch.object(QR, "vram_runs", lambda until=None: 16 if until else 18):
+            self.refused("18 runs read the memory temperature, not 17")
+
+    def test_a_memory_temperature_that_failed_another_way(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d) / "results" / "x1_20000101_000000" / "sq1"
+            run.mkdir(parents=True)
+            for value, why in (("unavailable: exit 1: no such device", "did not fail with Errno 22"),
+                               ("71", "read a memory temperature")):
+                (run / "a__rep0.json").write_text(json.dumps({"vram_temp_before": value}), encoding="utf-8")
+                with self.subTest(value=value), mock.patch.object(QR, "ROOT", Path(d)):
+                    with self.assertRaises(SystemExit) as e:
+                        QR.vram_runs.__wrapped__()
+                    self.assertIn(why, str(e.exception))
+
+    def test_the_results_count_the_runs_of_their_date(self):
+        self.assertEqual((QR.vram_runs(QR.DATE), QR.vram_runs()), (16, 17))
+        t = QR.texts(RUN)
+        self.assertIn("in each of the 16 llama-server runs", " ".join(t["PREREGISTRATION.md, the results"].split()))
+        self.assertIn("In all 16 llama-server runs", " ".join(t["PREREGISTRATION.md, the results"].split()))
+        readme_part = " ".join(t["README.md, not covered: memory temperature"].split())
+        self.assertIn("in all 17 of them", readme_part)
+        self.assertIn("In all 17 llama-server runs", readme_part)
+        self.assertIn("and R's.", readme_part)
 
 
 if __name__ == "__main__":

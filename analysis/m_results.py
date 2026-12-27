@@ -594,11 +594,12 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         para(f"Later phases use the {f['later'][0]} file at depth {f['later'][1]}, for {f['later'][2]}: the new file "
              f"at depth 2 against the old file at depth 2 was {sw['ratio']} ({sw_lv} %: {sw['lo']} to {sw['hi']}), "
              "not shown slower.",
-             "Requests of 65,536 tokens or more, and phases with thinking off or requests in flight, stay on the "
-             f"{f['depth1'][0]} file at depth {f['depth1'][1]}, because at depth 1 the new head was shown slower, "
+             "Requests of 65,536 tokens or more, and phases with thinking off or requests in flight, stayed on the "
+             f"{f['depth1'][0]} file at depth {f['depth1'][1]} after Phase M, because at depth 1 the new head was shown slower, "
              "with the guard on the old file's side, on these prompts; long prompts, thinking off and requests in flight were not measured in Phase M.",
              "Phase I's registration was then revised, before any measured Phase I data, to run on the new file.",
              later_j(),
+             DS.r_moved(),
              DS.later_build_sentence(),
              "Both files are kept on disk."),
         para("These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
@@ -621,7 +622,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"Phase A's rule chose depth {f['chosen']}, not shown more than 2 % slower than depth {ref}, which had the "
         "highest estimate.",
         f"Later phases use the {f['later'][0]} file at depth {f['later'][1]} for one request at a time; the depth-1 "
-        f"settings stay on the {f['depth1'][0]} file.",
+        f"settings stayed on the {f['depth1'][0]} file until Phase J moved long requests, and Phase R thinking off and "
+        "two and four requests in flight.",
         f"Whether depths 3 and 4 are slower than 2, as a post about the new weights said, was {f['claim']}.",
         f"Measured at stock clocks. [M]({ANCHOR})", initial="- ", indent="  ")
     out["README.md, the row of phases"] = (
@@ -629,17 +631,17 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"old: {head[1]['ratio']} at depth 1, {head[2]['ratio']} at depth 2, {head[3]['ratio']} at depth 3. Depth "
         f"{f['chosen']} chosen, not shown more than 2 % slower than depth {ref}; later phases use the "
         f"{f['later'][0]} file at depth {f['later'][1]} for one request at a time, the depth-1 settings the "
-        f"{f['depth1'][0]} file at depth {f['depth1'][1]}. |")
+        f"{f['depth1'][0]} file at depth {f['depth1'][1]} until Phases J and R moved them. |")
     by = DS.server_builds()
     up = DS.upstream()["items"]
-    need(all(by[ph] <= {"base", "pr33778"} for ph in DS.PHASES) and by["N"] == by["P"] == {"4897f0762"}
+    need(all(by[ph] <= {"base", "pr33778"} for ph in DS.PHASES) and by["N"] == by["P"] == by["R"] == {"4897f0762"}
          and up["33778"]["in"]["4897f0762"] and up["33702"]["in"]["4897f0762"], "the builds by phase")
     DS.q_facts()                      # Phase Q ran on 4897f0762 too
     need(re.search(r"^### Revision, 2026-12-12, before any Phase I data: new file", (ROOT / "PREREGISTRATION.md")
                    .read_text(encoding="utf-8"), re.M) is not None, "Phase I's revision to the new file")
     out["README.md, not covered: build and weights"] = para(
         "Two llama.cpp commits: `a274a3948`, on its own and, from Phase H, with #33778 cherry-picked, in every "
-        "phase up to K; and upstream `4897f0762`, which holds #33778 and #33702, in Phases N, P and Q.",
+        "phase up to K; and upstream `4897f0762`, which holds #33778 and #33702, in Phases N, P, Q and R.",
         "One quantisation name for the measured models, UD-IQ4_XS: Qwen4's file, from Phase M also with the MTP layer "
         "of 2026-12-07, and in Phase N Qwen3.6's, whose recipe differs (D1's separate draft model, Qwen3.5-0.8B, was "
         "Q8_0).", initial="- ", indent="  ")

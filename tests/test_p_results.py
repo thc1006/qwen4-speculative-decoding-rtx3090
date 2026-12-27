@@ -610,13 +610,15 @@ class TheTexts(unittest.TestCase):
 
     def test_the_paragraph_on_its_limits_keeps_the_settings_that_stand(self):
         # the paragraph the residuals' deviations and the README audit both wrote to ends on both: the link to the
-        # deviations and the settings for thinking off and requests in flight, which stand and were not run
+        # deviations and the settings then for thinking off and requests in flight, which Phase P did not run and
+        # Phase R moved later
         paras = [x for x in readme_p_section(readme()).split("\n\n") if x.startswith("These are statements about")]
         self.assertEqual(len(paras), 1)
         para_ = " ".join(paras[0].split())
-        self.assertIn("stand and were not run here", para_)
-        self.assertIn("list each. No setting changes: the settings for thinking off and requests in flight, the old "
-                      "file at depth 1, stand and were not run here.", para_)
+        self.assertIn("list each. No setting changed with this phase: the settings then for thinking off and requests "
+                      "in flight, the old file at depth 1, were not run here. Phase R later moved thinking off, and two "
+                      "and four requests in flight, to the new file at depth 2 "
+                      "([report](analysis/r_report_r1_20261227_091754.md)).", para_)
 
     def test_each_part_stands_where_it_belongs(self):
         import q_results as QR

@@ -867,8 +867,8 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         f"(unregistered), under the registered {g['run_lo']} to {g['run_hi']} h. Two lines of the report and the",
         "harness's reading of one rule were changed, and five described items added, after the verdicts were printed, and the longer-loop",
         "search is not registered;",
-        f"[the deviations]({DEVIATIONS_ANCHOR}) list each. No setting changes: the settings for thinking off and",
-        "requests in flight, the old file at depth 1, stand and were not run here."))
+        f"[the deviations]({DEVIATIONS_ANCHOR}) list each. No setting changed with this phase: the settings then",
+        "for thinking off and requests in flight, the old file at depth 1, were not run here.", DS.r_moved()))
     sec.append(para(
         "These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
         f"[Verdicts and caveats](PREREGISTRATION.md#phase-p-results-{DATE}),",
@@ -889,8 +889,9 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "prompt processing and the gaps between requests included, and is not the mean over prompts above.",
         "These in-flight verdicts rest on the registered loop detector: reading repeated units of",
         f"up to {CF_UNIT} characters instead of {PP.UNIT_MAX}, none would be judged (unregistered). Phase P ran the",
-        "new file at depth 2 alone; the recorded settings for thinking off and requests in flight, the old file",
-        f"at depth 1, were not run. No setting changes. [P]({ANCHOR})", indent="  ")
+        "new file at depth 2 alone; the settings then recorded for thinking off and requests in flight, the old",
+        "file at depth 1, were not run, and this phase changed none.", DS.r_moved(), f"[P]({ANCHOR})",
+        indent="  ")
     return out
 
 
