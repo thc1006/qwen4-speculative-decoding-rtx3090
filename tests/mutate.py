@@ -18028,7 +18028,7 @@ MUTATIONS += [
     ('BD18 the tree is not stopped as it is found', _OS,
      '    pinned = pin_tree(pid, ino, signal.SIGSTOP if n != signal.SIGKILL else None)',
      '    pinned = pin_tree(pid, ino, None)',
-     _BD + 'TheTreeFreezesWhatItFinds.test_a_process_forking_in_a_loop_leaves_no_child_behind'),
+     _BD + 'TheTreeFreezesWhatItFinds.test_each_process_is_stopped_as_it_is_found_before_it_is_signalled'),
     # the window between a SIGSTOP and the stop is forced through pin_tree's `proc`: a directory the test writes
     ('BD19 the scan does not wait for the stop it sent', _OS,
      '    if sig_found is not None and _sent(fd, sig_found) and sig_found == signal.SIGSTOP:\n        stopped(pid, fd, proc)\n',
