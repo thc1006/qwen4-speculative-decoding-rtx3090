@@ -541,7 +541,7 @@ R_RUN = "r1_20261227_091754"
 # registered, and its report not yet in: a phase's runs enter these statements with its report, when its letter
 # leaves here for RUN_OF. A run of theirs committed before then, a stopped one committed with its cause and run
 # again, changes none of them
-PENDING = ()
+PENDING = ("S",)
 
 
 def pending(run: str) -> bool:

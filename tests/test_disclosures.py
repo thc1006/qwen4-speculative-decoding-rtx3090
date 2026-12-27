@@ -719,6 +719,20 @@ class TheTreeAsCommitted(unittest.TestCase):
                 got = DS.committed_envs()
         self.assertEqual(got, [repo / "results" / "q1_20000101_000000" / "env.txt"])
 
+    def test_phase_s_is_pending_until_its_report(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            g = ["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            subprocess.run([*g, "init", "-q"], check=True)
+            for run in ("r1_20000101_000000", "s1_20000101_000000"):
+                (repo / "results" / run).mkdir(parents=True)
+                (repo / "results" / run / "env.txt").write_text("x\n", encoding="utf-8")
+            subprocess.run([*g, "add", "results"], check=True)
+            subprocess.run([*g, "commit", "-qm", "two runs"], check=True)
+            with mock.patch.object(DS, "ROOT", repo):
+                got = DS.committed_envs()
+        self.assertEqual(got, [repo / "results" / "r1_20000101_000000" / "env.txt"])
+
     def test_a_pending_phases_run_changes_no_statement(self):
         # the tree's results, linked, without the runs of Phase R; then one synthetic run of it: a grades file and a
         # record with a memory-temperature field, which each statement below would read. Each statement is read from
