@@ -20665,6 +20665,61 @@ MUTATIONS += [
      'tests.test_s_predictions.TheRule.test_depth_2_is_confirmed_only_with_both_comparisons_judged'),
 ]
 
+# Phase S's harness: the plan the driver reads (bench/s_plan.py)
+_SLN = 'bench/s_plan.py'
+_SLNB, _SLNF = 'tests.test_s_plan.TheBlocks.', 'tests.test_s_plan.TheFiles.'
+_SLNC, _SLNP = 'tests.test_s_plan.TheConstants.', 'tests.test_s_plan.ThePilot.'
+MUTATIONS += [
+    ("SLN1 an unbalanced square is run", _SLN,
+     '        if got != {"positions": [k], "pairs": [k], "n_pairs": len(names) * (len(names) - 1)}:\n',
+     '        if False:\n',
+     _SLNB + 'test_a_square_that_is_not_balanced_is_refused'),
+    ("SLN2 a square need not be its rows of its four arms", _SLN,
+     '        if len(rows) != S.SUB_BLOCKS[c] or any(sorted(r) != names for r in rows):\n',
+     '        if False:\n',
+     _SLNB + 'test_a_square_that_is_not_balanced_is_refused'),
+    ("SLN3 the first condition's square alone is checked", _SLN,
+     '    for c in S.CONDITIONS:\n', '    for c in S.CONDITIONS[:1]:\n',
+     _SLNB + 'test_a_square_that_is_not_balanced_is_refused'),
+    ("SLN4 the run order is not held to the super-blocks", _SLN,
+     '    got = [(x["super"], x["cond"], x["sub"], x["arms"], x["after"], x["after_cond"]) for x in sched]\n'
+     '    if got != want:\n',
+     '    got = [(x["super"], x["cond"], x["sub"], x["arms"], x["after"], x["after_cond"]) for x in sched]\n'
+     '    if False:\n',
+     _SLNB + 'test_a_run_order_that_is_not_the_registered_one_is_refused'),
+    ("SLN5 the output's run order is not read", _SLN,
+     '    got, want = table(OUTPUT.read_text(encoding="utf-8"), SCHEDULE_HEAD), schedule_rows(sched)\n'
+     '    if got != want:\n',
+     '    got, want = table(OUTPUT.read_text(encoding="utf-8"), SCHEDULE_HEAD), schedule_rows(sched)\n'
+     '    if False:\n',
+     _SLNB + 'test_a_run_order_row_that_differs_is_refused'),
+    ("SLN6 a second schedule table is passed over", _SLN,
+     '    if lines.count(head) != 1:\n', '    if lines.count(head) == 0:\n',
+     _SLNB + 'test_a_table_missing_or_twice_is_refused'),
+    ("SLN7 Phase S's model file is not held to Phase R's new one", _SLN,
+     '    if got != want:\n        raise Refused(f"Phase S\'s section names the model file',
+     '    if False:\n        raise Refused(f"Phase S\'s section names the model file',
+     _SLNF + 'test_a_section_that_names_another_file_or_build_is_refused'),
+    ("SLN8 Phase S's build is not held to Phase N's", _SLN,
+     '    if commit != NP.BUILD_COMMIT:\n', '    if False:\n',
+     _SLNF + 'test_a_section_that_names_another_file_or_build_is_refused'),
+    ("SLN9 Phase R's checks of the file are not made", _SLN,
+     '    rows = RPL.files(text)\n', '    rows = RPL.rows_of(RPL.said(text))\n',
+     _SLNF + 'test_phase_rs_own_checks_of_the_file_hold'),
+    ("SLN10 the old file's splits are given to the driver too", _SLN,
+     '    return [r for r in rows if r[0] in MODELS]\n', '    return rows\n',
+     _SLNF + 'test_the_command_prints_the_new_files_two_splits'),
+    ("SLN11 the depth-2 floor is depth 3's", _SLN,
+     '"FLOOR2": f[2], "FLOOR3": f[3],', '"FLOOR2": f[3], "FLOOR3": f[2],',
+     _SLNC + 'test_the_constants_are_the_registrations_and_the_builds'),
+    ("SLN12 the pilot's prompts are not held to those Phase P's sent", _SLN,
+     '    return RPL.pilot()\n', '    return RPL.PPL.pilot()\n',
+     _SLNP + 'test_the_commands_prompts_are_phase_rs'),
+    ("SLN13 a registration without Phase N's record ends in a traceback", _SLN,
+     '    except (R.Refused, NB.RecordError) as e:\n', '    except (R.Refused,) as e:\n',
+     _SLNF + 'test_the_command_refuses_a_registration_without_phase_ns_record'),
+]
+
 # the registered list, as the source built it: the census holds it against the source's count
 REGISTERED = MUTATIONS
 
