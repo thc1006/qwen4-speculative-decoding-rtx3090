@@ -9654,3 +9654,14 @@ The README's depth 2 is **borne out** at a condition when the rule gives depth 2
 - Tests over all sixteen arms, and each new guard with a mutation in `tests/mutate.py` that the suite kills.
 
 **Not in this phase.** Depths above 3; the earlier file; long prompts, whose depth was chosen on Phase G's and J's documents, which this phase does not replace; prompts from other sources or in other languages; sampling other than temperature 0; numbers in flight other than one, two and four; thinking off above one request in flight; the power limit; the clock offsets; the quality of the text beyond the described grading.
+
+### Phase S's first run, and why it is run again, 2026-12-29
+
+The first run, `results/s1_20261228_122242`, completed. Its measured window ran from 14:48:30 on 2026-12-28, by
+`env.txt`, to 00:49:44 on 2026-12-29, by `RUN_COMPLETE`. At 21:56:06, inside that window, the session that had
+started the run read the output file of its own background task, which held the path of the chain's log, and a
+second later it read that log. The output file is not the chain's log, so the first of the two calls breaks
+"Activity during the run". The run's `ACTIVITY.txt` and `STOPPED.txt` say so, and it gets no verdicts. Neither
+call read a file of the run's directory, so by "Stopped runs and reruns" it is run once more, from the start and
+with the same seed. When this was written, none of the run's result files had been opened and no report of it had
+been printed.
