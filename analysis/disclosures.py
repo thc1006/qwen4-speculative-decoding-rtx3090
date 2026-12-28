@@ -695,8 +695,8 @@ UPSTREAM_ITEMS = (
     (32081, "an opt-in batch-invariant mode"),
     (34210, "MTP's output depends on whether the server has already answered a request"),
     (34213, "resets MTP's pending hidden row for a new sequence, for #34210"),
-    (33702, "MTP's input projection as one product; its description reports prompt processing 9 to 10 % slower "
-            "with MTP than without before the change, and a smaller gap after it"),
+    (33702, "MTP's input projection as one product; its description says that before the change prompt "
+            "processing was 9 to 10 % slower with MTP than without, and that the change narrowed the gap"),
     (33778, "the MTP head normalises its input over the whole residual"),
     (33682, "a q8_0 K/V cache takes the sparse flash-attention decode kernel an f16 cache already took"),
     (33673, "an illegal memory access under CUDA with MTP at depth 2 or more"),
@@ -1412,10 +1412,10 @@ def upstream_texts() -> dict[str, str]:
         "Q's registration tested whether output depends on what the server had answered before; its readings were "
         "uninformative by the rule written before it ran, so whether another order of prompts would change Phase "
         f"Q's MTP figures is not known: they are for the file's order ([Phase Q]({Q_ANCHOR})).",
-        f"Pull request {link(33702)}, whose description reports prompt processing 9 to 10 % slower with MTP than "
-        "without before the change, and a smaller gap after it, is not in a274a3948 or the #33778 build, so Phase "
-        "G's and Phase J's end-to-end results were reached without it. It is in 4897f0762, the build of Phases N, P, "
-        "Q and R, which do not compare prompt processing across builds.",
+        f"Pull request {link(33702)} is not in a274a3948 or the #33778 build, so Phase G's and Phase J's "
+        "end-to-end results were reached without it. Its description says that before the change prompt "
+        "processing was 9 to 10 % slower with MTP than without, and that the change narrowed the gap. It is in "
+        "4897f0762, the build of Phases N, P, Q and R, which do not compare prompt processing across builds.",
         f"Issue {link(33673)} reports an illegal memory access under CUDA with MTP at depth 2 or more, first with "
         "two slots active and, in later comments, with one. The llama-server crashes here had another signature, "
         "an Xid 109 "

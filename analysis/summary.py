@@ -274,7 +274,7 @@ def texts() -> dict:
         ("truncated drafts", "leave `--spec-draft-p-min` at 0",
          f"every truncated setting {f['cut'][0]} to {f['cut'][1]} % slower than depth 1 (E)"),
         ("other speculation", "none (tried on MT-Bench's first turns only)",
-         f"`ngram-cache` {float(f['other']['ngram-cache']):.2f} times; a Qwen3.5-0.8B draft model "
+         f"`ngram-cache` {float(f['other']['ngram-cache']):.2f} times as fast as no speculation; a Qwen3.5-0.8B draft model "
          f"{float(f['other']['spec-ext-n4']):.2f}; MTP at depth 7, "
          f"{float(f['other']['spec-mtpe-n7']):.2f}, and at depth 8, {float(f['other']['spec-mtpe-n8']):.2f}; "
          "`ngram-mod` and "
@@ -322,13 +322,13 @@ def texts() -> dict:
         para("On prompts of 65,536 tokens or more, with no prompt reused, a request would come out ahead end to end only",
              f"with a response of about {f['even'][0]:,.0f} tokens or more at 65,536, or {f['even'][1]:,.0f} or more at",
              "113,664 (computed, not run); at `-c 114688` a prompt of 113,664 tokens leaves room for 1,024. J's",
-             "build lacks #33702, which 4897f0762 holds and whose description reports prompt processing 9 to 10 %",
-             "slower with MTP than without before the change, and a smaller gap after it; this was not measured",
-             "again ([limits](#what-these-results-do-not-cover))."),
+             "build lacks #33702, which 4897f0762 holds. Its description says that before the change prompt",
+             "processing was 9 to 10 % slower with MTP than without, and that the change narrowed the gap. This",
+             "was not measured again ([limits](#what-these-results-do-not-cover))."),
         para("With thinking off and with two or four requests in flight, depth 1 with either MTP layer was shown",
-             "more than 2 % slower than the new layer at depth 2 (R). With requests in flight, with or without MTP,",
-             f"only {f['alike'][0]} to {f['alike'][1]} of 100 prompts got in every block the response they got one",
-             "at a time (P)."),
+             "more than 2 % slower than the new layer at depth 2 (R). With two or four in flight, with or without",
+             f"MTP, only {f['alike'][0]} to {f['alike'][1]} of 100 prompts got the same response in every block as",
+             "they got one at a time (P)."),
         para("R's two rows are for temperature 0, prompts of Phase H's kind and responses of up to 2,048 tokens.",
              "Numbers in flight other than one, two and four, and thinking off with more than one request in",
              "flight, were not measured, and nothing is recommended for them. The command sets no temperature, so",

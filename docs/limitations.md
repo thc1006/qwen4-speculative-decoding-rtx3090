@@ -127,12 +127,12 @@
   rule written before it ran, so whether another order of prompts would change
   Phase Q's MTP figures is not known: they are for the file's order ([Phase
   Q](phases/q.md#q-mtp-at-the-files-default-sampling-on-phase-ns-build)). Pull request
-  [#33702](https://github.com/ggml-org/llama.cpp/pull/33702), whose
-  description reports prompt processing 9 to 10 % slower with MTP than without
-  before the change, and a smaller gap after it, is not in a274a3948 or the
-  #33778 build, so Phase G's and Phase J's end-to-end results were reached
-  without it. It is in 4897f0762, the build of Phases N, P, Q and R, which do
-  not compare prompt processing across builds. Issue
+  [#33702](https://github.com/ggml-org/llama.cpp/pull/33702) is not in
+  a274a3948 or the #33778 build, so Phase G's and Phase J's end-to-end results
+  were reached without it. Its description says that before the change prompt
+  processing was 9 to 10 % slower with MTP than without, and that the change
+  narrowed the gap. It is in 4897f0762, the build of Phases N, P, Q and R,
+  which do not compare prompt processing across builds. Issue
   [#33673](https://github.com/ggml-org/llama.cpp/issues/33673) reports an
   illegal memory access under CUDA with MTP at depth 2 or more, first with two
   slots active and, in later comments, with one. The llama-server crashes here

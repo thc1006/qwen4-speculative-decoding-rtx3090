@@ -18413,8 +18413,8 @@ _RA_D = 'tests.test_disclosures.'
 _RA = [
     ("RA1 the #33702 limit says 4897f0762 lacks it",
      'docs/limitations.md',
-     'without it. It is in 4897f0762, the build',
-     'without it. It is not in 4897f0762, the build',
+     'narrowed the gap. It is in 4897f0762, the build',
+     'narrowed the gap. It is not in 4897f0762, the build',
      _RA_D + 'TheTexts.test_each_part_stands_once_where_it_belongs'),
     ("RA2 the #33702 builds are not checked", 'analysis/disclosures.py',
      '    need(i702["in"] == {"a274a3948": False, "pr33778": False, "4897f0762": True}, "#33702\'s builds")',

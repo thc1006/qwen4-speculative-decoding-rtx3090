@@ -16,7 +16,7 @@ that day, which is in the record's git history.
 | pull request [#32081](https://github.com/ggml-org/llama.cpp/pull/32081) | an opt-in batch-invariant mode | open, a draft | no | no | no |
 | issue [#34210](https://github.com/ggml-org/llama.cpp/issues/34210) | MTP's output depends on whether the server has already answered a request | open | – | – | – |
 | pull request [#34213](https://github.com/ggml-org/llama.cpp/pull/34213) | resets MTP's pending hidden row for a new sequence, for #34210 | open | no | no | no |
-| pull request [#33702](https://github.com/ggml-org/llama.cpp/pull/33702) | MTP's input projection as one product; its description reports prompt processing 9 to 10 % slower with MTP than without before the change, and a smaller gap after it | merged 2026-12-05 | no | no | yes |
+| pull request [#33702](https://github.com/ggml-org/llama.cpp/pull/33702) | MTP's input projection as one product; its description says that before the change prompt processing was 9 to 10 % slower with MTP than without, and that the change narrowed the gap | merged 2026-12-05 | no | no | yes |
 | pull request [#33778](https://github.com/ggml-org/llama.cpp/pull/33778) | the MTP head normalises its input over the whole residual | merged 2026-12-05 | no | cherry-picked | yes |
 | pull request [#33682](https://github.com/ggml-org/llama.cpp/pull/33682) | a q8_0 K/V cache takes the sparse flash-attention decode kernel an f16 cache already took | merged 2026-12-08 | no | no | yes |
 | issue [#33673](https://github.com/ggml-org/llama.cpp/issues/33673) | an illegal memory access under CUDA with MTP at depth 2 or more | open | – | – | – |

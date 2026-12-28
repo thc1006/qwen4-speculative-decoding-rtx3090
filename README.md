@@ -16,7 +16,8 @@ memory). Phases G, H, M, I, J, K, N, P, Q and R ran at stock clocks. Do not
 compare rates across the two groups.
 
 **Status, 2026-12-27:** phases L1 to L3, A, its replication A2, B, D, E, F, G,
-H, M, I, J, K, N, P, Q and R have run. Phase S is registered and has not run.
+H, M, I, J, K, N, P, Q and R have run. Phase S was registered on 2026-12-28
+and has not run.
 
 ## What it found
 
@@ -71,9 +72,9 @@ not across questions or phases.
   if its response is at least about 580 tokens at the first length or 1,050 at
   the second. `-c 114688` leaves room for 1,024 after the longer prompt. Phase
   J's build lacks llama.cpp
-  [#33702](https://github.com/ggml-org/llama.cpp/pull/33702), whose
-  description reports prompt processing 9 to 10 % slower with MTP than without
-  before the change, and a smaller gap after it; these figures were not
+  [#33702](https://github.com/ggml-org/llama.cpp/pull/33702). Its description
+  says that before the change prompt processing was 9 to 10 % slower with MTP
+  than without, and that the change narrowed the gap. These figures were not
   measured again. [J](docs/phases/j.md)
 - **Qwen4's file decoded slower than Qwen3.6's** on one build, at 0.76 of
   Qwen3.6's rate without speculation and 0.72 with MTP at depth 2. The two
