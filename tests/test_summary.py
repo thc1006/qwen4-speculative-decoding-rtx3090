@@ -1,4 +1,5 @@
-"""analysis/summary.py, the README's "What to run": the block stands once, before "What it found"; its command is
+"""analysis/summary.py, "What to run": the block is docs/settings.md, its words stand once before "What it
+found" in docs/findings.md, and the front page's command is its command; the command is
 a command a run used; its figures agree with the records, read another way, and with the phases' own sections;
 and it stops on data its sentences do not fit."""
 from __future__ import annotations
@@ -17,25 +18,26 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 
 import summary as S  # noqa: E402
+from tests import documents as DOC  # noqa: E402
 
 Q_DIR = ROOT / "results" / "q1_20261224_162816"
 
 
-def readme() -> str:
-    return (ROOT / "README.md").read_text(encoding="utf-8")
-
-
 def outside_the_block() -> str:
-    text = readme()
-    start = text.index("\n## What to run\n")
-    return text[:start] + text[text.index("\n## What it found\n"):]
+    """Every document but the block's: the phases' own sections and the pages beside them. The front page is left
+    out, since its "What to run" is this script's too."""
+    return "".join(DOC.framed(n) for n in DOC.DOCS if n != "docs/settings.md")
+
+
+def part(key: str) -> str:
+    try:
+        return S.texts()[key]
+    except SystemExit as e:  # unittest counts SystemExit as an error, not a failure
+        raise AssertionError(str(e)) from None
 
 
 def block() -> str:
-    try:
-        return S.texts()["README.md, what to run"]
-    except SystemExit as e:  # unittest counts SystemExit as an error, not a failure
-        raise AssertionError(str(e)) from None
+    return part("docs/settings.md, what to run")
 
 
 def command(text: str) -> list:
@@ -58,15 +60,23 @@ def q_records() -> list:
 class TheBlock(unittest.TestCase):
 
     def test_it_stands_once_before_what_it_found(self):
-        text, found = readme(), block()
-        self.assertEqual(text.count(found), 1)
-        self.assertIn("\n\n" + found + "\n\n## What it found\n", text)
+        found, words = block(), part("docs/findings.md, the words used")
+        self.assertEqual(DOC.read("docs/settings.md"), found + "\n")
+        self.assertEqual((DOC.everywhere().count(found), DOC.everywhere().count(words)), (1, 1))
+        self.assertIn("\n\n" + words + "\n\n## What it found\n", DOC.read("docs/findings.md"))
+
+    def test_the_front_pages_command_is_the_blocks(self):
+        front = DOC.read("README.md")
+        here = front[front.index("\n## What to run\n"):front.index("\n## The crashes\n")]
+        self.assertEqual(command(here), command(block()))
 
     def test_the_script_prints_it(self):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "summary.py")], cwd=ROOT, capture_output=True,
                            timeout=600, text=True)
         self.assertEqual(p.returncode, 0, p.stderr[-400:])
-        self.assertEqual(p.stdout, f"<!-- README.md, what to run -->\n{block()}\n\n")
+        self.assertEqual(p.stdout, f"<!-- docs/settings.md, what to run -->\n{block()}\n\n"
+                                   f"<!-- docs/findings.md, the words used -->\n"
+                                   f"{part('docs/findings.md, the words used')}\n\n")
 
     def test_the_command_is_one_a_run_used(self):
         argv = next(r for r in q_records() if r["arm"] == "spec-mtpe-n2-u4897f07-mtp1207-t1")["argv"]
@@ -105,13 +115,13 @@ class TheBlock(unittest.TestCase):
         self.assertIn(f"a context of 65,536, {peaks[2]:,}.", " ".join(block().split()))
 
     def test_its_figures_stand_in_the_phases_own_sections(self):
-        # the summary reads each figure from a report; the README's sections, written by other code or by hand,
+        # the summary reads each figure from a report; the documents' sections, written by other code or by hand,
         # give the same figures, to more places where the summary rounds
         rest, found = outside_the_block(), block()
-        for said, there in (("1.51 times (R)", "1.5053"),
-                            ("1.22 and 1.19 times as fast (R)", "1.2229 and 1.1855"),
+        for said, there in (("1.51 times as fast as without speculation (R)", "1.5053"),
+                            ("1.22 and 1.19 times as fast as without speculation (R)", "1.2229 and 1.1855"),
                             ("6 to 32 % slower than depth 1 (E)", "by 6 to 32 %"),
-                            ("MTP depths 7 and 8 0.88 and 0.84", "0.88 and 0.84"),
+                            ("MTP at depth 7, 0.88, and at depth 8, 0.84", "0.88 and 0.84"),
                             ("134.13 tok/s against 118.19", "134.13 tok/s against 118.19"),
                             ("f16 kept 0.80 of its empty-cache rate, q8_0 0.48", "0.80 of its"),
                             ("44 of 821 requests crashed", "44 of")):

@@ -1,7 +1,7 @@
 """Phase P's results as the documents state them.
 
-Prints PREREGISTRATION.md's "### Phase P results" subsection and the README's
-Phase P parts (its section, its row in the table of phases and its item in
+Prints PREREGISTRATION.md's "### Phase P results" subsection and Phase P's
+parts of the documents (its page, its row in the table of phases and its item in
 "What it found"), from three sources: the run's committed report
 (analysis/p_report_<run>.md, which analysis/p_report.py reproduces byte for
 byte from the run's directory), the run's own files (its records, env.txt,
@@ -45,10 +45,11 @@ import disclosures as DS  # noqa: E402
 import n_predictions as NP  # noqa: E402
 import p_predictions as PP  # noqa: E402
 import p_report as PR  # noqa: E402
+import layout as LY  # noqa: E402
 
 DATE = "2026-12-18"
 RESULTS = "### Phase P results, "
-README_HEADING = "### P: thinking off, and requests in flight, on Phase N's build"
+README_HEADING = "# P: thinking off, and requests in flight, on Phase N's build"
 ANCHOR = "#p-thinking-off-and-requests-in-flight-on-phase-ns-build"
 FIRST_PILOT = "results/pilot/pload_20261218_040141"     # refused by the control's argv reading (PR #70)
 PILOT = "results/pilot/pload_20261218_080049"           # the pilot the run names
@@ -840,15 +841,23 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "on and with thinking off, and two and four requests in flight with thinking on, each slot keeping 16,384",
         f"tokens. Phase H's 100 prompts, streamed, responses of up to {n(PP.CAP)} tokens, eight blocks, at stock",
         "clocks and 420 W. It was registered to change no setting."))
+    need(len(f["same"]) == 4 and all(a.endswith(("-c2", "-c4")) for a in f["same"]),
+         "the arms in flight whose text is compared are not the four")
     sec.append(para(
-        f"All {n(int(counted))} requests counted, none crashed, and the known negative held. One request at a",
-        f"time, depth 2 decoded {t1['m']} times as fast as no speculation with thinking off (T1) and {t2['m']} with",
-        f"thinking on (T2); the gain with thinking off was {t3['m']} times the gain with thinking on, larger (T3).",
-        "T3 compares two gains, each over its own state's text, and thinking off's text was shorter.",
-        f"In the rate while the server was full, depth 2 was {f1['m']} times as fast at two in flight (F1) and",
-        f"{f2['m']} at four (F2); against the gain at one in flight, {gain_one:.4f} read over the whole arm-run, prompt",
-        f"processing and the gaps between requests included, that is {f3['m']} at two (F3) and {f4['m']} at four",
-        "(F4), smaller. Every prediction scored was correct."))
+        f"All {n(int(counted))} requests counted, none crashed, and the known negative held: every arm at one in",
+        "flight gave each prompt the same text in every block. One request at a time, depth 2 decoded",
+        f"{t1['m']} times as fast as no speculation with thinking off (T1) and {t2['m']} with thinking on (T2); the",
+        f"gain with thinking off was {t3['m']} times the gain with thinking on, larger (T3). These three are over",
+        f"{t1['prompts']} of the prompts; {len(lo)} that ended under 32 tokens with thinking off are left out. T3",
+        "compares two gains, each over its own state's text, and thinking off's text was shorter."))
+    sec.append(para(
+        f"With two and four requests in flight the server, while full, ran {f1['m']} and {f2['m']} times as fast "
+        "with MTP as without",
+        "(F1, F2). The gain with one request in flight, read over the whole arm-run so that prompt processing and",
+        f"the gaps between requests count, was {gain_one:.4f}. The gains at two and four are {f3['m']} and {f4['m']}",
+        f"of it (F3, F4), smaller. With two or four in flight, only {min(f['same'].values())} to",
+        f"{max(f['same'].values())} of the 100 prompts got in every block the text the same setting gave one at a",
+        "time, so F3 and F4 compare different text. Every scored prediction held."))
     sec.append(para(
         "These are statements about the new file at depth 2 on this build. No crash in",
         f"{n(r['mtp_n'])} requests of the MTP arms rules out at 95 % only a per-request rate above {bd[r['mtp_n']]}",
@@ -873,26 +882,24 @@ def texts(run: Path, rep: str | None = None, rf: dict | None = None, cf: dict | 
         "These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
         f"[Verdicts and caveats](PREREGISTRATION.md#phase-p-results-{DATE}),",
         f"[report](analysis/p_report_{run.name}.md), [raw data](results/{run.name})."))
-    out["README.md, the Phase P section"] = "\n\n".join(sec)
-    out["README.md, the row of phases"] = (
+    out["docs/phases/p.md, the Phase P section"] = "\n\n".join(sec)
+    out["docs/phases/README.md, the row of phases"] = (
         f"| [P]({ANCHOR}) | What does MTP's gain at depth 2 become with thinking off, and with two and four requests "
         f"in flight? | Larger with thinking off: {t1['m']} against {t2['m']} with thinking on, a ratio of {t3['m']}, "
         "each gain over its own state's text. "
         f"With requests in flight depth 2 stays faster, {f1['m']} at two and {f2['m']} at four while the server is "
         f"full; those gains are {f3['m']} and {f4['m']} of the gain at one, {gain_one:.4f}, which is read over the "
         "whole arm-run. The new file at depth 2 on Phase N's build; no setting changes. |")
-    out["README.md, what it found"] = para(
+    out["docs/findings.md, what it found"] = para(
         "- **MTP at depth 2 gained more with thinking off and less with requests in flight.** One request at a",
         f"time, {t1['m']} times no speculation with thinking off and {t2['m']} with it on, each over its own text.",
         f"At two and four in flight, the full server ran {f1['m']} and {f2['m']} times as fast with MTP: that is",
         f"{f3['m']} and {f4['m']} of the gain at one in flight, {gain_one:.4f}, which is read over the whole arm-run,",
         "prompt processing and the gaps between requests included, and is not the mean over prompts above.",
         "These in-flight verdicts rest on the registered loop detector: reading repeated units of",
-        f"up to {CF_UNIT} characters instead of {PP.UNIT_MAX}, none would be judged (unregistered). Phase P ran the",
-        "new file at depth 2 alone; the settings then recorded for thinking off and requests in flight, the old",
-        "file at depth 1, were not run, and this phase changed none.", DS.r_moved(), f"[P]({ANCHOR})",
+        f"up to {CF_UNIT} characters instead of {PP.UNIT_MAX}, none would be judged (unregistered).", f"[P]({ANCHOR})",
         indent="  ")
-    return out
+    return LY.place(out)
 
 
 @functools.lru_cache(maxsize=None)

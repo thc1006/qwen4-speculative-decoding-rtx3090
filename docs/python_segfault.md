@@ -46,5 +46,5 @@ the registered levels and four other batch sizes; two mutations in
 `tests/mutate.py` (`SEGV`) are caught by it. Nothing the function returns
 changed, so no manifest, prompt file or planning figure changed.
 
-Whether the crashes stop is to be seen in later suite runs; this file is to
-record it.
+The preflight suites of J1, K1, N1, P1, Q1 and R1, run after the change, all
+passed.

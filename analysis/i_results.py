@@ -1,7 +1,7 @@
 """Phase I's results as the documents state them.
 
-Prints PREREGISTRATION.md's "### Phase I results" subsection, the README's
-Phase I section and every other README part that names Phase I alone, and
+Prints PREREGISTRATION.md's "### Phase I results" subsection, Phase I's
+page under docs/phases/ and every other part of the documents that names Phase I alone, and
 docs/xid_findings.md's Phase I paragraph, from three sources: the run's
 committed report (analysis/i_report_<run>.md, which analysis/i_report.py
 reproduces byte for byte from the run's directory), the run's own files, and
@@ -11,7 +11,7 @@ where a sentence's shape assumes a direction, an order or a verdict, the script
 checks the figures against it and stops when they do not fit, rather than print
 a sentence the data do not support.
 
-The README parts that list the phases run at stock clocks, or their crashes,
+The parts that list the phases run at stock clocks, or their crashes,
 name Phase I with the earlier phases and Phase J; analysis/j_results.py prints
 them, this script the parts that name Phase I alone, and analysis/m_results.py
 those that name Phase M alone.
@@ -32,12 +32,13 @@ from pathlib import Path
 
 import disclosures as DS
 import m_results as MR
+import layout as LY
 
 ROOT = Path(__file__).resolve().parents[1]
 DATE = "2026-12-12"
 RESULTS = "### Phase I results, "
 REVISION = "### Revision, 2026-12-12, "
-README_HEADING = "### I: MTP depth on responses of up to 2,048 tokens"
+README_HEADING = "# I: MTP depth on responses of up to 2,048 tokens"
 ANCHOR = "#i-mtp-depth-on-responses-of-up-to-2048-tokens"
 M_REPORT = ROOT / "analysis" / "m_report_m1_20261210_164550.md"
 M_RUN = ROOT / "results" / "m1_20261210_164550"
@@ -685,14 +686,17 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
 
     # -- the README's Phase I section
     table = "\n".join(
-        [f"| depth | against no speculation ({pc_lv} %) | depth 2 against it, the 100 prompts ({ch_lv} %) | depth 2 "
-         f"against it, the long set ({ch_lv} %) | tokens a step in windows 1, 2 and 3 |", "|---|---|---|---|---|"]
+        [f"| depth | against no speculation ({pc_lv} %) | depth 2 over this row's depth, the 100 prompts ({ch_lv} %) "
+         f"| depth 2 over this row's depth, the long set ({ch_lv} %) | tokens a step in windows 1, 2 and 3 |",
+         "|---|---|---|---|---|"]
         + [" | ".join([f"| {n}", pos[n]["ratio"]]
                       + ([f"{ch[(n, s)]['ratio']} ({ch[(n, s)]['lo']} to {ch[(n, s)]['hi']})" for s in ("all", "long")]
                          if n != 2 else ["not compared", "not compared"])
                       + [", ".join(win[arm(n)][w]["tps"] for w in (1, 2, 3))]) + " |" for n in DEPTHS])
     iw, iw4 = DS.i_within(3), DS.i_within(4)
     tsame = DS.i_tps_same()
+    need(all(x["change"][1] <= 1 <= x["change"][2] for x in (iw, iw4)),
+         "depth 2 over depth 3 or 4 is shown to change from window 1 to window 2")
     sec = [
         README_HEADING,
         para("Phases H and M cut every response at 512 tokens.",
@@ -713,22 +717,16 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         para(q1_line,
              f"Most responses stopped well before 2,048 tokens: only {min(n1024)} to {max(n1024)} of each arm's "
              f"{r['prompts'] * r['blocks']} reached 1,024 tokens, and {min(n2048)} to {max(n2048)} reached 2,048.",
-             f"Depth 2's one-sided upper bounds against depths 1, 3 and 4 were "
-             f"{listed([ch[(d, 'all')]['hi'] for d in ALTS])} over the 100 prompts and "
-             f"{listed([ch[(d, 'long')]['hi'] for d in ALTS])} over the long set, each above {q1_bound}.",
              f"Depth {best} had the highest estimate against no speculation, {pos[best]['ratio']}, and depth 2 ran at "
              f"{ch[(best, 'all')]['ratio']} of it; over the long set depth 2's estimate was above each "
              "alternative's.", d2_line),
-        para(f"In window 2 MTP's gain over no speculation, against the same responses' window 1, was "
-             f"{listed([wd[(n, 2)]['ratio'] for n in DEPTHS])} at depths 1 to 4, over the "
-             f"{min(w2n)} to {max(w2n)} prompts whose responses reached 1,024 tokens in enough blocks, and no fall "
-             f"or rise was shown at any depth ({wd[(1, 2)]['level']}\x00%: "
-             f"{listed([wd[(n, 2)]['lo'] + ' to ' + wd[(n, 2)]['hi'] for n in DEPTHS])}).",
-             f"At depths 3 and 4 those intervals do not exclude a fall of {fall[3]} and {fall[4]} %.",
-             f"Window 3 could not be judged: {min(w3n)} to {max(w3n)} prompts reached 2,048 tokens in enough "
-             f"blocks, and a window needs {g['min_window']}.",
-             "So the question of how MTP's gain runs past 512 tokens was answered only up to 1,024 tokens, and only "
-             "on the prompts that ran that long; that is what Phase H's prompts give."),
+        para(f"In tokens 513 to 1,024, MTP's gain was {min((wd[(n, 2)]['ratio'] for n in DEPTHS), key=float)} to "
+             f"{max((wd[(n, 2)]['ratio'] for n in DEPTHS), key=float)} times its gain in the first 512, and no change "
+             "was shown at any depth.",
+             f"Only {min(w2n)} to {max(w2n)} prompts ran that far in enough blocks, and at depths 3 and 4 the "
+             f"intervals still allow a fall of {fall[3]} and {fall[4]} %.",
+             f"Tokens 1,025 to 2,048 were not judged: {min(w3n)} to {max(w3n)} prompts got that far in enough "
+             f"blocks, and a window needs {g['min_window']}."),
         para("On the first 512 tokens Phase M's verdicts recur: each depth faster than no speculation and "
              "eligible, depth 1 more than 2 % slower than depth 3 and depths 2 and 4 not.",
              f"Against Phase M's run, window 1 differed at depths 3 and 4, at {md[3]['ratio']} and {md[4]['ratio']} "
@@ -736,68 +734,51 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              "The registration expected this most likely at depths 3 and 4: the step that generates token 512 can "
              "add up to the depth's tokens to window 1, while Phase M's server shortened its drafts near the cap; "
              "the session and streaming could also cause it, and this run does not separate them."),
-        para("Described, not judged: tokens a step and rates fell after window 1 at every depth, and more at the "
-             "deeper depths.",
-             "At depth 2, tokens a step went from "
-             f"{win[arm(2)][1]['tps']} in window 1 to {win[arm(2)][2]['tps']} and {win[arm(2)][3]['tps']}, and at "
-             f"depth 4 from {win[arm(4)][1]['tps']} to {win[arm(4)][2]['tps']} and {win[arm(4)][3]['tps']}.",
-             "Against depths 3 and 4, depth 2 ran at "
-             f"{q1w[3][1][0]} and {q1w[4][1][0]} in window 1, {q1w[3][2][0]} and {q1w[4][2][0]} in window 2 and "
-             f"{q1w[3][3][0]} and {q1w[4][3][0]} in window 3 (geometric means of ratios over request pairs).",
-             "These compare different requests: window 1 holds every response, windows 2 and 3 only the "
-             f"{min(n1024)} to {max(n1024)} and {min(n2048)} to {max(n2048)} of each arm's "
-             f"{r['prompts'] * r['blocks']} that ran that far, so the change is confounded with the kind of prompt, "
-             "as the registration says.",
-             f"On the {iw['prompts']} prompts at which depths 2 and 3 both reached 1,024 tokens in every block, "
-             f"depth 2 against depth 3 was {DS.f4(iw['w1'][0])} in window 1 and {DS.f4(iw['w2'][0])} in window 2, a "
-             f"change of {DS.f4(iw['change'][0])} (95\x00%: {DS.f4(iw['change'][1])} to {DS.f4(iw['change'][2])}), and "
-             f"on the {iw4['prompts']} at which depths 2 and 4 did, depth 2 against depth 4 was "
-             f"{DS.f4(iw4['w1'][0])} and {DS.f4(iw4['w2'][0])}, a change of {DS.f4(iw4['change'][0])} (95\x00%: "
-             f"{DS.f4(iw4['change'][1])} to {DS.f4(iw4['change'][2])}); within the same responses, those question 2 "
-             f"read, tokens a step in window 2 were {listed([DS.f4(tsame[n][0]) for n in DEPTHS])} of window 1's at "
-             f"depths 1 to 4, each the ratio of two means over those responses "
+        para("Described, not judged: tokens a step and rates fell after the first window at every depth, more at "
+             "the deeper ones.",
+             "The later windows hold only the longer responses, so this mixes position with kind of prompt.",
+             "On the prompts where both depths reached 1,024 tokens in every block, depth 2 over depth 3, and over "
+             f"depth 4, was not shown to change from window 1 to window 2 (changes of {DS.f4(iw['change'][0])} and "
+             f"{DS.f4(iw4['change'][0])}, both 95\x00% intervals containing 1).",
+             "Within the same responses, tokens a step in window 2 were "
+             f"{DS.f4(min(tsame[n][0] for n in DEPTHS))} to {DS.f4(max(tsame[n][0] for n in DEPTHS))} of window 1's "
+             "at depths 1 to 4, each the ratio of two means over those responses "
              f"([erratum](PREREGISTRATION.md#erratum-to-phase-is-results-what-the-windows-compare-{DS.ERRATA_DATE}))."),
         para(f"By kind of prompt (geometric means of per-request ratios, described, not judged), {by_kind(False)}."),
         para("Weighted by tokens (described, not judged), depths 1 to 4 ran at "
              f"{listed([f['weighted'][(arm(n), BASE)] for n in DEPTHS])} of no speculation.",
              f"In decode windows the card drew {pw[BASE][1]} W without speculation and {min(mtp_w)} to "
              f"{max(mtp_w)} W with it (described)."),
-        para(f"Predictions {listed(hits)} hit.",
+        para(f"Predictions {listed(hits)} held and 5 was not scored.",
              f"Prediction 3 missed because {WORDS[len(p3_miss)]} of its ten figures rounded 0.01 above their "
-             "ranges: " + listed([f"{name} at {x}" for name, x, _, _ in p3_miss]) + ".",
-             "Prediction 5 was not scored, since window 3 was not judged.",
-             f"Prediction 6 missed because window 1's ratios rounded to {listed(p6x)}, 0.01 above Phase M's at "
-             f"every depth, and differed from Phase M's at depths {listed([str(n) for n in differ])}."),
+             "ranges, and 6 because the first window's ratios came out slightly above Phase M's and differed from "
+             f"them at depths {listed([str(n) for n in differ])}."),
         para(f"Later phases keep the {f['later'][1]} file at depth {f['later'][2]}, for {f['later'][3]}, on the "
              f"{f['later'][0]} build; {f['later'][4]}.",
              "Requests of 65,536 tokens or more, and phases with thinking off or requests in flight, stayed on the "
              f"{f['others'][0]} file at depth {f['others'][1]}, as Phase M decided; this run did not measure them.",
              MR.later_j(),
-             DS.r_moved(),
-             "Questions 2 and 3 change nothing.",
-             DS.later_build_sentence()),
+             DS.r_moved()),
         para("These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
              f"[Verdicts and caveats](PREREGISTRATION.md#phase-i-results-{DATE}),",
              f"[report](analysis/{report.name}),", f"[raw data](results/{run.name})."),
     ]
-    out["README.md, the Phase I section"] = "\n\n".join(sec)
+    out["docs/phases/i.md, the Phase I section"] = "\n\n".join(sec)
 
     # -- the README's other parts that name Phase I alone; those that list it with Phase J, the
     # clocks, the status, the crashes, Phase H's setting and what the results do not cover, are
     # analysis/j_results.py's
-    out["README.md, what it found"] = para(
-        "**On responses of up to 2,048 tokens depth 2 held, and how MTP's gain runs past 512 tokens was answered "
-        "only up to 1,024.**",
+    out["docs/findings.md, what it found"] = para(
+        "**With responses of up to 2,048 tokens, depth 2 stays.**",
         f"Over whole responses, decoding ran {listed(pcs)} times as fast as without speculation at depths 1 to 4, "
-        f"and depth 2 was not shown more than 2 % slower than depth 1, 3 or 4 on Phase H's {r['prompts']} prompts or "
-        f"on the {f['long']} at which every response of Phase H's #33778 build had run to 512 tokens, so it "
-        f"stays, though only {min(n1024)} to {max(n1024)} of each arm's {r['prompts'] * r['blocks']} responses "
-        "reached 1,024 tokens.",
+        f"and depth 2 was not shown more than 2\x00% slower than depth 1, 3 or 4 on Phase H's {r['prompts']} prompts or "
+        f"on the {f['long']} at which every response of Phase H's #33778 build had run to 512 tokens.",
+        f"Only {min(n1024)} to {max(n1024)} of each arm's {r['prompts'] * r['blocks']} responses reached 1,024 "
+        "tokens.",
         f"In tokens 513 to 1,024, at {min(w2n)} to {max(w2n)} prompts, MTP's gain was not shown to change at any "
         "depth; too few responses ran to 2,048 tokens to judge tokens 1,025 to 2,048.",
-        f"Later phases keep the {f['later'][1]} file at depth {f['later'][2]} for one request at a time.",
         f"Measured at stock clocks. [I]({ANCHOR})", initial="- ", indent="  ")
-    out["README.md, the row of phases"] = (
+    out["docs/phases/README.md, the row of phases"] = (
         f"| [I]({ANCHOR}) | Does depth 2 hold when responses run to 2,048 tokens, and does MTP's gain change past 512 "
         f"tokens? | Depth 2 holds: not shown more than 2 % slower than depth 1, 3 or 4 on either set. Tokens 513 to "
         f"1,024: no change shown at {min(w2n)} to {max(w2n)} prompts; tokens 1,025 to 2,048 not judged ({min(w3n)} "
@@ -810,10 +791,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "requests), and the kernel logs of both hold no Xid line (PREREGISTRATION.md, \"Phase I results, "
         f"{DATE}\").",
         f"The {tm['piece_prompts']} prompts processed in a piece of 150 to 340 tokens had {tm['piece_requests']:,} "
-        "requests in the run, all answered.",
-        "As with Phases G, H and M, this does not show that the offsets caused the earlier crashes: no arm of Phase "
-        "I ran with the offsets.")
-    return out
+        "requests in the run, all answered.")
+    return LY.place(out)
 
 
 def main(argv: list[str]) -> int:

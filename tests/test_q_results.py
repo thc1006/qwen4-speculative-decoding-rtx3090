@@ -172,19 +172,17 @@ class TheTexts(unittest.TestCase):
                 self.assertEqual(doc(name.split(",")[0]).count(block), 1)
 
     def test_the_parts_stand_where_they_belong(self):
-        readme = doc("README.md")
         results = "\n\n" + self.t["PREREGISTRATION.md, the results"] + "\n\n## Phase R: "
         self.assertIn(results, doc("PREREGISTRATION.md"))
-        section = self.t["README.md, the Phase Q section"]
-        r_section = RRS.texts()["README.md, the Phase R section"]
-        self.assertIn(section + "\n\n" + r_section + "\n\n## The crashes\n", readme)
-        self.assertLess(readme.index("\n### P: "), readme.index(section))
-        self.assertLess(readme.index(section), readme.index("\n## The crashes\n"))
+        # the page is the printed section and nothing else
+        self.assertEqual(doc("docs/phases/q.md"), self.t["docs/phases/q.md, the Phase Q section"] + "\n")
+        # the bullet is followed by Phase R's, and the row by Phase R's, which ends the index
+        found, index = doc("docs/findings.md"), doc("docs/phases/README.md")
         rt = RRS.texts()
-        self.assertIn(self.t["README.md, what it found, Phase Q"] + "\n" + rt["README.md, what it found, Phase R"]
-                      + "\n- **MTP changed the generated text", readme)
-        self.assertIn(self.t["README.md, the row of phases, Phase Q"] + "\n"
-                      + rt["README.md, the row of phases, Phase R"] + "\n\n<a id=\"phase-l1\">", readme)
+        self.assertIn(self.t["docs/findings.md, what it found, Phase Q"] + "\n"
+                      + rt["docs/findings.md, what it found, Phase R"] + "\n- **MTP changed the generated text", found)
+        self.assertTrue(index.endswith("\n" + self.t["docs/phases/README.md, the row of phases, Phase Q"] + "\n"
+                                       + rt["docs/phases/README.md, the row of phases, Phase R"] + "\n"), index[-300:])
 
     def test_the_script_prints_each_text(self):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "q_results.py"), str(RUN.relative_to(ROOT))],
@@ -303,7 +301,7 @@ class TheRefusals(unittest.TestCase):
         t = QR.texts(RUN)
         self.assertIn("in each of the 16 llama-server runs", " ".join(t["PREREGISTRATION.md, the results"].split()))
         self.assertIn("In all 16 llama-server runs", " ".join(t["PREREGISTRATION.md, the results"].split()))
-        readme_part = " ".join(t["README.md, not covered: memory temperature"].split())
+        readme_part = " ".join(t["docs/limitations.md, not covered: memory temperature"].split())
         self.assertIn("in all 17 of them", readme_part)
         self.assertIn("In all 17 llama-server runs", readme_part)
         self.assertIn("and R's.", readme_part)

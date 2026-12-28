@@ -1,7 +1,7 @@
 """Phase M's results as the documents state them.
 
-Prints PREREGISTRATION.md's "### Phase M results" subsection, the README's
-Phase M section and every other README part that names Phase M alone, and
+Prints PREREGISTRATION.md's "### Phase M results" subsection, Phase M's
+page under docs/phases/ and every other part of the documents that names Phase M alone, and
 docs/xid_findings.md's Phase M paragraph, from three sources: the run's
 committed report (analysis/m_report_<run>.md, which analysis/m_report.py
 reproduces byte for byte from the run's directory), the run's own files, and
@@ -26,11 +26,12 @@ from datetime import datetime
 from pathlib import Path
 
 import disclosures as DS
+import layout as LY
 
 ROOT = Path(__file__).resolve().parents[1]
 DATE = "2026-12-11"
 RESULTS = "### Phase M results, "
-README_HEADING = "### M: the MTP head of 2026-12-07"
+README_HEADING = "# M: the MTP head of 2026-12-07"
 ANCHOR = "#m-the-mtp-head-of-2026-12-07"
 PIECES = ROOT / "analysis" / "h_prompts_pieces.md"
 RECORD = ROOT / "docs" / "weights" / "UD-IQ4_XS-mtp1207.mtp_verify.json"
@@ -556,7 +557,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"{cl[5]['ratio']}, and none was shown faster or slower ({claim_lv} %: "
              f"{cl[3]['lo']} to {cl[3]['hi']}, {cl[4]['lo']} to {cl[4]['hi']} and {cl[5]['lo']} to {cl[5]['hi']}); "
              "depth 2 did not have the highest estimate.",
-             f"Weighted by tokens, depth 4 ran at {DS.f4(w42[1])} of depth 2 (95 % bootstrap over prompts: "
+             f"Weighted by tokens instead, a measure not registered, depth 4 ran at {DS.f4(w42[1])} of depth 2 (95 % bootstrap over prompts: "
              f"{DS.f4(w42[2])} to {DS.f4(w42[3])}) and depth 2 had the highest figure "
              "([estimator](#how-the-measurements-are-made)).",
              "unsloth's [page for the model](https://unsloth.ai/docs/models/qwen4), last updated 2026-12-08, says "
@@ -571,48 +572,35 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         para("Both comparisons, with the post and with unsloth, rest on one RTX 3090 with UD-IQ4_XS, Phase H's "
              f"{pc} prompts, responses of up to {f['cap']} tokens, greedy decoding with thinking on, and one "
              "session."),
-        para("By kind of prompt (geometric means of per-request ratios, described, not judged), the new file's rate "
-             "against no speculation on code and maths rose at every depth from 1 to 5, from "
-             f"{k['code'][('pos', 1)]} and {k['math'][('pos', 1)]} at depth 1 to {k['code'][('pos', 5)]} and "
-             f"{k['math'][('pos', 5)]} at depth 5.",
-             f"On {listed([KIND[x] for x in three])} it was highest at depth 2, "
-             f"{listed([k[x][('pos', 2)] for x in three])}, and fell to {listed([k[x][('pos', 5)] for x in three])} "
-             "at depth 5.",
-             f"Depth 3 over depth 2 was {k['code'][('claim', 3)]} on code and {k['math'][('claim', 3)]} on maths, "
-             f"and {listed([k[x][('claim', 3)] for x in three])} on those three kinds."),
+        para("By kind of prompt (described, not judged), the new file's rate against no speculation on code and "
+             "maths rose with every extra draft depth up to 5.",
+             f"On {listed([KIND[x] for x in three])} it was highest at depth 2 and fell at each depth beyond."),
         para("Described, not judged: the old file's baseline and depths 1 and 2 are Phase H's arms, and against "
              f"Phase H's run of each they ran at {vs_h['baseline-pr33778'][0]}, {vs_h['spec-mtpe-n1-pr33778'][0]} "
              f"and {vs_h['spec-mtpe-n2-pr33778'][0]}, each 95 % interval containing 1."),
-        para(f"Predictions {listed(hits)} hit; in prediction 2, the old file's depths 1 and 2 round to Phase H's "
-             f"{pred['2'][1].replace(', ', ' and ')}.",
-             f"Prediction 3 missed because depth 1's ratio rounds to {p3[0][1]}, not the {g['p3'][0]} predicted; "
-             "depths 2 and 3 were in their ranges.",
-             "Prediction 6 missed because depth 3 was not shown faster than depth 2.",
-             f"Prediction 7 missed because the share accepting position 1 fell by {u[0][1:]}, within the "
-             f"{g['band']} by which the account holds there, where the smoke test had given a fall of {g['s7']}; the "
-             "account held at all three positions."),
+        para(f"Predictions {listed(hits)} held.",
+             f"Three missed: depth 1's gain rounded to {p3[0][1]} against {g['p3'][0]} predicted, depth 3 was not "
+             "shown faster than depth 2, and position 1's acceptance fell less than predicted."),
         para(f"Later phases use the {f['later'][0]} file at depth {f['later'][1]}, for {f['later'][2]}: the new file "
              f"at depth 2 against the old file at depth 2 was {sw['ratio']} ({sw_lv} %: {sw['lo']} to {sw['hi']}), "
              "not shown slower.",
              "Requests of 65,536 tokens or more, and phases with thinking off or requests in flight, stayed on the "
-             f"{f['depth1'][0]} file at depth {f['depth1'][1]} after Phase M, because at depth 1 the new head was shown slower, "
-             "with the guard on the old file's side, on these prompts; long prompts, thinking off and requests in flight were not measured in Phase M.",
+             f"{f['depth1'][0]} file at depth {f['depth1'][1]} after Phase M, because at depth 1 the new head was shown slower "
+             "on these prompts; long prompts, thinking off and requests in flight were not measured in Phase M.",
              "Phase I's registration was then revised, before any measured Phase I data, to run on the new file.",
              later_j(),
-             DS.r_moved(),
-             DS.later_build_sentence(),
-             "Both files are kept on disk."),
+             DS.r_moved()),
         para("These rates were measured at stock clocks, so they are not comparable with Phases A to F.",
              f"[Verdicts and caveats](PREREGISTRATION.md#phase-m-results-{DATE}),",
              f"[report](analysis/{report.name}),", f"[raw data](results/{run.name})."),
     ]
-    out["README.md, the Phase M section"] = "\n\n".join(sec)
+    out["docs/phases/m.md, the Phase M section"] = "\n\n".join(sec)
 
     # -- the README's other parts that name Phase M alone; those that list it with Phases I and J,
     # the clocks, the status, the crashes, Phase H's setting and what the results do not cover, are
     # analysis/j_results.py's
-    out["README.md, what it found"] = para(
-        "**Qwen's MTP weights of 2026-12-07 made MTP faster at depths 2 and 3 and slower at depth 1 on short "
+    out["docs/findings.md, what it found"] = para(
+        "**Qwen's MTP layer of 2026-12-07 made MTP faster at depths 2 and 3 and slower at depth 1 on short "
         "prompts, and depth 2 stays.**",
         f"With the new MTP layer, decoding ran {pos[2]['ratio']} times as fast as without speculation at depth 2 and "
         f"{pos[3]['ratio']} at depth 3, against {old['spec-mtpe-n2-pr33778']} and {old['spec-mtpe-n3-pr33778']} "
@@ -621,17 +609,14 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"old head's rate at those depths and at {head[1]['ratio']} at depth 1.",
         f"Phase A's rule chose depth {f['chosen']}, not shown more than 2 % slower than depth {ref}, which had the "
         "highest estimate.",
-        f"Later phases use the {f['later'][0]} file at depth {f['later'][1]} for one request at a time; the depth-1 "
-        f"settings stayed on the {f['depth1'][0]} file until Phase J moved long requests, and Phase R thinking off and "
-        "two and four requests in flight.",
-        f"Whether depths 3 and 4 are slower than 2, as a post about the new weights said, was {f['claim']}.",
+        "Depths 3, 4 and 5 were not shown faster or slower than depth 2.",
         f"Measured at stock clocks. [M]({ANCHOR})", initial="- ", indent="  ")
-    out["README.md, the row of phases"] = (
+    out["docs/phases/README.md, the row of phases"] = (
         f"| [M]({ANCHOR}) | Do Qwen's MTP weights of 2026-12-07 change MTP, and at which depth? | New head against "
         f"old: {head[1]['ratio']} at depth 1, {head[2]['ratio']} at depth 2, {head[3]['ratio']} at depth 3. Depth "
-        f"{f['chosen']} chosen, not shown more than 2 % slower than depth {ref}; later phases use the "
-        f"{f['later'][0]} file at depth {f['later'][1]} for one request at a time, the depth-1 settings the "
-        f"{f['depth1'][0]} file at depth {f['depth1'][1]} until Phases J and R moved them. |")
+        f"{f['chosen']} chosen, not shown more than 2 % slower than depth {ref}. Long prompts, thinking off and "
+        f"requests in flight stayed on the {f['depth1'][0]} file at depth {f['depth1'][1]} until Phases J and R. |")
+    DS.later_build_sentence()         # not printed here: it refuses unless N, P and R ran a build with #33778
     by = DS.server_builds()
     up = DS.upstream()["items"]
     need(all(by[ph] <= {"base", "pr33778"} for ph in DS.PHASES) and by["N"] == by["P"] == by["R"] == {"4897f0762"}
@@ -639,22 +624,22 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     DS.q_facts()                      # Phase Q ran on 4897f0762 too
     need(re.search(r"^### Revision, 2026-12-12, before any Phase I data: new file", (ROOT / "PREREGISTRATION.md")
                    .read_text(encoding="utf-8"), re.M) is not None, "Phase I's revision to the new file")
-    out["README.md, not covered: build and weights"] = para(
+    out["docs/limitations.md, not covered: build and weights"] = para(
         "Two llama.cpp commits: `a274a3948`, on its own and, from Phase H, with #33778 cherry-picked, in every "
         "phase up to K; and upstream `4897f0762`, which holds #33778 and #33702, in Phases N, P, Q and R.",
         "One quantisation name for the measured models, UD-IQ4_XS: Qwen4's file, from Phase M also with the MTP layer "
-        "of 2026-12-07, and in Phase N Qwen3.6's, whose recipe differs (D1's separate draft model, Qwen3.5-0.8B, was "
-        "Q8_0).", initial="- ", indent="  ")
+        "of 2026-12-07 (the new file; the old file has the earlier layer), and in Phase N Qwen3.6's, whose recipe "
+        "differs (D1's separate draft model, Qwen3.5-0.8B, was Q8_0).", initial="- ", indent="  ")
     q36 = json.loads((ROOT / "docs" / "weights" / "n_files.json").read_text(encoding="utf-8"))["qwen36"]
     need(q36["repo"] == "unsloth/Qwen3.6-35B-A3B-MTP-GGUF" and len(q36["splits"]) == 1
          and q36["nextn_predict_layers"] == 1 and "UD-IQ4_XS" in q36["path"],
          "Qwen3.6's file is not one UD-IQ4_XS file with its MTP layer")
     d = drafter()
-    out["README.md, the weights row"] = (
+    out["docs/host.md, the weights row"] = (
         "| Weights | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) at revision "
-        "`85a51187`, UD-IQ4_XS, checked by [`fetch_quant.sh`](fetch_quant.sh); from Phase M also the first file of "
-        f"revision `{tm['new_rev']}`, whose MTP layer is Qwen's of 2026-12-07, built from the old file and the new "
-        "revision's MTP layer and checked against the sha256 Hugging Face records "
+        "`85a51187`, UD-IQ4_XS, checked by [`fetch_quant.sh`](fetch_quant.sh); from Phase M also the first file "
+        f"as at revision `{tm['new_rev']}`, whose MTP layer is Qwen's of 2026-12-07; it is built from the old file "
+        "and that layer and checked against the sha256 Hugging Face records "
         "([record](docs/weights/UD-IQ4_XS-mtp1207.mtp_verify.json)); in Phase N also "
         f"[`unsloth/Qwen3.6-35B-A3B-MTP-GGUF`](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF) at revision "
         f"`{q36['revision'][:8]}`, UD-IQ4_XS, one file with its MTP layer ([record](docs/weights/n_files.json)); for "
@@ -668,10 +653,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"pilot ({tm['pilot_requests']} requests) or its run ({total:,} requests), and the kernel logs of both hold "
         f"no Xid line (PREREGISTRATION.md, \"Phase M results, {DATE}\").",
         f"The {tm['piece_prompts']} prompts processed in a piece of 150 to 340 tokens had {tm['piece_requests']:,} "
-        "requests in the run, all answered.",
-        "As with Phases G and H, this does not show that the offsets caused the earlier crashes: no arm of Phase M "
-        "ran with the offsets.")
-    return out
+        "requests in the run, all answered.")
+    return LY.place(out)
 
 
 def main(argv: list[str]) -> int:

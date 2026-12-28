@@ -30,6 +30,7 @@ import n_predictions as NP  # noqa: E402
 import n_report as NR  # noqa: E402
 import n_results as NRS  # noqa: E402
 import p_results as PRS  # noqa: E402
+from tests import documents as DOC  # noqa: E402
 
 RESULTS = NRS.RESULTS
 RUN = ROOT / "results" / "n1_20261216_103002"
@@ -39,7 +40,9 @@ REPORT = ROOT / "analysis" / "n_report_n1_20261216_103002.md"
 CHAIN = ROOT / NRS.CHAIN
 K_RUN = ROOT / "results" / "k1_20261214_155230"
 J_RUN = ROOT / "results" / "j1_20261213_055404"
-README_ANCHOR = f"({NRS.ANCHOR})"
+PAGE, FOUND, INDEX = "docs/phases/n.md", "docs/findings.md", "docs/phases/README.md"
+FOUND_LINK = f"(phases/n.md{NRS.ANCHOR})"
+INDEX_LINK = f"(n.md{NRS.ANCHOR})"
 DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
 ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 A2_36, A3_36, A2_4, A3_4 = NP.arm("qwen36", 2), NP.arm("qwen36", 3), NP.arm("qwen4", 2), NP.arm("qwen4", 3)
@@ -50,7 +53,12 @@ def prereg() -> str:
 
 
 def readme() -> str:
-    return (ROOT / "README.md").read_bytes().decode("utf-8")
+    """The front page and every document, one after another."""
+    return DOC.everywhere()
+
+
+def page() -> str:
+    return "\n" + DOC.read(PAGE)
 
 
 def report() -> str:
@@ -85,9 +93,10 @@ def joined(text: str) -> str:
 
 
 def readme_n_section(text: str) -> str:
+    """Phase N's section on its page: from its heading to the next heading of level 1 or 2."""
     start = text.index("\n" + NRS.README_HEADING)
-    ends = [i for i in (text.find("\n## ", start + 1), text.find("\n### ", start + 1)) if i > 0]
-    return text[start:min(ends)]
+    ends = [i for i in (text.find("\n## ", start + 1), text.find("\n# ", start + 1)) if i > 0]
+    return text[start:min(ends)] if ends else text[start:]
 
 
 def derived() -> set:
@@ -102,17 +111,16 @@ def known() -> set:
 
 
 def readme_parts(t: dict) -> str:
-    return "\n".join(v for k, v in t.items() if k.startswith("README.md, "))
+    return "\n".join(v for k, v in t.items() if k.split(", ", 1)[0] in DOC.DOCS)
 
 
 def readme_committed() -> str:
-    """The README's Phase N parts as committed: its section, its row of phases and its finding."""
-    text = readme()
-    row = [x for x in text.splitlines() if x.startswith(f"| [N]{README_ANCHOR} |")]
-    found = text[text.index("\n## What it found"):text.index("\n## Phases")]
-    bullet = [b for b in found.split("\n- ") if f"[N]{README_ANCHOR}" in b]
+    """Phase N's parts as committed: its section, its row of phases and its finding."""
+    row = [x for x in DOC.read(INDEX).splitlines() if x.startswith(f"| [N]{INDEX_LINK} |")]
+    text = DOC.read(FOUND)
+    bullet = [b for b in text[text.index("\n## What it found"):].split("\n- ") if f"[N]{FOUND_LINK}" in b]
     assert len(row) == 1 and len(bullet) == 1, (row, bullet)
-    return "\n".join([readme_n_section(text), row[0], bullet[0]])
+    return "\n".join([readme_n_section(page()), row[0], bullet[0]])
 
 
 def runner_history(case: unittest.TestCase, run_commit: str, runner_sha256: str, as_of: str) -> list[str]:
@@ -231,8 +239,8 @@ class TheResults(unittest.TestCase):
         self.assertIn(f"4, Qwen3.6's depth 2 rounding to {lo4} to {hi4}: wrong,", res)
         self.assertIn(f"5, Q4 with both settings at depth 2 rounding to {lo5} to {hi5}: correct,", res)
         self.assertIn(f"rounds to {lo5}, the range's low end, which every estimate from 0.945 up", res)
-        self.assertIn(f"Prediction 4, Qwen3.6's gain at depth 2 of {lo4} to {hi4}, was wrong",
-                      joined(readme_n_section(readme())))
+        self.assertIn(f"The one that missed put Qwen3.6's gain at depth 2 at {lo4} to {hi4}; it was",
+                      joined(readme_n_section(page())))
 
     def test_no_host_name_address_or_scratch_path(self):
         text = results_part() + readme_parts(NRS.texts(RUN))
@@ -245,8 +253,7 @@ class TheReadme(unittest.TestCase):
         self.assertEqual(sorted(set(DECIMAL.findall(joined(readme_committed()))) - known()), [])
 
     def test_the_row_and_the_section_say_what_the_rates_are_over(self):
-        text = readme()
-        row = [x for x in text.splitlines() if x.startswith(f"| [N]{README_ANCHOR} |")][0]
+        row = [x for x in DOC.read(INDEX).splitlines() if x.startswith(f"| [N]{INDEX_LINK} |")][0]
         med = {a: int(t) for a, t in re.findall(r"^- (\S+): \d+ counted requests; tokens median (\d+),", report(), re.M)}
         m36 = [v for a, v in med.items() if a.endswith(NP.SUFFIX36)]
         m4 = [v for a, v in med.items() if a.endswith(NP.SUFFIX4)]
@@ -257,7 +264,7 @@ class TheReadme(unittest.TestCase):
             with self.subTest(words=words):
                 self.assertIn(words, row)
         self.assertIn("Prediction 5, Qwen4's gain over Qwen3.6's of 0.95 to 1.32, hit at the edge of its range "
-                      "(0.9525 rounds to 0.95).", joined(readme_n_section(text)))
+                      "(0.9525 rounds to 0.95).", joined(readme_n_section(page())))
 
     def test_the_scratch_figures_are_the_chain_logs(self):
         used = []
@@ -269,10 +276,10 @@ class TheReadme(unittest.TestCase):
 
     def test_the_section_fits_78_columns_and_the_row_names_its_anchor(self):
         t = NRS.texts(RUN)
-        for line in t["README.md, the Phase N section"].splitlines():
+        for line in DOC.as_written(t["docs/phases/n.md, the Phase N section"], PAGE).splitlines():
             self.assertLessEqual(len(line), 78)
-        self.assertTrue(t["README.md, the row of phases"].startswith(f"| [N]{README_ANCHOR} |"))
-        self.assertIn(f"[N]{README_ANCHOR}", t["README.md, what it found"])
+        self.assertTrue(t["docs/phases/README.md, the row of phases"].startswith(f"| [N]{INDEX_LINK} |"))
+        self.assertIn(f"[N]{FOUND_LINK}", t["docs/findings.md, what it found"])
 
 
 class TheTexts(unittest.TestCase):
@@ -307,22 +314,23 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(reg, hashlib.sha256((ROOT / NB.RECORD_REL).read_bytes()).hexdigest())
 
     def test_the_readme_section_is_the_scripts(self):
-        self.assertEqual(readme_n_section(readme()), "\n" + self.t["README.md, the Phase N section"] + "\n")
+        # the page is the printed section and nothing else
+        self.assertEqual(DOC.read(PAGE), self.t["docs/phases/n.md, the Phase N section"] + "\n")
+        self.assertEqual(readme_n_section(page()), page())
 
     def test_each_part_stands_where_it_belongs(self):
-        text, t, kt = readme(), self.t, KRS.texts(K_RUN)
-        self.assertEqual(text.count(kt["README.md, the row of phases"] + "\n" + t["README.md, the row of phases"]
-                                    + "\n| [P]("), 1)
-        self.assertEqual(text.count(kt["README.md, what it found"] + "\n" + t["README.md, what it found"] + "\n- "), 1)
-        self.assertEqual(text.count(kt["README.md, the Phase K section"] + "\n\n" + t["README.md, the Phase N section"]
-                                    + "\n\n" + PRS.README_HEADING + "\n"), 1)
+        t, kt = self.t, KRS.texts(K_RUN)
+        self.assertEqual(DOC.read(INDEX).count(kt["docs/phases/README.md, the row of phases"] + "\n"
+                                               + t["docs/phases/README.md, the row of phases"] + "\n| [P]("), 1)
+        self.assertEqual(DOC.read(FOUND).count(kt["docs/findings.md, what it found"] + "\n"
+                                               + t["docs/findings.md, what it found"] + "\n- "), 1)
         self.assertEqual(len(t), 5)
 
     def test_no_other_readme_part_names_phase_n(self):
         # the disclosures' parts list Phase N's report among the reports to recompute (analysis/disclosures.py,
-        # held by tests/test_disclosures.py), and Phase P's parts, which ran on Phase N's build, are
-        # analysis/p_results.py's, held by tests/test_p_results.py
-        text = readme()
+        # held by tests/test_disclosures.py), and Phase P's, Q's and R's parts, which ran on Phase N's build, are
+        # analysis/p_results.py's, q_results.py's and r_results.py's, held by their own tests
+        text = DOC.docs_and_licence()
         # and analysis/j_results.py's sessions, which name Phase N's comparison that Phase P's T2 ran again
         # and analysis/m_results.py's limit on the builds and files and its weights row, which name Qwen3.6's file
         import j_results as JRS
@@ -331,12 +339,12 @@ class TheTexts(unittest.TestCase):
         mt = MR.texts(ROOT / "results" / "m1_20261210_164550")
         import q_results as QR
         for block in (list(self.t.values()) + list(PRS.printed(ROOT / "results" / "p1_20261218_092059").values())
-                      + list(QR.texts(ROOT / "results" / "q1_20261224_162816").values())
-                      + list(DS.texts().values()) + list(RRS.texts().values()) + [jt["README.md, not covered: sessions"],
-                                                     mt["README.md, not covered: build and weights"],
-                                                     mt["README.md, the weights row"]]):
+                      + list(QR.texts(ROOT / "results" / "q1_20261224_162816").values()) + list(RRS.texts().values())
+                      + list(DS.texts().values()) + [jt["docs/limitations.md, not covered: sessions"],
+                                                     mt["docs/limitations.md, not covered: build and weights"],
+                                                     mt["docs/host.md, the weights row"]]):
             text = text.replace(block, "")
-        for marker in ("Phase N", "[N](", "(#n-", "n1_2026", "nload_2026", "2026-12-16"):
+        for marker in ("Phase N", "[N](", "(#n-", "(n.md", "/n.md", "n1_2026", "nload_2026", "2026-12-16"):
             with self.subTest(marker=marker):
                 self.assertNotIn(marker, text)
 
