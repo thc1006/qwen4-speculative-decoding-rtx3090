@@ -13,25 +13,23 @@ on, a hang during prompt processing counts against no setting. Phase B, with
 llama-bench, had three failures: one Xid 109 and two faults of another kind
 (Xid 13 with 31 or 43).
 
-A replay that sent only prompts, to a server without speculation and with one
-generated token, reproduced the Xid 109 as a GPU hang within minutes; it never
-produced the other two faults ([findings](xid_findings.md)). The server
-cuts a prompt into batches at the start of the last user message (token 24 for
-every prompt here), at 4 + ub tokens before the end and at 4 tokens before the
-end, where ub is the `-ub` setting (512 by default); llama.cpp then processes
-each batch at most ub tokens at a time. At the default setting a prompt of n
-tokens, up to 516, is cut into batches of 24, n − 28 and 4 tokens, so most of
-it is in the middle batch.
+A replay then sent prompts alone, asking for one token each, to a server
+without speculation. It reproduced the Xid 109 within minutes, as a GPU hang;
+the other two faults did not appear ([findings](xid_findings.md)).
+llama-server processes a prompt in batches. At the default `-ub` of 512, each
+prompt here of n tokens, up to 516, goes in as 24 tokens, then the main chunk
+of n − 28, then the last 4.
 
 - At the default `-ub`, 43 of 967 prompt requests crashed, all at prompts
-  whose middle batch was 150 to 340 tokens; none of the 229 whose middle
-  batch was 350 to 420 did, nor any of the 76 at 120 to 140.
+  whose main chunk was 150 to 340 tokens; none of the 229 whose main chunk
+  was 350 to 420 did, nor any of the 76 at 120 to 140.
 - With `-ub 128`, 3 of 6,129 crashed, all at one 428-token prompt.
 - With `CUDA_LAUNCH_BLOCKING=1`, 7 of 4,689 MT-Bench prompt requests
   crashed, all caught at the error check after llama.cpp's quantised
   matrix-multiply kernel (`launch_mul_mat_q`). This does not separate a
   defect in that kernel from a card driven past its margin.
 
+The host applies clock offsets at boot (+100 MHz graphics, +800 MT/s memory).
 A later replay alternated the clock offsets as booted with both at 0, which
 restores the card's stock maximum clocks (2,130 MHz graphics, 9,751 MHz
 memory). With the offsets, 44 of 821 prompt requests crashed; at 0, none of

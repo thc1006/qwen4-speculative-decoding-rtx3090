@@ -17,16 +17,17 @@ RTX 3090 under llama.cpp, and of the settings that change it:
 - the model file's default sampling, and probabilistic drafts.
 
 Every phase was written down and committed before it ran, in
-[PREREGISTRATION.md](../PREREGISTRATION.md); this page summarises the results.
-For Phases L1 to B the evidence of that order is the commits' own times, set
-on the author's machine, 1 to 261 seconds before each run: the GitHub
-repository was created 12 minutes after L1 started, and these registrations
-reached GitHub after their runs had begun. From Phase D on, each registration,
-with every change made to it before the run, was merged on GitHub before the
-run started ([the order](methods.md#the-order-of-registrations-and-runs)), with one
-exception: Phase S ran twice, and the note on why, added to PREREGISTRATION.md
-before the second run, was merged after that run, which ran on the commit that
-holds the note. The order gives Phase S's first run.
+[PREREGISTRATION.md](../PREREGISTRATION.md); this page summarises the results,
+and [what to run](settings.md) gives the settings. For Phases L1 to B the
+evidence of that order is the commits' own times, set on the author's machine,
+1 to 261 seconds before each run: the GitHub repository was created 12 minutes
+after L1 started, and these registrations reached GitHub after their runs had
+begun. From Phase D on, each registration, with every change made to it before
+the run, was merged on GitHub before the run started ([the
+order](methods.md#the-order-of-registrations-and-runs)), with one exception: Phase S ran
+twice, and the note on why, added to PREREGISTRATION.md before the second run,
+was merged after that run, which ran on the commit that holds the note. The
+order gives Phase S's first run.
 
 **Phases L1 to F ran with the card overclocked.** A service on this host adds
 100 MHz to the graphics clock and 800 MT/s to the memory transfer rate at
@@ -77,11 +78,12 @@ M, I and Q are lower ([estimator](methods.md#how-the-measurements-are-made)).
   [D](phases/d.md#d-qwen36s-speculation-conditions-run-on-qwen4)
 - **Cutting MTP drafts short with `--spec-draft-p-min` did not help.** Every
   truncated setting was slower than depth 1 without truncation, by 6 to 32 %.
-      A truncated draft changes length from step to step. At depth 2 with
-  `--spec-draft-p-min 0.3`, llama.cpp rebuilt its compute graph on about 30 %
-  of steps, and the CUDA backend then stopped replaying its recorded one.
-  Phase F, which gave no registered verdict because of crashes, puts the
-  extra time at about 5 ms for each such step.
+  A truncated draft changes length from step to step, and llama.cpp reuses its
+  compute graph only while the step keeps the same shape. At depth 2 with
+  `--spec-draft-p-min 0.3` it rebuilt the graph on about 30 % of steps, and
+  the CUDA backend then stopped replaying its recorded one. Phase F, which
+  gave no registered verdict because of crashes, puts the extra time at about
+  5 ms for each such step.
   [E](phases/e.md#e-truncating-mtp-drafts-with-p_min),
   [F](phases/f.md#f-cuda-graphs-and-truncated-mtp-drafts)
 - **MTP's decode gain was not shown to change on prompts of up to 113,664
@@ -210,11 +212,11 @@ M, I and Q are lower ([estimator](methods.md#how-the-measurements-are-made)).
   Phases N, P, Q, R and S, contains it, and the two cache types were not
   compared on it. [B](phases/b.md#b-decode-by-context-depth-and-kv-cache-type)
 - **On this 31 GiB host, copying the n-gram table into memory was fastest.**
-  Read through the file mapping, prompt processing varied by up to 30 % from
-  run to run. Copied into process memory (`--load-mode none`, about 12 GiB),
-  tg128 ran at 134.13 tok/s against 118.19 with llama.cpp's default on-demand
-  reads, and varied by 0.4 %. On a host with more free memory the gap may
-  shrink; that was not measured. [L2](phases/l2.md#l2-where-the-n-gram-table-is-read-from)
+  Copied into process memory (`--load-mode none`, about 12 GiB), tg128 ran at
+  134.13 tok/s against 118.19 with llama.cpp's default on-demand reads, and its
+  six runs stayed within 0.4 %. Read through the file mapping, prompt
+  processing varied by up to 30 % from run to run. On a host with more free
+  memory the tg128 gap may shrink; that was not measured. [L2](phases/l2.md#l2-where-the-n-gram-table-is-read-from)
 - **In the llama-server phases up to F, all run with the card overclocked, 18
   to 36 % of runs crashed; at stock clocks a replay and Phases G, H, M, I, J,
   K, N, P, Q, R and S produced no crash.** Each crash came with an Xid 109

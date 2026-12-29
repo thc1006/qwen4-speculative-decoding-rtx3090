@@ -7,7 +7,7 @@ phase's numbers.
 ## What happens on this host
 
 On this host (RTX 3090 with clock offsets, driver 610.43.02 open module,
-KVM passthrough), llama-server sometimes hangs at the start of a request's
+in a KVM guest), llama-server sometimes hangs at the start of a request's
 prefill. About 1 s after the request starts the card sits at 100 %
 utilisation and about 165 W and stops making progress. 4.6 to 11.7 s after
 the request starts the kernel logs `Xid 109` (CTX SWITCH TIMEOUT,
