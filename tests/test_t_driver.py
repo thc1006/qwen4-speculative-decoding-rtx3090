@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -628,6 +629,12 @@ elif mode == "wait":
     # ends without a marker if the driver does not stop for what it waits on
     signal.alarm(20)
     signal.pause()
+elif mode == "slow":
+    # ends with a marker after two seconds, long enough for the driver to look at it twice
+    signal.signal(signal.SIGALRM, lambda *a: None)
+    signal.alarm(2)
+    signal.pause()
+    open(out + "/RUN_COMPLETE.json", "w").write("{}")
 '''
 WATCHER = '''import signal, sys
 from pathlib import Path
@@ -695,6 +702,28 @@ class TheSquares(Driven):
         with self.assertRaisesRegex(t_run.Stop, "the watcher is gone"):
             self.drv.run_square("sq1")
         self.assertEqual([p.poll() for p in started], [None, None], "both runners were running when it stopped")
+
+    def test_a_silent_watcher_stops_a_running_square(self):
+        started, popen = [], subprocess.Popen
+
+        def kept(*a, **k):
+            started.append(popen(*a, **k))
+            return started[-1]
+        patch = mock.patch.object(t_run.subprocess, "Popen", kept)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(lambda: [(p.kill(), p.wait()) for p in started])
+        f = self.out / "watch.jsonl"
+        f.write_text("{}\n", encoding="utf-8")
+        self.drv.env["MODE"] = "slow"
+        try:
+            self.drv.run_square("sq1")                          # a sample just written
+        except t_run.Stop as e:
+            self.fail(f"a sample just written stopped the run: {e}")
+        os.utime(f, (time.time() - T.GAP_S - 5,) * 2)
+        self.drv.env["MODE"] = "wait"
+        with self.assertRaisesRegex(t_run.Stop, "the watcher wrote nothing for more than"):
+            self.drv.run_square("sq2")
 
     def test_the_retries_the_report_names(self):
         def report(text: str, rc: int = 0) -> None:
@@ -846,17 +875,24 @@ class TheScrub(unittest.TestCase):
         d = scratch(self)
         rec = d / "rec"
         rec.mkdir()
-        (rec / "a.txt").write_text("jake jakes Jake: /var/jake/x\n", encoding="utf-8")
+        (rec / "a.txt").write_text("jake jakes Jake: /var/jake/x n_ctx_jake jake_x\n", encoding="utf-8")
         (rec / "b.json").write_text(json.dumps({"rows": [{"content": "jake says"}], "peer": "10.1.2.3"}),
                                     encoding="utf-8")
+        (rec / "c.json").write_text(json.dumps({"rows": [{"content": ["jake says"]}], "peer": "10.1.2.3"}),
+                                    encoding="utf-8")            # a text the replacement cannot step around
         words = d / "words"
         words.write_text("jake\tuser2\n", encoding="utf-8")
         with mock.patch.object(sys, "stderr", io.StringIO()) as err:
             self.assertEqual(t_scrub.main([str(rec), "--words", str(words)]), 1)
-        self.assertEqual((rec / "a.txt").read_text(encoding="utf-8"), "user2 jakes user2: /var/user2/x\n")
+        self.assertEqual((rec / "a.txt").read_text(encoding="utf-8"),
+                         "user2 jakes user2: /var/user2/x n_ctx_jake jake_x\n")
         said = err.getvalue()
-        for part in ("b.json: a replacement would change", "b.json: a private address", "b.json: word 1"):
+        for part in ("b.json: a private address", "c.json: a replacement would change", "c.json: a private address",
+                     "c.json: word 1"):
             self.assertIn(part, said)
+        for part in ("b.json: word 1", "b.json: a replacement"):
+            self.assertNotIn(part, said)
+        self.assertEqual(json.loads((rec / "b.json").read_text(encoding="utf-8"))["rows"][0]["content"], "jake says")
 
     def test_words_and_uuids_replaced_and_what_remains_named(self):
         d = scratch(self)
@@ -911,22 +947,23 @@ class TheScrub(unittest.TestCase):
         d = scratch(self)
         rec = d / "rec"
         rec.mkdir()
-        record = {"rows": [{"content": "an answer", "reasoning_content": "labhost, it said"}], "host": "labhost"}
+        record = {"rows": [{"content": "an answer", "reasoning_content": 'labhost, it said "labhost"'}],
+                  "host": "labhost", "card": "GPU-0123abcd-0123-4567-89ab-0123456789ab"}
         (rec / "a.json").write_text(json.dumps(record), encoding="utf-8")
         words = d / "words"
         words.write_text("labhost\t<host>\n", encoding="utf-8")
+        self.assertEqual(t_scrub.main([str(rec), "--words", str(words)]), 0)
+        got = json.loads((rec / "a.json").read_text(encoding="utf-8"))
+        self.assertEqual(got, dict(record, host="<host>", card="GPU-<uuid>"))
+        record = {"rows": [{"content": ["labhost"]}], "host": "labhost"}      # not a string under the key
+        (rec / "a.json").write_text(json.dumps(record), encoding="utf-8")
         with mock.patch.object(sys, "stderr") as err:
             self.assertEqual(t_scrub.main([str(rec), "--words", str(words)]), 1)
         self.assertIn("rec/a.json: a replacement would change", "".join(c.args[0] for c in err.write.call_args_list))
         self.assertEqual(json.loads((rec / "a.json").read_text(encoding="utf-8")), record)
-        # a record whose texts hold no word is scrubbed elsewhere
-        record["rows"][0].update(content="an answer", reasoning_content=None)
-        (rec / "a.json").write_text(json.dumps(record), encoding="utf-8")
-        self.assertEqual(t_scrub.main([str(rec), "--words", str(words)]), 0)
-        self.assertEqual(json.loads((rec / "a.json").read_text(encoding="utf-8"))["host"], "<host>")
 
     def test_the_words_file(self):
-        for text in ("", "# only a comment\n", "ab\t<x>\n", "labhost <host>\n", "labhost\t\n"):
+        for text in ("", "# only a comment\n", "ab\t<x>\n", "labhost <host>\n", "labhost\t\n", "4321\t<x>\n"):
             with self.subTest(text=text), self.assertRaises(SystemExit):
                 t_scrub.words(text)
 

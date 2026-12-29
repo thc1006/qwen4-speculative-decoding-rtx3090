@@ -45,9 +45,11 @@ the unit file is removed and systemd reloaded.
 ## Steps
 
 1. Copy the repository to the second host at the registration's commit. Check that the two splits have their registered
-   sha256, that `results/pilot/` there holds no pilot of a rehearsal, that nobody else is computing on the card, and
-   note the states of the boot service and the timers and the clocks the boot service set. Ask that nobody use the
-   host's desktop until the run is over.
+   sha256, that `results/pilot/` there holds no pilot of a rehearsal and `/var/tmp/qwen4t/unit.log` does not exist,
+   that nobody else is computing on the card, and note the states of the boot service and the timers and the clocks
+   the boot service set. Choose a start that keeps `man-db` and the snap refresh that `systemctl list-timers` and
+   `snap refresh --time` show out of the run where that can be done. Ask that nobody use the host's desktop until the
+   run is over.
 2. Run the unit tests on this study's host at that commit and keep their output, the commit on its first line, to go
    with the run's records. They do not run on the second host.
 3. Load pilot: the unit with `--pilot`. No connection to the host for an hour. Bring `results/pilot/tload_*` back,
@@ -60,10 +62,13 @@ the unit file is removed and systemd reloaded.
    the clocks and the timers are as step 1 found them.
 6. On this study's host, first keep an untouched copy of what came back outside the repository until the report is
    committed. Then `ACTIVITY.txt` from the operator's session logs, with the line
-   `SSH connections to the second host from the driver's start to its end: N`, and `STOPPED.txt` too if N is not 0.
+   `SSH connections to the second host from the driver's start to its end: N`, and that line appended to
+   `STOPPED.txt` too if N is not 0.
    Then `python3 bench/t_scrub.py results/pilot/tload_* results/t1_<stamp> --words FILE`, every pilot, failed ones
-   among them; FILE names the host's name, the account name, every address of the host and other users' account
-   names. Then `python3 analysis/t_report.py results/t1_<stamp>`.
+   among them; FILE names the host's name, the account name, every address of the host, the one it is reached at
+   among them, other users' account names and the home directory on this study's host, which the unit tests' output
+   holds; a name that is a number is left out. Then
+   `python3 analysis/t_report.py results/t1_<stamp>`.
 
 A refusal before the first server writes no directory; `unit.log` holds what the checks read. Bring it back with the
 results.

@@ -4,11 +4,13 @@
     python3 bench/t_scrub.py DIR [DIR ...] --words FILE
 
 FILE, kept outside the repository, holds one word and its replacement a line, separated by a tab (the host's name,
-the account's name, addresses). Card UUIDs become GPU-<uuid>. A JSON record whose prompt, reasoning or response
-text a replacement would change is left as it is and listed: the texts are what the model was sent and answered.
-Then every file is read again for those words, UUIDs, e-mail addresses, private and listed IPv4 addresses and
-/home/<name> paths; any left is listed by file, without the word, and the exit is 1. Each DIR gets SCRUB.txt with the
-counts. Python 3 standard library only.
+the account's name, addresses). A word is taken on its own, not inside a longer one or a log's field name, and a number
+is refused: it names nobody, and every count of that value would change. Card UUIDs become GPU-<uuid>. A word inside a
+JSON string under "content" or "reasoning_content" is left: it is what the model was sent or answered, and a common word
+can be an account's name. A JSON record whose texts a replacement would still change is left as it is and listed. Then
+every file is read again for those words outside those strings, and for UUIDs, e-mail addresses, private and listed
+IPv4 addresses and /home/<name> paths anywhere; any left is listed by file, without the word, and the exit is 1. Each
+DIR gets SCRUB.txt with the counts. Python 3 standard library only.
 """
 from __future__ import annotations
 
@@ -39,8 +41,9 @@ def words(text: str) -> list[tuple[bytes, bytes]]:
         if not line.strip() or line.startswith("#"):
             continue
         word, tab, to = line.partition("\t")
-        if not tab or len(word.strip()) < 3 or not to.strip():
-            raise SystemExit(f"words file line {n}: a word of at least 3 characters, a tab and its replacement")
+        if not tab or len(word.strip()) < 3 or word.strip().isdigit() or not to.strip():
+            raise SystemExit(f"words file line {n}: a word of at least 3 characters, not a number, a tab and its "
+                             "replacement")
         out.append((word.strip().encode(), to.strip().encode()))
     if not out:
         raise SystemExit("the words file names nothing")
@@ -48,22 +51,33 @@ def words(text: str) -> list[tuple[bytes, bytes]]:
 
 
 def word_at(word: bytes) -> re.Pattern:
-    """A word on its own: not inside a longer run of letters and digits."""
-    return re.compile(rb"(?<![A-Za-z0-9])" + re.escape(word) + rb"(?![A-Za-z0-9])", re.I)
-
-
-def scrub(data: bytes, pairs) -> tuple[bytes, list[int]]:
-    """The data with each word and every UUID replaced, and the count of each, UUIDs last."""
-    counts = []
-    for word, to in pairs:
-        data, n = word_at(word).subn(lambda m, to=to: to, data)
-        counts.append(n)
-    data, n = UUID.subn(b"GPU-<uuid>", data)
-    return data, counts + [n]
+    """A word on its own: not inside a longer run of letters, digits and underscores."""
+    return re.compile(rb"(?<![A-Za-z0-9_])" + re.escape(word) + rb"(?![A-Za-z0-9_])", re.I)
 
 
 # the keys under which a record holds text the model was sent or answered
 TEXTS = ("content", "reasoning_content")
+# such a value as a JSON string in a file's bytes
+TEXT_VALUE = re.compile(rb'"(?:' + "|".join(TEXTS).encode() + rb')"\s*:\s*"[^"\\]*(?:\\.[^"\\]*)*"')
+
+
+def scrub(data: bytes, pairs) -> tuple[bytes, list[int]]:
+    """The data with each word outside the model's texts and every UUID replaced, and the count of each, UUIDs
+    last."""
+    counts = []
+    for word, to in pairs:
+        n = 0
+
+        def put(m, to=to):
+            nonlocal n
+            if m.group(1) is not None:
+                return m.group(1)
+            n += 1
+            return to
+        data = re.compile(rb"(" + TEXT_VALUE.pattern + rb")|" + word_at(word).pattern, re.I).sub(put, data)
+        counts.append(n)
+    data, n = UUID.subn(b"GPU-<uuid>", data)
+    return data, counts + [n]
 
 
 def texts(data: bytes) -> list | None:
@@ -87,7 +101,8 @@ def texts(data: bytes) -> list | None:
 
 
 def left(data: bytes, pairs) -> list[str]:
-    out = [f"word {i + 1} of the words file" for i, (word, _) in enumerate(pairs) if word_at(word).search(data)]
+    outside = TEXT_VALUE.sub(b'""', data)
+    out = [f"word {i + 1} of the words file" for i, (word, _) in enumerate(pairs) if word_at(word).search(outside)]
     return out + [what for what, pattern in LEFT if pattern.search(data)]
 
 

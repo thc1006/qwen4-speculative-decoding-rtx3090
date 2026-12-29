@@ -308,8 +308,13 @@ class Driver:
         f = self.out / "INTERFERENCE.json"
         return f.read_text(encoding="utf-8").strip() if f.exists() else None
 
+    def silent(self) -> bool:
+        """Whether the watcher has written no sample for longer than its rule allows."""
+        f = self.out / "watch.jsonl"
+        return f.exists() and time.time() - f.stat().st_mtime > T.GAP_S
+
     def run_square(self, name: str, **extra: str) -> None:
-        """One runner invocation into OUT/name, stopped at once by an interference or a dead watcher."""
+        """One runner invocation into OUT/name, stopped at once by an interference or a dead or silent watcher."""
         print(f"[{now()}] {name}: {' '.join(f'{k}={v}' for k, v in sorted(extra.items()))}", flush=True)
         env = dict(self.env, BENCH_PIDS=str(self.pids), BENCH_OWNED=str(self.pids / "servers"),
                    BENCH_OUT=str(self.out / name), BENCH_CRASH_GATE=T.CRASH_GATE, BENCH_DRIVER_PID=str(os.getpid()),
@@ -322,6 +327,8 @@ class Driver:
                 raise Stop(f"interference: {self.interference()}")
             if self.watcher.poll() is not None:
                 raise Stop("the watcher is gone")
+            if self.silent():
+                raise Stop(f"the watcher wrote nothing for more than {T.GAP_S} s")
             time.sleep(1)
         rc, d = runner.returncode, self.out / name
         print(f"[{now()}] {name} exited {rc}", flush=True)
