@@ -5,12 +5,12 @@
 
 FILE, kept outside the repository, holds one word and its replacement a line, separated by a tab (the host's name,
 the account's name, addresses). A word is taken on its own, not inside a longer one or a log's field name, and a number
-is refused: it names nobody, and every count of that value would change. Card UUIDs become GPU-<uuid>. A word inside a
-JSON string under "content" or "reasoning_content" is left: it is what the model was sent or answered, and a common word
-can be an account's name. A JSON record whose texts a replacement would still change is left as it is and listed. Then
-every file is read again for those words outside those strings, and for UUIDs, e-mail addresses, private and listed
-IPv4 addresses and /home/<name> paths anywhere; any left is listed by file, without the word, and the exit is 1. Each
-DIR gets SCRUB.txt with the counts. Python 3 standard library only.
+is refused: it names nobody, and every count of that value would change. Card UUIDs become GPU-<uuid>. In a JSON
+record, a word inside a string under "content" or "reasoning_content" is left: it is what the model was sent or
+answered, and a common word can be an account's name. A record whose texts a replacement would still change is left
+as it is and listed. Then every file is read again for those words, outside those strings of a record, and for UUIDs,
+e-mail addresses, private and listed IPv4 addresses and /home/<name> paths anywhere; any left is listed by file,
+without the word, and the exit is 1. Each DIR gets SCRUB.txt with the counts. Python 3 standard library only.
 """
 from __future__ import annotations
 
@@ -61,20 +61,21 @@ TEXTS = ("content", "reasoning_content")
 TEXT_VALUE = re.compile(rb'"(?:' + "|".join(TEXTS).encode() + rb')"\s*:\s*"[^"\\]*(?:\\.[^"\\]*)*"')
 
 
-def scrub(data: bytes, pairs) -> tuple[bytes, list[int]]:
-    """The data with each word outside the model's texts and every UUID replaced, and the count of each, UUIDs
-    last."""
+def scrub(data: bytes, pairs, record: bool) -> tuple[bytes, list[int]]:
+    """The data with each word and every UUID replaced, a word in a record's model texts left, and the count of each,
+    UUIDs last."""
+    keep = rb"(" + TEXT_VALUE.pattern + rb")|" if record else rb""
     counts = []
     for word, to in pairs:
         n = 0
 
         def put(m, to=to):
             nonlocal n
-            if m.group(1) is not None:
+            if record and m.group(1) is not None:
                 return m.group(1)
             n += 1
             return to
-        data = re.compile(rb"(" + TEXT_VALUE.pattern + rb")|" + word_at(word).pattern, re.I).sub(put, data)
+        data = re.compile(keep + word_at(word).pattern, re.I).sub(put, data)
         counts.append(n)
     data, n = UUID.subn(b"GPU-<uuid>", data)
     return data, counts + [n]
@@ -100,8 +101,8 @@ def texts(data: bytes) -> list | None:
     return out
 
 
-def left(data: bytes, pairs) -> list[str]:
-    outside = TEXT_VALUE.sub(b'""', data)
+def left(data: bytes, pairs, record: bool) -> list[str]:
+    outside = TEXT_VALUE.sub(b'""', data) if record else data
     out = [f"word {i + 1} of the words file" for i, (word, _) in enumerate(pairs) if word_at(word).search(outside)]
     return out + [what for what, pattern in LEFT if pattern.search(data)]
 
@@ -120,16 +121,17 @@ def main(argv: list[str]) -> int:
         files = sorted(x for x in d.rglob("*") if x.is_file() and not x.is_symlink() and x.name != "SCRUB.txt")
         for f in files:
             data = f.read_bytes()
-            new, counts = scrub(data, pairs)
             before = texts(data)
-            if before is not None and texts(new) != before:
+            record = before is not None
+            new, counts = scrub(data, pairs, record)
+            if record and texts(new) != before:
                 bad.append(f"{f.relative_to(d.parent)}: a replacement would change a prompt's or a response's text")
-                bad += [f"{f.relative_to(d.parent)}: {x}" for x in left(data, pairs)]
+                bad += [f"{f.relative_to(d.parent)}: {x}" for x in left(data, pairs, record)]
                 continue
             totals = [x + y for x, y in zip(totals, counts)]
             if new != data:
                 f.write_bytes(new)
-            bad += [f"{f.relative_to(d.parent)}: {x}" for x in left(new, pairs)]
+            bad += [f"{f.relative_to(d.parent)}: {x}" for x in left(new, pairs, record)]
         lines = [f"word {i + 1}: {n} replaced by {to.decode()}" for i, (n, (_, to)) in enumerate(zip(totals, pairs))]
         (d / "SCRUB.txt").write_text(f"{len(files)} files read\n" + "\n".join(lines)
                                      + f"\ncard UUIDs: {totals[-1]} replaced by GPU-<uuid>\n", encoding="utf-8")

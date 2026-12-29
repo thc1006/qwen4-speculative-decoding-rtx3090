@@ -22632,7 +22632,7 @@ MUTATIONS += [
      'return {}',
      'tests.test_t_control.TheServers.test_a_stopped_servers_memory_may_move_with_the_desktop'),
     ("PT-149 a response's text is rewritten", 'bench/t_scrub.py',
-     'if before is not None and texts(new) != before:',
+     'if record and texts(new) != before:',
      'if False:',
      'tests.test_t_driver.TheScrub.test_a_responses_text_is_never_rewritten'),
     ('PT-150 reasoning text is rewritten', 'bench/t_scrub.py',
@@ -22720,7 +22720,7 @@ MUTATIONS += [
      'return re.compile(re.escape(word), re.I)',
      'tests.test_t_driver.TheScrub.test_a_word_is_taken_on_its_own'),
     ('PT-171 a file left for its texts is not read again', 'bench/t_scrub.py',
-     'bad += [f"{f.relative_to(d.parent)}: {x}" for x in left(data, pairs)]',
+     'bad += [f"{f.relative_to(d.parent)}: {x}" for x in left(data, pairs, record)]',
      'pass',
      'tests.test_t_driver.TheScrub.test_a_word_is_taken_on_its_own'),
     ('PT-172 a run cut off with no marker scores the first prediction', 'analysis/t_report.py',
@@ -22760,7 +22760,7 @@ MUTATIONS += [
      'f["s_runner_changed"] = False',
      'tests.test_front_page.TheFrontPage.test_how_to_recompute_says_a_runner_changed_since_phase_s'),
     ("PT-181 a word in a response's text is replaced", 'bench/t_scrub.py',
-     '            if m.group(1) is not None:\n                return m.group(1)\n',
+     '            if record and m.group(1) is not None:\n                return m.group(1)\n',
      '',
      'tests.test_t_driver.TheScrub.test_a_responses_text_is_never_rewritten'),
     ("PT-182 a word inside a response's text counts as left", 'bench/t_scrub.py',
@@ -22783,6 +22783,10 @@ MUTATIONS += [
      ' or word.strip().isdigit()',
      '',
      'tests.test_t_driver.TheScrub.test_the_words_file'),
+    ("PT-187 a log's words are kept as a record's texts", 'bench/t_scrub.py',
+     'record = before is not None',
+     'record = True',
+     'tests.test_t_driver.TheScrub.test_a_responses_text_is_never_rewritten'),
 ]
 
 

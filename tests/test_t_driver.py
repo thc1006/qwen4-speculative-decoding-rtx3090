@@ -955,6 +955,11 @@ class TheScrub(unittest.TestCase):
         self.assertEqual(t_scrub.main([str(rec), "--words", str(words)]), 0)
         got = json.loads((rec / "a.json").read_text(encoding="utf-8"))
         self.assertEqual(got, dict(record, host="<host>", card="GPU-<uuid>"))
+        log = 'I body "content": "labhost, truncated\nI srv labhost "up"\n'
+        (rec / "a.log").write_text(log, encoding="utf-8")                        # not a record: every word goes
+        self.assertEqual(t_scrub.main([str(rec), "--words", str(words)]), 0)
+        self.assertEqual((rec / "a.log").read_text(encoding="utf-8"), log.replace("labhost", "<host>"))
+        (rec / "a.log").unlink()
         record = {"rows": [{"content": ["labhost"]}], "host": "labhost"}      # not a string under the key
         (rec / "a.json").write_text(json.dumps(record), encoding="utf-8")
         with mock.patch.object(sys, "stderr") as err:
