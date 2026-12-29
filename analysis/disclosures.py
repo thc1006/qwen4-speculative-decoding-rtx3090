@@ -543,7 +543,7 @@ S_RUN = "s1_20261229_032951"  # Phase S's judged run, its one rerun; its first r
 # registered, and its report not yet in: a phase's runs enter these statements with its report, when its letter
 # leaves here for RUN_OF. A run of theirs committed before then, a stopped one committed with its cause and run
 # again, changes none of them
-PENDING = ()
+PENDING = ("T",)
 
 
 def pending(run: str) -> bool:
@@ -1810,6 +1810,7 @@ REPORTS = [
     ("analysis/r_report_r1_20261227_091754.md", "analysis/r_report.py results/r1_20261227_091754"),
     ("analysis/s_report_s1_20261229_032951.md", "analysis/s_report.py results/s1_20261229_032951"),
     ("analysis/s_predictions_output.md", "analysis/s_predictions.py"),
+    ("analysis/t_predictions_output.md", "analysis/t_predictions.py"),
 ]
 
 

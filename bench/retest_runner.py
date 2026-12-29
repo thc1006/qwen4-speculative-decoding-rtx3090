@@ -1422,6 +1422,27 @@ if S_RUN and not P_RUN:
     sys.exit("BENCH_S_RUN=on is Phase S's, on Phase P's harness: it needs BENCH_P_RUN=on")
 if S_RUN and R_RUN:
     sys.exit("BENCH_S_RUN=on and BENCH_R_RUN=on are two phases' runs: set one")
+# Phase T (analysis/t_predictions.py): Phase S's one-request arms on the second host, with that host's build
+# record and its own sub-blocks, and no VRAM temperature, which needs root
+T_RUN = os.environ.get("BENCH_T_RUN", "").strip().lower()
+if T_RUN not in ("", "on", "off"):
+    sys.exit(f"BENCH_T_RUN={T_RUN!r} is not on or off")
+T_RUN = T_RUN == "on"
+if T_RUN and not S_RUN:
+    sys.exit("BENCH_T_RUN=on is Phase T's, on Phase S's harness: it needs BENCH_S_RUN=on")
+_T_PRED = None
+
+
+def _t_predictions():
+    """analysis/t_predictions.py, Phase T's arms, sub-blocks and second host, loaded by its path once when first
+    needed: the file beside this runner, whatever else is imported under its name."""
+    global _T_PRED
+    if _T_PRED is None:
+        spec = importlib.util.spec_from_file_location(
+            "t_predictions_of_runner", Path(__file__).resolve().parents[1] / "analysis" / "t_predictions.py")
+        _T_PRED = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_T_PRED)
+    return _T_PRED
 # Phase Q (bench/Q_HARNESS.md, item 2): Phase N's build, argv and Qwen4 file, one request at a time with
 # resume, at each arm's own sampling: an arm's name is Phase N's Qwen4 arm with Phase Q's suffixes, outermost
 # first `-prob` (probabilistic drafts), `-s<N>` (the seed) and `-t1` (the file's default sampling), read by
@@ -1846,14 +1867,20 @@ if PROMPT_SET_NAME == "h100" or J_LONG:
         _nb_spec = importlib.util.spec_from_file_location("n_builds", Path(__file__).resolve().parent / "n_builds.py")
         _nb = importlib.util.module_from_spec(_nb_spec)
         _nb_spec.loader.exec_module(_nb)
+        _record_rel = _nb.RECORD_REL
+        if T_RUN:
+            _record_rel = _t_predictions().BUILD_RECORD
+            if H_RECORD_SHA != _t_predictions().BUILD_RECORD_SHA:
+                sys.exit(f"BENCH_T_RUN=on: the second host's build record is sha256 "
+                         f"{_t_predictions().BUILD_RECORD_SHA}, not {H_RECORD_SHA}")
         try:
-            _n_build = _nb.read_record(H_RECORD_SHA, Path(__file__).resolve().parents[1])
+            _n_build = _nb.read_record(H_RECORD_SHA, Path(__file__).resolve().parents[1], rel=_record_rel)
         except _nb.RecordError as e:
             sys.exit(f"bench/n_builds.py refuses the build's record: {e}")
         if BIN_SUFFIX != _nb.SUFFIX:
             sys.exit(f"BENCH_BIN_SUFFIX={BIN_SUFFIX!r} is not the build's, {_nb.SUFFIX!r} (bench/n_builds.py)")
         H_STOCK_BUILD = H_ALT_BUILD = _nb.BUILD
-        H_RECORD_REL = _nb.RECORD_REL
+        H_RECORD_REL = _record_rel
         H_BUILDS = {_nb.BUILD: _n_build}
     else:
         try:
@@ -2250,6 +2277,8 @@ def vram_temp() -> float | str:
     the same evidence, and ERRATA A16 is an entry about a quantity nothing
     recorded.
     """
+    if T_RUN:
+        return "unavailable: Phase T reads none, as reading it needs root"
     pci = _gpu_pci()
     if pci.startswith("unavailable: "):
         return pci
@@ -3920,9 +3949,9 @@ def build_schedule(arms: list[str], repeats: int, mode: str) -> list[list[str]]:
         # Phase S's square: the registered sub-blocks (analysis/s_predictions.py `schedule`), the three of a
         # super-block joined into one row, so a repeat is a super-block; an arm's record carries its
         # condition's sub-block (`s_sub_block`). The exact arms are held here: a retry's invocation runs one
-        S_ = _s_predictions()
+        S_ = _s_square()
         if (arms, repeats, SCHEDULE_SEED) != (list(S_.ARMS), S_.SUPER_BLOCKS, S_.SEED):
-            sys.exit(f"BENCH_S_RUN=on: the square is Phase S's {len(S_.ARMS)} arms in the order "
+            sys.exit(f"BENCH_S_RUN=on: the square is Phase {'T' if T_RUN else 'S'}'s {len(S_.ARMS)} arms in the order "
                      f"{', '.join(S_.ARMS)}, in {S_.SUPER_BLOCKS} super-blocks with seed {S_.SEED}, not "
                      f"{', '.join(arms)} in {repeats} with seed {SCHEDULE_SEED}")
         return [[a for x in S_.schedule() if x["super"] == s for a in x["arms"]] for s in range(S_.SUPER_BLOCKS)]
@@ -4374,11 +4403,16 @@ def _g_gate(arm: str, rep: int, k: int) -> dict:
     return {"argv": CRASH_GATE, "returncode": rc, "error": err, "output": gf.name}
 
 
+def _t_headroom() -> dict:
+    """The second host's card also drives a desktop, whose share moves (PREREGISTRATION.md, Phase T)."""
+    return {"headroom_mib": _t_predictions().TEARDOWN_HEADROOM_MIB} if T_RUN else {}
+
+
 def _g_stop(proc: subprocess.Popen, mem_before) -> dict:
     """stop_server with TERM and INT held, as run_arm's `finally` does."""
     held = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
     try:
-        return stop_server(proc, baseline_mib=mem_before)
+        return stop_server(proc, baseline_mib=mem_before, **_t_headroom())
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, held)
 
@@ -5004,6 +5038,11 @@ def _s_predictions():
     return _S_PRED
 
 
+def _s_square():
+    """The arms, super-blocks, seed and sub-blocks of the BENCH_S_RUN square: Phase T's, or Phase S's."""
+    return _t_predictions() if T_RUN else _s_predictions()
+
+
 def s_sub_block(arm: str, row: int) -> int:
     """The sub-block of its condition that `arm` runs in Phase S's super-block `row`: the index its record
     carries."""
@@ -5238,7 +5277,7 @@ def run_arm_p(arm: str, rep: int, results: list) -> dict:
             if pool is not None:
                 pool.shutdown(wait=False, cancel_futures=True)
             if proc is not None:
-                inst["teardown"] = stop_server(proc, baseline_mib=mem_before)
+                inst["teardown"] = stop_server(proc, baseline_mib=mem_before, **_t_headroom())
                 proc = None
             if LOAD_PILOT and not ended and "server_log_sha256" not in inst:
                 lp = OUT / inst["server_log"]
@@ -5745,7 +5784,8 @@ def p_problems(arms: list[str]) -> list[str]:
         out.append(f"BENCH_P_PILOT_LONG names {', '.join(unknown)}, not in the prompt file")
     if len(set(P_PILOT_LONG)) != len(P_PILOT_LONG):
         out.append("BENCH_P_PILOT_LONG names a prompt twice")
-    if LOAD_PILOT and not P_PILOT_LONG:
+    # Phase T's arms have one request in flight each, so its load pilot sends no further prompts
+    if LOAD_PILOT and not P_PILOT_LONG and not T_RUN:
         out.append("a load pilot of BENCH_P_RUN=on sends each MTP arm at N in flight BENCH_P_PILOT_LONG's prompts too")
     # the registered hang, in the run and in its load pilot alike (bench/run_d.sh passes the section's limit to
     # both; the pilot waits REQUEST_TIMEOUT_DEFAULT and records whether each request came within this one)
@@ -5812,6 +5852,16 @@ def s_problems(arms: list[str]) -> list[str]:
     S_ = _s_predictions()
     out = [f"BENCH_S_RUN=on: {a} is not one of Phase S's {len(S_.ARMS)} arms"
            for a in arms if parse_arm(a) is not None and a not in S_.ARMS]
+    if T_RUN:
+        T_ = _t_predictions()
+        out += [f"BENCH_T_RUN=on: {a} is not one of Phase T's {len(T_.ARMS)} arms"
+                for a in arms if a in S_.ARMS and a not in T_.ARMS]
+        # nothing here may ask for root on the borrowed host
+        for name, got, want in (("BENCH_KERNEL_LOG_CMD", KERNEL_LOG_CMD, T_.KERNEL_LOG_CMD),
+                                ("BENCH_CRASH_GATE", CRASH_GATE, shlex.split(T_.CRASH_GATE)),
+                                ("BENCH_PIN_CPUS", PIN_CPUS, T_.SERVER_CPUS)):
+            if got != want:
+                out.append(f"BENCH_T_RUN=on: {name} is {got!r}, not Phase T's {want!r}")
     if LOAD_PILOT and H_FILE_SHA == S_.PROMPTS_SHA:
         out.append(f"BENCH_S_RUN=on: a load pilot reads Phase H's file: no prompt of {S_.PROMPTS} reaches a "
                    f"server before the run")
@@ -6165,7 +6215,9 @@ def h_problems(arms: list[str]) -> list[str]:
                    "`created context checkpoint` line the crash class reads is printed")
     if THINK != "on":
         out.append("BENCH_PROMPTS=h100 sends no chat_template_kwargs: thinking at the template's default, BENCH_THINK=on")
-    if not zeroed_gate_clocks(CRASH_GATE):
+    # Phase T never sets the offsets: its gate, which `s_problems` requires, reads them as 0 through NVML
+    t_gate = T_RUN and CRASH_GATE == shlex.split(_t_predictions().CRASH_GATE)
+    if not zeroed_gate_clocks(CRASH_GATE) and not t_gate:
         out.append(f"BENCH_PROMPTS=h100 runs with both clock offsets at 0: the crash gate must be "
                    f"`bash bench/gpu_state.sh --expect-zeroed GMAX,MMAX`, not {' '.join(CRASH_GATE)!r}")
     if not DRIVER_PID:
@@ -6644,7 +6696,9 @@ def main() -> None:
         # Phase R: the registered sub-blocks, each with the arm before its first (bench/R_HARNESS.md)
         **({"r_run": True, "r_sub_blocks": _r_predictions().schedule()} if R_RUN else {}),
         # Phase S: the same of its sub-blocks (bench/S_HARNESS.md)
-        **({"s_run": True, "s_sub_blocks": _s_predictions().schedule()} if S_RUN else {}),
+        **({"s_run": True, "s_sub_blocks": _s_square().schedule()} if S_RUN else {}),
+        # Phase T: the same of its own, and no host name in the record of a borrowed host
+        **({"t_run": True, "host": "<host>"} if T_RUN else {}),
         # Phase I: which arms stream, what every request adds, and where the client ran
         **({"stream": True, "nostream_suffix": NOSTREAM_SUFFIX or None,
             "arm_streamed": {a: arm_is_streamed(a) for a in arms},
@@ -6676,6 +6730,7 @@ def main() -> None:
                         "arms, of c4's and of one condition's at one in flight, whose record carries its "
                         "condition's sub-block; balanced within each condition's sub-blocks, not within a repeat"}
            if S_RUN and ORDER_MODE == "williams" else {}),
+        **({"ordering": _t_predictions().ORDERING} if T_RUN and ORDER_MODE == "williams" else {}),
         "gpu_fields": GPU_FIELDS,
         "nvidia_smi": nvidia_smi(),
     }

@@ -1,0 +1,32 @@
+# Phase T's unit on the second host. The operator copies it to /run/systemd/system/qwen4t.service with @ACCOUNT@
+# and @ARGS@ (--pilot, or --pilot-dir <dir>) filled in, and removes it afterwards (bench/T_HARNESS.md). Lines whose
+# command starts with + run as root; the driver runs as @ACCOUNT@ and can gain no privilege.
+[Unit]
+Description=Phase T of qwen4-speculative-decoding-rtx3090 (temporary)
+
+[Service]
+Type=exec
+User=@ACCOUNT@
+SupplementaryGroups=adm
+WorkingDirectory=/var/tmp/qwen4t/home/dev/qwen4-speculative-decoding-rtx3090
+Environment=LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1
+# The run's account can write to the directories the driver searches, so only the driver gets them: the root
+# commands name each program by its path. The timers that ran before are noted, and only they are started again.
+ExecStartPre=+/bin/sh -c 'for t in apt-daily.timer apt-daily-upgrade.timer; do if /usr/bin/systemctl is-active -q "$$t"; then echo "$$t"; fi; done > /run/qwen4t.timers'
+ExecStartPre=+/usr/bin/systemctl stop apt-daily.timer apt-daily-upgrade.timer
+ExecStartPre=+/usr/bin/nvidia-smi -rgc
+ExecStartPre=+/usr/bin/nvidia-smi -rmc
+ExecStart=/usr/bin/env HOME=/var/tmp/qwen4t/home PATH=/var/tmp/qwen4t/tools/python/cpython-3.13.18-linux-x86_64-gnu/bin:/usr/bin:/bin /var/tmp/qwen4t/tools/python/cpython-3.13.18-linux-x86_64-gnu/bin/python3 -B bench/t_run.py @ARGS@
+ExecStopPost=-+/usr/bin/systemctl try-restart nvidia-overclock.service
+ExecStopPost=-+/bin/sh -c '/usr/bin/xargs -r /usr/bin/systemctl start < /run/qwen4t.timers; /usr/bin/rm -f /run/qwen4t.timers'
+NoNewPrivileges=yes
+MemoryMax=26G
+MemorySwapMax=0
+OOMScoreAdjust=500
+# a server killed for memory is a crash the runner records and retries, not the end of the run
+OOMPolicy=continue
+RuntimeMaxSec=10h
+KillMode=control-group
+TimeoutStopSec=180
+StandardOutput=append:/var/tmp/qwen4t/unit.log
+StandardError=inherit
